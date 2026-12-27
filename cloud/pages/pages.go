@@ -39,6 +39,8 @@ type Source interface {
 	Send(ctx context.Context, factory string, a cloud.Act) error
 	Files(ctx context.Context) []ledger.Attachment
 	Keep(ctx context.Context, factory string) error
+	Detached(ctx context.Context, factory string) ([]cloud.Detached, error)
+	Detach(ctx context.Context, factory string, a cloud.Act, act string, n int, sum string) error
 	TakeBack(ctx context.Context, factory, act string) error
 	Look(ctx context.Context, factory string) func(context.Context) (Seen, error)
 	LookAll(ctx context.Context) func(context.Context) (Seen, error)
@@ -131,6 +133,7 @@ type page struct {
 	person  string
 	now     time.Time
 	files   bool
+	away    map[string]cloud.Detached
 
 	Item    *item
 	Inquiry *inquiry
@@ -195,13 +198,15 @@ func New(source Source, site Site, most int64) *Pages {
 	mux.HandleFunc("POST "+Root+"{factory}/"+atActions+"/{item}/clear", h.clear)
 	mux.HandleFunc("GET "+Root+"{factory}/"+atActions+"/{item}/{number}", h.page("asking", asks))
 	mux.HandleFunc("GET "+Root+"{factory}/"+atQueues+"/{name}", h.page("item", queueView))
-	for _, at := range []string{atMachines, atAgents, atEpics, atPerformance} {
+	for _, at := range []string{atSchedules, atAgents, atEpics, atPerformance, atWorkflows} {
 		mux.HandleFunc("GET "+Root+"{factory}/"+at+"/{key}", h.page("item", views(at)))
 	}
+	mux.HandleFunc("GET "+Root+"{factory}/"+atMachines+"/{key}", h.toSchedule(h.page("item", views(atMachines))))
 	mux.HandleFunc("POST "+Root+"{factory}/"+atMachines+"/{key}/remove", h.manages(h.remove))
 	mux.HandleFunc("GET "+Root+"{factory}/"+atMembers+"/{key}", h.managed(h.members))
 	mux.HandleFunc("GET "+Root+"{factory}/"+atSlack+"/{key}", h.manages(h.slack))
 	mux.HandleFunc("GET "+Root+"{factory}/"+atMachines, h.page("machines", plants))
+	mux.HandleFunc("GET "+Root+"{factory}/"+atSchedules, h.page("schedules", timetables))
 	mux.HandleFunc("GET "+Root+"{factory}/"+atAgents, h.page("agents", crew))
 	mux.HandleFunc("GET "+Root+"{factory}/"+atMembers, h.managed(h.members))
 	mux.HandleFunc("POST "+Root+"{factory}/"+atMembers, h.managed(h.changeMembers))
@@ -212,12 +217,16 @@ func New(source Source, site Site, most int64) *Pages {
 	mux.HandleFunc("GET "+Root+"{factory}/"+atStatus, h.page("status", health))
 	mux.HandleFunc("GET "+Root+"{factory}/"+atEpics, h.page("epics", aims))
 	mux.HandleFunc("GET "+Root+"{factory}/"+atPerformance, h.page("performance", performance))
+	mux.HandleFunc("GET "+Root+"{factory}/"+atWorkflows, h.page("workflows", workflows))
 	mux.HandleFunc("GET "+Root+"{factory}/stories", h.search(h.page("stories", h.stories)))
 	mux.HandleFunc("GET "+Root+"{factory}/stories/{item}", h.either(h.page("story", story), h.own("own-story", engine.RightFollow, h.ownStory)))
 	mux.HandleFunc("POST "+Root+"{factory}/stories/{item}", h.write("story", story))
 	mux.HandleFunc("GET "+Root+"{factory}/acts/{act}", h.either(h.page("act", act), h.own("own-act", engine.RightFollow, h.ownAct)))
 	mux.HandleFunc("POST "+Root+"{factory}/acts/{act}", h.change(h.send))
 	mux.HandleFunc("POST "+Root+"{factory}/acts/{act}/back", h.change(h.takeBack))
+	if site.Files {
+		mux.HandleFunc("POST "+Root+"{factory}/acts/{act}/"+AtFiles+"/{n}/away", h.takeAway)
+	}
 	return h
 }
 
@@ -359,6 +368,22 @@ func (h *Pages) toFilter(kind string) http.HandlerFunc {
 	}
 }
 
+func (h *Pages) toSchedule(other http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		key := r.PathValue("key")
+		if !strings.HasPrefix(key, scheduleKey("")) {
+			other(w, r)
+			return
+		}
+		f, err := h.find(r.Context(), r.PathValue("factory"), engine.RightSee)
+		if err != nil {
+			h.site.Fault(w, r, err)
+			return
+		}
+		http.Redirect(w, r, Address(f.ID)+viewAt(atSchedules, key), http.StatusFound)
+	}
+}
+
 func (h *Pages) page(template string, build build) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		f, all, err := h.locate(r.Context(), r.PathValue("factory"), engine.RightSee)
@@ -457,6 +482,9 @@ func (k *kept) page(h *Pages, f Factory, factories []Factory, template string, b
 	}
 	p := page{Layout: l, kept: k, Name: f.Name, Base: Address(f.ID), Status: k.status, Hosts: hosts, Content: content, views: k.views, menu: k.menu, machines: seen, agents: known,
 		applied: k.applied, state: k.state, settled: k.acts, acts: acts, offers: k.known, access: access, person: h.who(r.Context(), f.ID), now: time.Now(), files: h.site.Files}
+	if p.away, err = h.away(r.Context(), f.ID); err != nil {
+		return nil, "", err
+	}
 	p.comes(r)
 	if p.Account != nil {
 		p.who, p.named = p.applied.Person(p.Account.Name)

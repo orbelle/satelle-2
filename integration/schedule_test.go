@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/orbelle/satelle/v2/internal/browsertest"
 	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
@@ -89,16 +90,23 @@ func TestAFactoryDoesItsRecurringWorkOnEachMachineAndAPersonHoldsIt(t *testing.T
 	w.await("each machine has done its own, and one of them that of the factory", func() bool {
 		return len(killed.lastRuns("dust")) == 2 && len(killed.lastRuns("audit")) == 1
 	})
-	w.await("the page shows the last run of each", func() bool {
-		runs := 0
+	view := func(name string) *browsertest.Page {
+		active := w.browser.Open(w.server + "/f/trial/")
+		return w.browser.Click(w.browser.Click(active, "Schedules 2"), name)
+	}
+	w.await("the view of each schedule lists its last runs", func() bool {
 		for _, name := range []string{"dust", "audit"} {
-			runs += strings.Count(w.item("/f/trial/machines?open=schedule-"+name).Body, "the last run, ended at")
+			runs := killed.lastRuns(name)
+			body := view(name).Body
+			if slices.ContainsFunc(runs, func(id string) bool { return !strings.Contains(body, `<tr class="row" id="s-`+id+`"`) }) {
+				return false
+			}
 		}
-		return runs == 3
+		return true
 	})
 
 	form := regexp.MustCompile(`(?s)<form class="filters" method="post" action="([^"]+)">(?:[^<]|<[^/]|</[^f])*?>Hold schedule dust</button>`)
-	page := w.item("/f/trial/machines?open=schedule-dust")
+	page := view("dust")
 	action := form.FindStringSubmatch(page.Body)
 	if action == nil {
 		t.Fatalf("the page offers no hold:\n%s", page.Body)

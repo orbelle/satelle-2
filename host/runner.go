@@ -341,9 +341,12 @@ func (f *Factory) script(ctx context.Context, a engine.Action) (_ *child, done f
 	if signIn, err = f.signsGhIn(); err != nil {
 		return nil, nil, false, err
 	}
-	if signIn != "" {
-		base = without(base, ghTokens)
-		s.env = append(s.env, "GH_CONFIG_DIR="+signIn)
+	switch {
+	case signIn != "":
+		base = ownHelper(without(base, ghTokens))
+		s.env = append(s.env, "GH_CONFIG_DIR="+signIn, gitSignIn+"="+signIn)
+	case len(s.config.Secrets) == 0:
+		base = asksServer(base)
 	}
 	for _, name := range a.Secrets {
 		value, err := f.read(ctx, name, s.config.Secrets[name])
@@ -372,9 +375,6 @@ func (f *Factory) script(ctx context.Context, a engine.Action) (_ *child, done f
 	scratch, err := os.MkdirTemp("", "satelle-")
 	if err != nil {
 		return nil, nil, false, err
-	}
-	if len(s.config.Secrets) == 0 {
-		base = asksServer(base)
 	}
 	commands := engine.Commands{Base: base, Env: s.env, Through: through, Work: f.workDir, Hide: veil,
 		Scripts: func(string) string { return filepath.Dir(scriptIn(s.substrate, a.Command)) }}

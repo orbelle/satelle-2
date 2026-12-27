@@ -1265,8 +1265,8 @@ to an end with `carried = "fail"`. The schedule is then listed for the orchestra
 `satelle status` and under Actions on the web and on the screen, until a later run passes or finds nothing. There is one entry for the schedule on a machine, however many runs failed. A person is asked
 only where the workflow says so: by a step or gate with `person`, an action, or a parked step with `for = "person"`.
 
-`satelle status`, the screen and the page Machines show each schedule with its last run, how that ended, and when the
-next is due. [RUN.md](RUN.md) says how one is started now or put on hold.
+`satelle status` and the screen show each schedule with its last run, how that ended, and when the next is due. The page
+Schedules shows each with when the next is due, and its view has every run that ended. [RUN.md](RUN.md) says how one is started now or put on hold.
 
 ### An agent that acts as the orchestrator
 
@@ -1339,8 +1339,8 @@ yields_after = "1h"
 | `epics.titles.NAME` | The title of the epic NAME, on one line. Without it the epic is shown by its name. |
 | `groups.name` | The name of a group of steps that is shown as one. |
 | `groups.steps` | Its steps. |
-| `groups.busy` | The number of items from which it is shown as busy. |
-| `groups.over` | The number of items from which it is shown as over. |
+| `groups.busy` | The number of items from which `satelle status` and the answer to an AI client show it as busy. It limits nothing, and the page Machines does not use it. |
+| `groups.over` | The number of items from which `satelle status` and the answer to an AI client show it as over. It limits nothing, and the page Machines does not use it. |
 | `groups.at_once` | How many items one machine works on at these steps at once. Without it there is no limit but the machine's. |
 
 A request is a story like any other, and the limit of [How many stories may wait](#how-many-stories-may-wait) holds for
@@ -2177,9 +2177,11 @@ files. These variables are set, and those that do not apply are empty or missing
 | `SATELLE_MOVE_BY` | For a gate on a route: who asked for the move. |
 | `SATELLE_MOVE_TO` | The step the move goes to. |
 | `SATELLE_MOVE_REASON` | The reason given for it. |
+| `SATELLE_GIT_SIGNIN` | On a machine that was started with `satelle worker --start` and `SATELLE_GIT_TOKEN`: a folder, removed when the command ends, from which Satelle signs git in for the command. It is for Satelle itself: a script calls git as usual, and neither reads nor prints what is in it. |
 
 Each secret that the step or gate lists is a variable of its own name. When the factory names any secret, a variable
 whose name looks like one (token, secret, key, password, credential) is taken out of the environment.
+`GIT_CONFIG_KEY_` with a number stays, because it names a setting of git.
 
 The script of a secret runs in the root of the factory with `SATELLE_SECRET`, the name of the secret, and prints the
 value. The commands an agent runs also find `SATELLE_SESSION`, the session they are in.

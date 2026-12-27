@@ -5,14 +5,20 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 )
 
-const sharedMemory = "/dev/shm"
+const (
+	sharedMemory = "/dev/shm"
+	hostsFile    = "hosts.yml"
+)
+
+type signedIn struct {
+	Token string `json:"oauth_token"`
+	User  string `json:"user"`
+}
 
 var ghTokens = []string{"GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"}
 
@@ -21,12 +27,11 @@ func (f *Factory) ghFolders() string {
 }
 
 func (f *Factory) signsGhIn() (dir string, err error) {
-	token := os.Getenv(gitToken)
-	from, err := url.Parse(os.Getenv("SATELLE_FACTORY_URL"))
-	if !f.role.started || token == "" || err != nil || from.Scheme != "https" || from.Hostname() == "" {
+	host, token := tokenOfWorker()
+	if !f.role.started || token == "" {
 		return "", nil
 	}
-	hosts, err := json.Marshal(map[string]map[string]string{strings.ToLower(from.Host): {"oauth_token": token, "user": "x-access-token"}})
+	hosts, err := json.Marshal(map[string]signedIn{host: {Token: token, User: asToken}})
 	if err != nil {
 		return "", err
 	}
@@ -36,7 +41,7 @@ func (f *Factory) signsGhIn() (dir string, err error) {
 	if err != nil {
 		return "", err
 	}
-	if err = errors.Join(os.WriteFile(filepath.Join(dir, "hosts.yml"), hosts, 0o600), os.WriteFile(filepath.Join(dir, "config.yml"), []byte("version: \"1\"\n"), 0o600)); err != nil {
+	if err = errors.Join(os.WriteFile(filepath.Join(dir, hostsFile), hosts, 0o600), os.WriteFile(filepath.Join(dir, "config.yml"), []byte("version: \"1\"\n"), 0o600)); err != nil {
 		os.RemoveAll(dir)
 		return "", err
 	}

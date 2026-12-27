@@ -37,7 +37,7 @@ func TestTheLoadOnMachinesIsOnlyTheBarsOfTheGroups(t *testing.T) {
 	w := walled(t, func(set *engine.Set) { set.Waiting = &engine.Waiting{Min: 9, Max: 9, Last: 1, Window: 1} })
 	w.crammed()
 	for _, path := range []string{plants, plants + "?above=1"} {
-		if got, want := words(between(w.page(path), "<h2>Load</h2>", "</section>")), "Atelier ████ 0 of 4, normal"; got != want {
+		if got, want := words(between(w.page(path), "<h2>Load</h2>", "</section>")), "Atelier 0"; got != want {
 			t.Errorf("%s shows as the load %q, and not %q", path, got, want)
 		}
 		w.hides(path, "three are enough", "waiting for room", "ready to start", "to start, and at most", "hard limit", "the machine is hot", "above the limit", "Haiku", "sto_3")
@@ -76,8 +76,8 @@ func TestMachinesListsEachMachineWithItsAliasInARowThatOpens(t *testing.T) {
 	w.has("the opened machine without an alias", words(w.opened("machine-5")), "omarchy-ann-agents")
 	active := w.page(home)
 	for _, c := range []struct{ key, name, alias, does string }{
-		{"machine-4", "omarchy-ann-nuc", "home", "2.3.32 prime"}, {"machine-5", "omarchy-ann-agents", "m5", "2.3.32 own"}, {"machine-6", "omarchy-ann-shed", "—", "2.3.32 lead"},
-		{"machine-7", "omarchy-ann-barn", "—", "2.3.32 lead"}, {"machine-8", "omarchy-ann-loft", "omarchy-ann-loft", "2.3.32 lead"}, {"machine-rem_comes", "rem_comes", "—", "— lead"},
+		{"machine-4", "omarchy-ann-nuc", "home", "2.3.32 prime"}, {"machine-5", "omarchy-ann-agents", "m5", "2.3.32 own"}, {"machine-6", "omarchy-ann-shed", "—", "2.3.32 worker"},
+		{"machine-7", "omarchy-ann-barn", "—", "2.3.32 worker"}, {"machine-8", "omarchy-ann-loft", "omarchy-ann-loft", "2.3.32 worker"}, {"machine-rem_comes", "rem_comes", "—", "— worker"},
 	} {
 		row := rowsOf(body)[c.key]
 		if got := words(row); !strings.HasPrefix(got, strings.Join([]string{c.name, c.alias, "—", "—", c.does, ""}, " ")) || strings.Contains(got, "takes") || strings.Contains(got, "of ann") || strings.Contains(got, "of bo") {
@@ -103,12 +103,60 @@ func TestMachinesListsEachMachineWithItsAliasInARowThatOpens(t *testing.T) {
 	w.has("an opened machine", w.openedAt(plants, "machine-4"), "Running settings", "State ", "Load ")
 }
 
+func TestTheRoleOfAMachineIsPrimeOrWorkerOrTheWordOfOneThatTakesLess(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.apply(func(set *engine.Set) { set.Remotes = map[string]engine.Remote{"far": {Most: 3, Tries: 1}} })
+	w.must(w.book.StartRemote("rem_comes", "far", "a story waits", engine.Actor{Name: "satelle", Kind: machine.Kind}))
+	want := map[string]string{"machine-rem_comes": "worker"}
+	for i, c := range []struct{ does, role string }{
+		{staff.Lead, "prime"}, {staff.Lead, "worker"}, {"", "worker"}, {staff.Work, "worker"}, {staff.Own, "own"}, {staff.Watch, "watch"}, {staff.Nothing, "nothing"},
+	} {
+		id := int64(i + 1)
+		w.source.hosts = append(w.source.hosts, cloud.Host{ID: id, Machine: fmt.Sprintf("box-%d", id), Does: c.does, Prime: i == 0, Serves: true, Seen: beaten})
+		want[fmt.Sprintf("machine-%d", id)] = c.role
+	}
+	for _, path := range []string{plants, standing} {
+		rows := rowsOf(w.page(path))
+		for key, role := range want {
+			if got := words(between(rows[key], `<td class="role" data-label="role">`, "</td>")); got != role {
+				t.Errorf("on %s the role of %s is %q, and not %q", path, key, got, role)
+			}
+		}
+	}
+}
+
+func TestTheViewOfAMachineSaysWhetherItIsPrimeOrCanBecomeIt(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	const can, cannot = "it can become prime", "it cannot become prime: only a machine that does lead can"
+	for _, c := range []struct {
+		host        cloud.Host
+		does, prime string
+	}{
+		{cloud.Host{Does: staff.Lead, Prime: true}, "lead", "it is prime now"},
+		{cloud.Host{Does: staff.Lead}, "lead", can},
+		{cloud.Host{}, "lead", can},
+		{cloud.Host{Does: staff.Lead, HandedBack: true}, "lead", can},
+		{cloud.Host{Does: staff.Work}, "work", cannot},
+		{cloud.Host{Does: staff.Own}, "own", cannot},
+		{cloud.Host{Does: staff.Watch}, "watch", cannot},
+		{cloud.Host{Does: staff.Nothing}, "nothing", cannot},
+		{cloud.Host{Does: staff.Work, Chose: staff.Lead, Principal: "bo"}, "work (lead was chosen, and bo has no right manage)", cannot},
+		{cloud.Host{Does: staff.Work, Prime: true}, "work", "it is prime now, and cannot become prime again: only a machine that does lead can"},
+	} {
+		c.host.ID, c.host.Machine, c.host.Serves = 7, "attic", true
+		w.source.hosts = []cloud.Host{c.host}
+		view, what := w.viewed(plants, "machine-7"), fmt.Sprintf("the view of %+v", c.host)
+		w.showsField(what, view, "Does", c.does)
+		w.showsField(what, view, "Prime", c.prime)
+	}
+}
+
 func TestMachinesIsReadInOneLookOnEveryScreen(t *testing.T) {
 	t.Parallel()
 	w := walled(t, func(set *engine.Set) {
 		set.Remotes = map[string]engine.Remote{"far": {Most: 3, Tries: 1}, "near": {Most: 1, Tries: 1}}
-		set.Workflows["sweeping"] = engine.Workflow{Name: "sweeping", Start: "sweep", Steps: map[string]engine.Step{"sweep": {Command: "sweep", Pass: "swept"}, "swept": {End: true}}}
-		set.Schedules = map[string]engine.Schedule{"dust": {Workflow: "sweeping", Every: engine.Duration(6 * time.Hour), On: engine.OnMachine, Repository: "attic"}}
 		set.Waiting = &engine.Waiting{Min: 9, Max: 9, Last: 1, Window: 1}
 	})
 	w.crammed()

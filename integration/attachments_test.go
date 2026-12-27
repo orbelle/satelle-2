@@ -3,6 +3,7 @@ package integration
 import (
 	"bytes"
 	"net/url"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -73,4 +74,26 @@ func TestAPictureThatIsPastedIntoAnAnswerReachesTheWorkThatGoesOn(t *testing.T) 
 	}
 	c.Open(w.server + "/f/trial/stories/" + id)
 	c.Wait("[...document.querySelectorAll('.came img')].some(e => (e.scrollIntoView(), e.complete && e.naturalWidth === 64))")
+
+	c.Run("document.querySelector('.came summary').focus()", nil)
+	c.Press("Enter")
+	c.Wait("document.querySelector('.came details').open")
+	c.Click(".came details button")
+	c.Wait("document.body.innerText.includes('taken away by ann at ') && !document.querySelector('.came img')")
+	if held := w.contents.Held(); len(held) != 0 {
+		t.Errorf("after the picture was taken away the store holds %d", len(held))
+	}
+	w.await("the ledger has it", func() bool {
+		return slices.ContainsFunc(m.log(), func(e entry) bool { return e.Item == id && e.Did == "attachment.removed" && e.Actor == "ann" })
+	})
+	c.Wait("document.body.innerText.includes('taken away by ann at ') && !document.body.innerText.includes('No machine has recorded it yet')")
+	answer := ""
+	for line := range strings.Lines(m.ok("log", id)) {
+		if strings.Contains(line, "with attachment") {
+			answer = strings.Fields(line)[0]
+		}
+	}
+	if said, err := m.satelle("attachment", answer, "image.png", filepath.Join(m.home, "again.png")); err == nil || !strings.Contains(said, "was taken away by ann") {
+		t.Errorf("the attachment of %q is given again: %v\n%s", answer, err, said)
+	}
 }

@@ -47,7 +47,10 @@ func (t tree) feed(ctx context.Context, stdin string, args ...string) (string, e
 	if t.index != "" {
 		cmd.Env = append(cmd.Env, "GIT_INDEX_FILE="+t.index)
 	}
-	cmd.Env = asksServer(append(cmd.Env, t.env...))
+	cmd.Env = append(cmd.Env, t.env...)
+	if _, token := givenToken(); token != "" || fromServer() {
+		cmd.Env = ownHelper(cmd.Env)
+	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	if t.holds != nil {

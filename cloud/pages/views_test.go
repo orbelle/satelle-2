@@ -172,10 +172,10 @@ func TestTheMenuHasActiveActionsAndStoriesAndNoStepQueueOrState(t *testing.T) {
 	}
 	w.equal("the work", textsOf(linksOf(lists[1])), "Active 2 / 1 / 2", "Actions 2", "Inbox 0", "Stories 8")
 	w.has("the numbers of Active in words", lists[1], `<span class="count" role="img" aria-label="for the operator: 2, running: 1, next: 2">`)
-	w.equal("the rest", textsOf(linksOf(lists[2])), "Performance 1", "Machines 1", "Agents 1", "Members")
+	w.equal("the rest", textsOf(linksOf(lists[2])), "Performance 1", "Workflows and tasks", "Machines 1", "Agents 1", "Members")
 	w.equal("the repositories", textsOf(linksOf(lists[3])), "Scriptorium 8")
 	w = newWorld(t)
-	w.equal("the menu of an empty factory", textsOf(viewsOf(w.page(home))), "Active 0 / 0 / 0", "Actions 0", "Inbox 0", "Stories 0", "Performance 1", "Members", "Scriptorium 0")
+	w.equal("the menu of an empty factory", textsOf(viewsOf(w.page(home))), "Active 0 / 0 / 0", "Actions 0", "Inbox 0", "Stories 0", "Performance 1", "Workflows and tasks", "Members", "Scriptorium 0")
 	w.shows(home, "No machine has been seen yet.")
 }
 
@@ -808,7 +808,7 @@ func TestAC14EveryViewAndEntryIsReachedWithoutScripts(t *testing.T) {
 			visited[todo[0]] = true
 			page := b.Open(todo[0])
 			for _, id := range entriesOf(page.Body) {
-				if !strings.HasPrefix(id, "repository-") {
+				if !strings.HasPrefix(id, "repository-") && !strings.HasPrefix(id, "workflow-") {
 					seen[id] = true
 				}
 			}
@@ -1047,11 +1047,11 @@ func (w *world) ends(id string, v engine.Verdict, answer, reason string) {
 	w.must(w.book.Do(w.next(id), machine, ""))
 }
 
-func TestTheMachinesPageShowsTheSchedulesAndStartsAndHoldsThem(t *testing.T) {
+func TestSchedulesHaveAPageOfTheirOwnWithTheirForms(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	const home = "/f/fac_1/machines"
-	w.hides(home, "Schedules")
+	const home, machines = "/f/fac_1/schedules", "/f/fac_1/machines"
+	w.hides(machines, "Schedules")
 	w.source.hosts = []cloud.Host{{ID: 4, Machine: "nuc", Prime: true, Serves: true}, {ID: 7, Machine: "box", Serves: true}}
 	w.apply(func(set *engine.Set) {
 		set.People = map[string][]string{"ann": {"patron"}, "bo": {}}
@@ -1061,11 +1061,23 @@ func TestTheMachinesPageShowsTheSchedulesAndStartsAndHoldsThem(t *testing.T) {
 			"dust":  {Workflow: "sweeping", Every: engine.Duration(6 * time.Hour), On: engine.OnMachine, Repository: "attic"},
 		}
 	})
+	body := w.page(home)
+	operations := between(between(body, `<nav class="views"`, "</nav>"), "<h2>Operations</h2>", "</ul>")
+	w.equal("the menu", textsOf(linksOf(operations)), "Performance 1", "Workflows and tasks", "Machines 2", "Schedules 2", "Members")
+	w.equal("the marked entry", markedOf(body), home)
+	w.equal("the rows", entriesOf(body), "schedule-audit", "schedule-dust")
+	if heads := words(between(body, "<thead>", "</thead>")); heads != "Schedule State When Next" {
+		t.Errorf("the columns are %q", heads)
+	}
+	if rows := entriesOf(w.page(machines)); len(rows) != 2 || slices.ContainsFunc(rows, func(key string) bool { return strings.HasPrefix(key, "schedule-") }) {
+		t.Errorf("the page Machines has the rows %q", rows)
+	}
+	w.hides(machines, "every 6h0m0s")
 	w.has("a schedule for the factory", words(w.line(home, "schedule-audit")), "audit waits at 02:30 Europe/Berlin 20")
 	w.has("a schedule for each machine", words(w.line(home, "schedule-dust")), "dust waits every 6h0m0s 20")
 	audit, dust := opens(home, "schedule-audit"), opens(home, "schedule-dust")
-	w.shows(audit, "Workflow sweeping", "Once for the factory", "The factory no run has ended the next at")
-	w.shows(dust, "Once for each machine", "box no run has ended the next at")
+	w.shows(audit, "Workflow sweeping", "Once for the factory", "The factory the next at", "No run has ended.")
+	w.shows(dust, "Once for each machine", "box the next at", "No run has ended.")
 	idle := w.starts("dust", "host 4", "host 4", "host 7")[0]
 	w.ends(idle, engine.Passed, engine.FoundNothing, "no dust")
 	fails := w.starts("dust", "host 7", "host 4", "host 7")[0]
@@ -1074,9 +1086,9 @@ func TestTheMachinesPageShowsTheSchedulesAndStartsAndHoldsThem(t *testing.T) {
 
 	w.has("a schedule whose task goes on", words(w.line(home, "schedule-audit")), "audit runs")
 	w.shows(audit, goes+" goes since")
-	w.shows(dust, "nuc "+idle+" the last run, ended at", "found nothing to do: no dust the next at", "box "+fails+" the last run, ended at", "failed: the broom broke")
+	w.shows(dust, "nuc the next at", "box the next at", "found nothing to do no dust nuc", "failed the broom broke box")
 	for _, id := range []string{idle, fails} {
-		if !strings.Contains(w.page(dust), `href="`+listed+"/"+id+`"`) {
+		if !strings.Contains(w.page(dust), `href="`+listed+"/"+id+"?in=") {
 			t.Errorf("the opened schedule does not lead to its run %s", id)
 		}
 	}

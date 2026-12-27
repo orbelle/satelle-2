@@ -122,9 +122,6 @@
 td.tone-running, td.tone-waiting, td.tone-held, td.tone-parked, td.tone-done { font-weight: 600; }
 .meter { font-family: var(--mono); letter-spacing: 1px; white-space: nowrap; }
 .seg-normal { color: var(--state-running); }
-.seg-busy { color: var(--state-waiting); }
-.seg-over { color: var(--state-held); }
-.seg-dim { color: var(--state-parked); opacity: 0.35; }
 .level { color: var(--muted); }
 
 tr.rollup-green > td:first-child { box-shadow: inset 4px 0 0 var(--state-running); }

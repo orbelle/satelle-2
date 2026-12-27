@@ -39,13 +39,13 @@ one machine and joins no server needs neither the sign-in nor a git remote.
 | A user | One with a home folder that it can write, and a temporary folder. Satelle keeps what belongs to the user in `~/.config/satelle`, or under `XDG_CONFIG_HOME`, and refuses a place inside a factory. |
 | A disk | A local one that takes file locks, and no network drive. It holds the factory, its repositories and a worktree for each item. |
 | Sign-in to the server | One of these: a person confirms it in the browser, for `satelle login URL` or `satelle login --device URL`; a key; or a pass together with its `SATELLE_REMOTE`. With a key the clock must be within one minute of the server's. See [Sign a machine in](RUN.md#sign-a-machine-in). |
-| Access to git | It clones and fetches the factory and each repository without a question. The address holds no sign-in: git asks its own credential helper, or uses an ssh key. A machine started with `satelle worker --start` needs neither where the server gives it its git tokens, see [Without a git token](RUN.md#without-a-git-token). An address for ssh needs the ssh client, which the worker image does not have, and the server of git must be known to it. A repository without a git remote is worked on by the prime only. |
+| Access to git | It clones and fetches the factory and each repository without a question. The address holds no sign-in: git asks its own credential helper, or uses an ssh key. A machine started with `satelle worker --start` needs neither for the git server of its factory when it is given `SATELLE_GIT_TOKEN`, or when the server gives it its git tokens, see [Without a git token](RUN.md#without-a-git-token). An address for ssh needs the ssh client, which the worker image does not have, and the server of git must be known to it. A repository without a git remote is worked on by the prime only. |
 | Addresses that it reaches | The server, over https unless it is on the machine itself; the address for machines, when the server names another one; and the git addresses of the factory and its repositories. Nothing has to come in. |
 
-`SATELLE_GIT_TOKEN` signs git in only where a credential helper hands it over. The worker image has such a helper, which
-gives it over https and only to the server of `SATELLE_FACTORY_URL`. A repository at another server needs an access of its
-own. On any other machine Satelle does not hand `SATELLE_GIT_TOKEN` to git: give git its access yourself, or start the
-worker without that variable where the server gives the tokens. While it is set, the server is not asked for one.
+On each machine that was started with `satelle worker --start`, Satelle gives `SATELLE_GIT_TOKEN` to git. It goes over
+https and only to the host of `SATELLE_FACTORY_URL`, and no credential helper is needed for it. A repository at another
+server needs an access of its own. While the variable is set, the server is not asked for a token. On a machine that was
+not started so, the variable does nothing for git: give git its access yourself.
 
 **Memory and disk.** Measured are the figures under [What loads a machine](#what-loads-a-machine), and the size of the
 worker image, see [In a container service](RUN.md#in-a-container-service). The least memory and the least disk that a

@@ -2,11 +2,14 @@ package host
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -195,5 +198,123 @@ func TestAnAgentGetsNoGitTokenOfTheServerAndAScriptDoes(t *testing.T) {
 	said, err := g.git("fill", "https", forge, "")
 	if holds(t, err, "an agent gets no git token of the server"); said != "" || g.asked.Load() != before {
 		t.Errorf("in the session of an agent git gets %q", said)
+	}
+}
+
+func TestGitInACommandOfAStartedWorkerSignsInWithItsTokenOnlyForTheHostOfTheFactory(t *testing.T) {
+	const token, own = "the-token-for-git-2718", "the-own-token-of-the-machine"
+	const from = "https://" + forge + "/acme/trial.git"
+	at := "https://" + forge
+	for name, c := range map[string]struct {
+		from             string
+		names, gate      bool
+		noToken, notHere bool
+		given, other     []string
+	}{
+		"a step, and the factory names secrets": {from: from, names: true, given: []string{at}, other: []string{"http://" + forge, "https://git.example", "https://git.example:443", "https://other.example:8443"}},
+		"a gate, and the factory names secrets": {from: from, names: true, gate: true, given: []string{at}, other: []string{"http://" + forge}},
+		"a step, and no secret is named":        {from: from, given: []string{at}, other: []string{"http://" + forge, "https://other.example:8443"}},
+		"a gate, and no secret is named":        {from: from, gate: true, given: []string{at}, other: []string{"http://" + forge}},
+		"an address in capitals":                {from: "https://Git.Example/acme/trial.git", names: true, given: []string{"https://git.example", "https://Git.Example", "https://GIT.EXAMPLE"}, other: []string{at}},
+		"over http":                             {from: "http://" + forge + "/acme/trial.git", names: true, other: []string{at, "http://" + forge}},
+		"over ssh":                              {from: "git@git.example:acme/trial.git", names: true, other: []string{"https://git.example"}},
+		"no token was given":                    {from: from, names: true, noToken: true, other: []string{at}},
+		"not started as a worker":               {from: from, names: true, notHere: true, other: []string{at}},
+		"not started, and no secret is named":   {from: from, notHere: true, other: []string{at}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			g := givesTokens(t)
+			t.Setenv("SATELLE_FACTORY_URL", c.from)
+			if !c.noToken {
+				t.Setenv(gitToken, token)
+			}
+			t.Setenv(gitCount, "1")
+			t.Setenv(gitKey+"0", "satelle.probe")
+			t.Setenv(gitValue+"0", "holds")
+			w := newTrial(t)
+			if c.names {
+				w.vault("echo x")
+			}
+			if !c.notHere {
+				w.starts(begun{})
+			}
+			told, asked := t.TempDir(), slices.Concat(c.given, c.other)
+			script := "printf %s \"${SATELLE_GIT_SIGNIN-}\" > '" + told + "/folder'\ngit config satelle.probe > '" + told + "/probe' || true\n"
+			for i, address := range asked {
+				protocol, host, _ := strings.Cut(address, "://")
+				script += fmt.Sprintf("printf 'protocol=%s\\nhost=%s\\n\\n' | GIT_TERMINAL_PROMPT=0 git credential fill > '%s/%d' 2>&1 || true\n", protocol, host, told, i)
+			}
+			w.edit("scripts/vet", "set -eu", "set -eu\n"+script+"exit 0")
+			git(t, w.Root, "commit", "--quiet", "-am", "Ask git")
+			w.apply()
+			w.story("sto_1", "child")
+			source, err := w.source()
+			must(t, err)
+			a := engine.Action{Item: "sto_1", Command: "vet", Source: source}
+			if c.gate {
+				a.Gate = "vet"
+			}
+			g.hasHelper("credential", `username=ann\npassword=`+own+`\n`)
+			if r := w.runner(w.command).Run(t.Context(), a); r.Verdict != engine.Passed {
+				t.Fatalf("%+v", r)
+			}
+			for i, address := range asked {
+				want := "username=ann\npassword=" + own + "\n"
+				if i < len(c.given) {
+					want = "username=x-access-token\npassword=" + token + "\n"
+				}
+				if said := read(t, told, strconv.Itoa(i)); !strings.Contains(said, want) {
+					t.Errorf("for %s git gets %q and not %q", address, said, want)
+				}
+			}
+			if n := g.asked.Load(); n != 0 {
+				t.Errorf("the server was asked %d times", n)
+			}
+			if got := read(t, told, "probe"); got != "holds\n" {
+				t.Errorf("a setting of git from the environment is %q in a command", got)
+			}
+			if folder := read(t, told, "folder"); (folder != "") != (len(c.given) != 0) || folder != "" && exists(folder) {
+				t.Errorf("the folder of the sign-in is %q, and is left: %v", folder, exists(folder))
+			}
+		})
+	}
+}
+
+func TestSatellesOwnGitSignsInWithTheTokenOfAStartedWorkerWithoutAHelper(t *testing.T) {
+	const token = "the-token-for-git-2718"
+	for name, c := range map[string]struct{ starting, started bool }{
+		"while it starts":         {starting: true},
+		"once it has started":     {started: true},
+		"not started as a worker": {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			g, root := givesTokens(t), t.TempDir()
+			t.Setenv(gitToken, token)
+			t.Setenv("SATELLE_FACTORY", root)
+			if c.starting {
+				must(t, Starting{Step: stepBring}.keep())
+			}
+			if c.started {
+				write(t, filepath.Join(root, folder, "runtime", startedFile), "{}")
+			}
+			given := c.starting || c.started
+			said, err := g.git("fill", "https", forge, "")
+			if (err == nil) != given || strings.Contains(said, "username=x-access-token\npassword="+token+"\n") != given {
+				t.Errorf("git gets %q, %v", said, err)
+			}
+			for _, other := range [][2]string{{"http", forge}, {"https", "git.example"}, {"https", "other.example:8443"}} {
+				if said, err := g.git("fill", other[0], other[1], ""); err == nil || strings.Contains(said+err.Error(), token) {
+					t.Errorf("for %s://%s git gets %q, %v", other[0], other[1], said, err)
+				}
+			}
+			told := g.hasHelper("credential", `username=ann\npassword=her-own\n`)
+			said, err = g.git("fill", "https", forge, "")
+			if must(t, err); strings.Contains(said, "password=her-own\n") == given || strings.Contains(told(), "does get\n") == given {
+				t.Errorf("beside a helper of the machine git gets %q", said)
+			}
+			if n := g.asked.Load(); n != 0 {
+				t.Errorf("the server was asked %d times", n)
+			}
+		})
 	}
 }

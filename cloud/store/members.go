@@ -149,9 +149,24 @@ func machineIn(ctx context.Context, q querier, account int64, factory string) (A
 
 func (a Access) Content(sum string) string { return fmt.Sprintf("%d/%s", a.id, sum) }
 
+var ErrNoContent = cloud.Refuse(http.StatusNotFound, "the server holds no such content")
+
 func (h *Hub) Content(ctx context.Context, who Machine, factory, sum string) (key string, err error) {
 	a, err := machineIn(ctx, h.pool, who.Account, factory)
-	return a.Content(sum), err
+	if err != nil {
+		return "", err
+	}
+	if !ledger.IsSHA256(sum) {
+		return "", ErrNoContent
+	}
+	var away bool
+	if err := h.pool.QueryRow(ctx, "SELECT EXISTS (SELECT FROM cloud.detached WHERE factory = $1 AND sha256 = $2) AND NOT "+stillHas, a.id, sum).Scan(&away); err != nil {
+		return "", err
+	}
+	if away {
+		return "", ErrNoContent
+	}
+	return a.Content(sum), nil
 }
 
 func (a Access) duties() []string {

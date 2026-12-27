@@ -250,7 +250,7 @@ func TestAMachineIsShortClosedAndWholeOpenAC2(t *testing.T) {
 		cloud.Host{ID: 13, Machine: "desk", Principal: "bo", Does: staff.Own, Chose: staff.Work, Serves: true, Offer: offers("2.3.32", "0123abcd", 2, 2, "")},
 		cloud.Host{ID: 14, Machine: "pad", Principal: "cy", Does: staff.Watch, Serves: true, Offer: offers("2.3.32", "0123abcd", 2, 2, "")})
 	for key, want := range map[string]string{
-		"machine-4": "lacks something m4 2.3.32 prime █ ░░░░░ 1 / 6 2h 10m", "machine-7": "m7 2.3.32 lead ░░ 0 / 2 3h 4m", "machine-9": "not serving m9 — lead — —", "machine-12": "m12 — lead — —",
+		"machine-4": "lacks something m4 2.3.32 prime █ ░░░░░ 1 / 6 2h 10m", "machine-7": "m7 2.3.32 worker ░░ 0 / 2 3h 4m", "machine-9": "not serving m9 — worker — —", "machine-12": "m12 — worker — —",
 		"machine-13": "m13 2.3.32 own ░░ 0 / 2 —", "machine-14": "m14 2.3.32 watch — —",
 	} {
 		if got := w.closed(key); got != want {
@@ -321,12 +321,12 @@ func TestAMachineThatDoesNotServeShowsNoPlacesOfAnOldOfferAC2(t *testing.T) {
 		offer        json.RawMessage
 		closed, load string
 	}{
-		{true, false, throttled, "m7 2.3.32 lead ░░░░░░ 0 / 6 3h 4m", "Places takes 2 of 6 Load cpu use 93.5%"},
-		{false, false, throttled, "not serving m7 2.3.32 lead — 3h 4m", "Load not reported"},
-		{true, true, throttled, "no answer m7 2.3.32 lead — 3h 4m", "Load not reported"},
-		{false, true, throttled, "no answer m7 2.3.32 lead — 3h 4m", "Load not reported"},
-		{false, false, json.RawMessage(`{"items":3}`), "not serving m7 — lead — 3h 4m", "Load not reported"},
-		{true, true, json.RawMessage(`{"items":3}`), "no answer m7 — lead — 3h 4m", "Load not reported"},
+		{true, false, throttled, "m7 2.3.32 worker ░░░░░░ 0 / 6 3h 4m", "Places takes 2 of 6 Load cpu use 93.5%"},
+		{false, false, throttled, "not serving m7 2.3.32 worker — 3h 4m", "Load not reported"},
+		{true, true, throttled, "no answer m7 2.3.32 worker — 3h 4m", "Load not reported"},
+		{false, true, throttled, "no answer m7 2.3.32 worker — 3h 4m", "Load not reported"},
+		{false, false, json.RawMessage(`{"items":3}`), "not serving m7 — worker — 3h 4m", "Load not reported"},
+		{true, true, json.RawMessage(`{"items":3}`), "no answer m7 — worker — 3h 4m", "Load not reported"},
 	} {
 		h := &w.source.hosts[1]
 		h.Serves, h.Gone, h.Offer = c.serves, c.gone, c.offer
@@ -341,7 +341,7 @@ func TestAMachineThatCannotWorkSaysSoAndWhyAC2(t *testing.T) {
 	t.Parallel()
 	w := busy(t)
 	w.source.hosts[1].Serves, w.source.hosts[1].Offer = false, json.RawMessage(`{"items":0,"cannot":"the commit is away"}`)
-	if got, want := w.closed("machine-7"), "cannot work m7 — lead — 3h 4m"; got != want {
+	if got, want := w.closed("machine-7"), "cannot work m7 — worker — 3h 4m"; got != want {
 		t.Errorf("AC2: the closed row says %q, and not %q", got, want)
 	}
 	open := w.opened("machine-7")
@@ -526,40 +526,61 @@ func TestThePageSaysMachineAndFallbackAC5(t *testing.T) {
 	w.shows(listed+"?open=sto_6", "Machine nuc (machine 4), since")
 }
 
-func TestTheLoadIsAMeterOfLightsAC6(t *testing.T) {
+func TestTheBoxLoadShowsHowTheWorkIsSpreadOverTheGroups(t *testing.T) {
 	t.Parallel()
-	const b = "█"
-	n := func(level string, blocks int) string {
-		return `<span class="seg-` + level + `">` + strings.Repeat(b, blocks) + `</span>`
-	}
+	const most = ", most of the work"
+	hidden := regexp.MustCompile(`<span class="meter" aria-hidden="true"><span class="[^"]*">[^<]*</span></span>`)
+	bar := func(blocks int) string { return strings.Repeat("█", blocks) }
 	for _, c := range []struct {
-		busy, over, items int
-		meter, says       string
+		attic, desk, press int
+		aside              bool
+		bars, says         [3]string
 	}{
-		{3, 5, 0, n("dim", 5), "0 of 5, normal"},
-		{3, 5, 2, n("normal", 2) + n("dim", 3), "2 of 5, normal"},
-		{3, 5, 4, n("normal", 2) + n("busy", 2) + n("dim", 1), "4 of 5, busy"},
-		{3, 5, 5, n("normal", 2) + n("busy", 2) + n("over", 1), "5 of 5, over"},
-		{3, 5, 7, n("normal", 2) + n("busy", 2) + n("over", 3), "7 of 5, over"},
-		{3, 0, 1, n("normal", 1) + n("dim", 2), "1 of 3, normal"},
-		{30, 40, 1, n("normal", 1) + n("dim", 14), "1 of 40, normal"},
-		{4, 40, 5, n("busy", 1) + n("dim", 14), "5 of 40, busy"},
-		{0, 0, 2, n("normal", 2), "2, normal"},
+		{says: [3]string{"0", "0", "0"}},
+		{desk: 1, bars: [3]string{"", bar(1), ""}, says: [3]string{"0", "1", "0"}},
+		{desk: 2, bars: [3]string{"", bar(2), ""}, says: [3]string{"0", "2" + most, "0"}},
+		{attic: 2, desk: 2, bars: [3]string{bar(2), bar(2), ""}, says: [3]string{"2", "2", "0"}},
+		{attic: 1, desk: 2, press: 1, bars: [3]string{bar(1), bar(2), bar(1)}, says: [3]string{"1", "2", "1"}},
+		{attic: 1, desk: 3, press: 1, bars: [3]string{bar(1), bar(3), bar(1)}, says: [3]string{"1", "3" + most, "1"}},
+		{attic: 1, desk: 30, bars: [3]string{bar(1), bar(15), ""}, says: [3]string{"1", "30" + most, "0"}},
+		{attic: 2, desk: 30, press: 30, bars: [3]string{bar(1), bar(15), bar(15)}, says: [3]string{"2", "30", "30"}},
+		{desk: 1, press: 1, aside: true, bars: [3]string{"", bar(1), bar(1)}, says: [3]string{"0", "1", "1"}},
 	} {
 		w := newWorld(t)
-		set, err := engine.Load("testdata/factory")
-		w.must(err)
-		set.Groups[0].Steps, set.Groups[0].Busy, set.Groups[0].Over = []string{"idea"}, c.busy, c.over
-		_, err = w.book.Apply(set, patron)
-		w.must(err)
-		for i := range c.items {
-			w.create(fmt.Sprintf("sto_%d", i), engine.Created{})
+		put := func(group string, items int, to func(id string)) {
+			for i := range items {
+				id := fmt.Sprintf("sto_%s_%d", group, i)
+				w.create(id, engine.Created{})
+				to(id)
+			}
 		}
-		body := w.page(home + "machines")
-		if !strings.Contains(body, `<span class="meter" aria-hidden="true">`+c.meter+`</span><small class="tone-`) || !strings.Contains(body, `">`+c.says+`</small>`) {
-			_, load, _ := strings.Cut(body, "<h2>Load</h2>")
-			load, _, _ = strings.Cut(load, "</section>")
-			t.Errorf("AC6: %d items with busy %d and over %d are shown as %s", c.items, c.busy, c.over, load)
+		put("attic", c.attic, w.toLimbo)
+		put("desk", c.desk, func(string) {})
+		put("press", c.press, w.toInking)
+		if c.aside {
+			put("held", 2, func(id string) { w.must(w.book.Pause(id, "", time.Time{}, "no paper", keeper)) })
+			put("ended", 2, func(id string) { w.must(w.book.Move(id, "binned", "", "no", patron)) })
+		}
+		var shown, text []string
+		for i, group := range []string{"Attic", "Desk", "Press"} {
+			shown = append(shown, strings.Fields(group+" "+c.bars[i]+" "+c.says[i])...)
+			text = append(text, group, c.says[i])
+		}
+		for _, limits := range [][2]int{{0, 0}, {1, 2}} {
+			w.apply(func(set *engine.Set) {
+				group := func(name, step string) engine.Group {
+					return engine.Group{Name: name, Steps: []string{step}, Busy: limits[0], Over: limits[1]}
+				}
+				set.Groups = []engine.Group{group("Attic", "limbo"), group("Desk", "idea"), group("Press", "inking")}
+			})
+			box := between(w.page(plants), "<h2>Load</h2>", "</section>")
+			at := fmt.Sprintf("%d, %d and %d items with busy %d and over %d", c.attic, c.desk, c.press, limits[0], limits[1])
+			if got, want := words(box), strings.Join(shown, " "); got != want {
+				t.Errorf("%s are shown as %q, and not %q", at, got, want)
+			}
+			if got, want := words(hidden.ReplaceAllString(box, "")), strings.Join(text, " "); got != want {
+				t.Errorf("%s read without the bars as %q, and not %q", at, got, want)
+			}
 		}
 	}
 }
@@ -678,7 +699,7 @@ func TestEachListOpensInABrowserAC8(t *testing.T) {
 				}
 				var lights string
 				c.Run(`(() => { const probe = document.createElement('i'); document.body.append(probe);
-					const bad = Object.entries({normal: 'running', busy: 'waiting', over: 'held', dim: 'parked'}).filter(([level, token]) => { probe.style.color = 'var(--state-' + token + ')';
+					const bad = Object.entries({normal: 'running', free: 'running'}).filter(([level, token]) => { probe.style.color = 'var(--state-' + token + ')';
 						return [...document.querySelectorAll('.seg-' + level)].some(e => getComputedStyle(e).color !== getComputedStyle(probe).color); }).join(' ');
 					probe.remove(); const meter = document.querySelector('.meter'); if (!meter) return bad; const s = getComputedStyle(meter); return bad + s.letterSpacing + (s.fontFamily.includes('mono') ? '' : ' not mono'); })()`, &lights)
 				if want := map[bool]string{true: "1px"}[path == home+"machines"]; lights != want {
@@ -799,8 +820,8 @@ func TestNoRowOfAListHoldsAButtonThatChangesSomething(t *testing.T) {
 		{home, w.rowAt(noServe), "Clear", "It is then gone for you"},
 		{needs, answer, "Take back", "The question is open again"},
 		{needs, "queue-monday", "Start monday", "The queue starts now"},
-		{plants, "schedule-dust", "Start schedule dust on home", "Its task is made now"},
-		{plants, "schedule-dust", "Hold schedule dust", "None is made after it until"},
+		{timetables, "schedule-dust", "Start schedule dust on home", "Its task is made now"},
+		{timetables, "schedule-dust", "Hold schedule dust", "None is made after it until"},
 		{plants, "machine-4", "Change", "what runs goes on"},
 		{plants, "remote-far", "Change", "is stopped once it has no work"},
 		{wanted, "s-sto_90", "Decline", "whoever asked reads the reason"},

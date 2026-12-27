@@ -83,7 +83,7 @@ People can add files to their answers with all of these, and cannot without one 
 
   SATELLE_SERVER_ATTACHMENTS_BUCKET             the private bucket that holds the files, at a store that speaks the protocol of S3
   SATELLE_SERVER_ATTACHMENTS_ENDPOINT           the address of that store
-  SATELLE_SERVER_ATTACHMENTS_ACCESS_KEY_ID      the name of a key that may read and write in the bucket
+  SATELLE_SERVER_ATTACHMENTS_ACCESS_KEY_ID      the name of a key that may read, write and delete in the bucket
   SATELLE_SERVER_ATTACHMENTS_SECRET_ACCESS_KEY  its secret
 
 All or none of these, for requests from Slack:

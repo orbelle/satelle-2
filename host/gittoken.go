@@ -3,11 +3,14 @@ package host
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -18,6 +21,7 @@ import (
 const (
 	GivesGit = "git-credential"
 
+	gitSignIn = "SATELLE_GIT_SIGNIN"
 	gitCount  = "GIT_CONFIG_COUNT"
 	gitKey    = "GIT_CONFIG_KEY_"
 	gitValue  = "GIT_CONFIG_VALUE_"
@@ -26,7 +30,40 @@ const (
 )
 
 func fromServer() bool {
-	return os.Getenv("SATELLE_SERVER") != "" && os.Getenv("SATELLE_FACTORY_URL") != "" && os.Getenv(gitToken) == ""
+	return os.Getenv("SATELLE_SERVER") != "" && os.Getenv("SATELLE_FACTORY_URL") != "" && os.Getenv(gitToken) == "" && os.Getenv(gitSignIn) == ""
+}
+
+func startedHere() bool {
+	if _, is := StillStarting(); is {
+		return true
+	}
+	root := os.Getenv("SATELLE_FACTORY")
+	return root != "" && exists((&Factory{Root: root}).runtime(startedFile))
+}
+
+func tokenOfWorker() (host, token string) {
+	from, err := url.Parse(os.Getenv("SATELLE_FACTORY_URL"))
+	if token = os.Getenv(gitToken); token == "" || err != nil || from.Scheme != "https" || from.Hostname() == "" {
+		return "", ""
+	}
+	return strings.ToLower(from.Host), token
+}
+
+func givenToken() (host, token string) {
+	if dir := os.Getenv(gitSignIn); dir != "" {
+		var hosts map[string]signedIn
+		data, err := os.ReadFile(filepath.Join(dir, hostsFile))
+		if err != nil || json.Unmarshal(data, &hosts) != nil {
+			return "", ""
+		}
+		for host, s := range hosts {
+			return host, s.Token
+		}
+	}
+	if !startedHere() {
+		return "", ""
+	}
+	return tokenOfWorker()
 }
 
 func valueIn(env []string, name string) (value string) {
@@ -48,9 +85,16 @@ func gitSettings(env []string) (n int, ok bool) {
 }
 
 func asksServer(env []string) []string {
+	if !fromServer() {
+		return env
+	}
+	return ownHelper(env)
+}
+
+func ownHelper(env []string) []string {
 	program, err := os.Executable()
 	n, ok := gitSettings(env)
-	if !fromServer() || err != nil || !ok {
+	if err != nil || !ok {
 		return env
 	}
 	own := "!'" + strings.ReplaceAll(program, "'", `'\''`) + "' " + GivesGit
@@ -77,6 +121,11 @@ func otherHelpers(ctx context.Context, does, asked string) (string, error) {
 	cmd.Stdin = strings.NewReader(asked)
 	out, err := cmd.Output()
 	return string(out), err
+}
+
+func handsToken(out io.Writer, token string) error {
+	_, err := fmt.Fprintf(out, "username=%s\npassword=%s\n", asToken, token)
+	return err
 }
 
 func GitCredential(ctx context.Context, args []string, in io.Reader, out io.Writer) error {
@@ -110,6 +159,9 @@ func GitCredential(ctx context.Context, args []string, in io.Reader, out io.Writ
 	default:
 		return nil
 	}
+	if host, token := givenToken(); token != "" && said["protocol"] == "https" && strings.EqualFold(said["host"], host) {
+		return handsToken(out, token)
+	}
 	if signed, err := otherHelpers(ctx, "fill", asked); err == nil {
 		_, err := io.WriteString(out, signed)
 		return err
@@ -132,8 +184,7 @@ func GitCredential(ctx context.Context, args []string, in io.Reader, out io.Writ
 	case "":
 		return errors.New("the server does not say which address its git token is for, so it is not used: it needs a newer satelle-server")
 	case said["host"]:
-		_, err := fmt.Fprintf(out, "username=%s\npassword=%s\n", asToken, given.Token)
-		return err
+		return handsToken(out, given.Token)
 	}
 	return fmt.Errorf("the server gives a git token for %s, and none for %s", given.Host, said["host"])
 }

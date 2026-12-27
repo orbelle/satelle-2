@@ -40,16 +40,21 @@ const (
 	noLonger = "It is not asked any more."
 )
 
-var kindQueue = strings.TrimSuffix(queueKey(""), "-")
+var (
+	kindQueue    = strings.TrimSuffix(queueKey(""), "-")
+	kindWorkflow = strings.TrimSuffix(workflowKey(""), "-")
+)
 
 var kindsOf = map[string][]string{
-	atMachines:    {kindMachine, kindRemote, kindSchedule},
+	atMachines:    {kindMachine, kindRemote},
+	atSchedules:   {kindSchedule},
 	atAgents:      {kindAgent},
 	atMembers:     {kindMember, kindInvitation},
 	atSlack:       {kindChannel},
 	atEpics:       {kindEpic},
 	atPerformance: {kindRepository},
 	atQueues:      {kindQueue},
+	atWorkflows:   {kindWorkflow},
 }
 
 type address struct {
@@ -89,12 +94,12 @@ func addressed(path string, q url.Values) address {
 func viewAt(at, key string) string { return at + "/" + url.PathEscape(key) }
 
 func (k *kept) isList(path string) bool {
-	if slices.Contains([]string{"", atActions, atInbox, atProcess, atStories, atMachines, atAgents, atStatus, atMembers, atSlack, atEpics, atPerformance}, path) {
+	if slices.Contains([]string{"", atActions, atInbox, atProcess, atStories, atMachines, atSchedules, atAgents, atStatus, atMembers, atSlack, atEpics, atPerformance, atWorkflows}, path) {
 		return true
 	}
 	at, key, _ := strings.Cut(path, "/")
 	key, err := url.PathUnescape(key)
-	return at == atEpics && err == nil && viewAt(at, key) == path && k.epicOf(key) != nil
+	return err == nil && viewAt(at, key) == path && (at == atEpics && k.epicOf(key) != nil || at == atSchedules && k.hasSchedule(key))
 }
 
 func (k *kept) listIn(text string) (address, bool) {
@@ -260,7 +265,9 @@ func (p page) spotsOf(list address) (all []spot) {
 	case atMachines:
 		_, content, _ := plants(k, r)
 		q := p.as(list, content)
-		return rows(q.Machines(), q.Remotes(), q.Timetable())
+		return rows(q.Machines(), q.Remotes())
+	case atSchedules:
+		return rows(p.as(list, nil).Timetable())
 	case atStatus:
 		q := p.as(list, nil)
 		return rows(q.MachineStatus(), q.AgentStatus())
@@ -271,6 +278,9 @@ func (p page) spotsOf(list address) (all []spot) {
 	case atPerformance:
 		_, content, _ := performance(k, r)
 		return rows(p.as(list, content).Performance())
+	case atWorkflows:
+		q := p.as(list, nil)
+		return rows(q.Flows(), q.Tasks())
 	}
 	switch c := p.Content.(type) {
 	case people:
@@ -283,9 +293,13 @@ func (p page) spotsOf(list address) (all []spot) {
 			return p.spotsOf(list)
 		}
 	}
-	if at, key, _ := strings.Cut(list.path, "/"); at == atEpics {
-		key, _ = url.PathUnescape(key)
+	at, key, _ := strings.Cut(list.path, "/")
+	key, _ = url.PathUnescape(key)
+	switch at {
+	case atEpics:
 		return k.spots(k.epicOf(key).open)
+	case atSchedules:
+		return requests(k.ranOf(strings.TrimPrefix(key, scheduleKey(""))))
 	}
 	return nil
 }
@@ -370,6 +384,9 @@ func (p page) opened() error {
 		if _, id, ok := nested(key); ok {
 			key = id
 		}
+		if list.path == atMachines && strings.HasPrefix(key, scheduleKey("")) {
+			return elsewhere(p.Base + viewAt(atSchedules, key))
+		}
 		path := ""
 		if i := slices.IndexFunc(all, func(s spot) bool { return s.value == key }); i >= 0 {
 			path = all[i].path
@@ -421,6 +438,7 @@ type item struct {
 	Remove   *removal
 	Member   *member
 	Settings []settings
+	Drawing  []drawn
 }
 
 func thingAt(at, key string, list any) (thing, bool) {
@@ -501,6 +519,10 @@ func (p page) shown(t thing) *item {
 			found = true
 			v.Title = t.name
 			p.showRepository(v, t.name)
+		}
+	case kindWorkflow:
+		if _, found = p.kept.rules().Workflows[t.name]; found {
+			p.showWorkflow(v, t.name)
 		}
 	case kindTrouble:
 		id, _ := strconv.ParseUint(t.name, 10, 64)

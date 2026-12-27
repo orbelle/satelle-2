@@ -185,11 +185,12 @@ func (m machine) places() cell {
 		}
 	}
 	c.Text = fmt.Sprintf("%d / %d", taken, places)
-	c.Lights = load{Items: min(taken, places), Full: places, State: "normal"}.Meter()
-	for i, l := range c.Lights {
-		if l.Level == "dim" {
-			c.Lights[i] = lit{"free", strings.ReplaceAll(l.Blocks, light, free)}
-		}
+	on := scaled(min(taken, places), places)
+	if on != 0 {
+		c.Lights = append(c.Lights, lit{"normal", strings.Repeat(light, on)})
+	}
+	if off := min(places, lights) - on; off != 0 {
+		c.Lights = append(c.Lights, lit{"free", strings.Repeat(free, off)})
 	}
 	return c
 }
@@ -264,6 +265,9 @@ func (p page) facts(m machine) []cell {
 	if runs := m.Host.Runs(); runs != nil {
 		version = strings.TrimPrefix(runs.Version, "v")
 	}
+	if m.TakesAny() {
+		role = badge("", "worker")
+	}
 	if m.Prime {
 		role = badge(toneGood, "prime")
 	}
@@ -311,7 +315,7 @@ func (p page) machine(h machine) []field {
 	if fields = append(fields, p.remote(h.Remote)...); signed != "" {
 		fields = append(fields, field{Label: "Signed in by", Text: signed})
 	}
-	fields = append(fields, []field{{Label: "Does", Text: h.DoesNow()}, {Label: "Version", List: version}}...)
+	fields = append(fields, []field{{Label: "Does", Text: h.DoesNow()}, {Label: "Prime", Text: h.primacy()}, {Label: "Version", List: version}}...)
 	if takes := h.takes(); takes != "" {
 		fields = append(fields, field{Label: "Places", Text: takes})
 	}
@@ -323,6 +327,19 @@ func (p page) machine(h machine) []field {
 		fields = append(fields, field{Label: "Role", Text: "handed the role back"})
 	}
 	return append(fields, field{Label: "Last seen", At: h.Seen, Seen: h.ID})
+}
+
+func (m machine) primacy() string {
+	const only = ": only a machine that does lead can"
+	switch {
+	case m.Prime && m.Leads():
+		return "it is prime now"
+	case m.Prime:
+		return "it is prime now, and cannot become prime again" + only
+	case m.Leads():
+		return "it can become prime"
+	}
+	return "it cannot become prime" + only
 }
 
 func (m machine) measured() string {
@@ -488,28 +505,20 @@ func (l load) level(items int) string {
 	return "normal"
 }
 
-func (l load) Meter() (all []lit) {
-	places := max(l.Full, l.Items)
-	blocks, on := min(places, lights), l.Items
-	if places > lights {
-		on = l.Items * lights / places
-		if l.Items != 0 {
-			on = max(on, 1)
-		}
+func scaled(n, top int) int {
+	if n == 0 || top <= lights {
+		return n
 	}
-	for n := range blocks {
-		level := "dim"
-		switch {
-		case n+1 == on:
-			level = l.State
-		case n < on:
-			level = l.level((n + 1) * places / blocks)
-		}
-		if last := len(all) - 1; last >= 0 && all[last].Level == level {
-			all[last].Blocks += light
-		} else {
-			all = append(all, lit{level, light})
-		}
+	return max(n*lights/top, 1)
+}
+
+func spread(all []load) {
+	highest, total := 0, 0
+	for _, l := range all {
+		highest, total = max(highest, l.Items), total+l.Items
 	}
-	return all
+	for i, l := range all {
+		all[i].Bar = strings.Repeat(light, scaled(l.Items, highest))
+		all[i].Most = l.Items >= 2 && l.Items > total-l.Items
+	}
 }

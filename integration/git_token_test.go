@@ -58,12 +58,30 @@ func oneAddress(t *testing.T, secure, plain func() string) (address string) {
 	return l.Addr().String()
 }
 
+type lineWatch struct {
+	mu     sync.Mutex
+	seen   bool
+	leaked string
+}
+
+func (l *lineWatch) looks(address, token string) {
+	lines, _ := filepath.Glob("/proc/[0-9]*/cmdline")
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, at := range lines {
+		text, _ := os.ReadFile(at)
+		line := strings.ReplaceAll(string(text), "\x00", " ")
+		l.seen = l.seen || strings.Contains(line, "remote-https") && strings.Contains(line, address)
+		if strings.Contains(line, token) {
+			l.leaked = line
+		}
+	}
+}
+
 type forge struct {
 	*githubtest.GitHub
+	lineWatch
 	address string
-	mu      sync.Mutex
-	seen    bool
-	leaked  string
 }
 
 func (f *forge) good(token string) bool {
@@ -71,17 +89,7 @@ func (f *forge) good(token string) bool {
 	if permissions["contents"] != "write" || !ends.After(time.Now()) {
 		return false
 	}
-	lines, _ := filepath.Glob("/proc/[0-9]*/cmdline")
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	for _, at := range lines {
-		text, _ := os.ReadFile(at)
-		line := strings.ReplaceAll(string(text), "\x00", " ")
-		f.seen = f.seen || strings.Contains(line, "remote-https") && strings.Contains(line, f.address)
-		if strings.Contains(line, token) {
-			f.leaked = line
-		}
-	}
+	f.looks(f.address, token)
 	return true
 }
 

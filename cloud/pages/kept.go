@@ -567,7 +567,8 @@ type load struct {
 	Over  int
 	Full  int
 	State string
-	Tone  string
+	Bar   string
+	Most  bool
 }
 
 func (k *kept) summary(due []engine.Action) status {
@@ -647,6 +648,7 @@ func (k *kept) summary(due []engine.Action) status {
 		for _, g := range set.Groups {
 			s.Load = append(s.Load, k.load(g))
 		}
+		spread(s.Load)
 	}
 	return s
 }
@@ -696,6 +698,5 @@ func (k *kept) load(g engine.Group) load {
 		}
 	}
 	l.State = l.level(l.Items)
-	l.Tone = map[string]string{"normal": "running", "busy": "waiting", "over": "held"}[l.State]
 	return l
 }

@@ -270,7 +270,7 @@ func (p page) sent(a cloud.Act) sent {
 	if settled && p.Known(e.Subject) {
 		s.Item = e.Subject
 	}
-	s.Came = p.attached(a.ID, p.state.Items[e.Subject], e.Sequence, a.Attachments)
+	s.Came = p.attached(a, p.state.Items[e.Subject], e.Sequence)
 	if a.What == cloud.ActReply {
 		p.answers(&s, e.Sequence)
 		p.reply(&s, e.Sequence)
@@ -476,7 +476,7 @@ func (h *Pages) change(do func(ctx context.Context, factory string, r *http.Requ
 			return
 		}
 		if sees && r.PostFormValue("what") == cloud.ActSchedule {
-			http.Redirect(w, r, sameView(r, Address(f.ID)+viewAt(atMachines, scheduleKey(r.PostFormValue("about")))), http.StatusSeeOther)
+			http.Redirect(w, r, sameView(r, Address(f.ID)+viewAt(atSchedules, scheduleKey(r.PostFormValue("about")))), http.StatusSeeOther)
 			return
 		}
 		if sees && r.PostFormValue("what") == cloud.ActDecline {

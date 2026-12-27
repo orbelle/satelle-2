@@ -132,7 +132,7 @@ func (w *world) holdsWhatAWorkerNeeds(image imagetest.Image) {
 			t.Errorf("%s is no program that each user can run: its kind is %q and its mode %o", name, f.Kind, f.Mode)
 		}
 	}
-	for name, part := range map[string]string{"etc/gitconfig": "[credential]", "etc/ssl/certs/ca-certificates.crt": "BEGIN CERTIFICATE"} {
+	for name, part := range map[string]string{"etc/gitconfig": "[user]", "etc/ssl/certs/ca-certificates.crt": "BEGIN CERTIFICATE"} {
 		if !strings.Contains(image.Files[name].Text, part) {
 			t.Errorf("%s of the image holds no %s", name, part)
 		}
@@ -463,7 +463,15 @@ func TestAMachineWithNobodyPresentBecomesAWorkerDoesAStoryAndLeaves(t *testing.T
 	}))
 	t.Cleanup(tools.Close)
 	statuses := make(chan string, 8)
-	repositories, downloads := gateTo(t, gitHost(t, w.remotes, func(token string) bool { return token == gitToken }, statuses).Listener.Addr().String()), gateTo(t, tools.Listener.Addr().String())
+	watch := &lineWatch{}
+	host := gitHost(t, w.remotes, func(token string) bool {
+		if token != gitToken {
+			return false
+		}
+		watch.looks("/child.git", token)
+		return true
+	}, statuses)
+	repositories, downloads := gateTo(t, host.Listener.Addr().String()), gateTo(t, tools.Listener.Addr().String())
 	gitURL, toolURL := "https://"+repositories.address, "https://"+downloads.address
 	tool := func(name, file, more string) string {
 		return fmt.Sprintf("[tools.%s]\nurl = \"%s/%s\"\nsha256 = \"%x\"\n%s\n", name, toolURL, file, sha256.Sum256([]byte(files[file])), more)
@@ -477,16 +485,17 @@ func TestAMachineWithNobodyPresentBecomesAWorkerDoesAStoryAndLeaves(t *testing.T
 	m := w.machine("laptop", w.newer)
 	m.makeChild()
 	m.makeFactory("trial", map[string]string{
-		"satelle.toml": "name = \"trial\"\n[machine]\nitems = 1\n[repositories.child]\npath = \"../child\"\nbranch = \"main\"\nurl = \"" + gitURL + "/child.git\"\n[people]\nann = [\"owner\"]\n",
+		"satelle.toml": "name = \"trial\"\n[machine]\nitems = 1\n[repositories.child]\npath = \"../child\"\nbranch = \"main\"\nurl = \"" + gitURL + "/child.git\"\n[secrets.OTHER]\ncommand = \"other\"\n[people]\nann = [\"owner\"]\n",
 		"agents.toml": "[agents.coder]\nprogram = \"claude\"\nmodel = \"one\"\nfamily = \"one\"\nlimit = \"2h\"\nsign_in = [\"CODER_KEY\"]\n" +
 			"[agents.reader]\nprogram = \"grok\"\nmodel = \"two\"\nfamily = \"two\"\nlimit = \"2h\"\nsign_in = [\"READER_KEY\"]\n",
 		"tools.toml":           tool("claude", "claude", "version = \"7.1\"") + tool("grok", "grok.tar.gz", "version = \"7.1\"\nbin = [\"grok-7.1/bin/grok\"]") + tool("quill", "quill", "version = \"3.2\"\ncheck = [\"version\"]") + tool("gh", "gh", "version = \"2.108.0\""),
 		"workflows/small.toml": flow("small", "command = \"work\"\ngates = [\"seen\"]"),
 		"workflows/held.toml":  flow("held", "command = \"hold\""),
 		"workflows/rules.toml": "[gates.seen]\nreview = \"do\"\nagents = [\"reader\"]\n[[workflows.rule]]\nworkflow = \"held\"\ncategory = \"held\"\n[[workflows.rule]]\nworkflow = \"small\"\n",
-		"scripts/work": "#!/bin/sh\nset -e\n" + asksGh + "echo \"signed in with $signed\"\ntest -e \"made-$SATELLE_ITEM\"\nquill > written\ngit add written\ngit commit --quiet -m written\ngit push --quiet origin HEAD:refs/heads/by-the-step\n" +
+		"scripts/work": "#!/bin/sh\nset -e\n" + asksGh + "echo \"signed in with $signed\"\ntest -e \"made-$SATELLE_ITEM\"\nquill > written\ngit add written\ngit commit --quiet -m written\ngit fetch --quiet origin main\ngit push --quiet origin HEAD:refs/heads/by-the-step\n" +
 			"gh api --hostname " + repositories.address + " --method POST \"repos/team/child/statuses/$(git rev-parse HEAD)\" -f state=success -f context=trial\n",
-		"scripts/hold": "#!/bin/sh\nset -e\n" + asksGh + "test -e \"made-$SATELLE_ITEM\"\nwhile test ! -e \"$HOME/open\"; do sleep 0.1; done\n",
+		"scripts/other": "#!/bin/sh\necho a-secret-of-the-factory\n",
+		"scripts/hold":  "#!/bin/sh\nset -e\n" + asksGh + "test -e \"made-$SATELLE_ITEM\"\nwhile test ! -e \"$HOME/open\"; do sleep 0.1; done\n",
 	})
 	m.login()
 	m.ok("join", "--as", "lead", "--no-service")
@@ -569,6 +578,12 @@ func TestAMachineWithNobodyPresentBecomesAWorkerDoesAStoryAndLeaves(t *testing.T
 			t.Errorf("%s is on the disk:\n%s", name, files)
 		}
 	}
+
+	watch.mu.Lock()
+	if !watch.seen || watch.leaked != "" {
+		t.Errorf("git was seen at work: %v, and this command line holds the token: %q", watch.seen, watch.leaked)
+	}
+	watch.mu.Unlock()
 
 	w.stop(first.Program)
 	w.await("nothing of the worker runs", func() bool { return len(testutil.ProcessesUnder(first.root)) == 0 })

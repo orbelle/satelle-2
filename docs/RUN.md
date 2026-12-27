@@ -353,8 +353,11 @@ says it without the question, as a script has to:
   steps that test its criteria do not run on a machine of theirs, unless they have
   `manage`. When no other machine can, the story waits, and `satelle status` says so.
 - `satelle status` and the screen show whose each machine is and what it does. On the
-  page Machines the column Role says what it does, and the view of a machine names the
-  account in Signed in by.
+  pages Machines and Status the column Role has one of the words `prime`, `worker`, `own`,
+  `watch` and `nothing`. A `worker` is each machine that does `lead` or `work` and is not
+  prime, also one that has not joined yet. The view of a machine that has joined names the
+  account in Signed in by, has the word of `satelle join` at Does, and says at Prime
+  whether it is prime now, can become prime or cannot.
 - The orchestrator is not one of the four. It is a session of an agent in the shell
   of a person, with the right `change`, and works from any machine that has joined. It
   may also [change how much runs](#change-how-much-runs).
@@ -673,8 +676,8 @@ satelle schedule hold tidy "the disk of nuc is replaced"
 satelle schedule unhold tidy
 ```
 
-- A person of the factory or the orchestrator does this. The page Machines has
-  the same acts, and so does an AI client. "Schedules" in
+- A person of the factory or the orchestrator does this. The page Schedules has
+  the same acts, in the view of each schedule, and so does an AI client. "Schedules" in
   [The files of a factory](SUBSTRATE.md) says how one is written.
 - `start` prints the ID of each task that it starts. For a schedule with a task
   on each machine that is one for each machine that serves and has none going;
@@ -724,8 +727,9 @@ A factory opens on Active. On a wide screen the menu stands on the left:
   apart. See "Ask for a change of the process"
 - Stories, with how many are open. Tasks are not counted
 - under the heading Operations: Epics, in a factory that names them, Performance, with
-  the number of its repositories, Machines and Agents once one is known, and Members
-  for those who may manage the factory
+  the number of its repositories, Workflows and tasks, Machines and Agents once one is known,
+  Schedules with their number, in a factory that has some, and Members for those who may manage
+  the factory
 - under the heading Repos: each repository that the applied substrate names, in its order, and
   the one of the factory itself last. The number is that of its open stories, without tasks, and
   one with none has a 0. A story without a repository belongs to the one of the factory. That
@@ -786,11 +790,16 @@ these views, by the first that holds:
 7. A view for each queue.
 8. Waiting: the rest. An item whose answer waits for the machine that is prime is here too.
 
-Machines starts with the applied commit and the load of the groups, a bar for each with its
-count and its state. Its table has a line for each machine: Machine, Alias, Type, Max stories,
+Machines starts with the applied commit and the box Load, which shows how the work in progress is spread. It has a line
+for each group of the factory, in the order of the factory, with a bar and the number of items in progress there, without
+those on hold. All bars have one scale, so groups with the same number have bars of the same length. No number is a limit.
+A group that holds at least two items, and more than all the other groups together, has the words `most of the work`.
+
+The table of Machines has a line for each machine: Machine, Alias, Type, Max stories,
 Version, Role, Places and Last seen. Type is `balanced` or `dedicated`. Max stories is how many it takes at most, or `dynamic`
 where its load decides. Both are the values in force, wherever they were changed, and a dash for a machine that has not
-joined yet, and until the prime has taken over the values of the files. The role is `prime`, or what the machine does. The alias is the word behind the @ in names such as
+joined yet, and until the prime has taken over the values of the files. The role is `prime`, `worker`, or the word of a machine
+that takes less, see [what a machine does](#sign-a-machine-in). The alias is the word behind the @ in names such as
 `code@home`: the alias that the factory gives the machine, or else `m` and its number in the factory, as in `m53`. A dash
 stands there only where a machine is shown with its full name, and for a remote that has not joined yet. A click on a line, or Enter on its name, opens the machine
 with its two [running settings](#change-how-much-runs), max stories and the type: the value in force, where it comes
@@ -802,11 +811,18 @@ holds a machine back is in its view, at Load. How many stories wait to start and
 backlog is full are in `satelle status`. Under the table each remote has a line: its name, on
 or off, how many of its machines there are, and its limit. Its view says who or what switched it off
 and when, and there it is switched on or off and given another limit.
-Below them is a row for each schedule, with whether it waits, runs or is on hold, when it is due and
-the next time. Its view has the run that goes and the last one of each machine or of the factory, how
-that ended, and the forms to start it, put it on hold and take it off. After one of them you
-are in that view again, with what was sent. A task that found nothing to do is in no view: the last
-run links to it. The search looks through all views, and also through what the view of an item says of what runs, why it waits, the
+
+Schedules, in a factory that has some, has a row for each: Schedule, State, When and Next. The state says whether it
+waits, runs or is on hold, When how often or at what time it runs, and Next the next time, or that it is due. When a
+schedule runs, and what, is set in the files of the factory, and no page changes that. The view of a schedule has the
+run that goes and the next time, for each machine or for the factory, and the forms to start it, put it on hold and take
+it off. After one of them you are in that view again, with what was sent. Below them is the list of the runs that ended,
+the newest first, also those that found nothing to do. Each has a link to its task, when it began and ended, how it
+ended, the reason, and the machine. A dash stands for a reason that was not given, and for the machine where the run was one for the
+factory. The list has 25 runs at once, and Older and Newer lead to the others. An address of the view under Machines,
+from before, leads to the one under Schedules. A task that found nothing to do is in no view of the page Stories.
+
+The search looks through all views, and also through what the view of an item says of what runs, why it waits, the
 question, a message and an answer. When a word is there and not in the title or the ID of the row, a line below the
 title says in which part, as in `found in: Why it waits`. A click on a category or a tag of an item opens Stories
 with that filter. In a tag that names an item, the click for that is on the topic, as the ID copies.
@@ -860,8 +876,8 @@ one line with five places, always in this order and at the same left edges, and 
 
 A screen reader hears the name of each place. The state is a plain word without a frame, and one that says a fault keeps
 its mark and its colour. The rest, such as the category, the source of a request and how many of its stories are done, is
-in the view of the item. The tags in the menu still filter by category. Performance, Machines and Remotes are tables of
-figures and settings, and keep their headings.
+in the view of the item. The tags in the menu still filter by category. Performance, Machines, Remotes, Schedules and the
+runs of a schedule are tables of figures and settings, and keep their headings.
 
 On a narrow screen, as at 360 pixels, the title has a line of its own below the other four places. All this is so in both
 themes and without scripts. With scripts the age counts on, and without them it is that of the last time the page was loaded.
@@ -925,11 +941,12 @@ the filter is longer than 1000 bytes, the arrow leads to the usual list of the i
 | Request | its page: who asked and from where, its stories, and the exchange with whoever asked |
 | Queue | what it waits for, what it holds, and the form that starts it |
 | Machine, remote | its state, its work and its running settings |
-| Schedule | its runs, and the forms to start it, put it on hold and take it off |
+| Schedule | its state, the run that goes, the forms to start it, put it on hold and take it off, and the list of the runs that ended |
 | Agent | the machines that have it, and what is wrong there |
 | Member, invitation, Slack channel | what can be changed of it |
 | Epic | its open stories |
 | Repository on Performance | each part of the period |
+| Workflow, task | what starts it, and its steps drawn one below the other |
 
 A field without a value is not there. A refresh keeps what you have typed and the place. When the item ends while it is
 open, or somebody else answers it, the view says so and stays. An address of before that opened a row, with `open=` in it, leads to the item. All
@@ -996,6 +1013,11 @@ machines that have it. A click on the machine of a story or of an agent, or in t
 opens the search with it. So does "Its stories" in the view of an agent or of a machine. `stories?machine=NAME` finds what a machine works on, as the
 filter `machine` of the part `find` does for an AI client.
 
+Workflows and tasks shows how the applied version of the factory is built. Tasks has the workflows that a queue or a
+schedule names, and Workflows has the others, each with what starts it. An opened one draws the way of a story that
+passes everything. Each step says who does it and names its checks, and beside it stand the steps to which it goes on
+fail and on stuck. Other routes are not drawn. The page shows no story and nothing that runs, and changes nothing.
+
 Performance is experimental. It has a row for each repository of the factory and
 one for the factory itself, which is last and has the name that it has under Repos: lead
 time, deploys, change failure and time to restore, then throughput, stories in work, stories that wait to start and open
@@ -1059,10 +1081,10 @@ No colour says anything that words do not say too.
 | --- | --- | --- | --- |
 | quiet grey | the step of an item, whatever its place in the workflow and whichever version it goes by; the status of a request; an action that you cleared; an answer that can still be taken back; a machine that is idle or switched off | none: a step has no colour | the name of the step or the status, as a plain word under State |
 | red | the step of an item where work has stopped by a fault, but not in the list Actions, where it is grey and keeps its `!`: work or a check failed or could not be judged, and the item stays where that put it. It is no fault to be on hold, to wait for an answer or for room, or to be moved by hand | the same step | `!` before the step, as in `! blocked`, and on the pages the title `stopped by a fault` |
-| red | a machine that cannot work, an agent that fails, a group that is over its limit | | the trouble or the state, as a plain word |
+| red | a machine that cannot work, an agent that fails | | the trouble or the state, as a plain word |
 | red | a figure that is worse than before, and Compliance below 100% | | the figure and the words of its arrow |
 | amber | `operator` under Who, and the number of Actions in the menu, on the tile and in the list of factories in the header, while it is not 0. Nothing else in the list Actions has a colour, also no blocker. A step is never amber | | `operator` |
-| amber | a machine that is coming or being stopped, an agent at its limit, a group that is busy | | the trouble or the state, as a plain word |
+| amber | a machine that is coming or being stopped, an agent at its limit | | the trouble or the state, as a plain word |
 | green | a machine or an agent that works, the role `prime`, the places that are taken, a figure that is better than before | | the state, the role or the number |
 | yellow | | `operator` under Actions, the number of Actions while one waits for the operator, and work that has been quiet for too long | `operator`, and `quiet for` |
 | magenta | | an action that only a person answers | `only you` |
@@ -1886,6 +1908,21 @@ the orchestrator on the page of a story, and the one that [raises a request](#as
   is not given such an answer, message or request, which then waits for one that knows them. Words alone can still be sent.
 - Without scripts files can be chosen, but not pasted, dropped or taken out one by one.
 
+A picture can show an address, a name or a key. Whoever sent an attachment can take it away again on the page of the
+story or request, also when they may see only their own requests, and so can a person with the right `change`. Nobody else
+is shown the button:
+
+- "Take away" beside the attachment asks once, and says that the content cannot be brought back and that work that has it
+  already may have read it. "Yes, take it away" does it. Both work without scripts and by keyboard.
+- The server deletes the content from its store at once, also while no machine is prime. When another attachment of the
+  factory has the same content and was not taken away, the content stays for that one, and is deleted with the last.
+- From then on the address of the attachment is a page that does not exist, for everybody.
+- The page says in its place who took it away and when. The words that it came with stay.
+- The page says when no machine has recorded it yet. The ledger has its `attachment.removed` once a machine is prime that
+  knows attachments.
+- When the store does not delete the content, the page says so. The server tries again until it is gone, at most 5 minutes
+  apart, also after it was started again.
+
 ```sh
 satelle log sto_1
 satelle attachment 431 "the door.png" door.png
@@ -1906,7 +1943,7 @@ satelle attachment 431 "the door.png" door.png
 - When the server does not answer, or no longer has an attachment, the work starts without it and is told which one it
   lacks and why. The answer, the message or the request counts all the same.
 - With an answer that was taken back, its attachments are given to no work either.
-- An attachment can be taken away, by who sent it or by a person with the right `change`. The ledger then has a record
+- When an attachment is taken away, by who sent it or by a person with the right `change`, the ledger has a record
   `attachment.removed` with who did it and when, no work that starts later is given it, and `satelle attachment` refuses it.
   Its name stays in the ledger. Work that runs keeps its copy until it ends.
 - Secrets are taken out of the name, but nobody searches the content. When a picture shows a key or a password, take the
@@ -2100,7 +2137,7 @@ package is private: sign in to `ghcr.io` with a GitHub token that has
 | `SATELLE_AGENT_SIGNIN_KEY` | The private half of a key of `satelle key new NAME --work --factory FACTORY --to COMMAND`, which signs machines in only to work for that factory. [A container that leads](#a-container-that-leads) needs another key. Without it, a pass is read from the standard input. |
 | `SATELLE_DOES` | Optional, and only `lead`: the container [leads](#a-container-that-leads). Without it the container hands the role of prime back. |
 | `SATELLE_REMOTE` | The ID that a factory gave the machine when it [started it](#remotes). Needed with a pass. |
-| `SATELLE_GIT_TOKEN` | Optional: the token for git over https. It is [not needed](#without-a-git-token) for a factory that is connected to GitHub. The image hands it to git, and the worker signs `gh` in with it in the commands of steps and gates. It goes only to the host of `SATELLE_FACTORY_URL`, and never over plain http. A secret of the step or gate that signs `gh` in goes before it. One that is given is used until it ends, and the server is not asked for another: then start the container again with a new one. One that may only read is enough for gates and for commands without `writes`, see "A token that only reads" under [Remotes](SUBSTRATE.md#remotes). |
+| `SATELLE_GIT_TOKEN` | Optional: the token for git over https. It is [not needed](#without-a-git-token) for a factory that is connected to GitHub. Satelle gives it to git, in its own calls and in the commands of steps and gates, also when the factory names secrets. The machine needs no credential helper for it. Where it has one, the token goes before it. The worker signs `gh` in with it in the commands of steps and gates too. It goes only to the host of `SATELLE_FACTORY_URL`, and never over plain http. A secret of the step or gate that signs `gh` in goes before it. One that is given is used until it ends, and the server is not asked for another: then start the container again with a new one. One that may only read is enough for gates and for commands without `writes`, see "A token that only reads" under [Remotes](SUBSTRATE.md#remotes). |
 | `SATELLE_MACHINE_TYPE` | Optional: `dedicated` when the machine only processes stories, so that it [may be loaded to the full](SUBSTRATE.md#how-many-items-a-machine-takes), or `balanced`. `off` and an empty text mean `balanced`, which it is without the variable too. Anything else ends the start. A running setting and `machines.toml` go before it. |
 | `SATELLE_HEALTH_PORT` | Optional: the port, from 1 to 65535, on which the worker answers [whether it is well](#whether-a-worker-is-well). Without it the worker listens on nothing. |
 | those of `agents.NAME.sign_in` | What each agent program signs in with. |

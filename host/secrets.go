@@ -25,6 +25,12 @@ const (
 
 var secretName = regexp.MustCompile(`(?i)token|secret|key|passw|credential`)
 
+var gitSetting = regexp.MustCompile(`^` + gitKey + `[0-9]+$`)
+
+func looksSecret(name string) bool {
+	return secretName.MatchString(name) && !gitSetting.MatchString(name)
+}
+
 var concealed struct {
 	sync.Mutex
 	values []string
@@ -49,7 +55,7 @@ func (c Config) environ(keep ...string) []string {
 	return slices.DeleteFunc(os.Environ(), func(e string) bool {
 		name, _, _ := strings.Cut(e, "=")
 		_, named := c.Secrets[name]
-		return len(c.Secrets) != 0 && !slices.Contains(keep, name) && (named || secretName.MatchString(name))
+		return len(c.Secrets) != 0 && !slices.Contains(keep, name) && (named || looksSecret(name))
 	})
 }
 
@@ -74,7 +80,7 @@ func (f *Factory) around(ctx context.Context, c Config, agent Agent) ([]string, 
 	}
 	return slices.DeleteFunc(env, func(e string) bool {
 		name, _, _ := strings.Cut(e, "=")
-		return !slices.Contains(agent.SignIn, name) && (named[name] || secretName.MatchString(name))
+		return !slices.Contains(agent.SignIn, name) && (named[name] || looksSecret(name))
 	}), nil
 }
 
@@ -161,7 +167,7 @@ func secrets() (all []string) {
 	concealed.Unlock()
 	for _, e := range os.Environ() {
 		name, value, _ := strings.Cut(e, "=")
-		if len(value) >= secretLength && secretName.MatchString(name) {
+		if len(value) >= secretLength && looksSecret(name) {
 			add(value)
 		}
 	}
