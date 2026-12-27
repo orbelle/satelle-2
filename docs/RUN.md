@@ -128,7 +128,9 @@ satelle start release
 - `satelle answer` is for a gate or a step that `satelle status` lists under Actions as asking a person, and
   `satelle start` for a queue that waits for you or for more items.
 - A gate or a step that has a question shows it there as an action, and `satelle reply 421 yes "it is safe"` answers it as well.
-  Under a gate without one `satelle status` shows the text of the change that it judges, file by file.
+  Under a gate without one `satelle status` shows the text of the change that it judges, file by file. Under such a gate,
+  and under a step without a question that asks a person, it also names the story and the step, and says what follows from
+  yes and from no.
 
 ## Tell the orchestrator what you want of a story
 
@@ -2112,6 +2114,8 @@ it. A change is on it within three seconds.
   answer to an action begins with the kind. It is `do, only you: TITLE` for one that only a person answers, and
   `do, waits for the orchestrator: TITLE` for one without that mark. The marked ones come
   first.
+- Under an entry of Actions or Running that asks a person yes or no, in a factory that gave no words for it, stands the
+  question and what follows from yes and from no, as in `satelle status`. It stands there whole or not at all.
 - Under an entry of Running stands what is done there and how long ago: the file
   that an agent reads or edits, the command that it runs, `writes` when it writes
   text, or the name of another tool. For a script it is the last line that it
@@ -2136,9 +2140,9 @@ it. A change is on it within three seconds.
   other view. An item in Next is also counted there.
 
 When the window is too short for all, rows are left out in this order: the events of Latest but for the newest three, the lines of
-Next from its end, the rest of Latest, what is done under Running, the second line, Schedules, the newest of Messages, the
-oldest of Running, and last the end of Actions. Next, Messages, Running and Actions keep their heading, and a line under it
-says how many more there are.
+Next from its end, the rest of Latest, these questions and what is done under Running, the second line, Schedules, the newest
+of Messages, the oldest of Running, and last the end of Actions. Next, Messages, Running and Actions keep their heading,
+and a line under it says how many more there are.
 
 In a factory that has joined a server, its name, each ID and each number is a link
 to its page, in a terminal that opens links (OSC 8). The heading of Actions leads to the page Actions, that of Running to what

@@ -553,6 +553,53 @@ func TestWhatIsDoneIsLeftOutBeforeAnyStory(t *testing.T) {
 	}
 }
 
+func TestAQuestionWithoutWordsStandsWholeUnderItsEntryOrNotAtAll(t *testing.T) {
+	t.Parallel()
+	question := func(title, yes, no string) engine.Call {
+		return engine.Call{Title: title, Options: []engine.Option{{Title: "yes", Follows: yes}, {Title: "no", Follows: no}}}
+	}
+	long := "The story goes to step print once these pass: gate " + strings.Repeat("of-many, gate ", 20) + "last."
+	asks := map[string][]engine.Call{
+		"sto_asks":  {question("Does it pass gate one?", long, "It goes to draft."), question("Does it pass gate two?", "It goes to press.", "It begins again.")},
+		"sto_gates": {question("Does it pass gate three?", "It goes to code.", "It goes to plan.")},
+	}
+	entries := regexp.MustCompile(`(?m)^  (sto_asks|release|sto_stops|sto_gates|tsk_1|sto_wide) `)
+	for _, width := range []int{80, 200} {
+		for height := 5; height <= 40; height++ {
+			s := doingLive()
+			_, without := shownAt(t, s, width, height)
+			s.live.Questions = asks
+			rows, with := shownAt(t, s, width, height)
+			if got, want := entries.FindAllString(with, -1), entries.FindAllString(without, -1); !slices.Equal(got, want) {
+				t.Errorf("at %d rows the entries are %q, and without questions %q:\n%s", height, got, want, with)
+			}
+			for id, questions := range asks {
+				var under []string
+				at := slices.IndexFunc(rows, func(row string) bool { return strings.HasPrefix(row, "  "+id+" ") })
+				for _, row := range rows[at+1:] {
+					if !strings.HasPrefix(row, "    ") {
+						break
+					}
+					under = append(under, strings.TrimSpace(row))
+				}
+				text := strings.Join(under, " ")
+				for _, q := range questions {
+					yes, no := "yes: "+q.Options[0].Follows, "no: "+q.Options[1].Follows
+					whole := at >= 0 && strings.Contains(text, q.Title+" "+yes+" "+no)
+					if !whole && (height == 40 || strings.Contains(with, q.Title) || strings.Contains(with, yes[:20]) || strings.Contains(with, no)) {
+						t.Errorf("at %d columns and %d rows %q is not whole under %s:\n%s", width, height, q.Title, id, with)
+					}
+				}
+			}
+		}
+	}
+	for width := 1; width <= 40; width++ {
+		s := doingLive()
+		s.live.Questions = asks
+		shownAt(t, s, width, 40)
+	}
+}
+
 func TestTheScreenHasNoOtherList(t *testing.T) {
 	t.Parallel()
 	s := trialLive()

@@ -163,6 +163,8 @@ type Line struct {
 	Action *Action    `json:",omitempty"`
 	Change *Judged    `json:",omitempty"`
 	Unlike string     `json:",omitempty"`
+
+	Question *engine.Call `json:",omitempty"`
 }
 
 type Action struct {
@@ -390,7 +392,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 				}
 			}
 			for _, k := range slices.Sorted(maps.Keys(it.Open)) {
-				s.open(it, it.Open[k])
+				s.open(applied, state, it, it.Open[k])
 			}
 		}
 		slices.SortStableFunc(s.Actions, func(a, b Action) int { return min(1, len(b.Mark)) - min(1, len(a.Mark)) })
@@ -787,7 +789,14 @@ func (f *Factory) lapsed(id string) (why string, err error) {
 	return why, err
 }
 
-func (s *Status) open(it *engine.Item, open engine.Attempt) {
+func wordless(applied engine.Applied, state engine.State, id string, open engine.Attempt) *engine.Call {
+	if open.Kind != engine.KindPerson || open.Call != nil {
+		return nil
+	}
+	return &engine.Wordless(applied, state, time.Now(), id, open).Call
+}
+
+func (s *Status) open(applied engine.Applied, state engine.State, it *engine.Item, open engine.Attempt) {
 	if c := open.Call; c != nil && it.Trial == nil {
 		s.Actions = append(s.Actions, Action{ID: c.ID, Item: it.ID, Step: it.Step, Since: c.At, Call: c.Call, Unmarked: c.Unmarked(), Mark: c.Mark, Advice: c.Advice})
 		return
@@ -796,6 +805,7 @@ func (s *Status) open(it *engine.Item, open engine.Attempt) {
 	if open.Kind == engine.KindPerson {
 		line.What += " asks " + open.Person
 		line.Unlike = open.Unlike
+		line.Question = wordless(applied, state, it.ID, open)
 		answer := open.Gate
 		if answer == "" {
 			answer = it.Step

@@ -855,7 +855,11 @@ func details(s host.Status, e engine.Entry) (lines []detail) {
 		case l.Action != nil:
 			lines = slices.Concat(lines, plainly(l.What), textOf(*l.Action), plainly("satelle "+l.Do))
 		default:
-			lines = append(lines, plainly(l.What, l.Do)...)
+			lines = append(lines, plainly(l.What)...)
+			if l.Question != nil {
+				lines = append(lines, plainly(leads(*l.Question)...)...)
+			}
+			lines = append(lines, plainly(l.Do)...)
 			lines = append(lines, plainly(strings.Split(l.Unlike, "\n")...)...)
 			lines = append(lines, plainly(changed(l.Change)...)...)
 		}
@@ -882,6 +886,14 @@ func details(s host.Status, e engine.Entry) (lines []detail) {
 		if a.ID == e.ID {
 			lines = append(lines, plainly(fmt.Sprintf("let in above the limit %s ago: %s", age(time.Since(a.At)), a.Reason))...)
 		}
+	}
+	return lines
+}
+
+func leads(q engine.Call) []string {
+	lines := []string{q.Title}
+	for _, o := range q.Options {
+		lines = append(lines, o.Title+": "+o.Follows)
 	}
 	return lines
 }
