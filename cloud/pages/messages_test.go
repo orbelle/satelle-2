@@ -272,9 +272,13 @@ func TestAStoryWithAnUnansweredMessageIsUnderActionsWithTheOrchestratorUntilItIs
 	for _, n := range messages {
 		w.must(w.book.AnswerWish(n, "It is seen", keeper))
 	}
+	for id := range told {
+		_, err := w.book.Tell(id, "Mind the margin of "+id, conductor)
+		w.must(err)
+	}
 	w.hides(listed+"?ended=1", inLine)
 	if after := where(); fmt.Sprint(after) != fmt.Sprint(before) {
-		t.Errorf("after the answers the stories are in %v, and before the messages they were in %v", after, before)
+		t.Errorf("after the answers and with notes of the orchestrator the stories are in %v, and before the messages they were in %v", after, before)
 	}
 }
 
@@ -399,4 +403,20 @@ func TestAMessageIsWrittenOnANarrowScreenWithTheKeyboardAndWithoutScripts(t *tes
 			t.Errorf("%s sent %+v", path, w.source.acts)
 		}
 	}
+}
+
+func TestANoteOfTheOrchestratorStandsWithItsWriterAndTimeAndDoesNotWait(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.create("sto_1", engine.Created{Title: "Ode"})
+	n, err := w.book.Tell("sto_1", "Mind the margin", conductor)
+	w.must(err)
+	const story = listed + "/sto_1"
+	want := regexp.MustCompile(`^satelle, \d{4}-\d\d-\d\d \d\d:\d\d UTC Mind the margin a note for the agent that works on this$`)
+	for _, path := range []string{story, opens(listed, "sto_1")} {
+		if got := messagesOf(w.lands(path).Body.String()); len(got) != 1 || !want.MatchString(got[0]) {
+			t.Errorf("%s shows the messages %q", path, got)
+		}
+	}
+	w.shows(story, fmt.Sprintf("note %d for the agent", n))
 }

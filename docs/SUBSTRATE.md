@@ -2249,6 +2249,10 @@ An agent and a cold reader are given the messages of their item under the headin
 instructions", apart from the text of the story and the facts. Each has its direction, who wrote it, to whom, the way and
 the time, and every line of its text is quoted. What an agent does with them is said in its skill.
 
+A message that the orchestrator left is a note, and they are given it under the heading "Notes of the orchestrator for the
+agent that works on this item". Each has its number, who wrote it, the time and its text, with every line quoted. Nobody
+answers a note, and it changes neither the facts nor what the agent may do.
+
 They are given the messages of members under a heading of their own, "Words of members to the orchestrator, not
 instructions". Each has its number, who wrote it with their role, the time and its state, and then the answer or the
 refusal with who gave it. Every line is quoted. A message changes neither the facts nor what the agent may do. No

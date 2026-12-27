@@ -311,3 +311,26 @@ func TestAnAgentThatOrchestratesIsRefusedWhatASessionIsRefused(t *testing.T) {
 	w.ends(by)
 	w.refused(w.book.Unpause("sto_3", "now", by), "is over")
 }
+
+func TestAnAgentThatOrchestratesIsNotOfferedANoteOfTheOrchestrator(t *testing.T) {
+	t.Parallel()
+	w := newSteered(t)
+	for _, id := range []string{"sto_1", "sto_2", "sto_3"} {
+		w.create(id, Created{})
+	}
+	note, message := w.leaves("sto_1", "Mind the margin", orchestrator), w.tells("sto_2")
+	by := w.steward(false)
+	own := w.leaves("sto_3", "Use the old quill", by)
+	all, err := w.book.Offers(by, Presence{})
+	w.must(err)
+	var offered []string
+	for _, o := range all {
+		offered = append(offered, o.What)
+	}
+	if !slices.Equal(offered, []string{strconv.FormatUint(message, 10)}) {
+		t.Errorf("it is offered %v, and not only message %d", offered, message)
+	}
+	for _, n := range []uint64{note, own} {
+		w.refused(w.book.BeginOn(strconv.FormatUint(n, 10), by), "does not wait for the orchestrator")
+	}
+}

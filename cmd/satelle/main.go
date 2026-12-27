@@ -123,7 +123,8 @@ var usage = `satelle COMMAND
   explain N --meant REASON          say that such a commit was meant to come without a story
   message tell ID [TEXT]            for whoever may ask: leave the orchestrator a message about an item, open or ended,
                                     with one argument or standard input as the words; it prints the number of the message
-                                    and changes nothing else
+                                    and changes nothing else; what the orchestrator leaves is a note for the agent that
+                                    works on the item, and waits for no answer
   message answer NUMBER [TEXT]      for the orchestrator: answer that message
   message decline NUMBER --affects WHAT REASON
                                     for the orchestrator: decline it; WHAT is one line that names what else would be
