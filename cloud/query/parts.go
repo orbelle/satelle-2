@@ -582,10 +582,8 @@ func (l looking) onlyWaiting() bool {
 }
 
 func eachMachine(f *Facts, look looking) error {
-	for _, m := range Machines(f.Hosts, f.State) {
-		if m.ID != 0 {
-			look.see(m)
-		}
+	for _, m := range Machines(f.Hosts) {
+		look.see(m)
 	}
 	return nil
 }

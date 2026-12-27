@@ -26,7 +26,7 @@ func (w *world) ageless(what, row string) string {
 }
 
 const arranged = `(() => {
-	const bad = [], box = e => e.getBoundingClientRect(), wide = innerWidth >= 820, edges = {}, named = '.figures, .seen, .remotes, .crew, .people, .tasks, .epics, .channels';
+	const bad = [], box = e => e.getBoundingClientRect(), wide = innerWidth >= 820, edges = {}, named = '.figures, .seen, .crew, .people, .tasks, .epics, .channels';
 	const near = (a, b) => Math.abs(a - b) <= 0.6, ends = e => { const text = document.createRange(); text.selectNodeContents(e); return box(text); };
 	let rows = 0;
 	for (const table of document.querySelectorAll('table.rows')) {
@@ -128,7 +128,7 @@ func TestEveryListOfItemsHasTheSameFivePlacesAtTheSameEdges(t *testing.T) {
 	figures := settable(t)
 	c, _ := figures.chromium(plants)
 	base := originOf(c)
-	for path, tables := range map[string]string{plants: ".seen .remotes", performance: ".figures"} {
+	for path, tables := range map[string]string{plants: ".seen", performance: ".figures"} {
 		figures.chosen(c, base, path, "light", 1440)
 		for _, table := range strings.Fields(tables) {
 			var shown bool

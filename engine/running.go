@@ -23,9 +23,8 @@ const (
 	Balanced  = "balanced"
 	Dedicated = "dedicated"
 
-	AnyRemote = "NAME"
-
 	MachinesFile = "machines.toml"
+	FromARunning = "a running setting"
 	FromAMachine = "the machine"
 	Dynamic      = -1
 )
@@ -64,8 +63,7 @@ var (
 		n, err := strconv.Atoi(value)
 		return strconv.Itoa(n), err == nil && (n == Dynamic || n >= 1)
 	}}
-	RunningEither = RunningKind{"true or false", func(value string) (string, bool) { return value, value == "true" || value == "false" }}
-	RunningTypes  = RunningKind{Dedicated + " or " + Balanced, func(value string) (string, bool) { return value, value == Dedicated || value == Balanced }}
+	RunningTypes = RunningKind{Dedicated + " or " + Balanced, func(value string) (string, bool) { return value, value == Dedicated || value == Balanced }}
 )
 
 type RunningKey struct {
@@ -79,51 +77,28 @@ var RunningKeys = []RunningKey{
 	{RunningLimit, RunningCount},
 }
 
-var RemoteKeys = []RunningKey{
-	{RemoteOn(AnyRemote), RunningEither},
-	{RemoteLimit(AnyRemote), RunningCount},
-}
-
 func (k RunningKey) OfMachine() bool {
 	return k.Name == RunningMax || k.Name == RunningType
 }
 
-func (k RunningKey) Of(remotes []string) (names []string) {
-	if !strings.Contains(k.Name, AnyRemote) {
-		return []string{k.Name}
-	}
-	for _, name := range remotes {
-		names = append(names, strings.Replace(k.Name, AnyRemote, name, 1))
-	}
-	return names
-}
-
-func RunningNamed(name string, remotes []string) (RunningKey, error) {
+func RunningNamed(name string) (RunningKey, error) {
 	if instead := runningGone[name]; instead != "" {
 		return RunningKey{}, refuse("%s is no running setting any more: %s", name, instead)
 	}
-	keys := RunningKeys
-	if len(remotes) != 0 {
-		keys = slices.Concat(RunningKeys, RemoteKeys)
-	}
 	var known []string
-	for _, k := range keys {
-		if slices.Contains(k.Of(remotes), name) {
+	for _, k := range RunningKeys {
+		if k.Name == name {
 			return k, nil
 		}
 		known = append(known, k.Name)
-		before, after, _ := strings.Cut(k.Name, AnyRemote)
-		if rest, ok := strings.CutPrefix(name, before); ok && before != k.Name && strings.HasSuffix(rest, after) {
-			return k, refuse("%q is not an applied remote", strings.TrimSuffix(rest, after))
-		}
 	}
 	return RunningKey{}, refuse("%q is no running setting: they are %s", name, strings.Join(known, ", "))
 }
 
-func PlainRunning(changes []RunningChange, machine string, remotes []string) ([]RunningChange, error) {
+func PlainRunning(changes []RunningChange, machine string) ([]RunningChange, error) {
 	changes = slices.Clone(changes)
 	for i, change := range changes {
-		k, err := RunningNamed(change.Key, remotes)
+		k, err := RunningNamed(change.Key)
 		if err != nil {
 			return nil, err
 		}
@@ -162,6 +137,12 @@ func (c RunningChange) String() string {
 type runningEvent struct {
 	Changes []RunningChange `json:",omitempty"`
 	Reason  string          `json:",omitempty"`
+}
+
+type Switched struct {
+	By     string
+	At     time.Time
+	Reason string `json:",omitempty"`
 }
 
 type RunningValue struct {
@@ -310,8 +291,6 @@ func (r Running) Usual(key, machine string) string {
 	case key == RunningType:
 		value, _ := r.typeInFile(machine)
 		return value
-	case strings.HasPrefix(key, "remotes.") && strings.HasSuffix(key, ".on"):
-		return "true"
 	}
 	return ""
 }
@@ -338,19 +317,6 @@ func (r Running) Most(machine string) int {
 	return most
 }
 
-func RemoteOn(name string) string    { return "remotes." + name + ".on" }
-func RemoteLimit(name string) string { return "remotes." + name + ".limit" }
-
-func (r Running) remote(name string, def Remote) Remote {
-	on, _ := r.Of(RemoteOn(name), "")
-	limit, set := r.Of(RemoteLimit(name), "")
-	def.Off = on.Value == "false"
-	if most, _ := strconv.Atoi(limit.Value); !def.Limited || set && most <= def.Most {
-		def.Most, def.Limited = most, false
-	}
-	return def
-}
-
 func (a Applied) Runs() Running {
 	r := a.Running
 	r.Written, r.Types = a.set(a.Current).MaxStories, a.set(a.Current).MachineTypes
@@ -366,13 +332,6 @@ func (a Applied) Within(changes []RunningChange) error {
 				where += " on " + c.Machine
 			}
 			return refuse("%s cannot be %d: the most is %d, the number in %s", where, n, file, MachinesFile)
-		}
-	}
-	for name, r := range a.set(a.Current).Remotes {
-		for _, c := range changes {
-			if most, _ := strconv.Atoi(c.To); r.Limited && c.Key == RemoteLimit(name) && most > r.Most {
-				return refuse("%s cannot be %d: the most is %d, the number in %s", c.Key, most, r.Most, RemotesFile)
-			}
 		}
 	}
 	return nil

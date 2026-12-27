@@ -2656,16 +2656,19 @@ func TestServeStartsAndStopsNoMachineHoweverLongWorkWaits(t *testing.T) {
 	s := newSite(t, cloudtest.Migrated(t))
 	fl := s.fleet(1, somebody, map[string]string{"small.toml": twoSteps, "rules.toml": seen}, map[string]string{"hold": hold, "look": "true\n", "hire": "echo \"$SATELLE_REMOTE\" >> $stage/hired\n"})
 	a := fl.hosts[0]
-	var set engine.Set
-	a.Book.View(func(applied engine.Applied, _ engine.State) { set = *applied.Sets[applied.Current] })
-	set.Remotes = map[string]engine.Remote{"near": {Check: "hire", Start: "hire", Stop: "hire", Most: 2, After: 1, Idle: 1, Life: 2, Silent: 1, Every: 1, Limit: 1, Tries: 2, Limited: true}}
-	_, err := a.Book.Apply(&set, ann)
-	must(t, err)
+	var set map[string]any
+	a.Book.View(func(applied engine.Applied, _ engine.State) {
+		text, err := json.Marshal(applied.Sets[applied.Current])
+		must(t, err)
+		must(t, json.Unmarshal(text, &set))
+	})
+	set["Remotes"] = map[string]any{"near": map[string]any{"Check": "hire", "Start": "hire", "Stop": "hire", "Most": 2, "Life": "2s", "Tries": 2, "Limited": true}}
+	must(t, a.Book.Note(engine.OpApplied, "with-remotes", map[string]any{"Version": "with-remotes", "Set": set}, ann))
 	for _, id := range []string{"rem_open", "rem_ending"} {
-		must(t, a.Book.StartRemote(id, "near", "work waits", satelle))
-		must(t, a.Book.JoinRemote(id, "host 7", satelle))
+		must(t, a.Book.Note("remote.started", id, map[string]any{"Name": "near", "Version": "with-remotes", "Reason": "work waits"}, satelle))
+		must(t, a.Book.Note("remote.joined", id, map[string]any{"Host": "host 7"}, satelle))
 	}
-	must(t, a.Book.EndRemote("rem_ending", engine.Ending{Reason: "it had no work"}, satelle))
+	must(t, a.Book.Note("remote.ending", "rem_ending", map[string]any{"Reason": "it had no work"}, satelle))
 	a.put(map[string]string{remotesFile: oldRemotes, "workflows/heavy.toml": "name = \"heavy\"\nstart = \"first\"\n[steps.first]\ncommand = \"small\"\nlabels = [\"heavy\"]\npass = \"last\"\n[steps.last]\nend = true\n"})
 	must(t, a.Book.Create("sto_heavy", engine.Created{Title: "heavy", Repository: "child", Workflow: "heavy"}, ann))
 	a.waits("sto_heavy", "waits for a machine with the label heavy")
@@ -2680,14 +2683,9 @@ func TestServeStartsAndStopsNoMachineHoweverLongWorkWaits(t *testing.T) {
 	if hired, err := os.ReadFile(filepath.Join(fl.stage, "hired")); err == nil {
 		t.Errorf("a script of remotes.toml ran for %s", hired)
 	}
-	for id, want := range map[string][]string{"rem_open": {engine.OpRemoteStarted, engine.OpRemoteJoined}, "rem_ending": {engine.OpRemoteStarted, engine.OpRemoteJoined, engine.OpRemoteEnding}} {
+	for id, want := range map[string][]string{"rem_open": {"remote.started", "remote.joined"}, "rem_ending": {"remote.started", "remote.joined", "remote.ending"}} {
 		if got := operations(a.events0(), id); !slices.Equal(got, want) {
 			t.Errorf("of %s the ledger has %q, and not %q", id, got, want)
 		}
 	}
-	a.Book.View(func(_ engine.Applied, state engine.State) {
-		if len(state.Remotes) != 2 {
-			t.Errorf("%d remotes are in the ledger, and not the 2 from before", len(state.Remotes))
-		}
-	})
 }

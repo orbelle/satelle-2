@@ -29,31 +29,27 @@ const (
 	ServerName = "satelle-server"
 	HubName    = "satelle-hub"
 
-	HealthPath      = "/healthz"
-	DevicePath      = "/v1/device"
-	TokenPath       = "/v1/token"
-	RevokePath      = "/v1/revoke"
-	KeysPath        = "/v1/keys"
-	KeyPath         = "/v1/key"
-	KeyRevokePath   = "/v1/keys/revoke"
-	ChallengePath   = "/v1/challenge"
-	KeyTokenPath    = "/v1/keys/token"
-	FactoriesPath   = "/v1/factories"
-	HeadPath        = "/v1/head"
-	EventsPath      = "/v1/events"
-	HostsPath       = "/v1/hosts"
-	PrimePath       = "/v1/prime"
-	HandBackPath    = "/v1/hand-back"
-	OrdersPath      = "/v1/orders"
-	PassesPath      = "/v1/passes"
-	PassEndPath     = "/v1/passes/end"
-	PassRefusedPath = "/v1/passes/refused"
-	PassTokenPath   = "/v1/passes/token"
-	GitTokenPath    = "/v1/git-token"
-	AddressPath     = "/v1/address"
-	RequestsPath    = "/v1/requests"
-	ItemsPath       = "/v1/items/"
-	HookPath        = "/hooks/resend"
+	HealthPath    = "/healthz"
+	DevicePath    = "/v1/device"
+	TokenPath     = "/v1/token"
+	RevokePath    = "/v1/revoke"
+	KeysPath      = "/v1/keys"
+	KeyPath       = "/v1/key"
+	KeyRevokePath = "/v1/keys/revoke"
+	ChallengePath = "/v1/challenge"
+	KeyTokenPath  = "/v1/keys/token"
+	FactoriesPath = "/v1/factories"
+	HeadPath      = "/v1/head"
+	EventsPath    = "/v1/events"
+	HostsPath     = "/v1/hosts"
+	PrimePath     = "/v1/prime"
+	HandBackPath  = "/v1/hand-back"
+	OrdersPath    = "/v1/orders"
+	GitTokenPath  = "/v1/git-token"
+	AddressPath   = "/v1/address"
+	RequestsPath  = "/v1/requests"
+	ItemsPath     = "/v1/items/"
+	HookPath      = "/hooks/resend"
 
 	AttachmentsPath = "/v1/attachments/"
 	AttachmentsMost = 10
@@ -96,7 +92,6 @@ const (
 	ActNew         = "new"
 	ActRequest     = "request"
 	ActChange      = "change"
-	ActRemote      = "remote"
 	ActSchedule    = "schedule"
 	ActSetting     = "setting"
 	ActMember      = "member"
@@ -127,12 +122,6 @@ const (
 
 	ContributorAdd = "add"
 	ContributorOut = "out"
-
-	RemoteStart = "start"
-	RemoteStop  = "stop"
-	RemoteOff   = "off"
-	RemoteOn    = "on"
-	Remotes     = "remotes"
 
 	ScheduleStart  = "start"
 	ScheduleHold   = "hold"
@@ -358,12 +347,6 @@ func (h Host) Stopped() bool {
 	var said struct{ Stops bool }
 	json.Unmarshal(h.Offer, &said)
 	return said.Stops
-}
-
-func (h Host) Remote() string {
-	var said struct{ Remote string }
-	json.Unmarshal(h.Offer, &said)
-	return said.Remote
 }
 
 func (h Host) Given() string {
@@ -869,7 +852,6 @@ type Setting struct {
 }
 
 func AboutMachine(name string) string { return "machine " + name }
-func AboutRemote(name string) string  { return "remote " + name }
 
 func (a Act) Waiting() bool { return a.Proposed != "" && a.Proposed == a.By }
 
@@ -917,8 +899,6 @@ func (a Act) Whole() bool {
 		return a.About != "" && a.Reason != ""
 	case ActContributor:
 		return a.About != "" && a.At != "" && (a.To == ContributorAdd || a.To == ContributorOut)
-	case ActRemote:
-		return a.About != "" && slices.Contains([]string{RemoteStart, RemoteStop, RemoteOff, RemoteOn}, a.To)
 	case ActSchedule:
 		return a.About != "" && slices.Contains([]string{ScheduleStart, ScheduleHold, ScheduleUnhold}, a.To) && (a.To != ScheduleHold || a.Reason != "")
 	case ActSetting:
@@ -1334,32 +1314,6 @@ type Join struct {
 	Name  string       `json:"name"`
 	First ledger.Event `json:"first"`
 	Does  string       `json:"does,omitempty"`
-}
-
-type AskPass struct {
-	Factory      string `json:"factory"`
-	Remote       string `json:"remote"`
-	Milliseconds int64  `json:"milliseconds"`
-}
-
-type Pass struct {
-	Pass string `json:"pass"`
-}
-
-type EndPass struct {
-	Factory string `json:"factory"`
-	Remote  string `json:"remote"`
-}
-
-type PassRefused struct {
-	Refused bool `json:"refused"`
-}
-
-type RedeemPass struct {
-	Pass     string `json:"pass"`
-	Remote   string `json:"remote"`
-	Machine  string `json:"machine"`
-	Replaces string `json:"replaces"`
 }
 
 type Head struct {

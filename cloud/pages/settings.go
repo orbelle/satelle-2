@@ -29,22 +29,14 @@ type settings struct {
 }
 
 type setting struct {
-	Key    string
-	Label  string
-	Value  string
-	Note   string
-	Set    *engine.RunningValue
-	Own    bool
-	Choice bool
-	Hint   string
-	Tells  string
-}
-
-func yes(value string) string {
-	if value == "true" {
-		return "yes"
-	}
-	return "no"
+	Key   string
+	Label string
+	Value string
+	Note  string
+	Set   *engine.RunningValue
+	Own   bool
+	Hint  string
+	Tells string
 }
 
 func (p page) stories(m machine) string {
@@ -75,28 +67,20 @@ func heldDown(r engine.Running, machine string) string {
 	return engine.StoriesSaid(most, upTo)
 }
 
-func (p page) setting(k engine.RunningKey, key, label, machine, said string) setting {
+func (p page) setting(k engine.RunningKey, machine, said string) setting {
 	r := p.applied.Runs()
-	s := setting{Key: key, Label: label, Value: r.Value(key, machine), Note: "the usual value", Choice: k.Kind.Says == engine.RunningEither.Says, Hint: k.Kind.Says}
-	if v, set := r.Of(key, machine); set {
+	s := setting{Key: k.Name, Label: labelOf(k.Name), Value: r.Value(k.Name, machine), Note: "the usual value", Hint: k.Kind.Says}
+	if v, set := r.Of(k.Name, machine); set {
 		s.Set, s.Own = &v, v.Machine == machine
-		if s.Note = "of every machine"; machine != "" && s.Own {
+		if s.Note = "of every machine"; s.Own {
 			s.Note = "of this machine"
-		} else if !k.OfMachine() {
-			s.Note = "of the factory"
 		}
 	}
-	if key == engine.RunningMax {
+	if k.Name == engine.RunningMax {
 		s = p.storiesSet(r, s, machine)
 	}
-	if key == engine.RunningType {
+	if k.Name == engine.RunningType {
 		s = typeSet(r, s, machine, said)
-	}
-	switch {
-	case s.Value == "":
-		s.Value, s.Note = "not set", ""
-	case s.Choice:
-		s.Value = yes(s.Value)
 	}
 	return s
 }
@@ -129,18 +113,6 @@ func typeSet(r engine.Running, s setting, machine, said string) setting {
 		s.Note = "from " + engine.MachinesFile
 	case engine.FromAMachine:
 		s.Note = "said by the machine when it joined"
-	}
-	return s
-}
-
-func (p page) limitOf(s setting, name string) setting {
-	def := p.applied.Remotes()[name]
-	if !def.Limited {
-		return s
-	}
-	s.Note, s.Value = "from "+engine.RemotesFile, fmt.Sprint(def.Most)
-	if s.Set != nil {
-		s.Note = "instead of " + s.Set.Value + ", held down by " + engine.RemotesFile + ", of the factory"
 	}
 	return s
 }
@@ -185,27 +157,10 @@ func (p page) settingsOf(m machine) []settings {
 	}
 	for _, k := range engine.RunningKeys {
 		if k.OfMachine() {
-			own.Lines = append(own.Lines, p.setting(k, k.Name, labelOf(k.Name), m.Host.Machine, m.Host.Type()))
+			own.Lines = append(own.Lines, p.setting(k, m.Host.Machine, m.Host.Type()))
 		}
 	}
 	return p.offered(m.key(), own)
-}
-
-func (p page) settingsOfRemote(row string, r engine.RemoteStanding) []settings {
-	own := settings{Heading: "Running settings", Says: r.String(), about: cloud.AboutRemote(r.Name)}
-	if !p.applied.Running.Taken {
-		own.Says += ". " + notTakenYet
-		return p.offered(row, own)
-	}
-	for _, k := range engine.RemoteKeys {
-		label := map[string]string{engine.RemoteOn(engine.AnyRemote): "On", engine.RemoteLimit(engine.AnyRemote): "Limit"}[k.Name]
-		s := p.setting(k, k.Of([]string{r.Name})[0], label, "", "")
-		if s.Key == engine.RemoteLimit(r.Name) {
-			s = p.limitOf(s, r.Name)
-		}
-		own.Lines = append(own.Lines, s)
-	}
-	return p.offered(row, own)
 }
 
 func postedSettings(r *http.Request) (all []cloud.Setting) {
@@ -227,7 +182,7 @@ func (k *kept) judgeSettings(a cloud.Act) error {
 	for _, s := range a.Settings {
 		changes = append(changes, engine.RunningChange{Key: s.Key, To: s.To})
 	}
-	changes, err := engine.PlainRunning(changes, a.At, slices.Sorted(maps.Keys(k.applied.Remotes())))
+	changes, err := engine.PlainRunning(changes, a.At)
 	if err == nil {
 		err = k.applied.Within(changes)
 	}

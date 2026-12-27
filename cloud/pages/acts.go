@@ -88,8 +88,6 @@ func (s sent) Says() string {
 		if s.Code != nil {
 			return "hand in " + engine.Code(*s.Code).String()
 		}
-	case cloud.ActRemote:
-		return remoteAct(s.Act)
 	case cloud.ActSchedule:
 		return scheduleAct(s.Act)
 	case cloud.ActSetting:
@@ -138,19 +136,10 @@ func (f form) Follows() string {
 		return "Tasks are made again from the next time on, and none for the times that passed."
 	case f.What == cloud.ActSchedule:
 		return "Its task is made now, also while the schedule is on hold."
-	case f.What == cloud.ActSetting && strings.HasPrefix(f.About, cloud.AboutRemote("")):
-		return "It holds within a minute. A remote that is off starts no machine, and each that it has is stopped once it has no work."
 	case f.What == cloud.ActSetting:
 		return "It holds within a minute, and what runs goes on."
 	}
 	return ""
-}
-
-func remoteAct(a cloud.Act) string {
-	if a.About == cloud.Remotes {
-		return "switch remotes " + a.To
-	}
-	return a.To + " remote " + a.About
 }
 
 func (f form) Says() string {

@@ -33,7 +33,6 @@ type Set struct {
 	Actions      *Actions             `json:",omitempty"`
 	Applies      *Applies             `json:",omitempty"`
 	Commit       Commit               `json:"-"`
-	Remotes      map[string]Remote    `json:",omitempty"`
 	HadRemotes   bool                 `json:"-"`
 	Machines     map[string][]string  `json:",omitempty"`
 	CanRun       *CanRun              `json:",omitempty"`
@@ -336,6 +335,8 @@ const (
 )
 
 type Duration time.Duration
+
+func (a Applied) MachineLabels(name string) []string { return a.set(a.Current).Machines[name] }
 
 func (d *Duration) UnmarshalText(b []byte) error {
 	s := string(b)

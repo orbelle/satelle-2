@@ -32,7 +32,6 @@ type Machine struct {
 	cloud.Host
 	Called string
 	Short  string
-	Remote *engine.RemoteRun
 }
 
 type Agent struct {
@@ -63,22 +62,10 @@ type Finder struct {
 	At      time.Time
 }
 
-func Machines(hosts []cloud.Host, state engine.State) (all []Machine) {
-	shown, shorts := map[string]bool{}, cloud.Shorts(hosts)
+func Machines(hosts []cloud.Host) (all []Machine) {
+	shorts := cloud.Shorts(hosts)
 	for _, h := range hosts {
-		r := state.Remotes[h.Remote()]
-		if r != nil && !r.Ended.IsZero() {
-			continue
-		}
-		if r != nil {
-			shown[r.ID] = true
-		}
-		all = append(all, Machine{Host: h, Called: cloud.NameOf(hosts, h.ID), Short: shorts[h.ID], Remote: r})
-	}
-	for _, r := range state.OpenRemotes() {
-		if !shown[r.ID] && r.Joined.IsZero() {
-			all = append(all, Machine{Called: r.ID, Short: r.ID, Remote: r})
-		}
+		all = append(all, Machine{Host: h, Called: cloud.NameOf(hosts, h.ID), Short: shorts[h.ID]})
 	}
 	return all
 }
@@ -155,11 +142,11 @@ func (m Machine) FullBy() string {
 	return fmt.Sprintf("with all its %d places", most)
 }
 
-func Unanswered(hosts []cloud.Host, state engine.State) (found []Issue) {
+func Unanswered(hosts []cloud.Host) (found []Issue) {
 	if _, led := cloud.PrimeOf(hosts); led {
 		return nil
 	}
-	all := Machines(hosts, state)
+	all := Machines(hosts)
 	works := Able(all)
 	for _, m := range all {
 		if m.Gone {
@@ -212,9 +199,7 @@ func Was(issue string, t engine.Trouble) bool {
 
 func (i Issue) limits() bool { return strings.HasPrefix(i.Key, "issue-limit-") }
 
-func (m Machine) quiet() bool {
-	return m.Stopped() || m.TakesNone() || m.Remote != nil && !m.Remote.Ending.IsZero() && !m.Remote.Failed
-}
+func (m Machine) quiet() bool { return m.Stopped() || m.TakesNone() }
 
 func (m Machine) counts() bool { return !m.quiet() && !m.Gone && m.Cannot() == "" && m.Serves }
 
@@ -279,7 +264,7 @@ func shortOfRoom(hosts []cloud.Host, all []Machine) []Issue {
 	i := Issue{Key: "issue-room", Name: "room", Trouble: "short of room", Level: Slows, For: nobody, Since: room.Since, Follows: "Items that are ready wait for a place on a machine"}
 	var by []string
 	for _, m := range all {
-		if m.ID != 0 && slices.Contains(room.Full, m.ID) {
+		if slices.Contains(room.Full, m.ID) {
 			i.On = append(i.On, m)
 			by = append(by, m.Short+" "+m.FullBy())
 		}

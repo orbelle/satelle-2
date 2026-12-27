@@ -99,7 +99,7 @@ func troubleKey(id uint64) string { return fmt.Sprintf("%s-%d", kindTrouble, id)
 func (k *kept) demands() folder {
 	f := *k.view(engine.InActions)
 	f.entries = slices.Clone(f.entries)
-	silent := query.Unanswered(k.hosts, k.state)
+	silent := query.Unanswered(k.hosts)
 	for i := range silent {
 		f.entries = append(f.entries, placed{kind: f.kind, silent: &silent[i]})
 	}

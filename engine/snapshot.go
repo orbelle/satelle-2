@@ -62,7 +62,6 @@ type rest struct {
 	At      time.Time
 	Called  []string
 	Placed  []string
-	Hands   map[string]string
 }
 
 type shade struct {
@@ -142,9 +141,6 @@ func unshelve(shelf Shelf) (*folder, error) {
 	for _, id := range r.Placed {
 		f.placed[id] = nil
 	}
-	for host, id := range r.Hands {
-		f.hands[host] = f.state.Remotes[id]
-	}
 	f.fetch(f.applied.Current)
 	return f, f.fault
 }
@@ -178,9 +174,6 @@ func (f *folder) shelved() error {
 		}
 	}
 	f.state.endsAgain()
-	for _, r := range f.state.Remotes {
-		f.fetch(r.Version)
-	}
 	for _, of := range []map[string]*Item{f.called, f.placed} {
 		for id := range of {
 			of[id] = f.item(id)
@@ -353,18 +346,11 @@ func (b *Book) Keep() (*Kept, error) {
 	}
 	f := b.f
 	r := rest{Applied: Applied{Current: f.applied.Current, Brought: map[string]Brought{}, Members: f.applied.Members, Out: f.applied.Out, Maker: f.applied.Maker, Running: f.applied.Running},
-		State: f.state, At: f.at, Called: slices.Sorted(maps.Keys(f.called)), Placed: slices.Sorted(maps.Keys(f.placed)), Hands: map[string]string{}}
+		State: f.state, At: f.at, Called: slices.Sorted(maps.Keys(f.called)), Placed: slices.Sorted(maps.Keys(f.placed))}
 	if how, ok := f.applied.Brought[f.applied.Current]; ok {
 		r.Applied.Brought[f.applied.Current] = how
 	}
-	for host, run := range f.hands {
-		r.Hands[host] = run.ID
-	}
 	r.State.Items, r.State.Order, r.State.Ends, r.State.Ran, r.State.landings = nil, nil, nil, nil, nil
-	r.State.Remotes = map[string]*RemoteRun{}
-	for _, run := range f.state.OpenRemotes() {
-		r.State.Remotes[run.ID] = run
-	}
 	r.State.strays = slices.DeleteFunc(slices.Clone(f.state.strays), func(s Stray) bool { return s.Said })
 	k := &Kept{Sequence: f.head.Sequence, Hash: f.head.Hash, Sets: map[string][]byte{}}
 	var err error

@@ -3,7 +3,6 @@ package pages
 import (
 	"cmp"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/url"
 	"slices"
@@ -25,7 +24,6 @@ const (
 	atItem = "at"
 
 	kindMachine    = "machine"
-	kindRemote     = "remote"
 	kindSchedule   = "schedule"
 	kindAgent      = "agent"
 	kindMember     = "member"
@@ -46,7 +44,7 @@ var (
 )
 
 var kindsOf = map[string][]string{
-	atMachines:    {kindMachine, kindRemote},
+	atMachines:    {kindMachine},
 	atAgents:      {kindAgent},
 	atMembers:     {kindMember, kindInvitation},
 	atSlack:       {kindChannel},
@@ -252,9 +250,7 @@ func (p page) spotsOf(list address) (all []spot) {
 	case atProcess:
 		return requests(engine.AboutProcess(k.state))
 	case atMachines:
-		_, content, _ := plants(k, r)
-		q := p.as(list, content)
-		return rows(q.Machines(), q.Remotes())
+		return rows(p.as(list, nil).Machines())
 	case atStatus:
 		q := p.as(list, nil)
 		return rows(q.MachineStatus(), q.AgentStatus())
@@ -425,8 +421,6 @@ func (k *kept) thing(at, key string) (string, any, bool) {
 		for _, h := range k.hosts {
 			t.asks = append(t.asks, cloud.AboutMachine(h.Machine))
 		}
-	case kindRemote:
-		t.asks = []string{cloud.AboutRemote(t.name)}
 	case kindQueue:
 		t.asks = []string{t.name}
 	case kindWorkflow:
@@ -448,17 +442,10 @@ func (p page) shown(t thing) *item {
 	found := false
 	switch t.kind {
 	case kindMachine:
-		all := machines(p.Hosts, p.Status.Runs, p.state)
+		all := machines(p.Hosts, p.Status.Runs)
 		if i := slices.IndexFunc(all, func(m machine) bool { return m.key() == t.key }); i >= 0 {
 			found = true
 			p.showMachine(v, all[i])
-		}
-	case kindRemote:
-		all := p.applied.RemoteStandings(p.state)
-		if i := slices.IndexFunc(all, func(s engine.RemoteStanding) bool { return s.Name == t.name }); i >= 0 {
-			found = true
-			v.Title, v.Fields = all[i].Name, []field{{Label: "Machines", Text: fmt.Sprint(all[i].Open)}}
-			v.Settings = p.settingsOfRemote(t.key, all[i])
 		}
 	case kindAgent:
 		all := query.Agents(p.Hosts, p.now)

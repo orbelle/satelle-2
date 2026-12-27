@@ -46,8 +46,8 @@ func TestEachKindOfTroubleIsAnActionWithItsKindAndForWhomItIs(t *testing.T) {
 	desk := hostWith(1, "desk", has)
 	gone, idle := hostWith(2, "nuc", has), hostWith(2, "nuc", has)
 	gone.Gone, gone.Serves, idle.Serves = true, false, false
-	off, far := gone, gone
-	off.Offer, far.Offer = json.RawMessage(`{"stops":true}`), json.RawMessage(`{"items":1,"remote":"rem_1"}`)
+	off := gone
+	off.Offer = json.RawMessage(`{"stops":true}`)
 	scribes := func(agents ...cloud.Agent) cloud.Host { return hostWith(1, "desk", has, agents...) }
 	clerk := cloud.Agent{Name: "clerk", Program: "pen", Model: "steel", State: cloud.Working}
 	signedOut := scribe("clerk", cloud.Failing)
@@ -68,12 +68,9 @@ func TestEachKindOfTroubleIsAnActionWithItsKindAndForWhomItIs(t *testing.T) {
 		due     []engine.Action
 		want    string
 	}{
-		"nothing is wrong":           {hosts: []cloud.Host{desk}, want: ""},
-		"a machine does not answer":  {hosts: []cloud.Host{desk, gone}, want: "limit orchestrator m2: no answer []"},
-		"a machine was switched off": {hosts: []cloud.Host{desk, off}, want: ""},
-		"a remote is being stopped": {hosts: []cloud.Host{desk, far}, change: func(f *query.Finder) {
-			f.State.Remotes = map[string]*engine.RemoteRun{"rem_1": {ID: "rem_1", Ending: noon}}
-		}, want: ""},
+		"nothing is wrong":                                             {hosts: []cloud.Host{desk}, want: ""},
+		"a machine does not answer":                                    {hosts: []cloud.Host{desk, gone}, want: "limit orchestrator m2: no answer []"},
+		"a machine was switched off":                                   {hosts: []cloud.Host{desk, off}, want: ""},
 		"a serve does not run":                                         {hosts: []cloud.Host{desk, idle}, want: "limit orchestrator m2: not serving []"},
 		"a machine cannot work":                                        {hosts: []cloud.Host{desk, hostWith(2, "nuc", `{"cannot":"the commit is away"}`)}, want: "limit orchestrator m2: cannot work []"},
 		"no machine takes work":                                        {hosts: []cloud.Host{hostWith(1, "desk", `{"cannot":"the commit is away"}`)}, due: waiting("", "sto_a"), want: "blocker orchestrator m1: cannot work [sto_a]"},

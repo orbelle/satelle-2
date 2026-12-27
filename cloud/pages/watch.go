@@ -101,7 +101,7 @@ func mark(seen Seen, all, less bool, now time.Time) string {
 	said := []any{seen.Head}
 	for _, h := range seen.Hosts {
 		word, check := checked(h)
-		said = append(said, word, h.ID, h.Machine, h.Signed, h.Principal, h.Does, h.Chose, h.Prime, h.HandedBack, h.Gone, h.Serves, h.Cannot(), h.Remote(), h.Given(), h.Runs(), h.Places(), h.Lacks(), h.Agents)
+		said = append(said, word, h.ID, h.Machine, h.Signed, h.Principal, h.Does, h.Chose, h.Prime, h.HandedBack, h.Gone, h.Serves, h.Cannot(), h.Given(), h.Runs(), h.Places(), h.Lacks(), h.Agents)
 		for _, a := range h.Agents {
 			said = append(said, a.Until.After(now))
 		}
@@ -127,7 +127,7 @@ func mark(seen Seen, all, less bool, now time.Time) string {
 }
 
 func shownOf(h cloud.Host) []any {
-	return []any{h.ID, h.Prime, h.Gone, h.Serves, h.Remote(), h.Stopped(), h.TakesNone()}
+	return []any{h.ID, h.Prime, h.Gone, h.Serves, h.Stopped(), h.TakesNone()}
 }
 
 func (h *Pages) changes(w http.ResponseWriter, r *http.Request) {

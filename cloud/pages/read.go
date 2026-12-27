@@ -358,7 +358,7 @@ func still(data any) any {
 	a.Machines.Items, a.Agents.Items = slices.Clone(a.Machines.Items), slices.Clone(a.Agents.Items)
 	for i := range a.Machines.Items {
 		m := &a.Machines.Items[i]
-		m.Seen, m.Load, m.Remote, m.More = time.Time{}, "", m.still, nil
+		m.Seen, m.Load, m.More = time.Time{}, "", nil
 	}
 	for i := range a.Agents.Items {
 		a.Agents.Items[i].Checked = time.Time{}

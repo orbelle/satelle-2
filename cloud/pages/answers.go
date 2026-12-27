@@ -230,7 +230,6 @@ type ReleasesAnswer struct {
 type MachinesAnswer struct {
 	Machines  List[MachineAnswer]  `json:"machines"`
 	Agents    List[AgentAnswer]    `json:"agents"`
-	Remotes   string               `json:"remotes,omitempty"`
 	Schedules List[ScheduleAnswer] `json:"schedules"`
 	More      more                 `json:"more,omitempty"`
 }
@@ -245,13 +244,10 @@ type MachineAnswer struct {
 	Differs    bool      `json:"differs_from_the_prime,omitempty"`
 	Fault      string    `json:"fault,omitempty"`
 	Load       string    `json:"load,omitempty"`
-	Remote     string    `json:"remote,omitempty"`
 	Seen       time.Time `json:"seen,omitzero"`
 	Works      []string  `json:"works_on"`
 	WorksTotal int       `json:"works_on_total"`
 	More       more      `json:"more,omitempty"`
-
-	still string
 }
 
 type AgentAnswer struct {
@@ -722,8 +718,6 @@ func lines(said ...string) string {
 
 func (m machine) role() string {
 	switch {
-	case m.ID == 0:
-		return "remote"
 	case m.Gone:
 		return "gone"
 	case m.Prime:
@@ -751,32 +745,16 @@ func (m machine) load() string {
 	return ""
 }
 
-func (m machine) remote() string {
-	r := m.Remote
-	if r == nil {
-		return ""
-	}
-	return fmt.Sprintf("remote %s of %s %s, started %s by %s, runs for %s: %s", r.ID, r.Name, r.Says(), r.Started.UTC().Format(time.RFC3339), r.By, r.Ran(time.Now()), r.Reason)
-}
-
-func (m machine) of() string {
-	if m.ID == 0 {
-		return "machine " + m.Remote.ID
-	}
-	return fmt.Sprintf("machine %d", m.ID)
-}
+func (m machine) of() string { return fmt.Sprintf("machine %d", m.ID) }
 
 func (m machine) key() string { return strings.Replace(m.of(), " ", "-", 1) }
 
 func (m machine) whole() string {
-	if m.ID == 0 {
-		return lines(m.Called, m.role(), m.remote())
-	}
 	short := ""
 	if m.Short != m.Called {
 		short = "short name " + m.Short
 	}
-	said := []string{m.Called, short, m.role(), m.signedInAs(), m.Program.Program, m.fault(), m.load(), m.remote()}
+	said := []string{m.Called, short, m.role(), m.signedInAs(), m.Program.Program, m.fault(), m.load()}
 	for _, run := range m.Runs {
 		said = append(said, "works on "+run.Item)
 	}
@@ -803,17 +781,9 @@ func (s stateOn) of() string { return fmt.Sprintf("agent %s %d", s.Name, s.host)
 func (h *Pages) Machines(ctx context.Context, factory string, page, agents, schedules int) (Answer, error) {
 	return h.named(ctx, factory, "", func(f Factory, k *kept) (Answer, error) {
 		a := MachinesAnswer{
-			Machines: pick(machines(k.hosts, k.status.Runs, k.state), perList, page, func(m machine) MachineAnswer {
+			Machines: pick(machines(k.hosts, k.status.Runs), perList, page, func(m machine) MachineAnswer {
 				of := m.of()
 				a := MachineAnswer{ID: m.ID, Role: m.role(), Differs: m.Program.Differs, Seen: m.Seen.UTC(), Works: []string{}, WorksTotal: len(m.Runs)}
-				a.Remote = a.More.part(m.remote(), sizeReason, of)
-				if r := m.Remote; r != nil {
-					a.still = lines(r.ID, r.Name, r.Says(), r.By, r.Reason)
-				}
-				if m.ID == 0 {
-					a.Machine = m.Called
-					return a
-				}
 				a.Machine = a.More.part(m.Host.Machine, sizeName, of)
 				a.Short = a.More.part(m.Short, sizeName, of)
 				a.SignedIn = a.More.part(m.signedInAs(), sizeName, of)
@@ -841,20 +811,8 @@ func (h *Pages) Machines(ctx context.Context, factory string, page, agents, sche
 		a.Schedules = pick(k.schedules(), perList, schedules, k.scheduleOf)
 		a.Schedules.Page = h.site.Base + Address(f.ID) + atTasks
 		a.Agents.Page = h.site.Base + Address(f.ID) + atAgents
-		a.Remotes = a.More.part(k.remotes(), sizeReason, cloud.Remotes)
 		return Answer{atMachines, a}, nil
 	})
-}
-
-func (k *kept) remotes() string {
-	var said []string
-	if k.state.Off {
-		said = append(said, "remotes are switched off")
-	}
-	for _, r := range k.applied.RemoteStandings(k.state) {
-		said = append(said, r.String())
-	}
-	return lines(said...)
 }
 
 func (h *Pages) Text(ctx context.Context, factory, id, of string, from int) (Answer, error) {
@@ -900,18 +858,13 @@ func (k *kept) whole(ctx context.Context, id, of string) (page, text string, err
 			return viewAt(atQueues, name), k.queues()[i].What, nil
 		}
 		return "", "", missing
-	case cloud.Remotes + " ":
-		if said := k.remotes(); said != "" {
-			return atMachines, said, nil
-		}
-		return "", "", missing
 	case "full ":
 		if full := k.status.Next.Full; full != nil {
 			return atMachines, lines(full.Step, full.Gate, full.Reason), nil
 		}
 		return "", "", missing
 	case "machine ", "agent ":
-		for _, m := range machines(k.hosts, k.status.Runs, k.state) {
+		for _, m := range machines(k.hosts, k.status.Runs) {
 			if of == m.of() {
 				return viewAt(atMachines, m.key()), m.whole(), nil
 			}

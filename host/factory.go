@@ -26,7 +26,7 @@ const (
 	folder       = ".satelle"
 	configFile   = "satelle.toml"
 	machinesFile = engine.MachinesFile
-	remotesFile  = engine.RemotesFile
+	remotesFile  = "remotes.toml"
 	agentsFile   = "agents.toml"
 	graced       = time.Minute
 	worksOn      = 5 * time.Minute

@@ -25,7 +25,6 @@ func staffed(source string) *Set {
 		Schedules: map[string]Schedule{"dust": {Workflow: "sweep", Every: Duration(time.Hour), On: OnFactory, Repository: "child"}},
 		Trial:     &Trials{Ends: []string{"yard"}},
 		Actions:   &Actions{Do: &ActionReview{Agent: "reviewer", Skill: "judge", Refusals: 1}},
-		Remotes:   far().Remotes,
 		Roles:     map[string][]string{"keeper": rights, "owner": {}, "user": {RightAsk, RightFollow}},
 		Requests:  &Requests{Workflow: "letter"},
 		People:    map[string][]string{"ann": {"keeper"}, "cy": {"user"}, "both": {"owner", "only-change", "keeper"}},
@@ -86,7 +85,6 @@ func rostered(t *testing.T, described bool) *world {
 	said := review.Answer(Failed, "the coder can do it")
 	said.Session = "another"
 	w.must(w.book.Finish(said, satelle))
-	w.must(w.book.StartRemote("rem_1", "far", "", w.person("ann")))
 	w.must(w.book.Create("written", Created{Workflow: "letter", Origin: Origin{Source: "mail", Name: "eve"}}, w.person("ann")))
 	for range 2 {
 		_, err = w.book.WriteMessage("written", "a word", w.person("ann"))
@@ -197,9 +195,6 @@ func TestEachActNeedsItsRightAndTheLedgerNamesTheRole(t *testing.T) {
 		{"pass on the question of a gate", RightChange, func(w *world, b *Book, by Actor) error {
 			return b.Release(w.question("signed").ID, "yes It is safe.", by)
 		}},
-		{"start a remote", RightChange, func(_ *world, b *Book, by Actor) error { return b.StartRemote("rem_2", "far", "", by) }},
-		{"stop a remote", RightChange, func(_ *world, b *Book, by Actor) error { return b.EndRemote("rem_1", Ending{}, by) }},
-		{"switch remotes", RightChange, func(_ *world, b *Book, by Actor) error { return b.SwitchRemotes(false, "", by) }},
 		{"start a schedule", RightChange, func(_ *world, b *Book, by Actor) error {
 			_, err := b.StartSchedule("dust", "", nil, newID, by)
 			return err

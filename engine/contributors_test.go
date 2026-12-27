@@ -207,9 +207,6 @@ func TestWhoeverContributesChangesOnlyTheirOwnStories(t *testing.T) {
 			return err
 		},
 		"start a queue":   func() error { return b.Start(offer, bo) },
-		"start a remote":  func() error { return b.StartRemote("rem_2", "far", "", bo) },
-		"stop a remote":   func() error { return b.EndRemote("rem_1", Ending{}, bo) },
-		"switch remotes":  func() error { return b.SwitchRemotes(false, "", bo) },
 		"hold a schedule": func() error { return b.HoldSchedule("dust", "why", bo) },
 		"start a schedule": func() error {
 			_, err := b.StartSchedule("dust", "", nil, newID, bo)
