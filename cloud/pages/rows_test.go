@@ -607,7 +607,7 @@ func TestTheBoxLoadShowsEachGroupAgainstItsOwnLastDay(t *testing.T) {
 				if !slices.Equal(got, want) {
 					t.Errorf("%s, with busy %d and over %d: the groups are %q, and not %q", when, limits[0], limits[1], got, want)
 				}
-				if got, want := words(box), strings.Join(text, " "); got != want {
+				if got, want := words(box), "Now 24 h Average Max "+strings.Join(text, " "); got != want {
 					t.Errorf("%s: the box reads %q, and not %q", when, got, want)
 				}
 			}
@@ -691,6 +691,42 @@ func TestTheBarOfAGroupIsDrawnToItsNumbers(t *testing.T) {
 			if want.marked && (!near(g.Mark, want.mark*g.Width) || !near(g.Middle, 0) || g.Tall <= g.Height || g.Thick <= 0 || g.Thick >= g.Tall) {
 				t.Errorf("at %d pixels bar %d has no small upright mark at %v: %+v", width, i, want.mark, g)
 			}
+		}
+		type text struct {
+			Says                     string
+			Left, Right, Top, Bottom float64
+		}
+		var over struct {
+			Blocks      int
+			First       float64
+			Heads, Days []text
+			Rows        [][]text
+		}
+		c.Run(`(() => {
+			const all = (of, from = document) => [...from.querySelectorAll(of)];
+			const text = e => { const r = document.createRange(); r.selectNodeContents(e); const b = r.getBoundingClientRect(); return {Says: e.textContent, Left: b.left, Right: b.right, Top: b.top, Bottom: b.bottom}; };
+			return {Blocks: all('.heads').length, First: document.querySelector('.load').getBoundingClientRect().top, Heads: all('.heads span:not(.day)').map(text), Days: all('.heads .day').map(text),
+				Rows: all('.load small').map(e => all('span', e).map(text))};
+		})()`, &over)
+		if over.Blocks != 1 || len(over.Heads) != 3 || len(over.Days) != 1 {
+			t.Fatalf("at %d pixels the numbers do not have one line of three headings and one label: %+v", width, over)
+		}
+		for i, says := range []string{"Now", "Average", "Max"} {
+			head := over.Heads[i]
+			if head.Says != says || head.Bottom > over.First || i > 0 && head.Left <= over.Heads[i-1].Right {
+				t.Errorf("at %d pixels heading %d is not %s, above the first group and clear of the heading before it: %+v", width, i, says, over)
+			}
+			for _, row := range over.Rows {
+				if len(row) != 3 || !near(row[i].Right, head.Right) {
+					t.Errorf("at %d pixels %s is not in line with its numbers: %+v and %+v", width, says, head, row)
+				}
+			}
+		}
+		now, average, most := over.Heads[0], over.Heads[1], over.Heads[2]
+		var line struct{ Left, Right float64 }
+		c.Run(`(b => ({Left: b.left, Right: b.right}))(document.querySelector('.heads .day').getBoundingClientRect())`, &line)
+		if day := over.Days[0]; day.Says != "24 h" || day.Bottom > average.Top || day.Bottom > most.Top || line.Left < now.Right || line.Left > average.Left || !near(line.Right, most.Right) {
+			t.Errorf("at %d pixels the label is not 24 h over Average and Max alone: %+v from %v to %v", width, over, line.Left, line.Right)
 		}
 		var sideways bool
 		if c.Run("document.documentElement.scrollWidth > innerWidth", &sideways); sideways {
