@@ -31,7 +31,7 @@ var areas = []area{
 	{"Releases", []string{"cmd/dist", "cmd/images", "cmd/validate-release"}},
 }
 
-var apart = []string{".", "internal", "cloud/oidctest", "cmd/with-postgres", "cmd/behaviours", "cmd/overlap", "integration/env_test.go"}
+var apart = []string{".", "internal", "cloud/cloudtest", "cloud/oidctest", "cmd/with-postgres", "cmd/behaviours", "cmd/overlap", "integration/env_test.go"}
 
 var helpers = []string{"TestMain", "TestARunThatIsToBeKilled"}
 

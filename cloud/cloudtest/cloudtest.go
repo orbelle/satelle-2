@@ -6,6 +6,7 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
+	"errors"
 	"io"
 	"log"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -58,10 +60,22 @@ func must(t testing.TB, err error) {
 	}
 }
 
+func Connect(t testing.TB, address string) *pgx.Conn {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(100 * time.Millisecond) {
+		conn, err := pgx.Connect(context.Background(), address)
+		if errors.Is(err, syscall.ECONNRESET) && time.Now().Before(deadline) {
+			t.Logf("connecting again: %v", err)
+			continue
+		}
+		must(t, err)
+		return conn
+	}
+}
+
 func Exec(t testing.TB, address string, statements ...string) {
 	t.Helper()
-	conn, err := pgx.Connect(context.Background(), address)
-	must(t, err)
+	conn := Connect(t, address)
 	defer conn.Close(context.Background())
 	for _, s := range statements {
 		if _, err := conn.Exec(context.Background(), s); err != nil {
@@ -91,7 +105,7 @@ func Empty(t testing.TB) Database {
 			t.Error(err)
 		}
 	})
-	must(t, server.Make(context.Background(), "CREATE DATABASE "+name, "CREATE ROLE "+d.ServerRole+" LOGIN CREATEROLE PASSWORD '"+Password+"'", "GRANT CREATE ON DATABASE "+name+" TO "+d.ServerRole))
+	must(t, server.Make(context.Background(), "CREATE DATABASE "+name, "ALTER DATABASE "+name+" SET synchronous_commit = off", "CREATE ROLE "+d.ServerRole+" LOGIN CREATEROLE PASSWORD '"+Password+"'", "GRANT CREATE ON DATABASE "+name+" TO "+d.ServerRole))
 	return d
 }
 
@@ -107,10 +121,9 @@ func Before(t testing.TB) Database {
 
 func Hold(t testing.TB, address string, factory int64, events []ledger.Event) {
 	t.Helper()
-	conn, err := pgx.Connect(context.Background(), address)
-	must(t, err)
+	conn := Connect(t, address)
 	defer conn.Close(context.Background())
-	_, err = conn.CopyFrom(context.Background(), pgx.Identifier{"cloud", "events"}, []string{"factory", "sequence", "hash", "event"},
+	_, err := conn.CopyFrom(context.Background(), pgx.Identifier{"cloud", "events"}, []string{"factory", "sequence", "hash", "event"},
 		pgx.CopyFromSlice(len(events), func(i int) ([]any, error) {
 			text, err := json.Marshal(events[i])
 			return []any{factory, int64(events[i].Sequence), events[i].Hash, string(text)}, err
