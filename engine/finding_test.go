@@ -38,7 +38,7 @@ func TestAnEntryNamesTheReviewThatWroteItAndChangesNothingElse(t *testing.T) {
 	_, was := w.fold()
 	due, err := w.book.Due()
 	w.must(err)
-	w.must(w.book.Found("sto_1", Finding{Kind: FindingUnchecked, Text: " no disk to try it on\n", Agent: "clerk", Gate: "plan-review", Session: "one", Revision: "r9"}, reader))
+	w.must(w.book.Found("sto_1", Finding{Kind: FindingUnchecked, Text: " no disk to try it on\n", Agent: "clerk", Gate: "review", Session: "one", Revision: "r9"}, reader))
 	events, _ := w.store.Read(0)
 	last := events[len(events)-1]
 	var got Finding
@@ -67,7 +67,7 @@ func TestOnlyTheSessionOfARunningReviewWritesWhatItFound(t *testing.T) {
 	w.reviewedIn("sto_2", "two")
 	work := w.first(KindAgent, "sto_3")
 	w.must(w.book.begin(work, satelle, "host 1", Author{Session: "three", Family: "one"}))
-	right := Finding{Kind: FindingFound, Text: "a gap", Gate: "plan-review", Session: "one"}
+	right := Finding{Kind: FindingFound, Text: "a gap", Session: "one"}
 	refused := func(what, item, want string, by Actor, change func(*Finding)) {
 		t.Helper()
 		f := right
@@ -85,16 +85,15 @@ func TestOnlyTheSessionOfARunningReviewWritesWhatItFound(t *testing.T) {
 	refused("no session", "sto_1", none, reader, func(f *Finding) { f.Session = "" })
 	refused("another item", "sto_2", none, reader, same)
 	refused("no item", "sto_9", "there is no item", reader, same)
-	refused("another gate", "sto_1", none, reader, func(f *Finding) { f.Gate = "review" })
 	refused("another agent", "sto_1", none, Actor{Name: "coder", Kind: ledger.KindAgent}, same)
-	refused("the work of a step", "sto_3", none, Actor{Name: work.Agent, Kind: ledger.KindAgent}, func(f *Finding) { f.Session, f.Gate = "three", "" })
+	refused("the work of a step", "sto_3", none, Actor{Name: work.Agent, Kind: ledger.KindAgent}, func(f *Finding) { f.Session = "three" })
 	refused("another kind", "sto_1", `"wish" is neither`, reader, func(f *Finding) { f.Kind = "wish" })
 	refused("a blank text", "sto_1", "says nothing", reader, func(f *Finding) { f.Text = " \n" })
 	refused("a zero byte", "sto_1", "without a zero byte", reader, func(f *Finding) { f.Text = "a\x00b" })
 	w.must(w.book.Found("sto_1", right, reader))
 	w.judged(review, "one")
 	refused("a review that has ended", "sto_1", none, reader, same)
-	w.must(w.book.Found("sto_2", Finding{Kind: FindingFound, Text: "a gap", Gate: "plan-review", Session: "two"}, reader))
+	w.must(w.book.Found("sto_2", Finding{Kind: FindingFound, Text: "a gap", Session: "two"}, reader))
 	w.must(w.book.Revise("sto_2", Revision{ID: "r2"}, satelle))
 	refused("a review of an earlier revision", "sto_2", none, reader, func(f *Finding) { f.Session = "two" })
 

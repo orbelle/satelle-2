@@ -188,7 +188,7 @@ func (f *Factory) doOnce(ctx context.Context, o cloud.Order) (id string, sequenc
 	id, sequence, done, err := f.ordered(o)
 	if n := o.Finding; o.What == cloud.OrderFinding && err == nil {
 		if !done {
-			err = f.Book.Found(o.About, engine.Finding{Kind: veil(n.Kind), Text: veil(n.Text), Gate: n.Gate, Session: n.Session}, engine.Actor{Name: n.Agent, Kind: ledger.KindAgent, Act: o.ID})
+			err = f.Book.Found(o.About, engine.Finding{Kind: veil(n.Kind), Text: veil(n.Text), Session: n.Session}, engine.Actor{Name: n.Agent, Kind: ledger.KindAgent, Act: o.ID})
 			if err != nil && !errors.Is(err, engine.ErrDone) {
 				return "", 0, err
 			}

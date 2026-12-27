@@ -193,7 +193,7 @@ func TestAReviewerOnAMachineThatStandsByWritesOneEntryHoweverOftenItAsks(t *test
 		t.Fatalf("the machine that stands by does not review it: %+v", it.Open)
 	}
 	b.whenOrdering(a, func() {})
-	said := cloud.Finding{Kind: engine.FindingFound, Text: "no test for " + secret, Agent: "coder", Gate: "liked", Session: review.Session}
+	said := cloud.Finding{Kind: engine.FindingFound, Text: "no test for " + secret, Agent: "coder", Session: review.Session}
 	writes := func(n cloud.Finding) (string, error) { return b.findingFromAgent(t.Context(), two, n, enough) }
 	first, err := writes(said)
 	must(t, err)
@@ -212,7 +212,7 @@ func TestAReviewerOnAMachineThatStandsByWritesOneEntryHoweverOftenItAsks(t *test
 		t.Fatalf("for %s, %s and %s the ledger holds %+v", first, again, second, made)
 	}
 	for _, e := range made {
-		if e.Operation != engine.OpFinding || e.Subject != two || e.Actor != "coder" || strings.Contains(e.Evidence, secret) || !strings.Contains(e.Evidence, "no test for "+hidden) {
+		if e.Operation != engine.OpFinding || e.Subject != two || e.Actor != "coder" || strings.Contains(e.Evidence, secret) || !strings.Contains(e.Evidence, "no test for "+hidden) || !strings.Contains(e.Evidence, `"liked"`) {
 			t.Errorf("the ledger holds %+v", e)
 		}
 	}

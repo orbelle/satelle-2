@@ -2227,7 +2227,7 @@ files. These variables are set, and those that do not apply are empty or missing
 | `SATELLE_WORKFLOW` | Its workflow. |
 | `SATELLE_VERSION` | The version of the workflows it is on. |
 | `SATELLE_STEP` | The step it is at. |
-| `SATELLE_GATE` | The gate, for the script or the reader of a gate. |
+| `SATELLE_GATE` | The gate, when the script is one of a gate. |
 | `SATELLE_ATTEMPT` | The number of the attempt. |
 | `SATELLE_REVISION` | The revision that is judged or worked on: a commit, or the hash of the files. |
 | `SATELLE_REPOSITORY` | The path of the repository, not its name. |
@@ -2294,7 +2294,7 @@ satelle finding new unchecked 'The page was not opened in a browser'
 - Each is an entry of its own in the ledger, with its kind, the text, the agent, the gate, the session and the revision that
   is judged. `satelle story show` and `satelle log` show it. A known secret in the text is hidden.
 - It works from any machine, and the prime makes the record. It refuses the entry unless that session runs a review of
-  that item at that gate at that moment.
+  that item at that moment, and takes the gate and the revision from that review.
 - The same text of the same kind from one session is one entry, and gives the same number again.
 - An entry changes neither the verdict nor the step of the item, and is no action for anybody.
 - When no prime answers within two minutes, the command ends with 75 and nothing is kept for later.

@@ -719,7 +719,7 @@ func (f *Factory) cold(ctx context.Context, a engine.Action) (engine.Report, err
 			os.RemoveAll(filepath.Join(f.sessionDir(asked.id), "checkout"))
 			return engine.Report{}, err
 		}
-		agent, made, env = of, asked, append(s.env, "SATELLE_GATE="+a.Gate)
+		agent, made, env = of, asked, s.env
 	}
 	r := f.ask(ctx, agent, made, env)
 	if !handOf(ctx).goes(after) {

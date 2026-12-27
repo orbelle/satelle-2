@@ -33,11 +33,11 @@ func (b *Book) Found(item string, f Finding, by Actor) error {
 			return entry{}, err
 		}
 		for _, open := range v.it.Open {
-			if open.Kind == KindCold && open.Gate == f.Gate && open.Session == f.Session && open.Agent == by.Name && v.set.Gates[f.Gate].Satelle {
-				f.Agent, f.Revision, f.Text = by.Name, open.Revision.ID, strings.TrimSpace(f.Text)
+			if open.Kind == KindCold && open.Session == f.Session && open.Agent == by.Name && v.set.Gates[open.Gate].Satelle {
+				f.Agent, f.Gate, f.Revision, f.Text = by.Name, open.Gate, open.Revision.ID, strings.TrimSpace(f.Text)
 				return entry{OpFinding, item, v.it.Step, f}, nil
 			}
 		}
-		return entry{}, refuse("session %s of agent %s does not judge %s at gate %s now, or that gate lets nobody write what was found", f.Session, by.Name, item, f.Gate)
+		return entry{}, refuse("session %s of agent %s does not judge %s now, or its gate lets nobody write what was found", f.Session, by.Name, item)
 	}))
 }

@@ -1059,7 +1059,6 @@ type Finding struct {
 	Kind    string `json:"kind"`
 	Text    string `json:"text"`
 	Agent   string `json:"agent"`
-	Gate    string `json:"gate"`
 	Session string `json:"session"`
 }
 
