@@ -161,7 +161,11 @@ func TestAnOperatorChangesHowMuchAMachineTakesAtATerminalAndReadsItOnTheWeb(t *t
 	cell := func(class string) string {
 		return shown(regexp.MustCompile(`(?s)<td class="` + class + `".*?</td>`).FindString(w.open("/f/trial/machines")))
 	}
-	most := func() string { return cell("most") }
+	most := func() string {
+		_, after, _ := strings.Cut(cell("status"), "max :")
+		number, _, _ := strings.Cut(after, " ")
+		return number
+	}
 	made := strings.Replace(row, "machine-", "m", 1)
 	if said := cell("alias"); said != made {
 		t.Errorf("the machine has the alias %q, and not %q", said, made)

@@ -243,7 +243,7 @@ func (m machine) check() field {
 }
 
 func (p page) Machines() table {
-	t := p.table("machines", noMachine, "Machine", "Alias", "Max stories", "Version", "Role", "Status", "Places", "Last seen")
+	t := p.table("machines", noMachine, "Machine", "Alias", "Version", "Status", "Places", "Last seen")
 	t.Class = "seen"
 	for _, m := range machines(p.Hosts, p.Status.Runs) {
 		r := p.row(m.key(), viewAt(atMachines, m.key()), m.Called)
@@ -252,7 +252,10 @@ func (p page) Machines() table {
 		if kind := p.machineType(m); kind != none {
 			tags = append(tags, chip{Key: "type", Text: kind})
 		}
-		r.Cells = append(r.Cells, cell{Class: "alias", Text: m.alias()}, cell{Class: "most", Label: "max stories", Text: p.stories(m)})
+		if most := p.stories(m); most != none {
+			tags = append(tags, chip{Key: "max", Text: most})
+		}
+		r.Cells = append(r.Cells, cell{Class: "alias", Text: m.alias()})
 		r.Cells = append(r.Cells, p.facts(m, tags...)...)
 		t.Rows = append(t.Rows, r)
 	}
@@ -260,7 +263,7 @@ func (p page) Machines() table {
 }
 
 func (p page) plants(all []machine) table {
-	t := p.table("machines", noMachine, "Machine", "Version", "Role", "Status", "Places", "Last seen")
+	t := p.table("machines", noMachine, "Machine", "Version", "Status", "Places", "Last seen")
 	t.Class = "seen standing"
 	for _, h := range all {
 		r := p.row(h.key(), viewAt(atMachines, h.key()), h.Short)
@@ -277,22 +280,26 @@ func (p page) showMachine(v *item, m machine) {
 }
 
 func (p page) facts(m machine, more ...chip) []cell {
-	version, roles := none, "everything"
+	version := none
 	if runs := m.Host.Runs(); runs != nil {
 		version = strings.TrimPrefix(runs.Version, "v")
 	}
-	if named, _, _ := p.canRun(m); len(named) != 0 {
-		roles = strings.Join(named, ", ")
-	}
 	status := cell{Class: "status", Label: "status", Chips: more}
 	if m.Prime {
-		status.Chips = append([]chip{{Key: "status", Text: "active"}}, more...)
+		status.Chips = append([]chip{{Key: "orchestrator", Text: "active"}}, more...)
 	} else if !m.TakesAny() {
 		status.Chips = append(status.Chips, chip{Key: "does", Text: m.Duty()})
 	}
+	roles, _, _ := p.canRun(m)
+	if len(roles) == 0 {
+		roles = []string{"all"}
+	}
+	for _, role := range roles {
+		status.Chips = append(status.Chips, chip{Key: "role", Text: role})
+	}
 	last := p.age(m.Seen)
 	last.Seen = m.ID
-	return []cell{{Class: "version", Text: version}, {Class: "role", Label: "role", Text: roles}, status, m.places(), last}
+	return []cell{{Class: "version", Text: version}, status, m.places(), last}
 }
 
 func (p page) canRun(m machine) (roles, unknown []string, from string) {
@@ -308,7 +315,7 @@ func (p page) canRun(m machine) (roles, unknown []string, from string) {
 func (p page) runs(m machine) string {
 	roles, unknown, from := p.canRun(m)
 	if len(roles) == 0 {
-		return "everything: neither " + engine.MachinesFile + " nor its start names a role"
+		return "all: neither " + engine.MachinesFile + " nor its start names a role"
 	}
 	text := strings.Join(roles, ", ") + ", from " + from
 	if len(unknown) != 0 {

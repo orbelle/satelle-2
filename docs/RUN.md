@@ -392,10 +392,10 @@ says it without the question, as a script has to:
   steps that test its criteria do not run on a machine of theirs, unless they have
   `manage`. When no other machine can, the story waits, and `satelle status` says so.
 - `satelle status` and the screen show whose each machine is and what it does. On the
-  pages Machines and Status the column Role has the roles that a machine can run, with
-  the names that the factory gives them, or `everything` for one that is given no roles.
-  In the column Status of both pages the machine that hands out
-  the work now has the tag `status:active`. Any other that does `own`, `watch` or `nothing`
+  pages Machines and Status the column Status has a tag `role:NAME` for each role that a
+  machine can run, with the name that the factory gives it, or `role:all` for a machine that
+  is given no roles. The machine that hands out the work now has the tag
+  `orchestrator:active` there. Any other that does `own`, `watch` or `nothing`
   has the tag `does:own`, `does:watch` or `does:nothing`: that is what it leaves of its roles.
 - The view of a machine that has joined names the account in Signed in by and has the word
   of `satelle join` at Does. It says at Orchestrator whether the machine is the orchestrator
@@ -923,10 +923,10 @@ small upright mark is the average over that time. The numbers beside it stand un
 had items counts as 0. A group that held nothing in the last 24 hours has an empty bar without a mark, and three zeros. No
 number is a limit.
 
-The table of Machines has a line for each machine: Machine, Alias, Max stories, Version, Role, Status, Places and Last seen.
+The table of Machines has a line for each machine: Machine, Alias, Version, Status, Places and Last seen.
 Status has these tags, in this order:
 
-- `status:active`: the machine hands out the work now. No other has a tag `status:`.
+- `orchestrator:active`: the machine hands out the work now. No other machine has this tag.
 - `check:`, on every machine: how the last [machine check](#check-a-machine) ended, as the machine reports it.
   - `check:passed`: it passed, also while parts of it are checked again.
   - `check:failed`: it did not pass, and the machine gets no work.
@@ -935,12 +935,14 @@ Status has these tags, in this order:
   - `check:gone`: the machine is gone, whatever it reported last.
 - `type:balanced` or `type:dedicated`: the type of the machine. There is no such tag until the prime has
   taken over the values of the files.
+- `max:NUMBER` or `max:dynamic`: how many stories the machine takes at most, or that its load decides. It is
+  missing as long as `type:` is.
 - `does:own`, `does:watch` or `does:nothing`: the machine takes less than all work, see
   [what a machine does](#sign-a-machine-in). One that takes all work, or that hands it out now, has no such tag.
+- `role:NAME`, one for each role of the machine, or `role:all` where it is given none. How to give a machine its
+  roles is in [What to set, in this order](MACHINES.md#what-to-set-in-this-order).
 
-Max stories is how many it takes at most, or `dynamic` where its load decides, and a dash where there is no tag `type:`. It
-and the type are the values in force, wherever they were changed. Role has the roles of the machine or `everything`. How to give
-a machine its roles is in [What to set, in this order](MACHINES.md#what-to-set-in-this-order). The alias is the word behind the @ in names such as
+`type:` and `max:` have the values in force, wherever they were changed. The alias is the word behind the @ in names such as
 `code@home`: the alias that the factory gives the machine, or else `m` and its number in the factory, as in `m53`. A dash
 stands there only where a machine is shown with its full name. A click on a line, or Enter on its name, opens the machine
 with its two [running settings](#change-how-much-runs), max stories and the type: the value in force, where it comes
@@ -948,7 +950,7 @@ from, which is this machine, every machine, `machines.toml`, what the machine sa
 who set it, when and why. Where the load decides and `machines.toml` has a number, the view says `dynamic up to 6`. Where
 a value that was set differs from `machines.toml`, the view shows what the file says too, or what holds because the file
 says nothing. Nothing is changed there. All this works without scripts, by keyboard and on a narrow screen, where a line of the table takes
-up to four, or more where a machine has many roles. Which limit
+up to three, or more where the tags wrap. Which limit
 holds a machine back is in its view, at Load. How many stories wait to start and how many may, and why the
 backlog is full are in `satelle status`.
 
@@ -1012,8 +1014,8 @@ the menu, the search and the labels. Every other address still opens there, and 
 a link to Active. That includes the address of a repository, to which the label `repository` on the page of a
 story leads. Beside its heading Active has one entry there, Status, at
 `/f/FACTORY/status`: the machines and then the agents of the factory. An agent has the row of
-the page Agents. A machine has its short name, its version, its role, its status, its places and when it was last seen,
-and a click opens it. Of the tags of the page Machines its status has only `status:active` and `does:`. Its view names the account in Signed in by, and says at Places how many items it takes. A machine that is not seen or that is in trouble, and an
+the page Agents. A machine has its short name, its version, its status, its places and when it was last seen,
+and a click opens it. Of the tags of the page Machines its status has only `orchestrator:active`, `does:` and `role:`. Its view names the account in Signed in by, and says at Places how many items it takes. A machine that is not seen or that is in trouble, and an
 agent that cannot work, stands first with its trouble as a mark, and an agent at
 its limit says until when. Status sets nothing.
 

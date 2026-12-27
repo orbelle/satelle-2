@@ -175,14 +175,14 @@ func TestAC4EachAnswerHoldsWhatItsPageShows(t *testing.T) {
 	if !strings.HasPrefix(whole.Text, "attic\nshort name m7\nstands by, does lead\n") {
 		t.Errorf("AC1: the text of a machine: %q", whole.Text)
 	}
-	w.shows(page, "nut m4 — 2.4.0 everything status :active check :unchecked", "attic m7 — — everything check :unchecked")
+	w.shows(page, "nut m4 2.4.0 orchestrator :active check :unchecked role :all", "attic m7 — check :unchecked role :all")
 	w.shows(home+"agents", "scribe works m4 , m7 quill goose")
 	w.source.hosts = slices.Clone(w.source.hosts)
 	w.source.hosts[1].Serves = true
 	if whole, _ = told[pages.TextAnswer](w)(p.Text(ctx, "fac_1", "sto_3", "machine 7", 0)); !strings.HasPrefix(whole.Text, "attic\nshort name m7\ndoes lead\n") {
 		t.Errorf("AC1: the text of a machine, asked for with a story that no machine works on: %q", whole.Text)
 	}
-	for of, want := range map[string]string{"machine 4": "Signed in by ann (person) Does lead Orchestrator it is the orchestrator now Role everything: neither machines.toml nor its start names a role Version satelle v2.4.0", "machine 7": "Works on Run here", "agent scribe 7": "attic fails: no ink", "queue monday": "Why it waits queue monday holds nothing"} {
+	for of, want := range map[string]string{"machine 4": "Signed in by ann (person) Does lead Orchestrator it is the orchestrator now Role all: neither machines.toml nor its start names a role Version satelle v2.4.0", "machine 7": "Works on Run here", "agent scribe 7": "attic fails: no ink", "queue monday": "Why it waits queue monday holds nothing"} {
 		_, page := told[pages.TextAnswer](w)(p.Text(ctx, "fac_1", "", of, 0))
 		w.shows(page, want)
 	}

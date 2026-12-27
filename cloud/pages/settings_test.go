@@ -61,13 +61,14 @@ func TestMachinesShowsTheValuesInForce(t *testing.T) {
 	is := func(when, nut, attic string) {
 		t.Helper()
 		for key, want := range map[string]string{"machine-4": nut, "machine-5": attic} {
-			row := w.line(plants, key)
-			if got := words(between(row, `<td class="most"`, `<td class="version"`)); !strings.HasSuffix(got, ">"+want) {
-				t.Errorf("%s the row of %s says %q, and not %q", when, key, got, want)
+			status := words(between(w.line(plants, key), `<td class="status" data-label="status">`, "</td>"))
+			_, after, _ := strings.Cut(status, "max :")
+			if got, _, _ := strings.Cut(after, " "); got != want {
+				t.Errorf("%s the row of %s says at most %q stories, and not %q", when, key, got, want)
 			}
 		}
 	}
-	is("before the values of the files are taken over", "—", "—")
+	is("before the values of the files are taken over", "", "")
 	w.has("before that, the opened machine", w.openedAt(plants, "machine-4"), "The orchestrator has not taken over the values of the files yet")
 	w.takesOver(engine.RunningChange{Key: "machine.items", To: "9"})
 	is("without a value", "dynamic", "dynamic")
@@ -109,7 +110,7 @@ func TestAnOpenedMachineShowsItsTypeAndWhereItComesFrom(t *testing.T) {
 		w.has("the second machine "+when, words(w.openedAt(plants, "machine-5")), "Machine type "+attic)
 		for key, says := range map[string]string{"machine-4": nut, "machine-5": attic} {
 			want, _, _ := strings.Cut(says, " ")
-			if got := words(between(w.line(plants, key), `<td class="status" data-label="status">`, "</td>")); !strings.HasSuffix(got, " type :"+want) {
+			if got := words(between(w.line(plants, key), `<td class="status" data-label="status">`, "</td>")); !strings.Contains(got+" ", " type :"+want+" ") {
 				t.Errorf("%s the row of %s says the type %q, and not %q", when, key, got, want)
 			}
 		}
