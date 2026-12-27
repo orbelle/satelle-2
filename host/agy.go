@@ -26,7 +26,7 @@ var agyTrust = &trust{file: ".gemini/antigravity-cli/settings.json", key: "trust
 
 const agyTold = `- how to list a folder: %[1]s list FOLDER
 - how to search all files under a folder: %[1]s search 'EXPRESSION' FOLDER (EXPRESSION is a regular expression of Go in single quotes, with \x27 for a single quote in it; the answer is PATH:LINE:TEXT for each line that matches)
-- which commands run: only these two, each written as it is here, alone and on one line, with nothing joined to it; put a FOLDER with a space in its name in single quotes
+- which commands run: only these two%[2]s, each written as it is here, alone and on one line, with nothing joined to it; put a FOLDER with a space in its name in single quotes
 `
 
 func agyFolders(s session) []string {
@@ -66,6 +66,33 @@ func agyOther(text string) string {
 	return "(?:" + agyOther(left) + "|" + regexp.QuoteMeta(left) + agyOther(right) + ")"
 }
 
+func agyNone(texts ...string) string {
+	if len(texts) == 1 {
+		return agyOther(texts[0])
+	}
+	same := 0
+	for !slices.ContainsFunc(texts, func(text string) bool { return text[same] != texts[0][same] }) {
+		same++
+	}
+	next, after := "", map[string][]string{}
+	for _, text := range texts {
+		first := text[same : same+1]
+		if after[first] == nil {
+			next += first
+		}
+		after[first] = append(after[first], text[same+1:])
+	}
+	ways := []string{"[^" + regexp.QuoteMeta(next) + "]", "$"}
+	for _, first := range strings.Split(next, "") {
+		ways = append(ways, regexp.QuoteMeta(first)+agyNone(after[first]...))
+	}
+	split := "(?:" + strings.Join(ways, "|") + ")"
+	if same == 0 {
+		return split
+	}
+	return "(?:" + agyOther(texts[0][:same]) + "|" + regexp.QuoteMeta(texts[0][:same]) + split + ")"
+}
+
 func agyCommands(expressions ...string) (rules []string) {
 	for _, expression := range expressions {
 		rules = append(rules, "command(regex:(?s)"+expression+")", "unsandboxed(regex:(?s)"+expression+")")
@@ -85,7 +112,11 @@ var agy = adapter{
 	records: agyTrust.record,
 	stdin: func(s session) string {
 		if finds := agyFinds(s); finds != "" {
-			s.prompt = strings.TrimSuffix(s.prompt, "\n") + "\n" + fmt.Sprintf(agyTold, finds)
+			also := ""
+			if len(s.reads) != 0 {
+				also = " and the two that read an item and its log"
+			}
+			s.prompt = strings.TrimSuffix(s.prompt, "\n") + "\n" + fmt.Sprintf(agyTold, finds, also)
 		}
 		var line bytes.Buffer
 		write := json.NewEncoder(&line)
@@ -116,8 +147,13 @@ var agy = adapter{
 		set := map[string]any{}
 		if finds != "" {
 			allow = append(allow, agyCommands(regexp.QuoteMeta(finds)+" .*")...)
-			deny = append(deny, agyCommands(`\S+`, agyOther(finds+" ")+".*",
+			deny = append(deny, agyCommands(`\S+`, agyNone(append([]string{finds + " "}, s.reads...)...)+".*",
 				`(?:[^']|'[^']*')*[^\w\x20./:=@%+,~'-].*`, `(?:[^']|'[^']*')*'[^']*`)...)
+			for _, begins := range s.reads {
+				begins = regexp.QuoteMeta(begins)
+				allow = append(allow, agyCommands(begins+`[A-Za-z]\w*`)...)
+				deny = append(deny, agyCommands(begins+`(?:[^A-Za-z].*|\w+\W.*)?`)...)
+			}
 			set["toolPermission"] = "request-review"
 		}
 		set["permissions"] = map[string][]string{"allow": allow, "deny": deny}

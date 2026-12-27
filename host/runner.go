@@ -539,6 +539,18 @@ func (f *Factory) session(ctx context.Context, a engine.Action) (_ setting, _ Ag
 	for _, name := range a.Commands {
 		made.commands = append(made.commands, scriptIn(s.substrate, name))
 	}
+	if a.Kind == engine.KindCold {
+		reads := false
+		f.Book.View(func(applied engine.Applied, _ engine.State) {
+			set := applied.Sets[a.Version]
+			reads = set != nil && set.Gates[a.Gate].Satelle
+		})
+		if reads {
+			if made.reads, err = readsHere(); err != nil {
+				return s, agent, made, err
+			}
+		}
+	}
 	var carries []string
 	for _, c := range a.Carries {
 		carries = append(carries, c.Item+" at "+c.Revision.ID)
@@ -585,6 +597,9 @@ func (f *Factory) session(ctx context.Context, a engine.Action) (_ setting, _ Ag
 		{"files that may be written", strings.Join(a.Writes, ", ")},
 		{"commands that may be run", strings.Join(made.commands, ", ")},
 		{"items carried", strings.Join(carries, ", ")},
+	}
+	if len(made.reads) != 0 {
+		facts = append(facts, readFacts(made.reads)...)
 	}
 	facts = append(facts, review...)
 	if r := a.Raises; r != nil {

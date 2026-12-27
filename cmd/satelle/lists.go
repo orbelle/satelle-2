@@ -1361,6 +1361,9 @@ func (c call) log(f *host.Factory) error {
 	if err != nil {
 		return err
 	}
+	if id != "" && len(events) == 0 {
+		return fmt.Errorf("there is no item %s", id)
+	}
 	if c.json {
 		return c.encode(entries(events))
 	}

@@ -2,6 +2,7 @@ package host
 
 import (
 	"cmp"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -34,6 +35,57 @@ func grokTrusts(dir string) error {
 	})
 }
 
+const (
+	grokLetters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+	grokBegins  = grokLetters + "0123456789_. "
+	grokJoins   = ";&|<>$`\"'={}!\n\t"
+)
+
+func grokOthers(texts ...string) (globs []string) {
+	follow := map[string]string{}
+	var begins []string
+	for _, text := range texts {
+		for at := range len(text) + 1 {
+			if _, known := follow[text[:at]]; !known {
+				begins = append(begins, text[:at])
+			}
+			if at == len(text) {
+				follow[text] = grokLetters
+			} else {
+				follow[text[:at]] += text[at : at+1]
+			}
+		}
+	}
+	for _, begin := range begins {
+		others := strings.Map(func(c rune) rune {
+			if strings.ContainsRune(follow[begin], c) {
+				return -1
+			}
+			return c
+		}, grokBegins)
+		globs = append(globs, begin+"["+others+"]*")
+	}
+	return globs
+}
+
+func grokReads(reads []string) (args []string) {
+	if len(reads) == 0 {
+		return nil
+	}
+	program, _, _ := strings.Cut(reads[0], " ")
+	base := filepath.Base(program)
+	var bare, second []string
+	for _, begins := range reads {
+		args = append(args, "--allow", "Bash("+begins+"["+grokLetters+"]*)")
+		short := base + strings.TrimPrefix(begins, program)
+		bare, second = append(bare, short), append(second, begins+"* *", short+"* *")
+	}
+	for _, glob := range slices.Concat(grokOthers(bare...), []string{"* -*", base + "-*", "*[" + grokJoins + "]*"}, second) {
+		args = append(args, "--deny", "Bash("+glob+")")
+	}
+	return args
+}
+
 var grokVerbs = map[string]string{"read_file": reading, "search_replace": editing, "write": editing, "run_terminal_command": running, "run_terminal_cmd": running}
 
 var grok = adapter{
@@ -49,7 +101,7 @@ var grok = adapter{
 		if len(s.writes) != 0 {
 			tools = append(tools, "search_replace", "write")
 		}
-		if len(s.commands) != 0 {
+		if len(s.commands)+len(s.reads) != 0 {
 			tools = append(tools, "run_terminal_cmd")
 		}
 		args := slices.Concat([]string{"--cwd", s.dir, "--session-id", s.id}, s.option("--model", s.model), s.option("--reasoning-effort", s.effort), []string{
@@ -65,7 +117,7 @@ var grok = adapter{
 				args = append(args, "--allow", "Read("+folder+"/**)")
 			}
 		}
-		return append(args, "--prompt-file", s.file)
+		return append(append(args, grokReads(s.reads)...), "--prompt-file", s.file)
 	},
 	out: func(line []byte, a *answer) {
 		m, blocks := readMessages(line, a, grokVerbs)

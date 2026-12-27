@@ -112,6 +112,60 @@ func TestWorkAndReviewsByAgyEndWithAVerdictAndTheLedgerNamesWhatWasRefused(t *te
 	w.stop()
 }
 
+func TestAReviewerReadsTheItemItJudgesAndAnotherOneWithTheCommandsItIsTold(t *testing.T) {
+	t.Parallel()
+	const variable, private = "SATELLE_AGENT_SIGNIN_KEY", "a-key-that-serve-withholds"
+	for _, reviewer := range []string{"claude", "grok", "agy"} {
+		t.Run(reviewer, func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t, "agents.toml", `program = "grok"`, `program = "`+reviewer+`"`,
+				"workflows/factory.toml", `review = "plan-review"`, "review = \"plan-review\"\nsatelle = true")
+			w.env = append(w.env, variable+"="+private)
+			first := w.story("Part first", part("first", "2", "2"))
+			w.serve()
+			w.at("done", first)
+			second := w.story("Part second", part("second", "2", "2")+"\nreads "+first+" sto_none")
+			w.at("done", second)
+			w.stop()
+			for read, holds := range map[string][]string{
+				first + "-show":  {"The child needs the part first.", "plan-review finds nothing wrong", "finished unit passed", "ended with 0\n"},
+				first + "-log":   {"plan-review finds nothing wrong", "finished unit passed", "ended with 0\n"},
+				second + "-show": {"The child needs the part second.", "plan is done", "finished story-shape passed", "ended with 0\n"},
+				second + "-log":  {"plan is done", "finished story-shape passed", "ended with 0\n"},
+				"sto_none-show":  {"there is no item sto_none\nended with 1\n"},
+				"sto_none-log":   {"there is no item sto_none\nended with 1\n"},
+			} {
+				said := w.read("read-" + second + "-" + read)
+				for _, want := range holds {
+					if !strings.Contains(said, want) {
+						t.Errorf("what the reviewer read of %s does not hold %q:\n%s", read, want, said)
+					}
+				}
+			}
+			logged, environments := false, 0
+			for _, dir := range []string{w.path("runtime/sessions"), filepath.Join(w.stage, "sessions")} {
+				w.must(filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
+					if err != nil || !d.Type().IsRegular() {
+						return err
+					}
+					data, err := os.ReadFile(path)
+					if bytes.Contains(data, []byte(variable)) || bytes.Contains(data, []byte(private)) {
+						t.Errorf("%s holds the sign-in", path)
+					}
+					logged = logged || d.Name() == "output.log" && bytes.Contains(data, []byte("there is no item sto_none"))
+					if strings.HasSuffix(path, ".env") {
+						environments++
+					}
+					return err
+				}))
+			}
+			if !logged || environments != 2 {
+				t.Errorf("a log of a session holds what was read: %v, and %d environments were written", logged, environments)
+			}
+		})
+	}
+}
+
 func TestAnAgentCannotAnswerForAPersonOrReportThroughTheCommandLine(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)

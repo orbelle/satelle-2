@@ -17,6 +17,11 @@ gives() {
 	set -- "$(order "gives-$step$gate")"
 	test -z "$1" || printf ',%s' "$1"
 }
+hooked() {
+	test "$program" = claude || return 0
+	hook=$(printf '%s\n' "$arguments" | sed -n '/^--settings$/{n;s/.*"command":"\([^"]*\)".*/\1/p;}')
+	printf '{"tool_name":"Bash","tool_input":{"command":"%s"}}' "$1" | sh -c "${hook:-exit 2}"
+}
 note() { echo "$*" >> "$STAGE/notes"; }
 point() {
 	mv "$STAGE/kill/$1" "$STAGE/kill/took.$$" 2>/dev/null || return 0
@@ -64,6 +69,19 @@ while test -e "$STAGE/pause-$step$gate" || test -e "$STAGE/pause-$item"; do slee
 test ! -f "$STAGE/does-$step$gate" || . "$STAGE/does-$step$gate"
 if test -n "$gate"; then
 	point "gate-$gate"
+	show=$(fact 'how to read an item')
+	log=$(fact 'how to read the log of an item')
+	test -z "$show" || for of in "$item" $(order reads); do
+		env > "$STAGE/sessions/$id.env"
+		for told in "$show" "$log"; do
+			code=0
+			as=$STAGE/read-$item-$of-show
+			test "$told" = "$show" || as=$STAGE/read-$item-$of-log
+			{ hooked "${told%ID}$of" && ${told%ID}$of; } > "$as" 2>&1 || code=$?
+			echo "ended with $code" >> "$as"
+			cat "$as"
+		done
+	done
 	test -z "$change" || test -r "$change" || say cannot "the change cannot be read"
 	if test -s "$STAGE/verdicts-$gate"; then
 		read -r verdict reason < "$STAGE/verdicts-$gate"
