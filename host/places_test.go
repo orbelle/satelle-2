@@ -505,3 +505,66 @@ func TestAFactoryAloneOnItsMachineHasTheNumberOfItsOwn(t *testing.T) {
 		t.Errorf("the number did not move: %v", numbers)
 	}
 }
+
+func TestAFurtherMarkedGateTakesAPlaceThatFactoriesShare(t *testing.T) {
+	write(t, filepath.Join(ownFolder(t), ownFile), "items = 2\n")
+	w := newSmall(t)
+	files := apartFlow(`"left", "right"`)
+	files[machinesFile] = "max_stories = 2\n"
+	w.put(files)
+	w.story("sto_1", "child")
+	must(t, w.Book.Revise("sto_1", w.revision("sto_1"), ann))
+	p := &places{}
+	must(t, p.joins([]string{w.Root, "other"}, time.Now()))
+	other := func(items ...string) {
+		t.Helper()
+		must(t, p.says("other", func() atHand { return atHand{busy: items, own: 2, most: 2} }, time.Now()))
+	}
+	other()
+	program, err := os.Executable()
+	must(t, err)
+	sh, err := w.shift(t.Context(), program, "satelle 2.9.1", func(string) {})
+	must(t, err)
+	w.lentBy(p)
+	speak := func() {
+		t.Helper()
+		must(t, w.speaks(w.settings(), false, time.Now()))
+	}
+	speak()
+	starts := func(gate string) (engine.Action, bool) {
+		t.Helper()
+		a := w.gate("sto_1", gate)
+		began, err := sh.loop.Starts(a, w.me(), func() (bool, error) { return true, w.Book.Do(a, satelle, w.me()) })
+		must(t, err)
+		return a, began
+	}
+	takes := func() bool {
+		t.Helper()
+		began, err := p.begins("other", "two", time.Now(), func() (bool, error) { return true, nil })
+		must(t, err)
+		return began
+	}
+	left, began := starts("left")
+	if !began || !takes() {
+		t.Fatal("the first gate and the other factory do not get a place each")
+	}
+	if why, _ := w.room(t.Context(), w.gate("sto_1", "right")); !strings.Contains(why, "the places of this machine are taken") {
+		t.Errorf("there is room for a further gate: %q", why)
+	}
+	if _, began := starts("right"); began {
+		t.Fatal("a further gate begins without a place")
+	}
+	other()
+	if _, began := starts("right"); !began {
+		t.Fatal("a further gate does not get the free place")
+	}
+	speak()
+	if takes() {
+		t.Error("the other factory gets a place that a further gate uses")
+	}
+	must(t, w.Book.Finish(left.Answer(engine.Passed, ""), satelle))
+	speak()
+	if !takes() {
+		t.Error("the place of a gate that ended is not free")
+	}
+}

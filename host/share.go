@@ -700,6 +700,26 @@ func (f *Factory) held() map[string]map[string][]engine.Action {
 	return held
 }
 
+func placeFor(a engine.Action, open []engine.Action) string {
+	if a.Apart && slices.ContainsFunc(open, func(o engine.Action) bool {
+		return o.Apart && (a.Event() == 0 || o.Event() < a.Event())
+	}) {
+		return fmt.Sprintf("%s %s %d", a.Item, a.Gate, a.Part)
+	}
+	return a.Item
+}
+
+func placesIn(items map[string][]engine.Action) map[string]bool {
+	places := map[string]bool{}
+	for id, open := range items {
+		places[id] = true
+		for _, a := range open {
+			places[placeFor(a, open)] = true
+		}
+	}
+	return places
+}
+
 type offer struct {
 	Items  int               `json:"items"`
 	Cannot string            `json:"cannot,omitempty"`
@@ -883,7 +903,7 @@ func (f *Factory) pick(ctx context.Context, c Config, a engine.Action) (who, why
 	var whys []string
 	most, busy, has := 0, f.busy(c), f.has(c)
 	mayYet, lacks := false, false
-	running, whoFirst, awaits := f.inForce(c), false, false
+	running, whoLevel, awaits := f.inForce(c), 0, 0
 	hosts := f.role.known()
 	for _, h := range hosts {
 		held := has[h.Worker()]
@@ -894,9 +914,17 @@ func (f *Factory) pick(ctx context.Context, c Config, a engine.Action) (who, why
 			whys = append(whys, cloud.Short(h.Worker(), hosts)+": "+why)
 			continue
 		}
-		first := !check && f.typeAt(running, h) == engine.Dedicated
+		further, level := placeFor(a, held[a.Item]) != a.Item, 0
+		if !check && f.typeAt(running, h) == engine.Dedicated {
+			level++
+		}
+		if a.Apart && !further {
+			level += 2
+		}
 		why, is := f.unfit(ctx, h, a, target, held)
-		awaits = awaits || first && is == sending
+		if is == sending && !further {
+			awaits = max(awaits, level)
+		}
 		if is == crowded {
 			full = append(full, h.Worker())
 		}
@@ -909,18 +937,18 @@ func (f *Factory) pick(ctx context.Context, c Config, a engine.Action) (who, why
 			continue
 		}
 		o, _ := f.offerOf(h)
-		rank := 2 * (o.Items - len(held))
+		rank := 2 * (o.Items - len(placesIn(held)))
 		if h.This {
 			rank++
 		}
-		if _, ok := held[a.Item]; ok || check && h.This {
+		if _, ok := held[a.Item]; ok && !further || check && h.This {
 			rank = math.MaxInt
 		}
-		if who == "" || first && !whoFirst || first == whoFirst && rank > most {
-			who, most, whoFirst = h.Worker(), rank, first
+		if who == "" || level > whoLevel || level == whoLevel && rank > most {
+			who, most, whoLevel = h.Worker(), rank, level
 		}
 	}
-	if who == "" || awaits && !whoFirst {
+	if who == "" || awaits > whoLevel {
 		why := strings.Join(whys, "; ")
 		if lacks && !mayYet {
 			why = nobody + why
@@ -1021,7 +1049,7 @@ func (f *Factory) roomAt(ctx context.Context, h cloud.Host, o offer, a engine.Ac
 		return crowdedOr(f.room(ctx, a))
 	}
 	why, full := f.crowded(ctx, a, held, f.held()[h.Worker()], "it", o.Items)
-	if _, ok := held[a.Item]; o.Full != "" && !ok && !a.NoPlace && (why == "" || full) {
+	if o.Full != "" && !placesIn(held)[placeFor(a, held[a.Item])] && !a.NoPlace && (why == "" || full) {
 		return o.Full, crowded
 	}
 	return crowdedOr(why, full)

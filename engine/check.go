@@ -124,6 +124,9 @@ func (c *checker) look(at, name string, w Workflow) {
 	}
 	at += ", look"
 	g, ok := c.set.Gates[l.Gate]
+	if g.Apart {
+		c.faults.add("%s: gate %s has apart = true, and a waiting story is looked at on the prime", at, l.Gate)
+	}
 	if !ok || g.Command == "" && (g.Review == "" || len(g.Agents) != 1) {
 		c.faults.add("%s: gate is %q, which is neither a command nor a cold reader with one agent", at, l.Gate)
 	}
@@ -435,6 +438,9 @@ func (c *checker) gate(name string, g Gate) {
 	}
 	c.words(at, "gate", g.Person, "satelle status shows the text of the change instead", g.Question, g.Yes, g.No)
 	c.principles(at, g.Principles, g.Review != "")
+	if g.Apart && g.Person != "" {
+		c.faults.add("%s: it has apart = true, and a person is no machine", at)
+	}
 	c.evidence(at, name, g)
 }
 

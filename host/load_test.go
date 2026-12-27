@@ -331,6 +331,28 @@ func TestAnIdleMachineOffersAtMostOneMoreThanItLastWorkedOn(t *testing.T) {
 	})
 }
 
+func TestAMachineWithoutAHighestNumberTakesOneMoreWhenMarkedGatesFillItsPlaces(t *testing.T) {
+	w := newSmall(t)
+	proc(t)
+	files := apartFlow(`"left", "right"`)
+	files[machinesFile] = "max_stories = -1\n"
+	w.put(files)
+	w.checkPasses()
+	w.role.know([]cloud.Host{{ID: 1, Machine: "this.lan", This: true}, {ID: 2, Machine: "other.lan"}})
+	w.withRevision("sto_1")
+	w.beginGate("sto_1", "left", worker)
+	w.beginGate("sto_1", "right", worker)
+	now := time.Now()
+	w.recall(now)
+	for i := range 40 {
+		stat(t, 0, 100*(i+1))
+		must(t, w.measure(t.Context(), now.Add(time.Duration(i+1)*measuring)))
+	}
+	if o := w.offers(); o.Items != 3 {
+		t.Errorf("with two gates that each use a place it offers %d places, and not 3", o.Items)
+	}
+}
+
 func TestTheLimitsHoldWithAndWithoutAHardLimitAndAnUnreadMeasureDoesNotCount(t *testing.T) {
 	for name, limit := range map[string]string{"without parallel": "", "parallel": "[parallel]\nlimit = 3\n", "parallel without a limit": "[parallel]\n"} {
 		for _, c := range []struct {

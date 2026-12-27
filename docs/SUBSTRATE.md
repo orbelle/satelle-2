@@ -262,6 +262,7 @@ setting moves within it, at once. For each machine its own value goes before the
 A setting above the number of the file is refused, and the refusal names the number and the file. A setting for all
 machines is compared with the number for all. A machine with a lower one of its own in the file stays at that.
 A changed number in the file counts from its apply. `parallel.limit`, where it is set, holds each machine down as well.
+Each further gate of an item with `apart` on the same machine takes a place like an item, see "Gates that run apart".
 
 **With `-1` the load decides.** There is no highest number.
 
@@ -726,6 +727,7 @@ A gate is one of `command`, `review` with `agents`, `person`, or `ask` with `ans
 | `gates.NAME.agent_wait` | The same for each agent of the gate by itself: how long it may be waited for in all, in one stay at the step, while it is at its limit. After that it could not judge, which is no failure. The gate of a route counts anew for each move that is asked for. Where the step has `agent_wait` too, the one that ends first counts. Only for a gate with `agents`. |
 | `gates.NAME.secrets` | The secrets its scripts are given. |
 | `gates.NAME.role` | The role that the gate needs, from the list `can_run.roles`. Without it the gate needs that of its step. See "Which machine a step goes to". Releases up to 2.3.272 cannot read this key and refuse the file, see "Which machine a step goes to". |
+| `gates.NAME.apart` | With `true`, the gate is marked to run apart: it goes to a machine that runs no other marked gate of the same step and item, while one that may take it has a free place. `false` is the same as leaving it out. Not for a gate with `person`, nor for the one that `look.gate` names. See "Gates that run apart". A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `gates.NAME.carry` | A pass stands for a later revision that makes the same change. |
 | `gates.NAME.carry_paths` | With `true`, a yes stands for a later revision of the same item in which the files that `when.paths` matches are changed in the same way, whatever else has changed. Only for a gate with `person` and `when.paths`. See "When a yes stands for a later revision". A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `gates.NAME.when.category` | The gate is skipped, on the record, unless the item has this category. |
@@ -1029,13 +1031,43 @@ Here `nuc.lan` gets the gate `tests` and nothing else. It is kept free for tests
 - No role replaces the machine check: a machine that lacks an agent, a tool, a repository or the right to push gets no work
   at all. A secret that it cannot read keeps only the work away that names it. See
   [What a machine needs](MACHINES.md#what-a-machine-needs).
-- A gate need not go to the same machine as its step. `needs`, a gate with `room` and both scripts of a gate with `ask` are
-  gates like any other.
+- Among machines of one type, a gate goes first to the machine that holds its item, unless it is marked to run apart.
+  `needs`, a gate with `room` and both scripts of a gate with `ask` are gates like any other.
 - The `answer` of a gate with `ask` needs a machine that can run its role at each look. A person can take days to answer, so
   let such a gate need a role that a machine which is always there can run.
 - **A token that only reads** is not enough. The machine check tries a push to the git remote of each repository, and a
   machine that may not push gets no step and no gate. A new token is noticed within 10 minutes, and within one while the
   check fails.
+
+#### Gates that run apart
+
+Gates of one list run together, and usually on the machine that holds the item. `apart = true` marks a gate, so that it
+goes to another machine than the other marked gates of that step:
+
+```toml
+[steps.tested]
+gates = [["one", "two"]]
+
+[gates.one]
+command = "one"
+apart = true
+
+[gates.two]
+command = "two"
+apart = true
+```
+
+- It is worth it for long gates, such as the parts of a large test. Another machine first has to fetch the revision, so
+  short gates are done sooner where the item is.
+- A machine that runs no other marked gate of the item goes before one that does, also when that one is `dedicated` or holds
+  the item. Among several such machines the usual order holds.
+- While the commit is on its way to the git remote, the gate waits for such a machine only as long as that has a free place.
+- With too few machines several marked gates run on one, at once and without waiting for another machine. The first uses
+  the place of its item, and each further one needs a free place of its own. When no machine has one, the gate waits. So on
+  a single machine with `max_stories = 1` they run one after another.
+- All of them judge the same revision, and the step goes on only when all have passed. When a machine goes away, only the
+  gates that ran on it start anew.
+- Each agent of a marked gate with `review` counts as a gate of its own.
 
 #### From labels to can_run
 
