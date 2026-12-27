@@ -223,6 +223,7 @@ details .write { margin-top: var(--space-3); }
 .settings .undo { flex-direction: row; align-items: center; gap: var(--space-2); }
 .settings .undo input { width: 1.2rem; height: 1.2rem; }
 .crew th:nth-child(1), .crew th:nth-child(3) { width: 24%; }
+.crew th:nth-child(2) { width: 11.4rem; }
 .people th:nth-child(1) { width: 18%; }
 .people th:nth-child(2) { width: 14%; }
 .people th:nth-child(4) { width: 24%; }
@@ -236,7 +237,6 @@ details .write { margin-top: var(--space-3); }
 .standing.seen th:nth-child(4) { width: 34%; }
 .standing.crew th:nth-child(1) { width: 20%; }
 .standing.crew th:nth-child(4) { width: auto; }
-.standing.crew th:nth-child(2) { width: 7.6rem; }
 .standing.crew th:nth-child(3) { width: 8.9rem; }
 .list + .meta { margin: var(--space-3) 0 0; }
 .tasks th:nth-child(1) { width: 20%; }
@@ -439,9 +439,12 @@ article.message { margin: var(--space-3) 0 0; }
   .people .row :is(.role, .may, .in) { grid-column: 1 / -1; }
   .seen .row, .crew .row { display: flex; flex-wrap: wrap; }
   .seen .row td, .crew .row td { box-sizing: border-box; max-width: 33%; }
-  .seen .row .says, .crew .row .says { flex: 1 0 70%; max-width: 70%; }
-  .seen .row .updated, .crew .row .state { order: 1; flex: 0 0 30%; max-width: 30%; text-align: right; }
+  .seen .row .says { flex: 1 0 70%; max-width: 70%; }
+  .seen .row .updated { flex: 0 0 30%; max-width: 30%; }
+  .seen .row .updated, .crew .row .state { order: 1; text-align: right; }
   .seen .row td:not(.says, .updated), .crew .row td:not(.says, .state) { order: 2; }
+  .crew .row .says { flex: 1 0 44%; max-width: 44%; }
+  .crew .row .state { flex: 0 0 56%; max-width: 56%; }
   .crew .row .on { max-width: 50%; }
   .crew .row td:not(.says, .state, .on) { max-width: 25%; }
   .seen .row .version { max-width: 24%; }
@@ -455,8 +458,6 @@ article.message { margin: var(--space-3) 0 0; }
   :is(.standing.seen, .people) .says > div[data-label]::before { content: attr(data-label) ":"; margin-right: calc(-1 * var(--space-2)); color: var(--muted); font-size: 11px; }
   :is(.standing.seen, .people) .says > div[data-label] > .dot { order: -1; }
   .standing .until:empty { display: none; }
-  .standing.crew .row .says { flex: 1 0 50%; max-width: 50%; }
-  .standing.crew .row .state { flex: 0 0 50%; max-width: 50%; }
   .standing.crew .row .until { flex: none; max-width: none; }
   .standing.crew .row .until:not(:empty) ~ td { flex: 1 1 0; min-width: 0; }
   .standing.crew .row .until:not(:empty) ~ .on { flex-grow: 2; }

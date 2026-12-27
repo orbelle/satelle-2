@@ -104,12 +104,16 @@ func TestAClosedRowIsOneLineOrAtMostThreeOnANarrowScreen(t *testing.T) {
 	scribe.State, scribe.Reason, scribe.Until = cloud.AtLimit, "enough of it, "+strings.Repeat("and more ", 20), time.Date(2126, 12, 28, 20, 38, 0, 0, time.UTC)
 	troubled.Agents = []cloud.Agent{scribe}
 	troubled.Offer = offers("2.3.32", "0123abcd", 5, 12, `,"lacks":{"tool a-quill-from-the-goose-behind-the-barn":"it is away and nobody knows when it comes back to this machine"},"room":{"items":3,"since":"2026-12-24T11:02:00Z","full":[4]}`)
+	replaced := calm[0]
+	absent, spare := replaced.Agents[0], replaced.Agents[0]
+	absent.State, absent.Reason, absent.Fallback, spare.Name = cloud.Failing, cloud.NotInstalled("agy"), "spare", "spare"
+	replaced.Agents = []cloud.Agent{absent, spare}
 	long := lacking("sto_41c29c84")
 	long.Title, long.Follows = "tool a-quill-from-the-goose-behind-the-barn: missing "+strings.Repeat("and more ", 20), strings.Repeat("No machine can do it. ", 20)
 	w.finds(long, spent(), away())
 	troubles := []string{w.rowAt(noQuill), w.rowAt(atLimit), w.rowAt(noServe)}
 	slices.Sort(troubles)
-	for _, width := range []int{400, 819, 820, 1440} {
+	for _, width := range []int{360, 400, 819, 820, 1440} {
 		for path, want := range map[string][2]string{
 			home:              {entry, narrow},
 			filter("running"): {entry, narrow},
@@ -119,8 +123,11 @@ func TestAClosedRowIsOneLineOrAtMostThreeOnANarrowScreen(t *testing.T) {
 			home + "agents":   {"says state on  ", "says state|on  "},
 			home + "status":   {"says version role places updated", "says updated|version role places"},
 		} {
-			if w.source.hosts = calm; path == home || path == home+"status" {
+			switch w.source.hosts = calm; path {
+			case home, home + "status":
 				w.source.hosts = []cloud.Host{troubled}
+			case home + "agents":
+				w.source.hosts = []cloud.Host{replaced}
 			}
 			w.chosen(c, base, path, "light", width)
 			var seen []string
