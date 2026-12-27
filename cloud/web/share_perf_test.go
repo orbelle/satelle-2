@@ -118,15 +118,20 @@ func TestMachinesAndTheHealthCheckAreAnsweredWhileALongLedgerIsRead(t *testing.T
 			return r, err
 		}},
 	}
-	for i, way := range ways {
+	processors := make(chan int, runtime.NumCPU())
+	for processor := 0; processor < runtime.NumCPU(); processor += 2 {
+		processors <- processor
+	}
+	for _, way := range ways {
 		t.Run(way.name, func(t *testing.T) {
 			t.Parallel()
+			processor := <-processors
+			t.Cleanup(func() { processors <- processor })
 			l := largeOf(t, ledgers[0])
 			for i, name := range names[1:] {
 				cloudtest.Exec(t, l.Server, fmt.Sprintf("INSERT INTO cloud.factories (account, name) SELECT id, '%s' FROM cloud.accounts", name))
 				cloudtest.Hold(t, l.Server, int64(i+2), ledgers[i+1])
 			}
-			processor := 2 * i % runtime.NumCPU()
 			awake(t, processor)
 			server := pin(t, folder, cloud.ServerName, processor, "SATELLE_SERVER_BASE_URL="+l.server, "SATELLE_SERVER_DATABASE_URL="+l.Server, "SATELLE_SERVER_OIDC_ISSUER="+l.Issuer.URL,
 				"SATELLE_SERVER_OIDC_CLIENT_ID="+l.Issuer.ClientID, "SATELLE_SERVER_OIDC_CLIENT_SECRET="+l.Issuer.ClientSecret, "SATELLE_SERVER_OIDC_NAMESPACE=stand-in",
