@@ -127,22 +127,20 @@ func TestAReviewerReadsTheItemItJudgesAndAnotherOneWithTheCommandsItIsTold(t *te
 			second := w.story("Part second", part("second", "2", "2")+"\nreads "+first+" sto_none")
 			w.at("done", second)
 			w.stop()
-			for id, holds := range map[string][]string{
-				first:  {"The child needs the part first.", "plan-review finds nothing wrong", "finished unit passed"},
-				second: {"The child needs the part second.", "plan is done", "finished story-shape passed"},
+			for read, holds := range map[string][]string{
+				first + "-show":  {"The child needs the part first.", "plan-review finds nothing wrong", "finished unit passed", "ended with 0\n"},
+				first + "-log":   {"plan-review finds nothing wrong", "finished unit passed", "ended with 0\n"},
+				second + "-show": {"The child needs the part second.", "plan is done", "finished story-shape passed", "ended with 0\n"},
+				second + "-log":  {"plan is done", "finished story-shape passed", "ended with 0\n"},
+				"sto_none-show":  {"there is no item sto_none\nended with 1\n"},
+				"sto_none-log":   {"there is no item sto_none\nended with 1\n"},
 			} {
-				said := w.read("read-" + second + "-" + id)
-				if strings.Count(said, "ended with 0\n") != 2 {
-					t.Errorf("the reviewer could not read %s:\n%s", id, said)
-				}
+				said := w.read("read-" + second + "-" + read)
 				for _, want := range holds {
 					if !strings.Contains(said, want) {
-						t.Errorf("what the reviewer read of %s does not hold %q:\n%s", id, want, said)
+						t.Errorf("what the reviewer read of %s does not hold %q:\n%s", read, want, said)
 					}
 				}
-			}
-			if said := w.read("read-" + second + "-sto_none"); strings.Count(said, "there is no item sto_none\nended with 1\n") != 2 {
-				t.Errorf("of an item that is not there the reviewer read\n%s", said)
 			}
 			logged, environments := false, 0
 			for _, dir := range []string{w.path("runtime/sessions"), filepath.Join(w.stage, "sessions")} {

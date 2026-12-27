@@ -27,25 +27,7 @@ func TestEachProgramIsStartedWithThesePermissions(t *testing.T) {
 	writes := session{id: "ID", dir: "/work", prompt: "PROMPT", file: "/session/prompt.md", writes: []string{"src/**"}}
 	judges := reads
 	judges.reads = []string{"/opt/satelle story show ", "/opt/satelle log "}
-	const letters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
-	grokJudges := []string{"--allow", "Bash(/opt/satelle story show [" + letters + "]*)", "--allow", "Bash(/opt/satelle log [" + letters + "]*)"}
-	refuses := func(glob string) { grokJudges = append(grokJudges, "--deny", "Bash("+glob+")") }
-	begins := func(before, text string) {
-		for at := range text {
-			next := text[at : at+1]
-			if before+text[:at] == "satelle " {
-				next = "sl"
-			}
-			refuses(before + text[:at] + "[" + strings.NewReplacer(next[:1], "", next[len(next)-1:], "").Replace(letters+"0123456789_. ") + "]*")
-		}
-		refuses(before + text + "[0123456789_. ]*")
-	}
-	begins("", "satelle story show ")
-	begins("satelle l", "og ")
-	for _, glob := range []string{"* -*", "satelle-*", "*[;&|<>$`\"'={}!\n\t]*", "/opt/satelle story show * *", "satelle story show * *", "/opt/satelle log * *", "satelle log * *"} {
-		refuses(glob)
-	}
-	finding := func(allowed, denied, folders string, reads ...string) string {
+	finding := func(allowed, denied, folders string) string {
 		program, err := os.Executable()
 		must(t, err)
 		find := "PATH= " + program + " find " + folders + " --"
@@ -54,12 +36,8 @@ func TestEachProgramIsStartedWithThesePermissions(t *testing.T) {
 			return append(rules, "command(regex:(?s)"+expression+")", "unsandboxed(regex:(?s)"+expression+")")
 		}
 		allow = both(allow, regexp.QuoteMeta(find)+" .*")
-		for _, expression := range []string{`\S+`, agyNone(append([]string{find + " "}, reads...)...) + ".*", `(?:[^']|'[^']*')*[^\w\x20./:=@%+,~'-].*`, `(?:[^']|'[^']*')*'[^']*`} {
+		for _, expression := range []string{`\S+`, agyOther(find+" ") + ".*", `(?:[^']|'[^']*')*[^\w\x20./:=@%+,~'-].*`, `(?:[^']|'[^']*')*'[^']*`} {
 			deny = both(deny, expression)
-		}
-		for _, begins := range reads {
-			allow = both(allow, begins+`[A-Za-z]\w*`)
-			deny = both(deny, begins+`(?:[^A-Za-z].*|\w+\W.*)?`)
 		}
 		settings, err := json.Marshal(map[string]any{"permissions": map[string][]string{"allow": allow, "deny": deny}, "toolPermission": "request-review"})
 		must(t, err)
@@ -90,9 +68,9 @@ func TestEachProgramIsStartedWithThesePermissions(t *testing.T) {
 		{"grok", reads, []string{"--cwd", "/checkout", "--session-id", "ID", "--output-format", "streaming-messages-json",
 			"--permission-mode", "dontAsk", "--no-subagents", "--no-memory", "--no-plan", "--disable-web-search", "--verbatim",
 			"--tools", "read_file,grep,list_dir", "--allow", "Read(/facts/**)", "--allow", "Read(/came/with/**)", "--prompt-file", "/session/prompt.md"}},
-		{"grok", judges, slices.Concat([]string{"--cwd", "/checkout", "--session-id", "ID", "--output-format", "streaming-messages-json",
+		{"grok", judges, []string{"--cwd", "/checkout", "--session-id", "ID", "--output-format", "streaming-messages-json",
 			"--permission-mode", "dontAsk", "--no-subagents", "--no-memory", "--no-plan", "--disable-web-search", "--verbatim",
-			"--tools", "read_file,grep,list_dir,run_terminal_cmd", "--allow", "Read(/facts/**)", "--allow", "Read(/came/with/**)"}, grokJudges, []string{"--prompt-file", "/session/prompt.md"})},
+			"--tools", "read_file,grep,list_dir,run_terminal_cmd", "--allow", "Read(/facts/**)", "--allow", "Read(/came/with/**)", "--prompt-file", "/session/prompt.md"}},
 		{"agy", works, []string{"--input-format", "stream-json", "--output-format", "stream-json", "--json-schema", verdictSchema, "--model", "MODEL", "--effort", "LEVEL", "--mode", "auto",
 			"--settings", `{"permissions":{"allow":["read_file(/session)","read_file(/work)","read_file(/owner/.git)","write_file(/work/src)","write_file(/work/docs)","command(/s/build)","command(/s/build *)"],"deny":["read_url(*)","execute_url(*)","mcp(*)"]}}`,
 			"--disable-slash-commands", "--no-server"}},
@@ -101,12 +79,40 @@ func TestEachProgramIsStartedWithThesePermissions(t *testing.T) {
 		{"agy", reads, []string{"--input-format", "stream-json", "--output-format", "stream-json", "--json-schema", verdictSchema, "--mode", "accept-edits",
 			"--settings", finding("read_file(/session) read_file(/checkout) read_file(/owner/.git) read_file(/came/with)", "read_url(*) execute_url(*) mcp(*) write_file(*)", "/session /checkout /owner/.git /came/with"), "--disable-slash-commands", "--no-server", "--add-dir", "/facts", "--add-dir", "/came/with"}},
 		{"agy", judges, []string{"--input-format", "stream-json", "--output-format", "stream-json", "--json-schema", verdictSchema, "--mode", "accept-edits",
-			"--settings", finding("read_file(/session) read_file(/checkout) read_file(/owner/.git) read_file(/came/with)", "read_url(*) execute_url(*) mcp(*) write_file(*)", "/session /checkout /owner/.git /came/with", judges.reads...), "--disable-slash-commands", "--no-server", "--add-dir", "/facts", "--add-dir", "/came/with"}},
+			"--settings", `{"permissions":{"allow":["read_file(/session)","read_file(/checkout)","read_file(/owner/.git)","read_file(/came/with)"],"deny":["read_url(*)","execute_url(*)","mcp(*)","write_file(*)"]},"toolPermission":"request-review"}`, "--disable-slash-commands", "--no-server", "--add-dir", "/facts", "--add-dir", "/came/with"}},
 	} {
-		if got := adapters[c.program].args(c.session); !slices.Equal(got, c.want) {
+		got := adapters[c.program].args(c.session)
+		if len(c.session.reads) != 0 {
+			got = withoutShellRules(t, c.program, got)
+		}
+		if !slices.Equal(got, c.want) {
 			t.Errorf("%s is started with\n%q\nand not\n%q", c.program, got, c.want)
 		}
 	}
+}
+
+func withoutShellRules(t *testing.T, program string, args []string) (rest []string) {
+	t.Helper()
+	for at := 0; at < len(args); at++ {
+		switch {
+		case program == "grok" && (args[at] == "--allow" || args[at] == "--deny") && strings.HasPrefix(args[at+1], "Bash("):
+			at++
+		case program == "agy" && at > 0 && args[at-1] == "--settings":
+			var settings map[string]any
+			must(t, json.Unmarshal([]byte(args[at]), &settings))
+			for name, rules := range settings["permissions"].(map[string]any) {
+				settings["permissions"].(map[string]any)[name] = slices.DeleteFunc(rules.([]any), func(rule any) bool {
+					return strings.HasPrefix(rule.(string), "command(regex:") || strings.HasPrefix(rule.(string), "unsandboxed(regex:")
+				})
+			}
+			data, err := json.Marshal(settings)
+			must(t, err)
+			rest = append(rest, string(data))
+		default:
+			rest = append(rest, args[at])
+		}
+	}
+	return rest
 }
 
 func TestEveryProgramThatAsksHangsOrSaysNothingCouldNotDoIt(t *testing.T) {
@@ -746,26 +752,30 @@ func TestAReviewerRunsNothingButTheTwoCommandsThatReadTheLedger(t *testing.T) {
 }
 
 func TestAgyRunsNothingButOneListingOrSearchAlone(t *testing.T) {
-	allows, denies := agyRules(t, session{dir: "/the $(work)", file: "/session/prompt.md"})
-	may := func(action, line string) bool { return allows(action, line) && !denies(action, line) }
 	program, err := os.Executable()
+	must(t, err)
+	both, err := ledgerReads(program)
 	must(t, err)
 	find := "PATH= " + program + " find /session /the%20%24%28work%29 -- "
 	list := find + "list ."
-	for _, action := range []string{"command", "unsandboxed"} {
-		for _, line := range []string{list, find + "list 'a b'", find + `search 'x;$(y)|"z" && \bw' .`, find + "search 'a' 'b c'"} {
-			if !may(action, line) {
-				t.Errorf("%s may not run %s", action, line)
+	for _, reads := range [][]string{nil, both} {
+		allows, denies := agyRules(t, session{dir: "/the $(work)", file: "/session/prompt.md", reads: reads})
+		may := func(action, line string) bool { return allows(action, line) && !denies(action, line) }
+		for _, action := range []string{"command", "unsandboxed"} {
+			for _, line := range []string{list, find + "list 'a b'", find + `search 'x;$(y)|"z" && \bw' .`, find + "search 'a' 'b c'"} {
+				if !may(action, line) {
+					t.Errorf("%s may not run %s, with %q", action, line, reads)
+				}
 			}
-		}
-		for _, line := range []string{
-			list + "; touch x", list + " | sh", list + " && touch x", list + " || touch x", list + " & touch x", list + "\ntouch x", list + "; " + list,
-			find + "list $(touch x)", find + "list `touch x`", find + `list "$(touch x)"`, find + "search 'a' . > x", find + "search 'a'$(touch x)'b' .",
-			find + "list 'a", find + `list \'; touch x; '`, "bash -c '" + list + "'", "PATH= ls .", "PATH=/bin " + strings.TrimPrefix(list, "PATH= "), "A=b " + list,
-			strings.Replace(list, "/session", "/", 1), strings.TrimSuffix(find, " "), "pwd", "PATH=",
-		} {
-			if !denies(action, line) {
-				t.Errorf("%s is not refused %q", action, line)
+			for _, line := range []string{
+				list + "; touch x", list + " | sh", list + " && touch x", list + " || touch x", list + " & touch x", list + "\ntouch x", list + "; " + list,
+				find + "list $(touch x)", find + "list `touch x`", find + `list "$(touch x)"`, find + "search 'a' . > x", find + "search 'a'$(touch x)'b' .",
+				find + "list 'a", find + `list \'; touch x; '`, "bash -c '" + list + "'", "PATH= ls .", "PATH=/bin " + strings.TrimPrefix(list, "PATH= "), "A=b " + list,
+				strings.Replace(list, "/session", "/", 1), strings.TrimSuffix(find, " "), "pwd", "PATH=",
+			} {
+				if !denies(action, line) {
+					t.Errorf("%s is not refused %q, with %q", action, line, reads)
+				}
 			}
 		}
 	}
