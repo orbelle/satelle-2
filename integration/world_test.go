@@ -558,3 +558,12 @@ func (m *machine) boot() {
 	}
 	m.w.run(cmd)
 }
+
+func readIf(t *testing.T, path string) string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	return string(data)
+}

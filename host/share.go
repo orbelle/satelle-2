@@ -226,8 +226,7 @@ func (f *Factory) workGrace() time.Duration {
 
 func (f *Factory) comesBack(h cloud.Host) bool {
 	o, _ := offered(h)
-	_, over := f.keptBack(h)
-	return !h.This && !o.Stops && !over
+	return !h.This && !o.Stops
 }
 
 func (f *Factory) unheard(hosts []cloud.Host, leases []cloud.Lease) (kept []cloud.Lease, all []Unheard) {
@@ -584,14 +583,7 @@ func (s spread) Run(ctx context.Context, a engine.Action) engine.Report {
 		} else if at, ok := f.share.expects(a); ok {
 			who = cloud.Host{ID: at}.Worker()
 		} else {
-			if who, why, _ = f.assign(ctx, a); who != "" {
-				if err := f.Book.Looks(a, who, satelle); err != nil {
-					who, why = "", err.Error()
-				}
-			}
-			if len(a.Labels) != 0 {
-				f.seeks(ctx, a, who, why)
-			}
+			who, why, _ = f.assign(ctx, a)
 		}
 		if f.waits.Store(a.Item, obstacle{why: why}); who == "" {
 			return engine.Report{Verdict: engine.Cannot, Reason: why, Lost: why}
@@ -767,12 +759,8 @@ type offer struct {
 	Aside   *ofAside     `json:"aside,omitempty"`
 	Refused []refusedAct `json:"refused,omitempty"`
 
-	Remote string `json:"remote,omitempty"`
-	Short  string `json:"short,omitempty"`
-	Type   string `json:"type,omitempty"`
-
-	KeyRefused string `json:"key_refused,omitempty"`
-	KeyWaits   string `json:"key_waits,omitempty"`
+	Short string `json:"short,omitempty"`
+	Type  string `json:"type,omitempty"`
 
 	Missing []string `json:"missing,omitempty"`
 
@@ -856,9 +844,6 @@ func (f *Factory) seatOf(ctx context.Context, c Config, a engine.Action, late bo
 		if _, why := f.suits(cloud.Host{This: true}, a, late); why != "" {
 			return "", why, nil, nil
 		}
-		if why := f.sated(f.remoteID, a); why != "" {
-			return "", why, nil, nil
-		}
 		tools, err := f.toolNeeds(ctx, a)
 		if err != nil {
 			return "", err.Error(), nil, nil
@@ -937,25 +922,12 @@ func (f *Factory) isLate(a engine.Action) bool {
 	return w.of == nowOf(a) && time.Since(w.since) >= time.Duration(a.LabelWait)
 }
 
-func (f *Factory) remoteAt(h cloud.Host) string {
-	if h.This {
-		return f.remoteID
-	}
-	return h.Remote()
-}
-
 func (f *Factory) labelsOf(h cloud.Host) (labels []string) {
-	id, name := f.remoteAt(h), h.Machine
+	name := h.Machine
 	if h.This {
 		name = f.fullName()
 	}
-	f.Book.View(func(applied engine.Applied, state engine.State) {
-		if id != "" {
-			labels = applied.Labels(state, id)
-		} else {
-			labels = applied.MachineLabels(name)
-		}
-	})
+	f.Book.View(func(applied engine.Applied, _ engine.State) { labels = applied.MachineLabels(name) })
 	return labels
 }
 
@@ -976,21 +948,6 @@ func (f *Factory) suits(h cloud.Host, a engine.Action, late bool) (labelled bool
 	return engine.Names(a.Labels, has), ""
 }
 
-func (f *Factory) sated(id string, a engine.Action) (why string) {
-	f.Book.View(func(applied engine.Applied, state engine.State) {
-		r := state.Remotes[id]
-		if r == nil {
-			return
-		}
-		if def, _ := applied.Of(r); def.Items != nil && r.Comes() {
-			why = "it is not recorded yet that it has joined"
-			return
-		}
-		why = applied.Sated(r, a.Event())
-	})
-	return why
-}
-
 func (f *Factory) pick(ctx context.Context, c Config, a engine.Action, late bool) (who, why string, full, missing []string) {
 	check := a.Kind == engine.KindCheck
 	target, err := f.target(a.Item)
@@ -1006,18 +963,6 @@ func (f *Factory) pick(ctx context.Context, c Config, a engine.Action, late bool
 		held := has[h.Worker()]
 		if _, ok := busy[h.Worker()][a.Item]; !ok {
 			delete(held, a.Item)
-		}
-		kept, over := f.keptBack(h)
-		if over {
-			continue
-		}
-		if kept != "" && len(held[a.Item]) == 0 {
-			whys = append(whys, cloud.NameOf(hosts, h.ID)+": "+kept)
-			continue
-		}
-		if why := f.sated(f.remoteAt(h), a); why != "" {
-			whys = append(whys, cloud.NameOf(hosts, h.ID)+": "+why)
-			continue
 		}
 		carries, why := f.suits(h, a, late)
 		if why != "" {

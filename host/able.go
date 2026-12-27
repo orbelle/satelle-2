@@ -61,8 +61,6 @@ type able struct {
 	items  int
 	unread string
 	whole  bool
-	denied string
-	untold string
 	looked bool
 	hub    string
 	noting sync.Mutex
@@ -74,7 +72,7 @@ type able struct {
 func (a *able) offer(load *cloud.Load) offer {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	o := offer{Items: a.items, Lacks: map[string]string{}, Load: load, KeyRefused: a.denied, KeyWaits: a.untold}
+	o := offer{Items: a.items, Lacks: map[string]string{}, Load: load}
 	if load != nil {
 		o.Items = min(a.items, load.Number)
 	}
@@ -112,7 +110,7 @@ func (a *able) heard(err error) {
 func (f *Factory) unchecked() bool {
 	f.able.mu.Lock()
 	defer f.able.mu.Unlock()
-	return (f.role.started || f.remoteID != "") && !f.able.whole
+	return f.role.started && !f.able.whole
 }
 
 func (f *Factory) noteLacks() error {
@@ -328,8 +326,7 @@ func (f *Factory) learn(ctx context.Context) error {
 			return err
 		})
 		good, tries := again, f.role.started || f.able.reads(remoteOf(name))
-		fetches := tries || f.remoteID != "" && os.Getenv(gitToken) != ""
-		if fetches {
+		if tries {
 			good = accessGood
 		}
 		look(remoteOf(name), good, again, func() error {
@@ -337,11 +334,8 @@ func (f *Factory) learn(ctx context.Context) error {
 			if why := f.begun.Repositories[name]; err != nil && why != "" {
 				return errors.New(why)
 			}
-			if err != nil || !fetches {
+			if err != nil || !tries {
 				return err
-			}
-			if !tries {
-				return r.gives(ctx, remote)
 			}
 			return r.lets(ctx, remote)
 		})
@@ -350,7 +344,7 @@ func (f *Factory) learn(ctx context.Context) error {
 		return err
 	}
 	for _, name := range slices.Sorted(maps.Keys(c.Secrets)) {
-		if c.onlyRemotes(name) || !self.TakesAny() {
+		if !self.TakesAny() {
 			continue
 		}
 		look(secretOf(name), secretGood, secretBad, func() error {
@@ -364,13 +358,8 @@ func (f *Factory) learn(ctx context.Context) error {
 		agents = nil
 	}
 	concealKeys(agents)
-	comes := f.comes(f.remoteID)
 	for _, name := range slices.Sorted(maps.Keys(agents)) {
-		bad := agentBad
-		if comes && len(agents[name].given()) != 0 {
-			bad = secretBad
-		}
-		look(agentOf(name), agentGood, bad, func() error {
+		look(agentOf(name), agentGood, agentBad, func() error {
 			ctx, cancel := context.WithTimeout(ctx, trying)
 			defer cancel()
 			return f.answers(ctx, name, agents[name], c)
@@ -382,9 +371,8 @@ func (f *Factory) learn(ctx context.Context) error {
 	f.able.keepOnly(known)
 	f.able.sees(known)
 	if ctx.Err() == nil {
-		refused, waits := f.judgeKeys(c, agents)
 		f.able.mu.Lock()
-		f.able.denied, f.able.untold, f.able.whole = refused, waits, refused == "" && waits == ""
+		f.able.whole = true
 		f.able.mu.Unlock()
 	}
 	return f.noteLacks()
@@ -517,7 +505,7 @@ func (f *Factory) offerWith(ctx context.Context, aside *ofAside) json.RawMessage
 	if f.unchecked() {
 		o.Items = 0
 	}
-	o.Remote, o.Short, o.Type, o.Missing, o.Does = f.remoteID, short, f.begun.Type, missing, does
+	o.Short, o.Type, o.Missing, o.Does = short, f.begun.Type, missing, does
 	o.Aside, o.Ends, o.Refused, o.Drains = aside, f.ends.Load(), refused, drains
 	o.Stops, o.Kept = stops, kept
 	if !session.IsZero() {

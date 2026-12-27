@@ -243,10 +243,9 @@ func TestProgramsStillReadTheNamesTheyKnow(t *testing.T) {
 	s.Joined.Hosts = append(s.Joined.Hosts, cloud.Host{ID: 2, Machine: "mac"})
 	s.Runs = []host.Line{{Item: "sto_a", Step: "code", What: "work", Since: ago(time.Minute), Host: "mac (host 2)", Who: "coder@mac"}}
 	s.Views = []engine.View{{Kind: engine.InRunning, Label: "Running", Entries: []engine.Entry{{ID: "sto_a", Step: "code", Since: *ago(time.Minute), Runs: []engine.Working{{Who: "coder@mac"}}}}}}
-	s.Remotes = &host.Remotes{Runs: []engine.RemoteRun{{ID: "rem_1", Name: "far", Host: "host 2", Started: *ago(time.Hour), Joined: *ago(time.Hour)}}}
 	var people, programs bytes.Buffer
 	call{out: &people}.print(s)
-	for _, want := range []string{"  code  coder@mac  1m\n", "  on mac, does nothing now"} {
+	for _, want := range []string{"  code  coder@mac  1m\n"} {
 		if !strings.Contains(people.String(), want) {
 			t.Errorf("people do not read %q:\n%s", want, people.String())
 		}
@@ -254,7 +253,7 @@ func TestProgramsStillReadTheNamesTheyKnow(t *testing.T) {
 	if err := (call{out: &programs}).encode(s); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{`"Host": "mac (host 2)"`, `"Host": "host 2"`, `"Hosts": [`, `"machine": "mac"`} {
+	for _, want := range []string{`"Host": "mac (host 2)"`, `"Hosts": [`, `"machine": "mac"`} {
 		if !strings.Contains(programs.String(), want) {
 			t.Errorf("programs do not read %s:\n%s", want, programs.String())
 		}

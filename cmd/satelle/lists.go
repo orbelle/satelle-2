@@ -419,9 +419,6 @@ func (c call) print(s host.Status) {
 	if s.Joined != nil {
 		c.hosts(*s.Joined, s.Runs, s.Unheard)
 	}
-	if s.Remotes != nil {
-		c.remotes(*s.Remotes, s.Runs, machinesIn(s))
-	}
 	if len(s.Settings) != 0 {
 		c.say("\nsettings")
 		c.table(settings(s.Settings))
@@ -1210,31 +1207,6 @@ func labelsOf(labels []string) string {
 	return "labels " + strings.Join(labels, ", ")
 }
 
-func (c call) remotes(all host.Remotes, runs []host.Line, hosts []cloud.Host) {
-	c.say("\nremotes")
-	if all.Why != "" {
-		c.say("  %s", all.Why)
-	}
-	for _, name := range all.Names {
-		c.say("  %s", strings.ReplaceAll(name.String(), "\n", " "))
-	}
-	var rows [][]string
-	for _, r := range all.Runs {
-		does := []string{}
-		for _, l := range runs {
-			if r.Host != "" && l.Worker == r.Host {
-				does = append(does, l.Item+" "+l.Step)
-			}
-		}
-		works := ""
-		if r.Host != "" {
-			works = "on " + cloud.Called(r.Host, hosts) + ", does " + cmp.Or(strings.Join(does, ", "), "nothing now")
-		}
-		rows = append(rows, []string{r.ID, r.Name, r.Says(), "started " + clock(r.Started) + " by " + r.By, "runs for " + r.Ran(time.Now()), works, r.Reason})
-	}
-	c.table(rows)
-}
-
 func settings(all []host.Setting) (rows [][]string) {
 	for _, s := range all {
 		on, by := "", s.Reason
@@ -1246,9 +1218,6 @@ func settings(all []host.Setting) (rows [][]string) {
 		}
 		if s.At != nil {
 			by = "by " + s.By + " at " + clock(*s.At) + ": " + s.Reason
-		}
-		if s.From == engine.FromARunning {
-			by = "running setting, " + by
 		}
 		rows = append(rows, []string{s.Key, on, cmp.Or(s.Value, "not set"), by})
 	}

@@ -72,7 +72,7 @@ func (c call) answersWhile(port string) error {
 
 	child := exec.Command(program, "worker", "--start")
 	child.Env = slices.DeleteFunc(slices.Clone(c.environment), func(e string) bool { return strings.HasPrefix(e, healthPort+"=") })
-	child.Stdin, child.Stdout, child.Stderr = os.Stdin, os.Stdout, os.Stderr
+	child.Stdout, child.Stderr = os.Stdout, os.Stderr
 	if err := child.Start(); err != nil {
 		return err
 	}

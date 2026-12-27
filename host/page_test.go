@@ -22,11 +22,10 @@ func TestThePageNamesEveryKeyAndEveryVariable(t *testing.T) {
 		Type       any `toml:"machine_type"`
 		Machines   map[string]Named
 	}
-	var remotes struct{ Remotes map[string]Rented }
 	var agents struct{ Agents map[string]Agent }
 	var tools struct{ Tools map[string]Tool }
-	names := slices.Concat(testutil.Keys(Config{}), testutil.Keys(machines), testutil.Keys(remotes), testutil.Keys(agents), testutil.Keys(tools))
-	for _, known := range []string{"machine.pressure", "machine.load", "machine_type", "machines.NAME.machine_type", "people.NAME", "secrets.NAME.command", "machines.NAME.labels", "remotes.NAME.labels", "remotes.NAME.script_time", "agents.NAME.sign_in", "repositories.NAME.url", "tools.NAME.version", "tools.NAME.url", "tools.NAME.sha256", "tools.NAME.bin", "tools.NAME.check"} {
+	names := slices.Concat(testutil.Keys(Config{}), testutil.Keys(machines), testutil.Keys(agents), testutil.Keys(tools))
+	for _, known := range []string{"machine.pressure", "machine.load", "machine_type", "machines.NAME.machine_type", "people.NAME", "secrets.NAME.command", "machines.NAME.labels", "agents.NAME.sign_in", "repositories.NAME.url", "tools.NAME.version", "tools.NAME.url", "tools.NAME.sha256", "tools.NAME.bin", "tools.NAME.check"} {
 		if !slices.Contains(names, known) {
 			t.Errorf("%s is not among the keys that were found: %v", known, names)
 		}
@@ -44,13 +43,10 @@ func TestThePageNamesEveryKeyAndEveryVariable(t *testing.T) {
 			names = append(names, m[1])
 		}
 	}
-	for _, m := range regexp.MustCompile(`"(SATELLE[A-Z_]*)=`).FindAllStringSubmatch(read(t, ".", "remotes.go"), -1) {
-		names = append(names, m[1])
-	}
 	if missing := testutil.Undocumented(page, names); len(missing) != 0 {
 		t.Errorf("the page does not name %v", missing)
 	}
-	for section, of := range map[string]any{configFile: Config{}, machinesFile: machines, remotesFile: remotes, agentsFile: agents, toolsFile: tools} {
+	for section, of := range map[string]any{configFile: Config{}, machinesFile: machines, agentsFile: agents, toolsFile: tools} {
 		keys := testutil.Keys(of)
 		named := testutil.Documented(page, section)
 		if gone := testutil.Without(named, keys); len(named) != len(keys) || len(gone) != 0 {
@@ -278,7 +274,7 @@ func settingsNamed(page string) (names []string) {
 func TestThePageOnMachinesNamesOnlySettingsThatExist(t *testing.T) {
 	substrate := testutil.SubstratePage(t)
 	var known []string
-	for _, section := range []string{configFile, machinesFile, remotesFile, agentsFile, toolsFile, "The workflow files"} {
+	for _, section := range []string{configFile, machinesFile, agentsFile, toolsFile, "The workflow files"} {
 		known = append(known, testutil.Documented(substrate, section)...)
 	}
 	known = slices.DeleteFunc(known, func(key string) bool {
@@ -294,7 +290,7 @@ func TestThePageOnMachinesNamesOnlySettingsThatExist(t *testing.T) {
 	}
 	page := machinesPage(t)
 	named := settingsNamed(page)
-	for _, name := range []string{"max_stories", "machine_type", "parallel.limit", "remotes.NAME.limit", "steps.NAME.labels", "gates.NAME.limit"} {
+	for _, name := range []string{"max_stories", "machine_type", "parallel.limit", "steps.NAME.labels", "gates.NAME.limit"} {
 		if !slices.Contains(named, name) {
 			t.Errorf("%s is not among the settings that were found: %q", name, named)
 		}
@@ -313,107 +309,4 @@ func TestThePageOnMachinesNamesOnlySettingsThatExist(t *testing.T) {
 	if err := decode(own, &limits); err != nil || limits.Items < 1 || limits.Load == nil {
 		t.Errorf("the example of machine.toml gives %+v: %v", limits, err)
 	}
-}
-
-func TestTheExampleOfARemoteOverSSHStartsOneWorkerAndEndsIt(t *testing.T) {
-	page := machinesPage(t)
-	_, example, _ := strings.Cut(page, "\n## What a remote is\n")
-	tables, scripts := blocksOf(example, "toml"), blocksOf(example, "sh")
-	if len(tables) != 1 || len(scripts) != 4 {
-		t.Fatalf("the example has %d tables and %d scripts", len(tables), len(scripts))
-	}
-	root := t.TempDir()
-	at := func(name string) string { return filepath.Join(root, folder, name) }
-	write(t, at(configFile), "name = \"trial\"\n")
-	write(t, at(remotesFile), tables[0])
-	write(t, at("workflows/one.toml"), "name = \"one\"\nstart = \"build\"\n[steps.build]\ncommand = \"build\"\nlabels = [\"heavy\"]\npass = \"done\"\n[steps.done]\nend = true\n")
-	for name, text := range map[string]string{"build": "#!/bin/sh\n", "box-start": scripts[0], "box-check": scripts[1], "box-stop": scripts[2]} {
-		write(t, at("scripts/"+name), text)
-		must(t, os.Chmod(at("scripts/"+name), 0o755))
-	}
-	if notes, err := Check(root); err != nil || len(notes) != 0 {
-		t.Fatalf("%v %v", notes, err)
-	}
-
-	stage := t.TempDir()
-	box, bin := filepath.Join(stage, "box"), filepath.Join(stage, "bin")
-	must(t, os.Mkdir(box, 0o755))
-	write(t, filepath.Join(bin, "ssh"), `#!/bin/sh
-[ ! -e "$STAGE/down" ] || exit 255
-[ "$1" = box ] || exit 1
-echo "$2" >> "$STAGE/asked"
-cd "$STAGE/box"
-unset SATELLE_AGENT_SIGNIN_PASS SATELLE_REMOTE SATELLE_SERVER SATELLE_FACTORY_URL
-HOME=$STAGE/box exec sh -c "$2"
-`)
-	write(t, filepath.Join(bin, "satelle"), `#!/bin/sh
-read -r pass
-{ echo "$*"; env; } > "$STAGE/given"
-echo "$pass" >> "$STAGE/passes"
-exec sleep 600
-`)
-	for _, name := range []string{"ssh", "satelle"} {
-		must(t, os.Chmod(filepath.Join(bin, name), 0o755))
-	}
-	run := func(script string, want int) {
-		t.Helper()
-		cmd := exec.Command(at("scripts/" + script))
-		cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"), "STAGE="+stage, "SATELLE_REMOTE=rem1", "SATELLE_SERVER=https://satelle.example",
-			"SATELLE_FACTORY_URL=https://git.example.com/team/factory.git")
-		if script == "box-start" {
-			cmd.Env = append(cmd.Env, "SATELLE_AGENT_SIGNIN_PASS=pass-of-rem1")
-		}
-		out, _ := cmd.CombinedOutput()
-		if got := cmd.ProcessState.ExitCode(); got != want {
-			t.Fatalf("%s ended with %d and not %d, and said %s", script, got, want, out)
-		}
-	}
-	worker := filepath.Join(box, "satelle/rem1")
-	t.Cleanup(func() {
-		if data, err := os.ReadFile(filepath.Join(worker, "pid")); err == nil {
-			_ = exec.Command("kill", "-9", strings.TrimSpace(string(data))).Run()
-		}
-	})
-
-	run("box-stop", 0)
-	run("box-check", 1)
-	run("box-start", 0)
-	passes := filepath.Join(stage, "passes")
-	testutil.Await(t, "the worker has read its pass", func() bool {
-		data, err := os.ReadFile(passes)
-		return err == nil && strings.HasSuffix(string(data), "\n")
-	}, func() string {
-		data, _ := os.ReadFile(filepath.Join(worker, "log"))
-		return string(data)
-	})
-	pid := read(t, worker, "pid")
-	run("box-check", 0)
-	run("box-start", 0)
-	if again := read(t, worker, "pid"); again != pid || read(t, stage, "passes") != "pass-of-rem1\n" {
-		t.Errorf("a second start made the worker %s beside %s", again, pid)
-	}
-	given := read(t, stage, "given")
-	for _, want := range []string{"worker --start", "SATELLE_REMOTE=rem1", "SATELLE_SERVER=https://satelle.example", "SATELLE_FACTORY_URL=https://git.example.com/team/factory.git", "SATELLE_FACTORY=" + filepath.Join(worker, "factory")} {
-		if !strings.Contains("\n"+given, "\n"+want+"\n") {
-			t.Errorf("the worker was not given %s:\n%s", want, given)
-		}
-	}
-	if strings.Contains(given+read(t, stage, "asked"), "pass-of-rem1") {
-		t.Error("the pass is in an argument or in the environment of the worker")
-	}
-
-	write(t, filepath.Join(stage, "down"), "")
-	run("box-check", 75)
-	run("box-stop", 75)
-	must(t, os.Remove(filepath.Join(stage, "down")))
-	run("box-check", 0)
-	run("box-stop", 0)
-	if exec.Command("kill", "-0", strings.TrimSpace(pid)).Run() == nil {
-		t.Errorf("the worker %s still runs after its stop", pid)
-	}
-	if _, err := os.Stat(worker); !os.IsNotExist(err) {
-		t.Errorf("the folder of the worker is still there: %v", err)
-	}
-	run("box-check", 1)
-	run("box-stop", 0)
 }

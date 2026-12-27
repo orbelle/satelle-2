@@ -150,6 +150,14 @@ func (m *member) lists(id string, of func(Status) []Line, want ...string) {
 	})
 }
 
+func (m *member) obstacleOf(id string) (obstacle, bool) {
+	found, ok := m.Factory.waits.Load(id)
+	if !ok {
+		return obstacle{}, false
+	}
+	return found.(obstacle), true
+}
+
 func TestAStepGoesOnlyWhereItsSecretAndItsRepositoryAreAndTheCommitComesBackByTheGitRemote(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
@@ -1624,17 +1632,6 @@ func TestWhatAppliesTheSubstrateRunsOnThePrime(t *testing.T) {
 			t.Errorf("AC2: %+v on another host: %q", c.a, why)
 		}
 	}
-	w.role.know([]cloud.Host{{ID: 1, Machine: "nuc", This: true, Prime: true, Serves: true}})
-	w.role.hires = true
-	for _, c := range []struct {
-		a      engine.Action
-		sought bool
-	}{{other, true}, {step, false}} {
-		w.seeks(t.Context(), c.a, "", "it waits")
-		if _, sought := w.remotes.sought.Load(pieceOf(c.a)); sought != c.sought {
-			t.Errorf("AC2: %+v seeks a machine more: %v", c.a, sought)
-		}
-	}
 }
 
 func (w *trial) two(other offer) {
@@ -1750,30 +1747,8 @@ func TestAStepForThePrimeIsGivenToNoOtherMachine(t *testing.T) {
 
 func (w *trial) withLabels() {
 	w.t.Helper()
-	w.edit(configFile, "[machine]", strings.Replace(labelled(farAway, "x"), "[remotes.far]", "[remotes.x]", 1)+
-		strings.SplitN(strings.Replace(labelled(farAway, "y"), "[remotes.far]", "[remotes.y]", 1), "[secrets", 2)[0]+"[machine]")
-	scripts := map[string]string{}
-	for name, text := range farScripts() {
-		scripts["scripts/"+name] = "#!/bin/sh\n" + text
-	}
-	w.put(scripts)
-	must(w.t, w.Book.Create("sto_1", engine.Created{Title: "one", Repository: "child"}, ann))
-	hosts := []cloud.Host{{ID: 1, This: true, Prime: true, Serves: true}}
-	has := []string{repositoryOf("child"), remoteOf("child")}
-	for _, need := range has {
-		w.able.found[need] = finding{}
-	}
-	for i, name := range []string{"x", "y"} {
-		id := "rem_" + name
-		host := cloud.Host{ID: int64(i + 2), Serves: true}
-		must(w.t, w.Book.StartRemote(id, name, "", satelle))
-		must(w.t, w.Book.JoinRemote(id, host.Worker(), satelle))
-		text, err := json.Marshal(offer{Items: 9, Has: has, Remote: id})
-		must(w.t, err)
-		host.Offer = text
-		hosts = append(hosts, host)
-	}
-	w.role.know(hosts)
+	w.put(map[string]string{machinesFile: "max_stories = 2\n[machines.box-x]\nlabels = [\"x\"]\n[machines.box-y]\nlabels = [\"y\"]\n"})
+	w.besideMachines("box-x", "box-y")
 }
 
 func TestWorkThatNamesALabelGoesOnlyToAMachineWithItAndOtherWorkToAny(t *testing.T) {
@@ -1817,12 +1792,12 @@ func TestWorkThatNamesALabelGoesOnlyToAMachineWithItAndOtherWorkToAny(t *testing
 	if who, _, full := w.assign(t.Context(), step); who != "" || len(full) != 0 {
 		t.Errorf("work for a label that no machine has goes to %q, and holds others back at %v", who, full)
 	}
-	w.remoteID = "rem_x"
+	w.put(map[string]string{machinesFile: fmt.Sprintf("max_stories = 2\n[machines.%q]\nlabels = [\"x\"]\n", w.fullName())})
 	step.Labels = nil
 	w.count("sto_2", -1)
 	w.count("sto_3", -1)
 	w.role.know(all[:1])
-	w.role.hires = true
+	w.role.expects(true)
 	if who, why, _ := w.assign(t.Context(), step); who != w.me() {
 		t.Errorf("beside a prime with a label work without one goes to %q: %s", who, why)
 	}
@@ -1841,7 +1816,7 @@ func TestAMachineWithALabelIsGivenPlainWorkOnlyWithAllThatTheWorkNeeds(t *testin
 	needs := []string{agentOf("writer"), toolOf("quill", "1.2"), secretOf("ONE"), repositoryOf("child"), remoteOf("child")}
 	offers := func(lacks, because string, more ...string) {
 		t.Helper()
-		o := offer{Items: 9, Has: more, Lacks: map[string]string{}, Remote: "rem_x"}
+		o := offer{Items: 9, Has: more, Lacks: map[string]string{}}
 		for _, need := range needs {
 			if need == lacks {
 				o.Lacks[need] = because
@@ -1873,88 +1848,9 @@ func TestAMachineWithALabelIsGivenPlainWorkOnlyWithAllThatTheWorkNeeds(t *testin
 		{needs[4], "it only reads", []string{readingOf("child")}, command},
 	} {
 		offers(c.lacks, c.because, c.more...)
-		if who, why, _ := w.assign(t.Context(), c.a); who != "" || !strings.Contains(why, "machine 2: it has not got "+c.lacks+": "+c.because) {
+		if who, why, _ := w.assign(t.Context(), c.a); who != "" || !strings.Contains(why, "box-x: it has not got "+c.lacks+": "+c.because) {
 			t.Errorf("without %s, as %s, it goes to %q: %s", c.lacks, c.because, who, why)
 		}
-	}
-}
-
-func (w *trial) limitedFlow(items int, flow string) {
-	w.t.Helper()
-	w.edit(configFile, "[machine]", limitedTo(items, labelled(farAway, "x"))+"[machine]")
-	files := map[string]string{"workflows/small.toml": strings.Replace(flow, "command = \"small\"\n", "command = \"small\"\nlabels = [\"x\"]\n", 1),
-		"workflows/rules.toml": "[gates.asked]\nask = \"send\"\nanswer = \"reply\"\n" + onlyRule, "scripts/send": "#!/bin/sh\n", "scripts/reply": "#!/bin/sh\n"}
-	for name, text := range farScripts() {
-		files["scripts/"+name] = "#!/bin/sh\n" + text
-	}
-	w.put(files)
-}
-
-func (w *trial) awaitsRemote(id string, host int64) {
-	w.t.Helper()
-	must(w.t, w.Book.StartRemote(id, "far", "", satelle))
-	has := []string{repositoryOf("child"), remoteOf("child")}
-	for _, need := range has {
-		w.able.found[need] = finding{}
-	}
-	text, err := json.Marshal(offer{Items: 9, Has: has, Remote: id})
-	must(w.t, err)
-	w.role.know([]cloud.Host{{ID: 1, This: true, Prime: true, Serves: true}, {ID: host, Serves: true, Offer: text}})
-}
-
-func (w *trial) comes(id string, host int64) {
-	w.t.Helper()
-	w.awaitsRemote(id, host)
-	must(w.t, w.Book.JoinRemote(id, cloud.Host{ID: host}.Worker(), satelle))
-}
-
-func TestAMachineThatTookItsNumberOfItemsIsPassedOverAlsoForAnItemItHolds(t *testing.T) {
-	t.Parallel()
-	for _, items := range []int{1, 2} {
-		w := newSmall(t)
-		w.limitedFlow(items, askedFlow)
-		must(t, w.Book.Create("sto_1", engine.Created{Title: "one", Repository: "child", Revision: engine.Revision{ID: "r1"}}, ann))
-		w.pushed.Store("sto_1", "r1")
-		w.awaitsRemote("rem_1", 2)
-		gate := engine.Action{Item: "sto_1", Step: "first", Gate: "other", Kind: engine.KindCommand, Labels: []string{"x"}}
-		if who, why, _ := w.assign(t.Context(), gate); who != "" || !strings.Contains(why, "it is not recorded yet that it has joined") {
-			t.Errorf("work that would not be counted goes to %q: %s", who, why)
-		}
-		must(t, w.Book.JoinRemote("rem_1", "host 2", satelle))
-		goes := func(what string, a engine.Action, want string) {
-			t.Helper()
-			who, why, _ := w.assign(t.Context(), a)
-			if who != want || who == "" && !strings.Contains(why, fmt.Sprintf("it was given its number of items, which is %d", items)) {
-				t.Errorf("with %d items %s goes to %q, and not to %q: %s", items, what, who, want, why)
-			}
-		}
-		work := w.begin("sto_1", "host 2")
-		if items == 1 {
-			goes("a gate of the item that it holds", gate, "")
-			continue
-		}
-		goes("a gate of the item that it holds", gate, "host 2")
-		must(t, w.Book.Finish(work.Answer(engine.Passed, ""), satelle))
-		must(t, w.Book.Finish(w.begin("sto_1", "host 2").Answer(engine.Passed, ""), satelle))
-		due, err := w.Book.Due()
-		must(t, err)
-		goes("the look at the gate that it asked", due[0], "host 2")
-		goes("another gate", gate, "")
-
-		must(t, w.Book.EndRemote("rem_1", engine.Ending{Reason: "asked"}, satelle))
-		must(t, w.Book.RemoteEnded("rem_1", satelle))
-		w.comes("rem_2", 3)
-		ctx, cancel := context.WithCancel(t.Context())
-		over := make(chan engine.Report)
-		go func() { over <- spread{f: w.Factory}.Run(ctx, due[0]) }()
-		testutil.Until(t, 10*time.Millisecond, "the look counts for the machine that it goes to", func() (counts bool) {
-			w.Book.View(func(_ engine.Applied, state engine.State) {
-				counts = slices.Equal(state.Remotes["rem_2"].Took, []uint64{due[0].Event()})
-			})
-			return counts
-		}, func() string { return "" })
-		cancel()
-		<-over
 	}
 }
 
@@ -1984,11 +1880,12 @@ func (w *trial) besideMachines(names ...string) (all []cloud.Host) {
 	return all
 }
 
-func TestAMachineThatIsNoRemoteTakesTheWorkOfItsLabelAndAllOtherWork(t *testing.T) {
+func TestAMachineTakesTheWorkOfItsLabelAndAllOtherWork(t *testing.T) {
 	t.Parallel()
 	w := newSmall(t)
 	w.put(map[string]string{machinesFile: "max_stories = 2\n[machines.nuc]\nlabels = [\"signer\"]\n"})
 	all := w.besideMachines("nuc", "attic")
+	all[1].Offer = json.RawMessage(`{"items":9,"has":["repository child","` + remoteOf("child") + `"],"remote":"rem_9"}`)
 	step := engine.Action{Item: "sto_1", Step: "first", Kind: engine.KindCommand}
 	gate, check := step, step
 	gate.Gate, check.Gate, check.Kind = "seen", "asked", engine.KindCheck
@@ -2022,7 +1919,7 @@ func TestAMachineThatIsNoRemoteTakesTheWorkOfItsLabelAndAllOtherWork(t *testing.
 	}
 }
 
-func TestTheTimeOfALabelBeginsAnewOnceAMachineThatIsNoRemoteHasTakenTheWork(t *testing.T) {
+func TestTheTimeOfALabelBeginsAnewOnceAMachineHasTakenTheWork(t *testing.T) {
 	t.Parallel()
 	w := newSmall(t)
 	w.put(map[string]string{machinesFile: "max_stories = 2\n[machines.nuc]\nlabels = [\"signer\"]\n[machines.attic]\nlabels = [\"other\"]\n"})
@@ -2076,9 +1973,9 @@ func TestWorkWithALabelGoesToAnyOtherMachineOnlyAfterItsTime(t *testing.T) {
 	goes("it is gone again", "")
 	passes(time.Hour)
 	w.role.know(all[2:])
-	w.role.hires = true
+	w.role.expects(true)
 	goes("only a machine with another label is there", "host 3")
-	w.role.hires = false
+	w.role.expects(false)
 
 	a.LabelWait = 0
 	w.role.know(all[:1])
@@ -2796,4 +2693,25 @@ func TestWhatOnlyABalancedMachineMayDoGoesThereBesideAFreeDedicatedOne(t *testin
 	w.goes("work with the label of another balanced machine", heavy, "host 3", "")
 	w.goes("a gate of an item without a repository", homeless, "host 1", "")
 	w.goes("a gate of a task of one machine", bound, "host 1", "")
+}
+
+func TestServeStartsNoMachineHoweverLongWorkWaits(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	fl := s.fleet(1, somebody, nil, map[string]string{"hire": "echo \"$SATELLE_REMOTE\" >> $stage/hired\n"})
+	a := fl.hosts[0]
+	a.put(map[string]string{remotesFile: oldRemotes, "workflows/heavy.toml": "name = \"heavy\"\nstart = \"first\"\n[steps.first]\ncommand = \"small\"\nlabels = [\"heavy\"]\npass = \"last\"\n[steps.last]\nend = true\n"})
+	must(t, a.Book.Create("sto_heavy", engine.Created{Title: "heavy", Repository: "child", Workflow: "heavy"}, ann))
+	a.raise("sto_plain")
+	a.until("the work without a label is done", func() bool { return a.ended("sto_plain") })
+	a.waits("sto_heavy", "waits for a machine with the label heavy")
+	a.until("the work with the label waits for long", func() bool { return a.waitsSince("sto_heavy", 3*time.Second) })
+	if hired, err := os.ReadFile(filepath.Join(fl.stage, "hired")); err == nil {
+		t.Errorf("a script of remotes.toml ran for %s", hired)
+	}
+	for _, e := range a.events0() {
+		if strings.HasPrefix(e.Operation, "remote.") {
+			t.Errorf("the ledger has %+v", e)
+		}
+	}
 }

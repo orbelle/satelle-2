@@ -107,19 +107,15 @@ func TestStatusListsWhatWaitsForAPlaceInItsOrder(t *testing.T) {
 func TestStatusNamesTheLabelThatEachWaitingGateWaitsFor(t *testing.T) {
 	t.Parallel()
 	w := newSmall(t)
-	w.edit(configFile, "[machine]", labelled(farAway, "x", "y")+"[machine]")
 	const last = "pass = \"last\"\n[steps.last]\nend = true\n"
-	files := map[string]string{
+	w.put(map[string]string{
+		machinesFile:           "max_stories = 2\n[machines.box]\nlabels = [\"x\", \"y\"]\n",
 		"workflows/small.toml": "name = \"small\"\nstart = \"first\"\n[steps.first]\ngates = [[\"one\", \"two\"]]\n" + last,
 		"workflows/asked.toml": "name = \"asked\"\nstart = \"first\"\n[steps.first]\ngates = [\"asked\"]\n" + last,
 		"workflows/heavy.toml": "name = \"heavy\"\nstart = \"first\"\n[steps.first]\ncommand = \"small\"\nlabels = [\"x\"]\nlabel_wait = \"1h\"\n" + last,
 		"workflows/plain.toml": "name = \"plain\"\nstart = \"first\"\n[steps.first]\ncommand = \"small\"\n" + last,
 		"workflows/rules.toml": "[gates.one]\ncommand = \"small\"\nlabels = [\"x\"]\n[gates.two]\ncommand = \"small\"\nlabels = [\"y\"]\n" +
-			"[gates.asked]\nask = \"small\"\nanswer = \"small\"\nlabels = [\"y\"]\n[[workflows.rule]]\nworkflow = \"small\"\n"}
-	for name, text := range farScripts() {
-		files["scripts/"+name] = "#!/bin/sh\n" + text
-	}
-	w.put(files)
+			"[gates.asked]\nask = \"small\"\nanswer = \"small\"\nlabels = [\"y\"]\n[[workflows.rule]]\nworkflow = \"small\"\n"})
 	for id, workflow := range map[string]string{"sto_gates": "small", "sto_asked": "asked", "sto_heavy": "heavy", "sto_plain": "plain"} {
 		must(t, w.Book.Create(id, engine.Created{Title: id, Repository: "child", Workflow: workflow}, ann))
 		_, err := w.made(t.Context(), id)
@@ -168,7 +164,7 @@ func TestStatusHasTheLabelsOfEveryMachineOfTheFactory(t *testing.T) {
 	w.withLabels()
 	name, err := os.Hostname()
 	must(t, err)
-	w.put(map[string]string{machinesFile: fmt.Sprintf("max_stories = 2\n[machines.%q]\nlabels = [\"signer\", \"desk\"]\n[machines.attic]\nlabels = [\"old\"]\n[machines.bare]\nalias = \"bare\"\n", name)})
+	w.put(map[string]string{machinesFile: fmt.Sprintf("max_stories = 2\n[machines.%q]\nlabels = [\"signer\", \"desk\"]\n[machines.attic]\nlabels = [\"old\"]\n[machines.bare]\nalias = \"bare\"\n[machines.far]\nlabels = [\"x\"]\n", name)})
 	far := w.role.known()[1]
 	far.Machine = "far"
 	must(t, w.setJoined(func(*joined) *joined {

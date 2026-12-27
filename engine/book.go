@@ -713,11 +713,6 @@ func (b *Book) begins(a Action, by Actor, worker string, author Author, done boo
 			n.For = author.For
 			n.Reason = cmp.Or(author.Reason, a.Reason)
 			if a.Kind != KindPerson {
-				if r := b.f.hands[worker]; r != nil && !done {
-					if why := b.f.applied.Sated(r, 0); why != "" {
-						return entry{}, refuse("%s of %s does not go to remote %s: %s", WorkOf(a.Gate), a.Item, r.ID, why)
-					}
-				}
 				n.Worker, n.Machine = worker, author.Machine
 			} else {
 				unlike := ""

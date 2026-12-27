@@ -287,7 +287,7 @@ func loadIn(dir string) (*engine.Set, []string, error) {
 	set.People = c.People
 	set.Trial = c.Trial
 	set.Actions = c.Actions
-	set.Remotes = c.Remotes
+	set.HadRemotes = c.Remotes != nil || exists(filepath.Join(dir, remotesFile))
 	set.Machines, set.MaxStories, set.MachineTypes = c.carried, c.stories, c.types
 	own := ownRepositories(c)
 	if set.Applies = c.Apply; c.Apply != nil && len(own) == 1 {
@@ -386,9 +386,6 @@ func unfilled(set *engine.Set, c Config) []string {
 	for _, name := range slices.Sorted(maps.Keys(set.Queues)) {
 		person(set.From["queue "+name]+": queue "+name, set.Queues[name].By...)
 	}
-	for _, name := range slices.Sorted(maps.Keys(c.Remotes)) {
-		person(c.rented+": remotes."+name, c.Remotes[name].By...)
-	}
 	return notes
 }
 
@@ -473,15 +470,6 @@ func missing(set *engine.Set, dir string, c Config, agents map[string]Agent) err
 	}
 	for _, name := range slices.Sorted(maps.Keys(c.Repositories)) {
 		secret(fmt.Sprintf("%s: repositories.%s", configFile, name), c.Repositories[name].Secrets...)
-	}
-	for _, name := range slices.Sorted(maps.Keys(c.Remotes)) {
-		r := c.Remotes[name]
-		at := fmt.Sprintf("%s: remotes.%s", c.rented, name)
-		scripts(at, r.Check, r.Start, r.Stop)
-		secret(at, r.Secrets...)
-		if r.Key != "" {
-			secret(at, r.Key)
-		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(agents)) {
 		for _, variable := range agents[name].SignIn {

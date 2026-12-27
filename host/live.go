@@ -219,7 +219,7 @@ func (f *Factory) liveNow(ctx context.Context, h *heard, latest int) (Live, erro
 	}
 	left := f.leftOf(due)
 	hosts, here := f.machines(c, joined)
-	shorts, ended := cloud.Shorts(hosts), map[string]bool{}
+	shorts := cloud.Shorts(hosts)
 	there, gone := f.fleet(joined)
 	ran := make([][]engine.Working, len(events))
 	f.Book.View(func(applied engine.Applied, state engine.State) {
@@ -239,9 +239,6 @@ func (f *Factory) liveNow(ctx context.Context, h *heard, latest int) (Live, erro
 			l.Latest = append(l.Latest, Event{Event: e, Item: state.Items[e.Subject] != nil})
 			ran[i] = slices.Clone(state.Ran[e.Sequence])
 		}
-		for id, r := range state.Remotes {
-			ended[id] = !r.Ended.IsZero()
-		}
 	})
 	f.nameWho(l.Views, hosts, here)
 	for i := range l.Latest {
@@ -252,9 +249,6 @@ func (f *Factory) liveNow(ctx context.Context, h *heard, latest int) (Live, erro
 		hosts, shorts[this] = append(slices.Clip(hosts), cloud.Host{ID: this}), here
 	}
 	for _, h := range hosts {
-		if ended[h.Remote()] {
-			continue
-		}
 		at := Taken{Machine: shorts[h.ID], Places: h.Places(), Of: h.Principal}
 		if joined != nil && h.ID != 0 {
 			at.Does = h.Duty()

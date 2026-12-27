@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -922,58 +921,59 @@ func TestCheckRefusesMachinesInBothFilesAndSaysWhichToKeep(t *testing.T) {
 	}
 }
 
-func TestCheckRefusesRemotesInBothFilesAndSaysWhichToKeep(t *testing.T) {
-	w := newTrial(t)
-	for name, text := range farScripts() {
-		write(t, filepath.Join(w.Root, folder, "scripts", name), text)
-		must(t, os.Chmod(filepath.Join(w.Root, folder, "scripts", name), 0o755))
-	}
-	remotes, rest := inRemotesFile(farAway)
-	config := read(t, w.Root, filepath.Join(folder, configFile))
-	write(t, filepath.Join(w.Root, folder, configFile), config+farAway)
-	write(t, filepath.Join(w.Root, folder, remotesFile), remotes)
-	_, err := Check(w.Root)
-	holds(t, err, "satelle.toml has the table remotes, and remotes.toml is there too: keep remotes.toml, and take the table out of satelle.toml")
-	write(t, filepath.Join(w.Root, folder, configFile), config+rest)
-	if _, err := Check(w.Root); err != nil {
-		t.Errorf("with the file alone: %v", err)
-	}
-}
+const oldRemotes = `[remotes.far]
+check = "hire"
+start = "hire"
+stop = "hire"
+limit = 1
+after = "1s"
+idle = "4s"
+life = "1h"
+silent = "1h"
+every = "1s"
+script_time = "30s"
+tries = 1
+labels = ["heavy"]
+`
 
-func TestTheRemotesOfTheFileAreInForceOnceTheyAreCommittedAndApplied(t *testing.T) {
-	w := newTrial(t)
-	files := map[string]string{configFile: read(t, w.Root, filepath.Join(folder, configFile)) +
-		"[people]\nann = []\n[secrets.FAR_KEY]\ncommand = \"far-key\"\n[secrets.FAR_TOKEN]\ncommand = \"far-token\"\n"}
-	for name, text := range farScripts() {
-		files["scripts/"+name] = "#!/bin/sh\n" + text
-	}
-	w.put(files)
-	now := func() (remotes map[string]engine.Remote) {
-		w.Book.View(func(applied engine.Applied, _ engine.State) { remotes = applied.Remotes() })
-		return remotes
-	}
-	items := 8
-	far := engine.Remote{Check: "far-check", Start: "far-start", Stop: "far-stop", Key: "FAR_KEY", Secrets: []string{"FAR_TOKEN"}, Most: 7,
-		After: engine.Duration(time.Second), Idle: engine.Duration(2 * time.Second), Life: engine.Duration(time.Hour), Silent: engine.Duration(3 * time.Second),
-		Every: engine.Duration(4 * time.Second), Limit: engine.Duration(5 * time.Second), Tries: 6, By: []string{"ann"}, Labels: []string{"heavy"}, Items: &items, Limited: true}
-	var was map[string]engine.Remote
-	for _, on := range []string{"", "on = false\n", "on = true\n"} {
-		write(t, filepath.Join(w.Root, folder, remotesFile), "[remotes.far]\ncheck = \"far-check\"\nstart = \"far-start\"\nstop = \"far-stop\"\nkey = \"FAR_KEY\"\nsecrets = [\"FAR_TOKEN\"]\n"+on+
-			"limit = 7\nafter = \"1s\"\nidle = \"2s\"\nlife = \"1h\"\nsilent = \"3s\"\nevery = \"4s\"\nscript_time = \"5s\"\ntries = 6\nby = [\"ann\"]\nlabels = [\"heavy\"]\nitems = 8\n")
-		w.apply()
-		if got := now(); !reflect.DeepEqual(got, was) {
-			t.Errorf("with %q, which is not committed, in force are %+v", on, got)
+func TestAFactoryThatStillHasRemotesIsToldSoAndGoesOn(t *testing.T) {
+	t.Parallel()
+	const step, instead = "command = \"small\"\n", " has no effect: satelle-2-remotes starts machines"
+	const label = `step first: it names label "heavy", which no machine has`
+	for what, c := range map[string]struct {
+		file, table bool
+		want        []string
+	}{
+		"the file":  {true, false, []string{remotesFile + instead}},
+		"the table": {false, true, []string{configFile + ": remotes" + instead}},
+		"both":      {true, true, []string{remotesFile + instead, configFile + ": remotes" + instead}},
+	} {
+		w := newSmall(t)
+		w.edit("workflows/small.toml", step, step+"labels = [\"heavy\"]\n")
+		_, err := Check(w.Root)
+		holds(t, err, label)
+		old := oldRemotes + "key = \"GONE\"\nsecrets = [\"GONE\"]\nby = [\"nobody\"]\n"
+		if c.file {
+			write(t, filepath.Join(w.Root, folder, remotesFile), old)
 		}
-		git(t, w.Root, "add", "--all")
-		git(t, w.Root, "commit", "--quiet", "-m", "Remotes")
-		if got := now(); !reflect.DeepEqual(got, was) {
-			t.Errorf("with %q, which is not applied, in force are %+v", on, got)
+		if c.table {
+			w.edit(configFile, "[machine]", old+"[machine]")
 		}
-		w.apply()
-		far.Off = on == "on = false\n"
-		was = map[string]engine.Remote{"far": far}
-		if got := now(); !reflect.DeepEqual(got, was) {
-			t.Errorf("with %q in force are %+v, and not %+v", on, got, was)
+		notes, err := Check(w.Root)
+		if err != nil {
+			t.Fatalf("with %s: %v", what, err)
+		}
+		for _, want := range append(c.want, label+": give it to one in machines.toml") {
+			if !slices.ContainsFunc(notes, func(n string) bool { return strings.Contains(n, want) }) {
+				t.Errorf("with %s check does not say %q: %q", what, want, notes)
+			}
+		}
+		if told := slices.DeleteFunc(notes, func(n string) bool { return !strings.Contains(n, instead) }); len(told) != len(c.want) {
+			t.Errorf("with %s check says %q", what, told)
+		}
+		w.put(nil)
+		if _, err := w.Config(t.Context()); err != nil {
+			t.Errorf("with %s, once it is applied: %v", what, err)
 		}
 	}
 }

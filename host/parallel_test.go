@@ -211,18 +211,12 @@ func TestTheNumberOfEachMachineComesFromItsLoad(t *testing.T) {
 func TestWithoutAHardLimitTheMachinesThatServeMakeTheNumber(t *testing.T) {
 	proc(t)
 	w := newSmall(t)
-	files := map[string]string{machinesFile: "max_stories = -1\n[machines.work]\nalias = \"desk\"\n[machines.home]\nalias = \"box\"\n"}
-	for name, text := range farScripts() {
-		files["scripts/"+name] = "#!/bin/sh\n" + text
-	}
-	w.put(files)
-	w.parallel("[machine]\n", "[machine]\n"+strings.Replace(farAway, "most = 1", "most = 2", 1)+"[parallel]\n")
+	w.put(map[string]string{machinesFile: "max_stories = -1\n[machines.work]\nalias = \"desk\"\n[machines.home]\nalias = \"box\"\n"})
+	w.parallel("[machine]\n", "[machine]\n[parallel]\n")
 	w.sets("", "max_stories=2")
 	w.sets("work", "max_stories=3")
 	w.sets("home", "max_stories=1")
-	must(t, w.Book.StartRemote("rem_1", "far", "it is needed", satelle))
-	must(t, w.Book.JoinRemote("rem_1", "host 3", satelle))
-	home := offer{Items: 1, Remote: "rem_1"}
+	home := offer{Items: 1}
 	is := func(when string, want engine.Pace) {
 		t.Helper()
 		p := w.pace()
@@ -234,9 +228,9 @@ func TestWithoutAHardLimitTheMachinesThatServeMakeTheNumber(t *testing.T) {
 		}
 	}
 	w.threeMachines(2, offer{Items: 2, Load: &cloud.Load{Number: 2, Most: 3, Why: "it is hot"}}, home)
-	is("with one that takes fewer for its load", engine.Pace{Number: 5, Limit: 6, Reach: 8, By: engine.ByLoad, Reason: "work takes 2 of at most 3, it is hot"})
+	is("with one that takes fewer for its load", engine.Pace{Number: 5, Limit: 6, Reach: 6, By: engine.ByLoad, Reason: "work takes 2 of at most 3, it is hot"})
 	w.threeMachines(2, offer{Items: 3}, home)
-	is("with 2, 3 and 1 places", engine.Pace{Number: 6, Limit: 6, Reach: 8, By: engine.ByMachines})
+	is("with 2, 3 and 1 places", engine.Pace{Number: 6, Limit: 6, Reach: 6, By: engine.ByMachines})
 
 	w.readyItems(7)
 	goes := func(id string) (who, why string) {
