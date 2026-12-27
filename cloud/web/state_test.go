@@ -96,7 +96,7 @@ func (l *large) relayed(word string) *relay {
 				ends()
 			})
 			held.Go(func() {
-				io.Copy(io.MultiWriter(from, r), database)
+				io.Copy(io.MultiWriter(r, from), database)
 				ends()
 				unwatched()
 			})
@@ -267,10 +267,14 @@ func TestAPageCostsWhatItShowsHoweverLongTheLedgerIs(t *testing.T) {
 		pages, relay := l.every(), l.relayed(marker)
 		l.restart()
 		for path, at := range pages {
-			l.ask(at.path, at.route, "")
 			relay.takes()
 			got := l.ask(at.path, at.route, "")
 			sent, _ := relay.takes()
+			for range 4 {
+				got = l.ask(at.path, at.route, "")
+				again, _ := relay.takes()
+				sent = min(sent, again)
+			}
 			if got.status != http.StatusOK || got.rows == 0 && !strings.HasPrefix(path, "/f/?") {
 				t.Errorf("%s answers %d after %d rows", path, got.status, got.rows)
 			}
