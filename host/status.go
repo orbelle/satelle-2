@@ -486,7 +486,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 				}
 			}
 		}
-		if why := f.withoutRole(a); why != "" && prime && (lacks == nil || f.role.many()) {
+		if why := f.withoutRole(a, serving); why != "" && prime && (lacks == nil || f.role.many()) {
 			room, full = why, false
 			if a.Kind == engine.KindCheck {
 				answers[pieceOf(a)] = why

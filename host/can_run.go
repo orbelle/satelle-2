@@ -97,16 +97,20 @@ func (f *Factory) runsSchedule(schedule, who string) (may bool) {
 	return may
 }
 
-func (f *Factory) withoutRole(a engine.Action) string {
+func (f *Factory) withoutRole(a engine.Action, serving bool) string {
 	if a.ForRole == "" || !a.Works() && a.Kind != engine.KindCheck {
 		return ""
 	}
 	hosts := f.role.known()
 	if !f.role.many() {
-		hosts = []cloud.Host{{This: true}}
+		hosts, serving = []cloud.Host{{This: true}}, true
 	}
 	for _, h := range hosts {
-		if (h.This || h.Serves && !h.Gone) && !h.TakesNone() && f.canRun(h).lacks(a.ForRole) == "" {
+		there := h.Serves && !h.Gone
+		if h.This {
+			there = serving
+		}
+		if there && !h.TakesNone() && f.canRun(h).lacks(a.ForRole) == "" {
 			return ""
 		}
 	}

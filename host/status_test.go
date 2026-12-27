@@ -221,11 +221,17 @@ func TestStatusNamesTheRoleThatNoMachineThereCanRun(t *testing.T) {
 		t.Errorf("the machines can run %+v", s.Joined.CanRun)
 	}
 	among(true, "tester", "testr")
+	const nobodyWorks = "waits for a machine that can run worker: the work of the step"
+	nobodyCan["sto_plain"] = []string{nobodyWorks}
 	if s := says("beside a machine with a role that is not listed", nobodyCan); !slices.Equal(s.Joined.CanRun[3].Unknown, []string{"testr"}) {
 		t.Errorf("the machines can run %+v", s.Joined.CanRun)
 	}
 	among(true, "tester")
-	says("with a machine that has one of the roles", map[string][]string{"sto_gates": {"no place", builder + "gate two"}, "sto_asked": {outside + ", and nobody looks for it: no place"}})
+	says("with a machine that has one of the roles", map[string][]string{"sto_gates": {"no place", builder + "gate two"}, "sto_asked": {outside + ", and nobody looks for it: no place"}, "sto_plain": {nobodyWorks}})
+	serves, err := w.lock()
+	must(t, err)
+	says("while this machine serves too", map[string][]string{"sto_plain": {"no place"}})
+	must(t, serves.Close())
 	among(true)
 	says("with a machine that can run every role", map[string][]string{"sto_gates": {"no place", "no place"}, "sto_plain": {"no place"}})
 	among(false, "worker")
