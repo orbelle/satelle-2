@@ -357,6 +357,7 @@ func TestAPageReadsOnlyWhatIsNewHoweverLargeTheFactoryIs(t *testing.T) {
 		}
 	}
 
+	l.Settle()
 	l.machine("nuc", `,"lacks":{"tool quill":"it is not installed"}`)
 	number := l.finds(missing("quill", engine.KindLimit))
 	l.ask(home, routes[home], "")
@@ -467,7 +468,7 @@ func (l *large) sizes() {
 	stories := map[string]bool{}
 	visited := map[string]bool{}
 	todo := slices.Sorted(maps.Keys(routes))
-	todo = append(todo, "/f/north/stories?ended=1&q=story&step=limbo", "/f/north/stories/sto_00000000?event=30", "/f/north/stories/sto_00000001")
+	todo = append(todo, "/f/north/stories?ended=1&q=story&step=limbo", "/f/north/stories/sto_00000000?event=30", "/f/north/stories/sto_00000001", "/f/north/?actions=2&coming=2")
 	largest, at := 0, ""
 	for ; len(todo) != 0; todo = todo[1:] {
 		path := todo[0]
@@ -499,6 +500,9 @@ func (l *large) sizes() {
 			next, err := page.URL.Parse(html.UnescapeString(m[1]))
 			if err != nil {
 				l.t.Fatal(err)
+			}
+			if q := next.Query(); q.Has("actions") && q.Has("coming") {
+				continue
 			}
 			next.Fragment = ""
 			todo = append(todo, next.RequestURI())

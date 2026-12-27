@@ -331,6 +331,7 @@ func (h *Pages) forwards(o *store.State, pace *pace, most int) (n int, err error
 	if err != nil || len(events) == 0 {
 		return 0, err
 	}
+	long := len(events) == most
 	k := newKept("", "")
 	if err := k.opens(o); err != nil {
 		return 0, err
@@ -341,7 +342,9 @@ func (h *Pages) forwards(o *store.State, pace *pace, most int) (n int, err error
 	}
 	k.items(ids...)
 	for i, e := range events {
-		pace.rest()
+		if long {
+			pace.rest()
+		}
 		if err := k.take(e); err != nil {
 			if of := cmp.Or(k.stock.err, k.broke); of != nil {
 				return i, of
@@ -362,7 +365,9 @@ func (h *Pages) forwards(o *store.State, pace *pace, most int) (n int, err error
 	if err != nil {
 		return 0, err
 	}
-	pace.rest()
+	if long {
+		pace.rest()
+	}
 	return len(events), o.Write(change)
 }
 

@@ -267,9 +267,9 @@ func TestEveryCopyAnswersWithWhatTheLedgerHoldsNowAC13(t *testing.T) {
 	}
 	f.send()
 	body := ""
-	testutil.Until(t, 20*time.Millisecond, "the state is made", func() bool {
+	testutil.Until(t, 20*time.Millisecond, "the state holds all that was sent", func() bool {
 		body = b.Open(servers[0] + "/f/north/stories").Body
-		return !strings.Contains(body, isRead)
+		return strings.Contains(body, "1200 / 1200")
 	}, func() string { return body })
 	for round, want := range []string{"1200 / 1200", "1201 / 1201", "1202 / 1202"} {
 		if round > 0 {
