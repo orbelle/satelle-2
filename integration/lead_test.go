@@ -49,7 +49,7 @@ func TestAFactoryInContainersGoesOnWhenTheOneThatLeadsIsLost(t *testing.T) {
 	w.serveThePages()
 	person := w.machine("laptop", w.newer)
 	person.makeFactory("trial", map[string]string{"satelle.toml": settings("trial", "items = 1\nwork_grace = \"0s\""),
-		"workflows/roles.toml": "[can_run]\nroles = [\"orchestrator\", \"worker\"]\ndefault = \"worker\"\n"})
+		"workflows/roles.toml": "[can_run.roles]\norchestrator = []\nworker = [\"small\"]\n"})
 	person.login()
 	person.ok("join", "--as", "lead", "--no-service")
 	key := person.keyOf("containers")

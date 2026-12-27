@@ -290,7 +290,7 @@ func TestThePageOnMachinesNamesOnlySettingsThatExist(t *testing.T) {
 	}
 	page := machinesPage(t)
 	named := settingsNamed(page)
-	for _, name := range []string{"max_stories", "machine_type", "parallel.limit", "steps.NAME.role", "gates.NAME.limit"} {
+	for _, name := range []string{"max_stories", "machine_type", "parallel.limit", "steps.NAME.limit", "gates.NAME.limit"} {
 		if !slices.Contains(named, name) {
 			t.Errorf("%s is not among the settings that were found: %q", name, named)
 		}

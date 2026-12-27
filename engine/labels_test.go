@@ -3,6 +3,7 @@ package engine
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"testing"
 	"time"
@@ -50,12 +51,37 @@ command = "look"
 default = "small"
 `
 
-func TestALedgerFromBeforeCanRunIsReadAsBefore(t *testing.T) {
+func TestALedgerFromBeforeTheTableOfRolesIsReadAsBefore(t *testing.T) {
 	t.Parallel()
+	for name, c := range map[string]struct {
+		step   func(*Step)
+		gate   func(*Gate)
+		beside map[string]any
+	}{
+		"labels": {
+			func(s *Step) { s.Labels, s.LabelWait = []string{"heavy"}, Duration(time.Hour) },
+			func(g *Gate) { g.Labels, g.LabelWait = []string{"signer", "vault"}, Duration(2*time.Hour) },
+			map[string]any{"Machines": map[string][]string{"box": {"heavy", "signer", "vault"}}},
+		},
+		"a list of names": {
+			func(s *Step) { s.Role = "builder" },
+			func(g *Gate) { g.Role = "tester" },
+			map[string]any{"CanRun": map[string]any{"Roles": []string{"orchestrator", "worker", "builder", "tester"}, "Default": "worker"}, "MachinesRun": map[string][]string{"box": {"tester"}}},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			readsAsBefore(t, c.step, c.gate, c.beside)
+		})
+	}
+}
+
+func readsAsBefore(t *testing.T, stepHad func(*Step), gateHad func(*Gate), beside map[string]any) {
+	t.Helper()
 	old := withRoles(t, "old", plainFlow)
 	first, own := old.Workflows["small"].Steps["first"], old.Gates["own"]
-	first.Labels, first.LabelWait = []string{"heavy"}, Duration(time.Hour)
-	own.Labels, own.LabelWait = []string{"signer", "vault"}, Duration(2*time.Hour)
+	stepHad(&first)
+	gateHad(&own)
 	old.Workflows["small"].Steps["first"], old.Gates["own"] = first, own
 	text, err := json.Marshal(old)
 	if err != nil {
@@ -65,7 +91,7 @@ func TestALedgerFromBeforeCanRunIsReadAsBefore(t *testing.T) {
 	if err := json.Unmarshal(text, &recorded); err != nil {
 		t.Fatal(err)
 	}
-	recorded["Machines"] = map[string][]string{"box": {"heavy", "signer", "vault"}}
+	maps.Copy(recorded, beside)
 	w := newWorld(t, nil)
 	w.must(w.book.Note(OpApplied, "old", map[string]any{"Version": "old", "Set": recorded}, satelle))
 	w.open("host-1")
@@ -113,7 +139,7 @@ func TestALedgerFromBeforeCanRunIsReadAsBefore(t *testing.T) {
 
 	w.applies(withRoles(t, "new", plainFlow))
 	finds("sto_3", "a story that stays on its old files", "ask asked")
-	w.must(w.book.Adopt("sto_3", "", "the files name no label", owner))
+	w.must(w.book.Adopt("sto_3", "", "the files have the table", owner))
 	passes(finds("sto_3", "the work again", "command "))
-	finds("sto_3", "a story on the new files, where only the gate that had labels is another", "command own")
+	finds("sto_3", "a story on the new files, where only the gate that the earlier form marked is another", "command own")
 }

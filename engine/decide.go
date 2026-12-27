@@ -96,7 +96,6 @@ type Action struct {
 	From        *time.Time `json:",omitempty"`
 	Request     *Action    `json:"-"`
 	Every       Duration   `json:"-"`
-	ForRole     string     `json:"-"`
 	Question    *Call      `json:",omitempty"`
 	First       bool       `json:",omitempty"`
 	Answered    *Answered  `json:",omitempty"`
@@ -702,7 +701,6 @@ func (v view) ask(name string, part int, g Gate) Action {
 		a.Evidence = v.it.Last.Evidence
 	}
 	a.Request = v.requested()
-	a.ForRole = v.applied.set(v.applied.Current).roleOf(v.step, g)
 	return a
 }
 
@@ -716,7 +714,6 @@ func (v view) pending(name string, part int, g Gate, open Attempt) Action {
 		a.Command = g.Answer
 		a.Every = g.Every
 		a.Secrets = g.Secrets
-		a.ForRole = v.applied.set(v.applied.Current).roleOf(v.step, g)
 		if r := v.it.Request; r != nil && open.seq > r.seq {
 			a.Request = v.requested()
 		}

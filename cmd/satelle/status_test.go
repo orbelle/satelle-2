@@ -213,10 +213,14 @@ func TestAFactoryWithLabelsIsToldToUseCanRunAndItsMachineThenDoesTheStep(t *test
 	w.write(w.path("machines.toml"), fmt.Sprintf("[machines.%q]\nlabels = [\"signer\", \"desk\"]\n", name))
 	w.edit("workflows/factory.toml", "[depends]", "[[workflows.rule]]\ncategory = \"letter\"\nworkflow = \"signing\"\n\n[depends]")
 	w.commit(w.factory, "A step with a label")
-	const instead = " is not read any more, and can_run takes its place: "
+	const instead = " is not read any more, and can_run.roles takes its place: "
 	w.refused("machines.toml: machines."+name+".labels"+instead, "check")
 	w.refused("signing.toml: steps.sign.labels on line 5"+instead, "check")
-	w.write(w.path("workflows/signing.toml"), fmt.Sprintf(signing, "role = \"signer\"\n")+"[can_run]\nroles = [\"orchestrator\", \"worker\", \"signer\"]\ndefault = \"worker\"\n")
+	w.write(w.path("workflows/signing.toml"), fmt.Sprintf(signing, ""))
+	set, err := engine.Load(w.path("workflows"))
+	w.must(err)
+	delete(set.Workflows, "signing")
+	w.write(w.path("workflows/roles.toml"), "[can_run.roles]\norchestrator = []\nsigner = [\"signing\"]\nworker = [\""+strings.Join(slices.Sorted(maps.Keys(set.Workflows)), "\", \"")+"\"]\n")
 	w.write(w.path("machines.toml"), fmt.Sprintf("[machines.%q]\ncan_run = [\"orchestrator\", \"worker\", \"signer\"]\n", name))
 	w.commit(w.factory, "The roles of this machine")
 	w.ok("check")
@@ -237,25 +241,28 @@ func TestAFactoryChangesFromTheEarlierFormToListsOfWorkflows(t *testing.T) {
 	w.must(err)
 	const signing = "name = \"signing\"\nstart = \"sign\"\n[steps.sign]\ncommand = \"sign\"\n%spass = \"signed\"\n[steps.signed]\nend = true\n"
 	w.script(w.path("scripts/sign"), "echo signed")
-	w.write(w.path("workflows/signing.toml"), fmt.Sprintf(signing, "role = \"scribe\"\n"))
-	w.write(w.path("workflows/roles.toml"), "[can_run]\nroles = [\"orchestrator\", \"scribe\"]\ndefault = \"orchestrator\"\n")
 	w.write(w.path("machines.toml"), fmt.Sprintf("[machines.%q]\ncan_run = [\"orchestrator\", \"scribe\"]\n", name))
 	w.edit("workflows/factory.toml", "[depends]", "[[workflows.rule]]\ncategory = \"letter\"\nworkflow = \"signing\"\n\n[depends]")
-	w.commit(w.factory, "Roles of steps")
-	w.ok("check")
-	w.ok("apply")
-	w.serve()
-	letter := func() {
-		t.Helper()
-		w.at("signed", w.story("A letter", "Sign it.", `repository = "child"`, `category = "letter"`))
+	plain := fmt.Sprintf(signing, "")
+	for _, c := range []struct{ signing, roles, key string }{
+		{plain, "[can_run]\nroles = [\"orchestrator\", \"scribe\"]\n", "roles.toml: can_run.roles as a list of names"},
+		{plain, "[can_run]\ndefault = \"orchestrator\"\n", "roles.toml: can_run.default on line 2"},
+		{fmt.Sprintf(signing, "role = \"scribe\"\n"), "", "signing.toml: steps.sign.role on line 5"},
+		{plain + "[gates.sealed]\nrole = \"scribe\"\n", "", "signing.toml: gates.sealed.role on line 9"},
+	} {
+		w.write(w.path("workflows/signing.toml"), c.signing)
+		w.write(w.path("workflows/roles.toml"), c.roles)
+		w.commit(w.factory, "The earlier form")
+		for _, command := range []string{"check", "apply"} {
+			w.refused(c.key+" is not read any more, and can_run.roles takes its place: ", command)
+		}
 	}
-	letter()
 
+	w.write(w.path("workflows/signing.toml"), plain)
 	set, err := engine.Load(w.path("workflows"))
 	w.must(err)
 	delete(set.Workflows, "signing")
 	others := "[can_run.roles]\norchestrator = [\"" + strings.Join(slices.Sorted(maps.Keys(set.Workflows)), "\", \"") + "\"]\n"
-	w.write(w.path("workflows/signing.toml"), fmt.Sprintf(signing, ""))
 	w.write(w.path("workflows/roles.toml"), others+"scribe = []\n")
 	w.refused("workflow signing is in no role of can_run.roles", "check")
 	w.write(w.path("workflows/roles.toml"), others+"scribe = [\"signing\"]\n")
@@ -266,7 +273,8 @@ func TestAFactoryChangesFromTheEarlierFormToListsOfWorkflows(t *testing.T) {
 	if out := w.ok("status"); !strings.Contains(out, says) {
 		t.Errorf("status does not say %q:\n%s", says, out)
 	}
-	letter()
+	w.serve()
+	w.at("signed", w.story("A letter", "Sign it.", `repository = "child"`, `category = "letter"`))
 }
 
 func TestStatusSaysForWhichRolesAScheduleWaits(t *testing.T) {

@@ -2453,9 +2453,11 @@ func TestWhatOnlyABalancedMachineMayDoGoesThereBesideAFreeDedicatedOne(t *testin
 	t.Parallel()
 	w := newSmall(t)
 	w.put(map[string]string{
-		"workflows/tidy.toml":  tidy + "on = \"" + engine.OnMachine + "\"\n",
-		"scripts/tidy":         "#!/bin/sh\n",
-		"workflows/rules.toml": "[can_run]\nroles = [\"orchestrator\", \"worker\", \"signer\", \"heavy\"]\ndefault = \"worker\"\n" + onlyRule,
+		"workflows/tidy.toml":   tidy + "on = \"" + engine.OnMachine + "\"\n",
+		"scripts/tidy":          "#!/bin/sh\n",
+		"workflows/rules.toml":  "[can_run.roles]\norchestrator = []\nworker = [\"small\", \"tidy\"]\nsigner = [\"signed\"]\nheavy = [\"heavy\"]\n" + onlyRule,
+		"workflows/signed.toml": strings.Replace(oneStep, "\"small\"", "\"signed\"", 1),
+		"workflows/heavy.toml":  strings.Replace(oneStep, "\"small\"", "\"heavy\"", 1),
 		machinesFile: "[machines.nuc]\ncan_run = [\"orchestrator\", \"worker\", \"signer\"]\n[machines.desk]\ncan_run = [\"worker\", \"heavy\"]\n" +
 			"[machines.attic]\ncan_run = [\"worker\"]\n",
 	})
@@ -2464,13 +2466,13 @@ func TestWhatOnlyABalancedMachineMayDoGoesThereBesideAFreeDedicatedOne(t *testin
 	w.joinedBy(map[string]offer{"attic": {Items: 1, Type: engine.Dedicated}, "desk": {Items: 9}})
 	tasks, err := w.StartSchedule("tidy", "host 1", engine.Actor{Name: "session", Kind: ledger.KindAgent, Roles: []string{engine.Orchestrator}})
 	must(t, err)
-	step := engine.Action{Item: "sto_1", Step: "first", Kind: engine.KindCommand, ForRole: "worker"}
+	step := engine.Action{Item: "sto_1", Workflow: "small", Step: "first", Kind: engine.KindCommand}
 	w.goes("a step that each may do", step, "host 2", "")
 	prime, signed, heavy, homeless, bound := step, step, step, step, step
 	prime.Prime = true
-	signed.ForRole, heavy.ForRole = "signer", "heavy"
+	signed.Workflow, heavy.Workflow = "signed", "heavy"
 	homeless.Item, homeless.Gate = "sto_none", "seen"
-	bound.Item, bound.Gate = tasks[0], "seen"
+	bound.Item, bound.Workflow, bound.Gate = tasks[0], "tidy", "seen"
 	w.goes("a step for the prime", prime, "host 1", "")
 	w.goes("work for a role of the prime", signed, "host 1", "")
 	w.goes("work for a role of another balanced machine", heavy, "host 3", "")
@@ -2496,8 +2498,8 @@ func TestServeStartsAndStopsNoMachineHoweverLongWorkWaits(t *testing.T) {
 		must(t, a.Book.Note("remote.joined", id, map[string]any{"Host": "host 7"}, satelle))
 	}
 	must(t, a.Book.Note("remote.ending", "rem_ending", map[string]any{"Reason": "it had no work"}, satelle))
-	a.put(map[string]string{remotesFile: oldRemotes, "workflows/rules.toml": "[can_run]\nroles = [\"orchestrator\", \"worker\", \"heavy\"]\ndefault = \"worker\"\n" + seen,
-		machinesFile: read(t, a.Root, filepath.Join(folder, machinesFile)) + fmt.Sprintf("[machines.%q]\ncan_run = [\"orchestrator\", \"worker\"]\n", a.fullName()), "workflows/heavy.toml": "name = \"heavy\"\nstart = \"first\"\n[steps.first]\ncommand = \"small\"\nrole = \"heavy\"\npass = \"last\"\n[steps.last]\nend = true\n"})
+	a.put(map[string]string{remotesFile: oldRemotes, "workflows/rules.toml": "[can_run.roles]\norchestrator = []\nworker = [\"small\"]\nheavy = [\"heavy\"]\n" + seen,
+		machinesFile: read(t, a.Root, filepath.Join(folder, machinesFile)) + fmt.Sprintf("[machines.%q]\ncan_run = [\"orchestrator\", \"worker\"]\n", a.fullName()), "workflows/heavy.toml": "name = \"heavy\"\nstart = \"first\"\n[steps.first]\ncommand = \"small\"\npass = \"last\"\n[steps.last]\nend = true\n"})
 	must(t, a.Book.Create("sto_heavy", engine.Created{Title: "heavy", Repository: "child", Workflow: "heavy"}, ann))
 	a.waits("sto_heavy", "waits for a machine that can run heavy")
 	a.raise("sto_1")

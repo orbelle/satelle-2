@@ -36,15 +36,12 @@ type file struct {
 	Workflows  *Rules
 	Depends    *Depends
 	Epics      *Epics
-	CanRun     *struct {
-		Roles   any
-		Default string
-	} `toml:"can_run"`
-	Groups   []Group
-	Waiting  *Waiting
-	Requests *Requests
-	Criteria *Criteria
-	Inbox    *Inbox
+	CanRun     *struct{ Roles any } `toml:"can_run"`
+	Groups     []Group
+	Waiting    *Waiting
+	Requests   *Requests
+	Criteria   *Criteria
+	Inbox      *Inbox
 }
 
 type UnknownKey string
@@ -56,16 +53,32 @@ type Replaced string
 func (r Replaced) Error() string { return string(r) }
 
 func Gone(key string) string {
-	return key + " is not read any more, and can_run takes its place: a file of the workflows lists the roles in can_run.roles, a step or a gate names its role, and machines.NAME.can_run or SATELLE_CAN_RUN says what a machine can run"
+	return key + " is not read any more, and can_run.roles takes its place: a table in a file of the workflows that gives each role the list of its workflows, and machines.NAME.can_run or SATELLE_CAN_RUN gives a machine its roles"
 }
 
-func replaced(unknown []toml.DecodeError) error {
+func isGone(key []string) bool {
+	switch len(key) {
+	case 2:
+		return strings.EqualFold(key[0], "can_run") && strings.EqualFold(key[1], "default")
+	case 3:
+		return slices.Contains([]string{"steps", "gates"}, strings.ToLower(key[0])) && slices.Contains([]string{"labels", "label_wait", "role"}, strings.ToLower(key[2]))
+	}
+	return false
+}
+
+func (f file) replaced(unknown *toml.StrictMissingError) error {
 	var lines []string
-	for _, e := range unknown {
-		key := e.Key()
-		if len(key) == 3 && slices.Contains([]string{"steps", "gates"}, strings.ToLower(key[0])) && slices.Contains([]string{"labels", "label_wait"}, strings.ToLower(key[2])) {
-			line, _ := e.Position()
-			lines = append(lines, Gone(fmt.Sprintf("%s on line %d", strings.Join(key, "."), line)))
+	if unknown != nil {
+		for _, e := range unknown.Errors {
+			if key := e.Key(); isGone(key) {
+				line, _ := e.Position()
+				lines = append(lines, Gone(fmt.Sprintf("%s on line %d", strings.Join(key, "."), line)))
+			}
+		}
+	}
+	if f.CanRun != nil {
+		if _, list := f.CanRun.Roles.([]any); list {
+			lines = append(lines, Gone("can_run.roles as a list of names"))
 		}
 	}
 	if len(lines) == 0 {
@@ -94,12 +107,15 @@ func (s *Set) add(name string) error {
 		return err
 	}
 	var f file
-	if err := toml.NewDecoder(bytes.NewReader(data)).DisallowUnknownFields().Decode(&f); err != nil {
-		var strict *toml.StrictMissingError
-		if errors.As(err, &strict) {
-			if err := replaced(strict.Errors); err != nil {
-				return err
-			}
+	err = toml.NewDecoder(bytes.NewReader(data)).DisallowUnknownFields().Decode(&f)
+	var strict *toml.StrictMissingError
+	if errors.As(err, &strict) || err == nil {
+		if err := f.replaced(strict); err != nil {
+			return err
+		}
+	}
+	if err != nil {
+		if strict != nil {
 			line, _ := strict.Errors[0].Position()
 			return UnknownKey(fmt.Sprintf("unknown key %s on line %d", strings.Join(strict.Errors[0].Key(), "."), line))
 		}
@@ -158,7 +174,7 @@ func (s *Set) add(name string) error {
 	}
 	if f.CanRun != nil {
 		once("table can_run")
-		if s.CanRun, err = canRun(f.CanRun.Roles, f.CanRun.Default); err != nil {
+		if s.CanRun, err = canRun(f.CanRun.Roles); err != nil {
 			return err
 		}
 	}
@@ -182,19 +198,12 @@ func (s *Set) add(name string) error {
 	return twice
 }
 
-func canRun(roles any, standard string) (*CanRun, error) {
-	c := &CanRun{Default: standard}
+func canRun(roles any) (*CanRun, error) {
+	c := &CanRun{Workflows: map[string][]string{}}
 	table, ok := roles.(map[string]any)
-	if !ok {
-		if roles == nil {
-			return c, nil
-		}
-		if c.Roles, ok = namesIn(roles); !ok {
-			return nil, errors.New("can_run: roles is neither a list of names nor a table that gives each role its workflows")
-		}
-		return c, nil
+	if !ok && roles != nil {
+		return nil, errors.New("can_run.roles is not a table that gives each role its workflows")
 	}
-	c.Workflows = map[string][]string{}
 	for _, role := range slices.Sorted(maps.Keys(table)) {
 		if c.Workflows[role], ok = namesIn(table[role]); !ok {
 			return nil, fmt.Errorf("can_run.roles.%s is not a list of workflows", role)

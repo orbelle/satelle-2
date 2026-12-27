@@ -2395,11 +2395,10 @@ docker run --detach --stop-timeout 30 --env SATELLE_CAN_RUN=tester \
   The start does not end, because the roles are known only after the join.
 - Releases up to 2.3.272 do not know the variable. The first one that does is the
   first whose `satelle status` calls the machine that hands out the work
-  orchestrator. A factory or a script from before roles changes as in
+  orchestrator.
+- A factory or a script with an earlier form leaves it as in
+  [From one role for a step to lists of workflows](SUBSTRATE.md#from-one-role-for-a-step-to-lists-of-workflows) or
   [From labels to can_run](SUBSTRATE.md#from-labels-to-can_run).
-- Releases up to 2.3.290 know only roles that steps and gates name. From which release on
-  a role can list workflows, and how a factory changes, is in
-  [From one role for a step to lists of workflows](SUBSTRATE.md#from-one-role-for-a-step-to-lists-of-workflows).
 
 ### Without a git token
 

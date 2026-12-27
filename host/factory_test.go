@@ -560,7 +560,7 @@ func TestCheckTakesOnlyTheTypesOfAMachineAndOffOrNothingMeansBalanced(t *testing
 
 func TestCheckTakesOneOrMoreRolesForAMachine(t *testing.T) {
 	w := newTrial(t)
-	write(t, filepath.Join(w.Root, folder, "workflows", "roles.toml"), roleList)
+	write(t, filepath.Join(w.Root, folder, "workflows", "roles.toml"), strings.Replace(roleList, "\"small\"", "\"article\", \"delivery\", \"release\", \"substrate\"", 1))
 	const at = "[machines.nuc]\n"
 	for key, want := range map[string]string{
 		"can_run = [\"tester\"]\n":             "",
@@ -570,9 +570,9 @@ func TestCheckTakesOneOrMoreRolesForAMachine(t *testing.T) {
 		"can_run = [\"testr\"]\n":              "machines.nuc.can_run names \"testr\", which is not in the list can_run.roles of the workflows",
 		"can_run = \"tester\"\n":               "machines.toml: ",
 		"can_run = [1]\n":                      "machines.toml: ",
-		"labels = [\"signer\"]\n":              "machines.toml: machines.nuc.labels is not read any more, and can_run takes its place: ",
-		"labels = []\n":                        "machines.toml: machines.nuc.labels is not read any more, and can_run takes its place: ",
-		"label_wait = \"1h\"\n":                "machines.toml: machines.nuc.label_wait is not read any more, and can_run takes its place: ",
+		"labels = [\"signer\"]\n":              "machines.toml: machines.nuc.labels is not read any more, and can_run.roles takes its place: ",
+		"labels = []\n":                        "machines.toml: machines.nuc.labels is not read any more, and can_run.roles takes its place: ",
+		"label_wait = \"1h\"\n":                "machines.toml: machines.nuc.label_wait is not read any more, and can_run.roles takes its place: ",
 	} {
 		write(t, filepath.Join(w.Root, folder, machinesFile), at+key)
 		if _, err := Check(w.Root); (want == "") != (err == nil) || err != nil && !strings.HasPrefix(err.Error(), want) {

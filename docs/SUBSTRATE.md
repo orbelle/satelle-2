@@ -526,7 +526,7 @@ The machines of the factory with their settings: what holds for all, and a table
 | `machine_type` | What a machine is for: `dedicated`, when it only processes stories, or `balanced`. `off` and an empty text mean `balanced`. It says by which limits the load is judged, see "How many items a machine takes". It is for each machine without one of its own. Without it, what the machine said when it joined counts, and else `balanced`. The running setting `machine_type` goes before it. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `machines.NAME.machine_type` | The same for this machine, in place of the one for all. |
 | `machines.NAME.alias` | The short name of the machine: one word without `@`. A name that is given twice is refused. Without it the machine is called `m` and its number, as in `m53`. See "What a machine is called". |
-| `machines.NAME.can_run` | The roles that the machine has, one or more of `can_run.roles` of the workflows. It is given only work of the workflows that these roles list, or in the earlier form only steps and gates that need one of these roles, and hands the role of prime back unless `orchestrator` is among them. It goes before what the machine said with `SATELLE_CAN_RUN`. Without either the machine can run every role. An empty list is refused. See "Which machine a step goes to". Releases up to 2.3.272 cannot read this key and refuse the file, see "Which machine a step goes to". |
+| `machines.NAME.can_run` | The roles that the machine has, one or more of `can_run.roles` of the workflows. It is given only work of the workflows that these roles list, and hands the role of prime back unless `orchestrator` is among them. It goes before what the machine said with `SATELLE_CAN_RUN`. Without either the machine can run every role. An empty list is refused. See "Which machine a step goes to". Releases up to 2.3.272 cannot read this key and refuse the file, see "Which machine a step goes to". |
 | `machines.NAME.dynamic` | Without effect, with any value: `max_stories` has taken its place. `satelle check` names it as a key to take out. |
 
 ```toml
@@ -660,10 +660,9 @@ A file with `name` describes one workflow. Gates, principles, queues, groups and
 | `steps.NAME.branches` | The branches that the agent of this step may choose for the story, by name or as patterns, besides the one of the repository. See "The branch of a story". A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
 | `steps.NAME.secrets` | The secrets the command is given. |
 | `steps.NAME.prime` | With `true`, only the prime does the work of this step. It waits for a place there like any other work, unless the step has `no_place`, also when the item has its place on another machine, and that place goes with it. When another machine becomes prime, that one does it, after the one before has ended what it still runs of it or `machine.work_grace` is over. Its gates are judged on any machine. Only for a step with `agent` or `command`, and not for a gate. A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
-| `steps.NAME.no_place` | With `true`, the command of this step needs no place, for one that takes seconds. It starts on a machine that may do it although that machine is full: the number of its items, its load and pressure, `parallel.limit` and the places it shares with other factories do not hold it back, and it is not counted among them. `prime`, `role`, tools, secrets and `groups.at_once` still hold. A machine runs one such command at a time for each factory, and the next one waits for its turn. The command may run for `steps.NAME.limit`, or for 2 minutes without one. After that it is ended, and the step could not be done, with the limit as the reason. The `needs` and `gates` of the step take a place like any other work, and so does the next step. Only for a step with `command`: the work of an agent is long and loads the machine. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
+| `steps.NAME.no_place` | With `true`, the command of this step needs no place, for one that takes seconds. It starts on a machine that may do it although that machine is full: the number of its items, its load and pressure, `parallel.limit` and the places it shares with other factories do not hold it back, and it is not counted among them. `prime`, the roles of the machine, tools, secrets and `groups.at_once` still hold. A machine runs one such command at a time for each factory, and the next one waits for its turn. The command may run for `steps.NAME.limit`, or for 2 minutes without one. After that it is ended, and the step could not be done, with the limit as the reason. The `needs` and `gates` of the step take a place like any other work, and so does the next step. Only for a step with `command`: the work of an agent is long and loads the machine. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `steps.NAME.orchestrates` | With `true`, the agent of this step may act as the orchestrator. Only for a step with `agent` and `prime = true`, in a factory that sets `session.gone_after` and `session.yields_after`. See "An agent that acts as the orchestrator". A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `steps.NAME.trials` | The script of this step may raise trials of the commit of its own item and let them in where stories wait. This is the most trials that scripts raise of one commit in all, at least 1: those that ended count, those of a person do not. Without it such a script is refused. Only for a step with `command` and `prime = true`, and only with the table `trial` in `satelle.toml`. See "A trial that a script raises". A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
-| `steps.NAME.role` | Only in the earlier form of `can_run`, and refused beside roles that list workflows: the role that the step needs, from the list `can_run.roles`. The step is given only to a machine that can run it. Its gates need it too, unless they name one of their own. Without it the step belongs to `can_run.default`. See "Which machine a step goes to". Releases up to 2.3.272 cannot read this key and refuse the file, see "Which machine a step goes to". |
 | `steps.NAME.needs` | Gates that must have passed before the work starts. |
 | `steps.NAME.gates` | Gates on the work, in order. Those in an inner list run together. |
 | `steps.NAME.queue` | The queue the item then waits in. |
@@ -734,7 +733,6 @@ A gate is one of `command`, `review` with `agents`, `person`, or `ask` with `ans
 | `gates.NAME.limit` | How long the gate may take, counted from when it was asked. After that it could not be done. |
 | `gates.NAME.agent_wait` | The same for each agent of the gate by itself: how long it may be waited for in all, in one stay at the step, while it is at its limit. After that it could not judge, which is no failure. The gate of a route counts anew for each move that is asked for. Where the step has `agent_wait` too, the one that ends first counts. Only for a gate with `agents`. |
 | `gates.NAME.secrets` | The secrets its scripts are given. |
-| `gates.NAME.role` | Only in the earlier form of `can_run`, and refused beside roles that list workflows: the role that the gate needs, from the list `can_run.roles`. Without it the gate needs that of its step. See "Which machine a step goes to". Releases up to 2.3.272 cannot read this key and refuse the file, see "Which machine a step goes to". |
 | `gates.NAME.apart` | With `true`, the gate is marked to run apart: it goes to a machine that runs no other marked gate of the same step and item, while one that may take it has a free place. `false` is the same as leaving it out. Not for a gate with `person`, nor for the one that `look.gate` names. See "Gates that run apart". A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `gates.NAME.carry` | A pass stands for a later revision that makes the same change. |
 | `gates.NAME.carry_paths` | With `true`, a yes stands for a later revision of the same item in which the files that `when.paths` matches are changed in the same way, whatever else has changed. Only for a gate with `person` and `when.paths`. See "When a yes stands for a later revision". A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
@@ -996,8 +994,7 @@ tester = ["measure", "infra"]
 
 | Key | What it says |
 |---|---|
-| `can_run.roles` | A table that gives each role of the factory the list of its workflows. A role is one word without a comma. Satelle knows only `orchestrator`, the one that hands out the work. All others are names that the factory chooses. An empty list is a role without workflows. Needed in the table `can_run`. In [the earlier form](#the-earlier-form-one-role-for-a-step-or-a-gate) it is a list of names. |
-| `can_run.default` | Only in the earlier form, and needed there: the role of the list that work belongs to when neither its gate nor its step names one. Refused beside roles that list workflows. |
+| `can_run.roles` | A table that gives each role of the factory the list of its workflows. A role is one word without a comma. Satelle knows only `orchestrator`, the one that hands out the work. All others are names that the factory chooses. An empty list is a role without workflows. Needed in the table `can_run`. |
 
 In `machines.toml`:
 
@@ -1025,9 +1022,9 @@ Here `nuc.lan` gets the work of the workflows `measure` and `infra` and nothing 
   list. The gates of a step with `prime` go where their workflow goes.
 - A schedule with `on = "machine"` gives a task only to a machine that has a role with its workflow. The task of one with
   `on = "factory"` goes, step by step, to machines that have a role with its workflow.
-- `satelle check` fails for a role that lists a workflow that is not there, for a workflow that no role lists, for a role of
-  a machine that is not in the table, and for `can_run.default` or the `role` of a step or a gate beside roles that list
-  workflows. It passes for a role that no machine has yet, because a machine can say its roles at its start.
+- `satelle check` fails for a role that lists a workflow that is not there, for a workflow that no role lists, and for a
+  role of a machine that is not in the table. It passes for a role that no machine has yet, because a machine can say its
+  roles at its start.
 - A worker whose `SATELLE_CAN_RUN` names a role that is not in the table gets no work but what only the prime may do, while
   it is prime. `satelle status` says which role it is.
 - `satelle status` says what each machine can run. Work that no machine there can run waits, and it names the roles that have
@@ -1047,42 +1044,15 @@ Here `nuc.lan` gets the work of the workflows `measure` and `infra` and nothing 
   machine that may not push gets no step and no gate. A new token is noticed within 10 minutes, and within one while the
   check fails.
 
-#### The earlier form: one role for a step or a gate
-
-This release still reads the form that `can_run` had before. A later one will not. There `can_run.roles` is a list of names,
-and a step or a gate names the one that it needs:
-
-```toml
-[can_run]
-roles = ["orchestrator", "worker", "tester"]
-default = "worker"
-
-[gates.tests]
-command = "tests"
-role = "tester"
-```
-
-What is said above of machines and their roles holds here too, but for this:
-
-- A machine with roles gets only the steps and gates of these roles, whatever their workflow is.
-- A gate that names no role needs that of its step, and one of a route that of the step that the item is at. A look for the
-  answer of a gate with `ask` needs the role of that gate. Work whose role the list no longer has belongs to the default.
-- The prime does not do what only it may do when it lacks the role of that work. So where it has `can_run` without the
-  default role, let such work name a role that it has, such as `orchestrator`. Otherwise it waits.
-- A machine that names a role that is not in the list gets no work at all.
-- A schedule with `on = "machine"` gives a task only to a machine that has the roles of all the work of its workflow, with
-  the gates of its routes.
-- `satelle check` fails for a role of a machine, a step or a gate that is not in the list, and `satelle status` names the
-  one role that waiting work needs.
-- Releases up to 2.3.272 cannot read `can_run` and `role` and refuse the file, and do not know `SATELLE_CAN_RUN`. The first
-  one that has them is the first whose `satelle status` calls the machine that hands out the work orchestrator.
-
 #### From one role for a step to lists of workflows
 
-A factory with the earlier form changes in this order:
+Earlier releases also read `can_run.roles` as a list of names, with `can_run.default`, and a `role` at a step or a gate.
+This release reads none of them: `satelle check` and `satelle apply` refuse each, and name the key and `can_run.roles`,
+which takes its place. A factory with that form changes in this order:
 
-1. Update every machine and the server to a release that reads roles that list workflows, see
-   [Which machine a step goes to](#which-machine-a-step-goes-to). An earlier one refuses the file.
+1. Do all of this before any machine or the server runs a release that refuses the earlier form. Update them first to one
+   that reads both, from the first that reads roles that list workflows, see
+   [Which machine a step goes to](#which-machine-a-step-goes-to), to the last before this one.
 2. Write each role with its workflows in `can_run.roles`, so that every workflow is in at least one.
 3. Take out `can_run.default` and each `role` of a step and a gate.
 4. A gate that had a role of its own now runs where its workflow runs. So every machine with a role must be able to do all
@@ -1091,6 +1061,13 @@ A factory with the earlier form changes in this order:
    that names a role which is not in the table gets only what the prime alone may do, while it is prime.
 6. Before a workflow goes away, let its stories end. No role lists it then, so only a machine without roles does their work.
 7. Run `satelle check`, commit, and run `satelle apply`, or let the story that applies the substrate do it.
+8. A story under way keeps its old workflow, and the role that a step or a gate names in it counts for nothing. Its work
+   goes to any machine that has a role with its workflow, or no roles. So adopt the stories under way, with
+   `satelle move ID STEP --adopt`, before a machine starts that lacks what their old steps and gates need.
+
+When a machine runs this release before the files are changed, it gives out no work of that factory while it is the
+orchestrator, and `satelle status` says so and names the keys. What runs already goes on. Change the files as in 2 to 6,
+commit them, and run `satelle apply`, or `satelle apply --repair REASON` where only a story applies the substrate.
 
 #### Gates that run apart
 
@@ -1126,32 +1103,29 @@ apart = true
 
 Earlier releases also had the keys `labels` and `label_wait`, at a step, a gate and a machine, and the variable
 `SATELLE_DOES` for a worker. This release reads none of them. `satelle check` and `satelle apply` refuse a file that has
-one of the two keys, also when it is empty, and name the key and `can_run`. The steps here lead to the earlier form of
-`can_run`, which gives each step and gate a role as a label did. From there the factory goes on as in
-[From one role for a step to lists of workflows](#from-one-role-for-a-step-to-lists-of-workflows). A factory that has
-labels changes in this order:
+one of the two keys, also when it is empty, and name the key and `can_run.roles`. No release reads both labels and roles
+that list workflows. A factory that has labels changes in this order:
 
-1. Change the files on a release that knows `can_run`, and apply them, before any machine or the server runs one that
-   refuses labels. A machine that hands out work with an earlier release still goes by the labels of the old files.
-2. List the roles in `can_run.roles`, with `orchestrator` and with a role for each label, and name the role of all other
-   work in `can_run.default`.
-3. Let each step and gate that had labels name one role instead. A gate that had none still follows its step.
-4. Give each machine that had labels `can_run` with the roles that take their place. Labels only added work to a machine, and
-   roles limit it: name the default role too where the machine shall go on with other work, and `orchestrator` where it may
-   lead.
-5. A machine without `can_run` takes every role. So give `can_run` to the others too when they must not do the work that
-   had a label: in `machines.toml`, or with `SATELLE_CAN_RUN` in the scripts that start them.
-6. Take `label_wait` out. Nothing takes its place: work waits until a machine can run its role. Where other machines may do
-   the work as well, give them the role.
-7. Let the stories that began under the old files end before you apply the new ones. Their steps and gates name no role, so
-   they then go to any machine that can run the default role.
-8. In place of `SATELLE_DOES=lead`, start the worker with `SATELLE_CAN_RUN` that names `orchestrator` and every other role
-   that it shall take, as in `SATELLE_CAN_RUN=orchestrator,worker`. All of them must be in the applied list, or the machine
-   gets no work. A worker does not start while `SATELLE_DOES` is set, also when it is empty.
+1. Update every machine and the server. From then on no work of the factory is given out until the changed files are
+   applied, and `satelle status` says so and names the keys. What runs already goes on.
+2. Write each role with its workflows in `can_run.roles`, with `orchestrator`, so that every workflow is in at least one.
+3. Put a workflow whose step or gate had a label into a role that only the machines have that can do all its steps and
+   gates.
+4. Give each machine that had labels `can_run` with its roles. Labels only added work to a machine, and roles limit it: name
+   the roles of the other workflows too where the machine shall go on with them, and `orchestrator` where it may lead.
+5. A machine without `can_run` takes the work of every workflow. So give `can_run` to the others too when they must not do
+   the work that had a label: in `machines.toml`, or with `SATELLE_CAN_RUN` in the scripts that start them.
+6. Take `labels` and `label_wait` out. Nothing takes the place of `label_wait`: work waits until a machine can run its
+   workflow. Where other machines may do the work as well, give them the role.
+7. In place of `SATELLE_DOES=lead`, start the worker with `SATELLE_CAN_RUN` that names `orchestrator` and every other role
+   that it shall take, as in `SATELLE_CAN_RUN=orchestrator,builder`. All of them must be in the applied table, or the
+   machine gets only what the prime alone may do, while it is prime. A worker does not start while `SATELLE_DOES` is set,
+   also when it is empty.
+8. Run `satelle check`, commit, and run `satelle apply`, or `satelle apply --repair REASON` where only a story applies the
+   substrate.
 
-When a machine runs this release before the files are changed, it gives out no work of that factory while it is the
-orchestrator, and `satelle status` says so and names each key. What runs already goes on. Change the files as above,
-commit them, and run `satelle apply`, or `satelle apply --repair REASON` where only a story applies the substrate.
+The labels in the old workflow of a story under way count for nothing, as a `role` does in
+[From one role for a step to lists of workflows](#from-one-role-for-a-step-to-lists-of-workflows).
 
 ### Queues
 

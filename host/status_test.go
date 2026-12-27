@@ -113,12 +113,13 @@ func TestStatusNamesTheRoleThatNoMachineThereCanRun(t *testing.T) {
 	const last = "pass = \"last\"\n[steps.last]\nend = true\n"
 	w.put(map[string]string{
 		machinesFile:           fmt.Sprintf("max_stories = 2\n[machines.%q]\ncan_run = [\"worker\"]\n", name),
-		"workflows/small.toml": "name = \"small\"\nstart = \"first\"\n[steps.first]\ngates = [[\"one\", \"two\"]]\n" + last,
+		"workflows/small.toml": "name = \"small\"\nstart = \"first\"\n[steps.first]\ngates = [\"one\"]\n" + last,
+		"workflows/built.toml": "name = \"built\"\nstart = \"first\"\n[steps.first]\ngates = [\"two\"]\n" + last,
 		"workflows/asked.toml": "name = \"asked\"\nstart = \"first\"\n[steps.first]\ngates = [\"asked\"]\n" + last,
 		"workflows/plain.toml": "name = \"plain\"\nstart = \"first\"\n[steps.first]\ncommand = \"small\"\n" + last,
-		"workflows/rules.toml": strings.Replace(roleList, "\"tester\"", "\"tester\", \"builder\"", 1) + "[gates.one]\ncommand = \"small\"\nrole = \"tester\"\n[gates.two]\ncommand = \"small\"\nrole = \"builder\"\n" +
-			"[gates.asked]\nask = \"small\"\nanswer = \"small\"\nrole = \"tester\"\n" + onlyRule})
-	for id, workflow := range map[string]string{"sto_gates": "small", "sto_asked": "asked", "sto_plain": "plain"} {
+		"workflows/rules.toml": "[can_run.roles]\norchestrator = []\nbuilder = [\"built\"]\ntester = [\"small\", \"asked\"]\nworker = [\"plain\"]\n[gates.one]\ncommand = \"small\"\n[gates.two]\ncommand = \"small\"\n" +
+			"[gates.asked]\nask = \"small\"\nanswer = \"small\"\n" + onlyRule})
+	for id, workflow := range map[string]string{"sto_one": "small", "sto_two": "built", "sto_asked": "asked", "sto_plain": "plain"} {
 		must(t, w.Book.Create(id, engine.Created{Title: id, Repository: "child", Workflow: workflow}, ann))
 		_, err := w.made(t.Context(), id)
 		must(t, err)
@@ -143,13 +144,13 @@ func TestStatusNamesTheRoleThatNoMachineThereCanRun(t *testing.T) {
 	}
 	const tester, builder = "waits for a machine that can run tester: ", "waits for a machine that can run builder: "
 	const outside = "gate asked waits for an answer from outside"
-	nobodyCan := map[string][]string{"sto_gates": {tester + "gate one", builder + "gate two"}, "sto_asked": {outside + ", and nobody looks for it: " + tester + "gate asked"}, "sto_plain": {"is due, and serve is not running"}}
+	nobodyCan := map[string][]string{"sto_one": {tester + "gate one"}, "sto_two": {builder + "gate two"}, "sto_asked": {outside + ", and nobody looks for it: " + tester + "gate asked"}, "sto_plain": {"is due, and serve is not running"}}
 	if s := says("a machine alone", nobodyCan); s.CanRun == nil || !slices.Equal(s.CanRun.Roles, []string{"worker"}) {
 		t.Errorf("a machine alone can run %+v", s.CanRun)
 	}
 	among := func(prime bool, roles ...string) {
 		t.Helper()
-		why := map[string]string{"sto_gates": "no place", "sto_asked": "no place", "sto_plain": "no place"}
+		why := map[string]string{"sto_one": "no place", "sto_two": "no place", "sto_asked": "no place", "sto_plain": "no place"}
 		waits, err := json.Marshal(offer{Items: 1, Waits: why, CanRun: []string{engine.Orchestrator}})
 		must(t, err)
 		can, err := json.Marshal(offer{Items: 1, CanRun: roles})
@@ -170,16 +171,16 @@ func TestStatusNamesTheRoleThatNoMachineThereCanRun(t *testing.T) {
 		t.Errorf("the machines can run %+v", s.Joined.CanRun)
 	}
 	among(true, "tester")
-	says("with a machine that has one of the roles", map[string][]string{"sto_gates": {"no place", builder + "gate two"}, "sto_asked": {outside + ", and nobody looks for it: no place"}, "sto_plain": {nobodyWorks}})
+	says("with a machine that has one of the roles", map[string][]string{"sto_one": {"no place"}, "sto_two": {builder + "gate two"}, "sto_asked": {outside + ", and nobody looks for it: no place"}, "sto_plain": {nobodyWorks}})
 	serves, err := w.lock()
 	must(t, err)
 	says("while this machine serves too", map[string][]string{"sto_plain": {"no place"}})
 	must(t, serves.Close())
 	among(true)
-	says("with a machine that can run every role", map[string][]string{"sto_gates": {"no place", "no place"}, "sto_plain": {"no place"}})
+	says("with a machine that can run every role", map[string][]string{"sto_one": {"no place"}, "sto_two": {"no place"}, "sto_plain": {"no place"}})
 	among(false, "worker")
 	const unled = "is due, and no machine is the orchestrator now"
-	says("with no machine in the lead", map[string][]string{"sto_gates": {unled, unled}, "sto_plain": {unled}})
+	says("with no machine in the lead", map[string][]string{"sto_one": {unled}, "sto_two": {unled}, "sto_plain": {unled}})
 }
 
 func TestStatusNamesTheRolesThatHaveTheWorkflowOfWaitingWork(t *testing.T) {
