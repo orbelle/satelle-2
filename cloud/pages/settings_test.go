@@ -13,6 +13,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/internal/browsertest"
 )
 
 func (w *world) takesOver(changes ...engine.RunningChange) {
@@ -28,15 +29,6 @@ func (w *world) sets(by engine.Actor, reason, machine string, pairs ...string) {
 		changes = append(changes, engine.RunningChange{Key: key, Machine: machine, To: to})
 	}
 	w.must(w.book.SetRunning(changes, reason, func(engine.Running) error { return nil }, by))
-}
-
-func (w *world) carriesOut(a cloud.Act) {
-	w.t.Helper()
-	var pairs []string
-	for _, s := range a.Settings {
-		pairs = append(pairs, s.Key+"="+s.To)
-	}
-	w.sets(as(a), a.Reason, a.At, pairs...)
 }
 
 func staffedRoles(set *engine.Set) {
@@ -59,16 +51,6 @@ func (w *world) numbered(most map[string]int) {
 		staffedRoles(set)
 		set.MaxStories = most
 	})
-}
-
-func (w *world) formOfSettings(key, about, person string) (o offered, there bool) {
-	w.t.Helper()
-	for _, o := range forms(w.lands(opens(plants, key), "Person", person).Body.String()) {
-		if o.fields.Get("what") == cloud.ActSetting && o.fields.Get("about") == about {
-			return o, true
-		}
-	}
-	return offered{}, false
 }
 
 var aControl = regexp.MustCompile(`<(?:input|select|textarea)\b[^>]*>|<button type="submit"`)
@@ -142,147 +124,120 @@ func TestAnOpenedMachineShowsItsTypeAndWhereItComesFrom(t *testing.T) {
 	is("with a setting", "dedicated from machines.toml", "dedicated of this machine, set by ann at")
 }
 
-func TestAnOpenedMachineShowsItsSettingsAndOnlyWhoMayAnswerCanChangeThem(t *testing.T) {
+func TestAnOpenedMachineShowsItsSettingsAndNobodyCanChangeThemThere(t *testing.T) {
 	t.Parallel()
 	w := settable(t)
 	w.takesOver()
 	w.sets(patron, "I work at it", "nuc", "max_stories=4")
 	w.sets(patron, "all of them", "", "machine_type=dedicated")
-	const own, follows = "machine nuc", `http-equiv="refresh"`
-	open := func(person string) string {
-		return w.viewAs(person, plants, "machine-4")
-	}
-	for person, may := range map[string]bool{"ann": true, "bo": false, "eve": false} {
-		text := open(person)
+	for _, person := range []string{"ann", "bo", "eve"} {
+		text := w.viewAs(person, plants, "machine-4")
 		w.has("the machine opened by "+person, words(text), "Max stories 4 of this machine, set by ann at 20", ": I work at it",
 			"Machine type dedicated of every machine, set by ann")
 		if n := strings.Count(text, `<section class="settings">`); n != 1 {
 			t.Errorf("%s reads %d blocks of settings, and not that of the machine alone", person, n)
 		}
-		if says := strings.Contains(words(text), "-1 is dynamic"); says != may {
-			t.Errorf("%s reads what -1 is: %t", person, says)
-		}
-		if fields := aControl.FindAllString(text, -1); (len(fields) != 0) != may {
+		if fields := aControl.FindAllString(text, -1); len(fields) != 0 {
 			t.Errorf("%s is offered the fields %q", person, fields)
 		}
-		if _, there := w.formOfSettings("machine-4", own, person); there != may {
-			t.Errorf("%s is offered a form: %t", person, there)
+		for _, o := range forms(text) {
+			if o.fields.Get("what") == cloud.ActSetting {
+				t.Errorf("%s is offered the form %+v", person, o)
+			}
 		}
 	}
-	named := func(pattern string) string {
-		var keys []string
-		for _, m := range regexp.MustCompile(pattern).FindAllStringSubmatch(open("ann"), -1) {
-			keys = append(keys, m[1])
-		}
-		return strings.Join(keys, " ")
-	}
-	const backs = `name="back" value="([^"]*)"`
-	if got := named(`name="set\.([^"]*)"`); got != "max_stories machine_type" {
-		t.Errorf("the settings that can be changed are %q", got)
-	}
-	if got := named(backs); got != "max_stories" {
-		t.Errorf("%q can be taken back", got)
-	}
-
-	o, _ := w.formOfSettings("machine-4", own, "ann")
-	at := plants + "/machine-4"
-	got := w.post(o, "set.max_stories", " 2 ", "set.machine_type", "", "reason", "it is hot")
-	if to := got.Header().Get("Location"); got.Code != http.StatusSeeOther || to != at || len(w.source.acts) != 1 {
-		t.Fatalf("the press answers %d, leads to %s, and stored is %+v", got.Code, to, w.source.acts)
-	}
-	first := w.last()
-	if fmt.Sprint(first.Settings) != "[{max_stories 2}]" || first.About != own || first.At != "nuc" || first.Reason != "it is hot" {
-		t.Errorf("the act is %+v", first)
-	}
-	w.shows(at, "ann asked: set max_stories to 2 on nuc waits")
-	if _, there := w.formOfSettings("machine-4", own, "ann"); there || !strings.Contains(w.page(at), follows) || strings.Contains(w.page(plants), follows) {
-		t.Error("while a change waits the opened machine has a form, or does not follow it by itself")
-	}
-	w.carriesOut(first)
-	w.shows(at, "set max_stories to 2 on nuc was carried out", "Max stories 2 of this machine", "it is hot")
-	if strings.Contains(w.page(at), follows) {
-		t.Error("the page asks again when nothing waits")
-	}
-
-	o, there := w.formOfSettings("machine-4", own, "ann")
-	if !there {
-		t.Fatal("after a change the machine has no form")
-	}
-	w.post(o, "back", "max_stories", "reason", "it is cool")
-	if a := w.last(); fmt.Sprint(a.Settings) != "[{max_stories }]" {
-		t.Errorf("taking it back is %+v", a)
-	}
-	w.shows(at, "take back max_stories on nuc waits")
-	w.source.acts[len(w.source.acts)-1].Event = 0
-	w.refuse(w.last(), "the prime will not")
-	w.shows(at, "take back max_stories on nuc was refused : the prime will not", "Max stories 2")
-
-	o, _ = w.formOfSettings("machine-4", own, "ann")
-	w.post(o, "set.machine_type", "balanced", "reason", "I work at it again")
-	if a := w.last(); a.About != own || a.At != "nuc" || a.Reason != "I work at it again" || fmt.Sprint(a.Settings) != "[{machine_type balanced}]" {
-		t.Errorf("the change of the type is %+v", a)
-	}
-	w.carriesOut(w.last())
-	w.shows(at, "Machine type balanced of this machine, set by ann")
-	if got := named(backs); got != "max_stories machine_type" {
-		t.Errorf("once both are set for the machine %q can be taken back", got)
-	}
-	o, _ = w.formOfSettings("machine-4", own, "ann")
-	w.post(o, "back", "machine_type", "reason", "as the others")
-	if a := w.last(); fmt.Sprint(a.Settings) != "[{machine_type }]" {
-		t.Errorf("taking the type back is %+v", a)
-	}
-	w.carriesOut(w.last())
-	w.shows(at, "Machine type dedicated of every machine, set by ann")
+	w.source.acts = []cloud.Act{{ID: idOf(1), By: "ann", What: cloud.ActSetting, About: cloud.AboutMachine("nuc"), At: "nuc", Reason: "it is hot",
+		Settings: []cloud.Setting{{Key: "max_stories", To: "2"}}}}
+	w.shows(home+"acts/"+idOf(1), "set max_stories to 2 on nuc")
 }
 
-func TestAValueThatCannotBeIsRefusedBeforeItIsSent(t *testing.T) {
+func TestAChangeOfARunningSettingIsRefusedWhoeverSendsItAndNothingIsKept(t *testing.T) {
 	t.Parallel()
 	w := settable(t)
-	w.source.staffed = true
 	w.takesOver()
-	w.numbered(map[string]int{"nuc": 4})
-	form := func() offered {
-		o, there := w.formOfSettings("machine-4", "machine nuc", "ann")
-		if !there {
-			t.Fatal("there is no form")
+	w.sets(patron, "I work at it", "nuc", "max_stories=4")
+	const refused = "No page changes a running setting. Change machines.toml, or run satelle setting at a terminal."
+	for _, person := range []string{"ann", "bo", "eve"} {
+		w.source.person, w.source.staffed = person, person != "eve"
+		for name, asked := range map[string]url.Values{
+			"a number":   {"set.max_stories": {"3"}},
+			"a type":     {"set.machine_type": {"dedicated"}},
+			"taken back": {"back": {"max_stories"}},
+			"no key":     {"back": {""}},
+		} {
+			asked["what"], asked["about"], asked["at"], asked["reason"] = []string{cloud.ActSetting}, []string{cloud.AboutMachine("nuc")}, []string{"nuc"}, []string{"why"}
+			if got := w.post(offered{action: home + "acts/" + idOf(1), fields: asked}); got.Code != http.StatusForbidden || !strings.Contains(got.Body.String(), refused) {
+				t.Errorf("%s of %s is answered %d: %s", name, person, got.Code, got.Body)
+			}
 		}
-		return o
-	}
-	for _, c := range []struct {
-		fields []string
-		code   int
-		want   string
-	}{
-		{[]string{"set.max_stories", "0", "reason", "why"}, http.StatusBadRequest, `max_stories cannot be "0": it is -1 or a whole number of at least 1.`},
-		{[]string{"set.max_stories", "6", "reason", "why"}, http.StatusBadRequest, "max_stories on nuc cannot be 6: the most is 4, the number in machines.toml."},
-		{[]string{"set.machine.items", "3", "reason", "why"}, http.StatusBadRequest, "machine.items is no running setting any more: max_stories says"},
-		{[]string{"set.machine_type", "fast", "reason", "why"}, http.StatusBadRequest, "it is dedicated or balanced"},
-		{[]string{"set.machine.load.cpu", "80", "reason", "why"}, http.StatusBadRequest, "machine.load.cpu is no running setting any more: machine_type says"},
-		{[]string{"set.machine.colour", "red", "reason", "why"}, http.StatusBadRequest, `"machine.colour" is no running setting`},
-		{[]string{"set.parallel.limit", "3", "reason", "why"}, http.StatusBadRequest, "no machine has one of its own"},
-		{[]string{"set.max_stories", " ", "reason", "why"}, http.StatusBadRequest, "Nothing is changed."},
-		{[]string{"set.max_stories", "3", "reason", " "}, http.StatusBadRequest, "needs a reason"},
-	} {
-		if got := w.post(form(), c.fields...); got.Code != c.code || !strings.Contains(got.Body.String(), c.want) {
-			t.Errorf("%q answers %d: %s", c.fields, got.Code, got.Body)
+		_, err := w.answers().Ask(t.Context(), "fac_1", cloud.Act{ID: idOf(2), What: cloud.ActSetting, About: cloud.AboutMachine("nuc"), At: "nuc", Reason: "why",
+			Settings: []cloud.Setting{{Key: "max_stories", To: "3"}}})
+		if err == nil || err.Error() != refused {
+			t.Errorf("a client of %s is answered %v", person, err)
 		}
-	}
-	w.source.person = "bo"
-	o := offered{action: home + "acts/" + idOf(1), fields: url.Values{"what": {cloud.ActSetting}, "about": {"machine nuc"}, "at": {"nuc"}, "set.max_stories": {"3"}, "reason": {"why"}}}
-	if got := w.post(o); got.Code != http.StatusForbidden || !strings.Contains(got.Body.String(), "the right answer") {
-		t.Errorf("somebody without the right is answered %d: %s", got.Code, got.Body)
 	}
 	if len(w.source.acts) != 0 {
 		t.Errorf("stored is %+v", w.source.acts)
 	}
 }
 
-func TestASettingIsChangedByKeyboardWithoutScriptsOnANarrowScreenInBothThemes(t *testing.T) {
+func TestTheViewOfAMachineShowsWhatTheFileSaysBesideASettingThatDiffers(t *testing.T) {
+	t.Parallel()
+	const byAnn = ", set by ann at 20"
+	for name, c := range map[string]struct {
+		most     map[string]int
+		types    map[string]string
+		said     string
+		at, set  string
+		later    map[string]int
+		in, says string
+	}{
+		"a number of its own in the file":    {most: map[string]int{"": 4, "nuc": 6}, at: "nuc", set: "max_stories=2", in: "Max stories 2 of this machine", says: "machines.toml says 6"},
+		"the number for all in the file":     {most: map[string]int{"": 4}, set: "max_stories=3", in: "Max stories 3 of every machine", says: "machines.toml says 4"},
+		"dynamic below the number":           {most: map[string]int{"": 4}, at: "nuc", set: "max_stories=-1", in: "Max stories dynamic up to 4 not more than the number in machines.toml, of this machine", says: "machines.toml says 4"},
+		"dynamic in the file":                {most: map[string]int{"": -1}, at: "nuc", set: "max_stories=3", in: "Max stories 3 of this machine", says: "machines.toml says dynamic"},
+		"held down by a later file":          {at: "nuc", set: "max_stories=8", later: map[string]int{"": 4}, in: "Max stories 4 instead of 8, held down by machines.toml, of this machine", says: "machines.toml says 4"},
+		"no number in the file":              {at: "nuc", set: "max_stories=2", in: "Max stories 2 of this machine", says: "machines.toml says nothing, and the usual value is dynamic"},
+		"a type in the file":                 {types: map[string]string{"": "dedicated"}, at: "nuc", set: "machine_type=balanced", in: "Machine type balanced of this machine", says: "machines.toml says dedicated"},
+		"a type that only the machine said":  {said: "dedicated", at: "nuc", set: "machine_type=balanced", in: "Machine type balanced of this machine", says: "machines.toml says nothing, and the machine said dedicated when it joined"},
+		"a type that nothing says":           {at: "nuc", set: "machine_type=dedicated", in: "Machine type dedicated of this machine", says: "machines.toml says nothing, and the usual value is balanced"},
+		"the number that is in the file":     {most: map[string]int{"": 4}, at: "nuc", set: "max_stories=4", in: "Max stories 4 of this machine"},
+		"the type that the machine has said": {said: "dedicated", at: "nuc", set: "machine_type=dedicated", in: "Machine type dedicated of this machine"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t)
+			nuc := working(4, "nuc")
+			if c.said != "" {
+				nuc.Offer = json.RawMessage(`{"type":"` + c.said + `"}`)
+			}
+			w.source.beat(nuc)
+			w.takesOver()
+			w.apply(func(set *engine.Set) {
+				staffedRoles(set)
+				set.MaxStories, set.MachineTypes = c.most, c.types
+			})
+			w.sets(patron, "it is hot", c.at, c.set)
+			if c.later != nil {
+				w.numbered(c.later)
+			}
+			text := words(w.openedAt(plants, "machine-4"))
+			w.has("the opened machine", text, c.in+byAnn)
+			if c.says != "" {
+				w.has("the opened machine", text, ": it is hot "+c.says)
+			} else if strings.Contains(text, "machines.toml says") {
+				t.Errorf("a value that does not differ is shown with another one:\n%s", text)
+			}
+		})
+	}
+}
+
+func TestTheSettingsOfAMachineAreReadWithoutScriptsOnANarrowScreenInBothThemes(t *testing.T) {
 	t.Parallel()
 	w := settable(t)
 	w.takesOver()
 	w.sets(patron, "all of them", "", "machine_type=dedicated")
+	w.sets(patron, "I work at it", "nuc", "max_stories=2")
 	c, _ := w.chromium(home)
 	base := originOf(c)
 	c.Scripts(false)
@@ -301,11 +256,11 @@ func TestASettingIsChangedByKeyboardWithoutScriptsOnANarrowScreenInBothThemes(t 
 		}
 		t.Fatalf("the keyboard does not reach %s", what)
 	}
-	for n, scheme := range []string{"light", "dark"} {
+	for _, scheme := range []string{"light", "dark"} {
 		w.chosen(c, base, plants, scheme, 360)
 		reach("the machine", "#machine-4 .title")
 		c.Press("Enter")
-		c.Wait("document.querySelector('.item-title') && document.querySelector('.settings button')")
+		c.Wait("document.querySelector('.item-title') && document.querySelector('.settings')")
 		c.Run("document.documentElement.setAttribute('data-theme', '"+scheme+"')", nil)
 		var wide []string
 		c.Run(`[document.documentElement, ...document.querySelectorAll('.entries, .entries .panel, .entries .panel *')].filter(e => e.getClientRects().length && (e.getBoundingClientRect().right > innerWidth || getComputedStyle(e).display !== 'inline' && e.localName !== 'option' && e.scrollWidth > e.clientWidth + 1)).map(e => e.localName + '.' + e.className + ' ' + e.textContent.trim().slice(0, 40))`, &wide)
@@ -313,26 +268,12 @@ func TestASettingIsChangedByKeyboardWithoutScriptsOnANarrowScreenInBothThemes(t 
 			t.Errorf("%s: at 360 pixels these are cut or too wide: %q", scheme, wide)
 		}
 		var bad []string
-		if c.Run(unreadable, &bad); len(bad) != 0 {
+		if c.Run(fmt.Sprintf(browsertest.Unreadable, ".settings *"), &bad); len(bad) != 0 {
 			t.Errorf("%s: these are below 4.5:1: %q", scheme, bad)
 		}
 		if dir := os.Getenv("SATELLE_TEST_SHOTS"); dir != "" {
 			c.Shoot(filepath.Join(dir, "settings-"+scheme+".png"))
 		}
-		value := fmt.Sprint(n + 2)
-		reach("the field", `[name="set.max_stories"]`)
-		c.Type(value)
-		reach("the reason", ".settings [name=reason]")
-		c.Type("w")
-		reach("the button", ".settings button")
-		c.Press("Enter")
-		c.Wait("location.pathname.endsWith('/machines/machine-4') && document.readyState === 'complete' && document.querySelector('.settings')?.textContent.includes('waits')")
-		a := w.last()
-		if len(w.source.acts) != n+1 || fmt.Sprint(a.Settings) != "[{max_stories "+value+"}]" || a.Reason != "w" {
-			t.Fatalf("%s: the press sent %+v", scheme, w.source.acts)
-		}
-		w.carriesOut(a)
-		c.Wait("document.querySelector('.settings')?.textContent.includes('was carried out')")
 	}
 }
 
@@ -341,14 +282,17 @@ func TestNobodyChangesARemoteThroughThePages(t *testing.T) {
 	w := settable(t)
 	w.source.staffed = true
 	w.hadRemotes()
-	for _, fields := range []url.Values{
-		{"what": {"setting"}, "about": {"remote far"}, "set.remotes.far.on": {"false"}, "reason": {"why"}},
-		{"what": {"setting"}, "about": {"remote far"}, "set.remotes.far.limit": {"1"}, "reason": {"why"}},
-		{"what": {"remote"}, "about": {"far"}, "to": {"off"}},
-		{"what": {"remote"}, "about": {"rem_works"}, "to": {"stop"}},
+	for _, c := range []struct {
+		fields url.Values
+		code   int
+	}{
+		{url.Values{"what": {"setting"}, "about": {"remote far"}, "set.remotes.far.on": {"false"}, "reason": {"why"}}, http.StatusForbidden},
+		{url.Values{"what": {"setting"}, "about": {"remote far"}, "set.remotes.far.limit": {"1"}, "reason": {"why"}}, http.StatusForbidden},
+		{url.Values{"what": {"remote"}, "about": {"far"}, "to": {"off"}}, http.StatusBadRequest},
+		{url.Values{"what": {"remote"}, "about": {"rem_works"}, "to": {"stop"}}, http.StatusBadRequest},
 	} {
-		if got := w.post(offered{action: home + "acts/" + idOf(1), fields: fields}); got.Code != http.StatusBadRequest {
-			t.Errorf("%v is answered %d: %s", fields, got.Code, got.Body)
+		if got := w.post(offered{action: home + "acts/" + idOf(1), fields: c.fields}); got.Code != c.code {
+			t.Errorf("%v is answered %d: %s", c.fields, got.Code, got.Body)
 		}
 	}
 	if len(w.source.acts) != 0 {

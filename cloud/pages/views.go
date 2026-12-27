@@ -540,21 +540,12 @@ func actions(k *kept, r *http.Request) (string, any, bool) {
 	return v.Label, v, true
 }
 
-type plant struct {
-	at    string
-	names []string
-}
+type plant struct{ at string }
 
 func (p plant) here() string { return p.at }
 
-func (p plant) about() []string { return p.names }
-
 func plants(k *kept, _ *http.Request) (string, any, bool) {
-	p := plant{at: k.to(atMachines)}
-	for _, h := range k.hosts {
-		p.names = append(p.names, cloud.AboutMachine(h.Machine))
-	}
-	return "Machines", p, true
+	return "Machines", plant{at: k.to(atMachines)}, true
 }
 
 func crew(k *kept, _ *http.Request) (string, any, bool) {

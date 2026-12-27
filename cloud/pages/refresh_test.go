@@ -858,27 +858,6 @@ func TestARefreshKeepsThePlaceAndWhatIsTypedInAnItem(t *testing.T) {
 	refreshed("another action left the list", "Number("+count+") === before - 1", func() { w.must(w.book.Move("sto_13", "binned", "", "no", patron)) })
 }
 
-func TestAFormWithATickThatNobodyTouchedFollowsARefresh(t *testing.T) {
-	t.Parallel()
-	w := settable(t)
-	w.takesOver()
-	w.sets(patron, "I work at it", "nuc", "max_stories=4")
-	d := w.desk(home + "machines/machine-4")
-	const tick = "document.querySelector('.settings [name=back]')"
-	follows := func(what, value, now string) {
-		t.Helper()
-		d.requests()
-		d.change(func() { w.sets(patron, "it is hot", "nuc", "max_stories="+value) })
-		if got := d.tick(10 * time.Second); got != "changes page" {
-			t.Errorf("%s: the page asks for %q", what, got)
-		}
-		d.is(what, now)
-	}
-	follows("nobody has touched the form", "3", "document.querySelector('.settings dd b').textContent === '3'")
-	d.Run("document.querySelector('.settings [name=reason]').blur(); "+tick+".click(); "+tick+".blur()", nil)
-	follows("a value is ticked", "2", tick+".checked && document.querySelector('.settings dd b').textContent === '3'")
-}
-
 func TestTheRefreshAndARowKeepTheRepository(t *testing.T) {
 	t.Parallel()
 	w := housed(t)

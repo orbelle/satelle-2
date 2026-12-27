@@ -673,7 +673,9 @@ earlier program refuses a ledger with a record that it does not know.
 ## Change how much runs
 
 How many stories a machine takes, by which limits its load is judged, and the
-hard limit of the factory are running settings. They are changed while the factory works:
+hard limit of the factory are running settings. Max stories and the type of a machine are changed in two ways: in
+`machines.toml`, by a commit and its apply, and with `satelle setting`, while the factory works. The page Machines shows
+both and changes none. The hard limit, `parallel.limit`, is changed with the command alone. These are the commands:
 
 ```sh
 satelle setting                                               # all of them, who set each and when
@@ -708,13 +710,12 @@ an earlier release ends no value.
 - Run it on the machine that is prime, as a person with the right `answer` or as the
   orchestrator. The agent of a step may not do it. The reason is needed, and `satelle log`
   keeps it.
-- The page Machines does the same: open the machine there, enter the new value and the reason, and press
-  Change. Whoever has the right `answer` finds the form, and everybody else reads the same values. Take back, beside a
-  value that was set for the machine, takes it back. The view of a machine has two settings, max stories and
-  the type, each with the value in force and where that comes from. For max stories `-1` is dynamic: the load of the machine
-  decides. `parallel.limit`, and the values for every machine, are set with the command.
-- A value that cannot be is refused at once. What the page sends waits until the prime has taken it, and the view of
-  the machine then says by itself that it was carried out, or why it was refused. The ledger names the person.
+- The page Machines shows the values and changes none. The view of a machine has max stories and the type that are in
+  force, where each comes from, and who set it, when and why. Where a value that was set differs from what `machines.toml`
+  says for that machine, the view shows that too, as in `machines.toml says 4`. Where the file says nothing, it shows what
+  would hold then, as in `machines.toml says nothing, and the usual value is dynamic`. For max stories `-1` is dynamic: the
+  load of the machine decides.
+- A value that cannot be is refused at once. The ledger names the person.
 - It holds on every machine within a minute, without an apply or a restart. What runs
   goes on: a machine with more than it may take gets nothing new until it has less.
 - `satelle status` lists each one that is not the usual one. For each machine it says `max_stories`, with `dynamic` for
@@ -944,8 +945,9 @@ a machine its roles is in [What to set, in this order](MACHINES.md#what-to-set-i
 stands there only where a machine is shown with its full name. A click on a line, or Enter on its name, opens the machine
 with its two [running settings](#change-how-much-runs), max stories and the type: the value in force, where it comes
 from, which is this machine, every machine, `machines.toml`, what the machine said when it joined or the usual value, and
-who set it, when and why. Where the load decides and `machines.toml` has a number, the view says `dynamic up to 6`. They
-are changed and taken back there, and no line has a button or a field for it. All this works without scripts, by keyboard and on a narrow screen, where a line of the table takes
+who set it, when and why. Where the load decides and `machines.toml` has a number, the view says `dynamic up to 6`. Where
+a value that was set differs from `machines.toml`, the view shows what the file says too, or what holds because the file
+says nothing. Nothing is changed there. All this works without scripts, by keyboard and on a narrow screen, where a line of the table takes
 up to four, or more where a machine has many roles. Which limit
 holds a machine back is in its view, at Load. How many stories wait to start and how many may, and why the
 backlog is full are in `satelle status`.
@@ -1116,7 +1118,7 @@ The buttons go by the type of the item:
 | Limit | Clear | |
 | Queue | Start | |
 | Schedule, on the view of its task on the page Tasks | Start, Put on hold, Take off hold | |
-| Machine | Change the settings | Remove |
+| Machine | | Remove |
 | Slack channel | Stop listening | |
 
 A button is an icon. Its name shows when you point at it or reach it by keyboard. It leads to the form of the act, further

@@ -22,8 +22,9 @@ Satelle uses the machines that join, and starts and stops none.
 
 ## Running settings
 
-These are changed while the factory runs, with `satelle setting` or on the page Machines, and need no apply, no
-restart and no story. They are kept in the ledger, which is in the database of the factory and which every machine has a copy of.
+`satelle setting` changes these while the factory runs, with no apply, no restart and no story. `machines.toml` holds
+`max_stories` and `machine_type` too, and changes them by an apply. The page Machines shows these two for each machine,
+with what the file says where that differs, and changes none. What was set is kept in the ledger, which is in the database of the factory and which every machine has a copy of.
 
 | Key | What it says | Without it |
 |---|---|---|

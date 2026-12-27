@@ -87,7 +87,6 @@ func (t *tools) of(kind string, v *item) {
 			}
 		}
 	case kindMachine:
-		t.row(slices.ContainsFunc(v.Settings, func(b settings) bool { return b.Form != nil }), "settings", "Change the settings", "settings")
 		if r := v.Remove; r != nil && r.Deed != nil {
 			t.more(true, "Remove", "#remove")
 		} else if r != nil {

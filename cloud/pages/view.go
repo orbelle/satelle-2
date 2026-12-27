@@ -417,10 +417,6 @@ func (k *kept) thing(at, key string) (string, any, bool) {
 		return "", nil, false
 	}
 	switch t.kind {
-	case kindMachine:
-		for _, h := range k.hosts {
-			t.asks = append(t.asks, cloud.AboutMachine(h.Machine))
-		}
 	case kindQueue:
 		t.asks = []string{t.name}
 	case kindWorkflow:

@@ -14,7 +14,7 @@ import (
 var browserFlowTests = map[string][]string{
 	"attachments_test.go": {"TestAPictureThatIsPastedIntoAnAnswerReachesTheWorkThatGoesOn"},
 	"client_test.go":      {"TestAnAIClientRaisesAStoryAndReadsHowItGoes"},
-	"web_test.go":         {"TestAPersonSignsInJoinsRaisesAStoryAndSeesItReleasedOnTheWeb", "TestAnOperatorChangesHowMuchAMachineTakesOnTheWebAndAtATerminal", "TestAnOperatorDecidesOnTheWebAndTheStoryGoesOn"},
+	"web_test.go":         {"TestAPersonSignsInJoinsRaisesAStoryAndSeesItReleasedOnTheWeb", "TestAnOperatorChangesHowMuchAMachineTakesAtATerminalAndReadsItOnTheWeb", "TestAnOperatorDecidesOnTheWebAndTheStoryGoesOn"},
 }
 
 func TestBrowserFlowTestsRunInTheIntegrationStepAC5(t *testing.T) {
