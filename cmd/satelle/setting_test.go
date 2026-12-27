@@ -158,10 +158,6 @@ func TestTheOldSettingsOfAMachineAreRefusedAndOnlyTheLogStillShowsThem(t *testin
 			w.refused(key+" is no running setting any more: machine_type says by which limits the load of a machine is judged", "setting", key+"="+value, "why")
 		}
 	}
-	for _, change := range []string{"remotes.far.on=true", "remotes.far.on=", "remotes.far.limit=2", "remotes.far.limit="} {
-		key, _, _ := strings.Cut(change, "=")
-		w.refused(`"`+key+`" is no running setting: they are max_stories, machine_type, parallel.limit`, "setting", change, "why")
-	}
 	out := w.ok("setting") + w.ok("status")
 	if regexp.MustCompile(`machine\.(items|dynamic|load|pressure)|remotes`).MatchString(out) || !strings.Contains(out, "\nmachine_type balanced\n") || !strings.Contains(out, "\nmax_stories dynamic\n") {
 		t.Errorf("setting and status say\n%s", out)
@@ -182,7 +178,7 @@ func TestSatelleHasNoCommandForRemotes(t *testing.T) {
 	}
 }
 
-func TestALedgerWithRemotesFromBeforeIsReadAndLogShowsThem(t *testing.T) {
+func TestALedgerWithRemotesFromBeforeIsReadAndOnlyTheLogStillShowsThem(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	me, err := host.Username()
@@ -195,7 +191,7 @@ func TestALedgerWithRemotesFromBeforeIsReadAndLogShowsThem(t *testing.T) {
 	set.Remotes = map[string]engine.Remote{"far": {Check: "c", Start: "s", Stop: "e", Most: 2, After: 1, Idle: 1, Life: 2, Silent: 1, Every: 1, Limit: 1, Tries: 2}}
 	_, err = f.Book.Apply(&set, person)
 	w.must(err)
-	w.must(f.Book.TakeRunning([]engine.RunningChange{{Key: "remotes.far.limit", To: "2"}}, "taken over from satelle.toml", satelle))
+	w.must(f.Book.TakeRunning([]engine.RunningChange{{Key: "remotes.far.limit", To: "2"}, {Key: "remotes.far.on", To: "true"}}, "taken over from satelle.toml", satelle))
 	w.must(f.Book.StartRemote("rem_1", "far", "work waits", satelle))
 	w.must(f.Book.JoinRemote("rem_1", "host 7", satelle))
 	w.must(f.Book.EndRemote("rem_1", engine.Ending{Reason: "it had no work"}, satelle))
@@ -203,6 +199,10 @@ func TestALedgerWithRemotesFromBeforeIsReadAndLogShowsThem(t *testing.T) {
 	w.must(f.Book.StartRemote("rem_2", "far", "more work waits", satelle))
 	w.must(f.Book.SwitchRemotes(false, "too dear", person))
 	w.must(f.Close())
+	for _, change := range []string{"remotes.far.on=true", "remotes.far.on=", "remotes.far.limit=1", "remotes.far.limit="} {
+		key, _, _ := strings.Cut(change, "=")
+		w.refused(`"`+key+`" is no running setting: they are max_stories, machine_type, parallel.limit`, "setting", change, "why")
+	}
 	for _, args := range [][]string{{"status"}, {"setting"}} {
 		if out := w.ok(args...); regexp.MustCompile(`remotes|rem_[12]`).MatchString(out) {
 			t.Errorf("%v names a remote:\n%s", args, out)
