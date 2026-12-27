@@ -22,7 +22,7 @@ func (h *Pages) Item(ctx context.Context, id string, fails func(factory string, 
 			continue
 		}
 		_, err := h.of(ctx, f, func(f Factory, k *kept) (Answer, error) {
-			it := k.state.Items[id]
+			it := k.item(id)
 			sees := access.May(engine.RightSee)
 			if it == nil || !sees && !it.RaisedBy(h.who(ctx, f.ID)) {
 				return Answer{}, nil

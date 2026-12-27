@@ -5,6 +5,7 @@ package web_test
 import (
 	"fmt"
 	"maps"
+	"math"
 	"net/http"
 	"os"
 	"regexp"
@@ -21,7 +22,7 @@ import (
 )
 
 func TestThePagesOfALargeFactoryAnswerInTimeAC1(t *testing.T) {
-	l := newLarge(t, manyEvents, manyStories)
+	l := largeOf(t, grown(t, manyEvents/36, 36, 900, time.Now()))
 	best := func(path string, before func()) time.Duration {
 		t.Helper()
 		least := time.Hour
@@ -38,7 +39,7 @@ func TestThePagesOfALargeFactoryAnswerInTimeAC1(t *testing.T) {
 	}
 	first := best("/f/north/", l.restart)
 	t.Logf("AC1: after a start the first page takes %s", first)
-	if first > 10*time.Second {
+	if first > 2*time.Second {
 		t.Errorf("AC1: after a start the first page takes %s", first)
 	}
 	var slowest time.Duration
@@ -180,6 +181,7 @@ func TestTheEvidenceOfEndedItemsTakesNoMemory(t *testing.T) {
 		l := largeOf(t, life[:1])
 		l.lives(items, life)
 		before := heap()
+		l.Settle()
 		l.opens("after a start")
 		held = append(held, heap()-before)
 		t.Logf("%d items with %d events and %d bytes of evidence take %d bytes", items, items*(len(life)-1), items*evidenceOf(life), held[len(held)-1])
@@ -203,43 +205,62 @@ func peak(t *testing.T) int {
 }
 
 func TestALargeLedgerIsShownWithinTheMemoryOfTheServer(t *testing.T) {
-	const whole, items, most = 402 << 20, 400, 768 << 20
+	const whole, items, most, more = 402 << 20, 400, 768 << 20, 100 << 20
 	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(1))
 	const rounds = 25
 	life := heavy(t, rounds, whole/items)
 	l := largeOf(t, life[:1])
 	l.lives(items, life)
-	size := int(l.events[0].Sequence)
 	life = nil
+	names := []string{"north", "south", "east", "west"}
+	for i, ended := range []int{40, 20, 2} {
+		l.beside(names[i+1], grown(t, ended, 36, 1300, time.Now()))
+	}
+	l.restart()
 	debug.FreeOSMemory()
 	if err := os.WriteFile("/proc/self/clear_refs", []byte("5"), 0); err != nil {
 		t.Fatal(err)
 	}
-	before := heap()
-	if got := l.opens("after a start"); got.rows < size {
-		t.Errorf("the first page read %d rows of a ledger of %d", got.rows, size)
+	before, opened := heap(), 0
+	for _, name := range names {
+		for _, path := range slices.Sorted(maps.Keys(routes)) {
+			got := l.fetch(strings.Replace(path, "/north/", "/"+name+"/", 1), "")
+			if got.status != http.StatusOK || strings.Contains(got.body, isRead) {
+				t.Errorf("%s of %s answers %d:\n%s", path, name, got.status, got.body)
+			}
+			opened++
+		}
 	}
-	if used := peak(t); used > most {
-		t.Errorf("the first page took %d bytes of memory, and may take %d", used, most)
-	} else {
-		t.Logf("the first page took %d bytes of memory", used)
+	used, held := peak(t), heap()-before
+	t.Logf("%d pages took at most %d bytes of memory, and leave %d", opened, used, held)
+	if used > most || held > more {
+		t.Errorf("%d pages took at most %d bytes of memory and leave %d, and may take %d and leave %d", opened, used, held, most, more)
 	}
-	held := heap() - before
-	quiet := l.opens("with nothing new")
-	for range 3 {
-		l.events = ledger.Append(l.events, l.events[len(l.events)-1])
-	}
-	cloudtest.Hold(t, l.Server, l.id, l.events[1:])
-	if got := l.opens("after three events"); got.rows > quiet.rows+3 {
-		t.Errorf("after three events the page read %d rows, and with nothing new %d", got.rows, quiet.rows)
-	}
-	t.Logf("the factory takes %d bytes", held)
-	for limit, again := range map[int64]bool{held * 3 / 2: false, held / 2: true} {
-		l.Kept = limit
-		l.restart()
-		l.opens("after a start")
-		if got := l.opens(fmt.Sprintf("with a limit of %d", limit)); got.rows >= size != again {
-			t.Errorf("with a limit of %d bytes for the %d that are held, the second page read %d rows", limit, held, got.rows)
+}
+
+func TestAPageTakesNoMoreMemoryWithALongerLedger(t *testing.T) {
+	now, first := time.Now(), map[string]float64{}
+	for _, ended := range []int{500, 5000} {
+		l := largeOf(t, grown(t, ended, 10, 300, now))
+		for _, path := range slices.Sorted(maps.Keys(routes)) {
+			l.fetch(path, "")
+			took := math.MaxFloat64
+			for range 5 {
+				var before, after runtime.MemStats
+				runtime.ReadMemStats(&before)
+				l.fetch(path, "")
+				runtime.ReadMemStats(&after)
+				took = min(took, float64(after.TotalAlloc-before.TotalAlloc))
+			}
+			was, found := first[path]
+			if !found {
+				first[path] = took
+				continue
+			}
+			t.Logf("%s takes %.0f bytes, and with a tenth of the ledger %.0f", path, took, was)
+			if took > 1.2*was {
+				t.Errorf("%s takes %.0f bytes, and with a tenth of the ledger %.0f", path, took, was)
+			}
 		}
 	}
 }

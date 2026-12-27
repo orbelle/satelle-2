@@ -192,10 +192,8 @@ type Detached struct {
 }
 
 type Factory struct {
-	Name   string
-	Maker  int64
-	Events uint64
-	Last   time.Time
+	Name  string
+	Maker int64
 }
 
 type Aside struct {

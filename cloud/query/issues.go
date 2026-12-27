@@ -68,7 +68,7 @@ func Machines(hosts []cloud.Host, state engine.State) (all []Machine) {
 	shown, shorts := map[string]bool{}, cloud.Shorts(hosts)
 	for _, h := range hosts {
 		r := state.Remotes[h.Remote()]
-		if r != nil && !r.Ended.IsZero() {
+		if r == nil && h.Remote() != "" || r != nil && !r.Ended.IsZero() {
 			continue
 		}
 		if r != nil {

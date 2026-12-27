@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/store"
 	"github.com/orbelle/satelle/v2/engine"
 )
 
@@ -29,6 +30,8 @@ type Seen struct {
 	Hosts     []cloud.Host
 	Factories []Factory
 	Cleared   []uint64
+	Reached   store.Reached
+	Numbers   []store.Numbers
 }
 
 type watched struct{ account, factory string }
@@ -46,7 +49,7 @@ type watches struct {
 }
 
 func (h *Pages) seen(ctx context.Context, factory string) (Seen, error) {
-	seen, err := h.look(ctx, factory, h.source.Look(ctx, factory))
+	seen, err := h.look(ctx, factory, h.source.Look(ctx, factory, h.form()))
 	seen.Cleared = h.source.Access(ctx, factory).Cleared
 	return seen, err
 }
@@ -97,7 +100,7 @@ func (all *watches) look(key watched, w *watch, look func(context.Context) (Seen
 	return true
 }
 
-func mark(seen Seen, all, less bool, now time.Time) string {
+func mark(seen Seen, all, less, late bool, now time.Time) string {
 	said := []any{seen.Head}
 	for _, h := range seen.Hosts {
 		word, check := checked(h)
@@ -122,12 +125,11 @@ func mark(seen Seen, all, less bool, now time.Time) string {
 	if less {
 		said = append(said, seen.Cleared)
 	}
+	if late {
+		said = append(said, seen.Reached)
+	}
 	data, _ := json.Marshal(said)
 	return digest(data)
-}
-
-func shownOf(h cloud.Host) []any {
-	return []any{h.ID, h.Prime, h.Gone, h.Serves, h.Remote(), h.Stopped(), h.TakesNone()}
 }
 
 func (h *Pages) changes(w http.ResponseWriter, r *http.Request) {
@@ -149,7 +151,7 @@ func (h *Pages) changes(w http.ResponseWriter, r *http.Request) {
 	for _, host := range seen.Hosts {
 		at[strconv.FormatInt(host.ID, 10)] = host.Seen.UTC()
 	}
-	tell(w, mark(seen, r.URL.Query().Has("all"), r.URL.Query().Has("less"), time.Now()), at)
+	tell(w, mark(seen, r.URL.Query().Has("all"), r.URL.Query().Has("less"), r.URL.Query().Has("late"), time.Now()), at)
 }
 
 func tell(w http.ResponseWriter, mark string, seen map[string]time.Time) {

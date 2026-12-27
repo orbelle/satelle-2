@@ -71,6 +71,13 @@ func (w *world) beside(id, name string, changes ...func(*engine.Set)) *world {
 	return other
 }
 
+func (w *world) unread(id, name string) {
+	w.t.Helper()
+	w.beside(id, name)
+	w.must(w.source.settled(w.t.Context()))
+	w.source.closed = id
+}
+
 func (w *world) counted(path string, header ...string) []choice {
 	w.t.Helper()
 	ask := anAsk.FindStringSubmatch(w.lands(path, header...).Body.String())
@@ -132,7 +139,7 @@ func TestARowSaysWhetherItsFactoryIsActiveAndHowManyActionsWaitForAPerson(t *tes
 	_, err = none.book.Tell("sto_1", "Hold it", keeper)
 	w.must(err)
 	none.shows("/f/fac_3/", "Actions 1")
-	w.source.factories = append(w.source.factories, pages.Factory{ID: "fac_4", Name: "Cellar"})
+	w.unread("fac_4", "Cellar")
 	for _, c := range []struct {
 		word, first, second, third string
 		host                       cloud.Host
@@ -259,8 +266,9 @@ func TestTheNumbersAreReadWhenTheListOpensAndARefreshLeavesItOpen(t *testing.T) 
 	w := filled(t)
 	w.beside("fac_2", "Atelier").create("sto_1", engine.Created{Title: "Ode"})
 	w.beside("fac_3", "Bindery")
+	w.must(w.source.settled(t.Context()))
 	w.source.listed = 0
-	if n := w.reads(home); n != len(w.source.events["fac_1"]) || w.source.listed != 1 {
+	if n := w.reads(home); n != 0 || w.source.listed != 1 {
 		t.Errorf("a page reads %d events and the factories %d times", n, w.source.listed)
 	}
 	d := w.desk(listed)
@@ -284,7 +292,7 @@ func TestTheNumbersAreReadWhenTheListOpensAndARefreshLeavesItOpen(t *testing.T) 
 		t.Errorf("a refresh with the list open asks for %q", got)
 	}
 	w.source.mu.Lock()
-	if n := w.source.read; n != len(w.source.events["fac_1"]) {
+	if n := w.source.read; n != 1 {
 		t.Errorf("a refresh reads %d events", n)
 	}
 	w.source.mu.Unlock()

@@ -138,7 +138,7 @@ func (p page) attached(a cloud.Act, it *engine.Item, event uint64) (all []attach
 }
 
 func (p page) Came(e entry) []attached {
-	return p.attached(cloud.Act{ID: e.Session}, p.state.Items[e.Subject], e.Sequence)
+	return p.attached(cloud.Act{ID: e.Session}, p.kept.item(e.Subject), e.Sequence)
 }
 
 func (h *Pages) away(ctx context.Context, factory string) (map[string]cloud.Detached, error) {
@@ -160,9 +160,9 @@ func (h *Pages) sentAs(ctx context.Context, k *kept, act string, n int) (about s
 	if !cloud.ActID(act) {
 		return "", found, false, ErrNotFound
 	}
-	access, e := h.source.Access(ctx, k.id), k.acts[act]
+	access, e := h.source.Access(ctx, k.id), k.settled(act)
 	about = e.Subject
-	it := k.state.Items[about]
+	it := k.item(about)
 	came := cameWith(it, e.Sequence)
 	if len(came) == 0 && access.May(engine.RightSee) {
 		acts, err := h.source.Acts(ctx, k.id, act)
@@ -189,7 +189,7 @@ func (p page) Enclosed(it *engine.Item) (all []attached) {
 	for _, a := range it.Attached {
 		if a.With == engine.WithRequest && a.Event != of {
 			of = a.Event
-			all = append(all, p.attached(cloud.Act{ID: p.kept.facts.acts[of]}, it, of)...)
+			all = append(all, p.attached(cloud.Act{ID: p.kept.side(it.ID).facts.acts[of]}, it, of)...)
 		}
 	}
 	return all
@@ -227,7 +227,7 @@ func (h *Pages) takeAway(w http.ResponseWriter, r *http.Request) {
 		if by := h.actors(ctx, k); !k.mayTakeAway(by.person, by.named, h.source.Access(ctx, factory), one.By) {
 			return Answer{}, cloud.Refuse(http.StatusForbidden, "Only whoever sent it, or a person with the right change, takes an attachment away. Nothing was deleted.")
 		}
-		if to = (page{Base: Address(factory)}).address(act); k.state.Items[about] != nil {
+		if to = (page{Base: Address(factory)}).address(act); k.item(about) != nil {
 			to = sameView(r, Address(factory)+cloud.StoryAt(about))
 		}
 		return Answer{}, nil

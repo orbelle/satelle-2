@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/store"
 	"github.com/orbelle/satelle/v2/engine"
 )
 
@@ -116,7 +117,7 @@ func (p page) chip(f facet, value string) chip {
 		value = p.kept.home(value)
 	}
 	c := f.chip(value)
-	if c.Name == ofTag.name() && p.state.Items[c.Text] != nil {
+	if c.Name == ofTag.name() && p.kept.small(c.Text) != nil {
 		c.ID = c.Text
 	}
 	return c
@@ -503,33 +504,22 @@ func stories(k *kept, r *http.Request, who string) (string, any, bool) {
 	if !slices.ContainsFunc(l.Tabs, func(t tab) bool { return t.Active }) {
 		l.Tabs = append(l.Tabs, l.tab(emptied(l.Show), l.Show))
 	}
-	ended := found{tab: tab{Label: "Ended"}}
-	for _, id := range slices.Backward(k.state.Order) {
-		it := k.state.Items[id]
-		named := strings.EqualFold(id, l.Words)
-		if !it.Ended || it.Run.Nothing() && !named || failed[id] {
-			continue
-		}
-		e := placed{it: it}
-		if !l.covers(k, e) {
-			continue
-		}
-		if every.Active {
-			l.All++
-		}
-		if !l.fits(p, e) {
-			continue
-		}
-		if every.Active && !named {
-			l.Hidden++
-		}
-		if !l.Ended && !named {
-			continue
-		}
-		ended.Count++
-		if every.Active {
-			all = append(all, hit{e, len(groups)})
-		}
+	ended, over := found{tab: tab{Label: "Ended"}}, l.over(k, failed)
+	covered, fitting := 0, 0
+	if every.Active || l.Ended || l.Words != "" {
+		covered, fitting = k.countsOver(l, over)
+	}
+	over.Only = true
+	named := 0
+	if l.Words != "" {
+		_, named = k.countsOver(l, over)
+	}
+	if over.Only = !l.Ended; every.Active {
+		l.All += covered
+		l.Hidden = fitting - named
+	}
+	if ended.Count = fitting; !l.Ended {
+		ended.Count = named
 	}
 	groups = append(groups, ended)
 	every.Count += ended.Count
@@ -541,10 +531,30 @@ func stories(k *kept, r *http.Request, who string) (string, any, bool) {
 	}
 	at := maps.Clone(l.query)
 	at.Set("page", q.Get("page"))
-	if i := pointed(q, all, hit.key); i >= 0 {
+	listed, rest := len(all), 0
+	if every.Active {
+		rest = ended.Count
+	}
+	i := pointed(q, all, hit.key)
+	if i < 0 && rest != 0 && q.Has(atItem) {
+		at, err := k.stock.StoryAt(over, q.Get(atItem))
+		k.fails(err)
+		if at >= 0 {
+			i = listed + at
+		}
+	}
+	if i >= 0 {
 		at.Set("page", fmt.Sprint(i/rows+1))
 	}
-	all, l.part = cut(all, rows, at, "page")
+	from, to, part := cutAt(listed+rest, rows, at, "page")
+	l.part, all = part, all[min(from, listed):min(to, listed)]
+	if to > listed {
+		ids, err := k.stock.Stories(over, max(from, listed)-listed, to-max(from, listed))
+		k.fails(err)
+		for _, it := range k.items(ids...) {
+			all = append(all, hit{placed{it: it}, len(groups) - 1})
+		}
+	}
 	last := -1
 	for _, h := range all {
 		if h.group != last {
@@ -554,6 +564,50 @@ func stories(k *kept, r *http.Request, who string) (string, any, bool) {
 		g.holds = append(g.holds, h.placed)
 	}
 	return l.Heading(), l, true
+}
+
+func (l *list) over(k *kept, not map[string]bool) store.Stories {
+	f := store.Stories{Kind: l.query.Get(ofKind.name()), Stands: l.query[ofStep.name()], Categories: l.query[ofCategory.name()], Flows: l.query[ofWorkflow.name()],
+		Tags: l.query[ofTag.name()], Homes: l.query[ofRepository.name()], Own: k.own(), Ours: k.ours(), Status: map[string]string{}, Not: slices.Collect(maps.Keys(not)), Named: l.Words}
+	if l.Words != "" {
+		f.Words = spaced(l.Words)
+	}
+	if l.Mine {
+		f.Mine = l.who
+	}
+	if in := k.applied.Inbox(); in != nil {
+		f.Inbox = in.Workflow
+		for _, s := range slices.Backward(in.Status) {
+			for _, step := range s.Steps {
+				f.Status[step] = strings.TrimSpace(spaced(s.Name))
+			}
+		}
+	}
+	return f
+}
+
+func (k *kept) countsOver(l *list, f store.Stories) (covered, fitting int) {
+	covered, fitting, err := k.stock.CountStories(f)
+	k.fails(err)
+	for _, of := range []facet{ofAssignee, ofMachine, ofNext} {
+		if l.query.Has(of.name()) {
+			return covered, 0
+		}
+	}
+	if l.Mine && l.who == "" {
+		return covered, 0
+	}
+	return covered, fitting
+}
+
+func (k *kept) words(it *engine.Item) string {
+	text := it.ID + "\n" + it.Title + "\n" + it.Text
+	for _, c := range k.chips(it) {
+		if c.Name != ofNext.name() {
+			text += "\n" + c.label()
+		}
+	}
+	return strings.ToLower(text)
 }
 
 type hit struct {

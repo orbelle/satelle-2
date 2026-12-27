@@ -2,6 +2,8 @@ package pages
 
 import (
 	"context"
+	"iter"
+	"math"
 	"net/http"
 	"net/url"
 	"slices"
@@ -91,7 +93,7 @@ func (by actors) works(k *kept, it *engine.Item) bool {
 }
 
 func (k *kept) alone(a cloud.Act, by actors) bool {
-	it := k.state.Items[a.About]
+	it := k.item(a.About)
 	may := func(who engine.Actor) bool {
 		switch a.What {
 		case cloud.ActMove:
@@ -222,7 +224,7 @@ func (h *Pages) became(ctx context.Context, f Factory, k *kept, id string) (Answ
 		return Answer{}, cloud.Refuse(http.StatusNotFound, "There is no such act in this factory.")
 	}
 	if later(acts, k.head) {
-		if err := k.refresh(ctx, h.source, h.grow(k)); err != nil {
+		if err := h.refresh(ctx, k); err != nil {
 			return Answer{}, err
 		}
 	}
@@ -230,6 +232,7 @@ func (h *Pages) became(ctx context.Context, f Factory, k *kept, id string) (Answ
 	if err != nil {
 		return Answer{}, err
 	}
+	k.knows(acts)
 	p := page{kept: k, Base: Address(f.ID), Hosts: hosts, applied: k.applied, state: k.state, settled: k.acts, acts: acts}
 	became := p.sent(act)
 	if !sees {
@@ -239,7 +242,7 @@ func (h *Pages) became(ctx context.Context, f Factory, k *kept, id string) (Answ
 	if a.Story != "" {
 		a.Page = h.site.Base + p.Story(a.Story)
 	}
-	return Answer{"acts/" + url.PathEscape(id), a}, nil
+	return Answer{Page: "acts/" + url.PathEscape(id), Data: a}, nil
 }
 
 func (s sent) told() ActAnswer {
@@ -283,7 +286,7 @@ func (h *Pages) Form(ctx context.Context, factory string) (Answer, error) {
 		right = engine.RightSee
 	}
 	return h.read(ctx, factory, right, func(_ Factory, k *kept) (Answer, error) {
-		offers := k.known
+		offers := k.offers()
 		if !sees {
 			offers = k.settings()
 		}
@@ -291,7 +294,7 @@ func (h *Pages) Form(ctx context.Context, factory string) (Answer, error) {
 		set := k.applied.Sets[k.applied.Current]
 		if set == nil {
 			a.Note = "No workflow is applied in this factory, so it takes no story."
-			return Answer{"", a}, nil
+			return Answer{Page: "", Data: a}, nil
 		}
 		names := []string{}
 		for _, r := range set.Rules.Rule {
@@ -304,12 +307,12 @@ func (h *Pages) Form(ctx context.Context, factory string) (Answer, error) {
 			}
 		}
 		if !sees {
-			return Answer{"", a}, nil
+			return Answer{Page: "", Data: a}, nil
 		}
 		if a.Example = k.example(set); a.Example == nil {
 			a.Note = "No story of this factory has passed its first gates as they are now, so there is no example."
 		}
-		return Answer{atStories, a}, nil
+		return Answer{Page: atStories, Data: a}, nil
 	})
 }
 
@@ -318,9 +321,28 @@ func known(all []string) List[string] {
 	return List[string]{Total: len(all), Number: 1, Items: append([]string{}, shown...)}
 }
 
+func (k *kept) newest() iter.Seq[*engine.Item] {
+	return func(yield func(*engine.Item) bool) {
+		for last := math.MaxInt32; ; {
+			ids, at, err := k.stock.Before(last, 10*some)
+			k.fails(err)
+			for part := range slices.Chunk(ids, some) {
+				for _, it := range k.items(part...) {
+					if !yield(it) {
+						return
+					}
+				}
+			}
+			if last = at; len(ids) < 10*some {
+				return
+			}
+		}
+	}
+}
+
 func (k *kept) example(set *engine.Set) *ExampleAnswer {
-	for _, id := range slices.Backward(k.state.Order) {
-		it := k.state.Items[id]
+	for it := range k.newest() {
+		id := it.ID
 		if it.IsTask() || set.Choose(it.Category, it.Tags, it.Repository) != it.Workflow || !k.passed(it, set) {
 			continue
 		}

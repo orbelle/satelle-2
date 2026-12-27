@@ -46,9 +46,9 @@ type asking struct {
 
 type passage struct {
 	facts
-	step  string
-	set   *Set
-	gates []string
+	step    string
+	version string
+	gates   []string
 }
 
 type Trail struct {
@@ -95,6 +95,20 @@ func (t *Trail) Follow(applied Applied, e ledger.Event, named bool) {
 	if err := read(e); err != nil {
 		t.lacks(t.step, "event %d cannot be read: %v", e.Sequence, err)
 	}
+}
+
+func (t *Trail) Versions() []string {
+	all := []string{t.version}
+	if t.last != nil {
+		all = append(all, t.last.version)
+	}
+	for _, p := range t.proofs {
+		all = append(all, p.version)
+	}
+	for _, yes := range t.yes {
+		all = append(all, yes.version)
+	}
+	return all
 }
 
 func (t *Trail) Breaches() []Breach {
@@ -356,7 +370,7 @@ func (t *Trail) passes(v Action, s Step) {
 		}
 	}
 	if len(gates) != 0 {
-		t.last = &passage{t.facts, v.Step, set, gates}
+		t.last = &passage{t.facts, v.Step, v.Version, gates}
 	}
 	if s.Queue == "" {
 		return
@@ -448,7 +462,7 @@ func (t *Trail) ends(landed Revision) {
 		return
 	}
 	if slices.ContainsFunc(p.gates, func(name string) bool {
-		g := p.set.Gates[name]
+		g := t.set(p.version).Gates[name]
 		return p.meets(g.When) && !g.holds(p.revision, landed)
 	}) {
 		t.lacks(p.step, "%s", strayed(landed))

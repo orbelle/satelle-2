@@ -3,6 +3,7 @@ package pages
 import (
 	"cmp"
 	"context"
+	"errors"
 	"net/http"
 	"slices"
 	"strings"
@@ -71,10 +72,10 @@ func (k *kept) requestOf(it *engine.Item) request {
 }
 
 func (k *kept) requests(name string) (own []request) {
-	for _, id := range slices.Backward(k.state.Order) {
-		if it := k.state.Items[id]; it.RaisedBy(name) {
-			own = append(own, k.requestOf(it))
-		}
+	ids, err := k.stock.RaisedBy(name)
+	k.fails(err)
+	for _, it := range k.items(ids...) {
+		own = append(own, k.requestOf(it))
 	}
 	return own
 }
@@ -92,7 +93,7 @@ func (s sent) plain(k *kept, name string) sent {
 	if s.State == stateRefused && read(k.acts[s.ID]).Full {
 		s.Why = cloud.NoRoom
 	}
-	if !k.state.Items[s.Item].RaisedBy(name) {
+	if !k.item(s.Item).RaisedBy(name) {
 		s.Item = ""
 	}
 	switch {
@@ -138,6 +139,9 @@ func (h *Pages) own(template, right string, fill func(o *owned, r *http.Request,
 			body, err = render(template, o)
 			return Answer{}, err
 		})
+		if errors.Is(err, errReading) {
+			body, _, err = h.reading(r, f, list, nil)
+		}
 		if err != nil {
 			h.fault(w, r, err)
 			return
@@ -154,7 +158,7 @@ func (h *Pages) ownList(o *owned, r *http.Request, k *kept, name string) (_ stri
 
 func (h *Pages) ownStory(o *owned, r *http.Request, k *kept, name string) (string, error) {
 	id := r.PathValue("item")
-	if !k.state.Items[id].RaisedBy(name) {
+	if !k.item(id).RaisedBy(name) {
 		return "", ErrNotFound
 	}
 	if err := h.ownActs(o, r, k, name, id); err != nil {
@@ -164,7 +168,7 @@ func (h *Pages) ownStory(o *owned, r *http.Request, k *kept, name string) (strin
 	if o.away, err = h.away(r.Context(), k.id); err != nil {
 		return "", err
 	}
-	o.item, o.mine = k.state.Items[id], name
+	o.item, o.mine = k.item(id), name
 	o.Request, o.Spoken = k.requestOf(o.item), o.Exchange(o.item, ownExchange(o.item))
 	o.Request.Came = o.Enclosed(o.item)
 	if t := o.Talk(); t != nil && t.Busy && len(o.Contributors(id).Add) == 0 {
@@ -178,11 +182,12 @@ func (h *Pages) ownActs(o *owned, r *http.Request, k *kept, name string, about .
 		return err
 	}
 	if later(o.acts, k.head) {
-		if err := k.refresh(r.Context(), h.source, h.grow(k)); err != nil {
+		if err := h.refresh(r.Context(), k); err != nil {
 			return err
 		}
 		o.applied, o.state, o.settled = k.applied, k.state, k.acts
 	}
+	k.knows(o.acts)
 	o.who, o.named = k.applied.Person(name)
 	return nil
 }
@@ -245,7 +250,7 @@ func (h *Pages) judge(ctx context.Context, factory string, a cloud.Act) error {
 			return lacks(engine.RightAsk)
 		}
 		_, err := h.read(ctx, factory, engine.RightAsk, func(f Factory, k *kept) (Answer, error) {
-			if !k.state.Items[a.About].RaisedBy(h.who(ctx, f.ID)) {
+			if !k.item(a.About).RaisedBy(h.who(ctx, f.ID)) {
 				return Answer{}, lacks(engine.RightChange)
 			}
 			return Answer{}, nil
@@ -262,7 +267,7 @@ func (h *Pages) judge(ctx context.Context, factory string, a cloud.Act) error {
 			return nil
 		}
 		_, err := h.read(ctx, factory, engine.RightChange, func(_ Factory, k *kept) (Answer, error) {
-			it := k.state.Items[a.About]
+			it := k.item(a.About)
 			open := k.asking(it, a.For)
 			if open == nil {
 				return Answer{}, nil
@@ -293,7 +298,7 @@ func (h *Pages) judge(ctx context.Context, factory string, a cloud.Act) error {
 		return lacks(engine.RightChange)
 	}
 	_, err := h.read(ctx, factory, anyRight, func(_ Factory, k *kept) (Answer, error) {
-		err := may(k.applied, h.actors(ctx, k).person, k.state.Items[a.About])
+		err := may(k.applied, h.actors(ctx, k).person, k.item(a.About))
 		switch {
 		case err == nil:
 			return Answer{}, nil
@@ -326,13 +331,13 @@ func (h *Pages) ownStories(ctx context.Context, factory string, by Filter, page 
 			text := strings.ToLower(r.ID + "\n" + r.Title + "\n" + r.Text)
 			return r.Ended && !by.Ended || by.Step != "" && r.Step != by.Step || slices.ContainsFunc(words, func(word string) bool { return !strings.Contains(text, word) })
 		})
-		return Answer{"", pick(own, perSearch, page, func(r request) OwnAnswer { return r.answer(false) })}, nil
+		return Answer{Page: "", Data: pick(own, perSearch, page, func(r request) OwnAnswer { return r.answer(false) })}, nil
 	})
 }
 
 func (h *Pages) ownRequest(ctx context.Context, factory, id string, do func(r request) (Answer, error)) (Answer, error) {
 	return h.read(ctx, factory, engine.RightFollow, func(f Factory, k *kept) (Answer, error) {
-		it := k.state.Items[id]
+		it := k.item(id)
 		if !it.RaisedBy(h.who(ctx, f.ID)) {
 			return Answer{}, noStory
 		}

@@ -32,6 +32,7 @@ type Report struct {
 	requests map[answered]uint64
 	routes   map[place]*route
 	calls    map[call]*route
+	folded   uint64
 }
 
 type call struct{ tool, outcome string }
@@ -74,6 +75,8 @@ type request struct {
 	mu   sync.Mutex
 	kind string
 	use  use
+
+	under *place
 }
 
 type requestKey struct{}
@@ -150,6 +153,16 @@ func (at *route) took(seconds float64) {
 	}
 }
 
+func (r *Report) Under(ctx context.Context, kind, name string) context.Context {
+	return context.WithValue(ctx, requestKey{}, &request{under: &place{name, kind}})
+}
+
+func (r *Report) Folded(events int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.folded += uint64(events)
+}
+
 func (r *Report) Called(tool, outcome string, seconds float64) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -184,15 +197,19 @@ func (r *Report) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, end pgx.TraceQu
 	if end.Err != nil {
 		one.errors = 1
 	}
-	if held, ok := ctx.Value(requestKey{}).(*request); ok {
+	at, held := place{"none", KindService}, (*request)(nil)
+	if held, _ = ctx.Value(requestKey{}).(*request); held != nil && held.under == nil {
 		held.mu.Lock()
 		defer held.mu.Unlock()
 		held.use.add(one)
 		return
 	}
+	if held != nil {
+		at = *held.under
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.at(place{"none", KindService}).database.add(one)
+	r.at(at).database.add(one)
 }
 
 func (r *Report) ServeHTTP(w http.ResponseWriter, _ *http.Request) {
@@ -217,6 +234,10 @@ func (r *Report) ServeHTTP(w http.ResponseWriter, _ *http.Request) {
 		return cmp.Or(strings.Compare(a.tool, b.tool), strings.Compare(a.outcome, b.outcome))
 	}) {
 		r.calls[k].print(w, "satelle_mcp_call_seconds", fmt.Sprintf("service=%q,tool=%q,outcome=%q", r.name, k.tool, k.outcome))
+	}
+	if r.folded != 0 {
+		family(w, "satelle_state_events_total", "counter")
+		fmt.Fprintf(w, "satelle_state_events_total{service=%q} %d\n", r.name, r.folded)
 	}
 	for _, f := range []struct {
 		name string

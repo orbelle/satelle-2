@@ -188,7 +188,7 @@ func (p page) form(a cloud.Act) form {
 	return form{Act: a, Action: p.address(a.ID), Token: p.Account.Form, Attach: p.attach(a)}
 }
 
-func (p page) Known(id string) bool { return p.state.Items[id] != nil }
+func (p page) Known(id string) bool { return p.kept.item(id) != nil }
 
 func (p page) Awaits(id string) string { return engine.Awaits(p.applied, p.state, time.Now(), id) }
 
@@ -230,7 +230,7 @@ func (p page) Asked() sent {
 }
 
 func (p page) Subject(s sent) []field {
-	if it := p.state.Items[s.About]; it != nil {
+	if it := p.kept.item(s.About); it != nil {
 		return p.categorised(it)
 	}
 	return nil
@@ -270,7 +270,7 @@ func (p page) sent(a cloud.Act) sent {
 	if settled && p.Known(e.Subject) {
 		s.Item = e.Subject
 	}
-	s.Came = p.attached(a, p.state.Items[e.Subject], e.Sequence)
+	s.Came = p.attached(a, p.kept.item(e.Subject), e.Sequence)
 	if a.What == cloud.ActReply {
 		p.answers(&s, e.Sequence)
 		p.reply(&s, e.Sequence)
@@ -279,7 +279,7 @@ func (p page) sent(a cloud.Act) sent {
 }
 
 func (p page) reply(s *sent, answer uint64) {
-	it := p.state.Items[s.About]
+	it := p.kept.item(s.About)
 	back, asked := actOf(p.acts, cloud.BackOf(s.ID))
 	if asked {
 		s.BackBy = back.By
@@ -310,7 +310,7 @@ func (p page) reply(s *sent, answer uint64) {
 }
 
 func (k *kept) recallable(acts []cloud.Act, a cloud.Act) bool {
-	it := k.state.Items[a.About]
+	it := k.item(a.About)
 	if _, asked := actOf(acts, cloud.BackOf(a.ID)); asked || it == nil || a.Waiting() || a.Back {
 		return false
 	}
@@ -337,7 +337,7 @@ func givenAt(it *engine.Item, answer uint64) (g engine.GivenAnswer, given bool) 
 }
 
 func (k *kept) mayTakeBack(a cloud.Act, who engine.Actor) error {
-	it := k.state.Items[a.About]
+	it := k.item(a.About)
 	if g, given := givenAt(it, k.acts[a.ID].Sequence); given {
 		return k.applied.MayTakeBack(who, it, g)
 	}
@@ -353,7 +353,7 @@ func (k *kept) mayTakeBack(a cloud.Act, who engine.Actor) error {
 func (p page) answers(s *sent, settled uint64) {
 	var first engine.Replied
 	var at uint64
-	open, q := p.kept.asking(p.state.Items[s.About], s.For), p.kept.facts.questions[s.For]
+	open, q := p.kept.asking(p.kept.item(s.About), s.For), p.kept.side(s.About).facts.questions[s.For]
 	if open == nil || q != nil && q.at != 0 {
 		first, at = p.kept.replied(s.About, s.For)
 	}
@@ -373,7 +373,7 @@ func (p page) answers(s *sent, settled uint64) {
 }
 
 func (p page) left(a cloud.Act) error {
-	it := p.state.Items[a.About]
+	it := p.kept.item(a.About)
 	switch {
 	case it == nil:
 	case a.What == cloud.ActMove && it.EnteredBy != a.For:
@@ -399,7 +399,7 @@ func (p page) Rejects(s sent) []form {
 }
 
 func (p page) proposed(s sent) []form {
-	if !p.works(p.state.Items[s.About]) || s.State != statePerson {
+	if !p.works(p.kept.item(s.About)) || s.State != statePerson {
 		return nil
 	}
 	return []form{{Act: s.Act, Action: s.Href, Token: p.Account.Form, Attach: p.attach(s.Act)}}
@@ -581,7 +581,7 @@ func (h *Pages) takeBack(ctx context.Context, factory string, r *http.Request) (
 		reply := a.What == cloud.ActReply
 		answers := reply && access.May(engine.RightSee) && access.May(engine.RightAnswer)
 		by := h.actors(ctx, k)
-		proposed := a.Waiting() && by.works(k, k.state.Items[a.About])
+		proposed := a.Waiting() && by.works(k, k.item(a.About))
 		if !access.May(engine.RightChange) && !answers && !ownAct(a, who) && !proposed {
 			return Answer{}, ErrNotFound
 		}

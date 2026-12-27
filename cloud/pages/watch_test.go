@@ -11,12 +11,11 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
-	"github.com/orbelle/satelle/v2/cloud/pages"
 )
 
 const changes = "/f/fac_1/changes"
 
-func (w *world) restart() { w.handler = pages.New(w.source, site, pages.Kept) }
+func (w *world) restart() { w.serve(site) }
 
 func (w *world) mark(query string) string {
 	w.t.Helper()
@@ -41,8 +40,8 @@ func TestAnAskingReadsNoLedgerAC3(t *testing.T) {
 			}
 			time.Sleep(time.Second)
 		}
-		if w.source.calls != 0 || w.source.asked != 0 || w.source.others != 0 {
-			t.Errorf("AC3: 120 askings read the ledger %d times, the machines %d times and the rest %d times", w.source.calls, w.source.asked, w.source.others)
+		if w.source.states != 0 || w.source.asked != 0 || w.source.others != 0 {
+			t.Errorf("AC3: 120 askings read the state %d times, the machines %d times and the rest %d times", w.source.states, w.source.asked, w.source.others)
 		}
 		if n := w.source.looked; n < 23 || n > 25 {
 			t.Errorf("AC3: in two minutes the server looked %d times", n)

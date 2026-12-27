@@ -23,15 +23,19 @@ on GitHub.
   each piece of work that the prime gives to another machine, and its result until
   the prime has read it. After a schema update a program of the release before goes
   on taking the events of a factory until its first prime is named.
-- It keeps no data on its machine and can run as several copies. A copy holds in
-  memory the state of the items of a factory, its applied workflows, and the number
-  and time of each event, but not the history of the items. It reads only what is new
-  for each page, and forgets a factory that nobody has read for 30 minutes.
-- `SATELLE_SERVER_KEPT_MB` limits the memory for this: 384 when it is not set, which
-  fits a machine with 1 GB. What counts is an estimate of what is held: a fixed size
-  for each event and each item, the state of each item, and the workflows that were
-  applied or tried. Above the limit the factory used longest ago is forgotten first,
-  and one that is larger than the limit is read whole for each page.
+- It keeps no data on its machine and can run as several copies. The state that the pages show is kept in the
+  database, in the table `cloud.states` and the tables `cloud.state_*`: how each item stands, the applied workflows and the
+  numbers of the menu and the list of factories. It is derived from the ledger, so it needs no backup.
+- `satelle-server` brings the state forward by itself, within about a second of a new event, also for a factory that nobody
+  opens, and before it shows a page of that factory. Each event is worked in once, by one copy for all. For a page a copy
+  reads what the page shows, and it holds nothing of the factory afterwards.
+- A state that is missing, damaged or of the form of another release is made again from the ledger, by one copy and with
+  nothing to be done by hand. Until then the pages of that factory, the list and the AI clients say that it is being read.
+  The making goes on after a restart from where it was. With a long ledger and the share of a processor that Fly gives,
+  it can take many minutes. That is so after the first deploy of this release, and of each one that changes the form. During
+  a deploy the copies of two releases each keep the state in their own form. A form that no copy has used for a day is deleted.
+- An event that cannot be worked in is still taken from its machine. The pages of its factory then show the state before
+  it, and say that they are behind, since which event and why. A program of another version tries it again.
 - When somebody opens an item, the server reads from the database the at most 100
   events that the page shows, by their numbers, and those that they name, such as the
   question of an answer. No event of an item that has nothing to do with it is read.
@@ -40,17 +44,16 @@ on GitHub.
 - It takes `--addr`, `--behind-proxy`, `--metrics-addr` and `--drain`. Run with no
   arguments it lists its settings.
 - Pages cannot hold machines up. Machines have connections to the database of their
-  own, so a copy opens two pools of them. At most 8 requests of people, AI clients and visitors
+  own, so a copy opens three pools of them: for machines, for people and for the state of the factories. At most 8 requests of people, AI clients and visitors
   are at work at once, and up to 64 wait for their turn. One more, and one that has
   waited 10 seconds, is answered `503` with `Retry-After: 5`. Requests under
   `/v1/items/` and `/v1/requests` wait for a turn too. The others under
   `/v1/`, and the styles, scripts and pictures of the pages, wait for no turn. A
   proxy that limits the requests at once must let in clearly more than 184: 72 of these, 64 AI clients that wait, and
   48 downloads of [files that came with an answer](#files-with-an-answer).
-  Reading a ledger does not take the processor from machines either: a page that has read 500 events or more
-  leaves it free for as long as it works, until the page is made, and all such readings of a copy share these rests.
-  So machines and the health check are answered while a long ledger is read. The first page of a long ledger takes about
-  twice as long for it, and longer when Fly holds the server to its share of the processor.
+  Bringing a state forward does not take the processor from machines either: after each stretch of work it leaves it free for
+  twice as long, and a page works at most a second on it. So machines and the health check are answered while a long
+  ledger is read. The metrics count its statements as the route `state`, and the events as `satelle_state_events_total`.
 - A page of a factory that somebody uses asks `GET /f/{factory}/changes` every 10 seconds
   whether the ledger or the machines have changed, and fetches itself again only
   then. A copy of `satelle-server` answers from memory: while somebody has a
@@ -61,10 +64,10 @@ on GitHub.
   does a page that saw no mouse, key, click, scroll or touch for a minute. While the
   server does not answer the pauses grow to 5 minutes. The list of factories asks
   `GET /f/changes` in the same way: while somebody has it open, a copy looks every
-  5 seconds at the list and at each factory on it. A factory whose ledger could
-  not be read is tried again about once a minute.
+  5 seconds at the list and at the numbers of its factories, in one statement and without a ledger. These numbers can be a
+  second or more behind.
 - The pages take what [holds a factory back](RUN.md#what-holds-the-factory-back) from its ledger, where the prime records
-  it. The server records nothing of it and looks at no factory while nobody has a page open. Update the machines of a
+  it. The server records nothing of it in the ledger. Update the machines of a
   factory before the server, so that its ledger has the blockers and limits when the list Issues goes. The table
   `cloud.cleared` holds which limit each member has cleared, by the number of the event since which it is one. The tables
   `cloud.issues` and `cloud.issue_entries` hold the record of before. It is only read, and an issue is deleted from it at

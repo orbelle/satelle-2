@@ -118,15 +118,15 @@ func (k *kept) stage(e placed) int {
 	return partRest
 }
 
-func (k *kept) counted() (all []epic) {
+func (k *kept) counted(ended bool) (all []epic) {
 	of := k.aim()
 	if of == nil {
 		return nil
 	}
 	found := map[string]*epic{}
-	count := func(it *engine.Item, part int, open ...placed) {
+	count := func(tags []string, part, n int, open ...placed) {
 		values := map[string]bool{}
-		for _, tag := range it.Tags {
+		for _, tag := range tags {
 			for value := k.valueOf(tag); value != ""; value = parent(value) {
 				values[value] = true
 			}
@@ -140,19 +140,21 @@ func (k *kept) counted() (all []epic) {
 				e = &epic{value: value, title: cmp.Or(of.Titles[value], value, "No epic")}
 				found[value] = e
 			}
-			e.counts[part]++
+			e.counts[part] += n
 			e.open = append(e.open, open...)
 		}
 	}
-	for _, it := range k.state.Items {
-		if it.Finished() {
-			count(it, partEnded)
+	if ended {
+		done, err := k.stock.Epics(of.Tag)
+		k.fails(err)
+		for _, d := range done {
+			count(d.Tags, partEnded, d.Count)
 		}
 	}
 	for _, f := range k.views {
 		for _, e := range f.entries {
 			if e.it != nil && !e.it.Ended && !e.it.IsTask() && e.it.Trial == nil {
-				count(e.it, k.stage(e), e)
+				count(e.it.Tags, k.stage(e), 1, e)
 			}
 		}
 	}
@@ -185,9 +187,17 @@ func aims(k *kept, _ *http.Request) (string, any, bool) {
 	return "Epics", plant{at: k.to(atEpics)}, k.aim() != nil
 }
 
+func (k *kept) allEpics() []epic {
+	if k.aimed == nil {
+		k.aimed = append([]epic{}, k.counted(true)...)
+	}
+	return k.aimed
+}
+
 func (k *kept) epicOf(key string) *epic {
-	if i := slices.IndexFunc(k.epics, func(e epic) bool { return e.key() == key }); i >= 0 {
-		return &k.epics[i]
+	all := k.allEpics()
+	if i := slices.IndexFunc(all, func(e epic) bool { return e.key() == key }); i >= 0 {
+		return &all[i]
 	}
 	return nil
 }
@@ -206,7 +216,7 @@ func (p page) Legend() []string { return parts[:] }
 func (p page) Epics() table {
 	t := p.table("epics", "No story is counted yet.", "Epic", "Progress", "Share", "Stories")
 	t.Class, t.query = "epics", url.Values{}
-	for _, e := range p.kept.epics {
+	for _, e := range p.kept.allEpics() {
 		r := p.row(e.key(), viewAt(atEpics, e.key()), e.title)
 		title := &r.Cells[0]
 		if deep := min(strings.Count(e.value, "/"), deepest); deep != 0 {

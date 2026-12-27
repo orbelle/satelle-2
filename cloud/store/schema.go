@@ -530,6 +530,115 @@ CREATE TABLE cloud.detached (
 CREATE INDEX ON cloud.detached (factory, sha256);
 CREATE INDEX ON cloud.detached (next) WHERE gone IS NULL OR NOT sent;
 CREATE INDEX ON cloud.acts (factory) WHERE act->'attachments' IS NOT NULL;
+`}, {Lowest: 2, Rights: outgoingRights, Tables: `
+CREATE TABLE cloud.states (
+	factory bigint NOT NULL REFERENCES cloud.factories ON DELETE CASCADE,
+	form text NOT NULL,
+	sequence bigint NOT NULL DEFAULT 0,
+	hash text NOT NULL DEFAULT '',
+	made boolean NOT NULL DEFAULT false,
+	remake boolean NOT NULL DEFAULT false,
+	rest bytea,
+	aside bytea,
+	stopped bigint NOT NULL DEFAULT 0,
+	fault text NOT NULL DEFAULT '',
+	program text NOT NULL DEFAULT '',
+	numbers bytea,
+	counted bigint NOT NULL DEFAULT 0,
+	digest text NOT NULL DEFAULT '',
+	worked timestamptz,
+	changed timestamptz NOT NULL DEFAULT clock_timestamp(),
+	PRIMARY KEY (factory, form)
+);
+CREATE TABLE cloud.state_items (
+	factory bigint NOT NULL,
+	form text NOT NULL,
+	id text NOT NULL,
+	place bigint NOT NULL,
+	held boolean NOT NULL,
+	small boolean NOT NULL,
+	brief bytea NOT NULL,
+	body bytea NOT NULL,
+	side bytea NOT NULL,
+	stays bytea NOT NULL,
+	ended boolean NOT NULL,
+	seq bigint NOT NULL,
+	entered timestamptz NOT NULL,
+	raised timestamptz NOT NULL,
+	first timestamptz NOT NULL,
+	stood timestamptz NOT NULL,
+	checked timestamptz,
+	story boolean NOT NULL,
+	task boolean NOT NULL,
+	nothing boolean NOT NULL,
+	finished boolean NOT NULL,
+	lands boolean NOT NULL,
+	breached boolean NOT NULL,
+	talks boolean NOT NULL,
+	title text NOT NULL,
+	stands text NOT NULL,
+	flow text NOT NULL,
+	category text NOT NULL,
+	repository text NOT NULL,
+	schedule text NOT NULL,
+	alert text NOT NULL,
+	source text NOT NULL,
+	words text NOT NULL,
+	homes text[] NOT NULL,
+	tags text[] NOT NULL,
+	people text[] NOT NULL,
+	writers text[] NOT NULL,
+	visited text[] NOT NULL,
+	PRIMARY KEY (factory, form, id),
+	FOREIGN KEY (factory, form) REFERENCES cloud.states ON DELETE CASCADE
+);
+CREATE UNIQUE INDEX ON cloud.state_items (factory, form, place);
+CREATE INDEX ON cloud.state_items (factory, form) WHERE held;
+CREATE INDEX ON cloud.state_items (factory, form, seq) WHERE ended;
+CREATE INDEX ON cloud.state_items (factory, form, entered);
+CREATE INDEX ON cloud.state_items (factory, form, stood);
+CREATE INDEX ON cloud.state_items (factory, form, flow, place);
+CREATE INDEX ON cloud.state_items (factory, form, checked) WHERE checked IS NOT NULL;
+CREATE INDEX ON cloud.state_items (factory, form, schedule, place) WHERE schedule <> '';
+CREATE INDEX ON cloud.state_items (factory, form, alert, place) WHERE alert <> '';
+CREATE INDEX ON cloud.state_items USING gin (people);
+CREATE INDEX ON cloud.state_items USING gin (tags);
+CREATE TABLE cloud.state_sets (
+	factory bigint NOT NULL,
+	form text NOT NULL,
+	version text NOT NULL,
+	body bytea NOT NULL,
+	PRIMARY KEY (factory, form, version),
+	FOREIGN KEY (factory, form) REFERENCES cloud.states ON DELETE CASCADE
+);
+CREATE TABLE cloud.state_acts (
+	factory bigint NOT NULL,
+	form text NOT NULL,
+	id text NOT NULL,
+	body bytea NOT NULL,
+	PRIMARY KEY (factory, form, id),
+	FOREIGN KEY (factory, form) REFERENCES cloud.states ON DELETE CASCADE
+);
+CREATE TABLE cloud.state_troubles (
+	factory bigint NOT NULL,
+	form text NOT NULL,
+	id bigint NOT NULL,
+	ended timestamptz,
+	body bytea NOT NULL,
+	PRIMARY KEY (factory, form, id),
+	FOREIGN KEY (factory, form) REFERENCES cloud.states ON DELETE CASCADE
+);
+CREATE INDEX ON cloud.state_troubles (factory, form, ended);
+CREATE TABLE cloud.state_strays (
+	factory bigint NOT NULL,
+	form text NOT NULL,
+	event bigint NOT NULL,
+	reached timestamptz NOT NULL,
+	body bytea NOT NULL,
+	PRIMARY KEY (factory, form, event),
+	FOREIGN KEY (factory, form) REFERENCES cloud.states ON DELETE CASCADE
+);
+CREATE INDEX ON cloud.state_strays (factory, form, reached);
 `}}
 
 type plain string
@@ -552,12 +661,16 @@ func cause(err error) error {
 	return plain("the database does not answer")
 }
 
-func connect(ctx context.Context, address string, tracer pgx.QueryTracer) (*pgxpool.Pool, error) {
+func connect(ctx context.Context, address string, tracer pgx.QueryTracer, most ...int32) (*pgxpool.Pool, error) {
 	config, err := pgxpool.ParseConfig(address)
 	if err != nil {
 		return nil, plain("it is not the address of a Postgres database")
 	}
 	config.ConnConfig.Tracer = tracer
+	if len(most) != 0 {
+		config.MaxConns = most[0]
+		config.ConnConfig.RuntimeParams["enable_seqscan"] = "off"
+	}
 	return pgxpool.NewWithConfig(ctx, config)
 }
 

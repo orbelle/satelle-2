@@ -104,7 +104,12 @@ func (k *kept) asking(it *engine.Item, id uint64) *engine.OpenCall {
 }
 
 func (k *kept) wordless(it *engine.Item, open engine.Attempt) *engine.OpenCall {
-	return engine.Wordless(k.applied, k.state, time.Now(), it.ID, open)
+	call := k.passing[open.Event()]
+	if call == nil {
+		call = engine.Wordless(k.applied, k.state, time.Now(), it.ID, open)
+		k.passing[open.Event()] = call
+	}
+	return call
 }
 
 func (k *kept) left(it *engine.Item) (open []*engine.OpenCall) {
@@ -128,7 +133,7 @@ func (k *kept) asked(it *engine.Item, id uint64) time.Time {
 }
 
 func (p page) Question(l line) *action {
-	it := p.state.Items[l.Item]
+	it := p.kept.item(l.Item)
 	all := p.kept.calls(it)
 	for _, call := range all {
 		if call.ID == l.Ask {
@@ -150,7 +155,7 @@ func (p page) action(it *engine.Item, call *engine.OpenCall) *action {
 	a, answered := &action{OpenCall: call}, given || p.replied(it, call.ID)
 	a.Leads = linked(call.Links)
 	if call.By != "" {
-		a.Asker = p.asker(call)
+		a.Asker = p.asker(it, call)
 	}
 	station := call.Station != ""
 	judged := call != it.Call && !station
@@ -179,7 +184,7 @@ func (p page) action(it *engine.Item, call *engine.OpenCall) *action {
 		a.Shared = p.applied.MayLead(orchestrator, it) == nil
 		a.Passes = !a.Shared && it.Trial == nil
 	}
-	reviewed, on := p.kept.facts.released[call.ID]
+	reviewed, on := p.kept.side(it.ID).facts.released[call.ID]
 	if advice := call.Advice; advice != nil {
 		by := advice.By
 		if reviewed {
@@ -370,9 +375,9 @@ func secure(address string) bool {
 	return err == nil && u.Scheme == "https" && u.Hostname() != ""
 }
 
-func (p page) asker(call *engine.OpenCall) [][]chip {
+func (p page) asker(it *engine.Item, call *engine.OpenCall) [][]chip {
 	who := []chip{{Look: "name", Text: call.By}}
-	if where, worked := p.kept.facts.askers[call.ID]; worked {
+	if where, worked := p.kept.side(it.ID).facts.askers[call.ID]; worked {
 		who = append(who, chip{Look: "name", Text: p.kept.short(where), Whole: p.On(where)})
 	}
 	return [][]chip{who}
@@ -382,7 +387,7 @@ func (k *kept) answer(it *engine.Item) []string {
 	if len(it.Given) == 0 {
 		return nil
 	}
-	act, sent := k.facts.acts[it.Given[len(it.Given)-1].Event]
+	act, sent := k.side(it.ID).facts.acts[it.Given[len(it.Given)-1].Event]
 	if !sent {
 		return nil
 	}

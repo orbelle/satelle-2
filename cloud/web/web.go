@@ -55,11 +55,12 @@ type Config struct {
 	Email     string
 	Principal string
 	Version   string
-	Kept      int64
 	Mail      *post.Office
 	Slack     *slack.Carrier
 	GitHub    *github.App
 	Contents  *blob.Store
+	Form      string
+	Still     bool
 }
 
 var errNoPage = cloud.Refuse(http.StatusNotFound, "There is no such page.")
@@ -87,10 +88,19 @@ type Site struct {
 	web *web
 }
 
+func (s Site) Round(ctx context.Context) (more bool, err error) {
+	return s.web.pages.Round(s.web.Report.Under(ctx, service.KindService, "state"), s.web.store, false)
+}
+
 func (s Site) Run(ctx context.Context) {
 	var clearing sync.WaitGroup
 	if s.web.Contents != nil {
 		clearing.Go(func() { s.web.clears(ctx) })
+	}
+	if !s.web.Still {
+		clearing.Go(func() {
+			s.web.pages.Run(s.web.Report.Under(ctx, service.KindService, "state"), s.web.store, func(err error) { s.web.Log.Printf("the state of a factory cannot be brought forward: %v", err) })
+		})
 	}
 	<-ctx.Done()
 	s.web.stop()

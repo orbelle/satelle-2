@@ -14,7 +14,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
@@ -36,11 +35,11 @@ type source struct {
 	factories []pages.Factory
 	events    map[string][]ledger.Event
 	hosts     []cloud.Host
-	calls     int
+	held      held
+	states    int
 	listed    int
 	about     int
 	read      int
-	after     uint64
 	asked     int
 	stopAt    int
 	takes     time.Duration
@@ -150,35 +149,6 @@ func (s *source) Factories(context.Context) ([]pages.Factory, error) {
 	return s.factories, nil
 }
 
-func (s *source) Events(ctx context.Context, factory string, after uint64, each func(ledger.Event) error) error {
-	s.mu.Lock()
-	events, ok := s.events[factory]
-	ok = ok && factory != s.closed
-	s.calls++
-	s.after = after
-	s.mu.Unlock()
-	if !ok {
-		return errors.New("there is no such ledger")
-	}
-	for _, e := range events[after:] {
-		s.mu.Lock()
-		s.read++
-		if s.read == s.stopAt {
-			s.stop()
-		}
-		s.mu.Unlock()
-		time.Sleep(s.takes)
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		e.Evidence = strings.Clone(e.Evidence)
-		if err := each(e); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 func (s *source) Ledger(_ context.Context, factory string, span ledger.Span, most int, each func(ledger.Event) bool) error {
 	s.mu.Lock()
 	events := slices.DeleteFunc(slices.Clone(s.events[factory]), func(e ledger.Event) bool { return e.Sequence < span.From || e.Sequence > span.To })
@@ -209,15 +179,6 @@ func (s *source) Hosts(context.Context, string) ([]cloud.Host, error) {
 	return s.hosts, nil
 }
 
-func (s *source) Look(ctx context.Context, factory string) func(context.Context) (pages.Seen, error) {
-	return func(context.Context) (pages.Seen, error) {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		s.looked++
-		return pages.Seen{Head: uint64(len(s.events[factory])), Hosts: s.seen}, s.unseen
-	}
-}
-
 func (s *source) Issue(_ context.Context, _, id string) (cloud.Issue, error) {
 	if i := slices.IndexFunc(s.issues, func(i cloud.Issue) bool { return i.ID == id }); i >= 0 {
 		return s.issues[i], nil
@@ -235,28 +196,23 @@ func (s *source) Clear(ctx context.Context, _ string, event uint64) error {
 	return nil
 }
 
-func (s *source) LookAll(context.Context) func(context.Context) (pages.Seen, error) {
-	return func(context.Context) (pages.Seen, error) {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		s.looked++
-		return pages.Seen{Factories: slices.Clone(s.factories)}, s.unseen
-	}
-}
-
 func (s *source) beat(hosts ...cloud.Host) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.hosts, s.seen = hosts, hosts
 }
 
-func (s *source) Acts(_ context.Context, _ string, about ...string) (found []cloud.Act, _ error) {
+func (s *source) Acts(_ context.Context, _ string, about ...string) ([]cloud.Act, error) {
 	s.about++
 	s.others++
 	if settles := s.settles; settles != nil {
 		s.settles = nil
 		settles()
 	}
+	return s.sent(about...), nil
+}
+
+func (s *source) sent(about ...string) (found []cloud.Act) {
 	newest := map[string]string{}
 	for _, a := range s.acts {
 		newest[a.About] = a.ID
@@ -266,7 +222,7 @@ func (s *source) Acts(_ context.Context, _ string, about ...string) (found []clo
 			found = append(found, a)
 		}
 	}
-	return found, nil
+	return found
 }
 
 func (s *source) Who(ctx context.Context, _ string) (client, person string) {
@@ -396,7 +352,9 @@ func newWorldAt(t *testing.T, now func() time.Time) *world {
 		t.Fatal(err)
 	}
 	set.People = map[string][]string{"ann": {"patron"}, "bo": {}}
-	w := &world{t: t, source: s, book: book, handler: pages.New(s, site, pages.Kept)}
+	s.opens(t)
+	w := &world{t: t, source: s, book: book}
+	w.serve(site)
 	_, err = book.Apply(set, patron)
 	w.must(err)
 	return w
@@ -505,9 +463,15 @@ func (w *world) get(path string, header ...string) *httptest.ResponseRecorder {
 	if person := r.Header.Get("Person"); person != "" {
 		r = r.WithContext(context.WithValue(r.Context(), personKey{}, person))
 	}
-	rec := httptest.NewRecorder()
-	w.handler.ServeHTTP(rec, r)
-	return rec
+	for range 100 {
+		rec := httptest.NewRecorder()
+		w.handler.ServeHTTP(rec, r)
+		if body := rec.Body.String(); !strings.Contains(body, "This factory is being read.") && !strings.Contains(body, "are still being read.") {
+			return rec
+		}
+	}
+	w.t.Fatalf("%s is being read and never shown", path)
+	return nil
 }
 
 var markup = regexp.MustCompile(`(?s)<[^>]*>`)
@@ -733,14 +697,16 @@ func TestOnlyNewEventsAreReadAC5(t *testing.T) {
 	for i := len(w.source.events["fac_1"]); i < 50_000; i++ {
 		w.must(w.book.Describe("sto_1", "verse", []string{fmt.Sprint(i)}, patron))
 	}
-	w.page("/f/fac_1/")
+	w.must(w.source.settled(t.Context()))
 	if w.source.read != 50_000 {
-		t.Fatalf("AC5: the first page read %d events", w.source.read)
+		t.Fatalf("AC5: the state was made of %d events", w.source.read)
 	}
-	w.source.read, w.source.calls = 0, 0
+	w.source.read = 0
+	w.serve(site)
+	w.page("/f/fac_1/")
 	first := w.get("/f/fac_1/stories/sto_1")
-	if w.source.read != 0 || w.source.calls != 1 || w.source.after != 50_000 {
-		t.Errorf("AC5: the second page read %d events in %d calls, after %d", w.source.read, w.source.calls, w.source.after)
+	if w.source.read != 0 {
+		t.Errorf("AC5: two pages after a start read %d events", w.source.read)
 	}
 	if n := strings.Count(first.Body.String(), `<tr id="e`); n != 100 {
 		t.Errorf("AC5: the page of a story with a long ledger shows %d events at once", n)
@@ -763,26 +729,6 @@ func TestAPageIsUnchangedByAnEventItDoesNotShowAC5(t *testing.T) {
 	if code := w.get("/f/fac_1/stories/sto_2", "If-None-Match", tag).Code; code != http.StatusNotModified {
 		t.Errorf("AC5: the page of another story answered %d", code)
 	}
-}
-
-func TestAFactoryIsForgottenWhenNobodyReadsItAC13(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		w := filled(t)
-		all := len(w.source.events["fac_1"])
-		for _, step := range []struct {
-			wait time.Duration
-			read int
-		}{{0, all}, {20 * time.Minute, 0}, {20 * time.Minute, 0}, {31 * time.Minute, all}} {
-			time.Sleep(step.wait)
-			synctest.Wait()
-			w.source.read = 0
-			w.shows("/f/fac_1/", "Actions 3")
-			if w.source.read != step.read {
-				t.Errorf("AC13: a page that is read %s after the last one read %d events, and not %d", step.wait, w.source.read, step.read)
-			}
-		}
-		time.Sleep(time.Hour)
-	})
 }
 
 func (w *world) browse(path string) (*browsertest.Browser, *browsertest.Page) {
@@ -861,8 +807,8 @@ func TestAHiddenFactoryAnswersAsOneThatDoesNotExistAC7(t *testing.T) {
 			t.Errorf("AC7: %s of a hidden factory answers %d %v, and of a missing one %d %v", path, hidden.Code, hidden.Header(), missing.Code, missing.Header())
 		}
 	}
-	if w.source.calls != 0 {
-		t.Error("AC7: the ledger of a hidden factory was read")
+	if w.source.states != 0 {
+		t.Error("AC7: the state of a hidden factory was read")
 	}
 	w.hides("/f/", "fac_2")
 	tag := w.get("/f/fac_1/").Header().Get("ETag")
@@ -1161,7 +1107,7 @@ func TestTheStoryPageSaysThatItCompliedOrWhatIsMissing(t *testing.T) {
 	w.shows(listed+"/sto_good", "Compliance pile: the work of the step did not pass")
 
 	w.must(w.book.Member(staff.Left, staff.Membership{Who: patron.Name}, machine))
-	w.handler = pages.New(w.source, site, pages.Kept)
+	w.serve(site)
 	w.shows(listed+"/sto_back", complied)
 }
 

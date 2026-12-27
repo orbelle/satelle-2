@@ -3,7 +3,6 @@ package pages
 import (
 	"encoding/json"
 	"fmt"
-	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -35,7 +34,8 @@ func (k *kept) troubled(e ledger.Event) {
 	if err != nil || !strings.HasPrefix(e.Operation, "trouble.") {
 		return
 	}
-	t, i := k.troubles[id], slices.IndexFunc(k.state.Troubles, func(o engine.Trouble) bool { return o.ID == id })
+	t, i := k.troubleOf(id), slices.IndexFunc(k.state.Troubles, func(o engine.Trouble) bool { return o.ID == id })
+	k.wrote.troubles[id] = t != nil || i >= 0
 	if t == nil {
 		if i >= 0 {
 			k.troubles[id] = &trouble{Trouble: k.state.Troubles[i], since: e.Sequence}
@@ -73,9 +73,6 @@ func (k *kept) troubled(e ledger.Event) {
 }
 
 func (k *kept) stopped(due []engine.Action) []engine.Trouble {
-	for _, t := range k.state.Troubles {
-		k.troubles[t.ID].Trouble = t
-	}
 	return query.Listed(k.applied, k.state, due, time.Now(), k.away())
 }
 
@@ -84,9 +81,11 @@ func (k *kept) clears(t *trouble) bool {
 }
 
 func (k *kept) turnedInto(issue string, began time.Time) string {
-	for _, id := range slices.Sorted(maps.Keys(k.troubles)) {
-		if t := k.troubles[id]; (t.ended.IsZero() || t.ended.After(began)) && query.Was(issue, t.Trouble) {
-			return demandAt(id)
+	bodies, err := k.stock.TroublesSince(began)
+	k.fails(err)
+	for _, body := range bodies {
+		if t := k.keepsTrouble(body); (t.ended.IsZero() || t.ended.After(began)) && query.Was(issue, t.Trouble) {
+			return demandAt(t.ID)
 		}
 	}
 	return ""
@@ -133,7 +132,7 @@ func (k *kept) demanded(q url.Values, answers bool) folder {
 	f := k.demands()
 	if answers {
 		for i, a := range k.backs {
-			f.quiet = append(f.quiet, placed{it: k.state.Items[a.About], answer: &k.backs[i]})
+			f.quiet = append(f.quiet, placed{it: k.item(a.About), answer: &k.backs[i]})
 		}
 	}
 	if q.Get("cleared") != "" {
@@ -178,7 +177,7 @@ func (h *Pages) demand(w http.ResponseWriter, r *http.Request) {
 
 func troubleView(k *kept, r *http.Request) (string, any, bool) {
 	id, _ := strconv.ParseUint(r.PathValue("item"), 10, 64)
-	t := k.troubles[id]
+	t := k.troubleOf(id)
 	if t == nil {
 		return "", nil, false
 	}
@@ -372,7 +371,7 @@ func (h *Pages) clear(w http.ResponseWriter, r *http.Request) {
 	event, unread := strconv.ParseUint(r.PostFormValue("event"), 10, 64)
 	stays := false
 	_, err := h.read(r.Context(), r.PathValue("factory"), engine.RightSee, func(f Factory, k *kept) (Answer, error) {
-		t := k.troubles[id]
+		t := k.troubleOf(id)
 		switch {
 		case unknown != nil || t == nil:
 			return Answer{}, ErrNotFound
@@ -404,6 +403,7 @@ func (h *Pages) clear(w http.ResponseWriter, r *http.Request) {
 
 func (p page) titled(label string, ids []string) field {
 	f := field{Label: label}
+	p.kept.meets(ids...)
 	for _, id := range ids {
 		f.List = append(f.List, point{Href: p.Story(id), Text: p.Title(id)})
 	}

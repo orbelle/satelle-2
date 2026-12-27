@@ -57,6 +57,7 @@ type ReadAnswer struct {
 	Unchanged []string       `json:"unchanged,omitempty"`
 	Fault     string         `json:"fault,omitempty"`
 
+	Behind  string    `json:"behind,omitempty"`
 	Changed bool      `json:"-"`
 	Turn    time.Time `json:"-"`
 	Err     error     `json:"-"`
@@ -132,7 +133,7 @@ func (h *Pages) rowsOf(ctx context.Context, r *reading, room int) (used int, err
 		used, err = h.fills(ctx, r, k, access, hash, room)
 		return Answer{}, err
 	})
-	r.Page = at.Page
+	r.Page, r.Behind = at.Page, at.Behind
 	return used, err
 }
 
@@ -214,13 +215,13 @@ func (h *Pages) fills(ctx context.Context, r *reading, k *kept, access Access, h
 	stopped := uint64(0)
 	facts := &query.Facts{Event: r.event, Hash: hash, At: time.Now(), Applied: k.applied, State: k.state, Hosts: k.hosts, Due: k.book.Due,
 		Item: func(id string) (it engine.Item, found bool, err error) {
-			if at := k.state.Items[id]; at != nil {
+			if at := k.item(id); at != nil {
 				it, found = *at, true
 			}
 			return it, found, nil
 		},
 		Reads: func(item string) error {
-			if sees || k.state.Items[item].RaisedBy(name) {
+			if sees || k.item(item).RaisedBy(name) {
 				return nil
 			}
 			return lacks(engine.RightSee)
@@ -228,7 +229,7 @@ func (h *Pages) fills(ctx context.Context, r *reading, k *kept, access Access, h
 		Worker: k.called,
 		Events: func(span ledger.Span, each func(ledger.Event) bool) error {
 			span.To = min(span.To, r.event)
-			if k.state.Items[span.Subject] != nil {
+			if k.item(span.Subject) != nil {
 				return k.each(span.Subject, span, func(e ledger.Event) bool { return e.Subject != span.Subject || each(e) })
 			}
 			looked, more, last := 0, true, uint64(0)
@@ -241,6 +242,11 @@ func (h *Pages) fills(ctx context.Context, r *reading, k *kept, access Access, h
 			}
 			return err
 		},
+	}
+	facts.Ended = func(talks bool) error {
+		k.meetsEnded(talks)
+		facts.State = k.state
+		return k.broke
 	}
 	after := uint64(0)
 	if r.After != nil {
@@ -361,7 +367,7 @@ func (h *Pages) Looks(ctx context.Context, factories []string) (seen string, ok 
 		case err != nil:
 			return "", false
 		default:
-			all = append(all, mark(at, false, true, time.Now()))
+			all = append(all, mark(at, false, true, false, time.Now()))
 		}
 	}
 	return fmt.Sprint(all), true

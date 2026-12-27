@@ -10,7 +10,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/orbelle/satelle/v2/cloud/store"
 	"github.com/orbelle/satelle/v2/engine"
+	flat "github.com/orbelle/satelle/v2/internal/whole"
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
@@ -46,9 +48,9 @@ type record struct {
 	now, was tally
 	before   span
 	slots    []slot
-	strays   []*engine.Item
+	strays   []store.StateFigure
 	past     []engine.Stray
-	aided    []*engine.Item
+	aided    []store.StateFigure
 	unmet    []unmet
 }
 
@@ -96,14 +98,13 @@ func (k *kept) dates(e ledger.Event) {
 	if at.After(k.until) {
 		k.until = at
 	}
-	clear(k.figures)
 }
 
 func (k *kept) ran(was engine.Item, it *engine.Item) {
 	if it.Queue == "" || it.Trial != nil || !it.Ended || was.Ended {
 		return
 	}
-	k.runs[it.ID] = k.homesOf(it.Repository, was.Carries)
+	k.side(it.ID).runs = k.homesOf(it.Repository, was.Carries)
 }
 
 func (k *kept) homesOf(repository string, carries []engine.Carried) (homes []string) {
@@ -111,7 +112,7 @@ func (k *kept) homesOf(repository string, carries []engine.Carried) (homes []str
 		return []string{repository}
 	}
 	for _, c := range carries {
-		if story := k.state.Items[c.Item]; story != nil && !slices.Contains(homes, story.Repository) {
+		if story := k.small(c.Item); story != nil && !slices.Contains(homes, story.Repository) {
 			homes = append(homes, story.Repository)
 		}
 	}
@@ -119,7 +120,7 @@ func (k *kept) homesOf(repository string, carries []engine.Carried) (homes []str
 }
 
 func (k *kept) belongs(it *engine.Item, repository string) bool {
-	homes := k.runs[it.ID]
+	homes := k.side(it.ID).runs
 	if len(homes) == 0 {
 		homes = k.homesOf(it.Repository, it.Carries)
 	}
@@ -161,12 +162,14 @@ func (k *kept) homes() []string {
 	return append(slices.DeleteFunc(slices.Clone(k.rules().Repositories), func(name string) bool { return k.home(name) == own }), own)
 }
 
-func (k *kept) finished(it *engine.Item) bool {
-	return it.Ended && slices.Contains(k.rules().Depends.MetBy, it.Step)
+func (k *kept) finished(it *engine.Item) bool { return k.ends(it.Ended, it.Step) }
+
+func (k *kept) ends(ended bool, step string) bool {
+	return ended && slices.Contains(k.rules().Depends.MetBy, step)
 }
 
-func (k *kept) fault(it *engine.Item) bool {
-	return slices.Contains(k.rules().Rules.Faults, it.Category)
+func (k *kept) fault(category string) bool {
+	return slices.Contains(k.rules().Rules.Faults, category)
 }
 
 func aStory(it *engine.Item) bool { return it != nil && !it.IsTask() && it.Trial == nil }
@@ -179,40 +182,34 @@ func (k *kept) records(days int) map[string]*record {
 	for _, name := range k.homes() {
 		all[name] = newRecord(k.until, days)
 	}
-	queued, landed := map[string]bool{}, map[string][]time.Time{}
-	for id, repositories := range k.runs {
-		homes := map[string]bool{}
-		for _, repository := range repositories {
-			homes[k.home(repository)] = true
-		}
-		for home := range homes {
-			queued[home] = true
-			if it := k.state.Items[id]; k.finished(it) {
-				landed[home] = append(landed[home], it.Entered)
-			}
-		}
+	metBy, since := k.rules().Depends.MetBy, k.until.Add(-2*time.Duration(days)*day)
+	queued := map[string]bool{}
+	homes, err := k.stock.Queued(metBy)
+	k.fails(err)
+	for _, repository := range homes {
+		queued[k.home(repository)] = true
 	}
-	for _, it := range k.state.Items {
-		if aStory(it) && k.finished(it) {
-			for _, step := range k.workflow(it).Steps {
-				queued[k.home(it.Repository)] = queued[k.home(it.Repository)] || step.Queue != ""
-			}
-		}
-	}
-	for _, it := range k.state.Items {
+	stories, err := k.stock.Figures(since, k.rules().Rules.Faults)
+	k.fails(err)
+	for _, it := range stories {
 		home := k.home(it.Repository)
-		if r := all[home]; r != nil && aStory(it) {
+		if r := all[home]; r != nil {
 			k.count(r, it, queued[home])
 		}
 	}
-	for home, times := range landed {
-		if r := all[home]; r != nil {
-			for _, at := range times {
-				r.of(at).landed++
+	landed, err := k.stock.Landed(since, metBy)
+	k.fails(err)
+	for _, run := range landed {
+		counted := map[string]bool{}
+		for _, repository := range run.Homes {
+			home := k.home(repository)
+			if r := all[home]; r != nil && !counted[home] {
+				counted[home] = true
+				r.of(run.Entered).landed++
 			}
 		}
 	}
-	for _, s := range k.state.Strays() {
+	for _, s := range k.strays(since) {
 		r := all[k.home(s.Repository)]
 		if r == nil {
 			continue
@@ -224,7 +221,7 @@ func (k *kept) records(days int) map[string]*record {
 			r.past = append(r.past, s)
 		}
 	}
-	k.checked(all)
+	k.checked(all, since)
 	k.figures[days] = all
 	return all
 }
@@ -236,7 +233,7 @@ func (k *kept) check() *engine.Independent {
 	return nil
 }
 
-func (k *kept) checked(all map[string]*record) {
+func (k *kept) checked(all map[string]*record, since time.Time) {
 	by := k.check()
 	if by == nil {
 		return
@@ -246,15 +243,31 @@ func (k *kept) checked(all map[string]*record) {
 		id string
 	}
 	seen := map[once]bool{}
-	for _, c := range slices.Backward(k.proven) {
-		if !by.Judges(c.step, c.gate) || k.state.Items[c.item].Trial != nil {
+	rows, err := k.stock.Checked(since)
+	k.fails(err)
+	var proven []check
+	var ids []string
+	for _, r := range rows {
+		s := &side{}
+		k.fails(flat.Read(r.Side, s))
+		for _, c := range s.proven {
+			if by.Judges(c.step, c.gate) && c.at.After(since) {
+				id, _ := by.Names(c.text)
+				proven, ids = append(proven, c), append(ids, id, c.item)
+			}
+		}
+	}
+	slices.SortFunc(proven, func(a, b check) int { return cmp.Compare(b.event, a.event) })
+	k.meets(ids...)
+	for _, c := range proven {
+		if k.small(c.item).Trial != nil {
 			continue
 		}
 		id, ok := by.Names(c.text)
 		if !ok {
 			id = c.item
 		}
-		it := k.state.Items[id]
+		it := k.small(id)
 		if !aStory(it) || !k.finished(it) {
 			continue
 		}
@@ -287,15 +300,15 @@ func (t tally) sample() string {
 	return fmt.Sprintf("Stories checked: %d, finished: %d. Criteria checked: %d, could not be told: %d.", t.checked, t.finished, t.met+t.unmet+t.untold, t.untold)
 }
 
-func (k *kept) count(r *record, it *engine.Item, queued bool) {
-	fault := k.fault(it)
-	if fault && (!it.Ended || k.finished(it)) {
-		r.of(it.Raised.At).raised++
-		if s := r.slot(it.Raised.At); s != nil {
+func (k *kept) count(r *record, it store.StateFigure, queued bool) {
+	fault, finished := k.fault(it.Category), k.ends(it.Ended, it.Stands)
+	if fault && (!it.Ended || finished) {
+		r.of(it.Raised).raised++
+		if s := r.slot(it.Raised); s != nil {
 			s.raised++
 		}
 	}
-	if !k.finished(it) {
+	if !finished {
 		return
 	}
 	t := r.of(it.Entered)
@@ -305,12 +318,12 @@ func (k *kept) count(r *record, it *engine.Item, queued bool) {
 		s.finished++
 	}
 	if s != nil || r.before.holds(it.Entered) {
-		if len(k.breaches(it)) == 0 {
+		if !it.Breached {
 			t.complied++
 		} else if s != nil {
 			r.strays = append(r.strays, it)
 		}
-		if len(k.helped(it)) == 0 {
+		if !slices.ContainsFunc(it.Visited, func(step string) bool { return slices.Contains(k.rules().Rules.Help, step) }) {
 			t.unaided++
 		} else if s != nil {
 			r.aided = append(r.aided, it)
@@ -323,12 +336,12 @@ func (k *kept) count(r *record, it *engine.Item, queued bool) {
 		t.leads = append(t.leads, it.Entered.Sub(it.First))
 	}
 	if fault {
-		t.restores = append(t.restores, it.Entered.Sub(it.Raised.At))
+		t.restores = append(t.restores, it.Entered.Sub(it.Raised))
 	}
 }
 
 func (k *kept) helped(it *engine.Item) (all []string) {
-	way := k.ways[it.ID]
+	way := k.side(it.ID).ways
 	for i, v := range way {
 		if v.Skipped || !slices.Contains(k.rules().Rules.Help, v.Step) || i > 0 && way[i-1].Step == v.Step {
 			continue
@@ -467,7 +480,7 @@ func (k *kept) standings() map[string]standing {
 		} else {
 			s.works++
 		}
-		if k.fault(e.it) {
+		if k.fault(e.it.Category) {
 			s.faults++
 		}
 		all[k.home(e.it.Repository)] = s
@@ -612,11 +625,15 @@ func (p page) unmet(of *record, q url.Values) field {
 	list.at = "#unmet"
 	bugs := map[string][]chip{}
 	if tag := p.kept.check().Bug; tag != "" {
-		for _, id := range p.kept.state.Order {
-			it := p.kept.state.Items[id]
-			if !aStory(it) {
-				continue
-			}
+		var tags []string
+		for _, u := range shown {
+			tags = append(tags, tag+":"+u.story.ID+"/"+u.Name)
+		}
+		ids, err := p.kept.stock.Tagged(tags)
+		p.kept.fails(err)
+		p.kept.meets(ids...)
+		for _, id := range ids {
+			it := p.kept.small(id)
 			for _, name := range it.Tags {
 				if of, ok := strings.CutPrefix(name, tag+":"); ok {
 					bugs[of] = append(bugs[of], chip{Href: p.Story(id), Text: cmp.Or(it.Title, id)})
@@ -630,8 +647,8 @@ func (p page) unmet(of *record, q url.Values) field {
 	return list
 }
 
-func lastFirst(all []*engine.Item) {
-	slices.SortFunc(all, func(a, b *engine.Item) int {
+func lastFirst(all []store.StateFigure) {
+	slices.SortFunc(all, func(a, b store.StateFigure) int {
 		return cmp.Or(b.Entered.Compare(a.Entered), cmp.Compare(a.ID, b.ID))
 	})
 }
@@ -640,13 +657,21 @@ func (p page) listed(it *engine.Item, notes []string) point {
 	return point{Href: p.Story(it.ID), Text: cmp.Or(it.Title, it.ID), Note: strings.Join(notes, "; ")}
 }
 
+func (k *kept) figured(all []store.StateFigure) []*engine.Item {
+	var ids []string
+	for _, one := range all {
+		ids = append(ids, one.ID)
+	}
+	return k.items(ids...)
+}
+
 func (p page) strays(of *record, q url.Values) field {
 	lastFirst(of.strays)
 	strays := field{Label: "Did not comply"}
-	var shown []*engine.Item
+	var shown []store.StateFigure
 	shown, strays.part = cut(of.strays, some, q, "strays")
 	strays.at = "#strays"
-	for _, it := range shown {
+	for _, it := range p.kept.figured(shown) {
 		strays.List = append(strays.List, p.listed(it, missing(p.kept.breaches(it))))
 	}
 	return strays
@@ -674,10 +699,10 @@ func past(of *record, q url.Values) field {
 	return f
 }
 
-func (p page) aided(all []*engine.Item) field {
+func (p page) aided(all []store.StateFigure) field {
 	lastFirst(all)
 	aided := field{Label: "Had help"}
-	for _, it := range all[:min(newest, len(all))] {
+	for _, it := range p.kept.figured(all[:min(newest, len(all))]) {
 		aided.List = append(aided.List, p.listed(it, p.kept.helped(it)))
 	}
 	if rest := len(all) - newest; rest > 0 {

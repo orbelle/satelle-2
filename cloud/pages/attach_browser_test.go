@@ -49,7 +49,7 @@ type sheet struct {
 func (w *world) keeps() {
 	open := site
 	open.Files = true
-	w.handler = pages.New(w.source, open, pages.Kept)
+	w.serve(open)
 	w.source.beat(cloud.Host{ID: 1, Machine: "attic", Prime: true, Seen: time.Now(), Attachments: true})
 }
 

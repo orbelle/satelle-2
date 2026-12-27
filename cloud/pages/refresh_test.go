@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
-	"github.com/orbelle/satelle/v2/cloud/pages"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/internal/browsertest"
 	"github.com/orbelle/satelle/v2/web/assets"
@@ -179,7 +178,7 @@ func (w *world) nextSession() {
 		l.Account.Form = "token of the next session"
 		return l
 	}
-	w.handler = pages.New(w.source, site, pages.Kept)
+	w.serve(site)
 }
 
 func TestEveryPageOfAFactoryHasTheBarAC1(t *testing.T) {
@@ -743,7 +742,7 @@ func TestTheNumbersOfActiveFollowARefresh(t *testing.T) {
 func TestTheListOfFactoriesIsFetchedOnlyWhenATileChanged(t *testing.T) {
 	t.Parallel()
 	w := filled(t)
-	w.source.factories = append(w.source.factories, pages.Factory{ID: "fac_2", Name: "Bindery"})
+	w.beside("fac_2", "Bindery")
 	scribe := cloud.Agent{Name: "scribe", Program: "quill", Model: "goose", State: cloud.Working, Checked: time.Now()}
 	nuc := cloud.Host{ID: 4, Machine: "nuc", Serves: true, Seen: time.Now(), Agents: []cloud.Agent{scribe}, Offer: offers("2.3.32", "0123abcd", 6, 6, "")}
 	w.source.beat(nuc)
@@ -760,7 +759,7 @@ func TestTheListOfFactoriesIsFetchedOnlyWhenATileChanged(t *testing.T) {
 			t.Errorf("%s: the list asks for %q, and not %q", what, got, want)
 		}
 	}
-	read := w.source.calls
+	read := w.source.read
 	asks("nothing new", "changes")
 	d.change(func() {
 		beat := nuc
@@ -772,8 +771,8 @@ func TestTheListOfFactoriesIsFetchedOnlyWhenATileChanged(t *testing.T) {
 		w.source.beat(beat)
 	})
 	asks("a beat with a new check of an agent", "changes")
-	if w.source.calls != read {
-		t.Errorf("with nothing new the ledgers were read %d times", w.source.calls-read)
+	if w.source.read != read {
+		t.Errorf("with nothing new the ledgers were read %d times", w.source.read-read)
 	}
 	d.change(func() { w.must(w.book.Move("sto_1", "binned", "", "no", patron)) })
 	asks("an event", "changes page")
@@ -791,8 +790,8 @@ func TestTheListOfFactoriesIsFetchedOnlyWhenATileChanged(t *testing.T) {
 	asks("a machine that serves no more", "changes page")
 	d.is("a machine that serves no more", same+" && tiles.every(e => e.innerText.includes('no machine'))")
 	d.change(func() {
-		w.source.factories = slices.Insert(slices.Clone(w.source.factories), 0, pages.Factory{ID: "fac_3", Name: "Archive"})
-		w.source.events["fac_3"] = nil
+		w.beside("fac_3", "Archive")
+		w.source.factories = append(w.source.factories[2:], w.source.factories[:2]...)
 	})
 	asks("a factory that joins", "changes page")
 	d.is("a factory that joins", same+" && document.querySelector('.tile h2').textContent === 'Archive'")

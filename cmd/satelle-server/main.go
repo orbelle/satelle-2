@@ -6,7 +6,6 @@ import (
 	"maps"
 	"os"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -16,7 +15,6 @@ import (
 	"github.com/orbelle/satelle/v2/cloud/github"
 	"github.com/orbelle/satelle/v2/cloud/machine"
 	"github.com/orbelle/satelle/v2/cloud/oidc"
-	"github.com/orbelle/satelle/v2/cloud/pages"
 	"github.com/orbelle/satelle/v2/cloud/post"
 	"github.com/orbelle/satelle/v2/cloud/service"
 	"github.com/orbelle/satelle/v2/cloud/slack"
@@ -33,7 +31,6 @@ const (
 	hubSetting   = "SATELLE_SERVER_HUB_URL"
 	hubLogin     = "SATELLE_SERVER_HUB_LOGIN"
 	hubPassword  = "SATELLE_SERVER_HUB_PASSWORD"
-	keptSetting  = "SATELLE_SERVER_KEPT_MB"
 	mailKey      = "SATELLE_SERVER_RESEND_KEY"
 	mailSecret   = "SATELLE_SERVER_RESEND_WEBHOOK_SECRET"
 	mailDomain   = "SATELLE_SERVER_MAIL_DOMAIN"
@@ -106,7 +103,6 @@ With this one as well, labelled issues become requests of the factories:
 
 These have a default:
 
-  SATELLE_SERVER_KEPT_MB             the most memory, in MB, for the factories whose pages were opened, 384 when it is not set; the one used longest ago goes first
   SATELLE_SERVER_RESEND_URL          the address of the API of Resend, https://api.resend.com when it is not set
   SATELLE_SERVER_SLACK_URL           the address of Slack, ` + slack.Site + ` when it is not set
   SATELLE_SERVER_GITHUB_URL          the address of GitHub, ` + github.Site + ` when it is not set
@@ -155,7 +151,7 @@ func contents(s *service.Service) (*blob.Store, error) {
 
 func open(ctx context.Context, s *service.Service) (service.Work, error) {
 	var none service.Work
-	c := web.Config{Version: Version, Kept: pages.Kept}
+	c := web.Config{Version: Version}
 	var setup store.Setup
 	var issuer, client, secret string
 	for _, setting := range []struct {
@@ -194,13 +190,6 @@ func open(ctx context.Context, s *service.Service) (service.Work, error) {
 		if strings.ContainsFunc(setup.HubPassword, func(r rune) bool { return r < ' ' || r > '~' }) {
 			return none, fmt.Errorf("%s may hold only printable ASCII", hubPassword)
 		}
-	}
-	if value := os.Getenv(keptSetting); value != "" {
-		most, err := strconv.ParseInt(value, 10, 32)
-		if err != nil || most < 1 {
-			return none, fmt.Errorf("%s is not a number of MB: %q", keptSetting, value)
-		}
-		c.Kept = most << 20
 	}
 	mail, hasMail, err := mailSettings(s)
 	if err != nil {
