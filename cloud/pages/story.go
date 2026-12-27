@@ -149,17 +149,26 @@ func story(k *kept, r *http.Request) (string, any, bool) {
 		}
 		t.Gates = append(t.Gates, g)
 	}
-	events := slices.Clone(k.log[it.ID])
-	slices.Reverse(events)
+	log := slices.Clone(k.log[it.ID])
+	slices.Reverse(log)
 	q := r.URL.Query()
 	t.Carries, t.Carried = cut(it.Carries, some, q, "carried")
 	open, _ := strconv.ParseUint(q.Get("event"), 10, 64)
 	q.Del("event")
-	if i := slices.IndexFunc(events, func(e ledger.Event) bool { return e.Sequence == open }); i >= 0 {
+	if i := slices.IndexFunc(log, func(s noted) bool { return s.sequence == open }); i >= 0 {
 		q.Set("page", strconv.Itoa(i/rows+1))
 	}
-	events, t.part = cut(events, rows, q, "page")
+	log, t.part = cut(log, rows, q, "page")
 	t.at = "#ledger"
+	var shown, also []uint64
+	for _, s := range log {
+		shown = append(shown, s.sequence)
+	}
+	events := k.events(it.ID, shown...)
+	for _, e := range events {
+		also = append(also, refers(e)...)
+	}
+	k.events(it.ID, also...)
 	for _, e := range events {
 		t.Ledger = append(t.Ledger, k.entryOf(e, e.Sequence == open))
 	}

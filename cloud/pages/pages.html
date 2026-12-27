@@ -624,7 +624,8 @@
 {{range .Gates}}<tr><td>{{.Name}}</td><td data-label="Judged by">{{.Who}}</td><td data-label="Verdict">{{.Verdict}}</td><td class="text" data-label="Reason">{{.Reason}}</td><td data-label="When">{{template "time" .At}}</td></tr>
 {{end}}</tbody></table>{{else}}<p class="empty">No gate has judged it.</p>{{end}}</section>
 <section class="panel" id="ledger"><h2>Ledger <span class="count">{{.Count}}</span></h2>
-<table class="grid-table stack">
+{{if $page.Unread}}<p class="empty">The history of this item cannot be read now. Open the page again in a moment.</p>
+{{end}}<table class="grid-table stack">
 <thead><tr><th scope="col">Event</th><th scope="col">When</th><th scope="col">By</th><th scope="col">Step</th><th scope="col">What</th><th scope="col">Reason</th></tr></thead>
 <tbody>
 {{range .Ledger}}<tr id="e{{.Sequence}}"><td>{{if .Detail}}<a href="{{$content.Closes .Sequence}}" aria-expanded="true" aria-label="Close event {{.Sequence}}">{{.Sequence}}</a>{{else}}<a href="{{$content.Opens .Sequence}}" aria-expanded="false" aria-label="Open event {{.Sequence}}">{{.Sequence}}</a>{{end}}</td><td>{{template "time" .At}}</td><td data-label="By">{{.Actor}}</td><td data-label="Step">{{.Station}}</td><td>{{.Did}}</td><td class="text" data-label="Reason">{{.Reason}}{{template "came" ($page.Came .)}}</td></tr>

@@ -2,6 +2,7 @@ package pages_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -141,7 +142,7 @@ func (w *world) reads(path string) int {
 }
 
 func TestWhatIsKeptHasALimitAndTheOneUsedLongestAgoGoesFirstAC6(t *testing.T) {
-	const all, most = 4000, 32 << 20
+	const all, most = 4000, 2 << 20
 	w := newWorld(t)
 	w.long(all)
 	paths := w.factories(10)
@@ -161,10 +162,62 @@ func TestWhatIsKeptHasALimitAndTheOneUsedLongestAgoGoesFirstAC6(t *testing.T) {
 func TestAFactoryLargerThanTheLimitIsShownAndNotKeptAC6(t *testing.T) {
 	w := newWorld(t)
 	w.long(1000)
-	w.handler = pages.New(w.source, site, 1<<20)
+	w.handler = pages.New(w.source, site, 128<<10)
 	for range 2 {
 		if n := w.reads("/f/fac_1/"); n != 1000 {
 			t.Errorf("AC6: a page of a factory that is too large read %d events", n)
 		}
+	}
+}
+
+func TestAnAnswerNamesItsQuestionFromAnOlderPage(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	action := w.asks("sto_1", choosing)
+	for i := range 110 {
+		w.must(w.book.Describe("sto_1", "verse", []string{fmt.Sprint(i)}, patron))
+	}
+	w.must(w.book.Reply(action, "2", "", patron))
+	body := w.page("/f/fac_1/stories/sto_1")
+	if strings.Contains(body, fmt.Sprintf(`id="e%d"`, action)) {
+		t.Fatal("the question is on the page of its answer")
+	}
+	w.has("the first page", words(body), fmt.Sprintf("answered action %d, Which ink: 2: Blue", action))
+}
+
+func TestAnItemWhoseHistoryCannotBeReadSaysSoAndTheOtherPagesWork(t *testing.T) {
+	t.Parallel()
+	const unread = "The history of this item cannot be read now."
+	w := newWorld(t)
+	action := w.asks("sto_1", choosing)
+	w.must(w.book.Reply(action, "2", "", patron))
+	w.create("sto_2", engine.Created{Title: "Ode"})
+	w.finish(w.start("sto_2"), engine.Failed, "it does not scan", machine)
+	if body := w.page("/f/fac_1/stories/sto_2"); strings.Contains(body, unread) {
+		t.Errorf("a history that was read is said to be unread:\n%s", body)
+	}
+	w.source.unpicked = errors.New("the database is away")
+	w.shows("/f/fac_1/stories/sto_2", "Ode", "worthy", "it does not scan", unread)
+	for _, path := range []string{home, needs, listed, performance} {
+		w.hides(path, unread)
+	}
+	if got := w.get(fmt.Sprintf("%s/sto_1/%d", needs, action)); got.Code != http.StatusServiceUnavailable || !strings.Contains(got.Body.String(), unread) {
+		t.Errorf("the page of a closed question answers %d:\n%s", got.Code, got.Body)
+	}
+	if _, err := w.answers().Story(t.Context(), "fac_1", "sto_2", 1, 1, 1); err == nil || !strings.Contains(err.Error(), unread) {
+		t.Errorf("an AI client is told %v", err)
+	}
+	w.source.unpicked = nil
+	w.hides("/f/fac_1/stories/sto_2", unread)
+}
+
+func TestAMachineGetsEveryEventOfALongHistoryInOrder(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.long(250)
+	found, err := w.answers().Item(t.Context(), "sto_1", func(_ string, err error) { t.Error(err) })
+	w.must(err)
+	if len(found) != 1 || !slices.Equal(found[0].Log, w.source.events["fac_1"][1:]) {
+		t.Errorf("the log of a history of 249 events is given as %+v", found)
 	}
 }

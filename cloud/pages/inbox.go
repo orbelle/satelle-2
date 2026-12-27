@@ -67,17 +67,8 @@ func (k *kept) class(it *engine.Item) string {
 	if in == nil || in.Class == "" {
 		return ""
 	}
-	for _, e := range slices.Backward(k.log[it.ID]) {
-		if e.Subject != it.ID || e.Operation != engine.OpFinished || e.Station != in.Class {
-			continue
-		}
-		s := read(e)
-		if s.Gate == "" && (s.Verdict == string(engine.Passed) || s.Verdict == string(engine.Failed)) {
-			first, _, _ := strings.Cut(strings.TrimSpace(s.Reason), "\n")
-			return strings.TrimSpace(first)
-		}
-	}
-	return ""
+	first, _, _ := strings.Cut(strings.TrimSpace(read(k.event(it.ID, k.facts.classes[station{it.ID, in.Class}])).Reason), "\n")
+	return strings.TrimSpace(first)
 }
 
 func inbox(k *kept, r *http.Request) (string, any, bool) {

@@ -93,11 +93,15 @@ func (w *world) breaches(id string, events []ledger.Event) []Breach {
 		it := state.Items[e.Subject]
 		return e.Subject != id && (it == nil || !it.IsTask())
 	})
-	return applied.Breaches(id, mine, func(answer uint64) bool {
+	trail := NewTrail(id)
+	for _, e := range mine {
 		gate := ""
-		w.must(with(events[answer-1], func(v Result) { gate = v.Gate }))
-		return events[answer-1].Actor == owner.Name || applied.Answers(events[answer-1], applied.set(state.Items[id].Version).Gates[gate])
-	})
+		if e.Operation == OpFinished {
+			w.must(with(e, func(v Result) { gate = v.Gate }))
+		}
+		trail.Follow(applied, e, e.Actor == owner.Name || applied.Answers(e, applied.set(state.Items[id].Version).Gates[gate]))
+	}
+	return trail.Breaches()
 }
 
 type retold struct {
@@ -263,7 +267,11 @@ func TestEachKindOfBreachIsFoundInTheEvents(t *testing.T) {
 	applied, _ := sung.fold()
 	events := slices.Clone(sung.store.events)
 	events[len(events)-1].Evidence = "{"
-	if got := applied.Breaches("sto_1", events, func(uint64) bool { return true }); len(got) != 1 || got[0].Step != "coda" || !strings.Contains(got[0].Missing, "cannot be read") {
+	trail := NewTrail("sto_1")
+	for _, e := range events {
+		trail.Follow(applied, e, true)
+	}
+	if got := trail.Breaches(); len(got) != 1 || got[0].Step != "coda" || !strings.Contains(got[0].Missing, "cannot be read") {
 		t.Errorf("an event that cannot be read is found as %+v", got)
 	}
 }

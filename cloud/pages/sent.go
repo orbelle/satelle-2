@@ -121,7 +121,10 @@ func (p page) pending(e placed) (sent, bool) {
 		return sent{}, false
 	}
 	for _, a := range p.of(e.about()) {
-		if s := p.sent(a); homeward(a.What) && !replies(a) && s.State == stateWaits {
+		if !homeward(a.What) || replies(a) {
+			continue
+		}
+		if s := p.sent(a); s.State == stateWaits {
 			return s, true
 		}
 	}

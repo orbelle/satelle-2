@@ -449,3 +449,26 @@ func TestALedgerIsReadFromEitherEndWithinItsSpanByItsAccountAlone(t *testing.T) 
 		t.Errorf("another account is answered %v", err)
 	}
 }
+
+func TestEventsArePickedByNumberByTheirAccountAlone(t *testing.T) {
+	t.Parallel()
+	s := open(t)
+	ann, _ := s.ann(t)
+	var bob int64
+	must(t, connect(t, s.Owner).QueryRow(t.Context(), "INSERT INTO cloud.accounts (namespace, subject, email, principal) VALUES ('stand-in', 'sub-bob', 'bob@example.com', 'bob') RETURNING id").Scan(&bob))
+	events := cloudtest.Ledger(6, "{}")
+	anns := s.host(t, ann)
+	_, err := s.hub.Join(t.Context(), anns, "trial", events[0], "")
+	must(t, err)
+	_, err = s.hub.Add(t.Context(), anns, "trial", 0, events)
+	must(t, err)
+	if got, err := s.server.Picked(t.Context(), ann, "trial", []uint64{5, 2, 3}); err != nil || !slices.Equal(got, []ledger.Event{events[1], events[2], events[4]}) {
+		t.Errorf("events 5, 2 and 3 are read as %+v: %v", got, err)
+	}
+	if got, err := s.server.Picked(t.Context(), ann, "trial", []uint64{2, 7}); err == nil {
+		t.Errorf("a number that is not there gives %+v and no error", got)
+	}
+	if got, err := s.server.Picked(t.Context(), bob, "trial", []uint64{2}); !errors.Is(err, cloud.ErrNotFound) {
+		t.Errorf("another account reads %+v: %v", got, err)
+	}
+}

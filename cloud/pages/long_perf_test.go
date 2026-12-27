@@ -18,7 +18,7 @@ func heap() uint64 {
 }
 
 func TestTheMemoryOfWhatIsKeptStaysUnderItsLimitAC6(t *testing.T) {
-	const most = 32 << 20
+	const most = 4 << 20
 	w := newWorld(t)
 	w.long(4000)
 	paths := w.factories(10)
