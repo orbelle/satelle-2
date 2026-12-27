@@ -399,7 +399,7 @@ func TestAVersionIsShownOnlyWhereItDiffersAC3(t *testing.T) {
 		}
 	}
 	w.source.hosts[1].Offer = json.RawMessage(`{"items":2,"runs":{"version":"2.3.31","commit":"fedc3210","build":"release","unread":"the applied commit 0123","stays":"the disk is full"}}`)
-	w.has("AC3: the open row", w.opened("machine-7"), "it does not follow the prime: the disk is full", "Takes less it runs satelle 2.3.31 commit fedc3210 release, which cannot read the applied commit 0123")
+	w.has("AC3: the open row", w.opened("machine-7"), "it does not follow the orchestrator: the disk is full", "Takes less it runs satelle 2.3.31 commit fedc3210 release, which cannot read the applied commit 0123")
 }
 
 func TestAnAgentHasOneStateOverAllMachinesAC4(t *testing.T) {
@@ -466,6 +466,45 @@ func TestAnAgentHasOneStateOverAllMachinesAC4(t *testing.T) {
 	}
 	w.source.hosts = nil
 	w.has("AC4: with no machine", w.page(home+"agents")+w.page(home+"machines"), "No agent is known yet.", "No machine has been seen yet.")
+}
+
+func TestAnAgentSaysWhereItsFallbackDoesItsWork(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+	told := func(name, state, reason string) cloud.Agent {
+		return cloud.Agent{Name: name, Program: "quill", Model: "goose", State: state, Reason: reason, Checked: now.Add(-2*time.Hour - 10*time.Second)}
+	}
+	scribe := func(state, reason string) cloud.Agent {
+		a := told("scribe", state, reason)
+		a.Fallback = "spare"
+		return a
+	}
+	const signIn, does = "please sign in", "its fallback spare does its work here: "
+	out, absent := scribe(cloud.Failing, signIn), scribe(cloud.Failing, cloud.NotInstalled("quill"))
+	works, broken, full := scribe(cloud.Working, ""), scribe(cloud.Failing, "no ink"), scribe(cloud.AtLimit, "enough")
+	full.Until = now.Add(time.Hour)
+	limit := "at its limit until " + full.Until.UTC().Format("2006-01-02 15:04") + " UTC: enough"
+	spare, spent := told("spare", cloud.Working, ""), told("spare", cloud.Failing, "no ink")
+	w := newWorld(t)
+	for name, c := range map[string]struct {
+		first, second, other cloud.Agent
+		state, one, two      string
+	}{
+		"it stands in on each machine":          {out, absent, spare, "fallback does its work", does + signIn, does + "quill is not installed on this machine"},
+		"one machine is at its limit":           {full, out, spare, "fallback does its work", limit, does + signIn},
+		"one machine works":                     {works, out, spare, "works on some", "works", does + signIn},
+		"one failure is not for the fallback":   {out, broken, spare, "fails", does + signIn, "fails: no ink"},
+		"the fallback fails on one machine too": {out, out, spent, "fails", does + signIn, "fails: " + signIn},
+	} {
+		w.source.hosts = []cloud.Host{
+			{ID: 1, Machine: "m1", Prime: true, Serves: true, Agents: []cloud.Agent{c.first, spare}},
+			{ID: 2, Machine: "m2", Serves: true, Agents: []cloud.Agent{c.second, c.other}},
+		}
+		if got := w.closed("agent-scribe"); got != "scribe "+c.state+" m1 , m2 quill goose" {
+			t.Errorf("%s: the row is %q, and does not say %s", name, got, c.state)
+		}
+		w.has(name, w.opened("agent-scribe"), "State "+c.state+" Program", "m1 "+c.one+", checked 2h 0m ago", "m2 "+c.two+", checked 2h 0m ago")
+	}
 }
 
 func TestAC6ThePageShowsTheLevelBesideTheModel(t *testing.T) {

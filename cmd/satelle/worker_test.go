@@ -19,7 +19,6 @@ import (
 	"slices"
 	"strings"
 	"sync/atomic"
-	"syscall"
 	"testing"
 	"time"
 
@@ -42,11 +41,11 @@ func TestWorkerRefusesWhatItCannotDo(t *testing.T) {
 		w.refused("is not the ssh name of a machine", "worker", name)
 	}
 	w.refused("is run over ssh by satelle worker MACHINE", "worker", "--here")
-	const neither = "a worker cannot start: neither SATELLE_AGENT_SIGNIN_KEY nor a pass on the standard input was given; set SATELLE_FACTORY, SATELLE_FACTORY_URL, SATELLE_SERVER"
-	w.refused(neither, "worker", "--start")
+	const needs = "a worker cannot start: it needs a key in SATELLE_AGENT_SIGNIN_KEY; set SATELLE_FACTORY, SATELLE_FACTORY_URL, SATELLE_SERVER"
+	w.refused(needs, "worker", "--start")
 	plain := w.env
 	w.env = append(slices.Clone(plain), "SATELLE_AGENT_SIGNIN_PASS=a-pass-in-the-environment")
-	w.refused(neither, "worker", "--start")
+	w.refused(needs, "worker", "--start")
 	w.env = append(slices.Clone(plain), "SATELLE_AGENT_SIGNIN_KEY=a-key")
 	w.refused("a worker cannot start: set SATELLE_FACTORY, SATELLE_FACTORY_URL, SATELLE_SERVER", "worker", "--start")
 	for _, port := range []string{"x", "0", "65536"} {
@@ -59,22 +58,24 @@ func TestWorkerRefusesWhatItCannotDo(t *testing.T) {
 	}
 	for _, known := range []string{"dedicated", "balanced", "off", ""} {
 		w.env = append(slices.Clone(plain), "SATELLE_MACHINE_TYPE="+known)
-		w.refused(neither, "worker", "--start")
+		w.refused(needs, "worker", "--start")
+	}
+	w.env = append(slices.Clone(plain), "SATELLE_CAN_RUN= , ")
+	w.refused(`a worker cannot start: SATELLE_CAN_RUN is " , ", which names no role`, "worker", "--start")
+	for _, roles := range []string{"", "tester", "tester, worker"} {
+		w.env = append(slices.Clone(plain), "SATELLE_CAN_RUN="+roles)
+		w.refused(needs, "worker", "--start")
 	}
 	w.env = plain
 	given := w.command("worker", "--start")
 	given.Stdin = strings.NewReader("\na-pass-on-the-input\n")
-	if said, err := given.CombinedOutput(); err == nil || strings.TrimSpace(string(said)) != "satelle: a worker cannot start: set SATELLE_FACTORY, SATELLE_FACTORY_URL, SATELLE_REMOTE, SATELLE_SERVER" {
+	if said, err := given.CombinedOutput(); err == nil || strings.TrimSpace(string(said)) != "satelle: "+needs {
 		t.Errorf("with a pass and nothing else it says %v:\n%s", err, said)
 	}
 	w.env = append(slices.Clone(plain), "SATELLE_DOES=work", "SATELLE_AGENT_SIGNIN_KEY=a-key")
 	w.refused(`a worker cannot start: SATELLE_DOES is "work", and it can only be lead`, "worker", "--start")
 	w.env = append(slices.Clone(plain), "SATELLE_DOES=lead")
-	leads := w.command("worker", "--start")
-	leads.Stdin = strings.NewReader("a-pass-on-the-input\n")
-	if said, err := leads.CombinedOutput(); err == nil || strings.TrimSpace(string(said)) != "satelle: a worker cannot start: a pass signs in only for work and cannot lead, so SATELLE_DOES=lead needs SATELLE_AGENT_SIGNIN_KEY" {
-		t.Errorf("with a pass and told to lead it says %v:\n%s", err, said)
-	}
+	w.refused(needs, "worker", "--start")
 	w.env = plain
 	out, err := w.run("worker", "nuc")
 	if err == nil {
@@ -317,6 +318,9 @@ func TestEachAgentIsCheckedAsTheServiceRunsIt(t *testing.T) {
 	for name, fallback := range map[string]string{"signed-out-spared": "keyed", "signed-out-left": "gone"} {
 		agents += fmt.Sprintf("[agents.%s]\nprogram = \"agy\"\nmodel = %q\nfamily = \"one\"\nlimit = \"60s\"\nfallback = %q\n", name, name, fallback)
 	}
+	for name, fallback := range map[string]string{"gone-spared": "keyed", "gone-left": "signed-out"} {
+		agents += fmt.Sprintf("[agents.%s]\nprogram = \"grok\"\nmodel = %q\nfamily = \"one\"\nlimit = \"60s\"\nfallback = %q\n", name, name, fallback)
+	}
 	r := newReleaseWorld(t, agents)
 	until := time.Now().Add(3 * time.Hour).Truncate(time.Second)
 	r.there("limits/limited", fmt.Sprint(until.Unix()))
@@ -327,13 +331,15 @@ func TestEachAgentIsCheckedAsTheServiceRunsIt(t *testing.T) {
 	shell := filepath.Join(r.home, "shell")
 	r.tells(out, "ok     agent keyed: works\n",
 		"ok     agent limited: works, and is at its limit until "+until.Local().Format(time.DateTime)+"\n",
-		"fault  agent gone: grok is missing\n       fix: ssh -t nuc 'curl -fsSL https://x.ai/cli/install.sh | bash'\n",
+		"fault  agent gone: grok is not installed\n       fix: ssh -t nuc 'curl -fsSL https://x.ai/cli/install.sh | bash'\n",
+		"ok     agent gone-spared: grok is not installed, and its fallback keyed does its work here\n",
+		"fault  agent gone-left: grok is not installed\n",
 		"fault  agent signed-out: agy is not signed in: ", "fix: ssh -t nuc 'systemd-run --user --pty --quiet "+shell+` -lic '\''agy login'\'''`+"\n",
 		"fault  agent outside: agy does not trust the folder "+r.root()+": ", "fix: satelle worker nuc --trust\n",
 		"ok     agent signed-out-spared: agy is not signed in, and its fallback keyed does its work here\n",
 		"fault  agent signed-out-left: agy is not signed in: ",
 		"ok     worker: ")
-	if n := strings.Count(out, " agent "); n != 7 {
+	if n := strings.Count(out, " agent "); n != 9 {
 		t.Errorf("AC3: %d agents are named:\n%s", n, out)
 	}
 	asked := func(model string) int {
@@ -544,28 +550,21 @@ func TestAWrongKeyIsNamed(t *testing.T) {
 	stranger := base64.StdEncoding.EncodeToString([]byte(rand.Text() + "012345"))
 	from := w.factory
 	w.factory = w.stage
-	named := func(value string, in io.Reader, more ...string) {
-		t.Helper()
-		cmd := w.command("worker", "--start")
-		cmd.Env = append(append(slices.Clone(cmd.Env), "SATELLE_SERVER="+server.URL, "SATELLE_FACTORY="+filepath.Join(w.stage, "new"), "SATELLE_FACTORY_URL="+from), more...)
-		cmd.Stdin = in
-		p := testutil.Start(t, cmd)
-		defer p.Kill()
-		w.until("the log names the step and the cause", func() bool {
-			p.Alive()
-			return strings.Contains(p.Said(), "start: sign in failed, and is tried again in ") && strings.Contains(p.Said(), "the sign-in was refused")
-		})
-		w.until("status names the step and the cause", func() bool {
-			p.Alive()
-			return regexp.MustCompile(`this machine still starts: sign in\nthat failed, and is tried again: .*the sign-in was refused`).MatchString(w.ok("status"))
-		})
-		if strings.Contains(p.Said(), value) || exists(filepath.Join(w.stage, "new")) {
-			t.Errorf("AC4: it says what it signs in with, or goes on without a sign-in:\n%s", p.Said())
-		}
+	cmd := w.command("worker", "--start")
+	cmd.Env = append(slices.Clone(cmd.Env), "SATELLE_SERVER="+server.URL, "SATELLE_FACTORY="+filepath.Join(w.stage, "new"), "SATELLE_FACTORY_URL="+from, "SATELLE_AGENT_SIGNIN_KEY="+stranger)
+	p := testutil.Start(t, cmd)
+	defer p.Kill()
+	w.until("the log names the step and the cause", func() bool {
+		p.Alive()
+		return strings.Contains(p.Said(), "start: sign in failed, and is tried again in ") && strings.Contains(p.Said(), "the sign-in was refused")
+	})
+	w.until("status names the step and the cause", func() bool {
+		p.Alive()
+		return regexp.MustCompile(`this machine still starts: sign in\nthat failed, and is tried again: .*the sign-in was refused`).MatchString(w.ok("status"))
+	})
+	if strings.Contains(p.Said(), stranger) || exists(filepath.Join(w.stage, "new")) {
+		t.Errorf("it says what it signs in with, or goes on without a sign-in:\n%s", p.Said())
 	}
-	named(stranger, nil, "SATELLE_AGENT_SIGNIN_KEY="+stranger)
-	const pass = "a-pass-that-is-not-good"
-	named(pass, w.open(pass+"\n"), "SATELLE_REMOTE=rem_1")
 }
 
 func TestAContainerWhosePersonMayNotManageSaysSoAndDoesNotLead(t *testing.T) {
@@ -597,39 +596,5 @@ func TestAContainerWhosePersonMayNotManageSaysSoAndDoesNotLead(t *testing.T) {
 	defer c.mu.Unlock()
 	if c.prime != 0 {
 		t.Errorf("machine %d is prime", c.prime)
-	}
-}
-
-func (w *world) open(said string) (in *os.File) {
-	w.t.Helper()
-	in, on, err := os.Pipe()
-	w.must(err)
-	w.t.Cleanup(func() { on.Close(); in.Close() })
-	_, err = on.WriteString(said)
-	w.must(err)
-	return in
-}
-
-func TestAWorkerThatWaitsForItsPassEndsWhenItIsStopped(t *testing.T) {
-	t.Parallel()
-	w := newWorld(t)
-	w.factory = w.stage
-	in, on, err := os.Pipe()
-	w.must(err)
-	defer on.Close()
-	cmd := w.command("worker", "--start")
-	cmd.Stdin = in
-	p := testutil.Start(t, cmd)
-	w.must(in.Close())
-	w.must(on.SetWriteDeadline(time.Now().Add(testutil.Patience)))
-	const moreThanAPipeHolds = 1 << 20
-	if _, err := on.WriteString(strings.Repeat("\n", moreThanAPipeHolds)); err != nil {
-		t.Fatalf("it does not read its input: %v\n%s", err, p.Said())
-	}
-	p.Alive()
-	w.must(p.Cmd.Process.Signal(syscall.SIGTERM))
-	w.until("it ends", p.Ended)
-	if err := p.Wait(); err != nil || p.Said() != "" {
-		t.Errorf("it was stopped while it waited: %v\n%s", err, p.Said())
 	}
 }

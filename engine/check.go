@@ -43,6 +43,7 @@ func Check(s *Set) (notes []string, err error) {
 	c.roles()
 	c.requests()
 	c.criteria()
+	c.canRun()
 	if len(c.faults) != 0 {
 		return c.notes, errors.New(strings.Join(c.faults, "\n"))
 	}
@@ -377,9 +378,12 @@ func (c *checker) labels(at string, labels []string, wait Duration) {
 	}
 	for _, label := range labels {
 		carries := func(has []string) bool { return slices.Contains(has, label) }
-		if !slices.ContainsFunc(slices.Collect(maps.Values(c.set.Remotes)), func(r Remote) bool { return carries(r.Labels) }) &&
-			!slices.ContainsFunc(slices.Collect(maps.Values(c.set.Machines)), carries) {
-			c.faults.add("%s: it names label %q, which no machine and no remote has", at, label)
+		switch {
+		case slices.ContainsFunc(slices.Collect(maps.Values(c.set.Machines)), carries):
+		case c.set.HadRemotes:
+			c.notes.add("%s: it names label %q, which no machine has: give it to one in %s", at, label, MachinesFile)
+		default:
+			c.faults.add("%s: it names label %q, which no machine has", at, label)
 		}
 	}
 }

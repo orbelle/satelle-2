@@ -2,11 +2,12 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/base64"
 	"errors"
 	"io"
 	"net"
 	"net/http"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -72,20 +73,13 @@ func TestAWorkerAnswersThatItIsWellWhileItsSignInIsTriedAgain(t *testing.T) {
 	server := newCloud(t)
 	from := w.factory
 	w.factory = w.stage
-	in, on, err := os.Pipe()
-	w.must(err)
-	defer on.Close()
-	defer in.Close()
+	stranger := base64.StdEncoding.EncodeToString([]byte(rand.Text() + "012345"))
 	p, address := w.answering(func() *exec.Cmd {
 		cmd := w.command("worker", "--start")
-		cmd.Env = append(slices.Clone(cmd.Env), "SATELLE_SERVER="+server.URL, "SATELLE_FACTORY="+filepath.Join(w.stage, "new"), "SATELLE_FACTORY_URL="+from, "SATELLE_REMOTE=rem_1")
-		cmd.Stdin = in
+		cmd.Env = append(slices.Clone(cmd.Env), "SATELLE_SERVER="+server.URL, "SATELLE_FACTORY="+filepath.Join(w.stage, "new"), "SATELLE_FACTORY_URL="+from, "SATELLE_AGENT_SIGNIN_KEY="+stranger)
 		return cmd
 	})
 	const signingIn = `{"phase":"signing in"}`
-	w.answersWith(address, http.StatusOK, signingIn)
-	_, err = on.WriteString("a-pass-that-is-not-good\n")
-	w.must(err)
 	w.until("the sign-in is tried again", func() bool {
 		p.Alive()
 		return strings.Contains(p.Said(), "start: sign in failed, and is tried again in ")
@@ -113,7 +107,7 @@ func TestAWorkerThatEndedByItselfAnswersAnErrorUntilItIsStopped(t *testing.T) {
 		status, said := answered(http.MethodGet, address+"/healthz")
 		return status == http.StatusServiceUnavailable && said == `{"phase":"ended"}`
 	})
-	w.tells(p.Said(), "a worker cannot start: neither SATELLE_AGENT_SIGNIN_KEY nor a pass on the standard input was given")
+	w.tells(p.Said(), "a worker cannot start: it needs a key in SATELLE_AGENT_SIGNIN_KEY")
 	w.must(p.Cmd.Process.Signal(syscall.SIGTERM))
 	var left *exec.ExitError
 	if err := p.Wait(); !errors.As(err, &left) || left.ExitCode() != 1 {

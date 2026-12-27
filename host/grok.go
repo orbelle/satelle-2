@@ -37,22 +37,25 @@ func grokTrusts(dir string) error {
 
 const (
 	grokLetters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
-	grokBegins  = grokLetters + "0123456789_. "
-	grokJoins   = ";&|<>$`\"'={}!\n\t"
+	grokBegins  = grokLetters + "0123456789_. '"
+	grokJoins   = ";&|<>$`\"={}!\n\t"
 )
 
-func grokOthers(texts ...string) (globs []string) {
+func grokOthers(reads, notes []string) (globs []string) {
 	follow := map[string]string{}
 	var begins []string
-	for _, text := range texts {
+	for i, text := range slices.Concat(reads, notes) {
 		for at := range len(text) + 1 {
 			if _, known := follow[text[:at]]; !known {
 				begins = append(begins, text[:at])
 			}
-			if at == len(text) {
-				follow[text] = grokLetters
-			} else {
+			switch {
+			case at < len(text):
 				follow[text[:at]] += text[at : at+1]
+			case i < len(reads):
+				follow[text] = grokLetters
+			default:
+				follow[text] = "'"
 			}
 		}
 	}
@@ -68,19 +71,24 @@ func grokOthers(texts ...string) (globs []string) {
 	return globs
 }
 
-func grokReads(reads []string) (args []string) {
+func grokLedger(reads, notes []string) (args []string) {
 	if len(reads) == 0 {
 		return nil
 	}
 	program, _, _ := strings.Cut(reads[0], " ")
 	base := filepath.Base(program)
-	var bare, second []string
+	var shortReads, shortNotes, second []string
 	for _, begins := range reads {
 		args = append(args, "--allow", "Bash("+begins+"["+grokLetters+"]*)")
 		short := base + strings.TrimPrefix(begins, program)
-		bare, second = append(bare, short), append(second, begins+"* *", short+"* *")
+		shortReads, second = append(shortReads, short), append(second, begins+"* *", short+"* *", begins+"*'*", short+"*'*")
 	}
-	for _, glob := range slices.Concat(grokOthers(bare...), []string{"* -*", base + "-*", "*[" + grokJoins + "]*"}, second) {
+	for _, begins := range notes {
+		args = append(args, "--allow", "Bash("+begins+"'*')")
+		short := base + strings.TrimPrefix(begins, program)
+		shortNotes, second = append(shortNotes, short), append(second, begins+"''", short+"''", begins+"'*'*'*", short+"'*'*'*")
+	}
+	for _, glob := range slices.Concat(grokOthers(shortReads, shortNotes), []string{"* -*", base + "-*", "*[" + grokJoins + "]*"}, second) {
 		args = append(args, "--deny", "Bash("+glob+")")
 	}
 	return args
@@ -117,7 +125,7 @@ var grok = adapter{
 				args = append(args, "--allow", "Read("+folder+"/**)")
 			}
 		}
-		return append(append(args, grokReads(s.reads)...), "--prompt-file", s.file)
+		return append(append(args, grokLedger(s.reads, s.notes)...), "--prompt-file", s.file)
 	},
 	out: func(line []byte, a *answer) {
 		m, blocks := readMessages(line, a, grokVerbs)

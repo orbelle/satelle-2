@@ -57,6 +57,8 @@ func TestWorkOfAnAgentThatIsNotSignedInGoesOnlyWhereItsFallbackMayDoIt(t *testin
 		"the fallback is at its limit":      {exhausted, there(map[string]string{tired: out}, spent), offer{}, "", "", "its fallback spent is at its limit until ", false},
 		"the fallback did the work":         {judges("two"), there(map[string]string{coder: out}, spare), offer{}, "", "", "its fallback spare is of the family two, which did the work", true},
 		"another family did the work":       {judges("three"), there(map[string]string{coder: out}, spare), offer{}, "host 2", "spare", "", false},
+		"not installed, the same family":    {judges("two"), there(map[string]string{coder: absent}, spare), offer{}, "", "", "its fallback spare is of the family two, which did the work", true},
+		"not installed, another family":     {judges("three"), there(map[string]string{coder: absent}, spare), offer{}, "host 2", "spare", "", false},
 		"the agent fails otherwise":         {works, there(map[string]string{coder: "cannot: it crashed"}, spare), offer{}, "", "", "it has not got agent coder: cannot: it crashed", true},
 		"the agent is signed in there":      {works, there(nil, coder, spare), offer{}, "host 2", "coder", "", false},
 		"a third machine uses the fallback": {works, there(nil, coder, spare), there(map[string]string{coder: out}, spare), "host 2", "coder", "", false},

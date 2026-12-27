@@ -242,8 +242,7 @@ func TestTheTaskOfEachMachineIsRefusedWhereItWaitsForALabelWithoutEnd(t *testing
 		"a gate with its own":    {gate("\nlabels = [\"heavy\"]") + eachMachine, []string{waits("clean, gate swept")}},
 	} {
 		set := scheduling(t, c.text)
-		set.Remotes = map[string]Remote{"box": {Labels: []string{"heavy"}}, "safe": {Labels: []string{"signer"}}, "plain": {}}
-		set.Machines = map[string][]string{"nuc": {"desk"}}
+		set.Machines = map[string][]string{"box": {"heavy"}, "nuc": {"desk"}, "safe": {"signer"}}
 		got := ""
 		if _, err := Check(set); err != nil {
 			got = err.Error()
@@ -303,6 +302,12 @@ func TestAScheduleForMachinesMakesOneTaskForEachThatServes(t *testing.T) {
 	w.settle()
 	if got := on(); len(w.made()) != before+1 || !strings.HasSuffix(got, "host 2 pass") {
 		t.Errorf("a machine that serves again: %s", got)
+	}
+	before = len(w.made())
+	w.loop.Runs = func(schedule, machine string) bool { return schedule != "tidy" || machine != "host 2" }
+	w.later(5 * time.Hour)
+	if got := on(); len(w.made()) != before+2 || !strings.HasSuffix(got, "host 1 pass, host 3 pass") {
+		t.Errorf("a machine that may not do it: %s", got)
 	}
 }
 

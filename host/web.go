@@ -147,8 +147,6 @@ func (f *Factory) act(ctx context.Context, a cloud.Act, by engine.Actor) error {
 		return f.Unhold(a.About, a.Reason, by)
 	case cloud.ActContributor:
 		return f.Book.Contributor(a.About, a.At, a.To == cloud.ContributorOut, by)
-	case cloud.ActRemote:
-		return f.actOnRemote(a, by)
 	case cloud.ActSetting:
 		var changes []engine.RunningChange
 		for _, s := range a.Settings {

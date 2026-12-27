@@ -150,6 +150,10 @@ func TestACheckScriptThatIsNotThereIsRefused(t *testing.T) {
 	refused(`satelle.toml: machine.check names script "fit", which is not executable`)
 }
 
+func fails(result string) string {
+	return "cat > /dev/null\necho '{\"type\":\"result\",\"is_error\":true,\"result\":\"'\"" + result + "\"'\"}'\nexit 1\n"
+}
+
 func TestAnAgentPassesWhereItsFallbackAnswers(t *testing.T) {
 	bin := t.TempDir()
 	for _, name := range []string{"claude", "agent.sh"} {

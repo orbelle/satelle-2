@@ -243,7 +243,7 @@ var claude = adapter{
 		rules := s.rules([]string{"Edit"}, "/", "Bash")
 		if len(s.reads) != 0 {
 			args = append(args, "--settings", claudeJudges(s.reads))
-			for _, begins := range s.reads {
+			for _, begins := range slices.Concat(s.reads, s.notes) {
 				rules = append(rules, "Bash("+begins+"*)")
 			}
 		}

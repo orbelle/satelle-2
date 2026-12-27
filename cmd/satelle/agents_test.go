@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -186,6 +187,60 @@ func TestAReviewerReadsTheItemItJudgesAndAnotherOneWithTheCommandsItIsTold(t *te
 			}
 		})
 	}
+}
+
+func TestAReviewerWritesWhatItFoundAndTheLogShowsIt(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, "workflows/factory.toml", `review = "plan-review"`, "review = \"plan-review\"\nsatelle = true")
+	w.write(filepath.Join(w.stage, "action.toml"), "title = \"other words\"\n")
+	w.write(filepath.Join(w.stage, "does-planplan-review"), `
+"$SATELLE" finding new found 'AC1 has no test' > "$STAGE/found" 2>&1 || true
+"$SATELLE" finding new unchecked 'no disk to try it on' > "$STAGE/unchecked" 2>&1 || true
+{
+	"$SATELLE" move "$item" cancelled || true
+	"$SATELLE" hold "$item" later || true
+	"$SATELLE" story revise "$item" "$STAGE/action.toml" || true
+	"$SATELLE" answer "$item" owner yes sure || true
+	"$SATELLE" reply 1 done || true
+	"$SATELLE" action pass 1 good || true
+	"$SATELLE" setting max_stories=9 more || true
+	"$SATELLE" apply || true
+} > "$STAGE/tried" 2>&1
+`)
+	id := w.story("Part judged", part("judged", "2", "2"))
+	w.serve()
+	w.at("done", id)
+	tried := w.read("tried")
+	for _, act := range []string{"move", "hold", "story revise", "answer", "reply", "action pass", "setting", "apply"} {
+		if !strings.Contains("\n"+tried, "\nsatelle: "+act+" is refused: this is an agent's session") {
+			t.Errorf("%s was not refused to a reviewer:\n%s", act, tried)
+		}
+	}
+	var shown struct{ Ledger []entry }
+	w.json(&shown, "story", "show", id)
+	logged := w.entries(id, engine.OpFinding)
+	written := slices.DeleteFunc(shown.Ledger, func(e entry) bool { return e.Did != engine.OpFinding })
+	if len(logged) != 2 || len(written) != 2 {
+		t.Fatalf("the log holds %+v and the story %+v", logged, written)
+	}
+	for i, want := range []engine.Finding{{Kind: "found", Text: "AC1 has no test"}, {Kind: "unchecked", Text: "no disk to try it on"}} {
+		number := strings.TrimSpace(w.read(want.Kind))
+		for _, e := range []entry{logged[i], written[i]} {
+			var got engine.Finding
+			w.must(json.Unmarshal(e.Evidence, &got))
+			want.Agent, want.Gate, want.Session, want.Revision = "reviewer", "plan-review", got.Session, got.Revision
+			if fmt.Sprint(e.Sequence) != number || got != want || got.Session == "" || got.Revision == "" {
+				t.Errorf("the reviewer was told %q, and the entry is %d %+v", number, e.Sequence, got)
+			}
+			for _, text := range []string{w.ok("story", "show", id), w.ok("log", id)} {
+				w.says(text, number+` .*reviewer.* wrote `+want.Kind+` at gate plan-review in session `+got.Session+` on revision `+got.Revision+` +`+want.Text)
+			}
+		}
+	}
+	if n := len(w.entries(id, "asked")) + len(w.entries(id, "requested")); n != 0 {
+		t.Errorf("the entries asked for %d actions or moves", n)
+	}
+	w.stop()
 }
 
 func TestAnAgentCannotAnswerForAPersonOrReportThroughTheCommandLine(t *testing.T) {

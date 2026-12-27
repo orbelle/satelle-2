@@ -15,6 +15,18 @@ import (
 
 const typeOfMachine = "SATELLE_MACHINE_TYPE"
 
+func rolesAtStart(said string) (roles []string, err error) {
+	for name := range strings.SplitSeq(said, ",") {
+		if name = strings.TrimSpace(name); name != "" && !slices.Contains(roles, name) {
+			roles = append(roles, name)
+		}
+	}
+	if said != "" && len(roles) == 0 {
+		return nil, fmt.Errorf("a worker cannot start: %s is %q, which names no role", host.CanRunAtStart, said)
+	}
+	return roles, nil
+}
+
 func (c call) startWorker() error {
 	machineType := os.Getenv(typeOfMachine)
 	if of, known := engine.MachineType(machineType); !known {
@@ -22,34 +34,25 @@ func (c call) startWorker() error {
 	} else if machineType != "" {
 		machineType = of
 	}
+	canRun, err := rolesAtStart(os.Getenv(host.CanRunAtStart))
+	if err != nil {
+		return err
+	}
 	if port := os.Getenv(healthPort); port != "" {
 		return c.answersWhile(port)
 	}
-	host.Withhold("SATELLE_AGENT_SIGNIN_PASS")
-	s := host.Start{Server: os.Getenv("SATELLE_SERVER"), Key: c.key, Remote: os.Getenv("SATELLE_REMOTE"), From: os.Getenv("SATELLE_FACTORY_URL"), Root: os.Getenv("SATELLE_FACTORY"), Type: machineType}
+	s := host.Start{Server: os.Getenv("SATELLE_SERVER"), Key: c.key, From: os.Getenv("SATELLE_FACTORY_URL"), Root: os.Getenv("SATELLE_FACTORY"), Type: machineType, CanRun: canRun}
 	switch does := os.Getenv("SATELLE_DOES"); does {
 	case "":
 	case staff.Lead:
-		if s.Lead = true; s.Key == "" {
-			return fmt.Errorf("a worker cannot start: a pass signs in only for work and cannot lead, so SATELLE_DOES=%s needs %s", does, signInKey)
-		}
+		s.Lead = true
 	default:
 		return fmt.Errorf("a worker cannot start: SATELLE_DOES is %q, and it can only be %s", does, staff.Lead)
 	}
 	needs := map[string]string{"SATELLE_SERVER": s.Server, "SATELLE_FACTORY_URL": s.From, "SATELLE_FACTORY": s.Root}
 	var lacks []string
 	if s.Key == "" {
-		var err error
-		if s.Pass, err = host.ReadPass(c.ctx, os.Stdin); c.ctx.Err() != nil {
-			return nil
-		} else if err != nil {
-			return fmt.Errorf("a worker cannot start: the pass on the standard input cannot be read: %w", err)
-		}
-		if s.Pass == "" {
-			lacks = append(lacks, "neither "+signInKey+" nor a pass on the standard input was given")
-		} else {
-			needs["SATELLE_REMOTE"] = s.Remote
-		}
+		lacks = append(lacks, "it needs a key in "+signInKey)
 	}
 	var unset []string
 	for name, value := range needs {

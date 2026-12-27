@@ -113,5 +113,5 @@ func (f *Factory) authorAt(ctx context.Context, a engine.Action, worker string, 
 }
 
 func standsFor(agent, machine, fault string) string {
-	return fmt.Sprintf("agent %s is %s on %s: %s", agent, away(fault), machine, fault)
+	return fmt.Sprintf("agent %s is %s on %s: %s", agent, cloud.Away(fault), machine, fault)
 }

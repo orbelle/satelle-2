@@ -105,7 +105,7 @@ func (a *able) excuses(need, fault string) (why string, passed, known bool) {
 		if found.fault != "" {
 			return fmt.Sprintf("%s; its fallback %s does not answer: %s", fault, other, found.fault), false, true
 		}
-		return fmt.Sprintf("%s; its fallback %s answers", away(fault), other), true, true
+		return fmt.Sprintf("%s; its fallback %s answers", cloud.Away(fault), other), true, true
 	}
 	for name, t := range a.tools {
 		if toolOf(name, t.Version) != need || !strings.HasPrefix(fault, t.program(name)+offPath) {
@@ -134,13 +134,6 @@ func (a *able) excuses(need, fault string) (why string, passed, known bool) {
 		}
 	}
 	return fault, false, true
-}
-
-func away(fault string) string {
-	if cloud.Absent(fault) {
-		return "not installed"
-	}
-	return "not signed in"
 }
 
 func (a *able) answered() (ids []string) {
@@ -257,7 +250,6 @@ type learning struct {
 	config Config
 	agents map[string]Agent
 	known  map[string]bool
-	comes  bool
 	all    sync.WaitGroup
 }
 
@@ -268,13 +260,7 @@ func (f *Factory) learn(ctx context.Context) error {
 		return err
 	}
 	l.all.Wait()
-	looked := f.able.sees(l.known)
-	if ctx.Err() == nil {
-		refused, waits := f.judgeKeys(l.config, l.agents)
-		f.able.mu.Lock()
-		f.able.denied, f.able.untold, f.able.whole = refused, waits, looked && refused == "" && waits == ""
-		f.able.mu.Unlock()
-	}
+	f.able.sees(l.known)
 	return errors.Join(f.noteLacks(), f.noteCheck())
 }
 
@@ -360,14 +346,9 @@ func (f *Factory) lookAtParts(ctx context.Context, l *learning, tools map[string
 		})
 	}
 	concealKeys(l.agents)
-	comes := f.comes(f.remoteID)
 	for _, name := range slices.Sorted(maps.Keys(l.agents)) {
-		bad := agentBad
-		if comes && len(l.agents[name].given()) != 0 {
-			bad = secretBad
-		}
 		since := f.able.asksSince(agentOf(name))
-		look(agentOf(name), agentGood, bad, func() error {
+		look(agentOf(name), agentGood, agentBad, func() error {
 			ctx, cancel := context.WithTimeout(ctx, trying)
 			defer cancel()
 			return f.answers(ctx, name, l.agents[name], c, since)
@@ -402,9 +383,6 @@ func (f *Factory) lookAtParts(ctx context.Context, l *learning, tools map[string
 
 func (f *Factory) lookAtSecrets(ctx context.Context, c Config, look learner) {
 	for _, name := range slices.Sorted(maps.Keys(c.Secrets)) {
-		if c.onlyRemotes(name) {
-			continue
-		}
 		look(secretOf(name), secretGood, secretBad, func() error {
 			ctx, cancel := context.WithTimeout(ctx, trying)
 			defer cancel()
@@ -514,15 +492,6 @@ func (f *Factory) unpassed(hosts []cloud.Host) (all []Unpassed) {
 		}
 	}
 	return all
-}
-
-func WithoutParts(lacks []cloud.Lack, c *cloud.Check) []cloud.Lack {
-	if c == nil {
-		return lacks
-	}
-	return slices.DeleteFunc(slices.Clone(lacks), func(l cloud.Lack) bool {
-		return slices.ContainsFunc(c.Parts, func(p cloud.Part) bool { return p.Name == l.What })
-	})
 }
 
 func (f *Factory) hostNamed(ctx context.Context, name string) (h cloud.Host, called string, err error) {

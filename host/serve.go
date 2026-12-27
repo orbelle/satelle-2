@@ -117,7 +117,6 @@ func (f *Factory) serveAs(ctx context.Context, program, version string, tell fun
 		f.role.know(j.Hosts)
 		f.role.expects(j.Others)
 	}
-	f.hires()
 	f.clearing(tell)(ctx)
 	f.takeOver(ctx, before, mine, unread, tell)
 	if c, err := f.Config(ctx); err == nil {
@@ -273,7 +272,6 @@ func (f *Factory) rounds(program string, tell func(string), beside func(func()))
 				f.followPrime(ctx, program, tell)
 			}
 		}},
-		{looking, func(ctx context.Context) { f.tend(ctx, tell, beside) }},
 		{moves, func(ctx context.Context) {
 			if j, _ := f.joined(); j != nil {
 				if _, err := client.Moved(ctx, j.Server); err != nil {
@@ -299,7 +297,7 @@ func (f *Factory) shift(ctx context.Context, program, version string, tell func(
 	}
 	s := &shift{f: f, ctx: ctx, tell: tell, change: c}
 	s.loop = engine.Loop{Book: f.Book, By: satelle, Worker: worker, Revisions: f, Every: every,
-		NewID: func() (string, error) { return f.NewID("tsk") }, Machines: f.scheduling(), Names: f.named,
+		NewID: func() (string, error) { return f.NewID("tsk") }, Machines: f.scheduling(), Runs: f.runsSchedule, Names: f.named,
 		Presence: func() engine.Presence {
 			p, err := f.presence()
 			if err != nil {
@@ -311,7 +309,6 @@ func (f *Factory) shift(ctx context.Context, program, version string, tell func(
 		Ends: func() bool { return f.ends.Load() || f.role.draining() },
 		Take: func(a engine.Action) (string, []string) {
 			who, why, full := f.assign(ctx, a)
-			f.seeks(ctx, a, who, why)
 			f.waitsForPlace(ctx, a, who, full, time.Now())
 			if err := f.meets(a.Item, why, len(full) != 0); err != nil {
 				tell(err.Error())
@@ -347,7 +344,6 @@ func (f *Factory) shift(ctx context.Context, program, version string, tell func(
 		Author: func(a engine.Action) (engine.Author, error) {
 			who, err := f.author(ctx, a)
 			if err != nil {
-				f.remotes.sought.Delete(pieceOf(a))
 				f.crowd.leaves(pieceOf(a))
 			}
 			var waits engine.Waits

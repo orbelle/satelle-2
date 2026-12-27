@@ -1,10 +1,8 @@
 package host
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -148,28 +146,4 @@ func TestAMachineRunsOneStepWithoutAPlaceAtATime(t *testing.T) {
 	if who, why, _ := w.assign(t.Context(), next); who == "" {
 		t.Errorf("after the other has ended it goes nowhere: %s", why)
 	}
-}
-
-func (w *trial) seeksForThird(flow string) bool {
-	w.t.Helper()
-	w.put(map[string]string{"workflows/small.toml": flow})
-	w.role.hires = true
-	w.two(offer{Items: 1})
-	for i := range 3 {
-		id := fmt.Sprintf("sto_%d", i+1)
-		must(w.t, w.Book.Create(id, engine.Created{Title: id, Repository: "child"}, ann))
-		w.pushed.Store(id, "")
-	}
-	w.begin("sto_1", "host 1")
-	w.begin("sto_2", "host 2")
-	due, err := w.Book.Due()
-	must(w.t, err)
-	a := due[slices.IndexFunc(due, func(a engine.Action) bool { return a.Item == "sto_3" })]
-	who, why, _ := w.assign(w.t.Context(), a)
-	if who != "" {
-		w.t.Fatalf("the third goes to %s", who)
-	}
-	w.seeks(w.t.Context(), a, who, why)
-	_, sought := w.remotes.sought.Load(pieceOf(a))
-	return sought
 }

@@ -45,7 +45,7 @@ func TestStoryNewAndReviseSayThatTheyWaitForTheServer(t *testing.T) {
 	w.joined(time.Now().Add(-time.Hour))
 	keeps("after the lease")
 	w.refused("move is refused here", "move", id, "cancelled")
-	if out := w.ok("status"); !strings.Contains(out, id) || !strings.Contains(out, "the new story waits for the server") {
+	if out := w.ok("status"); !strings.Contains(out, id) || !strings.Contains(out, "the new story waits for the server, and is carried out when this machine is the orchestrator again") {
 		t.Errorf("AC4: status does not show what is kept:\n%s", out)
 	}
 	if _, there := w.items()[id]; there {

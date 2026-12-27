@@ -805,16 +805,10 @@ func (w *newWorker) agents(ctx context.Context) error {
 	}
 	left := slices.Sorted(maps.Keys(agents))
 	var gone []string
-	left = slices.DeleteFunc(left, func(name string) bool {
-		_, err := w.f.finds(agents[name].Program)
-		if err != nil {
+	for name, a := range agents {
+		if _, err := w.f.finds(a.Program); err != nil {
 			gone = append(gone, name)
-			w.fault("agent "+name, fmt.Errorf("%s is missing", agents[name].Program), w.over(true, adapters[agents[name].Program].install))
 		}
-		return err != nil
-	})
-	if len(left) == 0 {
-		return nil
 	}
 	asked, err := w.f.askAgents()
 	if err != nil {
@@ -826,11 +820,13 @@ func (w *newWorker) agents(ctx context.Context) error {
 			return w.stops("agents", err, w.again())
 		}
 		over, now := ctx.Err() != nil || time.Now().After(end), time.Now()
+		for _, name := range gone {
+			a := agents[name]
+			kept[name] = resultOf(name, a, engine.Report{Verdict: engine.Cannot, Reason: cloud.NotInstalled(a.Program)}, now)
+		}
 		var states []cloud.Agent
 		for name, a := range agents {
-			if !slices.Contains(gone, name) {
-				states = append(states, stateOf(name, a, kept[name], engine.Limit{}, now))
-			}
+			states = append(states, stateOf(name, a, kept[name], engine.Limit{}, now))
 		}
 		waits := func(name string) bool {
 			return slices.Contains(left, name) && !answers(name, agents[name], kept[name], asked, now)
@@ -838,7 +834,7 @@ func (w *newWorker) agents(ctx context.Context) error {
 		left = slices.DeleteFunc(slices.Clone(left), func(name string) bool {
 			a, n := agents[name], kept[name]
 			answered := !waits(name)
-			done := answered && !(n.State == cloud.Failing && cloud.SignedOut(n.Reason) && waits(a.Fallback))
+			done := answered && !(n.State == cloud.Failing && cloud.Replaced(n.Reason) && waits(a.Fallback))
 			if done || over {
 				w.judge(name, a, n, answered, cloud.StandIn(states, name))
 			}
@@ -872,7 +868,9 @@ func (w *newWorker) judge(name string, a Agent, kept cloud.Agent, now bool, stan
 	case kept.State != cloud.Failing:
 		w.ok(what, "works"+then)
 	case standIn != "":
-		w.ok(what, a.Program+" is not signed in"+then+", and its fallback "+standIn+" does its work here")
+		w.ok(what, a.Program+" is "+cloud.Away(kept.Reason)+then+", and its fallback "+standIn+" does its work here")
+	case cloud.Absent(kept.Reason):
+		w.fault(what, fmt.Errorf("%s is not installed%s", a.Program, then), w.over(true, use.install))
 	case cloud.SignedOut(kept.Reason):
 		w.fault(what, fmt.Errorf("%s is not signed in%s: %s", a.Program, then, kept.Reason), w.over(true, systemOf(runtime.GOOS).within(use.signIn)))
 	case untold != nil:

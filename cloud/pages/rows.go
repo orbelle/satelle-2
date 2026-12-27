@@ -20,6 +20,8 @@ const (
 	none    = "—"
 	glimpse = 120
 
+	unchecked = "unchecked"
+
 	noMachine = "No machine has been seen yet."
 
 	toneGood = "tone-running"
@@ -210,12 +212,50 @@ func (m machine) alias() string {
 	return m.Short
 }
 
+func checked(h cloud.Host) (word string, c *cloud.Check) {
+	c = h.Check()
+	switch {
+	case h.Gone:
+		return "gone", nil
+	case c == nil:
+		return unchecked, nil
+	case c.State == cloud.CheckPassed || c.State == cloud.CheckAgain:
+		return cloud.CheckPassed, c
+	case c.State == cloud.CheckFailed:
+		return cloud.CheckFailed, c
+	}
+	return unchecked, nil
+}
+
+func (m machine) check() field {
+	word, c := checked(m.Host)
+	f := field{Label: "Check", Text: word}
+	if c == nil {
+		return f
+	}
+	if f.At = c.At; !c.At.IsZero() {
+		f.Text += " at "
+	}
+	for _, part := range c.Parts {
+		result := cloud.CheckFailed
+		switch {
+		case part.Passed:
+			result = cloud.CheckPassed
+		case part.Due && part.Why == "":
+			result = unchecked
+		}
+		f.List = append(f.List, point{Text: part.Name + ": " + result, Note: part.Why})
+	}
+	return f
+}
+
 func (p page) Machines() table {
-	t := p.table("machines", noMachine, "Machine", "Alias", "Type", "Max stories", "Version", "Role", "Places", "Last seen")
+	t := p.table("machines", noMachine, "Machine", "Alias", "Check", "Type", "Max stories", "Version", "Role", "Places", "Last seen")
 	t.Class = "seen"
 	for _, m := range machines(p.Hosts, p.Status.Runs, p.state) {
 		r := p.row(m.key(), viewAt(atMachines, m.key()), m.Called)
-		r.Cells = append(r.Cells, cell{Class: "alias", Text: m.alias()}, cell{Class: "type", Label: "type", Text: p.machineType(m)}, cell{Class: "most", Label: "max stories", Text: p.stories(m)})
+		check, _ := checked(m.Host)
+		r.Cells = append(r.Cells, cell{Class: "alias", Text: m.alias()}, cell{Class: "check", Label: "check", Text: check}, cell{Class: "type", Label: "type", Text: p.machineType(m)}, cell{Class: "most", Label: "max stories", Text: p.stories(m)})
 		r.Cells = append(r.Cells, p.facts(m)...)
 		t.Rows = append(t.Rows, r)
 	}
@@ -288,7 +328,7 @@ func (p page) remote(r *engine.RemoteRun) []field {
 func (p page) machine(h machine) []field {
 	fields := []field{{Label: "State", Text: h.state().Badge.Text}}
 	if h.ID == 0 {
-		return append(fields, p.remote(h.Remote)...)
+		return append(append(fields, p.remote(h.Remote)...), h.check())
 	}
 	if h.Short != h.Called {
 		fields = append(fields, field{Label: "Name", Text: h.Called})
@@ -312,7 +352,7 @@ func (p page) machine(h machine) []field {
 	if h.Principal != "" {
 		signed = h.Principal + " (" + signed + ")"
 	}
-	if fields = append(fields, p.remote(h.Remote)...); signed != "" {
+	if fields = append(append(fields, p.remote(h.Remote)...), h.check()); signed != "" {
 		fields = append(fields, field{Label: "Signed in by", Text: signed})
 	}
 	fields = append(fields, []field{{Label: "Does", Text: h.DoesNow()}, {Label: "Prime", Text: h.primacy()}, {Label: "Version", List: version}}...)
@@ -355,6 +395,10 @@ func (m machine) less() (all []point) {
 			all = append(all, point{Text: why})
 		}
 	}
+	_, c := checked(m.Host)
+	for _, lack := range cloud.WithoutParts(m.Lacks(), c) {
+		all = append(all, point{Text: fmt.Sprintf("it has not got %s: %s", lack.What, lack.Why)})
+	}
 	return all
 }
 
@@ -384,11 +428,14 @@ func (p page) crew(all []query.Agent) table {
 func agentKey(name string) string { return kindAgent + "-" + name }
 
 func (p page) over(a query.Agent) cell {
-	found, serving := map[string]int{}, 0
+	found, serving, stood := map[string]int{}, 0, 0
 	for i, h := range p.Hosts {
 		if h.Serves && !h.Gone && h.Cannot() == "" {
 			serving++
 			found[a.On[i].State]++
+			if a.StandIns[i] != "" {
+				stood++
+			}
 		}
 	}
 	switch works := found[cloud.Working]; {
@@ -396,6 +443,8 @@ func (p page) over(a query.Agent) cell {
 		return badge(toneGood, "works")
 	case works != 0:
 		return badge(toneSome, "works on some")
+	case stood != 0 && stood == found[cloud.Failing]:
+		return badge(toneSome, "fallback does its work")
 	case found[cloud.AtLimit] != 0:
 		return badge(toneSome, "at its limit")
 	case found[cloud.Failing] != 0:
@@ -409,7 +458,7 @@ func (p page) showAgent(v *item, a query.Agent) {
 	v.Fields = filledIn(field{Label: "State", Text: p.over(a).Badge.Text}, field{Label: "Program", Text: a.Program}, field{Label: "Model", Text: a.Model},
 		field{Label: "Effort", Text: a.Effort}, field{Label: "Fallback", Text: a.Fallback})
 	for i, h := range p.Hosts {
-		v.Fields = append(v.Fields, p.agent(h, a.On[i]))
+		v.Fields = append(v.Fields, p.agent(h, a.On[i], a.StandIns[i]))
 	}
 }
 
@@ -419,7 +468,7 @@ func filledIn(fields ...field) []field {
 	})
 }
 
-func (p page) agent(h cloud.Host, on cloud.Agent) field {
+func (p page) agent(h cloud.Host, on cloud.Agent, standIn string) field {
 	f := field{Label: cloud.NameOf(p.Hosts, h.ID)}
 	switch {
 	case h.Gone:
@@ -432,6 +481,9 @@ func (p page) agent(h cloud.Host, on cloud.Agent) field {
 		f.Text = "not checked yet"
 	default:
 		f.Text = cmp.Or(map[string]string{cloud.Working: "works", cloud.Failing: "fails"}[on.State], on.State)
+		if standIn != "" {
+			f.Text = "its fallback " + standIn + " does its work here"
+		}
 		if !on.Until.IsZero() {
 			f.Text += " until " + on.Until.UTC().Format("2006-01-02 15:04") + " UTC"
 		}
