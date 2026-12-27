@@ -16,11 +16,11 @@ const workflows = home + "workflows"
 
 func contentOf(body string) string { return "<h1" + between(body, "<h1", `<nav class="labels"`) }
 
-func startsOf(body, heading string) (all []string) {
-	part := between(contentOf(body), "<h2>"+heading+"</h2>", "</section>")
+func startsOf(body string) (all []string) {
+	part := contentOf(body)
 	for _, key := range entriesOf(part) {
 		row := rowsOf(part)[key]
-		all = append(all, words("<a"+between(row, "<a", "</a>"))+": "+words(between(row, `<td class="starts">`, "</td>")))
+		all = append(all, words("<a"+between(row, "<a", "</a>"))+": "+words("<td"+between(row, `<td class="starts"`, "</td>")))
 	}
 	return all
 }
@@ -67,14 +67,21 @@ func TestEveryWorkflowIsListedOnceWithWhatStartsIt(t *testing.T) {
 			engine.Rule{Workflow: "rest"})
 		set.Schedules = map[string]engine.Schedule{"nightly": {Workflow: "sweeping", Every: engine.Duration(6 * time.Hour), On: engine.OnMachine, Repository: "desk"}}
 	})
-	menu := viewsOf(w.page(home))
-	i := slices.IndexFunc(menu, func(l link) bool { return l.text == "Workflows and tasks" })
-	if i < 0 {
-		t.Fatalf("the menu has no such entry: %v", menu)
+	opens := func(entry string) string {
+		t.Helper()
+		menu := viewsOf(w.page(home))
+		i := slices.IndexFunc(menu, func(l link) bool { return l.text == entry })
+		if i < 0 {
+			t.Fatalf("the menu has no entry %s: %v", entry, menu)
+		}
+		body := w.page(menu[i].href)
+		w.equal("the marked entry", markedOf(body), menu[i].href)
+		if title := words("<h1" + between(body, "<h1", "</h1>")); title != entry {
+			t.Errorf("the page of %s is called %q", entry, title)
+		}
+		return body
 	}
-	body := w.page(menu[i].href)
-	w.equal("the marked entry", markedOf(body), menu[i].href)
-	w.equal("the workflows", startsOf(body, "Workflows"),
+	w.equal("the workflows", startsOf(opens("Workflows 7")),
 		"both: category verse, tag long, repository desk; category prose",
 		"custom: category custom",
 		"essay: the default",
@@ -82,7 +89,7 @@ func TestEveryWorkflowIsListedOnceWithWhatStartsIt(t *testing.T) {
 		"spare: no rule, queue or schedule names it",
 		"tagged: tag mood:wet",
 		"wish: requests; the inbox")
-	w.equal("the tasks", startsOf(body, "Tasks"), "press: queue monday", "sweeping: category dust; schedule nightly")
+	w.equal("the tasks", startsOf(opens("Tasks 2")), "press: queue monday", "sweeping: category dust; schedule nightly")
 }
 
 func TestAnOpenedWorkflowDrawsTheWayOfAStoryThatPassesEverything(t *testing.T) {
@@ -117,10 +124,23 @@ func TestAnOpenedWorkflowDrawsTheWayOfAStoryThatPassesEverything(t *testing.T) {
 	}
 }
 
+func TestAnOpenedTaskDrawsItsWorkflow(t *testing.T) {
+	t.Parallel()
+	w := swept(t)
+	for name, want := range map[string][]drawnStep{
+		"sweeping": {{name: "sweep", who: "script sweep"}, {name: "swept", who: "only checks"}},
+		"press":    {{name: "rolling", who: "script roll", fail: "pressed"}, {name: "pressed", who: "only checks"}},
+	} {
+		if got, joints := drawnOf(w.page(w.itemOf(tasks, "workflow-"+name))); !slices.Equal(got, want) || joints != 1 {
+			t.Errorf("the task %s is drawn as %q with %d lines, and not %q", name, got, joints, want)
+		}
+	}
+}
+
 func TestTheWorkflowsLookTheSameWhateverRuns(t *testing.T) {
 	t.Parallel()
 	w := laid(t, nil)
-	paths := []string{workflows, workflows + "/workflow-essay", workflows + "/workflow-press"}
+	paths := []string{workflows, workflows + "/workflow-essay", tasks, tasks + "/workflow-press"}
 	before := map[string]string{}
 	for _, path := range paths {
 		before[path] = contentOf(w.page(path))
@@ -153,7 +173,7 @@ func TestTheWorkflowsAreThoseOfTheVersionInForce(t *testing.T) {
 		kept.Steps["mop"] = engine.Step{Agent: "scribe", Skill: "mop", Pass: "swept"}
 		set.Workflows["new"], set.Workflows["kept"] = simple("new"), kept
 	})
-	w.equal("the rows", entriesOf(w.page(workflows)), "workflow-essay", "workflow-kept", "workflow-new", "workflow-press")
+	w.equal("the rows", entriesOf(w.page(workflows)), "workflow-essay", "workflow-kept", "workflow-new")
 	steps, _ := drawnOf(w.page(workflows + "/workflow-kept"))
 	if want := []drawnStep{{name: "sweep", who: "script broom"}, {name: "mop", who: "agent scribe"}, {name: "swept", who: "only checks"}}; !slices.Equal(steps, want) {
 		t.Errorf("the changed workflow is drawn as %q, and not %q", steps, want)

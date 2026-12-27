@@ -90,14 +90,14 @@ func TestAFactoryDoesItsRecurringWorkOnEachMachineAndAPersonHoldsIt(t *testing.T
 	w.await("each machine has done its own, and one of them that of the factory", func() bool {
 		return len(killed.lastRuns("dust")) == 2 && len(killed.lastRuns("audit")) == 1
 	})
-	view := func(name string) *browsertest.Page {
+	view := func() *browsertest.Page {
 		active := w.browser.Open(w.server + "/f/trial/")
-		return w.browser.Click(w.browser.Click(active, "Schedules 2"), name)
+		return w.browser.Click(w.browser.Click(active, "Tasks 1"), "sweeping")
 	}
-	w.await("the view of each schedule lists its last runs", func() bool {
+	w.await("the view of the task lists the last runs of each schedule", func() bool {
 		for _, name := range []string{"dust", "audit"} {
 			runs := killed.lastRuns(name)
-			body := view(name).Body
+			body := view().Body
 			if slices.ContainsFunc(runs, func(id string) bool { return !strings.Contains(body, `<tr class="row" id="s-`+id+`"`) }) {
 				return false
 			}
@@ -106,7 +106,7 @@ func TestAFactoryDoesItsRecurringWorkOnEachMachineAndAPersonHoldsIt(t *testing.T
 	})
 
 	form := regexp.MustCompile(`(?s)<form class="filters" method="post" action="([^"]+)">(?:[^<]|<[^/]|</[^f])*?>Hold schedule dust</button>`)
-	page := view("dust")
+	page := view()
 	action := form.FindStringSubmatch(page.Body)
 	if action == nil {
 		t.Fatalf("the page offers no hold:\n%s", page.Body)

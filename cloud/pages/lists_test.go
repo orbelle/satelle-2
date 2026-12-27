@@ -26,7 +26,7 @@ func (w *world) ageless(what, row string) string {
 }
 
 const arranged = `(() => {
-	const bad = [], box = e => e.getBoundingClientRect(), wide = innerWidth >= 820, edges = {}, named = '.figures, .seen, .remotes, .crew, .people, .schedules, .epics, .channels';
+	const bad = [], box = e => e.getBoundingClientRect(), wide = innerWidth >= 820, edges = {}, named = '.figures, .seen, .remotes, .crew, .people, .tasks, .epics, .channels';
 	const near = (a, b) => Math.abs(a - b) <= 0.6, ends = e => { const text = document.createRange(); text.selectNodeContents(e); return box(text); };
 	let rows = 0;
 	for (const table of document.querySelectorAll('table.rows')) {

@@ -561,10 +561,6 @@ func plants(k *kept, _ *http.Request) (string, any, bool) {
 	return "Machines", p, true
 }
 
-func timetables(k *kept, _ *http.Request) (string, any, bool) {
-	return "Schedules", plant{at: k.to(atSchedules)}, true
-}
-
 func crew(k *kept, _ *http.Request) (string, any, bool) {
 	return "Agents", plant{at: k.to(atAgents)}, true
 }
@@ -632,12 +628,10 @@ func (p page) Views() []section {
 		rest = add(rest, "Epics", atEpics, fmt.Sprint(p.Aims()))
 	}
 	rest = add(rest, "Performance", atPerformance, fmt.Sprint(len(p.kept.homes())))
-	rest = add(rest, "Workflows and tasks", atWorkflows, "")
+	rest = add(rest, "Workflows", atWorkflows, fmt.Sprint(len(p.kept.flows(false))))
+	rest = add(rest, "Tasks", atTasks, fmt.Sprint(len(p.kept.flows(true))))
 	if p.machines != 0 {
 		rest = add(rest, "Machines", atMachines, fmt.Sprint(p.machines))
-	}
-	if n := len(p.kept.rules().Schedules); n != 0 {
-		rest = add(rest, "Schedules", atSchedules, fmt.Sprint(n))
 	}
 	if p.agents != 0 {
 		rest = add(rest, "Agents", atAgents, fmt.Sprint(p.agents))

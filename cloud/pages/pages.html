@@ -103,6 +103,9 @@
 {{end}}<section class="panel"{{if not .Near.IsZero}} data-near="{{.Near.UTC.Format "2006-01-02T15:04:05Z"}}"{{end}}>{{range .Actions}}{{template "action" .}}{{end}}{{with .Says}}<p class="stands">{{.}}</p>{{end}}{{with .Slots}}{{template "slots" .}}{{end}}{{with .Fields}}{{template "fields" .}}{{end}}{{with .Drawing}}{{template "flow" .}}{{end}}{{range .Settings}}{{template "settings" .}}{{end}}{{with .Leads}}{{if .Href}}<p><a class="open-story" href="{{.Href}}">{{.Text}}</a></p>{{end}}{{end}}
 {{template "sent" .Sent}}{{template "forms" .Do}}{{template "deeds" .Deeds}}{{with .Remove}}{{template "removal" .}}{{end}}{{with .Member}}{{template "member" .}}{{end}}</section>
 {{with .Within}}<section class="group">{{template "list" .}}</section>
+{{end}}{{range .Schedules}}<section class="panel" id="{{.Key}}"><h2>{{.Name}}</h2>
+{{template "fields" .Fields}}{{template "sent" .Sent}}{{template "forms" .Do}}</section>
+<section class="group">{{template "list" .Runs}}</section>
 {{end}}{{end}}{{end}}{{template "close" .}}{{end}}
 
 {{define "asking"}}{{template "open" .}}{{template "find" .}}
@@ -164,8 +167,8 @@
 {{template "list" .Remotes}}</section>
 {{end}}{{template "close" .}}{{end}}
 
-{{define "schedules"}}{{template "open" .}}{{template "find" .}}
-{{with .Timetable}}<h1>Schedules <span class="count">{{len .Rows}}</span></h1>
+{{define "tasks"}}{{template "open" .}}{{template "find" .}}
+{{with .Tasks}}<h1>Tasks <span class="count">{{len .Rows}}</span></h1>
 {{template "list" .}}{{end}}
 {{template "close" .}}{{end}}
 
@@ -321,11 +324,8 @@
 {{template "close" .}}{{end}}
 
 {{define "workflows"}}{{template "open" .}}{{template "find" .}}
-<h1>Workflows and tasks</h1>
-<section class="group"><h2>Workflows</h2>
-{{template "list" .Flows}}</section>
-<section class="group"><h2>Tasks</h2>
-{{template "list" .Tasks}}</section>
+{{with .Flows}}<h1>Workflows <span class="count">{{len .Rows}}</span></h1>
+{{template "list" .}}{{end}}
 {{template "close" .}}{{end}}
 
 {{define "flow"}}<ol class="flow">{{range $i, $step := .}}<li>{{if $i}}<svg class="joint" viewBox="0 0 12 20" aria-hidden="true" focusable="false"><path d="M6 0v18M2 14l4 4 4-4"/></svg>{{end}}<div class="step"><div class="does"><b>{{.Name}}</b> <span>{{.Who}}</span>{{with .Checks}} <span>checks: {{.}}</span>{{end}}</div>{{if or .Fail .Stuck}} <div class="ways">{{with .Fail}}<span>on fail: {{.}}</span>{{end}}{{with .Stuck}} <span>on stuck: {{.}}</span>{{end}}</div>{{end}}</div></li>

@@ -11,9 +11,10 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/internal/browsertest"
 )
 
-const timetables = home + "schedules"
+const tasks = home + "tasks"
 
 func swept(t *testing.T) *world {
 	t.Helper()
@@ -27,6 +28,10 @@ func swept(t *testing.T) *world {
 		}
 	})
 	return w
+}
+
+func partOf(body, schedule string) string {
+	return between(body, `<section class="panel" id="schedule-`+schedule+`">`, `<section class="panel"`)
 }
 
 func TestAScheduleListsEachRunThatEndedTheNewestFirst(t *testing.T) {
@@ -47,7 +52,7 @@ func TestAScheduleListsEachRunThatEndedTheNewestFirst(t *testing.T) {
 		lists := func(name string, want ...string) {
 			t.Helper()
 			var got []string
-			for _, row := range aRow.FindAllString(w.page(timetables+"/schedule-"+name), -1) {
+			for _, row := range aRow.FindAllString(partOf(w.page(tasks+"/workflow-sweeping"), name), -1) {
 				got = append(got, words(row))
 			}
 			w.equal("the runs of "+name, got, want...)
@@ -57,9 +62,9 @@ func TestAScheduleListsEachRunThatEndedTheNewestFirst(t *testing.T) {
 			fails+" 2000-01-01 01:00 UTC 2000-01-01 01:10 UTC failed the broom broke box",
 			idle+" 2000-01-01 00:00 UTC 2000-01-01 00:10 UTC found nothing to do no dust nuc")
 		lists("audit", audits+" 2000-01-01 03:00 UTC 2000-01-01 03:10 UTC found nothing to do — —")
-		w.shows(timetables+"/schedule-dust", "box "+goes+" goes since 2000-01-01 04:00 UTC")
+		w.has("the part of dust", words(partOf(w.page(tasks+"/workflow-sweeping"), "dust")), "box "+goes+" goes since 2000-01-01 04:00 UTC")
 		for _, id := range []string{done, fails, idle} {
-			w.has("the link of a run", w.viewed(timetables+"/schedule-dust", "s-"+id), id)
+			w.has("the link of a run", w.viewed(tasks+"/workflow-sweeping", "s-"+id), id)
 		}
 		time.Sleep(time.Hour)
 	})
@@ -68,39 +73,125 @@ func TestAScheduleListsEachRunThatEndedTheNewestFirst(t *testing.T) {
 func TestTheOlderRunsOfAScheduleAreReachedAndARunLeadsBackToItsPlace(t *testing.T) {
 	t.Parallel()
 	w := swept(t)
-	var runs []string
+	runs := map[string][]string{}
 	for range 27 {
-		id := w.starts("audit", "", "host 4")[0]
-		w.ends(id, engine.Passed, engine.FoundNothing, "")
-		runs = append([]string{id}, runs...)
+		for name, on := range map[string]string{"audit": "", "dust": "host 4"} {
+			id := w.starts(name, on, "host 4")[0]
+			w.ends(id, engine.Passed, engine.FoundNothing, "")
+			runs[name] = append([]string{id}, runs[name]...)
+		}
 	}
-	b, page := w.browse(timetables)
-	newest := b.Click(page, "audit")
-	w.equal("the newest runs", entriesOf(newest.Body), runs[:25]...)
-	older := b.Click(newest, "Older")
-	w.equal("the older runs", entriesOf(older.Body), runs[25:]...)
-	w.equal("the way to the newer ones", entriesOf(b.Click(older, "Newer").Body), runs[:25]...)
-	first := b.Click(older, runs[26])
-	if at := first.URL.Path; at != listed+"/"+runs[26] {
-		t.Errorf("the first run leads to %s", at)
+	b, page := w.browse(tasks)
+	lists := func(what string, page *browsertest.Page, audits, dusts []string) {
+		t.Helper()
+		w.equal(what+", audit", entriesOf(partOf(page.Body, "audit")), audits...)
+		w.equal(what+", dust", entriesOf(partOf(page.Body, "dust")), dusts...)
 	}
-	back := b.Click(first, "←")
-	if w.equal("the way back of the first run", entriesOf(back.Body), runs[25:]...); back.URL.Path != timetables+"/schedule-audit" {
-		t.Errorf("the first run leads back to %s", back.URL)
+	turn := func(page *browsertest.Page, name, text string) *browsertest.Page {
+		t.Helper()
+		for _, l := range linksOf(partOf(page.Body, name)) {
+			if l.text == text {
+				to, err := page.URL.Parse(l.href)
+				w.must(err)
+				return b.Open(to.String())
+			}
+		}
+		t.Fatalf("the list of %s has no %s", name, text)
+		return nil
 	}
+	audit, dust := runs["audit"], runs["dust"]
+	newest := b.Click(page, "sweeping")
+	lists("the newest runs", newest, audit[:25], dust[:25])
+	older := turn(newest, "dust", "Older")
+	lists("the older runs of dust", older, audit[:25], dust[25:])
+	both := turn(older, "audit", "Older")
+	lists("the older runs of both", both, audit[25:], dust[25:])
+	lists("the way to the newer ones of dust", turn(both, "dust", "Newer"), audit[25:], dust[:25])
+	for _, id := range []string{audit[26], dust[26]} {
+		first := b.Click(both, id)
+		if at := first.URL.Path; at != listed+"/"+id {
+			t.Errorf("the first run leads to %s", at)
+		}
+		back := b.Click(first, "←")
+		if lists("the way back of "+id, back, audit[25:], dust[25:]); back.URL.Path != tasks+"/workflow-sweeping" {
+			t.Errorf("the first run leads back to %s", back.URL)
+		}
+	}
+	lists("the place of a run that no page names", b.Open(newest.URL.String()+"&at="+dust[26]), audit[:25], dust[25:])
 }
 
-func TestAnOlderLinkToAScheduleUnderMachinesLeadsToItsView(t *testing.T) {
+func TestAnOlderLinkToAScheduleOrATaskLeadsToTheTask(t *testing.T) {
 	t.Parallel()
 	w := swept(t)
-	const view = timetables + "/schedule-dust"
-	for _, old := range []string{plants + "/schedule-dust", plants + "/schedule-dust?in=machines", plants + "?open=schedule-dust"} {
-		got := w.get(old)
-		if to := got.Header().Get("Location"); got.Code != http.StatusFound || to != view {
-			t.Errorf("%s answers %d and leads to %q, and not to %s", old, got.Code, to, view)
+	const view, schedules = tasks + "/workflow-sweeping", home + "schedules"
+	for old, want := range map[string]string{
+		schedules:                    tasks,
+		schedules + "/schedule-dust": view,
+		schedules + "/schedule-dust?in=schedules&page=2": view,
+		schedules + "?open=schedule-dust":                view,
+		schedules + "/schedule-gone":                     tasks,
+		plants + "/schedule-dust":                        view,
+		plants + "/schedule-dust?in=machines":            view,
+		plants + "?open=schedule-dust":                   view,
+		workflows + "/workflow-sweeping":                 view,
+		workflows + "/workflow-sweeping?in=workflows":    view,
+		workflows + "?open=workflow-sweeping":            view,
+		tasks + "/workflow-essay":                        workflows + "/workflow-essay",
+	} {
+		to := old
+		for range 3 {
+			got := w.get(to)
+			if got.Code != http.StatusFound {
+				break
+			}
+			to = got.Header().Get("Location")
+		}
+		if to != want {
+			t.Errorf("%s leads to %q, and not to %s", old, to, want)
 		}
 	}
 	w.shows(view, "Once for each machine")
+	if code := w.get(schedules + "/machine-4").Code; code != http.StatusNotFound {
+		t.Errorf("an address under schedules that names none answers %d", code)
+	}
+}
+
+func TestTheRowOfATaskSaysHowItsSchedulesStandTogether(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t)
+		w.apply(func(set *engine.Set) {
+			set.Workflows["sweeping"], set.Schedules = simple("sweeping"), map[string]engine.Schedule{}
+			for name, every := range map[string]time.Duration{"audit": 6 * time.Hour, "dust": 4 * time.Hour, "wax": 6 * time.Hour} {
+				set.Schedules[name] = engine.Schedule{Workflow: "sweeping", Every: engine.Duration(every), On: engine.OnFactory, Repository: "attic"}
+			}
+		})
+		ann := engine.Client("ann", "ann")
+		const times = " every 6h0m0s; every 4h0m0s "
+		says := func(when, key, want string) {
+			t.Helper()
+			if got := words(w.line(tasks, key)); got != want {
+				t.Errorf("%s the row says %q, and not %q", when, got, want)
+			}
+		}
+		const by = "sweeping schedule audit; schedule dust; schedule wax"
+		says("at first", "workflow-sweeping", by+" waits"+times+"2000-01-01 04:00 UTC")
+		says("with only a queue", "workflow-press", "press queue monday — — —")
+		w.must(w.book.HoldSchedule("dust", "the broom is away", ann))
+		says("with one on hold", "workflow-sweeping", by+" waits"+times+"2000-01-01 06:00 UTC")
+		goes := w.starts("audit", "", "host 4")[0]
+		says("with one on hold and one that runs", "workflow-sweeping", by+" runs"+times+"2000-01-01 06:00 UTC")
+		for _, name := range []string{"audit", "wax"} {
+			w.must(w.book.HoldSchedule(name, "the broom is away", ann))
+		}
+		says("with all on hold while a run goes", "workflow-sweeping", by+" on hold"+times+"—")
+		w.ends(goes, engine.Passed, "", "")
+		for _, name := range []string{"audit", "dust", "wax"} {
+			w.must(w.book.UnholdSchedule(name, ann))
+		}
+		time.Sleep(5 * time.Hour)
+		says("past the time of one", "workflow-sweeping", by+" waits"+times+"is due")
+		time.Sleep(time.Hour)
+	})
 }
 
 func TestTheRunsOfAScheduleAreReadOnEveryScreen(t *testing.T) {
@@ -111,7 +202,7 @@ func TestTheRunsOfAScheduleAreReadOnEveryScreen(t *testing.T) {
 	w.ends(w.starts("dust", "host 7", "host 4", "host 7")[0], engine.Failed, "", "the broom broke at "+strings.Repeat("attic/", 12)+" and nobody has another one "+strings.Repeat("so far ", 20))
 	c, _ := w.chromium(home)
 	base := originOf(c)
-	for _, path := range []string{timetables, timetables + "/schedule-dust"} {
+	for _, path := range []string{tasks, tasks + "/workflow-sweeping"} {
 		for _, width := range []int{360, 819, 820, 1440} {
 			for _, scheme := range []string{"light", "dark"} {
 				w.chosen(c, base, path, scheme, width)
@@ -134,10 +225,14 @@ func TestTheRunsOfAScheduleAreReadOnEveryScreen(t *testing.T) {
 				if seen.Rows != 2 || len(seen.Wide)+len(seen.Cut)+len(seen.Narrow) != 0 {
 					t.Errorf("%s the page shows %+v", at, seen)
 				}
-				if width == 360 && path != timetables {
+				if width == 360 {
+					want := []string{"began: ", "ended: ", "result: ", "reason: ", "machine: "}
+					if path == tasks {
+						want = []string{"started by: ", "state: ", "when: ", "next: "}
+					}
 					var labels []string
 					c.Run(`[...document.querySelectorAll('tr.row')[0].cells].slice(1).map(e => getComputedStyle(e, '::before').content.replaceAll('"', ''))`, &labels)
-					if !slices.Equal(labels, []string{"began: ", "ended: ", "result: ", "reason: ", "machine: "}) {
+					if !slices.Equal(labels, want) {
 						t.Errorf("%s the values are named %q", at, labels)
 					}
 				}

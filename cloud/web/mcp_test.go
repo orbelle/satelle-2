@@ -895,7 +895,7 @@ func TestAnAIClientReadsAndStartsASchedule(t *testing.T) {
 	if len(items) != 1 {
 		t.Fatalf("the client reads the schedules %v", data)
 	}
-	if at, _ := schedules["page"].(string); !strings.HasSuffix(at, "/schedules") {
+	if at, _ := schedules["page"].(string); !strings.HasSuffix(at, "/tasks") {
 		t.Errorf("the client is led to the schedules at %q", at)
 	}
 	got := items[0].(map[string]any)

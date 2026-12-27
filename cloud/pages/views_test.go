@@ -172,10 +172,18 @@ func TestTheMenuHasActiveActionsAndStoriesAndNoStepQueueOrState(t *testing.T) {
 	}
 	w.equal("the work", textsOf(linksOf(lists[1])), "Active 2 / 1 / 2", "Actions 2", "Inbox 0", "Stories 8")
 	w.has("the numbers of Active in words", lists[1], `<span class="count" role="img" aria-label="for the operator: 2, running: 1, next: 2">`)
-	w.equal("the rest", textsOf(linksOf(lists[2])), "Performance 1", "Workflows and tasks", "Machines 1", "Agents 1", "Members")
+	w.equal("the rest", textsOf(linksOf(lists[2])), "Performance 1", "Workflows 1", "Tasks 1", "Machines 1", "Agents 1", "Members")
 	w.equal("the repositories", textsOf(linksOf(lists[3])), "Scriptorium 8")
 	w = newWorld(t)
-	w.equal("the menu of an empty factory", textsOf(viewsOf(w.page(home))), "Active 0 / 0 / 0", "Actions 0", "Inbox 0", "Stories 0", "Performance 1", "Workflows and tasks", "Members", "Scriptorium 0")
+	w.equal("the menu of an empty factory", textsOf(viewsOf(w.page(home))), "Active 0 / 0 / 0", "Actions 0", "Inbox 0", "Stories 0", "Performance 1", "Workflows 1", "Tasks 1", "Members", "Scriptorium 0")
+	w.apply(func(set *engine.Set) {
+		set.Queues = nil
+		shelf := set.Workflows["essay"].Steps["shelf"]
+		shelf.Queue, shelf.Command = "", "stack"
+		set.Workflows["essay"].Steps["shelf"] = shelf
+	})
+	w.has("the menu without a queue or a schedule", strings.Join(textsOf(viewsOf(w.page(home))), ", "), "Workflows 2, Tasks 0,")
+	w.shows(tasks, "Tasks 0", "No queue or schedule starts a workflow.")
 	w.shows(home, "No machine has been seen yet.")
 }
 
@@ -1047,10 +1055,10 @@ func (w *world) ends(id string, v engine.Verdict, answer, reason string) {
 	w.must(w.book.Do(w.next(id), machine, ""))
 }
 
-func TestSchedulesHaveAPageOfTheirOwnWithTheirForms(t *testing.T) {
+func TestTheSchedulesOfATaskStandInItsViewWithTheirForms(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	const home, machines = "/f/fac_1/schedules", "/f/fac_1/machines"
+	const machines, view = "/f/fac_1/machines", tasks + "/workflow-sweeping"
 	w.hides(machines, "Schedules")
 	w.source.hosts = []cloud.Host{{ID: 4, Machine: "nuc", Prime: true, Serves: true}, {ID: 7, Machine: "box", Serves: true}}
 	w.apply(func(set *engine.Set) {
@@ -1061,42 +1069,45 @@ func TestSchedulesHaveAPageOfTheirOwnWithTheirForms(t *testing.T) {
 			"dust":  {Workflow: "sweeping", Every: engine.Duration(6 * time.Hour), On: engine.OnMachine, Repository: "attic"},
 		}
 	})
-	body := w.page(home)
+	body := w.page(tasks)
 	operations := between(between(body, `<nav class="views"`, "</nav>"), "<h2>Operations</h2>", "</ul>")
-	w.equal("the menu", textsOf(linksOf(operations)), "Performance 1", "Workflows and tasks", "Machines 2", "Schedules 2", "Members")
-	w.equal("the marked entry", markedOf(body), home)
-	w.equal("the rows", entriesOf(body), "schedule-audit", "schedule-dust")
-	if heads := words(between(body, "<thead>", "</thead>")); heads != "Schedule State When Next" {
+	w.equal("the menu", textsOf(linksOf(operations)), "Performance 1", "Workflows 1", "Tasks 2", "Machines 2", "Members")
+	w.equal("the marked entry", markedOf(body), tasks)
+	w.equal("the rows", entriesOf(body), "workflow-press", "workflow-sweeping")
+	if heads := words(between(body, "<thead>", "</thead>")); heads != "Task Started by State When Next" {
 		t.Errorf("the columns are %q", heads)
 	}
 	if rows := entriesOf(w.page(machines)); len(rows) != 2 || slices.ContainsFunc(rows, func(key string) bool { return strings.HasPrefix(key, "schedule-") }) {
 		t.Errorf("the page Machines has the rows %q", rows)
 	}
 	w.hides(machines, "every 6h0m0s")
-	w.has("a schedule for the factory", words(w.line(home, "schedule-audit")), "audit waits at 02:30 Europe/Berlin 20")
-	w.has("a schedule for each machine", words(w.line(home, "schedule-dust")), "dust waits every 6h0m0s 20")
-	audit, dust := opens(home, "schedule-audit"), opens(home, "schedule-dust")
-	w.shows(audit, "Workflow sweeping", "Once for the factory", "The factory the next at", "No run has ended.")
-	w.shows(dust, "Once for each machine", "box the next at", "No run has ended.")
+	w.has("the task", words(w.line(tasks, "workflow-sweeping")), "sweeping schedule audit; schedule dust waits at 02:30 Europe/Berlin; every 6h0m0s 20")
+	shows := func(name string, want ...string) {
+		t.Helper()
+		w.has("the part of "+name, words(partOf(w.page(view), name)), want...)
+	}
+	const audit, dust = "audit", "dust"
+	shows(audit, "State waits", "When at 02:30 Europe/Berlin", "Workflow sweeping", "Once for the factory", "The factory the next at", "No run has ended.")
+	shows(dust, "State waits", "When every 6h0m0s", "Once for each machine", "box the next at", "No run has ended.")
 	idle := w.starts("dust", "host 4", "host 4", "host 7")[0]
 	w.ends(idle, engine.Passed, engine.FoundNothing, "no dust")
 	fails := w.starts("dust", "host 7", "host 4", "host 7")[0]
 	w.ends(fails, engine.Failed, "", "the broom broke")
 	goes := w.starts("audit", "", "host 4", "host 7")[0]
 
-	w.has("a schedule whose task goes on", words(w.line(home, "schedule-audit")), "audit runs")
-	w.shows(audit, goes+" goes since")
-	w.shows(dust, "nuc the next at", "box the next at", "found nothing to do no dust nuc", "failed the broom broke box")
+	w.has("a task that goes on", words(w.line(tasks, "workflow-sweeping")), "schedule dust runs")
+	shows(audit, "State runs", goes+" goes since")
+	shows(dust, "State waits", "nuc the next at", "box the next at", "found nothing to do no dust nuc", "failed the broom broke box")
 	for _, id := range []string{idle, fails} {
-		if !strings.Contains(w.page(dust), `href="`+listed+"/"+id+"?in=") {
+		if !strings.Contains(partOf(w.page(view), dust), `href="`+listed+"/"+id+"?in=") {
 			t.Errorf("the opened schedule does not lead to its run %s", id)
 		}
 	}
 	w.shows("/f/fac_1/stopped", "the last run of schedule dust failed: the broom broke")
 	w.hides("/f/fac_1/stories?ended=1", idle)
 	w.shows("/f/fac_1/stories/"+idle, "Schedule dust on nuc: found nothing to do: no dust")
-	w.same("ann, whom the factory names", w.offersOpened(home, "ann"), "Reason Hold schedule audit", "Start schedule dust on nuc", "Start schedule dust on box", "Reason Hold schedule dust")
-	w.same("eve, whom it does not name", w.offersOpened(home, "eve"))
+	w.same("ann, whom the factory names", w.offersOpened(tasks, "ann"), "Reason Hold schedule audit", "Start schedule dust on nuc", "Start schedule dust on box", "Reason Hold schedule dust")
+	w.same("eve, whom it does not name", w.offersOpened(tasks, "eve"))
 	for _, path := range []string{listed + "/" + goes, opens(listed+"?kind=task", goes)} {
 		w.shows(path, goes)
 		w.same("a run that goes, which is a task, at "+path, w.offers(path, "ann"))
@@ -1111,27 +1122,25 @@ func TestSchedulesHaveAPageOfTheirOwnWithTheirForms(t *testing.T) {
 		if want.Reason != "" {
 			more = []string{"reason", want.Reason}
 		}
-		sent := w.post(w.form(home, text), more...)
+		sent := w.post(w.form(tasks, text), more...)
 		if sent.Code != http.StatusSeeOther || len(w.source.acts) != 1 {
 			t.Fatalf("%s is answered with %d, and sent %+v", text, sent.Code, w.source.acts)
 		}
 		if a := w.source.acts[0]; a.What != cloud.ActSchedule || a.About != want.About || a.To != want.To || a.At != want.At || a.Reason != want.Reason {
 			t.Errorf("%s sent %+v", text, a)
 		}
-		at := home + "/schedule-" + want.About
-		if to := sent.Header().Get("Location"); to != at {
-			t.Errorf("%s leads to %s, and not to its schedule", text, to)
+		if to := sent.Header().Get("Location"); to != view {
+			t.Errorf("%s leads to %s, and not to its task", text, to)
 		}
-		w.shows(opens(home, "schedule-"+want.About), "ann asked: "+strings.ToLower(text[:1])+text[1:]+" waits")
+		shows(want.About, "ann asked: "+strings.ToLower(text[:1])+text[1:]+" waits")
 	}
 	w.source.acts = nil
-	if sent := w.post(w.form(home, "Hold schedule dust")); sent.Code == http.StatusSeeOther {
+	if sent := w.post(w.form(tasks, "Hold schedule dust")); sent.Code == http.StatusSeeOther {
 		t.Error("a hold without a reason is sent")
 	}
 	w.must(w.book.HoldSchedule("dust", "the broom is away", engine.Client("ann", "ann")))
-	w.has("a schedule on hold", words(w.line(home, "schedule-dust")), "dust on hold")
-	w.shows(dust, "On hold by ann: the broom is away, since")
-	w.same("a schedule on hold", w.offersOpened(home, "ann"), "Reason Hold schedule audit", "Start schedule dust on nuc", "Start schedule dust on box", "Unhold schedule dust")
+	shows(dust, "State on hold", "On hold by ann: the broom is away, since")
+	w.same("a schedule on hold", w.offersOpened(tasks, "ann"), "Reason Hold schedule audit", "Start schedule dust on nuc", "Start schedule dust on box", "Unhold schedule dust")
 }
 
 func TestAStuckTrialStandsWithItsStoryAndInNoNumberOfActions(t *testing.T) {

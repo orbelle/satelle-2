@@ -47,7 +47,6 @@ var (
 
 var kindsOf = map[string][]string{
 	atMachines:    {kindMachine, kindRemote},
-	atSchedules:   {kindSchedule},
 	atAgents:      {kindAgent},
 	atMembers:     {kindMember, kindInvitation},
 	atSlack:       {kindChannel},
@@ -55,6 +54,7 @@ var kindsOf = map[string][]string{
 	atPerformance: {kindRepository},
 	atQueues:      {kindQueue},
 	atWorkflows:   {kindWorkflow},
+	atTasks:       {kindWorkflow},
 }
 
 type address struct {
@@ -94,12 +94,12 @@ func addressed(path string, q url.Values) address {
 func viewAt(at, key string) string { return at + "/" + url.PathEscape(key) }
 
 func (k *kept) isList(path string) bool {
-	if slices.Contains([]string{"", atActions, atInbox, atProcess, atStories, atMachines, atSchedules, atAgents, atStatus, atMembers, atSlack, atEpics, atPerformance, atWorkflows}, path) {
+	if slices.Contains([]string{"", atActions, atInbox, atProcess, atStories, atMachines, atAgents, atStatus, atMembers, atSlack, atEpics, atPerformance, atWorkflows, atTasks}, path) {
 		return true
 	}
 	at, key, _ := strings.Cut(path, "/")
 	key, err := url.PathUnescape(key)
-	return err == nil && viewAt(at, key) == path && (at == atEpics && k.epicOf(key) != nil || at == atSchedules && k.hasSchedule(key))
+	return err == nil && viewAt(at, key) == path && (at == atEpics && k.epicOf(key) != nil || at == atTasks && k.flowAt(key) == path)
 }
 
 func (k *kept) listIn(text string) (address, bool) {
@@ -266,8 +266,6 @@ func (p page) spotsOf(list address) (all []spot) {
 		_, content, _ := plants(k, r)
 		q := p.as(list, content)
 		return rows(q.Machines(), q.Remotes())
-	case atSchedules:
-		return rows(p.as(list, nil).Timetable())
 	case atStatus:
 		q := p.as(list, nil)
 		return rows(q.MachineStatus(), q.AgentStatus())
@@ -279,8 +277,9 @@ func (p page) spotsOf(list address) (all []spot) {
 		_, content, _ := performance(k, r)
 		return rows(p.as(list, content).Performance())
 	case atWorkflows:
-		q := p.as(list, nil)
-		return rows(q.Flows(), q.Tasks())
+		return rows(p.as(list, nil).Flows())
+	case atTasks:
+		return rows(p.as(list, nil).Tasks())
 	}
 	switch c := p.Content.(type) {
 	case people:
@@ -298,8 +297,11 @@ func (p page) spotsOf(list address) (all []spot) {
 	switch at {
 	case atEpics:
 		return k.spots(k.epicOf(key).open)
-	case atSchedules:
-		return requests(k.ranOf(strings.TrimPrefix(key, scheduleKey(""))))
+	case atTasks:
+		for _, name := range k.schedulesOf(strings.TrimPrefix(key, workflowKey(""))) {
+			all = append(all, requests(k.ranOf(name))...)
+		}
+		return all
 	}
 	return nil
 }
@@ -384,9 +386,6 @@ func (p page) opened() error {
 		if _, id, ok := nested(key); ok {
 			key = id
 		}
-		if list.path == atMachines && strings.HasPrefix(key, scheduleKey("")) {
-			return elsewhere(p.Base + viewAt(atSchedules, key))
-		}
 		path := ""
 		if i := slices.IndexFunc(all, func(s spot) bool { return s.value == key }); i >= 0 {
 			path = all[i].path
@@ -395,6 +394,9 @@ func (p page) opened() error {
 		}
 		if path != "" {
 			return elsewhere(p.Base + listedIn(path, list.String()))
+		}
+		if to := p.kept.flowAt(key); to != "" {
+			return elsewhere(p.Base + to)
 		}
 	}
 	return nil
@@ -421,24 +423,25 @@ type thing struct {
 func (t thing) about() []string { return t.asks }
 
 type item struct {
-	Title    string
-	Gone     string
-	Says     string
-	Near     time.Time
-	Over     string
-	Stand    *stand
-	Slots    []slot
-	Fields   []field
-	Within   *table
-	Leads    point
-	Actions  []*action
-	Sent     []sent
-	Do       []form
-	Deeds    []deed
-	Remove   *removal
-	Member   *member
-	Settings []settings
-	Drawing  []drawn
+	Title     string
+	Gone      string
+	Says      string
+	Near      time.Time
+	Over      string
+	Stand     *stand
+	Slots     []slot
+	Fields    []field
+	Within    *table
+	Schedules []planned
+	Leads     point
+	Actions   []*action
+	Sent      []sent
+	Do        []form
+	Deeds     []deed
+	Remove    *removal
+	Member    *member
+	Settings  []settings
+	Drawing   []drawn
 }
 
 func thingAt(at, key string, list any) (thing, bool) {
@@ -462,8 +465,10 @@ func (k *kept) thing(at, key string) (string, any, bool) {
 		}
 	case kindRemote:
 		t.asks = []string{cloud.AboutRemote(t.name)}
-	case kindSchedule, kindQueue:
+	case kindQueue:
 		t.asks = []string{t.name}
+	case kindWorkflow:
+		t.asks = k.schedulesOf(t.name)
 	}
 	return t.title, t, true
 }
@@ -492,12 +497,6 @@ func (p page) shown(t thing) *item {
 			found = true
 			v.Title, v.Fields = all[i].Name, []field{{Label: "Machines", Text: fmt.Sprint(all[i].Open)}}
 			v.Settings = p.settingsOfRemote(t.key, all[i])
-		}
-	case kindSchedule:
-		all := p.Schedules()
-		if i := slices.IndexFunc(all, func(s timetable) bool { return s.Name == t.name }); i >= 0 {
-			found = true
-			p.showSchedule(v, all[i])
 		}
 	case kindAgent:
 		all := query.Agents(p.Hosts, p.now)

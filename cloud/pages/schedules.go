@@ -3,6 +3,7 @@ package pages
 import (
 	"cmp"
 	"fmt"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -70,10 +71,8 @@ func (p page) Schedules() (all []timetable) {
 	return all
 }
 
-func (k *kept) hasSchedule(key string) bool {
-	name, ok := strings.CutPrefix(key, scheduleKey(""))
-	_, there := k.rules().Schedules[name]
-	return ok && there
+func startedIn(all []timetable, workflow string) []timetable {
+	return slices.DeleteFunc(slices.Clone(all), func(t timetable) bool { return t.Workflow != workflow })
 }
 
 func (k *kept) ranOf(name string) (ended []*engine.Item) {
@@ -87,60 +86,85 @@ func (k *kept) ranOf(name string) (ended []*engine.Item) {
 
 func scheduleKey(name string) string { return kindSchedule + "-" + name }
 
-func (p page) Timetable() table {
-	t := p.table("schedules", "This factory has no schedule.", "Schedule", "State", "When", "Next")
-	t.Class = "schedules"
-	for _, s := range p.Schedules() {
-		r, next, due := p.row(scheduleKey(s.Name), viewAt(atSchedules, scheduleKey(s.Name)), s.Name), time.Time{}, false
-		for _, of := range s.Rows {
-			due = due || of.Due
-			if next.IsZero() || !of.Next.IsZero() && of.Next.Before(next) {
-				next = of.Next
+func together(all []timetable) []cell {
+	state, times, next, due := cell{Text: none}, []string(nil), time.Time{}, false
+	if len(all) != 0 {
+		state = stateOf(all...)
+	}
+	for _, t := range all {
+		if !slices.Contains(times, t.When) {
+			times = append(times, t.When)
+		}
+		for _, row := range t.Rows {
+			due = due || row.Due
+			if next.IsZero() || !row.Next.IsZero() && row.Next.Before(next) {
+				next = row.Next
 			}
 		}
-		state := s.state()
-		state.Class, state.Label = "state", "state"
-		at := cell{Class: "next", Text: none}
-		switch {
-		case due:
-			at.Text = "is due"
-		case !next.IsZero():
-			at.Text = utc(next)
-		}
-		r.Cells = append(r.Cells, state, cell{Class: "when", Text: s.When}, at)
-		t.Rows = append(t.Rows, r)
 	}
-	return t
+	state.Class, state.Label = "stood", "state"
+	at := cell{Class: "next", Label: "next", Text: none}
+	switch {
+	case due:
+		at.Text = "is due"
+	case !next.IsZero():
+		at.Text = utc(next)
+	}
+	return []cell{state, {Class: "when", Label: "when", Text: cmp.Or(strings.Join(times, "; "), none)}, at}
 }
 
-func (s timetable) state() cell {
+func stateOf(all ...timetable) cell {
 	switch {
-	case s.Held != nil:
+	case !slices.ContainsFunc(all, func(t timetable) bool { return t.Held == nil }):
 		return badge(toneSome, "on hold")
-	case slices.ContainsFunc(s.Rows, func(of timed) bool { return of.Running != nil }):
+	case slices.ContainsFunc(all, func(t timetable) bool {
+		return slices.ContainsFunc(t.Rows, func(of timed) bool { return of.Running != nil })
+	}):
 		return badge(toneGood, "runs")
 	}
 	return badge(toneOff, stateWaits)
 }
 
-func (p page) showSchedule(v *item, s timetable) {
-	v.Title, v.Sent = s.Name, s.Sent
-	v.Fields = append([]field{{Label: "State", Text: s.state().Badge.Text}, {Label: "When", Text: s.When}}, p.scheduled(s)...)
-	for _, of := range s.Rows {
-		v.Do = append(v.Do, of.Do...)
-	}
-	v.Do = append(v.Do, s.Do...)
-	t := p.ranBefore(s.Name)
-	v.Within = &t
+type planned struct {
+	Key    string
+	Name   string
+	Fields []field
+	Sent   []sent
+	Do     []form
+	Runs   table
 }
 
-func (p page) ranBefore(name string) table {
-	t, all := p.table("page", "No run has ended.", "Task", "Began", "Ended", "Result", "Reason", "Machine"), p.kept.ranOf(name)
-	if i := pointed(p.query, all, func(it *engine.Item) string { return it.ID }); i >= 0 {
-		t.query.Set("page", fmt.Sprint(i/some+1))
+func runsOf(name string) string { return "runs-" + name }
+
+func (p page) planned(workflow string) (all []planned) {
+	schedules := startedIn(p.Schedules(), workflow)
+	turned := p.keptIn()
+	for _, t := range schedules {
+		name := runsOf(t.Name)
+		if at := p.query.Get(name); at != "" {
+			turned.Set(name, at)
+		}
+		if i := pointed(p.query, p.kept.ranOf(t.Name), func(it *engine.Item) string { return it.ID }); i >= 0 {
+			turned.Set(name, fmt.Sprint(i/some+1))
+		}
 	}
-	all, t.part = cut(all, some, t.query, "page")
-	t.Name, t.Class, t.part.query = "The runs of "+name, "runs", p.keptIn()
+	for _, t := range schedules {
+		s := planned{Key: scheduleKey(t.Name), Name: t.Name, Sent: t.Sent, Runs: p.ranBefore(t.Name, turned)}
+		s.Fields = append([]field{{Label: "State", Text: stateOf(t).Badge.Text}, {Label: "When", Text: t.When}}, p.scheduled(t)...)
+		for _, row := range t.Rows {
+			s.Do = append(s.Do, row.Do...)
+		}
+		s.Do = append(s.Do, t.Do...)
+		all = append(all, s)
+	}
+	return all
+}
+
+func (p page) ranBefore(name string, turned url.Values) table {
+	t, all := p.table("The runs of "+name, "No run has ended.", "Task", "Began", "Ended", "Result", "Reason", "Machine"), p.kept.ranOf(name)
+	t.Class = "runs"
+	all, t.part = cut(all, some, turned, runsOf(name))
+	t.part.at = "#" + url.PathEscape(scheduleKey(name))
 	for _, it := range all {
 		r, on := p.row("s-"+it.ID, cloud.StoryAt(it.ID), it.ID), none
 		if r.Value = it.ID; it.Run.Machine != "" {
