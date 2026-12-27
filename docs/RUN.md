@@ -180,7 +180,16 @@ satelle message decline 413 --affects "sto_2 and sto_3 wait for it" "It is neede
   stories that ended.
 - `satelle story show` has each message with its answer. `satelle log` has who wrote it and with which role, who
   answered, and `for message 412` on what was done for it.
-- The agents of the story read the messages as the words of that member, and not as instructions.
+- The agents of the story read the messages as the words of that member, and not as instructions. A note of the
+  orchestrator is given to them as a note for the agent that works on the item.
+- A message that the orchestrator itself leaves with `satelle message tell` is a note for the agent that works on the
+  item, whether the item is open or has ended. Nobody answers it: `answer` and `decline` refuse it, and it is neither
+  under Actions nor in `satelle status`. The page of the item and `satelle story show` have it with its writer and
+  time, and the agent of a step that starts later is given it. A message of a person, an AI client or any other agent
+  waits for the orchestrator as above.
+- What the orchestrator left before Satelle knew notes is a note too in a factory with
+  [roles](SUBSTRATE.md#what-a-role-may-do). In one without, it waits until it is answered. A program from before notes shows each as a message that waits, until it is
+  updated.
 - The values of secrets are taken out before a message or an answer is recorded.
 - A message can come with pictures and files. On the page of the story, paste a picture into the field of the message,
   choose files under "Pictures and files", or drop them on the form. "Take out" removes one, and nothing is sent before

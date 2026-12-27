@@ -354,6 +354,7 @@
 {{define "messages"}}{{range .All}}<article class="message"><p class="meta">{{.From}}, {{if .Href}}<a href="{{.Href}}">{{template "time" .At}}</a>{{else}}{{template "time" .At}}{{end}}</p>
 <p class="text">{{.Text}}</p>{{template "came" .Came}}
 {{if .Open}}<p class="quiet">{{if .Back}}is being taken back{{else}}waits for the orchestrator{{end}}{{if .Beyond}}. No machine of the factory answers now{{end}}</p>
+{{else if .Note}}<p class="quiet">a note for the agent that works on this</p>
 {{else if .Refused}}<p><span class="tone-held">was refused</span>: {{.Refused}}</p>
 {{else}}<div class="answer"><p class="meta">{{.By}} {{if .Affects}}declined it{{else}}answered{{end}}, {{template "time" .Answered}}</p>
 <p class="text">{{.Answer}}</p>

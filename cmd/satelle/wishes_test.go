@@ -47,9 +47,18 @@ func TestStatusListsTheUnansweredMessagesOldestFirstWithTheirStory(t *testing.T)
 	first := w.ok("message", "tell", ended, "Bring it back")
 	second := w.ok("message", "tell", open, "Hold it\nfor a day\x1b[2J")
 	third := w.ok("message", "tell", ended, "Or not")
+	person := w.env
+	w.env = session
+	for _, id := range []string{open, ended} {
+		w.ok("message", "tell", id, "Mind the margin")
+	}
+	w.env = person
 	out := w.ok("status")
 	list := between(out, "\nmessages to the orchestrator\n", "\n\n")
 	w.inOrder(list, first+" ", ended, "granted", "Long over", "Bring it back", second+" ", open, "Still open", "Hold it for a day", third+" ", "Or not")
+	if strings.Contains(list, "Mind the margin") {
+		t.Errorf("a note of the orchestrator waits for the orchestrator:\n%s", list)
+	}
 	if strings.Contains(out, "\x1b") {
 		t.Error("a message sends the terminal a control character")
 	}
@@ -123,5 +132,29 @@ func TestAStoryShowsItsMessagesAndAnswersInOrder(t *testing.T) {
 	w.json(&said, "story", "show", id)
 	if len(said.Wishes) != 2 || said.Wishes[0].Answer != "It is held" || said.Wishes[1].State != engine.WishOpen {
 		t.Errorf("as JSON it has %+v", said.Wishes)
+	}
+}
+
+func TestAStoryShowsANoteOfTheOrchestratorWithItsWriterAndTime(t *testing.T) {
+	t.Parallel()
+	w, session := newWishes(t)
+	id := w.story("Wished", "a text")
+	message := w.ok("message", "tell", id, "Hold it")
+	w.env = session
+	note := w.ok("message", "tell", id, "Mind the margin")
+	var said shown
+	w.json(&said, "story", "show", id)
+	if len(said.Wishes) != 2 || said.Wishes[1].State != engine.WishNote {
+		t.Fatalf("as JSON it has %+v", said.Wishes)
+	}
+	out := w.ok("story", "show", id)
+	notes := between(out, "\nnotes of the orchestrator for the agent\n", "\n\n")
+	if want := "  " + note + "  " + clock(said.Wishes[1].At) + "  from claude\n      Mind the margin"; notes != want {
+		t.Errorf("the notes are\n%s\nand not\n%s", notes, want)
+	}
+	asked := between(out, "\nmessages to the orchestrator\n", "\nledger\n")
+	w.inOrder(asked, message+" ", "open", "Hold it")
+	if strings.Contains(asked, "Mind the margin") {
+		t.Errorf("the note is among the messages to the orchestrator:\n%s", asked)
 	}
 }

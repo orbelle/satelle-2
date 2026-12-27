@@ -255,6 +255,7 @@ func TestAnOrchestratorLearnsOfABlockedStoryAWaitingActionOrMessageAnEndedReleas
 	env := w.env
 	w.env = append(slices.Clone(env), "CLAUDECODE=1")
 	w.ok("message", "answer", answered, "It is")
+	note := w.ok("message", "tell", first, "Mind the margin")
 	w.env = env
 	a := w.query(question(blocked + "," + waits))
 	if got := a.of("stories", "reason"); !reflect.DeepEqual(got, []any{"no word", "no money"}) {
@@ -265,6 +266,9 @@ func TestAnOrchestratorLearnsOfABlockedStoryAWaitingActionOrMessageAnEndedReleas
 	}
 	if rows := a.Parts["messages"].Rows; len(rows) != 1 || fmt.Sprint(rows[0]["id"]) != open || rows[0]["text"] != "Hold it" {
 		t.Errorf("the messages that wait are %+v", rows)
+	}
+	if rows := w.query(question(`"messages":{"where":{"state":"note"},"give":["text"]}`)).Parts["messages"].Rows; len(rows) != 1 || fmt.Sprint(rows[0]["id"]) != note || rows[0]["text"] != "Mind the margin" {
+		t.Errorf("the notes of the orchestrator are %+v", rows)
 	}
 	w.begins(long, 3*time.Hour)
 	w.begins(short, time.Hour)

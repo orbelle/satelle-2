@@ -563,6 +563,9 @@ func wished(e ledger.Event) (did, reason string) {
 	json.Unmarshal([]byte(e.Evidence), &said)
 	switch e.Operation {
 	case engine.OpWishTold:
+		if engine.IsNote(e) {
+			return fmt.Sprintf("note %d for the agent", e.Sequence), said.Text
+		}
 		return fmt.Sprintf("message %d to the orchestrator", e.Sequence), said.Text
 	case engine.OpWishDeclined:
 		return fmt.Sprintf("declined message %d", said.Message), said.Text + "; what else would be affected: " + said.Affects

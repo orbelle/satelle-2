@@ -275,12 +275,8 @@ func (c call) storyShow(f *host.Factory) error {
 	for _, m := range s.Messages {
 		c.message(m)
 	}
-	if len(s.Wishes) != 0 {
-		c.say("\nmessages to the orchestrator")
-	}
-	for _, w := range s.Wishes {
-		c.wish(w)
-	}
+	c.wishes("notes of the orchestrator for the agent", s.Wishes, true)
+	c.wishes("messages to the orchestrator", s.Wishes, false)
 	c.say("\nledger")
 	c.entries(s.Ledger, machinesOf(f.Joined()))
 	return nil
@@ -328,10 +324,27 @@ func (c call) outside(indent, text string) {
 	}
 }
 
+func (c call) wishes(heading string, all []engine.Wish, notes bool) {
+	for _, w := range all {
+		if (w.State == engine.WishNote) != notes {
+			continue
+		}
+		if heading != "" {
+			c.say("\n%s", heading)
+			heading = ""
+		}
+		c.wish(w)
+	}
+}
+
 func (c call) wish(w engine.Wish) {
-	c.say("%s", plain(fmt.Sprintf("  %d  %s  from %s, %s", w.ID, clock(w.At), engine.As(w.From, w.Role), w.State)))
+	line := fmt.Sprintf("  %d  %s  from %s", w.ID, clock(w.At), engine.As(w.From, w.Role))
+	if w.State != engine.WishNote {
+		line += ", " + w.State
+	}
+	c.say("%s", plain(line))
 	c.outside("      ", w.Text)
-	if w.State == engine.WishOpen {
+	if w.State == engine.WishOpen || w.State == engine.WishNote {
 		return
 	}
 	c.say("%s", plain(fmt.Sprintf("    %s %s by %s", w.State, clock(w.Answered), engine.As(w.By, w.ByRole))))

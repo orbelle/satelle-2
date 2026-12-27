@@ -209,3 +209,47 @@ func TestAMessageGivesNobodyARightThatTheyLack(t *testing.T) {
 		t.Errorf("what was refused changed the story: %+v", it)
 	}
 }
+
+func TestANoteOfTheOrchestratorWaitsForNobodyAndOtherMessagesDo(t *testing.T) {
+	t.Parallel()
+	for name, described := range map[string]bool{"with roles": true, "without roles": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := rostered(t, described)
+			w.must(w.book.Move("told", "burnt", "", "", writer))
+			if !w.item("told").Ended || w.item("plain").Ended {
+				t.Fatal("there is no ended and no open story to write about")
+			}
+			_, before := w.fold()
+			waits := len(UnansweredWishes(before))
+			notes := map[uint64]string{}
+			for _, id := range []string{"plain", "told"} {
+				notes[w.leaves(id, "Mind the margin", orchestrator)] = id
+			}
+			if described {
+				w.must(w.book.Act(RightAsk, OpWishTold, "plain", wordsOfWish{Text: "From before"}, orchestrator))
+				_, now := w.fold()
+				old := now.Items["plain"].Wishes
+				notes[old[len(old)-1].ID] = "plain"
+			}
+			asked := []uint64{w.leaves("plain", "Hold it", writer), w.leaves("told", "Bring it back", Client("Claude for ann", "ann"))}
+			w.must(w.book.Restart())
+			for n, id := range notes {
+				it := w.item(id)
+				if got := it.wish(n); got.State != WishNote || got.From != orchestrator.Name || got.At.IsZero() {
+					t.Errorf("the note on %s is %+v", id, got)
+				}
+				w.refused(w.book.AnswerWish(n, "I do", writer), "nobody answers it")
+				w.refused(w.book.DeclineWish(n, "all", "no", orchestrator), "nobody answers it")
+			}
+			_, state := w.fold()
+			var open []uint64
+			for _, u := range UnansweredWishes(state)[waits:] {
+				open = append(open, u.ID)
+			}
+			if !slices.Equal(open, asked) {
+				t.Errorf("%v wait for the orchestrator, and not %v", open, asked)
+			}
+		})
+	}
+}
