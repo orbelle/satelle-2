@@ -942,6 +942,9 @@ Status has these tags, in this order:
 - `role:NAME`, one for each role of the machine, or `role:all` where it is given none. How to give a machine its
   roles is in [What to set, in this order](MACHINES.md#what-to-set-in-this-order).
 
+The colour of a tag stands for its key, and is the same on every machine and with every value. Only `check:failed` differs:
+it stands out in the colour of what failed or is held.
+
 `type:` and `max:` have the values in force, wherever they were changed. The alias is the word behind the @ in names such as
 `code@home`: the alias that the factory gives the machine, or else `m` and its number in the factory, as in `m53`. A dash
 stands there only where a machine is shown with its full name. A click on a line, or Enter on its name, opens the machine
@@ -1015,7 +1018,7 @@ a link to Active. That includes the address of a repository, to which the label 
 story leads. Beside its heading Active has one entry there, Status, at
 `/f/FACTORY/status`: the machines and then the agents of the factory. An agent has the row of
 the page Agents. A machine has its short name, its version, its status, its places and when it was last seen,
-and a click opens it. Of the tags of the page Machines its status has only `orchestrator:active`, `does:` and `role:`. Its view names the account in Signed in by, and says at Places how many items it takes. A machine that is not seen or that is in trouble, and an
+and a click opens it. Of the tags of the page Machines its status has only `orchestrator:active`, `does:` and `role:`, in the same colours. Its view names the account in Signed in by, and says at Places how many items it takes. A machine that is not seen or that is in trouble, and an
 agent that cannot work, stands first with its trouble as a mark, and an agent at
 its limit says until when. Status sets nothing.
 

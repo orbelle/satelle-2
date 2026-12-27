@@ -74,6 +74,12 @@
   --kv-default: #6a9fb5;   /* blue-grey namespace */
   --kv-category: #b9863f;  /* category: amber */
   --kv-assignee: #c2558f;  /* assignee: pink */
+  --kv-orchestrator: #8b5cf6;
+  --kv-check: #0ea5a4;
+  --kv-max: #b9863f;
+  --kv-type: #3b82f6;
+  --kv-role: #c2558f;
+  --kv-does: #7a9a2e;
 
   --state-running: #187a34;
   --state-waiting: #845c00;

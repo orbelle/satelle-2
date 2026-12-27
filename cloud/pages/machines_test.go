@@ -1,6 +1,7 @@
 package pages_test
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"html"
@@ -315,6 +316,84 @@ func TestMachinesSaysOfEachMachineHowItsCheckEnded(t *testing.T) {
 		field := words(fieldsOf(w.viewed(plants, key))["Check"])
 		if said, more, _ := strings.Cut(field, " "); said != word || (more != "") != (word == "passed" || word == "failed") {
 			t.Errorf("the view of %s says of its check %q, and not %q", key, field, word)
+		}
+	}
+}
+
+func TestATagOfAMachineHasTheColourOfItsKeyAndAFailedCheckStandsOut(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.apply(func(set *engine.Set) {
+		listsRoles(set)
+		set.MachinesRun = map[string][]string{"home": {"orchestrator", "worker"}, "nut": {"tester"}}
+	})
+	for i, m := range []struct{ name, does, check string }{
+		{"home", staff.Lead, cloud.CheckPassed}, {"nut", staff.Watch, cloud.CheckFailed}, {"attic", staff.Own, cloud.CheckRuns}, {"cellar", staff.Nothing, cloud.CheckPassed},
+	} {
+		w.source.hosts = append(w.source.hosts, cloud.Host{ID: int64(i + 1), Machine: m.name, Does: m.does, Prime: i == 0, Gone: m.name == "cellar", Serves: true, Seen: beaten,
+			Offer: offers("2.3.32", "0123abcd", 2, 6, `,"check":{"state":"`+m.check+`"}`)})
+	}
+	w.takesOver(engine.RunningChange{Key: engine.RunningType, Machine: "nut", To: engine.Dedicated}, engine.RunningChange{Key: engine.RunningMax, Machine: "nut", To: "3"})
+	c, _ := w.chromium(home)
+	base := originOf(c)
+	type colours struct{ Text, Ground string }
+	for scheme, p := range map[string]struct{ ink, fault string }{"light": {"#16181d", "#b42318"}, "dark": {"#e6e8eb", "#f47067"}} {
+		of := map[string]colours{}
+		for _, page := range []struct {
+			path string
+			tags []string
+		}{
+			{plants, []string{"check:failed", "check:gone", "check:passed", "check:unchecked", "does:nothing", "does:own", "does:watch", "max:3", "max:dynamic", "orchestrator:active",
+				"role:all", "role:orchestrator", "role:tester", "role:worker", "type:balanced", "type:dedicated"}},
+			{standing, []string{"does:nothing", "does:own", "does:watch", "orchestrator:active", "role:all", "role:orchestrator", "role:tester", "role:worker"}},
+		} {
+			w.chosen(c, base, page.path, scheme, 1440)
+			at := page.path + ", " + scheme + ","
+			var tags []struct {
+				Tag string
+				colours
+			}
+			c.Run(`[...document.querySelectorAll('tr.row .status .chip')].map(e => ({Tag: e.innerText, Text: getComputedStyle(e).color, Ground: getComputedStyle(e).backgroundColor}))`, &tags)
+			var shown []string
+			for _, tag := range tags {
+				shown = append(shown, tag.Tag)
+				key, _, _ := strings.Cut(tag.Tag, ":")
+				if tag.Tag == "check:failed" {
+					key = tag.Tag
+				}
+				if known, ok := of[key]; ok && known != tag.colours {
+					t.Errorf("%s %s has the colours %v, and another tag of its key has %v", at, tag.Tag, tag.colours, known)
+				}
+				of[key] = tag.colours
+			}
+			slices.Sort(shown)
+			if shown = slices.Compact(shown); !slices.Equal(shown, page.tags) {
+				t.Errorf("%s the tags are %q, and not %q", at, shown, page.tags)
+			}
+			for _, row := range []string{"#machine-1", "#machine-2"} {
+				c.Hover(row + " .status")
+				c.Wait("document.querySelector('" + row + "').matches(':hover')")
+				var bad []string
+				if c.Run(unreadable, &bad); len(bad) != 0 {
+					t.Errorf("%s with the pointer on %s these are below 4.5:1: %q", at, row, bad)
+				}
+			}
+			if page.path != plants {
+				continue
+			}
+			failed, err := json.Marshal([]look{{"#machine-2 .status .chip:first-child", map[string]string{"color": mixed(p.fault, "60%", p.ink), "background-color": mixed(p.fault, "16%", "transparent")}}})
+			w.must(err)
+			var bad []string
+			if c.Run(fmt.Sprintf(compared, failed), &bad); len(bad) != 0 {
+				t.Errorf("%s check:failed has not the colour of what failed: %q", at, bad)
+			}
+		}
+		texts, grounds := map[string]string{}, map[string]string{}
+		for key, is := range of {
+			if other := cmp.Or(texts[is.Text], grounds[is.Ground]); other != "" {
+				t.Errorf("%s: %s has a colour of %s: %v", scheme, key, other, is)
+			}
+			texts[is.Text], grounds[is.Ground] = key, key
 		}
 	}
 }
