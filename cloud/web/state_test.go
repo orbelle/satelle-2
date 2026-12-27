@@ -125,7 +125,7 @@ func (l *large) touches(do func(*relay)) map[string]int64 {
 		if _, err := conn.Exec(l.t.Context(), "SELECT pg_terminate_backend(pid, 10000) FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid()"); err != nil {
 			l.t.Fatal(err)
 		}
-		rows, err := conn.Query(l.t.Context(), `SELECT t.relname, t.seq_tup_read + coalesce(t.idx_tup_fetch, 0) + (SELECT coalesce(sum(i.idx_tup_read), 0)::bigint FROM pg_stat_user_indexes i WHERE i.relid = t.relid)
+		rows, err := conn.Query(l.t.Context(), `SELECT t.relname, t.seq_tup_read + (SELECT coalesce(sum(i.idx_tup_read), 0)::bigint FROM pg_stat_user_indexes i WHERE i.relid = t.relid)
 			FROM pg_stat_user_tables t WHERE t.schemaname = 'cloud' AND (t.relname = 'events' OR t.relname LIKE 'state%')`)
 		if err != nil {
 			l.t.Fatal(err)
