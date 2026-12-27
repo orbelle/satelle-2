@@ -7,6 +7,11 @@ import (
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
+func far() *Set {
+	return &Set{Source: "one", People: map[string][]string{"ann": {"owner"}, "bo": {}}, Workflows: map[string]Workflow{"small": {Name: "small", Start: "first",
+		Steps: map[string]Step{"first": {Command: "pass", Pass: "last"}, "last": {End: true}}}}, Rules: Rules{Default: "small"}}
+}
+
 func fits(Running) error { return nil }
 
 func TestARunningSettingOfAMachineGoesBeforeThatOfTheFactoryAndIsTakenBack(t *testing.T) {
@@ -84,26 +89,6 @@ func TestOnlyWhoMayAnswerForTheFactoryOrTheOrchestratorChangesARunningSetting(t 
 	}
 }
 
-func TestARunningSettingAboveTheNumberOfTheFileIsRefused(t *testing.T) {
-	t.Parallel()
-	set := limitedTo("one", 3)
-	set.Remotes["near"] = far().Remotes["far"]
-	w := newWorld(t, set)
-	w.must(w.book.TakeRunning(nil, "no file has such a value", satelle))
-	to := func(name, value string) error {
-		return w.book.SetRunning([]RunningChange{{Key: RemoteLimit(name), To: value}}, "why", fits, owner)
-	}
-	before, _ := w.book.Head()
-	w.refused(to("far", "4"), "remotes.far.limit cannot be 4: the most is 3, the number in remotes.toml")
-	if after, _ := w.book.Head(); after != before {
-		t.Error("it is refused, and the ledger has a new event")
-	}
-	for _, value := range []string{"3", "2", ""} {
-		w.must(to("far", value))
-	}
-	w.must(to("near", "9"))
-}
-
 func TestTheSettingOfAMachineMovesWithinTheNumberOfItsFile(t *testing.T) {
 	t.Parallel()
 	type file = map[string]int
@@ -165,7 +150,7 @@ func TestAMachineTypeIsDedicatedOrBalancedAndNothingElse(t *testing.T) {
 	t.Parallel()
 	for _, machine := range []string{"", "nuc"} {
 		for value, good := range map[string]bool{"dedicated": true, "balanced": true, "": true, "off": false, "Dedicated": false, "dedicate": false, "1": false} {
-			got, err := PlainRunning([]RunningChange{{Key: "machine_type", To: value}}, machine, nil)
+			got, err := PlainRunning([]RunningChange{{Key: "machine_type", To: value}}, machine)
 			if !good {
 				if want := `machine_type cannot be "` + value + `": it is dedicated or balanced`; err == nil || err.Error() != want {
 					t.Errorf("%q on %q: %v", value, machine, err)

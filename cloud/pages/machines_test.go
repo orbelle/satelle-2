@@ -54,7 +54,6 @@ func TestMachinesListsEachMachineWithItsAliasInARowThatOpens(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	w.apply(func(set *engine.Set) {
-		set.Remotes = map[string]engine.Remote{"far": {Most: 3, Tries: 1}}
 		set.Workflows["quick"] = engine.Workflow{Name: "quick", Start: "sweep", Steps: map[string]engine.Step{"sweep": {Command: "sweep", NoPlace: true, Pass: "swept"}, "swept": {End: true}}}
 	})
 	host := func(id int64, name, short string) cloud.Host {
@@ -67,7 +66,6 @@ func TestMachinesListsEachMachineWithItsAliasInARowThatOpens(t *testing.T) {
 		w.create(id, engine.Created{Title: id})
 		w.must(w.book.Do(w.next(id), machine, h.Worker()))
 	}
-	w.must(w.book.StartRemote("rem_comes", "far", "sto_1 waits", engine.Actor{Name: "satelle", Kind: machine.Kind}))
 	w.create("sto_quick", engine.Created{Title: "a quick one", Workflow: "quick"})
 	w.must(w.book.Do(w.next("sto_quick"), machine, "host 4"))
 
@@ -83,16 +81,13 @@ func TestMachinesListsEachMachineWithItsAliasInARowThatOpens(t *testing.T) {
 	active := w.page(home)
 	for _, c := range []struct{ key, name, alias, does string }{
 		{"machine-4", "omarchy-ann-nuc", "home", "2.3.32 everything orchestrator"}, {"machine-5", "omarchy-ann-agents", "m5", "2.3.32 everything does own"}, {"machine-6", "omarchy-ann-shed", "—", "2.3.32 everything"},
-		{"machine-7", "omarchy-ann-barn", "—", "2.3.32 everything"}, {"machine-8", "omarchy-ann-loft", "omarchy-ann-loft", "2.3.32 everything"}, {"machine-rem_comes", "rem_comes", "—", "— everything"},
+		{"machine-7", "omarchy-ann-barn", "—", "2.3.32 everything"}, {"machine-8", "omarchy-ann-loft", "omarchy-ann-loft", "2.3.32 everything"},
 	} {
 		row := rowsOf(body)[c.key]
 		if got := words(row); !strings.HasPrefix(got, strings.Join([]string{c.name, c.alias, "unchecked", "—", "—", c.does, ""}, " ")) || strings.Contains(got, "takes") || strings.Contains(got, "of ann") || strings.Contains(got, "of bo") {
 			t.Errorf("the row of %s says %q, and not its name, the alias %s, no check and what it does, %s, without whose it is", c.name, got, c.alias, c.does)
 		}
-		id, joined := strings.CutPrefix(c.key, "machine-")
-		if !joined || c.key == "machine-rem_comes" {
-			continue
-		}
+		id := strings.TrimPrefix(c.key, "machine-")
 		at := c.alias
 		if at == "—" {
 			at = c.name
@@ -123,15 +118,13 @@ func TestTheColumnCanRunNamesTheRolesOfAMachineAndMarksTheOrchestrator(t *testin
 	w.apply(func(set *engine.Set) {
 		listsRoles(set)
 		set.MachinesRun = map[string][]string{"filed": {"tester"}, "both": {"worker", "tester"}}
-		set.Remotes = map[string]engine.Remote{"far": {Most: 3, Tries: 1}}
 	})
-	w.must(w.book.StartRemote("rem_comes", "far", "a story waits", engine.Actor{Name: "satelle", Kind: machine.Kind}))
 	both, tests := running(`"orchestrator","worker"`), running(`"tester"`)
 	for _, orchestrator := range []struct {
 		offer json.RawMessage
 		shown string
 	}{{nil, "everything orchestrator"}, {both, "orchestrator, worker orchestrator"}} {
-		want := map[string]string{"machine-rem_comes": "everything"}
+		want := map[string]string{}
 		w.source.hosts = nil
 		for i, c := range []struct {
 			name, does string
@@ -220,7 +213,6 @@ func TestMachinesIsReadInOneLookOnEveryScreen(t *testing.T) {
 	t.Parallel()
 	const long = "omarchy-ann-of-the-agents"
 	w := walled(t, func(set *engine.Set) {
-		set.Remotes = map[string]engine.Remote{"far": {Most: 3, Tries: 1}, "near": {Most: 1, Tries: 1}}
 		set.Waiting = &engine.Waiting{Min: 9, Max: 9, Last: 1, Window: 1}
 		listsRoles(set)
 		set.MachinesRun = map[string][]string{long: {"orchestrator", "worker", "tester"}}
@@ -276,8 +268,6 @@ func checkedAs(check string) cloud.Host {
 func TestMachinesSaysOfEachMachineHowItsCheckEnded(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	w.apply(func(set *engine.Set) { set.Remotes = map[string]engine.Remote{"far": {Most: 3, Tries: 1}} })
-	w.must(w.book.StartRemote("rem_comes", "far", "a story waits", engine.Actor{Name: "satelle", Kind: machine.Kind}))
 	const rest = `,"at":"2026-12-22T01:02:03Z","parts":[{"name":"tool quill","passed":true}]}`
 	reports := func(state string) cloud.Host { return checkedAs(`{"state":"` + state + `"` + rest) }
 	dies := func(h cloud.Host) cloud.Host {
@@ -286,7 +276,7 @@ func TestMachinesSaysOfEachMachineHowItsCheckEnded(t *testing.T) {
 	}
 	older, silent := reports(cloud.CheckPassed), reports(cloud.CheckPassed)
 	older.Offer, silent.Offer = offers("2.3.32", "0123abcd", 2, 6, ""), nil
-	want := map[string]string{"machine-rem_comes": "unchecked"}
+	want := map[string]string{}
 	for i, c := range []struct {
 		host cloud.Host
 		word string
@@ -428,4 +418,90 @@ func TestAStoryStillNamesARemovedMachine(t *testing.T) {
 	names("with no other of the name", "attic")
 	w.source.hosts = append(w.source.hosts, cloud.Host{ID: 9, Machine: "attic", Serves: true})
 	names("beside a new machine of the name", "attic (machine 7)")
+}
+
+func (w *world) hadRemotes() {
+	w.t.Helper()
+	var set map[string]any
+	w.book.View(func(applied engine.Applied, _ engine.State) {
+		text, err := json.Marshal(applied.Sets[applied.Current])
+		w.must(err)
+		w.must(json.Unmarshal(text, &set))
+	})
+	set["Remotes"] = map[string]any{"far": map[string]any{"Check": "c", "Start": "s", "Stop": "e", "Most": 2, "After": "1s", "Idle": "1s", "Life": "2s", "Silent": "1s", "Every": "1s", "Limit": "1s", "Tries": 2}}
+	w.must(w.book.Note(engine.OpApplied, "before", map[string]any{"Version": "before", "Set": set}, patron))
+	w.takesOver(engine.RunningChange{Key: "remotes.far.limit", To: "2"}, engine.RunningChange{Key: "remotes.far.on", To: "true"})
+	for _, e := range []struct {
+		op, id string
+		says   map[string]any
+	}{
+		{"remote.started", "rem_over", map[string]any{"Name": "far", "Version": "before", "Reason": "a story waits"}},
+		{"remote.joined", "rem_over", map[string]any{"Host": "host 9"}},
+		{"remote.fault", "rem_over", map[string]any{"Reason": "the provider is down"}},
+		{"remote.looked", "rem_over", map[string]any{"Gate": 7}},
+		{"remote.ending", "rem_over", map[string]any{"Reason": "it did not answer", "Failed": true}},
+		{"remote.ended", "rem_over", map[string]any{"Reason": "it did not answer", "Failed": true}},
+		{"remote.started", "rem_works", map[string]any{"Name": "far", "Version": "before", "Reason": "a story waits"}},
+		{"remote.joined", "rem_works", map[string]any{"Host": "host 7"}},
+		{"remote.switched", "", map[string]any{"Off": true, "Reason": "a storm"}},
+		{"remote.switched", "", map[string]any{}},
+		{"remote.started", "rem_comes", map[string]any{"Name": "far", "Version": "before", "Reason": "a story waits"}},
+	} {
+		w.must(w.book.Note(e.op, e.id, e.says, machine))
+	}
+}
+
+func TestThePagesOfALedgerWithRemotesFromBeforeOpenAndShowNoRemote(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.create("sto_1", engine.Created{Title: "Ode"})
+	w.hadRemotes()
+	w.source.beat(working(4, "nuc"))
+	aRemote := regexp.MustCompile(`(?i)remote|rem_(over|works|comes)`)
+	for _, path := range []string{home, needs, listed, listed + "/sto_1", plants, plants + "/machine-4", standing, home + "agents", performance} {
+		if text := words(w.page(path)); aRemote.MatchString(text) {
+			t.Errorf("%s names a remote: %s", path, text)
+		}
+	}
+	if keys := entriesOf(w.page(plants)); !slices.Equal(keys, []string{"machine-4"}) {
+		t.Errorf("the rows of Machines are %q", keys)
+	}
+	if got := w.get(plants + "/remote-far"); got.Code != http.StatusNotFound {
+		t.Errorf("the view of a remote is answered %d", got.Code)
+	}
+	a, err := w.answers().Machines(t.Context(), "fac_1", 1, 1, 1)
+	w.must(err)
+	if text := string(w.sized(a)); aRemote.MatchString(text) {
+		t.Errorf("the answer for a client names a remote: %s", text)
+	}
+	if a, err := w.answers().Text(t.Context(), "fac_1", "", "remotes", 0); err == nil {
+		t.Errorf("a client reads of the remotes: %+v", a)
+	}
+}
+
+func TestAMachineThatAScriptStartedIsListedAsAnyOther(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.hadRemotes()
+	hosts := []cloud.Host{working(4, "nuc")}
+	started := map[int64]string{9: cloud.ByDevice, 10: cloud.ByKey}
+	for id, signed := range started {
+		box := working(id, fmt.Sprintf("box-%d", id))
+		box.Signed, box.Principal, box.Does = signed, "ann", staff.Work
+		box.Offer = offers("2.3.32", "0123abcd", 3, 6, `,"remote":"rem_over"`)
+		hosts = append(hosts, box)
+	}
+	w.source.beat(hosts...)
+	for id, signed := range started {
+		story, key := fmt.Sprintf("sto_%d", id), fmt.Sprintf("machine-%d", id)
+		w.create(story, engine.Created{Title: "Ode of " + key})
+		w.must(w.book.Do(w.next(story), machine, fmt.Sprintf("host %d", id)))
+		if got := words(between(w.line(plants, key), `<td class="places">`, "</td>")); !strings.HasSuffix(got, "1 / 6") {
+			t.Errorf("signed in by %s: the places in its row are %q", signed, got)
+		}
+		view := w.viewed(plants, key)
+		w.has("how it signed in", words(view), "Signed in by ann ("+signed+")")
+		w.has("its load, signed in by "+signed, words(fieldsOf(view)["Load"]), "93.5")
+		w.has("its work, signed in by "+signed, words(fieldsOf(view)["Works on"]), "Ode of "+key)
+	}
 }

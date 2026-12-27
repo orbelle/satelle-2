@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"os/user"
 	"regexp"
@@ -238,34 +239,37 @@ func TestALedgerWithRemotesFromBeforeIsReadAndOnlyTheLogStillShowsThem(t *testin
 	person, satelle := engine.Actor{Name: me, Kind: ledger.KindPerson}, engine.Actor{Name: "satelle", Kind: ledger.KindSatelle}
 	f, err := host.Open(w.factory)
 	w.must(err)
-	var set engine.Set
-	f.Book.View(func(applied engine.Applied, _ engine.State) { set = *applied.Sets[applied.Current] })
-	set.Remotes = map[string]engine.Remote{"far": {Check: "c", Start: "s", Stop: "e", Most: 2, After: 1, Idle: 1, Life: 2, Silent: 1, Every: 1, Limit: 1, Tries: 2}}
-	_, err = f.Book.Apply(&set, person)
-	w.must(err)
+	var set map[string]any
+	f.Book.View(func(applied engine.Applied, _ engine.State) {
+		text, err := json.Marshal(applied.Sets[applied.Current])
+		w.must(err)
+		w.must(json.Unmarshal(text, &set))
+	})
+	set["Remotes"] = map[string]any{"far": map[string]any{"Check": "c", "Start": "s", "Stop": "e", "Most": 2, "Life": "2s", "Tries": 2}}
+	w.must(f.Book.Note(engine.OpApplied, "with-remotes", map[string]any{"Version": "with-remotes", "Set": set}, person))
 	w.must(f.Book.TakeRunning([]engine.RunningChange{{Key: "remotes.far.limit", To: "2"}, {Key: "remotes.far.on", To: "true"}}, "taken over from satelle.toml", satelle))
-	w.must(f.Book.StartRemote("rem_1", "far", "work waits", satelle))
-	w.must(f.Book.JoinRemote("rem_1", "host 7", satelle))
-	w.must(f.Book.EndRemote("rem_1", engine.Ending{Reason: "it had no work"}, satelle))
-	w.must(f.Book.RemoteFault("rem_1", "the provider is down", satelle))
-	w.must(f.Book.RemoteEnded("rem_1", satelle))
-	w.must(f.Book.StartRemote("rem_2", "far", "more work waits", satelle))
-	w.must(f.Book.JoinRemote("rem_2", "host 8", satelle))
-	w.must(f.Book.SwitchRemotes(false, "too dear", person))
+	for _, e := range []struct {
+		op, id string
+		says   map[string]any
+	}{
+		{"remote.started", "rem_1", map[string]any{"Name": "far", "Version": "with-remotes", "Reason": "work waits"}},
+		{"remote.joined", "rem_1", map[string]any{"Host": "host 7"}},
+		{"remote.ending", "rem_1", map[string]any{"Reason": "it had no work"}},
+		{"remote.fault", "rem_1", map[string]any{"Reason": "the provider is down"}},
+		{"remote.ended", "rem_1", map[string]any{"Reason": "it had no work"}},
+		{"remote.started", "rem_2", map[string]any{"Name": "far", "Version": "with-remotes", "Reason": "more work waits"}},
+		{"remote.joined", "rem_2", map[string]any{"Host": "host 8"}},
+		{"remote.looked", "rem_2", map[string]any{"Gate": 7}},
+		{"remote.switched", "", map[string]any{"Off": true, "Reason": "too dear"}},
+	} {
+		w.must(f.Book.Note(e.op, e.id, e.says, satelle))
+	}
 	w.must(f.Close())
-	store, err := host.OpenStore(w.path("runtime/ledger.db"))
-	w.must(err)
-	events, err := store.Read(0)
-	w.must(err)
-	last := events[len(events)-1]
-	w.must(store.Append(ledger.Append(events, ledger.Event{At: last.At, Host: last.Host, Actor: satelle.Name, ActorKind: satelle.Kind, Subject: "rem_2", Station: "far", Operation: engine.OpRemoteLooked, Evidence: `{"Gate":7}`})[len(events):]))
-	w.must(store.Close())
 	f, err = host.Open(w.factory)
 	w.must(err)
-	f.Book.View(func(_ engine.Applied, state engine.State) {
-		one, two := state.Remotes["rem_1"], state.Remotes["rem_2"]
-		if one == nil || two == nil || one.Fault != "the provider is down" || one.Ended.IsZero() || !slices.Equal(two.Took, []uint64{7}) || !two.Ended.IsZero() {
-			t.Errorf("the ledger is read as %+v and %+v", one, two)
+	f.Book.View(func(applied engine.Applied, _ engine.State) {
+		if applied.Current != "with-remotes" {
+			t.Errorf("the ledger is read up to the set %s", applied.Current)
 		}
 	})
 	w.must(f.Close())

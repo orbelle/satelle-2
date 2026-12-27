@@ -522,7 +522,7 @@ func (m maker) onlyWorks(s *cloudtest.Stage, at client.SignIn, events []ledger.E
 func TestSettingsHoldsTheKeysAndSaysWhatTheyAreForAC5(t *testing.T) {
 	t.Parallel()
 	m := newMaker(t, cloudtest.New(t))
-	const what = "<p>A key signs a machine in when nobody is there to confirm it in a browser, such as a remote that is started on demand. Most people need none.</p>"
+	const what = "<p>A key signs a machine in when nobody is there to confirm it in a browser, such as a machine that is started on demand. Most people need none.</p>"
 	check := func(want string) (page *browsertest.Page) {
 		t.Helper()
 		for _, path := range []string{"/keys", "/settings"} {
@@ -544,5 +544,60 @@ func TestSettingsHoldsTheKeysAndSaysWhatTheyAreForAC5(t *testing.T) {
 	done := m.browser.Follow(m.browser.Submit(page, "/keys", url.Values{"key": {made.Fingerprint}}))
 	if done.URL.Path != "/settings" || !strings.Contains(done.Body, "You have no key.") {
 		t.Errorf("AC5: revoking leads to %s:\n%s", done.URL, done.Body)
+	}
+}
+
+func (m maker) isPrimeOf(factory string) {
+	m.t.Helper()
+	if _, err := m.at.Join(m.t.Context(), factory, cloudtest.Ledger(1, "{}")[0], ""); err != nil {
+		m.t.Fatal(err)
+	}
+	if n, err := m.at.Beat(m.t.Context(), factory, cloud.Beat{}); err != nil || !n.Prime {
+		m.t.Fatalf("the machine is not prime: %+v %v", n, err)
+	}
+}
+
+func TestTheServerGivesNoPassAndSignsNobodyInWithOne(t *testing.T) {
+	t.Parallel()
+	s := cloudtest.New(t)
+	m := newMaker(t, s)
+	m.isPrimeOf("trial")
+	cloudtest.Exec(t, s.Owner, `INSERT INTO cloud.passes (hash, factory, remote, host, machine, expires, ends)
+		SELECT sha256('an-old-pass'), f.id, 'rem_1', c.id, c.machine, now() + interval '10 minutes', now() + interval '1 hour' FROM cloud.factories f, cloud.credentials c`)
+	conn, err := pgx.Connect(t.Context(), s.Owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(t.Context())
+	signIns := func() (n int) {
+		t.Helper()
+		if err := conn.QueryRow(t.Context(), "SELECT count(*) FROM cloud.credentials").Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	before := signIns()
+	for _, c := range []struct{ path, body string }{
+		{"/v1/passes", `{"factory":"trial","remote":"rem_2","milliseconds":3600000}`},
+		{"/v1/passes/refused", `{"factory":"trial","remote":"rem_1"}`},
+		{"/v1/passes/token", `{"pass":"an-old-pass","remote":"rem_1","machine":"box"}`},
+		{"/v1/passes/end", `{"factory":"trial","remote":"rem_1"}`},
+	} {
+		r, _ := http.NewRequest(http.MethodPost, m.server+c.path, strings.NewReader(c.body))
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Authorization", "Bearer "+m.at.Token)
+		resp, err := http.DefaultClient.Do(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var said map[string]any
+		json.NewDecoder(resp.Body).Decode(&said)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusNotFound || said["token"] != nil || said["pass"] != nil {
+			t.Errorf("%s answers %d: %v", c.path, resp.StatusCode, said)
+		}
+	}
+	if after := signIns(); after != before {
+		t.Errorf("%d sign-ins became %d", before, after)
 	}
 }

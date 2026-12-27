@@ -541,9 +541,8 @@ func actions(k *kept, r *http.Request) (string, any, bool) {
 }
 
 type plant struct {
-	at      string
-	Remotes []engine.RemoteStanding
-	names   []string
+	at    string
+	names []string
 }
 
 func (p plant) here() string { return p.at }
@@ -551,12 +550,9 @@ func (p plant) here() string { return p.at }
 func (p plant) about() []string { return p.names }
 
 func plants(k *kept, _ *http.Request) (string, any, bool) {
-	p := plant{at: k.to(atMachines), Remotes: k.applied.RemoteStandings(k.state)}
+	p := plant{at: k.to(atMachines)}
 	for _, h := range k.hosts {
 		p.names = append(p.names, cloud.AboutMachine(h.Machine))
-	}
-	for _, r := range p.Remotes {
-		p.names = append(p.names, cloud.AboutRemote(r.Name))
 	}
 	return "Machines", p, true
 }

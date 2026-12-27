@@ -60,7 +60,7 @@ func agentKey(kind string, a cloud.Agent) string {
 }
 
 func (f Finder) Troubles(open []engine.Trouble, nowhere map[string]Nowhere, due []engine.Action) (found []engine.Trouble) {
-	all := Machines(f.Hosts, f.State)
+	all := Machines(f.Hosts)
 	works := Able(all)
 	waits := map[string][]string{}
 	var everything []string

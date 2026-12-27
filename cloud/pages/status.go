@@ -14,8 +14,8 @@ var levels = []string{query.Harmless: toneOff, query.Slows: toneSome, query.Stop
 func until(at time.Time) string { return "until " + at.UTC().Format("2 Jan 15:04") + " UTC" }
 
 func (p page) MachineStatus() table {
-	all := machines(p.Hosts, p.Status.Runs, p.state)
-	works := query.Able(query.Machines(p.Hosts, p.state))
+	all := machines(p.Hosts, p.Status.Runs)
+	works := query.Able(query.Machines(p.Hosts))
 	place := func(m machine) int {
 		switch {
 		case m.Gone:
@@ -41,10 +41,6 @@ func (p page) stood(m machine, works []query.Machine) chip {
 	switch {
 	case len(found) != 0:
 		return chip{Class: levels[found[0].Level], Text: found[0].Trouble}
-	case m.Remote != nil && !m.Remote.Ending.IsZero():
-		return chip{Class: toneSome, Text: "being stopped"}
-	case m.ID == 0:
-		return chip{Class: toneSome, Text: "coming"}
 	case m.Stopped():
 		return chip{Class: toneOff, Text: "switched off"}
 	case m.Gone:
@@ -54,7 +50,7 @@ func (p page) stood(m machine, works []query.Machine) chip {
 }
 
 func (p page) AgentStatus() table {
-	all, works := query.Agents(p.Hosts, p.now), query.Able(query.Machines(p.Hosts, p.state))
+	all, works := query.Agents(p.Hosts, p.now), query.Able(query.Machines(p.Hosts))
 	stuck := map[string]query.Issue{}
 	for _, a := range all {
 		found := query.Finder{Applied: p.applied, State: p.state, Hosts: p.Hosts, At: p.now}.OfAgent(a, all, works)

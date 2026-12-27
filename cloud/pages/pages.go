@@ -457,7 +457,7 @@ func (k *kept) page(h *Pages, f Factory, factories []Factory, template string, b
 		return nil, "", err
 	}
 	k.meet(hosts)
-	seen, known := len(machines(hosts, k.status.Runs, k.state)), len(query.Agents(hosts, time.Now()))
+	seen, known := len(machines(hosts, k.status.Runs)), len(query.Agents(hosts, time.Now()))
 	key, err := k.keyOf(l, r, access, seen, known, k.persons(k.demands().entries))
 	if err != nil {
 		return nil, "", err

@@ -33,7 +33,6 @@ type Set struct {
 	Actions      *Actions             `json:",omitempty"`
 	Applies      *Applies             `json:",omitempty"`
 	Commit       Commit               `json:"-"`
-	Remotes      map[string]Remote    `json:",omitempty"`
 	CanRun       *CanRun              `json:",omitempty"`
 	MachinesRun  map[string][]string  `json:",omitempty"`
 	MaxStories   map[string]int       `json:",omitempty"`

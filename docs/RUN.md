@@ -707,13 +707,13 @@ an earlier release ends no value.
 - Run it on the machine that is prime, as a person with the right `answer` or as the
   orchestrator. The agent of a step may not do it. The reason is needed, and `satelle log`
   keeps it.
-- The page Machines does the same: open the machine or the remote there, enter the new value and the reason, and press
+- The page Machines does the same: open the machine there, enter the new value and the reason, and press
   Change. Whoever has the right `answer` finds the form, and everybody else reads the same values. Take back, beside a
-  value that was set for the machine or the remote, takes it back. The view of a machine has two settings, max stories and
+  value that was set for the machine, takes it back. The view of a machine has two settings, max stories and
   the type, each with the value in force and where that comes from. For max stories `-1` is dynamic: the load of the machine
   decides. `parallel.limit`, and the values for every machine, are set with the command.
 - A value that cannot be is refused at once. What the page sends waits until the prime has taken it, and the view of
-  the machine or remote then says by itself that it was carried out, or why it was refused. The ledger names the person.
+  the machine then says by itself that it was carried out, or why it was refused. The ledger names the person.
 - It holds on every machine within a minute, without an apply or a restart. What runs
   goes on: a machine with more than it may take gets nothing new until it has less.
 - `satelle status` lists each one that is not the usual one. For each machine it says `max_stories`, with `dynamic` for
@@ -926,26 +926,24 @@ Version, Can run, Places and Last seen. Check is how the last [machine check](#c
 
 - `passed`: it passed, also while parts of it are checked again.
 - `failed`: it did not pass, and the machine gets no work.
-- `unchecked`: there is no result. The machine has not joined yet, its check has not ended, or its release is from before the
+- `unchecked`: there is no result. Its check has not ended, or its release is from before the
   machine check.
 - `gone`: the machine is gone, whatever it reported last.
 
 Type is `balanced` or `dedicated`. Max stories is how many it takes at most, or `dynamic`
-where its load decides. Both are the values in force, wherever they were changed, and a dash for a machine that has not
-joined yet, and until the prime has taken over the values of the files. Can run has the roles of the machine or `everything`,
+where its load decides. Both are the values in force, wherever they were changed, and a dash until the prime
+has taken over the values of the files. Can run has the roles of the machine or `everything`,
 and the mark `orchestrator` on the one that hands out the work, see [what a machine does](#sign-a-machine-in). How to give
 a machine its roles is in [What to set, in this order](MACHINES.md#what-to-set-in-this-order). The alias is the word behind the @ in names such as
 `code@home`: the alias that the factory gives the machine, or else `m` and its number in the factory, as in `m53`. A dash
-stands there only where a machine is shown with its full name, and for a remote that has not joined yet. A click on a line, or Enter on its name, opens the machine
+stands there only where a machine is shown with its full name. A click on a line, or Enter on its name, opens the machine
 with its two [running settings](#change-how-much-runs), max stories and the type: the value in force, where it comes
 from, which is this machine, every machine, `machines.toml`, what the machine said when it joined or the usual value, and
 who set it, when and why. Where the load decides and `machines.toml` has a number, the view says `dynamic up to 6`. They
 are changed and taken back there, and no line has a button or a field for it. All this works without scripts, by keyboard and on a narrow screen, where a line of the table takes
 up to four, or more where a machine has many roles. Which limit
 holds a machine back is in its view, at Load. How many stories wait to start and how many may, and why the
-backlog is full are in `satelle status`. Under the table each remote has a line: its name, on
-or off, how many of its machines there are, and its limit. Its view says who or what switched it off
-and when, and there it is switched on or off and given another limit.
+backlog is full are in `satelle status`.
 
 Tasks has a row for each workflow that a queue or a schedule names, also when several name it: Task, Started by, State,
 When and Next. State, When and Next are those of the schedules that start it, and a task that only a queue starts has a
@@ -1025,7 +1023,7 @@ one line with five places, always in this order and at the same left edges, and 
 
 A screen reader hears the name of each place. The state is a plain word without a frame, and one that says a fault keeps
 its mark and its colour. The rest, such as the category, the source of a request and how many of its stories are done, is
-in the view of the item. The tags in the menu still filter by category. Performance, Machines, Remotes, Tasks and the
+in the view of the item. The tags in the menu still filter by category. Performance, Machines, Tasks and the
 runs of a schedule are tables of figures and settings, and keep their headings.
 
 On a narrow screen, as at 360 pixels, the title has a line of its own below the other four places. All this is so in both
@@ -1094,7 +1092,7 @@ the server, as it is without scripts.
 | Task | its page, with the stories that it carries |
 | Request | its page: who asked and from where, its stories, and the exchange with whoever asked |
 | Queue | what it waits for, what it holds, and the form that starts it |
-| Machine, remote | its state, its work and its running settings |
+| Machine | its state, its work and its running settings |
 | Agent | the machines that have it, and what is wrong there |
 | Member, invitation, Slack channel | what can be changed of it |
 | Epic | its open stories |
@@ -1118,8 +1116,8 @@ The buttons go by the type of the item:
 
 A button is an icon. Its name shows when you point at it or reach it by keyboard. It leads to the form of the act, further
 down in the view, and sends nothing. What you may not do, or what cannot be done now, has no button, and the menu is there
-only when it holds something. When several schedules start a task, each button also names its schedule. Every other item,
-a remote too, has only the arrow.
+only when it holds something. When several schedules start a task, each button also names its schedule. Every other item
+has only the arrow.
 
 A field without a value is not there. A refresh keeps what you have typed and the place. When the item ends while it is
 open, or somebody else answers it, the view says so and stays. An address of before that opened a row, with `open=` in it, leads to the item. All

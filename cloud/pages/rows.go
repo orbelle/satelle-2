@@ -134,14 +134,11 @@ type machine struct {
 	Runs    []line
 }
 
-func machines(hosts []cloud.Host, runs []line, state engine.State) (all []machine) {
-	for _, of := range query.Machines(hosts, state) {
+func machines(hosts []cloud.Host, runs []line) (all []machine) {
+	for _, of := range query.Machines(hosts) {
 		m := machine{Machine: of, Program: of.Compared(hosts)}
-		if of.ID == 0 {
-			m.Program = cloud.Compared{}
-		}
 		for _, run := range runs {
-			if of.ID == 0 || m.Gone || run.Worker != m.Worker() {
+			if m.Gone || run.Worker != m.Worker() {
 				continue
 			}
 			if i := slices.IndexFunc(m.Runs, func(l line) bool { return l.Item == run.Item }); i < 0 {
@@ -165,10 +162,6 @@ func (m machine) state() cell {
 		return badge(toneBad, "gone")
 	case len(m.Runs) != 0:
 		return badge(toneGood, "works")
-	case m.Remote != nil && !m.Remote.Ending.IsZero():
-		return badge(toneSome, "being stopped")
-	case m.ID == 0:
-		return badge(toneSome, "coming")
 	case m.Cannot() != "":
 		return badge(toneBad, "cannot work")
 	}
@@ -252,30 +245,11 @@ func (m machine) check() field {
 func (p page) Machines() table {
 	t := p.table("machines", noMachine, "Machine", "Alias", "Check", "Type", "Max stories", "Version", "Can run", "Places", "Last seen")
 	t.Class = "seen"
-	for _, m := range machines(p.Hosts, p.Status.Runs, p.state) {
+	for _, m := range machines(p.Hosts, p.Status.Runs) {
 		r := p.row(m.key(), viewAt(atMachines, m.key()), m.Called)
 		check, _ := checked(m.Host)
 		r.Cells = append(r.Cells, cell{Class: "alias", Text: m.alias()}, cell{Class: "check", Label: "check", Text: check}, cell{Class: "type", Label: "type", Text: p.machineType(m)}, cell{Class: "most", Label: "max stories", Text: p.stories(m)})
 		r.Cells = append(r.Cells, p.facts(m)...)
-		t.Rows = append(t.Rows, r)
-	}
-	return t
-}
-
-func (p page) Remotes() table {
-	t := p.table("remotes", "No remote is applied.", "Remote", "State", "Machines", "Limit")
-	t.Class = "remotes"
-	for _, s := range p.Content.(plant).Remotes {
-		state, limit := "off", "not set"
-		if s.On {
-			state = "on"
-		}
-		if s.Most != 0 {
-			limit = fmt.Sprint(s.Most)
-		}
-		key := kindRemote + "-" + s.Name
-		r := p.row(key, viewAt(atMachines, key), s.Name)
-		r.Cells = append(r.Cells, cell{Class: "state", Label: "state", Text: state}, cell{Class: "there", Label: "machines", Text: fmt.Sprint(s.Open)}, cell{Class: "limit", Label: "limit", Text: limit})
 		t.Rows = append(t.Rows, r)
 	}
 	return t
@@ -294,10 +268,8 @@ func (p page) plants(all []machine) table {
 
 func (p page) showMachine(v *item, m machine) {
 	v.Title, v.Fields, v.Settings = m.Called, p.machine(m), p.settingsOf(m)
-	if m.ID != 0 {
-		v.Leads = point{Href: p.search(ofMachine, m.Called), Text: "Its stories"}
-		v.Remove = p.removal(m)
-	}
+	v.Leads = point{Href: p.search(ofMachine, m.Called), Text: "Its stories"}
+	v.Remove = p.removal(m)
 }
 
 func (p page) facts(m machine) []cell {
@@ -341,19 +313,8 @@ func (p page) runs(m machine) string {
 	return text
 }
 
-func (p page) remote(r *engine.RemoteRun) []field {
-	if r == nil {
-		return nil
-	}
-	return []field{{Label: "Remote", Text: r.Name + " " + r.ID + " " + r.Says()}, {Label: "Started by", Text: r.By}, {Label: "Started", At: r.Started},
-		{Label: "Runs for", Text: r.Ran(p.now)}, {Label: "Why", Text: r.Reason}}
-}
-
 func (p page) machine(h machine) []field {
 	fields := []field{{Label: "State", Text: h.state().Badge.Text}}
-	if h.ID == 0 {
-		return append(append(fields, p.remote(h.Remote)...), h.check())
-	}
 	if h.Short != h.Called {
 		fields = append(fields, field{Label: "Name", Text: h.Called})
 	}
@@ -376,7 +337,7 @@ func (p page) machine(h machine) []field {
 	if h.Principal != "" {
 		signed = h.Principal + " (" + signed + ")"
 	}
-	if fields = append(append(fields, p.remote(h.Remote)...), h.check()); signed != "" {
+	if fields = append(fields, h.check()); signed != "" {
 		fields = append(fields, field{Label: "Signed in by", Text: signed})
 	}
 	fields = append(fields, []field{{Label: "Does", Text: h.DoesNow()}, {Label: "Orchestrator", Text: h.primacy()}, {Label: "Can run", Text: p.runs(h)}, {Label: "Version", List: version}}...)

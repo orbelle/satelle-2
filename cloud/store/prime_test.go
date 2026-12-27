@@ -402,9 +402,9 @@ func TestAMachineWithAKeyForWorkLeavesTheListWhenItIsNotSeenForTenMinutes(t *tes
 	t.Parallel()
 	s := open(t)
 	account, _ := s.ann(t)
-	token, prime := s.serves(t, account, "trial")
+	_, prime := s.serves(t, account, "trial")
 	box := s.enters(t, s.withKey(t, s.keyOf(t, account, "remotes", "trial", true), ""))
-	guest := s.enters(t, s.withPass(t, token, "trial", "rem_1"))
+	guest := s.enters(t, s.withKey(t, s.keyOf(t, account, "guests", "trial", true), ""))
 	lists := func(when string, want ...int64) {
 		t.Helper()
 		asked, err := s.hub.Hosts(t.Context(), prime, "trial")
@@ -594,9 +594,6 @@ func TestAPrimeWhosePersonLosesManageIsReplacedAtOnce(t *testing.T) {
 	next := ledger.Append(d.events, ledger.Event{At: "2026-12-22T01:02:03.5Z", Operation: "more", Evidence: "{}"})
 	if _, err := d.hub.Add(t.Context(), first, "trial", was.Term, next[len(next)-1:]); !errors.Is(err, store.ErrNotPrime) {
 		t.Errorf("an event of a prime without manage: %v", err)
-	}
-	if _, err := d.server.GivePass(t.Context(), token, "trial", "rem_1", store.PassLife); !errors.Is(err, store.ErrNotPrime) {
-		t.Errorf("a pass for a prime without manage: %v", err)
 	}
 	now := d.beat(t, d.prime, false)
 	if !now.Prime || now.Term <= was.Term {

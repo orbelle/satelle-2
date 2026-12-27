@@ -98,7 +98,6 @@ func TestAnOpenedItemHasTheButtonsOfItsTypeForWhoeverHasTheForms(t *testing.T) {
 		{w, home + "machines/machine-4", []string{"Change the settings"}, []string{"Remove"}},
 		{w, home + "machines/machine-4?remove=1", []string{"Change the settings"}, []string{"Remove"}},
 		{w, home + "slack/channel-C1", []string{"Stop listening"}, nil},
-		{w, home + "machines/remote-far", nil, nil},
 		{w, home + "agents/agent-scribe", nil, nil},
 		{w, epics + "/epic-web", nil, nil},
 		{w, workflows + "/workflow-essay", nil, nil},

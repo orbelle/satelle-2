@@ -225,7 +225,6 @@ details .write { margin-top: var(--space-3); }
   .seen:not(.standing) .row :is(.check, .type, .most) { order: 4; max-width: none; padding: 0 2px; font-size: 12px; }
   .seen:not(.standing) .row .can-run { order: 5; flex: 0 0 100%; max-width: 100%; }
 }
-.remotes th:nth-child(1) { width: 40%; }
 .settings + .settings { margin-top: var(--space-5); }
 .settings h3 { margin: 0 0 var(--space-2); }
 .settings .filters { display: block; }
@@ -477,8 +476,6 @@ article.message { margin: var(--space-3) 0 0; }
   .seen .row .version { max-width: 24%; }
   .seen .row td.can-run { order: 3; flex: 0 0 100%; max-width: 100%; }
   .seen .row .places { max-width: 52%; }
-  .remotes .row { display: flex; flex-wrap: wrap; }
-  .remotes .row .says { box-sizing: border-box; flex: 0 0 100%; }
   .standing.seen .says > div { flex-wrap: nowrap; gap: var(--space-2); }
   .standing.seen .row .says { flex-basis: 76%; max-width: 76%; }
   .standing.seen .row .updated { flex-basis: 24%; max-width: 24%; }

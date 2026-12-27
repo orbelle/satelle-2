@@ -3,7 +3,6 @@ package pages_test
 import (
 	"fmt"
 	"html"
-	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -312,86 +311,6 @@ func TestAC4AnActThatDoesNotSayWhatItWasMadeForIsNotStored(t *testing.T) {
 	if again := w.form(story, "Yes No"); again.action == yes.action {
 		t.Error("AC4: a later page asks for the same act")
 	}
-}
-
-func TestMachinesHasALineForEachRemoteAndNoLineOffersAnAct(t *testing.T) {
-	t.Parallel()
-	w := newWorld(t)
-	const home = "/f/fac_1/machines"
-	w.hides(home, "Remotes")
-	w.apply(func(set *engine.Set) {
-		set.People = map[string][]string{"ann": {"patron"}, "bo": {}}
-		set.Remotes = map[string]engine.Remote{"far": {Most: 3, Tries: 1, By: []string{"patron"}}, "near": {Most: 1, Tries: 1}}
-	})
-	satelle := engine.Actor{Name: "satelle", Kind: ledger.KindSatelle}
-	for _, id := range []string{"rem_works", "rem_comes", "rem_over"} {
-		w.must(w.book.StartRemote(id, "far", "sto_1 waits <long>", satelle))
-	}
-	for id, host := range map[string]string{"rem_works": "host 7", "rem_over": "host 9"} {
-		w.must(w.book.JoinRemote(id, host, satelle))
-	}
-	w.must(w.book.EndRemote("rem_over", engine.Ending{Reason: "it did not answer", Failed: true}, satelle))
-	w.must(w.book.RemoteEnded("rem_over", satelle))
-	w.create("sto_1", engine.Created{Title: "One"})
-	run := w.next("sto_1")
-	w.must(w.book.Do(run, machine, "host 7"))
-	w.source.hosts = []cloud.Host{{ID: 4, Machine: "nuc", Prime: true, Serves: true},
-		{ID: 7, Machine: "box", Serves: true, Offer: []byte(`{"items":1,"remote":"rem_works"}`)},
-		{ID: 9, Machine: "old", Gone: true, Offer: []byte(`{"items":1,"remote":"rem_over"}`)}}
-
-	w.has("AC6: a remote that has joined", w.closed("machine-7"), "m7 — everything —")
-	w.has("AC6: the open row", w.opened("machine-7"), "State works", "Remote far rem_works has joined Started by satelle Started", "Runs for less than a minute Why sto_1 waits <long>", "Works on One step :"+run.Step)
-	w.has("AC6: a remote that comes", w.closed("machine-rem_comes"), "rem_comes — everything — —")
-	w.has("AC6: the open row", w.opened("machine-rem_comes"), "State coming Remote far rem_comes is coming Started by satelle", "Why sto_1 waits <long>")
-	joined := w.source.hosts
-	w.source.hosts = joined[:1]
-	rows := rowsOf(w.page(home))
-	if _, listed := rows["machine-rem_works"]; listed || rows["machine-rem_comes"] == "" {
-		t.Errorf("without the machine that a remote joined as, the machines are %v", slices.Collect(maps.Keys(rows)))
-	}
-	w.source.hosts = joined
-	remotes := func(when, want string) {
-		t.Helper()
-		if got := words(between(w.page(home), "<h2>Remotes</h2>", "</section>")); got != want {
-			t.Errorf("%s the part Remotes is %q, and not %q", when, got, want)
-		}
-		for _, person := range []string{"ann", "bo", "eve"} {
-			w.same(when+" for "+person, w.offers(home, person))
-		}
-	}
-	remotes("with remotes on", "Remote State Machines Limit far on 2 3 near on 0 1")
-	listed := w.source.hosts
-	w.source.beat(listed[0])
-	rows = rowsOf(w.page(home))
-	for key, want := range map[string]bool{"machine-7": false, "machine-rem_works": false, "machine-rem_comes": true} {
-		if _, ok := rows[key]; ok != want {
-			t.Errorf("once the machine of a remote has left the list, %s is listed: %t", key, ok)
-		}
-	}
-	remotes("once the machine of a remote has left the list", "Remote State Machines Limit far on 2 3 near on 0 1")
-	w.source.beat(listed...)
-	w.hides(home, "it did not answer", "rem_over")
-	if _, ok := rowsOf(w.page(home))["machine-9"]; ok {
-		t.Error("AC6: a remote that has ended is listed")
-	}
-	said, _ := told[pages.MachinesAnswer](w)(w.answers().Machines(t.Context(), "fac_1", 1, 1, 1))
-	var answered []string
-	for _, m := range said.Machines.Items {
-		answered = append(answered, m.Machine+": "+m.Remote)
-	}
-	if text := strings.Join(answered, "\n"); !strings.Contains(text, "box: remote rem_works of far has joined") || !strings.Contains(text, "rem_comes: remote rem_comes of far is coming") {
-		t.Errorf("AC6: the answer for a client holds the remotes\n%s", text)
-	}
-
-	w.must(w.book.SwitchRemotes(false, "", patron))
-	remotes("with remotes off", "Remote State Machines Limit far off 2 3 near off 0 1")
-
-	w.must(w.book.SwitchRemotes(true, "", patron))
-	w.apply(func(set *engine.Set) {
-		set.People = map[string][]string{"ann": {"patron"}, "bo": {}}
-		set.Remotes = map[string]engine.Remote{"far": {Most: 3, Tries: 1, By: []string{"patron"}}, "near": {Most: 1, Tries: 1, Off: true}}
-	})
-	remotes("with one that the file has off", "Remote State Machines Limit far on 2 3 near off 0 1")
 }
 
 func TestAPersonIsOfferedOnlyWhatTheirRolesAllow(t *testing.T) {

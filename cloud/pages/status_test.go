@@ -3,13 +3,11 @@ package pages_test
 import (
 	"encoding/json"
 	"regexp"
-	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
-	"github.com/orbelle/satelle/v2/engine"
 )
 
 const standing = home + "status"
@@ -116,25 +114,6 @@ func TestWhatIsNotSeenOrCannotWorkStandsFirstOnStatusWithItsMark(t *testing.T) {
 	if dot, badge := markOf(w.line(standing, "machine-9")); dot != "tone-parked switched off" || badge != dot {
 		t.Errorf("a machine that was switched off has the marks %q and %q", dot, badge)
 	}
-
-	satelle := engine.Actor{Name: "satelle", Kind: machine.Kind}
-	w.apply(func(set *engine.Set) { set.Remotes = map[string]engine.Remote{"far": {Most: 3, Tries: 1}} })
-	w.source.hosts = []cloud.Host{first}
-	remote := func(when, want string) {
-		t.Helper()
-		keys := entriesOf(w.page(standing))
-		key := keys[slices.IndexFunc(keys, func(key string) bool { return key != "machine-4" })]
-		if dot, badge := markOf(w.line(standing, key)); dot != want || badge != want {
-			t.Errorf("%s has the marks %q and %q, and not %q", when, dot, badge, want)
-		}
-	}
-	w.must(w.book.StartRemote("rem_1", "far", "sto_1 waits", satelle))
-	remote("a remote that is on its way", "tone-waiting coming")
-	w.must(w.book.JoinRemote("rem_1", "host 5", satelle))
-	last.Offer = json.RawMessage(`{"items":1,"remote":"rem_1"}`)
-	w.source.hosts = []cloud.Host{first, last}
-	w.must(w.book.EndRemote("rem_1", engine.Ending{Reason: "it has no work", Idle: true}, satelle))
-	remote("a remote that is being stopped", "tone-waiting being stopped")
 
 	agent := func(name, fallback, state string) cloud.Agent {
 		a := cloud.Agent{Name: name, Program: "quill", Model: "goose", Fallback: fallback, State: state, Checked: beaten}

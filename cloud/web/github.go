@@ -15,6 +15,7 @@ import (
 	"github.com/orbelle/satelle/v2/cloud/github"
 	"github.com/orbelle/satelle/v2/cloud/pages"
 	"github.com/orbelle/satelle/v2/cloud/service"
+	"github.com/orbelle/satelle/v2/cloud/store"
 	"github.com/orbelle/satelle/v2/staff"
 )
 
@@ -94,6 +95,17 @@ func (w *web) labelled(ctx context.Context, act string, i github.Issue) error {
 		story.Text = story.Title
 	}
 	return w.store.GitHub().Raise(ctx, i.Installation, i.Repository.ID, cloud.Act{ID: act, What: cloud.ActIssue, Story: &story})
+}
+
+func (w *web) ofMachine(out http.ResponseWriter, r *http.Request, asked any) (who store.Holder, err error) {
+	who, err = w.store.Holder(r.Context(), service.Bearer(r))
+	if errors.Is(err, cloud.ErrNotFound) {
+		return who, cloud.Refuse(http.StatusUnauthorized, "this machine is not signed in")
+	}
+	if err != nil {
+		return who, err
+	}
+	return who, service.Read(out, r, small, asked)
 }
 
 func (w *web) gitToken(out http.ResponseWriter, r *http.Request) error {

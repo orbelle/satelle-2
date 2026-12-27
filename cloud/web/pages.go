@@ -94,7 +94,7 @@ var templates = assets.Page("page", `{{define "turn"}}{{if .Open}}<a href="?#{{.
 <button type="submit" name="decision" value="deny">Deny</button></form>
 {{else if eq .Page "settings"}}<h1>Settings</h1>
 <h2>Keys</h2>
-<p>A key signs a machine in when nobody is there to confirm it in a browser, such as a remote that is started on demand. Most people need none.</p>
+<p>A key signs a machine in when nobody is there to confirm it in a browser, such as a machine that is started on demand. Most people need none.</p>
 {{if .Keys}}<p>These keys sign machines in as {{.Session.Principal}}. Revoking one ends the sign-ins that were made with it.</p>
 <section class="panel"><table class="grid-table stack">
 <thead><tr><th scope="col">Key</th><th scope="col">Fingerprint</th><th scope="col">Good for</th><th scope="col">Made</th><th scope="col">Last used</th></tr></thead>

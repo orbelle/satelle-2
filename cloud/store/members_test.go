@@ -254,8 +254,7 @@ func TestAMachineLeavesWithTheRightsOfItsPerson(t *testing.T) {
 	if !d.beat(t, who, false).Prime {
 		t.Fatal("the machine of bo is not prime")
 	}
-	passed := d.withPass(t, machine, "trial", "rem_1")
-	for name, token := range map[string]string{"a machine": machine, "a key": keyed, "a pass": passed} {
+	for name, token := range map[string]string{"a machine": machine, "a key": keyed} {
 		if !reads(token) {
 			t.Errorf("%s of an admin does not reach the factory", name)
 		}
@@ -274,21 +273,15 @@ func TestAMachineLeavesWithTheRightsOfItsPerson(t *testing.T) {
 	if n := d.beat(t, who, false); n.Prime || n.Hosts[slices.IndexFunc(n.Hosts, func(h cloud.Host) bool { return h.This })].Does != staff.Work {
 		t.Errorf("without manage the machine is prime, or does not work: %+v", n)
 	}
-	if _, err := d.server.GivePass(t.Context(), machine, "trial", "rem_2", store.PassLife); !errors.Is(err, store.ErrNotPrime) {
-		t.Errorf("a machine without manage is given a pass: %v", err)
-	}
 	for _, change := range []func() error{
 		func() error { return d.server.SetRole(t.Context(), d.ann.ID, "trial", "bo", "user") },
 		func() error { return d.server.TakeOut(t.Context(), d.ann.ID, "trial", "bo") },
 	} {
 		must(t, change())
-		for name, token := range map[string]string{"a machine": machine, "a key": keyed, "a pass": passed} {
+		for name, token := range map[string]string{"a machine": machine, "a key": keyed} {
 			if reads(token) {
 				t.Errorf("%s reaches the factory without the rights of its person", name)
 			}
-		}
-		if _, err := d.server.GivePass(t.Context(), machine, "trial", "rem_2", store.PassLife); !errors.Is(err, store.ErrNotPrime) {
-			t.Errorf("a machine without rights is given a pass: %v", err)
 		}
 	}
 	anns := d.token(t, d.ann.ID, "")

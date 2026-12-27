@@ -181,7 +181,7 @@ func (f *Factory) Set(ctx context.Context, changes []engine.RunningChange, machi
 			return err
 		}
 	}
-	if changes, err = engine.PlainRunning(changes, machine, nil); err != nil {
+	if changes, err = engine.PlainRunning(changes, machine); err != nil {
 		return err
 	}
 	return f.Book.SetRunning(changes, veil(reason), func(r engine.Running) error {
@@ -319,7 +319,7 @@ func unusual(r engine.Running) (all []Setting) {
 		if of, set := r.Own(v.Key, ""); set && v.Machine != "" {
 			without = of.Value
 		}
-		if _, err := engine.RunningNamed(v.Key, nil); err == nil && v.Value != without && r.Counts(v, v.Machine) {
+		if _, err := engine.RunningNamed(v.Key); err == nil && v.Value != without && r.Counts(v, v.Machine) {
 			all = append(all, settingOf(v))
 		}
 	}

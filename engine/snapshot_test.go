@@ -85,9 +85,9 @@ func seenIn(applied Applied, state State, due []Action, now time.Time) map[strin
 	}
 	seen := map[string]any{"order": state.Order, "live": state.Live, "ended": ended, "unheard": state.Unheard, "rows": rows, "due": due, "views": Views(applied, state, due, now, nil), "next": WhatNext(applied, state, now),
 		"holding": Holding(applied, state, now), "intake": applied.Intake(state, now), "flow": applied.Flow(state, now), "waiting": WaitingStories(applied, state),
-		"wishes": UnansweredWishes(state), "stuck": StuckTrials(applied, state, now), "remotes": applied.RemoteStandings(state), "open remotes": state.OpenRemotes(),
+		"wishes": UnansweredWishes(state), "stuck": StuckTrials(applied, state, now),
 		"strays": append([]Stray{}, unsaid...), "current": applied.Current, "brought": applied.Brought[applied.Current], "set": applied.Sets[applied.Current], "running": applied.Running,
-		"off": state.Off, "pace": state.Pace, "line": state.Line, "limits": state.Limits, "finished": state.Finished, "moved": state.Moved, "timetables": state.Schedules, "troubles": append([]Trouble{}, state.Troubles...),
+		"pace": state.Pace, "line": state.Line, "limits": state.Limits, "finished": state.Finished, "moved": state.Moved, "timetables": state.Schedules, "troubles": append([]Trouble{}, state.Troubles...),
 		"orchestrating": append([]Begun{}, state.Orchestrating...), "orchestrated": state.Orchestrated, "removed": state.Removed}
 	if set := applied.Sets[applied.Current]; set != nil {
 		for name := range set.Schedules {
@@ -201,7 +201,6 @@ func takenUp(events []ledger.Event, id string, stories []string) (by []string) {
 func TestABookThatGoesOnFromAKeptStateDecidesAndShowsWhatTheWholeLedgerDoes(t *testing.T) {
 	t.Parallel()
 	set := governed(t, "one", func(s *Set) {
-		s.Remotes = far().Remotes
 		s.Schedules = map[string]Schedule{"tidy": {Workflow: "upkeep", Every: Duration(time.Hour), On: OnFactory, Repository: "child"}}
 		s.Workflows["upkeep"] = Workflow{Name: "upkeep", Start: "clean", Steps: map[string]Step{"clean": {Command: "vet", Pass: "over"}, "over": {End: true}}}
 		s.Workflows["steering"] = Workflow{Name: "steering", Start: "steer", Steps: map[string]Step{"steer": {Agent: "steward", Prime: true, Orchestrates: true, Pass: "over"}, "over": {End: true}}}
@@ -255,8 +254,8 @@ func TestABookThatGoesOnFromAKeptStateDecidesAndShowsWhatTheWholeLedgerDoes(t *t
 	w.must(err)
 	wish, err := w.book.Tell("let_2", "hurry", cy)
 	w.must(err)
-	w.must(w.book.StartRemote("rem_1", "far", "work waits", satelle))
-	w.must(w.book.JoinRemote("rem_1", "host 7", satelle))
+	w.must(w.book.Note("remote.started", "rem_1", map[string]any{"Name": "far", "Version": "one", "Reason": "work waits"}, satelle))
+	w.must(w.book.Note("remote.joined", "rem_1", map[string]any{"Host": "host 7"}, satelle))
 	for _, id := range []string{"let_1", "let_2"} {
 		w.must(w.book.Move(id, "yard", "", "", ann))
 		w.must(w.book.Revise(id, Revision{ID: "r1 " + id, Base: "b", Paths: []string{"a"}}, ann))
@@ -287,9 +286,9 @@ func TestABookThatGoesOnFromAKeptStateDecidesAndShowsWhatTheWholeLedgerDoes(t *t
 	does(ids[0], Report{Verdict: Passed})
 	moves(ids[0], "to its end")
 	w.must(w.book.HoldSchedule("tidy", "a rest", ann))
-	w.must(w.book.EndRemote("rem_1", Ending{Reason: "idle"}, satelle))
-	w.must(w.book.RemoteEnded("rem_1", satelle))
-	w.must(w.book.StartRemote("rem_2", "far", "more waits", satelle))
+	w.must(w.book.Note("remote.ending", "rem_1", map[string]any{"Reason": "idle"}, satelle))
+	w.must(w.book.Note("remote.ended", "rem_1", map[string]any{"Reason": "idle"}, satelle))
+	w.must(w.book.Note("remote.started", "rem_2", map[string]any{"Name": "far", "Version": "one", "Reason": "more waits"}, satelle))
 	w.must(w.book.Note(OpRemoved, "", Removal{Worker: "host 7", Host: "attic (host 7)", At: w.now()}, ann))
 	w.must(w.book.Note(OpRemoved, "", Removal{Worker: "host 8", Host: "shed (host 8)", At: w.now()}, ann))
 	if got := w.book.f.state.Named("host 7") + ", " + w.book.f.state.Named("host 9"); got != "attic (host 7), host 9" {

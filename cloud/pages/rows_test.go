@@ -890,7 +890,6 @@ func stocked(t *testing.T) *world {
 		set.Epics = &engine.Epics{Tag: "aim", Titles: map[string]string{"web": "A web of words"}}
 		set.Workflows["sweeping"] = engine.Workflow{Name: "sweeping", Start: "sweep", Steps: map[string]engine.Step{"sweep": {Command: "sweep", Pass: "swept"}, "swept": {End: true}}}
 		set.Schedules = map[string]engine.Schedule{"dust": {Workflow: "sweeping", Every: engine.Duration(6 * time.Hour), On: engine.OnMachine, Repository: "desk"}}
-		set.Remotes = map[string]engine.Remote{"far": {Tries: 1}}
 	})
 	w.takesOver()
 	home, nuc := working(4, "home"), working(5, "nuc")
@@ -963,7 +962,7 @@ func TestNoRowOfAListHoldsAButtonThatChangesSomething(t *testing.T) {
 			seen[key] = true
 		}
 	}
-	for _, key := range []string{w.rowAt(noServe), "s-sto_asks", answer, "s-sto_runs", "s-sto_waits", "queue-monday", "s-sto_90", "workflow-sweeping", "machine-4", "remote-far", "agent-scribe", "epic-web", "repository-Scriptorium", "member-bo", "invitation-7", "channel-C1"} {
+	for _, key := range []string{w.rowAt(noServe), "s-sto_asks", answer, "s-sto_runs", "s-sto_waits", "queue-monday", "s-sto_90", "workflow-sweeping", "machine-4", "agent-scribe", "epic-web", "repository-Scriptorium", "member-bo", "invitation-7", "channel-C1"} {
 		if !seen[key] {
 			t.Errorf("no list of %q has the row %s", paths, key)
 		}
@@ -976,7 +975,6 @@ func TestNoRowOfAListHoldsAButtonThatChangesSomething(t *testing.T) {
 		{tasks, "workflow-sweeping", "Start schedule dust on home", "Its task is made now"},
 		{tasks, "workflow-sweeping", "Hold schedule dust", "None is made after it until"},
 		{plants, "machine-4", "Change", "what runs goes on"},
-		{plants, "remote-far", "Change", "is stopped once it has no work"},
 		{wanted, "s-sto_90", "Decline", "whoever asked reads the reason"},
 		{membersAt, "member-bo", "Give this role", "The role holds from"},
 		{membersAt, "member-bo", "Take out", "They can open nothing here"},

@@ -104,9 +104,6 @@ func newCloud(t *testing.T) *cloudStandIn {
 		}
 		return nil, cloud.Refuse(http.StatusForbidden, "the sign-in was refused")
 	})
-	handle("POST "+cloud.PassTokenPath, func(*http.Request) (any, error) {
-		return nil, cloud.Refuse(http.StatusForbidden, "the sign-in was refused")
-	})
 	of("POST "+cloud.FactoriesPath, func(r *http.Request, this *cloud.Host, _ string) (any, error) {
 		var join cloud.Join
 		if err := json.NewDecoder(r.Body).Decode(&join); err != nil {

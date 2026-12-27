@@ -154,11 +154,6 @@ type State struct {
 	Limits   map[Account]Limit
 	Finished map[string]int
 	Pace     Pace
-	Remotes  map[string]*RemoteRun
-	Failures map[string]RemoteFailures
-	Off      bool
-	Switched Switched
-	ByFile   map[string]Switched
 	Line     []string
 	Ran      map[uint64][]Working
 	Moved    map[Spot]time.Time
@@ -595,7 +590,6 @@ type folder struct {
 	placed  map[string]*Item
 	called  map[string]*Item
 	at      time.Time
-	hands   map[string]*RemoteRun
 	shelf   Shelf
 	small   map[string]bool
 	shades  map[string]bool
@@ -603,8 +597,8 @@ type folder struct {
 }
 
 func newFolder() *folder {
-	return &folder{applied: Applied{Sets: map[string]*Set{}, Brought: map[string]Brought{}, Out: map[string]bool{}}, acts: map[string]made{}, placed: map[string]*Item{}, called: map[string]*Item{}, hands: map[string]*RemoteRun{},
-		state: State{Items: map[string]*Item{}, Limits: map[Account]Limit{}, Finished: map[string]int{}, Remotes: map[string]*RemoteRun{}, Failures: map[string]RemoteFailures{}, Ran: map[uint64][]Working{}, Moved: map[Spot]time.Time{}, Schedules: map[string]*Timetable{}, landings: map[string]*landings{}}}
+	return &folder{applied: Applied{Sets: map[string]*Set{}, Brought: map[string]Brought{}, Out: map[string]bool{}}, acts: map[string]made{}, placed: map[string]*Item{}, called: map[string]*Item{},
+		state: State{Items: map[string]*Item{}, Limits: map[Account]Limit{}, Finished: map[string]int{}, Ran: map[uint64][]Working{}, Moved: map[Spot]time.Time{}, Schedules: map[string]*Timetable{}, landings: map[string]*landings{}}}
 }
 
 func (s *State) ended(it *Item, seq uint64) {
@@ -661,13 +655,11 @@ func (f *folder) follow(e ledger.Event) error {
 		return err
 	}
 	if strings.HasPrefix(e.Operation, "engine.") {
-		before := f.holders(e.Subject)
 		was, worker := "", ""
 		if it := f.item(e.Subject); it != nil {
 			was, worker = it.Revision.ID, it.Open[""].Where()
 		}
 		err := f.fold(e)
-		f.worked(e, before)
 		if it := f.item(e.Subject); it != nil && it.Call != nil {
 			f.called[it.ID] = it
 		} else {
@@ -693,11 +685,6 @@ func (f *folder) follow(e ledger.Event) error {
 			}
 		}
 		if err != nil {
-			return fmt.Errorf("event %d (%s %s): %w", e.Sequence, e.Operation, e.Subject, err)
-		}
-	}
-	if strings.HasPrefix(e.Operation, "remote.") {
-		if err := f.remote(e); err != nil {
 			return fmt.Errorf("event %d (%s %s): %w", e.Sequence, e.Operation, e.Subject, err)
 		}
 	}
@@ -810,7 +797,6 @@ func (f *folder) fold(e ledger.Event) error {
 	case OpApplied:
 		return with(e, func(v appliedEvent) {
 			f.stands(v.Set, at)
-			f.offInFile(v.Set, e.Actor, at)
 			f.applied.puts(v)
 		})
 	case OpCreated:
@@ -966,9 +952,6 @@ func (f *folder) fold(e ledger.Event) error {
 			}
 			it.Tries[k] = v.Attempt
 			it.Open[k] = Attempt{Action: v, Started: at, Call: it.opensQuestion(v, at), place: it.Place}
-			if r := f.hands[v.Worker]; r != nil {
-				r.Took = append(r.Took, v.seq)
-			}
 			if v.Worker != "" {
 				f.state.Ran[v.seq] = []Working{{v.Who(), v.Where(), at, v.seq, v.NoPlace}}
 			}
