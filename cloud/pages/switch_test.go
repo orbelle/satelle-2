@@ -294,17 +294,154 @@ func TestTheNumbersAreReadWhenTheListOpensAndARefreshLeavesItOpen(t *testing.T) 
 	d.Wait("!" + listOpen)
 	d.serve(http.StatusInternalServerError, nil)
 	d.Click(switcher)
-	const fault = "document.querySelector('#factories [role=status]').checkVisibility()"
-	d.Wait(fault)
-	d.is("while the numbers cannot be read", "[...document.querySelectorAll('#factories li a')].filter(e => e.checkVisibility()).length === 3")
+	d.Wait(listOpen + " && flying(0) === 0")
+	d.is("while the numbers cannot be read", numbered+" === 0 && [...document.querySelectorAll('#factories li a')].filter(e => e.checkVisibility()).length === 3")
 	d.Press("Escape")
 	d.Wait("!" + listOpen)
 	d.serve(0, nil)
 	d.requests()
 	d.Click(switcher)
-	d.Wait(listOpen + " && !" + fault)
+	d.Wait(listOpen + " && " + numbered + " === 3")
 	if got := d.requests(); got != "list" {
 		t.Errorf("the list that opens again asks for %q", got)
+	}
+}
+
+func TestTheMenuAsksForItsNumbersOnlyWhileItIsOpenAndItsTabIsVisible(t *testing.T) {
+	t.Parallel()
+	w := filled(t)
+	w.beside("fac_2", "Atelier")
+	d := w.desk(home)
+	d.serve(http.StatusInternalServerError, nil)
+	asks := func(seconds int) int {
+		for range seconds {
+			d.Run("tick(1000)", nil)
+			d.Wait("flying(0) === 0")
+		}
+		return strings.Count(d.requests(), "list")
+	}
+	d.Click(switcher)
+	d.Wait(listOpen)
+	if n := asks(30); n < 2 {
+		t.Errorf("the open menu asks %d times in 30 seconds", n)
+	}
+	d.Run("leave(true)", nil)
+	if n := asks(60); n != 0 {
+		t.Errorf("in a hidden tab the menu asks %d times", n)
+	}
+	d.Run("leave(false)", nil)
+	if n := asks(30); n < 2 {
+		t.Errorf("in a tab that is seen again the menu asks %d times in 30 seconds", n)
+	}
+	d.Press("Escape")
+	d.Wait("!" + listOpen)
+	if n := asks(60); n != 0 {
+		t.Errorf("the shut menu asks %d times", n)
+	}
+}
+
+func TestTheMenuOfTheFactoriesWorksWhileTheServerIsSilentAndGetsItsNumbersWhenItAnswers(t *testing.T) {
+	t.Parallel()
+	const (
+		entry = "#factories li:nth-child(2) a"
+		chose = "document.querySelector('" + entry + "')"
+		names = `(() => {
+			const entries = [...document.querySelectorAll('#factories li a')];
+			return entries.length === 41 && entries.every(e => e.checkVisibility() && e.getAttribute('href')) &&
+				document.querySelector('#factories').innerText.split('\n').map(s => s.trim()).filter(s => s && s !== '✓').join() === [...entries.map(e => e.querySelector('.factory-name').textContent), 'Factories'].join();
+		})()`
+		looks = "[...document.querySelectorAll('#factories a')].map(e => { const s = getComputedStyle(e); return s.backgroundColor + s.boxShadow; })"
+		taken = "(() => { const all = " + looks + "; return all[1] !== before && all.filter(s => s === all[1]).length === 1; })()"
+		free  = listOpen + ` && (() => {
+			const line = document.querySelector('.taken'), box = line.getBoundingClientRect(), link = line.querySelector('a'), at = link.getBoundingClientRect();
+			return line.textContent === '` + noReply + ` Try again' && box.top >= document.querySelector('#factories').getBoundingClientRect().bottom &&
+				box.left >= 0 && box.right <= innerWidth && box.bottom <= innerHeight && document.elementFromPoint(at.x + at.width / 2, at.y + at.height / 2) === link;
+		})()`
+	)
+	for width, choose := range map[int]func(m *mute, press bool){
+		360: func(m *mute, press bool) {
+			if press {
+				m.Click(entry)
+			} else {
+				m.Hover(entry)
+			}
+		},
+		1200: func(m *mute, press bool) {
+			if press {
+				m.Press("Enter")
+			} else {
+				m.Press("Tab")
+				m.Press("Tab")
+				m.Wait("document.activeElement === " + chose)
+			}
+		},
+	} {
+		t.Run(fmt.Sprint(width), func(t *testing.T) {
+			t.Parallel()
+			w := filled(t)
+			for i := range 40 {
+				id := fmt.Sprintf("many_%d", i)
+				w.source.factories = append(w.source.factories, pages.Factory{ID: id, Name: id})
+				w.source.events[id] = w.source.events["fac_1"]
+			}
+			m := w.mute(width)
+			is := func(what, script string) {
+				t.Helper()
+				ok := false
+				if m.Run("Boolean("+script+")", &ok); !ok {
+					t.Errorf("%s: it is not so that %s", what, script)
+				}
+			}
+			m.Open(m.base + home)
+			m.Run("window.slow = true", nil)
+			m.Click(switcher)
+			m.Wait(listOpen + " && " + numbered + " === 41")
+			m.Press("Escape")
+			m.Wait("!" + listOpen)
+
+			m.answers(false)
+			m.Click(switcher)
+			m.Wait(listOpen)
+			is("the menu of a silent server has the names alone", names)
+			choose(m, false)
+			m.Run(`(() => {
+				window.before = `+looks+`[1];
+				addEventListener('click', async () => {
+					const frame = () => new Promise(requestAnimationFrame);
+					await frame();
+					window.marked = `+taken+`;
+					window.row = document.activeElement;
+					await fetch('/arrived');
+					await tick(5000);
+					await frame();
+					window.free = `+free+`;
+					await tick(15000);
+					window.ended = true;
+				}, {capture: true, once: true});
+			})()`, nil)
+			choose(m, true)
+			m.Wait("window.ended")
+			is("the chosen entry looks like no other before any time has passed", "marked")
+			is("the keyboard is on the chosen entry", "row === "+chose)
+			is("the line is free below the open menu after 5 seconds", "free")
+			m.Run("tick(5000)", nil)
+			is("after a request without an answer the menu has the names alone", listOpen+" && "+names)
+
+			m.Run("window.since = Date.now()", nil)
+			m.answers(true)
+			came := false
+			for i := 0; i < 59 && !came; i++ {
+				m.Run("tick(1000)", nil)
+				m.Wait("flying(since) === 0")
+				m.Run(numbered+" === 41", &came)
+			}
+			if !came {
+				t.Fatal("the numbers do not come within a minute after the server answers again")
+			}
+			is("when the numbers arrive", listOpen+" && document.activeElement === row && row.isConnected && "+taken)
+			m.Click(".taken a")
+			m.Wait("location.pathname === '/f/many_0/' && document.querySelector('.factory').title === 'many_0'")
+		})
 	}
 }
 
