@@ -907,7 +907,7 @@ A gate is one of `command`, `review` with `agents`, `person`, or `ask` with `ans
 | `gates.NAME.combine` | With more than one agent, how many must pass: `all`, `any` or `majority`. |
 | `gates.NAME.other_family` | The reader's model must be of another family than those that did the work. |
 | `gates.NAME.person` | The person or role that answers. |
-| `gates.NAME.orchestrator` | With `true`, the orchestrator may answer the gate too, with its reason. Only for a gate with `person`, `question`, `yes` and `no`. See "When the orchestrator may answer too". Releases up to 2.3.233 cannot read this key and refuse the file: set it only when every machine and the server run a release that knows it. |
+| `gates.NAME.orchestrator` | With `true`, the orchestrator may answer the gate too, with its reason. Only for a gate with `person`, `question`, `yes` and `no`. See "When the orchestrator may answer too". Releases up to 2.3.254 cannot read this key and refuse the file: set it only when every machine and the server run a release that knows it. |
 | `gates.NAME.question` | What that person is asked, in one line. Only for a gate with `person`, and only together with `yes` and `no`. See "The question of a gate". A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `gates.NAME.yes` | What follows from the answer yes, in one line. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `gates.NAME.no` | What follows from the answer no, in one line. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
@@ -988,7 +988,7 @@ no = "The story goes back to the coder with your reason."
 - A story of the workflow that applies the factory is led only by those whom `apply` lets lead it. With `apply.manage`
   the orchestrator needs `apply.orchestrator` as well, and without it can only pass the question on.
 - Without the key, or with `false`, only the person answers.
-- Releases up to 2.3.233 cannot read the key and refuse the file. Set it only when every machine and the server run a
+- Releases up to 2.3.254 cannot read the key and refuse the file. Set it only when every machine and the server run a
   release that knows it.
 
 ### When a yes stands for a later revision
