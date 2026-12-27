@@ -212,21 +212,6 @@ func (k *kept) spots(all []placed) (spots []spot) {
 	return spots
 }
 
-func around(n, of int, at func(i int) string) (before, after string) {
-	if n > 0 {
-		before = at(n - 1)
-	}
-	if n >= 0 && n+1 < of {
-		after = at(n + 1)
-	}
-	return before, after
-}
-
-func besides(all []spot, value string) (before, after string) {
-	n := slices.IndexFunc(all, func(s spot) bool { return s.value == value })
-	return around(n, len(all), func(i int) string { return all[i].path })
-}
-
 func (p page) as(list address, content any) page {
 	p.from, p.within, p.query, p.Content = &list, nil, list.query, content
 	return p
@@ -287,11 +272,6 @@ func (p page) spotsOf(list address) (all []spot) {
 		return rows(p.as(list, c).People())
 	case slackPage:
 		return rows(p.as(list, c).Channels())
-	case thing:
-		if c.list != nil {
-			p.Content = c.list
-			return p.spotsOf(list)
-		}
 	}
 	at, key, _ := strings.Cut(list.path, "/")
 	key, _ = url.PathUnescape(key)
@@ -303,19 +283,6 @@ func (p page) spotsOf(list address) (all []spot) {
 	}
 	return nil
 }
-
-func (p page) beside(in address, value string) (before, after string) {
-	if in.path == atStories {
-		r := &http.Request{URL: &url.URL{RawQuery: in.query.Encode()}}
-		_, content, _ := stories(p.kept, r, p.person)
-		all := content.(*list).whole
-		n := slices.IndexFunc(all, func(h hit) bool { return h.key() == value })
-		return around(n, len(all), func(i int) string { return p.kept.viewAt(all[i].placed) })
-	}
-	return besides(p.spotsOf(in), value)
-}
-
-type way struct{ Back, Before, After string }
 
 func (p page) usual() (list, value, row string) {
 	switch c := p.Content.(type) {
@@ -336,7 +303,7 @@ func (p page) usual() (list, value, row string) {
 	return "?", "", ""
 }
 
-func (p page) Way() way {
+func (p page) Way() string {
 	usual, value, row := p.usual()
 	list := p.within
 	if list == nil {
@@ -346,16 +313,7 @@ func (p page) Way() way {
 		}
 		list = &a
 	}
-	w := way{Back: p.Base + list.with(value) + "#" + url.PathEscape(row)}
-	to := func(path string) string {
-		if path == "" {
-			return ""
-		}
-		return p.Base + path
-	}
-	before, after := p.beside(*list, value)
-	w.Before, w.After = to(listedIn(before, list.String())), to(listedIn(after, list.String()))
-	return w
+	return p.Base + list.with(value) + "#" + url.PathEscape(row)
 }
 
 type elsewhere string

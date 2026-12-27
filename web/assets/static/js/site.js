@@ -574,16 +574,6 @@
     save(all);
   }
 
-  // The item before or after takes the place of the one that is shown, so that
-  // the browser goes back to the list.
-  function goBeside(event) {
-    var to = event.target.closest('.to-items a[rel]');
-    if (to && plain(event)) {
-      event.preventDefault();
-      location.replace(to.href);
-    }
-  }
-
   function request(address) {
     var stop = new AbortController();
     var late = setTimeout(function () { stop.abort(); }, 20000);
@@ -1094,7 +1084,6 @@
     }
     document.addEventListener('click', openRow);
     document.addEventListener('click', goBack);
-    document.addEventListener('click', goBeside);
     addEventListener('pagehide', leave);
     addEventListener('pageshow', come);
     var bar = document.getElementById('refresh');

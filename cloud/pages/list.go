@@ -237,7 +237,6 @@ type list struct {
 	Queues  []line
 	part
 	query url.Values
-	whole []hit
 	at    string
 	who   string
 }
@@ -537,11 +536,6 @@ func stories(k *kept, r *http.Request, who string) (string, any, bool) {
 		if cloud.ViewAt(engine.InQueue, held.Queue) == l.Show {
 			l.Queues = []line{held}
 		}
-	}
-	l.whole = all
-	if len(l.Queues) != 0 {
-		e, _ := k.entry(queueKey(l.Queues[0].Queue))
-		l.whole = slices.Insert(slices.Clone(all), 0, hit{placed: e})
 	}
 	at := maps.Clone(l.query)
 	at.Set("page", q.Get("page"))

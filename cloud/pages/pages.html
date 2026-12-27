@@ -91,7 +91,7 @@
 {{end}}<section class="panel">{{template "fields" ($page.Recorded .)}}</section>{{end}}
 {{template "close" .}}{{end}}
 
-{{define "way"}}<nav class="to-items" aria-label="The list of this item"><a class="back" href="{{.Back}}" aria-label="Back to the list" title="Back to the list"><span aria-hidden="true">←</span></a>{{with .Before}} <a rel="prev" href="{{.}}" aria-label="The item before">Before</a>{{end}}{{with .After}} <a rel="next" href="{{.}}" aria-label="The item after">After</a>{{end}}</nav>
+{{define "way"}}<nav class="to-items" aria-label="The list of this item"><a class="back" href="{{.}}" aria-label="Back to the list" title="Back to the list"><span aria-hidden="true">←</span></a></nav>
 {{end}}
 
 {{define "title"}}<h1 class="item-title" tabindex="-1" autofocus>{{.}}</h1>{{end}}
