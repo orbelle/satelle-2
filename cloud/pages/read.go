@@ -229,8 +229,7 @@ func (h *Pages) fills(ctx context.Context, r *reading, k *kept, access Access, h
 		Events: func(span ledger.Span, each func(ledger.Event) bool) error {
 			span.To = min(span.To, r.event)
 			if k.state.Items[span.Subject] != nil {
-				k.recorded(span, each)
-				return nil
+				return k.each(span.Subject, span, func(e ledger.Event) bool { return e.Subject != span.Subject || each(e) })
 			}
 			looked, more, last := 0, true, uint64(0)
 			err := h.source.Ledger(ctx, k.id, span, farLook, func(e ledger.Event) bool {
@@ -280,20 +279,6 @@ func (h *Pages) fills(ctx context.Context, r *reading, k *kept, access Access, h
 		r.Parts[part], r.Changed, r.serves = text, true, true
 	}
 	return used, nil
-}
-
-func (k *kept) recorded(span ledger.Span, each func(ledger.Event) bool) {
-	log := slices.DeleteFunc(slices.Clone(k.log[span.Subject]), func(e ledger.Event) bool {
-		return e.Subject != span.Subject || e.Sequence < span.From || e.Sequence > span.To
-	})
-	if span.Newest {
-		slices.Reverse(log)
-	}
-	for _, e := range log {
-		if !each(e) {
-			return
-		}
-	}
 }
 
 func (r *reading) view(ctx context.Context, v View, given, full int) int {

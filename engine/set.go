@@ -33,8 +33,6 @@ type Set struct {
 	Actions      *Actions             `json:",omitempty"`
 	Applies      *Applies             `json:",omitempty"`
 	Commit       Commit               `json:"-"`
-	HadRemotes   bool                 `json:"-"`
-	Machines     map[string][]string  `json:",omitempty"`
 	CanRun       *CanRun              `json:",omitempty"`
 	MachinesRun  map[string][]string  `json:",omitempty"`
 	MaxStories   map[string]int       `json:",omitempty"`
@@ -138,8 +136,8 @@ type Step struct {
 	Prime      bool     `json:",omitempty"`
 	NoPlace    bool     `toml:"no_place" json:",omitempty"`
 	Trials     int      `json:",omitempty"`
-	Labels     []string `json:",omitempty"`
-	LabelWait  Duration `toml:"label_wait" json:",omitempty"`
+	Labels     []string `toml:"-" json:",omitempty"`
+	LabelWait  Duration `toml:"-" json:",omitempty"`
 	Role       string   `json:",omitempty"`
 	Person     string
 	Question   string `json:",omitempty"`
@@ -210,8 +208,8 @@ type Gate struct {
 	Ask         string
 	Answer      string
 	Secrets     []string `json:",omitempty"`
-	Labels      []string `json:",omitempty"`
-	LabelWait   Duration `toml:"label_wait" json:",omitempty"`
+	Labels      []string `toml:"-" json:",omitempty"`
+	LabelWait   Duration `toml:"-" json:",omitempty"`
 	Role        string   `json:",omitempty"`
 	Agents      []string
 	Evidence    []string `json:",omitzero"`
@@ -335,8 +333,6 @@ const (
 )
 
 type Duration time.Duration
-
-func (a Applied) MachineLabels(name string) []string { return a.set(a.Current).Machines[name] }
 
 func (d *Duration) UnmarshalText(b []byte) error {
 	s := string(b)

@@ -66,15 +66,21 @@ func TestAPressOnARowShowsTheItemInPlaceOfItsList(t *testing.T) {
 	}
 }
 
-func TestAnOpenedItemHasNoLinkButTheArrowAboveItsTitle(t *testing.T) {
+func TestTheArrowIsFirstAboveTheTitleOfAnItemAndTheOnlyWayOut(t *testing.T) {
 	t.Parallel()
 	w, kinds := kindsOfItem(t)
 	for _, k := range kinds {
 		_, above, _ := strings.Cut(w.page(w.itemOf(k.list, k.row)), `<nav class="to-items"`)
 		above, _, _ = strings.Cut(above, `<h1 class="item-title"`)
 		links := regexp.MustCompile(`<a [^>]*href="([^"?#]*)`).FindAllStringSubmatch(above, -1)
-		if len(links) != 1 || links[0][1] != k.list {
-			t.Errorf("above the title of %s are the links %q, and not only the arrow to %s", k.row, links, k.list)
+		if len(links) == 0 || links[0][1] != k.list {
+			t.Errorf("above the title of %s are the links %q, and the first is not the arrow to %s", k.row, links, k.list)
+			continue
+		}
+		for _, to := range links[1:] {
+			if to[1] != "" && to[1] != k.item {
+				t.Errorf("above the title of %s a link leads away from it, to %s", k.row, to[1])
+			}
 		}
 	}
 }
@@ -351,9 +357,19 @@ func TestAnItemIsReachedReadAndLeftByKeyboardWithoutScriptsAt360PixelsInBothThem
 		if c.Run(unreadable, &bad); len(bad) != 0 {
 			t.Errorf("%s, %s: these are below 4.5:1: %q", what, scheme, bad)
 		}
-		if c.Run(`[...document.querySelectorAll('.to-items a')].map(e => e.getBoundingClientRect()).filter(r => r.width < 44 || r.height < 44 || r.right > innerWidth).map(r => r.width + ' x ' + r.height)
+		menu := false
+		if c.Run("Boolean(document.querySelector('#more-acts'))", &menu); menu {
+			reach("the menu of "+what, ".to-items > button")
+			c.Press("Enter")
+			c.Wait("document.querySelector('#more-acts').matches(':popover-open')")
+		}
+		if c.Run(`[...document.querySelectorAll('.to-items > :is(a, button), #more-acts a')].map(e => e.getBoundingClientRect()).filter(r => r.width < 44 || r.height < 44 || r.left < 0 || r.right > innerWidth).map(r => r.width + ' x ' + r.height)
 			.concat([document.documentElement, ...document.querySelectorAll('.panel, .table-scroll')].filter(e => e.scrollWidth > e.clientWidth).map(e => e.localName + '.' + e.className))`, &bad); len(bad) != 0 {
 			t.Errorf("%s, %s: too small to press, or wider than there is room: %q", what, scheme, bad)
+		}
+		if menu {
+			c.Press("Escape")
+			c.Wait("!document.querySelector('#more-acts').matches(':popover-open')")
 		}
 	}
 	for i, k := range kinds {

@@ -86,7 +86,7 @@ func TestMachinesShowsTheValuesInForce(t *testing.T) {
 		}
 	}
 	is("before the values of the files are taken over", "—", "—")
-	w.has("before that, the opened machine", w.openedAt(plants, "machine-4"), "has not taken over the values of the files yet")
+	w.has("before that, the opened machine", w.openedAt(plants, "machine-4"), "The orchestrator has not taken over the values of the files yet")
 	w.takesOver(engine.RunningChange{Key: "machine.items", To: "9"})
 	is("without a value", "dynamic", "dynamic")
 	w.sets(patron, "it is small", "nuc", "max_stories=1")

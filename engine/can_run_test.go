@@ -2,6 +2,7 @@ package engine
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -59,13 +60,18 @@ default = "small"
 `
 )
 
-func withRoles(t *testing.T, source, text string) *Set {
+func rolesIn(t *testing.T, text string) (dir string) {
 	t.Helper()
-	dir := t.TempDir()
+	dir = t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "small.toml"), []byte(text), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	set := loaded(t, dir)
+	return dir
+}
+
+func withRoles(t *testing.T, source, text string) *Set {
+	t.Helper()
+	set := loaded(t, rolesIn(t, text))
 	set.Source = source
 	return set
 }
@@ -179,21 +185,37 @@ func TestCheckRefusesARoleThatTheListDoesNotHold(t *testing.T) {
 	if _, err := Load(dir); err == nil || err.Error() != "twice.toml: table can_run is already written in small.toml" {
 		t.Errorf("two lists: %v", err)
 	}
+}
 
-	for name, change := range map[string]func(*Set){
-		"a machine": func(s *Set) { s.Machines = map[string][]string{"nuc": {"heavy"}} },
-		"a step and a machine": func(s *Set) {
-			s.Machines = map[string][]string{"nuc": {"heavy"}}
-			first := s.Workflows["small"].Steps["first"]
-			first.Labels = []string{"heavy"}
-			s.Workflows["small"].Steps["first"] = first
-		},
+func TestLoadNamesCanRunForAKeyThatItTakesThePlaceOf(t *testing.T) {
+	t.Parallel()
+	const own = "\n[gates.own]\n"
+	for _, c := range []struct{ at, key, value string }{
+		{"[steps.first]\n", "steps.first.labels", "[\"heavy\"]"},
+		{"[steps.first]\n", "steps.first.labels", "[]"},
+		{"[steps.first]\n", "steps.first.label_wait", "\"1h\""},
+		{"[steps.first]\n", "steps.first.label_wait", "\"0s\""},
+		{own, "gates.own.labels", "[\"heavy\"]"},
+		{own, "gates.own.labels", "[]"},
+		{own, "gates.own.label_wait", "\"1h\""},
+		{own, "gates.own.label_wait", "\"0s\""},
 	} {
-		set := withRoles(t, "", plain)
-		change(set)
-		if notes, err := Check(set); err != nil || len(notes) != 1 || !strings.Contains(notes[0], "labels and label_wait are still read, and can_run takes their place") {
-			t.Errorf("labels of %s: %q %v", name, notes, err)
+		before, after, _ := strings.Cut(plainFlow, c.at)
+		name := c.key[strings.LastIndex(c.key, ".")+1:]
+		_, err := Load(rolesIn(t, "colour = 1\n"+before+c.at+name+" = "+c.value+"\n"+after))
+		line := strings.Count("colour = 1\n"+before+c.at, "\n") + 1
+		want := fmt.Sprintf("small.toml: %s on line %d is not read any more, and can_run takes its place: ", c.key, line)
+		if !errors.As(err, new(Replaced)) || !strings.HasPrefix(err.Error(), want) || strings.Contains(err.Error(), "colour") {
+			t.Errorf("%s = %s: %v, and not %q", c.key, c.value, err, want)
 		}
+	}
+	_, err := Load(rolesIn(t, strings.Replace(plainFlow, "[steps.first]\n", "[steps.first]\nlabel_wait = \"1h\"\nlabels = [\"heavy\"]\n", 1)))
+	if err == nil || !strings.Contains(err.Error(), "steps.first.label_wait on line 5 ") || !strings.Contains(err.Error(), "steps.first.labels on line 6 ") {
+		t.Errorf("both keys: %v", err)
+	}
+	_, err = Load(rolesIn(t, strings.Replace(plainFlow, "[steps.first]\n", "[steps.first]\ncolour = 1\n", 1)))
+	if !errors.As(err, new(UnknownKey)) || err.Error() != "small.toml: unknown key steps.first.colour on line 5" {
+		t.Errorf("another key that is not known: %v", err)
 	}
 }
 

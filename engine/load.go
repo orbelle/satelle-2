@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/pelletier/go-toml/v2"
@@ -46,6 +47,29 @@ type UnknownKey string
 
 func (k UnknownKey) Error() string { return string(k) }
 
+type Replaced string
+
+func (r Replaced) Error() string { return string(r) }
+
+func Gone(key string) string {
+	return key + " is not read any more, and can_run takes its place: a file of the workflows lists the roles in can_run.roles, a step or a gate names its role, and machines.NAME.can_run or SATELLE_CAN_RUN says what a machine can run"
+}
+
+func replaced(unknown []toml.DecodeError) error {
+	var lines []string
+	for _, e := range unknown {
+		key := e.Key()
+		if len(key) == 3 && slices.Contains([]string{"steps", "gates"}, strings.ToLower(key[0])) && slices.Contains([]string{"labels", "label_wait"}, strings.ToLower(key[2])) {
+			line, _ := e.Position()
+			lines = append(lines, Gone(fmt.Sprintf("%s on line %d", strings.Join(key, "."), line)))
+		}
+	}
+	if len(lines) == 0 {
+		return nil
+	}
+	return Replaced(strings.Join(lines, "\n"))
+}
+
 func Load(dir string) (*Set, error) {
 	names, err := filepath.Glob(filepath.Join(dir, "*.toml"))
 	if err != nil || len(names) == 0 {
@@ -69,6 +93,9 @@ func (s *Set) add(name string) error {
 	if err := toml.NewDecoder(bytes.NewReader(data)).DisallowUnknownFields().Decode(&f); err != nil {
 		var strict *toml.StrictMissingError
 		if errors.As(err, &strict) {
+			if err := replaced(strict.Errors); err != nil {
+				return err
+			}
 			line, _ := strict.Errors[0].Position()
 			return UnknownKey(fmt.Sprintf("unknown key %s on line %d", strings.Join(strict.Errors[0].Key(), "."), line))
 		}

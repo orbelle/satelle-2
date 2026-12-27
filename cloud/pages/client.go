@@ -2,17 +2,14 @@ package pages
 
 import (
 	"context"
-	"maps"
 	"net/http"
 	"net/url"
-	"reflect"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
-	"github.com/orbelle/satelle/v2/ledger"
 )
 
 const (
@@ -271,9 +268,9 @@ func (s sent) told() ActAnswer {
 		}
 		switch {
 		case s.Beyond:
-			a.Note = "It is sent, and no machine is prime now. It waits until one is."
+			a.Note = "It is sent, and no machine is the orchestrator now. It waits until one is."
 		case s.Person != "" && !s.Handed && time.Since(s.Made) > cloud.LeaseLife:
-			a.Note = "It is sent, and the prime has not taken it. The satelle that it runs may be too old for acts of AI clients, and then that machine has to be updated."
+			a.Note = "It is sent, and the orchestrator has not taken it. The satelle that it runs may be too old for acts of AI clients, and then that machine has to be updated."
 		}
 	}
 	return a
@@ -337,44 +334,4 @@ func (k *kept) example(set *engine.Set) *ExampleAnswer {
 		return a
 	}
 	return nil
-}
-
-func (k *kept) passed(it *engine.Item, set *engine.Set) bool {
-	flow := set.Workflows[it.Workflow]
-	start := flow.Steps[flow.Start]
-	gates := slices.Concat(start.Gates...)
-	verdicts := map[string]map[int]string{}
-	return slices.ContainsFunc(k.log[it.ID], func(e ledger.Event) bool {
-		if e.Sequence <= it.Worded || e.Station != flow.Start {
-			return false
-		}
-		s := read(e)
-		switch e.Operation {
-		case engine.OpFinished, engine.OpSkipped, engine.OpStood:
-			if e.Operation == engine.OpSkipped {
-				s.Verdict = string(engine.Skipped)
-			}
-			if e.Operation == engine.OpStood {
-				s.Verdict = string(engine.Passed)
-			}
-			if verdicts[s.Gate] == nil {
-				verdicts[s.Gate] = map[int]string{}
-			}
-			verdicts[s.Gate][s.Part] = s.Verdict
-			return false
-		case engine.OpMoved:
-		default:
-			return false
-		}
-		then := k.applied.Sets[s.Version]
-		if then == nil || then.Workflows[it.Workflow].Start != flow.Start || !reflect.DeepEqual(then.Workflows[it.Workflow].Steps[flow.Start], start) {
-			return false
-		}
-		to := flow.Steps[s.To]
-		let := start.Pass == "" && !to.End && !to.Park && !slices.ContainsFunc(gates, func(gate string) bool {
-			said := slices.Collect(maps.Values(verdicts[gate]))
-			return len(said) == 0 || slices.ContainsFunc(said, func(v string) bool { return v != string(engine.Passed) && v != string(engine.Skipped) })
-		})
-		return (s.Cause == engine.CausePass || let) && !slices.ContainsFunc(gates, func(gate string) bool { return !reflect.DeepEqual(then.Gates[gate], set.Gates[gate]) })
-	})
 }

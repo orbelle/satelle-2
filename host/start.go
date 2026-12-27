@@ -12,7 +12,6 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/client"
-	"github.com/orbelle/satelle/v2/staff"
 )
 
 const (
@@ -30,7 +29,6 @@ type Start struct {
 	Key    string
 	From   string
 	Root   string
-	Lead   bool
 	Type   string
 	CanRun []string
 }
@@ -177,24 +175,13 @@ func (s Start) takesUp(ctx context.Context, f *Factory) error {
 	if err != nil {
 		return err
 	}
-	does := ""
-	if s.Lead {
-		does = staff.Lead
-	}
-	if s.Lead && signed.Work {
-		return errors.New("this sign-in is only for work and cannot lead: SATELLE_DOES=lead needs a key of a person with the right manage, made without --work")
-	}
-	j, err := f.Join(ctx, s.Server, does)
+	j, err := f.Join(ctx, s.Server, "")
 	if err != nil {
 		return err
 	}
 	f.role.know(j.Hosts)
 	f.begun.CanRun = s.CanRun
-	leads := s.Lead
-	if can := f.canRun(cloud.Host{This: true}); len(can.Roles) != 0 {
-		leads = !signed.Work && !can.handsBack()
-	}
-	if leads {
+	if can := f.canRun(cloud.Host{This: true}); len(can.Roles) != 0 && !signed.Work && !can.handsBack() {
 		return nil
 	}
 	return f.HandBack(ctx)

@@ -369,12 +369,17 @@ says it without the question, as a script has to:
   steps that test its criteria do not run on a machine of theirs, unless they have
   `manage`. When no other machine can, the story waits, and `satelle status` says so.
 - `satelle status` and the screen show whose each machine is and what it does. On the
-  pages Machines and Status the column Role has one of the words `prime`, `worker`, `own`,
-  `watch` and `nothing`. A `worker` is each machine that does `lead` or `work` and is not
-  prime, also one that has not joined yet. The view of a machine that has joined names the
-  account in Signed in by, has the word of `satelle join` at Does, and says at Prime
-  whether it is prime now, can become prime or cannot.
-- The orchestrator is not one of the four. It is a session of an agent in the shell
+  pages Machines and Status the column Can run has the roles that a machine can run, with
+  the names that the factory gives them, or `everything` for one that is given no roles, also
+  one that has not joined yet. The machine that hands out the work now has the mark
+  `orchestrator` beside them. Any other that does `own`, `watch` or `nothing` has the mark
+  `does own`, `does watch` or `does nothing`: that is what it leaves of its roles.
+- The view of a machine that has joined names the account in Signed in by and has the word
+  of `satelle join` at Does. It says at Orchestrator whether the machine is the orchestrator
+  now, can become it or cannot, and at Can run whether its roles come from `machines.toml`
+  or from its start, where `machines.toml` goes first. A machine with a role that the
+  workflows do not list gets no work, and Can run names that role.
+- An orchestrator session is not one of the four. It is an agent in the shell
   of a person, with the right `change`, and works from any machine that has joined. It
   may also [change how much runs](#change-how-much-runs).
   Commands that change the factory are run on the prime. Satelle can say
@@ -455,8 +460,8 @@ confirm. You need the right `manage`.
   this factory. What it worked on starts again on another machine at once.
 - When it still runs, the server refuses it, and `satelle status` there says that it
   was removed.
-- The machine that is prime and answers cannot be removed. Stop its serve, or run
-  `satelle hand-back` there, and remove it once it is not prime any more.
+- The machine that is the orchestrator and answers cannot be removed. Stop its serve, or run
+  `satelle hand-back` there, and remove it once it is not the orchestrator any more.
 - Its sign-in and its other factories stay as they are. To end the sign-in too, run
   `satelle logout URL` there, or `satelle key revoke NAME` for the key that signed it in.
 - The stories and `satelle log` still name it, and the log says who removed it and when.
@@ -866,7 +871,7 @@ this order. Items on hold are left out, and time before the factory had items co
 the last 24 hours has an empty bar without a mark, and three zeros. No number is a limit.
 
 The table of Machines has a line for each machine: Machine, Alias, Check, Type, Max stories,
-Version, Role, Places and Last seen. Check is how the last [machine check](#check-a-machine) ended, as the machine reports it:
+Version, Can run, Places and Last seen. Check is how the last [machine check](#check-a-machine) ended, as the machine reports it:
 
 - `passed`: it passed, also while parts of it are checked again.
 - `failed`: it did not pass, and the machine gets no work.
@@ -876,15 +881,16 @@ Version, Role, Places and Last seen. Check is how the last [machine check](#chec
 
 Type is `balanced` or `dedicated`. Max stories is how many it takes at most, or `dynamic`
 where its load decides. Both are the values in force, wherever they were changed, and a dash until the prime
-has taken over the values of the files. The role is `prime`, `worker`, or the word of a machine
-that takes less, see [what a machine does](#sign-a-machine-in). The alias is the word behind the @ in names such as
+has taken over the values of the files. Can run has the roles of the machine or `everything`,
+and the mark `orchestrator` on the one that hands out the work, see [what a machine does](#sign-a-machine-in). How to give
+a machine its roles is in [What to set, in this order](MACHINES.md#what-to-set-in-this-order). The alias is the word behind the @ in names such as
 `code@home`: the alias that the factory gives the machine, or else `m` and its number in the factory, as in `m53`. A dash
 stands there only where a machine is shown with its full name. A click on a line, or Enter on its name, opens the machine
 with its two [running settings](#change-how-much-runs), max stories and the type: the value in force, where it comes
 from, which is this machine, every machine, `machines.toml`, what the machine said when it joined or the usual value, and
 who set it, when and why. Where the load decides and `machines.toml` has a number, the view says `dynamic up to 6`. They
 are changed and taken back there, and no line has a button or a field for it. All this works without scripts, by keyboard and on a narrow screen, where a line of the table takes
-up to three. Which limit
+up to four, or more where a machine has many roles. Which limit
 holds a machine back is in its view, at Load. How many stories wait to start and how many may, and why the
 backlog is full are in `satelle status`.
 
@@ -948,7 +954,7 @@ the menu, the search and the labels. Every other address still opens there, and 
 a link to Active. That includes the address of a repository, to which the label `repository` on the page of a
 story leads. Beside its heading Active has one entry there, Status, at
 `/f/FACTORY/status`: the machines and then the agents of the factory. An agent has the row of
-the page Agents. A machine has its short name, its version, role and places and when it was last seen,
+the page Agents. A machine has its short name, its version, what it can run, its places and when it was last seen,
 and a click opens it. Its view names the account in Signed in by, and says at Places how many items it takes. A machine that is not seen or that is in trouble, and an
 agent that cannot work, stands first with its trouble as a mark, and an agent at
 its limit says until when. Status sets nothing.
@@ -1015,7 +1021,8 @@ stays a link. Without scripts an ID is plain text to select.
 #### An opened item
 
 A click on a row, or Enter on its title, shows the item in place of the list, as a mail program does. Each item has an
-address of its own, which can be kept and sent. Above its title an arrow leads back to the list. Back leads to the same
+address of its own, which can be kept and sent. Above its title stands one row: an arrow that leads back to the list, and
+the buttons for what can be done with the item. Back leads to the same
 list, with the same filter and at the same height, by the arrow and by the button of the browser. The address names the
 list in `in`. Without it, or when the filter is longer than 1000 bytes, the arrow leads to the usual list of the item.
 
@@ -1041,6 +1048,25 @@ the server, as it is without scripts.
 | Repository on Performance | each part of the period |
 | Workflow | what starts it, and its steps drawn one below the other |
 | Task, on the page Tasks | what starts it, its steps drawn one below the other, and for each schedule that starts it its state, the run that goes, the forms to start it, put it on hold and take it off, and the list of the runs that ended |
+
+The buttons go by the type of the item:
+
+| Item | Buttons | In the menu More |
+|---|---|---|
+| Story, task | Answer, Message the orchestrator | Change it, Contributors |
+| Request | Answer, Message the orchestrator, Write to whoever asked, Decline | Change it, Contributors |
+| Action, gate, parked step | Answer | |
+| Answer that was given | Take back | |
+| Limit | Clear | |
+| Queue | Start | |
+| Schedule, on the view of its task on the page Tasks | Start, Put on hold, Take off hold | |
+| Machine | Change the settings | Remove |
+| Slack channel | Stop listening | |
+
+A button is an icon. Its name shows when you point at it or reach it by keyboard. It leads to the form of the act, further
+down in the view, and sends nothing. What you may not do, or what cannot be done now, has no button, and the menu is there
+only when it holds something. When several schedules start a task, each button also names its schedule. Every other item
+has only the arrow.
 
 A field without a value is not there. A refresh keeps what you have typed and the place. When the item ends while it is
 open, or somebody else answers it, the view says so and stays. An address of before that opened a row, with `open=` in it, leads to the item. All
@@ -1201,11 +1227,11 @@ No colour says anything that words do not say too.
 | --- | --- | --- | --- |
 | quiet grey | the step of an item, whatever its place in the workflow and whichever version it goes by; the status of a request; an action that you cleared; an answer that can still be taken back; a machine that is idle or switched off | none: a step has no colour | the name of the step or the status, as a plain word under State |
 | red | the step of an item where work has stopped by a fault, but not in the list Actions, where it is grey and keeps its `!`: work or a check failed or could not be judged, and the item stays where that put it. It is no fault to be on hold, to wait for an answer or for room, or to be moved by hand | the same step | `!` before the step, as in `! blocked`, and on the pages the title `stopped by a fault` |
-| red | a machine that cannot work, an agent that fails | | the trouble or the state, as a plain word |
+| red | a machine that cannot work, an agent that fails and whose fallback does not do its work everywhere it fails | | the trouble or the state, as a plain word |
 | red | a figure that is worse than before, and Compliance below 100% | | the figure and the words of its arrow |
 | amber | `operator` under Who, and the number of Actions in the menu, on the tile and in the list of factories in the header, while it is not 0. Nothing else in the list Actions has a colour, also no blocker. A step is never amber | | `operator` |
-| amber | a machine that is coming or being stopped, an agent at its limit | | the trouble or the state, as a plain word |
-| green | a machine or an agent that works, the role `prime`, the places that are taken, a figure that is better than before | | the state, the role or the number |
+| amber | a machine that is coming or being stopped, an agent at its limit, an agent whose fallback does its work | | the trouble or the state, as a plain word |
+| green | a machine or an agent that works, the mark `orchestrator`, the places that are taken, a figure that is better than before | | the state, the mark or the number |
 | yellow | | `operator` under Actions, the number of Actions while one waits for the operator, and work that has been quiet for too long | `operator`, and `quiet for` |
 | magenta | | an action that only a person answers | `only you` |
 
@@ -2266,8 +2292,7 @@ package is private: sign in to `ghcr.io` with a GitHub token that has
 | `SATELLE_SERVER` | The address of the server. |
 | `SATELLE_FACTORY_URL` | The git address of the factory. It holds no sign-in. |
 | `SATELLE_AGENT_SIGNIN_KEY` | The private half of a key of `satelle key new NAME --work --factory FACTORY --to COMMAND`, which signs machines in only to work for that factory. [A container that leads](#a-container-that-leads) needs another key. Without it the worker does not start. |
-| `SATELLE_DOES` | Optional, and only `lead`: the container [leads](#a-container-that-leads). Without it the container hands the role of prime back, unless its [roles](#what-a-worker-can-run) say otherwise. |
-| `SATELLE_CAN_RUN` | Optional: the roles that the machine [can run](#what-a-worker-can-run), with commas between them, such as `tester,worker`. It then gets only their work. Without it, or with an empty text, it can run every role. A text that names no role, such as `,`, ends the start. What `machines.toml` says for the machine goes before it. Releases up to 2.3.272 do not know it. |
+| `SATELLE_CAN_RUN` | Optional: the roles that the machine [can run](#what-a-worker-can-run), with commas between them, such as `tester,worker`. It then gets only their work. With `orchestrator` among them it can [lead](#a-container-that-leads). Without it, or with an empty text, it can run every role, and hands the role of prime back. A text that names no role, such as `,`, ends the start. What `machines.toml` says for the machine goes before it. Releases up to 2.3.272 do not know it. |
 | `SATELLE_GIT_TOKEN` | Optional: the token for git over https. It is [not needed](#without-a-git-token) for a factory that is connected to GitHub. Satelle gives it to git, in its own calls and in the commands of steps and gates, also when the factory names secrets. The machine needs no credential helper for it. Where it has one, the token goes before it. The worker signs `gh` in with it in the commands of steps and gates too. It goes only to the host of `SATELLE_FACTORY_URL`, and never over plain http. A secret of the step or gate that signs `gh` in goes before it. One that is given is used until it ends, and the server is not asked for another: then start the container again with a new one. It must be able to push to each repository: with one that may only read the [machine check](#check-a-machine) fails and the worker gets no work. |
 | `SATELLE_MACHINE_TYPE` | Optional: `dedicated` when the machine only processes stories, so that it [may be loaded to the full](SUBSTRATE.md#how-many-items-a-machine-takes), or `balanced`. `off` and an empty text mean `balanced`, which it is without the variable too. Anything else ends the start. A running setting and `machines.toml` go before it. |
 | `SATELLE_HEALTH_PORT` | Optional: the port, from 1 to 65535, on which the worker answers [whether it is well](#whether-a-worker-is-well). Without it the worker listens on nothing. |
@@ -2276,8 +2301,8 @@ package is private: sign in to `ghcr.io` with a GitHub token that has
 - Satelle uses the machines that join, and starts and stops none. Whoever runs the
   factory starts such a worker, by hand or with a script, and gives it a key for work.
 - It signs in, clones the factory, joins and hands the role of prime back, unless
-  it is started to [lead](#a-container-that-leads) or its [roles](#what-a-worker-can-run)
-  name `orchestrator`. Until that works it tries again
+  its [roles](#what-a-worker-can-run) name `orchestrator` and its key may
+  [lead](#a-container-that-leads). Until that works it tries again
   every 30 seconds.
 - Then it clones each repository that has `repositories.NAME.url`, installs the
   [tools](SUBSTRATE.md#toolstoml) and runs `satelle serve`. It takes work once
@@ -2303,15 +2328,15 @@ docker run --detach --stop-timeout 30 --env SATELLE_CAN_RUN=tester \
 
 - It gets only steps and gates of its roles. The list is in the workflow files, and
   `machines.NAME.can_run` in `machines.toml` goes before the variable.
-- Without `orchestrator` among its roles it hands the role of prime back, also with
-  `SATELLE_DOES=lead`. With it, it can be prime when its key may lead, also without
-  `SATELLE_DOES`.
+- Without `orchestrator` among its roles it hands the role of prime back. With it, it
+  can be prime when its key may lead.
 - When it names a role that is not in the list it gets no work, and `satelle status`
   says which role that is. The start does not end, because the list is known only
   after the join.
 - Releases up to 2.3.272 do not know the variable. The first one that does is the
   first whose `satelle status` calls the machine that hands out the work
-  orchestrator. Labels are still read, and roles take their place.
+  orchestrator. A factory or a script from before roles changes as in
+  [From labels to can_run](SUBSTRATE.md#from-labels-to-can_run).
 
 ### Without a git token
 
@@ -2334,12 +2359,17 @@ A container can be the prime of its factory, so that a factory runs where there
 are only containers:
 
 ```sh
-docker run --detach --stop-timeout 30 --env SATELLE_DOES=lead \
+docker run --detach --stop-timeout 30 --env SATELLE_CAN_RUN=orchestrator,worker \
   --env SATELLE_SERVER=https://satelle.example \
   --env SATELLE_FACTORY_URL=https://git.example.com/team/factory.git \
   --env SATELLE_AGENT_SIGNIN_KEY --env SATELLE_GIT_TOKEN ghcr.io/orbelle/satelle-2-worker:COMMIT
 ```
 
+- `orchestrator` lets it lead, and `worker` stands for the other roles that it shall
+  take. The [list of the factory](SUBSTRATE.md#which-machine-a-step-goes-to) must have
+  each of them, or the container gets no work.
+  `SATELLE_CAN_RUN=orchestrator` alone gives a container that hands work out and takes
+  none of the other roles.
 - Before the first one, apply the factory on the machine of a person, join it there
   with `satelle join --as lead`, and let it serve until `satelle status` says
   `0 events still to be sent`. Then end it there, or that machine stays prime. A
@@ -2348,12 +2378,8 @@ docker run --detach --stop-timeout 30 --env SATELLE_DOES=lead \
   `satelle key new NAME --factory FACTORY --to COMMAND`. Whoever holds this key
   signs in as that person in that factory, so keep it as a secret.
   `satelle key revoke NAME` ends it.
-- With a key for work, or one of a person without `manage`, the container does not
-  join. It stays at the step `join`, and its log and `satelle status` say why.
-- `SATELLE_CAN_RUN` with `orchestrator` among its roles does the same as
-  `SATELLE_DOES=lead` when the key may lead. `SATELLE_CAN_RUN=orchestrator` alone
-  gives a container that hands work out and takes none of the other roles. Roles
-  without `orchestrator` hand the role back, also with `SATELLE_DOES=lead`.
+- With a key for work, or one of a person without `manage`, the container joins and
+  does not lead.
 - It becomes prime when no other machine is, and it comes before the containers that
   handed the role back. A second one that leads stands by, and takes over when the
   first is lost.
@@ -2478,19 +2504,19 @@ properties:
   [What a machine needs](MACHINES.md#what-a-machine-needs), so watch the first stories.
 
 A step that needs docker cannot run where the service gives none. Azure Container
-Apps gives none, because it allows no privileged container. A label at such a step
+Apps gives none, because it allows no privileged container. A role of such a step
 keeps it away from there:
 
-- A step or gate that needs docker names a label that only machines with docker
-  carry, and has no `label_wait`. The label is one of a
-  machine in `machines.toml`.
-- All other steps need no label. Every machine takes a step that names none, also
-  one that carries labels.
-- A gate that names no labels follows its step. One that needs docker, at a step that
-  does not, names the label itself.
+- A step or gate that needs docker names a role of its own, such as `docker`, from
+  the list `can_run.roles`. The machines with docker have that role in their
+  `can_run`, beside the others that they shall take.
+- A container without docker is started with `SATELLE_CAN_RUN` that names only the
+  other roles. Without the variable it would take every role.
+- A gate that names no role needs that of its step. One that needs docker, at a step
+  that does not, names the role itself.
 
 Any other step that needs something special, such as a sign-in of a person, names a
-label for it in the same way. See
+role for it in the same way. See
 [Which machine a step goes to](SUBSTRATE.md#which-machine-a-step-goes-to).
 
 ## Make another machine a worker

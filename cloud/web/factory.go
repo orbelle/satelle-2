@@ -56,6 +56,14 @@ func (o source) Ledger(ctx context.Context, factory string, span ledger.Span, mo
 	return o.store.Ledger(ctx, sessionOf(ctx).ID, factory, span, most, each)
 }
 
+func (o source) Picked(ctx context.Context, factory string, sequences []uint64) ([]ledger.Event, error) {
+	events, err := o.store.Picked(ctx, sessionOf(ctx).ID, factory, sequences)
+	if err != nil {
+		o.log.Printf("the history of an item cannot be read: %v", err)
+	}
+	return events, err
+}
+
 func (o source) Hosts(ctx context.Context, factory string) ([]cloud.Host, error) {
 	return o.reader.Hosts(ctx, sessionOf(ctx).ID, factory)
 }

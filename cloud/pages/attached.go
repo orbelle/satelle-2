@@ -189,7 +189,7 @@ func (p page) Enclosed(it *engine.Item) (all []attached) {
 	for _, a := range it.Attached {
 		if a.With == engine.WithRequest && a.Event != of {
 			of = a.Event
-			all = append(all, p.attached(cloud.Act{ID: p.kept.event(it.ID, of).Session}, it, of)...)
+			all = append(all, p.attached(cloud.Act{ID: p.kept.facts.acts[of]}, it, of)...)
 		}
 	}
 	return all

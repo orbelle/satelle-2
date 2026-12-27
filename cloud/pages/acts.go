@@ -340,8 +340,13 @@ func (k *kept) mayTakeBack(a cloud.Act, who engine.Actor) error {
 }
 
 func (p page) answers(s *sent, settled uint64) {
-	first, at := p.kept.replied(s.About, s.For)
-	if open := p.kept.asking(p.state.Items[s.About], s.For); open != nil && first.Call.Title == "" {
+	var first engine.Replied
+	var at uint64
+	open, q := p.kept.asking(p.state.Items[s.About], s.For), p.kept.facts.questions[s.For]
+	if open == nil || q != nil && q.at != 0 {
+		first, at = p.kept.replied(s.About, s.For)
+	}
+	if open != nil && first.Call.Title == "" {
 		first.Call = open.Call
 	}
 	own := engine.Replied{Call: first.Call, Answer: s.Answer}

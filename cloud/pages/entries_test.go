@@ -72,7 +72,7 @@ func wordy(t *testing.T) *world {
 	return w
 }
 
-func TestAClosedRowIsOneLineOrAtMostThreeOnANarrowScreen(t *testing.T) {
+func TestAClosedRowIsOneLineOrAtMostFourOnANarrowScreen(t *testing.T) {
 	w := wordy(t)
 	c, _ := w.chromium(home)
 	base := originOf(c)
@@ -87,10 +87,10 @@ func TestAClosedRowIsOneLineOrAtMostThreeOnANarrowScreen(t *testing.T) {
 			}
 			lines.sort((a, b) => a.middle - b.middle);
 			for (const line of lines) line.cells.sort((a, b) => at(a).left - at(b).left);
-			const boxes = cells.flatMap(cell => [cell, ...cell.querySelectorAll('*')]), says = [...row.querySelectorAll('.says .whole > *')], long = e => e.scrollWidth > e.clientWidth || e.scrollHeight > e.clientHeight, own = e => innerWidth < 820 && says.includes(e);
+			const boxes = cells.flatMap(cell => [cell, ...cell.querySelectorAll('*')]), says = [...row.querySelectorAll('.says .whole > *')], long = e => e.scrollWidth > e.clientWidth || e.scrollHeight > e.clientHeight, own = e => innerWidth < 820 && says.includes(e) || e.matches('.can-run');
 			all.push({ID: row.id, Lines: lines.map(l => l.cells.map(cell => cell.className).join(' ')), Height: at(row).height,
 				Wraps: boxes.filter(e => getComputedStyle(e).whiteSpace !== 'nowrap' && !own(e)).map(e => e.className),
-				Tall: cells.filter(cell => at(cell).height > (innerWidth < 820 && cell.matches('.says') ? 53 : lines.length > 1 ? 30 : row.matches('.standing .row:has(.says .badge)') ? 69 : 46)).map(cell => cell.className),
+				Tall: cells.filter(cell => at(cell).height > (innerWidth < 820 && cell.matches('.says') ? 53 : lines.length > 1 ? 30 : row.matches('.seen .row') ? 69 : 46)).map(cell => cell.className),
 				Short: cells.filter(cell => cell.matches('.id, .stage, .places, .updated, .until') && cell.scrollWidth > cell.clientWidth || [...cell.querySelectorAll('.badge, .word')].some(e => e.scrollWidth > e.clientWidth)).map(cell => cell.className),
 				Cut: says.filter(e => long(e) && getComputedStyle(e).textOverflow === 'ellipsis' && getComputedStyle(e).overflowX === 'hidden' && e.clientWidth > 30).length, Says: says.length});
 		}
@@ -104,23 +104,30 @@ func TestAClosedRowIsOneLineOrAtMostThreeOnANarrowScreen(t *testing.T) {
 	scribe.State, scribe.Reason, scribe.Until = cloud.AtLimit, "enough of it, "+strings.Repeat("and more ", 20), time.Date(2126, 12, 28, 20, 38, 0, 0, time.UTC)
 	troubled.Agents = []cloud.Agent{scribe}
 	troubled.Offer = offers("2.3.32", "0123abcd", 5, 12, `,"lacks":{"tool a-quill-from-the-goose-behind-the-barn":"it is away and nobody knows when it comes back to this machine"},"room":{"items":3,"since":"2026-12-24T11:02:00Z","full":[4]}`)
+	replaced := calm[0]
+	absent, spare := replaced.Agents[0], replaced.Agents[0]
+	absent.State, absent.Reason, absent.Fallback, spare.Name = cloud.Failing, cloud.NotInstalled("agy"), "spare", "spare"
+	replaced.Agents = []cloud.Agent{absent, spare}
 	long := lacking("sto_41c29c84")
 	long.Title, long.Follows = "tool a-quill-from-the-goose-behind-the-barn: missing "+strings.Repeat("and more ", 20), strings.Repeat("No machine can do it. ", 20)
 	w.finds(long, spent(), away())
 	troubles := []string{w.rowAt(noQuill), w.rowAt(atLimit), w.rowAt(noServe)}
 	slices.Sort(troubles)
-	for _, width := range []int{400, 819, 820, 1440} {
+	for _, width := range []int{360, 400, 819, 820, 1440} {
 		for path, want := range map[string][2]string{
 			home:              {entry, narrow},
 			filter("running"): {entry, narrow},
 			filter("stopped"): {entry, narrow},
 			listed:            {entry, narrow},
-			home + "machines": {"says alias check type most version role places updated", "says alias updated|version role places|check type most"},
+			home + "machines": {"says alias check type most version can-run places updated", "says alias updated|version places|check type most|can-run"},
 			home + "agents":   {"says state on  ", "says state|on  "},
-			home + "status":   {"says version role places updated", "says updated|version role places"},
+			home + "status":   {"says version can-run places updated", "says updated|version places|can-run"},
 		} {
-			if w.source.hosts = calm; path == home || path == home+"status" {
+			switch w.source.hosts = calm; path {
+			case home, home + "status":
 				w.source.hosts = []cloud.Host{troubled}
+			case home + "agents":
+				w.source.hosts = []cloud.Host{replaced}
 			}
 			w.chosen(c, base, path, "light", width)
 			var seen []string
@@ -139,7 +146,7 @@ func TestAClosedRowIsOneLineOrAtMostThreeOnANarrowScreen(t *testing.T) {
 				t.Errorf("at %d pixels %s fits the page %t and the list %t with %d rows", width, path, at.Page, at.Table, len(at.Rows))
 			}
 			lines := want[0]
-			if width < 820 || path == home+"machines" && width < 1440 {
+			if width < 820 || (path == home+"machines" || path == home+"status") && width < 1440 {
 				lines = want[1]
 			}
 			for _, r := range at.Rows {
@@ -495,7 +502,7 @@ func TestAnOpenedRowNamesWhatRunsAndWhyItWaitsInFull(t *testing.T) {
 	check("with no machine known", "sto_due", waits, "gate worthy has no result that stands for this revision")
 	nuc := cloud.Host{ID: 4, Machine: "nuc", Serves: true, Seen: beaten}
 	w.source.hosts = []cloud.Host{nuc}
-	check("with no prime", "sto_due", waits, "is due, and no machine is prime now")
+	check("with no prime", "sto_due", waits, "is due, and no machine is the orchestrator now")
 	nuc.Prime, nuc.Offer = true, json.RawMessage(`{"items":2,"waits":{"sto_due":"no machine has a scale. One is on its way."}}`)
 	w.source.hosts = []cloud.Host{nuc}
 	check("with what the prime says", "sto_due", waits, "no machine has a scale. One is on its way.")

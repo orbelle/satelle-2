@@ -126,7 +126,7 @@ func TestAStartedMachineHandsTheRoleOfPrimeBack(t *testing.T) {
 		hands bool
 	}{
 		{"one of a person that can orchestrate", s.member(w.clone(), false), Start{CanRun: []string{"worker", engine.Orchestrator}}, false},
-		{"one that is told to lead and cannot orchestrate", s.member(w.clone(), false), Start{Lead: true, CanRun: []string{"worker"}}, true},
+		{"one that cannot orchestrate", s.member(w.clone(), false), Start{CanRun: []string{"worker"}}, true},
 		{"one that can orchestrate and is signed in only for work", work, Start{CanRun: []string{engine.Orchestrator}}, true},
 	} {
 		c.start.Server, c.start.Root = c.m.server, c.m.Root
@@ -146,7 +146,7 @@ func TestAContainerStartedToLeadTakesTheRoleFromOneThatHandedItBackAndHandsWorkO
 	w := newSmall(t)
 	bare := w.remote("")
 	w.edit(machinesFile, "max_stories = 2", "max_stories = 1")
-	w.put(map[string]string{"workflows/small.toml": strings.Replace(oneStep, "\"small\"\npass", "\"hold\"\npass", 1), "scripts/hold": "#!/bin/sh\nset -eu\nstage=" + stage + "\n" + hold})
+	w.put(map[string]string{"workflows/rules.toml": roleList + onlyRule, "workflows/small.toml": strings.Replace(oneStep, "\"small\"\npass", "\"hold\"\npass", 1), "scripts/hold": "#!/bin/sh\nset -eu\nstage=" + stage + "\n" + hold})
 	w.published()
 	back := s.member(w, false)
 	of := w.clone()
@@ -157,8 +157,9 @@ func TestAContainerStartedToLeadTakesTheRoleFromOneThatHandedItBackAndHandsWorkO
 	back.serve()
 	back.says("this machine is prime under number")
 
-	must(t, Start{Server: leads.server, Root: leads.Root, Lead: true}.join(t.Context()))
-	leads.trial.starts(begun{})
+	roles := []string{engine.Orchestrator, "worker"}
+	must(t, Start{Server: leads.server, Root: leads.Root, CanRun: roles}.join(t.Context()))
+	leads.trial.starts(begun{CanRun: roles})
 	leads.serve()
 	leads.says("this machine is prime under number")
 	leads.raise("sto_1")
@@ -170,25 +171,6 @@ func TestAContainerStartedToLeadTakesTheRoleFromOneThatHandedItBackAndHandsWorkO
 	write(t, filepath.Join(stage, "open-sto_1"), "")
 	write(t, filepath.Join(stage, "open-sto_2"), "")
 	leads.until("both stories end", func() bool { return leads.ended("sto_1") && leads.ended("sto_2") })
-}
-
-func TestAContainerSignedInOnlyForWorkSaysThatItCannotLeadAndDoesNotJoin(t *testing.T) {
-	t.Parallel()
-	s := newSite(t, cloudtest.Migrated(t))
-	w := newSmall(t)
-	w.apply()
-	person := s.member(w, false)
-	_, err := person.Join(t.Context(), person.server, "")
-	must(t, err)
-	work, _ := s.forWork(w.clone())
-	err = Start{Server: work.server, Root: work.Root, Lead: true}.join(t.Context())
-	holds(t, err, "this sign-in is only for work and cannot lead")
-	if j, err := work.Joined(); j != nil || err != nil {
-		t.Errorf("a join that was refused is kept: %+v %v", j, err)
-	}
-	if hosts, err := person.askHosts(t.Context(), person.server, "trial"); err != nil || len(hosts) != 1 {
-		t.Errorf("the machines of the factory are %+v %v", hosts, err)
-	}
 }
 
 const unended = "its machine check has not ended"

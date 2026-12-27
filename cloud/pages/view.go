@@ -548,7 +548,7 @@ func (k *kept) closedQuestion(id string, number uint64) (a *action, found bool) 
 	}
 	switch r, at := k.replied(id, number); {
 	case r.Call.Title != "" && at != 0:
-		return of(r.Call, answeredAt(r.By, moment(k.event(id, at)), r.Says(), r.Note))
+		return of(r.Call, answeredAt(r.By, k.asked(k.state.Items[id], at), r.Says(), r.Note))
 	case r.Call.Title != "":
 		return of(r.Call, noLonger)
 	}
@@ -622,17 +622,12 @@ func (k *kept) judgedBy(it *engine.Item, e ledger.Event) *action {
 	if of.Question != nil {
 		a.Call = *of.Question
 	}
-	for _, later := range k.log[it.ID] {
-		s := read(later)
-		if later.Sequence <= e.Sequence || later.Operation != engine.OpFinished || s.Gate != of.Gate || s.Part != of.Part || s.Visit != of.Visit {
-			continue
-		}
-		answer := engine.ReplyNo
+	if later := k.event(it.ID, k.facts.judged[e.Sequence]); later.Sequence != 0 {
+		s, answer := read(later), engine.ReplyNo
 		if s.Verdict == string(engine.Passed) {
 			answer = engine.ReplyYes
 		}
 		a.Over = answeredAt(later.Actor, moment(later), capital(answer), s.Reason)
-		break
 	}
 	return a
 }

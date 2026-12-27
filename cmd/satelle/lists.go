@@ -465,6 +465,9 @@ func head(s host.Status) []string {
 	}
 	lines := append([]string{fmt.Sprintf("%s: %s, %s%s", s.Name, serve, most, applied(s))}, attended(s.Session)...)
 	lines = append(lines, outage(s)...)
+	if s.Replaced != "" {
+		lines = append(lines, "no work is given out: "+s.Replaced)
+	}
 	lines = append(append(lines, versions(s)...), cmp.Or(newerCommit(s.Newer, s.Applies), "no newer commit waits"))
 	if s.Parallel != nil {
 		lines = append(lines, s.Parallel.String())
@@ -502,9 +505,6 @@ func head(s host.Status) []string {
 	j := s.Joined
 	if j == nil {
 		lines = append(lines, "no server: this machine works alone")
-		if len(s.Labels) != 0 {
-			lines = append(lines, "this machine: "+labelsOf(s.Labels))
-		}
 		if s.CanRun != nil {
 			lines = append(lines, "this machine: "+s.CanRun.String())
 		}
@@ -1225,20 +1225,13 @@ func (c call) hosts(joined host.Joined, runs []host.Line, unheard []host.Unheard
 		if !h.This && !h.Gone {
 			agents = agentsOf(h)
 		}
-		rows = append(rows, []string{name, short, role, dutyOf(h), labelsOf(joined.Labels[h.ID]), runsRoles, "signed in as a " + h.Signed, "seen " + clock(h.Seen), strings.Join(work, ", "), kept, this, stories, ofType, load, nothing,
+		rows = append(rows, []string{name, short, role, dutyOf(h), runsRoles, "signed in as a " + h.Signed, "seen " + clock(h.Seen), strings.Join(work, ", "), kept, this, stories, ofType, load, nothing,
 			at.Program, differs, at.Unread, at.Stays, agents})
 	}
 	c.table(rows)
 	if len(hosts) > 1 {
 		c.say("the orchestrator hands the work out, and each machine that serves does what it is there for")
 	}
-}
-
-func labelsOf(labels []string) string {
-	if len(labels) == 0 {
-		return ""
-	}
-	return "labels " + strings.Join(labels, ", ")
 }
 
 func settings(all []host.Setting) (rows [][]string) {
@@ -1543,6 +1536,10 @@ func wordsOf(e entry, called func(name string) string, answers map[uint64]engine
 		said.Reason = plain(said.Text)
 	case engine.OpWishDeclined:
 		said.Reason = plain(said.Text) + "; " + affected(plain(said.Affects))
+	case engine.OpFinding:
+		var n engine.Finding
+		json.Unmarshal(e.Evidence, &n)
+		what, said.Reason = []string{"wrote", n.Kind, "at gate", n.Gate, "in session", n.Session, "on revision", n.Revision}, plain(n.Text)
 	case engine.OpTroubleRaised, engine.OpTroubleChanged, engine.OpTroubleEnded:
 		var t engine.Trouble
 		var was struct {

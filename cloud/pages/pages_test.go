@@ -62,6 +62,8 @@ type source struct {
 	issues    []cloud.Issue
 	cleared   map[string][]uint64
 	files     []ledger.Attachment
+	picked    int
+	unpicked  error
 	unkept    error
 	detached  []cloud.Detached
 	detaches  []cloud.Act
@@ -188,6 +190,16 @@ func (s *source) Ledger(_ context.Context, factory string, span ledger.Span, mos
 		}
 	}
 	return nil
+}
+
+func (s *source) Picked(_ context.Context, factory string, sequences []uint64) (found []ledger.Event, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.picked += len(sequences)
+	for _, sequence := range sequences {
+		found = append(found, s.events[factory][sequence-1])
+	}
+	return found, s.unpicked
 }
 
 func (s *source) Hosts(context.Context, string) ([]cloud.Host, error) {

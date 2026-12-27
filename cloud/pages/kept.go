@@ -32,7 +32,9 @@ type kept struct {
 	book    *engine.Book
 	applied engine.Applied
 	state   engine.State
-	log     map[string][]ledger.Event
+	log     map[string][]noted
+	reader  *reads
+	facts   facts
 	judges  map[string]map[string]judge
 	acts    map[string]ledger.Event
 	ways    map[string][]visit
@@ -61,10 +63,12 @@ type kept struct {
 	until   time.Time
 	runs    map[string][]string
 	figures map[int]map[string]*record
-	took    map[string][]string
-	named   map[uint64]bool
-	proofs  map[string][]engine.Breach
+	carried map[string][]string
+	trail   map[string]*engine.Trail
 	proven  []check
+	touched map[string]bool
+	weights map[string]int64
+	weight  int64
 
 	asks     []string
 	heard    []cloud.Act
@@ -79,9 +83,10 @@ type kept struct {
 }
 
 type judge struct {
-	asked said
-	Who   string
-	At    time.Time
+	kind           engine.Kind
+	agent, command string
+	Who            string
+	At             time.Time
 }
 
 type check struct {
@@ -97,6 +102,9 @@ type said struct {
 	Full, Withdrawn                                                                                             bool
 	ForMessage                                                                                                  uint64
 	Stood                                                                                                       *engine.Stood
+	ID, Reply                                                                                                   uint64
+	Call                                                                                                        *struct{}
+	Answered                                                                                                    *struct{ ID uint64 }
 }
 
 func (s said) where() string { return cmp.Or(s.Machine, s.Worker) }
@@ -114,12 +122,10 @@ type stay struct {
 }
 
 func newKept(id, name string) *kept {
-	k := &kept{id: id, name: name, runs: map[string][]string{}, figures: map[int]map[string]*record{}, took: map[string][]string{}, named: map[uint64]bool{}, proofs: map[string][]engine.Breach{}, log: map[string][]ledger.Event{}, judges: map[string]map[string]judge{}, acts: map[string]ledger.Event{}, ways: map[string][]visit{}, stays: map[string][]stay{}, troubles: map[uint64]*trouble{}}
+	k := &kept{id: id, name: name, runs: map[string][]string{}, figures: map[int]map[string]*record{}, carried: map[string][]string{}, trail: map[string]*engine.Trail{}, touched: map[string]bool{}, weights: map[string]int64{}, facts: newFacts(), log: map[string][]noted{}, judges: map[string]map[string]judge{}, acts: map[string]ledger.Event{}, ways: map[string][]visit{}, stays: map[string][]stay{}, troubles: map[uint64]*trouble{}}
 	k.book, _ = engine.Open(k, "", time.Now)
 	return k
 }
-
-func weight(e ledger.Event) int64 { return 1024 + int64(len(e.Evidence))*5/4 }
 
 func (k *kept) Read(after uint64) ([]ledger.Event, error) {
 	i := slices.IndexFunc(k.fresh, func(e ledger.Event) bool { return e.Sequence > after })
@@ -135,6 +141,7 @@ func (k *kept) Append([]ledger.Event) error {
 
 func (k *kept) refresh(ctx context.Context, source Source, grow func(int64)) error {
 	k.fresh = nil
+	defer k.weighs(grow)
 	defer func() {
 		a := source.Access(ctx, k.id)
 		if k.cleared = a.Cleared; a.Members != nil {
@@ -145,9 +152,9 @@ func (k *kept) refresh(ctx context.Context, source Source, grow func(int64)) err
 		if k.fresh = append(k.fresh, e); len(k.fresh) < batch {
 			return nil
 		}
-		return k.follow(grow)
+		return k.follow()
 	})
-	if err := cmp.Or(err, k.follow(grow)); err != nil {
+	if err := cmp.Or(err, k.follow()); err != nil {
 		return err
 	}
 	at := time.Now().Truncate(time.Minute)
@@ -263,31 +270,18 @@ func reopened(c *engine.OpenCall) string {
 	return fmt.Sprintf("action %d is open again: %s", c.ID, c.Title)
 }
 
-func (k *kept) follow(grow func(int64)) error {
+func (k *kept) follow() error {
 	batch := k.fresh
-	size := int64(0)
-	defer func() {
-		if k.fresh = nil; size != 0 {
-			grow(size)
-		}
-	}()
+	defer func() { k.fresh = nil }()
 	for i, e := range batch {
 		k.fresh = batch[i : i+1]
 		if err := k.take(e); err != nil {
 			return err
 		}
 		k.head, k.last = e.Sequence, moment(e)
-		delete(k.proofs, e.Subject)
-		size += weight(e)
-		if e.Session != "" {
-			k.acts[e.Session] = e
-		}
-		if k.state.Items[e.Subject] != nil {
-			k.log[e.Subject] = append(k.log[e.Subject], e)
-			k.judged(e)
-		}
-		for _, id := range taken(e) {
-			k.log[id] = append(k.log[id], e)
+		k.weight += perEvent
+		if e.Operation == engine.OpApplied || e.Operation == engine.OpTried {
+			k.weight += int64(len(e.Evidence)) * 5 / 4
 		}
 	}
 	return nil
@@ -304,22 +298,43 @@ func (k *kept) take(e ledger.Event) error {
 	k.book.View(func(applied engine.Applied, state engine.State) { k.applied, k.state = applied, state })
 	k.dates(e)
 	k.troubled(e)
-	if it := k.state.Items[e.Subject]; it != nil {
-		k.ran(was, it)
-		for _, c := range it.Carries {
-			if !slices.Contains(k.took[c.Item], it.ID) {
-				k.took[c.Item] = append(k.took[c.Item], it.ID)
-			}
-		}
-		k.visits(e, was, it)
-		k.stands(e, it)
-		k.ruled(e, was)
+	k.settles(e)
+	it := k.state.Items[e.Subject]
+	if it == nil {
+		return nil
 	}
+	s := read(e)
+	k.ran(was, it)
+	k.visits(e, s, was, it)
+	k.stands(e, it)
+	k.ruled(e, was)
+	k.belongsTo(e, it.ID)
+	k.trails(e, it, k.judged(e, s))
+	k.facts.follow(e, s, it)
+	k.leaves(e, s, it)
 	for _, id := range taken(e) {
-		k.visits(e, engine.Item{}, k.state.Items[id])
+		k.visits(e, s, engine.Item{}, k.state.Items[id])
 		k.stands(e, k.state.Items[id])
+		k.belongsTo(e, id)
 	}
 	return nil
+}
+
+func (k *kept) belongsTo(e ledger.Event, id string) {
+	k.log[id] = append(k.log[id], noted{e.Sequence, moment(e)})
+	k.touched[id] = true
+}
+
+func (k *kept) settles(e ledger.Event) {
+	if !cloud.ActID(e.Session) {
+		return
+	}
+	k.facts.acts[e.Sequence] = e.Session
+	act := ledger.Event{Sequence: e.Sequence, Operation: e.Operation, Subject: e.Subject}
+	if e.Operation == cloud.OpRefused {
+		act.Evidence = e.Evidence
+	}
+	k.acts[e.Session] = act
 }
 
 func taken(e ledger.Event) []string {
@@ -336,15 +351,17 @@ func (k *kept) ruled(e ledger.Event, was engine.Item) {
 	var r engine.Result
 	if json.Unmarshal([]byte(e.Evidence), &r) == nil && len(r.Criteria) != 0 {
 		k.proven = append(k.proven, check{was.ID, e.Station, r.Gate, was.Text, moment(e), r.Criteria})
+		for _, one := range r.Criteria {
+			k.weight += int64(len(one.Name) + len(one.Shown))
+		}
 	}
 }
 
-func (k *kept) visits(e ledger.Event, was engine.Item, it *engine.Item) {
+func (k *kept) visits(e ledger.Event, s said, was engine.Item, it *engine.Item) {
 	way := k.ways[it.ID]
 	if len(way) != 0 && it.Visit == was.Visit {
 		return
 	}
-	s := read(e)
 	if len(way) != 0 && e.Operation == engine.OpMoved && s.Cause == engine.CauseSkip {
 		way[len(way)-1].Skipped = true
 	}
@@ -382,13 +399,9 @@ func moment(e ledger.Event) time.Time {
 	return at
 }
 
-func (k *kept) judged(e ledger.Event) {
-	if !slices.Contains([]string{engine.OpStarted, engine.OpFinished, engine.OpSkipped, engine.OpStood}, e.Operation) {
-		return
-	}
-	s := read(e)
-	if s.Gate == "" {
-		return
+func (k *kept) judged(e ledger.Event, s said) (named bool) {
+	if !slices.Contains([]string{engine.OpStarted, engine.OpFinished, engine.OpSkipped, engine.OpStood}, e.Operation) || s.Gate == "" {
+		return false
 	}
 	if k.judges[e.Subject] == nil {
 		k.judges[e.Subject] = map[string]judge{}
@@ -397,38 +410,26 @@ func (k *kept) judged(e ledger.Event) {
 	j := k.judges[e.Subject][key]
 	switch e.Operation {
 	case engine.OpStarted:
-		j.asked = s
+		j.kind, j.agent, j.command = s.Kind, s.Agent, s.Command
 	case engine.OpSkipped:
 		j.Who, j.At = e.Actor, moment(e)
 	case engine.OpStood:
 		j.Who, j.At = s.Stood.By, s.Stood.At
 	case engine.OpFinished:
 		j.Who, j.At = e.Actor, moment(e)
-		if k.applied.Answers(e, k.applied.Sets[k.state.Items[e.Subject].Version].Gates[s.Gate]) {
-			k.named[e.Sequence] = true
-		}
-		if j.asked.Kind != engine.KindPerson {
-			j.Who = cmp.Or(j.asked.Agent, j.asked.Command, e.Actor)
+		named = k.applied.Answers(e, k.applied.Sets[k.state.Items[e.Subject].Version].Gates[s.Gate])
+		if j.kind != engine.KindPerson {
+			j.Who = cmp.Or(j.agent, j.command, e.Actor)
 		}
 		if s.Family != "" {
 			j.Who += " (" + s.Family + ")"
 		}
 	}
 	k.judges[e.Subject][key] = j
+	return named
 }
 
-func (k *kept) breaches(it *engine.Item) []engine.Breach {
-	if found, ok := k.proofs[it.ID]; ok {
-		return found
-	}
-	events := slices.Clone(k.log[it.ID])
-	for _, task := range k.took[it.ID] {
-		events = append(events, k.log[task]...)
-	}
-	slices.SortFunc(events, func(a, b ledger.Event) int { return cmp.Compare(a.Sequence, b.Sequence) })
-	k.proofs[it.ID] = k.applied.Breaches(it.ID, events, func(answer uint64) bool { return k.named[answer] })
-	return k.proofs[it.ID]
-}
+func (k *kept) breaches(it *engine.Item) []engine.Breach { return k.trail[it.ID].Breaches() }
 
 func (k *kept) workflow(it *engine.Item) engine.Workflow {
 	return k.applied.Sets[it.Version].Workflows[it.Workflow]
@@ -544,7 +545,7 @@ func (k *kept) away() []string { return slices.Concat(k.gone, query.LeftOf(k.hos
 
 func (k *kept) instead(id string) string {
 	if len(k.hosts) != 0 && !k.led {
-		return "is due, and no machine is prime now"
+		return "is due, and no machine is the orchestrator now"
 	}
 	return k.waits[id]
 }

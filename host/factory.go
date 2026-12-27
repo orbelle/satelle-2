@@ -51,11 +51,11 @@ type Config struct {
 	source  string                 `toml:"-"`
 	written []engine.RunningChange `toml:"-"`
 
-	carried map[string][]string `toml:"-"`
 	runs    map[string][]string `toml:"-"`
 	stories map[string]int      `toml:"-"`
 	types   map[string]string   `toml:"-"`
 	idle    []string            `toml:"-"`
+	gone    []string            `toml:"-"`
 }
 
 type Session struct {
@@ -68,7 +68,6 @@ type Session struct {
 type Named struct {
 	Alias      *string
 	Dynamic    any
-	Labels     []string
 	CanRun     []string `toml:"can_run"`
 	MaxStories any      `toml:"max_stories"`
 	Type       any      `toml:"machine_type"`
@@ -198,7 +197,7 @@ type Factory struct {
 	runners  map[engine.Kind]engine.Runner
 	waits    sync.Map
 	gaveBack sync.Map
-	labelled sync.Map
+	gone     sync.Map
 	tried    sync.Map
 	troubles troubles
 
@@ -528,12 +527,16 @@ func (c *Config) name(dir string) error {
 	var file struct {
 		MaxStories any `toml:"max_stories"`
 		Type       any `toml:"machine_type"`
-		Machines   map[string]Named
+		Machines   map[string]struct {
+			Named
+			Labels    any
+			LabelWait any `toml:"label_wait"`
+		}
 	}
 	if err := decode(path, &file); err != nil {
 		return err
 	}
-	c.Machines, c.carried, c.runs, c.stories, c.types = map[string]string{}, map[string][]string{}, map[string][]string{}, map[string]int{}, map[string]string{}
+	c.Machines, c.runs, c.stories, c.types = map[string]string{}, map[string][]string{}, map[string]int{}, map[string]string{}
 	if err := errors.Join(c.takes("", engine.RunningMax, file.MaxStories), c.isOf("", engine.RunningType, file.Type)); err != nil {
 		return err
 	}
@@ -546,8 +549,13 @@ func (c *Config) name(dir string) error {
 		if m.Dynamic != nil {
 			c.unheeded(machinesFile, of+"dynamic", engine.RunningMax)
 		}
-		if len(m.Labels) != 0 {
-			c.carried[name] = m.Labels
+		for _, key := range []struct {
+			name  string
+			value any
+		}{{"labels", m.Labels}, {"label_wait", m.LabelWait}} {
+			if key.value != nil {
+				c.gone = append(c.gone, machinesFile+": "+engine.Gone(of+key.name))
+			}
 		}
 		if m.CanRun != nil && len(m.CanRun) == 0 {
 			return fmt.Errorf("%s: %scan_run is empty, and it names no role: leave it out for a machine that can run every role", machinesFile, of)

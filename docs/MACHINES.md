@@ -91,7 +91,7 @@ What one factory needs beyond this stays in that factory, and is not listed here
   nothing gets no step and no gate that names this secret.
 - **What the scripts call and no file of the factory names**, such as docker, a browser, a database or an address. Where
   every machine must have it, the script of `machine.check` looks for it. Where only some have it, the step or gate names a
-  label. See [Which machine a step goes to](SUBSTRATE.md#which-machine-a-step-goes-to).
+  role that only these can run. See [Which machine a step goes to](SUBSTRATE.md#which-machine-a-step-goes-to).
 - **A load that can be read.** Satelle reads it in `/proc`, so on Linux alone. A measure that cannot be read does not
   count, so where none can, no limit holds the machine back. Give such a machine a number with `max_stories`, or it takes
   one more each time that all its places have been taken for a while. See
@@ -104,11 +104,10 @@ and a key in `SATELLE_AGENT_SIGNIN_KEY`. The table under
 [A worker in a container](RUN.md#a-worker-in-a-container) says what each is. From there on it does this, and nobody sets it
 up beforehand:
 
-1. It signs in, clones the factory and joins it. It hands the role of prime back, unless `SATELLE_DOES` is `lead`. When
-   it was given roles, with `SATELLE_CAN_RUN` or in `machines.toml`, they decide instead: it hands the role back unless
-   `orchestrator` is among them and its key may lead. Each of these is tried again until it works. Without
-   `SATELLE_GIT_TOKEN`, and where git is not signed in otherwise, it asks the server for a token each time that git
-   needs one, from this first clone on. See [Without a git token](RUN.md#without-a-git-token).
+1. It signs in, clones the factory and joins it. It hands the role of prime back, unless `orchestrator` is among the roles
+   that it was given with `SATELLE_CAN_RUN` or in `machines.toml`, and its key may lead. Each of these is tried again until
+   it works. Without `SATELLE_GIT_TOKEN`, and where git is not signed in otherwise, it asks the server for a token each time
+   that git needs one, from this first clone on. See [Without a git token](RUN.md#without-a-git-token).
 2. It clones each repository that has `repositories.NAME.url`, and installs the programs of `tools.toml`, in up to three
    attempts. What is still missing then fails the machine check.
 3. It goes on as `satelle serve`, so it needs no service. It records for the agent programs that they may trust the folders
@@ -209,8 +208,9 @@ Change one thing, and watch it for a day before the next.
    Without the file the factory that allows the most decides for all. See
    [Several factories on one machine](SUBSTRATE.md#several-factories-on-one-machine).
 5. **What each machine can run.** A file of `.satelle/workflows` lists the roles of the factory in `can_run.roles`, and a
-   step or a gate names the one that it needs. `machines.NAME.can_run` in `machines.toml` gives a machine one or more of
-   them, and then it gets only their work. So a machine can be kept for tests:
+   step or a gate names the one that it needs, with `steps.NAME.role` or `gates.NAME.role`. `machines.NAME.can_run` in
+   `machines.toml` gives a machine one or more of them, and then it gets only their work. So a machine can be kept for
+   tests:
 
    ```toml
    [machines.nuc]
@@ -222,12 +222,8 @@ Change one thing, and watch it for a day before the next.
    hands the role of prime back. Releases up to 2.3.272 cannot read these keys and do not know the variable. The first one
    that has them is the first whose `satelle status` calls the machine that hands out the work orchestrator. Update every
    machine and the server first, and only then write them. See
-   [Which machine a step goes to](SUBSTRATE.md#which-machine-a-step-goes-to).
-6. **Labels, which `can_run` takes the place of.** They are still read. A machine can have labels, `machines.NAME.labels`. A
-   step or a gate names the ones that it needs, `steps.NAME.labels` or `gates.NAME.labels`. `steps.NAME.label_wait` says
-   after how long it may go to any other machine. A step that names none goes to every machine that can run its role: no
-   label of a machine keeps other work away from it. See
-   [Which machine a step goes to](SUBSTRATE.md#which-machine-a-step-goes-to).
+   [Which machine a step goes to](SUBSTRATE.md#which-machine-a-step-goes-to). A factory that still says it with
+   labels changes as in [From labels to can_run](SUBSTRATE.md#from-labels-to-can_run).
 
 ## How a busy machine shows
 

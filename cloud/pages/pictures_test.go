@@ -75,7 +75,7 @@ const stilled = `(() => {
 	for (const e of document.querySelectorAll('time')) { e.removeAttribute('data-ago'); e.textContent = '5m'; }
 	for (const e of document.querySelectorAll('[data-theme-toggle]')) e.style.visibility = 'hidden';
 	const walk = document.createTreeWalker(document.querySelector('main'), NodeFilter.SHOW_TEXT);
-	while (walk.nextNode()) walk.currentNode.data = walk.currentNode.data.replace(/\u2588/g, 'H').replace(/\u2591/g, 'o').replace(/[\u2191\u2193\u2713\u2717\u21a9\u2016\u25b6]/g, 'x');
+	while (walk.nextNode()) walk.currentNode.data = walk.currentNode.data.replace(/\u2588/g, 'H').replace(/\u2591/g, 'o').replace(/[\u2190\u2191\u2193\u2713\u2717\u21a9\u2016\u25b6]/g, 'x');
 	return document.fonts.ready.then(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true)))));
 })()`
 

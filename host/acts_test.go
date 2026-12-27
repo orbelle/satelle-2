@@ -17,7 +17,7 @@ import (
 
 func TestAPersonMayDoEveryActAndAnAgentOrScriptOnlyItsPart(t *testing.T) {
 	acts := []string{"message tell", "message answer", "message decline", "trial", "apply", "story new", "request", "story revise", "story tag", "story contributor", "move", "adopt", "answer", "seen", "explain", "setting", "start", "serve",
-		"message write", "message receive", "message take", "message sent", "message delivered", "message failed", "raise", "hand-back"}
+		"message write", "message receive", "message take", "message sent", "message delivered", "message failed", "raise", "hand-back", "hold", "reply", "action pass"}
 	for _, c := range []struct {
 		who  string
 		call Caller
@@ -25,10 +25,10 @@ func TestAPersonMayDoEveryActAndAnAgentOrScriptOnlyItsPart(t *testing.T) {
 	}{
 		{"a person", Caller{Actor: engine.Actor{Name: "ann", Kind: ledger.KindPerson}}, acts},
 		{"an orchestrator's agent", Caller{Actor: engine.Actor{Name: "claude", Kind: ledger.KindAgent}}, []string{"message tell", "message answer", "message decline", "trial", "apply", "story new", "request", "story revise", "story tag", "story contributor", "move", "adopt", "answer", "setting", "start", "serve",
-			"message write", "message receive", "message take", "message sent", "message delivered", "message failed", "raise", "hand-back"}},
+			"message write", "message receive", "message take", "message sent", "message delivered", "message failed", "raise", "hand-back", "hold", "reply", "action pass"}},
 		{"the agent of a step that acts as the orchestrator", Caller{Actor: engine.Actor{Name: "steward", Kind: ledger.KindAgent, StandsIn: &engine.StandsIn{Item: "sto_1"}}, Inside: ofAgent},
 			[]string{"message tell", "message answer", "message decline", "trial", "apply", "story new", "story revise", "story tag", "story contributor", "move", "adopt", "answer", "setting", "start",
-				"message write", "message receive", "message take", "message sent", "message delivered", "message failed", "raise"}},
+				"message write", "message receive", "message take", "message sent", "message delivered", "message failed", "raise", "hold", "reply", "action pass"}},
 		{"a script of a step", Caller{Actor: satelle, Inside: ofScript}, []string{"apply", "story new", "request", "story revise",
 			"message receive", "message take", "message sent", "message delivered", "message failed"}},
 		{"a script of a step that allows trials", Caller{Actor: satelle, Inside: ofScript, Trials: true}, []string{"trial", "move", "apply", "story new", "request", "story revise",
@@ -39,6 +39,9 @@ func TestAPersonMayDoEveryActAndAnAgentOrScriptOnlyItsPart(t *testing.T) {
 		{"an agent of a step", Caller{Actor: engine.Actor{Name: ofAgent, Kind: ledger.KindAgent}, Inside: ofAgent}, []string{"raise"}},
 		{"an agent at such a step", Caller{Actor: engine.Actor{Name: ofAgent, Kind: ledger.KindAgent}, Inside: ofAgent, Trials: true}, []string{"raise"}},
 	} {
+		if err := MayAct(c.call, "finding new"); (err == nil) != (c.call.Inside == ofAgent) {
+			t.Errorf("%s and finding new: %v", c.who, err)
+		}
 		for _, act := range acts {
 			if err := MayAct(c.call, act); (err == nil) != slices.Contains(c.may, act) {
 				t.Errorf("%s and %s: %v", c.who, act, err)

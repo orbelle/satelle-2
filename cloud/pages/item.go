@@ -66,7 +66,13 @@ func (h *Pages) Item(ctx context.Context, id string, fails func(factory string, 
 			for _, g := range t.Gates {
 				in.Results = append(in.Results, ItemResult{Gate: g.Name, JudgedBy: g.Who, Verdict: g.Verdict, Reason: g.Reason, At: g.At.UTC()})
 			}
-			in.Log = k.log[id]
+			err = k.each(id, ledger.Span{To: k.head}, func(e ledger.Event) bool {
+				in.Log = append(in.Log, e)
+				return true
+			})
+			if err != nil {
+				return Answer{}, err
+			}
 			found = append(found, in)
 			return Answer{}, nil
 		})

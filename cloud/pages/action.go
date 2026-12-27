@@ -122,16 +122,9 @@ func (k *kept) first(it *engine.Item) *engine.OpenCall {
 	return all[0]
 }
 
-func (k *kept) asked(it *engine.Item, id uint64) time.Time { return moment(k.event(it.ID, id)) }
-
-func (k *kept) released(it *engine.Item, id uint64) (on, reviewed bool) {
-	for _, e := range k.log[it.ID] {
-		var ruling struct{ ID uint64 }
-		if e.Operation == engine.OpReleased && json.Unmarshal([]byte(e.Evidence), &ruling) == nil && ruling.ID == id {
-			on, reviewed = true, e.ActorKind == ledger.KindAgent
-		}
-	}
-	return on, reviewed
+func (k *kept) asked(it *engine.Item, id uint64) time.Time {
+	s, _ := k.spot(it.ID, id)
+	return s.at
 }
 
 func (p page) Question(l line) *action {
@@ -157,7 +150,7 @@ func (p page) action(it *engine.Item, call *engine.OpenCall) *action {
 	a, answered := &action{OpenCall: call}, given || p.replied(it, call.ID)
 	a.Leads = linked(call.Links)
 	if call.By != "" {
-		a.Asker = p.asker(it, call)
+		a.Asker = p.asker(call)
 	}
 	station := call.Station != ""
 	judged := call != it.Call && !station
@@ -186,7 +179,7 @@ func (p page) action(it *engine.Item, call *engine.OpenCall) *action {
 		a.Shared = p.applied.MayLead(orchestrator, it) == nil
 		a.Passes = !a.Shared && it.Trial == nil
 	}
-	on, reviewed := p.kept.released(it, call.ID)
+	reviewed, on := p.kept.facts.released[call.ID]
 	if advice := call.Advice; advice != nil {
 		by := advice.By
 		if reviewed {
@@ -377,76 +370,20 @@ func secure(address string) bool {
 	return err == nil && u.Scheme == "https" && u.Hostname() != ""
 }
 
-func (p page) asker(it *engine.Item, call *engine.OpenCall) [][]chip {
+func (p page) asker(call *engine.OpenCall) [][]chip {
 	who := []chip{{Look: "name", Text: call.By}}
-	log := p.kept.log[it.ID]
-	i := slices.IndexFunc(log, func(e ledger.Event) bool { return e.Sequence == call.ID })
-	if i < 0 || !engine.EndsWork(log[i]) {
-		return [][]chip{who}
-	}
-	for _, e := range slices.Backward(log[:i]) {
-		if s := read(e); e.Operation == engine.OpStarted && s.Gate == "" {
-			return [][]chip{append(who, chip{Look: "name", Text: p.kept.short(s.where()), Whole: p.On(s.where())})}
-		}
+	if where, worked := p.kept.facts.askers[call.ID]; worked {
+		who = append(who, chip{Look: "name", Text: p.kept.short(where), Whole: p.On(where)})
 	}
 	return [][]chip{who}
-}
-
-func (k *kept) replied(about string, action uint64) (r engine.Replied, at uint64) {
-	var asks engine.Call
-	var asksToMove uint64
-	for _, e := range k.log[about] {
-		switch {
-		case e.Operation == engine.OpAsked && e.Sequence == action:
-			var asked engine.Result
-			if json.Unmarshal([]byte(e.Evidence), &asked) == nil && asked.Call != nil {
-				asks = *asked.Call
-				r = engine.Replied{Call: asks}
-			}
-		case e.Operation == engine.OpReplied && at == 0:
-			var said engine.Replied
-			if json.Unmarshal([]byte(e.Evidence), &said) == nil && said.ID == action {
-				said.Call, said.By = asks, e.Actor
-				r, at = said, e.Sequence
-			}
-		case e.Operation == engine.OpTakenBack:
-			var back struct{ Reply uint64 }
-			if at != 0 && json.Unmarshal([]byte(e.Evidence), &back) == nil && back.Reply == at {
-				r, at = engine.Replied{Call: asks}, 0
-			}
-		case at != 0 && at == asksToMove && (e.Operation == engine.OpDeclined || e.Operation == engine.OpReworded && read(e).Withdrawn):
-			r, at = engine.Replied{Call: asks}, 0
-		default:
-			if e.Operation == engine.OpMoved {
-				asksToMove = 0
-			}
-			if said := answeredIn(e); said != nil && said.ID == action {
-				asks, asksToMove = said.Question, 0
-				r, at = engine.Replied{Call: asks, ID: said.ID, Step: e.Station, Answer: said.Answer, Note: said.Note, By: e.Actor}, e.Sequence
-				if e.Operation == engine.OpRequested {
-					asksToMove = at
-				}
-			}
-		}
-	}
-	return r, at
-}
-
-func (k *kept) event(id string, sequence uint64) (e ledger.Event) {
-	log := k.log[id]
-	i, found := slices.BinarySearchFunc(log, sequence, func(e ledger.Event, at uint64) int { return cmp.Compare(e.Sequence, at) })
-	if found {
-		e = log[i]
-	}
-	return e
 }
 
 func (k *kept) answer(it *engine.Item) []string {
 	if len(it.Given) == 0 {
 		return nil
 	}
-	act := k.event(it.ID, it.Given[len(it.Given)-1].Event).Session
-	if !cloud.ActID(act) {
+	act, sent := k.facts.acts[it.Given[len(it.Given)-1].Event]
+	if !sent {
 		return nil
 	}
 	return withBack(act)
@@ -462,6 +399,18 @@ type answered struct {
 func answeredBy(e ledger.Event) (a answered) {
 	json.Unmarshal([]byte(e.Evidence), &a)
 	return a
+}
+
+func refers(e ledger.Event) []uint64 {
+	switch a := answeredBy(e); {
+	case e.Operation == engine.OpReplied:
+		return []uint64{a.ID}
+	case e.Operation == engine.OpTakenBack:
+		return []uint64{a.ID, a.Reply}
+	case e.Operation == cloud.OpTakenBack && a.What == cloud.ActReply:
+		return []uint64{a.For}
+	}
+	return nil
 }
 
 func answeredIn(e ledger.Event) *engine.Answered {
@@ -500,6 +449,11 @@ func (k *kept) history(e ledger.Event) (did, reason string) {
 				goes = "which asks for the move to "
 			}
 			return fmt.Sprintf("answered action %d, %s: %s, %s%s", a.ID, a.Question.Title, engine.Replied{Call: a.Question, Answer: a.Answer}.Says(), goes, read(e).To), a.Note
+		}
+	case engine.OpResumed:
+		var due engine.Action
+		if json.Unmarshal([]byte(e.Evidence), &due) == nil && due.From != nil {
+			return "resumed", "no machine was the orchestrator, and that time counts against no limit"
 		}
 	case engine.OpCreated:
 		if takes := engine.TakenBy(e); takes != nil {
