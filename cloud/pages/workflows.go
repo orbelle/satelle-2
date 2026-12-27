@@ -8,27 +8,57 @@ import (
 	"strings"
 )
 
-const atWorkflows = "workflows"
+const (
+	atWorkflows = "workflows"
+	atTasks     = "tasks"
+)
 
 func workflowKey(name string) string { return "workflow-" + name }
 
 func workflows(k *kept, _ *http.Request) (string, any, bool) {
-	return "Workflows and tasks", plant{at: k.to(atWorkflows)}, true
+	return "Workflows", plant{at: k.to(atWorkflows)}, true
+}
+
+func tasks(k *kept, _ *http.Request) (string, any, bool) {
+	return "Tasks", plant{at: k.to(atTasks)}, true
+}
+
+func (k *kept) schedulesOf(name string) (all []string) {
+	set := k.rules()
+	for _, schedule := range slices.Sorted(maps.Keys(set.Schedules)) {
+		if set.Schedules[schedule].Workflow == name {
+			all = append(all, schedule)
+		}
+	}
+	return all
 }
 
 func (k *kept) isTask(name string) bool {
-	set := k.rules()
-	for _, q := range set.Queues {
+	for _, q := range k.rules().Queues {
 		if q.Workflow == name {
 			return true
 		}
 	}
-	for _, s := range set.Schedules {
-		if s.Workflow == name {
-			return true
-		}
+	return len(k.schedulesOf(name)) != 0
+}
+
+func (k *kept) flows(tasks bool) []string {
+	return slices.DeleteFunc(slices.Sorted(maps.Keys(k.rules().Workflows)), func(name string) bool { return k.isTask(name) != tasks })
+}
+
+func (k *kept) flowAt(key string) string {
+	name, ok := strings.CutPrefix(key, workflowKey(""))
+	if schedule, scheduled := strings.CutPrefix(key, scheduleKey("")); scheduled {
+		name, ok = k.rules().Schedules[schedule].Workflow, true
 	}
-	return false
+	if _, there := k.rules().Workflows[name]; !ok || !there {
+		return ""
+	}
+	at := atWorkflows
+	if k.isTask(name) {
+		at = atTasks
+	}
+	return viewAt(at, workflowKey(name))
 }
 
 func (k *kept) startedBy(name string) string {
@@ -60,30 +90,33 @@ func (k *kept) startedBy(name string) string {
 			all = append(all, "queue "+queue)
 		}
 	}
-	for _, schedule := range slices.Sorted(maps.Keys(set.Schedules)) {
-		if set.Schedules[schedule].Workflow == name {
-			all = append(all, "schedule "+schedule)
-		}
+	for _, schedule := range k.schedulesOf(name) {
+		all = append(all, "schedule "+schedule)
 	}
 	return cmp.Or(strings.Join(all, "; "), "no rule, queue or schedule names it")
 }
 
-func (p page) Flows() table { return p.flows("Workflows", "No workflow is applied.", false) }
-
-func (p page) Tasks() table {
-	return p.flows("Tasks", "No queue or schedule starts a workflow.", true)
-}
-
-func (p page) flows(title, empty string, tasks bool) table {
-	t := p.table(title, empty, "Workflow", "Started by")
+func (p page) Flows() table {
+	t := p.table("Workflows", "No workflow is applied.", "Workflow", "Started by")
 	t.Class = "flows"
-	for _, name := range slices.Sorted(maps.Keys(p.kept.rules().Workflows)) {
-		if p.kept.isTask(name) != tasks {
-			continue
-		}
+	for _, name := range p.kept.flows(false) {
 		key := workflowKey(name)
 		r := p.row(key, viewAt(atWorkflows, key), name)
 		r.Cells = append(r.Cells, cell{Class: "starts", Text: p.kept.startedBy(name)})
+		t.Rows = append(t.Rows, r)
+	}
+	return t
+}
+
+func (p page) Tasks() table {
+	t := p.table("Tasks", "No queue or schedule starts a workflow.", "Task", "Started by", "State", "When", "Next")
+	t.Class = "tasks"
+	all := p.Schedules()
+	for _, name := range p.kept.flows(true) {
+		key := workflowKey(name)
+		r := p.row(key, viewAt(atTasks, key), name)
+		r.Cells = append(r.Cells, cell{Class: "starts", Label: "started by", Text: p.kept.startedBy(name)})
+		r.Cells = append(r.Cells, together(startedIn(all, name))...)
 		t.Rows = append(t.Rows, r)
 	}
 	return t
@@ -93,6 +126,7 @@ type drawn struct{ Name, Who, Checks, Fail, Stuck string }
 
 func (p page) showWorkflow(v *item, name string) {
 	flow := p.kept.rules().Workflows[name]
+	v.Schedules = p.planned(name)
 	v.Title, v.Fields = name, []field{{Label: "Started by", Text: p.kept.startedBy(name)}}
 	for _, at := range flow.Chain() {
 		step := flow.Steps[at]

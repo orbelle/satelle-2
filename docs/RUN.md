@@ -703,8 +703,8 @@ satelle schedule hold tidy "the disk of nuc is replaced"
 satelle schedule unhold tidy
 ```
 
-- A person of the factory or the orchestrator does this. The page Schedules has
-  the same acts, in the view of each schedule, and so does an AI client. "Schedules" in
+- A person of the factory or the orchestrator does this. The page Tasks has
+  the same acts, in the view of the task that the schedule starts, and so does an AI client. "Schedules" in
   [The files of a factory](SUBSTRATE.md) says how one is written.
 - `start` prints the ID of each task that it starts. For a schedule with a task
   on each machine that is one for each machine that serves and has none going;
@@ -754,9 +754,9 @@ A factory opens on Active. On a wide screen the menu stands on the left:
   apart. See "Ask for a change of the process"
 - Stories, with how many are open. Tasks are not counted
 - under the heading Operations: Epics, in a factory that names them, Performance, with
-  the number of its repositories, Workflows and tasks, Machines and Agents once one is known,
-  Schedules with their number, in a factory that has some, and Members for those who may manage
-  the factory
+  the number of its repositories, Workflows and Tasks, each with how many its page lists, which
+  is 0 for Tasks when there are none, Machines and Agents once one is known, and Members for
+  those who may manage the factory
 - under the heading Repos: each repository that the applied substrate names, in its order, and
   the one of the factory itself last. The number is that of its open stories, without tasks, and
   one with none has a 0. A story without a repository belongs to the one of the factory. That
@@ -845,16 +845,22 @@ backlog is full are in `satelle status`. Under the table each remote has a line:
 or off, how many of its machines there are, and its limit. Its view says who or what switched it off
 and when, and there it is switched on or off and given another limit.
 
-Schedules, in a factory that has some, has a row for each: Schedule, State, When and Next. The state says whether it
-waits, runs or is on hold, When how often or at what time it runs, and Next the next time, or that it is due. When a
-schedule runs, and what, is set in the files of the factory, and no page changes that. The view of a schedule has the
-run that goes and the next time, for each machine or for the factory, and the forms to start it, put it on hold and take
-it off. After one of them you are in that view again, with what was sent. Below them is the list of the runs that ended,
-the newest first, also those that found nothing to do. Each has a link to its task, when it began and ended, how it
-ended, the reason, and the machine. A dash stands for a reason that was not given, and for the machine where the run was one for the
-factory. The list has 25 runs at once, and Older and Newer lead to the others. An address of the view under Machines,
-from before, leads to the one under Schedules. A task that found nothing to do is in no view of the page Stories, and only
-a search for its whole ID finds it there.
+Tasks has a row for each workflow that a queue or a schedule names, also when several name it: Task, Started by, State,
+When and Next. State, When and Next are those of the schedules that start it, and a task that only a queue starts has a
+dash for each. The state is `on hold` when all of its schedules are on hold, otherwise `runs` when a run of one of them
+goes, and otherwise `waits`. When has how often or at what time each one runs, in the order of their names and the same
+only once. Next says that one of them is due, or else the earliest next time, and has a dash when none has one. When a
+schedule runs, and what, is set in the files of the factory, and no page changes that.
+
+The view of a task draws its steps, as that of a workflow does. Below them each schedule that starts it has a part under
+its name: its state, the run that goes and the next time, for each machine or for the factory, and the forms to start it,
+put it on hold and take it off. After one of them you are in that view again, with what was sent. Then comes the list of
+its runs that ended, the newest first, also those that found nothing to do. Each has a link to its task, when it began and
+ended, how it ended, the reason, and the machine. A dash stands for a reason that was not given, and for the machine where
+the run was one for the factory. The list has 25 runs at once, and Older and Newer lead to the others. An address from
+before, of the page Schedules, of a schedule there or under Machines, or of a task under Workflows, leads to the page Tasks
+or to the view of the task. A task that found nothing to do is in no view of the page Stories, and only a search for its
+whole ID finds it there.
 
 One search bar stands at the top of every page of the factory, at the same place over a list and over an opened item, for
 whoever may see the factory. It looks through all views, whatever filter was chosen before, and shows what it finds on the
@@ -917,7 +923,7 @@ one line with five places, always in this order and at the same left edges, and 
 
 A screen reader hears the name of each place. The state is a plain word without a frame, and one that says a fault keeps
 its mark and its colour. The rest, such as the category, the source of a request and how many of its stories are done, is
-in the view of the item. The tags in the menu still filter by category. Performance, Machines, Remotes, Schedules and the
+in the view of the item. The tags in the menu still filter by category. Performance, Machines, Remotes, Tasks and the
 runs of a schedule are tables of figures and settings, and keep their headings.
 
 On a narrow screen, as at 360 pixels, the title has a line of its own below the other four places. All this is so in both
@@ -980,12 +986,12 @@ list in `in`. Without it, or when the filter is longer than 1000 bytes, the arro
 | Request | its page: who asked and from where, its stories, and the exchange with whoever asked |
 | Queue | what it waits for, what it holds, and the form that starts it |
 | Machine, remote | its state, its work and its running settings |
-| Schedule | its state, the run that goes, the forms to start it, put it on hold and take it off, and the list of the runs that ended |
 | Agent | the machines that have it, and what is wrong there |
 | Member, invitation, Slack channel | what can be changed of it |
 | Epic | its open stories |
 | Repository on Performance | each part of the period |
-| Workflow, task | what starts it, and its steps drawn one below the other |
+| Workflow | what starts it, and its steps drawn one below the other |
+| Task, on the page Tasks | what starts it, its steps drawn one below the other, and for each schedule that starts it its state, the run that goes, the forms to start it, put it on hold and take it off, and the list of the runs that ended |
 
 A field without a value is not there. A refresh keeps what you have typed and the place. When the item ends while it is
 open, or somebody else answers it, the view says so and stays. An address of before that opened a row, with `open=` in it, leads to the item. All
@@ -1072,10 +1078,11 @@ machines that have it. A click on the machine of a story or of an agent, or in t
 opens the search with it. So does "Its stories" in the view of an agent or of a machine. `stories?machine=NAME` finds what a machine works on, as the
 filter `machine` of the part `find` does for an AI client.
 
-Workflows and tasks shows how the applied version of the factory is built. Tasks has the workflows that a queue or a
+Workflows and Tasks show how the applied version of the factory is built. Tasks has the workflows that a queue or a
 schedule names, and Workflows has the others, each with what starts it. An opened one draws the way of a story that
 passes everything. Each step says who does it and names its checks, and beside it stand the steps to which it goes on
-fail and on stuck. Other routes are not drawn. The page shows no story and nothing that runs, and changes nothing.
+fail and on stuck. Other routes are not drawn. The page Workflows shows no story and nothing that runs, and changes
+nothing.
 
 Performance is experimental. It has a row for each repository of the factory and
 one for the factory itself, which is last and has the name that it has under Repos: lead

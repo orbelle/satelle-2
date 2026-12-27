@@ -238,9 +238,11 @@ details .write { margin-top: var(--space-3); }
 .standing.crew th:nth-child(2) { width: 7.6rem; }
 .standing.crew th:nth-child(3) { width: 8.9rem; }
 .list + .meta { margin: var(--space-3) 0 0; }
-.schedules th:nth-child(1) { width: 30%; }
-.schedules th:nth-child(2) { width: 6.5rem; }
-.schedules .row td { white-space: normal; overflow-wrap: anywhere; }
+.tasks th:nth-child(1) { width: 20%; }
+.tasks th:nth-child(3) { width: 6.5rem; }
+.tasks th:nth-child(5) { width: 10.5rem; }
+.tasks .row td { white-space: normal; overflow-wrap: anywhere; }
+.tasks .row td:not(.says) { font-size: var(--text-meta); }
 .runs th:nth-child(1) { width: clamp(6.8rem, 14cqi, 9rem); }
 .runs :is(th:nth-child(2), th:nth-child(3)) { width: clamp(5.6rem, 17cqi, 10.5rem); }
 .runs th:nth-child(4) { width: clamp(4.8rem, 11cqi, 7rem); }
@@ -248,11 +250,11 @@ details .write { margin-top: var(--space-3); }
 .runs .row td { white-space: normal; overflow-wrap: anywhere; }
 .runs .row td:not(.says) { font-size: var(--text-meta); }
 @container (max-width: 50rem) {
-  .runs, .runs tbody { display: block; }
-  .runs thead { display: none; }
-  .runs .row { display: block; padding: 7px 4px; border-bottom: 1px solid var(--line); }
-  .runs .row td { display: block; padding: 0 4px; border: 0; }
-  .runs .row td[data-label]::before { content: attr(data-label) ": "; color: var(--muted); }
+  :is(.runs, .tasks), :is(.runs, .tasks) tbody { display: block; }
+  :is(.runs, .tasks) thead { display: none; }
+  :is(.runs, .tasks) .row { display: block; padding: 7px 4px; border-bottom: 1px solid var(--line); }
+  :is(.runs, .tasks) .row td { display: block; padding: 0 4px; border: 0; }
+  :is(.runs, .tasks) .row td[data-label]::before { content: attr(data-label) ": "; color: var(--muted); }
 }
 .epics > thead > tr > th:nth-child(1) { width: 30%; }
 .epics > thead > tr > th:nth-child(3) { width: 4.5rem; }
@@ -424,9 +426,6 @@ article.message { margin: var(--space-3) 0 0; }
   .placed .row .updated { grid-area: 1 / 4; }
   .placed .row .says { grid-area: 2 / 1 / auto / -1; }
   .channels .row { display: block; }
-  .schedules .row { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
-  .schedules .row :is(.when, .next) { grid-column: 1 / -1; font-size: var(--text-meta); }
-  .schedules .row .next::before { content: "next: "; color: var(--muted); }
   .flows .row { display: block; }
   .flows .row td { display: block; }
   .flow .step { grid-template-columns: minmax(0, 1fr); padding: var(--space-2) var(--space-3); border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }

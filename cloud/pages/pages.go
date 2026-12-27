@@ -2,6 +2,7 @@ package pages
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	_ "embed"
@@ -198,15 +199,16 @@ func New(source Source, site Site, most int64) *Pages {
 	mux.HandleFunc("POST "+Root+"{factory}/"+atActions+"/{item}/clear", h.clear)
 	mux.HandleFunc("GET "+Root+"{factory}/"+atActions+"/{item}/{number}", h.page("asking", asks))
 	mux.HandleFunc("GET "+Root+"{factory}/"+atQueues+"/{name}", h.page("item", queueView))
-	for _, at := range []string{atSchedules, atAgents, atEpics, atPerformance, atWorkflows} {
+	for _, at := range []string{atAgents, atEpics, atPerformance, atWorkflows, atTasks} {
 		mux.HandleFunc("GET "+Root+"{factory}/"+at+"/{key}", h.page("item", views(at)))
 	}
-	mux.HandleFunc("GET "+Root+"{factory}/"+atMachines+"/{key}", h.toSchedule(h.page("item", views(atMachines))))
+	mux.HandleFunc("GET "+Root+"{factory}/"+atMachines+"/{key}", h.toTask(h.page("item", views(atMachines))))
+	mux.HandleFunc("GET "+Root+"{factory}/"+atSchedules+"/{key}", h.toTask(func(w http.ResponseWriter, r *http.Request) { site.Fault(w, r, ErrNotFound) }))
 	mux.HandleFunc("POST "+Root+"{factory}/"+atMachines+"/{key}/remove", h.manages(h.remove))
 	mux.HandleFunc("GET "+Root+"{factory}/"+atMembers+"/{key}", h.managed(h.members))
 	mux.HandleFunc("GET "+Root+"{factory}/"+atSlack+"/{key}", h.manages(h.slack))
 	mux.HandleFunc("GET "+Root+"{factory}/"+atMachines, h.page("machines", plants))
-	mux.HandleFunc("GET "+Root+"{factory}/"+atSchedules, h.page("schedules", timetables))
+	mux.HandleFunc("GET "+Root+"{factory}/"+atSchedules, h.toTasks)
 	mux.HandleFunc("GET "+Root+"{factory}/"+atAgents, h.page("agents", crew))
 	mux.HandleFunc("GET "+Root+"{factory}/"+atMembers, h.managed(h.members))
 	mux.HandleFunc("POST "+Root+"{factory}/"+atMembers, h.managed(h.changeMembers))
@@ -218,6 +220,7 @@ func New(source Source, site Site, most int64) *Pages {
 	mux.HandleFunc("GET "+Root+"{factory}/"+atEpics, h.page("epics", aims))
 	mux.HandleFunc("GET "+Root+"{factory}/"+atPerformance, h.page("performance", performance))
 	mux.HandleFunc("GET "+Root+"{factory}/"+atWorkflows, h.page("workflows", workflows))
+	mux.HandleFunc("GET "+Root+"{factory}/"+atTasks, h.page("tasks", tasks))
 	mux.HandleFunc("GET "+Root+"{factory}/stories", h.search(h.page("stories", h.stories)))
 	mux.HandleFunc("GET "+Root+"{factory}/stories/{item}", h.either(h.page("story", story), h.own("own-story", engine.RightFollow, h.ownStory)))
 	mux.HandleFunc("POST "+Root+"{factory}/stories/{item}", h.write("story", story))
@@ -368,19 +371,36 @@ func (h *Pages) toFilter(kind string) http.HandlerFunc {
 	}
 }
 
-func (h *Pages) toSchedule(other http.HandlerFunc) http.HandlerFunc {
+func (h *Pages) toTasks(w http.ResponseWriter, r *http.Request) {
+	f, err := h.find(r.Context(), r.PathValue("factory"), engine.RightSee)
+	if err != nil {
+		h.site.Fault(w, r, err)
+		return
+	}
+	http.Redirect(w, r, Address(f.ID)+address{atTasks, r.URL.Query()}.String(), http.StatusFound)
+}
+
+func (h *Pages) taskOf(ctx context.Context, factory, schedule string) (path string, err error) {
+	_, err = h.read(ctx, factory, engine.RightSee, func(f Factory, k *kept) (Answer, error) {
+		path = Address(f.ID) + cmp.Or(k.flowAt(scheduleKey(schedule)), atTasks)
+		return Answer{}, nil
+	})
+	return path, err
+}
+
+func (h *Pages) toTask(other http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		key := r.PathValue("key")
-		if !strings.HasPrefix(key, scheduleKey("")) {
+		schedule, ok := strings.CutPrefix(r.PathValue("key"), scheduleKey(""))
+		if !ok {
 			other(w, r)
 			return
 		}
-		f, err := h.find(r.Context(), r.PathValue("factory"), engine.RightSee)
+		path, err := h.taskOf(r.Context(), r.PathValue("factory"), schedule)
 		if err != nil {
 			h.site.Fault(w, r, err)
 			return
 		}
-		http.Redirect(w, r, Address(f.ID)+viewAt(atSchedules, key), http.StatusFound)
+		http.Redirect(w, r, path, http.StatusFound)
 	}
 }
 
@@ -494,6 +514,9 @@ func (k *kept) page(h *Pages, f Factory, factories []Factory, template string, b
 	}
 	switch c := content.(type) {
 	case thing:
+		if to := k.flowAt(c.key); to != "" && to != viewAt(c.at, c.key) {
+			return nil, "", elsewhere(p.Base + to)
+		}
 		p.Item = p.shown(c)
 		title = p.Item.Title
 		if waiting(p.Item.Settings) {

@@ -1330,7 +1330,7 @@ to an end with `carried = "fail"`. The schedule is then listed for the orchestra
 only where the workflow says so: by a step or gate with `person`, an action, or a parked step with `for = "person"`.
 
 `satelle status` and the screen show each schedule with its last run, how that ended, and when the next is due. The page
-Schedules shows each with when the next is due, and its view has every run that ended. [RUN.md](RUN.md) says how one is started now or put on hold.
+Tasks shows when the next is due, and the view of a task has every run that ended, for each schedule that starts it. [RUN.md](RUN.md) says how one is started now or put on hold.
 
 ### An agent that acts as the orchestrator
 

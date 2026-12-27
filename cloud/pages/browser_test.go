@@ -688,7 +688,7 @@ func TestTheMenuIsReadableAndReachedByTheKeyboardInBothThemes(t *testing.T) {
 					Beside: counts.length === 1 && counts[0].innerText === '2 / 1 / 2' && box(counts[0]).top >= box(first).top && box(counts[0]).right <= box(first).right,
 					Links: [...document.querySelectorAll('.views a')].map(e => e.innerText)};
 			})()`, &menu)
-			if menu.Marked != marked || !menu.Beside || len(menu.Links) != 10 {
+			if menu.Marked != marked || !menu.Beside || len(menu.Links) != 11 {
 				t.Errorf("%s: the menu is %+v", at, menu)
 			}
 			c.Run("(() => { const e = document.querySelector('.views'); e.tabIndex = -1; e.focus(); })()", nil)
@@ -1521,7 +1521,7 @@ func TestWhatAListOffersIsReachedInItsOpenedRowByKeyboardWithoutScripts(t *testi
 				reason            bool
 				then              string
 			}{
-				{timetables, "schedule-dust", "form:has(.why) button", true, "document.querySelector('.asked')?.textContent.includes('hold schedule dust')"},
+				{tasks, "workflow-sweeping", "form:has(.why) button", true, "document.querySelector('.asked')?.textContent.includes('hold schedule dust')"},
 				{wanted, "s-sto_90", "form:has(.why) button", true, "document.querySelector('#s-sto_90 .who .cue')?.textContent === 'sent'"},
 				{home + "slack", "channel-C1", "form button", false, "!document.querySelector('.item-title') && !document.querySelector('#channel-C1') && document.querySelector('[name=channel]')"},
 				{needs, answer, "form[action$='/back'] button", false, "location.pathname === '" + atNow + "' && document.querySelector('#s-sto_told')"},
