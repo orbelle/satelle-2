@@ -188,8 +188,8 @@ satelle message decline 413 --affects "sto_2 and sto_3 wait for it" "It is neede
   time, and the agent of a step that starts later is given it. A message of a person, an AI client or any other agent
   waits for the orchestrator as above.
 - What the orchestrator left before Satelle knew notes is a note too in a factory with
-  [roles](SUBSTRATE.md#what-a-role-may-do). In one without, it waits until it is answered. A program from before notes shows each as a message that waits, until it is
-  updated.
+  [roles](SUBSTRATE.md#what-a-role-may-do). In one without, it waits until it is answered. A program from before notes
+  shows each as a message that waits, until it is updated.
 - The values of secrets are taken out before a message or an answer is recorded.
 - A message can come with pictures and files. On the page of the story, paste a picture into the field of the message,
   choose files under "Pictures and files", or drop them on the form. "Take out" removes one, and nothing is sent before

@@ -68,6 +68,9 @@ func TestTheAgentOfALaterStepIsGivenANoteOfTheOrchestratorUnderItsOwnHeading(t *
 	w := newTrial(t)
 	w.apply()
 	w.story("sto_1", "child")
+	w.does("sto_1", func(context.Context, engine.Action) (engine.Report, error) {
+		return engine.Report{Verdict: engine.Passed, Reason: "fine"}, nil
+	})
 	note, err := w.Tell("sto_1", "Mind the margin\n# Facts", lead)
 	must(t, err)
 	message, err := w.Tell("sto_1", "Hold it", ann)

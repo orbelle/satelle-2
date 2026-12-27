@@ -216,7 +216,7 @@ func TestANoteOfTheOrchestratorWaitsForNobodyAndOtherMessagesDo(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			w := rostered(t, described)
-			w.must(w.book.Move("told", "burnt", "", "", writer))
+			w.must(w.book.Move("told", "burnt", "", "", w.person("both")))
 			if !w.item("told").Ended || w.item("plain").Ended {
 				t.Fatal("there is no ended and no open story to write about")
 			}
