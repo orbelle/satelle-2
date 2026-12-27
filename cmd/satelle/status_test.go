@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"os"
 	"regexp"
@@ -198,30 +200,56 @@ func TestStatusSaysHowManyPlacesTheMachineHasAndWhoHoldsThem(t *testing.T) {
 	}
 }
 
-func TestAMachineThatWorksAloneDoesTheStepOfItsLabelAndStatusNamesIt(t *testing.T) {
+func TestAFactoryWithLabelsIsToldToUseCanRunAndItsMachineThenDoesTheStep(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	name, err := os.Hostname()
 	w.must(err)
+	const signing = "name = \"signing\"\nstart = \"sign\"\n[steps.sign]\ncommand = \"sign\"\n%spass = \"signed\"\n[steps.signed]\nend = true\n"
 	w.script(w.path("scripts/sign"), "echo signed")
-	w.write(w.path("workflows/signing.toml"), "name = \"signing\"\nstart = \"sign\"\n[steps.sign]\ncommand = \"sign\"\nlabels = [\"signer\"]\npass = \"signed\"\n[steps.signed]\nend = true\n")
+	w.write(w.path("workflows/signing.toml"), fmt.Sprintf(signing, "labels = [\"signer\"]\n"))
+	w.write(w.path("machines.toml"), fmt.Sprintf("[machines.%q]\nlabels = [\"signer\", \"desk\"]\n", name))
 	w.edit("workflows/factory.toml", "[depends]", "[[workflows.rule]]\ncategory = \"letter\"\nworkflow = \"signing\"\n\n[depends]")
 	w.commit(w.factory, "A step with a label")
-	w.refused(`step sign: it names label "signer", which no machine has`, "check")
-	w.write(w.path("machines.toml"), fmt.Sprintf("[machines.%q]\nlabels = [\"signer\", \"desk\"]\n", name))
-	w.commit(w.factory, "The label of this machine")
+	const instead = " is not read any more, and can_run takes its place: "
+	w.refused("machines.toml: machines."+name+".labels"+instead, "check")
+	w.refused("signing.toml: steps.sign.labels on line 5"+instead, "check")
+	w.write(w.path("workflows/signing.toml"), fmt.Sprintf(signing, "role = \"signer\"\n")+"[can_run]\nroles = [\"orchestrator\", \"worker\", \"signer\"]\ndefault = \"worker\"\n")
+	w.write(w.path("machines.toml"), fmt.Sprintf("[machines.%q]\ncan_run = [\"orchestrator\", \"worker\", \"signer\"]\n", name))
+	w.commit(w.factory, "The roles of this machine")
 	w.ok("check")
-	const says = "this machine: labels signer, desk"
-	if out := w.ok("status"); strings.Contains(out, says) {
-		t.Errorf("before it is applied status names the labels:\n%s", out)
-	}
 	w.ok("apply")
+	const says = "this machine: can run orchestrator, worker, signer"
 	if out := w.ok("status"); !strings.Contains(out, says) {
 		t.Errorf("status does not say %q:\n%s", says, out)
 	}
 	id := w.story("A letter", "Sign it.", `repository = "child"`, `category = "letter"`)
 	w.serve()
 	w.at("signed", id)
+}
+
+func TestStatusSaysWhichKeysHoldAllWorkBack(t *testing.T) {
+	t.Parallel()
+	const line, gone = "no work is given out: ", "machines.toml: machines.nuc.labels is not read any more"
+	for what, joined := range map[string]*host.Joined{"beside others": busy().Joined, "alone": nil} {
+		s := busy()
+		s.Joined = joined
+		if text := printed(s); strings.Contains(text, line) {
+			t.Errorf("%s: with files that name no label status says:\n%s", what, text)
+		}
+		s.Replaced = gone
+		if text := printed(s); !strings.Contains(text, "\n"+line+gone+"\n") {
+			t.Errorf("%s: status does not say %q:\n%s", what, gone, text)
+		}
+		var programs bytes.Buffer
+		var read host.Status
+		if err := (call{out: &programs}).encode(s); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(programs.Bytes(), &read); err != nil || read.Replaced != gone {
+			t.Errorf("%s: programs read %q: %v", what, read.Replaced, err)
+		}
+	}
 }
 
 func TestStatusSaysWhetherASessionIsThereAndWhenItWasLastHeard(t *testing.T) {

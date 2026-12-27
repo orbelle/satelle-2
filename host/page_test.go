@@ -25,7 +25,7 @@ func TestThePageNamesEveryKeyAndEveryVariable(t *testing.T) {
 	var agents struct{ Agents map[string]Agent }
 	var tools struct{ Tools map[string]Tool }
 	names := slices.Concat(testutil.Keys(Config{}), testutil.Keys(machines), testutil.Keys(agents), testutil.Keys(tools))
-	for _, known := range []string{"machine.pressure", "machine.load", "machine_type", "machines.NAME.machine_type", "people.NAME", "secrets.NAME.command", "machines.NAME.labels", "agents.NAME.sign_in", "repositories.NAME.url", "tools.NAME.version", "tools.NAME.url", "tools.NAME.sha256", "tools.NAME.bin", "tools.NAME.check"} {
+	for _, known := range []string{"machine.pressure", "machine.load", "machine_type", "machines.NAME.machine_type", "people.NAME", "secrets.NAME.command", "machines.NAME.can_run", "agents.NAME.sign_in", "repositories.NAME.url", "tools.NAME.version", "tools.NAME.url", "tools.NAME.sha256", "tools.NAME.bin", "tools.NAME.check"} {
 		if !slices.Contains(names, known) {
 			t.Errorf("%s is not among the keys that were found: %v", known, names)
 		}
@@ -290,7 +290,7 @@ func TestThePageOnMachinesNamesOnlySettingsThatExist(t *testing.T) {
 	}
 	page := machinesPage(t)
 	named := settingsNamed(page)
-	for _, name := range []string{"max_stories", "machine_type", "parallel.limit", "steps.NAME.labels", "gates.NAME.limit"} {
+	for _, name := range []string{"max_stories", "machine_type", "parallel.limit", "steps.NAME.role", "gates.NAME.limit"} {
 		if !slices.Contains(named, name) {
 			t.Errorf("%s is not among the settings that were found: %q", name, named)
 		}

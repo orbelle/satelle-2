@@ -89,17 +89,14 @@ func (c *checker) canRun() {
 			c.faults.add("can_run: default is %q, which is not one of its roles, and work that names no role belongs to it", list.Default)
 		}
 	}
-	labelled := false
 	for _, name := range slices.Sorted(maps.Keys(s.Workflows)) {
 		w := s.Workflows[name]
 		for _, step := range slices.Sorted(maps.Keys(w.Steps)) {
 			c.listsRole("workflow "+name+", step "+step+": role", w.Steps[step].Role)
-			labelled = labelled || len(w.Steps[step].Labels) != 0
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(s.Gates)) {
 		c.listsRole("gate "+name+": role", s.Gates[name].Role)
-		labelled = labelled || len(s.Gates[name].Labels) != 0
 	}
 	for _, name := range slices.Sorted(maps.Keys(s.MachinesRun)) {
 		for _, role := range s.MachinesRun[name] {
@@ -109,9 +106,7 @@ func (c *checker) canRun() {
 			c.listsRole("machines."+name+".can_run", role)
 		}
 	}
-	if labelled || len(s.Machines) != 0 {
-		c.notes.add("labels and label_wait are still read, and can_run takes their place: a file of the workflows lists the roles, a step or a gate names its role, and machines.NAME.can_run or SATELLE_CAN_RUN says what a machine can run")
-	}
+
 }
 
 func (c *checker) listsRole(at, role string) {

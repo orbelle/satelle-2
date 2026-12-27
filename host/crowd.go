@@ -70,7 +70,7 @@ func (f *Factory) fullFor(ctx context.Context, a engine.Action, full []string) [
 	if !short {
 		return nil
 	}
-	who, _, full := f.seat(ctx, c, a, f.isLate(a))
+	who, _, full := f.seat(ctx, c, a)
 	if who != "" {
 		return nil
 	}

@@ -570,6 +570,9 @@ func TestCheckTakesOneOrMoreRolesForAMachine(t *testing.T) {
 		"can_run = [\"testr\"]\n":              "machines.nuc.can_run names \"testr\", which is not in the list can_run.roles of the workflows",
 		"can_run = \"tester\"\n":               "machines.toml: ",
 		"can_run = [1]\n":                      "machines.toml: ",
+		"labels = [\"signer\"]\n":              "machines.toml: machines.nuc.labels is not read any more, and can_run takes its place: ",
+		"labels = []\n":                        "machines.toml: machines.nuc.labels is not read any more, and can_run takes its place: ",
+		"label_wait = \"1h\"\n":                "machines.toml: machines.nuc.label_wait is not read any more, and can_run takes its place: ",
 	} {
 		write(t, filepath.Join(w.Root, folder, machinesFile), at+key)
 		if _, err := Check(w.Root); (want == "") != (err == nil) || err != nil && !strings.HasPrefix(err.Error(), want) {
@@ -958,8 +961,7 @@ labels = ["heavy"]
 
 func TestAFactoryThatStillHasRemotesIsToldSoAndGoesOn(t *testing.T) {
 	t.Parallel()
-	const step, instead = "command = \"small\"\n", " has no effect: satelle-2-remotes starts machines"
-	const label = `step first: it names label "heavy", which no machine has`
+	const instead = " has no effect: satelle-2-remotes starts machines"
 	for what, c := range map[string]struct {
 		file, table bool
 		want        []string
@@ -969,9 +971,6 @@ func TestAFactoryThatStillHasRemotesIsToldSoAndGoesOn(t *testing.T) {
 		"both":      {true, true, []string{remotesFile + instead, configFile + ": remotes" + instead}},
 	} {
 		w := newSmall(t)
-		w.edit("workflows/small.toml", step, step+"labels = [\"heavy\"]\n")
-		_, err := Check(w.Root)
-		holds(t, err, label)
 		old := oldRemotes + "key = \"GONE\"\nsecrets = [\"GONE\"]\nby = [\"nobody\"]\n"
 		if c.file {
 			write(t, filepath.Join(w.Root, folder, remotesFile), old)
@@ -983,7 +982,7 @@ func TestAFactoryThatStillHasRemotesIsToldSoAndGoesOn(t *testing.T) {
 		if err != nil {
 			t.Fatalf("with %s: %v", what, err)
 		}
-		for _, want := range append(c.want, label+": give it to one in machines.toml") {
+		for _, want := range c.want {
 			if !slices.ContainsFunc(notes, func(n string) bool { return strings.Contains(n, want) }) {
 				t.Errorf("with %s check does not say %q: %q", what, want, notes)
 			}

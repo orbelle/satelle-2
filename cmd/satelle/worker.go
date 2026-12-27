@@ -10,7 +10,6 @@ import (
 
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/host"
-	"github.com/orbelle/satelle/v2/staff"
 )
 
 const typeOfMachine = "SATELLE_MACHINE_TYPE"
@@ -28,6 +27,9 @@ func rolesAtStart(said string) (roles []string, err error) {
 }
 
 func (c call) startWorker() error {
+	if _, set := os.LookupEnv("SATELLE_DOES"); set {
+		return fmt.Errorf("a worker cannot start: SATELLE_DOES is not read any more, and %s takes its place: name %s among its roles for a machine that leads", host.CanRunAtStart, engine.Orchestrator)
+	}
 	machineType := os.Getenv(typeOfMachine)
 	if of, known := engine.MachineType(machineType); !known {
 		return fmt.Errorf("a worker cannot start: %s is %q, and it can only be %s, %s, off or empty", typeOfMachine, machineType, engine.Dedicated, engine.Balanced)
@@ -42,13 +44,6 @@ func (c call) startWorker() error {
 		return c.answersWhile(port)
 	}
 	s := host.Start{Server: os.Getenv("SATELLE_SERVER"), Key: c.key, From: os.Getenv("SATELLE_FACTORY_URL"), Root: os.Getenv("SATELLE_FACTORY"), Type: machineType, CanRun: canRun}
-	switch does := os.Getenv("SATELLE_DOES"); does {
-	case "":
-	case staff.Lead:
-		s.Lead = true
-	default:
-		return fmt.Errorf("a worker cannot start: SATELLE_DOES is %q, and it can only be %s", does, staff.Lead)
-	}
 	needs := map[string]string{"SATELLE_SERVER": s.Server, "SATELLE_FACTORY_URL": s.From, "SATELLE_FACTORY": s.Root}
 	var lacks []string
 	if s.Key == "" {

@@ -31,8 +31,6 @@ const (
 
 const onlyPrime = "only the orchestrator does this step"
 
-const noLabel = "it has not got a label of this work"
-
 const nobody = "no machine can do it: "
 
 type refusing int
@@ -778,6 +776,9 @@ func (f *Factory) assign(ctx context.Context, a engine.Action) (who, why string,
 		}
 	}
 	c, err := f.Config(ctx)
+	if err == nil && f.replaced(ctx, c) != "" {
+		return "", heldBack, nil
+	}
 	if !check {
 		if err != nil {
 			return "", err.Error(), nil
@@ -793,11 +794,11 @@ func (f *Factory) assign(ctx context.Context, a engine.Action) (who, why string,
 			return "", why, full
 		}
 	}
-	return f.seat(ctx, c, a, f.late(a))
+	return f.seat(ctx, c, a)
 }
 
-func (f *Factory) seat(ctx context.Context, c Config, a engine.Action, late bool) (who, why string, full []string) {
-	who, why, full, missing := f.seatOf(ctx, c, a, late)
+func (f *Factory) seat(ctx context.Context, c Config, a engine.Action) (who, why string, full []string) {
+	who, why, full, missing := f.seatOf(ctx, c, a)
 	t := tried{of: nowOf(a)}
 	if strings.HasPrefix(why, nobody) {
 		t.nowhere, t.why, t.missing = true, why, missing
@@ -806,7 +807,7 @@ func (f *Factory) seat(ctx context.Context, c Config, a engine.Action, late bool
 	return who, why, full
 }
 
-func (f *Factory) seatOf(ctx context.Context, c Config, a engine.Action, late bool) (who, why string, full, missing []string) {
+func (f *Factory) seatOf(ctx context.Context, c Config, a engine.Action) (who, why string, full, missing []string) {
 	check := a.Kind == engine.KindCheck
 	if !f.role.many() {
 		if why, is, parts := withheld(f.checkNow()); is == wanting {
@@ -817,7 +818,7 @@ func (f *Factory) seatOf(ctx context.Context, c Config, a engine.Action, late bo
 		if why := f.bound(a.Item, f.me()); why != "" {
 			return "", why, nil, nil
 		}
-		if _, why := f.suits(cloud.Host{This: true}, a, late); why != "" {
+		if why := f.canRun(cloud.Host{This: true}).lacks(a.ForRole); why != "" {
 			return "", why, nil, nil
 		}
 		if !check {
@@ -839,7 +840,7 @@ func (f *Factory) seatOf(ctx context.Context, c Config, a engine.Action, late bo
 		}
 		return f.me(), "", nil, nil
 	}
-	return f.pick(ctx, c, a, late)
+	return f.pick(ctx, c, a)
 }
 
 type piece struct {
@@ -864,39 +865,6 @@ type tried struct {
 	missing []string
 }
 
-type labelWait struct {
-	of    pieceNow
-	since time.Time
-}
-
-func (f *Factory) late(a engine.Action) bool {
-	if len(a.Labels) == 0 || a.LabelWait == 0 {
-		return false
-	}
-	if was, ok := f.labelled.Load(pieceOf(a)); !ok || was.(labelWait).of != nowOf(a) {
-		f.labelled.Store(pieceOf(a), labelWait{nowOf(a), time.Now()})
-	}
-	return f.isLate(a)
-}
-
-func (f *Factory) isLate(a engine.Action) bool {
-	found, ok := f.labelled.Load(pieceOf(a))
-	if !ok || a.LabelWait == 0 {
-		return false
-	}
-	w := found.(labelWait)
-	return w.of == nowOf(a) && time.Since(w.since) >= time.Duration(a.LabelWait)
-}
-
-func (f *Factory) labelsOf(h cloud.Host) (labels []string) {
-	name := h.Machine
-	if h.This {
-		name = f.fullName()
-	}
-	f.Book.View(func(applied engine.Applied, _ engine.State) { labels = applied.MachineLabels(name) })
-	return labels
-}
-
 func (f *Factory) typeAt(r engine.Running, h cloud.Host) (is string) {
 	if h.This {
 		is, _ = r.Type(f.fullName(), f.begun.Type)
@@ -906,25 +874,14 @@ func (f *Factory) typeAt(r engine.Running, h cloud.Host) (is string) {
 	return is
 }
 
-func (f *Factory) suits(h cloud.Host, a engine.Action, late bool) (labelled bool, why string) {
-	if why := f.canRun(h).lacks(a.ForRole); why != "" {
-		return false, why
-	}
-	has := f.labelsOf(h)
-	if !engine.Fits(a.Labels, has, late) {
-		return false, noLabel
-	}
-	return engine.Names(a.Labels, has), ""
-}
-
-func (f *Factory) pick(ctx context.Context, c Config, a engine.Action, late bool) (who, why string, full, missing []string) {
+func (f *Factory) pick(ctx context.Context, c Config, a engine.Action) (who, why string, full, missing []string) {
 	check := a.Kind == engine.KindCheck
 	target, err := f.target(a.Item)
 	if err != nil {
 		return "", err.Error(), nil, nil
 	}
 	var whys []string
-	most, busy, has, labelled := 0, f.busy(c), f.has(c), false
+	most, busy, has := 0, f.busy(c), f.has(c)
 	mayYet, lacks := false, false
 	running, whoFirst, awaits := f.inForce(c), false, false
 	hosts := f.role.known()
@@ -933,8 +890,7 @@ func (f *Factory) pick(ctx context.Context, c Config, a engine.Action, late bool
 		if _, ok := busy[h.Worker()][a.Item]; !ok {
 			delete(held, a.Item)
 		}
-		carries, why := f.suits(h, a, late)
-		if why != "" {
+		if why := f.canRun(h).lacks(a.ForRole); why != "" {
 			whys = append(whys, cloud.Short(h.Worker(), hosts)+": "+why)
 			continue
 		}
@@ -961,7 +917,7 @@ func (f *Factory) pick(ctx context.Context, c Config, a engine.Action, late bool
 			rank = math.MaxInt
 		}
 		if who == "" || first && !whoFirst || first == whoFirst && rank > most {
-			who, most, labelled, whoFirst = h.Worker(), rank, carries, first
+			who, most, whoFirst = h.Worker(), rank, first
 		}
 	}
 	if who == "" || awaits && !whoFirst {
@@ -970,9 +926,6 @@ func (f *Factory) pick(ctx context.Context, c Config, a engine.Action, late bool
 			why = nobody + why
 		}
 		return "", why, full, missing
-	}
-	if labelled {
-		f.labelled.Delete(pieceOf(a))
 	}
 	return who, "", nil, nil
 }
