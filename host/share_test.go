@@ -2140,7 +2140,7 @@ func TestAStepThatIsBegunAsTheLeadIsHandedBackIsNotRun(t *testing.T) {
 	h := newAhead(t)
 	a := h.begin("host 1")
 	a.Worker = "host 1"
-	h.role.drain(1)
+	h.role.drain(1, true)
 	ran := 0
 	local := h.runner(func(context.Context, engine.Action) (engine.Report, error) {
 		ran++
