@@ -412,6 +412,24 @@ satelle login URL --key --key-from "read-secret nuc"
   end it with `satelle key revoke NAME`: the machines that it signed in stop. On the web,
   open the key on the page Settings and press Revoke.
 
+### Read an item by its ID
+
+A machine that is signed in can ask the server for an item without knowing its factory:
+`GET /v1/items/ID`, with its sign-in as the bearer token. The answer holds:
+
+| Field | What it is |
+|---|---|
+| `factories` | One entry for each factory that has the item and in which you may see it: `factory`, `title`, `text`, `step`, `results` and `log`. |
+| `only` | The one factory that was looked in, when the machine signed in with a key for one factory. |
+| `unread` | The factories whose ledger could not be read now. Whether they have the item is not known. |
+| `says` | The answer in one sentence. |
+
+- When no factory that you may read has the ID, `factories` is empty. The answer is the same
+  when a factory that you may not read has it.
+- With `follow` and not `see` you get only what you asked for yourself, without `results` and
+  `log`, and `left_out` says so.
+- A machine that is not signed in is answered 401.
+
 ### Remove a machine
 
 To take a machine out of a factory, open it on the page Machines, press Remove and

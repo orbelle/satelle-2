@@ -35,6 +35,7 @@ on GitHub.
   own, so a copy opens two pools of them. At most 8 requests of people, AI clients and visitors
   are at work at once, and up to 64 wait for their turn. One more, and one that has
   waited 10 seconds, is answered `503` with `Retry-After: 5`. Requests under
+  `/v1/items/` and `/v1/requests` wait for a turn too. The others under
   `/v1/`, and the styles, scripts and pictures of the pages, wait for no turn. A
   proxy that limits the requests at once must let in clearly more than 184: 72 of these, 64 AI clients that wait, and
   48 downloads of [files that came with an answer](#files-with-an-answer).
