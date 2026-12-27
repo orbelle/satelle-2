@@ -1819,6 +1819,8 @@ the machines, and the stories that it stops or slows.
 
 - It is for the orchestrator first. One that ends by itself, such as an agent at its limit whose fallback works, is for
   `nobody` and asks nothing.
+- An agent whose program is not installed on a machine raises nothing there while its fallback can do its work
+  there. One that is not signed in is still a `limit` there.
 - One cause is one action. A tool that three machines lack, and the steps that wait for it, are one action that names
   the machines and each story.
 - It ends by itself when its cause is gone, and is then in no list. The same trouble later is a new action with a new
