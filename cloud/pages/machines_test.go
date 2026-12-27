@@ -221,6 +221,9 @@ func TestTheViewOfAMachineSaysWhetherItIsTheOrchestratorOrCanBecomeIt(t *testing
 		view, what := w.viewed(plants, "machine-7"), fmt.Sprintf("the view of %+v", c.host)
 		w.showsField(what, view, "Does", c.does)
 		w.showsField(what, view, "Orchestrator", c.prime)
+		if got, want := strings.Count(words(view), "handed the role back"), strings.Count(c.prime, "handed the role back"); got != want {
+			t.Errorf("%s says %d times that it handed the role back, and not %d: %s", what, got, want, words(view))
+		}
 	}
 }
 
