@@ -1087,8 +1087,8 @@ func TestTheSchedulesOfATaskStandInItsViewWithTheirForms(t *testing.T) {
 		w.has("the part of "+name, words(partOf(w.page(view), name)), want...)
 	}
 	const audit, dust = "audit", "dust"
-	shows(audit, "State waits", "When at 02:30 Europe/Berlin", "Workflow sweeping", "Once for the factory", "The factory the next at", "No run has ended.")
-	shows(dust, "State waits", "When every 6h0m0s", "Once for each machine", "box the next at", "No run has ended.")
+	shows(audit, "audit State waits", "When at 02:30 Europe/Berlin", "Workflow sweeping", "Once for the factory", "The factory the next at", "No run has ended.")
+	shows(dust, "dust State waits", "When every 6h0m0s", "Once for each machine", "box the next at", "No run has ended.")
 	idle := w.starts("dust", "host 4", "host 4", "host 7")[0]
 	w.ends(idle, engine.Passed, engine.FoundNothing, "no dust")
 	fails := w.starts("dust", "host 7", "host 4", "host 7")[0]
