@@ -776,7 +776,7 @@ func TestALabelAMachineAndAnAgentOpenTheSearch(t *testing.T) {
 	w.chosen(c, base, home, "light", 1440)
 	var gate string
 	c.Run("(who => who.textContent.trim() + ' ' + [...who.querySelectorAll('a')].map(a => a.textContent).join(' '))(document.querySelector('#s-sto_elegy .who'))", &gate)
-	if gate != "worthy@nuc nuc" {
+	if gate != "worthy@m4 m4" {
 		t.Errorf("of a gate at work the row has the names and links %q", gate)
 	}
 }

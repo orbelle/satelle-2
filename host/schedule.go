@@ -76,7 +76,7 @@ func (f *Factory) recalled(worker string) string {
 }
 
 func (f *Factory) nameOf(worker string) string {
-	return cloud.Called(f.recalled(worker), f.role.known())
+	return cloud.Short(f.recalled(worker), f.role.known())
 }
 
 func (f *Factory) fleet(j *Joined) (there, gone []string) {

@@ -245,7 +245,7 @@ func (f *Factory) capacity(c Config) (number int, why string) {
 	}
 	hosts := f.role.known()
 	for _, h := range hosts {
-		name, who := cloud.NameOf(hosts, h.ID), h.Worker()
+		name, who := cloud.Short(h.Worker(), hosts), h.Worker()
 		if h.This && !h.TakesNone() {
 			takes, most := f.allows(c)
 			adds(name, who, takes, most, f.loaded())

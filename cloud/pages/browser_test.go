@@ -1197,12 +1197,12 @@ func TestEveryTimeInAnOpenedBlockerIsInTheTimeZoneOfTheReader(t *testing.T) {
 			}
 		}
 	}
-	local("when it is opened", "home")
+	local("when it is opened", "m4")
 	limit.Machines = append(limit.Machines, "nuc (host 5)")
 	w.finds(limit)
 	c.Click("#refresh button")
 	c.Wait("[...document.querySelectorAll('.fields dt')].some(e => e.textContent === 'Machines' && e.nextElementSibling.textContent.includes('nuc'))")
-	local("after a refresh", "home, nuc")
+	local("after a refresh", "m4, m5")
 
 	c.Scripts(false)
 	c.Open(base + at)

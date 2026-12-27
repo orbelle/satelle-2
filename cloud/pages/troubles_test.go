@@ -380,7 +380,7 @@ func TestWhileNoMachineIsPrimeTheListSaysWhichMachinesDoNotAnswer(t *testing.T) 
 	for _, path := range []string{home, needs} {
 		body := w.page(path)
 		w.equal("the rows on "+path, entriesOf(body), "machine-4", "machine-5", w.rowAt(atLimit))
-		if got, want := words(rowsOf(body)["machine-5"]), "Machine no answer operator nuc: No machine takes work 3h 4m"; got != want {
+		if got, want := words(rowsOf(body)["machine-5"]), "Machine no answer operator m5: No machine takes work 3h 4m"; got != want {
 			t.Errorf("on %s the machine says %q, and not %q", path, got, want)
 		}
 		w.equal("the number", textsOf(viewsOf(body))[1:2], "Actions 2")
@@ -478,7 +478,7 @@ func TestAnOpenedBlockerBeginsWithWhatIsWrongAndWhatMendsItAboveTheWordsOfTheMac
 	w.create("sto_2", engine.Created{Title: "Elegy"})
 	w.source.beat(working(4, "home"), working(5, "nuc"))
 	lack := lacking("sto_1")
-	lack.Reason, lack.Machines = "home: it is not installed; nuc: it is not installed", []string{"home (host 4)", "nuc (host 5)"}
+	lack.Reason, lack.Machines = "m4: it is not installed; m5: it is not installed", []string{"home (host 4)", "nuc (host 5)"}
 	w.finds(lack)
 	const lost = "The shop is closed. Nobody is there\n  It opens on Monday\n\n  at the earliest"
 	number, err := w.book.Raise(engine.Raising{Kind: engine.KindBlocker, Item: "sto_1", Wrong: lost, Mends: "another shop. It may be far"}, 0, keeper)
@@ -491,7 +491,7 @@ func TestAnOpenedBlockerBeginsWithWhatIsWrongAndWhatMendsItAboveTheWordsOfTheMac
 		who           []string
 		first, second string
 	}{
-		{w.numberOf(noQuill), "tool quill is missing on home, nuc. It is mended once each of these machines has it.", "it is not installed", []string{"home", "nuc"}, "Why", "Raised by"},
+		{w.numberOf(noQuill), "tool quill is missing on m4, m5. It is mended once each of these machines has it.", "it is not installed", []string{"m4", "m5"}, "Why", "Raised by"},
 		{number, "The shop is closed. What would mend it: another shop.", lost, []string{keeper.Name + "; the orchestrator, " + conductor.Name}, "Why", "What would mend it"},
 	} {
 		view := w.viewOfNumber(c.number)

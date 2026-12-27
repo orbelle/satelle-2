@@ -119,12 +119,12 @@ func TestAStoryIsOneRowWithItsChipsAC1(t *testing.T) {
 	w.finish(work, engine.Passed, "", machine)
 	critic := w.next("sto_1")
 	w.must(w.book.Do(critic, machine, "host 7"))
-	if row, view := words(w.row("", "sto_1")), words(w.unfolded("", "sto_1")); !strings.Contains(row, "grumbler @ attic Ode to rain") || !strings.Contains(view, "Machine attic, since") {
+	if row, view := words(w.row("", "sto_1")), words(w.unfolded("", "sto_1")); !strings.Contains(row, "grumbler @ m7 Ode to rain") || !strings.Contains(view, "Machine attic, since") {
 		t.Errorf("AC1: the name of the host is not in the row %s, or not in the view %s", row, view)
 	}
 	tag := w.get(listed).Header().Get("ETag")
 	w.source.hosts = []cloud.Host{{ID: 7, Machine: "cellar"}}
-	if again := w.get(listed, "If-None-Match", tag); again.Code != http.StatusOK || !strings.Contains(words(w.rowOf(again.Body.String(), "sto_1")), "grumbler @ cellar") {
+	if again := w.get(listed, "If-None-Match", tag); again.Code != http.StatusOK || !strings.Contains(words(w.rowOf(again.Body.String(), "sto_1")), "grumbler @ m7") {
 		t.Errorf("AC1: after the host has a new name the list answers %d", again.Code)
 	}
 	w.finish(critic, engine.Passed, "", machine)

@@ -390,13 +390,22 @@ func Shorts(hosts []Host) map[int64]string {
 	}) {
 		shared++
 	}
-	shorts := map[int64]string{}
+	shorts, given := map[int64]string{}, map[string]bool{}
 	for _, h := range hosts {
-		derived := ""
-		if h.Machine != "" {
-			derived = strings.Join(strings.Split(h.Machine, "-")[shared:], "-")
+		shorts[h.ID] = h.Given()
+		given[h.Given()] = true
+	}
+	for _, h := range hosts {
+		made := ""
+		if h.ID != 0 {
+			made = fmt.Sprintf("m%d", h.ID)
+		} else if h.Machine != "" {
+			made = strings.Join(strings.Split(h.Machine, "-")[shared:], "-")
 		}
-		shorts[h.ID] = cmp.Or(h.Given(), derived, NameOf(hosts, h.ID))
+		if given[made] {
+			made = ""
+		}
+		shorts[h.ID] = cmp.Or(shorts[h.ID], made, NameOf(hosts, h.ID))
 	}
 	for again := true; again; {
 		again = false

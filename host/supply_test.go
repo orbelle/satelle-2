@@ -217,7 +217,7 @@ func TestACommitThatCannotBeHadIsTriedWithGrowingPausesAndSaidOnce(t *testing.T)
 	a.raise("sto_1")
 	a.until("the prime works on the first", a.started("sto_1"))
 	a.raise("sto_2")
-	a.lists("sto_2", func(s Status) []Line { return s.Places }, "(machine 2): the applied commit "+commit+" is not in "+b.Root)
+	a.lists("sto_2", func(s Status) []Line { return s.Places }, "m2: the applied commit "+commit+" is not in "+b.Root)
 	var at []int
 	b.until("it tried three times", func() bool {
 		at = nil

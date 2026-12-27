@@ -784,7 +784,7 @@ func (f *Factory) assign(ctx context.Context, a engine.Action) (who, why string,
 	check := a.Kind == engine.KindCheck
 	if hosts := f.role.known(); check {
 		if i := slices.IndexFunc(hosts, func(h cloud.Host) bool { return f.drainsOn(h, a.Item) }); i >= 0 {
-			return "", fmt.Sprintf("%s still works on %s", cloud.NameOf(hosts, hosts[i].ID), a.Item), nil
+			return "", fmt.Sprintf("%s still works on %s", cloud.Short(hosts[i].Worker(), hosts), a.Item), nil
 		}
 	}
 	c, err := f.Config(ctx)
@@ -976,16 +976,16 @@ func (f *Factory) pick(ctx context.Context, c Config, a engine.Action, late bool
 			continue
 		}
 		if kept != "" && len(held[a.Item]) == 0 {
-			whys = append(whys, cloud.NameOf(hosts, h.ID)+": "+kept)
+			whys = append(whys, cloud.Short(h.Worker(), hosts)+": "+kept)
 			continue
 		}
 		if why := f.sated(f.remoteAt(h), a); why != "" {
-			whys = append(whys, cloud.NameOf(hosts, h.ID)+": "+why)
+			whys = append(whys, cloud.Short(h.Worker(), hosts)+": "+why)
 			continue
 		}
 		carries, why := f.suits(h, a, late)
 		if why != "" {
-			whys = append(whys, cloud.NameOf(hosts, h.ID)+": "+why)
+			whys = append(whys, cloud.Short(h.Worker(), hosts)+": "+why)
 			continue
 		}
 		first := !check && f.typeAt(running, h) == engine.Dedicated
@@ -996,7 +996,7 @@ func (f *Factory) pick(ctx context.Context, c Config, a engine.Action, late bool
 		}
 		if why != "" {
 			mayYet, lacks = mayYet || is == perhaps || is == crowded || is == sending, lacks || is == wanting
-			whys = append(whys, cloud.NameOf(hosts, h.ID)+": "+why)
+			whys = append(whys, cloud.Short(h.Worker(), hosts)+": "+why)
 			if is == wanting {
 				missing = append(missing, f.missingAt(ctx, h, a, target)...)
 			}

@@ -629,7 +629,7 @@ func (f *Factory) settleAsides() error {
 		if !there[about] {
 			about = ""
 		}
-		reason := fmt.Sprintf("%s was set aside on %s and is not taken: %s", p.what(), cloud.Called(p.host, f.role.known()), why[p.Event])
+		reason := fmt.Sprintf("%s was set aside on %s and is not taken: %s", p.what(), cloud.Short(p.host, f.role.known()), why[p.Event])
 		if err := f.Book.Note(OpNotTaken, about, notTaken{p.Item, p.Step, p.Gate, p.host, p.Event, reason}, satelle); err != nil {
 			return err
 		}

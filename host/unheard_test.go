@@ -59,7 +59,7 @@ func TestTheWorkOfAMachineOutOfReachGoesOnAndCounts(t *testing.T) {
 			s.silent(time.Minute, 2)
 			a.keepsWorkOf(2, time.Minute)
 			a.raise("sto_3")
-			a.lists("sto_3", func(s Status) []Line { return s.Places }, "(machine 2): its serve does not run")
+			a.lists("sto_3", func(s Status) []Line { return s.Places }, "m2: its serve does not run")
 			if endsAway {
 				b.opens("sto_2")
 				b.until("it keeps its result", func() bool {

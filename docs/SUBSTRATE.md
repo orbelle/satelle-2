@@ -256,10 +256,13 @@ What runs is shown as WHO@MACHINE, as in `coder@home`. WHO is the name of the ag
 no agent does it. MACHINE is the short name of the machine:
 
 - the one that `machines.toml` gives it, or the table `machines` of `satelle.toml` in a factory without that file. Each
-  machine says its own with its next sign of life; until then it has none.
-- without one, its full name without the parts between hyphens at the start that all machines of the factory share:
-  `omarchy-ann-home` and `omarchy-ann-agents` are `home` and `agents`. A factory with one machine shows its last part.
-- when two machines would have the same short name, both are shown with their full names.
+  machine says its own with its next sign of life; until then it is called as one without.
+- without one, `m` and the number that the machine has in the factory, as in `m53`, whatever its full name is. The number
+  stays while the machine is joined, and no other machine gets it.
+- when the alias of a machine is the made name of another, the alias stays, and the other is shown with its full name. Two
+  machines with the same alias are both shown with their full names.
+- in a factory that is not connected to a server the machine has no number. Without an alias it is called by the last part
+  of its full name: `omarchy-ann-home` is `home`.
 
 ### Remotes
 
@@ -665,7 +668,7 @@ The machines of the factory with their settings: what holds for all, and a table
 | `machines.NAME.max_stories` | The same for this machine, in place of the one for all. |
 | `machine_type` | What a machine is for: `dedicated`, when it only processes stories, or `balanced`. `off` and an empty text mean `balanced`. It says by which limits the load is judged, see "How many items a machine takes". It is for each machine without one of its own. Without it, what the machine said when it joined counts, and else `balanced`. The running setting `machine_type` goes before it. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `machines.NAME.machine_type` | The same for this machine, in place of the one for all. |
-| `machines.NAME.alias` | The short name of the machine: one word without `@`. A name that is given twice is refused. Without it the machine has none. See "What a machine is called". |
+| `machines.NAME.alias` | The short name of the machine: one word without `@`. A name that is given twice is refused. Without it the machine is called `m` and its number, as in `m53`. See "What a machine is called". |
 | `machines.NAME.labels` | The labels that the machine carries. They only add work: it is given the work that names one of them, and still takes work that names none. May be left out: then the machine has none. See "Which machine a step goes to". A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `machines.NAME.dynamic` | Without effect, with any value: `max_stories` has taken its place. `satelle check` names it as a key to take out. |
 
@@ -684,7 +687,7 @@ machine_type = "dedicated"
 
 - NAME is the full name of the machine, in quotes when it holds a dot.
 - `max_stories` and `machine_type` for all machines stand above the first table.
-- A machine that the file does not name has no alias and no labels, and has `max_stories` and `machine_type` for all.
+- A machine that the file does not name has no alias, and is called `m` and its number, as in `m53`. It has no labels, and has `max_stories` and `machine_type` for all.
 - The file does not go together with the table `machines` of `satelle.toml`. `satelle check` and `satelle apply` refuse the
   two: keep the file, and take the table out.
 - A program from before this file does not see it, and says nothing about it: it gives its machine

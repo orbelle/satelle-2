@@ -34,18 +34,24 @@ func TestAMachineThatLeftIsOnNoPageInNoAnswerToAClientAndNoAction(t *testing.T) 
 	box := client.SignIn{Server: c.server, Hub: made.Hub, Principal: made.Principal, Token: made.Token, Key: made.Key}
 	_, err := box.Join(t.Context(), "north", c.factory.kept[0], "")
 	c.factory.must(err)
+	var id int64
 	beat := func() {
 		t.Helper()
-		_, err := box.Beat(t.Context(), "north", cloud.Beat{Version: "1", Offer: json.RawMessage(`{"items":1}`)})
+		n, err := box.Beat(t.Context(), "north", cloud.Beat{Version: "1", Offer: json.RawMessage(`{"items":1}`)})
 		c.factory.must(err)
+		for _, h := range n.Hosts {
+			if h.Machine == "attic-box" {
+				id = h.ID
+			}
+		}
 	}
 	places := func() (found []string) {
 		for _, page := range []string{"machines", "status", "now"} {
-			if strings.Contains(c.browser.Open(c.server+"/f/north/"+page).Body, "attic-box") {
+			if strings.Contains(c.browser.Open(c.server+"/f/north/"+page).Body, fmt.Sprintf(`id="machine-%d"`, id)) {
 				found = append(found, page)
 			}
 		}
-		if strings.Contains(c.browser.Open(c.server+"/f/north/now").Body, "attic-box: ") {
+		if strings.Contains(c.browser.Open(c.server+"/f/north/now").Body, fmt.Sprintf("m%d: ", id)) {
 			found = append(found, "an action")
 		}
 		if text, fault := called(t, c.session, "machines", map[string]any{"factory": "north"}); fault || strings.Contains(text, "attic-box") {
@@ -191,7 +197,7 @@ func TestARemovedMachineLeavesThePagesTheActionsAndTheAnswersForAnAIClient(t *te
 	session := connected(t, c.Stage, c.server, c.ann)
 	seen := func() (in []bool) {
 		t.Helper()
-		for path, holds := range map[string]string{"machines": fmt.Sprintf(`id="machine-%d"`, gone), "status": "attic", "": fmt.Sprintf(`id="trouble-%d"`, open[0])} {
+		for path, holds := range map[string]string{"machines": fmt.Sprintf(`id="machine-%d"`, gone), "status": fmt.Sprintf(`id="machine-%d"`, gone), "": fmt.Sprintf(`id="trouble-%d"`, open[0])} {
 			in = append(in, strings.Contains(c.ann.Open(c.server+"/f/north/"+path).Body, holds))
 		}
 		text, fault := called(t, session, "machines", map[string]any{"factory": "north"})

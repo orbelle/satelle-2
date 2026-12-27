@@ -82,7 +82,7 @@ func (f *Factory) offerAt(ctx context.Context, worker string) (o offer, machine 
 		return o, "", fmt.Errorf("%s is not there any more", worker)
 	}
 	o, _ = f.offerOf(hosts[i])
-	return o, cloud.NameOf(hosts, hosts[i].ID), nil
+	return o, cloud.Short(worker, hosts), nil
 }
 
 func (f *Factory) authorAt(ctx context.Context, a engine.Action, worker string, who engine.Author) (engine.Author, error) {

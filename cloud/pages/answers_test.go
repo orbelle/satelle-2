@@ -166,20 +166,20 @@ func TestAC4EachAnswerHoldsWhatItsPageShows(t *testing.T) {
 		return fmt.Sprint(a.Agent, " ", a.Machine, " ", a.State, " ", a.Reason)
 	}), "scribe 4 working ", "scribe 7 failing no ink")
 	six, _ := told[pages.StoryAnswer](w)(p.Story(ctx, "fac_1", "sto_6", 1, 1, 1))
-	same("where the story is worked on", []string{six.Now}, "gate worthy (worthy@attic, on attic)")
+	same("where the story is worked on", []string{six.Now}, "gate worthy (worthy@m7, on attic)")
 	event, _ := told[pages.TextAnswer](w)(p.Text(ctx, "fac_1", "sto_6", fmt.Sprintf("event %d", six.Ledger.Items[0].Event), 0))
 	if first, _, _ := strings.Cut(event.Text, "\n"); !strings.HasSuffix(first, " on attic") {
 		t.Errorf("AC1: the text of an event: %q", first)
 	}
 	whole, _ := told[pages.TextAnswer](w)(p.Text(ctx, "fac_1", "", "machine 7", 0))
-	if !strings.HasPrefix(whole.Text, "attic\nstands by, does lead\n") {
+	if !strings.HasPrefix(whole.Text, "attic\nshort name m7\nstands by, does lead\n") {
 		t.Errorf("AC1: the text of a machine: %q", whole.Text)
 	}
-	w.shows(page, "nuc — — — 2.4.0 prime", "attic — — — — worker")
-	w.shows(home+"agents", "scribe works nuc , attic quill goose")
+	w.shows(page, "nuc m4 — — 2.4.0 prime", "attic m7 — — — worker")
+	w.shows(home+"agents", "scribe works m4 , m7 quill goose")
 	w.source.hosts = slices.Clone(w.source.hosts)
 	w.source.hosts[1].Serves = true
-	if whole, _ = told[pages.TextAnswer](w)(p.Text(ctx, "fac_1", "sto_3", "machine 7", 0)); !strings.HasPrefix(whole.Text, "attic\ndoes lead\n") {
+	if whole, _ = told[pages.TextAnswer](w)(p.Text(ctx, "fac_1", "sto_3", "machine 7", 0)); !strings.HasPrefix(whole.Text, "attic\nshort name m7\ndoes lead\n") {
 		t.Errorf("AC1: the text of a machine, asked for with a story that no machine works on: %q", whole.Text)
 	}
 	for of, want := range map[string]string{"machine 4": "Signed in by ann (person) Does lead Prime it is prime now Version satelle v2.4.0", "machine 7": "Works on Run here", "agent scribe 7": "attic fails: no ink", "queue monday": "Why it waits queue monday holds nothing"} {
@@ -467,7 +467,7 @@ func TestAC6TheAnswersAddTheShortName(t *testing.T) {
 	p, ctx := w.answers(), t.Context()
 	o, _ := told[pages.OverviewAnswer](w)(p.Overview(ctx, "fac_1", 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1))
 	i := slices.IndexFunc(o.Runs.Items, func(l pages.LineAnswer) bool { return l.Story == "sto_6" })
-	if i < 0 || o.Runs.Items[i].Who != "worthy@nuc" || o.Runs.Items[i].Worker != "host 4" {
+	if i < 0 || o.Runs.Items[i].Who != "worthy@m4" || o.Runs.Items[i].Worker != "host 4" {
 		t.Errorf("AC6: what runs is %+v", o.Runs.Items)
 	}
 	for _, l := range append(o.Waits.Items, o.Person.Items...) {
@@ -476,7 +476,7 @@ func TestAC6TheAnswersAddTheShortName(t *testing.T) {
 		}
 	}
 	m, _ := told[pages.MachinesAnswer](w)(p.Machines(ctx, "fac_1", 1, 1, 1))
-	if got := m.Machines.Items[0]; got.Short != "nuc" || got.Machine != "ann-nuc" {
+	if got := m.Machines.Items[0]; got.Short != "m4" || got.Machine != "ann-nuc" {
 		t.Errorf("AC6: the machine is %+v", got)
 	}
 }

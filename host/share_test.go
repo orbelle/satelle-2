@@ -172,9 +172,9 @@ func TestAStepGoesOnlyWhereItsSecretAndItsRepositoryAreAndTheCommitComesBackByTh
 	}
 	getsMoon(a)
 	a.raise("sto_1")
-	const lacks = "(machine 2): its machine check has not passed: repository moon: "
-	a.waits("sto_1", "(machine 1): it has not got secret ONE: ", lacks)
-	b.waits("sto_1", "(machine 1): it has not got secret ONE: ", lacks)
+	const lacks = "m2: its machine check has not passed: repository moon: "
+	a.waits("sto_1", "m1: it has not got secret ONE: ", lacks)
+	b.waits("sto_1", "m1: it has not got secret ONE: ", lacks)
 	must(t, a.Book.Create("sto_2", engine.Created{Title: "two", Repository: "moon"}, ann))
 	a.until("the story without the secret ends", func() bool { return a.ended("sto_2") })
 	for _, step := range a.did("sto_2", engine.OpStarted) {
@@ -233,7 +233,7 @@ func TestWorkGoesOnlyToAMachineThatHasTheToolsOfTheList(t *testing.T) {
 	fl.ready()
 	a.raise("sto_1")
 	const lack = "its machine check has not passed: tool quill 1.2: quill is not on the PATH; install quill 1.2 from https://tools.example/quill"
-	a.waits("sto_1", "no machine can do it: ", "(machine 1): "+lack, "(machine 2): "+lack)
+	a.waits("sto_1", "no machine can do it: ", "m1: "+lack, "m2: "+lack)
 	b.gets("quill", "1.2")
 	a.until("the story ends", func() bool { return a.ended("sto_1") })
 	for _, step := range a.did("sto_1", engine.OpStarted) {
@@ -267,7 +267,7 @@ func TestAStepWhoseLeaseEndsIsGivenOutAgainAndTheLateResultIsRefused(t *testing.
 	}
 	a.raise("sto_3")
 	for _, m := range fl.hosts {
-		m.lists("sto_3", func(s Status) []Line { return s.Places }, "(machine 1): this machine works on 1 of 1 items", "(machine 2): it works on 1 of 1 items")
+		m.lists("sto_3", func(s Status) []Line { return s.Places }, "m1: this machine works on 1 of 1 items", "m2: it works on 1 of 1 items")
 	}
 
 	b.cutOff()
@@ -600,7 +600,7 @@ func TestThePrimeGivesItselfNoStepBeforeItKnowsThatItHasWhatTheStepNeeds(t *test
 	a, b := fl.hosts[0], fl.hosts[1]
 	fl.ready()
 	a.raise("sto_1")
-	a.waits("sto_1", "(machine 1): it has not said that it has secret ONE", "(machine 2): it has not said that it has secret ONE")
+	a.waits("sto_1", "m1: it has not said that it has secret ONE", "m2: it has not said that it has secret ONE")
 	write(t, filepath.Join(filepath.Dir(b.Root), "open"), "")
 	a.until("the first step is given out", func() bool { return len(a.did("sto_1", engine.OpStarted)) != 0 })
 	if first := a.did("sto_1", engine.OpStarted)[0]; first.Worker != "host 2" {
@@ -1574,7 +1574,7 @@ func TestATrialRaisedBeforeTheRemoteOrTheHostWasThereIsShared(t *testing.T) {
 	a.raise("sto_1")
 	a.until("the prime works on the first", a.started("sto_1"))
 	id, commit := a.guest()
-	a.lists(id, func(s Status) []Line { return s.Places }, fmt.Sprintf("(machine 2): it has not got commit %.12s of the factory", commit))
+	a.lists(id, func(s Status) []Line { return s.Places }, fmt.Sprintf("m2: it has not got commit %.12s of the factory", commit))
 	a.says("is not shared with the git remote")
 	fl.remote()
 	a.until("the commit is shared", func() bool {
@@ -1680,7 +1680,7 @@ func TestAStepForThePrimeIsGivenToNoOtherMachine(t *testing.T) {
 	refused := func(when string) {
 		t.Helper()
 		who, why, full := w.assign(t.Context(), a)
-		if who != "" || !slices.Equal(full, []string{"host 1"}) || !strings.Contains(why, "machine 2: only the prime does this step") {
+		if who != "" || !slices.Equal(full, []string{"host 1"}) || !strings.Contains(why, "m2: only the prime does this step") {
 			t.Errorf("AC3: %s it goes to %q, and %v are full: %s", when, who, full, why)
 		}
 	}
@@ -1820,7 +1820,7 @@ func TestAMachineWithALabelIsGivenPlainWorkOnlyWithAllThatTheWorkNeeds(t *testin
 		{fails, needs[4], "it is not there", nil, command},
 	} {
 		offers(c.lacks, c.because, c.more...)
-		if who, why, _ := w.assign(t.Context(), c.a); who != "" || !strings.Contains(why, "machine 2: "+c.says+c.lacks+": "+c.because) {
+		if who, why, _ := w.assign(t.Context(), c.a); who != "" || !strings.Contains(why, "m2: "+c.says+c.lacks+": "+c.because) {
 			t.Errorf("without %s, as %s, it goes to %q: %s", c.lacks, c.because, who, why)
 		}
 	}
@@ -1956,9 +1956,9 @@ func TestAMachineThatIsNoRemoteTakesTheWorkOfItsLabelAndAllOtherWork(t *testing.
 	goes("work without a label", step, "host 2", "")
 	other := step
 	other.Labels = []string{"other"}
-	goes("work with another label", other, "", "nuc: "+noLabel)
+	goes("work with another label", other, "", "m2: "+noLabel)
 	other.LabelWait = engine.Duration(time.Hour)
-	goes("work with another label before its time", other, "", "nuc: "+noLabel)
+	goes("work with another label before its time", other, "", "m2: "+noLabel)
 	w.waitsLonger(time.Hour)
 	goes("work with another label after its time", other, "host 2", "")
 
@@ -2124,7 +2124,7 @@ func TestAStepForThePrimeWaitsForItAndTheNextPrimeDoesIt(t *testing.T) {
 	a, b := fl.hosts[0], fl.hosts[1]
 	write(t, filepath.Join(fl.stage, "open-sto_2"), "")
 	for _, m := range fl.hosts {
-		m.lists("sto_2", func(s Status) []Line { return s.Places }, "(machine 1): this machine works on 1 of 1 items", "(machine 2): only the prime does this step")
+		m.lists("sto_2", func(s Status) []Line { return s.Places }, "m1: this machine works on 1 of 1 items", "m2: only the prime does this step")
 	}
 	if exists(filepath.Join(fl.stage, "ran")) {
 		t.Error("AC3: the step ran while the prime was full")
@@ -2238,13 +2238,12 @@ func TestTheReasonsInTheLedgerSayMachine(t *testing.T) {
 	a.until("the prime works on the first", a.started("sto_1"))
 	a.raise("sto_2")
 	a.until("the other works on the second", func() bool { return a.runs("sto_2") == "host 2" })
-	name := a.role.known()[0].Machine
 	a.raise("sto_3")
-	a.lists("sto_3", func(s Status) []Line { return s.Places }, name+" (machine 1): ", name+" (machine 2): ")
+	a.lists("sto_3", func(s Status) []Line { return s.Places }, "m1: ", "m2: ")
 	b.cutOff()
 	cloudtest.Exec(t, s.Owner, "UPDATE cloud.leases SET until = clock_timestamp()", "UPDATE cloud.hosts SET serves = clock_timestamp() WHERE host = 2")
 	a.until("the lease has ended", func() bool { return len(a.did("sto_2", engine.OpLapsed)) == 1 })
-	if got, want := a.did("sto_2", engine.OpLapsed)[0].Reason, "the lease of "+name+" (machine 2) ended without a result"; got != want {
+	if got, want := a.did("sto_2", engine.OpLapsed)[0].Reason, "the lease of m2 ended without a result"; got != want {
 		t.Errorf("AC5: the ledger says %q, and not %q", got, want)
 	}
 	for _, id := range []string{"sto_1", "sto_2", "sto_3"} {
@@ -2517,7 +2516,7 @@ func TestNobodysMachineJudgesAStoryTheyContributeToUnlessTheyManage(t *testing.T
 	}
 	w.among(theirs)
 	w.able.found[repositoryOf("child")] = finding{fault: "it is not here"}
-	if who, why, full := w.assign(t.Context(), gate); who != "" || len(full) != 0 || !strings.Contains(why, nobody) || !strings.Contains(why, "machine 2: "+own) {
+	if who, why, full := w.assign(t.Context(), gate); who != "" || len(full) != 0 || !strings.Contains(why, nobody) || !strings.Contains(why, "m2: "+own) {
 		t.Errorf("where no other machine can, the gate goes to %q, %v are full, and it says %q", who, full, why)
 	}
 }

@@ -1368,8 +1368,8 @@ func (c call) log(f *host.Factory) error {
 	return nil
 }
 
-func named(list []entry, known []cloud.Host) []cloud.Host {
-	known = slices.Clone(known)
+func naming(list []entry, hosts []cloud.Host) func(name string) string {
+	known := slices.Clone(hosts)
 	for _, e := range list {
 		var said struct{ Host string }
 		json.Unmarshal(e.Evidence, &said)
@@ -1377,7 +1377,19 @@ func named(list []entry, known []cloud.Host) []cloud.Host {
 			known = append(known, h)
 		}
 	}
-	return known
+	return func(name string) string {
+		said, numbered := cloud.Recorded(name)
+		var found []cloud.Host
+		for _, h := range hosts {
+			if numbered && h.ID == said.ID || !numbered && h.Machine == name {
+				found = append(found, h)
+			}
+		}
+		if len(found) == 1 {
+			return cloud.Short(found[0].Worker(), hosts)
+		}
+		return cloud.Called(name, known)
+	}
 }
 
 type words struct {
@@ -1416,7 +1428,7 @@ func answerOf(r engine.Replied) string {
 	return said
 }
 
-func wordsOf(e entry, known []cloud.Host, answers map[uint64]engine.Replied) words {
+func wordsOf(e entry, called func(name string) string, answers map[uint64]engine.Replied) words {
 	at, _ := time.Parse(time.RFC3339Nano, e.At)
 	var said struct {
 		Gate, Command, Agent, To, Verdict, Reason, Host, State, Act, Source, Commit string
@@ -1454,10 +1466,10 @@ func wordsOf(e entry, known []cloud.Host, answers map[uint64]engine.Replied) wor
 		}
 	}
 	if said.State != "" {
-		what = append(what, "on", cloud.Called(said.Host, known), said.State)
+		what = append(what, "on", called(said.Host), said.State)
 	}
 	if e.Did == engine.OpRemoved {
-		what = append(what, cloud.Called(said.Host, known))
+		what = append(what, called(said.Host))
 	}
 	if said.Way != "" {
 		what = append(what, "by", plain(said.Way), "from", plain(said.From))
@@ -1498,6 +1510,9 @@ func wordsOf(e entry, known []cloud.Host, answers map[uint64]engine.Replied) wor
 	for i, change := range said.Changes {
 		if i != 0 {
 			what[len(what)-1] += ","
+		}
+		if change.Machine != "" {
+			change.Machine = called(change.Machine)
 		}
 		what = append(what, change.String())
 	}
@@ -1634,12 +1649,11 @@ func (w words) happened(e entry) string {
 	return w.did
 }
 
-func (c call) entries(list []entry, known []cloud.Host) {
-	known = named(list, known)
-	answers := answersIn(list)
+func (c call) entries(list []entry, hosts []cloud.Host) {
+	called, answers := naming(list, hosts), answersIn(list)
 	var all []words
 	for _, e := range list {
-		all = append(all, wordsOf(e, known, answers))
+		all = append(all, wordsOf(e, called, answers))
 	}
 	evens := c.colours && slices.ContainsFunc(all, func(w words) bool { return w.marked })
 	var rows [][]string
