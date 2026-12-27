@@ -634,7 +634,7 @@ func (k *kept) judgedBy(it *engine.Item, e ledger.Event) *action {
 	}
 	for _, later := range k.log[it.ID] {
 		s := read(later)
-		if later.Sequence <= e.Sequence || later.Operation != engine.OpFinished || s.Gate != of.Gate || s.Part != of.Part {
+		if later.Sequence <= e.Sequence || later.Operation != engine.OpFinished || s.Gate != of.Gate || s.Part != of.Part || s.Visit != of.Visit {
 			continue
 		}
 		answer := engine.ReplyNo

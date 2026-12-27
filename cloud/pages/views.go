@@ -923,7 +923,7 @@ func (p page) closed(e placed, title cell) []cell {
 		id, state = cell{Href: p.link(p.kept.viewAt(e)), Text: "Queue"}, queued(e.carries())
 	}
 	if e.listed() {
-		if call := p.kept.first(e.it); call != nil && (call == e.it.Call || call.Gate != "" || call.Station != "" && !engine.Faulted(p.applied, p.state, e.it.ID)) {
+		if call := p.kept.first(e.it); call != nil && (call == e.it.Call || call.Judges() || call.Station != "" && !engine.Faulted(p.applied, p.state, e.it.ID)) {
 			id.ID, state = fmt.Sprint(call.ID), plain(chip{Text: call.Kind})
 		}
 	}

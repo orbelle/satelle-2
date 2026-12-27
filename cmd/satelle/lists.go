@@ -957,7 +957,7 @@ func moves(h engine.Held) (lines []string) {
 
 func asked(a host.Action) []detail {
 	lines := append(textOf(a), plainly(fmt.Sprintf("satelle reply %d %s NOTE", a.ID, strings.Join(a.Answers(), "|")))...)
-	if a.Unmarked && a.Gate != "" {
+	if a.Unmarked && a.Judges() {
 		return append(lines, plainly(fmt.Sprintf("satelle action pass %d %s REASON", a.ID, strings.Join(a.Answers(), "|")))...)
 	}
 	if a.Unmarked {
@@ -1003,7 +1003,7 @@ func textOf(a host.Action) []detail {
 	}
 	for i, o := range a.Options {
 		line := fmt.Sprintf("%d: %s: %s", i+1, o.Title, o.Follows)
-		if a.Gate != "" {
+		if a.Judges() {
 			line = o.Title + ": " + o.Follows
 		}
 		if o.Recommended {
@@ -1467,7 +1467,7 @@ func wordsOf(e entry, known []cloud.Host, answers map[uint64]engine.Replied) wor
 			marked = !said.First
 			mark := ""
 			if marked {
-				mark = said.Gate
+				mark = q.By
 			}
 			what = append(what, kindOf(q.Kind, mark, said.First)+":", q.Title)
 			said.Reason = q.Reason

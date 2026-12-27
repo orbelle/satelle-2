@@ -53,6 +53,7 @@ type Call struct {
 	By      string   `toml:"-" json:",omitempty"`
 	Gate    string   `toml:"-" json:",omitempty"`
 	Station string   `toml:"-" json:",omitempty"`
+	Work    bool     `toml:"-" json:",omitempty"`
 
 	Moves []CallMove `toml:"moves,omitempty" json:",omitempty"`
 }
@@ -154,6 +155,8 @@ func CallOf(data []byte) (*Call, error) {
 		err = errors.New("unknown key gate")
 	case err == nil && c.Station != "":
 		err = errors.New("unknown key station")
+	case err == nil && c.Work:
+		err = errors.New("unknown key work")
 	}
 	return read(c, err)
 }
@@ -258,9 +261,11 @@ func (c Call) misfit() error {
 	return nil
 }
 
+func (c Call) Judges() bool { return c.Gate != "" || c.Work }
+
 func (c Call) Answers() (answers []string) {
 	switch {
-	case c.Gate != "":
+	case c.Judges():
 		return []string{ReplyYes, ReplyNo}
 	case c.Kind == CallDo:
 		return []string{ReplyDone, ReplyCannot, ReplyBack}

@@ -90,7 +90,7 @@ type check struct {
 type said struct {
 	Kind                                                                                                        engine.Kind
 	Gate, Command, Agent, Family, To, Verdict, Reason, Rule, Worker, Machine, Cause, Workflow, Version, Who, By string
-	Part                                                                                                        int
+	Part, Visit                                                                                                 int
 	Full, Withdrawn                                                                                             bool
 	ForMessage                                                                                                  uint64
 	Stood                                                                                                       *engine.Stood
