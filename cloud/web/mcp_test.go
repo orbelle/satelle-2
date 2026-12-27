@@ -656,11 +656,13 @@ func TestAC7AToolCostsNoMoreThanItsPage(t *testing.T) {
 	l := newLarge(t, 10_000, 200)
 	_, token, _ := granted(t, l.server, l.browser)
 	first := l.cost("/mcp", func() string { return l.call(token, "overview") })
-	if first.rows < 10_000 || first.rows > 10_010 {
-		t.Errorf("AC7: after a start the first answer read %d rows", first.rows)
+	page := l.ask("/f/north/", routes["/f/north/"], "")
+	if first.rows == 0 || first.rows > page.rows {
+		t.Errorf("AC7: after a start the first answer read %d rows, and the page %d", first.rows, page.rows)
 	}
-	if page := l.ask("/f/north/", routes["/f/north/"], ""); page.rows > 5 {
-		t.Errorf("AC7: a page after a tool read %d rows: they do not share what is kept", page.rows)
+	l.call(token, "overview")
+	if again := l.ask("/f/north/", routes["/f/north/"], ""); again.rows != page.rows {
+		t.Errorf("AC7: a page after a tool read %d rows, and before it %d", again.rows, page.rows)
 	}
 	for _, tool := range slices.Sorted(maps.Keys(pagesOf)) {
 		got := l.cost("/mcp", func() string { return l.call(token, tool) })

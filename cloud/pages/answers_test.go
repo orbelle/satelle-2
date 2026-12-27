@@ -2,6 +2,7 @@ package pages_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/url"
@@ -17,7 +18,13 @@ import (
 
 const largestAnswer = 32 << 10
 
-func (w *world) answers() *pages.Pages { return w.handler.(*pages.Pages) }
+func (w *world) answers() *pages.Pages {
+	w.t.Helper()
+	if w.source.closed == "" {
+		w.must(w.source.settled(context.Background()))
+	}
+	return w.handler.(*pages.Pages)
+}
 
 func told[T any](w *world) func(a pages.Answer, err error) (T, string) {
 	return func(a pages.Answer, err error) (T, string) {
@@ -53,7 +60,7 @@ func lineOf(l pages.LineAnswer) string { return l.Story + l.Queue + " " + l.Step
 
 func TestAC4EachAnswerHoldsWhatItsPageShows(t *testing.T) {
 	w := filled(t)
-	w.source.factories = append(w.source.factories, pages.Factory{ID: "fac_3", Name: "Broken"})
+	w.unread("fac_3", "Broken")
 	w.source.hosts = []cloud.Host{
 		{ID: 4, Machine: "nut", Signed: cloud.ByPerson, Principal: "ann", Prime: true, Serves: true, Seen: beaten, Version: "v2.4.0", Agents: []cloud.Agent{{Name: "scribe", Program: "quill", Model: "goose", Fallback: "clerk", State: cloud.Working, Checked: beaten}}},
 		{ID: 7, Machine: "attic", Signed: cloud.ByDevice, Principal: "ann", Seen: beaten, Agents: []cloud.Agent{{Name: "scribe", Program: "quill", Model: "goose", State: cloud.Failing, Reason: "no ink", Checked: beaten}}}}
@@ -234,7 +241,7 @@ func crowded(t *testing.T) *world {
 	for i := range 11 {
 		id := fmt.Sprintf("fac_%02d", i+10)
 		w.source.factories = append(w.source.factories, pages.Factory{ID: id, Name: id})
-		w.source.events[id] = nil
+		w.source.events[id] = w.source.events["fac_1"][:1]
 	}
 	return w
 }

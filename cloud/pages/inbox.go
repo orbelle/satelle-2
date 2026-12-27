@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/store"
 	"github.com/orbelle/satelle/v2/engine"
 )
 
@@ -30,7 +31,7 @@ type wishes struct {
 	Hidden int
 	Turn   string
 	Groups []requests
-	whole  []*engine.Item
+	whole  asksIn
 	part
 }
 
@@ -50,7 +51,7 @@ func (k *kept) done(it *engine.Item) string {
 	}
 	n := 0
 	for _, id := range it.Stories {
-		if of := k.state.Items[id]; of != nil && of.Ended && (len(ends) == 0 || slices.Contains(ends, of.Step)) {
+		if of := k.small(id); of != nil && of.Ended && (len(ends) == 0 || slices.Contains(ends, of.Step)) {
 			n++
 		}
 	}
@@ -67,8 +68,61 @@ func (k *kept) class(it *engine.Item) string {
 	if in == nil || in.Class == "" {
 		return ""
 	}
-	first, _, _ := strings.Cut(strings.TrimSpace(read(k.event(it.ID, k.facts.classes[station{it.ID, in.Class}])).Reason), "\n")
+	first, _, _ := strings.Cut(strings.TrimSpace(read(k.event(it.ID, k.side(it.ID).facts.classes[in.Class])).Reason), "\n")
 	return strings.TrimSpace(first)
+}
+
+type asksIn struct {
+	k             *kept
+	flow          string
+	names         []string
+	counts        []int
+	steps         []string
+	ranks         []int
+	ended         bool
+	count, hidden int
+}
+
+func (k *kept) asksIn(in *engine.Inbox, ended bool) asksIn {
+	a := asksIn{k: k, flow: in.Workflow, ended: ended}
+	for _, s := range in.Status {
+		a.names = append(a.names, s.Name)
+	}
+	known := len(a.names)
+	a.counts = make([]int, known)
+	all, err := k.stock.Standing(in.Workflow)
+	k.fails(err)
+	slices.SortFunc(all, func(a, b store.StateStep) int { return cmp.Compare(b.Last, a.Last) })
+	for _, s := range all {
+		if s.Ended && !ended {
+			a.hidden += s.Count
+			continue
+		}
+		name := in.Standing(&engine.Item{Step: s.Stands}).Name
+		i := slices.Index(a.names, name)
+		if i < 0 {
+			i = len(a.names)
+			a.names, a.counts = append(a.names, name), append(a.counts, 0)
+		}
+		a.counts[i] += s.Count
+		a.count += s.Count
+		if !slices.Contains(a.steps, s.Stands) {
+			a.steps, a.ranks = append(a.steps, s.Stands), append(a.ranks, i)
+		}
+	}
+	return a
+}
+
+func (a asksIn) ids(from, most int) []string {
+	ids, err := a.k.stock.Requests(a.flow, a.steps, a.ranks, a.ended, from, most)
+	a.k.fails(err)
+	return ids
+}
+
+func (a asksIn) at(id string) int {
+	i, err := a.k.stock.RequestAt(a.flow, a.steps, a.ranks, a.ended, id)
+	a.k.fails(err)
+	return i
 }
 
 func inbox(k *kept, r *http.Request) (string, any, bool) {
@@ -87,36 +141,27 @@ func inbox(k *kept, r *http.Request) (string, any, bool) {
 	for _, s := range in.Status {
 		groups = append(groups, requests{Label: s.Name})
 	}
-	for _, id := range slices.Backward(k.state.Order) {
-		it := k.state.Items[id]
-		if !in.Holds(it) {
-			continue
-		}
-		if it.Ended && !w.Ended {
-			w.Hidden++
-			continue
-		}
-		name := in.Standing(it).Name
-		i := slices.IndexFunc(groups, func(g requests) bool { return g.Label == name })
-		if i < 0 {
-			i = len(groups)
+	all := k.asksIn(in, w.Ended)
+	w.Hidden = all.hidden
+	for i, name := range all.names {
+		if i >= len(groups) {
 			groups = append(groups, requests{Label: name})
 		}
-		groups[i].holds = append(groups[i].holds, it)
-	}
-	var all []*engine.Item
-	for _, g := range groups {
-		all = append(all, g.holds...)
+		groups[i].Count = all.counts[i]
 	}
 	at.Set("page", q.Get("page"))
-	if i := pointed(q, all, func(it *engine.Item) string { return it.ID }); i >= 0 {
-		at.Set("page", fmt.Sprint(i/rows+1))
+	if q.Has(atItem) {
+		if i := all.at(q.Get(atItem)); i >= 0 {
+			at.Set("page", fmt.Sprint(i/rows+1))
+		}
 	}
-	shown, part := cut(all, rows, at, "page")
+	from, to, part := cutAt(all.count, rows, at, "page")
 	w.whole, w.part = all, part
+	for _, it := range k.items(all.ids(from, to-from)...) {
+		i := slices.Index(all.names, in.Standing(it).Name)
+		groups[i].holds = append(groups[i].holds, it)
+	}
 	for _, g := range groups {
-		g.Count = len(g.holds)
-		g.holds = slices.DeleteFunc(g.holds, func(it *engine.Item) bool { return !slices.Contains(shown, it) })
 		if len(g.holds) != 0 {
 			w.Groups = append(w.Groups, g)
 		}
@@ -157,7 +202,7 @@ func (p page) Wished(it *engine.Item) (fields []field) {
 	fields = append(fields, field{Label: "Asked by", Text: it.Raised.By + " " + p.through(it) + ", ", At: it.Raised.At}, field{Label: "From", Text: from(it)})
 	stories := field{Label: "Stories"}
 	for _, l := range p.state.Linked(it.Stories) {
-		of := p.state.Items[l.ID]
+		of := p.kept.small(l.ID)
 		labels := []chip{p.stopped(of, p.linked(of, ofStep, l.Step))}
 		if of.Repository != "" {
 			labels = append(labels, p.linked(of, ofRepository, of.Repository))

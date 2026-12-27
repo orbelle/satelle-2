@@ -316,5 +316,5 @@ func (f *folder) talks(e ledger.Event) error {
 }
 
 func (f *folder) closeDrafts(it *Item) {
-	it.Talk.Drafts = slices.DeleteFunc(slices.Clone(it.Talk.Drafts), func(d Draft) bool { return f.state.Items[d.ID] == nil })
+	it.Talk.Drafts = slices.DeleteFunc(slices.Clone(it.Talk.Drafts), func(d Draft) bool { return f.item(d.ID) == nil })
 }

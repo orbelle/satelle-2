@@ -1,6 +1,7 @@
 package whole
 
 import (
+	"bytes"
 	"math"
 	"reflect"
 	"testing"
@@ -62,6 +63,33 @@ func TestEveryFieldComesBackAlsoOneThatIsNotExported(t *testing.T) {
 		if _, err := Write(no); err == nil {
 			t.Errorf("%T was written, and cannot be read", no)
 		}
+	}
+}
+
+func TestTheSameValueIsWrittenAsTheSameBytes(t *testing.T) {
+	many := func(names ...string) map[string]int {
+		all := map[string]int{}
+		for i, name := range names {
+			all[name] = i % 2
+		}
+		return all
+	}
+	want, err := Write(sample{Bare: many("a", "b", "c", "d", "e", "f", "g", "h")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 50 {
+		if got, err := Write(sample{Bare: many("a", "b", "c", "d", "e", "f", "g", "h")}); err != nil || !bytes.Equal(got, want) {
+			t.Fatalf("the same value was written as %x and as %x: %v", want, got, err)
+		}
+	}
+}
+
+func TestTheFormOfAValueChangesWithItsFields(t *testing.T) {
+	type one struct{ Parts map[string][]*part }
+	type two struct{ Pieces map[string][]*part }
+	if Form(one{}) != Form(one{}) || Form(one{}) == Form(two{}) || Form(sample{}) == Form(full().Parts) {
+		t.Errorf("the forms are %q, %q", Form(one{}), Form(two{}))
 	}
 }
 

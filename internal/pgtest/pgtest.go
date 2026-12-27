@@ -42,8 +42,11 @@ var (
 	openErr error
 )
 
-func Main(m *testing.M) int {
+func Main(m *testing.M, after ...func()) int {
 	code := m.Run()
+	for _, do := range after {
+		do()
+	}
 	if stopFn != nil {
 		stopFn()
 	} else if shared != nil {

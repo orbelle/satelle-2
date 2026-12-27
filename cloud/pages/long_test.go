@@ -112,14 +112,15 @@ func TestARequestThatEndsEarlyLeavesWhatItReadAC3(t *testing.T) {
 	w := newWorld(t)
 	w.long(3000)
 	ctx, stop := context.WithCancel(t.Context())
-	w.source.stopAt, w.source.stop = 1700, stop
+	w.source.stopAt, w.source.stop = 101, stop
 	w.handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(ctx, http.MethodGet, "/f/fac_1/", nil))
-	if w.source.read != 1700 {
-		t.Fatalf("AC3: the request that ended read %d events", w.source.read)
+	ended := w.source.read
+	if ended <= 100 || ended > 600 {
+		t.Fatalf("AC3: the request that ended read %d events", ended)
 	}
 	w.shows("/f/fac_1/stories/sto_1", "Ledger 2999")
-	if w.source.read > 3001 {
-		t.Errorf("AC3: two requests read %d events of a ledger of 3000", w.source.read)
+	if again := w.source.read - ended; again != 2900 {
+		t.Errorf("AC3: after 100 of 3000 events were worked in, %d more were read", again)
 	}
 }
 
@@ -139,35 +140,6 @@ func (w *world) reads(path string) int {
 	w.source.read = 0
 	w.page(path)
 	return w.source.read
-}
-
-func TestWhatIsKeptHasALimitAndTheOneUsedLongestAgoGoesFirstAC6(t *testing.T) {
-	const all, most = 4000, 2 << 20
-	w := newWorld(t)
-	w.long(all)
-	paths := w.factories(10)
-	w.handler = pages.New(w.source, site, most)
-	for _, path := range paths {
-		if n := w.reads(path); n != all {
-			t.Fatalf("AC6: the first page of %s read %d events", path, n)
-		}
-	}
-	for _, c := range []struct{ factory, read int }{{8, 0}, {0, all}, {8, 0}, {1, all}, {8, 0}, {9, all}} {
-		if n := w.reads(paths[c.factory]); n != c.read {
-			t.Errorf("AC6: the page of factory %d read %d events, and not %d", c.factory, n, c.read)
-		}
-	}
-}
-
-func TestAFactoryLargerThanTheLimitIsShownAndNotKeptAC6(t *testing.T) {
-	w := newWorld(t)
-	w.long(1000)
-	w.handler = pages.New(w.source, site, 128<<10)
-	for range 2 {
-		if n := w.reads("/f/fac_1/"); n != 1000 {
-			t.Errorf("AC6: a page of a factory that is too large read %d events", n)
-		}
-	}
 }
 
 func TestAnAnswerNamesItsQuestionFromAnOlderPage(t *testing.T) {

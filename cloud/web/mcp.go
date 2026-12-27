@@ -92,6 +92,13 @@ type answer struct {
 	Data   any    `json:"data"`
 }
 
+func noticed(a pages.Answer) string {
+	if a.Behind != "" {
+		return a.Behind + " " + notice
+	}
+	return notice
+}
+
 type toolbox struct {
 	*web
 	server *mcp.Server
@@ -236,7 +243,7 @@ func offer[In any](t *toolbox, name, does string, hints *mcp.ToolAnnotations, do
 		if err != nil {
 			return nil, nil, t.told(name, err)
 		}
-		return t.says(name, answer{notice + t.olds[name].ends(), a.Page, a.Data}), nil, nil
+		return t.says(name, answer{noticed(a) + t.olds[name].ends(), a.Page, a.Data}), nil, nil
 	})
 }
 

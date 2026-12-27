@@ -150,14 +150,28 @@ func (f *folder) strayed(e ledger.Event) error {
 			if i < 0 {
 				return
 			}
-			s := &f.state.strays[i]
-			s.Said = true
-			if e.Operation == OpExplained {
-				s.Explained = strings.TrimPrefix(v.Reason, s.name()+" ")
-			}
+			f.state.strays[i].ruled(e.Operation, v)
 		})
 	}
 	return errors.New("this version does not know the operation")
+}
+
+func (s *Stray) ruled(operation string, v pastRuling) {
+	s.Said = true
+	if operation == OpExplained {
+		s.Explained = strings.TrimPrefix(v.Reason, s.name()+" ")
+	}
+}
+
+func Ruled(e ledger.Event) (event uint64, rule func(*Stray)) {
+	if e.Operation != OpPastSeen && e.Operation != OpExplained {
+		return 0, nil
+	}
+	var v pastRuling
+	if with(e, func(of pastRuling) { v = of }) != nil {
+		return 0, nil
+	}
+	return v.Event, func(s *Stray) { s.ruled(e.Operation, v) }
 }
 
 func (b *Book) Strayed(list []Past, by Actor) error {

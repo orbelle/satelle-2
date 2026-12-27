@@ -98,10 +98,11 @@ func TestAPersonSignsInJoinsRaisesAStoryAndSeesItReleasedOnTheWeb(t *testing.T) 
 	if stories := w.browser.Click(letter, "category:letter"); stories.URL.Path != "/f/trial/stories" || !strings.Contains(stories.Body, ">A letter</a>") {
 		t.Errorf("the category of the letter leads to %s, which shows:\n%s", stories.URL, shown(stories.Body))
 	}
-	list := w.browser.Open(w.server + "/f/")
-	if said := shown(list.Body); !strings.Contains(said, "1 done in 24 hours, 1 machine") {
-		t.Errorf("the tile of the factory says:\n%s", said)
-	}
+	var list *browsertest.Page
+	w.await("the tile of the factory counts the letter as done", func() bool {
+		list = w.browser.Open(w.server + "/f/")
+		return strings.Contains(shown(list.Body), "1 done in 24 hours, 1 machine")
+	})
 	if page := w.browser.Click(list, "trial"); page.URL.Path != "/f/trial/" || page.Status != http.StatusOK {
 		t.Errorf("the tile leads to %s, which answers %d", page.URL, page.Status)
 	}

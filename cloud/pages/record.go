@@ -86,7 +86,7 @@ func (h *Pages) search(stories http.HandlerFunc) http.HandlerFunc {
 		if number, err := strconv.ParseUint(id, 10, 64); err == nil {
 			found := false
 			_, err := h.read(r.Context(), r.PathValue("factory"), engine.RightSee, func(_ Factory, k *kept) (Answer, error) {
-				found = k.troubles[number] != nil
+				found = k.troubleOf(number) != nil
 				return Answer{}, nil
 			})
 			if err != nil {

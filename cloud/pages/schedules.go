@@ -75,13 +75,10 @@ func startedIn(all []timetable, workflow string) []timetable {
 	return slices.DeleteFunc(slices.Clone(all), func(t timetable) bool { return t.Workflow != workflow })
 }
 
-func (k *kept) ranOf(name string) (ended []*engine.Item) {
-	for _, id := range slices.Backward(k.state.Order) {
-		if it := k.state.Items[id]; it.Run != nil && it.Run.Schedule == name && !it.Run.Ended.IsZero() {
-			ended = append(ended, it)
-		}
-	}
-	return ended
+func (k *kept) ranAt(name, id string) int {
+	i, err := k.stock.RunAt(name, id)
+	k.fails(err)
+	return i
 }
 
 func scheduleKey(name string) string { return kindSchedule + "-" + name }
@@ -144,8 +141,10 @@ func (p page) planned(workflow string) (all []planned) {
 		if at := p.query.Get(name); at != "" {
 			turned.Set(name, at)
 		}
-		if i := pointed(p.query, p.kept.ranOf(t.Name), func(it *engine.Item) string { return it.ID }); i >= 0 {
-			turned.Set(name, fmt.Sprint(i/some+1))
+		if p.query.Has(atItem) {
+			if i := p.kept.ranAt(t.Name, p.query.Get(atItem)); i >= 0 {
+				turned.Set(name, fmt.Sprint(i/some+1))
+			}
 		}
 	}
 	for _, t := range schedules {
@@ -161,11 +160,16 @@ func (p page) planned(workflow string) (all []planned) {
 }
 
 func (p page) ranBefore(name string, turned url.Values) table {
-	t, all := p.table("The runs of "+name, "No run has ended.", "Task", "Began", "Ended", "Result", "Reason", "Machine"), p.kept.ranOf(name)
+	t := p.table("The runs of "+name, "No run has ended.", "Task", "Began", "Ended", "Result", "Reason", "Machine")
 	t.Class = "runs"
-	all, t.part = cut(all, some, turned, runsOf(name))
+	count, err := p.kept.stock.CountRuns(name)
+	p.kept.fails(err)
+	from, to, part := cutAt(count, some, turned, runsOf(name))
+	ids, err := p.kept.stock.Runs(name, from, to-from)
+	p.kept.fails(err)
+	t.part = part
 	t.part.at = "#" + url.PathEscape(scheduleKey(name))
-	for _, it := range all {
+	for _, it := range p.kept.items(ids...) {
 		r, on := p.row("s-"+it.ID, cloud.StoryAt(it.ID), it.ID), none
 		if r.Value = it.ID; it.Run.Machine != "" {
 			on = p.On(it.Run.Machine)

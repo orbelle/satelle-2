@@ -3,6 +3,7 @@ package pages
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -15,6 +16,7 @@ import (
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/engine"
+	flat "github.com/orbelle/satelle/v2/internal/whole"
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
@@ -33,8 +35,9 @@ const (
 )
 
 type Answer struct {
-	Page string
-	Data any
+	Page   string
+	Data   any
+	Behind string
 }
 
 type List[T any] struct {
@@ -369,13 +372,18 @@ func (h *Pages) read(ctx context.Context, factory, right string, do func(f Facto
 }
 
 func (h *Pages) of(ctx context.Context, f Factory, do func(f Factory, k *kept) (Answer, error)) (Answer, error) {
-	k := h.keep(f)
-	defer h.release(k)
-	defer k.begin(ctx, h.source)()
-	if err := k.refresh(ctx, h.source, h.grow(k)); err != nil {
+	k := h.begin(ctx, f)
+	defer k.closes()
+	if err := h.refresh(ctx, k); err != nil {
 		return Answer{}, err
 	}
 	a, err := do(f, k)
+	if errors.Is(k.broke, flat.ErrDamaged) {
+		o := k.origin
+		k.closes()
+		return Answer{}, cmp.Or(o.MakeAgain(), errReading)
+	}
+	a.Behind, err = k.lags(), cmp.Or(err, k.broke)
 	a.Page = h.site.Base + Address(f.ID) + a.Page
 	return a, err
 }
@@ -402,15 +410,22 @@ func (h *Pages) Factories(ctx context.Context, page int) (Answer, error) {
 	if err != nil {
 		return Answer{}, err
 	}
-	return Answer{h.site.Base + Root, pick(list, perDetail, page, func(f Factory) FactoryAnswer {
+	of, err := h.numbers(ctx)
+	if err != nil {
+		return Answer{}, err
+	}
+	return Answer{Page: h.site.Base + Root, Data: pick(list, perDetail, page, func(f Factory) FactoryAnswer {
 		if !h.source.Access(ctx, f.ID).May(engine.RightSee) {
 			return FactoryAnswer{Factory: f.ID, Page: h.site.Base + Address(f.ID)}
 		}
-		l := h.listed(ctx, f)
-		a := FactoryAnswer{Factory: f.ID, Needs: &l.Needs, Page: h.site.Base + l.Href}
-		if l.Fault {
+		n, a := of[f.ID], FactoryAnswer{Factory: f.ID, Page: h.site.Base + Address(f.ID)}
+		switch {
+		case n.Fault:
 			a.Fault = "its ledger cannot be read now"
+		case !n.Made:
+			a.Fault = "it is being read"
 		}
+		a.Needs = &n.Needs
 		return a
 	})}, nil
 }
@@ -521,7 +536,7 @@ func (h *Pages) Overview(ctx context.Context, factory string, runs, waits, perso
 		}
 		o.Next.Page = first(k, base, o.Next.Number, k.status.Next.Stories, func(b engine.Blocker) string { return b.ID })
 		o.Above.Page = first(k, base, o.Above.Number, k.status.Next.Above, func(a engine.Above) string { return a.ID })
-		return Answer{"", o}, nil
+		return Answer{Page: "", Data: o}, nil
 	})
 }
 
@@ -618,14 +633,14 @@ func (h *Pages) Stories(ctx context.Context, factory string, by Filter, page int
 		if !l.Ended {
 			a.Hidden = l.Hidden
 		}
-		return Answer{"stories" + l.To(l.Number), a}, nil
+		return Answer{Page: "stories" + l.To(l.Number), Data: a}, nil
 	})
 }
 
 func (k *kept) carriedOf(queue, id string) CarriedAnswer {
 	a := CarriedAnswer{Story: id}
 	a.Queue = a.More.part(queue, sizeName, "queue "+queue)
-	if it := k.state.Items[id]; it != nil {
+	if it := k.item(id); it != nil {
 		a.Title = a.More.cut(it.Title, sizeTitle, "title")
 	}
 	return a
@@ -633,7 +648,7 @@ func (k *kept) carriedOf(queue, id string) CarriedAnswer {
 
 func (h *Pages) Story(ctx context.Context, factory, id string, gates, events, carries int) (Answer, error) {
 	if h.only(ctx, factory) {
-		return h.ownRequest(ctx, factory, id, func(r request) (Answer, error) { return Answer{cloud.StoryAt(id), r.answer(true)}, nil })
+		return h.ownRequest(ctx, factory, id, func(r request) (Answer, error) { return Answer{Page: cloud.StoryAt(id), Data: r.answer(true)}, nil })
 	}
 	return h.named(ctx, factory, id, func(_ Factory, k *kept) (Answer, error) {
 		q := url.Values{"page": {outer(events, perDetail, rows)}, "carried": {outer(carries, perList, some)}}
@@ -667,7 +682,7 @@ func (h *Pages) Story(ctx context.Context, factory, id string, gates, events, ca
 		})
 		a.Carried = inside(t.Carries, t.Carried, some, perList, carries, func(c engine.Carried) CarriedAnswer { return k.carriedOf("", c.Item) })
 		k.may(&a, t.Item, h.actors(ctx, k))
-		return Answer{cloud.StoryAt(id) + t.To(t.Number), a}, nil
+		return Answer{Page: cloud.StoryAt(id) + t.To(t.Number), Data: a}, nil
 	})
 }
 
@@ -711,7 +726,7 @@ func (h *Pages) Releases(ctx context.Context, factory string, queues, carries, t
 		} else if a.Queues.Total != 0 {
 			page = viewAt(atQueues, k.queues()[(a.Queues.Number-1)*perList].Queue)
 		}
-		return Answer{page, a}, nil
+		return Answer{Page: page, Data: a}, nil
 	})
 }
 
@@ -814,7 +829,7 @@ func (h *Pages) Machines(ctx context.Context, factory string, page, agents, sche
 		a.Schedules = pick(k.schedules(), perList, schedules, k.scheduleOf)
 		a.Schedules.Page = h.site.Base + Address(f.ID) + atTasks
 		a.Agents.Page = h.site.Base + Address(f.ID) + atAgents
-		return Answer{atMachines, a}, nil
+		return Answer{Page: atMachines, Data: a}, nil
 	})
 }
 
@@ -849,7 +864,7 @@ func partOf(page, whole, of string, from int) (Answer, error) {
 	if next := from + len(a.Text); next < len(whole) {
 		a.Next = next
 	}
-	return Answer{page, a}, nil
+	return Answer{Page: page, Data: a}, nil
 }
 
 func (k *kept) whole(ctx context.Context, id, of string) (page, text string, err error) {

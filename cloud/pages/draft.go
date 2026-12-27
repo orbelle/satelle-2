@@ -69,10 +69,15 @@ func (k *kept) settings() (o offers) {
 
 func (k *kept) offers() offers {
 	o := k.settings()
-	for _, id := range slices.Backward(k.state.Order) {
-		it := k.state.Items[id]
-		o.add(it.Category, it.Repository, it.Tags...)
+	categories, repositories, tags, err := k.stock.Values(offered, offered)
+	k.fails(err)
+	for _, value := range categories {
+		o.add(value, "")
 	}
+	for _, value := range repositories {
+		o.add("", value)
+	}
+	o.add("", "", tags...)
 	return o
 }
 
@@ -94,7 +99,7 @@ func (d draft) Shown() template.HTML { return Markdown(d.Text) }
 
 func (p page) dress(d draft) *draft {
 	d.Action = p.keeps(cloud.StoryAt(d.About))
-	d.Token, d.Offers = p.Account.Form, p.offers
+	d.Token, d.Offers = p.Account.Form, p.kept.offers()
 	if d.Repository != "" && !slices.Contains(d.Offers.Repositories, d.Repository) {
 		d.Offers.Repositories = append(slices.Clone(d.Offers.Repositories), d.Repository)
 	}
@@ -123,7 +128,7 @@ func (p page) Again(s sent) *draft {
 		return nil
 	}
 	d := draft{Story: *s.Story, About: s.About, For: s.For, Seed: s.ID}
-	if it := p.state.Items[s.About]; it != nil {
+	if it := p.kept.item(s.About); it != nil {
 		d.For = it.Said()
 	}
 	return p.dress(d)

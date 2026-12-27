@@ -1,17 +1,20 @@
 package whole
 
 import (
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"fmt"
 	"hash/crc32"
 	"math"
 	"reflect"
+	"slices"
+	"strings"
 	"time"
 	"unsafe"
 )
 
-var errDamaged = errors.New("the kept value is damaged")
+var ErrDamaged = errors.New("the kept value is damaged")
 
 var moment = reflect.TypeFor[time.Time]()
 
@@ -28,14 +31,14 @@ func Write(v any) ([]byte, error) {
 
 func Read(data []byte, into any) error {
 	if len(data) < crc32.Size || binary.LittleEndian.Uint32(data) != crc32.ChecksumIEEE(data[crc32.Size:]) {
-		return errDamaged
+		return ErrDamaged
 	}
 	r := reader{data[crc32.Size:]}
 	if err := r.read(reflect.ValueOf(into).Elem()); err != nil {
 		return err
 	}
 	if len(r.data) != 0 {
-		return errDamaged
+		return ErrDamaged
 	}
 	return nil
 }
@@ -93,18 +96,51 @@ func write(to []byte, v reflect.Value) ([]byte, error) {
 			return append(to, 0), nil
 		}
 		to = binary.AppendUvarint(to, uint64(v.Len())+1)
+		entries := make([][]byte, 0, v.Len())
 		for all := v.MapRange(); all.Next(); {
+			var entry []byte
 			for _, part := range []reflect.Value{all.Key(), all.Value()} {
 				at := reflect.New(part.Type()).Elem()
 				at.Set(part)
-				if to, err = write(to, at); err != nil {
+				if entry, err = write(entry, at); err != nil {
 					return nil, err
 				}
 			}
+			entries = append(entries, entry)
+		}
+		slices.SortFunc(entries, bytes.Compare)
+		for _, entry := range entries {
+			to = append(to, entry...)
 		}
 		return to, nil
 	}
 	return nil, fmt.Errorf("a %s cannot be kept", v.Type())
+}
+
+func Form(v any) string {
+	var form strings.Builder
+	forms(&form, reflect.TypeOf(v), map[reflect.Type]bool{})
+	return form.String()
+}
+
+func forms(to *strings.Builder, t reflect.Type, seen map[reflect.Type]bool) {
+	fmt.Fprintf(to, "%s %s;", t, t.Kind())
+	if seen[t] || t == moment {
+		return
+	}
+	seen[t] = true
+	switch t.Kind() {
+	case reflect.Map:
+		forms(to, t.Key(), seen)
+		forms(to, t.Elem(), seen)
+	case reflect.Pointer, reflect.Slice:
+		forms(to, t.Elem(), seen)
+	case reflect.Struct:
+		for i := range t.NumField() {
+			to.WriteString(t.Field(i).Name + " ")
+			forms(to, t.Field(i).Type, seen)
+		}
+	}
 }
 
 type reader struct{ data []byte }
@@ -112,7 +148,7 @@ type reader struct{ data []byte }
 func (r *reader) number() (uint64, error) {
 	n, size := binary.Uvarint(r.data)
 	if size <= 0 {
-		return 0, errDamaged
+		return 0, ErrDamaged
 	}
 	r.data = r.data[size:]
 	return n, nil
@@ -120,7 +156,7 @@ func (r *reader) number() (uint64, error) {
 
 func (r *reader) take(n uint64) ([]byte, error) {
 	if n > uint64(len(r.data)) {
-		return nil, errDamaged
+		return nil, ErrDamaged
 	}
 	text := r.data[:n]
 	r.data = r.data[n:]
@@ -153,7 +189,7 @@ func (r *reader) read(v reflect.Value) error {
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
 		n, size := binary.Varint(r.data)
 		if size <= 0 || v.OverflowInt(n) {
-			return errDamaged
+			return ErrDamaged
 		}
 		r.data = r.data[size:]
 		v.SetInt(n)
@@ -161,7 +197,7 @@ func (r *reader) read(v reflect.Value) error {
 	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
 		n, err := r.number()
 		if err != nil || v.OverflowUint(n) {
-			return errDamaged
+			return ErrDamaged
 		}
 		v.SetUint(n)
 		return nil
@@ -195,7 +231,7 @@ func (r *reader) read(v reflect.Value) error {
 			return err
 		}
 		if n--; n > uint64(len(r.data)) {
-			return errDamaged
+			return ErrDamaged
 		}
 		if v.Kind() == reflect.Map {
 			return r.entries(v, n)

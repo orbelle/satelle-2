@@ -33,13 +33,18 @@ func (p part) To(page int) string {
 }
 
 func cut[T any](list []T, size int, query url.Values, name string) ([]T, part) {
+	from, to, p := cutAt(len(list), size, query, name)
+	return list[from:to], p
+}
+
+func cutAt(count, size int, query url.Values, name string) (from, to int, p part) {
 	page, _ := strconv.Atoi(query.Get(name))
-	page = min(max(page, 1), max(1, (len(list)+size-1)/size))
-	p := part{Count: len(list), Number: page, Newer: page - 1, name: name, query: query}
-	if page*size < len(list) {
+	page = min(max(page, 1), max(1, (count+size-1)/size))
+	p = part{Count: count, Number: page, Newer: page - 1, name: name, query: query}
+	if page*size < count {
 		p.Older = page + 1
 	}
-	return list[(page-1)*size : min(page*size, len(list))], p
+	return (page - 1) * size, min(page*size, count), p
 }
 
 func (t told) Stands(i int) bool { return i == len(t.Way)-1 }
@@ -116,16 +121,16 @@ type entry struct {
 }
 
 func story(k *kept, r *http.Request) (string, any, bool) {
-	it := k.state.Items[r.PathValue("item")]
+	it := k.item(r.PathValue("item"))
 	if it == nil {
 		return "", nil, false
 	}
-	t := told{Item: it, Mark: k.mark(it), Way: k.ways[it.ID], Last: it.Last.Reason, Criteria: k.applied.Criteria(*it), typed: typed(r), answer: k.answer(it), Spoken: exchangeOf(it)}
+	t := told{Item: it, Mark: k.mark(it), Way: k.side(it.ID).ways, Last: it.Last.Reason, Criteria: k.applied.Criteria(*it), typed: typed(r), answer: k.answer(it), Spoken: exchangeOf(it)}
 	if t.Judged = aStory(it) && k.finished(it); t.Judged {
 		t.Lacks = missing(k.breaches(it))
 	}
 	for _, id := range it.From {
-		if from := k.state.Items[id]; from != nil && k.applied.Inbox().Holds(from) {
+		if from := k.item(id); from != nil && k.applied.Inbox().Holds(from) {
 			t.Asked = append(t.Asked, from)
 		}
 	}
@@ -152,7 +157,7 @@ func story(k *kept, r *http.Request) (string, any, bool) {
 	}
 	slices.Sort(names)
 	for _, key := range slices.Compact(names) {
-		j := k.judges[it.ID][key]
+		j := k.side(it.ID).judges[key]
 		o := it.Results[key]
 		g := gate{strings.TrimSuffix(key, "#0"), j.Who, string(o.Verdict), o.Says(), j.At}
 		if open, ok := it.Open[key]; ok {
@@ -160,7 +165,7 @@ func story(k *kept, r *http.Request) (string, any, bool) {
 		}
 		t.Gates = append(t.Gates, g)
 	}
-	log := slices.Clone(k.log[it.ID])
+	log := slices.Clone(k.side(it.ID).log)
 	slices.Reverse(log)
 	q := r.URL.Query()
 	t.Carries, t.Carried = cut(it.Carries, some, q, "carried")

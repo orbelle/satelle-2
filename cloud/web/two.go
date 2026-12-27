@@ -346,7 +346,7 @@ func (t *toolbox) read(ctx context.Context, args json.RawMessage) (answer, error
 				return answer{}, wrong("wait and after need parts: name what to look for. The parts are %s.", strings.Join(partNames(), ", "))
 			}
 			a, err := t.pages.Factories(ctx, q.Page)
-			return answer{notice, a.Page, a.Data}, err
+			return answer{noticed(a), a.Page, a.Data}, err
 		}
 		q.Parts = map[string]json.RawMessage{"overview": json.RawMessage(`{}`)}
 	}
@@ -542,5 +542,5 @@ func (t *toolbox) do(ctx context.Context, args json.RawMessage) (answer, error) 
 	}
 	whole, _ := json.Marshal(fields)
 	a, err := o.call(ctx, whole)
-	return answer{notice, a.Page, a.Data}, err
+	return answer{noticed(a), a.Page, a.Data}, err
 }

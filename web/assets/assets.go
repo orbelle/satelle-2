@@ -190,9 +190,10 @@ type Choice struct {
 }
 
 type Stand struct {
-	Fault  bool
-	Active bool
-	Waits  int
+	Fault   bool
+	Reading bool
+	Active  bool
+	Waits   int
 }
 
 func (s Stand) Says() string {
