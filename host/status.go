@@ -322,6 +322,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 	lost, trials := map[string]engine.Item{}, map[string]Line{}
 	hosts, here := f.machines(c, joined)
 	there, gone := f.fleet(joined)
+	serve := f.there(serving)
 	var named []string
 	running := f.inForce(c)
 	var parallel engine.Parallel
@@ -413,7 +414,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		}
 		s.loads(applied.Sets[applied.Current].Groups, state)
 		s.Settings = unusual(running)
-		s.Schedules = f.onMachines(engine.Schedules(applied, state, time.Now(), there, gone), applied, state, hosts)
+		s.Schedules = f.onMachines(engine.Schedules(applied, state, time.Now(), there, gone), applied, state, hosts, serve)
 		for _, e := range slices.Concat(engine.Failures(applied, state, away), engine.StuckTrials(applied, state, time.Now())) {
 			s.Orchestrator = append(s.Orchestrator, Line{Item: e.ID, Step: e.Step, What: e.What, Since: &e.Since})
 		}
@@ -464,7 +465,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		default:
 			room, full = f.obstacle(ctx, a)
 			if a.Kind == engine.KindCheck {
-				answers[pieceOf(a)] = cmp.Or(f.canRun(cloud.Host{This: true}).lacks(a.ForRole), f.checkHolds())
+				answers[pieceOf(a)] = cmp.Or(f.lacksRole(a, cloud.Host{This: true}, true), f.checkHolds())
 			}
 			if room == "" && serving && a.Works() && a.Gate == "" {
 				if room, err = f.lapsed(a.Item); err != nil {
@@ -719,7 +720,7 @@ func (f *Factory) obstacle(ctx context.Context, a engine.Action) (why string, fu
 	if why := f.paced(c, a); why != "" {
 		return why, true
 	}
-	if why := f.canRun(cloud.Host{This: true}).lacks(a.ForRole); why != "" {
+	if why := f.lacksRole(a, cloud.Host{This: true}, true); why != "" {
 		return why, false
 	}
 	name, why := f.doneAlone(ctx, a)

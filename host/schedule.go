@@ -106,8 +106,8 @@ func hostname() string {
 	return name
 }
 
-func (f *Factory) onMachines(rows []engine.Scheduled, applied engine.Applied, state engine.State, hosts []cloud.Host) []engine.Scheduled {
-	rows = f.whereItRuns(rows, applied, hosts)
+func (f *Factory) onMachines(rows []engine.Scheduled, applied engine.Applied, state engine.State, hosts, there []cloud.Host) []engine.Scheduled {
+	rows = f.whereItRuns(rows, applied, hosts, there)
 	for i, r := range rows {
 		if r.Machine == "" {
 			continue
@@ -121,7 +121,7 @@ func (f *Factory) onMachines(rows []engine.Scheduled, applied engine.Applied, st
 	return rows
 }
 
-func (f *Factory) whereItRuns(rows []engine.Scheduled, applied engine.Applied, hosts []cloud.Host) (kept []engine.Scheduled) {
+func (f *Factory) whereItRuns(rows []engine.Scheduled, applied engine.Applied, hosts, there []cloud.Host) (kept []engine.Scheduled) {
 	for i, r := range rows {
 		if r.Machine == "" || r.Running != nil || f.lacksRoleOf(applied, r.Name, f.hostOf(r.Machine, hosts)) == "" {
 			kept = append(kept, r)
@@ -130,6 +130,17 @@ func (f *Factory) whereItRuns(rows []engine.Scheduled, applied engine.Applied, h
 		last := i == len(rows)-1 || rows[i+1].Name != r.Name
 		if last && !slices.ContainsFunc(kept, func(k engine.Scheduled) bool { return k.Name == r.Name }) {
 			kept = append(kept, engine.Scheduled{Name: r.Name, Workflow: r.Workflow, When: r.When, On: r.On, Held: r.Held})
+		}
+	}
+	for i, r := range kept {
+		roles, byWorkflow := applied.RolesWith(r.Workflow)
+		if !byWorkflow || r.On != engine.OnMachine || r.Running != nil {
+			continue
+		}
+		if r.Machine == "" || !slices.ContainsFunc(there, func(h cloud.Host) bool {
+			return (h.TakesAny() || !f.role.many()) && f.lacksRoleOf(applied, r.Name, h) == ""
+		}) {
+			kept[i].Waits = waitsFor(r.Workflow, roles)
 		}
 	}
 	return kept

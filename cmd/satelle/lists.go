@@ -1293,6 +1293,8 @@ func timetable(schedules []engine.Scheduled, now time.Time) (rows [][]string) {
 		switch {
 		case s.Held != nil:
 			next = "on hold by " + s.Held.By + ": " + s.Held.Reason
+		case s.Waits != "":
+			next = s.Waits
 		case s.Due(now):
 			next = "due now"
 		case !s.Next.IsZero():

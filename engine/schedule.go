@@ -393,6 +393,7 @@ type Scheduled struct {
 	Last     *Run      `json:",omitempty"`
 	Next     time.Time `json:",omitzero"`
 	Held     *Pause    `json:",omitempty"`
+	Waits    string    `json:",omitempty"`
 }
 
 func (s Scheduled) Due(now time.Time) bool {

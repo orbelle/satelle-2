@@ -88,6 +88,106 @@ func TestAMachineThatCanRunSomeRolesGetsOnlyTheirWork(t *testing.T) {
 	w.goes("a step beside a machine that names a role", engine.Action{Item: "sto_1", Step: "first", Kind: engine.KindCommand}, "host 1", "")
 }
 
+const roleTable = "[can_run.roles]\norchestrator = []\nscribe = [\"small\"]\nsmith = [\"tidy\"]\n"
+
+func workOf(id, workflow string) map[string]engine.Action {
+	step := engine.Action{Item: id, Workflow: workflow, Step: "first", Kind: engine.KindCommand}
+	gate, check := step, step
+	gate.Gate, check.Gate, check.Kind = "seen", "asked", engine.KindCheck
+	return map[string]engine.Action{"a step": step, "a gate": gate, "a look for an answer": check}
+}
+
+func TestAMachineGetsTheWorkOfTheWorkflowsOfItsRoles(t *testing.T) {
+	t.Parallel()
+	w := newSmall(t)
+	w.put(map[string]string{"workflows/rules.toml": roleTable + onlyRule, "workflows/tidy.toml": strings.Replace(tidy, "command = \"tidy\"", "command = \"small\"", 1) + "on = \"machine\"\n",
+		machinesFile: "max_stories = 9\n[machines.nuc]\ncan_run = [\"orchestrator\"]\n[machines.attic]\ncan_run = [\"scribe\"]\n[machines.barn]\ncan_run = [\"smith\"]\n"})
+	must(t, w.Book.Create("sto_1", engine.Created{Title: "one", Repository: "child"}, ann))
+	goes := func(when, workflow, want, because string) {
+		t.Helper()
+		for what, a := range workOf("sto_1", workflow) {
+			w.goes(when+": "+what+" of "+workflow, a, want, because)
+		}
+	}
+	says := func(roles ...string) offer { return offer{Items: 9, CanRun: roles} }
+
+	w.joinedBy(map[string]offer{"attic": says(), "barn": says()})
+	goes("roles from the file", "small", "host 2", "")
+	goes("roles from the file", "tidy", "host 3", "")
+	w.joinedBy(map[string]offer{"attic": says("smith")})
+	goes("the file before what the machine said", "tidy", "", "m1: it can run orchestrator, and workflow tidy is for smith; m2: it can run scribe, and workflow tidy is for smith")
+	w.joinedBy(map[string]offer{"box": says("smith")})
+	goes("a role from the start", "tidy", "host 2", "")
+	goes("a role from the start", "small", "", "m2: it can run smith, and workflow small is for scribe")
+	w.joinedBy(map[string]offer{"box": says("scribe", "smith")})
+	goes("both roles", "small", "host 2", "")
+	goes("both roles", "tidy", "host 2", "")
+	w.joinedBy(map[string]offer{"box": says()})
+	goes("no role", "small", "host 2", "")
+	goes("no role", "tidy", "host 2", "")
+	w.joinedBy(map[string]offer{"box": says("scribe", "smth")})
+	goes("a role that is not listed", "small", "", "m2: SATELLE_CAN_RUN names role smth, which the workflows do not list")
+
+	by := engine.Actor{Name: "session", Kind: ledger.KindAgent, Roles: []string{engine.Orchestrator}}
+	w.joinedBy(map[string]offer{"attic": says(), "barn": says(), "box": says()})
+	must(t, w.setJoined(func(*joined) *joined {
+		return &joined{Server: "http://127.0.0.1:1", Name: "trial", Hosts: w.role.known()}
+	}))
+	_, err := w.StartSchedule("tidy", "attic", by)
+	holds(t, err, "no run of schedule tidy starts: attic: it can run scribe, and workflow tidy is for smith")
+	ids, err := w.StartSchedule("tidy", "", by)
+	must(t, err)
+	var on []string
+	for _, id := range ids {
+		on = append(on, w.runOf(id).Machine)
+	}
+	if !slices.Equal(on, []string{"host 3", "host 4"}) {
+		t.Errorf("a schedule for each machine runs on %q", on)
+	}
+	for who, want := range map[string]bool{"host 1": false, "host 2": false, "host 3": true, "host 4": true} {
+		if got := w.runsSchedule("tidy", who); got != want {
+			t.Errorf("%s has a run of its own when the time comes: %v", who, got)
+		}
+	}
+}
+
+func TestThePrimeDoesWhatOnlyItMayDoWhateverItsRolesAre(t *testing.T) {
+	t.Parallel()
+	w := newSmall(t)
+	for name, text := range map[string]string{machinesFile: "max_stories = 9\n", "workflows/tidy.toml": strings.Replace(tidy, "\"tidy\"\npass", "\"small\"\npass", 1) + "on = \"factory\"\n", "workflows/rules.toml": roleTable + onlyRule} {
+		write(t, filepath.Join(w.Root, folder, name), text)
+	}
+	w.config(smallApplies)
+	_, err := w.Apply(t.Context(), Caller{Actor: ann}, asFirst)
+	must(t, err)
+	must(t, w.Book.Create("sto_1", engine.Created{Title: "one", Repository: "child"}, ann))
+	must(t, w.Book.Create("sto_bare", engine.Created{Title: "no repository"}, ann))
+	w.checkPasses()
+	ordinary := workOf("sto_1", "small")
+	prime, look, applies := ordinary["a step"], ordinary["a gate"], ordinary["a step"]
+	prime.Prime, look.Look, applies.Command = true, &engine.Looking{}, "small"
+	bare := workOf("sto_bare", "small")
+	only := map[string]engine.Action{"a step with prime": prime, "the gate of look": look, "what applies the substrate": applies,
+		"a step without a repository": bare["a step"], "a gate without a repository": bare["a gate"]}
+	for role, because := range map[string]string{"smith": "it can run smith, and workflow small is for scribe", "smth": "SATELLE_CAN_RUN names role smth"} {
+		w.begun.CanRun = []string{role}
+		w.role.know(nil)
+		for what, a := range only {
+			w.goes(what+" alone with "+role, a, w.me(), "")
+		}
+		for what, a := range ordinary {
+			w.goes(what+" alone with "+role, a, "", because)
+		}
+		w.joinedBy(map[string]offer{"attic": {Items: 9, CanRun: []string{"scribe"}}})
+		for what, a := range only {
+			w.goes(what+" beside another machine with "+role, a, "host 1", "")
+		}
+		for what, a := range ordinary {
+			w.goes(what+" beside another machine with "+role, a, "host 2", "")
+		}
+	}
+}
+
 func (w *trial) appliedByAnEarlierRelease(name, text string) {
 	w.t.Helper()
 	var set engine.Set

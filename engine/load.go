@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -35,12 +36,15 @@ type file struct {
 	Workflows  *Rules
 	Depends    *Depends
 	Epics      *Epics
-	CanRun     *CanRun `toml:"can_run"`
-	Groups     []Group
-	Waiting    *Waiting
-	Requests   *Requests
-	Criteria   *Criteria
-	Inbox      *Inbox
+	CanRun     *struct {
+		Roles   any
+		Default string
+	} `toml:"can_run"`
+	Groups   []Group
+	Waiting  *Waiting
+	Requests *Requests
+	Criteria *Criteria
+	Inbox    *Inbox
 }
 
 type UnknownKey string
@@ -154,7 +158,9 @@ func (s *Set) add(name string) error {
 	}
 	if f.CanRun != nil {
 		once("table can_run")
-		s.CanRun = f.CanRun
+		if s.CanRun, err = canRun(f.CanRun.Roles, f.CanRun.Default); err != nil {
+			return err
+		}
 	}
 	if f.Waiting != nil {
 		once("table waiting")
@@ -174,6 +180,38 @@ func (s *Set) add(name string) error {
 	}
 	s.Groups = append(s.Groups, f.Groups...)
 	return twice
+}
+
+func canRun(roles any, standard string) (*CanRun, error) {
+	c := &CanRun{Default: standard}
+	table, ok := roles.(map[string]any)
+	if !ok {
+		if roles == nil {
+			return c, nil
+		}
+		if c.Roles, ok = namesIn(roles); !ok {
+			return nil, errors.New("can_run: roles is neither a list of names nor a table that gives each role its workflows")
+		}
+		return c, nil
+	}
+	c.Workflows = map[string][]string{}
+	for _, role := range slices.Sorted(maps.Keys(table)) {
+		if c.Workflows[role], ok = namesIn(table[role]); !ok {
+			return nil, fmt.Errorf("can_run.roles.%s is not a list of workflows", role)
+		}
+		c.Roles = append(c.Roles, role)
+	}
+	return c, nil
+}
+
+func namesIn(of any) (list []string, ok bool) {
+	entries, ok := of.([]any)
+	list = []string{}
+	for _, e := range entries {
+		name, is := e.(string)
+		list, ok = append(list, name), ok && is
+	}
+	return list, ok
 }
 
 func (f file) workflow() (Workflow, error) {

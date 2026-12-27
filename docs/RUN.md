@@ -398,8 +398,9 @@ says it without the question, as a script has to:
 - The view of a machine that has joined names the account in Signed in by and has the word
   of `satelle join` at Does. It says at Orchestrator whether the machine is the orchestrator
   now, can become it or cannot, and at Can run whether its roles come from `machines.toml`
-  or from its start, where `machines.toml` goes first. A machine with a role that the
-  workflows do not list gets no work, and Can run names that role.
+  or from its start, where `machines.toml` goes first. A machine with a role that is not in
+  `can_run.roles` gets no work, but for what only the prime may do while it is prime, and
+  Can run names that role.
 - An orchestrator session is not one of the four. It is an agent in the shell
   of a person, with the right `change`, and works from any machine that has joined. It
   may also [change how much runs](#change-how-much-runs).
@@ -2315,7 +2316,7 @@ package is private: sign in to `ghcr.io` with a GitHub token that has
 | `SATELLE_SERVER` | The address of the server. |
 | `SATELLE_FACTORY_URL` | The git address of the factory. It holds no sign-in. |
 | `SATELLE_AGENT_SIGNIN_KEY` | The private half of a key of `satelle key new NAME --work --factory FACTORY --to COMMAND`, which signs machines in only to work for that factory. [A container that leads](#a-container-that-leads) needs another key. Without it the worker does not start. |
-| `SATELLE_CAN_RUN` | Optional: the roles that the machine [can run](#what-a-worker-can-run), with commas between them, such as `tester,worker`. It then gets only their work. With `orchestrator` among them it can [lead](#a-container-that-leads). Without it, or with an empty text, it can run every role, and hands the role of prime back. A text that names no role, such as `,`, ends the start. What `machines.toml` says for the machine goes before it. Releases up to 2.3.272 do not know it. |
+| `SATELLE_CAN_RUN` | Optional: the roles that the machine [can run](#what-a-worker-can-run), with commas between them, such as `tester,builder`. It then gets only the work of the workflows that these roles list. With `orchestrator` among them it can [lead](#a-container-that-leads). Without it, or with an empty text, it can run every workflow, and hands the role of prime back. A text that names no role, such as `,`, ends the start. What `machines.toml` says for the machine goes before it. Releases up to 2.3.272 do not know it. |
 | `SATELLE_GIT_TOKEN` | Optional: the token for git over https. It is [not needed](#without-a-git-token) for a factory that is connected to GitHub. Satelle gives it to git, in its own calls and in the commands of steps and gates, also when the factory names secrets. The machine needs no credential helper for it. Where it has one, the token goes before it. The worker signs `gh` in with it in the commands of steps and gates too. It goes only to the host of `SATELLE_FACTORY_URL`, and never over plain http. A secret of the step or gate that signs `gh` in goes before it. One that is given is used until it ends, and the server is not asked for another: then start the container again with a new one. It must be able to push to each repository: with one that may only read the [machine check](#check-a-machine) fails and the worker gets no work. |
 | `SATELLE_MACHINE_TYPE` | Optional: `dedicated` when the machine only processes stories, so that it [may be loaded to the full](SUBSTRATE.md#how-many-items-a-machine-takes), or `balanced`. `off` and an empty text mean `balanced`, which it is without the variable too. Anything else ends the start. A running setting and `machines.toml` go before it. |
 | `SATELLE_HEALTH_PORT` | Optional: the port, from 1 to 65535, on which the worker answers [whether it is well](#whether-a-worker-is-well). Without it the worker listens on nothing. |
@@ -2339,8 +2340,8 @@ package is private: sign in to `ghcr.io` with a GitHub token that has
 
 ### What a worker can run
 
-A factory can [list its roles](SUBSTRATE.md#which-machine-a-step-goes-to), and a
-worker can be kept for some of them:
+A factory can [give each role a list of workflows](SUBSTRATE.md#which-machine-a-step-goes-to),
+and a worker can be kept for some of these roles:
 
 ```sh
 docker run --detach --stop-timeout 30 --env SATELLE_CAN_RUN=tester \
@@ -2349,17 +2350,21 @@ docker run --detach --stop-timeout 30 --env SATELLE_CAN_RUN=tester \
   --env SATELLE_AGENT_SIGNIN_KEY --env SATELLE_GIT_TOKEN ghcr.io/orbelle/satelle-2-worker:COMMIT
 ```
 
-- It gets only steps and gates of its roles. The list is in the workflow files, and
-  `machines.NAME.can_run` in `machines.toml` goes before the variable.
+- It gets only the work of the workflows that its roles list, with all their steps and
+  gates. The lists are in the workflow files, and `machines.NAME.can_run` in
+  `machines.toml` goes before the variable.
 - Without `orchestrator` among its roles it hands the role of prime back. With it, it
   can be prime when its key may lead.
-- When it names a role that is not in the list it gets no work, and `satelle status`
-  says which role that is. The start does not end, because the list is known only
-  after the join.
+- When it names a role that is not in the table `can_run.roles` it gets no work, but for
+  what only the prime may do while it is prime. `satelle status` says which role that is.
+  The start does not end, because the roles are known only after the join.
 - Releases up to 2.3.272 do not know the variable. The first one that does is the
   first whose `satelle status` calls the machine that hands out the work
   orchestrator. A factory or a script from before roles changes as in
   [From labels to can_run](SUBSTRATE.md#from-labels-to-can_run).
+- Releases up to 2.3.290 know only roles that steps and gates name. From which release on
+  a role can list workflows, and how a factory changes, is in
+  [From one role for a step to lists of workflows](SUBSTRATE.md#from-one-role-for-a-step-to-lists-of-workflows).
 
 ### Without a git token
 
@@ -2382,17 +2387,17 @@ A container can be the prime of its factory, so that a factory runs where there
 are only containers:
 
 ```sh
-docker run --detach --stop-timeout 30 --env SATELLE_CAN_RUN=orchestrator,worker \
+docker run --detach --stop-timeout 30 --env SATELLE_CAN_RUN=orchestrator,builder \
   --env SATELLE_SERVER=https://satelle.example \
   --env SATELLE_FACTORY_URL=https://git.example.com/team/factory.git \
   --env SATELLE_AGENT_SIGNIN_KEY --env SATELLE_GIT_TOKEN ghcr.io/orbelle/satelle-2-worker:COMMIT
 ```
 
-- `orchestrator` lets it lead, and `worker` stands for the other roles that it shall
-  take. The [list of the factory](SUBSTRATE.md#which-machine-a-step-goes-to) must have
-  each of them, or the container gets no work.
+- `orchestrator` lets it lead, and `builder` stands for the other roles that it shall
+  take. The [roles of the factory](SUBSTRATE.md#which-machine-a-step-goes-to) must have
+  each of them, or the container gets only what the prime alone may do.
   `SATELLE_CAN_RUN=orchestrator` alone gives a container that hands work out and takes
-  none of the other roles.
+  only the work of the workflows that `orchestrator` lists, and what only the prime may do.
 - Before the first one, apply the factory on the machine of a person, join it there
   with `satelle join --as lead`, and let it serve until `satelle status` says
   `0 events still to be sent`. Then end it there, or that machine stays prime. A
@@ -2527,16 +2532,16 @@ properties:
   [What a machine needs](MACHINES.md#what-a-machine-needs), so watch the first stories.
 
 A step that needs docker cannot run where the service gives none. Azure Container
-Apps gives none, because it allows no privileged container. A role of such a step
-keeps it away from there:
+Apps gives none, because it allows no privileged container. A role for the workflow
+of such a step keeps it away from there:
 
-- A step or gate that needs docker names a role of its own, such as `docker`, from
-  the list `can_run.roles`. The machines with docker have that role in their
-  `can_run`, beside the others that they shall take.
+- A workflow with a step or gate that needs docker stands only in a role of its own,
+  such as `docker`, in `can_run.roles`. The machines with docker have that role in
+  their `can_run`, beside the others that they shall take.
 - A container without docker is started with `SATELLE_CAN_RUN` that names only the
-  other roles. Without the variable it would take every role.
-- A gate that names no role needs that of its step. One that needs docker, at a step
-  that does not, names the role itself.
+  other roles. Without the variable it would take the work of every workflow.
+- A role holds for the whole workflow. So where one gate needs docker, all steps and
+  gates of its workflow run on machines with docker.
 
 Any other step that needs something special, such as a sign-in of a person, names a
 role for it in the same way. See

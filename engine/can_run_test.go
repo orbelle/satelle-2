@@ -187,6 +187,60 @@ func TestCheckRefusesARoleThatTheListDoesNotHold(t *testing.T) {
 	}
 }
 
+const roleTable = "[can_run.roles]\norchestrator = []\nsmith = [\"small\"]\nscribe = [\"small\"]\n"
+
+var plainRoles = strings.NewReplacer("role = \"builder\"\n", "", "role = \"tester\"\n", "").Replace(roleFlow)
+
+func TestAWorkflowCanStandInSeveralRoles(t *testing.T) {
+	t.Parallel()
+	set := withRoles(t, "table", plainRoles+roleTable)
+	if notes, err := Check(set); err != nil || len(notes) != 0 {
+		t.Fatalf("check says %v, with the notes %q", err, notes)
+	}
+	applied, _ := newWorld(t, set).fold()
+	for workflow, want := range map[string][]string{"small": {"scribe", "smith"}, "gone": nil} {
+		if got, byWorkflow := applied.RolesWith(workflow); !byWorkflow || !slices.Equal(got, want) {
+			t.Errorf("workflow %s is in the roles %q, and not %q: %v", workflow, got, want, byWorkflow)
+		}
+	}
+}
+
+func TestCheckRefusesRolesThatDoNotFitTheWorkflows(t *testing.T) {
+	t.Parallel()
+	const beside = " stands beside roles that list workflows: take it out"
+	for name, c := range map[string]struct {
+		text     string
+		machines map[string][]string
+		want     string
+	}{
+		"a workflow that is not there": {plainRoles + roleTable + "judge = [\"smal\"]\n", nil, "can_run: role judge lists workflow \"smal\", which is not there"},
+		"a workflow in no role":        {plainRoles + "[can_run.roles]\nsmith = []\n", nil, "workflow small is in no role of can_run.roles"},
+		"a default":                    {plainRoles + "[can_run]\ndefault = \"smith\"\n" + roleTable, nil, "can_run: default" + beside},
+		"a role at a step":             {strings.Replace(plainRoles, "command = \"work\"\n", "command = \"work\"\nrole = \"smith\"\n", 1) + roleTable, nil, "workflow small, step first: role" + beside},
+		"a role at a gate":             {strings.Replace(plainRoles, "[gates.own]\n", "[gates.own]\nrole = \"judge\"\n", 1) + roleTable, nil, "gate own: role" + beside},
+		"a machine":                    {plainRoles + roleTable, map[string][]string{"nuc": {"smith", "smth"}}, "machines.nuc.can_run names \"smth\", which is not in the list can_run.roles of the workflows"},
+		"no role":                      {plainRoles + "[can_run.roles]\n", nil, "can_run: roles names no role\nworkflow small is in no role of can_run.roles"},
+		"a role of two words":          {plainRoles + roleTable + "\"a b\" = []\n", nil, "can_run: roles names \"a b\", and a role is one word without a comma"},
+	} {
+		set := withRoles(t, "", c.text)
+		set.MachinesRun = c.machines
+		if _, err := Check(set); err == nil || err.Error() != c.want {
+			t.Errorf("%s: %v, and not %q", name, err, c.want)
+		}
+	}
+	const neither = "can_run: roles is neither a list of names nor a table that gives each role its workflows"
+	for roles, want := range map[string]string{
+		"roles = \"smith\"":               neither,
+		"roles = [\"smith\", 1]":          neither,
+		"roles = {smith = \"small\"}":     "can_run.roles.smith is not a list of workflows",
+		"roles = {smith = [[\"small\"]]}": "can_run.roles.smith is not a list of workflows",
+	} {
+		if _, err := Load(rolesIn(t, plainRoles+"[can_run]\n"+roles+"\n")); err == nil || err.Error() != "small.toml: "+want {
+			t.Errorf("%s: %v, and not %q", roles, err, want)
+		}
+	}
+}
+
 func TestLoadNamesCanRunForAKeyThatItTakesThePlaceOf(t *testing.T) {
 	t.Parallel()
 	const own = "\n[gates.own]\n"
@@ -240,6 +294,9 @@ func TestAFactoryWithoutRolesKeepsItsVersion(t *testing.T) {
 	}
 	was := set.Version()
 	set.CanRun, set.MachinesRun = &CanRun{Roles: []string{"worker"}, Default: "worker"}, map[string][]string{"nuc": {"worker"}}
+	if text, err := json.Marshal(set.CanRun); err != nil || string(text) != `{"Roles":["worker"],"Default":"worker"}` {
+		t.Errorf("a list of names makes the version of %s: %v", text, err)
+	}
 	for name, g := range set.Gates {
 		g.Role = "worker"
 		set.Gates[name] = g
