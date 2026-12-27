@@ -599,7 +599,9 @@ func TestThePageRestsWhileNobodyIsAtIt(t *testing.T) {
 		d.is(what+": just before the minute is over", usual)
 		asks(what, time.Millisecond, "")
 		d.is(what+": once the minute is over", pause)
-		asks(what+": while it rests", 10*time.Minute, "")
+		for range 10 {
+			asks(what+": while it rests", time.Minute, "")
+		}
 	}
 	const frames = "new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))"
 	touch := func() { d.Run("document.body.dispatchEvent(new Event('touchstart', {bubbles: true}))", nil) }
