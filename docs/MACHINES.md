@@ -90,8 +90,8 @@ What one factory needs beyond this stays in that factory, and is not listed here
 - **The programs of `secrets.NAME.command`**, with a sign-in of their own where they need one. A machine on which one gives
   nothing gets no step and no gate that names this secret.
 - **What the scripts call and no file of the factory names**, such as docker, a browser, a database or an address. Where
-  every machine must have it, the script of `machine.check` looks for it. Where only some have it, the step or gate names a
-  role that only these can run. See [Which machine a step goes to](SUBSTRATE.md#which-machine-a-step-goes-to).
+  every machine must have it, the script of `machine.check` looks for it. Where only some have it, the workflow that calls
+  it stands only in a role that these have. See [Which machine a step goes to](SUBSTRATE.md#which-machine-a-step-goes-to).
 - **A load that can be read.** Satelle reads it in `/proc`, so on Linux alone. A measure that cannot be read does not
   count, so where none can, no limit holds the machine back. Give such a machine a number with `max_stories`, or it takes
   one more each time that all its places have been taken for a while. See
@@ -207,10 +207,18 @@ Change one thing, and watch it for a day before the next.
 
    Without the file the factory that allows the most decides for all. See
    [Several factories on one machine](SUBSTRATE.md#several-factories-on-one-machine).
-5. **What each machine can run.** A file of `.satelle/workflows` lists the roles of the factory in `can_run.roles`, and a
-   step or a gate names the one that it needs, with `steps.NAME.role` or `gates.NAME.role`. `machines.NAME.can_run` in
-   `machines.toml` gives a machine one or more of them, and then it gets only their work. So a machine can be kept for
-   tests:
+5. **What each machine can run.** A file of `.satelle/workflows` gives each role of the factory the list of its workflows,
+   in `can_run.roles`:
+
+   ```toml
+   [can_run.roles]
+   orchestrator = ["request"]
+   builder = ["delivery", "infra"]
+   tester = ["measure"]
+   ```
+
+   `machines.NAME.can_run` in `machines.toml` gives a machine one or more of these roles. It then gets only the work of their
+   workflows, with all steps and gates. So a machine can be kept for one workflow:
 
    ```toml
    [machines.nuc]
@@ -218,12 +226,14 @@ Change one thing, and watch it for a day before the next.
    ```
 
    A machine that a script starts has no name beforehand, so it says its roles itself: start its worker with
-   `SATELLE_CAN_RUN=tester`. A machine without either gets the work of every role. One whose roles lack `orchestrator`
-   hands the role of prime back. Releases up to 2.3.272 cannot read these keys and do not know the variable. The first one
-   that has them is the first whose `satelle status` calls the machine that hands out the work orchestrator. Update every
-   machine and the server first, and only then write them. See
-   [Which machine a step goes to](SUBSTRATE.md#which-machine-a-step-goes-to). A factory that still says it with
-   labels changes as in [From labels to can_run](SUBSTRATE.md#from-labels-to-can_run).
+   `SATELLE_CAN_RUN=tester`. A machine without either gets the work of every workflow. One whose roles lack `orchestrator`
+   hands the role of prime back. What only the prime may do it does whatever its roles are. Releases up to 2.3.290 cannot
+   read roles that list workflows. The first one that can is the first whose `satelle help` says at `check` that each
+   workflow has to be in a role. Update every machine and the server first, and only then write them. See
+   [Which machine a step goes to](SUBSTRATE.md#which-machine-a-step-goes-to). A factory that still names a role
+   with `steps.NAME.role` or `gates.NAME.role` changes as in
+   [From one role for a step to lists of workflows](SUBSTRATE.md#from-one-role-for-a-step-to-lists-of-workflows), and one
+   that still says it with labels as in [From labels to can_run](SUBSTRATE.md#from-labels-to-can_run).
 
 ## How a busy machine shows
 

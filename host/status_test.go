@@ -14,6 +14,7 @@ import (
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
+	"github.com/orbelle/satelle/v2/staff"
 )
 
 const placesFlow = `name = "small"
@@ -179,6 +180,96 @@ func TestStatusNamesTheRoleThatNoMachineThereCanRun(t *testing.T) {
 	among(false, "worker")
 	const unled = "is due, and no machine is the orchestrator now"
 	says("with no machine in the lead", map[string][]string{"sto_gates": {unled, unled}, "sto_plain": {unled}})
+}
+
+func TestStatusNamesTheRolesThatHaveTheWorkflowOfWaitingWork(t *testing.T) {
+	t.Parallel()
+	w := newSmall(t)
+	const last = "pass = \"last\"\n[steps.last]\nend = true\n"
+	const table = "[can_run.roles]\norchestrator = []\njudge = [\"tidy\"]\nscribe = [\"small\", \"asked\", \"gated\", \"tidy\"]\nsmith = [\"small\", \"asked\", \"gated\"%s]\n[gates.one]\ncommand = \"small\"\n[gates.asked]\nask = \"small\"\nanswer = \"small\"\n" + onlyRule
+	w.put(map[string]string{
+		machinesFile:           "max_stories = 9\n",
+		"workflows/gated.toml": "name = \"gated\"\nstart = \"first\"\n[steps.first]\ngates = [\"one\"]\n" + last,
+		"workflows/asked.toml": "name = \"asked\"\nstart = \"first\"\n[steps.first]\ngates = [\"asked\"]\n" + last,
+		"workflows/left.toml":  "name = \"left\"\nstart = \"first\"\n[steps.first]\ncommand = \"small\"\n" + last,
+		"workflows/tidy.toml":  strings.Replace(tidy, "command = \"tidy\"", "command = \"small\"", 1) + "on = \"machine\"\n",
+		"workflows/rules.toml": fmt.Sprintf(table, ", \"left\"")})
+	raised := func(id, workflow string) {
+		t.Helper()
+		must(t, w.Book.Create(id, engine.Created{Title: id, Repository: "child", Workflow: workflow}, ann))
+		_, err := w.made(t.Context(), id)
+		must(t, err)
+		w.recorded(id)
+	}
+	raised("sto_left", "left")
+	must(t, os.Remove(filepath.Join(w.Root, folder, "workflows", "left.toml")))
+	w.put(map[string]string{"workflows/rules.toml": fmt.Sprintf(table, "")})
+	raised("sto_step", "small")
+	raised("sto_gate", "gated")
+	raised("sto_asked", "asked")
+	must(t, w.Book.Create("sto_bare", engine.Created{Title: "no repository", Workflow: "small"}, ann))
+	ask := w.begin("sto_asked", worker)
+	must(t, w.Book.Finish(ask.Answer(engine.Passed, ""), satelle))
+
+	says := func(when, schedule string) {
+		t.Helper()
+		s, err := w.Status(t.Context())
+		must(t, err)
+		const both = "waits for a machine that can run scribe or smith: "
+		want := map[string]string{"sto_step": both + "the work of the step", "sto_gate": both + "gate one",
+			"sto_asked": "gate asked waits for an answer from outside, and nobody looks for it: " + both + "gate asked",
+			"sto_left":  "waits for a machine without roles, because no role lists workflow left: the work of the step"}
+		for _, l := range s.Waits {
+			if what, of := want[l.Item]; of && l.What != what {
+				t.Errorf("%s: status says of %s %q, and not %q", when, l.Item, l.What, what)
+			} else if !of && strings.Contains(l.What, "waits for a machine") {
+				t.Errorf("%s: work that stays on the prime %s", when, l.What)
+			}
+			delete(want, l.Item)
+		}
+		if len(want) != 0 {
+			t.Errorf("%s: status does not list %v", when, want)
+		}
+		if len(s.Schedules) != 1 || s.Schedules[0].Waits != schedule {
+			t.Errorf("%s: the schedule is %+v, and does not wait with %q", when, s.Schedules, schedule)
+		}
+	}
+	const waits = "waits for a machine that can run judge or scribe"
+	w.starts(begun{CanRun: []string{engine.Orchestrator}})
+	says("a machine alone", waits)
+
+	among := func(others ...cloud.Host) {
+		t.Helper()
+		prime, err := json.Marshal(offer{Items: 9, CanRun: []string{engine.Orchestrator}})
+		must(t, err)
+		hosts := append([]cloud.Host{{ID: 1, Machine: hostname(), This: true, Does: staff.Watch}, {ID: 2, Machine: "prime", Prime: true, Serves: true, Offer: prime}}, others...)
+		must(t, w.setJoined(func(*joined) *joined { return &joined{Server: "http://127.0.0.1:1", Name: "trial", Hosts: hosts} }))
+	}
+	judge, err := json.Marshal(offer{Items: 9, CanRun: []string{"judge"}})
+	must(t, err)
+	among()
+	says("beside a machine that lacks the role", waits)
+	among(cloud.Host{ID: 3, Machine: "box", Serves: true, Offer: judge})
+	says("with a machine that has the role of the schedule", "")
+	by := engine.Actor{Name: "session", Kind: ledger.KindAgent, Roles: []string{engine.Orchestrator}}
+	ids, err := w.Book.StartSchedule("tidy", "host 3", []string{"host 3"}, func() (string, error) { return "tsk_1", nil }, by)
+	must(t, err)
+	work := w.begin(ids[0], "host 3")
+	must(t, w.Book.Finish(work.Answer(engine.Passed, ""), satelle))
+	for w.runOf(ids[0]).Ended.IsZero() {
+		w.begin(ids[0], worker)
+	}
+	among(cloud.Host{ID: 3, Machine: "box", Gone: true, Offer: judge})
+	says("when the machine with the role is gone", waits)
+	must(t, w.setJoined(func(j *joined) *joined {
+		j.Hosts = []cloud.Host{{ID: 1, Machine: hostname(), This: true, Does: staff.Watch}, {ID: 2, Machine: "prime", Prime: true, Serves: true, Does: staff.Own}}
+		return j
+	}))
+	s, err := w.Status(t.Context())
+	must(t, err)
+	if len(s.Schedules) != 1 || s.Schedules[0].Machine != "" || s.Schedules[0].Waits != waits {
+		t.Errorf("without a machine that takes any work the schedule is %+v", s.Schedules)
+	}
 }
 
 func TestStatusHasTheMaxStoriesOfEveryMachineAndTheNumberInForce(t *testing.T) {

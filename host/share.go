@@ -838,7 +838,7 @@ func (f *Factory) seatOf(ctx context.Context, c Config, a engine.Action) (who, w
 		if why := f.bound(a.Item, f.me()); why != "" {
 			return "", why, nil, nil
 		}
-		if why := f.canRun(cloud.Host{This: true}).lacks(a.ForRole); why != "" {
+		if why := f.lacksRole(a, cloud.Host{This: true}, true); why != "" {
 			return "", why, nil, nil
 		}
 		if !check {
@@ -910,7 +910,7 @@ func (f *Factory) pick(ctx context.Context, c Config, a engine.Action) (who, why
 		if _, ok := busy[h.Worker()][a.Item]; !ok {
 			delete(held, a.Item)
 		}
-		if why := f.canRun(h).lacks(a.ForRole); why != "" {
+		if why := f.lacksRole(a, h, h.This); why != "" {
 			whys = append(whys, cloud.Short(h.Worker(), hosts)+": "+why)
 			continue
 		}

@@ -48,6 +48,21 @@ func (c CanRun) lacks(role string) string {
 	return fmt.Sprintf("it can run %s, and not %s", strings.Join(c.Roles, ", "), role)
 }
 
+func (c CanRun) lacksWorkflow(workflow string, roles []string) string {
+	can := strings.Join(c.Roles, ", ")
+	switch {
+	case len(c.Roles) == 0:
+		return ""
+	case len(c.Unknown) != 0:
+		return c.unlisted()
+	case slices.ContainsFunc(c.Roles, func(role string) bool { return slices.Contains(roles, role) }):
+		return ""
+	case len(roles) == 0:
+		return fmt.Sprintf("it can run %s, and no role lists workflow %s", can, workflow)
+	}
+	return fmt.Sprintf("it can run %s, and workflow %s is for %s", can, workflow, strings.Join(roles, " or "))
+}
+
 func (c CanRun) handsBack() bool {
 	return len(c.Roles) != 0 && !slices.Contains(c.Roles, engine.Orchestrator)
 }
@@ -100,8 +115,41 @@ func (f *Factory) hostOf(who string, hosts []cloud.Host) cloud.Host {
 	return cloud.Host{This: true}
 }
 
+func (f *Factory) rolesWith(workflow string) (roles []string, byWorkflow bool) {
+	f.Book.View(func(applied engine.Applied, _ engine.State) { roles, byWorkflow = applied.RolesWith(workflow) })
+	return roles, byWorkflow
+}
+
+func (f *Factory) staysOnPrime(a engine.Action) bool {
+	if a.Prime || a.Look != nil || f.applies(a) {
+		return true
+	}
+	target, err := f.target(a.Item)
+	return err == nil && target == ""
+}
+
+func (f *Factory) lacksRole(a engine.Action, h cloud.Host, prime bool) string {
+	roles, byWorkflow := f.rolesWith(a.Workflow)
+	if !byWorkflow {
+		return f.canRun(h).lacks(a.ForRole)
+	}
+	why := f.canRun(h).lacksWorkflow(a.Workflow, roles)
+	if why != "" && prime && f.staysOnPrime(a) {
+		return ""
+	}
+	return why
+}
+
 func (f *Factory) lacksRoleOf(applied engine.Applied, schedule string, h cloud.Host) string {
 	c := f.canRunIn(applied, h)
+	if _, byWorkflow := applied.RolesWith(""); byWorkflow {
+		s := applied.Sets[applied.Current].Schedules[schedule]
+		if s.On != engine.OnMachine {
+			return ""
+		}
+		roles, _ := applied.RolesWith(s.Workflow)
+		return c.lacksWorkflow(s.Workflow, roles)
+	}
 	for _, role := range applied.RolesOf(schedule) {
 		if why := c.lacks(role); why != "" {
 			return why
@@ -116,24 +164,46 @@ func (f *Factory) runsSchedule(schedule, who string) (may bool) {
 	return may
 }
 
-func (f *Factory) withoutRole(a engine.Action, serving bool) string {
-	if a.ForRole == "" || !a.Works() && a.Kind != engine.KindCheck {
-		return ""
-	}
-	hosts := f.role.known()
+func (f *Factory) there(serving bool) (hosts []cloud.Host) {
 	if !f.role.many() {
-		hosts, serving = []cloud.Host{{This: true}}, true
+		return []cloud.Host{{This: true}}
 	}
-	for _, h := range hosts {
+	for _, h := range f.role.known() {
 		there := h.Serves && !h.Gone
 		if h.This {
 			there = serving
 		}
-		if there && !h.TakesNone() && f.canRun(h).lacks(a.ForRole) == "" {
-			return ""
+		if there && !h.TakesNone() {
+			hosts = append(hosts, h)
 		}
 	}
-	return "waits for a machine that can run " + a.ForRole + ": " + engine.WorkOf(a.Gate)
+	return hosts
+}
+
+func waitsFor(workflow string, roles []string) string {
+	if len(roles) == 0 {
+		return "waits for a machine without roles, because no role lists workflow " + workflow
+	}
+	return "waits for a machine that can run " + strings.Join(roles, " or ")
+}
+
+func (f *Factory) withoutRole(a engine.Action, serving bool) string {
+	if !a.Works() && a.Kind != engine.KindCheck {
+		return ""
+	}
+	roles, byWorkflow := f.rolesWith(a.Workflow)
+	if !byWorkflow {
+		if a.ForRole == "" {
+			return ""
+		}
+		roles = []string{a.ForRole}
+	} else if f.staysOnPrime(a) {
+		return ""
+	}
+	if slices.ContainsFunc(f.there(serving), func(h cloud.Host) bool { return f.lacksRole(a, h, false) == "" }) {
+		return ""
+	}
+	return waitsFor(a.Workflow, roles) + ": " + engine.WorkOf(a.Gate)
 }
 
 func (f *Factory) yieldsRole(ctx context.Context, n cloud.Naming) error {

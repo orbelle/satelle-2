@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -226,6 +228,58 @@ func TestAFactoryWithLabelsIsToldToUseCanRunAndItsMachineThenDoesTheStep(t *test
 	id := w.story("A letter", "Sign it.", `repository = "child"`, `category = "letter"`)
 	w.serve()
 	w.at("signed", id)
+}
+
+func TestAFactoryChangesFromTheEarlierFormToListsOfWorkflows(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	name, err := os.Hostname()
+	w.must(err)
+	const signing = "name = \"signing\"\nstart = \"sign\"\n[steps.sign]\ncommand = \"sign\"\n%spass = \"signed\"\n[steps.signed]\nend = true\n"
+	w.script(w.path("scripts/sign"), "echo signed")
+	w.write(w.path("workflows/signing.toml"), fmt.Sprintf(signing, "role = \"scribe\"\n"))
+	w.write(w.path("workflows/roles.toml"), "[can_run]\nroles = [\"orchestrator\", \"scribe\"]\ndefault = \"orchestrator\"\n")
+	w.write(w.path("machines.toml"), fmt.Sprintf("[machines.%q]\ncan_run = [\"orchestrator\", \"scribe\"]\n", name))
+	w.edit("workflows/factory.toml", "[depends]", "[[workflows.rule]]\ncategory = \"letter\"\nworkflow = \"signing\"\n\n[depends]")
+	w.commit(w.factory, "Roles of steps")
+	w.ok("check")
+	w.ok("apply")
+	w.serve()
+	letter := func() {
+		t.Helper()
+		w.at("signed", w.story("A letter", "Sign it.", `repository = "child"`, `category = "letter"`))
+	}
+	letter()
+
+	set, err := engine.Load(w.path("workflows"))
+	w.must(err)
+	delete(set.Workflows, "signing")
+	others := "[can_run.roles]\norchestrator = [\"" + strings.Join(slices.Sorted(maps.Keys(set.Workflows)), "\", \"") + "\"]\n"
+	w.write(w.path("workflows/signing.toml"), fmt.Sprintf(signing, ""))
+	w.write(w.path("workflows/roles.toml"), others+"scribe = []\n")
+	w.refused("workflow signing is in no role of can_run.roles", "check")
+	w.write(w.path("workflows/roles.toml"), others+"scribe = [\"signing\"]\n")
+	w.commit(w.factory, "Roles as lists of workflows")
+	w.ok("check")
+	w.ok("apply")
+	const says = "this machine: can run orchestrator, scribe"
+	if out := w.ok("status"); !strings.Contains(out, says) {
+		t.Errorf("status does not say %q:\n%s", says, out)
+	}
+	letter()
+}
+
+func TestStatusSaysForWhichRolesAScheduleWaits(t *testing.T) {
+	t.Parallel()
+	const waits = "waits for a machine that can run scribe or smith"
+	s := busy()
+	s.Schedules = []engine.Scheduled{{Name: "tidy", When: "every 1h0m0s", Waits: waits}, {Name: "watch", When: "every 1h0m0s", Waits: waits, Held: &engine.Pause{By: "ann", Reason: "later"}}}
+	text := printed(s)
+	for _, want := range []string{`\n +tidy +every 1h0m0s +` + waits + ` +never ran\n`, `\n +watch +every 1h0m0s +on hold by ann: later +never ran\n`} {
+		if !regexp.MustCompile(want).MatchString(text) {
+			t.Errorf("status does not say %q:\n%s", want, text)
+		}
+	}
 }
 
 func TestStatusSaysWhichKeysHoldAllWorkBack(t *testing.T) {
