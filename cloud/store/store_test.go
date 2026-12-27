@@ -79,7 +79,7 @@ func (s stage) token(t *testing.T, account int64, replaces string) string {
 func (s stage) signIn(t *testing.T, account int64, replaces, as string) string {
 	t.Helper()
 	code := store.Secret()
-	must(t, s.server.Ask(t.Context(), code, code[:8], "nuc", as))
+	must(t, s.server.Ask(t.Context(), code, code[:8], "nut", as))
 	_, err := s.server.Decide(t.Context(), code[:8], account, true)
 	must(t, err)
 	token, _, err := s.server.Redeem(t.Context(), code, replaces)
@@ -203,7 +203,7 @@ func TestAC3AC4SecretsAreStoredOnlyAsHashes(t *testing.T) {
 	account, session := s.ann(t)
 	token := s.token(t, account, "")
 	code := store.Secret()
-	must(t, s.server.Ask(t.Context(), code, "BCDFGHJK", "nuc", cloud.ByPerson))
+	must(t, s.server.Ask(t.Context(), code, "BCDFGHJK", "nut", cloud.ByPerson))
 	conn := connect(t, s.Owner)
 	for _, table := range []string{"accounts", "sessions", "devices", "credentials"} {
 		var text *string
@@ -245,13 +245,13 @@ func TestAC4ACodeIsGoodOnceAndOnlyForAWhile(t *testing.T) {
 	t.Parallel()
 	s := open(t)
 	account, _ := s.ann(t)
-	ask := func(code, word string) { must(t, s.server.Ask(t.Context(), code, word, "nuc", cloud.ByPerson)) }
+	ask := func(code, word string) { must(t, s.server.Ask(t.Context(), code, word, "nut", cloud.ByPerson)) }
 	redeem := func(code string) error { _, _, err := s.server.Redeem(t.Context(), code, ""); return err }
 	ask("one", "ONE")
 	if err := redeem("one"); !errors.Is(err, store.ErrWaiting) {
 		t.Errorf("AC4: before it is confirmed: %v", err)
 	}
-	if machine, err := s.server.Decide(t.Context(), "ONE", account, true); err != nil || machine != "nuc" {
+	if machine, err := s.server.Decide(t.Context(), "ONE", account, true); err != nil || machine != "nut" {
 		t.Errorf("AC4: %q %v", machine, err)
 	}
 	if _, err := s.server.Decide(t.Context(), "ONE", account, false); !errors.Is(err, cloud.ErrNotFound) {

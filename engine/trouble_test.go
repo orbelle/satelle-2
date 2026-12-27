@@ -12,7 +12,7 @@ import (
 )
 
 func quillLacks(kind string, items ...string) Trouble {
-	return Trouble{Key: "lacks-quill", Kind: kind, For: ForOrchestrator, Title: "quill: missing", Follows: "No machine has it", Reason: "it is not installed", Machines: []string{"nuc (host 1)"}, Items: items}
+	return Trouble{Key: "lacks-quill", Kind: kind, For: ForOrchestrator, Title: "quill: missing", Follows: "No machine has it", Reason: "it is not installed", Machines: []string{"nut (host 1)"}, Items: items}
 }
 
 func (w *world) finds(found ...Trouble) []Trouble {
@@ -65,7 +65,7 @@ func TestATroubleThatGetsWorseOrBetterStaysTheSameAction(t *testing.T) {
 func TestATroubleThatComesBackIsANewAction(t *testing.T) {
 	t.Parallel()
 	w := newBranched(t)
-	other := Trouble{Key: "away-2", Kind: KindLimit, For: ForOrchestrator, Title: "nuc: no answer"}
+	other := Trouble{Key: "away-2", Kind: KindLimit, For: ForOrchestrator, Title: "nut: no answer"}
 	both := w.finds(quillLacks(KindLimit), other)
 	if len(both) != 2 || both[1].ID != both[0].ID+1 {
 		t.Fatalf("two at once are %+v", both)
@@ -123,18 +123,18 @@ func TestAResolvedTroubleEndsUnlessSatelleFoundIt(t *testing.T) {
 	w.refused(w.book.Resolve(raised, "again", orchestrator), "conductor resolved it: the key is in the vault")
 
 	w.pass(time.Minute)
-	w.must(w.book.Resolve(id, "installed quill on nuc", orchestrator))
+	w.must(w.book.Resolve(id, "installed quill on nut", orchestrator))
 	at := w.now()
 	w.pass(time.Minute)
-	limit.Machines = []string{"nuc (host 1)", "desk (host 2)"}
+	limit.Machines = []string{"nut (host 1)", "desk (host 2)"}
 	left := w.finds(limit)
 	if len(left) != 1 || left[0].ID != id || left[0].Whose() != ForNobody || len(left[0].Machines) != 2 {
 		t.Fatalf("what stays is %+v", left)
 	}
-	if done := left[0].Done; done == nil || *done != (Handled{By: orchestrator.Name, At: at, Reason: "installed quill on nuc"}) {
+	if done := left[0].Done; done == nil || *done != (Handled{By: orchestrator.Name, At: at, Reason: "installed quill on nut"}) {
 		t.Errorf("what was done is %+v", done)
 	}
-	if worse := w.finds(blocker)[0]; worse.ID != id || worse.Whose() != ForOrchestrator || worse.Done == nil || worse.Done.Reason != "installed quill on nuc" {
+	if worse := w.finds(blocker)[0]; worse.ID != id || worse.Whose() != ForOrchestrator || worse.Done == nil || worse.Done.Reason != "installed quill on nut" {
 		t.Errorf("once it is worse it is for %s: %+v", worse.Whose(), worse)
 	}
 	if over := w.finds(); len(over) != 0 {
@@ -238,9 +238,9 @@ func TestOneWhoJoinsAResolvedTroubleBringsItBackToTheOrchestrator(t *testing.T) 
 	w.create("sto_1", Created{})
 	found := quillLacks(KindBlocker, "sto_9")
 	id := w.finds(found)[0].ID
-	w.must(w.book.Resolve(id, "installed quill on nuc", orchestrator))
+	w.must(w.book.Resolve(id, "installed quill on nut", orchestrator))
 	w.raisesAs(orchestrator, limitOn("sto_1"), id)
-	if now := w.finds(found); len(now) != 1 || now[0].ID != id || now[0].Whose() != ForOrchestrator || now[0].Done == nil || now[0].Done.Reason != "installed quill on nuc" {
+	if now := w.finds(found); len(now) != 1 || now[0].ID != id || now[0].Whose() != ForOrchestrator || now[0].Done == nil || now[0].Done.Reason != "installed quill on nut" {
 		t.Errorf("once somebody joined it is %+v", now)
 	}
 }

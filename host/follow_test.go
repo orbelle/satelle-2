@@ -148,7 +148,7 @@ func (w *trial) besides(prime string) {
 		must(w.t, err)
 		offer = text
 	}
-	w.role.know([]cloud.Host{{ID: 1, Machine: "nuc", Prime: true, Serves: true, Offer: offer}, {ID: 2, Machine: "attic", This: true, Serves: true}})
+	w.role.know([]cloud.Host{{ID: 1, Machine: "nut", Prime: true, Serves: true, Offer: offer}, {ID: 2, Machine: "attic", This: true, Serves: true}})
 }
 
 func (w *trial) looks(path string) string {
@@ -553,7 +553,7 @@ func TestAHostThatSaysNothingIsNamedWithTheProgramOfThePrime(t *testing.T) {
 	shelf := newShelf()
 	w := newTrial(t)
 	w.apply()
-	w.role.know([]cloud.Host{{ID: 1, Machine: "nuc", Prime: true, This: true, Offer: json.RawMessage(fmt.Sprintf(`{"runs":{"version":"%d.9.2","commit":"4567cdef","build":"release"}}`, shelf.major))}, {ID: 2, Machine: "attic", Serves: true}})
+	w.role.know([]cloud.Host{{ID: 1, Machine: "nut", Prime: true, This: true, Offer: json.RawMessage(fmt.Sprintf(`{"runs":{"version":"%d.9.2","commit":"4567cdef","build":"release"}}`, shelf.major))}, {ID: 2, Machine: "attic", Serves: true}})
 	want := "it does not say what it can do, nor which satelle it runs, and the orchestrator runs " + shelf.newer
 	if why, _ := w.unfit(t.Context(), w.role.known()[1], engine.Action{}, "child", nil); why != want {
 		t.Errorf("it says %q", why)
@@ -648,7 +648,7 @@ func TestAPrimeThatTellsOnlyItsVersionIsComparedByItAndNotFollowed(t *testing.T)
 	path := installed(t, shelf.older)
 	w.program.starts(shelf.older)
 	for minor, want := range map[string]string{"9.1": "", "9.2": "says no more than that number"} {
-		prime := cloud.Host{ID: 1, Machine: "nuc", Prime: true, Version: fmt.Sprintf("%d.%s", shelf.major, minor)}
+		prime := cloud.Host{ID: 1, Machine: "nut", Prime: true, Version: fmt.Sprintf("%d.%s", shelf.major, minor)}
 		w.role.know([]cloud.Host{prime, {ID: 2, Machine: "attic", This: true}})
 		why := w.looks(path)
 		if want == "" && why != "" || !strings.Contains(why, want) {

@@ -90,7 +90,7 @@ func as(a cloud.Act) engine.Actor {
 func TestAFormThatIsSentLeadsToActiveWhichSaysWhatWasSentAndForWhat(t *testing.T) {
 	t.Parallel()
 	w := filled(t)
-	w.source.beat(working(4, "nuc"))
+	w.source.beat(working(4, "nut"))
 	w.create("sto_7", engine.Created{Title: "Haiku"})
 	w.toPatron("sto_7")
 	asked := uint64(len(w.source.events["fac_1"]))
@@ -361,7 +361,7 @@ func TestAnAnswerCanBeTakenBackWhereverItIsShownAsSent(t *testing.T) {
 func takenBackWhereverItIsShown(t *testing.T, prime bool) {
 	w := newWorld(t)
 	if prime {
-		w.source.beat(working(4, "nuc"))
+		w.source.beat(working(4, "nut"))
 	}
 	action := w.asks("sto_1", choosing)
 	r := w.reader()
@@ -528,7 +528,7 @@ func TestAnAnswerHasNoLineOnActiveUnlessItDoesNotCount(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			w := newWorld(t)
-			w.source.beat(working(4, "nuc"))
+			w.source.beat(working(4, "nut"))
 			questions := map[string]engine.Action{}
 			for _, id := range []string{"sto_1", "sto_2"} {
 				if c.call != nil {

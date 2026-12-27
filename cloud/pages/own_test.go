@@ -33,7 +33,7 @@ func TestWhoeverOnlyFollowsReadsTheirOwnRequestsAndNoCountOfOthers(t *testing.T)
 	w.must(w.book.Say("sto_90", "How loud?", cy))
 	turn, err := w.book.TalkBegin("sto_90", w.talk().Open, "ses-1", "scribe", machine)
 	w.must(err)
-	w.must(w.book.TalkFail("sto_90", turn, "the folder on nuc is missing", machine))
+	w.must(w.book.TalkFail("sto_90", turn, "the folder on nut is missing", machine))
 	w.must(w.book.Create("sto_92", engine.Created{Title: "Not a request of theirs"}, engine.Client("cy", "ann")))
 	told := func(id string, by engine.Actor, what cloud.Act, reason string, full bool) {
 		w.must(w.book.Note(cloud.OpRefused, "", map[string]any{"Reason": reason, "Full": full}, engine.Actor{Name: by.Name, Kind: by.Kind, Act: id}))
@@ -45,7 +45,7 @@ func TestWhoeverOnlyFollowsReadsTheirOwnRequestsAndNoCountOfOthers(t *testing.T)
 	told(idOf(2), patron, cloud.Act{By: "ann", What: cloud.ActNew, Story: story}, "no", false)
 	w.must(w.book.Note("host.asked-again", "sto_92", map[string]string{}, engine.Actor{Name: "Claude for cy", Kind: ledger.KindAgent, Act: idOf(4)}))
 	w.source.acts = append(w.source.acts, cloud.Act{ID: idOf(4), By: "Claude for cy", Person: "cy", What: cloud.ActRequest, Story: &cloud.Story{Text: "A rug", Link: "https://mail.example/1"}, Event: uint64(len(w.source.events["fac_1"])), Made: time.Now()})
-	w.source.hosts = []cloud.Host{{ID: 4, Machine: "nuc", Prime: true, Serves: true, Seen: time.Now()}}
+	w.source.hosts = []cloud.Host{{ID: 4, Machine: "nut", Prime: true, Serves: true, Seen: time.Now()}}
 	before := w.get("/f/").Body.String()
 	w.source.staffed, w.source.person = true, "cy"
 
@@ -96,7 +96,7 @@ func TestWhoeverOnlyFollowsReadsTheirOwnRequestsAndNoCountOfOthers(t *testing.T)
 	a, err = answers.Form(ctx, "fac_1")
 	reads("form", a, err)
 	for name, text := range seen {
-		for _, hidden := range []string{"sto_1\"", "sto_2", "sto_92", "epic:secret", "nuc", "17 stories", "last event", "machine", "Ledger", "inked", "scribe"} {
+		for _, hidden := range []string{"sto_1\"", "sto_2", "sto_92", "epic:secret", "nut", "17 stories", "last event", "machine", "Ledger", "inked", "scribe"} {
 			if strings.Contains(text, hidden) {
 				t.Errorf("%s shows %q:\n%s", name, hidden, text)
 			}

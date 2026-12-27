@@ -65,7 +65,7 @@ func wordy(t *testing.T) *world {
 	w.must(w.book.Do(w.next("sto_5ba3c6f0"), machine, "host 4"))
 	_, err := w.book.Tell("sto_5ba3c6f0", "Hold it", keeper)
 	w.must(err)
-	host := cloud.Host{ID: 4, Machine: "nuc-with-a-name-that-is-longer-than-any-column-of-a-list-may-be", Prime: true, Serves: true, Seen: beaten,
+	host := cloud.Host{ID: 4, Machine: "nut-with-a-name-that-is-longer-than-any-column-of-a-list-may-be", Prime: true, Serves: true, Seen: beaten,
 		Offer:  offers("2.3.32-a-release-of-a-branch-with-a-long-name", "0123abcd", 15, 15, ""),
 		Agents: []cloud.Agent{{Name: "scribe-of-the-northern-abbey-and-its-daughter-houses", Program: "a-quill-from-the-goose-behind-the-barn", Model: "goose-of-the-northern-abbey-large", State: cloud.Working, Checked: beaten}}}
 	w.source.hosts = []cloud.Host{host}
@@ -222,7 +222,7 @@ func TestATitleHasTheWholeWidthAndShowsWholeToThePointerAndTheKeyboard(t *testin
 	const long = "A title which goes on for as long as it may go on, and then for a while longer, so that no column of a list is wide enough to hold it, and not even two lines of a narrow screen are"
 	main := wordy(t)
 	troubled := main.source.hosts[0]
-	troubled.Machine = strings.Repeat("nuc-behind-the-barn-", 5) + "of-the-abbey"
+	troubled.Machine = strings.Repeat("nut-behind-the-barn-", 5) + "of-the-abbey"
 	troubled.Offer = offers("2.3.32", "0123abcd", 5, 12, `,"lacks":{"tool `+strings.Repeat("quill of the goose ", 12)+`":"it is away"}`)
 	main.source.hosts = []cloud.Host{troubled}
 	aims := aimed(t, map[string]string{"web": long, "ink": long + " again"})
@@ -449,7 +449,7 @@ func TestNoRowOfAnItemARequestABlockerOrALimitHasADot(t *testing.T) {
 	check(wished(t), asked)
 
 	w = newWorld(t)
-	w.source.beat(working(4, "nuc"))
+	w.source.beat(working(4, "nut"))
 	w.asks("sto_1", choosing)
 	w.post(w.reply("sto_1", "Choose"), "option", "3")
 	if body := w.page(home + "needs"); !strings.Contains(words(body), "answered") {
@@ -500,11 +500,11 @@ func TestAnOpenedRowNamesWhatRunsAndWhyItWaitsInFull(t *testing.T) {
 	check("before the place", "sto_held", waits, "waits for gate wall, then for a move to idea by patron")
 
 	check("with no machine known", "sto_due", waits, "gate worthy has no result that stands for this revision")
-	nuc := cloud.Host{ID: 4, Machine: "nuc", Serves: true, Seen: beaten}
-	w.source.hosts = []cloud.Host{nuc}
+	nut := cloud.Host{ID: 4, Machine: "nut", Serves: true, Seen: beaten}
+	w.source.hosts = []cloud.Host{nut}
 	check("with no prime", "sto_due", waits, "is due, and no machine is the orchestrator now")
-	nuc.Prime, nuc.Offer = true, json.RawMessage(`{"items":2,"waits":{"sto_due":"no machine has a scale. One is on its way."}}`)
-	w.source.hosts = []cloud.Host{nuc}
+	nut.Prime, nut.Offer = true, json.RawMessage(`{"items":2,"waits":{"sto_due":"no machine has a scale. One is on its way."}}`)
+	w.source.hosts = []cloud.Host{nut}
 	check("with what the prime says", "sto_due", waits, "no machine has a scale. One is on its way.")
 	check("with what the prime says of another", "sto_step", runs, "step inking")
 	w.must(w.book.Move("sto_due", "binned", "", "no", patron))
@@ -745,7 +745,7 @@ func TestALabelAMachineAndAnAgentOpenTheSearch(t *testing.T) {
 		w.must(w.book.Move(id, "idea", "", "agreed", patron))
 	}
 	scribe := cloud.Agent{Name: "scribe", Program: "quill", Model: "goose", State: cloud.Working, Checked: beaten}
-	w.source.hosts = []cloud.Host{{ID: 4, Machine: "ann-nuc", Prime: true, Serves: true, Seen: beaten, Agents: []cloud.Agent{scribe}}, {ID: 7, Machine: "ann-attic", Serves: true, Seen: beaten}}
+	w.source.hosts = []cloud.Host{{ID: 4, Machine: "ann-nut", Prime: true, Serves: true, Seen: beaten, Agents: []cloud.Agent{scribe}}, {ID: 7, Machine: "ann-attic", Serves: true, Seen: beaten}}
 	for id, worker := range map[string]string{"sto_ode": "host 4", "sto_tale": "host 7"} {
 		w.work(id)
 		w.must(w.book.Do(w.next(id), machine, "host 4"))
@@ -759,10 +759,10 @@ func TestALabelAMachineAndAnAgentOpenTheSearch(t *testing.T) {
 		{home, "#s-sto_tale .who a[href*=machine]", "machine=ann-attic", "sto_tale"},
 		{home, ".labels a[href*='category=verse']", "category=verse", "sto_elegy sto_ode sto_plain"},
 		{listed + "/sto_ode", ".fields a[href*='mood']", "tag=mood:wet", "sto_ode sto_tale"},
-		{home + "agents", "#agent-scribe .on a", "machine=ann-nuc", "sto_elegy sto_ode"},
+		{home + "agents", "#agent-scribe .on a", "machine=ann-nut", "sto_elegy sto_ode"},
 		{home + "agents/agent-scribe", ".open-story", "assignee=scribe", "sto_ode sto_tale"},
 		{home + "machines/machine-7", ".open-story", "machine=ann-attic", "sto_tale"},
-		{listed + "?category=verse", "#s-sto_ode .who [name=machine]", "category=verse machine=ann-nuc", "sto_elegy sto_ode"},
+		{listed + "?category=verse", "#s-sto_ode .who [name=machine]", "category=verse machine=ann-nut", "sto_elegy sto_ode"},
 		{listed + "?category=verse", "#s-sto_ode .who [name=assignee]", "category=verse assignee=scribe", "sto_ode"},
 		{listed + "/sto_ode", ".fields a[href*=category]", "category=verse", "sto_elegy sto_ode sto_plain"},
 		{home, "#s-sto_ode .stage a", "step=inking", "sto_ode sto_tale"},

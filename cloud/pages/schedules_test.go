@@ -19,7 +19,7 @@ const tasks = home + "tasks"
 func swept(t *testing.T) *world {
 	t.Helper()
 	w := newWorld(t)
-	w.source.hosts = []cloud.Host{{ID: 4, Machine: "nuc", Prime: true, Serves: true}, {ID: 7, Machine: "box", Serves: true}}
+	w.source.hosts = []cloud.Host{{ID: 4, Machine: "nut", Prime: true, Serves: true}, {ID: 7, Machine: "box", Serves: true}}
 	w.apply(func(set *engine.Set) {
 		set.People = map[string][]string{"ann": {"patron"}}
 		set.Workflows["sweeping"] = engine.Workflow{Name: "sweeping", Start: "sweep", Steps: map[string]engine.Step{"sweep": {Command: "sweep", Pass: "swept"}, "swept": {End: true}}}
@@ -59,9 +59,9 @@ func TestAScheduleListsEachRunThatEndedTheNewestFirst(t *testing.T) {
 			w.equal("the runs of "+name, got, want...)
 		}
 		lists("dust",
-			done+" 2000-01-01 02:00 UTC 2000-01-01 02:10 UTC passed the step passed nuc",
+			done+" 2000-01-01 02:00 UTC 2000-01-01 02:10 UTC passed the step passed nut",
 			fails+" 2000-01-01 01:00 UTC 2000-01-01 01:10 UTC failed the broom broke box",
-			idle+" 2000-01-01 00:00 UTC 2000-01-01 00:10 UTC found nothing to do no dust nuc")
+			idle+" 2000-01-01 00:00 UTC 2000-01-01 00:10 UTC found nothing to do no dust nut")
 		lists("audit", audits+" 2000-01-01 03:00 UTC 2000-01-01 03:10 UTC found nothing to do — —")
 		w.has("the part of dust", words(partOf(w.page(tasks+"/workflow-sweeping"), "dust")), "box "+goes+" goes since 2000-01-01 04:00 UTC")
 		for _, id := range []string{done, fails, idle} {

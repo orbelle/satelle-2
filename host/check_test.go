@@ -366,9 +366,9 @@ func TestAMachineThatCannotBeCheckedIsNamedAtOnce(t *testing.T) {
 	must(t, err)
 	defer held.Close()
 	must(t, w.setJoined(func(*joined) *joined {
-		return &joined{Hosts: []cloud.Host{{ID: 1, Machine: "nuc", This: true, Prime: true}, {ID: 2, Machine: "attic"}, {ID: 3, Machine: "shed", Serves: true, Offer: json.RawMessage(`{"items":1}`)}}}
+		return &joined{Hosts: []cloud.Host{{ID: 1, Machine: "nut", This: true, Prime: true}, {ID: 2, Machine: "attic"}, {ID: 3, Machine: "shed", Serves: true, Offer: json.RawMessage(`{"items":1}`)}}}
 	}))
-	refused("cellar", "this factory has no machine cellar: it has attic, nuc, shed")
+	refused("cellar", "this factory has no machine cellar: it has attic, nut, shed")
 	refused("attic", "attic is not checked: its serve does not run")
 	refused("shed", "shed is not checked: its satelle does not know the machine check: run satelle update on it")
 }

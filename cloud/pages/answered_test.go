@@ -95,7 +95,7 @@ func TestAnAnsweredActionIsOnNoPageAndInNoNumberFromTheFirstPageAfterIt(t *testi
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			w := c.world(t)
-			w.source.beat(working(4, "nuc"))
+			w.source.beat(working(4, "nut"))
 			c.ask(w)
 			w.asks("sto_2", errand)
 			w.lists("before the answer", "sto_1", true)
@@ -148,7 +148,7 @@ func TestAnItemThatAsksTwoPeopleStaysUntilBothAreAnswered(t *testing.T) {
 		inking.Gates = [][]string{{"patron", "muse"}}
 		set.Workflows["essay"].Steps["inking"] = inking
 	})
-	w.source.beat(working(4, "nuc"))
+	w.source.beat(working(4, "nut"))
 	w.create("sto_1", engine.Created{Title: "Ode"})
 	w.toInking("sto_1")
 	w.work("sto_1")
@@ -179,7 +179,7 @@ const rowsThere = "[...document.querySelectorAll('tr.row[id^=s-]')].map(r => r.i
 func TestARefusedAnswerPutsTheActionBackInItsPlaceAtTheNextRefresh(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	w.source.beat(working(4, "nuc"))
+	w.source.beat(working(4, "nut"))
 	for _, id := range []string{"sto_1", "sto_2", "sto_3"} {
 		w.asks(id, choosing)
 	}
@@ -247,7 +247,7 @@ func TestWithNoPrimeAnAnsweredActionStaysMarkedWithItsAnswerInPlaceOfItsButtons(
 		t.Helper()
 		d.change(func() {
 			if w.source.hosts, w.source.seen = []cloud.Host{idle}, []cloud.Host{idle}; prime {
-				all := []cloud.Host{idle, working(4, "nuc")}
+				all := []cloud.Host{idle, working(4, "nut")}
 				w.source.hosts, w.source.seen = all, all
 			}
 		})
@@ -320,7 +320,7 @@ func TestAnAnswerThatIsTakenBackPutsTheActionBackIntoTheListAtOnce(t *testing.T)
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			w := c.world(t)
-			w.source.beat(working(4, "nuc"))
+			w.source.beat(working(4, "nut"))
 			for _, id := range []string{"sto_1", "sto_2", "sto_3"} {
 				w.asks(id, choosing)
 			}
@@ -433,7 +433,7 @@ func TestAnAnsweredActionLeavesTheListWithoutScriptsOnANarrowScreenInBothThemes(
 func TestAnAnswerThatCanBeTakenBackStandsBelowTheOpenActions(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	w.source.beat(working(4, "nuc"))
+	w.source.beat(working(4, "nut"))
 	action := w.asks("sto_1", choosing)
 	w.asks("sto_2", errand)
 	w.create("sto_3", engine.Created{Title: "Ode", Category: "verse"})
@@ -478,7 +478,7 @@ func TestACarriedOutAnswerKeepsItsRowWhileAGateAsksAPersonAndIsAnswered(t *testi
 		idea.Gates = [][]string{{"patron"}}
 		set.Workflows["essay"].Steps["idea"] = idea
 	})
-	w.source.beat(working(4, "nuc"))
+	w.source.beat(working(4, "nut"))
 	w.asks("sto_1", choosing)
 	r := w.reader()
 	reply := r.answers("sto_1", "2")

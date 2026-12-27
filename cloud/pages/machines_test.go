@@ -59,7 +59,7 @@ func TestMachinesListsEachMachineWithItsAliasInARowThatOpens(t *testing.T) {
 	host := func(id int64, name, short string) cloud.Host {
 		return cloud.Host{ID: id, Machine: name, Prime: id == 4, Serves: true, Seen: beaten, Offer: offers("2.3.32", "0123abcd", 3, 6, fmt.Sprintf(`,"short":%q`, short))}
 	}
-	w.source.hosts = []cloud.Host{host(4, "omarchy-ann-nuc", "home"), host(5, "omarchy-ann-agents", ""), host(6, "omarchy-ann-shed", "den"), host(7, "omarchy-ann-barn", "den"), host(8, "omarchy-ann-loft", "omarchy-ann-loft")}
+	w.source.hosts = []cloud.Host{host(4, "omarchy-ann-nut", "home"), host(5, "omarchy-ann-agents", ""), host(6, "omarchy-ann-shed", "den"), host(7, "omarchy-ann-barn", "den"), host(8, "omarchy-ann-loft", "omarchy-ann-loft")}
 	w.source.hosts[0].Principal, w.source.hosts[1].Principal, w.source.hosts[1].Does = "ann", "bo", staff.Own
 	for _, h := range w.source.hosts {
 		id := fmt.Sprintf("sto_%d", h.ID)
@@ -80,7 +80,7 @@ func TestMachinesListsEachMachineWithItsAliasInARowThatOpens(t *testing.T) {
 	w.has("the opened machine without an alias", words(w.opened("machine-5")), "omarchy-ann-agents")
 	active := w.page(home)
 	for _, c := range []struct{ key, name, alias, shows string }{
-		{"machine-4", "omarchy-ann-nuc", "home", "2.3.32 everything status :active check :unchecked"}, {"machine-5", "omarchy-ann-agents", "m5", "2.3.32 everything check :unchecked does :own"}, {"machine-6", "omarchy-ann-shed", "—", "2.3.32 everything check :unchecked"},
+		{"machine-4", "omarchy-ann-nut", "home", "2.3.32 everything status :active check :unchecked"}, {"machine-5", "omarchy-ann-agents", "m5", "2.3.32 everything check :unchecked does :own"}, {"machine-6", "omarchy-ann-shed", "—", "2.3.32 everything check :unchecked"},
 		{"machine-7", "omarchy-ann-barn", "—", "2.3.32 everything check :unchecked"}, {"machine-8", "omarchy-ann-loft", "omarchy-ann-loft", "2.3.32 everything check :unchecked"},
 	} {
 		row := rowsOf(body)[c.key]
@@ -235,7 +235,7 @@ func TestMachinesIsReadInOneLookOnEveryScreen(t *testing.T) {
 	})
 	w.crammed()
 	w.source.hosts = []cloud.Host{{ID: 4, Machine: long, Principal: "ann", Prime: true, Serves: true, Seen: beaten, Offer: offers("2.13.132", "0123abcd", 12, 15, `,"short":"agents","check":{"state":"failed"}`)},
-		{ID: 5, Machine: "omarchy-ann-nuc", Principal: "bo", Does: staff.Watch, Serves: true, Seen: time.Now().Add(-26 * time.Hour), Offer: offers("2.3.32", "0123abcd", 2, 6, `,"short":"home"`)}}
+		{ID: 5, Machine: "omarchy-ann-nut", Principal: "bo", Does: staff.Watch, Serves: true, Seen: time.Now().Add(-26 * time.Hour), Offer: offers("2.3.32", "0123abcd", 2, 6, `,"short":"home"`)}}
 	w.takesOver(engine.RunningChange{Key: engine.RunningLimit, To: "5"}, engine.RunningChange{Key: engine.RunningMax, Machine: long, To: "3"})
 	c, _ := w.chromium(home)
 	base := originOf(c)
@@ -276,7 +276,7 @@ func TestMachinesIsReadInOneLookOnEveryScreen(t *testing.T) {
 }
 
 func checkedAs(check string) cloud.Host {
-	return cloud.Host{ID: 4, Machine: "nuc", Serves: true, Seen: beaten, Offer: offers("2.3.32", "0123abcd", 2, 6, `,"check":`+check)}
+	return cloud.Host{ID: 4, Machine: "nut", Serves: true, Seen: beaten, Offer: offers("2.3.32", "0123abcd", 2, 6, `,"check":`+check)}
 }
 
 func TestMachinesSaysOfEachMachineHowItsCheckEnded(t *testing.T) {
@@ -377,7 +377,7 @@ func TestTheMachineCheckIsReadOnAPhoneWithoutScriptsAndByTheKeyboard(t *testing.
 func TestAMachineIsRemovedOnlyByWhoeverManagesAndAfterAQuestion(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	w.source.hosts = []cloud.Host{{ID: 4, Machine: "nuc", Prime: true, Serves: true}, {ID: 7, Machine: "attic", Gone: true}}
+	w.source.hosts = []cloud.Host{{ID: 4, Machine: "nut", Prime: true, Serves: true}, {ID: 7, Machine: "attic", Gone: true}}
 	const view, act = plants + "/machine-7", plants + "/machine-7/remove"
 	w.source.rights = []string{"see", "manage"}
 	list := "?in=" + url.QueryEscape("machines?days=7")
@@ -413,7 +413,7 @@ func TestAMachineIsRemovedOnlyByWhoeverManagesAndAfterAQuestion(t *testing.T) {
 func TestAStoryStillNamesARemovedMachine(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	w.source.hosts = []cloud.Host{{ID: 4, Machine: "nuc", Prime: true, Serves: true}}
+	w.source.hosts = []cloud.Host{{ID: 4, Machine: "nut", Prime: true, Serves: true}}
 	w.create("sto_1", engine.Created{Title: "Ode"})
 	run := w.next("sto_1")
 	w.must(w.book.Do(run, machine, "host 7"))
@@ -470,7 +470,7 @@ func TestThePagesOfALedgerWithRemotesFromBeforeOpenAndShowNoRemote(t *testing.T)
 	w := newWorld(t)
 	w.create("sto_1", engine.Created{Title: "Ode"})
 	w.hadRemotes()
-	w.source.beat(working(4, "nuc"))
+	w.source.beat(working(4, "nut"))
 	aRemote := regexp.MustCompile(`(?i)remote|rem_(over|works|comes)`)
 	for _, path := range []string{home, needs, listed, listed + "/sto_1", plants, plants + "/machine-4", standing, home + "agents", performance} {
 		if text := words(w.page(path)); aRemote.MatchString(text) {
@@ -497,7 +497,7 @@ func TestAMachineThatAScriptStartedIsListedAsAnyOther(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	w.hadRemotes()
-	hosts := []cloud.Host{working(4, "nuc")}
+	hosts := []cloud.Host{working(4, "nut")}
 	started := map[int64]string{9: cloud.ByDevice, 10: cloud.ByKey}
 	for id, signed := range started {
 		box := working(id, fmt.Sprintf("box-%d", id))

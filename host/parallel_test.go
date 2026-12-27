@@ -198,7 +198,7 @@ func TestTheNumberOfEachMachineComesFromItsLoad(t *testing.T) {
 		must(t, err)
 		return text
 	}
-	hosts := []cloud.Host{{ID: 1, Machine: "nuc", Prime: true, This: true, Serves: true}, {ID: 2, Machine: "attic", Serves: true, Offer: other(1)}}
+	hosts := []cloud.Host{{ID: 1, Machine: "nut", Prime: true, This: true, Serves: true}, {ID: 2, Machine: "attic", Serves: true, Offer: other(1)}}
 	w.role.know(hosts)
 	if p := w.pace(); p.Number != 4 || p.By != engine.ByLimit {
 		t.Errorf("AC2: two machines that take 3 and 1 make %+v", p)
@@ -332,7 +332,7 @@ func TestAMachineThatJoinsAddsItsPlacesUntilItLeaves(t *testing.T) {
 func (w *trial) threeMachines(this int, work, home offer) {
 	w.t.Helper()
 	w.gauge.last = &cloud.Load{Number: this, Most: 24, Why: "it is hot"}
-	hosts := []cloud.Host{{ID: 1, Machine: "nuc", This: true, Prime: true, Serves: true}}
+	hosts := []cloud.Host{{ID: 1, Machine: "nut", This: true, Prime: true, Serves: true}}
 	for i, o := range []offer{work, home} {
 		o.Has = []string{repositoryOf("child"), remoteOf("child")}
 		for _, need := range o.Has {
@@ -611,6 +611,7 @@ func TestARecordedLedgerIsReplayedAgainstMadeUpLoads(t *testing.T) {
 		must(t, lines.Decode(&e))
 		events = append(events, e)
 	}
+	must(t, ledger.Verify(events))
 	p := engine.Parallel{Limit: 3, History: engine.Duration(24 * time.Hour), Least: 3, Raise: engine.Duration(6 * time.Hour), Waiting: 3}
 	got := replay(t, events, p, time.Time{}, func(at time.Time) (int, string) {
 		if at.Hour() == 1 && at.Day() == 1 {

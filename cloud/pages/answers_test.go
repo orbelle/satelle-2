@@ -55,7 +55,7 @@ func TestAC4EachAnswerHoldsWhatItsPageShows(t *testing.T) {
 	w := filled(t)
 	w.source.factories = append(w.source.factories, pages.Factory{ID: "fac_3", Name: "Broken"})
 	w.source.hosts = []cloud.Host{
-		{ID: 4, Machine: "nuc", Signed: cloud.ByPerson, Principal: "ann", Prime: true, Serves: true, Seen: beaten, Version: "v2.4.0", Agents: []cloud.Agent{{Name: "scribe", Program: "quill", Model: "goose", Fallback: "clerk", State: cloud.Working, Checked: beaten}}},
+		{ID: 4, Machine: "nut", Signed: cloud.ByPerson, Principal: "ann", Prime: true, Serves: true, Seen: beaten, Version: "v2.4.0", Agents: []cloud.Agent{{Name: "scribe", Program: "quill", Model: "goose", Fallback: "clerk", State: cloud.Working, Checked: beaten}}},
 		{ID: 7, Machine: "attic", Signed: cloud.ByDevice, Principal: "ann", Seen: beaten, Agents: []cloud.Agent{{Name: "scribe", Program: "quill", Model: "goose", State: cloud.Failing, Reason: "no ink", Checked: beaten}}}}
 	w.must(w.book.Create("sto_6", engine.Created{Title: "Run here", Revision: engine.Revision{ID: "rev"}}, patron))
 	attic := machine
@@ -161,7 +161,7 @@ func TestAC4EachAnswerHoldsWhatItsPageShows(t *testing.T) {
 	m, page := told[pages.MachinesAnswer](w)(p.Machines(ctx, "fac_1", 1, 1, 1))
 	same("the machines", keys(m.Machines, func(m pages.MachineAnswer) string {
 		return fmt.Sprintf("%s (machine %d) %s %s %s %v", m.Machine, m.ID, m.Role, m.SignedIn, m.Program, m.Works)
-	}), "nuc (machine 4) orchestrator, does lead ann (person) satelle v2.4.0 []", "attic (machine 7) stands by, does lead ann (device) does not say which satelle it runs [sto_6]")
+	}), "nut (machine 4) orchestrator, does lead ann (person) satelle v2.4.0 []", "attic (machine 7) stands by, does lead ann (device) does not say which satelle it runs [sto_6]")
 	same("the agents", keys(m.Agents, func(a pages.AgentAnswer) string {
 		return fmt.Sprint(a.Agent, " ", a.Machine, " ", a.State, " ", a.Reason)
 	}), "scribe 4 working ", "scribe 7 failing no ink")
@@ -175,7 +175,7 @@ func TestAC4EachAnswerHoldsWhatItsPageShows(t *testing.T) {
 	if !strings.HasPrefix(whole.Text, "attic\nshort name m7\nstands by, does lead\n") {
 		t.Errorf("AC1: the text of a machine: %q", whole.Text)
 	}
-	w.shows(page, "nuc m4 — 2.4.0 everything status :active check :unchecked", "attic m7 — — everything check :unchecked")
+	w.shows(page, "nut m4 — 2.4.0 everything status :active check :unchecked", "attic m7 — — everything check :unchecked")
 	w.shows(home+"agents", "scribe works m4 , m7 quill goose")
 	w.source.hosts = slices.Clone(w.source.hosts)
 	w.source.hosts[1].Serves = true
@@ -463,7 +463,7 @@ func TestAC7AnAnswerReadsNoMoreThanWhatIsNew(t *testing.T) {
 func TestAC6TheAnswersAddTheShortName(t *testing.T) {
 	t.Parallel()
 	w := busy(t)
-	w.source.hosts[0].Machine, w.source.hosts[1].Machine = "ann-nuc", "ann-attic"
+	w.source.hosts[0].Machine, w.source.hosts[1].Machine = "ann-nut", "ann-attic"
 	p, ctx := w.answers(), t.Context()
 	o, _ := told[pages.OverviewAnswer](w)(p.Overview(ctx, "fac_1", 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1))
 	i := slices.IndexFunc(o.Runs.Items, func(l pages.LineAnswer) bool { return l.Story == "sto_6" })
@@ -476,7 +476,7 @@ func TestAC6TheAnswersAddTheShortName(t *testing.T) {
 		}
 	}
 	m, _ := told[pages.MachinesAnswer](w)(p.Machines(ctx, "fac_1", 1, 1, 1))
-	if got := m.Machines.Items[0]; got.Short != "m4" || got.Machine != "ann-nuc" {
+	if got := m.Machines.Items[0]; got.Short != "m4" || got.Machine != "ann-nut" {
 		t.Errorf("AC6: the machine is %+v", got)
 	}
 }

@@ -40,6 +40,8 @@ var repositoryChecks = []string{
 	"TestAC4TheCheckFindsWhatIsGoneAndSparesWhatIsThere",
 	"TestNoFileCarriesANameThatIsGone",
 	"TestTheCheckFindsAnOldReferenceAndSparesOtherText",
+	"TestNoFileNamesWhatIsTheOwnersAndNoWorkflowNeedsASecret",
+	"TestTheCheckFindsANameOfTheOwnerAndASecretAndSparesOtherText",
 	"TestAC1NoTestBuiltWithoutThePerfTagMeasuresWallTimeCPUTimeOrAllocation",
 	"TestAC1TheMeasureCheckFlagsAnUntaggedTestAndSparesAPerfTaggedOne",
 	"TestAC1NoWorkflowScriptTestHelperOrBuildConstraintUsesTheRaceDetector",

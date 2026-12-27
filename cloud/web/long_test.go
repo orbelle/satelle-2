@@ -45,7 +45,7 @@ func (f *factory) next() engine.Action {
 	if i < 0 {
 		f.t.Fatalf("nothing is due: %+v", due)
 	}
-	f.must(f.book.Do(due[i], machine, "nuc"))
+	f.must(f.book.Do(due[i], machine, "nut"))
 	return due[i]
 }
 
@@ -64,7 +64,7 @@ func lived(t *testing.T, events, reason, end int, with ...func(*engine.Set)) []l
 	for _, change := range with {
 		change(set)
 	}
-	f.book, err = engine.Open(&f.kept, "nuc", time.Now)
+	f.book, err = engine.Open(&f.kept, "nut", time.Now)
 	f.must(err)
 	_, err = f.book.Apply(set, patron)
 	f.must(err)
@@ -291,11 +291,11 @@ func TestAPageReadsOnlyWhatIsNewHoweverLargeTheFactoryIs(t *testing.T) {
 		}
 	}
 
-	l.machine("nuc", `,"lacks":{"tool quill":"it is not installed"}`)
+	l.machine("nut", `,"lacks":{"tool quill":"it is not installed"}`)
 	number := l.finds(missing("quill", engine.KindLimit))
 	l.ask(home, routes[home], "")
-	nuc := regexp.MustCompile(`id="(machine-\d+)"`).FindStringSubmatch(l.fetch(home+"machines", "").body)[1]
-	for path, route := range map[string]string{home: routes[home], fmt.Sprintf("%sneeds/%d", home, number): "GET /f/{factory}/needs/{item}", home + "machines/" + nuc: "GET /f/{factory}/machines/{key}"} {
+	nut := regexp.MustCompile(`id="(machine-\d+)"`).FindStringSubmatch(l.fetch(home+"machines", "").body)[1]
+	for path, route := range map[string]string{home: routes[home], fmt.Sprintf("%sneeds/%d", home, number): "GET /f/{factory}/needs/{item}", home + "machines/" + nut: "GET /f/{factory}/machines/{key}"} {
 		if got := l.ask(path, route, ""); got.status != http.StatusOK || path != home && !strings.Contains(got.body, "tool quill") || got.rows > quiet.rows+1 || got.statements != quiet.statements {
 			t.Errorf("AC2: with a limit %s read %d rows in %d statements, and without one %d in %d", path, got.rows, got.statements, quiet.rows, quiet.statements)
 		}
@@ -338,7 +338,7 @@ func answersLate(t *testing.T) []ledger.Event {
 	t.Helper()
 	f := &factory{t: t, kept: lived(t, 20, 0, 3, staffed)}
 	var err error
-	f.book, err = engine.Open(&f.kept, "nuc", time.Now)
+	f.book, err = engine.Open(&f.kept, "nut", time.Now)
 	f.must(err)
 	keeper := engine.Actor{Name: engine.Orchestrator, Kind: ledger.KindAgent, Roles: []string{engine.Orchestrator}}
 	n, err := f.book.Ask("sto_1", engine.Call{Kind: engine.CallDecide, Title: "Which ink", Reason: "Both cost money.", Options: []engine.Option{{Title: "Black", Follows: "It is dear."}, {Title: "Blue", Follows: "It fades.", Recommended: true}}}, keeper)

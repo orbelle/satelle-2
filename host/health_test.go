@@ -55,9 +55,9 @@ func TestAResultThatIsTooOldIsRecordedOnceAsNotCheckedLately(t *testing.T) {
 	var want []health
 	is := func(state, reason string, until time.Time) {
 		t.Helper()
-		want = append(want, health{Host: "nuc", Agent: "coder", Program: "claude", Model: "coder-model", State: state, Reason: reason, Until: until})
+		want = append(want, health{Host: "nut", Agent: "coder", Program: "claude", Model: "coder-model", State: state, Reason: reason, Until: until})
 		for range 3 {
-			must(t, w.noteAgents(t.Context(), []cloud.Host{{Machine: "nuc", This: true}}, false))
+			must(t, w.noteAgents(t.Context(), []cloud.Host{{Machine: "nut", This: true}}, false))
 		}
 		events, err := w.store.Read(0)
 		must(t, err)
@@ -90,7 +90,7 @@ func TestAResultThatIsTooOldIsRecordedOnceAsNotCheckedLately(t *testing.T) {
 	must(t, w.heard("coder", coder, engine.Report{Verdict: engine.Cannot, Reason: "a\x00 fault\n" + strings.Repeat("x", 400)}))
 	is(cloud.Failing, "a fault "+strings.Repeat("x", 292), time.Time{})
 	age(2 * time.Minute)
-	must(t, w.noteAgents(t.Context(), []cloud.Host{{Machine: "nuc", This: true}}, false))
+	must(t, w.noteAgents(t.Context(), []cloud.Host{{Machine: "nut", This: true}}, false))
 	age(time.Minute)
 	is(cloud.Unchecked, "", time.Time{})
 	until := time.Now().Add(2 * time.Second)

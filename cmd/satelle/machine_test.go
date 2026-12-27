@@ -56,14 +56,14 @@ func TestStatusNamesEachMachineWhoseCheckHasNotPassed(t *testing.T) {
 	t.Parallel()
 	s := busy()
 	s.Unpassed = []host.Unpassed{
-		{Machine: "nuc", State: cloud.CheckFailed, Lacks: []cloud.Lack{{What: "agent coder", Why: "Not logged in"}, {What: "tool pen", Why: "pen is not on the PATH"}}},
+		{Machine: "nut", State: cloud.CheckFailed, Lacks: []cloud.Lack{{What: "agent coder", Why: "Not logged in"}, {What: "tool pen", Why: "pen is not on the PATH"}}},
 		{Machine: "mac", State: cloud.CheckRuns, Why: "its machine check has not ended"},
 	}
-	if text := printed(s); !regexp.MustCompile(`machine check not passed\n +nuc +agent coder +Not logged in.*\n(.*satelle machine check nuc.*\n)? +nuc +tool pen +pen is not on the PATH.*\n(.*satelle machine check nuc.*\n)? +mac +its machine check has not ended\n`).MatchString(text) {
+	if text := printed(s); !regexp.MustCompile(`machine check not passed\n +nut +agent coder +Not logged in.*\n(.*satelle machine check nut.*\n)? +nut +tool pen +pen is not on the PATH.*\n(.*satelle machine check nut.*\n)? +mac +its machine check has not ended\n`).MatchString(text) {
 		t.Errorf("status is\n%s", text)
 	}
 	said, err := json.Marshal(s)
-	if err != nil || !strings.Contains(string(said), `{"Machine":"nuc","State":"failed","Lacks":[{"What":"agent coder","Why":"Not logged in"},{"What":"tool pen","Why":"pen is not on the PATH"}]}`) {
+	if err != nil || !strings.Contains(string(said), `{"Machine":"nut","State":"failed","Lacks":[{"What":"agent coder","Why":"Not logged in"},{"What":"tool pen","Why":"pen is not on the PATH"}]}`) {
 		t.Errorf("status --json is %s, %v", said, err)
 	}
 	s.Unpassed = nil

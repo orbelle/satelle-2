@@ -147,7 +147,7 @@ func TestAMessageStandsWithItsTimeAndWaitsForTheOrchestratorUntilTheAnswerIsBelo
 	if section := between(w.page(story), `<section class="panel" id="messages">`, "</section>"); len(messagesOf(section)) != 1 {
 		t.Errorf("the message does not stand where the person is led to: %s", words(section))
 	}
-	w.source.beat(working(4, "nuc"))
+	w.source.beat(working(4, "nut"))
 	stands("before the prime has it", "ann,"+at+"Hold it until the paper is here "+awaitsAnswer)
 	n := recorded(first)
 	stands("once it is recorded", "ann,"+at+"Hold it until the paper is here "+awaitsAnswer)

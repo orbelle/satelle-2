@@ -48,7 +48,7 @@ func TestStatusShowsEachMachineAndThenEachAgentWithWhatItCanDo(t *testing.T) {
 		return a
 	}
 	hosts := w.source.hosts
-	hosts[0].Machine, hosts[1].Machine = "ann-nuc", "ann-attic"
+	hosts[0].Machine, hosts[1].Machine = "ann-nut", "ann-attic"
 	hosts[0].Offer = offers("2.3.32", "0123abcd", 3, 6, "")
 	hosts[0].Agents = []cloud.Agent{agent("scribe", cloud.Working), agent("critic", cloud.Working), agent("spare", cloud.Unchecked), agent("grumbler", cloud.AtLimit)}
 	hosts[1].Agents = []cloud.Agent{agent("scribe", cloud.Working), agent("critic", cloud.Unchecked), agent("spare", cloud.Unchecked), agent("grumbler", cloud.AtLimit)}
@@ -73,7 +73,7 @@ func TestStatusShowsEachMachineAndThenEachAgentWithWhatItCanDo(t *testing.T) {
 func TestWhatIsNotSeenOrCannotWorkStandsFirstOnStatusWithItsMark(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	first, last := working(4, "home"), working(5, "nuc")
+	first, last := working(4, "home"), working(5, "nut")
 	gone := func(h *cloud.Host) { h.Gone, h.Serves = true, false }
 	unable := func(h *cloud.Host) { h.Offer = json.RawMessage(`{"items":2,"cannot":"the commit is away"}`) }
 	lacks := func(h *cloud.Host) {
@@ -132,7 +132,7 @@ func TestWhatIsNotSeenOrCannotWorkStandsFirstOnStatusWithItsMark(t *testing.T) {
 		{"at its limit with none", "tone-held at its limit", agent("scribe", "", cloud.AtLimit)},
 		{"out of reach", "tone-held unreachable", agent("scribe", "spare", cloud.Failing)},
 	} {
-		first, second := working(4, "home"), working(5, "nuc")
+		first, second := working(4, "home"), working(5, "nut")
 		first.Agents = []cloud.Agent{spare, c.scribe}
 		w.source.hosts = []cloud.Host{first}
 		w.equal(c.when, entriesOf(w.page(standing)), "machine-4", "agent-scribe", "agent-spare")
@@ -153,7 +153,7 @@ func TestARowOfStatusOpensAsOnThePageOfItsKind(t *testing.T) {
 	if got, want := w.openedAt(standing, "agent-scribe"), w.openedAt(home+"agents", "agent-scribe"); got != want || got == "" {
 		t.Errorf("an agent opens on Status as %q, and on its page as %q", got, want)
 	}
-	w.source.hosts[0].Machine, w.source.hosts[1].Machine = "ann-nuc", "ann-attic"
+	w.source.hosts[0].Machine, w.source.hosts[1].Machine = "ann-nut", "ann-attic"
 	detail := w.viewed(standing, "machine-4")
-	w.showsField("under its short name", detail, "Name", "ann-nuc")
+	w.showsField("under its short name", detail, "Name", "ann-nut")
 }

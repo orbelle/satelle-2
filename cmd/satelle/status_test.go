@@ -36,7 +36,7 @@ func TestStatusHasTheCategoriesOfTheWebWithTheDetail(t *testing.T) {
 		{Kind: engine.InActions, Label: "Actions", Entries: []engine.Entry{{ID: "sto_ask", Step: "agree", Title: "Ask", Asks: engine.Operator, Since: *ago(61 * time.Second)}, {Queue: "press", What: "queue press waits to be started", Asks: engine.Operator},
 			{ID: "sto_gate", Step: "agree", Title: "Gate", Asks: engine.Operator, Since: *ago(61 * time.Second), Call: &engine.OpenCall{Call: may}},
 			{ID: "sto_step", Step: "agree", Title: "Step", Asks: engine.Orchestrator, Since: *ago(61 * time.Second), Call: &engine.OpenCall{Call: build}}}},
-		{Kind: engine.InRunning, Label: "Running", Entries: []engine.Entry{placedAs("sto_old", "code", "Old", 3*time.Hour, "coder@nuc"), placedAs("sto_run", "validate", "Run", time.Hour, "reviewer@nuc", "unit@mac")}},
+		{Kind: engine.InRunning, Label: "Running", Entries: []engine.Entry{placedAs("sto_old", "code", "Old", 3*time.Hour, "coder@nut"), placedAs("sto_run", "validate", "Run", time.Hour, "reviewer@nut", "unit@mac")}},
 		{Kind: engine.InStopped, Label: "Stopped", Entries: []engine.Entry{{ID: "sto_stop", Step: "blocked", Title: "Stop", Asks: engine.Orchestrator, Since: *ago(48*time.Hour + time.Second)}}},
 		{Kind: engine.InBefore, Name: "inbox", Label: "inbox", Entries: []engine.Entry{placedAs("sto_in", "inbox", "In", time.Minute)}},
 		{Kind: engine.InHold, Label: "On hold"},
@@ -47,7 +47,7 @@ func TestStatusHasTheCategoriesOfTheWebWithTheDetail(t *testing.T) {
 	s.Person = []host.Line{{Item: "sto_ask", What: "gate approval asks owner", Question: &engine.Call{Title: `Does "Ask" pass gate approval at step agree?`, Options: []engine.Option{{Title: "yes", Follows: "The story goes to step print."}, {Title: "no", Follows: "The story goes to step draft."}}}, Do: "answer sto_ask approval yes|no REASON"}, {Queue: "press", What: "queue press waits to be started", Do: "start press"},
 		{Item: "sto_run", Title: "Run", Step: "code", What: "its result came too late", Do: "seen 7"}}
 	s.Orchestrator = []host.Line{{Item: "sto_stop", What: "it is not clear", Do: "move sto_stop STEP"}}
-	s.Runs = []host.Line{{Item: "sto_old", What: "the work of the step", Who: "coder@nuc"}, {Item: "sto_run", Gate: "review", Who: "reviewer@nuc"}, {Item: "sto_run", Gate: "unit", Who: "unit@mac"}}
+	s.Runs = []host.Line{{Item: "sto_old", What: "the work of the step", Who: "coder@nut"}, {Item: "sto_run", Gate: "review", Who: "reviewer@nut"}, {Item: "sto_run", Gate: "unit", Who: "unit@mac"}}
 	s.Waits = []host.Line{{Item: "sto_kept", Title: "Kept", What: "the new story waits for the server"}, {Item: "sto_wait", What: "waits for sto_run"}}
 	s.Queues = []host.Line{{Queue: "release", What: "queue release holds 0 and starts with 1", Do: "start release"}}
 	s.Others = []host.Line{{Item: "sto_old", What: "on commit 0123"}}
@@ -86,10 +86,10 @@ Stopped 1
     move sto_stop STEP
 
 Running 2
-  sto_run   validate  reviewer@nuc, unit@mac  Run                              1h
+  sto_run   validate  reviewer@nut, unit@mac  Run                              1h
     gate review, gate unit
     holds 3 back
-  sto_old   code      coder@nuc               Old                              3h
+  sto_old   code      coder@nut               Old                              3h
     on commit 0123
 
 inbox 1
@@ -284,7 +284,7 @@ func TestStatusSaysForWhichRolesAScheduleWaits(t *testing.T) {
 
 func TestStatusSaysWhichKeysHoldAllWorkBack(t *testing.T) {
 	t.Parallel()
-	const line, gone = "no work is given out: ", "machines.toml: machines.nuc.labels is not read any more"
+	const line, gone = "no work is given out: ", "machines.toml: machines.nut.labels is not read any more"
 	for what, joined := range map[string]*host.Joined{"beside others": busy().Joined, "alone": nil} {
 		s := busy()
 		s.Joined = joined

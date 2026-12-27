@@ -210,7 +210,7 @@ func TestTheAnswerToAGateOfAProcessStoryIsTakenBackOnlyByThoseWithManage(t *test
 		set.Workflows["essay"].Steps["ruled"] = engine.Step{Command: "rule", Pass: "printed"}
 		set.Applies.Workflow = "essay"
 	})
-	w.source.beat(working(4, "nuc"))
+	w.source.beat(working(4, "nut"))
 	w.create("sto_80", engine.Created{Title: "Fewer rules", Repository: "desk"})
 	w.toPatron("sto_80")
 	if got := w.post(w.form(needs, "Yes No"), "answer", "yes"); got.Code != http.StatusSeeOther {

@@ -9,7 +9,7 @@ import (
 func chain(n int) []Event {
 	var events []Event
 	for i := range n {
-		events = Append(events, Event{Actor: "bob", ActorKind: KindPerson, Host: "nuc", Session: "s1",
+		events = Append(events, Event{Actor: "bob", ActorKind: KindPerson, Host: "nut", Session: "s1",
 			Operation: "story.new", Subject: "sto_0000000" + string(rune('0'+i)), Evidence: "e"})
 	}
 	return events
@@ -53,15 +53,15 @@ func TestAChangedOrRemovedEventIsFoundInTheLedger(t *testing.T) {
 
 func TestCanonicalIsTheWireForm(t *testing.T) {
 	e := Event{Sequence: 9, Prev: "sha256:ab", At: "2026-12-15T00:00:00Z", Actor: "claude", ActorKind: KindAgent,
-		Session: "7f3a", Host: "nuc", Operation: "present", Subject: "sto_1a2b3c4d", Epoch: 7, Evidence: "<a&b>"}
+		Session: "7f3a", Host: "nut", Operation: "present", Subject: "sto_1a2b3c4d", Epoch: 7, Evidence: "<a&b>"}
 	want := `{"seq":9,"prev":"sha256:ab","at":"2026-12-15T00:00:00Z","actor":"claude","actor_kind":"agent",` +
-		`"session":"7f3a","host":"nuc","op":"present","item":"sto_1a2b3c4d","station":"","epoch":7,"evidence":"<a&b>"}`
+		`"session":"7f3a","host":"nut","op":"present","item":"sto_1a2b3c4d","station":"","epoch":7,"evidence":"<a&b>"}`
 	if got := string(e.Canonical()); got != want {
 		t.Fatalf("canonical\n got %s\nwant %s", got, want)
 	}
 	e.Hash = "ignored"
 	if HashOf(e) != HashOf(Event{Sequence: 9, Prev: "sha256:ab", At: "2026-12-15T00:00:00Z", Actor: "claude",
-		ActorKind: KindAgent, Session: "7f3a", Host: "nuc", Operation: "present", Subject: "sto_1a2b3c4d", Epoch: 7,
+		ActorKind: KindAgent, Session: "7f3a", Host: "nut", Operation: "present", Subject: "sto_1a2b3c4d", Epoch: 7,
 		Evidence: "<a&b>"}) {
 		t.Fatal("hash depends on the hash field")
 	}

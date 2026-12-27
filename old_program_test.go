@@ -227,7 +227,7 @@ func TestNoFileCarriesANameThatIsGone(t *testing.T) {
 func TestTheCheckFindsAnOldReferenceAndSparesOtherText(t *testing.T) {
 	t.Parallel()
 	spec, appendix, decision, site := "SP"+"EC", "append"+"ix", "deci"+"sion", "si"+"te"
-	for _, text := range []string{"docs/" + spec + ".md", "docs/" + strings.ToLower(spec) + ".md", "the site (" + spec + " 17.1)", "a kind (" + spec + "\n3.1)", "the form " + appendix + " D fixes", "tags, " + strings.ToUpper(appendix) + " J", decision + " 17", "cmd/satelle-" + site, "satelle-2-" + site + ".fly.dev"} {
+	for _, text := range []string{"docs/" + spec + ".md", "docs/" + strings.ToLower(spec) + ".md", "the site (" + spec + " 17.1)", "a kind (" + spec + "\n3.1)", "the form " + appendix + " D fixes", "tags, " + strings.ToUpper(appendix) + " J", decision + " 17", "cmd/satelle-" + site, "satelle-2-" + site + ".example"} {
 		if len(oldNames(text)) == 0 {
 			t.Errorf("AC6: the check passes %q", text)
 		}

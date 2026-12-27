@@ -289,7 +289,7 @@ func TestAC7MigrateTakesADatabaseOfTheReleaseBefore(t *testing.T) {
 		t.Errorf("AC7: %+v %v", got, err)
 	}
 	hosts, err := server.Hosts(t.Context(), 1, "trial")
-	if err != nil || len(hosts) != 1 || hosts[0].Signed != cloud.ByPerson || hosts[0].Machine != "nuc" || !hosts[0].Prime {
+	if err != nil || len(hosts) != 1 || hosts[0].Signed != cloud.ByPerson || hosts[0].Machine != "nut" || !hosts[0].Prime {
 		t.Errorf("AC7: %+v %v", hosts, err)
 	}
 	if n := count(t, connect(t, d.Owner), "SELECT count(*) FROM cloud.hosts WHERE seen > clock_timestamp() - interval '1 minute'"); n != 1 {
@@ -527,7 +527,7 @@ func TestAC3AHostForWorkRecordsNoActOfAClientThatNobodySent(t *testing.T) {
 	if d.act("act_claude").Event == 0 {
 		t.Error("AC5: the act of a client is not settled by its event")
 	}
-	on = "nuc"
+	on = "nut"
 	refused("an act of a client that nobody sent, from another place", ledger.KindAgent, "Trial for ann", "act_00000000000000000000000000000001")
 	if err := add(ledger.KindAgent, "claude", "0b0e7a52-6c1f-4c54-9d5e-3f1f5c0f2a11"); err != nil {
 		t.Errorf("AC4: what a session of an agent raised in an outage is refused: %v", err)

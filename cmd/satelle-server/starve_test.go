@@ -67,7 +67,7 @@ func TestAMachineRenewsItsLeaseWhileNoPageCanBeAnswered(t *testing.T) {
 	cloudtest.SignIn(b, issuer, at, cloudtest.Ann, "/")
 	var device cloud.Device
 	var given cloud.Credential
-	asked(t, at+cloud.DevicePath, cloud.Asked{Machine: "nuc"}, &device)
+	asked(t, at+cloud.DevicePath, cloud.Asked{Machine: "nut"}, &device)
 	cloudtest.Confirm(b, at, device.Word, "approve")
 	asked(t, at+cloud.TokenPath, cloud.Redeem{Code: device.Code}, &given)
 	if given.Hub != at {

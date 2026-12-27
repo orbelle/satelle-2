@@ -33,20 +33,20 @@ func (w *world) reachedBySsh(name string, from *machine) *machine {
 	return m
 }
 
-func (w *world) makesAWorker(nuc, from *machine) (said string) {
+func (w *world) makesAWorker(nut, from *machine) (said string) {
 	t := w.t
 	t.Helper()
 	w.await("the server has the ledger", func() bool { return from.status().Joined.Unsent == 0 })
-	makes := testutil.Start(t, from.command("worker", "nuc"))
+	makes := testutil.Start(t, from.command("worker", "nut"))
 	w.confirms(makes)
 	w.await("the service there is started", func() bool {
-		_, err := os.Stat(filepath.Join(nuc.stage, "system", "active"))
+		_, err := os.Stat(filepath.Join(nut.stage, "system", "active"))
 		if err != nil && makes.Ended() {
 			t.Fatalf("satelle worker ended before that:\n%s", makes.Said())
 		}
 		return err == nil
 	})
-	nuc.boot()
+	nut.boot()
 	w.await("satelle worker ends", makes.Ended)
 	w.endsWell(makes)
 	if said = makes.Said(); strings.Contains(said, "fault") {
@@ -60,8 +60,8 @@ func TestAPersonMakesAnotherMachineAWorkerWithOneCommandAndItDoesAStory(t *testi
 	w := newWorld(t)
 	w.serveThePages()
 	first := w.leads(w.newer, "items = 1")
-	nuc := w.reachedBySsh("nuc", first)
-	w.makesAWorker(nuc, first)
+	nut := w.reachedBySsh("nut", first)
+	w.makesAWorker(nut, first)
 
 	w.await("the first machine knows that the other one serves", func() bool {
 		hosts := first.status().Joined.Hosts
@@ -93,9 +93,9 @@ func TestAWorkerWhereAnAgentIsNotSignedInDoesItsWorkWithItsFallback(t *testing.T
 	laptop.makeFactory("trial", map[string]string{"agents.toml": coder + "fallback = \"spare\"\n[agents.spare]\nprogram = \"grok\"\nmodel = \"two\"\nfamily = \"grok\"\nlimit = \"2h\"\n"})
 	laptop.works()
 	w.await("the laptop is prime", func() bool { return laptop.status().prime() })
-	nuc := w.reachedBySsh("nuc", laptop)
-	writeFile(t, filepath.Join(nuc.bin, "claude"), "#!/bin/sh\ncat > /dev/null\necho 'Not logged in' >&2\nexit 1\n")
-	if said := w.makesAWorker(nuc, laptop); !strings.Contains(said, "agent coder: claude is not signed in, and its fallback spare does its work here") {
+	nut := w.reachedBySsh("nut", laptop)
+	writeFile(t, filepath.Join(nut.bin, "claude"), "#!/bin/sh\ncat > /dev/null\necho 'Not logged in' >&2\nexit 1\n")
+	if said := w.makesAWorker(nut, laptop); !strings.Contains(said, "agent coder: claude is not signed in, and its fallback spare does its work here") {
 		t.Errorf("satelle worker does not say who does the work of the agent:\n%s", said)
 	}
 
@@ -117,7 +117,7 @@ func TestAWorkerWhereAnAgentIsNotSignedInDoesItsWorkWithItsFallback(t *testing.T
 		t.Errorf("the log says that the work was done by %+v", did)
 	}
 
-	out, err := fixtureCommand(t, filepath.Join(laptop.bin, "ssh"), "--", "nuc", "cd ~/trial && ~/.local/bin/satelle status").CombinedOutput()
+	out, err := fixtureCommand(t, filepath.Join(laptop.bin, "ssh"), "--", "nut", "cd ~/trial && ~/.local/bin/satelle status").CombinedOutput()
 	if err != nil || !strings.Contains(string(out), "not signed in here, its fallback spare does its work") {
 		t.Errorf("status there says %v:\n%s", err, out)
 	}

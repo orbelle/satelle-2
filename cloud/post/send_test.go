@@ -80,7 +80,7 @@ func newBureau(t *testing.T) *bureau {
 	who, err := b.held.Session(t.Context(), session)
 	must(t, err)
 	code := store.Secret()
-	must(t, b.held.Ask(t.Context(), code, code[:8], "nuc", cloud.ByPerson))
+	must(t, b.held.Ask(t.Context(), code, code[:8], "nut", cloud.ByPerson))
 	_, err = b.held.Decide(t.Context(), code[:8], who.ID, true)
 	must(t, err)
 	token, _, err := b.held.Redeem(t.Context(), code, "")
@@ -92,7 +92,7 @@ func newBureau(t *testing.T) *bureau {
 	must(t, err)
 	set.Roles = map[string][]string{"patron": {}, "admin": staff.Rights()}
 	set.People = map[string][]string{"ann": {"patron", "admin"}}
-	b.book, err = engine.Open(&b.kept, "nuc", time.Now)
+	b.book, err = engine.Open(&b.kept, "nut", time.Now)
 	must(t, err)
 	_, err = b.book.Apply(set, ann)
 	must(t, err)
