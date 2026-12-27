@@ -244,6 +244,7 @@ type Loop struct {
 	Shows     func(context.Context, Action) string
 	Had       func(Action) (r *Report, start Action, waits bool)
 	Machines  func() (serving, kept []string, known bool)
+	Runs      func(schedule, machine string) bool
 	Names     func(worker string) string
 	Presence  func() Presence
 	looked    map[string]time.Time

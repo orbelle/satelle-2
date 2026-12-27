@@ -559,6 +559,26 @@ func TestCheckTakesOnlyTheTypesOfAMachineAndOffOrNothingMeansBalanced(t *testing
 	}
 }
 
+func TestCheckTakesOneOrMoreRolesForAMachine(t *testing.T) {
+	w := newTrial(t)
+	write(t, filepath.Join(w.Root, folder, "workflows", "roles.toml"), roleList)
+	const at = "[machines.nuc]\n"
+	for key, want := range map[string]string{
+		"can_run = [\"tester\"]\n":             "",
+		"can_run = [\"tester\", \"worker\"]\n": "",
+		"":                                     "",
+		"can_run = []\n":                       "machines.toml: machines.nuc.can_run is empty, and it names no role: leave it out for a machine that can run every role",
+		"can_run = [\"testr\"]\n":              "machines.nuc.can_run names \"testr\", which is not in the list can_run.roles of the workflows",
+		"can_run = \"tester\"\n":               "machines.toml: ",
+		"can_run = [1]\n":                      "machines.toml: ",
+	} {
+		write(t, filepath.Join(w.Root, folder, machinesFile), at+key)
+		if _, err := Check(w.Root); (want == "") != (err == nil) || err != nil && !strings.HasPrefix(err.Error(), want) {
+			t.Errorf("%q: %v", key, err)
+		}
+	}
+}
+
 func TestTheKeysOfParallelHaveDefaultsAndAreChecked(t *testing.T) {
 	for text, want := range map[string]string{
 		"[parallel]\nlimit = -1\n":              "parallel.limit is -1",

@@ -255,6 +255,9 @@ func (s *session) schedules() (changed bool, err error) {
 		return changed, err
 	}
 	for _, p := range due {
+		if p.machine != "" && s.Runs != nil && !s.Runs(p.name, p.machine) {
+			continue
+		}
 		id, err := s.NewID()
 		if err != nil {
 			return changed, err

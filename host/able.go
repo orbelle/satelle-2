@@ -511,13 +511,13 @@ func (f *Factory) offerWith(ctx context.Context, aside *ofAside) json.RawMessage
 		if o = (offer{Cannot: err.Error(), Runs: o.Runs}); o.Runs != nil {
 			o.Runs.Unread = ""
 		}
-	} else if short = f.given(ctx); o.Items == 0 && o.Load == nil && o.Full == "" && o.Room == nil && o.Runs == nil && aside == nil && !stops && len(refused)+len(drains)+len(missing)+len(kept)+len(does)+len(o.Lacks) == 0 && short == "" && session.IsZero() && f.begun.Type == "" {
+	} else if short = f.given(ctx); o.Items == 0 && o.Load == nil && o.Full == "" && o.Room == nil && o.Runs == nil && aside == nil && !stops && len(refused)+len(drains)+len(missing)+len(kept)+len(does)+len(o.Lacks) == 0 && short == "" && session.IsZero() && f.begun.Type == "" && len(f.begun.CanRun) == 0 {
 		return nil
 	}
 	if f.unchecked() {
 		o.Items = 0
 	}
-	o.Remote, o.Short, o.Type, o.Missing, o.Does = f.remoteID, short, f.begun.Type, missing, does
+	o.Remote, o.Short, o.Type, o.CanRun, o.Missing, o.Does = f.remoteID, short, f.begun.Type, f.begun.CanRun, missing, does
 	o.Aside, o.Ends, o.Refused, o.Drains = aside, f.ends.Load(), refused, drains
 	o.Stops, o.Kept = stops, kept
 	if !session.IsZero() {

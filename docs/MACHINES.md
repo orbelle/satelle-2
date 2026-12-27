@@ -93,10 +93,11 @@ and a key in `SATELLE_AGENT_SIGNIN_KEY`, or a pass on its standard input togethe
 [A worker in a container](RUN.md#a-worker-in-a-container) says what each is. From there on it does this, and nobody sets it
 up beforehand:
 
-1. It signs in, clones the factory and joins it. It hands the role of prime back, unless `SATELLE_DOES` is `lead`. Each of
-   these is tried again until it works. Without `SATELLE_GIT_TOKEN`, and where git is not signed in otherwise, it asks the
-   server for a token each time that git needs one, from this first clone on. See
-   [Without a git token](RUN.md#without-a-git-token).
+1. It signs in, clones the factory and joins it. It hands the role of prime back, unless `SATELLE_DOES` is `lead`. When
+   it was given roles, with `SATELLE_CAN_RUN` or in `machines.toml`, they decide instead: it hands the role back unless
+   `orchestrator` is among them and its key may lead. Each of these is tried again until it works. Without
+   `SATELLE_GIT_TOKEN`, and where git is not signed in otherwise, it asks the server for a token each time that git
+   needs one, from this first clone on. See [Without a git token](RUN.md#without-a-git-token).
 2. It clones each repository that has `repositories.NAME.url`, and installs the programs of `tools.toml`, in up to three
    attempts. What is still missing then keeps only the work away that needs it.
 3. It goes on as `satelle serve`, so it needs no service. It records for the agent programs that they may trust the folders
@@ -196,11 +197,26 @@ Change one thing, and watch it for a day before the next.
 
    Without the file the factory that allows the most decides for all. See
    [Several factories on one machine](SUBSTRATE.md#several-factories-on-one-machine).
-5. **Which step goes to which machine.** A remote has labels, `remotes.NAME.labels`, and so can a machine that joined by
-   itself, `machines.NAME.labels`. A step or a gate names the ones that it needs, `steps.NAME.labels` or
-   `gates.NAME.labels`. `steps.NAME.label_wait` says after how long it may go to any other machine. A step that names none
-   goes to every machine: no label of a machine keeps other work away from it. See
+5. **What each machine can run.** A file of `.satelle/workflows` lists the roles of the factory in `can_run.roles`, and a
+   step or a gate names the one that it needs. `machines.NAME.can_run` in `machines.toml` gives a machine one or more of
+   them, and then it gets only their work. So a machine can be kept for tests:
+
+   ```toml
+   [machines.nuc]
+   can_run = ["tester"]
+   ```
+
+   A machine that a script starts has no name beforehand, so it says its roles itself: start its worker with
+   `SATELLE_CAN_RUN=tester`. A machine without either gets the work of every role. One whose roles lack `orchestrator`
+   hands the role of prime back. Releases up to 2.3.270 cannot read these keys and do not know the variable. The first one
+   that has them is the first whose `satelle status` calls the machine that hands out the work orchestrator. Update every
+   machine and the server first, and only then write them. See
    [Which machine a step goes to](SUBSTRATE.md#which-machine-a-step-goes-to).
+6. **Labels, which `can_run` takes the place of.** They are still read. A remote has labels, `remotes.NAME.labels`, and
+   so can a machine that joined by itself, `machines.NAME.labels`. A step or a gate names the ones that it needs,
+   `steps.NAME.labels` or `gates.NAME.labels`. `steps.NAME.label_wait` says after how long it may go to any other
+   machine. A step that names none goes to every machine that can run its role: no label of a machine keeps other work
+   away from it. See [Which machine a step goes to](SUBSTRATE.md#which-machine-a-step-goes-to).
 
 ## How a busy machine shows
 
@@ -255,7 +271,6 @@ This example is a Linux machine that you reach with `ssh box`. It needs no provi
 check = "box-check"
 start = "box-start"
 stop = "box-stop"
-labels = ["heavy"]
 limit = 1
 after = "2m"
 idle = "10m"
@@ -327,8 +342,8 @@ satelle remote start box
   them. `ssh box` must work without a question. Use a user of its own there, with nothing else to lose.
 - The worker must outlive the ssh session that started it. An administrator allows that once with
   `sudo loginctl enable-linger NAME`, where NAME is that user.
-- For the steps of an agent see [What only some work needs](#what-only-some-work-needs). With the label `heavy` it takes
-  the steps and gates that name it, and also those that name none. A step that it can never do names a label that it
-  does not carry.
+- For the steps of an agent see [What only some work needs](#what-only-some-work-needs). As it stands, the machine gets
+  the work of every role. With `SATELLE_CAN_RUN=tester` among the variables that `box-start` exports it gets only the
+  steps and gates of that role.
 - A machine that is switched off between uses is switched on by a command of yours before the ssh line in `box-start`, and
   off after it in `box-stop`.

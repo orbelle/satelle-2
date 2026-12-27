@@ -651,12 +651,12 @@ func PrimeOf(hosts []Host) (Host, bool) {
 func PrimeRuns(hosts []Host) string {
 	prime, found := PrimeOf(hosts)
 	if !found {
-		return "no machine is prime now"
+		return "no machine is the orchestrator now"
 	}
 	if p := prime.Runs(); p != nil {
-		return "the prime runs " + p.String()
+		return "the orchestrator runs " + p.String()
 	}
-	return "the prime " + unsaid
+	return "the orchestrator " + unsaid
 }
 
 type Compared struct {
@@ -682,7 +682,7 @@ func (h Host) Compared(hosts []Host) Compared {
 	of := prime.Runs()
 	c.Differs = of != nil && !p.Same(*of)
 	if p.Stays != "" && (of == nil || c.Differs) {
-		c.Stays = "it does not follow the prime: " + p.Stays
+		c.Stays = "it does not follow the orchestrator: " + p.Stays
 	}
 	return c
 }

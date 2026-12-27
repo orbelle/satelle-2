@@ -326,7 +326,7 @@ func TestTheExampleOfARemoteOverSSHStartsOneWorkerAndEndsIt(t *testing.T) {
 	at := func(name string) string { return filepath.Join(root, folder, name) }
 	write(t, at(configFile), "name = \"trial\"\n")
 	write(t, at(remotesFile), tables[0])
-	write(t, at("workflows/one.toml"), "name = \"one\"\nstart = \"build\"\n[steps.build]\ncommand = \"build\"\nlabels = [\"heavy\"]\npass = \"done\"\n[steps.done]\nend = true\n")
+	write(t, at("workflows/one.toml"), "name = \"one\"\nstart = \"build\"\n[steps.build]\ncommand = \"build\"\npass = \"done\"\n[steps.done]\nend = true\n")
 	for name, text := range map[string]string{"build": "#!/bin/sh\n", "box-start": scripts[0], "box-check": scripts[1], "box-stop": scripts[2]} {
 		write(t, at("scripts/"+name), text)
 		must(t, os.Chmod(at("scripts/"+name), 0o755))

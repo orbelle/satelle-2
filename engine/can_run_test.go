@@ -1,0 +1,241 @@
+package engine
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+const (
+	roleList = "[can_run]\nroles = [\"orchestrator\", \"worker\", \"tester\", \"builder\"]\ndefault = \"worker\"\n"
+	roleFlow = `name = "small"
+start = "first"
+
+[steps.first]
+command = "work"
+role = "builder"
+needs = ["plain"]
+gates = [["other", "own"], ["asked"]]
+pass = "second"
+
+[steps.second]
+command = "work"
+gates = ["plain"]
+pass = "last"
+
+[steps.last]
+end = true
+
+[[route]]
+from = ["first"]
+to = "second"
+gates = ["routed"]
+
+[gates.plain]
+command = "look"
+
+[gates.other]
+command = "look"
+
+[gates.own]
+command = "look"
+role = "tester"
+
+[gates.asked]
+ask = "send"
+answer = "reply"
+role = "tester"
+
+[gates.routed]
+command = "look"
+
+[workflows]
+default = "small"
+
+`
+)
+
+func withRoles(t *testing.T, source, text string) *Set {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "small.toml"), []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	set := loaded(t, dir)
+	set.Source = source
+	return set
+}
+
+func TestAGateThatNamesNoRoleNeedsThatOfItsStepAndOtherWorkThatOfTheList(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, withRoles(t, "listed", roleFlow+roleList))
+	finds := func(id, what string, want ...string) (due []Action) {
+		t.Helper()
+		all, err := w.book.Due()
+		w.must(err)
+		var got []string
+		for _, a := range all {
+			if a.Item == id {
+				due = append(due, a)
+				got = append(got, fmt.Sprintf("%s %s: %s", a.Kind, a.Gate, a.ForRole))
+			}
+		}
+		if slices.Sort(got); !slices.Equal(got, want) {
+			t.Fatalf("%s: %q is due, and not %q", what, got, want)
+		}
+		return due
+	}
+	passes := func(due []Action) {
+		t.Helper()
+		for _, a := range due {
+			w.must(w.book.Do(a, satelle, "host-1"))
+			if a.Kind != KindMove {
+				w.must(w.book.Finish(a.Answer(Passed, "so"), satelle))
+			}
+		}
+	}
+	begins := func(id string) {
+		t.Helper()
+		w.create(id, Created{})
+		w.must(w.book.Revise(id, Revision{ID: "one"}, satelle))
+	}
+	begins("sto_1")
+	begins("sto_2")
+	passes(finds("sto_1", "a gate before the work", "command plain: builder"))
+	passes(finds("sto_1", "the work", "command : builder"))
+	passes(finds("sto_1", "two gates", "command other: builder", "command own: tester"))
+	passes(finds("sto_1", "a question", "ask asked: tester"))
+	due := finds("sto_1", "its answer", "check asked: tester")
+	w.must(w.book.Finish(due[0].Answer(Passed, "so"), satelle))
+	passes(finds("sto_1", "the move", "move : "))
+	finds("sto_1", "a step without a role", "command : worker")
+	w.must(w.book.Move("sto_2", "second", "", "go on", owner))
+	finds("sto_2", "the gate of a route", "command routed: builder")
+
+	before := withRoles(t, "before", strings.NewReplacer("role = \"builder\"\n", "", "role = \"tester\"\n", "").Replace(roleFlow))
+	w = newWorld(t, before)
+	begins("sto_1")
+	passes(finds("sto_1", "a gate without a list", "command plain: "))
+	passes(finds("sto_1", "work without a list", "command : "))
+	w.applies(withRoles(t, "listed", roleFlow+roleList))
+	finds("sto_1", "a story from before the list", "command other: worker", "command own: worker")
+
+	w = newWorld(t, withRoles(t, "listed", roleFlow+roleList))
+	begins("sto_1")
+	passes(finds("sto_1", "a gate before the work", "command plain: builder"))
+	passes(finds("sto_1", "the work", "command : builder"))
+	w.applies(withRoles(t, "less", strings.ReplaceAll(roleFlow, "\"builder\"", "\"worker\"")+strings.Replace(roleList, ", \"builder\"", "", 1)))
+	finds("sto_1", "a story whose role was taken out of the list", "command other: worker", "command own: tester")
+}
+
+func TestCheckRefusesARoleThatTheListDoesNotHold(t *testing.T) {
+	t.Parallel()
+	const unlisted = ", which is not in the list can_run.roles of the workflows"
+	list := func(text string) string { return "[can_run]\n" + text + "\n" }
+	plain := strings.NewReplacer("role = \"builder\"\n", "", "role = \"tester\"\n", "").Replace(roleFlow)
+	for name, c := range map[string]struct {
+		text     string
+		machines map[string][]string
+		want     string
+	}{
+		"roles that no machine has":   {roleFlow + roleList, nil, ""},
+		"roles of a machine":          {roleFlow + roleList, map[string][]string{"nuc": {"tester", "worker"}}, ""},
+		"no list and no role":         {plain, nil, ""},
+		"no roles":                    {plain + list("default = \"worker\""), nil, "can_run: roles names no role\ncan_run: default is \"worker\", which is not one of its roles, and work that names no role belongs to it"},
+		"a role twice":                {plain + list("roles = [\"a\", \"b\", \"a\"]\ndefault = \"b\""), nil, "can_run: roles names \"a\" twice"},
+		"a role without a name":       {plain + list("roles = [\"a\", \"\"]\ndefault = \"a\""), nil, "can_run: roles names \"\", and a role is one word without a comma"},
+		"a role with a comma":         {plain + list("roles = [\"a,b\"]\ndefault = \"a,b\""), nil, "can_run: roles names \"a,b\", and a role is one word without a comma"},
+		"a role of two words":         {plain + list("roles = [\"a b\"]\ndefault = \"a b\""), nil, "can_run: roles names \"a b\", and a role is one word without a comma"},
+		"no default":                  {plain + list("roles = [\"a\"]"), nil, "can_run: default is \"\", which is not one of its roles, and work that names no role belongs to it"},
+		"a step":                      {strings.Replace(roleFlow, "\"builder\"", "\"bilder\"", 1) + roleList, nil, "workflow small, step first: role names \"bilder\"" + unlisted},
+		"a gate":                      {strings.Replace(roleFlow, "\"tester\"", "\"testr\"", 1) + roleList, nil, "gate own: role names \"testr\"" + unlisted},
+		"a machine":                   {roleFlow + roleList, map[string][]string{"nuc": {"worker", "testr"}}, "machines.nuc.can_run names \"testr\"" + unlisted},
+		"a machine and no list":       {plain, map[string][]string{"nuc": {"tester"}}, "machines.nuc.can_run names \"tester\"" + unlisted},
+		"a step and no list":          {strings.Replace(plain, "command = \"work\"\n", "command = \"work\"\nrole = \"tester\"\n", 1), nil, "workflow small, step first: role names \"tester\"" + unlisted},
+		"the one that hands work out": {plain, map[string][]string{"nuc": {Orchestrator}}, "machines.nuc.can_run names \"orchestrator\"" + unlisted},
+	} {
+		set := withRoles(t, "", c.text)
+		set.MachinesRun = c.machines
+		got := ""
+		notes, err := Check(set)
+		if err != nil {
+			got = err.Error()
+		}
+		if got != c.want || len(notes) != 0 {
+			t.Errorf("%s: %q, want %q, with the notes %q", name, got, c.want, notes)
+		}
+	}
+
+	dir := t.TempDir()
+	for name, text := range map[string]string{"small.toml": roleFlow + roleList, "twice.toml": roleList} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := Load(dir); err == nil || err.Error() != "twice.toml: table can_run is already written in small.toml" {
+		t.Errorf("two lists: %v", err)
+	}
+
+	for name, change := range map[string]func(*Set){
+		"a remote":  func(s *Set) { s.Remotes = map[string]Remote{"box": {Labels: []string{"heavy"}}} },
+		"a machine": func(s *Set) { s.Machines = map[string][]string{"nuc": {"heavy"}} },
+		"a step and a machine": func(s *Set) {
+			s.Machines = map[string][]string{"nuc": {"heavy"}}
+			first := s.Workflows["small"].Steps["first"]
+			first.Labels = []string{"heavy"}
+			s.Workflows["small"].Steps["first"] = first
+		},
+	} {
+		set := withRoles(t, "", plain)
+		change(set)
+		if notes, err := Check(set); err != nil || len(notes) != 1 || !strings.Contains(notes[0], "labels and label_wait are still read, and can_run takes their place") {
+			t.Errorf("labels of %s: %q %v", name, notes, err)
+		}
+	}
+}
+
+func TestAFactoryWithoutRolesKeepsItsVersion(t *testing.T) {
+	t.Parallel()
+	set := loaded(t, edited(t))
+	holds := func() (names []string) {
+		t.Helper()
+		text, err := json.Marshal(set)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{"CanRun", "MachinesRun", "Role"} {
+			if strings.Contains(string(text), "\""+name+"\":") {
+				names = append(names, name)
+			}
+		}
+		return names
+	}
+	if got := holds(); len(got) != 0 {
+		t.Errorf("without roles the version is made of %v too", got)
+	}
+	was := set.Version()
+	set.CanRun, set.MachinesRun = &CanRun{Roles: []string{"worker"}, Default: "worker"}, map[string][]string{"nuc": {"worker"}}
+	for name, g := range set.Gates {
+		g.Role = "worker"
+		set.Gates[name] = g
+	}
+	if got := holds(); len(got) != 3 || set.Version() == was {
+		t.Errorf("with roles the version is made of %v, and is another: %v", got, set.Version() != was)
+	}
+}
+
+func TestAScheduleForMachinesNeedsTheRolesOfAllItsWork(t *testing.T) {
+	t.Parallel()
+	const upkeepOf = "[schedules.tidy]\nworkflow = \"small\"\nevery = \"1h\"\nrepository = \"child\"\non = "
+	for on, want := range map[string][]string{OnMachine: {"builder", "tester", "worker"}, OnFactory: nil} {
+		w := newWorld(t, withRoles(t, "listed", roleFlow+roleList+upkeepOf+"\""+on+"\"\n"))
+		applied, _ := w.fold()
+		if got := applied.RolesOf("tidy"); !slices.Equal(got, want) {
+			t.Errorf("a schedule on = %s needs %v, and not %v", on, got, want)
+		}
+	}
+}

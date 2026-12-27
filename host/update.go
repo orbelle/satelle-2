@@ -209,7 +209,7 @@ func fetchProgram(ctx context.Context, version, line, dir string) (_ string, err
 		return "", fmt.Errorf("the program of release %s says that it is %s", version, said)
 	}
 	if line != "" && said != line {
-		return "", fmt.Errorf("the program of release %s says that it is %s, and the prime runs %s", version, said, line)
+		return "", fmt.Errorf("the program of release %s says that it is %s, and the orchestrator runs %s", version, said, line)
 	}
 	return file.Name(), nil
 }

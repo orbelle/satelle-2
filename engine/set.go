@@ -35,6 +35,8 @@ type Set struct {
 	Commit       Commit               `json:"-"`
 	Remotes      map[string]Remote    `json:",omitempty"`
 	Machines     map[string][]string  `json:",omitempty"`
+	CanRun       *CanRun              `json:",omitempty"`
+	MachinesRun  map[string][]string  `json:",omitempty"`
 	MaxStories   map[string]int       `json:",omitempty"`
 	MachineTypes map[string]string    `json:",omitempty"`
 	Schedules    map[string]Schedule  `json:",omitempty"`
@@ -138,6 +140,7 @@ type Step struct {
 	Trials     int      `json:",omitempty"`
 	Labels     []string `json:",omitempty"`
 	LabelWait  Duration `toml:"label_wait" json:",omitempty"`
+	Role       string   `json:",omitempty"`
 	Person     string
 	Question   string `json:",omitempty"`
 	Yes        string `json:",omitempty"`
@@ -209,6 +212,7 @@ type Gate struct {
 	Secrets     []string `json:",omitempty"`
 	Labels      []string `json:",omitempty"`
 	LabelWait   Duration `toml:"label_wait" json:",omitempty"`
+	Role        string   `json:",omitempty"`
 	Agents      []string
 	Evidence    []string `json:",omitzero"`
 	Combine     string

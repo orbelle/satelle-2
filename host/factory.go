@@ -53,6 +53,7 @@ type Config struct {
 	rented  string   `toml:"-"`
 
 	carried map[string][]string `toml:"-"`
+	runs    map[string][]string `toml:"-"`
 	stories map[string]int      `toml:"-"`
 	types   map[string]string   `toml:"-"`
 	idle    []string            `toml:"-"`
@@ -69,8 +70,9 @@ type Named struct {
 	Alias      *string
 	Dynamic    any
 	Labels     []string
-	MaxStories any `toml:"max_stories"`
-	Type       any `toml:"machine_type"`
+	CanRun     []string `toml:"can_run"`
+	MaxStories any      `toml:"max_stories"`
+	Type       any      `toml:"machine_type"`
 }
 
 type Rented struct {
@@ -570,7 +572,7 @@ func (c *Config) name(dir string) error {
 	if err := decode(path, &file); err != nil {
 		return err
 	}
-	c.Machines, c.carried, c.stories, c.types = map[string]string{}, map[string][]string{}, map[string]int{}, map[string]string{}
+	c.Machines, c.carried, c.runs, c.stories, c.types = map[string]string{}, map[string][]string{}, map[string][]string{}, map[string]int{}, map[string]string{}
 	if err := errors.Join(c.takes("", engine.RunningMax, file.MaxStories), c.isOf("", engine.RunningType, file.Type)); err != nil {
 		return err
 	}
@@ -585,6 +587,12 @@ func (c *Config) name(dir string) error {
 		}
 		if len(m.Labels) != 0 {
 			c.carried[name] = m.Labels
+		}
+		if m.CanRun != nil && len(m.CanRun) == 0 {
+			return fmt.Errorf("%s: %scan_run is empty, and it names no role: leave it out for a machine that can run every role", machinesFile, of)
+		}
+		if len(m.CanRun) != 0 {
+			c.runs[name] = m.CanRun
 		}
 		if m.Alias != nil {
 			c.Machines[name] = *m.Alias

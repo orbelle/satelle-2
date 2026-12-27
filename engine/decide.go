@@ -98,6 +98,7 @@ type Action struct {
 	Every       Duration   `json:"-"`
 	Labels      []string   `json:"-"`
 	LabelWait   Duration   `json:"-"`
+	ForRole     string     `json:"-"`
 	Question    *Call      `json:",omitempty"`
 	First       bool       `json:",omitempty"`
 	Answered    *Answered  `json:",omitempty"`
@@ -724,6 +725,7 @@ func (v view) ask(name string, part int, g Gate) Action {
 	}
 	a.Request = v.requested()
 	a.Labels, a.LabelWait = v.labels(g)
+	a.ForRole = v.applied.set(v.applied.Current).roleOf(v.step, g)
 	return a
 }
 
@@ -746,6 +748,7 @@ func (v view) pending(name string, part int, g Gate, open Attempt) Action {
 		a.Every = g.Every
 		a.Secrets = g.Secrets
 		a.Labels, a.LabelWait = v.labels(g)
+		a.ForRole = v.applied.set(v.applied.Current).roleOf(v.step, g)
 		if r := v.it.Request; r != nil && open.seq > r.seq {
 			a.Request = v.requested()
 		}

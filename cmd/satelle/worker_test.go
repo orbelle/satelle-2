@@ -61,6 +61,12 @@ func TestWorkerRefusesWhatItCannotDo(t *testing.T) {
 		w.env = append(slices.Clone(plain), "SATELLE_MACHINE_TYPE="+known)
 		w.refused(neither, "worker", "--start")
 	}
+	w.env = append(slices.Clone(plain), "SATELLE_CAN_RUN= , ")
+	w.refused(`a worker cannot start: SATELLE_CAN_RUN is " , ", which names no role`, "worker", "--start")
+	for _, roles := range []string{"", "tester", "tester, worker"} {
+		w.env = append(slices.Clone(plain), "SATELLE_CAN_RUN="+roles)
+		w.refused(neither, "worker", "--start")
+	}
 	w.env = plain
 	given := w.command("worker", "--start")
 	given.Stdin = strings.NewReader("\na-pass-on-the-input\n")

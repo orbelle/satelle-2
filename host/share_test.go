@@ -1360,7 +1360,7 @@ func TestALookStaysOnThePrime(t *testing.T) {
 	}
 	w.count("sto_2", 1)
 	w.count("sto_3", 1)
-	if who, why, full := w.assign(t.Context(), a); who != "" || !slices.Equal(full, []string{"host 1"}) || !strings.Contains(why, "is looked at on the prime") {
+	if who, why, full := w.assign(t.Context(), a); who != "" || !slices.Equal(full, []string{"host 1"}) || !strings.Contains(why, "is looked at on the orchestrator") {
 		t.Errorf("without a place on the prime the look goes to %q, and %v are full: %s", who, full, why)
 	}
 }
@@ -1612,7 +1612,7 @@ func TestWhatAppliesTheSubstrateRunsOnThePrime(t *testing.T) {
 	must(t, err)
 	that := cloud.Host{ID: 2, Machine: "attic", Serves: true, Offer: has}
 	w.role.know([]cloud.Host{{ID: 1, Machine: "nuc", This: true, Prime: true, Serves: true}, that})
-	const want = "what applies commits of the factory runs on the prime"
+	const want = "what applies commits of the factory runs on the orchestrator"
 	step := engine.Action{Item: "sto_1", Workflow: "small", Step: "first", Command: "small"}
 	gate, other := step, step
 	gate.Gate, other.Workflow = "seen", "another"
@@ -1737,7 +1737,7 @@ func TestAStepForThePrimeIsGivenToNoOtherMachine(t *testing.T) {
 	refused := func(when string) {
 		t.Helper()
 		who, why, full := w.assign(t.Context(), a)
-		if who != "" || !slices.Equal(full, []string{"host 1"}) || !strings.Contains(why, "machine 2: only the prime does this step") {
+		if who != "" || !slices.Equal(full, []string{"host 1"}) || !strings.Contains(why, "machine 2: only the orchestrator does this step") {
 			t.Errorf("AC3: %s it goes to %q, and %v are full: %s", when, who, full, why)
 		}
 	}
@@ -2177,7 +2177,7 @@ func TestAStepForThePrimeWaitsForItAndTheNextPrimeDoesIt(t *testing.T) {
 	a, b := fl.hosts[0], fl.hosts[1]
 	write(t, filepath.Join(fl.stage, "open-sto_2"), "")
 	for _, m := range fl.hosts {
-		m.lists("sto_2", func(s Status) []Line { return s.Places }, "(machine 1): this machine works on 1 of 1 items", "(machine 2): only the prime does this step")
+		m.lists("sto_2", func(s Status) []Line { return s.Places }, "(machine 1): this machine works on 1 of 1 items", "(machine 2): only the orchestrator does this step")
 	}
 	if exists(filepath.Join(fl.stage, "ran")) {
 		t.Error("AC3: the step ran while the prime was full")
@@ -2234,7 +2234,7 @@ func TestAStepForThePrimeIsNotRunUnderALease(t *testing.T) {
 		return engine.Report{Verdict: engine.Passed}, nil
 	})}
 	a := engine.Action{Item: "sto_1", Kind: engine.KindCommand, Revision: h.now, Prime: true}
-	if p := h.carryOut(t.Context(), a); ran != 0 || p.Unfit || !strings.Contains(p.Lost, "only the prime does this step") {
+	if p := h.carryOut(t.Context(), a); ran != 0 || p.Unfit || !strings.Contains(p.Lost, "only the orchestrator does this step") {
 		t.Errorf("AC3: it ran %d times, and %+v came back", ran, p)
 	}
 	made := &hand{f: h.Factory, parcel: &parcel{Report: engine.Report{Verdict: engine.Passed}, Now: &h.now}}
