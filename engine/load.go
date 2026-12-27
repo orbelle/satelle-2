@@ -71,6 +71,11 @@ func (s *Set) add(name string) error {
 			line, _ := strict.Errors[0].Position()
 			return UnknownKey(fmt.Sprintf("unknown key %s on line %d", strings.Join(strict.Errors[0].Key(), "."), line))
 		}
+		var wrong *toml.DecodeError
+		if errors.As(err, &wrong) {
+			line, _ := wrong.Position()
+			return fmt.Errorf("line %d, %s: %w", line, strings.TrimSpace(strings.Split(string(data), "\n")[line-1]), err)
+		}
 		return err
 	}
 	var twice error

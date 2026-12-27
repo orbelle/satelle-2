@@ -323,11 +323,12 @@ func (f *Factory) shift(ctx context.Context, program, version string, tell func(
 			if p == nil {
 				return begin()
 			}
+			place := placeFor(a, f.held()[f.me()][a.Item])
 			if _, away := f.away(who); away || a.NoPlace {
-				p.passes(f.Root, a.Item)
+				p.passes(f.Root, place)
 				return begin()
 			}
-			return p.begins(f.Root, a.Item, time.Now(), begin)
+			return p.begins(f.Root, place, time.Now(), begin)
 		},
 		Keeps: f.keeps,
 		Code:  func(a engine.Action) (string, error) { return f.code(ctx, a) },
@@ -412,9 +413,10 @@ func (f *Factory) room(ctx context.Context, a engine.Action) (why string, full b
 	if why == "" && a.NoPlace {
 		why = f.runsQuick()
 	}
-	if _, ok := busy[a.Item]; ok || why != "" && !full {
+	place := placeFor(a, busy[a.Item])
+	if placesIn(busy)[place] || why != "" && !full {
 		if why == "" && !a.NoPlace {
-			why = f.placeless(c, a.Item)
+			why = f.placeless(c, place)
 			return why, why != ""
 		}
 		return why, false
@@ -425,7 +427,7 @@ func (f *Factory) room(ctx context.Context, a engine.Action) (why string, full b
 		}
 	}
 	if !full && !a.NoPlace {
-		why = f.placeless(c, a.Item)
+		why = f.placeless(c, place)
 	}
 	return why, why != ""
 }
@@ -470,7 +472,11 @@ func (f *Factory) crowded(ctx context.Context, a engine.Action, busy, held map[s
 			return fmt.Sprintf("agent %s has %d of %d sessions open", a.Agent, open, most), false
 		}
 	}
-	if _, ok := busy[a.Item]; !ok && len(busy) >= items {
+	places := placesIn(busy)
+	if !places[placeFor(a, busy[a.Item])] && len(places) >= items {
+		if len(places) != len(busy) {
+			return fmt.Sprintf("%s uses %d of %d places", who, len(places), items), true
+		}
 		return fmt.Sprintf("%s works on %d of %d items", who, len(busy), items), true
 	}
 	return "", false

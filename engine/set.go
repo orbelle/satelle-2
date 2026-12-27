@@ -209,6 +209,7 @@ type Gate struct {
 	Secrets     []string `json:",omitempty"`
 	Labels      []string `json:",omitempty"`
 	LabelWait   Duration `toml:"label_wait" json:",omitempty"`
+	Apart       bool     `json:",omitempty"`
 	Agents      []string
 	Evidence    []string `json:",omitzero"`
 	Combine     string

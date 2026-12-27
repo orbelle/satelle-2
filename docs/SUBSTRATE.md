@@ -414,6 +414,7 @@ setting moves within it, at once. For each machine its own value goes before the
 A setting above the number of the file is refused, and the refusal names the number and the file. A setting for all
 machines is compared with the number for all. A machine with a lower one of its own in the file stays at that.
 A changed number in the file counts from its apply. `parallel.limit`, where it is set, holds each machine down as well.
+Each further gate of an item with `apart` on the same machine takes a place like an item, see "Gates that run apart".
 
 **With `-1` the load decides.** There is no highest number.
 
@@ -923,6 +924,7 @@ A gate is one of `command`, `review` with `agents`, `person`, or `ask` with `ans
 | `gates.NAME.secrets` | The secrets its scripts are given. |
 | `gates.NAME.labels` | The gate is given only to a machine that carries one of these labels, or to any other once its `label_wait` is over. Without it the gate follows its step. Not for a gate with `person`, nor for the one that `look.gate` names. See "Which machine a step goes to". A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
 | `gates.NAME.label_wait` | The same as `steps.NAME.label_wait`, for the `labels` of the gate itself. Only with `labels`. A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
+| `gates.NAME.apart` | With `true`, the gate is marked to run apart: it goes to a machine that runs no other marked gate of the same step and item, while one that may take it has a free place. `false` is the same as leaving it out. Not for a gate with `person`, nor for the one that `look.gate` names. See "Gates that run apart". A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `gates.NAME.carry` | A pass stands for a later revision that makes the same change. |
 | `gates.NAME.carry_paths` | With `true`, a yes stands for a later revision of the same item in which the files that `when.paths` matches are changed in the same way, whatever else has changed. Only for a gate with `person` and `when.paths`. See "When a yes stands for a later revision". A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `gates.NAME.when.category` | The gate is skipped, on the record, unless the item has this category. |
@@ -1213,9 +1215,9 @@ no label.
   that names one of them, work that names none, and work whose `label_wait` is over.
 - What a machine lacks still keeps work from it: an agent, a tool, a secret, a repository or the right to push. See
   [What a machine needs](MACHINES.md#what-a-machine-needs).
-- A gate that names no labels has the labels and the `label_wait` of its step. It need not go to the same machine. The
-  gates of a route follow the step that the item is at. `needs`, a gate with `room` and both scripts of a gate with `ask`
-  are gates like any other.
+- A gate that names no labels has the labels and the `label_wait` of its step. Among machines of one type, a gate goes
+  first to the machine that holds its item, unless it is marked to run apart. The gates of a route follow the step that
+  the item is at. `needs`, a gate with `room` and both scripts of a gate with `ask` are gates like any other.
 - `label_wait` counts from when the prime first looks for a machine for this one attempt and no machine with the label
   takes it. Time in which `parallel` holds the item back before that does not count. The prime keeps it in memory: with a
   new prime, or when `serve` is started again, it begins anew.
@@ -1227,6 +1229,36 @@ no label.
   `satelle check` fails for a label that no machine and no remote has.
 - The `answer` of a gate with `ask` needs such a machine at each look. While a person takes days to answer, a remote can be
   started for it again and again. Put such a gate at a step of its own, without labels.
+
+#### Gates that run apart
+
+Gates of one list run together, and usually on the machine that holds the item. `apart = true` marks a gate, so that it
+goes to another machine than the other marked gates of that step:
+
+```toml
+[steps.tested]
+gates = [["one", "two"]]
+
+[gates.one]
+command = "one"
+apart = true
+
+[gates.two]
+command = "two"
+apart = true
+```
+
+- It is worth it for long gates, such as the parts of a large test. Another machine first has to fetch the revision, so
+  short gates are done sooner where the item is.
+- A machine that runs no other marked gate of the item goes before one that does, also when that one is `dedicated` or holds
+  the item. Among several such machines the usual order holds.
+- While the commit is on its way to the git remote, the gate waits for such a machine only as long as that has a free place.
+- With too few machines several marked gates run on one, at once and without waiting for another machine. The first uses
+  the place of its item, and each further one needs a free place of its own. When no machine has one, the gate waits. So on
+  a single machine with `max_stories = 1` they run one after another.
+- All of them judge the same revision, and the step goes on only when all have passed. When a machine goes away, only the
+  gates that ran on it start anew.
+- Each agent of a marked gate with `review` counts as a gate of its own.
 
 ### Queues
 

@@ -109,6 +109,8 @@ func TestLoadRefusesWhatItDoesNotKnow(t *testing.T) {
 		{"factory.toml", "[depends]", "[epics]\ntag = \"aim\"\ncolour = 1\n\n[depends]", "epics.colour"},
 		{"factory.toml", `default = "delivery"`, `help = "blocked"`, "Rules.Help"},
 		{"delivery.toml", `["story-shape"]`, `[7]`, "neither a name nor a list of names"},
+		{"factory.toml", "[gates.vet]", "[gates.vet]\napart = \"yes\"", `apart = "yes"`},
+		{"factory.toml", "[gates.vet]", "[gates.vet]\napart = 1", "apart = 1"},
 	} {
 		_, err := Load(edited(t, c.file, c.old, c.new))
 		if err == nil || !strings.Contains(err.Error(), c.want) || !strings.Contains(err.Error(), ".toml") {
@@ -576,6 +578,29 @@ func TestAC5PrimeIsOnlyForTheWorkOfAStep(t *testing.T) {
 	}
 	if _, err := Load(edited(t, "factory.toml", "[gates.vet]", "[gates.vet]\nprime = true")); err == nil || !strings.Contains(err.Error(), "gates.vet.prime") {
 		t.Errorf("a gate: %v", err)
+	}
+}
+
+func TestOnlyAGateThatIsGivenToAMachineCanBeMarkedToRunApart(t *testing.T) {
+	for gate, want := range map[string]string{
+		"vet":          "",
+		"review":       "",
+		"legal":        "",
+		"owner":        "gate owner: it has apart = true, and a person is no machine",
+		"still-wanted": "workflow delivery, look: gate still-wanted has apart = true, and a waiting story is looked at on the prime",
+	} {
+		at := "[gates." + gate + "]"
+		set := loaded(t, lookedAt(t, "factory.toml", at, at+"\napart = true"))
+		if !set.Gates[gate].Apart {
+			t.Errorf("%s: the key is not read", gate)
+		}
+		got := ""
+		if _, err := Check(set); err != nil {
+			got = err.Error()
+		}
+		if got != want {
+			t.Errorf("%s: %q, want %q", gate, got, want)
+		}
 	}
 }
 

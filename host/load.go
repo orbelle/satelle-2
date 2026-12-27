@@ -413,7 +413,7 @@ func (f *Factory) becomesDynamic(c Config) error {
 	if done {
 		return nil
 	}
-	b := bounds{most: c.Machine.Most, dynamic: true, holds: len(f.has(c)[f.me()])}
+	b := bounds{most: c.Machine.Most, dynamic: true, holds: len(placesIn(f.has(c)[f.me()]))}
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.governor.dynamic {
@@ -472,7 +472,7 @@ func (f *Factory) gauges(c Config, now time.Time) error {
 	}
 	b := bounds{most: c.Machine.Most, dynamic: c.Machine.Dynamic}
 	if b.dynamic {
-		b.holds = len(f.has(c)[f.me()])
+		b.holds = len(placesIn(f.has(c)[f.me()]))
 		if p := f.pool(); p != nil {
 			b.crowded, b.shared = p.crowded(now)
 		}

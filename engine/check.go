@@ -127,6 +127,9 @@ func (c *checker) look(at, name string, w Workflow) {
 	if len(g.Labels) != 0 {
 		c.faults.add("%s: gate %s has labels, and a waiting story is looked at on the prime", at, l.Gate)
 	}
+	if g.Apart {
+		c.faults.add("%s: gate %s has apart = true, and a waiting story is looked at on the prime", at, l.Gate)
+	}
 	if !ok || g.Command == "" && (g.Review == "" || len(g.Agents) != 1) {
 		c.faults.add("%s: gate is %q, which is neither a command nor a cold reader with one agent", at, l.Gate)
 	}
@@ -469,6 +472,9 @@ func (c *checker) gate(name string, g Gate) {
 	c.labels(at, g.Labels, g.LabelWait)
 	if len(g.Labels) != 0 && g.Person != "" {
 		c.faults.add("%s: it has labels, and a person is no machine", at)
+	}
+	if g.Apart && g.Person != "" {
+		c.faults.add("%s: it has apart = true, and a person is no machine", at)
 	}
 	c.evidence(at, name, g)
 }
