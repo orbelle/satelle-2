@@ -312,7 +312,7 @@ func (f Finder) OfAgent(a Agent, crew []Agent, works []Machine) (found []Issue) 
 	}
 	limited := in(a.Name, cloud.AtLimit)
 	replaced := len(limited) != 0 && a.Fallback != "" && len(in(a.Fallback, cloud.Working)) != 0
-	spared := slices.ContainsFunc(works, func(m Machine) bool {
+	spares := func(m Machine) bool {
 		var states []cloud.Agent
 		for _, c := range crew {
 			at := StateOf(m.Host, c.Agent, f.At)
@@ -320,6 +320,10 @@ func (f Finder) OfAgent(a Agent, crew []Agent, works []Machine) (found []Issue) 
 			states = append(states, at)
 		}
 		return cloud.StandIn(states, a.Name) != ""
+	}
+	spared := slices.ContainsFunc(works, spares)
+	failing := slices.DeleteFunc(in(a.Name, cloud.Failing), func(m Machine) bool {
+		return cloud.Absent(StateOf(m.Host, a.Agent, f.At).Reason) && spares(m)
 	})
 	takesAny := func(m Machine) bool { return m.TakesAny() }
 	free := replaced && (!slices.ContainsFunc(limited, takesAny) || slices.ContainsFunc(in(a.Fallback, cloud.Working), takesAny))
@@ -353,7 +357,7 @@ func (f Finder) OfAgent(a Agent, crew []Agent, works []Machine) (found []Issue) 
 		found = append(found, i)
 	}
 	add("limit", nobody, "at its limit", limited, free || idle)
-	add("fails", engine.ForPerson, "unreachable", in(a.Name, cloud.Failing), idle)
+	add("fails", engine.ForPerson, "unreachable", failing, idle)
 	return found
 }
 
