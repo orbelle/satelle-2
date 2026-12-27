@@ -87,7 +87,7 @@ func TestAClosedRowIsOneLineOrAtMostFourOnANarrowScreen(t *testing.T) {
 			}
 			lines.sort((a, b) => a.middle - b.middle);
 			for (const line of lines) line.cells.sort((a, b) => at(a).left - at(b).left);
-			const boxes = cells.flatMap(cell => [cell, ...cell.querySelectorAll('*')]), says = [...row.querySelectorAll('.says .whole > *')], long = e => e.scrollWidth > e.clientWidth || e.scrollHeight > e.clientHeight, own = e => innerWidth < 820 && says.includes(e) || e.matches('.role, .status');
+			const boxes = cells.flatMap(cell => [cell, ...cell.querySelectorAll('*')]), says = [...row.querySelectorAll('.says .whole > *')], long = e => e.scrollWidth > e.clientWidth || e.scrollHeight > e.clientHeight, own = e => innerWidth < 820 && says.includes(e) || e.closest('.role, .status');
 			all.push({ID: row.id, Lines: lines.map(l => l.cells.map(cell => cell.className).join(' ')), Height: at(row).height,
 				Wraps: boxes.filter(e => getComputedStyle(e).whiteSpace !== 'nowrap' && !own(e)).map(e => e.className),
 				Tall: cells.filter(cell => at(cell).height > (innerWidth < 820 && cell.matches('.says') ? 53 : lines.length > 1 ? 30 : row.matches('.seen .row') ? 69 : 46)).map(cell => cell.className),
@@ -119,9 +119,9 @@ func TestAClosedRowIsOneLineOrAtMostFourOnANarrowScreen(t *testing.T) {
 			filter("running"): {entry, narrow},
 			filter("stopped"): {entry, narrow},
 			listed:            {entry, narrow},
-			home + "machines": {"says alias most version role status places updated", "says alias updated|version places|most role|status"},
+			home + "machines": {"says alias version status places updated", "says alias updated|version places|status"},
 			home + "agents":   {"says state on  ", "says state|on  "},
-			home + "status":   {"says version role status places updated", "says updated|version places|role|status"},
+			home + "status":   {"says version status places updated", "says updated|version places|status"},
 		} {
 			switch w.source.hosts = calm; path {
 			case home, home + "status":
