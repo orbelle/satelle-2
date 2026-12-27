@@ -235,6 +235,13 @@ func Absent(reason string) bool { return strings.Contains(reason, notInstalled) 
 
 func Replaced(reason string) bool { return SignedOut(reason) || Absent(reason) }
 
+func Away(reason string) string {
+	if Absent(reason) {
+		return "not installed"
+	}
+	return "not signed in"
+}
+
 func StandIn(agents []Agent, name string) string {
 	named := func(name string) Agent {
 		i := slices.IndexFunc(agents, func(a Agent) bool { return a.Name == name })

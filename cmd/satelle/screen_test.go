@@ -100,6 +100,21 @@ func TestOnlyAFailedAgentIsListedAsNotWorking(t *testing.T) {
 	}
 }
 
+func TestStatusSaysWhyAFallbackDoesTheWorkOfAnAgent(t *testing.T) {
+	t.Parallel()
+	for reason, want := range map[string]string{
+		cloud.NotInstalled("agy"): "not installed here, its fallback spare does its work",
+		"Not logged in":           "not signed in here, its fallback spare does its work",
+	} {
+		s := busy()
+		s.Agents = []cloud.Agent{{Name: "reviewer", Program: "agy", Fallback: "spare", State: cloud.Failing, Reason: reason, Checked: *ago(time.Minute)},
+			{Name: "spare", Program: "claude", State: cloud.Working, Checked: *ago(time.Minute)}}
+		if text := printed(s); !strings.Contains(text, want) {
+			t.Errorf("of %q status does not say %q:\n%s", reason, want, text)
+		}
+	}
+}
+
 func TestStatusShowsTheLevelBesideTheModel(t *testing.T) {
 	t.Parallel()
 	s := busy()

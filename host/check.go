@@ -105,7 +105,7 @@ func (a *able) excuses(need, fault string) (why string, passed, known bool) {
 		if found.fault != "" {
 			return fmt.Sprintf("%s; its fallback %s does not answer: %s", fault, other, found.fault), false, true
 		}
-		return fmt.Sprintf("%s; its fallback %s answers", away(fault), other), true, true
+		return fmt.Sprintf("%s; its fallback %s answers", cloud.Away(fault), other), true, true
 	}
 	for name, t := range a.tools {
 		if toolOf(name, t.Version) != need || !strings.HasPrefix(fault, t.program(name)+offPath) {
@@ -134,13 +134,6 @@ func (a *able) excuses(need, fault string) (why string, passed, known bool) {
 		}
 	}
 	return fault, false, true
-}
-
-func away(fault string) string {
-	if cloud.Absent(fault) {
-		return "not installed"
-	}
-	return "not signed in"
 }
 
 func (a *able) answered() (ids []string) {

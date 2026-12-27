@@ -1065,7 +1065,7 @@ func equipment(s host.Status) []section {
 		default:
 			state := stateText(a.State, a.Until)
 			if other := cloud.StandIn(s.Agents, a.Name); other != "" {
-				state = "not signed in here, its fallback " + other + " does its work"
+				state = cloud.Away(a.Reason) + " here, its fallback " + other + " does its work"
 			}
 			ill.rows = append(ill.rows, []string{a.Name, "", state, a.Reason, checked})
 			ill.does = append(ill.does, "satelle doctor")
