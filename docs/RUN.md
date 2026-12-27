@@ -218,6 +218,8 @@ satelle finding settle 412 "The page opens in a browser, seen on nuc"
 
 - `story show` lists these entries under `could not be checked`, each with its number, here 412, and with `open` or its
   answer, who gave it and when. With `--json` they are under `Unchecked`. `satelle log` has the answer as a record of its own.
+- The page of the story lists every entry of its reviews under **What the reviews wrote**. It says how many are open, and
+  shows each answer with who gave it and when.
 - The orchestrator can run it, and so can a person who may change the story. A story that has ended takes an answer too.
 - The session of a review cannot answer, and neither can any other agent of a step, except one that acts as the
   orchestrator.
@@ -1146,6 +1148,7 @@ The page of a story holds, among the rest:
 - the category, the repository, the tags, and how many items it holds back
 - the stories that a task carries
 - the forms for an answer
+- **What the reviews wrote**: what its reviews found and could not check, with the answers and the number still open
 - the messages to the orchestrator about it, and the field for a new one
 
 Active also has the address `/f/FACTORY/now`. After an answer or the start of a queue the
