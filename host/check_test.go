@@ -1,6 +1,7 @@
 package host
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -83,6 +84,11 @@ func TestEveryMachineChecksTheSameParts(t *testing.T) {
 			}
 			if c.State != cloud.CheckPassed || !slices.Equal(names, want) {
 				t.Errorf("its check is %+v", c)
+			}
+			for _, dir := range []string{m.child, m.Root} {
+				if got := git(t, dir, "ls-remote", "origin", "refs/heads/satelle/*"); got != "" {
+					t.Errorf("the check left a branch at the git remote of %s: %s", dir, got)
+				}
 			}
 			m.onlyReads(bare)
 			m.able.forget(remoteOf("child"))
@@ -267,6 +273,11 @@ func TestWorkWaitsUntilAPartPastItsTimeIsCheckedAgain(t *testing.T) {
 		write(t, filepath.Join(stage, "held"), "")
 		w.able.ages("script fit")
 		must(t, w.Book.Create("sto_1", engine.Created{Title: "one", Repository: "child"}, ann))
+		held, cancel := context.WithTimeout(t.Context(), every)
+		defer cancel()
+		if why := w.awaitsCheck(held); why != "" || held.Err() == nil {
+			t.Fatalf("work does not wait while a part is checked again: %q", why)
+		}
 		w.Factory.carry(t.Context(), cloud.Lease{ID: 7}, engine.Action{Item: "sto_1", Step: "first", Kind: engine.KindCommand, Command: "small"})
 		if c := w.checkNow(); c.State != cloud.CheckAgain {
 			t.Errorf("its check is %+v", c)
