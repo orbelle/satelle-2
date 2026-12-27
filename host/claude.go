@@ -200,6 +200,13 @@ func claudeHooks(value []byte, brief string, known func([]string) bool) ([]byte,
 
 var claudeVerbs = map[string]string{"Read": reading, "Edit": editing, "Write": editing, "Bash": running}
 
+func claudeJudges(reads []string) string {
+	program, _, _ := strings.Cut(reads[0], " ")
+	hook := map[string]any{"type": "command", "command": program + " " + JudgesCommand + " " + program + " || exit 2", "onFailure": "block"}
+	settings, _ := json.Marshal(map[string]any{"hooks": map[string]any{"PreToolUse": []any{map[string]any{"matcher": "Bash", "hooks": []any{hook}}}}})
+	return string(settings)
+}
+
 var claude = adapter{
 	stdin:    func(s session) string { return s.prompt },
 	markers:  []string{"CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_PROJECT_DIR"},
@@ -224,7 +231,7 @@ var claude = adapter{
 		if len(s.writes) != 0 {
 			tools = append(tools, "Edit", "Write")
 		}
-		if len(s.commands) != 0 {
+		if len(s.commands)+len(s.reads) != 0 {
 			tools = append(tools, "Bash")
 		}
 		args := slices.Concat([]string{"--print", "--session-id", s.id}, s.option("--model", s.model), s.option("--effort", s.effort), []string{
@@ -233,7 +240,14 @@ var claude = adapter{
 			"--setting-sources", "", "--strict-mcp-config", "--disable-slash-commands",
 			"--json-schema", s.schema(), "--tools", strings.Join(tools, ","),
 		}, s.option("--add-dir", s.facts), s.option("--add-dir", s.attached))
-		if rules := s.rules([]string{"Edit"}, "/", "Bash"); len(rules) != 0 {
+		rules := s.rules([]string{"Edit"}, "/", "Bash")
+		if len(s.reads) != 0 {
+			args = append(args, "--settings", claudeJudges(s.reads))
+			for _, begins := range s.reads {
+				rules = append(rules, "Bash("+begins+"*)")
+			}
+		}
+		if len(rules) != 0 {
 			args = append(append(args, "--allowedTools"), rules...)
 		}
 		return args

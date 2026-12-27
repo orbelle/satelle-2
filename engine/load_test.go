@@ -196,6 +196,7 @@ func TestCheckRefusesWhatCannotRun(t *testing.T) {
 		{"factory.toml", "[depends]", "[criteria]\nmatch = \"AC(\"\n\n[depends]", `criteria: match is "AC(", which is not a regular expression`},
 		{"factory.toml", "[depends]", "[criteria]\nmatch = \"(AC)([0-9])\"\n\n[depends]", `criteria: match is "(AC)([0-9])", and it needs exactly one group`},
 		{"factory.toml", `command = "vet"`, "command = \"vet\"\ncriteria = true", "gate vet: it has criteria, and only a cold reader judges them"},
+		{"factory.toml", `command = "vet"`, "command = \"vet\"\nsatelle = true", "gate vet: it has satelle, and only a cold reader runs its commands"},
 		{"factory.toml", `review = "code-review"`, "review = \"code-review\"\ncriteria = true\nroom = \"1h\"", "gate review: it has criteria and room"},
 		{"delivery.toml", `command = "pr"`, "command = \"pr\"\ncriteria = true", "step pr: it has criteria, and only an agent judges them"},
 		{"factory.toml", "[gates.owner]\n", "[gates.owner]\ncarry_paths = true\n", "gate owner: it has carry_paths and no when.paths, so there are no files to compare"},

@@ -64,6 +64,17 @@ while test -e "$STAGE/pause-$step$gate" || test -e "$STAGE/pause-$item"; do slee
 test ! -f "$STAGE/does-$step$gate" || . "$STAGE/does-$step$gate"
 if test -n "$gate"; then
 	point "gate-$gate"
+	show=$(fact 'how to read an item')
+	log=$(fact 'how to read the log of an item')
+	test -z "$show" || for of in "$item" $(order reads); do
+		env > "$STAGE/sessions/$id.env"
+		for told in "$show" "$log"; do
+			code=0
+			${told%ID}$of 2>&1 || code=$?
+			echo "ended with $code"
+		done > "$STAGE/read-$item-$of"
+		cat "$STAGE/read-$item-$of"
+	done
 	test -z "$change" || test -r "$change" || say cannot "the change cannot be read"
 	if test -s "$STAGE/verdicts-$gate"; then
 		read -r verdict reason < "$STAGE/verdicts-$gate"

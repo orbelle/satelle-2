@@ -441,6 +441,9 @@ func (c *checker) gate(name string, g Gate) {
 	if g.Criteria && g.Review == "" {
 		c.faults.add("%s: it has criteria, and only a cold reader judges them", at)
 	}
+	if g.Satelle && g.Review == "" {
+		c.faults.add("%s: it has satelle, and only a cold reader runs its commands", at)
+	}
 	if g.Criteria && g.Room != 0 {
 		c.faults.add("%s: it has criteria and room, and what judges the room does not judge the story", at)
 	}

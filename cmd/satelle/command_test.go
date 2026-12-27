@@ -248,6 +248,15 @@ func TestEveryListIsAlsoJSONAndUnknownCommandsAreRefused(t *testing.T) {
 	w.refused("title is missing", "story", "new", file)
 }
 
+func TestShowAndLogOfAnUnknownItemSayThatThereIsNone(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	for _, args := range [][]string{{"story", "show", "sto_none"}, {"log", "sto_none"}} {
+		w.refused("there is no item sto_none", args...)
+		w.refused("there is no item sto_none", append(args, "--json")...)
+	}
+}
+
 func TestOnlyOneServeRunsAndItStopsCleanlyInTheMiddleOfWork(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)

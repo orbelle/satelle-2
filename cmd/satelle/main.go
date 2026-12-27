@@ -296,6 +296,9 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	if name == host.FindsFiles {
 		return host.Files(out, args)
 	}
+	if name == host.JudgesCommand && len(args) == 1 {
+		return host.MayRun(os.Stdin, args[0])
+	}
 	if name == host.GivesGit {
 		return host.GitCredential(ctx, args, os.Stdin, out)
 	}
@@ -384,7 +387,7 @@ func known(words []string) bool {
 	_, first := anywhere[name]
 	_, second := outside[name]
 	_, third := commands[name]
-	return first || second || third || name == host.FindsFiles || name == host.GivesGit
+	return first || second || third || name == host.FindsFiles || name == host.JudgesCommand || name == host.GivesGit
 }
 
 func here() (string, error) {
