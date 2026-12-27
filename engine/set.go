@@ -221,6 +221,8 @@ type Gate struct {
 	Criteria    bool     `json:",omitempty"`
 	AgentWait   Duration `toml:"agent_wait" json:",omitempty"`
 	When        When
+
+	Orchestrator bool `json:",omitempty"`
 }
 
 type Queue struct {

@@ -910,6 +910,7 @@ A gate is one of `command`, `review` with `agents`, `person`, or `ask` with `ans
 | `gates.NAME.combine` | With more than one agent, how many must pass: `all`, `any` or `majority`. |
 | `gates.NAME.other_family` | The reader's model must be of another family than those that did the work. |
 | `gates.NAME.person` | The person or role that answers. |
+| `gates.NAME.orchestrator` | With `true`, the orchestrator may answer the gate too, with its reason. Only for a gate with `person`, `question`, `yes` and `no`. See "When the orchestrator may answer too". Releases up to 2.3.263 cannot read this key and refuse the file: set it only when every machine and the server run a release that knows it. |
 | `gates.NAME.question` | What that person is asked, in one line. Only for a gate with `person`, and only together with `yes` and `no`. See "The question of a gate". A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `gates.NAME.yes` | What follows from the answer yes, in one line. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `gates.NAME.no` | What follows from the answer no, in one line. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
@@ -948,11 +949,12 @@ when = { paths = ["deploy/**"] }
 - With these words the gate opens an action of the kind `decide` when it asks. Its title is the question, its options
   are `yes` and `no` with what follows from each, and its reason names the gate and the revision.
 - The answer is the verdict of the gate, for that revision only, unless the gate has `carry` or `carry_paths`: `yes` passes it and `no` fails it, with the note as the
-  reason. Only the person or role that `person` names gives it, by `satelle reply` or `satelle answer`. It needs the
-  right `change` where the factory describes roles, or `contribute` for a story of their own, and cannot be taken back.
+  reason. Only the person or role that `person` names gives it, by `satelle reply` or `satelle answer`, unless the gate
+  has `orchestrator`: see "When the orchestrator may answer too". It needs the right
+  `change` where the factory describes roles, or `contribute` for a story of their own, and cannot be taken back.
 - No option is recommended at first. With `first = "orchestrator"` under `actions` the question waits for the
-  orchestrator, which cannot answer it. It passes the question on with `yes` or `no` as its recommendation and the reason
-  in one or two sentences. From then on it has the mark `only you`. The person can answer before that too. Without
+  orchestrator, which cannot answer it unless the gate has `orchestrator`. It passes the question on with `yes` or `no`
+  as its recommendation and the reason in one or two sentences. From then on it has the mark `only you`. The person can answer before that too. Without
   `first` it has the mark from the start.
 - The question is the line of the item in `satelle status` and on the terminal screen. The other gates of its group go
   on meanwhile.
@@ -995,6 +997,35 @@ fail = "blocked"
 - A program from before these keys cannot read the file. Update every machine and the server to a release that knows them
   before a step has them.
 
+### When the orchestrator may answer too
+
+A factory that trusts the orchestrator to approve says so at the gate:
+
+```toml
+[gates.must-hold]
+person = "owner"
+orchestrator = true
+question = "May {item} change {files}, which must hold?"
+yes = "The change goes on to the release."
+no = "The story goes back to the coder with your reason."
+```
+
+- The question waits for the orchestrator first, also in a factory without `first` under `actions`. The orchestrator is a
+  session, or the agent of a step with `orchestrates` while it works. It answers `yes` or `no` by `satelle reply` or
+  `satelle answer`. An AI client that acts for a person is not the orchestrator here, and neither is the agent of another
+  step or the script of a gate.
+- The orchestrator gives its reason, and an answer without one is refused. The ledger and `satelle story show` name it
+  as the orchestrator, with the reason.
+- The person that `person` names can answer all the while. The first answer counts, and a later one is refused and told
+  who answered.
+- The orchestrator can pass the question on with a recommendation instead. From then on only the person answers it.
+- Compliance counts an answer of the orchestrator at such a gate, and at no other gate with `person`.
+- A story of the workflow that applies the factory is led only by those whom `apply` lets lead it. With `apply.manage`
+  the orchestrator needs `apply.orchestrator` as well, and without it can only pass the question on.
+- Without the key, or with `false`, only the person answers.
+- Releases up to 2.3.263 cannot read the key and refuse the file. Set it only when every machine and the server run a
+  release that knows it.
+
 ### When a yes stands for a later revision
 
 A person who said yes to a gate is asked again at the next revision, also when only other files were changed. With
@@ -1017,6 +1048,7 @@ carry_paths = true
   question names those files and shows which lines of the change are new, with `+`, or gone, with `-`, since the last yes.
   What a rebase brought in is not among them. A binary file is only named. When the lines cannot be had, the question says
   why.
+- A yes of the orchestrator, at a gate with `orchestrator`, stands by the same rules as one of a person.
 - A no never stands for a later revision. After a no for the same files, an earlier yes does not stand either.
 - When the item is worded anew, or the gate itself is changed, the gate asks again.
 - The gate of a route asks for each move that is asked for: only a yes to that move stands.
@@ -2510,8 +2542,9 @@ first = "orchestrator"
   answers, with the right `answer` where the factory describes roles, and an answer of the orchestrator or of an agent
   is refused. Nobody but the orchestrator or a person sets it.
 - An action that the orchestrator added with `satelle ask` it can only pass on.
-- The question of a gate or a step it can only pass on too, with a recommendation in place of that line. See "The
-  question of a gate" and "The question of a step".
+- The question of a gate or a step it can only pass on too, with a recommendation in place of that line, unless it is a
+  gate that has `orchestrator`. See "The question of a gate", "The question of a step" and "When the orchestrator may
+  answer too".
 - While an action has no mark, a person can answer it or pass it on too. The first answer holds, unless it is taken
   back. Where the factory describes roles, the right `change` is enough for that, but an action that the orchestrator
   added itself is answered with the right `answer`.

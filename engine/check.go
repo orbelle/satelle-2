@@ -457,6 +457,13 @@ func (c *checker) gate(name string, g Gate) {
 	if g.CarryPaths && g.Person == "" {
 		c.faults.add("%s: it has carry_paths, and no person answers it", at)
 	}
+	switch {
+	case !g.Orchestrator:
+	case g.Person == "":
+		c.faults.add("%s: it has orchestrator, and no person answers it", at)
+	case count(g.Question, g.Yes, g.No) == 0:
+		c.faults.add("%s: it has orchestrator and no question, yes and no, so there is no action that the orchestrator could answer or pass on", at)
+	}
 	c.words(at, "gate", g.Person, "satelle status shows the text of the change instead", g.Question, g.Yes, g.No)
 	c.principles(at, g.Principles, g.Review != "")
 	c.labels(at, g.Labels, g.LabelWait)

@@ -725,7 +725,7 @@ func (b *Book) begins(a Action, by Actor, worker string, author Author, done boo
 					unlike = strings.TrimSpace(a.Last.String() + "\n" + author.Shows)
 				}
 				if n.Question = v.question(a.Gate, unlike); n.Question != nil {
-					n.First = b.f.applied.set(b.f.applied.Current).Actions.OrchestratorFirst()
+					n.First = v.set.Gates[a.Gate].Orchestrator || b.f.applied.set(b.f.applied.Current).Actions.OrchestratorFirst()
 				} else {
 					n.Unlike = unlike
 				}
@@ -761,6 +761,9 @@ func (b *Book) Finish(r Result, by Actor) error {
 		return err
 	}
 	return b.work(r.Item, by, func() ([]entry, error) {
+		if err := b.f.state.Items[r.Item].late(r); err != nil {
+			return nil, err
+		}
 		v, err := b.view(r.Item)
 		if err != nil {
 			return nil, err
@@ -789,8 +792,13 @@ func (b *Book) finish(v view, r Result, by Actor) (n entry, raised []entry, err 
 		return entry{}, nil, refuse("%q is not a result", r.Verdict)
 	}
 	if open.Kind == KindPerson {
-		if !open.asks(by) {
+		switch lets := v.set.Gates[r.Gate].lets(open, by); {
+		case !lets && !open.asks(by):
 			return entry{}, nil, refuse("%s is for the person %s to answer, and %s is not", what, open.Person, by.Name)
+		case lets && blank(r.Reason):
+			return entry{}, nil, refuse("%s is not answered: the orchestrator answers with its reason", what)
+		case lets:
+			r.ByRole = Orchestrator
 		}
 	} else if by.Kind != ledger.KindSatelle {
 		return entry{}, nil, refuse("%s cannot report the result of %s, which Satelle runs", by.Name, what)
