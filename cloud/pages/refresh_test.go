@@ -1126,12 +1126,14 @@ func TestTheArrowTakesThePlaceOfAnEarlierClickThatStillWaits(t *testing.T) {
 	d.opensFromTheMiddle()
 	answer := d.silence()
 	const line = "document.querySelector('.taken').textContent"
+	d.Run(`document.querySelector('.views a[href$="/needs"]').addEventListener('click', async () => {
+		for (let n = 0; n < 5; n++) await new Promise(requestAnimationFrame);
+		window.before = `+line+`;
+		document.querySelector('.back').click();
+	})`, nil)
 	d.Click(`.views a[href$="/needs"]`)
-	d.Wait(line + " === '" + waits + "'")
-	d.asksForAPage("the link")
-	d.Click(".back")
 	d.Wait(inList)
-	d.is("nothing waits any more", line+" === ''")
+	d.is("the link waited, and nothing waits any more", "before === '"+waits+"' && "+line+" === ''")
 	answer()
 	d.Wait(quiet)
 	d.tick(20 * time.Second)
