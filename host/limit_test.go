@@ -89,6 +89,7 @@ func TestOnlyASessionThatEndedAtALimitReportsOne(t *testing.T) {
 		{"the time is over", `echo '{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":1795595400}}'; echo '{"type":"result","is_error":true,"result":"` + text + `"}'; exit 1`, hour, time.Hour},
 		{"it is only printed to the error output", "echo \"" + text + "\" >&2; exit 1", hour, time.Hour},
 		{"a verdict of failed", `echo '{"type":"result","is_error":false,"structured_output":{"verdict":"failed","reason":"` + text + `"}}'`, hour, 0},
+		{"a verdict of cannot", `echo '{"type":"result","is_error":false,"structured_output":{"verdict":"cannot","reason":"` + text + `"}}'`, hour, 0},
 		{"another fault", `echo '{"type":"result","is_error":true,"result":"API Error: 500"}'; exit 1`, hour, 0},
 		{"no verdict", `echo '{"type":"result","is_error":false,"result":"` + text + `"}'`, hour, 0},
 	} {
@@ -105,7 +106,7 @@ func TestOnlyASessionThatEndedAtALimitReportsOne(t *testing.T) {
 			t.Errorf("%s: %+v", c.name, r)
 		}
 		if c.wait == 0 {
-			if r.Limit != nil {
+			if r.Limit != nil || strings.HasPrefix(c.name, "a verdict") && r.Reason != text {
 				t.Errorf("%s: %+v", c.name, r.Limit)
 			}
 			continue

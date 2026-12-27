@@ -73,7 +73,7 @@ func TestAReviewerThatEndsWithoutAVerdictIsAskedAgainBeforeTheStoryStops(t *test
 			}
 		}
 		if len(all) != 2 || all[0].Verdict != engine.Cannot || all[0].Reason != reason || all[1].Verdict != second ||
-			all[0].Session == "" || all[0].Session == all[1].Session || all[0].Revision != all[1].Revision {
+			all[0].Session == "" || all[1].Session == "" || all[0].Session == all[1].Session || all[0].Revision != all[1].Revision {
 			t.Errorf("the log holds the reviews %+v", all)
 		}
 	}

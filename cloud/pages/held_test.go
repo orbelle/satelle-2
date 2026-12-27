@@ -14,7 +14,12 @@ import (
 
 func inboxed(t *testing.T, changes ...func(*engine.Set)) *world {
 	t.Helper()
-	w := newWorld(t)
+	return inboxedAt(t, time.Now, changes...)
+}
+
+func inboxedAt(t *testing.T, now func() time.Time, changes ...func(*engine.Set)) *world {
+	t.Helper()
+	w := newWorldAt(t, now)
 	set, err := engine.Load("testdata/factory")
 	w.must(err)
 	set.People = map[string][]string{"ann": {"patron"}, "bo": {}}
@@ -109,8 +114,9 @@ func TestAC5TheActSaysWhereTheNewStoryIs(t *testing.T) {
 
 func TestAReviewerThatIsAskedAgainTakesNothingFromTheVerdictThatStands(t *testing.T) {
 	t.Parallel()
-	w := inboxed(t, func(set *engine.Set) {
-		set.Gates["worthy"] = engine.Gate{Review: "criticism", Agents: []string{"grumbler"}, AgentWait: 1}
+	clock := time.Now()
+	w := inboxedAt(t, func() time.Time { return clock }, func(set *engine.Set) {
+		set.Gates["worthy"] = engine.Gate{Review: "criticism", Agents: []string{"grumbler"}, AgentWait: engine.Duration(time.Minute)}
 		essay := set.Workflows["essay"]
 		essay.Routes = append(essay.Routes, engine.Route{From: []string{"tray"}, To: "limbo", Gates: [][]string{{"worthy"}}})
 		set.Workflows["essay"] = essay
@@ -130,10 +136,8 @@ func TestAReviewerThatIsAskedAgainTakesNothingFromTheVerdictThatStands(t *testin
 	loop := engine.Loop{Book: w.book, By: machine, Worker: "desk", Every: time.Millisecond, Revisions: revisions{w.book},
 		Author: func(engine.Action) (engine.Author, error) { return engine.Author{}, engine.Waits("grumbler is away") }}
 	w.must(loop.Settle(t.Context()))
-	for it, _, err := w.book.Item("sto_1"); it.Request != nil; it, _, err = w.book.Item("sto_1") {
-		w.must(err)
-		w.must(w.book.Do(w.next("sto_1"), machine, ""))
-	}
+	clock = clock.Add(time.Minute)
+	w.must(w.book.Do(w.next("sto_1"), machine, ""))
 	w.must(w.book.Move("sto_1", "idea", "", "agreed", patron))
 	f, _ := told[pages.FormAnswer](w)(w.answers().Form(t.Context(), "fac_1"))
 	if f.Example == nil || f.Example.Story != "sto_1" {
