@@ -10,12 +10,11 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
-	"github.com/orbelle/satelle/v2/cloud/pages"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
-func itemAt(t *testing.T, server, token, id string) (status int, found pages.FoundItem, body string) {
+func itemAt(t *testing.T, server, token, id string) (status int, found cloud.FoundItem, body string) {
 	t.Helper()
 	var header []string
 	if token != "" {
@@ -30,7 +29,7 @@ func itemAt(t *testing.T, server, token, id string) (status int, found pages.Fou
 	return status, found, body
 }
 
-func holding(found pages.FoundItem) (names []string) {
+func holding(found cloud.FoundItem) (names []string) {
 	for _, in := range found.Factories {
 		names = append(names, in.Factory+": "+in.Title)
 	}

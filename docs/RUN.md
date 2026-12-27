@@ -456,8 +456,28 @@ satelle login URL --key --key-from "read-secret nuc"
 
 ### Read an item by its ID
 
-A machine that is signed in can ask the server for an item without knowing its factory:
-`GET /v1/items/ID`, with its sign-in as the bearer token. The answer holds:
+```sh
+satelle story show sto_1f0c2a9b
+satelle log sto_1f0c2a9b
+```
+
+Both read the ledger of the factory you are in first. Only for an ID that it lacks do they ask the server that the
+factory joined, with the sign-in of the machine. The item is then printed with the name of its factory, once for each
+factory that has it and in which you may see it. Nothing of it is written to the ledger of your own factory. With
+`--json`, both give for such an item the fields of the table below. A reviewer whose gate has the key `satelle` reads
+items of other factories in the same way.
+
+When nothing is printed, the command ends with a code other than 0 and says why:
+
+| Message | What it means |
+|---|---|
+| `there is no item ID in this factory, nor in another one that may be read from here` | Every factory that you may read was looked in. |
+| `this factory has no item ID, and other factories were not looked at: CAUSE` | The item may exist elsewhere. The machine signed in with a key for one factory, is not signed in, or got no answer from the server that it can use. |
+| `ID was not found, and whether it exists is not known: the ledger of NAMES could not be read now` | One of the named factories may have it. Ask again later. |
+| `there is no item ID` | This factory has joined no server, so there is no other one to look in. |
+
+A program can ask the server itself: `GET /v1/items/ID`, with the sign-in of a machine as the bearer token. The answer
+holds:
 
 | Field | What it is |
 |---|---|
