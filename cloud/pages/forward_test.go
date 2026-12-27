@@ -89,7 +89,7 @@ func varied(t *testing.T) *world {
 	w.finds(away(), spent(), lacking("sto_1", "sto_song"))
 	w.finds(away())
 	past := func(commit string) engine.Past {
-		return engine.Past{Repository: "abbey", Branch: "main", Commit: commit, Author: "eve", At: time.Now(), Subject: "x " + commit}
+		return engine.Past{Repository: "abbey", Branch: "main", Commit: commit, Author: "eve", At: time.Now().UTC(), Subject: "x " + commit}
 	}
 	w.must(w.book.Strayed([]engine.Past{past("one"), past("two"), past("three")}, machine))
 	strayed := uint64(len(w.source.events["fac_1"]))
