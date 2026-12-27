@@ -72,6 +72,9 @@ pre.text { margin: var(--space-3) 0 0; font-size: var(--text-meta); }
 .load > span { overflow-wrap: anywhere; }
 .load small { display: flex; font-variant-numeric: tabular-nums; }
 .load small span { min-width: 3rem; text-align: right; }
+.heads { display: grid; grid-template-columns: repeat(3, 3rem); justify-content: end; color: var(--muted); font-size: var(--text-th); text-align: right; }
+.heads span:not(.day) { grid-row: 2; }
+.heads .day { grid-column: 2 / -1; margin-left: var(--space-1); border-bottom: 1px solid var(--line); text-align: center; }
 .gauge { display: block; width: 100%; height: 12px; overflow: visible; }
 .gauge .whole { fill: var(--line); }
 .gauge .now { fill: var(--state-running); }
