@@ -565,8 +565,8 @@ func (k *kept) closedQuestion(id string, number uint64) (a *action, found bool) 
 	e := k.event(id, number)
 	s := read(e)
 	switch {
-	case e.Operation == engine.OpStarted && s.Kind == engine.KindPerson && s.Gate != "":
-		return k.judgedBy(id, e), true
+	case e.Operation == engine.OpStarted && s.Kind == engine.KindPerson:
+		return k.judgedBy(k.state.Items[id], e), true
 	case s.To != "" && len(k.workflow(k.state.Items[id]).Steps[s.To].Answers) != 0:
 		return of(engine.Call{Kind: engine.CallDecide, Title: cmp.Or(engine.Opening(s.Reason), "What follows step "+s.To)}, noLonger)
 	}
@@ -622,14 +622,17 @@ type inquiry struct {
 	Story  point
 }
 
-func (k *kept) judgedBy(id string, e ledger.Event) *action {
+func (k *kept) judgedBy(it *engine.Item, e ledger.Event) *action {
 	var of engine.Action
 	json.Unmarshal([]byte(e.Evidence), &of)
-	a := &action{OpenCall: &engine.OpenCall{ID: e.Sequence, Call: engine.Call{Kind: engine.CallDecide, Title: engine.WorkOf(of.Gate) + " asks " + of.Person, Reason: of.Reason}}, Over: noLonger}
+	a := &action{OpenCall: &engine.OpenCall{ID: e.Sequence, Call: engine.Call{Kind: engine.CallDecide}}, Over: noLonger}
+	if a.Title, _ = it.Passing(engine.Attempt{Action: of}); of.Gate != "" {
+		a.Reason = of.Reason
+	}
 	if of.Question != nil {
 		a.Call = *of.Question
 	}
-	for _, later := range k.log[id] {
+	for _, later := range k.log[it.ID] {
 		s := read(later)
 		if later.Sequence <= e.Sequence || later.Operation != engine.OpFinished || s.Gate != of.Gate || s.Part != of.Part {
 			continue

@@ -88,8 +88,8 @@ func TestAC4EachAnswerHoldsWhatItsPageShows(t *testing.T) {
 	}
 	same("what runs", keys(o.Runs, lineOf), "sto_2 inking: the work of the step", "sto_6 "+o.Runs.Items[1].Step+": "+o.Runs.Items[1].What)
 	same("what waits", keys(o.Waits, func(l pages.LineAnswer) string { return l.Story }), "sto_4", "sto_5")
-	same("what needs a person", keys(o.Person, lineOf), "sto_1 inking: gate patron asks patron", "sto_3 limbo: set aside from inking: the ink ran dry", "monday : "+o.Queues.Items[0].What)
-	w.shows(o.Person.Page, "gate patron asks patron", "Open the story that waits: Ode to rain")
+	same("what needs a person", keys(o.Person, lineOf), "sto_1 inking: Does \"Ode to rain\" pass gate patron at step inking?", "sto_3 limbo: set aside from inking: the ink ran dry", "monday : "+o.Queues.Items[0].What)
+	w.shows(o.Person.Page, "Does \"Ode to rain\" pass gate patron at step inking?", "Open the story that waits: Ode to rain")
 	same("the queues", keys(o.Queues, func(q pages.QueueAnswer) string { return fmt.Sprint(q.Queue, " ", q.Carries) }), "monday 1")
 	same("the groups", keys(o.Groups, func(g pages.GroupAnswer) string {
 		return fmt.Sprintf("%s %d of %d, %s", g.Group, g.Items, g.Full, g.State)
@@ -136,7 +136,7 @@ func TestAC4EachAnswerHoldsWhatItsPageShows(t *testing.T) {
 	if s.Step != "shelf" || s.Title != "Ballad" || s.Category != "verse" || s.Workflow != "essay" || s.Ledger.Total < 5 {
 		t.Errorf("AC4: the story %+v", s)
 	}
-	if one, _ := told[pages.StoryAnswer](w)(p.Story(ctx, "fac_1", "sto_1", 1, 1, 1)); !strings.Contains(one.Text, "It *pours*.\n<script>") || !slices.Equal(one.Tags, []string{"mood:wet", "long"}) || !strings.HasPrefix(one.Now, "gate patron asks patron: ") {
+	if one, _ := told[pages.StoryAnswer](w)(p.Story(ctx, "fac_1", "sto_1", 1, 1, 1)); !strings.Contains(one.Text, "It *pours*.\n<script>") || !slices.Equal(one.Tags, []string{"mood:wet", "long"}) || !strings.HasPrefix(one.Now, "Does \"Ode to rain\" pass gate patron at step inking?: ") {
 		t.Errorf("AC4: the story %+v", one)
 	}
 	if three, _ := told[pages.StoryAnswer](w)(p.Story(ctx, "fac_1", "sto_3", 1, 1, 1)); !strings.Contains(three.Last, "the ink ran dry") {

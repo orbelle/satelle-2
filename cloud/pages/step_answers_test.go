@@ -81,7 +81,7 @@ func TestEveryItemForTheOperatorShowsWhatIsAskedAndItsAnswersWhenOpened(t *testi
 		buttons []string
 	}{
 		"s-sto_action": {[]string{"Which ink", "Black It is dear."}, []string{"Choose", "None of these", "Send back"}},
-		"s-sto_gate":   {[]string{"gate patron asks patron"}, []string{"Yes", "No"}},
+		"s-sto_gate":   {[]string{"Does \"Title of sto_gate\" pass gate patron at step inking?"}, []string{"Yes", "No"}},
 		"s-sto_limbo":  {[]string{"Shall it dry?", inkQuestion, "Dry it The scribe goes on.", "Burn it Nothing is left of it."}, []string{"Dry it", "Burn it"}},
 		"s-sto_cove":   {[]string{"The cove is full.", "Bring it home It is inked again."}, []string{"Bring it home"}},
 		"s-sto_porch":  {[]string{"waits for a move to idea by patron", "Take it in It waits for its turn."}, []string{"Take it in"}},
@@ -132,7 +132,7 @@ func TestWhoMayNotAnswerReadsTheQuestionAndWhoCan(t *testing.T) {
 	w := asksEverywhere(t)
 	for key, c := range map[string]struct{ asks, who string }{
 		"s-sto_action": {"Which ink", "ann, bo"},
-		"s-sto_gate":   {"gate patron asks patron", "ann"},
+		"s-sto_gate":   {"Does \"Title of sto_gate\" pass gate patron at step inking?", "ann"},
 		"s-sto_limbo":  {"Shall it dry?", "ann, bo"},
 		"s-sto_cove":   {"Bring it home It is inked again.", "ann"},
 		"s-sto_porch":  {"Take it in It waits for its turn.", "ann"},
@@ -241,5 +241,53 @@ func TestAnAnswerAtAParkedStepIsTakenBackUntilAMachineHasIt(t *testing.T) {
 	w.source.acts[0].Event, w.source.acts[0].Handed = uint64(len(w.source.events["fac_1"])), true
 	if body := w.page(home + "acts/" + a.ID); strings.Contains(body, back) || !strings.Contains(words(body), "was carried out") {
 		t.Errorf("an answer that moved the story can be taken back: %s", words(body))
+	}
+}
+
+func wordless(t *testing.T) *world {
+	t.Helper()
+	w := newWorld(t)
+	w.apply(func(set *engine.Set) {
+		essay := set.Workflows["essay"]
+		essay.Steps["idea"] = engine.Step{Person: "patron", Pass: "inking", Fail: "limbo"}
+		essay.Steps["inking"] = engine.Step{Gates: [][]string{{"patron"}, {"critic"}}, Queue: "monday", Pass: "printed", Fail: "limbo"}
+	})
+	w.create("sto_1", engine.Created{Title: "Ode"})
+	return w
+}
+
+func (w *world) asksNow(id string, a engine.Action) (number uint64) {
+	w.t.Helper()
+	w.book.View(func(_ engine.Applied, s engine.State) {
+		for _, open := range s.Items[id].Open {
+			if open.Gate == a.Gate {
+				number = open.Event()
+			}
+		}
+	})
+	return number
+}
+
+func TestAQuestionWithoutWordsNamesItsStoryItsStepAndWhereEachAnswerLeads(t *testing.T) {
+	t.Parallel()
+	w := wordless(t)
+	for _, c := range []struct{ title, yes, no string }{
+		{`Does "Ode" pass step idea?`, "Yes The story goes to step inking.", "No The story goes to step limbo."},
+		{`Does "Ode" pass gate patron at step inking?`, "Yes The story goes to step printed once these pass: gate critic, queue monday.", "No The story goes to step limbo."},
+	} {
+		a := w.start("sto_1")
+		at := fmt.Sprintf("%s/sto_1/%d", needs, w.asksNow("sto_1", a))
+		reads := func(when string, want ...string) {
+			t.Helper()
+			text := words(w.page(at))
+			w.has(c.title+" "+when, text, append(want, c.title)...)
+			if strings.Contains(text, "the step names it") {
+				t.Errorf("%s says %s: %s", c.title, when, text)
+			}
+		}
+		reads("while it is open", c.yes, c.no)
+		w.finish(a, engine.Passed, "it sings", patron)
+		reads("once it is closed", "ann answered it at ", "Yes, with the reason: it sings")
+		w.must(w.book.Do(w.next("sto_1"), machine, "desk"))
 	}
 }
