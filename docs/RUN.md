@@ -206,6 +206,27 @@ satelle message decline 413 --affects "sto_2 and sto_3 wait for it" "It is neede
 - Update every machine and the server before the first message. A program from before this cannot read a ledger that
   holds one.
 
+## Answer what a review could not check
+
+A reviewer may leave an entry of what it could not check: see `finding new` in
+[The files of a factory](SUBSTRATE.md#what-a-script-is-given). Whoever looks it up writes the answer to that entry:
+
+```sh
+satelle story show sto_1
+satelle finding settle 412 "The page opens in a browser, seen on nuc"
+```
+
+- `story show` lists these entries under `could not be checked`, each with its number, here 412, and with `open` or its
+  answer, who gave it and when. With `--json` they are under `Unchecked`. `satelle log` has the answer as a record of its own.
+- The orchestrator can run it, and so can a person who may change the story. A story that has ended takes an answer too.
+- The session of a review cannot answer, and neither can any other agent of a step, except one that acts as the
+  orchestrator.
+- An entry is answered once. One of the kind `found` takes no answer.
+- An answer changes neither the verdict of the gate nor the step of the story. When it shows that something is wrong,
+  raise a story for that.
+- The values of secrets are taken out before the answer is recorded.
+- With several machines it is run on the prime.
+
 ## Tag stories
 
 An epic is a tag that its stories share. A story can get one at any time:

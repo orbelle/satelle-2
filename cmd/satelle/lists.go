@@ -180,17 +180,18 @@ func (c call) storyList(f *host.Factory) error {
 
 type shown struct {
 	row
-	Text     string
-	Revision string
-	Last     string
-	Criteria []engine.Judged `json:",omitempty"`
-	Results  map[string]engine.Outcome
-	Messages []engine.Message  `json:",omitempty"`
-	Wishes   []engine.Wish     `json:",omitempty"`
-	Alerts   *engine.Alerts    `json:",omitempty"`
-	Code     *engine.Handed    `json:",omitempty"`
-	Draft    *engine.CodeDraft `json:",omitempty"`
-	Ledger   []entry
+	Text      string
+	Revision  string
+	Last      string
+	Criteria  []engine.Judged `json:",omitempty"`
+	Results   map[string]engine.Outcome
+	Messages  []engine.Message  `json:",omitempty"`
+	Wishes    []engine.Wish     `json:",omitempty"`
+	Alerts    *engine.Alerts    `json:",omitempty"`
+	Code      *engine.Handed    `json:",omitempty"`
+	Draft     *engine.CodeDraft `json:",omitempty"`
+	Unchecked []engine.Written  `json:",omitempty"`
+	Ledger    []entry
 }
 
 func mayRead(f *host.Factory, item string) error {
@@ -215,7 +216,7 @@ func (c call) storyShow(f *host.Factory) error {
 	}
 	var criteria []engine.Judged
 	f.Book.View(func(applied engine.Applied, _ engine.State) { criteria = applied.Criteria(it) })
-	s := shown{rowOf(f, it), it.Text, it.Revision.ID, it.Last.Reason, criteria, it.Results, it.Messages, it.Wishes, it.Alerts, it.Code, it.Draft, entries(events)}
+	s := shown{rowOf(f, it), it.Text, it.Revision.ID, it.Last.Reason, criteria, it.Results, it.Messages, it.Wishes, it.Alerts, it.Code, it.Draft, notChecked(it), entries(events)}
 	if c.json {
 		return c.encode(s)
 	}
@@ -269,6 +270,12 @@ func (c call) storyShow(f *host.Factory) error {
 		gates = append(gates, []string{strings.TrimSuffix(name, "#0"), string(r.Verdict), r.Says()})
 	}
 	c.table(gates)
+	if len(s.Unchecked) != 0 {
+		c.say("\ncould not be checked")
+	}
+	for _, w := range s.Unchecked {
+		c.written(w)
+	}
 	if len(s.Messages) != 0 {
 		c.say("\nmessages")
 	}
@@ -352,6 +359,26 @@ func (c call) wish(w engine.Wish) {
 	if w.Affects != "" {
 		c.outside("      ", affected(w.Affects))
 	}
+}
+
+func notChecked(it engine.Item) (all []engine.Written) {
+	for _, w := range it.Entries {
+		if w.Kind == engine.FindingUnchecked {
+			all = append(all, w)
+		}
+	}
+	return all
+}
+
+func (c call) written(w engine.Written) {
+	c.say("%s", plain(fmt.Sprintf("  %d  %s  at gate %s by %s", w.ID, clock(w.At), w.Gate, w.Agent)))
+	c.outside("      ", w.Text)
+	if w.State == engine.EntryOpen {
+		c.say("    %s", w.State)
+		return
+	}
+	c.say("%s", plain(fmt.Sprintf("    %s %s by %s", w.State, clock(w.Answered), engine.As(w.By, w.ByRole))))
+	c.outside("      ", w.Answer)
 }
 
 func affected(what string) string { return "what else would be affected: " + what }
@@ -1540,6 +1567,10 @@ func wordsOf(e entry, called func(name string) string, answers map[uint64]engine
 		var n engine.Finding
 		json.Unmarshal(e.Evidence, &n)
 		what, said.Reason = []string{"wrote", n.Kind, "at gate", n.Gate, "in session", n.Session, "on revision", n.Revision}, plain(n.Text)
+	case engine.OpFindingSettled:
+		var v engine.Settling
+		json.Unmarshal(e.Evidence, &v)
+		what, said.Reason = []string{"answered entry", fmt.Sprint(v.Entry)}, plain(v.Text)
 	case engine.OpTroubleRaised, engine.OpTroubleChanged, engine.OpTroubleEnded:
 		var t engine.Trouble
 		var was struct {

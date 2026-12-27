@@ -272,6 +272,10 @@ func (f *Factory) ResolveAction(action uint64, reason string, by engine.Actor) e
 	return f.Book.Resolve(action, veil(reason), by)
 }
 
+func (f *Factory) SettleFinding(number uint64, text string, by engine.Actor) error {
+	return f.Book.Settle(number, veil(text), by)
+}
+
 func verdict(yes bool) engine.Verdict {
 	if yes {
 		return engine.Passed

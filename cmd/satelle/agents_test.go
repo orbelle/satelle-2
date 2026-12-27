@@ -181,6 +181,7 @@ func TestAReviewerWritesWhatItFoundAndTheLogShowsIt(t *testing.T) {
 	"$SATELLE" answer "$item" owner yes sure || true
 	"$SATELLE" reply 1 done || true
 	"$SATELLE" action pass 1 good || true
+	"$SATELLE" finding settle "$(cat "$STAGE/unchecked")" 'it holds' || true
 	"$SATELLE" setting max_stories=9 more || true
 	"$SATELLE" apply || true
 } > "$STAGE/tried" 2>&1
@@ -189,7 +190,7 @@ func TestAReviewerWritesWhatItFoundAndTheLogShowsIt(t *testing.T) {
 	w.serve()
 	w.at("done", id)
 	tried := w.read("tried")
-	for _, act := range []string{"move", "hold", "story revise", "answer", "reply", "action pass", "setting", "apply"} {
+	for _, act := range []string{"move", "hold", "story revise", "answer", "reply", "action pass", "finding settle", "setting", "apply"} {
 		if !strings.Contains("\n"+tried, "\nsatelle: "+act+" is refused: this is an agent's session") {
 			t.Errorf("%s was not refused to a reviewer:\n%s", act, tried)
 		}
@@ -214,6 +215,9 @@ func TestAReviewerWritesWhatItFoundAndTheLogShowsIt(t *testing.T) {
 				w.says(text, number+` .*reviewer.* wrote `+want.Kind+` at gate plan-review in session `+got.Session+` on revision `+got.Revision+` +`+want.Text)
 			}
 		}
+	}
+	if answers := w.entries(id, engine.OpFindingSettled); len(answers) != 0 {
+		t.Errorf("a review answered its own entry: %+v", answers)
 	}
 	if n := len(w.entries(id, "asked")) + len(w.entries(id, "requested")); n != 0 {
 		t.Errorf("the entries asked for %d actions or moves", n)
