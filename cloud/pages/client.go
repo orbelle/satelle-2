@@ -268,9 +268,9 @@ func (s sent) told() ActAnswer {
 		}
 		switch {
 		case s.Beyond:
-			a.Note = "It is sent, and no machine is prime now. It waits until one is."
+			a.Note = "It is sent, and no machine is the orchestrator now. It waits until one is."
 		case s.Person != "" && !s.Handed && time.Since(s.Made) > cloud.LeaseLife:
-			a.Note = "It is sent, and the prime has not taken it. The satelle that it runs may be too old for acts of AI clients, and then that machine has to be updated."
+			a.Note = "It is sent, and the orchestrator has not taken it. The satelle that it runs may be too old for acts of AI clients, and then that machine has to be updated."
 		}
 	}
 	return a

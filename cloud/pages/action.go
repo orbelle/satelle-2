@@ -450,6 +450,11 @@ func (k *kept) history(e ledger.Event) (did, reason string) {
 			}
 			return fmt.Sprintf("answered action %d, %s: %s, %s%s", a.ID, a.Question.Title, engine.Replied{Call: a.Question, Answer: a.Answer}.Says(), goes, read(e).To), a.Note
 		}
+	case engine.OpResumed:
+		var due engine.Action
+		if json.Unmarshal([]byte(e.Evidence), &due) == nil && due.From != nil {
+			return "resumed", "no machine was the orchestrator, and that time counts against no limit"
+		}
 	case engine.OpCreated:
 		if takes := engine.TakenBy(e); takes != nil {
 			return "created " + e.Subject + ", which takes up " + strings.Join(takes.Requests, ", "), takes.Reason

@@ -21,7 +21,7 @@ func (s *Server) Remove(ctx context.Context, account int64, factory string, host
 			return err
 		}
 		if m.Prime {
-			return refused("%s is prime and answers, so it cannot be removed. Stop its serve, or run satelle hand-back there, and remove it once it is not prime any more.", m.Machine)
+			return refused("%s is the orchestrator and answers, so it cannot be removed. Stop its serve, or run satelle hand-back there, and remove it once it is not the orchestrator any more.", m.Machine)
 		}
 		if _, err := tx.Exec(ctx, `WITH gone AS (UPDATE cloud.hosts SET removed = clock_timestamp(), serves = clock_timestamp(), grace = NULL WHERE factory = $1 AND host = $2),
 			led AS (UPDATE cloud.primes SET host = NULL WHERE factory = $1 AND host = $2)

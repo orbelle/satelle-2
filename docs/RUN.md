@@ -369,12 +369,17 @@ says it without the question, as a script has to:
   steps that test its criteria do not run on a machine of theirs, unless they have
   `manage`. When no other machine can, the story waits, and `satelle status` says so.
 - `satelle status` and the screen show whose each machine is and what it does. On the
-  pages Machines and Status the column Role has one of the words `prime`, `worker`, `own`,
-  `watch` and `nothing`. A `worker` is each machine that does `lead` or `work` and is not
-  prime, also one that has not joined yet. The view of a machine that has joined names the
-  account in Signed in by, has the word of `satelle join` at Does, and says at Prime
-  whether it is prime now, can become prime or cannot.
-- The orchestrator is not one of the four. It is a session of an agent in the shell
+  pages Machines and Status the column Can run has the roles that a machine can run, with
+  the names that the factory gives them, or `everything` for one that is given no roles, also
+  one that has not joined yet. The machine that hands out the work now has the mark
+  `orchestrator` beside them. Any other that does `own`, `watch` or `nothing` has the mark
+  `does own`, `does watch` or `does nothing`: that is what it leaves of its roles.
+- The view of a machine that has joined names the account in Signed in by and has the word
+  of `satelle join` at Does. It says at Orchestrator whether the machine is the orchestrator
+  now, can become it or cannot, and at Can run whether its roles come from `machines.toml`
+  or from its start, where `machines.toml` goes first. A machine with a role that the
+  workflows do not list gets no work, and Can run names that role.
+- An orchestrator session is not one of the four. It is an agent in the shell
   of a person, with the right `change`, and works from any machine that has joined. It
   may also [change how much runs](#change-how-much-runs).
   Commands that change the factory are run on the prime. Satelle can say
@@ -455,8 +460,8 @@ confirm. You need the right `manage`.
   this factory. What it worked on starts again on another machine at once.
 - When it still runs, the server refuses it, and `satelle status` there says that it
   was removed.
-- The machine that is prime and answers cannot be removed. Stop its serve, or run
-  `satelle hand-back` there, and remove it once it is not prime any more.
+- The machine that is the orchestrator and answers cannot be removed. Stop its serve, or run
+  `satelle hand-back` there, and remove it once it is not the orchestrator any more.
 - Its sign-in and its other factories stay as they are. To end the sign-in too, run
   `satelle logout URL` there, or `satelle key revoke NAME` for the key that signed it in.
 - The stories and `satelle log` still name it, and the log says who removed it and when.
@@ -866,7 +871,7 @@ this order. Items on hold are left out, and time before the factory had items co
 the last 24 hours has an empty bar without a mark, and three zeros. No number is a limit.
 
 The table of Machines has a line for each machine: Machine, Alias, Check, Type, Max stories,
-Version, Role, Places and Last seen. Check is how the last [machine check](#check-a-machine) ended, as the machine reports it:
+Version, Can run, Places and Last seen. Check is how the last [machine check](#check-a-machine) ended, as the machine reports it:
 
 - `passed`: it passed, also while parts of it are checked again.
 - `failed`: it did not pass, and the machine gets no work.
@@ -876,15 +881,16 @@ Version, Role, Places and Last seen. Check is how the last [machine check](#chec
 
 Type is `balanced` or `dedicated`. Max stories is how many it takes at most, or `dynamic`
 where its load decides. Both are the values in force, wherever they were changed, and a dash for a machine that has not
-joined yet, and until the prime has taken over the values of the files. The role is `prime`, `worker`, or the word of a machine
-that takes less, see [what a machine does](#sign-a-machine-in). The alias is the word behind the @ in names such as
+joined yet, and until the prime has taken over the values of the files. Can run has the roles of the machine or `everything`,
+and the mark `orchestrator` on the one that hands out the work, see [what a machine does](#sign-a-machine-in). How to give
+a machine its roles is in [What to set, in this order](MACHINES.md#what-to-set-in-this-order). The alias is the word behind the @ in names such as
 `code@home`: the alias that the factory gives the machine, or else `m` and its number in the factory, as in `m53`. A dash
 stands there only where a machine is shown with its full name, and for a remote that has not joined yet. A click on a line, or Enter on its name, opens the machine
 with its two [running settings](#change-how-much-runs), max stories and the type: the value in force, where it comes
 from, which is this machine, every machine, `machines.toml`, what the machine said when it joined or the usual value, and
 who set it, when and why. Where the load decides and `machines.toml` has a number, the view says `dynamic up to 6`. They
 are changed and taken back there, and no line has a button or a field for it. All this works without scripts, by keyboard and on a narrow screen, where a line of the table takes
-up to three. Which limit
+up to four, or more where a machine has many roles. Which limit
 holds a machine back is in its view, at Load. How many stories wait to start and how many may, and why the
 backlog is full are in `satelle status`. Under the table each remote has a line: its name, on
 or off, how many of its machines there are, and its limit. Its view says who or what switched it off
@@ -950,7 +956,7 @@ the menu, the search and the labels. Every other address still opens there, and 
 a link to Active. That includes the address of a repository, to which the label `repository` on the page of a
 story leads. Beside its heading Active has one entry there, Status, at
 `/f/FACTORY/status`: the machines and then the agents of the factory. An agent has the row of
-the page Agents. A machine has its short name, its version, role and places and when it was last seen,
+the page Agents. A machine has its short name, its version, what it can run, its places and when it was last seen,
 and a click opens it. Its view names the account in Signed in by, and says at Places how many items it takes. A machine that is not seen or that is in trouble, and an
 agent that cannot work, stands first with its trouble as a mark, and an agent at
 its limit says until when. Status sets nothing.
@@ -1227,7 +1233,7 @@ No colour says anything that words do not say too.
 | red | a figure that is worse than before, and Compliance below 100% | | the figure and the words of its arrow |
 | amber | `operator` under Who, and the number of Actions in the menu, on the tile and in the list of factories in the header, while it is not 0. Nothing else in the list Actions has a colour, also no blocker. A step is never amber | | `operator` |
 | amber | a machine that is coming or being stopped, an agent at its limit, an agent whose fallback does its work | | the trouble or the state, as a plain word |
-| green | a machine or an agent that works, the role `prime`, the places that are taken, a figure that is better than before | | the state, the role or the number |
+| green | a machine or an agent that works, the mark `orchestrator`, the places that are taken, a figure that is better than before | | the state, the mark or the number |
 | yellow | | `operator` under Actions, the number of Actions while one waits for the operator, and work that has been quiet for too long | `operator`, and `quiet for` |
 | magenta | | an action that only a person answers | `only you` |
 

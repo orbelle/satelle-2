@@ -72,7 +72,7 @@ func wordy(t *testing.T) *world {
 	return w
 }
 
-func TestAClosedRowIsOneLineOrAtMostThreeOnANarrowScreen(t *testing.T) {
+func TestAClosedRowIsOneLineOrAtMostFourOnANarrowScreen(t *testing.T) {
 	w := wordy(t)
 	c, _ := w.chromium(home)
 	base := originOf(c)
@@ -87,10 +87,10 @@ func TestAClosedRowIsOneLineOrAtMostThreeOnANarrowScreen(t *testing.T) {
 			}
 			lines.sort((a, b) => a.middle - b.middle);
 			for (const line of lines) line.cells.sort((a, b) => at(a).left - at(b).left);
-			const boxes = cells.flatMap(cell => [cell, ...cell.querySelectorAll('*')]), says = [...row.querySelectorAll('.says .whole > *')], long = e => e.scrollWidth > e.clientWidth || e.scrollHeight > e.clientHeight, own = e => innerWidth < 820 && says.includes(e);
+			const boxes = cells.flatMap(cell => [cell, ...cell.querySelectorAll('*')]), says = [...row.querySelectorAll('.says .whole > *')], long = e => e.scrollWidth > e.clientWidth || e.scrollHeight > e.clientHeight, own = e => innerWidth < 820 && says.includes(e) || e.matches('.can-run');
 			all.push({ID: row.id, Lines: lines.map(l => l.cells.map(cell => cell.className).join(' ')), Height: at(row).height,
 				Wraps: boxes.filter(e => getComputedStyle(e).whiteSpace !== 'nowrap' && !own(e)).map(e => e.className),
-				Tall: cells.filter(cell => at(cell).height > (innerWidth < 820 && cell.matches('.says') ? 53 : lines.length > 1 ? 30 : row.matches('.standing .row:has(.says .badge)') ? 69 : 46)).map(cell => cell.className),
+				Tall: cells.filter(cell => at(cell).height > (innerWidth < 820 && cell.matches('.says') ? 53 : lines.length > 1 ? 30 : row.matches('.seen .row') ? 69 : 46)).map(cell => cell.className),
 				Short: cells.filter(cell => cell.matches('.id, .stage, .places, .updated, .until') && cell.scrollWidth > cell.clientWidth || [...cell.querySelectorAll('.badge, .word')].some(e => e.scrollWidth > e.clientWidth)).map(cell => cell.className),
 				Cut: says.filter(e => long(e) && getComputedStyle(e).textOverflow === 'ellipsis' && getComputedStyle(e).overflowX === 'hidden' && e.clientWidth > 30).length, Says: says.length});
 		}
@@ -119,9 +119,9 @@ func TestAClosedRowIsOneLineOrAtMostThreeOnANarrowScreen(t *testing.T) {
 			filter("running"): {entry, narrow},
 			filter("stopped"): {entry, narrow},
 			listed:            {entry, narrow},
-			home + "machines": {"says alias check type most version role places updated", "says alias updated|version role places|check type most"},
+			home + "machines": {"says alias check type most version can-run places updated", "says alias updated|version places|check type most|can-run"},
 			home + "agents":   {"says state on  ", "says state|on  "},
-			home + "status":   {"says version role places updated", "says updated|version role places"},
+			home + "status":   {"says version can-run places updated", "says updated|version places|can-run"},
 		} {
 			switch w.source.hosts = calm; path {
 			case home, home + "status":
@@ -146,7 +146,7 @@ func TestAClosedRowIsOneLineOrAtMostThreeOnANarrowScreen(t *testing.T) {
 				t.Errorf("at %d pixels %s fits the page %t and the list %t with %d rows", width, path, at.Page, at.Table, len(at.Rows))
 			}
 			lines := want[0]
-			if width < 820 || path == home+"machines" && width < 1440 {
+			if width < 820 || (path == home+"machines" || path == home+"status") && width < 1440 {
 				lines = want[1]
 			}
 			for _, r := range at.Rows {
@@ -502,7 +502,7 @@ func TestAnOpenedRowNamesWhatRunsAndWhyItWaitsInFull(t *testing.T) {
 	check("with no machine known", "sto_due", waits, "gate worthy has no result that stands for this revision")
 	nuc := cloud.Host{ID: 4, Machine: "nuc", Serves: true, Seen: beaten}
 	w.source.hosts = []cloud.Host{nuc}
-	check("with no prime", "sto_due", waits, "is due, and no machine is prime now")
+	check("with no prime", "sto_due", waits, "is due, and no machine is the orchestrator now")
 	nuc.Prime, nuc.Offer = true, json.RawMessage(`{"items":2,"waits":{"sto_due":"no machine has a scale. One is on its way."}}`)
 	w.source.hosts = []cloud.Host{nuc}
 	check("with what the prime says", "sto_due", waits, "no machine has a scale. One is on its way.")

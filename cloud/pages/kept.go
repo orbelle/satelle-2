@@ -545,7 +545,7 @@ func (k *kept) away() []string { return slices.Concat(k.gone, query.LeftOf(k.hos
 
 func (k *kept) instead(id string) string {
 	if len(k.hosts) != 0 && !k.led {
-		return "is due, and no machine is prime now"
+		return "is due, and no machine is the orchestrator now"
 	}
 	return k.waits[id]
 }
