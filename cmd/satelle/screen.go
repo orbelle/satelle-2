@@ -27,6 +27,7 @@ const (
 	narrow   = 8
 	least    = 20
 	headRows = 2
+	besides  = 4
 	newest   = 3
 	below    = 76
 	red      = "\x1b[31m"
@@ -236,7 +237,7 @@ type list struct {
 
 type deed struct {
 	lead, what, end string
-	quiet           bool
+	quiet, asks     bool
 }
 
 func (l list) hidden() int { return len(l.Entries) - l.kept }
@@ -249,7 +250,7 @@ func frame(s seen, now time.Time, width, height int) []string {
 		if line := versionsOf(s); line != "" {
 			rows = append(rows, cut(line, width))
 		}
-		return filled(append(rows, wrapped(host.Veiled(s.err).Error(), width)...), "", height)
+		return filled(append(rows, wrapped(host.Veiled(s.err).Error(), width, headRows)...), "", height)
 	}
 	for _, line := range faultsOf(s, now) {
 		rows = append(rows, cut(line, width))
@@ -269,7 +270,7 @@ func frame(s seen, now time.Time, width, height int) []string {
 		others = slices.Insert(others, 0, *s.live.Inbox)
 	}
 	planned := schedulesOf(s.live.Schedules, now, width)
-	room, second, plans, does, events := height-1-len(rows), 1, len(planned), tell(lists, s.live, now, math.MaxInt), min(newest, len(s.live.Latest))
+	room, second, plans, does, events := height-1-len(rows), 1, len(planned), tell(lists, s.live, now, width, math.MaxInt), min(newest, len(s.live.Latest))
 	left := fit(lists, room-second-plans-does-events-min(1, events), engine.InNext)
 	give := func(n *int) {
 		given := min(*n, max(0, -left))
@@ -285,7 +286,7 @@ func frame(s seen, now time.Time, width, height int) []string {
 	if left < 0 {
 		left = fit(lists, room, engine.InWishes, engine.InRunning, engine.InActions)
 	}
-	tell(lists, s.live, now, does)
+	tell(lists, s.live, now, width, does)
 	if second != 0 {
 		rows = slices.Insert(rows, 1, technical(s, width))
 	}
@@ -455,20 +456,36 @@ func fit(lists []list, height int, gives ...string) (left int) {
 	return left
 }
 
-func tell(lists []list, l host.Live, now time.Time, most int) (lines int) {
+func tell(lists []list, l host.Live, now time.Time, width, most int) (lines int) {
 	for i := range lists {
-		if lists[i].Kind != engine.InRunning {
+		if lists[i].Kind != engine.InActions && lists[i].Kind != engine.InRunning {
 			continue
 		}
 		lists[i].does = nil
 		for _, e := range lists[i].Entries {
+			var under []deed
+			for _, q := range l.Questions[e.ID] {
+				if asks := posed(q, width); len(asks) <= most-lines {
+					lines += len(asks)
+					under = append(under, asks...)
+				}
+			}
 			does := deeds(l, e, now)
 			does = does[:min(len(does), most-lines)]
 			lines += len(does)
-			lists[i].does = append(lists[i].does, does)
+			lists[i].does = append(lists[i].does, append(under, does...))
 		}
 	}
 	return lines
+}
+
+func posed(q engine.Call, width int) (all []deed) {
+	for _, line := range leads(q) {
+		for _, row := range wrapped(line, max(least, width-besides), math.MaxInt) {
+			all = append(all, deed{what: row, asks: true})
+		}
+	}
+	return all
 }
 
 func deeds(l host.Live, e engine.Entry, now time.Time) (all []deed) {
@@ -492,6 +509,9 @@ func deeds(l host.Live, e engine.Entry, now time.Time) (all []deed) {
 }
 
 func (d deed) line(indent, width int) string {
+	if d.asks {
+		indent = besides
+	}
 	room := width - indent - cells(plain(d.lead)) - cells(d.end)
 	text := cut(strings.Repeat(" ", indent)+d.lead+cut(d.what, room)+d.end, width)
 	if d.quiet {
@@ -595,7 +615,7 @@ func listed(lists []list, to func(string) string, now time.Time, width int) (row
 			rows = append(rows, drawn(width, append(parts, cell{text: "  " + pad(n.age.text, ago)}, n.age)...))
 			if l.does != nil {
 				for _, d := range l.does[at] {
-					rows = append(rows, d.line(4+id, width))
+					rows = append(rows, d.line(besides+id, width))
 				}
 			}
 		}
@@ -734,9 +754,9 @@ func counts(views []engine.View, to func(string) string, width int) string {
 	return drawn(width, parts...)
 }
 
-func wrapped(line string, width int) (rows []string) {
+func wrapped(line string, width, most int) (rows []string) {
 	line = plain(line)
-	for len(rows) < headRows-1 && cells(line) > width {
+	for len(rows) < most-1 && cells(line) > width {
 		first := upTo(line, width)
 		if space := strings.LastIndex(first, " "); space > 0 {
 			first = first[:space+1]

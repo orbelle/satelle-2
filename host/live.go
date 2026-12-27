@@ -42,6 +42,8 @@ type Live struct {
 
 	Schedules []engine.Scheduled
 
+	Questions map[string][]engine.Call
+
 	Does  map[uint64]Did
 	Quiet time.Duration
 }
@@ -208,7 +210,7 @@ func (f *Factory) liveNow(ctx context.Context, h *heard, latest int) (Live, erro
 	if err != nil {
 		return Live{}, err
 	}
-	l := Live{Name: c.Name, Serving: f.Serving(), Does: map[uint64]Did{}, Quiet: c.Machine.quietAfter()}
+	l := Live{Name: c.Name, Serving: f.Serving(), Questions: map[string][]engine.Call{}, Does: map[uint64]Did{}, Quiet: c.Machine.quietAfter()}
 	if now, err := f.served(); l.Serving && err == nil {
 		l.Serves = now.Version
 	}
@@ -227,6 +229,14 @@ func (f *Factory) liveNow(ctx context.Context, h *heard, latest int) (Live, erro
 		l.Views = unstopped(engine.Views(applied, state, due, time.Now(), away), state)
 		l.Next = nextOf(applied, state, due, l.Views, l.Hosts, left)
 		l.Views = troubled(l.Views, query.Listed(applied, state, due, time.Now(), away))
+		for _, id := range state.Order {
+			open := state.Items[id].Open
+			for _, key := range slices.Sorted(maps.Keys(open)) {
+				if q := wordless(applied, state, id, open[key]); q != nil {
+					l.Questions[id] = append(l.Questions[id], *q)
+				}
+			}
+		}
 		l.Inbox = engine.NewRequests(applied, state)
 		l.Wishes = wished(applied, state)
 		l.Schedules = ofThis(engine.Schedules(applied, state, time.Now(), there, nil), f.me())

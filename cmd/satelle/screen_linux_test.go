@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -13,6 +14,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/host"
 	"golang.org/x/sys/unix"
 )
@@ -288,6 +290,42 @@ func TestAMarkedActionIsColouredInATerminal(t *testing.T) {
 	s.shows("Actions 1", id, "do, only you: Part one")
 	s.press("q")
 	s.ends()
+}
+
+func TestAQuestionWithoutWordsSaysInStatusAndOnTheScreenWhereEachAnswerLeads(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, "workflows/article.toml", `gates = ["editor", "legal"]`, `gates = [["editor", "legal"]]`)
+	w.write(w.path("workflows/note.toml"), "name = \"note\"\nstart = \"first\"\n[steps.first]\nperson = \"owner\"\npass = \"last\"\nfail = \"first\"\n[steps.last]\nend = true\n")
+	w.edit("workflows/factory.toml", "[depends]", "[[workflows.rule]]\ncategory = \"note\"\nworkflow = \"note\"\n\n[depends]")
+	w.commit(w.factory, "A step that asks a person")
+	w.ok("apply")
+	article := w.story("On ledgers", "Say what a ledger is.\nmake attachments/article.txt A ledger only grows. | A ledger only grows, still.", `category = "article"`)
+	note := w.story("A note", "Read it.", `repository = "child"`, `category = "note"`)
+	w.serve()
+	asked := map[string]host.Line{}
+	w.until("the editor and the owner are asked", func() bool {
+		for _, l := range w.status().Person {
+			asked[l.Item] = l
+		}
+		return len(asked) == 2
+	})
+	status, s := w.ok("status"), w.screen()
+	for id, want := range map[string]struct{ step, answers, title, yes, no string }{
+		article: {"sign-off", "editor", `Does "On ledgers" pass gate editor at step sign-off?`,
+			"The story goes to step publish once these pass: gate legal.", "The story goes to step draft once these have answered: gate legal."},
+		note: {"first", "first", `Does "A note" pass step first?`, "The story goes to step last.", "The story begins step first again."},
+	} {
+		leads := "\n    " + want.title + "\n    yes: " + want.yes + "\n    no: " + want.no + "\n"
+		w.contains(status, "\n  "+id+"  "+want.step, leads+"    answer "+id+" "+want.answers+" yes|no REASON\n")
+		s.shows(leads)
+		q := asked[id].Question
+		if q == nil || q.Title != want.title || !slices.Equal(q.Options, []engine.Option{{Title: "yes", Follows: want.yes}, {Title: "no", Follows: want.no}}) {
+			t.Errorf("of %s the JSON of status gives %+v", id, q)
+		}
+	}
+	s.press("q")
+	s.ends()
+	w.stop()
 }
 
 func TestAnOpenScreenSaysWhatTheAgentAndThenTheGateDoes(t *testing.T) {

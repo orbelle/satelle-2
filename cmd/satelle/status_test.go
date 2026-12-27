@@ -37,7 +37,7 @@ func TestStatusHasTheCategoriesOfTheWebWithTheDetail(t *testing.T) {
 		{Kind: engine.InQueue, Name: "release", Label: "release"},
 		{Kind: engine.InQueue, Name: "idle", Label: "idle"},
 	}
-	s.Person = []host.Line{{Item: "sto_ask", What: "gate approval asks owner", Do: "answer sto_ask approval yes|no REASON"}, {Queue: "press", What: "queue press waits to be started", Do: "start press"},
+	s.Person = []host.Line{{Item: "sto_ask", What: "gate approval asks owner", Question: &engine.Call{Title: `Does "Ask" pass gate approval at step agree?`, Options: []engine.Option{{Title: "yes", Follows: "The story goes to step print."}, {Title: "no", Follows: "The story goes to step draft."}}}, Do: "answer sto_ask approval yes|no REASON"}, {Queue: "press", What: "queue press waits to be started", Do: "start press"},
 		{Item: "sto_run", Title: "Run", Step: "code", What: "its result came too late", Do: "seen 7"}}
 	s.Orchestrator = []host.Line{{Item: "sto_stop", What: "it is not clear", Do: "move sto_stop STEP"}}
 	s.Runs = []host.Line{{Item: "sto_old", What: "the work of the step", Who: "coder@nuc"}, {Item: "sto_run", Gate: "review", Who: "reviewer@nuc"}, {Item: "sto_run", Gate: "unit", Who: "unit@mac"}}
@@ -51,6 +51,9 @@ func TestStatusHasTheCategoriesOfTheWebWithTheDetail(t *testing.T) {
 Actions 3
   sto_ask   agree     operator                Ask                              1m
     gate approval asks owner
+    Does "Ask" pass gate approval at step agree?
+    yes: The story goes to step print.
+    no: The story goes to step draft.
     answer sto_ask approval yes|no REASON
   press               operator                queue press waits to be started
     start press

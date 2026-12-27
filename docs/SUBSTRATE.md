@@ -960,7 +960,8 @@ when = { paths = ["deploy/**"] }
 - A gate with `person` and without these words can still be applied. `satelle check` says that they are missing, and
   `satelle status` shows the text of the change that the gate judges, file by file. The page of its question and the AI
   clients name the story, the step and the gate, and say to which step yes and no lead and what comes before that. The
-  question of a step with `person` is shown in the same way.
+  question of a step with `person` is shown in the same way. `satelle status`, its `--json` and the terminal screen show
+  the question of either, and where yes and no lead.
 
 ### When a yes stands for a later revision
 
