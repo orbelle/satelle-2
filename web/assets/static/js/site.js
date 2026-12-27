@@ -3,7 +3,8 @@
 // of the factories copy itself, writes the times of an opened blocker or limit in
 // the zone of the reader, counts ages on, lets a press anywhere on a row
 // of a list open its item, leads back to the place in a list, reads the numbers
-// of the list of factories, refreshes their pages, and adds pictures and files
+// of the list of factories, refreshes their pages, says what became of a click
+// while the server does not answer, and adds pictures and files
 // that are pasted, dropped or chosen to an answer, a message or a request.
 // Every page reads fully without it; it is loaded from the same origin (no inline script).
 (function () {
@@ -574,9 +575,77 @@
     save(all);
   }
 
+  // How long the page waits for an answer, in milliseconds.
+  var patience = 20000;
+
+  // The line that says what became of the last click, and whether a form that
+  // was sent still waits for its answer.
+  var line = document.createElement('div');
+  line.className = 'taken';
+  line.setAttribute('role', 'status');
+  var sent = false;
+  var late = [];
+
+  function settle() {
+    late.forEach(clearTimeout);
+    late = [];
+  }
+
+  function silence(words, label, address) {
+    var link = document.createElement('a');
+    link.href = address;
+    link.textContent = label;
+    line.replaceChildren(words + ' ', link);
+    return link;
+  }
+
+  // Says that the click was taken, and later that no answer came. Then it stops
+  // the loading, as an error page of a proxy would take what was typed.
+  function waitFor(address, bytes) {
+    settle();
+    line.textContent = 'Waiting for the server.';
+    late = [setTimeout(function () {
+      if (address) {
+        silence('The server does not answer.', 'Try again', address);
+      } else {
+        silence('The server does not answer. It is not known whether this was done.', 'See the page as it is now', here()).target = '_blank';
+      }
+    }, 5000), setTimeout(function () {
+      sent = false;
+      window.stop();
+    }, patience + (bytes || 0) / 65536 * 1000)];
+  }
+
+  function follow(event) {
+    var link = event.target.closest('a[href]');
+    if (!link || event.defaultPrevented || !plain(event) || link.target || link.hasAttribute('download') || !/^https?:$/.test(link.protocol) ||
+      link.hash && link.href.split('#')[0] === document.URL.split('#')[0]) {
+      return;
+    }
+    waitFor(link.href);
+  }
+
+  // A second form would end the first, of which nobody knows whether it was done.
+  function send(event) {
+    var form = event.target;
+    if (sent) {
+      event.preventDefault();
+      return;
+    }
+    var fields = new FormData(form, event.submitter);
+    if (form.method === 'get') {
+      var at = new URL(form.getAttribute('action'), document.URL);
+      at.search = new URLSearchParams(fields);
+      waitFor(at.href);
+      return;
+    }
+    sent = true;
+    waitFor('', Array.from(fields.values()).reduce(function (sum, value) { return sum + (value.size || 0); }, 0));
+  }
+
   function request(address) {
     var stop = new AbortController();
-    var late = setTimeout(function () { stop.abort(); }, 20000);
+    var late = setTimeout(function () { stop.abort(); }, patience);
     return fetch(address, { headers: { 'Satelle-Refresh': '1' }, redirect: 'manual', signal: stop.signal }).then(function (answer) {
       if (answer.type === 'opaqueredirect') {
         throw new Error('out');
@@ -1078,12 +1147,23 @@
     zones(document);
     ids(document);
     if (factory()) {
-      document.body.append(speaker);
+      document.body.append(speaker, line);
       document.addEventListener('click', clickId);
       document.addEventListener('keydown', pressId);
     }
     document.addEventListener('click', openRow);
     document.addEventListener('click', goBack);
+    if (factory()) {
+      document.addEventListener('click', follow);
+      document.addEventListener('submit', send);
+      addEventListener('pageshow', function (event) {
+        if (event.persisted) {
+          settle();
+          sent = false;
+          line.textContent = '';
+        }
+      });
+    }
     addEventListener('pagehide', leave);
     addEventListener('pageshow', come);
     var bar = document.getElementById('refresh');
