@@ -38,16 +38,16 @@ func TestARunningSettingOfAMachineGoesBeforeThatOfTheFactoryAndIsTakenBack(t *te
 	began := w.now()
 	w.must(w.book.TakeRunning([]RunningChange{{Key: key, To: "12"}}, "from a file", satelle))
 	w.must(w.book.TakeRunning([]RunningChange{{Key: key, To: "99"}}, "from a file again", satelle))
-	holds("nuc", "12", "satelle", "from a file", began)
+	holds("nut", "12", "satelle", "from a file", began)
 
-	own := set("nuc", "4", "it is hot")
-	holds("nuc", "4", "ann", "it is hot", own)
+	own := set("nut", "4", "it is hot")
+	holds("nut", "4", "ann", "it is hot", own)
 	holds("home", "12", "satelle", "from a file", began)
 	all := set("", "8", "it is late")
-	holds("nuc", "4", "ann", "it is hot", own)
+	holds("nut", "4", "ann", "it is hot", own)
 	holds("home", "8", "ann", "it is late", all)
 
-	w.refused(w.book.SetRunning([]RunningChange{{Key: key, Machine: "nuc", To: "4"}}, "again", fits, owner), "max_stories on nuc is 4 already")
+	w.refused(w.book.SetRunning([]RunningChange{{Key: key, Machine: "nut", To: "4"}}, "again", fits, owner), "max_stories on nut is 4 already")
 	w.refused(w.book.SetRunning([]RunningChange{{Key: key, Machine: "home"}}, "why", fits, owner), "max_stories on home is not set")
 	w.refused(w.book.SetRunning([]RunningChange{{Key: key, To: "5"}, {Key: key, To: "6"}}, "why", fits, owner), "named twice")
 	w.refused(w.book.SetRunning([]RunningChange{{Key: key, To: "5"}}, " ", fits, owner), "needs a reason")
@@ -55,15 +55,15 @@ func TestARunningSettingOfAMachineGoesBeforeThatOfTheFactoryAndIsTakenBack(t *te
 		v, _ := r.Of(key, "home")
 		return refuse("home would have %s", v.Value)
 	}, owner), "home would have 5")
-	set("nuc", "", "it is cool")
-	holds("nuc", "8", "ann", "it is late", all)
+	set("nut", "", "it is cool")
+	holds("nut", "8", "ann", "it is late", all)
 
 	events, err := w.book.store.Read(0)
 	w.must(err)
 	var last runningEvent
 	e := events[len(events)-1]
 	w.must(with(e, func(v runningEvent) { last = v }))
-	if len(last.Changes) != 1 || last.Changes[0] != (RunningChange{Key: key, Machine: "nuc", From: "4"}) || last.Reason != "it is cool" || e.Actor != "ann" || e.Operation != OpRunningSet {
+	if len(last.Changes) != 1 || last.Changes[0] != (RunningChange{Key: key, Machine: "nut", From: "4"}) || last.Reason != "it is cool" || e.Actor != "ann" || e.Operation != OpRunningSet {
 		t.Errorf("the ledger holds %+v", e)
 	}
 }
@@ -110,16 +110,16 @@ func TestTheSettingOfAMachineMovesWithinTheNumberOfItsFile(t *testing.T) {
 		{file{"": 4}, "6", "", "", 4, 0, 4},
 		{file{"": 4}, "-1", "", "", -1, 4, 4},
 		{file{"": 4}, "", "-1", "3", -1, 4, 3},
-		{file{"": 8, "nuc": 4}, "", "6", "", 4, 0, 4},
-		{file{"": 8, "nuc": 4}, "", "2", "", 2, 0, 2},
-		{file{"": 4, "nuc": 9}, "8", "", "", 8, 0, 8},
-		{file{"": 4, "nuc": -1}, "8", "", "", 8, 0, 8},
-		{file{"": 4, "nuc": -1}, "", "", "", -1, 0, 0},
+		{file{"": 8, "nut": 4}, "", "6", "", 4, 0, 4},
+		{file{"": 8, "nut": 4}, "", "2", "", 2, 0, 2},
+		{file{"": 4, "nut": 9}, "8", "", "", 8, 0, 8},
+		{file{"": 4, "nut": -1}, "8", "", "", 8, 0, 8},
+		{file{"": 4, "nut": -1}, "", "", "", -1, 0, 0},
 		{file{"home": 2}, "", "", "", -1, 0, 0},
 	} {
-		r := Running{Written: c.file}.With([]RunningChange{{Key: RunningMax, Machine: "nuc", To: c.own}, {Key: RunningMax, To: c.all}, {Key: RunningLimit, To: c.limit}}, "ann", time.Now(), "why")
-		if max, upTo := r.Stories("nuc"); max != c.max || upTo != c.upTo || r.Most("nuc") != c.most {
-			t.Errorf("%+v gives %d up to %d, and at most %d", c, max, upTo, r.Most("nuc"))
+		r := Running{Written: c.file}.With([]RunningChange{{Key: RunningMax, Machine: "nut", To: c.own}, {Key: RunningMax, To: c.all}, {Key: RunningLimit, To: c.limit}}, "ann", time.Now(), "why")
+		if max, upTo := r.Stories("nut"); max != c.max || upTo != c.upTo || r.Most("nut") != c.most {
+			t.Errorf("%+v gives %d up to %d, and at most %d", c, max, upTo, r.Most("nut"))
 		}
 	}
 }
@@ -127,28 +127,28 @@ func TestTheSettingOfAMachineMovesWithinTheNumberOfItsFile(t *testing.T) {
 func TestMaxStoriesAboveTheNumberOfTheFileIsRefused(t *testing.T) {
 	t.Parallel()
 	set := far()
-	set.MaxStories = map[string]int{"": 6, "nuc": 4}
+	set.MaxStories = map[string]int{"": 6, "nut": 4}
 	w := newWorld(t, set)
 	w.must(w.book.TakeRunning(nil, "no file has such a value", satelle))
 	to := func(machine, value string) error {
 		return w.book.SetRunning([]RunningChange{{Key: RunningMax, Machine: machine, To: value}}, "why", fits, owner)
 	}
 	before, _ := w.book.Head()
-	w.refused(to("nuc", "6"), "max_stories on nuc cannot be 6: the most is 4, the number in machines.toml")
+	w.refused(to("nut", "6"), "max_stories on nut cannot be 6: the most is 4, the number in machines.toml")
 	w.refused(to("home", "7"), "max_stories on home cannot be 7: the most is 6, the number in machines.toml")
 	w.refused(to("", "7"), "max_stories cannot be 7: the most is 6, the number in machines.toml")
 	if after, _ := w.book.Head(); after != before {
 		t.Error("it is refused, and the ledger has a new event")
 	}
 	for _, value := range []string{"-1", "4", "3", ""} {
-		w.must(to("nuc", value))
+		w.must(to("nut", value))
 	}
 	w.must(to("", "6"))
 }
 
 func TestAMachineTypeIsDedicatedOrBalancedAndNothingElse(t *testing.T) {
 	t.Parallel()
-	for _, machine := range []string{"", "nuc"} {
+	for _, machine := range []string{"", "nut"} {
 		for value, good := range map[string]bool{"dedicated": true, "balanced": true, "": true, "off": false, "Dedicated": false, "dedicate": false, "1": false} {
 			got, err := PlainRunning([]RunningChange{{Key: "machine_type", To: value}}, machine)
 			if !good {
@@ -172,11 +172,11 @@ func TestTheTypeOfAMachineComesFromTheSettingThenTheFileThenWhatItSaid(t *testin
 		want     string
 		from     string
 	}{
-		{"dedicated", "balanced", file{"nuc": "balanced"}, "balanced", "dedicated", FromARunning},
-		{"balanced", "dedicated", file{"nuc": "dedicated"}, "dedicated", "balanced", FromARunning},
-		{"", "dedicated", file{"nuc": "balanced"}, "balanced", "dedicated", FromARunning},
-		{"", "", file{"nuc": "dedicated", "": "balanced"}, "balanced", "dedicated", MachinesFile},
-		{"", "", file{"nuc": "balanced", "": "dedicated"}, "dedicated", "balanced", MachinesFile},
+		{"dedicated", "balanced", file{"nut": "balanced"}, "balanced", "dedicated", FromARunning},
+		{"balanced", "dedicated", file{"nut": "dedicated"}, "dedicated", "balanced", FromARunning},
+		{"", "dedicated", file{"nut": "balanced"}, "balanced", "dedicated", FromARunning},
+		{"", "", file{"nut": "dedicated", "": "balanced"}, "balanced", "dedicated", MachinesFile},
+		{"", "", file{"nut": "balanced", "": "dedicated"}, "dedicated", "balanced", MachinesFile},
 		{"", "", file{"home": "balanced", "": "dedicated"}, "balanced", "dedicated", MachinesFile},
 		{"", "", file{"": "balanced"}, "dedicated", "balanced", MachinesFile},
 		{"", "", file{"home": "balanced"}, "dedicated", "dedicated", FromAMachine},
@@ -184,8 +184,8 @@ func TestTheTypeOfAMachineComesFromTheSettingThenTheFileThenWhatItSaid(t *testin
 		{"", "", nil, "fast", "balanced", ""},
 		{"", "", nil, "", "balanced", ""},
 	} {
-		r := Running{Types: c.file}.With([]RunningChange{{Key: RunningType, Machine: "nuc", To: c.own}, {Key: RunningType, To: c.all}}, "ann", time.Now(), "why")
-		if value, from := r.Type("nuc", c.said); value != c.want || from != c.from {
+		r := Running{Types: c.file}.With([]RunningChange{{Key: RunningType, Machine: "nut", To: c.own}, {Key: RunningType, To: c.all}}, "ann", time.Now(), "why")
+		if value, from := r.Type("nut", c.said); value != c.want || from != c.from {
 			t.Errorf("%+v gives %s from %q", c, value, from)
 		}
 	}

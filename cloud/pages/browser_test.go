@@ -852,7 +852,7 @@ func TestAnActionIsReadAndAnsweredFromActiveOnANarrowScreen(t *testing.T) {
 func TestAnAnswerIsTakenBackOnANarrowScreenWithTheKeyboardAndWithoutScripts(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	w.source.beat(working(4, "nuc"))
+	w.source.beat(working(4, "nut"))
 	w.asks("sto_1", choosing)
 	c, _ := w.chromium(home)
 	base := originOf(c)
@@ -1069,10 +1069,10 @@ func TestALimitIsClearedByKeyboardWithoutScriptsOnANarrowScreenInBothThemes(t *t
 	t.Parallel()
 	w := newWorld(t)
 	silent := away()
-	silent.Title, silent.Machines = "nuc-of-the-northern-abbey-and-its-daughter-houses: no answer", []string{"nuc-of-the-northern-abbey-and-its-daughter-houses (host 5)"}
+	silent.Title, silent.Machines = "nut-of-the-northern-abbey-and-its-daughter-houses: no answer", []string{"nut-of-the-northern-abbey-and-its-daughter-houses (host 5)"}
 	w.create("sto_1", engine.Created{Title: "Ode"})
 	w.asks("sto_2", errand)
-	w.source.beat(working(4, "home"), working(5, "nuc-of-the-northern-abbey-and-its-daughter-houses"))
+	w.source.beat(working(4, "home"), working(5, "nut-of-the-northern-abbey-and-its-daughter-houses"))
 	w.finds(silent, spent(), lacking("sto_1"))
 	row, other := "#"+w.rowAt(noServe), "#"+w.rowAt(atLimit)
 	c, _ := w.chromium(home)
@@ -1123,7 +1123,7 @@ func TestALimitIsClearedByKeyboardWithoutScriptsOnANarrowScreenInBothThemes(t *t
 		if !at.Fits || len(at.Bad) != 0 {
 			t.Errorf("%s: the page fits the screen: %t, and of the buttons %q", scheme, at.Fits, at.Bad)
 		}
-		w.equal(scheme+": the names of the buttons", at.Names, "Clear nuc-of-the-northern-abbey-and-its-daughter-houses: no answer")
+		w.equal(scheme+": the names of the buttons", at.Names, "Clear nut-of-the-northern-abbey-and-its-daughter-houses: no answer")
 		if dir := os.Getenv("SATELLE_TEST_SHOTS"); dir != "" {
 			c.Shoot(filepath.Join(dir, "limit-"+scheme+".png"))
 		}
@@ -1151,7 +1151,7 @@ func TestEveryTimeInAnOpenedBlockerIsInTheTimeZoneOfTheReader(t *testing.T) {
 	t.Parallel()
 	began := time.Date(2026, 12, 24, 20, 0, 0, 0, time.UTC)
 	w := newWorldAt(t, func() time.Time { return began })
-	w.source.beat(working(4, "home"), working(5, "nuc"))
+	w.source.beat(working(4, "home"), working(5, "nut"))
 	limit := spent()
 	limit.Since, limit.Until = began, began.Add(4*time.Hour)
 	limit.Follows = "Nothing has moved on since 2 Jan 15:04 UTC"
@@ -1198,10 +1198,10 @@ func TestEveryTimeInAnOpenedBlockerIsInTheTimeZoneOfTheReader(t *testing.T) {
 		}
 	}
 	local("when it is opened", "m4")
-	limit.Machines = append(limit.Machines, "nuc (host 5)")
+	limit.Machines = append(limit.Machines, "nut (host 5)")
 	w.finds(limit)
 	c.Click("#refresh button")
-	c.Wait("[...document.querySelectorAll('.fields dt')].some(e => e.textContent === 'Machines' && e.nextElementSibling.textContent.includes('nuc'))")
+	c.Wait("[...document.querySelectorAll('.fields dt')].some(e => e.textContent === 'Machines' && e.nextElementSibling.textContent.includes('nut'))")
 	local("after a refresh", "m4, m5")
 
 	c.Scripts(false)
@@ -1319,7 +1319,7 @@ func TestALabelNamesItsTopicWhereTheHeadingsAreHidden(t *testing.T) {
 	w.pleads("ask_1", "A wish", "", engine.Origin{})
 	w.source.crew = staffed()
 	scribe := cloud.Agent{Name: "scribe", Program: "quill", Model: "goose", State: cloud.Failing, Reason: "nobody is signed in", Checked: beaten}
-	w.source.hosts = []cloud.Host{{ID: 4, Machine: "nuc", Prime: true, Serves: true, Seen: beaten, Agents: []cloud.Agent{scribe}, Offer: offers("2.3.32", "0123abcd", 6, 6, "")},
+	w.source.hosts = []cloud.Host{{ID: 4, Machine: "nut", Prime: true, Serves: true, Seen: beaten, Agents: []cloud.Agent{scribe}, Offer: offers("2.3.32", "0123abcd", 6, 6, "")},
 		{ID: 5, Machine: "shed", Gone: true, Seen: beaten, Offer: offers("2.3.32", "0123abcd", 6, 6, "")}}
 	w.finds(away())
 	c, _ := w.chromium(home)
@@ -1360,7 +1360,7 @@ func lengthy(t *testing.T) *world {
 			set.Repositories = append(set.Repositories, fmt.Sprintf("shelf-%02d", i))
 		}
 	})
-	host := working(4, "nuc")
+	host := working(4, "nut")
 	for i := range crowd {
 		id := fmt.Sprintf("sto_%02d", i)
 		w.create(id, engine.Created{Title: "Title of " + id, Tags: []string{fmt.Sprintf("aim:%02d", i), "aim:14"}})
@@ -1562,7 +1562,7 @@ func TestTheSearchBarHasTheSamePlaceOverListsAndOpenedItems(t *testing.T) {
 	w.toInking("sto_000")
 	w.toPatron("sto_001")
 	w.source.crew = staffed()
-	w.source.hosts = []cloud.Host{{ID: 4, Machine: "nuc", Prime: true, Serves: true, Seen: beaten,
+	w.source.hosts = []cloud.Host{{ID: 4, Machine: "nut", Prime: true, Serves: true, Seen: beaten,
 		Agents: []cloud.Agent{{Name: "scribe", Program: "quill", Model: "goose", State: cloud.Working, Checked: beaten}}}}
 	w.source.slack, w.source.github = &cloud.SlackLink{}, &cloud.GitHubLink{}
 	w.source.acts = []cloud.Act{{ID: idOf(1), By: "ann", What: cloud.ActNew, Story: &cloud.Story{Title: "Ode"}, Made: time.Now()}}

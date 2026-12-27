@@ -55,7 +55,7 @@ func TestThePagesOfALargeFactoryAnswerInTimeAC1(t *testing.T) {
 func TestPerformanceOfALargeFactoryAnswersWithinASecond(t *testing.T) {
 	l := newLarge(t, 2*manyEvents, manyStories)
 	f := &factory{t: t, kept: l.events}
-	book, err := engine.Open(&f.kept, "nuc", time.Now)
+	book, err := engine.Open(&f.kept, "nut", time.Now)
 	f.must(err)
 	set, err := engine.Load("../pages/testdata/factory")
 	f.must(err)
@@ -102,7 +102,7 @@ func binned(t *testing.T, rounds int, said string) []ledger.Event {
 	t.Helper()
 	f := &factory{t: t, kept: lived(t, 0, 0, 3)[:1]}
 	var err error
-	f.book, err = engine.Open(&f.kept, "nuc", time.Now)
+	f.book, err = engine.Open(&f.kept, "nut", time.Now)
 	f.must(err)
 	f.must(f.book.Create("sto_1", engine.Created{Title: "The title of a story", Text: strings.Repeat("The text of a story. ", 70), Revision: engine.Revision{ID: "rev"}}, patron))
 	f.answer(engine.Passed, "", machine)

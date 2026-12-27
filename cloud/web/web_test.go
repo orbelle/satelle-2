@@ -134,7 +134,7 @@ func TestAC3AFormFromAnotherSiteIsRefusedAndSignOutEndsTheSession(t *testing.T) 
 	other := s.SignIn(server, cloudtest.Ann)
 	stolen := other.Open(server + "/").Field("form")
 	var asked cloud.Device
-	post(t, server+cloud.DevicePath, cloud.Asked{Machine: "nuc"}, &asked)
+	post(t, server+cloud.DevicePath, cloud.Asked{Machine: "nut"}, &asked)
 	page := b.Open(server + "/")
 	for name, form := range map[string]url.Values{"none": {}, "a wrong one": {"form": {"x"}}, "one of another session": {"form": {stolen}}} {
 		form.Set("user_code", asked.Word)
@@ -175,14 +175,14 @@ func TestAC4TheBrowserShowsTheMachineAndTheAnswerDecides(t *testing.T) {
 	for decision, want := range map[string]int{"approve": http.StatusOK, "deny": http.StatusForbidden} {
 		var asked cloud.Device
 		var got cloud.Credential
-		if status := post(t, server+cloud.DevicePath, cloud.Asked{Machine: "nuc <b>"}, &asked); status != http.StatusOK || asked.Address != server+"/device" {
+		if status := post(t, server+cloud.DevicePath, cloud.Asked{Machine: "nut <b>"}, &asked); status != http.StatusOK || asked.Address != server+"/device" {
 			t.Fatalf("AC4: %d %+v", status, asked)
 		}
 		if status := post(t, server+cloud.TokenPath, cloud.Redeem{Code: asked.Code}, &got); status != http.StatusTooEarly {
 			t.Errorf("AC4: before it is confirmed: %d", status)
 		}
 		page, done := cloudtest.Confirm(b, server, strings.ToLower(asked.Word), decision)
-		if !strings.Contains(page.Body, "<strong>nuc &lt;b&gt;</strong>") || done.Status != http.StatusOK {
+		if !strings.Contains(page.Body, "<strong>nut &lt;b&gt;</strong>") || done.Status != http.StatusOK {
 			t.Errorf("AC4: %s: %d\n%s", decision, done.Status, page.Body)
 		}
 		if status := post(t, server+cloud.TokenPath, cloud.Redeem{Code: asked.Code}, &got); status != want {
@@ -195,7 +195,7 @@ func TestAC4TheBrowserShowsTheMachineAndTheAnswerDecides(t *testing.T) {
 	if page, _ := cloudtest.Confirm(b, server, "BBBB-BBBB", "approve"); page.Status != http.StatusNotFound {
 		t.Errorf("AC4: a code that nobody was given: %d", page.Status)
 	}
-	if status := post(t, server+cloud.DevicePath, cloud.Asked{Machine: "nuc\n"}, &struct{}{}); status != http.StatusBadRequest {
+	if status := post(t, server+cloud.DevicePath, cloud.Asked{Machine: "nut\n"}, &struct{}{}); status != http.StatusBadRequest {
 		t.Errorf("AC4: a name that cannot be shown: %d", status)
 	}
 }
@@ -204,7 +204,7 @@ func signedIn(t *testing.T, server, hub string, b *browsertest.Browser) client.S
 	t.Helper()
 	var asked cloud.Device
 	var got cloud.Credential
-	post(t, server+cloud.DevicePath, cloud.Asked{Machine: "nuc"}, &asked)
+	post(t, server+cloud.DevicePath, cloud.Asked{Machine: "nut"}, &asked)
 	cloudtest.Confirm(b, server, asked.Word, "approve")
 	if status := post(t, server+cloud.TokenPath, cloud.Redeem{Code: asked.Code}, &got); status != http.StatusOK {
 		t.Fatalf("the sign-in ended with %d", status)

@@ -40,8 +40,8 @@ func settable(t *testing.T) *world {
 	t.Helper()
 	w := newWorld(t)
 	w.numbered(nil)
-	nuc, attic := working(4, "nuc"), working(5, "attic")
-	w.source.beat(nuc, attic)
+	nut, attic := working(4, "nut"), working(5, "attic")
+	w.source.beat(nut, attic)
 	return w
 }
 
@@ -58,9 +58,9 @@ var aControl = regexp.MustCompile(`<(?:input|select|textarea)\b[^>]*>|<button ty
 func TestMachinesShowsTheValuesInForce(t *testing.T) {
 	t.Parallel()
 	w := settable(t)
-	is := func(when, nuc, attic string) {
+	is := func(when, nut, attic string) {
 		t.Helper()
-		for key, want := range map[string]string{"machine-4": nuc, "machine-5": attic} {
+		for key, want := range map[string]string{"machine-4": nut, "machine-5": attic} {
 			row := w.line(plants, key)
 			if got := words(between(row, `<td class="most"`, `<td class="version"`)); !strings.HasSuffix(got, ">"+want) {
 				t.Errorf("%s the row of %s says %q, and not %q", when, key, got, want)
@@ -71,17 +71,17 @@ func TestMachinesShowsTheValuesInForce(t *testing.T) {
 	w.has("before that, the opened machine", w.openedAt(plants, "machine-4"), "The orchestrator has not taken over the values of the files yet")
 	w.takesOver(engine.RunningChange{Key: "machine.items", To: "9"})
 	is("without a value", "dynamic", "dynamic")
-	w.sets(patron, "it is small", "nuc", "max_stories=1")
+	w.sets(patron, "it is small", "nut", "max_stories=1")
 	is("with a number for one", "1", "dynamic")
 	w.has("the opened machine that goes by its load", words(w.openedAt(plants, "machine-5")), "Max stories dynamic the usual value")
 	w.sets(patron, "there is room", "", "max_stories=8")
 	is("with a value for every machine", "1", "8")
-	w.sets(patron, "it is hot", "nuc", "max_stories=3")
+	w.sets(patron, "it is hot", "nut", "max_stories=3")
 	is("with one of its own", "3", "8")
 	w.sets(patron, "the accounts bear no more", "", "parallel.limit=5")
 	is("with the limit of the factory below it", "3", "5")
 	w.has("the opened machine that is held down", w.openedAt(plants, "machine-5"), "Max stories 5 instead of 8, held down by parallel.limit, of every machine, set by ann at")
-	w.sets(patron, "it is cool", "nuc", "max_stories=")
+	w.sets(patron, "it is cool", "nut", "max_stories=")
 	is("with that taken back", "5", "5")
 	w.numbered(map[string]int{"": 4})
 	is("with a number in the file", "4", "4")
@@ -102,12 +102,12 @@ func TestAnOpenedMachineShowsItsTypeAndWhereItComesFrom(t *testing.T) {
 	w.takesOver()
 	box := working(5, "attic")
 	box.Offer = json.RawMessage(`{"type":"dedicated"}`)
-	w.source.beat(working(4, "nuc"), box)
-	is := func(when, nuc, attic string) {
+	w.source.beat(working(4, "nut"), box)
+	is := func(when, nut, attic string) {
 		t.Helper()
-		w.has("the first machine "+when, words(w.openedAt(plants, "machine-4")), "Machine type "+nuc)
+		w.has("the first machine "+when, words(w.openedAt(plants, "machine-4")), "Machine type "+nut)
 		w.has("the second machine "+when, words(w.openedAt(plants, "machine-5")), "Machine type "+attic)
-		for key, says := range map[string]string{"machine-4": nuc, "machine-5": attic} {
+		for key, says := range map[string]string{"machine-4": nut, "machine-5": attic} {
 			want, _, _ := strings.Cut(says, " ")
 			if got := words(between(w.line(plants, key), `<td class="status" data-label="status">`, "</td>")); !strings.HasSuffix(got, " type :"+want) {
 				t.Errorf("%s the row of %s says the type %q, and not %q", when, key, got, want)
@@ -117,7 +117,7 @@ func TestAnOpenedMachineShowsItsTypeAndWhereItComesFrom(t *testing.T) {
 	is("with nothing set", "balanced the usual value", "dedicated said by the machine when it joined")
 	w.apply(func(set *engine.Set) {
 		staffedRoles(set)
-		set.MachineTypes = map[string]string{"": "balanced", "nuc": "dedicated"}
+		set.MachineTypes = map[string]string{"": "balanced", "nut": "dedicated"}
 	})
 	is("with a file", "dedicated from machines.toml", "balanced from machines.toml")
 	w.sets(patron, "it is ours alone", "attic", "machine_type=dedicated")
@@ -128,7 +128,7 @@ func TestAnOpenedMachineShowsItsSettingsAndNobodyCanChangeThemThere(t *testing.T
 	t.Parallel()
 	w := settable(t)
 	w.takesOver()
-	w.sets(patron, "I work at it", "nuc", "max_stories=4")
+	w.sets(patron, "I work at it", "nut", "max_stories=4")
 	w.sets(patron, "all of them", "", "machine_type=dedicated")
 	for _, person := range []string{"ann", "bo", "eve"} {
 		text := w.viewAs(person, plants, "machine-4")
@@ -146,16 +146,16 @@ func TestAnOpenedMachineShowsItsSettingsAndNobodyCanChangeThemThere(t *testing.T
 			}
 		}
 	}
-	w.source.acts = []cloud.Act{{ID: idOf(1), By: "ann", What: cloud.ActSetting, About: cloud.AboutMachine("nuc"), At: "nuc", Reason: "it is hot",
+	w.source.acts = []cloud.Act{{ID: idOf(1), By: "ann", What: cloud.ActSetting, About: cloud.AboutMachine("nut"), At: "nut", Reason: "it is hot",
 		Settings: []cloud.Setting{{Key: "max_stories", To: "2"}}}}
-	w.shows(home+"acts/"+idOf(1), "set max_stories to 2 on nuc")
+	w.shows(home+"acts/"+idOf(1), "set max_stories to 2 on nut")
 }
 
 func TestAChangeOfARunningSettingIsRefusedWhoeverSendsItAndNothingIsKept(t *testing.T) {
 	t.Parallel()
 	w := settable(t)
 	w.takesOver()
-	w.sets(patron, "I work at it", "nuc", "max_stories=4")
+	w.sets(patron, "I work at it", "nut", "max_stories=4")
 	const refused = "No page changes a running setting. Change machines.toml, or run satelle setting at a terminal."
 	for _, person := range []string{"ann", "bo", "eve"} {
 		w.source.person, w.source.staffed = person, person != "eve"
@@ -165,12 +165,12 @@ func TestAChangeOfARunningSettingIsRefusedWhoeverSendsItAndNothingIsKept(t *test
 			"taken back": {"back": {"max_stories"}},
 			"no key":     {"back": {""}},
 		} {
-			asked["what"], asked["about"], asked["at"], asked["reason"] = []string{cloud.ActSetting}, []string{cloud.AboutMachine("nuc")}, []string{"nuc"}, []string{"why"}
+			asked["what"], asked["about"], asked["at"], asked["reason"] = []string{cloud.ActSetting}, []string{cloud.AboutMachine("nut")}, []string{"nut"}, []string{"why"}
 			if got := w.post(offered{action: home + "acts/" + idOf(1), fields: asked}); got.Code != http.StatusForbidden || !strings.Contains(got.Body.String(), refused) {
 				t.Errorf("%s of %s is answered %d: %s", name, person, got.Code, got.Body)
 			}
 		}
-		_, err := w.answers().Ask(t.Context(), "fac_1", cloud.Act{ID: idOf(2), What: cloud.ActSetting, About: cloud.AboutMachine("nuc"), At: "nuc", Reason: "why",
+		_, err := w.answers().Ask(t.Context(), "fac_1", cloud.Act{ID: idOf(2), What: cloud.ActSetting, About: cloud.AboutMachine("nut"), At: "nut", Reason: "why",
 			Settings: []cloud.Setting{{Key: "max_stories", To: "3"}}})
 		if err == nil || err.Error() != refused {
 			t.Errorf("a client of %s is answered %v", person, err)
@@ -192,26 +192,26 @@ func TestTheViewOfAMachineShowsWhatTheFileSaysBesideASettingThatDiffers(t *testi
 		later    map[string]int
 		in, says string
 	}{
-		"a number of its own in the file":    {most: map[string]int{"": 4, "nuc": 6}, at: "nuc", set: "max_stories=2", in: "Max stories 2 of this machine", says: "machines.toml says 6"},
+		"a number of its own in the file":    {most: map[string]int{"": 4, "nut": 6}, at: "nut", set: "max_stories=2", in: "Max stories 2 of this machine", says: "machines.toml says 6"},
 		"the number for all in the file":     {most: map[string]int{"": 4}, set: "max_stories=3", in: "Max stories 3 of every machine", says: "machines.toml says 4"},
-		"dynamic below the number":           {most: map[string]int{"": 4}, at: "nuc", set: "max_stories=-1", in: "Max stories dynamic up to 4 not more than the number in machines.toml, of this machine", says: "machines.toml says 4"},
-		"dynamic in the file":                {most: map[string]int{"": -1}, at: "nuc", set: "max_stories=3", in: "Max stories 3 of this machine", says: "machines.toml says dynamic"},
-		"held down by a later file":          {at: "nuc", set: "max_stories=8", later: map[string]int{"": 4}, in: "Max stories 4 instead of 8, held down by machines.toml, of this machine", says: "machines.toml says 4"},
-		"no number in the file":              {at: "nuc", set: "max_stories=2", in: "Max stories 2 of this machine", says: "machines.toml says nothing, and the usual value is dynamic"},
-		"a type in the file":                 {types: map[string]string{"": "dedicated"}, at: "nuc", set: "machine_type=balanced", in: "Machine type balanced of this machine", says: "machines.toml says dedicated"},
-		"a type that only the machine said":  {said: "dedicated", at: "nuc", set: "machine_type=balanced", in: "Machine type balanced of this machine", says: "machines.toml says nothing, and the machine said dedicated when it joined"},
-		"a type that nothing says":           {at: "nuc", set: "machine_type=dedicated", in: "Machine type dedicated of this machine", says: "machines.toml says nothing, and the usual value is balanced"},
-		"the number that is in the file":     {most: map[string]int{"": 4}, at: "nuc", set: "max_stories=4", in: "Max stories 4 of this machine"},
-		"the type that the machine has said": {said: "dedicated", at: "nuc", set: "machine_type=dedicated", in: "Machine type dedicated of this machine"},
+		"dynamic below the number":           {most: map[string]int{"": 4}, at: "nut", set: "max_stories=-1", in: "Max stories dynamic up to 4 not more than the number in machines.toml, of this machine", says: "machines.toml says 4"},
+		"dynamic in the file":                {most: map[string]int{"": -1}, at: "nut", set: "max_stories=3", in: "Max stories 3 of this machine", says: "machines.toml says dynamic"},
+		"held down by a later file":          {at: "nut", set: "max_stories=8", later: map[string]int{"": 4}, in: "Max stories 4 instead of 8, held down by machines.toml, of this machine", says: "machines.toml says 4"},
+		"no number in the file":              {at: "nut", set: "max_stories=2", in: "Max stories 2 of this machine", says: "machines.toml says nothing, and the usual value is dynamic"},
+		"a type in the file":                 {types: map[string]string{"": "dedicated"}, at: "nut", set: "machine_type=balanced", in: "Machine type balanced of this machine", says: "machines.toml says dedicated"},
+		"a type that only the machine said":  {said: "dedicated", at: "nut", set: "machine_type=balanced", in: "Machine type balanced of this machine", says: "machines.toml says nothing, and the machine said dedicated when it joined"},
+		"a type that nothing says":           {at: "nut", set: "machine_type=dedicated", in: "Machine type dedicated of this machine", says: "machines.toml says nothing, and the usual value is balanced"},
+		"the number that is in the file":     {most: map[string]int{"": 4}, at: "nut", set: "max_stories=4", in: "Max stories 4 of this machine"},
+		"the type that the machine has said": {said: "dedicated", at: "nut", set: "machine_type=dedicated", in: "Machine type dedicated of this machine"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			w := newWorld(t)
-			nuc := working(4, "nuc")
+			nut := working(4, "nut")
 			if c.said != "" {
-				nuc.Offer = json.RawMessage(`{"type":"` + c.said + `"}`)
+				nut.Offer = json.RawMessage(`{"type":"` + c.said + `"}`)
 			}
-			w.source.beat(nuc)
+			w.source.beat(nut)
 			w.takesOver()
 			w.apply(func(set *engine.Set) {
 				staffedRoles(set)
@@ -237,7 +237,7 @@ func TestTheSettingsOfAMachineAreReadWithoutScriptsOnANarrowScreenInBothThemes(t
 	w := settable(t)
 	w.takesOver()
 	w.sets(patron, "all of them", "", "machine_type=dedicated")
-	w.sets(patron, "I work at it", "nuc", "max_stories=2")
+	w.sets(patron, "I work at it", "nut", "max_stories=2")
 	c, _ := w.chromium(home)
 	base := originOf(c)
 	c.Scripts(false)

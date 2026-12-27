@@ -47,7 +47,7 @@ func joined(t *testing.T, at client.SignIn, name string, with ...func(*engine.Se
 	for _, change := range with {
 		change(set)
 	}
-	if f.book, err = engine.Open(&f.kept, "nuc", time.Now); err != nil {
+	if f.book, err = engine.Open(&f.kept, "nut", time.Now); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.book.Apply(set, patron); err != nil {

@@ -124,20 +124,20 @@ func TestAC9TheHubHoldsNoNameOfAStepGateWorkflowOrQueue(t *testing.T) {
 
 func TestAC1AMachineIsCalledByItsNameAndByItsNumberOnlyWhenTwoShareIt(t *testing.T) {
 	t.Parallel()
-	nuc, mac := cloud.Host{ID: 1, Machine: "nuc"}, cloud.Host{ID: 2, Machine: "mac"}
-	one, two := []cloud.Host{nuc, mac}, []cloud.Host{nuc, mac, {ID: 3, Machine: "nuc"}}
+	nut, mac := cloud.Host{ID: 1, Machine: "nut"}, cloud.Host{ID: 2, Machine: "mac"}
+	one, two := []cloud.Host{nut, mac}, []cloud.Host{nut, mac, {ID: 3, Machine: "nut"}}
 	for _, c := range []struct{ got, want string }{
-		{cloud.NameOf(one, nuc.ID), "nuc"},
-		{cloud.NameOf(two, nuc.ID), "nuc (machine 1)"},
+		{cloud.NameOf(one, nut.ID), "nut"},
+		{cloud.NameOf(two, nut.ID), "nut (machine 1)"},
 		{cloud.NameOf(two, mac.ID), "mac"},
 		{cloud.NameOf(one, 7), "machine 7"},
-		{cloud.Called("nuc (host 1)", one), "nuc"},
-		{cloud.Called("nuc (host 1)", two), "nuc (machine 1)"},
-		{cloud.Called("nuc (host 9)", one), "nuc (machine 9)"},
+		{cloud.Called("nut (host 1)", one), "nut"},
+		{cloud.Called("nut (host 1)", two), "nut (machine 1)"},
+		{cloud.Called("nut (host 9)", one), "nut (machine 9)"},
 		{cloud.Called("host 2", two), "mac"},
-		{cloud.Called("host 3", two), "nuc (machine 3)"},
+		{cloud.Called("host 3", two), "nut (machine 3)"},
 		{cloud.Called("host 7", one), "machine 7"},
-		{cloud.Called("nuc", two), "nuc"},
+		{cloud.Called("nut", two), "nut"},
 		{cloud.Called("desk", one), "desk"},
 		{cloud.Called("web", nil), "web"},
 	} {
@@ -149,8 +149,8 @@ func TestAC1AMachineIsCalledByItsNameAndByItsNumberOnlyWhenTwoShareIt(t *testing
 
 func TestAC4TheProtocolKeepsItsWords(t *testing.T) {
 	t.Parallel()
-	h := cloud.Host{ID: 7, Machine: "nuc"}
-	if cloud.HostsPath != "/v1/hosts" || h.Worker() != "host 7" || h.Name() != "nuc (host 7)" {
+	h := cloud.Host{ID: 7, Machine: "nut"}
+	if cloud.HostsPath != "/v1/hosts" || h.Worker() != "host 7" || h.Name() != "nut (host 7)" {
 		t.Errorf("the words are %q, %q and %q", cloud.HostsPath, h.Worker(), h.Name())
 	}
 	for _, c := range []struct {
@@ -179,8 +179,8 @@ func TestAC4TheProtocolKeepsItsWords(t *testing.T) {
 
 func TestAMachineIsNumberedOnlyWhenItsNameIsSharedAC5(t *testing.T) {
 	t.Parallel()
-	hosts := []cloud.Host{{ID: 4, Machine: "nuc"}, {ID: 7, Machine: "attic"}, {ID: 9, Machine: "nuc"}}
-	for id, want := range map[int64]string{4: "nuc (machine 4)", 7: "attic", 9: "nuc (machine 9)", 11: "machine 11"} {
+	hosts := []cloud.Host{{ID: 4, Machine: "nut"}, {ID: 7, Machine: "attic"}, {ID: 9, Machine: "nut"}}
+	for id, want := range map[int64]string{4: "nut (machine 4)", 7: "attic", 9: "nut (machine 9)", 11: "machine 11"} {
 		if got := cloud.NameOf(hosts, id); got != want {
 			t.Errorf("AC5: machine %d is called %q, and not %q", id, got, want)
 		}
@@ -190,10 +190,10 @@ func TestAMachineIsNumberedOnlyWhenItsNameIsSharedAC5(t *testing.T) {
 func TestAC4TheMeansAreThePageAnAIClientOrTheTerminal(t *testing.T) {
 	for _, c := range []struct{ kind, host, want string }{
 		{ledger.KindPerson, cloud.Web, "the page"},
-		{ledger.KindPerson, "nuc", "the terminal"},
-		{ledger.KindAgent, "nuc", "an AI client"},
+		{ledger.KindPerson, "nut", "the terminal"},
+		{ledger.KindAgent, "nut", "an AI client"},
 		{ledger.KindAgent, cloud.Web, "an AI client"},
-		{ledger.KindSatelle, "nuc", "a script"},
+		{ledger.KindSatelle, "nut", "a script"},
 	} {
 		if got := cloud.Means(c.kind, c.host); got != c.want {
 			t.Errorf("%+v gives %q", c, got)
@@ -231,17 +231,17 @@ func short(t *testing.T, hosts []cloud.Host, want ...string) {
 
 func TestAMachineIsCalledByItsAliasOrElseByItsNumber(t *testing.T) {
 	t.Parallel()
-	box := calls("satelle-factory-box-three--dtqnpw443f-d5b99f", "")
+	box := calls("corner-shop-box-three--abcdefghij-01234", "")
 	box.ID = 53
 	short(t, []cloud.Host{box}, "m53")
-	short(t, []cloud.Host{calls("satelle-factory-home", ""), calls("satelle-factory-far", "far"), box, {}}, "m1", "far", "m53", "m4")
+	short(t, []cloud.Host{calls("corner-shop-home", ""), calls("corner-shop-far", "far"), box, {}}, "m1", "far", "m53", "m4")
 	for _, c := range []struct {
 		host cloud.Host
 		want string
 	}{
-		{calls("omarchy-bobmcallan-home", ""), "home"},
-		{calls("nuc", ""), "nuc"},
-		{calls("omarchy-bobmcallan-home", "desk"), "desk"},
+		{calls("omarchy-ann-home", ""), "home"},
+		{calls("nut", ""), "nut"},
+		{calls("omarchy-ann-home", "desk"), "desk"},
 	} {
 		if got := cloud.Shorts([]cloud.Host{c.host})[0]; got != c.want {
 			t.Errorf("%q, which is not connected, is called %q, and not %q", c.host.Machine, got, c.want)
@@ -258,8 +258,8 @@ func TestNoTwoMachinesAreShownWithTheSameName(t *testing.T) {
 	short(t, []cloud.Host{calls("a-one", "m2"), calls("a-two", "")}, "m2", "a-two")
 	short(t, []cloud.Host{calls("a-one", "a-two"), calls("a-two", "")}, "a-two", "m2")
 	short(t, []cloud.Host{calls("one", "x"), calls("two", "x"), calls("three", "one")}, "one", "two", "three")
-	short(t, []cloud.Host{calls("nuc", ""), calls("nuc", ""), calls("mac", "")}, "m1", "m2", "m3")
-	short(t, []cloud.Host{calls("nuc", "m2"), calls("nuc", "")}, "m2", "nuc (machine 2)")
+	short(t, []cloud.Host{calls("nut", ""), calls("nut", ""), calls("mac", "")}, "m1", "m2", "m3")
+	short(t, []cloud.Host{calls("nut", "m2"), calls("nut", "")}, "m2", "nut (machine 2)")
 }
 
 func TestAnActNamesAttachmentsOnlyWhereAPersonAddsThem(t *testing.T) {

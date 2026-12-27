@@ -1,22 +1,22 @@
 ---
 title: Why a factory is a repository
 date: 2026-11-29
-summary: satelle-factory is a git repository, not a service: its process is versioned, reviewed and released like code, and it moves with git.
+summary: The factory is a git repository, not a service: its process is versioned, reviewed and released like code, and it moves with git.
 ---
 
 > This post was written about version 1 of Satelle.
 
-The previous post told how satelle-server moved under satelle-factory on 2026-11-28 and 2026-11-29 (UTC). This one is about why the factory is a git repository and not a third-party service.
+The previous post told how satelle-server moved under the factory on 2026-11-28 and 2026-11-29 (UTC). This one is about why the factory is a git repository and not a third-party service.
 
 ## The process is code
 
-The factory's process is files: `.satelle/workflows/`, `.satelle/skills/`, `.satelle/principles/` and `.satelle/agents.toml`, with satelle-server's own part under `.satelle/repos/satelle-server/`. It is versioned like code, so `git log -- .satelle/` in satelle-factory shows every change to how satelle-server is built, when it landed and why.
+The factory's process is files: `.satelle/workflows/`, `.satelle/skills/`, `.satelle/principles/` and `.satelle/agents.toml`, with satelle-server's own part under `.satelle/repos/satelle-server/`. It is versioned like code, so `git log -- .satelle/` in the factory shows every change to how satelle-server is built, when it landed and why.
 
 ## Changed through the same gates
 
-A change to the process goes through a story, like a change to the product. In the factory it is a substrate story, and it passes the reviewers and checks `satelle workflow show substrate` lists before it lands. `git log --oneline --grep '(substrate)'` in satelle-factory lists each one, named by its story.
+A change to the process goes through a story, like a change to the product. In the factory it is a substrate story, and it passes the reviewers and checks `satelle workflow show substrate` lists before it lands. `git log --oneline --grep '(substrate)'` in the factory lists each one, named by its story.
 
-The process can have its own tests too. On 2026-11-28 story `sto_0036d104` changed four of the part's check lines and passed every substrate gate, but it broke two of satelle-server's tests. `sto_4cad01f7` fixed them. Story `sto_ecaa2ff0` then added the `target-tests` gate to `.satelle/workflows/substrate.toml`, with its rubric in `.satelle/skills/satelle-factory-target-tests-check.md`: a change to the part now runs satelle-server's `go test ./tests/deploy` before it lands.
+The process can have its own tests too. On 2026-11-28 story `sto_0036d104` changed four of the part's check lines and passed every substrate gate, but it broke two of satelle-server's tests. `sto_4cad01f7` fixed them. Story `sto_ecaa2ff0` then added the `target-tests` gate to `.satelle/workflows/substrate.toml`, with its rubric in a skill of its own: a change to the part now runs satelle-server's `go test ./tests/deploy` before it lands.
 
 ## Readable and forkable
 

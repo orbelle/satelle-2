@@ -67,7 +67,7 @@ func TestAQuestionChoosesRowsFieldsOrderAndNumber(t *testing.T) {
 	held.Paused = &engine.Pause{Reason: "no money"}
 	ended.Ended = true
 	f := facts(story("sto_a", "open", time.Hour, "x", "y"), story("sto_b", "shut", 2*time.Hour, "y"), story("sto_c", "shut", 3*time.Hour), held, ended)
-	f.Hosts = []cloud.Host{{ID: 7, Machine: "desk", Serves: true}, {ID: 2, Machine: "attic", Serves: true}, {ID: 5, Machine: "nuc", Gone: true}}
+	f.Hosts = []cloud.Host{{ID: 7, Machine: "desk", Serves: true}, {ID: 2, Machine: "attic", Serves: true}, {ID: 5, Machine: "nut", Gone: true}}
 	for _, c := range []struct{ part, asks, want string }{
 		{"stories", `{"give":[]}`, `[{"id":"sto_a"},{"id":"sto_b"},{"id":"sto_c"},{"id":"sto_d"},{"id":"sto_e"}]`},
 		{"stories", `{"where":{"parked":true},"give":["step","ended"]}`, `[{"id":"sto_b","step":"shut","ended":false},{"id":"sto_c","step":"shut","ended":false}]`},
@@ -78,7 +78,7 @@ func TestAQuestionChoosesRowsFieldsOrderAndNumber(t *testing.T) {
 		{"stories", `{"where":{"since":{"newer":"3h"}},"give":["since"]}`, `[{"id":"sto_a","since":"2026-12-24T11:00:00Z"},{"id":"sto_b","since":"2026-12-24T10:00:00Z"}]`},
 		{"stories", `{"where":{"since":{"min":"2026-12-24T08:00:00Z","max":"2026-12-24T09:00:00Z"}},"give":[]}`, `[{"id":"sto_c"},{"id":"sto_d"}]`},
 		{"stories", `{"give":[],"order":["step","-since"],"most":3}`, `[{"id":"sto_a"},{"id":"sto_d"},{"id":"sto_b"}]`},
-		{"machines", `{"where":{"id":{"min":3}},"give":["name"],"order":["id"]}`, `[{"id":5,"name":"nuc"},{"id":7,"name":"desk"}]`},
+		{"machines", `{"where":{"id":{"min":3}},"give":["name"],"order":["id"]}`, `[{"id":5,"name":"nut"},{"id":7,"name":"desk"}]`},
 		{"events", `{"give":["reason"],"order":["-id"],"most":2}`, `[{"id":6,"reason":"reason 6"},{"id":5,"reason":"reason 5"}]`},
 		{"events", `{"where":{"item":"sto_b"},"give":["did"],"most":2}`, `[{"id":2,"did":"moved"},{"id":4,"did":"moved"}]`},
 		{"events", `{"where":{"at":{"newer":"2h"}},"give":[]}`, `[{"id":6}]`},

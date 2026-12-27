@@ -3,13 +3,81 @@
 One service is hosted: `satelle-server`, for people and machines. This repository
 says in `images.toml` what its container image holds. A second image, `hub`, is still
 made for those who [run two services](#from-two-services-to-one). A third, `worker`,
-is [a worker of a factory](RUN.md#a-worker-in-a-container) and is not deployed as a service. satelle-2 builds and
-publishes the images on the factory's machine. One GitHub workflow copies the
-worker's to `ghcr.io/orbelle/satelle-2-worker`, and another swaps those of the
-services in by digest ([Publish a release](RUN.md#publish-a-release)). A rollout is a
-swap of the image and nothing else. satelle-2-infra owns apps, settings, secrets
-and tokens, and an app's first deploy. Tests run in the factory's stations, never
-on GitHub.
+is [a worker of a factory](RUN.md#a-worker-in-a-container) and is not deployed as a service.
+
+Each [release](https://github.com/orbelle/satelle-2/releases) has the three images as files. The
+worker's is also at `ghcr.io/orbelle/satelle-2-worker`. A release changes no server that runs. You
+choose where yours runs, keep its settings and secrets there, and put a new image in when you
+want it: [Run the image](#run-the-image).
+
+## Run the image
+
+The images are for Linux on amd64. Beside a machine with Docker you need:
+
+- a Postgres database that the container reaches. `localhost` in its address is the container itself.
+- a client at an OpenID Connect provider: [The sign-in service](#the-sign-in-service).
+- a proxy on the machine that ends HTTPS for the address that people open, passes requests on to
+  `127.0.0.1:8080`, and sends exactly one header `X-Forwarded-Proto: https`: [The network](#the-network).
+
+1. Download the image of the newest release and check it. The last command must say `OK`:
+
+   ```sh
+   RELEASE=https://github.com/orbelle/satelle-2/releases/latest/download
+   curl -fsSLO "$RELEASE/release.json"
+   COMMIT=$(jq -r .commit release.json)
+   FILE=satelle-2-server-$COMMIT.oci.tar
+   curl -fsSLO "$RELEASE/$FILE"
+   jq -r '.images[] | select(.kind == "server") | .sha256 + "  " + .archive' release.json | sha256sum --check
+   ```
+
+2. Load it. Docker then has it as `satelle-2-server:COMMIT`:
+
+   ```sh
+   docker load --input "$FILE"
+   ```
+
+   For a provider that takes images from a registry, copy it there instead. The digest stays
+   that of `release.json`:
+
+   ```sh
+   skopeo copy --preserve-digests "oci-archive:$FILE" "docker://REGISTRY/satelle-2-server:$COMMIT"
+   ```
+
+3. Write the settings that the server requires into a file `server.env` that only you can read
+   (`chmod 600 server.env`), one on each line and without quotes:
+
+   ```
+   SATELLE_SERVER_BASE_URL=https://satelle.example
+   SATELLE_SERVER_DATABASE_URL=postgres://USER:PASSWORD@DATABASE:5432/satelle
+   SATELLE_SERVER_OIDC_ISSUER=https://sign-in.example
+   SATELLE_SERVER_OIDC_CLIENT_ID=CLIENT
+   SATELLE_SERVER_OIDC_CLIENT_SECRET=SECRET
+   SATELLE_SERVER_OIDC_NAMESPACE=sign-in
+   SATELLE_SERVER_OWNER_EMAIL=ann@example.com
+   SATELLE_SERVER_OWNER_PRINCIPAL=ann
+   ```
+
+   The namespace is a name of your choice, under which the accounts of that provider are kept, so
+   do not change it later. The principal is the name of the owner. The settings for
+   [mail](#mail-to-the-factories), [files](#files-with-an-answer), [Slack](#slack) and
+   [GitHub](#github) go into the same file. Only the private key of a GitHub App cannot, because it has
+   several lines: set it in your shell and add `--env SATELLE_SERVER_GITHUB_APP_PRIVATE_KEY` to the next command.
+4. Start it:
+
+   ```sh
+   docker run --detach --name satelle-server --restart unless-stopped --stop-timeout 30 \
+     --env-file server.env --publish 127.0.0.1:8080:8080 "satelle-2-server:$COMMIT"
+   ```
+
+   Do not publish port 9091, which has the metrics.
+5. Ask it. The answer names the commit. When there is none, `docker logs satelle-server` says why:
+
+   ```sh
+   curl -fsS http://127.0.0.1:8080/healthz
+   ```
+
+To update, do steps 1 and 2 again, take the old container away with `docker stop satelle-server` and
+`docker rm satelle-server`, and do steps 4 and 5. The server updates its tables when it starts.
 
 ## The server
 
@@ -268,8 +336,7 @@ Move in this order. No machine signs in again, and no factory stops.
   `scripts` in `images.toml` does not name it, stops the build.
 - `scripts/release/build.sh` builds the three, each as the archive that
   `release.json` names, with its digest. The worker's is published as
-  `ghcr.io/orbelle/satelle-2-worker`. The app on Fly is `satelle-2-server`, and `satelle-2-hub`
-  until it is retired.
+  `ghcr.io/orbelle/satelle-2-worker`.
 - `satelle-hub.version` in `.version` holds `MAJOR.MINOR` for all of them. Each is
   stamped with the version and the commit it is built from
   ([Version numbering](RUN.md#version-numbering)): `VERSION` and `COMMIT` in the

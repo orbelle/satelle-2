@@ -1011,13 +1011,13 @@ func TestAC3TheStoryPageShowsWhoWorksAndWhere(t *testing.T) {
 		together(set)
 		set.Workflows["essay"].Steps["inking"].Gates[0] = []string{"critic", "rhyme"}
 	})
-	w.source.hosts = []cloud.Host{{ID: 4, Machine: "ann-nuc"}, {ID: 7, Machine: "ann-attic"}}
+	w.source.hosts = []cloud.Host{{ID: 4, Machine: "ann-nut"}, {ID: 7, Machine: "ann-attic"}}
 	w.create("sto_1", engine.Created{Title: "One"})
 	w.toInking("sto_1")
 	a := w.next("sto_1")
 	w.must(w.book.Do(a, machine, "host 4"))
 	path := "/f/fac_1/stories/sto_1"
-	if said := atWork(w.page(path)); !strings.HasPrefix(said, "Runs now step inking") || !strings.Contains(said, "Who scribe @ m4 Machine ann-nuc, since") {
+	if said := atWork(w.page(path)); !strings.HasPrefix(said, "Runs now step inking") || !strings.Contains(said, "Who scribe @ m4 Machine ann-nut, since") {
 		t.Errorf("AC3: the page of a story that is worked on says %q", said)
 	}
 	w.finish(a, engine.Passed, "", machine)
@@ -1025,7 +1025,7 @@ func TestAC3TheStoryPageShowsWhoWorksAndWhere(t *testing.T) {
 		w.must(w.book.Do(w.next("sto_1"), machine, place))
 	}
 	said := atWork(w.page(path))
-	for _, want := range []string{"Runs now gate critic; gate rhyme", "Who grumbler @ m4 , rhyme @ m7", "Machine ann-nuc, since", "Machine ann-attic, since"} {
+	for _, want := range []string{"Runs now gate critic; gate rhyme", "Who grumbler @ m4 , rhyme @ m7", "Machine ann-nut, since", "Machine ann-attic, since"} {
 		if !strings.Contains(said, want) {
 			t.Errorf("AC3: with two at work the page does not say %q: %q", want, said)
 		}

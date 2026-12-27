@@ -189,7 +189,7 @@ func TestATileShowsTheNumbersOfTheViewsOfItsFactory(t *testing.T) {
 	task.must(task.book.Do(task.offer(), patron, ""))
 	broom := func(gone bool) *world {
 		w := newWorld(t)
-		w.source.beat(cloud.Host{ID: 4, Machine: "nuc", Serves: true}, cloud.Host{ID: 7, Machine: "box", Gone: gone})
+		w.source.beat(cloud.Host{ID: 4, Machine: "nut", Serves: true}, cloud.Host{ID: 7, Machine: "box", Gone: gone})
 		w.apply(func(set *engine.Set) {
 			set.Workflows["sweeping"] = engine.Workflow{Name: "sweeping", Start: "sweep", Steps: map[string]engine.Step{"sweep": {Command: "sweep", Pass: "swept"}, "swept": {End: true}}}
 			set.Schedules = map[string]engine.Schedule{"dust": {Workflow: "sweeping", Every: engine.Duration(6 * time.Hour), On: engine.OnMachine, Repository: "attic"}}

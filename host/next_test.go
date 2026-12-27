@@ -227,7 +227,7 @@ func TestAnAnswerFromAnOutageCountsOnlyOnTheSameFacts(t *testing.T) {
 		must(t, next.store.Append(common))
 		must(t, next.Book.Follow())
 		w.finish("sto_1", engine.KindCommand, "")
-		must(t, next.Book.Note(OpAside, "", setAside{Host: "nuc", File: "one", Events: 2, Results: w.lostAfter(len(common))}, satelle))
+		must(t, next.Book.Note(OpAside, "", setAside{Host: "nut", File: "one", Events: 2, Results: w.lostAfter(len(common))}, satelle))
 		due, err := next.Book.Due()
 		must(t, err)
 		if differs {

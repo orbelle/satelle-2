@@ -98,12 +98,12 @@ func TestAClockOrAMeterIsNoChangeOfTheMachines(t *testing.T) {
 		return w.answers().Machines(ctx, "fac_1", 0, 0, 0)
 	}
 	host := func(seen time.Time, offer string) cloud.Host {
-		return cloud.Host{ID: 4, Machine: "nuc", Signed: cloud.ByPerson, Principal: "ann", Prime: true, Serves: true, Seen: seen, Offer: json.RawMessage(offer),
+		return cloud.Host{ID: 4, Machine: "nut", Signed: cloud.ByPerson, Principal: "ann", Prime: true, Serves: true, Seen: seen, Offer: json.RawMessage(offer),
 			Agents: []cloud.Agent{{Name: "scribe", Program: "quill", Model: "goose", State: cloud.Working, Checked: seen}}}
 	}
 	w.source.hosts = []cloud.Host{host(beaten, `{"items":4,"load":{"measures":[{"name":"cpu use","value":40}],"number":4,"most":4,"why":"it has room"}}`)}
 	first, all := w.asked(nil, false, "load", load)
-	if !first.Changed || !strings.Contains(string(all["machines"]), "nuc") {
+	if !first.Changed || !strings.Contains(string(all["machines"]), "nut") {
 		t.Fatalf("the machines are %s", all)
 	}
 	w.source.hosts = []cloud.Host{host(beaten.Add(time.Minute), `{"items":4,"load":{"measures":[{"name":"cpu use","value":95.5}],"number":4,"most":4,"why":"it has room"}}`)}

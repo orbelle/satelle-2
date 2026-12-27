@@ -69,7 +69,7 @@ CREATE TABLE cloud.challenges (
 ALTER TABLE cloud.credentials ADD COLUMN key bigint REFERENCES cloud.keys, ADD COLUMN factory text NOT NULL DEFAULT '';
 INSERT INTO cloud.version (version) VALUES (2);
 INSERT INTO cloud.accounts (namespace, subject, email, principal) VALUES ('stand-in', 'sub-ann', 'ann@example.com', 'ann');
-INSERT INTO cloud.credentials (hash, account, machine) VALUES (sha256('the token of v2.3.5'), 1, 'nuc');
+INSERT INTO cloud.credentials (hash, account, machine) VALUES (sha256('the token of v2.3.5'), 1, 'nut');
 INSERT INTO cloud.factories (account, name) VALUES (1, 'trial');
 GRANT USAGE ON SCHEMA cloud TO SERVER_ROLE, HUB_ROLE;
 GRANT SELECT ON cloud.version TO SERVER_ROLE, HUB_ROLE;

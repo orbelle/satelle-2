@@ -52,14 +52,14 @@ func running(n int) (all []engine.Entry) {
 func trialLive() seen {
 	return seen{program: "satelle 2.9.2", live: host.Live{Name: "trial", Page: address, Server: "https://satelle.example", Serving: true, Serves: "satelle 2.9.2",
 		Process:  host.Process{Commit: commit, Date: time.Date(2026, 12, 22, 2, 59, 7, 0, time.Local), Link: source},
-		Machines: []host.Taken{{Machine: "home", Items: 2, Places: 12, Of: "ann", Does: "lead"}, {Machine: "nuc", Items: 1, Places: 3, Of: "bo", Does: "own"}},
+		Machines: []host.Taken{{Machine: "home", Items: 2, Places: 12, Of: "ann", Does: "lead"}, {Machine: "nut", Items: 1, Places: 3, Of: "bo", Does: "own"}},
 		Views: []engine.View{
 			{Kind: engine.InActions, Label: "Actions", Entries: []engine.Entry{
 				{ID: "sto_asks", Title: "Is the starter factory public or private?", Step: "agree", Stands: engine.Operator, Asks: engine.Operator, Since: before(35 * time.Minute)},
 				{Queue: "release", What: "queue release holds 2 and waits to be started by person", Stands: engine.Operator, Asks: engine.Operator},
 				{ID: "sto_stops", Title: "A story stays apart until the release merges it", Step: "blocked", Stands: engine.Orchestrator, Asks: engine.Orchestrator, Since: before(time.Hour), Fault: true}}},
 			{Kind: engine.InRunning, Label: "Running", Entries: []engine.Entry{
-				{ID: "tsk_1", Step: "integration", Since: before(9 * time.Minute), Runs: []engine.Working{{Who: "integration@nuc"}}},
+				{ID: "tsk_1", Step: "integration", Since: before(9 * time.Minute), Runs: []engine.Working{{Who: "integration@nut"}}},
 				{ID: "sto_gates", Title: "A full backlog makes the factory finish what it has begun before it takes in more", Step: "validate", Since: before(32 * time.Second),
 					Runs: []engine.Working{{Who: "unit@home"}, {Who: "reviewer@home"}, {Who: "unit@home"}}},
 				{ID: "sto_wide", Title: "日本語の題名", Step: "code", Since: before(26 * time.Hour), Runs: []engine.Working{{Who: "coder@home"}}}}},
@@ -73,14 +73,14 @@ func trialLive() seen {
 		Next: engine.View{Kind: engine.InNext, Label: "Next", Entries: []engine.Entry{
 			{ID: "sto_next", Title: "The words of a page are read aloud to who asks for it", Step: "code", What: "waits for a machine: step code", Since: before(4 * time.Minute)},
 			{ID: "sto_queue", Title: "Print it", Step: "approved", What: "waits in queue release", Since: before(3 * time.Hour)}}},
-		Agents: []host.AgentAt{{Agent: "reviewer", Machine: "nuc", State: "failing"}},
+		Agents: []host.AgentAt{{Agent: "reviewer", Machine: "nut", State: "failing"}},
 		Latest: []host.Event{
-			by("integration@nuc", happens(time.Minute, "tsk_1", engine.OpStarted, "integration", `{}`, true)),
+			by("integration@nut", happens(time.Minute, "tsk_1", engine.OpStarted, "integration", `{}`, true)),
 			happens(2*time.Minute, "sto_plan", engine.OpMoved, "plan", `{"To":"code"}`, true),
 			by("planner@home", happens(3*time.Minute, "sto_plan", engine.OpFinished, "plan", `{"Verdict":"passed"}`, true)),
-			by("reviewer@nuc", happens(4*time.Minute, "sto_plan", engine.OpFinished, "plan", `{"Gate":"plan-review","Verdict":"failed"}`, true)),
+			by("reviewer@nut", happens(4*time.Minute, "sto_plan", engine.OpFinished, "plan", `{"Gate":"plan-review","Verdict":"failed"}`, true)),
 			by("ann", happens(5*time.Minute, "sha256:x", engine.OpApplied, "", `{"Set":{"Source":"0123abcd"}}`, false)),
-			happens(6*time.Minute, "", host.OpChecked, "", `{"Host":"nuc (host 2)","Agent":"reviewer","State":"failing"}`, false),
+			happens(6*time.Minute, "", host.OpChecked, "", `{"Host":"nut (host 2)","Agent":"reviewer","State":"failing"}`, false),
 		}}}
 }
 
@@ -248,14 +248,14 @@ func TestUnderTheHeadStandsOneLineForEachFaultAndNothingElse(t *testing.T) {
 		"no answer":  {func(s *seen) { s.live.Away = before(3 * time.Minute) }, "the server has not answered for 3m"},
 		"unsent":     {func(s *seen) { s.live.Unsent, s.live.Waits = 7, before(2*time.Minute) }, "7 events wait to be sent, the first for 2m"},
 		"agents": {func(s *seen) {
-			s.live.Agents = []host.AgentAt{{Agent: "coder", Machine: "home", State: "failing"}, {Agent: "reviewer", Machine: "nuc", State: "at its limit"}}
-		}, "an agent does not work: coder@home is failing, reviewer@nuc is at its limit"},
+			s.live.Agents = []host.AgentAt{{Agent: "coder", Machine: "home", State: "failing"}, {Agent: "reviewer", Machine: "nut", State: "at its limit"}}
+		}, "an agent does not work: coder@home is failing, reviewer@nut is at its limit"},
 		"lacks": {func(s *seen) {
-			s.live.Lacks = []host.LackAt{{Machine: "home", What: "the hub"}, {Machine: "nuc", What: "tool pen"}}
-		}, "a machine lacks something: home lacks the hub, nuc lacks tool pen"},
+			s.live.Lacks = []host.LackAt{{Machine: "home", What: "the hub"}, {Machine: "nut", What: "tool pen"}}
+		}, "a machine lacks something: home lacks the hub, nut lacks tool pen"},
 		"versions": {func(s *seen) {
-			s.live.Serves, s.live.Differs = "satelle 2.9.1", []host.RunsAt{{Machine: "nuc", Version: "satelle 2.9.0"}, {Machine: "pi", Version: "satelle 2.8.0"}}
-		}, "another version: serve runs 2.9.1, this program is 2.9.2; nuc runs 2.9.0; pi runs 2.8.0"},
+			s.live.Serves, s.live.Differs = "satelle 2.9.1", []host.RunsAt{{Machine: "nut", Version: "satelle 2.9.0"}, {Machine: "pi", Version: "satelle 2.8.0"}}
+		}, "another version: serve runs 2.9.1, this program is 2.9.2; nut runs 2.9.0; pi runs 2.8.0"},
 		"another commit": {func(s *seen) { s.live.Serves = "satelle 2.9.2 commit 0123" }, "another version: serve runs satelle 2.9.2 commit 0123, this program is satelle 2.9.2"},
 		"installed":      {func(s *seen) { s.installed = errors.New("broken") }, "a newer version is installed: q, then satelle, goes on with it: broken"},
 	} {
@@ -370,12 +370,12 @@ func TestLatestNamesWhoDidItBeforeTheWords(t *testing.T) {
 	s := trialLive()
 	_, text := shownAt(t, s, 80, 40)
 	want := "\nLatest\n" +
-		"  11:59  tsk_1     integration@nuc  integration started\n" +
+		"  11:59  tsk_1     integration@nut  integration started\n" +
 		"  11:58  sto_plan                   now at code\n" +
 		"  11:57  sto_plan  planner@home     plan passed\n" +
-		"  11:56  sto_plan  reviewer@nuc     plan-review failed\n" +
+		"  11:56  sto_plan  reviewer@nut     plan-review failed\n" +
 		"  11:55            ann              applied commit 0123abcd, brought by no story\n" +
-		"  11:54                             machine.checked reviewer on nuc failing\n"
+		"  11:54                             machine.checked reviewer on nut failing\n"
 	if !strings.Contains(text, want) {
 		t.Errorf("the screen does not say\n%s\nbut\n%s", want, text)
 	}
@@ -390,7 +390,7 @@ func TestLatestNamesWhoDidItBeforeTheWords(t *testing.T) {
 func TestTheWordsOfAnEventAreCutBeforeWhoDidIt(t *testing.T) {
 	t.Parallel()
 	_, text := shownAt(t, trialLive(), 40, 40)
-	for _, want := range []string{"\n  11:59  tsk_1     integration@nuc  int…\n", "\n  11:56  sto_plan  reviewer@nuc     pla…\n"} {
+	for _, want := range []string{"\n  11:59  tsk_1     integration@nut  int…\n", "\n  11:56  sto_plan  reviewer@nut     pla…\n"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("the screen does not say %q:\n%s", want, text)
 		}
@@ -654,7 +654,7 @@ func TestAScreenThatCannotReadTheFactorySaysWhy(t *testing.T) {
 	t.Parallel()
 	s := trialLive()
 	s.err = errors.New("broken")
-	if rows, text := shownAt(t, s, 80, 24); rows[0] != "trial  serves  2.9.2      home of ann, lead 2/12  nuc of bo, own 1/3" || rows[1] != "broken" || strings.Trim(text, "\n") != rows[0]+"\nbroken" {
+	if rows, text := shownAt(t, s, 80, 24); rows[0] != "trial  serves  2.9.2      home of ann, lead 2/12  nut of bo, own 1/3" || rows[1] != "broken" || strings.Trim(text, "\n") != rows[0]+"\nbroken" {
 		t.Errorf("a fault is shown as\n%s", text)
 	}
 }

@@ -98,7 +98,7 @@ with what the file says where that differs, and changes none. What was set is ke
 | `actions.dealt` | How many of the newest actions that the operator has dealt with the reviewer is given. Without it none. |
 | `actions.at_once` | The most actions, `do`, `decide` and `allow` together, that are open to the operator at once, at least 1. Without it there is no limit. See "How many actions are open at once". A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `actions.allow_at_once` | The most actions of the kind `allow` that are open to the operator at once, at least 1. Without it only `actions.at_once` limits them. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
-| `remotes` | Without effect, like a file `remotes.toml`: whoever runs the factory starts its machines, for example with the scripts of satelle-2-remotes, and they join. `satelle check` names both as something to take out, with the scripts and secrets that only they name. |
+| `remotes` | Without effect, like a file `remotes.toml`: whoever runs the factory starts its machines, for example with scripts of their own, and they join. `satelle check` names both as something to take out, with the scripts and secrets that only they name. |
 | `apply.workflow` | The workflow whose stories apply the substrate. Without the table `apply`, `satelle apply` is run by hand or by any step. See "Only a story applies the substrate". |
 | `apply.by` | The people and roles that may apply without a story, in person, in the two cases named there. |
 | `apply.manage` | With `true`, the stories of that workflow are for those with the right `manage`, and everybody else asks for a change. It needs the table `roles`, and `requests.workflow`, `requests.taken` and `requests.declined`. See "Who starts a change of the process". A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
@@ -328,8 +328,8 @@ The command of a step with `no_place` is not counted here, and starts also on a 
 
 ```sh
 satelle setting max_stories=4 "The machines have room for more"
-satelle setting max_stories=-1 --machine nuc "The load of nuc decides"
-satelle setting machine_type=dedicated --machine nuc "It only does stories"
+satelle setting max_stories=-1 --machine nut "The load of nut decides"
+satelle setting machine_type=dedicated --machine nut "It only does stories"
 ```
 
 #### Several factories on one machine
@@ -536,8 +536,8 @@ max_stories = 6
 alias = "home"
 max_stories = 2
 
-[machines."nuc.lan"]
-alias = "nuc"
+[machines."nut.lan"]
+alias = "nut"
 can_run = ["tester"]
 machine_type = "dedicated"
 ```
@@ -999,11 +999,11 @@ tester = ["measure", "infra"]
 In `machines.toml`:
 
 ```toml
-[machines."nuc.lan"]
+[machines."nut.lan"]
 can_run = ["tester"]
 ```
 
-Here `nuc.lan` gets the work of the workflows `measure` and `infra` and nothing else.
+Here `nut.lan` gets the work of the workflows `measure` and `infra` and nothing else.
 
 - Several roles can list the same workflow, as with `infra` here. Then each machine with one of them can do its work.
 - A machine can have several roles, as in `can_run = ["builder", "tester"]`. It gets the work of the workflows of all of

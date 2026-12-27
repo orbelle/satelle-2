@@ -157,7 +157,7 @@ func layout(t *testing.T) *world {
 	w.finish(w.toPatron("sto_queue"), engine.Passed, "I like it", patron)
 	w.start("sto_queue")
 	w.toInking("sto_waits")
-	w.source.hosts = []cloud.Host{{ID: 4, Machine: "nuc", Prime: true, Serves: true, Seen: beaten,
+	w.source.hosts = []cloud.Host{{ID: 4, Machine: "nut", Prime: true, Serves: true, Seen: beaten,
 		Agents: []cloud.Agent{{Name: "scribe", Program: "quill", Model: "goose", State: cloud.Working, Checked: beaten}}}}
 	return w
 }
@@ -191,7 +191,7 @@ func TestTheNumberOfActionsInTheMenuIsWhatNeedsTheOperatorAlone(t *testing.T) {
 	t.Parallel()
 	for _, held := range []bool{false, true} {
 		w := newWorld(t)
-		w.source.beat(working(4, "nuc"))
+		w.source.beat(working(4, "nut"))
 		w.asks("sto_1", choosing)
 		form, open := w.reply("sto_1", "Choose"), 1
 		if held {
@@ -568,9 +568,9 @@ func TestARowOfNextSaysWhatItWaitsForAndSinceWhen(t *testing.T) {
 	w.toInking("sto_cellar")
 	later("sto_cellar", func() { w.must(w.book.Move("sto_cellar", "cellar", "", "it is not its turn", patron)) })
 	at = at.Add(time.Hour)
-	nuc := working(4, "nuc")
-	nuc.Offer = json.RawMessage(`{"items":2,"waits":{"sto_told":"no machine has a quill"}}`)
-	w.source.hosts = []cloud.Host{nuc}
+	nut := working(4, "nut")
+	nut.Offer = json.RawMessage(`{"items":2,"waits":{"sto_told":"no machine has a quill"}}`)
+	w.source.hosts = []cloud.Host{nut}
 	next := groupOf(w.page(home), "Next")
 	for id, want := range map[string]string{
 		"sto_step": "waits for a machine: step inking", "sto_gate": "waits for a machine: gate critic", "sto_told": "no machine has a quill",
@@ -732,7 +732,7 @@ func TestAC10MachinesStartsWithTheCommitAndTheLoad(t *testing.T) {
 	w := layout(t)
 	text := words(between(w.page(home+"machines"), `<div class="entries">`, `<nav class="labels"`))
 	last := -1
-	for _, part := range []string{"applied ", "Atelier", "nuc m4 — — everything status :active check :unchecked"} {
+	for _, part := range []string{"applied ", "Atelier", "nut m4 — — everything status :active check :unchecked"} {
 		at := strings.Index(text, part)
 		if at <= last {
 			t.Errorf("AC10: %q stands at %d, after %d: %s", part, at, last, text)
@@ -1060,7 +1060,7 @@ func TestTheSchedulesOfATaskStandInItsViewWithTheirForms(t *testing.T) {
 	w := newWorld(t)
 	const machines, view = "/f/fac_1/machines", tasks + "/workflow-sweeping"
 	w.hides(machines, "Schedules")
-	w.source.hosts = []cloud.Host{{ID: 4, Machine: "nuc", Prime: true, Serves: true}, {ID: 7, Machine: "box", Serves: true}}
+	w.source.hosts = []cloud.Host{{ID: 4, Machine: "nut", Prime: true, Serves: true}, {ID: 7, Machine: "box", Serves: true}}
 	w.apply(func(set *engine.Set) {
 		set.People = map[string][]string{"ann": {"patron"}, "bo": {}}
 		set.Workflows["sweeping"] = engine.Workflow{Name: "sweeping", Start: "sweep", Steps: map[string]engine.Step{"sweep": {Command: "sweep", Pass: "swept"}, "swept": {End: true}}}
@@ -1097,7 +1097,7 @@ func TestTheSchedulesOfATaskStandInItsViewWithTheirForms(t *testing.T) {
 
 	w.has("a task that goes on", words(w.line(tasks, "workflow-sweeping")), "schedule dust runs")
 	shows(audit, "State runs", goes+" goes since")
-	shows(dust, "State waits", "nuc the next at", "box the next at", "found nothing to do no dust nuc", "failed the broom broke box")
+	shows(dust, "State waits", "nut the next at", "box the next at", "found nothing to do no dust nut", "failed the broom broke box")
 	for _, id := range []string{idle, fails} {
 		if !strings.Contains(partOf(w.page(view), dust), `href="`+listed+"/"+id+"?in=") {
 			t.Errorf("the opened schedule does not lead to its run %s", id)
@@ -1105,8 +1105,8 @@ func TestTheSchedulesOfATaskStandInItsViewWithTheirForms(t *testing.T) {
 	}
 	w.shows("/f/fac_1/stopped", "the last run of schedule dust failed: the broom broke")
 	w.hides("/f/fac_1/stories?ended=1", idle)
-	w.shows("/f/fac_1/stories/"+idle, "Schedule dust on nuc: found nothing to do: no dust")
-	w.same("ann, whom the factory names", w.offersOpened(tasks, "ann"), "Reason Hold schedule audit", "Start schedule dust on nuc", "Start schedule dust on box", "Reason Hold schedule dust")
+	w.shows("/f/fac_1/stories/"+idle, "Schedule dust on nut: found nothing to do: no dust")
+	w.same("ann, whom the factory names", w.offersOpened(tasks, "ann"), "Reason Hold schedule audit", "Start schedule dust on nut", "Start schedule dust on box", "Reason Hold schedule dust")
 	w.same("eve, whom it does not name", w.offersOpened(tasks, "eve"))
 	for _, path := range []string{listed + "/" + goes, opens(listed+"?kind=task", goes)} {
 		w.shows(path, goes)
@@ -1140,7 +1140,7 @@ func TestTheSchedulesOfATaskStandInItsViewWithTheirForms(t *testing.T) {
 	}
 	w.must(w.book.HoldSchedule("dust", "the broom is away", engine.Client("ann", "ann")))
 	shows(dust, "State on hold", "On hold by ann: the broom is away, since")
-	w.same("a schedule on hold", w.offersOpened(tasks, "ann"), "Reason Hold schedule audit", "Start schedule dust on nuc", "Start schedule dust on box", "Unhold schedule dust")
+	w.same("a schedule on hold", w.offersOpened(tasks, "ann"), "Reason Hold schedule audit", "Start schedule dust on nut", "Start schedule dust on box", "Unhold schedule dust")
 }
 
 func TestAStuckTrialStandsWithItsStoryAndInNoNumberOfActions(t *testing.T) {

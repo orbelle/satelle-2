@@ -18,7 +18,7 @@ stories wait for an agent at its limit, for a person or for another story. See
 **Machines that are started when needed.** They are worth it when places are short only now and then, or when heavy steps
 should stay off the machines of people. Each start costs the time to clone the repositories and to install the tools, so
 they do not pay for a few short steps. Satelle uses the machines that join, and starts and stops none. A script of the
-operator does that, such as those of satelle-2-remotes. It gives the machine a key for work, with which it joins. See
+operator does that. It gives the machine a key for work, with which it joins. See
 [A worker in a container](RUN.md#a-worker-in-a-container).
 
 ## What a machine needs
@@ -181,7 +181,7 @@ Change one thing, and watch it for a day before the next.
    It takes one more after 1 minute within them all.
 
    ```sh
-   satelle setting machine_type=dedicated --machine nuc "It only does stories"
+   satelle setting machine_type=dedicated --machine nut "It only does stories"
    ```
 
    `machine_type` in `machines.toml` says it for all machines, and `machines.NAME.machine_type` for one. A machine that a
@@ -221,7 +221,7 @@ Change one thing, and watch it for a day before the next.
    workflows, with all steps and gates. So a machine can be kept for one workflow:
 
    ```toml
-   [machines.nuc]
+   [machines.nut]
    can_run = ["tester"]
    ```
 

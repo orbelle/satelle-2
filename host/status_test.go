@@ -546,7 +546,7 @@ func TestAnItemThatWaitsLongForACommitNeedsAPersonAndNamesTheMachine(t *testing.
 	})
 	now := time.Now()
 	var at time.Time
-	book, err := engine.Open(w.store, "nuc", func() time.Time { return at })
+	book, err := engine.Open(w.store, "nut", func() time.Time { return at })
 	must(t, err)
 	revised := func(string) {}
 	ended := func(limited bool, call *engine.Call) func(string) {
@@ -582,7 +582,7 @@ func TestAnItemThatWaitsLongForACommitNeedsAPersonAndNamesTheMachine(t *testing.
 		machine string
 		there   bool
 	}{
-		{"sto_revised", 11 * time.Minute, revised, "nuc", false},
+		{"sto_revised", 11 * time.Minute, revised, "nut", false},
 		{"sto_finished", 11 * time.Minute, ended(false, nil), "m2", false},
 		{"sto_limited", 11 * time.Minute, ended(true, nil), "m2", false},
 		{"sto_asked", 11 * time.Minute, ended(false, &engine.Call{Kind: engine.CallDo, Title: "Approve it", Reason: "r", Steps: []string{"a"}}), "m2", false},
@@ -602,7 +602,7 @@ func TestAnItemThatWaitsLongForACommitNeedsAPersonAndNamesTheMachine(t *testing.
 	must(t, w.Book.Follow())
 	said, err := offerText(offer{Items: 1, Missing: missing})
 	must(t, err)
-	hosts, err := json.Marshal([]cloud.Host{{ID: 1, Machine: "nuc", This: true, Prime: true, Serves: true, Offer: said}, {ID: 2, Machine: "attic"}})
+	hosts, err := json.Marshal([]cloud.Host{{ID: 1, Machine: "nut", This: true, Prime: true, Serves: true, Offer: said}, {ID: 2, Machine: "attic"}})
 	must(t, err)
 	write(t, w.runtime("joined.json"), `{"Server":"http://status.invalid","Name":"trial","Sent":1,"Hosts":`+string(hosts)+`}`)
 	s, err := w.Status(t.Context())
@@ -658,13 +658,13 @@ func TestStatusNamesAStuckTrialWithItsStoryAndAsksNoPerson(t *testing.T) {
 	w.carry(stayed, engine.KindStay)
 	action, err := w.Book.Ask(asks, engine.Call{Kind: engine.CallDo, Title: "Approve it", Reason: "r", Steps: []string{"a"}}, engine.Actor{Name: "conductor", Kind: ledger.KindAgent, Roles: []string{engine.Orchestrator}})
 	must(t, err)
-	past, err := engine.Open(w.store, "nuc", func() time.Time { return time.Now().Add(-time.Hour) })
+	past, err := engine.Open(w.store, "nut", func() time.Time { return time.Now().Add(-time.Hour) })
 	must(t, err)
 	must(t, past.Revise(missing, engine.Revision{ID: "made"}, satelle))
 	must(t, w.Book.Follow())
 	said, err := offerText(offer{Items: 1, Missing: []string{missing}})
 	must(t, err)
-	hosts, err := json.Marshal([]cloud.Host{{ID: 1, Machine: "nuc", This: true, Prime: true, Serves: true, Offer: said}, {ID: 2, Machine: "attic"}})
+	hosts, err := json.Marshal([]cloud.Host{{ID: 1, Machine: "nut", This: true, Prime: true, Serves: true, Offer: said}, {ID: 2, Machine: "attic"}})
 	must(t, err)
 	write(t, w.runtime("joined.json"), `{"Server":"http://status.invalid","Name":"trial","Sent":1,"Hosts":`+string(hosts)+`}`)
 	s, err := w.Status(t.Context())

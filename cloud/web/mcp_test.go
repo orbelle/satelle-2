@@ -882,7 +882,7 @@ func TestAnAIClientReadsAndStartsASchedule(t *testing.T) {
 		due, err := c.factory.book.Due()
 		c.factory.must(err)
 		a := due[slices.IndexFunc(due, func(a engine.Action) bool { return a.Item == "tsk_1" })]
-		c.factory.must(c.factory.book.Do(a, machine, "nuc"))
+		c.factory.must(c.factory.book.Do(a, machine, "nut"))
 		return a
 	}
 	c.factory.must(c.factory.book.Finish(goesOn().Answer(engine.Failed, "the broom broke"), machine))

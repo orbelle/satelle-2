@@ -37,7 +37,7 @@ func TestNoFlyConfigInRepo(t *testing.T) {
 		switch d.Name() {
 		case "fly.toml", "fly.yaml", "fly.yml":
 			rel, _ := filepath.Rel(root, path)
-			t.Errorf("%s must not exist in satelle-2; infrastructure owns Fly configuration", rel)
+			t.Errorf("%s must not exist: this repository configures no app of Fly", rel)
 		}
 		return nil
 	})
@@ -218,7 +218,7 @@ func TestTheHostingPageHoldsNoCommandOfFlyAndNoImageThatIsGone(t *testing.T) {
 		"--config fly.toml",
 	} {
 		if strings.Contains(doc, banned) {
-			t.Errorf("docs/HOSTING.md must not contain Fly CLI command %q; satelle-2-infra owns every Fly operation", banned)
+			t.Errorf("docs/HOSTING.md must not contain the Fly CLI command %q: the page holds for any machine", banned)
 		}
 	}
 
@@ -299,7 +299,7 @@ func TestTheDocumentsNameTwoServicesAC10(t *testing.T) {
 	services := strings.Fields(kinds[0])
 	slices.Sort(services)
 	if want := []string{"hub", "server"}; !slices.Equal(services, want) {
-		t.Errorf("AC10: the release swaps the services %q, not %q", services, want)
+		t.Errorf("AC10: the release makes the images of the services %q, not %q", services, want)
 	}
 	images := append([]string{"worker"}, services...)
 	slices.Sort(images)

@@ -136,7 +136,7 @@ func busy(t *testing.T) *world {
 	now := time.Now()
 	agents := []cloud.Agent{{Name: "scribe", Program: "quill", Model: "goose", Fallback: "grumbler", State: cloud.Working, Checked: now.Add(-5*time.Minute - 10*time.Second)}}
 	w.source.hosts = []cloud.Host{
-		{ID: 4, Machine: "nuc", Signed: cloud.ByPerson, Principal: "ann", Prime: true, Serves: true, Seen: now.Add(-2*time.Minute - 10*time.Second), Agents: agents, Offer: offers("2.3.32", "0123abcd", 6, 6, "")},
+		{ID: 4, Machine: "nut", Signed: cloud.ByPerson, Principal: "ann", Prime: true, Serves: true, Seen: now.Add(-2*time.Minute - 10*time.Second), Agents: agents, Offer: offers("2.3.32", "0123abcd", 6, 6, "")},
 		{ID: 7, Machine: "attic", Signed: cloud.ByKey, Principal: "ann", Serves: true, Seen: now.Add(-3*time.Hour - 4*time.Minute - 10*time.Second), Agents: agents, Offer: offers("2.3.32", "0123abcd", 2, 2, "")},
 	}
 	w.create("sto_6", engine.Created{Title: "Epic"})
@@ -184,7 +184,7 @@ func TestEveryListUsesTheRowsOfTheStoriesAC1(t *testing.T) {
 		}
 	}
 	w.equal("AC1: a closed run", []string{w.ageless("AC1: a closed run", w.line(home, "s-sto_6"))}, "sto_6 idea worthy @ m4 Epic")
-	w.has("AC1: an open run", w.opened("s-sto_6"), "Runs now gate worthy: weigh", "step :idea 1 of 4 next :inking", "Next waits for gate worthy", "Machine nuc, since 20", "Tags workflow :essay")
+	w.has("AC1: an open run", w.opened("s-sto_6"), "Runs now gate worthy: weigh", "step :idea 1 of 4 next :inking", "Next waits for gate worthy", "Machine nut, since 20", "Tags workflow :essay")
 	w.equal("AC1: a closed wait", []string{w.ageless("AC1: a closed wait", w.line(home+"start/idea", "s-sto_5"))}, "sto_5 idea backlog Untouched haiku")
 	w.has("AC1: an open wait", w.openedAt(home+"start/idea", "s-sto_5"), "Why it waits gate worthy has no result that stands for this revision", "Next waits for gate worthy")
 	w.equal("AC1: a closed queue", []string{w.ageless("AC1: a closed queue", w.line(where("queue-monday"), "queue-monday"))}, "Queue waits orchestrator queue monday holds 1 and waits to be started by orchestrator")
@@ -361,7 +361,7 @@ func TestAnOpenMachineNamesWhatItLacksAndWhyAC2(t *testing.T) {
 	offer := func(more string) json.RawMessage {
 		return json.RawMessage(`{"items":2,"lacks":{"tool quill":"no <ink>","a git remote of repository trial":"it takes no push","agent scribe":"shown elsewhere"}` + more + `}`)
 	}
-	w.source.hosts = []cloud.Host{{ID: 4, Machine: "nuc", Serves: true, Seen: beaten, Offer: offer("")}, {ID: 7, Machine: "attic", Serves: true, Seen: beaten, Offer: json.RawMessage(`{"items":2}`)},
+	w.source.hosts = []cloud.Host{{ID: 4, Machine: "nut", Serves: true, Seen: beaten, Offer: offer("")}, {ID: 7, Machine: "attic", Serves: true, Seen: beaten, Offer: json.RawMessage(`{"items":2}`)},
 		{ID: 9, Machine: "shed", Seen: beaten, Gone: true, Offer: offer("")}, {ID: 11, Machine: "loft", Seen: beaten, Offer: offer("")}, {ID: 12, Machine: "barn", Serves: true, Seen: beaten, Offer: offer(`,"cannot":"the commit is away"`)}}
 	const lacks = "it has not got a git remote of repository trial: it takes no push it has not got tool quill: no <ink> Last seen"
 	for key, want := range map[string]string{
@@ -515,12 +515,12 @@ func TestAC6ThePageShowsTheLevelBesideTheModel(t *testing.T) {
 		return cloud.Host{ID: id, Machine: machine, Prime: id == 4, Serves: true, Seen: now,
 			Agents: []cloud.Agent{{Name: "scribe", Program: "quill", Model: "goose", Effort: level, State: state, Until: until, Checked: now.Add(-2*time.Hour - 10*time.Second)}}}
 	}
-	w.source.hosts = []cloud.Host{at(4, "nuc", "high", cloud.Working, time.Time{}), at(5, "attic", "", cloud.Working, time.Time{}),
+	w.source.hosts = []cloud.Host{at(4, "nut", "high", cloud.Working, time.Time{}), at(5, "attic", "", cloud.Working, time.Time{}),
 		at(6, "shed", "low", cloud.Working, time.Time{}), at(7, "barn", "low", cloud.AtLimit, now.Add(time.Hour))}
 	if got, want := w.closed("agent-scribe"), "scribe works on some m4 , m5 , m6 , m7 quill goose"; got != want {
 		t.Errorf("AC6: the closed row says %q, and not %q", got, want)
 	}
-	w.has("AC6: the open row", w.opened("agent-scribe"), "Effort high", "nuc works, checked", "attic works, checked", "shed not checked lately, checked", "barn at its limit until")
+	w.has("AC6: the open row", w.opened("agent-scribe"), "Effort high", "nut works, checked", "attic works, checked", "shed not checked lately, checked", "barn at its limit until")
 	w.source.hosts[0].Agents[0].Effort = ""
 	if got, want := w.closed("agent-scribe"), "scribe works on some m4 , m5 , m6 , m7 quill goose"; got != want {
 		t.Errorf("AC6: with no level the closed row says %q, and not %q", got, want)
@@ -534,7 +534,7 @@ func TestAC6ThePageShowsTheLevelBesideTheModel(t *testing.T) {
 func TestThePageSaysMachineAndFallbackAC5(t *testing.T) {
 	t.Parallel()
 	w := busy(t)
-	w.source.hosts = append(w.source.hosts, cloud.Host{ID: 9, Machine: "nuc", Serves: true})
+	w.source.hosts = append(w.source.hosts, cloud.Host{ID: 9, Machine: "nut", Serves: true})
 	w.source.hosts[0].Agents = append(w.source.hosts[0].Agents, cloud.Agent{Name: "lone", Program: "quill", Model: "goose", State: cloud.Working})
 	paths := []string{home, home + "needs", listed, listed + "?show=queues%2Fmonday", listed + "/sto_6", listed + "?open=sto_6"}
 	for path, keys := range everyList {
@@ -562,10 +562,10 @@ func TestThePageSaysMachineAndFallbackAC5(t *testing.T) {
 	}
 	w.shows(home, "Machines", "worthy @ m4")
 	w.hides(home+"agents?open=agent-lone", "Fallback")
-	w.shows(home+"machines", "nuc (machine 4)", "nuc (machine 9)")
+	w.shows(home+"machines", "nut (machine 4)", "nut (machine 9)")
 	w.hides(home+"machines", "attic (")
 	w.shows(listed+"/sto_6", "Runs now gate worthy")
-	w.shows(listed+"?open=sto_6", "Machine nuc (machine 4), since")
+	w.shows(listed+"?open=sto_6", "Machine nut (machine 4), since")
 }
 
 func inGroups(limits [2]int, groups ...engine.Group) func(*engine.Set) {
@@ -869,14 +869,14 @@ func TestEachListOpensInABrowserAC8(t *testing.T) {
 func TestAC6TheFullNameStandsBesideTheShortOne(t *testing.T) {
 	t.Parallel()
 	w := busy(t)
-	w.source.hosts[0].Machine, w.source.hosts[1].Machine = "ann-nuc", "ann-attic"
-	w.has("AC6: a machine", w.opened("machine-4"), "Name ann-nuc")
+	w.source.hosts[0].Machine, w.source.hosts[1].Machine = "ann-nut", "ann-attic"
+	w.has("AC6: a machine", w.opened("machine-4"), "Name ann-nut")
 	w.has("the closed machine", w.closed("machine-4"), "m4 2.3.32 everything status :active")
-	w.has("AC6: an opened run", w.opened("s-sto_6"), "Machine ann-nuc")
-	if body := w.page(listed + "/sto_6"); !strings.Contains(body, `title="ann-nuc"`) {
+	w.has("AC6: an opened run", w.opened("s-sto_6"), "Machine ann-nut")
+	if body := w.page(listed + "/sto_6"); !strings.Contains(body, `title="ann-nut"`) {
 		t.Errorf("AC6: the page of the story does not have the full name on hover:\n%s", body)
 	}
-	w.source.hosts[0].Machine, w.source.hosts[0].Offer = "nuc", json.RawMessage(`{"short":"nuc"}`)
+	w.source.hosts[0].Machine, w.source.hosts[0].Offer = "nut", json.RawMessage(`{"short":"nut"}`)
 	if text := w.opened("machine-4"); strings.Contains(text, "Name") {
 		t.Errorf("AC6: a name that is short is there twice: %s", text)
 	}
@@ -892,9 +892,9 @@ func stocked(t *testing.T) *world {
 		set.Schedules = map[string]engine.Schedule{"dust": {Workflow: "sweeping", Every: engine.Duration(6 * time.Hour), On: engine.OnMachine, Repository: "desk"}}
 	})
 	w.takesOver()
-	home, nuc := working(4, "home"), working(5, "nuc")
-	home.Agents, nuc.Serves = limited("spare", time.Now().Add(time.Hour)), false
-	w.source.beat(home, nuc)
+	home, nut := working(4, "home"), working(5, "nut")
+	home.Agents, nut.Serves = limited("spare", time.Now().Add(time.Hour)), false
+	w.source.beat(home, nut)
 	w.finds(away(), spent())
 	for _, id := range []string{"sto_runs", "sto_queue", "sto_waits"} {
 		w.raise(id, "aim:web")

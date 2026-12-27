@@ -33,7 +33,7 @@ func (s stage) keyOf(t *testing.T, account int64, name, factory string, work boo
 	public, _, err := ed25519.GenerateKey(nil)
 	must(t, err)
 	word := store.Secret()[:8]
-	must(t, s.server.AskKey(t.Context(), account, cloud.NewKey{Name: name, Public: public, Factory: factory, Machine: "nuc", Work: work}, word))
+	must(t, s.server.AskKey(t.Context(), account, cloud.NewKey{Name: name, Public: public, Factory: factory, Machine: "nut", Work: work}, word))
 	_, _, err = s.server.DecideKey(t.Context(), word, account, true)
 	must(t, err)
 	return cloud.Fingerprint(public)
@@ -125,7 +125,7 @@ func TestAC1AKeyThatNobodyConfirmsIsGoneAfterAWhile(t *testing.T) {
 	s := open(t)
 	ann, _ := s.ann(t)
 	public := make([]byte, ed25519.PublicKeySize)
-	must(t, s.server.AskKey(t.Context(), ann, cloud.NewKey{Name: "late", Public: public, Machine: "nuc"}, "WORD"))
+	must(t, s.server.AskKey(t.Context(), ann, cloud.NewKey{Name: "late", Public: public, Machine: "nut"}, "WORD"))
 	if _, err := s.server.KeyMade(t.Context(), ann, cloud.Fingerprint(public)); !errors.Is(err, store.ErrWaiting) {
 		t.Errorf("AC1: before it is confirmed: %v", err)
 	}
@@ -186,8 +186,8 @@ func TestAC5AKeyOfTheSchemaBeforeGoesOnAsItWas(t *testing.T) {
 	var ann int64
 	must(t, conn.QueryRow(t.Context(), "INSERT INTO cloud.accounts (namespace, subject, email, principal) VALUES ('stand-in', $1, $2, $3) RETURNING id",
 		cloudtest.Ann.Subject, cloudtest.Ann.Email, cloudtest.Ann.Principal).Scan(&ann))
-	_, err = conn.Exec(t.Context(), `WITH k AS (INSERT INTO cloud.keys (account, name, fingerprint, public, factory, machine, expires, made) VALUES ($1, 'old', $2, $3, 'trial', 'nuc', now(), now()) RETURNING id)
-		INSERT INTO cloud.credentials (hash, account, machine, signed, key, factory) SELECT $4, $1, 'nuc', 'key', id, 'trial' FROM k`, ann, mark, []byte(public), token[:])
+	_, err = conn.Exec(t.Context(), `WITH k AS (INSERT INTO cloud.keys (account, name, fingerprint, public, factory, machine, expires, made) VALUES ($1, 'old', $2, $3, 'trial', 'nut', now(), now()) RETURNING id)
+		INSERT INTO cloud.credentials (hash, account, machine, signed, key, factory) SELECT $4, $1, 'nut', 'key', id, 'trial' FROM k`, ann, mark, []byte(public), token[:])
 	must(t, err)
 
 	server := d.Open(t, cloudtest.Ann, silent)

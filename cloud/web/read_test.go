@@ -90,7 +90,7 @@ func TestOneCallAnswersSeveralPartsOfSeveralFactories(t *testing.T) {
 	}
 	due, err := south.book.Due()
 	south.must(err)
-	south.must(south.book.Do(due[slices.IndexFunc(due, func(a engine.Action) bool { return a.Item == "sto_2" })], machine, "nuc"))
+	south.must(south.book.Do(due[slices.IndexFunc(due, func(a engine.Action) bool { return a.Item == "sto_2" })], machine, "nut"))
 	south.send()
 	got := reads(t, c.session, object{"factories": []string{"north", "south", "west"}, "parts": object{
 		"stories": object{"where": object{"id": []string{"sto_1", "sto_3", "sto_2"}}, "give": []string{"title"}, "order": []string{"-id"}, "most": 2},
@@ -247,7 +247,7 @@ func (c *caller) begins(item string) {
 	c.t.Helper()
 	due, err := c.factory.book.Due()
 	c.factory.must(err)
-	c.factory.must(c.factory.book.Do(due[slices.IndexFunc(due, func(a engine.Action) bool { return a.Item == item && a.Kind != engine.KindWait })], machine, "nuc"))
+	c.factory.must(c.factory.book.Do(due[slices.IndexFunc(due, func(a engine.Action) bool { return a.Item == item && a.Kind != engine.KindWait })], machine, "nut"))
 	c.factory.send()
 }
 

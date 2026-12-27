@@ -146,7 +146,7 @@ func TestAClosedActionSaysWhatIsAskedByWhomAndSinceWhen(t *testing.T) {
 		}
 		w.has("who asked for the first", w.openedAt(needs, "s-sto_1"), fmt.Sprintf("Asked by scribe @ m7 , as action %d", first))
 		w.has("who asked for the second", w.openedAt(needs, "s-sto_2"), fmt.Sprintf("Asked by ann , as action %d", second))
-		w.source.beat(cloud.Host{ID: 9, Machine: "nuc"})
+		w.source.beat(cloud.Host{ID: 9, Machine: "nut"})
 		w.has("who asked for the first, once the machine has left the list", w.openedAt(needs, "s-sto_1"), fmt.Sprintf("Asked by scribe @ attic , as action %d", first))
 		time.Sleep(time.Hour)
 	})

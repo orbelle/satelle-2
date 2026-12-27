@@ -146,7 +146,7 @@ func TestAReviewThatWasSetAsideCountsOnlyForItsOwnAction(t *testing.T) {
 		next := w.clone()
 		must(t, next.store.Append(common))
 		must(t, next.Book.Follow())
-		must(t, next.Book.Note(OpAside, "", setAside{Host: "nuc", File: "one", Events: 2, Results: w.lostAfter(len(common))}, satelle))
+		must(t, next.Book.Note(OpAside, "", setAside{Host: "nut", File: "one", Events: 2, Results: w.lostAfter(len(common))}, satelle))
 		if another {
 			must(t, next.Book.Move("sto_2", "last", "", "it is done", ann))
 			must(t, next.Book.Note(engine.OpDeclined, "sto_2", engine.Action{}, satelle))
@@ -160,7 +160,7 @@ func TestAReviewThatWasSetAsideCountsOnlyForItsOwnAction(t *testing.T) {
 		must(t, next.settleAsides())
 		list, err := next.missed()
 		must(t, err)
-		if (len(list) == 1) != another || another && !strings.Contains(list[0].Reason, "the result of reviewing the action was set aside on nuc and is not taken: the action that it judged is not open any more") {
+		if (len(list) == 1) != another || another && !strings.Contains(list[0].Reason, "the result of reviewing the action was set aside on nut and is not taken: the action that it judged is not open any more") {
 			t.Errorf("%s: it is named as %+v", name, list)
 		}
 	}

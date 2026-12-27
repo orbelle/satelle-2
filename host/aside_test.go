@@ -191,7 +191,7 @@ func TestWhatCannotBeTakenIsInStatusUntilAPersonHasSeenIt(t *testing.T) {
 	must(t, err)
 	must(t, next.Book.Revise("sto_other", engine.Revision{ID: "r2"}, satelle))
 	next.finish("sto_ended", engine.KindCommand, "")
-	note := setAside{Host: "nuc (host 1)", File: files[0], Events: lost.events, Results: lost.results}
+	note := setAside{Host: "nut (host 1)", File: files[0], Events: lost.events, Results: lost.results}
 	must(t, next.Book.Note(OpAside, "", note, satelle))
 	must(t, next.settleAsides())
 	must(t, next.settleAsides())
@@ -207,7 +207,7 @@ func TestWhatCannotBeTakenIsInStatusUntilAPersonHasSeenIt(t *testing.T) {
 	got, waits := named(next.Factory)
 	want := map[string]string{"sto_other": "it is for revision r1, and sto_other is at r2", "sto_ended": "it was finished there before", "sto_new": "what ann did (created)", "sto_answered": "what ann did (finished)"}
 	for _, l := range got {
-		if why := want[l.Item]; why == "" || !strings.Contains(l.What, why) || !strings.Contains(l.What, "on nuc") || strings.Contains(l.What, "host") || l.Step == "" {
+		if why := want[l.Item]; why == "" || !strings.Contains(l.What, why) || !strings.Contains(l.What, "on nut") || strings.Contains(l.What, "host") || l.Step == "" {
 			t.Errorf("AC3: status names %+v", l)
 		}
 	}
@@ -346,7 +346,7 @@ func TestAResultIsFoundInTheLedgerAsSoonAsItIsRecorded(t *testing.T) {
 		t.Fatalf("AC3: a result is there before one was recorded: %+v", r)
 	}
 	w.finish("sto_1", engine.KindCommand, "")
-	must(t, next.Book.Note(OpAside, "", setAside{Host: "nuc", File: "one", Events: 2, Results: w.lostAfter(len(common))}, satelle))
+	must(t, next.Book.Note(OpAside, "", setAside{Host: "nut", File: "one", Events: 2, Results: w.lostAfter(len(common))}, satelle))
 	if r, _, _ := next.had(t.Context(), due[0]); r == nil || r.From == "" {
 		t.Errorf("AC3: the ledger holds the result and it is not taken: %+v", r)
 	}
@@ -384,7 +384,7 @@ func TestAResultForAMoveThatIsNotAskedAnyMoreIsNamed(t *testing.T) {
 		must(t, next.store.Append(common))
 		must(t, next.Book.Follow())
 		w.finish("sto_1", engine.KindCommand, "")
-		must(t, next.Book.Note(OpAside, "", setAside{Host: "nuc", File: "one", Events: 2, Results: w.lostAfter(len(common))}, satelle))
+		must(t, next.Book.Note(OpAside, "", setAside{Host: "nut", File: "one", Events: 2, Results: w.lostAfter(len(common))}, satelle))
 		must(t, next.settleAsides())
 		if list, err := next.missed(); err != nil || len(list) != 0 {
 			t.Fatalf("AC3: %s: while the move is asked it is not taken: %+v %v", name, list, err)

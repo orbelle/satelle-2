@@ -31,7 +31,7 @@ func TestAMachineGetsTheWorkOfTheWorkflowsOfItsRoles(t *testing.T) {
 	t.Parallel()
 	w := newSmall(t)
 	w.put(map[string]string{"workflows/rules.toml": roleTable + onlyRule, "workflows/tidy.toml": strings.Replace(tidy, "command = \"tidy\"", "command = \"small\"", 1) + "on = \"machine\"\n",
-		machinesFile: "max_stories = 9\n[machines.nuc]\ncan_run = [\"orchestrator\"]\n[machines.attic]\ncan_run = [\"scribe\"]\n[machines.barn]\ncan_run = [\"smith\"]\n"})
+		machinesFile: "max_stories = 9\n[machines.nut]\ncan_run = [\"orchestrator\"]\n[machines.attic]\ncan_run = [\"scribe\"]\n[machines.barn]\ncan_run = [\"smith\"]\n"})
 	must(t, w.Book.Create("sto_1", engine.Created{Title: "one", Repository: "child"}, ann))
 	goes := func(when, workflow, want, because string) {
 		t.Helper()
@@ -266,7 +266,7 @@ func TestAStoryBegunUnderTheEarlierFormGoesToAnyMachineThatCanRunItsWorkflow(t *
 	work := w.begin("sto_1", worker)
 	must(t, w.Book.Finish(work.Answer(engine.Passed, ""), satelle))
 	w.put(map[string]string{"workflows/rules.toml": roleList + gate,
-		machinesFile: "max_stories = 9\n[machines.nuc]\ncan_run = [\"orchestrator\"]\n[machines.attic]\ncan_run = [\"tester\"]\n[machines.barn]\ncan_run = [\"worker\"]\n"})
+		machinesFile: "max_stories = 9\n[machines.nut]\ncan_run = [\"orchestrator\"]\n[machines.attic]\ncan_run = [\"tester\"]\n[machines.barn]\ncan_run = [\"worker\"]\n"})
 	due, err := w.Book.Due()
 	must(t, err)
 	if len(due) != 1 || due[0].Item != "sto_1" || due[0].Gate != "seen" {

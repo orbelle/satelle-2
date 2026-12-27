@@ -27,7 +27,7 @@ func ago(d time.Duration) *time.Time {
 func busy() host.Status {
 	return host.Status{Name: "trial", Version: version(), Applied: "0123456789abcdef", Newer: "fedcba9876543210", Serving: true, Items: 4,
 		Joined: &host.Joined{Server: "https://satelle.example", Name: "trial", Page: "https://satelle.example/f/trial/", SignedIn: "ann",
-			Hosts: []cloud.Host{{ID: 1, Machine: "nuc", Prime: true, This: true, Principal: "ann", Does: staff.Lead, Manages: true}}}}
+			Hosts: []cloud.Host{{ID: 1, Machine: "nut", Prime: true, This: true, Principal: "ann", Does: staff.Lead, Manages: true}}}}
 }
 
 func printed(s host.Status) string {
@@ -142,7 +142,7 @@ func TestStatusNamesWhatAMachineLacksAndWhy(t *testing.T) {
 	offer := json.RawMessage(`{"lacks":{"tool pen":"the sum is another","agent scribe":"shown elsewhere"}}`)
 	s.Lacks = []cloud.Lack{{What: "the hub", Why: "it does not answer"}}
 	s.Joined.Hosts = append(s.Joined.Hosts, cloud.Host{ID: 2, Machine: "mac", Offer: offer}, cloud.Host{ID: 3, Machine: "pi", Offer: offer, Gone: true}, cloud.Host{ID: 4, Machine: "own", This: true, Offer: offer})
-	if text := printed(s); !regexp.MustCompile(`machines lack\n +nuc +the hub +it does not answer\n +mac +tool pen +the sum is another\n`).MatchString(text) || strings.Contains(text, "scribe") || strings.Count(text, "tool pen") != 1 {
+	if text := printed(s); !regexp.MustCompile(`machines lack\n +nut +the hub +it does not answer\n +mac +tool pen +the sum is another\n`).MatchString(text) || strings.Contains(text, "scribe") || strings.Count(text, "tool pen") != 1 {
 		t.Errorf("AC4: status is\n%s", text)
 	}
 	s.Joined = nil
@@ -156,19 +156,19 @@ func TestStatusSaysWhichHostDoesWhat(t *testing.T) {
 	s := busy()
 	s.Joined.Hosts = append(s.Joined.Hosts, cloud.Host{ID: 2, Machine: "mac", Principal: "bo", Does: staff.Own, Chose: staff.Work}, cloud.Host{ID: 3, Machine: "pi", Principal: "cy", Does: staff.Watch})
 	s.Runs = []host.Line{
-		{Item: "sto_a", Step: "validate", What: "gate tests", Since: ago(time.Minute), Host: "nuc (host 1)", Gate: "tests", Who: "tests@nuc"},
+		{Item: "sto_a", Step: "validate", What: "gate tests", Since: ago(time.Minute), Host: "nut (host 1)", Gate: "tests", Who: "tests@nut"},
 		{Item: "sto_a", Step: "validate", What: "gate review", Since: ago(time.Minute), Host: "mac (host 2)", Gate: "review", Who: "reviewer@mac"},
 	}
 	said := printed(s)
-	for _, want := range []string{`\nmachines\n +nuc +orchestrator +of ann, does lead .*does sto_a validate +this machine`,
+	for _, want := range []string{`\nmachines\n +nut +orchestrator +of ann, does lead .*does sto_a validate +this machine`,
 		`mac .*of bo, does own \(work was chosen, and bo has no right change\) .*does sto_a validate`, `pi .*of cy, does watch .*does nothing now`} {
 		if !regexp.MustCompile(want).MatchString(said) {
 			t.Errorf("status does not say %q:\n%s", want, said)
 		}
 	}
-	s.Joined.Hosts[2].Machine = "nuc"
+	s.Joined.Hosts[2].Machine = "nut"
 	said = printed(s)
-	for _, want := range []string{`nuc \(machine 1\) +orchestrator .*does sto_a validate`, `mac +stands by .*does sto_a validate`, `nuc \(machine 3\) +stands by .*does nothing now`} {
+	for _, want := range []string{`nut \(machine 1\) +orchestrator .*does sto_a validate`, `mac +stands by .*does sto_a validate`, `nut \(machine 3\) +stands by .*does nothing now`} {
 		if !regexp.MustCompile(want).MatchString(said) {
 			t.Errorf("AC1: status does not say %q:\n%s", want, said)
 		}
@@ -202,19 +202,19 @@ func TestTheLogNamesMachines(t *testing.T) {
 		call{out: &out}.entries(entries(events), known)
 		return out.String()
 	}
-	nuc := []cloud.Host{{ID: 1, Machine: "nuc"}}
+	nut := []cloud.Host{{ID: 1, Machine: "nut"}}
 	for name, c := range map[string]struct {
 		text string
 		want []string
 	}{
-		"one":                  {said(nuc, checked(1, "nuc (host 1)")), []string{"machine.checked coder on m1 working"}},
-		"one with an alias":    {said([]cloud.Host{{ID: 1, Machine: "nuc", Offer: json.RawMessage(`{"short":"desk"}`)}}, checked(1, "nuc (host 1)")), []string{"on desk working"}},
-		"no server":            {said(nil, checked(1, "nuc")), []string{"machine.checked coder on nuc working"}},
-		"another of the name":  {said(append(nuc, cloud.Host{ID: 2, Machine: "nuc"}), checked(1, "nuc (host 1)")), []string{"on m1 working"}},
-		"another that is gone": {said(nuc, checked(1, "nuc (host 1)"), checked(2, "nuc (host 4)")), []string{"on m1 working", "on nuc (machine 4) working"}},
-		"one that was removed": {said(nuc, ledger.Event{Sequence: 1, Actor: "ann", At: "2026-12-26T01:02:03Z", Operation: engine.OpRemoved, Evidence: `{"Worker":"host 4","Host":"attic (host 4)"}`}),
+		"one":                  {said(nut, checked(1, "nut (host 1)")), []string{"machine.checked coder on m1 working"}},
+		"one with an alias":    {said([]cloud.Host{{ID: 1, Machine: "nut", Offer: json.RawMessage(`{"short":"desk"}`)}}, checked(1, "nut (host 1)")), []string{"on desk working"}},
+		"no server":            {said(nil, checked(1, "nut")), []string{"machine.checked coder on nut working"}},
+		"another of the name":  {said(append(nut, cloud.Host{ID: 2, Machine: "nut"}), checked(1, "nut (host 1)")), []string{"on m1 working"}},
+		"another that is gone": {said(nut, checked(1, "nut (host 1)"), checked(2, "nut (host 4)")), []string{"on m1 working", "on nut (machine 4) working"}},
+		"one that was removed": {said(nut, ledger.Event{Sequence: 1, Actor: "ann", At: "2026-12-26T01:02:03Z", Operation: engine.OpRemoved, Evidence: `{"Worker":"host 4","Host":"attic (host 4)"}`}),
 			[]string{"ann", "2026-12-2", "machine.removed attic"}},
-		"the machines cannot be read": {said(nil, checked(1, "nuc (host 1)"), checked(2, "mac (host 2)")), []string{"on nuc working", "on mac working"}},
+		"the machines cannot be read": {said(nil, checked(1, "nut (host 1)"), checked(2, "mac (host 2)")), []string{"on nut working", "on mac working"}},
 	} {
 		for _, want := range c.want {
 			if !strings.Contains(c.text, want) {
@@ -309,10 +309,10 @@ func TestStatusShowsTheLoadAndWhy(t *testing.T) {
 func TestStatusSaysMaxStoriesBesideTheNumberInForce(t *testing.T) {
 	t.Parallel()
 	s := busy()
-	s.Joined.Hosts = []cloud.Host{{ID: 1, Machine: "nuc", Prime: true, This: true}, {ID: 2, Machine: "box"}, {ID: 3, Machine: "attic"}}
+	s.Joined.Hosts = []cloud.Host{{ID: 1, Machine: "nut", Prime: true, This: true}, {ID: 2, Machine: "box"}, {ID: 3, Machine: "attic"}}
 	s.Joined.Stories = map[int64]host.Stories{1: {Max: -1, Now: 3}, 2: {Max: -1, UpTo: 4, Now: 2}, 3: {Max: 4}}
 	text := printed(s)
-	for _, want := range []string{`\nmax_stories dynamic, 3 in force\n`, `\n  nuc .*  max_stories dynamic, 3 in force`, `\n  box .*  max_stories dynamic up to 4, 2 in force`, `\n  attic .*  max_stories 4(  .*)?\n`} {
+	for _, want := range []string{`\nmax_stories dynamic, 3 in force\n`, `\n  nut .*  max_stories dynamic, 3 in force`, `\n  box .*  max_stories dynamic up to 4, 2 in force`, `\n  attic .*  max_stories 4(  .*)?\n`} {
 		if !regexp.MustCompile(want).MatchString(text) {
 			t.Errorf("status of the machines does not say %q:\n%s", want, text)
 		}
@@ -330,7 +330,7 @@ func TestStatusSaysTheTypeTheLoadAndTheLimitThatHoldsAMachineBack(t *testing.T) 
 	t.Parallel()
 	s := busy()
 	offer := func(load string) json.RawMessage { return json.RawMessage(`{"load":` + load + `}`) }
-	s.Joined.Hosts = []cloud.Host{{ID: 1, Machine: "nuc", Prime: true, This: true},
+	s.Joined.Hosts = []cloud.Host{{ID: 1, Machine: "nut", Prime: true, This: true},
 		{ID: 2, Machine: "box", Serves: true, Offer: offer(`{"number":2,"most":4,"why":"all is within the limits for 15s","by":"io pressure","measures":[{"name":"io pressure","value":3}]}`)},
 		{ID: 3, Machine: "attic", Serves: true, Offer: offer(`{"number":4,"most":4,"why":"all is within the limits","measures":[{"name":"cpu use","value":97}]}`)}}
 	s.Joined.Types = map[int64]string{1: "balanced", 2: "dedicated", 3: "dedicated"}
@@ -346,7 +346,7 @@ func TestStatusSaysTheTypeTheLoadAndTheLimitThatHoldsAMachineBack(t *testing.T) 
 	back := &cloud.Load{Number: 3, Most: 4, Why: "all is within the limits for 30s", By: "cpu use", Measures: []cloud.Measure{{Name: "cpu use", Value: 20}}}
 	s.Machine = back
 	says("while it comes back,", "machine_type balanced", "load: takes 3 of 4 items at once: all is within the limits for 30s, held back by cpu use", "cpu use 20%",
-		`  nuc .*  machine_type balanced.*`,
+		`  nut .*  machine_type balanced.*`,
 		`  box .*  machine_type dedicated  takes 2 of 4 items at once: all is within the limits for 15s, held back by io pressure; io pressure 3%.*`,
 		`  attic .*  machine_type dedicated  takes 4 of 4 items at once: all is within the limits; cpu use 97%.*`)
 	s.Machine = &cloud.Load{Number: 3, Most: 4, Why: "cpu use is 90% and the most is 85%, for 1m0s", By: "cpu use"}
@@ -368,7 +368,7 @@ func TestStatusSaysWhyAMachineTakesNothing(t *testing.T) {
 		}
 	}
 	const full, off = "this machine is under pressure: io is 44% and the most is 30%", "its serve does not run"
-	for name, want := range map[string][2]bool{"mac": {true, false}, "pi": {false, true}, "calm": {false, false}, "nuc": {false, false}} {
+	for name, want := range map[string][2]bool{"mac": {true, false}, "pi": {false, true}, "calm": {false, false}, "nut": {false, false}} {
 		line, there := lines[name]
 		if got := [2]bool{strings.Contains(line, full), strings.Contains(line, off)}; !there || got != want {
 			t.Errorf("of %s status says %q", name, line)
@@ -380,9 +380,9 @@ func TestAHostThatStandsByWaitsOnlyForItsOwnWorkToChangeItsProgram(t *testing.T)
 	t.Parallel()
 	s := busy()
 	s.Change = &host.Change{Next: "satelle 2.9.2", Since: time.Now()}
-	s.Joined.Hosts = []cloud.Host{{ID: 1, Machine: "nuc", Prime: true}, {ID: 2, Machine: "mac", This: true}}
+	s.Joined.Hosts = []cloud.Host{{ID: 1, Machine: "nut", Prime: true}, {ID: 2, Machine: "mac", This: true}}
 	s.Runs = []host.Line{
-		{Item: "sto_a", Step: "code", What: "work", Host: "nuc (host 1)"},
+		{Item: "sto_a", Step: "code", What: "work", Host: "nut (host 1)"},
 		{Item: "sto_b", Step: "code", What: "work", Host: "mac (host 2)"},
 	}
 	if said := changes(s); strings.Contains(said, "sto_a") || !strings.Contains(said, "sto_b at code") {
@@ -401,7 +401,7 @@ func TestStatusMarksTheHostThatDiffersFromThePrime(t *testing.T) {
 	}
 	s := busy()
 	s.Joined.Hosts = []cloud.Host{
-		{ID: 1, Machine: "nuc", Prime: true, Offer: runs("2.9.2", "4567cdef", "release", "")},
+		{ID: 1, Machine: "nut", Prime: true, Offer: runs("2.9.2", "4567cdef", "release", "")},
 		{ID: 2, Machine: "same", Offer: runs("2.9.2", "4567cdef", "release", "")},
 		{ID: 3, Machine: "mac", This: true, Offer: runs("2.9.1", "0123abcd", "release", `,"stays":"the disk is full"`)},
 		{ID: 4, Machine: "commit", Offer: runs("2.9.2", "0123abcd", "release", "")},
@@ -412,7 +412,7 @@ func TestStatusMarksTheHostThatDiffersFromThePrime(t *testing.T) {
 	call{out: &out}.print(s)
 	said := out.String()
 	for _, want := range []string{
-		`nuc .*satelle 2\.9\.2 commit 4567cdef release\n`,
+		`nut .*satelle 2\.9\.2 commit 4567cdef release\n`,
 		`same .*satelle 2\.9\.2 commit 4567cdef release\n`,
 		`mac .*satelle 2\.9\.1 commit 0123abcd release +differs from the orchestrator +it does not follow the orchestrator: the disk is full\n`,
 		`commit .*satelle 2\.9\.2 commit 0123abcd release +differs from the orchestrator\n`,
@@ -434,7 +434,7 @@ func TestStatusSaysThatThisProgramCannotReadTheAppliedCommit(t *testing.T) {
 	t.Parallel()
 	s := busy()
 	s.Unread, s.Items = "the applied commit 0123456789ab: satelle.toml: unknown key machine.new", 0
-	s.Joined.Hosts = []cloud.Host{{ID: 1, Machine: "nuc", Prime: true, Offer: json.RawMessage(`{"runs":{"version":"2.9.2","commit":"4567cdef","build":"release"}}`)}, {ID: 2, Machine: "mac", This: true}}
+	s.Joined.Hosts = []cloud.Host{{ID: 1, Machine: "nut", Prime: true, Offer: json.RawMessage(`{"runs":{"version":"2.9.2","commit":"4567cdef","build":"release"}}`)}, {ID: 2, Machine: "mac", This: true}}
 	want := "this program is " + version() + ", which cannot read " + s.Unread + ", and the orchestrator runs satelle 2.9.2 commit 4567cdef release"
 	if text := printed(s); !strings.Contains(text, want) || strings.Contains(text, "at most 0") {
 		t.Errorf("status does not say %q:\n%s", want, text)
@@ -578,11 +578,11 @@ func TestTheListOfMachinesHasBothNames(t *testing.T) {
 func TestTheListOfMachinesNamesWhatEachCanRun(t *testing.T) {
 	t.Parallel()
 	s := busy()
-	s.Joined.Hosts = []cloud.Host{{ID: 1, Machine: "nuc", Prime: true, This: true}, {ID: 2, Machine: "box"}, {ID: 3, Machine: "attic"}}
+	s.Joined.Hosts = []cloud.Host{{ID: 1, Machine: "nut", Prime: true, This: true}, {ID: 2, Machine: "box"}, {ID: 3, Machine: "attic"}}
 	s.Joined.CanRun = map[int64]host.CanRun{1: {Roles: []string{"orchestrator", "worker"}}, 2: {Roles: []string{"tester", "testr"}, Unknown: []string{"testr"}}, 3: {}}
 	const testr = "gets no work: SATELLE_CAN_RUN names role testr, which the workflows do not list"
 	_, list, _ := strings.Cut(printed(s), "\nmachines\n")
-	for _, want := range []string{`(?m)^  nuc .*  can run orchestrator, worker  `, `(?m)^  box .*  ` + testr + `  `, `(?m)^  attic .*  can run every role  `} {
+	for _, want := range []string{`(?m)^  nut .*  can run orchestrator, worker  `, `(?m)^  box .*  ` + testr + `  `, `(?m)^  attic .*  can run every role  `} {
 		if !regexp.MustCompile(want).MatchString(list) {
 			t.Errorf("the machines do not say %q:\n%s", want, list)
 		}

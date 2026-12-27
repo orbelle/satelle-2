@@ -1119,7 +1119,7 @@ func TestThePrimeGivesAnItemToTheMachineWithTheMostRoom(t *testing.T) {
 		w.holdsAll(need)
 	}
 	numbers := func(two, three int) {
-		hosts := []cloud.Host{{ID: 1, Machine: "nuc", This: true, Prime: true, Serves: true}}
+		hosts := []cloud.Host{{ID: 1, Machine: "nut", This: true, Prime: true, Serves: true}}
 		for i, n := range []int{two, three} {
 			text, err := offerText(offer{Items: n, Has: has})
 			must(t, err)
@@ -1198,7 +1198,7 @@ func TestTheNumberThatIsOfferedFollowsTheLoadWithoutAnotherLook(t *testing.T) {
 			t.Fatalf("after %d readings the offer is %s, and the number is %d", i+1, sent, want)
 		}
 	}
-	this := cloud.Host{ID: 1, Machine: "nuc", This: true, Prime: true, Serves: true}
+	this := cloud.Host{ID: 1, Machine: "nut", This: true, Prime: true, Serves: true}
 	that := cloud.Host{ID: 2, Machine: "attic", Serves: true, Offer: w.offer(t.Context())}
 	next := engine.Action{Item: "sto_2", Step: "first"}
 	two, err := offerText(offer{Items: 2, Has: []string{repositoryOf("child"), remoteOf("child")}})
@@ -1643,7 +1643,7 @@ func TestWhatAppliesTheSubstrateRunsOnThePrime(t *testing.T) {
 	has, err := offerText(offer{Items: 2, Has: []string{repositoryOf("factory"), remoteOf("factory")}})
 	must(t, err)
 	that := cloud.Host{ID: 2, Machine: "attic", Serves: true, Offer: has}
-	w.role.know([]cloud.Host{{ID: 1, Machine: "nuc", This: true, Prime: true, Serves: true}, that})
+	w.role.know([]cloud.Host{{ID: 1, Machine: "nut", This: true, Prime: true, Serves: true}, that})
 	const want = "what applies commits of the factory runs on the orchestrator"
 	step := engine.Action{Item: "sto_1", Workflow: "small", Step: "first", Command: "small"}
 	gate, other := step, step
@@ -2331,7 +2331,7 @@ func (w *trial) joinedBy(names map[string]offer) {
 	w.t.Helper()
 	has := []string{repositoryOf("child"), remoteOf("child")}
 	w.holdsAll(has...)
-	all := []cloud.Host{{ID: 1, Machine: "nuc", This: true, Prime: true, Serves: true}}
+	all := []cloud.Host{{ID: 1, Machine: "nut", This: true, Prime: true, Serves: true}}
 	for i, name := range slices.Sorted(maps.Keys(names)) {
 		o := names[name]
 		o.Has = append(slices.Clone(has), o.Has...)
@@ -2458,7 +2458,7 @@ func TestWhatOnlyABalancedMachineMayDoGoesThereBesideAFreeDedicatedOne(t *testin
 		"workflows/rules.toml":  "[can_run.roles]\norchestrator = []\nworker = [\"small\", \"tidy\"]\nsigner = [\"signed\"]\nheavy = [\"heavy\"]\n" + onlyRule,
 		"workflows/signed.toml": strings.Replace(oneStep, "\"small\"", "\"signed\"", 1),
 		"workflows/heavy.toml":  strings.Replace(oneStep, "\"small\"", "\"heavy\"", 1),
-		machinesFile: "[machines.nuc]\ncan_run = [\"orchestrator\", \"worker\", \"signer\"]\n[machines.desk]\ncan_run = [\"worker\", \"heavy\"]\n" +
+		machinesFile: "[machines.nut]\ncan_run = [\"orchestrator\", \"worker\", \"signer\"]\n[machines.desk]\ncan_run = [\"worker\", \"heavy\"]\n" +
 			"[machines.attic]\ncan_run = [\"worker\"]\n",
 	})
 	must(t, w.Book.Create("sto_1", engine.Created{Title: "one", Repository: "child"}, ann))

@@ -252,7 +252,7 @@ func (s stage) load(t *testing.T, pause time.Duration, signIns bool) (stop func(
 		}
 		work["Redeem"] = func(int) error {
 			code := store.Secret()
-			err := s.server.Ask(t.Context(), code, code[:8], "nuc", cloud.ByPerson)
+			err := s.server.Ask(t.Context(), code, code[:8], "nut", cloud.ByPerson)
 			if err == nil {
 				_, err = s.server.Decide(t.Context(), code[:8], account, true)
 			}

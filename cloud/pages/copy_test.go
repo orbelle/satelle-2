@@ -68,7 +68,7 @@ func inkOf(w *world) (action uint64) {
 func TestAClickOnAnIDInAListCopiesItAndLeavesTheRowAsItIs(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	w.source.beat(working(4, "nuc"))
+	w.source.beat(working(4, "nut"))
 	w.apply(func(set *engine.Set) {
 		wishing(set)
 		set.Epics = &engine.Epics{Tag: "aim"}
