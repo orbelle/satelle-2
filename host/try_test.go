@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
 )
 
@@ -195,6 +196,7 @@ func TestATrialDoesNotChangeTheHealthOfAnAppliedAgent(t *testing.T) {
 	if got := w.needOf(t.Context(), "sto_1", "coder"); got != agentOf("coder") {
 		t.Errorf("an ordinary story needs %q", got)
 	}
+	w.role.know([]cloud.Host{{ID: 1, This: true}, {ID: 2}})
 	must(t, w.learn(t.Context()))
 	kept, err := w.checked()
 	must(t, err)

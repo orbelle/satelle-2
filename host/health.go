@@ -215,7 +215,7 @@ func (w *watch) look(ctx context.Context) error {
 		}
 		w.asking[name] = true
 		w.all.Go(func() {
-			_, err := w.f.question(ctx, name, a, c)
+			err := w.asks(ctx, name, a, c)
 			w.mu.Lock()
 			defer w.mu.Unlock()
 			delete(w.asking, name)
@@ -225,6 +225,22 @@ func (w *watch) look(ctx context.Context) error {
 		})
 	}
 	return nil
+}
+
+func (w *watch) asks(ctx context.Context, name string, a Agent, c Config) error {
+	defer w.f.onlyAsker(name)()
+	kept, err := w.f.checked()
+	if err != nil || !w.f.due(name, a, kept[name], w.began, time.Now()) && !w.f.wanted(name, a, kept[name], time.Now()) {
+		return err
+	}
+	_, err = w.f.question(ctx, name, a, c)
+	return err
+}
+
+func (f *Factory) onlyAsker(name string) (done func()) {
+	found, _ := f.questions.LoadOrStore(name, &sync.Mutex{})
+	found.(*sync.Mutex).Lock()
+	return found.(*sync.Mutex).Unlock
 }
 
 func (f *Factory) question(ctx context.Context, name string, a Agent, c Config) (engine.Report, error) {
@@ -241,12 +257,19 @@ func (f *Factory) question(ctx context.Context, name string, a Agent, c Config) 
 	return r, f.heard(name, a, r)
 }
 
-func (f *Factory) answers(ctx context.Context, name string, a Agent, c Config) error {
+func (f *Factory) answers(ctx context.Context, name string, a Agent, c Config, since time.Time) error {
+	defer f.onlyAsker(name)()
 	kept, err := f.checked()
 	if err != nil {
 		return err
 	}
-	if f.agentNow(name, a, kept[name], time.Now()).State == cloud.AtLimit {
+	switch now := f.agentNow(name, a, kept[name], time.Now()); {
+	case now.State == cloud.AtLimit:
+		return nil
+	case now.State == cloud.Unchecked || now.Checked.Before(since):
+	case now.State == cloud.Failing:
+		return errors.New(string(engine.Cannot) + ": " + now.Reason)
+	default:
 		return nil
 	}
 	r, err := f.question(ctx, name, a, c)

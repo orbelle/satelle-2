@@ -1,7 +1,6 @@
 package host
 
 import (
-	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -29,7 +28,7 @@ func TestWorkOfAnAgentThatIsNotSignedInGoesOnlyWhereItsFallbackMayDoIt(t *testin
 	limit := engine.Limit{Account: engine.Account{Agent: "spent", Program: "claude", Model: "spent"}, Until: time.Now().Add(time.Hour)}
 	w.Book.View(func(_ engine.Applied, state engine.State) { state.Limits[limit.Account] = limit })
 
-	const out = "cannot: Not logged in"
+	const out, absent = "cannot: Not logged in", "cannot: claude is not installed on this machine"
 	coder, spare, tired, spent := agentOf("coder"), agentOf("spare"), agentOf("tired"), agentOf("spent")
 	there := func(lacks map[string]string, has ...string) offer {
 		return offer{Items: 2, Has: append(has, repositoryOf("child"), remoteOf("child"), commitOf(commit)), Lacks: lacks}
@@ -52,6 +51,7 @@ func TestWorkOfAnAgentThatIsNotSignedInGoesOnlyWhereItsFallbackMayDoIt(t *testin
 		never  bool
 	}{
 		"the fallback works":                {works, there(map[string]string{coder: out}, spare), offer{}, "host 2", "spare", "", false},
+		"the agent is not installed there":  {works, there(map[string]string{coder: absent}, spare), offer{}, "host 2", "spare", "", false},
 		"the fallback is not signed in":     {works, there(map[string]string{coder: out, spare: out}), offer{}, "", "", "agent spare: " + out, true},
 		"the fallback is not looked at yet": {works, there(map[string]string{coder: out}), offer{}, "", "", "it has not said that it has agent spare", false},
 		"the fallback is at its limit":      {exhausted, there(map[string]string{tired: out}, spent), offer{}, "", "", "its fallback spent is at its limit until ", false},
@@ -67,7 +67,7 @@ func TestWorkOfAnAgentThatIsNotSignedInGoesOnlyWhereItsFallbackMayDoIt(t *testin
 			if o.Items == 0 {
 				continue
 			}
-			text, err := json.Marshal(o)
+			text, err := offerText(o)
 			must(t, err)
 			hosts = append(hosts, cloud.Host{ID: int64(i + 2), Machine: fmt.Sprint("box-", i+2), Serves: true, Offer: text})
 		}
@@ -75,6 +75,7 @@ func TestWorkOfAnAgentThatIsNotSignedInGoesOnlyWhereItsFallbackMayDoIt(t *testin
 		for _, need := range []string{repositoryOf("child"), coder, tired, agentAt("coder", commit)} {
 			w.able.found[need] = finding{until: time.Now().Add(time.Hour), fault: "cannot: it crashed here"}
 		}
+		w.checkPasses()
 		who, why, _ := w.assign(t.Context(), c.work)
 		if who != c.at || !strings.Contains(why, c.why) || strings.HasPrefix(why, nobody) != c.never {
 			t.Errorf("%s: it goes to %q: %s", name, who, why)
@@ -91,7 +92,8 @@ func TestWorkOfAnAgentThatIsNotSignedInGoesOnlyWhereItsFallbackMayDoIt(t *testin
 		author, err := w.authorAt(t.Context(), c.work, who, before)
 		must(t, err)
 		if stands := c.agent != c.work.Agent; author.Agent != c.agent || (author.For == c.work.Agent) != stands || author.Session != before.Session ||
-			strings.Contains(author.Reason, "agent coder is not signed in on box-2: "+out) != stands {
+			strings.Contains(author.Reason, "agent coder is not signed in on box-2: "+out) != (stands && c.second.Lacks[coder] != absent) ||
+			strings.Contains(author.Reason, "agent coder is not installed on box-2: "+absent) != (stands && c.second.Lacks[coder] == absent) {
 			t.Errorf("%s: it is done by %+v", name, author)
 		}
 		if c.third.Items == 0 {

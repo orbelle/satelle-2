@@ -22,13 +22,13 @@ var (
 	notAllowed  = regexp.MustCompile(`unable to access '([^']+)': The requested URL returned error: 403`)
 )
 
-func tokenRefused(said string, reads bool) string {
+func tokenRefused(said string) string {
 	from, err := url.Parse(os.Getenv("SATELLE_FACTORY_URL"))
 	if os.Getenv(gitToken) == "" || err != nil {
 		return ""
 	}
 	found := notSignedIn.FindStringSubmatch(said)
-	if found == nil && !reads {
+	if found == nil && !strings.Contains(said, takesNoPush) {
 		found = notAllowed.FindStringSubmatch(said)
 	}
 	if found == nil {
@@ -67,7 +67,7 @@ func (f *Factory) judgeKeys(c Config, agents map[string]Agent) (refused, waits s
 	defer f.able.mu.Unlock()
 	for _, name := range slices.Sorted(maps.Keys(c.Repositories)) {
 		found := f.able.found[remoteOf(name)]
-		if why := tokenRefused(found.fault, found.reads); why != "" {
+		if why := tokenRefused(found.fault); why != "" {
 			return why, ""
 		}
 	}

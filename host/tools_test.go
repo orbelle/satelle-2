@@ -203,7 +203,7 @@ func TestAMachineThatIsAloneRunsNoScriptWithoutItsTool(t *testing.T) {
 	m.serve()
 	m.raise("sto_1")
 	const lack = "tool quill 1.2: quill is not on the PATH; install quill 1.2 from https://tools.example/quill on the PATH of its login shell, or run satelle worker MACHINE --tools"
-	m.waits("sto_1", "no machine can do it: it has not got "+lack)
+	m.waits("sto_1", "no machine can do it: its machine check has not passed: "+lack)
 	m.lacking(lack)
 	if n := len(m.did("sto_1", engine.OpStarted)); n != 0 {
 		t.Errorf("the script was started %d times without its tool", n)
@@ -212,8 +212,8 @@ func TestAMachineThatIsAloneRunsNoScriptWithoutItsTool(t *testing.T) {
 	m.until("the script runs with its tool", func() bool { return m.ended("sto_1") })
 	now, err := m.Status(t.Context())
 	must(t, err)
-	if len(now.Lacks) != 0 {
-		t.Errorf("status still names %+v", now.Lacks)
+	if len(now.Lacks)+len(now.Unpassed) != 0 {
+		t.Errorf("status still names %+v and %+v", now.Lacks, now.Unpassed)
 	}
 }
 
@@ -226,7 +226,7 @@ func TestTheToolsOfAnAppliedListAreLookedForAtOnce(t *testing.T) {
 	m.until("the first ends with the first list", func() bool { return m.ended("sto_1") })
 	m.put(map[string]string{toolsFile: listOf("quill", "1.3")})
 	m.raise("sto_2")
-	m.waits("sto_2", "it has not got tool quill 1.3: ", "quill --version does not say 1.3: quill 1.2")
+	m.waits("sto_2", "its machine check has not passed: tool quill 1.3: ", "quill --version does not say 1.3: quill 1.2")
 	if n := len(m.did("sto_2", engine.OpStarted)); n != 0 {
 		t.Errorf("a script was started %d times with the tool of the list before", n)
 	}
@@ -245,7 +245,7 @@ func TestAToolThatIsGoneIsLookedForAgainAfterAStepCouldNotRun(t *testing.T) {
 			m.raise("sto_1")
 			m.lacking("tool quill 1.2: quill is not on the PATH")
 			m.raise("sto_2")
-			m.waits("sto_2", "it has not got tool quill 1.2")
+			m.waits("sto_2", "its machine check has not passed: tool quill 1.2: quill is not on the PATH")
 			if first, second := len(m.did("sto_1", engine.OpStarted)), len(m.did("sto_2", engine.OpStarted)); first != 1 || second != 0 {
 				t.Errorf("the script that took the tool away was started %d times, and the next %d times", first, second)
 			}

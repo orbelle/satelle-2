@@ -63,6 +63,20 @@ func TestAPersonMakesAnotherMachineAWorkerWithOneCommandAndItDoesAStory(t *testi
 	nuc := w.reachedBySsh("nuc", first)
 	w.makesAWorker(nuc, first)
 
+	w.await("the first machine knows that the other one serves", func() bool {
+		hosts := first.status().Joined.Hosts
+		return len(hosts) == 2 && hosts[0].Serves && hosts[1].Serves
+	})
+	checked := "\n" + first.ok("machine", "check", "machine 2")
+	for _, part := range []string{"agent coder", "a git remote of repository trial", "repository trial"} {
+		if !strings.Contains(checked, "\n"+part+": passed\n") {
+			t.Errorf("%s has not passed on the machine that was made a worker:%s", part, checked)
+		}
+	}
+	if strings.Contains(checked, ": failed") {
+		t.Errorf("a part of its check fails:%s", checked)
+	}
+
 	goOn := w.pauses("first")
 	ids := first.raises(2)
 	w.await("each machine works on a story", func() bool { return first.status().workers() == 2 })

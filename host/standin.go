@@ -13,7 +13,7 @@ import (
 
 func (f *Factory) doneBy(ctx context.Context, o offer, a engine.Action) (name, why string, is refusing) {
 	need := f.needOf(ctx, a.Item, a.Agent)
-	if fault := o.Lacks[need]; fault == "" || !cloud.SignedOut(fault) {
+	if fault := o.Lacks[need]; fault == "" || !cloud.Replaced(fault) {
 		return a.Agent, "", perhaps
 	}
 	agent, err := f.agent(ctx, a.Item, a.Agent)
@@ -108,6 +108,10 @@ func (f *Factory) authorAt(ctx context.Context, a engine.Action, worker string, 
 		return who, err
 	}
 	who.Agent, who.Model, who.Effort, who.Family = name, other.Model, other.Effort, other.Family
-	who.For, who.Reason = a.Agent, fmt.Sprintf("agent %s is not signed in on %s: %s", a.Agent, machine, o.Lacks[f.needOf(ctx, a.Item, a.Agent)])
+	who.For, who.Reason = a.Agent, standsFor(a.Agent, machine, o.Lacks[f.needOf(ctx, a.Item, a.Agent)])
 	return who, nil
+}
+
+func standsFor(agent, machine, fault string) string {
+	return fmt.Sprintf("agent %s is %s on %s: %s", agent, away(fault), machine, fault)
 }

@@ -25,7 +25,7 @@ func (m *member) lacksNothing() {
 	m.until("status names no lack", func() bool {
 		now, err := m.Status(m.t.Context())
 		must(m.t, err)
-		return len(now.Lacks) == 0
+		return len(now.Lacks)+len(now.Unpassed) == 0
 	})
 }
 
@@ -53,7 +53,7 @@ func TestStatusNamesTheMachineAndTheRepositoryWhereGitFailsUntilItIsMended(t *te
 		a.raise("sto_2")
 		a.until("the second story waits, because the second machine lacks the repository", func() bool {
 			o, _ := a.obstacleOf("sto_2")
-			return strings.Contains(o.why, "(machine 2): it has not got repository child: ") && strings.Contains(o.why, "failed to read")
+			return strings.Contains(o.why, "(machine 2): its machine check has not passed: ") && strings.Contains(o.why, "repository child: ") && strings.Contains(o.why, "failed to read")
 		})
 		mend()
 		a.until("status names it no longer", func() bool { return !names() })
