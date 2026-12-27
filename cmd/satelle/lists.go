@@ -1567,6 +1567,10 @@ func wordsOf(e entry, called func(name string) string, answers map[uint64]engine
 		said.Reason = plain(said.Text)
 	case engine.OpWishDeclined:
 		said.Reason = plain(said.Text) + "; " + affected(plain(said.Affects))
+	case engine.OpFinding:
+		var n engine.Finding
+		json.Unmarshal(e.Evidence, &n)
+		what, said.Reason = []string{"wrote", n.Kind, "at gate", n.Gate, "in session", n.Session, "on revision", n.Revision}, plain(n.Text)
 	case engine.OpTroubleRaised, engine.OpTroubleChanged, engine.OpTroubleEnded:
 		var t engine.Trouble
 		var was struct {

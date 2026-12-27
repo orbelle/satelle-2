@@ -388,6 +388,10 @@ func MayAct(c Caller, act string) error {
 	switch {
 	case c.Inside == ofAgent && act == "raise":
 		return nil
+	case act == "finding new" && c.Inside == ofAgent:
+		return nil
+	case act == "finding new":
+		return fmt.Errorf("%s is refused: only the agent of a gate writes what it found", act)
 	case c.Orchestrates() && act == "request":
 		return fmt.Errorf("%s is refused: this is the agent of a step that acts as the orchestrator, and nobody who may ask speaks to it", act)
 	case c.Inside == ofAgent && (!c.Orchestrates() || slices.Contains(ofItsMachine, act)):

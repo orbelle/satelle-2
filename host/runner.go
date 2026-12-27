@@ -546,7 +546,7 @@ func (f *Factory) session(ctx context.Context, a engine.Action) (_ setting, _ Ag
 			reads = set != nil && set.Gates[a.Gate].Satelle
 		})
 		if reads {
-			if made.reads, err = readsHere(); err != nil {
+			if made.reads, made.notes, err = ledgerHere(); err != nil {
 				return s, agent, made, err
 			}
 		}
@@ -599,7 +599,7 @@ func (f *Factory) session(ctx context.Context, a engine.Action) (_ setting, _ Ag
 		{"items carried", strings.Join(carries, ", ")},
 	}
 	if len(made.reads) != 0 {
-		facts = append(facts, readFacts(made.reads)...)
+		facts = append(facts, ledgerFacts(made.reads, made.notes)...)
 	}
 	facts = append(facts, review...)
 	if r := a.Raises; r != nil {
@@ -719,7 +719,7 @@ func (f *Factory) cold(ctx context.Context, a engine.Action) (engine.Report, err
 			os.RemoveAll(filepath.Join(f.sessionDir(asked.id), "checkout"))
 			return engine.Report{}, err
 		}
-		agent, made, env = of, asked, s.env
+		agent, made, env = of, asked, append(s.env, "SATELLE_GATE="+a.Gate)
 	}
 	r := f.ask(ctx, agent, made, env)
 	if !handOf(ctx).goes(after) {

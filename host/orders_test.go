@@ -167,6 +167,67 @@ func TestAnAgentOnAMachineThatStandsByRaisesOneActionHoweverOftenItAsks(t *testi
 	}
 }
 
+func TestAReviewerOnAMachineThatStandsByWritesOneEntryHoweverOftenItAsks(t *testing.T) {
+	t.Parallel()
+	const secret = "the-word-of-the-reviewer"
+	conceal(secret)
+	s := newSite(t, cloudtest.Migrated(t))
+	flows := agents("[gates.liked]\nreview = \"do\"\nagents = [\"coder\"]\nsatelle = true\n")
+	flows["small.toml"] = strings.Replace(askedFlow, "asked", "liked", 1)
+	fl := s.fleet(2, "", flows, map[string]string{"small": "true\n"})
+	a, b := fl.hosts[0], fl.hosts[1]
+	fl.able("coder")
+	one, two := "sto_"+newUUID(), "sto_"+newUUID()
+	goOn := []func(){a.paused(one), a.paused(two)}
+	for _, id := range []string{one, two} {
+		a.raise(id)
+		a.atWork(id)
+	}
+	it, err := a.item(two)
+	must(t, err)
+	var review engine.Attempt
+	for _, open := range it.Open {
+		review = open
+	}
+	if review.Kind != engine.KindCold || review.Worker != b.me() || review.Session == "" {
+		t.Fatalf("the machine that stands by does not review it: %+v", it.Open)
+	}
+	b.whenOrdering(a, func() {})
+	said := cloud.Finding{Kind: engine.FindingFound, Text: "no test for " + secret, Agent: "coder", Gate: "liked", Session: review.Session}
+	writes := func(n cloud.Finding) (string, error) { return b.findingFromAgent(t.Context(), two, n, enough) }
+	first, err := writes(said)
+	must(t, err)
+	again, err := writes(said)
+	must(t, err)
+	unchecked := said
+	unchecked.Kind = engine.FindingUnchecked
+	second, err := writes(unchecked)
+	must(t, err)
+	other := said
+	other.Session = "another"
+	_, err = writes(other)
+	holds(t, err, "session another of agent coder does not judge "+two)
+	made := byScripts(a.events0())
+	if len(made) != 2 || again != first || strconv.FormatUint(made[0].Sequence, 10) != first || strconv.FormatUint(made[1].Sequence, 10) != second {
+		t.Fatalf("for %s, %s and %s the ledger holds %+v", first, again, second, made)
+	}
+	for _, e := range made {
+		if e.Operation != engine.OpFinding || e.Subject != two || e.Actor != "coder" || strings.Contains(e.Evidence, secret) || !strings.Contains(e.Evidence, "no test for "+hidden) {
+			t.Errorf("the ledger holds %+v", e)
+		}
+	}
+	if open := a.openTroubles(); len(open) != 0 {
+		t.Errorf("the entries opened %+v", open)
+	}
+	for _, let := range goOn {
+		let()
+	}
+	a.once(two)
+	said.Text = "one more"
+	_, err = writes(said)
+	holds(t, err, two+" ended at last")
+}
+
 func agentsAt() map[string]string {
 	return map[string]string{"small.toml": works, "../skills/do.md": "Do it.\n", "../" + agentsFile: coder}
 }

@@ -683,6 +683,18 @@ func (c call) raise(f *host.Factory) error {
 	return err
 }
 
+func (c call) findingNew(f *host.Factory) error {
+	by, err := c.who(f, "finding new")
+	if err != nil {
+		return err
+	}
+	number, err := f.FindingFromAgent(c.ctx, by.Item, cloud.Finding{Kind: c.args[0], Text: c.args[1], Agent: os.Getenv("SATELLE_AGENT"), Gate: os.Getenv("SATELLE_GATE"), Session: os.Getenv("SATELLE_SESSION")})
+	if err == nil {
+		c.say("%s", number)
+	}
+	return err
+}
+
 func (c call) begin(f *host.Factory) error {
 	if len(c.args) != 0 {
 		by, err := c.change(f, "begin")

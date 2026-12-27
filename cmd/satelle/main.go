@@ -87,6 +87,8 @@ var usage = `satelle COMMAND
                                     mend it; ACTION is the open blocker or limit with the same cause, which it then
                                     joins; an agent raises it about its own story, and the others name one with
                                     --story, or none for the factory; it prints the ID of the action
+  finding new found|unchecked TEXT  for the agent of a gate that has satelle: write one thing that it found, or that it
+                                    could not check, to the item that it judges; it prints the number of the entry
   begin [WHAT]                      for the orchestrator, in a factory where the agent of a step may act as it: say that
                                     you have begun on WHAT, an item or the number of an action or message, or a queue,
                                     so that nobody else acts on it; without WHAT, list what waits for the orchestrator,
@@ -435,7 +437,7 @@ func (c call) version() error {
 	return errUsage
 }
 
-var groups = []string{"story", "key", "service", "remote", "action", "schedule", "message", "process", "machine"}
+var groups = []string{"story", "key", "service", "remote", "action", "schedule", "message", "process", "machine", "finding"}
 
 var anywhere = map[string]func(call) error{
 	"help":    call.help,
@@ -491,6 +493,7 @@ var commands = map[string]command{
 	"answer":            {4, -1, call.answer},
 	"ask":               {2, 2, call.ask},
 	"raise":             {0, -1, call.raise},
+	"finding new":       {2, 2, call.findingNew},
 	"begin":             {0, 1, call.begin},
 	"leave":             {1, 1, call.leave},
 	"reply":             {2, -1, call.reply},

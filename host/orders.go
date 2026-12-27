@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
@@ -82,12 +84,29 @@ func (f *Factory) RaiseFromAgent(ctx context.Context, item string, r cloud.Raise
 
 func (f *Factory) raiseFromAgent(ctx context.Context, item string, r cloud.Raise, limit time.Duration) (action string, err error) {
 	r.Kind, r.Wrong, r.Mends = veil(r.Kind), veil(r.Wrong), veil(r.Mends)
-	action, err = f.passOn(ctx, item, "raise", cloud.Order{What: cloud.OrderTrouble, About: item, Raise: &r}, limit)
+	return f.passOnce(ctx, item, "raise", cloud.Order{What: cloud.OrderTrouble, About: item, Raise: &r}, limit)
+}
+
+func (f *Factory) FindingFromAgent(ctx context.Context, item string, n cloud.Finding) (number string, err error) {
+	return f.findingFromAgent(ctx, item, n, outlast)
+}
+
+func (f *Factory) findingFromAgent(ctx context.Context, item string, n cloud.Finding, limit time.Duration) (number string, err error) {
+	n.Kind, n.Text = veil(n.Kind), strings.TrimSpace(veil(n.Text))
+	return f.passOnce(ctx, item, "finding new", cloud.Order{What: cloud.OrderFinding, About: item, Finding: &n}, limit)
+}
+
+func (f *Factory) passOnce(ctx context.Context, item, act string, o cloud.Order, limit time.Duration) (id string, err error) {
+	id, err = f.passOn(ctx, item, act, o, limit)
 	var later NotNow
 	if errors.As(err, &later) {
-		err = NotNow{fmt.Errorf("%w; it is not kept for later, so raise it again", later.Why)}
+		again := "raise it again"
+		if o.What == cloud.OrderFinding {
+			again = "write it again"
+		}
+		err = NotNow{fmt.Errorf("%w; it is not kept for later, so %s", later.Why, again)}
 	}
-	return action, err
+	return id, err
 }
 
 func (f *Factory) passOn(ctx context.Context, item, act string, o cloud.Order, limit time.Duration) (id string, err error) {
@@ -144,8 +163,8 @@ func (j *joined) order(ctx context.Context, o cloud.Order) (cloud.Answer, error)
 }
 
 func (f *Factory) do(ctx context.Context, o cloud.Order) (id string, sequence uint64, err error) {
-	raises := o.What == cloud.OrderTrouble && o.Raise != nil
-	if !raises && (!slices.Contains([]string{cloud.ActNew, cloud.ActRequest, cloud.ActChange}, o.What) || o.Story == nil) {
+	fromAgent := o.What == cloud.OrderTrouble && o.Raise != nil || o.What == cloud.OrderFinding && o.Finding != nil
+	if !fromAgent && (!slices.Contains([]string{cloud.ActNew, cloud.ActRequest, cloud.ActChange}, o.What) || o.Story == nil) {
 		return "", 0, engine.Refusal(fmt.Sprintf("a script may not order the act %q, or it holds no story", o.What))
 	}
 	err = f.keeping(func() error {
@@ -167,6 +186,16 @@ func (f *Factory) ordered(o cloud.Order) (id string, sequence uint64, done bool,
 
 func (f *Factory) doOnce(ctx context.Context, o cloud.Order) (id string, sequence uint64, err error) {
 	id, sequence, done, err := f.ordered(o)
+	if n := o.Finding; o.What == cloud.OrderFinding && err == nil {
+		if !done {
+			err = f.Book.Found(o.About, engine.Finding{Kind: veil(n.Kind), Text: veil(n.Text), Gate: n.Gate, Session: n.Session}, engine.Actor{Name: n.Agent, Kind: ledger.KindAgent, Act: o.ID})
+			if err != nil && !errors.Is(err, engine.ErrDone) {
+				return "", 0, err
+			}
+			_, sequence, _, err = f.Book.Made(o.ID)
+		}
+		return strconv.FormatUint(sequence, 10), sequence, err
+	}
 	if done || err != nil {
 		return id, sequence, err
 	}
