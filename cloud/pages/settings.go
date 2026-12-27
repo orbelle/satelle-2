@@ -1,42 +1,28 @@
 package pages
 
 import (
-	"errors"
 	"fmt"
-	"maps"
-	"net/http"
-	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
 )
 
-const (
-	settingField = "set."
-	notTakenYet  = "The orchestrator has not taken over the values of the files yet, so nothing is changed here."
-)
+const notTakenYet = "The orchestrator has not taken over the values of the files yet."
 
 type settings struct {
 	Heading string
 	Says    string
-	Row     string
 	Lines   []setting
-	Sent    []sent
-	Form    *form
-	about   string
-	at      string
 }
 
 type setting struct {
-	Key   string
 	Label string
 	Value string
 	Note  string
 	Set   *engine.RunningValue
-	Own   bool
-	Hint  string
-	Tells string
+	Else  string
 }
 
 func (p page) stories(m machine) string {
@@ -69,15 +55,15 @@ func heldDown(r engine.Running, machine string) string {
 
 func (p page) setting(k engine.RunningKey, machine, said string) setting {
 	r := p.applied.Runs()
-	s := setting{Key: k.Name, Label: labelOf(k.Name), Value: r.Value(k.Name, machine), Note: "the usual value", Hint: k.Kind.Says}
+	s := setting{Label: labelOf(k.Name), Value: r.Value(k.Name, machine), Note: "the usual value"}
 	if v, set := r.Of(k.Name, machine); set {
-		s.Set, s.Own = &v, v.Machine == machine
-		if s.Note = "of every machine"; s.Own {
+		s.Set = &v
+		if s.Note = "of every machine"; v.Machine == machine {
 			s.Note = "of this machine"
 		}
 	}
 	if k.Name == engine.RunningMax {
-		s = p.storiesSet(r, s, machine)
+		s = storiesSet(r, s, machine)
 	}
 	if k.Name == engine.RunningType {
 		s = typeSet(r, s, machine, said)
@@ -85,10 +71,9 @@ func (p page) setting(k engine.RunningKey, machine, said string) setting {
 	return s
 }
 
-func (p page) storiesSet(r engine.Running, s setting, machine string) setting {
-	s.Tells = "-1 is dynamic: the load of the machine decides"
+func storiesSet(r engine.Running, s setting, machine string) setting {
 	most, upTo := r.Stories(machine)
-	_, of := r.InFile(machine)
+	file, of := r.InFile(machine)
 	_, written := r.Written[of]
 	switch {
 	case s.Set != nil && !r.Counts(*s.Set, machine):
@@ -97,6 +82,13 @@ func (p page) storiesSet(r engine.Running, s setting, machine string) setting {
 		s.Note = "from " + engine.MachinesFile
 	case upTo != 0:
 		s.Note = "not more than the number in " + engine.MachinesFile + ", " + s.Note
+	}
+	if s.Set != nil && s.Set.Value != strconv.Itoa(file) {
+		from := ""
+		if written {
+			from = engine.MachinesFile
+		}
+		s.Else = otherwise(engine.StoriesSaid(file, 0), from)
 	}
 	s.Value = heldDown(r, machine)
 	if said := engine.StoriesSaid(most, upTo); said != s.Value {
@@ -107,14 +99,28 @@ func (p page) storiesSet(r engine.Running, s setting, machine string) setting {
 
 func typeSet(r engine.Running, s setting, machine, said string) setting {
 	from := ""
-	s.Tells = engine.Dedicated + " or " + engine.Balanced
 	switch s.Value, from = r.Type(machine, said); from {
 	case engine.MachinesFile:
 		s.Note = "from " + engine.MachinesFile
 	case engine.FromAMachine:
 		s.Note = "said by the machine when it joined"
 	}
+	if s.Set != nil {
+		if value, from := (engine.Running{Types: r.Types}).Type(machine, said); value != s.Value {
+			s.Else = otherwise(value, from)
+		}
+	}
 	return s
+}
+
+func otherwise(value, from string) string {
+	switch from {
+	case engine.MachinesFile:
+		return engine.MachinesFile + " says " + value
+	case engine.FromAMachine:
+		return engine.MachinesFile + " says nothing, and the machine said " + value + " when it joined"
+	}
+	return engine.MachinesFile + " says nothing, and the usual value is " + value
 }
 
 func labelOf(key string) string {
@@ -127,70 +133,21 @@ func labelOf(key string) string {
 	return key
 }
 
-func (p page) askedToSet(about string) []sent {
-	return slices.DeleteFunc(p.Sent(about), func(s sent) bool { return s.What != cloud.ActSetting })
-}
-
-func waiting(blocks []settings) bool {
-	return slices.ContainsFunc(blocks, func(b settings) bool {
-		return slices.ContainsFunc(b.Sent, func(s sent) bool { return s.State == stateWaits })
-	})
-}
-
-func (p page) offered(row string, b settings) []settings {
-	b.Row, b.Sent = row, p.askedToSet(b.about)
-	if len(b.Lines) != 0 && !waiting([]settings{b}) && p.may(engine.RightAnswer) {
-		f := p.form(cloud.Act{What: cloud.ActSetting, About: b.about, At: b.at})
-		b.Form = &f
-	}
-	return []settings{b}
-}
-
 func (p page) settingsOf(m machine) []settings {
 	if m.Host.Machine == "" {
 		return nil
 	}
-	own := settings{Heading: "Running settings", about: cloud.AboutMachine(m.Host.Machine), at: m.Host.Machine}
+	own := settings{Heading: "Running settings"}
 	if !p.applied.Running.Taken {
 		own.Says = notTakenYet
-		return p.offered(m.key(), own)
+		return []settings{own}
 	}
 	for _, k := range engine.RunningKeys {
 		if k.OfMachine() {
 			own.Lines = append(own.Lines, p.setting(k, m.Host.Machine, m.Host.Type()))
 		}
 	}
-	return p.offered(m.key(), own)
-}
-
-func postedSettings(r *http.Request) (all []cloud.Setting) {
-	for _, name := range slices.Sorted(maps.Keys(r.PostForm)) {
-		if key, is := strings.CutPrefix(name, settingField); is {
-			if to := strings.TrimSpace(r.PostForm.Get(name)); to != "" {
-				all = append(all, cloud.Setting{Key: key, To: to})
-			}
-		}
-	}
-	for _, key := range r.PostForm["back"] {
-		all = append(all, cloud.Setting{Key: key})
-	}
-	return all
-}
-
-func (k *kept) judgeSettings(a cloud.Act) error {
-	var changes []engine.RunningChange
-	for _, s := range a.Settings {
-		changes = append(changes, engine.RunningChange{Key: s.Key, To: s.To})
-	}
-	changes, err := engine.PlainRunning(changes, a.At)
-	if err == nil {
-		err = k.applied.Within(changes)
-	}
-	var refused engine.Refusal
-	if errors.As(err, &refused) {
-		return cloud.Refuse(http.StatusBadRequest, "%s.", err)
-	}
-	return err
+	return []settings{own}
 }
 
 func settingAct(a cloud.Act) string {

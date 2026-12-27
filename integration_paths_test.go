@@ -39,7 +39,7 @@ var paths = []string{
 	"TestAnAIClientRaisesAStoryAndReadsHowItGoes",
 	"TestAnInvitedPersonRaisesARequestFollowsItAndIsTakenOut",
 	"TestAnOperatorAllowsAnActOnceOnTheWebAndTheStoryGoesOn",
-	"TestAnOperatorChangesHowMuchAMachineTakesOnTheWebAndAtATerminal",
+	"TestAnOperatorChangesHowMuchAMachineTakesAtATerminalAndReadsItOnTheWeb",
 	"TestAnOperatorDecidesOnTheWebAndTheStoryGoesOn",
 	"TestAnOrchestratorsSessionHearsWhatWaitsAndAnswersItAtTheTerminal",
 	"TestAnOwnerConnectsAFactoryToGitHubAndTheLedgerSaysWhatIsConnected",

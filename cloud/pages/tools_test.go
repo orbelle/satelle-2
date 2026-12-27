@@ -35,7 +35,6 @@ var formOf = map[string]string{
 	"Put on hold":              `>Hold schedule dust</button>`,
 	"Take off hold":            `>Unhold schedule dust</button>`,
 	"Take off hold: dust":      `>Unhold schedule dust</button>`,
-	"Change the settings":      `name="what" value="setting"`,
 	"Remove":                   `>Remove home</button>`,
 	"Stop listening":           `>Stop listening</button>`,
 }
@@ -95,8 +94,8 @@ func TestAnOpenedItemHasTheButtonsOfItsTypeForWhoeverHasTheForms(t *testing.T) {
 		{w, home + "queues/monday", []string{"Start"}, nil},
 		{w, tasks + "/workflow-sweeping", []string{"Start", "Put on hold"}, nil},
 		{sweeps, tasks + "/workflow-sweeping", []string{"Start: audit", "Put on hold: audit", "Start: dust", "Take off hold: dust"}, nil},
-		{w, home + "machines/machine-4", []string{"Change the settings"}, []string{"Remove"}},
-		{w, home + "machines/machine-4?remove=1", []string{"Change the settings"}, []string{"Remove"}},
+		{w, home + "machines/machine-4", nil, []string{"Remove"}},
+		{w, home + "machines/machine-4?remove=1", nil, []string{"Remove"}},
 		{w, home + "slack/channel-C1", []string{"Stop listening"}, nil},
 		{w, home + "agents/agent-scribe", nil, nil},
 		{w, epics + "/epic-web", nil, nil},
@@ -168,11 +167,11 @@ func TestAButtonOfAnItemLeadsToItsOpenFormByKeyboardWithoutScripts(t *testing.T)
 		{home + "queues/monday", []string{"Start"}, nil},
 		{tasks + "/workflow-sweeping", []string{"Start", "Put on hold"}, nil},
 		{tasks + "/workflow-sweeping", []string{"Take off hold"}, nil},
-		{home + "machines/machine-4", []string{"Change the settings"}, []string{"Remove"}},
+		{home + "machines/machine-4", nil, []string{"Remove"}},
 		{home + "slack/channel-C1", []string{"Stop listening"}, nil},
 	} {
 		path := i.path
-		if i.row[0] == "Take off hold" {
+		if slices.Contains(i.row, "Take off hold") {
 			w.must(w.book.HoldSchedule("dust", "no broom", keeper))
 		}
 		for _, name := range slices.Concat(i.row, i.menu) {
@@ -232,7 +231,6 @@ func TestAButtonOfAnItemLooksAsKeptAndSaysItsNameToThePointerTheKeyboardAndAScre
 		{home + "queues/monday", []string{"Start"}},
 		{tasks + "/workflow-sweeping", []string{"Put on hold"}},
 		{tasks + "/workflow-sweeping", []string{"Take off hold"}},
-		{home + "machines/machine-4", []string{"Change the settings"}},
 		{home + "slack/channel-C1", []string{"Stop listening"}},
 	} {
 		if i.names[0] == "Take off hold" {

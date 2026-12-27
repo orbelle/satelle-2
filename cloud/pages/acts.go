@@ -31,6 +31,8 @@ const (
 
 var errNoPage = cloud.Refuse(http.StatusForbidden, "No page moves, cancels or holds a story. Write to the orchestrator on the page of the story, or do it at a terminal.")
 
+var errNoSetting = cloud.Refuse(http.StatusForbidden, "No page changes a running setting. Change machines.toml, or run satelle setting at a terminal.")
+
 var errNotWhole = cloud.Refuse(http.StatusBadRequest, "This form does not say what is asked, or what it was made for. Open the page again.")
 
 type form struct {
@@ -136,8 +138,6 @@ func (f form) Follows() string {
 		return "Tasks are made again from the next time on, and none for the times that passed."
 	case f.What == cloud.ActSchedule:
 		return "Its task is made now, also while the schedule is on hold."
-	case f.What == cloud.ActSetting:
-		return "It holds within a minute, and what runs goes on."
 	}
 	return ""
 }
@@ -421,14 +421,6 @@ func posted(r *http.Request) (cloud.Act, error) {
 		a.Reason = plainLines(a.Reason)
 	case a.What == cloud.ActWording:
 		a.Story = postedDraft(r)
-	case a.What == cloud.ActSetting:
-		a.Settings = postedSettings(r)
-		switch {
-		case len(a.Settings) == 0:
-			return a, cloud.Refuse(http.StatusBadRequest, "Nothing is changed. Go back and enter a value, or choose one to take back.")
-		case a.Reason == "":
-			return a, cloud.Refuse(http.StatusBadRequest, "A change of a setting needs a reason. Go back and say why.")
-		}
 	case a.What == cloud.ActTake:
 		a.Items = r.PostForm["item"]
 		a.Story = &cloud.Story{Title: strings.TrimSpace(r.PostFormValue("title")), Text: strings.TrimSpace(r.PostFormValue("text"))}
@@ -481,10 +473,6 @@ func (h *Pages) change(do func(ctx context.Context, factory string, r *http.Requ
 			http.Redirect(w, r, Address(f.ID)+atProcess, http.StatusSeeOther)
 			return
 		}
-		if row := r.PostFormValue("row"); sees && r.PostFormValue("what") == cloud.ActSetting && row != "" {
-			http.Redirect(w, r, sameView(r, Address(f.ID)+viewAt(atMachines, row)), http.StatusSeeOther)
-			return
-		}
 		if home && sees {
 			h.remember(w, f.ID, append([]string{unseen + act}, without(sentBy(r), act)...))
 			http.Redirect(w, r, Address(f.ID)+atNow, http.StatusSeeOther)
@@ -497,6 +485,9 @@ func (h *Pages) change(do func(ctx context.Context, factory string, r *http.Requ
 func (h *Pages) send(ctx context.Context, factory string, r *http.Request) (home bool, err error) {
 	if slices.Contains([]string{cloud.ActMove, cloud.ActHold, cloud.ActUnhold}, r.PostFormValue("what")) {
 		return false, errNoPage
+	}
+	if r.PostFormValue("what") == cloud.ActSetting {
+		return false, errNoSetting
 	}
 	a, err := posted(r)
 	if err != nil {
@@ -514,7 +505,7 @@ func (h *Pages) send(ctx context.Context, factory string, r *http.Request) (home
 	if err := h.judge(ctx, factory, a); err != nil {
 		return false, err
 	}
-	if slices.Contains([]string{cloud.ActTell, cloud.ActContributor, cloud.ActSetting}, a.What) {
+	if slices.Contains([]string{cloud.ActTell, cloud.ActContributor}, a.What) {
 		if err := h.names(ctx, factory); err != nil {
 			return false, err
 		}

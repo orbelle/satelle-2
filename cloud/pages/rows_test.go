@@ -974,7 +974,6 @@ func TestNoRowOfAListHoldsAButtonThatChangesSomething(t *testing.T) {
 		{needs, "queue-monday", "Start monday", "The queue starts now"},
 		{tasks, "workflow-sweeping", "Start schedule dust on home", "Its task is made now"},
 		{tasks, "workflow-sweeping", "Hold schedule dust", "None is made after it until"},
-		{plants, "machine-4", "Change", "what runs goes on"},
 		{wanted, "s-sto_90", "Decline", "whoever asked reads the reason"},
 		{membersAt, "member-bo", "Give this role", "The role holds from"},
 		{membersAt, "member-bo", "Take out", "They can open nothing here"},

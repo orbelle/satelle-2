@@ -40,7 +40,7 @@ html { overflow-anchor: none; }
   .to-items > button { anchor-name: --more; }
   #more-acts { position-anchor: --more; position-area: bottom span-right; position-try-fallbacks: flip-inline; inset: auto; margin: var(--space-1) 0; }
 }
-:is([id^="answer-"], [id^="act_"], #message, #write, #change, #contributors, #back, #deed, #settings, #remove) { scroll-margin-top: 6rem; }
+:is([id^="answer-"], [id^="act_"], #message, #write, #change, #contributors, #back, #deed, #remove) { scroll-margin-top: 6rem; }
 .item-title { overflow-wrap: anywhere; }
 .over { color: var(--muted); }
 .quiet { color: var(--muted); }
@@ -225,18 +225,8 @@ details .write { margin-top: var(--space-3); }
   .seen:not(.standing) .row .role { order: 4; flex: 1 1 0; min-width: 0; max-width: none; }
   .seen:not(.standing) .row .status { order: 5; flex: 0 0 100%; max-width: 100%; }
 }
-.settings + .settings { margin-top: var(--space-5); }
 .settings h3 { margin: 0 0 var(--space-2); }
-.settings .filters { display: block; }
-.settings .filters .fields { margin: 0 0 var(--space-3); }
-.settings .filters .why { max-width: 40rem; margin: 0 0 var(--space-3); }
-.settings .filters p { margin: 0 0 var(--space-3); }
 .settings .fields { row-gap: var(--space-2); }
-.settings .new { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); margin: var(--space-1) 0 0; }
-.settings .new :is(input:not([type="checkbox"]), select) { width: 11rem; min-width: 0; font-size: 1rem; }
-.settings .new ::placeholder { color: var(--muted); opacity: 1; }
-.settings .undo { flex-direction: row; align-items: center; gap: var(--space-2); }
-.settings .undo input { width: 1.2rem; height: 1.2rem; }
 .crew th:nth-child(1), .crew th:nth-child(3) { width: 24%; }
 .crew th:nth-child(2) { width: 11.4rem; }
 .people th:nth-child(1) { width: 18%; }
@@ -510,5 +500,4 @@ article.message { margin: var(--space-3) 0 0; }
   .stack td[data-label]::before { content: attr(data-label) ": "; color: var(--muted); }
   .stack td:empty { display: none; }
   .filters label { flex: 1 1 40%; }
-  .settings .undo { flex: none; }
 }

@@ -107,7 +107,6 @@
 {{- else if eq . "start"}}<path d="M7 5l12 7-12 7z"/>
 {{- else if eq . "hold"}}<path d="M8 5v14M16 5v14"/>
 {{- else if eq . "unhold"}}<path d="M5 5v14M10 5l10 7-10 7z"/>
-{{- else if eq . "settings"}}<path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="3"/><circle cx="8" cy="17" r="3"/>
 {{- else if eq . "stop"}}<path d="M4 9v6h4l5 4V5L8 9zM16.5 9.5l5 5M21.5 9.5l-5 5"/>
 {{- else}}<circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/>{{end}}</svg>{{end}}
 
@@ -355,15 +354,11 @@
 {{end}}<button type="submit">{{if eq .What "schedule"}}{{.Says}}{{else if eq .What "decline"}}Decline{{else}}Start {{.About}}{{end}}</button></form>
 {{end}}{{end}}
 
-{{define "settings"}}{{$form := .Form}}<section class="settings"><h3{{if .Form}} id="settings"{{end}}>{{.Heading}}</h3>
+{{define "settings"}}<section class="settings"><h3>{{.Heading}}</h3>
 {{with .Says}}<p>{{.}}</p>
-{{end}}{{template "sent" .Sent}}{{with .Form}}<form class="filters" method="post" action="{{.Action}}"><input type="hidden" name="form" value="{{.Token}}"><input type="hidden" name="what" value="{{.What}}"><input type="hidden" name="about" value="{{.About}}"><input type="hidden" name="at" value="{{.At}}"><input type="hidden" name="row" value="{{$.Row}}">
-{{end}}{{if .Lines}}<dl class="fields">{{range .Lines}}<dt>{{.Label}}</dt><dd><div><b>{{.Value}}</b> <span class="quiet">{{.Note}}{{with .Set}}, set by {{.By}} at {{template "time" .At}}{{with .Reason}}: {{.}}{{end}}{{end}}</span></div>
-{{if $form}}<div class="new"><input name="set.{{.Key}}" aria-label="New value of {{.Label}}, {{.Hint}}" title="{{.Hint}}" placeholder="new value" autocomplete="off">{{if .Own}} <label class="undo"><input type="checkbox" name="back" value="{{.Key}}" aria-label="Take back {{.Label}}"> Take back</label>{{end}}{{with .Tells}} <span class="quiet">{{.}}</span>{{end}}</div>{{end}}</dd>
+{{end}}{{if .Lines}}<dl class="fields">{{range .Lines}}<dt>{{.Label}}</dt><dd><div><b>{{.Value}}</b> <span class="quiet">{{.Note}}{{with .Set}}, set by {{.By}} at {{template "time" .At}}{{with .Reason}}: {{.}}{{end}}{{end}}</span></div>{{with .Else}}
+<div>{{.}}</div>{{end}}</dd>
 {{end}}</dl>
-{{end}}{{with .Form}}<p class="quiet">{{.Follows}}</p>
-<label class="why">Reason <input name="reason" autocomplete="off" required></label>
-<button type="submit">Change</button></form>
 {{end}}</section>
 {{end}}
 

@@ -528,9 +528,6 @@ func (k *kept) page(h *Pages, f Factory, factories []Factory, template string, b
 		}
 		p.Item = p.shown(c)
 		title = p.Item.Title
-		if waiting(p.Item.Settings) {
-			p.Layout.Again = again
-		}
 	case question:
 		p.Inquiry = p.inquires(c)
 		title = p.Inquiry.Title

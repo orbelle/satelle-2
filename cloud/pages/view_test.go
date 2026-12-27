@@ -168,7 +168,7 @@ func TestEachKindOfItemShowsWhatItNeedsAndNoEmptyField(t *testing.T) {
 		"s-sto_asks":             append([]string{errand.Reason, "waiting :", "Open the story that waits: Title of sto_asks", " Done "}, errand.Steps...),
 		"s-sto_runs":             {"step :inking", "Runs now", "Checks", field, "Way", "Ledger", "ID sto_runs", "workflow :"},
 		"s-sto_90":               {"Request Who asked", "Decline", "The critic is slow.", "Ledger"},
-		"machine-4":              {"State", "Places", "Version", "Last seen", "Running settings", "Change"},
+		"machine-4":              {"State", "Places", "Version", "Last seen", "Running settings"},
 		"workflow-sweeping":      {"Started by schedule dust", "sweep script sweep", "State waits", "When every 6h", "Workflow sweeping", "No run has ended.", "Hold schedule dust"},
 		"agent-scribe":           {"at its limit", "home", "Its stories"},
 		"epic-web":               {"Tag aim:web", "Stories 0 done, 3 open", "Title of sto_runs"},
