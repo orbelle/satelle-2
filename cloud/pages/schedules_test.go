@@ -21,6 +21,7 @@ func swept(t *testing.T) *world {
 	w := newWorld(t)
 	w.source.hosts = []cloud.Host{{ID: 4, Machine: "nuc", Prime: true, Serves: true}, {ID: 7, Machine: "box", Serves: true}}
 	w.apply(func(set *engine.Set) {
+		set.People = map[string][]string{"ann": {"patron"}}
 		set.Workflows["sweeping"] = engine.Workflow{Name: "sweeping", Start: "sweep", Steps: map[string]engine.Step{"sweep": {Command: "sweep", Pass: "swept"}, "swept": {End: true}}}
 		set.Schedules = map[string]engine.Schedule{
 			"audit": {Workflow: "sweeping", Every: engine.Duration(6 * time.Hour), On: engine.OnFactory, Repository: "attic"},

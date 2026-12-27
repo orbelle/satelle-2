@@ -1017,7 +1017,8 @@ stays a link. Without scripts an ID is plain text to select.
 #### An opened item
 
 A click on a row, or Enter on its title, shows the item in place of the list, as a mail program does. Each item has an
-address of its own, which can be kept and sent. Above its title an arrow leads back to the list. Back leads to the same
+address of its own, which can be kept and sent. Above its title stands one row: an arrow that leads back to the list, and
+the buttons for what can be done with the item. Back leads to the same
 list, with the same filter and at the same height, by the arrow and by the button of the browser. The address names the
 list in `in`. Without it, or when the filter is longer than 1000 bytes, the arrow leads to the usual list of the item.
 
@@ -1043,6 +1044,25 @@ the server, as it is without scripts.
 | Repository on Performance | each part of the period |
 | Workflow | what starts it, and its steps drawn one below the other |
 | Task, on the page Tasks | what starts it, its steps drawn one below the other, and for each schedule that starts it its state, the run that goes, the forms to start it, put it on hold and take it off, and the list of the runs that ended |
+
+The buttons go by the type of the item:
+
+| Item | Buttons | In the menu More |
+|---|---|---|
+| Story, task | Answer, Message the orchestrator | Change it, Contributors |
+| Request | Answer, Message the orchestrator, Write to whoever asked, Decline | Change it, Contributors |
+| Action, gate, parked step | Answer | |
+| Answer that was given | Take back | |
+| Limit | Clear | |
+| Queue | Start | |
+| Schedule, on the view of its task on the page Tasks | Start, Put on hold, Take off hold | |
+| Machine | Change the settings | Remove |
+| Slack channel | Stop listening | |
+
+A button is an icon. Its name shows when you point at it or reach it by keyboard. It leads to the form of the act, further
+down in the view, and sends nothing. What you may not do, or what cannot be done now, has no button, and the menu is there
+only when it holds something. When several schedules start a task, each button also names its schedule. Every other item,
+a remote too, has only the arrow.
 
 A field without a value is not there. A refresh keeps what you have typed and the place. When the item ends while it is
 open, or somebody else answers it, the view says so and stays. An address of before that opened a row, with `open=` in it, leads to the item. All
