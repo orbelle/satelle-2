@@ -24,7 +24,7 @@ type pace struct {
 
 func (p *pace) rest() {
 	now := time.Now()
-	if p.read <= batch {
+	if p.read < batch {
 		p.from = now
 		return
 	}

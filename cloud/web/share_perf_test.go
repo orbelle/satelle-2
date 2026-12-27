@@ -5,11 +5,13 @@ package web_test
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -77,13 +79,16 @@ func TestMachinesAndTheHealthCheckAreAnsweredWhileALongLedgerIsRead(t *testing.T
 	}
 	names := []string{"north", "south", "east", "west"}
 	machines := []int{11, 1, 1, 1}
-	ledgers := [][]ledger.Event{many(t, 69_470, 1_000), many(t, 3_488, 60), many(t, 1_609, 30), many(t, 244, 5)}
-	for i, events := range ledgers {
+	ledgers := [][]ledger.Event{many(t, 76_500, 1_000), many(t, 3_488, 60), many(t, 1_609, 30), many(t, 244, 5)}
+	for i, least := range []int{134, 6, 1, 0} {
 		size := 0
-		for _, e := range events {
+		for _, e := range ledgers[i] {
 			size += len(e.Evidence)
 		}
-		t.Logf("%s has %d events with %d MB of evidence", names[i], len(events), size>>20)
+		t.Logf("%s has %d events with %d MB of evidence", names[i], len(ledgers[i]), size/1e6)
+		if size < least*1e6 {
+			t.Fatalf("%s has less than %d MB", names[i], least)
+		}
 	}
 	page := func(path string) func(*large, string) (*http.Request, error) {
 		return func(l *large, address string) (*http.Request, error) {
@@ -95,13 +100,14 @@ func TestMachinesAndTheHealthCheckAreAnsweredWhileALongLedgerIsRead(t *testing.T
 		}
 	}
 	ways := []struct {
-		name string
-		ask  func(l *large, address string) (*http.Request, error)
+		name  string
+		shows string
+		ask   func(l *large, address string) (*http.Request, error)
 	}{
-		{"the factory", page("/f/north/")},
-		{"the menu", page("/f/switch?of=south&at=")},
-		{"the list of factories", page("/f/")},
-		{"an AI client", func(l *large, address string) (*http.Request, error) {
+		{"the factory", `/f/north/stories">Stories <span class="count">1000</span>`, page("/f/north/")},
+		{"the menu", `<span class="tone-waiting">251 actions wait</span>`, page("/f/switch?of=south&at=")},
+		{"the list of factories", `<a href="/f/north/needs">Actions</a></dt> <dd class="tone-waiting">251</dd>`, page("/f/")},
+		{"an AI client", `{\"factory\":\"north\",\"needs_a_person\":501,`, func(l *large, address string) (*http.Request, error) {
 			_, token, _ := granted(l.t, l.server, l.browser)
 			r, err := http.NewRequest(http.MethodPost, address+"/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"factories","arguments":{}}}`))
 			if err == nil {
@@ -120,7 +126,7 @@ func TestMachinesAndTheHealthCheckAreAnsweredWhileALongLedgerIsRead(t *testing.T
 				cloudtest.Exec(t, l.Server, fmt.Sprintf("INSERT INTO cloud.factories (account, name) SELECT id, '%s' FROM cloud.accounts", name))
 				cloudtest.Hold(t, l.Server, int64(i+2), ledgers[i+1])
 			}
-			processor := 2 * i
+			processor := 2 * i % runtime.NumCPU()
 			awake(t, processor)
 			server := pin(t, folder, cloud.ServerName, processor, "SATELLE_SERVER_BASE_URL="+l.server, "SATELLE_SERVER_DATABASE_URL="+l.Server, "SATELLE_SERVER_OIDC_ISSUER="+l.Issuer.URL,
 				"SATELLE_SERVER_OIDC_CLIENT_ID="+l.Issuer.ClientID, "SATELLE_SERVER_OIDC_CLIENT_SECRET="+l.Issuer.ClientSecret, "SATELLE_SERVER_OIDC_NAMESPACE=stand-in",
@@ -150,7 +156,7 @@ func TestMachinesAndTheHealthCheckAreAnsweredWhileALongLedgerIsRead(t *testing.T
 			ctx, stop := context.WithCancel(t.Context())
 			defer stop()
 			var calls sync.WaitGroup
-			every := func(first time.Duration, call func()) {
+			every := func(first time.Duration, call func(context.Context) error, what string, all *[]time.Duration) {
 				calls.Go(func() {
 					select {
 					case <-time.After(first):
@@ -158,7 +164,15 @@ func TestMachinesAndTheHealthCheckAreAnsweredWhileALongLedgerIsRead(t *testing.T
 						return
 					}
 					for next := time.NewTicker(time.Second); ; {
-						call()
+						began := time.Now()
+						answered, end := context.WithTimeout(t.Context(), most)
+						err := call(answered)
+						end()
+						mu.Lock()
+						if *all = append(*all, time.Since(began)); err != nil {
+							t.Errorf("%s was answered after %s with %v", what, time.Since(began), err)
+						}
+						mu.Unlock()
 						select {
 						case <-next.C:
 						case <-ctx.Done():
@@ -168,49 +182,56 @@ func TestMachinesAndTheHealthCheckAreAnsweredWhileALongLedgerIsRead(t *testing.T
 					}
 				})
 			}
-			took := func(all *[]time.Duration, began time.Time, what string, err error) {
-				d := time.Since(began)
-				mu.Lock()
-				defer mu.Unlock()
-				*all = append(*all, d)
-				if err != nil || d > most {
-					t.Errorf("%s was answered after %s with %v", what, d, err)
-				}
-			}
 			for i, m := range ours {
-				every(time.Duration(i)*time.Second/time.Duration(len(ours)), func() {
-					began := time.Now()
-					_, err := m.Beat(t.Context(), m.factory, cloud.Beat{})
-					took(&primes, began, "POST /v1/prime", err)
-				})
+				every(time.Duration(i)*time.Second/time.Duration(len(ours)), func(ctx context.Context) error {
+					_, err := m.Beat(ctx, m.factory, cloud.Beat{})
+					return err
+				}, "POST /v1/prime", &primes)
 			}
-			every(0, func() {
-				began := time.Now()
-				answer, err := http.Get(server.address + cloud.HealthPath)
-				if err == nil {
-					answer.Body.Close()
-					if answer.StatusCode != http.StatusOK {
-						err = fmt.Errorf("status %d", answer.StatusCode)
-					}
+			every(0, func(ctx context.Context) error {
+				r, err := http.NewRequestWithContext(ctx, http.MethodGet, server.address+cloud.HealthPath, nil)
+				if err != nil {
+					return err
 				}
-				took(&health, began, "GET /healthz", err)
-			})
+				answer, err := http.DefaultClient.Do(r)
+				if err != nil {
+					return err
+				}
+				answer.Body.Close()
+				if answer.StatusCode != http.StatusOK {
+					return fmt.Errorf("status %d", answer.StatusCode)
+				}
+				return nil
+			}, "GET /healthz", &health)
 			testutil.Until(t, 10*time.Millisecond, "every machine calls", func() bool {
 				mu.Lock()
 				defer mu.Unlock()
 				return len(primes) >= len(ours) && len(health) != 0
 			}, func() string { return "" })
+			mu.Lock()
+			checked, beaten := len(health), len(primes)
+			mu.Unlock()
 			before, began := server.worked(), time.Now()
 			answer, err := http.DefaultTransport.RoundTrip(r.WithContext(t.Context()))
 			if err != nil {
 				t.Fatal(err)
 			}
+			body, err := io.ReadAll(answer.Body)
 			answer.Body.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
 			whole, worked := time.Since(began), server.worked()-before
+			mu.Lock()
+			checked, beaten = len(health)-checked, len(primes)-beaten
+			mu.Unlock()
 			stop()
 			calls.Wait()
-			if answer.StatusCode != http.StatusOK {
-				t.Errorf("the page answers %d", answer.StatusCode)
+			if answer.StatusCode != http.StatusOK || !strings.Contains(string(body), way.shows) {
+				t.Errorf("the page answers %d, without %s:\n%s", answer.StatusCode, way.shows, body)
+			}
+			if checked < 2 || beaten < 2*len(ours) {
+				t.Errorf("while the page was read only %d /healthz and %d /v1/prime were answered", checked, beaten)
 			}
 			slowest := func(all []time.Duration) (d time.Duration) {
 				for _, one := range all {

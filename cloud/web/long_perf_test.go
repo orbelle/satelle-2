@@ -33,7 +33,7 @@ func TestThePagesOfALargeFactoryAnswerInTimeAC1(t *testing.T) {
 	}
 	first := best("/f/north/", l.restart)
 	t.Logf("AC1: after a start the first page takes %s", first)
-	if first > 15*time.Second {
+	if first > 10*time.Second {
 		t.Errorf("AC1: after a start the first page takes %s", first)
 	}
 	var slowest time.Duration

@@ -134,19 +134,15 @@ func TestAC3HealthLogsOnceThatTheDatabaseIsNotReadyAndOnceThatItIs(t *testing.T)
 func TestAHealthCheckWhoseAskerWentAwayDoesNotBlameTheDatabase(t *testing.T) {
 	t.Parallel()
 	log := &lines{}
-	asked := make(chan struct{})
-	health := Program{Name: "satelle-trial"}.health(func(ctx context.Context) (int, error) {
-		close(asked)
-		<-ctx.Done()
+	ctx, leave := context.WithCancel(t.Context())
+	health := Program{Name: "satelle-trial"}.health(func(context.Context) (int, error) {
+		leave()
 		return 0, errors.New("the database does not answer")
 	}, stdlog.New(log, "", 0))
-	ctx, leave := context.WithCancel(t.Context())
-	go func() {
-		<-asked
-		leave()
-	}()
-	health(httptest.NewRecorder(), httptest.NewRequestWithContext(ctx, http.MethodGet, cloud.HealthPath, nil))
-	if got := log.text.String(); got != "a health check ended because its asker went away\n" {
+	for _, asker := range []context.Context{ctx, t.Context()} {
+		health(httptest.NewRecorder(), httptest.NewRequestWithContext(asker, http.MethodGet, cloud.HealthPath, nil))
+	}
+	if got := log.text.String(); got != "a health check ended because its asker went away\nthe database is not ready: the database does not answer\n" {
 		t.Errorf("the log holds\n%s", got)
 	}
 }
