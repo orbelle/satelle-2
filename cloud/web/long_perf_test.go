@@ -101,7 +101,7 @@ func heap() int64 {
 
 func binned(t *testing.T, rounds int, said string) []ledger.Event {
 	t.Helper()
-	f := &factory{t: t, kept: lived(t, 0, 0, 3)[:1]}
+	f := &factory{t: t, kept: lived(t, 0, 0, 3, func(set *engine.Set) { set.Epics = &engine.Epics{Tag: "mood"} })[:1]}
 	var err error
 	f.book, err = engine.Open(&f.kept, "nuc", time.Now)
 	f.must(err)
@@ -223,7 +223,7 @@ func TestALargeLedgerIsShownWithinTheMemoryOfTheServer(t *testing.T) {
 	}
 	before, opened := heap(), 0
 	for _, name := range names {
-		for _, path := range slices.Sorted(maps.Keys(routes)) {
+		for _, path := range slices.Concat(slices.Collect(maps.Keys(routes)), slices.Collect(maps.Keys(views))) {
 			got := l.fetch(strings.Replace(path, "/north/", "/"+name+"/", 1), "")
 			if got.status != http.StatusOK || strings.Contains(got.body, isRead) {
 				t.Errorf("%s of %s answers %d:\n%s", path, name, got.status, got.body)
@@ -242,13 +242,13 @@ func TestAPageTakesNoMoreMemoryWithALongerLedger(t *testing.T) {
 	now, first := time.Now(), map[string]float64{}
 	for _, ended := range []int{500, 5000} {
 		l := largeOf(t, grown(t, ended, 10, 300, now))
-		for _, path := range slices.Sorted(maps.Keys(routes)) {
-			l.fetch(path, "")
+		for path, at := range l.every() {
+			l.fetch(at.path, "")
 			took := math.MaxFloat64
 			for range 5 {
 				var before, after runtime.MemStats
 				runtime.ReadMemStats(&before)
-				l.fetch(path, "")
+				l.fetch(at.path, "")
 				runtime.ReadMemStats(&after)
 				took = min(took, float64(after.TotalAlloc-before.TotalAlloc))
 			}

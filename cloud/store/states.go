@@ -61,7 +61,7 @@ type StateItem struct {
 	Seq                            uint64
 	Entered, Raised, First, Stood  time.Time
 	Checked                        time.Time
-	Story, Task, Nothing, Finished bool
+	Work, Task, Nothing, Finished  bool
 	Lands, Breached, Talks         bool
 	Title, Stands, Flow            string
 	Category, Repository, Schedule string
@@ -270,12 +270,12 @@ func (o *State) StraysAt(events []uint64) ([][]byte, error) {
 }
 
 const inItems = `INSERT INTO cloud.state_items (factory, form, id, place, held, small, brief, body, side, stays, ended, seq, entered, raised, first, stood, checked,
-	story, task, nothing, finished, lands, breached, talks, title, stands, flow, category, repository, schedule, alert, source, words, homes, tags, people, writers, visited)
+	work, task, nothing, finished, lands, breached, talks, title, stands, flow, category, repository, schedule, alert, source, words, homes, tags, people, writers, visited)
 	VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, $38)
 	ON CONFLICT (factory, form, id) DO UPDATE SET (place, held, small, brief, body, side, stays, ended, seq, entered, raised, first, stood, checked,
-	story, task, nothing, finished, lands, breached, talks, title, stands, flow, category, repository, schedule, alert, source, words, homes, tags, people, writers, visited) =
+	work, task, nothing, finished, lands, breached, talks, title, stands, flow, category, repository, schedule, alert, source, words, homes, tags, people, writers, visited) =
 	(excluded.place, excluded.held, excluded.small, excluded.brief, excluded.body, excluded.side, excluded.stays, excluded.ended, excluded.seq, excluded.entered, excluded.raised, excluded.first, excluded.stood, excluded.checked,
-	excluded.story, excluded.task, excluded.nothing, excluded.finished, excluded.lands, excluded.breached, excluded.talks, excluded.title, excluded.stands, excluded.flow, excluded.category, excluded.repository, excluded.schedule, excluded.alert,
+	excluded.work, excluded.task, excluded.nothing, excluded.finished, excluded.lands, excluded.breached, excluded.talks, excluded.title, excluded.stands, excluded.flow, excluded.category, excluded.repository, excluded.schedule, excluded.alert,
 	excluded.source, excluded.words, excluded.homes, excluded.tags, excluded.people, excluded.writers, excluded.visited)`
 
 func text(s string) string { return strings.ToValidUTF8(strings.ReplaceAll(s, "\x00", ""), "") }
@@ -304,7 +304,7 @@ func (o *State) Write(c StateChange) error {
 		int64(c.Sequence), c.Hash, c.Made, c.Rest, c.Aside, int64(c.Stopped), text(c.Fault), text(c.Program))
 	for _, it := range c.Items {
 		put(inItems, it.ID, it.Place, it.Held, it.Small, it.Brief, it.Body, it.Side, it.Stays, it.Ended, int64(it.Seq), it.Entered, it.Raised, it.First, it.Stood, instant(it.Checked),
-			it.Story, it.Task, it.Nothing, it.Finished, it.Lands, it.Breached, it.Talks, text(it.Title), text(it.Stands), text(it.Flow), text(it.Category), text(it.Repository), text(it.Schedule), text(it.Alert), text(it.Source), text(it.Words),
+			it.Work, it.Task, it.Nothing, it.Finished, it.Lands, it.Breached, it.Talks, text(it.Title), text(it.Stands), text(it.Flow), text(it.Category), text(it.Repository), text(it.Schedule), text(it.Alert), text(it.Source), text(it.Words),
 			texts(it.Homes), texts(it.Tags), texts(it.People), texts(it.Writers), texts(it.Visited))
 	}
 	for version, body := range c.Sets {
@@ -325,6 +325,8 @@ func (o *State) Write(c StateChange) error {
 type Stories struct {
 	Mine       string
 	Kind       string
+	OfTask     string
+	OfOther    string
 	Words      string
 	Stands     []string
 	Categories []string
@@ -383,7 +385,7 @@ func (f Stories) where(args *[]any) (covers, fits string) {
 			places, names = append(places, stands), append(names, name)
 		}
 		inbox := "(flow = " + arg(f.Inbox) + " AND NOT task)"
-		kind := "CASE WHEN task THEN ' kind:task ' ELSE ' kind:story ' END"
+		kind := "CASE WHEN task THEN " + arg(f.OfTask) + "::text ELSE " + arg(f.OfOther) + "::text END"
 		status := "CASE WHEN " + inbox + " THEN ' status:' || lower(coalesce((SELECT n FROM unnest(" + arg(places) + "::text[], " + arg(names) + "::text[]) of (s, n) WHERE s = stands LIMIT 1), stands)) || ' ' ELSE ' ' END"
 		left := "replace(replace(" + arg(f.Words) + "::text, " + kind + ", ' '), " + status + ", ' ')"
 		holds := "words || CASE WHEN repository = ANY(" + arg(own[1:]) + ") THEN E'\nrepository:' || lower(" + arg(f.Own) + "::text) ELSE '' END || CASE WHEN " + inbox + " THEN E'\nsource:' || source ELSE '' END"
@@ -518,7 +520,7 @@ type StateFigure struct {
 
 func (o *State) Figures(since time.Time, faults []string) ([]StateFigure, error) {
 	rows, err := o.query(`SELECT id, title, category, repository, stands, ended, entered, raised, first, breached, visited FROM cloud.state_items
-		WHERE `+ofState+` AND story AND (ended AND entered > $3 OR raised > $3 AND category = ANY($4)) ORDER BY place`, since, texts(faults))
+		WHERE `+ofState+` AND work AND (ended AND entered > $3 OR raised > $3 AND category = ANY($4)) ORDER BY place`, since, texts(faults))
 	if err != nil {
 		return nil, err
 	}
@@ -526,7 +528,7 @@ func (o *State) Figures(since time.Time, faults []string) ([]StateFigure, error)
 }
 
 func (o *State) Queued(metBy []string) ([]string, error) {
-	return o.ids(`SELECT DISTINCT home FROM (SELECT repository AS home FROM cloud.state_items WHERE `+ofState+` AND story AND lands AND ended AND stands = ANY($3)
+	return o.ids(`SELECT DISTINCT home FROM (SELECT repository AS home FROM cloud.state_items WHERE `+ofState+` AND work AND lands AND ended AND stands = ANY($3)
 		UNION ALL SELECT unnest(homes) FROM cloud.state_items WHERE `+ofState+` AND task AND lands AND ended) every`, texts(metBy))
 }
 
@@ -552,19 +554,19 @@ func (o *State) Checked(since time.Time) ([]StateRow, error) {
 }
 
 func (o *State) Tagged(tags []string) ([]string, error) {
-	return o.ids("SELECT id FROM cloud.state_items WHERE "+ofState+" AND story AND tags && $3 ORDER BY place", texts(tags))
+	return o.ids("SELECT id FROM cloud.state_items WHERE "+ofState+" AND work AND tags && $3 ORDER BY place", texts(tags))
 }
 
 type StateStay struct {
 	Stays   []byte
-	Story   bool
+	Work    bool
 	Ended   bool
 	Stands  string
 	Entered time.Time
 }
 
 func (o *State) Stood(since time.Time) ([]StateStay, error) {
-	rows, err := o.query("SELECT stays, story, ended, stands, entered FROM cloud.state_items WHERE "+ofState+" AND NOT held AND stood > $3 ORDER BY place", since)
+	rows, err := o.query("SELECT stays, work, ended, stands, entered FROM cloud.state_items WHERE "+ofState+" AND NOT held AND stood > $3 ORDER BY place", since)
 	if err != nil {
 		return nil, err
 	}

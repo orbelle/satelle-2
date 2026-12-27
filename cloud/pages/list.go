@@ -567,7 +567,8 @@ func stories(k *kept, r *http.Request, who string) (string, any, bool) {
 }
 
 func (l *list) over(k *kept, not map[string]bool) store.Stories {
-	f := store.Stories{Kind: l.query.Get(ofKind.name()), Stands: l.query[ofStep.name()], Categories: l.query[ofCategory.name()], Flows: l.query[ofWorkflow.name()],
+	says := func(kind string) string { return spaced(ofKind.name() + ":" + kind) }
+	f := store.Stories{Kind: l.query.Get(ofKind.name()), OfTask: says(kindTask), OfOther: says(kindStory), Stands: l.query[ofStep.name()], Categories: l.query[ofCategory.name()], Flows: l.query[ofWorkflow.name()],
 		Tags: l.query[ofTag.name()], Homes: l.query[ofRepository.name()], Own: k.own(), Ours: k.ours(), Status: map[string]string{}, Not: slices.Collect(maps.Keys(not)), Named: l.Words}
 	if l.Words != "" {
 		f.Words = spaced(l.Words)

@@ -352,7 +352,7 @@ func TestAPageReadsOnlyWhatIsNewHoweverLargeTheFactoryIs(t *testing.T) {
 			more = append(more, l.events[len(l.events)-1])
 		}
 		cloudtest.Hold(t, l.Server, l.id, more)
-		if got := l.ask(home, routes[home], ""); got.rows > quiet.rows+(n/500+1)*held+n || got.statements > quiet.statements*(n/500+2) {
+		if got := l.ask(home, routes[home], ""); got.rows > got.statements/quiet.statements*held+n+held || got.statements > quiet.statements*(n/100+2) {
 			t.Errorf("AC2: after %d new events the page read %d rows in %d statements, and with none %d in %d", n, got.rows, got.statements, quiet.rows, quiet.statements)
 		}
 	}

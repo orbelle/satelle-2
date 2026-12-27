@@ -206,7 +206,7 @@ func TestThePagesShowWhatTheWholeLedgerGives(t *testing.T) {
 }
 
 func TestAChangedFoldNeedsANewForm(t *testing.T) {
-	const want = "1-66f804397c63d6cd eb21ef7604feaf23"
+	const want = "1-66f804397c63d6cd 34d396abe41480fb"
 	synctest.Test(t, func(t *testing.T) {
 		w := varied(t)
 		w.must(w.source.settled(t.Context()))

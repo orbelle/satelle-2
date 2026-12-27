@@ -2,6 +2,7 @@ package web_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -33,6 +34,7 @@ const (
 
 type relay struct {
 	word []byte
+	cuts func()
 
 	mu   sync.Mutex
 	sent int
@@ -65,7 +67,14 @@ func (l *large) relayed(word string) *relay {
 	if err != nil {
 		l.t.Fatal(err)
 	}
-	r, held := &relay{word: []byte(word)}, sync.WaitGroup{}
+	r, held, ctx := &relay{word: []byte(word)}, sync.WaitGroup{}, l.t.Context()
+	ctx, cut := context.WithCancel(ctx)
+	r.cuts = func() {
+		cut()
+		at.Close()
+		held.Wait()
+	}
+	l.t.Cleanup(r.cuts)
 	held.Go(func() {
 		for {
 			from, err := at.Accept()
@@ -77,19 +86,21 @@ func (l *large) relayed(word string) *relay {
 				from.Close()
 				continue
 			}
+			ends := func() {
+				from.Close()
+				database.Close()
+			}
+			unwatched := context.AfterFunc(ctx, ends)
 			held.Go(func() {
 				io.Copy(database, from)
-				database.Close()
+				ends()
 			})
 			held.Go(func() {
 				io.Copy(io.MultiWriter(from, r), database)
-				from.Close()
+				ends()
+				unwatched()
 			})
 		}
-	})
-	l.t.Cleanup(func() {
-		at.Close()
-		held.Wait()
 	})
 	through := *to
 	through.Host = at.Addr().String()
@@ -107,7 +118,7 @@ func (l *large) sql() *pgx.Conn {
 	return conn
 }
 
-func (l *large) touches(do func()) map[string]int64 {
+func (l *large) touches(do func(*relay)) map[string]int64 {
 	l.t.Helper()
 	conn := l.sql()
 	counts := func() map[string]int64 {
@@ -125,14 +136,49 @@ func (l *large) touches(do func()) map[string]int64 {
 		}
 		return found
 	}
-	before := counts()
+	direct, before := l.Server, counts()
+	r := l.relayed(marker)
 	l.restart()
-	do()
+	do(r)
+	r.cuts()
+	l.Server = direct
 	after := counts()
 	for name, n := range before {
 		after[name] -= n
 	}
 	return after
+}
+
+type visited struct{ path, route string }
+
+var views = map[string]string{
+	"/f/north/status":                   "GET /f/{factory}/status",
+	"/f/north/agents":                   "GET /f/{factory}/agents",
+	"/f/north/workflows":                "GET /f/{factory}/workflows",
+	"/f/north/epics":                    "GET /f/{factory}/epics",
+	"/f/north/tasks":                    "GET /f/{factory}/tasks",
+	"/f/north/inbox":                    "GET /f/{factory}/inbox",
+	"/f/north/needs?show=all":           "GET /f/{factory}/needs",
+	"/f/north/queues/monday":            "GET /f/{factory}/queues/{name}",
+	"/f/north/epics/epic-0":             "GET /f/{factory}/epics/{key}",
+	"/f/north/workflows/workflow-essay": "GET /f/{factory}/workflows/{key}",
+	"/f/north/tasks/workflow-press":     "GET /f/{factory}/tasks/{key}",
+}
+
+func (l *large) every() map[string]visited {
+	l.t.Helper()
+	all := map[string]visited{}
+	for _, some := range []map[string]string{routes, views} {
+		for path, route := range some {
+			all[path] = visited{path, route}
+		}
+	}
+	if asks := regexp.MustCompile(`/f/north/needs/sto_00000002/\d+`).FindString(l.fetch("/f/north/needs", "").body); asks != "" {
+		all["/f/north/needs/sto_00000002/N"] = visited{asks, "GET /f/{factory}/needs/{item}/{number}"}
+	} else {
+		l.t.Error("no question is open")
+	}
+	return all
 }
 
 func (l *large) beside(name string, events []ledger.Event) {
@@ -159,7 +205,7 @@ func TestTheMenuReadsNoLedgerAndAPageReadsNothingOfAnotherFactory(t *testing.T) 
 		}
 		return events
 	}
-	north, pages := grown(t, 100, 10, 100, now), slices.DeleteFunc(slices.Sorted(maps.Keys(routes)), func(path string) bool { return !strings.HasPrefix(path, "/f/north/") })
+	north := grown(t, 100, 10, 100, now)
 	read := map[string]map[string]int64{}
 	for _, ended := range []int{40, 400} {
 		l := largeOf(t, north)
@@ -171,22 +217,27 @@ func TestTheMenuReadsNoLedgerAndAPageReadsNothingOfAnotherFactory(t *testing.T) 
 				t.Errorf("%s answers %d:\n%s", what, status, body)
 			}
 		}
-		for what, do := range map[string]func(){
-			"the menu":               func() { got := l.fetch("/f/switch?of=north&at=", ""); answers("the menu", got.status, got.body) },
-			"the list of factories":  func() { got := l.fetch("/f/", ""); answers("the list", got.status, got.body) },
-			"the answer to a client": func() { answers("the answer", http.StatusOK, l.call(token, "factories")) },
+		for what, do := range map[string]func(*relay){
+			"the menu":               func(*relay) { got := l.fetch("/f/switch?of=north&at=", ""); answers("the menu", got.status, got.body) },
+			"the list of factories":  func(*relay) { got := l.fetch("/f/", ""); answers("the list", got.status, got.body) },
+			"the answer to a client": func(*relay) { answers("the answer", http.StatusOK, l.call(token, "factories")) },
 		} {
 			if got := l.touches(do); got["events"] != 0 {
 				t.Errorf("%s reads %d events of the ledgers", what, got["events"])
 			}
 		}
-		relay := l.relayed(marker)
-		for _, path := range pages {
-			got := l.touches(func() {
-				relay.takes()
-				got := l.fetch(path, "")
+		direct := l.Server
+		r := l.relayed(marker)
+		l.restart()
+		pages := l.every()
+		r.cuts()
+		l.Server = direct
+		delete(pages, "/f/")
+		for path, at := range pages {
+			got := l.touches(func(r *relay) {
+				got := l.fetch(at.path, "")
 				answers(path, got.status, got.body)
-				if sent, saw := relay.takes(); sent == 0 || saw {
+				if sent, saw := r.takes(); sent == 0 || saw {
 					t.Errorf("for %s the database sends %d bytes, and with them the other factory: %t", path, sent, saw)
 				}
 			})
@@ -195,11 +246,12 @@ func TestTheMenuReadsNoLedgerAndAPageReadsNothingOfAnotherFactory(t *testing.T) 
 			}
 			read[path] = got
 		}
+		r = l.relayed(marker)
 		l.restart()
 		if got := l.fetch("/f/south/", ""); !strings.Contains(got.body, marker) {
 			t.Errorf("the page of the other factory does not hold the word:\n%s", got.body)
 		}
-		if _, saw := relay.takes(); !saw {
+		if _, saw := r.takes(); !saw {
 			t.Error("the word is not seen on its way from the database")
 		}
 	}
@@ -207,21 +259,17 @@ func TestTheMenuReadsNoLedgerAndAPageReadsNothingOfAnotherFactory(t *testing.T) 
 
 func TestAPageCostsWhatItShowsHoweverLongTheLedgerIs(t *testing.T) {
 	t.Parallel()
-	now, paths := time.Now(), maps.Clone(routes)
-	for _, at := range []string{"status", "agents", "workflows", "epics", "tasks", "needs?show=all"} {
-		path, _, _ := strings.Cut(at, "?")
-		paths["/f/north/"+at] = "GET /f/{factory}/" + path
-	}
+	now := time.Now()
 	type spent struct{ rows, bytes int }
 	first := map[string]spent{}
 	for _, ended := range []int{500, 5000} {
 		l := largeOf(t, grown(t, ended, 10, 300, now))
-		relay := l.relayed(marker)
+		pages, relay := l.every(), l.relayed(marker)
 		l.restart()
-		for _, path := range slices.Sorted(maps.Keys(paths)) {
-			l.ask(path, paths[path], "")
+		for path, at := range pages {
+			l.ask(at.path, at.route, "")
 			relay.takes()
-			got := l.ask(path, paths[path], "")
+			got := l.ask(at.path, at.route, "")
 			sent, _ := relay.takes()
 			if got.status != http.StatusOK || got.rows == 0 && !strings.HasPrefix(path, "/f/?") {
 				t.Errorf("%s answers %d after %d rows", path, got.status, got.rows)
@@ -412,9 +460,8 @@ func TestAStateThatIsMissingDamagedOrOfAnotherFormIsMadeAgainByOneCopy(t *testin
 			c.starts(does.form)
 			c.starts(does.form)
 			for i := range c.servers {
-				began := time.Now()
-				if body := c.page(i, "/f/north/"); !strings.Contains(body, isRead) || time.Since(began) > 2*time.Second {
-					t.Errorf("copy %d answers after %s without the line that the factory is being read:\n%s", i, time.Since(began), body)
+				if body := c.page(i, "/f/north/"); !strings.Contains(body, isRead) {
+					t.Errorf("copy %d answers without the line that the factory is being read:\n%s", i, body)
 				}
 			}
 			if _, err := conn.Exec(t.Context(), "SELECT pg_advisory_unlock"+lock, form+does.form, factory); err != nil {

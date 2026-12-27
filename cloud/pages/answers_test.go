@@ -1,8 +1,8 @@
 package pages_test
 
 import (
-	"context"
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/url"
@@ -241,7 +241,7 @@ func crowded(t *testing.T) *world {
 	for i := range 11 {
 		id := fmt.Sprintf("fac_%02d", i+10)
 		w.source.factories = append(w.source.factories, pages.Factory{ID: id, Name: id})
-		w.source.events[id] = nil
+		w.source.events[id] = w.source.events["fac_1"][:1]
 	}
 	return w
 }

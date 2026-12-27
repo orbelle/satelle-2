@@ -17,7 +17,7 @@ func TestLongReadingsLeaveTimeToOthersAlsoTogether(t *testing.T) {
 			began := time.Now()
 			for more := true; more; {
 				var err error
-				more, err = w.answers().Round(t.Context(), w.source, true)
+				more, err = w.source.held.pages.Round(t.Context(), w.source, true)
 				w.must(err)
 			}
 			for _, path := range paths {

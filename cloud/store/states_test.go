@@ -19,7 +19,7 @@ func TestAStateGoesOnFromWhereItWasCutOff(t *testing.T) {
 	cloudtest.Hold(t, s.Owner, count(t, connect(t, s.Owner), "SELECT id FROM cloud.factories"), events)
 
 	item := func(id string, at uint64) store.StateItem {
-		return store.StateItem{ID: id, Held: true, Seq: at, Brief: []byte(id), Body: []byte(id), Side: []byte(id), Stays: []byte(id), Entered: time.Unix(1, 0), Raised: time.Unix(1, 0), First: time.Unix(1, 0), Stood: time.Unix(1, 0)}
+		return store.StateItem{ID: id, Place: int(at), Held: true, Seq: at, Brief: []byte(id), Body: []byte(id), Side: []byte(id), Stays: []byte(id), Entered: time.Unix(1, 0), Raised: time.Unix(1, 0), First: time.Unix(1, 0), Stood: time.Unix(1, 0)}
 	}
 	forward := func(ctx context.Context, first uint64, id string, end func(*store.State) error) error {
 		o, err := s.server.State(ctx, ann, "trial", "a form")

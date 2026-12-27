@@ -568,7 +568,7 @@ CREATE TABLE cloud.state_items (
 	first timestamptz NOT NULL,
 	stood timestamptz NOT NULL,
 	checked timestamptz,
-	story boolean NOT NULL,
+	work boolean NOT NULL,
 	task boolean NOT NULL,
 	nothing boolean NOT NULL,
 	finished boolean NOT NULL,

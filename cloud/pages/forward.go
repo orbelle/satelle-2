@@ -438,7 +438,7 @@ func (k *kept) rowed(row engine.KeptItem) (r store.StateItem, err error) {
 	it, s := k.state.Items[row.ID], k.side(row.ID)
 	r = store.StateItem{ID: row.ID, Place: row.Place, Held: row.Held, Small: row.Small, Brief: row.Row, Body: row.Whole,
 		Ended: it.Ended, Seq: row.End, Entered: it.Entered, Raised: it.Raised.At, First: it.First,
-		Story: aStory(it), Task: it.IsTask(), Nothing: it.Run.Nothing(), Finished: it.Finished(),
+		Work: aStory(it), Task: it.IsTask(), Nothing: it.Run.Nothing(), Finished: it.Finished(),
 		Title: it.Title, Stands: it.Step, Flow: it.Workflow, Category: it.Category, Repository: it.Repository, Source: strings.ToLower(from(it)), Words: k.words(it),
 		Talks: len(it.Messages)+len(it.Wishes) != 0, Homes: s.runs, Tags: it.Tags, Writers: it.Contributors()}
 	kept := *s
