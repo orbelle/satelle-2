@@ -68,7 +68,7 @@
 <form class="filters" method="post" action="{{.Action}}"><input type="hidden" name="form" value="{{.Token}}">{{range .Fields}}<input type="hidden" name="{{.Name}}" value="{{.Value}}">{{end}}<button type="submit" aria-label="{{.Label}}">{{.Button}}</button></form>
 {{end}}
 
-{{define "removal"}}{{$leave := .Href}}{{with .Deed}}<h2>{{$.Title}}</h2>
+{{define "removal"}}{{$leave := .Href}}{{with .Deed}}<h2 id="remove">{{$.Title}}</h2>
 {{template "deed" .}}<p><a href="{{$leave}}">Leave it as it is</a></p>
 {{else}}<p><a href="{{.Href}}">Remove</a></p>
 {{end}}{{end}}
@@ -87,22 +87,38 @@
 {{end}}{{template "close" .}}{{end}}
 
 {{define "issue"}}{{template "open" .}}
-{{template "way" .Way}}{{$page := .}}{{with .Content}}<h1 class="item-title" tabindex="-1" autofocus>{{.Place}}: {{.Words}}</h1>
+{{template "way" .}}{{$page := .}}{{with .Content}}<h1 class="item-title" tabindex="-1" autofocus>{{.Place}}: {{.Words}}</h1>
 {{if not .Ended.IsZero}}<p class="over" role="status">This issue is over, since {{template "time" .Ended}}.</p>
 {{end}}<section class="panel">{{template "fields" ($page.Recorded .)}}</section>{{end}}
 {{template "close" .}}{{end}}
 
-{{define "way"}}<nav class="to-items" aria-label="The list of this item"><a class="back" href="{{.}}" aria-label="Back to the list" title="Back to the list"><span aria-hidden="true">←</span></a></nav>
+{{define "way"}}<nav class="to-items" aria-label="What can be done with this item"><a class="back" href="{{.Way}}" aria-label="Back to the list"><span aria-hidden="true">←</span></a>{{with .Tools}}{{range .Row}}
+<a href="{{.Href}}" aria-label="{{.Name}}">{{template "icon" .Icon}}</a>{{end}}{{with .More}}
+<button type="button" popovertarget="more-acts" aria-label="More">{{template "icon" "more"}}</button>
+<div id="more-acts" popover>{{range .}}<a href="{{.Href}}">{{.Name}}</a>{{end}}</div>{{end}}{{end}}</nav>
 {{end}}
+
+{{define "icon"}}<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">{{if eq . "answer"}}<path d="M10 5 4 11l6 6M4 11h10a6 6 0 0 1 6 6v2"/>
+{{- else if eq . "message"}}<path d="M4 5h16v11H11l-5 4v-4H4z"/>
+{{- else if eq . "write"}}<path d="M3 6h18v12H3zM3 7l9 7 9-7"/>
+{{- else if eq . "decline"}}<circle cx="12" cy="12" r="8.5"/><path d="M6 6l12 12"/>
+{{- else if eq . "back"}}<path d="M4 5v5h5M4.6 10A8 8 0 1 1 4 14"/>
+{{- else if eq . "clear"}}<path d="M5 12.5l5 5L19 7"/>
+{{- else if eq . "start"}}<path d="M7 5l12 7-12 7z"/>
+{{- else if eq . "hold"}}<path d="M8 5v14M16 5v14"/>
+{{- else if eq . "unhold"}}<path d="M5 5v14M10 5l10 7-10 7z"/>
+{{- else if eq . "settings"}}<path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="3"/><circle cx="8" cy="17" r="3"/>
+{{- else if eq . "stop"}}<path d="M4 9v6h4l5 4V5L8 9zM16.5 9.5l5 5M21.5 9.5l-5 5"/>
+{{- else}}<circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/>{{end}}</svg>{{end}}
 
 {{define "title"}}<h1 class="item-title" tabindex="-1" autofocus>{{.}}</h1>{{end}}
 
 {{define "item"}}{{template "open" .}}
-{{template "way" .Way}}{{with .Item}}{{template "title" .Title}}
+{{template "way" .}}{{with .Item}}{{template "title" .Title}}
 {{if .Gone}}<p class="over" role="status">{{.Gone}}</p>
 {{else}}{{with .Over}}<p class="over" role="status">{{.}}</p>
 {{end}}<section class="panel"{{if not .Near.IsZero}} data-near="{{.Near.UTC.Format "2006-01-02T15:04:05Z"}}"{{end}}>{{range .Actions}}{{template "action" .}}{{end}}{{with .Says}}<p class="stands">{{.}}</p>{{end}}{{with .Slots}}{{template "slots" .}}{{end}}{{with .Fields}}{{template "fields" .}}{{end}}{{with .Drawing}}{{template "flow" .}}{{end}}{{range .Settings}}{{template "settings" .}}{{end}}{{with .Leads}}{{if .Href}}<p><a class="open-story" href="{{.Href}}">{{.Text}}</a></p>{{end}}{{end}}
-{{template "sent" .Sent}}{{template "forms" .Do}}{{template "deeds" .Deeds}}{{with .Remove}}{{template "removal" .}}{{end}}{{with .Member}}{{template "member" .}}{{end}}</section>
+{{template "sent" .Sent}}{{template "forms" .Do}}{{with .Deeds}}<span id="deed"></span>{{template "deeds" .}}{{end}}{{with .Remove}}{{template "removal" .}}{{end}}{{with .Member}}{{template "member" .}}{{end}}</section>
 {{with .Within}}<section class="group">{{template "list" .}}</section>
 {{end}}{{range .Schedules}}<section class="panel" id="{{.Key}}"><h2>{{.Name}}</h2>
 {{template "fields" .Fields}}{{template "sent" .Sent}}{{template "forms" .Do}}</section>
@@ -110,7 +126,7 @@
 {{end}}{{end}}{{end}}{{template "close" .}}{{end}}
 
 {{define "asking"}}{{template "open" .}}
-{{template "way" .Way}}{{with .Inquiry}}{{template "title" .Title}}
+{{template "way" .}}{{with .Inquiry}}{{template "title" .Title}}
 {{with .Over}}<p class="over" role="status">{{.}}</p>
 {{end}}<section class="panel">{{with .First}}<div class="action">{{with .Over}}<p class="over" role="status">{{.}}</p>
 {{end}}{{template "asked" .}}</div>{{end}}{{range .More}}{{template "action" .}}{{end}}{{with .Fields}}{{template "fields" .}}{{end}}
@@ -335,12 +351,12 @@
 {{define "ask"}}<p>{{.What}}{{if not .Since.IsZero}}, since {{template "time" .Since}}{{end}}</p>
 {{with .Why}}<p>{{.}}</p>{{end}}{{end}}
 
-{{define "forms"}}{{range .}}<p class="quiet">{{.Follows}}</p>
+{{define "forms"}}{{range .}}<p class="quiet" id="{{.ID}}">{{.Follows}}</p>
 <form class="filters" method="post" action="{{.Action}}"><input type="hidden" name="form" value="{{.Token}}"><input type="hidden" name="what" value="{{.What}}"><input type="hidden" name="about" value="{{.About}}">{{if .To}}<input type="hidden" name="to" value="{{.To}}">{{end}}{{if eq .What "schedule"}}{{with .At}}<input type="hidden" name="at" value="{{.}}">{{end}}{{end}}{{if or (eq .To "hold") (eq .What "decline")}}<label class="why">Reason <input name="reason" autocomplete="off" required></label>
 {{end}}<button type="submit">{{if eq .What "schedule"}}{{.Says}}{{else if eq .What "decline"}}Decline{{else}}Start {{.About}}{{end}}</button></form>
 {{end}}{{end}}
 
-{{define "settings"}}{{$form := .Form}}<section class="settings"><h3>{{.Heading}}</h3>
+{{define "settings"}}{{$form := .Form}}<section class="settings"><h3{{if .Form}} id="settings"{{end}}>{{.Heading}}</h3>
 {{with .Says}}<p>{{.}}</p>
 {{end}}{{template "sent" .Sent}}{{with .Form}}<form class="filters" method="post" action="{{.Action}}"><input type="hidden" name="form" value="{{.Token}}"><input type="hidden" name="what" value="{{.What}}"><input type="hidden" name="about" value="{{.About}}"><input type="hidden" name="at" value="{{.At}}"><input type="hidden" name="row" value="{{$.Row}}">
 {{end}}{{if .Lines}}<dl class="fields">{{range .Lines}}<dt>{{.Label}}</dt><dd><div><b>{{.Value}}</b> <span class="quiet">{{.Note}}{{with .Set}}, set by {{.By}} at {{template "time" .At}}{{with .Reason}}: {{.}}{{end}}{{end}}</span></div>
@@ -362,13 +378,13 @@
 {{with .Affects}}<p>What else would be affected: {{.}}</p>
 {{end}}</div>
 {{end}}</article>
-{{end}}{{with .Form}}<form class="reply message" method="post"{{if .Attach}} enctype="multipart/form-data"{{end}} action="{{.Action}}"><input type="hidden" name="form" value="{{.Token}}"><input type="hidden" name="what" value="{{.What}}"><input type="hidden" name="about" value="{{.About}}">
+{{end}}{{with .Form}}<div id="message"><form class="reply message" method="post"{{if .Attach}} enctype="multipart/form-data"{{end}} action="{{.Action}}"><input type="hidden" name="form" value="{{.Token}}"><input type="hidden" name="what" value="{{.What}}"><input type="hidden" name="about" value="{{.About}}">
 <label>Message the orchestrator about this story <textarea name="reason" rows="2" required></textarea></label>
-{{with .Attach}}{{template "attach" .}}{{end}}<p><button type="submit">Send</button> <span class="quiet">A message decides nothing.</span></p></form>
+{{with .Attach}}{{template "attach" .}}{{end}}<p><button type="submit">Send</button> <span class="quiet">A message decides nothing.</span></p></form></div>
 {{end}}{{end}}
 
 {{define "contributors"}}{{if or .Names .Add}}<dt>Contributors</dt><dd>{{range $i, $one := .Names}}{{if .Out}}{{range .Out}}<form class="filters" method="post" action="{{.Action}}">{{$one.Name}}{{template "contributor" .}}<input type="hidden" name="at" value="{{.At}}"><button type="submit" aria-label="Take out {{.At}}">Take out</button></form>{{end}}{{else}}<div>{{.Name}}</div>{{end}}
-{{end}}{{range .Add}}<form class="filters" method="post" action="{{.Action}}">{{template "contributor" .}}<label>Name <input name="at" autocomplete="off" required></label><button type="submit">Add</button></form>{{end}}</dd>
+{{end}}{{range .Add}}<span id="contributors"></span><form class="filters" method="post" action="{{.Action}}">{{template "contributor" .}}<label>Name <input name="at" autocomplete="off" required></label><button type="submit">Add</button></form>{{end}}</dd>
 {{end}}{{end}}
 
 {{define "contributor"}}<input type="hidden" name="form" value="{{.Token}}"><input type="hidden" name="what" value="{{.What}}"><input type="hidden" name="about" value="{{.About}}"><input type="hidden" name="to" value="{{.To}}">{{end}}
@@ -396,12 +412,12 @@
 {{end}}{{with .Only}}<p class="text">Only the operator has for it: {{.}}</p>
 {{end}}{{if .Shared}}<p>The orchestrator can deal with this too. The first answer counts.</p>
 {{end}}{{if .Passes}}<p>The orchestrator can only pass this on. Somebody with the right manage answers it.</p>
-{{end}}{{if .Form}}<form class="reply" method="post"{{if .Form.Attach}} enctype="multipart/form-data"{{end}} action="{{.Form.Action}}"><input type="hidden" name="form" value="{{.Form.Token}}"><input type="hidden" name="what" value="{{.Form.What}}"><input type="hidden" name="about" value="{{.Form.About}}"><input type="hidden" name="for" value="{{.Form.For}}">
+{{end}}{{if .Form}}<div id="answer-{{.ID}}"><form class="reply" method="post"{{if .Form.Attach}} enctype="multipart/form-data"{{end}} action="{{.Form.Action}}"><input type="hidden" name="form" value="{{.Form.Token}}"><input type="hidden" name="what" value="{{.Form.What}}"><input type="hidden" name="about" value="{{.Form.About}}"><input type="hidden" name="for" value="{{.Form.For}}">
 {{if .Choices}}<fieldset aria-label="Options">{{range .Choices}}<label><input type="radio" name="option" value="{{.Answer}}"{{if .Recommended}} checked{{end}}> <span>{{template "option" .}}</span></label>
 {{end}}</fieldset>
 {{end}}{{template "follows" .}}<div class="field"><label for="reason-{{.ID}}">{{.Names}}</label> <small id="needed-{{.ID}}">{{.Needed}}</small>
 <textarea id="reason-{{.ID}}" name="reason" rows="2" aria-describedby="needed-{{.ID}}" required></textarea></div>
-{{with .Form.Attach}}{{template "attach" .}}{{end}}<p>{{range .Buttons}}{{if not .Closed}}<button type="submit"{{with .Answer}} name="answer" value="{{.}}"{{end}}{{if .Bare}} formnovalidate{{end}}>{{.Text}}</button> {{end}}{{end}}</p></form>
+{{with .Form.Attach}}{{template "attach" .}}{{end}}<p>{{range .Buttons}}{{if not .Closed}}<button type="submit"{{with .Answer}} name="answer" value="{{.}}"{{end}}{{if .Bare}} formnovalidate{{end}}>{{.Text}}</button> {{end}}{{end}}</p></form></div>
 {{else}}{{if .Choices}}<ul class="plain">{{range .Choices}}<li>{{template "option" .}}</li>{{end}}</ul>
 {{end}}{{template "follows" .}}{{end}}{{if .Who}}<p>Who can answer: {{range $i, $name := .Who}}{{if $i}}, {{end}}{{$name}}{{end}}</p>
 {{end}}{{if .Else}}<p>This cannot be answered here. A command at a terminal decides it:</p>
@@ -451,13 +467,13 @@
 {{with .Attach}}{{template "attach" .}}{{end}}{{end}}<p><button type="submit">Confirm</button> <button type="submit" formaction="{{.Action}}/back"{{if .Attach}} formenctype="application/x-www-form-urlencoded"{{end}}>Decline</button></p></form>{{end}}
 
 {{define "act"}}{{template "open" .}}
-{{template "way" .Way}}{{$page := .}}{{with .Asked}}{{template "title" .Says}}
+{{template "way" .}}{{$page := .}}{{with .Asked}}{{template "title" .Says}}
 <section class="panel"><p>{{.By}} {{if .Waiting}}proposes{{else}}asked{{end}} this{{if not .Waiting}} at {{template "time" .Made}}{{end}}. It {{template "state" .}}.</p>
 {{if and .Proposed (not .Waiting)}}<p>{{.Proposed}} proposed it.</p>{{end}}
 {{if and .Reason (ne .State "person")}}<p>Reason: {{.Reason}}</p>{{end}}{{template "came" .Came}}
 {{if .Item}}<p><a href="{{$page.Story .Item}}">{{$page.Title .Item}}</a></p>{{if or (eq .What "new") (eq .What "request") (eq .What "take")}}
 <p>{{$page.Awaits .Item}}</p>{{end}}{{else if $page.Known .About}}<p><a href="{{$page.Story .About}}">{{$page.Title .About}}</a></p>{{end}}
-{{with $page.Subject .}}{{template "fields" .}}{{end}}{{template "back" .}}</section>
+{{with $page.Subject .}}{{template "fields" .}}{{end}}{{if .Takes}}<div id="back">{{template "back" .}}</div>{{end}}</section>
 {{if and (eq .What "move") (eq .State "person")}}<section class="panel"><h2>Only a person may do this</h2>
 <p>No page moves a story. Whoever may do it runs <code>satelle move {{.About}} {{.To}}{{with .At}} --at {{.}}{{end}}</code> at a terminal.</p>
 {{with .Reason}}<p>Reason: {{.}}</p>
@@ -564,7 +580,7 @@
 {{template "close" .}}{{end}}
 
 {{define "story"}}{{template "open" .}}
-{{$page := .}}{{$content := .Content}}{{with .Content}}{{template "way" $page.Way}}{{template "title" (or .Item.Title .Item.ID)}}
+{{$page := .}}{{$content := .Content}}{{with .Content}}{{template "way" $page}}{{template "title" (or .Item.Title .Item.ID)}}
 {{template "stand" ($page.Stand .Item)}}
 {{if .Item.Ended}}<p class="over" role="status">{{.Kind}} ended at {{.Item.Step}}, {{template "time" .Item.Entered}}.</p>
 {{end}}{{$called := $page.Called .Item}}{{with $called}}<section class="panel"><h2>Action</h2>
@@ -597,7 +613,7 @@
 <label>Your words <textarea name="reason" rows="4" maxlength="100000" required></textarea></label>
 <p><button type="submit">Send</button></p></form></section>
 {{end}}{{with $page.Handed .Item}}<section class="panel"><h2>Commit handed in</h2>{{template "fields" .}}</section>
-{{end}}{{with $page.Talk .Item}}{{template "talk" .}}{{end}}{{with $page.Change .}}<section class="panel">{{if .Why}}<p class="quiet">{{.Why}}</p>{{else}}<details{{if .Posted}} open{{end}}><summary>Change it</summary>{{template "write" .}}</details>{{end}}</section>
+{{end}}{{with $page.Talk .Item}}{{template "talk" .}}{{end}}{{with $page.Change .}}<section class="panel">{{if .Why}}<p class="quiet">{{.Why}}</p>{{else}}<details{{if .Posted}} open{{end}}><summary>Change it</summary><span id="change"></span>{{template "write" .}}</details>{{end}}</section>
 {{end}}{{with .Item.Look}}<section class="panel"><h2>Last look</h2><dl class="fields">
 <dt>When</dt><dd>{{template "time" .At}}</dd>
 <dt>Answer</dt><dd>{{or .Answer "it could not be judged"}}</dd>

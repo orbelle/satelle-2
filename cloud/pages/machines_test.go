@@ -209,7 +209,7 @@ func TestAMachineIsRemovedOnlyByWhoeverManagesAndAfterAQuestion(t *testing.T) {
 	w.source.rights = []string{"see", "manage"}
 	list := "?in=" + url.QueryEscape("machines?days=7")
 	body := w.page(view + list)
-	link := regexp.MustCompile(`<a href="([^"]+)">Remove</a>`).FindStringSubmatch(body)
+	link := regexp.MustCompile(`<a href="([^"]+)">Remove</a>`).FindStringSubmatch(viewIn(body))
 	if link == nil || strings.Contains(body, act) {
 		t.Fatalf("the view has no link to the question, or a button that removes at once:\n%s", body)
 	}
