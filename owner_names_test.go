@@ -5,27 +5,26 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 	"testing"
 )
 
 var (
-	ownerName = regexp.MustCompile(`\bfly` + `\.dev\b|registry` + `\.fly\.io|\bsatelle` + `\.dev\b|satelle-` + `factory|orbelle/` + `satelle-server|bobmc` + `callan|\bnu` + `c\b|satelle-2-[a-z]+`)
-	secretUse = regexp.MustCompile(`\bsecrets\b`)
-	published = []string{"server", "hub", "worker", "images", "release"}
+	ownerName = regexp.MustCompile(`(?i)\bfly` + `\.dev\b|registry` + `\.fly\.io|\bsatelle` + `\.dev\b|satelle-` + `factory|orbelle/` + `satelle-server|bobm` + `callan|\bnu` + `c\b|satelle-2-[\w-]+`)
+	secretUse = regexp.MustCompile(`(?i)\bsecrets\b`)
+	published = regexp.MustCompile(`(?i)^satelle-2-(images|release|(server|hub|worker)(-([0-9a-f]{40}|built)?)?)$`)
 )
 
 const oldPost = "moving-satelle-server-under-satelle-" + "factory"
 
 func ownerSetup(name, text string) (found []string) {
 	for _, named := range ownerName.FindAllString(strings.ReplaceAll(name+"\n"+text, oldPost, ""), -1) {
-		if kind, ok := strings.CutPrefix(named, "satelle-2-"); !ok || !slices.Contains(published, kind) {
+		if !published.MatchString(named) {
 			found = append(found, named)
 		}
 	}
 	if strings.HasPrefix(name, ".github/") {
-		found = append(found, secretUse.FindAllString(executableYAML(text), -1)...)
+		found = append(found, secretUse.FindAllString(text, -1)...)
 	}
 	return found
 }
@@ -63,13 +62,18 @@ func TestTheCheckFindsANameOfTheOwnerAndASecretAndSparesOtherText(t *testing.T) 
 		{"x.md", "https://v2.satelle" + ".dev/f/"},
 		{"x.md", "satelle-" + "factory lists it"},
 		{"x.css", "orbelle/" + "satelle-server"},
-		{"x_test.go", "omarchy-bobmc" + "callan-home"},
+		{"x_test.go", "omarchy-bobm" + "callan-home"},
 		{"x.md", "--machine nu" + "c"},
 		{"x.md", "satelle-2-" + "infra owns it"},
+		{"x.md", "satelle-2-server-" + "prod"},
+		{"x.md", "satelle-2-hub-" + "staging.example"},
+		{"x.md", "SATELLE-" + "FACTORY on Fl" + "y.dev"},
 		{"satelle-2-" + "remotes.md", ""},
 		{workflow, "TOKEN: ${{ secrets.TOKEN }}"},
 		{workflow, "TOKEN: ${{ secrets['TOKEN'] }}"},
 		{workflow, "    secrets: inherit"},
+		{workflow, "TOKEN: ${{ SECRETS.TOKEN }}"},
+		{workflow, "if: contains(github.ref, ' #') && secrets.TOKEN != ''"},
 	} {
 		if len(ownerSetup(c.name, c.text)) == 0 {
 			t.Errorf("the check passes %q in %s", c.text, c.name)
@@ -77,6 +81,7 @@ func TestTheCheckFindsANameOfTheOwnerAndASecretAndSparesOtherText(t *testing.T) 
 	}
 	for _, c := range []struct{ name, text string }{
 		{"x.md", "satelle-2-server:COMMIT, satelle-2-hub and ghcr.io/orbelle/satelle-2-worker"},
+		{"x.md", "satelle-2-server-" + strings.Repeat("0a", 20) + ".oci.tar and satelle-2-worker-$COMMIT.oci.tar"},
 		{"x.md", "https://github.com/orbelle/satelle-2/releases"},
 		{"x.md", "https://satelle.example and the secrets of the server"},
 		{"cloud/blog/posts/" + oldPost + ".md", "/blog/" + oldPost},
