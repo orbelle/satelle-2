@@ -27,6 +27,7 @@ func TestEachProgramIsStartedWithThesePermissions(t *testing.T) {
 	writes := session{id: "ID", dir: "/work", prompt: "PROMPT", file: "/session/prompt.md", writes: []string{"src/**"}}
 	judges := reads
 	judges.reads = []string{"/opt/satelle story show ", "/opt/satelle log "}
+	judges.notes = []string{"/opt/satelle finding new found ", "/opt/satelle finding new unchecked "}
 	finding := func(allowed, denied, folders string) string {
 		program, err := os.Executable()
 		must(t, err)
@@ -59,7 +60,7 @@ func TestEachProgramIsStartedWithThesePermissions(t *testing.T) {
 			"--permission-mode", "dontAsk", "--permission-prompts", "none", "--setting-sources", "", "--strict-mcp-config", "--disable-slash-commands",
 			"--json-schema", verdictSchema, "--tools", "Read,Glob,Grep,Bash", "--add-dir", "/facts", "--add-dir", "/came/with",
 			"--settings", `{"hooks":{"PreToolUse":[{"hooks":[{"command":"/opt/satelle may-run /opt/satelle || exit 2","onFailure":"block","type":"command"}],"matcher":"Bash"}]}}`,
-			"--allowedTools", "Bash(/opt/satelle story show *)", "Bash(/opt/satelle log *)"}},
+			"--allowedTools", "Bash(/opt/satelle story show *)", "Bash(/opt/satelle log *)", "Bash(/opt/satelle finding new found *)", "Bash(/opt/satelle finding new unchecked *)"}},
 		{"grok", works, []string{"--cwd", "/work", "--session-id", "ID", "--model", "MODEL", "--reasoning-effort", "LEVEL", "--output-format", "streaming-messages-json",
 			"--permission-mode", "auto", "--no-subagents", "--no-memory", "--no-plan", "--disable-web-search", "--verbatim",
 			"--tools", "read_file,grep,list_dir,search_replace,write,run_terminal_cmd",
@@ -663,14 +664,14 @@ func grokRules(t *testing.T, s session) (allows, denies func(line string) bool) 
 	}
 }
 
-func TestAReviewerRunsNothingButTheTwoCommandsThatReadTheLedger(t *testing.T) {
+func TestAReviewerRunsNothingButTheCommandsForTheLedger(t *testing.T) {
 	here, err := os.Executable()
 	must(t, err)
 	const released = "/home/ann/satelle-2/bin/satelle"
 	given := func(program string) session {
-		reads, err := ledgerReads(program)
+		reads, notes, err := ledgerCommands(program)
 		must(t, err)
-		return session{id: "ID", dir: "/work", file: "/session/prompt.md", reads: reads}
+		return session{id: "ID", dir: "/work", file: "/session/prompt.md", reads: reads, notes: notes}
 	}
 	args := claude.args(given(here))
 	var settings struct {
@@ -695,8 +696,15 @@ func TestAReviewerRunsNothingButTheTwoCommandsThatReadTheLedger(t *testing.T) {
 	grokAllows, grokDenies := grokRules(t, given(released))
 	agyAllows, agyDenies := agyRules(t, given(here))
 	each := []string{"PROGRAM log", "PROGRAM story show"}
+	writes := []string{"PROGRAM finding new found", "PROGRAM finding new unchecked"}
+	var runs []string
 	for _, line := range each {
-		line += " sto_1a2b3c4d"
+		runs = append(runs, line+" sto_1a2b3c4d")
+	}
+	for _, line := range writes {
+		runs = append(runs, line+" 'one'", line+" 'two words, at a/b.go:12 (AC1)'")
+	}
+	for _, line := range runs {
 		own, theirs := strings.ReplaceAll(line, "PROGRAM", here), strings.ReplaceAll(line, "PROGRAM", released)
 		if code := judged(own); code != 0 {
 			t.Errorf("the hook of claude ends with %d for %q", code, own)
@@ -712,11 +720,23 @@ func TestAReviewerRunsNothingButTheTwoCommandsThatReadTheLedger(t *testing.T) {
 	}
 	unnamed := []string{"PROGRAM"}
 	refused := []string{"cat x", "ls", "/bin/ls", "pwd", "git log", "mkdir x", "PROGRAM move sto_1 done", "PROGRAM answer sto_1 owner yes sure", "PROGRAM apply", "PROGRAM raise limit x",
+		"PROGRAM hold sto_1 later", "PROGRAM story revise sto_1 x", "PROGRAM reply 1 done", "PROGRAM action pass 1 good", "PROGRAM setting max_stories=9 more", "PROGRAM finding ls", "PROGRAM finding new wish 'one'",
 		"PROGRAM story new x", "PROGRAM story ls", "PROGRAM logs sto_1", "PROGRAM-server log sto_1"}
 	for _, line := range each {
 		unnamed = append(unnamed, line, line+" ")
 		one := line + " sto_1"
-		for _, after := range []string{"  sto_1", " --json", " -x", " --json sto_1", " sto_1 --json", " sto_1 sto_2", " sto_1 ", " sto_1\n", " sto_1\t"} {
+		for _, after := range []string{"  sto_1", " --json", " -x", " --json sto_1", " sto_1 --json", " sto_1 sto_2", " sto_1 ", " sto_1\n", " sto_1\t", " 'sto_1'", " sto_1''"} {
+			refused = append(refused, line+after)
+		}
+		for _, after := range []string{"; ls", " && ls", " | sh", " & ls", "\nls", " > x", "$(ls)", "`ls`"} {
+			refused = append(refused, one+after)
+		}
+		refused = append(refused, "timeout 5 "+one, "env "+one, "A=b "+one, "ls; "+one)
+	}
+	for _, line := range writes {
+		unnamed = append(unnamed, line, line+" ", line+" '", line+" 'one", line+" 'one' two", line+" 'one'two", line+" 'one' ")
+		one := line + " 'one'"
+		for _, after := range []string{" ''", " 'one' 'two'", " 'one''two'", " 'one\ntwo'", " one", " \"one\"", "  'one'", " --json 'one'", " 'one' -x"} {
 			refused = append(refused, line+after)
 		}
 		for _, after := range []string{"; ls", " && ls", " | sh", " & ls", "\nls", " > x", "$(ls)", "`ls`"} {
@@ -747,24 +767,25 @@ func TestAReviewerRunsNothingButTheTwoCommandsThatReadTheLedger(t *testing.T) {
 			t.Errorf("the hook of claude ends with %d for the input %q", code, input)
 		}
 	}
-	_, err = ledgerReads("/the work/satelle")
+	_, _, err = ledgerCommands("/the work/satelle")
 	holds(t, err, `the path "/the work/satelle" of satelle`)
 }
 
 func TestAgyRunsNothingButOneListingOrSearchAlone(t *testing.T) {
 	program, err := os.Executable()
 	must(t, err)
-	both, err := ledgerReads(program)
+	reads, notes, err := ledgerCommands(program)
 	must(t, err)
 	find := "PATH= " + program + " find /session /the%20%24%28work%29 -- "
 	list := find + "list ."
-	for _, reads := range [][]string{nil, both} {
-		allows, denies := agyRules(t, session{dir: "/the $(work)", file: "/session/prompt.md", reads: reads})
+	for _, s := range []session{{}, {reads: reads, notes: notes}} {
+		s.dir, s.file = "/the $(work)", "/session/prompt.md"
+		allows, denies := agyRules(t, s)
 		may := func(action, line string) bool { return allows(action, line) && !denies(action, line) }
 		for _, action := range []string{"command", "unsandboxed"} {
 			for _, line := range []string{list, find + "list 'a b'", find + `search 'x;$(y)|"z" && \bw' .`, find + "search 'a' 'b c'"} {
 				if !may(action, line) {
-					t.Errorf("%s may not run %s, with %q", action, line, reads)
+					t.Errorf("%s may not run %s, with %q", action, line, s.reads)
 				}
 			}
 			for _, line := range []string{
@@ -774,7 +795,7 @@ func TestAgyRunsNothingButOneListingOrSearchAlone(t *testing.T) {
 				strings.Replace(list, "/session", "/", 1), strings.TrimSuffix(find, " "), "pwd", "PATH=",
 			} {
 				if !denies(action, line) {
-					t.Errorf("%s is not refused %q, with %q", action, line, reads)
+					t.Errorf("%s is not refused %q, with %q", action, line, s.reads)
 				}
 			}
 		}

@@ -713,7 +713,7 @@ A gate is one of `command`, `review` with `agents`, `person`, or `ask` with `ans
 | `gates.NAME.agents` | The agents that read. |
 | `gates.NAME.evidence` | The results that the reader is given, each as `steps.NAME` or `gates.NAME`. `steps.NAME` is the last result of the step's own work, without that of its gates. `gates.NAME` is the last result of that gate, at whichever step it ran, from each of its agents. The section Evidence of the prompt then holds these and no others, and with `[]` there is no such section. The reason of the last move is not told either. For the gate of a route, the reason given with the asked move still is. Without the key the reader is given the reason of the last move, and the last result of every step and gate. Every workflow that uses the gate must have the steps and gates named. Only for a gate with `review`. A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
 | `gates.NAME.criteria` | With `true`, each reader judges each criterion of the text. See "A verdict for each criterion". Only for a gate with `review`, and not for one with `room` nor for the one that `look.gate` names. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
-| `gates.NAME.satelle` | With `true`, each reader may run `satelle story show ID` and `satelle log ID` for any item of the factory, and no other command, apart from the two of `agy` that find files. The facts of its session name both. The reader can then see results that `evidence` leaves out. Only for a gate with `review`, and without the key the reader gets no such command. With `claude` it needs version 2.1.295 of that program or later. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
+| `gates.NAME.satelle` | With `true`, each reader may run `satelle story show ID` and `satelle log ID` for any item of the factory, and `satelle finding new found TEXT` and `satelle finding new unchecked TEXT` for the item that it judges. It may run no other command, apart from the two of `agy` that find files. The facts of its session name all four. The reader can then see results that `evidence` leaves out. Only for a gate with `review`, and without the key the reader gets no such command. With `claude` it needs version 2.1.295 of that program or later. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `gates.NAME.combine` | With more than one agent, how many must pass: `all`, `any` or `majority`. |
 | `gates.NAME.other_family` | The reader's model must be of another family than those that did the work. |
 | `gates.NAME.person` | The person or role that answers. |
@@ -2124,6 +2124,24 @@ ID of the action. The work of the agent goes on:
 It is about the item that the agent works on. See [What holds the factory back](RUN.md#what-holds-the-factory-back). An
 agent that may run only listed scripts needs one in `steps.NAME.commands` that calls it. A script of a step or gate that
 Satelle runs itself may not raise one.
+
+The reader of a gate with [`satelle`](#gates) may also run `satelle finding new`, once for each thing:
+
+```sh
+satelle finding new found 'AC2 has no test'
+satelle finding new unchecked 'The page was not opened in a browser'
+```
+
+- Each is an entry of its own in the ledger, with its kind, the text, the agent, the gate, the session and the revision that
+  is judged. `satelle story show` and `satelle log` show it. A known secret in the text is hidden.
+- It works from any machine, and the prime makes the record. It refuses the entry unless that session runs a review of
+  that item at that moment, and takes the gate and the revision from that review.
+- The same text of the same kind from one session is one entry, and gives the same number again.
+- An entry changes neither the verdict nor the step of the item, and is no action for anybody.
+- When no prime answers within two minutes, the command ends with 75 and nothing is kept for later.
+- The facts of the session give the command with the whole path of the program, and only that form runs. The text is in
+  single quotes on one line, and the facts name the characters that it may not hold.
+- The server and every machine need a release that knows the command. With an older one it fails, and the review goes on.
 
 The script of a step may run `"$SATELLE" story new FILE`, which prints the ID, and `"$SATELLE" story revise ID FILE`.
 With `"$SATELLE" request` it [asks in plain words](RUN.md#ask-for-something-in-plain-words). All of them work in
