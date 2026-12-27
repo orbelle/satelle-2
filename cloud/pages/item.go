@@ -4,44 +4,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
-	"github.com/orbelle/satelle/v2/ledger"
 )
 
-type FoundItem struct {
-	Factories []ItemIn `json:"factories"`
-	Only      string   `json:"only,omitempty"`
-	Unread    []string `json:"unread,omitempty"`
-	Says      string   `json:"says"`
-}
-
-type ItemIn struct {
-	Factory string         `json:"factory"`
-	Title   string         `json:"title"`
-	Text    string         `json:"text"`
-	Step    string         `json:"step"`
-	Results []ItemResult   `json:"results,omitempty"`
-	Log     []ledger.Event `json:"log,omitempty"`
-	LeftOut string         `json:"left_out,omitempty"`
-}
-
-type ItemResult struct {
-	Gate     string    `json:"gate"`
-	JudgedBy string    `json:"judged_by"`
-	Verdict  string    `json:"verdict"`
-	Reason   string    `json:"reason"`
-	At       time.Time `json:"at"`
-}
-
-func (h *Pages) Item(ctx context.Context, id string, fails func(factory string, err error)) ([]ItemIn, error) {
+func (h *Pages) Item(ctx context.Context, id string, fails func(factory string, err error)) ([]cloud.ItemIn, error) {
 	list, err := h.source.Factories(ctx)
 	if err != nil {
 		return nil, err
 	}
-	found := []ItemIn{}
+	found := []cloud.ItemIn{}
 	for _, f := range list {
 		access := h.source.Access(ctx, f.ID)
 		if !access.May(engine.RightFollow) {
@@ -53,7 +26,7 @@ func (h *Pages) Item(ctx context.Context, id string, fails func(factory string, 
 			if it == nil || !sees && !it.RaisedBy(h.who(ctx, f.ID)) {
 				return Answer{}, nil
 			}
-			in := ItemIn{Factory: f.ID, Title: it.Title, Text: it.Text, Step: it.Step}
+			in := cloud.ItemIn{Factory: f.ID, Title: it.Title, Text: it.Text, Step: it.Step}
 			if !sees {
 				in.LeftOut = fmt.Sprintf("the results and the log: they need the right %s in this factory", engine.RightSee)
 				found = append(found, in)
@@ -64,7 +37,7 @@ func (h *Pages) Item(ctx context.Context, id string, fails func(factory string, 
 				return Answer{}, err
 			}
 			for _, g := range t.Gates {
-				in.Results = append(in.Results, ItemResult{Gate: g.Name, JudgedBy: g.Who, Verdict: g.Verdict, Reason: g.Reason, At: g.At.UTC()})
+				in.Results = append(in.Results, cloud.ItemResult{Gate: g.Name, JudgedBy: g.Who, Verdict: g.Verdict, Reason: g.Reason, At: g.At.UTC()})
 			}
 			in.Log = k.log[id]
 			found = append(found, in)

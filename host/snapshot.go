@@ -289,8 +289,6 @@ func (r *snapshot) write(path string, anew bool, kept *engine.Kept, aside []byte
 	return tx.Commit()
 }
 
-func (f *Factory) Item(id string) (engine.Item, error) { return f.item(id) }
-
 func (f *Factory) Close() error {
 	if f.reads != nil {
 		f.keepState()

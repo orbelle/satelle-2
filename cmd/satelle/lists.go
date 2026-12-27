@@ -205,9 +205,12 @@ func (c call) storyShow(f *host.Factory) error {
 	if err := mayRead(f, c.args[0]); err != nil {
 		return err
 	}
-	it, err := f.Item(c.args[0])
+	it, found, err := f.Book.Item(c.args[0])
 	if err != nil {
 		return err
+	}
+	if !found {
+		return c.elsewhere(f, c.args[0], call.storyIn)
 	}
 	events, err := f.Log(it.ID)
 	if err != nil {
@@ -1362,7 +1365,7 @@ func (c call) log(f *host.Factory) error {
 		return err
 	}
 	if id != "" && len(events) == 0 {
-		return fmt.Errorf("there is no item %s", id)
+		return c.elsewhere(f, id, call.logIn)
 	}
 	if c.json {
 		return c.encode(entries(events))

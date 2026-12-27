@@ -23,7 +23,7 @@ func (w *trial) saysAll(f *Factory) map[string]any {
 	must(w.t, err)
 	told := map[string]any{"status": string(text)}
 	for _, it := range f.Items() {
-		whole, err := f.Item(it.ID)
+		whole, err := f.item(it.ID)
 		must(w.t, err)
 		log, err := f.Log(it.ID)
 		must(w.t, err)
@@ -79,7 +79,7 @@ func newKept(t *testing.T) *trial {
 	w := newGated(t)
 	w.gated("sto_open", "host 1", 1)
 	w.gated("sto_over", "host 1", 2)
-	it, err := w.Item("sto_over")
+	it, err := w.item("sto_over")
 	must(t, err)
 	for _, open := range it.Open {
 		r := open.Answer(engine.Passed, "good")

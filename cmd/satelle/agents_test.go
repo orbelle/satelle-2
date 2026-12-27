@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/host"
 )
@@ -120,11 +121,27 @@ func TestAReviewerReadsTheItemItJudgesAndAnotherOneWithTheCommandsItIsTold(t *te
 			t.Parallel()
 			w := newWorld(t, "agents.toml", `program = "grok"`, `program = "`+reviewer+`"`,
 				"workflows/factory.toml", `review = "plan-review"`, "review = \"plan-review\"\nsatelle = true")
+			server := newCloud(t)
+			server.items["sto_far"] = cloud.FoundItem{Factories: []cloud.ItemIn{farItem("north")}}
+			w.ok("login", server.URL)
+			w.ok("join", "--as", "lead", "--no-service")
+			signIns, err := filepath.Glob(filepath.Join(w.stage, ".config/satelle/sign-ins/*.json"))
+			w.must(err)
+			if len(signIns) != 1 {
+				t.Fatalf("the machine keeps the sign-ins %q", signIns)
+			}
+			var signIn struct{ Token string }
+			data, err := os.ReadFile(signIns[0])
+			w.must(err)
+			w.must(json.Unmarshal(data, &signIn))
+			if signIn.Token == "" {
+				t.Fatal("the machine keeps no token")
+			}
 			w.env = append(w.env, variable+"="+private)
 			first := w.story("Part first", part("first", "2", "2"))
 			w.serve()
 			w.at("done", first)
-			second := w.story("Part second", part("second", "2", "2")+"\nreads "+first+" sto_none")
+			second := w.story("Part second", part("second", "2", "2")+"\nreads "+first+" sto_far sto_none")
 			w.at("done", second)
 			w.stop()
 			for read, holds := range map[string][]string{
@@ -132,15 +149,20 @@ func TestAReviewerReadsTheItemItJudgesAndAnotherOneWithTheCommandsItIsTold(t *te
 				first + "-log":   {"plan-review finds nothing wrong", "finished unit passed", "ended with 0\n"},
 				second + "-show": {"The child needs the part second.", "plan is done", "finished story-shape passed", "ended with 0\n"},
 				second + "-log":  {"plan is done", "finished story-shape passed", "ended with 0\n"},
-				"sto_none-show":  {"there is no item sto_none\nended with 1\n"},
-				"sto_none-log":   {"there is no item sto_none\nended with 1\n"},
+				"sto_far-show":   {"north", "Ode to rain", "It pours.", "it is worthy", "raised for the rain", "ended with 0\n"},
+				"sto_far-log":    {"north", "Ode to rain", "raised for the rain", "ended with 0\n"},
+				"sto_none-show":  {"there is no item sto_none in this factory, nor in another one", "ended with 1\n"},
+				"sto_none-log":   {"there is no item sto_none in this factory, nor in another one", "ended with 1\n"},
 			} {
 				said := w.read("read-" + second + "-" + read)
 				for _, want := range holds {
-					if !strings.Contains(said, want) {
-						t.Errorf("what the reviewer read of %s does not hold %q:\n%s", read, want, said)
+					if !strings.Contains(said, want) || strings.Contains(said, signIn.Token) {
+						t.Errorf("what the reviewer read of %s holds the sign-in, or does not hold %q:\n%s", read, want, said)
 					}
 				}
+			}
+			if log := w.ok("log", "--json"); strings.Contains(log, signIn.Token) || strings.Contains(log, "Ode to rain") {
+				t.Errorf("the ledger holds the sign-in, or the item of another factory:\n%s", log)
 			}
 			logged, environments := false, 0
 			for _, dir := range []string{w.path("runtime/sessions"), filepath.Join(w.stage, "sessions")} {
@@ -149,7 +171,7 @@ func TestAReviewerReadsTheItemItJudgesAndAnotherOneWithTheCommandsItIsTold(t *te
 						return err
 					}
 					data, err := os.ReadFile(path)
-					if bytes.Contains(data, []byte(variable)) || bytes.Contains(data, []byte(private)) {
+					if bytes.Contains(data, []byte(variable)) || bytes.Contains(data, []byte(private)) || bytes.Contains(data, []byte(signIn.Token)) {
 						t.Errorf("%s holds the sign-in", path)
 					}
 					logged = logged || d.Name() == "output.log" && bytes.Contains(data, []byte("there is no item sto_none"))
