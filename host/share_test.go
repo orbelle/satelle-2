@@ -2698,7 +2698,7 @@ func TestWhatOnlyABalancedMachineMayDoGoesThereBesideAFreeDedicatedOne(t *testin
 func TestServeStartsAndStopsNoMachineHoweverLongWorkWaits(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
-	fl := s.fleet(1, somebody, nil, map[string]string{"hire": "echo \"$SATELLE_REMOTE\" >> $stage/hired\n"})
+	fl := s.fleet(1, somebody, map[string]string{"small.toml": twoSteps, "rules.toml": seen}, map[string]string{"hold": hold, "look": "true\n", "hire": "echo \"$SATELLE_REMOTE\" >> $stage/hired\n"})
 	a := fl.hosts[0]
 	var set engine.Set
 	a.Book.View(func(applied engine.Applied, _ engine.State) { set = *applied.Sets[applied.Current] })
@@ -2712,10 +2712,15 @@ func TestServeStartsAndStopsNoMachineHoweverLongWorkWaits(t *testing.T) {
 	must(t, a.Book.EndRemote("rem_ending", engine.Ending{Reason: "it had no work"}, satelle))
 	a.put(map[string]string{remotesFile: oldRemotes, "workflows/heavy.toml": "name = \"heavy\"\nstart = \"first\"\n[steps.first]\ncommand = \"small\"\nlabels = [\"heavy\"]\npass = \"last\"\n[steps.last]\nend = true\n"})
 	must(t, a.Book.Create("sto_heavy", engine.Created{Title: "heavy", Repository: "child", Workflow: "heavy"}, ann))
-	a.raise("sto_plain")
-	a.until("the work without a label is done", func() bool { return a.ended("sto_plain") })
 	a.waits("sto_heavy", "waits for a machine with the label heavy")
-	a.until("the work with the label waits for long", func() bool { return a.waitsSince("sto_heavy", 3*time.Second) })
+	a.raise("sto_1")
+	a.until("the only machine is full", a.started("sto_1"))
+	a.raise("sto_2")
+	a.lists("sto_2", func(s Status) []Line { return s.Places }, "works on 1 of 1 items")
+	for _, id := range []string{"sto_heavy", "sto_2"} {
+		a.until(id+" waits for long", func() bool { return a.waitsSince(id, 3*time.Second) })
+	}
+	fl.open("sto_1", "sto_2")
 	if hired, err := os.ReadFile(filepath.Join(fl.stage, "hired")); err == nil {
 		t.Errorf("a script of remotes.toml ran for %s", hired)
 	}

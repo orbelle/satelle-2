@@ -195,9 +195,27 @@ func TestALedgerWithRemotesFromBeforeIsReadAndOnlyTheLogStillShowsThem(t *testin
 	w.must(f.Book.StartRemote("rem_1", "far", "work waits", satelle))
 	w.must(f.Book.JoinRemote("rem_1", "host 7", satelle))
 	w.must(f.Book.EndRemote("rem_1", engine.Ending{Reason: "it had no work"}, satelle))
+	w.must(f.Book.RemoteFault("rem_1", "the provider is down", satelle))
 	w.must(f.Book.RemoteEnded("rem_1", satelle))
 	w.must(f.Book.StartRemote("rem_2", "far", "more work waits", satelle))
+	w.must(f.Book.JoinRemote("rem_2", "host 8", satelle))
 	w.must(f.Book.SwitchRemotes(false, "too dear", person))
+	w.must(f.Close())
+	store, err := host.OpenStore(w.path("runtime/ledger.db"))
+	w.must(err)
+	events, err := store.Read(0)
+	w.must(err)
+	last := events[len(events)-1]
+	w.must(store.Append(ledger.Append(events, ledger.Event{At: last.At, Host: last.Host, Actor: satelle.Name, ActorKind: satelle.Kind, Subject: "rem_2", Station: "far", Operation: engine.OpRemoteLooked, Evidence: `{"Gate":7}`})[len(events):]))
+	w.must(store.Close())
+	f, err = host.Open(w.factory)
+	w.must(err)
+	f.Book.View(func(_ engine.Applied, state engine.State) {
+		one, two := state.Remotes["rem_1"], state.Remotes["rem_2"]
+		if one == nil || two == nil || one.Fault != "the provider is down" || one.Ended.IsZero() || !slices.Equal(two.Took, []uint64{7}) || !two.Ended.IsZero() {
+			t.Errorf("the ledger is read as %+v and %+v", one, two)
+		}
+	})
 	w.must(f.Close())
 	for _, change := range []string{"remotes.far.on=true", "remotes.far.on=", "remotes.far.limit=1", "remotes.far.limit="} {
 		key, _, _ := strings.Cut(change, "=")
@@ -209,7 +227,7 @@ func TestALedgerWithRemotesFromBeforeIsReadAndOnlyTheLogStillShowsThem(t *testin
 		}
 	}
 	log := w.ok("log")
-	for _, want := range []string{`remote\.started .*work waits`, `remote\.joined\b`, `remote\.ending .*it had no work`, `remote\.ended `, `remote\.switched .*too dear`, `running\.taken .*remotes\.far\.limit from not set to 2`} {
+	for _, want := range []string{`remote\.started .*work waits`, `remote\.joined\b`, `remote\.ending .*it had no work`, `remote\.fault .*the provider is down`, `rem_2 .*remote\.looked`, `remote\.ended `, `remote\.switched .*too dear`, `running\.taken .*remotes\.far\.limit from not set to 2`} {
 		if !regexp.MustCompile(want).MatchString(log) {
 			t.Errorf("the log does not show %q:\n%s", want, log)
 		}
