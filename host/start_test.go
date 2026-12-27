@@ -172,16 +172,20 @@ func TestAContainerSignedInOnlyForWorkSaysThatItCannotLeadAndDoesNotJoin(t *test
 	}
 }
 
+const unended = "its machine check has not ended"
+
+var unendedGate = engine.Action{Item: "sto_1", Step: "first", Gate: "seen", Kind: engine.KindCommand, Command: "look"}
+
+func answersLate(t *testing.T, model string) (agents string, holdsUp, answers func()) {
+	held := filepath.Join(os.Getenv("STAGE"), "hold", model)
+	t.Cleanup(func() { os.Remove(held) })
+	return strings.Replace(coder, "model = \"coder\"", "model = \""+model+"\"", 1), func() { write(t, held, "") }, func() { must(t, os.Remove(held)) }
+}
+
 func TestNothingIsTakenBeforeTheFirstChecksHaveEnded(t *testing.T) {
-	const waits = "its machine check has not ended"
-	slow := map[string]string{agentsFile: strings.Replace(coder, "model = \"coder\"", "model = \"slow-to-answer\"", 1), "workflows/rules.toml": seen, "scripts/look": "#!/bin/sh\n",
+	agents, holdsUp, answers := answersLate(t, "slow-to-answer")
+	slow := map[string]string{agentsFile: agents, "workflows/rules.toml": seen, "scripts/look": "#!/bin/sh\n",
 		"workflows/small.toml": strings.Replace(oneStep, "pass =", "gates = [\"seen\"]\npass =", 1)}
-	held := filepath.Join(os.Getenv("STAGE"), "hold", "slow-to-answer")
-	holdsUp := func(t *testing.T) {
-		write(t, held, "")
-		t.Cleanup(func() { os.Remove(held) })
-	}
-	gate := engine.Action{Item: "sto_1", Step: "first", Gate: "seen", Kind: engine.KindCommand, Command: "look"}
 	for name, starts := range map[string]func(*testing.T) *member{
 		"a script started it": func(t *testing.T) *member {
 			m := newSite(t, cloudtest.Migrated(t)).lone(slow, begun{})
@@ -192,42 +196,44 @@ func TestNothingIsTakenBeforeTheFirstChecksHaveEnded(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			atHome(t)
-			holdsUp(t)
+			holdsUp()
 			m := starts(t)
 			m.serve()
 			m.raise("sto_1")
-			m.waits("sto_1", waits)
+			m.waits("sto_1", unended)
 			var o offer
 			must(t, json.Unmarshal(m.offer(t.Context()), &o))
 			if o.Items != 0 || len(m.did("sto_1", engine.OpStarted)) != 0 {
 				t.Errorf("AC4: before its checks have ended it offers %d places, or has started work", o.Items)
 			}
-			if who, why, _ := m.assign(t.Context(), gate); who != "" || !strings.HasSuffix(why, waits) {
+			if who, why, _ := m.assign(t.Context(), unendedGate); who != "" || !strings.HasSuffix(why, unended) {
 				t.Errorf("a gate is given to %q: %s", who, why)
 			}
-			must(t, os.Remove(held))
+			answers()
 			m.until("it works", func() bool { return m.ended("sto_1") })
 		})
 	}
-	t.Run("it joins", func(t *testing.T) {
-		atHome(t)
-		fl := newSite(t, cloudtest.Migrated(t)).fleet(1, "", map[string]string{"small.toml": twoSteps, "rules.toml": seen, "../" + agentsFile: slow[agentsFile]}, map[string]string{"hold": hold, "look": "true\n"})
-		a := fl.hosts[0]
-		a.until("the check of the first one passes", func() bool { return a.checkNow().State == cloud.CheckPassed })
-		a.raise("sto_1")
-		a.until("the first one is full", a.started("sto_1"))
-		holdsUp(t)
-		b := fl.comesFrom("", fl.bare, false)
-		a.raise("sto_2")
-		a.lists("sto_2", func(s Status) []Line { return s.Places }, waits)
-		joins := a.role.known()[slices.IndexFunc(a.role.known(), func(h cloud.Host) bool { return !h.This })]
-		if why, _ := a.unfit(t.Context(), joins, gate, "child", a.held()[joins.Worker()]); why != waits || a.runs("sto_2") != "" {
-			t.Errorf("it is given a step, or a gate waits because %q", why)
-		}
-		must(t, os.Remove(held))
-		a.until("the one that joined works", func() bool { return a.runs("sto_2") == "host 2" })
-		b.stop()
-	})
+}
+
+func TestAMachineThatJoinsGetsNoWorkBeforeItsFirstCheckHasEnded(t *testing.T) {
+	t.Parallel()
+	agents, holdsUp, answers := answersLate(t, "slow-to-join")
+	fl := newSite(t, cloudtest.Migrated(t)).fleet(1, "", map[string]string{"small.toml": twoSteps, "rules.toml": seen, "../" + agentsFile: agents}, map[string]string{"hold": hold, "look": "true\n"})
+	a := fl.hosts[0]
+	a.until("the check of the first one passes", func() bool { return a.checkNow().State == cloud.CheckPassed })
+	a.raise("sto_1")
+	a.until("the first one is full", a.started("sto_1"))
+	holdsUp()
+	b := fl.comesFrom("", fl.bare, false)
+	a.raise("sto_2")
+	a.lists("sto_2", func(s Status) []Line { return s.Places }, unended)
+	joins := a.role.known()[slices.IndexFunc(a.role.known(), func(h cloud.Host) bool { return !h.This })]
+	if why, _ := a.unfit(t.Context(), joins, unendedGate, "child", a.held()[joins.Worker()]); why != unended || a.runs("sto_2") != "" {
+		t.Errorf("it is given a step, or a gate waits because %q", why)
+	}
+	answers()
+	a.until("the one that joined works", func() bool { return a.runs("sto_2") == "host 2" })
+	b.stop()
 }
 
 func TestAMissingToolKeepsAllWorkAwayUntilItIsThere(t *testing.T) {
