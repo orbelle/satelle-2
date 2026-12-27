@@ -3,10 +3,12 @@ package pages_test
 import (
 	"fmt"
 	"html"
+	"net/http"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -16,6 +18,27 @@ import (
 )
 
 var aTool = regexp.MustCompile(`(?s)<a href="([^"]*)"(?: aria-label="([^"]*)")?>(.*?)</a>`)
+
+var formOf = map[string]string{
+	"Answer":                   `<button type="submit" name="answer"`,
+	"Message the orchestrator": `name="what" value="tell"`,
+	"Write to whoever asked":   `name="what" value="message"`,
+	"Decline":                  `name="what" value="decline"`,
+	"Change it":                `<input name="title"`,
+	"Contributors":             `name="to" value="add"`,
+	"Take back":                `>Take back</button>`,
+	"Clear":                    `>Clear</button>`,
+	"Start":                    `value="start"`,
+	"Start: audit":             `>Start schedule audit</button>`,
+	"Put on hold: audit":       `>Hold schedule audit</button>`,
+	"Start: dust":              `>Start schedule dust on nuc</button>`,
+	"Put on hold":              `>Hold schedule dust</button>`,
+	"Take off hold":            `>Unhold schedule dust</button>`,
+	"Take off hold: dust":      `>Unhold schedule dust</button>`,
+	"Change the settings":      `name="what" value="setting"`,
+	"Remove":                   `>Remove home</button>`,
+	"Stop listening":           `>Stop listening</button>`,
+}
 
 func toolsIn(body string) (row, menu []string, leads map[string]string) {
 	nav, leads := between(body, `<nav class="to-items"`, "</nav>"), map[string]string{}
@@ -42,6 +65,12 @@ func TestAnOpenedItemHasTheButtonsOfItsTypeForWhoeverHasTheForms(t *testing.T) {
 	_, err := w.book.Ask("sto_mail", errand, keeper)
 	w.must(err)
 	sweeps.must(sweeps.book.HoldSchedule("dust", "no broom", keeper))
+	mends := newWorld(t)
+	mends.finds(away(), spent(), lacking())
+	action := func(key string) string { return fmt.Sprintf("%s/%d", needs, mends.numberOf(key)) }
+	ended, cleared, blocker := action(noServe), action(atLimit), action(noQuill)
+	mends.clears("ann", mends.rowAt(atLimit))
+	mends.finds(spent(), lacking())
 
 	const answer, message, change, contributors = "Answer", "Message the orchestrator", "Change it", "Contributors"
 	for _, c := range []struct {
@@ -60,6 +89,9 @@ func TestAnOpenedItemHasTheButtonsOfItsTypeForWhoeverHasTheForms(t *testing.T) {
 		{parked, needs + "/sto_limbo", []string{answer}, nil},
 		{w, given, []string{"Take back"}, nil},
 		{w, limit, []string{"Clear"}, nil},
+		{mends, blocker, nil, nil},
+		{mends, cleared, nil, nil},
+		{mends, ended, nil, nil},
 		{w, home + "queues/monday", []string{"Start"}, nil},
 		{w, tasks + "/workflow-sweeping", []string{"Start", "Put on hold"}, nil},
 		{sweeps, tasks + "/workflow-sweeping", []string{"Start: audit", "Put on hold: audit", "Start: dust", "Take off hold: dust"}, nil},
@@ -87,8 +119,8 @@ func TestAnOpenedItemHasTheButtonsOfItsTypeForWhoeverHasTheForms(t *testing.T) {
 			} else {
 				page = body
 			}
-			if parts := strings.Split(page, ` id="`+id+`"`); len(parts) != 2 || !strings.Contains(between(parts[1], ">", "</section>"), "<form") {
-				t.Errorf("%s: %s leads to %s, where no form is", c.path, name, to)
+			if parts := strings.Split(page, ` id="`+id+`"`); len(parts) != 2 || !strings.Contains(between(parts[1], "<form", "</form>"), formOf[name]) {
+				t.Errorf("%s: %s leads to %s, where the form with %s is not the first", c.path, name, to, formOf[name])
 			}
 		}
 	}
@@ -112,7 +144,15 @@ func TestAButtonOfAnItemLeadsToItsOpenFormByKeyboardWithoutScripts(t *testing.T)
 	_, err := w.book.Ask("sto_mail", errand, keeper)
 	w.must(err)
 	given := home + "acts/" + w.last().ID
-	sent := len(w.source.acts)
+	limit, _, _ := strings.Cut(w.itemOf(home, w.rowAt(atLimit)), "?")
+	var sent atomic.Int64
+	served := w.handler
+	w.handler = http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			sent.Add(1)
+		}
+		served.ServeHTTP(rw, r)
+	})
 	c, _ := w.chromium(home)
 	base := originOf(c)
 	c.Scripts(false)
@@ -125,15 +165,18 @@ func TestAButtonOfAnItemLeadsToItsOpenFormByKeyboardWithoutScripts(t *testing.T)
 		{listed + "/sto_90", []string{"Message the orchestrator", "Decline"}, []string{"Contributors"}},
 		{needs + "/sto_asks", []string{"Answer"}, nil},
 		{given, []string{"Take back"}, nil},
+		{limit, []string{"Clear"}, nil},
 		{home + "queues/monday", []string{"Start"}, nil},
 		{tasks + "/workflow-sweeping", []string{"Start", "Put on hold"}, nil},
+		{tasks + "/workflow-sweeping", []string{"Take off hold"}, nil},
 		{home + "machines/machine-4", []string{"Change the settings"}, []string{"Remove"}},
 		{home + "slack/channel-C1", []string{"Stop listening"}, nil},
 	} {
 		path := i.path
-		_, _, leads := toolsIn(w.page(path))
+		if i.row[0] == "Take off hold" {
+			w.must(w.book.HoldSchedule("dust", "no broom", keeper))
+		}
 		for _, name := range slices.Concat(i.row, i.menu) {
-			id := leads[name][strings.Index(leads[name], "#")+1:]
 			what := path + ", " + name
 			w.chosen(c, base, path, "light", 360)
 			if slices.Contains(i.menu, name) {
@@ -145,20 +188,25 @@ func TestAButtonOfAnItemLeadsToItsOpenFormByKeyboardWithoutScripts(t *testing.T)
 				w.tabs(c, what, fmt.Sprintf("%s.matches('.to-items > [aria-label=%q]')", at, name))
 			}
 			c.Press("Enter")
-			c.Wait(fmt.Sprintf(`document.readyState === 'complete' && location.hash === %q && (() => {
-				const from = document.getElementById(%q);
-				const field = [...document.querySelectorAll('main form :is(input:not([type=hidden]), select, textarea, button)')].find(e => from.contains(e) || from.compareDocumentPosition(e) & Node.DOCUMENT_POSITION_FOLLOWING);
+			c.Wait("document.readyState === 'complete' && document.getElementById(location.hash.slice(1))")
+			const form = `(from => [...document.querySelectorAll('main form')].find(e => from.contains(e) || from.compareDocumentPosition(e) & Node.DOCUMENT_POSITION_FOLLOWING))(document.getElementById(location.hash.slice(1)))`
+			its := false
+			if c.Run(fmt.Sprintf("Boolean(%s?.outerHTML.includes(%q))", form, formOf[name]), &its); !its {
+				t.Errorf("%s leads to another form than the one with %s", what, formOf[name])
+				continue
+			}
+			c.Wait(`(() => {
+				const field = ` + form + `.querySelector('input:not([type=hidden]), select, textarea, button');
 				const r = field.getBoundingClientRect(), top = document.elementFromPoint(r.x + r.width / 2, r.y + Math.min(r.height, 20) / 2);
 				return field.checkVisibility() && r.top >= 0 && r.bottom <= innerHeight && (field.contains(top) || top?.contains(field) && !top.closest('#more-acts'));
-			})()`, "#"+id, id))
+			})()`)
 			c.Press("Tab")
 			inside := false
-			c.Run(fmt.Sprintf("Boolean(%s.closest('main form') && (e => e.contains(%s) || e.compareDocumentPosition(%s) & Node.DOCUMENT_POSITION_FOLLOWING)(document.getElementById(%q)))", at, at, at, id), &inside)
-			if !inside {
+			if c.Run(form+".contains("+at+")", &inside); !inside {
 				t.Errorf("%s: the next Tab does not land in the form", what)
 			}
-			if len(w.source.acts) != sent || len(w.source.removed) != 0 {
-				t.Fatalf("%s sent %+v and removed %v", what, w.source.acts[sent:], w.source.removed)
+			if n := sent.Load(); n != 0 {
+				t.Fatalf("%s sent %d requests", what, n)
 			}
 		}
 	}
