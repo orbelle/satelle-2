@@ -57,7 +57,7 @@ func TestStatusShowsEachMachineAndThenEachAgentWithWhatItCanDo(t *testing.T) {
 	body := w.page(standing)
 	w.equal("the lists", headsOf(body), "Machines 2", "Agents 4")
 	w.equal("the rows", entriesOf(body), "machine-4", "machine-7", "agent-grumbler", "agent-scribe", "agent-critic", "agent-spare")
-	w.dotted("machine-4", "tone-running seen", "m4 2.3.32 everything orchestrator █ ░░░░░ 1 / 6 2h 10m")
+	w.dotted("machine-4", "tone-running seen", "m4 2.3.32 everything status :active █ ░░░░░ 1 / 6 2h 10m")
 	w.dotted("machine-7", "tone-running seen", "m7 2.3.32 everything ░░ 0 / 2 3h 4m")
 	w.dotted("agent-scribe", "tone-running works", "scribe works m4 , m7 quill goose")
 	w.dotted("agent-critic", "tone-waiting works on some", "critic works on some m4 , m7 quill goose")

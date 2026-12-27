@@ -71,18 +71,18 @@ func TestMachinesListsEachMachineWithItsAliasInARowThatOpens(t *testing.T) {
 		t.Errorf("beside a run without a place the places taken are %q", got)
 	}
 	w.has("the machine with a run without a place", words(w.opened("machine-4")), "sto_4", "a quick one")
-	if got, want := words(between(body, "<thead>", "</thead>")), "Machine Alias Check Type Max stories Version Can run Places Last seen"; got != want {
+	if got, want := words(between(body, "<thead>", "</thead>")), "Machine Alias Max stories Version Role Status Places Last seen"; got != want {
 		t.Errorf("the columns are %q, and not %q", got, want)
 	}
 	w.has("the opened machine without an alias", words(w.opened("machine-5")), "omarchy-ann-agents")
 	active := w.page(home)
-	for _, c := range []struct{ key, name, alias, does string }{
-		{"machine-4", "omarchy-ann-nuc", "home", "2.3.32 everything orchestrator"}, {"machine-5", "omarchy-ann-agents", "m5", "2.3.32 everything does own"}, {"machine-6", "omarchy-ann-shed", "—", "2.3.32 everything"},
-		{"machine-7", "omarchy-ann-barn", "—", "2.3.32 everything"}, {"machine-8", "omarchy-ann-loft", "omarchy-ann-loft", "2.3.32 everything"}, {"machine-rem_comes", "rem_comes", "—", "— everything"},
+	for _, c := range []struct{ key, name, alias, shows string }{
+		{"machine-4", "omarchy-ann-nuc", "home", "2.3.32 everything status :active check :unchecked"}, {"machine-5", "omarchy-ann-agents", "m5", "2.3.32 everything check :unchecked does :own"}, {"machine-6", "omarchy-ann-shed", "—", "2.3.32 everything check :unchecked"},
+		{"machine-7", "omarchy-ann-barn", "—", "2.3.32 everything check :unchecked"}, {"machine-8", "omarchy-ann-loft", "omarchy-ann-loft", "2.3.32 everything check :unchecked"}, {"machine-rem_comes", "rem_comes", "—", "— everything check :unchecked"},
 	} {
 		row := rowsOf(body)[c.key]
-		if got := words(row); !strings.HasPrefix(got, strings.Join([]string{c.name, c.alias, "unchecked", "—", "—", c.does, ""}, " ")) || strings.Contains(got, "takes") || strings.Contains(got, "of ann") || strings.Contains(got, "of bo") {
-			t.Errorf("the row of %s says %q, and not its name, the alias %s, no check and what it does, %s, without whose it is", c.name, got, c.alias, c.does)
+		if got := words(row); !strings.HasPrefix(got, strings.Join([]string{c.name, c.alias, "—", c.shows, ""}, " ")) || strings.Contains(got, "takes") || strings.Contains(got, "of ann") || strings.Contains(got, "of bo") {
+			t.Errorf("the row of %s says %q, and not its name, the alias %s, no max stories and %s, without whose it is", c.name, got, c.alias, c.shows)
 		}
 		id, joined := strings.CutPrefix(c.key, "machine-")
 		if !joined || c.key == "machine-rem_comes" {
@@ -112,7 +112,7 @@ func running(roles string) json.RawMessage {
 	return json.RawMessage(`{"items":1,"can_run":[` + roles + `]}`)
 }
 
-func TestTheColumnCanRunNamesTheRolesOfAMachineAndMarksTheOrchestrator(t *testing.T) {
+func TestRoleHasOnlyTheRolesOfAMachineAndStatusItsTags(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	w.apply(func(set *engine.Set) {
@@ -122,37 +122,45 @@ func TestTheColumnCanRunNamesTheRolesOfAMachineAndMarksTheOrchestrator(t *testin
 	})
 	w.must(w.book.StartRemote("rem_comes", "far", "a story waits", engine.Actor{Name: "satelle", Kind: machine.Kind}))
 	both, tests := running(`"orchestrator","worker"`), running(`"tester"`)
+	type shown struct{ role, active, does string }
 	for _, orchestrator := range []struct {
+		does  string
 		offer json.RawMessage
-		shown string
-	}{{nil, "everything orchestrator"}, {both, "orchestrator, worker orchestrator"}} {
-		want := map[string]string{"machine-rem_comes": "everything"}
+		role  string
+	}{{staff.Lead, nil, "everything"}, {staff.Own, both, "orchestrator, worker"}} {
+		want := map[string]shown{"machine-rem_comes": {role: "everything"}}
 		w.source.hosts = nil
 		for i, c := range []struct {
 			name, does string
 			offer      json.RawMessage
-			shown      string
+			shown      shown
 		}{
-			{"home", staff.Lead, orchestrator.offer, orchestrator.shown},
-			{"spare", staff.Lead, both, "orchestrator, worker"},
-			{"leads", staff.Lead, nil, "everything"}, {"works", staff.Work, nil, "everything"}, {"silent", "", nil, "everything"},
-			{"filed", staff.Work, nil, "tester"}, {"started", staff.Work, tests, "tester"}, {"both", staff.Work, tests, "worker, tester"},
-			{"owns", staff.Own, nil, "everything does own"}, {"watches", staff.Watch, nil, "everything does watch"}, {"rests", staff.Nothing, nil, "everything does nothing"},
-			{"judges", staff.Own, tests, "tester does own"},
+			{"home", orchestrator.does, orchestrator.offer, shown{role: orchestrator.role, active: "status :active"}},
+			{"spare", staff.Lead, both, shown{role: "orchestrator, worker"}},
+			{"leads", staff.Lead, nil, shown{role: "everything"}}, {"works", staff.Work, nil, shown{role: "everything"}}, {"silent", "", nil, shown{role: "everything"}},
+			{"filed", staff.Work, nil, shown{role: "tester"}}, {"started", staff.Work, tests, shown{role: "tester"}}, {"both", staff.Work, tests, shown{role: "worker, tester"}},
+			{"owns", staff.Own, nil, shown{role: "everything", does: "does :own"}}, {"watches", staff.Watch, nil, shown{role: "everything", does: "does :watch"}},
+			{"rests", staff.Nothing, nil, shown{role: "everything", does: "does :nothing"}}, {"judges", staff.Own, tests, shown{role: "tester", does: "does :own"}},
 		} {
 			id := int64(i + 1)
 			w.source.hosts = append(w.source.hosts, cloud.Host{ID: id, Machine: c.name, Does: c.does, Prime: i == 0, Serves: true, Seen: beaten, Offer: c.offer})
 			want[fmt.Sprintf("machine-%d", id)] = c.shown
 		}
-		for _, path := range []string{plants, standing} {
-			body := w.page(path)
-			if heads := words(between(body, "<thead>", "</thead>")); !strings.Contains(heads, "Version Can run Places") || strings.Contains(heads, "Role") {
-				t.Errorf("on %s the columns are %q", path, heads)
+		for _, page := range []struct{ path, heads, check string }{
+			{plants, "Machine Alias Max stories Version Role Status Places Last seen", "check :unchecked"}, {standing, "Machine Version Role Status Places Last seen", ""},
+		} {
+			body := w.page(page.path)
+			if heads := words(between(body, "<thead>", "</thead>")); heads != page.heads {
+				t.Errorf("on %s the columns are %q, and not %q", page.path, heads, page.heads)
 			}
 			rows := rowsOf(body)
-			for key, shown := range want {
-				if got := words(between(rows[key], `<td class="can-run" data-label="can run">`, "</td>")); got != shown {
-					t.Errorf("on %s %s can run %q, and not %q", path, key, got, shown)
+			for key, is := range want {
+				if got := words(between(rows[key], `<td class="role" data-label="role">`, "</td>")); got != is.role {
+					t.Errorf("on %s the role of %s is %q, and not %q", page.path, key, got, is.role)
+				}
+				status := strings.Join(strings.Fields(is.active+" "+page.check+" "+is.does), " ")
+				if got := words(between(rows[key], `<td class="status" data-label="status">`, "</td>")); got != status {
+					t.Errorf("on %s the status of %s is %q, and not %q", page.path, key, got, status)
 				}
 			}
 		}
@@ -180,7 +188,11 @@ func TestTheViewOfAMachineSaysWhatItCanRunAndWhereThatComesFrom(t *testing.T) {
 		{"attic", staff.Lead, running(`"tester","testr"`), "tester, testr, from its start. It gets no work: the workflows do not list testr"},
 	} {
 		w.source.hosts = []cloud.Host{{ID: 7, Machine: c.name, Does: c.does, Serves: true, Offer: c.offer}}
-		w.showsField(fmt.Sprintf("the view of %s with %s", c.name, c.offer), w.viewed(plants, "machine-7"), "Can run", c.want)
+		view, what := w.viewed(plants, "machine-7"), fmt.Sprintf("the view of %s with %s", c.name, c.offer)
+		w.showsField(what, view, "Role", c.want)
+		if n := strings.Count(view, "<dt>Role</dt>"); n != 1 || strings.Contains(view, "Can run") {
+			t.Errorf("%s has %d lines Role, or still a line Can run: %s", what, n, words(view))
+		}
 	}
 }
 
@@ -195,7 +207,8 @@ func TestTheViewOfAMachineSaysWhetherItIsTheOrchestratorOrCanBecomeIt(t *testing
 		{cloud.Host{Does: staff.Lead, Prime: true}, "lead", "it is the orchestrator now"},
 		{cloud.Host{Does: staff.Lead}, "lead", can},
 		{cloud.Host{}, "lead", can},
-		{cloud.Host{Does: staff.Lead, HandedBack: true}, "lead", can},
+		{cloud.Host{Does: staff.Lead, HandedBack: true}, "lead", can + "; it handed the role back"},
+		{cloud.Host{Does: staff.Work, HandedBack: true}, "work", cannot + "; it handed the role back"},
 		{cloud.Host{Does: staff.Work}, "work", cannot},
 		{cloud.Host{Does: staff.Own}, "own", cannot},
 		{cloud.Host{Does: staff.Watch}, "watch", cannot},
@@ -238,21 +251,19 @@ func TestMachinesIsReadInOneLookOnEveryScreen(t *testing.T) {
 				Wide, Cut []string
 				Name      bool
 				Aliases   string
-				Checks    string
+				Tags      []string
 				Forces    string
-				Types     string
 				Pointer   string
 			}
 			c.Run(`(() => {
 				const whole = e => e.checkVisibility() && e.scrollWidth <= e.clientWidth && e.getBoundingClientRect().right <= innerWidth;
 				return {Wide: [document.documentElement, ...document.querySelectorAll('.table-scroll, .panel')].filter(e => e.scrollWidth > e.clientWidth).map(e => e.localName + '.' + e.className),
-					Cut: [...document.querySelectorAll('tr.row td:not(.says), tr.row .badge')].filter(e => !whole(e)).map(e => e.className + ' ' + e.innerText),
+					Cut: [...document.querySelectorAll('tr.row td:not(.says), tr.row .chip')].filter(e => !whole(e)).map(e => e.className + ' ' + e.innerText),
 					Name: whole(document.querySelector('#machine-4 .says .title')), Aliases: [...document.querySelectorAll('tr.row .alias')].map(e => e.innerText).join(' '),
-					Checks: [...document.querySelectorAll('tr.row .check')].map(e => e.innerText).join(' '),
-					Types: [...document.querySelectorAll('tr.row .type')].map(e => e.innerText).join(' '),
+					Tags: [...document.querySelectorAll('tr.row .status')].map(e => [...e.querySelectorAll('.chip')].map(tag => tag.innerText).join(' ')),
 					Forces: [...document.querySelectorAll('tr.row .most')].map(e => e.innerText).join(' '), Pointer: getComputedStyle(document.querySelector('#machine-4')).cursor};
 			})()`, &seen)
-			if len(seen.Wide)+len(seen.Cut) != 0 || seen.Aliases != "agents home" || seen.Checks != "failed unchecked" || seen.Forces != "3 dynamic" || seen.Types != "balanced balanced" || seen.Pointer != "pointer" {
+			if len(seen.Wide)+len(seen.Cut) != 0 || seen.Aliases != "agents home" || !slices.Equal(seen.Tags, []string{"status:active check:failed type:balanced", "check:unchecked type:balanced does:watch"}) || seen.Forces != "3 dynamic" || seen.Pointer != "pointer" {
 				t.Errorf("%s the page shows %+v", at, seen)
 			}
 			if width == 1440 && !seen.Name {
@@ -295,7 +306,7 @@ func TestMachinesSaysOfEachMachineHowItsCheckEnded(t *testing.T) {
 	}
 	rows := rowsOf(w.page(plants))
 	for key, word := range want {
-		if got := words(between(rows[key], `<td class="check" data-label="check">`, "</td>")); got != word {
+		if got := words(between(rows[key], `<td class="status" data-label="status">`, "</td>")); got != "check :"+word {
 			t.Errorf("the check of %s is %q, and not %q", key, got, word)
 		}
 		field := words(fieldsOf(w.viewed(plants, key))["Check"])
@@ -351,7 +362,7 @@ func TestTheMachineCheckIsReadOnAPhoneWithoutScriptsAndByTheKeyboard(t *testing.
 			t.Errorf("%s does not fit on the screen", selector)
 		}
 	}
-	reads("#machine-4 .check", "failed")
+	reads("#machine-4 .status", "check:failed")
 	reached := false
 	for i := 0; i < 60 && !reached; i++ {
 		c.Press("Tab")

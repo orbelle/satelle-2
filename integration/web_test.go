@@ -198,7 +198,7 @@ func TestAnOperatorChangesHowMuchAMachineTakesOnTheWebAndAtATerminal(t *testing.
 	if said := shown(done.Body); !strings.Contains(said, "Machine type dedicated of this machine, set by ann at") {
 		t.Errorf("after its type was changed the opened machine says:\n%s", said)
 	}
-	if said := cell("type"); said != "dedicated" {
+	if said := cell("status"); !strings.Contains(said, "type :dedicated") {
 		t.Errorf("after its type was changed the line of the machine says %q", said)
 	}
 	if said := set(); !regexp.MustCompile(`(?m)machine_type .*dedicated +by ann at .*: it only does stories`).MatchString(said) {
