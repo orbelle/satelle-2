@@ -743,6 +743,11 @@ A gate is one of `command`, `review` with `agents`, `person`, or `ask` with `ans
 | `gates.NAME.when.repository` | The same for the repository of the item. |
 | `gates.NAME.when.paths` | The same for the changed files. |
 
+When a reader ends with no verdict that can be read, the same gate asks it once more on the same revision, in a new
+session, and the item stays at its step meanwhile. When that also ends so, the gate could not be done. An end after the
+program refused what the reader asked to do, or at the limit of the account, is not asked again in this way. The ledger
+holds both tries, and the result of the first says `Again`.
+
 ### The question of a gate
 
 A gate with `person` asks in the words that the factory gives it:

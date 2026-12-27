@@ -58,6 +58,43 @@ func TestAnAgentThatMisbehavesEndsWhereTheWorkflowSaysWhileAnotherStoryFinishes(
 	w.stop()
 }
 
+func TestAReviewerThatEndsWithoutAVerdictIsAskedAgainBeforeTheStoryStops(t *testing.T) {
+	t.Parallel()
+	const reason = "grok ended with no verdict that can be read"
+	w := newWorld(t)
+	reviewed := func(id string, second engine.Verdict) {
+		t.Helper()
+		var all []engine.Result
+		for _, e := range w.entries(id, "finished") {
+			var r engine.Result
+			w.must(json.Unmarshal(e.Evidence, &r))
+			if r.Gate == "plan-review" {
+				all = append(all, r)
+			}
+		}
+		if len(all) != 2 || all[0].Verdict != engine.Cannot || all[0].Reason != reason || all[1].Verdict != second ||
+			all[0].Session == "" || all[0].Session == all[1].Session || all[0].Revision != all[1].Revision {
+			t.Errorf("the log holds the reviews %+v", all)
+		}
+	}
+	w.write(filepath.Join(w.stage, "verdicts-plan-review"), "unsure all good\n")
+	once := w.story("Part once", part("once", "2", "2"))
+	w.serve()
+	w.at("done", once)
+	if went := w.moves(once); slices.Contains(went, "blocked") {
+		t.Errorf("it went %v", went)
+	}
+	reviewed(once, engine.Passed)
+	w.write(filepath.Join(w.stage, "verdicts-plan-review"), "unsure all good\nunsure all good\n")
+	twice := w.story("Part twice", part("twice", "2", "2"))
+	w.at("blocked", twice)
+	reviewed(twice, engine.Cannot)
+	if text := w.ok("status"); !strings.Contains(text, reason) {
+		t.Errorf("status does not say why it stopped:\n%s", text)
+	}
+	w.stop()
+}
+
 func TestWorkAndReviewsByAgyEndWithAVerdictAndTheLedgerNamesWhatWasRefused(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t, "agents.toml", "program = \"claude\"\nmodel = \"coder-model\"", "program = \"agy\"\nmodel = \"coder-model\"",

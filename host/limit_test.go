@@ -101,6 +101,9 @@ func TestOnlyASessionThatEndedAtALimitReportsOne(t *testing.T) {
 		t.Setenv("PATH", bin+":"+path)
 		before := time.Now()
 		r := w.ask(t.Context(), Agent{Program: "claude", Model: "m", Limit: minute, Again: c.again}, session{id: newUUID(), dir: bin}, nil)
+		if r.Unread != (c.name == "no verdict") {
+			t.Errorf("%s: %+v", c.name, r)
+		}
 		if c.wait == 0 {
 			if r.Limit != nil {
 				t.Errorf("%s: %+v", c.name, r.Limit)

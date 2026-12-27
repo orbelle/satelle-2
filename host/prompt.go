@@ -335,7 +335,7 @@ func evidence(events []ledger.Event, id string, returned, sees []string) ([]stri
 		if err := json.Unmarshal([]byte(e.Evidence), &r); err != nil {
 			return nil, err
 		}
-		if r.Gate == engine.ReviewGate {
+		if r.Gate == engine.ReviewGate || r.Again {
 			continue
 		}
 		at := spot{e.Station, r.Gate, r.Part}
