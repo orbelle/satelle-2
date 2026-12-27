@@ -39,6 +39,10 @@ on GitHub.
   `/v1/`, and the styles, scripts and pictures of the pages, wait for no turn. A
   proxy that limits the requests at once must let in clearly more than 184: 72 of these, 64 AI clients that wait, and
   48 downloads of [files that came with an answer](#files-with-an-answer).
+  Reading a ledger does not take the processor from machines either: a page that has read more than 500 events
+  leaves it free for as long as it works, until the page is made, and all such readings of a copy share these rests.
+  So machines and the health check are answered while a long ledger is read. The first page of a long ledger takes about
+  twice as long for it, and longer when Fly holds the server to its share of the processor.
 - A page of a factory that somebody uses asks `GET /f/{factory}/changes` every 10 seconds
   whether the ledger or the machines have changed, and fetches itself again only
   then. A copy of `satelle-server` answers from memory: while somebody has a

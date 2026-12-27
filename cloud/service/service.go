@@ -174,6 +174,10 @@ func (p Program) health(known func(context.Context) (int, error), log *log.Logge
 		defer cancel()
 		now := ""
 		at, err := known(ctx)
+		if err != nil && r.Context().Err() != nil {
+			log.Print("a health check ended because its asker went away")
+			return
+		}
 		if err != nil {
 			now = err.Error()
 		}

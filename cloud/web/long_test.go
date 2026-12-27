@@ -128,7 +128,12 @@ type large struct {
 
 func newLarge(t *testing.T, size, stories int) *large {
 	t.Helper()
-	l := &large{Stage: cloudtest.New(t), t: t, events: many(t, size, stories)}
+	return largeOf(t, many(t, size, stories))
+}
+
+func largeOf(t *testing.T, events []ledger.Event) *large {
+	t.Helper()
+	l := &large{Stage: cloudtest.New(t), t: t, events: events}
 	l.server = l.StartServer(cloudtest.Ann, "https://hub.example").URL
 	l.browser = l.SignIn(l.server, cloudtest.Ann)
 	cloudtest.Exec(t, l.Server, "INSERT INTO cloud.factories (account, name) SELECT id, 'north' FROM cloud.accounts")
