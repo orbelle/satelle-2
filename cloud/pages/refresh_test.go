@@ -92,6 +92,9 @@ func (w *world) desk(path string) *desk {
 			http.Error(rw, "no", fault)
 		}
 	})
+	mux.HandleFunc("/asked", func(rw http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(rw, d.requests())
+	})
 	mux.HandleFunc("POST /auth/logout", func(rw http.ResponseWriter, _ *http.Request) {
 		rw.Header().Set("Content-Type", "text/html")
 		fmt.Fprint(rw, "<!doctype html><title>Out</title><p>You are out.</p>")
@@ -1012,6 +1015,7 @@ func TestAListFromBeforeSaysItsAgeAndTakesInWhatIsNewOnceTheServerAnswers(t *tes
 			d.tick(10 * time.Second)
 			confirmed := ""
 			d.Run(bar+".querySelector('time').dateTime", &confirmed)
+			d.tick(5 * time.Second)
 			d.opensRow()
 			var answer func()
 			if c.before {
@@ -1127,7 +1131,7 @@ func TestTheArrowTakesThePlaceOfAnEarlierClickThatStillWaits(t *testing.T) {
 	answer := d.silence()
 	const line = "document.querySelector('.taken').textContent"
 	d.Run(`document.querySelector('.views a[href$="/needs"]').addEventListener('click', async () => {
-		for (let n = 0; n < 5; n++) await new Promise(requestAnimationFrame);
+		while (!(await (await fetch('/asked')).text()).includes('page'));
 		window.before = `+line+`;
 		document.querySelector('.back').click();
 	})`, nil)
