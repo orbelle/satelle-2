@@ -681,6 +681,16 @@ func (p page) Called(it *engine.Item) *action {
 
 func (p page) entries(t table, all []placed) table {
 	t.lists()
+	var named []uint64
+	for _, e := range all {
+		if e.answer == nil {
+			continue
+		}
+		if q := p.kept.facts.questions[e.answer.For]; q != nil && q.at != 0 {
+			named = append(named, q.asked, q.at)
+		}
+	}
+	p.kept.fetch(named)
 	for _, e := range all {
 		if e.trouble != nil || e.silent != nil {
 			t.Rows = append(t.Rows, p.held(e))
