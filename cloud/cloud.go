@@ -235,6 +235,13 @@ func Absent(reason string) bool { return strings.Contains(reason, notInstalled) 
 
 func Replaced(reason string) bool { return SignedOut(reason) || Absent(reason) }
 
+func Away(reason string) string {
+	if Absent(reason) {
+		return "not installed"
+	}
+	return "not signed in"
+}
+
 func StandIn(agents []Agent, name string) string {
 	named := func(name string) Agent {
 		i := slices.IndexFunc(agents, func(a Agent) bool { return a.Name == name })
@@ -520,6 +527,15 @@ func (h Host) Check() *Check {
 	return said.Check
 }
 
+func WithoutParts(lacks []Lack, c *Check) []Lack {
+	if c == nil {
+		return lacks
+	}
+	return slices.DeleteFunc(slices.Clone(lacks), func(l Lack) bool {
+		return slices.ContainsFunc(c.Parts, func(p Part) bool { return p.Name == l.What })
+	})
+}
+
 func (h Host) Lacks() []Lack {
 	var offer struct{ Lacks map[string]string }
 	if h.Gone || json.Unmarshal(h.Offer, &offer) != nil {
@@ -555,6 +571,16 @@ func (h Host) Type() string {
 		return ""
 	}
 	return offer.Type
+}
+
+func (h Host) CanRun() []string {
+	var offer struct {
+		CanRun []string `json:"can_run"`
+	}
+	if json.Unmarshal(h.Offer, &offer) != nil {
+		return nil
+	}
+	return offer.CanRun
 }
 
 func (h Host) Full() string { return h.can().Full }
@@ -618,9 +644,6 @@ func (h Host) TakesLess() (why []string) {
 		why = append(why, "it takes no work: it does "+h.DoesNow())
 	case !h.Prime && h.can().Items == 0:
 		why = append(why, "it does not say what it can do")
-	}
-	for _, lack := range h.Lacks() {
-		why = append(why, fmt.Sprintf("it has not got %s: %s", lack.What, lack.Why))
 	}
 	return why
 }
@@ -726,12 +749,12 @@ func PrimeOf(hosts []Host) (Host, bool) {
 func PrimeRuns(hosts []Host) string {
 	prime, found := PrimeOf(hosts)
 	if !found {
-		return "no machine is prime now"
+		return "no machine is the orchestrator now"
 	}
 	if p := prime.Runs(); p != nil {
-		return "the prime runs " + p.String()
+		return "the orchestrator runs " + p.String()
 	}
-	return "the prime " + unsaid
+	return "the orchestrator " + unsaid
 }
 
 type Compared struct {
@@ -757,7 +780,7 @@ func (h Host) Compared(hosts []Host) Compared {
 	of := prime.Runs()
 	c.Differs = of != nil && !p.Same(*of)
 	if p.Stays != "" && (of == nil || c.Differs) {
-		c.Stays = "it does not follow the prime: " + p.Stays
+		c.Stays = "it does not follow the orchestrator: " + p.Stays
 	}
 	return c
 }
@@ -1036,7 +1059,10 @@ func (s Story) Named() string {
 	return strings.TrimSpace(first)
 }
 
-const OrderTrouble = "trouble"
+const (
+	OrderTrouble = "trouble"
+	OrderFinding = "finding"
+)
 
 type Order struct {
 	ID    string `json:"id"`
@@ -1048,6 +1074,15 @@ type Order struct {
 
 	Process bool   `json:"process,omitempty"`
 	Raise   *Raise `json:"raise,omitempty"`
+
+	Finding *Finding `json:"finding,omitempty"`
+}
+
+type Finding struct {
+	Kind    string `json:"kind"`
+	Text    string `json:"text"`
+	Agent   string `json:"agent"`
+	Session string `json:"session"`
 }
 
 type Raise struct {

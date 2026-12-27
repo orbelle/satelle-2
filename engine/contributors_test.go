@@ -115,6 +115,9 @@ func TestWhoeverContributesChangesOnlyTheirOwnStories(t *testing.T) {
 	w.must(w.book.Pause("held-other", "", time.Time{}, "not now", w.person("ann")))
 	w.must(w.book.Move("asked-other", "yard", "", "", w.person("ann")))
 	w.must(w.book.Do(w.due(KindPerson, "asked-other")[0], satelle, ""))
+	for _, id := range []string{"plain", "plain-other"} {
+		w.entry(id, FindingUnchecked, "no quill to try it")
+	}
 	_, err := w.book.Apply(staffed("four"), w.person("ann"))
 	w.must(err)
 
@@ -134,6 +137,9 @@ func TestWhoeverContributesChangesOnlyTheirOwnStories(t *testing.T) {
 		"adopt":  {"old", func(b *Book, id string, by Actor) error { return b.Adopt(id, "", "", by) }},
 		"hold":   {"plain", func(b *Book, id string, by Actor) error { return b.Pause(id, "", time.Time{}, "why", by) }},
 		"unhold": {"held", func(b *Book, id string, by Actor) error { return b.Unpause(id, "", by) }},
+		"answer an entry of a review": {"plain", func(b *Book, id string, by Actor) error {
+			return b.Settle(w.item(id).Entries[0].ID, "it writes", by)
+		}},
 	}
 	answers := func(b *Book, id string, by Actor) error {
 		for _, open := range w.item(id).Open {

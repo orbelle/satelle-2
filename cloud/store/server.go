@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"math"
 	"slices"
@@ -328,6 +329,22 @@ func (s *Server) Ledger(ctx context.Context, account int64, factory string, span
 		}
 	}
 	return rows.Err()
+}
+
+func (s *Server) Picked(ctx context.Context, account int64, factory string, sequences []uint64) ([]ledger.Event, error) {
+	a, err := s.access(ctx, s.pool, account, factory)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.pool.Query(ctx, "SELECT event FROM cloud.events WHERE factory = $1 AND sequence = ANY($2) ORDER BY sequence", a.id, sequences)
+	if err != nil {
+		return nil, err
+	}
+	found, err := pgx.CollectRows(rows, event)
+	if err == nil && len(found) != len(sequences) {
+		err = fmt.Errorf("%d events were asked for, and the ledger gave %d", len(sequences), len(found))
+	}
+	return found, err
 }
 
 func (s *Server) Head(ctx context.Context, account int64, factory string) (cloud.Head, error) {

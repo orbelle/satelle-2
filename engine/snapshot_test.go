@@ -305,6 +305,7 @@ func TestABookThatGoesOnFromAKeptStateDecidesAndShowsWhatTheWholeLedgerDoes(t *t
 	w.must(w.book.Detach("let_1", seen, "a.png", cy))
 	w.must(w.book.Move("let_1", "yard", "", "once more", ann))
 	w.must(w.book.Note(OpWishAnswered, "let_2", wordsOfWish{Message: wish, Text: "it is there"}, ann))
+	w.must(w.book.Settle(w.entry("let_2", FindingUnchecked, "no quill to try it"), "it writes", ann))
 	tried := governed(t, "two")
 	w.must(w.book.Try("try_1", toProcess("tried"), tried, ann))
 	w.must(w.book.Move("try_1", "burnt", "", "enough", ann))
@@ -389,6 +390,60 @@ func TestAnItemThatWasNotKeptWholeIsReadFromTheLedger(t *testing.T) {
 		}
 		if !b.Anew() {
 			t.Errorf("without %s the book does not say that it was made anew", what)
+		}
+	}
+}
+
+func TestAnEntryOfAnEndedItemIsAnsweredFromAKeptState(t *testing.T) {
+	t.Parallel()
+	w := rostered(t, true)
+	w.lets([]string{"only-contribute"}, "plain")
+	found, open, answered := w.entry("plain", FindingFound, "a gap"), w.entry("plain", FindingUnchecked, "no quill"), w.entry("plain", FindingUnchecked, "no ink")
+	w.must(w.book.Settle(answered, "there is ink", w.person("ann")))
+	w.must(w.book.Move("plain", "burnt", "", "", w.person("only-change")))
+	k, err := w.book.Keep()
+	w.must(err)
+	if i := slices.IndexFunc(k.Items, func(it KeptItem) bool { return it.ID == "plain" }); i < 0 || !k.Items[i].Small {
+		t.Fatal("the ended item is not kept small")
+	}
+	bo := w.person("only-contribute")
+	restored := func(change func(*KeptItem)) *Book {
+		s := &inMemory{items: map[string]KeptItem{}, sets: map[string][]byte{}}
+		s.puts(k)
+		it := s.items["plain"]
+		change(&it)
+		s.items["plain"] = it
+		b, err := Restore(&memory{events: slices.Clone(w.store.events)}, s, "host", w.now)
+		w.must(err)
+		return b
+	}
+	whole := func(*KeptItem) {}
+	for number, want := range map[uint64]string{
+		found:    fmt.Sprintf("entry %d says what was found", found),
+		answered: fmt.Sprintf("entry %d was answered by ann", answered),
+		1:        "there is no entry 1 of what was found",
+	} {
+		w.refused(restored(whole).Settle(number, "it writes", bo), want)
+	}
+	for what, c := range map[string]struct {
+		change func(*KeptItem)
+		anew   bool
+	}{
+		"a kept item":    {whole, false},
+		"a damaged item": {func(it *KeptItem) { it.Whole = it.Whole[:len(it.Whole)/2] }, true},
+	} {
+		b := restored(c.change)
+		if err := b.Settle(open, "it writes", bo); err != nil {
+			t.Errorf("%s: %v", what, err)
+			continue
+		}
+		it, _, err := b.Item("plain")
+		w.must(err)
+		if w := it.entry(open); w == nil || w.State != EntryAnswered || w.Answer != "it writes" || w.ByRole != "only-contribute" || !it.Ended {
+			t.Errorf("%s holds the entries %+v", what, it.Entries)
+		}
+		if b.Anew() != c.anew {
+			t.Errorf("%s: that the kept state was given up is %v", what, b.Anew())
 		}
 	}
 }

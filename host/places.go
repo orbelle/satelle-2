@@ -523,24 +523,24 @@ func (f *Factory) speaks(c Config, unread bool, now time.Time) error {
 		w.own, w.most = f.allows(c)
 	}
 	return p.says(f.Root, func() atHand {
-		w.busy = slices.Collect(maps.Keys(f.busyHere(c)))
+		w.busy = slices.Collect(maps.Keys(placesIn(f.busyHere(c))))
 		return w
 	}, now)
 }
 
-func (f *Factory) placeless(c Config, item string) string {
+func (f *Factory) placeless(c Config, place string) string {
 	if p := f.pool(); p != nil {
 		now := time.Now()
 		if err := f.speaks(c, false, now); err != nil {
 			f.tell("the places of this machine are not kept: " + err.Error())
 		}
-		return p.may(f.Root, item, now)
+		return p.may(f.Root, place, now)
 	}
 	if f.holder() != byService {
 		return ""
 	}
 	s, _ := readSharing()
-	return s.Waits[f.Root][item]
+	return s.Waits[f.Root][place]
 }
 
 func (f *Factory) getsPlace(ctx context.Context, a engine.Action) bool {
@@ -552,7 +552,7 @@ func (f *Factory) getsPlace(ctx context.Context, a engine.Action) bool {
 	}
 	p := f.pool()
 	for p != nil && ctx.Err() == nil {
-		if began, _ := p.begins(f.Root, a.Item, time.Now(), func() (bool, error) { return ctx.Err() == nil, nil }); began {
+		if began, _ := p.begins(f.Root, placeFor(a, f.held()[f.me()][a.Item]), time.Now(), func() (bool, error) { return ctx.Err() == nil, nil }); began {
 			return true
 		}
 		wait(ctx, every)
@@ -578,7 +578,7 @@ func (f *Factory) keepPlaces(ctx context.Context, now time.Time) error {
 	said, _ := waits(f.role.known())
 	i := slices.IndexFunc(said.Places, func(id string) bool { _, ok := busy[id]; return !ok })
 	number, _ := f.allows(c)
-	called := i >= 0 && len(busy) < number && p.may(f.Root, said.Places[i], now) == ""
+	called := i >= 0 && len(placesIn(busy)) < number && p.may(f.Root, said.Places[i], now) == ""
 	if called && !f.called {
 		f.share.hurry.Store(true)
 	}

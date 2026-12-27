@@ -43,12 +43,8 @@ func (w *trial) on(machine string) Config {
 
 func TestASettingThatCannotBeIsRefusedWithTheReason(t *testing.T) {
 	w := newTrial(t)
-	files := map[string]string{configFile: read(t, w.Root, filepath.Join(folder, configFile)) + farAway + "[people]\nann = []\n",
-		machinesFile: "[machines.nuc-one]\nalias = \"nuc\"\n"}
-	for name, text := range farScripts() {
-		files["scripts/"+name] = "#!/bin/sh\n" + text
-	}
-	w.put(files)
+	w.put(map[string]string{configFile: read(t, w.Root, filepath.Join(folder, configFile)) + "[people]\nann = []\n",
+		machinesFile: "[machines.nuc-one]\nalias = \"nuc\"\n"})
 	refused := func(want, machine string, pairs ...string) {
 		t.Helper()
 		before, _ := w.Book.Head()
@@ -62,10 +58,7 @@ func TestASettingThatCannotBeIsRefusedWithTheReason(t *testing.T) {
 	must(t, w.takeSettings(t.Context()))
 	for _, c := range []struct{ value, want string }{
 		{"parallel.limit=1.5", "a whole number of at least 1"},
-		{"remotes.far.limit=-1", "a whole number of at least 1"},
-		{"remotes.far.on=off", "true or false"},
 		{"machine.colour=1", `"machine.colour" is no running setting: they are max_stories`},
-		{"remotes.moon.on=true", `"moon" is not an applied remote`},
 	} {
 		refused(c.want, "", c.value)
 	}
@@ -91,15 +84,11 @@ func TestASettingThatCannotBeIsRefusedWithTheReason(t *testing.T) {
 }
 
 func TestTheOrchestratorSetsAndTakesBackEachRunningSettingWithAndWithoutRoles(t *testing.T) {
-	values := map[string][]string{engine.RunningStories.Says: {"-1", "6", "1"}, engine.RunningCount.Says: {"4", "6", "3"}, engine.RunningEither.Says: {"false", "true"}, engine.RunningTypes.Says: {"dedicated", "balanced"}}
+	values := map[string][]string{engine.RunningStories.Says: {"-1", "6", "1"}, engine.RunningCount.Says: {"4", "6", "3"}, engine.RunningTypes.Says: {"dedicated", "balanced"}}
 	for _, people := range []string{"[people]\nann = []\n", roster} {
 		w := newTrial(t)
-		files := map[string]string{configFile: read(t, w.Root, filepath.Join(folder, configFile)) + farAway + people,
-			machinesFile: "[machines.nuc-one]\nalias = \"nuc\"\n"}
-		for name, text := range farScripts() {
-			files["scripts/"+name] = "#!/bin/sh\n" + text
-		}
-		w.put(files)
+		w.put(map[string]string{configFile: read(t, w.Root, filepath.Join(folder, configFile)) + people,
+			machinesFile: "[machines.nuc-one]\nalias = \"nuc\"\n"})
 		must(t, w.takeSettings(t.Context()))
 		own := func(key, machine string) (value string) {
 			w.Book.View(func(applied engine.Applied, _ engine.State) {
@@ -120,144 +109,89 @@ func TestTheOrchestratorSetsAndTakesBackEachRunningSettingWithAndWithoutRoles(t 
 			}
 		}
 		for _, k := range engine.RunningKeys {
-			key := k.Of([]string{"far"})[0]
 			for _, machine := range []string{"", "nuc"} {
 				if machine != "" && !k.OfMachine() {
 					continue
 				}
 				for _, to := range append(values[k.Kind.Says], "") {
-					changes(machine, key, to)
+					changes(machine, k.Name, to)
 				}
 			}
 		}
 	}
 }
 
-func TestTheValuesOfTheFilesAreTakenOverOnceAndOnlyTheLimitOfARemoteStillCounts(t *testing.T) {
+func TestTheValuesOfTheFilesAreTakenOverOnce(t *testing.T) {
 	name, err := os.Hostname()
 	must(t, err)
-	remotes, rest := inRemotesFile(farAway)
-	for _, own := range []bool{true, false} {
-		w := newTrial(t)
-		base := read(t, w.Root, filepath.Join(folder, configFile)) + "[people]\nann = []\n"
-		machine := "items = 3\n[machine.load]\ncpu = 80\npressure = { io = 20 }\ndown = \"1m\"\nup = \"3m\"\n[parallel]\nlimit = 5\nhistory = \"2d\"\n"
-		files := func(machine, remotes, rest string, dynamic string) map[string]string {
-			files := map[string]string{configFile: strings.Replace(base, "[machine]\n", "[machine]\n"+machine, 1) + rest, machinesFile: "[machines.\"" + name + "\"]\nalias = \"desk\"\n" + dynamic}
-			for script, text := range farScripts() {
-				files["scripts/"+script] = "#!/bin/sh\n" + text
-			}
-			if own {
-				files[remotesFile] = remotes
-			}
-			return files
+	w := newTrial(t)
+	base := read(t, w.Root, filepath.Join(folder, configFile)) + "[people]\nann = []\n"
+	machine := "items = 3\n[machine.load]\ncpu = 80\npressure = { io = 20 }\ndown = \"1m\"\nup = \"3m\"\n[parallel]\nlimit = 5\nhistory = \"2d\"\n"
+	puts := func(machine, dynamic string) {
+		t.Helper()
+		w.put(map[string]string{configFile: strings.Replace(base, "[machine]\n", "[machine]\n"+machine, 1), machinesFile: "[machines.\"" + name + "\"]\nalias = \"desk\"\n" + dynamic})
+	}
+	puts(machine, "dynamic = false\n")
+	type held struct {
+		Here, There Machine
+		Parallel    engine.Parallel
+		Alias       string
+	}
+	now := func() held {
+		t.Helper()
+		here, there := w.on(name), w.on("another")
+		for _, m := range []*Machine{&here.Machine, &there.Machine} {
+			m.Items, m.Load = nil, nil
 		}
-		if own {
-			w.put(files(machine, remotes+"on = false\n", rest, "dynamic = false\n"))
-		} else {
-			w.put(files(machine, "", farAway, "dynamic = false\n"))
+		return held{here.Machine, there.Machine, *here.Parallel, here.Machines[name]}
+	}
+	was := now()
+	same := func(when string) {
+		t.Helper()
+		if got := now(); !reflect.DeepEqual(got, was) {
+			t.Errorf("%s they are\n%+v, and not\n%+v", when, got, was)
 		}
-		type held struct {
-			Here, There Machine
-			Parallel    engine.Parallel
-			Off         bool
-			Most        int
-			Start       string
-			Alias       string
-		}
-		now := func() held {
-			t.Helper()
-			here, there := w.on(name), w.on("another")
-			var far engine.Remote
-			w.Book.View(func(applied engine.Applied, _ engine.State) { far = applied.Remotes()["far"] })
-			for _, m := range []*Machine{&here.Machine, &there.Machine} {
-				m.Items, m.Load = nil, nil
-			}
-			return held{here.Machine, there.Machine, *here.Parallel, far.Off, far.Most, far.Start, here.Machines[name]}
-		}
-		same := func(when string, want held) {
-			t.Helper()
-			if got := now(); !reflect.DeepEqual(got, want) {
-				t.Errorf("%s they are\n%+v, and not\n%+v", when, got, want)
-			}
-		}
-		was := now()
-		if was.Here.Limits != limitsOf(engine.Balanced) || was.Here.Most != 5 || !was.Here.Dynamic || was.Parallel.Limit != 5 || was.Off != own || was.Most != 1 {
-			t.Fatalf("the files give %+v", was)
-		}
-		must(t, w.takeSettings(t.Context()))
-		same("after they are taken over", was)
+	}
+	if was.Here.Limits != limitsOf(engine.Balanced) || was.Here.Most != 5 || !was.Here.Dynamic || was.Parallel.Limit != 5 {
+		t.Fatalf("the files give %+v", was)
+	}
+	must(t, w.takeSettings(t.Context()))
+	same("after they are taken over")
 
-		other := strings.NewReplacer("limit = 1\n", "limit = 9\n", "most = 1\n", "most = 9\n", "far-start", "far-check")
-		changed := strings.NewReplacer("items = 3", "items = 1", "cpu = 80", "cpu = 10", "limit = 5", "limit = 1").Replace(machine)
-		if own {
-			w.put(files(changed, other.Replace(remotes), rest, "dynamic = true\n"))
-		} else {
-			w.put(files(changed, "", other.Replace(farAway), "dynamic = true\n"))
-		}
-		must(t, w.takeSettings(t.Context()))
-		was.Start = "far-check"
-		if own {
-			was.Most = 9
-		}
-		same("after an apply of other values", was)
+	puts(strings.NewReplacer("items = 3", "items = 1", "cpu = 80", "cpu = 10", "limit = 5", "limit = 1").Replace(machine), "dynamic = true\n")
+	must(t, w.takeSettings(t.Context()))
+	same("after an apply of other values")
 
-		none := strings.NewReplacer("limit = 1\n", "", "most = 1\n", "")
-		if own {
-			w.put(files("[parallel]\nhistory = \"2d\"\n", none.Replace(remotes), rest, ""))
-		} else {
-			w.put(files("[parallel]\nhistory = \"2d\"\n", "", none.Replace(farAway), ""))
-		}
-		was.Start = "far-start"
-		if own {
-			was.Most = 0
-		}
-		same("after an apply without the keys", was)
+	puts("[parallel]\nhistory = \"2d\"\n", "")
+	same("after an apply without the keys")
 
-		taken := 0
-		events, err := w.Log("")
-		must(t, err)
-		for _, e := range events {
-			if e.Operation == engine.OpRunningTaken {
-				taken++
-				if e.Actor != satelle.Name || !strings.Contains(e.Evidence, "taken over from satelle.toml") || strings.Contains(e.Evidence, "machine.") {
-					t.Errorf("the ledger holds %+v", e)
-				}
+	taken := 0
+	events, err := w.Log("")
+	must(t, err)
+	for _, e := range events {
+		if e.Operation == engine.OpRunningTaken {
+			taken++
+			if e.Actor != satelle.Name || !strings.Contains(e.Evidence, "taken over from satelle.toml") || strings.Contains(e.Evidence, "machine.") {
+				t.Errorf("the ledger holds %+v", e)
 			}
 		}
-		if taken != 1 {
-			t.Errorf("they were taken over %d times", taken)
-		}
+	}
+	if taken != 1 {
+		t.Errorf("they were taken over %d times", taken)
 	}
 }
 
 func TestAFactoryWithoutSettingsHasTheUsualValues(t *testing.T) {
 	w := newTrial(t)
-	remotes, rest := inRemotesFile(strings.Replace(farAway, "most = 1\n", "", 1))
-	files := map[string]string{configFile: strings.Replace(read(t, w.Root, filepath.Join(folder, configFile)), "[machine]\n", "", 1) + "[people]\nann = []\n" + rest, remotesFile: remotes, machinesFile: ""}
-	for name, text := range farScripts() {
-		files["scripts/"+name] = "#!/bin/sh\n" + text
-	}
-	w.put(files)
+	w.put(map[string]string{configFile: strings.Replace(read(t, w.Root, filepath.Join(folder, configFile)), "[machine]\n", "", 1) + "[people]\nann = []\n", machinesFile: ""})
 	for _, when := range []string{"before", "after"} {
 		c, err := w.Config(t.Context())
 		must(t, err)
 		if !c.Machine.Dynamic || c.Machine.Most != 0 || c.Machine.Limits != limitsOf(engine.Balanced) || c.Parallel != nil {
 			t.Errorf("%s the first run: %+v %+v", when, c.Machine, c.Parallel)
 		}
-		w.Book.View(func(applied engine.Applied, state engine.State) {
-			if far := applied.RemoteStandings(state)[0]; !far.On || far.Most != 0 || !strings.Contains(far.String(), "remotes.far.limit is not set") {
-				t.Errorf("%s the first run the remote is %s", when, far)
-			}
-		})
-		holds(t, w.Book.StartRemote("rem_1", "far", "", ann), "remotes.far.limit is not set")
 		must(t, w.Book.TakeRunning([]engine.RunningChange{{Key: "machine.load.cpu", To: "1"}, {Key: "machine.pressure.cpu", To: "1"}}, "taken over from satelle.toml", satelle))
 	}
-	w.sets("", "remotes.far.limit=2")
-	w.Book.View(func(applied engine.Applied, state engine.State) {
-		if far := applied.RemoteStandings(state)[0]; far.Most != 2 {
-			t.Errorf("with a running setting alone the remote is %s", far)
-		}
-	})
 }
 
 func TestALowerNumberInTheFileCountsFromItsApply(t *testing.T) {

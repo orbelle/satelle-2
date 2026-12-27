@@ -34,7 +34,8 @@ type Set struct {
 	Applies      *Applies             `json:",omitempty"`
 	Commit       Commit               `json:"-"`
 	Remotes      map[string]Remote    `json:",omitempty"`
-	Machines     map[string][]string  `json:",omitempty"`
+	CanRun       *CanRun              `json:",omitempty"`
+	MachinesRun  map[string][]string  `json:",omitempty"`
 	MaxStories   map[string]int       `json:",omitempty"`
 	MachineTypes map[string]string    `json:",omitempty"`
 	Schedules    map[string]Schedule  `json:",omitempty"`
@@ -136,8 +137,9 @@ type Step struct {
 	Prime      bool     `json:",omitempty"`
 	NoPlace    bool     `toml:"no_place" json:",omitempty"`
 	Trials     int      `json:",omitempty"`
-	Labels     []string `json:",omitempty"`
-	LabelWait  Duration `toml:"label_wait" json:",omitempty"`
+	Labels     []string `toml:"-" json:",omitempty"`
+	LabelWait  Duration `toml:"-" json:",omitempty"`
+	Role       string   `json:",omitempty"`
 	Person     string
 	Question   string `json:",omitempty"`
 	Yes        string `json:",omitempty"`
@@ -207,8 +209,10 @@ type Gate struct {
 	Ask         string
 	Answer      string
 	Secrets     []string `json:",omitempty"`
-	Labels      []string `json:",omitempty"`
-	LabelWait   Duration `toml:"label_wait" json:",omitempty"`
+	Labels      []string `toml:"-" json:",omitempty"`
+	LabelWait   Duration `toml:"-" json:",omitempty"`
+	Role        string   `json:",omitempty"`
+	Apart       bool     `json:",omitempty"`
 	Agents      []string
 	Evidence    []string `json:",omitzero"`
 	Combine     string

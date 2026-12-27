@@ -48,11 +48,12 @@ func TestAFactoryInContainersGoesOnWhenTheOneThatLeadsIsLost(t *testing.T) {
 	w := newWorld(t)
 	w.serveThePages()
 	person := w.machine("laptop", w.newer)
-	person.makeFactory("trial", map[string]string{"satelle.toml": settings("trial", "items = 1\nwork_grace = \"0s\"")})
+	person.makeFactory("trial", map[string]string{"satelle.toml": settings("trial", "items = 1\nwork_grace = \"0s\""),
+		"workflows/roles.toml": "[can_run]\nroles = [\"orchestrator\", \"worker\"]\ndefault = \"worker\"\n"})
 	person.login()
 	person.ok("join", "--as", "lead", "--no-service")
 	key := person.keyOf("containers")
-	const leads = "SATELLE_DOES=lead"
+	const leads = "SATELLE_CAN_RUN=orchestrator,worker"
 
 	lost := w.container("lost", key, leads)
 	w.await("the container that leads is prime", func() bool { return lost.status().prime() })

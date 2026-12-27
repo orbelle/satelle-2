@@ -14,7 +14,7 @@ import (
 
 const (
 	settingField = "set."
-	notTakenYet  = "The prime has not taken over the values of the files yet, so nothing is changed here."
+	notTakenYet  = "The orchestrator has not taken over the values of the files yet, so nothing is changed here."
 )
 
 type settings struct {
@@ -197,11 +197,8 @@ func (p page) settingsOfRemote(row string, r engine.RemoteStanding) []settings {
 		own.Says += ". " + notTakenYet
 		return p.offered(row, own)
 	}
-	for _, k := range engine.RunningKeys {
+	for _, k := range engine.RemoteKeys {
 		label := map[string]string{engine.RemoteOn(engine.AnyRemote): "On", engine.RemoteLimit(engine.AnyRemote): "Limit"}[k.Name]
-		if label == "" {
-			continue
-		}
 		s := p.setting(k, k.Of([]string{r.Name})[0], label, "", "")
 		if s.Key == engine.RemoteLimit(r.Name) {
 			s = p.limitOf(s, r.Name)

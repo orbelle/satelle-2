@@ -52,6 +52,7 @@ type Action struct {
 	Agent       string     `json:",omitempty"`
 	Prime       bool       `json:",omitempty"`
 	NoPlace     bool       `json:",omitempty"`
+	Apart       bool       `json:",omitempty"`
 	Model       string     `json:",omitempty"`
 	Effort      string     `json:",omitempty"`
 	For         string     `json:",omitempty"`
@@ -95,8 +96,7 @@ type Action struct {
 	From        *time.Time `json:",omitempty"`
 	Request     *Action    `json:"-"`
 	Every       Duration   `json:"-"`
-	Labels      []string   `json:"-"`
-	LabelWait   Duration   `json:"-"`
+	ForRole     string     `json:"-"`
 	Question    *Call      `json:",omitempty"`
 	First       bool       `json:",omitempty"`
 	Answered    *Answered  `json:",omitempty"`
@@ -148,25 +148,6 @@ func (a Action) Comes(instead, left string) string {
 }
 
 func (a Action) Works() bool { return a.begins() && a.Kind != KindPerson }
-
-func Fits(wants, has []string, late bool) bool {
-	return len(wants) == 0 || late || Names(wants, has)
-}
-
-func Names(wants, has []string) bool {
-	return slices.ContainsFunc(wants, func(label string) bool { return slices.Contains(has, label) })
-}
-
-func (a Action) Awaits() string {
-	if len(a.Labels) == 0 {
-		return ""
-	}
-	awaits := "a machine with the label " + strings.Join(a.Labels, " or ")
-	if a.LabelWait != 0 {
-		awaits += fmt.Sprintf(", or any other once %s are over", a.LabelWait)
-	}
-	return awaits
-}
 
 func Decide(applied Applied, state State, now time.Time) []Action {
 	items, queues := deciding(applied, state, now).due()
@@ -692,7 +673,7 @@ func (v view) stand(name string, yes Yes) Action {
 
 func (v view) ask(name string, part int, g Gate) Action {
 	a := v.base(KindCommand, "gate "+name+" has no result that stands for this revision")
-	a.Gate, a.Part, a.Secrets = name, part, g.Secrets
+	a.Gate, a.Part, a.Secrets, a.Apart = name, part, g.Secrets, g.Apart
 	switch {
 	case g.Review != "":
 		a.Kind = KindCold
@@ -721,15 +702,8 @@ func (v view) ask(name string, part int, g Gate) Action {
 		a.Evidence = v.it.Last.Evidence
 	}
 	a.Request = v.requested()
-	a.Labels, a.LabelWait = v.labels(g)
+	a.ForRole = v.applied.set(v.applied.Current).roleOf(v.step, g)
 	return a
-}
-
-func (v view) labels(g Gate) ([]string, Duration) {
-	if len(g.Labels) != 0 {
-		return g.Labels, g.LabelWait
-	}
-	return v.step.Labels, v.step.LabelWait
 }
 
 func (v view) pending(name string, part int, g Gate, open Attempt) Action {
@@ -742,7 +716,7 @@ func (v view) pending(name string, part int, g Gate, open Attempt) Action {
 		a.Command = g.Answer
 		a.Every = g.Every
 		a.Secrets = g.Secrets
-		a.Labels, a.LabelWait = v.labels(g)
+		a.ForRole = v.applied.set(v.applied.Current).roleOf(v.step, g)
 		if r := v.it.Request; r != nil && open.seq > r.seq {
 			a.Request = v.requested()
 		}

@@ -43,6 +43,7 @@ func Check(s *Set) (notes []string, err error) {
 	c.roles()
 	c.requests()
 	c.criteria()
+	c.canRun()
 	if len(c.faults) != 0 {
 		return c.notes, errors.New(strings.Join(c.faults, "\n"))
 	}
@@ -58,7 +59,6 @@ func (c *checker) workflow(name string, w Workflow) {
 	for _, step := range slices.Sorted(maps.Keys(w.Steps)) {
 		c.step(at+", step "+step, w, step, w.Steps[step])
 		c.branches(at+", step "+step, name, w.Steps[step])
-		c.stepLabels(at+", step "+step, name, w.Steps[step])
 		c.answers(at+", step "+step, name, w, step, w.Steps[step])
 	}
 	for i, r := range w.Routes {
@@ -124,8 +124,8 @@ func (c *checker) look(at, name string, w Workflow) {
 	}
 	at += ", look"
 	g, ok := c.set.Gates[l.Gate]
-	if len(g.Labels) != 0 {
-		c.faults.add("%s: gate %s has labels, and a waiting story is looked at on the prime", at, l.Gate)
+	if g.Apart {
+		c.faults.add("%s: gate %s has apart = true, and a waiting story is looked at on the prime", at, l.Gate)
 	}
 	if !ok || g.Command == "" && (g.Review == "" || len(g.Agents) != 1) {
 		c.faults.add("%s: gate is %q, which is neither a command nor a cold reader with one agent", at, l.Gate)
@@ -353,37 +353,6 @@ func (c *checker) branches(at, workflow string, s Step) {
 	}
 }
 
-func (c *checker) stepLabels(at, workflow string, s Step) {
-	c.labels(at, s.Labels, s.LabelWait)
-	if len(s.Labels) == 0 {
-		return
-	}
-	onMachine := s.Agent != "" || s.Command != "" || slices.ContainsFunc(slices.Concat(append(s.Gates, s.Needs)...), func(name string) bool {
-		return c.set.Gates[name].Person == ""
-	})
-	switch a := c.set.Applies; {
-	case s.End || s.Park || !onMachine:
-		c.faults.add("%s: it has labels, and neither its work nor its gates are given to a machine", at)
-	case s.Prime:
-		c.faults.add("%s: it has labels and prime, and only the prime does its work", at)
-	case s.Command != "" && a != nil && a.Workflow == workflow:
-		c.faults.add("%s: it has labels, and what applies commits of the factory runs on the prime", at)
-	}
-}
-
-func (c *checker) labels(at string, labels []string, wait Duration) {
-	if wait != 0 && len(labels) == 0 {
-		c.faults.add("%s: it has label_wait, and no labels to wait for", at)
-	}
-	for _, label := range labels {
-		carries := func(has []string) bool { return slices.Contains(has, label) }
-		if !slices.ContainsFunc(slices.Collect(maps.Values(c.set.Remotes)), func(r Remote) bool { return carries(r.Labels) }) &&
-			!slices.ContainsFunc(slices.Collect(maps.Values(c.set.Machines)), carries) {
-			c.faults.add("%s: it names label %q, which no machine and no remote has", at, label)
-		}
-	}
-}
-
 func count(values ...string) int {
 	return len(slices.DeleteFunc(values, func(v string) bool { return v == "" }))
 }
@@ -469,9 +438,8 @@ func (c *checker) gate(name string, g Gate) {
 	}
 	c.words(at, "gate", g.Person, "satelle status shows the text of the change instead", g.Question, g.Yes, g.No)
 	c.principles(at, g.Principles, g.Review != "")
-	c.labels(at, g.Labels, g.LabelWait)
-	if len(g.Labels) != 0 && g.Person != "" {
-		c.faults.add("%s: it has labels, and a person is no machine", at)
+	if g.Apart && g.Person != "" {
+		c.faults.add("%s: it has apart = true, and a person is no machine", at)
 	}
 	c.evidence(at, name, g)
 }
@@ -617,43 +585,6 @@ func (c *checker) schedule(name string, s Schedule) {
 		case step.Prime && s.On == OnMachine:
 			c.faults.add("%s: workflow %s, step %s: it has prime, and the task of a machine stays on that machine", at, s.Workflow, name)
 		}
-	}
-	if s.On == OnMachine {
-		c.eachMachine(fmt.Sprintf("%s: workflow %s", at, s.Workflow), w)
-	}
-}
-
-func (c *checker) eachMachine(at string, w Workflow) {
-	for _, name := range slices.Sorted(maps.Keys(w.Steps)) {
-		step := w.Steps[name]
-		at := at + ", step " + name
-		if step.Agent != "" || step.Command != "" {
-			c.reaches(at, step.Labels, step.LabelWait)
-		}
-		gates := slices.Concat(append(slices.Clone(step.Gates), step.Needs)...)
-		for _, r := range w.Routes {
-			if slices.Contains(r.From, name) {
-				gates = append(gates, slices.Concat(r.Gates...)...)
-			}
-		}
-		slices.Sort(gates)
-		for _, gate := range slices.Compact(gates) {
-			g := c.set.Gates[gate]
-			if g.Person != "" {
-				continue
-			}
-			if len(g.Labels) != 0 {
-				c.reaches(at+", gate "+gate, g.Labels, g.LabelWait)
-			} else if step.Agent == "" && step.Command == "" {
-				c.reaches(at+", gate "+gate, step.Labels, step.LabelWait)
-			}
-		}
-	}
-}
-
-func (c *checker) reaches(at string, labels []string, wait Duration) {
-	if len(labels) != 0 && wait == 0 {
-		c.faults.add("%s: it has labels and no label_wait, and each machine that carries none of them has a task of its own", at)
 	}
 }
 

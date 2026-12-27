@@ -251,17 +251,22 @@ func (b *Book) Item(id string) (it Item, found bool, err error) {
 	if err := b.load(); err != nil {
 		return it, false, err
 	}
-	at := b.f.item(id)
-	if b.f.fault != nil {
-		if err := b.anew(); err != nil {
-			return it, false, err
-		}
-		at = b.f.item(id)
-	}
-	if at == nil {
-		return it, false, nil
+	at, err := b.loaded(id)
+	if at == nil || err != nil {
+		return it, false, err
 	}
 	return *at, true, nil
+}
+
+func (b *Book) loaded(id string) (*Item, error) {
+	it := b.f.item(id)
+	if b.f.fault == nil {
+		return it, nil
+	}
+	if err := b.anew(); err != nil {
+		return nil, err
+	}
+	return b.f.item(id), nil
 }
 
 func (b *Book) brief() (*folder, error) {
@@ -414,6 +419,9 @@ func (it *Item) row() Item {
 		if w.State == WishOpen {
 			s.Wishes = append(s.Wishes, w)
 		}
+	}
+	for _, w := range it.Entries {
+		s.Entries = append(s.Entries, Written{ID: w.ID})
 	}
 	return s
 }

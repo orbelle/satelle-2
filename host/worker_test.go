@@ -1,0 +1,86 @@
+package host
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/orbelle/satelle/v2/engine"
+)
+
+func TestANewWorkerJudgesAnAgentThatIsNotInstalledOnceItsFallbackHasAnswered(t *testing.T) {
+	bin := t.TempDir()
+	for _, name := range []string{"claude", "git", "sh"} {
+		at, err := exec.LookPath(name)
+		must(t, err)
+		at, err = filepath.Abs(at)
+		must(t, err)
+		must(t, os.Symlink(at, filepath.Join(bin, name)))
+	}
+	t.Setenv("PATH", bin)
+	agent := func(name, program, more string) string {
+		return "[agents." + name + "]\nprogram = \"" + program + "\"\nmodel = \"" + name + "\"\nfamily = \"" + name + "\"\nlimit = \"5m\"\n" + more
+	}
+	works, fails := engine.Report{Verdict: engine.Passed}, engine.Report{Verdict: engine.Cannot, Reason: "it crashed"}
+	for name, c := range map[string]struct {
+		spare       *engine.Report
+		said, fault string
+	}{
+		"the fallback works":        {&works, "grok is not installed, and its fallback spare does its work here", ""},
+		"the fallback fails":        {&fails, "", "grok is not installed"},
+		"the fallback says nothing": {nil, "", "grok is not installed"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newSmall(t)
+			f.put(map[string]string{agentsFile: agent("coder", "grok", "fallback = \"spare\"\n") + agent("spare", "claude", "") + agent("other", "claude", "")})
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			source, err := f.source()
+			must(t, err)
+			agents, err := f.agentsAt(ctx, source)
+			must(t, err)
+			must(t, f.heard("coder", agents["coder"], works))
+			must(t, f.heard("spare", agents["spare"], fails))
+
+			said, ended := make(chan Step, 2*len(agents)), make(chan error, 1)
+			w := &newWorker{handedTo: handedTo{Machine: "nuc"}, steps: steps{say: func(s Step) { said <- s }}, home: t.TempDir(), root: f.Root, f: f.Factory}
+			go func() {
+				ended <- w.agents(ctx)
+				close(said)
+			}()
+			for f.asked().IsZero() {
+				select {
+				case err := <-ended:
+					t.Fatalf("it ended before it asked: %v", err)
+				case <-time.After(10 * time.Millisecond):
+				}
+			}
+			must(t, f.heard("other", agents["other"], works))
+			if first := <-said; first.What != "agent other" {
+				t.Errorf("before the fallback has answered it says %+v", first)
+			}
+			if c.spare == nil {
+				cancel()
+			} else {
+				must(t, f.heard("spare", agents["spare"], *c.spare))
+			}
+			lines := 0
+			for s := range said {
+				if s.What != "agent coder" {
+					continue
+				}
+				lines++
+				if s.Said != c.said || s.Fault != c.fault || strings.HasPrefix(s.Fix, "ssh -t nuc ") != (c.fault != "") {
+					t.Errorf("it says %+v", s)
+				}
+			}
+			if err := <-ended; err != nil || lines != 1 {
+				t.Errorf("it names the agent %d times and ends with %v", lines, err)
+			}
+		})
+	}
+}

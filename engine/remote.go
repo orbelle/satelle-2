@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"math"
 	"slices"
 	"strings"
 	"time"
@@ -100,21 +99,6 @@ type remoteEvent struct {
 
 func (r *RemoteRun) Comes() bool { return r.Ending.IsZero() && r.Joined.IsZero() }
 
-func (r Remote) Left(took int) int {
-	if r.Items == nil {
-		return math.MaxInt
-	}
-	return max(0, *r.Items-took)
-}
-
-func (a Applied) Sated(r *RemoteRun, event uint64) string {
-	def, _ := a.Of(r)
-	if def.Left(len(r.Took)) != 0 || slices.Contains(r.Took, event) {
-		return ""
-	}
-	return fmt.Sprintf("it was given its number of items, which is %d", *def.Items)
-}
-
 func (a Applied) Remotes() map[string]Remote {
 	written := a.set(a.Current).Remotes
 	if !a.Running.Taken {
@@ -153,17 +137,6 @@ func (a Applied) Of(r *RemoteRun) (Remote, string) {
 	set := a.set(r.Version)
 	return set.Remotes[r.Name], set.Source
 }
-
-func (a Applied) Labels(s State, id string) []string {
-	r := s.Remotes[id]
-	if r == nil {
-		return nil
-	}
-	def, _ := a.Of(r)
-	return def.Labels
-}
-
-func (a Applied) MachineLabels(name string) []string { return a.set(a.Current).Machines[name] }
 
 func (s State) OpenRemotes() (open []*RemoteRun) {
 	for _, r := range s.Remotes {
@@ -286,22 +259,6 @@ func (b *Book) EndRemote(id string, end Ending, by Actor) error {
 			}
 		}
 		return entry{OpRemoteEnding, id, r.Name, remoteEvent{Reason: end.Reason, Failed: end.Failed}}, nil
-	})
-}
-
-func (b *Book) Looks(a Action, worker string, by Actor) error {
-	return b.recordAll(by, "", func() ([]entry, error) {
-		r := b.f.hands[worker]
-		if r == nil || slices.Contains(r.Took, a.seq) {
-			return nil, nil
-		}
-		if def, _ := b.f.applied.Of(r); def.Items == nil {
-			return nil, nil
-		}
-		if why := b.f.applied.Sated(r, a.seq); why != "" {
-			return nil, refuse("remote %s does not look at gate %s of %s: %s", r.ID, a.Gate, a.Item, why)
-		}
-		return []entry{{OpRemoteLooked, r.ID, r.Name, remoteEvent{Gate: a.seq}}}, nil
 	})
 }
 

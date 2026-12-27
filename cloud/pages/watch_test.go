@@ -3,6 +3,7 @@ package pages_test
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -106,6 +107,23 @@ func TestTheMarkChangesWithTheLedgerAndTheMachinesAC3(t *testing.T) {
 	}
 	w.source.cleared = nil
 
+	checks := func(state, why string) cloud.Host {
+		h := attic
+		h.Offer = offers("2.3.32", "0123abcd", 2, 2, fmt.Sprintf(`,"check":{"state":%q,"at":"2026-12-22T01:02:03Z","parts":[{"name":"tool quill","why":%q}]}`, state, why))
+		return h
+	}
+	w.source.beat(nuc, checks("passed", ""))
+	passed := w.mark("")
+	w.source.beat(nuc, checks("failed", "it is away"))
+	failed, open := w.mark(""), w.mark("?all=1")
+	if failed == passed {
+		t.Error("a machine check that fails does not change the mark")
+	}
+	w.source.beat(nuc, checks("failed", "it is broken"))
+	if w.mark("") != failed || w.mark("?all=1") == open {
+		t.Error("a new reason of a part changes the mark of a page that does not show it, or not of one that does")
+	}
+
 	gone, prime, fails := attic, attic, nuc
 	gone.Gone = true
 	prime.Prime = true
@@ -119,10 +137,12 @@ func TestTheMarkChangesWithTheLedgerAndTheMachinesAC3(t *testing.T) {
 	less.Chose = "work"
 	waiting := nuc
 	waiting.Offer = offers("2.3.32", "0123abcd", 6, 6, `,"waits":{"sto_5":"waits for a machine with ink"}`)
+	runs := attic
+	runs.Offer = offers("2.3.32", "0123abcd", 2, 2, `,"can_run":["tester"]`)
 	limited := nuc
 	agent.State, agent.Until = cloud.AtLimit, now.Add(time.Hour)
 	limited.Agents = []cloud.Agent{agent}
-	for name, hosts := range map[string][]cloud.Host{"a machine that is gone": {nuc, gone}, "another prime": {nuc, prime}, "an agent that fails": {fails, attic}, "an agent at its limit": {limited, attic}, "a machine less": {nuc}, "a new short name": {nuc, named}, "a machine that does something else": {nuc, owns}, "a machine that does less than was chosen": {nuc, less}, "a new reason of the prime": {waiting, attic}} {
+	for name, hosts := range map[string][]cloud.Host{"a machine that is gone": {nuc, gone}, "another prime": {nuc, prime}, "an agent that fails": {fails, attic}, "an agent at its limit": {limited, attic}, "a machine less": {nuc}, "a new short name": {nuc, named}, "a machine that can run something else": {nuc, runs}, "a machine that does something else": {nuc, owns}, "a machine that does less than was chosen": {nuc, less}, "a new reason of the prime": {waiting, attic}} {
 		w.source.beat(hosts...)
 		if w.mark("") == narrow {
 			t.Errorf("AC3: %s does not change the mark", name)

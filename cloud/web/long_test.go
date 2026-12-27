@@ -56,11 +56,14 @@ func (f *factory) answer(v engine.Verdict, reason string, by engine.Actor) {
 	f.must(f.book.Finish(r, by))
 }
 
-func lived(t *testing.T, events, reason, end int) []ledger.Event {
+func lived(t *testing.T, events, reason, end int, with ...func(*engine.Set)) []ledger.Event {
 	t.Helper()
 	f := &factory{t: t}
 	set, err := engine.Load("../pages/testdata/factory")
 	f.must(err)
+	for _, change := range with {
+		change(set)
+	}
 	f.book, err = engine.Open(&f.kept, "nuc", time.Now)
 	f.must(err)
 	_, err = f.book.Apply(set, patron)
@@ -257,7 +260,11 @@ func TestAPageReadsOnlyWhatIsNewHoweverLargeTheFactoryIs(t *testing.T) {
 		if got.status != http.StatusOK {
 			t.Errorf("AC2: %s answers %d", path, got.status)
 		}
-		if got.rows > 5 || got.statements > 7 {
+		rows, statements := 5, 7
+		if strings.Contains(path, "/stories/") {
+			rows, statements = rows+3*100, statements+4
+		}
+		if got.rows > rows || got.statements > statements {
 			t.Errorf("AC2: with nothing new, %s read %d rows in %d statements", path, got.rows, got.statements)
 		}
 		again := l.ask(path, routes[path], got.tag)
@@ -322,6 +329,65 @@ func TestAPageReadsOnlyWhatIsNewHoweverLargeTheFactoryIs(t *testing.T) {
 	wait.Wait()
 	if rows := int(l.metric("satelle_database_rows_total", routes[home])); rows > len(l.events)+20 {
 		t.Errorf("AC3: two requests at once read %d rows of a ledger of %d", rows, len(l.events))
+	}
+}
+
+func staffed(set *engine.Set) { set.People = map[string][]string{patron.Name: patron.Roles} }
+
+func answersLate(t *testing.T) []ledger.Event {
+	t.Helper()
+	f := &factory{t: t, kept: lived(t, 20, 0, 3, staffed)}
+	var err error
+	f.book, err = engine.Open(&f.kept, "nuc", time.Now)
+	f.must(err)
+	keeper := engine.Actor{Name: engine.Orchestrator, Kind: ledger.KindAgent, Roles: []string{engine.Orchestrator}}
+	n, err := f.book.Ask("sto_1", engine.Call{Kind: engine.CallDecide, Title: "Which ink", Reason: "Both cost money.", Options: []engine.Option{{Title: "Black", Follows: "It is dear."}, {Title: "Blue", Follows: "It fades.", Recommended: true}}}, keeper)
+	f.must(err)
+	for i := range 110 {
+		f.must(f.book.Describe("sto_1", "verse", []string{fmt.Sprintf("tone:%d", i)}, patron))
+	}
+	f.must(f.book.Reply(n, "2", "", patron))
+	return f.kept
+}
+
+func TestOpeningAnItemReadsItsPageHoweverLongItsHistoryAndTheLedgerAre(t *testing.T) {
+	const others = 10
+	items := map[string][]ledger.Event{"sto_short": lived(t, 200, 900, 0, staffed), "sto_long": lived(t, 2000, 900, 0, staffed), "sto_asked": answersLate(t)}
+	filler := lived(t, 100, 900, 1, staffed)
+	read := map[string]int{}
+	for _, size := range []int{5_000, 50_000} {
+		events := ledger.Append(nil, filler[0])
+		add := func(id string, life []ledger.Event) {
+			for _, e := range life[1:] {
+				e.Subject = id
+				events = ledger.Append(events, e)
+			}
+		}
+		for _, id := range slices.Sorted(maps.Keys(items)) {
+			add(id, items[id])
+		}
+		for i := 0; len(events) < size; i++ {
+			add(fmt.Sprintf("sto_%08x", i), filler)
+		}
+		l := largeOf(t, events)
+		l.ask("/f/north/", routes["/f/north/"], "")
+		for id := range items {
+			got := l.ask("/f/north/stories/"+id, "GET /f/{factory}/stories/{item}", "")
+			t.Logf("with a ledger of %d events, %s reads %d rows in %d statements", size, id, got.rows, got.statements)
+			if got.status != http.StatusOK || strings.Count(got.body, `<tr id="e`) != 100 {
+				t.Errorf("the page of %s answers %d with %d events", id, got.status, strings.Count(got.body, `<tr id="e`))
+			}
+			if was, before := read[id]; got.rows < 100 || before && got.rows != was {
+				t.Errorf("with a ledger of %d events, %s reads %d rows, and before %d", size, id, got.rows, was)
+			}
+			if id == "sto_asked" && !strings.Contains(got.body, "Which ink: 2: Blue") {
+				t.Errorf("an answer does not name its question:\n%s", got.body)
+			}
+			read[id] = got.rows
+		}
+	}
+	if read["sto_short"] != read["sto_long"] || read["sto_long"] > 100+others || read["sto_asked"] > 100+200+others {
+		t.Errorf("the pages of items read %v rows", read)
 	}
 }
 

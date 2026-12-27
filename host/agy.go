@@ -114,7 +114,7 @@ var agy = adapter{
 		if finds := agyFinds(s); finds != "" {
 			also := ""
 			if len(s.reads) != 0 {
-				also = " and the two that read an item and its log"
+				also = " and the four for the ledger that are named above"
 			}
 			s.prompt = strings.TrimSuffix(s.prompt, "\n") + "\n" + fmt.Sprintf(agyTold, finds, also)
 		}
@@ -147,12 +147,17 @@ var agy = adapter{
 		set := map[string]any{}
 		if finds != "" {
 			allow = append(allow, agyCommands(regexp.QuoteMeta(finds)+" .*")...)
-			deny = append(deny, agyCommands(`\S+`, agyNone(append([]string{finds + " "}, s.reads...)...)+".*",
+			deny = append(deny, agyCommands(`\S+`, agyNone(slices.Concat([]string{finds + " "}, s.reads, s.notes)...)+".*",
 				`(?:[^']|'[^']*')*[^\w\x20./:=@%+,~'-].*`, `(?:[^']|'[^']*')*'[^']*`)...)
 			for _, begins := range s.reads {
 				begins = regexp.QuoteMeta(begins)
 				allow = append(allow, agyCommands(begins+`[A-Za-z]\w*`)...)
 				deny = append(deny, agyCommands(begins+`(?:[^A-Za-z].*|\w+\W.*)?`)...)
+			}
+			for _, begins := range s.notes {
+				begins = regexp.QuoteMeta(begins)
+				allow = append(allow, agyCommands(begins+`'[^'\n]+'`)...)
+				deny = append(deny, agyCommands(begins+`(?:[^'].*|'|''.*|'[^'\n]*\n.*|'[^'\n]+'.+)?`)...)
 			}
 			set["toolPermission"] = "request-review"
 		}

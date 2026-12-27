@@ -46,9 +46,9 @@ type Status struct {
 	Load         []Load
 	Agents       []cloud.Agent
 	Machine      *cloud.Load     `json:",omitempty"`
-	Labels       []string        `json:",omitempty"`
 	Stories      *Stories        `json:",omitempty"`
 	Type         string          `json:",omitempty"`
+	CanRun       *CanRun         `json:",omitempty"`
 	Intake       *engine.Intake  `json:",omitempty"`
 	Waiting      []engine.Waited `json:",omitempty"`
 	Next         *engine.Next    `json:",omitempty"`
@@ -57,10 +57,10 @@ type Status struct {
 	Shared       *Shared         `json:",omitempty"`
 	Service      *Service        `json:",omitempty"`
 	Unread       string          `json:",omitempty"`
+	Replaced     string          `json:",omitempty"`
 	Others       []Line          `json:",omitempty"`
 	Lacks        []cloud.Lack    `json:",omitempty"`
 	Parallel     *Parallel       `json:",omitempty"`
-	Remotes      *Remotes        `json:",omitempty"`
 	Unpassed     []Unpassed      `json:",omitempty"`
 	Settings     []Setting       `json:",omitempty"`
 	Unheard      []Unheard       `json:",omitempty"`
@@ -123,13 +123,6 @@ func unsaid(list []engine.Stray) (last *Strayed) {
 		last = &Strayed{s.Past, s.Event, older}
 	}
 	return last
-}
-
-type Remotes struct {
-	Off   bool
-	Why   string `json:",omitempty"`
-	Names []engine.RemoteStanding
-	Runs  []engine.RemoteRun
 }
 
 type Parallel struct {
@@ -294,7 +287,6 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		}
 		f.role.know(joined.Hosts)
 		f.role.expects(joined.Others)
-		f.hires()
 		if f.role.many() {
 			said, prime = waits(joined.Hosts)
 		}
@@ -312,8 +304,11 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 	if now, err := f.served(); serving && err == nil {
 		s.Change, s.Serves = now.Change, now.Version
 	}
+	if lacks == nil && unknown == nil {
+		s.Replaced = f.replaced(ctx, c)
+	}
 	if serving {
-		s.Lacks, s.Shared = WithoutParts(f.lacking(), f.keptCheck()), f.shared()
+		s.Lacks, s.Shared = cloud.WithoutParts(f.lacking(), f.keptCheck()), f.shared()
 	}
 	if lacks == nil {
 		var all []cloud.Host
@@ -328,7 +323,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 	hosts, here := f.machines(c, joined)
 	there, gone := f.fleet(joined)
 	var named []string
-	limited, running := map[piece]bool{}, f.inForce(c)
+	running := f.inForce(c)
 	var parallel engine.Parallel
 	if c.Parallel != nil {
 		parallel = f.parallel(c)
@@ -396,11 +391,6 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 			}
 		}
 		slices.SortStableFunc(s.Actions, func(a, b Action) int { return min(1, len(b.Mark)) - min(1, len(a.Mark)) })
-		for _, a := range due {
-			if it := state.Items[a.Item]; it != nil && it.AwaitsAgent(a) {
-				limited[pieceOf(a)] = true
-			}
-		}
 		s.Commit = applied.Sets[applied.Current].Commit
 		s.Past = unsaid(state.Strays())
 		s.Brought = applied.Brought[applied.Current]
@@ -422,9 +412,8 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 			s.Parallel = &Parallel{flow.Runs, flow.Parked, now.Number, now.Limit, now.Reach, now.By, now.Reason}
 		}
 		s.loads(applied.Sets[applied.Current].Groups, state)
-		s.remotes(applied, state)
-		s.Settings = unusual(running, applied.Remotes())
-		s.Schedules = onMachines(engine.Schedules(applied, state, time.Now(), there, gone), state, hosts)
+		s.Settings = unusual(running)
+		s.Schedules = f.onMachines(engine.Schedules(applied, state, time.Now(), there, gone), applied, state, hosts)
 		for _, e := range slices.Concat(engine.Failures(applied, state, away), engine.StuckTrials(applied, state, time.Now())) {
 			s.Orchestrator = append(s.Orchestrator, Line{Item: e.ID, Step: e.Step, What: e.What, Since: &e.Since})
 		}
@@ -466,33 +455,27 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		case lacks != nil && !f.role.many():
 			room = lacks.Error()
 		case !prime:
-			room = "is due, and no machine is prime now"
+			room = "is due, and no machine is the orchestrator now"
+		case s.Replaced != "" && (a.Works() || a.Kind == engine.KindCheck):
+			room, answers[pieceOf(a)] = heldBack, heldBack
 		case f.role.many():
-			why := said.Waits[a.Item]
-			if a.Kind == engine.KindCheck && why != "" && len(a.Labels) != 0 {
-				answers[pieceOf(a)] = forLabel(a, why)
-			}
-			if !limited[pieceOf(a)] {
-				why = forLabel(a, why)
-			}
-			room = cmp.Or(why, a.Reason)
+			room = cmp.Or(said.Waits[a.Item], a.Reason)
 			full = a.Works() && slices.Contains(said.Places, a.Item)
 		default:
 			room, full = f.obstacle(ctx, a)
 			if a.Kind == engine.KindCheck {
-				if _, why := f.suits(cloud.Host{This: true}, a, f.isLate(a)); why != "" {
-					answers[pieceOf(a)] = forLabel(a, why)
-				} else {
-					answers[pieceOf(a)] = f.checkHolds()
-				}
-			}
-			if !limited[pieceOf(a)] {
-				room = forLabel(a, room)
+				answers[pieceOf(a)] = cmp.Or(f.canRun(cloud.Host{This: true}).lacks(a.ForRole), f.checkHolds())
 			}
 			if room == "" && serving && a.Works() && a.Gate == "" {
 				if room, err = f.lapsed(a.Item); err != nil {
 					return Status{}, err
 				}
+			}
+		}
+		if why := f.withoutRole(a, serving); why != "" && s.Replaced == "" && prime && (lacks == nil || f.role.many()) {
+			room, full = why, false
+			if a.Kind == engine.KindCheck {
+				answers[pieceOf(a)] = why
 			}
 		}
 		if full {
@@ -513,16 +496,18 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 	if joined != nil {
 		joined.Shorts = cloud.Shorts(hosts)
 		delete(joined.Shorts, 0)
-		joined.Labels, joined.Stories, joined.Types = map[int64][]string{}, map[int64]Stories{}, map[int64]string{}
+		joined.CanRun, joined.Stories, joined.Types = map[int64]CanRun{}, map[int64]Stories{}, map[int64]string{}
 		for _, h := range joined.Hosts {
-			if labels := f.labelsOf(h); len(labels) != 0 {
-				joined.Labels[h.ID] = labels
+			if can, shown := f.showsRoles(h); shown {
+				joined.CanRun[h.ID] = can
 			}
 			joined.Stories[h.ID] = f.storiesOf(c, running, h)
 			joined.Types[h.ID] = f.typeAt(running, h)
 		}
 	} else {
-		s.Labels = f.labelsOf(cloud.Host{This: true})
+		if can, shown := f.showsRoles(cloud.Host{This: true}); shown {
+			s.CanRun = &can
+		}
 		of := f.storiesOf(c, running, cloud.Host{This: true, Machine: f.fullName(), Serves: serving && lacks == nil})
 		s.Stories = &of
 		s.Type, _ = running.Type(f.fullName(), f.begun.Type)
@@ -686,7 +671,7 @@ func (f *Factory) ofOutage(s *Status, titles map[string]string) error {
 		if k.Act != cloud.ActChange {
 			titles[k.ID] = k.Story.Title
 		}
-		s.Waits = append(s.Waits, Line{Item: k.ID, What: k.what() + " waits for the server, and is carried out when this machine is prime again", Since: &k.At})
+		s.Waits = append(s.Waits, Line{Item: k.ID, What: k.what() + " waits for the server, and is carried out when this machine is the orchestrator again", Since: &k.At})
 	}
 	missed, err := f.missed()
 	if err != nil {
@@ -734,7 +719,7 @@ func (f *Factory) obstacle(ctx context.Context, a engine.Action) (why string, fu
 	if why := f.paced(c, a); why != "" {
 		return why, true
 	}
-	if _, why := f.suits(cloud.Host{This: true}, a, f.isLate(a)); why != "" {
+	if why := f.canRun(cloud.Host{This: true}).lacks(a.ForRole); why != "" {
 		return why, false
 	}
 	name, why := f.doneAlone(ctx, a)
@@ -752,17 +737,6 @@ func (f *Factory) checkHolds() string {
 	why, is, _ := withheld(cmp.Or(f.keptCheck(), &cloud.Check{State: cloud.CheckRuns}))
 	if is == wanting {
 		why = nobody + why
-	}
-	return why
-}
-
-func forLabel(a engine.Action, why string) string {
-	if why == "" || len(a.Labels) == 0 {
-		return why
-	}
-	why = "waits for " + a.Awaits() + ": " + why
-	if a.Works() && a.Gate != "" {
-		return engine.WorkOf(a.Gate) + " " + why
 	}
 	return why
 }
@@ -902,29 +876,6 @@ func (s *Status) loads(groups []engine.Group, state engine.State) {
 		}
 		s.Load = append(s.Load, l)
 	}
-}
-
-func (s *Status) remotes(applied engine.Applied, state engine.State) {
-	r := Remotes{Off: state.Off, Names: applied.RemoteStandings(state), Runs: []engine.RemoteRun{}}
-	for _, run := range state.OpenRemotes() {
-		shown := *run
-		if s.Joined == nil || !slices.ContainsFunc(s.Joined.Hosts, func(h cloud.Host) bool { return h.Worker() == run.Host }) {
-			shown.Host = state.Named(run.Host)
-		}
-		r.Runs = append(r.Runs, shown)
-	}
-	if len(r.Names)+len(r.Runs) == 0 {
-		return
-	}
-	switch {
-	case s.Joined == nil:
-		r.Why = "none is started: " + errNoHub.Error()
-	case r.Off:
-		r.Why = "remotes are switched off"
-	case !s.Serving && !slices.ContainsFunc(s.Joined.Hosts, func(h cloud.Host) bool { return h.Prime }):
-		r.Why = "none is started or stopped while no machine is prime"
-	}
-	s.Remotes = &r
 }
 
 func (f *Factory) newer(ctx context.Context, applied string) string {

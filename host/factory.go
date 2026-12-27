@@ -42,20 +42,20 @@ type Config struct {
 	Secrets      map[string]Secret
 	Trial        *engine.Trials
 	Actions      *engine.Actions
-	Remotes      map[string]engine.Remote
+	Remotes      any
 	Apply        *engine.Applies
 	Permits      map[string]string
 	Session      Session
 	Machines     map[string]string
 
-	source  string   `toml:"-"`
-	written []inFile `toml:"-"`
-	rented  string   `toml:"-"`
+	source  string                 `toml:"-"`
+	written []engine.RunningChange `toml:"-"`
 
-	carried map[string][]string `toml:"-"`
+	runs    map[string][]string `toml:"-"`
 	stories map[string]int      `toml:"-"`
 	types   map[string]string   `toml:"-"`
 	idle    []string            `toml:"-"`
+	gone    []string            `toml:"-"`
 }
 
 type Session struct {
@@ -68,29 +68,9 @@ type Session struct {
 type Named struct {
 	Alias      *string
 	Dynamic    any
-	Labels     []string
-	MaxStories any `toml:"max_stories"`
-	Type       any `toml:"machine_type"`
-}
-
-type Rented struct {
-	Check      string
-	Start      string
-	Stop       string
-	Key        string
-	Secrets    []string
-	On         *bool
-	Limit      int
-	After      engine.Duration
-	Idle       engine.Duration
-	Life       engine.Duration
-	Silent     engine.Duration
-	Every      engine.Duration
-	ScriptTime engine.Duration `toml:"script_time"`
-	Tries      int
-	By         []string
-	Labels     []string
-	Items      *int
+	CanRun     []string `toml:"can_run"`
+	MaxStories any      `toml:"max_stories"`
+	Type       any      `toml:"machine_type"`
 }
 
 type Machine struct {
@@ -217,7 +197,7 @@ type Factory struct {
 	runners  map[engine.Kind]engine.Runner
 	waits    sync.Map
 	gaveBack sync.Map
-	labelled sync.Map
+	gone     sync.Map
 	tried    sync.Map
 	troubles troubles
 
@@ -244,8 +224,6 @@ type Factory struct {
 	stood    map[string]*stood
 	lent     *lent
 	called   bool
-	remoteID string
-	remotes  remotes
 	folded   engine.Running
 	took     bool
 	tell     func(string)
@@ -336,7 +314,6 @@ func open(root string, read func(f *Factory, host string) error) (*Factory, erro
 func (f *Factory) opened(store *Store, read func(f *Factory, host string) error) (_ *Factory, err error) {
 	f.store = store
 	f.tell = func(string) {}
-	f.remoteID = os.Getenv("SATELLE_REMOTE")
 	host, _ := os.Hostname()
 	if err = read(f, host); err != nil {
 		f.store.Close()
@@ -410,7 +387,7 @@ func (f *Factory) configAt(ctx context.Context, commit string) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
-	c, err := f.configs.read(dir, filesIn, configFile, machinesFile, remotesFile)
+	c, err := f.configs.read(dir, filesIn, configFile, machinesFile)
 	c.Repositories, c.Secrets = maps.Clone(c.Repositories), maps.Clone(c.Secrets)
 	if err == nil {
 		c, err = c.with(f.inForce(c), f.fullName(), f.begun.Type)
@@ -517,8 +494,12 @@ func filesIn(dir string) (Config, error) {
 			c.unheeded(configFile, k.name, k.use)
 		}
 	}
-	if err := c.rents(dir); err != nil {
-		return c, err
+	const replaced = " has no effect: satelle-2-remotes starts machines, and they join. Take it out, with the scripts and secrets that only it names"
+	if exists(filepath.Join(dir, remotesFile)) {
+		c.idle = append(c.idle, remotesFile+replaced)
+	}
+	if c.Remotes != nil {
+		c.idle = append(c.idle, configFile+": remotes"+replaced)
 	}
 	if err := wrongPermits(c.Permits); err != nil {
 		return c, fmt.Errorf("%s: %w", configFile, err)
@@ -529,33 +510,6 @@ func filesIn(dir string) (Config, error) {
 	var err error
 	c.written, err = writtenIn(dir)
 	return c, err
-}
-
-func (c *Config) rents(dir string) error {
-	c.rented = configFile
-	path, most, limit := filepath.Join(dir, remotesFile), "most", "limit"
-	if exists(path) {
-		if len(c.Remotes) != 0 {
-			return bothHave("remotes", remotesFile)
-		}
-		var file struct{ Remotes map[string]Rented }
-		if err := decode(path, &file); err != nil {
-			return err
-		}
-		c.rented, most, limit = remotesFile, "limit", "script_time"
-		c.Remotes = map[string]engine.Remote{}
-		for name, r := range file.Remotes {
-			c.Remotes[name] = engine.Remote{Check: r.Check, Start: r.Start, Stop: r.Stop, Key: r.Key, Secrets: r.Secrets, Most: r.Limit, Limited: r.Limit > 0,
-				After: r.After, Idle: r.Idle, Life: r.Life, Silent: r.Silent, Every: r.Every, Limit: r.ScriptTime, Tries: r.Tries,
-				By: r.By, Labels: r.Labels, Items: r.Items, Off: r.On != nil && !*r.On}
-		}
-	}
-	for _, name := range slices.Sorted(maps.Keys(c.Remotes)) {
-		if fault := wrong(c.Remotes[name], most, limit); fault != "" {
-			return fmt.Errorf("%s: remotes.%s%s", c.rented, name, fault)
-		}
-	}
-	return nil
 }
 
 func bothHave(table, file string) error {
@@ -573,12 +527,16 @@ func (c *Config) name(dir string) error {
 	var file struct {
 		MaxStories any `toml:"max_stories"`
 		Type       any `toml:"machine_type"`
-		Machines   map[string]Named
+		Machines   map[string]struct {
+			Named
+			Labels    any
+			LabelWait any `toml:"label_wait"`
+		}
 	}
 	if err := decode(path, &file); err != nil {
 		return err
 	}
-	c.Machines, c.carried, c.stories, c.types = map[string]string{}, map[string][]string{}, map[string]int{}, map[string]string{}
+	c.Machines, c.runs, c.stories, c.types = map[string]string{}, map[string][]string{}, map[string]int{}, map[string]string{}
 	if err := errors.Join(c.takes("", engine.RunningMax, file.MaxStories), c.isOf("", engine.RunningType, file.Type)); err != nil {
 		return err
 	}
@@ -591,8 +549,19 @@ func (c *Config) name(dir string) error {
 		if m.Dynamic != nil {
 			c.unheeded(machinesFile, of+"dynamic", engine.RunningMax)
 		}
-		if len(m.Labels) != 0 {
-			c.carried[name] = m.Labels
+		for _, key := range []struct {
+			name  string
+			value any
+		}{{"labels", m.Labels}, {"label_wait", m.LabelWait}} {
+			if key.value != nil {
+				c.gone = append(c.gone, machinesFile+": "+engine.Gone(of+key.name))
+			}
+		}
+		if m.CanRun != nil && len(m.CanRun) == 0 {
+			return fmt.Errorf("%s: %scan_run is empty, and it names no role: leave it out for a machine that can run every role", machinesFile, of)
+		}
+		if len(m.CanRun) != 0 {
+			c.runs[name] = m.CanRun
 		}
 		if m.Alias != nil {
 			c.Machines[name] = *m.Alias

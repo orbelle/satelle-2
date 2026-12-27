@@ -37,7 +37,8 @@ type Machine struct {
 
 type Agent struct {
 	cloud.Agent
-	On []cloud.Agent
+	On       []cloud.Agent
+	StandIns []string
 }
 
 type Issue struct {
@@ -97,7 +98,22 @@ func Agents(hosts []cloud.Host, now time.Time) (all []Agent) {
 		}
 		all = append(all, shown)
 	}
+	for i, a := range all {
+		for _, h := range hosts {
+			all[i].StandIns = append(all[i].StandIns, standIn(h, all, a.Name, now))
+		}
+	}
 	return all
+}
+
+func standIn(h cloud.Host, crew []Agent, name string, now time.Time) string {
+	var states []cloud.Agent
+	for _, c := range crew {
+		at := StateOf(h, c.Agent, now)
+		at.Name, at.Fallback = c.Name, c.Fallback
+		states = append(states, at)
+	}
+	return cloud.StandIn(states, name)
 }
 
 func StateOf(h cloud.Host, a cloud.Agent, now time.Time) cloud.Agent {
@@ -312,14 +328,10 @@ func (f Finder) OfAgent(a Agent, crew []Agent, works []Machine) (found []Issue) 
 	}
 	limited := in(a.Name, cloud.AtLimit)
 	replaced := len(limited) != 0 && a.Fallback != "" && len(in(a.Fallback, cloud.Working)) != 0
-	spared := slices.ContainsFunc(works, func(m Machine) bool {
-		var states []cloud.Agent
-		for _, c := range crew {
-			at := StateOf(m.Host, c.Agent, f.At)
-			at.Name, at.Fallback = c.Name, c.Fallback
-			states = append(states, at)
-		}
-		return cloud.StandIn(states, a.Name) != ""
+	spares := func(m Machine) bool { return standIn(m.Host, crew, a.Name, f.At) != "" }
+	spared := slices.ContainsFunc(works, spares)
+	failing := slices.DeleteFunc(in(a.Name, cloud.Failing), func(m Machine) bool {
+		return cloud.Absent(StateOf(m.Host, a.Agent, f.At).Reason) && spares(m)
 	})
 	takesAny := func(m Machine) bool { return m.TakesAny() }
 	free := replaced && (!slices.ContainsFunc(limited, takesAny) || slices.ContainsFunc(in(a.Fallback, cloud.Working), takesAny))
@@ -353,7 +365,7 @@ func (f Finder) OfAgent(a Agent, crew []Agent, works []Machine) (found []Issue) 
 		found = append(found, i)
 	}
 	add("limit", nobody, "at its limit", limited, free || idle)
-	add("fails", engine.ForPerson, "unreachable", in(a.Name, cloud.Failing), idle)
+	add("fails", engine.ForPerson, "unreachable", failing, idle)
 	return found
 }
 

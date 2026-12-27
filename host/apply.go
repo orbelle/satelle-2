@@ -277,6 +277,9 @@ func loadIn(dir string) (*engine.Set, []string, error) {
 		return nil, nil, err
 	}
 	set, err := engine.Load(filepath.Join(dir, "workflows"))
+	if gone := goneIn(c, err); gone != "" {
+		return nil, nil, errors.New(gone)
+	}
 	if errors.As(err, new(engine.UnknownKey)) {
 		return nil, nil, err
 	}
@@ -287,8 +290,7 @@ func loadIn(dir string) (*engine.Set, []string, error) {
 	set.People = c.People
 	set.Trial = c.Trial
 	set.Actions = c.Actions
-	set.Remotes = c.Remotes
-	set.Machines, set.MaxStories, set.MachineTypes = c.carried, c.stories, c.types
+	set.MachinesRun, set.MaxStories, set.MachineTypes = c.runs, c.stories, c.types
 	own := ownRepositories(c)
 	if set.Applies = c.Apply; c.Apply != nil && len(own) == 1 {
 		set.Applies.Repository, set.Applies.Branch = own[0], c.Repositories[own[0]].Branch
@@ -300,6 +302,14 @@ func loadIn(dir string) (*engine.Set, []string, error) {
 		return nil, notes, err
 	}
 	return set, slices.Concat(notes, unfilled(set, c), c.idle), missing(set, dir, c, agents)
+}
+
+func goneIn(c Config, loaded error) string {
+	gone := slices.Clone(c.gone)
+	if errors.As(loaded, new(engine.Replaced)) {
+		gone = append(gone, loaded.Error())
+	}
+	return strings.Join(gone, "\n")
 }
 
 func (s Session) standIn(set *engine.Set) *engine.StandIn {
@@ -386,9 +396,6 @@ func unfilled(set *engine.Set, c Config) []string {
 	for _, name := range slices.Sorted(maps.Keys(set.Queues)) {
 		person(set.From["queue "+name]+": queue "+name, set.Queues[name].By...)
 	}
-	for _, name := range slices.Sorted(maps.Keys(c.Remotes)) {
-		person(c.rented+": remotes."+name, c.Remotes[name].By...)
-	}
 	return notes
 }
 
@@ -474,15 +481,6 @@ func missing(set *engine.Set, dir string, c Config, agents map[string]Agent) err
 	}
 	for _, name := range slices.Sorted(maps.Keys(c.Repositories)) {
 		secret(fmt.Sprintf("%s: repositories.%s", configFile, name), c.Repositories[name].Secrets...)
-	}
-	for _, name := range slices.Sorted(maps.Keys(c.Remotes)) {
-		r := c.Remotes[name]
-		at := fmt.Sprintf("%s: remotes.%s", c.rented, name)
-		scripts(at, r.Check, r.Start, r.Stop)
-		secret(at, r.Secrets...)
-		if r.Key != "" {
-			secret(at, r.Key)
-		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(agents)) {
 		for _, variable := range agents[name].SignIn {

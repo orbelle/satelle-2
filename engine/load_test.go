@@ -109,6 +109,8 @@ func TestLoadRefusesWhatItDoesNotKnow(t *testing.T) {
 		{"factory.toml", "[depends]", "[epics]\ntag = \"aim\"\ncolour = 1\n\n[depends]", "epics.colour"},
 		{"factory.toml", `default = "delivery"`, `help = "blocked"`, "Rules.Help"},
 		{"delivery.toml", `["story-shape"]`, `[7]`, "neither a name nor a list of names"},
+		{"factory.toml", "[gates.vet]", "[gates.vet]\napart = \"yes\"", `apart = "yes"`},
+		{"factory.toml", "[gates.vet]", "[gates.vet]\napart = 1", "apart = 1"},
 	} {
 		_, err := Load(edited(t, c.file, c.old, c.new))
 		if err == nil || !strings.Contains(err.Error(), c.want) || !strings.Contains(err.Error(), ".toml") {
@@ -580,57 +582,27 @@ func TestAC5PrimeIsOnlyForTheWorkOfAStep(t *testing.T) {
 	}
 }
 
-func TestLabelsAreRefusedWhereNoMachineCouldTakeTheWork(t *testing.T) {
-	const labels = "\nlabels = [\"heavy\"]"
-	const nowhere = "it has labels, and neither its work nor its gates are given to a machine"
-	for _, c := range []struct{ file, at, more, want string }{
-		{"delivery.toml", "[steps.code]", labels + "\nlabel_wait = \"1h\"", ""},
-		{"delivery.toml", "[steps.unit-tests]", labels, ""},
-		{"delivery.toml", "[steps.approved]", labels, ""},
-		{"factory.toml", "[gates.vet]", labels + "\nlabel_wait = \"1h\"", ""},
-		{"factory.toml", "[gates.legal]", labels, ""},
-		{"substrate.toml", "[steps.propose]", labels, ""},
-		{"delivery.toml", "[steps.code]", "\nlabels = [\"heavy\", \"havy\"]", `workflow delivery, step code: it names label "havy", which no machine and no remote has`},
-		{"factory.toml", "[gates.vet]", "\nlabels = [\"havy\"]", `gate vet: it names label "havy", which no machine and no remote has`},
-		{"delivery.toml", "[steps.code]", "\nlabels = [\"signer\"]", ""},
-		{"factory.toml", "[gates.vet]", "\nlabels = [\"signer\"]", ""},
-		{"delivery.toml", "[steps.code]", "\nlabel_wait = \"1h\"", "workflow delivery, step code: it has label_wait, and no labels to wait for"},
-		{"factory.toml", "[gates.vet]", "\nlabel_wait = \"1h\"", "gate vet: it has label_wait, and no labels to wait for"},
-		{"delivery.toml", "[steps.done]", labels, "workflow delivery, step done: " + nowhere},
-		{"delivery.toml", "[steps.blocked]", labels, "workflow delivery, step blocked: " + nowhere},
-		{"article.toml", "[steps.done]\nend = true", "\n[steps.read]\ngates = [\"editor\"]\npass = \"done\"" + labels, "workflow article, step read: " + nowhere},
-		{"delivery.toml", "[steps.code]", labels + "\nprime = true", "workflow delivery, step code: it has labels and prime, and only the prime does its work"},
-		{"substrate.toml", "[steps.apply]", labels, "workflow substrate, step apply: it has labels, and what applies commits of the factory runs on the prime"},
-		{"factory.toml", "[gates.owner]", labels, "gate owner: it has labels, and a person is no machine"},
+func TestOnlyAGateThatIsGivenToAMachineCanBeMarkedToRunApart(t *testing.T) {
+	for gate, want := range map[string]string{
+		"vet":          "",
+		"review":       "",
+		"legal":        "",
+		"owner":        "gate owner: it has apart = true, and a person is no machine",
+		"still-wanted": "workflow delivery, look: gate still-wanted has apart = true, and a waiting story is looked at on the prime",
 	} {
-		set := loaded(t, edited(t, c.file, c.at, c.at+c.more))
-		set.Remotes = map[string]Remote{"box": {Labels: []string{"heavy"}}, "other": {}}
-		set.Machines = map[string][]string{"nuc": {"signer"}}
-		set.Applies = &Applies{Workflow: "substrate", By: []string{"owner"}}
+		at := "[gates." + gate + "]"
+		set := loaded(t, lookedAt(t, "factory.toml", at, at+"\napart = true"))
+		if !set.Gates[gate].Apart {
+			t.Errorf("%s: the key is not read", gate)
+		}
 		got := ""
 		if _, err := Check(set); err != nil {
 			got = err.Error()
 		}
-		if got != c.want {
-			t.Errorf("%s with %q: %q, want %q", c.at, c.more, got, c.want)
+		if got != want {
+			t.Errorf("%s: %q, want %q", gate, got, want)
 		}
 	}
-	set := loaded(t, lookedAt(t))
-	set.Remotes = map[string]Remote{"box": {Labels: []string{"heavy"}}}
-	for name, w := range set.Workflows {
-		if w.Look == nil {
-			continue
-		}
-		g := set.Gates[w.Look.Gate]
-		g.Labels = []string{"heavy"}
-		set.Gates[w.Look.Gate] = g
-		want := fmt.Sprintf("workflow %s, look: gate %s has labels, and a waiting story is looked at on the prime", name, w.Look.Gate)
-		if _, err := Check(set); err == nil || err.Error() != want {
-			t.Errorf("the gate of a look: %v, want %q", err, want)
-		}
-		return
-	}
-	t.Error("no workflow is looked at")
 }
 
 func TestCheckRefusesEvidenceThatAReviewCannotBeGiven(t *testing.T) {

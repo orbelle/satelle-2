@@ -114,6 +114,54 @@ func TestEachKindOfTroubleIsAnActionWithItsKindAndForWhomItIs(t *testing.T) {
 	}
 }
 
+func TestAnAgentThatIsNotInstalledIsNoTroubleWhereItsFallbackStandsIn(t *testing.T) {
+	t.Parallel()
+	failing := func(reason string) cloud.Agent {
+		a := scribe("clerk", cloud.Failing)
+		a.Reason = reason
+		return a
+	}
+	absent, signedOut := failing(cloud.NotInstalled("quill")), failing("You are not logged into the shop.")
+	clerk := func(state string) cloud.Agent {
+		a := cloud.Agent{Name: "clerk", Program: "pen", Model: "steel", State: state}
+		if state == cloud.AtLimit {
+			a.Until = noon.Add(time.Hour)
+		}
+		return a
+	}
+	desk := func(agents ...cloud.Agent) cloud.Host { return hostWith(1, "desk", "{}", agents...) }
+	nuc := func(agents ...cloud.Agent) cloud.Host { return hostWith(2, "nuc", "{}", agents...) }
+	unreachable := func(f query.Finder, open []engine.Trouble) []engine.Trouble {
+		return slices.DeleteFunc(f.Troubles(open, nil, waiting("scribe", "sto_a")), func(found engine.Trouble) bool { return found.Title != "scribe: unreachable" })
+	}
+	open := unreachable(finder(desk(signedOut, clerk(cloud.Working)), nuc(signedOut, clerk(cloud.Working))), nil)
+	if len(open) != 1 || !slices.Equal(open[0].Machines, []string{"desk (host 1)", "nuc (host 2)"}) {
+		t.Fatalf("an agent that is signed out on two machines is %+v", open)
+	}
+	for name, c := range map[string]struct {
+		hosts []cloud.Host
+		want  string
+	}{
+		"its fallback works on both":         {hosts: []cloud.Host{desk(absent, clerk(cloud.Working)), nuc(absent, clerk(cloud.Working))}},
+		"its fallback is at its limit":       {hosts: []cloud.Host{desk(absent, clerk(cloud.AtLimit))}},
+		"its fallback fails on another":      {hosts: []cloud.Host{desk(absent, clerk(cloud.Working)), nuc(absent, clerk(cloud.Failing))}, want: "limit [nuc (host 2)] []"},
+		"it is signed out on another":        {hosts: []cloud.Host{desk(absent, clerk(cloud.Working)), nuc(signedOut, clerk(cloud.Working))}, want: "limit [nuc (host 2)] []"},
+		"its fallback fails where it is not": {hosts: []cloud.Host{desk(absent, clerk(cloud.Failing))}, want: "blocker [desk (host 1)] [sto_a]"},
+	} {
+		f := finder(c.hosts...)
+		var said []string
+		for _, found := range unreachable(f, open) {
+			said = append(said, fmt.Sprintf("%s %v %v", found.Kind, found.Machines, found.Items))
+		}
+		if got := strings.Join(said, "; "); got != c.want {
+			t.Errorf("%s: it finds %q, and not %q", name, got, c.want)
+		}
+		if c.want == "" && f.Stays(open[0]) {
+			t.Errorf("%s: the trouble that was open does not end", name)
+		}
+	}
+}
+
 func TestAnIssueIsTheTroubleOfTheSameCause(t *testing.T) {
 	t.Parallel()
 	key := func(key string) engine.Trouble { return engine.Trouble{Key: key} }

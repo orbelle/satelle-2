@@ -20,7 +20,7 @@ func TestTheServerIsAwayAndComesBackAndNoWorkIsLost(t *testing.T) {
 	for _, s := range slices.Backward(w.services) {
 		s.kill()
 	}
-	w.await("the time of the prime has ended", func() bool { return strings.Contains(prime.ok("status"), "its time as prime ended at ") })
+	w.await("the time of the prime has ended", func() bool { return strings.Contains(prime.ok("status"), "its time as orchestrator ended at ") })
 	ids = append(ids, prime.raise("while the server is away", "Do it\nmake away made | changed"))
 	goOn()
 	for _, s := range w.services {

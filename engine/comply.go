@@ -25,7 +25,7 @@ func (f facts) meets(w When) bool {
 }
 
 type proof struct {
-	Result
+	verdict  Verdict
 	revision Revision
 	version  string
 	seq      uint64
@@ -39,7 +39,8 @@ type saidYes struct {
 }
 
 type asking struct {
-	Action
+	to  string
+	seq uint64
 	facts
 }
 
@@ -50,7 +51,7 @@ type passage struct {
 	gates []string
 }
 
-type trail struct {
+type Trail struct {
 	Applied
 	facts
 	id, workflow, version string
@@ -65,7 +66,6 @@ type trail struct {
 	carried               Revision
 	landed                *Revision
 	last                  *passage
-	named                 func(uint64) bool
 	breaches              []Breach
 }
 
@@ -82,37 +82,44 @@ func (a Applied) Answers(e ledger.Event, g Gate) bool {
 	return e.ActorKind == ledger.KindPerson && (by.is(g.Person) || role == g.Person)
 }
 
-func (a Applied) Breaches(id string, events []ledger.Event, named func(uint64) bool) []Breach {
-	t := &trail{Applied: a, id: id, named: named, proofs: map[string]proof{}, yes: map[string]saidYes{}}
-	for _, e := range events {
-		read := t.follows
-		if e.Subject != id {
-			read = t.carries
-		}
-		if err := read(e); err != nil {
-			t.lacks(t.step, "event %d cannot be read: %v", e.Sequence, err)
-		}
-	}
-	if t.flow(t.version).Steps[t.step].End {
-		t.ends(t.revision)
-	}
-	return t.breaches
+func NewTrail(id string) *Trail {
+	return &Trail{id: id, proofs: map[string]proof{}, yes: map[string]saidYes{}}
 }
 
-func (t *trail) lacks(step, format string, args ...any) {
+func (t *Trail) Follow(applied Applied, e ledger.Event, named bool) {
+	t.Applied = applied
+	read := func(e ledger.Event) error { return t.follows(e, named) }
+	if e.Subject != t.id {
+		read = t.carries
+	}
+	if err := read(e); err != nil {
+		t.lacks(t.step, "event %d cannot be read: %v", e.Sequence, err)
+	}
+}
+
+func (t *Trail) Breaches() []Breach {
+	now := *t
+	now.breaches = slices.Clip(t.breaches)
+	if t.flow(t.version).Steps[t.step].End {
+		now.ends(t.revision)
+	}
+	return now.breaches
+}
+
+func (t *Trail) lacks(step, format string, args ...any) {
 	if b := (Breach{step, fmt.Sprintf(format, args...)}); !slices.Contains(t.breaches, b) {
 		t.breaches = append(t.breaches, b)
 	}
 }
 
-func (t *trail) flow(version string) Workflow { return t.set(version).Workflows[t.workflow] }
+func (t *Trail) flow(version string) Workflow { return t.set(version).Workflows[t.workflow] }
 
-func (t *trail) enters(step string, seq uint64) {
+func (t *Trail) enters(step string, seq uint64) {
 	t.step, t.entered, t.worked = step, seq, false
 	t.open, t.request, t.task, t.landed = map[string]Attempt{}, nil, "", nil
 }
 
-func (t *trail) begins(step string, seq uint64) {
+func (t *Trail) begins(step string, seq uint64) {
 	if start := t.flow(t.version).Start; step != start {
 		t.lacks(start, "it began at %s, and not here", step)
 	}
@@ -120,7 +127,7 @@ func (t *trail) begins(step string, seq uint64) {
 	t.enters(step, seq)
 }
 
-func (t *trail) follows(e ledger.Event) error {
+func (t *Trail) follows(e ledger.Event, named bool) error {
 	switch e.Operation {
 	case OpCreated:
 		return with(e, func(v Created) {
@@ -147,7 +154,7 @@ func (t *trail) follows(e ledger.Event) error {
 			}
 		})
 	case OpFinished, OpAsked, OpLimited:
-		return with(e, func(v Result) { t.reports(v, e) })
+		return with(e, func(v Result) { t.reports(v, e, named) })
 	case OpStarted, OpLapsed, OpRequested, OpDeclined, OpPaused, OpMoved, OpAdopted, OpStood:
 		return with(e, func(v Action) {
 			v.seq = e.Sequence
@@ -157,7 +164,7 @@ func (t *trail) follows(e ledger.Event) error {
 	return nil
 }
 
-func (t *trail) reworded(v Created, e ledger.Event) {
+func (t *Trail) reworded(v Created, e ledger.Event) {
 	t.category, t.tags, t.proofs = v.Category, v.Tags, map[string]proof{}
 	for k, yes := range t.yes {
 		yes.over = true
@@ -176,14 +183,14 @@ func (t *trail) reworded(v Created, e ledger.Event) {
 	t.begins(e.Station, e.Sequence)
 }
 
-func (t *trail) revises(r Revision) {
+func (t *Trail) revises(r Revision) {
 	if r.ID != t.revision.ID {
 		maps.DeleteFunc(t.open, func(k string, _ Attempt) bool { return k != "" })
 	}
 	t.revision = r
 }
 
-func (t *trail) reports(v Result, e ledger.Event) {
+func (t *Trail) reports(v Result, e ledger.Event, named bool) {
 	k := key(v.Gate, v.Part)
 	open, ok := t.open[k]
 	switch {
@@ -206,7 +213,7 @@ func (t *trail) reports(v Result, e ledger.Event) {
 	case v.Gate == "":
 		t.worked = v.Verdict == Passed
 	case open.Look == nil && !t.flow(t.version).looksBy(v.Gate):
-		p := proof{Result: v, revision: Revision{ID: v.Revision}, version: open.Version, seq: open.seq, named: t.named(e.Sequence)}
+		p := proof{verdict: v.Verdict, revision: Revision{ID: v.Revision}, version: open.Version, seq: open.seq, named: named}
 		if v.Revision == t.revision.ID {
 			p.revision = t.revision
 		}
@@ -223,7 +230,7 @@ func (t *trail) reports(v Result, e ledger.Event) {
 	}
 }
 
-func (t *trail) acts(v Action, operation string) {
+func (t *Trail) acts(v Action, operation string) {
 	switch k := key(v.Gate, v.Part); operation {
 	case OpStarted:
 		t.open[k] = Attempt{Action: v}
@@ -236,7 +243,7 @@ func (t *trail) acts(v Action, operation string) {
 			t.proofs[k] = yes.proof
 		}
 	case OpRequested:
-		t.request = &asking{v, t.facts}
+		t.request = &asking{v.To, v.seq, t.facts}
 	case OpDeclined:
 		t.request = nil
 	case OpPaused:
@@ -254,13 +261,13 @@ func (t *trail) acts(v Action, operation string) {
 	}
 }
 
-func (t *trail) leaves(v Action) {
+func (t *Trail) leaves(v Action) {
 	if v.Step != t.step {
 		t.lacks(t.step, "no move leads from here to %s, where it went on", v.Step)
 	}
 }
 
-func (t *trail) goesOn(v Action, at string) bool {
+func (t *Trail) goesOn(v Action, at string) bool {
 	if v.To == at {
 		return true
 	}
@@ -274,7 +281,7 @@ func (t *trail) goesOn(v Action, at string) bool {
 	return true
 }
 
-func (t *trail) moves(v Action) {
+func (t *Trail) moves(v Action) {
 	flow, onto := t.flow(v.Version), t.flow(v.Onto)
 	was, now := flow.Steps[v.Step], onto.Steps[v.To]
 	if was.End && (t.cause == CausePass || t.cause == CauseSkip) {
@@ -333,7 +340,7 @@ func (t *trail) moves(v Action) {
 	t.enters(v.To, v.seq)
 }
 
-func (t *trail) passes(v Action, s Step) {
+func (t *Trail) passes(v Action, s Step) {
 	set := t.set(v.Version)
 	if s.works() && !t.worked {
 		t.lacks(v.Step, "the work of the step did not pass")
@@ -367,7 +374,7 @@ func (t *trail) passes(v Action, s Step) {
 	t.last = nil
 }
 
-func (t *trail) taken(v Action, flow Workflow) string {
+func (t *Trail) taken(v Action, flow Workflow) string {
 	missing := strings.TrimSuffix(fmt.Sprintf("no route leads to %s for %s", v.To, v.By), " for ")
 	for _, r := range flow.Routes {
 		to := r.To
@@ -379,7 +386,7 @@ func (t *trail) taken(v Action, flow Workflow) string {
 			continue
 		}
 		at, since := t.facts, uint64(math.MaxUint64)
-		if t.request != nil && t.request.To == r.To {
+		if t.request != nil && t.request.to == r.To {
 			at, since = t.request.facts, t.request.seq
 		}
 		if !at.meets(r.When) || !t.goesOn(v, to) {
@@ -394,7 +401,7 @@ func (t *trail) taken(v Action, flow Workflow) string {
 	return missing
 }
 
-func (t *trail) proved(set *Set, name string, since uint64) bool {
+func (t *Trail) proved(set *Set, name string, since uint64) bool {
 	g := set.Gates[name]
 	if !t.meets(g.When) {
 		return true
@@ -402,7 +409,7 @@ func (t *trail) proved(set *Set, name string, since uint64) bool {
 	parts, passed := max(1, len(g.Agents)), 0
 	for part := range parts {
 		p, ok := t.proofs[key(name, part)]
-		if ok && p.Verdict == Passed && p.seq > since && (g.Person == "" || p.named) &&
+		if ok && p.verdict == Passed && p.seq > since && (g.Person == "" || p.named) &&
 			reflect.DeepEqual(t.set(p.version).Gates[name], g) && g.holds(p.revision, t.revision) {
 			passed++
 		}
@@ -416,7 +423,7 @@ func (t *trail) proved(set *Set, name string, since uint64) bool {
 	return passed == parts
 }
 
-func (t *trail) unproved(set *Set, name string) string {
+func (t *Trail) unproved(set *Set, name string) string {
 	of := ""
 	if person := set.Gates[name].Person; person != "" {
 		of = " by " + person
@@ -435,7 +442,7 @@ func strayed(landed Revision) string {
 	return fmt.Sprintf("revision %.12s landed, and it is not the one that passed", landed.ID)
 }
 
-func (t *trail) ends(landed Revision) {
+func (t *Trail) ends(landed Revision) {
 	p := t.last
 	if p == nil {
 		return
@@ -448,7 +455,7 @@ func (t *trail) ends(landed Revision) {
 	}
 }
 
-func (t *trail) carries(e ledger.Event) error {
+func (t *Trail) carries(e ledger.Event) error {
 	switch e.Operation {
 	case OpCreated:
 		return with(e, func(v Created) {

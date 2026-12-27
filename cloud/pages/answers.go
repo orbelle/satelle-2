@@ -1,6 +1,7 @@
 package pages
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"net/http"
@@ -365,14 +366,16 @@ func (h *Pages) read(ctx context.Context, factory, right string, do func(f Facto
 	if err != nil {
 		return Answer{}, err
 	}
-	return h.of(ctx, f, do)
+	return h.of(ctx, f, func(f Factory, k *kept) (Answer, error) {
+		a, err := do(f, k)
+		return a, cmp.Or(err, k.reader.err)
+	})
 }
 
 func (h *Pages) of(ctx context.Context, f Factory, do func(f Factory, k *kept) (Answer, error)) (Answer, error) {
 	k := h.keep(f)
 	defer h.release(k)
-	k.mu.Lock()
-	defer k.mu.Unlock()
+	defer k.begin(ctx, h.source)()
 	if err := k.refresh(ctx, h.source, h.grow(k)); err != nil {
 		return Answer{}, err
 	}
@@ -684,7 +687,7 @@ func (k *kept) tell(ctx context.Context, id string, q url.Values) (told, error) 
 	if !found {
 		return told{}, noStory
 	}
-	return content.(told), nil
+	return content.(told), k.reader.err
 }
 
 func (h *Pages) Releases(ctx context.Context, factory string, queues, carries, tasks int) (Answer, error) {
@@ -727,7 +730,7 @@ func (m machine) role() string {
 	case m.Gone:
 		return "gone"
 	case m.Prime:
-		return "prime, does " + m.DoesNow()
+		return "orchestrator, does " + m.DoesNow()
 	case m.Serves && m.Cannot() == "":
 		return "does " + m.DoesNow()
 	}
@@ -972,10 +975,9 @@ func (k *kept) whole(ctx context.Context, id, of string) (page, text string, err
 			}
 		}
 	case "event ":
-		for _, e := range k.log[id] {
-			if name == strconv.FormatUint(e.Sequence, 10) {
-				return page + "?event=" + name + "#ledger", k.eventText(e), nil
-			}
+		number, _ := strconv.ParseUint(name, 10, 64)
+		if e := k.event(id, number); e.Sequence != 0 || k.reader.err != nil {
+			return page + "?event=" + name + "#ledger", k.eventText(e), k.reader.err
 		}
 	}
 	return "", "", missing

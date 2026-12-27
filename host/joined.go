@@ -32,17 +32,17 @@ type Joined struct {
 	SignedIn string `json:",omitempty"`
 	Key      string `json:",omitempty"`
 	Unsent   uint64
-	Fault    string             `json:",omitempty"`
-	Hosts    []cloud.Host       `json:",omitempty"`
-	Others   bool               `json:",omitempty"`
-	Shorts   map[int64]string   `json:",omitempty"`
-	Labels   map[int64][]string `json:",omitempty"`
-	Stories  map[int64]Stories  `json:",omitempty"`
-	Types    map[int64]string   `json:",omitempty"`
-	Away     *time.Time         `json:",omitempty"`
-	Until    *time.Time         `json:",omitempty"`
-	Started  bool               `json:",omitempty"`
-	Removed  bool               `json:",omitempty"`
+	Fault    string            `json:",omitempty"`
+	Hosts    []cloud.Host      `json:",omitempty"`
+	Others   bool              `json:",omitempty"`
+	Shorts   map[int64]string  `json:",omitempty"`
+	CanRun   map[int64]CanRun  `json:",omitempty"`
+	Stories  map[int64]Stories `json:",omitempty"`
+	Types    map[int64]string  `json:",omitempty"`
+	Away     *time.Time        `json:",omitempty"`
+	Until    *time.Time        `json:",omitempty"`
+	Started  bool              `json:",omitempty"`
+	Removed  bool              `json:",omitempty"`
 	sent     uint64
 }
 

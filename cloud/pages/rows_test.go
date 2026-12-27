@@ -253,8 +253,8 @@ func TestAMachineIsShortClosedAndWholeOpenAC2(t *testing.T) {
 		cloud.Host{ID: 13, Machine: "desk", Principal: "bo", Does: staff.Own, Chose: staff.Work, Serves: true, Offer: offers("2.3.32", "0123abcd", 2, 2, "")},
 		cloud.Host{ID: 14, Machine: "pad", Principal: "cy", Does: staff.Watch, Serves: true, Offer: offers("2.3.32", "0123abcd", 2, 2, "")})
 	for key, want := range map[string]string{
-		"machine-4": "lacks something m4 2.3.32 prime █ ░░░░░ 1 / 6 2h 10m", "machine-7": "m7 2.3.32 worker ░░ 0 / 2 3h 4m", "machine-9": "not serving m9 — worker — —", "machine-12": "m12 — worker — —",
-		"machine-13": "m13 2.3.32 own ░░ 0 / 2 —", "machine-14": "m14 2.3.32 watch — —",
+		"machine-4": "lacks something m4 2.3.32 everything orchestrator █ ░░░░░ 1 / 6 2h 10m", "machine-7": "m7 2.3.32 everything ░░ 0 / 2 3h 4m", "machine-9": "not serving m9 — everything — —", "machine-12": "m12 — everything — —",
+		"machine-13": "m13 2.3.32 everything does own ░░ 0 / 2 —", "machine-14": "m14 2.3.32 everything does watch — —",
 	} {
 		if got := w.closed(key); got != want {
 			t.Errorf("AC2: the closed row says %q, and not %q", got, want)
@@ -324,12 +324,12 @@ func TestAMachineThatDoesNotServeShowsNoPlacesOfAnOldOfferAC2(t *testing.T) {
 		offer        json.RawMessage
 		closed, load string
 	}{
-		{true, false, throttled, "m7 2.3.32 worker ░░░░░░ 0 / 6 3h 4m", "Places takes 2 of 6 Load cpu use 93.5%"},
-		{false, false, throttled, "not serving m7 2.3.32 worker — 3h 4m", "Load not reported"},
-		{true, true, throttled, "no answer m7 2.3.32 worker — 3h 4m", "Load not reported"},
-		{false, true, throttled, "no answer m7 2.3.32 worker — 3h 4m", "Load not reported"},
-		{false, false, json.RawMessage(`{"items":3}`), "not serving m7 — worker — 3h 4m", "Load not reported"},
-		{true, true, json.RawMessage(`{"items":3}`), "no answer m7 — worker — 3h 4m", "Load not reported"},
+		{true, false, throttled, "m7 2.3.32 everything ░░░░░░ 0 / 6 3h 4m", "Places takes 2 of 6 Load cpu use 93.5%"},
+		{false, false, throttled, "not serving m7 2.3.32 everything — 3h 4m", "Load not reported"},
+		{true, true, throttled, "no answer m7 2.3.32 everything — 3h 4m", "Load not reported"},
+		{false, true, throttled, "no answer m7 2.3.32 everything — 3h 4m", "Load not reported"},
+		{false, false, json.RawMessage(`{"items":3}`), "not serving m7 — everything — 3h 4m", "Load not reported"},
+		{true, true, json.RawMessage(`{"items":3}`), "no answer m7 — everything — 3h 4m", "Load not reported"},
 	} {
 		h := &w.source.hosts[1]
 		h.Serves, h.Gone, h.Offer = c.serves, c.gone, c.offer
@@ -344,7 +344,7 @@ func TestAMachineThatCannotWorkSaysSoAndWhyAC2(t *testing.T) {
 	t.Parallel()
 	w := busy(t)
 	w.source.hosts[1].Serves, w.source.hosts[1].Offer = false, json.RawMessage(`{"items":0,"cannot":"the commit is away"}`)
-	if got, want := w.closed("machine-7"), "cannot work m7 — worker — 3h 4m"; got != want {
+	if got, want := w.closed("machine-7"), "cannot work m7 — everything — 3h 4m"; got != want {
 		t.Errorf("AC2: the closed row says %q, and not %q", got, want)
 	}
 	open := w.opened("machine-7")
@@ -378,9 +378,9 @@ func TestAVersionIsShownOnlyWhereItDiffersAC3(t *testing.T) {
 	w := busy(t)
 	for _, c := range []struct{ version, commit, closed, open string }{
 		{"2.3.32", "0123abcd", "2.3.32", ""},
-		{"2.3.32", "fedc3210", "2.3.32", "commit fedc3210 release differs from the prime"},
-		{"2.3.31", "fedc3210", "2.3.31", "commit fedc3210 release differs from the prime"},
-		{"v2.3.31", "fedc3210", "2.3.31", "commit fedc3210 release differs from the prime"},
+		{"2.3.32", "fedc3210", "2.3.32", "commit fedc3210 release differs from the orchestrator"},
+		{"2.3.31", "fedc3210", "2.3.31", "commit fedc3210 release differs from the orchestrator"},
+		{"v2.3.31", "fedc3210", "2.3.31", "commit fedc3210 release differs from the orchestrator"},
 	} {
 		w.source.hosts[1].Offer = offers(c.version, c.commit, 2, 2, "")
 		body := w.page(home + "machines")
@@ -399,7 +399,7 @@ func TestAVersionIsShownOnlyWhereItDiffersAC3(t *testing.T) {
 		}
 	}
 	w.source.hosts[1].Offer = json.RawMessage(`{"items":2,"runs":{"version":"2.3.31","commit":"fedc3210","build":"release","unread":"the applied commit 0123","stays":"the disk is full"}}`)
-	w.has("AC3: the open row", w.opened("machine-7"), "it does not follow the prime: the disk is full", "Takes less it runs satelle 2.3.31 commit fedc3210 release, which cannot read the applied commit 0123")
+	w.has("AC3: the open row", w.opened("machine-7"), "it does not follow the orchestrator: the disk is full", "Takes less it runs satelle 2.3.31 commit fedc3210 release, which cannot read the applied commit 0123")
 }
 
 func TestAnAgentHasOneStateOverAllMachinesAC4(t *testing.T) {
@@ -466,6 +466,45 @@ func TestAnAgentHasOneStateOverAllMachinesAC4(t *testing.T) {
 	}
 	w.source.hosts = nil
 	w.has("AC4: with no machine", w.page(home+"agents")+w.page(home+"machines"), "No agent is known yet.", "No machine has been seen yet.")
+}
+
+func TestAnAgentSaysWhereItsFallbackDoesItsWork(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+	told := func(name, state, reason string) cloud.Agent {
+		return cloud.Agent{Name: name, Program: "quill", Model: "goose", State: state, Reason: reason, Checked: now.Add(-2*time.Hour - 10*time.Second)}
+	}
+	scribe := func(state, reason string) cloud.Agent {
+		a := told("scribe", state, reason)
+		a.Fallback = "spare"
+		return a
+	}
+	const signIn, does = "please sign in", "its fallback spare does its work here: "
+	out, absent := scribe(cloud.Failing, signIn), scribe(cloud.Failing, cloud.NotInstalled("quill"))
+	works, broken, full := scribe(cloud.Working, ""), scribe(cloud.Failing, "no ink"), scribe(cloud.AtLimit, "enough")
+	full.Until = now.Add(time.Hour)
+	limit := "at its limit until " + full.Until.UTC().Format("2006-01-02 15:04") + " UTC: enough"
+	spare, spent := told("spare", cloud.Working, ""), told("spare", cloud.Failing, "no ink")
+	w := newWorld(t)
+	for name, c := range map[string]struct {
+		first, second, other cloud.Agent
+		state, one, two      string
+	}{
+		"it stands in on each machine":          {out, absent, spare, "fallback does its work", does + signIn, does + "quill is not installed on this machine"},
+		"one machine is at its limit":           {full, out, spare, "fallback does its work", limit, does + signIn},
+		"one machine works":                     {works, out, spare, "works on some", "works", does + signIn},
+		"one failure is not for the fallback":   {out, broken, spare, "fails", does + signIn, "fails: no ink"},
+		"the fallback fails on one machine too": {out, out, spent, "fails", does + signIn, "fails: " + signIn},
+	} {
+		w.source.hosts = []cloud.Host{
+			{ID: 1, Machine: "m1", Prime: true, Serves: true, Agents: []cloud.Agent{c.first, spare}},
+			{ID: 2, Machine: "m2", Serves: true, Agents: []cloud.Agent{c.second, c.other}},
+		}
+		if got := w.closed("agent-scribe"); got != "scribe "+c.state+" m1 , m2 quill goose" {
+			t.Errorf("%s: the row is %q, and does not say %s", name, got, c.state)
+		}
+		w.has(name, w.opened("agent-scribe"), "State "+c.state+" Program", "m1 "+c.one+", checked 2h 0m ago", "m2 "+c.two+", checked 2h 0m ago")
+	}
 }
 
 func TestAC6ThePageShowsTheLevelBesideTheModel(t *testing.T) {
@@ -796,7 +835,7 @@ func TestAC6TheFullNameStandsBesideTheShortOne(t *testing.T) {
 	w := busy(t)
 	w.source.hosts[0].Machine, w.source.hosts[1].Machine = "ann-nuc", "ann-attic"
 	w.has("AC6: a machine", w.opened("machine-4"), "Name ann-nuc")
-	w.has("the closed machine", w.closed("machine-4"), "m4 2.3.32 prime")
+	w.has("the closed machine", w.closed("machine-4"), "m4 2.3.32 everything orchestrator")
 	w.has("AC6: an opened run", w.opened("s-sto_6"), "Machine ann-nuc")
 	if body := w.page(listed + "/sto_6"); !strings.Contains(body, `title="ann-nuc"`) {
 		t.Errorf("AC6: the page of the story does not have the full name on hover:\n%s", body)

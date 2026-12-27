@@ -47,6 +47,7 @@ type session struct {
 	writes   []string
 	commands []string
 	reads    []string
+	notes    []string
 	config   Config
 	trusted  []string
 	answers  []string

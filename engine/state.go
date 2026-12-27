@@ -219,6 +219,7 @@ type Item struct {
 	Coded      bool
 	Messages   []Message
 	Wishes     []Wish
+	Entries    []Written
 	Attached   []Attached
 	Alerts     *Alerts
 	Talk       Talked
@@ -707,6 +708,11 @@ func (f *folder) follow(e ledger.Event) error {
 	}
 	if strings.HasPrefix(e.Operation, "message.") {
 		if err := f.messages(e); err != nil {
+			return fmt.Errorf("event %d (%s %s): %w", e.Sequence, e.Operation, e.Subject, err)
+		}
+	}
+	if strings.HasPrefix(e.Operation, "finding.") {
+		if err := f.findings(e); err != nil {
 			return fmt.Errorf("event %d (%s %s): %w", e.Sequence, e.Operation, e.Subject, err)
 		}
 	}
@@ -1306,8 +1312,6 @@ func (it *Item) Has(a Action, since uint64, asks bool) bool {
 	r, ok := it.Results[k]
 	return ok && r.Seq > max(since, it.EnteredBy) && r.Revision.ID == a.Revision.ID
 }
-
-func (it *Item) AwaitsAgent(a Action) bool { return it.Waiting[key(a.Gate, a.Part)] }
 
 func (it *Item) held(worker string) bool {
 	return slices.ContainsFunc(slices.Collect(maps.Values(it.Open)), func(a Attempt) bool { return worker != "" && a.Worker == worker })

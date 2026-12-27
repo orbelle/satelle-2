@@ -104,23 +104,20 @@ func TestStatusListsWhatWaitsForAPlaceInItsOrder(t *testing.T) {
 	}
 }
 
-func TestStatusNamesTheLabelThatEachWaitingGateWaitsFor(t *testing.T) {
+func TestStatusNamesTheRoleThatNoMachineThereCanRun(t *testing.T) {
 	t.Parallel()
 	w := newSmall(t)
-	w.edit(configFile, "[machine]", labelled(farAway, "x", "y")+"[machine]")
+	name, err := os.Hostname()
+	must(t, err)
 	const last = "pass = \"last\"\n[steps.last]\nend = true\n"
-	files := map[string]string{
+	w.put(map[string]string{
+		machinesFile:           fmt.Sprintf("max_stories = 2\n[machines.%q]\ncan_run = [\"worker\"]\n", name),
 		"workflows/small.toml": "name = \"small\"\nstart = \"first\"\n[steps.first]\ngates = [[\"one\", \"two\"]]\n" + last,
 		"workflows/asked.toml": "name = \"asked\"\nstart = \"first\"\n[steps.first]\ngates = [\"asked\"]\n" + last,
-		"workflows/heavy.toml": "name = \"heavy\"\nstart = \"first\"\n[steps.first]\ncommand = \"small\"\nlabels = [\"x\"]\nlabel_wait = \"1h\"\n" + last,
 		"workflows/plain.toml": "name = \"plain\"\nstart = \"first\"\n[steps.first]\ncommand = \"small\"\n" + last,
-		"workflows/rules.toml": "[gates.one]\ncommand = \"small\"\nlabels = [\"x\"]\n[gates.two]\ncommand = \"small\"\nlabels = [\"y\"]\n" +
-			"[gates.asked]\nask = \"small\"\nanswer = \"small\"\nlabels = [\"y\"]\n[[workflows.rule]]\nworkflow = \"small\"\n"}
-	for name, text := range farScripts() {
-		files["scripts/"+name] = "#!/bin/sh\n" + text
-	}
-	w.put(files)
-	for id, workflow := range map[string]string{"sto_gates": "small", "sto_asked": "asked", "sto_heavy": "heavy", "sto_plain": "plain"} {
+		"workflows/rules.toml": strings.Replace(roleList, "\"tester\"", "\"tester\", \"builder\"", 1) + "[gates.one]\ncommand = \"small\"\nrole = \"tester\"\n[gates.two]\ncommand = \"small\"\nrole = \"builder\"\n" +
+			"[gates.asked]\nask = \"small\"\nanswer = \"small\"\nrole = \"tester\"\n" + onlyRule})
+	for id, workflow := range map[string]string{"sto_gates": "small", "sto_asked": "asked", "sto_plain": "plain"} {
 		must(t, w.Book.Create(id, engine.Created{Title: id, Repository: "child", Workflow: workflow}, ann))
 		_, err := w.made(t.Context(), id)
 		must(t, err)
@@ -128,7 +125,7 @@ func TestStatusNamesTheLabelThatEachWaitingGateWaitsFor(t *testing.T) {
 	}
 	ask := w.begin("sto_asked", worker)
 	must(t, w.Book.Finish(ask.Answer(engine.Passed, ""), satelle))
-	says := func(when, why string, plain string) {
+	says := func(when string, want map[string][]string) (s Status) {
 		t.Helper()
 		s, err := w.Status(t.Context())
 		must(t, err)
@@ -136,49 +133,52 @@ func TestStatusNamesTheLabelThatEachWaitingGateWaitsFor(t *testing.T) {
 		for _, l := range s.Waits {
 			got[l.Item] = append(got[l.Item], l.What)
 		}
-		for id, want := range map[string][]string{
-			"sto_gates": {"gate one waits for a machine with the label x: " + why, "gate two waits for a machine with the label y: " + why},
-			"sto_asked": {"gate asked waits for an answer from outside, and nobody looks for it: waits for a machine with the label y: " + why},
-			"sto_heavy": {"waits for a machine with the label x, or any other once 1h0m0s are over: " + why},
-			"sto_plain": {plain},
-		} {
+		for id, want := range want {
 			if !slices.Equal(got[id], want) {
 				t.Errorf("%s: status says of %s %q, and not %q", when, id, got[id], want)
 			}
 		}
+		return s
 	}
-	says("with one machine", noLabel, "is due, and serve is not running")
-	why := map[string]string{}
-	for _, id := range []string{"sto_gates", "sto_asked", "sto_heavy", "sto_plain"} {
-		why[id] = "no machine"
+	const tester, builder = "waits for a machine that can run tester: ", "waits for a machine that can run builder: "
+	const outside = "gate asked waits for an answer from outside"
+	nobodyCan := map[string][]string{"sto_gates": {tester + "gate one", builder + "gate two"}, "sto_asked": {outside + ", and nobody looks for it: " + tester + "gate asked"}, "sto_plain": {"is due, and serve is not running"}}
+	if s := says("a machine alone", nobodyCan); s.CanRun == nil || !slices.Equal(s.CanRun.Roles, []string{"worker"}) {
+		t.Errorf("a machine alone can run %+v", s.CanRun)
 	}
-	offers, err := offerText(offer{Items: 1, Waits: why})
-	must(t, err)
-	name, err := os.Hostname()
-	must(t, err)
-	must(t, w.setJoined(func(*joined) *joined {
-		return &joined{Server: "http://127.0.0.1:1", Name: "trial", Hosts: []cloud.Host{{ID: 1, Machine: name, This: true}, {ID: 2, Machine: "prime", Prime: true, Serves: true, Offer: offers}}}
-	}))
-	says("with a prime", "no machine", "no machine")
-}
-
-func TestStatusHasTheLabelsOfEveryMachineOfTheFactory(t *testing.T) {
-	t.Parallel()
-	w := newSmall(t)
-	w.withLabels()
-	name, err := os.Hostname()
-	must(t, err)
-	w.put(map[string]string{machinesFile: fmt.Sprintf("max_stories = 2\n[machines.%q]\nlabels = [\"signer\", \"desk\"]\n[machines.attic]\nlabels = [\"old\"]\n[machines.bare]\nalias = \"bare\"\n", name)})
-	far := w.role.known()[1]
-	far.Machine = "far"
-	must(t, w.setJoined(func(*joined) *joined {
-		return &joined{Server: "http://127.0.0.1:1", Name: "trial", Hosts: []cloud.Host{{ID: 1, Machine: name, This: true, Prime: true}, far, {ID: 3, Machine: "attic"}, {ID: 4, Machine: "bare"}}}
-	}))
-	s, err := w.Status(t.Context())
-	must(t, err)
-	if want := map[int64][]string{1: {"signer", "desk"}, 2: {"x"}, 3: {"old"}}; !maps.EqualFunc(s.Joined.Labels, want, slices.Equal) {
-		t.Errorf("the labels of the machines are %v, and not %v", s.Joined.Labels, want)
+	among := func(prime bool, roles ...string) {
+		t.Helper()
+		why := map[string]string{"sto_gates": "no place", "sto_asked": "no place", "sto_plain": "no place"}
+		waits, err := json.Marshal(offer{Items: 1, Waits: why, CanRun: []string{engine.Orchestrator}})
+		must(t, err)
+		can, err := json.Marshal(offer{Items: 1, CanRun: roles})
+		must(t, err)
+		must(t, w.setJoined(func(*joined) *joined {
+			return &joined{Server: "http://127.0.0.1:1", Name: "trial", Hosts: []cloud.Host{{ID: 1, Machine: name, This: true}, {ID: 2, Machine: "prime", Prime: prime, Serves: true, Offer: waits}, {ID: 3, Machine: "box", Serves: true, Offer: can}}}
+		}))
 	}
+	nobodyCan["sto_plain"] = []string{"no place"}
+	among(true, "worker")
+	if s := says("one that stands by", nobodyCan); !slices.Equal(s.Joined.CanRun[1].Roles, []string{"worker"}) || !slices.Equal(s.Joined.CanRun[2].Roles, []string{engine.Orchestrator}) {
+		t.Errorf("the machines can run %+v", s.Joined.CanRun)
+	}
+	among(true, "tester", "testr")
+	const nobodyWorks = "waits for a machine that can run worker: the work of the step"
+	nobodyCan["sto_plain"] = []string{nobodyWorks}
+	if s := says("beside a machine with a role that is not listed", nobodyCan); !slices.Equal(s.Joined.CanRun[3].Unknown, []string{"testr"}) {
+		t.Errorf("the machines can run %+v", s.Joined.CanRun)
+	}
+	among(true, "tester")
+	says("with a machine that has one of the roles", map[string][]string{"sto_gates": {"no place", builder + "gate two"}, "sto_asked": {outside + ", and nobody looks for it: no place"}, "sto_plain": {nobodyWorks}})
+	serves, err := w.lock()
+	must(t, err)
+	says("while this machine serves too", map[string][]string{"sto_plain": {"no place"}})
+	must(t, serves.Close())
+	among(true)
+	says("with a machine that can run every role", map[string][]string{"sto_gates": {"no place", "no place"}, "sto_plain": {"no place"}})
+	among(false, "worker")
+	const unled = "is due, and no machine is the orchestrator now"
+	says("with no machine in the lead", map[string][]string{"sto_gates": {unled, unled}, "sto_plain": {unled}})
 }
 
 func TestStatusHasTheMaxStoriesOfEveryMachineAndTheNumberInForce(t *testing.T) {

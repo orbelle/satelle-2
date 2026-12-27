@@ -17,7 +17,8 @@ stories wait for an agent at its limit, for a person or for another story. See
 
 **Machines that are started when needed.** They are worth it when places are short only now and then, or when heavy steps
 should stay off the machines of people. Each start costs the time to clone the repositories and to install the tools, so
-they do not pay for a few short steps. See [What a remote is](#what-a-remote-is) below, [Remotes](RUN.md#remotes) and
+they do not pay for a few short steps. Satelle uses the machines that join, and starts and stops none. A script of the
+operator does that, such as those of satelle-2-remotes. It gives the machine a key for work, with which it joins. See
 [A worker in a container](RUN.md#a-worker-in-a-container).
 
 ## What a machine needs
@@ -38,7 +39,7 @@ one machine and joins no server needs neither the sign-in nor a git remote.
 | Certificates | The usual certificate authorities, for https to the server, to git and for downloads. |
 | A user | One with a home folder that it can write, and a temporary folder. Satelle keeps what belongs to the user in `~/.config/satelle`, or under `XDG_CONFIG_HOME`, and refuses a place inside a factory. |
 | A disk | A local one that takes file locks, and no network drive. It holds the factory, its repositories and a worktree for each item. |
-| Sign-in to the server | One of these: a person confirms it in the browser, for `satelle login URL` or `satelle login --device URL`; a key; or a pass together with its `SATELLE_REMOTE`. With a key the clock must be within one minute of the server's. See [Sign a machine in](RUN.md#sign-a-machine-in). |
+| Sign-in to the server | One of these: a person confirms it in the browser, for `satelle login URL` or `satelle login --device URL`; or a key. With a key the clock must be within one minute of the server's. See [Sign a machine in](RUN.md#sign-a-machine-in). |
 | Access to git | It clones and fetches the factory and each repository without a question. The address holds no sign-in: git asks its own credential helper, or uses an ssh key. A machine started with `satelle worker --start` needs neither for the git server of its factory when it is given `SATELLE_GIT_TOKEN`, or when the server gives it its git tokens, see [Without a git token](RUN.md#without-a-git-token). An address for ssh needs the ssh client, which the worker image does not have, and the server of git must be known to it. A repository without a git remote is worked on by the prime only. |
 | Addresses that it reaches | The server, over https unless it is on the machine itself; the address for machines, when the server names another one; and the git addresses of the factory and its repositories. Nothing has to come in. |
 
@@ -90,7 +91,7 @@ What one factory needs beyond this stays in that factory, and is not listed here
   nothing gets no step and no gate that names this secret.
 - **What the scripts call and no file of the factory names**, such as docker, a browser, a database or an address. Where
   every machine must have it, the script of `machine.check` looks for it. Where only some have it, the step or gate names a
-  label. See [Which machine a step goes to](SUBSTRATE.md#which-machine-a-step-goes-to).
+  role that only these can run. See [Which machine a step goes to](SUBSTRATE.md#which-machine-a-step-goes-to).
 - **A load that can be read.** Satelle reads it in `/proc`, so on Linux alone. A measure that cannot be read does not
   count, so where none can, no limit holds the machine back. Give such a machine a number with `max_stories`, or it takes
   one more each time that all its places have been taken for a while. See
@@ -99,14 +100,14 @@ What one factory needs beyond this stays in that factory, and is not listed here
 ### What Satelle does by itself
 
 `satelle worker --start` is given `SATELLE_SERVER`, `SATELLE_FACTORY_URL`, `SATELLE_FACTORY`, which the worker image sets,
-and a key in `SATELLE_AGENT_SIGNIN_KEY`, or a pass on its standard input together with `SATELLE_REMOTE`. The table under
+and a key in `SATELLE_AGENT_SIGNIN_KEY`. The table under
 [A worker in a container](RUN.md#a-worker-in-a-container) says what each is. From there on it does this, and nobody sets it
 up beforehand:
 
-1. It signs in, clones the factory and joins it. It hands the role of prime back, unless `SATELLE_DOES` is `lead`. Each of
-   these is tried again until it works. Without `SATELLE_GIT_TOKEN`, and where git is not signed in otherwise, it asks the
-   server for a token each time that git needs one, from this first clone on. See
-   [Without a git token](RUN.md#without-a-git-token).
+1. It signs in, clones the factory and joins it. It hands the role of prime back, unless `orchestrator` is among the roles
+   that it was given with `SATELLE_CAN_RUN` or in `machines.toml`, and its key may lead. Each of these is tried again until
+   it works. Without `SATELLE_GIT_TOKEN`, and where git is not signed in otherwise, it asks the server for a token each time
+   that git needs one, from this first clone on. See [Without a git token](RUN.md#without-a-git-token).
 2. It clones each repository that has `repositories.NAME.url`, and installs the programs of `tools.toml`, in up to three
    attempts. What is still missing then fails the machine check.
 3. It goes on as `satelle serve`, so it needs no service. It records for the agent programs that they may trust the folders
@@ -206,11 +207,23 @@ Change one thing, and watch it for a day before the next.
 
    Without the file the factory that allows the most decides for all. See
    [Several factories on one machine](SUBSTRATE.md#several-factories-on-one-machine).
-5. **Which step goes to which machine.** A remote has labels, `remotes.NAME.labels`, and so can a machine that joined by
-   itself, `machines.NAME.labels`. A step or a gate names the ones that it needs, `steps.NAME.labels` or
-   `gates.NAME.labels`. `steps.NAME.label_wait` says after how long it may go to any other machine. A step that names none
-   goes to every machine: no label of a machine keeps other work away from it. See
-   [Which machine a step goes to](SUBSTRATE.md#which-machine-a-step-goes-to).
+5. **What each machine can run.** A file of `.satelle/workflows` lists the roles of the factory in `can_run.roles`, and a
+   step or a gate names the one that it needs, with `steps.NAME.role` or `gates.NAME.role`. `machines.NAME.can_run` in
+   `machines.toml` gives a machine one or more of them, and then it gets only their work. So a machine can be kept for
+   tests:
+
+   ```toml
+   [machines.nuc]
+   can_run = ["tester"]
+   ```
+
+   A machine that a script starts has no name beforehand, so it says its roles itself: start its worker with
+   `SATELLE_CAN_RUN=tester`. A machine without either gets the work of every role. One whose roles lack `orchestrator`
+   hands the role of prime back. Releases up to 2.3.272 cannot read these keys and do not know the variable. The first one
+   that has them is the first whose `satelle status` calls the machine that hands out the work orchestrator. Update every
+   machine and the server first, and only then write them. See
+   [Which machine a step goes to](SUBSTRATE.md#which-machine-a-step-goes-to). A factory that still says it with
+   labels changes as in [From labels to can_run](SUBSTRATE.md#from-labels-to-can_run).
 
 ## How a busy machine shows
 
@@ -247,98 +260,3 @@ So tests have to keep out of each other's way:
   not given to a server that asked for any. Another test may still take it first: when Docker says that it is taken, try
   another one, a few times and not for ever.
 - **Names are made anew for each run**, for containers, databases and folders. What a test starts, it ends.
-
-## What a remote is
-
-To Satelle a remote is three scripts that you bring: one that checks whether a machine is there, one that starts it and
-one that stops it. Satelle runs them, reads their exit codes, and gives work to the machine that joins. It has no hosting
-of its own and no say over yours: what the machine is, where it stands and what it costs are between you and your scripts.
-[remotes.toml](SUBSTRATE.md#remotestoml) has all keys, and [Remotes](SUBSTRATE.md#remotes) what the scripts are given.
-
-This example is a Linux machine that you reach with `ssh box`. It needs no provider and no store of secrets: without
-`remotes.NAME.key` Satelle gives `start` a pass that is good once.
-
-`.satelle/remotes.toml`:
-
-```toml
-[remotes.box]
-check = "box-check"
-start = "box-start"
-stop = "box-stop"
-labels = ["heavy"]
-limit = 1
-after = "2m"
-idle = "10m"
-life = "8h"
-silent = "15m"
-every = "1m"
-script_time = "5m"
-tries = 3
-```
-
-`.satelle/scripts/box-start`:
-
-```sh
-#!/bin/sh
-set -eu
-printf '%s\n' "$SATELLE_AGENT_SIGNIN_PASS" | ssh box "
-	set -eu
-	mkdir -p satelle/$SATELLE_REMOTE
-	cd satelle/$SATELLE_REMOTE
-	if [ -s pid ] && kill -0 \$(cat pid) 2> /dev/null; then exit 0; fi
-	export SATELLE_REMOTE='$SATELLE_REMOTE' SATELLE_SERVER='$SATELLE_SERVER'
-	export SATELLE_FACTORY_URL='$SATELLE_FACTORY_URL' SATELLE_FACTORY=\$PWD/factory
-	exec 3<&0
-	nohup satelle worker --start <&3 > log 2>&1 &
-	echo \$! > pid
-"
-```
-
-`.satelle/scripts/box-check`:
-
-```sh
-#!/bin/sh
-ssh box "[ -s satelle/$SATELLE_REMOTE/pid ] && kill -0 \$(cat satelle/$SATELLE_REMOTE/pid)"
-code=$?
-[ "$code" -ne 255 ] || exit 75
-exit "$code"
-```
-
-`.satelle/scripts/box-stop`:
-
-```sh
-#!/bin/sh
-ssh box "
-	cd satelle/$SATELLE_REMOTE 2> /dev/null || exit 0
-	if [ -s pid ]; then
-		pid=\$(cat pid)
-		kill \$pid 2> /dev/null
-		while kill -0 \$pid 2> /dev/null; do sleep 1; done
-	fi
-	cd .. && rm -rf $SATELLE_REMOTE
-" || exit 75
-```
-
-Here `limit` is the most machines that there may be at once, and one is there. A commit that changes it counts from its
-apply. To have fewer for a while, set the running setting `remotes.NAME.limit`, which cannot be above it.
-
-Make the scripts executable, commit and apply them. Then one can be started:
-
-```sh
-satelle remote start box
-```
-
-- The pass goes over the standard input alone. It is in no argument and no file on that machine, where others could
-  read it.
-- `box-start` leaves a worker that already runs as it is, so a second start makes no second one.
-- When ssh fails, `box-check` and `box-stop` end with 75: it cannot be told, and Satelle tries again.
-- Each worker has a folder of its own there, `satelle/ID`, with its log. `box-stop` takes it away with all that is in it.
-- That machine needs what is under [What a machine needs](#what-a-machine-needs), with the programs where `ssh box` finds
-  them. `ssh box` must work without a question. Use a user of its own there, with nothing else to lose.
-- The worker must outlive the ssh session that started it. An administrator allows that once with
-  `sudo loginctl enable-linger NAME`, where NAME is that user.
-- Its agents must answer there too, see [What the machine check asks for](#what-the-machine-check-asks-for). With the label `heavy` it takes
-  the steps and gates that name it, and also those that name none. A step that it can never do names a label that it
-  does not carry.
-- A machine that is switched off between uses is switched on by a command of yours before the ssh line in `box-start`, and
-  off after it in `box-stop`.

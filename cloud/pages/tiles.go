@@ -103,8 +103,7 @@ func (h *Pages) tile(ctx context.Context, f Factory, now time.Time) tile {
 	}
 	k := h.keep(f)
 	defer h.release(k)
-	k.mu.Lock()
-	defer k.mu.Unlock()
+	defer k.begin(ctx, h.source)()
 	if err := k.refresh(ctx, h.source, h.grow(k)); err != nil {
 		t.Fault = true
 		return t

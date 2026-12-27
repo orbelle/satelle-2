@@ -1,20 +1,18 @@
 package engine
 
 import (
+	"encoding/json"
 	"fmt"
-	"os"
-	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 )
 
-const labelledFlow = `name = "small"
+const plainFlow = `name = "small"
 start = "first"
 
 [steps.first]
 command = "work"
-labels = ["heavy"]
-label_wait = "1h"
 needs = ["need"]
 gates = [["plain", "own"], ["asked"]]
 pass = "second"
@@ -40,8 +38,6 @@ command = "look"
 
 [gates.own]
 command = "look"
-labels = ["signer", "vault"]
-label_wait = "2h"
 
 [gates.asked]
 ask = "send"
@@ -54,29 +50,38 @@ command = "look"
 default = "small"
 `
 
-func TestAGateThatNamesNoLabelIsDueWithThoseOfItsStep(t *testing.T) {
+func TestALedgerFromBeforeCanRunIsReadAsBefore(t *testing.T) {
 	t.Parallel()
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "small.toml"), []byte(labelledFlow), 0o644); err != nil {
+	old := withRoles(t, "old", plainFlow)
+	first, own := old.Workflows["small"].Steps["first"], old.Gates["own"]
+	first.Labels, first.LabelWait = []string{"heavy"}, Duration(time.Hour)
+	own.Labels, own.LabelWait = []string{"signer", "vault"}, Duration(2*time.Hour)
+	old.Workflows["small"].Steps["first"], old.Gates["own"] = first, own
+	text, err := json.Marshal(old)
+	if err != nil {
 		t.Fatal(err)
 	}
-	set := loaded(t, dir)
-	set.Remotes = map[string]Remote{"box": {Labels: []string{"heavy", "signer", "vault"}}}
-	w := newWorld(t, set)
-	const heavy, none = "[heavy] 1h0m0s", "[] 0s"
-	finds := func(id, what string, want map[string]string) (due []Action) {
+	var recorded map[string]any
+	if err := json.Unmarshal(text, &recorded); err != nil {
+		t.Fatal(err)
+	}
+	recorded["Machines"] = map[string][]string{"box": {"heavy", "signer", "vault"}}
+	w := newWorld(t, nil)
+	w.must(w.book.Note(OpApplied, "old", map[string]any{"Version": "old", "Set": recorded}, satelle))
+	w.open("host-1")
+	finds := func(id, what string, want ...string) (due []Action) {
 		t.Helper()
 		all, err := w.book.Due()
 		w.must(err)
-		got := map[string]string{}
+		var got []string
 		for _, a := range all {
 			if a.Item == id {
 				due = append(due, a)
-				got[fmt.Sprintf("%s %s", a.Kind, a.Gate)] = fmt.Sprint(a.Labels, " ", a.LabelWait)
+				got = append(got, fmt.Sprintf("%s %s", a.Kind, a.Gate))
 			}
 		}
-		if fmt.Sprint(got) != fmt.Sprint(want) {
-			t.Fatalf("%s: %v is due, and not %v", what, got, want)
+		if slices.Sort(got); !slices.Equal(got, want) {
+			t.Fatalf("%s: %q is due, and not %q", what, got, want)
 		}
 		return due
 	}
@@ -89,32 +94,26 @@ func TestAGateThatNamesNoLabelIsDueWithThoseOfItsStep(t *testing.T) {
 			}
 		}
 	}
-	for _, id := range []string{"sto_1", "sto_2"} {
+	for _, id := range []string{"sto_1", "sto_2", "sto_3"} {
 		w.create(id, Created{})
 		w.must(w.book.Revise(id, Revision{ID: "one"}, satelle))
 	}
-	passes(finds("sto_1", "a need", map[string]string{"command need": heavy}))
-	passes(finds("sto_1", "the work", map[string]string{"command ": heavy}))
-	passes(finds("sto_1", "two gates", map[string]string{"command plain": heavy, "command own": "[signer vault] 2h0m0s"}))
-	passes(finds("sto_1", "a question", map[string]string{"ask asked": heavy}))
-	due := finds("sto_1", "its answer", map[string]string{"check asked": heavy})
-	w.must(w.book.Finish(due[0].Answer(Passed, "so"), satelle))
-	passes(finds("sto_1", "the move", map[string]string{"move ": none}))
-	finds("sto_1", "a step without labels", map[string]string{"command ": none})
-
-	w.must(w.book.Move("sto_2", "second", "", "go on", owner))
-	finds("sto_2", "the gate of a route", map[string]string{"command routed": heavy})
-}
-
-func TestWhatWaitsForALabelSaysWhichAndForHowLong(t *testing.T) {
-	t.Parallel()
-	for want, a := range map[string]Action{
-		"": {},
-		"a machine with the label heavy or vault":                          {Labels: []string{"heavy", "vault"}},
-		"a machine with the label heavy, or any other once 10m0s are over": {Labels: []string{"heavy"}, LabelWait: Duration(10 * time.Minute)},
-	} {
-		if got := a.Awaits(); got != want {
-			t.Errorf("%q, and not %q", got, want)
-		}
+	for _, id := range []string{"sto_1", "sto_3"} {
+		passes(finds(id, "a need", "command need"))
+		passes(finds(id, "the work", "command "))
+		passes(finds(id, "two gates", "command own", "command plain"))
 	}
+	passes(finds("sto_1", "a question", "ask asked"))
+	due := finds("sto_1", "its answer", "check asked")
+	w.must(w.book.Finish(due[0].Answer(Passed, "so"), satelle))
+	passes(finds("sto_1", "the move", "move "))
+	finds("sto_1", "the next step", "command ")
+	w.must(w.book.Move("sto_2", "second", "", "go on", owner))
+	finds("sto_2", "the gate of a route", "command routed")
+
+	w.applies(withRoles(t, "new", plainFlow))
+	finds("sto_3", "a story that stays on its old files", "ask asked")
+	w.must(w.book.Adopt("sto_3", "", "the files name no label", owner))
+	passes(finds("sto_3", "the work again", "command "))
+	finds("sto_3", "a story on the new files, where only the gate that had labels is another", "command own")
 }

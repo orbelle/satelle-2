@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
@@ -105,7 +106,8 @@ func hostname() string {
 	return name
 }
 
-func onMachines(rows []engine.Scheduled, state engine.State, hosts []cloud.Host) []engine.Scheduled {
+func (f *Factory) onMachines(rows []engine.Scheduled, applied engine.Applied, state engine.State, hosts []cloud.Host) []engine.Scheduled {
+	rows = f.whereItRuns(rows, applied, hosts)
 	for i, r := range rows {
 		if r.Machine == "" {
 			continue
@@ -119,14 +121,29 @@ func onMachines(rows []engine.Scheduled, state engine.State, hosts []cloud.Host)
 	return rows
 }
 
+func (f *Factory) whereItRuns(rows []engine.Scheduled, applied engine.Applied, hosts []cloud.Host) (kept []engine.Scheduled) {
+	for i, r := range rows {
+		if r.Machine == "" || r.Running != nil || f.lacksRoleOf(applied, r.Name, f.hostOf(r.Machine, hosts)) == "" {
+			kept = append(kept, r)
+			continue
+		}
+		last := i == len(rows)-1 || rows[i+1].Name != r.Name
+		if last && !slices.ContainsFunc(kept, func(k engine.Scheduled) bool { return k.Name == r.Name }) {
+			kept = append(kept, engine.Scheduled{Name: r.Name, Workflow: r.Workflow, When: r.When, On: r.On, Held: r.Held})
+		}
+	}
+	return kept
+}
+
 func (f *Factory) StartSchedule(name, machine string, by engine.Actor) ([]string, error) {
 	j, err := f.joined()
 	if err != nil {
 		return nil, err
 	}
 	serving := []string{f.me()}
+	var hosts []cloud.Host
 	if j != nil {
-		serving = nil
+		serving, hosts = nil, j.Hosts
 		for _, h := range j.Hosts {
 			if !h.This && !h.Serves || !h.TakesAny() {
 				continue
@@ -139,7 +156,24 @@ func (f *Factory) StartSchedule(name, machine string, by engine.Actor) ([]string
 	} else if machine != "" && machine == hostname() {
 		machine = f.me()
 	}
-	return f.Book.StartSchedule(name, machine, serving, func() (string, error) { return f.NewID("tsk") }, by)
+	var able, lacks []string
+	f.Book.View(func(applied engine.Applied, _ engine.State) {
+		for _, who := range serving {
+			if why := f.lacksRoleOf(applied, name, f.hostOf(who, hosts)); why == "" {
+				able = append(able, who)
+			} else if machine == "" || machine == who {
+				name := hostname()
+				if j != nil {
+					name = cloud.Called(who, hosts)
+				}
+				lacks = append(lacks, name+": "+why)
+			}
+		}
+	})
+	if len(lacks) != 0 && (machine != "" || len(able) == 0) {
+		return nil, engine.Refusal(fmt.Sprintf("no run of schedule %s starts: %s", name, strings.Join(lacks, "; ")))
+	}
+	return f.Book.StartSchedule(name, machine, able, func() (string, error) { return f.NewID("tsk") }, by)
 }
 
 func (f *Factory) HoldSchedule(name, reason string, by engine.Actor) error {

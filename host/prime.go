@@ -32,7 +32,6 @@ type role struct {
 	started bool
 	stands  bool
 	others  bool
-	hires   bool
 	absent  bool
 	term    uint64
 	until   time.Time
@@ -63,13 +62,7 @@ func (r *role) known() []cloud.Host {
 func (r *role) many() bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.started || r.hires || r.absent || len(r.hosts) > 1
-}
-
-func (r *role) hiring() bool {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.hires
+	return r.started || r.absent || len(r.hosts) > 1
 }
 
 func (r *role) this() int64 {
@@ -309,6 +302,11 @@ func (s *shift) take(ctx context.Context) error {
 	f.role.know(n.Hosts)
 	f.role.expects(n.Others)
 	everyone := slices.Concat(n.Hosts, n.Left)
+	if lacks == nil {
+		if err := f.yieldsRole(ctx, n); err != nil {
+			s.tell(err.Error())
+		}
+	}
 	if err := f.hearOthers(everyone); err != nil {
 		s.tell("when a session was last heard cannot be written: " + err.Error())
 	}

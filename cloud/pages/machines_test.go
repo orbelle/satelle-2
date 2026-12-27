@@ -1,6 +1,7 @@
 package pages_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"html"
 	"net/http"
@@ -70,18 +71,18 @@ func TestMachinesListsEachMachineWithItsAliasInARowThatOpens(t *testing.T) {
 		t.Errorf("beside a run without a place the places taken are %q", got)
 	}
 	w.has("the machine with a run without a place", words(w.opened("machine-4")), "sto_4", "a quick one")
-	if got, want := words(between(body, "<thead>", "</thead>")), "Machine Alias Type Max stories Version Role Places Last seen"; got != want {
+	if got, want := words(between(body, "<thead>", "</thead>")), "Machine Alias Check Type Max stories Version Can run Places Last seen"; got != want {
 		t.Errorf("the columns are %q, and not %q", got, want)
 	}
 	w.has("the opened machine without an alias", words(w.opened("machine-5")), "omarchy-ann-agents")
 	active := w.page(home)
 	for _, c := range []struct{ key, name, alias, does string }{
-		{"machine-4", "omarchy-ann-nuc", "home", "2.3.32 prime"}, {"machine-5", "omarchy-ann-agents", "m5", "2.3.32 own"}, {"machine-6", "omarchy-ann-shed", "—", "2.3.32 worker"},
-		{"machine-7", "omarchy-ann-barn", "—", "2.3.32 worker"}, {"machine-8", "omarchy-ann-loft", "omarchy-ann-loft", "2.3.32 worker"}, {"machine-rem_comes", "rem_comes", "—", "— worker"},
+		{"machine-4", "omarchy-ann-nuc", "home", "2.3.32 everything orchestrator"}, {"machine-5", "omarchy-ann-agents", "m5", "2.3.32 everything does own"}, {"machine-6", "omarchy-ann-shed", "—", "2.3.32 everything"},
+		{"machine-7", "omarchy-ann-barn", "—", "2.3.32 everything"}, {"machine-8", "omarchy-ann-loft", "omarchy-ann-loft", "2.3.32 everything"}, {"machine-rem_comes", "rem_comes", "—", "— everything"},
 	} {
 		row := rowsOf(body)[c.key]
-		if got := words(row); !strings.HasPrefix(got, strings.Join([]string{c.name, c.alias, "—", "—", c.does, ""}, " ")) || strings.Contains(got, "takes") || strings.Contains(got, "of ann") || strings.Contains(got, "of bo") {
-			t.Errorf("the row of %s says %q, and not its name, the alias %s and what it does, %s, without whose it is", c.name, got, c.alias, c.does)
+		if got := words(row); !strings.HasPrefix(got, strings.Join([]string{c.name, c.alias, "unchecked", "—", "—", c.does, ""}, " ")) || strings.Contains(got, "takes") || strings.Contains(got, "of ann") || strings.Contains(got, "of bo") {
+			t.Errorf("the row of %s says %q, and not its name, the alias %s, no check and what it does, %s, without whose it is", c.name, got, c.alias, c.does)
 		}
 		id, joined := strings.CutPrefix(c.key, "machine-")
 		if !joined || c.key == "machine-rem_comes" {
@@ -103,38 +104,95 @@ func TestMachinesListsEachMachineWithItsAliasInARowThatOpens(t *testing.T) {
 	w.has("an opened machine", w.openedAt(plants, "machine-4"), "Running settings", "State ", "Load ")
 }
 
-func TestTheRoleOfAMachineIsPrimeOrWorkerOrTheWordOfOneThatTakesLess(t *testing.T) {
+func listsRoles(set *engine.Set) {
+	set.CanRun = &engine.CanRun{Roles: []string{"orchestrator", "worker", "tester"}, Default: "worker"}
+}
+
+func running(roles string) json.RawMessage {
+	return json.RawMessage(`{"items":1,"can_run":[` + roles + `]}`)
+}
+
+func TestTheColumnCanRunNamesTheRolesOfAMachineAndMarksTheOrchestrator(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	w.apply(func(set *engine.Set) { set.Remotes = map[string]engine.Remote{"far": {Most: 3, Tries: 1}} })
+	w.apply(func(set *engine.Set) {
+		listsRoles(set)
+		set.MachinesRun = map[string][]string{"filed": {"tester"}, "both": {"worker", "tester"}}
+		set.Remotes = map[string]engine.Remote{"far": {Most: 3, Tries: 1}}
+	})
 	w.must(w.book.StartRemote("rem_comes", "far", "a story waits", engine.Actor{Name: "satelle", Kind: machine.Kind}))
-	want := map[string]string{"machine-rem_comes": "worker"}
-	for i, c := range []struct{ does, role string }{
-		{staff.Lead, "prime"}, {staff.Lead, "worker"}, {"", "worker"}, {staff.Work, "worker"}, {staff.Own, "own"}, {staff.Watch, "watch"}, {staff.Nothing, "nothing"},
-	} {
-		id := int64(i + 1)
-		w.source.hosts = append(w.source.hosts, cloud.Host{ID: id, Machine: fmt.Sprintf("box-%d", id), Does: c.does, Prime: i == 0, Serves: true, Seen: beaten})
-		want[fmt.Sprintf("machine-%d", id)] = c.role
-	}
-	for _, path := range []string{plants, standing} {
-		rows := rowsOf(w.page(path))
-		for key, role := range want {
-			if got := words(between(rows[key], `<td class="role" data-label="role">`, "</td>")); got != role {
-				t.Errorf("on %s the role of %s is %q, and not %q", path, key, got, role)
+	both, tests := running(`"orchestrator","worker"`), running(`"tester"`)
+	for _, orchestrator := range []struct {
+		offer json.RawMessage
+		shown string
+	}{{nil, "everything orchestrator"}, {both, "orchestrator, worker orchestrator"}} {
+		want := map[string]string{"machine-rem_comes": "everything"}
+		w.source.hosts = nil
+		for i, c := range []struct {
+			name, does string
+			offer      json.RawMessage
+			shown      string
+		}{
+			{"home", staff.Lead, orchestrator.offer, orchestrator.shown},
+			{"spare", staff.Lead, both, "orchestrator, worker"},
+			{"leads", staff.Lead, nil, "everything"}, {"works", staff.Work, nil, "everything"}, {"silent", "", nil, "everything"},
+			{"filed", staff.Work, nil, "tester"}, {"started", staff.Work, tests, "tester"}, {"both", staff.Work, tests, "worker, tester"},
+			{"owns", staff.Own, nil, "everything does own"}, {"watches", staff.Watch, nil, "everything does watch"}, {"rests", staff.Nothing, nil, "everything does nothing"},
+			{"judges", staff.Own, tests, "tester does own"},
+		} {
+			id := int64(i + 1)
+			w.source.hosts = append(w.source.hosts, cloud.Host{ID: id, Machine: c.name, Does: c.does, Prime: i == 0, Serves: true, Seen: beaten, Offer: c.offer})
+			want[fmt.Sprintf("machine-%d", id)] = c.shown
+		}
+		for _, path := range []string{plants, standing} {
+			body := w.page(path)
+			if heads := words(between(body, "<thead>", "</thead>")); !strings.Contains(heads, "Version Can run Places") || strings.Contains(heads, "Role") {
+				t.Errorf("on %s the columns are %q", path, heads)
+			}
+			rows := rowsOf(body)
+			for key, shown := range want {
+				if got := words(between(rows[key], `<td class="can-run" data-label="can run">`, "</td>")); got != shown {
+					t.Errorf("on %s %s can run %q, and not %q", path, key, got, shown)
+				}
 			}
 		}
 	}
 }
 
-func TestTheViewOfAMachineSaysWhetherItIsPrimeOrCanBecomeIt(t *testing.T) {
+func TestTheViewOfAMachineSaysWhatItCanRunAndWhereThatComesFrom(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	const can, cannot = "it can become prime", "it cannot become prime: only a machine that does lead can"
+	w.apply(func(set *engine.Set) {
+		listsRoles(set)
+		set.MachinesRun = map[string][]string{"filed": {"worker", "tester"}}
+	})
+	const open = "everything: neither machines.toml nor its start names a role"
+	for _, c := range []struct {
+		name, does string
+		offer      json.RawMessage
+		want       string
+	}{
+		{"filed", staff.Lead, nil, "worker, tester, from machines.toml"},
+		{"filed", staff.Lead, running(`"orchestrator"`), "worker, tester, from machines.toml"},
+		{"attic", staff.Lead, running(`"tester"`), "tester, from its start"},
+		{"attic", staff.Lead, nil, open},
+		{"attic", staff.Watch, nil, open},
+		{"attic", staff.Lead, running(`"tester","testr"`), "tester, testr, from its start. It gets no work: the workflows do not list testr"},
+	} {
+		w.source.hosts = []cloud.Host{{ID: 7, Machine: c.name, Does: c.does, Serves: true, Offer: c.offer}}
+		w.showsField(fmt.Sprintf("the view of %s with %s", c.name, c.offer), w.viewed(plants, "machine-7"), "Can run", c.want)
+	}
+}
+
+func TestTheViewOfAMachineSaysWhetherItIsTheOrchestratorOrCanBecomeIt(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	const can, cannot = "it can become the orchestrator", "it cannot become the orchestrator: only a machine that does lead can"
 	for _, c := range []struct {
 		host        cloud.Host
 		does, prime string
 	}{
-		{cloud.Host{Does: staff.Lead, Prime: true}, "lead", "it is prime now"},
+		{cloud.Host{Does: staff.Lead, Prime: true}, "lead", "it is the orchestrator now"},
 		{cloud.Host{Does: staff.Lead}, "lead", can},
 		{cloud.Host{}, "lead", can},
 		{cloud.Host{Does: staff.Lead, HandedBack: true}, "lead", can},
@@ -143,25 +201,27 @@ func TestTheViewOfAMachineSaysWhetherItIsPrimeOrCanBecomeIt(t *testing.T) {
 		{cloud.Host{Does: staff.Watch}, "watch", cannot},
 		{cloud.Host{Does: staff.Nothing}, "nothing", cannot},
 		{cloud.Host{Does: staff.Work, Chose: staff.Lead, Principal: "bo"}, "work (lead was chosen, and bo has no right manage)", cannot},
-		{cloud.Host{Does: staff.Work, Prime: true}, "work", "it is prime now, and cannot become prime again: only a machine that does lead can"},
+		{cloud.Host{Does: staff.Work, Prime: true}, "work", "it is the orchestrator now, and cannot become it again: only a machine that does lead can"},
 	} {
 		c.host.ID, c.host.Machine, c.host.Serves = 7, "attic", true
 		w.source.hosts = []cloud.Host{c.host}
 		view, what := w.viewed(plants, "machine-7"), fmt.Sprintf("the view of %+v", c.host)
 		w.showsField(what, view, "Does", c.does)
-		w.showsField(what, view, "Prime", c.prime)
+		w.showsField(what, view, "Orchestrator", c.prime)
 	}
 }
 
 func TestMachinesIsReadInOneLookOnEveryScreen(t *testing.T) {
 	t.Parallel()
+	const long = "omarchy-ann-of-the-agents"
 	w := walled(t, func(set *engine.Set) {
 		set.Remotes = map[string]engine.Remote{"far": {Most: 3, Tries: 1}, "near": {Most: 1, Tries: 1}}
 		set.Waiting = &engine.Waiting{Min: 9, Max: 9, Last: 1, Window: 1}
+		listsRoles(set)
+		set.MachinesRun = map[string][]string{long: {"orchestrator", "worker", "tester"}}
 	})
 	w.crammed()
-	const long = "omarchy-ann-of-the-agents"
-	w.source.hosts = []cloud.Host{{ID: 4, Machine: long, Principal: "ann", Prime: true, Serves: true, Seen: beaten, Offer: offers("2.13.132", "0123abcd", 12, 15, `,"short":"agents"`)},
+	w.source.hosts = []cloud.Host{{ID: 4, Machine: long, Principal: "ann", Prime: true, Serves: true, Seen: beaten, Offer: offers("2.13.132", "0123abcd", 12, 15, `,"short":"agents","check":{"state":"failed"}`)},
 		{ID: 5, Machine: "omarchy-ann-nuc", Principal: "bo", Does: staff.Watch, Serves: true, Seen: time.Now().Add(-26 * time.Hour), Offer: offers("2.3.32", "0123abcd", 2, 6, `,"short":"home"`)}}
 	w.takesOver(engine.RunningChange{Key: engine.RunningLimit, To: "5"}, engine.RunningChange{Key: engine.RunningMax, Machine: long, To: "3"})
 	c, _ := w.chromium(home)
@@ -178,6 +238,7 @@ func TestMachinesIsReadInOneLookOnEveryScreen(t *testing.T) {
 				Wide, Cut []string
 				Name      bool
 				Aliases   string
+				Checks    string
 				Forces    string
 				Types     string
 				Pointer   string
@@ -186,11 +247,12 @@ func TestMachinesIsReadInOneLookOnEveryScreen(t *testing.T) {
 				const whole = e => e.checkVisibility() && e.scrollWidth <= e.clientWidth && e.getBoundingClientRect().right <= innerWidth;
 				return {Wide: [document.documentElement, ...document.querySelectorAll('.table-scroll, .panel')].filter(e => e.scrollWidth > e.clientWidth).map(e => e.localName + '.' + e.className),
 					Cut: [...document.querySelectorAll('tr.row td:not(.says), tr.row .badge')].filter(e => !whole(e)).map(e => e.className + ' ' + e.innerText),
-					Name: whole(document.querySelector('#machine-4 .says')), Aliases: [...document.querySelectorAll('tr.row .alias')].map(e => e.innerText).join(' '),
+					Name: whole(document.querySelector('#machine-4 .says .title')), Aliases: [...document.querySelectorAll('tr.row .alias')].map(e => e.innerText).join(' '),
+					Checks: [...document.querySelectorAll('tr.row .check')].map(e => e.innerText).join(' '),
 					Types: [...document.querySelectorAll('tr.row .type')].map(e => e.innerText).join(' '),
 					Forces: [...document.querySelectorAll('tr.row .most')].map(e => e.innerText).join(' '), Pointer: getComputedStyle(document.querySelector('#machine-4')).cursor};
 			})()`, &seen)
-			if len(seen.Wide)+len(seen.Cut) != 0 || seen.Aliases != "agents home" || seen.Forces != "3 dynamic" || seen.Types != "balanced balanced" || seen.Pointer != "pointer" {
+			if len(seen.Wide)+len(seen.Cut) != 0 || seen.Aliases != "agents home" || seen.Checks != "failed unchecked" || seen.Forces != "3 dynamic" || seen.Types != "balanced balanced" || seen.Pointer != "pointer" {
 				t.Errorf("%s the page shows %+v", at, seen)
 			}
 			if width == 1440 && !seen.Name {
@@ -202,6 +264,107 @@ func TestMachinesIsReadInOneLookOnEveryScreen(t *testing.T) {
 	}
 }
 
+func checkedAs(check string) cloud.Host {
+	return cloud.Host{ID: 4, Machine: "nuc", Serves: true, Seen: beaten, Offer: offers("2.3.32", "0123abcd", 2, 6, `,"check":`+check)}
+}
+
+func TestMachinesSaysOfEachMachineHowItsCheckEnded(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.apply(func(set *engine.Set) { set.Remotes = map[string]engine.Remote{"far": {Most: 3, Tries: 1}} })
+	w.must(w.book.StartRemote("rem_comes", "far", "a story waits", engine.Actor{Name: "satelle", Kind: machine.Kind}))
+	const rest = `,"at":"2026-12-22T01:02:03Z","parts":[{"name":"tool quill","passed":true}]}`
+	reports := func(state string) cloud.Host { return checkedAs(`{"state":"` + state + `"` + rest) }
+	dies := func(h cloud.Host) cloud.Host {
+		h.Gone = true
+		return h
+	}
+	older, silent := reports(cloud.CheckPassed), reports(cloud.CheckPassed)
+	older.Offer, silent.Offer = offers("2.3.32", "0123abcd", 2, 6, ""), nil
+	want := map[string]string{"machine-rem_comes": "unchecked"}
+	for i, c := range []struct {
+		host cloud.Host
+		word string
+	}{
+		{reports(cloud.CheckPassed), "passed"}, {reports(cloud.CheckAgain), "passed"}, {reports(cloud.CheckFailed), "failed"}, {reports(cloud.CheckRuns), "unchecked"},
+		{older, "unchecked"}, {silent, "unchecked"}, {dies(reports(cloud.CheckPassed)), "gone"}, {dies(reports(cloud.CheckFailed)), "gone"},
+	} {
+		c.host.ID, c.host.Machine = int64(i+1), fmt.Sprintf("box-%d", i+1)
+		w.source.hosts = append(w.source.hosts, c.host)
+		want[fmt.Sprintf("machine-%d", c.host.ID)] = c.word
+	}
+	rows := rowsOf(w.page(plants))
+	for key, word := range want {
+		if got := words(between(rows[key], `<td class="check" data-label="check">`, "</td>")); got != word {
+			t.Errorf("the check of %s is %q, and not %q", key, got, word)
+		}
+		field := words(fieldsOf(w.viewed(plants, key))["Check"])
+		if said, more, _ := strings.Cut(field, " "); said != word || (more != "") != (word == "passed" || word == "failed") {
+			t.Errorf("the view of %s says of its check %q, and not %q", key, field, word)
+		}
+	}
+}
+
+func TestTheViewOfAMachineListsThePartsOfItsCheckAndTakesLessDoesNotRepeatThem(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	const at, lacks = `,"at":"2026-12-22T01:02:03Z"`, `,"lacks":{"tool quill":"it is away","secret ONE":"nobody gave it"}`
+	const secret = "it has not got secret ONE: nobody gave it"
+	for _, c := range []struct{ what, check, shown, less string }{
+		{"a failed check", `{"state":"failed"` + at + `,"parts":[{"name":"repository trial","passed":true},{"name":"tool quill","why":"it is away"},{"name":"agent scribe","due":true,"why":"nobody is <signed> in"},{"name":"agent grumbler","due":true}]}`,
+			"failed at 2026-12-22 01:02 UTC repository trial: passed tool quill: failed it is away agent scribe: failed nobody is <signed> in agent grumbler: unchecked", secret},
+		{"a passed check", `{"state":"passed"` + at + `,"parts":[{"name":"agent scribe","passed":true,"why":"it is at its limit; its fallback grumbler answers"},{"name":"tool quill","passed":true}]}`,
+			"passed at 2026-12-22 01:02 UTC agent scribe: passed it is at its limit; its fallback grumbler answers tool quill: passed", secret},
+		{"a check that is made again", `{"state":"checked again","parts":[{"name":"tool quill","due":true}]}`, "passed tool quill: unchecked", secret},
+		{"a check without a result", `{"state":"running","parts":[{"name":"tool quill","why":"it is away"}]}`, "unchecked", secret + " it has not got tool quill: it is away"},
+	} {
+		h := checkedAs(c.check + lacks)
+		w.source.hosts = []cloud.Host{h}
+		view := w.viewed(plants, "machine-4")
+		w.showsField(c.what, view, "Check", c.shown)
+		w.showsField(c.what, view, "Takes less", c.less)
+	}
+}
+
+func TestTheMachineCheckIsReadOnAPhoneWithoutScriptsAndByTheKeyboard(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	long := strings.Repeat("quill/", 40)
+	w.source.hosts = []cloud.Host{checkedAs(`{"state":"failed","at":"2026-12-22T01:02:03Z","parts":[{"name":"repository trial","passed":true},{"name":"tool quill","why":"` + long + `"}]}`)}
+	c, _ := w.chromium(home)
+	base := originOf(c)
+	c.Scripts(false)
+	c.Look(360, 800, "light", "reduce")
+	c.Open(base + plants)
+	c.Wait("document.querySelector('#machine-4')")
+	reads := func(selector string, want ...string) {
+		t.Helper()
+		var seen struct {
+			Text string
+			Fits bool
+		}
+		c.Run(fmt.Sprintf(`(() => {
+			const e = document.querySelector(%q), box = e.getBoundingClientRect();
+			return {Text: e.checkVisibility() ? e.innerText : '', Fits: document.documentElement.scrollWidth <= innerWidth && e.scrollWidth <= e.clientWidth && box.left >= 0 && box.right <= innerWidth};
+		})()`, selector), &seen)
+		if w.has(selector, seen.Text, want...); !seen.Fits {
+			t.Errorf("%s does not fit on the screen", selector)
+		}
+	}
+	reads("#machine-4 .check", "failed")
+	reached := false
+	for i := 0; i < 60 && !reached; i++ {
+		c.Press("Tab")
+		c.Run("document.activeElement.matches('#machine-4 .title')", &reached)
+	}
+	if !reached {
+		t.Fatal("the keyboard does not reach the machine")
+	}
+	c.Press("Enter")
+	c.Wait("document.querySelector('.item-title') && document.querySelector('.fields')")
+	reads("dd:has(.plain small)", "failed at", "repository trial: passed", "tool quill: failed", long)
+}
+
 func TestAMachineIsRemovedOnlyByWhoeverManagesAndAfterAQuestion(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
@@ -210,7 +373,7 @@ func TestAMachineIsRemovedOnlyByWhoeverManagesAndAfterAQuestion(t *testing.T) {
 	w.source.rights = []string{"see", "manage"}
 	list := "?in=" + url.QueryEscape("machines?days=7")
 	body := w.page(view + list)
-	link := regexp.MustCompile(`<a href="([^"]+)">Remove</a>`).FindStringSubmatch(body)
+	link := regexp.MustCompile(`<a href="([^"]+)">Remove</a>`).FindStringSubmatch(viewIn(body))
 	if link == nil || strings.Contains(body, act) {
 		t.Fatalf("the view has no link to the question, or a button that removes at once:\n%s", body)
 	}

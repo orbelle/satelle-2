@@ -180,17 +180,18 @@ func (c call) storyList(f *host.Factory) error {
 
 type shown struct {
 	row
-	Text     string
-	Revision string
-	Last     string
-	Criteria []engine.Judged `json:",omitempty"`
-	Results  map[string]engine.Outcome
-	Messages []engine.Message  `json:",omitempty"`
-	Wishes   []engine.Wish     `json:",omitempty"`
-	Alerts   *engine.Alerts    `json:",omitempty"`
-	Code     *engine.Handed    `json:",omitempty"`
-	Draft    *engine.CodeDraft `json:",omitempty"`
-	Ledger   []entry
+	Text      string
+	Revision  string
+	Last      string
+	Criteria  []engine.Judged `json:",omitempty"`
+	Results   map[string]engine.Outcome
+	Messages  []engine.Message  `json:",omitempty"`
+	Wishes    []engine.Wish     `json:",omitempty"`
+	Alerts    *engine.Alerts    `json:",omitempty"`
+	Code      *engine.Handed    `json:",omitempty"`
+	Draft     *engine.CodeDraft `json:",omitempty"`
+	Unchecked []engine.Written  `json:",omitempty"`
+	Ledger    []entry
 }
 
 func mayRead(f *host.Factory, item string) error {
@@ -215,7 +216,7 @@ func (c call) storyShow(f *host.Factory) error {
 	}
 	var criteria []engine.Judged
 	f.Book.View(func(applied engine.Applied, _ engine.State) { criteria = applied.Criteria(it) })
-	s := shown{rowOf(f, it), it.Text, it.Revision.ID, it.Last.Reason, criteria, it.Results, it.Messages, it.Wishes, it.Alerts, it.Code, it.Draft, entries(events)}
+	s := shown{rowOf(f, it), it.Text, it.Revision.ID, it.Last.Reason, criteria, it.Results, it.Messages, it.Wishes, it.Alerts, it.Code, it.Draft, notChecked(it), entries(events)}
 	if c.json {
 		return c.encode(s)
 	}
@@ -269,6 +270,12 @@ func (c call) storyShow(f *host.Factory) error {
 		gates = append(gates, []string{strings.TrimSuffix(name, "#0"), string(r.Verdict), r.Says()})
 	}
 	c.table(gates)
+	if len(s.Unchecked) != 0 {
+		c.say("\ncould not be checked")
+	}
+	for _, w := range s.Unchecked {
+		c.written(w)
+	}
 	if len(s.Messages) != 0 {
 		c.say("\nmessages")
 	}
@@ -354,6 +361,26 @@ func (c call) wish(w engine.Wish) {
 	}
 }
 
+func notChecked(it engine.Item) (all []engine.Written) {
+	for _, w := range it.Entries {
+		if w.Kind == engine.FindingUnchecked {
+			all = append(all, w)
+		}
+	}
+	return all
+}
+
+func (c call) written(w engine.Written) {
+	c.say("%s", plain(fmt.Sprintf("  %d  %s  at gate %s by %s", w.ID, clock(w.At), w.Gate, w.Agent)))
+	c.outside("      ", w.Text)
+	if w.State == engine.EntryOpen {
+		c.say("    %s", w.State)
+		return
+	}
+	c.say("%s", plain(fmt.Sprintf("    %s %s by %s", w.State, clock(w.Answered), engine.As(w.By, w.ByRole))))
+	c.outside("      ", w.Answer)
+}
+
 func affected(what string) string { return "what else would be affected: " + what }
 
 func (c call) status(f *host.Factory) error {
@@ -419,9 +446,6 @@ func (c call) print(s host.Status) {
 	if s.Joined != nil {
 		c.hosts(*s.Joined, s.Runs, s.Unheard)
 	}
-	if s.Remotes != nil {
-		c.remotes(*s.Remotes, s.Runs, machinesIn(s))
-	}
 	if len(s.Settings) != 0 {
 		c.say("\nsettings")
 		c.table(settings(s.Settings))
@@ -468,6 +492,9 @@ func head(s host.Status) []string {
 	}
 	lines := append([]string{fmt.Sprintf("%s: %s, %s%s", s.Name, serve, most, applied(s))}, attended(s.Session)...)
 	lines = append(lines, outage(s)...)
+	if s.Replaced != "" {
+		lines = append(lines, "no work is given out: "+s.Replaced)
+	}
 	lines = append(append(lines, versions(s)...), cmp.Or(newerCommit(s.Newer, s.Applies), "no newer commit waits"))
 	if s.Parallel != nil {
 		lines = append(lines, s.Parallel.String())
@@ -505,8 +532,8 @@ func head(s host.Status) []string {
 	j := s.Joined
 	if j == nil {
 		lines = append(lines, "no server: this machine works alone")
-		if len(s.Labels) != 0 {
-			lines = append(lines, "this machine: "+labelsOf(s.Labels))
+		if s.CanRun != nil {
+			lines = append(lines, "this machine: "+s.CanRun.String())
 		}
 		return lines
 	}
@@ -584,7 +611,7 @@ func outage(s host.Status) []string {
 	if j == nil || j.Away == nil {
 		return nil
 	}
-	starts := "nothing new starts, because the prime gives work through the server; what runs goes on"
+	starts := "nothing new starts, because the orchestrator gives work through the server; what runs goes on"
 	prime, _ := cloud.PrimeOf(j.Hosts)
 	var cannot string
 	for _, h := range j.Hosts {
@@ -598,11 +625,11 @@ func outage(s host.Status) []string {
 	case cannot != "":
 		starts = "nothing new starts, because this machine cannot work: " + cannot
 	case len(j.Hosts) < 2 && !j.Others && !j.Started:
-		starts = "work goes on, because no other machine can be prime"
+		starts = "work goes on, because no other machine can be the orchestrator"
 	case prime.This && j.Until != nil && time.Now().Before(*j.Until):
-		starts = fmt.Sprintf("new work starts until %s, when its time as prime ends", j.Until.Local().Format(time.TimeOnly))
+		starts = fmt.Sprintf("new work starts until %s, when its time as orchestrator ends", j.Until.Local().Format(time.TimeOnly))
 	case prime.This && j.Until != nil:
-		starts = fmt.Sprintf("nothing new starts, because its time as prime ended at %s and another may be named; what runs goes on", j.Until.Local().Format(time.TimeOnly))
+		starts = fmt.Sprintf("nothing new starts, because its time as orchestrator ended at %s and another may be named; what runs goes on", j.Until.Local().Format(time.TimeOnly))
 	}
 	return []string{fmt.Sprintf("the server does not answer since %s, and %d events wait to be sent", clock(*j.Away), j.Unsent), starts}
 }
@@ -664,7 +691,7 @@ func changes(s host.Status) string {
 func roleOf(h cloud.Host) string {
 	role := "stands by"
 	if h.Prime {
-		role = "prime"
+		role = "orchestrator"
 	}
 	if h.HandedBack {
 		role += ", handed the role back"
@@ -1065,7 +1092,7 @@ func equipment(s host.Status) []section {
 		default:
 			state := stateText(a.State, a.Until)
 			if other := cloud.StandIn(s.Agents, a.Name); other != "" {
-				state = "not signed in here, its fallback " + other + " does its work"
+				state = cloud.Away(a.Reason) + " here, its fallback " + other + " does its work"
 			}
 			ill.rows = append(ill.rows, []string{a.Name, "", state, a.Reason, checked})
 			ill.does = append(ill.does, "satelle doctor")
@@ -1107,7 +1134,7 @@ func lacking(s host.Status) section {
 	if s.Joined != nil {
 		for _, h := range s.Joined.Hosts {
 			if !h.This {
-				add(cloud.NameOf(s.Joined.Hosts, h.ID), host.WithoutParts(h.Lacks(), h.Check()))
+				add(cloud.NameOf(s.Joined.Hosts, h.ID), cloud.WithoutParts(h.Lacks(), h.Check()))
 			}
 		}
 	}
@@ -1192,6 +1219,10 @@ func (c call) hosts(joined host.Joined, runs []host.Line, unheard []host.Unheard
 		if l := h.Load(); l != nil && !h.This {
 			load = heldBack(*l) + "; " + l.Measured()
 		}
+		runsRoles := ""
+		if can, shown := joined.CanRun[h.ID]; shown {
+			runsRoles = can.String()
+		}
 		stories := ""
 		if of, known := joined.Stories[h.ID]; known {
 			stories = of.String()
@@ -1215,51 +1246,19 @@ func (c call) hosts(joined host.Joined, runs []host.Line, unheard []host.Unheard
 		at := h.Compared(hosts)
 		differs := ""
 		if at.Differs {
-			differs = "differs from the prime"
+			differs = "differs from the orchestrator"
 		}
 		agents := ""
 		if !h.This && !h.Gone {
 			agents = agentsOf(h)
 		}
-		rows = append(rows, []string{name, short, role, dutyOf(h), labelsOf(joined.Labels[h.ID]), "signed in as a " + h.Signed, "seen " + clock(h.Seen), strings.Join(work, ", "), kept, this, stories, ofType, load, nothing,
+		rows = append(rows, []string{name, short, role, dutyOf(h), runsRoles, "signed in as a " + h.Signed, "seen " + clock(h.Seen), strings.Join(work, ", "), kept, this, stories, ofType, load, nothing,
 			at.Program, differs, at.Unread, at.Stays, agents})
 	}
 	c.table(rows)
 	if len(hosts) > 1 {
-		c.say("the prime hands the work out, and each machine that serves does what it is there for")
+		c.say("the orchestrator hands the work out, and each machine that serves does what it is there for")
 	}
-}
-
-func labelsOf(labels []string) string {
-	if len(labels) == 0 {
-		return ""
-	}
-	return "labels " + strings.Join(labels, ", ")
-}
-
-func (c call) remotes(all host.Remotes, runs []host.Line, hosts []cloud.Host) {
-	c.say("\nremotes")
-	if all.Why != "" {
-		c.say("  %s", all.Why)
-	}
-	for _, name := range all.Names {
-		c.say("  %s", strings.ReplaceAll(name.String(), "\n", " "))
-	}
-	var rows [][]string
-	for _, r := range all.Runs {
-		does := []string{}
-		for _, l := range runs {
-			if r.Host != "" && l.Worker == r.Host {
-				does = append(does, l.Item+" "+l.Step)
-			}
-		}
-		works := ""
-		if r.Host != "" {
-			works = "on " + cloud.Called(r.Host, hosts) + ", does " + cmp.Or(strings.Join(does, ", "), "nothing now")
-		}
-		rows = append(rows, []string{r.ID, r.Name, r.Says(), "started " + clock(r.Started) + " by " + r.By, "runs for " + r.Ran(time.Now()), works, r.Reason})
-	}
-	c.table(rows)
 }
 
 func settings(all []host.Setting) (rows [][]string) {
@@ -1273,9 +1272,6 @@ func settings(all []host.Setting) (rows [][]string) {
 		}
 		if s.At != nil {
 			by = "by " + s.By + " at " + clock(*s.At) + ": " + s.Reason
-		}
-		if s.From == engine.FromARunning {
-			by = "running setting, " + by
 		}
 		rows = append(rows, []string{s.Key, on, cmp.Or(s.Value, "not set"), by})
 	}
@@ -1567,6 +1563,14 @@ func wordsOf(e entry, called func(name string) string, answers map[uint64]engine
 		said.Reason = plain(said.Text)
 	case engine.OpWishDeclined:
 		said.Reason = plain(said.Text) + "; " + affected(plain(said.Affects))
+	case engine.OpFinding:
+		var n engine.Finding
+		json.Unmarshal(e.Evidence, &n)
+		what, said.Reason = []string{"wrote", n.Kind, "at gate", n.Gate, "in session", n.Session, "on revision", n.Revision}, plain(n.Text)
+	case engine.OpFindingSettled:
+		var v engine.Settling
+		json.Unmarshal(e.Evidence, &v)
+		what, said.Reason = []string{"answered entry", fmt.Sprint(v.Entry)}, plain(v.Text)
 	case engine.OpTroubleRaised, engine.OpTroubleChanged, engine.OpTroubleEnded:
 		var t engine.Trouble
 		var was struct {

@@ -683,6 +683,18 @@ func (c call) raise(f *host.Factory) error {
 	return err
 }
 
+func (c call) findingNew(f *host.Factory) error {
+	by, err := c.who(f, "finding new")
+	if err != nil {
+		return err
+	}
+	number, err := f.FindingFromAgent(c.ctx, by.Item, cloud.Finding{Kind: c.args[0], Text: c.args[1], Agent: os.Getenv("SATELLE_AGENT"), Session: os.Getenv("SATELLE_SESSION")})
+	if err == nil {
+		c.say("%s", number)
+	}
+	return err
+}
+
 func (c call) begin(f *host.Factory) error {
 	if len(c.args) != 0 {
 		by, err := c.change(f, "begin")
@@ -789,6 +801,10 @@ func (c call) actionResolve(f *host.Factory) error {
 	return c.rules(f, "action resolve", f.ResolveAction)
 }
 
+func (c call) findingSettle(f *host.Factory) error {
+	return c.rules(f, "finding settle", f.SettleFinding)
+}
+
 func (c call) rules(f *host.Factory, act string, do func(uint64, string, engine.Actor) error) error {
 	action, err := strconv.ParseUint(c.args[0], 10, 64)
 	if err != nil {
@@ -811,66 +827,6 @@ func (c call) start(f *host.Factory) error {
 		return err
 	}
 	c.say("%s", id)
-	return nil
-}
-
-func (c call) remoteStart(f *host.Factory) error {
-	by, err := c.change(f, "remote start")
-	if err != nil {
-		return err
-	}
-	id, err := f.StartRemote(c.args[0], by.Actor)
-	if err != nil {
-		return err
-	}
-	c.say("%s is started by serve", id)
-	return nil
-}
-
-func (c call) remoteStop(f *host.Factory) error {
-	by, err := c.change(f, "remote stop")
-	if err != nil {
-		return err
-	}
-	if err := f.StopRemote(c.args[0], strings.Join(c.args[1:], " "), by.Actor); err != nil {
-		return err
-	}
-	c.say("%s is stopped by serve", c.args[0])
-	return nil
-}
-
-func (c call) remoteOff(f *host.Factory) error {
-	by, err := c.change(f, "remote off")
-	if err != nil {
-		return err
-	}
-	if err := f.SwitchRemotes(false, strings.Join(c.args, " "), by.Actor); err != nil {
-		return err
-	}
-	c.say("no remote is started, and each is stopped once it has no work")
-	return nil
-}
-
-func (c call) remoteOn(f *host.Factory) error {
-	by, err := c.change(f, "remote on")
-	if err != nil {
-		return err
-	}
-	if err := f.SwitchRemotes(true, "", by.Actor); err != nil {
-		return err
-	}
-	var off []string
-	some := false
-	f.Book.View(func(applied engine.Applied, _ engine.State) {
-		off = applied.OffBySetting()
-		some = len(off) < len(applied.Remotes())
-	})
-	if some {
-		c.say("remotes are started when work waits")
-	}
-	if len(off) != 0 {
-		c.say("%s", engine.KeptOff(off...))
-	}
 	return nil
 }
 

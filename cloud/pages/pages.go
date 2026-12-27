@@ -35,6 +35,7 @@ type Source interface {
 	Factories(ctx context.Context) ([]Factory, error)
 	Events(ctx context.Context, factory string, after uint64, each func(ledger.Event) error) error
 	Ledger(ctx context.Context, factory string, span ledger.Span, most int, each func(ledger.Event) bool) error
+	Picked(ctx context.Context, factory string, sequences []uint64) ([]ledger.Event, error)
 	Hosts(ctx context.Context, factory string) ([]cloud.Host, error)
 	Acts(ctx context.Context, factory string, about ...string) ([]cloud.Act, error)
 	Send(ctx context.Context, factory string, a cloud.Act) error
@@ -154,6 +155,8 @@ func (p page) Title(id string) string {
 	return id
 }
 
+func (p page) Unread() bool { return p.kept.reader.err != nil }
+
 func (p page) On(worker string) string {
 	return p.kept.called(worker)
 }
@@ -269,7 +272,7 @@ func (h *Pages) grow(k *kept) func(int64) {
 	return func(size int64) {
 		h.mu.Lock()
 		defer h.mu.Unlock()
-		k.size += size
+		k.size = size
 		h.trim()
 	}
 }
@@ -311,8 +314,7 @@ type listed struct {
 func (h *Pages) listed(ctx context.Context, f Factory) listed {
 	k := h.keep(f)
 	defer h.release(k)
-	k.mu.Lock()
-	defer k.mu.Unlock()
+	defer k.begin(ctx, h.source)()
 	err := k.refresh(ctx, h.source, h.grow(k))
 	if err == nil && len(k.asks) != 0 {
 		err = h.meets(ctx, k)
@@ -438,8 +440,7 @@ func (h *Pages) fault(w http.ResponseWriter, r *http.Request, err error) {
 }
 
 func (k *kept) page(h *Pages, f Factory, factories []Factory, template string, build build, w http.ResponseWriter, r *http.Request, mark func(all, less bool, now time.Time) string) (body []byte, tag string, err error) {
-	k.mu.Lock()
-	defer k.mu.Unlock()
+	defer k.begin(r.Context(), h.source)()
 	if err := k.refresh(r.Context(), h.source, h.grow(k)); err != nil {
 		return nil, "", err
 	}
@@ -472,7 +473,11 @@ func (k *kept) page(h *Pages, f Factory, factories []Factory, template string, b
 	var acts []cloud.Act
 	for {
 		var found bool
-		if title, content, found = build(k, r); !found {
+		title, content, found = build(k, r)
+		if template == "asking" && k.reader.err != nil {
+			return nil, "", k.reader.err
+		}
+		if !found {
 			return nil, "", ErrNotFound
 		}
 		k.pace.rest()
@@ -562,6 +567,9 @@ func (k *kept) page(h *Pages, f Factory, factories []Factory, template string, b
 	if l, ok := content.(*list); ok && err == nil && len(body) > limit {
 		l.Short = true
 		body, err = k.pace.render(template, p)
+	}
+	if template == "asking" {
+		err = cmp.Or(err, k.reader.err)
 	}
 	if err != nil {
 		return nil, "", err

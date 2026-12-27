@@ -57,34 +57,6 @@ func redeem(ctx context.Context, server, machine string, key ed25519.PrivateKey,
 	return c, err
 }
 
-func TryKey(ctx context.Context, address, text, factory string) (err error) {
-	key, err := private(text)
-	if err != nil {
-		return err
-	}
-	server, machine, err := start(address)
-	if err != nil {
-		return err
-	}
-	c, err := redeem(ctx, server, machine, key, "")
-	if err != nil {
-		return err
-	}
-	s := SignIn{Server: server, Token: c.Token}
-	defer func() {
-		late, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-		defer cancel()
-		if left := s.server(late, http.MethodPost, cloud.RevokePath, nil, nil); left != nil {
-			err = errors.Join(err, fmt.Errorf("the sign-in that tried the key could not be ended: %w", left))
-		}
-	}()
-	if s.Hub, err = cloud.Origin(c.Hub); err != nil {
-		return fmt.Errorf("the address of the hub, %q: %w", c.Hub, err)
-	}
-	_, err = s.Head(ctx, factory)
-	return err
-}
-
 func (s SignIn) server(ctx context.Context, method, path string, body, into any) error {
 	return s.ask(ctx, cloud.ServerName, method, s.Server+path, body, into)
 }

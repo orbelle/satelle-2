@@ -24,11 +24,19 @@ on GitHub.
   the prime has read it. After a schema update a program of the release before goes
   on taking the events of a factory until its first prime is named.
 - It keeps no data on its machine and can run as several copies. A copy holds in
-  memory what it folded of a factory, reads only what is new for each page, and
-  forgets a factory that nobody has read for 30 minutes. `SATELLE_SERVER_KEPT_MB`
-  limits the memory for this: 384 when it is not set, which fits a machine with
-  1 GB. Above the limit the factory used longest ago is forgotten first, and one
-  that is larger than the limit is read whole for each page.
+  memory the state of the items of a factory, its applied workflows, and the number
+  and time of each event, but not the history of the items. It reads only what is new
+  for each page, and forgets a factory that nobody has read for 30 minutes.
+- `SATELLE_SERVER_KEPT_MB` limits the memory for this: 384 when it is not set, which
+  fits a machine with 1 GB. What counts is an estimate of what is held: a fixed size
+  for each event and each item, the state of each item, and the workflows that were
+  applied or tried. Above the limit the factory used longest ago is forgotten first,
+  and one that is larger than the limit is read whole for each page.
+- When somebody opens an item, the server reads from the database the at most 100
+  events that the page shows, by their numbers, and those that they name, such as the
+  question of an answer. No event of an item that has nothing to do with it is read.
+  When the history cannot be read, the page of that item says so and the log has the
+  cause. The other pages of the factory work.
 - It takes `--addr`, `--behind-proxy`, `--metrics-addr` and `--drain`. Run with no
   arguments it lists its settings.
 - Pages cannot hold machines up. Machines have connections to the database of their
