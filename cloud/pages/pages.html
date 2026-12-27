@@ -4,14 +4,15 @@
 <a href="">Refresh</a><button type="button" hidden aria-label="Refresh now" title="Refresh now"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M20 12a8 8 0 1 1-2.3-5.7L20 8.6M20 3.6v5h-5"/></svg></button>
 <span class="said" role="status"></span><p class="tone-held" hidden></p></div>{{end}}
 
-{{define "open"}}{{template "top" .}}<div class="mail">
+{{define "open"}}{{template "top" .}}{{if .Sees}}{{template "find" .}}
+{{end}}<div class="mail">
 <nav class="views" aria-label="Views">{{range .Views}}{{with .Name}}<h2>{{.}}</h2>
 {{end}}<ul>
 {{range $place := .Places}}<li><a href="{{.Href}}"{{if .Active}} aria-current="page"{{end}}>{{.Label}}{{with .Counts}} <span class="count" role="img" aria-label="{{$place.Says}}">{{range $i, $count := .}}{{if $i}} / {{end}}<span{{with .Tone}} class="{{.}}"{{end}}>{{.Size}}</span>{{end}}</span>{{end}}{{with .Number}} <span class="count">{{.}}</span>{{end}}</a></li>
 {{end}}</ul>{{end}}</nav>
 <div class="entries">{{if .Ask}}{{template "fresh" .}}{{end}}{{end}}
 
-{{define "find"}}<form class="list find" method="get" action="{{.Base}}stories"><button class="skip">Search</button><div class="search"><input type="search" name="q" aria-label="Search all views" placeholder="Search all views"></div></form>{{end}}
+{{define "find"}}<form class="list find" method="get" action="{{.Base}}stories"><button class="skip">Search</button><div class="search"><input type="search" name="q" value="{{.Sought}}" aria-label="Search all views" placeholder="Search all views"></div></form>{{end}}
 
 {{define "close"}}</div>
 <nav class="labels" aria-label="Tags">{{with .Labels}}{{if or .First .Others}}<section><h2>Tags</h2>
@@ -77,7 +78,7 @@
 {{define "cleared"}}{{if .Cleared}}<p class="meta"><a href="{{.Turn}}">{{if .Shown}}Hide cleared{{else}}Show {{.Cleared}} cleared{{end}}</a></p>
 {{end}}{{end}}
 
-{{define "now"}}{{template "open" .}}{{template "find" .}}
+{{define "now"}}{{template "open" .}}
 <div class="heading"><h1>Active</h1> <a class="to-status" href="{{.Base}}status">Status</a>{{if .Manages}} <a class="to-status" href="{{.Base}}members">Members</a>{{end}}{{$page := .}}</div>
 {{range .Lines}}<div class="meta asked" id="{{.ID}}"><span>Sent for {{.For}}: <a href="{{.Href}}">{{.Says}}</a> {{template "became" .}}</span></div>
 {{end}}{{if not .Seen}}<p class="meta"><a href="{{.Base}}machines">No machine has been seen yet.</a></p>
@@ -85,7 +86,7 @@
 {{template "list" ($page.Entries .)}}{{template "cleared" .}}</section>
 {{end}}{{template "close" .}}{{end}}
 
-{{define "issue"}}{{template "open" .}}{{template "find" .}}
+{{define "issue"}}{{template "open" .}}
 {{template "way" .Way}}{{$page := .}}{{with .Content}}<h1 class="item-title" tabindex="-1" autofocus>{{.Place}}: {{.Words}}</h1>
 {{if not .Ended.IsZero}}<p class="over" role="status">This issue is over, since {{template "time" .Ended}}.</p>
 {{end}}<section class="panel">{{template "fields" ($page.Recorded .)}}</section>{{end}}
@@ -96,7 +97,7 @@
 
 {{define "title"}}<h1 class="item-title" tabindex="-1" autofocus>{{.}}</h1>{{end}}
 
-{{define "item"}}{{template "open" .}}{{if .Sees}}{{template "find" .}}{{end}}
+{{define "item"}}{{template "open" .}}
 {{template "way" .Way}}{{with .Item}}{{template "title" .Title}}
 {{if .Gone}}<p class="over" role="status">{{.Gone}}</p>
 {{else}}{{with .Over}}<p class="over" role="status">{{.}}</p>
@@ -105,7 +106,7 @@
 {{with .Within}}<section class="group">{{template "list" .}}</section>
 {{end}}{{end}}{{end}}{{template "close" .}}{{end}}
 
-{{define "asking"}}{{template "open" .}}{{template "find" .}}
+{{define "asking"}}{{template "open" .}}
 {{template "way" .Way}}{{with .Inquiry}}{{template "title" .Title}}
 {{with .Over}}<p class="over" role="status">{{.}}</p>
 {{end}}<section class="panel">{{with .First}}<div class="action">{{with .Over}}<p class="over" role="status">{{.}}</p>
@@ -114,7 +115,7 @@
 {{template "sent" .Sent}}</section>
 {{end}}{{template "close" .}}{{end}}
 
-{{define "inbox"}}{{template "open" .}}{{template "find" .}}
+{{define "inbox"}}{{template "open" .}}
 <h1>{{.Content.Label}}</h1>{{$page := .}}
 {{template "raise" .Raises}}{{with .Content}}{{if .None}}<p>This factory has no inbox yet.</p>
 <p>An inbox holds the ideas and requests that wait to be looked at. They have a place of their own there, and do not stand among the actions.</p>
@@ -132,7 +133,7 @@
 {{with .Attach}}{{template "attach" .}}{{end}}<p><button type="submit">Send</button></p></form></section>
 {{end}}{{end}}
 
-{{define "process"}}{{template "open" .}}{{template "find" .}}
+{{define "process"}}{{template "open" .}}
 <h1>Requests about the process <span class="count">{{len .Content.Open}}</span></h1>{{$page := .}}
 <p class="meta">Each waits for somebody with the right manage, and starts nothing by itself.</p>
 {{template "sent" (.Sent "process")}}<section class="group">{{template "list" .Wanted}}</section>
@@ -148,33 +149,33 @@
 
 {{define "turn"}}{{if .Ended}}<a class="chip" href="{{.Turn}}">with those that ended <span aria-hidden="true">×</span><i> remove</i></a>{{else}}<a class="chip standard" href="{{.Turn}}">not ended <small>({{.Hidden}} ended)</small> <span aria-hidden="true">×</span><i> remove</i></a>{{end}}{{end}}
 
-{{define "view"}}{{template "open" .}}{{template "find" .}}
+{{define "view"}}{{template "open" .}}
 {{$page := .}}{{with .Content}}<h1>{{.Label}} <span class="count">{{.Size}}</span></h1>
 {{template "list" ($page.Entries .)}}{{template "cleared" .}}{{end}}
 {{template "close" .}}{{end}}
 
-{{define "machines"}}{{template "open" .}}{{template "find" .}}
+{{define "machines"}}{{template "open" .}}
 <h1>Machines <span class="count">{{.Seen}}</span></h1>{{$page := .}}
 {{with .Status.Applied}}<p class="meta">applied {{printf "%.12s" .}}{{with $page.Status.Commit}}{{if not .Date.IsZero}} of {{template "time" .Date}}{{end}}{{with .Title}}: {{.}}{{end}}{{end}}</p>{{end}}
 <section class="panel"><h2>Load</h2>
-{{range .Status.Load}}<div class="load"><span>{{.Group}}</span>{{with .Bar}}<span class="meter" aria-hidden="true"><span class="seg-normal">{{.}}</span></span>{{end}}<small>{{.Items}}{{if .Most}}, most of the work{{end}}</small></div>
+{{range .Status.Load}}<div class="load"><span>{{.Group}}</span> <svg class="gauge" aria-hidden="true"><rect class="whole" y="4" width="100%" height="4"/><rect class="now" y="4" width="{{.Filled}}" height="4"/>{{if .Most}}<line class="average" x1="{{.Mark}}" x2="{{.Mark}}" y1="0" y2="12"/>{{end}}</svg> <small><span>{{.Items}}</span> <span>{{.Average}}</span> <span>{{.Most}}</span></small></div>
 {{else}}<p class="empty">The workflows name no groups.</p>{{end}}</section>
 <section class="group">{{template "list" .Machines}}</section>
 {{if .Content.Remotes}}<section class="group"><h2>Remotes</h2>
 {{template "list" .Remotes}}</section>
 {{end}}{{template "close" .}}{{end}}
 
-{{define "schedules"}}{{template "open" .}}{{template "find" .}}
+{{define "schedules"}}{{template "open" .}}
 {{with .Timetable}}<h1>Schedules <span class="count">{{len .Rows}}</span></h1>
 {{template "list" .}}{{end}}
 {{template "close" .}}{{end}}
 
-{{define "agents"}}{{template "open" .}}{{template "find" .}}
+{{define "agents"}}{{template "open" .}}
 <h1>Agents <span class="count">{{.Crew}}</span></h1>
 {{template "list" .Agents}}
 {{template "close" .}}{{end}}
 
-{{define "members"}}{{template "open" .}}{{if .Sees}}{{template "find" .}}{{end}}
+{{define "members"}}{{template "open" .}}
 <h1>Members <span class="count">{{len .Content.People}}</span></h1>{{$page := .}}
 {{with .Content}}{{if .Mail}}<p><a href="{{.MailPage}}">Mail to {{$page.Name}}</a></p>
 {{end}}{{if .Sure}}{{template "sure" $page}}{{end}}{{if .Link}}<section class="panel made"><h2>The invitation is made</h2>
@@ -209,7 +210,7 @@
 {{end}}{{with .GitHubPage}}<p><a href="{{.}}">GitHub</a></p>
 {{end}}{{end}}{{template "close" .}}{{end}}
 
-{{define "slack"}}{{template "open" .}}{{if .Sees}}{{template "find" .}}{{end}}
+{{define "slack"}}{{template "open" .}}
 <h1>Slack</h1>{{$page := .}}
 {{with .Content}}<p><a href="{{.Members}}">Members</a></p>
 {{if .Workspace}}<section class="panel"><h2>The workspace {{.Workspace}}</h2>
@@ -231,7 +232,7 @@
 <p><a href="{{.Connect}}">Connect a Slack workspace</a></p></section>
 {{end}}{{end}}{{template "close" .}}{{end}}
 
-{{define "github"}}{{template "open" .}}{{if .Sees}}{{template "find" .}}{{end}}
+{{define "github"}}{{template "open" .}}
 <h1>GitHub</h1>{{$page := .}}
 {{with .Content}}<p><a href="{{.Members}}">Members</a></p>
 {{if not .Hears}}<p><strong>Issues do not come in yet.</strong> This server lacks the webhook secret of the App.</p>
@@ -286,7 +287,7 @@
 {{with .Person.Stays}}<p class="quiet">{{.}}</p>
 {{end}}{{end}}
 
-{{define "status"}}{{template "open" .}}{{template "find" .}}
+{{define "status"}}{{template "open" .}}
 <h1>Status</h1>
 <section class="group"><h2>Machines <span class="count">{{.Seen}}</span></h2>
 {{template "list" .MachineStatus}}</section>
@@ -294,7 +295,7 @@
 {{template "list" .AgentStatus}}</section>
 {{template "close" .}}{{end}}
 
-{{define "epics"}}{{template "open" .}}{{template "find" .}}
+{{define "epics"}}{{template "open" .}}
 <h1>Epics <span class="count">{{.Aims}}</span></h1>
 <ul class="legend" aria-label="The parts of a bar">{{range .Legend}}<li class="part-{{.}}"><span>{{template "part" .}}</span></li>{{end}}</ul>
 {{template "list" .Epics}}
@@ -308,7 +309,7 @@
 {{define "slots"}}<ol class="slots">{{range .}}<li>{{template "time" .From}} <span>{{.Says}}</span> <span class="meter" aria-hidden="true"><span class="seg-normal">{{.Bar}}</span></span></li>
 {{end}}</ol>{{end}}
 
-{{define "performance"}}{{template "open" .}}{{template "find" .}}
+{{define "performance"}}{{template "open" .}}
 <h1>Performance</h1>
 {{with .Content}}<p class="meta">This page is experimental. {{if .Until.IsZero}}The ledger holds nothing yet.{{else}}The period ends with the newest event of the ledger, at {{template "time" .Until}}.{{end}}</p>
 <div class="picked"><nav class="tabs" aria-label="Period">{{range .Periods}}<a href="{{.Href}}"{{if .Active}} aria-current="page"{{end}}>{{.Label}}</a>{{end}}</nav></div>
@@ -320,7 +321,7 @@
 {{end}}{{end}}{{template "list" .Performance}}
 {{template "close" .}}{{end}}
 
-{{define "workflows"}}{{template "open" .}}{{template "find" .}}
+{{define "workflows"}}{{template "open" .}}
 <h1>Workflows and tasks</h1>
 <section class="group"><h2>Workflows</h2>
 {{template "list" .Flows}}</section>
@@ -354,6 +355,7 @@
 {{define "messages"}}{{range .All}}<article class="message"><p class="meta">{{.From}}, {{if .Href}}<a href="{{.Href}}">{{template "time" .At}}</a>{{else}}{{template "time" .At}}{{end}}</p>
 <p class="text">{{.Text}}</p>{{template "came" .Came}}
 {{if .Open}}<p class="quiet">{{if .Back}}is being taken back{{else}}waits for the orchestrator{{end}}{{if .Beyond}}. No machine of the factory answers now{{end}}</p>
+{{else if .Note}}<p class="quiet">a note for the agent that works on this</p>
 {{else if .Refused}}<p><span class="tone-held">was refused</span>: {{.Refused}}</p>
 {{else}}<div class="answer"><p class="meta">{{.By}} {{if .Affects}}declined it{{else}}answered{{end}}, {{template "time" .Answered}}</p>
 <p class="text">{{.Answer}}</p>
@@ -448,7 +450,7 @@
 {{.Reason}}</textarea></label>
 {{with .Attach}}{{template "attach" .}}{{end}}{{end}}<p><button type="submit">Confirm</button> <button type="submit" formaction="{{.Action}}/back"{{if .Attach}} formenctype="application/x-www-form-urlencoded"{{end}}>Decline</button></p></form>{{end}}
 
-{{define "act"}}{{template "open" .}}{{template "find" .}}
+{{define "act"}}{{template "open" .}}
 {{template "way" .Way}}{{$page := .}}{{with .Asked}}{{template "title" .Says}}
 <section class="panel"><p>{{.By}} {{if .Waiting}}proposes{{else}}asked{{end}} this{{if not .Waiting}} at {{template "time" .Made}}{{end}}. It {{template "state" .}}.</p>
 {{if and .Proposed (not .Waiting)}}<p>{{.Proposed}} proposed it.</p>{{end}}
@@ -544,11 +546,10 @@
 {{define "stories"}}{{template "open" .}}
 <h1>{{.Content.Heading}}</h1>
 {{$page := .}}{{with .Content}}<form class="list" id="finds" method="get" action="{{$page.Base}}stories">
-<button class="skip">Filter</button>
-<div class="search"><input type="search" name="q" value="{{.Words}}" aria-label="Filter by words" placeholder="words, or step:value"><span class="count">{{.Count}} / {{.All}}</span></div>
-{{if .Show}}<input type="hidden" name="show" value="{{.Show}}">{{end}}{{if .Ended}}<input type="hidden" name="ended" value="1">{{end}}{{if .Mine}}<input type="hidden" name="mine" value="1">{{end}}{{range .Picked}}<input type="hidden" name="{{.Name}}" value="{{.Value}}">{{end}}
+{{with .Words}}<input type="hidden" name="q" value="{{.}}">{{end}}{{if .Show}}<input type="hidden" name="show" value="{{.Show}}">{{end}}{{if .Ended}}<input type="hidden" name="ended" value="1">{{end}}{{if .Mine}}<input type="hidden" name="mine" value="1">{{end}}{{range .Picked}}<input type="hidden" name="{{.Name}}" value="{{.Value}}">{{end}}
 <div class="picked"><nav class="tabs" aria-label="Where it stands">{{range .Tabs}}<a href="{{.Href}}"{{if .Active}} aria-current="page"{{end}}>{{.Label}} <span class="count">{{.Count}}</span></a>
 {{end}}</nav>
+<span class="count">{{.Count}} / {{.All}}</span>
 {{template "turn" .}}
 <a class="chip" href="{{.Own}}">Mine{{if .Mine}} <span aria-hidden="true">×</span><i> remove</i>{{end}}</a>
 {{if .Words}}<a class="chip" href="{{.NoWords}}"><b>words</b>:{{.Words}} <span aria-hidden="true">×</span><i> remove</i></a>
@@ -562,7 +563,7 @@
 {{template "cut" .}}{{end}}
 {{template "close" .}}{{end}}
 
-{{define "story"}}{{template "open" .}}{{template "find" .}}
+{{define "story"}}{{template "open" .}}
 {{$page := .}}{{$content := .Content}}{{with .Content}}{{template "way" $page.Way}}{{template "title" (or .Item.Title .Item.ID)}}
 {{template "stand" ($page.Stand .Item)}}
 {{if .Item.Ended}}<p class="over" role="status">{{.Kind}} ended at {{.Item.Step}}, {{template "time" .Item.Entered}}.</p>

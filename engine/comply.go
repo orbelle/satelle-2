@@ -69,11 +69,17 @@ type trail struct {
 	breaches              []Breach
 }
 
-func (a Applied) Answers(e ledger.Event, person string) bool {
+func (a Applied) Answers(e ledger.Event, g Gate) bool {
 	by, _ := a.Person(e.Actor)
 	role := ""
 	err := with(e, func(v struct{ ByRole string }) { role = v.ByRole })
-	return err == nil && e.ActorKind == ledger.KindPerson && (by.is(person) || role == person)
+	switch {
+	case err != nil || g.Person == "":
+		return false
+	case e.ActorKind == ledger.KindAgent:
+		return g.Orchestrator && role == Orchestrator
+	}
+	return e.ActorKind == ledger.KindPerson && (by.is(g.Person) || role == g.Person)
 }
 
 func (a Applied) Breaches(id string, events []ledger.Event, named func(uint64) bool) []Breach {

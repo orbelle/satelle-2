@@ -32,6 +32,44 @@ type ClosedQuestion struct {
 	Was  string
 	Now  string
 	Next uint64
+
+	By     string
+	Role   string
+	Answer string
+}
+
+func (c ClosedQuestion) refusal() error {
+	return refuse("action %d is closed: %s answered it first, with %s", c.ID, As(c.By, c.Role), c.Answer)
+}
+
+func answerOf(v Verdict) string {
+	if v == Passed {
+		return ReplyYes
+	}
+	return ReplyNo
+}
+
+func (it *Item) AnsweredFirst(gate string, question uint64) error {
+	for _, old := range slices.Backward(it.Closed) {
+		switch {
+		case old.ID != question && (gate == "" || old.Gate != gate):
+		case old.By == "":
+			return nil
+		default:
+			return old.refusal()
+		}
+	}
+	return nil
+}
+
+func (it *Item) late(r Result) error {
+	if it == nil || r.Gate == "" {
+		return nil
+	}
+	if open, ok := it.Open[key(r.Gate, r.Part)]; ok && open.Visit == r.Visit && open.Attempt == r.Attempt {
+		return nil
+	}
+	return it.AnsweredFirst(r.Gate, 0)
 }
 
 type LastYes struct {
@@ -98,23 +136,30 @@ func (g Gate) alike(was, now Revision) bool {
 }
 
 func (v view) question(gate, unlike string) *Call {
-	g := v.set.Gates[gate]
+	g, by := v.set.Gates[gate], "gate "+gate
+	reason := fmt.Sprintf("%s judges revision %s", by, v.it.Revision.ID)
+	if gate == "" {
+		g, by = Gate{Question: v.step.Question, Yes: v.step.Yes, No: v.step.No, When: v.step.When}, "step "+v.it.Step
+		reason = fmt.Sprintf("%s asks about revision %s", by, v.it.Revision.ID)
+	}
 	if g.Question == "" {
 		return nil
 	}
 	files := slices.DeleteFunc(slices.Clone(v.it.Revision.Paths), func(path string) bool { return !g.matches(path) })
 	fill := strings.NewReplacer(holeItem, v.it.ID, holeTitle, v.it.Titled(), holeFiles, cmp.Or(strings.Join(files, ", "), "no file")).Replace
-	reason := fmt.Sprintf("gate %s judges revision %s", gate, v.it.Revision.ID)
 	for _, old := range slices.Backward(v.it.Closed) {
-		if old.Gate == gate && old.Next == 0 {
+		if old.Gate == gate && old.Next == 0 && old.By == "" {
 			reason += fmt.Sprintf("; it takes the place of action %d, which was closed because revision %s was replaced by %s", old.ID, old.Was, old.Now)
 			break
 		}
 	}
+	if g.Orchestrator {
+		reason += "; the orchestrator may answer it too, until it passes it on"
+	}
 	if unlike != "" {
 		reason += "\n" + unlike
 	}
-	return &Call{Kind: CallDecide, Title: fill(g.Question), Reason: reason, By: "gate " + gate, Gate: gate,
+	return &Call{Kind: CallDecide, Title: fill(g.Question), Reason: reason, By: by, Gate: gate, Work: gate == "",
 		Options: []Option{{Title: ReplyYes, Follows: fill(g.Yes)}, {Title: ReplyNo, Follows: fill(g.No)}}}
 }
 
@@ -124,18 +169,23 @@ func (it *Item) opensQuestion(a Action, at time.Time) *OpenCall {
 	}
 	it.Closed = slices.Clone(it.Closed)
 	for i, old := range it.Closed {
-		if old.Gate == a.Gate && old.Next == 0 {
+		if old.Gate == a.Gate && old.Next == 0 && old.By == "" {
 			it.Closed[i].Next = a.seq
 		}
 	}
 	open := &OpenCall{Call: *a.Question, ID: a.seq, At: at, Step: it.Step, For: ForPerson, Revision: a.Revision.ID, First: a.First}
 	if !a.First {
-		open.Mark = verdictOf(a.Gate)
+		open.Mark = verdictOf(open.Call, it.Step)
 	}
 	return open
 }
 
-func verdictOf(gate string) string { return "the verdict of gate " + gate }
+func verdictOf(c Call, step string) string {
+	if c.Work {
+		return "the work of step " + step
+	}
+	return "the verdict of gate " + c.Gate
+}
 
 func (it *Item) questions() (open []*OpenCall) {
 	for _, a := range it.Open {
@@ -164,7 +214,7 @@ func (it *Item) advised(by string, v ruling) bool {
 		for i, o := range open.Options {
 			open.Options[i].Recommended = o.Title == v.Answer
 		}
-		open.Mark, open.Advice = verdictOf(open.Gate), &Advice{By: by, Answer: v.Answer, Reason: v.Reason}
+		open.Mark, open.Advice = verdictOf(open.Call, open.Step), &Advice{By: by, Answer: v.Answer, Reason: v.Reason}
 		a.Call = &open
 		it.Open[k] = a
 		return true
@@ -180,8 +230,11 @@ func (f *folder) question(action uint64) (*Item, *OpenCall, error) {
 			}
 		}
 		for _, old := range it.Closed {
-			if old.ID != action {
+			switch {
+			case old.ID != action:
 				continue
+			case old.By != "":
+				return it, nil, old.refusal()
 			}
 			now := ""
 			for _, open := range it.questions() {

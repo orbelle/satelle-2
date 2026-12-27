@@ -134,7 +134,7 @@ func TestAnAgentCannotAnswerForAPersonOrReportThroughTheCommandLine(t *testing.T
 	}
 	env := w.env
 	w.env = append(slices.Clone(env), "CLAUDECODE=1")
-	w.refused("answer is refused: this is a session of claude", "answer", asked, "owner", "yes", "sure")
+	w.refused("gate owner is for the person owner to answer, and claude is not", "answer", asked, "owner", "yes", "sure")
 	w.env = env
 	w.ok("answer", asked, "owner", "yes", "I looked at it")
 	w.at("done", asked, id)

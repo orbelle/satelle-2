@@ -110,7 +110,7 @@ func (f *Factory) act(ctx context.Context, a cloud.Act, by engine.Actor) error {
 		var left error = engine.Refusal("there is no item " + a.About)
 		f.Book.View(func(_ engine.Applied, state engine.State) {
 			if it := state.Items[a.About]; it != nil {
-				asked, left = slices.Collect(maps.Values(it.Open)), it.Left()
+				asked, left = slices.Collect(maps.Values(it.Open)), cmp.Or(it.AnsweredFirst("", a.For), it.Left())
 			}
 		})
 		i := slices.IndexFunc(asked, func(open engine.Attempt) bool { return open.Event() == a.For })

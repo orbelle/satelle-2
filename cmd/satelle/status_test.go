@@ -26,9 +26,12 @@ func TestStatusHasTheCategoriesOfTheWebWithTheDetail(t *testing.T) {
 	s := busy()
 	may := engine.Call{Kind: "decide", Title: "May it go?", Reason: "gate must-hold judges revision one", Gate: "must-hold", Options: []engine.Option{{Title: "yes", Follows: "it goes", Recommended: true}, {Title: "no", Follows: "it stays"}}}
 	s.Actions = []host.Action{{ID: 9, Item: "sto_gate", Call: may, Mark: "the verdict of gate must-hold", Advice: &engine.Advice{By: "claude", Answer: "yes", Reason: "It is small."}}}
+	build := engine.Call{Kind: "decide", Title: "Shall it be built?", Reason: "step agree asks about revision one", Work: true, Options: []engine.Option{{Title: "yes", Follows: "it is planned"}, {Title: "no", Follows: "it is set aside"}}}
+	s.Actions = append(s.Actions, host.Action{ID: 10, Item: "sto_step", Call: build, Unmarked: true})
 	s.Views = []engine.View{
 		{Kind: engine.InActions, Label: "Actions", Entries: []engine.Entry{{ID: "sto_ask", Step: "agree", Title: "Ask", Asks: engine.Operator, Since: *ago(61 * time.Second)}, {Queue: "press", What: "queue press waits to be started", Asks: engine.Operator},
-			{ID: "sto_gate", Step: "agree", Title: "Gate", Asks: engine.Operator, Since: *ago(61 * time.Second), Call: &engine.OpenCall{Call: may}}}},
+			{ID: "sto_gate", Step: "agree", Title: "Gate", Asks: engine.Operator, Since: *ago(61 * time.Second), Call: &engine.OpenCall{Call: may}},
+			{ID: "sto_step", Step: "agree", Title: "Step", Asks: engine.Orchestrator, Since: *ago(61 * time.Second), Call: &engine.OpenCall{Call: build}}}},
 		{Kind: engine.InRunning, Label: "Running", Entries: []engine.Entry{placedAs("sto_old", "code", "Old", 3*time.Hour, "coder@nuc"), placedAs("sto_run", "validate", "Run", time.Hour, "reviewer@nuc", "unit@mac")}},
 		{Kind: engine.InStopped, Label: "Stopped", Entries: []engine.Entry{{ID: "sto_stop", Step: "blocked", Title: "Stop", Asks: engine.Orchestrator, Since: *ago(48*time.Hour + time.Second)}}},
 		{Kind: engine.InBefore, Name: "inbox", Label: "inbox", Entries: []engine.Entry{placedAs("sto_in", "inbox", "In", time.Minute)}},
@@ -48,7 +51,7 @@ func TestStatusHasTheCategoriesOfTheWebWithTheDetail(t *testing.T) {
 	s.Waiting = []engine.Waited{{ID: "sto_wait", Raised: *ago(25 * time.Hour), Looked: ago(time.Hour), Answer: "keep"}}
 	s.Next = &engine.Next{Stories: []engine.Blocker{{ID: "sto_run", Holds: 3}}, Above: []engine.Above{{ID: "sto_wait", At: *ago(time.Hour), Reason: "the site is down"}}}
 	want := `
-Actions 3
+Actions 4
   sto_ask   agree     operator                Ask                              1m
     gate approval asks owner
     Does "Ask" pass gate approval at step agree?
@@ -65,6 +68,13 @@ Actions 3
     yes: it goes (recommended)
     no: it stays
     satelle reply 9 yes|no NOTE
+  sto_step  agree     orchestrator            Shall it be built?               1m
+    action 10, decide, waits for the orchestrator: Shall it be built?
+    step agree asks about revision one
+    yes: it is planned
+    no: it is set aside
+    satelle reply 10 yes|no NOTE
+    satelle action pass 10 yes|no REASON
 
 Stopped 1
   sto_stop  blocked   orchestrator            Stop                             2d

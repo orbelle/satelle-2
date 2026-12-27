@@ -74,7 +74,7 @@ var usage = `satelle COMMAND
   order ID... [--for NUMBER]        put stories that are still before the step where stories wait in an order: when
                                     there is room, the first of them that lacks nothing else goes on; a new order takes
                                     the place of the last one, and the stories that are not named come last
-  answer ID GATE yes|no REASON      answer what a person is asked
+  answer ID GATE yes|no REASON      answer what a person is asked; the orchestrator may too where the gate says so
   ask ITEM FILE [--for NUMBER]      ask the operator for the action in a TOML file, for an open item that has none; it
                                     prints the ID of the action, and the item waits at its step; the key only
                                     in the file proposes what only the operator has for it; with the number of a
@@ -100,7 +100,8 @@ var usage = `satelle COMMAND
                                     where actions are for the orchestrator first, it answers too, with its reason in
                                     NOTE, until the action is marked only you;
                                     yes and no are for the question of a gate, with the reason in NOTE, and only the
-                                    person that the gate names gives them, as with answer;
+                                    person that the gate names gives them, as with answer, and the orchestrator
+                                    where the gate says so;
                                     a blocker or limit takes an answer only while the operator is asked about it
   take-back ANSWER [REASON]         for whoever may answer the action: take back an answer to it, by the number that reply
                                     printed and the log shows, until work on the item goes on; the action is open again
@@ -123,7 +124,8 @@ var usage = `satelle COMMAND
   explain N --meant REASON          say that such a commit was meant to come without a story
   message tell ID [TEXT]            for whoever may ask: leave the orchestrator a message about an item, open or ended,
                                     with one argument or standard input as the words; it prints the number of the message
-                                    and changes nothing else
+                                    and changes nothing else; what the orchestrator leaves is a note for the agent that
+                                    works on the item, and waits for no answer
   message answer NUMBER [TEXT]      for the orchestrator: answer that message
   message decline NUMBER --affects WHAT REASON
                                     for the orchestrator: decline it; WHAT is one line that names what else would be

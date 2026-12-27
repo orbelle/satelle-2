@@ -52,6 +52,7 @@ const (
 	GitTokenPath    = "/v1/git-token"
 	AddressPath     = "/v1/address"
 	RequestsPath    = "/v1/requests"
+	ItemsPath       = "/v1/items/"
 	HookPath        = "/hooks/resend"
 
 	AttachmentsPath = "/v1/attachments/"

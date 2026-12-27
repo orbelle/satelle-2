@@ -54,7 +54,7 @@ type Entry struct {
 }
 
 func (e Entry) Line() string {
-	if e.Call != nil && e.Call.Gate != "" {
+	if e.Call != nil && e.Call.Judges() {
 		return e.Call.Title
 	}
 	if e.Trouble != nil {
