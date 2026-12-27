@@ -93,6 +93,13 @@ func (w *world) desk(path string) *desk {
 			http.Error(rw, "no", fault)
 		}
 	})
+	mux.HandleFunc("/asked", func(rw http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(rw, d.requests())
+	})
+	mux.HandleFunc("POST /auth/logout", func(rw http.ResponseWriter, _ *http.Request) {
+		rw.Header().Set("Content-Type", "text/html")
+		fmt.Fprint(rw, "<!doctype html><title>Out</title><p>You are out.</p>")
+	})
 	ts := httptest.NewServer(mux)
 	w.t.Cleanup(ts.Close)
 	d.base, d.Chromium = ts.URL, browsertest.NewChromium(w.t)
@@ -163,6 +170,17 @@ const (
 
 	orange = "['rgb(194, 65, 12)', 'rgb(224, 133, 95)'].includes(getComputedStyle(" + now + ").color)"
 )
+
+func (w *world) nextSession() {
+	site := site
+	layout := site.Layout
+	site.Layout = func(r *http.Request) assets.Layout {
+		l := layout(r)
+		l.Account.Form = "token of the next session"
+		return l
+	}
+	w.handler = pages.New(w.source, site, pages.Kept)
+}
 
 func TestEveryPageOfAFactoryHasTheBarAC1(t *testing.T) {
 	t.Parallel()
@@ -547,14 +565,7 @@ func TestARefreshLeavesWhatThePersonDoesAC5(t *testing.T) {
 		window.form = reason.form;
 	})()`, nil)
 	d.change(func() { w.toInking("sto_5") })
-	site := site
-	layout := site.Layout
-	site.Layout = func(r *http.Request) assets.Layout {
-		l := layout(r)
-		l.Account.Form = "token of the next session"
-		return l
-	}
-	w.handler = pages.New(w.source, site, pages.Kept)
+	w.nextSession()
 	refreshed("the story moves on", "document.querySelector('tr[aria-current=\"step\"] td').textContent === 'inking'")
 	d.is("AC5: a reason that is being typed", "form.isConnected && reason.isConnected && reason.value === 'because I sa' && document.activeElement === reason")
 	d.is("AC5: a form with text can still be sent", "[...document.querySelectorAll('input[name=form]')].every(i => i.value === 'token of the next session')")
@@ -913,4 +924,243 @@ func TestANewRequestCanBeTickedAfterARefreshAndATickStays(t *testing.T) {
 	d.requests()
 	comes("sto_92")
 	d.is("the tick stays", "document.querySelector('#take [value=sto_90]').checked && !document.querySelector('#take [value=sto_91]').checked")
+}
+
+const (
+	inList  = "document.querySelectorAll('tr.row').length >= 30 && !document.querySelector('.item-title') && location.pathname === '" + listed + "' && new URLSearchParams(location.search).get('tag') === 'aim:14'"
+	inItem  = "document.querySelector('.item-title')?.textContent === 'Fetch the paper' && !document.querySelector('tr.row')"
+	unheard = "!document.querySelector('#refresh p').hidden && document.querySelector('#refresh p').textContent === 'The server does not answer. This page goes on when it can.'"
+
+	watchful = "new MutationObserver(() => document.querySelector('tr.row') && sessionStorage.setItem('early', 'yes')).observe(document.documentElement, {childList: true, subtree: true})"
+)
+
+func (d *desk) opensFromTheMiddle() {
+	d.w.t.Helper()
+	d.Before(recorded)
+	d.Look(1200, 500, "light", "no-preference")
+	d.open(listed + "?tag=aim:14")
+	d.Run("document.querySelector('#s-sto_14').scrollIntoView({block: 'center', behavior: 'instant'}); scrollBy({top: 37, behavior: 'instant'})", nil)
+	d.opensRow()
+}
+
+func (d *desk) opensRow() {
+	d.w.t.Helper()
+	d.Click("#s-sto_14 .title")
+	d.Wait(inItem + " && window.tick && document.readyState === 'complete'")
+	d.requests()
+}
+
+func (d *desk) signsOut() {
+	d.w.t.Helper()
+	d.Click("button.account")
+	d.Click("#account form button")
+	d.Wait("document.title === 'Out'")
+}
+
+func (d *desk) silence() (answer func()) {
+	hold := make(chan struct{})
+	d.serve(0, hold)
+	answer = sync.OnceFunc(func() {
+		d.serve(0, nil)
+		close(hold)
+	})
+	d.w.t.Cleanup(answer)
+	return answer
+}
+
+func (d *desk) asksForAPage(what string) {
+	d.w.t.Helper()
+	for end := time.Now().Add(30 * time.Second); !strings.Contains(d.requests(), "page"); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(end) {
+			d.w.t.Fatalf("%s: the server is not asked for the page", what)
+		}
+	}
+}
+
+func TestTheArrowShowsTheListAsItWasWhileTheServerHoldsBackEveryAnswer(t *testing.T) {
+	t.Parallel()
+	d := lengthy(t).desk(home)
+	d.opensFromTheMiddle()
+	for _, way := range []struct {
+		what string
+		do   func()
+	}{
+		{"a click", func() { d.Click(".back") }},
+		{"Enter", func() { d.Run("document.querySelector('.back').focus()", nil); d.Press("Enter") }},
+	} {
+		answer := d.silence()
+		way.do()
+		d.Wait(inList)
+		unmoved(t, d.Chromium, way.what)
+		if got := d.requests(); strings.Contains(got, "page") {
+			t.Errorf("%s: the list waits for the server, which is asked for %q", way.what, got)
+		}
+		answer()
+		d.opensRow()
+	}
+}
+
+func TestAListFromBeforeSaysItsAgeAndTakesInWhatIsNewOnceTheServerAnswers(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		what   string
+		before bool
+	}{{"silent before the click", true}, {"silent from the click on", false}} {
+		t.Run(c.what, func(t *testing.T) {
+			t.Parallel()
+			w := lengthy(t)
+			d := w.desk(home)
+			d.opensFromTheMiddle()
+			d.Run("history.back()", nil)
+			d.Wait(inList + " && window.tick")
+			d.tick(10 * time.Second)
+			confirmed := ""
+			d.Run(bar+".querySelector('time').dateTime", &confirmed)
+			d.tick(5 * time.Second)
+			d.opensRow()
+			var answer func()
+			if c.before {
+				answer = d.silence()
+				d.Run("window.slow = true", nil)
+				d.tick(10 * time.Second)
+				d.tick(20 * time.Second)
+				d.Wait(unheard)
+				d.tick(75 * time.Second)
+			} else {
+				d.tick(105 * time.Second)
+				answer = d.silence()
+				d.Run("window.slow = true", nil)
+			}
+			d.Click(".back")
+			d.Wait(inList)
+			d.is("the age", "(age => age >= 95 && "+bar+".querySelector('time').dateTime === '"+confirmed+"' && "+bar+".innerText.startsWith(`Shown ${Math.floor(age / 60)}m ${age % 60}s ago`))(Math.floor((Date.now() - Date.parse('"+confirmed+"')) / 1000))")
+			if c.before {
+				d.is("at once", unheard)
+			}
+			d.tick(20 * time.Second)
+			d.Wait(quiet + " && " + unheard)
+			d.change(func() { w.create("sto_99", engine.Created{Title: "The newest", Tags: []string{"aim:14"}}) })
+			answer()
+			d.Run("window.slow = false", nil)
+			d.tick(20 * time.Second)
+			d.Wait(inList + " && document.querySelector('#s-sto_99') && document.querySelector('#refresh p').hidden && " + bar + ".innerText.includes('Shown 0s ago')")
+			unmoved(t, d.Chromium, "after the refresh")
+		})
+	}
+}
+
+func TestAfterTheSignOutTheArrowShowsNoListFromBefore(t *testing.T) {
+	t.Parallel()
+	for what, leaves := range map[string]func(d *desk){
+		"signed out here": func(d *desk) {
+			d.signsOut()
+			d.Run("history.back()", nil)
+			d.Wait(inItem + " && window.tick && document.readyState === 'complete'")
+		},
+		"signed out in another tab, and the next person too": func(d *desk) {
+			back := d.Tab()
+			d.Open(d.base + listed)
+			d.signsOut()
+			d.mu.Lock()
+			d.w.nextSession()
+			d.mu.Unlock()
+			d.Open(d.base + listed)
+			d.Wait("document.querySelector('#account input[name=form]').value === 'token of the next session'")
+			d.signsOut()
+			back()
+		},
+		"signed out elsewhere": func(d *desk) {
+			d.serve(http.StatusSeeOther, nil)
+			d.tick(10 * time.Second)
+			d.Wait("document.querySelector('#refresh p').textContent.startsWith('You are signed out.')")
+		},
+	} {
+		t.Run(what, func(t *testing.T) {
+			t.Parallel()
+			d := lengthy(t).desk(home)
+			d.opensFromTheMiddle()
+			leaves(d)
+			answer := d.silence()
+			d.requests()
+			d.Run(watchful, nil)
+			d.Click(".back")
+			d.asksForAPage(what)
+			answer()
+			d.Wait(inList + " && window.tick")
+			d.is(what+": no list came before the answer", "!sessionStorage.getItem('early')")
+		})
+	}
+}
+
+func TestTheArrowAsksTheServerForAListThatTheTabHasNotShown(t *testing.T) {
+	t.Parallel()
+	w := lengthy(t)
+	d := w.desk(listed + "?tag=aim:01")
+	d.Wait("document.querySelectorAll('tr.row').length === 1")
+	d.open(w.itemOf(listed+"?tag=aim:14", "sto_14"))
+	answer := d.silence()
+	d.Run(watchful, nil)
+	d.Click(".back")
+	d.asksForAPage("the arrow")
+	answer()
+	d.Wait(inList)
+	d.is("no other list came before the answer", "!sessionStorage.getItem('early')")
+}
+
+func TestWhatWasTypedInAnItemIsThereAfterTheArrowAndTheBackOfTheBrowser(t *testing.T) {
+	t.Parallel()
+	d := lengthy(t).desk(home)
+	d.opensFromTheMiddle()
+	d.Run("(() => { window.note = document.querySelector('.reply textarea'); note.focus(); })()", nil)
+	d.Type("half of a no")
+	d.silence()
+	d.Click(".back")
+	d.Wait(inList)
+	d.is("the list has no text of the item", "!note.isConnected && ![...document.querySelectorAll('textarea')].some(e => e.value)")
+	d.Run("history.back()", nil)
+	d.Wait(inItem + " && location.pathname.includes('/sto_14')")
+	d.is("the text is there", "note.isConnected && note.value === 'half of a no'")
+	d.Run("history.forward()", nil)
+	d.Wait(inList)
+	unmoved(t, d.Chromium, "forward to the list")
+}
+
+func TestTheArrowTakesThePlaceOfAnEarlierClickThatStillWaits(t *testing.T) {
+	t.Parallel()
+	d := lengthy(t).desk(home)
+	d.opensFromTheMiddle()
+	answer := d.silence()
+	const line = "document.querySelector('.taken').textContent"
+	d.Run(`document.querySelector('.views a[href$="/needs"]').addEventListener('click', async () => {
+		while (!(await (await fetch('/asked')).text()).includes('page'));
+		window.before = `+line+`;
+		document.querySelector('.back').click();
+	})`, nil)
+	d.Click(`.views a[href$="/needs"]`)
+	d.Wait(inList)
+	d.is("the link waited, and nothing waits any more", "before === '"+waits+"' && "+line+" === ''")
+	answer()
+	d.Wait(quiet)
+	d.tick(20 * time.Second)
+	d.Wait(quiet)
+	d.is("the list stays", inList+" && "+line+" === ''")
+}
+
+func TestTheBrowserLoadsAListAtItsPlaceThatWasShownBeforeAReload(t *testing.T) {
+	t.Parallel()
+	d := lengthy(t).desk(home)
+	d.opensFromTheMiddle()
+	d.Click(".back")
+	d.Wait(inList + " && " + quiet)
+	d.Run("history.back()", nil)
+	d.Wait(inItem + " && " + quiet)
+	d.Run("window.left = true; location.reload()", nil)
+	d.Wait("!window.left && window.tick && document.readyState === 'complete' && " + inItem)
+	d.requests()
+	d.Run("window.left = true; history.forward()", nil)
+	d.Wait("!window.left && window.tick && document.readyState === 'complete' && " + inList)
+	if got := d.requests(); !strings.Contains(got, "page") {
+		t.Errorf("the list was shown after %q, and not loaded", got)
+	}
+	unmoved(t, d.Chromium, "forward after a reload")
 }
