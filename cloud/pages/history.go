@@ -349,6 +349,7 @@ func (k *kept) replied(about string, action uint64) (r engine.Replied, at uint64
 
 func (k *kept) weighs(grow func(int64)) {
 	for id := range k.touched {
+		k.pace.rest()
 		size := int64(perItem)
 		if data, err := flat.Write(*k.state.Items[id]); err == nil {
 			size += int64(len(data)) * 3 / 2

@@ -131,6 +131,22 @@ func TestAC3HealthLogsOnceThatTheDatabaseIsNotReadyAndOnceThatItIs(t *testing.T)
 	}
 }
 
+func TestAHealthCheckWhoseAskerWentAwayDoesNotBlameTheDatabase(t *testing.T) {
+	t.Parallel()
+	log := &lines{}
+	ctx, leave := context.WithCancel(t.Context())
+	health := Program{Name: "satelle-trial"}.health(func(context.Context) (int, error) {
+		leave()
+		return 0, errors.New("the database does not answer")
+	}, stdlog.New(log, "", 0))
+	for _, asker := range []context.Context{ctx, t.Context()} {
+		health(httptest.NewRecorder(), httptest.NewRequestWithContext(asker, http.MethodGet, cloud.HealthPath, nil))
+	}
+	if got := log.text.String(); got != "a health check ended because its asker went away\nthe database is not ready: the database does not answer\n" {
+		t.Errorf("the log holds\n%s", got)
+	}
+}
+
 func TestAC9TheReportCountsRequestsTimesErrorsAndTheDatabase(t *testing.T) {
 	t.Parallel()
 	var s Service

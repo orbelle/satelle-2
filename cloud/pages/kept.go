@@ -80,6 +80,9 @@ type kept struct {
 	troubles map[uint64]*trouble
 	stops    []engine.Trouble
 	cleared  []uint64
+
+	clock *clock
+	pace  *pace
 }
 
 type judge struct {
@@ -121,8 +124,8 @@ type stay struct {
 	at   time.Time
 }
 
-func newKept(id, name string) *kept {
-	k := &kept{id: id, name: name, runs: map[string][]string{}, figures: map[int]map[string]*record{}, carried: map[string][]string{}, trail: map[string]*engine.Trail{}, touched: map[string]bool{}, weights: map[string]int64{}, facts: newFacts(), log: map[string][]noted{}, judges: map[string]map[string]judge{}, acts: map[string]ledger.Event{}, ways: map[string][]visit{}, stays: map[string][]stay{}, troubles: map[uint64]*trouble{}}
+func newKept(id, name string, clock *clock) *kept {
+	k := &kept{id: id, name: name, clock: clock, pace: &pace{}, runs: map[string][]string{}, figures: map[int]map[string]*record{}, carried: map[string][]string{}, trail: map[string]*engine.Trail{}, touched: map[string]bool{}, weights: map[string]int64{}, facts: newFacts(), log: map[string][]noted{}, judges: map[string]map[string]judge{}, acts: map[string]ledger.Event{}, ways: map[string][]visit{}, stays: map[string][]stay{}, troubles: map[uint64]*trouble{}}
 	k.book, _ = engine.Open(k, "", time.Now)
 	return k
 }
@@ -141,6 +144,9 @@ func (k *kept) Append([]ledger.Event) error {
 
 func (k *kept) refresh(ctx context.Context, source Source, grow func(int64)) error {
 	k.fresh = nil
+	if k.pace.ctx != ctx {
+		k.pace = &pace{ctx: ctx, clock: k.clock, from: time.Now()}
+	}
 	defer k.weighs(grow)
 	defer func() {
 		a := source.Access(ctx, k.id)
@@ -149,6 +155,8 @@ func (k *kept) refresh(ctx context.Context, source Source, grow func(int64)) err
 		}
 	}()
 	err := source.Events(ctx, k.id, k.head, func(e ledger.Event) error {
+		k.pace.read++
+		k.pace.rest()
 		if k.fresh = append(k.fresh, e); len(k.fresh) < batch {
 			return nil
 		}
@@ -165,6 +173,7 @@ func (k *kept) refresh(ctx context.Context, source Source, grow func(int64)) err
 	if err != nil {
 		return err
 	}
+	k.pace.rest()
 	k.at, k.told = at, k.head
 	k.lists(due)
 	return nil
@@ -172,14 +181,17 @@ func (k *kept) refresh(ctx context.Context, source Source, grow func(int64)) err
 
 func (k *kept) lists(due []engine.Action) {
 	k.due, k.asks = due, k.toAsk()
+	k.pace.rest()
 	k.given, k.again = k.waiting()
 	k.backs = k.recallables()
 	if k.answered = nil; k.led {
 		k.answered = k.given
 	}
 	k.status = k.summary(due)
+	k.pace.rest()
 	k.stops = k.stopped(due)
 	k.known = k.offers()
+	k.pace.rest()
 	k.now = map[string][]line{}
 	for _, l := range slices.Concat(k.status.Runs, k.status.Person, k.status.Orchestrator, k.status.OnHold, k.status.Waits, k.status.waiting()) {
 		if l.Item != "" {
@@ -187,6 +199,7 @@ func (k *kept) lists(due []engine.Action) {
 		}
 	}
 	k.sort(due)
+	k.pace.rest()
 	k.sent = map[[32]byte]string{}
 }
 
@@ -274,6 +287,7 @@ func (k *kept) follow() error {
 	batch := k.fresh
 	defer func() { k.fresh = nil }()
 	for i, e := range batch {
+		k.pace.rest()
 		k.fresh = batch[i : i+1]
 		if err := k.take(e); err != nil {
 			return err

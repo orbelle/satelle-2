@@ -106,6 +106,7 @@ type Pages struct {
 	turn    uint64
 	mux     *http.ServeMux
 	watches watches
+	clock   clock
 }
 
 type page struct {
@@ -249,7 +250,7 @@ func (h *Pages) keep(f Factory) *kept {
 	defer h.mu.Unlock()
 	k := h.kept[f]
 	if k == nil {
-		k = newKept(f.ID, f.Name)
+		k = newKept(f.ID, f.Name, &h.clock)
 		k.idle = time.AfterFunc(life, func() { h.drop(f, k) })
 		h.kept[f] = k
 	}
@@ -461,6 +462,7 @@ func (k *kept) page(h *Pages, f Factory, factories []Factory, template string, b
 	if err != nil {
 		return nil, "", err
 	}
+	k.pace.rest()
 	if tag := k.sent[key]; tag != "" && template == "stories" && holds(r, tag) {
 		if _, changed, err := h.hear(r.Context(), k); err != nil || !changed {
 			return nil, tag, err
@@ -478,6 +480,7 @@ func (k *kept) page(h *Pages, f Factory, factories []Factory, template string, b
 		if !found {
 			return nil, "", ErrNotFound
 		}
+		k.pace.rest()
 		var about []string
 		if on, ok := content.(interface{ about() []string }); ok {
 			about = on.about()
@@ -493,6 +496,7 @@ func (k *kept) page(h *Pages, f Factory, factories []Factory, template string, b
 		}
 		if changed {
 			title, content, _ = build(k, r)
+			k.pace.rest()
 		}
 		head := k.head
 		if !slices.Contains([]string{"story", "act", "asking"}, template) || !later(acts, head) {
@@ -559,10 +563,10 @@ func (k *kept) page(h *Pages, f Factory, factories []Factory, template string, b
 	case template == "github", template == "members" && r.Method == http.MethodPost:
 		p.Ask = ""
 	}
-	body, err = render(template, p)
+	body, err = k.pace.render(template, p)
 	if l, ok := content.(*list); ok && err == nil && len(body) > limit {
 		l.Short = true
-		body, err = render(template, p)
+		body, err = k.pace.render(template, p)
 	}
 	if template == "asking" {
 		err = cmp.Or(err, k.reader.err)
@@ -605,9 +609,7 @@ func (h *Pages) layout(r *http.Request, title string) assets.Layout {
 }
 
 func render(template string, p any) ([]byte, error) {
-	var b bytes.Buffer
-	err := templates.ExecuteTemplate(&b, template, p)
-	return b.Bytes(), err
+	return new(pace).render(template, p)
 }
 
 func tagOf(body []byte) string {

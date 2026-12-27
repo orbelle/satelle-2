@@ -43,6 +43,7 @@ type source struct {
 	after     uint64
 	asked     int
 	stopAt    int
+	takes     time.Duration
 	acts      []cloud.Act
 	settles   func()
 	stop      func()
@@ -166,6 +167,7 @@ func (s *source) Events(ctx context.Context, factory string, after uint64, each 
 			s.stop()
 		}
 		s.mu.Unlock()
+		time.Sleep(s.takes)
 		if err := ctx.Err(); err != nil {
 			return err
 		}
