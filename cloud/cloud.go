@@ -573,6 +573,16 @@ func (h Host) Type() string {
 	return offer.Type
 }
 
+func (h Host) CanRun() []string {
+	var offer struct {
+		CanRun []string `json:"can_run"`
+	}
+	if json.Unmarshal(h.Offer, &offer) != nil {
+		return nil
+	}
+	return offer.CanRun
+}
+
 func (h Host) Full() string { return h.can().Full }
 
 type Room struct {

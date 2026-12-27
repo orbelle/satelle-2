@@ -14,7 +14,7 @@ import (
 
 const (
 	settingField = "set."
-	notTakenYet  = "The prime has not taken over the values of the files yet, so nothing is changed here."
+	notTakenYet  = "The orchestrator has not taken over the values of the files yet, so nothing is changed here."
 )
 
 type settings struct {

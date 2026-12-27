@@ -596,6 +596,22 @@ func TestTheHistoryOfAnItemSaysWhatWasAskedAnsweredAndTakenBack(t *testing.T) {
 	}
 }
 
+func TestTheHistoryOfAStorySaysThatNoMachineWasTheOrchestrator(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.apply(func(set *engine.Set) {
+		idea := set.Workflows["essay"].Steps["idea"]
+		idea.Limit = engine.Duration(time.Hour)
+		set.Workflows["essay"].Steps["idea"] = idea
+	})
+	w.create("sto_1", engine.Created{Title: "Ode"})
+	w.must(w.book.Away(time.Now().Add(-time.Minute), machine))
+	_, ledger, _ := strings.Cut(w.page(listed+"/sto_1"), `id="ledger"`)
+	if w.has("the history", words(ledger), "resumed no machine was the orchestrator, and that time counts against no limit"); strings.Contains(ledger, "prime") {
+		t.Errorf("the history calls a machine prime:\n%s", words(ledger))
+	}
+}
+
 var conductor = engine.Actor{Name: "satelle", Kind: ledger.KindAgent, Roles: []string{engine.Orchestrator}}
 
 func questioned(set *engine.Set) {

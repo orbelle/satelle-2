@@ -54,4 +54,8 @@ func TestAFactoryKeepsAContainerForItsTests(t *testing.T) {
 	if did, want := leads.doers(id), []string{step, "first neat on " + tests.worker()}; !slices.Equal(did, want) {
 		t.Errorf("these were started: %q, and not %q", did, want)
 	}
+	w.await("the views of the machines say what each can run", func() bool {
+		return strings.Contains(w.opened("machines", leads.shownAs()), "Can run orchestrator, worker, from its start") &&
+			strings.Contains(w.opened("machines", tests.shownAs()), "Can run tester, from its start")
+	})
 }

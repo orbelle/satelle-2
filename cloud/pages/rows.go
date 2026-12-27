@@ -250,7 +250,7 @@ func (m machine) check() field {
 }
 
 func (p page) Machines() table {
-	t := p.table("machines", noMachine, "Machine", "Alias", "Check", "Type", "Max stories", "Version", "Role", "Places", "Last seen")
+	t := p.table("machines", noMachine, "Machine", "Alias", "Check", "Type", "Max stories", "Version", "Can run", "Places", "Last seen")
 	t.Class = "seen"
 	for _, m := range machines(p.Hosts, p.Status.Runs, p.state) {
 		r := p.row(m.key(), viewAt(atMachines, m.key()), m.Called)
@@ -282,7 +282,7 @@ func (p page) Remotes() table {
 }
 
 func (p page) plants(all []machine) table {
-	t := p.table("machines", noMachine, "Machine", "Version", "Role", "Places", "Last seen")
+	t := p.table("machines", noMachine, "Machine", "Version", "Can run", "Places", "Last seen")
 	t.Class = "seen standing"
 	for _, h := range all {
 		r := p.row(h.key(), viewAt(atMachines, h.key()), h.Short)
@@ -301,20 +301,44 @@ func (p page) showMachine(v *item, m machine) {
 }
 
 func (p page) facts(m machine) []cell {
-	version, role := none, badge("", m.Duty())
+	version, roles := none, "everything"
 	if runs := m.Host.Runs(); runs != nil {
 		version = strings.TrimPrefix(runs.Version, "v")
 	}
-	if m.TakesAny() {
-		role = badge("", "worker")
+	if named, _, _ := p.canRun(m); len(named) != 0 {
+		roles = strings.Join(named, ", ")
 	}
+	can := cell{Class: "can-run", Label: "can run", Text: roles + " "}
 	if m.Prime {
-		role = badge(toneGood, "prime")
+		can.Badge = &chip{Class: toneGood, Text: engine.Orchestrator}
+	} else if !m.TakesAny() {
+		can.Badge = &chip{Text: "does " + m.Duty()}
 	}
-	role.Class, role.Label = "role", "role"
 	last := p.age(m.Seen)
 	last.Seen = m.ID
-	return []cell{{Class: "version", Text: version}, role, m.places(), last}
+	return []cell{{Class: "version", Text: version}, can, m.places(), last}
+}
+
+func (p page) canRun(m machine) (roles, unknown []string, from string) {
+	if roles, unknown = p.applied.CanRun(m.Host.Machine, nil); len(roles) != 0 {
+		return roles, unknown, engine.MachinesFile
+	}
+	if roles, unknown = p.applied.CanRun(m.Host.Machine, m.Host.CanRun()); len(roles) != 0 {
+		return roles, unknown, "its start"
+	}
+	return nil, nil, ""
+}
+
+func (p page) runs(m machine) string {
+	roles, unknown, from := p.canRun(m)
+	if len(roles) == 0 {
+		return "everything: neither " + engine.MachinesFile + " nor its start names a role"
+	}
+	text := strings.Join(roles, ", ") + ", from " + from
+	if len(unknown) != 0 {
+		text += ". It gets no work: the workflows do not list " + strings.Join(unknown, ", ")
+	}
+	return text
 }
 
 func (p page) remote(r *engine.RemoteRun) []field {
@@ -340,7 +364,7 @@ func (p page) machine(h machine) []field {
 	}
 	version := []point{{Text: runs.Program}}
 	if runs.Differs {
-		version = append(version, point{Text: "differs from the prime"})
+		version = append(version, point{Text: "differs from the orchestrator"})
 	}
 	if runs.Stays != "" {
 		version = append(version, point{Text: runs.Stays})
@@ -355,7 +379,7 @@ func (p page) machine(h machine) []field {
 	if fields = append(append(fields, p.remote(h.Remote)...), h.check()); signed != "" {
 		fields = append(fields, field{Label: "Signed in by", Text: signed})
 	}
-	fields = append(fields, []field{{Label: "Does", Text: h.DoesNow()}, {Label: "Prime", Text: h.primacy()}, {Label: "Version", List: version}}...)
+	fields = append(fields, []field{{Label: "Does", Text: h.DoesNow()}, {Label: "Orchestrator", Text: h.primacy()}, {Label: "Can run", Text: p.runs(h)}, {Label: "Version", List: version}}...)
 	if takes := h.takes(); takes != "" {
 		fields = append(fields, field{Label: "Places", Text: takes})
 	}
@@ -373,13 +397,13 @@ func (m machine) primacy() string {
 	const only = ": only a machine that does lead can"
 	switch {
 	case m.Prime && m.Leads():
-		return "it is prime now"
+		return "it is the orchestrator now"
 	case m.Prime:
-		return "it is prime now, and cannot become prime again" + only
+		return "it is the orchestrator now, and cannot become it again" + only
 	case m.Leads():
-		return "it can become prime"
+		return "it can become the orchestrator"
 	}
-	return "it cannot become prime" + only
+	return "it cannot become the orchestrator" + only
 }
 
 func (m machine) measured() string {

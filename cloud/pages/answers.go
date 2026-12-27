@@ -727,7 +727,7 @@ func (m machine) role() string {
 	case m.Gone:
 		return "gone"
 	case m.Prime:
-		return "prime, does " + m.DoesNow()
+		return "orchestrator, does " + m.DoesNow()
 	case m.Serves && m.Cannot() == "":
 		return "does " + m.DoesNow()
 	}

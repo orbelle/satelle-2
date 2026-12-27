@@ -253,8 +253,8 @@ func TestAMachineIsShortClosedAndWholeOpenAC2(t *testing.T) {
 		cloud.Host{ID: 13, Machine: "desk", Principal: "bo", Does: staff.Own, Chose: staff.Work, Serves: true, Offer: offers("2.3.32", "0123abcd", 2, 2, "")},
 		cloud.Host{ID: 14, Machine: "pad", Principal: "cy", Does: staff.Watch, Serves: true, Offer: offers("2.3.32", "0123abcd", 2, 2, "")})
 	for key, want := range map[string]string{
-		"machine-4": "lacks something m4 2.3.32 prime █ ░░░░░ 1 / 6 2h 10m", "machine-7": "m7 2.3.32 worker ░░ 0 / 2 3h 4m", "machine-9": "not serving m9 — worker — —", "machine-12": "m12 — worker — —",
-		"machine-13": "m13 2.3.32 own ░░ 0 / 2 —", "machine-14": "m14 2.3.32 watch — —",
+		"machine-4": "lacks something m4 2.3.32 everything orchestrator █ ░░░░░ 1 / 6 2h 10m", "machine-7": "m7 2.3.32 everything ░░ 0 / 2 3h 4m", "machine-9": "not serving m9 — everything — —", "machine-12": "m12 — everything — —",
+		"machine-13": "m13 2.3.32 everything does own ░░ 0 / 2 —", "machine-14": "m14 2.3.32 everything does watch — —",
 	} {
 		if got := w.closed(key); got != want {
 			t.Errorf("AC2: the closed row says %q, and not %q", got, want)
@@ -324,12 +324,12 @@ func TestAMachineThatDoesNotServeShowsNoPlacesOfAnOldOfferAC2(t *testing.T) {
 		offer        json.RawMessage
 		closed, load string
 	}{
-		{true, false, throttled, "m7 2.3.32 worker ░░░░░░ 0 / 6 3h 4m", "Places takes 2 of 6 Load cpu use 93.5%"},
-		{false, false, throttled, "not serving m7 2.3.32 worker — 3h 4m", "Load not reported"},
-		{true, true, throttled, "no answer m7 2.3.32 worker — 3h 4m", "Load not reported"},
-		{false, true, throttled, "no answer m7 2.3.32 worker — 3h 4m", "Load not reported"},
-		{false, false, json.RawMessage(`{"items":3}`), "not serving m7 — worker — 3h 4m", "Load not reported"},
-		{true, true, json.RawMessage(`{"items":3}`), "no answer m7 — worker — 3h 4m", "Load not reported"},
+		{true, false, throttled, "m7 2.3.32 everything ░░░░░░ 0 / 6 3h 4m", "Places takes 2 of 6 Load cpu use 93.5%"},
+		{false, false, throttled, "not serving m7 2.3.32 everything — 3h 4m", "Load not reported"},
+		{true, true, throttled, "no answer m7 2.3.32 everything — 3h 4m", "Load not reported"},
+		{false, true, throttled, "no answer m7 2.3.32 everything — 3h 4m", "Load not reported"},
+		{false, false, json.RawMessage(`{"items":3}`), "not serving m7 — everything — 3h 4m", "Load not reported"},
+		{true, true, json.RawMessage(`{"items":3}`), "no answer m7 — everything — 3h 4m", "Load not reported"},
 	} {
 		h := &w.source.hosts[1]
 		h.Serves, h.Gone, h.Offer = c.serves, c.gone, c.offer
@@ -344,7 +344,7 @@ func TestAMachineThatCannotWorkSaysSoAndWhyAC2(t *testing.T) {
 	t.Parallel()
 	w := busy(t)
 	w.source.hosts[1].Serves, w.source.hosts[1].Offer = false, json.RawMessage(`{"items":0,"cannot":"the commit is away"}`)
-	if got, want := w.closed("machine-7"), "cannot work m7 — worker — 3h 4m"; got != want {
+	if got, want := w.closed("machine-7"), "cannot work m7 — everything — 3h 4m"; got != want {
 		t.Errorf("AC2: the closed row says %q, and not %q", got, want)
 	}
 	open := w.opened("machine-7")
@@ -378,9 +378,9 @@ func TestAVersionIsShownOnlyWhereItDiffersAC3(t *testing.T) {
 	w := busy(t)
 	for _, c := range []struct{ version, commit, closed, open string }{
 		{"2.3.32", "0123abcd", "2.3.32", ""},
-		{"2.3.32", "fedc3210", "2.3.32", "commit fedc3210 release differs from the prime"},
-		{"2.3.31", "fedc3210", "2.3.31", "commit fedc3210 release differs from the prime"},
-		{"v2.3.31", "fedc3210", "2.3.31", "commit fedc3210 release differs from the prime"},
+		{"2.3.32", "fedc3210", "2.3.32", "commit fedc3210 release differs from the orchestrator"},
+		{"2.3.31", "fedc3210", "2.3.31", "commit fedc3210 release differs from the orchestrator"},
+		{"v2.3.31", "fedc3210", "2.3.31", "commit fedc3210 release differs from the orchestrator"},
 	} {
 		w.source.hosts[1].Offer = offers(c.version, c.commit, 2, 2, "")
 		body := w.page(home + "machines")
@@ -796,7 +796,7 @@ func TestAC6TheFullNameStandsBesideTheShortOne(t *testing.T) {
 	w := busy(t)
 	w.source.hosts[0].Machine, w.source.hosts[1].Machine = "ann-nuc", "ann-attic"
 	w.has("AC6: a machine", w.opened("machine-4"), "Name ann-nuc")
-	w.has("the closed machine", w.closed("machine-4"), "m4 2.3.32 prime")
+	w.has("the closed machine", w.closed("machine-4"), "m4 2.3.32 everything orchestrator")
 	w.has("AC6: an opened run", w.opened("s-sto_6"), "Machine ann-nuc")
 	if body := w.page(listed + "/sto_6"); !strings.Contains(body, `title="ann-nuc"`) {
 		t.Errorf("AC6: the page of the story does not have the full name on hover:\n%s", body)
