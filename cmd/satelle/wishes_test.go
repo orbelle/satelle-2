@@ -1,11 +1,14 @@
 package main
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/host"
+	"github.com/orbelle/satelle/v2/ledger"
 )
 
 func (w *world) inOrder(text string, parts ...string) {
@@ -157,4 +160,46 @@ func TestAStoryShowsANoteOfTheOrchestratorWithItsWriterAndTime(t *testing.T) {
 	if strings.Contains(asked, "Mind the margin") {
 		t.Errorf("the note is among the messages to the orchestrator:\n%s", asked)
 	}
+}
+
+func TestAStoryShowsWhatAReviewCouldNotCheckUntilItIsAnswered(t *testing.T) {
+	t.Parallel()
+	w, session := newWishes(t)
+	id := w.story("Long over", "a text", `category = "wish"`)
+	w.ok("move", id, "granted", "it is there")
+	f, err := host.Open(w.factory)
+	w.must(err)
+	reviewer := engine.Actor{Name: "reviewer", Kind: ledger.KindAgent}
+	for kind, text := range map[string]string{engine.FindingFound: "AC1 has no test", engine.FindingUnchecked: "no disk to try it on"} {
+		w.must(f.Book.Note(engine.OpFinding, id, engine.Finding{Kind: kind, Text: text, Agent: "reviewer", Gate: "plan-review"}, reviewer))
+	}
+	w.must(f.Close())
+	section := func() string {
+		return between(w.ok("story", "show", id), "\ncould not be checked\n", "\n\n")
+	}
+	var said shown
+	w.json(&said, "story", "show", id)
+	if len(said.Unchecked) != 1 || said.Unchecked[0].State != engine.EntryOpen {
+		t.Fatalf("as JSON it has %+v", said.Unchecked)
+	}
+	number := fmt.Sprint(said.Unchecked[0].ID)
+	open := section()
+	w.inOrder(open, number+" ", "at gate plan-review by reviewer", "no disk to try it on", "open")
+	if strings.Contains(open, "AC1 has no test") {
+		t.Errorf("what was found is among what could not be checked:\n%s", open)
+	}
+	w.env = session
+	w.refused("satelle COMMAND", "finding", "settle", "soon", "it holds")
+	w.ok("finding", "settle", number, "it holds on a disk")
+	answered := section()
+	w.inOrder(answered, number+" ", "no disk to try it on", "answered ", "by claude", "it holds on a disk")
+	if strings.Contains(answered, "open") {
+		t.Errorf("an answered entry is still open:\n%s", answered)
+	}
+	said = shown{}
+	w.json(&said, "story", "show", id)
+	if len(said.Unchecked) != 1 || said.Unchecked[0].State != engine.EntryAnswered || said.Unchecked[0].Answer != "it holds on a disk" || said.Unchecked[0].By != "claude" || said.Step != "granted" {
+		t.Errorf("as JSON it is at %s with %+v", said.Step, said.Unchecked)
+	}
+	w.inOrder(w.ok("log", id), "claude", "answered entry "+number, "it holds on a disk")
 }

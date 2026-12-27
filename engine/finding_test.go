@@ -2,8 +2,10 @@ package engine
 
 import (
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/orbelle/satelle/v2/ledger"
 )
@@ -30,6 +32,13 @@ func (w *world) judged(review Action, session string) {
 	w.must(w.book.Finish(review.result(Report{Verdict: Passed, Session: session}), satelle))
 }
 
+func (w *world) entry(id, kind, text string) uint64 {
+	w.t.Helper()
+	w.must(w.book.Note(OpFinding, id, Finding{Kind: kind, Text: text, Agent: reader.Name, Gate: "plan-review"}, reader))
+	number, _ := w.book.Head()
+	return number
+}
+
 func TestAnEntryNamesTheReviewThatWroteItAndChangesNothingElse(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t, reading(t))
@@ -50,6 +59,11 @@ func TestAnEntryNamesTheReviewThatWroteItAndChangesNothingElse(t *testing.T) {
 	_, is := w.fold()
 	now, err := w.book.Due()
 	w.must(err)
+	it := is.Items["sto_1"]
+	if len(it.Entries) != 1 || it.Entries[0].ID != last.Sequence || it.Entries[0].Finding != want || it.Entries[0].State != EntryOpen {
+		t.Errorf("the item holds the entries %+v", it.Entries)
+	}
+	it.Entries = nil
 	if !reflect.DeepEqual(is.Items, was.Items) || !reflect.DeepEqual(is.Troubles, was.Troubles) || !reflect.DeepEqual(now, due) {
 		t.Errorf("after the entry the item is %+v and due is %+v", is.Items["sto_1"], now)
 	}
@@ -101,4 +115,57 @@ func TestOnlyTheSessionOfARunningReviewWritesWhatItFound(t *testing.T) {
 	w.create("sto_1", Created{Revision: Revision{ID: "r1"}})
 	w.reviewedIn("sto_1", "one")
 	refused("a gate without the key", "sto_1", none, reader, same)
+}
+
+func TestAnAnswerToAnEntryLeavesTheVerdictAndTheStepAsTheyAre(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, reading(t))
+	w.create("sto_1", Created{Revision: Revision{ID: "r1"}})
+	review := w.reviewedIn("sto_1", "one")
+	w.must(w.book.Found("sto_1", Finding{Kind: FindingUnchecked, Text: "no disk to try it on", Session: "one"}, reader))
+	number, _ := w.book.Head()
+	w.judged(review, "one")
+	_, was := w.fold()
+	due, err := w.book.Due()
+	w.must(err)
+	w.pass(time.Minute)
+	w.must(w.book.Settle(number, " it holds on a disk\n", orchestrator))
+	_, is := w.fold()
+	now, err := w.book.Due()
+	w.must(err)
+	it, before := is.Items["sto_1"], was.Items["sto_1"]
+	want := before.Entries[0]
+	want.State, want.By, want.Answered, want.Answer = EntryAnswered, orchestrator.Name, w.now(), "it holds on a disk"
+	if len(it.Entries) != 1 || !reflect.DeepEqual(it.Entries[0], want) {
+		t.Errorf("the entry is %+v, and not %+v", it.Entries, want)
+	}
+	it.Entries, before.Entries = nil, nil
+	if !reflect.DeepEqual(is.Items, was.Items) || !reflect.DeepEqual(is.Troubles, was.Troubles) || !reflect.DeepEqual(now, due) {
+		t.Errorf("after the answer the item is %+v and due is %+v", it, now)
+	}
+	w.first(KindMove, "sto_1")
+}
+
+func TestOnlyAnOpenEntryOfWhatWasNotCheckedTakesAnAnswer(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, reading(t))
+	w.create("sto_1", Created{Revision: Revision{ID: "r1"}})
+	found, open, answered := w.entry("sto_1", FindingFound, "a gap"), w.entry("sto_1", FindingUnchecked, "no disk"), w.entry("sto_1", FindingUnchecked, "no page")
+	w.must(w.book.Settle(answered, "the page opens", orchestrator))
+	events, _ := w.store.Read(0)
+	for _, c := range []struct {
+		number     uint64
+		text, want string
+	}{
+		{found, "it is mended", fmt.Sprintf("entry %d says what was found", found)},
+		{answered, "it does not", fmt.Sprintf("entry %d was answered by %s", answered, orchestrator.Name)},
+		{1, "it holds", "there is no entry 1 of what was found"},
+		{open, " \n", "says nothing"},
+		{open, "a\x00b", "without a zero byte"},
+	} {
+		w.refused(w.book.Settle(c.number, c.text, orchestrator), c.want)
+	}
+	if now, _ := w.store.Read(0); len(now) != len(events) {
+		t.Errorf("what was refused wrote %+v", now[len(events):])
+	}
 }

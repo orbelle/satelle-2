@@ -89,6 +89,9 @@ var usage = `satelle COMMAND
                                     --story, or none for the factory; it prints the ID of the action
   finding new found|unchecked TEXT  for the agent of a gate that has satelle: write one thing that it found, or that it
                                     could not check, to the item that it judges; it prints the number of the entry
+  finding settle NUMBER TEXT        for the orchestrator, or a person who may change the story: answer such an entry of
+                                    what could not be checked, by its number, once somebody has looked it up; it
+                                    works also when the item has ended
   begin [WHAT]                      for the orchestrator, in a factory where the agent of a step may act as it: say that
                                     you have begun on WHAT, an item or the number of an action or message, or a queue,
                                     so that nobody else acts on it; without WHAT, list what waits for the orchestrator,
@@ -488,6 +491,7 @@ var commands = map[string]command{
 	"ask":               {2, 2, call.ask},
 	"raise":             {0, -1, call.raise},
 	"finding new":       {2, 2, call.findingNew},
+	"finding settle":    {2, 2, call.findingSettle},
 	"begin":             {0, 1, call.begin},
 	"leave":             {1, 1, call.leave},
 	"reply":             {2, -1, call.reply},

@@ -2137,7 +2137,8 @@ satelle finding new unchecked 'The page was not opened in a browser'
 - It works from any machine, and the prime makes the record. It refuses the entry unless that session runs a review of
   that item at that moment, and takes the gate and the revision from that review.
 - The same text of the same kind from one session is one entry, and gives the same number again.
-- An entry changes neither the verdict nor the step of the item, and is no action for anybody.
+- An entry changes neither the verdict nor the step of the item, and is no action for anybody. One of the kind `unchecked`
+  can be answered later: see [Answer what a review could not check](RUN.md#answer-what-a-review-could-not-check).
 - When no prime answers within two minutes, the command ends with 75 and nothing is kept for later.
 - The facts of the session give the command with the whole path of the program, and only that form runs. The text is in
   single quotes on one line, and the facts name the characters that it may not hold.

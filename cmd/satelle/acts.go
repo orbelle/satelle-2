@@ -801,6 +801,10 @@ func (c call) actionResolve(f *host.Factory) error {
 	return c.rules(f, "action resolve", f.ResolveAction)
 }
 
+func (c call) findingSettle(f *host.Factory) error {
+	return c.rules(f, "finding settle", f.SettleFinding)
+}
+
 func (c call) rules(f *host.Factory, act string, do func(uint64, string, engine.Actor) error) error {
 	action, err := strconv.ParseUint(c.args[0], 10, 64)
 	if err != nil {

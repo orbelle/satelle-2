@@ -141,6 +141,9 @@ func TestCheckRefusesRolesThatLeaveAPersonOrTheFactoryWithoutRights(t *testing.T
 func TestEachActNeedsItsRightAndTheLedgerNamesTheRole(t *testing.T) {
 	t.Parallel()
 	w, free := rostered(t, true), rostered(t, false)
+	for _, w := range []*world{w, free} {
+		w.entry("plain", FindingUnchecked, "no quill to try it")
+	}
 	newID := func() (string, error) { return "tsk_new", nil }
 	acts := []struct {
 		name, right string
@@ -221,6 +224,9 @@ func TestEachActNeedsItsRightAndTheLedgerNamesTheRole(t *testing.T) {
 		}},
 		{"decline a message to the orchestrator", RightChange, func(w *world, b *Book, by Actor) error {
 			return b.DeclineWish(w.item("written").Wishes[0].ID, "plain", "It is needed", by)
+		}},
+		{"answer an entry of a review", RightChange, func(w *world, b *Book, by Actor) error {
+			return b.Settle(w.item("plain").Entries[0].ID, "it writes", by)
 		}},
 		{"receive a message", RightChange, func(_ *world, b *Book, by Actor) error {
 			_, err := b.ReceiveMessage("written", Message{From: "eve", To: "us", Way: "mail", WayID: "1", Text: "a word"}, by)
