@@ -58,7 +58,7 @@ without one it is what the source has checked out.
 - The committed `.satelle` folder is taken: workflows, agents, skills, scripts
   and the tables `machine` and `parallel`. What is not committed there is not taken.
   The [running settings](#change-how-much-runs) of the source are not taken either.
-- The name, repositories, people, roles, secrets, server, machines and remotes of the
+- The name, repositories, people, roles, secrets, server and machines of the
   source are not taken. `init` lists what the workflows still need of them, and
   `satelle check` lists it again until it is filled in. Further repositories
   are added in `satelle.toml`.
@@ -418,7 +418,7 @@ satelle login URL --key --key-from "read-secret nuc"
 - A key made with `satelle key new NAME --work --factory FACTORY --to COMMAND`
   signs machines in as devices that can only work for that factory. Several may
   use it at once.
-- A machine that signed in with such a key, or with a pass, leaves the list of machines
+- A machine that signed in with such a key leaves the list of machines
   by itself when the server has not seen it for 10 minutes, and is then no limit any more. It is
   back in the list, and gets work, as soon as it is seen, without a new join. What it
   worked on starts again as with any machine that stops, and the stories and the log still name it.
@@ -622,9 +622,8 @@ earlier program refuses a ledger with a record that it does not know.
 
 ## Change how much runs
 
-How many stories a machine takes, by which limits its load is judged, the
-hard limit of the factory, and whether a remote is on are running settings. They are
-changed while the factory works:
+How many stories a machine takes, by which limits its load is judged, and the
+hard limit of the factory are running settings. They are changed while the factory works:
 
 ```sh
 satelle setting                                               # all of them, who set each and when
@@ -634,8 +633,6 @@ satelle setting max_stories=8 "The others have room"          # for every machin
 satelle setting max_stories=-1 --machine nuc "I am away"      # its load decides
 satelle setting max_stories= --machine nuc "As the others"    # take that of the machine back
 satelle setting machine_type=dedicated --machine nuc "It only does stories"
-satelle setting remotes.box.on=false "The provider is down"
-satelle setting remotes.box.limit=1 "Fewer for a while"       # not more than remotes.toml says
 ```
 
 With `-1`, which holds where nothing is set, the load of a machine decides: it takes one more while all its places are
@@ -650,10 +647,6 @@ of 30 or above an io pressure of 10. A `dedicated` one only processes stories: t
 its CPU pressure may be up to 60. Both take one more after 1 minute within all their limits.
 `machines.toml` can say the type too, for all machines or for one, and a worker says its own with `SATELLE_MACHINE_TYPE`,
 see [A worker in a container](#a-worker-in-a-container). The running setting goes before both.
-
-The most machines that a remote may have is `limit` in `remotes.toml`: a commit changes it, and it counts from its
-apply. The running setting `remotes.NAME.limit` is for having fewer. One above the file is refused, and one from
-before that is above it does not count. A remote without `limit` in the file goes by its running setting alone.
 
 - Run it on the machine that is prime, as a person with the right `answer` or as the
   orchestrator. The agent of a step may not do it. The reason is needed, and `satelle log`
@@ -670,24 +663,19 @@ before that is above it does not count. A remote without `limit` in the file goe
 - `satelle status` lists each one that is not the usual one. For each machine it says `max_stories`, with `dynamic` for
   `-1`, beside the number in force: `max_stories dynamic up to 6, 3 in force`. It also says the `machine_type`, the
   measures of the load, and which limit holds the machine back, if any.
-- `satelle status` and `satelle setting` say of the number of a remote whether it comes from `remotes.toml` or from a
-  running setting.
 - [Running settings](SUBSTRATE.md#running-settings) has every key and what holds without it.
   All other settings are in the files of the substrate and change with an apply.
 
-A factory from before this release has these values in `satelle.toml`, `machines.toml`
-and `remotes.toml`. Move over in this order:
+A factory from before this release has these values in `satelle.toml` and
+`machines.toml`. Move over in this order:
 
 1. Update every machine and the server. A program from before does not know running
    settings: it goes on with the files, and cannot read a `satelle.toml` without
-   `machine.items` or a remote without its number of machines.
+   `machine.items`.
 2. The first prime that runs this release takes the values of the applied files over,
    once. `satelle log` holds that as `running.taken`.
 3. `satelle check` now names each key that has no effect. Take them out, and apply.
-   Aliases, scripts and the other keys stay, and so does `limit` in `remotes.toml`,
-   which counts from the next apply. Where a running setting `remotes.NAME.limit` was
-   taken over from it before, take that back, or it holds when `limit` is raised:
-   `satelle setting remotes.NAME.limit= REASON`.
+   Aliases, scripts and the other keys stay.
 
 **From `machine.items` and `machine.dynamic` to `max_stories`.** One value has taken the place of the two. Change over in
 this order:
@@ -735,7 +723,7 @@ let each machine add its own places instead, change over in this order:
    ```
 
 `satelle status` then says `places of the machines that serve`, and names no hard limit. A machine that joins raises the
-number, one that leaves lowers it, and a remote is started when no machine has a free place. A factory that has the table
+number, and one that leaves lowers it. A factory that has the table
 and no `parallel.limit` already changes in this way with the update. To go back, set `parallel.limit` again.
 Releases up to 2.3.223 do not have this. The first one that has it is the first whose `satelle status` says
 `places of the machines that serve` for such a factory.
@@ -1922,8 +1910,8 @@ shows the cleared rows again, last, each with `cleared` below its state, and hid
 Some are for the whole factory or for a place in it:
 
 - `short of room`: an item that is ready has had no machine with a free place for longer than `machine.room_after`, or a
-  machine has taken nothing at all for its load for that long while items wait. Nothing has to be done. Another machine or
-  a remote would let more run at once. A machine that takes fewer items than its most is no limit.
+  machine has taken nothing at all for its load for that long while items wait. Nothing has to be done. Another machine
+  would let more run at once. A machine that takes fewer items than its most is no limit.
 - `full`: stories wait to get in at a step that is full.
 - `nothing moves`: nothing has left a queue or a parked step for longer than its `issue_after`.
 - `not sent`: the server holds back a message to whoever asked [by mail](#ask-by-mail), and the view says why.
@@ -2264,17 +2252,15 @@ package is private: sign in to `ghcr.io` with a GitHub token that has
 |---|---|
 | `SATELLE_SERVER` | The address of the server. |
 | `SATELLE_FACTORY_URL` | The git address of the factory. It holds no sign-in. |
-| `SATELLE_AGENT_SIGNIN_KEY` | The private half of a key of `satelle key new NAME --work --factory FACTORY --to COMMAND`, which signs machines in only to work for that factory. [A container that leads](#a-container-that-leads) needs another key. Without it, a pass is read from the standard input. |
+| `SATELLE_AGENT_SIGNIN_KEY` | The private half of a key of `satelle key new NAME --work --factory FACTORY --to COMMAND`, which signs machines in only to work for that factory. [A container that leads](#a-container-that-leads) needs another key. Without it the worker does not start. |
 | `SATELLE_DOES` | Optional, and only `lead`: the container [leads](#a-container-that-leads). Without it the container hands the role of prime back. |
-| `SATELLE_REMOTE` | The ID that a factory gave the machine when it [started it](#remotes). Needed with a pass. |
 | `SATELLE_GIT_TOKEN` | Optional: the token for git over https. It is [not needed](#without-a-git-token) for a factory that is connected to GitHub. Satelle gives it to git, in its own calls and in the commands of steps and gates, also when the factory names secrets. The machine needs no credential helper for it. Where it has one, the token goes before it. The worker signs `gh` in with it in the commands of steps and gates too. It goes only to the host of `SATELLE_FACTORY_URL`, and never over plain http. A secret of the step or gate that signs `gh` in goes before it. One that is given is used until it ends, and the server is not asked for another: then start the container again with a new one. It must be able to push to each repository: with one that may only read the [machine check](#check-a-machine) fails and the worker gets no work. |
 | `SATELLE_MACHINE_TYPE` | Optional: `dedicated` when the machine only processes stories, so that it [may be loaded to the full](SUBSTRATE.md#how-many-items-a-machine-takes), or `balanced`. `off` and an empty text mean `balanced`, which it is without the variable too. Anything else ends the start. A running setting and `machines.toml` go before it. |
 | `SATELLE_HEALTH_PORT` | Optional: the port, from 1 to 65535, on which the worker answers [whether it is well](#whether-a-worker-is-well). Without it the worker listens on nothing. |
 | those of `agents.NAME.sign_in` | What each agent program signs in with. |
 
-- A pass is one line on the standard input, so run the container with
-  `--interactive` and without `--detach`. It is good once: a worker that was
-  started with one cannot be started again with it.
+- Satelle uses the machines that join, and starts and stops none. Whoever runs the
+  factory starts such a worker, by hand or with a script, and gives it a key for work.
 - It signs in, clones the factory, joins and hands the role of prime back, unless
   it is started to [lead](#a-container-that-leads). Until that works it tries again
   every 30 seconds.
@@ -2296,7 +2282,7 @@ gets a new one when one ends:
 - The factory is [connected to GitHub](#connect-a-factory-to-github), and the factory and each of its
   repositories are ticked on that page.
 - Their addresses are https.
-- The key was made with `--factory`, or the worker was started with a pass.
+- The key was made with `--factory`.
 
 A token of its own is still needed for a repository at another provider, for a push that changes files under
 `.github/workflows`, and for a script that calls git in a factory that names secrets: such a script takes the
@@ -2324,8 +2310,7 @@ docker run --detach --stop-timeout 30 --env SATELLE_DOES=lead \
   signs in as that person in that factory, so keep it as a secret.
   `satelle key revoke NAME` ends it.
 - With a key for work, or one of a person without `manage`, the container does not
-  join. It stays at the step `join`, and its log and `satelle status` say why. With a
-  pass and no key it does not start.
+  join. It stays at the step `join`, and its log and `satelle status` say why.
 - It becomes prime when no other machine is, and it comes before the containers that
   handed the role back. A second one that leads stands by, and takes over when the
   first is lost.
@@ -2347,7 +2332,7 @@ secret, and nothing can be changed through the port.
 
 | Phase | Status | When |
 |---|---|---|
-| `signing in` | 200 | From the start, while it waits for a pass, and while a sign-in is tried again. |
+| `signing in` | 200 | From the start, also while a sign-in is tried again. |
 | `cloning` | 200 | It clones the factory. |
 | `joining` | 200 | It joins the factory. |
 | `installing` | 200 | It clones the repositories and installs the tools. |
@@ -2361,10 +2346,7 @@ secret, and nothing can be changed through the port.
   the cause.
 - A new start signs in again with the key. When the key was revoked, the new
   worker stays at `signing in` and its log says why, so that it is not started
-  over and over. A remote is not left there: the machine that is prime ends it, see
-  "Remotes" in [The files of a factory](SUBSTRATE.md). A pass is good once, so a
-  worker that had one cannot sign in again: `satelle remote stop ID` ends that
-  machine.
+  over and over.
 - After it ended by itself the worker answers `ended` for one minute, or until it
   is told to stop. Then the container ends with the exit code of the worker. A
   service that only watches the container starts it anew then.
@@ -2458,90 +2440,15 @@ keeps it away from there:
 
 - A step or gate that needs docker names a label that only machines with docker
   carry, and has no `label_wait`. The label is one of a
-  [remote](SUBSTRATE.md#remotes) or of a machine in `machines.toml`.
+  machine in `machines.toml`.
 - All other steps need no label. Every machine takes a step that names none, also
   one that carries labels.
 - A gate that names no labels follows its step. One that needs docker, at a step that
   does not, names the label itself.
-- This holds for a worker that is started by hand, as above, and for one that is
-  started from a remote.
 
 Any other step that needs something special, such as a sign-in of a person, names a
 label for it in the same way. See
 [Which machine a step goes to](SUBSTRATE.md#which-machine-a-step-goes-to).
-
-## Remotes
-
-A factory can start such workers by itself when work waits, and stop them when
-there is none. `remotes.NAME` in `remotes.toml` names three scripts and says
-how long: see [Remotes](SUBSTRATE.md#remotes) and
-[remotes.toml](SUBSTRATE.md#remotestoml). Its `limit` there is the most machines that it may have, and a
-[running setting](#change-how-much-runs) can have fewer for a while. Without `limit` none starts before that setting is
-set. Whether the remote is on is a running setting too. Satelle knows no provider.
-These scripts use docker on the machine that is prime. [What a remote is](MACHINES.md#what-a-remote-is) has an example
-for a machine that you reach with ssh.
-
-`box-start`, where `AGENT_KEY` is a secret of the remote and `CODER_KEY` the
-variable of `agents.NAME.sign_in`:
-
-```sh
-#!/bin/sh
-set -eu
-export CODER_KEY="$AGENT_KEY"
-docker run --detach --name "$SATELLE_REMOTE" --stop-timeout 30 --env SATELLE_REMOTE --env SATELLE_SERVER \
-  --env SATELLE_FACTORY_URL --env SATELLE_AGENT_SIGNIN_KEY --env SATELLE_GIT_TOKEN --env CODER_KEY ghcr.io/orbelle/satelle-2-worker:COMMIT
-```
-
-`box-check`:
-
-```sh
-#!/bin/sh
-docker info > /dev/null 2>&1 || exit 75
-[ "$(docker inspect --format '{{.State.Running}}' "$SATELLE_REMOTE" 2> /dev/null)" = true ]
-```
-
-`box-stop`:
-
-```sh
-#!/bin/sh
-set -eu
-there=$(docker ps --all --quiet --filter "name=^$SATELLE_REMOTE\$")
-[ -n "$there" ] || exit 0
-docker stop -t 30 "$SATELLE_REMOTE"
-docker rm --volumes "$SATELLE_REMOTE"
-```
-
-- Without `remotes.NAME.key` no key for work is needed. The prime asks the server
-  for a pass for each machine, and `box-start` finds it in
-  `SATELLE_AGENT_SIGNIN_PASS` in the place of `SATELLE_AGENT_SIGNIN_KEY`. It hands
-  the pass to `satelle worker --start` on the new machine, by whatever the provider
-  has for the standard input of a program:
-
-  ```sh
-  printf '%s\n' "$SATELLE_AGENT_SIGNIN_PASS" | provider-run "$SATELLE_REMOTE" satelle worker --start
-  ```
-
-  The sign-in ends with the life of that machine. From the moment that its stop is
-  recorded the server refuses it, so it hands nothing back itself, and what it
-  worked on goes on elsewhere once it has ended. The other machines keep theirs.
-- `satelle remote start NAME` starts one by hand, and `satelle remote stop ID`
-  stops one. No page starts or stops one. The page Machines changes whether a remote is on
-  and its limit.
-- `satelle remote off` is the quick stop: it starts no more of any remote and stops
-  each machine once it has no work. `satelle remote on` ends that. It does not
-  switch on a remote whose setting `remotes.NAME.on` is `false`, and says so: that
-  takes `satelle setting remotes.NAME.on=true REASON` or the view of the remote, from the page Machines.
-- The page Machines says of each remote whether it is on, how many machines it has and
-  its limit. The view of one also says who or what switched it off and when, and so does
-  `satelle status`. That lists the machines, as the page Status does, with why each was started, how long it has run and what it does.
-  `satelle log` keeps when each was started and ended.
-- A provider that pauses a quiet machine would pause it in the middle of a long
-  step. Its `check` must keep it awake while `SATELLE_REMOTE_ITEMS` is not empty,
-  for example by running a command in it, and `every` must be shorter than the
-  time after which it is paused. Try this with a step that is quiet for longer
-  than that before you rely on it.
-- While no machine is prime nobody stops a remote. Where the provider can end a
-  machine by itself, let `start` tell it to after `SATELLE_REMOTE_LIFE` seconds.
 
 ## Make another machine a worker
 
@@ -2561,7 +2468,7 @@ satelle worker nuc --tools    # also installs there what is missing of tools.tom
   there. The line of that agent says that the fallback does its work.
 - It needs ssh without a password to that machine, and a git remote for the factory
   and each repository. What that machine must have itself, such as access to those
-  remotes, is under [What a machine needs](MACHINES.md#what-a-machine-needs).
+  git remotes, is under [What a machine needs](MACHINES.md#what-a-machine-needs).
 - The sign-in is confirmed in a browser on any machine. No key, token or
   password goes over ssh.
 - An agent program that must trust a folder is told so after a `yes`, or with
@@ -3263,22 +3170,21 @@ holds one test for each of these paths and no other:
 9. The server moves from two services to one while machines share the stories of a factory, and no work is lost or done twice.
 10. A step asks for a decision, a person takes it on the web, and the story goes on with it.
 11. A factory does its recurring work on each machine, and a person sees it, starts it and puts it on hold.
-12. A factory starts a remote by itself, which signs in with its pass, does a story, and is shut out.
-13. A person who is invited to a factory joins it, raises a request on the page and one with an AI client, follows only their own, and is taken out.
-14. A monitoring service that is added to a factory puts its alert into the inbox, a repeat is counted there, also after the factory gave up its roles, and it is taken out.
-15. A member talks a request through with the agent, changes the draft, and somebody else raises the story, which gets done.
-16. A developer hands in a commit of a fork, and sees on its request what became of it.
-17. A sender who is a member writes to a factory by mail, is answered, writes again, and the page of the request shows the exchange.
-18. Somebody without the right asks for a change of the process, the owner takes several requests into one story, it is applied, and whoever asked reads what became of theirs.
-19. A developer joins a machine for their own stories, another machine judges what it did, and the work goes on there when their role gets smaller.
-20. A member asks a factory in Slack, writes with it in the thread, talks with its agent there, and reads the answers.
-21. A story is parked with a question for a person, who answers it on the web, and the story goes on with the answer.
-22. A factory runs in containers alone, the one that leads is lost, and a new one with an empty disk goes on with its stories.
-23. An owner connects a factory to GitHub, confirms its repositories, reads in the ledger what is connected, gets a labelled issue as a request, and disconnects it.
-24. An agent raises a blocker, the orchestrator sees it among the actions and asks the operator, reads the answer and resolves it, and it is gone from every list.
-25. A person at a terminal repairs a factory whose workflow for changes of the process cannot run, and its story goes to its end.
-26. A step asks for permission for one act, the operator allows it once on the web, the step runs again with it, and the story goes on.
-27. A person adds a contributor to a story that somebody else raised, and the machine of that contributor, which took none of its steps before, takes one.
+12. A person who is invited to a factory joins it, raises a request on the page and one with an AI client, follows only their own, and is taken out.
+13. A monitoring service that is added to a factory puts its alert into the inbox, a repeat is counted there, also after the factory gave up its roles, and it is taken out.
+14. A member talks a request through with the agent, changes the draft, and somebody else raises the story, which gets done.
+15. A developer hands in a commit of a fork, and sees on its request what became of it.
+16. A sender who is a member writes to a factory by mail, is answered, writes again, and the page of the request shows the exchange.
+17. Somebody without the right asks for a change of the process, the owner takes several requests into one story, it is applied, and whoever asked reads what became of theirs.
+18. A developer joins a machine for their own stories, another machine judges what it did, and the work goes on there when their role gets smaller.
+19. A member asks a factory in Slack, writes with it in the thread, talks with its agent there, and reads the answers.
+20. A story is parked with a question for a person, who answers it on the web, and the story goes on with the answer.
+21. A factory runs in containers alone, the one that leads is lost, and a new one with an empty disk goes on with its stories.
+22. An owner connects a factory to GitHub, confirms its repositories, reads in the ledger what is connected, gets a labelled issue as a request, and disconnects it.
+23. An agent raises a blocker, the orchestrator sees it among the actions and asks the operator, reads the answer and resolves it, and it is gone from every list.
+24. A person at a terminal repairs a factory whose workflow for changes of the process cannot run, and its story goes to its end.
+25. A step asks for permission for one act, the operator allows it once on the web, the step runs again with it, and the story goes on.
+26. A person adds a contributor to a story that somebody else raised, and the machine of that contributor, which took none of its steps before, takes one.
 
 Anything smaller is a unit test, beside the code.
 

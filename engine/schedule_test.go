@@ -242,8 +242,7 @@ func TestTheTaskOfEachMachineIsRefusedWhereItWaitsForALabelWithoutEnd(t *testing
 		"a gate with its own":    {gate("\nlabels = [\"heavy\"]") + eachMachine, []string{waits("clean, gate swept")}},
 	} {
 		set := scheduling(t, c.text)
-		set.Remotes = map[string]Remote{"box": {Labels: []string{"heavy"}}, "safe": {Labels: []string{"signer"}}, "plain": {}}
-		set.Machines = map[string][]string{"nuc": {"desk"}}
+		set.Machines = map[string][]string{"box": {"heavy"}, "nuc": {"desk"}, "safe": {"signer"}}
 		got := ""
 		if _, err := Check(set); err != nil {
 			got = err.Error()

@@ -32,7 +32,6 @@ type role struct {
 	started bool
 	stands  bool
 	others  bool
-	hires   bool
 	absent  bool
 	term    uint64
 	until   time.Time
@@ -63,13 +62,7 @@ func (r *role) known() []cloud.Host {
 func (r *role) many() bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.started || r.hires || r.absent || len(r.hosts) > 1
-}
-
-func (r *role) hiring() bool {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.hires
+	return r.started || r.absent || len(r.hosts) > 1
 }
 
 func (r *role) this() int64 {

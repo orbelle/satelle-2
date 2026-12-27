@@ -142,7 +142,7 @@ func (f *Factory) parallel(c Config) engine.Parallel {
 	if p.Limit != 0 {
 		return p
 	}
-	r, came := f.inForce(c), map[string]int{}
+	r := f.inForce(c)
 	var has map[string]map[string][]engine.Action
 	adds := func(most, number int, who string) int {
 		if most != 0 {
@@ -158,7 +158,6 @@ func (f *Factory) parallel(c Config) engine.Parallel {
 		if !ok || !h.Serves || h.Gone || h.TakesNone() || h.Cannot() != "" {
 			continue
 		}
-		came[f.remoteAt(h)]++
 		switch {
 		case h.This:
 			p.Limit += adds(c.Machine.Most, f.number(c), f.me())
@@ -172,20 +171,6 @@ func (f *Factory) parallel(c Config) engine.Parallel {
 		p.Limit = adds(c.Machine.Most, f.number(c), f.me())
 	}
 	p.Reach, p.Waiting = p.Limit, cmp.Or(p.Waiting, p.Limit)
-	f.Book.View(func(applied engine.Applied, state engine.State) {
-		for name, def := range applied.Remotes() {
-			if offNow(applied, state, name) != "" {
-				continue
-			}
-			more := def.Most
-			for id, n := range came {
-				if run := state.Remotes[id]; run != nil && run.Name == name {
-					more -= n
-				}
-			}
-			p.Reach += max(0, more) * max(1, r.Most(""))
-		}
-	})
 	return p
 }
 

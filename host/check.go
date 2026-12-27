@@ -257,7 +257,6 @@ type learning struct {
 	config Config
 	agents map[string]Agent
 	known  map[string]bool
-	comes  bool
 	all    sync.WaitGroup
 }
 
@@ -268,13 +267,7 @@ func (f *Factory) learn(ctx context.Context) error {
 		return err
 	}
 	l.all.Wait()
-	looked := f.able.sees(l.known)
-	if ctx.Err() == nil {
-		refused, waits := f.judgeKeys(l.config, l.agents)
-		f.able.mu.Lock()
-		f.able.denied, f.able.untold, f.able.whole = refused, waits, looked && refused == "" && waits == ""
-		f.able.mu.Unlock()
-	}
+	f.able.sees(l.known)
 	return errors.Join(f.noteLacks(), f.noteCheck())
 }
 
@@ -360,14 +353,9 @@ func (f *Factory) lookAtParts(ctx context.Context, l *learning, tools map[string
 		})
 	}
 	concealKeys(l.agents)
-	comes := f.comes(f.remoteID)
 	for _, name := range slices.Sorted(maps.Keys(l.agents)) {
-		bad := agentBad
-		if comes && len(l.agents[name].given()) != 0 {
-			bad = secretBad
-		}
 		since := f.able.asksSince(agentOf(name))
-		look(agentOf(name), agentGood, bad, func() error {
+		look(agentOf(name), agentGood, agentBad, func() error {
 			ctx, cancel := context.WithTimeout(ctx, trying)
 			defer cancel()
 			return f.answers(ctx, name, l.agents[name], c, since)
@@ -402,9 +390,6 @@ func (f *Factory) lookAtParts(ctx context.Context, l *learning, tools map[string
 
 func (f *Factory) lookAtSecrets(ctx context.Context, c Config, look learner) {
 	for _, name := range slices.Sorted(maps.Keys(c.Secrets)) {
-		if c.onlyRemotes(name) {
-			continue
-		}
 		look(secretOf(name), secretGood, secretBad, func() error {
 			ctx, cancel := context.WithTimeout(ctx, trying)
 			defer cancel()

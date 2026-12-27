@@ -19,9 +19,9 @@ const (
 	somebody = "[people]\nann = []\n"
 )
 
-func (s *site) tidying(n int, on, config string) *fleet {
+func (s *site) tidying(n int, on string) *fleet {
 	s.t.Helper()
-	fl := s.fleet(n, config+somebody, map[string]string{"small.toml": twoSteps, "rules.toml": seen, "tidy.toml": tidy + "on = \"" + on + "\"\n"}, farScripts("tidy", tidies))
+	fl := s.fleet(n, somebody, map[string]string{"small.toml": twoSteps, "rules.toml": seen, "tidy.toml": tidy + "on = \"" + on + "\"\n"}, map[string]string{"hold": hold, "look": "true\n", "tidy": tidies})
 	if n > 1 {
 		fl.ready()
 		fl.hosts[0].until("the machines that serve are written down", func() bool {
@@ -48,10 +48,15 @@ func (m *member) startedBy(id string) (who []string) {
 	return who
 }
 
+func (m *member) waitsSince(id string, long time.Duration) bool {
+	found, ok := m.obstacleOf(id)
+	return ok && found.why != "" && found.since.Add(long).Before(time.Now())
+}
+
 func TestATaskOfOneMachineIsDoneByNoOther(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
-	fl := s.tidying(2, engine.OnMachine, farAway)
+	fl := s.tidying(2, engine.OnMachine)
 	a := fl.hosts[0]
 	first := a.begins("tidy", "")
 	if len(first) != 2 {
@@ -70,9 +75,9 @@ func TestATaskOfOneMachineIsDoneByNoOther(t *testing.T) {
 	}
 	mine := a.begins("tidy", "host 1")[0]
 	a.lists(mine, func(s Status) []Line { return s.Places }, "works on 1 of 1 items", "it is the task of")
-	a.until("it waits for longer than it takes to start a remote", func() bool { return a.waitsSince(mine, 3*time.Second) })
-	if who, remotes := a.startedBy(mine), a.remotesNow(); len(who) != 0 || len(remotes) != 0 {
-		t.Errorf("while its machine is full its task was given to %v, and the remotes are %+v", who, remotes)
+	a.until("it waits for long", func() bool { return a.waitsSince(mine, 3*time.Second) })
+	if who := a.startedBy(mine); len(who) != 0 {
+		t.Errorf("while its machine is full its task was given to %v", who)
 	}
 	write(t, filepath.Join(fl.stage, "open-sto_1"), "")
 	a.until("its machine does it", func() bool { return a.ended(mine) })
@@ -84,7 +89,7 @@ func TestATaskOfOneMachineIsDoneByNoOther(t *testing.T) {
 func TestAScheduledTaskWaitsForAPlaceWhileAStoryRuns(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
-	fl := s.tidying(1, engine.OnFactory, "")
+	fl := s.tidying(1, engine.OnFactory)
 	a := fl.hosts[0]
 	a.raise("sto_1")
 	a.until("the story runs", a.started("sto_1"))
@@ -110,7 +115,7 @@ func TestAScheduledTaskWaitsForAPlaceWhileAStoryRuns(t *testing.T) {
 func TestAPrimeThatIsCutOffBeginsNoRunThatTheServerDoesNotKnow(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
-	fl := s.tidying(2, engine.OnFactory, "")
+	fl := s.tidying(2, engine.OnFactory)
 	a, b := fl.hosts[0], fl.hosts[1]
 	a.until("everything is sent", func() bool { j, err := a.Joined(); return err == nil && j.Unsent == 0 })
 	a.cut.Store(true)

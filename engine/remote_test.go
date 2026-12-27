@@ -119,64 +119,6 @@ func (w *world) remoteAs(id, host string) {
 	w.must(w.book.JoinRemote(id, host, satelle))
 }
 
-func TestARemoteIsGivenNoMoreThanItsNumberOfItems(t *testing.T) {
-	t.Parallel()
-	two := 2
-	for _, items := range []*int{&two, nil} {
-		w := newWorld(t, counted(items))
-		over := func(err error) {
-			t.Helper()
-			if items == nil {
-				w.must(err)
-			} else {
-				w.refused(err, "it was given its number of items, which is 2")
-			}
-		}
-		for _, id := range []string{"sto_1", "sto_2", "sto_3"} {
-			w.create(id, Created{Revision: Revision{ID: "r1"}})
-		}
-		for id, host := range map[string]string{"rem_1": "host 7", "rem_2": "host 8", "rem_3": "host 9"} {
-			w.remoteAs(id, host)
-		}
-		work := w.first(KindCommand, "sto_1")
-		w.must(w.book.Do(work, satelle, "host 7"))
-		w.passed(work)
-		w.must(w.book.Do(w.first(KindCommand, "sto_1"), satelle, "host 7"))
-		ask := w.first(KindAsk, "sto_1")
-		over(w.book.Do(ask, satelle, "host 7"))
-		if items != nil {
-			w.must(w.book.Do(ask, satelle, "host 8"))
-		}
-		w.passed(ask)
-		look := w.first(KindCheck, "sto_1")
-		w.must(w.book.Looks(look, "host 8", satelle))
-		over(w.book.Looks(look, "host 7", satelle))
-		w.must(w.book.Looks(look, "host 9", satelle))
-		w.must(w.book.Looks(look, "host 9", satelle))
-		w.must(w.book.Looks(look, "host 1", satelle))
-		w.must(w.book.Do(w.first(KindCommand, "sto_2"), satelle, "host 9"))
-		w.must(w.book.Looks(look, "host 9", satelle))
-		over(w.book.Do(w.first(KindCommand, "sto_3"), satelle, "host 9"))
-
-		looked := 0
-		for _, e := range w.store.events {
-			if e.Operation == OpRemoteLooked {
-				looked++
-			}
-		}
-		if want := map[bool]int{true: 1, false: 0}[items != nil]; looked != want {
-			t.Errorf("%d looks are recorded, and not %d", looked, want)
-		}
-		if items == nil {
-			continue
-		}
-		w.open("host-2")
-		w.refused(w.book.Do(w.first(KindCommand, "sto_3"), satelle, "host 7"), "its number of items")
-		w.refused(w.book.Do(w.first(KindCommand, "sto_3"), satelle, "host 9"), "its number of items")
-		w.must(w.book.begins(w.first(KindCommand, "sto_3"), satelle, "host 9", Author{}, true))
-	}
-}
-
 func TestTheLedgerTellsARemoteThatFinishedAPieceFromOneThatOnlyGaveBack(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t, counted(nil))

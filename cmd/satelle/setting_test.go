@@ -107,7 +107,9 @@ func TestCheckNamesEachKeyOfTheFilesThatHasNoEffect(t *testing.T) {
 	w := newWorld(t)
 	w.edit("satelle.toml", "[machine]\n", "[machine]\nitems = -7\nroom_after = \"15m\"\nload = { cpu = \"hot\", colour = 1 }\n[machine.pressure]\nio = -1\n")
 	w.write(w.path("machines.toml"), "max_stories = 4\n[machines.nuc]\nalias = \"desk\"\ndynamic = \"seldom\"\n")
-	w.rents("on = false\n", "")
+	w.write(w.path("remotes.toml"), "[remotes.far]\non = false\nlimit = 1\n")
+	w.commit(w.factory, "Old keys")
+	w.ok("apply")
 	notes := func() (of []string) {
 		t.Helper()
 		out := w.ok("check")
@@ -124,26 +126,17 @@ func TestCheckNamesEachKeyOfTheFilesThatHasNoEffect(t *testing.T) {
 	}
 	const instead = " has no effect: take it out, and use max_stories in machines.toml or with satelle setting"
 	const typed = " has no effect: take it out, and use machine_type in machines.toml or with satelle setting"
-	old := []string{"note: machines.toml: machines.nuc.dynamic" + instead, "note: satelle.toml: machine.items" + instead,
+	want := []string{"note: machines.toml: machines.nuc.dynamic" + instead,
+		"note: remotes.toml has no effect: satelle-2-remotes starts machines, and they join. Take it out, with the scripts and secrets that only it names",
+		"note: satelle.toml: machine.items" + instead,
 		"note: satelle.toml: machine.load" + typed, "note: satelle.toml: machine.pressure" + typed}
-	if got := notes(); !slices.Equal(got, old) {
+	if got := notes(); !slices.Equal(got, want) {
 		t.Errorf("before the values are taken over check says %q", got)
 	}
 	w.ok("apply")
 	w.ok("setting", "max_stories=3", "--machine", "desk", "it is hot")
-	want := []string{
-		old[0],
-		"note: remotes.toml: remotes.far.on has no effect: take it out, and change remotes.far.on with satelle setting",
-		old[1],
-		old[2],
-		old[3],
-	}
 	if got := notes(); !slices.Equal(got, want) {
 		t.Errorf("after they are taken over check says\n%s", strings.Join(got, "\n"))
-	}
-	all := w.status().Remotes.Names
-	if i := slices.IndexFunc(all, func(r engine.RemoteStanding) bool { return r.Name == "far" }); all[i].On || all[i].Most != 1 {
-		t.Errorf("after they are taken over the remote is %+v", all[i])
 	}
 }
 
@@ -153,7 +146,7 @@ func TestTheOldSettingsOfAMachineAreRefusedAndOnlyTheLogStillShowsThem(t *testin
 	f, err := host.Open(w.factory)
 	w.must(err)
 	satelle := engine.Actor{Name: "satelle", Kind: ledger.KindSatelle}
-	w.must(f.Book.TakeRunning([]engine.RunningChange{{Key: "machine.items", To: "9"}, {Key: "machine.dynamic", To: "false"}, {Key: "machine.load.cpu", To: "1"}, {Key: "machine.pressure.cpu", To: "1"}}, "taken over from satelle.toml", satelle))
+	w.must(f.Book.TakeRunning([]engine.RunningChange{{Key: "machine.items", To: "9"}, {Key: "machine.dynamic", To: "false"}, {Key: "machine.load.cpu", To: "1"}, {Key: "machine.pressure.cpu", To: "1"}, {Key: "remotes.far.on", To: "false"}, {Key: "remotes.far.limit", To: "3"}}, "taken over from satelle.toml", satelle))
 	w.must(f.Close())
 	for _, change := range []string{"machine.items=2", "machine.items=", "machine.dynamic=true", "machine.dynamic="} {
 		key, _, _ := strings.Cut(change, "=")
@@ -166,10 +159,10 @@ func TestTheOldSettingsOfAMachineAreRefusedAndOnlyTheLogStillShowsThem(t *testin
 		}
 	}
 	out := w.ok("setting") + w.ok("status")
-	if regexp.MustCompile(`machine\.(items|dynamic|load|pressure)`).MatchString(out) || !strings.Contains(out, "\nmachine_type balanced\n") || !strings.Contains(out, "\nmax_stories dynamic\n") {
+	if regexp.MustCompile(`machine\.(items|dynamic|load|pressure)|remotes`).MatchString(out) || !strings.Contains(out, "\nmachine_type balanced\n") || !strings.Contains(out, "\nmax_stories dynamic\n") {
 		t.Errorf("setting and status say\n%s", out)
 	}
-	if log := w.ok("log"); !strings.Contains(log, "machine.items from not set to 9, machine.dynamic from not set to false, machine.load.cpu from not set to 1, machine.pressure.cpu from not set to 1") {
+	if log := w.ok("log"); !strings.Contains(log, "machine.items from not set to 9, machine.dynamic from not set to false, machine.load.cpu from not set to 1, machine.pressure.cpu from not set to 1, remotes.far.on from not set to false, remotes.far.limit from not set to 3") {
 		t.Errorf("the log says\n%s", log)
 	}
 }
@@ -191,47 +184,69 @@ func TestAMachineThatJoinedBeforeIsCalledByItsNumberInStatusSettingAndLog(t *tes
 	}
 }
 
-func TestACommitSetsTheLimitOfARemoteAndSettingSaysWhereItComesFrom(t *testing.T) {
+func TestSatelleHasNoCommandForRemotes(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	w.write(w.path("runtime/joined.json"), `{"Server":"`+nowhere+`","Name":"trial","Hosts":[{"id":1,"this":true,"prime":true}]}`)
-	w.rents("", "")
-	w.ok("setting", "max_stories=2", "it is hot")
-	says := func(status, setting string) {
-		t.Helper()
-		if out := w.ok("status"); !strings.Contains(out, "far is on, and has "+status) {
-			t.Errorf("status does not say %q:\n%s", status, out)
+	for _, args := range [][]string{{"remote", "start", "far"}, {"remote", "stop", "rem_1"}, {"remote", "off"}, {"remote", "on"}} {
+		w.refused("satelle COMMAND", args...)
+	}
+	if help := w.ok("help"); regexp.MustCompile(`(?m)^ *remote\b`).MatchString(help) {
+		t.Errorf("help names a command remote:\n%s", help)
+	}
+}
+
+func TestALedgerWithRemotesFromBeforeIsReadAndOnlyTheLogStillShowsThem(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	me, err := host.Username()
+	w.must(err)
+	person, satelle := engine.Actor{Name: me, Kind: ledger.KindPerson}, engine.Actor{Name: "satelle", Kind: ledger.KindSatelle}
+	f, err := host.Open(w.factory)
+	w.must(err)
+	var set engine.Set
+	f.Book.View(func(applied engine.Applied, _ engine.State) { set = *applied.Sets[applied.Current] })
+	set.Remotes = map[string]engine.Remote{"far": {Check: "c", Start: "s", Stop: "e", Most: 2, After: 1, Idle: 1, Life: 2, Silent: 1, Every: 1, Limit: 1, Tries: 2}}
+	_, err = f.Book.Apply(&set, person)
+	w.must(err)
+	w.must(f.Book.TakeRunning([]engine.RunningChange{{Key: "remotes.far.limit", To: "2"}, {Key: "remotes.far.on", To: "true"}}, "taken over from satelle.toml", satelle))
+	w.must(f.Book.StartRemote("rem_1", "far", "work waits", satelle))
+	w.must(f.Book.JoinRemote("rem_1", "host 7", satelle))
+	w.must(f.Book.EndRemote("rem_1", engine.Ending{Reason: "it had no work"}, satelle))
+	w.must(f.Book.RemoteFault("rem_1", "the provider is down", satelle))
+	w.must(f.Book.RemoteEnded("rem_1", satelle))
+	w.must(f.Book.StartRemote("rem_2", "far", "more work waits", satelle))
+	w.must(f.Book.JoinRemote("rem_2", "host 8", satelle))
+	w.must(f.Book.SwitchRemotes(false, "too dear", person))
+	w.must(f.Close())
+	store, err := host.OpenStore(w.path("runtime/ledger.db"))
+	w.must(err)
+	events, err := store.Read(0)
+	w.must(err)
+	last := events[len(events)-1]
+	w.must(store.Append(ledger.Append(events, ledger.Event{At: last.At, Host: last.Host, Actor: satelle.Name, ActorKind: satelle.Kind, Subject: "rem_2", Station: "far", Operation: engine.OpRemoteLooked, Evidence: `{"Gate":7}`})[len(events):]))
+	w.must(store.Close())
+	f, err = host.Open(w.factory)
+	w.must(err)
+	f.Book.View(func(_ engine.Applied, state engine.State) {
+		one, two := state.Remotes["rem_1"], state.Remotes["rem_2"]
+		if one == nil || two == nil || one.Fault != "the provider is down" || one.Ended.IsZero() || !slices.Equal(two.Took, []uint64{7}) || !two.Ended.IsZero() {
+			t.Errorf("the ledger is read as %+v and %+v", one, two)
 		}
-		if out := w.ok("setting"); !regexp.MustCompile(`(?m)^ *remotes\.far\.limit +` + setting).MatchString(out) {
-			t.Errorf("setting does not say %q:\n%s", setting, out)
+	})
+	w.must(f.Close())
+	for _, change := range []string{"remotes.far.on=true", "remotes.far.on=", "remotes.far.limit=1", "remotes.far.limit="} {
+		key, _, _ := strings.Cut(change, "=")
+		w.refused(`"`+key+`" is no running setting: they are max_stories, machine_type, parallel.limit`, "setting", change, "why")
+	}
+	for _, args := range [][]string{{"status"}, {"setting"}} {
+		if out := w.ok(args...); regexp.MustCompile(`remotes|rem_[12]`).MatchString(out) {
+			t.Errorf("%v names a remote:\n%s", args, out)
 		}
 	}
-	limits := func(from, to string) {
-		t.Helper()
-		w.edit("remotes.toml", "limit = "+from, "limit = "+to)
-		w.commit(w.factory, "Another limit")
-	}
-	w.ok("remote", "start", "far")
-	w.refused("has 1 of 1 machines", "remote", "start", "far")
-	says("1 of 1 machines by remotes.toml", `1 +written in remotes\.toml$`)
-
-	limits("1", "3")
-	says("1 of 1 machines by remotes.toml", `1 +written in remotes\.toml$`)
-	w.ok("apply")
-	says("1 of 3 machines by remotes.toml", `3 +written in remotes\.toml$`)
-	w.ok("remote", "start", "far")
-
-	w.refused("remotes.far.limit cannot be 4: the most is 3, the number in remotes.toml", "setting", "remotes.far.limit=4", "more")
-	w.ok("setting", "remotes.far.limit=2", "too dear")
-	says("2 of 2 machines by a running setting", `2 +running setting, by .*: too dear$`)
-	w.refused("has 2 of 2 machines", "remote", "start", "far")
-
-	limits("3", "1")
-	w.ok("apply")
-	says("2 of 1 machines by remotes.toml", `1 +written in remotes\.toml, and the running setting 2 is above it$`)
-	for _, s := range w.status().Settings {
-		if s.Key == "remotes.far.limit" {
-			t.Errorf("status lists the running setting that is not in force: %+v", s)
+	log := w.ok("log")
+	for _, want := range []string{`remote\.started .*work waits`, `remote\.joined\b`, `remote\.ending .*it had no work`, `remote\.fault .*the provider is down`, `rem_2 .*remote\.looked`, `remote\.ended `, `remote\.switched .*too dear`, `running\.taken .*remotes\.far\.limit from not set to 2`} {
+		if !regexp.MustCompile(want).MatchString(log) {
+			t.Errorf("the log does not show %q:\n%s", want, log)
 		}
 	}
 }

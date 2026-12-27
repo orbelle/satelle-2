@@ -60,7 +60,6 @@ type Status struct {
 	Others       []Line          `json:",omitempty"`
 	Lacks        []cloud.Lack    `json:",omitempty"`
 	Parallel     *Parallel       `json:",omitempty"`
-	Remotes      *Remotes        `json:",omitempty"`
 	Unpassed     []Unpassed      `json:",omitempty"`
 	Settings     []Setting       `json:",omitempty"`
 	Unheard      []Unheard       `json:",omitempty"`
@@ -123,13 +122,6 @@ func unsaid(list []engine.Stray) (last *Strayed) {
 		last = &Strayed{s.Past, s.Event, older}
 	}
 	return last
-}
-
-type Remotes struct {
-	Off   bool
-	Why   string `json:",omitempty"`
-	Names []engine.RemoteStanding
-	Runs  []engine.RemoteRun
 }
 
 type Parallel struct {
@@ -294,7 +286,6 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		}
 		f.role.know(joined.Hosts)
 		f.role.expects(joined.Others)
-		f.hires()
 		if f.role.many() {
 			said, prime = waits(joined.Hosts)
 		}
@@ -422,8 +413,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 			s.Parallel = &Parallel{flow.Runs, flow.Parked, now.Number, now.Limit, now.Reach, now.By, now.Reason}
 		}
 		s.loads(applied.Sets[applied.Current].Groups, state)
-		s.remotes(applied, state)
-		s.Settings = unusual(running, applied.Remotes())
+		s.Settings = unusual(running)
 		s.Schedules = onMachines(engine.Schedules(applied, state, time.Now(), there, gone), state, hosts)
 		for _, e := range slices.Concat(engine.Failures(applied, state, away), engine.StuckTrials(applied, state, time.Now())) {
 			s.Orchestrator = append(s.Orchestrator, Line{Item: e.ID, Step: e.Step, What: e.What, Since: &e.Since})
@@ -902,29 +892,6 @@ func (s *Status) loads(groups []engine.Group, state engine.State) {
 		}
 		s.Load = append(s.Load, l)
 	}
-}
-
-func (s *Status) remotes(applied engine.Applied, state engine.State) {
-	r := Remotes{Off: state.Off, Names: applied.RemoteStandings(state), Runs: []engine.RemoteRun{}}
-	for _, run := range state.OpenRemotes() {
-		shown := *run
-		if s.Joined == nil || !slices.ContainsFunc(s.Joined.Hosts, func(h cloud.Host) bool { return h.Worker() == run.Host }) {
-			shown.Host = state.Named(run.Host)
-		}
-		r.Runs = append(r.Runs, shown)
-	}
-	if len(r.Names)+len(r.Runs) == 0 {
-		return
-	}
-	switch {
-	case s.Joined == nil:
-		r.Why = "none is started: " + errNoHub.Error()
-	case r.Off:
-		r.Why = "remotes are switched off"
-	case !s.Serving && !slices.ContainsFunc(s.Joined.Hosts, func(h cloud.Host) bool { return h.Prime }):
-		r.Why = "none is started or stopped while no machine is prime"
-	}
-	s.Remotes = &r
 }
 
 func (f *Factory) newer(ctx context.Context, applied string) string {

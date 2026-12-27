@@ -224,7 +224,7 @@ func TestAMachineThatJoinsGetsNoWorkBeforeItsFirstCheckHasEnded(t *testing.T) {
 	a.raise("sto_1")
 	a.until("the first one is full", a.started("sto_1"))
 	holdsUp()
-	b := fl.comesFrom("", fl.bare, false)
+	b := fl.joins()
 	a.raise("sto_2")
 	a.lists("sto_2", func(s Status) []Line { return s.Places }, unended)
 	joins := a.role.known()[slices.IndexFunc(a.role.known(), func(h cloud.Host) bool { return !h.This })]

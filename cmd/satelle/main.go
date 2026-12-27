@@ -143,12 +143,6 @@ var usage = `satelle COMMAND
   message delivered NUMBER          say that the message arrived
   message failed NUMBER REASON      say that the message did not get there, and why
   start QUEUE [--for NUMBER]        start a queue that waits for you, or for more items
-  remote start NAME                 start a machine of the remote NAME, also when it failed too often to be started
-                                    by itself
-  remote stop ID [REASON]           stop that machine; what it works on goes on elsewhere
-  remote off [REASON]               start no more of them, and stop each once it has no work
-  remote on                         end "remote off", so that Satelle starts them again; one that satelle setting has
-                                    off stays off
   setting [--machine MACHINE]       show the running settings, who set each and when; with --machine those that hold on
                                     that machine
   setting KEY=VALUE... [--machine MACHINE] REASON
@@ -182,8 +176,8 @@ var usage = `satelle COMMAND
   worker --here                     the half of it on that machine, which satelle worker MACHINE runs over ssh
   worker --start                    start as a worker of a factory with nobody present: bring the factory, its
                                     repositories and its tools, join, and serve; the image runs this, and
-                                    RUN.md names the variables that it reads; without SATELLE_AGENT_SIGNIN_KEY
-                                    the pass that a remote is started with is a line on its standard input
+                                    RUN.md names the variables that it reads; it needs a key in
+                                    SATELLE_AGENT_SIGNIN_KEY
   join [URL] [--as lead|work|own|watch] [--no-service]
                                     register this factory at the server, which then keeps its ledger, and set up the
                                     service that works for it; --no-service only registers it. --as says what this
@@ -435,7 +429,7 @@ func (c call) version() error {
 	return errUsage
 }
 
-var groups = []string{"story", "key", "service", "remote", "action", "schedule", "message", "process", "machine"}
+var groups = []string{"story", "key", "service", "action", "schedule", "message", "process", "machine"}
 
 var anywhere = map[string]func(call) error{
 	"help":    call.help,
@@ -508,10 +502,6 @@ var commands = map[string]command{
 	"message take":      {1, 1, call.messageTake},
 	"message sent":      {1, 3, call.messageSent},
 	"start":             {1, 1, call.start},
-	"remote start":      {1, 1, call.remoteStart},
-	"remote stop":       {1, -1, call.remoteStop},
-	"remote off":        {0, -1, call.remoteOff},
-	"remote on":         {0, 0, call.remoteOn},
 	"setting":           {0, -1, call.setting},
 	"schedule start":    {1, 3, call.scheduleStart},
 	"schedule hold":     {2, -1, call.scheduleHold},

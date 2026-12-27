@@ -77,6 +77,9 @@ var RunningKeys = []RunningKey{
 	{RunningMax, RunningStories},
 	{RunningType, RunningTypes},
 	{RunningLimit, RunningCount},
+}
+
+var RemoteKeys = []RunningKey{
 	{RemoteOn(AnyRemote), RunningEither},
 	{RemoteLimit(AnyRemote), RunningCount},
 }
@@ -99,8 +102,12 @@ func RunningNamed(name string, remotes []string) (RunningKey, error) {
 	if instead := runningGone[name]; instead != "" {
 		return RunningKey{}, refuse("%s is no running setting any more: %s", name, instead)
 	}
+	keys := RunningKeys
+	if len(remotes) != 0 {
+		keys = slices.Concat(RunningKeys, RemoteKeys)
+	}
 	var known []string
-	for _, k := range RunningKeys {
+	for _, k := range keys {
 		if slices.Contains(k.Of(remotes), name) {
 			return k, nil
 		}

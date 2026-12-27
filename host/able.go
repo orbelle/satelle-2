@@ -51,9 +51,6 @@ type able struct {
 	found  map[string]finding
 	items  int
 	unread string
-	whole  bool
-	denied string
-	untold string
 	looked bool
 	hub    string
 	noting sync.Mutex
@@ -78,7 +75,7 @@ type able struct {
 func (a *able) offer(load *cloud.Load) offer {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	o := offer{Items: a.items, Lacks: map[string]string{}, Load: load, KeyRefused: a.denied, KeyWaits: a.untold}
+	o := offer{Items: a.items, Lacks: map[string]string{}, Load: load}
 	if load != nil {
 		o.Items = min(a.items, load.Number)
 	}
@@ -110,15 +107,6 @@ func (a *able) heard(err error) {
 	if err != nil {
 		a.hub = veil(err.Error())
 	}
-}
-
-func (f *Factory) unjudged() bool {
-	if !f.comes(f.remoteID) {
-		return false
-	}
-	f.able.mu.Lock()
-	defer f.able.mu.Unlock()
-	return !f.able.whole
 }
 
 func (f *Factory) noteLacks() error {
@@ -193,7 +181,7 @@ func (a *able) asksSince(need string) time.Time {
 	return a.from
 }
 
-func (a *able) sees(known map[string]bool) bool {
+func (a *able) sees(known map[string]bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.looked = true
@@ -202,7 +190,6 @@ func (a *able) sees(known map[string]bool) bool {
 			a.looked = false
 		}
 	}
-	return a.looked
 }
 
 func (a *able) hasLooked() bool {
@@ -393,10 +380,7 @@ func (f *Factory) offerWith(ctx context.Context, aside *ofAside) json.RawMessage
 	} else {
 		short = f.given(ctx)
 	}
-	if f.unjudged() {
-		o.Items = 0
-	}
-	o.Remote, o.Short, o.Type, o.Missing, o.Does = f.remoteID, short, f.begun.Type, missing, does
+	o.Short, o.Type, o.Missing, o.Does = short, f.begun.Type, missing, does
 	o.Aside, o.Ends, o.Refused, o.Drains = aside, f.ends.Load(), refused, drains
 	o.Stops, o.Kept = stops, kept
 	if !session.IsZero() {

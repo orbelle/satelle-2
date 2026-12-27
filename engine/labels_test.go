@@ -61,7 +61,7 @@ func TestAGateThatNamesNoLabelIsDueWithThoseOfItsStep(t *testing.T) {
 		t.Fatal(err)
 	}
 	set := loaded(t, dir)
-	set.Remotes = map[string]Remote{"box": {Labels: []string{"heavy", "signer", "vault"}}}
+	set.Machines = map[string][]string{"box": {"heavy", "signer", "vault"}}
 	w := newWorld(t, set)
 	const heavy, none = "[heavy] 1h0m0s", "[] 0s"
 	finds := func(id, what string, want map[string]string) (due []Action) {

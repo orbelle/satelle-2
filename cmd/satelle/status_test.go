@@ -207,7 +207,7 @@ func TestAMachineThatWorksAloneDoesTheStepOfItsLabelAndStatusNamesIt(t *testing.
 	w.write(w.path("workflows/signing.toml"), "name = \"signing\"\nstart = \"sign\"\n[steps.sign]\ncommand = \"sign\"\nlabels = [\"signer\"]\npass = \"signed\"\n[steps.signed]\nend = true\n")
 	w.edit("workflows/factory.toml", "[depends]", "[[workflows.rule]]\ncategory = \"letter\"\nworkflow = \"signing\"\n\n[depends]")
 	w.commit(w.factory, "A step with a label")
-	w.refused(`step sign: it names label "signer", which no machine and no remote has`, "check")
+	w.refused(`step sign: it names label "signer", which no machine has`, "check")
 	w.write(w.path("machines.toml"), fmt.Sprintf("[machines.%q]\nlabels = [\"signer\", \"desk\"]\n", name))
 	w.commit(w.factory, "The label of this machine")
 	w.ok("check")

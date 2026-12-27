@@ -34,6 +34,7 @@ type Set struct {
 	Applies      *Applies             `json:",omitempty"`
 	Commit       Commit               `json:"-"`
 	Remotes      map[string]Remote    `json:",omitempty"`
+	HadRemotes   bool                 `json:"-"`
 	Machines     map[string][]string  `json:",omitempty"`
 	MaxStories   map[string]int       `json:",omitempty"`
 	MachineTypes map[string]string    `json:",omitempty"`
