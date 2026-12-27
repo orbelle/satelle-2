@@ -1104,7 +1104,7 @@ func lacking(s host.Status) section {
 	if s.Joined != nil {
 		for _, h := range s.Joined.Hosts {
 			if !h.This {
-				add(cloud.NameOf(s.Joined.Hosts, h.ID), host.WithoutParts(h.Lacks(), h.Check()))
+				add(cloud.NameOf(s.Joined.Hosts, h.ID), cloud.WithoutParts(h.Lacks(), h.Check()))
 			}
 		}
 	}

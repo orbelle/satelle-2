@@ -583,6 +583,7 @@ result. It prints a line for each part, with `passed`, or `failed` and why. It e
   restart.
 - `satelle status` lists each machine whose check has not passed under "machine check not passed", with every part that it
   lacks and why, or says that the check has not ended.
+- The page Machines shows the result of each machine in the column Check, and its view lists every part.
 - A machine that runs an earlier release gets no work from a prime that has the check: run `satelle update` on it.
 - When no machine passes because the applied substrate is wrong, a person repairs it: see
   [When only a story applies the substrate](#when-only-a-story-applies-the-substrate).
@@ -864,8 +865,16 @@ small upright mark is the average over that time. The numbers beside it are the 
 this order. Items on hold are left out, and time before the factory had items counts as 0. A group that held nothing in
 the last 24 hours has an empty bar without a mark, and three zeros. No number is a limit.
 
-The table of Machines has a line for each machine: Machine, Alias, Type, Max stories,
-Version, Role, Places and Last seen. Type is `balanced` or `dedicated`. Max stories is how many it takes at most, or `dynamic`
+The table of Machines has a line for each machine: Machine, Alias, Check, Type, Max stories,
+Version, Role, Places and Last seen. Check is how the last [machine check](#check-a-machine) ended, as the machine reports it:
+
+- `passed`: it passed, also while parts of it are checked again.
+- `failed`: it did not pass, and the machine gets no work.
+- `unchecked`: there is no result. The machine has not joined yet, its check has not ended, or its release is from before the
+  machine check.
+- `gone`: the machine is gone, whatever it reported last.
+
+Type is `balanced` or `dedicated`. Max stories is how many it takes at most, or `dynamic`
 where its load decides. Both are the values in force, wherever they were changed, and a dash for a machine that has not
 joined yet, and until the prime has taken over the values of the files. The role is `prime`, `worker`, or the word of a machine
 that takes less, see [what a machine does](#sign-a-machine-in). The alias is the word behind the @ in names such as
@@ -1113,7 +1122,11 @@ at once, of how many, and what holds it back. In the view Signed in by names the
 has the numbers, as in `takes 8 of 12`. Load has the rest in one line: the measures, and then which limit holds the
 machine back, as in `cpu use 40%, io pressure 14%; held back by io pressure: ` and the reason, or `no limit holds it back`.
 For a machine whose load decides it says `dynamic: ` and the reason, which names the limit that it is past, or that all is
-within the limits. Takes less names what else keeps it from work, such as a tool that it has not got.
+within the limits. Takes less names what else keeps it from work, such as a secret that cannot be read.
+
+Check in the view has the same word as the table. For `passed` and `failed` it has the time of that check, once the machine
+has reported one, and a list of every part, the agents too: its name, `passed` or `failed`, and the reason that the machine
+gave. A part that has not been looked at yet is `unchecked`. Takes less does not name the parts of that list again.
 
 A machine shows a light for each of its places, up to 15, and an agent the
 machines that have it. A click on the machine of a story or of an agent, or in the view of an item on a category or a tag,

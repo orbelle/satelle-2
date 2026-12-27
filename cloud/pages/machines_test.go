@@ -70,7 +70,7 @@ func TestMachinesListsEachMachineWithItsAliasInARowThatOpens(t *testing.T) {
 		t.Errorf("beside a run without a place the places taken are %q", got)
 	}
 	w.has("the machine with a run without a place", words(w.opened("machine-4")), "sto_4", "a quick one")
-	if got, want := words(between(body, "<thead>", "</thead>")), "Machine Alias Type Max stories Version Role Places Last seen"; got != want {
+	if got, want := words(between(body, "<thead>", "</thead>")), "Machine Alias Check Type Max stories Version Role Places Last seen"; got != want {
 		t.Errorf("the columns are %q, and not %q", got, want)
 	}
 	w.has("the opened machine without an alias", words(w.opened("machine-5")), "omarchy-ann-agents")
@@ -80,8 +80,8 @@ func TestMachinesListsEachMachineWithItsAliasInARowThatOpens(t *testing.T) {
 		{"machine-7", "omarchy-ann-barn", "—", "2.3.32 worker"}, {"machine-8", "omarchy-ann-loft", "omarchy-ann-loft", "2.3.32 worker"}, {"machine-rem_comes", "rem_comes", "—", "— worker"},
 	} {
 		row := rowsOf(body)[c.key]
-		if got := words(row); !strings.HasPrefix(got, strings.Join([]string{c.name, c.alias, "—", "—", c.does, ""}, " ")) || strings.Contains(got, "takes") || strings.Contains(got, "of ann") || strings.Contains(got, "of bo") {
-			t.Errorf("the row of %s says %q, and not its name, the alias %s and what it does, %s, without whose it is", c.name, got, c.alias, c.does)
+		if got := words(row); !strings.HasPrefix(got, strings.Join([]string{c.name, c.alias, "unchecked", "—", "—", c.does, ""}, " ")) || strings.Contains(got, "takes") || strings.Contains(got, "of ann") || strings.Contains(got, "of bo") {
+			t.Errorf("the row of %s says %q, and not its name, the alias %s, no check and what it does, %s, without whose it is", c.name, got, c.alias, c.does)
 		}
 		id, joined := strings.CutPrefix(c.key, "machine-")
 		if !joined || c.key == "machine-rem_comes" {
@@ -161,7 +161,7 @@ func TestMachinesIsReadInOneLookOnEveryScreen(t *testing.T) {
 	})
 	w.crammed()
 	const long = "omarchy-ann-of-the-agents"
-	w.source.hosts = []cloud.Host{{ID: 4, Machine: long, Principal: "ann", Prime: true, Serves: true, Seen: beaten, Offer: offers("2.13.132", "0123abcd", 12, 15, `,"short":"agents"`)},
+	w.source.hosts = []cloud.Host{{ID: 4, Machine: long, Principal: "ann", Prime: true, Serves: true, Seen: beaten, Offer: offers("2.13.132", "0123abcd", 12, 15, `,"short":"agents","check":{"state":"failed"}`)},
 		{ID: 5, Machine: "omarchy-ann-nuc", Principal: "bo", Does: staff.Watch, Serves: true, Seen: time.Now().Add(-26 * time.Hour), Offer: offers("2.3.32", "0123abcd", 2, 6, `,"short":"home"`)}}
 	w.takesOver(engine.RunningChange{Key: engine.RunningLimit, To: "5"}, engine.RunningChange{Key: engine.RunningMax, Machine: long, To: "3"})
 	c, _ := w.chromium(home)
@@ -178,6 +178,7 @@ func TestMachinesIsReadInOneLookOnEveryScreen(t *testing.T) {
 				Wide, Cut []string
 				Name      bool
 				Aliases   string
+				Checks    string
 				Forces    string
 				Types     string
 				Pointer   string
@@ -187,10 +188,11 @@ func TestMachinesIsReadInOneLookOnEveryScreen(t *testing.T) {
 				return {Wide: [document.documentElement, ...document.querySelectorAll('.table-scroll, .panel')].filter(e => e.scrollWidth > e.clientWidth).map(e => e.localName + '.' + e.className),
 					Cut: [...document.querySelectorAll('tr.row td:not(.says), tr.row .badge')].filter(e => !whole(e)).map(e => e.className + ' ' + e.innerText),
 					Name: whole(document.querySelector('#machine-4 .says')), Aliases: [...document.querySelectorAll('tr.row .alias')].map(e => e.innerText).join(' '),
+					Checks: [...document.querySelectorAll('tr.row .check')].map(e => e.innerText).join(' '),
 					Types: [...document.querySelectorAll('tr.row .type')].map(e => e.innerText).join(' '),
 					Forces: [...document.querySelectorAll('tr.row .most')].map(e => e.innerText).join(' '), Pointer: getComputedStyle(document.querySelector('#machine-4')).cursor};
 			})()`, &seen)
-			if len(seen.Wide)+len(seen.Cut) != 0 || seen.Aliases != "agents home" || seen.Forces != "3 dynamic" || seen.Types != "balanced balanced" || seen.Pointer != "pointer" {
+			if len(seen.Wide)+len(seen.Cut) != 0 || seen.Aliases != "agents home" || seen.Checks != "failed unchecked" || seen.Forces != "3 dynamic" || seen.Types != "balanced balanced" || seen.Pointer != "pointer" {
 				t.Errorf("%s the page shows %+v", at, seen)
 			}
 			if width == 1440 && !seen.Name {
@@ -200,6 +202,107 @@ func TestMachinesIsReadInOneLookOnEveryScreen(t *testing.T) {
 			c.Wait("document.querySelector('.item-title') && document.querySelector('.settings')")
 		}
 	}
+}
+
+func checkedAs(check string) cloud.Host {
+	return cloud.Host{ID: 4, Machine: "nuc", Serves: true, Seen: beaten, Offer: offers("2.3.32", "0123abcd", 2, 6, `,"check":`+check)}
+}
+
+func TestMachinesSaysOfEachMachineHowItsCheckEnded(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.apply(func(set *engine.Set) { set.Remotes = map[string]engine.Remote{"far": {Most: 3, Tries: 1}} })
+	w.must(w.book.StartRemote("rem_comes", "far", "a story waits", engine.Actor{Name: "satelle", Kind: machine.Kind}))
+	const rest = `,"at":"2026-12-22T01:02:03Z","parts":[{"name":"tool quill","passed":true}]}`
+	reports := func(state string) cloud.Host { return checkedAs(`{"state":"` + state + `"` + rest) }
+	dies := func(h cloud.Host) cloud.Host {
+		h.Gone = true
+		return h
+	}
+	older, silent := reports(cloud.CheckPassed), reports(cloud.CheckPassed)
+	older.Offer, silent.Offer = offers("2.3.32", "0123abcd", 2, 6, ""), nil
+	want := map[string]string{"machine-rem_comes": "unchecked"}
+	for i, c := range []struct {
+		host cloud.Host
+		word string
+	}{
+		{reports(cloud.CheckPassed), "passed"}, {reports(cloud.CheckAgain), "passed"}, {reports(cloud.CheckFailed), "failed"}, {reports(cloud.CheckRuns), "unchecked"},
+		{older, "unchecked"}, {silent, "unchecked"}, {dies(reports(cloud.CheckPassed)), "gone"}, {dies(reports(cloud.CheckFailed)), "gone"},
+	} {
+		c.host.ID, c.host.Machine = int64(i+1), fmt.Sprintf("box-%d", i+1)
+		w.source.hosts = append(w.source.hosts, c.host)
+		want[fmt.Sprintf("machine-%d", c.host.ID)] = c.word
+	}
+	rows := rowsOf(w.page(plants))
+	for key, word := range want {
+		if got := words(between(rows[key], `<td class="check" data-label="check">`, "</td>")); got != word {
+			t.Errorf("the check of %s is %q, and not %q", key, got, word)
+		}
+		field := words(fieldsOf(w.viewed(plants, key))["Check"])
+		if said, more, _ := strings.Cut(field, " "); said != word || (more != "") != (word == "passed" || word == "failed") {
+			t.Errorf("the view of %s says of its check %q, and not %q", key, field, word)
+		}
+	}
+}
+
+func TestTheViewOfAMachineListsThePartsOfItsCheckAndTakesLessDoesNotRepeatThem(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	const at, lacks = `,"at":"2026-12-22T01:02:03Z"`, `,"lacks":{"tool quill":"it is away","secret ONE":"nobody gave it"}`
+	const secret = "it has not got secret ONE: nobody gave it"
+	for _, c := range []struct{ what, check, shown, less string }{
+		{"a failed check", `{"state":"failed"` + at + `,"parts":[{"name":"repository trial","passed":true},{"name":"tool quill","why":"it is away"},{"name":"agent scribe","due":true,"why":"nobody is <signed> in"},{"name":"agent grumbler","due":true}]}`,
+			"failed at 2026-12-22 01:02 UTC repository trial: passed tool quill: failed it is away agent scribe: failed nobody is <signed> in agent grumbler: unchecked", secret},
+		{"a passed check", `{"state":"passed"` + at + `,"parts":[{"name":"agent scribe","passed":true,"why":"it is at its limit; its fallback grumbler answers"},{"name":"tool quill","passed":true}]}`,
+			"passed at 2026-12-22 01:02 UTC agent scribe: passed it is at its limit; its fallback grumbler answers tool quill: passed", secret},
+		{"a check that is made again", `{"state":"checked again","parts":[{"name":"tool quill","due":true}]}`, "passed tool quill: unchecked", secret},
+		{"a check without a result", `{"state":"running","parts":[{"name":"tool quill","why":"it is away"}]}`, "unchecked", secret + " it has not got tool quill: it is away"},
+	} {
+		h := checkedAs(c.check + lacks)
+		w.source.hosts = []cloud.Host{h}
+		view := w.viewed(plants, "machine-4")
+		w.showsField(c.what, view, "Check", c.shown)
+		w.showsField(c.what, view, "Takes less", c.less)
+	}
+}
+
+func TestTheMachineCheckIsReadOnAPhoneWithoutScriptsAndByTheKeyboard(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	long := strings.Repeat("quill/", 40)
+	w.source.hosts = []cloud.Host{checkedAs(`{"state":"failed","at":"2026-12-22T01:02:03Z","parts":[{"name":"repository trial","passed":true},{"name":"tool quill","why":"` + long + `"}]}`)}
+	c, _ := w.chromium(home)
+	base := originOf(c)
+	c.Scripts(false)
+	c.Look(360, 800, "light", "reduce")
+	c.Open(base + plants)
+	c.Wait("document.querySelector('#machine-4')")
+	reads := func(selector string, want ...string) {
+		t.Helper()
+		var seen struct {
+			Text string
+			Fits bool
+		}
+		c.Run(fmt.Sprintf(`(() => {
+			const e = document.querySelector(%q), box = e.getBoundingClientRect();
+			return {Text: e.checkVisibility() ? e.innerText : '', Fits: document.documentElement.scrollWidth <= innerWidth && e.scrollWidth <= e.clientWidth && box.left >= 0 && box.right <= innerWidth};
+		})()`, selector), &seen)
+		if w.has(selector, seen.Text, want...); !seen.Fits {
+			t.Errorf("%s does not fit on the screen", selector)
+		}
+	}
+	reads("#machine-4 .check", "failed")
+	reached := false
+	for i := 0; i < 60 && !reached; i++ {
+		c.Press("Tab")
+		c.Run("document.activeElement.matches('#machine-4 .title')", &reached)
+	}
+	if !reached {
+		t.Fatal("the keyboard does not reach the machine")
+	}
+	c.Press("Enter")
+	c.Wait("document.querySelector('.item-title') && document.querySelector('.fields')")
+	reads("dd:has(.plain small)", "failed at", "repository trial: passed", "tool quill: failed", long)
 }
 
 func TestAMachineIsRemovedOnlyByWhoeverManagesAndAfterAQuestion(t *testing.T) {

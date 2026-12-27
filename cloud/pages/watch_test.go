@@ -3,6 +3,7 @@ package pages_test
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -105,6 +106,23 @@ func TestTheMarkChangesWithTheLedgerAndTheMachinesAC3(t *testing.T) {
 		t.Error("a limit that was cleared changes the mark of a page that does not show it, or not that of Active")
 	}
 	w.source.cleared = nil
+
+	checks := func(state, why string) cloud.Host {
+		h := attic
+		h.Offer = offers("2.3.32", "0123abcd", 2, 2, fmt.Sprintf(`,"check":{"state":%q,"at":"2026-12-22T01:02:03Z","parts":[{"name":"tool quill","why":%q}]}`, state, why))
+		return h
+	}
+	w.source.beat(nuc, checks("passed", ""))
+	passed := w.mark("")
+	w.source.beat(nuc, checks("failed", "it is away"))
+	failed, open := w.mark(""), w.mark("?all=1")
+	if failed == passed {
+		t.Error("a machine check that fails does not change the mark")
+	}
+	w.source.beat(nuc, checks("failed", "it is broken"))
+	if w.mark("") != failed || w.mark("?all=1") == open {
+		t.Error("a new reason of a part changes the mark of a page that does not show it, or not of one that does")
+	}
 
 	gone, prime, fails := attic, attic, nuc
 	gone.Gone = true
