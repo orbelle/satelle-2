@@ -305,10 +305,9 @@ func TestFiltersCombineAndAreTakenAwayAC3(t *testing.T) {
 }
 
 func counted(body string) string {
-	_, count, _ := strings.Cut(body, `type="search"`)
-	_, count, _ = strings.Cut(count, `<span class="count">`)
-	count, _, _ = strings.Cut(count, "</span>")
-	return count
+	_, form, _ := strings.Cut(body, `id="finds"`)
+	_, after, _ := strings.Cut(form, "</nav>")
+	return between(after, `<span class="count">`, "</span>")
 }
 
 func TestTheCountIsShownOfAllAC1(t *testing.T) {
@@ -840,5 +839,36 @@ func TestTheSearchFindsARowByWhatItsOpenedPartSaysAndNamesThePart(t *testing.T) 
 	body := w.page(listed + "?q=burnt")
 	if n := strings.Count(body, ">found in: Why it waits</small>"); !strings.Contains(body, "it is shown in short") || n != 100 {
 		t.Errorf("in a list that is shown in short %d of 100 rows name the part: %d bytes", n, len(body))
+	}
+}
+
+func TestTheWholeIDFindsAnItemThatEnded(t *testing.T) {
+	t.Parallel()
+	w := wished(t)
+	w.create("sto_gone", engine.Created{Title: "A dropped couplet"})
+	w.create("sto_after", engine.Created{Title: "What came after sto_gone"})
+	for _, id := range []string{"sto_gone", "sto_after"} {
+		w.must(w.book.Move(id, "binned", "", "no", patron))
+	}
+	w.source.hosts = []cloud.Host{{ID: 4, Machine: "nuc", Prime: true, Serves: true}}
+	w.apply(func(set *engine.Set) {
+		wishing(set)
+		set.Workflows["sweeping"] = engine.Workflow{Name: "sweeping", Start: "sweep", Steps: map[string]engine.Step{"sweep": {Command: "sweep", Pass: "swept"}, "swept": {End: true}}}
+		set.Schedules = map[string]engine.Schedule{"dust": {Workflow: "sweeping", Every: engine.Duration(6 * time.Hour), On: engine.OnMachine, Repository: "abbey"}}
+	})
+	idle := w.starts("dust", "host 4", "host 4")[0]
+	w.ends(idle, engine.Passed, engine.FoundNothing, "no dust")
+	finds := func(asked string) string { return w.page(listed + "?" + url.Values{"q": {asked}}.Encode()) }
+	for asked, id := range map[string]string{"sto_gone": "sto_gone", " STO_Gone ": "sto_gone", "ask_2": "ask_2", idle: idle} {
+		body := finds(asked)
+		w.equal("the search for "+asked, entriesOf(body), id)
+		w.equal("the groups after the search for "+asked, grouped(body), id)
+		if got := strings.Fields(counted(body))[0]; got != "1" {
+			t.Errorf("the search for %q counts %s", asked, got)
+		}
+	}
+	w.has("what the search for an ID leaves out", words(finds("sto_gone")), "Ended 1", "not ended (1 ended)")
+	for _, part := range []string{"sto_gon", "couplet", idle[:len(idle)-1]} {
+		w.equal("the search for "+part, entriesOf(finds(part)))
 	}
 }

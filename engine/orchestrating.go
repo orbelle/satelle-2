@@ -282,6 +282,10 @@ func (d decider) touches(by Actor, n entry, waits []Matter, may func(Matter) boo
 		action = v.ID
 	case ruling:
 		action = v.ID
+	case Result:
+		if open := d.state.Items[n.item].Open[key(v.Gate, v.Part)]; open.Call != nil {
+			action = open.Call.ID
+		}
 	}
 	if n.op == OpTried {
 		return on, other

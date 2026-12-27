@@ -553,6 +553,7 @@ type Result struct {
 	After    *Revision `json:",omitempty"`
 	First    bool      `json:",omitempty"`
 	Worded   uint64    `json:",omitempty"`
+	ByRole   string    `json:",omitempty"`
 	Report
 
 	Attachments []ledger.Attachment `json:",omitempty"`
@@ -1415,7 +1416,11 @@ func (f *folder) finished(it *Item, e ledger.Event, at time.Time, v Result) {
 	if v.Gate != "" {
 		it.Results[k] = Outcome{Verdict: v.Verdict, Reason: v.Reason, Revision: it.Revision, Version: it.Version, Seq: open.seq, Backlog: open.Backlog, Answer: v.Answer}
 		if open.Kind == KindPerson {
-			it.answered(k, f.applied.set(it.Version).Gates[v.Gate], it.Results[k], e, at)
+			g := f.applied.set(it.Version).Gates[v.Gate]
+			it.answered(k, g, it.Results[k], e, at)
+			if g.Orchestrator && open.Call != nil && v.Verdict != Cannot {
+				it.Closed = append(slices.Clone(it.Closed), ClosedQuestion{ID: open.Call.ID, Gate: v.Gate, Was: it.Revision.ID, By: e.Actor, Role: v.ByRole, Answer: answerOf(v.Verdict)})
+			}
 		}
 		return
 	}

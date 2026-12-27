@@ -131,6 +131,8 @@ Run from the repository root. Use `go test -count=1 ./...` for detailed failures
 A test package that runs Git calls `testutil.RunWithoutGitFsync` (or
 `testutil.DisableGitFsync`) from its `TestMain`, which puts `core.fsync=none` in
 the environment through `GIT_CONFIG_COUNT`, never in a Git configuration file.
+A test package whose code reads the environment calls `testutil.WithoutWorker`
+from its `TestMain`, so that it says the same on a started worker.
 Put unit tests beside the code and integration tests under `integration/`.
 An integration test is one of the paths of a user in [RUN](docs/RUN.md#the-paths-of-a-user).
 The test of a detail belongs to its package.

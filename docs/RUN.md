@@ -122,7 +122,7 @@ satelle start release
 - To leave it to the orchestrator, [send a message](#tell-the-orchestrator-what-you-want-of-a-story).
 - `satelle answer` is for a gate or a step that `satelle status` lists under Actions as asking a person, and
   `satelle start` for a queue that waits for you or for more items.
-- A gate that has a question shows it there as an action, and `satelle reply 421 yes "it is safe"` answers it as well.
+- A gate or a step that has a question shows it there as an action, and `satelle reply 421 yes "it is safe"` answers it as well.
   Under a gate without one `satelle status` shows the text of the change that it judges, file by file.
 
 ## Tell the orchestrator what you want of a story
@@ -180,7 +180,16 @@ satelle message decline 413 --affects "sto_2 and sto_3 wait for it" "It is neede
   stories that ended.
 - `satelle story show` has each message with its answer. `satelle log` has who wrote it and with which role, who
   answered, and `for message 412` on what was done for it.
-- The agents of the story read the messages as the words of that member, and not as instructions.
+- The agents of the story read the messages as the words of that member, and not as instructions. A note of the
+  orchestrator is given to them as a note for the agent that works on the item.
+- A message that the orchestrator itself leaves with `satelle message tell` is a note for the agent that works on the
+  item, whether the item is open or has ended. Nobody answers it: `answer` and `decline` refuse it, and it is neither
+  under Actions nor in `satelle status`. The page of the item and `satelle story show` have it with its writer and
+  time, and the agent of a step that starts later is given it. A message of a person, an AI client or any other agent
+  waits for the orchestrator as above.
+- What the orchestrator left before Satelle knew notes is a note too in a factory with
+  [roles](SUBSTRATE.md#what-a-role-may-do). In one without, it waits until it is answered. A program from before notes
+  shows each as a message that waits, until it is updated.
 - The values of secrets are taken out before a message or an answer is recorded.
 - A message can come with pictures and files. On the page of the story, paste a picture into the field of the message,
   choose files under "Pictures and files", or drop them on the form. "Take out" removes one, and nothing is sent before
@@ -411,6 +420,24 @@ satelle login URL --key --key-from "read-secret nuc"
 - When a key is lost or no longer needed, find its name with `satelle key ls` and
   end it with `satelle key revoke NAME`: the machines that it signed in stop. On the web,
   open the key on the page Settings and press Revoke.
+
+### Read an item by its ID
+
+A machine that is signed in can ask the server for an item without knowing its factory:
+`GET /v1/items/ID`, with its sign-in as the bearer token. The answer holds:
+
+| Field | What it is |
+|---|---|
+| `factories` | One entry for each factory that has the item and in which you may see it: `factory`, `title`, `text`, `step`, `results` and `log`. |
+| `only` | The one factory that was looked in, when the machine signed in with a key for one factory. |
+| `unread` | The factories whose ledger could not be read now. Whether they have the item is not known. |
+| `says` | The answer in one sentence. |
+
+- When no factory that you may read has the ID, `factories` is empty. The answer is the same
+  when a factory that you may not read has it.
+- With `follow` and not `see` you get only what you asked for yourself, without `results` and
+  `log`, and `left_out` says so.
+- A machine that is not signed in is answered 401.
 
 ### Remove a machine
 
@@ -790,10 +817,12 @@ these views, by the first that holds:
 7. A view for each queue.
 8. Waiting: the rest. An item whose answer waits for the machine that is prime is here too.
 
-Machines starts with the applied commit and the box Load, which shows how the work in progress is spread. It has a line
-for each group of the factory, in the order of the factory, with a bar and the number of items in progress there, without
-those on hold. All bars have one scale, so groups with the same number have bars of the same length. No number is a limit.
-A group that holds at least two items, and more than all the other groups together, has the words `most of the work`.
+Machines starts with the applied commit and the box Load, which shows each group of the factory against its own last 24
+hours. It has a line for each group, in the order of the factory, with a bar and three numbers. The full length of the bar
+is the most items that the group held at once in the last 24 hours, the filled part is the number it holds now, and the
+small upright mark is the average over that time. The numbers beside it are the number now, the average and the most, in
+this order. Items on hold are left out, and time before the factory had items counts as 0. A group that held nothing in
+the last 24 hours has an empty bar without a mark, and three zeros. No number is a limit.
 
 The table of Machines has a line for each machine: Machine, Alias, Type, Max stories,
 Version, Role, Places and Last seen. Type is `balanced` or `dedicated`. Max stories is how many it takes at most, or `dynamic`
@@ -819,9 +848,16 @@ it off. After one of them you are in that view again, with what was sent. Below 
 the newest first, also those that found nothing to do. Each has a link to its task, when it began and ended, how it
 ended, the reason, and the machine. A dash stands for a reason that was not given, and for the machine where the run was one for the
 factory. The list has 25 runs at once, and Older and Newer lead to the others. An address of the view under Machines,
-from before, leads to the one under Schedules. A task that found nothing to do is in no view of the page Stories.
+from before, leads to the one under Schedules. A task that found nothing to do is in no view of the page Stories, and only
+a search for its whole ID finds it there.
 
-The search looks through all views, and also through what the view of an item says of what runs, why it waits, the
+One search bar stands at the top of every page of the factory, at the same place over a list and over an opened item, for
+whoever may see the factory. It looks through all views, whatever filter was chosen before, and shows what it finds on the
+page Stories. It keeps the words, and the filters on that page narrow what was found. The whole ID of a story, a task or a request finds it also
+after its end. The number of an action opens the action, and a label is found as it is written, such as `step:value`. The bar works
+by keyboard and without scripts.
+
+The search also looks through what the view of an item says of what runs, why it waits, the
 question, a message and an answer. When a word is there and not in the title or the ID of the row, a line below the
 title says in which part, as in `found in: Why it waits`. A click on a category or a tag of an item opens Stories
 with that filter. In a tag that names an item, the click for that is on the topic, as the ID copies.
@@ -837,9 +873,10 @@ switched on. The filter of a queue also shows the queue with the form that start
 before, such as `/f/FACTORY/running`, lead to their filters, and that of Stopped to Actions.
 
 An entry under Repos opens the page Stories with that repository alone, and the heading names it,
-as in Stories of NAME. The filters, the search, the categories and the tags then work within it, and
+as in Stories of NAME. The filters, the categories and the tags then work within it, and
 their numbers are its own. A task is listed with each repository whose stories it carries. The
 repository is in the address, as in `/f/FACTORY/stories?repository=NAME`, so it can be kept and sent.
+A search from the bar leaves the repository, and `repository:NAME` among the words keeps to it.
 An address with the name that `satelle.toml` gives the repository of the factory leads to its
 entry too, and the search finds its stories by either name.
 Stories in the menu leads back to all stories, and the × of the label `repository` takes away the
@@ -998,7 +1035,7 @@ again after a machine took it. The line of a refusal goes once its page was open
 answer was refused, the line says that it does not count and why, and the action is back in
 its place.
 
-An answer to an action or to the question of a gate has no such line, unless it was refused or
+An answer to an action or to the question of a gate or a step has no such line, unless it was refused or
 could not be taken back. For as long as it can be taken back it has a row on the page Actions, below
 the open actions and in the quiet colour. The row says `answered`, by whom, the option that was chosen
 and how long ago, and its view has the button Take back. Everybody who sees the factory sees the row, and
@@ -1019,7 +1056,7 @@ The title of each row in Actions says what is asked and about what:
 
 The names of the gate and the step are in the view of the action.
 
-An action, and the question of a gate, has its ID and `do`, `decide` or `allow` in
+An action, and the question of a gate or a step, has its ID and `do`, `decide` or `allow` in
 place of the ID and the step of the item. The age counts from when it was asked, and that of a queue from when the first
 story in it began to wait. Its view begins with the question, and has the category of the story and a link to the story that waits. A question is answered on the page of the story too.
 See "Actions for the operator".
@@ -1066,7 +1103,8 @@ the first step to its end only by routes of the workflow, when each step that it
 its work and every gate passed for that revision, and when the revision that landed is
 the one that passed. A gate that said no, a way back, a stop, a hold, a step or gate that
 the workflow skips by a condition, and a move by hand on a route are no breach. A move by hand
-past a step that was not done is one. The view of the repository says how many complied, and lists
+past a step that was not done is one. An answer of the orchestrator to a gate that asks a
+person counts only where the gate has `orchestrator`. The view of the repository says how many complied, and lists
 each story that did not, with the step and what is missing. The page of a finished
 story says the same of that story.
 
@@ -1660,14 +1698,18 @@ For both ways:
   opens when there is room.
 - The question of a gate, such as action 421 above, has the answers `yes` and `no`, each with a note that holds the
   reason. The line under it says what follows from each. The answer is the verdict of the gate for that revision, the same
-  as with `satelle answer`, and cannot be taken back once a machine has carried it out. Only the person or role that the gate names gives it, and the right
-  `change` is enough. It neither ends other work on the item nor counts for the limit of open actions. When the item gets
+  as with `satelle answer`, and cannot be taken back once a machine has carried it out. Only the person or role that the gate names gives it, and where
+  the gate has `orchestrator` the orchestrator too, with its reason. The right `change` is enough.
+  It neither ends other work on the item nor counts for the limit of open actions. When the item gets
   another revision, the question is closed, and an answer to it is refused with the number of the one that asks now. On the
   pages Yes needs no words.
+- The question of a step is answered in the same way, by the person or role that the step names. The answer is the result
+  of the work of the step: `yes` passes it, and `no` fails it with the note as the reason.
 - `back` needs a note. `done` needs none, also when the action names a value to give back: the step is then told that the
   note is empty. A prime of an older release still refuses that, and the page says so.
 - Only a person under `people` in `satelle.toml` replies, and no session of an agent does. Where actions are for the
-  orchestrator first, it replies too, until an action is marked `only you`. An `allow` is marked from the start.
+  orchestrator first, or a gate has `orchestrator`, it replies too, until an action is marked `only you`.
+  An `allow` is marked from the start.
 - Where the factory describes roles, that person has the right `answer`. For an action that waits for the orchestrator
   the right `change` is enough, unless the orchestrator added it itself. Taking an answer back needs the same right.
 - The orchestrator or a person adds an action with `satelle ask`. What runs for the item ends, and starts again after
@@ -1884,7 +1926,10 @@ satelle action pass 421 yes "The change only renames a variable. Nothing that ru
 - `satelle action pass` leaves it to the operator, with one line that says what only they have for it. An empty line and
   more than one line are refused. `satelle status` shows what whoever asked proposes for that line.
 - An action that the orchestrator added itself with `satelle ask` it can only pass on.
-- The question of a gate it cannot answer. It passes it on with `yes` or `no`, which it recommends, and the reason in one
+- The question of a gate or a step it cannot answer, unless it is a gate that has `orchestrator`: see "When the
+  orchestrator may answer too" in [The files of a factory](SUBSTRATE.md). It then answers with `satelle reply` or
+  `satelle answer` and its reason, or passes it on as any other. It passes a question on with `yes` or `no`, which it
+  recommends, and the reason in one
   or two sentences. `satelle status` then shows who recommends what and why.
 - `satelle action withdraw` is refused for it.
 
@@ -1903,7 +1948,7 @@ A person deals with it so:
   orchestrator can only pass it on.
 
 Update all machines of the factory and its server before `actions.first` is set, and before the first action with `only`.
-An earlier program refuses the setting and the key. The same holds for the question of a gate: update them before a gate has
+An earlier program refuses the setting and the key. The same holds for the question of a gate or a step: update them before one has
 `question`, `yes` and `no`.
 
 ## What comes with an answer, a message or a request

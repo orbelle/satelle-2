@@ -189,6 +189,29 @@ func TestThePrimeRecordsAnActAsThePersonOnTheWeb(t *testing.T) {
 	d.refused("act_burn", "does not know the act burn")
 }
 
+func TestAnAnswerOnTheWebIsTheResultOfAStepThatAsksInWords(t *testing.T) {
+	t.Parallel()
+	d := newDesk(t)
+	d.a.edit("workflows/letters.toml", "gates = [\"liked\"]\n", "person = \"reader\"\nquestion = \"Is {title} good?\"\nyes = \"It is posted.\"\nno = \"It is set aside.\"\n")
+	git(t, d.a.Root, "commit", "--quiet", "-am", "Ask at the step")
+	d.a.apply()
+	d.a.serve()
+	for _, c := range []struct{ id, act, answer, to string }{{"sto_1", "act_yes", cloud.Yes, "bag"}, {"sto_2", "act_no", cloud.No, "aside"}} {
+		d.a.raise(c.id)
+		_, asked := d.a.asks(c.id)
+		d.send("ann", cloud.Act{ID: c.act, What: cloud.ActAnswer, About: c.id, For: asked, Answer: c.answer, Reason: "I read it"})
+		if e := d.settled(c.act); e.Actor != "ann" || e.ActorKind != ledger.KindPerson || e.Host != cloud.Web || e.Operation != engine.OpFinished || !strings.Contains(e.Evidence, "I read it") {
+			t.Errorf("the answer %s is %+v", c.answer, e)
+		}
+		d.a.until(c.id+" is at "+c.to, func() bool { it, _ := d.a.item(c.id); return it.Step == c.to })
+	}
+	if !slices.ContainsFunc(d.a.events0(), func(e ledger.Event) bool {
+		return e.Subject == "sto_2" && e.Operation == engine.OpMoved && strings.Contains(e.Evidence, "I read it")
+	}) {
+		t.Error("the move after no does not hold its reason")
+	}
+}
+
 func TestThePrimeRecordsEachChangeOfAMemberWithWhoDidIt(t *testing.T) {
 	t.Parallel()
 	d := newDesk(t)
@@ -1286,5 +1309,28 @@ func TestThePrimeRaisesAnIssueAsSatelleAndOnceWithWhatAScriptPassedOn(t *testing
 	must(t, err)
 	if n := created(events); n != 2 {
 		t.Errorf("two issues are %d requests", n)
+	}
+}
+
+func TestAnAnswerFromTheWebThatCameSecondIsToldWhoWasFirst(t *testing.T) {
+	t.Parallel()
+	w := newLetters(t)
+	w.edit("workflows/letters.toml", "person = \"reader\"\n", "person = \"reader\"\norchestrator = true\nquestion = \"Is it liked?\"\nyes = \"It is sent.\"\nno = \"It is put aside.\"\n")
+	git(t, w.Root, "commit", "--quiet", "--all", "-m", "Trust")
+	w.apply()
+	w.story("sto_1", "child")
+	w.recorded("sto_1")
+	w.begin("sto_1", "")
+	it, err := w.item("sto_1")
+	must(t, err)
+	asked := it.Open["liked#0"].Event()
+	must(t, w.Book.Reply(asked, engine.ReplyYes, "it is kind", engine.Actor{Name: "claude", Kind: ledger.KindAgent, Roles: []string{engine.Orchestrator}}))
+	must(t, w.obey(t.Context(), []cloud.Act{{ID: "act_no", By: "ann", What: cloud.ActAnswer, About: "sto_1", For: asked, Answer: cloud.No, Reason: "I do not like it"}}))
+	events, err := w.store.Read(0)
+	must(t, err)
+	var said notDone
+	must(t, json.Unmarshal([]byte(events[len(events)-1].Evidence), &said))
+	if !strings.HasSuffix(said.Reason, "is closed: claude as orchestrator answered it first, with yes") || events[len(events)-1].Operation != cloud.OpRefused {
+		t.Errorf("the late answer is told %+v", said)
 	}
 }

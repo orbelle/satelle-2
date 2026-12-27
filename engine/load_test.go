@@ -202,6 +202,8 @@ func TestCheckRefusesWhatCannotRun(t *testing.T) {
 		{"factory.toml", `command = "vet"`, "command = \"vet\"\ncarry_paths = true\nwhen = { paths = [\"a\"] }", "gate vet: it has carry_paths, and no person answers it"},
 		{"factory.toml", `review = "code-review"`, "review = \"code-review\"\ncarry_paths = true\nwhen = { paths = [\"a\"] }", "gate review: it has carry_paths, and no person answers it"},
 		{"factory.toml", `ask = "legal-ask"`, "ask = \"legal-ask\"\ncarry_paths = true\nwhen = { paths = [\"a\"] }", "gate legal: it has carry_paths, and no person answers it"},
+		{"factory.toml", `command = "vet"`, "command = \"vet\"\norchestrator = true", "gate vet: it has orchestrator, and no person answers it"},
+		{"factory.toml", "[gates.owner]\n", "[gates.owner]\norchestrator = true\n", "gate owner: it has orchestrator and no question, yes and no, so there is no action that the orchestrator could answer or pass on"},
 		{"factory.toml", "[depends]", checked("by = \"review\""), `by is "review", which is not steps.NAME or gates.NAME`},
 		{"factory.toml", "[depends]", checked("by = \"gates.\""), `by is "gates.", which is not steps.NAME or gates.NAME`},
 		{"factory.toml", "[depends]", checked("by = \"gates.reviews\""), `by names gate "reviews", and there is no such gate with criteria`},
@@ -340,6 +342,7 @@ func TestCheckReportsMattersOfJudgementAndDoesNotRefuseThem(t *testing.T) {
 		{"article.toml", "[steps.done]", "[steps.spare]\ncommand = \"publish\"\npass = \"done\"\n\n[steps.done]", "nothing reaches step spare"},
 		{"article.toml", "gates = [\"facts\"]\npass = \"sign-off\"", `pass = "done"`, "at step draft reaches done with no gate"},
 		{"factory.toml", "[gates.vet]", "[gates.boss]\nperson = \"owner\"\n\n[gates.vet]", "gate boss: it asks owner and has no question, yes and no: satelle status shows the text of the change instead"},
+		{"delivery.toml", "[steps.pr]\ncommand = \"pr\"", "[steps.pr]\nperson = \"owner\"", "workflow delivery, step pr: it asks owner and has no question, yes and no: satelle status shows only that the work of the step asks"},
 	} {
 		notes, err := Check(loaded(t, edited(t, c.file, c.old, c.new)))
 		if err != nil || !strings.Contains(strings.Join(notes, "\n"), c.want) {
@@ -348,8 +351,9 @@ func TestCheckReportsMattersOfJudgementAndDoesNotRefuseThem(t *testing.T) {
 	}
 }
 
-func TestCheckRefusesWordsOfAGateThatCannotBeAsked(t *testing.T) {
+func TestCheckRefusesWordsThatCannotBeAsked(t *testing.T) {
 	const q, y, n = "question = \"May {item} change {files} of {title}?\"\n", "yes = \"It goes on.\"\n", "no = \"It goes back.\"\n"
+	const pr, asks, step = "[steps.pr]\ncommand = \"pr\"\n", "[steps.pr]\nperson = \"owner\"\n", "workflow delivery, step pr: "
 	for _, c := range []struct{ gate, words, want string }{
 		{"owner", q + y + n, ""},
 		{"vet", q + y + n, "gate vet: it has question, yes or no, and only a gate with a person asks in words"},
@@ -365,6 +369,23 @@ func TestCheckRefusesWordsOfAGateThatCannotBeAsked(t *testing.T) {
 		}
 		if got != c.want {
 			t.Errorf("gate %s with %q: %q, want %q", c.gate, c.words, got, c.want)
+		}
+	}
+	for _, c := range []struct{ step, want string }{
+		{asks + q + y + n, ""},
+		{pr + q + y + n, step + "it has question, yes or no, and only a step with a person asks in words"},
+		{asks + q, step + "question, yes and no are given together or not at all"},
+		{asks + y + n, step + "question, yes and no are given together or not at all"},
+		{asks + "question = \" \"\n" + y + n, step + "question is not one line of text"},
+		{asks + q + "yes = \"It goes on.\\nAnd more.\"\n" + n, step + "yes is not one line of text"},
+		{asks + q + y + "no = \"It goes to {step}.\"\n", step + "no holds {step}, and only {item}, {title} and {files} are filled in"},
+	} {
+		got := ""
+		if _, err := Check(loaded(t, edited(t, "delivery.toml", pr, c.step))); err != nil {
+			got = err.Error()
+		}
+		if got != c.want {
+			t.Errorf("%q: %q, want %q", c.step, got, c.want)
 		}
 	}
 }

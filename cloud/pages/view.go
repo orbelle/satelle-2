@@ -133,15 +133,19 @@ func (p *page) comes(r *http.Request) {
 	}
 }
 
-func listedIn(path, in string) string {
-	if in == "" || path == "" || len(in) > longIn {
-		return path
-	}
+func queried(path, name, value string) string {
 	sign := "?"
 	if strings.Contains(path, "?") {
 		sign = "&"
 	}
-	return path + sign + url.Values{inList: {in}}.Encode()
+	return path + sign + url.Values{name: {value}}.Encode()
+}
+
+func listedIn(path, in string) string {
+	if in == "" || path == "" || len(in) > longIn {
+		return path
+	}
+	return queried(path, inList, in)
 }
 
 func (p page) link(path string) string {
@@ -634,7 +638,7 @@ func (k *kept) judgedBy(it *engine.Item, e ledger.Event) *action {
 	}
 	for _, later := range k.log[it.ID] {
 		s := read(later)
-		if later.Sequence <= e.Sequence || later.Operation != engine.OpFinished || s.Gate != of.Gate || s.Part != of.Part {
+		if later.Sequence <= e.Sequence || later.Operation != engine.OpFinished || s.Gate != of.Gate || s.Part != of.Part || s.Visit != of.Visit {
 			continue
 		}
 		answer := engine.ReplyNo

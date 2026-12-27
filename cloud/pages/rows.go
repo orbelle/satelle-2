@@ -511,14 +511,3 @@ func scaled(n, top int) int {
 	}
 	return max(n*lights/top, 1)
 }
-
-func spread(all []load) {
-	highest, total := 0, 0
-	for _, l := range all {
-		highest, total = max(highest, l.Items), total+l.Items
-	}
-	for i, l := range all {
-		all[i].Bar = strings.Repeat(light, scaled(l.Items, highest))
-		all[i].Most = l.Items >= 2 && l.Items > total-l.Items
-	}
-}

@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -34,6 +36,7 @@ type kept struct {
 	judges  map[string]map[string]judge
 	acts    map[string]ledger.Event
 	ways    map[string][]visit
+	stays   map[string][]stay
 	status  status
 	known   offers
 	now     map[string][]line
@@ -90,7 +93,7 @@ type check struct {
 type said struct {
 	Kind                                                                                                        engine.Kind
 	Gate, Command, Agent, Family, To, Verdict, Reason, Rule, Worker, Machine, Cause, Workflow, Version, Who, By string
-	Part                                                                                                        int
+	Part, Visit                                                                                                 int
 	Full, Withdrawn                                                                                             bool
 	ForMessage                                                                                                  uint64
 	Stood                                                                                                       *engine.Stood
@@ -105,8 +108,13 @@ type visit struct {
 	Hand    bool
 }
 
+type stay struct {
+	step string
+	at   time.Time
+}
+
 func newKept(id, name string) *kept {
-	k := &kept{id: id, name: name, runs: map[string][]string{}, figures: map[int]map[string]*record{}, took: map[string][]string{}, named: map[uint64]bool{}, proofs: map[string][]engine.Breach{}, log: map[string][]ledger.Event{}, judges: map[string]map[string]judge{}, acts: map[string]ledger.Event{}, ways: map[string][]visit{}, troubles: map[uint64]*trouble{}}
+	k := &kept{id: id, name: name, runs: map[string][]string{}, figures: map[int]map[string]*record{}, took: map[string][]string{}, named: map[uint64]bool{}, proofs: map[string][]engine.Breach{}, log: map[string][]ledger.Event{}, judges: map[string]map[string]judge{}, acts: map[string]ledger.Event{}, ways: map[string][]visit{}, stays: map[string][]stay{}, troubles: map[uint64]*trouble{}}
 	k.book, _ = engine.Open(k, "", time.Now)
 	return k
 }
@@ -304,10 +312,12 @@ func (k *kept) take(e ledger.Event) error {
 			}
 		}
 		k.visits(e, was, it)
+		k.stands(e, it)
 		k.ruled(e, was)
 	}
 	for _, id := range taken(e) {
 		k.visits(e, engine.Item{}, k.state.Items[id])
+		k.stands(e, k.state.Items[id])
 	}
 	return nil
 }
@@ -339,6 +349,16 @@ func (k *kept) visits(e ledger.Event, was engine.Item, it *engine.Item) {
 		way[len(way)-1].Skipped = true
 	}
 	k.ways[it.ID] = append(way, visit{Step: it.Step, At: moment(e), Hand: byHand(e.Operation, s)})
+}
+
+func (k *kept) stands(e ledger.Event, it *engine.Item) {
+	step, all := it.Step, k.stays[it.ID]
+	if it.Ended || it.Paused != nil {
+		step = ""
+	}
+	if len(all) == 0 || all[len(all)-1].step != step {
+		k.stays[it.ID] = append(all, stay{step, moment(e)})
+	}
 }
 
 func byHand(operation string, s said) bool {
@@ -384,7 +404,7 @@ func (k *kept) judged(e ledger.Event) {
 		j.Who, j.At = s.Stood.By, s.Stood.At
 	case engine.OpFinished:
 		j.Who, j.At = e.Actor, moment(e)
-		if person := k.applied.Sets[k.state.Items[e.Subject].Version].Gates[s.Gate].Person; person != "" && k.applied.Answers(e, person) {
+		if k.applied.Answers(e, k.applied.Sets[k.state.Items[e.Subject].Version].Gates[s.Gate]) {
 			k.named[e.Sequence] = true
 		}
 		if j.asked.Kind != engine.KindPerson {
@@ -567,8 +587,20 @@ type load struct {
 	Over  int
 	Full  int
 	State string
-	Bar   string
-	Most  bool
+	Most  int
+	Mean  float64
+}
+
+func (l load) Average() string {
+	return strconv.FormatFloat(math.Round(l.Mean*10)/10, 'f', -1, 64)
+}
+
+func (l load) Filled() string { return l.share(float64(l.Items)) }
+
+func (l load) Mark() string { return l.share(l.Mean) }
+
+func (l load) share(items float64) string {
+	return fmt.Sprintf("%.2f%%", 100*items/float64(max(l.Most, 1)))
 }
 
 func (k *kept) summary(due []engine.Action) status {
@@ -645,10 +677,10 @@ func (k *kept) summary(due []engine.Action) status {
 	}
 	if set := k.applied.Sets[k.applied.Current]; set != nil {
 		s.Applied, s.Commit = cmp.Or(set.Source, k.applied.Current), set.Commit
+		now := time.Now()
 		for _, g := range set.Groups {
-			s.Load = append(s.Load, k.load(g))
+			s.Load = append(s.Load, k.load(g, now))
 		}
-		spread(s.Load)
 	}
 	return s
 }
@@ -684,7 +716,7 @@ func (s *status) open(it *engine.Item, open engine.Attempt) (shown bool) {
 	return true
 }
 
-func (k *kept) load(g engine.Group) load {
+func (k *kept) load(g engine.Group, now time.Time) load {
 	l := load{Group: g.Name, Busy: g.Busy, Over: g.Over, Full: cmp.Or(g.Over, g.Busy)}
 	for _, it := range k.state.Items {
 		if !it.Ended && it.Paused == nil && slices.Contains(g.Steps, it.Step) {
@@ -692,5 +724,41 @@ func (k *kept) load(g engine.Group) load {
 		}
 	}
 	l.State = l.level(l.Items)
+	l.Most, l.Mean = k.lastDay(g, now)
+	l.Most = max(l.Most, l.Items)
 	return l
+}
+
+func (k *kept) lastDay(g engine.Group, now time.Time) (most int, mean float64) {
+	type turn struct {
+		at time.Time
+		by int
+	}
+	var turns []turn
+	var held time.Duration
+	for _, all := range k.stays {
+		for i, s := range all {
+			if !slices.Contains(g.Steps, s.step) {
+				continue
+			}
+			from, to := s.at, now
+			if i+1 < len(all) && all[i+1].at.Before(now) {
+				to = all[i+1].at
+			}
+			if start := now.Add(-day); from.Before(start) {
+				from = start
+			}
+			if to.After(from) {
+				held += to.Sub(from)
+				turns = append(turns, turn{from, 1}, turn{to, -1})
+			}
+		}
+	}
+	slices.SortFunc(turns, func(a, b turn) int { return cmp.Or(a.at.Compare(b.at), cmp.Compare(a.by, b.by)) })
+	items := 0
+	for _, t := range turns {
+		items += t.by
+		most = max(most, items)
+	}
+	return most, float64(held) / float64(day)
 }
