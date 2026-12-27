@@ -73,9 +73,10 @@ func TestMachinesListsEachMachineWithItsAliasInARowThatOpens(t *testing.T) {
 	if got, want := words(between(body, "<thead>", "</thead>")), "Machine Alias Type Max stories Version Role Places Last seen"; got != want {
 		t.Errorf("the columns are %q, and not %q", got, want)
 	}
+	w.has("the opened machine without an alias", words(w.opened("machine-5")), "omarchy-ann-agents")
 	active := w.page(home)
 	for _, c := range []struct{ key, name, alias, does string }{
-		{"machine-4", "omarchy-ann-nuc", "home", "2.3.32 prime"}, {"machine-5", "omarchy-ann-agents", "agents", "2.3.32 own"}, {"machine-6", "omarchy-ann-shed", "—", "2.3.32 lead"},
+		{"machine-4", "omarchy-ann-nuc", "home", "2.3.32 prime"}, {"machine-5", "omarchy-ann-agents", "m5", "2.3.32 own"}, {"machine-6", "omarchy-ann-shed", "—", "2.3.32 lead"},
 		{"machine-7", "omarchy-ann-barn", "—", "2.3.32 lead"}, {"machine-8", "omarchy-ann-loft", "omarchy-ann-loft", "2.3.32 lead"}, {"machine-rem_comes", "rem_comes", "—", "— lead"},
 	} {
 		row := rowsOf(body)[c.key]

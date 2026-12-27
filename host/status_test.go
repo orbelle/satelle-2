@@ -438,6 +438,8 @@ func TestStatusNamesWhoRunsAndWhere(t *testing.T) {
 	says("not listed, with its full name on another one that has sent no short name", name, "")
 	joins(cloud.Host{ID: 1, Machine: name, This: true, Offer: json.RawMessage(`{"short":"desk"}`)}, cloud.Host{ID: 2, Machine: "elsewhere"})
 	says("listed", "desk", name+" (host 1)")
+	joins(cloud.Host{ID: 53, Machine: name, This: true}, cloud.Host{ID: 2, Machine: "elsewhere"})
+	says("listed without an alias", "m53", name+" (host 53)")
 }
 
 func TestAnItemThatWaitsLongForACommitNeedsAPersonAndNamesTheMachine(t *testing.T) {
@@ -487,9 +489,9 @@ func TestAnItemThatWaitsLongForACommitNeedsAPersonAndNamesTheMachine(t *testing.
 		there   bool
 	}{
 		{"sto_revised", 11 * time.Minute, revised, "nuc", false},
-		{"sto_finished", 11 * time.Minute, ended(false, nil), "attic", false},
-		{"sto_limited", 11 * time.Minute, ended(true, nil), "attic", false},
-		{"sto_asked", 11 * time.Minute, ended(false, &engine.Call{Kind: engine.CallDo, Title: "Approve it", Reason: "r", Steps: []string{"a"}}), "attic", false},
+		{"sto_finished", 11 * time.Minute, ended(false, nil), "m2", false},
+		{"sto_limited", 11 * time.Minute, ended(true, nil), "m2", false},
+		{"sto_asked", 11 * time.Minute, ended(false, &engine.Call{Kind: engine.CallDo, Title: "Approve it", Reason: "r", Steps: []string{"a"}}), "m2", false},
 		{"sto_recent", 9 * time.Minute, revised, "", false},
 		{"sto_there", 11 * time.Minute, revised, "", true},
 	}

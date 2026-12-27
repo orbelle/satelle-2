@@ -191,10 +191,11 @@ func TestTheLogNamesMachines(t *testing.T) {
 		text string
 		want []string
 	}{
-		"one":                  {said(nuc, checked(1, "nuc (host 1)")), []string{"machine.checked coder on nuc working"}},
+		"one":                  {said(nuc, checked(1, "nuc (host 1)")), []string{"machine.checked coder on m1 working"}},
+		"one with an alias":    {said([]cloud.Host{{ID: 1, Machine: "nuc", Offer: json.RawMessage(`{"short":"desk"}`)}}, checked(1, "nuc (host 1)")), []string{"on desk working"}},
 		"no server":            {said(nil, checked(1, "nuc")), []string{"machine.checked coder on nuc working"}},
-		"another of the name":  {said(append(nuc, cloud.Host{ID: 2, Machine: "nuc"}), checked(1, "nuc (host 1)")), []string{"on nuc (machine 1) working"}},
-		"another that is gone": {said(nuc, checked(1, "nuc (host 1)"), checked(2, "nuc (host 4)")), []string{"on nuc (machine 1) working", "on nuc (machine 4) working"}},
+		"another of the name":  {said(append(nuc, cloud.Host{ID: 2, Machine: "nuc"}), checked(1, "nuc (host 1)")), []string{"on m1 working"}},
+		"another that is gone": {said(nuc, checked(1, "nuc (host 1)"), checked(2, "nuc (host 4)")), []string{"on m1 working", "on nuc (machine 4) working"}},
 		"one that was removed": {said(nuc, ledger.Event{Sequence: 1, Actor: "ann", At: "2026-12-26T01:02:03Z", Operation: engine.OpRemoved, Evidence: `{"Worker":"host 4","Host":"attic (host 4)"}`}),
 			[]string{"ann", "2026-12-2", "machine.removed attic"}},
 		"the machines cannot be read": {said(nil, checked(1, "nuc (host 1)"), checked(2, "mac (host 2)")), []string{"on nuc working", "on mac working"}},

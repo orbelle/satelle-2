@@ -212,7 +212,9 @@ func calls(machine, given string) (h cloud.Host) {
 func short(t *testing.T, hosts []cloud.Host, want ...string) {
 	t.Helper()
 	for i := range hosts {
-		hosts[i].ID = int64(i + 1)
+		if hosts[i].ID == 0 {
+			hosts[i].ID = int64(i + 1)
+		}
 	}
 	shorts, seen := cloud.Shorts(hosts), map[string]bool{}
 	for i, h := range hosts {
@@ -221,32 +223,43 @@ func short(t *testing.T, hosts []cloud.Host, want ...string) {
 			t.Errorf("machine %d, %q, has the short name %q, and not %q", h.ID, h.Machine, got, want[i])
 		}
 		if seen[got] {
-			t.Errorf("AC5: two machines are called %q", got)
+			t.Errorf("two machines are called %q", got)
 		}
 		seen[got] = true
 	}
 }
 
-func TestAC4AShortNameLeavesOutWhatAllShare(t *testing.T) {
+func TestAMachineIsCalledByItsAliasOrElseByItsNumber(t *testing.T) {
 	t.Parallel()
-	home, agents := calls("omarchy-bobmcallan-home", ""), calls("omarchy-bobmcallan-agents", "")
-	short(t, []cloud.Host{home, agents}, "home", "agents")
-	short(t, []cloud.Host{home}, "home")
-	short(t, []cloud.Host{calls("nuc", "")}, "nuc")
-	short(t, []cloud.Host{calls("a", ""), calls("a-b", "")}, "a", "a-b")
-	short(t, []cloud.Host{home, calls("omarchy-bobmcallan-agents", "far")}, "home", "far")
-	short(t, []cloud.Host{home, agents, {}}, "home", "agents", "machine 3")
-	if got := cloud.Short("desk", []cloud.Host{home}); got != "desk" {
-		t.Errorf("AC4: a machine that is not listed is called %q", got)
+	box := calls("satelle-factory-box-three--dtqnpw443f-d5b99f", "")
+	box.ID = 53
+	short(t, []cloud.Host{box}, "m53")
+	short(t, []cloud.Host{calls("satelle-factory-home", ""), calls("satelle-factory-far", "far"), box, {}}, "m1", "far", "m53", "m4")
+	for _, c := range []struct {
+		host cloud.Host
+		want string
+	}{
+		{calls("omarchy-bobmcallan-home", ""), "home"},
+		{calls("nuc", ""), "nuc"},
+		{calls("omarchy-bobmcallan-home", "desk"), "desk"},
+	} {
+		if got := cloud.Shorts([]cloud.Host{c.host})[0]; got != c.want {
+			t.Errorf("%q, which is not connected, is called %q, and not %q", c.host.Machine, got, c.want)
+		}
+	}
+	if got := cloud.Short("desk", []cloud.Host{box}); got != "desk" {
+		t.Errorf("a machine that is not listed is called %q", got)
 	}
 }
 
-func TestAC5TwoMachinesNeverShareAShortName(t *testing.T) {
+func TestNoTwoMachinesAreShownWithTheSameName(t *testing.T) {
 	t.Parallel()
-	short(t, []cloud.Host{calls("a-one", "x"), calls("a-two", "x"), calls("a-three", "")}, "a-one", "a-two", "three")
-	short(t, []cloud.Host{calls("a-one", "two"), calls("a-two", "")}, "a-one", "a-two")
+	short(t, []cloud.Host{calls("a-one", "x"), calls("a-two", "x"), calls("a-three", "")}, "a-one", "a-two", "m3")
+	short(t, []cloud.Host{calls("a-one", "m2"), calls("a-two", "")}, "m2", "a-two")
+	short(t, []cloud.Host{calls("a-one", "a-two"), calls("a-two", "")}, "a-two", "m2")
 	short(t, []cloud.Host{calls("one", "x"), calls("two", "x"), calls("three", "one")}, "one", "two", "three")
-	short(t, []cloud.Host{calls("a-nuc", ""), calls("a-nuc", ""), calls("a-mac", "")}, "a-nuc (machine 1)", "a-nuc (machine 2)", "mac")
+	short(t, []cloud.Host{calls("nuc", ""), calls("nuc", ""), calls("mac", "")}, "m1", "m2", "m3")
+	short(t, []cloud.Host{calls("nuc", "m2"), calls("nuc", "")}, "m2", "nuc (machine 2)")
 }
 
 func TestAnActNamesAttachmentsOnlyWhereAPersonAddsThem(t *testing.T) {

@@ -319,12 +319,17 @@ func (s *shift) take(ctx context.Context) error {
 	if n.Prime && !n.Yield && b.Term == n.Term {
 		var kept []cloud.Lease
 		kept, unheard = f.unheard(everyone, n.Leases)
-		f.share.told(b, n.Leases, append(f.awaited(), kept...), func(id int64) string {
-			if !slices.ContainsFunc(everyone, func(h cloud.Host) bool { return h.ID == id }) {
-				return cloud.NameOf(j.Hosts, id)
+		who := func(id int64) string {
+			is := func(h cloud.Host) bool { return h.ID == id }
+			switch {
+			case slices.ContainsFunc(n.Hosts, is):
+				return cloud.Shorts(n.Hosts)[id]
+			case slices.ContainsFunc(everyone, is):
+				return cloud.NameOf(everyone, id)
 			}
-			return cloud.NameOf(everyone, id)
-		}, f.barring(everyone))
+			return cloud.NameOf(j.Hosts, id)
+		}
+		f.share.told(b, n.Leases, append(f.awaited(), kept...), who, f.barring(everyone, who))
 	}
 	f.share.keeps(unheard)
 	until := asked.Add(left)
@@ -620,7 +625,7 @@ func (f *Factory) record(hosts []cloud.Host) error {
 			if h.OfManager() {
 				results = resultsOf(h, a.File)
 			}
-			why := fmt.Sprintf("%d events of %s never reached the hub before another machine was prime, and they are kept there in %s", a.Events, cloud.NameOf(hosts, h.ID), a.File)
+			why := fmt.Sprintf("%d events of %s never reached the hub before another machine was prime, and they are kept there in %s", a.Events, cloud.Short(h.Worker(), hosts), a.File)
 			if err := f.Book.Note(OpAside, "", setAside{cloud.NameOf(hosts, h.ID), a.File, a.Events, why, results}, satelle); err != nil {
 				return err
 			}

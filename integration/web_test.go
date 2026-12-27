@@ -169,6 +169,13 @@ func TestAnOperatorChangesHowMuchAMachineTakesOnTheWebAndAtATerminal(t *testing.
 		return shown(regexp.MustCompile(`(?s)<td class="` + class + `".*?</td>`).FindString(w.open("/f/trial/machines")))
 	}
 	most := func() string { return cell("most") }
+	made := strings.Replace(row, "machine-", "m", 1)
+	if said := cell("alias"); said != made {
+		t.Errorf("the machine has the alias %q, and not %q", said, made)
+	}
+	if said := shown(w.item(at).Body); !strings.Contains(said, name) {
+		t.Errorf("the opened machine does not say its full name %s:\n%s", name, said)
+	}
 	set := func() string { return m.ok("setting", "--machine", name) }
 
 	done := w.carriedOut(change(url.Values{"set.max_stories": {"7"}, "reason": {"it has room"}}))
@@ -179,7 +186,7 @@ func TestAnOperatorChangesHowMuchAMachineTakesOnTheWebAndAtATerminal(t *testing.
 		t.Errorf("the line of the machine says %q, and satelle setting:\n%s", most(), said)
 	}
 
-	m.ok("setting", "max_stories=-1", "--machine", name, "the load knows better")
+	m.ok("setting", "max_stories=-1", "--machine", made, "the load knows better")
 	w.await("the page shows that the load decides", func() bool { return most() == "dynamic" })
 	m.ok("setting", "max_stories=5", "--machine", name, "I work at it")
 	w.await("the page shows what was changed at the terminal", func() bool { return most() == "5" })

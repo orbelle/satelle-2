@@ -174,6 +174,23 @@ func TestTheOldSettingsOfAMachineAreRefusedAndOnlyTheLogStillShowsThem(t *testin
 	}
 }
 
+func TestAMachineThatJoinedBeforeIsCalledByItsNumberInStatusSettingAndLog(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	const full = "satelle-factory-box-three--dtqnpw443f-d5b99f"
+	w.write(w.path("runtime/joined.json"), `{"Server":"`+nowhere+`","Name":"trial","Hosts":[{"id":53,"machine":"`+full+`","this":true,"prime":true,"offer":{"items":4}}]}`)
+	w.ok("setting", "max_stories=2", "--machine", "m53", "it is hot")
+	for _, c := range []struct{ said, want string }{
+		{w.ok("setting", "--machine", "m53"), `(?m)^ *max_stories +on ` + full + ` +2 +.*: it is hot$`},
+		{w.ok("status"), `(?m)^ *` + full + ` +m53 `},
+		{w.ok("log"), `running\.set max_stories on m53 from not set to 2 `},
+	} {
+		if !regexp.MustCompile(c.want).MatchString(c.said) {
+			t.Errorf("nothing says %q:\n%s", c.want, c.said)
+		}
+	}
+}
+
 func TestACommitSetsTheLimitOfARemoteAndSettingSaysWhereItComesFrom(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)

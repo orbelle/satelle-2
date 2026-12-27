@@ -57,12 +57,12 @@ func TestStatusShowsEachMachineAndThenEachAgentWithWhatItCanDo(t *testing.T) {
 	body := w.page(standing)
 	w.equal("the lists", headsOf(body), "Machines 2", "Agents 4")
 	w.equal("the rows", entriesOf(body), "machine-4", "machine-7", "agent-grumbler", "agent-scribe", "agent-critic", "agent-spare")
-	w.dotted("machine-4", "tone-running seen", "nuc 2.3.32 prime █ ░░░░░ 1 / 6 2h 10m")
-	w.dotted("machine-7", "tone-running seen", "attic 2.3.32 lead ░░ 0 / 2 3h 4m")
-	w.dotted("agent-scribe", "tone-running works", "scribe works nuc , attic quill goose")
-	w.dotted("agent-critic", "tone-waiting works on some", "critic works on some nuc , attic quill goose")
-	w.dotted("agent-spare", "tone-parked not checked yet", "spare not checked yet nuc , attic quill goose")
-	if got, want := words(w.line(standing, "agent-grumbler")), "grumbler at its limit until "+until.UTC().Format("2 Jan 15:04")+" UTC nuc , attic quill goose"; got != want {
+	w.dotted("machine-4", "tone-running seen", "m4 2.3.32 prime █ ░░░░░ 1 / 6 2h 10m")
+	w.dotted("machine-7", "tone-running seen", "m7 2.3.32 lead ░░ 0 / 2 3h 4m")
+	w.dotted("agent-scribe", "tone-running works", "scribe works m4 , m7 quill goose")
+	w.dotted("agent-critic", "tone-waiting works on some", "critic works on some m4 , m7 quill goose")
+	w.dotted("agent-spare", "tone-parked not checked yet", "spare not checked yet m4 , m7 quill goose")
+	if got, want := words(w.line(standing, "agent-grumbler")), "grumbler at its limit until "+until.UTC().Format("2 Jan 15:04")+" UTC m4 , m7 quill goose"; got != want {
 		t.Errorf("an agent at its limit says %q, and not %q", got, want)
 	}
 	if strings.Contains(between(body, `<div class="entries">`, `<nav class="labels"`), `method="post"`) {
@@ -164,7 +164,7 @@ func TestWhatIsNotSeenOrCannotWorkStandsFirstOnStatusWithItsMark(t *testing.T) {
 		second.Agents = []cloud.Agent{spare, agent("scribe", "", cloud.Working)}
 		w.source.hosts = []cloud.Host{first, second}
 		w.equal(c.when+" on one of two machines", entriesOf(w.page(standing)), "machine-4", "machine-5", "agent-spare", "agent-scribe")
-		w.has(c.when+" on one of two machines", words(w.line(standing, "agent-scribe")), "scribe works on some home , nuc")
+		w.has(c.when+" on one of two machines", words(w.line(standing, "agent-scribe")), "scribe works on some m4 , m5")
 	}
 }
 

@@ -791,7 +791,8 @@ count and its state. Its table has a line for each machine: Machine, Alias, Type
 Version, Role, Places and Last seen. Type is `balanced` or `dedicated`. Max stories is how many it takes at most, or `dynamic`
 where its load decides. Both are the values in force, wherever they were changed, and a dash for a machine that has not
 joined yet, and until the prime has taken over the values of the files. The role is `prime`, or what the machine does. The alias is the word behind the @ in names such as
-`code@home`, and a machine without one has a dash there. A click on a line, or Enter on its name, opens the machine
+`code@home`: the alias that the factory gives the machine, or else `m` and its number in the factory, as in `m53`. A dash
+stands there only where a machine is shown with its full name, and for a remote that has not joined yet. A click on a line, or Enter on its name, opens the machine
 with its two [running settings](#change-how-much-runs), max stories and the type: the value in force, where it comes
 from, which is this machine, every machine, `machines.toml`, what the machine said when it joined or the usual value, and
 who set it, when and why. Where the load decides and `machines.toml` has a number, the view says `dynamic up to 6`. They

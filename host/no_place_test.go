@@ -26,10 +26,10 @@ func TestAStepThatNeedsNoPlaceRunsOnAFullMachineAndItsItemThenWaitsForOne(t *tes
 	fl.bothWork()
 	a := fl.hosts[0]
 	a.raise("sto_3")
-	a.lists("sto_3", func(s Status) []Line { return s.Places }, "(machine 1): this machine works on 1 of 1 items")
+	a.lists("sto_3", func(s Status) []Line { return s.Places }, "m1: this machine works on 1 of 1 items")
 	must(t, a.Book.Create("sto_4", engine.Created{Title: "quick", Repository: "child", Category: "quick"}, ann))
 	a.until("the step is done", func() bool { return exists(filepath.Join(fl.stage, "applied")) })
-	a.lists("sto_4", func(s Status) []Line { return s.Places }, "(machine 1): this machine works on 1 of 1 items", "(machine 2): it works on 1 of 1 items")
+	a.lists("sto_4", func(s Status) []Line { return s.Places }, "m1: this machine works on 1 of 1 items", "m2: it works on 1 of 1 items")
 	if one, two := a.runs("sto_1"), a.runs("sto_2"); one != "host 1" || two != "host 2" {
 		t.Errorf("the long stories run on %q and %q", one, two)
 	}
@@ -111,7 +111,7 @@ func TestAMachineRunsOneStepWithoutAPlaceAtATime(t *testing.T) {
 	fl.bothWork()
 	a := fl.hosts[0]
 	a.raise("sto_3")
-	a.waits("sto_3", "(machine 1): "+alreadyQuick("sto_1"), "(machine 2): "+alreadyQuick("sto_2"))
+	a.waits("sto_3", "m1: "+alreadyQuick("sto_1"), "m2: "+alreadyQuick("sto_2"))
 	if begun := a.did("sto_3", engine.OpStarted); len(begun) != 0 {
 		t.Errorf("a third one is begun beside the others: %+v", begun)
 	}

@@ -180,7 +180,7 @@ func TestEveryListUsesTheRowsOfTheStoriesAC1(t *testing.T) {
 			w.viewed(path, key)
 		}
 	}
-	w.equal("AC1: a closed run", []string{w.ageless("AC1: a closed run", w.line(home, "s-sto_6"))}, "sto_6 idea worthy @ nuc Epic")
+	w.equal("AC1: a closed run", []string{w.ageless("AC1: a closed run", w.line(home, "s-sto_6"))}, "sto_6 idea worthy @ m4 Epic")
 	w.has("AC1: an open run", w.opened("s-sto_6"), "Runs now gate worthy: weigh", "step :idea 1 of 4 next :inking", "Next waits for gate worthy", "Machine nuc, since 20", "Tags workflow :essay")
 	w.equal("AC1: a closed wait", []string{w.ageless("AC1: a closed wait", w.line(home+"start/idea", "s-sto_5"))}, "sto_5 idea backlog Untouched haiku")
 	w.has("AC1: an open wait", w.openedAt(home+"start/idea", "s-sto_5"), "Why it waits gate worthy has no result that stands for this revision", "Next waits for gate worthy")
@@ -250,8 +250,8 @@ func TestAMachineIsShortClosedAndWholeOpenAC2(t *testing.T) {
 		cloud.Host{ID: 13, Machine: "desk", Principal: "bo", Does: staff.Own, Chose: staff.Work, Serves: true, Offer: offers("2.3.32", "0123abcd", 2, 2, "")},
 		cloud.Host{ID: 14, Machine: "pad", Principal: "cy", Does: staff.Watch, Serves: true, Offer: offers("2.3.32", "0123abcd", 2, 2, "")})
 	for key, want := range map[string]string{
-		"machine-4": "lacks something nuc 2.3.32 prime █ ░░░░░ 1 / 6 2h 10m", "machine-7": "attic 2.3.32 lead ░░ 0 / 2 3h 4m", "machine-9": "not serving shed — lead — —", "machine-12": "loft — lead — —",
-		"machine-13": "desk 2.3.32 own ░░ 0 / 2 —", "machine-14": "pad 2.3.32 watch — —",
+		"machine-4": "lacks something m4 2.3.32 prime █ ░░░░░ 1 / 6 2h 10m", "machine-7": "m7 2.3.32 lead ░░ 0 / 2 3h 4m", "machine-9": "not serving m9 — lead — —", "machine-12": "m12 — lead — —",
+		"machine-13": "m13 2.3.32 own ░░ 0 / 2 —", "machine-14": "m14 2.3.32 watch — —",
 	} {
 		if got := w.closed(key); got != want {
 			t.Errorf("AC2: the closed row says %q, and not %q", got, want)
@@ -321,12 +321,12 @@ func TestAMachineThatDoesNotServeShowsNoPlacesOfAnOldOfferAC2(t *testing.T) {
 		offer        json.RawMessage
 		closed, load string
 	}{
-		{true, false, throttled, "attic 2.3.32 lead ░░░░░░ 0 / 6 3h 4m", "Places takes 2 of 6 Load cpu use 93.5%"},
-		{false, false, throttled, "not serving attic 2.3.32 lead — 3h 4m", "Load not reported"},
-		{true, true, throttled, "no answer attic 2.3.32 lead — 3h 4m", "Load not reported"},
-		{false, true, throttled, "no answer attic 2.3.32 lead — 3h 4m", "Load not reported"},
-		{false, false, json.RawMessage(`{"items":3}`), "not serving attic — lead — 3h 4m", "Load not reported"},
-		{true, true, json.RawMessage(`{"items":3}`), "no answer attic — lead — 3h 4m", "Load not reported"},
+		{true, false, throttled, "m7 2.3.32 lead ░░░░░░ 0 / 6 3h 4m", "Places takes 2 of 6 Load cpu use 93.5%"},
+		{false, false, throttled, "not serving m7 2.3.32 lead — 3h 4m", "Load not reported"},
+		{true, true, throttled, "no answer m7 2.3.32 lead — 3h 4m", "Load not reported"},
+		{false, true, throttled, "no answer m7 2.3.32 lead — 3h 4m", "Load not reported"},
+		{false, false, json.RawMessage(`{"items":3}`), "not serving m7 — lead — 3h 4m", "Load not reported"},
+		{true, true, json.RawMessage(`{"items":3}`), "no answer m7 — lead — 3h 4m", "Load not reported"},
 	} {
 		h := &w.source.hosts[1]
 		h.Serves, h.Gone, h.Offer = c.serves, c.gone, c.offer
@@ -341,7 +341,7 @@ func TestAMachineThatCannotWorkSaysSoAndWhyAC2(t *testing.T) {
 	t.Parallel()
 	w := busy(t)
 	w.source.hosts[1].Serves, w.source.hosts[1].Offer = false, json.RawMessage(`{"items":0,"cannot":"the commit is away"}`)
-	if got, want := w.closed("machine-7"), "cannot work attic — lead — 3h 4m"; got != want {
+	if got, want := w.closed("machine-7"), "cannot work m7 — lead — 3h 4m"; got != want {
 		t.Errorf("AC2: the closed row says %q, and not %q", got, want)
 	}
 	open := w.opened("machine-7")
@@ -475,12 +475,12 @@ func TestAC6ThePageShowsTheLevelBesideTheModel(t *testing.T) {
 	}
 	w.source.hosts = []cloud.Host{at(4, "nuc", "high", cloud.Working, time.Time{}), at(5, "attic", "", cloud.Working, time.Time{}),
 		at(6, "shed", "low", cloud.Working, time.Time{}), at(7, "barn", "low", cloud.AtLimit, now.Add(time.Hour))}
-	if got, want := w.closed("agent-scribe"), "scribe works on some nuc , attic , shed , barn quill goose"; got != want {
+	if got, want := w.closed("agent-scribe"), "scribe works on some m4 , m5 , m6 , m7 quill goose"; got != want {
 		t.Errorf("AC6: the closed row says %q, and not %q", got, want)
 	}
 	w.has("AC6: the open row", w.opened("agent-scribe"), "Effort high", "nuc works, checked", "attic works, checked", "shed not checked lately, checked", "barn at its limit until")
 	w.source.hosts[0].Agents[0].Effort = ""
-	if got, want := w.closed("agent-scribe"), "scribe works on some nuc , attic , shed , barn quill goose"; got != want {
+	if got, want := w.closed("agent-scribe"), "scribe works on some m4 , m5 , m6 , m7 quill goose"; got != want {
 		t.Errorf("AC6: with no level the closed row says %q, and not %q", got, want)
 	}
 	open := w.opened("agent-scribe")
@@ -518,7 +518,7 @@ func TestThePageSaysMachineAndFallbackAC5(t *testing.T) {
 			t.Errorf("AC5: %s says %q: %s", path, m, text)
 		}
 	}
-	w.shows(home, "Machines", "worthy @ nuc (machine 4)")
+	w.shows(home, "Machines", "worthy @ m4")
 	w.hides(home+"agents?open=agent-lone", "Fallback")
 	w.shows(home+"machines", "nuc (machine 4)", "nuc (machine 9)")
 	w.hides(home+"machines", "attic (")
@@ -697,11 +697,12 @@ func TestAC6TheFullNameStandsBesideTheShortOne(t *testing.T) {
 	w := busy(t)
 	w.source.hosts[0].Machine, w.source.hosts[1].Machine = "ann-nuc", "ann-attic"
 	w.has("AC6: a machine", w.opened("machine-4"), "Name ann-nuc")
+	w.has("the closed machine", w.closed("machine-4"), "m4 2.3.32 prime")
 	w.has("AC6: an opened run", w.opened("s-sto_6"), "Machine ann-nuc")
 	if body := w.page(listed + "/sto_6"); !strings.Contains(body, `title="ann-nuc"`) {
 		t.Errorf("AC6: the page of the story does not have the full name on hover:\n%s", body)
 	}
-	w.source.hosts[0].Machine = "nuc"
+	w.source.hosts[0].Machine, w.source.hosts[0].Offer = "nuc", json.RawMessage(`{"short":"nuc"}`)
 	if text := w.opened("machine-4"); strings.Contains(text, "Name") {
 		t.Errorf("AC6: a name that is short is there twice: %s", text)
 	}

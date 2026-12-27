@@ -203,7 +203,7 @@ func TestTheNumberOfEachMachineComesFromItsLoad(t *testing.T) {
 		t.Errorf("AC2: two machines that take 3 and 1 make %+v", p)
 	}
 	hosts[1].Serves = false
-	if p := w.pace(); p.Number != 3 || p.By != engine.ByLoad || !strings.Contains(p.Reason, "nuc takes 3 of at most 4") {
+	if p := w.pace(); p.Number != 3 || p.By != engine.ByLoad || !strings.Contains(p.Reason, "m1 takes 3 of at most 4") {
 		t.Errorf("AC2: a machine that does not serve counts: %+v", p)
 	}
 }
@@ -234,7 +234,7 @@ func TestWithoutAHardLimitTheMachinesThatServeMakeTheNumber(t *testing.T) {
 		}
 	}
 	w.threeMachines(2, offer{Items: 2, Load: &cloud.Load{Number: 2, Most: 3, Why: "it is hot"}}, home)
-	is("with one that takes fewer for its load", engine.Pace{Number: 5, Limit: 6, Reach: 8, By: engine.ByLoad, Reason: "work takes 2 of at most 3, it is hot"})
+	is("with one that takes fewer for its load", engine.Pace{Number: 5, Limit: 6, Reach: 8, By: engine.ByLoad, Reason: "m2 takes 2 of at most 3, it is hot"})
 	w.threeMachines(2, offer{Items: 3}, home)
 	is("with 2, 3 and 1 places", engine.Pace{Number: 6, Limit: 6, Reach: 8, By: engine.ByMachines})
 
@@ -408,7 +408,7 @@ func TestReadyWorkStartsOnTheMachineWithRoomWhileAnotherHasMoreThanItMayTake(t *
 		}
 		return p.Reason
 	}
-	if why := says(4, 6); !strings.Contains(why, "nuc takes 1 of at most 24 and works on 3, it is hot") {
+	if why := says(4, 6); !strings.Contains(why, "m1 takes 1 of at most 24 and works on 3, it is hot") {
 		t.Errorf("status does not name the machine that has too many: %s", why)
 	}
 	goes("sto_5", "host 3")

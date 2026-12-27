@@ -91,7 +91,7 @@ func TestWorkOfAnAgentThatIsNotSignedInGoesOnlyWhereItsFallbackMayDoIt(t *testin
 		author, err := w.authorAt(t.Context(), c.work, who, before)
 		must(t, err)
 		if stands := c.agent != c.work.Agent; author.Agent != c.agent || (author.For == c.work.Agent) != stands || author.Session != before.Session ||
-			strings.Contains(author.Reason, "agent coder is not signed in on box-2: "+out) != stands {
+			strings.Contains(author.Reason, "agent coder is not signed in on m2: "+out) != stands {
 			t.Errorf("%s: it is done by %+v", name, author)
 		}
 		if c.third.Items == 0 {

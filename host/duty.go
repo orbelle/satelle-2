@@ -66,12 +66,12 @@ type loan struct {
 
 func loanOf(l cloud.Lease) loan { return loan{l.Event, l.Turn == checked, l.Host} }
 
-func (f *Factory) barring(hosts []cloud.Host) func(cloud.Lease) string {
+func (f *Factory) barring(hosts []cloud.Host, who func(int64) string) func(cloud.Lease) string {
 	why := map[loan]string{}
 	for _, a := range f.Book.Begun(func(engine.Action) bool { return true }) {
 		for _, h := range hosts {
 			if said := f.barred(h, a); said != "" {
-				why[loan{a.Event(), a.Kind == engine.KindCheck, h.ID}] = cloud.NameOf(hosts, h.ID) + " may not go on with it: " + said
+				why[loan{a.Event(), a.Kind == engine.KindCheck, h.ID}] = who(h.ID) + " may not go on with it: " + said
 			}
 		}
 	}

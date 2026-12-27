@@ -95,7 +95,7 @@ func TestTheLiveViewCountsThePlacesTakenOnEachMachine(t *testing.T) {
 	must(t, w.Book.Create("sto_quick", engine.Created{Title: "quick", Repository: "child", Workflow: "small"}, ann))
 	w.begin("sto_quick", worker)
 	l := w.lives(w.liveView())
-	if want := []Taken{{"desk", 1, 2, "", "lead"}, {"nuc", 1, 3, "ann", "lead"}, {"attic", 0, 0, "bo", "own"}, {"pad", 0, 0, "bo", "watch"}}; !slices.Equal(l.Machines, want) {
+	if want := []Taken{{"desk", 1, 2, "", "lead"}, {"nuc", 1, 3, "ann", "lead"}, {"m3", 0, 0, "bo", "own"}, {"m4", 0, 0, "bo", "watch"}}; !slices.Equal(l.Machines, want) {
 		t.Errorf("the places are %+v, and not %+v", l.Machines, want)
 	}
 	if !l.Serving || l.Serves != "satelle 2.9.1" {

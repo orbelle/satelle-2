@@ -410,7 +410,7 @@ func TestAPrimeThatIsCutOffStartsNothingNewAndNothingItDidIsDroppedWithoutAWord(
 	a.until("both hold one ledger", func() bool { return slices.Equal(a.events0(), b.events0()) && a.ended("sto_3") })
 	time.Sleep(6 * time.Second)
 	files, _ := filepath.Glob(a.runtime(asideFile + "*"))
-	if len(files) != 1 || len(said) != 1 || said[0].File != files[0] || said[0].Events != len(lost) || !strings.Contains(said[0].Host, "(machine 1)") {
+	if len(files) != 1 || len(said) != 1 || said[0].File != files[0] || said[0].Events != len(lost) || !strings.Contains(said[0].Host, "(machine 1)") || !strings.Contains(said[0].Reason, "events of m1 never reached") {
 		t.Fatalf("AC5: %d events were lost, the files are %v, and the ledger says %+v", len(lost), files, said)
 	}
 	if n := strings.Count(strings.Join(operations(b.events0(), ""), " "), OpAside); n != 1 {

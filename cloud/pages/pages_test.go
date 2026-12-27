@@ -909,11 +909,11 @@ func TestAC1TheStoryPageNamesTheMachine(t *testing.T) {
 		w.startsAt(id, "host 7", c.name, engine.Actor{Name: "satelle", Kind: ledger.KindSatelle, Place: c.place})
 		events := w.source.events["fac_1"]
 		page := fmt.Sprintf("/f/fac_1/stories/%s?event=%d", id, events[len(events)-1].Sequence)
-		if body := w.page(page); !strings.Contains(words(body), "Runs now gate worthy: weigh Checks 0 of 1 passed, worthy waits for the command weigh Next waits for gate worthy Who worthy @ attic Machine attic, since") || !strings.Contains(body, "<dt>Machine</dt><dd>attic</dd>") || strings.Contains(body, "<dt>Host</dt>") {
+		if body := w.page(page); !strings.Contains(words(body), "Runs now gate worthy: weigh Checks 0 of 1 passed, worthy waits for the command weigh Next waits for gate worthy Who worthy @ m7 Machine attic, since") || !strings.Contains(body, "<dt>Machine</dt><dd>attic</dd>") || strings.Contains(body, "<dt>Host</dt>") {
 			t.Errorf("AC1: the page of %s says\n%s", id, body)
 		}
 		w.source.hosts = both
-		w.shows(page, "Who worthy @ attic (machine 7) Machine attic (machine 7), since", "Machine attic (machine 7) Hash")
+		w.shows(page, "Who worthy @ m7 Machine attic (machine 7), since", "Machine attic (machine 7) Hash")
 		w.source.hosts = nil
 		w.shows(page, "Who worthy @ "+c.was+" Machine "+c.was+", since", "Machine "+c.gone+" Hash")
 	}
@@ -991,7 +991,7 @@ func TestAC3TheStoryPageShowsWhoWorksAndWhere(t *testing.T) {
 	a := w.next("sto_1")
 	w.must(w.book.Do(a, machine, "host 4"))
 	path := "/f/fac_1/stories/sto_1"
-	if said := atWork(w.page(path)); !strings.HasPrefix(said, "Runs now step inking") || !strings.Contains(said, "Who scribe @ nuc Machine ann-nuc, since") {
+	if said := atWork(w.page(path)); !strings.HasPrefix(said, "Runs now step inking") || !strings.Contains(said, "Who scribe @ m4 Machine ann-nuc, since") {
 		t.Errorf("AC3: the page of a story that is worked on says %q", said)
 	}
 	w.finish(a, engine.Passed, "", machine)
@@ -999,7 +999,7 @@ func TestAC3TheStoryPageShowsWhoWorksAndWhere(t *testing.T) {
 		w.must(w.book.Do(w.next("sto_1"), machine, place))
 	}
 	said := atWork(w.page(path))
-	for _, want := range []string{"Runs now gate critic; gate rhyme", "Who grumbler @ nuc , rhyme @ attic", "Machine ann-nuc, since", "Machine ann-attic, since"} {
+	for _, want := range []string{"Runs now gate critic; gate rhyme", "Who grumbler @ m4 , rhyme @ m7", "Machine ann-nuc, since", "Machine ann-attic, since"} {
 		if !strings.Contains(said, want) {
 			t.Errorf("AC3: with two at work the page does not say %q: %q", want, said)
 		}
