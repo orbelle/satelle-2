@@ -3,6 +3,7 @@ package pages_test
 import (
 	"fmt"
 	"html"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -76,6 +77,9 @@ func TestAnOpenedItemHasTheButtonsOfItsTypeForWhoeverHasTheForms(t *testing.T) {
 		if !slices.Equal(row, c.row) || !slices.Equal(menu, c.menu) {
 			t.Errorf("%s has the buttons %q and the menu %q, and not %q and %q", c.path, row, menu, c.row, c.menu)
 		}
+		if strings.Contains(body, "more-acts") != (len(c.menu) != 0) {
+			t.Errorf("%s has a menu with nothing in it, or none for %q", c.path, c.menu)
+		}
 		for name, to := range leads {
 			page, id, _ := strings.Cut(to, "#")
 			if page != "" {
@@ -113,27 +117,32 @@ func TestAButtonOfAnItemLeadsToItsOpenFormByKeyboardWithoutScripts(t *testing.T)
 	base := originOf(c)
 	c.Scripts(false)
 	const at = "document.activeElement"
-	for _, path := range []string{listed + "/sto_mail", listed + "/sto_90", needs + "/sto_asks", given, home + "queues/monday", tasks + "/workflow-sweeping", home + "machines/machine-4", home + "slack/channel-C1"} {
-		row, menu, leads := toolsIn(w.page(path))
-		for _, name := range append(row, menu...) {
+	for _, i := range []struct {
+		path      string
+		row, menu []string
+	}{
+		{listed + "/sto_mail", []string{"Answer", "Message the orchestrator", "Write to whoever asked"}, []string{"Change it", "Contributors"}},
+		{listed + "/sto_90", []string{"Message the orchestrator", "Decline"}, []string{"Contributors"}},
+		{needs + "/sto_asks", []string{"Answer"}, nil},
+		{given, []string{"Take back"}, nil},
+		{home + "queues/monday", []string{"Start"}, nil},
+		{tasks + "/workflow-sweeping", []string{"Start", "Put on hold"}, nil},
+		{home + "machines/machine-4", []string{"Change the settings"}, []string{"Remove"}},
+		{home + "slack/channel-C1", []string{"Stop listening"}, nil},
+	} {
+		path := i.path
+		_, _, leads := toolsIn(w.page(path))
+		for _, name := range slices.Concat(i.row, i.menu) {
 			id := leads[name][strings.Index(leads[name], "#")+1:]
 			what := path + ", " + name
 			w.chosen(c, base, path, "light", 360)
-			if slices.Contains(menu, name) {
+			if slices.Contains(i.menu, name) {
 				w.tabs(c, what, at+".getAttribute('aria-label') === 'More'")
 				c.Press("Enter")
 				c.Wait("document.querySelector('#more-acts').matches(':popover-open')")
 				w.tabs(c, what, fmt.Sprintf("%s.closest('#more-acts') && %s.textContent === %q", at, at, name))
 			} else {
-				button := fmt.Sprintf(".to-items > [aria-label=%q]", name)
-				says := fmt.Sprintf("(s => s.content === JSON.stringify(%q) && s.position === 'absolute')(getComputedStyle(document.querySelector(%q), '::after'))", name, button)
-				c.Wait("!" + says)
-				c.Hover(button)
-				c.Wait(says)
-				c.Hover(".item-title")
-				c.Wait("!" + says)
-				w.tabs(c, what, fmt.Sprintf("%s.matches(%q)", at, button))
-				c.Wait(says)
+				w.tabs(c, what, fmt.Sprintf("%s.matches('.to-items > [aria-label=%q]')", at, name))
 			}
 			c.Press("Enter")
 			c.Wait(fmt.Sprintf(`document.readyState === 'complete' && location.hash === %q && (() => {
@@ -151,6 +160,66 @@ func TestAButtonOfAnItemLeadsToItsOpenFormByKeyboardWithoutScripts(t *testing.T)
 			if len(w.source.acts) != sent || len(w.source.removed) != 0 {
 				t.Fatalf("%s sent %+v and removed %v", what, w.source.acts[sent:], w.source.removed)
 			}
+		}
+	}
+}
+
+func TestAButtonOfAnItemLooksAsKeptAndSaysItsNameToThePointerTheKeyboardAndAScreenReader(t *testing.T) {
+	w, _ := kindsOfItem(t)
+	w.create("sto_mail", engine.Created{Title: "A lamp", Origin: engine.Origin{Source: cloud.Mail, Name: "eve"}})
+	_, err := w.book.Ask("sto_mail", errand, keeper)
+	w.must(err)
+	limit, _, _ := strings.Cut(w.itemOf(home, w.rowAt(atLimit)), "?")
+	c, _ := w.chromium(home)
+	base := originOf(c)
+	hide(c)
+	const back, more = "Back to the list", "More"
+	for _, i := range []struct {
+		path  string
+		names []string
+	}{
+		{listed + "/sto_mail", []string{back, "Answer", "Message the orchestrator", "Write to whoever asked", more}},
+		{listed + "/sto_90", []string{"Decline"}},
+		{home + "acts/" + w.last().ID, []string{"Take back"}},
+		{limit, []string{"Clear"}},
+		{home + "queues/monday", []string{"Start"}},
+		{tasks + "/workflow-sweeping", []string{"Put on hold"}},
+		{tasks + "/workflow-sweeping", []string{"Take off hold"}},
+		{home + "machines/machine-4", []string{"Change the settings"}},
+		{home + "slack/channel-C1", []string{"Stop listening"}},
+	} {
+		if i.names[0] == "Take off hold" {
+			w.must(w.book.HoldSchedule("dust", "no broom", keeper))
+		}
+		w.chosen(c, base, i.path, "light", 360)
+		c.Run(fmt.Sprintf(stilled, "light"), nil)
+		heard := c.Heard()
+		for _, name := range i.names {
+			what, role, other := i.path+", "+name, "link", back
+			if name == more {
+				role = "button"
+			}
+			if name == back {
+				other = more
+			}
+			if !slices.Contains(heard, browsertest.Heard{Role: role, Name: name}) {
+				t.Errorf("%s: a screen reader hears no %s of that name", what, role)
+			}
+			button := fmt.Sprintf(".to-items > [aria-label=%q]", name)
+			c.Hover(".item-title")
+			w.tabs(c, what, fmt.Sprintf("document.activeElement.matches(%q)", button))
+			byKeyboard, byPointer := filepath.Join(t.TempDir(), "keyboard.png"), filepath.Join(t.TempDir(), "pointer.png")
+			c.ShootOf(".item-title", byKeyboard)
+			c.Run(fmt.Sprintf("document.querySelector('.to-items > [aria-label=%q]').focus()", other), nil)
+			c.Hover(button)
+			c.Wait(fmt.Sprintf("document.querySelector(%q).matches(':hover')", button))
+			c.ShootOf(".item-title", byPointer)
+			if why := differs(pictured(t, byKeyboard), pictured(t, byPointer)); why != "" {
+				t.Errorf("%s: the name that the keyboard shows is not the one that the pointer shows: %s", what, why)
+			}
+			file := strings.ReplaceAll(strings.ToLower(name), " ", "-") + ".png"
+			w.looksAsKept(what, "button-"+file, func(to string) { c.ShootOf(button, to) })
+			w.looksAsKept("the name of "+what, "name-"+file, func(to string) { c.ShootOf(".item-title", to) })
 		}
 	}
 }

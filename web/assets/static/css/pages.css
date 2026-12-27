@@ -29,6 +29,7 @@ html { overflow-anchor: none; }
 .to-items > :is(a, button) { display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; min-width: 44px; min-height: 44px; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--ink); line-height: 1; cursor: pointer; }
 .to-items > :is(a, button):hover { border-color: var(--muted); filter: none; }
 .to-items > :is(a, button):is(:hover, :focus-visible)::after { content: attr(aria-label); position: absolute; top: calc(100% + var(--space-1)); left: 0; z-index: 1; box-sizing: border-box; max-width: 100%; padding: var(--space-1) var(--space-2); border-radius: 6px; background: var(--ink); color: var(--panel); font-size: var(--text-meta); line-height: 1.4; pointer-events: none; }
+.to-items:has(> :hover) > :not(:hover)::after { display: none; }
 .to-items .back { font-size: 1.25rem; }
 .to-items svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
 #more-acts { position: absolute; inset: 10rem auto auto var(--gutter); margin: 0; padding: var(--space-2) 0; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--ink); box-shadow: 0 8px 24px rgb(0 0 0 / 0.18); }
