@@ -177,6 +177,7 @@ func New(c Config, provider *oidc.RP, s *service.Service, held *store.Server, ma
 	machine("POST "+cloud.GitTokenPath, w.gitToken)
 	at(service.KindMachine, "POST "+cloud.RequestsPath, w.turns.gate(w.Machine(w.keyed(engine.RightAsk, w.post))))
 	at(service.KindMachine, "GET "+cloud.RequestsPath+"/{request}", w.turns.gate(w.Machine(w.keyed(engine.RightFollow, w.became))))
+	at(service.KindMachine, "GET "+cloud.ItemsPath+"{item}", w.turns.gate(w.Machine(w.item)))
 	if w.Slack != nil {
 		at(service.KindSlack, "POST "+cloud.SlackEventsPath, w.turns.gate(w.Machine(w.hears)))
 		shows(service.KindSlack, "GET "+cloud.SlackConnectedPath, w.signedIn(w.slackConnected))

@@ -237,7 +237,6 @@ type list struct {
 	Queues  []line
 	part
 	query url.Values
-	whole []hit
 	at    string
 	who   string
 }
@@ -507,7 +506,8 @@ func stories(k *kept, r *http.Request, who string) (string, any, bool) {
 	ended := found{tab: tab{Label: "Ended"}}
 	for _, id := range slices.Backward(k.state.Order) {
 		it := k.state.Items[id]
-		if !it.Ended || it.Run.Nothing() || failed[id] {
+		named := strings.EqualFold(id, l.Words)
+		if !it.Ended || it.Run.Nothing() && !named || failed[id] {
 			continue
 		}
 		e := placed{it: it}
@@ -520,28 +520,24 @@ func stories(k *kept, r *http.Request, who string) (string, any, bool) {
 		if !l.fits(p, e) {
 			continue
 		}
+		if every.Active && !named {
+			l.Hidden++
+		}
+		if !l.Ended && !named {
+			continue
+		}
 		ended.Count++
-		if every.Active && l.Ended {
+		if every.Active {
 			all = append(all, hit{e, len(groups)})
 		}
 	}
 	groups = append(groups, ended)
-	if every.Active {
-		l.Hidden = ended.Count
-	}
-	if l.Ended {
-		every.Count += ended.Count
-	}
+	every.Count += ended.Count
 	l.Tabs[0] = every
 	for _, held := range k.queues() {
 		if cloud.ViewAt(engine.InQueue, held.Queue) == l.Show {
 			l.Queues = []line{held}
 		}
-	}
-	l.whole = all
-	if len(l.Queues) != 0 {
-		e, _ := k.entry(queueKey(l.Queues[0].Queue))
-		l.whole = slices.Insert(slices.Clone(all), 0, hit{placed: e})
 	}
 	at := maps.Clone(l.query)
 	at.Set("page", q.Get("page"))

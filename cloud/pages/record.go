@@ -51,13 +51,32 @@ func (h *Pages) toActions(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, Address(f.ID)+atActions, http.StatusFound)
 }
 
+func sought(path, words string) string {
+	if words == "" {
+		return path
+	}
+	return queried(path, "q", words)
+}
+
+func (p page) Sought() string {
+	if l, ok := p.Content.(*list); ok {
+		return l.Words
+	}
+	words := p.query.Get("q")
+	if words == "" && p.within != nil {
+		words = p.within.query.Get("q")
+	}
+	return strings.TrimSpace(within(words, longest))
+}
+
 func (h *Pages) search(stories http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		id := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
+		words := strings.TrimSpace(r.URL.Query().Get("q"))
+		id := strings.ToLower(words)
 		if anIssue.MatchString(id) {
 			switch _, err := h.recorded(r, id); {
 			case err == nil:
-				http.Redirect(w, r, Address(r.PathValue("factory"))+atIssues+"/"+id, http.StatusFound)
+				http.Redirect(w, r, sought(Address(r.PathValue("factory"))+atIssues+"/"+id, words), http.StatusFound)
 				return
 			case !errors.Is(err, ErrNotFound):
 				h.site.Fault(w, r, err)
@@ -75,7 +94,7 @@ func (h *Pages) search(stories http.HandlerFunc) http.HandlerFunc {
 				return
 			}
 			if found {
-				http.Redirect(w, r, Address(r.PathValue("factory"))+demandAt(number), http.StatusFound)
+				http.Redirect(w, r, sought(Address(r.PathValue("factory"))+demandAt(number), words), http.StatusFound)
 				return
 			}
 		}

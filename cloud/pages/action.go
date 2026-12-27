@@ -79,7 +79,7 @@ func (k *kept) calls(it *engine.Item) (all []*engine.OpenCall) {
 		case open.Call != nil:
 			all = append(all, open.Call)
 		default:
-			all = append(all, wordless(it, open))
+			all = append(all, k.wordless(it, open))
 		}
 	}
 	slices.SortFunc(all, func(a, b *engine.OpenCall) int { return cmp.Compare(a.ID, b.ID) })
@@ -103,11 +103,8 @@ func (k *kept) asking(it *engine.Item, id uint64) *engine.OpenCall {
 	return nil
 }
 
-func wordless(it *engine.Item, open engine.Attempt) *engine.OpenCall {
-	l := personal(it, open)
-	what := engine.WorkOf(open.Gate)
-	return &engine.OpenCall{ID: l.Ask, Step: it.Step, For: engine.ForPerson, Call: engine.Call{Kind: engine.CallDecide, Title: l.What, Reason: l.Why,
-		Options: []engine.Option{{Title: engine.ReplyYes, Follows: capital(what) + " passes."}, {Title: engine.ReplyNo, Follows: capital(what) + " fails, for your reason."}}}}
+func (k *kept) wordless(it *engine.Item, open engine.Attempt) *engine.OpenCall {
+	return engine.Wordless(k.applied, k.state, time.Now(), it.ID, open)
 }
 
 func (k *kept) left(it *engine.Item) (open []*engine.OpenCall) {
@@ -563,6 +560,9 @@ func wished(e ledger.Event) (did, reason string) {
 	json.Unmarshal([]byte(e.Evidence), &said)
 	switch e.Operation {
 	case engine.OpWishTold:
+		if engine.IsNote(e) {
+			return fmt.Sprintf("note %d for the agent", e.Sequence), said.Text
+		}
 		return fmt.Sprintf("message %d to the orchestrator", e.Sequence), said.Text
 	case engine.OpWishDeclined:
 		return fmt.Sprintf("declined message %d", said.Message), said.Text + "; what else would be affected: " + said.Affects

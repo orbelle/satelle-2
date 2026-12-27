@@ -105,7 +105,7 @@ type Action struct {
 	Unlike      string     `json:",omitempty"`
 	Last        *LastYes   `json:"-"`
 	seq         uint64
-	crowded     bool
+	crowded     string
 
 	orchestrates bool
 }
@@ -487,7 +487,7 @@ func (v view) move(to, cause, reason, rule string, evidence []string) []Action {
 	note, err := v.joins(v.flow, to, v.it.Category, v.it.Tags)
 	if err != nil {
 		due := v.wait("%s", err)
-		due[0].crowded = true
+		due[0].crowded = to
 		return due
 	}
 	return v.goes(to, cause, noted(reason, note), rule, evidence)

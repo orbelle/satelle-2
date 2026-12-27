@@ -5,12 +5,15 @@ import (
 	"encoding/json"
 	"fmt"
 	"html"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
@@ -526,61 +529,136 @@ func TestThePageSaysMachineAndFallbackAC5(t *testing.T) {
 	w.shows(listed+"?open=sto_6", "Machine nuc (machine 4), since")
 }
 
-func TestTheBoxLoadShowsHowTheWorkIsSpreadOverTheGroups(t *testing.T) {
-	t.Parallel()
-	const most = ", most of the work"
-	hidden := regexp.MustCompile(`<span class="meter" aria-hidden="true"><span class="[^"]*">[^<]*</span></span>`)
-	bar := func(blocks int) string { return strings.Repeat("█", blocks) }
-	for _, c := range []struct {
-		attic, desk, press int
-		aside              bool
-		bars, says         [3]string
-	}{
-		{says: [3]string{"0", "0", "0"}},
-		{desk: 1, bars: [3]string{"", bar(1), ""}, says: [3]string{"0", "1", "0"}},
-		{desk: 2, bars: [3]string{"", bar(2), ""}, says: [3]string{"0", "2" + most, "0"}},
-		{attic: 2, desk: 2, bars: [3]string{bar(2), bar(2), ""}, says: [3]string{"2", "2", "0"}},
-		{attic: 1, desk: 2, press: 1, bars: [3]string{bar(1), bar(2), bar(1)}, says: [3]string{"1", "2", "1"}},
-		{attic: 1, desk: 3, press: 1, bars: [3]string{bar(1), bar(3), bar(1)}, says: [3]string{"1", "3" + most, "1"}},
-		{attic: 1, desk: 30, bars: [3]string{bar(1), bar(15), ""}, says: [3]string{"1", "30" + most, "0"}},
-		{attic: 2, desk: 30, press: 30, bars: [3]string{bar(1), bar(15), bar(15)}, says: [3]string{"2", "30", "30"}},
-		{desk: 1, press: 1, aside: true, bars: [3]string{"", bar(1), bar(1)}, says: [3]string{"0", "1", "1"}},
-	} {
-		w := newWorld(t)
-		put := func(group string, items int, to func(id string)) {
-			for i := range items {
-				id := fmt.Sprintf("sto_%s_%d", group, i)
-				w.create(id, engine.Created{})
-				to(id)
-			}
+func inGroups(limits [2]int, groups ...engine.Group) func(*engine.Set) {
+	return func(set *engine.Set) {
+		set.Groups = nil
+		for _, g := range groups {
+			g.Busy, g.Over = limits[0], limits[1]
+			set.Groups = append(set.Groups, g)
 		}
-		put("attic", c.attic, w.toLimbo)
-		put("desk", c.desk, func(string) {})
-		put("press", c.press, w.toInking)
-		if c.aside {
-			put("held", 2, func(id string) { w.must(w.book.Pause(id, "", time.Time{}, "no paper", keeper)) })
-			put("ended", 2, func(id string) { w.must(w.book.Move(id, "binned", "", "no", patron)) })
-		}
-		var shown, text []string
-		for i, group := range []string{"Attic", "Desk", "Press"} {
-			shown = append(shown, strings.Fields(group+" "+c.bars[i]+" "+c.says[i])...)
-			text = append(text, group, c.says[i])
-		}
-		for _, limits := range [][2]int{{0, 0}, {1, 2}} {
-			w.apply(func(set *engine.Set) {
-				group := func(name, step string) engine.Group {
-					return engine.Group{Name: name, Steps: []string{step}, Busy: limits[0], Over: limits[1]}
+	}
+}
+
+func TestTheBoxLoadShowsEachGroupAgainstItsOwnLastDay(t *testing.T) {
+	filled, marked := regexp.MustCompile(`<rect class="now"[^>]* width="([^"]+)"`), regexp.MustCompile(`<line class="average" x1="([^"]+)" x2="([^"]+)"`)
+	synctest.Test(t, func(t *testing.T) {
+		var w *world
+		var groups []engine.Group
+		shows := func(when string, want ...string) {
+			t.Helper()
+			for _, limits := range [][2]int{{0, 0}, {1, 2}} {
+				w.apply(inGroups(limits, groups...))
+				box := between(w.page(plants), "<h2>Load</h2>", "</section>")
+				var got, text []string
+				for _, line := range strings.Split(box, `<div class="load">`)[1:] {
+					mark := "none"
+					if m := marked.FindStringSubmatch(line); m != nil && m[1] == m[2] {
+						mark = m[1]
+					}
+					fill := filled.FindStringSubmatch(line)
+					if fill == nil {
+						t.Fatalf("%s: a group has no bar: %s", when, line)
+					}
+					got = append(got, words(line)+", "+fill[1]+", "+mark)
 				}
-				set.Groups = []engine.Group{group("Attic", "limbo"), group("Desk", "idea"), group("Press", "inking")}
-			})
-			box := between(w.page(plants), "<h2>Load</h2>", "</section>")
-			at := fmt.Sprintf("%d, %d and %d items with busy %d and over %d", c.attic, c.desk, c.press, limits[0], limits[1])
-			if got, want := words(box), strings.Join(shown, " "); got != want {
-				t.Errorf("%s are shown as %q, and not %q", at, got, want)
+				for _, line := range want {
+					numbers, _, _ := strings.Cut(line, ",")
+					text = append(text, numbers)
+				}
+				if !slices.Equal(got, want) {
+					t.Errorf("%s, with busy %d and over %d: the groups are %q, and not %q", when, limits[0], limits[1], got, want)
+				}
+				if got, want := words(box), strings.Join(text, " "); got != want {
+					t.Errorf("%s: the box reads %q, and not %q", when, got, want)
+				}
 			}
-			if got, want := words(hidden.ReplaceAllString(box, "")), strings.Join(text, " "); got != want {
-				t.Errorf("%s read without the bars as %q, and not %q", at, got, want)
+		}
+		const attic, press = "Attic 0 0 0, 0.00%, none", "Press 0 0 0, 0.00%, none"
+		hold := func(id string) { w.must(w.book.Pause(id, "", time.Time{}, "no paper", keeper)) }
+
+		w = newWorld(t)
+		groups = []engine.Group{{Name: "Attic", Steps: []string{"limbo"}}, {Name: "Desk", Steps: []string{"idea"}}, {Name: "Press", Steps: []string{"inking"}}}
+		w.create("sto_1", engine.Created{})
+		w.create("sto_2", engine.Created{})
+		shows("two just came", attic, "Desk 2 0 2, 100.00%, 0.00%", press)
+		time.Sleep(12 * time.Hour)
+		shows("two were there for half a day", attic, "Desk 2 1 2, 100.00%, 50.00%", press)
+		hold("sto_1")
+		w.must(w.book.Move("sto_2", "binned", "", "no", patron))
+		shows("one is on hold and one has ended", attic, "Desk 0 1 2, 0.00%, 50.00%", press)
+		time.Sleep(6 * time.Hour)
+		w.must(w.book.Unpause("sto_1", "paper came", keeper))
+		time.Sleep(6 * time.Hour)
+		shows("one is back for six hours", attic, "Desk 1 1.3 2, 50.00%, 62.50%", press)
+		time.Sleep(20 * time.Hour)
+		shows("the two are more than a day ago", attic, "Desk 1 1 1, 100.00%, 100.00%", press)
+		hold("sto_1")
+		time.Sleep(25 * time.Hour)
+		shows("nothing was there for a day", attic, "Desk 0 0 0, 0.00%, none", press)
+
+		w = newWorld(t)
+		groups = []engine.Group{{Name: "Room", Steps: []string{"idea", "inking"}}, {Name: "Desk", Steps: []string{"idea"}}, {Name: "Press", Steps: []string{"inking"}}}
+		w.create("sto_1", engine.Created{})
+		time.Sleep(12 * time.Hour)
+		w.toInking("sto_1")
+		time.Sleep(6 * time.Hour)
+		shows("one moved within a group", "Room 1 0.8 1, 100.00%, 75.00%", "Desk 0 0.5 1, 0.00%, 50.00%", "Press 1 0.3 1, 100.00%, 25.00%")
+		w.create("sto_2", engine.Created{})
+		w.create("sto_3", engine.Created{})
+		w.create("sto_4", engine.Created{})
+		shows("each group is full at its own most", "Room 4 0.8 4, 100.00%, 18.75%", "Desk 3 0.5 3, 100.00%, 16.67%", "Press 1 0.3 1, 100.00%, 25.00%")
+		time.Sleep(2 * time.Minute)
+	})
+}
+
+func TestTheBarOfAGroupIsDrawnToItsNumbers(t *testing.T) {
+	t.Parallel()
+	at := time.Now().Add(-12 * time.Hour)
+	w := newWorldAt(t, func() time.Time { return at })
+	w.apply(inGroups([2]int{}, engine.Group{Name: "Attic", Steps: []string{"limbo"}}, engine.Group{Name: "Desk where every idea waits", Steps: []string{"idea"}}, engine.Group{Name: "Press", Steps: []string{"inking"}}))
+	for _, id := range []string{"sto_1", "sto_2", "sto_3", "sto_4"} {
+		w.create(id, engine.Created{})
+	}
+	at = at.Add(6 * time.Hour)
+	w.toInking("sto_1")
+	c, _ := w.chromium(plants)
+	type drawn struct {
+		Left, Width, Height, Fill, Mark, Thick, Tall, Middle float64
+		Marked, Beside                                       bool
+	}
+	for _, width := range []int{390, 1600} {
+		c.Look(width, 1000, "light", "reduce")
+		var got []drawn
+		c.Run(`[...document.querySelectorAll('.load')].map(e => {
+			const box = of => e.querySelector(of)?.getBoundingClientRect(), whole = box('.whole'), now = box('.now'), numbers = box('small'), line = e.querySelector('.average'), mark = line?.getBoundingClientRect(), thick = line ? parseFloat(getComputedStyle(line).strokeWidth) : 0;
+			return {Left: whole.left, Width: whole.width, Height: whole.height, Fill: now.width, Marked: !!line, Mark: mark ? mark.left + mark.width / 2 - whole.left : 0, Thick: thick, Tall: mark?.height ?? 0,
+				Middle: mark ? mark.top + mark.height / 2 - whole.top - whole.height / 2 : 0, Beside: numbers.left >= whole.right && numbers.top < whole.bottom && numbers.bottom > whole.top};
+		})`, &got)
+		if len(got) != 3 {
+			t.Fatalf("at %d pixels %d groups are drawn, and not 3", width, len(got))
+		}
+		near := func(a, b float64) bool { return math.Abs(a-b) <= 1 }
+		for i, want := range []struct {
+			fill, mark float64
+			marked     bool
+		}{{}, {0.75, 0.4375, true}, {1, 0.25, true}} {
+			g := got[i]
+			if g.Left != got[0].Left || g.Width != got[0].Width || g.Width < 100 || g.Height <= 0 || g.Height > 6 || !g.Beside {
+				t.Errorf("at %d pixels bar %d is not a thin bar in line with the others and left of its numbers: %+v", width, i, g)
 			}
+			if !near(g.Fill, want.fill*g.Width) || g.Marked != want.marked {
+				t.Errorf("at %d pixels bar %d is not filled to %v, or its mark is wrong: %+v", width, i, want.fill, g)
+			}
+			if want.marked && (!near(g.Mark, want.mark*g.Width) || !near(g.Middle, 0) || g.Tall <= g.Height || g.Thick <= 0 || g.Thick >= g.Tall) {
+				t.Errorf("at %d pixels bar %d has no small upright mark at %v: %+v", width, i, want.mark, g)
+			}
+		}
+		var sideways bool
+		if c.Run("document.documentElement.scrollWidth > innerWidth", &sideways); sideways {
+			t.Errorf("at %d pixels the page scrolls sideways", width)
+		}
+		if dir := os.Getenv("SATELLE_TEST_SHOTS"); dir != "" {
+			c.Shoot(filepath.Join(dir, fmt.Sprintf("load-%d.png", width)))
 		}
 	}
 }

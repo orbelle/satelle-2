@@ -564,7 +564,7 @@ func filled(t *testing.T) *world {
 func TestTheOverviewShowsWhatStatusPrintsAC1(t *testing.T) {
 	w := filled(t)
 	w.shows(home, "Scriptorium", "sto_2 inking scribe @ desk Sonnet of dust", "Actions 3")
-	w.shows(home+"machines", "Atelier", "2, most of the work")
+	w.shows(home+"machines", "Atelier 2 0 3")
 	w.shows(home+"start/idea", "sto_5 idea backlog Untouched haiku")
 	w.has("what sto_5 waits for", w.openedAt(home+"start/idea", "s-sto_5"), "Why it waits gate worthy has no result that stands for this revision")
 	w.shows(filter("queues/monday"), "queue monday holds 1 and waits to be started by person", "sto_4 shelf next Ballad")
@@ -648,7 +648,7 @@ func TestAStoryShowsItsGatesAndItsLedgerAC3(t *testing.T) {
 	w.shows("/f/fac_1/stories/sto_4",
 		"Ballad", "critic grumbler (bards) passed", "patron ann passed I like it", "worthy weigh (bards) passed",
 		"moved to shelf")
-	w.shows("/f/fac_1/stories/sto_1", "patron patron under way", "Needs a person gate patron asks patron who :operator kind :decide story : sto_1", "Reason Needed for No Yes No")
+	w.shows("/f/fac_1/stories/sto_1", "patron patron under way", "Needs a person Does \"Ode to rain\" pass gate patron at step inking? who :operator kind :decide story : sto_1", "Reason Needed for No Yes No")
 	w.shows("/f/fac_1/stories/sto_3", "the ink ran dry", "limbo")
 	w.shows("/f/fac_1/stories/sto_4", "Ballad step :shelf 3 of 4 next :printed")
 
@@ -1149,4 +1149,22 @@ func TestTheStoryPageSaysThatItCompliedOrWhatIsMissing(t *testing.T) {
 	w.must(w.book.Member(staff.Left, staff.Membership{Who: patron.Name}, machine))
 	w.handler = pages.New(w.source, site, pages.Kept)
 	w.shows(listed+"/sto_back", complied)
+}
+
+func TestAStoryWhoseGateTheOrchestratorAnsweredComplied(t *testing.T) {
+	t.Parallel()
+	w := measuring(t, 1, func(set *engine.Set) {
+		questioned(set)
+		set.Actions = nil
+		gate := set.Gates["patron"]
+		gate.Orchestrator = true
+		set.Gates["patron"] = gate
+		set.Workflows["poem"] = engine.Workflow{Name: "poem", Start: "pile", Steps: map[string]engine.Step{"pile": {Gates: [][]string{{"patron"}}, Pass: "printed"}, "printed": {End: true}}}
+		set.Rules.Rule = append(set.Rules.Rule, engine.Rule{Category: "poem", Workflow: "poem"})
+	})
+	w.create("sto_1", engine.Created{Category: "poem"})
+	w.start("sto_1")
+	w.must(w.book.Reply(uint64(len(w.source.events["fac_1"])), "yes", "it scans", conductor))
+	w.start("sto_1")
+	w.shows(listed+"/sto_1", "Compliance complied: it passed every step and check of its workflow")
 }

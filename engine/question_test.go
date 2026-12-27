@@ -141,6 +141,114 @@ func TestTheOrchestratorRecommendsAnAnswerToAGateAndCannotGiveIt(t *testing.T) {
 	w.refused(w.book.Release(open.ID, "yes It is safe.", orchestrator), "is only for the operator")
 }
 
+func entrusted(t *testing.T, change func(*Set)) *world {
+	t.Helper()
+	return asksInWords(t, func(set *Set) {
+		g := set.Gates["must-hold"]
+		g.Orchestrator = true
+		set.Gates["must-hold"] = g
+		if change != nil {
+			change(set)
+		}
+	})
+}
+
+func (w *world) answersOpen(gate string, v Verdict, reason string, by Actor) error {
+	return w.book.Finish(w.item("sto_1").Open[key(gate, 0)].Answer(v, reason), by)
+}
+
+func TestTheOrchestratorAnswersAGateThatLetsIt(t *testing.T) {
+	t.Parallel()
+	for name, change := range map[string]func(*Set){"alone": nil, "with actions for the orchestrator first": func(set *Set) { firstly(set) }} {
+		for answer, verdict := range map[string]Verdict{"yes": Passed, "no": Failed} {
+			w := entrusted(t, change)
+			open := w.puts("sto_1")
+			if !open.Unmarked() || !strings.Contains(open.Reason, "the orchestrator may answer it too") {
+				t.Errorf("%s it asks %+v", name, open)
+			}
+			for _, by := range []Actor{Client("claude", "ann"), {Name: "coder", Kind: ledger.KindAgent}, {Name: Orchestrator, Kind: ledger.KindAgent}, satelle, bystander} {
+				if w.book.Reply(open.ID, answer, "I know", by) == nil || w.answersOpen("must-hold", verdict, "I know", by) == nil {
+					t.Fatalf("%s of kind %s answers it", by.Name, by.Kind)
+				}
+			}
+			w.refused(w.book.Reply(open.ID, answer, " ", orchestrator), "the orchestrator answers with its reason")
+			w.refused(w.answersOpen("must-hold", verdict, " ", orchestrator), "the orchestrator answers with its reason")
+			if answer == "yes" {
+				w.must(w.book.Reply(open.ID, answer, "it is safe", orchestrator))
+			} else {
+				w.must(w.answersOpen("must-hold", verdict, "it is safe", orchestrator))
+			}
+			if r := w.item("sto_1").Results["must-hold#0"]; r.Verdict != verdict || r.Reason != "it is safe" {
+				t.Errorf("%s after %s the gate has %+v", name, answer, r)
+			}
+		}
+	}
+}
+
+func TestWhoeverAnswersAGateSecondIsToldWhoWasFirst(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		first, second Actor
+		answer        string
+		verdict       Verdict
+		who           string
+	}{
+		{orchestrator, owner, "yes", Passed, "conductor as orchestrator"},
+		{owner, orchestrator, "no", Failed, "ann"},
+		{orchestrator, owner, "no", Failed, "conductor as orchestrator"},
+	} {
+		w := entrusted(t, nil)
+		id := w.puts("sto_1").ID
+		late := w.item("sto_1").Open["must-hold#0"].Answer(Passed, "I looked")
+		w.must(w.book.Reply(id, c.answer, "it is known", c.first))
+		told := func() {
+			t.Helper()
+			want := fmt.Sprintf("action %d is closed: %s answered it first, with %s", id, c.who, c.answer)
+			for _, err := range []error{w.book.Reply(id, "yes", "I looked", c.second), w.book.Finish(late, c.second), w.book.Release(id, "yes It is safe.", orchestrator)} {
+				if w.refused(err, want); err.Error() != want {
+					t.Errorf("it is refused with %q, and not %q", err, want)
+				}
+			}
+		}
+		told()
+		w.end(w.startsGate("sto_1", "count"), Passed)
+		w.does(KindMove, "sto_1")
+		told()
+		w.must(w.book.Restart())
+		told()
+		if r := w.moves("sto_1"); len(r) != 1 || (r[0].To == "kept") != (c.verdict == Passed) {
+			t.Errorf("after the first answer %s it moved so: %+v", c.answer, r)
+		}
+	}
+
+	w := entrusted(t, nil)
+	first := w.puts("sto_1")
+	w.must(w.book.Reply(first.ID, "yes", "it is known", orchestrator))
+	w.must(w.book.Revise("sto_1", Revision{ID: "two"}, satelle))
+	next := w.puts("sto_1")
+	if strings.Contains(next.Reason, "takes the place") {
+		t.Errorf("after an answer the next question says %q", next.Reason)
+	}
+	w.must(w.book.Reply(next.ID, "yes", "this too", owner))
+	w.refused(w.book.Reply(first.ID, "no", "I looked", owner), fmt.Sprintf("action %d is closed: conductor as orchestrator answered it first", first.ID))
+}
+
+func TestOnceTheOrchestratorPassesOnAGateItMayAnswerOnlyAPersonAnswers(t *testing.T) {
+	t.Parallel()
+	w := entrusted(t, nil)
+	open := w.puts("sto_1")
+	w.must(w.book.Release(open.ID, "yes It is safe.", orchestrator))
+	for range 2 {
+		if got := w.question("sto_1"); got.Mark != "the verdict of gate must-hold" || got.Advice == nil || got.Advice.Answer != "yes" {
+			t.Errorf("passed on it is %+v", got)
+		}
+		w.refused(w.book.Reply(open.ID, "yes", "I know", orchestrator), "is for the person owner to answer, and conductor is not")
+		w.refused(w.answersOpen("must-hold", Passed, "I know", orchestrator), "is for the person owner to answer, and conductor is not")
+		w.must(w.book.Restart())
+	}
+	w.must(w.book.Reply(open.ID, "no", "I looked", owner))
+}
+
 func (w *world) lines(id string) (lines []string) {
 	w.t.Helper()
 	applied, state := w.fold()
@@ -352,6 +460,17 @@ func TestAYesStandsWhileTheFilesOfItsGateAreChangedInTheSameWay(t *testing.T) {
 	w.does(KindDecline, "sto_1")
 	w.must(w.book.Revise("sto_1", changedAs("five", guarded), satelle))
 	w.puts("sto_1")
+
+	w = guards(t, func(g *Gate) { g.Orchestrator = true })
+	w.must(w.book.Revise("sto_1", first, satelle))
+	w.must(w.book.Reply(w.puts("sto_1").ID, "yes", "it is safe", orchestrator))
+	w.must(w.book.Revise("sto_1", changedAs("three", guarded, "docs/b base other text"), satelle))
+	w.does(KindStand, "sto_1")
+	if r := w.item("sto_1").Results["must-hold#0"]; r.Verdict != Passed || r.Stood == nil || r.Stood.By != orchestrator.Name {
+		t.Errorf("of the yes of the orchestrator the gate has %+v", r)
+	}
+	w.must(w.book.Revise("sto_1", changedAs("four", "deploy/a base other patch2"), satelle))
+	w.puts("sto_1")
 }
 
 func TestAGateThatAsksAgainNamesTheFilesThatDifferFromTheLastYes(t *testing.T) {
@@ -378,5 +497,66 @@ func TestAGateThatAsksAgainNamesTheFilesThatDifferFromTheLastYes(t *testing.T) {
 	w.must(w.book.Revise("sto_1", changedAs("three", "deploy/a base other patch2"), satelle))
 	if again := w.puts("sto_1"); strings.Contains(again.Reason, "last said yes") {
 		t.Errorf("without the key it says %q", again.Reason)
+	}
+}
+
+func asksAtAStep(t *testing.T, change func(*Set)) *world {
+	t.Helper()
+	return asksInWords(t, func(set *Set) {
+		set.Workflows["paper"].Steps["read"] = Step{Person: "owner", Question: "May {item}, {title}, change {files}?", Yes: itFollows, No: "{item} goes back.",
+			When: When{Paths: []string{"deploy/**"}}, Pass: "kept", Fail: "back"}
+		if change != nil {
+			change(set)
+		}
+	})
+}
+
+func TestAStepAsksInTheWordsOfItsFactoryAndTheAnswerIsItsResult(t *testing.T) {
+	t.Parallel()
+	for answer, to := range map[string]string{"yes": "kept", "no": "back"} {
+		w := asksAtAStep(t, nil)
+		open := w.puts("sto_1")
+		if want := "May sto_1, The {files} door, change deploy/a?"; open.Kind != CallDecide || open.Title != want {
+			t.Errorf("it asks %s %q, and not %q", open.Kind, open.Title, want)
+		}
+		if want := []Option{{Title: "yes", Follows: itFollows}, {Title: "no", Follows: "sto_1 goes back."}}; !slices.Equal(open.Options, want) {
+			t.Errorf("the options are %+v", open.Options)
+		}
+		if open.Reason != "step read asks about revision one" || open.By != "step read" {
+			t.Errorf("%s asks with the reason %q", open.By, open.Reason)
+		}
+		if got := w.lines("sto_1"); !slices.Equal(got, []string{InActions + ": " + open.Title}) {
+			t.Errorf("its line is %q", got)
+		}
+		w.refused(w.book.Reply(open.ID, "1", "why", owner), "the answers are yes, no")
+		w.refused(w.book.Reply(open.ID, answer, " ", owner), "is answered with a reason")
+		w.refused(w.book.Reply(open.ID, answer, "why", bystander), "is for the person owner to answer, and bo is not")
+		w.must(w.book.Reply(open.ID, answer, "I looked", owner))
+		w.does(KindMove, "sto_1")
+		if moves := w.moves("sto_1"); len(moves) != 1 || moves[0].To != to || answer == "no" && !strings.Contains(moves[0].Reason, "I looked") {
+			t.Errorf("after %s it moved so: %+v", answer, moves)
+		}
+	}
+}
+
+func TestTheQuestionOfAStepWaitsForTheOrchestratorFirst(t *testing.T) {
+	t.Parallel()
+	w := asksAtAStep(t, func(set *Set) { firstly(set) })
+	open := w.puts("sto_1")
+	if !open.Unmarked() {
+		t.Fatalf("it is marked from the start: %+v", open)
+	}
+	w.refused(w.book.Reply(open.ID, "yes", "I know", orchestrator), "is for the person owner to answer, and conductor is not")
+	w.refused(w.book.Withdraw(open.ID, "why", orchestrator), "it is answered or passed on")
+	w.must(w.book.Release(open.ID, "no It is not safe.", orchestrator))
+	w.must(w.book.Restart())
+	got := w.question("sto_1")
+	if got.Unmarked() || got.Mark != "the work of step read" || got.Advice == nil || *got.Advice != (Advice{orchestrator.Name, "no", "It is not safe."}) || !got.Options[1].Recommended {
+		t.Errorf("passed on it is %+v with %+v", got, got.Advice)
+	}
+	w.must(w.book.Reply(open.ID, "yes", "I looked", owner))
+
+	if open = asksAtAStep(t, nil).puts("sto_1"); open.Unmarked() || open.Mark != "the work of step read" {
+		t.Errorf("without the setting it is %+v", open)
 	}
 }

@@ -133,8 +133,9 @@ func TestCheckNamesARoleNobodyHasAndASecretNoRepositoryMayUse(t *testing.T) {
 	w.edit("workflows/factory.toml", `command = "vet"`, "command = \"vet\"\nsecrets = [\"TOKEN\"]")
 	const editor, owner = "gate editor: it asks editor and has no question, yes and no: satelle status shows the text of the change instead",
 		"gate owner: it asks owner and has no question, yes and no: satelle status shows the text of the change instead"
+	const cause = "workflow release, step find-cause: it asks ann and has no question, yes and no: satelle status shows only that the work of the step asks"
 	if notes, err := Check(w.Root); err != nil || !slices.Equal(notes, []string{
-		editor, owner,
+		cause, editor, owner,
 		"delivery.toml: workflow delivery, step blocked" + withoutFor,
 		"release.toml: workflow release, step blocked" + withoutFor,
 		"substrate.toml: workflow substrate, step blocked" + withoutFor,
@@ -148,7 +149,7 @@ func TestCheckNamesARoleNobodyHasAndASecretNoRepositoryMayUse(t *testing.T) {
 	notes, err := Check(w.Root)
 	must(t, err)
 	want := []string{
-		editor, owner,
+		cause, editor, owner,
 		"delivery.toml: workflow delivery, step blocked" + withoutFor,
 		"delivery.toml: workflow delivery, step pr uses secret TOKEN, and no repository in satelle.toml may use it",
 		"release.toml: workflow release, step blocked" + withoutFor,

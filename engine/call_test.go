@@ -122,7 +122,7 @@ func TestAnActionThatDoesNotFitSaysWhatIsWrong(t *testing.T) {
 			t.Errorf("%v, want %q for\n%s", err, want, text)
 		}
 	}
-	for text, fits := range map[string]bool{`{"kind":"do","title":"t","reason":"r","steps":["a"]}`: true, `{"kind":"do","by":"ann"}`: false, `{"kind":"do","urgent":true}`: false, `"do"`: false} {
+	for text, fits := range map[string]bool{`{"kind":"do","title":"t","reason":"r","steps":["a"]}`: true, `{"kind":"do","by":"ann"}`: false, `{"kind":"do","urgent":true}`: false, `{"kind":"do","work":true}`: false, `"do"`: false} {
 		if _, err := CallOf([]byte(text)); (err == nil) != fits {
 			t.Errorf("%s: %v", text, err)
 		}

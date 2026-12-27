@@ -221,7 +221,7 @@ var parts = []part{
 		field(text, "to: whom it is for", func(m message) any { return m.To }),
 		field(instant, "at: when it was written", func(m message) any { return m.At }),
 		field(text, "text: its words", func(m message) any { return m.Text }),
-		field(text, "state: to the orchestrator: open, answered or declined; from outside: new until it is answered or the item moves on, then none; to the outside: "+
+		field(text, "state: to the orchestrator: open, answered or declined, or note for one that the orchestrator left for the agent of the item; from outside: new until it is answered or the item moves on, then none; to the outside: "+
 			strings.Join([]string{engine.MessageWaits, engine.MessageSent, engine.MessageDelayed, engine.MessageDelivered, engine.MessageBounced, engine.MessageSpam, engine.MessageFailed}, ", "),
 			func(m message) any { return m.State }),
 		field(text, "reason: why it is in that state", func(m message) any { return m.Reason }),
@@ -414,16 +414,16 @@ func eachAction(f *Facts, look looking) error {
 			look.see(action{OpenCall: *asked, it: it})
 		}
 		for _, open := range attempts(it) {
-			switch {
-			case open.Kind != engine.KindPerson:
-			case open.Call != nil:
-				c := *open.Call
-				c.Gate = cmp.Or(c.Gate, open.Gate)
-				look.see(action{OpenCall: c, it: it})
-			default:
-				asks := engine.Call{Kind: engine.CallDecide, Title: engine.WorkOf(open.Gate) + " asks " + open.Person, Reason: open.Reason, Gate: open.Gate}
-				look.see(action{OpenCall: engine.OpenCall{Call: asks, ID: open.Event(), At: open.Started, Step: it.Step, For: engine.ForPerson}, it: it})
+			if open.Kind != engine.KindPerson {
+				continue
 			}
+			call := open.Call
+			if call == nil {
+				call = engine.Wordless(f.Applied, f.State, f.At, it.ID, open)
+			}
+			c := *call
+			c.Gate = cmp.Or(c.Gate, open.Gate)
+			look.see(action{OpenCall: c, it: it})
 		}
 		return true
 	})

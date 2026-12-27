@@ -18,6 +18,7 @@ const (
 	WishOpen     = "open"
 	WishAnswered = "answered"
 	WishDeclined = "declined"
+	WishNote     = "note"
 )
 
 type Wish struct {
@@ -47,6 +48,7 @@ type wordsOfWish struct {
 	Text    string
 	Affects string `json:",omitempty"`
 	ByRole  string `json:",omitempty"`
+	Note    bool   `json:",omitempty"`
 
 	Attachments []ledger.Attachment `json:",omitempty"`
 }
@@ -69,6 +71,17 @@ func UnansweredWishes(state State) (all []Unanswered) {
 	}
 	slices.SortFunc(all, func(a, b Unanswered) int { return cmp.Compare(a.ID, b.ID) })
 	return all
+}
+
+func IsNote(e ledger.Event) bool {
+	var v wordsOfWish
+	return e.Operation == OpWishTold && with(e, func(of wordsOfWish) { v = of }) == nil && v.note()
+}
+
+func (v wordsOfWish) note() bool { return v.Note || v.ByRole == Orchestrator }
+
+func (a Actor) leavesNotes() bool {
+	return a.Kind == ledger.KindAgent && a.For == "" && a.is(Orchestrator)
 }
 
 func (it *Item) wish(id uint64) *Wish {
@@ -104,7 +117,7 @@ func (b *Book) TellWith(id, text string, with []ledger.Attachment, by Actor) (me
 			return entry{}, err
 		}
 		message = b.f.head.Sequence + 1
-		return entry{OpWishTold, id, it.Step, wordsOfWish{Text: text, Attachments: with}}, nil
+		return entry{OpWishTold, id, it.Step, wordsOfWish{Text: text, Note: by.leavesNotes(), Attachments: with}}, nil
 	})
 	return message, err
 }
@@ -123,6 +136,8 @@ func (b *Book) settles(op string, v wordsOfWish, by Actor) error {
 		switch {
 		case err != nil:
 			return entry{}, err
+		case w.State == WishNote:
+			return entry{}, refuse("message %d is a note of the orchestrator for the agent that works on the item, and nobody answers it", w.ID)
 		case w.State != WishOpen:
 			return entry{}, refuse("message %d was %s by %s, and a new message can follow it", w.ID, w.State, w.By)
 		case op == OpWishDeclined && !clean(v.Affects):
@@ -167,7 +182,11 @@ func (it *Item) wishes(e ledger.Event, at time.Time) error {
 	}
 	it.Wishes = slices.Clone(it.Wishes)
 	if e.Operation == OpWishTold {
-		it.Wishes = append(it.Wishes, Wish{ID: e.Sequence, From: e.Actor, Role: v.ByRole, At: at, Text: v.Text, State: WishOpen})
+		state := WishOpen
+		if v.note() {
+			state = WishNote
+		}
+		it.Wishes = append(it.Wishes, Wish{ID: e.Sequence, From: e.Actor, Role: v.ByRole, At: at, Text: v.Text, State: state})
 		return nil
 	}
 	w := it.wish(v.Message)

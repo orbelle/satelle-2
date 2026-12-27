@@ -93,7 +93,11 @@ func (w *world) breaches(id string, events []ledger.Event) []Breach {
 		it := state.Items[e.Subject]
 		return e.Subject != id && (it == nil || !it.IsTask())
 	})
-	return applied.Breaches(id, mine, func(answer uint64) bool { return events[answer-1].Actor == owner.Name })
+	return applied.Breaches(id, mine, func(answer uint64) bool {
+		gate := ""
+		w.must(with(events[answer-1], func(v Result) { gate = v.Gate }))
+		return events[answer-1].Actor == owner.Name || applied.Answers(events[answer-1], applied.set(state.Items[id].Version).Gates[gate])
+	})
 }
 
 type retold struct {
@@ -230,6 +234,11 @@ func TestEachKindOfBreachIsFoundInTheEvents(t *testing.T) {
 		}, Breach{"verse", "gate wet has no pass for revision one"}},
 		"a person answered whom the gate does not name": {released, func(r *retold) { r.events[r.find(OpFinished, "sto_1", "owner", "approval")].Actor = bystander.Name },
 			Breach{"approval", "gate owner has no pass by owner for revision " + revision}},
+		"the orchestrator answered a gate that does not let it": {released, func(r *retold) {
+			at := r.find(OpFinished, "sto_1", "owner", "approval")
+			r.events[at].Actor, r.events[at].ActorKind = orchestrator.Name, orchestrator.Kind
+			r.says(at, map[string]any{"ByRole": Orchestrator})
+		}, Breach{"approval", "gate owner has no pass by owner for revision " + revision}},
 		"it began at another step": {sung, func(r *retold) {
 			first, moved := r.find(OpCreated, "sto_1", "", "verse"), r.find(OpMoved, "sto_1", "", "verse")
 			r.events[first].Station = "chorus"
@@ -280,10 +289,17 @@ func TestAStoryThatKeptToItsWorkflowHasNoBreach(t *testing.T) {
 	for name, run := range map[string]func(*testing.T) *world{
 		"straight on":                  released(loaded(t, factoryDir), func(*world) {}),
 		"a person whom the gate names": signedAndReleased,
-		"a gate said no":               released(loaded(t, factoryDir), func(w *world) { w.exits("vet", 1) }),
-		"a step failed":                released(loaded(t, factoryDir), func(w *world) { w.exits("pr", 1) }),
-		"one of three reviewers":       reviewers("any", Failed, Failed, Passed),
-		"two of three reviewers":       reviewers("majority", Passed, Failed, Passed),
+		"the orchestrator where the gate lets it": func(t *testing.T) *world {
+			w := entrusted(t, nil)
+			w.must(w.book.Reply(w.puts("sto_1").ID, "yes", "it is safe", orchestrator))
+			w.end(w.startsGate("sto_1", "count"), Passed)
+			w.does(KindMove, "sto_1")
+			return w
+		},
+		"a gate said no":         released(loaded(t, factoryDir), func(w *world) { w.exits("vet", 1) }),
+		"a step failed":          released(loaded(t, factoryDir), func(w *world) { w.exits("pr", 1) }),
+		"one of three reviewers": reviewers("any", Failed, Failed, Passed),
+		"two of three reviewers": reviewers("majority", Passed, Failed, Passed),
 		"an answer from outside": func(t *testing.T) *world {
 			w := newWorld(t, loaded(t, factoryDir))
 			w.create("sto_1", Created{Workflow: "article"})

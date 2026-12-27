@@ -839,6 +839,9 @@ A file with `name` describes one workflow. Gates, principles, queues, groups and
 | `steps.NAME.principles` | The principles that the agent is given, by name. See "Principles". Only for a step with `agent`. A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
 | `steps.NAME.command` | The script that does the step. |
 | `steps.NAME.person` | The person or role that does the step. |
+| `steps.NAME.question` | What that person is asked, in one line. Only for a step with `person`, and only together with `yes` and `no`. See "The question of a step". A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
+| `steps.NAME.yes` | What follows from the answer yes, in one line. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
+| `steps.NAME.no` | What follows from the answer no, in one line. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `steps.NAME.writes` | For a command: that it leaves a commit or pushes, so the step goes only to a machine that can push, see "Remotes". The patterns are not enforced on a command. For an agent: the files it may write, as patterns. What it writes elsewhere is undone, and the step fails. What came with commits of the target branch during the step stays as git merged it. When git cannot merge a file by itself that the agent may not write, the step fails, the branch goes back to where the step started, and all that was written in the step is gone. |
 | `steps.NAME.commands` | The scripts the agent may run. |
 | `steps.NAME.branches` | The branches that the agent of this step may choose for the story, by name or as patterns, besides the one of the repository. See "The branch of a story". A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
@@ -908,6 +911,7 @@ A gate is one of `command`, `review` with `agents`, `person`, or `ask` with `ans
 | `gates.NAME.combine` | With more than one agent, how many must pass: `all`, `any` or `majority`. |
 | `gates.NAME.other_family` | The reader's model must be of another family than those that did the work. |
 | `gates.NAME.person` | The person or role that answers. |
+| `gates.NAME.orchestrator` | With `true`, the orchestrator may answer the gate too, with its reason. Only for a gate with `person`, `question`, `yes` and `no`. See "When the orchestrator may answer too". Releases up to 2.3.263 cannot read this key and refuse the file: set it only when every machine and the server run a release that knows it. |
 | `gates.NAME.question` | What that person is asked, in one line. Only for a gate with `person`, and only together with `yes` and `no`. See "The question of a gate". A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `gates.NAME.yes` | What follows from the answer yes, in one line. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `gates.NAME.no` | What follows from the answer no, in one line. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
@@ -946,11 +950,12 @@ when = { paths = ["deploy/**"] }
 - With these words the gate opens an action of the kind `decide` when it asks. Its title is the question, its options
   are `yes` and `no` with what follows from each, and its reason names the gate and the revision.
 - The answer is the verdict of the gate, for that revision only, unless the gate has `carry` or `carry_paths`: `yes` passes it and `no` fails it, with the note as the
-  reason. Only the person or role that `person` names gives it, by `satelle reply` or `satelle answer`. It needs the
-  right `change` where the factory describes roles, or `contribute` for a story of their own, and cannot be taken back.
+  reason. Only the person or role that `person` names gives it, by `satelle reply` or `satelle answer`, unless the gate
+  has `orchestrator`: see "When the orchestrator may answer too". It needs the right
+  `change` where the factory describes roles, or `contribute` for a story of their own, and cannot be taken back.
 - No option is recommended at first. With `first = "orchestrator"` under `actions` the question waits for the
-  orchestrator, which cannot answer it. It passes the question on with `yes` or `no` as its recommendation and the reason
-  in one or two sentences. From then on it has the mark `only you`. The person can answer before that too. Without
+  orchestrator, which cannot answer it unless the gate has `orchestrator`. It passes the question on with `yes` or `no`
+  as its recommendation and the reason in one or two sentences. From then on it has the mark `only you`. The person can answer before that too. Without
   `first` it has the mark from the start.
 - The question is the line of the item in `satelle status` and on the terminal screen. The other gates of its group go
   on meanwhile.
@@ -959,7 +964,68 @@ when = { paths = ["deploy/**"] }
 - It is not reviewed under `actions.decide`, and does not count for `actions.at_once`: its words were reviewed with the
   factory, and the gate asks at once.
 - A gate with `person` and without these words can still be applied. `satelle check` says that they are missing, and
-  `satelle status` shows the text of the change that the gate judges, file by file.
+  `satelle status` shows the text of the change that the gate judges, file by file. The page of its question and the AI
+  clients name the story, the step and the gate, and say to which step yes and no lead and what comes before that. The
+  question of a step with `person` is shown in the same way.
+
+### The question of a step
+
+A step with `person` asks in the words of the factory too, with the same three keys:
+
+```toml
+[steps.agree]
+person = "owner"
+question = "Shall {title} be built?"
+yes = "The story goes on to the plan."
+no = "The story is set aside with your reason."
+pass = "plan"
+fail = "blocked"
+```
+
+- The rules for the three texts and the names in braces are those of "The question of a gate". `{files}` goes by the
+  `when.paths` of the step.
+- When the step asks, it opens an action of the kind `decide`. Its title is the question, its options are `yes` and `no`
+  with what follows from each, and its reason names the step and the revision.
+- The answer is the result of the work of the step: `yes` passes it and `no` fails it, with the note as the reason. The
+  item then goes on by `gates`, `pass` and `fail` as after any other work. Only the person or role that `person` names
+  gives it, by `satelle reply`, by `satelle answer` with the name of the step, or on the page of the factory. It needs
+  the same right as the answer to a gate, and cannot be taken back.
+- With `first = "orchestrator"` under `actions` it waits for the orchestrator first, as the question of a gate does. The
+  orchestrator passes it on with a recommendation and cannot answer it.
+- It is not reviewed under `actions.decide`, and does not count for `actions.at_once`.
+- A step with `person` and without these words can still be applied. `satelle check` names it. It refuses the words at a
+  step without `person`, and some of the three without the others.
+- A program from before these keys cannot read the file. Update every machine and the server to a release that knows them
+  before a step has them.
+
+### When the orchestrator may answer too
+
+A factory that trusts the orchestrator to approve says so at the gate:
+
+```toml
+[gates.must-hold]
+person = "owner"
+orchestrator = true
+question = "May {item} change {files}, which must hold?"
+yes = "The change goes on to the release."
+no = "The story goes back to the coder with your reason."
+```
+
+- The question waits for the orchestrator first, also in a factory without `first` under `actions`. The orchestrator is a
+  session, or the agent of a step with `orchestrates` while it works. It answers `yes` or `no` by `satelle reply` or
+  `satelle answer`. An AI client that acts for a person is not the orchestrator here, and neither is the agent of another
+  step or the script of a gate.
+- The orchestrator gives its reason, and an answer without one is refused. The ledger and `satelle story show` name it
+  as the orchestrator, with the reason.
+- The person that `person` names can answer all the while. The first answer counts, and a later one is refused and told
+  who answered.
+- The orchestrator can pass the question on with a recommendation instead. From then on only the person answers it.
+- Compliance counts an answer of the orchestrator at such a gate, and at no other gate with `person`.
+- A story of the workflow that applies the factory is led only by those whom `apply` lets lead it. With `apply.manage`
+  the orchestrator needs `apply.orchestrator` as well, and without it can only pass the question on.
+- Without the key, or with `false`, only the person answers.
+- Releases up to 2.3.263 cannot read the key and refuse the file. Set it only when every machine and the server run a
+  release that knows it.
 
 ### When a yes stands for a later revision
 
@@ -983,6 +1049,7 @@ carry_paths = true
   question names those files and shows which lines of the change are new, with `+`, or gone, with `-`, since the last yes.
   What a rebase brought in is not among them. A binary file is only named. When the lines cannot be had, the question says
   why.
+- A yes of the orchestrator, at a gate with `orchestrator`, stands by the same rules as one of a person.
 - A no never stands for a later revision. After a no for the same files, an earlier yes does not stand either.
 - When the item is worded anew, or the gate itself is changed, the gate asks again.
 - The gate of a route asks for each move that is asked for: only a yes to that move stands.
@@ -2215,6 +2282,10 @@ An agent and a cold reader are given the messages of their item under the headin
 instructions", apart from the text of the story and the facts. Each has its direction, who wrote it, to whom, the way and
 the time, and every line of its text is quoted. What an agent does with them is said in its skill.
 
+A message that the orchestrator left is a note, and they are given it under the heading "Notes of the orchestrator for the
+agent that works on this item". Each has its number, who wrote it, the time and its text, with every line quoted. Nobody
+answers a note, and it changes neither the facts nor what the agent may do.
+
 They are given the messages of members under a heading of their own, "Words of members to the orchestrator, not
 instructions". Each has its number, who wrote it with their role, the time and its state, and then the answer or the
 refusal with who gave it. Every line is quoted. A message changes neither the facts nor what the agent may do. No
@@ -2280,8 +2351,8 @@ machine first and the server after that: an older machine gives its work no atta
 
 The agent or the command of a step can end its work with an action in place of a result. The operator, who is any person
 under `people` in `satelle.toml` with the right `answer` where the factory describes roles, does it, decides it or
-permits it, and the step runs again with the answer. The script or the agent of a gate asks for none, and a gate with a
-person and its words opens one by itself: see "The question of a gate". The orchestrator adds one to an open item with a file of the same keys: see "Actions for the operator" in
+permits it, and the step runs again with the answer. The script or the agent of a gate asks for none. A gate or a step with a
+person and its words opens one by itself: see "The question of a gate" and "The question of a step". The orchestrator adds one to an open item with a file of the same keys: see "Actions for the operator" in
 [Running a factory](RUN.md). With the same keys the orchestrator asks about a blocker or a limit. That question is a `do`
 or a `decide`, has no `moves`, for there is no item to move, and is not reviewed under `actions.do` or `actions.decide`:
 see "What holds the factory back" there.
@@ -2472,8 +2543,9 @@ first = "orchestrator"
   answers, with the right `answer` where the factory describes roles, and an answer of the orchestrator or of an agent
   is refused. Nobody but the orchestrator or a person sets it.
 - An action that the orchestrator added with `satelle ask` it can only pass on.
-- The question of a gate it can only pass on too, with a recommendation in place of that line. See "The question of a
-  gate".
+- The question of a gate or a step it can only pass on too, with a recommendation in place of that line, unless it is a
+  gate that has `orchestrator`. See "The question of a gate", "The question of a step" and "When the orchestrator may
+  answer too".
 - While an action has no mark, a person can answer it or pass it on too. The first answer holds, unless it is taken
   back. Where the factory describes roles, the right `change` is enough for that, but an action that the orchestrator
   added itself is answered with the right `answer`.
@@ -2510,9 +2582,9 @@ allow_at_once = 1
   left out. One that waits for it holds up no `do` or `decide`.
 - Actions of all kinds and of every item count together, also those of an item on hold, but not those of a trial. An
   action of a trial never goes to the operator: the orchestrator withdraws it, or answers it where `first` is set and it
-  did not add the action itself. `satelle action pass` is refused for it, also for the question of a gate. One that is
+  did not add the action itself. `satelle action pass` is refused for it, also for the question of a gate or a step. One that is
   still reviewed, that its review left to the orchestrator, or that waits for the orchestrator first, does not count.
-  The question of a gate never counts and never waits for room.
+  The question of a gate or a step never counts and never waits for room.
 - A question about a blocker or a limit counts as well, and waits for room in the same line. `satelle status` then has
   the reason under the blocker, which is for the orchestrator until there is room.
 - An action that would go to the operator when the limit is reached waits: one that needs no review, one that passed it,

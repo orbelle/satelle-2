@@ -48,6 +48,7 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(0)
 	}
+	testutil.WithoutWorker()
 	for name := range adapters {
 		for _, marker := range adapters[name].markers {
 			os.Unsetenv(marker)

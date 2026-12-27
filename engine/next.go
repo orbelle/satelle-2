@@ -411,7 +411,7 @@ func (d decider) fullByTable() (full *Full) {
 		if !v.held() {
 			continue
 		}
-		if next := d.item(v.it); len(next) != 1 || !next[0].crowded {
+		if next := d.item(v.it); len(next) != 1 || next[0].crowded == "" {
 			continue
 		}
 		if full == nil {

@@ -311,3 +311,52 @@ func TestAnAgentThatOrchestratesIsRefusedWhatASessionIsRefused(t *testing.T) {
 	w.ends(by)
 	w.refused(w.book.Unpause("sto_3", "now", by), "is over")
 }
+
+func TestAnAgentThatOrchestratesIsNotOfferedANoteOfTheOrchestrator(t *testing.T) {
+	t.Parallel()
+	w := newSteered(t)
+	for _, id := range []string{"sto_1", "sto_2", "sto_3"} {
+		w.create(id, Created{})
+	}
+	note, message := w.leaves("sto_1", "Mind the margin", orchestrator), w.tells("sto_2")
+	by := w.steward(false)
+	own := w.leaves("sto_3", "Use the old quill", by)
+	all, err := w.book.Offers(by, Presence{})
+	w.must(err)
+	var offered []string
+	for _, o := range all {
+		offered = append(offered, o.What)
+	}
+	if !slices.Equal(offered, []string{strconv.FormatUint(message, 10)}) {
+		t.Errorf("it is offered %v, and not only message %d", offered, message)
+	}
+	for _, n := range []uint64{note, own} {
+		w.refused(w.book.BeginOn(strconv.FormatUint(n, 10), by), "does not wait for the orchestrator")
+	}
+}
+
+func TestAnAgentThatOrchestratesAnswersAGateThatLetsIt(t *testing.T) {
+	t.Parallel()
+	w := newSteered(t, "delivery.toml", `gates = ["story-shape"]`, `gates = [["editor", "owner"]]`, "factory.toml", "[gates.editor]\n", "[gates.editor]\norchestrator = true\nquestion = \"Is it well?\"\nyes = \"It goes on.\"\nno = \"It goes back.\"\n",
+		"factory.toml", "[gates.owner]\n", "[gates.owner]\norchestrator = true\nquestion = \"Is it wise?\"\nyes = \"It goes on.\"\nno = \"It goes back.\"\n")
+	asks := func(id, gate string) *OpenCall {
+		t.Helper()
+		w.must(w.book.Do(w.starting(id, gate), satelle, ""))
+		return w.item(id).Open[key(gate, 0)].Call
+	}
+	w.create("sto_1", Created{Tags: []string{"risk:high"}, Revision: Revision{ID: "r"}})
+	first := asks("sto_1", "editor")
+	w.pass(2 * time.Hour)
+	second := asks("sto_1", "owner")
+	by := w.steward(true)
+	w.refused(w.book.Reply(second.ID, "yes", "it is wise", by), "a session is there")
+	w.must(w.book.Reply(first.ID, "yes", "it is well", by))
+	w.must(w.book.Finish(w.item("sto_1").Open["owner#0"].Answer(Failed, "it is not wise"), seeing(by, false)))
+	it := w.item("sto_1")
+	if a, b := it.Results["editor#0"], it.Results["owner#0"]; a.Verdict != Passed || b.Verdict != Failed || b.Reason != "it is not wise" {
+		t.Errorf("the gates have %+v and %+v", a, b)
+	}
+	w.ends(by)
+	w.create("sto_2", Created{Revision: Revision{ID: "r"}})
+	w.refused(w.book.Reply(asks("sto_2", "editor").ID, "yes", "it is well", by), "is over")
+}

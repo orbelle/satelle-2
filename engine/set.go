@@ -139,6 +139,9 @@ type Step struct {
 	Labels     []string `json:",omitempty"`
 	LabelWait  Duration `toml:"label_wait" json:",omitempty"`
 	Person     string
+	Question   string `json:",omitempty"`
+	Yes        string `json:",omitempty"`
+	No         string `json:",omitempty"`
 	Writes     []string
 	Commands   []string
 	Branches   []string `json:",omitempty"`
@@ -219,6 +222,8 @@ type Gate struct {
 	Satelle     bool     `json:",omitempty"`
 	AgentWait   Duration `toml:"agent_wait" json:",omitempty"`
 	When        When
+
+	Orchestrator bool `json:",omitempty"`
 }
 
 type Queue struct {

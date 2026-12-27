@@ -133,15 +133,19 @@ func (p *page) comes(r *http.Request) {
 	}
 }
 
-func listedIn(path, in string) string {
-	if in == "" || path == "" || len(in) > longIn {
-		return path
-	}
+func queried(path, name, value string) string {
 	sign := "?"
 	if strings.Contains(path, "?") {
 		sign = "&"
 	}
-	return path + sign + url.Values{inList: {in}}.Encode()
+	return path + sign + url.Values{name: {value}}.Encode()
+}
+
+func listedIn(path, in string) string {
+	if in == "" || path == "" || len(in) > longIn {
+		return path
+	}
+	return queried(path, inList, in)
 }
 
 func (p page) link(path string) string {
@@ -212,21 +216,6 @@ func (k *kept) spots(all []placed) (spots []spot) {
 	return spots
 }
 
-func around(n, of int, at func(i int) string) (before, after string) {
-	if n > 0 {
-		before = at(n - 1)
-	}
-	if n >= 0 && n+1 < of {
-		after = at(n + 1)
-	}
-	return before, after
-}
-
-func besides(all []spot, value string) (before, after string) {
-	n := slices.IndexFunc(all, func(s spot) bool { return s.value == value })
-	return around(n, len(all), func(i int) string { return all[i].path })
-}
-
 func (p page) as(list address, content any) page {
 	p.from, p.within, p.query, p.Content = &list, nil, list.query, content
 	return p
@@ -287,11 +276,6 @@ func (p page) spotsOf(list address) (all []spot) {
 		return rows(p.as(list, c).People())
 	case slackPage:
 		return rows(p.as(list, c).Channels())
-	case thing:
-		if c.list != nil {
-			p.Content = c.list
-			return p.spotsOf(list)
-		}
 	}
 	at, key, _ := strings.Cut(list.path, "/")
 	key, _ = url.PathUnescape(key)
@@ -303,19 +287,6 @@ func (p page) spotsOf(list address) (all []spot) {
 	}
 	return nil
 }
-
-func (p page) beside(in address, value string) (before, after string) {
-	if in.path == atStories {
-		r := &http.Request{URL: &url.URL{RawQuery: in.query.Encode()}}
-		_, content, _ := stories(p.kept, r, p.person)
-		all := content.(*list).whole
-		n := slices.IndexFunc(all, func(h hit) bool { return h.key() == value })
-		return around(n, len(all), func(i int) string { return p.kept.viewAt(all[i].placed) })
-	}
-	return besides(p.spotsOf(in), value)
-}
-
-type way struct{ Back, Before, After string }
 
 func (p page) usual() (list, value, row string) {
 	switch c := p.Content.(type) {
@@ -336,7 +307,7 @@ func (p page) usual() (list, value, row string) {
 	return "?", "", ""
 }
 
-func (p page) Way() way {
+func (p page) Way() string {
 	usual, value, row := p.usual()
 	list := p.within
 	if list == nil {
@@ -346,16 +317,7 @@ func (p page) Way() way {
 		}
 		list = &a
 	}
-	w := way{Back: p.Base + list.with(value) + "#" + url.PathEscape(row)}
-	to := func(path string) string {
-		if path == "" {
-			return ""
-		}
-		return p.Base + path
-	}
-	before, after := p.beside(*list, value)
-	w.Before, w.After = to(listedIn(before, list.String())), to(listedIn(after, list.String()))
-	return w
+	return p.Base + list.with(value) + "#" + url.PathEscape(row)
 }
 
 type elsewhere string
@@ -607,8 +569,8 @@ func (k *kept) closedQuestion(id string, number uint64) (a *action, found bool) 
 	e := k.event(id, number)
 	s := read(e)
 	switch {
-	case e.Operation == engine.OpStarted && s.Kind == engine.KindPerson && s.Gate != "":
-		return k.judgedBy(id, e), true
+	case e.Operation == engine.OpStarted && s.Kind == engine.KindPerson:
+		return k.judgedBy(k.state.Items[id], e), true
 	case s.To != "" && len(k.workflow(k.state.Items[id]).Steps[s.To].Answers) != 0:
 		return of(engine.Call{Kind: engine.CallDecide, Title: cmp.Or(engine.Opening(s.Reason), "What follows step "+s.To)}, noLonger)
 	}
@@ -664,16 +626,19 @@ type inquiry struct {
 	Story  point
 }
 
-func (k *kept) judgedBy(id string, e ledger.Event) *action {
+func (k *kept) judgedBy(it *engine.Item, e ledger.Event) *action {
 	var of engine.Action
 	json.Unmarshal([]byte(e.Evidence), &of)
-	a := &action{OpenCall: &engine.OpenCall{ID: e.Sequence, Call: engine.Call{Kind: engine.CallDecide, Title: engine.WorkOf(of.Gate) + " asks " + of.Person, Reason: of.Reason}}, Over: noLonger}
+	a := &action{OpenCall: &engine.OpenCall{ID: e.Sequence, Call: engine.Call{Kind: engine.CallDecide}}, Over: noLonger}
+	if a.Title, _ = it.Passing(engine.Attempt{Action: of}); of.Gate != "" {
+		a.Reason = of.Reason
+	}
 	if of.Question != nil {
 		a.Call = *of.Question
 	}
-	for _, later := range k.log[id] {
+	for _, later := range k.log[it.ID] {
 		s := read(later)
-		if later.Sequence <= e.Sequence || later.Operation != engine.OpFinished || s.Gate != of.Gate || s.Part != of.Part {
+		if later.Sequence <= e.Sequence || later.Operation != engine.OpFinished || s.Gate != of.Gate || s.Part != of.Part || s.Visit != of.Visit {
 			continue
 		}
 		answer := engine.ReplyNo

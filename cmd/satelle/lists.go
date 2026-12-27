@@ -275,12 +275,8 @@ func (c call) storyShow(f *host.Factory) error {
 	for _, m := range s.Messages {
 		c.message(m)
 	}
-	if len(s.Wishes) != 0 {
-		c.say("\nmessages to the orchestrator")
-	}
-	for _, w := range s.Wishes {
-		c.wish(w)
-	}
+	c.wishes("notes of the orchestrator for the agent", s.Wishes, true)
+	c.wishes("messages to the orchestrator", s.Wishes, false)
 	c.say("\nledger")
 	c.entries(s.Ledger, machinesOf(f.Joined()))
 	return nil
@@ -328,10 +324,27 @@ func (c call) outside(indent, text string) {
 	}
 }
 
+func (c call) wishes(heading string, all []engine.Wish, notes bool) {
+	for _, w := range all {
+		if (w.State == engine.WishNote) != notes {
+			continue
+		}
+		if heading != "" {
+			c.say("\n%s", heading)
+			heading = ""
+		}
+		c.wish(w)
+	}
+}
+
 func (c call) wish(w engine.Wish) {
-	c.say("%s", plain(fmt.Sprintf("  %d  %s  from %s, %s", w.ID, clock(w.At), engine.As(w.From, w.Role), w.State)))
+	line := fmt.Sprintf("  %d  %s  from %s", w.ID, clock(w.At), engine.As(w.From, w.Role))
+	if w.State != engine.WishNote {
+		line += ", " + w.State
+	}
+	c.say("%s", plain(line))
 	c.outside("      ", w.Text)
-	if w.State == engine.WishOpen {
+	if w.State == engine.WishOpen || w.State == engine.WishNote {
 		return
 	}
 	c.say("%s", plain(fmt.Sprintf("    %s %s by %s", w.State, clock(w.Answered), engine.As(w.By, w.ByRole))))
@@ -957,7 +970,7 @@ func moves(h engine.Held) (lines []string) {
 
 func asked(a host.Action) []detail {
 	lines := append(textOf(a), plainly(fmt.Sprintf("satelle reply %d %s NOTE", a.ID, strings.Join(a.Answers(), "|")))...)
-	if a.Unmarked && a.Gate != "" {
+	if a.Unmarked && a.Judges() {
 		return append(lines, plainly(fmt.Sprintf("satelle action pass %d %s REASON", a.ID, strings.Join(a.Answers(), "|")))...)
 	}
 	if a.Unmarked {
@@ -1003,7 +1016,7 @@ func textOf(a host.Action) []detail {
 	}
 	for i, o := range a.Options {
 		line := fmt.Sprintf("%d: %s: %s", i+1, o.Title, o.Follows)
-		if a.Gate != "" {
+		if a.Judges() {
 			line = o.Title + ": " + o.Follows
 		}
 		if o.Recommended {
@@ -1470,7 +1483,7 @@ func wordsOf(e entry, known []cloud.Host, answers map[uint64]engine.Replied) wor
 			marked = !said.First
 			mark := ""
 			if marked {
-				mark = said.Gate
+				mark = q.By
 			}
 			what = append(what, kindOf(q.Kind, mark, said.First)+":", q.Title)
 			said.Reason = q.Reason
