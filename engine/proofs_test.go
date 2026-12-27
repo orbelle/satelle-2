@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -668,6 +669,18 @@ func TestAnAgentThatGaveNoReadableVerdictIsAskedOnceMoreOnTheSameRevision(t *tes
 	}
 }
 
+type losing struct {
+	*world
+	lost *atomic.Bool
+}
+
+func (l losing) Revision(ctx context.Context, id string) (Revision, error) {
+	if l.lost.Load() {
+		return Revision{}, errors.New("the folder is gone")
+	}
+	return l.world.Revision(ctx, id)
+}
+
 func TestAnEndThatIsNoUnreadVerdictStartsNoSecondTry(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
@@ -691,6 +704,22 @@ func TestAnEndThatIsNoUnreadVerdictStartsNoSecondTry(t *testing.T) {
 	}
 
 	w := newWorld(t, loaded(t, factoryDir))
+	var lost atomic.Bool
+	w.loop.Revisions = losing{w, &lost}
+	w.loop.Runners[KindCold] = fake(func(ctx context.Context, a Action) Report {
+		r := w.cold(ctx, a)
+		lost.Store(a.Gate == "plan-review")
+		return r
+	})
+	w.reports["plan-review"] = []Report{unread("nothing")}
+	w.create("sto_1", Created{})
+	w.settle()
+	_, results := w.tries("sto_1", "plan-review")
+	if len(results) != 1 || results[0].Again || !strings.HasPrefix(results[0].Reason, "the revision cannot be read") || w.moves("sto_1")[1].Cause != CauseStuck {
+		t.Errorf("a revision that cannot be read gave %+v\n%s", results, w.history("sto_1"))
+	}
+
+	w = newWorld(t, loaded(t, factoryDir))
 	w.loop.Author = limits(w, "spare")
 	w.loop.Runners[KindAgent] = byActor(w)
 	w.reports["plan-review"] = []Report{atLimit(w, 1000*time.Hour), unread("nothing"), {Verdict: Passed}}

@@ -238,7 +238,7 @@ func asksAt(it *engine.Item, sequence uint64) bool {
 }
 
 func (k *kept) leaves(e ledger.Event, s said, it *engine.Item) {
-	if it.IsTask() {
+	if it.IsTask() || s.Again {
 		return
 	}
 	if it.Worded == e.Sequence {
