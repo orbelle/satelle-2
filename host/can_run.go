@@ -3,6 +3,7 @@ package host
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -11,6 +12,8 @@ import (
 )
 
 const CanRunAtStart = "SATELLE_CAN_RUN"
+
+const heldBack = "no work is given out while the applied files have labels or label_wait"
 
 type CanRun struct {
 	Roles   []string `json:",omitempty"`
@@ -47,6 +50,22 @@ func (c CanRun) lacks(role string) string {
 
 func (c CanRun) handsBack() bool {
 	return len(c.Roles) != 0 && !slices.Contains(c.Roles, engine.Orchestrator)
+}
+
+func (f *Factory) replaced(ctx context.Context, c Config) string {
+	if known, ok := f.gone.Load(c.source); ok {
+		return known.(string)
+	}
+	dir, err := f.substrate(ctx, c.source)
+	if err != nil {
+		return ""
+	}
+	_, err = engine.Load(filepath.Join(dir, "workflows"))
+	gone := goneIn(c, err)
+	if err == nil || gone != "" {
+		f.gone.Store(c.source, gone)
+	}
+	return gone
 }
 
 func (f *Factory) canRunIn(applied engine.Applied, h cloud.Host) (c CanRun) {

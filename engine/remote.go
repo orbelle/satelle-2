@@ -138,8 +138,6 @@ func (a Applied) Of(r *RemoteRun) (Remote, string) {
 	return set.Remotes[r.Name], set.Source
 }
 
-func (a Applied) MachineLabels(name string) []string { return a.set(a.Current).Machines[name] }
-
 func (s State) OpenRemotes() (open []*RemoteRun) {
 	for _, r := range s.Remotes {
 		if r.Ended.IsZero() {

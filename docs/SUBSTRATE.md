@@ -93,7 +93,7 @@ restart and no story. They are kept in the ledger, which is in the database of t
 | `actions.dealt` | How many of the newest actions that the operator has dealt with the reviewer is given. Without it none. |
 | `actions.at_once` | The most actions, `do`, `decide` and `allow` together, that are open to the operator at once, at least 1. Without it there is no limit. See "How many actions are open at once". A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `actions.allow_at_once` | The most actions of the kind `allow` that are open to the operator at once, at least 1. Without it only `actions.at_once` limits them. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
-| `remotes` | Without effect, like a file `remotes.toml`: whoever runs the factory starts its machines, for example with the scripts of satelle-2-remotes, and they join. `satelle check` names both as something to take out, with the scripts and secrets that only they name. A label that only a remote had goes to a machine in `machines.toml`. |
+| `remotes` | Without effect, like a file `remotes.toml`: whoever runs the factory starts its machines, for example with the scripts of satelle-2-remotes, and they join. `satelle check` names both as something to take out, with the scripts and secrets that only they name. |
 | `apply.workflow` | The workflow whose stories apply the substrate. Without the table `apply`, `satelle apply` is run by hand or by any step. See "Only a story applies the substrate". |
 | `apply.by` | The people and roles that may apply without a story, in person, in the two cases named there. |
 | `apply.manage` | With `true`, the stories of that workflow are for those with the right `manage`, and everybody else asks for a change. It needs the table `roles`, and `requests.workflow`, `requests.taken` and `requests.declined`. See "Who starts a change of the process". A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
@@ -520,7 +520,6 @@ The machines of the factory with their settings: what holds for all, and a table
 | `machines.NAME.machine_type` | The same for this machine, in place of the one for all. |
 | `machines.NAME.alias` | The short name of the machine: one word without `@`. A name that is given twice is refused. Without it the machine is called `m` and its number, as in `m53`. See "What a machine is called". |
 | `machines.NAME.can_run` | The roles that the machine can run, one or more of the list `can_run.roles` of the workflows. It is given only steps and gates of these roles, and hands the role of prime back unless `orchestrator` is among them. It goes before what the machine said with `SATELLE_CAN_RUN`. Without either the machine can run every role. An empty list is refused. See "Which machine a step goes to". Releases up to 2.3.272 cannot read this key and refuse the file, see "Which machine a step goes to". |
-| `machines.NAME.labels` | `can_run` takes their place, and they are still read. The labels that the machine carries. They only add work: it is given the work that names one of them, and still takes work that names none. May be left out: then the machine has none. See "Which machine a step goes to". A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `machines.NAME.dynamic` | Without effect, with any value: `max_stories` has taken its place. `satelle check` names it as a key to take out. |
 
 ```toml
@@ -538,7 +537,7 @@ machine_type = "dedicated"
 
 - NAME is the full name of the machine, in quotes when it holds a dot.
 - `max_stories` and `machine_type` for all machines stand above the first table.
-- A machine that the file does not name has no alias, and is called `m` and its number, as in `m53`. It has no labels, can run what it said at its start or else every role, and has `max_stories` and `machine_type` for all.
+- A machine that the file does not name has no alias, and is called `m` and its number, as in `m53`. It can run what it said at its start or else every role, and has `max_stories` and `machine_type` for all.
 - The file does not go together with the table `machines` of `satelle.toml`. `satelle check` and `satelle apply` refuse the
   two: keep the file, and take the table out.
 - A program from before this file does not see it, and says nothing about it: it gives its machine
@@ -610,8 +609,8 @@ check_time = "1m"
 - Exit code 0 passes. Any other, 75 too, fails, and so does a script that has not ended after `check_time`. What it printed
   is the reason that `satelle status` shows, so let it name what is missing and how to mend it.
 - A pass holds for 10 minutes. After a failure it runs again each minute.
-- It is one part of the one check. A machine on which it fails gets no work at all. What only some work needs belongs to a
-  label instead: see [Which machine a step goes to](#which-machine-a-step-goes-to).
+- It is one part of the one check. A machine on which it fails gets no work at all. What only some work needs is said
+  with a role instead: see [Which machine a step goes to](#which-machine-a-step-goes-to).
 
 Releases up to 2.3.265 do not have this. The first one that has it is the first whose `satelle help` lists
 `machine check`. An earlier one refuses the two keys, so set them only when every machine of the factory runs such a
@@ -652,12 +651,10 @@ A file with `name` describes one workflow. Gates, principles, queues, groups and
 | `steps.NAME.branches` | The branches that the agent of this step may choose for the story, by name or as patterns, besides the one of the repository. See "The branch of a story". A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
 | `steps.NAME.secrets` | The secrets the command is given. |
 | `steps.NAME.prime` | With `true`, only the prime does the work of this step. It waits for a place there like any other work, unless the step has `no_place`, also when the item has its place on another machine, and that place goes with it. When another machine becomes prime, that one does it, after the one before has ended what it still runs of it or `machine.work_grace` is over. Its gates are judged on any machine. Only for a step with `agent` or `command`, and not for a gate. A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
-| `steps.NAME.no_place` | With `true`, the command of this step needs no place, for one that takes seconds. It starts on a machine that may do it although that machine is full: the number of its items, its load and pressure, `parallel.limit` and the places it shares with other factories do not hold it back, and it is not counted among them. `prime`, `labels`, tools, secrets and `groups.at_once` still hold. A machine runs one such command at a time for each factory, and the next one waits for its turn. The command may run for `steps.NAME.limit`, or for 2 minutes without one. After that it is ended, and the step could not be done, with the limit as the reason. The `needs` and `gates` of the step take a place like any other work, and so does the next step. Only for a step with `command`: the work of an agent is long and loads the machine. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
+| `steps.NAME.no_place` | With `true`, the command of this step needs no place, for one that takes seconds. It starts on a machine that may do it although that machine is full: the number of its items, its load and pressure, `parallel.limit` and the places it shares with other factories do not hold it back, and it is not counted among them. `prime`, `role`, tools, secrets and `groups.at_once` still hold. A machine runs one such command at a time for each factory, and the next one waits for its turn. The command may run for `steps.NAME.limit`, or for 2 minutes without one. After that it is ended, and the step could not be done, with the limit as the reason. The `needs` and `gates` of the step take a place like any other work, and so does the next step. Only for a step with `command`: the work of an agent is long and loads the machine. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `steps.NAME.orchestrates` | With `true`, the agent of this step may act as the orchestrator. Only for a step with `agent` and `prime = true`, in a factory that sets `session.gone_after` and `session.yields_after`. See "An agent that acts as the orchestrator". A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `steps.NAME.trials` | The script of this step may raise trials of the commit of its own item and let them in where stories wait. This is the most trials that scripts raise of one commit in all, at least 1: those that ended count, those of a person do not. Without it such a script is refused. Only for a step with `command` and `prime = true`, and only with the table `trial` in `satelle.toml`. See "A trial that a script raises". A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `steps.NAME.role` | The role that the step needs, from the list `can_run.roles`. The step is given only to a machine that can run it. Its gates need it too, unless they name one of their own. Without it the step belongs to `can_run.default`. See "Which machine a step goes to". Releases up to 2.3.272 cannot read this key and refuse the file, see "Which machine a step goes to". |
-| `steps.NAME.labels` | `steps.NAME.role` takes their place, and they are still read. The step is given only to a machine that carries one of these labels, or to any other once its `label_wait` is over. Without it every machine may take the step. A label is one that a machine of `machines.toml` has. Its gates follow it, unless they name labels of their own. Not together with `prime`. See "Which machine a step goes to". A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
-| `steps.NAME.label_wait` | How long the work waits for such a machine before it may also go to any other machine. Without it, or with `0s`, it waits for as long as it takes. Only with `labels`. A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
 | `steps.NAME.needs` | Gates that must have passed before the work starts. |
 | `steps.NAME.gates` | Gates on the work, in order. Those in an inner list run together. |
 | `steps.NAME.queue` | The queue the item then waits in. |
@@ -729,8 +726,6 @@ A gate is one of `command`, `review` with `agents`, `person`, or `ask` with `ans
 | `gates.NAME.agent_wait` | The same for each agent of the gate by itself: how long it may be waited for in all, in one stay at the step, while it is at its limit. After that it could not judge, which is no failure. The gate of a route counts anew for each move that is asked for. Where the step has `agent_wait` too, the one that ends first counts. Only for a gate with `agents`. |
 | `gates.NAME.secrets` | The secrets its scripts are given. |
 | `gates.NAME.role` | The role that the gate needs, from the list `can_run.roles`. Without it the gate needs that of its step. See "Which machine a step goes to". Releases up to 2.3.272 cannot read this key and refuse the file, see "Which machine a step goes to". |
-| `gates.NAME.labels` | `gates.NAME.role` takes their place, and they are still read. The gate is given only to a machine that carries one of these labels, or to any other once its `label_wait` is over. Without it the gate follows its step. Not for a gate with `person`, nor for the one that `look.gate` names. See "Which machine a step goes to". A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
-| `gates.NAME.label_wait` | The same as `steps.NAME.label_wait`, for the `labels` of the gate itself. Only with `labels`. A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
 | `gates.NAME.carry` | A pass stands for a later revision that makes the same change. |
 | `gates.NAME.carry_paths` | With `true`, a yes stands for a later revision of the same item in which the files that `when.paths` matches are changed in the same way, whatever else has changed. Only for a gate with `person` and `when.paths`. See "When a yes stands for a later revision". A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `gates.NAME.when.category` | The gate is skipped, on the record, unless the item has this category. |
@@ -966,10 +961,10 @@ The `machine_type` of the machines gives the order, see "How many items a machin
 `balanced` machine gets it at once. Among machines of one type, the one with the most free places gets it. So the machines
 that are there for stories are filled before the one that you sit at.
 
-- What only one machine may do goes there, whatever its type: a step with `prime`, work whose label only that machine
-  carries or whose role only that machine can run, and a gate that must run where its item is held.
-- Nothing waits for a machine that is not there, unless it names a label that only that one carries or needs a role that
-  only that one can run. A worker that a script starts is `balanced`, unless the script gives it `SATELLE_MACHINE_TYPE=dedicated`.
+- What only one machine may do goes there, whatever its type: a step with `prime`, work whose role only
+  that machine can run, and a gate that must run where its item is held.
+- Nothing waits for a machine that is not there, unless it needs a role that only that
+  one can run. A worker that a script starts is `balanced`, unless the script gives it `SATELLE_MACHINE_TYPE=dedicated`.
 - A new commit has to be at the git remote before another machine can work on it. While it is being sent and a dedicated
   machine has a free place for the work, the work waits for that. If it cannot be sent, a balanced machine that has the
   commit gets the work.
@@ -1031,66 +1026,44 @@ Here `nuc.lan` gets the gate `tests` and nothing else. It is kept free for tests
 - Releases up to 2.3.272 cannot read `can_run` and `role` and refuse the file, and do not know `SATELLE_CAN_RUN`. The first
   one that has them is the first whose `satelle status` calls the machine that hands out the work orchestrator. Set the keys
   only when every machine and the server run it.
-
-`can_run` and `role` take the place of labels, which can only add work and keep no machine for one kind of it. The keys
-`labels` and `label_wait` are still read, and what follows still holds for them. `satelle check` names `can_run` where a
-file has them. Work that names both a role and labels goes only to a machine that suits both.
-
-A label is what a step requires of a machine. Of machines that can run its role, each may take every step that names
-none. A step that needs something special, such as a sign-in of a person, names a label for it, and goes only to a
-machine that carries that label. So a heavy step runs in a sandbox, and what needs the sign-ins of a person stays on
-that person's machines. In `machines.toml`:
-
-```toml
-[machines.box]
-labels = ["heavy"]
-
-[machines."nuc.lan"]
-labels = ["signer"]
-```
-
-In a workflow:
-
-```toml
-[steps.build]
-command = "build"
-gates = ["test", "signed"]
-labels = ["heavy"]
-label_wait = "30m"
-
-[gates.signed]
-command = "signed"
-labels = ["signer"]
-```
-
-Here `build` and its gate `test` go to `box`, and after half an hour to any other machine too. The
-gate `signed` waits for a machine with the label `signer`, which is `nuc.lan`. Both machines also take all work that names
-no label.
-
-- A machine carries the labels that `machines.toml` gives to its full name, and none without them. Applying other
-  labels changes them at once.
-- The labels of a machine only add work, also when it is prime. It takes work that names one of them, work that names
-  none, and work whose `label_wait` is over.
-- No label replaces the machine check: a machine that lacks an agent, a tool, a repository or the right to push gets no work
+- No role replaces the machine check: a machine that lacks an agent, a tool, a repository or the right to push gets no work
   at all. A secret that it cannot read keeps only the work away that names it. See
   [What a machine needs](MACHINES.md#what-a-machine-needs).
-- A gate that names no labels has the labels and the `label_wait` of its step. It need not go to the same machine. The
-  gates of a route follow the step that the item is at. `needs`, a gate with `room` and both scripts of a gate with `ask`
-  are gates like any other.
-- `label_wait` counts from when the prime first looks for a machine for this one attempt and no machine with the label
-  takes it. Time in which `parallel` holds the item back before that does not count. The prime keeps it in memory: with a
-  new prime, or when `serve` is started again, it begins anew.
-- The work of a step with `prime`, the gate of `look`, and the command that applies the substrate never leave the prime, and
-  so take no labels. A gate of a step with `prime` may name them.
-- In the task that a schedule with `on = "machine"` gives each machine, a step or gate that has labels needs a
-  `label_wait` too. See "Schedules".
-- `satelle status` names the labels of each machine, and says for work that waits which label it waits for.
-  `satelle check` fails for a label that no machine has.
-- The `answer` of a gate with `ask` needs such a machine at each look. A person can take days to answer, so put such a gate
-  at a step of its own, without labels.
+- A gate need not go to the same machine as its step. `needs`, a gate with `room` and both scripts of a gate with `ask` are
+  gates like any other.
+- The `answer` of a gate with `ask` needs a machine that can run its role at each look. A person can take days to answer, so
+  let such a gate need a role that a machine which is always there can run.
 - **A token that only reads** is not enough. The machine check tries a push to the git remote of each repository, and a
   machine that may not push gets no step and no gate. A new token is noticed within 10 minutes, and within one while the
   check fails.
+
+#### From labels to can_run
+
+Earlier releases also had the keys `labels` and `label_wait`, at a step, a gate and a machine, and the variable
+`SATELLE_DOES` for a worker. This release reads none of them. `satelle check` and `satelle apply` refuse a file that has
+one of the two keys, also when it is empty, and name the key and `can_run`. A factory that has them changes in this order:
+
+1. Change the files on a release that knows `can_run`, and apply them, before any machine or the server runs one that
+   refuses labels. A machine that hands out work with an earlier release still goes by the labels of the old files.
+2. List the roles in `can_run.roles`, with `orchestrator` and with a role for each label, and name the role of all other
+   work in `can_run.default`.
+3. Let each step and gate that had labels name one role instead. A gate that had none still follows its step.
+4. Give each machine that had labels `can_run` with the roles that take their place. Labels only added work to a machine, and
+   roles limit it: name the default role too where the machine shall go on with other work, and `orchestrator` where it may
+   lead.
+5. A machine without `can_run` takes every role. So give `can_run` to the others too when they must not do the work that
+   had a label: in `machines.toml`, or with `SATELLE_CAN_RUN` in the scripts that start them.
+6. Take `label_wait` out. Nothing takes its place: work waits until a machine can run its role. Where other machines may do
+   the work as well, give them the role.
+7. Let the stories that began under the old files end before you apply the new ones. Their steps and gates name no role, so
+   they then go to any machine that can run the default role.
+8. In place of `SATELLE_DOES=lead`, start the worker with `SATELLE_CAN_RUN` that names `orchestrator` and every other role
+   that it shall take, as in `SATELLE_CAN_RUN=orchestrator,worker`. All of them must be in the applied list, or the machine
+   gets no work. A worker does not start while `SATELLE_DOES` is set, also when it is empty.
+
+When a machine runs this release before the files are changed, it gives out no work of that factory while it is the
+orchestrator, and `satelle status` says so and names each key. What runs already goes on. Change the files as above,
+commit them, and run `satelle apply`, or `satelle apply --repair REASON` where only a story applies the substrate.
 
 ### Queues
 
@@ -1147,9 +1120,7 @@ Each run is a task with an ID, steps, gates, a lease, secrets and a worktree, li
 other work, and no story that runs is stopped for it. It does not count as a story: not against the limit of stories,
 not as one that waits, and not in the history of `parallel`. The workflow of a schedule has no `look` and no `waits`,
 no step with `queue` or `branches`, and is not the one that applies the substrate. With `on = "machine"` it has no
-step with `prime` either. Its steps and gates need no label. Labels hold for such a task too, and no
-other machine can do it: a step or gate that names labels has a `label_wait`, after which a machine that carries none of
-them does its own. `satelle check` and `satelle apply` refuse what does not fit.
+step with `prime` either. `satelle check` and `satelle apply` refuse what does not fit.
 
 When a run is due:
 
