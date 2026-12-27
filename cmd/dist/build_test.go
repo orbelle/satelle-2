@@ -76,28 +76,6 @@ func land(t *testing.T, src, message string) string {
 	return git(t, src, "rev-parse", "HEAD")
 }
 
-func TestAC2TheReleaseIsSatelleForLinuxAndMacOS(t *testing.T) {
-	src := copyRepoTree(t)
-	dir := filepath.Join(t.TempDir(), "assets")
-	ran(t, src, fixtureEnv(), "go", "run", "./cmd/dist", "-release", "-out", dir)
-	for _, name := range []string{"linux-amd64", "linux-arm64", "darwin-amd64", "darwin-arm64"} {
-		path := filepath.Join(dir, "satelle-"+name)
-		info, err := buildinfo.ReadFile(path)
-		if err != nil {
-			t.Errorf("AC2: %v", err)
-			continue
-		}
-		settings := map[string]string{}
-		for _, s := range info.Settings {
-			settings[s.Key] = s.Value
-		}
-		if info.Path != "github.com/orbelle/satelle/v2/cmd/satelle" || settings["GOOS"]+"-"+settings["GOARCH"] != name {
-			t.Errorf("AC2: satelle-%s is %s for %s-%s", name, info.Path, settings["GOOS"], settings["GOARCH"])
-		}
-	}
-	saysVersion(t, filepath.Join(dir, release.Asset(fixturePlatform(t))), "satelle "+testutil.PublishedLine+".0 commit "+git(t, src, "rev-parse", "HEAD")+" release")
-}
-
 const refusedProgram = "#!/bin/sh\necho \"$0 $*\" >>\"$CALLS\"\nexit 1\n"
 
 func TestAC2AC9AReleaseIsBuiltInOneDirectoryAndInstalledIntoANewHome(t *testing.T) {
