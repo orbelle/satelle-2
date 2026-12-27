@@ -37,9 +37,13 @@ restart and no story. They are kept in the ledger, which is in the database of t
   may take gets nothing new until it has less.
 - A person with the right `answer` changes one, and so does the orchestrator with `satelle setting`: up and down, for the
   factory and for one machine. The agent of a step, a script and an AI client do not.
+- A value of `max_stories` or `machine_type`, for all machines or for one, holds until it is taken back or until the next
+  apply that changes `machines.toml` in any way. An apply that leaves the file as it was ends none. When the commit applied
+  before cannot be read, the values end too. `parallel.limit` holds until it is changed or taken back.
 - A change needs a reason. A value that cannot be is refused, for the orchestrator as for a person.
 - `satelle log` holds each change as `running.set`: who made it and when, from which value to which, and why. One of the
-  orchestrator is named as such, as in `claude as orchestrator`.
+  orchestrator is named as such, as in `claude as orchestrator`. The values that an apply ends are there as `running.set`
+  too, right after the apply and with its commit as the reason.
 - `satelle status` lists each value that is not the usual one, with who set it and when.
 - A machine that does not reach the server goes on with the last ones that it had.
 - **Taken over from the files.** They were once keys of `satelle.toml` and `machines.toml`. The first
@@ -256,12 +260,13 @@ setting moves within it, at once. For each machine its own value goes before the
 |---|---|---|
 | none | that number | `-1` |
 | a number up to that of the file | the setting | the setting |
-| a number above that of the file, from before | the number of the file: the setting does not count | the setting |
+| a number above that of the file, left by an apply of an earlier program | the number of the file: the setting does not count | the setting |
 | `-1` | the load decides, up to the number of the file | `-1` |
 
 A setting above the number of the file is refused, and the refusal names the number and the file. A setting for all
 machines is compared with the number for all. A machine with a lower one of its own in the file stays at that.
-A changed number in the file counts from its apply. `parallel.limit`, where it is set, holds each machine down as well.
+A changed number in the file counts from its apply, which also ends the values that were set before it, see "Running
+settings". `parallel.limit`, where it is set, holds each machine down as well.
 Each further gate of an item with `apart` on the same machine takes a place like an item, see "Gates that run apart".
 
 **With `-1` the load decides.** There is no highest number.
@@ -536,6 +541,8 @@ can_run = ["tester"]
 machine_type = "dedicated"
 ```
 
+- An apply that changes this file ends the values of `max_stories` and `machine_type` that were set with
+  `satelle setting`, see "Running settings".
 - NAME is the full name of the machine, in quotes when it holds a dot.
 - `max_stories` and `machine_type` for all machines stand above the first table.
 - A machine that the file does not name has no alias, and is called `m` and its number, as in `m53`. It can run what it said at its start or else every role, and has `max_stories` and `machine_type` for all.

@@ -665,7 +665,7 @@ satelle setting machine_type=dedicated --machine nuc "It only does stories"
 With `-1`, which holds where nothing is set, the load of a machine decides: it takes one more while all its places are
 taken and it is within its limits, and one less while it is not. The most stories of a machine is `max_stories` in
 `machines.toml`, for all machines or for one: a commit changes it, and it counts from its apply. The running setting
-moves within that number. One above it is refused, and one from before that is above it does not count.
+moves within that number. One above it is refused, and one that an apply of an earlier program left above it does not count.
 See [How many items a machine takes](SUBSTRATE.md#how-many-items-a-machine-takes).
 
 `machine_type` says by which limits the load is judged. A `balanced` machine, which each one is of which nothing else is
@@ -674,6 +674,13 @@ of 30 or above an io pressure of 10. A `dedicated` one only processes stories: t
 its CPU pressure may be up to 60. Both take one more after 1 minute within all their limits.
 `machines.toml` can say the type too, for all machines or for one, and a worker says its own with `SATELLE_MACHINE_TYPE`,
 see [A worker in a container](#a-worker-in-a-container). The running setting goes before both.
+
+A value of `max_stories` or `machine_type` that was set, for one machine or for all, ends when it is taken back, or with
+the next apply that changes `machines.toml` in any way. Then the file holds again, or else the load and what the machine
+said. An apply that leaves the file as it was ends none, and `parallel.limit` stays as it was set. `satelle log` shows the
+values that ended as `running.set`, right after the apply. When the commit that was applied before cannot be read, nobody
+can tell whether the file changed, and the values end too. The program of the machine that applies decides: an apply by
+an earlier release ends no value.
 
 - Run it on the machine that is prime, as a person with the right `answer` or as the
   orchestrator. The agent of a step may not do it. The reason is needed, and `satelle log`
