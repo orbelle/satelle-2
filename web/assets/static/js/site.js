@@ -388,7 +388,7 @@
     }
     var changed = false;
     function set(name, value) {
-      if (old.getAttribute(name) === value || name === 'open' && old.tagName === 'DETAILS' || name === 'hidden' && old.hasAttribute('data-copy')) {
+      if (old.getAttribute(name) === value || name === 'open' && old.tagName === 'DETAILS' || name === 'hidden' && old.hasAttribute('data-copy') || name === 'data-taken') {
         return;
       }
       if (value === null) {
@@ -599,10 +599,18 @@
     return link;
   }
 
+  // Marks the entry of the list of factories that leads to the address, and no other.
+  function mark(address) {
+    document.querySelectorAll('#factories a').forEach(function (entry) {
+      entry.toggleAttribute('data-taken', entry.href === address);
+    });
+  }
+
   // Says that the click was taken, and later that no answer came. Then it stops
   // the loading, as an error page of a proxy would take what was typed.
   function waitFor(address, bytes) {
     settle();
+    mark(address);
     line.textContent = 'Waiting for the server.';
     late = [setTimeout(function () {
       if (address) {
@@ -935,28 +943,44 @@
     }
   }
 
-  // The list of the factories gets its numbers each time that it opens.
+  // The list of the factories gets its numbers each time that it opens. While
+  // they cannot be read it has the names alone, and asks again.
   function switcher() {
     var list = document.getElementById('factories');
     var asked = 0;
+    var due = false;
+    var timer;
     if (!list) {
       return;
     }
-    list.addEventListener('toggle', function (event) {
-      if (event.newState !== 'open') {
+    function ask() {
+      if (!due || document.hidden) {
         return;
       }
-      var mine = ++asked;
+      var mine = asked;
+      due = false;
+      clearTimeout(timer);
       request(list.getAttribute('data-ask')).then(function (text) {
         if (mine === asked) {
           children(list, new DOMParser().parseFromString(text, 'text/html').getElementById('factories'));
         }
       }).catch(function () {
         if (mine === asked) {
-          list.querySelector('[role=status]').hidden = false;
+          due = true;
+          timer = setTimeout(ask, 10000);
         }
       });
+    }
+    list.addEventListener('beforetoggle', function (event) {
+      asked++;
+      clearTimeout(timer);
+      due = event.newState === 'open';
+      if (due) {
+        list.querySelectorAll('.factory-stand').forEach(function (stand) { stand.remove(); });
+      }
+      ask();
     });
+    document.addEventListener('visibilitychange', ask);
   }
 
   // The files of each file field. The field holds the same ones, so that the form sends them.
@@ -1161,6 +1185,7 @@
           settle();
           sent = false;
           line.textContent = '';
+          mark('');
         }
       });
     }

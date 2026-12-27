@@ -19,16 +19,17 @@ import (
 
 const clock = `(() => {
 	const later = window.setTimeout.bind(window), ask = window.fetch.bind(window);
-	let now = Date.now(), last = 0, flights = 0, away = false;
-	const timers = new Map();
+	let now = Date.now(), last = 0, away = false;
+	const timers = new Map(), flights = new Set();
 	Date.now = () => now;
 	window.setTimeout = (run, wait) => { timers.set(++last, {run, at: now + (wait || 0)}); return last; };
 	window.clearTimeout = id => { timers.delete(id); };
-	window.fetch = (...of) => { flights++; return ask(...of).then(async a => { const text = await a.text(); return {type: a.type, ok: a.ok, text: async () => text}; }).finally(() => flights--); };
+	window.fetch = (...of) => { const flight = {at: now}; flights.add(flight); return ask(...of).then(async a => { const text = await a.text(); return {type: a.type, ok: a.ok, text: async () => text}; }).finally(() => flights.delete(flight)); };
+	window.flying = after => [...flights].filter(f => f.at > after).length;
 	Object.defineProperty(document, 'hidden', {get: () => away});
 	window.leave = left => { away = left; document.dispatchEvent(new Event('visibilitychange')); };
 	const settled = async () => {
-		for (let quiet = 0; quiet < 5 && document.querySelector('#refresh [aria-disabled]') && !window.slow; quiet = flights ? 0 : quiet + 1) await new Promise(done => later(done, 20));
+		for (let quiet = 0; quiet < 5 && document.querySelector('#refresh [aria-disabled]') && !window.slow; quiet = flights.size ? 0 : quiet + 1) await new Promise(done => later(done, 20));
 	};
 	window.addEventListener('mousemove', e => { window.mouse = {screenX: e.screenX, screenY: e.screenY}; }, true);
 	window.tick = async wait => {

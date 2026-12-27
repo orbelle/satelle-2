@@ -51,7 +51,6 @@
 </div></header>{{end}}
 
 {{define "switch"}}<div id="factories" class="factory-list" popover data-ask="{{.Ask}}">
-<p class="tone-held" role="status" hidden>The numbers cannot be read now.</p>
 <ul>
 {{range .Choices}}<li id="factory-{{.Name}}">{{if .Href}}<a href="{{.Href}}"{{if .Here}} aria-current="true"{{end}}>{{template "choice" .}}</a>{{else}}<span>{{template "choice" .}}</span>{{end}}</li>
 {{end}}</ul>

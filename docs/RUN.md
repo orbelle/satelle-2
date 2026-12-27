@@ -771,8 +771,13 @@ A factory opens on Active. On a wide screen the menu stands on the left:
 To switch to another factory, click on the name of the factory in the header. A list opens with the
 factories that you may see, in the order of the page Factories, and the open one is marked. Each row says
 whether a machine serves the factory, as `active` or `no machine`, and how many of its actions wait for a
-person, those with `operator` under Who. The last entry leads to the page Factories. The numbers are read when
-the list opens, and again each time that it does. While they cannot be read, the list says so and still switches.
+person, those with `operator` under Who. The last entry leads to the page Factories. The numbers are read each
+time that the list opens. While they cannot be read, the list has the names alone, without a message, and still
+switches. As long as it is open in a tab that you see, it asks again by itself, and the numbers appear within a minute
+after the server answers again. The list stays open then, and the keyboard stays on its entry.
+
+An entry that you choose is marked at once with a bar at its left. The line at the lower edge of the page, with its link
+Try again, stays free below the list: see [When the server does not answer a click](#when-the-server-does-not-answer-a-click).
 
 A choice opens the same page in the other factory, such as Machines or Actions. It opens Active from the page of one
 story or act, from Stories with a filter, and where the other factory does not have the page or

@@ -158,7 +158,7 @@ button.factory:hover { text-decoration: underline; }
 .factory-list {
   inset: 4rem auto auto var(--gutter);
   width: max-content;
-  max-height: calc(100vh - 6rem);
+  max-height: calc(100dvh - 10rem);
   overflow-y: auto;
   overscroll-behavior: contain;
 }
@@ -168,7 +168,7 @@ button.factory:hover { text-decoration: underline; }
   .account { anchor-name: --account; }
   .account-panel { position-anchor: --account; top: anchor(bottom); right: anchor(right); }
 }
-:is(.account-panel, .factory-list) p { margin: 0; padding: 0 var(--space-4); }
+.account-panel p { margin: 0; padding: 0 var(--space-4); }
 .account-panel .account-name { font-weight: 600; }
 .account-panel .account-email { color: var(--muted); font-size: var(--text-meta); }
 :is(.account-panel, .factory-list) hr { margin: var(--space-2) 0; border: 0; border-top: 1px solid var(--line); }
@@ -190,6 +190,7 @@ button.factory:hover { text-decoration: underline; }
   text-align: left;
 }
 :is(.account-panel, .factory-list) a:hover, .account-panel form button[type="submit"]:hover { background: var(--chip); filter: none; }
+.factory-list a[data-taken] { background: var(--chip); box-shadow: inset 4px 0 var(--accent); }
 :is(.account-panel, .factory-list) a:focus-visible, .account-panel form button[type="submit"]:focus-visible { outline-offset: -2px; }
 .account-panel svg { flex: none; width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
 .factory-list ul { list-style: none; margin: 0; padding: 0; }
