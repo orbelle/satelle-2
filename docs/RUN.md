@@ -790,10 +790,12 @@ these views, by the first that holds:
 7. A view for each queue.
 8. Waiting: the rest. An item whose answer waits for the machine that is prime is here too.
 
-Machines starts with the applied commit and the box Load, which shows how the work in progress is spread. It has a line
-for each group of the factory, in the order of the factory, with a bar and the number of items in progress there, without
-those on hold. All bars have one scale, so groups with the same number have bars of the same length. No number is a limit.
-A group that holds at least two items, and more than all the other groups together, has the words `most of the work`.
+Machines starts with the applied commit and the box Load, which shows each group of the factory against its own last 24
+hours. It has a line for each group, in the order of the factory, with a bar and three numbers. The full length of the bar
+is the most items that the group held at once in the last 24 hours, the filled part is the number it holds now, and the
+small upright mark is the average over that time. The numbers beside it are the number now, the average and the most, in
+this order. Items on hold are left out, and time before the factory had items counts as 0. A group that held nothing in
+the last 24 hours has an empty bar without a mark, and three zeros. No number is a limit.
 
 The table of Machines has a line for each machine: Machine, Alias, Type, Max stories,
 Version, Role, Places and Last seen. Type is `balanced` or `dedicated`. Max stories is how many it takes at most, or `dynamic`

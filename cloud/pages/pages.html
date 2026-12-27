@@ -157,7 +157,7 @@
 <h1>Machines <span class="count">{{.Seen}}</span></h1>{{$page := .}}
 {{with .Status.Applied}}<p class="meta">applied {{printf "%.12s" .}}{{with $page.Status.Commit}}{{if not .Date.IsZero}} of {{template "time" .Date}}{{end}}{{with .Title}}: {{.}}{{end}}{{end}}</p>{{end}}
 <section class="panel"><h2>Load</h2>
-{{range .Status.Load}}<div class="load"><span>{{.Group}}</span>{{with .Bar}}<span class="meter" aria-hidden="true"><span class="seg-normal">{{.}}</span></span>{{end}}<small>{{.Items}}{{if .Most}}, most of the work{{end}}</small></div>
+{{range .Status.Load}}<div class="load"><span>{{.Group}}</span> <svg class="gauge" aria-hidden="true"><rect class="whole" y="4" width="100%" height="4"/><rect class="now" y="4" width="{{.Filled}}" height="4"/>{{if .Most}}<line class="average" x1="{{.Mark}}" x2="{{.Mark}}" y1="0" y2="12"/>{{end}}</svg> <small><span>{{.Items}}</span> <span>{{.Average}}</span> <span>{{.Most}}</span></small></div>
 {{else}}<p class="empty">The workflows name no groups.</p>{{end}}</section>
 <section class="group">{{template "list" .Machines}}</section>
 {{if .Content.Remotes}}<section class="group"><h2>Remotes</h2>
