@@ -34,8 +34,7 @@ func must(t *testing.T, err error) {
 
 func connect(t *testing.T, address string) *pgx.Conn {
 	t.Helper()
-	conn, err := pgx.Connect(t.Context(), address)
-	must(t, err)
+	conn := cloudtest.Connect(t, address)
 	t.Cleanup(func() { conn.Close(context.Background()) })
 	return conn
 }
