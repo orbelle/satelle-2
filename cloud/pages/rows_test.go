@@ -399,7 +399,7 @@ func TestAVersionIsShownOnlyWhereItDiffersAC3(t *testing.T) {
 		}
 	}
 	w.source.hosts[1].Offer = json.RawMessage(`{"items":2,"runs":{"version":"2.3.31","commit":"fedc3210","build":"release","unread":"the applied commit 0123","stays":"the disk is full"}}`)
-	w.has("AC3: the open row", w.opened("machine-7"), "it does not follow the prime: the disk is full", "Takes less it runs satelle 2.3.31 commit fedc3210 release, which cannot read the applied commit 0123")
+	w.has("AC3: the open row", w.opened("machine-7"), "it does not follow the orchestrator: the disk is full", "Takes less it runs satelle 2.3.31 commit fedc3210 release, which cannot read the applied commit 0123")
 }
 
 func TestAnAgentHasOneStateOverAllMachinesAC4(t *testing.T) {

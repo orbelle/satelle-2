@@ -15,6 +15,18 @@ import (
 
 const typeOfMachine = "SATELLE_MACHINE_TYPE"
 
+func rolesAtStart(said string) (roles []string, err error) {
+	for name := range strings.SplitSeq(said, ",") {
+		if name = strings.TrimSpace(name); name != "" && !slices.Contains(roles, name) {
+			roles = append(roles, name)
+		}
+	}
+	if said != "" && len(roles) == 0 {
+		return nil, fmt.Errorf("a worker cannot start: %s is %q, which names no role", host.CanRunAtStart, said)
+	}
+	return roles, nil
+}
+
 func (c call) startWorker() error {
 	machineType := os.Getenv(typeOfMachine)
 	if of, known := engine.MachineType(machineType); !known {
@@ -22,10 +34,14 @@ func (c call) startWorker() error {
 	} else if machineType != "" {
 		machineType = of
 	}
+	canRun, err := rolesAtStart(os.Getenv(host.CanRunAtStart))
+	if err != nil {
+		return err
+	}
 	if port := os.Getenv(healthPort); port != "" {
 		return c.answersWhile(port)
 	}
-	s := host.Start{Server: os.Getenv("SATELLE_SERVER"), Key: c.key, From: os.Getenv("SATELLE_FACTORY_URL"), Root: os.Getenv("SATELLE_FACTORY"), Type: machineType}
+	s := host.Start{Server: os.Getenv("SATELLE_SERVER"), Key: c.key, From: os.Getenv("SATELLE_FACTORY_URL"), Root: os.Getenv("SATELLE_FACTORY"), Type: machineType, CanRun: canRun}
 	switch does := os.Getenv("SATELLE_DOES"); does {
 	case "":
 	case staff.Lead:

@@ -37,6 +37,7 @@ type Joined struct {
 	Others   bool               `json:",omitempty"`
 	Shorts   map[int64]string   `json:",omitempty"`
 	Labels   map[int64][]string `json:",omitempty"`
+	CanRun   map[int64]CanRun   `json:",omitempty"`
 	Stories  map[int64]Stories  `json:",omitempty"`
 	Types    map[int64]string   `json:",omitempty"`
 	Away     *time.Time         `json:",omitempty"`

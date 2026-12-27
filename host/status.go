@@ -49,6 +49,7 @@ type Status struct {
 	Labels       []string        `json:",omitempty"`
 	Stories      *Stories        `json:",omitempty"`
 	Type         string          `json:",omitempty"`
+	CanRun       *CanRun         `json:",omitempty"`
 	Intake       *engine.Intake  `json:",omitempty"`
 	Waiting      []engine.Waited `json:",omitempty"`
 	Next         *engine.Next    `json:",omitempty"`
@@ -414,7 +415,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		}
 		s.loads(applied.Sets[applied.Current].Groups, state)
 		s.Settings = unusual(running)
-		s.Schedules = onMachines(engine.Schedules(applied, state, time.Now(), there, gone), state, hosts)
+		s.Schedules = f.onMachines(engine.Schedules(applied, state, time.Now(), there, gone), applied, state, hosts)
 		for _, e := range slices.Concat(engine.Failures(applied, state, away), engine.StuckTrials(applied, state, time.Now())) {
 			s.Orchestrator = append(s.Orchestrator, Line{Item: e.ID, Step: e.Step, What: e.What, Since: &e.Since})
 		}
@@ -456,7 +457,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		case lacks != nil && !f.role.many():
 			room = lacks.Error()
 		case !prime:
-			room = "is due, and no machine is prime now"
+			room = "is due, and no machine is the orchestrator now"
 		case f.role.many():
 			why := said.Waits[a.Item]
 			if a.Kind == engine.KindCheck && why != "" && len(a.Labels) != 0 {
@@ -485,6 +486,12 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 				}
 			}
 		}
+		if why := f.withoutRole(a, serving); why != "" && prime && (lacks == nil || f.role.many()) {
+			room, full = why, false
+			if a.Kind == engine.KindCheck {
+				answers[pieceOf(a)] = why
+			}
+		}
 		if full {
 			s.place(Line{Item: a.Item, Step: a.Step, What: room})
 			continue
@@ -503,16 +510,22 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 	if joined != nil {
 		joined.Shorts = cloud.Shorts(hosts)
 		delete(joined.Shorts, 0)
-		joined.Labels, joined.Stories, joined.Types = map[int64][]string{}, map[int64]Stories{}, map[int64]string{}
+		joined.Labels, joined.CanRun, joined.Stories, joined.Types = map[int64][]string{}, map[int64]CanRun{}, map[int64]Stories{}, map[int64]string{}
 		for _, h := range joined.Hosts {
 			if labels := f.labelsOf(h); len(labels) != 0 {
 				joined.Labels[h.ID] = labels
+			}
+			if can, shown := f.showsRoles(h); shown {
+				joined.CanRun[h.ID] = can
 			}
 			joined.Stories[h.ID] = f.storiesOf(c, running, h)
 			joined.Types[h.ID] = f.typeAt(running, h)
 		}
 	} else {
 		s.Labels = f.labelsOf(cloud.Host{This: true})
+		if can, shown := f.showsRoles(cloud.Host{This: true}); shown {
+			s.CanRun = &can
+		}
 		of := f.storiesOf(c, running, cloud.Host{This: true, Machine: f.fullName(), Serves: serving && lacks == nil})
 		s.Stories = &of
 		s.Type, _ = running.Type(f.fullName(), f.begun.Type)
@@ -676,7 +689,7 @@ func (f *Factory) ofOutage(s *Status, titles map[string]string) error {
 		if k.Act != cloud.ActChange {
 			titles[k.ID] = k.Story.Title
 		}
-		s.Waits = append(s.Waits, Line{Item: k.ID, What: k.what() + " waits for the server, and is carried out when this machine is prime again", Since: &k.At})
+		s.Waits = append(s.Waits, Line{Item: k.ID, What: k.what() + " waits for the server, and is carried out when this machine is the orchestrator again", Since: &k.At})
 	}
 	missed, err := f.missed()
 	if err != nil {

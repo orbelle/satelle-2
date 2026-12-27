@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 
+	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/client"
 	"github.com/orbelle/satelle/v2/staff"
 )
@@ -31,6 +32,7 @@ type Start struct {
 	Root   string
 	Lead   bool
 	Type   string
+	CanRun []string
 }
 
 type Starting struct {
@@ -41,7 +43,8 @@ type Starting struct {
 type begun struct {
 	Tools        map[string]string
 	Repositories map[string]string
-	Type         string `json:",omitempty"`
+	Type         string   `json:",omitempty"`
+	CanRun       []string `json:",omitempty"`
 }
 
 func startingFile() (string, error) { return client.Folder("start.json") }
@@ -170,21 +173,31 @@ func (s Start) join(ctx context.Context) error {
 }
 
 func (s Start) takesUp(ctx context.Context, f *Factory) error {
-	if !s.Lead {
-		if _, err := f.Join(ctx, s.Server, ""); err != nil {
-			return err
-		}
-		return f.HandBack(ctx)
-	}
 	signed, err := client.Which(s.Server)
 	if err != nil {
 		return err
 	}
-	if signed.Work {
+	does := ""
+	if s.Lead {
+		does = staff.Lead
+	}
+	if s.Lead && signed.Work {
 		return errors.New("this sign-in is only for work and cannot lead: SATELLE_DOES=lead needs a key of a person with the right manage, made without --work")
 	}
-	_, err = f.Join(ctx, s.Server, staff.Lead)
-	return err
+	j, err := f.Join(ctx, s.Server, does)
+	if err != nil {
+		return err
+	}
+	f.role.know(j.Hosts)
+	f.begun.CanRun = s.CanRun
+	leads := s.Lead
+	if can := f.canRun(cloud.Host{This: true}); len(can.Roles) != 0 {
+		leads = !signed.Work && !can.handsBack()
+	}
+	if leads {
+		return nil
+	}
+	return f.HandBack(ctx)
 }
 
 func (s Start) equip(ctx context.Context, tell func(string)) error {
@@ -216,7 +229,7 @@ func (s Start) equip(ctx context.Context, tell func(string)) error {
 	if err := os.Setenv("PATH", filepath.Join(at, "bin")+string(os.PathListSeparator)+os.Getenv("PATH")); err != nil {
 		return err
 	}
-	b := begun{Tools: map[string]string{}, Repositories: map[string]string{}, Type: s.Type}
+	b := begun{Tools: map[string]string{}, Repositories: map[string]string{}, Type: s.Type, CanRun: s.CanRun}
 	for name := range c.Repositories {
 		b.Repositories[name] = "it was not brought yet"
 	}

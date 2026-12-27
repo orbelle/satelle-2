@@ -303,6 +303,12 @@ func TestAScheduleForMachinesMakesOneTaskForEachThatServes(t *testing.T) {
 	if got := on(); len(w.made()) != before+1 || !strings.HasSuffix(got, "host 2 pass") {
 		t.Errorf("a machine that serves again: %s", got)
 	}
+	before = len(w.made())
+	w.loop.Runs = func(schedule, machine string) bool { return schedule != "tidy" || machine != "host 2" }
+	w.later(5 * time.Hour)
+	if got := on(); len(w.made()) != before+2 || !strings.HasSuffix(got, "host 1 pass, host 3 pass") {
+		t.Errorf("a machine that may not do it: %s", got)
+	}
 }
 
 func TestARunKeepsItsStepsResultAndOutput(t *testing.T) {

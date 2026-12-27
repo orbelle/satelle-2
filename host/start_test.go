@@ -95,7 +95,7 @@ func TestAStartedMachineHandsTheRoleOfPrimeBack(t *testing.T) {
 	t.Setenv("PATH", os.Getenv("PATH"))
 	w := newSmall(t)
 	w.remote("")
-	w.apply()
+	w.put(map[string]string{"workflows/rules.toml": roleList + onlyRule})
 	a, b := s.member(w, false), s.member(w.clone(), false)
 	_, err := a.Join(t.Context(), a.server, "")
 	must(t, err)
@@ -118,6 +118,25 @@ func TestAStartedMachineHandsTheRoleOfPrimeBack(t *testing.T) {
 	a.says("this machine is prime under number")
 	a.raise("sto_1")
 	a.until("the person's machine works", func() bool { return a.ended("sto_1") })
+	work, _ := s.forWork(w.clone())
+	for _, c := range []struct {
+		name  string
+		m     *member
+		start Start
+		hands bool
+	}{
+		{"one of a person that can orchestrate", s.member(w.clone(), false), Start{CanRun: []string{"worker", engine.Orchestrator}}, false},
+		{"one that is told to lead and cannot orchestrate", s.member(w.clone(), false), Start{Lead: true, CanRun: []string{"worker"}}, true},
+		{"one that can orchestrate and is signed in only for work", work, Start{CanRun: []string{engine.Orchestrator}}, true},
+	} {
+		c.start.Server, c.start.Root = c.m.server, c.m.Root
+		must(t, c.start.join(t.Context()))
+		hosts, err := c.m.askHosts(t.Context(), c.m.server, "trial")
+		must(t, err)
+		if me := thisOf(hosts); me.HandedBack != c.hands {
+			t.Errorf("%s has handed the role back: %v", c.name, me.HandedBack)
+		}
+	}
 }
 
 func TestAContainerStartedToLeadTakesTheRoleFromOneThatHandedItBackAndHandsWorkOut(t *testing.T) {

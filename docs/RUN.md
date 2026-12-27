@@ -2268,7 +2268,8 @@ package is private: sign in to `ghcr.io` with a GitHub token that has
 | `SATELLE_SERVER` | The address of the server. |
 | `SATELLE_FACTORY_URL` | The git address of the factory. It holds no sign-in. |
 | `SATELLE_AGENT_SIGNIN_KEY` | The private half of a key of `satelle key new NAME --work --factory FACTORY --to COMMAND`, which signs machines in only to work for that factory. [A container that leads](#a-container-that-leads) needs another key. Without it the worker does not start. |
-| `SATELLE_DOES` | Optional, and only `lead`: the container [leads](#a-container-that-leads). Without it the container hands the role of prime back. |
+| `SATELLE_DOES` | Optional, and only `lead`: the container [leads](#a-container-that-leads). Without it the container hands the role of prime back, unless its [roles](#what-a-worker-can-run) say otherwise. |
+| `SATELLE_CAN_RUN` | Optional: the roles that the machine [can run](#what-a-worker-can-run), with commas between them, such as `tester,worker`. It then gets only their work. Without it, or with an empty text, it can run every role. A text that names no role, such as `,`, ends the start. What `machines.toml` says for the machine goes before it. Releases up to 2.3.272 do not know it. |
 | `SATELLE_GIT_TOKEN` | Optional: the token for git over https. It is [not needed](#without-a-git-token) for a factory that is connected to GitHub. Satelle gives it to git, in its own calls and in the commands of steps and gates, also when the factory names secrets. The machine needs no credential helper for it. Where it has one, the token goes before it. The worker signs `gh` in with it in the commands of steps and gates too. It goes only to the host of `SATELLE_FACTORY_URL`, and never over plain http. A secret of the step or gate that signs `gh` in goes before it. One that is given is used until it ends, and the server is not asked for another: then start the container again with a new one. It must be able to push to each repository: with one that may only read the [machine check](#check-a-machine) fails and the worker gets no work. |
 | `SATELLE_MACHINE_TYPE` | Optional: `dedicated` when the machine only processes stories, so that it [may be loaded to the full](SUBSTRATE.md#how-many-items-a-machine-takes), or `balanced`. `off` and an empty text mean `balanced`, which it is without the variable too. Anything else ends the start. A running setting and `machines.toml` go before it. |
 | `SATELLE_HEALTH_PORT` | Optional: the port, from 1 to 65535, on which the worker answers [whether it is well](#whether-a-worker-is-well). Without it the worker listens on nothing. |
@@ -2277,7 +2278,8 @@ package is private: sign in to `ghcr.io` with a GitHub token that has
 - Satelle uses the machines that join, and starts and stops none. Whoever runs the
   factory starts such a worker, by hand or with a script, and gives it a key for work.
 - It signs in, clones the factory, joins and hands the role of prime back, unless
-  it is started to [lead](#a-container-that-leads). Until that works it tries again
+  it is started to [lead](#a-container-that-leads) or its [roles](#what-a-worker-can-run)
+  name `orchestrator`. Until that works it tries again
   every 30 seconds.
 - Then it clones each repository that has `repositories.NAME.url`, installs the
   [tools](SUBSTRATE.md#toolstoml) and runs `satelle serve`. It takes work once
@@ -2288,6 +2290,30 @@ package is private: sign in to `ghcr.io` with a GitHub token that has
   container did goes on elsewhere from the record, once `machine.work_grace` is
   over. An item with no repository is not worked on here, because its files would
   be lost.
+
+### What a worker can run
+
+A factory can [list its roles](SUBSTRATE.md#which-machine-a-step-goes-to), and a
+worker can be kept for some of them:
+
+```sh
+docker run --detach --stop-timeout 30 --env SATELLE_CAN_RUN=tester \
+  --env SATELLE_SERVER=https://satelle.example \
+  --env SATELLE_FACTORY_URL=https://git.example.com/team/factory.git \
+  --env SATELLE_AGENT_SIGNIN_KEY --env SATELLE_GIT_TOKEN ghcr.io/orbelle/satelle-2-worker:COMMIT
+```
+
+- It gets only steps and gates of its roles. The list is in the workflow files, and
+  `machines.NAME.can_run` in `machines.toml` goes before the variable.
+- Without `orchestrator` among its roles it hands the role of prime back, also with
+  `SATELLE_DOES=lead`. With it, it can be prime when its key may lead, also without
+  `SATELLE_DOES`.
+- When it names a role that is not in the list it gets no work, and `satelle status`
+  says which role that is. The start does not end, because the list is known only
+  after the join.
+- Releases up to 2.3.272 do not know the variable. The first one that does is the
+  first whose `satelle status` calls the machine that hands out the work
+  orchestrator. Labels are still read, and roles take their place.
 
 ### Without a git token
 
@@ -2326,6 +2352,10 @@ docker run --detach --stop-timeout 30 --env SATELLE_DOES=lead \
   `satelle key revoke NAME` ends it.
 - With a key for work, or one of a person without `manage`, the container does not
   join. It stays at the step `join`, and its log and `satelle status` say why.
+- `SATELLE_CAN_RUN` with `orchestrator` among its roles does the same as
+  `SATELLE_DOES=lead` when the key may lead. `SATELLE_CAN_RUN=orchestrator` alone
+  gives a container that hands work out and takes none of the other roles. Roles
+  without `orchestrator` hand the role back, also with `SATELLE_DOES=lead`.
 - It becomes prime when no other machine is, and it comes before the containers that
   handed the role back. A second one that leads stands by, and takes over when the
   first is lost.
@@ -3081,7 +3111,8 @@ satelle update
   from before cannot read the applied commit then, and gets no work.
   The same goes for the table `parallel`.
 - `satelle status` and the page Status show what each machine runs, mark the
-  one that differs from the prime, and say why it does not follow. Each release
+  one that differs from the prime, and say why it does not follow. `satelle status`
+  calls the prime orchestrator. Each release
   of the prime is tried once: `satelle update` on the machine, a new start of
   its `serve`, or the next release of the prime goes on from there.
 - A new program that does not run is not taken: `serve` says so and stays as it

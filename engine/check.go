@@ -43,6 +43,7 @@ func Check(s *Set) (notes []string, err error) {
 	c.roles()
 	c.requests()
 	c.criteria()
+	c.canRun()
 	if len(c.faults) != 0 {
 		return c.notes, errors.New(strings.Join(c.faults, "\n"))
 	}

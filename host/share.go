@@ -29,7 +29,7 @@ const (
 	silence   = 20 * time.Second
 )
 
-const onlyPrime = "only the prime does this step"
+const onlyPrime = "only the orchestrator does this step"
 
 const noLabel = "it has not got a label of this work"
 
@@ -435,7 +435,7 @@ func (f *Factory) carryOut(ctx context.Context, a engine.Action) parcel {
 		if c := h.at(); c != nil {
 			c.end()
 		}
-		return lost("%s, and this machine is not prime any more", onlyPrime)
+		return lost("%s, and this machine is not the orchestrator any more", onlyPrime)
 	}
 	source, err := f.source()
 	if err == nil {
@@ -456,7 +456,7 @@ func (f *Factory) carryOut(ctx context.Context, a engine.Action) parcel {
 			a.Session = ""
 		}
 		if err == nil && !p.hasCommits() {
-			err = errors.New("the files of an item with no repository stay on the prime")
+			err = errors.New("the files of an item with no repository stay on the orchestrator")
 		}
 		if err == nil {
 			err = f.hold(ctx, a.Source)
@@ -728,6 +728,8 @@ type offer struct {
 	Short string `json:"short,omitempty"`
 	Type  string `json:"type,omitempty"`
 
+	CanRun []string `json:"can_run,omitempty"`
+
 	Missing []string `json:"missing,omitempty"`
 
 	Does []Doing `json:"does,omitempty"`
@@ -905,6 +907,9 @@ func (f *Factory) typeAt(r engine.Running, h cloud.Host) (is string) {
 }
 
 func (f *Factory) suits(h cloud.Host, a engine.Action, late bool) (labelled bool, why string) {
+	if why := f.canRun(h).lacks(a.ForRole); why != "" {
+		return false, why
+	}
 	has := f.labelsOf(h)
 	if !engine.Fits(a.Labels, has, late) {
 		return false, noLabel
@@ -1006,10 +1011,10 @@ func (f *Factory) unfit(ctx context.Context, h cloud.Host, a engine.Action, targ
 	}
 	if !h.This {
 		if f.applies(a) {
-			return "what applies commits of the factory runs on the prime", never
+			return "what applies commits of the factory runs on the orchestrator", never
 		}
 		if a.Look != nil {
-			return "a waiting story is looked at on the prime", never
+			return "a waiting story is looked at on the orchestrator", never
 		}
 		if !ok && h.Runs() == nil {
 			return "it does not say what it can do, nor which satelle it runs, and " + cloud.PrimeRuns(hosts), perhaps
@@ -1021,7 +1026,7 @@ func (f *Factory) unfit(ctx context.Context, h cloud.Host, a engine.Action, targ
 			return "it starts nothing new until it has changed its program", perhaps
 		}
 		if target == "" {
-			return "the files of an item with no repository stay on the prime", never
+			return "the files of an item with no repository stay on the orchestrator", never
 		}
 	} else if f.role.started {
 		if target == "" {

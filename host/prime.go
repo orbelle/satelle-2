@@ -302,6 +302,11 @@ func (s *shift) take(ctx context.Context) error {
 	f.role.know(n.Hosts)
 	f.role.expects(n.Others)
 	everyone := slices.Concat(n.Hosts, n.Left)
+	if lacks == nil {
+		if err := f.yieldsRole(ctx, n); err != nil {
+			s.tell(err.Error())
+		}
+	}
 	if err := f.hearOthers(everyone); err != nil {
 		s.tell("when a session was last heard cannot be written: " + err.Error())
 	}

@@ -288,7 +288,7 @@ func loadIn(dir string) (*engine.Set, []string, error) {
 	set.Trial = c.Trial
 	set.Actions = c.Actions
 	set.HadRemotes = c.Remotes != nil || exists(filepath.Join(dir, remotesFile))
-	set.Machines, set.MaxStories, set.MachineTypes = c.carried, c.stories, c.types
+	set.Machines, set.MachinesRun, set.MaxStories, set.MachineTypes = c.carried, c.runs, c.stories, c.types
 	own := ownRepositories(c)
 	if set.Applies = c.Apply; c.Apply != nil && len(own) == 1 {
 		set.Applies.Repository, set.Applies.Branch = own[0], c.Repositories[own[0]].Branch
