@@ -214,6 +214,15 @@ func (r Running) All() []RunningValue {
 	})
 }
 
+func (r Running) takenBack() (changes []RunningChange) {
+	for _, v := range r.All() {
+		if (RunningKey{Name: v.Key}).OfMachine() {
+			changes = append(changes, RunningChange{Key: v.Key, Machine: v.Machine, From: v.Value})
+		}
+	}
+	return changes
+}
+
 func (r Running) Machines() (names []string) {
 	for _, v := range r.All() {
 		if v.Machine != "" && !slices.Contains(names, v.Machine) {

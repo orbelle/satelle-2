@@ -218,10 +218,96 @@ func TestALowerNumberInTheFileCountsFromItsApply(t *testing.T) {
 	writes(3)
 	takes("before the apply", 5, "it is so")
 	w.apply()
-	takes("after the apply", 3, "written in machines.toml, and the running setting 5 is above it")
+	takes("after the apply", 3, "written in machines.toml")
 	writes(6)
 	w.apply()
-	takes("with the first number again", 5, "it is so")
+	takes("with the first number again", 6, "written in machines.toml")
+
+	w.sets("", "max_stories=5")
+	writes(3)
+	set, _, err := w.load(t.Context(), git(t, w.Root, "rev-parse", "HEAD"))
+	must(t, err)
+	_, err = w.Book.Apply(set, ann)
+	must(t, err)
+	takes("after an apply of an earlier program", 3, "written in machines.toml, and the running setting 5 is above it")
+}
+
+func (w *trial) set() (all []string) {
+	w.t.Helper()
+	w.Book.View(func(applied engine.Applied, _ engine.State) {
+		for _, v := range applied.Running.All() {
+			all = append(all, strings.TrimSpace(v.Machine+" "+v.Key+"="+v.Value))
+		}
+	})
+	return all
+}
+
+func TestAnApplyThatChangesMachinesTomlEndsWhatWasSetForTheMachines(t *testing.T) {
+	w := newTrial(t)
+	file := func(alias string, most int) map[string]string {
+		return map[string]string{machinesFile: "max_stories = " + strconv.Itoa(most) + "\nmachine_type = \"balanced\"\n[machines.nuc-one]\nalias = \"" + alias + "\"\n"}
+	}
+	remain := func(when string, want ...string) {
+		t.Helper()
+		if got := w.set(); !slices.Equal(got, want) {
+			t.Errorf("%s these are set: %q, and not %q", when, got, want)
+		}
+	}
+	inForce := func(when string, most int, of string) {
+		t.Helper()
+		for _, machine := range []string{"nuc-one", "another"} {
+			if m := w.on(machine).Machine; m.Most != most || m.Type != of {
+				t.Errorf("%s %s takes %d as %s, and not %d as %s", when, machine, m.Most, m.Type, most, of)
+			}
+		}
+	}
+	w.put(file("nuc", 6))
+	must(t, w.takeSettings(t.Context()))
+	w.sets("", "max_stories=4", "machine_type=dedicated", "parallel.limit=9")
+	w.sets("nuc", "max_stories=4", "machine_type=dedicated")
+	all := []string{"machine_type=dedicated", "max_stories=4", "parallel.limit=9", "nuc-one machine_type=dedicated", "nuc-one max_stories=4"}
+	w.put(map[string]string{"skills/other.md": "Do it.\n"})
+	remain("after an apply of another file", all...)
+	inForce("after an apply of another file", 4, engine.Dedicated)
+
+	w.put(file("box", 6))
+	remain("after an apply of another alias", "parallel.limit=9")
+	inForce("after an apply of another alias", 6, engine.Balanced)
+
+	w.sets("", "max_stories=4", "machine_type=dedicated")
+	w.sets("box", "max_stories=4", "machine_type=dedicated")
+	w.put(map[string]string{"skills/other.md": "Do it well.\n"})
+	remain("set again, and after an apply of another file", all...)
+	w.put(file("box", 5))
+	remain("after an apply of another number", "parallel.limit=9")
+	inForce("after an apply of another number", 5, engine.Balanced)
+
+	w.sets("", "max_stories=4")
+	must(t, os.Remove(filepath.Join(w.Root, folder, machinesFile)))
+	w.put(nil)
+	remain("after an apply without the file", "parallel.limit=9")
+}
+
+func TestAnApplyEndsWhatWasSetWhenTheCommitBeforeItCannotBeRead(t *testing.T) {
+	w := newTrial(t)
+	w.apply()
+	must(t, w.takeSettings(t.Context()))
+	w.sets("", "max_stories=1")
+	set, _, err := w.load(t.Context(), git(t, w.Root, "rev-parse", "HEAD"))
+	must(t, err)
+	set.Source = strings.Repeat("0", 40)
+	_, err = w.Book.Apply(set, ann)
+	must(t, err)
+	w.put(map[string]string{"skills/other.md": "Do it.\n"})
+	if got := w.set(); len(got) != 0 {
+		t.Errorf("these are still set: %q", got)
+	}
+	events, err := w.Log("")
+	must(t, err)
+	last := events[len(events)-1]
+	if last.Operation != engine.OpRunningSet || !strings.Contains(last.Evidence, "is not known: the commit applied before it cannot be read") {
+		t.Errorf("the ledger ends with %+v", last)
+	}
 }
 
 func TestSettingSaysWhereTheTypeOfAMachineComesFrom(t *testing.T) {
@@ -251,6 +337,6 @@ func TestSettingSaysWhereTheTypeOfAMachineComesFrom(t *testing.T) {
 	says("", "dedicated written in machines.toml", "desk dedicated it is so")
 	says("box", "dedicated written in machines.toml")
 	w.put(map[string]string{machinesFile: "max_stories = 2\n"})
-	says("", "balanced", "box dedicated said by the machine when it joined", "desk dedicated it is so")
+	says("", "balanced", "box dedicated said by the machine when it joined")
 	says("box", "box dedicated said by the machine when it joined")
 }

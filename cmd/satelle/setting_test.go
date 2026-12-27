@@ -81,6 +81,41 @@ func TestAnOperatorSetsShowsAndTakesBackASettingWithOneCommand(t *testing.T) {
 	w.orchestrates(machine)
 }
 
+func TestTheLogShowsWhichSettingsAnApplyEnded(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, "machines.toml", "max_stories = 4", "max_stories = 9")
+	machine, err := os.Hostname()
+	w.must(err)
+	w.ok("setting", "max_stories=2", "it is hot")
+	w.ok("setting", "max_stories=3", "--machine", machine, "it bears more")
+	w.ok("setting", "machine_type=dedicated", "it only does stories")
+	w.ok("setting", "parallel.limit=7", "no more")
+	w.edit("machines.toml", "max_stories = 9", "max_stories = 8")
+	w.commit(w.factory, "Another number")
+	w.ok("apply")
+
+	log := w.ok("log")
+	ended := regexp.MustCompile(`(?m)^.*running\.set.*to not set.*$`).FindAllString(log, -1)
+	if len(ended) != 1 {
+		t.Fatalf("the log shows %d ends of settings:\n%s", len(ended), log)
+	}
+	for _, want := range []string{"machine_type from dedicated to not set", "max_stories from 2 to not set", "max_stories on " + machine + " from 3 to not set",
+		"commit " + w.git(w.factory, "rev-parse", "HEAD")[:12] + " changes machines.toml"} {
+		if !strings.Contains(ended[0], want) {
+			t.Errorf("the log does not say %q: %s", want, ended[0])
+		}
+	}
+	if strings.Contains(ended[0], "parallel.limit") {
+		t.Errorf("the log says that the limit ended: %s", ended[0])
+	}
+	if _, after, _ := strings.Cut(log, "applied commit "+w.git(w.factory, "rev-parse", "HEAD")); !strings.Contains(after, ended[0]) {
+		t.Errorf("the end of the settings is not after the apply:\n%s", log)
+	}
+	if out := w.ok("setting"); !regexp.MustCompile(`(?m)^ *max_stories +8 +written in machines\.toml$`).MatchString(out) || !regexp.MustCompile(`(?m)^ *parallel\.limit +7 +by `).MatchString(out) {
+		t.Errorf("setting says\n%s", out)
+	}
+}
+
 func (w *world) orchestrates(machine string) {
 	w.t.Helper()
 	w.ok("setting", "max_stories=6", "there is room")

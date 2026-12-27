@@ -315,33 +315,46 @@ func (d decider) open(id string) (view, error) {
 }
 
 func (b *Book) Apply(set *Set, by Actor) (notes []string, err error) {
-	return b.Bring(set, Brought{}, "", by)
+	return b.Bring(set, Brought{}, "", nil, by)
 }
 
-func (b *Book) Bring(set *Set, how Brought, over string, by Actor) (notes []string, err error) {
+func (b *Book) Bring(set *Set, how Brought, over string, ends func(source string) (why string, err error), by Actor) (notes []string, err error) {
 	if notes, err = Check(set); err != nil {
 		return notes, err
 	}
 	version := set.Version()
-	return notes, b.record(by, RightManage, func() (entry, error) {
-		if over != "" && over != b.f.applied.Current {
-			return entry{}, ErrOvertaken
+	return notes, b.recordAll(by, RightManage, func() ([]entry, error) {
+		applied := b.f.applied
+		if over != "" && over != applied.Current {
+			return nil, ErrOvertaken
 		}
 		if err := b.managed(set); err != nil {
-			return entry{}, err
+			return nil, err
 		}
 		cannot, err := b.brings(set, how, by)
 		if err != nil {
-			return entry{}, err
+			return nil, err
 		}
-		if b.f.applied.Current == version {
-			return entry{}, refuse("these workflows are already applied")
+		if applied.Current == version {
+			return nil, refuse("these workflows are already applied")
 		}
 		if err := b.widens(set, how); err != nil {
-			return entry{}, err
+			return nil, err
 		}
 		how.Cannot = cannot
-		return entry{OpApplied, version, "", appliedEvent{version, set, set.Commit, how}}, nil
+		all := []entry{{OpApplied, version, "", appliedEvent{version, set, set.Commit, how}}}
+		back := applied.Running.takenBack()
+		if ends == nil || len(back) == 0 {
+			return all, nil
+		}
+		why, err := ends(applied.set(applied.Current).Source)
+		if err != nil {
+			return nil, err
+		}
+		if why != "" {
+			all = append(all, entry{op: OpRunningSet, payload: runningEvent{back, why}})
+		}
+		return all, nil
 	})
 }
 
