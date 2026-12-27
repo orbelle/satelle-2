@@ -516,15 +516,6 @@ func (f *Factory) unpassed(hosts []cloud.Host) (all []Unpassed) {
 	return all
 }
 
-func WithoutParts(lacks []cloud.Lack, c *cloud.Check) []cloud.Lack {
-	if c == nil {
-		return lacks
-	}
-	return slices.DeleteFunc(slices.Clone(lacks), func(l cloud.Lack) bool {
-		return slices.ContainsFunc(c.Parts, func(p cloud.Part) bool { return p.Name == l.What })
-	})
-}
-
 func (f *Factory) hostNamed(ctx context.Context, name string) (h cloud.Host, called string, err error) {
 	c, err := f.Config(ctx)
 	if err != nil {

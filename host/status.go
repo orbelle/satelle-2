@@ -313,7 +313,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		s.Change, s.Serves = now.Change, now.Version
 	}
 	if serving {
-		s.Lacks, s.Shared = WithoutParts(f.lacking(), f.keptCheck()), f.shared()
+		s.Lacks, s.Shared = cloud.WithoutParts(f.lacking(), f.keptCheck()), f.shared()
 	}
 	if lacks == nil {
 		var all []cloud.Host

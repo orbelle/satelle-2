@@ -520,6 +520,15 @@ func (h Host) Check() *Check {
 	return said.Check
 }
 
+func WithoutParts(lacks []Lack, c *Check) []Lack {
+	if c == nil {
+		return lacks
+	}
+	return slices.DeleteFunc(slices.Clone(lacks), func(l Lack) bool {
+		return slices.ContainsFunc(c.Parts, func(p Part) bool { return p.Name == l.What })
+	})
+}
+
 func (h Host) Lacks() []Lack {
 	var offer struct{ Lacks map[string]string }
 	if h.Gone || json.Unmarshal(h.Offer, &offer) != nil {
@@ -618,9 +627,6 @@ func (h Host) TakesLess() (why []string) {
 		why = append(why, "it takes no work: it does "+h.DoesNow())
 	case !h.Prime && h.can().Items == 0:
 		why = append(why, "it does not say what it can do")
-	}
-	for _, lack := range h.Lacks() {
-		why = append(why, fmt.Sprintf("it has not got %s: %s", lack.What, lack.Why))
 	}
 	return why
 }
