@@ -478,16 +478,25 @@ func TestAMachineThatAScriptStartedIsListedAsAnyOther(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	w.hadRemotes()
-	box := working(9, "box")
-	box.Signed, box.Principal = cloud.ByDevice, "ann"
-	box.Offer = offers("2.3.32", "0123abcd", 3, 6, `,"remote":"rem_over"`)
-	w.source.beat(working(4, "nuc"), box)
-	w.create("sto_1", engine.Created{Title: "Ode"})
-	w.must(w.book.Do(w.next("sto_1"), machine, "host 9"))
-	if got := words(between(w.line(plants, "machine-9"), `<td class="places">`, "</td>")); !strings.HasSuffix(got, "1 / 6") {
-		t.Errorf("the places in its row are %q", got)
+	hosts := []cloud.Host{working(4, "nuc")}
+	started := map[int64]string{9: cloud.ByDevice, 10: cloud.ByKey}
+	for id, signed := range started {
+		box := working(id, fmt.Sprintf("box-%d", id))
+		box.Signed, box.Principal, box.Does = signed, "ann", staff.Work
+		box.Offer = offers("2.3.32", "0123abcd", 3, 6, `,"remote":"rem_over"`)
+		hosts = append(hosts, box)
 	}
-	view := w.viewed(plants, "machine-9")
-	w.has("its load", words(fieldsOf(view)["Load"]), "93.5")
-	w.has("its work", words(fieldsOf(view)["Works on"]), "Ode")
+	w.source.beat(hosts...)
+	for id, signed := range started {
+		story, key := fmt.Sprintf("sto_%d", id), fmt.Sprintf("machine-%d", id)
+		w.create(story, engine.Created{Title: "Ode of " + key})
+		w.must(w.book.Do(w.next(story), machine, fmt.Sprintf("host %d", id)))
+		if got := words(between(w.line(plants, key), `<td class="places">`, "</td>")); !strings.HasSuffix(got, "1 / 6") {
+			t.Errorf("signed in by %s: the places in its row are %q", signed, got)
+		}
+		view := w.viewed(plants, key)
+		w.has("how it signed in", words(view), "Signed in by ann ("+signed+")")
+		w.has("its load, signed in by "+signed, words(fieldsOf(view)["Load"]), "93.5")
+		w.has("its work, signed in by "+signed, words(fieldsOf(view)["Works on"]), "Ode of "+key)
+	}
 }
