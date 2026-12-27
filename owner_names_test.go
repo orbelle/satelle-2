@@ -1,0 +1,89 @@
+package satelle
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+)
+
+var (
+	ownerName = regexp.MustCompile(`\bfly` + `\.dev\b|registry` + `\.fly\.io|\bsatelle` + `\.dev\b|satelle-` + `factory|orbelle/` + `satelle-server|bobmc` + `callan|\bnu` + `c\b|satelle-2-[a-z]+`)
+	secretUse = regexp.MustCompile(`\bsecrets\b`)
+	published = []string{"server", "hub", "worker", "images", "release"}
+)
+
+const oldPost = "moving-satelle-server-under-satelle-" + "factory"
+
+func ownerSetup(name, text string) (found []string) {
+	for _, named := range ownerName.FindAllString(strings.ReplaceAll(name+"\n"+text, oldPost, ""), -1) {
+		if kind, ok := strings.CutPrefix(named, "satelle-2-"); !ok || !slices.Contains(published, kind) {
+			found = append(found, named)
+		}
+	}
+	if strings.HasPrefix(name, ".github/") {
+		found = append(found, secretUse.FindAllString(executableYAML(text), -1)...)
+	}
+	return found
+}
+
+func TestNoFileNamesWhatIsTheOwnersAndNoWorkflowNeedsASecret(t *testing.T) {
+	t.Parallel()
+	root := repoRoot(t)
+	files, err := toolchainCommand("git", "-C", root, "ls-files", "-z", "--cached", "--others", "--exclude-standard").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range strings.Split(strings.TrimRight(string(files), "\x00"), "\x00") {
+		data, err := os.ReadFile(filepath.Join(root, name))
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bytes.IndexByte(data, 0) >= 0 {
+			data = nil
+		}
+		for _, named := range ownerSetup(name, string(data)) {
+			t.Errorf("%s holds %q, which is of the setup of one owner", name, named)
+		}
+	}
+}
+
+func TestTheCheckFindsANameOfTheOwnerAndASecretAndSparesOtherText(t *testing.T) {
+	t.Parallel()
+	const workflow = ".github/workflows/x.yml"
+	for _, c := range []struct{ name, text string }{
+		{"x.sh", "https://$APP.fl" + "y.dev/healthz"},
+		{"x.sh", "registry." + "fly.io/app"},
+		{"x.md", "https://v2.satelle" + ".dev/f/"},
+		{"x.md", "satelle-" + "factory lists it"},
+		{"x.css", "orbelle/" + "satelle-server"},
+		{"x_test.go", "omarchy-bobmc" + "callan-home"},
+		{"x.md", "--machine nu" + "c"},
+		{"x.md", "satelle-2-" + "infra owns it"},
+		{"satelle-2-" + "remotes.md", ""},
+		{workflow, "TOKEN: ${{ secrets.TOKEN }}"},
+		{workflow, "TOKEN: ${{ secrets['TOKEN'] }}"},
+		{workflow, "    secrets: inherit"},
+	} {
+		if len(ownerSetup(c.name, c.text)) == 0 {
+			t.Errorf("the check passes %q in %s", c.text, c.name)
+		}
+	}
+	for _, c := range []struct{ name, text string }{
+		{"x.md", "satelle-2-server:COMMIT, satelle-2-hub and ghcr.io/orbelle/satelle-2-worker"},
+		{"x.md", "https://github.com/orbelle/satelle-2/releases"},
+		{"x.md", "https://satelle.example and the secrets of the server"},
+		{"cloud/blog/posts/" + oldPost + ".md", "/blog/" + oldPost},
+		{workflow, "GH_TOKEN: ${{ github.token }}"},
+	} {
+		if found := ownerSetup(c.name, c.text); len(found) != 0 {
+			t.Errorf("the check finds %q in %q", found, c.text)
+		}
+	}
+}

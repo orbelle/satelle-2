@@ -78,12 +78,12 @@ func TestWorkerRefusesWhatItCannotDo(t *testing.T) {
 		}
 	}
 	w.env = plain
-	out, err := w.run("worker", "nuc")
+	out, err := w.run("worker", "nut")
 	if err == nil {
 		t.Error("a build that is no release makes a worker")
 	}
 	for _, want := range []string{"this program is no release", "fix: satelle update", "this factory has not joined a server", "fix: satelle login URL && satelle join",
-		w.child + " has no git remote", "fix: git -C " + w.child + " remote add origin ADDRESS", "nuc is not a whole worker yet"} {
+		w.child + " has no git remote", "fix: git -C " + w.child + " remote add origin ADDRESS", "nut is not a whole worker yet"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("it does not say %q:\n%s", want, out)
 		}
@@ -91,12 +91,12 @@ func TestWorkerRefusesWhatItCannotDo(t *testing.T) {
 	w.git(w.child, "remote", "add", "origin", "https://ann:hidden-word@git.example/child.git")
 	base := w.env
 	w.env = append(w.env, "SATELLE_RELEASE_BASE=https://ann:hidden-word@mirror.example")
-	out, _ = w.run("worker", "nuc")
+	out, _ = w.run("worker", "nut")
 	if !strings.Contains(out, "the address of repository child holds a sign-in") || !strings.Contains(out, "the address of SATELLE_RELEASE_BASE holds a sign-in") || strings.Contains(out, "hidden-word") {
 		t.Errorf("of an address with a sign-in it says:\n%s", out)
 	}
 	w.env = append(base, "SATELLE_ITEM=sto_1", "SATELLE_SESSION=s")
-	w.refused("worker is refused: this is an agent's session", "worker", "nuc")
+	w.refused("worker is refused: this is an agent's session", "worker", "nut")
 	w.refused("worker is refused: this is an agent's session", "worker", "--here")
 	w.refused("worker is refused: this is an agent's session", "worker", "--start")
 	if _, err := os.Stat(filepath.Join(w.stage, "ssh-ran")); err == nil {
@@ -104,13 +104,13 @@ func TestWorkerRefusesWhatItCannotDo(t *testing.T) {
 	}
 	w.factory = w.stage
 	w.env = base
-	w.refused("is not in a factory", "worker", "nuc")
+	w.refused("is not in a factory", "worker", "nut")
 }
 
 const (
 	steadyAgent = "[agents.steady]\nprogram = \"claude\"\nmodel = \"steady\"\nfamily = \"claude\"\nlimit = \"60s\"\n"
 	sshStandIn  = `echo "$*" >> SSH/calls
-test ! -e SSH/down || { echo "ssh: connect to host nuc port 22: Connection refused" >&2; exit 255; }
+test ! -e SSH/down || { echo "ssh: connect to host nut port 22: Connection refused" >&2; exit 255; }
 while test "$1" != --; do shift; done
 shift 2
 tee -a SSH/stdin | env -i HOME=HOMEDIR SHELL=HOMEDIR/shell STAGE=HOMEDIR/stage PATH=HOMEDIR/tools:SYSTEM REAP sh -c "$*"`
@@ -153,7 +153,7 @@ func newReleaseWorld(t *testing.T, agents string) *releaseWorld {
 		*dir = to
 	}
 	root := filepath.Dir(w.stage)
-	r := &releaseWorld{world: w, server: newCloud(t).URL, home: filepath.Join(root, "nuc"), ssh: filepath.Join(root, "ssh"), remotes: filepath.Join(root, "remotes")}
+	r := &releaseWorld{world: w, server: newCloud(t).URL, home: filepath.Join(root, "nut"), ssh: filepath.Join(root, "ssh"), remotes: filepath.Join(root, "remotes")}
 	stand, err := filepath.Abs("testdata/bin")
 	w.must(err)
 	fill := strings.NewReplacer("SSH", r.ssh, "HOMEDIR", r.home, "STAND", stand, "SYSTEM", testutil.SystemPath(), "REAP", testutil.ReapEnv+"="+os.Getenv(testutil.ReapEnv)+" "+testutil.CoverEnv+"="+os.Getenv(testutil.CoverEnv)).Replace
@@ -238,7 +238,7 @@ func (r *releaseWorld) bootThere() {
 
 func (r *releaseWorld) worker(in string, more ...string) (string, error) {
 	r.t.Helper()
-	cmd := r.command(append([]string{"worker", "nuc"}, more...)...)
+	cmd := r.command(append([]string{"worker", "nut"}, more...)...)
 	cmd.Stdin = strings.NewReader(in)
 	p := testutil.Start(r.t, cmd)
 	r.until("satelle worker ends", func() bool {
@@ -332,11 +332,11 @@ func TestEachAgentIsCheckedAsTheServiceRunsIt(t *testing.T) {
 	shell := filepath.Join(r.home, "shell")
 	r.tells(out, "ok     agent keyed: works\n",
 		"ok     agent limited: works, and is at its limit until "+until.Local().Format(time.DateTime)+"\n",
-		"fault  agent gone: grok is not installed\n       fix: ssh -t nuc 'curl -fsSL https://x.ai/cli/install.sh | bash'\n",
+		"fault  agent gone: grok is not installed\n       fix: ssh -t nut 'curl -fsSL https://x.ai/cli/install.sh | bash'\n",
 		"ok     agent gone-spared: grok is not installed, and its fallback keyed does its work here\n",
 		"fault  agent gone-left: grok is not installed\n",
-		"fault  agent signed-out: agy is not signed in: ", "fix: ssh -t nuc 'systemd-run --user --pty --quiet "+shell+` -lic '\''agy login'\'''`+"\n",
-		"fault  agent outside: agy does not trust the folder "+r.root()+": ", "fix: satelle worker nuc --trust\n",
+		"fault  agent signed-out: agy is not signed in: ", "fix: ssh -t nut 'systemd-run --user --pty --quiet "+shell+` -lic '\''agy login'\'''`+"\n",
+		"fault  agent outside: agy does not trust the folder "+r.root()+": ", "fix: satelle worker nut --trust\n",
 		"ok     agent signed-out-spared: agy is not signed in, and its fallback keyed does its work here\n",
 		"fault  agent signed-out-left: agy is not signed in: ",
 		"ok     worker: ")
@@ -380,8 +380,8 @@ func TestAWorkerIsToldEachToolThatIsMissingOrOfAnotherVersion(t *testing.T) {
 		t.Errorf("without two of its tools it ends well:\n%s", out)
 	}
 	r.tells(out, "ok     tool quill 1.2: "+filepath.Join(at, "quill")+"\n", "ok     tool ink 4: "+filepath.Join(at, "ink")+"\n",
-		"fault  tool nib 2.0: "+filepath.Join(at, "nib")+" is not the right one: nib --version does not say 2.0: nib 1.9\n       fix: satelle worker nuc --tools\n",
-		"fault  tool pen 3: pen is not on the PATH\n       fix: satelle worker nuc --tools\n",
+		"fault  tool nib 2.0: "+filepath.Join(at, "nib")+" is not the right one: nib --version does not say 2.0: nib 1.9\n       fix: satelle worker nut --tools\n",
+		"fault  tool pen 3: pen is not on the PATH\n       fix: satelle worker nut --tools\n",
 		"ok     agent steady: works\n",
 		" has joined trial, and lacks tools: it gets no work until it has nib, pen as the list has it")
 	if strings.Contains(out, "works for trial") {
@@ -405,7 +405,7 @@ func TestToolsAreInstalledOnlyAfterAYesOrWithTheFlag(t *testing.T) {
 	before := r.holds(own)
 	r.lists(toolOf("quill", "1.2", server.URL+"/quill", right, ""))
 	tools := filepath.Join(r.root(), ".satelle", "runtime", "tools")
-	asked := "may Satelle install quill 1.2 from " + server.URL + "/quill on nuc, for its own use? yes or no\n"
+	asked := "may Satelle install quill 1.2 from " + server.URL + "/quill on nut, for its own use? yes or no\n"
 	for _, c := range []struct {
 		in, file string
 		more     []string
@@ -433,7 +433,7 @@ func TestTrustIsSetOnlyAfterAYesOrWithTheFlag(t *testing.T) {
 	settings := filepath.Join(r.home, ".gemini", "antigravity-cli", "settings.json")
 	const before = "{\n  \"trustedWorkspaces\": [\"/elsewhere\"],\n  \"theme\": \"dark\"\n}\n"
 	after := strings.Replace(before, `"/elsewhere"`, `"/elsewhere", "`+r.root()+`"`, 1)
-	asked := "asks   trust of agy: may agy on nuc trust the folder " + r.root() + ", and no other? yes or no\n"
+	asked := "asks   trust of agy: may agy on nut trust the folder " + r.root() + ", and no other? yes or no\n"
 	for _, c := range []struct {
 		in   string
 		more []string
@@ -509,7 +509,7 @@ func TestAFailedStepIsNamedAndTheNextRunGoesOn(t *testing.T) {
 	if err == nil {
 		t.Error("AC6: with no way to the machine it ends well")
 	}
-	r.tells(out, "fault  ssh: ", "Connection refused", "fix: ssh nuc once", "ssh-copy-id nuc")
+	r.tells(out, "fault  ssh: ", "Connection refused", "fix: ssh nut once", "ssh-copy-id nut")
 	child := filepath.Join(r.remotes, "child.git")
 	r.stop()
 	r.story("one", "a text")
@@ -523,7 +523,7 @@ func TestAFailedStepIsNamedAndTheNextRunGoesOn(t *testing.T) {
 	if out, err = r.worker(""); err == nil {
 		t.Error("AC6: without a repository it ends well")
 	}
-	r.tells(out, "did    program: ", "did    factory: ", "fault  repository child: git clone", "fix: give nuc access to "+child+", and run satelle worker nuc")
+	r.tells(out, "did    program: ", "did    factory: ", "fault  repository child: git clone", "fix: give nut access to "+child+", and run satelle worker nut")
 	if strings.Contains(out, "sign-in") || !exists(filepath.Join(r.root(), ".satelle", "satelle.toml")) {
 		t.Errorf("AC6: it goes on after the fault, or takes the factory away:\n%s", out)
 	}

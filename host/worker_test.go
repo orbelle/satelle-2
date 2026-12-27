@@ -47,7 +47,7 @@ func TestANewWorkerJudgesAnAgentThatIsNotInstalledOnceItsFallbackHasAnswered(t *
 			must(t, f.heard("spare", agents["spare"], fails))
 
 			said, ended := make(chan Step, 2*len(agents)), make(chan error, 1)
-			w := &newWorker{handedTo: handedTo{Machine: "nuc"}, steps: steps{say: func(s Step) { said <- s }}, home: t.TempDir(), root: f.Root, f: f.Factory}
+			w := &newWorker{handedTo: handedTo{Machine: "nut"}, steps: steps{say: func(s Step) { said <- s }}, home: t.TempDir(), root: f.Root, f: f.Factory}
 			go func() {
 				ended <- w.agents(ctx)
 				close(said)
@@ -74,7 +74,7 @@ func TestANewWorkerJudgesAnAgentThatIsNotInstalledOnceItsFallbackHasAnswered(t *
 					continue
 				}
 				lines++
-				if s.Said != c.said || s.Fault != c.fault || strings.HasPrefix(s.Fix, "ssh -t nuc ") != (c.fault != "") {
+				if s.Said != c.said || s.Fault != c.fault || strings.HasPrefix(s.Fix, "ssh -t nut ") != (c.fault != "") {
 					t.Errorf("it says %+v", s)
 				}
 			}

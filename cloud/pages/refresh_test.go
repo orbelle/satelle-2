@@ -307,7 +307,7 @@ func TestStatusFollowsItsMachinesAndAgentsWithoutAReload(t *testing.T) {
 	w := newWorld(t)
 	scribe := cloud.Agent{Name: "scribe", Program: "quill", Model: "goose", State: cloud.Working, Checked: beaten}
 	critic := cloud.Agent{Name: "critic", Program: "quill", Model: "goose", State: cloud.Working, Checked: beaten}
-	first, second, third := working(4, "home"), working(5, "nuc"), working(7, "attic")
+	first, second, third := working(4, "home"), working(5, "nut"), working(7, "attic")
 	beat := func() {
 		first.Agents = []cloud.Agent{critic, scribe}
 		w.source.beat(first, second, third)
@@ -745,8 +745,8 @@ func TestTheListOfFactoriesIsFetchedOnlyWhenATileChanged(t *testing.T) {
 	w := filled(t)
 	w.source.factories = append(w.source.factories, pages.Factory{ID: "fac_2", Name: "Bindery"})
 	scribe := cloud.Agent{Name: "scribe", Program: "quill", Model: "goose", State: cloud.Working, Checked: time.Now()}
-	nuc := cloud.Host{ID: 4, Machine: "nuc", Serves: true, Seen: time.Now(), Agents: []cloud.Agent{scribe}, Offer: offers("2.3.32", "0123abcd", 6, 6, "")}
-	w.source.beat(nuc)
+	nut := cloud.Host{ID: 4, Machine: "nut", Serves: true, Seen: time.Now(), Agents: []cloud.Agent{scribe}, Offer: offers("2.3.32", "0123abcd", 6, 6, "")}
+	w.source.beat(nut)
 	d := w.desk("/f/")
 	d.is("the first list", "document.querySelectorAll('.tile').length === 2")
 	d.Run("window.tiles = [...document.querySelectorAll('.tile')]; window.counts = [...tiles[1].querySelectorAll('dl div')]", nil)
@@ -763,8 +763,8 @@ func TestTheListOfFactoriesIsFetchedOnlyWhenATileChanged(t *testing.T) {
 	read := w.source.calls
 	asks("nothing new", "changes")
 	d.change(func() {
-		beat := nuc
-		beat.Seen = nuc.Seen.Add(15 * time.Second)
+		beat := nut
+		beat.Seen = nut.Seen.Add(15 * time.Second)
 		beat.Offer = offers("2.3.32", "0123abcd", 6, 2, "")
 		checked := scribe
 		checked.Checked = scribe.Checked.Add(15 * time.Second)
@@ -779,14 +779,14 @@ func TestTheListOfFactoriesIsFetchedOnlyWhenATileChanged(t *testing.T) {
 	asks("an event", "changes page")
 	d.is("an event", same+" && tiles[0].querySelector('dd').textContent === '1' && tiles[0].querySelector('[data-ends]').textContent === '1' && said.join() === 'New data is shown.'")
 	d.change(func() {
-		away := nuc
+		away := nut
 		away.Gone = true
 		w.source.beat(away)
 	})
 	asks("a machine that is gone while none is prime", "changes page")
 	d.is("a machine that is gone while none is prime", same+" && tiles.map(e => e.querySelector('dl').innerText.replace(/\\s+/g, ' ').match(/Actions \\d+/)[0]).join() === 'Actions 2,Actions 1' && tiles.every(e => e.querySelector('dl div .tone-waiting'))")
 	d.change(func() {
-		w.source.beat(cloud.Host{ID: 4, Machine: "nuc", Seen: nuc.Seen})
+		w.source.beat(cloud.Host{ID: 4, Machine: "nut", Seen: nut.Seen})
 	})
 	asks("a machine that serves no more", "changes page")
 	d.is("a machine that serves no more", same+" && tiles.every(e => e.innerText.includes('no machine'))")

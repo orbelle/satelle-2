@@ -73,7 +73,7 @@ func TestAC5AClientIsToldWhatBecameOfItsAct(t *testing.T) {
 	if held := w.source.acts[0].Story; !slices.Equal(held.Tags, []string{"long"}) {
 		t.Errorf("AC1: the story is not taken as from the page: %+v", held)
 	}
-	w.source.hosts = []cloud.Host{{ID: 1, Machine: "nuc", Prime: true, Serves: true}}
+	w.source.hosts = []cloud.Host{{ID: 1, Machine: "nut", Prime: true, Serves: true}}
 	is("an act that was sent", w.told(idOf(1)), "waits for a machine", "It is sent. Read this act")
 	w.source.acts[0].Made = time.Now().Add(-cloud.LeaseLife - time.Second)
 	is("an act that the prime leaves", w.told(idOf(1)), "waits for a machine", "the orchestrator has not taken it. The satelle that it runs may be too old for acts of AI clients")

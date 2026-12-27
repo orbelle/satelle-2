@@ -7,7 +7,7 @@ supervision.
 
 Satelle 2 is a standalone Go implementation. The kernel starts blank.
 Workflows belong to a repository or company's substrate, not the kernel.
-No hosted service, GitHub account, Satelle 1.x or satelle.dev is required.
+No hosted service, GitHub account or Satelle 1.x is required.
 
 Satelle is licensed under the [MIT License](LICENSE). The Go module path
 is `github.com/orbelle/satelle/v2`.
@@ -70,15 +70,12 @@ curl -fsSL https://github.com/orbelle/satelle-2/releases/latest/download/install
 `make build` and `make dist` produce only the CLI. `make build-server` builds
 `satelle-server`, and `satelle-hub` for those who still run two services, and `make dist-server` packages the hub.
 [Hosting](docs/HOSTING.md) describes the image contract. `images.toml` says what the
-images hold (versioned from `.version`). satelle-2 builds and publishes
-its release on the factory's machine with `scripts/release/`: `build.sh`,
-`publish.sh` and `live.sh`
+images hold (versioned from `.version`). A release is built and published on a
+machine of your own with `scripts/release/build.sh` and `scripts/release/publish.sh`
 ([Publish a release](docs/RUN.md#publish-a-release)). `publish.sh` has
-`.github/workflows/worker.yml` copy the image of the worker to
-`ghcr.io/orbelle/satelle-2-worker`. The release's tag starts
-`.github/workflows/deploy.yml`, the only other GitHub workflow, which only swaps
-the images in: the server first, which sets up its database when it starts, then the
-hub, until its app is retired. satelle-2-infra owns apps, settings, secrets and tokens. Tests run
+`.github/workflows/worker.yml`, the only GitHub workflow, copy the image of the worker to
+`ghcr.io/orbelle/satelle-2-worker`. A release changes no server that runs:
+[Run the image](docs/HOSTING.md#run-the-image) says how to run and update one. Tests run
 in the factory's stations; GitHub runs no tests.
 
 ## Local checks

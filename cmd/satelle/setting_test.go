@@ -142,7 +142,7 @@ func TestCheckNamesEachKeyOfTheFilesThatHasNoEffect(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	w.edit("satelle.toml", "[machine]\n", "[machine]\nitems = -7\nroom_after = \"15m\"\nload = { cpu = \"hot\", colour = 1 }\n[machine.pressure]\nio = -1\n")
-	w.write(w.path("machines.toml"), "max_stories = 4\n[machines.nuc]\nalias = \"desk\"\ndynamic = \"seldom\"\n")
+	w.write(w.path("machines.toml"), "max_stories = 4\n[machines.nut]\nalias = \"desk\"\ndynamic = \"seldom\"\n")
 	w.write(w.path("remotes.toml"), "[remotes.far]\non = false\nlimit = 1\n")
 	w.commit(w.factory, "Old keys")
 	w.ok("apply")
@@ -162,8 +162,8 @@ func TestCheckNamesEachKeyOfTheFilesThatHasNoEffect(t *testing.T) {
 	}
 	const instead = " has no effect: take it out, and use max_stories in machines.toml or with satelle setting"
 	const typed = " has no effect: take it out, and use machine_type in machines.toml or with satelle setting"
-	want := []string{"note: machines.toml: machines.nuc.dynamic" + instead,
-		"note: remotes.toml has no effect: satelle-2-remotes starts machines, and they join. Take it out, with the scripts and secrets that only it names",
+	want := []string{"note: machines.toml: machines.nut.dynamic" + instead,
+		"note: remotes.toml has no effect: whoever runs the factory starts its machines, and they join. Take it out, with the scripts and secrets that only it names",
 		"note: satelle.toml: machine.items" + instead,
 		"note: satelle.toml: machine.load" + typed, "note: satelle.toml: machine.pressure" + typed}
 	if got := notes(); !slices.Equal(got, want) {
@@ -206,7 +206,7 @@ func TestTheOldSettingsOfAMachineAreRefusedAndOnlyTheLogStillShowsThem(t *testin
 func TestAMachineThatJoinedBeforeIsCalledByItsNumberInStatusSettingAndLog(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	const full = "satelle-factory-box-three--dtqnpw443f-d5b99f"
+	const full = "corner-shop-box-three--abcdefghij-01234"
 	w.write(w.path("runtime/joined.json"), `{"Server":"`+nowhere+`","Name":"trial","Hosts":[{"id":53,"machine":"`+full+`","this":true,"prime":true,"offer":{"items":4}}]}`)
 	w.ok("setting", "max_stories=2", "--machine", "m53", "it is hot")
 	for _, c := range []struct{ said, want string }{

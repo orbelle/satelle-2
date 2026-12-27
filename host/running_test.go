@@ -44,7 +44,7 @@ func (w *trial) on(machine string) Config {
 func TestASettingThatCannotBeIsRefusedWithTheReason(t *testing.T) {
 	w := newTrial(t)
 	w.put(map[string]string{configFile: read(t, w.Root, filepath.Join(folder, configFile)) + "[people]\nann = []\n",
-		machinesFile: "[machines.nuc-one]\nalias = \"nuc\"\n"})
+		machinesFile: "[machines.nut-one]\nalias = \"nut\"\n"})
 	refused := func(want, machine string, pairs ...string) {
 		t.Helper()
 		before, _ := w.Book.Head()
@@ -62,7 +62,7 @@ func TestASettingThatCannotBeIsRefusedWithTheReason(t *testing.T) {
 	} {
 		refused(c.want, "", c.value)
 	}
-	for _, machine := range []string{"", "nuc"} {
+	for _, machine := range []string{"", "nut"} {
 		for _, value := range []string{"0", "-2", "1.5", "many"} {
 			refused(`max_stories cannot be "`+value+`": it is -1 or a whole number of at least 1`, machine, "max_stories="+value)
 		}
@@ -71,11 +71,11 @@ func TestASettingThatCannotBeIsRefusedWithTheReason(t *testing.T) {
 		}
 	}
 	refused(`"moon" is no machine of this factory`, "moon", "max_stories=1")
-	refused("parallel.limit is a setting of the factory", "nuc", "parallel.limit=2")
+	refused("parallel.limit is a setting of the factory", "nut", "parallel.limit=2")
 
 	w.sets("", "machine_type=balanced")
-	w.sets("nuc", "machine_type=dedicated")
-	if m := w.on("nuc-one").Machine; m.Type != engine.Dedicated || m.Limits != limitsOf(engine.Dedicated) {
+	w.sets("nut", "machine_type=dedicated")
+	if m := w.on("nut-one").Machine; m.Type != engine.Dedicated || m.Limits != limitsOf(engine.Dedicated) {
 		t.Errorf("the machine that is named by its short name is %+v", m)
 	}
 	if m := w.on("another").Machine; m.Type != engine.Balanced || m.Limits != limitsOf(engine.Balanced) {
@@ -88,7 +88,7 @@ func TestTheOrchestratorSetsAndTakesBackEachRunningSettingWithAndWithoutRoles(t 
 	for _, people := range []string{"[people]\nann = []\n", roster} {
 		w := newTrial(t)
 		w.put(map[string]string{configFile: read(t, w.Root, filepath.Join(folder, configFile)) + people,
-			machinesFile: "[machines.nuc-one]\nalias = \"nuc\"\n"})
+			machinesFile: "[machines.nut-one]\nalias = \"nut\"\n"})
 		must(t, w.takeSettings(t.Context()))
 		own := func(key, machine string) (value string) {
 			w.Book.View(func(applied engine.Applied, _ engine.State) {
@@ -102,14 +102,14 @@ func TestTheOrchestratorSetsAndTakesBackEachRunningSettingWithAndWithoutRoles(t 
 			must(t, w.changesTo(lead, machine, key+"="+to))
 			full := ""
 			if machine != "" {
-				full = "nuc-one"
+				full = "nut-one"
 			}
 			if got := own(key, full); got != to {
 				t.Errorf("%s on %q is %q, and not %q", key, machine, got, to)
 			}
 		}
 		for _, k := range engine.RunningKeys {
-			for _, machine := range []string{"", "nuc"} {
+			for _, machine := range []string{"", "nut"} {
 				if machine != "" && !k.OfMachine() {
 					continue
 				}
@@ -245,7 +245,7 @@ func (w *trial) set() (all []string) {
 func TestAnApplyThatChangesMachinesTomlEndsWhatWasSetForTheMachines(t *testing.T) {
 	w := newTrial(t)
 	file := func(alias string, most int) map[string]string {
-		return map[string]string{machinesFile: "max_stories = " + strconv.Itoa(most) + "\nmachine_type = \"balanced\"\n[machines.nuc-one]\nalias = \"" + alias + "\"\n"}
+		return map[string]string{machinesFile: "max_stories = " + strconv.Itoa(most) + "\nmachine_type = \"balanced\"\n[machines.nut-one]\nalias = \"" + alias + "\"\n"}
 	}
 	remain := func(when string, want ...string) {
 		t.Helper()
@@ -255,17 +255,17 @@ func TestAnApplyThatChangesMachinesTomlEndsWhatWasSetForTheMachines(t *testing.T
 	}
 	inForce := func(when string, most int, of string) {
 		t.Helper()
-		for _, machine := range []string{"nuc-one", "another"} {
+		for _, machine := range []string{"nut-one", "another"} {
 			if m := w.on(machine).Machine; m.Most != most || m.Type != of {
 				t.Errorf("%s %s takes %d as %s, and not %d as %s", when, machine, m.Most, m.Type, most, of)
 			}
 		}
 	}
-	w.put(file("nuc", 6))
+	w.put(file("nut", 6))
 	must(t, w.takeSettings(t.Context()))
 	w.sets("", "max_stories=4", "machine_type=dedicated", "parallel.limit=9")
-	w.sets("nuc", "max_stories=4", "machine_type=dedicated")
-	all := []string{"machine_type=dedicated", "max_stories=4", "parallel.limit=9", "nuc-one machine_type=dedicated", "nuc-one max_stories=4"}
+	w.sets("nut", "max_stories=4", "machine_type=dedicated")
+	all := []string{"machine_type=dedicated", "max_stories=4", "parallel.limit=9", "nut-one machine_type=dedicated", "nut-one max_stories=4"}
 	w.put(map[string]string{"skills/other.md": "Do it.\n"})
 	remain("after an apply of another file", all...)
 	inForce("after an apply of another file", 4, engine.Dedicated)

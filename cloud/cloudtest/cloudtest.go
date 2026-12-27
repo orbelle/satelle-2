@@ -284,7 +284,7 @@ func Confirm(b *browsertest.Browser, server, word, decision string) (asked, done
 func Ledger(n int, evidence string) []ledger.Event {
 	var events []ledger.Event
 	for range n {
-		events = ledger.Append(events, ledger.Event{At: "2026-12-22T01:02:03.5Z", Actor: "ann", ActorKind: ledger.KindPerson, Host: "nuc", Operation: "noted", Subject: "sto_00000001", Evidence: evidence})
+		events = ledger.Append(events, ledger.Event{At: "2026-12-22T01:02:03.5Z", Actor: "ann", ActorKind: ledger.KindPerson, Host: "nut", Operation: "noted", Subject: "sto_00000001", Evidence: evidence})
 	}
 	return events
 }

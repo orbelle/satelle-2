@@ -109,7 +109,7 @@ func TestAC1AKeyCountsOnlyAfterItsPersonHasConfirmedWhatThePageShows(t *testing.
 	}
 	ask := func(name string, public []byte, token string) (int, cloud.Device) {
 		t.Helper()
-		body, _ := json.Marshal(cloud.NewKey{Name: name, Public: public, Factory: "trial", Machine: "nuc <b>"})
+		body, _ := json.Marshal(cloud.NewKey{Name: name, Public: public, Factory: "trial", Machine: "nut <b>"})
 		r, _ := http.NewRequest(http.MethodPost, m.server+cloud.KeysPath, strings.NewReader(string(body)))
 		r.Header.Set("Authorization", "Bearer "+token)
 		resp, err := http.DefaultClient.Do(r)
@@ -139,7 +139,7 @@ func TestAC1AKeyCountsOnlyAfterItsPersonHasConfirmedWhatThePageShows(t *testing.
 		t.Errorf("AC1: bob confirms a key of ann: %d", page.Status)
 	}
 	page := m.browser.Submit(m.browser.Open(m.server+"/device"), "/device", url.Values{"user_code": {device.Word}})
-	for _, want := range []string{"<h1>Make the key ci?</h1>", "<dd><code>" + strings.ReplaceAll(cloud.Fingerprint(public), "+", "&#43;") + "</code></dd>", "<dd>nuc &lt;b&gt;</dd>", "the factory trial only"} {
+	for _, want := range []string{"<h1>Make the key ci?</h1>", "<dd><code>" + strings.ReplaceAll(cloud.Fingerprint(public), "+", "&#43;") + "</code></dd>", "<dd>nut &lt;b&gt;</dd>", "the factory trial only"} {
 		if !strings.Contains(page.Body, want) {
 			t.Errorf("AC1: the page lacks %s:\n%s", want, page.Body)
 		}
@@ -391,7 +391,7 @@ func TestAC1AKeyForWorkSaysWhatItCanDoAndCountsOnceConfirmed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	body, _ := json.Marshal(cloud.NewKey{Name: "early", Public: public, Factory: "trial", Machine: "nuc", Work: true})
+	body, _ := json.Marshal(cloud.NewKey{Name: "early", Public: public, Factory: "trial", Machine: "nut", Work: true})
 	r, _ := http.NewRequest(http.MethodPost, m.server+cloud.KeysPath, strings.NewReader(string(body)))
 	r.Header.Set("Authorization", "Bearer "+m.at.Token)
 	resp, err := http.DefaultClient.Do(r)

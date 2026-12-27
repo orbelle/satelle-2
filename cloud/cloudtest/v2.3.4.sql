@@ -42,7 +42,7 @@ CREATE TABLE cloud.events (
 );
 INSERT INTO cloud.version (version) VALUES (1);
 INSERT INTO cloud.accounts (namespace, subject, email, principal) VALUES ('stand-in', 'sub-ann', 'ann@example.com', 'ann');
-INSERT INTO cloud.credentials (hash, account, machine) VALUES (sha256('the token of v2.3.4'), 1, 'nuc');
+INSERT INTO cloud.credentials (hash, account, machine) VALUES (sha256('the token of v2.3.4'), 1, 'nut');
 INSERT INTO cloud.factories (account, name) VALUES (1, 'trial');
 GRANT USAGE ON SCHEMA cloud TO SERVER_ROLE, HUB_ROLE;
 GRANT SELECT ON cloud.version TO SERVER_ROLE, HUB_ROLE;

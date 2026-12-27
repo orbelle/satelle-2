@@ -149,7 +149,7 @@ func TestCheckRefusesARoleThatTheListDoesNotHold(t *testing.T) {
 		want     string
 	}{
 		"roles that no machine has":   {roleFlow + roleList, nil, ""},
-		"roles of a machine":          {roleFlow + roleList, map[string][]string{"nuc": {"tester", "worker"}}, ""},
+		"roles of a machine":          {roleFlow + roleList, map[string][]string{"nut": {"tester", "worker"}}, ""},
 		"no list and no role":         {plain, nil, ""},
 		"no roles":                    {plain + list("default = \"worker\""), nil, "can_run: roles names no role\ncan_run: default is \"worker\", which is not one of its roles, and work that names no role belongs to it"},
 		"a role twice":                {plain + list("roles = [\"a\", \"b\", \"a\"]\ndefault = \"b\""), nil, "can_run: roles names \"a\" twice"},
@@ -159,10 +159,10 @@ func TestCheckRefusesARoleThatTheListDoesNotHold(t *testing.T) {
 		"no default":                  {plain + list("roles = [\"a\"]"), nil, "can_run: default is \"\", which is not one of its roles, and work that names no role belongs to it"},
 		"a step":                      {strings.Replace(roleFlow, "\"builder\"", "\"bilder\"", 1) + roleList, nil, "workflow small, step first: role names \"bilder\"" + unlisted},
 		"a gate":                      {strings.Replace(roleFlow, "\"tester\"", "\"testr\"", 1) + roleList, nil, "gate own: role names \"testr\"" + unlisted},
-		"a machine":                   {roleFlow + roleList, map[string][]string{"nuc": {"worker", "testr"}}, "machines.nuc.can_run names \"testr\"" + unlisted},
-		"a machine and no list":       {plain, map[string][]string{"nuc": {"tester"}}, "machines.nuc.can_run names \"tester\"" + unlisted},
+		"a machine":                   {roleFlow + roleList, map[string][]string{"nut": {"worker", "testr"}}, "machines.nut.can_run names \"testr\"" + unlisted},
+		"a machine and no list":       {plain, map[string][]string{"nut": {"tester"}}, "machines.nut.can_run names \"tester\"" + unlisted},
 		"a step and no list":          {strings.Replace(plain, "command = \"work\"\n", "command = \"work\"\nrole = \"tester\"\n", 1), nil, "workflow small, step first: role names \"tester\"" + unlisted},
-		"the one that hands work out": {plain, map[string][]string{"nuc": {Orchestrator}}, "machines.nuc.can_run names \"orchestrator\"" + unlisted},
+		"the one that hands work out": {plain, map[string][]string{"nut": {Orchestrator}}, "machines.nut.can_run names \"orchestrator\"" + unlisted},
 	} {
 		set := withRoles(t, "", c.text)
 		set.MachinesRun = c.machines
@@ -218,7 +218,7 @@ func TestCheckRefusesRolesThatDoNotFitTheWorkflows(t *testing.T) {
 		"a default":                    {plainRoles + "[can_run]\ndefault = \"smith\"\n" + roleTable, nil, "can_run: default" + beside},
 		"a role at a step":             {strings.Replace(plainRoles, "command = \"work\"\n", "command = \"work\"\nrole = \"smith\"\n", 1) + roleTable, nil, "workflow small, step first: role" + beside},
 		"a role at a gate":             {strings.Replace(plainRoles, "[gates.own]\n", "[gates.own]\nrole = \"judge\"\n", 1) + roleTable, nil, "gate own: role" + beside},
-		"a machine":                    {plainRoles + roleTable, map[string][]string{"nuc": {"smith", "smth"}}, "machines.nuc.can_run names \"smth\", which is not in the list can_run.roles of the workflows"},
+		"a machine":                    {plainRoles + roleTable, map[string][]string{"nut": {"smith", "smth"}}, "machines.nut.can_run names \"smth\", which is not in the list can_run.roles of the workflows"},
 		"no role":                      {plainRoles + "[can_run.roles]\n", nil, "can_run: roles names no role\nworkflow small is in no role of can_run.roles"},
 		"a role of two words":          {plainRoles + roleTable + "\"a b\" = []\n", nil, "can_run: roles names \"a b\", and a role is one word without a comma"},
 	} {
@@ -293,7 +293,7 @@ func TestAFactoryWithoutRolesKeepsItsVersion(t *testing.T) {
 		t.Errorf("without roles the version is made of %v too", got)
 	}
 	was := set.Version()
-	set.CanRun, set.MachinesRun = &CanRun{Roles: []string{"worker"}, Default: "worker"}, map[string][]string{"nuc": {"worker"}}
+	set.CanRun, set.MachinesRun = &CanRun{Roles: []string{"worker"}, Default: "worker"}, map[string][]string{"nut": {"worker"}}
 	if text, err := json.Marshal(set.CanRun); err != nil || string(text) != `{"Roles":["worker"],"Default":"worker"}` {
 		t.Errorf("a list of names makes the version of %s: %v", text, err)
 	}

@@ -26,27 +26,12 @@ type standInRelease struct {
 	Assets        map[string]string
 }
 
-type standInMachine struct{ ID, State, Image, Commit string }
-
-type standInApp struct {
-	Machines []*standInMachine
-	Settings string
-	BuildArg string
-	Drifts   string
-	Stuck    bool
-}
-
-type standInRun struct{ Status, Conclusion, Workflow, Commit string }
-
 type standInPush struct{ Title, Status, Conclusion string }
 
 type world struct {
 	Commit   string
 	Tags     map[string]string
 	Releases map[string]*standInRelease
-	Apps     map[string]*standInApp
-	Registry map[string]string
-	Runs     []standInRun
 	Pushes   []standInPush
 	Ends     []string
 	Images   map[string]string
@@ -87,7 +72,7 @@ func standInMain() int {
 			return 1
 		}
 	}
-	err = map[string]func(*world, string, []string) error{"gh": (*world).gh, "docker": (*world).docker, "flyctl": (*world).flyctl, "curl": (*world).curl, "skopeo": (*world).skopeo}[filepath.Base(os.Args[0])](&w, dir, os.Args[1:])
+	err = map[string]func(*world, string, []string) error{"gh": (*world).gh, "docker": (*world).refuse, "flyctl": (*world).refuse, "curl": (*world).curl, "skopeo": (*world).skopeo}[filepath.Base(os.Args[0])](&w, dir, os.Args[1:])
 	w.save(dir)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -213,93 +198,12 @@ func (w *world) gh(dir string, args []string) error {
 			w.Pushes[i].Status = "completed"
 		}
 		return answer(runs, jq)
-	case what == "run list":
-		runs := []any{}
-		for i, r := range w.Runs {
-			if r.Commit == after(args, "--commit") {
-				runs = append(runs, map[string]any{"databaseId": i + 1, "status": r.Status, "conclusion": r.Conclusion, "workflowName": r.Workflow, "url": fmt.Sprintf("https://github.example/runs/%d", i+1)})
-			}
-		}
-		if len(w.Runs) > 0 && w.Runs[0].Status == "in_progress" {
-			w.Runs[0].Status = "completed"
-		}
-		return answer(runs, jq)
-	case what == "run view":
-		step := func(name, conclusion string) map[string]string {
-			return map[string]string{"name": name, "conclusion": conclusion}
-		}
-		return answer(map[string]any{"jobs": []any{
-			map[string]any{"name": "server", "conclusion": "success", "steps": []any{step("Swap the image of satelle-2-server", "success")}},
-			map[string]any{"name": "hub", "conclusion": "failure", "steps": []any{step("Set up job", "success"), step("Swap the image of satelle-2-hub", "failure")}},
-		}}, jq)
 	}
 	return fmt.Errorf("the stand-in for gh does not know %q", args)
 }
 
-func (w *world) docker(_ string, args []string) error {
-	last := args[len(args)-1]
-	switch args[0] {
-	case "buildx":
-		if d := w.Registry[args[3]]; d != "" {
-			return answer(map[string]string{"digest": d}, "")
-		}
-		return fmt.Errorf("%s: not found", args[3])
-	case "load":
-		fmt.Println("Loaded image: " + strings.TrimSuffix(strings.Replace(last, "-"+w.Commit, ":"+w.Commit, 1), ".oci.tar"))
-		return nil
-	case "tag":
-		return nil
-	case "push":
-		w.Registry[last] = digest([]byte(last))
-		fmt.Printf("%s: digest: %s size: 1234\n", w.Commit, w.Registry[last])
-		return nil
-	}
-	return fmt.Errorf("the stand-in for docker does not know %q", args)
-}
-
-func (w *world) flyctl(_ string, args []string) error {
-	if os.Getenv("FLY_API_TOKEN") == "" {
-		return fmt.Errorf("no access token available")
-	}
-	app := w.Apps[after(args, "--app")]
-	if args[0] == "auth" {
-		return nil
-	}
-	if app == nil {
-		return fmt.Errorf("Error: Could not find App %q", after(args, "--app"))
-	}
-	switch strings.Join(args[:2], " ") {
-	case "machines list":
-		machines := []any{}
-		for _, m := range app.Machines {
-			machines = append(machines, map[string]any{"id": m.ID, "state": m.State, "config": map[string]string{"image": m.Image}, "image_ref": map[string]string{"digest": m.Image[strings.Index(m.Image, "@")+1:]}})
-		}
-		return answer(machines, "")
-	case "machine start":
-		for _, m := range app.Machines {
-			if m.ID == args[2] {
-				m.State = "started"
-			}
-		}
-		return nil
-	case "config show":
-		return answer(map[string]any{"env": map[string]string{"SETTING": app.Settings}, "build": map[string]any{"image": app.Machines[0].Image, "args": map[string]string{"ARG": app.BuildArg}}}, "")
-	case "deploy --app":
-		for _, m := range app.Machines {
-			m.Image = after(args, "--image")
-			if !app.Stuck {
-				m.Commit = w.Commit
-			}
-		}
-		switch app.Drifts {
-		case "env":
-			app.Settings += " changed"
-		case "build":
-			app.BuildArg += " changed"
-		}
-		return nil
-	}
-	return fmt.Errorf("the stand-in for flyctl does not know %q", args)
+func (w *world) refuse(_ string, args []string) error {
+	return fmt.Errorf("a release needs no such program, and it was asked %q", args)
 }
 
 func inArchive(path, name string) ([]byte, error) {
@@ -374,24 +278,6 @@ func (w *world) curl(_ string, args []string) error {
 		}
 		return answer(map[string]string{"token": "for everybody"}, "")
 	}
-	for _, arg := range args {
-		name, ok := strings.CutSuffix(strings.TrimPrefix(arg, "https://"), ".fly.dev/healthz")
-		if !ok {
-			continue
-		}
-		app := w.Apps[name]
-		if app == nil {
-			return fmt.Errorf("curl: (6) Could not resolve host: %s.fly.dev", name)
-		}
-		for _, m := range app.Machines {
-			if h := after(args, "-H"); h == "" || h == "Fly-Force-Instance-Id: "+m.ID {
-				if m.State != "started" {
-					return fmt.Errorf("curl: (22) The requested URL returned error: 503")
-				}
-				return answer(map[string]string{"name": name, "version": "2.3.4", "commit": m.Commit, "machine": m.ID}, "")
-			}
-		}
-	}
 	return fmt.Errorf("the stand-in for curl does not know %q", args)
 }
 
@@ -424,7 +310,7 @@ func packedImage(t *testing.T, kind string) (archive, manifest string) {
 
 func newStage(t *testing.T) *stage {
 	t.Helper()
-	s := &stage{t: t, dir: t.TempDir(), tag: "v2.3.4", world: world{Commit: strings.Repeat("ab12", 10), Tags: map[string]string{}, Releases: map[string]*standInRelease{}, Registry: map[string]string{}, Images: map[string]string{}, Fail: map[string]int{}, Apps: map[string]*standInApp{}}}
+	s := &stage{t: t, dir: t.TempDir(), tag: "v2.3.4", world: world{Commit: strings.Repeat("ab12", 10), Tags: map[string]string{}, Releases: map[string]*standInRelease{}, Images: map[string]string{}, Fail: map[string]int{}}}
 	s.build = filepath.Join(s.dir, "build")
 	self, err := os.Executable()
 	if err != nil {
@@ -452,13 +338,6 @@ func newStage(t *testing.T) *stage {
 		packed, manifest := packedImage(t, kind)
 		s.write(archive, packed)
 		images = append(images, map[string]string{"kind": kind, "archive": archive, "sha256": strings.TrimPrefix(digest([]byte(packed)), "sha256:"), "digest": manifest})
-		if kind == "worker" {
-			continue
-		}
-		s.world.Apps["satelle-2-"+kind] = &standInApp{Settings: kind, Machines: []*standInMachine{
-			{ID: "m1" + kind, State: "started", Image: "registry.fly.io/satelle-2-" + kind + "@sha256:old", Commit: "old"},
-			{ID: "m2" + kind, State: "stopped", Image: "registry.fly.io/satelle-2-" + kind + "@sha256:old", Commit: "old"},
-		}}
 	}
 	record, err := json.Marshal(map[string]any{"commit": s.world.Commit, "version": s.tag, "images": images})
 	if err != nil {
@@ -478,14 +357,9 @@ func (s *stage) write(name, content string) {
 func (s *stage) run(script string, args ...string) (string, error) {
 	s.t.Helper()
 	s.world.save(s.dir)
-	token := "FLY_API_TOKEN="
-	if script == "deploy" {
-		token += "a-token"
-	}
-	script = strings.TrimSuffix(script, "-without-token")
 	cmd := exec.Command("sh", append([]string{filepath.Join("..", "..", "scripts", "release", script+".sh"), s.world.Commit}, args...)...)
 	cmd.Env = append(os.Environ(), standInState+"="+s.dir, "PATH="+filepath.Join(s.dir, "bin")+string(os.PathListSeparator)+os.Getenv("PATH"), "GH_REPO=orbelle/satelle-2",
-		"RELEASE_DIR="+s.build, "RELEASE_WAIT=0", "RELEASE_ATTEMPTS=3", "RELEASE_HEALTH_ATTEMPTS=5", "RELEASE_POLL_SECONDS=0", "GITHUB_ACTOR=ann", "GH_TOKEN="+registryToken, token)
+		"RELEASE_DIR="+s.build, "RELEASE_WAIT=0", "RELEASE_ATTEMPTS=3", "RELEASE_POLL_SECONDS=0", "GITHUB_ACTOR=ann", "GH_TOKEN="+registryToken, "FLY_API_TOKEN=")
 	return s.finish(cmd)
 }
 

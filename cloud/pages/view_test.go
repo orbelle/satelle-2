@@ -23,7 +23,7 @@ func kindsOfItem(t *testing.T) (*world, []kindOfItem) {
 	answer, action := w.last().ID, w.itemOf(needs, "sto_asks")
 	path := func(to string) string { to, _, _ = strings.Cut(to, "?"); return to }
 	return w, []kindOfItem{
-		{home, w.rowAt(noServe), path(w.itemOf(home, w.rowAt(noServe))), "nuc: not serving"},
+		{home, w.rowAt(noServe), path(w.itemOf(home, w.rowAt(noServe))), "nut: not serving"},
 		{needs, "s-sto_asks", path(action), errand.Title},
 		{needs, answer, home + "acts/" + answer, ""},
 		{home, "s-sto_runs", listed + "/sto_runs", "Title of sto_runs"},
@@ -88,7 +88,7 @@ func TestTheArrowIsFirstAboveTheTitleOfAnItemAndTheOnlyWayOut(t *testing.T) {
 func TestTheArrowOfAnItemLeadsToThePageOfItsListThatHoldsIt(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	w.source.beat(working(4, "home"), cloud.Host{ID: 5, Machine: "nuc", Seen: beaten, Offer: working(5, "nuc").Offer})
+	w.source.beat(working(4, "home"), cloud.Host{ID: 5, Machine: "nut", Seen: beaten, Offer: working(5, "nut").Offer})
 	for i := range 130 {
 		w.create(fmt.Sprintf("sto_%03d", i), engine.Created{Title: fmt.Sprintf("Verse %d", i), Category: "verse"})
 		w.create(fmt.Sprintf("sto_x%03d", i), engine.Created{Title: "Another", Category: "prose"})
@@ -164,7 +164,7 @@ func TestEachKindOfItemShowsWhatItNeedsAndNoEmptyField(t *testing.T) {
 	w, kinds := kindsOfItem(t)
 	const field, clear = "Message the orchestrator about this story", "It is then gone for you"
 	parts := map[string][]string{
-		w.rowAt(noServe):         {"Kind limit Who orchestrator What follows Takes no work", "Why its serve does not run", "Since 20", "Machines nuc", clear},
+		w.rowAt(noServe):         {"Kind limit Who orchestrator What follows Takes no work", "Why its serve does not run", "Since 20", "Machines nut", clear},
 		"s-sto_asks":             append([]string{errand.Reason, "waiting :", "Open the story that waits: Title of sto_asks", " Done "}, errand.Steps...),
 		"s-sto_runs":             {"step :inking", "Runs now", "Checks", field, "Way", "Ledger", "ID sto_runs", "workflow :"},
 		"s-sto_90":               {"Request Who asked", "Decline", "The critic is slow.", "Ledger"},
@@ -289,7 +289,7 @@ func TestAnAddressOfAnOpenedRowLeadsToItsItem(t *testing.T) {
 func TestAnItemThatEndsWhileItIsOpenSaysSoAndStays(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	first, second := working(4, "home"), working(5, "nuc")
+	first, second := working(4, "home"), working(5, "nut")
 	second.Serves = false
 	w.source.beat(first, second)
 	w.source.crew = staffed()

@@ -31,7 +31,7 @@ var formOf = map[string]string{
 	"Start":                    `value="start"`,
 	"Start: audit":             `>Start schedule audit</button>`,
 	"Put on hold: audit":       `>Hold schedule audit</button>`,
-	"Start: dust":              `>Start schedule dust on nuc</button>`,
+	"Start: dust":              `>Start schedule dust on nut</button>`,
 	"Put on hold":              `>Hold schedule dust</button>`,
 	"Take off hold":            `>Unhold schedule dust</button>`,
 	"Take off hold: dust":      `>Unhold schedule dust</button>`,

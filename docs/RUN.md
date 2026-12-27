@@ -176,7 +176,7 @@ satelle message decline 413 --affects "sto_2 and sto_3 wait for it" "It is neede
   satelle story contributor sto_1 add bo --for 412
   satelle action pass 421 --for 412 "the account of the shop"
   satelle action withdraw 421 --for 412 "it is no longer needed"
-  satelle action resolve 422 --for 412 "installed quill on nuc"
+  satelle action resolve 422 --for 412 "installed quill on nut"
   ```
 
 - `decline` needs one line after `--affects` that names what else would be affected, and a reason. Satelle does not
@@ -213,7 +213,7 @@ A reviewer may leave an entry of what it could not check: see `finding new` in
 
 ```sh
 satelle story show sto_1
-satelle finding settle 412 "The page opens in a browser, seen on nuc"
+satelle finding settle 412 "The page opens in a browser, seen on nut"
 ```
 
 - `story show` lists these entries under `could not be checked`, each with its number, here 412, and with `open` or its
@@ -435,8 +435,8 @@ To set up a machine with nobody there, make a key once on a machine that is
 signed in:
 
 ```sh
-satelle key new nuc --to "store-secret nuc"
-satelle login URL --key --key-from "read-secret nuc"
+satelle key new nut --to "store-secret nut"
+satelle login URL --key --key-from "read-secret nut"
 ```
 
 - You confirm the key in the browser, and COMMAND after `--to`, such as the
@@ -615,7 +615,7 @@ is alone, a person joined it or a script started it, and it has these parts:
 too old. To have all of it run now, on this machine or another one:
 
 ```sh
-satelle machine check nuc
+satelle machine check nut
 ```
 
 It takes any name by which `satelle status` calls the machine, needs a `satelle serve` here and there, and waits for the
@@ -679,12 +679,12 @@ both and changes none. The hard limit, `parallel.limit`, is changed with the com
 
 ```sh
 satelle setting                                               # all of them, who set each and when
-satelle setting --machine nuc                                 # those that hold on that machine
-satelle setting max_stories=4 --machine nuc "I work at it"    # for one machine
+satelle setting --machine nut                                 # those that hold on that machine
+satelle setting max_stories=4 --machine nut "I work at it"    # for one machine
 satelle setting max_stories=8 "The others have room"          # for every machine that has none of its own
-satelle setting max_stories=-1 --machine nuc "I am away"      # its load decides
-satelle setting max_stories= --machine nuc "As the others"    # take that of the machine back
-satelle setting machine_type=dedicated --machine nuc "It only does stories"
+satelle setting max_stories=-1 --machine nut "I am away"      # its load decides
+satelle setting max_stories= --machine nut "As the others"    # take that of the machine back
+satelle setting machine_type=dedicated --machine nut "It only does stories"
 ```
 
 With `-1`, which holds where nothing is set, the load of a machine decides: it takes one more while all its places are
@@ -791,8 +791,8 @@ See [How many stories a factory runs](SUBSTRATE.md#how-many-stories-a-factory-ru
 
 ```sh
 satelle schedule start tidy
-satelle schedule start tidy --machine nuc
-satelle schedule hold tidy "the disk of nuc is replaced"
+satelle schedule start tidy --machine nut
+satelle schedule hold tidy "the disk of nut is replaced"
 satelle schedule unhold tidy
 ```
 
@@ -1351,7 +1351,7 @@ It prints two lines, the ID and the address of the page:
 
 ```
 sto_1f0c2a9b
-https://v2.satelle.dev/f/house/stories/sto_1f0c2a9b
+https://satelle.example/f/house/stories/sto_1f0c2a9b
 ```
 
 A factory that has joined no server has no pages, so there it prints only the ID.
@@ -1921,7 +1921,7 @@ the machines, and the stories that it stops or slows.
 The orchestrator, or a person of the factory, deals with it. Either say what was done, or ask the operator:
 
 ```sh
-satelle action resolve 412 "installed quill on nuc"
+satelle action resolve 412 "installed quill on nut"
 satelle ask 412 question.toml
 ```
 
@@ -1985,8 +1985,8 @@ now under Who: `operator` while the operator is asked about it, and `nobody` onc
 Its view, at `/f/FACTORY/needs/412`, has what the ledger has of it, also after its end. The search finds it by its whole
 number.
 
-- It begins with one or two sentences that say what is wrong and what mends it, as `tool quill 1.2 is missing on nuc. It
-  is mended once nuc has it.` While the operator is asked, the question stands before them, with its answers.
+- It begins with one or two sentences that say what is wrong and what mends it, as `tool quill 1.2 is missing on nut. It
+  is mended once nut has it.` While the operator is asked, the question stands before them, with its answers.
 - Why has the text of the machines, or of whoever raised it, whole. What several of them gave alike is there once, with
   who gave it.
 - It says who raised it, and names every story that it stops or slows, with a link.
@@ -2587,9 +2587,9 @@ role for it in the same way. See
 In the factory, on a machine that has joined, is signed in and serves it:
 
 ```sh
-satelle worker nuc            # nuc is the name that ssh knows the other machine by
-satelle worker nuc --trust    # also lets an agent program there trust the folder of the factory
-satelle worker nuc --tools    # also installs there what is missing of tools.toml
+satelle worker nut            # nut is the name that ssh knows the other machine by
+satelle worker nut --trust    # also lets an agent program there trust the folder of the factory
+satelle worker nut --tools    # also installs there what is missing of tools.toml
 ```
 
 - It puts this release, the factory and its repositories on that machine, signs
@@ -2777,7 +2777,7 @@ is a worker in a container: it keeps to its lease as if there were others.
 
 An AI client such as Claude reads over MCP what you may see on a server, and
 changes the factories that you let it change. It needs only this address, where SERVER is
-the address of your server, such as `https://v2.satelle.dev`:
+the address of your server, such as `https://satelle.example`:
 
 ```
 SERVER/mcp
@@ -3225,12 +3225,10 @@ needed.
 
 ## Publish a release
 
-satelle-2 builds and publishes the images and the program on the factory's
-machine, and GitHub only delivers the images: it copies the worker's into the
-registry and swaps those of the services. A rollout is a swap of the image
-and nothing else. satelle-2-infra owns apps, settings, secrets and tokens, and
-an app's first deploy. Tests run in the factory's stations; GitHub runs no
-tests and builds nothing.
+The images and the program are built and published on a machine of your own.
+GitHub only copies the worker's image into the registry: it builds nothing and
+runs no test. A release changes no server that runs:
+[Hosting](HOSTING.md#run-the-image) says how to run its image, and how to update it.
 
 Each command takes the full commit. `RELEASE_BRANCH` names the released branch
 (default `main`) and `RELEASE_DIR` the directory of the build (default
@@ -3256,19 +3254,6 @@ Each command takes the full commit. `RELEASE_BRANCH` names the released branch
    scope `repo`, `curl` and `jq`; the right to push is the workflow's own. When the
    image cannot be pulled without a sign-in it says where an admin makes the package
    public, and publishes the release all the same.
-3. `scripts/release/live.sh COMMIT [SERVICE...]` waits for the run of the
-   workflow and compares the commit in each service's `/healthz` with the one
-   released. It fails when a service runs another commit or does not answer, so
-   also when the workflow skipped it. A SERVICE, such as `satelle-2-hub`, is
-   one that is known not to exist yet: while it does not answer it is reported
-   as not deployed yet and is not a failure. It needs `gh` and `curl`.
-
-The tag starts `.github/workflows/deploy.yml`, the other workflow. For the server
-and then the hub, which is still made and swapped until its app is
-retired, it runs `scripts/release/deploy.sh` in the GitHub
-environment named after the app (`satelle-2-server`,
-`satelle-2-hub`), which holds that app's `FLY_API_TOKEN`. An app without a
-token or a machine is skipped, and `live.sh` then fails. A run that failed can be run again.
 
 `make dist-release` builds the program's files locally into `dist-release/`
 (`go run ./cmd/dist -release -only linux/amd64` builds one platform).

@@ -494,7 +494,7 @@ func filesIn(dir string) (Config, error) {
 			c.unheeded(configFile, k.name, k.use)
 		}
 	}
-	const replaced = " has no effect: satelle-2-remotes starts machines, and they join. Take it out, with the scripts and secrets that only it names"
+	const replaced = " has no effect: whoever runs the factory starts its machines, and they join. Take it out, with the scripts and secrets that only it names"
 	if exists(filepath.Join(dir, remotesFile)) {
 		c.idle = append(c.idle, remotesFile+replaced)
 	}

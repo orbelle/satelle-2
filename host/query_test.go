@@ -128,11 +128,11 @@ func TestAStreamAnswersAnewWhenItsLastEventIsNoLongerInTheLedger(t *testing.T) {
 func TestAStreamSaysWhichMachineStoppedServingAlsoAfterARestart(t *testing.T) {
 	t.Parallel()
 	w := newGated(t)
-	serve := func(nuc, attic bool) {
+	serve := func(nut, attic bool) {
 		t.Helper()
 		must(t, w.setJoined(func(*joined) *joined {
 			return &joined{Server: "http://127.0.0.1:1", Name: "trial", Hosts: []cloud.Host{
-				{ID: 1, Machine: "desk", This: true, Serves: true}, {ID: 2, Machine: "nuc", Serves: nuc}, {ID: 3, Machine: "attic", Serves: attic}}}
+				{ID: 1, Machine: "desk", This: true, Serves: true}, {ID: 2, Machine: "nut", Serves: nut}, {ID: 3, Machine: "attic", Serves: attic}}}
 		}))
 	}
 	const parts = `"machines":{"where":{"serves":false},"give":["name"]}`
@@ -144,7 +144,7 @@ func TestAStreamSaysWhichMachineStoppedServingAlsoAfterARestart(t *testing.T) {
 	serve(false, true)
 	stopped := next("that a machine stopped serving")
 	if l := stopped; !slices.Equal(l.ids("machines"), []string{"2"}) || l.Parts["machines"].Whole {
-		t.Errorf("when the nuc stops it says %+v", l)
+		t.Errorf("when the nut stops it says %+v", l)
 	}
 	end()
 	if l := w.queries(stopped.Last, Going{}, parts); len(l) != 1 || l[0].Parts != nil {

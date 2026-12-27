@@ -298,7 +298,7 @@ func TestThePageOnMachinesNamesOnlySettingsThatExist(t *testing.T) {
 	if gone := unknown(page); len(gone) != 0 {
 		t.Errorf("the page names %q, which cannot be set", gone)
 	}
-	sample := "Set `machine.colour`, `machine.items` or `machines.nuc.dynamic`.\n\n```sh\nsatelle setting remotes.box.paint=1 machine_type=dedicated \"x\"\n```\n"
+	sample := "Set `machine.colour`, `machine.items` or `machines.nut.dynamic`.\n\n```sh\nsatelle setting remotes.box.paint=1 machine_type=dedicated \"x\"\n```\n"
 	if gone := unknown(sample); !slices.Equal(gone, []string{"remotes.NAME.paint", "machine.colour", "machine.items", "machines.NAME.dynamic"}) {
 		t.Errorf("of a page with four settings that cannot be set, these are reported: %q", gone)
 	}

@@ -65,7 +65,7 @@ func TestMembersIsInTheMenuBelowAgentsOnlyForWhoeverManages(t *testing.T) {
 	}
 	w.equal("the menu of whoever only manages", menu(membersAt), "Members")
 	body := w.page(membersAt)
-	for _, hidden := range []string{"Refresh", "Search", `href="?`, "nuc", "Active"} {
+	for _, hidden := range []string{"Refresh", "Search", `href="?`, "nut", "Active"} {
 		if strings.Contains(between(body, `<main`, `</main>`), hidden) {
 			t.Errorf("whoever only manages is shown %q", hidden)
 		}

@@ -321,7 +321,7 @@ func TestAnOldOutageKeepsNothingWaitingWhenServeDoesNotRun(t *testing.T) {
 	gone := time.Now().Add(-time.Hour)
 	must(t, a.setJoined(func(j *joined) *joined {
 		j.Away = gone
-		j.Hosts = []cloud.Host{{ID: 1, Machine: "nuc", This: true, Prime: true}, {ID: 2, Machine: "attic"}}
+		j.Hosts = []cloud.Host{{ID: 1, Machine: "nut", This: true, Prime: true}, {ID: 2, Machine: "attic"}}
 		return j
 	}))
 	var away Away

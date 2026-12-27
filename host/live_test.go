@@ -85,7 +85,7 @@ func TestTheLiveViewCountsThePlacesTakenOnEachMachine(t *testing.T) {
 	must(t, w.setJoined(func(*joined) *joined {
 		return &joined{Server: "http://127.0.0.1:1", Name: "trial", Hosts: []cloud.Host{
 			{ID: 1, Machine: name, This: true, Offer: json.RawMessage(`{"short":"desk"}`)},
-			{ID: 2, Machine: "elsewhere", Principal: "ann", Does: "lead", Manages: true, Serves: true, Prime: true, Version: "2.9.1", Offer: json.RawMessage(`{"short":"nuc","items":3}`)},
+			{ID: 2, Machine: "elsewhere", Principal: "ann", Does: "lead", Manages: true, Serves: true, Prime: true, Version: "2.9.1", Offer: json.RawMessage(`{"short":"nut","items":3}`)},
 			{ID: 3, Machine: "attic", Principal: "bo", Does: "own", Gone: true},
 			{ID: 4, Machine: "pad", Principal: "bo", Does: "watch", Serves: true, Offer: json.RawMessage(`{"items":2}`)},
 		}}
@@ -95,7 +95,7 @@ func TestTheLiveViewCountsThePlacesTakenOnEachMachine(t *testing.T) {
 	must(t, w.Book.Create("sto_quick", engine.Created{Title: "quick", Repository: "child", Workflow: "small"}, ann))
 	w.begin("sto_quick", worker)
 	l := w.lives(w.liveView())
-	if want := []Taken{{"desk", 1, 2, "", "lead"}, {"nuc", 1, 3, "ann", "lead"}, {"m3", 0, 0, "bo", "own"}, {"m4", 0, 0, "bo", "watch"}}; !slices.Equal(l.Machines, want) {
+	if want := []Taken{{"desk", 1, 2, "", "lead"}, {"nut", 1, 3, "ann", "lead"}, {"m3", 0, 0, "bo", "own"}, {"m4", 0, 0, "bo", "watch"}}; !slices.Equal(l.Machines, want) {
 		t.Errorf("the places are %+v, and not %+v", l.Machines, want)
 	}
 	if !l.Serving || l.Serves != "satelle 2.9.1" {
@@ -109,7 +109,7 @@ func TestTheLiveViewCountsThePlacesTakenOnEachMachine(t *testing.T) {
 			}
 		}
 	}
-	if !slices.Equal(runs["sto_two"], []string{"left@desk", "right@desk"}) || len(runs["sto_far"]) != 1 || runs["sto_far"][0] != "left@nuc" || !slices.Equal(runs["sto_quick"], []string{"small@desk"}) {
+	if !slices.Equal(runs["sto_two"], []string{"left@desk", "right@desk"}) || len(runs["sto_far"]) != 1 || runs["sto_far"][0] != "left@nut" || !slices.Equal(runs["sto_quick"], []string{"small@desk"}) {
 		t.Errorf("who runs is %v", runs)
 	}
 }
@@ -208,7 +208,7 @@ func TestTheLiveViewNamesWhoDidEachEvent(t *testing.T) {
 	must(t, w.setJoined(func(*joined) *joined {
 		return &joined{Server: "http://127.0.0.1:1", Name: "trial", Hosts: []cloud.Host{
 			{ID: 1, Machine: name, This: true, Offer: json.RawMessage(`{"short":"desk"}`)},
-			{ID: 2, Machine: "elsewhere", Offer: json.RawMessage(`{"short":"nuc"}`)},
+			{ID: 2, Machine: "elsewhere", Offer: json.RawMessage(`{"short":"nut"}`)},
 		}}
 	}))
 	v := w.liveView()
@@ -223,7 +223,7 @@ func TestTheLiveViewNamesWhoDidEachEvent(t *testing.T) {
 	}
 	w.gated("sto_far", "host 2", 1)
 	w.gated("sto_near", worker, 1)
-	want := []string{"sto_near engine.started left@desk", "sto_near engine.revised ", "sto_near engine.created ann", "sto_far engine.started left@nuc", "sto_far engine.revised ", "sto_far engine.created ann"}
+	want := []string{"sto_near engine.started left@desk", "sto_near engine.revised ", "sto_near engine.created ann", "sto_far engine.started left@nut", "sto_far engine.revised ", "sto_far engine.created ann"}
 	if got := did(6); !slices.Equal(got, want) {
 		t.Errorf("who did it is %q, and not %q", got, want)
 	}
@@ -233,7 +233,7 @@ func TestTheLiveViewNamesWhoDidEachEvent(t *testing.T) {
 	}
 	must(t, w.Book.Finish(far[0].Answer(engine.Passed, ""), satelle))
 	must(t, w.Book.Pause("sto_near", "", time.Time{}, "later", engine.Actor{Name: "conductor", Kind: ledger.KindAgent, Roles: []string{engine.Orchestrator}}))
-	want = []string{"sto_near engine.paused conductor", "sto_far engine.finished left@nuc"}
+	want = []string{"sto_near engine.paused conductor", "sto_far engine.finished left@nut"}
 	if got := did(2); !slices.Equal(got, want) {
 		t.Errorf("who did it is %q, and not %q", got, want)
 	}
@@ -468,11 +468,11 @@ func TestTheLiveViewListsWhatComesNextWithWhatItWaitsForAndSinceWhen(t *testing.
 		}
 	}
 	says("without a server", nil)
-	nuc := cloud.Host{ID: 4, Machine: "nuc", Prime: true, Offer: json.RawMessage(`{"items":2,"waits":{"sto_told":"no machine has a quill","sto_outside":"no machine has a ruler"}}`)}
-	hosts(nuc)
+	nut := cloud.Host{ID: 4, Machine: "nut", Prime: true, Offer: json.RawMessage(`{"items":2,"waits":{"sto_told":"no machine has a quill","sto_outside":"no machine has a ruler"}}`)}
+	hosts(nut)
 	says("with a prime", map[string]string{"sto_told": "no machine has a quill", "sto_outside": "gate ruler waits for an answer from outside, and nobody looks for it: no machine has a ruler"})
-	nuc.Prime = false
-	hosts(nuc)
+	nut.Prime = false
+	hosts(nut)
 	const nobody = "is due, and no machine is prime now"
 	says("without a prime", map[string]string{"sto_told": nobody, "sto_gate": nobody, "sto_step": nobody, task: nobody})
 }

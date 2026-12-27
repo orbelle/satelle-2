@@ -165,7 +165,7 @@ func TestEachKindOfItemLooksAsKeptInItsListAndOpened(t *testing.T) {
 	queue("sto_third")
 	scribe := cloud.Agent{Name: "scribe", Program: "quill", Model: "goose", Effort: "high", Fallback: "grumbler", State: cloud.Working, Checked: time.Now().Add(-125 * time.Minute)}
 	w.source.hosts = []cloud.Host{
-		{ID: 4, Machine: "ann-nuc", Signed: cloud.ByPerson, Principal: "ann", Prime: true, Serves: true, Seen: beaten, Agents: []cloud.Agent{scribe}, Offer: offers("2.3.32", "0123abcd", 6, 6, `,"short":"nuc"`)},
+		{ID: 4, Machine: "ann-nut", Signed: cloud.ByPerson, Principal: "ann", Prime: true, Serves: true, Seen: beaten, Agents: []cloud.Agent{scribe}, Offer: offers("2.3.32", "0123abcd", 6, 6, `,"short":"nut"`)},
 		{ID: 7, Machine: "ann-attic", Signed: cloud.ByKey, Principal: "ann", Serves: true, Seen: beaten, Agents: []cloud.Agent{scribe}, Offer: offers("2.3.32", "0123abcd", 2, 2, `,"short":"attic"`)},
 	}
 	c, _ := w.chromium(home)

@@ -850,7 +850,7 @@ func TestTheWholeIDFindsAnItemThatEnded(t *testing.T) {
 	for _, id := range []string{"sto_gone", "sto_after"} {
 		w.must(w.book.Move(id, "binned", "", "no", patron))
 	}
-	w.source.hosts = []cloud.Host{{ID: 4, Machine: "nuc", Prime: true, Serves: true}}
+	w.source.hosts = []cloud.Host{{ID: 4, Machine: "nut", Prime: true, Serves: true}}
 	w.apply(func(set *engine.Set) {
 		wishing(set)
 		set.Workflows["sweeping"] = engine.Workflow{Name: "sweeping", Start: "sweep", Steps: map[string]engine.Step{"sweep": {Command: "sweep", Pass: "swept"}, "swept": {End: true}}}

@@ -17,7 +17,7 @@ func (w *world) joined(until time.Time) {
 	w.t.Helper()
 	w.write(filepath.Join(w.stage, ".config", "satelle", "sign-ins", url.PathEscape(unheard)+".json"),
 		fmt.Sprintf(`{"server":%q,"hub":%q,"principal":"ann","token":"a token"}`, unheard, unheard))
-	w.write(w.path("runtime/joined.json"), fmt.Sprintf(`{"Server":%q,"Name":"trial","Sent":1,"Until":%q,"Hosts":[{"id":1,"machine":"nuc","this":true,"prime":true},{"id":2,"machine":"attic"}]}`,
+	w.write(w.path("runtime/joined.json"), fmt.Sprintf(`{"Server":%q,"Name":"trial","Sent":1,"Until":%q,"Hosts":[{"id":1,"machine":"nut","this":true,"prime":true},{"id":2,"machine":"attic"}]}`,
 		unheard, until.Format(time.RFC3339Nano)))
 }
 

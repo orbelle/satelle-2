@@ -38,7 +38,7 @@ func TestTheLoopRecordsTheAuthorWhenTheWorkStarts(t *testing.T) {
 	w.loop.Author = func(a Action) (Author, error) {
 		return Author{Session: "session of " + a.Agent, Family: "family of " + a.Agent}, nil
 	}
-	w.loop.Names = func(worker string) string { return "nuc of " + worker }
+	w.loop.Names = func(worker string) string { return "nut of " + worker }
 	w.until("sto_1", "done")
 	told, named := 0, map[Kind]int{}
 	for _, a := range w.seen {
@@ -51,7 +51,7 @@ func TestTheLoopRecordsTheAuthorWhenTheWorkStarts(t *testing.T) {
 		if e.Operation == OpStarted {
 			w.must(with(e, func(a Action) {
 				if a.Works() {
-					if named[a.Kind]++; a.Worker != "host-1" || a.Machine != "nuc of host-1" {
+					if named[a.Kind]++; a.Worker != "host-1" || a.Machine != "nut of host-1" {
 						t.Errorf("the start of %s on %s records the machine %q", a.Kind, a.Worker, a.Machine)
 					}
 				}

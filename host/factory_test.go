@@ -524,7 +524,7 @@ func configWith(t *testing.T, text, machines string) (Config, error) {
 
 func TestCheckTakesOnlyMinusOneOrAWholeNumberAsMaxStories(t *testing.T) {
 	w := newTrial(t)
-	for key, at := range map[string]string{"max_stories": "", "machines.nuc.max_stories": "[machines.nuc]\n"} {
+	for key, at := range map[string]string{"max_stories": "", "machines.nut.max_stories": "[machines.nut]\n"} {
 		for value, good := range map[string]bool{"-1": true, "1": true, "7": true, "0": false, "-2": false, "1.5": false, "\"4\"": false, "true": false} {
 			write(t, filepath.Join(w.Root, folder, machinesFile), at+"max_stories = "+value+"\n")
 			_, err := Check(w.Root)
@@ -538,7 +538,7 @@ func TestCheckTakesOnlyMinusOneOrAWholeNumberAsMaxStories(t *testing.T) {
 func TestCheckTakesOnlyTheTypesOfAMachineAndOffOrNothingMeansBalanced(t *testing.T) {
 	w := newTrial(t)
 	const says = ", and it is dedicated, balanced, off or an empty text"
-	for key, c := range map[string]struct{ at, machine string }{"machine_type": {"", "another"}, "machines.nuc.machine_type": {"[machines.nuc]\n", "nuc"}} {
+	for key, c := range map[string]struct{ at, machine string }{"machine_type": {"", "another"}, "machines.nut.machine_type": {"[machines.nut]\n", "nut"}} {
 		for value, want := range map[string]string{`"dedicated"`: engine.Dedicated, `"balanced"`: engine.Balanced, `"off"`: engine.Balanced, `""`: engine.Balanced, `"fast"`: "", `"Dedicated"`: "", "true": "", "1": ""} {
 			write(t, filepath.Join(w.Root, folder, machinesFile), c.at+"machine_type = "+value+"\n")
 			_, err := Check(w.Root)
@@ -561,18 +561,18 @@ func TestCheckTakesOnlyTheTypesOfAMachineAndOffOrNothingMeansBalanced(t *testing
 func TestCheckTakesOneOrMoreRolesForAMachine(t *testing.T) {
 	w := newTrial(t)
 	write(t, filepath.Join(w.Root, folder, "workflows", "roles.toml"), roleList)
-	const at = "[machines.nuc]\n"
+	const at = "[machines.nut]\n"
 	for key, want := range map[string]string{
 		"can_run = [\"tester\"]\n":             "",
 		"can_run = [\"tester\", \"worker\"]\n": "",
 		"":                                     "",
-		"can_run = []\n":                       "machines.toml: machines.nuc.can_run is empty, and it names no role: leave it out for a machine that can run every role",
-		"can_run = [\"testr\"]\n":              "machines.nuc.can_run names \"testr\", which is not in the list can_run.roles of the workflows",
+		"can_run = []\n":                       "machines.toml: machines.nut.can_run is empty, and it names no role: leave it out for a machine that can run every role",
+		"can_run = [\"testr\"]\n":              "machines.nut.can_run names \"testr\", which is not in the list can_run.roles of the workflows",
 		"can_run = \"tester\"\n":               "machines.toml: ",
 		"can_run = [1]\n":                      "machines.toml: ",
-		"labels = [\"signer\"]\n":              "machines.toml: machines.nuc.labels is not read any more, and can_run takes its place: ",
-		"labels = []\n":                        "machines.toml: machines.nuc.labels is not read any more, and can_run takes its place: ",
-		"label_wait = \"1h\"\n":                "machines.toml: machines.nuc.label_wait is not read any more, and can_run takes its place: ",
+		"labels = [\"signer\"]\n":              "machines.toml: machines.nut.labels is not read any more, and can_run takes its place: ",
+		"labels = []\n":                        "machines.toml: machines.nut.labels is not read any more, and can_run takes its place: ",
+		"label_wait = \"1h\"\n":                "machines.toml: machines.nut.label_wait is not read any more, and can_run takes its place: ",
 	} {
 		write(t, filepath.Join(w.Root, folder, machinesFile), at+key)
 		if _, err := Check(w.Root); (want == "") != (err == nil) || err != nil && !strings.HasPrefix(err.Error(), want) {
@@ -961,7 +961,7 @@ labels = ["heavy"]
 
 func TestAFactoryThatStillHasRemotesIsToldSoAndGoesOn(t *testing.T) {
 	t.Parallel()
-	const instead = " has no effect: satelle-2-remotes starts machines"
+	const instead = " has no effect: whoever runs the factory starts its machines"
 	for what, c := range map[string]struct {
 		file, table bool
 		want        []string

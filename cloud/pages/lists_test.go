@@ -61,7 +61,7 @@ func listing(t *testing.T) *world {
 	w.work("sto_ends")
 	w.must(w.book.Move("sto_ends", "binned", "", "no", patron))
 	w.asks("sto_26a729d0", errand)
-	lacks := working(5, "nuc")
+	lacks := working(5, "nut")
 	lacks.Offer = offers("2.3.32", "0123abcd", 6, 6, `,"lacks":{"tool quill":"it is not installed"}`)
 	limit := working(4, "home")
 	limit.Agents = limited("", time.Now().Add(time.Hour))
@@ -75,7 +75,7 @@ func listing(t *testing.T) *world {
 
 func TestEveryListOfItemsHasTheSameFivePlacesAtTheSameEdges(t *testing.T) {
 	answers := newWorld(t)
-	answers.source.beat(working(4, "nuc"))
+	answers.source.beat(working(4, "nut"))
 	answers.asks("sto_1", choosing)
 	answers.asks("sto_2", errand)
 	answers.post(answers.reply("sto_1", "Choose"), "option", "3")
@@ -152,7 +152,7 @@ func TestEveryListSaysInOneShortFormSinceWhenAnItemIsThere(t *testing.T) {
 			}
 		}
 		w := laid(t, nil)
-		limit, silent := working(4, "home"), working(5, "nuc")
+		limit, silent := working(4, "home"), working(5, "nut")
 		limit.Agents = limited("", time.Now().Add(48*time.Hour))
 		silent.Gone, silent.Seen = true, time.Now().Add(-9*time.Hour)
 		w.source.beat(limit, silent)

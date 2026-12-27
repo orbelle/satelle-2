@@ -858,7 +858,7 @@ func TestTrustAddsOneFolderAndLeavesTheOtherSettings(t *testing.T) {
 	must(t, os.Remove(path))
 	for _, root := range []string{home, filepath.Dir(home)} {
 		var said []Step
-		w := &newWorker{handedTo: handedTo{Machine: "nuc", Trust: true}, steps: steps{say: func(s Step) { said = append(said, s) }}, home: home, root: root}
+		w := &newWorker{handedTo: handedTo{Machine: "nut", Trust: true}, steps: steps{say: func(s Step) { said = append(said, s) }}, home: home, root: root}
 		w.trusted("agy", agy.trust)
 		if len(said) != 1 || !strings.Contains(said[0].Fault, "no program is told to trust that") || exists(path) {
 			t.Errorf("for %s it does %+v", root, said)
@@ -874,7 +874,7 @@ func TestAFaultOfAnAgentIsNamedWithWhatMendsIt(t *testing.T) {
 	a := Agent{Program: "agy", Model: "one"}
 	failing := cloud.Agent{Program: "agy", Model: "one", State: cloud.Failing, Reason: "it stopped", Checked: now}
 	expired := cloud.Agent{Program: "agy", Model: "one", State: cloud.AtLimit, Until: now.Add(-time.Minute), Checked: now.Add(-time.Hour)}
-	const again = "satelle worker nuc"
+	const again = "satelle worker nut"
 	for _, c := range []struct {
 		name, settings, root string
 		kept                 cloud.Agent
@@ -882,14 +882,14 @@ func TestAFaultOfAnAgentIsNamedWithWhatMendsIt(t *testing.T) {
 		fault, fix           string
 	}{
 		{"not in the list", "{}", root, failing, true, "agy does not trust the folder " + root + ": it stopped", again + " --trust"},
-		{"settings that are not plain JSON", "{ // a note\n}", root, failing, true, "agy does not work: it stopped; " + path + " is not plain JSON", "ssh -t nuc 'cd " + root + " && agy'"},
+		{"settings that are not plain JSON", "{ // a note\n}", root, failing, true, "agy does not work: it stopped; " + path + " is not plain JSON", "ssh -t nut 'cd " + root + " && agy'"},
 		{"the home folder", "{}", home, failing, true, "the factory is the home folder", "move the factory to a folder of its own"},
 		{"a folder that holds the home folder", "{}", filepath.Dir(home), failing, true, "the factory is the home folder", "move the factory to a folder of its own"},
 		{"a limit that is over", "{}", root, expired, false, "it is not checked yet: it was at its limit until ", again},
 	} {
 		write(t, path, c.settings)
 		var said []Step
-		w := &newWorker{handedTo: handedTo{Machine: "nuc"}, steps: steps{say: func(s Step) { said = append(said, s) }}, home: home, root: c.root}
+		w := &newWorker{handedTo: handedTo{Machine: "nut"}, steps: steps{say: func(s Step) { said = append(said, s) }}, home: home, root: c.root}
 		w.judge("coder", a, c.kept, c.now, "")
 		if len(said) != 1 || !strings.Contains(said[0].Fault, c.fault) || said[0].Fix != c.fix {
 			t.Errorf("%s: it says %+v", c.name, said)

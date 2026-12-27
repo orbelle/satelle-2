@@ -216,7 +216,7 @@ func TestTheRowsOfTheListsOfferNoAnswerUntilTheyAreOpened(t *testing.T) {
 func TestAnAnswerAtAParkedStepIsTakenBackUntilAMachineHasIt(t *testing.T) {
 	t.Parallel()
 	w := asksEverywhere(t)
-	w.source.beat(working(4, "nuc"))
+	w.source.beat(working(4, "nut"))
 	n := w.entered("sto_limbo")
 	if sent := w.post(w.reply("sto_limbo", "Dry it"), "reason", "gently"); sent.Code != http.StatusSeeOther {
 		t.Fatalf("the answer is answered with %d", sent.Code)

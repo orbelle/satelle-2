@@ -1,8 +1,5 @@
 /* Satelle design tokens: fonts, colours (light and dark), typography and
-   layout, imported from Satelle 1.x (orbelle/satelle-server
-   internal/web/static/css/tokens.css, the Satelle Design System; spec prose in
-   that repository's docs/satelle-design-system.md). The one token layer every
-   page loads first: page.css, header.css and footer.css style on top of it and
+   layout, imported from Satelle 1.x. The one token layer every page loads first: page.css, header.css and footer.css style on top of it and
    declare no palette of their own. Light is the default; dark overrides on
    [data-theme="dark"], set on <html> by site.js before first paint. */
 

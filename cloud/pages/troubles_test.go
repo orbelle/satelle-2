@@ -38,7 +38,7 @@ const (
 )
 
 func away() engine.Trouble {
-	return engine.Trouble{Key: noServe, Kind: engine.KindLimit, For: engine.ForOrchestrator, Title: "nuc: not serving", Follows: "Takes no work, it goes on at home", Reason: "its serve does not run", Machines: []string{"nuc (host 5)"}}
+	return engine.Trouble{Key: noServe, Kind: engine.KindLimit, For: engine.ForOrchestrator, Title: "nut: not serving", Follows: "Takes no work, it goes on at home", Reason: "its serve does not run", Machines: []string{"nut (host 5)"}}
 }
 
 func spent() engine.Trouble {
@@ -113,9 +113,9 @@ func (w *world) sees(when string, want bool, row string, people ...string) {
 func TestBlockersAndLimitsStandAmongTheActionsWithTheirNumberAndForWhomTheyAre(t *testing.T) {
 	t.Parallel()
 	w := layout(t)
-	w.source.beat(working(4, "home"), working(5, "nuc"))
+	w.source.beat(working(4, "home"), working(5, "nut"))
 	w.finds(away(), spent(), lacking("sto_waits"))
-	want := map[string]string{noServe: "limit orchestrator nuc: not serving", atLimit: "limit nobody scribe: at its limit", noQuill: "blocker orchestrator tool quill: missing"}
+	want := map[string]string{noServe: "limit orchestrator nut: not serving", atLimit: "limit nobody scribe: at its limit", noQuill: "blocker orchestrator tool quill: missing"}
 	for _, path := range []string{home, needs} {
 		body := w.page(path)
 		for key, says := range want {
@@ -183,7 +183,7 @@ func TestAClearedLimitStaysAwayForThatMemberUntilItEndsOrBecomesABlocker(t *test
 	w.clears("ann", row)
 	w.sees("once ann cleared it", false, row, "ann")
 	w.sees("once ann cleared it", true, row, "bo")
-	limit.Title, limit.Machines = "tool quill: gone", []string{"nuc (host 5)"}
+	limit.Title, limit.Machines = "tool quill: gone", []string{"nut (host 5)"}
 	w.finds(limit)
 	w.sees("with other words and another machine", false, row, "ann")
 	w.restart()
@@ -328,9 +328,9 @@ func TestTheAddressOfAnIssueLeadsToTheActionThatItBecame(t *testing.T) {
 	open := w.numberOf(noServe)
 	ago := time.Now().Add(-time.Hour)
 	w.source.issues = []cloud.Issue{
-		{ID: "iss_00000001", Key: "issue-away-5", Kind: "away", Place: "nuc", Words: "not serving", Level: 1, Began: ago},
+		{ID: "iss_00000001", Key: "issue-away-5", Kind: "away", Place: "nut", Words: "not serving", Level: 1, Began: ago},
 		{ID: "iss_00000002", Key: "issue-limit-scribe", Kind: "limit", Place: "home", Words: "at its limit", Began: ago},
-		{ID: "iss_00000003", Key: "issue-away-5", Kind: "away", Place: "nuc", Words: "it was not serving", Level: 1, Began: ago, Ended: ago.Add(time.Minute), Entries: []cloud.IssueEntry{{At: ago, What: cloud.IssueCleared, Who: "bo"}}},
+		{ID: "iss_00000003", Key: "issue-away-5", Kind: "away", Place: "nut", Words: "it was not serving", Level: 1, Began: ago, Ended: ago.Add(time.Minute), Entries: []cloud.IssueEntry{{At: ago, What: cloud.IssueCleared, Who: "bo"}}},
 		{ID: "iss_00000004", Key: "issue-room", Kind: "room", Place: "home", Words: "short of room", Level: 1, Began: ago},
 	}
 	at := func(id string) string { return home + "issues/" + id }
@@ -341,7 +341,7 @@ func TestTheAddressOfAnIssueLeadsToTheActionThatItBecame(t *testing.T) {
 		}
 	}
 	w.has("one whose action ended", words(viewIn(w.page(at("iss_00000002")))), "scribe: at its limit", "This action is over, since 20")
-	w.has("one that ended before", words(viewIn(w.page(at("iss_00000003")))), "nuc: it was not serving", "This issue is over, since 20", "ID iss_00000003", "cleared by bo", "slows the work", "Ended 20")
+	w.has("one that ended before", words(viewIn(w.page(at("iss_00000003")))), "nut: it was not serving", "This issue is over, since 20", "ID iss_00000003", "cleared by bo", "slows the work", "Ended 20")
 	w.has("one that the ledger does not have", words(viewIn(w.page(at("iss_00000004")))), "home: short of room", "work waits for a place")
 	if rec := w.get(home + "issues"); rec.Code != http.StatusFound || rec.Header().Get("Location") != needs {
 		t.Errorf("the address of the list of ended issues answers %d and leads to %q", rec.Code, rec.Header().Get("Location"))
@@ -372,7 +372,7 @@ func TestWhileNoMachineIsPrimeTheListSaysWhichMachinesDoNotAnswer(t *testing.T) 
 		h.Prime, h.Gone, h.Seen = false, true, time.Now().Add(-3*time.Hour-4*time.Minute-10*time.Second)
 		return h
 	}
-	first, second, off := calls(working(4, "home")), calls(working(5, "nuc")), calls(working(7, "attic"))
+	first, second, off := calls(working(4, "home")), calls(working(5, "nut")), calls(working(7, "attic"))
 	off.Offer = offers("2.3.32", "0123abcd", 2, 12, `,"stops":true`)
 	w.finds(away(), spent())
 	w.clears("ann", w.rowAt(noServe))
@@ -397,8 +397,8 @@ func TestWhileNoMachineIsPrimeTheListSaysWhichMachinesDoNotAnswer(t *testing.T) 
 func TestAFailedRunOfAMachineThatLeftAsksForNothing(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	nuc, box := cloud.Host{ID: 4, Machine: "nuc", Serves: true}, cloud.Host{ID: 7, Machine: "box", Serves: true}
-	w.source.beat(nuc, box)
+	nut, box := cloud.Host{ID: 4, Machine: "nut", Serves: true}, cloud.Host{ID: 7, Machine: "box", Serves: true}
+	w.source.beat(nut, box)
 	w.apply(func(set *engine.Set) {
 		set.Workflows["sweeping"] = engine.Workflow{Name: "sweeping", Start: "sweep", Steps: map[string]engine.Step{"sweep": {Command: "sweep", Pass: "swept"}, "swept": {End: true}}}
 		set.Schedules = map[string]engine.Schedule{"dust": {Workflow: "sweeping", Every: engine.Duration(6 * time.Hour), On: engine.OnMachine, Repository: "attic"}}
@@ -408,7 +408,7 @@ func TestAFailedRunOfAMachineThatLeftAsksForNothing(t *testing.T) {
 		when  string
 		hosts []cloud.Host
 		want  string
-	}{{"while the machine is listed", []cloud.Host{nuc, box}, "Actions 1"}, {"once it has left the list", []cloud.Host{nuc}, "Actions 0"}, {"when it is back", []cloud.Host{nuc, box}, "Actions 1"}} {
+	}{{"while the machine is listed", []cloud.Host{nut, box}, "Actions 1"}, {"once it has left the list", []cloud.Host{nut}, "Actions 0"}, {"when it is back", []cloud.Host{nut, box}, "Actions 1"}} {
 		w.source.beat(c.hosts...)
 		if got := words(between(w.page(home+"needs"), "<h1>", "</h1>")); got != c.want {
 			t.Errorf("%s the page says %q, and not %q", c.when, got, c.want)
@@ -476,9 +476,9 @@ func TestAnOpenedBlockerBeginsWithWhatIsWrongAndWhatMendsItAboveTheWordsOfTheMac
 	w := newWorld(t)
 	w.create("sto_1", engine.Created{Title: "Ode"})
 	w.create("sto_2", engine.Created{Title: "Elegy"})
-	w.source.beat(working(4, "home"), working(5, "nuc"))
+	w.source.beat(working(4, "home"), working(5, "nut"))
 	lack := lacking("sto_1")
-	lack.Reason, lack.Machines = "m4: it is not installed; m5: it is not installed", []string{"home (host 4)", "nuc (host 5)"}
+	lack.Reason, lack.Machines = "m4: it is not installed; m5: it is not installed", []string{"home (host 4)", "nut (host 5)"}
 	w.finds(lack)
 	const lost = "The shop is closed. Nobody is there\n  It opens on Monday\n\n  at the earliest"
 	number, err := w.book.Raise(engine.Raising{Kind: engine.KindBlocker, Item: "sto_1", Wrong: lost, Mends: "another shop. It may be far"}, 0, keeper)

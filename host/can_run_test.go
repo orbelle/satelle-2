@@ -21,8 +21,8 @@ const roleList = "[can_run]\nroles = [\"orchestrator\", \"worker\", \"tester\"]\
 func TestAMachineThatCanRunSomeRolesGetsOnlyTheirWork(t *testing.T) {
 	t.Parallel()
 	w := newSmall(t)
-	const nuc = "max_stories = 9\n[machines.nuc]\ncan_run = [\"orchestrator\"]\n"
-	w.put(map[string]string{"workflows/rules.toml": roleList + onlyRule, machinesFile: nuc + "[machines.attic]\ncan_run = [\"tester\"]\n[machines.barn]\ncan_run = [\"worker\"]\n",
+	const nut = "max_stories = 9\n[machines.nut]\ncan_run = [\"orchestrator\"]\n"
+	w.put(map[string]string{"workflows/rules.toml": roleList + onlyRule, machinesFile: nut + "[machines.attic]\ncan_run = [\"tester\"]\n[machines.barn]\ncan_run = [\"worker\"]\n",
 		"workflows/tidy.toml": strings.Replace(tidy, "command = \"tidy\"\n", "command = \"small\"\nrole = \"tester\"\n", 1) + "on = \"machine\"\n"})
 	must(t, w.Book.Create("sto_1", engine.Created{Title: "one", Repository: "child"}, ann))
 	goes := func(when, role, want, because string) {
@@ -63,7 +63,7 @@ func TestAMachineThatCanRunSomeRolesGetsOnlyTheirWork(t *testing.T) {
 	}
 	joins(map[string]offer{"barn": free})
 	_, err := w.StartSchedule("tidy", "", by)
-	holds(t, err, "no run of schedule tidy starts: nuc: it can run orchestrator, and not tester; barn: it can run worker, and not tester")
+	holds(t, err, "no run of schedule tidy starts: nut: it can run orchestrator, and not tester; barn: it can run worker, and not tester")
 	joins(map[string]offer{"attic": free, "barn": free})
 	_, err = w.StartSchedule("tidy", "barn", by)
 	holds(t, err, "no run of schedule tidy starts: barn: it can run worker, and not tester")
@@ -101,7 +101,7 @@ func TestAMachineGetsTheWorkOfTheWorkflowsOfItsRoles(t *testing.T) {
 	t.Parallel()
 	w := newSmall(t)
 	w.put(map[string]string{"workflows/rules.toml": roleTable + onlyRule, "workflows/tidy.toml": strings.Replace(tidy, "command = \"tidy\"", "command = \"small\"", 1) + "on = \"machine\"\n",
-		machinesFile: "max_stories = 9\n[machines.nuc]\ncan_run = [\"orchestrator\"]\n[machines.attic]\ncan_run = [\"scribe\"]\n[machines.barn]\ncan_run = [\"smith\"]\n"})
+		machinesFile: "max_stories = 9\n[machines.nut]\ncan_run = [\"orchestrator\"]\n[machines.attic]\ncan_run = [\"scribe\"]\n[machines.barn]\ncan_run = [\"smith\"]\n"})
 	must(t, w.Book.Create("sto_1", engine.Created{Title: "one", Repository: "child"}, ann))
 	goes := func(when, workflow, want, because string) {
 		t.Helper()
@@ -300,7 +300,7 @@ func TestAStoryBegunUnderLabelsGoesToAnyMachineThatCanRunItsRole(t *testing.T) {
 	work := w.begin("sto_1", worker)
 	must(t, w.Book.Finish(work.Answer(engine.Passed, ""), satelle))
 	w.put(map[string]string{"workflows/rules.toml": roleList + gate,
-		machinesFile: "max_stories = 9\n[machines.nuc]\ncan_run = [\"orchestrator\"]\n[machines.attic]\ncan_run = [\"tester\"]\n[machines.barn]\ncan_run = [\"worker\"]\n"})
+		machinesFile: "max_stories = 9\n[machines.nut]\ncan_run = [\"orchestrator\"]\n[machines.attic]\ncan_run = [\"tester\"]\n[machines.barn]\ncan_run = [\"worker\"]\n"})
 	due, err := w.Book.Due()
 	must(t, err)
 	if len(due) != 1 || due[0].Item != "sto_1" || due[0].Gate != "seen" {
