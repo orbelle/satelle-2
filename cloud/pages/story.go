@@ -61,6 +61,17 @@ func (t told) Closes(sequence uint64) string {
 
 func (t told) Kind() string { return "This " + kindOf(t.Item) }
 
+func (t told) Unanswered() (open int) {
+	for _, w := range t.Item.Entries {
+		if w.State == engine.EntryOpen {
+			open++
+		}
+	}
+	return open
+}
+
+func (told) Answerer(w engine.Written) string { return engine.As(w.By, w.ByRole) }
+
 func (t told) about() []string {
 	if t.Item.Process {
 		return append(t.answer, t.Item.ID, cloud.AboutProcess)

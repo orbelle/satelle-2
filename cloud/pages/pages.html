@@ -586,7 +586,13 @@
 {{end}}{{$called := $page.Called .Item}}{{with $called}}<section class="panel"><h2>Action</h2>
 {{template "action" .}}</section>
 {{end}}{{range .Person}}{{if not (and .Aside $called)}}<section class="panel"><h2>Needs a person</h2>{{with $page.Question .}}{{template "action" .}}{{else}}{{template "ask" .}}{{end}}</section>
-{{end}}{{end}}{{template "sent" ($page.Sent .Item.ID)}}{{with $page.Wished .Item}}<section class="panel" id="request"><h2>Request</h2>{{template "fields" .}}
+{{end}}{{end}}{{template "sent" ($page.Sent .Item.ID)}}{{with .Item.Entries}}<section class="panel" id="entries"><h2>What the reviews wrote <span class="count">{{$content.Unanswered}} open</span></h2>
+<table class="grid-table stack">
+<thead><tr><th scope="col">Kind</th><th scope="col">Text</th><th scope="col">Agent</th><th scope="col">Gate</th><th scope="col">When</th><th scope="col">Answer</th></tr></thead>
+<tbody>
+{{range .}}<tr><td>{{.Kind}}</td><td class="text" data-label="Text">{{.Text}}</td><td data-label="Agent">{{.Agent}}</td><td data-label="Gate">{{.Gate}}</td><td data-label="When">{{template "time" .At}}</td><td data-label="Answer">{{if eq .State "open"}}<span class="tone-waiting">open</span>{{else if eq .State "answered"}}<span class="text">{{.Answer}}</span> <small>{{$content.Answerer .}}, {{template "time" .Answered}}</small>{{end}}</td></tr>
+{{end}}</tbody></table></section>
+{{end}}{{with $page.Wished .Item}}<section class="panel" id="request"><h2>Request</h2>{{template "fields" .}}
 {{template "forms" ($page.Declines $content.Item)}}</section>
 {{end}}{{with $page.Standing .Item}}<section class="panel"><h2>Now</h2>{{template "fields" .}}</section>
 {{end}}{{with $page.Messages .Item}}<section class="panel" id="messages"><h2>Messages to the orchestrator</h2>
