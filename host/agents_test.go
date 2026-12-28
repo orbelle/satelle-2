@@ -52,7 +52,7 @@ func TestEachProgramIsStartedWithThesePermissions(t *testing.T) {
 		{"claude", works, []string{"--print", "--session-id", "ID", "--model", "MODEL", "--effort", "LEVEL", "--output-format", "stream-json", "--verbose",
 			"--permission-mode", "auto", "--permission-prompts", "none", "--setting-sources", "", "--strict-mcp-config", "--disable-slash-commands",
 			"--json-schema", verdictSchema, "--tools", "Read,Glob,Grep,Edit,Write,Bash",
-			"--allowedTools", "Edit(/src/**)", "Edit(/docs)", "Edit(/docs/**)", "Bash(/s/build)", "Bash(/s/build *)"}},
+			"--allowedTools", "Edit(/src/**)", "Edit(/docs)", "Edit(/docs/**)", "Bash(step-build)", "Bash(step-build *)"}},
 		{"claude", reads, []string{"--print", "--session-id", "ID", "--output-format", "stream-json", "--verbose",
 			"--permission-mode", "dontAsk", "--permission-prompts", "none", "--setting-sources", "", "--strict-mcp-config", "--disable-slash-commands",
 			"--json-schema", verdictSchema, "--tools", "Read,Glob,Grep", "--add-dir", "/facts", "--add-dir", "/came/with"}},
@@ -65,7 +65,7 @@ func TestEachProgramIsStartedWithThesePermissions(t *testing.T) {
 			"--permission-mode", "auto", "--no-subagents", "--no-memory", "--no-plan", "--disable-web-search", "--verbatim",
 			"--tools", "read_file,grep,list_dir,search_replace,write,run_terminal_cmd", "--deny", "MCPTool",
 			"--allow", "Edit(./src/**)", "--allow", "Write(./src/**)", "--allow", "Edit(./docs)", "--allow", "Edit(./docs/**)",
-			"--allow", "Write(./docs)", "--allow", "Write(./docs/**)", "--allow", "Bash(/s/build)", "--allow", "Bash(/s/build *)", "--prompt-file", "/session/prompt.md"}},
+			"--allow", "Write(./docs)", "--allow", "Write(./docs/**)", "--allow", "Bash(step-build)", "--allow", "Bash(step-build *)", "--prompt-file", "/session/prompt.md"}},
 		{"grok", reads, []string{"--cwd", "/checkout", "--session-id", "ID", "--output-format", "streaming-messages-json",
 			"--permission-mode", "dontAsk", "--no-subagents", "--no-memory", "--no-plan", "--disable-web-search", "--verbatim",
 			"--tools", "read_file,grep,list_dir", "--deny", "MCPTool", "--allow", "Read(/facts/**)", "--allow", "Read(/came/with/**)", "--prompt-file", "/session/prompt.md"}},
@@ -73,7 +73,7 @@ func TestEachProgramIsStartedWithThesePermissions(t *testing.T) {
 			"--permission-mode", "dontAsk", "--no-subagents", "--no-memory", "--no-plan", "--disable-web-search", "--verbatim",
 			"--tools", "read_file,grep,list_dir,run_terminal_cmd", "--deny", "MCPTool", "--allow", "Read(/facts/**)", "--allow", "Read(/came/with/**)", "--prompt-file", "/session/prompt.md"}},
 		{"agy", works, []string{"--input-format", "stream-json", "--output-format", "stream-json", "--json-schema", verdictSchema, "--model", "MODEL", "--effort", "LEVEL", "--mode", "auto",
-			"--settings", `{"permissions":{"allow":["read_file(/session)","read_file(/work)","read_file(/owner/.git)","write_file(/work/src)","write_file(/work/docs)","command(/s/build)","command(/s/build *)"],"deny":["read_url(*)","execute_url(*)","mcp(*)"]}}`,
+			"--settings", `{"permissions":{"allow":["read_file(/session)","read_file(/work)","read_file(/owner/.git)","write_file(/work/src)","write_file(/work/docs)","command(step-build)","command(step-build *)"],"deny":["read_url(*)","execute_url(*)","mcp(*)"]}}`,
 			"--disable-slash-commands", "--no-server"}},
 		{"agy", writes, []string{"--input-format", "stream-json", "--output-format", "stream-json", "--json-schema", verdictSchema, "--mode", "accept-edits",
 			"--settings", finding("read_file(/session) read_file(/work) write_file(/work/src)", "read_url(*) execute_url(*) mcp(*)", "/session /work"), "--disable-slash-commands", "--no-server"}},
@@ -89,6 +89,42 @@ func TestEachProgramIsStartedWithThesePermissions(t *testing.T) {
 		if !slices.Equal(got, c.want) {
 			t.Errorf("%s is started with\n%q\nand not\n%q", c.program, got, c.want)
 		}
+	}
+}
+
+func TestAnAgentCallsTheScriptsOfItsStepByTheirShortNames(t *testing.T) {
+	const tells = "#!/bin/sh\nprintf '%s ' \"$(cat \"${0%/*}/beside\")\" \"${0##*/}\"\nfor given; do printf '[%s]' \"$given\"; done\necho\n"
+	for program := range adapters {
+		t.Run(program, func(t *testing.T) {
+			w, out := newSmall(t), t.TempDir()
+			w.put(agentWork(agentsFile, strings.Replace(coder, `"claude"`, `"`+program+`"`, 1),
+				"workflows/small.toml", strings.Replace(works, "skill = \"do\"", "skill = \"do\"\ncommands = [\"test\", \"notes\"]", 1),
+				"scripts/test", tells, "scripts/notes", tells, "scripts/other", tells, "scripts/beside", "first"))
+			w.story("sto_1", "child")
+			w.recorded("sto_1")
+			begun := w.begin("sto_1", w.me())
+			begun.Family = "one"
+			w.put(map[string]string{"scripts/test": "#!/bin/sh\necho later\n", "scripts/beside": "later"})
+			login := ""
+			if program == "grok" {
+				login = "[ \"$GROK_LOGIN_ENV\" = false ] || PATH=/usr/local/bin:/usr/bin:/bin\n"
+			}
+			standIns(t, map[string]string{program: login + "cd '" + out + "'\nsed -n 's/^- commands that may be run: //p' '" + w.runtime("sessions") + "'/$SATELLE_SESSION/prompt.md > named\n" +
+				"for name in $(tr -d , < named); do\n\tbash -c \"$name\"\n\tbash -c \"$name one 'two words'\"\ndone > ran 2>&1\n" +
+				"bash -c step-other > /dev/null 2>&1\necho $? > unlisted\n" + saysPassed[program]})
+			if r := w.runner(w.perform).Run(t.Context(), begun); r.Verdict != engine.Passed {
+				t.Fatalf("%+v", r)
+			}
+			for file, want := range map[string]string{
+				"named":    "step-test, step-notes\n",
+				"ran":      "first test \nfirst test [one][two words]\nfirst notes \nfirst notes [one][two words]\n",
+				"unlisted": "127\n",
+			} {
+				if got := read(t, out, file); got != want {
+					t.Errorf("%s: %q and not %q", file, got, want)
+				}
+			}
+		})
 	}
 }
 
