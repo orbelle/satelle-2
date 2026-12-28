@@ -237,6 +237,17 @@ func (s *shift) turn(ctx context.Context) {
 	}
 }
 
+func Says() cloud.Beat {
+	return cloud.Beat{Acts: true, Clients: true, Members: true, Services: true, Mail: true, Letters: true, Duties: true, Slack: true, GitHub: true, Machines: true, Issues: true, Keys: true, Attachments: true, AnswerAttachments: true}
+}
+
+func Rests(left time.Duration, busy bool) time.Duration {
+	if busy {
+		return brisk
+	}
+	return min(left/4, again)
+}
+
 func (s *shift) take(ctx context.Context) error {
 	f := s.f
 	j, err := f.joined()
@@ -255,7 +266,8 @@ func (s *shift) take(ctx context.Context) error {
 	s.next = asked.Add(again)
 	lacks := f.lacks(ctx)
 	drains := s.done != nil && f.role.draining()
-	b := cloud.Beat{Leaves: lacks != nil && s.done == nil || drains && f.role.leaves(), Acts: true, Clients: true, Members: true, Services: true, Mail: true, Letters: true, Duties: true, Slack: true, GitHub: true, Machines: true, Issues: true, Keys: true, Attachments: true, AnswerAttachments: true}
+	b := Says()
+	b.Leaves = lacks != nil && s.done == nil || drains && f.role.leaves()
 	if s.done != nil && !drains {
 		if b.Term, _ = f.role.may(); b.Term != 0 {
 			if err := f.endLeases(); err != nil {
@@ -303,7 +315,7 @@ func (s *shift) take(ctx context.Context) error {
 	}
 	s.out = false
 	left := time.Duration(n.Milliseconds) * time.Millisecond
-	s.next = asked.Add(min(left/4, again))
+	s.next = asked.Add(Rests(left, false))
 	f.role.know(n.Hosts)
 	f.role.expects(n.Others)
 	everyone := slices.Concat(n.Hosts, n.Left)
@@ -316,7 +328,7 @@ func (s *shift) take(ctx context.Context) error {
 		s.tell("when a session was last heard cannot be written: " + err.Error())
 	}
 	if f.share.busy() {
-		s.next = asked.Add(brisk)
+		s.next = asked.Add(Rests(left, true))
 	}
 	var unheard []Unheard
 	if n.Prime && !n.Yield && b.Term == n.Term {
@@ -550,7 +562,7 @@ func (f *Factory) follow(ctx context.Context, s client.SignIn, j *joined, head c
 	if len(mine) == 0 {
 		return errors.New("this machine has joined and its ledger is gone")
 	}
-	theirs, err := fetched(ctx, s, j.Name, from, mine[0].Prev)
+	theirs, err := Fetched(ctx, s, j.Name, from, mine[0].Prev)
 	if err != nil {
 		return err
 	}

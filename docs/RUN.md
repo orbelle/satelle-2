@@ -3496,6 +3496,61 @@ The whole ledger is still read once at a start and at a join, for a file of
 events that was set aside, and for a session that judges a request to move a
 story or an action.
 
+### What the pages cost on a real ledger
+
+`make measure-pages` loads each page of a factory 100 times, while 20 machines
+call the server, and prints what a load costs. It changes nothing and judges
+nothing. Give it a copy of a ledger. The machine that leads a factory has the
+ledger in `.satelle/runtime/ledger.db`, and every joined machine has the same one:
+
+```sh
+folder=$(mktemp -d)
+sqlite3 "file:.satelle/runtime/ledger.db?mode=ro" ".backup $folder/copy.db"
+make measure-pages LEDGER="$folder/copy.db"
+rm -r "$folder"
+```
+
+Keep the copy outside every repository, because it holds the whole ledger. The
+command only reads it, and prints fixed names of pages and numbers, and nothing
+of its content. Without `LEDGER` the ledger is made up: 1387 items, 104 of them
+open, and 85,706 events with 180 MB. `SERVER=FOLDER` measures the
+`satelle-server` in that folder instead of the one of this commit.
+
+It needs Linux with systemd for the user, `taskset`, `chrt`, and
+[Postgres or Docker](#prerequisites). It takes about 30 minutes. Other work on
+the machine makes the times longer.
+
+While it measures, the machines call as the program of this commit does: a prime
+and ten machines that hold work each second, and the other nine every five
+seconds. The prime sends 1000 new events an hour, and the others fetch them.
+
+| Column | What it is, for one load |
+|---|---|
+| Statements, Rows | the mean, as the metrics of the server count them |
+| Bytes | the median size of the answer |
+| Median, 95th percentile, Mean | from the request to the last byte of the answer |
+| Database | from a whole request to Postgres until Postgres is ready again |
+| Processor | how long the server ran on the processor |
+| Waiting | the rest of the mean: the server waits for its share of the processor or for the database |
+| A statement, as the server sees it | the time of a statement by the metrics of the server, which holds the waiting too |
+
+The server also uses the database and the processor for the machines and for new
+events. That use is measured for a minute before the pages and a minute after
+them, and is taken off.
+
+What the limits of the server rest on:
+
+- It has the size `shared-cpu-1x` of Fly with 1 GB: one processor, 1 GB of memory
+  and no swap.
+- [Fly gives a shared processor](https://fly.io/docs/machines/cpu-performance/)
+  5 ms in each 80 ms, which is 6.25%. A machine that uses less saves the rest up, and may
+  then run at the full speed of the processor for a while.
+  The measurement gives no such reserve, so it shows a server that has used it
+  up. `SHARE=100%` in the environment shows one that still has it.
+- A processor of the machine that measures may be faster or slower than one of Fly.
+- The database has no limit and is on the same machine. The way to a database
+  elsewhere comes on top, once for each statement.
+
 ## Checking a revision with make check
 
 ### Prerequisites

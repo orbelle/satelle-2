@@ -48,34 +48,50 @@ type pinned struct {
 	t       *testing.T
 	name    string
 	address string
+	metrics string
 	pid     int
+	quiet   bool
 	ends    func()
 }
 
 func pin(t *testing.T, folder, name string, processor int, settings ...string) *pinned {
 	t.Helper()
+	p := &pinned{t: t, name: name}
+	p.begins(folder, processor, settings...)
+	return p
+}
+
+func (p *pinned) begins(folder string, processor int, settings ...string) {
+	t, name := p.t, p.name
+	t.Helper()
 	cmd := exec.Command("systemd-run", "--user", "--scope", "--quiet", "-p", "MemoryMax=1G", "-p", "MemorySwapMax=0",
-		"taskset", "-c", fmt.Sprint(processor), filepath.Join(folder, name), "serve", "--addr", "127.0.0.1:0")
+		"taskset", "-c", fmt.Sprint(processor), filepath.Join(folder, name), "serve", "--addr", "127.0.0.1:0", "--metrics-addr", "127.0.0.1:0")
 	log := &heard{}
+	said := func() string {
+		if p.quiet {
+			return "its log is not shown, because it may hold what the ledger says"
+		}
+		return log.String()
+	}
 	cmd.Env, cmd.Stdout, cmd.Stderr = append(os.Environ(), settings...), log, log
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
 	ended := make(chan error, 1)
 	go func() { ended <- cmd.Wait() }()
-	ends := sync.OnceFunc(func() {
+	p.ends = sync.OnceFunc(func() {
 		cmd.Process.Signal(syscall.SIGTERM)
 		if err := <-ended; err != nil {
-			t.Errorf("%s ended with %v:\n%s", name, err, log)
+			t.Errorf("%s ended with %v:\n%s", name, err, said())
 		}
 	})
-	t.Cleanup(ends)
+	t.Cleanup(p.ends)
 	var at []string
 	testutil.Until(t, 10*time.Millisecond, name+" listens", func() bool {
-		at = regexp.MustCompile(`requests listening on (\S+)\n`).FindStringSubmatch(log.String())
+		at = regexp.MustCompile(`(?s)requests listening on (\S+)\n.*metrics listening on (\S+)\n`).FindStringSubmatch(log.String())
 		return at != nil
-	}, log.String)
-	return &pinned{t, name, "http://" + at[1], cmd.Process.Pid, ends}
+	}, said)
+	p.address, p.metrics, p.pid = "http://"+at[1], "http://"+at[2], cmd.Process.Pid
 }
 
 func (p *pinned) peak() string {
