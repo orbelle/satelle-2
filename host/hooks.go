@@ -19,6 +19,14 @@ type hooks struct {
 	file   string
 	event  string
 	change func(value []byte, event string, known func(words []string) bool) (made []byte, taken []Hook, err error)
+	mends  func(value []byte) ([]byte, error)
+}
+
+type rule struct {
+	file  string
+	text  string
+	needs string
+	runs  string
 }
 
 type Hook struct {
@@ -30,6 +38,8 @@ type Briefing struct {
 	Path    string
 	Taken   []Hook
 	Changed bool
+	Mended  string
+	Needs   string
 }
 
 const (
@@ -59,21 +69,23 @@ func callOf(command string) (words []string, ours bool) {
 
 func Briefed() (programs []string) {
 	for _, name := range slices.Sorted(maps.Keys(adapters)) {
-		if adapters[name].hooks != nil {
+		if adapters[name].hooks != nil || adapters[name].rule != nil {
 			programs = append(programs, name)
 		}
 	}
 	return programs
 }
 
-func (h *hooks) read(root string) (path string, data []byte, err error) {
-	path = filepath.Join(root, h.file)
+func readWithin(root, file, missing string) (path string, data []byte, err error) {
+	path = filepath.Join(root, file)
+	at := root
 	if root, err = filepath.EvalSymlinks(root); err != nil {
 		return path, nil, err
 	}
-	for _, at := range []string{filepath.Dir(path), path} {
+	for _, name := range strings.Split(file, "/") {
+		at = filepath.Join(at, name)
 		if _, err := os.Lstat(at); errors.Is(err, os.ErrNotExist) {
-			return path, []byte("{}\n"), nil
+			return path, []byte(missing), nil
 		}
 		real, err := filepath.EvalSymlinks(at)
 		if err != nil {
@@ -87,7 +99,23 @@ func (h *hooks) read(root string) (path string, data []byte, err error) {
 	return path, data, err
 }
 
-func (h *hooks) rewritten(path string, data []byte, event string, known func([]string) bool) (made string, taken []Hook, err error) {
+func (h *hooks) read(root string) (path string, data []byte, err error) {
+	return readWithin(root, h.file, "{}\n")
+}
+
+func (h *hooks) replaced(path string, data []byte, event string, known func([]string) bool) (made string, taken []Hook, err error) {
+	return rewritten(path, data, func(value []byte) ([]byte, []Hook, error) { return h.change(value, event, known) })
+}
+
+func (h *hooks) mended(path string, data []byte) (made string, err error) {
+	made, _, err = rewritten(path, data, func(value []byte) ([]byte, []Hook, error) {
+		changed, err := h.mends(value)
+		return changed, nil, err
+	})
+	return made, err
+}
+
+func rewritten(path string, data []byte, change func(value []byte) ([]byte, []Hook, error)) (made string, taken []Hook, err error) {
 	start, end, err := keyAt(path, data, "hooks")
 	if err != nil {
 		return "", nil, err
@@ -96,7 +124,7 @@ func (h *hooks) rewritten(path string, data []byte, event string, known func([]s
 	if start != 0 {
 		value = data[start:end]
 	}
-	changed, taken, err := h.change(value, event, known)
+	changed, taken, err := change(value)
 	switch {
 	case err != nil:
 		return "", nil, fmt.Errorf("hooks of %s cannot be read, and it is left as it is: %w", path, err)
@@ -108,10 +136,80 @@ func (h *hooks) rewritten(path string, data []byte, event string, known func([]s
 	return string(data[:start]) + string(changed) + string(data[end:]), taken, nil
 }
 
+func (r *rule) rewritten(path, data string) (made string, err error) {
+	lines := strings.Split(strings.TrimSpace(r.text), "\n")
+	first, last := lines[0], lines[len(lines)-1]
+	inside, placed := false, false
+	for line := range strings.Lines(data) {
+		said := strings.TrimRight(line, "\r\n")
+		switch {
+		case said == first && inside:
+			return "", r.endless(path, first, last)
+		case said == first:
+			inside = true
+			if !placed {
+				made += r.text
+				placed = true
+			}
+		case inside:
+			inside = said != last
+		default:
+			made += line
+		}
+	}
+	switch {
+	case inside:
+		return "", r.endless(path, first, last)
+	case placed:
+		return made, nil
+	case made == "":
+		return r.text, nil
+	}
+	return strings.TrimSuffix(made, "\n") + "\n\n" + r.text, nil
+}
+
+func (r *rule) endless(path, first, last string) error {
+	return fmt.Errorf("%s has the line %q without the line %q further down, and it is left as it is", path, first, last)
+}
+
+func (r *rule) install(root string) (b Briefing, err error) {
+	b.Needs = r.needs
+	var data []byte
+	if b.Path, data, err = readWithin(root, r.file, ""); err != nil {
+		return b, err
+	}
+	made, err := r.rewritten(b.Path, string(data))
+	if err != nil {
+		return b, err
+	}
+	h := adapters[r.runs].hooks
+	settings, before, err := h.read(root)
+	if err != nil {
+		return b, err
+	}
+	after, err := h.mended(settings, before)
+	if err != nil {
+		return b, err
+	}
+	if made != string(data) {
+		if err := replaceKept(b.Path, made); err != nil {
+			return b, err
+		}
+		b.Changed = true
+	}
+	if after != string(before) {
+		if err := replaceKept(settings, after); err != nil {
+			return b, err
+		}
+		b.Mended = settings
+	}
+	return b, nil
+}
+
 func InstallBrief(dir, program string, known func(words []string) bool) (b Briefing, err error) {
-	h := adapters[program].hooks
-	if h == nil {
-		return b, fmt.Errorf("%s has no hooks that Satelle knows", program)
+	h, r := adapters[program].hooks, adapters[program].rule
+	if h == nil && r == nil {
+		return b, fmt.Errorf("%s has no hooks and no file of instructions that Satelle knows", program)
 	}
 	root, err := checkoutOf(dir)
 	if err != nil {
@@ -123,11 +221,14 @@ func InstallBrief(dir, program string, known func(words []string) bool) (b Brief
 	if within, err := filepath.Rel(filepath.Join(root, folder, "runtime"), dir); err == nil && filepath.IsLocal(within) {
 		return b, fmt.Errorf("%s is a work folder of the factory %s and not its checkout: run this in the checkout that is to be changed", dir, root)
 	}
+	if r != nil {
+		return r.install(root)
+	}
 	var data []byte
 	if b.Path, data, err = h.read(root); err != nil {
 		return b, err
 	}
-	made, taken, err := h.rewritten(b.Path, data, h.event, known)
+	made, taken, err := h.replaced(b.Path, data, h.event, known)
 	if err != nil || made == string(data) {
 		return b, err
 	}
@@ -138,10 +239,13 @@ func InstallBrief(dir, program string, known func(words []string) bool) (b Brief
 func DeadHooks(dir string, known func(words []string) bool) (notes []string) {
 	for _, program := range Briefed() {
 		h := adapters[program].hooks
+		if h == nil {
+			continue
+		}
 		path, data, err := h.read(dir)
 		var dead []Hook
 		if err == nil {
-			_, dead, err = h.rewritten(path, data, "", known)
+			_, dead, err = h.replaced(path, data, "", known)
 		}
 		if err != nil {
 			notes = append(notes, fmt.Sprintf("it was not checked whether a hook calls a command that this program does not have: %v", err))

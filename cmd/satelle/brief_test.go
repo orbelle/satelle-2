@@ -163,6 +163,90 @@ func (w *world) harness(dir string) (h harness) {
 	return h
 }
 
+const earlierHook = `{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"satelle brief","timeout":30}]}]}}`
+
+func (w *world) startHook() string {
+	w.t.Helper()
+	h := w.harness(w.factory)
+	groups := h.Hooks["SessionStart"]
+	if len(h.Hooks) != 1 || len(groups) != 1 || groups[0].Matcher != nil || len(groups[0].Hooks) != 1 || groups[0].Hooks[0].Type != "command" {
+		w.t.Fatalf("the hooks are %+v", h.Hooks)
+	}
+	return groups[0].Hooks[0].Command
+}
+
+func (w *world) runs(command string, marks ...string) string {
+	w.t.Helper()
+	env := append(slices.Clone(w.env), marks...)
+	i := slices.IndexFunc(env, func(e string) bool { return strings.HasPrefix(e, "PATH=") })
+	env[i] = "PATH=" + filepath.Dir(w.program) + ":" + strings.TrimPrefix(env[i], "PATH=")
+	out, fault, err := w.in(w.factory, env, "sh", "-c", command)
+	if err != nil || fault != "" {
+		w.t.Fatalf("%s: %v\n%s", command, err, fault)
+	}
+	return out
+}
+
+func TestAGrokSessionIsToldToGetTheBriefBeforeItsFirstAnswer(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	file := filepath.Join(w.factory, ".grok/rules/satelle.md")
+	w.contains(w.ok("grok", "install", "brief"), "wrote "+file, "commit that file", "only once a person has trusted the folder")
+	data, err := os.ReadFile(file)
+	w.must(err)
+	told := string(data)
+	w.contains(told, "once, before your first answer", "Do not run it again for a later prompt or for a call of a tool", "only when the context was compacted", "the heading `# Facts`")
+	named := regexp.MustCompile("run `([^`]+)`").FindStringSubmatch(told)
+	if named == nil {
+		t.Fatalf("the file names no command to run:\n%s", told)
+	}
+	if out := w.runs(named[1], "GROK_SESSION_ID=s"); out != w.brief(w.factory) || !strings.Contains(out, "satelle ask ITEM FILE") {
+		t.Errorf("%s gives the session\n%s", named[1], out)
+	}
+	w.contains(w.ok("grok", "install", "brief"), "nothing to change")
+}
+
+func TestWithBothInstalledEachProgramGetsTheBriefOnce(t *testing.T) {
+	t.Parallel()
+	for name, programs := range map[string][]string{"claude first": {"claude", "grok"}, "grok first": {"grok", "claude"}, "the earlier hook": {"grok"}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t)
+			settings, rule := filepath.Join(w.factory, ".claude/settings.json"), filepath.Join(w.factory, ".grok/rules/satelle.md")
+			if len(programs) == 1 {
+				w.write(settings, earlierHook)
+			}
+			var said string
+			for _, program := range programs {
+				said = w.ok(program, "install", "brief")
+			}
+			if len(programs) == 1 {
+				w.contains(said, "wrote "+rule, "wrote "+settings, "commit these files")
+			}
+			for _, program := range programs {
+				w.contains(w.ok(program, "install", "brief"), "nothing to change")
+			}
+			hook := w.startHook()
+			if out := w.runs(hook, "GROK_SESSION_ID=s", "GROK_HOOK_EVENT=session_start"); out != "" {
+				t.Errorf("run by grok the hook for claude gives\n%s", out)
+			}
+			if out := w.runs(hook, "CLAUDECODE=1"); out != w.brief(w.factory) || out == "" {
+				t.Errorf("run by claude the hook gives\n%s", out)
+			}
+			var files []string
+			w.must(filepath.WalkDir(filepath.Join(w.factory, ".grok"), func(path string, d os.DirEntry, err error) error {
+				if err == nil && !d.IsDir() {
+					files = append(files, path)
+				}
+				return err
+			}))
+			if !slices.Equal(files, []string{rule}) {
+				t.Errorf("for grok it wrote %q", files)
+			}
+		})
+	}
+}
+
 func TestTheInstalledHookGivesTheBriefAtTheStartAndAfterCompaction(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
@@ -176,16 +260,14 @@ func TestTheInstalledHookGivesTheBriefAtTheStartAndAfterCompaction(t *testing.T)
 	}
 	w.contains(w.ok("claude", "install", "brief"), filepath.Join(w.factory, ".claude/settings.json"), "commit that file")
 	w.contains(w.ok("claude", "install", "brief"), "nothing to change")
-	groups := w.harness(w.factory).Hooks["SessionStart"]
-	if len(groups) != 1 || groups[0].Matcher != nil || len(groups[0].Hooks) != 1 || groups[0].Hooks[0].Type != "command" {
-		t.Fatalf("at the start of a session run %+v", groups)
+	hook := w.startHook()
+	if out := w.runs(hook, "CLAUDECODE=1"); out != w.brief(w.factory) || !strings.Contains(out, "satelle ask ITEM FILE") {
+		t.Errorf("the hook gives the session\n%s", out)
 	}
-	env := append(slices.Clone(w.env), "CLAUDECODE=1")
-	i := slices.IndexFunc(env, func(e string) bool { return strings.HasPrefix(e, "PATH=") })
-	env[i] = "PATH=" + filepath.Dir(w.program) + ":" + strings.TrimPrefix(env[i], "PATH=")
-	out, fault, err := w.in(w.factory, env, "sh", "-c", groups[0].Hooks[0].Command)
-	if err != nil || out != w.brief(w.factory) || !strings.Contains(out, "satelle ask ITEM FILE") {
-		t.Errorf("the hook gives the session: %v\n%s%s", err, out, fault)
+	w.write(filepath.Join(w.factory, ".claude/settings.json"), earlierHook)
+	w.contains(w.ok("claude", "install", "brief"), "commit that file")
+	if now := w.startHook(); now != hook {
+		t.Errorf("the earlier hook became %q and not %q", now, hook)
 	}
 }
 
@@ -219,15 +301,27 @@ func TestCheckNamesDeadHooksUntilTheyAreReplaced(t *testing.T) {
 
 func TestAnAgentThatSatelleStartsGetsNoBrief(t *testing.T) {
 	t.Parallel()
-	w := newWorld(t)
-	id := w.story("Part briefed", part("briefed", "2", "2")+"\nbehave brief")
-	w.serve()
-	w.at("done", id)
-	w.stop()
-	if said := w.read("briefed"); said != "ended with 0\nended with 0\n" {
-		t.Errorf("the agent of a step was told\n%s", said)
-	}
-	if said := w.brief(w.factory); !strings.Contains(said, "satelle ask ITEM FILE") {
-		t.Errorf("a session that a person opens is told\n%s", said)
+	for _, program := range []string{"claude", "grok"} {
+		t.Run(program, func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t, "agents.toml", "program = \"claude\"\nmodel = \"coder-model\"", "program = \""+program+"\"\nmodel = \"coder-model\"")
+			if program == "grok" {
+				w.ok("grok", "install", "brief")
+				w.commit(w.factory, "The brief for grok")
+			}
+			id := w.story("Part briefed", part("briefed", "2", "2")+"\nbehave brief")
+			w.serve()
+			w.at("done", id)
+			w.stop()
+			if !strings.Contains(w.read("notes"), "session "+program+" "+id+" code/ ") {
+				t.Errorf("%s did not do the step:\n%s", program, w.read("notes"))
+			}
+			if said := w.read("briefed"); said != "ended with 0\nended with 0\n" {
+				t.Errorf("the agent of a step was told\n%s", said)
+			}
+			if said := w.brief(w.factory); !strings.Contains(said, "satelle ask ITEM FILE") {
+				t.Errorf("a session that a person opens is told\n%s", said)
+			}
+		})
 	}
 }

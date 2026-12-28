@@ -30,8 +30,8 @@ An answer moves the item only where the file has a table [[moves]] with answer, 
 
 func briefUsage() (text string) {
 	for _, program := range host.Briefed() {
-		text += fmt.Sprintf("  %-34s%s\n", program+" "+installBrief, "have each session of "+program+" in this repository get the brief, in its settings here, and") +
-			fmt.Sprintf("%36s%s\n", "", "replace hooks of satelle that call a command which this program does not have")
+		text += fmt.Sprintf("  %-34s%s\n", program+" "+installBrief, "have each session of "+program+" in this repository get the brief, in its files here,") +
+			fmt.Sprintf("%36s%s\n", "", "and replace what satelle wrote there before")
 	}
 	return text
 }
@@ -200,14 +200,29 @@ func (c call) installBrief(here string) error {
 	if err != nil {
 		return err
 	}
-	if !b.Changed {
-		c.say("nothing to change: %s has the hook that gives a session the brief", b.Path)
+	if !b.Changed && b.Mended == "" {
+		c.say("nothing to change: %s has what gives a session the brief", b.Path)
 		return nil
 	}
 	for _, h := range b.Taken {
 		c.say("took away the hook of %s that calls %s", h.Event, plain(h.Calls))
 	}
-	c.say("wrote %s: a session of %s here gets the brief when it starts, and again once its context was compacted", b.Path, program)
-	c.say("commit that file, so that every checkout of the repository has it")
+	switch {
+	case b.Changed && b.Needs != "":
+		c.say("wrote %s: it tells a session of %s here to run satelle brief before its first answer, and again once its context was compacted", b.Path, program)
+	case b.Changed:
+		c.say("wrote %s: a session of %s here gets the brief when it starts, and again once its context was compacted", b.Path, program)
+	}
+	if b.Mended != "" {
+		c.say("wrote %s: its hook that gives the brief now does nothing when %s runs it", b.Mended, program)
+	}
+	if b.Changed && b.Mended != "" {
+		c.say("commit these files, so that every checkout of the repository has them")
+	} else {
+		c.say("commit that file, so that every checkout of the repository has it")
+	}
+	if b.Changed && b.Needs != "" {
+		c.say("%s", b.Needs)
+	}
 	return nil
 }

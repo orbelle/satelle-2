@@ -82,8 +82,10 @@ func prompt(skill string, principles []string, it engine.Item, evidence []string
 	return b.String()
 }
 
+const factsHeading = "# Facts"
+
 func writeFacts(b *strings.Builder, facts []fact) {
-	b.WriteString("# Facts\n\n")
+	b.WriteString(factsHeading + "\n\n")
 	for _, f := range facts {
 		if f.value != "" {
 			fmt.Fprintf(b, "- %s: %s\n", f.name, f.value)

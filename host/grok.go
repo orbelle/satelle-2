@@ -96,6 +96,15 @@ func grokLedger(reads, notes []string) (args []string) {
 
 var grokVerbs = map[string]string{"read_file": reading, "search_replace": editing, "write": editing, "run_terminal_command": running, "run_terminal_cmd": running}
 
+const grokRule = `# The brief of Satelle
+
+This repository is a Satelle factory. In a session that a person opened, run ` + "`satelle brief`" + ` once, before your first answer, and read what it prints. Do not run it again for a later prompt or for a call of a tool. Run it again only when the context was compacted.
+
+Do not run it as a subagent, or when the prompt has the heading ` + "`" + factsHeading + "`" + `: Satelle wrote that prompt, and it holds what is needed.
+
+This is the end of what ` + "`satelle grok install brief`" + ` wrote.
+`
+
 var grok = adapter{
 	inWords: true,
 	markers: []string{"GROK_SESSION_ID"},
@@ -104,6 +113,12 @@ var grok = adapter{
 	install: "curl -fsSL https://x.ai/cli/install.sh | bash",
 	signIn:  "grok login",
 	records: grokTrusts,
+	rule: &rule{
+		file:  ".grok/rules/satelle.md",
+		text:  grokRule,
+		needs: "grok uses that file only once a person has trusted the folder: in the question that grok asks there, or with grok --trust",
+		runs:  "claude",
+	},
 	args: func(s session) []string {
 		tools := []string{"read_file", "grep", "list_dir"}
 		if len(s.writes) != 0 {

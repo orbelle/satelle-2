@@ -47,6 +47,7 @@ func TestOnlyHooksOfSatelleThatCallAMissingCommandAreReplaced(t *testing.T) {
 		`{"type":"command","command":"/opt/not-satelle hook gate"}`,
 		`{"type":"command","command":"cat .satelle/runtime/hook-binary <&2 # é"}`,
 		`{"type":"prompt","prompt":"satelle hook gate"}`,
+		`{"type":"command","command":"[ -n \"$GROK_HOOK_EVENT\" ] || satelle hook gate"}`,
 	}
 	dir, file := checkout(t, opening+`{
 		"Stop": [{"hooks":[`+oldHook("hook-v2", "Stop")+`]}],
@@ -90,6 +91,61 @@ func TestOnlyHooksOfSatelleThatCallAMissingCommandAreReplaced(t *testing.T) {
 	}
 }
 
+func TestInstallingForGrokReplacesOnlyWhatSatelleWrote(t *testing.T) {
+	t.Parallel()
+	const (
+		before = "# Ours\r\n\n  Use tabs.  \n"
+		older  = "# The brief of Satelle\n\nRun something else.\n\nThis is the end of what `satelle grok install brief` wrote.\n"
+		after  = "\n# The brief of Satelle, as we see it\n\tno newline at the end"
+	)
+	settings := func(hook string) string {
+		return `{"PreToolUse":[{"matcher":"Bash","hooks":[` + oldHook("hook", "PreToolUse") + `]}],
+		"SessionStart":[{"hooks":[{"type":"command","command":"satelle brief","timeout":7.50},` + hook + `]},{"matcher":"startup","hooks":[{"type":"command","command":"./hello"}]}]}`
+	}
+	dir, file := checkout(t, opening+settings(earlierBriefHook)+closing)
+	path := filepath.Join(dir, grok.rule.file)
+	write(t, path, before+older+after+"\n"+older)
+	b, err := InstallBrief(dir, "grok", hasStatus)
+	must(t, err)
+	if !b.Changed || b.Path != path || b.Mended != file || len(b.Taken) != 0 {
+		t.Errorf("it says %+v", b)
+	}
+	if now := read(t, dir, grok.rule.file); now != before+grokRule+after+"\n" {
+		t.Errorf("the instructions are now\n%s", now)
+	}
+	made := read(t, dir, claudeFile)
+	inside, starts := strings.CutPrefix(made, opening)
+	inside, ends := strings.CutSuffix(inside, closing)
+	if !starts || !ends || !sameJSON([]byte(inside), []byte(settings(briefHook))) || !strings.Contains(inside, "7.50") {
+		t.Errorf("the settings for claude are now\n%s", made)
+	}
+	var was []os.FileInfo
+	for _, at := range []string{path, file} {
+		info, err := os.Stat(at)
+		must(t, err)
+		was = append(was, info)
+	}
+	b, err = InstallBrief(dir, "grok", hasStatus)
+	must(t, err)
+	for i, at := range []string{path, file} {
+		if now, err := os.Stat(at); err != nil || b.Changed || b.Mended != "" || !os.SameFile(was[i], now) {
+			t.Errorf("run again it writes %s: %v, %+v", at, err, b)
+		}
+	}
+
+	dir, file = checkout(t, "")
+	must(t, os.Remove(file))
+	write(t, filepath.Join(dir, grok.rule.file), after)
+	b, err = InstallBrief(dir, "grok", hasStatus)
+	must(t, err)
+	if now := read(t, dir, grok.rule.file); now != after+"\n\n"+grokRule {
+		t.Errorf("without a block before, the instructions are now\n%s", now)
+	}
+	if b.Mended != "" || exists(file) {
+		t.Errorf("without settings for claude it made them: %+v", b)
+	}
+}
+
 func TestHarnessSettingsThatCannotBeReadAreLeft(t *testing.T) {
 	t.Parallel()
 	refused := func(dir, file, settings string) {
@@ -114,6 +170,43 @@ func TestHarnessSettingsThatCannotBeReadAreLeft(t *testing.T) {
 	must(t, os.Remove(file))
 	must(t, os.Symlink(elsewhere, file))
 	refused(dir, file, "{}")
+
+	left := func(dir, names string) {
+		t.Helper()
+		_, err := InstallBrief(dir, "grok", hasStatus)
+		holds(t, err, names)
+		holds(t, err, "left as it is")
+	}
+	const endless = "# The brief of Satelle\n\nOur own words.\n"
+	dir, _ = checkout(t, "{}")
+	file = filepath.Join(dir, grok.rule.file)
+	write(t, file, endless)
+	left(dir, file)
+	if now := read(t, dir, grok.rule.file); now != endless {
+		t.Errorf("a block without its end became %q", now)
+	}
+	must(t, os.Remove(file))
+	elsewhere = filepath.Join(t.TempDir(), "satelle.md")
+	write(t, elsewhere, "Theirs\n")
+	must(t, os.Symlink(elsewhere, file))
+	left(dir, file)
+	if now := read(t, filepath.Dir(elsewhere), "satelle.md"); now != "Theirs\n" {
+		t.Errorf("through a link it wrote %q", now)
+	}
+
+	dir, _ = checkout(t, "{}")
+	outside := t.TempDir()
+	must(t, os.Symlink(outside, filepath.Join(dir, ".grok")))
+	left(dir, filepath.Join(dir, ".grok"))
+	if exists(filepath.Join(outside, "rules")) {
+		t.Error("through a linked folder it wrote outside of the checkout")
+	}
+
+	dir, file = checkout(t, `{"hooks": []}`)
+	left(dir, file)
+	if exists(filepath.Join(dir, ".grok")) {
+		t.Error("beside settings that cannot be read it wrote the instructions")
+	}
 
 	dir, _ = checkout(t, "{}")
 	work := filepath.Join(dir, folder, "runtime/work/sto_1")

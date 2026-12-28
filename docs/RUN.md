@@ -2913,6 +2913,25 @@ satelle claude install brief
 - `satelle check` names each such hook in a note until then.
 - A file that cannot be read as settings, or that is a link to a place outside of the checkout, is left as it is.
 
+Run this once in the checkout of the factory, so that each session of grok that a person opens there gets the brief:
+
+```sh
+satelle grok install brief
+```
+
+- It writes a block of instructions into `.grok/rules/satelle.md` of that checkout. grok reads that file when a session
+  starts, and shows its model nothing that a hook prints at the start. So the block tells the session to run
+  `satelle brief` once, before its first answer. grok may ask you to allow that command.
+- Commit the file. grok uses it only once a person has trusted the folder, in the question that grok asks there or with
+  `grok --trust`.
+- After the context was compacted, grok runs nothing by itself. The block tells the session to run the brief again then,
+  and whether it does so rests on the model.
+- grok also runs the hooks in `.claude/settings.json`. The hook that `satelle claude install brief` writes does nothing
+  there. Where that file has the hook that an earlier program wrote, this command replaces it, and says that the file is
+  to be committed too. A hook for the brief that you wrote or changed yourself stays, and grok runs it too.
+- In `.grok/rules/satelle.md` it replaces only the block that it wrote before, from its heading to the line that says
+  where it ends. All else in the file stays. Where that last line is gone, the file is left as it is.
+
 For another agent program, have it run `satelle brief` when a session starts and again after its context was compacted,
 where it has a hook for that whose output the session reads. Where it has none, write in the file of instructions that it
 reads at the start, such as `AGENTS.md`, that it runs `satelle brief` first, and again after its context was compacted.

@@ -9,6 +9,7 @@ import (
 	"io"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -114,7 +115,12 @@ func claudeAllow(data []byte, list []string) ([]byte, error) {
 	return made.Bytes(), err
 }
 
-const briefHook = `{"type":"command","command":"satelle brief","timeout":30}`
+const (
+	notInGrok        = `[ -n "$GROK_HOOK_EVENT" ] || `
+	earlierBriefHook = `{"type":"command","command":"satelle brief","timeout":30}`
+)
+
+var briefHook = `{"type":"command","command":` + strconv.Quote(notInGrok+"satelle brief") + `,"timeout":30}`
 
 var claudeOldCall = regexp.MustCompile(`"\$p" (hook(?:-v2)?) (claude) (\w+)`)
 
@@ -124,7 +130,52 @@ func claudeCall(command string) (words []string, ours bool) {
 			return m[1:], true
 		}
 	}
+	if command == notInGrok+"satelle brief" {
+		return []string{"brief"}, true
+	}
 	return callOf(command)
+}
+
+func claudeMends(value []byte) ([]byte, error) {
+	events, err := fieldsOf(value)
+	if err != nil {
+		return nil, err
+	}
+	mended := false
+	for i, event := range events {
+		if event.name != "SessionStart" {
+			continue
+		}
+		var groups []json.RawMessage
+		if err := json.Unmarshal(event.value, &groups); err != nil {
+			return nil, fmt.Errorf("%s is no list: %w", event.name, err)
+		}
+		for j, group := range groups {
+			parts, err := fieldsOf(group)
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", event.name, err)
+			}
+			at := slices.IndexFunc(parts, func(f jsonField) bool { return f.name == "hooks" })
+			var handlers []json.RawMessage
+			if at < 0 || json.Unmarshal(parts[at].value, &handlers) != nil {
+				return nil, fmt.Errorf("%s has a group without a list of hooks", event.name)
+			}
+			for k, handler := range handlers {
+				if sameJSON(handler, []byte(earlierBriefHook)) {
+					handlers[k], mended = json.RawMessage(briefHook), true
+				}
+			}
+			parts[at].value = arrayOf(handlers)
+			groups[j] = objectOf(parts)
+		}
+		events[i].value = arrayOf(groups)
+	}
+	if !mended {
+		return value, nil
+	}
+	var made bytes.Buffer
+	err = json.Indent(&made, objectOf(events), "  ", "  ")
+	return made.Bytes(), err
 }
 
 func claudeHooks(value []byte, brief string, known func([]string) bool) ([]byte, []Hook, error) {
@@ -225,6 +276,7 @@ var claude = adapter{
 		file:   ".claude/settings.json",
 		event:  "SessionStart",
 		change: claudeHooks,
+		mends:  claudeMends,
 	},
 	args: func(s session) []string {
 		tools := []string{"Read", "Glob", "Grep"}

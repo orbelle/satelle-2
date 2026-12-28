@@ -31,6 +31,7 @@ type adapter struct {
 	records  func(dir string) error
 	automode *automode
 	hooks    *hooks
+	rule     *rule
 }
 
 type session struct {
