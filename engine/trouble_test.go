@@ -265,3 +265,115 @@ func TestAQuestionAboutARaisedTroubleOutlivesALookAndEndsWithItsStory(t *testing
 	}
 	w.refused(w.book.Reply(id, "done", "", owner), fmt.Sprintf("there is no open action %d: sto_2 ended", id))
 }
+
+func withoutWord(word string, items ...string) Trouble {
+	return Trouble{Key: "lacks-the word " + word, Kind: KindBlocker, For: ForOrchestrator, Title: "the word " + word + ": missing", Reason: "no machine offers it", Items: items, Rests: true}
+}
+
+func TestNoLimitMovesAStoryWhileNoMachineOffersItsWord(t *testing.T) {
+	t.Parallel()
+	moves := func(w *world) bool { return len(w.due(KindMove, "sto_1"))+len(w.due(KindExpire, "sto_1")) != 0 }
+	lost := func(t *testing.T) *world {
+		w := timed(t)
+		w.must(w.book.lose(w.begun("sto_1"), "it was stopped", satelle))
+		return w
+	}
+	asked := func(t *testing.T) *world {
+		w := timed(t)
+		w.waitsForAnswer("sto_1")
+		return w
+	}
+	step := func(begin func(*testing.T) *world, rests bool, meanwhile func(*world)) func(*testing.T) {
+		return func(t *testing.T) {
+			t.Parallel()
+			w := begin(t)
+			w.pass(10 * time.Minute)
+			gone := withoutWord("kiln", "sto_1")
+			gone.Rests = rests
+			w.finds(gone)
+			meanwhile(w)
+			if moves(w) == rests {
+				t.Fatalf("while no machine offers the word a limit ends it: %v\n%s", !rests, w.history("sto_1"))
+			}
+			if !rests {
+				return
+			}
+			w.finds()
+			w.pass(19 * time.Minute)
+			if moves(w) {
+				t.Errorf("the time without the word counts\n%s", w.history("sto_1"))
+			}
+			w.pass(2 * time.Minute)
+			if !moves(w) {
+				t.Errorf("the time with the word does not count\n%s", w.history("sto_1"))
+			}
+		}
+	}
+	hour := func(w *world) { w.pass(time.Hour) }
+	t.Run("a step whose work was lost", step(lost, true, hour))
+	t.Run("a gate that asked", step(asked, true, func(w *world) {
+		hour(w)
+		if len(w.due(KindCheck, "sto_1")) != 1 {
+			w.t.Error("no answer is looked for any more")
+		}
+	}))
+	t.Run("a trouble that lets no limit rest", step(lost, false, hour))
+	t.Run("two words, and an event in between", step(lost, true, func(w *world) {
+		w.pass(20 * time.Minute)
+		w.finds(withoutWord("kiln", "sto_1"), withoutWord("scanner", "sto_1"))
+		w.pass(20 * time.Minute)
+		_, err := w.book.Tag([]string{"sto_1"}, []string{"area:web"}, nil, orchestrator)
+		w.must(err)
+		w.pass(20 * time.Minute)
+		w.finds(withoutWord("scanner", "sto_1"))
+		w.pass(20 * time.Minute)
+	}))
+	t.Run("a hold in between", step(lost, true, func(w *world) {
+		w.pass(20 * time.Minute)
+		w.must(w.book.Pause("sto_1", "", time.Time{}, "later", orchestrator))
+		w.pass(20 * time.Minute)
+		w.finds()
+		w.pass(20 * time.Minute)
+		w.must(w.book.Unpause("sto_1", "now", orchestrator))
+		w.finds(withoutWord("kiln", "sto_1"))
+	}))
+	t.Run("a story that joins later", func(t *testing.T) {
+		t.Parallel()
+		w := lost(t)
+		w.finds(withoutWord("kiln", "sto_other"))
+		w.pass(15 * time.Minute)
+		w.finds(withoutWord("kiln", "sto_1", "sto_other"))
+		w.pass(time.Hour)
+		w.finds(withoutWord("kiln", "sto_other"))
+		w.pass(14 * time.Minute)
+		if moves(w) {
+			t.Error("the time after it joined counts")
+		}
+		w.pass(2 * time.Minute)
+		if !moves(w) {
+			t.Error("the time before it joined does not count")
+		}
+	})
+	t.Run("an agent at its limit", func(t *testing.T) {
+		t.Parallel()
+		w := awaiting(t, "delivery.toml", planGates, planGates+"\nagent_wait = \"30m\"")
+		w.reports["plan"] = []Report{atLimit(w, 50*time.Hour)}
+		w.after(0, "plan")
+		w.after(10*time.Minute, "plan")
+		w.finds(withoutWord("kiln", "sto_1"))
+		w.after(time.Hour, "plan")
+		w.finds()
+		w.after(19*time.Minute, "plan")
+		w.after(2*time.Minute, "blocked")
+	})
+	t.Run("a look that only the prime does", func(t *testing.T) {
+		t.Parallel()
+		w := newWorld(t, loaded(t, lookedAt(t)))
+		w.waiting("sto_1")
+		w.finds(withoutWord("kiln", "sto_1"))
+		w.pass(11 * day)
+		if w.dueLook("sto_1") == nil {
+			t.Error("it is not looked at again")
+		}
+	})
+}

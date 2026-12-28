@@ -840,6 +840,9 @@ func (f *Factory) chooses(ctx context.Context, a engine.Action) (who, why string
 	if err == nil && f.replaced(ctx, c) != "" {
 		return "", heldBack, nil
 	}
+	if w := f.unoffered(a, f.able.offer(nil), true); w.why != "" {
+		return "", w.why, nil
+	}
 	if !check {
 		if err != nil {
 			return "", err.Error(), nil
@@ -889,6 +892,9 @@ func (f *Factory) seatOf(ctx context.Context, c Config, a engine.Action) (who, w
 			return "", why, nil, nil
 		}
 		if why := f.lacksRole(a, cloud.Host{This: true}, true); why != "" {
+			return "", why, nil, nil
+		}
+		if why, _ := f.able.offer(nil).hasNot(f.wordsNeeded(a)); why != "" {
 			return "", why, nil, nil
 		}
 		if why, needs := f.withoutSecret(c, a, f.able.offer(nil)); why != "" {
@@ -1156,7 +1162,7 @@ func (f *Factory) needsAt(ctx context.Context, h cloud.Host, a engine.Action, ta
 		needs = append(needs, f.needOf(ctx, a.Item, a.Agent))
 	}
 	c, _ := f.Config(ctx)
-	return append(needs, f.secretsFor(c, a)...)
+	return append(append(needs, f.secretsFor(c, a)...), f.wordsNeeded(a)...)
 }
 
 func (f *Factory) lacksNoSecretOf(ctx context.Context, a engine.Action) bool {
@@ -1170,7 +1176,7 @@ func (f *Factory) missingAt(ctx context.Context, h cloud.Host, a engine.Action, 
 	if _, is, parts := withheld(o.Check); is == wanting {
 		return parts
 	}
-	return o.missing(f.needsAt(ctx, h, a, target))
+	return slices.DeleteFunc(o.missing(f.needsAt(ctx, h, a, target)), isWord)
 }
 
 func crowdedOr(why string, full bool) (string, refusing) {

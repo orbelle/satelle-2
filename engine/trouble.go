@@ -42,6 +42,7 @@ type Trouble struct {
 	Machines []string  `json:",omitempty"`
 	Items    []string  `json:",omitempty"`
 	Queue    string    `json:",omitempty"`
+	Rests    bool      `json:",omitempty"`
 	By       string
 	Raised   []Raising `json:",omitempty"`
 	Told
@@ -454,9 +455,59 @@ func (f *folder) troubled(e ledger.Event) error {
 			all[i].Came = at
 		}
 	}
+	was := f.state.Troubles
 	f.state.Troubles = all
+	f.restsNow(was, at)
 	f.opens(at)
 	return nil
+}
+
+func resting(troubles []Trouble) (items []string) {
+	for _, t := range troubles {
+		if t.Rests {
+			items = append(items, t.Items...)
+		}
+	}
+	slices.Sort(items)
+	return slices.Compact(items)
+}
+
+func (f *folder) restsNow(was []Trouble, at time.Time) {
+	before, now := resting(was), resting(f.state.Troubles)
+	for _, id := range before {
+		if !slices.Contains(now, id) {
+			f.rests(id, false, at)
+		}
+	}
+	for _, id := range now {
+		if !slices.Contains(before, id) {
+			f.rests(id, true, at)
+		}
+	}
+}
+
+func (f *folder) rests(id string, rests bool, at time.Time) {
+	it := f.item(id)
+	if it == nil {
+		return
+	}
+	if !it.Rests {
+		it.Away = at
+	}
+	f.passesBy(it, at)
+	it.Rests = rests
+}
+
+func (f *folder) passesBy(it *Item, at time.Time) {
+	if it.Ended {
+		return
+	}
+	from := it.Away
+	it.tally(from, f.applied.set(it.Version).Workflows[it.Workflow].asks(it))
+	if it.Paused != nil {
+		from = at
+	}
+	it.away(from, at)
 }
 
 func (s State) trouble(id uint64) (Trouble, bool) {

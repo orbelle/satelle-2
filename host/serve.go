@@ -119,6 +119,7 @@ func (f *Factory) serveAs(ctx context.Context, program, version string, tell fun
 	f.able.recalls(f.lacking())
 	os.Remove(f.runtime(lacksFile))
 	os.Remove(f.runtime(checkFile))
+	os.Remove(f.runtime(wordsFile))
 	f.able.from = time.Now()
 	f.program.starts(version)
 	s, err := f.shift(ctx, program, version, tell)
@@ -376,10 +377,13 @@ func (f *Factory) shift(ctx context.Context, program, version string, tell func(
 		},
 		Author: func(a engine.Action) (engine.Author, error) {
 			who, err := f.author(ctx, a)
+			var waits engine.Waits
+			if errors.As(err, &waits) && f.unoffered(a, f.able.offer(nil), true).why != "" {
+				return who, nil
+			}
 			if err != nil {
 				f.crowd.leaves(pieceOf(a))
 			}
-			var waits engine.Waits
 			if errors.As(err, &waits) || err != nil && a.Kind == engine.KindAgent && f.keeps(a.Item) {
 				if err := f.meets(a.Item, err.Error(), false); err != nil {
 					tell(err.Error())

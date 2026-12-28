@@ -33,7 +33,7 @@ func TestTheSecretsOfAStepOrGateGoWithEachOfItsCommands(t *testing.T) {
 
 func TestASetWithNoSecretsIsWrittenAsBefore(t *testing.T) {
 	data, err := json.Marshal(loaded(t, factoryDir))
-	if err != nil || strings.Contains(string(data), "Secrets") || strings.Contains(string(data), "From\":{") {
+	if err != nil || strings.Contains(string(data), "Secrets") || strings.Contains(string(data), "From\":{") || strings.Contains(string(data), "Offers") {
 		t.Fatalf("%v: %s", err, data)
 	}
 }

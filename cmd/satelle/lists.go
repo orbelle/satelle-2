@@ -583,6 +583,9 @@ func head(s host.Status) []string {
 		if s.CanRun != nil {
 			lines = append(lines, "this machine: "+s.CanRun.String())
 		}
+		if offers := offersOf(s.Offers); offers != "" {
+			lines = append(lines, "this machine: "+offers)
+		}
 		return lines
 	}
 	who := "signed in as " + j.SignedIn + with(j.Key)
@@ -1239,6 +1242,13 @@ func stories(runs []host.Line, hosts []cloud.Host) (rows []host.Line) {
 	return rows
 }
 
+func offersOf(words []string) string {
+	if len(words) == 0 {
+		return ""
+	}
+	return "offers " + strings.Join(words, ", ")
+}
+
 func (c call) hosts(joined host.Joined, runs []host.Line, unheard []host.Unheard) {
 	hosts := joined.Hosts
 	if len(hosts) == 0 {
@@ -1281,6 +1291,7 @@ func (c call) hosts(joined host.Joined, runs []host.Line, unheard []host.Unheard
 		if can, shown := joined.CanRun[h.ID]; shown {
 			runsRoles = can.String()
 		}
+		offers := offersOf(joined.Offers[h.ID])
 		stories := ""
 		of, known := joined.Stories[h.ID]
 		if known {
@@ -1318,7 +1329,7 @@ func (c call) hosts(joined host.Joined, runs []host.Line, unheard []host.Unheard
 		if !h.This && !h.Gone {
 			agents = agentsOf(h)
 		}
-		rows = append(rows, []string{name, short, role, dutyOf(h), runsRoles, "signed in as a " + h.Signed, "seen " + clock(h.Seen), strings.Join(work, ", "), kept, this, stories, ofType, load, nothing,
+		rows = append(rows, []string{name, short, role, dutyOf(h), runsRoles, offers, "signed in as a " + h.Signed, "seen " + clock(h.Seen), strings.Join(work, ", "), kept, this, stories, ofType, load, nothing,
 			at.Program, differs, at.Unread, at.Stays, agents})
 	}
 	c.table(rows)

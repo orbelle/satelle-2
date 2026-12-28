@@ -646,7 +646,8 @@ check_time = "1m"
   is the reason that `satelle status` shows, so let it name what is missing and how to mend it.
 - A pass holds for 10 minutes. After a failure it runs again each minute.
 - It is one part of the one check. A machine on which it fails gets no work at all. What only some work needs is said
-  with a role instead: see [Which machine a step goes to](#which-machine-a-step-goes-to).
+  with a role instead, and what only some stories need with a tag: see
+  [Which machine a step goes to](#which-machine-a-step-goes-to).
 
 Releases up to 2.3.265 do not have this. The first one that has it is the first whose `satelle help` lists
 `machine check`. An earlier one refuses the two keys, so set them only when every machine of the factory runs such a
@@ -655,7 +656,7 @@ release.
 ## The workflow files
 
 A file with `name` describes one workflow. Gates, principles, queues, groups and schedules can be in any file;
-`workflows`, `depends`, `epics`, `can_run`, `waiting`, `inbox` and `criteria` are each written once.
+`workflows`, `depends`, `epics`, `offers`, `can_run`, `waiting`, `inbox` and `criteria` are each written once.
 
 | Key | What it says |
 |---|---|
@@ -1144,7 +1145,8 @@ Here `nut.lan` gets the work of the workflows `measure` and `infra` and nothing 
     `satelle help` says at `check` that a workflow that a machine leaves needs a time. Set it only when every machine and
     the server run it.
 - No role replaces the machine check: a machine that lacks an agent, a tool, a repository or the right to push gets no work
-  at all. A secret that it cannot read keeps only the work away that names it. See
+  at all. A secret that it cannot read keeps only the work away that names it, and a word of `offers.scripts` that it does
+  not offer only the stories whose tag of `offers.tag` names it. See
   [What a machine needs](MACHINES.md#what-a-machine-needs).
 - Among machines of one type, a gate goes first to the machine that holds its item, unless it is marked to run apart.
   `needs`, a gate with `room` and both scripts of a gate with `ask` are gates like any other.
@@ -1183,6 +1185,49 @@ What follows from it:
   After a secret that could not be read it can go there as soon as the secret has been read there again.
 - `cannot` without `lacks`, and 75 without a text in the file, say nothing about the machine. The story then goes where
   `stuck` says.
+
+#### What one story needs of a machine
+
+A role holds for all stories of a workflow. When only some stories need something that not every machine has, the factory
+gives it a word. A story names the word with a tag, and a machine offers the word while a script of the factory passes on
+it. The factory lists its words once, in one file of `.satelle/workflows`:
+
+```toml
+[offers]
+tag = "needs"
+
+[offers.scripts]
+scanner = "has-scanner"
+```
+
+| Key | What it says |
+|---|---|
+| `offers.tag` | With `needs`, a story tagged `needs:WORD` gets its steps and gates only on a machine that offers WORD. A word without a colon or white space, and not the one of `depends` or `epics`. It is needed in the table. |
+| `offers.scripts.NAME` | NAME is the word, and this is the script in `scripts/` that passes on a machine which offers it. The factory chooses the words, each without a colon or white space. |
+
+Here a story tagged `needs:scanner` goes only to a machine on which the script `has-scanner` passes.
+
+- A story with several such tags needs a machine that offers all of the words. A task that carries stories, such as one of
+  a queue, needs the words of all the stories that it carries.
+- `satelle story tag ID --add needs:scanner` gives an open story the tag, and `satelle story tag ID --remove needs:scanner`
+  takes it away. That holds from the next step or gate on. Work that runs goes on, and the story does not begin anew.
+- What only the prime does, as listed above, is not held back by a word.
+- The script runs on every machine that serves, in the folder of the factory, again and again beside other work. So let it
+  only look and change nothing. Exit code 0 offers the word. After any other the machine does not offer it, and what the
+  script printed is the reason. A pass holds for 10 minutes. After a failure the script runs again each minute. It has the
+  time of `machine.check_time`, or 2 minutes. `satelle machine check` and a new apply run it again at once.
+- It is signed in to git and gh as the script of a step on that machine is, and gets no secret. So it can ask whether the
+  token of the machine may do what the story needs.
+- A machine that does not offer a word passes its machine check and gets all other work.
+- `satelle status` names the words that each machine offers. While no machine offers a word that a story needs, or
+  `offers.scripts` has no script for it, no step and no gate of the story starts and it stays where it is. Status says
+  `no machine can do it` with the word, and a blocker for the orchestrator names the word and the story. It ends when a
+  machine offers the word. Meanwhile the `limit` of the step and of its gates and `agent_wait` rest.
+- The words are those that are in force, also for a story that began under an earlier version.
+- `satelle check` fails for a word whose script is not in `scripts/` or cannot be executed.
+- Releases up to 2.3.332, and any later one that does not know the table `offers`, refuse the file. So write it only when
+  every machine and the server run a release that knows it. Which version a server runs is in its `/healthz`, see
+  [HOSTING.md](HOSTING.md).
 
 #### From one role for a step to lists of workflows
 
