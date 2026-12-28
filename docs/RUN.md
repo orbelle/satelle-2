@@ -3539,8 +3539,8 @@ of the pages hold that too.
 
 | Column | What it is, for one load |
 |---|---|
-| No answer | how many of the 100 loads the server refused because it was too busy |
-| Statements, Rows | the mean, as the metrics of the server count them |
+| No answer | how many loads the server refused because it was too busy; they come on top of the 100, are not in the times, and a page with 100 of them is given up |
+| Statements, Rows | the mean of all loads, as the metrics of the server count them |
 | Bytes | the median size of the answer |
 | Median, 95th percentile, Mean | from the request to the last byte of the answer |
 | Database | from a whole request to Postgres until Postgres is ready again |

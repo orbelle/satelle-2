@@ -587,7 +587,7 @@ func (m *measured) mean() (whole time.Duration) {
 }
 
 func (m *measured) database(quiet used) time.Duration {
-	return time.Duration((float64(m.used.database) - float64(quiet.database)*m.used.lasted.Seconds()/quiet.lasted.Seconds()) / float64(len(m.took)))
+	return time.Duration((float64(m.used.database) - float64(quiet.database)*m.used.lasted.Seconds()/quiet.lasted.Seconds()) / float64(len(m.took)+m.late))
 }
 
 func (c *crowd) opens(path string) (status, size int, took time.Duration, read bool) {
@@ -635,7 +635,7 @@ func (c *crowd) metrics() string {
 
 func (c *crowd) measure(r *timed, m *measured) {
 	c.t.Helper()
-	load := func() (size int, took time.Duration) {
+	load := func() {
 		status, size, took, whole := c.opens(m.path)
 		switch {
 		case status == 0 || status >= http.StatusInternalServerError:
@@ -643,9 +643,8 @@ func (c *crowd) measure(r *timed, m *measured) {
 		case !whole || status != http.StatusOK && (m.name != "process" || status != http.StatusNotFound):
 			c.t.Fatalf("%s is answered with status %d, and the ledger is read: %v", m.name, status, whole)
 		default:
-			m.status = status
+			m.status, m.bytes, m.took = status, append(m.bytes, size), append(m.took, took)
 		}
-		return size, took
 	}
 	figures := func(least float64) (count, statements, rows, seconds float64) {
 		for {
@@ -658,16 +657,16 @@ func (c *crowd) measure(r *timed, m *measured) {
 		}
 	}
 	load()
-	m.late = 0
+	m.late, m.bytes, m.took = 0, nil, nil
 	count, statements, rows, seconds := figures(1)
 	before := c.used(r)
-	for range loadsOfAPage {
-		size, took := load()
-		m.bytes, m.took = append(m.bytes, size), append(m.took, took)
+	for len(m.took) < loadsOfAPage && m.late < loadsOfAPage {
+		load()
 	}
 	m.used = c.used(r).since(before)
-	_, statementsNow, rowsNow, secondsNow := figures(count + loadsOfAPage)
-	m.statements, m.rows = (statementsNow-statements)/loadsOfAPage, (rowsNow-rows)/loadsOfAPage
+	loads := float64(len(m.took) + m.late)
+	_, statementsNow, rowsNow, secondsNow := figures(count + loads)
+	m.statements, m.rows = (statementsNow-statements)/loads, (rowsNow-rows)/loads
 	m.wait = 1000 * (secondsNow - seconds) / max(1, statementsNow-statements)
 	slices.Sort(m.bytes)
 	slices.Sort(m.took)
@@ -785,8 +784,12 @@ func TestThePagesOfAFactoryAreMeasuredUnderTheCallsOfItsMachines(t *testing.T) {
 	var whole, ofDatabase, ofProcessor time.Duration
 	var loading used
 	for _, m := range pages {
-		database, processor := m.database(without), m.processor
 		loading = loading.and(m.used)
+		if len(m.took) == 0 {
+			fmt.Fprintf(&out, "| %s | | %d |\n", m.name, m.late)
+			continue
+		}
+		database, processor := m.database(without), m.processor
 		whole, ofDatabase, ofProcessor = whole+m.mean(), ofDatabase+database, ofProcessor+processor
 		fmt.Fprintf(&out, "| %s | %d | %d | %.0f | %.0f | %d | %.0f | %.0f | %.0f | %.0f | %.0f | %.0f | %.1f |\n", m.name, m.status, m.late, m.statements, m.rows, m.bytes[len(m.bytes)/2],
 			ms(m.took[len(m.took)/2]), ms(m.took[(len(m.took)*95+99)/100-1]), ms(m.mean()), ms(database), ms(processor), ms(m.mean()-database-processor), m.wait)
