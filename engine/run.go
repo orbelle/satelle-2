@@ -34,6 +34,7 @@ const (
 	answerFile  = "answer"
 	actionFile  = "action"
 	wordingFile = "wording"
+	lacksFile   = "lacks"
 )
 
 type Waits string
@@ -102,6 +103,9 @@ func (c Commands) Command(ctx context.Context, a Action, scratch string) (*exec.
 		cmd.Env = append(cmd.Env, "SATELLE_ACTION="+filepath.Join(scratch, actionFile), "SATELLE_WORDING="+filepath.Join(scratch, wordingFile),
 			"SATELLE_TAKE_ALONG="+filepath.Join(scratch, alongFile))
 	}
+	if a.Kind != KindCheck {
+		cmd.Env = append(cmd.Env, "SATELLE_LACKS="+filepath.Join(scratch, lacksFile))
+	}
 	if l := a.Look; l != nil {
 		cmd.Env = append(cmd.Env, "SATELLE_ANSWER="+filepath.Join(scratch, answerFile), "SATELLE_CODE="+a.Code,
 			"SATELLE_FINISHED="+strings.Join(l.Finished, " "), "SATELLE_BESIDE="+strings.Join(l.Beside, " "), "SATELLE_DEPENDENTS="+strings.Join(l.Dependents, " "))
@@ -139,6 +143,13 @@ func (c Commands) Read(a Action, scratch string, code int, err error) Report {
 	if err != nil {
 		last = cmp.Or(last, a.Command+": "+err.Error())
 		r.Reason = cmp.Or(r.Reason, last)
+	}
+	if code == cannotExit && a.Kind != KindCheck {
+		data, err := os.ReadFile(filepath.Join(scratch, lacksFile))
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return Report{Verdict: Cannot, Reason: err.Error()}
+		}
+		r.Lacks = strings.TrimSpace(c.hide(string(data)))
 	}
 	if (a.Look != nil || a.Backlog != nil || len(a.Words) != 0) && code == 0 {
 		data, err := os.ReadFile(filepath.Join(scratch, answerFile))
@@ -734,6 +745,9 @@ func (s *session) finish(ctx context.Context, d job) error {
 		return nil
 	}
 	if d.report.Lost != "" {
+		if a.Kind != KindCheck {
+			a.Lacks = d.report.Lacks
+		}
 		return s.told(s.Book.lose(a, d.report.Lost, s.By))
 	}
 	return s.count(ctx, a, d.report)

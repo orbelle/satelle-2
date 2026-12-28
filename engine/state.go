@@ -312,6 +312,7 @@ type Item struct {
 	Refusals   int
 	PassedOver int
 	Above      *Above
+	Lacks      []Lacking
 
 	Saved  Saved
 	Place  string
@@ -572,6 +573,8 @@ type Report struct {
 
 	Barred bool `json:"-"`
 
+	Lacks string `json:",omitempty"`
+
 	Now  *Revision `json:"-"`
 	Lost string    `json:"-"`
 	From string    `json:",omitempty"`
@@ -767,6 +770,11 @@ func (f *folder) follow(e ledger.Event) error {
 	}
 	if e.Operation == OpContributorAdded || e.Operation == OpContributorRemoved {
 		if err := f.contributor(e); err != nil {
+			return fmt.Errorf("event %d (%s %s): %w", e.Sequence, e.Operation, e.Subject, err)
+		}
+	}
+	if e.Operation == OpMachineChanged {
+		if err := f.machineChanged(e); err != nil {
 			return fmt.Errorf("event %d (%s %s): %w", e.Sequence, e.Operation, e.Subject, err)
 		}
 	}
@@ -1064,6 +1072,9 @@ func (f *folder) fold(e ledger.Event) error {
 		case OpLapsed:
 			for _, of := range slices.Sorted(maps.Keys(it.Open)) {
 				if open := it.Open[of]; open.Worker == v.Worker && (v.Attempt == 0 || of == k) {
+					if v.Lacks != "" {
+						it.lacks(open, v.Lacks, e.Host, at, v.seq)
+					}
 					f.state.ends(v.seq, open)
 					delete(it.Open, of)
 				}

@@ -608,7 +608,20 @@ func TestAResultWhoseCommitCannotBePushedDoesNotCount(t *testing.T) {
 	if _, kept := w.gaveBack.Load(refusal{"sto_1", "first", "host 1"}); !kept {
 		t.Error("AC6: the step is given to the same machine at once")
 	}
+	if r.Lacks != "" {
+		t.Errorf("a server that is away counts as one that refuses: %s", r.Lacks)
+	}
+	w.gaveBack.Clear()
 	git(t, w.child, "remote", "set-url", "origin", bare)
+	git(t, p.dir, "reset", "--quiet", "--hard", made)
+	refusesPushes(t, bare, "the token may not write a workflow")
+	if r = w.safe(t.Context(), a, done, time.Now().Add(-stubborn)); r.Lost == "" || !strings.Contains(r.Lacks, "the token may not write a workflow") {
+		t.Errorf("a refusal of the git server is not told apart: %+v", r)
+	}
+	if _, kept := w.gaveBack.Load(refusal{"sto_1", "first", "host 1"}); kept {
+		t.Error("a refusal of the git server ends after a time")
+	}
+	must(t, os.Remove(filepath.Join(bare, "hooks", "pre-receive")))
 	git(t, p.dir, "reset", "--quiet", "--hard", made)
 	if r = w.safe(t.Context(), a, done, time.Now()); r.Verdict != engine.Passed || r.Now == nil || r.Now.ID != made || !strings.Contains(git(t, bare, "show-ref"), made) {
 		t.Errorf("AC6: %+v", r)

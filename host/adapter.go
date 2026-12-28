@@ -56,6 +56,7 @@ type session struct {
 	raises   *engine.Raises
 	proposes bool
 	criteria []string
+	lacks    bool
 }
 
 type answer struct {
@@ -76,6 +77,7 @@ type answer struct {
 	joins   json.RawMessage
 	rulings json.RawMessage
 	did     string
+	lacks   string
 }
 
 var adapters = map[string]adapter{"claude": claude, "grok": grok, "agy": agy}
@@ -94,6 +96,7 @@ func (a *answer) judged(raw json.RawMessage) {
 		Stories json.RawMessage
 		Joins   json.RawMessage
 		Rulings json.RawMessage `json:"criteria"`
+		Lacks   string
 	}
 	if json.Unmarshal(raw, &v) != nil {
 		return
@@ -103,7 +106,7 @@ func (a *answer) judged(raw json.RawMessage) {
 	}
 	if v.Verdict == "" && v.Answer != "" || slices.Contains([]engine.Verdict{engine.Passed, engine.Failed, engine.Cannot}, v.Verdict) {
 		a.verdict = v.Verdict
-		a.reason = v.Reason
+		a.reason, a.lacks = v.Reason, v.Lacks
 		a.word, a.because = v.Answer, v.Because
 		a.stories, a.joins, a.rulings = v.Stories, v.Joins, v.Rulings
 		a.branch = engine.Chosen{Name: strings.TrimSpace(v.Branch), Reason: strings.TrimSpace(v.Why)}
@@ -111,6 +114,8 @@ func (a *answer) judged(raw json.RawMessage) {
 }
 
 const wordOf = "nothing when there was nothing to do, and the task then ends at this step"
+
+const lacksOf = "with the verdict cannot: what this machine lacks for the work, or left out; the work then goes to another machine"
 
 const becauseOf = "the ID of each story that made it so"
 
@@ -168,6 +173,9 @@ func (s session) criteriaSchema() string {
 
 func (s session) schema() string {
 	schema := s.answerSchema()
+	if s.lacks {
+		schema = strings.Replace(schema, `"properties":{`, `"properties":{"lacks":{"type":"string","description":"`+lacksOf+`"},`, 1)
+	}
 	if len(s.criteria) == 0 {
 		return schema
 	}
@@ -209,6 +217,9 @@ func (s session) verdictSchema() string {
 
 func (s session) inWords() string {
 	words := s.answerWords()
+	if s.lacks {
+		words = strings.TrimSuffix(words, "\n") + `; the object can also hold "lacks", a string, ` + lacksOf + "\n"
+	}
 	if len(s.criteria) == 0 {
 		return words
 	}

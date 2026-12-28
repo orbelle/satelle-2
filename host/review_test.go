@@ -94,7 +94,7 @@ func TestTheReviewerIsGivenTheActionTheStoryTheResultAndWhatWasDecidedBefore(t *
 			want += "- action that the operator dealt with: title: Which for sto_4" + options + "back\n  note: what does it cost?\n" +
 				"- action that the orchestrator dealt with: title: Which for sto_3" + options + "2: blue\n  note: it is cheap\n"
 		}
-		if got := w.given(review); got != want+verdictInWords {
+		if got := w.given(review); got != want+toldToAnswer {
 			t.Errorf("the reviewer was told\n%s\nand not\n%s", got, want)
 		}
 

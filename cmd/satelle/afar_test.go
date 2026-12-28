@@ -253,6 +253,7 @@ func TestEachCommandNamesTheStoriesThatAMachineOfAContributorMayChange(t *testin
 		"answer": {"ID", "owner", "yes", "why"}, "ask": {"ID", "one.toml"}, "raise": {"blocker", "--story", "ID", "No ink"},
 		"explain": {"1", "--story", "ID", "why"}, "message tell": {"ID", "Look"}, "message write": {"ID", "Look"},
 		"message receive": {"ID", "--way", "mail", "--id", "1", "--from", "cy", "Look"},
+		"machine changed": {"nut", "ID", "why"},
 	}
 	none := map[string][]string{
 		"order": {theirs}, "finding settle": {"1", "why"}, "begin": {theirs}, "leave": {theirs}, "reply": {"1", "done"}, "take-back": {"1"}, "seen": {"1"},

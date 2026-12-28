@@ -34,7 +34,7 @@ var ofPrime = []string{
 	"move", "hold", "unhold", "order", "answer", "ask", "raise", "finding settle", "begin", "leave", "reply", "take-back", "seen", "explain",
 	"action pass", "action withdraw", "action resolve",
 	"message tell", "message answer", "message decline", "message write", "message ask", "message read", "message receive", "message take", "message sent", "message delivered", "message failed",
-	"start", "setting", "lead", "schedule start", "schedule hold", "schedule unhold",
+	"start", "setting", "lead", "machine changed", "schedule start", "schedule hold", "schedule unhold",
 }
 
 func forPrime(name string, args []string) bool {

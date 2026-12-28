@@ -121,6 +121,8 @@ func (c *penned) pens(g *grown, b *engine.Book) {
 		}
 	}
 	pen(penOne)
+	g.must(b.Note(engine.OpStarted, penOne, engine.Action{Kind: engine.KindCommand, Attempt: 1, Worker: "host 2", Machine: "nut (host 2)"}, satelle))
+	g.must(b.Note(engine.OpLapsed, penOne, engine.Action{Attempt: 1, Worker: "host 2", Lacks: "a pen"}, satelle))
 	pen(penTwo)
 	pen(penThree, "desk")
 	carries(penThree)
@@ -328,6 +330,9 @@ mal = ["admin"]`)
 	do("schedule", "unhold", "steer")
 	do("schedule", "start", "steer")
 	not("no machine", "machine", "check", "attic")
+	not("no machine", "machine", "changed", "attic", penOne, "it has a pen")
+	do("machine", "changed", "nut", penOne, "it has a pen")
+	not("no machine", "machine", "changed", "nut", penOne, "it has a pen")
 	not("has not joined a server", "hand-back")
 	not("has not joined a server", "lead", "attic")
 	not("is refused: it is for a person at a terminal", "claude", "install", "automode")

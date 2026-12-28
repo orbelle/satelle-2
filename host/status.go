@@ -71,6 +71,8 @@ type Status struct {
 
 	Asks []engine.Asked `json:",omitempty"`
 
+	KeptFrom []Line `json:",omitempty"`
+
 	Attached []Attachments `json:",omitempty"`
 
 	Schedules []engine.Scheduled `json:",omitempty"`
@@ -351,6 +353,9 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		for _, id := range state.Order {
 			it := state.Items[id]
 			titles[id] = it.Title
+			if !it.Ended {
+				s.KeptFrom = append(s.KeptFrom, keptFrom(it, machines)...)
+			}
 			if !it.Ended && len(it.Attached) != 0 || slices.ContainsFunc(it.Wishes, func(w engine.Wish) bool { return w.State == engine.WishOpen }) {
 				named = append(named, id)
 			}
@@ -556,7 +561,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 			s.Waits[i].What += ", and nobody looks for it: " + why
 		}
 	}
-	for _, lines := range [][]Line{s.Runs, s.Places, s.Waits, s.Person, s.Orchestrator, s.OnHold, s.Queues, s.Others, s.Messages} {
+	for _, lines := range [][]Line{s.Runs, s.Places, s.Waits, s.Person, s.Orchestrator, s.OnHold, s.Queues, s.Others, s.Messages, s.KeptFrom} {
 		for i := range lines {
 			lines[i].Title = titles[lines[i].Item]
 		}
@@ -756,6 +761,9 @@ func (f *Factory) obstacle(ctx context.Context, a engine.Action) (why string, fu
 	}
 	if why := f.checkHolds(); why != "" {
 		return why, false
+	}
+	if why := f.keptAway(a, f.here()); why != "" {
+		return nobody + why, false
 	}
 	if why := f.paced(c, a); why != "" {
 		return why, true

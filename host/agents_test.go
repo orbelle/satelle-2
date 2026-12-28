@@ -507,6 +507,9 @@ func TestAgyMayReadTheGitDataOfTheRepositoryAndNotWhatTheOwnerKeepsOutOfIt(t *te
 	for _, kind := range []engine.Kind{engine.KindAgent, engine.KindCold} {
 		_, _, s, err := w.session(t.Context(), engine.Action{Item: "sto_1", Kind: kind, Agent: "planner", Family: "gemini", Revision: w.revision("sto_1")})
 		must(t, err)
+		if !s.lacks {
+			t.Errorf("a session of kind %s cannot say what the machine lacks", kind)
+		}
 		s.file = filepath.Join(w.sessionDir(s.id), "prompt.md")
 		args := agy.args(s)
 		var settings struct{ Permissions struct{ Allow []string } }
@@ -1004,12 +1007,12 @@ func TestASecretInAnAnswerIsHiddenWhenAnotherProgramTakesTheSessionOver(t *testi
 	const secret = "said-in-a-look-4711"
 	conceal(secret)
 	w := newTrial(t)
-	c := &child{session: newUUID(), agent: Agent{Program: "claude"}, exited: true, answer: answer{reason: secret, word: secret, because: []string{"sto_2", secret}, action: json.RawMessage(`{"title":"` + secret + `"}`), rulings: json.RawMessage(`{"AC1":{"shown_by":"` + secret + `"}}`)}}
+	c := &child{session: newUUID(), agent: Agent{Program: "claude"}, exited: true, answer: answer{reason: secret, word: secret, because: []string{"sto_2", secret}, action: json.RawMessage(`{"title":"` + secret + `"}`), rulings: json.RawMessage(`{"AC1":{"shown_by":"` + secret + `"}}`), lacks: "a pen for " + secret}}
 	p, err := c.recorded(w.Factory, &loans{})
 	must(t, err)
 	text, err := json.Marshal(p)
 	must(t, err)
-	if strings.Contains(string(text), secret) || !slices.Equal(p.Said.Because, []string{"sto_2", hidden}) || string(p.Said.Action) != `{"title":"`+hidden+`"}` || string(p.Said.Rulings) != `{"AC1":{"shown_by":"`+hidden+`"}}` {
+	if strings.Contains(string(text), secret) || !slices.Equal(p.Said.Because, []string{"sto_2", hidden}) || string(p.Said.Action) != `{"title":"`+hidden+`"}` || string(p.Said.Rulings) != `{"AC1":{"shown_by":"`+hidden+`"}}` || p.Said.Lacks != "a pen for "+hidden {
 		t.Errorf("the record says %s", text)
 	}
 	if c.answer.because[1] != secret {
@@ -1019,7 +1022,7 @@ func TestASecretInAnAnswerIsHiddenWhenAnotherProgramTakesTheSessionOver(t *testi
 
 func TestWhatWasRefusedIsKeptWhenAnotherProgramTakesTheSessionOver(t *testing.T) {
 	w := newTrial(t)
-	c := &child{session: newUUID(), agent: Agent{Program: "agy"}, exited: true, answer: answer{refused: []string{"read_url example.com", "mcp x"}, word: "stale", because: []string{"sto_2"}, action: json.RawMessage(`{"title":"t"}`), rulings: json.RawMessage(`{"AC1":{}}`)},
+	c := &child{session: newUUID(), agent: Agent{Program: "agy"}, exited: true, answer: answer{refused: []string{"read_url example.com", "mcp x"}, word: "stale", because: []string{"sto_2"}, action: json.RawMessage(`{"title":"t"}`), rulings: json.RawMessage(`{"AC1":{}}`), lacks: "a pen"},
 		doing: activity{Did: "reads a.go", At: time.Unix(1, 0).UTC(), Heard: time.Unix(2, 0).UTC()}}
 	must(t, os.MkdirAll(w.sessionDir(c.session), 0o755))
 	p, err := c.recorded(w.Factory, &loans{})
@@ -1031,7 +1034,7 @@ func TestWhatWasRefusedIsKeptWhenAnotherProgramTakesTheSessionOver(t *testing.T)
 	again, err := read.child(w.Factory)
 	must(t, err)
 	defer again.log.Close()
-	if !slices.Equal(again.answer.refused, c.answer.refused) || again.answer.word != "stale" || !slices.Equal(again.answer.because, c.answer.because) || string(again.answer.action) != `{"title":"t"}` || string(again.answer.rulings) != `{"AC1":{}}` || again.doing != c.doing {
+	if !slices.Equal(again.answer.refused, c.answer.refused) || again.answer.word != "stale" || !slices.Equal(again.answer.because, c.answer.because) || string(again.answer.action) != `{"title":"t"}` || string(again.answer.rulings) != `{"AC1":{}}` || again.answer.lacks != "a pen" || again.doing != c.doing {
 		t.Errorf("%+v %+v", again.answer, again.doing)
 	}
 }

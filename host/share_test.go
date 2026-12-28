@@ -1601,12 +1601,21 @@ func TestAStepThatNoMachineCanDoIsMarkedAndOneThatWaitsForRoomIsNot(t *testing.T
 		other offer
 		off   bool
 		want  []string
+		kept  []string
 	}{
-		{"both lack the tool", offer{Items: 1, Has: has, Lacks: map[string]string{quill: "it is gone"}, Check: lacks}, false, []string{"sto_1"}},
-		{"the other is only full", offer{Items: 1, Has: append(has, quill), Full: "pressed"}, false, nil},
-		{"the other has not looked yet", offer{Items: 1, Has: has, Check: &cloud.Check{State: cloud.CheckRuns}}, false, nil},
-		{"the serve of the other is off", offer{Items: 1, Has: append(has, quill)}, true, []string{"sto_1"}},
+		{"both lack the tool", offer{Items: 1, Has: has, Lacks: map[string]string{quill: "it is gone"}, Check: lacks}, false, []string{"sto_1"}, nil},
+		{"the other is only full", offer{Items: 1, Has: append(has, quill), Full: "pressed"}, false, nil, nil},
+		{"the other has not looked yet", offer{Items: 1, Has: has, Check: &cloud.Check{State: cloud.CheckRuns}}, false, nil, nil},
+		{"the serve of the other is off", offer{Items: 1, Has: append(has, quill)}, true, []string{"sto_1"}, nil},
+		{"it is kept from this one and the other is only full", offer{Items: 1, Has: append(has, quill), Full: "pressed"}, false, nil, []string{"host 1"}},
+		{"it is kept from both", offer{Items: 1, Has: append(has, quill)}, false, []string{"sto_1"}, []string{"host 2"}},
 	} {
+		for _, who := range c.kept {
+			w.able.found[quill] = finding{}
+			w.triesOnce("sto_1", who, func(context.Context, engine.Action) engine.Report {
+				return givesBack(engine.Report{Verdict: engine.Cannot, Lacks: "a scanner"})
+			})
+		}
 		text, err := offerText(c.other)
 		must(t, err)
 		w.role.know([]cloud.Host{{ID: 1, This: true, Prime: true, Serves: true}, {ID: 2, Serves: !c.off, Offer: text}})

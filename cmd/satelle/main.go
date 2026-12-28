@@ -186,6 +186,9 @@ var usage = `satelle COMMAND
                                     factory; --tools installs there what is missing of tools.toml, for Satelle alone
   machine check MACHINE             have the whole machine check run on that machine of the factory now, and print each part
                                     with passed, or failed and why; only a machine whose check has passed gets work
+  machine changed MACHINE ID [--for NUMBER] REASON
+                                    say that what MACHINE lacked for the story has changed; the steps and gates of the
+                                    story that status shows as kept from it can go there again
   worker --here                     the half of it on that machine, which satelle worker MACHINE runs over ssh
   worker --start                    start as a worker of a factory with nobody present: bring the factory, its
                                     repositories and its tools, join, and serve; the image runs this, and
@@ -549,6 +552,7 @@ var commands = map[string]command{
 	"schedule hold":     {2, -1, call.scheduleHold},
 	"schedule unhold":   {1, 1, call.scheduleUnhold},
 	"machine check":     {1, 1, call.machineCheck},
+	"machine changed":   {3, -1, call.machineChanged},
 	"join":              {0, 4, call.join},
 	"hand-back":         {0, 0, call.handBack},
 	"lead":              {1, 1, call.lead},
