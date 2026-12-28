@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -180,6 +181,9 @@ type serving struct {
 }
 
 func (s serving) before(o serving) bool {
+	if s.LastResort() != o.LastResort() {
+		return o.LastResort()
+	}
 	if s.chosen != o.chosen {
 		return s.chosen
 	}
@@ -237,6 +241,8 @@ func (f *factory) beat(ctx context.Context, b cloud.Beat) (n cloud.Naming, err e
 	if err := f.choice(ctx, all); err != nil {
 		return n, err
 	}
+	passed := slices.ContainsFunc(all, func(s serving) bool { return s.ID == f.prime && s.LastResort() }) &&
+		slices.ContainsFunc(all, func(s serving) bool { return s.Leads() && s.serves.After(f.now) && !s.LastResort() })
 	var left []cloud.Host
 	for _, s := range all {
 		if s.left {
@@ -255,7 +261,7 @@ func (f *factory) beat(ctx context.Context, b cloud.Beat) (n cloud.Naming, err e
 		if f.prime == f.who.Host {
 			err = f.release(ctx)
 		}
-	case f.spared():
+	case f.spared() && !passed:
 		if f.prime == f.who.Host {
 			_, err = f.name(ctx, b.Grace != nil)
 		}
@@ -354,6 +360,8 @@ func (h *Hub) Lead(ctx context.Context, who Machine, name string, l cloud.Lead) 
 		switch {
 		case i < 0:
 			return cloud.Refuse(http.StatusConflict, "%s is not in this factory", called)
+		case found[i].LastResort():
+			return cloud.Refuse(http.StatusConflict, "%s cannot lead: it was started with the roles %s, and %s is not among them", called, strings.Join(found[i].CanRun(), ", "), staff.Orchestrator)
 		case found[i].HandedBack:
 			return cloud.Refuse(http.StatusConflict, "%s handed the role back, and satelle join --as lead, run there, ends that", called)
 		case !found[i].Leads():

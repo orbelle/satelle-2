@@ -2551,10 +2551,17 @@ docker run --detach --stop-timeout 30 --env SATELLE_CAN_RUN=orchestrator,builder
 - What is left to a person it cannot do, prime or not: answer an action that is marked only you, give
   a yes or no that a person has to give, or run `satelle apply` with `--first` or `--repair`. Nor
   can it make or list keys.
-- A machine without `orchestrator` among its roles, or without roles, hands the role back at its
-  start. It leads only as the last resort, while no machine serves that can lead and
-  did not hand the role back, so that the factory does not stand still. It gives the role up once
-  such a machine serves.
+- A machine that was started with roles in `SATELLE_CAN_RUN`, and without `orchestrator` among
+  them, leads only as the last resort, while no other machine that can lead serves, so that the
+  factory does not stand still. Every other machine that can lead comes before it, also one that
+  handed the role back, and whatever the sign-in of each is. It hands over once such a machine
+  serves. `satelle lead` does not move the role to it, and names its roles as the reason. What the
+  machine said at its start counts here, also where `machines.toml` gives it other roles.
+- Such a machine hands the role back, unless `machines.toml` gives it `orchestrator`. So do one that
+  has roles without `orchestrator` from `machines.toml`, and one that `satelle worker --start`
+  started without roles. Between machines that said no roles at their start, or `orchestrator`
+  among them, one that handed the role back leads only while none serves that can lead and did not
+  hand it back.
 - A pool with no machine has nobody who leads. Its stories wait until one starts.
 - Lost with its disk are the events and the commits that were not sent yet, the
   attempts that ran, the files and logs of their sessions, and results that were set

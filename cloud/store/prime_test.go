@@ -48,25 +48,30 @@ func (s stage) lapse(t *testing.T) {
 
 func TestAC2AHostOfAPersonOrAKeyComesBeforeADeviceAndOneThatHandedBackComesLast(t *testing.T) {
 	t.Parallel()
-	for _, first := range []string{"person", "key"} {
+	for _, c := range []struct{ first, offer string }{{"person", ""}, {"key", ""}, {"person", `{"can_run":["orchestrator","tester"]}`}, {"key", `{"can_run":["orchestrator","tester"]}`}} {
+		first := c.first
 		s := open(t)
+		beat := func(who store.Machine, leaves bool) cloud.Naming {
+			t.Helper()
+			return s.with(t, who, cloud.Beat{Leaves: leaves, Offer: json.RawMessage(c.offer)})
+		}
 		account, _ := s.ann(t)
 		device, better := s.joined(t, account, "device"), s.joined(t, account, first)
-		n := s.beat(t, device, false)
+		n := beat(device, false)
 		if !n.Prime || n.Yield || n.Milliseconds != store.Lease.Milliseconds() || len(n.Hosts) != 2 || n.Hosts[0].ForWork || n.Hosts[1].ForWork {
 			t.Fatalf("AC2: a device that serves alone: %+v", n)
 		}
-		if other := s.beat(t, better, false); other.Prime || other.Term != n.Term || !other.Hosts[0].Prime || !other.Hosts[1].This {
+		if other := beat(better, false); other.Prime || other.Term != n.Term || !other.Hosts[0].Prime || !other.Hosts[1].This {
 			t.Fatalf("AC2: two are prime: %+v", other)
 		}
-		if again := s.beat(t, device, false); !again.Prime || !again.Yield || again.Milliseconds >= n.Milliseconds {
+		if again := beat(device, false); !again.Prime || !again.Yield || again.Milliseconds >= n.Milliseconds {
 			t.Errorf("AC2: a device beside a host of a %s is not asked to hand over: %+v", first, again)
 		}
-		s.beat(t, device, true)
-		if s.beat(t, device, false).Prime {
+		beat(device, true)
+		if beat(device, false).Prime {
 			t.Errorf("AC2: a device is named while a host of a %s serves", first)
 		}
-		after := s.beat(t, better, false)
+		after := beat(better, false)
 		if !after.Prime || after.Term <= n.Term {
 			t.Fatalf("AC2: the host of a %s: %+v after %+v", first, after, n)
 		}
@@ -74,16 +79,87 @@ func TestAC2AHostOfAPersonOrAKeyComesBeforeADeviceAndOneThatHandedBackComesLast(
 		if err != nil || !hosts[1].HandedBack {
 			t.Fatalf("AC2: %+v %v", hosts, err)
 		}
-		if !s.beat(t, better, false).Yield {
+		if !beat(better, false).Yield {
 			t.Error("AC2: the role was handed back and stays")
 		}
-		s.beat(t, better, true)
-		if !s.beat(t, device, false).Prime || s.beat(t, better, false).Prime {
+		beat(better, true)
+		if !beat(device, false).Prime || beat(better, false).Prime {
 			t.Error("AC2: a host that handed back is chosen while another can be")
 		}
 		s.lapse(t)
-		if !s.beat(t, better, false).Prime {
+		if !beat(better, false).Prime {
 			t.Error("AC2: a host that handed back is not chosen when no other can be")
+		}
+	}
+}
+
+var onlyTests = json.RawMessage(`{"can_run":["tester"]}`)
+
+func TestAMachineStartedWithoutOrchestratorLeadsOnlyWhileNoOtherCan(t *testing.T) {
+	t.Parallel()
+	s := open(t)
+	account, _ := s.ann(t)
+	others := map[string]store.Machine{}
+	for _, as := range []string{cloud.ByPerson, cloud.ByKey, cloud.ByDevice} {
+		others[as] = s.joined(t, account, as)
+	}
+	others["key for work"] = s.box(t, account)
+	boxes := map[string]store.Machine{cloud.ByPerson: s.joined(t, account, cloud.ByPerson), cloud.ByDevice: s.joined(t, account, cloud.ByDevice), "key for work": s.box(t, account)}
+	hands := func(t *testing.T, who store.Machine, back bool) {
+		t.Helper()
+		must(t, s.does(t, who, ""))
+		if back {
+			_, err := s.hub.HandBack(t.Context(), who, "trial")
+			must(t, err)
+		}
+	}
+	for signed, box := range boxes {
+		asks := func(t *testing.T, leaves bool) cloud.Naming {
+			t.Helper()
+			return s.with(t, box, cloud.Beat{Offer: onlyTests, Leaves: leaves})
+		}
+		for as, other := range others {
+			for _, handed := range [][2]bool{{false, false}, {true, false}, {false, true}, {true, true}} {
+				t.Run(fmt.Sprintf("box by %s handed back %t, other by %s handed back %t", signed, handed[0], as, handed[1]), func(t *testing.T) {
+					hands(t, box, handed[0])
+					hands(t, other, handed[1])
+					first := asks(t, false)
+					if !first.Prime || first.Yield {
+						t.Fatalf("alone it is told %+v", first)
+					}
+					if n := s.beat(t, other, false); n.Prime {
+						t.Fatalf("two are prime: %+v", n)
+					}
+					if n := asks(t, false); !n.Prime || !n.Yield {
+						t.Errorf("beside a machine that can lead it is told %+v", n)
+					}
+					asks(t, true)
+					if n := asks(t, false); n.Prime {
+						t.Errorf("it is named while another can lead: %+v", n)
+					}
+					next := s.beat(t, other, false)
+					if !next.Prime || next.Yield || next.Term <= first.Term {
+						t.Errorf("the machine that can lead is told %+v after %+v", next, first)
+					}
+					if n := asks(t, false); n.Prime {
+						t.Errorf("two are prime: %+v", n)
+					}
+					s.stays(t, "beside one started without orchestrator", other, next.Term)
+					s.beat(t, other, true)
+					if n := asks(t, false); !n.Prime || n.Yield {
+						t.Errorf("when the other has left it is told %+v", n)
+					}
+					asks(t, true)
+				})
+			}
+		}
+	}
+	works := others[cloud.ByPerson]
+	must(t, s.does(t, works, staff.Work))
+	s.beat(t, works, false)
+	for range 2 {
+		if n := s.with(t, boxes["key for work"], cloud.Beat{Offer: onlyTests}); !n.Prime || n.Yield {
+			t.Errorf("beside a machine that only works it is told %+v", n)
 		}
 	}
 }

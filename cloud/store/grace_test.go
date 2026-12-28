@@ -162,3 +162,25 @@ func TestAC1TheLeasesOfWorkersAreKeptThroughAShortOutage(t *testing.T) {
 		t.Errorf("AC1: the prime asks first after an outage: %+v", n)
 	}
 }
+
+func TestAfterAnOutageAMachineThatCanLeadDoesNotWaitForOneStartedWithoutOrchestrator(t *testing.T) {
+	t.Parallel()
+	for name, away := range map[string]time.Duration{"a short outage": 21 * time.Second, "a long outage": time.Hour} {
+		s := open(t)
+		account, _ := s.ann(t)
+		other, box := s.joined(t, account, cloud.ByPerson), s.box(t, account)
+		first := s.with(t, box, cloud.Beat{Offer: onlyTests})
+		if !first.Prime {
+			t.Fatalf("%s: alone it is told %+v", name, first)
+		}
+		s.beat(t, other, false)
+		s.away(t, away)
+		if n := s.after(t, other, minute); !n.Prime || n.Yield || n.Term <= first.Term {
+			t.Fatalf("%s: the machine that can lead is told %+v", name, n)
+		}
+		ms := minute.Milliseconds()
+		if n := s.with(t, box, cloud.Beat{Offer: onlyTests, Grace: &ms}); n.Prime {
+			t.Errorf("%s: two are prime: %+v", name, n)
+		}
+	}
+}

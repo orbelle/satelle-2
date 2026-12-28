@@ -194,11 +194,17 @@ func TestAMachineThatCannotTakeTheRoleIsNotNamed(t *testing.T) {
 		return who
 	}
 	good, silent, works, handed := joins(""), joins(""), joins(staff.Work), joins("")
+	tester, testerHanded := joins(""), joins("")
+	for _, who := range []store.Machine{tester, testerHanded} {
+		d.with(t, who, cloud.Beat{Offer: onlyTests})
+	}
 	d.beat(t, silent, true)
-	_, err := d.hub.HandBack(t.Context(), handed, "trial")
-	must(t, err)
+	for _, who := range []store.Machine{handed, testerHanded} {
+		_, err := d.hub.HandBack(t.Context(), who, "trial")
+		must(t, err)
+	}
 	stranger := d.host(t, d.ann.ID)
-	_, err = d.hub.Join(t.Context(), stranger, "other", cloudtest.Ledger(1, `{"another":true}`)[0], "")
+	_, err := d.hub.Join(t.Context(), stranger, "other", cloudtest.Ledger(1, `{"another":true}`)[0], "")
 	must(t, err)
 	_, err = d.hub.Beat(t.Context(), stranger, "other", cloud.Beat{})
 	must(t, err)
@@ -207,11 +213,13 @@ func TestAMachineThatCannotTakeTheRoleIsNotNamed(t *testing.T) {
 		host int64
 		want string
 	}{
-		"a machine that is nowhere":     {1 << 40, "is not in this factory"},
-		"a machine of another factory":  {stranger.Host, "is not in this factory"},
-		"one that does not serve":       {silent.Host, "does not serve now"},
-		"one that only works":           {works.Host, "cannot lead: it does work"},
-		"one that handed the role back": {handed.Host, "satelle join --as lead"},
+		"a machine that is nowhere":                             {1 << 40, "is not in this factory"},
+		"a machine of another factory":                          {stranger.Host, "is not in this factory"},
+		"one that does not serve":                               {silent.Host, "does not serve now"},
+		"one that only works":                                   {works.Host, "cannot lead: it does work"},
+		"one that handed the role back":                         {handed.Host, "satelle join --as lead"},
+		"one started without orchestrator":                      {tester.Host, "it was started with the roles tester, and orchestrator is not among them"},
+		"one started without orchestrator that handed back too": {testerHanded.Host, "it was started with the roles tester, and orchestrator is not among them"},
 	} {
 		var f cloud.Fault
 		if err := d.leads(t, d.prime, d.term, c.host); !errors.As(err, &f) || f.Status != http.StatusConflict || !strings.Contains(f.Text, c.want) {
