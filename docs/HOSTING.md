@@ -127,7 +127,8 @@ To update, do steps 1 and 2 again, take the old container away with `docker stop
 - Of each machine that is there a copy keeps in memory what that machine last told of itself, so that it need not read and
   write it anew at each call. It compares this with the database at every call, and loses nothing at a restart.
 - A state that is missing, damaged or of the form of another release is made again from the ledger, by one copy and with
-  nothing to be done by hand. Until then the pages of that factory, the list and the AI clients say that it is being read.
+  nothing to be done by hand. Until then the pages of that factory say how many events of its ledger have been read,
+  and the list and the AI clients say that it is being read.
   The making goes on after a restart from where it was. With a long ledger and the share of a processor that Fly gives,
   it can take many minutes. That is so after the first deploy of this release, and of each one that changes the form. During
   a deploy the copies of two releases each keep the state in their own form. A form that no copy has used for a day is deleted.

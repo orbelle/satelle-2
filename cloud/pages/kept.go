@@ -142,7 +142,20 @@ func (k *kept) mended(err error) error {
 		return err
 	}
 	k.closes()
-	return cmp.Or(o.MakeAgain(), errReading)
+	return cmp.Or(o.MakeAgain(), error(underway{All: o.Head}))
+}
+
+type underway struct{ Read, All uint64 }
+
+func (underway) Error() string { return errReading.Error() }
+
+func (underway) Unwrap() error { return errReading }
+
+func left(o *store.State) uint64 {
+	if o.Remake {
+		return o.Head
+	}
+	return o.Head - o.Sequence
 }
 
 func (k *kept) Read(after uint64) ([]ledger.Event, error) {
@@ -165,10 +178,7 @@ func (h *Pages) refresh(ctx context.Context, k *kept) error {
 		if err != nil {
 			return err
 		}
-		behind := o.Head - o.Sequence
-		if o.Remake {
-			behind = o.Head
-		}
+		behind := left(o)
 		if !h.late(o) || behind >= far || most < int(min(begins, behind)) || !time.Now().Before(until) {
 			k.origin = o
 			break
@@ -188,7 +198,7 @@ func (h *Pages) refresh(ctx context.Context, k *kept) error {
 	}
 	o := k.origin
 	if !o.Made || o.Remake {
-		return errReading
+		return underway{Read: o.Head - left(o), All: o.Head}
 	}
 	hosts, reader, id, name := k.hosts, k.reader, k.id, k.name
 	*k = *newKept(id, name)

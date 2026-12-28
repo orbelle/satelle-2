@@ -560,6 +560,7 @@ func tileOf(body string) string {
 func TestAStateThatIsMissingDamagedOrOfAnotherFormIsMadeAgainByOneCopy(t *testing.T) {
 	t.Parallel()
 	events := grown(t, 600, 10, 100, time.Now())
+	none := fmt.Sprintf("So far 0 of the %d events", len(events))
 	for name, does := range map[string]struct {
 		harm, form string
 		unmet      bool
@@ -598,8 +599,8 @@ func TestAStateThatIsMissingDamagedOrOfAnotherFormIsMadeAgainByOneCopy(t *testin
 					if path == "/f/" {
 						continue
 					}
-					if body := c.page(i, path); !strings.Contains(body, isRead) {
-						t.Errorf("copy %d answers %s without the line that the factory is being read:\n%s", i, path, body)
+					if body := c.page(i, path); !strings.Contains(body, isRead) || !strings.Contains(body, none) {
+						t.Errorf("copy %d answers %s without the line that the factory is being read, and how far:\n%s", i, path, body)
 					}
 				}
 				if tile := tileOf(c.page(i, "/f/")); !strings.Contains(tile, isRead) {
@@ -623,6 +624,22 @@ func TestAStateThatIsMissingDamagedOrOfAnotherFormIsMadeAgainByOneCopy(t *testin
 				t.Errorf("the copies worked %v events into the new state, and there are %d", got, len(events))
 			}
 		})
+	}
+}
+
+func TestAPageThatSaysHowFarItsFactoryIsReadReadsNoEventOfTheLedger(t *testing.T) {
+	t.Parallel()
+	l := placed(t, grown(t, 600, 10, 100, time.Now()))
+	none := fmt.Sprintf("So far 0 of the %d events", len(l.events))
+	for _, path := range []string{"", "stories", "machines/schedule-x", "stories?q=12"} {
+		got := l.touches(func(*relay) {
+			if got := l.fetch("/f/north/"+path, ""); got.status != http.StatusOK || !strings.Contains(got.body, none) {
+				t.Errorf("/f/north/%s answers %d, and not how far the factory is read:\n%s", path, got.status, got.body)
+			}
+		})
+		if got["events"] >= 10 {
+			t.Errorf("/f/north/%s reads %d rows of the %d events", path, got["events"], len(l.events))
+		}
 	}
 }
 

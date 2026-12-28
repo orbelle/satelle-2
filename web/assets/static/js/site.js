@@ -866,10 +866,13 @@
       }
     }
 
-    // Rests once nobody has used the page for a minute.
+    // Rests once nobody has used the page for a minute. One that says how far its factory is read goes on.
     function watch() {
       clearTimeout(watcher);
       var left = used + idle - Date.now();
+      if (left <= 0 && main.querySelector('[data-reading]')) {
+        left = idle;
+      }
       if (left > 0) {
         watcher = setTimeout(watch, left);
       } else {
@@ -1036,7 +1039,12 @@
     }
 
     // The pause is counted from here, as a server may take long to fail.
+    // The page that was waited for may be at another address, to which only a load leads.
     function bad(error) {
+      if (error.message === 'out' && main.querySelector('[data-reading]') && !main.querySelector('form')) {
+        location.replace(link.href);
+        return '';
+      }
       began = Date.now();
       wait = Math.min(longest, wait * 2);
       if (error.message === 'out') {
