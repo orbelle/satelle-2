@@ -300,7 +300,11 @@ func (s *limited) under(quota string, p pace) {
 		stop()
 		s.calls.Wait()
 	})
+	starting := 0
 	every := func(first, pause time.Duration, more <-chan struct{}, call func(context.Context) error, what string, all *[]time.Duration) {
+		s.mu.Lock()
+		starting++
+		s.mu.Unlock()
 		s.calls.Go(func() {
 			select {
 			case <-time.After(first):
@@ -309,7 +313,7 @@ func (s *limited) under(quota string, p pace) {
 			}
 			next := time.NewTicker(pause)
 			defer next.Stop()
-			for {
+			for started := false; ; {
 				began := time.Now()
 				answered, end := context.WithTimeout(context.WithoutCancel(ctx), p.patience)
 				err := call(answered)
@@ -317,6 +321,10 @@ func (s *limited) under(quota string, p pace) {
 				s.mu.Lock()
 				if *all = append(*all, time.Since(began)); err != nil {
 					s.t.Errorf("%s was answered after %s with %v", what, time.Since(began), err)
+				}
+				if !started && len(more) == 0 {
+					started = true
+					starting--
 				}
 				s.mu.Unlock()
 				select {
@@ -358,10 +366,10 @@ func (s *limited) under(quota string, p pace) {
 		}
 		return nil
 	}, "GET /healthz", &s.health)
-	testutil.Until(s.t, 10*time.Millisecond, "every machine calls", func() bool {
+	testutil.Until(s.t, 10*time.Millisecond, "every machine has called, and called again for the notices it had", func() bool {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		return len(s.primes) >= len(s.machines) && len(s.health) != 0
+		return starting == 0
 	}, func() string { return "" })
 }
 
