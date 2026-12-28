@@ -169,7 +169,7 @@ func (h *Pages) refresh(ctx context.Context, k *kept) error {
 		if o.Remake {
 			behind = o.Head
 		}
-		if !h.late(o) || behind >= far || !time.Now().Before(until) {
+		if !h.late(o) || behind >= far || most < int(min(begins, behind)) || !time.Now().Before(until) {
 			k.origin = o
 			break
 		}
@@ -179,8 +179,11 @@ func (h *Pages) refresh(ctx context.Context, k *kept) error {
 		if err != nil {
 			return err
 		}
-		if took := time.Since(began); n != 0 && took > 0 {
-			most = max(1, min(batch, int(time.Duration(n)*time.Until(until)/(2*took))))
+		switch took := time.Since(began); {
+		case 0 < n && n < begins:
+			most = 0
+		case n != 0 && took > 0:
+			most = min(batch, int(time.Duration(n)*time.Until(until)/(2*took)))
 		}
 	}
 	o := k.origin
@@ -196,7 +199,7 @@ func (h *Pages) refresh(ctx context.Context, k *kept) error {
 			k.behind.why = o.Fault
 		}
 	}
-	if err := k.opens(o); err != nil {
+	if err := k.opens(o, o.Held); err != nil {
 		return err
 	}
 	k.peopled(h.source.Access(ctx, k.id))

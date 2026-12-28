@@ -3,8 +3,10 @@ package pages_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"html"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"regexp"
 	"strings"
@@ -295,5 +297,113 @@ func TestAStateWithADamagedRowIsMadeAgainByTheCountAndByAPage(t *testing.T) {
 	w.shows(listed+"/sto_5", "Untouched haiku", "step :binned")
 	if w.source.read != all {
 		t.Errorf("after a page met a damaged row %d events were worked in, and not all %d", w.source.read, all)
+	}
+}
+
+const openOnes = 40
+
+func manyOpen(t *testing.T) *world {
+	t.Helper()
+	w := newWorld(t)
+	for i := range openOnes {
+		w.create(fmt.Sprintf("sto_%d", i), engine.Created{Title: "Ode"})
+	}
+	w.must(w.source.settled(t.Context()))
+	return w
+}
+
+func (w *world) news(n int) {
+	w.t.Helper()
+	for i := range n {
+		w.must(w.book.Describe("sto_1", fmt.Sprintf("verse-%d", i), nil, patron))
+	}
+}
+
+func (w *world) once(path string) (body string, worked, readings int) {
+	w.t.Helper()
+	read, before := w.source.read, w.source.held.items.readings(openOnes)
+	rec := httptest.NewRecorder()
+	w.handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+	if rec.Code != http.StatusOK {
+		w.t.Fatalf("%s answers %d:\n%s", path, rec.Code, rec.Body)
+	}
+	const toShowThePage = 1
+	return words(rec.Body.String()), w.source.read - read, w.source.held.items.readings(openOnes) - before - toShowThePage
+}
+
+func TestASlowMachineReadsTheOpenStoriesOnceForEach100NewEvents(t *testing.T) {
+	for _, c := range []struct {
+		events, pages int
+		takes         time.Duration
+	}{{1200, 2, time.Millisecond}, {1200, 12, 4 * time.Millisecond}, {1200, 12, 9 * time.Millisecond}, {160, 1, 4 * time.Millisecond}} {
+		t.Run(fmt.Sprintf("%d events of %s", c.events, c.takes), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				w := manyOpen(t)
+				if _, worked, readings := w.once(listed); worked != 0 || readings != 0 {
+					t.Fatalf("a page with nothing new works %d events in and reads the open stories %d times more than once", worked, readings)
+				}
+				w.news(c.events)
+				w.source.takes = c.takes
+				head := len(w.source.events["fac_1"])
+				left, pages := c.events, 0
+				for ; left > 0 && pages < c.events; pages++ {
+					began := time.Now()
+					body, worked, readings := w.once(listed)
+					if ended := time.Now(); ended.After(began.Add(time.Second)) {
+						t.Errorf("page %d began at %s and ended at %s", pages+1, began, ended)
+					}
+					if most := (worked + 99) / 100; readings > most {
+						t.Errorf("page %d works %d events in with %d readings of the open stories, and may take %d", pages+1, worked, readings, most)
+					}
+					left -= worked
+					says := fmt.Sprintf("This page is behind: the events from %d on are still being read.", head-left+1)
+					if behind := strings.Contains(body, "This page is behind"); behind != (left != 0) || behind && !strings.Contains(body, says) {
+						t.Errorf("with %d events left page %d does not say so:\n%s", left, pages+1, body)
+					}
+				}
+				if left != 0 || pages != c.pages {
+					t.Errorf("%d pages leave %d events, and %d pages leave none", pages, left, c.pages)
+				}
+				time.Sleep(time.Hour)
+			})
+		})
+	}
+}
+
+func TestAPageReachesAnEventThatCannotBeReadWithOneReadingOfTheOpenStories(t *testing.T) {
+	t.Parallel()
+	w := manyOpen(t)
+	w.news(59)
+	events := w.source.events["fac_1"]
+	bad := events[len(events)-1]
+	bad.Evidence = "{"
+	w.source.events["fac_1"] = ledger.Append(events, bad)
+	body, worked, readings := w.once(listed + "/sto_1")
+	if worked != 59 || readings != 1 {
+		t.Errorf("%d events are worked in with %d readings of the open stories, and not 59 with one", worked, readings)
+	}
+	w.has("the page before the event", body, "category :verse-58", fmt.Sprintf("This page is behind: event %d cannot be read", len(events)+1))
+}
+
+func TestAnEventThatArrivesWhileAPageReadsIsLeftToTheNextPage(t *testing.T) {
+	t.Parallel()
+	w := manyOpen(t)
+	arrives := site
+	arrived := false
+	arrives.Folded = func(int) {
+		if !arrived {
+			arrived = true
+			w.must(w.book.Describe("sto_1", "prose", nil, patron))
+		}
+	}
+	w.serve(arrives)
+	w.news(1)
+	body, worked, readings := w.once(listed + "/sto_1")
+	if worked != 1 || readings != 1 {
+		t.Errorf("%d events are worked in with %d readings of the open stories, and not one with one", worked, readings)
+	}
+	w.has("the first page", body, "category :verse-0", fmt.Sprintf("This page is behind: the events from %d on are still being read.", len(w.source.events["fac_1"])))
+	if body, _, _ = w.once(listed + "/sto_1"); !strings.Contains(body, "category :prose") || strings.Contains(body, "This page is behind") {
+		t.Errorf("the next page does not show the event:\n%s", body)
 	}
 }

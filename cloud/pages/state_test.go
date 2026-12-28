@@ -10,6 +10,7 @@ import (
 	"log"
 	"os"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -65,11 +66,42 @@ type held struct {
 	names   map[int64]string
 	events  map[string][]ledger.Event
 	pages   *pages.Pages
+	items   itemRows
+}
+
+type itemRows struct {
+	mu   sync.Mutex
+	rows []int
+}
+
+type statementKey struct{}
+
+func (*itemRows) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	return context.WithValue(ctx, statementKey{}, data.SQL)
+}
+
+func (i *itemRows) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryEndData) {
+	if statement, _ := ctx.Value(statementKey{}).(string); strings.Contains(statement, "FROM cloud.state_items") {
+		i.mu.Lock()
+		defer i.mu.Unlock()
+		i.rows = append(i.rows, int(data.CommandTag.RowsAffected()))
+	}
+}
+
+func (i *itemRows) readings(stories int) (n int) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	for _, rows := range i.rows {
+		if rows >= stories {
+			n++
+		}
+	}
+	return n
 }
 
 func (s *source) opens(t testing.TB) {
 	t.Helper()
-	server, err := kept.OpenServer(context.Background(), database.Setup(cloudtest.Ann), nil, log.New(io.Discard, "", 0))
+	server, err := kept.OpenServer(context.Background(), database.Setup(cloudtest.Ann), &s.held.items, log.New(io.Discard, "", 0))
 	if err != nil {
 		t.Fatal(err)
 	}
