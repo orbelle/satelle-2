@@ -16,6 +16,7 @@ import (
 const ignored = "/runtime/"
 
 type Started struct {
+	Top     string
 	Source  string
 	Commit  string
 	Missing []string
@@ -76,7 +77,7 @@ func InitFrom(ctx context.Context, root, from, revision string) (Started, error)
 	if err != nil {
 		missing = append(missing, strings.Split(err.Error(), "\n")...)
 	}
-	return Started{Source: from, Commit: commit, Missing: missing}, nil
+	return Started{Top: s.top, Source: from, Commit: commit, Missing: missing}, nil
 }
 
 func located(root, from string) (string, error) {

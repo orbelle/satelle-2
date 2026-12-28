@@ -28,7 +28,9 @@ satelle status --json
 
 `init` writes `.satelle/satelle.toml` and `.satelle/.gitignore`, and no
 workflow: a factory writes its own under `.satelle/`, commits it and applies
-it. `story new` raises a story from a TOML file and `serve` does the work.
+it. It also has each session of Claude Code told of the factory, in
+`.claude/settings.json`, which is committed too. `story new` raises a story
+from a TOML file and `serve` does the work.
 The ledger is in `.satelle/runtime/`, which Git ignores. `satelle help`
 lists every command. `satelle` without a command, in a terminal, shows the
 factory on one screen until `q` ends it, and changes nothing.

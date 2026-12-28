@@ -22,7 +22,8 @@ var usage = `satelle COMMAND
 
   init [--from SOURCE [--revision REVISION]]
                                     make this git repository a factory; --from starts it with the committed
-                                    .satelle folder of another one, a folder or a git address
+                                    .satelle folder of another one, a folder or a git address;
+                                    it also does "install brief" for each agent program that has it
   check [DIR]                       check the .satelle folder of DIR, and change nothing;
                                     in a factory or the worktree of a story it also names each open item that would
                                     lose an agent or repository it still needs;
