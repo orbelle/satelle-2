@@ -63,6 +63,15 @@ func TestAnOperatorSetsShowsAndTakesBackASettingWithOneCommand(t *testing.T) {
 	w.ok("setting", "max_stories=", "--machine", machine, "it is hot too")
 	unusual("max_stories=2")
 	w.refused("is not set, so there is nothing to take back", "setting", "max_stories=", "--machine", machine, "again")
+	w.refused(`max_stories cannot be "0"`, "setting", "max_stories=0", "nothing anywhere")
+	w.ok("setting", "max_stories=0", "--machine", machine, "it is to be removed")
+	shows("max_stories on "+quoted+" 0 by "+u.Username+" at .*: it is to be removed", "--machine", machine)
+	unusual("max_stories=2", "max_stories=0 "+machine)
+	if text := w.ok("status"); !strings.Contains(text, "\nmax_stories 0, takes nothing new\n") || strings.Contains(text, "items at once") {
+		t.Errorf("status of a machine that takes nothing new says\n%s", text)
+	}
+	w.ok("setting", "max_stories=", "--machine", machine, "it stays")
+	unusual("max_stories=2")
 	w.ok("setting", "max_stories=9", "as usual")
 	unusual()
 

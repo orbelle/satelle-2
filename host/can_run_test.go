@@ -119,7 +119,7 @@ func TestThePrimeDoesWhatOnlyItMayDoWhateverItsRolesAre(t *testing.T) {
 func primeDoesItsOwn(t *testing.T, table, leaves string, roles map[string]string, beside []string) {
 	t.Helper()
 	w := newSmall(t)
-	machines := "max_stories = 9\n"
+	machines := "max_stories = 9\n[machines.nut]\nalias = \"n\"\n"
 	if leaves != "" {
 		machines += fmt.Sprintf("[machines.%q.leaves]\n%s[machines.nut.leaves]\n%s", w.fullName(), leaves, leaves)
 	}
@@ -154,6 +154,24 @@ func primeDoesItsOwn(t *testing.T, table, leaves string, roles map[string]string
 		for what, a := range ordinary {
 			w.goes(what+" beside another machine with "+role, a, "host 2", "")
 		}
+	}
+
+	w.begun.CanRun = nil
+	w.role.know(nil)
+	w.sets(hostname(), "max_stories=0")
+	w.sets("nut", "max_stories=0")
+	for what, a := range only {
+		w.goes(what+" alone with nothing new", a, w.me(), "")
+	}
+	for what, a := range ordinary {
+		w.goes(what+" alone with nothing new", a, "", nothingNew)
+	}
+	w.joinedBy(map[string]offer{"attic": {Items: 9, CanRun: beside}})
+	for what, a := range only {
+		w.goes(what+" beside another machine with nothing new", a, "host 1", "")
+	}
+	for what, a := range ordinary {
+		w.goes(what+" beside another machine with nothing new", a, "host 2", "")
 	}
 }
 

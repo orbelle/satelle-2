@@ -134,6 +134,9 @@ func together(has map[string]map[string][]engine.Action) map[string]bool {
 
 func (f *Factory) paced(c Config, a engine.Action) string {
 	why, _ := f.pacedBy(c, a)
+	if why != "" && c.Parallel.Limit == 0 {
+		why += f.resting(f.inForce(c), a)
+	}
 	return why
 }
 
@@ -161,6 +164,8 @@ func (f *Factory) parallel(c Config) engine.Parallel {
 		switch {
 		case h.This:
 			p.Limit += adds(c.Machine.Most, f.number(c), f.me())
+		case f.takesNothing(r, h):
+			p.Limit += adds(0, 0, h.Worker())
 		case o.Load != nil:
 			p.Limit += adds(r.Most(h.Machine, h.MaxStories()), o.Load.Number, h.Worker())
 		default:
@@ -228,7 +233,7 @@ func (f *Factory) capacity(c Config) (number int, why string) {
 		adds("this machine", f.me(), takes, most, f.loaded())
 		return number, whys[0]
 	}
-	hosts := f.role.known()
+	hosts, r := f.role.known(), f.inForce(c)
 	for _, h := range hosts {
 		name, who := cloud.Short(h.Worker(), hosts), h.Worker()
 		if h.This && !h.TakesNone() {
@@ -237,7 +242,7 @@ func (f *Factory) capacity(c Config) (number int, why string) {
 			continue
 		}
 		o, ok := offered(h)
-		if !ok || !h.Serves || h.TakesNone() || h.Cannot() != "" {
+		if !ok || !h.Serves || h.TakesNone() || h.Cannot() != "" || f.takesNothing(r, h) {
 			if works := len(has[who]); works != 0 {
 				whys = append(whys, fmt.Sprintf("%s takes nothing new and works on %d", name, works))
 			}

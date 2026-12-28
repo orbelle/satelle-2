@@ -103,8 +103,12 @@ func (f *Factory) saidOf(hosts []cloud.Host) map[string]said {
 
 func (c Config) with(r engine.Running, machine string, says said) (Config, error) {
 	r = c.fills(r)
-	most, _ := r.Stories(machine, says.stories)
-	c.Machine.Most, c.Machine.Dynamic = r.Most(machine, says.stories), most == engine.Dynamic
+	places := r
+	if r.TakesNothing(machine) {
+		places = r.With([]engine.RunningChange{{Key: engine.RunningMax, Machine: machine}}, "", time.Time{}, "")
+	}
+	most, _ := places.Stories(machine, says.stories)
+	c.Machine.Most, c.Machine.Dynamic = places.Most(machine, says.stories), most == engine.Dynamic
 	c.Machine.Type, _ = r.Type(machine, says.kind)
 	c.Machine.Limits = limitsOf(c.Machine.Type)
 	paced, whole := c.Parallel != nil, engine.Parallel{}

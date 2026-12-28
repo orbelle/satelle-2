@@ -86,6 +86,9 @@ type Stories struct {
 
 func (s Stories) String() string {
 	text := engine.RunningMax + " " + engine.StoriesSaid(s.Max, s.UpTo)
+	if s.Max == 0 {
+		return text + ", takes nothing new"
+	}
 	if s.Now != 0 {
 		text += fmt.Sprintf(", %d in force", s.Now)
 	}
@@ -96,7 +99,7 @@ func (f *Factory) storiesOf(c Config, r engine.Running, h cloud.Host) (s Stories
 	s.Max, s.UpTo = r.Stories(h.Machine, f.saidBy(h).stories)
 	o, _ := offered(h)
 	switch {
-	case h.Gone || !h.Serves || h.TakesNone() || h.Cannot() != "":
+	case h.Gone || !h.Serves || h.TakesNone() || h.Cannot() != "" || s.Max == 0:
 	case h.This:
 		s.Now, _ = f.allows(c)
 	case o.Load != nil:
@@ -295,6 +298,10 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 	}
 	s := Status{Name: c.Name, Applied: source, Newer: f.newer(ctx, source), Serving: serving, Items: c.Machine.Most,
 		Runs: []Line{}, Places: []Line{}, Waits: []Line{}, Person: []Line{}, Orchestrator: []Line{}, OnHold: []Line{}, Queues: []Line{}, Load: []Load{}, Agents: agents, Machine: load, Joined: joined, Unread: unread}
+	running := f.inForce(c)
+	if f.takesNothing(running, cloud.Host{This: true}) {
+		s.Items = 0
+	}
 	s.Unheard = slices.DeleteFunc(said.Kept, func(u Unheard) bool { return !u.Until.After(time.Now()) })
 	if after := c.Session.GoneAfter; after != nil {
 		heard, err := f.lastSession(f.role.known())
@@ -330,7 +337,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 	there, gone := f.fleet(joined)
 	serve := f.there(serving)
 	var named []string
-	running, saidThere := f.inForce(c), f.saidOf(machines)
+	saidThere := f.saidOf(machines)
 	var parallel engine.Parallel
 	if c.Parallel != nil {
 		parallel = f.parallel(c)
@@ -480,7 +487,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		default:
 			room, full = f.obstacle(ctx, a)
 			if a.Kind == engine.KindCheck {
-				answers[pieceOf(a)] = cmp.Or(f.lacksRole(a, cloud.Host{This: true}, true), f.leavesTo(a, cloud.Host{This: true}), f.checkHolds())
+				answers[pieceOf(a)] = cmp.Or(f.rests(running, cloud.Host{This: true}, a), f.lacksRole(a, cloud.Host{This: true}, true), f.leavesTo(a, cloud.Host{This: true}), f.checkHolds())
 			}
 			if room == "" && serving && a.Works() && a.Gate == "" {
 				if room, err = f.lapsed(a.Item); err != nil {
@@ -489,6 +496,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 			}
 		}
 		if why := f.withoutRole(a, serving); why != "" && s.Replaced == "" && prime && (lacks == nil || f.role.many()) {
+			why += f.resting(running, a)
 			room, full = why, false
 			if a.Kind == engine.KindCheck {
 				answers[pieceOf(a)] = why
@@ -731,6 +739,13 @@ func (f *Factory) obstacle(ctx context.Context, a engine.Action) (why string, fu
 	if !a.Works() {
 		return "", false
 	}
+	c, err := f.Config(ctx)
+	if err != nil {
+		return err.Error(), false
+	}
+	if why := f.rests(f.inForce(c), cloud.Host{This: true}, a); why != "" {
+		return why, false
+	}
 	if a.Kind == engine.KindAgent || a.Kind == engine.KindCold {
 		who, err := f.author(ctx, a)
 		var waits engine.Waits
@@ -738,10 +753,6 @@ func (f *Factory) obstacle(ctx context.Context, a engine.Action) (why string, fu
 			return waits.Error(), false
 		}
 		a.Agent = who.Agent
-	}
-	c, err := f.Config(ctx)
-	if err != nil {
-		return err.Error(), false
 	}
 	if why := f.checkHolds(); why != "" {
 		return why, false

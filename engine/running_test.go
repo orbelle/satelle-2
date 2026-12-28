@@ -116,6 +116,9 @@ func TestTheSettingOfAMachineMovesWithinTheNumberOfItsFile(t *testing.T) {
 		{file{"": 4, "nut": -1}, "8", "", "", 8, 0, 8},
 		{file{"": 4, "nut": -1}, "", "", "", -1, 0, 0},
 		{file{"home": 2}, "", "", "", -1, 0, 0},
+		{nil, "0", "2", "", 0, 0, 0},
+		{file{"": 4, "nut": 9}, "0", "", "", 0, 0, 0},
+		{file{"": 4}, "0", "3", "5", 0, 0, 0},
 	} {
 		r := Running{Written: c.file}.With([]RunningChange{{Key: RunningMax, Machine: "nut", To: c.own}, {Key: RunningMax, To: c.all}, {Key: RunningLimit, To: c.limit}}, "ann", time.Now(), "why")
 		if max, upTo := r.Stories("nut", 0); max != c.max || upTo != c.upTo || r.Most("nut", 0) != c.most {
@@ -182,6 +185,28 @@ func TestMaxStoriesAboveTheNumberOfTheFileIsRefused(t *testing.T) {
 		w.must(to("nut", value))
 	}
 	w.must(to("", "6"))
+}
+
+func TestZeroStoriesAreForOneMachineAndNotForAll(t *testing.T) {
+	t.Parallel()
+	for machine, says := range map[string]string{"": "-1 or a whole number of at least 1", "nut": "-1, 0 for nothing new, or a whole number of at least 1"} {
+		for value, good := range map[string]bool{"0": machine != "", "-1": true, "1": true, "-2": false, "1.5": false} {
+			got, err := PlainRunning([]RunningChange{{Key: RunningMax, To: value}}, machine)
+			if !good {
+				if want := `max_stories cannot be "` + value + `": it is ` + says; err == nil || err.Error() != want {
+					t.Errorf("%q on %q: %v", value, machine, err)
+				}
+				continue
+			}
+			if err != nil || got[0] != (RunningChange{Key: RunningMax, Machine: machine, To: value}) {
+				t.Errorf("%q on %q gives %+v: %v", value, machine, got, err)
+			}
+			r := Running{}.With(got, "ann", time.Now(), "why")
+			if r.TakesNothing("nut") != (value == "0") || r.TakesNothing("home") {
+				t.Errorf("with %q on %q nut takes nothing: %t, and home: %t", value, machine, r.TakesNothing("nut"), r.TakesNothing("home"))
+			}
+		}
+	}
 }
 
 func TestAMachineTypeIsDedicatedOrBalancedAndNothingElse(t *testing.T) {

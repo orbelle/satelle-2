@@ -148,6 +148,10 @@ func TestStatusNamesTheRoleThatNoMachineThereCanRun(t *testing.T) {
 	if s := says("a machine alone", nobodyCan); s.CanRun == nil || !slices.Equal(s.CanRun.Roles, []string{"worker"}) {
 		t.Errorf("a machine alone can run %+v", s.CanRun)
 	}
+	w.sets(name, "max_stories=0")
+	says("a machine alone that takes nothing new", map[string][]string{"sto_one": {tester + "gate one; " + nothingNew}, "sto_two": {builder + "gate two; " + nothingNew},
+		"sto_asked": {outside + ", and nobody looks for it: " + tester + "gate asked; " + nothingNew}, "sto_plain": {nothingNew}})
+	w.sets(name, "max_stories=")
 	among := func(prime bool, roles ...string) {
 		t.Helper()
 		why := map[string]string{"sto_one": "no place", "sto_two": "no place", "sto_asked": "no place", "sto_plain": "no place"}
@@ -164,6 +168,10 @@ func TestStatusNamesTheRoleThatNoMachineThereCanRun(t *testing.T) {
 	if s := says("one that stands by", nobodyCan); !slices.Equal(s.Joined.CanRun[1].Roles, []string{"worker"}) || !slices.Equal(s.Joined.CanRun[2].Roles, []string{engine.Orchestrator}) {
 		t.Errorf("the machines can run %+v", s.Joined.CanRun)
 	}
+	w.sets("box", "max_stories=0")
+	says("beside one that takes nothing new", map[string][]string{"sto_one": {tester + "gate one; m3: " + nothingNew}, "sto_two": {builder + "gate two; m3: " + nothingNew},
+		"sto_asked": {outside + ", and nobody looks for it: " + tester + "gate asked; m3: " + nothingNew}, "sto_plain": {"no place"}})
+	w.sets("box", "max_stories=")
 	among(true, "tester", "testr")
 	const nobodyWorks = "waits for a machine that can run worker: the work of the step"
 	nobodyCan["sto_plain"] = []string{nobodyWorks}
@@ -307,6 +315,46 @@ func TestStatusHasTheMaxStoriesOfEveryMachineAndTheNumberInForce(t *testing.T) {
 	if !slices.ContainsFunc(s.Settings, func(s Setting) bool { return s.Machine == "box" && s.Value == "-1" }) {
 		t.Errorf("a setting that differs from what the machine said is not among %+v", s.Settings)
 	}
+	w.sets("desk", "max_stories=0")
+	s, err = w.Status(t.Context())
+	must(t, err)
+	if got := s.Joined.Stories[5]; got != (Stories{}) {
+		t.Errorf("a machine that takes nothing new has %+v", got)
+	}
+}
+
+func TestAMachineAloneThatTakesNothingNewSaysSoOfEachItemThatWaits(t *testing.T) {
+	t.Parallel()
+	w := withAgents(t)
+	const last = "pass = \"last\"\n[steps.last]\nend = true\n"
+	w.put(map[string]string{
+		"workflows/written.toml": "name = \"written\"\nstart = \"first\"\n[steps.first]\nagent = \"writer\"\nskill = \"write-article\"\n" + last,
+		"workflows/asked.toml":   "name = \"asked\"\nstart = \"first\"\n[steps.first]\ngates = [\"asked\"]\n" + last,
+		"workflows/rules.toml":   "[gates.asked]\nask = \"small\"\nanswer = \"small\"\n" + onlyRule})
+	for id, workflow := range map[string]string{"sto_command": "small", "sto_agent": "written", "sto_asked": "asked"} {
+		must(t, w.Book.Create(id, engine.Created{Title: id, Repository: "child", Workflow: workflow}, ann))
+		_, err := w.made(t.Context(), id)
+		must(t, err)
+		w.recorded(id)
+	}
+	ask := w.begin("sto_asked", worker)
+	must(t, w.Book.Finish(ask.Answer(engine.Passed, ""), satelle))
+	limit := engine.Limit{Account: engine.Account{Agent: "writer", Program: "claude", Model: "writer-model"}, Until: time.Now().Add(time.Hour)}
+	w.Book.View(func(_ engine.Applied, state engine.State) { state.Limits[limit.Account] = limit })
+	says := func(when string, want map[string]string) {
+		t.Helper()
+		s, err := w.Status(t.Context())
+		must(t, err)
+		for id, what := range want {
+			if !slices.ContainsFunc(s.Waits, func(l Line) bool { return l.Item == id && strings.HasPrefix(l.What, what) }) {
+				t.Errorf("%s %s does not wait with %q: %+v", when, id, what, s.Waits)
+			}
+		}
+	}
+	w.sets(hostname(), "max_stories=0")
+	says("with nothing new", map[string]string{"sto_command": nothingNew, "sto_agent": nothingNew, "sto_asked": "gate asked waits for an answer from outside, and nobody looks for it: " + nothingNew})
+	w.sets(hostname(), "max_stories=")
+	says("given work again", map[string]string{"sto_command": "is due, and serve is not running", "sto_agent": "agent writer is at its limit until "})
 }
 
 func TestStatusHasTheTypeOfEveryMachine(t *testing.T) {
