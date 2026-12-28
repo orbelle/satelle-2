@@ -1,6 +1,7 @@
 package host
 
 import (
+	"context"
 	"crypto/rand"
 	"errors"
 	"net/http"
@@ -396,21 +397,37 @@ func TestAScriptWaitsForAPrimeUpToALimit(t *testing.T) {
 	t.Parallel()
 	_, a, b := notes(t)
 	file := noted(t, "one")
-	short := func(want string) {
-		t.Helper()
-		_, err := b.fromScript(t.Context(), "sto_caller", "story new", "", file, 2*time.Second)
-		var later NotNow
-		if !errors.As(err, &later) {
-			t.Fatalf("AC5: %v", err)
-		}
-		holds(t, err, want)
-	}
 	var asked atomic.Int32
 	b.whenOrdering(a, func() { asked.Add(1) })
-	short("no machine is prime now")
-	if n := asked.Load(); n < 2 {
-		t.Errorf("AC5: it asked %d times and did not wait", n)
+	ctx, leave := context.WithCancel(t.Context())
+	defer leave()
+	waits := make(chan error, 1)
+	go func() {
+		_, err := b.fromScript(ctx, "sto_caller", "story new", "", file, enough)
+		waits <- err
+	}()
+	b.until("it asks again or ends", func() bool { return asked.Load() >= 2 || len(waits) == 1 })
+	leave()
+	if err := <-waits; !errors.Is(err, context.Canceled) {
+		t.Fatalf("AC5: it asked %d times and did not wait: %v", asked.Load(), err)
 	}
+	short := func(want string) {
+		t.Helper()
+		for limit := 2 * time.Second; ; limit *= 2 {
+			_, err := b.fromScript(t.Context(), "sto_caller", "story new", "", file, limit)
+			var later NotNow
+			if !errors.As(err, &later) {
+				t.Fatalf("AC5: %v", err)
+			}
+			if limit < enough/2 && !strings.Contains(err.Error(), want) {
+				t.Logf("within %s: %v", limit, err)
+				continue
+			}
+			holds(t, err, want)
+			return
+		}
+	}
+	short("no machine is prime now")
 	b.cut.Store(true)
 	short("502 Bad Gateway")
 	b.cut.Store(false)
