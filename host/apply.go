@@ -32,7 +32,11 @@ func (f *Factory) Apply(ctx context.Context, by Caller, x Exception) (Applying, 
 	how := engine.Brought{As: x.As, Reason: veil(x.Reason), Item: x.Story}
 	if by.IsScript() && by.Proven {
 		how.Item = by.Item
-		if done := f.broughtBy(by.Item); done != "" && x.As == "" {
+		done, err := f.Book.BroughtBy(by.Item)
+		if err != nil {
+			return Applying{}, err
+		}
+		if done != "" && x.As == "" {
 			return Applying{Commit: done, Already: true}, nil
 		}
 	}

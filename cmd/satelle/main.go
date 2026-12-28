@@ -348,11 +348,15 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	if name == "doctor" {
 		return c.doctor(root)
 	}
-	open := host.Open
-	if slices.Contains(onlyRead, name) {
-		open = func(root string) (*host.Factory, error) { return host.Read(root, form()) }
+	var f *host.Factory
+	switch {
+	case slices.Contains(onlyRead, name):
+		f, err = host.Read(root, form())
+	case slices.Contains(wholeLedger, name):
+		f, err = host.Open(root)
+	default:
+		f, err = host.Record(root, form())
 	}
-	f, err := open(root)
 	if err != nil {
 		return err
 	}
@@ -466,6 +470,8 @@ var outside = map[string]func(call, string) error{
 }
 
 var onlyRead = []string{"story ls", "story show", "status", "log", "attachment"}
+
+var wholeLedger = []string{"serve", "join"}
 
 type command struct {
 	least, most int

@@ -532,15 +532,14 @@ func (c call) move(f *host.Factory) error {
 	if err != nil {
 		return err
 	}
-	for _, it := range f.Items() {
-		if it.ID != id {
-			continue
-		}
-		if it.Request != nil {
-			c.say("%s asks to go to %s, and the gates of that route are judged first", id, it.Request.To)
-		} else {
-			c.say("%s is at %s", id, it.Step)
-		}
+	it, _, err := f.Book.Item(id)
+	switch {
+	case err != nil:
+		return err
+	case it.Request != nil:
+		c.say("%s asks to go to %s, and the gates of that route are judged first", id, it.Request.To)
+	default:
+		c.say("%s is at %s", id, it.Step)
 	}
 	return nil
 }

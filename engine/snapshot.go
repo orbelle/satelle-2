@@ -18,6 +18,7 @@ type Shelf interface {
 	Row(id string) (data []byte, found bool, err error)
 	Item(id string) ([]byte, error)
 	Set(version string) ([]byte, error)
+	Act(act string) (subject string, sequence uint64, found bool, err error)
 }
 
 type ShelfRow struct {
@@ -32,6 +33,13 @@ type Kept struct {
 	Rest     []byte
 	Items    []KeptItem
 	Sets     map[string][]byte
+	Acts     []KeptAct
+}
+
+type KeptAct struct {
+	Act      string
+	Subject  string
+	Sequence uint64
 }
 
 type KeptItem struct {
@@ -118,6 +126,21 @@ func (b *Book) load() error {
 func (b *Book) anew() error {
 	b.shelf, b.f = nil, newFolder()
 	return b.sync()
+}
+
+func (b *Book) soundly(do func()) error {
+	if err := b.sync(); err != nil {
+		return err
+	}
+	do()
+	if b.f.fault == nil {
+		return nil
+	}
+	if err := b.anew(); err != nil {
+		return err
+	}
+	do()
+	return nil
 }
 
 func unshelve(shelf Shelf) (*folder, error) {
@@ -350,13 +373,9 @@ func (b *Book) Keep() (*Kept, error) {
 		return nil, err
 	}
 	f := b.f
-	r := rest{Applied: Applied{Current: f.applied.Current, Brought: map[string]Brought{}, Members: f.applied.Members, Out: f.applied.Out, Maker: f.applied.Maker, Running: f.applied.Running},
+	r := rest{Applied: Applied{Current: f.applied.Current, Brought: f.applied.Brought, Members: f.applied.Members, Out: f.applied.Out, Maker: f.applied.Maker, Running: f.applied.Running},
 		State: f.state, At: f.at, Called: slices.Sorted(maps.Keys(f.called)), Placed: slices.Sorted(maps.Keys(f.placed))}
-	if how, ok := f.applied.Brought[f.applied.Current]; ok {
-		r.Applied.Brought[f.applied.Current] = how
-	}
 	r.State.Items, r.State.Order, r.State.Ends, r.State.Ran, r.State.landings = nil, nil, nil, nil, nil
-	r.State.strays = slices.DeleteFunc(slices.Clone(f.state.strays), func(s Stray) bool { return s.Said })
 	k := &Kept{Sequence: f.head.Sequence, Hash: f.head.Hash, Sets: map[string][]byte{}}
 	var err error
 	if k.Rest, err = whole.Write(r); err != nil {
@@ -387,6 +406,9 @@ func (b *Book) Keep() (*Kept, error) {
 			return nil, err
 		}
 	}
+	for act, m := range f.acts {
+		k.Acts = append(k.Acts, KeptAct{act, m.subject, m.sequence})
+	}
 	return k, nil
 }
 
@@ -396,15 +418,20 @@ func (it *Item) row() Item {
 		From: it.From, Stories: it.Stories, Process: it.Process, Last: Action{Step: it.Last.Step, Cause: it.Last.Cause, Reason: it.Last.Reason},
 		Entered: it.Entered, EnteredBy: it.EnteredBy, Fresh: Fresh{At: it.Fresh.At}, place: it.place, end: it.end,
 		Tries: map[string]int{}, Results: map[string]Outcome{}, Failures: map[string]int{}, Open: map[string]Attempt{}}
-	if it.New() != 0 {
-		for _, m := range it.Messages {
-			s.Messages = append(s.Messages, Message{ID: m.ID, Direction: m.Direction, From: m.From, Way: m.Way, At: m.At})
-		}
+	for _, m := range it.Messages {
+		s.Messages = append(s.Messages, Message{ID: m.ID, Direction: m.Direction, From: m.From, Way: m.Way, At: m.At, State: m.State, Given: m.Given})
 	}
 	for _, w := range it.Wishes {
-		if w.State == WishOpen {
-			s.Wishes = append(s.Wishes, w)
+		if w.State != WishOpen {
+			w = Wish{ID: w.ID, State: w.State}
 		}
+		s.Wishes = append(s.Wishes, w)
+	}
+	for _, g := range it.Given {
+		s.Given = append(s.Given, GivenAnswer{Event: g.Event})
+	}
+	for _, q := range it.Closed {
+		s.Closed = append(s.Closed, ClosedQuestion{ID: q.ID})
 	}
 	for _, w := range it.Entries {
 		s.Entries = append(s.Entries, Written{ID: w.ID})

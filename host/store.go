@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"slices"
 	"time"
 
 	"modernc.org/sqlite"
@@ -92,6 +93,15 @@ const ofSubject = "SELECT event FROM events WHERE json_extract(event, '$.Subject
 func (s *Store) about(id string) ([]ledger.Event, error) { return s.query(ofSubject, id) }
 
 func (s *Store) born(id string) (ledger.Event, error) { return s.single(ofSubject+" LIMIT 1", id) }
+
+func (s *Store) Following(event uint64) ([]ledger.Event, error) {
+	e, err := s.one(event - 1)
+	if err != nil || e.Subject == "" {
+		return []ledger.Event{e}, err
+	}
+	events, err := s.about(e.Subject)
+	return slices.DeleteFunc(events, func(o ledger.Event) bool { return o.Sequence < event }), err
+}
 
 func (s *Store) single(text string, args ...any) (e ledger.Event, err error) {
 	events, err := s.query(text, args...)

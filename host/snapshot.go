@@ -23,6 +23,7 @@ CREATE TABLE IF NOT EXISTS head (form TEXT NOT NULL, sequence INTEGER NOT NULL, 
 CREATE TABLE IF NOT EXISTS items (place INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, small INTEGER NOT NULL, row BLOB NOT NULL) STRICT;
 CREATE TABLE IF NOT EXISTS bodies (id TEXT PRIMARY KEY, whole BLOB NOT NULL) STRICT;
 CREATE TABLE IF NOT EXISTS sets (version TEXT PRIMARY KEY, whole BLOB NOT NULL) STRICT;
+CREATE TABLE IF NOT EXISTS acts (act TEXT PRIMARY KEY, subject TEXT NOT NULL, sequence INTEGER NOT NULL) STRICT;
 `
 
 const noTables = `
@@ -30,6 +31,7 @@ DROP TABLE IF EXISTS head;
 DROP TABLE IF EXISTS items;
 DROP TABLE IF EXISTS bodies;
 DROP TABLE IF EXISTS sets;
+DROP TABLE IF EXISTS acts;
 `
 
 var errOnlyReads = errors.New("this command only reads, and records nothing")
@@ -65,18 +67,26 @@ type keptAside struct {
 }
 
 func Read(root, form string) (*Factory, error) {
+	return fromKept(root, form, func(s *Store) engine.Store { return noWrites{s} })
+}
+
+func Record(root, form string) (*Factory, error) {
+	return fromKept(root, form, func(s *Store) engine.Store { return s })
+}
+
+func fromKept(root, form string, through func(*Store) engine.Store) (*Factory, error) {
 	return open(root, func(f *Factory, host string) (err error) {
 		f.reads = &snapshot{form: form}
 		if s, err := openShelf(f.runtime(stateFile)); err == nil {
 			f.reads.found = s.stateHead
 			if s.form == form && f.store.holds(s.sequence, s.hash) && f.asidesFrom(s) == nil {
 				f.reads.shelf = s
-				f.Book, err = engine.Restore(noWrites{f.store}, s, host, time.Now)
+				f.Book, err = engine.Restore(through(f.store), s, host, time.Now)
 				return err
 			}
 			s.close()
 		}
-		f.Book, err = engine.Open(noWrites{f.store}, host, time.Now)
+		f.Book, err = engine.Open(through(f.store), host, time.Now)
 		return err
 	})
 }
@@ -132,6 +142,14 @@ func (s *stateShelf) Item(id string) ([]byte, error) {
 
 func (s *stateShelf) Set(version string) ([]byte, error) {
 	return s.one("SELECT whole FROM sets WHERE version = ?", version)
+}
+
+func (s *stateShelf) Act(act string) (subject string, sequence uint64, found bool, err error) {
+	err = s.tx.QueryRow("SELECT subject, sequence FROM acts WHERE act = ?", act).Scan(&subject, &sequence)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", 0, false, nil
+	}
+	return subject, sequence, err == nil, err
 }
 
 func (s *stateShelf) Row(id string) ([]byte, bool, error) {
@@ -282,6 +300,9 @@ func (r *snapshot) write(path string, anew bool, kept *engine.Kept, aside []byte
 	}
 	for version, set := range kept.Sets {
 		put("INSERT OR REPLACE INTO sets VALUES (?, ?)", version, set)
+	}
+	for _, a := range kept.Acts {
+		put("INSERT OR REPLACE INTO acts VALUES (?, ?, ?)", a.Act, a.Subject, int64(a.Sequence))
 	}
 	if err != nil {
 		return err

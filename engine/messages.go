@@ -133,7 +133,7 @@ func (it *Item) NewMessages() (ids []uint64) {
 }
 
 func (b *Book) held(id string) (*Item, error) {
-	if it := b.f.state.Items[id]; it != nil {
+	if it := b.f.item(id); it != nil {
 		return it, nil
 	}
 	return nil, refuse("there is no item %s", id)
@@ -237,6 +237,7 @@ func (b *Book) TakeMessage(way string, by Actor) (taken Taken, err error) {
 		if it == nil {
 			return entry{}, errSame
 		}
+		taken.Message = *b.f.item(it.ID).message(taken.ID)
 		return entry{OpMessageGiven, it.ID, it.Step, messageState{Message: taken.ID}}, nil
 	})
 	return taken, same(err)
@@ -311,39 +312,44 @@ func (m Message) becomes(it *Item, state string, v messageState) (entry, error) 
 
 func (b *Book) MessageCarried(message uint64, wayID, reason string, by Actor) error {
 	return b.recordAll(by, RightChange, func() ([]entry, error) {
-		for _, it := range b.f.state.Items {
-			m := it.message(message)
-			switch {
-			case m == nil:
-				continue
-			case m.Direction != MessageOut:
-				return nil, refuse("message %d came in, and only one that goes out is carried", message)
-			case m.State != MessageWaits || !m.Given.IsZero():
-				return nil, refuse("message %d was given out or settled before", message)
-			case reason != "":
-				return []entry{{OpMessageFailed, it.ID, it.Step, messageState{Message: message, Reason: reason}}}, nil
-			case !clean(wayID):
-				return nil, refuse("the ID that a way gives a message is one line without control characters")
-			}
-			return []entry{{OpMessageGiven, it.ID, it.Step, messageState{Message: message}}, {OpMessageSent, it.ID, it.Step, messageState{Message: message, WayID: wayID}}}, nil
+		it, m := b.f.message(message)
+		switch {
+		case m == nil:
+			return nil, refuse("there is no message %d", message)
+		case m.Direction != MessageOut:
+			return nil, refuse("message %d came in, and only one that goes out is carried", message)
+		case m.State != MessageWaits || !m.Given.IsZero():
+			return nil, refuse("message %d was given out or settled before", message)
+		case reason != "":
+			return []entry{{OpMessageFailed, it.ID, it.Step, messageState{Message: message, Reason: reason}}}, nil
+		case !clean(wayID):
+			return nil, refuse("the ID that a way gives a message is one line without control characters")
 		}
-		return nil, refuse("there is no message %d", message)
+		return []entry{{OpMessageGiven, it.ID, it.Step, messageState{Message: message}}, {OpMessageSent, it.ID, it.Step, messageState{Message: message, WayID: wayID}}}, nil
 	})
 }
 
 func (b *Book) onMessage(message uint64, by Actor, build func(it *Item, m Message) (entry, error)) error {
 	return b.record(by, RightChange, func() (entry, error) {
-		for _, it := range b.f.state.Items {
-			switch m := it.message(message); {
-			case m == nil:
-			case m.Direction != MessageOut:
-				return entry{}, refuse("message %d came in, and only one that goes out has a state", message)
-			default:
-				return build(it, *m)
-			}
+		it, m := b.f.message(message)
+		switch {
+		case m == nil:
+			return entry{}, refuse("there is no message %d", message)
+		case m.Direction != MessageOut:
+			return entry{}, refuse("message %d came in, and only one that goes out has a state", message)
 		}
-		return entry{}, refuse("there is no message %d", message)
+		return build(it, *m)
 	})
+}
+
+func (f *folder) message(id uint64) (*Item, *Message) {
+	for _, it := range f.state.Items {
+		if it.message(id) != nil {
+			it = f.item(it.ID)
+			return it, it.message(id)
+		}
+	}
+	return nil, nil
 }
 
 func (it *Item) message(id uint64) *Message {

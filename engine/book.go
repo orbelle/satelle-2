@@ -108,11 +108,22 @@ func (b *Book) Act(right, op, item string, payload any, by Actor) error {
 	return b.record(by, right, func() (entry, error) { return entry{op: op, item: item, payload: payload}, nil })
 }
 
-func (b *Book) Did(act string) bool {
+func (b *Book) Did(act string) (did bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	_, did := b.f.acts[act]
-	return did
+	err := b.soundly(func() { _, did = b.f.act(act) })
+	return did && err == nil
+}
+
+func (f *folder) act(act string) (made, bool) {
+	if m, ok := f.acts[act]; ok || act == "" || f.shelf == nil {
+		return m, ok
+	}
+	subject, sequence, found, err := f.shelf.Act(act)
+	if err != nil {
+		f.fault = err
+	}
+	return made{subject, sequence}, found && err == nil
 }
 
 type entry struct {
@@ -135,7 +146,7 @@ func (b *Book) opened(id string, build func(view) (entry, error)) func() (entry,
 }
 
 func (b *Book) work(id string, by Actor, build func() ([]entry, error)) error {
-	return b.judged(by, func() (string, error) { return b.f.applied.works(by, b.f.state.Items[id]) }, build)
+	return b.judged(by, func() (string, error) { return b.f.applied.works(by, b.f.item(id)) }, build)
 }
 
 func (b *Book) working(id string, by Actor, build func(view) (entry, error)) error {
@@ -167,48 +178,16 @@ func (b *Book) judged(by Actor, may func() (string, error), build func() ([]entr
 		if err := b.sync(); err != nil {
 			return err
 		}
-		if _, done := b.f.acts[by.Act]; by.Act != "" && done {
-			return ErrDone
-		}
-		role, err := may()
-		if err != nil {
-			return err
-		}
-		if err := b.f.causes(by); err != nil {
-			return err
-		}
-		all, err := build()
-		if err != nil || len(all) == 0 {
-			return err
-		}
-		for _, n := range all {
-			if err := b.f.applied.mayRecord(by, b.f.state.Items[n.item], n); err != nil {
+		events, err := b.judge(by, may, build)
+		if b.f.fault != nil {
+			if err := b.anew(); err != nil {
 				return err
 			}
+			continue
 		}
-		orchestrates, err := b.deciding().orchestrated(by, all)
-		if err != nil {
+		if err != nil || len(events) == 0 {
 			return err
 		}
-		events, at := []ledger.Event{b.f.head}, b.now().UTC().Format(time.RFC3339Nano)
-		for i, n := range all {
-			evidence, err := json.Marshal(n.payload)
-			if err == nil && role != "" {
-				evidence, err = withField(evidence, "ByRole", role)
-			}
-			if err == nil && by.Wish != 0 {
-				evidence, err = withField(evidence, "ForMessage", by.Wish)
-			}
-			if err == nil && len(orchestrates) != 0 {
-				evidence, err = withField(evidence, orchestratesField, orchestrates[i])
-			}
-			if err != nil {
-				return err
-			}
-			events = ledger.Append(events, ledger.Event{At: at, Actor: by.Name, ActorKind: by.Kind,
-				Session: by.Act, Host: cmp.Or(by.Place, b.host), Operation: n.op, Subject: n.item, Station: n.step, Evidence: string(evidence)})
-		}
-		events = events[1:]
 		err = b.store.Append(events)
 		if errors.Is(err, ErrMoved) {
 			continue
@@ -217,7 +196,11 @@ func (b *Book) judged(by Actor, may func() (string, error), build func() ([]entr
 			return err
 		}
 		for _, e := range events {
-			if err := b.f.follow(e); err != nil {
+			err := b.f.follow(e)
+			if err != nil && b.shelf != nil {
+				return b.anew()
+			}
+			if err != nil {
 				return err
 			}
 		}
@@ -225,11 +208,56 @@ func (b *Book) judged(by Actor, may func() (string, error), build func() ([]entr
 	}
 }
 
+func (b *Book) judge(by Actor, may func() (string, error), build func() ([]entry, error)) ([]ledger.Event, error) {
+	if _, done := b.f.act(by.Act); done {
+		return nil, ErrDone
+	}
+	role, err := may()
+	if err != nil {
+		return nil, err
+	}
+	if err := b.f.causes(by); err != nil {
+		return nil, err
+	}
+	all, err := build()
+	if err != nil || len(all) == 0 {
+		return nil, err
+	}
+	for _, n := range all {
+		if err := b.f.applied.mayRecord(by, b.f.state.Items[n.item], n); err != nil {
+			return nil, err
+		}
+	}
+	orchestrates, err := b.deciding().orchestrated(by, all)
+	if err != nil {
+		return nil, err
+	}
+	events, at := []ledger.Event{b.f.head}, b.now().UTC().Format(time.RFC3339Nano)
+	for i, n := range all {
+		evidence, err := json.Marshal(n.payload)
+		if err == nil && role != "" {
+			evidence, err = withField(evidence, "ByRole", role)
+		}
+		if err == nil && by.Wish != 0 {
+			evidence, err = withField(evidence, "ForMessage", by.Wish)
+		}
+		if err == nil && len(orchestrates) != 0 {
+			evidence, err = withField(evidence, orchestratesField, orchestrates[i])
+		}
+		if err != nil {
+			return nil, err
+		}
+		events = ledger.Append(events, ledger.Event{At: at, Actor: by.Name, ActorKind: by.Kind,
+			Session: by.Act, Host: cmp.Or(by.Place, b.host), Operation: n.op, Subject: n.item, Station: n.step, Evidence: string(evidence)})
+	}
+	return events[1:], nil
+}
+
 func (b *Book) Made(act string) (subject string, sequence uint64, ok bool, err error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	err = b.sync()
-	m, ok := b.f.acts[act]
+	var m made
+	err = b.soundly(func() { m, ok = b.f.act(act) })
 	return m.subject, m.sequence, ok, err
 }
 
@@ -299,6 +327,7 @@ func (b *Book) Standing(id string) []Standing {
 }
 
 func (b *Book) view(id string) (view, error) {
+	b.f.item(id)
 	return deciding(b.f.applied, b.f.state, b.now()).open(id)
 }
 
@@ -358,12 +387,14 @@ func (b *Book) Bring(set *Set, how Brought, over string, ends func(source string
 	})
 }
 
-func (b *Book) MayBring(set *Set, how Brought, by Actor) error {
+func (b *Book) MayBring(set *Set, how Brought, by Actor) (err error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if err := b.sync(); err != nil {
-		return err
-	}
+	unread := b.soundly(func() { err = b.mayBring(set, how, by) })
+	return cmp.Or(unread, err)
+}
+
+func (b *Book) mayBring(set *Set, how Brought, by Actor) error {
 	if err := b.f.applied.May(by, RightManage); err != nil {
 		return err
 	}
@@ -374,6 +405,25 @@ func (b *Book) MayBring(set *Set, how Brought, by Actor) error {
 	}
 	_, err := b.brings(set, how, by)
 	return err
+}
+
+func (b *Book) BroughtBy(item string) (commit string, err error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	err = b.soundly(func() {
+		commit = ""
+		it := b.f.item(item)
+		if it == nil || it.Revision.ID == "" {
+			return
+		}
+		for version, how := range b.f.applied.Brought {
+			if how.As == "" && how.Item == item && how.Revision == it.Revision.ID {
+				b.f.fetch(version)
+				commit = b.f.applied.set(version).Source
+			}
+		}
+	})
+	return commit, err
 }
 
 func (b *Book) managed(set *Set) error {
@@ -440,7 +490,7 @@ func (b *Book) widens(set *Set, how Brought) error {
 	if was == nil || !was.Manage || how.As != "" || now != nil && now.Manage && now.Orchestrator == was.Orchestrator {
 		return nil
 	}
-	if led := b.f.state.Items[how.Item].Led; led != "" && b.f.applied.staff().May(led, RightManage) {
+	if led := b.f.item(how.Item).Led; led != "" && b.f.applied.staff().May(led, RightManage) {
 		return nil
 	}
 	return refuse("this commit changes who may start a change of the process, and %s was last raised, worded or moved by nobody who has the right %s: somebody who has it words or moves the story first", how.Item, RightManage)
@@ -769,7 +819,7 @@ func (b *Book) Finish(r Result, by Actor) error {
 		return err
 	}
 	return b.work(r.Item, by, func() ([]entry, error) {
-		if err := b.f.state.Items[r.Item].late(r); err != nil {
+		if err := b.f.item(r.Item).late(r); err != nil {
 			return nil, err
 		}
 		v, err := b.view(r.Item)

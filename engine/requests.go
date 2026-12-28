@@ -42,20 +42,16 @@ func (a Applied) MayAskProcess(code *Code) error {
 func (b *Book) Requested(c Created) (id string, sequence uint64, err error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if err := b.sync(); err != nil {
-		return "", 0, err
-	}
-	if id, sequence, err = b.requested(c); err != nil {
-		return "", 0, err
-	}
-	if c.Code != nil {
-		err = b.f.mayBring(id, *c.Code)
-	}
-	return id, sequence, err
+	unread := b.soundly(func() {
+		if id, sequence, err = b.requested(c); err == nil && c.Code != nil {
+			err = b.f.mayBring(id, *c.Code)
+		}
+	})
+	return id, sequence, cmp.Or(unread, err)
 }
 
 func (f *folder) mayBring(first string, c Code) error {
-	if it := f.state.Items[first]; it != nil && (it.Code == nil || it.Code.Code != c) {
+	if it := f.item(first); it != nil && (it.Code == nil || it.Code.Code != c) {
 		return refuse("%s was raised from this before, and no second request is raised: hand the commit in for it, with satelle hand-in %s", first, first)
 	}
 	return f.applied.TakesCode(c)
@@ -73,7 +69,7 @@ func (b *Book) requested(c Created) (id string, sequence uint64, err error) {
 	workflow := b.f.applied.set(b.f.applied.Current).Requests.Workflow
 	for _, id := range b.f.state.Order {
 		if it := b.f.state.Items[id]; it.Workflow == workflow && it.Trial == nil && it.Origin.Same(c.Origin) {
-			return id, it.Worded, nil
+			return id, b.f.item(id).Worded, nil
 		}
 	}
 	return "", 0, nil
