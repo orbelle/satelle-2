@@ -74,5 +74,6 @@ func (c call) logIn(in cloud.ItemIn) {
 	if len(in.Log) != 0 {
 		c.say("\nledger")
 	}
-	c.entries(entries(in.Log), nil)
+	list := entries(in.Log)
+	c.entries(list, othersIn(list, nil))
 }

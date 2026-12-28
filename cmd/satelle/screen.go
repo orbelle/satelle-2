@@ -697,13 +697,13 @@ func latest(l host.Live, n int, to func(string) string, width int) (rows []strin
 		events = append(events, e.Event)
 	}
 	list := entries(events)
-	called, answers, wide, who := naming(list, l.Hosts), answersIn(list), 0, 0
+	o, wide, who := othersIn(list, l.Hosts), 0, 0
 	for i, e := range list {
-		wide = max(wide, cells(plain(wordsOf(e, called, answers).item)))
+		wide = max(wide, cells(plain(wordsOf(e, o).item)))
 		who = max(who, cells(plain(l.Latest[i].Who)))
 	}
 	for i, e := range list {
-		said := wordsOf(e, called, answers)
+		said := wordsOf(e, o)
 		subject := cell{text: said.item}
 		if l.Latest[i].Item {
 			subject.to = to(cloud.StoryAt(e.Item))

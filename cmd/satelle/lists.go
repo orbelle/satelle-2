@@ -288,7 +288,7 @@ func (c call) storyShow(f *host.Factory) error {
 	c.wishes("notes of the orchestrator for the agent", s.Wishes, true)
 	c.wishes("messages to the orchestrator", s.Wishes, false)
 	c.say("\nledger")
-	c.entries(s.Ledger, machinesOf(f.Joined()))
+	c.entries(s.Ledger, othersIn(s.Ledger, machinesOf(f.Joined())))
 	return nil
 }
 
@@ -1446,6 +1446,37 @@ func (c call) logAll(f *host.Factory) error {
 	return err
 }
 
+const aPart = 1000
+
+func (c call) logInParts(each func(see func(ledger.Event) error) error, hosts []cloud.Host) error {
+	o, last := othersIn(nil, hosts), uint64(0)
+	err := each(func(e ledger.Event) error {
+		o.learn(entryOf(e))
+		last = e.Sequence
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	var part []entry
+	err = each(func(e ledger.Event) error {
+		if e.Sequence > last {
+			return nil
+		}
+		part = append(part, entryOf(e))
+		if len(part) == aPart {
+			c.entries(part, o)
+			part = part[:0]
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	c.entries(part, o)
+	return nil
+}
+
 func (c call) log(f *host.Factory) error {
 	id := ""
 	if len(c.args) != 0 {
@@ -1457,42 +1488,76 @@ func (c call) log(f *host.Factory) error {
 	if id == "" && c.json {
 		return c.logAll(f)
 	}
+	if id == "" {
+		return c.logInParts(f.EachEvent, machinesOf(f.Joined()))
+	}
 	events, err := f.Log(id)
 	if err != nil {
 		return err
 	}
-	if id != "" && len(events) == 0 {
+	if len(events) == 0 {
 		return c.elsewhere(f, id, call.logIn)
 	}
 	if c.json {
 		return c.encode(entries(events))
 	}
-	c.entries(entries(events), machinesOf(f.Joined()))
+	list := entries(events)
+	c.entries(list, othersIn(list, machinesOf(f.Joined())))
 	return nil
 }
 
-func naming(list []entry, hosts []cloud.Host) func(name string) string {
-	known := slices.Clone(hosts)
+type others struct {
+	hosts, known []cloud.Host
+	asked        map[uint64]engine.Call
+	replied      map[uint64]engine.Replied
+}
+
+func othersIn(list []entry, hosts []cloud.Host) *others {
+	o := &others{hosts, slices.Clone(hosts), map[uint64]engine.Call{}, map[uint64]engine.Replied{}}
 	for _, e := range list {
-		var said struct{ Host string }
-		json.Unmarshal(e.Evidence, &said)
-		if h, ok := cloud.Recorded(said.Host); ok {
-			known = append(known, h)
+		o.learn(e)
+	}
+	return o
+}
+
+func (o *others) learn(e entry) {
+	var on struct{ Host string }
+	json.Unmarshal(e.Evidence, &on)
+	if h, ok := cloud.Recorded(on.Host); ok && !slices.ContainsFunc(o.known, func(k cloud.Host) bool { return k.ID == h.ID && k.Machine == h.Machine }) {
+		o.known = append(o.known, h)
+	}
+	switch e.Did {
+	case "asked":
+		var said struct{ Call engine.Call }
+		if json.Unmarshal(e.Evidence, &said) == nil {
+			o.asked[e.Sequence] = engine.Call{Kind: said.Call.Kind, Title: said.Call.Title, Options: said.Call.Options}
+		}
+	case "replied":
+		var said engine.Replied
+		if json.Unmarshal(e.Evidence, &said) == nil {
+			o.replied[e.Sequence] = engine.Replied{ID: said.ID, Answer: said.Answer}
 		}
 	}
-	return func(name string) string {
-		said, numbered := cloud.Recorded(name)
-		var found []cloud.Host
-		for _, h := range hosts {
-			if numbered && h.ID == said.ID || !numbered && h.Machine == name {
-				found = append(found, h)
-			}
+}
+
+func (o *others) answer(sequence uint64) (r engine.Replied, ok bool) {
+	r, ok = o.replied[sequence]
+	r.Call = o.asked[r.ID]
+	return r, ok
+}
+
+func (o *others) called(name string) string {
+	said, numbered := cloud.Recorded(name)
+	var found []cloud.Host
+	for _, h := range o.hosts {
+		if numbered && h.ID == said.ID || !numbered && h.Machine == name {
+			found = append(found, h)
 		}
-		if len(found) == 1 {
-			return cloud.Short(found[0].Worker(), hosts)
-		}
-		return cloud.Called(name, known)
 	}
+	if len(found) == 1 {
+		return cloud.Short(found[0].Worker(), o.hosts)
+	}
+	return cloud.Called(name, o.known)
 }
 
 type words struct {
@@ -1505,24 +1570,6 @@ type words struct {
 	name, to, verdict string
 }
 
-func answersIn(list []entry) map[uint64]engine.Replied {
-	asked, answers := map[uint64]engine.Call{}, map[uint64]engine.Replied{}
-	for _, e := range list {
-		var said struct{ Call engine.Call }
-		if e.Did == "asked" && json.Unmarshal(e.Evidence, &said) == nil {
-			asked[e.Sequence] = said.Call
-		}
-	}
-	for _, e := range list {
-		var said engine.Replied
-		if e.Did == "replied" && json.Unmarshal(e.Evidence, &said) == nil {
-			said.Call = asked[said.ID]
-			answers[e.Sequence] = said
-		}
-	}
-	return answers
-}
-
 func answerOf(r engine.Replied) string {
 	said := fmt.Sprintf("%d %s", r.ID, r.Says())
 	if r.Call.Title != "" {
@@ -1531,7 +1578,7 @@ func answerOf(r engine.Replied) string {
 	return said
 }
 
-func wordsOf(e entry, called func(name string) string, answers map[uint64]engine.Replied) words {
+func wordsOf(e entry, o *others) words {
 	at, _ := time.Parse(time.RFC3339Nano, e.At)
 	var said struct {
 		Gate, Command, Agent, To, Verdict, Reason, Host, State, Act, Source, Commit string
@@ -1569,10 +1616,10 @@ func wordsOf(e entry, called func(name string) string, answers map[uint64]engine
 		}
 	}
 	if said.State != "" {
-		what = append(what, "on", called(said.Host), said.State)
+		what = append(what, "on", o.called(said.Host), said.State)
 	}
 	if e.Did == engine.OpRemoved || e.Did == engine.OpMachineChanged {
-		what = append(what, called(said.Host))
+		what = append(what, o.called(said.Host))
 	}
 	if e.Did == engine.OpLed {
 		what, said.To = append(what, "from", plain(said.From)), plain(said.To)
@@ -1618,7 +1665,7 @@ func wordsOf(e entry, called func(name string) string, answers map[uint64]engine
 			what[len(what)-1] += ","
 		}
 		if change.Machine != "" {
-			change.Machine = called(change.Machine)
+			change.Machine = o.called(change.Machine)
 		}
 		what = append(what, change.String())
 	}
@@ -1656,10 +1703,11 @@ func wordsOf(e entry, called func(name string) string, answers map[uint64]engine
 	case engine.OpAlertAdded, engine.OpAlertResolved:
 		said.Reason = plain(said.Title)
 	case "replied":
-		what = append(what, answerOf(answers[e.Sequence]))
+		r, _ := o.answer(e.Sequence)
+		what = append(what, answerOf(r))
 		said.Reason = said.Note
 	case "taken-back":
-		if r, ok := answers[said.Reply]; ok {
+		if r, ok := o.answer(said.Reply); ok {
 			what = append(what, answerOf(r))
 		} else {
 			what = append(what, "answer", fmt.Sprint(said.Reply))
@@ -1782,11 +1830,10 @@ func (w words) happened(e entry) string {
 	return w.did
 }
 
-func (c call) entries(list []entry, hosts []cloud.Host) {
-	called, answers := naming(list, hosts), answersIn(list)
+func (c call) entries(list []entry, o *others) {
 	var all []words
 	for _, e := range list {
-		all = append(all, wordsOf(e, called, answers))
+		all = append(all, wordsOf(e, o))
 	}
 	evens := c.colours && slices.ContainsFunc(all, func(w words) bool { return w.marked })
 	var rows [][]string
