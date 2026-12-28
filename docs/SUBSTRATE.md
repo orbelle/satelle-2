@@ -1160,8 +1160,9 @@ Here a story tagged `needs:scanner` goes only to a machine on which the script `
   machine offers the word. Meanwhile the `limit` of the step and of its gates and `agent_wait` rest.
 - The words are those that are in force, also for a story that began under an earlier version.
 - `satelle check` fails for a word whose script is not in `scripts/` or cannot be executed.
-- Releases up to 2.3.326 cannot read the table `offers` and refuse the file. So write it only when every machine and the
-  server run a later one that knows it. Which version a server runs is in its `/healthz`, see [HOSTING.md](HOSTING.md).
+- Releases up to 2.3.332, and any later one that does not know the table `offers`, refuse the file. So write it only when
+  every machine and the server run a release that knows it. Which version a server runs is in its `/healthz`, see
+  [HOSTING.md](HOSTING.md).
 
 #### From one role for a step to lists of workflows
 
