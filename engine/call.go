@@ -472,7 +472,7 @@ func (b *Book) ReplyWith(action uint64, answer, note string, with []ledger.Attac
 }
 
 func (f *folder) mayAnswer(what string, first bool, by Actor) (person bool, err error) {
-	_, named := f.applied.PersonOf(by.Name, by.Maker)
+	_, named := f.applied.PersonOf(by.account(), by.Maker)
 	person = named && by.Kind == ledger.KindPerson
 	if !person && !(first && by.Kind == ledger.KindAgent && by.is(Orchestrator)) {
 		return false, refuse("%s by the operator, who is a person of this factory, and %s is not one", what, by.Name)

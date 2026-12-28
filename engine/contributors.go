@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"slices"
 
 	"github.com/orbelle/satelle/v2/ledger"
@@ -14,17 +15,17 @@ const (
 type contributor struct{ Who string }
 
 func (r Raised) person() string {
-	if r.For == "" && r.Kind == ledger.KindPerson {
+	if r.For == "" && r.SignedIn == "" && r.Kind == ledger.KindPerson {
 		return r.By
 	}
-	return r.For
+	return cmp.Or(r.For, r.SignedIn)
 }
 
 func (a Actor) person() string {
 	if a.Kind == ledger.KindPerson {
-		return a.Name
+		return a.account()
 	}
-	return a.For
+	return cmp.Or(a.For, a.SignedIn)
 }
 
 func (it *Item) Contributors() (names []string) {

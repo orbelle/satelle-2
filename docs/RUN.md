@@ -228,7 +228,7 @@ satelle finding settle 412 "The page opens in a browser, seen on nut"
 - An answer changes neither the verdict of the gate nor the step of the story. When it shows that something is wrong,
   raise a story for that.
 - The values of secrets are taken out before the answer is recorded.
-- With several machines it is run on the prime.
+- It works on [any joined machine](#give-a-command-on-any-machine) where a person is signed in.
 
 ## Tag stories
 
@@ -244,7 +244,8 @@ satelle story tag sto_1 sto_2 --add epic:web --remove epic:cli
   the `when` of a gate, a step or a route names. An open story is also held to the version that it goes by. For these
   `satelle story revise` stays the way.
 - A tag that only a script reads is not refused, since Satelle cannot know what a script does with it.
-- With several machines it is run on the prime. It is not kept for later while the server is away.
+- It works on [any joined machine](#give-a-command-on-any-machine) where a person is signed in. It
+  is not kept for later while the server is away.
 
 Update every machine of the factory and its server before the first `satelle story tag`. An earlier program refuses a
 ledger with a record that it does not know.
@@ -261,7 +262,8 @@ satelle story contributor sto_1 remove bo
 
 - A contributor of the story does it, or whoever has the right `change`. It prints who contributes now.
 - The page of the story does the same under Contributors, and Mine in the list of stories shows your own.
-- With several machines the command is run on the prime. It is not kept for later while the server is away.
+- The command works on [any joined machine](#give-a-command-on-any-machine) where a person is signed in. It
+  is not kept for later while the server is away.
 
 ## When something reached the branch without a story
 
@@ -280,7 +282,8 @@ satelle explain 412 --meant "the site was down"
 - `seen` says only that a person saw it. `explain` also says to which story it belongs or that it was meant, and why. It
   can be said again, and the last word counts. After `seen` alone the commit still lowers Compliance.
   Everything that was said stays in `satelle log`.
-- Only a person of the factory does either, not an agent or a script, and with several machines on the prime.
+- Only a person of the factory does either, not an agent or a script, on
+  [any joined machine](#give-a-command-on-any-machine) where a person is signed in.
 - What landed is what belongs to a story or task that passed to its end: all its commits when the branch holds them, a
   merge of it, or the one commit that holds its change, as when a git server squashes it. The same change pushed once more
   is recorded.
@@ -351,6 +354,37 @@ satelle story ls --commit COMMIT --json         # lists the trials of that commi
   that knows it. A program from before cannot read the applied commit then, and
   cannot follow a ledger that holds a trial.
 
+## Give a command on any machine
+
+A command that changes the factory works on each machine that has joined and where a person is signed in. Nobody has to
+know which machine is prime:
+
+```sh
+satelle hold sto_1 "wait for the ink"
+```
+
+- The prime carries it out. The command prints what it prints there, and ends with the same exit code.
+- An agent session in the shell of that person gives commands in the same way.
+- The right is the one of the account that is signed in. The user name on the machine gives none. `satelle log` names
+  the user name or the agent program, and `satelle log --json` has the account beside it as `SignedIn`.
+- What the machine [does](#sign-a-machine-in) limits it too:
+
+  | It does | Commands that the prime carries out for it |
+  |---|---|
+  | `lead`, `work` | all of them |
+  | `own` | `story new` and `request`, and each that names items, when you contribute to every one of them; no other, such as `setting`, `order`, `start` or `begin` |
+  | `watch` | none |
+
+- A machine that is signed in with a key for work gives no command while another machine is prime.
+- `satelle apply` and `satelle story new --commit` are still run on the prime.
+- When no machine is prime, the command says so at once, and nothing was changed. When the prime does not answer within two
+  minutes, or you stop the command, it is withdrawn. It then says that it is never carried out, or that the outcome is
+  not known because the prime had it already: look in `satelle log` before you give it again.
+- It ends with 75 when the time ran out and it is never carried out, so that trying again is safe.
+- A command is carried out once, also when another machine becomes prime meanwhile. Given again, it is a new one.
+- Update the server first, and then every machine that can be prime. Until then the command ends at once and says which of
+  the two has to be updated, and nothing is changed.
+
 ## Sign a machine in
 
 A machine signs in to a server to work for a factory together with others, and
@@ -408,7 +442,8 @@ says it without the question, as a script has to:
 - An orchestrator session is not one of the four. It is an agent in the shell
   of a person, with the right `change`, and works from any machine that has joined. It
   may also [change how much runs](#change-how-much-runs).
-  Commands that change the factory are run on the prime. Satelle can say
+  Its commands [work on any joined machine](#give-a-command-on-any-machine) where that
+  person is signed in. Satelle can say
   [whether one is there](#whether-an-orchestrator-session-is-there).
 - Update the server before the machines, and every machine that does `lead` before
   one joins to do `own` or `watch`: a prime from before does not see such a machine,
@@ -416,8 +451,9 @@ says it without the question, as a script has to:
 
 - The hub names one machine prime. It hands the steps and gates out, and each
   machine gets only what its agents, secrets and repositories allow. When the
-  prime stops, another takes over. Commands that change the factory work on the
-  prime.
+  prime stops, another takes over. Commands that change the factory
+  [work on any joined machine](#give-a-command-on-any-machine) where a person is
+  signed in.
 - `satelle login --device URL` signs a machine in only for work: it is prime only
   when no machine of a person can be. `satelle hand-back` gives the role up until
   `satelle join` is run again. To name the machine that leads, see
@@ -520,15 +556,15 @@ To replace such a key without a gap:
 satelle lead MACHINE
 ```
 
-- The machine that leads has to run it. When several machines have the same name, name
+- It works on [any joined machine](#give-a-command-on-any-machine) where a person is signed in. When several machines have the same name, name
   it by the short name that `satelle status` shows, or as `"machine NUMBER"`.
 - The choice holds beside a machine that would come first by itself, and through an outage of the
   server. It ends when the named machine stops serving or is lost, hands the role back, is
   removed or no longer does `lead`, and when another is named.
 - `satelle log` says who moved the role, from which machine and to which.
-- The server needs release 2.3.322 or later. The machine where the command is run needs a
-  release that has it: those up to 2.3.322 do not, and `satelle help` lists `lead` where it is
-  there. The serve on that machine has to run that release too. The machine that is named needs no newer one.
+- The server needs release 2.3.322 or later. The machine where the command is run and
+  the one that is prime need a release that has it: those up to 2.3.322 do not, and `satelle help` lists `lead` where
+  it is there. The serve of the prime has to run that release too. The machine that is named needs no newer one.
 
 ### Read an item by its ID
 
@@ -782,8 +818,8 @@ values that ended as `running.set`, right after the apply. When the commit that 
 can tell whether the file changed, and the values end too. The program of the machine that applies decides: an apply by
 an earlier release ends no value.
 
-- Run it on the machine that is prime, as a person with the right `answer` or as the
-  orchestrator. The agent of a step may not do it. The reason is needed, and `satelle log`
+- Run it on [any joined machine](#give-a-command-on-any-machine) where a person is signed in,
+  as a person with the right `answer` or as the orchestrator. The agent of a step may not do it. The reason is needed, and `satelle log`
   keeps it.
 - The page Machines shows the values and changes none. The view of a machine has max stories and the type that are in
   force, where each comes from, and who set it, when and why. Where a value that was set differs from what `machines.toml`
@@ -1445,7 +1481,7 @@ Anything else that it says is on standard error.
 - `--source` and `--link` go into the story as `source` and `link`. When a request
   with the same source and the same link is there, also one that ended, its ID is
   printed and nothing is raised. Without a link each call is a request of its own.
-- It works where `satelle story new` does: a person runs it on the prime.
+- It works where `satelle story new` does: on [any joined machine](#give-a-command-on-any-machine) where a person is signed in.
 - A request that reaches the factory through the server can come with
   [attachments](#what-comes-with-an-answer-a-message-or-a-request).
 
@@ -1662,7 +1698,8 @@ while IFS= read -r entry; do
 done < "$at/each"
 ```
 
-- By hand or by cron it runs on the prime, in the folder of the factory.
+- By hand or by cron it runs in the folder of the factory on
+  [any joined machine](#give-a-command-on-any-machine) where a person is signed in.
 - As the command of a [schedule](SUBSTRATE.md#schedules) it runs on any machine: there
   `SATELLE` is the program, and the prime makes the record.
 - Who can write in the other system can then ask something of the factory. Choose what
@@ -1832,7 +1869,8 @@ server, and `take` does not print it then.
   sent, or when another machine becomes prime. It then stays at `waits`. When nothing more is
   heard of it, set it to `failed`, and write a new one if it is still needed.
 - The same state again changes nothing, so a program that is not sure can say it again.
-- The commands work on the prime. In a factory that joined a server, `take` prints a message
+- The commands work on [any joined machine](#give-a-command-on-any-machine) where a person is signed in. In a script
+  of a step they work only on the prime. In a factory that joined a server, `take` prints a message
   only after the server has the record, and ends with 75 and prints nothing when serve does
   not run, the server does not answer, or the record does not reach it within two minutes. In
   that last case the message is set to `failed`.
@@ -2050,7 +2088,8 @@ satelle raise blocker --story sto_2 --same 412 "sto_2 needs the quill as well"
 - An agent of a step or a gate raises about the item that it works on, from any machine. The machine that is prime
   records it, and the same command twice in one session is one action. When no prime answers within two minutes, the
   command ends with 75 and nothing is kept for later.
-- The orchestrator and a person do it on the machine that is prime, with the right `change`. Without `--story` it is about
+- The orchestrator and a person do it on [any joined machine](#give-a-command-on-any-machine) where a person is signed in,
+  with the right `change`. Without `--story` it is about
   the factory.
 - `satelle status`, `satelle log` and `raised` in the part `actions` of `satelle query` say who raised it: the agent with
   its story and step, the orchestrator with the name of its session, or the person.
@@ -3187,7 +3226,8 @@ secret = "NORTH_KEY"
 `secrets.NAME.command` in [The files of a factory](SUBSTRATE.md). To let both ask, do the same the other way round.
 
 The orchestrator, or a person with the right `change`, then asks. The command prints the number of the question. The
-agent of a step, a script and an AI client are refused, and so is a name that the applied `satelle.toml` does not hold:
+agent of a step, a script and an AI client are refused, and so is a name that the applied `satelle.toml` does not hold.
+Both commands work on [any joined machine](#give-a-command-on-any-machine) where a person is signed in:
 
 ```sh
 satelle message ask north "Which version of the API do you keep?"
@@ -3409,6 +3449,8 @@ satelle update
   | this release | one that names form 2 | The new program takes over what runs. |
   | this release | one that does not | It starts nothing new and waits. `satelle status` says for what, and `machine.change_wait` in `satelle.toml` limits the wait. |
 
+- For [commands from any machine](#give-a-command-on-any-machine), update the server first and
+  then every machine that can be prime.
 - With several machines, each changes its program by itself, whether it is prime
   or stands by, and keeps the work that it was given.
 - With `machine.follow_prime = true` in `satelle.toml`, only the prime needs the

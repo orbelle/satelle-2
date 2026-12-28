@@ -58,6 +58,12 @@ func (f *Factory) barred(h cloud.Host, a engine.Action) string {
 	return ""
 }
 
+const (
+	storyNew    = "story new"
+	storyRevise = "story revise"
+	asksFor     = "request"
+)
+
 type loan struct {
 	event   uint64
 	checked bool
@@ -78,17 +84,24 @@ func (f *Factory) barring(hosts []cloud.Host, who func(int64) string) func(cloud
 	return func(l cloud.Lease) string { return why[loanOf(l)] }
 }
 
-func mayOrder(hosts []cloud.Host, o cloud.Order, contributes func(id, name string) bool) error {
-	i := slices.IndexFunc(hosts, func(h cloud.Host) bool { return h.ID == o.Host })
+func mayOrder(hosts []cloud.Host, host int64, act string, items []string, contributes func(id, name string) bool) error {
+	i := slices.IndexFunc(hosts, func(h cloud.Host) bool { return h.ID == host })
 	switch {
-	case o.Host == 0:
+	case host == 0:
 		return nil
 	case i < 0:
 		return engine.Refusal("the machine that asks is no longer a machine of this factory")
 	case hosts[i].TakesNone():
 		return engine.Refusal("the machine that asks changes nothing: it does " + hosts[i].DoesNow())
-	case hosts[i].Does == staff.Own && o.What == cloud.ActChange && !contributes(o.About, hosts[i].Principal):
-		return engine.Refusal(fmt.Sprintf("the machine that asks changes only stories that %s contributes to, and %s is none", hosts[i].Whose(), o.About))
+	case hosts[i].Does != staff.Own || act == storyNew || act == asksFor:
+		return nil
+	case len(items) == 0:
+		return engine.Refusal(fmt.Sprintf("the machine that asks does %s, and %s is not given from there: only %s, %s and what changes nothing but stories that %s contributes to", hosts[i].DoesNow(), act, storyNew, asksFor, hosts[i].Whose()))
+	}
+	for _, id := range items {
+		if !contributes(id, hosts[i].Principal) {
+			return engine.Refusal(fmt.Sprintf("the machine that asks changes only stories that %s contributes to, and %s is none", hosts[i].Whose(), id))
+		}
 	}
 	return nil
 }

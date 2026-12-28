@@ -160,17 +160,24 @@ func (f *Factory) caller() (Caller, error) {
 	if program := agentAround(); program != "" {
 		return Caller{Actor: engine.Actor{Name: program, Kind: ledger.KindAgent, Roles: []string{engine.Orchestrator}}}, nil
 	}
-	j, err := f.joined()
+	work, err := f.ForWork()
 	if err != nil {
 		return Caller{}, err
 	}
-	if j != nil {
-		if s, err := client.SignedIn(j.Server); err == nil && s.Work {
-			return Caller{Actor: engine.Actor{Name: engine.Orchestrator, Kind: ledger.KindAgent, Roles: []string{engine.Orchestrator}}, OnlyPrime: true}, nil
-		}
+	if work {
+		return Caller{Actor: engine.Actor{Name: engine.Orchestrator, Kind: ledger.KindAgent, Roles: []string{engine.Orchestrator}}, OnlyPrime: true}, nil
 	}
 	name, err := Username()
 	return Caller{Actor: engine.Actor{Name: name, Kind: ledger.KindPerson}}, err
+}
+
+func (f *Factory) ForWork() (bool, error) {
+	j, err := f.joined()
+	if j == nil || err != nil {
+		return false, err
+	}
+	s, err := client.SignedIn(j.Server)
+	return err == nil && s.Work, nil
 }
 
 func (f *Factory) inside() (inside, item string, proven bool, err error) {

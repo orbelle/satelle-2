@@ -20,12 +20,13 @@ const (
 )
 
 type refusedAct struct {
-	ID     string `json:",omitempty"`
-	By     string
-	Kind   string `json:",omitempty"`
-	Act    string
-	Item   string `json:",omitempty"`
-	Reason string
+	ID       string `json:",omitempty"`
+	By       string
+	Kind     string `json:",omitempty"`
+	Act      string
+	Item     string `json:",omitempty"`
+	Reason   string
+	SignedIn string `json:",omitempty"`
 }
 
 func (f *Factory) May(ctx context.Context, by Caller, act string) error {
@@ -48,7 +49,10 @@ func (f *Factory) Refused(ctx context.Context, by Caller, act string, cause erro
 	if _, err := f.source(); err != nil {
 		return cause
 	}
-	r := refusedAct{newUUID(), by.Name, by.Kind, act, by.Item, short(cause.Error())}
+	r := refusedAct{newUUID(), by.Name, by.Kind, act, by.Item, short(cause.Error()), by.SignedIn}
+	if by.SignedIn != "" {
+		r.ID = by.Act
+	}
 	if f.MayChange(ctx, act) == nil {
 		return errors.Join(cause, f.noteRefused(r, ""))
 	}
@@ -66,7 +70,7 @@ func (f *Factory) noteRefused(r refusedAct, place string) error {
 	if _, err := f.item(r.Item); err != nil {
 		r.Item = ""
 	}
-	by := engine.Actor{Name: r.By, Kind: r.Kind, Act: r.ID, Place: place}
+	by := engine.Actor{Name: r.By, Kind: r.Kind, Act: r.ID, Place: place, SignedIn: r.SignedIn}
 	if place != "" && r.Kind == ledger.KindPerson {
 		by.Name, by.Kind = satelle.Name, satelle.Kind
 	}

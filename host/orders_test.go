@@ -571,7 +571,26 @@ func TestAnOrderFromAMachineOfAContributorChangesOnlyTheirStories(t *testing.T) 
 	if _, err := b.runNew("sto_caller", noted(t, "four")); err == nil {
 		t.Error("a machine that only watches raises a story")
 	}
-	refused(mayOrder([]cloud.Host{{ID: 2, Principal: "ann", Does: staff.Watch}}, cloud.Order{Host: 2}, nil), "the machine that asks changes nothing: it does watch")
+	refused(mayOrder([]cloud.Host{{ID: 2, Principal: "ann", Does: staff.Watch}}, 2, "story new", nil, nil), "the machine that asks changes nothing: it does watch")
+	hosts := []cloud.Host{{ID: 2, Principal: "ann", Does: staff.Own}, {ID: 3, Principal: "ann", Does: staff.Watch}, {ID: 4, Principal: "ann", Does: staff.Work}}
+	const others, none = "the machine that asks changes only stories that ann contributes to, and sto_cy is none", "is not given from there: only story new, request and what changes nothing but stories that ann contributes to"
+	for _, c := range []struct {
+		act   string
+		items []string
+		want  string
+	}{
+		{"story new", nil, ""}, {"request", nil, ""}, {"hold", []string{"sto_ann"}, ""}, {"story tag", []string{"sto_ann", "sto_ann"}, ""},
+		{"hold", []string{"sto_cy"}, others}, {"story tag", []string{"sto_ann", "sto_cy"}, others},
+		{"setting", nil, none}, {"order", nil, none}, {"start", nil, none}, {"begin", nil, none},
+	} {
+		if err := mayOrder(hosts, 2, c.act, c.items, a.contributes); c.want != "" {
+			refused(err, c.want)
+		} else if err != nil {
+			t.Errorf("%s %v from a machine that does own: %v", c.act, c.items, err)
+		}
+		refused(mayOrder(hosts, 3, c.act, c.items, a.contributes), "the machine that asks changes nothing: it does watch")
+		must(t, mayOrder(hosts, 4, c.act, c.items, a.contributes))
+	}
 }
 
 func TestAnOrderOfAMachineThatLeftTheListIsCarriedOut(t *testing.T) {

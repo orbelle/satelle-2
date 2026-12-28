@@ -77,10 +77,23 @@ type Actor struct {
 	Maker string   `json:"-"`
 	Wish  uint64   `json:"-"`
 
+	SignedIn string `json:"-"`
+
 	StandsIn *StandsIn `json:"-"`
 }
 
-func (a Actor) is(name string) bool { return a.Name == name || slices.Contains(a.Roles, name) }
+func (a Actor) is(name string) bool {
+	return a.account() == name && (a.SignedIn == "" || a.Kind == ledger.KindPerson) || slices.Contains(a.Roles, name)
+}
+
+func (a Actor) account() string { return cmp.Or(a.SignedIn, a.Name) }
+
+func signedIn(e ledger.Event) (name string) {
+	if strings.Contains(e.Evidence, `"SignedIn"`) {
+		with(e, func(v struct{ SignedIn string }) { name = v.SignedIn })
+	}
+	return name
+}
 
 type Revision struct {
 	ID     string
@@ -346,6 +359,8 @@ type Raised struct {
 	At   time.Time
 	Item string `json:",omitempty"`
 	For  string `json:",omitempty"`
+
+	SignedIn string `json:",omitempty"`
 }
 
 type Origin struct {
@@ -1135,7 +1150,7 @@ func (f *folder) fold(e ledger.Event) error {
 func (f *folder) created(e ledger.Event, at time.Time, v Created) {
 	it := &Item{ID: e.Subject, Workflow: v.Workflow, Version: v.Version, Category: v.Category, Tags: v.Tags,
 		Revision: v.Revision, Queue: v.Queue, Carries: v.Carries, Title: v.Title, Text: v.Text, Repository: v.Repository, Worded: e.Sequence,
-		Raised: Raised{By: e.Actor, Kind: e.ActorKind, Host: e.Host, At: at, Item: v.From, For: v.For}, Origin: v.Origin, Process: v.Process,
+		Raised: Raised{By: e.Actor, Kind: e.ActorKind, Host: e.Host, At: at, Item: v.From, For: v.For, SignedIn: signedIn(e)}, Origin: v.Origin, Process: v.Process,
 		Tries: map[string]int{}, Results: map[string]Outcome{}, Failures: map[string]int{}}
 	if v.Code != nil {
 		it.handed(*v.Code, cmp.Or(v.For, e.Actor), at, e.Sequence)
@@ -1213,7 +1228,7 @@ func (it *Item) led(e ledger.Event) {
 	}
 	it.Led = ""
 	if e.ActorKind == ledger.KindPerson {
-		it.Led = e.Actor
+		it.Led = cmp.Or(signedIn(e), e.Actor)
 	}
 }
 

@@ -35,6 +35,11 @@ type cloudStandIn struct {
 	events map[string][]ledger.Event
 	old    bool
 	rights []string
+	work   bool
+
+	commands []cloud.Command
+	carries  func(c cloud.Command) cloud.Answer
+	back     []string
 
 	contents map[string]string
 	items    map[string]cloud.FoundItem
@@ -105,7 +110,7 @@ func newCloud(t *testing.T) *cloudStandIn {
 		}
 		for name, public := range s.keys {
 			if cloud.Fingerprint(public) == said.Key && said.Value == "a-challenge" && ed25519.Verify(public, signed.Message(), signed.Signature) {
-				return cloud.Credential{Token: s.signs(said.Host, cloud.ByKey), Principal: "ann", Hub: s.URL, Key: name}, nil
+				return cloud.Credential{Token: s.signs(said.Host, cloud.ByKey), Principal: "ann", Hub: s.URL, Key: name, Work: s.work}, nil
 			}
 		}
 		return nil, cloud.Refuse(http.StatusForbidden, "the sign-in was refused")
@@ -154,6 +159,32 @@ func newCloud(t *testing.T) *cloudStandIn {
 		}
 		this.Seen, this.Serves, this.Version, this.Agents, this.Offer, this.Aside = time.Now().UTC(), !beat.Leaves, beat.Version, beat.Agents, beat.Offer, beat.Aside
 		return cloud.Naming{Term: 1, Prime: s.prime == this.ID, Milliseconds: cloud.LeaseLife.Milliseconds(), Head: s.head(factory), Hosts: s.seenBy(this)}, nil
+	})
+	commanded := func(id string) (any, error) {
+		for _, c := range s.commands {
+			if c.ID == id && s.carries != nil {
+				a := s.carries(c)
+				a.ID, a.Handed = id, true
+				return a, nil
+			}
+		}
+		return cloud.Answer{ID: id}, nil
+	}
+	of("POST "+cloud.CommandsPath, func(r *http.Request, this *cloud.Host, _ string) (any, error) {
+		var c cloud.Command
+		if err := json.NewDecoder(r.Body).Decode(&c); err != nil {
+			return nil, err
+		}
+		c.Host, c.Account = this.ID, this.Principal
+		s.commands = append(s.commands, c)
+		return commanded(c.ID)
+	})
+	of("GET "+cloud.CommandsPath, func(r *http.Request, _ *cloud.Host, _ string) (any, error) {
+		return commanded(r.URL.Query().Get("id"))
+	})
+	of("DELETE "+cloud.CommandsPath, func(r *http.Request, _ *cloud.Host, _ string) (any, error) {
+		s.back = append(s.back, r.URL.Query().Get("id"))
+		return commanded(r.URL.Query().Get("id"))
 	})
 	of("GET "+cloud.ItemsPath+"{item}", func(r *http.Request, _ *cloud.Host, _ string) (any, error) {
 		id := r.PathValue("item")

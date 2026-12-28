@@ -22,11 +22,11 @@ func wishIn(args []string) (message uint64, rest []string, err error) {
 }
 
 func (c call) messageTell(f *host.Factory) error {
-	return c.writes(f, "message tell", f.Tell)
+	return c.writes(f, "message tell", f.Tell, c.args[0])
 }
 
 func (c call) messageAnswer(f *host.Factory) error {
-	text, err := wordsGiven(c.args[1:])
+	text, err := c.wordsGiven(c.args[1:])
 	if err != nil {
 		return err
 	}
@@ -46,7 +46,7 @@ func (c call) messageDecline(f *host.Factory) error {
 }
 
 func (c call) messageWrite(f *host.Factory) error {
-	return c.writes(f, "message write", f.WriteMessage)
+	return c.writes(f, "message write", f.WriteMessage, c.args[0])
 }
 
 func (c call) messageAsk(f *host.Factory) error {
@@ -59,12 +59,12 @@ func (c call) messageRead(f *host.Factory) error {
 	return c.ofMessage(f, "message read", c.args[0], f.ReadAnswer)
 }
 
-func (c call) writes(f *host.Factory, act string, do func(id, text string, by engine.Actor) (uint64, error)) error {
-	text, err := wordsGiven(c.args[1:])
+func (c call) writes(f *host.Factory, act string, do func(id, text string, by engine.Actor) (uint64, error), items ...string) error {
+	text, err := c.wordsGiven(c.args[1:])
 	if err != nil {
 		return err
 	}
-	by, err := c.change(f, act)
+	by, err := c.change(f, act, items...)
 	if err != nil {
 		return err
 	}
@@ -90,10 +90,10 @@ func (c call) messageReceive(f *host.Factory) (err error) {
 	if m.Way == "" || m.WayID == "" || m.From == "" {
 		return errUsage
 	}
-	if m.Text, err = wordsGiven(args); err != nil {
+	if m.Text, err = c.wordsGiven(args); err != nil {
 		return err
 	}
-	by, err := c.change(f, "message receive")
+	by, err := c.change(f, "message receive", c.args[0])
 	if err != nil {
 		return err
 	}
