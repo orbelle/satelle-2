@@ -401,7 +401,9 @@ func (o *State) Show(s Shown) error {
 func (o *State) Rows(lists []string, at []int, acts []string) (found []ShownRow, err error) {
 	rows, err := o.query(`SELECT r.list, r.at, r.key, r.body, '' FROM unnest($3::text[], $4::bigint[]) n (list, at) JOIN cloud.state_rows r ON r.factory = $1 AND r.form = $2 AND r.list = n.list AND r.at = n.at
 		UNION ALL SELECT '', 0, l.act, l.body, coalesce(i.title, '') FROM cloud.state_lines l LEFT JOIN cloud.state_items i ON i.factory = l.factory AND i.form = l.form AND i.id = l.about
-			WHERE l.factory = $1 AND l.form = $2 AND l.act = ANY($5)`, lists, at, acts)
+			WHERE l.factory = $1 AND l.form = $2 AND l.act = ANY($5)
+		UNION ALL SELECT '', 0, n.id, NULL, '' FROM unnest($5::text[]) n (id) WHERE NOT EXISTS (SELECT FROM cloud.state_lines l WHERE l.factory = $1 AND l.form = $2 AND l.act = n.id)
+			AND (EXISTS (SELECT FROM cloud.acts a WHERE a.factory = $1 AND a.id = n.id AND a.`+unasked+`) OR EXISTS (SELECT FROM cloud.proposals p WHERE p.factory = $1 AND p.id = n.id AND `+notTaken+`))`, lists, at, acts)
 	if err != nil {
 		return nil, err
 	}

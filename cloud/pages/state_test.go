@@ -193,7 +193,30 @@ func (s *source) State(ctx context.Context, factory, form string) (*kept.State, 
 	if err != nil {
 		return nil, err
 	}
+	if err := s.stores(id); err != nil {
+		return nil, err
+	}
 	return s.held.server.StateOf(ctx, id, form)
+}
+
+func (s *source) stores(factory int64) error {
+	s.mu.Lock()
+	acts := slices.Clone(s.acts)
+	s.mu.Unlock()
+	h := &s.held
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, a := range acts {
+		text, err := json.Marshal(a)
+		if err != nil {
+			return err
+		}
+		if _, err := h.conn.Exec(context.Background(), "INSERT INTO cloud.acts (factory, id, account, principal, subject, act) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING",
+			factory, a.ID, h.account, a.By, a.About, string(text)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *source) settled(ctx context.Context) error {

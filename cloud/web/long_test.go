@@ -602,9 +602,11 @@ func (l *large) sizes() {
 	}
 }
 
-func (l *large) statements() (n int) {
+func (l *large) statements() int { return l.counted("satelle_database_statements_total") }
+
+func (l *large) counted(name string) (n int) {
 	l.t.Helper()
-	for _, m := range regexp.MustCompile(`(?m)^satelle_database_statements_total\{.*\} (\d+)$`).FindAllStringSubmatch(l.metrics(), -1) {
+	for _, m := range regexp.MustCompile(`(?m)^`+name+`\{.*\} (\d+)$`).FindAllStringSubmatch(l.metrics(), -1) {
 		one, _ := strconv.Atoi(m[1])
 		n += one
 	}

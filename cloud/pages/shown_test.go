@@ -46,10 +46,20 @@ func (c *tally) stored(when, path string, header ...string) string {
 func TestActiveWithNothingNewReadsNoItemAndWorksNothingOut(t *testing.T) {
 	t.Parallel()
 	w := counting(filled(t))
+	w.source.acts = []cloud.Act{{ID: idOf(2), By: "ann", What: cloud.ActAlert, Event: 1, Made: time.Now()}}
 	w.source.beat(cloud.Host{ID: 4, Machine: "nut", Prime: true, Serves: true})
 	w.page(home)
+	sees := func(when, path string, header ...string) {
+		t.Helper()
+		w.has(when+" "+path, w.stored(when, path, header...), "Actions 3", "sto_2 inking scribe @ desk Sonnet of dust")
+	}
 	for _, path := range []string{home, home + "?cleared=1", home + "?at=sto_2", home + "?actions=2"} {
-		w.has(path, w.stored("with nothing new", path), "Actions 3", "sto_2 inking scribe @ desk Sonnet of dust")
+		sees("with nothing new", path)
+	}
+	for when, id := range map[string]string{"with an act that is not there": idOf(1), "with an act that has no line": idOf(2)} {
+		for range 2 {
+			sees(when, home, "Cookie", "satelle-sent="+id, "Satelle-Refresh", "1")
+		}
 	}
 }
 
@@ -63,17 +73,20 @@ func TestTheMenuOfEveryPageIsTheStoredOne(t *testing.T) {
 		return menu
 	}
 	of := stored("SELECT menu FROM cloud.states WHERE factory = $1")
+	tags := stored("SELECT convert_to(json_agg(r)::text, 'UTF8') FROM cloud.state_rows r WHERE factory = $1 AND list = 'tags'")
 	w.create("sto_6", engine.Created{Title: "Elegy", Tags: []string{"mood:wet"}})
 	pages := []string{home + "status", home + "needs", home + "hold", listed + "/sto_1"}
 	for _, l := range w.everyView() {
 		pages = append(pages, reach(l))
 	}
 	for _, path := range pages {
-		w.has(path, words(w.page(path)), "Stories 6")
+		w.has(path, words(w.page(path)), "Stories 6", "mood:wet 2")
 	}
 	stored("UPDATE cloud.states SET menu = $2 WHERE factory = $1 RETURNING menu", of)
+	stored(`UPDATE cloud.state_rows r SET body = o.body FROM json_populate_recordset(NULL::cloud.state_rows, convert_from($2, 'UTF8')::json) o
+		WHERE r.factory = $1 AND r.list = o.list AND r.key = o.key RETURNING r.body`, tags)
 	for _, path := range pages {
-		w.has("with the menu of before in the store "+path, words(w.page(path)), "Stories 5")
+		w.has("with the menu of before in the store "+path, words(w.page(path)), "Stories 5", "mood:wet 1")
 	}
 }
 

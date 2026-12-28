@@ -418,11 +418,7 @@ func (c *copies) starts(form string) string {
 func (c *copies) folded() (all []int) {
 	c.t.Helper()
 	for _, r := range c.reports {
-		n := 0
-		if found := regexp.MustCompile(`satelle_state_events_total\{[^}]*\} (\d+)`).FindStringSubmatch(r.metrics()); found != nil {
-			n, _ = strconv.Atoi(found[1])
-		}
-		all = append(all, n)
+		all = append(all, r.counted("satelle_state_events_total"))
 	}
 	return all
 }
@@ -484,10 +480,7 @@ func TestTwoCopiesWorkEachEventIntoTheStateOnce(t *testing.T) {
 func (c *copies) shown() (n int) {
 	c.t.Helper()
 	for _, r := range c.reports {
-		if found := regexp.MustCompile(`satelle_state_shown_total\{[^}]*why="events"\} (\d+)`).FindStringSubmatch(r.metrics()); found != nil {
-			one, _ := strconv.Atoi(found[1])
-			n += one
-		}
+		n += r.counted("satelle_state_shown_total")
 	}
 	return n
 }
@@ -512,6 +505,8 @@ func TestTwoCopiesWorkOutWhatActiveShowsOnceForEachBatch(t *testing.T) {
 		}
 		open.Wait()
 	}
+	loads("Active")
+	cloudtest.Exec(t, c.Owner, "UPDATE cloud.hosts SET seen = clock_timestamp() + interval '1 hour'", "UPDATE cloud.primes SET until = clock_timestamp() + interval '1 hour'")
 	loads("Active")
 	before := c.shown()
 	for i := range batches {
@@ -716,11 +711,14 @@ func TestWorkingInCostsNoMoreStatementsThanBefore(t *testing.T) {
 	l.Settle()
 	for _, c := range []struct{ events, most int }{{1, 28}, {500, 29}} {
 		l.repeats(c.events)
-		before := l.metric("satelle_database_statements_total", "state")
+		before, folded, shown := l.metric("satelle_database_statements_total", "state"), l.counted("satelle_state_events_total"), l.counted("satelle_state_shown_total")
 		l.Settle()
 		got := int(l.metric("satelle_database_statements_total", "state") - before)
 		t.Logf("%d events cost %d statements", c.events, got)
-		if got > c.most {
+		if folded, shown = l.counted("satelle_state_events_total")-folded, l.counted("satelle_state_shown_total")-shown; folded != c.events || shown != 1 {
+			t.Errorf("of %d events %d are worked in, and what they show is worked out %d times", c.events, folded, shown)
+		}
+		if got == 0 || got > c.most {
 			t.Errorf("%d events cost %d statements until the numbers are there, and may cost %d", c.events, got, c.most)
 		}
 	}

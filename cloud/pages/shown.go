@@ -144,7 +144,11 @@ func (h *Pages) worksOut(o *store.State, k *kept, named []string) (s store.Shown
 		return data
 	}
 	now := time.Now()
-	s = store.Shown{Menu: write(k.bar()), Numbers: write(k.counts(now)), Digest: h.digest(of.Stamp()), Until: now.Add(day), Rows: map[string][]store.ShownRow{}}
+	counts := k.counts(now)
+	s = store.Shown{Menu: write(k.bar()), Numbers: write(counts), Digest: h.digest(of.Stamp()), Until: now.Add(day), Rows: map[string][]store.ShownRow{}}
+	if len(counts.Ends) != 0 {
+		s.Until = counts.Ends[0].Add(day)
+	}
 	if turn := engine.NextTurn(k.applied, k.state, now); !turn.IsZero() && turn.Before(s.Until) {
 		s.Until = turn
 	}
@@ -392,11 +396,8 @@ func (h *Pages) now(k *kept, f Factory, factories []Factory, w http.ResponseWrit
 	p.from = &here
 	var groups []group
 	lines := map[string]shownLine{}
+	var missing []string
 	for asked := false; ; asked = true {
-		var missing []string
-		if asked {
-			missing = named
-		}
 		if err := h.reach(r.Context(), k, missing...); err != nil {
 			return nil, "", err
 		}
@@ -420,7 +421,12 @@ func (h *Pages) now(k *kept, f Factory, factories []Factory, w http.ResponseWrit
 			return nil, "", err
 		}
 		found := map[string]map[int]row{}
+		missing = nil
 		for _, one := range rows {
+			if one.List == "" && one.Body == nil {
+				missing = append(missing, one.Key)
+				continue
+			}
 			var s shownRow
 			var l shownLine
 			switch one.List {
@@ -447,7 +453,7 @@ func (h *Pages) now(k *kept, f Factory, factories []Factory, w http.ResponseWrit
 				groups[i].List.Rows = append(groups[i].List.Rows, found[lanes[i]][n])
 			}
 		}
-		if _, whole := from.(loose); whole || asked || !slices.ContainsFunc(named, func(id string) bool { return lines[id].Sent.ID == "" }) {
+		if asked || len(missing) == 0 {
 			break
 		}
 	}
