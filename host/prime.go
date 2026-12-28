@@ -255,7 +255,7 @@ func (s *shift) take(ctx context.Context) error {
 	s.next = asked.Add(again)
 	lacks := f.lacks(ctx)
 	drains := s.done != nil && f.role.draining()
-	b := cloud.Beat{Leaves: lacks != nil && s.done == nil || drains && f.role.leaves(), Acts: true, Clients: true, Members: true, Services: true, Mail: true, Letters: true, Duties: true, Slack: true, GitHub: true, Machines: true, Issues: true, Keys: true, Attachments: true, AnswerAttachments: true}
+	b := cloud.Beat{Leaves: lacks != nil && s.done == nil || drains && f.role.leaves(), Acts: true, Clients: true, Members: true, Services: true, Mail: true, Letters: true, Duties: true, Slack: true, GitHub: true, Machines: true, Issues: true, Keys: true, Attachments: true, AnswerAttachments: true, Commands: f.Carry != nil}
 	if s.done != nil && !drains {
 		if b.Term, _ = f.role.may(); b.Term != 0 {
 			if err := f.endLeases(); err != nil {
@@ -413,7 +413,11 @@ func (s *shift) take(ctx context.Context) error {
 		s.begin(ctx)
 		taken, kept := f.take(s.ctx, n.Leases), f.carryOutKept()
 		var fault error
-		if s.answers, fault = f.orders(ctx, everyone, n.Orders); len(s.answers) != 0 {
+		if s.answers, fault = f.orders(ctx, everyone, n.Orders); b.Term == n.Term {
+			carried, faults := f.carryCommands(ctx, everyone, n.Head, n.Commands)
+			s.answers, fault = append(s.answers, carried...), errors.Join(fault, faults)
+		}
+		if len(s.answers) != 0 {
 			f.share.hurry.Store(true)
 		}
 		return errors.Join(noted, taken, kept, fault, f.obey(ctx, n.Acts), f.noteRefusals(n.Hosts), f.noteAgents(ctx, n.Hosts, true), f.noteTroubles(ctx, n.Hosts), f.takeSettings(ctx), f.notePace(ctx))
@@ -660,6 +664,12 @@ func (f *Factory) askHosts(whole context.Context, server, name string) ([]cloud.
 	return hosts, answered(whole, err)
 }
 
+type Elsewhere struct{ Act, Prime string }
+
+func (e Elsewhere) Error() string {
+	return fmt.Sprintf("%s is refused here: %s is prime for this factory, so run it there", e.Act, e.Prime)
+}
+
 func (f *Factory) MayChange(ctx context.Context, act string) error {
 	j, err := f.joined()
 	if j == nil || err != nil {
@@ -686,19 +696,19 @@ func (f *Factory) MayChange(ctx context.Context, act string) error {
 	case err != nil && !j.others() && j.leads():
 		return nil
 	case err == nil && !thisOf(hosts).Leads() && prime < 0:
-		return fmt.Errorf("%s is refused here: only the prime changes the factory, no machine is prime now, and this one cannot be: it does %s", act, thisOf(hosts).DoesNow())
+		return fmt.Errorf("%s is refused here: only the prime changes the factory, no machine is prime now, and this one cannot be: it does %s; nothing was changed", act, thisOf(hosts).DoesNow())
 	case err != nil:
 		who := "no machine was"
 		if i := slices.IndexFunc(j.Hosts, func(h cloud.Host) bool { return h.Prime }); i >= 0 {
 			who = cloud.NameOf(j.Hosts, j.Hosts[i].ID) + " was"
 		}
-		return fmt.Errorf("%s is refused here: only the prime changes the factory, %s prime when the hub last answered, and now: %w", act, who, err)
+		return fmt.Errorf("%s is refused here: only the prime changes the factory, %s prime when the hub last answered, and nothing was changed: %w", act, who, err)
 	case prime >= 0 && !hosts[prime].This:
-		return fmt.Errorf("%s is refused here: %s is prime for this factory, so run it there", act, cloud.NameOf(hosts, hosts[prime].ID))
+		return Elsewhere{act, cloud.NameOf(hosts, hosts[prime].ID)}
 	case prime >= 0 && j.others():
 		return fmt.Errorf("%s is refused here: this machine is prime and its serve has not taken the factory over yet, so run it again when satelle status says that serve runs", act)
 	case prime < 0 && slices.ContainsFunc(hosts, func(h cloud.Host) bool { return !h.This }):
-		return fmt.Errorf("%s is refused here: only the prime changes the factory, and no machine is prime now: run satelle serve", act)
+		return fmt.Errorf("%s is refused here: only the prime changes the factory, no machine is prime now, and nothing was changed: run satelle serve", act)
 	}
 	return nil
 }

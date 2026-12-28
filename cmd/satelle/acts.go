@@ -19,7 +19,7 @@ import (
 )
 
 func (c call) who(f *host.Factory, act string) (host.Caller, error) {
-	by, err := f.Caller(c.ctx, act)
+	by, err := c.caller(f, act)
 	if err != nil {
 		return by, err
 	}
@@ -29,21 +29,40 @@ func (c call) who(f *host.Factory, act string) (host.Caller, error) {
 	return by, f.May(c.ctx, by, act)
 }
 
-func (c call) change(f *host.Factory, act string) (host.Caller, error) {
+func (c call) caller(f *host.Factory, act string) (host.Caller, error) {
+	if from := c.given.from; from != nil {
+		return f.CallerOf(*from)
+	}
+	return f.Caller(c.ctx, act)
+}
+
+func (c call) change(f *host.Factory, act string, items ...string) (host.Caller, error) {
 	by, err := c.who(f, act)
 	if err != nil {
 		return by, err
 	}
-	return by, c.here(f, act, by)
+	return by, c.here(f, act, by, items...)
 }
 
-func (c call) here(f *host.Factory, act string, by host.Caller) error {
+func (c call) here(f *host.Factory, act string, by host.Caller, items ...string) error {
+	if from := c.given.from; from != nil {
+		c.given.changes = true
+		if err := f.MayCarry(*from, act, items); err != nil {
+			return err
+		}
+		if err := f.MayChange(c.ctx, act); err != nil {
+			return host.NotYet{Why: err}
+		}
+		return nil
+	}
 	if by.Kind == ledger.KindPerson {
 		if err := f.PersonMayAct(act); err != nil {
 			return err
 		}
 	}
-	return f.MayChange(c.ctx, act)
+	err := f.MayChange(c.ctx, act)
+	c.given.by, c.given.goes = by.Actor, err != nil && by.Inside == "" && f.PersonMayAct(act) == nil
+	return err
 }
 
 func (c call) init(here string) error {
@@ -182,8 +201,8 @@ func (c call) storyNew(f *host.Factory) error {
 	var id string
 	if item := scriptOf(by); item != "" {
 		id, err = c.fromScript(f, item, act, "", args[0])
-	} else if err = c.here(f, act, by); err == nil {
-		id, err = f.NewStory(c.ctx, args[0], by.Actor)
+	} else if c.given.file, err = args[0], c.here(f, act, by); err == nil {
+		id, err = c.withFile(func(file string) (string, error) { return f.NewStory(c.ctx, file, by.Actor) })
 	}
 	var away host.Away
 	if c.forMessage == 0 && errors.As(err, &away) {
@@ -205,7 +224,7 @@ func (c call) trial(f *host.Factory, file, commit string) error {
 	}
 	id, notes, err := f.NewTrial(c.ctx, file, commit, by)
 	for _, note := range notes {
-		fmt.Fprintln(os.Stderr, "note: "+note)
+		fmt.Fprintln(c.err, "note: "+note)
 	}
 	if err != nil {
 		return f.UnknownKey(c.ctx, by, act, err)
@@ -217,7 +236,7 @@ func (c call) trial(f *host.Factory, file, commit string) error {
 func (c call) raised(f *host.Factory, id string) {
 	c.say("%s", id)
 	if awaits := f.Awaits(id); awaits != "" {
-		fmt.Fprintln(os.Stderr, awaits)
+		fmt.Fprintln(c.err, awaits)
 	}
 }
 
@@ -232,7 +251,7 @@ func (c call) fromScript(f *host.Factory, item, act, about, file string) (id str
 	id, err = f.FromScript(c.ctx, item, act, about, file)
 	var kept host.Kept
 	if errors.As(err, &kept) {
-		fmt.Fprintln(os.Stderr, untilPrime(id, kept.Away))
+		fmt.Fprintln(c.err, untilPrime(id, kept.Away))
 		return id, nil
 	}
 	return id, err
@@ -251,7 +270,8 @@ func (c call) storyRevise(f *host.Factory) error {
 		_, err = c.fromScript(f, item, act, c.args[0], c.args[1])
 		return f.UnknownKey(c.ctx, by, act, err)
 	}
-	err = c.here(f, act, by)
+	c.given.file = c.args[1]
+	err = c.here(f, act, by, c.args[0])
 	var away host.Away
 	if c.forMessage == 0 && errors.As(err, &away) {
 		return c.keeps(c.args[0], away, f.UnknownKey(c.ctx, by, act, f.KeepWords(c.ctx, c.args[0], c.args[1], by.Actor)))
@@ -259,7 +279,8 @@ func (c call) storyRevise(f *host.Factory) error {
 	if err != nil {
 		return err
 	}
-	return f.UnknownKey(c.ctx, by, act, f.ReviseStory(c.ctx, c.args[0], c.args[1], by.Actor))
+	_, err = c.withFile(func(file string) (string, error) { return "", f.ReviseStory(c.ctx, c.args[0], file, by.Actor) })
+	return f.UnknownKey(c.ctx, by, act, err)
 }
 
 func (c call) storyTag(f *host.Factory) error {
@@ -274,7 +295,7 @@ func (c call) storyTag(f *host.Factory) error {
 	if len(ids) == 0 || len(add)+len(remove) == 0 {
 		return errUsage
 	}
-	by, err := c.change(f, "story tag")
+	by, err := c.change(f, "story tag", ids...)
 	if err != nil {
 		return err
 	}
@@ -296,7 +317,7 @@ func (c call) storyContributor(f *host.Factory) error {
 	if way != "add" && way != "remove" {
 		return errUsage
 	}
-	by, err := c.change(f, "story contributor")
+	by, err := c.change(f, "story contributor", id)
 	if err != nil {
 		return err
 	}
@@ -348,14 +369,14 @@ func (c call) request(f *host.Factory) error {
 	}
 	c.raised(f, id)
 	if !away.Since.IsZero() {
-		fmt.Fprintln(os.Stderr, untilPrime(id, away))
+		fmt.Fprintln(c.err, untilPrime(id, away))
 	}
 	j, err := f.Joined()
 	switch {
 	case err != nil:
-		fmt.Fprintf(os.Stderr, "the address of its page is not known: %v\n", host.Veiled(err))
+		fmt.Fprintf(c.err, "the address of its page is not known: %v\n", host.Veiled(err))
 	case j == nil:
-		fmt.Fprintln(os.Stderr, "it has no page: this factory has not joined a server")
+		fmt.Fprintln(c.err, "it has no page: this factory has not joined a server")
 	default:
 		c.say("%s", j.Page+cloud.StoryAt(id))
 	}
@@ -370,7 +391,7 @@ func (c call) handIn(f *host.Factory) error {
 	if code == nil || len(rest) != 0 {
 		return errUsage
 	}
-	by, err := c.change(f, "hand-in")
+	by, err := c.change(f, "hand-in", c.args[0])
 	if err != nil {
 		return err
 	}
@@ -414,20 +435,21 @@ func (c call) asked() (s host.Story, code *cloud.Code, err error) {
 			return s, nil, err
 		}
 	}
-	s.Text, err = wordsGiven(args)
+	s.Text, err = c.wordsGiven(args)
 	return s, code, err
 }
 
-func wordsGiven(args []string) (string, error) {
+func (c call) wordsGiven(args []string) (string, error) {
 	switch {
 	case len(args) > 1 || len(args) == 1 && strings.HasPrefix(args[0], "--") && len(strings.Fields(args[0])) == 1:
 		return "", errUsage
 	case len(args) == 1:
 		return args[0], nil
-	case isTerminal(os.Stdin):
+	case c.typed:
 		return "", errUsage
 	}
-	text, err := io.ReadAll(os.Stdin)
+	text, err := io.ReadAll(c.in)
+	c.given.text = text
 	return string(text), err
 }
 
@@ -470,7 +492,7 @@ func (c call) explain(f *host.Factory) error {
 	if err != nil {
 		return errUsage
 	}
-	by, err := c.change(f, "explain")
+	by, err := c.change(f, "explain", named(story)...)
 	if err != nil {
 		return err
 	}
@@ -517,7 +539,7 @@ func (c call) move(f *host.Factory) error {
 	if adopt >= 0 {
 		act = "adopt"
 	}
-	by, err := c.change(f, act)
+	by, err := c.change(f, act, id)
 	if err != nil {
 		return err
 	}
@@ -559,8 +581,9 @@ func (c call) hold(f *host.Factory) error {
 		if until, err = moment(at); err != nil {
 			return err
 		}
+		c.given.args = absolute(c.given.args, at, until)
 	}
-	by, err := c.change(f, "hold")
+	by, err := c.change(f, "hold", append(named(after), c.args[0])...)
 	if err != nil {
 		return err
 	}
@@ -583,7 +606,7 @@ func moment(text string) (time.Time, error) {
 }
 
 func (c call) unhold(f *host.Factory) error {
-	by, err := c.change(f, "unhold")
+	by, err := c.change(f, "unhold", c.args[0])
 	if err != nil {
 		return err
 	}
@@ -610,7 +633,7 @@ func (c call) answer(f *host.Factory) error {
 	if c.args[2] != "yes" && c.args[2] != "no" {
 		return errUsage
 	}
-	by, err := c.change(f, "answer")
+	by, err := c.change(f, "answer", c.args[0])
 	if err != nil {
 		return err
 	}
@@ -618,15 +641,23 @@ func (c call) answer(f *host.Factory) error {
 }
 
 func (c call) ask(f *host.Factory) error {
-	by, err := c.change(f, "ask")
+	item := c.args[0]
+	if _, err := strconv.ParseUint(item, 10, 64); err == nil {
+		item = ""
+	}
+	c.given.file = c.args[1]
+	by, err := c.change(f, "ask", named(item)...)
 	if err != nil {
 		return err
 	}
-	action, err := f.Ask(c.args[0], c.args[1], by.Actor)
+	action, err := c.withFile(func(file string) (string, error) {
+		action, err := f.Ask(c.args[0], file, by.Actor)
+		return strconv.FormatUint(action, 10), err
+	})
 	if err != nil {
 		return err
 	}
-	c.say("%d", action)
+	c.say("%s", action)
 	return nil
 }
 
@@ -653,8 +684,8 @@ func (c call) raise(f *host.Factory) error {
 			return errUsage
 		}
 	}
-	if len(args) != 0 || !isTerminal(os.Stdin) {
-		if r.Wrong, err = wordsGiven(args); err != nil {
+	if len(args) != 0 || !c.typed {
+		if r.Wrong, err = c.wordsGiven(args); err != nil {
 			return err
 		}
 	}
@@ -672,7 +703,7 @@ func (c call) raise(f *host.Factory) error {
 		}
 		return err
 	}
-	if err := c.here(f, act, by); err != nil {
+	if err := c.here(f, act, by, named(story)...); err != nil {
 		return err
 	}
 	r.Item = story
@@ -1009,7 +1040,7 @@ func (c call) serve(f *host.Factory) error {
 	if err := host.GiveWay(c.ctx); err != nil {
 		logged("this serve does not give way to your other programs: " + host.Veiled(err).Error())
 	}
-	f.Version = Version
+	f.Version, f.Carry = Version, c.carries(f)
 	return c.goesOn(f.Serve(c.ctx, version(), logged), f)
 }
 

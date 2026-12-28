@@ -1,0 +1,324 @@
+package main
+
+import (
+	"bytes"
+	"fmt"
+	"os/user"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/host"
+	"github.com/orbelle/satelle/v2/ledger"
+	"github.com/orbelle/satelle/v2/staff"
+)
+
+func (s *cloudStandIn) anotherLeads() {
+	token := s.signs("attic", cloud.ByPerson)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	h := s.hosts[token]
+	h.Does, h.Manages, h.Seen, h.Serves = staff.Lead, true, time.Now().UTC(), true
+	s.prime = h.ID
+}
+
+func (s *cloudStandIn) sent() []cloud.Command {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.commands)
+}
+
+func standsBy(t *testing.T, w *world) *cloudStandIn {
+	t.Helper()
+	server := newCloud(t)
+	server.anotherLeads()
+	w.ok("login", server.URL)
+	w.ok("join", "--as", "lead", "--no-service")
+	return server
+}
+
+func (w *world) carrier(does, account string) func(c cloud.Command) cloud.Answer {
+	w.t.Helper()
+	return func(c cloud.Command) cloud.Answer {
+		f, err := host.Open(w.factory)
+		if err != nil {
+			w.t.Error(err)
+			return cloud.Answer{Refused: err.Error()}
+		}
+		defer f.Close()
+		c.ID, c.Host, c.Account = fmt.Sprintf("cmd_%d", time.Now().UnixNano()), 2, account
+		a, err := call{commands: commands}.carries(f)(w.t.Context(), host.Carried{Command: c, Hosts: []cloud.Host{{ID: 2, Principal: account, Does: does}}})
+		if err != nil {
+			w.t.Errorf("%s %q has no answer: %v", c.Act, c.Args, err)
+		}
+		return a
+	}
+}
+
+type outcome struct {
+	out, err string
+	code     int
+}
+
+func (w *world) prints(input string, args ...string) (p outcome) {
+	w.t.Helper()
+	cmd := w.command(args...)
+	var out, fault bytes.Buffer
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = strings.NewReader(input), &out, &fault
+	if err := cmd.Run(); cmd.ProcessState == nil {
+		w.t.Fatal(err)
+	}
+	return outcome{out.String(), fault.String(), cmd.ProcessState.ExitCode()}
+}
+
+func TestACommandFromAnotherMachinePrintsAndEndsAsOnThePrime(t *testing.T) {
+	t.Parallel()
+	u, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	changes := []string{"workflows/factory.toml", "[depends]", "[requests]\nworkflow = \"article\"\n\n[depends]", "satelle.toml", "[machine]", "[session]\ngone_after = \"1h\"\n\n[machine]"}
+	here, afar, prime := newWorld(t, changes...), newWorld(t, changes...), newWorld(t, changes...)
+	server := standsBy(t, afar)
+	server.carries = prime.carrier(staff.Lead, u.Username)
+	before := len(afar.entries("", ""))
+	for _, w := range []*world{here, afar} {
+		w.env = append(w.env, "TZ=Asia/Tokyo")
+		w.write(filepath.Join(w.stage, "story.toml"), "title = \"One\"\ntext = \"a text\"\nrepository = \"child\"\n")
+		w.write(filepath.Join(w.stage, "wrong.toml"), "title = \"One\"\ntext = \"a text\"\ncolour = \"red\"\n")
+	}
+	raised := map[*world]string{}
+	masks := regexp.MustCompile(`\b(sto|tsk|act)_[0-9a-z]+\b`)
+	for _, c := range []struct {
+		code  int
+		input string
+		args  []string
+	}{
+		{0, "", []string{"story", "new", "STAGE/story.toml"}},
+		{1, "", []string{"story", "new", "STAGE/wrong.toml"}},
+		{0, "The lamp flickers.\nCan somebody look?", []string{"request"}},
+		{0, "", []string{"story", "tag", "ID", "--add", "big"}},
+		{0, "", []string{"story", "tag", "ID", "--add", "big"}},
+		{0, "", []string{"hold", "ID", "--until", "2099-01-01T15:00", "too", "early"}},
+		{1, "", []string{"hold", "ID", "again"}},
+		{0, "", []string{"unhold", "ID"}},
+		{1, "", []string{"unhold", "ID"}},
+		{1, "", []string{"move", "ID", "nowhere", "why"}},
+		{0, "", []string{"setting", "max_stories=2", "it", "is", "hot"}},
+		{1, "", []string{"setting", "max_stories=none", "why"}},
+		{0, "", []string{"message", "tell", "ID", "Look at it"}},
+		{0, "", []string{"message", "take", "mail"}},
+		{1, "", []string{"begin", "ID"}},
+		{1, "", []string{"order", "sto_none"}},
+		{1, "", []string{"start", "nothing"}},
+	} {
+		gives := func(w *world) outcome {
+			args := slices.Clone(c.args)
+			for i, a := range args {
+				args[i] = strings.ReplaceAll(strings.ReplaceAll(a, "ID", raised[w]), "STAGE", w.stage)
+			}
+			p := w.prints(c.input, args...)
+			if raised[w] == "" {
+				raised[w] = strings.TrimSpace(p.out)
+			}
+			p.out, p.err = masks.ReplaceAllString(p.out, "ID"), masks.ReplaceAllString(p.err, "ID")
+			return p
+		}
+		n := len(server.sent())
+		want, got := gives(here), gives(afar)
+		if got != want || got.code != c.code {
+			t.Errorf("%q on the prime ends with %+v, and from another machine with %+v", c.args, want, got)
+		}
+		if sent := len(server.sent()); sent != n+1 {
+			t.Errorf("%q was sent %d times", c.args, sent-n)
+		}
+	}
+	until := regexp.MustCompile(`"Until":"[^"]+"`)
+	on, from := here.entries(raised[here], ""), prime.entries(raised[afar], "")
+	if len(on) == 0 || len(on) != len(from) {
+		t.Fatalf("the ledger has %d entries, and of the same commands from another machine %d", len(on), len(from))
+	}
+	for i, e := range on {
+		if g := from[i]; g.Did != e.Did || g.Actor != e.Actor || g.Kind != e.Kind || until.FindString(string(g.Evidence)) != until.FindString(string(e.Evidence)) {
+			t.Errorf("entry %d is %+v %s, and from another machine %+v %s", i, e, e.Evidence, g, g.Evidence)
+		}
+	}
+	if n := len(afar.entries("", "")); n != before {
+		t.Errorf("the machine that asked wrote %d entries of its own", n-before)
+	}
+	for _, args := range [][]string{{"apply"}, {"serve"}, {"story new", "a.toml", "--commit", "HEAD"}, {"setting"}, {"begin"}} {
+		if a := server.carries(cloud.Command{Act: args[0], Args: args[1:], By: "laptop", Kind: ledger.KindPerson}); !strings.Contains(a.Refused, "does not carry out this command for another machine") {
+			t.Errorf("the prime answers %q with %+v", args, a)
+		}
+	}
+	n := len(server.sent())
+	if got := afar.prints("", "story", "tag", raised[afar], "big"); got.code != 2 || !strings.HasPrefix(got.err, "satelle COMMAND") || len(server.sent()) != n {
+		t.Errorf("a command that is not written as the list says ends with %d and is sent", got.code)
+	}
+	afar.refused("so run it there", "apply")
+	afar.refused("so run it there", "story", "new", filepath.Join(afar.stage, "story.toml"), "--commit", "HEAD")
+}
+
+func TestAMachineSignedInForWorkRefusesACommandAndSendsNothing(t *testing.T) {
+	t.Parallel()
+	w, server := newWorld(t), newCloud(t)
+	server.anotherLeads()
+	server.carries = func(cloud.Command) cloud.Answer { return cloud.Answer{Exit: new(int)} }
+	id := w.story("Part one", "a text")
+	server.work = true
+	plain := w.env
+	w.env = append(slices.Clone(plain), "SATELLE_AGENT_SIGNIN_KEY="+server.newKey(t, "work"))
+	w.ok("login", server.URL, "--key")
+	w.env = plain
+	w.ok("join", "--as", "lead", "--no-service")
+	session, before := w.asSession(), len(w.entries("", ""))
+	acts := [][]string{{"hold", id, "wait"}, {"request", "The lamp flickers."}, {"setting", "max_stories=2", "it is hot"}}
+	for _, args := range acts {
+		w.refused("this machine is signed in for work only, so do it in the browser at", args...)
+		session.refused("is prime for this factory, so run it there", args...)
+		for _, given := range []*world{w, session} {
+			if p := given.prints("", args...); p.code != 1 {
+				t.Errorf("%q ends with %+v", args, p)
+			}
+		}
+	}
+	if sent := server.sent(); len(sent) != 0 {
+		t.Errorf("a machine for work sent %+v", sent)
+	}
+	if n := len(w.entries("", "")); n != before {
+		t.Errorf("the refused commands wrote %d entries", n-before)
+	}
+	w.ok("login", server.URL)
+	w.ok("join", "--as", "lead", "--no-service")
+	for _, args := range acts {
+		w.ok(args...)
+		session.ok(args...)
+	}
+	kinds := map[string]int{}
+	for _, c := range server.sent() {
+		kinds[c.Kind]++
+	}
+	if kinds[ledger.KindPerson] != len(acts) || kinds[ledger.KindAgent] != len(acts) {
+		t.Errorf("once a person has signed in it sent %v", kinds)
+	}
+}
+
+func TestEachCommandNamesTheStoriesThatAMachineOfAContributorMayChange(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, "workflows/factory.toml", "[depends]", "[requests]\nworkflow = \"article\"\n\n[depends]")
+	file := []byte("title = \"One\"\ntext = \"a text\"\nrepository = \"child\"\n")
+	gives := func(does, account, act string, text []byte, args ...string) string {
+		t.Helper()
+		a := w.carrier(does, account)(cloud.Command{Act: act, Args: args, Text: text, By: "laptop", Kind: ledger.KindPerson})
+		if a.Exit == nil {
+			t.Fatalf("%s %q is answered with %+v", act, args, a)
+		}
+		if *a.Exit == 0 {
+			return string(a.Out)
+		}
+		return string(a.Err)
+	}
+	theirs := strings.TrimSpace(gives(staff.Own, "bo", "story new", file, "one.toml"))
+	other := strings.TrimSpace(gives(staff.Lead, "ann", "story new", file, "one.toml"))
+	if !strings.HasPrefix(theirs, "sto_") || !strings.HasPrefix(other, "sto_") {
+		t.Fatalf("the stories are %q and %q", theirs, other)
+	}
+	if said := gives(staff.Own, "bo", "request", nil, "The lamp flickers."); !strings.HasPrefix(said, "sto_") {
+		t.Errorf("a request from a machine that does own ends with %q", said)
+	}
+	const machine = "the machine that asks"
+	only := machine + " changes only stories that bo contributes to, and " + other + " is none"
+	about := map[string][]string{
+		"story revise": {"ID", "one.toml"}, "story tag": {"ID", "--add", "big"}, "story contributor": {"ID", "add", "nobody"},
+		"hand-in":      {"ID", "--repository", "child", "--branch", "b", "--commit", "c"},
+		"process take": {"ID"}, "process decline": {"ID", "why"}, "move": {"ID", "nowhere", "why"}, "hold": {"ID", "why"}, "unhold": {"ID"},
+		"answer": {"ID", "owner", "yes", "why"}, "ask": {"ID", "one.toml"}, "raise": {"blocker", "--story", "ID", "No ink"},
+		"explain": {"1", "--story", "ID", "why"}, "message tell": {"ID", "Look"}, "message write": {"ID", "Look"},
+		"message receive": {"ID", "--way", "mail", "--id", "1", "--from", "cy", "Look"},
+	}
+	none := map[string][]string{
+		"order": {theirs}, "finding settle": {"1", "why"}, "begin": {theirs}, "leave": {theirs}, "reply": {"1", "done"}, "take-back": {"1"}, "seen": {"1"},
+		"action pass": {"1", "why"}, "action withdraw": {"1", "why"}, "action resolve": {"1", "why"},
+		"message answer": {"1", "why"}, "message decline": {"1", "--affects", "all", "why"}, "message take": {"mail"}, "message sent": {"1"}, "message delivered": {"1"}, "message failed": {"1", "why"},
+		"start": {"release"}, "setting": {"max_stories=2", "why"}, "schedule start": {"nightly"}, "schedule hold": {"nightly", "why"}, "schedule unhold": {"nightly"},
+	}
+	for _, act := range ofPrime {
+		if act == "story new" || act == "request" {
+			continue
+		}
+		args, names := about[act]
+		if !names {
+			if args = none[act]; args == nil {
+				t.Errorf("nothing is tried of %s", act)
+				continue
+			}
+			if said := gives(staff.Own, "bo", act, file, args...); !strings.Contains(said, machine+" does own, and "+act+" is not given from there") {
+				t.Errorf("%s from a machine that does own ends with %q", act, said)
+			}
+			if said := gives(staff.Watch, "bo", act, file, args...); !strings.Contains(said, machine+" changes nothing: it does watch") {
+				t.Errorf("%s from a machine that does watch ends with %q", act, said)
+			}
+			continue
+		}
+		of := func(id string) (given []string) {
+			for _, a := range args {
+				given = append(given, strings.Replace(a, "ID", id, 1))
+			}
+			return given
+		}
+		if said := gives(staff.Own, "bo", act, file, of(other)...); !strings.Contains(said, only) {
+			t.Errorf("%s of a story of somebody else ends with %q", act, said)
+		}
+		if said := gives(staff.Own, "bo", act, file, of(theirs)...); strings.Contains(said, machine) {
+			t.Errorf("%s of their own story ends with %q", act, said)
+		}
+		if said := gives(staff.Watch, "bo", act, file, of(theirs)...); !strings.Contains(said, machine+" changes nothing: it does watch") {
+			t.Errorf("%s from a machine that does watch ends with %q", act, said)
+		}
+	}
+	for act, args := range map[string][]string{"story tag": {theirs, other, "--add", "more"}, "hold": {theirs, "--after", other, "why"}} {
+		if said := gives(staff.Own, "bo", act, nil, args...); !strings.Contains(said, only) {
+			t.Errorf("%s that names a story of somebody else beside their own ends with %q", act, said)
+		}
+	}
+	for _, act := range []string{"story new", "request"} {
+		if said := gives(staff.Watch, "bo", act, file, "one.toml"); !strings.Contains(said, machine+" changes nothing: it does watch") {
+			t.Errorf("%s from a machine that does watch ends with %q", act, said)
+		}
+	}
+}
+
+func TestAnInterruptedCommandIsWithdrawnAndSaysSo(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	id := w.story("Part one", "a text")
+	server := standsBy(t, w)
+	cmd := w.command("hold", id, "wait")
+	var said bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &said, &said
+	w.must(cmd.Start())
+	ended := make(chan error, 1)
+	go func() { ended <- cmd.Wait() }()
+	w.until("the command waits for the prime", func() bool { return len(server.sent()) == 1 })
+	w.must(cmd.Process.Signal(syscall.SIGINT))
+	select {
+	case <-ended:
+	case <-time.After(patience):
+		cmd.Process.Kill()
+		t.Fatal("the command does not end")
+	}
+	w.tells(said.String(), "hold: it was stopped before the prime had answered; it was withdrawn before the prime had it, and is never carried out")
+	if code := cmd.ProcessState.ExitCode(); code != 1 {
+		t.Errorf("it ends with %d", code)
+	}
+	server.mu.Lock()
+	defer server.mu.Unlock()
+	if !slices.Equal(server.back, []string{server.commands[0].ID}) {
+		t.Errorf("of %+v it withdrew %q", server.commands, server.back)
+	}
+}

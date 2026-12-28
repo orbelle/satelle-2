@@ -272,6 +272,26 @@ func (s SignIn) Order(ctx context.Context, factory string, o cloud.Order) (a clo
 	return a, err
 }
 
+func (s SignIn) Command(ctx context.Context, factory string, c cloud.Command) (a cloud.Answer, err error) {
+	err = s.hub(ctx, http.MethodPost, cloud.CommandsPath, of(factory), c, &a)
+	return a, err
+}
+
+func (s SignIn) Commanded(ctx context.Context, factory, id string) (cloud.Answer, error) {
+	return s.commanded(ctx, http.MethodGet, factory, id)
+}
+
+func (s SignIn) Withdraw(ctx context.Context, factory, id string) (cloud.Answer, error) {
+	return s.commanded(ctx, http.MethodDelete, factory, id)
+}
+
+func (s SignIn) commanded(ctx context.Context, method, factory, id string) (a cloud.Answer, err error) {
+	q := of(factory)
+	q.Set("id", id)
+	err = s.hub(ctx, method, cloud.CommandsPath, q, nil, &a)
+	return a, err
+}
+
 func (s SignIn) Attachment(ctx context.Context, factory string, a ledger.Attachment) ([]byte, error) {
 	got := content{most: a.Size + 1}
 	if err := s.hub(ctx, http.MethodGet, cloud.AttachmentsPath+url.PathEscape(a.SHA256), of(factory), nil, &got); err != nil {

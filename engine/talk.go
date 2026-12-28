@@ -74,7 +74,7 @@ type draftWords struct{ Draft, Title, Text string }
 func (it *Item) Raiser() string { return it.Raised.person() }
 
 func (it *Item) RaisedBy(name string) bool {
-	return it != nil && !it.IsTask() && it.Trial == nil && name != "" && (it.Raised.For == name || it.Raised.Kind == ledger.KindPerson && it.Raised.By == name)
+	return it != nil && !it.IsTask() && it.Trial == nil && name != "" && (it.Raised.For == name || it.Raised.person() == name)
 }
 
 func (s State) Drafts(it *Item) (open []Draft) {

@@ -239,9 +239,12 @@ func (f *Factory) doOnce(ctx context.Context, o cloud.Order) (id string, sequenc
 
 func (f *Factory) orders(ctx context.Context, hosts []cloud.Host, orders []cloud.Order) (answers []cloud.Answer, faults error) {
 	made := map[string]uint64{}
-	last := uint64(0)
 	for _, o := range orders {
-		id, sequence, err := "", uint64(0), cmp.Or(mayOrder(hosts, o, f.contributes), f.mayLead(hosts, o))
+		act, items := storyNew, []string(nil)
+		if o.What == cloud.ActChange {
+			act, items = storyRevise, []string{o.About}
+		}
+		id, sequence, err := "", uint64(0), cmp.Or(mayOrder(hosts, o.Host, act, items, f.contributes), f.mayLead(hosts, o))
 		if err == nil {
 			id, sequence, err = f.do(ctx, o)
 		}
@@ -254,11 +257,19 @@ func (f *Factory) orders(ctx context.Context, hosts []cloud.Host, orders []cloud
 		default:
 			answers = append(answers, cloud.Answer{ID: o.ID, Story: id})
 			made[o.ID] = sequence
-			last = max(last, sequence)
 		}
 	}
+	told, err := f.reached(ctx, answers, made)
+	return told, errors.Join(faults, err)
+}
+
+func (f *Factory) reached(ctx context.Context, answers []cloud.Answer, made map[string]uint64) (told []cloud.Answer, err error) {
+	last := uint64(0)
+	for _, sequence := range made {
+		last = max(last, sequence)
+	}
 	if last == 0 {
-		return answers, faults
+		return answers, nil
 	}
 	j, err := f.joined()
 	if err == nil && j != nil && j.Sent < last {
@@ -270,11 +281,10 @@ func (f *Factory) orders(ctx context.Context, hosts []cloud.Host, orders []cloud
 	if err == nil && j != nil {
 		sent = j.Sent
 	}
-	var told []cloud.Answer
 	for _, a := range answers {
 		if made[a.ID] <= sent {
 			told = append(told, a)
 		}
 	}
-	return told, errors.Join(faults, err)
+	return told, err
 }

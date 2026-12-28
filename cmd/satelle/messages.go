@@ -26,7 +26,7 @@ func (c call) messageTell(f *host.Factory) error {
 }
 
 func (c call) messageAnswer(f *host.Factory) error {
-	text, err := wordsGiven(c.args[1:])
+	text, err := c.wordsGiven(c.args[1:])
 	if err != nil {
 		return err
 	}
@@ -50,11 +50,11 @@ func (c call) messageWrite(f *host.Factory) error {
 }
 
 func (c call) writes(f *host.Factory, act string, do func(id, text string, by engine.Actor) (uint64, error)) error {
-	text, err := wordsGiven(c.args[1:])
+	text, err := c.wordsGiven(c.args[1:])
 	if err != nil {
 		return err
 	}
-	by, err := c.change(f, act)
+	by, err := c.change(f, act, c.args[0])
 	if err != nil {
 		return err
 	}
@@ -80,10 +80,10 @@ func (c call) messageReceive(f *host.Factory) (err error) {
 	if m.Way == "" || m.WayID == "" || m.From == "" {
 		return errUsage
 	}
-	if m.Text, err = wordsGiven(args); err != nil {
+	if m.Text, err = c.wordsGiven(args); err != nil {
 		return err
 	}
-	by, err := c.change(f, "message receive")
+	by, err := c.change(f, "message receive", c.args[0])
 	if err != nil {
 		return err
 	}

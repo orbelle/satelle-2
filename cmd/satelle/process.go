@@ -46,7 +46,7 @@ func (c call) processTake(f *host.Factory) error {
 	if len(ids) == 0 {
 		return errUsage
 	}
-	by, err := c.change(f, "process take")
+	by, err := c.change(f, "process take", ids...)
 	if err != nil {
 		return err
 	}
@@ -59,7 +59,7 @@ func (c call) processTake(f *host.Factory) error {
 }
 
 func (c call) processDecline(f *host.Factory) error {
-	by, err := c.change(f, "process decline")
+	by, err := c.change(f, "process decline", c.args[0])
 	if err != nil {
 		return err
 	}

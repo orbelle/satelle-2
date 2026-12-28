@@ -167,7 +167,7 @@ func (s State) Drafting(request *Item) (stories []*Item) {
 }
 
 func (b *Book) HandIn(id string, c Code, by Actor) error {
-	who := cmp.Or(by.For, by.Name)
+	who := cmp.Or(by.For, by.account())
 	may := func() (string, error) {
 		if b.f.state.Items[id].RaisedBy(who) {
 			return b.f.applied.role(by, RightAsk)

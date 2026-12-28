@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/orbelle/satelle/v2/ledger"
 	"github.com/orbelle/satelle/v2/staff"
 )
 
@@ -289,6 +290,67 @@ func TestEachActNeedsItsRightAndTheLedgerNamesTheRole(t *testing.T) {
 	w.must(b.Move("plain", "yard", "", "", w.person("both")))
 	if got := roleOf(t, store); got != "only-change" {
 		t.Errorf("of two roles that have the right the ledger names %q", got)
+	}
+}
+
+func (w *world) signedIn(name, kind, account string) Actor {
+	w.t.Helper()
+	by := Actor{Name: name, Kind: kind, SignedIn: account, Roles: []string{Orchestrator}}
+	if kind == ledger.KindPerson {
+		by.Roles = w.person(account).Roles
+	}
+	return by
+}
+
+func TestTheAccountOfTheSignInGivesTheRightAndTheLedgerNamesWhoGaveTheCommand(t *testing.T) {
+	t.Parallel()
+	w := rostered(t, true)
+	acts := map[string]func(b *Book, by Actor) error{
+		"move":  func(b *Book, by Actor) error { return b.Move("plain", "yard", "", "", by) },
+		"hold":  func(b *Book, by Actor) error { return b.Pause("plain", "", time.Time{}, "why", by) },
+		"order": func(b *Book, by Actor) error { return b.Order([]string{"plain"}, by) },
+		"set": func(b *Book, by Actor) (err error) {
+			b.View(func(applied Applied, _ State) { err = applied.MaySet(by) })
+			return err
+		},
+		"answer an action": func(b *Book, by Actor) error { return b.Reply(w.called("told").ID, "1", "", by) },
+	}
+	for name, do := range acts {
+		for _, kind := range []string{ledger.KindPerson, ledger.KindAgent} {
+			b, store := w.copy()
+			w.refused(do(b, w.signedIn("ann", kind, "cy")), "this needs the right ")
+			if len(store.events) != len(w.store.events) {
+				t.Errorf("%s was refused to a %s, and is in the ledger", name, kind)
+			}
+			err := do(b, w.signedIn("cy", kind, "ann"))
+			if name == "answer an action" && kind == ledger.KindAgent {
+				w.refused(err, "which only a person has")
+				continue
+			}
+			w.must(err)
+			if name == "set" {
+				continue
+			}
+			e := store.events[len(store.events)-1]
+			var said struct{ SignedIn string }
+			w.must(json.Unmarshal([]byte(e.Evidence), &said))
+			if len(store.events) != len(w.store.events)+1 || e.Actor != "cy" || e.ActorKind != kind || said.SignedIn != "ann" {
+				t.Errorf("%s of a %s is recorded as %+v", name, kind, e)
+			}
+		}
+	}
+
+	b, _ := w.copy()
+	w.refused(b.Move("plain", "burnt", "", "", w.signedIn("owner", ledger.KindAgent, "ann")), "is for owner, and owner is not one")
+	w.refused(b.Move("plain", "burnt", "", "", w.signedIn("owner", ledger.KindPerson, "ann")), "is for owner, and owner is not one")
+	w.must(b.Move("plain", "burnt", "", "", w.signedIn("cy", ledger.KindPerson, "both")))
+
+	for _, kind := range []string{ledger.KindPerson, ledger.KindAgent} {
+		b, _ := w.copy()
+		w.must(b.Create("own", Created{Workflow: "letter"}, w.signedIn("bob", kind, "only-contribute")))
+		w.refused(b.Move("own", "yard", "", "", w.signedIn("only-contribute", kind, "cy")), "this needs the right change")
+		w.refused(b.Move("plain", "yard", "", "", w.signedIn("ann", kind, "only-contribute")), "holds only for the stories that they contribute to")
+		w.must(b.Move("own", "yard", "", "", w.signedIn("bob", kind, "only-contribute")))
 	}
 }
 

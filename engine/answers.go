@@ -79,7 +79,7 @@ func (v view) answers(n int, reason string, by Actor) (entry, error) {
 	if n < 1 || n > len(v.step.Answers) {
 		return entry{}, refuse("step %s has no answer %d", v.it.Step, n)
 	}
-	if _, named := v.applied.PersonOf(by.Name, by.Maker); !named || by.Kind != ledger.KindPerson {
+	if _, named := v.applied.PersonOf(by.account(), by.Maker); !named || by.Kind != ledger.KindPerson {
 		return entry{}, refuse("step %s is answered by the operator, who is a person of this factory, and %s is not one", v.it.Step, by.Name)
 	}
 	if err := cmp.Or(v.applied.May(by, RightAnswer), v.applied.MayLead(by, v.it)); err != nil {

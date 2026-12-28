@@ -247,6 +247,10 @@ var ends = []os.Signal{os.Interrupt, syscall.SIGTERM, syscall.SIGHUP}
 type call struct {
 	ctx         context.Context
 	out         io.Writer
+	err         io.Writer
+	in          io.Reader
+	typed       bool
+	given       *sending
 	args        []string
 	json        bool
 	colours     bool
@@ -254,6 +258,7 @@ type call struct {
 	forMessage  uint64
 	environment []string
 	knows       func(words []string) bool
+	commands    map[string]command
 }
 
 func main() {
@@ -263,17 +268,22 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), ends...)
 	defer stop()
 	err := run(ctx, os.Args[1:], os.Stdout)
+	os.Exit(reports(err, os.Stderr))
+}
+
+func reports(err error, to io.Writer) int {
 	if errors.Is(err, errUsage) {
-		fmt.Fprint(os.Stderr, usage)
-	} else if err != nil {
-		fmt.Fprintln(os.Stderr, "satelle:", host.Veiled(err))
+		fmt.Fprint(to, usage)
+	} else if err != nil && !errors.As(err, new(endedThere)) {
+		fmt.Fprintln(to, "satelle:", host.Veiled(err))
 	}
-	os.Exit(exitCode(err))
+	return exitCode(err)
 }
 
 func exitCode(err error) int {
 	var later host.NotNow
 	var worker workerEnded
+	var there endedThere
 	switch {
 	case err == nil:
 		return 0
@@ -283,12 +293,14 @@ func exitCode(err error) int {
 		return notNow
 	case errors.As(err, &worker):
 		return worker.code
+	case errors.As(err, &there):
+		return int(there)
 	}
 	return 1
 }
 
 func run(ctx context.Context, args []string, out io.Writer) error {
-	c := call{ctx: ctx, out: out, colours: isTerminal(os.Stdout), environment: os.Environ(), key: host.Withhold(signInKey), knows: known}
+	c := call{ctx: ctx, out: out, err: os.Stderr, in: os.Stdin, typed: isTerminal(os.Stdin), given: &sending{}, colours: isTerminal(os.Stdout), environment: os.Environ(), key: host.Withhold(signInKey), knows: known, commands: commands}
 	if len(args) == 0 {
 		root, err := here()
 		if err != nil || !isTerminal(os.Stdin) || !isTerminal(os.Stdout) {
@@ -317,13 +329,12 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		c.json = slices.Contains(args, "--json")
 		args = slices.DeleteFunc(args, func(a string) bool { return a == "--json" })
 	}
-	if slices.Contains(forWish, name) {
-		var err error
-		if c.forMessage, args, err = wishIn(args); err != nil {
-			return err
-		}
+	c.given.args = args
+	c, err := c.with(name, args)
+	if err != nil {
+		return err
 	}
-	c.args = args
+	args = c.args
 	if name == "serve" || name == "service run" {
 		host.KeepFromChildren()
 	}
@@ -357,7 +368,10 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		return err
 	}
 	defer f.Close()
-	return do.run(c, f)
+	if err := do.run(c, f); !errors.As(err, new(host.Elsewhere)) || !c.given.goes || !forPrime(name, c.given.args) {
+		return err
+	}
+	return c.afar(f, name)
 }
 
 func heard(ctx context.Context, name string, args []string) (done func()) {

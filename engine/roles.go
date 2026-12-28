@@ -35,7 +35,7 @@ func (a Applied) MaySet(by Actor) error {
 
 func (a Applied) sets(by Actor) (string, error) {
 	if by.Kind == ledger.KindAgent && by.For == "" && slices.Contains(by.Roles, Orchestrator) {
-		return Orchestrator, nil
+		return Orchestrator, a.May(by, RightChange)
 	}
 	return a.role(by, RightAnswer)
 }
@@ -128,7 +128,7 @@ func (a Applied) leads(by Actor) bool {
 		return a.May(by, RightManage) == nil
 	}
 	rule := a.set(a.Current).Applies
-	return rule != nil && rule.Orchestrator && (by.Kind == ledger.KindSatelle || by.For == "" && by.is(Orchestrator))
+	return rule != nil && rule.Orchestrator && (by.Kind == ledger.KindSatelle || by.For == "" && by.is(Orchestrator) && a.May(by, RightChange) == nil)
 }
 
 func (a Applied) mayRecord(by Actor, it *Item, n entry) error {
@@ -165,21 +165,23 @@ func (a Applied) role(by Actor, right string) (string, error) {
 	if right == "" || by.Kind == ledger.KindSatelle || len(set.Roles) == 0 && !a.Service(by.person()) {
 		return "", nil
 	}
-	name := by.Name
+	name, session := by.account(), by.Kind == ledger.KindAgent && by.For == ""
 	if by.Kind == ledger.KindAgent {
 		switch {
 		case right == RightAnswer || right == RightManage:
 			return "", refuse("this needs the right %s, which only a person has, and %s is an agent", right, by.Name)
 		case by.For != "":
 			name = by.For
-		case slices.Contains(by.Roles, Orchestrator):
-			return Orchestrator, nil
-		default:
+		case !slices.Contains(by.Roles, Orchestrator):
 			return "", refuse("this needs the right %s, and %s has no role", right, by.Name)
+		case by.SignedIn == "":
+			return Orchestrator, nil
 		}
 	}
 	crew := a.madeBy(by.Maker).staff()
-	if crew.May(name, right) {
+	if may := crew.May(name, right); may && session {
+		return Orchestrator, nil
+	} else if may {
 		return crew.By(name, right), nil
 	}
 	who := name

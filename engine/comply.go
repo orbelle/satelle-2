@@ -70,7 +70,7 @@ type Trail struct {
 }
 
 func (a Applied) Answers(e ledger.Event, g Gate) bool {
-	by, _ := a.Person(e.Actor)
+	by, _ := a.Person(cmp.Or(signedIn(e), e.Actor))
 	role := ""
 	err := with(e, func(v struct{ ByRole string }) { role = v.ByRole })
 	switch {

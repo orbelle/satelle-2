@@ -318,6 +318,13 @@ func TestTheOrchestratorNeverWidensWhatItMayDoItself(t *testing.T) {
 			w.must(w.book.Create("sto_2", toProcess("two"), orchestrator))
 			w.carriesThrough("sto_2", w.person("ann"))
 			w.must(w.brings(next, w.underWay("sto_2"), satelle))
+
+			w = governedWorld(t, lets)
+			w.refused(w.book.Create("sto_1", toProcess("one"), w.signedIn("ann", ledger.KindPerson, "bo")), "are for those with the right manage")
+			w.refused(w.book.Create("sto_1", toProcess("one"), w.signedIn("claude", ledger.KindAgent, "di")), "are for those with the right manage")
+			w.must(w.book.Create("sto_1", toProcess("one"), w.signedIn("claude", ledger.KindAgent, "bo")))
+			w.carriesThrough("sto_1", w.signedIn("cy", ledger.KindPerson, "ann"))
+			w.must(w.brings(next, w.underWay("sto_1"), satelle))
 		})
 	}
 }
