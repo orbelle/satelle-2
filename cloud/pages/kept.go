@@ -81,6 +81,7 @@ type wrote struct {
 
 type lag struct {
 	event uint64
+	stuck uint64
 	why   string
 }
 
@@ -142,6 +143,9 @@ func (k *kept) mended(err error) error {
 		return err
 	}
 	k.closes()
+	if o.Layout != nil {
+		return errReading
+	}
 	return cmp.Or(o.MakeAgain(), errReading)
 }
 
@@ -186,17 +190,24 @@ func (h *Pages) refresh(ctx context.Context, k *kept) error {
 			most = min(batch, int(time.Duration(n)*time.Until(until)/(2*took)))
 		}
 	}
-	o := k.origin
+	o, own := k.origin, k.origin
 	if !o.Made || o.Remake {
-		return errReading
+		former, err := o.Former()
+		if err != nil {
+			return err
+		}
+		if former == nil {
+			return errReading
+		}
+		o = former
 	}
 	hosts, reader, id, name := k.hosts, k.reader, k.id, k.name
 	*k = *newKept(id, name)
 	k.origin, k.hosts, k.reader = o, hosts, reader
 	if o.Sequence < o.Head {
 		k.behind = &lag{event: o.Sequence + 1}
-		if h.stays(o) {
-			k.behind.why = o.Fault
+		if h.stays(own) {
+			k.behind.stuck, k.behind.why = own.Stopped, own.Fault
 		}
 	}
 	if err := k.opens(o, o.Held); err != nil {
@@ -389,7 +400,7 @@ func (k *kept) strayed(e ledger.Event) {
 			return
 		}
 		s = &engine.Stray{}
-		k.fails(flat.Read(bodies[0], s))
+		k.fails(k.stock.Read(bodies[0], s))
 		k.wrote.strays[at] = s
 	}
 	rule(s)
@@ -826,7 +837,7 @@ func (k *kept) standing(now time.Time) (all [][]stay) {
 	}
 	for _, r := range k.recent(now) {
 		var one []stay
-		k.fails(flat.Read(r.Stays, &one))
+		k.fails(k.stock.Read(r.Stays, &one))
 		k.stays = append(k.stays, one)
 	}
 	return k.stays

@@ -181,3 +181,35 @@ func TestTheNumbersOfAFactoryAreNotThoseOfAnotherWithItsName(t *testing.T) {
 	cloudtest.Exec(t, s.Owner, "INSERT INTO cloud.states (factory, form, made, numbers) SELECT f.id, 'a form', true, convert_to(a.principal, 'UTF8') FROM cloud.factories f JOIN cloud.accounts a ON a.id = f.account WHERE a.principal = 'ann'")
 	shows("with its own state", map[string]string{"alpha": "eve", "north": "ann"})
 }
+
+func TestAStateOfAnotherFormGoesOnlyAfterTheNewOneOfItsFactoryIsReady(t *testing.T) {
+	t.Parallel()
+	s := open(t)
+	s.ann(t)
+	conn := connect(t, s.Owner)
+	ready := "made = true, remake = false, numbers = 'numbers'"
+	cloudtest.Exec(t, s.Owner, "INSERT INTO cloud.factories (account, name) SELECT id, name FROM cloud.accounts, unnest(ARRAY['north', 'south']) name",
+		"INSERT INTO cloud.states (factory, form, made, numbers, changed) SELECT id, 'before', true, 'numbers', clock_timestamp() - interval '2 days' FROM cloud.factories",
+		"INSERT INTO cloud.forms (form, layout, since) VALUES ('new', '{}', clock_timestamp() - interval '2 days')")
+	for _, step := range []struct {
+		when, does string
+		left       int
+	}{
+		{"with no new state", "SELECT 1", 2},
+		{"with a new state that is not made", "INSERT INTO cloud.states (factory, form) SELECT id, 'new' FROM cloud.factories WHERE name = 'north'", 2},
+		{"with one that has no numbers", "UPDATE cloud.states SET made = true WHERE form = 'new'", 2},
+		{"with one that is to be made again", "UPDATE cloud.states SET numbers = 'numbers', remake = true WHERE form = 'new'", 2},
+		{"with a form that is in use for an hour", "WITH young AS (UPDATE cloud.forms SET since = clock_timestamp() - interval '1 hour' WHERE form = 'new') UPDATE cloud.states SET " + ready + " WHERE form = 'new'", 2},
+		{"with a state before that changed today", "WITH old AS (UPDATE cloud.forms SET since = clock_timestamp() - interval '2 days' WHERE form = 'new') UPDATE cloud.states SET changed = clock_timestamp() WHERE form = 'before'", 2},
+		{"with a new state that is ready", "UPDATE cloud.states SET changed = clock_timestamp() - interval '2 days' WHERE form = 'before'", 1},
+	} {
+		cloudtest.Exec(t, s.Owner, step.does)
+		must(t, s.server.DropStates(t.Context(), "new", 24*time.Hour))
+		if n := count(t, conn, "SELECT count(*) FROM cloud.states WHERE form = 'before'"); n != int64(step.left) {
+			t.Errorf("%s %d states of the form before are left, and not %d", step.when, n, step.left)
+		}
+	}
+	if n := count(t, conn, "SELECT count(*) FROM cloud.states s JOIN cloud.factories f ON f.id = s.factory WHERE s.form = 'before' AND f.name = 'south'"); n != 1 {
+		t.Error("the factory whose new state is not ready lost its state before")
+	}
+}

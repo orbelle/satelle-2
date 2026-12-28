@@ -2,8 +2,10 @@ package store
 
 import (
 	"context"
+	"embed"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -654,7 +656,28 @@ CREATE INDEX hosts_heard ON cloud.hosts (factory, (rtrim(offer->>'session', 'Z')
 	WHERE removed IS NULL AND offer->>'session' ~ '^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,9})?Z$';
 `}, {Lowest: 2, Rights: keyRights, Tables: `
 ALTER TABLE cloud.hosts ADD COLUMN lost timestamptz NOT NULL DEFAULT 'epoch';
-`}}
+`}, {Lowest: 2, Rights: keyRights, Tables: `
+CREATE TABLE cloud.forms (
+	form text PRIMARY KEY,
+	layout text NOT NULL,
+	since timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+` + formsOf("1-8f9ac5e8370d7291", "1-07d280ffec38753e")}}
+
+//go:embed forms/*.json
+var forms embed.FS
+
+func formsOf(names ...string) string {
+	var all strings.Builder
+	for _, name := range names {
+		layout, err := forms.ReadFile("forms/" + name + ".json")
+		if err != nil {
+			panic(err)
+		}
+		all.WriteString("INSERT INTO cloud.forms (form, layout) VALUES ('" + name + "', '" + strings.ReplaceAll(string(layout), "'", "''") + "');\n")
+	}
+	return all.String()
+}
 
 type plain string
 
