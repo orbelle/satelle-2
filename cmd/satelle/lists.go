@@ -1104,7 +1104,20 @@ func equipment(s host.Status) []section {
 			ill.does = append(ill.does, "satelle doctor")
 		}
 	}
-	return []section{all, change, ill, old, unchecked(s), lacking(s)}
+	return []section{all, change, ill, old, unchecked(s), lacking(s), keptFrom(s)}
+}
+
+func keptFrom(s host.Status) section {
+	part := section{title: "kept from machines"}
+	for _, l := range s.KeptFrom {
+		at := l.Step
+		if l.Gate != "" {
+			at += ", gate " + l.Gate
+		}
+		part.rows = append(part.rows, []string{l.Item, plain(l.Title), at, l.Host, plain(l.What), age(time.Since(*l.Since))})
+		part.does = append(part.does, "satelle "+l.Do)
+	}
+	return part
 }
 
 func unchecked(s host.Status) section {
@@ -1511,7 +1524,7 @@ func wordsOf(e entry, called func(name string) string, answers map[uint64]engine
 	if said.State != "" {
 		what = append(what, "on", called(said.Host), said.State)
 	}
-	if e.Did == engine.OpRemoved {
+	if e.Did == engine.OpRemoved || e.Did == engine.OpMachineChanged {
 		what = append(what, called(said.Host))
 	}
 	if e.Did == engine.OpLed {

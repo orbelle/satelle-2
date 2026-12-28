@@ -479,8 +479,8 @@ func (f *Factory) carryOut(ctx context.Context, a engine.Action) parcel {
 	} else {
 		r = f.runners[a.Kind].Run(ctx, a)
 	}
-	if r.Lost != "" {
-		return parcel{Lost: r.Lost, Unfit: true}
+	if r = givesBack(r); r.Lost != "" {
+		return parcel{Report: engine.Report{Lacks: r.Lacks}, Lost: r.Lost, Unfit: true}
 	}
 	now, err := f.after(ctx, a, r)
 	if err != nil {
@@ -519,7 +519,11 @@ func (f *Factory) bringBack(ctx context.Context, p place, a engine.Action, r eng
 			break
 		}
 		if time.Since(began) >= stubborn || ctx.Err() != nil {
-			return stays(err)
+			p := stays(err)
+			if a.Kind != engine.KindCheck && refusedPush(err) {
+				p.Report.Lacks = "the git server refused the push: " + veil(err.Error())
+			}
+			return p
 		}
 		wait(ctx, again)
 	}
@@ -570,10 +574,13 @@ func (s spread) Run(ctx context.Context, a engine.Action) engine.Report {
 			why := "this machine handed the lead on before the work began"
 			return engine.Report{Verdict: engine.Cannot, Reason: why, Lost: why}
 		}
-		r := s.local.Run(ctx, a)
+		r := givesBack(s.local.Run(ctx, a))
 		if r.Lost != "" {
 			if ctx.Err() == nil {
-				f.gaveBack.Store(refusal{a.Item, a.Step, who}, back{time.Now().Add(unwelcome), r.Lost})
+				f.givenBack(refusal{a.Item, a.Step, who}, r)
+				if p, err := f.place(ctx, a.Item); r.Lacks != "" && a.Gate == "" && err == nil {
+					f.goesBack(ctx, p, a)
+				}
 			}
 			return r
 		}
@@ -599,7 +606,7 @@ func (s spread) Run(ctx context.Context, a engine.Action) engine.Report {
 	if r.Lost != "" {
 		r.Verdict, r.Reason = engine.Cannot, r.Lost
 		if p.Unfit {
-			f.gaveBack.Store(refusal{a.Item, a.Step, who}, back{time.Now().Add(unwelcome), r.Lost})
+			f.givenBack(refusal{a.Item, a.Step, who}, r)
 		}
 		if p.ended {
 			f.gaveBack.Store(refusal{worker: who}, back{time.Now().Add(silence), r.Lost})
@@ -645,9 +652,10 @@ func (f *Factory) safe(ctx context.Context, a engine.Action, r engine.Report, be
 	if name, err := f.target(a.Item); err == nil && name != "" {
 		f.able.forget(remoteOf(name))
 	}
-	f.gaveBack.Store(refusal{a.Item, a.Step, a.Worker}, back{time.Now().Add(unwelcome), made.Lost})
+	r = engine.Report{Verdict: engine.Cannot, Reason: made.Lost, Lost: made.Lost, Lacks: made.Report.Lacks}
+	f.givenBack(refusal{a.Item, a.Step, a.Worker}, r)
 	f.goesBack(ctx, p, a)
-	return engine.Report{Verdict: engine.Cannot, Reason: made.Lost, Lost: made.Lost}
+	return r
 }
 
 func (f *Factory) publishUnlessItEnds(ctx context.Context, id string) {
@@ -848,6 +856,9 @@ func (f *Factory) seatOf(ctx context.Context, c Config, a engine.Action) (who, w
 		} else if why != "" {
 			return "", why, nil, nil
 		}
+		if why := f.keptAway(a, f.here()); why != "" {
+			return "", nobody + why, nil, nil
+		}
 		if why := f.bound(a.Item, f.me()); why != "" {
 			return "", why, nil, nil
 		}
@@ -974,6 +985,9 @@ func (f *Factory) pick(ctx context.Context, c Config, a engine.Action) (who, why
 func (f *Factory) unfit(ctx context.Context, h cloud.Host, a engine.Action, target string, held map[string][]engine.Action) (why string, is refusing) {
 	if a.Prime && !h.This {
 		return onlyPrime, never
+	}
+	if why := f.keptAway(a, h); why != "" {
+		return why, wanting
 	}
 	if why := f.barred(h, a); why != "" {
 		return why, wanting

@@ -793,6 +793,7 @@ What happens then:
 |---|---|---|
 | failed | is not pushed | goes to `fail`, or to `hold.to` at the failure that `hold` names |
 | could not judge: exit code 75, no script, a secret that cannot be read, or its `limit` ran out | is not pushed | goes to `stuck` |
+| could not judge: exit code 75, with a text in `SATELLE_LACKS` | is not pushed | stays at the step, which begins again on another machine |
 
 Without that step the item stays where it is, with the reason. In both cases its branch is back at the revision that
 the step began on, and the item can go on on any machine. The ledger holds what the script printed, in the result of
@@ -1112,12 +1113,41 @@ Here `nut.lan` gets the work of the workflows `measure` and `infra` and nothing 
   at all. A secret that it cannot read keeps only the work away that names it. See
   [What a machine needs](MACHINES.md#what-a-machine-needs).
 - Among machines of one type, a gate goes first to the machine that holds its item, unless it is marked to run apart.
+
+A step or gate that a machine could not do because of something it lacks is not given to that machine again for that story.
+There are two causes:
+
+- **The git server refuses the push of the result.** It answered, and did not take the commit, for example because the
+  token of the machine may not push a file under `.github/workflows`. Satelle tries for 2 minutes before it counts as a
+  refusal.
+- **The step or gate ends with `cannot` and says what the machine lacks.** An agent writes it in `lacks`, beside the
+  verdict `cannot`. A script writes it to the file that `SATELLE_LACKS` names, and ends with 75:
+
+```sh
+command -v scanner > /dev/null || { echo "the program scanner" > "$SATELLE_LACKS"; exit 75; }
+```
+
+What follows from it:
+
+- The attempt does not count, and neither does a commit that it made. The step begins again on another machine that may take
+  it and has a free place, at once. The first machine gets all other work as before.
+- A gate of `before_push` runs inside its step, so then the step is kept from the machine.
+- It holds for that step or gate of that story, also after the story was sent back to it, after another machine has become
+  prime, and after `satelle serve` was started again.
+- Satelle cannot see that a right was given or a program installed for it. So the orchestrator, or a person with the right
+  `change`, says it with `satelle machine changed`: see [Say that a machine has changed](RUN.md#say-that-a-machine-has-changed).
+- When it is kept from every machine that could take it, no attempt is started. `satelle status` says
+  `no machine can do it`, and a blocker with the story is raised for the orchestrator.
+- After any other cause, such as a git server that does not answer, the step can go to the same machine after 5 minutes.
+- `cannot` without `lacks`, and 75 without a text in the file, say nothing about the machine. The story then goes where
+  `stuck` says.
   `needs`, a gate with `room` and both scripts of a gate with `ask` are gates like any other.
 - The `answer` of a gate with `ask` needs a machine that can run its workflow at each look. A person can take days to
   answer, so list such a workflow in a role that a machine which is always there has.
 - **A token that only reads** is not enough. The machine check tries a push to the git remote of each repository, and a
   machine that may not push gets no step and no gate. A new token is noticed within 10 minutes, and within one while the
-  check fails.
+  check fails. A push that is refused only for what a commit holds, such as a file under `.github/workflows`, does not
+  show in that check. See the refusal of a push above.
 
 #### From one role for a step to lists of workflows
 
@@ -2205,6 +2235,7 @@ kept. These variables are set, and those that do not apply are empty or missing:
 | `SATELLE_SEND_BACK` | A file for a task's step: each line, `ID REASON`, sends that item back as failed. It counts only when the script passes. |
 | `SATELLE_TAKE_ALONG` | A file for a task's step: each line, `ID REASON`, names an item to take along. It counts only when the script ends with 0. An item that waits in a queue, and that no task carries, then leaves its queue and is carried by this task. An item that a task carries, that waits in no queue, or that is of another repository or branch than the task is not taken along. The step passes all the same, and its result in the ledger holds each item with its reason, and why one was not taken along. An item that was taken along is in `SATELLE_CARRIES` from the next script on, and at the end of the task `steps.NAME.carried` holds for it as for the others. When the task of a schedule ends at a step that is no end, or at an end without `carried`, what it took along goes back to its queue. Use it only when every machine and the server run a release that knows it: an older one does not see that the item was taken. |
 | `SATELLE_ANSWER` | For the gate of `look`: a file for the answer on its first line, and after it the IDs of the stories that made it so. For a gate with `room`: a file for `room` or `above`, which can be left empty. For the command of the first step of a task that a schedule started: a file for `nothing` or `done`, which can be left empty. See "Schedules". It counts only when the script passes. |
+| `SATELLE_LACKS` | For a step or gate: a file for what this machine lacks for the work. It counts only when the script ends with 75. The work then goes to another machine, see [Which machine a step goes to](#which-machine-a-step-goes-to). |
 | `SATELLE_ACTION` | For the command of a step: a file for an action, which takes the place of the result. It counts only when the script ends with 0. See "An action for the operator". |
 | `SATELLE_WORDING` | For the command of a task's step: a file for the title and the text of the task. It counts only when the script ends with 0. See "A title for a task". |
 | `SATELLE_RAISE` | For the command of a step with `raises`: an empty folder. Each file in it whose name ends in `.toml` is a story file, and is raised as a story of the item. It counts only when the script ends with 0. See "An item that becomes stories". |
@@ -2610,6 +2641,7 @@ allow_at_once = 1
 |---|---|---|---|
 | 0 | It passed. With an action in `SATELLE_ACTION` it waits for the operator, and has not passed. | The question is asked. | The answer is yes. |
 | 75 | It could not be done: `stuck` | It could not be asked: `stuck` | There is no answer yet. It looks again. |
+| 75, with a text in `SATELLE_LACKS` | This machine lacks something: another machine does it | The same | Such a script is not given the file. |
 | any other | It failed: `fail` | It failed: `fail` | The answer is no: `fail` |
 
 What the script prints is the reason: the last line when it passed, and the last 40 lines otherwise. A script of a

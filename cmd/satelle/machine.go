@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/host"
@@ -29,4 +30,17 @@ func (c call) machineCheck(f *host.Factory) error {
 	}
 	_, err = fmt.Fprintf(c.out, "the machine check of %s has passed\n", name)
 	return err
+}
+
+func (c call) machineChanged(f *host.Factory) error {
+	by, err := c.change(f, "machine changed")
+	if err != nil {
+		return err
+	}
+	name, err := f.MachineChanged(c.ctx, c.args[0], c.args[1], strings.Join(c.args[2:], " "), by.Actor)
+	if err != nil {
+		return err
+	}
+	c.say("%s can do the steps and gates of %s again", name, c.args[1])
+	return nil
 }

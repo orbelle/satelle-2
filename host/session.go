@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -93,6 +94,7 @@ func (f *Factory) ask(ctx context.Context, agent Agent, s session, env []string)
 		r.Verdict = a.verdict
 		r.Reason = a.reason
 		r.Answer, r.Because = a.word, a.because
+		r.Lacks = strings.TrimSpace(a.lacks)
 		if a.branch.Name != "" {
 			r.Branch = &engine.Chosen{Name: veil(a.branch.Name), Reason: veil(a.branch.Reason)}
 		}

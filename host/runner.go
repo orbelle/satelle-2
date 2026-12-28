@@ -142,6 +142,10 @@ func (c counted) Run(ctx context.Context, a engine.Action) engine.Report {
 	if r.Verdict == engine.Cannot && a.Agent != "" {
 		c.f.able.forget(c.f.needOf(ctx, a.Item, a.Agent))
 	}
+	if r.Verdict != engine.Cannot {
+		r.Lacks = ""
+	}
+	r.Lacks = veil(r.Lacks)
 	r.Reason, r.Answer, r.Because = veil(r.Reason), veil(r.Answer), veiled(r.Because)
 	if r.Call != nil {
 		r.Call = r.Call.Changed(veil)
@@ -550,6 +554,7 @@ func (f *Factory) session(ctx context.Context, a engine.Action) (_ setting, _ Ag
 	made.actions = a.Kind == engine.KindAgent
 	made.raises = a.Raises
 	made.criteria = a.Criteria
+	made.lacks = true
 	f.Book.View(func(applied engine.Applied, _ engine.State) {
 		made.proposes = applied.Sets[applied.Current].Actions.OrchestratorFirst()
 	})

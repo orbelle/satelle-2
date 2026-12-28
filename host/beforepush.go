@@ -297,7 +297,7 @@ func (f *Factory) judge(ctx context.Context, a engine.Action, was engine.Revisio
 			if !p.hasCommits() {
 				why = fmt.Sprintf("the same files, %s, were held back before a push", commit)
 			}
-			return j.takesBack(ctx, r, halt{engine.Failed, why, ""})
+			return j.takesBack(ctx, r, halt{engine.Failed, why, "", ""})
 		}
 		fmt.Fprintf(&clears, "delete %s\n", ref)
 	}
@@ -317,13 +317,14 @@ func (f *Factory) judge(ctx context.Context, a engine.Action, was engine.Revisio
 type halt struct {
 	verdict     engine.Verdict
 	reason, ref string
+	lacks       string
 }
 
 func (j *prejudging) gates(ctx context.Context, now engine.Revision) (passed []string, stop *halt) {
 	f, id, step := j.f, j.action.Item, j.action.Step
 	it, err := f.item(id)
 	if err != nil {
-		return nil, &halt{engine.Cannot, err.Error(), unjudgedRef(id, refName(step), j.commit)}
+		return nil, &halt{engine.Cannot, err.Error(), unjudgedRef(id, refName(step), j.commit), ""}
 	}
 	var due []engine.Action
 	limits := map[string]engine.Duration{}
@@ -345,16 +346,20 @@ func (j *prejudging) gates(ctx context.Context, now engine.Revision) (passed []s
 		case engine.Passed:
 			passed = append(passed, a.Gate)
 		case engine.Failed:
-			return nil, &halt{engine.Failed, said.String(), stoppedRef(id, step, a.Gate, j.commit)}
+			return nil, &halt{engine.Failed, said.String(), stoppedRef(id, step, a.Gate, j.commit), ""}
 		default:
-			return nil, &halt{engine.Cannot, said.String(), unjudgedRef(id, refName(step), j.commit)}
+			lacks := ""
+			if r.Lacks != "" {
+				lacks = "gate " + a.Gate + ": " + r.Lacks
+			}
+			return nil, &halt{engine.Cannot, said.String(), unjudgedRef(id, refName(step), j.commit), lacks}
 		}
 	}
 	return passed, nil
 }
 
 func (j *prejudging) takesBack(ctx context.Context, r engine.Report, stop halt) engine.Report {
-	out := engine.Report{Verdict: stop.verdict, Reason: stop.reason, Session: r.Session, Family: r.Family, Model: r.Model, Effort: r.Effort, Ran: r.Ran, BeforePush: j.results}
+	out := engine.Report{Verdict: stop.verdict, Reason: stop.reason, Session: r.Session, Family: r.Family, Model: r.Model, Effort: r.Effort, Ran: r.Ran, BeforePush: j.results, Lacks: stop.lacks}
 	if err := j.resets(ctx, stop.ref); err != nil {
 		out.Reason += "; the worktree is not reset: " + err.Error()
 		return out

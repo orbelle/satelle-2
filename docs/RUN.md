@@ -168,6 +168,7 @@ satelle message decline 413 --affects "sto_2 and sto_3 wait for it" "It is neede
   satelle hold sto_1 --for 412 "it waits for the price list"
   satelle unhold sto_1 --for 412
   satelle order sto_3 sto_1 --for 412
+  satelle machine changed nut sto_1 --for 412 "ann gave its token the right"
   satelle start release --for 412
   satelle ask sto_1 action.toml --for 412
   satelle raise limit --story sto_1 --for 412 "the price list is late"
@@ -711,6 +712,23 @@ result. It prints a line for each part, with `passed`, or `failed` and why. It e
   [When only a story applies the substrate](#when-only-a-story-applies-the-substrate).
 
 Releases up to 2.3.265 do not have this. The first one that has it is the first whose `satelle help` lists `machine check`.
+
+### Say that a machine has changed
+
+`satelle status` lists under "kept from machines" each step or gate that a machine does not get again for a story, because
+the machine lacks something for it. It names the story, the machine, what it lacks or the words of the git server, and the
+command to type. Once the machine has it, the orchestrator or a person with the right `change` says so:
+
+```sh
+satelle machine changed nut sto_1a2b3c4d "its token may write workflows now"
+```
+
+All steps and gates of that story can then go to that machine again. The ledger has who said it, when and why. It takes any
+name by which `satelle status` calls the machine. When it lacks the same still, the step is kept from it again.
+[Which machine a step goes to](SUBSTRATE.md#which-machine-a-step-goes-to) says what keeps a step away.
+
+It counts everywhere once each machine of the factory runs a release that has it: the first one is the first whose
+`satelle help` lists `machine changed`.
 
 ## Put a story on hold
 
@@ -1982,6 +2000,9 @@ Satelle raises an action itself for each trouble that holds the factory back. It
 
 - `blocker`: work stops, for no other machine or agent can do it.
 - `limit`: work is only slower, a fallback does it, or it costs nothing now.
+
+A step that is kept from every machine that could do it is a blocker too: see
+[Say that a machine has changed](#say-that-a-machine-has-changed).
 
 `satelle status`, the screen and the part `actions` of `satelle query` list it with the other actions, as
 `412  orchestrator  blocker: tool quill 1.2: missing`. It has a number of its own and needs no story. Under it

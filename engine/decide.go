@@ -101,6 +101,7 @@ type Action struct {
 	Answered    *Answered  `json:",omitempty"`
 	Stood       *Stood     `json:",omitempty"`
 	Unlike      string     `json:",omitempty"`
+	Lacks       string     `json:",omitempty"`
 	Last        *LastYes   `json:"-"`
 	seq         uint64
 	crowded     string
