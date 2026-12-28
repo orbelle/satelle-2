@@ -192,6 +192,8 @@ var usage = `satelle COMMAND
                                     any step, own only steps of stories that you contribute to, and watch none. Run
                                     again, it changes that
   hand-back                         be prime only when no other machine can be, until join is run again
+  lead MACHINE                      make that machine of the factory the prime, and wait up to two minutes until it is;
+                                    run it on the prime, as somebody with the right manage or as the orchestrator
   serve                             do the work, until it is stopped; of the machines of one factory
                                     the prime hands the work out, and each does what it joined for
   service install [--replace] [--give-way on|off]
@@ -524,6 +526,7 @@ var commands = map[string]command{
 	"machine check":     {1, 1, call.machineCheck},
 	"join":              {0, 4, call.join},
 	"hand-back":         {0, 0, call.handBack},
+	"lead":              {1, 1, call.lead},
 	"serve":             {0, 0, call.serve},
 	"status":            {0, 0, call.status},
 	"log":               {0, 1, call.log},

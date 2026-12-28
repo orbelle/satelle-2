@@ -1489,6 +1489,9 @@ func wordsOf(e entry, called func(name string) string, answers map[uint64]engine
 	if e.Did == engine.OpRemoved {
 		what = append(what, called(said.Host))
 	}
+	if e.Did == engine.OpLed {
+		what, said.To = append(what, "from", plain(said.From)), plain(said.To)
+	}
 	if said.Way != "" {
 		what = append(what, "by", plain(said.Way), "from", plain(said.From))
 		said.To, said.Reason = plain(said.To), plain(said.Text)

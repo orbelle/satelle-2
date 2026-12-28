@@ -34,15 +34,25 @@ const (
 
 var errServing = errors.New("serve already runs for this factory")
 
+var errHeld = errors.New("another satelle holds the lock")
+
 func (f *Factory) lock() (*os.File, error) {
-	file, err := os.OpenFile(f.runtime("serve.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	file, err := f.locks("serve.lock", unheld)
+	if errors.Is(err, errHeld) {
+		return nil, errServing
+	}
+	return file, err
+}
+
+func (f *Factory) locks(name string, limit time.Duration) (*os.File, error) {
+	file, err := os.OpenFile(f.runtime(name), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, err
 	}
-	for end := time.Now().Add(unheld); syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil; time.Sleep(between) {
+	for end := time.Now().Add(limit); syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil; time.Sleep(between) {
 		if time.Now().After(end) {
 			file.Close()
-			return nil, errServing
+			return nil, errHeld
 		}
 	}
 	return file, nil

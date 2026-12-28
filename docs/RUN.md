@@ -420,8 +420,9 @@ says it without the question, as a script has to:
   prime.
 - `satelle login --device URL` signs a machine in only for work: it is prime only
   when no machine of a person can be. `satelle hand-back` gives the role up until
-  `satelle join` is run again. `satelle status` shows what each machine does and
-  why an item waits.
+  `satelle join` is run again. To name the machine that leads, see
+  [Choose which machine leads](#choose-which-machine-leads). `satelle status` shows
+  what each machine does and why an item waits.
 - Commits go from machine to machine through the git remote of the repository
   (the remote of its branch, else `origin`), on branches `satelle/ITEM.COMMIT`
   that go when the item has ended. A repository without a remote, and an item
@@ -512,6 +513,22 @@ To replace such a key without a gap:
 1. Make a second key with another name.
 2. Sign each machine in with it, or start new machines with it.
 3. End the first with `satelle key revoke NAME`. The machines of the second go on.
+
+### Choose which machine leads
+
+```sh
+satelle lead MACHINE
+```
+
+- The machine that leads has to run it. When several machines have the same name, name
+  it by the short name that `satelle status` shows, or as `"machine NUMBER"`.
+- The choice holds beside a machine that would come first by itself, and through an outage of the
+  server. It ends when the named machine stops serving or is lost, hands the role back, is
+  removed or no longer does `lead`, and when another is named.
+- `satelle log` says who moved the role, from which machine and to which.
+- The server needs release 2.3.322 or later. The machine where the command is run needs a
+  release that has it: those up to 2.3.322 do not, and `satelle help` lists `lead` where it is
+  there. The serve on that machine has to run that release too. The machine that is named needs no newer one.
 
 ### Read an item by its ID
 
@@ -2516,7 +2533,8 @@ docker run --detach --stop-timeout 30 --env SATELLE_CAN_RUN=orchestrator,builder
   only the work of the workflows that `orchestrator` lists, and what only the prime may do.
 - Before the first one, apply the factory on the machine of a person, join it there
   with `satelle join --as lead`, and let it serve until `satelle status` says
-  `0 events still to be sent`. Then end it there, or that machine stays prime. A
+  `0 events still to be sent`. Then end it there, or that machine stays prime. Or leave it
+  there, start the container, and [move the role](#choose-which-machine-leads) to it. A
   container starts with an empty disk and has only the ledger that the server has.
 - The key is the one of `satelle key new NAME --work --factory FACTORY --to COMMAND`. It
   gives no right to lead by itself. A machine leads with it only while it is prime, and only while
@@ -3449,6 +3467,7 @@ holds one test for each of these paths and no other:
 24. A person at a terminal repairs a factory whose workflow for changes of the process cannot run, and its story goes to its end.
 25. A step asks for permission for one act, the operator allows it once on the web, the step runs again with it, and the story goes on.
 26. A person adds a contributor to a story that somebody else raised, and the machine of that contributor, which took none of its steps before, takes one.
+27. A person moves the lead from their machine to a container, which goes on with the stories, and a command there moves it back.
 
 Anything smaller is a unit test, beside the code.
 

@@ -267,6 +267,11 @@ func (s SignIn) HandBack(ctx context.Context, factory string) (hosts []cloud.Hos
 	return hosts, err
 }
 
+func (s SignIn) Lead(ctx context.Context, factory string, l cloud.Lead) (hosts []cloud.Host, err error) {
+	err = s.hub(ctx, http.MethodPost, cloud.LeadPath, of(factory), l, &hosts)
+	return hosts, err
+}
+
 func (s SignIn) Order(ctx context.Context, factory string, o cloud.Order) (a cloud.Answer, err error) {
 	err = s.hub(ctx, http.MethodPost, cloud.OrdersPath, of(factory), o, &a)
 	return a, err

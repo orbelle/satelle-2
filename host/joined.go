@@ -50,6 +50,7 @@ type joined struct {
 	Server  string
 	Name    string
 	Sent    uint64
+	Term    uint64       `json:",omitempty"`
 	Until   time.Time    `json:",omitzero"`
 	Hosts   []cloud.Host `json:",omitempty"`
 	Others  bool         `json:",omitempty"`
