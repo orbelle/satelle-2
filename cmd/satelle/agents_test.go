@@ -328,7 +328,7 @@ func TestTheAgentIsToldTheSkillTheStoryTheEvidenceAndTheFacts(t *testing.T) {
 			t.Errorf("%s", text)
 		}
 		if strings.HasPrefix(text, "Build what the story asks for, with its tests.") && strings.Contains(text, "gate unit failed") &&
-			strings.Contains(text, "tests/told.sh fails") && strings.Contains(text, "/scripts/test") {
+			strings.Contains(text, "tests/told.sh fails") && strings.Contains(text, "- commands that may be run: step-build, step-vet, step-test\n") {
 			second = true
 		}
 	}
