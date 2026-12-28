@@ -240,15 +240,17 @@ func TestAListedGateGivesTheLatestResultOfEachOfItsAgents(t *testing.T) {
 	for _, r := range []struct {
 		step, gate, reason string
 		part               int
+		again              bool
 	}{
-		{"code", "check", "old, first agent", 0},
-		{"code", "check", "old, second agent", 1},
-		{"check", "", "the work of the step", 0},
-		{"check", "other", "another gate", 0},
-		{"approval", "check", "new, first agent", 0},
-		{"approval", "check", "new, second agent", 1},
+		{"code", "check", "old, first agent", 0, false},
+		{"code", "check", "old, second agent", 1, false},
+		{"check", "", "the work of the step", 0, false},
+		{"check", "other", "another gate", 0, false},
+		{"approval", "check", "new, first agent", 0, false},
+		{"approval", "check", "new, second agent", 1, false},
+		{"approval", "check", "no verdict, second agent", 1, true},
 	} {
-		text, err := json.Marshal(engine.Result{Gate: r.gate, Part: r.part, Revision: "r1", Report: engine.Report{Verdict: engine.Passed, Reason: r.reason}})
+		text, err := json.Marshal(engine.Result{Gate: r.gate, Part: r.part, Revision: "r1", Again: r.again, Report: engine.Report{Verdict: engine.Passed, Reason: r.reason}})
 		must(t, err)
 		events = append(events, ledger.Event{Subject: "sto_1", Station: r.step, Operation: engine.OpFinished, Evidence: string(text)})
 	}

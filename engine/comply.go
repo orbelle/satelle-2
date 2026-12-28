@@ -209,7 +209,7 @@ func (t *Trail) reports(v Result, e ledger.Event, named bool) {
 		t.revises(*v.After)
 	}
 	switch {
-	case e.Operation == OpLimited || !ok:
+	case e.Operation == OpLimited || v.Again || !ok:
 	case v.Gate == "":
 		t.worked = v.Verdict == Passed
 	case open.Look == nil && !t.flow(t.version).looksBy(v.Gate):

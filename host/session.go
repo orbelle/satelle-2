@@ -85,6 +85,7 @@ func (f *Factory) ask(ctx context.Context, agent Agent, s session, env []string)
 		r.Asked = len(s.criteria) != 0
 	case a.verdict == "":
 		r.Reason = fmt.Sprintf("%s ended with no verdict that can be read", agent.Program)
+		r.Unread = !a.limited && len(a.refused) == 0
 	default:
 		r.Verdict = a.verdict
 		r.Reason = a.reason

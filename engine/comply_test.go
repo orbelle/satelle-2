@@ -1,11 +1,13 @@
 package engine
 
 import (
+	"context"
 	"encoding/json"
 	"maps"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/orbelle/satelle/v2/ledger"
 )
@@ -398,6 +400,29 @@ func TestAStoryThatKeptToItsWorkflowHasNoBreach(t *testing.T) {
 			return w
 		},
 		"a yes stood, after a no for other files": stoodAndKept,
+		"a reader gave no verdict for a move, and then was away for too long": func(t *testing.T) *world {
+			w := newWorld(t, songs(func(set *Set) {
+				set.Workflows["song"].Routes[2].Gates = [][]string{{"pair"}}
+				pair := set.Gates["pair"]
+				pair.AgentWait = Duration(30 * time.Minute)
+				set.Gates["pair"] = pair
+			}))
+			w.create("sto_1", Created{})
+			w.read("sto_1")
+			w.verse()
+			w.must(w.book.Move("sto_1", "binned", "", "no", owner))
+			w.reports["listen"] = []Report{{Verdict: Passed}, unread("nothing"), atLimit(w, 1000*time.Hour)}
+			w.loop.Author = limits(w, "")
+			w.loop.Runners[KindCommand] = fake(func(context.Context, Action) Report { return Report{Verdict: Passed} })
+			w.settle()
+			w.pass(31 * time.Minute)
+			w.settle()
+			if it := w.item("sto_1"); len(it.Unread) != 1 {
+				t.Fatalf("no reader ended without a verdict\n%s", w.history("sto_1"))
+			}
+			w.at("sto_1", "sung")
+			return w
+		},
 		"reworded on its way": func(t *testing.T) *world {
 			w := singing(t, songs(nil))
 			w.verse()

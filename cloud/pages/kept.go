@@ -102,7 +102,7 @@ type said struct {
 	Kind                                                                                                        engine.Kind
 	Gate, Command, Agent, Family, To, Verdict, Reason, Rule, Worker, Machine, Cause, Workflow, Version, Who, By string
 	Part, Visit                                                                                                 int
-	Full, Withdrawn                                                                                             bool
+	Full, Withdrawn, Again                                                                                      bool
 	ForMessage                                                                                                  uint64
 	Stood                                                                                                       *engine.Stood
 	ID, Reply                                                                                                   uint64
@@ -414,7 +414,7 @@ func moment(e ledger.Event) time.Time {
 }
 
 func (k *kept) judged(e ledger.Event, s said) (named bool) {
-	if !slices.Contains([]string{engine.OpStarted, engine.OpFinished, engine.OpSkipped, engine.OpStood}, e.Operation) || s.Gate == "" {
+	if !slices.Contains([]string{engine.OpStarted, engine.OpFinished, engine.OpSkipped, engine.OpStood}, e.Operation) || s.Gate == "" || s.Again {
 		return false
 	}
 	if k.judges[e.Subject] == nil {

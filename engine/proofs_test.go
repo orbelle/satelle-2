@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -538,6 +539,198 @@ func TestSeveralReviewersCombineAsTheGateSays(t *testing.T) {
 		if got := w.moves("sto_1")[1].Cause; got != c.want {
 			t.Errorf("%s of %v: %s, want %s", c.combine, c.reports, got, c.want)
 		}
+	}
+}
+
+func unread(reason string) Report { return Report{Verdict: Cannot, Reason: reason, Unread: true} }
+
+func (w *world) tries(id, gate string) (begun []Action, ended []Result) {
+	w.t.Helper()
+	events, _ := w.store.Read(0)
+	for _, e := range events {
+		switch {
+		case e.Subject != id:
+		case e.Operation == OpStarted:
+			w.must(with(e, func(a Action) {
+				if a.Gate == gate {
+					begun = append(begun, a)
+				}
+			}))
+		case e.Operation == OpFinished:
+			w.must(with(e, func(r Result) {
+				if r.Gate == gate {
+					ended = append(ended, r)
+				}
+			}))
+		}
+	}
+	return begun, ended
+}
+
+func TestAnAgentThatGaveNoReadableVerdictIsAskedOnceMoreOnTheSameRevision(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		second   Report
+		cause    string
+		failures int
+	}{
+		"then passed":        {Report{Verdict: Passed, Reason: "it is sound"}, CausePass, 0},
+		"then failed":        {Report{Verdict: Failed, Reason: "it is too long"}, CauseFail, 1},
+		"then cannot":        {Report{Verdict: Cannot, Reason: "the change is missing"}, CauseStuck, 0},
+		"then unread again":  {unread("nothing, twice"), CauseStuck, 0},
+		"then given to stop": {Report{Verdict: Cannot, Reason: "it was refused a command", Refused: []string{"curl"}}, CauseStuck, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t, loaded(t, factoryDir))
+			w.reports["plan-review"] = []Report{unread("nothing"), c.second}
+			w.create("sto_1", Created{})
+			w.settle()
+			move := w.moves("sto_1")[1]
+			if move.Step != "plan" || move.Cause != c.cause || c.cause != CausePass && !strings.HasSuffix(move.Reason, ": "+c.second.Reason) {
+				t.Fatalf("it left %s by %s: %s\n%s", move.Step, move.Cause, move.Reason, w.history("sto_1"))
+			}
+			events, _ := w.store.Read(0)
+			_, _, err := Replay(events, func(e ledger.Event, s State) error {
+				if e.Operation == OpMoved && e.Station == "plan" {
+					if got := s.Items["sto_1"].Failures["plan"]; got != c.failures && s.Items["sto_1"].Visit == move.Visit+1 {
+						t.Errorf("%d failures are counted and not %d", got, c.failures)
+					}
+				}
+				return nil
+			})
+			w.must(err)
+			begun, ended := w.tries("sto_1", "plan-review")
+			if c.cause == CauseStuck && len(begun) != 2 || len(begun) < 2 || len(ended) < 2 {
+				t.Fatalf("it was asked %d times, with %d results\n%s", len(begun), len(ended), w.history("sto_1"))
+			}
+			if begun[0].Visit != begun[1].Visit || begun[1].Step != "plan" || begun[0].Revision.ID != begun[1].Revision.ID {
+				t.Errorf("it was asked again elsewhere: %+v and %+v", begun[0], begun[1])
+			}
+			first, second := ended[0], ended[1]
+			if !first.Again || first.Verdict != Cannot || first.Reason != "nothing" || second.Again || second.Verdict != c.second.Verdict || second.Reason != c.second.Reason {
+				t.Errorf("the ledger holds %+v and %+v", first, second)
+			}
+			if first.Session == "" || second.Session == "" || first.Session == second.Session {
+				t.Errorf("the sessions are %q and %q", first.Session, second.Session)
+			}
+		})
+	}
+
+	w := newWorld(t, loaded(t, factoryDir))
+	asked := func(when string, want int) {
+		t.Helper()
+		before, _ := w.tries("sto_1", "plan-review")
+		w.reports["plan-review"] = []Report{unread("nothing"), unread("nothing")}
+		w.settle()
+		w.at("sto_1", "blocked")
+		if after, _ := w.tries("sto_1", "plan-review"); len(after)-len(before) != want {
+			t.Errorf("%s it was asked %d times and not %d\n%s", when, len(after)-len(before), want, w.history("sto_1"))
+		}
+	}
+	w.create("sto_1", Created{})
+	asked("at first", 2)
+	w.must(w.book.Move("sto_1", Prior, "", "go on", owner))
+	asked("back on the same revision", 1)
+	w.write("sto_1", "change.txt", "another\n")
+	w.must(w.book.Move("sto_1", Prior, "", "go on", owner))
+	asked("on a new revision", 2)
+
+	w = newWorld(t, loaded(t, edited(t, "factory.toml", "review = \"plan-review\"\nagents = [\"reviewer\"]",
+		"review = \"plan-review\"\nagents = [\"reviewer\", \"reviewer\", \"other\"]\ncombine = \"all\"")))
+	w.loop.Runners[KindCold] = fake(func(ctx context.Context, a Action) Report {
+		r := w.cold(ctx, a)
+		if a.Gate == "plan-review" && a.Part == 1 && a.Attempt == 1 {
+			r.Verdict, r.Unread = Cannot, true
+		}
+		return r
+	})
+	w.create("sto_1", Created{})
+	w.settle()
+	times := map[int]int{}
+	begun, _ := w.tries("sto_1", "plan-review")
+	for _, a := range begun {
+		times[a.Part]++
+	}
+	if w.moves("sto_1")[1].Cause != CausePass || !maps.Equal(times, map[int]int{0: 1, 1: 2, 2: 1}) {
+		t.Errorf("the agents of one gate were asked %v times\n%s", times, w.history("sto_1"))
+	}
+
+	for who, second := range map[string]Report{ForPerson: {Verdict: Passed}, ForOrchestrator: unread("nothing")} {
+		w = newWorld(t, judging(startingAt(t, "code"), 2))
+		w.create("sto_1", Created{})
+		w.reports["coder"] = []Report{{Call: toDo()}}
+		w.reports["judge-do"] = []Report{unread("nothing"), second}
+		w.settle()
+		w.isFor("sto_1", who)
+		if n := w.times("judge-do"); n != 2 {
+			t.Errorf("the action was reviewed %d times", n)
+		}
+	}
+}
+
+type losing struct {
+	*world
+	lost *atomic.Bool
+}
+
+func (l losing) Revision(ctx context.Context, id string) (Revision, error) {
+	if l.lost.Load() {
+		return Revision{}, errors.New("the folder is gone")
+	}
+	return l.world.Revision(ctx, id)
+}
+
+func TestAnEndThatIsNoUnreadVerdictStartsNoSecondTry(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		report Report
+		cause  string
+	}{
+		"passed":            {Report{Verdict: Passed}, CausePass},
+		"failed":            {Report{Verdict: Failed, Reason: "no"}, CauseFail},
+		"cannot":            {Report{Verdict: Cannot, Reason: "away"}, CauseStuck},
+		"refused something": {Report{Verdict: Cannot, Reason: "it was refused", Refused: []string{"curl"}}, CauseStuck},
+	} {
+		w := newWorld(t, loaded(t, factoryDir))
+		w.reports["plan-review"] = []Report{c.report}
+		w.create("sto_1", Created{})
+		w.settle()
+		begun, ended := w.tries("sto_1", "plan-review")
+		again := slices.ContainsFunc(begun[1:], func(a Action) bool { return a.Visit == begun[0].Visit })
+		if got := w.moves("sto_1")[1].Cause; got != c.cause || again || ended[0].Again {
+			t.Errorf("%s: it left by %s, and was asked again: %v\n%s", name, got, again, w.history("sto_1"))
+		}
+	}
+
+	w := newWorld(t, loaded(t, factoryDir))
+	var lost atomic.Bool
+	w.loop.Revisions = losing{w, &lost}
+	w.loop.Runners[KindCold] = fake(func(ctx context.Context, a Action) Report {
+		r := w.cold(ctx, a)
+		lost.Store(a.Gate == "plan-review")
+		return r
+	})
+	w.reports["plan-review"] = []Report{unread("nothing")}
+	w.create("sto_1", Created{})
+	w.settle()
+	_, results := w.tries("sto_1", "plan-review")
+	if len(results) != 1 || results[0].Again || !strings.HasPrefix(results[0].Reason, "the revision cannot be read") || w.moves("sto_1")[1].Cause != CauseStuck {
+		t.Errorf("a revision that cannot be read gave %+v\n%s", results, w.history("sto_1"))
+	}
+
+	w = newWorld(t, loaded(t, factoryDir))
+	w.loop.Author = limits(w, "spare")
+	w.loop.Runners[KindAgent] = byActor(w)
+	w.reports["plan-review"] = []Report{atLimit(w, 1000*time.Hour), unread("nothing"), {Verdict: Passed}}
+	w.create("sto_1", Created{})
+	w.settle()
+	begun, ended := w.tries("sto_1", "plan-review")
+	if w.moves("sto_1")[1].Cause != CausePass || len(begun) != 3 || len(ended) != 2 || !ended[0].Again || ended[1].Again {
+		t.Errorf("after a limit it was asked %d times, with the results %+v\n%s", len(begun), ended, w.history("sto_1"))
+	}
+	if !strings.Contains(w.history("sto_1"), OpLimited) {
+		t.Errorf("the limit is not recorded\n%s", w.history("sto_1"))
 	}
 }
 

@@ -143,7 +143,7 @@ func TestEveryProgramThatAsksHangsOrSaysNothingCouldNotDoIt(t *testing.T) {
 			defer stop()
 			r := w.ask(ctx, Agent{Program: c.program, Family: "f", Limit: engine.Duration(limit)}, s, nil)
 			if c.want == "" {
-				if r.Verdict != engine.Passed || r.Reason != "s is done" || r.Family != "f" || r.Session == "" {
+				if r.Verdict != engine.Passed || r.Reason != "s is done" || r.Family != "f" || r.Session == "" || r.Unread {
 					t.Fatalf("%+v", r)
 				}
 				return
@@ -152,7 +152,7 @@ func TestEveryProgramThatAsksHangsOrSaysNothingCouldNotDoIt(t *testing.T) {
 			if c.how == "fail" {
 				verdict = engine.Failed
 			}
-			if r.Verdict != verdict || r.Reason != c.want {
+			if r.Verdict != verdict || r.Reason != c.want || r.Unread != (c.how == "silent" && c.program != "agy") {
 				t.Fatalf("%+v", r)
 			}
 			if ctx.Err() != nil {
@@ -314,7 +314,7 @@ func TestAResultNamesAllThatWasRefusedAndASessionIsStartedOnce(t *testing.T) {
 				item := "once_" + newUUID()
 				s := session{id: newUUID(), dir: t.TempDir(), prompt: "behave " + c.how + "\n- item: " + item + "\n- step: s\n- files that may be written: **\n"}
 				r := w.ask(t.Context(), Agent{Program: program, Limit: engine.Duration(time.Minute)}, s, nil)
-				if r.Verdict != c.verdict || r.Reason != c.reason || !slices.Equal(r.Refused, c.refused) {
+				if r.Verdict != c.verdict || r.Reason != c.reason || !slices.Equal(r.Refused, c.refused) || r.Unread {
 					t.Errorf("%+v", r)
 				}
 				if n := strings.Count(read(t, os.Getenv("STAGE"), "notes"), "session "+program+" "+item+" "); n != 1 {

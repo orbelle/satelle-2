@@ -243,6 +243,7 @@ type Item struct {
 	Failures map[string]int
 	Open     map[string]Attempt
 	Results  map[string]Outcome
+	Unread   []string
 	Yes      map[string]Yes
 	Criteria map[string]Judged
 	Work     *Outcome
@@ -529,6 +530,7 @@ type Report struct {
 
 	Criteria []Criterion `json:",omitempty"`
 	Asked    bool        `json:",omitempty"`
+	Unread   bool        `json:",omitempty"`
 
 	Barred bool `json:"-"`
 
@@ -548,6 +550,7 @@ type Result struct {
 	First    bool      `json:",omitempty"`
 	Worded   uint64    `json:",omitempty"`
 	ByRole   string    `json:",omitempty"`
+	Again    bool      `json:",omitempty"`
 	Report
 
 	Attachments []ledger.Attachment `json:",omitempty"`
@@ -559,6 +562,8 @@ func key(gate string, part int) string {
 	}
 	return gate + "#" + strconv.Itoa(part)
 }
+
+func (r Result) spot() string { return key(r.Gate, r.Part) + " " + r.Revision }
 
 func Fold(events []ledger.Event) (Applied, State, error) {
 	return Replay(events, func(ledger.Event, State) error { return nil })
@@ -860,6 +865,10 @@ func (f *folder) fold(e ledger.Event) error {
 		return with(e, func(v Revision) { it.revise(v, e.Sequence, at) })
 	case OpFinished:
 		return with(e, func(v Result) {
+			if v.Again {
+				f.unread(it, e.Sequence, v)
+				return
+			}
 			if v.Gate == ReviewGate && it.Call != nil && it.Call.For == ForReview {
 				k := key(v.Gate, v.Part)
 				f.state.ends(e.Sequence, it.Open[k])
@@ -1455,6 +1464,13 @@ func (f *folder) looked(it *Item, open Attempt, at time.Time, r Report) {
 	if to := open.Look.To[r.Answer]; to != f.applied.set(it.Version).Workflows[it.Workflow].Place() {
 		it.Leads = to
 	}
+}
+
+func (f *folder) unread(it *Item, seq uint64, v Result) {
+	k := key(v.Gate, v.Part)
+	f.state.ends(seq, it.Open[k])
+	delete(it.Open, k)
+	it.Unread = include(it.Unread, v.spot())
 }
 
 func (f *folder) limited(it *Item, seq uint64, at time.Time, v Result) {
