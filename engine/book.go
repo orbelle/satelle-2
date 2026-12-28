@@ -48,6 +48,7 @@ type Book struct {
 	shelf Shelf
 	later []ledger.Event
 	short *folder
+	lost  func(why error)
 }
 
 func Open(store Store, host string, now func() time.Time) (*Book, error) {
@@ -66,7 +67,7 @@ func (b *Book) sync() error {
 	for _, e := range events {
 		err := b.f.follow(e)
 		if err != nil && b.shelf != nil {
-			return b.anew()
+			return b.anew(b.f.unfit(err))
 		}
 		if err != nil {
 			return err
@@ -97,7 +98,7 @@ func (b *Book) Replace(take func() error) error {
 	if err := take(); err != nil {
 		return err
 	}
-	return b.anew()
+	return b.anew(nil)
 }
 
 func (b *Book) Note(op, item string, payload any, by Actor) error {
@@ -180,7 +181,7 @@ func (b *Book) judged(by Actor, may func() (string, error), build func() ([]entr
 		}
 		events, err := b.judge(by, may, build)
 		if b.f.fault != nil {
-			if err := b.anew(); err != nil {
+			if err := b.anew(b.f.fault); err != nil {
 				return err
 			}
 			continue
@@ -198,7 +199,7 @@ func (b *Book) judged(by Actor, may func() (string, error), build func() ([]entr
 		for _, e := range events {
 			err := b.f.follow(e)
 			if err != nil && b.shelf != nil {
-				return b.anew()
+				return b.anew(b.f.unfit(err))
 			}
 			if err != nil {
 				return err

@@ -298,6 +298,48 @@ func TestTheServiceWorksForEveryFactoryAndAGoneOrRefusedOneStopsNoOther(t *testi
 	unknown.end(waiting)
 }
 
+func TestTheLogOfTheServiceSaysOnceWhichCommandMadeTheStateAgainAndWhy(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t).small("one", oneCommand, "satelle.toml", "name = \"one\"\n[session]\ngone_after = \"1h\"\n[machine]\n").asSession()
+	w.ok("apply")
+	w.ok("service", "add")
+	w.install()
+	w.boot()
+	id := w.story("A story", "a text", "")
+	w.end(id)
+	state := w.path("runtime/state.db")
+	w.must(os.Remove(state))
+	w.write(filepath.Join(state, "in the way"), "x")
+	w.ok("story", "ls")
+	w.logged("satelle story ls at ")
+	w.must(os.RemoveAll(state))
+	w.ok("story", "show", id)
+	w.logged("satelle story show at ")
+	w.must(os.Remove(state))
+	w.refused("satelle COMMAND", "story", "SECRETWORD")
+	w.logged("satelle with an unknown command at ")
+	w.ok("story", "ls")
+	w.must(os.Remove(state))
+	w.ok("log")
+	w.logged("satelle log at ")
+	var lines []string
+	for line := range strings.Lines(w.read(serviceLog)) {
+		if strings.Contains(line, "the state was made again") {
+			lines = append(lines, line)
+		}
+	}
+	want := [][2]string{{"story ls", "state.db cannot be opened or read: .+"}, {"story show", "there is no state.db"}, {"with an unknown command", "there is no state.db"}, {"log", "there is no state.db"}}
+	if len(lines) != len(want) {
+		t.Fatalf("%d commands made the state again, and the log says %q", len(want), lines)
+	}
+	for i, c := range want {
+		form := `^\S+ ` + regexp.QuoteMeta(w.factory) + `: the state was made again for satelle ` + c[0] + ` at \d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\S*Z: ` + c[1] + `\n$`
+		if !regexp.MustCompile(form).MatchString(lines[i]) {
+			t.Errorf("the log says %q for %s", lines[i], c[0])
+		}
+	}
+}
+
 func TestAFactoryGivenBeforeItsFirstApplyIsWorkedForAfterIt(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)

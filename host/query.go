@@ -38,6 +38,7 @@ func (b *bounded) Read(after uint64) ([]ledger.Event, error) {
 
 type inquiry struct {
 	f       *Factory
+	by      *Opener
 	store   *bounded
 	book    *engine.Book
 	at      time.Time
@@ -51,9 +52,9 @@ type inquiry struct {
 	told    bool
 }
 
-func Query(ctx context.Context, root, form string, question *query.Question, goes Going, tell func([]byte) error) error {
+func Query(ctx context.Context, root string, by *Opener, question *query.Question, goes Going, tell func([]byte) error) error {
 	began := time.Now()
-	f, err := Read(root, form)
+	f, err := Read(root, by)
 	if err != nil {
 		return err
 	}
@@ -81,11 +82,11 @@ func Query(ctx context.Context, root, form string, question *query.Question, goe
 		}
 		defer l.Close()
 	}
-	q := &inquiry{f: f, store: &bounded{Store: f.store}, rights: rights{f: f}, rules: rules, ruled: ruled, telling: question.Tell(), tell: tell}
+	q := &inquiry{f: f, by: by, store: &bounded{Store: f.store}, rights: rights{f: f}, rules: rules, ruled: ruled, telling: question.Tell(), tell: tell}
 	if err := q.meets(); err != nil {
 		return err
 	}
-	shelf, err := q.opens(form, question.After, goes)
+	shelf, err := q.opens(question.After, goes)
 	if shelf != nil {
 		defer shelf.close()
 	}
@@ -126,7 +127,7 @@ func (f *Factory) readTo() (uint64, error) {
 	return f.store.last()
 }
 
-func (q *inquiry) opens(form string, after *query.Mark, goes Going) (shelf *stateShelf, err error) {
+func (q *inquiry) opens(after *query.Mark, goes Going) (shelf *stateShelf, err error) {
 	last, err := q.store.last()
 	if err != nil {
 		return nil, err
@@ -140,14 +141,16 @@ func (q *inquiry) opens(form string, after *query.Mark, goes Going) (shelf *stat
 	host, _ := os.Hostname()
 	clock := func() time.Time { return q.at }
 	if !goes.Follow {
-		if s, err := openShelf(q.f.runtime(stateFile)); err == nil {
-			if s.form == form && s.sequence <= q.store.to && q.store.holds(s.sequence, s.hash) {
-				q.book, err = engine.Restore(q.store, s, host, clock)
+		s, why := openShelf(q.f.runtime(stateFile))
+		if why == nil {
+			if why = q.store.fits(s.stateHead, q.by.Form, q.store.to); why == nil {
+				q.book, err = q.f.restored(q.store, s, q.by, q.store.to, host, clock)
 				q.f.Book = q.book
 				return s, err
 			}
 			s.close()
 		}
+		q.f.madeAgain(q.by, q.store.to, why)
 	}
 	q.book, err = engine.Open(q.store, host, clock)
 	q.f.Book = q.book
@@ -177,7 +180,7 @@ func (q *inquiry) after(after *query.Mark, last uint64) error {
 
 func (q *inquiry) begins(after *query.Mark, waits bool) error {
 	if after != nil && after.Hash != "" && !q.store.holds(after.Event, after.Hash) {
-		return q.anew()
+		return q.anew(nil)
 	}
 	if err := q.sees(); err != nil {
 		return err
@@ -293,7 +296,7 @@ func (q *inquiry) goesOn(rang bool) error {
 func (q *inquiry) steps() error {
 	event, hash := q.book.Head()
 	if event != 0 && !q.store.holds(event, hash) {
-		return q.anew()
+		return q.anew(engine.Unfit{Why: fmt.Errorf("entry %d, which was read before, is no longer in it", event)})
 	}
 	fresh, err := q.store.Store.Read(event)
 	if err != nil {
@@ -312,7 +315,7 @@ func (q *inquiry) steps() error {
 		q.now(at)
 		q.store.to = e.Sequence
 		if err := q.book.Follow(); err != nil {
-			return q.anew()
+			return q.anew(engine.Unfit{Why: err})
 		}
 		if err := q.sees(); err != nil {
 			return err
@@ -335,10 +338,11 @@ func (q *inquiry) turnsUntil(end time.Time) error {
 	return nil
 }
 
-func (q *inquiry) anew() (err error) {
+func (q *inquiry) anew(why error) (err error) {
 	if q.store.to, err = q.store.last(); err != nil {
 		return err
 	}
+	q.f.madeAgain(q.by, q.store.to, why)
 	q.store.fresh, q.ruled = nil, 0
 	q.now(time.Now())
 	if err := q.book.Restart(); err != nil {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"os"
 	"syscall"
 	"time"
@@ -66,29 +67,61 @@ type keptAside struct {
 	Files  map[string]bool
 }
 
-func Read(root, form string) (*Factory, error) {
-	return fromKept(root, form, func(s *Store) engine.Store { return noWrites{s} })
+func Read(root string, by *Opener) (*Factory, error) {
+	return fromKept(root, by, func(s *Store) engine.Store { return noWrites{s} })
 }
 
-func Record(root, form string) (*Factory, error) {
-	return fromKept(root, form, func(s *Store) engine.Store { return s })
+func Record(root string, by *Opener) (*Factory, error) {
+	return fromKept(root, by, func(s *Store) engine.Store { return s })
 }
 
-func fromKept(root, form string, through func(*Store) engine.Store) (*Factory, error) {
-	return open(root, func(f *Factory, host string) (err error) {
-		f.reads = &snapshot{form: form}
-		if s, err := openShelf(f.runtime(stateFile)); err == nil {
+func fromKept(root string, by *Opener, through func(*Store) engine.Store) (*Factory, error) {
+	return open(root, func(f *Factory, host string) error {
+		f.reads = &snapshot{form: by.Form}
+		s, why := openShelf(f.runtime(stateFile))
+		last, err := f.store.last()
+		if err != nil {
+			if s != nil {
+				s.close()
+			}
+			return err
+		}
+		if why == nil {
 			f.reads.found = s.stateHead
-			if s.form == form && f.store.holds(s.sequence, s.hash) && f.asidesFrom(s) == nil {
+			if why = f.store.fits(s.stateHead, by.Form, last); why == nil {
+				why = f.asidesFrom(s)
+			}
+			if why == nil {
 				f.reads.shelf = s
-				f.Book, err = engine.Restore(through(f.store), s, host, time.Now)
+				f.Book, err = f.restored(through(f.store), s, by, last, host, time.Now)
 				return err
 			}
 			s.close()
 		}
+		f.madeAgain(by, last, why)
 		f.Book, err = engine.Open(through(f.store), host, time.Now)
 		return err
 	})
+}
+
+func (f *Factory) restored(store engine.Store, s *stateShelf, by *Opener, to uint64, host string, now func() time.Time) (*engine.Book, error) {
+	b, err := engine.Restore(store, s, host, now)
+	if err == nil {
+		b.Loses(func(why error) { f.madeAgain(by, to, why) })
+	}
+	return b, err
+}
+
+func (s *Store) fits(h stateHead, form string, to uint64) error {
+	switch {
+	case h.form != form:
+		return otherForm{h.form, form}
+	case h.sequence > to:
+		return engine.Unfit{Why: fmt.Errorf("it is of entry %d, and the ledger is read only to entry %d", h.sequence, to)}
+	case !s.holds(h.sequence, h.hash):
+		return engine.Unfit{Why: fmt.Errorf("it is of entry %d, which the ledger does not hold with that hash", h.sequence)}
+	}
+	return nil
 }
 
 func (s *Store) holds(sequence uint64, hash string) bool {
@@ -110,6 +143,9 @@ func openShelf(path string) (*stateShelf, error) {
 	}
 	if err != nil {
 		s.close()
+		if _, missing := os.Stat(path); errors.Is(missing, os.ErrNotExist) {
+			err = errNoState
+		}
 		return nil, err
 	}
 	return s, nil

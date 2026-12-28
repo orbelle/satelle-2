@@ -155,8 +155,8 @@ func (f *Factory) hearOthers(hosts []cloud.Host) error {
 	return f.hearSession(last)
 }
 
-func keepsSessions(ctx context.Context, root, form string) bool {
-	f, err := Read(root, form)
+func keepsSessions(ctx context.Context, root string, by *Opener) bool {
+	f, err := Read(root, by)
 	if err != nil {
 		return false
 	}
@@ -168,7 +168,7 @@ func keepsSessions(ctx context.Context, root, form string) bool {
 	return err == nil && inside == ""
 }
 
-func HearSession(ctx context.Context, dir, form string, serves bool) (done func(), err error) {
+func HearSession(ctx context.Context, dir string, by *Opener, serves bool) (done func(), err error) {
 	nothing := func() {}
 	if agentAround() == "" {
 		return nothing, nil
@@ -181,7 +181,7 @@ func HearSession(ctx context.Context, dir, form string, serves bool) (done func(
 	if now, err := f.served(); serves && err == nil && now.Process == os.Getpid() {
 		return nothing, nil
 	}
-	if !exists(f.runtime("ledger.db")) || !keepsSessions(ctx, root, form) {
+	if !exists(f.runtime("ledger.db")) || !keepsSessions(ctx, root, by) {
 		return nothing, nil
 	}
 	if err := f.hearSession(time.Now()); err != nil || serves {

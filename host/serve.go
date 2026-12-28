@@ -107,6 +107,7 @@ func (f *Factory) Serve(ctx context.Context, version string, tell func(string)) 
 }
 
 func (f *Factory) serveAs(ctx context.Context, program, version string, tell func(string)) error {
+	log := tell
 	tell = once(tell)
 	held, err := f.lock()
 	if err != nil {
@@ -158,7 +159,7 @@ func (f *Factory) serveAs(ctx context.Context, program, version string, tell fun
 	beside.Go(func() { f.deliver(tidying, tell) })
 	beside.Go(func() { f.watch(tidying, tell) })
 	f.keepingPlaces(tell)(tidying)
-	for _, r := range f.rounds(program, tell, beside.Go) {
+	for _, r := range append(f.rounds(program, tell, beside.Go), round{every, func(context.Context) { f.tellRemade(log, tell) }}) {
 		beside.Go(func() {
 			for tidying.Err() == nil {
 				r.do(tidying)

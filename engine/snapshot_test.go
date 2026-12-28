@@ -635,3 +635,58 @@ func TestAChangeThatFindsAKeptItemDamagedAfterItRecordedSucceedsOnce(t *testing.
 		t.Errorf("%d events were recorded, and the tags are %v", len(w.store.events)-before, it.Tags)
 	}
 }
+
+func TestABookSaysOnceWhyItGaveUpItsKeptState(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, far())
+	early, err := w.book.Keep()
+	w.must(err)
+	w.must(w.book.Create("sto_1", Created{Title: "one", Revision: Revision{ID: "r"}}, owner))
+	sequence, hash := w.book.Head()
+	w.must(w.book.Do(w.starting("sto_1", ""), satelle, "host 1"))
+	w.must(w.book.Finish(w.item("sto_1").Open[""].Answer(Passed, "good"), satelle))
+	due, err := w.book.Due()
+	w.must(err)
+	w.must(w.book.Do(due[0], satelle, ""))
+	k, err := w.book.Keep()
+	w.must(err)
+	cut := func(change func(*KeptItem)) func(*inMemory) {
+		return func(s *inMemory) {
+			it := s.items["sto_1"]
+			change(&it)
+			s.items["sto_1"] = it
+		}
+	}
+	for what, c := range map[string]struct {
+		kept   *Kept
+		change func(*inMemory)
+		says   int
+		unfit  bool
+	}{
+		"a good state":                {k, func(*inMemory) {}, 0, false},
+		"a cut item":                  {k, cut(func(it *KeptItem) { it.Whole = it.Whole[:len(it.Whole)/2] }), 1, false},
+		"a cut row":                   {k, cut(func(it *KeptItem) { it.Row = it.Row[:len(it.Row)/2] }), 1, false},
+		"a cut rest":                  {k, func(s *inMemory) { s.rest = s.rest[:len(s.rest)/2] }, 1, false},
+		"no sets":                     {k, func(s *inMemory) { clear(s.sets) }, 1, false},
+		"an entry that cannot follow": {early, func(s *inMemory) { s.sequence, s.hash = sequence, hash }, 1, true},
+	} {
+		b := w.restored(c.kept, c.change)
+		var said []error
+		b.Loses(func(why error) { said = append(said, why) })
+		for range 2 {
+			it, found, err := b.Item("sto_1")
+			if err != nil || !found || !it.Ended {
+				t.Errorf("with %s the story is %+v, %v, %v", what, it, found, err)
+			}
+			_, _, err = b.Born("sto_1")
+			w.must(err)
+		}
+		if len(said) != c.says || c.says != 0 && errors.As(said[0], new(Unfit)) != c.unfit {
+			t.Errorf("with %s the book says %v", what, said)
+		}
+		w.must(b.Restart())
+		if len(said) != c.says {
+			t.Errorf("with %s a new start on request is told as a loss: %v", what, said)
+		}
+	}
+}

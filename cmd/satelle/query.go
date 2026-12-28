@@ -50,5 +50,5 @@ func (c call) query(dir string) error {
 	if err != nil {
 		return err
 	}
-	return host.Query(c.ctx, root, form(), question, goes, line)
+	return host.Query(c.ctx, root, c.opener, question, goes, line)
 }

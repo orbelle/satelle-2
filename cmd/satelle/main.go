@@ -262,6 +262,7 @@ type call struct {
 	forMessage  uint64
 	environment []string
 	knows       func(words []string) bool
+	opener      *host.Opener
 }
 
 func main() {
@@ -304,7 +305,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		}
 		return c.screen(root)
 	}
-	name := args[0]
+	words, name := args, args[0]
 	args = args[1:]
 	if name == host.FindsFiles {
 		return host.Files(out, args)
@@ -316,7 +317,8 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		return host.GitCredential(ctx, args, os.Stdin, out)
 	}
 	name, args = resolved(name, args)
-	defer heard(ctx, name, args)()
+	c.opener = opener(words)
+	defer heard(ctx, name, args, c.opener)()
 	if do, ok := anywhere[name]; ok {
 		c.args = args
 		return do(c)
@@ -359,11 +361,11 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	var f *host.Factory
 	switch {
 	case slices.Contains(onlyRead, name):
-		f, err = host.Read(root, form())
+		f, err = host.Read(root, c.opener)
 	case slices.Contains(wholeLedger, name):
 		f, err = host.Open(root)
 	default:
-		f, err = host.Record(root, form())
+		f, err = host.Record(root, c.opener)
 	}
 	if err != nil {
 		return err
@@ -375,13 +377,13 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 
 func warned(s string) { fmt.Fprintln(os.Stderr, "satelle:", s) }
 
-func heard(ctx context.Context, name string, args []string) (done func()) {
+func heard(ctx context.Context, name string, args []string, by *host.Opener) (done func()) {
 	dir, err := os.Getwd()
 	if err != nil {
 		return func() {}
 	}
 	serves := name == "serve" || name == "service run" || name == "worker" && slices.Contains(args, "--start")
-	done, err = host.HearSession(ctx, dir, form(), serves)
+	done, err = host.HearSession(ctx, dir, by, serves)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "satelle: that this session is there cannot be written:", host.Veiled(err))
 	}
@@ -408,6 +410,17 @@ func known(words []string) bool {
 	_, second := outside[name]
 	_, third := commands[name]
 	return first || second || third || name == host.FindsFiles || name == host.JudgesCommand || name == host.GivesGit
+}
+
+func opener(words []string) *host.Opener {
+	name, args := resolved(words[0], words[1:])
+	switch {
+	case slices.Contains(wholeLedger, name), slices.Contains([]string{"service run", "worker", "brief"}, name), name == "query" && slices.Contains(args, "--follow"):
+		name = ""
+	case !known(words):
+		name = "with an unknown command"
+	}
+	return &host.Opener{Command: name, Form: form()}
 }
 
 func here() (string, error) {
