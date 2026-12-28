@@ -90,11 +90,59 @@ func (f *Factory) mayUse(c Config, a engine.Action) error {
 		return err
 	}
 	for _, name := range a.Secrets {
-		if _, ok := c.Secrets[name]; !ok || !slices.Contains(c.Repositories[where].Secrets, name) {
+		if !c.lets(where, name) {
 			return fmt.Errorf("the work of repository %q may not use secret %s", where, name)
 		}
 	}
 	return nil
+}
+
+func (c Config) lets(repository, name string) bool {
+	_, ok := c.Secrets[name]
+	return ok && slices.Contains(c.Repositories[repository].Secrets, name)
+}
+
+func (f *Factory) secretsFor(c Config, a engine.Action) (needs []string) {
+	where, err := f.target(a.Item)
+	if err != nil || f.mayUse(c, a) != nil {
+		return nil
+	}
+	for _, name := range append(slices.Clone(a.Secrets), f.secretsBeforePush(a)...) {
+		if c.lets(where, name) {
+			needs = append(needs, secretOf(name))
+		}
+	}
+	return needs
+}
+
+func (f *Factory) withoutSecret(c Config, a engine.Action, o offer) (why string, needs []string) {
+	if needs = o.missing(f.secretsFor(c, a)); len(needs) != 0 {
+		why, _ = o.hasNot(needs)
+		why = nobody + why
+	}
+	return why, needs
+}
+
+type unreadSecret struct {
+	name string
+	err  error
+}
+
+func (u unreadSecret) Error() string { return "secret " + u.name + " cannot be read: " + u.err.Error() }
+
+func (u unreadSecret) Unwrap() error { return u.err }
+
+func (f *Factory) marksUnread(err error) (why string) {
+	var unread unreadSecret
+	if !errors.As(err, &unread) {
+		return ""
+	}
+	f.able.fails(secretOf(unread.name), err)
+	if err := f.noteLacks(); err != nil {
+		f.tell("what this machine lacks cannot be written: " + err.Error())
+	}
+	f.share.hurry.Store(true)
+	return veil(err.Error())
 }
 
 func (f *Factory) read(ctx context.Context, name string, s Secret) (string, error) {
@@ -107,7 +155,9 @@ func (f *Factory) read(ctx context.Context, name string, s Secret) (string, erro
 	}
 	defer ended(file)
 	argv := append(through, s.Command)
-	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	within, cancel := context.WithTimeout(ctx, trying)
+	defer cancel()
+	cmd := exec.CommandContext(within, argv[0], argv[1:]...)
 	cmd.Dir = f.Root
 	cmd.Env = append(os.Environ(), "PATH="+f.path(), "SATELLE_SECRET="+name)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
@@ -115,10 +165,15 @@ func (f *Factory) read(ctx context.Context, name string, s Secret) (string, erro
 	out, err := cmd.Output()
 	value := strings.TrimRight(string(out), "\r\n")
 	if err != nil {
-		return "", fmt.Errorf("secret %s cannot be read: %s ended with %w", name, filepath.Base(s.Command), err)
+		err = fmt.Errorf("%s ended with %w", filepath.Base(s.Command), err)
+	} else if value == "" {
+		err = fmt.Errorf("%s printed nothing", filepath.Base(s.Command))
 	}
-	if value == "" {
-		return "", fmt.Errorf("secret %s cannot be read: %s printed nothing", name, filepath.Base(s.Command))
+	if err != nil && ctx.Err() != nil {
+		return "", fmt.Errorf("secret %s was not read: %w", name, err)
+	}
+	if err != nil {
+		return "", unreadSecret{name, err}
 	}
 	conceal(value)
 	return value, nil

@@ -115,6 +115,7 @@ func (f *Factory) serveAs(ctx context.Context, program, version string, tell fun
 	defer held.Close()
 	before, mine, unread := f.handedOver()
 	f.recall(time.Now())
+	f.able.recalls(f.lacking())
 	os.Remove(f.runtime(lacksFile))
 	os.Remove(f.runtime(checkFile))
 	f.able.from = time.Now()

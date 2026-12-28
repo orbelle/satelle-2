@@ -472,7 +472,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		default:
 			room, full = f.obstacle(ctx, a)
 			if a.Kind == engine.KindCheck {
-				answers[pieceOf(a)] = cmp.Or(f.lacksRole(a, cloud.Host{This: true}, true), f.checkHolds())
+				answers[pieceOf(a)] = cmp.Or(f.lacksRole(a, cloud.Host{This: true}, true), f.checkHolds(), f.secretHolds(c, a))
 			}
 			if room == "" && serving && a.Works() && a.Gate == "" {
 				if room, err = f.lapsed(a.Item); err != nil {
@@ -744,12 +744,27 @@ func (f *Factory) obstacle(ctx context.Context, a engine.Action) (why string, fu
 	if why := f.lacksRole(a, cloud.Host{This: true}, true); why != "" {
 		return why, false
 	}
+	if why := f.secretHolds(c, a); why != "" {
+		return why, false
+	}
 	name, why := f.doneAlone(ctx, a)
 	if why != "" {
 		return why, false
 	}
 	a.Agent = name
 	return f.room(ctx, a)
+}
+
+func (f *Factory) secretHolds(c Config, a engine.Action) string {
+	if !f.Serving() {
+		return ""
+	}
+	o := offer{Lacks: map[string]string{}}
+	for _, l := range f.lacking() {
+		o.Lacks[l.What] = l.Why
+	}
+	why, _ := f.withoutSecret(c, a, o)
+	return why
 }
 
 func (f *Factory) checkHolds() string {

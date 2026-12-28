@@ -244,6 +244,117 @@ func TestAStepGoesOnlyWhereItsSecretAndItsRepositoryAreAndTheCommitComesBackByTh
 	}
 }
 
+func (fl *fleet) allKeepOne(value string) {
+	fl.t.Helper()
+	for _, m := range fl.hosts {
+		m.keeps(value)
+	}
+	fl.hosts[0].until("the prime knows that every host has the secret", func() bool {
+		return !slices.ContainsFunc(fl.hosts[0].role.known(), func(h cloud.Host) bool {
+			o, _ := fl.hosts[0].offerOf(h)
+			return !slices.Contains(o.Has, secretOf("ONE"))
+		})
+	})
+}
+
+func TestAStepWhoseSecretCannotBeReadGoesToAMachineThatCanReadIt(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	const value = "a-value-of-one-4717"
+	fl := s.fleet(2, "secrets = [\"ONE\"]\n[secrets.ONE]\ncommand = \"one\"\n", map[string]string{
+		"small.toml": usesOne,
+		"plain.toml": "name = \"plain\"\nstart = \"first\"\n[steps.first]\ncommand = \"hold\"\npass = \"last\"\n[steps.last]\nend = true\n",
+	}, map[string]string{"one": readsOne, "use": "echo \"it is $ONE\"\n", "hold": hold})
+	a, b := fl.hosts[0], fl.hosts[1]
+	fl.ready()
+	fl.allKeepOne(value)
+	by := func(id, operation string) (who []string) {
+		for _, did := range a.did(id, operation) {
+			who = append(who, did.Worker)
+		}
+		return who
+	}
+	must(t, os.Remove(a.vaultOne()))
+	a.raise("sto_1")
+	a.until("the story ends", func() bool { return a.ended("sto_1") })
+	if started, lapsed := by("sto_1", engine.OpStarted), by("sto_1", engine.OpLapsed); !slices.Equal(started, []string{"host 1", "host 2"}) || !slices.Equal(lapsed, []string{"host 1"}) {
+		t.Errorf("the step was given to %q, and lapsed on %q", started, lapsed)
+	}
+	if done := resultsIn(t, a.events0(), "sto_1"); len(done) != 1 || done[0].Verdict != engine.Passed {
+		t.Errorf("the step ended as %+v", done)
+	}
+
+	must(t, os.Remove(b.vaultOne()))
+	a.raise("sto_2")
+	a.waits("sto_2", nobody, "m1: "+noOne, "m2: "+noOne)
+	a.raise("sto_3")
+	a.waits("sto_3", nobody, "m1: "+noOne, "m2: "+noOne)
+	for _, id := range []string{"sto_plain1", "sto_plain2"} {
+		a.raiseAs(id, "child", "plain")
+		a.until(id+" is started", a.started(id))
+	}
+	fl.open("sto_plain1", "sto_plain2")
+	if one, other := by("sto_plain1", engine.OpStarted), by("sto_plain2", engine.OpStarted); len(one) != 1 || len(other) != 1 || one[0] == other[0] {
+		t.Errorf("the stories without the secret were given to %q and %q", one, other)
+	}
+	if started, lapsed := by("sto_2", engine.OpStarted), by("sto_2", engine.OpLapsed); !slices.Equal(started, []string{"host 2"}) || !slices.Equal(lapsed, started) || len(by("sto_3", engine.OpStarted)) != 0 {
+		t.Errorf("without the secret sto_2 was given to %q and lapsed on %q, and sto_3 was given to %q", started, lapsed, by("sto_3", engine.OpStarted))
+	}
+
+	now, err := a.Status(t.Context())
+	must(t, err)
+	text, err := json.Marshal(now)
+	must(t, err)
+	said := []string{string(text), a.said.String(), b.said.String()}
+	for _, e := range a.events0() {
+		said = append(said, e.Evidence)
+	}
+	said = append(said, column(t, s.Owner, "SELECT offer::text FROM cloud.hosts UNION ALL SELECT result FROM cloud.leases UNION ALL SELECT event FROM cloud.events")...)
+	if all := strings.Join(said, "\n"); strings.Contains(all, value) || strings.Contains(all, printedOne) || !strings.Contains(all, "it is [hidden]") {
+		t.Error("the value or what the script of the secret printed left its host, or the test did not see what the command said")
+	}
+}
+
+func TestTheNextLookForAnAnswerIsMadeWhereTheSecretCanBeRead(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	fl := s.fleet(2, "secrets = [\"ONE\"]\n[secrets.ONE]\ncommand = \"one\"\n", map[string]string{"small.toml": askedFlow,
+		"rules.toml": "[gates.asked]\nask = \"send\"\nanswer = \"reply\"\nsecrets = [\"ONE\"]\n[[workflows.rule]]\nworkflow = \"small\"\n"},
+		map[string]string{"one": readsOne, "send": "echo sent >> $stage/sent\n", "reply": "pwd >> $stage/replies\n[ -e $stage/open ] || exit 75\n"})
+	a, b := fl.hosts[0], fl.hosts[1]
+	fl.ready()
+	fl.allKeepOne("a-value-of-one-4718")
+	a.raise("sto_1")
+	looks := func(m *member) func() bool {
+		return func() bool {
+			at, _ := os.ReadFile(filepath.Join(fl.stage, "replies"))
+			return strings.Contains(string(at), m.Root+"/")
+		}
+	}
+	a.until("the prime looks for the answer", looks(a))
+	if looks(b)() {
+		t.Fatal("the other host looked before the prime lost the secret")
+	}
+	must(t, os.Remove(a.vaultOne()))
+	a.until("the other host looks for the answer", looks(b))
+	ofGate := func() (n int) {
+		for _, r := range resultsIn(t, a.events0(), "sto_1") {
+			if r.Gate == "asked" {
+				n++
+			}
+		}
+		return n
+	}
+	if n := ofGate(); n != 1 {
+		t.Errorf("the gate has %d results before its answer", n)
+	}
+	write(t, filepath.Join(fl.stage, "open"), "")
+	a.until("the story ends with the answer", func() bool { return a.ended("sto_1") })
+	if sent := read(t, fl.stage, "sent"); sent != "sent\n" {
+		t.Errorf("the question was asked as %q", sent)
+	}
+}
+
 func TestWorkGoesOnlyToAMachineThatHasTheToolsOfTheList(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
@@ -557,6 +668,18 @@ func TestWhatAHostHasIsLookedAtAgainWhenItWasFoundWantingAndForgottenWhenItFails
 	a.forget("one")
 	if o := a.offer(nil); len(o.Has) != 0 {
 		t.Errorf("an old answer is given: %+v", o)
+	}
+	a.learn("one", time.Hour, 0, func() error {
+		a.fails("one", fmt.Errorf("gone since"))
+		return nil
+	})
+	if o := a.offer(nil); o.Lacks["one"] != "gone since" {
+		t.Errorf("a look that began before the failure counts: %+v", o)
+	}
+	a.ages("one")
+	a.learn("one", time.Hour, 0, look(nil))
+	if o := a.offer(nil); !slices.Equal(o.Has, []string{"one"}) || len(o.Lacks) != 0 {
+		t.Errorf("the next look does not count: %+v", o)
 	}
 }
 
@@ -1702,7 +1825,8 @@ func TestAStepForThePrimeIsGivenToNoOtherMachine(t *testing.T) {
 func TestAMachineIsGivenWorkOnlyWithAllThatTheWorkNeeds(t *testing.T) {
 	t.Parallel()
 	w := newSmall(t)
-	w.put(map[string]string{machinesFile: "max_stories = 2\n", toolsFile: listOf("quill", "1.2")})
+	w.put(map[string]string{machinesFile: "max_stories = 2\n", toolsFile: listOf("quill", "1.2"), "scripts/one": "#!/bin/sh\n" + readsOne,
+		configFile: hasOne + "[secrets.TWO]\ncommand = \"one\"\n"})
 	w.besideMachines("box-x", "box-y")
 	w.count("sto_2", 1)
 	w.count("sto_3", 1)
@@ -1713,13 +1837,14 @@ func TestAMachineIsGivenWorkOnlyWithAllThatTheWorkNeeds(t *testing.T) {
 	offers := func(lacks, because string, more ...string) {
 		t.Helper()
 		o := offer{Items: 9, Has: more, Lacks: map[string]string{}}
-		if lacks != "" && lacks != secretOf("ONE") {
+		if lacks != "" {
+			o.Lacks[lacks] = because
+		}
+		if lacks != "" && !strings.HasPrefix(lacks, cloud.OfSecret) {
 			o.Check = &cloud.Check{State: cloud.CheckFailed, Parts: []cloud.Part{{Name: lacks, Why: because}}}
 		}
 		for _, need := range needs {
-			if need == lacks {
-				o.Lacks[need] = because
-			} else {
+			if need != lacks {
 				o.Has = append(o.Has, need)
 			}
 		}
@@ -1751,6 +1876,11 @@ func TestAMachineIsGivenWorkOnlyWithAllThatTheWorkNeeds(t *testing.T) {
 		if who, why, _ := w.assign(t.Context(), c.a); who != "" || !strings.Contains(why, "m2: "+c.says+c.lacks+": "+c.because) {
 			t.Errorf("without %s, as %s, it goes to %q: %s", c.lacks, c.because, who, why)
 		}
+	}
+	offers(secretOf("TWO"), "it is not there")
+	command.Secrets = []string{"TWO"}
+	if who, why, _ := w.assign(t.Context(), command); who != "host 2" {
+		t.Errorf("a command waits for a secret that its repository may not use: %q %s", who, why)
 	}
 }
 

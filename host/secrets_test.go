@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -308,8 +309,11 @@ func TestASecretThatCannotBeReadStopsTheCommandAndSaysNothingItPrinted(t *testin
 		source, err := w.source()
 		must(t, err)
 		r := w.runner(w.command).Run(t.Context(), engine.Action{Item: "sto_1", Command: "vet", Secrets: []string{"BUILDER"}, Source: source})
-		if r.Verdict != engine.Cannot || r.Reason != want || exists(ran) {
+		if r.Verdict != engine.Cannot || r.Reason != want || r.Lost != want || r.Barred || exists(ran) {
 			t.Errorf("%+v, and the command ran: %v", r, exists(ran))
+		}
+		if got := w.able.offer(nil).Lacks[secretOf("BUILDER")]; got != want {
+			t.Errorf("the machine says of the secret %q", got)
 		}
 		if said := "it says unread-value-1"; veil(said) != said {
 			t.Errorf("what a script that failed printed is hidden: %q", veil(said))
@@ -404,8 +408,82 @@ func TestAMachineThatOnlyOwnsOrWatchesReadsNoSecret(t *testing.T) {
 		if r.Verdict != want || !may && !strings.Contains(r.Reason, "secret BUILDER is not read here: this machine does "+does) || exists(filepath.Join(at, "read")) != may || exists(filepath.Join(at, "ran")) != may {
 			t.Errorf("on a machine that does %q: %+v", does, r)
 		}
+		if _, lacks := w.able.offer(nil).Lacks[secretOf("BUILDER")]; r.Barred == may || r.Lost != "" || lacks {
+			t.Errorf("a machine that does %q is to wait for the secret: %+v", does, r)
+		}
 		if a.Secrets = nil; w.runner(w.command).Run(t.Context(), a).Verdict != engine.Passed {
 			t.Errorf("a command without a secret does not run on a machine that does %q", does)
 		}
+	}
+}
+
+const (
+	ofOne  = "[secrets.ONE]\ncommand = \"one\"\n[repositories.child]\npath = \"../child\"\nbranch = \"main\"\nsecrets = [\"ONE\"]\n"
+	hasOne = "name = \"trial\"\n[machine]\n" + ofOne + "[repositories.factory]\npath = \".\"\nbranch = \"main\"\n"
+
+	printedOne = "printed-by-the-vault-4714"
+	readsOne   = "cat ../one || { echo " + printedOne + "; echo " + printedOne + " >&2; exit 3; }\n"
+	usesOne    = "name = \"small\"\nstart = \"first\"\n[steps.first]\ncommand = \"use\"\nsecrets = [\"ONE\"]\npass = \"last\"\n[steps.last]\nend = true\n"
+	noOne      = "it has not got secret ONE: secret ONE cannot be read: one ended with exit status 3"
+)
+
+func (w *trial) vaultOne() string { return filepath.Join(filepath.Dir(w.Root), "one") }
+
+func (m *member) raiseAs(id, repository, workflow string) {
+	m.t.Helper()
+	must(m.t, m.Book.Create(id, engine.Created{Title: id, Repository: repository, Workflow: workflow}, ann))
+}
+
+func TestAMachineThatIsAloneWaitsUntilItCanReadTheSecretAgain(t *testing.T) {
+	t.Parallel()
+	m := alone(t, map[string]string{
+		configFile:               hasOne,
+		"workflows/small.toml":   usesOne,
+		"workflows/plain.toml":   "name = \"plain\"\nstart = \"first\"\n[steps.first]\ncommand = \"small\"\npass = \"last\"\n[steps.last]\nend = true\n",
+		"workflows/guarded.toml": strings.Replace(guarded, "\"small\"", "\"guarded\"", 1),
+		"workflows/rules.toml":   cleanly + "secrets = [\"ONE\"]\n",
+		"scripts/one":            "#!/bin/sh\n" + readsOne,
+		"scripts/use":            "#!/bin/sh\ntest -n \"$ONE\"\n",
+		"scripts/make":           sameMade,
+		"scripts/clean":          "#!/bin/sh\necho it is clean\n",
+	})
+	m.serveNext(takes)
+	m.raise("sto_1")
+	waits := func(when, plain string) {
+		t.Helper()
+		m.waits("sto_1", nobody+noOne)
+		m.lacking("secret ONE: secret ONE cannot be read: one ended with exit status 3")
+		m.raiseAs(plain, "child", "plain")
+		m.until("a story without the secret ends", func() bool { return m.ended(plain) })
+		if started, lapsed := len(m.did("sto_1", engine.OpStarted)), len(m.did("sto_1", engine.OpLapsed)); started != 1 || lapsed != 1 || len(m.did("sto_1", engine.OpFinished)) != 0 {
+			t.Errorf("%s the step was started %d times, and lapsed %d times", when, started, lapsed)
+		}
+	}
+	waits("at first", "sto_plain1")
+
+	for id, workflow := range map[string]string{"sto_step": "small", "sto_gate": "guarded"} {
+		m.raiseAs(id, "factory", workflow)
+		m.until(id+" is refused the secret", func() bool {
+			done := resultsIn(t, m.events0(), id)
+			return len(done) != 0 && done[0].Verdict == engine.Cannot && strings.Contains(done[0].Reason, "the work of repository \"factory\" may not use secret ONE")
+		})
+	}
+
+	m.serveNext(takes)
+	waits("after a restart", "sto_plain2")
+	m.put(map[string]string{"scripts/clean": "#!/bin/sh\necho it is still clean\n"})
+	waits("after an apply", "sto_plain3")
+
+	write(t, m.vaultOne(), "a-value-of-one-4715\n")
+	m.able.ages(secretOf("ONE"))
+	m.until("the story goes on by itself", func() bool { return m.ended("sto_1") })
+	now, err := m.Status(t.Context())
+	must(t, err)
+	said := m.said.String() + fmt.Sprintf("%+v", now)
+	for _, e := range m.events0() {
+		said += e.Evidence
+	}
+	if strings.Contains(said, printedOne) || strings.Contains(said, "a-value-of-one-4715") || len(now.Lacks) != 0 {
+		t.Errorf("what the script of the secret printed is told, or the machine still lacks %+v", now.Lacks)
 	}
 }

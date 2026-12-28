@@ -207,6 +207,7 @@ func TestAnIdleTurnDoesTheSameWorkWithALongLedger(t *testing.T) {
 		s := newSite(t, cloudtest.Migrated(t))
 		w := newSmall(t)
 		w.edit(configFile, "[machine]", "[secrets.ONE]\ncommand = \"one\"\n[machine]")
+		w.edit(configFile, "[repositories.child]\n", "[repositories.child]\nsecrets = [\"ONE\"]\n")
 		w.put(map[string]string{
 			"workflows/rests.toml": "name = \"rests\"\nstart = \"wait\"\n[steps.wait]\n[steps.last]\nend = true\n[[route]]\nfrom = [\"wait\"]\nto = \"last\"\n",
 			"workflows/lacks.toml": "name = \"lacks\"\nstart = \"first\"\n[steps.first]\ncommand = \"small\"\nsecrets = [\"ONE\"]\npass = \"last\"\n[steps.last]\nend = true\n",
