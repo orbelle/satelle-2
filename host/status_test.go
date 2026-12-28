@@ -711,7 +711,7 @@ func TestAnItemWhoseFilesTheOrchestratorLacksIsListedForItWithTheMachineThatHasT
 		stands  string
 	}{
 		{"sto_lacks", 11 * time.Minute, revised, "nut", engine.Orchestrator},
-		{"sto_finished", 11 * time.Minute, finished, "2", engine.Orchestrator},
+		{"sto_finished", 11 * time.Minute, finished, "host 2", engine.Orchestrator},
 		{"sto_recent", 9 * time.Minute, finished, "", engine.StandsNext},
 		{"sto_there", 11 * time.Minute, func(id string) string {
 			must(t, w.Book.Follow())
@@ -745,10 +745,10 @@ func TestAnItemWhoseFilesTheOrchestratorLacksIsListedForItWithTheMachineThatHasT
 	}
 	prime, err := json.Marshal([]cloud.Host{{ID: 1, Machine: "nut", This: true, Prime: true, Serves: true}, {ID: 2, Machine: "attic"}})
 	must(t, err)
-	for _, f := range []struct{ name, hosts string }{
-		{"on its own", ""},
-		{"as prime", string(prime)},
-		{"while no machine is prime", `[{"id":1,"machine":"nut","this":true,"serves":true}],"Others":true`},
+	for _, f := range []struct{ name, hosts, second string }{
+		{"on its own", "", "machine 2"},
+		{"as prime", string(prime), "m2"},
+		{"while no machine is prime", `[{"id":1,"machine":"nut","this":true,"serves":true}],"Others":true`, ""},
 	} {
 		if f.hosts != "" {
 			write(t, w.runtime("joined.json"), `{"Server":"http://status.invalid","Name":"trial","Sent":1,"Hosts":`+f.hosts+`}`)
@@ -771,8 +771,13 @@ func TestAnItemWhoseFilesTheOrchestratorLacksIsListedForItWithTheMachineThatHasT
 				t.Errorf("%s, %s is listed in %v as %+v, with %+v", f.name, c.id, in, entries, lines)
 				continue
 			}
+			machine := c.machine
+			if machine == "host 2" {
+				machine = f.second
+			}
+			why := "waits for its files at revision " + revisions[c.id] + ", which the orchestrator does not hold: " + machine + " did the last work on them"
 			l := lines["orchestrator"][0]
-			if !strings.Contains(l.What, "revision "+revisions[c.id]+",") || !strings.HasSuffix(l.What, c.machine+" did the last work on them") || !l.Since.Equal(it.Since) {
+			if l.What != why || !l.Since.Equal(it.Since) {
 				t.Errorf("%s, %s waits since %s: %s", f.name, c.id, l.Since, l.What)
 			}
 			if len(offers) != 1 || offers[0].What != c.id || offers[0].Title != l.What || !offers[0].Since.Equal(it.Since) {
