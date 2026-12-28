@@ -18,7 +18,7 @@ import (
 )
 
 var points = []string{"agent-before", "agent-after", "gate-review", "test-unit-tests", "pr-before", "pr-after", "merge-between", "integration",
-	"find-cause", "land-before", "land-after", "publish-before", "publish-after", "deploy", "kept"}
+	"find-cause", "land-before", "land-after", "publish-before", "publish-after", "deploy", "kept", "kept-big"}
 
 func TestServeKilledAnywhereComesToTheSameEndAndDoesNothingTwice(t *testing.T) {
 	for _, group := range [][]string{points[:5], points[5:10], points[10:], points, nil} {
@@ -47,8 +47,9 @@ func (w *world) watchGit() {
 code=$?
 case "$*" in
 *"update-ref -d refs/satelle/start/"*)
-	"$real" -C "$2" cat-file -e HEAD:parts/big 2>/dev/null ||
-		{ mv "$STAGE/kill/kept" "$STAGE/kill/took.$$" 2>/dev/null && kill -9 "$(cat "$STAGE/serve.pid")"; } ;;
+	point=kept
+	"$real" -C "$2" cat-file -e HEAD:parts/big 2>/dev/null && point=kept-big
+	mv "$STAGE/kill/$point" "$STAGE/kill/took.$$" 2>/dev/null && kill -9 "$(cat "$STAGE/serve.pid")" ;;
 esac
 exit $code
 `)
@@ -96,6 +97,11 @@ func killed(t *testing.T, group []string) {
 	}
 	small := w.story("Part small", part("small", "9", "2"))
 	big := w.story("Part big", "make parts/big 50 | 4\nmake tests/big.sh test -s parts/big | test -s parts/big")
+	w.write(filepath.Join(w.stage, "does-code"), `case $prompt in
+*"only 10 fit"*) ;;
+*) prompt=$(printf '%s\n' "$prompt" | sed 's/^make parts\/big 50 | 4$/make parts\/big 50 | 50/') ;;
+esac
+`)
 	other := ""
 	died := 0
 	w.serve()
