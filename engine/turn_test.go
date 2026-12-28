@@ -1,0 +1,45 @@
+package engine
+
+import (
+	"reflect"
+	"testing"
+	"time"
+)
+
+func (w *world) steady() (turn time.Time) {
+	w.t.Helper()
+	applied, state := w.fold()
+	now := w.now()
+	due, turn := Decide(applied, state, now), NextTurn(applied, state, now)
+	span := turn.Sub(now)
+	if turn.IsZero() {
+		span = 90 * day
+	}
+	for i := range 17 {
+		at := now.Add(span*time.Duration(i)/16 - time.Duration(i/16))
+		if got := Decide(applied, state, at); !reflect.DeepEqual(got, due) {
+			w.t.Errorf("before the turn at %s, %s after the start, what is due changes from\n%+v\nto\n%+v", turn, at.Sub(now), due, got)
+			break
+		}
+	}
+	return turn
+}
+
+func TestWhatIsDueStaysTheSameUntilTheNextTurnAndNoLonger(t *testing.T) {
+	t.Parallel()
+	w := withoutPlace(t, func(s *Step) { s.Needs, s.Gates = nil, nil })
+	w.atSecond("sto_1")
+	if turn := w.steady(); !turn.IsZero() {
+		t.Errorf("before the work begins a time changes it: %s", turn)
+	}
+	w.beginsNext("sto_1")
+	began := w.now()
+	w.pass(30 * time.Second)
+	if turn := w.steady(); !turn.Equal(began.Add(time.Duration(briefly))) {
+		t.Fatalf("work that began at %s without a place turns at %s", began, turn)
+	}
+	w.pass(began.Add(time.Duration(briefly)).Sub(w.now()))
+	if due := w.due(KindExpire, "sto_1"); len(due) != 1 {
+		t.Errorf("at the turn the work does not end: %+v", due)
+	}
+}

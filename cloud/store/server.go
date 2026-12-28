@@ -135,6 +135,14 @@ func (a Account) In(factory string) Access {
 	return a.Access[i]
 }
 
+func (a Account) Factories() (list []cloud.Factory) {
+	for _, in := range a.Access {
+		list = append(list, cloud.Factory{Name: in.Factory, Maker: in.Maker})
+	}
+	slices.SortFunc(list, func(a, b cloud.Factory) int { return byName(a.Name, b.Name) })
+	return list
+}
+
 const (
 	isOwner  = "lower(btrim(a.email)) = lower(btrim($2))"
 	isMember = "EXISTS (SELECT FROM cloud.members m WHERE m.account = a.id AND m.ended IS NULL)"

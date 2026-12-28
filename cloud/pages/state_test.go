@@ -247,7 +247,7 @@ func (s *source) Behind(ctx context.Context, form, program string, _ ...int64) (
 	}
 	all, err = s.held.server.Behind(ctx, form, program, ids...)
 	for i := range all {
-		all[i].Stale = true
+		all[i].Now = s.stamp()
 	}
 	return all, err
 }
@@ -256,20 +256,51 @@ func (s *source) StateOf(ctx context.Context, factory int64, form string) (*kept
 	return s.held.server.StateOf(ctx, factory, form)
 }
 
-func (s *source) HostsOf(context.Context, int64) ([]cloud.Host, error) {
+type around struct {
+	*kept.State
+	of   *source
+	name string
+}
+
+func (s *source) Around(o *kept.State) pages.Around {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.hosts, nil
+	name := o.Name
+	for _, f := range s.factories {
+		if f.ID == o.Name {
+			name = f.Name
+		}
+	}
+	return around{o, s, name}
 }
 
-func (s *source) ActsOf(_ context.Context, _ int64, about ...string) ([]cloud.Act, error) {
-	return s.sent(about...), nil
+func (s *source) stamp() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return fmt.Sprintf("%+v %+v", s.hosts, s.acts)
 }
 
-func (s *source) CrewOf(context.Context, int64) (kept.Access, error) { return kept.Access{}, nil }
+func (a around) Called() (id, name string) { return a.State.Name, a.name }
 
-func (s *source) Count(ctx context.Context, factory int64, form string, sequence uint64, digest string, numbers []byte) error {
-	return s.held.server.Count(ctx, factory, form, sequence, digest, numbers)
+func (a around) Stamp() string { return a.of.stamp() }
+
+func (a around) Hosts() ([]cloud.Host, error) {
+	a.of.mu.Lock()
+	defer a.of.mu.Unlock()
+	return a.of.hosts, nil
+}
+
+func (a around) Crew() (kept.Access, error) { return kept.Access{}, nil }
+
+func (a around) Sent(about ...string) ([]cloud.Act, error) {
+	a.of.mu.Lock()
+	for _, one := range a.of.acts {
+		if one.Event == 0 && !one.Waiting() && (one.Handed || !one.Back) {
+			about = append(about, one.ID)
+		}
+	}
+	a.of.mu.Unlock()
+	return a.of.sent(about...), nil
 }
 
 func (s *source) DropStates(context.Context, string, time.Duration) error { return nil }
@@ -280,12 +311,19 @@ func (s *source) Look(_ context.Context, factory, form string) func(context.Cont
 		s.looked++
 		seen, unseen := pages.Seen{Head: uint64(len(s.events[factory])), Hosts: s.seen}, s.unseen
 		s.mu.Unlock()
-		reached, err := s.held.server.Reached(ctx, s.held.account, factory, form)
-		if errors.Is(err, cloud.ErrNotFound) {
-			err = nil
+		s.held.mu.Lock()
+		id, held := s.held.of[factory]
+		s.held.mu.Unlock()
+		if !held {
+			return seen, unseen
 		}
-		seen.Reached = reached
-		return seen, cmp.Or(unseen, err)
+		o, err := s.held.server.StateOf(ctx, id, form)
+		if err != nil {
+			return seen, cmp.Or(unseen, err)
+		}
+		defer o.Close()
+		seen.Reached = kept.Reached{Sequence: o.Sequence, Made: o.Made && !o.Remake, Stopped: o.Stopped}
+		return seen, unseen
 	}
 }
 

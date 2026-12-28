@@ -120,6 +120,10 @@ func (k *kept) homesOf(repository string, carries []engine.Carried) (homes []str
 }
 
 func (k *kept) belongs(it *engine.Item, repository string) bool {
+	return slices.Contains(k.homesFor(it), k.home(repository))
+}
+
+func (k *kept) homesFor(it *engine.Item) (all []string) {
 	homes := k.side(it.ID).runs
 	if len(homes) == 0 {
 		homes = k.homesOf(it.Repository, it.Carries)
@@ -127,7 +131,12 @@ func (k *kept) belongs(it *engine.Item, repository string) bool {
 	if len(homes) == 0 {
 		homes = []string{""}
 	}
-	return slices.ContainsFunc(homes, func(name string) bool { return k.home(name) == k.home(repository) })
+	for _, name := range homes {
+		if name = k.home(name); !slices.Contains(all, name) {
+			all = append(all, name)
+		}
+	}
+	return all
 }
 
 func (k *kept) rules() *engine.Set {

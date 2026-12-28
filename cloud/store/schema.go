@@ -654,6 +654,30 @@ CREATE INDEX hosts_heard ON cloud.hosts (factory, (rtrim(offer->>'session', 'Z')
 	WHERE removed IS NULL AND offer->>'session' ~ '^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,9})?Z$';
 `}, {Lowest: 2, Rights: keyRights, Tables: `
 ALTER TABLE cloud.hosts ADD COLUMN lost timestamptz NOT NULL DEFAULT 'epoch';
+`}, {Lowest: 2, Rights: keyRights, Tables: `
+ALTER TABLE cloud.states ADD COLUMN menu bytea, ADD COLUMN until timestamptz NOT NULL DEFAULT 'epoch';
+CREATE TABLE cloud.state_rows (
+	factory bigint NOT NULL,
+	form text NOT NULL,
+	list text NOT NULL,
+	at bigint NOT NULL,
+	key text NOT NULL,
+	body bytea NOT NULL,
+	PRIMARY KEY (factory, form, list, at),
+	FOREIGN KEY (factory, form) REFERENCES cloud.states ON DELETE CASCADE
+);
+CREATE INDEX ON cloud.state_rows (factory, form, key);
+CREATE TABLE cloud.state_lines (
+	factory bigint NOT NULL,
+	form text NOT NULL,
+	act text NOT NULL,
+	about text NOT NULL,
+	open boolean NOT NULL,
+	body bytea NOT NULL,
+	PRIMARY KEY (factory, form, act),
+	FOREIGN KEY (factory, form) REFERENCES cloud.states ON DELETE CASCADE
+);
+CREATE INDEX ON cloud.state_lines (factory, form) WHERE open;
 `}}
 
 type plain string

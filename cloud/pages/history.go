@@ -23,9 +23,11 @@ type noted struct {
 
 type reads struct {
 	ctx    context.Context
-	source Source
-	held   map[uint64]ledger.Event
-	err    error
+	source interface {
+		Picked(ctx context.Context, factory string, sequences []uint64) ([]ledger.Event, error)
+	}
+	held map[uint64]ledger.Event
+	err  error
 }
 
 type facts struct {

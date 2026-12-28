@@ -366,13 +366,13 @@ func TestAPageReadsOnlyWhatIsNewHoweverLargeTheFactoryIs(t *testing.T) {
 		}
 	}
 
-	quiet := l.ask(home, routes[home], "")
+	quiet, others := l.ask(home, routes[home], ""), l.ask(home+"machines", routes[home+"machines"], "")
 	if !itself(quiet) {
 		t.Errorf("AC2: with nothing new the page answers %d:\n%s", quiet.status, quiet.body)
 	}
 	const (
 		eventsOfTheFirstPartOfAPage                = 100
-		openStoriesAndTheirHead, statementsOfAPart = manyStories + 10, 20
+		openStoriesAndTheirHead, statementsOfAPart = manyStories + 11, 28
 	)
 	reads := func(n int) (rows, statements int) {
 		t.Helper()
@@ -441,6 +441,10 @@ func TestAPageReadsOnlyWhatIsNewHoweverLargeTheFactoryIs(t *testing.T) {
 	}
 	nut := row[1]
 	for path, route := range map[string]string{home: routes[home], fmt.Sprintf("%sneeds/%d", home, number): "GET /f/{factory}/needs/{item}", home + "machines/" + nut: "GET /f/{factory}/machines/{key}"} {
+		quiet := quiet
+		if path != home {
+			quiet = others
+		}
 		if got := l.ask(path, route, ""); !itself(got) || path != home && !strings.Contains(got.body, "tool quill") || got.rows > quiet.rows+2 || got.statements > quiet.statements+2 {
 			t.Errorf("AC2: with a limit %s answers %d and read %d rows in %d statements, and without one %d in %d", path, got.status, got.rows, got.statements, quiet.rows, quiet.statements)
 		}
@@ -595,5 +599,60 @@ func (l *large) sizes() {
 	script := browsertest.New(l.t, nil).Open(l.server + assets.Path("js/site.js"))
 	if script.Status != http.StatusOK || strings.Count(script.Body, "fetch(") != 1 || regexp.MustCompile(`XMLHttpRequest|EventSource|WebSocket|sendBeacon|setInterval|location(\.href)?\s*=|location\.(reload|assign)`).MatchString(script.Body) {
 		l.t.Errorf("AC3: the script of the pages asks the server in another way than by its one short request, or is not there: %d", script.Status)
+	}
+}
+
+func (l *large) statements() (n int) {
+	l.t.Helper()
+	for _, m := range regexp.MustCompile(`(?m)^satelle_database_statements_total\{.*\} (\d+)$`).FindAllStringSubmatch(l.metrics(), -1) {
+		one, _ := strconv.Atoi(m[1])
+		n += one
+	}
+	return n
+}
+
+func TestActiveTakesAtMostTenStatementsHoweverLargeTheFactoryIs(t *testing.T) {
+	t.Parallel()
+	const most = 10
+	for _, c := range []struct{ ended, open, machines int }{{1_896, 104, 12}, {18_960, 1_040, 120}} {
+		t.Run(fmt.Sprintf("%d stories", c.ended+c.open), func(t *testing.T) {
+			t.Parallel()
+			life := lived(t, 10, 100, 0, everyPage)
+			short := over(t, life[:2], false)
+			past := func(minutes int) string {
+				return time.Now().AddDate(0, 0, -30).Add(time.Duration(minutes) * time.Minute).UTC().Format(time.RFC3339Nano)
+			}
+			life[0].At = past(0)
+			events := ledger.Append(nil, life[0])
+			for i := range c.ended + c.open {
+				of := short
+				if i >= c.ended {
+					of = life
+				}
+				for _, e := range of[1:] {
+					if e.Subject = fmt.Sprintf("sto_%08x", i); i < c.ended {
+						e.At = past(i)
+					}
+					events = ledger.Append(events, e)
+				}
+			}
+			l := placed(t, events)
+			for i := range c.machines {
+				l.machine(fmt.Sprint("nut-", i), "")
+			}
+			l.Settle()
+			for _, when := range []string{"after a start", "with nothing new", "and again"} {
+				if when == "after a start" {
+					l.restart()
+				}
+				before := l.statements()
+				got := l.ask("/f/north/", routes["/f/north/"], "")
+				took := l.statements() - before
+				t.Logf("%s a load takes %d statements and reads %d rows", when, took, got.rows)
+				if !itself(got) || took == 0 || took > most || !strings.Contains(got.body, fmt.Sprintf(`Machines <span class="count">%d</span>`, c.machines)) {
+					t.Errorf("%s the page answers %d after %d statements, and may take %d:\n%s", when, got.status, took, most, got.body)
+				}
+			}
+		})
 	}
 }

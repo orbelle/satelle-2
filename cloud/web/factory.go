@@ -39,18 +39,21 @@ type source struct {
 }
 
 func (o source) Factories(ctx context.Context) ([]pages.Factory, error) {
-	account := sessionOf(ctx).ID
-	held, err := o.reader.Factories(ctx, account)
-	var list []pages.Factory
+	return listed(sessionOf(ctx).Factories()), nil
+}
+
+func listed(held []cloud.Factory) (list []pages.Factory) {
 	for _, f := range held {
 		list = append(list, pages.Factory{ID: f.Name, Name: f.Name, Owner: strconv.FormatInt(f.Maker, 10)})
 	}
-	return list, err
+	return list
 }
 
 func (o source) State(ctx context.Context, factory, form string) (*store.State, error) {
-	return o.store.State(ctx, sessionOf(ctx).ID, factory, form)
+	return o.store.State(ctx, sessionOf(ctx).In(factory), form)
 }
+
+func (source) Around(o *store.State) pages.Around { return o }
 
 func (o source) Numbers(ctx context.Context, form string) ([]store.Numbers, error) {
 	return o.store.Numbers(ctx, sessionOf(ctx).ID, form)
@@ -73,18 +76,10 @@ func (o source) Hosts(ctx context.Context, factory string) ([]cloud.Host, error)
 }
 
 func (o source) Look(ctx context.Context, factory, form string) func(context.Context) (pages.Seen, error) {
-	account := sessionOf(ctx).ID
+	person := sessionOf(ctx)
 	return func(ctx context.Context) (seen pages.Seen, err error) {
-		err = o.report.Task(ctx, service.KindPage, "look", func(ctx context.Context) error {
-			head, err := o.reader.Head(ctx, account, factory)
-			if err != nil {
-				return err
-			}
-			seen.Head = head.Sequence
-			if seen.Reached, err = o.store.Reached(ctx, account, factory, form); err != nil {
-				return err
-			}
-			seen.Hosts, err = o.reader.Hosts(ctx, account, factory)
+		err = o.report.Task(ctx, service.KindPage, "look", func(ctx context.Context) (err error) {
+			seen.Head, seen.Reached, seen.Hosts, err = o.store.Look(ctx, person.ID, person.In(factory), form)
 			return err
 		})
 		return seen, err
@@ -107,9 +102,11 @@ func (o source) LookAll(ctx context.Context, form string) func(context.Context) 
 	person := sessionOf(ctx)
 	return func(ctx context.Context) (seen pages.Seen, err error) {
 		err = o.report.Task(ctx, service.KindPage, "look", func(ctx context.Context) (err error) {
-			if seen.Factories, err = o.Factories(context.WithValue(ctx, sessionKey{}, person)); err != nil {
+			held, err := o.reader.Factories(ctx, person.ID)
+			if err != nil {
 				return err
 			}
+			seen.Factories = listed(held)
 			seen.Numbers, err = o.store.Numbers(ctx, person.ID, form)
 			return err
 		})
@@ -185,6 +182,7 @@ func (w *web) newPages() *pages.Pages {
 		Version: w.Version,
 		Form:    w.Form,
 		Folded:  w.Report.Folded,
+		Shown:   w.Report.Shown,
 	})
 }
 

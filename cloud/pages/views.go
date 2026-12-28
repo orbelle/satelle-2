@@ -280,27 +280,38 @@ func (k *kept) sort(due []engine.Action) {
 			k.opened[k.home(it.Repository)]++
 		}
 	}
-	k.menu = k.labelled("")
 	k.epics, k.aimed = k.counted(false), nil
 }
 
-func (k *kept) labelled(repository string) labels {
-	categories, tags, carried := map[string]int{}, map[string]int{}, map[string]int{}
+func (k *kept) tagged() map[string]labels {
+	type counts struct{ categories, tags, carried map[string]int }
+	of := map[string]counts{"": {map[string]int{}, map[string]int{}, map[string]int{}}}
 	for _, it := range k.state.Items {
-		if it.Ended || repository != "" && !k.belongs(it, repository) {
+		if it.Ended {
 			continue
 		}
 		story := 1
 		if it.IsTask() {
 			story = 0
 		}
-		categories[it.Category]++
-		for _, tag := range slices.Compact(slices.Sorted(slices.Values(k.tags(it)))) {
-			tags[tag]++
-			carried[tag] += story
+		for _, home := range append([]string{""}, k.homesFor(it)...) {
+			c, there := of[home]
+			if !there {
+				c = counts{map[string]int{}, map[string]int{}, map[string]int{}}
+				of[home] = c
+			}
+			c.categories[it.Category]++
+			for _, tag := range slices.Compact(slices.Sorted(slices.Values(k.tags(it)))) {
+				c.tags[tag]++
+				c.carried[tag] += story
+			}
 		}
 	}
-	return k.labels(repository, categories, tags, func(tag string) bool { return carried[tag] < 2 })
+	all := map[string]labels{}
+	for home, c := range of {
+		all[home] = k.labels(c.categories, c.tags, func(tag string) bool { return c.carried[tag] < 2 })
+	}
+	return all
 }
 
 func (k *kept) coming(due []engine.Action) folder {
@@ -339,14 +350,6 @@ func (k *kept) backlog() folder {
 		}
 	}
 	return f
-}
-
-func (k *kept) active() []count {
-	needs := count{Label: "for the operator", Size: k.persons(k.demands().entries)}
-	if needs.Size != 0 {
-		needs.Tone = toneSome
-	}
-	return []count{needs, {Label: "running", Size: k.view(engine.InRunning).number()}, {Label: "next", Size: k.next.number()}}
 }
 
 func (k *kept) pull() {
@@ -451,14 +454,10 @@ func pointed[T any](q url.Values, list []T, key func(T) string) int {
 	return slices.IndexFunc(list, func(e T) bool { return key(e) == q.Get(atItem) })
 }
 
-func (k *kept) labels(repository string, categories, tags map[string]int, rare func(tag string) bool) (l labels) {
+func (k *kept) labels(categories, tags map[string]int, rare func(tag string) bool) (l labels) {
 	var seldom []label
 	of := func(f facet, value string, n int) label {
-		href := k.search(f, value)
-		if repository != "" {
-			href += "&" + url.Values{ofRepository.name(): {repository}}.Encode()
-		}
-		return label{f.chip(value).label(), href, n}
+		return label{f.chip(value).label(), k.search(f, value), n}
 	}
 	for value, n := range categories {
 		if value != "" {
@@ -513,27 +512,6 @@ func (k *kept) viewed(f folder, r *http.Request, param string) viewed {
 }
 
 func (v viewed) here() string { return v.Href }
-
-type current struct {
-	base   string
-	sent   []string
-	Groups []viewed
-}
-
-func (c current) here() string { return c.base }
-
-func (c current) about() (names []string) {
-	for _, id := range c.sent {
-		names = append(names, withBack(strings.TrimPrefix(id, unseen))...)
-	}
-	return names
-}
-
-func now(k *kept, r *http.Request) (string, any, bool) {
-	return "Active", current{base: k.to(""), sent: sentBy(r), Groups: []viewed{
-		k.viewed(k.demanded(r.URL.Query(), false), r, "actions"), k.viewed(*k.view(engine.InRunning), r, "running"), k.viewed(k.next, r, "coming"),
-	}}, true
-}
 
 func actions(k *kept, r *http.Request) (string, any, bool) {
 	v := k.viewed(k.demanded(r.URL.Query(), true), r, "page")
@@ -593,56 +571,47 @@ func (p page) Views() []section {
 		return []section{{Places: add(own, "Members", atMembers, "")}}
 	}
 	work := add(nil, "Active", "", "")
-	counts := p.kept.active()
+	counts, m := p.menu.active(), p.menu
 	work[0].Counts = counts
-	f := p.kept.view(engine.InActions)
-	work = add(work, f.Label, f.at, "")
+	work = add(work, m.Lanes[0].Label, m.Lanes[0].At, "")
 	work[1].Counts = counts[:1]
-	inbox, fresh := noInbox.Label(), "0"
-	if asked := engine.NewRequests(p.kept.applied, p.kept.state); asked != nil {
-		inbox = asked.Label
-		if n := len(asked.Entries); n != 0 {
-			fresh = fmt.Sprintf("%d new", n)
-		}
+	fresh := "0"
+	if m.New != 0 {
+		fresh = fmt.Sprintf("%d new", m.New)
 	}
-	work = add(work, inbox, atInbox, fresh)
-	if open := engine.AboutProcess(p.state); len(open) != 0 || p.applied.TakesProcess() {
-		work = add(work, "Process", atProcess, fmt.Sprint(len(open)))
+	work = add(work, m.Inbox, atInbox, fresh)
+	if m.Process != 0 || m.Takes {
+		work = add(work, "Process", atProcess, fmt.Sprint(m.Process))
 	}
-	work = add(work, "Stories", atStories, fmt.Sprint(p.kept.open))
-	if p.kept.aim() != nil {
-		work = add(work, "Epics", atEpics, fmt.Sprint(p.Aims()))
+	work = add(work, "Stories", atStories, fmt.Sprint(m.Open))
+	if m.Aimed {
+		work = add(work, "Epics", atEpics, fmt.Sprint(m.Aims))
 	}
 	var rest []place
-	rest = add(rest, "Performance", atPerformance, fmt.Sprint(len(p.kept.homes())))
-	rest = add(rest, "Workflows", atWorkflows, fmt.Sprint(len(p.kept.flows(false))))
-	rest = add(rest, "Tasks", atTasks, fmt.Sprint(len(p.kept.flows(true))))
-	if p.machines != 0 {
-		rest = add(rest, "Machines", atMachines, fmt.Sprint(p.machines))
+	rest = add(rest, "Performance", atPerformance, fmt.Sprint(len(m.Repositories)))
+	rest = add(rest, "Workflows", atWorkflows, fmt.Sprint(m.Workflows))
+	rest = add(rest, "Tasks", atTasks, fmt.Sprint(m.Tasks))
+	if m.Machines != 0 {
+		rest = add(rest, "Machines", atMachines, fmt.Sprint(m.Machines))
 	}
-	if p.agents != 0 {
-		rest = add(rest, "Agents", atAgents, fmt.Sprint(p.agents))
+	if m.Agents != 0 {
+		rest = add(rest, "Agents", atAgents, fmt.Sprint(m.Agents))
 	}
 	if p.Manages() {
 		rest = add(rest, "Members", atMembers, "")
 	}
 	var repositories []place
-	for _, name := range p.kept.homes() {
-		repositories = add(repositories, name, inRepository(name), fmt.Sprint(p.kept.opened[name]))
+	for _, r := range m.Repositories {
+		repositories = add(repositories, r.Name, inRepository(r.Name), fmt.Sprint(r.Count))
 	}
 	return []section{{Places: work}, {Name: "Operations", Places: rest}, {Name: "Repos", Places: repositories}}
 }
 
-func (p page) Labels() labels {
-	if l, ok := p.Content.(*list); ok && l.repository() != "" {
-		return p.kept.labelled(l.repository())
-	}
-	return p.menu
-}
+func (p page) Labels() labels { return p.tags }
 
-func (p page) Seen() int { return p.machines }
+func (p page) Seen() int { return p.menu.Machines }
 
-func (p page) Crew() int { return p.agents }
+func (p page) Crew() int { return p.menu.Agents }
 
 func (p page) Entries(v viewed) table {
 	t := p.table(v.Param, v.Empty)
@@ -652,9 +621,7 @@ func (p page) Entries(v viewed) table {
 		return t
 	}
 	for _, r := range t.Rows {
-		for i, c := range r.Cells[1].Chips {
-			r.Cells[1].Chips[i].Class = strings.TrimSuffix(c.Class, " "+toneBad)
-		}
+		r.calms()
 	}
 	return t
 }

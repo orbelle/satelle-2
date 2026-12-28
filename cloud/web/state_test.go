@@ -481,6 +481,51 @@ func TestTwoCopiesWorkEachEventIntoTheStateOnce(t *testing.T) {
 	}
 }
 
+func (c *copies) shown() (n int) {
+	c.t.Helper()
+	for _, r := range c.reports {
+		if found := regexp.MustCompile(`satelle_state_shown_total\{[^}]*why="events"\} (\d+)`).FindStringSubmatch(r.metrics()); found != nil {
+			one, _ := strconv.Atoi(found[1])
+			n += one
+		}
+	}
+	return n
+}
+
+func TestTwoCopiesWorkOutWhatActiveShowsOnceForEachBatch(t *testing.T) {
+	t.Parallel()
+	const batches, pages = 20, 20
+	c := copied(t, false, "", "")
+	f := joined(t, signedIn(t, c.servers[0], c.hub, c.browser), "north")
+	loads := func(want string) {
+		t.Helper()
+		var open sync.WaitGroup
+		for i := range pages * len(c.servers) {
+			open.Go(func() {
+				server := c.servers[i%len(c.servers)]
+				b := browsertest.New(t, nil)
+				b.SetCookie(server, c.browser.Cookie(c.servers[0], "satelle-session"))
+				if page := b.Open(server + "/f/north/"); !strings.Contains(page.Body, want) {
+					t.Errorf("a page does not show %q: %d\n%s", want, page.Status, page.Body)
+				}
+			})
+		}
+		open.Wait()
+	}
+	loads("Active")
+	before := c.shown()
+	for i := range batches {
+		f.story(fmt.Sprint("sto_", i), "")
+		f.story(fmt.Sprint("sto_more_", i), "")
+		f.send()
+		loads(fmt.Sprintf(`stories">Stories <span class="count">%d</span>`, 2*(i+1)))
+	}
+	c.worked(len(f.kept))
+	if got := c.shown() - before; got != batches {
+		t.Errorf("for %d batches what Active shows was worked out %d times", batches, got)
+	}
+}
+
 func TestAnEventThatCannotBeReadIsTakenAndThePagesSayTheyAreBehind(t *testing.T) {
 	t.Parallel()
 	c := copied(t, false, "")
@@ -650,6 +695,33 @@ func TestCopiesOfTwoReleasesTakeEventsAndShowRightPages(t *testing.T) {
 	for i, n := range c.worked(len(c.servers) * want) {
 		if n != want {
 			t.Errorf("copy %d worked %d events into its state, and there are %d", i, n, want)
+		}
+	}
+}
+
+func (l *large) repeats(n int) {
+	l.t.Helper()
+	var news []ledger.Event
+	for range n {
+		l.events = ledger.Append(l.events, l.events[len(l.events)-1])
+		news = append(news, l.events[len(l.events)-1])
+	}
+	cloudtest.Hold(l.t, l.Server, l.id, news)
+}
+
+func TestWorkingInCostsNoMoreStatementsThanBefore(t *testing.T) {
+	t.Parallel()
+	l := largeOf(t, grown(t, 40, 10, 100, time.Now()))
+	staffs(t, l.Owner)
+	l.Settle()
+	for _, c := range []struct{ events, most int }{{1, 28}, {500, 29}} {
+		l.repeats(c.events)
+		before := l.metric("satelle_database_statements_total", "state")
+		l.Settle()
+		got := int(l.metric("satelle_database_statements_total", "state") - before)
+		t.Logf("%d events cost %d statements", c.events, got)
+		if got > c.most {
+			t.Errorf("%d events cost %d statements until the numbers are there, and may cost %d", c.events, got, c.most)
 		}
 	}
 }
