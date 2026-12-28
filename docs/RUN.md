@@ -2913,9 +2913,31 @@ satelle claude install brief
 - `satelle check` names each such hook in a note until then.
 - A file that cannot be read as settings, or that is a link to a place outside of the checkout, is left as it is.
 
+For pi, run this once in the checkout:
+
+```sh
+satelle pi install brief
+```
+
+- It writes an extension, `.pi/extensions/satelle-brief.js`. Commit it. To take the brief away again, delete that file.
+- Start pi in the top folder of the checkout, where it looks for extensions, with `satelle` on the `PATH`, and trust the
+  project when pi asks. With `--print` or in the modes for JSON and RPC pi does not ask: there the project has to be
+  trusted already, or pi is started with `--approve`.
+- The session has the brief before your first prompt. It does not come again for a prompt or a call of a tool, nor when a
+  session that still has it is resumed, forked or reloaded.
+- After the context was compacted the brief comes again, when it is no longer in the context. When pi compacts in the
+  middle of its work, it comes at the end of that turn.
+- When the brief cannot be made, pi shows the reason as a warning, and the session goes on.
+- A file of that name that Satelle did not write, or that was edited, is left as it is, and so is a `.pi` that links to a
+  place outside of the checkout. The command then says why it wrote nothing.
+- Where `.pi/extensions` has an `index.ts` or `index.js` of its own, or a `package.json` that lists extensions, pi loads
+  only those. The command refuses then: move the index into a folder below, or add `./satelle-brief.js` to the list.
+- An extension of yours that already runs `satelle brief` gives the session a second one. Take it away.
+
 For another agent program, have it run `satelle brief` when a session starts and again after its context was compacted,
 where it has a hook for that whose output the session reads. Where it has none, write in the file of instructions that it
-reads at the start, such as `AGENTS.md`, that it runs `satelle brief` first, and again after its context was compacted.
+reads at the start, such as `AGENTS.md`, that it runs `satelle brief` first unless it already has the brief, and again
+after its context was compacted. Claude Code and pi may read that file too, and get the brief already.
 
 ## Whether an orchestrator session is there
 

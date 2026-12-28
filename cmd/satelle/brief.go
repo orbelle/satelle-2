@@ -30,8 +30,8 @@ An answer moves the item only where the file has a table [[moves]] with answer, 
 
 func briefUsage() (text string) {
 	for _, program := range host.Briefed() {
-		text += fmt.Sprintf("  %-34s%s\n", program+" "+installBrief, "have each session of "+program+" in this repository get the brief, in its settings here, and") +
-			fmt.Sprintf("%36s%s\n", "", "replace hooks of satelle that call a command which this program does not have")
+		text += fmt.Sprintf("  %-34s%s\n", program+" "+installBrief, "have each session of "+program+" in this repository get the brief, by a file here that is to be") +
+			fmt.Sprintf("%36s%s\n", "", "committed; it takes away or replaces only what satelle wrote")
 	}
 	return text
 }
@@ -201,7 +201,7 @@ func (c call) installBrief(here string) error {
 		return err
 	}
 	if !b.Changed {
-		c.say("nothing to change: %s has the hook that gives a session the brief", b.Path)
+		c.say("nothing to change: with %s a session of %s here gets the brief", b.Path, program)
 		return nil
 	}
 	for _, h := range b.Taken {

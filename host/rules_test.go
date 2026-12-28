@@ -93,13 +93,13 @@ func TestNoNameOfAFactoryAndNoCommentIsInTheCode(t *testing.T) {
 }
 
 func TestOnlyTheAdaptersNameAnAgentProgram(t *testing.T) {
-	word := regexp.MustCompile(`(?i)claude|grok|\bagy\b|gemini`)
+	word := regexp.MustCompile(`(?i)claude|grok|\bagy\b|gemini|\bpi\b`)
 	for _, dir := range []string{".", "../cmd/satelle", "../engine"} {
 		files, err := filepath.Glob(dir + "/*.go")
 		must(t, err)
 		for _, file := range files {
 			base := filepath.Base(file)
-			if strings.HasSuffix(file, "_test.go") || base == "claude.go" || base == "grok.go" || base == "agy.go" {
+			if strings.HasSuffix(file, "_test.go") || base == "claude.go" || base == "grok.go" || base == "agy.go" || base == "pi.go" {
 				continue
 			}
 			for i, line := range strings.Split(read(t, ".", file), "\n") {
