@@ -16,6 +16,7 @@ import (
 	"github.com/orbelle/satelle/v2/host"
 	"github.com/orbelle/satelle/v2/internal/release"
 	"github.com/orbelle/satelle/v2/internal/testutil"
+	"github.com/orbelle/satelle/v2/ledger"
 )
 
 func TestInitWritesTwoFilesAndLeavesNoWorkflow(t *testing.T) {
@@ -246,6 +247,35 @@ func TestEveryListIsAlsoJSONAndUnknownCommandsAreRefused(t *testing.T) {
 	w.refused(`repository "moon" is not in satelle.toml`, "story", "new", file)
 	w.write(file, "text = \"x\"\n")
 	w.refused("title is missing", "story", "new", file)
+	if n := w.logsAll(); n == 0 {
+		t.Error("the ledger of a story has no events")
+	}
+	w.grow(func(g *grown, _ *engine.Book) {
+		evidence := "{\"Reason\":\"<a> & \u2028 \\\"said\\\" é\\nmore\"}"
+		g.events = ledger.Append(g.events, ledger.Event{At: "2026-01-02T03:04:05Z", Actor: "satelle", ActorKind: ledger.KindSatelle, Operation: "host.checked", Evidence: evidence})
+	})
+	w.logsAll()
+	w.must(os.RemoveAll(w.path("runtime")))
+	if n := w.logsAll(); n != 0 {
+		t.Errorf("the ledger without events has %d", n)
+	}
+}
+
+func (w *world) logsAll() int {
+	w.t.Helper()
+	got, err := w.command("log", "--json").Output()
+	w.must(err)
+	store, err := host.OpenStore(w.path("runtime/ledger.db"))
+	w.must(err)
+	defer store.Close()
+	events, err := store.Read(0)
+	w.must(err)
+	var want bytes.Buffer
+	w.must(call{out: &want}.encode(entries(events)))
+	if !bytes.Equal(got, want.Bytes()) {
+		w.t.Errorf("log --json of %d events printed:\n%s\nand not:\n%s", len(events), got, want.Bytes())
+	}
+	return len(events)
 }
 
 func TestShowAndLogOfAnUnknownItemSayThatThereIsNone(t *testing.T) {

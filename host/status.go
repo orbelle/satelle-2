@@ -934,6 +934,14 @@ func (f *Factory) Items() []engine.Item {
 	return items
 }
 
+func (f *Factory) EachEvent(see func(ledger.Event) error) (err error) {
+	failed := f.store.each(func(e ledger.Event) bool {
+		err = see(e)
+		return err == nil
+	}, "SELECT event FROM events ORDER BY sequence")
+	return cmp.Or(err, failed)
+}
+
 func (f *Factory) Log(id string) ([]ledger.Event, error) {
 	if id == "" {
 		return f.store.Read(0)
