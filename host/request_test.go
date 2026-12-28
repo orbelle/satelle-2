@@ -254,9 +254,13 @@ func TestAListedGateGivesTheLatestResultOfEachOfItsAgents(t *testing.T) {
 		must(t, err)
 		events = append(events, ledger.Event{Subject: "sto_1", Station: r.step, Operation: engine.OpFinished, Evidence: string(text)})
 	}
+	text, err := json.Marshal(engine.Result{Revision: "r1", Report: engine.Report{Verdict: engine.Failed, Reason: "scan failed: a secret", BeforePush: []engine.Prejudged{{Gate: "scan", Commit: "r2", Verdict: engine.Failed, Reason: "a secret"}}}})
+	must(t, err)
+	events = append(events, ledger.Event{Subject: "sto_1", Station: "code", Operation: engine.OpFinished, Evidence: string(text)})
 	for name, want := range map[string][]string{
 		"gates.check": {"step approval, gate check passed on revision r1: new, first agent", "step approval, gate check passed on revision r1: new, second agent"},
 		"steps.check": {"step check passed on revision r1: the work of the step"},
+		"gates.scan":  {"step code, gate scan failed on revision r2: a secret"},
 	} {
 		got, err := evidence(events, "sto_1", nil, []string{name})
 		must(t, err)

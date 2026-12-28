@@ -267,7 +267,8 @@ func (c *checker) step(at string, w Workflow, name string, s Step) {
 	}
 	c.words(at, "step", s.Person, "satelle status shows only that the work of the step asks", s.Question, s.Yes, s.No)
 	c.principles(at, s.Principles, s.Agent != "")
-	c.gates(at, append(s.Gates, s.Needs))
+	c.gates(at, append(s.Gates, s.Needs, s.BeforePush))
+	c.beforePush(at, s)
 	c.raises(at, s)
 	c.stories(at, w, s)
 	if s.AgentWait != 0 && s.Agent == "" && !slices.ContainsFunc(slices.Concat(append(s.Gates, s.Needs)...), func(name string) bool {
@@ -278,6 +279,17 @@ func (c *checker) step(at string, w Workflow, name string, s Step) {
 	}
 	if _, ok := c.set.Queues[s.Queue]; s.Queue != "" && !ok {
 		c.faults.add("%s: queue %q does not exist", at, s.Queue)
+	}
+}
+
+func (c *checker) beforePush(at string, s Step) {
+	if len(s.BeforePush) != 0 && s.Agent == "" && s.Command == "" {
+		c.faults.add("%s: it has before_push, and only the work of an agent or a command makes a commit", at)
+	}
+	for _, name := range s.BeforePush {
+		if g, ok := c.set.Gates[name]; ok && (g.Command == "" || g.Room != 0 || g.Apart) {
+			c.faults.add("%s: before_push names gate %s, and only a gate with command, and without room and apart, is judged before the push", at, name)
+		}
 	}
 }
 

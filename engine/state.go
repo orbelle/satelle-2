@@ -120,6 +120,20 @@ func (a Applied) set(version string) *Set {
 	return cmp.Or(a.Sets[version], &Set{})
 }
 
+func (a Applied) BeforePush(of Action, now Revision, category string, tags []string, repository string) (gates []Action) {
+	set := a.set(of.Version)
+	for _, name := range set.Workflows[of.Workflow].Steps[of.Step].BeforePush {
+		g := set.Gates[name]
+		due := Action{Kind: KindCommand, Item: of.Item, Workflow: of.Workflow, Version: of.Version, Source: of.Source, Step: of.Step, Visit: of.Visit,
+			Attempt: of.Attempt, Revision: now, Carries: of.Carries, Gate: name, Command: g.Command, Secrets: g.Secrets}
+		if rule := g.When.unmet(category, tags, repository, now.Paths); rule != "" {
+			due.Kind, due.Rule = KindSkip, rule
+		}
+		gates = append(gates, due)
+	}
+	return gates
+}
+
 func (a Applied) Principles(of Action) (texts []string) {
 	set := a.set(of.Version)
 	names := set.Workflows[of.Workflow].Steps[of.Step].Principles
@@ -528,6 +542,8 @@ type Report struct {
 	Stories *Given   `json:",omitempty"`
 	Draft   *Drafted `json:",omitempty"`
 
+	BeforePush []Prejudged `json:",omitempty"`
+
 	Criteria []Criterion `json:",omitempty"`
 	Asked    bool        `json:",omitempty"`
 	Unread   bool        `json:",omitempty"`
@@ -537,6 +553,18 @@ type Report struct {
 	Now  *Revision `json:"-"`
 	Lost string    `json:"-"`
 	From string    `json:",omitempty"`
+}
+
+type Prejudged struct {
+	Gate    string
+	Commit  string
+	Verdict Verdict
+	Reason  string `json:",omitempty"`
+	Rule    string `json:",omitempty"`
+}
+
+func (p Prejudged) String() string {
+	return strings.TrimSuffix(fmt.Sprintf("%s %s: %s", p.Gate, p.Verdict, cmp.Or(p.Reason, p.Rule)), ": ")
 }
 
 type Result struct {

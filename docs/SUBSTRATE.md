@@ -665,6 +665,7 @@ A file with `name` describes one workflow. Gates, principles, queues, groups and
 | `steps.NAME.trials` | The script of this step may raise trials of the commit of its own item and let them in where stories wait. This is the most trials that scripts raise of one commit in all, at least 1: those that ended count, those of a person do not. Without it such a script is refused. Only for a step with `command` and `prime = true`, and only with the table `trial` in `satelle.toml`. See "A trial that a script raises". A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `steps.NAME.needs` | Gates that must have passed before the work starts. |
 | `steps.NAME.gates` | Gates on the work, in order. Those in an inner list run together. |
+| `steps.NAME.before_push` | Gates that are judged on the machine that did the work, in order, before its commit is pushed. See "Gates before the push". Only for a step with `agent` or `command`, and only gates with `command` and without `room` and `apart`. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `steps.NAME.queue` | The queue the item then waits in. |
 | `steps.NAME.pass` | The step that follows. |
 | `steps.NAME.fail` | The step to go to when the work or a gate fails. Without it the item stays until it changes. |
@@ -745,6 +746,65 @@ When a reader ends with no verdict that can be read, the same gate asks it once 
 session, and the item stays at its step meanwhile. When that also ends so, the gate could not be done. An end after the
 program refused what the reader asked to do, or at the limit of the account, is not asked again in this way. The ledger
 holds both tries, and the result of the first says `Again`.
+
+### Gates before the push
+
+Satelle pushes the commit of a step to the git remote, and the `gates` of the step are judged after that. A gate in
+`before_push` is judged earlier, so that what it finds never reaches the remote:
+
+```toml
+[steps.code]
+agent = "coder"
+skill = "code"
+writes = ["**"]
+before_push = ["no-secrets"]
+gates = ["test"]
+pass = "review"
+fail = "code"
+stuck = "blocked"
+
+[gates.no-secrets]
+command = "no-secrets"
+limit = "5m"
+```
+
+The machine that did the work judges it, as the last part of the work, one gate after the other, and stops at the
+first that does not pass. Satelle pushes the commit and names it in the ledger only when all of them have passed. A
+step whose work made no new commit has nothing to judge. The secrets of these gates count as secrets of the work: it
+goes to a machine that has them.
+
+The script gets what the script of any gate gets. All commits of `$SATELLE_BASE_COMMIT..$SATELLE_REVISION` are pushed,
+so it reads each of them and not only the last. A gate whose `when` is not met is skipped, and holds nothing back.
+`when.paths` sees the change as a whole: a file that one commit adds and the next one removes is not in it. A gate that
+has to see every commit names no `when.paths`.
+
+What happens then:
+
+| The gate | The commit | The item |
+|---|---|---|
+| failed | is not pushed | goes to `fail`, or to `hold.to` at the failure that `hold` names |
+| could not judge: exit code 75, no script, a secret that cannot be read, or its `limit` ran out | is not pushed | goes to `stuck` |
+
+Without that step the item stays where it is, with the reason. In both cases its branch is back at the revision that
+the step began on, and the item can go on on any machine. The ledger holds what the script printed, in the result of
+the step, and nothing else of the work. So the script names the file and the line, and does not print the value.
+
+The commit stays on its machine until the item ends, under `refs/satelle/stopped/ITEM/` when a gate failed, and the
+agent of the next attempt there is told its ref. Files can be taken from it with `git restore --source`. It must not be
+merged: a later commit that has it in its history is held back too, at every step, and cannot be tried, also when the
+last commit no longer holds what the gate found. Only the gate that stopped it lets it go, by passing on that same
+commit. A commit that the target branch already has holds nothing back.
+
+- A commit of work that was interrupted, that a gate could not judge, or that somebody made by hand at such a step is
+  set aside under `refs/satelle/unjudged/ITEM/` and is not pushed. It is judged when the step makes it again or builds
+  on it. What was not yet committed on top of it is gone.
+- When the gate stops what a person handed in with a request, each attempt starts from that code again. The author hands
+  in another commit.
+- The files of an item with no repository are judged in the same way before Satelle sends them to the git remote of the
+  factory. The script finds them in its folder, `$SATELLE_REVISION` is their git tree and `$SATELLE_BASE_COMMIT` is not
+  set. They have no history, so only the same files are held back again. What is held back stays under the refs above in
+  `.satelle/runtime/files/ITEM.git`, also after the item has ended, and the agent is not told of it.
+- A push that a script or an agent makes itself is not one of Satelle's, and these gates do not hold it back.
 
 ### The question of a gate
 

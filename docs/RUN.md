@@ -423,13 +423,15 @@ says it without the question, as a script has to:
 - Commits go from machine to machine through the git remote of the repository
   (the remote of its branch, else `origin`), on branches `satelle/ITEM.COMMIT`
   that go when the item has ended. A repository without a remote, and an item
-  without a repository, are worked on by the prime only.
+  without a repository, are worked on by the prime only. A workflow can name gates
+  that are judged [before the push](SUBSTRATE.md#gates-before-the-push).
 - The files of an item without a repository go to the git remote of the factory
   (the remote of the branch that is checked out there, else `origin`), on branches
   `satelle/ITEM.TREE` that go when the item has ended. The result of a step that
   changed them counts once they are there, also on a machine that is alone. The next
   prime fetches them and goes on from the files that the ledger names, also when the
-  machine before it is gone.
+  machine before it is gone. Gates [before the push](SUBSTRATE.md#gates-before-the-push)
+  are judged before these files are sent.
   - What a machine has in the folder beside these files is put aside when the folder
     is behind the ledger. `satelle serve` says under which name git keeps it.
   - The prime needs the right to push to that remote. While the remote does not

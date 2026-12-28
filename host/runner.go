@@ -63,17 +63,27 @@ func (f *Factory) occupy(a engine.Action) (free func()) {
 	}
 }
 
-func (f *Factory) renew(ctx context.Context, a engine.Action) (engine.Action, error) {
-	if a.Kind != engine.KindAgent {
-		found, _ := f.turns.LoadOrStore(a.Item, &turn{})
-		t := found.(*turn)
-		t.files.RUnlock()
-		defer t.files.RLock()
-		t.files.Lock()
-		defer t.files.Unlock()
+func (f *Factory) filesAlone(a engine.Action) (free func()) {
+	if a.Kind == engine.KindAgent {
+		return func() {}
 	}
+	found, _ := f.turns.LoadOrStore(a.Item, &turn{})
+	t := found.(*turn)
+	t.files.RUnlock()
+	t.files.Lock()
+	return func() {
+		t.files.Unlock()
+		t.files.RLock()
+	}
+}
+
+func (f *Factory) renew(ctx context.Context, a engine.Action) (engine.Action, error) {
+	defer f.filesAlone(a)()
 	was := a.Revision.ID
 	a, err := f.newest(ctx, a)
+	if err == nil {
+		err = f.marksStart(ctx, a)
+	}
 	if err != nil || !a.Codes() {
 		return a, err
 	}
@@ -97,6 +107,10 @@ func (c counted) Run(ctx context.Context, a engine.Action) engine.Report {
 	if a.Revision.ID == "" && h.at() == nil {
 		a.Revision, err = c.f.Revision(ctx, a.Item)
 	}
+	was := a.Revision
+	if err == nil && a.Gate != "" && h.at() == nil {
+		err = c.f.marksGate(ctx, a)
+	}
 	if err == nil && a.Gate == "" && h.at() == nil {
 		if a, err = c.f.renew(ctx, a); err != nil {
 			if !h.goes(after) {
@@ -118,6 +132,9 @@ func (c counted) Run(ctx context.Context, a engine.Action) engine.Report {
 	}
 	if err != nil {
 		r = engine.Report{Verdict: engine.Cannot, Reason: err.Error(), Refused: r.Refused, Barred: r.Barred}
+	}
+	if a.Gate == "" {
+		r = c.f.judge(ctx, a, was, r)
 	}
 	if r.Verdict == engine.Cannot && a.Kind != engine.KindCheck {
 		c.f.able.forgetTools()
@@ -669,6 +686,13 @@ func (f *Factory) session(ctx context.Context, a engine.Action) (_ setting, _ Ag
 	if s.hasCommits() {
 		if made.git, err = s.shared(ctx); err != nil {
 			return s, agent, made, err
+		}
+		if a.Kind == engine.KindAgent {
+			kept, err := s.keptHere(ctx)
+			if err != nil {
+				return s, agent, made, err
+			}
+			facts = append(facts, kept...)
 		}
 	}
 	if a.Kind == engine.KindCold {

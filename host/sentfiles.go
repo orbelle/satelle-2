@@ -96,10 +96,24 @@ func (f *Factory) syncFiles(ctx context.Context, p place, files string) error {
 	return f.fetchFiles(ctx, p, files)
 }
 
-func (f *Factory) filesAt(ctx context.Context, p place, to engine.Revision, held bool) (string, error) {
+func (f *Factory) filesAt(ctx context.Context, p place, to engine.Revision, held, own bool) (string, error) {
 	files, err := p.files(ctx)
-	if err != nil || to.ID == "" {
-		return files, err
+	if err != nil {
+		return "", err
+	}
+	stays, step := false, ""
+	if !own {
+		if stays, step, err = p.staysHere(ctx, files, to.ID); err != nil {
+			return "", err
+		}
+	}
+	if to.ID == "" && stays {
+		if _, to.ID, err = p.judged(ctx, p.id); err != nil {
+			return "", err
+		}
+	}
+	if to.ID == "" {
+		return files, nil
 	}
 	found, _ := f.turns.LoadOrStore(p.id, &turn{})
 	t := found.(*turn)
@@ -118,10 +132,10 @@ func (f *Factory) filesAt(ctx context.Context, p place, to engine.Revision, held
 	if err != nil {
 		return "", err
 	}
-	if err := f.hasWork(ctx, p, to.ID); err != nil || remote == "" {
+	if err := f.hasWork(ctx, p, to.ID); err != nil || remote == "" && !stays {
 		return files, err
 	}
-	if at.revision == to.ID || at.revision == "" && !f.role.many() {
+	if !stays && (at.revision == to.ID || at.revision == "" && !f.role.many()) {
 		if elsewhere, err := f.elsewhere(p, at.revision); err != nil || !elsewhere {
 			return files, err
 		}
@@ -131,6 +145,11 @@ func (f *Factory) filesAt(ctx context.Context, p place, to engine.Revision, held
 			return "", fmt.Errorf("%s is at %s, and work on another revision is still being stopped here", p.id, to.ID)
 		}
 		defer t.work.Unlock()
+	}
+	if step != "" {
+		if err := f.keepsUnjudged(ctx, p, step, files); err != nil {
+			return "", err
+		}
 	}
 	if err := errors.Join(p.drop(ctx, "refs/satelle/start/"+p.id+"/"), f.laysOut(ctx, p, to.ID)); err != nil {
 		return "", err

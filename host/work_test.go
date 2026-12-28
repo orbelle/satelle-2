@@ -805,9 +805,12 @@ func TestCommitsThatAResetLeavesAreKeptUntilTheItemEnds(t *testing.T) {
 	record(loose(third, "fourth"))
 	left(two, other)
 
+	for _, ref := range []string{judgedRefs + "sto_1/step", stoppedRef("sto_1", "step", "gate", two), unjudgedRef("sto_1", "step", other)} {
+		git(t, w.child, "update-ref", ref, two)
+	}
 	must(t, w.Book.Move("sto_1", "cancelled", "", "drop it", ann))
 	w.tidy(t.Context(), func(s string) { t.Error(s) })
-	if got := git(t, w.child, "for-each-ref", "refs/satelle/left/"); got != "" || exists(p.dir) || exists(p.known()) {
+	if got := git(t, w.child, "for-each-ref", "refs/satelle/left/", judgedRefs, stoppedRefs, unjudgedRefs); got != "" || exists(p.dir) || exists(p.known()) {
 		t.Errorf("this stays of an item that ended: %q", got)
 	}
 }

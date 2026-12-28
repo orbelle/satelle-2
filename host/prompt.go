@@ -338,24 +338,28 @@ func evidence(events []ledger.Event, id string, returned, sees []string) ([]stri
 		if r.Gate == engine.ReviewGate || r.Again {
 			continue
 		}
-		at := spot{e.Station, r.Gate, r.Part}
-		if sees != nil {
-			name := "steps." + e.Station
-			if r.Gate != "" {
-				name, at.step = "gates."+r.Gate, ""
+		say := func(gate string, part int, verdict engine.Verdict, revision, reason string) {
+			at, name, what := spot{e.Station, gate, part}, "steps."+e.Station, "step "+e.Station
+			if gate != "" {
+				name, what = "gates."+gate, what+", gate "+gate
 			}
-			if !slices.Contains(sees, name) {
-				continue
+			if sees != nil {
+				if !slices.Contains(sees, name) {
+					return
+				}
+				if gate != "" {
+					at.step = ""
+				}
 			}
+			if _, ok := said[at]; !ok {
+				order = append(order, at)
+			}
+			said[at] = fmt.Sprintf("%s %s on revision %s: %s", what, verdict, revision, reason)
 		}
-		if _, ok := said[at]; !ok {
-			order = append(order, at)
+		for _, p := range r.BeforePush {
+			say(p.Gate, 0, p.Verdict, p.Commit, cmp.Or(p.Reason, p.Rule))
 		}
-		what := "step " + e.Station
-		if r.Gate != "" {
-			what += ", gate " + r.Gate
-		}
-		said[at] = fmt.Sprintf("%s %s on revision %s: %s", what, r.Verdict, r.Revision, r.Reason)
+		say(r.Gate, r.Part, r.Verdict, r.Revision, r.Reason)
 	}
 	var out []string
 	for _, reason := range returned {

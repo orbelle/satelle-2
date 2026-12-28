@@ -140,7 +140,7 @@ func (p page) showWorkflow(v *item, name string) {
 				who = append(who, by[0]+" "+by[1])
 			}
 		}
-		for _, check := range slices.Concat(append([][]string{step.Needs}, step.Gates...)...) {
+		for _, check := range slices.Concat(append([][]string{step.BeforePush, step.Needs}, step.Gates...)...) {
 			if !slices.Contains(checks, check) {
 				checks = append(checks, check)
 			}

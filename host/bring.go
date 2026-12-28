@@ -98,7 +98,15 @@ func (f *Factory) publish(ctx context.Context, id string) {
 	if err != nil || !p.hasCommits() {
 		return
 	}
-	if head := p.commit(ctx, "HEAD"); head != "" && p.publish(ctx, head) == nil {
+	it, err := f.item(id)
+	if err != nil {
+		return
+	}
+	head := p.commit(ctx, "HEAD")
+	if stays, _, err := p.staysHere(ctx, head, it.Revision.ID); stays || err != nil {
+		return
+	}
+	if head != "" && p.publish(ctx, head) == nil {
 		f.pushed.Store(id, head)
 	}
 }
@@ -119,7 +127,7 @@ func (f *Factory) bring(ctx context.Context, p place, a engine.Action) error {
 	if err != nil {
 		return err
 	}
-	return f.align(ctx, p, a.Revision, true, false)
+	return f.align(ctx, p, a.Revision, true, false, false)
 }
 
 func (p place) at() string { return "refs/satelle/at/" + p.id }
@@ -143,7 +151,7 @@ func (f *Factory) newest(ctx context.Context, a engine.Action) (engine.Action, e
 	if !p.hasCommits() {
 		if p, err = f.made(ctx, a.Item); err == nil {
 			defer f.steady(p.id)()
-			_, err = f.filesAt(ctx, p, a.Revision, true)
+			_, err = f.filesAt(ctx, p, a.Revision, true, false)
 		}
 		return a, err
 	}
@@ -166,9 +174,16 @@ func (f *Factory) newest(ctx context.Context, a engine.Action) (engine.Action, e
 	}
 	defer f.steady(p.id)()
 	if alone != nil {
+		_, judged, err := p.judged(ctx, p.id)
+		if err == nil && (judged != "" || len(f.gatesBeforePush(a)) != 0) {
+			err = f.align(ctx, p, a.Revision, false, true, false)
+		}
+		if err != nil {
+			return a, err
+		}
 		return a, p.drop(ctx, p.remoteTip())
 	}
-	if err := f.align(ctx, p, a.Revision, false, true); err != nil {
+	if err := f.align(ctx, p, a.Revision, false, true, false); err != nil {
 		return a, err
 	}
 	if err != nil {
@@ -331,7 +346,7 @@ func (f *Factory) lastAt(ctx context.Context, p place) aligned {
 	return aligned{p.ref(ctx, p.at()), -1}
 }
 
-func (f *Factory) align(ctx context.Context, p place, to engine.Revision, given, held bool) error {
+func (f *Factory) align(ctx context.Context, p place, to engine.Revision, given, held, own bool) error {
 	if !p.hasCommits() {
 		return nil
 	}
@@ -340,14 +355,16 @@ func (f *Factory) align(ctx context.Context, p place, to engine.Revision, given,
 		return err
 	}
 	if to.ID == "" {
-		if !crosses {
-			return nil
+		var err error
+		if crosses {
+			to.ID, err = p.tip(ctx)
+			to.Base = to.ID
+		} else if !own {
+			to, err = p.before(ctx)
 		}
-		tip, err := p.tip(ctx)
-		if err != nil {
+		if err != nil || to.ID == "" {
 			return err
 		}
-		to = engine.Revision{ID: tip, Base: tip}
 	}
 	found, _ := f.turns.LoadOrStore(p.id, &turn{})
 	t := found.(*turn)
@@ -373,7 +390,14 @@ func (f *Factory) align(ctx context.Context, p place, to engine.Revision, given,
 		f.seen.Delete(p.id)
 		return p.rebase(ctx, to.Base)
 	}
-	if !crosses && (p.within(ctx, to.ID, head) || !given && (at.revision == to.ID || at.revision == "" && !f.role.many())) {
+	stays, step := false, ""
+	if !own {
+		var err error
+		if stays, step, err = p.staysHere(ctx, head, to.ID); err != nil {
+			return err
+		}
+	}
+	if !stays && !crosses && (p.within(ctx, to.ID, head) || !given && (at.revision == to.ID || at.revision == "" && !f.role.many())) {
 		if elsewhere, err := f.elsewhere(p, at.revision); err != nil || !elsewhere {
 			return err
 		}
@@ -389,6 +413,11 @@ func (f *Factory) align(ctx context.Context, p place, to engine.Revision, given,
 		defer t.work.Unlock()
 	}
 	f.seen.Delete(p.id)
+	if step != "" {
+		if err := f.keepsUnjudged(ctx, p, step, head); err != nil {
+			return err
+		}
+	}
 	if err := p.unlock(ctx); err != nil {
 		return err
 	}
