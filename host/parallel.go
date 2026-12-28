@@ -162,9 +162,9 @@ func (f *Factory) parallel(c Config) engine.Parallel {
 		case h.This:
 			p.Limit += adds(c.Machine.Most, f.number(c), f.me())
 		case o.Load != nil:
-			p.Limit += adds(r.Most(h.Machine), o.Load.Number, h.Worker())
+			p.Limit += adds(r.Most(h.Machine, h.MaxStories()), o.Load.Number, h.Worker())
 		default:
-			p.Limit += adds(r.Most(h.Machine), o.Items, h.Worker())
+			p.Limit += adds(r.Most(h.Machine, h.MaxStories()), o.Items, h.Worker())
 		}
 	}
 	if p.Limit == 0 {

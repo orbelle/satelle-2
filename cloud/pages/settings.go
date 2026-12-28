@@ -9,7 +9,10 @@ import (
 	"github.com/orbelle/satelle/v2/engine"
 )
 
-const notTakenYet = "The orchestrator has not taken over the values of the files yet."
+const (
+	notTakenYet = "The orchestrator has not taken over the values of the files yet."
+	saidAtJoin  = "said by the machine when it joined"
+)
 
 type settings struct {
 	Heading string
@@ -30,10 +33,10 @@ func (p page) stories(m machine) string {
 	if m.Host.Machine == "" || !r.Taken {
 		return none
 	}
-	if most, _ := r.Stories(m.Host.Machine); most == engine.Dynamic {
+	if most, _ := r.Stories(m.Host.Machine, m.Host.MaxStories()); most == engine.Dynamic {
 		return engine.StoriesSaid(most, 0)
 	}
-	return fmt.Sprint(r.Most(m.Host.Machine))
+	return fmt.Sprint(r.Most(m.Host.Machine, m.Host.MaxStories()))
 }
 
 func (p page) machineType(m machine) string {
@@ -45,16 +48,16 @@ func (p page) machineType(m machine) string {
 	return value
 }
 
-func heldDown(r engine.Running, machine string) string {
-	most, upTo := r.Stories(machine)
+func heldDown(r engine.Running, machine string, said int) string {
+	most, upTo := r.Stories(machine, said)
 	if most != engine.Dynamic {
-		most = r.Most(machine)
+		most = r.Most(machine, said)
 	}
 	return engine.StoriesSaid(most, upTo)
 }
 
-func (p page) setting(k engine.RunningKey, machine, said string) setting {
-	r := p.applied.Runs()
+func (p page) setting(k engine.RunningKey, h cloud.Host) setting {
+	r, machine := p.applied.Runs(), h.Machine
 	s := setting{Label: labelOf(k.Name), Value: r.Value(k.Name, machine), Note: "the usual value"}
 	if v, set := r.Of(k.Name, machine); set {
 		s.Set = &v
@@ -63,36 +66,33 @@ func (p page) setting(k engine.RunningKey, machine, said string) setting {
 		}
 	}
 	if k.Name == engine.RunningMax {
-		s = storiesSet(r, s, machine)
+		s = storiesSet(r, s, machine, h.MaxStories())
 	}
 	if k.Name == engine.RunningType {
-		s = typeSet(r, s, machine, said)
+		s = typeSet(r, s, machine, h.Type())
 	}
 	return s
 }
 
-func storiesSet(r engine.Running, s setting, machine string) setting {
-	most, upTo := r.Stories(machine)
-	file, of := r.InFile(machine)
-	_, written := r.Written[of]
+func storiesSet(r engine.Running, s setting, machine string, said int) setting {
+	most, upTo := r.Stories(machine, said)
+	usual, from := r.UsualStories(machine, said)
 	switch {
 	case s.Set != nil && !r.Counts(*s.Set, machine):
 		s.Note = "instead of " + s.Set.Value + ", held down by " + engine.MachinesFile + ", " + s.Note
-	case s.Set == nil && written:
+	case s.Set == nil && from == engine.MachinesFile:
 		s.Note = "from " + engine.MachinesFile
+	case s.Set == nil && from == engine.FromAMachine:
+		s.Note = saidAtJoin
 	case upTo != 0:
 		s.Note = "not more than the number in " + engine.MachinesFile + ", " + s.Note
 	}
-	if s.Set != nil && s.Set.Value != strconv.Itoa(file) {
-		from := ""
-		if written {
-			from = engine.MachinesFile
-		}
-		s.Else = otherwise(engine.StoriesSaid(file, 0), from)
+	if s.Set != nil && s.Set.Value != strconv.Itoa(usual) {
+		s.Else = otherwise(engine.StoriesSaid(usual, 0), from)
 	}
-	s.Value = heldDown(r, machine)
-	if said := engine.StoriesSaid(most, upTo); said != s.Value {
-		s.Note = "instead of " + said + ", held down by " + engine.RunningLimit + ", " + s.Note
+	s.Value = heldDown(r, machine, said)
+	if without := engine.StoriesSaid(most, upTo); without != s.Value {
+		s.Note = "instead of " + without + ", held down by " + engine.RunningLimit + ", " + s.Note
 	}
 	return s
 }
@@ -103,7 +103,7 @@ func typeSet(r engine.Running, s setting, machine, said string) setting {
 	case engine.MachinesFile:
 		s.Note = "from " + engine.MachinesFile
 	case engine.FromAMachine:
-		s.Note = "said by the machine when it joined"
+		s.Note = saidAtJoin
 	}
 	if s.Set != nil {
 		if value, from := (engine.Running{Types: r.Types}).Type(machine, said); value != s.Value {
@@ -144,7 +144,7 @@ func (p page) settingsOf(m machine) []settings {
 	}
 	for _, k := range engine.RunningKeys {
 		if k.OfMachine() {
-			own.Lines = append(own.Lines, p.setting(k, m.Host.Machine, m.Host.Type()))
+			own.Lines = append(own.Lines, p.setting(k, m.Host))
 		}
 	}
 	return []settings{own}

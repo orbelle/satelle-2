@@ -79,11 +79,33 @@ func (f *Factory) inForce(c Config) engine.Running {
 	return c.fills(r)
 }
 
-func (c Config) with(r engine.Running, machine, said string) (Config, error) {
+type said struct {
+	kind    string
+	stories int
+}
+
+func (f *Factory) saidBy(h cloud.Host) said {
+	if h.This {
+		return said{f.begun.Type, f.begun.MaxStories}
+	}
+	return said{h.Type(), h.MaxStories()}
+}
+
+func (f *Factory) saidOf(hosts []cloud.Host) map[string]said {
+	all := map[string]said{f.fullName(): f.saidBy(cloud.Host{This: true})}
+	for _, h := range hosts {
+		if h.Machine != "" && !h.This {
+			all[h.Machine] = f.saidBy(h)
+		}
+	}
+	return all
+}
+
+func (c Config) with(r engine.Running, machine string, says said) (Config, error) {
 	r = c.fills(r)
-	most, _ := r.Stories(machine)
-	c.Machine.Most, c.Machine.Dynamic = r.Most(machine), most == engine.Dynamic
-	c.Machine.Type, _ = r.Type(machine, said)
+	most, _ := r.Stories(machine, says.stories)
+	c.Machine.Most, c.Machine.Dynamic = r.Most(machine, says.stories), most == engine.Dynamic
+	c.Machine.Type, _ = r.Type(machine, says.kind)
 	c.Machine.Limits = limitsOf(c.Machine.Type)
 	paced, whole := c.Parallel != nil, engine.Parallel{}
 	if paced {
@@ -185,7 +207,7 @@ func (f *Factory) Set(ctx context.Context, changes []engine.RunningChange, machi
 		return err
 	}
 	return f.Book.SetRunning(changes, veil(reason), func(r engine.Running) error {
-		_, err := c.with(r, "", "")
+		_, err := c.with(r, "", said{})
 		return err
 	}, by)
 }
@@ -209,17 +231,25 @@ func settingOf(v engine.RunningValue) Setting {
 	return s
 }
 
-func storiesOf(r engine.Running, machine string) Setting {
+const saidAtJoin = "said by the machine when it joined"
+
+func storiesOf(r engine.Running, machine string, stories int) Setting {
 	v, set := r.Of(engine.RunningMax, machine)
-	file, of := r.InFile(machine)
-	_, written := r.Written[of]
-	switch {
-	case set && r.Counts(v, machine):
+	if set && r.Counts(v, machine) {
 		return settingOf(v)
-	case !written:
-		return Setting{Key: engine.RunningMax, Value: r.Usual(engine.RunningMax, machine), Usual: true}
 	}
-	s := Setting{Key: engine.RunningMax, Machine: cmp.Or(v.Machine, of), Value: strconv.Itoa(file), From: machinesFile, Reason: "written in " + machinesFile}
+	most, from := r.UsualStories(machine, stories)
+	s := Setting{Key: engine.RunningMax, Value: strconv.Itoa(most), From: from}
+	switch from {
+	case "":
+		s.Usual = true
+		return s
+	case engine.FromAMachine:
+		s.Machine, s.Reason = machine, saidAtJoin
+		return s
+	}
+	_, of := r.InFile(machine)
+	s.Machine, s.Reason = cmp.Or(v.Machine, of), "written in "+machinesFile
 	if set {
 		s.Reason += ", and the running setting " + v.Value + " is above it"
 	}
@@ -239,32 +269,31 @@ func typeOf(r engine.Running, machine, said string) Setting {
 			s.Machine = machine
 		}
 	case engine.FromAMachine:
-		s.Machine, s.From, s.Reason = machine, from, "said by the machine when it joined"
+		s.Machine, s.From, s.Reason = machine, from, saidAtJoin
 	default:
 		s.Usual = true
 	}
 	return s
 }
 
-func (f *Factory) saidTypes() (said map[string]string, err error) {
-	said = map[string]string{f.fullName(): f.begun.Type}
-	j, err := f.joined()
-	if err != nil || j == nil {
-		return said, err
-	}
-	for _, h := range j.Hosts {
-		if h.Machine != "" && !h.This {
-			said[h.Machine] = h.Type()
-		}
-	}
-	return said, nil
-}
-
-func ownTypes(r engine.Running, said map[string]string) (all []Setting) {
-	names := slices.Concat(r.Machines(), slices.Collect(maps.Keys(r.Types)), slices.Collect(maps.Keys(said)))
+func ownStories(r engine.Running, says map[string]said) (all []Setting) {
+	with := r.WithStories()
+	names := slices.Concat(with, slices.Collect(maps.Keys(says)))
 	slices.Sort(names)
 	for _, name := range slices.Compact(names) {
-		if s := typeOf(r, name, said[name]); name != "" && s.Machine == name {
+		if s := storiesOf(r, name, says[name].stories); slices.Contains(with, name) || name != "" && s.From == engine.FromAMachine {
+			s.Machine = name
+			all = append(all, s)
+		}
+	}
+	return all
+}
+
+func ownTypes(r engine.Running, says map[string]said) (all []Setting) {
+	names := slices.Concat(r.Machines(), slices.Collect(maps.Keys(r.Types)), slices.Collect(maps.Keys(says)))
+	slices.Sort(names)
+	for _, name := range slices.Compact(names) {
+		if s := typeOf(r, name, says[name].kind); name != "" && s.Machine == name {
 			all = append(all, s)
 		}
 	}
@@ -282,16 +311,21 @@ func (f *Factory) Settings(ctx context.Context, machine string) (all []Setting, 
 			return nil, err
 		}
 	}
-	said, err := f.saidTypes()
+	j, err := f.joined()
 	if err != nil {
 		return nil, err
 	}
+	var hosts []cloud.Host
+	if j != nil {
+		hosts = j.Hosts
+	}
+	says := f.saidOf(hosts)
 	for _, k := range engine.RunningKeys {
 		key := k.Name
 		if key == engine.RunningMax {
-			all = append(all, storiesOf(r, machine))
+			all = append(all, storiesOf(r, machine, says[machine].stories))
 		} else if key == engine.RunningType {
-			all = append(all, typeOf(r, machine, said[machine]))
+			all = append(all, typeOf(r, machine, says[machine].kind))
 		} else if v, set := r.Of(key, machine); set {
 			all = append(all, settingOf(v))
 		} else {
@@ -301,21 +335,21 @@ func (f *Factory) Settings(ctx context.Context, machine string) (all []Setting, 
 			continue
 		}
 		if key == engine.RunningMax {
-			for _, name := range r.WithStories() {
-				s := storiesOf(r, name)
-				s.Machine = name
-				all = append(all, s)
-			}
+			all = append(all, ownStories(r, says)...)
 		} else if key == engine.RunningType {
-			all = append(all, ownTypes(r, said)...)
+			all = append(all, ownTypes(r, says)...)
 		}
 	}
 	return all, nil
 }
 
-func unusual(r engine.Running) (all []Setting) {
+func unusual(r engine.Running, says map[string]said) (all []Setting) {
 	for _, v := range r.All() {
 		without := r.Usual(v.Key, v.Machine)
+		if v.Key == engine.RunningMax && v.Machine != "" {
+			most, _ := r.UsualStories(v.Machine, says[v.Machine].stories)
+			without = strconv.Itoa(most)
+		}
 		if of, set := r.Own(v.Key, ""); set && v.Machine != "" {
 			without = of.Value
 		}

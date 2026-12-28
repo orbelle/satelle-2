@@ -253,11 +253,26 @@ func (r Running) InFile(machine string) (number int, of string) {
 	return Dynamic, ""
 }
 
-func (r Running) Stories(machine string) (most, upTo int) {
-	file, _ := r.InFile(machine)
+func (r Running) UsualStories(machine string, said int) (most int, from string) {
+	file, of := r.InFile(machine)
+	if _, written := r.Written[of]; written {
+		return file, MachinesFile
+	}
+	if said == Dynamic || said >= 1 {
+		return said, FromAMachine
+	}
+	return Dynamic, ""
+}
+
+func (r Running) Stories(machine string, said int) (most, upTo int) {
 	v, set := r.Of(RunningMax, machine)
+	if !set {
+		most, _ = r.UsualStories(machine, said)
+		return most, 0
+	}
+	file, _ := r.InFile(machine)
 	switch n, _ := strconv.Atoi(v.Value); {
-	case !set || file != Dynamic && n > file:
+	case file != Dynamic && n > file:
 		return file, 0
 	case n == Dynamic && file != Dynamic:
 		return Dynamic, file
@@ -267,7 +282,7 @@ func (r Running) Stories(machine string) (most, upTo int) {
 }
 
 func (r Running) Counts(v RunningValue, machine string) bool {
-	most, _ := r.Stories(machine)
+	most, _ := r.Stories(machine, 0)
 	return v.Key != RunningMax || v.Value == strconv.Itoa(most)
 }
 
@@ -311,8 +326,8 @@ func (r Running) Value(key, machine string) string {
 	return r.Usual(key, machine)
 }
 
-func (r Running) Most(machine string) int {
-	most, upTo := r.Stories(machine)
+func (r Running) Most(machine string, said int) int {
+	most, upTo := r.Stories(machine, said)
 	if upTo != 0 {
 		most = upTo
 	}

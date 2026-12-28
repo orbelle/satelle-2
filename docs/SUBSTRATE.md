@@ -28,7 +28,7 @@ with what the file says where that differs, and changes none. What was set is ke
 
 | Key | What it says | Without it |
 |---|---|---|
-| `max_stories` | How many stories a machine takes at once: a whole number of at least 1, or `-1`, which leaves it to the load of the machine. It is never more than the number in `machines.toml`, nor than `parallel.limit` where that is set. An item that only waits for a person or for an answer from outside takes no place, nor does the command of a step with `no_place`. A free place goes first to a task that carries items, then to an item that has left the step at which it waits, then to a new one, and within each to the one that holds the most others back, when `depends.passes` is set. See "Which item is next" and "How many items a machine takes". | the number in `machines.toml`, and `-1` when that has none |
+| `max_stories` | How many stories a machine takes at once: a whole number of at least 1, or `-1`, which leaves it to the load of the machine. It is never more than the number in `machines.toml`, nor than `parallel.limit` where that is set. An item that only waits for a person or for an answer from outside takes no place, nor does the command of a step with `no_place`. A free place goes first to a task that carries items, then to an item that has left the step at which it waits, then to a new one, and within each to the one that holds the most others back, when `depends.passes` is set. See "Which item is next" and "How many items a machine takes". | the number in `machines.toml`, then what the machine said when it joined, and else `-1` |
 | `machine_type` | By which limits the load of a machine is judged: `dedicated` for a machine that only processes stories, or `balanced` for one that is used for other things too. See "How many items a machine takes". | what `machines.toml` says, then what the machine said when it joined, and else `balanced` |
 | `parallel.limit` | The hard limit of the factory: how many items it works on at once at most, over all its machines, at least 1. See "How many stories a factory runs". | none: with the table `parallel` the places of the machines make the number, and without it each machine goes by its own |
 
@@ -254,15 +254,23 @@ no agent does it. MACHINE is the short name of the machine:
 
 ### How many items a machine takes
 
-`max_stories` says it, in two places. The number in `machines.toml` is the most, and a commit changes it. The running
-setting moves within it, at once. For each machine its own value goes before the one for all machines, in both places:
+`max_stories` says it. The number in `machines.toml` is the most, and a commit changes it. The running setting moves
+within it, at once. For each machine its own value goes before the one for all machines, in both places:
 
-| Running setting | A number in `machines.toml` | `-1` or nothing in `machines.toml` |
-|---|---|---|
-| none | that number | `-1` |
-| a number up to that of the file | the setting | the setting |
-| a number above that of the file, left by an apply of an earlier program | the number of the file: the setting does not count | the setting |
-| `-1` | the load decides, up to the number of the file | `-1` |
+| Running setting | A number in `machines.toml` | `-1` in `machines.toml` | Nothing in `machines.toml` |
+|---|---|---|---|
+| none | that number | `-1` | what the machine said when it joined, and else `-1` |
+| a number up to that of the file | the setting | the setting | the setting |
+| a number above that of the file, left by an apply of an earlier program | the number of the file: the setting does not count | the setting | the setting |
+| `-1` | the load decides, up to the number of the file | `-1` | `-1` |
+
+So the first of these that is there counts:
+
+1. The running setting `max_stories` of the machine, and then the one for all, within the number of the file.
+2. `machines.NAME.max_stories` in `machines.toml`, and then `max_stories` for all there.
+3. What the machine said when it joined: a worker that is started with `SATELLE_MAX_STORIES=1` says that it takes one
+   story at a time. It is no upper number for a running setting. See "A worker in a container" in RUN.md.
+4. `-1`.
 
 A setting above the number of the file is refused, and the refusal names the number and the file. A setting for all
 machines is compared with the number for all. A machine with a lower one of its own in the file stays at that.
@@ -521,7 +529,7 @@ The machines of the factory with their settings: what holds for all, and a table
 
 | Key | What it says |
 |---|---|
-| `max_stories` | The most stories that a machine takes at once: a whole number of at least 1, or `-1`, which leaves it to its load. It is for each machine without one of its own. Without it `-1`. The running setting `max_stories` moves within it, see "How many items a machine takes". It counts from its apply. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
+| `max_stories` | The most stories that a machine takes at once: a whole number of at least 1, or `-1`, which leaves it to its load. It is for each machine without one of its own. Without it, what the machine said when it joined counts, and else `-1`. The running setting `max_stories` moves within it, see "How many items a machine takes". It counts from its apply. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `machines.NAME.max_stories` | The same for this machine, in place of the one for all. |
 | `machine_type` | What a machine is for: `dedicated`, when it only processes stories, or `balanced`. `off` and an empty text mean `balanced`. It says by which limits the load is judged, see "How many items a machine takes". It is for each machine without one of its own. Without it, what the machine said when it joined counts, and else `balanced`. The running setting `machine_type` goes before it. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `machines.NAME.machine_type` | The same for this machine, in place of the one for all. |
@@ -546,7 +554,7 @@ machine_type = "dedicated"
   `satelle setting`, see "Running settings".
 - NAME is the full name of the machine, in quotes when it holds a dot.
 - `max_stories` and `machine_type` for all machines stand above the first table.
-- A machine that the file does not name has no alias, and is called `m` and its number, as in `m53`. It can run what it said at its start or else every role, and has `max_stories` and `machine_type` for all.
+- A machine that the file does not name has no alias, and is called `m` and its number, as in `m53`. It can run what it said at its start or else every role, and has `max_stories` and `machine_type` for all. Where the file has none for all, what the machine said when it joined counts.
 - The file does not go together with the table `machines` of `satelle.toml`. `satelle check` and `satelle apply` refuse the
   two: keep the file, and take the table out.
 - A program from before this file does not see it, and says nothing about it: it gives its machine

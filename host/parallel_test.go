@@ -248,6 +248,9 @@ func TestWithoutAHardLimitTheMachinesThatServeMakeTheNumber(t *testing.T) {
 	if who, why := goes("sto_7"); who != "" || why != "the factory works on 6 of 6 items" {
 		t.Errorf("with all places taken the seventh goes to %q: %s", who, why)
 	}
+	w.put(map[string]string{machinesFile: "[machines.nut]\nmax_stories = 2\n[machines.home]\nmax_stories = 1\n"})
+	w.threeMachines(2, offer{Items: 3, MaxStories: 5}, home)
+	is("with one that said 5 and works on 3", engine.Pace{Number: 6, Limit: 8, Reach: 8, By: engine.ByLoad})
 }
 
 func TestAMachineAtMinusOneAddsThePlacesThatItsLoadAllows(t *testing.T) {

@@ -755,6 +755,8 @@ type offer struct {
 
 	CanRun []string `json:"can_run,omitempty"`
 
+	MaxStories int `json:"max_stories,omitempty"`
+
 	Missing []string `json:"missing,omitempty"`
 	Files   []string `json:"files,omitempty"`
 
@@ -896,12 +898,12 @@ type tried struct {
 	missing []string
 }
 
-func (f *Factory) typeAt(r engine.Running, h cloud.Host) (is string) {
+func (f *Factory) typeAt(r engine.Running, h cloud.Host) string {
+	machine := h.Machine
 	if h.This {
-		is, _ = r.Type(f.fullName(), f.begun.Type)
-	} else {
-		is, _ = r.Type(h.Machine, h.Type())
+		machine = f.fullName()
 	}
+	is, _ := r.Type(machine, f.saidBy(h).kind)
 	return is
 }
 

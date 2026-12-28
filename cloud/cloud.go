@@ -561,6 +561,16 @@ func (h Host) Type() string {
 	return offer.Type
 }
 
+func (h Host) MaxStories() int {
+	var offer struct {
+		MaxStories int `json:"max_stories"`
+	}
+	if json.Unmarshal(h.Offer, &offer) != nil {
+		return 0
+	}
+	return offer.MaxStories
+}
+
 func (h Host) CanRun() []string {
 	var offer struct {
 		CanRun []string `json:"can_run"`

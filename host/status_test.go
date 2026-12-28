@@ -291,14 +291,21 @@ func TestStatusHasTheMaxStoriesOfEveryMachineAndTheNumberInForce(t *testing.T) {
 	}
 	must(t, w.setJoined(func(*joined) *joined {
 		return &joined{Server: "http://127.0.0.1:1", Name: "trial", Hosts: []cloud.Host{{ID: 1, Machine: name, This: true, Prime: true},
-			{ID: 2, Machine: "attic", Serves: true, Offer: offers(3)}, {ID: 3, Machine: "work", Serves: true, Offer: offers(5)}, {ID: 4, Machine: "bare", Offer: offers(2)}, {ID: 5, Machine: "desk", Serves: true, Offer: offers(2)}}}
+			{ID: 2, Machine: "attic", Serves: true, Offer: offers(3)}, {ID: 3, Machine: "work", Serves: true, Offer: offers(5)}, {ID: 4, Machine: "bare", Offer: offers(2)}, {ID: 5, Machine: "desk", Serves: true, Offer: offers(2)},
+			{ID: 6, Machine: "box", Serves: true, Offer: json.RawMessage(`{"items":2,"max_stories":3}`)}}}
 	}))
 	w.sets("work", "max_stories=-1")
 	w.sets("desk", "max_stories=2")
 	s, err = w.Status(t.Context())
 	must(t, err)
-	if want := map[int64]Stories{1: {Max: -1}, 2: {Max: 4, Now: 3}, 3: {Max: -1, UpTo: 6, Now: 5}, 4: {Max: -1}, 5: {Max: 2, Now: 2}}; !maps.Equal(s.Joined.Stories, want) {
+	if want := map[int64]Stories{1: {Max: -1}, 2: {Max: 4, Now: 3}, 3: {Max: -1, UpTo: 6, Now: 5}, 4: {Max: -1}, 5: {Max: 2, Now: 2}, 6: {Max: 3, Now: 2}}; !maps.Equal(s.Joined.Stories, want) {
 		t.Errorf("the machines take %v, and not %v", s.Joined.Stories, want)
+	}
+	w.sets("box", "max_stories=-1")
+	s, err = w.Status(t.Context())
+	must(t, err)
+	if !slices.ContainsFunc(s.Settings, func(s Setting) bool { return s.Machine == "box" && s.Value == "-1" }) {
+		t.Errorf("a setting that differs from what the machine said is not among %+v", s.Settings)
 	}
 }
 

@@ -59,6 +59,16 @@ func TestWorkerRefusesWhatItCannotDo(t *testing.T) {
 		w.env = append(slices.Clone(plain), "SATELLE_MACHINE_TYPE="+known)
 		w.refused(needs, "worker", "--start")
 	}
+	for _, wrong := range []string{"0", "-2", "1.5", "many", " "} {
+		for _, more := range []string{"", "SATELLE_HEALTH_PORT=1"} {
+			w.env = append(slices.Clone(plain), "SATELLE_MAX_STORIES="+wrong, more)
+			w.refused(`a worker cannot start: SATELLE_MAX_STORIES is "`+wrong+`", and it can only be -1 or a whole number of at least 1, or empty`, "worker", "--start")
+		}
+	}
+	for _, most := range []string{"1", "6", "-1", ""} {
+		w.env = append(slices.Clone(plain), "SATELLE_MAX_STORIES="+most)
+		w.refused(needs, "worker", "--start")
+	}
 	w.env = append(slices.Clone(plain), "SATELLE_CAN_RUN= , ")
 	w.refused(`a worker cannot start: SATELLE_CAN_RUN is " , ", which names no role`, "worker", "--start")
 	for _, roles := range []string{"", "tester", "tester, worker"} {
