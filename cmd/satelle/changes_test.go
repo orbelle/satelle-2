@@ -86,7 +86,7 @@ type penned struct {
 func newChanged(t *testing.T) *penned {
 	t.Helper()
 	w := newWorld(t, "satelle.toml", "[machine]", "[session]\ngone_after = \"1h\"\nyields_after = \"1h\"\n\n[actions]\nfirst = \"orchestrator\"\nallow_at_once = 1\n\n[machine]",
-		"satelle.toml", "[people]", "[people]\nmal = []")
+		"satelle.toml", "[people]", "[secrets.NORTH]\ncommand = \"vet\"\n\n[factories.north]\naddress = \"https://north.example\"\nsecret = \"NORTH\"\n\n[people]\nmal = []")
 	w.edit("workflows/factory.toml", "[depends]", "[requests]\nworkflow = \"asked\"\n\n[requests.branches]\nchild = [\"https://forge.example/*/child.git\"]\n\n[gates.good]\nperson = \"owner\"\norchestrator = true\nquestion = \"Is {title} good?\"\nyes = \"It ends.\"\nno = \"It stays.\"\n\n[[workflows.rule]]\ncategory = \"pen\"\nworkflow = \"pen\"\n\n[depends]")
 	w.write(w.path("workflows/pen.toml"), penFlow)
 	w.write(w.path("workflows/asked.toml"), askFlow)
@@ -287,6 +287,10 @@ mal = ["admin"]`)
 	lost := do("message", "write", penEnded, "Which thing?")
 	do("message", "take", "mail")
 	do("message", "failed", lost, "no such address")
+	asked := do("message", "ask", "north", "Which ink?")
+	not("is not named under factories", "message", "ask", "south", "Which ink?")
+	do("message", "read", asked)
+	not("there is no open question", "message", "read", asked)
 
 	handsIn := func(digit string) []string {
 		return []string{"--repository", "child", "--branch", "lamp", "--commit", strings.Repeat(digit, 40)}
@@ -389,7 +393,7 @@ var (
 	times   = regexp.MustCompile(`\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:\d\d)?`)
 	uuids   = regexp.MustCompile(`\b[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\b`)
 	commits = regexp.MustCompile(`\b[0-9a-f]{12,64}\b`)
-	madeIDs = regexp.MustCompile(`\b(sto|tsk)_[0-9a-z]+\b`)
+	madeIDs = regexp.MustCompile(`\b(sto|tsk|que)_[0-9a-z]+\b`)
 )
 
 func (c *penned) plainly() func(string) string {

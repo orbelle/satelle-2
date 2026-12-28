@@ -176,6 +176,7 @@ type State struct {
 	Troubles  []Trouble
 	Removed   map[string]string
 	Questions map[Posed]string
+	Asks      []Asked
 
 	Orchestrating []Begun
 	Orchestrated  time.Time
@@ -756,6 +757,11 @@ func (f *folder) follow(e ledger.Event) error {
 	}
 	if strings.HasPrefix(e.Operation, "alert.") {
 		if err := f.alerts(e); err != nil {
+			return fmt.Errorf("event %d (%s %s): %w", e.Sequence, e.Operation, e.Subject, err)
+		}
+	}
+	if strings.HasPrefix(e.Operation, "question.") {
+		if err := f.asks(e); err != nil {
 			return fmt.Errorf("event %d (%s %s): %w", e.Sequence, e.Operation, e.Subject, err)
 		}
 	}

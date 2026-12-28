@@ -12,6 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
 )
 
@@ -510,6 +511,19 @@ func missing(set *engine.Set, dir string, c Config, agents map[string]Agent) err
 			faults = append(faults, at+" has no command that reads it")
 		}
 		scripts(at, c.Secrets[name].Command)
+	}
+	for _, name := range slices.Sorted(maps.Keys(c.Factories)) {
+		at, other := fmt.Sprintf("%s: factories.%s", configFile, name), c.Factories[name]
+		if other.Address == "" {
+			faults = append(faults, at+" has no address, which is that of its server")
+		} else if _, err := cloud.Origin(other.Address); err != nil {
+			faults = append(faults, fmt.Sprintf("%s.address is %q: %v", at, other.Address, err))
+		}
+		if other.Secret == "" {
+			faults = append(faults, at+" has no secret, which is the one that holds the key it gave this factory")
+		} else {
+			secret(at, other.Secret)
+		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(c.Repositories)) {
 		secret(fmt.Sprintf("%s: repositories.%s", configFile, name), c.Repositories[name].Secrets...)

@@ -140,6 +140,11 @@ var usage = `satelle COMMAND
   message write ID [TEXT]           for a person of the factory or the orchestrator: write to whoever asked for the item
                                     outside, with one argument or standard input as the words; it prints the number
                                     of the message
+  message ask FACTORY [TEXT]        for a person of the factory or the orchestrator: ask another factory, which satelle.toml
+                                    names under factories, with one argument or standard input as the words; it prints
+                                    the number of the question, and satelle status lists the answer once it is there
+  message read NUMBER               for the same: mark the answer of another factory with that number as read; with the
+                                    number of a question, end it, so that no more is read of it
   message receive ID --way WAY --id WAY-ID --from WHO [--to WHO] [TEXT]
                                     add what somebody outside wrote to an item, open or ended; WAY is a word for how
                                     it came and WAY-ID is its ID there, and the same two are added once
@@ -519,6 +524,8 @@ var commands = map[string]command{
 	"message answer":    {1, 2, call.messageAnswer},
 	"message decline":   {4, -1, call.messageDecline},
 	"message write":     {1, 2, call.messageWrite},
+	"message ask":       {1, 2, call.messageAsk},
+	"message read":      {1, 1, call.messageRead},
 	"message receive":   {7, 10, call.messageReceive},
 	"message take":      {1, 1, call.messageTake},
 	"message sent":      {1, 3, call.messageSent},

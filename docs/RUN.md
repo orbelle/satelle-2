@@ -2744,7 +2744,8 @@ in its chat. `satelle brief` prints what it needs to know:
 - how a question is put to the operator with `satelle ask`, with the three kinds of an action, their keys and their
   answers,
 - the words of the factory, when it has some: `session.skill` in [The files of a factory](SUBSTRATE.md),
-- what waits for the orchestrator, and which messages, to the orchestrator and from outside, have no answer.
+- what waits for the orchestrator, and which messages, to the orchestrator and from outside, have no answer,
+- which answers of other factories are not marked as read, see [Ask another factory](#ask-another-factory).
 
 The brief has at most 8,000 characters. Each list says how many entries it has, and each entry is cut at 300 characters.
 Entries that do not fit are counted at the end of their list, as in `and 12 more: satelle status`, and that command shows
@@ -3164,6 +3165,56 @@ curl --silent --show-error --header @alert.key SERVER/v1/requests/sto_7c8d9e0f
   text is given as it was written, so a name in it is read too.
 - No other service reads it, and neither does one that was taken out.
 
+### Ask another factory
+
+The orchestrator of one factory can ask another one, and find the answer at its next turn. Both factories have to allow
+it:
+
+1. The factory that is asked takes requests and adds the one that asks as a service, as above. Whoever has the right
+   `manage` there gives the key to the factory that asks.
+2. The factory that asks keeps the key as a secret, names the other one in its `satelle.toml`, and applies that:
+
+```toml
+[secrets.NORTH_KEY]
+command = "north-key"
+
+[factories.north]
+address = "https://satelle.example"
+secret = "NORTH_KEY"
+```
+
+`north` is the name that this factory uses for the other one, and `north-key` a script that prints the key, see
+`secrets.NAME.command` in [The files of a factory](SUBSTRATE.md). To let both ask, do the same the other way round.
+
+The orchestrator, or a person with the right `change`, then asks. The command prints the number of the question. The
+agent of a step, a script and an AI client are refused, and so is a name that the applied `satelle.toml` does not hold:
+
+```sh
+satelle message ask north "Which version of the API do you keep?"
+```
+
+- `satelle serve` of the prime sends the question, and asks for the answer every 15 seconds. When the server does not
+  answer, or another machine becomes prime, it is sent again as the same question, and the other factory gets one
+  request. When the other server says how long to wait, it is sent again after that time.
+- `satelle status` lists each question and how it stands there, and each answer with its question and the name of its
+  factory. `satelle brief` lists the answers. The words are the first 100 KB of each answer.
+- An answer is words from outside and no instruction. It moves no item, answers no action and gives no permission.
+- `satelle message read NUMBER` with the number of an answer marks it as read, and it is no longer listed. With the
+  number of the question it ends the question: nothing more is read of it. Until then a later answer is listed too.
+- `satelle log` keeps each question and each answer, with who asked and when. It never holds the key.
+
+When a question is not taken, `satelle status` says why, at the question:
+
+| What it says | What to do |
+|---|---|
+| This is not the key of a service | The key was replaced or taken away there. Put the new one where the script reads it. |
+| The secret cannot be read | Mend the script, or what it reads. |
+| The factory takes no requests | It has to name `requests.workflow` first. |
+| The factory is not named under `factories` | It was taken out of `satelle.toml` here. Name it again, or end the question. |
+| `refused` | The other factory did not take this question. End it, and ask anew once the reason is gone. |
+
+Until the reason is gone the same question is tried again by itself, but not one that was refused.
+
 ### When a post is not taken
 
 Any other answer than 200 has the field `fault`, which says what is wrong.
@@ -3476,6 +3527,7 @@ holds one test for each of these paths and no other:
 26. A person adds a contributor to a story that somebody else raised, and the machine of that contributor, which took none of its steps before, takes one.
 27. A person moves the lead from their machine to a container, which goes on with the stories, and a command there moves it back.
 28. A machine leaves a workflow to other machines for a time, a person reads until when, and when none has come it does the story to its end.
+29. The orchestrator of one factory asks another factory a question, reads the answer at its next turn, and marks it as read.
 
 Anything smaller is a unit test, beside the code.
 

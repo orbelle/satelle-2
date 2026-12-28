@@ -69,6 +69,8 @@ type Status struct {
 
 	Wishes []engine.Unanswered `json:",omitempty"`
 
+	Asks []engine.Asked `json:",omitempty"`
+
 	Attached []Attachments `json:",omitempty"`
 
 	Schedules []engine.Scheduled `json:",omitempty"`
@@ -407,6 +409,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		s.Next = engine.WhatNext(applied, state, time.Now())
 		s.Held = engine.Holding(applied, state, time.Now())
 		s.Wishes = engine.UnansweredWishes(state)
+		s.Asks = engine.Unread(state)
 		away := slices.Concat(gone, joined.left(state))
 		s.Views = engine.Views(applied, state, due, time.Now(), away)
 		linked(s.Views, state)
@@ -423,6 +426,11 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 			s.Orchestrator = append(s.Orchestrator, Line{Item: e.ID, Step: e.Step, What: e.What, Since: &e.Since})
 		}
 	})
+	for i, a := range s.Asks {
+		if _, named := c.Factories[a.Factory]; !named && lacks == nil && unknown == nil {
+			s.Asks[i].Reason = notNamed(a.Factory).Error()
+		}
+	}
 	if s.Commit.Title == "" && s.Commit.Date.IsZero() {
 		s.Commit = f.about(ctx, source)
 	}

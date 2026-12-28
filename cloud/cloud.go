@@ -1364,6 +1364,8 @@ type Fault struct {
 	Status  int    `json:"-"`
 	Text    string `json:"fault"`
 	Removed bool   `json:"removed,omitempty"`
+
+	Wait time.Duration `json:"-"`
 }
 
 var ErrRemoved = Fault{Status: http.StatusNotFound, Text: "this machine was removed from this factory, and satelle join brings it back", Removed: true}

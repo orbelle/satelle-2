@@ -30,3 +30,25 @@ type ItemResult struct {
 	Reason   string    `json:"reason"`
 	At       time.Time `json:"at"`
 }
+
+type Became struct {
+	Request  string    `json:"request"`
+	State    string    `json:"state"`
+	Reason   string    `json:"reason,omitempty"`
+	Step     string    `json:"step,omitempty"`
+	Asked    time.Time `json:"asked"`
+	Moved    time.Time `json:"moved,omitzero"`
+	Ended    bool      `json:"ended,omitempty"`
+	Mark     string    `json:"mark,omitempty"`
+	Count    int       `json:"count,omitempty"`
+	Last     time.Time `json:"last_alert,omitzero"`
+	Resolved time.Time `json:"resolved,omitzero"`
+	Earlier  string    `json:"earlier,omitempty"`
+
+	Messages []Answered `json:"messages,omitempty"`
+}
+
+type Answered struct {
+	Text string    `json:"text"`
+	At   time.Time `json:"at"`
+}

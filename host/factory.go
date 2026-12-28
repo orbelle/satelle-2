@@ -41,6 +41,7 @@ type Config struct {
 	Roles        map[string][]string
 	People       map[string][]string
 	Secrets      map[string]Secret
+	Factories    map[string]Other
 	Trial        *engine.Trials
 	Actions      *engine.Actions
 	Remotes      any
@@ -59,6 +60,8 @@ type Config struct {
 	idle    []string                              `toml:"-"`
 	gone    []string                              `toml:"-"`
 }
+
+type Other struct{ Address, Secret string }
 
 type Session struct {
 	Skill     string
@@ -187,6 +190,7 @@ type Factory struct {
 	told    told
 	talks   talks
 	asides  asides
+	abroad  otherAsks
 	pending pendings
 
 	ends     atomic.Bool

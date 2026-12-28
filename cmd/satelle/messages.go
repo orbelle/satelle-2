@@ -49,6 +49,16 @@ func (c call) messageWrite(f *host.Factory) error {
 	return c.writes(f, "message write", f.WriteMessage)
 }
 
+func (c call) messageAsk(f *host.Factory) error {
+	return c.writes(f, "message ask", func(factory, text string, by engine.Actor) (uint64, error) {
+		return f.AskFactory(c.ctx, factory, text, by)
+	})
+}
+
+func (c call) messageRead(f *host.Factory) error {
+	return c.ofMessage(f, "message read", c.args[0], f.ReadAnswer)
+}
+
 func (c call) writes(f *host.Factory, act string, do func(id, text string, by engine.Actor) (uint64, error)) error {
 	text, err := wordsGiven(c.args[1:])
 	if err != nil {
