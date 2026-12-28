@@ -17,8 +17,11 @@ import (
 
 type hooks struct {
 	file   string
+	key    string
 	event  string
+	again  bool
 	change func(value []byte, event string, known func(words []string) bool) (made []byte, taken []Hook, err error)
+	form   func(input []byte, brief string) string
 }
 
 type Hook struct {
@@ -30,6 +33,7 @@ type Briefing struct {
 	Path    string
 	Taken   []Hook
 	Changed bool
+	Again   bool
 }
 
 const (
@@ -66,6 +70,14 @@ func Briefed() (programs []string) {
 	return programs
 }
 
+func BriefFor(program string, input []byte, brief string) (string, error) {
+	h := adapters[program].hooks
+	if h == nil || h.form == nil {
+		return "", fmt.Errorf("%s has no hook that takes the brief in a form of its own", program)
+	}
+	return h.form(input, brief), nil
+}
+
 func (h *hooks) read(root string) (path string, data []byte, err error) {
 	path = filepath.Join(root, h.file)
 	if root, err = filepath.EvalSymlinks(root); err != nil {
@@ -88,7 +100,7 @@ func (h *hooks) read(root string) (path string, data []byte, err error) {
 }
 
 func (h *hooks) rewritten(path string, data []byte, event string, known func([]string) bool) (made string, taken []Hook, err error) {
-	start, end, err := keyAt(path, data, "hooks")
+	start, end, err := keyAt(path, data, h.key)
 	if err != nil {
 		return "", nil, err
 	}
@@ -99,11 +111,11 @@ func (h *hooks) rewritten(path string, data []byte, event string, known func([]s
 	changed, taken, err := h.change(value, event, known)
 	switch {
 	case err != nil:
-		return "", nil, fmt.Errorf("hooks of %s cannot be read, and it is left as it is: %w", path, err)
+		return "", nil, fmt.Errorf("%s is left as it is, for its hooks: %w", path, err)
 	case bytes.Equal(changed, value):
 		return string(data), nil, nil
 	case start == 0:
-		return withMember(data, "hooks", string(changed)), taken, nil
+		return withMember(data, h.key, string(changed)), taken, nil
 	}
 	return string(data[:start]) + string(changed) + string(data[end:]), taken, nil
 }
@@ -113,6 +125,7 @@ func InstallBrief(dir, program string, known func(words []string) bool) (b Brief
 	if h == nil {
 		return b, fmt.Errorf("%s has no hooks that Satelle knows", program)
 	}
+	b.Again = h.again
 	root, err := checkoutOf(dir)
 	if err != nil {
 		return b, err

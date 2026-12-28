@@ -2913,6 +2913,24 @@ satelle claude install brief
 - `satelle check` names each such hook in a note until then.
 - A file that cannot be read as settings, or that is a link to a place outside of the checkout, is left as it is.
 
+Run this once for the sessions of agy, also where the brief is installed for Claude Code:
+
+```sh
+satelle agy install brief
+```
+
+- It writes a hook with the name `satelle` for `SessionStart` into `.agents/hooks.json` of that checkout. Commit the file.
+- agy runs it once, when a session starts in a folder that you trust. It does not run again for a prompt or a call of a
+  tool, and a subagent gets no brief.
+- The brief does not come again after the context was compacted. agy goes on with what its summary keeps of it, and
+  `satelle brief` shows it anew.
+- In the hook `satelle` it replaces only a call of `satelle brief`, and a call of a command that this program does not
+  have. Every other hook in the file stays. When you switched the hook `satelle` off with `"enabled": false`, the command
+  leaves the file as it is and says so.
+- The hook calls `satelle brief --hook agy`, because agy takes only JSON from a hook.
+- Take away a line in `AGENTS.md`, or a hook of your own, that has agy run `satelle brief`. Otherwise a session gets the
+  brief twice.
+
 For another agent program, have it run `satelle brief` when a session starts and again after its context was compacted,
 where it has a hook for that whose output the session reads. Where it has none, write in the file of instructions that it
 reads at the start, such as `AGENTS.md`, that it runs `satelle brief` first, and again after its context was compacted.

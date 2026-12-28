@@ -103,6 +103,77 @@ func agyCommands(expressions ...string) (rules []string) {
 var agyVerbs = map[string]string{"read_file": reading, "view_file": reading, "write_file": editing, "edit_file": editing, "write_to_file": editing,
 	"replace_file_content": editing, "multi_replace_file_content": editing, "run_command": running}
 
+const (
+	agyHook  = `{"type":"command","command":"satelle brief --hook agy","timeout":30}`
+	agyNamed = "satelle"
+	agyStart = "SessionStart"
+)
+
+func agyHooks(value []byte, brief string, known func([]string) bool) ([]byte, []Hook, error) {
+	fields, err := fieldsOf(value)
+	if err != nil {
+		return nil, nil, err
+	}
+	if slices.ContainsFunc(fields, func(f jsonField) bool { return f.name == "enabled" && string(f.value) == "false" }) {
+		if brief == "" {
+			return value, nil, nil
+		}
+		return nil, nil, fmt.Errorf(`the hook %s is switched off there with "enabled": false`, agyNamed)
+	}
+	at := slices.IndexFunc(fields, func(f jsonField) bool { return f.name == agyStart })
+	var handlers, kept []json.RawMessage
+	if at >= 0 {
+		if err := json.Unmarshal(fields[at].value, &handlers); err != nil {
+			return nil, nil, fmt.Errorf("%s is no list: %w", agyStart, err)
+		}
+	}
+	var taken []Hook
+	briefed := brief == ""
+	for _, handler := range handlers {
+		does := struct{ Type, Command string }{Type: "command"}
+		if err := json.Unmarshal(handler, &does); err != nil {
+			return nil, nil, fmt.Errorf("%s: %w", agyStart, err)
+		}
+		words, ours := callOf(does.Command)
+		ours = ours && does.Type == "command"
+		replaced := ours && !known(words)
+		if ours && brief != "" && len(words) != 0 && words[0] == "brief" {
+			replaced = briefed || !sameJSON(handler, []byte(agyHook))
+			briefed = briefed || !replaced
+		}
+		if replaced {
+			taken = append(taken, Hook{agyStart, strings.Join(append([]string{"satelle"}, words...), " ")})
+		} else {
+			kept = append(kept, handler)
+		}
+	}
+	if briefed && len(taken) == 0 {
+		return value, nil, nil
+	}
+	if !briefed {
+		kept = append(kept, json.RawMessage(agyHook))
+	}
+	if at < 0 {
+		fields, at = append(fields, jsonField{name: agyStart}), len(fields)
+	}
+	fields[at].value = arrayOf(kept)
+	var made bytes.Buffer
+	err = json.Indent(&made, objectOf(fields), "  ", "  ")
+	return made.Bytes(), taken, err
+}
+
+func agyBrief(input []byte, brief string) string {
+	var of struct{ ConversationID, RootConversationID string }
+	json.Unmarshal(input, &of)
+	subagent := of.ConversationID != "" && of.RootConversationID != "" && of.ConversationID != of.RootConversationID
+	if brief == "" || subagent {
+		return ""
+	}
+	message := map[string]any{"systemMessage": map[string]string{"systemMessage": brief}}
+	given, _ := json.Marshal(map[string]any{"injectSteps": []any{message}})
+	return string(given) + "\n"
+}
+
 var agy = adapter{
 	markers: []string{"GEMINI_CLI", "GEMINI_SESSION_ID"},
 	levels:  []string{"none", "low", "medium", "high", "xhigh", "max"},
@@ -110,6 +181,13 @@ var agy = adapter{
 	signIn:  "agy login",
 	trust:   agyTrust,
 	records: agyTrust.record,
+	hooks: &hooks{
+		file:   ".agents/hooks.json",
+		key:    agyNamed,
+		event:  agyStart,
+		change: agyHooks,
+		form:   agyBrief,
+	},
 	stdin: func(s session) string {
 		if finds := agyFinds(s); finds != "" {
 			also := ""

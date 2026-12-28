@@ -223,7 +223,9 @@ var claude = adapter{
 	},
 	hooks: &hooks{
 		file:   ".claude/settings.json",
+		key:    "hooks",
 		event:  "SessionStart",
+		again:  true,
 		change: claudeHooks,
 	},
 	args: func(s session) []string {

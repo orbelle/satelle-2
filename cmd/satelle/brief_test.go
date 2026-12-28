@@ -163,6 +163,13 @@ func (w *world) harness(dir string) (h harness) {
 	return h
 }
 
+func (w *world) onPath() []string {
+	env := slices.Clone(w.env)
+	i := slices.IndexFunc(env, func(e string) bool { return strings.HasPrefix(e, "PATH=") })
+	env[i] = "PATH=" + filepath.Dir(w.program) + ":" + strings.TrimPrefix(env[i], "PATH=")
+	return env
+}
+
 func TestTheInstalledHookGivesTheBriefAtTheStartAndAfterCompaction(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
@@ -180,12 +187,60 @@ func TestTheInstalledHookGivesTheBriefAtTheStartAndAfterCompaction(t *testing.T)
 	if len(groups) != 1 || groups[0].Matcher != nil || len(groups[0].Hooks) != 1 || groups[0].Hooks[0].Type != "command" {
 		t.Fatalf("at the start of a session run %+v", groups)
 	}
-	env := append(slices.Clone(w.env), "CLAUDECODE=1")
-	i := slices.IndexFunc(env, func(e string) bool { return strings.HasPrefix(e, "PATH=") })
-	env[i] = "PATH=" + filepath.Dir(w.program) + ":" + strings.TrimPrefix(env[i], "PATH=")
-	out, fault, err := w.in(w.factory, env, "sh", "-c", groups[0].Hooks[0].Command)
+	out, fault, err := w.in(w.factory, append(w.onPath(), "CLAUDECODE=1"), "sh", "-c", groups[0].Hooks[0].Command)
 	if err != nil || out != w.brief(w.factory) || !strings.Contains(out, "satelle ask ITEM FILE") {
 		t.Errorf("the hook gives the session: %v\n%s%s", err, out, fault)
+	}
+}
+
+func TestTheInstalledHookOfAgyGivesASessionTheBriefOnceAndASubagentNone(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.ok("claude", "install", "brief")
+	ofClaude := filepath.Join(w.factory, ".claude/settings.json")
+	file := filepath.Join(w.factory, ".agents/hooks.json")
+	holds := func(path string) string {
+		t.Helper()
+		data, err := os.ReadFile(path)
+		w.must(err)
+		return string(data)
+	}
+	before := holds(ofClaude)
+	said := w.ok("agy", "install", "brief")
+	w.contains(said, "wrote "+file, "commit that file")
+	if strings.Contains(said, "compacted") {
+		t.Errorf("it says that the brief comes again:\n%s", said)
+	}
+	made := holds(file)
+	w.contains(w.ok("agy", "install", "brief"), file, "nothing to change")
+	if holds(file) != made || holds(ofClaude) != before {
+		t.Errorf("run again, or for another program, it changed a file:\n%s\n%s", holds(file), holds(ofClaude))
+	}
+	var hooks map[string]map[string][]struct{ Type, Command string }
+	w.must(json.Unmarshal([]byte(made), &hooks))
+	starts := hooks["satelle"]["SessionStart"]
+	if len(hooks) != 1 || len(hooks["satelle"]) != 1 || len(starts) != 1 || starts[0].Type != "command" {
+		t.Fatalf("the hooks of agy are\n%s", made)
+	}
+	hook := func(conversation, root string) string {
+		t.Helper()
+		out, fault, err := w.in(filepath.Dir(file), w.onPath(), "sh", "-c", `printf '{"conversationId":"%s","rootConversationId":"%s"}' "$1" "$2" | { `+starts[0].Command+`; }`, "sh", conversation, root)
+		if err != nil || fault != "" {
+			t.Fatalf("the hook ends with %v\n%s", err, fault)
+		}
+		return out
+	}
+	var given struct {
+		InjectSteps []struct {
+			SystemMessage struct{ SystemMessage string }
+		}
+	}
+	w.must(json.Unmarshal([]byte(hook("a", "a")), &given))
+	if len(given.InjectSteps) != 1 || given.InjectSteps[0].SystemMessage.SystemMessage != w.brief(w.factory) {
+		t.Errorf("the hook gives a session %+v", given)
+	}
+	if out := hook("b", "a"); out != "" {
+		t.Errorf("the hook gives a subagent\n%s", out)
 	}
 }
 
@@ -224,7 +279,7 @@ func TestAnAgentThatSatelleStartsGetsNoBrief(t *testing.T) {
 	w.serve()
 	w.at("done", id)
 	w.stop()
-	if said := w.read("briefed"); said != "ended with 0\nended with 0\n" {
+	if said := w.read("briefed"); said != strings.Repeat("ended with 0\n", 4) {
 		t.Errorf("the agent of a step was told\n%s", said)
 	}
 	if said := w.brief(w.factory); !strings.Contains(said, "satelle ask ITEM FILE") {

@@ -220,9 +220,11 @@ var usage = `satelle COMMAND
   log [ID]                          the ledger, or what it has of an item, or of a blocker or limit by its number
   attachment NUMBER NAME FILE       write what somebody added to an answer, a message or a request to the new file FILE;
                                     NUMBER is the one that the log shows for it, and NAME that of the attachment
-  brief                             for an agent session that opens here: which factory this is, what waits for the
+  brief [--hook PROGRAM]            for an agent session that opens here: which factory this is, what waits for the
                                     orchestrator, which messages have no answer, and how a question is put to the
-                                    operator; it prints nothing where no factory is, and nothing to what Satelle starts
+                                    operator; it prints nothing where no factory is, and nothing to what Satelle starts;
+                                    --hook is for a hook of PROGRAM, whose input it reads on standard input, and prints
+                                    the brief in the form that PROGRAM takes from it
   query [QUESTION] [--follow | --wait TIME]
                                     answer a question in JSON, given as one argument or on standard input, with one
                                     line of JSON; --follow goes on with a line for each change, until it is ended;

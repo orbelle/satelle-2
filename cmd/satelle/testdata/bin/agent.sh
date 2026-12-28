@@ -127,6 +127,9 @@ if test -n "$writes"; then
 		{
 			"$SATELLE" brief && echo "ended with $?"
 			env -u SATELLE_SESSION -u SATELLE_ITEM "$SATELLE" brief && echo "ended with $?"
+			started='{"conversationId":"a","rootConversationId":"a"}'
+			echo "$started" | "$SATELLE" brief --hook agy && echo "ended with $?"
+			echo "$started" | env -u SATELLE_SESSION -u SATELLE_ITEM "$SATELLE" brief --hook agy && echo "ended with $?"
 		} > "$STAGE/briefed.part" 2>&1
 		mv "$STAGE/briefed.part" "$STAGE/briefed" ;;
 	raise)
