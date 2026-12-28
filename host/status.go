@@ -49,6 +49,7 @@ type Status struct {
 	Stories      *Stories        `json:",omitempty"`
 	Type         string          `json:",omitempty"`
 	CanRun       *CanRun         `json:",omitempty"`
+	Offers       []string        `json:",omitempty"`
 	Intake       *engine.Intake  `json:",omitempty"`
 	Waiting      []engine.Waited `json:",omitempty"`
 	Next         *engine.Next    `json:",omitempty"`
@@ -437,6 +438,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 	}
 	var alone []string
 	answers := map[piece]string{}
+	words := f.ownWords()
 	for _, a := range due {
 		rests := a.Kind == engine.KindWait && asides[a.Item].OnHold
 		if a.Item != "" && lacks == nil && !rests {
@@ -486,6 +488,14 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 				answers[pieceOf(a)] = why
 			}
 		}
+		if (a.Works() || a.Kind == engine.KindCheck) && s.Replaced == "" && prime && (serving || f.role.many()) {
+			if why := f.unoffered(a, words, serving).why; why != "" {
+				room, full = why, false
+				if a.Kind == engine.KindCheck {
+					answers[pieceOf(a)] = why
+				}
+			}
+		}
 		if full {
 			s.place(Line{Item: a.Item, Step: a.Step, What: room})
 			continue
@@ -506,12 +516,21 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		joined.Shorts = cloud.Shorts(hosts)
 		delete(joined.Shorts, 0)
 		joined.CanRun, joined.Stories, joined.Types = map[int64]CanRun{}, map[int64]Stories{}, map[int64]string{}
+		joined.Offers = map[int64][]string{}
 		for _, h := range joined.Hosts {
 			if can, shown := f.showsRoles(h); shown {
 				joined.CanRun[h.ID] = can
 			}
 			joined.Stories[h.ID] = f.storiesOf(c, running, h)
 			joined.Types[h.ID] = f.typeAt(running, h)
+			o, _ := offered(h)
+			serves := h.Serves && !h.Gone
+			if h.This {
+				o, serves = words, serving
+			}
+			if said := o.words(); serves && len(said) != 0 {
+				joined.Offers[h.ID] = said
+			}
 		}
 	} else {
 		if can, shown := f.showsRoles(cloud.Host{This: true}); shown {
@@ -520,6 +539,9 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		of := f.storiesOf(c, running, cloud.Host{This: true, Machine: f.fullName(), Serves: serving && lacks == nil})
 		s.Stories = &of
 		s.Type, _ = running.Type(f.fullName(), f.begun.Type)
+		if serving {
+			s.Offers = words.words()
+		}
 	}
 	for _, lines := range [][]Line{s.Runs, s.Waits} {
 		for i, l := range lines {

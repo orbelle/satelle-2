@@ -325,6 +325,21 @@ func (f *Factory) replied(it engine.Item, a engine.Action) ([]string, error) {
 		"SATELLE_REFUSED=" + refused, "SATELLE_REFUSED_REASON=" + veil(no.Note)}, nil
 }
 
+func (f *Factory) signs(c Config) (base, env []string, signIn string, err error) {
+	base = f.environ(c)
+	if signIn, err = f.signsGhIn(); err != nil {
+		return nil, nil, "", err
+	}
+	switch {
+	case signIn != "":
+		base = ownHelper(without(base, ghTokens))
+		env = []string{"GH_CONFIG_DIR=" + signIn, gitSignIn + "=" + signIn}
+	case len(c.Secrets) == 0:
+		base = asksServer(base)
+	}
+	return base, env, signIn, nil
+}
+
 func (f *Factory) script(ctx context.Context, a engine.Action) (_ *child, done func(), barred bool, err error) {
 	s, err := f.setting(ctx, a)
 	if err != nil {
@@ -354,17 +369,11 @@ func (f *Factory) script(ctx context.Context, a engine.Action) (_ *child, done f
 			os.RemoveAll(signIn)
 		}
 	}()
-	base := f.environ(s.config)
-	if signIn, err = f.signsGhIn(); err != nil {
+	base, signed, signIn, err := f.signs(s.config)
+	if err != nil {
 		return nil, nil, false, err
 	}
-	switch {
-	case signIn != "":
-		base = ownHelper(without(base, ghTokens))
-		s.env = append(s.env, "GH_CONFIG_DIR="+signIn, gitSignIn+"="+signIn)
-	case len(s.config.Secrets) == 0:
-		base = asksServer(base)
-	}
+	s.env = append(s.env, signed...)
 	for _, name := range a.Secrets {
 		value, err := f.read(ctx, name, s.config.Secrets[name])
 		if err != nil {

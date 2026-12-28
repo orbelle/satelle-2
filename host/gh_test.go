@@ -92,15 +92,25 @@ func TestGhInACommandSignsInWithTheGitTokenOnlyForTheHostOfTheFactory(t *testing
 			if r := w.runner(w.command).Run(t.Context(), a); r.Verdict != engine.Passed {
 				t.Fatalf("%+v", r)
 			}
-			for _, name := range names {
-				if got := strings.TrimSpace(read(t, at, name)); got != c.want[name] {
-					t.Errorf("gh has %q for %s and not %q", got, name, c.want[name])
+			has := func(who string) {
+				t.Helper()
+				for _, name := range names {
+					if got := strings.TrimSpace(read(t, at, name)); got != c.want[name] {
+						t.Errorf("gh of %s has %q for %s and not %q", who, got, name, c.want[name])
+					}
+					must(t, os.Remove(filepath.Join(at, name)))
 				}
+				if folder := read(t, at, "folder"); as && folder != settings {
+					t.Errorf("gh of %s has the settings %q and not those from before", who, folder)
+				} else if !as && folder != "" && exists(folder) {
+					t.Errorf("%s is left by %s", folder, who)
+				}
+				must(t, os.Remove(filepath.Join(at, "folder")))
 			}
-			if folder := read(t, at, "folder"); as && folder != settings {
-				t.Errorf("gh has the settings %q and not those from before", folder)
-			} else if !as && folder != "" && exists(folder) {
-				t.Errorf("%s is left", folder)
+			has("the command")
+			if c.secret == "" {
+				w.wordPasses("vet")
+				has("the script of a word")
 			}
 		})
 	}

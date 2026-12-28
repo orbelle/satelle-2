@@ -749,6 +749,9 @@ func (c *checker) rules() {
 	if s.Epics != nil {
 		c.epics(s.Epics)
 	}
+	if s.Offers != nil {
+		c.offers(s.Offers)
+	}
 	if w := s.Waiting; w != nil && (w.Min < 1 || w.Max < w.Min || w.Last <= 0 || w.Window <= 0) {
 		c.faults.add("waiting: it needs a min of at least 1, a max that is not below it, and a last and a window above 0")
 	}
@@ -803,6 +806,25 @@ func (c *checker) epics(e *Epics) {
 		}
 		if !oneLine(e.Titles[name]) {
 			c.faults.add("epics: the title of %q is not one line of text", name)
+		}
+	}
+}
+
+func (c *checker) offers(o *Offers) {
+	switch {
+	case !tagName(o.Tag):
+		c.faults.add("offers: tag is %q, and it needs a word without a colon or white space", o.Tag)
+	case o.Tag == c.set.Depends.Tag:
+		c.faults.add("offers: tag is %q, which is the tag of depends", o.Tag)
+	case c.set.Epics != nil && o.Tag == c.set.Epics.Tag:
+		c.faults.add("offers: tag is %q, which is the tag of epics", o.Tag)
+	}
+	for _, word := range slices.Sorted(maps.Keys(o.Scripts)) {
+		if !tagName(word) {
+			c.faults.add("offers: scripts names %q, and it needs a word without a colon or white space", word)
+		}
+		if o.Scripts[word] == "" {
+			c.faults.add("offers: scripts.%s names no script", word)
 		}
 	}
 }

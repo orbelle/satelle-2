@@ -439,6 +439,7 @@ const (
 	OfAgent  = "agent "
 	OfSecret = "secret "
 	OfRemote = "a git remote of repository "
+	OfWord   = "the word "
 )
 
 type Lack struct {
@@ -452,7 +453,7 @@ func (l Lack) SignIn() bool {
 
 func Lacking(lacks map[string]string) (all []Lack) {
 	for _, what := range slices.Sorted(maps.Keys(lacks)) {
-		if !strings.HasPrefix(what, OfAgent) {
+		if !strings.HasPrefix(what, OfAgent) && !strings.HasPrefix(what, OfWord) {
 			all = append(all, Lack{what, lacks[what]})
 		}
 	}

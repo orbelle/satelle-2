@@ -274,6 +274,7 @@ type Item struct {
 	Idle     time.Duration
 	Tallied  time.Time
 	Away     time.Time
+	Rests    bool
 
 	Stayed  bool
 	Counted bool
@@ -865,6 +866,9 @@ func (f *folder) fold(e ledger.Event) error {
 	it := f.item(e.Subject)
 	if it == nil {
 		return fmt.Errorf("there is no item %s", e.Subject)
+	}
+	if it.Rests {
+		f.passesBy(it, at)
 	}
 	switch e.Operation {
 	case OpDescribed:

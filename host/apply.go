@@ -472,6 +472,11 @@ func missing(set *engine.Set, dir string, c Config, agents map[string]Agent) err
 		}
 	}
 	scripts(configFile+": machine.check", c.Machine.Check)
+	if set.Offers != nil {
+		for _, word := range slices.Sorted(maps.Keys(set.Offers.Scripts)) {
+			scripts(set.From["table offers"]+": offers.scripts."+word, set.Offers.Scripts[word])
+		}
+	}
 	if c.Apply != nil {
 		if own := ownRepositories(c); len(own) != 1 {
 			faults = append(faults, fmt.Sprintf("%s: apply needs exactly one repository whose path is \".\", which is the factory itself, and there are %d", configFile, len(own)))

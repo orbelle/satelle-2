@@ -21,7 +21,8 @@ type Set struct {
 	Queues       map[string]Queue
 	Rules        Rules
 	Depends      Depends
-	Epics        *Epics `json:",omitempty"`
+	Epics        *Epics  `json:",omitempty"`
+	Offers       *Offers `json:",omitempty"`
 	Groups       []Group
 	Waiting      *Waiting             `json:",omitempty"`
 	Inbox        *Inbox               `json:",omitempty"`
@@ -43,6 +44,24 @@ type Set struct {
 	Criteria     *Criteria            `json:",omitempty"`
 	StandIn      *StandIn             `json:",omitempty"`
 	From         map[string]string    `json:"-"`
+}
+
+type Offers struct {
+	Tag     string
+	Scripts map[string]string
+}
+
+func (s *Set) Words(tags []string) (words []string) {
+	if s == nil || s.Offers == nil {
+		return nil
+	}
+	for _, tag := range tags {
+		if word, is := strings.CutPrefix(tag, s.Offers.Tag+":"); is && word != "" {
+			words = append(words, word)
+		}
+	}
+	slices.Sort(words)
+	return slices.Compact(words)
 }
 
 type Requests struct {

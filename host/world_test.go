@@ -168,6 +168,13 @@ func (w *trial) holdsAll(needs ...string) {
 	w.checkPasses()
 }
 
+func (w *trial) wordPasses(script string) {
+	w.t.Helper()
+	c, err := w.Config(w.t.Context())
+	must(w.t, err)
+	must(w.t, w.offersWord(w.t.Context(), c, script))
+}
+
 func (w *trial) checkPasses() {
 	if w.able.parts == nil {
 		w.able.parts = []string{}
