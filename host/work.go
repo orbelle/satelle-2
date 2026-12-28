@@ -306,14 +306,9 @@ func (f *Factory) look(ctx context.Context, id string) (engine.Revision, error) 
 		return engine.Revision{}, err
 	}
 	if !p.hasCommits() {
-		files, err := p.files(ctx)
+		files, err := f.filesAt(ctx, p, it.Revision, false)
 		if err != nil {
 			return engine.Revision{}, err
-		}
-		if files != it.Revision.ID {
-			if err := f.hasWork(ctx, p, it.Revision.ID); err != nil {
-				return engine.Revision{}, err
-			}
 		}
 		list, err := p.git(ctx, "ls-tree", "-r", "-z", files)
 		r := engine.Revision{ID: files, Paths: []string{}}

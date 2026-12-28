@@ -2,6 +2,7 @@ package integration
 
 import (
 	"encoding/json"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -49,7 +50,11 @@ func TestAFactoryInContainersGoesOnWhenTheOneThatLeadsIsLost(t *testing.T) {
 	w.serveThePages()
 	person := w.machine("laptop", w.newer)
 	person.makeFactory("trial", map[string]string{"satelle.toml": settings("trial", "items = 1\nwork_grace = \"0s\""),
-		"workflows/roles.toml": "[can_run.roles]\norchestrator = []\nworker = [\"small\"]\n"})
+		"workflows/roles.toml":  "[can_run.roles]\norchestrator = []\nworker = [\"small\", \"papers\"]\n",
+		"workflows/papers.toml": "name = \"papers\"\nstart = \"write\"\n[steps.write]\ncommand = \"write\"\ngates = [\"liked\"]\npass = \"read\"\n[steps.read]\ncommand = \"read\"\npass = \"last\"\n[steps.last]\nend = true\n",
+		"workflows/rules.toml":  strings.Replace(rules, "[[workflows.rule]]", "[[workflows.rule]]\nworkflow = \"papers\"\ncategory = \"paper\"\n[[workflows.rule]]", 1),
+		"scripts/write":         "#!/bin/sh\necho \"of $SATELLE_ITEM\" > paper\n",
+		"scripts/read":          "#!/bin/sh\ntest \"$(cat paper)\" = \"of $SATELLE_ITEM\"\n"})
 	person.login()
 	person.ok("join", "--as", "lead", "--no-service")
 	key := person.keyOf("containers")
@@ -64,6 +69,9 @@ func TestAFactoryInContainersGoesOnWhenTheOneThatLeadsIsLost(t *testing.T) {
 	}
 	ids := []string{raises("one")}
 	w.await("the first story ends", func() bool { return lost.ended(ids...) })
+	paper := client.raises(map[string]any{"key": "paper", "title": "paper", "text": "Write it", "category": "paper"})
+	var asked told
+	w.await("the person is asked about the paper", func() bool { asked = client.reads(paper); return len(asked.Asks) == 1 })
 	goOn := w.pauses("first")
 	ids = append(ids, raises("two"), raises("three"))
 	var sent []string
@@ -83,7 +91,10 @@ func TestAFactoryInContainersGoesOnWhenTheOneThatLeadsIsLost(t *testing.T) {
 	next := w.container("next", key, leads)
 	w.await("the new container is prime", func() bool { return next.status().prime() })
 	goOn()
-	w.await("the three stories end", func() bool { return next.ended(ids...) })
+	proposed := client.asksFor("answer", map[string]any{"key": "answer", "story": paper, "for": asked.Asks[0].For, "answer": "yes", "reason": "it reads well"})
+	w.carriedOut(w.browser.Submit(w.browser.Open(proposed.Page), strings.TrimPrefix(proposed.Page, w.server), url.Values{"answer": {"yes"}, "reason": {"it reads well"}}))
+	ids = append(ids, paper)
+	w.await("the three stories and the paper end", func() bool { return next.ended(ids...) })
 	w.endedOnce(next.log(), ids...)
 	if now := next.entries(); len(now) < len(sent) || !slices.Equal(now[:len(sent)], sent) {
 		t.Errorf("the server had\n%s\nand the new container holds\n%s", strings.Join(sent, "\n"), strings.Join(now, "\n"))

@@ -237,6 +237,14 @@ func (f *Factory) rounds(program string, tell func(string), beside func(func()))
 				f.shareWork(ctx, tell, beside)
 			}
 		}},
+		{every, func(ctx context.Context) { f.shareFiles(ctx, tell, beside) }},
+		{swept, func(ctx context.Context) {
+			if _, may := f.role.may(); may {
+				if err := f.sweepFiles(ctx); err != nil && ctx.Err() == nil {
+					tell("the files of ended items stay at the git remote: " + err.Error())
+				}
+			}
+		}},
 		{every, func(ctx context.Context) {
 			if _, may := f.role.may(); may && f.role.many() {
 				f.exchange(ctx, tell)

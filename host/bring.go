@@ -47,6 +47,9 @@ func (p place) publish(ctx context.Context, commit string) error {
 }
 
 func (f *Factory) brings(ctx context.Context, p place, commit string) error {
+	if !p.hasCommits() {
+		return f.sendFiles(ctx, p, commit)
+	}
 	return f.minds(ctx, "the commits of "+p.id+" at the git remote of "+repositoryOf(p.name), stuck{item: p.id, name: p.name, repository: p.repository, try: func(ctx context.Context) error {
 		return p.publish(ctx, commit)
 	}})
@@ -134,8 +137,15 @@ func (p place) onto(ctx context.Context) string {
 
 func (f *Factory) newest(ctx context.Context, a engine.Action) (engine.Action, error) {
 	p, err := f.place(ctx, a.Item)
-	if err != nil || !p.hasCommits() {
+	if err != nil {
 		return a, ctx.Err()
+	}
+	if !p.hasCommits() {
+		if p, err = f.made(ctx, a.Item); err == nil {
+			defer f.steady(p.id)()
+			_, err = f.filesAt(ctx, p, a.Revision, true)
+		}
+		return a, err
 	}
 	remote, alone := p.repository.remote(ctx)
 	if ctx.Err() != nil {
@@ -314,6 +324,13 @@ func (f *Factory) settled(id string) (n int) {
 	return n
 }
 
+func (f *Factory) lastAt(ctx context.Context, p place) aligned {
+	if found, ok := f.at.Load(p.id); ok {
+		return found.(aligned)
+	}
+	return aligned{p.ref(ctx, p.at()), -1}
+}
+
 func (f *Factory) align(ctx context.Context, p place, to engine.Revision, given, held bool) error {
 	if !p.hasCommits() {
 		return nil
@@ -338,13 +355,7 @@ func (f *Factory) align(ctx context.Context, p place, to engine.Revision, given,
 		t.refs.Lock()
 		defer t.refs.Unlock()
 	}
-	now := aligned{to.ID, f.settled(p.id)}
-	at := aligned{settled: -1}
-	if found, ok := f.at.Load(p.id); ok {
-		at = found.(aligned)
-	} else {
-		at.revision = p.ref(ctx, p.at())
-	}
+	at, now := f.lastAt(ctx, p), aligned{to.ID, f.settled(p.id)}
 	head := p.commit(ctx, "HEAD")
 	if head == to.ID && !crosses {
 		if at != now {
@@ -397,6 +408,9 @@ func (f *Factory) align(ctx context.Context, p place, to engine.Revision, given,
 }
 
 func (f *Factory) resets(ctx context.Context, p place, to string) error {
+	if !p.hasCommits() {
+		return f.laysOut(ctx, p, to)
+	}
 	if err := f.leaves(ctx, p, to); err != nil {
 		return err
 	}
@@ -431,7 +445,7 @@ func (f *Factory) mark(ctx context.Context, p place, at, now aligned, free bool)
 		return err
 	}
 	sequence, hash := ledger.Head(events)
-	if !free || p.commit(ctx, "HEAD") != now.revision {
+	if !free || p.hasCommits() && p.commit(ctx, "HEAD") != now.revision {
 		now.settled, sequence, hash = -1, 0, ""
 	}
 	if now.settled >= 0 || at.revision == "" && !exists(p.known()) {
@@ -581,10 +595,7 @@ func (e *endings) next(f *Factory) (items []engine.Item) {
 	return items
 }
 
-func (f *Factory) shareWork(ctx context.Context, tell func(string), beside func(func())) {
-	f.forgets()
-	_, prime := f.role.may()
-	var live []saved
+func (f *Factory) unsettled() (live []saved) {
 	f.Book.View(func(_ engine.Applied, state engine.State) {
 		for _, id := range state.Live {
 			if it := state.Items[id]; it.Revision.ID != "" {
@@ -592,21 +603,28 @@ func (f *Factory) shareWork(ctx context.Context, tell func(string), beside func(
 			}
 		}
 	})
+	return slices.DeleteFunc(live, func(s saved) bool {
+		at, _ := f.got.Load(s.id)
+		until, ok := f.paused.Load(s.ref())
+		return at == s.revision || ok && time.Now().Before(until.(time.Time))
+	})
+}
+
+func (f *Factory) shareWork(ctx context.Context, tell func(string), beside func(func())) {
+	f.forgets()
+	_, prime := f.role.may()
 	rounds := map[string][]saved{}
-	for _, s := range live {
-		if at, _ := f.got.Load(s.id); at == s.revision {
-			continue
-		}
-		if until, ok := f.paused.Load(s.ref()); ok && time.Now().Before(until.(time.Time)) {
-			continue
-		}
+	for _, s := range f.unsettled() {
 		p, err := f.place(ctx, s.id)
-		if err == nil && p.hasCommits() {
+		if err == nil && !p.hasCommits() {
+			continue
+		}
+		if err == nil {
 			_, err = p.repository.remote(ctx)
 			err = errors.Join(err, p.repository.there(ctx))
 			s.held = err == nil && p.repository.tree().commit(ctx, s.revision) != ""
 		}
-		if err != nil || !p.hasCommits() || !s.held && !prime {
+		if err != nil || !s.held && !prime {
 			f.unpushed.Store(s.id, s.revision)
 			f.paused.Store(s.ref(), time.Now().Add(again))
 			continue
@@ -677,7 +695,7 @@ func (f *Factory) sharedNow(ctx context.Context, s saved, err error, missing boo
 		}
 	})
 	if failed {
-		tell(fmt.Sprintf("commit %s of %s is not shared with the git remote: %v", s.revision, s.id, err))
+		tell(fmt.Sprintf("revision %s of %s is not shared with the git remote: %v", s.revision, s.id, err))
 	}
 }
 

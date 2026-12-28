@@ -1019,7 +1019,8 @@ Here `nut.lan` gets the work of the workflows `measure` and `infra` and nothing 
   machine needs `manage` to lead.
 - Only the prime does the work of a step with `prime`, the gate of `look`, the work of an item with no repository, and the
   command that applies the substrate. It does these whatever its roles are, also when it names a role that is not in the
-  list. The gates of a step with `prime` go where their workflow goes.
+  list, and also when `satelle worker --start` started it. For an item with no repository such a machine needs a factory
+  with a git remote. The gates of a step with `prime` go where their workflow goes.
 - A schedule with `on = "machine"` gives a task only to a machine that has a role with its workflow. The task of one with
   `on = "factory"` goes, step by step, to machines that have a role with its workflow.
 - `satelle check` fails for a role that lists a workflow that is not there, for a workflow that no role lists, and for a
@@ -2084,7 +2085,9 @@ has not begun, and goes on in the applied workflow.
 ## What a script is given
 
 A script runs in the worktree of the item, at the revision it is for. An item with no repository has a folder of
-files. These variables are set, and those that do not apply are empty or missing:
+files, in `.satelle/runtime/work/ITEM` of the prime. The git remote of the factory keeps these files until the item has
+ended, and the next prime gets the same ones. Without such a remote they are on that machine alone. Empty folders are not
+kept. These variables are set, and those that do not apply are empty or missing:
 
 | Variable | What it holds |
 |---|---|

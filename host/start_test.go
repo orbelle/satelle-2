@@ -557,6 +557,18 @@ func TestTheWorkOfAMachineThatIsAloneIsAtTheRemoteBeforeItCounts(t *testing.T) {
 	}
 }
 
+func TestAStartedMachineThatLeadsWorksOnAnItemWithNoRepository(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	m := s.lone(map[string]string{"workflows/small.toml": strings.NewReplacer("\"hold\"", "\"make\"", "gates = [\"seen\"]\n", "").Replace(twoSteps),
+		"scripts/make":  "#!/bin/sh\necho made > paper\n",
+		"scripts/small": "#!/bin/sh\nset -e\ntest -e paper\ngit -C \"$SATELLE_FACTORY\" ls-remote origin \"refs/heads/satelle/$SATELLE_ITEM.$(echo \"$SATELLE_REVISION\" | cut -c 1-12)\" | grep .\n"}, begun{})
+	m.remote("")
+	m.serve()
+	must(t, m.Book.Create("sto_1", engine.Created{Title: "one"}, ann))
+	m.until("the item ends", func() bool { return m.ended("sto_1") })
+}
+
 func TestAResultWhoseCommitCannotBePushedDoesNotCount(t *testing.T) {
 	t.Parallel()
 	w := newSmall(t)

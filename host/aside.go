@@ -190,8 +190,11 @@ func (f *Factory) shares(ctx context.Context, c engine.Carried) error {
 		return nil
 	}
 	p, err := f.place(ctx, c.Item)
-	if err != nil || !p.hasCommits() {
+	if err != nil {
 		return err
+	}
+	if !p.hasCommits() {
+		return f.sendFiles(ctx, p, c.Revision.ID)
 	}
 	return p.publish(ctx, c.Revision.ID)
 }
@@ -552,10 +555,14 @@ func (f *Factory) fetches(ctx context.Context, id, commit string) error {
 	if err != nil {
 		return err
 	}
-	if !p.hasCommits() {
-		return errors.New("the files of an item with no repository stay on their machine")
+	if p.hasCommits() {
+		err = p.repository.fetch(ctx, id, commit)
+	} else if remote, unknown := f.filesRemote(ctx); unknown != nil || remote == "" {
+		err = cmp.Or(unknown, errors.New("the files of an item with no repository stay on their machine"))
+	} else {
+		err = f.syncFiles(ctx, p, commit)
 	}
-	if err := p.repository.fetch(ctx, id, commit); err != nil {
+	if err != nil {
 		return err
 	}
 	f.pushed.Store(id, commit)
