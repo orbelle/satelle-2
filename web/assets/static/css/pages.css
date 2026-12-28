@@ -158,7 +158,7 @@ details .write { margin-top: var(--space-3); }
 .dash :is(button.chip, .chip button):hover { filter: brightness(1.12); }
 .dash button.chip:focus-visible { outline-offset: 1px; }
 .dash .at-step { --kv: var(--muted); }
-.dash .at-step.tone-held { --kv: var(--state-held); }
+.dash :is(.at-step, .kv-check).tone-held { --kv: var(--state-held); }
 .where { margin: 0 0 10px; font-size: var(--text-meta); }
 .where span { color: var(--muted); }
 .picked .chip { padding: 2px 8px; border: 1px solid var(--line); background: var(--chip); color: var(--ink); font-size: 12px; line-height: 1.5; }
@@ -168,6 +168,12 @@ details .write { margin-top: var(--space-3); }
 .picked .chip:hover { border-color: var(--muted); color: var(--ink); filter: none; }
 .dash .kv-category { --kv: var(--kv-category); }
 .dash .kv-assignee { --kv: var(--kv-assignee); }
+.dash .kv-orchestrator { --kv: var(--kv-orchestrator); }
+.dash .kv-check { --kv: var(--kv-check); }
+.dash .kv-max { --kv: var(--kv-max); }
+.dash .kv-type { --kv: var(--kv-type); }
+.dash .kv-role { --kv: var(--kv-role); }
+.dash .kv-does { --kv: var(--kv-does); }
 .dash .hue-170 { --kv: hsl(170 45% 45%); }
 .dash .hue-180 { --kv: hsl(180 45% 45%); }
 .dash .hue-190 { --kv: hsl(190 45% 45%); }

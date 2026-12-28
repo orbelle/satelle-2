@@ -297,6 +297,12 @@ func (p page) facts(m machine, more ...chip) []cell {
 	for _, role := range roles {
 		status.Chips = append(status.Chips, chip{Key: "role", Text: role})
 	}
+	for i, tag := range status.Chips {
+		status.Chips[i].Class = "kv-" + tag.Key
+		if tag.Key == "check" && tag.Text == cloud.CheckFailed {
+			status.Chips[i].Class += " " + toneBad
+		}
+	}
 	last := p.age(m.Seen)
 	last.Seen = m.ID
 	return []cell{{Class: "version", Text: version}, status, m.places(), last}
