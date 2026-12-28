@@ -84,6 +84,12 @@ func Exec(t testing.TB, address string, statements ...string) {
 
 func Empty(t testing.TB) Database {
 	t.Helper()
+	pgtest.Shared(t).Place(t)
+	return empty(t)
+}
+
+func empty(t testing.TB) Database {
+	t.Helper()
 	server := pgtest.Shared(t)
 	name, err := server.Name()
 	must(t, err)
@@ -131,7 +137,16 @@ func Hold(t testing.TB, address string, factory int64, events []ledger.Event) {
 
 func Migrated(t testing.TB) Database {
 	t.Helper()
-	d := Empty(t)
+	return migrated(t, Empty(t))
+}
+
+func Common(t testing.TB) Database {
+	t.Helper()
+	return migrated(t, empty(t))
+}
+
+func migrated(t testing.TB, d Database) Database {
+	t.Helper()
 	d.Open(t, Ann, log.New(io.Discard, "", 0)).Close()
 	return d
 }

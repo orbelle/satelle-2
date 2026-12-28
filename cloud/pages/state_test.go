@@ -49,7 +49,7 @@ var (
 
 func TestMain(m *testing.M) {
 	w := &whole{}
-	database = cloudtest.Migrated(w)
+	database = cloudtest.Common(w)
 	os.Exit(pgtest.Main(m, func() {
 		for _, do := range slices.Backward(w.last) {
 			do()
@@ -101,6 +101,7 @@ func (i *itemRows) readings(stories int) (n int) {
 
 func (s *source) opens(t testing.TB) {
 	t.Helper()
+	pgtest.Shared(t).Place(t)
 	server, err := kept.OpenServer(context.Background(), database.Setup(cloudtest.Ann), &s.held.items, log.New(io.Discard, "", 0))
 	if err != nil {
 		t.Fatal(err)

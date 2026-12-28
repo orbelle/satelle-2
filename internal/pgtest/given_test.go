@@ -1,6 +1,7 @@
 package pgtest_test
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"net/url"
@@ -78,6 +79,47 @@ func TestAPackageOnAGivenServer(t *testing.T) {
 		must(t, err)
 		must(t, s.Make(t.Context(), "CREATE DATABASE "+name, "CREATE ROLE "+name+"_server"))
 		fmt.Println(made + name)
+	case "waits":
+		cloudtest.Empty(t)
+		t.Run("another", func(t *testing.T) { cloudtest.Empty(t) })
+		fmt.Println(made + "both")
+	}
+}
+
+func TestATestWaitsUntilTheServerHasRoomForItsDatabase(t *testing.T) {
+	t.Parallel()
+	d := cloudtest.Empty(t)
+	name := strings.TrimSuffix(d.ServerRole, "_server")
+	others := cloudtest.Connect(t, d.Owner)
+	defer others.Close(context.Background())
+	_, err := others.Exec(t.Context(), "SELECT pg_advisory_lock($1::int, n) FROM generate_series(1, current_setting('max_connections')::int) n", pgtest.Places)
+	must(t, err)
+
+	run := onGiven(t, "TestAPackageOnAGivenServer", apart+"=waits", pgtest.Env+"="+d.Owner)
+	var out bytes.Buffer
+	run.Stdout, run.Stderr = &out, &out
+	must(t, run.Start())
+	ended := make(chan error, 1)
+	go func() { ended <- run.Wait() }()
+	defer run.Process.Kill()
+	testutil.Until(t, 50*time.Millisecond, "the run looks for a place", func() bool {
+		select {
+		case err := <-ended:
+			t.Fatalf("the run did not wait: %v\n%s", err, out.String())
+		default:
+		}
+		return count(t, "SELECT count(*) FROM pg_stat_activity WHERE datname = $1 AND query LIKE '%pg_try_advisory_lock%'", name) > 0
+	}, nil)
+	if n := count(t, `SELECT count(*) FROM pg_locks l JOIN pg_database own ON own.oid = l.database AND own.datname = $1
+		JOIN pg_database d ON strpos(d.datname, lpad(to_hex(l.classid::bigint), 8, '0') || lpad(to_hex(l.objid::bigint), 8, '0')) > 0
+		WHERE l.locktype = 'advisory' AND l.objsubid = 1`, name); n != 0 {
+		t.Errorf("the run that waits has %d databases", n)
+	}
+
+	_, err = others.Exec(t.Context(), "SELECT pg_advisory_unlock($1::int, 1)", pgtest.Places)
+	must(t, err)
+	if err := <-ended; err != nil || !strings.Contains(out.String(), made+"both") {
+		t.Errorf("the run with one free place failed: %v\n%s", err, out.String())
 	}
 }
 
