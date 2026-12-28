@@ -28,6 +28,20 @@ func TestAnAlertWaitsForAPrimeThatKnowsIt(t *testing.T) {
 		given[1].ID != "act_alert" || given[1].By != "monitor" || given[1].About != "sto_1" || given[1].Alert == nil || given[1].Story.Text != "95 %" {
 		t.Errorf("a prime that knows services is given %+v", given)
 	}
+	_, _, err = d.server.Post(t.Context(), monitor, 0, func([]cloud.Act, bool) (cloud.Act, error) {
+		return cloud.Act{ID: "act_question", What: cloud.ActAlert, About: "sto_2", Alert: &cloud.Alert{Kind: cloud.KindQuestion, Mark: "lamp", Fresh: "sto_2"}, Story: &cloud.Story{Title: "Which lamp?", Text: "The one in the hall?"}}, nil
+	})
+	must(t, err)
+	asked := func(b cloud.Beat) bool {
+		return slices.ContainsFunc(d.with(t, d.prime, b).Acts, func(a cloud.Act) bool { return a.ID == "act_question" })
+	}
+	b := cloud.Beat{Term: d.term, Acts: true, Clients: true, Members: true, Services: true}
+	if asked(b) {
+		t.Error("a prime that does not know questions is given one")
+	}
+	if b.Questions = true; !asked(b) {
+		t.Error("a prime that knows questions is given none")
+	}
 }
 
 func TestAFactoryWithoutRolesTakesServicesAndInvitesNobody(t *testing.T) {

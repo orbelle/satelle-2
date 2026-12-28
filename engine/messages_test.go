@@ -375,3 +375,34 @@ func TestACarriedMessageIsGivenAndSentTogetherAndOnlyOnce(t *testing.T) {
 		t.Errorf("the ledger holds %q, and not %q", got, want)
 	}
 }
+
+func TestAMessageReachesTheServiceThatRaisedTheRequestAlsoAfterItsEnd(t *testing.T) {
+	t.Parallel()
+	set := smallFlow(t, "one", answered)
+	set.Requests = &Requests{Workflow: "small"}
+	w := newWorld(t, set)
+	w.alerts("sto_1", Alert{Title: "The disk is full", Text: "95 %", Mark: "disk"}, monitor)
+	w.alerts("sto_2", Alert{Title: "Which lamp?", Text: "The one in the hall?", Mark: "lamp", Question: true}, monitor)
+	reaches := func(text string) {
+		t.Helper()
+		for _, id := range []string{"sto_1", "sto_2"} {
+			n := w.writes(id, text)
+			it := w.item(id)
+			if m := it.message(n); m == nil || m.To != "monitor" || m.Way != WayService || m.Text != text || m.State != MessageWaits {
+				t.Errorf("%q to whoever raised %s is %+v", text, id, m)
+			}
+		}
+	}
+	reaches("while it is open")
+	for _, id := range []string{"sto_1", "sto_2"} {
+		w.must(w.book.Move(id, "done", "", "", owner))
+	}
+	reaches("after its end")
+	w.book = w.restored()
+	reaches("from a kept state")
+	if n := len(w.item("sto_2").Messages); n != 3 {
+		t.Errorf("the ended request holds %d messages", n)
+	}
+	_, err := w.book.WriteMessage("sto_9", "a word", writer)
+	w.refused(err, "there is no item sto_9")
+}

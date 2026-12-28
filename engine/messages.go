@@ -28,6 +28,8 @@ const (
 	MessageIn  = "in"
 	MessageOut = "out"
 
+	WayService = "service"
+
 	MessageWaits     = staff.Waits
 	MessageSent      = staff.Sent
 	MessageDelayed   = staff.Delayed
@@ -110,6 +112,9 @@ func (it *Item) outside() (to, way string) {
 			return m.From, m.Way
 		}
 	}
+	if it.Alerts != nil {
+		return it.Raised.By, WayService
+	}
 	return strings.TrimSpace(it.Origin.Name), strings.TrimSpace(it.Origin.Source)
 }
 
@@ -133,10 +138,11 @@ func (it *Item) NewMessages() (ids []uint64) {
 }
 
 func (b *Book) held(id string) (*Item, error) {
-	if it := b.f.state.Items[id]; it != nil {
-		return it, nil
+	it, err := b.loaded(id)
+	if it == nil && err == nil {
+		err = refuse("there is no item %s", id)
 	}
-	return nil, refuse("there is no item %s", id)
+	return it, err
 }
 
 func (b *Book) WriteMessage(id, text string, by Actor) (message uint64, err error) {

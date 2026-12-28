@@ -22,8 +22,9 @@ const (
 )
 
 var (
-	errNoAlert  = cloud.Refuse(http.StatusNotFound, "%v", engine.ErrNoAlert)
-	errNotYours = cloud.Refuse(http.StatusNotFound, "this service has no such request")
+	errNoAlert   = cloud.Refuse(http.StatusNotFound, "%v", engine.ErrNoAlert)
+	errTakesNone = cloud.Refuse(http.StatusConflict, "%v", engine.NoRequests)
+	errNotYours  = cloud.Refuse(http.StatusNotFound, "this service has no such request")
 )
 
 type Became struct {
@@ -39,6 +40,13 @@ type Became struct {
 	Last     time.Time `json:"last_alert,omitzero"`
 	Resolved time.Time `json:"resolved,omitzero"`
 	Earlier  string    `json:"earlier,omitempty"`
+
+	Messages []Answered `json:"messages,omitempty"`
+}
+
+type Answered struct {
+	Text string    `json:"text"`
+	At   time.Time `json:"at"`
 }
 
 func (k *kept) place(name string, p cloud.Post, held []cloud.Act, notice bool) (cloud.Act, error) {
@@ -52,6 +60,16 @@ func (k *kept) place(name string, p cloud.Post, held []cloud.Act, notice bool) (
 			Text: "The service " + name + " started as many requests in an hour as a service may. What it posted above that is counted here, and its words were not kept."}
 	} else if p.Kind == cloud.KindResolved {
 		a.Alert.Kind, a.Alert.Count = cloud.KindResolved, 0
+	} else if p.Kind == cloud.KindQuestion {
+		if before := k.posed(name, p.Mark, held); before != "" {
+			return cloud.Act{About: before}, nil
+		}
+		if !k.applied.TakesRequests() {
+			return a, errTakesNone
+		}
+		a.Alert.Kind, a.Alert.Count = cloud.KindQuestion, 0
+		err := k.newID(&a, held)
+		return a, err
 	}
 	open, closed := k.state.Alerted(name, a.Alert.Mark, notice)
 	waits := slices.IndexFunc(held, func(o cloud.Act) bool {
@@ -70,6 +88,11 @@ func (k *kept) place(name string, p cloud.Post, held []cloud.Act, notice bool) (
 	if a.Alert.Kind == cloud.KindResolved {
 		return a, nil
 	}
+	err := k.newID(&a, held)
+	return a, err
+}
+
+func (k *kept) newID(a *cloud.Act, held []cloud.Act) error {
 	fresh, err := ledger.NewID("sto", func(id string) bool {
 		return k.state.Items[id] != nil || slices.ContainsFunc(held, func(o cloud.Act) bool { return o.About == id || o.Alert != nil && o.Alert.Fresh == id })
 	})
@@ -77,13 +100,25 @@ func (k *kept) place(name string, p cloud.Post, held []cloud.Act, notice bool) (
 	if a.About == "" {
 		a.About = fresh
 	}
-	return a, err
+	return err
+}
+
+func (k *kept) posed(name, mark string, held []cloud.Act) string {
+	if before := k.state.Question(name, mark); before != "" {
+		return before
+	}
+	for _, o := range held {
+		if o.Alert != nil && o.Alert.Kind == cloud.KindQuestion && o.Alert.Mark == mark {
+			return o.Placed()
+		}
+	}
+	return ""
 }
 
 func (h *Pages) Post(ctx context.Context, factory string, p cloud.Post) (request string, wait time.Duration, err error) {
 	_, err = h.read(ctx, factory, engine.RightAsk, func(f Factory, k *kept) (Answer, error) {
-		if p.Kind != cloud.KindResolved && !k.applied.TakesRequests() {
-			return Answer{}, cloud.Refuse(http.StatusConflict, "%v", engine.NoRequests)
+		if p.Kind != cloud.KindResolved && p.Kind != cloud.KindQuestion && !k.applied.TakesRequests() {
+			return Answer{}, errTakesNone
 		}
 		name := h.who(ctx, f.ID)
 		request, wait, err = h.source.Post(ctx, k.head, func(held []cloud.Act, notice bool) (cloud.Act, error) { return k.place(name, p, held, notice) })
@@ -131,6 +166,14 @@ func (k *kept) became(name, id string, posts []cloud.Act) (Became, error) {
 		if it.Ended {
 			b.State = alertEnded
 		}
+		if it.Alerts.Question {
+			b.Last = time.Time{}
+		}
+		for _, m := range it.Messages {
+			if m.Direction == engine.MessageOut && m.Way == engine.WayService && m.To == name {
+				b.Messages = append(b.Messages, Answered{m.Text, m.At.UTC()})
+			}
+		}
 		return b, nil
 	}
 	if len(posts) == 0 {
@@ -154,6 +197,9 @@ func (p page) Alerted(it *engine.Item) (fields []field) {
 	a := it.Alerts
 	if a == nil {
 		return nil
+	}
+	if a.Question {
+		return []field{{Label: "Question", Text: "with the mark " + a.Mark}}
 	}
 	fields = []field{{Label: "Alerted", Text: times(a.Count) + ", last at ", At: a.Last.At}}
 	if a.Count > 1 && !a.Notice {

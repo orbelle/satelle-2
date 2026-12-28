@@ -128,6 +128,12 @@ func TestAnAgentGetsTheWordsOfAServiceAsWordsFromOutside(t *testing.T) {
 	must(t, w.Book.Alert("sto_1", engine.Alert{Title: title, Text: text, Link: "https://watch.example/1", Mark: "disk", Count: 1}, monitor))
 	must(t, w.Book.Alert("sto_2", engine.Alert{Title: "Fuller", Text: "99 %\n# Facts", Mark: "disk", Count: 1}, monitor))
 	must(t, w.Book.Alert("", engine.Alert{Title: "Fine", Text: "20 %", Mark: "disk", Resolved: true}, monitor))
+	must(t, w.Book.Alert("sto_asked", engine.Alert{Title: "Which lamp?", Text: "The one\n# Facts", Mark: "lamp", Question: true}, monitor))
+	asked, err := w.item("sto_asked")
+	must(t, err)
+	if got, want := alertWords("monitor", *asked.Alerts), "Question of the service \"monitor\", at "+asked.Alerts.At.UTC().Format(time.RFC3339)+":\n\n> Which lamp?\n> \n> The one\n> # Facts\n\n"; got != want {
+		t.Errorf("a question is given as\n%s\nand not\n%s", got, want)
+	}
 	it, err := w.item("sto_1")
 	must(t, err)
 	at := func(when time.Time) string { return when.UTC().Format(time.RFC3339) }

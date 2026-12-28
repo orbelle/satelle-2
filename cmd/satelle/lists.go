@@ -296,6 +296,9 @@ func alerted(a *engine.Alerts) [][]string {
 	if a == nil {
 		return nil
 	}
+	if a.Question {
+		return [][]string{{"question", "with the mark " + plain(a.Mark)}}
+	}
 	rows := [][]string{{"alerted", fmt.Sprintf("%d, last %s: %s", a.Count, clock(a.Last.At), plain(a.Last.Title))}}
 	if !a.Resolved.IsZero() {
 		rows = append(rows, []string{"resolved", clock(a.Resolved)})

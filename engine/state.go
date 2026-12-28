@@ -175,6 +175,7 @@ type State struct {
 	Schedules map[string]*Timetable
 	Troubles  []Trouble
 	Removed   map[string]string
+	Questions map[Posed]string
 
 	Orchestrating []Begun
 	Orchestrated  time.Time
@@ -1108,6 +1109,7 @@ func (f *folder) created(e ledger.Event, at time.Time, v Created) {
 		it.Run = f.runs(v.Schedule, v.On, it.ID, e.Sequence, at)
 	}
 	it.alerted(v, at)
+	f.posed(it)
 	it.keeps(v.Revision)
 	it.Fresh = f.fresh(it.Repository, e.Sequence, at)
 	it.enter(e.Station, e.Sequence, at)

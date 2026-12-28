@@ -14,7 +14,7 @@ var (
 
 func (w *world) alerts(id string, a Alert, by Actor) {
 	w.t.Helper()
-	if !a.Resolved {
+	if !a.Resolved && !a.Question {
 		a.Count = 1
 	}
 	w.must(w.book.Alert(id, a, by))
@@ -88,4 +88,51 @@ func TestAResolvedAlertIsNotedAndNeitherClosesNorReopens(t *testing.T) {
 	noted("first", false)
 	w.must(w.book.Move("sto_1", "done", "", "", owner))
 	noted("done", true)
+}
+
+func (w *world) restored() *Book {
+	w.t.Helper()
+	k, err := w.book.Keep()
+	w.must(err)
+	s := &inMemory{items: map[string]KeptItem{}, sets: map[string][]byte{}}
+	s.puts(k)
+	b, err := Restore(w.store, s, "host", w.now)
+	w.must(err)
+	return b
+}
+
+func TestAQuestionIsAskedOnceAndStaysApartFromTheAlertsWithItsMark(t *testing.T) {
+	t.Parallel()
+	set := smallFlow(t, "one", answered)
+	set.Requests = &Requests{Workflow: "small"}
+	w := newWorld(t, set)
+	asks := Alert{Title: "Which lamp?", Text: "The one in the hall?", Mark: "disk", Question: true}
+	full := Alert{Title: "The disk is full", Text: "95 %", Mark: "disk"}
+	over := Alert{Title: "The disk is fine", Text: "20 %", Mark: "disk", Resolved: true}
+	w.alerts("sto_1", asks, monitor)
+	w.refused(w.book.Alert("", over, monitor), "no request has this mark")
+	w.alerts("sto_2", full, monitor)
+	w.alerts("sto_3", asks, sensor)
+	again := func(when string) {
+		t.Helper()
+		before := len(w.store.events)
+		w.refused(w.book.Alert("sto_9", asks, monitor), "monitor asked this question before, in sto_1")
+		w.refused(w.book.Alert("sto_9", asks, sensor), "sensor asked this question before, in sto_3")
+		if len(w.store.events) != before {
+			t.Errorf("%s the question that came again added %d events", when, len(w.store.events)-before)
+		}
+	}
+	again("while its request is open")
+	w.alerts("", full, monitor)
+	w.alerts("", over, monitor)
+	if a := w.item("sto_2").Alerts; a.Question || a.Count != 2 || a.Resolved.IsZero() {
+		t.Errorf("the alert with the mark of a question holds %+v", *a)
+	}
+	w.must(w.book.Move("sto_1", "done", "", "", owner))
+	again("after its end")
+	w.book = w.restored()
+	again("from a kept state")
+	if a := w.item("sto_1").Alerts; !a.Question || a.Count != 0 || a.Earlier != "" || !a.Resolved.IsZero() {
+		t.Errorf("the question holds %+v", *a)
+	}
 }

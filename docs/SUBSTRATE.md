@@ -213,7 +213,7 @@ service has no sign-in, and needs no role where none is described.
 - Where a factory is [connected to Slack](RUN.md#ask-a-factory-in-slack), a person there counts as the member whose
   confirmed address their Slack account has, with the rights of that member and no more.
 - A monitoring or alert service is a member too, with a name and, where the factory describes roles, a role
-  that gives `ask`. It has no sign-in, but a key for this one factory, of which the server keeps only the hash. It puts in requests and reads what became of its own.
+  that gives `ask`. It has no sign-in, but a key for this one factory, of which the server keeps only the hash. It puts in requests, and reads what became of its own and what the factory wrote to it there.
   Where the server takes mail, a service can be registered with an address in place of a key: it is a member at once,
   and writes by mail. A service opens no page, and is neither an AI client nor a machine. The page Members lists it with
   what it may do, how it comes in and when it last posted. It may raise a story, but adds no contributor and is not
@@ -231,7 +231,7 @@ service has no sign-in, and needs no role where none is described.
   taken out has no right, also when `people` still names them, until they join again.
 - A factory that describes no role can invite nobody, and an invitation that is still open is not accepted there. Whoever
   has `manage` can add a service with a key, or register one with an address for mail, without a role. It raises requests
-  and reads what became of its own. It can neither read another item nor change, move, approve, answer or apply anything.
+  and reads what became of its own and what the factory wrote to it there. It can neither read another item nor change, move, approve, answer or apply anything.
 - Settings without roles are applied while the members of the factory are only its maker and services. With another
   member they are refused: take that one out first. The maker keeps every right, also when somebody gave them a role. A
   service that was registered with a role keeps its key, and has the two rights of a service without one.

@@ -21,6 +21,10 @@ type answered struct {
 	Request, State, Step, Fault string
 	Count                       int
 	Resolved                    time.Time
+	Messages                    []struct {
+		Text string
+		At   time.Time
+	}
 }
 
 func (w *world) keyed(method, path, key, body string) (status int, a answered) {
@@ -109,6 +113,20 @@ func TestAMonitoringServicePutsItsAlertIntoTheInboxOfAFactory(t *testing.T) {
 		out := m.ok("story", "show", id)
 		return regexp.MustCompile(`(?m)^ *alerted +2, last .*: The disk is full$`).MatchString(out) && regexp.MustCompile(`(?m)^ *resolved +\S`).MatchString(out) && regexp.MustCompile(`(?m)^ *step +inbox$`).MatchString(out)
 	})
+	question := posts(`{"title":"Which disk?","text":"May it be cleared?","kind":"question","mark":"disk"}`)
+	w.await("satelle story show says that it is a question", func() bool {
+		out, err := m.satelle("story", "show", question)
+		return err == nil && regexp.MustCompile(`(?m)^ *question +with the mark disk$`).MatchString(out)
+	})
+	var kept struct{ Alerts struct{ Question bool } }
+	if m.reads(&kept, "story", "show", question); !kept.Alerts.Question {
+		t.Error("satelle story show --json does not say that it is a question")
+	}
+	m.ok("message", "write", question, "The one in the hall")
+	w.await("the service reads the answer to its question", func() bool {
+		_, a := w.keyed(http.MethodGet, "/v1/requests/"+question, key, "")
+		return len(a.Messages) == 1 && a.Messages[0].Text == "The one in the hall" && !a.Messages[0].At.IsZero()
+	})
 	const members = "/f/trial/members"
 	row := func() *browsertest.Page {
 		t.Helper()
@@ -172,7 +190,7 @@ func TestAMonitoringServicePutsItsAlertIntoTheInboxOfAFactory(t *testing.T) {
 	if status, a := w.keyed(http.MethodPost, "/v1/requests", key, full); status != http.StatusUnauthorized {
 		t.Errorf("after it was taken out the service is answered %d %+v", status, a)
 	}
-	if slices.ContainsFunc(m.stories(), func(s story) bool { return s.ID != id && s.ID != other.Request }) {
+	if slices.ContainsFunc(m.stories(), func(s story) bool { return s.ID != id && s.ID != question && s.ID != other.Request }) {
 		t.Errorf("one fault made the stories %+v", m.stories())
 	}
 	if log := m.ok("log", "--json"); strings.Contains(log, first) || strings.Contains(log, key) || strings.Contains(log, second) {

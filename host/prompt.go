@@ -129,7 +129,11 @@ func alertWords(service string, a engine.Alerts) string {
 		}
 		return ":\n\n" + quote(text) + "\n\n"
 	}
-	said := fmt.Sprintf("Alert of the service %q, at %s%s", service, at(a.At), words(engine.Words{Title: a.Title, Text: a.Text, Link: a.Link}))
+	kind := "Alert"
+	if a.Question {
+		kind = "Question"
+	}
+	said := fmt.Sprintf("%s of the service %q, at %s%s", kind, service, at(a.At), words(engine.Words{Title: a.Title, Text: a.Text, Link: a.Link}))
 	if a.Count > 1 {
 		said += fmt.Sprintf("It has alerted %d times. The last time, at %s%s", a.Count, at(a.Last.At), words(a.Last))
 	}
