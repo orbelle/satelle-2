@@ -16,77 +16,7 @@ import (
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
-const roleList = "[can_run]\nroles = [\"orchestrator\", \"worker\", \"tester\"]\ndefault = \"worker\"\n"
-
-func TestAMachineThatCanRunSomeRolesGetsOnlyTheirWork(t *testing.T) {
-	t.Parallel()
-	w := newSmall(t)
-	const nut = "max_stories = 9\n[machines.nut]\ncan_run = [\"orchestrator\"]\n"
-	w.put(map[string]string{"workflows/rules.toml": roleList + onlyRule, machinesFile: nut + "[machines.attic]\ncan_run = [\"tester\"]\n[machines.barn]\ncan_run = [\"worker\"]\n",
-		"workflows/tidy.toml": strings.Replace(tidy, "command = \"tidy\"\n", "command = \"small\"\nrole = \"tester\"\n", 1) + "on = \"machine\"\n"})
-	must(t, w.Book.Create("sto_1", engine.Created{Title: "one", Repository: "child"}, ann))
-	goes := func(when, role, want, because string) {
-		t.Helper()
-		step := engine.Action{Item: "sto_1", Step: "first", Kind: engine.KindCommand, ForRole: role}
-		gate, check := step, step
-		gate.Gate, check.Gate, check.Kind = "seen", "asked", engine.KindCheck
-		for what, a := range map[string]engine.Action{"a step": step, "a gate": gate, "a look for an answer": check} {
-			w.goes(when+": "+what+" for "+role, a, want, because)
-		}
-	}
-	free := offer{Items: 9}
-	says := func(roles ...string) offer { return offer{Items: 9, CanRun: roles} }
-	const testr = "SATELLE_CAN_RUN names role testr, which the workflows do not list"
-
-	w.joinedBy(map[string]offer{"attic": free, "barn": free})
-	goes("roles from the file", "tester", "host 2", "")
-	goes("roles from the file", "worker", "host 3", "")
-	w.joinedBy(map[string]offer{"barn": says("tester")})
-	goes("the file before what the machine said", "tester", "", "m2: it can run worker, and not tester")
-	goes("the file before what the machine said", "worker", "host 2", "")
-	w.joinedBy(map[string]offer{"box": says("tester")})
-	goes("a role from the start", "tester", "host 2", "")
-	goes("a role from the start", "worker", "", "m1: it can run orchestrator, and not worker; m2: it can run tester, and not worker")
-	w.joinedBy(map[string]offer{"box": says("tester", "testr")})
-	goes("a role that is not listed", "tester", "", "m2: "+testr)
-	w.joinedBy(map[string]offer{"box": free})
-	goes("no can_run", "tester", "host 2", "")
-	goes("no can_run", "worker", "host 2", "")
-
-	by := engine.Actor{Name: "session", Kind: ledger.KindAgent, Roles: []string{engine.Orchestrator}}
-	joins := func(names map[string]offer) {
-		t.Helper()
-		w.joinedBy(names)
-		must(t, w.setJoined(func(*joined) *joined {
-			return &joined{Server: "http://127.0.0.1:1", Name: "trial", Hosts: w.role.known()}
-		}))
-	}
-	joins(map[string]offer{"barn": free})
-	_, err := w.StartSchedule("tidy", "", by)
-	holds(t, err, "no run of schedule tidy starts: nut: it can run orchestrator, and not tester; barn: it can run worker, and not tester")
-	joins(map[string]offer{"attic": free, "barn": free})
-	_, err = w.StartSchedule("tidy", "barn", by)
-	holds(t, err, "no run of schedule tidy starts: barn: it can run worker, and not tester")
-	if ids, err := w.StartSchedule("tidy", "", by); err != nil || len(ids) != 1 || w.runOf(ids[0]).Machine != "host 2" {
-		t.Errorf("a schedule for each machine has the runs %v: %v", ids, err)
-	}
-	for who, want := range map[string]bool{"host 1": false, "host 2": true, "host 3": false} {
-		if got := w.runsSchedule("tidy", who); got != want {
-			t.Errorf("%s has a run of its own when the time comes: %v", who, got)
-		}
-	}
-	now, err := w.Status(t.Context())
-	must(t, err)
-	if len(now.Schedules) != 1 || now.Schedules[0].Machine != "attic" {
-		t.Errorf("status lists the schedule for %+v", now.Schedules)
-	}
-
-	w.put(map[string]string{"workflows/rules.toml": onlyRule, machinesFile: "max_stories = 9\n", "workflows/tidy.toml": "name = \"tidy\"\nstart = \"last\"\n[steps.last]\ncommand = \"small\"\npass = \"over\"\n[steps.over]\nend = true\n"})
-	w.joinedBy(map[string]offer{"box": {Items: 90}})
-	w.goes("a step in a factory without a list", engine.Action{Item: "sto_1", Step: "first", Kind: engine.KindCommand}, "host 2", "")
-	w.joinedBy(map[string]offer{"box": {Items: 90, CanRun: []string{"testr"}}})
-	w.goes("a step beside a machine that names a role", engine.Action{Item: "sto_1", Step: "first", Kind: engine.KindCommand}, "host 1", "")
-}
+const roleList = "[can_run.roles]\norchestrator = []\ntester = []\nworker = [\"small\"]\n"
 
 const roleTable = "[can_run.roles]\norchestrator = []\nscribe = [\"small\"]\nsmith = [\"tidy\"]\n"
 
@@ -149,12 +79,45 @@ func TestAMachineGetsTheWorkOfTheWorkflowsOfItsRoles(t *testing.T) {
 			t.Errorf("%s has a run of its own when the time comes: %v", who, got)
 		}
 	}
+	now, err := w.Status(t.Context())
+	must(t, err)
+	on = nil
+	for _, s := range now.Schedules {
+		on = append(on, s.Machine)
+	}
+	if !slices.Equal(on, []string{"barn", "box"}) {
+		t.Errorf("status lists the schedule for %q", on)
+	}
+
+	w.put(map[string]string{"workflows/rules.toml": onlyRule, machinesFile: "max_stories = 9\n"})
+	w.joinedBy(map[string]offer{"box": {Items: 90}})
+	w.goes("a step in a factory without a table", workOf("sto_1", "small")["a step"], "host 2", "")
+	w.joinedBy(map[string]offer{"box": {Items: 90, CanRun: []string{"smth"}}})
+	w.goes("a step beside a machine that names a role in a factory without a table", workOf("sto_1", "small")["a step"], "host 1", "")
 }
 
 func TestThePrimeDoesWhatOnlyItMayDoWhateverItsRolesAre(t *testing.T) {
 	t.Parallel()
+	const unlisted = "SATELLE_CAN_RUN names role smth"
+	for name, c := range map[string]struct {
+		table  string
+		roles  map[string]string
+		beside []string
+	}{
+		"a table":  {roleTable, map[string]string{"smith": "it can run smith, and workflow small is for scribe", "smth": unlisted}, []string{"scribe"}},
+		"no table": {"", map[string]string{"smth": unlisted}, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			primeDoesItsOwn(t, c.table, c.roles, c.beside)
+		})
+	}
+}
+
+func primeDoesItsOwn(t *testing.T, table string, roles map[string]string, beside []string) {
+	t.Helper()
 	w := newSmall(t)
-	for name, text := range map[string]string{machinesFile: "max_stories = 9\n", "workflows/tidy.toml": strings.Replace(tidy, "\"tidy\"\npass", "\"small\"\npass", 1) + "on = \"factory\"\n", "workflows/rules.toml": roleTable + onlyRule} {
+	for name, text := range map[string]string{machinesFile: "max_stories = 9\n", "workflows/tidy.toml": strings.Replace(tidy, "\"tidy\"\npass", "\"small\"\npass", 1) + "on = \"factory\"\n", "workflows/rules.toml": table + onlyRule} {
 		write(t, filepath.Join(w.Root, folder, name), text)
 	}
 	w.config(smallApplies)
@@ -169,7 +132,7 @@ func TestThePrimeDoesWhatOnlyItMayDoWhateverItsRolesAre(t *testing.T) {
 	bare := workOf("sto_bare", "small")
 	only := map[string]engine.Action{"a step with prime": prime, "the gate of look": look, "what applies the substrate": applies,
 		"a step without a repository": bare["a step"], "a gate without a repository": bare["a gate"]}
-	for role, because := range map[string]string{"smith": "it can run smith, and workflow small is for scribe", "smth": "SATELLE_CAN_RUN names role smth"} {
+	for role, because := range roles {
 		w.begun.CanRun = []string{role}
 		w.role.know(nil)
 		for what, a := range only {
@@ -178,7 +141,7 @@ func TestThePrimeDoesWhatOnlyItMayDoWhateverItsRolesAre(t *testing.T) {
 		for what, a := range ordinary {
 			w.goes(what+" alone with "+role, a, "", because)
 		}
-		w.joinedBy(map[string]offer{"attic": {Items: 9, CanRun: []string{"scribe"}}})
+		w.joinedBy(map[string]offer{"attic": {Items: 9, CanRun: beside}})
 		for what, a := range only {
 			w.goes(what+" beside another machine with "+role, a, "host 1", "")
 		}
@@ -193,13 +156,13 @@ func (w *trial) appliedByAnEarlierRelease(name, text string) {
 	var set engine.Set
 	w.Book.View(func(applied engine.Applied, _ engine.State) { set = *applied.Sets[applied.Current] })
 	write(w.t, filepath.Join(w.Root, folder, name), text)
-	git(w.t, w.Root, "commit", "--quiet", "--all", "-m", "Labels")
+	git(w.t, w.Root, "commit", "--quiet", "--all", "-m", "An earlier form")
 	set.Source = git(w.t, w.Root, "rev-parse", "HEAD")
 	_, err := w.Book.Apply(&set, ann)
 	must(w.t, err)
 }
 
-func TestNoWorkIsGivenOutWhileTheAppliedFilesHaveLabels(t *testing.T) {
+func TestNoWorkIsGivenOutWhileTheAppliedFilesHaveAKeyThatIsNotReadAnyMore(t *testing.T) {
 	t.Parallel()
 	const (
 		steps  = "workflows/small.toml"
@@ -212,6 +175,10 @@ func TestNoWorkIsGivenOutWhileTheAppliedFilesHaveLabels(t *testing.T) {
 		"a step with an empty list": {steps, "[steps.first]\n", "labels = []\n"},
 		"a gate that only waits":    {gates, "[gates.asked]\n", "label_wait = \"0s\"\n"},
 		"a gate":                    {gates, "[gates.asked]\n", "labels = [\"signer\"]\nlabel_wait = \"1h\"\n"},
+		"a role at a step":          {steps, "[steps.first]\n", "role = \"signer\"\n"},
+		"a role at a gate":          {gates, "[gates.asked]\n", "role = \"signer\"\n"},
+		"a default":                 {gates, onlyRule, "[can_run]\ndefault = \"signer\"\n"},
+		"a list of names":           {gates, onlyRule, "[can_run]\nroles = [\"signer\"]\n"},
 		"a machine":                 {machinesFile, "[machines.box]\n", "labels = [\"signer\"]\n"},
 		"a machine with none":       {machinesFile, "[machines.box]\n", "labels = []\n"},
 	} {
@@ -231,15 +198,12 @@ func TestNoWorkIsGivenOutWhileTheAppliedFilesHaveLabels(t *testing.T) {
 			ask := w.begin("sto_asked", worker)
 			must(t, w.Book.Finish(ask.Answer(engine.Passed, ""), satelle))
 			w.holdsAll(repositoryOf("child"), remoteOf("child"))
-			step := engine.Action{Item: "sto_1", Step: "first", Kind: engine.KindCommand}
-			gate, check := step, step
-			gate.Gate, check.Gate, check.Kind = "seen", "asked", engine.KindCheck
-			work := map[string]engine.Action{"a step": step, "a gate": gate, "a look for an answer": check}
+			work := workOf("sto_1", "small")
 
 			w.appliedByAnEarlierRelease(c.file, strings.Replace(files[c.file], c.at, c.at+c.key, 1))
 			w.begin("sto_1", worker)
 			_, refused := Check(w.Root)
-			holds(t, refused, "can_run takes its place")
+			holds(t, refused, "can_run.roles takes its place")
 			stands := func(when string) {
 				t.Helper()
 				for what, a := range work {
@@ -256,7 +220,7 @@ func TestNoWorkIsGivenOutWhileTheAppliedFilesHaveLabels(t *testing.T) {
 					}
 				}
 				if text, err := json.Marshal(s); err != nil || strings.Contains(string(text), "\"Labels\"") || strings.Contains(string(text), "signer") {
-					t.Errorf("%s: programs still read labels: %s %v", when, text, err)
+					t.Errorf("%s: programs still read the earlier form: %s %v", when, text, err)
 				}
 			}
 			stands("a machine alone")
@@ -266,21 +230,20 @@ func TestNoWorkIsGivenOutWhileTheAppliedFilesHaveLabels(t *testing.T) {
 			must(t, w.setJoined(func(*joined) *joined { return &joined{Server: "http://127.0.0.1:1", Name: "trial", Hosts: hosts} }))
 			stands("beside another machine")
 
-			files[gates] = roleList + before
+			files[gates] = strings.Replace(roleList, "\"small\"", "\"small\", \"asks\"", 1) + before
 			files[machinesFile] = fmt.Sprintf("max_stories = 9\n[machines.%q]\ncan_run = [\"orchestrator\"]\n", machine)
 			w.put(files)
 			for what, a := range work {
-				a.ForRole = "worker"
-				w.goes("once can_run is applied: "+what, a, "host 2", "")
+				w.goes("once the table is applied: "+what, a, "host 2", "")
 			}
 			if s, err := w.Status(t.Context()); err != nil || s.Replaced != "" {
-				t.Errorf("once can_run is applied status says %q: %v", s.Replaced, err)
+				t.Errorf("once the table is applied status says %q: %v", s.Replaced, err)
 			}
 		})
 	}
 }
 
-func TestAStoryBegunUnderLabelsGoesToAnyMachineThatCanRunItsRole(t *testing.T) {
+func TestAStoryBegunUnderTheEarlierFormGoesToAnyMachineThatCanRunItsWorkflow(t *testing.T) {
 	t.Parallel()
 	w := newSmall(t)
 	gate := "[gates.seen]\ncommand = \"small\"\n" + onlyRule
@@ -293,6 +256,9 @@ func TestAStoryBegunUnderLabelsGoesToAnyMachineThatCanRunItsRole(t *testing.T) {
 	first.Labels = []string{"signer"}
 	flow.Steps["first"] = first
 	set.Workflows = map[string]engine.Workflow{"small": flow}
+	look := set.Gates["seen"]
+	look.Role = "tester"
+	set.Gates = map[string]engine.Gate{"seen": look}
 	_, err := w.Book.Apply(&set, ann)
 	must(t, err)
 	w.story("sto_1", "child")
@@ -308,9 +274,9 @@ func TestAStoryBegunUnderLabelsGoesToAnyMachineThatCanRunItsRole(t *testing.T) {
 	}
 	w.pushed.Store("sto_1", due[0].Revision.ID)
 	w.joinedBy(map[string]offer{"attic": {Items: 9}})
-	w.goes("beside a machine for another role the gate", due[0], "", "m2: it can run tester, and not worker")
+	w.goes("beside a machine with the role that it names the gate", due[0], "", "m2: it can run tester, and workflow small is for worker")
 	w.joinedBy(map[string]offer{"attic": {Items: 9}, "barn": {Items: 9}})
-	w.goes("beside a machine for its role the gate", due[0], "host 3", "")
+	w.goes("beside a machine for its workflow the gate", due[0], "host 3", "")
 }
 
 func TestAMachineThatCannotOrchestrateHandsTheRoleBack(t *testing.T) {

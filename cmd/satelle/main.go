@@ -26,7 +26,7 @@ var usage = `satelle COMMAND
   check [DIR]                       check the .satelle folder of DIR, and change nothing;
                                     in a factory or the worktree of a story it also names each open item that would
                                     lose an agent or repository it still needs;
-                                    where the roles of can_run list workflows, each workflow has to be in a role
+                                    where can_run gives roles, each workflow has to be in a role
   apply                             apply the committed .satelle folder; where the factory names a workflow for that,
                                     only a step of a story in it does, and applies what the story landed
   apply --first REASON              for a person at a terminal: the first apply of such a factory

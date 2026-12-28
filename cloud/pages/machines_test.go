@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"html"
+	"maps"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -106,7 +107,7 @@ func TestMachinesListsEachMachineWithItsAliasInARowThatOpens(t *testing.T) {
 }
 
 func listsRoles(set *engine.Set) {
-	set.CanRun = &engine.CanRun{Roles: []string{"orchestrator", "worker", "tester"}, Default: "worker"}
+	set.CanRun = &engine.CanRun{Roles: []string{"orchestrator", "worker", "tester"}, Workflows: map[string][]string{"worker": slices.Sorted(maps.Keys(set.Workflows))}}
 }
 
 func running(roles string) json.RawMessage {

@@ -13,7 +13,7 @@ import (
 
 const CanRunAtStart = "SATELLE_CAN_RUN"
 
-const heldBack = "no work is given out while the applied files have labels or label_wait"
+const heldBack = "no work is given out while the applied files have keys that are not read any more"
 
 type CanRun struct {
 	Roles   []string `json:",omitempty"`
@@ -36,16 +36,6 @@ func (c CanRun) unlisted() string {
 		roles = "roles"
 	}
 	return fmt.Sprintf("%s names %s %s, which the workflows do not list", CanRunAtStart, roles, strings.Join(c.Unknown, ", "))
-}
-
-func (c CanRun) lacks(role string) string {
-	switch {
-	case engine.MayRun(role, c.Roles, c.Unknown):
-		return ""
-	case len(c.Unknown) != 0:
-		return c.unlisted()
-	}
-	return fmt.Sprintf("it can run %s, and not %s", strings.Join(c.Roles, ", "), role)
 }
 
 func (c CanRun) lacksWorkflow(workflow string, roles []string) string {
@@ -129,10 +119,7 @@ func (f *Factory) staysOnPrime(a engine.Action) bool {
 }
 
 func (f *Factory) lacksRole(a engine.Action, h cloud.Host, prime bool) string {
-	roles, byWorkflow := f.rolesWith(a.Workflow)
-	if !byWorkflow {
-		return f.canRun(h).lacks(a.ForRole)
-	}
+	roles, _ := f.rolesWith(a.Workflow)
 	why := f.canRun(h).lacksWorkflow(a.Workflow, roles)
 	if why != "" && prime && f.staysOnPrime(a) {
 		return ""
@@ -141,21 +128,13 @@ func (f *Factory) lacksRole(a engine.Action, h cloud.Host, prime bool) string {
 }
 
 func (f *Factory) lacksRoleOf(applied engine.Applied, schedule string, h cloud.Host) string {
-	c := f.canRunIn(applied, h)
-	if _, byWorkflow := applied.RolesWith(""); byWorkflow {
-		s := applied.Sets[applied.Current].Schedules[schedule]
-		if s.On != engine.OnMachine {
-			return ""
-		}
-		roles, _ := applied.RolesWith(s.Workflow)
-		return c.lacksWorkflow(s.Workflow, roles)
+	set := applied.Sets[applied.Current]
+	if set == nil || set.Schedules[schedule].On != engine.OnMachine {
+		return ""
 	}
-	for _, role := range applied.RolesOf(schedule) {
-		if why := c.lacks(role); why != "" {
-			return why
-		}
-	}
-	return ""
+	workflow := set.Schedules[schedule].Workflow
+	roles, _ := applied.RolesWith(workflow)
+	return f.canRunIn(applied, h).lacksWorkflow(workflow, roles)
 }
 
 func (f *Factory) runsSchedule(schedule, who string) (may bool) {
@@ -192,12 +171,7 @@ func (f *Factory) withoutRole(a engine.Action, serving bool) string {
 		return ""
 	}
 	roles, byWorkflow := f.rolesWith(a.Workflow)
-	if !byWorkflow {
-		if a.ForRole == "" {
-			return ""
-		}
-		roles = []string{a.ForRole}
-	} else if f.staysOnPrime(a) {
+	if !byWorkflow || f.staysOnPrime(a) {
 		return ""
 	}
 	if slices.ContainsFunc(f.there(serving), func(h cloud.Host) bool { return f.lacksRole(a, h, false) == "" }) {

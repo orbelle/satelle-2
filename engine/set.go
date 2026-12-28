@@ -138,7 +138,7 @@ type Step struct {
 	Trials     int      `json:",omitempty"`
 	Labels     []string `toml:"-" json:",omitempty"`
 	LabelWait  Duration `toml:"-" json:",omitempty"`
-	Role       string   `json:",omitempty"`
+	Role       string   `toml:"-" json:",omitempty"`
 	Person     string
 	Question   string `json:",omitempty"`
 	Yes        string `json:",omitempty"`
@@ -210,7 +210,7 @@ type Gate struct {
 	Secrets     []string `json:",omitempty"`
 	Labels      []string `toml:"-" json:",omitempty"`
 	LabelWait   Duration `toml:"-" json:",omitempty"`
-	Role        string   `json:",omitempty"`
+	Role        string   `toml:"-" json:",omitempty"`
 	Apart       bool     `json:",omitempty"`
 	Agents      []string
 	Evidence    []string `json:",omitzero"`
