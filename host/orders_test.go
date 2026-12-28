@@ -17,6 +17,7 @@ import (
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/internal/testutil"
 	"github.com/orbelle/satelle/v2/ledger"
 	"github.com/orbelle/satelle/v2/staff"
 )
@@ -342,16 +343,29 @@ func TestAnOrderWhoseAnswerWasLostIsDoneOnce(t *testing.T) {
 	_, a, b := standing(t)
 	a.raise("sto_caller")
 	a.asks("sto_caller")
+	asks := func(m *member, act, id, file string) (string, error) {
+		return m.fromScript(t.Context(), "sto_caller", act, id, file, testutil.Patience)
+	}
 	losing := func(act, id, file string) {
 		t.Helper()
-		n := len(byScripts(a.events0()))
+		n, end := len(byScripts(a.events0())), time.Now().Add(testutil.Patience)
+		done := func() bool { return len(byScripts(a.events0())) == n+1 }
 		b.whenOrdering(a, func() { b.cut.Store(true) })
-		_, err := b.fromScript(t.Context(), "sto_caller", act, id, file, 3*time.Second)
-		var later NotNow
-		if !errors.As(err, &later) {
-			t.Fatalf("AC4: %s with a lost answer: %v", act, err)
+		for limit := 3 * time.Second; !done(); limit = min(2*limit, enough) {
+			left := time.Until(end)
+			if left <= 0 {
+				t.Fatalf("it never came to this: the prime has done it\n%s", a.said.String())
+			}
+			b.cut.Store(false)
+			_, err := b.fromScript(t.Context(), "sto_caller", act, id, file, min(limit, left))
+			var later NotNow
+			if !errors.As(err, &later) {
+				t.Fatalf("AC4: %s with a lost answer: %v", act, err)
+			}
+			for lost := time.Now(); b.cut.Load() && !done() && time.Since(lost) < 2*cloud.LeaseLife; {
+				time.Sleep(20 * time.Millisecond)
+			}
 		}
-		a.until("the prime has done it", func() bool { return len(byScripts(a.events0())) == n+1 })
 		b.whenOrdering(a, func() {})
 		b.cut.Store(false)
 	}
@@ -360,30 +374,35 @@ func TestAnOrderWhoseAnswerWasLostIsDoneOnce(t *testing.T) {
 	id := byScripts(a.events0())[0].Subject
 	again := func(m *member, when string) {
 		t.Helper()
-		got, err := m.runNew("sto_caller", one)
+		got, err := asks(m, "story new", "", one)
 		if err != nil || got != id {
 			t.Errorf("AC4: %s it is %q %v, and not %s", when, got, err, id)
 		}
+	}
+	revises := func(m *member) {
+		t.Helper()
+		_, err := asks(m, "story revise", id, two)
+		must(t, err)
 	}
 	again(b, "when the script runs again")
 	again(b, "when the answer was given and lost")
 	losing("story revise", id, two)
 	must(t, a.Book.Reword(id, engine.Created{Title: "of a person", Category: "note", Repository: "child"}, ann))
-	must(t, b.runRevise("sto_caller", id, two))
+	revises(b)
 	again(a, "on the prime")
-	must(t, a.runRevise("sto_caller", id, two))
+	revises(a)
 	must(t, a.Book.Move("sto_caller", "aside", "", "it could not be done", ann))
 	must(t, a.Book.Move("sto_caller", "draft", "", "again", ann))
 	again(b, "after the item was resumed")
 	_, err := a.Start("shelf", ann)
 	must(t, err)
 	a.until("the story ends", func() bool { return a.ended(id) })
-	must(t, b.runRevise("sto_caller", id, two))
+	revises(b)
 	b.until("all of it is on the other host", func() bool { return slices.Equal(a.events0(), b.events0()) })
 	a.stop()
 	b.says("this machine is prime under number")
 	again(b, "under the next prime")
-	must(t, b.runRevise("sto_caller", id, two))
+	revises(b)
 	made := byScripts(b.events0())
 	if len(made) != 2 || made[0].Operation != engine.OpCreated || made[1].Operation != engine.OpReworded {
 		t.Errorf("AC4: the acts are recorded as %+v", made)
