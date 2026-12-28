@@ -44,6 +44,7 @@ const (
 	HostsPath     = "/v1/hosts"
 	PrimePath     = "/v1/prime"
 	HandBackPath  = "/v1/hand-back"
+	LeadPath      = "/v1/lead"
 	OrdersPath    = "/v1/orders"
 	CommandsPath  = "/v1/commands"
 	GitTokenPath  = "/v1/git-token"
@@ -1380,6 +1381,11 @@ type Join struct {
 	Name  string       `json:"name"`
 	First ledger.Event `json:"first"`
 	Does  string       `json:"does,omitempty"`
+}
+
+type Lead struct {
+	Host int64  `json:"host"`
+	Term uint64 `json:"term"`
 }
 
 type Head struct {

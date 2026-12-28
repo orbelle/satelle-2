@@ -647,6 +647,8 @@ CREATE TABLE cloud.state_strays (
 	FOREIGN KEY (factory, form) REFERENCES cloud.states ON DELETE CASCADE
 );
 CREATE INDEX ON cloud.state_strays (factory, form, reached);
+`}, {Lowest: 2, Rights: keyRights, Tables: `
+ALTER TABLE cloud.hosts ADD COLUMN chosen boolean NOT NULL DEFAULT false;
 `}}
 
 type plain string

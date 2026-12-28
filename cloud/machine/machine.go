@@ -149,6 +149,13 @@ func New(s *service.Service, held *store.Hub, contents *blob.Store) http.Handler
 	of("POST "+cloud.HandBackPath, func(_ http.ResponseWriter, r *http.Request, who store.Machine, factory string) (any, error) {
 		return held.HandBack(r.Context(), who, factory)
 	})
+	of("POST "+cloud.LeadPath, func(w http.ResponseWriter, r *http.Request, who store.Machine, factory string) (any, error) {
+		var l cloud.Lead
+		if err := service.Read(w, r, small, &l); err != nil {
+			return nil, err
+		}
+		return held.Lead(r.Context(), who, factory, l)
+	})
 	if contents != nil {
 		signed("GET "+cloud.AttachmentsPath+"{sum}", func(w http.ResponseWriter, r *http.Request, who store.Machine) error {
 			factory, sum := r.URL.Query().Get("factory"), r.PathValue("sum")

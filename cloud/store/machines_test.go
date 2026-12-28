@@ -63,6 +63,7 @@ func TestARemovedMachineIsInNoListGetsNoWorkAndIsRefusedUntilItJoins(t *testing.
 		"Commanded": func() error { _, err := d.hub.Commanded(t.Context(), other, "trial", "cmd_1"); return err },
 		"Withdraw":  func() error { _, err := d.hub.Withdraw(t.Context(), other, "trial", "cmd_1"); return err },
 		"HandBack":  func() error { _, err := d.hub.HandBack(t.Context(), other, "trial"); return err },
+		"Lead":      func() error { return d.leads(t, other, d.term, d.prime.Host) },
 		"Hosts":     func() error { _, err := d.hub.Hosts(t.Context(), other, "trial"); return err },
 	} {
 		var f cloud.Fault
