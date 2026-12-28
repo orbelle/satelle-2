@@ -527,7 +527,7 @@ func (f *Factory) bringBack(ctx context.Context, p place, a engine.Action, r eng
 }
 
 func (f *Factory) goesBack(ctx context.Context, p place, a engine.Action) {
-	if a.Revision.ID == "" || !p.hasCommits() {
+	if a.Revision.ID == "" {
 		return
 	}
 	if err := f.returns(ctx, p, a.Revision); err != nil {
@@ -577,12 +577,15 @@ func (s spread) Run(ctx context.Context, a engine.Action) engine.Report {
 			}
 			return r
 		}
-		if ctx.Err() != nil || !f.role.many() {
+		if ctx.Err() != nil {
 			return r
 		}
-		if f.role.started {
+		if name, err := f.target(a.Item); f.role.started || err == nil && name == "" {
 			a.Worker = who
 			return f.safe(ctx, a, r, time.Now())
+		}
+		if !f.role.many() {
+			return r
 		}
 		f.publishUnlessItEnds(ctx, a.Item)
 		return r
@@ -615,7 +618,9 @@ func (s spread) Run(ctx context.Context, a engine.Action) engine.Report {
 func (f *Factory) safe(ctx context.Context, a engine.Action, r engine.Report, began time.Time) engine.Report {
 	p, err := f.place(ctx, a.Item)
 	if err == nil && !p.hasCommits() {
-		return r
+		if remote, unknown := f.filesRemote(ctx); unknown == nil && remote == "" {
+			return r
+		}
 	}
 	var now engine.Revision
 	if err == nil {
@@ -637,7 +642,7 @@ func (f *Factory) safe(ctx context.Context, a engine.Action, r engine.Report, be
 		r.Now = &now
 		return r
 	}
-	if name, err := f.target(a.Item); err == nil {
+	if name, err := f.target(a.Item); err == nil && name != "" {
 		f.able.forget(remoteOf(name))
 	}
 	f.gaveBack.Store(refusal{a.Item, a.Step, a.Worker}, back{time.Now().Add(unwelcome), made.Lost})
@@ -815,6 +820,9 @@ func (f *Factory) assign(ctx context.Context, a engine.Action) (who, why string,
 			}
 			return "", why, full
 		}
+	}
+	if why := f.filesWait(ctx, a); why != "" {
+		return "", why, nil
 	}
 	return f.seat(ctx, c, a)
 }
@@ -1011,8 +1019,8 @@ func (f *Factory) unfit(ctx context.Context, h cloud.Host, a engine.Action, targ
 		if target == "" {
 			return "the files of an item with no repository stay on the orchestrator", never
 		}
-	} else if f.role.started {
-		if target == "" {
+	} else if f.role.started && target == "" {
+		if remote, err := f.filesRemote(ctx); err == nil && remote == "" {
 			return "the files of an item with no repository would be lost with this machine", never
 		}
 	}
@@ -1058,7 +1066,7 @@ func (f *Factory) roomAt(ctx context.Context, h cloud.Host, o offer, a engine.Ac
 }
 
 func (f *Factory) needsAt(ctx context.Context, h cloud.Host, a engine.Action, target string) (needs []string) {
-	if !h.This || f.role.started {
+	if (!h.This || f.role.started) && target != "" {
 		needs = append(needs, remoteOf(target))
 	}
 	if target != "" {

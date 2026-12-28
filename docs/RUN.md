@@ -424,6 +424,20 @@ says it without the question, as a script has to:
   (the remote of its branch, else `origin`), on branches `satelle/ITEM.COMMIT`
   that go when the item has ended. A repository without a remote, and an item
   without a repository, are worked on by the prime only.
+- The files of an item without a repository go to the git remote of the factory
+  (the remote of the branch that is checked out there, else `origin`), on branches
+  `satelle/ITEM.TREE` that go when the item has ended. The result of a step that
+  changed them counts once they are there, also on a machine that is alone. The next
+  prime fetches them and goes on from the files that the ledger names, also when the
+  machine before it is gone.
+  - What a machine has in the folder beside these files is put aside when the folder
+    is behind the ledger. `satelle serve` says under which name git keeps it.
+  - The prime needs the right to push to that remote. While the remote does not
+    answer, these items wait, and `satelle status` says why. Whoever can read the
+    remote can read the files.
+  - In a factory without a git remote the files stay on the machine that did the work.
+  - Bring every machine that can be prime to a release that does this. One from before
+    neither sends nor fetches these files.
 - A machine that holds the commit which the ledger names for an open item pushes
   it, prime or not, and tries again at least once a minute until the git remote
   has it. An item that has waited ten minutes for such a commit is listed by
@@ -2375,8 +2389,8 @@ package is private: sign in to `ghcr.io` with a GitHub token that has
   why. The page of the factory does too, as long as the hub can be reached.
 - `docker stop` hands back what runs and leaves the factory. What a killed
   container did goes on elsewhere from the record, once `machine.work_grace` is
-  over. An item with no repository is not worked on here, because its files would
-  be lost.
+  over. An item with no repository is worked on here only while this machine is prime,
+  and only when the factory has a git remote, which [keeps its files](#sign-a-machine-in).
 
 ### What a worker can run
 
@@ -2457,7 +2471,8 @@ docker run --detach --stop-timeout 30 --env SATELLE_CAN_RUN=orchestrator,builder
   server, becomes prime once the lease of 20 seconds has ended and no other machine
   leads, and goes on with the open stories. It starts the lost work again when
   `machine.work_grace` is over, which is 5 minutes when nothing is set.
-- An item with no repository is not worked on here either.
+- An item with no repository is worked on here while the container is prime. Its files
+  are at the git remote of the factory, so the next prime goes on with them.
 
 ### Whether a worker is well
 

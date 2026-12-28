@@ -1,0 +1,215 @@
+package host
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/orbelle/satelle/v2/engine"
+)
+
+var sameCommit = []string{
+	"GIT_AUTHOR_NAME=Satelle", "GIT_AUTHOR_EMAIL=satelle@localhost", "GIT_AUTHOR_DATE=2000-01-01T00:00:00Z",
+	"GIT_COMMITTER_NAME=Satelle", "GIT_COMMITTER_EMAIL=satelle@localhost", "GIT_COMMITTER_DATE=2000-01-01T00:00:00Z",
+}
+
+func (f *Factory) filesRemote(ctx context.Context) (string, error) {
+	name, none := f.remote(ctx)
+	if none == nil {
+		return name, nil
+	}
+	if remotes, err := f.tree().line(ctx, "remote"); err != nil || remotes != "" {
+		return "", errors.Join(err, none)
+	}
+	return "", nil
+}
+
+func (f *Factory) carrying(ctx context.Context, p place) (ref string, free func()) {
+	ref = "refs/satelle/files/" + p.id + "/" + newUUID()
+	return ref, func() {
+		for _, t := range []tree{f.tree(), p.tree} {
+			t.git(context.WithoutCancel(ctx), "update-ref", "-d", ref)
+		}
+	}
+}
+
+func (t tree) copies(ctx context.Context, from, ref, to string) error {
+	_, err := t.git(ctx, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", "--no-auto-gc", "--refmap=", from, "+"+ref+":"+to)
+	return err
+}
+
+func (f *Factory) sendFiles(ctx context.Context, p place, files string) error {
+	remote, err := f.filesRemote(ctx)
+	if err != nil || remote == "" {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, bringing)
+	defer cancel()
+	p.env = sameCommit
+	commit, err := p.feed(ctx, "The files of "+p.id+"\n", "commit-tree", files)
+	if err != nil {
+		return err
+	}
+	commit = strings.TrimSpace(commit)
+	ref, free := f.carrying(ctx, p)
+	defer free()
+	if _, err := p.git(ctx, "update-ref", ref, commit); err != nil {
+		return err
+	}
+	if err := f.tree().copies(ctx, p.gitDir, ref, ref); err != nil {
+		return err
+	}
+	_, err = f.tree().git(ctx, "push", "--quiet", remote, "+"+commit+":"+shared(p.id, files))
+	return err
+}
+
+func (f *Factory) fetchFiles(ctx context.Context, p place, files string) error {
+	remote, err := f.filesRemote(ctx)
+	if err != nil {
+		return err
+	}
+	if p, err = f.made(ctx, p.id); err != nil || f.hasWork(ctx, p, files) == nil {
+		return err
+	}
+	asked, cancel := context.WithTimeout(ctx, bringing)
+	defer cancel()
+	ref, free := f.carrying(ctx, p)
+	defer free()
+	if err := f.tree().copies(asked, remote, shared(p.id, files), ref); err != nil {
+		return err
+	}
+	if err := p.copies(asked, f.Root, ref, ref); err != nil {
+		return err
+	}
+	if got := p.ref(ctx, ref+"^{tree}"); got != files {
+		return fmt.Errorf("%s of the remote %s holds %s and not the files %s", shared(p.id, files), remote, got, files)
+	}
+	return nil
+}
+
+func (f *Factory) syncFiles(ctx context.Context, p place, files string) error {
+	if f.hasWork(ctx, p, files) == nil {
+		return f.sendFiles(ctx, p, files)
+	}
+	return f.fetchFiles(ctx, p, files)
+}
+
+func (f *Factory) filesAt(ctx context.Context, p place, to engine.Revision, held bool) (string, error) {
+	files, err := p.files(ctx)
+	if err != nil || to.ID == "" {
+		return files, err
+	}
+	found, _ := f.turns.LoadOrStore(p.id, &turn{})
+	t := found.(*turn)
+	at, now := f.lastAt(ctx, p), aligned{to.ID, f.settled(p.id)}
+	if files == to.ID {
+		if at == now {
+			return files, nil
+		}
+		free := held || t.work.TryLock()
+		if free && !held {
+			defer t.work.Unlock()
+		}
+		return files, f.mark(ctx, p, at, now, free)
+	}
+	remote, err := f.filesRemote(ctx)
+	if err != nil {
+		return "", err
+	}
+	if err := f.hasWork(ctx, p, to.ID); err != nil || remote == "" {
+		return files, err
+	}
+	if at.revision == to.ID || at.revision == "" && !f.role.many() {
+		if elsewhere, err := f.elsewhere(p, at.revision); err != nil || !elsewhere {
+			return files, err
+		}
+	}
+	if !held {
+		if !t.work.TryLock() {
+			return "", fmt.Errorf("%s is at %s, and work on another revision is still being stopped here", p.id, to.ID)
+		}
+		defer t.work.Unlock()
+	}
+	if err := errors.Join(p.drop(ctx, "refs/satelle/start/"+p.id+"/"), f.laysOut(ctx, p, to.ID)); err != nil {
+		return "", err
+	}
+	return to.ID, f.mark(ctx, p, at, now, true)
+}
+
+func (f *Factory) laysOut(ctx context.Context, p place, to string) error {
+	files, err := p.files(ctx)
+	if err != nil || files == to {
+		return err
+	}
+	if _, err := p.git(ctx, "update-ref", p.left(files), files); err != nil {
+		return err
+	}
+	f.tell(fmt.Sprintf("the files of %s are put back to %s of the ledger, and what was there is kept as %s in %s", p.id, to, p.left(files), p.gitDir))
+	_, err = p.git(ctx, "read-tree", "--reset", "-u", to)
+	return err
+}
+
+func (f *Factory) filesWait(ctx context.Context, a engine.Action) string {
+	if name, err := f.target(a.Item); err != nil || name != "" || a.Revision.ID == "" {
+		return ""
+	}
+	remote, err := f.filesRemote(ctx)
+	if err != nil {
+		return err.Error()
+	}
+	if remote == "" {
+		return ""
+	}
+	if sent, _ := f.pushed.Load(a.Item); sent != a.Revision.ID {
+		return fmt.Sprintf("the files of %s at %.12s are not known to be at the git remote of the factory yet", a.Item, a.Revision.ID)
+	}
+	if at, ok := f.at.Load(a.Item); !ok || at.(aligned).revision != a.Revision.ID {
+		return fmt.Sprintf("the files of %s are not yet those of %.12s on this machine", a.Item, a.Revision.ID)
+	}
+	return ""
+}
+
+func (f *Factory) shareFiles(ctx context.Context, tell func(string), beside func(func())) {
+	f.forgets()
+	if remote, err := f.filesRemote(ctx); err != nil || remote == "" {
+		return
+	}
+	_, prime := f.role.may()
+	for _, s := range f.unsettled() {
+		p, err := f.place(ctx, s.id)
+		if err != nil || p.hasCommits() {
+			continue
+		}
+		s.place = p
+		if f.hasWork(ctx, p, s.revision) != nil && !prime {
+			f.paused.Store(s.ref(), time.Now().Add(again))
+			continue
+		}
+		f.paused.Store(s.ref(), time.Now().Add(bringing))
+		beside(func() {
+			err := f.syncFiles(ctx, p, s.revision)
+			f.paused.Store(s.ref(), time.Now().Add(pause))
+			f.sharedNow(ctx, s, err, false, tell)
+		})
+	}
+}
+
+func (f *Factory) sweepFiles(ctx context.Context) error {
+	remote, err := f.filesRemote(ctx)
+	if err != nil || remote == "" {
+		return nil
+	}
+	defer f.forgets()
+	return f.tree().dropShared(ctx, remote, func(ref string) bool {
+		name := strings.TrimPrefix(ref, "refs/heads/satelle/")
+		id := name[:max(0, strings.LastIndex(name, "."))]
+		last, over := f.ended(id)
+		if !over {
+			return false
+		}
+		p, err := f.place(ctx, id)
+		return err == nil && !p.hasCommits() && (ref != shared(id, last) || f.fetchFiles(ctx, p, last) == nil)
+	})
+}

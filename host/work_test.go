@@ -662,6 +662,20 @@ func TestAnItemWithNoRepositoryHasFilesAndTheirHash(t *testing.T) {
 	if w.revision("sto_1").ID != one.ID {
 		t.Fatal("the same files have another hash")
 	}
+	must(t, w.Book.Revise("sto_1", one, ann))
+	w.two(offer{Items: 9})
+	a := engine.Action{Item: "sto_1", Step: "code", Kind: engine.KindCommand, Worker: "host 1", Revision: one}
+	w.goes("with no git remote of the factory an item with no repository", a, "host 1", "")
+	write(t, filepath.Join(p.dir, "attachments/a.txt"), "z\n")
+	if r := w.safe(t.Context(), a, engine.Report{Verdict: engine.Passed}, time.Now()); r.Verdict != engine.Passed || r.Now != nil || r.Lost != "" {
+		t.Errorf("with no git remote of the factory the result is %+v", r)
+	}
+	if now := w.revision("sto_1"); now.ID == one.ID || read(t, p.dir, "attachments/a.txt") != "z\n" {
+		t.Errorf("with no git remote of the factory the change does not count: %+v", now)
+	}
+	w.starts(begun{})
+	w.two(offer{Items: 9})
+	w.goes("on a started machine with no git remote of the factory an item with no repository", a, "", "would be lost with this machine")
 }
 
 func TestWritesCoverWhatTheyName(t *testing.T) {
