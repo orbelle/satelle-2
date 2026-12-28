@@ -101,7 +101,7 @@ func (a *answer) judged(raw json.RawMessage) {
 	if string(v.Action) != "null" {
 		a.action, a.reason = v.Action, v.Reason
 	}
-	if slices.Contains([]engine.Verdict{engine.Passed, engine.Failed, engine.Cannot}, v.Verdict) {
+	if v.Verdict == "" && v.Answer != "" || slices.Contains([]engine.Verdict{engine.Passed, engine.Failed, engine.Cannot}, v.Verdict) {
 		a.verdict = v.Verdict
 		a.reason = v.Reason
 		a.word, a.because = v.Answer, v.Because

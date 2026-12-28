@@ -1,6 +1,7 @@
 package host
 
 import (
+	"encoding/json"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -136,5 +137,49 @@ func TestAPrimeThatIsCutOffBeginsNoRunThatTheServerDoesNotKnow(t *testing.T) {
 	})
 	if ran := read(t, fl.stage, "tidied"); ran != made+"\n" {
 		t.Errorf("the task ran for %q, and not once for %s", ran, made)
+	}
+}
+
+func TestATaskOfAScheduleTakesTheAnswerOfItsAgentWithoutAVerdict(t *testing.T) {
+	t.Parallel()
+	for _, answer := range []string{engine.FoundWork, engine.FoundNothing} {
+		for name, takenOver := range map[string]bool{"": false, " after the next program took over": true} {
+			t.Run(answer+name, func(t *testing.T) {
+				t.Parallel()
+				look := strings.Replace(works, `"small"`, `"look"`, 1) + "[schedules.look]\nworkflow = \"look\"\nevery = \"24h\"\non = \"factory\"\nrepository = \"child\"\n"
+				m := alone(t, agentWork("workflows/look.toml", look, "skills/do.md", "Do it.\n\nomits verdict\ngives-first \"answer\":\""+answer+"\"\n"))
+				id := m.begins("look", "")[0]
+				goOn := m.paused(id)
+				m.serveNext(takes)
+				m.atWork(id)
+				if takenOver {
+					m.handsOver()
+					m.serveNext(takes)
+				}
+				goOn()
+				m.once(id)
+				it, err := m.item(id)
+				must(t, err)
+				nothing := answer == engine.FoundNothing
+				step := "last"
+				if nothing {
+					step = "first"
+				}
+				if it.Step != step || it.Run.Failed() || it.Run.Nothing() != nothing || nothing && it.Run.Reason != "first is done" {
+					t.Errorf("it ended at %s: %+v", it.Step, it.Run)
+				}
+				var ends []engine.Report
+				for _, e := range m.events0() {
+					if e.Subject == id && e.Operation == engine.OpFinished {
+						var r engine.Report
+						must(t, json.Unmarshal([]byte(e.Evidence), &r))
+						ends = append(ends, r)
+					}
+				}
+				if len(ends) != 1 || ends[0].Verdict != engine.Passed || ends[0].Answer != answer || ends[0].Reason != "first is done" {
+					t.Errorf("the ledger holds %+v", ends)
+				}
+			})
+		}
 	}
 }
