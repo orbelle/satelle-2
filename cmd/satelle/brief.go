@@ -52,6 +52,7 @@ func (c call) brief(here string) error {
 		return err
 	}
 	defer f.Close()
+	f.Tells(warned)
 	by, err := f.Caller(c.ctx, "brief")
 	if by.Inside != "" {
 		return nil

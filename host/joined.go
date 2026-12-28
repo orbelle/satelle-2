@@ -149,9 +149,32 @@ func (s *Store) last() (last uint64, err error) {
 	return last, err
 }
 
+func (f *Factory) Tells(tell func(string)) { f.notices = once(tell) }
+
+func (f *Factory) signedIn(ctx context.Context, server string) (client.SignIn, error) {
+	var unmoved error
+	if !f.Serving() {
+		if _, asked := f.moved.LoadOrStore(server, true); !asked {
+			_, unmoved = client.Moved(ctx, server)
+		}
+	}
+	s, err := client.SignedIn(server)
+	if err == nil && unmoved != nil && f.notices != nil {
+		f.notices(notKept(server, unmoved))
+	}
+	return s, err
+}
+
+func notKept(server string, err error) string {
+	return "the address that " + server + " gives is not kept: " + err.Error()
+}
+
 func (f *Factory) Join(ctx context.Context, server, does string) (*Joined, error) {
 	s, err := client.Which(server)
 	if err != nil {
+		return nil, err
+	}
+	if s, err = f.signedIn(ctx, s.Server); err != nil {
 		return nil, err
 	}
 	name, err := f.name(ctx)
@@ -413,7 +436,10 @@ func (d *doctor) joined(ctx context.Context) {
 	defer cancel()
 	login := "satelle login " + j.Server
 	answers := d.service(ctx, cloud.ServerName, j.Server, login)
-	s, err := client.SignedIn(j.Server)
+	d.f.Tells(func(fault string) {
+		d.found("address", errors.New(fault), "mend the address of the hub in the settings of the server, as docs/HOSTING.md says")
+	})
+	s, err := d.f.signedIn(ctx, j.Server)
 	if err != nil {
 		d.found("sign-in", err, login)
 		return

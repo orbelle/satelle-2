@@ -19,6 +19,8 @@ import (
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
+const asking = 5 * time.Second
+
 var web = &http.Client{Transport: transport(), Timeout: time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
 func transport() *http.Transport {
@@ -198,11 +200,13 @@ func (s SignIn) hub(ctx context.Context, method, path string, q url.Values, body
 
 func Moved(ctx context.Context, server string) (SignIn, error) {
 	s, err := SignedIn(server)
-	if err != nil || s.Hub == s.Server {
+	if err != nil {
 		return s, err
 	}
+	answers, cancel := context.WithTimeout(ctx, asking)
+	defer cancel()
 	var now cloud.Address
-	if ask(ctx, cloud.ServerName, http.MethodGet, server+cloud.AddressPath, "", nil, &now) != nil {
+	if ask(answers, cloud.ServerName, http.MethodGet, server+cloud.AddressPath, "", nil, &now) != nil {
 		return s, nil
 	}
 	hub, err := cloud.Origin(now.Hub)

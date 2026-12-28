@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
-	"github.com/orbelle/satelle/v2/cloud/client"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
 )
@@ -135,7 +134,7 @@ func (f *Factory) passOn(ctx context.Context, item, act string, o cloud.Order, l
 			}
 			return id, err
 		}
-		a, fault := j.order(waits, o)
+		a, fault := f.order(waits, j, o)
 		switch {
 		case a.Refused != "":
 			return "", engine.Refusal(a.Refused)
@@ -152,13 +151,13 @@ func (f *Factory) passOn(ctx context.Context, item, act string, o cloud.Order, l
 	return "", NotNow{fmt.Errorf("%s got no answer within %s: %w", act, limit, why)}
 }
 
-func (j *joined) order(ctx context.Context, o cloud.Order) (cloud.Answer, error) {
-	ctx, cancel := context.WithTimeout(ctx, answering)
-	defer cancel()
-	s, err := client.SignedIn(j.Server)
+func (f *Factory) order(ctx context.Context, j *joined, o cloud.Order) (cloud.Answer, error) {
+	s, err := f.signedIn(ctx, j.Server)
 	if err != nil {
 		return cloud.Answer{}, err
 	}
+	ctx, cancel := context.WithTimeout(ctx, answering)
+	defer cancel()
 	return s.Order(ctx, j.Name, o)
 }
 

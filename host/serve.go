@@ -294,7 +294,7 @@ func (f *Factory) rounds(program string, tell func(string), beside func(func()))
 		{moves, func(ctx context.Context) {
 			if j, _ := f.joined(); j != nil {
 				if _, err := client.Moved(ctx, j.Server); err != nil {
-					tell("the address that " + j.Server + " gives is not kept: " + err.Error())
+					tell(notKept(j.Server, err))
 				}
 			}
 		}},

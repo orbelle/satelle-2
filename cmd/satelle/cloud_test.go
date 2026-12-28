@@ -10,6 +10,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -20,6 +21,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/client"
 	"github.com/orbelle/satelle/v2/ledger"
 	"github.com/orbelle/satelle/v2/staff"
 )
@@ -37,11 +39,15 @@ type cloudStandIn struct {
 	contents map[string]string
 	items    map[string]cloud.FoundItem
 	asked    []string
+
+	answers http.Handler
+	named   string
+	reached map[string]int
 }
 
 func newCloud(t *testing.T) *cloudStandIn {
 	t.Helper()
-	s := &cloudStandIn{keys: map[string]ed25519.PublicKey{}, hosts: map[string]*cloud.Host{}, events: map[string][]ledger.Event{}, rights: staff.Rights(), contents: map[string]string{}, items: map[string]cloud.FoundItem{}}
+	s := &cloudStandIn{keys: map[string]ed25519.PublicKey{}, hosts: map[string]*cloud.Host{}, events: map[string][]ledger.Event{}, rights: staff.Rights(), contents: map[string]string{}, items: map[string]cloud.FoundItem{}, reached: map[string]int{}}
 	mux := http.NewServeMux()
 	handle := func(pattern string, answer func(r *http.Request) (any, error)) {
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
@@ -165,9 +171,34 @@ func newCloud(t *testing.T) *cloudStandIn {
 		}
 		w.Write([]byte(content))
 	})
-	s.Server = httptest.NewServer(mux)
+	handle("GET "+cloud.AddressPath, func(*http.Request) (any, error) { return cloud.Address{Hub: cmp.Or(s.named, s.URL)}, nil })
+	s.answers = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "" {
+			s.mu.Lock()
+			s.reached["http://"+r.Host]++
+			s.mu.Unlock()
+		}
+		mux.ServeHTTP(w, r)
+	})
+	s.Server = httptest.NewServer(s.answers)
 	t.Cleanup(s.Close)
 	return s
+}
+
+func (s *cloudStandIn) names(address string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.named = address
+	clear(s.reached)
+}
+
+func (s *cloudStandIn) reachedOnly(t *testing.T, address string) {
+	t.Helper()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.reached) != 1 || s.reached[address] == 0 {
+		t.Errorf("the machine reached %v, and not only %s", s.reached, address)
+	}
 }
 
 func (s *cloudStandIn) signs(machine, how string) (token string) {
@@ -256,6 +287,42 @@ func TestJoinWithoutTheServiceOnlyJoins(t *testing.T) {
 		}
 	}
 	w.refused("satelle COMMAND", "join", server, "another")
+}
+
+func TestACommandWithoutServeWorksAtTheAddressThatTheServerNames(t *testing.T) {
+	t.Parallel()
+	w, server := newWorld(t), newCloud(t)
+	hub := httptest.NewServer(server.answers)
+	t.Cleanup(hub.Close)
+	kept := func() (s client.SignIn) {
+		t.Helper()
+		w.must(json.Unmarshal([]byte(w.read(filepath.Join(".config/satelle/sign-ins", url.PathEscape(server.URL)+".json"))), &s))
+		return s
+	}
+	join := []string{"join", "--as", "lead", "--no-service"}
+	w.ok("login", server.URL)
+	w.ok(join...)
+	was := kept()
+
+	server.names(hub.URL)
+	w.tells(w.ok(join...), "joined to "+server.URL)
+	server.reachedOnly(t, hub.URL)
+	want := was
+	want.Hub = hub.URL
+	if now := kept(); now != want {
+		t.Errorf("after the move the sign-in names %q, and not %q, or is another one", now.Hub, want.Hub)
+	}
+
+	server.names("")
+	w.ok("status")
+	server.reachedOnly(t, server.URL)
+
+	server.names("http://hub.example")
+	w.tells(w.ok(join...), "joined to "+server.URL, "satelle: the address that "+server.URL+" gives is not kept", "it must be https")
+	server.reachedOnly(t, server.URL)
+	if now := kept(); now != was {
+		t.Errorf("after an address that is not safe the sign-in names %q, and not %q, or is another one", now.Hub, was.Hub)
+	}
 }
 
 func TestJoinSucceedsWhereNoServiceCanBeInstalled(t *testing.T) {

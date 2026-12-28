@@ -497,6 +497,7 @@ func (w *newWorker) factory(ctx context.Context) error {
 	if w.f, err = Open(root); err != nil {
 		return w.stops(what, err, w.again())
 	}
+	w.f.Tells(func(said string) { w.ok("address", said) })
 	if empty {
 		w.did(what, "cloned "+w.Address+" to "+root)
 		return nil
@@ -584,8 +585,9 @@ func (w *newWorker) signIn(ctx context.Context) error {
 	var s client.SignIn
 	i := slices.IndexFunc(all, func(s client.SignIn) bool { return s.Server == w.Server })
 	if i >= 0 {
-		s = all[i]
-		err = w.head(ctx, s)
+		if s, err = w.f.signedIn(ctx, w.Server); err == nil {
+			err = w.head(ctx, s)
+		}
 	}
 	made := i < 0 || client.Status(err) == http.StatusUnauthorized
 	if made {

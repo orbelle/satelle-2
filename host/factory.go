@@ -228,6 +228,8 @@ type Factory struct {
 	folded   engine.Running
 	took     bool
 	tell     func(string)
+	notices  func(string)
+	moved    sync.Map
 
 	begun     begun
 	trusting  sync.Mutex
