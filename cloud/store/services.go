@@ -132,6 +132,10 @@ func (s *Server) Post(ctx context.Context, by Service, head uint64, place Place)
 		if err != nil {
 			return err
 		}
+		if a.ID == "" {
+			request = a.About
+			return nil
+		}
 		if a.About == a.Alert.Fresh {
 			var left float64
 			err := tx.QueryRow(ctx, "SELECT extract(epoch FROM a.made + interval '1 hour' - clock_timestamp()) FROM cloud.acts a WHERE a.factory = $1 AND a.account = $2 AND "+ofTheHour+" AND "+isStart+

@@ -1004,6 +1004,16 @@ func TestThePrimeRecordsAnAlertOnceAsItsService(t *testing.T) {
 	if it, err := w.item("sto_1"); err != nil || it.Alerts.Count != 2 || it.Origin.Source != "monitor" {
 		t.Errorf("the request is %+v %v", it, err)
 	}
+	question := alert("act_question", "sto_3")
+	question.About, question.Alert.Kind, question.Alert.Count = "sto_3", cloud.KindQuestion, 0
+	if e := sends(question); e.Operation != engine.OpCreated || e.Subject != "sto_3" {
+		t.Errorf("a question is recorded as %+v", e)
+	}
+	for id, is := range map[string]bool{"sto_1": false, "sto_3": true} {
+		if it, err := w.item(id); err != nil || it.Alerts.Question != is {
+			t.Errorf("that %s is a question is kept as %v, and not as %v: %v", id, !is, is, err)
+		}
+	}
 	events, err := w.store.Read(0)
 	must(t, err)
 	if slices.ContainsFunc(events, func(e ledger.Event) bool { return strings.Contains(e.Evidence, secret) }) {

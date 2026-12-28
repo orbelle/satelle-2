@@ -67,8 +67,10 @@ func TestWhoeverMayChangeWritesToWhoeverAskedFromThePage(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	w.apply(func(set *engine.Set) {
-		set.Roles = map[string][]string{"patron": {}, "reader": {"see"}, "admin": staff.Rights()}
-		set.People = map[string][]string{"ann": {"patron", "admin"}, "di": {"reader"}}
+		set.Roles = map[string][]string{"patron": {}, "reader": {"see"}, "service": {"ask", "follow"}, "admin": staff.Rights()}
+		set.People = map[string][]string{"ann": {"patron", "admin"}, "di": {"reader"}, "monitor": {"service"}}
+		wishing(set)
+		set.Requests = &engine.Requests{Workflow: "plea"}
 	})
 	w.create("sto_90", engine.Created{Title: "A lamp", Origin: engine.Origin{Source: cloud.Mail, Name: "eve"}})
 	w.create("sto_91", engine.Created{Title: "Our own"})
@@ -93,6 +95,14 @@ func TestWhoeverMayChangeWritesToWhoeverAskedFromThePage(t *testing.T) {
 	}
 	w.shows(home+"stories/sto_90", "message to whoever asked")
 	w.hides(home+"stories/sto_91", heading)
+	monitor := engine.Actor{Name: "monitor", Kind: ledger.KindPerson}
+	w.must(w.book.Alert("ask_1", engine.Alert{Title: "Which lamp?", Text: "The one in the hall?", Mark: "lamp", Question: true}, monitor))
+	w.shows(home+"stories/ask_1", heading)
+	w.must(w.book.Move("ask_1", "spurned", "", "no", patron))
+	w.shows(home+"stories/ask_1", heading)
+	_, err := w.book.WriteMessage("ask_1", "The red one", engine.Actor{Name: "ann", Kind: ledger.KindPerson, Roles: []string{engine.Orchestrator}})
+	w.must(err)
+	w.shows(home+"stories/ask_1", "monitor, from outside, by service", "ann, for the factory, by service", "The red one")
 	if body := w.lands(home+"stories/sto_90", "Person", "di").Body.String(); !strings.Contains(body, "A lamp") || strings.Contains(body, heading) {
 		t.Errorf("whoever may only see is shown\n%s", body)
 	}

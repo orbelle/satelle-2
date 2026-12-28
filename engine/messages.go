@@ -28,6 +28,8 @@ const (
 	MessageIn  = "in"
 	MessageOut = "out"
 
+	WayService = "service"
+
 	MessageWaits     = staff.Waits
 	MessageSent      = staff.Sent
 	MessageDelayed   = staff.Delayed
@@ -109,6 +111,9 @@ func (it *Item) outside() (to, way string) {
 		if m.Direction == MessageIn {
 			return m.From, m.Way
 		}
+	}
+	if it.Alerts != nil {
+		return it.Raised.By, WayService
 	}
 	return strings.TrimSpace(it.Origin.Name), strings.TrimSpace(it.Origin.Source)
 }

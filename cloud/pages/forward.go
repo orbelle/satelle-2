@@ -492,7 +492,7 @@ func (k *kept) rowed(row engine.KeptItem) (r store.StateItem, err error) {
 	if it.Run != nil && !it.Run.Ended.IsZero() {
 		r.Schedule = it.Run.Schedule
 	}
-	if it.Alerts != nil && it.Trial == nil {
+	if it.Alerts != nil && !it.Alerts.Question && it.Trial == nil {
 		r.Alert = alertKey(it.Raised.By, it.Alerts.Mark, it.Alerts.Notice)
 	}
 	for _, name := range []string{it.Raised.By, it.Raised.For} {

@@ -3,6 +3,7 @@ package engine
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -18,11 +19,14 @@ const (
 var ErrNoAlert error = Refusal("no request has this mark, so there is nothing to note as resolved")
 
 type FirstAlert struct {
-	Mark    string `json:",omitempty"`
-	Notice  bool   `json:",omitempty"`
-	Count   int
-	Earlier string `json:",omitempty"`
+	Mark     string `json:",omitempty"`
+	Question bool   `json:",omitempty"`
+	Notice   bool   `json:",omitempty"`
+	Count    int
+	Earlier  string `json:",omitempty"`
 }
+
+type Posed struct{ Service, Mark string }
 
 type Alerts struct {
 	FirstAlert
@@ -45,6 +49,7 @@ type Words struct {
 type Alert struct {
 	Title, Text, Link, Mark string
 	Resolved, Notice        bool
+	Question                bool
 	Count                   int
 }
 
@@ -61,7 +66,7 @@ func (s State) Alerted(service, mark string, notice bool) (open, closed *Item) {
 	}
 	for _, id := range slices.Backward(s.Order) {
 		it := s.Items[id]
-		if !it.AlertOf(service) || it.Trial != nil || it.Alerts.Notice != notice || it.Alerts.Mark != mark {
+		if !it.AlertOf(service) || it.Trial != nil || it.Alerts.Question || it.Alerts.Notice != notice || it.Alerts.Mark != mark {
 			continue
 		}
 		if !it.Ended {
@@ -73,6 +78,8 @@ func (s State) Alerted(service, mark string, notice bool) (open, closed *Item) {
 	}
 	return nil, closed
 }
+
+func (s State) Question(service, mark string) string { return s.Questions[Posed{service, mark}] }
 
 func (it *Item) AlertOf(service string) bool {
 	return it != nil && it.Alerts != nil && it.Raised.By == service
@@ -97,7 +104,12 @@ func sameWords(a, b string) bool { return slices.Equal(strings.Fields(a), string
 
 func (b *Book) Alert(fresh string, a Alert, by Actor) error {
 	return b.record(by, RightAsk, func() (entry, error) {
-		open, closed := b.f.state.Alerted(by.Name, a.Mark, a.Notice)
+		var open, closed *Item
+		if !a.Question {
+			open, closed = b.f.state.Alerted(by.Name, a.Mark, a.Notice)
+		} else if before := b.f.state.Question(by.Name, a.Mark); before != "" {
+			return entry{}, refuse("%s asked this question before, in %s", by.Name, before)
+		}
 		words := alertAdded{a.Count, a.Title, a.Text, a.Link}
 		if a.Resolved {
 			if open == nil {
@@ -115,7 +127,7 @@ func (b *Book) Alert(fresh string, a Alert, by Actor) error {
 		if open != nil {
 			return entry{OpAlertAdded, open.ID, open.Step, words}, nil
 		}
-		first := &FirstAlert{Mark: a.Mark, Notice: a.Notice, Count: a.Count}
+		first := &FirstAlert{Mark: a.Mark, Question: a.Question, Notice: a.Notice, Count: a.Count}
 		if closed != nil {
 			first.Earlier = closed.ID
 		}
@@ -128,6 +140,18 @@ func (it *Item) alerted(v Created, at time.Time) {
 	if v.Alert != nil {
 		it.Alerts = &Alerts{FirstAlert: *v.Alert, Title: v.Title, Text: v.Text, Link: v.Origin.Link, At: at, Last: Words{v.Title, v.Text, v.Origin.Link, at}}
 	}
+}
+
+func (f *folder) posed(it *Item) {
+	if it.Alerts == nil || !it.Alerts.Question {
+		return
+	}
+	all := maps.Clone(f.state.Questions)
+	if all == nil {
+		all = map[Posed]string{}
+	}
+	all[Posed{it.Raised.By, it.Alerts.Mark}] = it.ID
+	f.state.Questions = all
 }
 
 func (f *folder) alerts(e ledger.Event) error {

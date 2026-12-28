@@ -46,6 +46,7 @@ type receipt struct {
 	Wait   int `json:"wait_seconds"`
 	status int
 	header http.Header
+	body   string
 }
 
 func (c *club) calls(method, path, key, body string) (s receipt) {
@@ -69,7 +70,7 @@ func (c *club) calls(method, path, key, body string) (s receipt) {
 	if err := json.Unmarshal(text, &s); err != nil {
 		c.t.Fatalf("%s %s is answered %d %s", method, path, resp.StatusCode, text)
 	}
-	s.status, s.header = resp.StatusCode, resp.Header
+	s.status, s.header, s.body = resp.StatusCode, resp.Header, string(text)
 	return s
 }
 
@@ -96,7 +97,7 @@ func (c *club) carriesOut() {
 	c.t.Helper()
 	n, err := c.at.Beat(c.t.Context(), "north", cloud.Beat{})
 	if err == nil {
-		n, err = c.at.Beat(c.t.Context(), "north", cloud.Beat{Term: n.Term, Acts: true, Clients: true, Members: true, Services: true, Slack: true, GitHub: true, Machines: true, Issues: true})
+		n, err = c.at.Beat(c.t.Context(), "north", cloud.Beat{Term: n.Term, Acts: true, Clients: true, Members: true, Services: true, Questions: true, Slack: true, GitHub: true, Machines: true, Issues: true})
 	}
 	if err != nil {
 		c.t.Fatal(err)
@@ -109,7 +110,7 @@ func (c *club) carriesOut() {
 			err = c.north.book.Member(a.To, staff.Membership{Who: a.About, Role: a.At, Maker: a.Maker, Service: a.Service}, by)
 		case cloud.ActAlert:
 			err = c.north.book.Alert(a.Alert.Fresh, engine.Alert{Title: a.Story.Title, Text: a.Story.Text, Link: a.Story.Link, Mark: a.Alert.Mark,
-				Resolved: a.Alert.Kind == cloud.KindResolved, Notice: a.Alert.Notice, Count: a.Alert.Count}, by)
+				Resolved: a.Alert.Kind == cloud.KindResolved, Question: a.Alert.Kind == cloud.KindQuestion, Notice: a.Alert.Notice, Count: a.Alert.Count}, by)
 		case cloud.ActRequest, cloud.ActIssue:
 			if a.What == cloud.ActIssue {
 				by = engine.Actor{Name: ledger.KindSatelle, Kind: ledger.KindSatelle, Place: cloud.Web, Act: a.ID}
@@ -305,6 +306,7 @@ func TestAPostIsAnsweredWithItsRequestOrWithWhatIsWrong(t *testing.T) {
 		"a long mark":            {with(func(p *cloud.Post) { p.Mark = strings.Repeat("a", 256) }), http.StatusBadRequest, "mark"},
 		"another link":           {with(func(p *cloud.Post) { p.Link = "javascript:alert(1)" }), http.StatusBadRequest, "link"},
 		"resolved with no mark":  {with(func(p *cloud.Post) { p.Kind, p.Mark = cloud.KindResolved, "" }), http.StatusBadRequest, "mark"},
+		"a question of no mark":  {with(func(p *cloud.Post) { p.Kind, p.Mark = cloud.KindQuestion, "" }), http.StatusBadRequest, "mark"},
 		"resolved of no request": {with(func(p *cloud.Post) { p.Kind, p.Mark = cloud.KindResolved, "other" }), http.StatusNotFound, "no request has this mark"},
 		"the longest text":       {with(func(p *cloud.Post) { p.Text = strings.Repeat("a", 100<<10) }), http.StatusOK, ""},
 		"one byte more":          {with(func(p *cloud.Post) { p.Text = strings.Repeat("a", 100<<10+1) }), http.StatusRequestEntityTooLarge, "102400 bytes"},
@@ -320,6 +322,9 @@ func TestAPostIsAnsweredWithItsRequestOrWithWhatIsWrong(t *testing.T) {
 	if page := add("seer"); !strings.Contains(page, "does not give the right ask") {
 		t.Errorf("a service is added with a role that does not let it post:\n%s", page)
 	}
+	asks := full
+	asks.Kind = cloud.KindQuestion
+	asked := c.posted(key, asks)
 	set := *c.north.set()
 	set.Roles = map[string][]string{"patron": {}, "user": {"follow"}, "admin": staff.Rights()}
 	set.Requests = nil
@@ -331,6 +336,12 @@ func TestAPostIsAnsweredWithItsRequestOrWithWhatIsWrong(t *testing.T) {
 	c.north.applies(&set)
 	if s := c.posts(key, full); s.status != http.StatusConflict || !strings.Contains(s.Fault, "names no workflow for requests") {
 		t.Errorf("a factory that takes no requests answers %d %q", s.status, s.Fault)
+	}
+	if s := c.posts(key, asks); s.status != http.StatusOK || s.Request != asked {
+		t.Errorf("a factory that takes no requests answers a question that was asked before %d %+v", s.status, s)
+	}
+	if asks.Mark = "new"; c.posts(key, asks).status != http.StatusConflict {
+		t.Error("a factory that takes no requests takes a new question")
 	}
 }
 
@@ -487,4 +498,113 @@ func TestWhatAServicePostsAboveTheLimitIsCountedInOneRequestAndItIsToldToWait(t 
 	}
 	cloudtest.Exec(t, c.Owner, "UPDATE cloud.acts SET made = made - interval '1 hour'")
 	c.posted(key, fault(24))
+}
+
+func TestAQuestionPostedAgainIsAnsweredWithItsFirstRequest(t *testing.T) {
+	t.Parallel()
+	c := newClub(t, cloudtest.New(t))
+	key, other := c.service("monitor", "user"), c.service("sensor", "user")
+	c.carriesOut()
+	asks := cloud.Post{Title: "Which disk?", Text: "May it be cleared?", Kind: cloud.KindQuestion, Mark: full.Mark}
+	first := c.posted(key, asks)
+	again := func(when string) {
+		t.Helper()
+		before := len(c.north.kept)
+		if got := c.posted(key, asks); got != first {
+			t.Errorf("%s the question is answered with %s, and not with %s", when, got, first)
+		}
+		c.carriesOut()
+		if len(c.north.kept) != before {
+			t.Errorf("%s the question that came again added %d events", when, len(c.north.kept)-before)
+		}
+	}
+	if got := c.posted(key, asks); got != first {
+		t.Errorf("before a machine took it the question is answered with %s, and not with %s", got, first)
+	}
+	before := len(c.north.kept)
+	c.carriesOut()
+	if n := len(c.north.kept) - before; n != 1 {
+		t.Errorf("one question that was posted twice added %d events", n)
+	}
+	again("while its request is open")
+	if s := c.reads(key, first); s.State != "open" || s.Mark != asks.Mark || s.Count != 0 || !s.Last.IsZero() {
+		t.Errorf("the question is read as %+v", s)
+	}
+	alert := c.posted(key, full)
+	if repeated := c.posted(key, full); alert == first || repeated != alert {
+		t.Errorf("the alerts with the mark of the question %s are in %s and %s", first, alert, repeated)
+	}
+	if theirs := c.posted(other, asks); theirs == first || theirs == alert {
+		t.Errorf("the question of another service is in %s", theirs)
+	}
+	c.carriesOut()
+	if s := c.reads(key, alert); s.Count != 2 {
+		t.Errorf("the alert is read as %+v", s)
+	}
+	c.north.must(c.north.book.Move(first, "binned", "", "answered", patron))
+	c.north.send()
+	again("after its end")
+}
+
+func TestAServiceReadsTheAnswersToItsRequestAndNothingElseOfTheFactory(t *testing.T) {
+	t.Parallel()
+	c := newClub(t, cloudtest.New(t))
+	key, other := c.service("monitor", "user"), c.service("sensor", "user")
+	id := c.posted(key, cloud.Post{Title: "Which disk?", Text: "May it be cleared?", Kind: cloud.KindQuestion, Mark: "disk"})
+	c.carriesOut()
+	if s := c.reads(key, id); s.status != http.StatusOK || len(s.Messages) != 0 {
+		t.Errorf("before an answer the service reads %d %s", s.status, s.body)
+	}
+	ann := engine.Actor{Name: "ann", Kind: ledger.KindPerson, Roles: []string{engine.Orchestrator}}
+	conductor := engine.Actor{Name: "conductor", Kind: ledger.KindAgent, Roles: []string{engine.Orchestrator}}
+	writes := func(text string, by engine.Actor) {
+		t.Helper()
+		_, err := c.north.book.WriteMessage(id, text, by)
+		c.north.must(err)
+	}
+	tells := func(text string, by engine.Actor) {
+		t.Helper()
+		_, err := c.north.book.Tell(id, text, by)
+		c.north.must(err)
+	}
+	writes("The one in the hall.\nClear it.", ann)
+	tells("hidden: be quick", ann)
+	tells("hidden: look at the lamp", conductor)
+	c.north.must(c.north.book.Move(id, "binned", "", "hidden: it was answered", patron))
+	writes("And the red one.", conductor)
+	_, err := c.north.book.ReceiveMessage(id, engine.Message{From: "eve", To: "north", Way: "chat", WayID: "1", Text: "hidden: hello"}, machine)
+	c.north.must(err)
+	writes("hidden: hello eve", ann)
+	c.north.send()
+
+	var want []pages.Answered
+	c.north.book.View(func(_ engine.Applied, state engine.State) {
+		for _, m := range state.Items[id].Messages[:2] {
+			want = append(want, pages.Answered{Text: m.Text, At: m.At.UTC()})
+		}
+	})
+	s := c.reads(key, id)
+	if s.status != http.StatusOK || s.State != "ended" || !slices.Equal(s.Messages, want) || want[0].Text != "The one in the hall.\nClear it." || want[1].Text != "And the red one." {
+		t.Errorf("the service reads %d %s, and not the messages %+v", s.status, s.body, want)
+	}
+	for _, e := range c.north.kept {
+		for _, name := range []string{e.Actor, e.Host} {
+			if name != "" && name != "monitor" && strings.Contains(s.body, name) {
+				t.Errorf("the service reads the name %q in %s", name, s.body)
+			}
+		}
+	}
+	for _, not := range []string{"hidden", "eve"} {
+		if strings.Contains(s.body, not) {
+			t.Errorf("the service reads %q in %s", not, s.body)
+		}
+	}
+	none := c.reads(other, "sto_none")
+	if s := c.reads(other, id); s.status != http.StatusNotFound || s.body != none.body {
+		t.Errorf("another service reads %d %s", s.status, s.body)
+	}
+	c.gives(url.Values{"do": {"out"}, "name": {"monitor"}})
+	if s := c.reads(key, id); s.status != http.StatusUnauthorized || len(s.Messages) != 0 {
+		t.Errorf("a service that was taken out reads %d %s", s.status, s.body)
+	}
 }

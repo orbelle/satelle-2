@@ -1762,6 +1762,10 @@ satelle message receive sto_1 --way mail --id "<43@mail.example.com>" --from eve
 - A message goes to whoever wrote the last one that came in, by the same way. When none
   came in, it goes to the `source_name` of the item, by its `source`. An item that lacks one
   of the two, and to which no message came in, declines it and says so.
+- For a request that a [service raised with its key](#connect-a-monitoring-service), and to which
+  no message came in, the message goes to that service, by the way `service`. The service
+  [reads it](#ask-a-question-and-read-the-answer) with its key, also after the request has ended.
+  Nothing carries it, so it stays at `waits`.
 - `WAY` is a word of your choice, such as `mail`. The one that brings a message in uses the
   same word as the one that carries the answers.
 - For a request that was raised [in Slack](#ask-a-factory-in-slack) the server brings the messages
@@ -2992,7 +2996,8 @@ often it is told how long to wait.
 ## Connect a monitoring service
 
 A service that watches your systems can put its alerts into the inbox of a factory by
-itself. It is a member that can only post and read what became of its own posts. The
+itself. It is a member that can only post, and read what became of its own posts and what
+the factory wrote to it there. The
 factory must take requests, see "The inbox of a factory" in
 [The files of a factory](SUBSTRATE.md). It needs a role with `ask` and `follow` only when it
 describes roles at all. In a factory without roles a service has none: it can raise requests
@@ -3036,8 +3041,8 @@ The answer names the request:
 |---|---|
 | `title` | One line, at most 255 bytes. |
 | `text` | Plain text in UTF-8, at most 100 KB. |
-| `kind` | `alert`, or `resolved` when the fault is over. Without it, `alert`. |
-| `mark` | What the service calls this fault, at most 255 bytes. The same fault always has the same mark. May be left out. |
+| `kind` | `alert`, `resolved` when the fault is over, or `question`, see [Ask a question and read the answer](#ask-a-question-and-read-the-answer). Without it, `alert`. |
+| `mark` | What the service calls this fault, at most 255 bytes. The same fault always has the same mark. May be left out of an alert. |
 | `link` | The address of the alert at the service, with `https://` or `http://`. May be left out. |
 
 - An alert with the mark of an open request is added to it, with the time, and counted.
@@ -3071,6 +3076,54 @@ curl --silent --show-error --header @alert.key SERVER/v1/requests/sto_1a2b3c4d
 `state` is `waits for a machine`, `open`, `ended`, or `refused` with a `reason`. If the
 request ended just as an alert came in, the prime puts the alert into a new one. Asked for
 the ID that the post was answered with, the server then names the new one.
+
+### Ask a question and read the answer
+
+A service, such as the orchestrator of another factory, asks this factory something with the
+same key and the kind `question`. A question needs a mark:
+
+```sh
+curl --silent --show-error --header @alert.key --json '{
+  "title": "Which version of the API do you keep?",
+  "text": "We build on it and want to know until when version 1 stays.",
+  "kind": "question",
+  "mark": "api-version-1"
+}' SERVER/v1/requests
+```
+
+The answer names the request, as for an alert. `satelle story show` and the page of the request
+say that it is a question.
+
+- The same mark always gives the ID of the first request, open or ended. Nothing is started or
+  added, so a question can be sent again when it is not sure that it arrived. Another question
+  needs another mark.
+- A question and an alert with the same mark are two requests.
+- Update the server and every machine of the factory first. The server keeps a question back
+  from a prime with an older satelle, and it waits until a newer one leads.
+
+The factory answers with `satelle message write`, or on the page of the request under Write to
+whoever asked, see [Write with whoever asked](#write-with-whoever-asked):
+
+```sh
+satelle message write sto_7c8d9e0f "Version 1 stays until the end of the year."
+```
+
+The service reads the answer at the request:
+
+```sh
+curl --silent --show-error --header @alert.key SERVER/v1/requests/sto_7c8d9e0f
+```
+
+```json
+{"request":"sto_7c8d9e0f","state":"open","step":"inbox","asked":"2026-05-04T09:00:00Z","moved":"2026-05-04T09:00:00Z","mark":"api-version-1","messages":[{"text":"Version 1 stays until the end of the year.","at":"2026-05-04T09:20:00Z"}]}
+```
+
+- `messages` holds each message that the factory wrote to the service, in order, also after the
+  request has ended. Without one it is left out. Nothing is sent to the service: it asks again
+  until the answer is there. An alert is answered in the same way.
+- It does not say who wrote a message, and holds no note and no message to the orchestrator. The
+  text is given as it was written, so a name in it is read too.
+- No other service reads it, and neither does one that was taken out.
 
 ### When a post is not taken
 
@@ -3368,7 +3421,7 @@ holds one test for each of these paths and no other:
 10. A step asks for a decision, a person takes it on the web, and the story goes on with it.
 11. A factory does its recurring work on each machine, and a person sees it, starts it and puts it on hold.
 12. A person who is invited to a factory joins it, raises a request on the page and one with an AI client, follows only their own, and is taken out.
-13. A monitoring service that is added to a factory puts its alert into the inbox, a repeat is counted there, also after the factory gave up its roles, and it is taken out.
+13. A monitoring service that is added to a factory puts its alert into the inbox, a repeat is counted there, also after the factory gave up its roles, it asks a question and reads the answer, and it is taken out.
 14. A member talks a request through with the agent, changes the draft, and somebody else raises the story, which gets done.
 15. A developer hands in a commit of a fork, and sees on its request what became of it.
 16. A sender who is a member writes to a factory by mail, is answered, writes again, and the page of the request shows the exchange.
