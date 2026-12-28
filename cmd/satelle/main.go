@@ -381,7 +381,7 @@ func heard(ctx context.Context, name string, args []string) (done func()) {
 		return func() {}
 	}
 	serves := name == "serve" || name == "service run" || name == "worker" && slices.Contains(args, "--start")
-	done, err = host.HearSession(ctx, dir, form(), serves)
+	done, err = host.HearSession(ctx, dir, serves)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "satelle: that this session is there cannot be written:", host.Veiled(err))
 	}

@@ -464,12 +464,8 @@ func (b *Book) brief() (*folder, error) {
 	}
 	f, err := unshelve(b.shelf)
 	for _, e := range b.later {
-		switch {
-		case err != nil:
-		case e.Operation == OpApplied:
-			err = with(e, func(v appliedEvent) { f.applied.puts(v) })
-		case strings.HasPrefix(e.Operation, "member."):
-			err = f.member(e)
+		if err == nil {
+			err = f.ruled(e)
 		}
 	}
 	if err != nil {
@@ -478,6 +474,26 @@ func (b *Book) brief() (*folder, error) {
 	}
 	b.short = f
 	return f, nil
+}
+
+func (f *folder) ruled(e ledger.Event) error {
+	switch {
+	case e.Operation == OpApplied:
+		return with(e, func(v appliedEvent) { f.applied.puts(v) })
+	case strings.HasPrefix(e.Operation, "member."):
+		return f.member(e)
+	}
+	return nil
+}
+
+func AppliedBy(events ...ledger.Event) (Applied, error) {
+	f := newFolder()
+	for _, e := range events {
+		if err := f.ruled(e); err != nil {
+			return Applied{}, err
+		}
+	}
+	return f.applied, nil
 }
 
 func (b *Book) Applied() (Applied, error) {

@@ -149,7 +149,7 @@ func (f *Factory) caller() (Caller, error) {
 	proven := run != ""
 	switch {
 	case err != nil:
-		return Caller{}, fmt.Errorf("who asks for this cannot be told: %w", err)
+		return Caller{}, untold(err)
 	case inside == ofScript || inside == ofGate:
 		return Caller{Actor: satelle, Inside: inside, Item: item, OfTrial: f.trialOf(item) != "", Proven: proven, run: run}, nil
 	case inside != "":
@@ -160,6 +160,23 @@ func (f *Factory) caller() (Caller, error) {
 		}
 		return Caller{Actor: engine.Actor{Name: ofAgent, Kind: ledger.KindAgent}, Inside: inside, Item: item, OfTrial: f.trialOf(item) != "", Proven: proven, run: run}, nil
 	}
+	return f.outside()
+}
+
+func untold(err error) error { return fmt.Errorf("who asks for this cannot be told: %w", err) }
+
+func (f *Factory) whoReads() (Caller, error) {
+	inside, _, _, err := f.inside()
+	if err != nil {
+		return Caller{}, untold(err)
+	}
+	if inside != "" {
+		return Caller{Inside: inside}, nil
+	}
+	return f.outside()
+}
+
+func (f *Factory) outside() (Caller, error) {
 	if program := agentAround(); program != "" {
 		return Caller{Actor: engine.Actor{Name: program, Kind: ledger.KindAgent, Roles: []string{engine.Orchestrator}}}, nil
 	}

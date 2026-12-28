@@ -3,7 +3,10 @@ package host
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"os"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -160,4 +163,71 @@ func TestAStreamSaysWhichMachineStoppedServingAlsoAfterARestart(t *testing.T) {
 		t.Errorf("when all serve again it says %+v", l)
 	}
 	end()
+}
+
+func TestAQuestionThatNeedsNoStateIsAnsweredAlikeWhateverBecameOfTheKeptState(t *testing.T) {
+	t.Parallel()
+	w := newKept(t)
+	must(t, w.setJoined(func(*joined) *joined {
+		return &joined{Server: "http://127.0.0.1:1", Name: "trial", Hosts: []cloud.Host{{ID: 1, Machine: "desk", This: true, Serves: true}, {ID: 2, Machine: "nut"}}}
+	}))
+	kept := func() (all [2]string) {
+		for i, end := range []string{"", "-wal"} {
+			data, err := os.ReadFile(w.runtime(stateFile + end))
+			if err != nil && !errors.Is(err, os.ErrNotExist) {
+				t.Fatal(err)
+			}
+			all[i] = fmt.Sprint(err == nil, string(data))
+		}
+		return all
+	}
+	last := func(l toldLine) (m query.Mark) {
+		t.Helper()
+		must(t, json.Unmarshal(l.Last, &m))
+		if m.At.IsZero() || m.Event == 0 || m.Hash == "" {
+			t.Errorf("the last is %+v", m)
+		}
+		m.At = time.Time{}
+		return m
+	}
+	const give = `"give":["at","actor","actor_kind","did","item","step","reason","evidence"]`
+	for _, c := range append(w.damages(), damage{"it can be used", func() {}}) {
+		c.does()
+		before := kept()
+		end, err := w.store.last()
+		must(t, err)
+		for _, q := range []struct {
+			parts string
+			rows  int
+		}{
+			{fmt.Sprintf(`"events":{"where":{"id":{"min":%d}},%s}`, end-2, give), 3},
+			{fmt.Sprintf(`"events":{"where":{"id":{"min":%d}},%s}`, end+1, give), 0},
+			{`"events":{"where":{"id":{"min":2}},"order":["-id"],"most":2,` + give + `}`, 2},
+			{`"events":{"where":{"id":{"min":2},"item":"sto_over","did":"created"},` + give + `}`, 1},
+			{fmt.Sprintf(`"machines":{},"events":{"where":{"id":[2,%d]},%s}`, end, give), 2},
+		} {
+			got := w.queries(nil, Going{}, q.parts)
+			if kept() != before {
+				t.Fatalf("when %s, %s changes what is kept", c.when, q.parts)
+			}
+			if len(got) != 1 || len(got[0].Parts["events"].Rows) != q.rows || !got[0].Parts["events"].Whole || last(got[0]).Event != end {
+				t.Fatalf("when %s, %s gets %+v", c.when, q.parts, got)
+			}
+			if c.when != "it can be used" {
+				continue
+			}
+			want := w.queries(nil, Going{}, q.parts+`,"stories":{}`)[0]
+			delete(want.Parts, "stories")
+			if !reflect.DeepEqual(got[0].Parts, want.Parts) || last(got[0]) != last(want) {
+				t.Errorf("%s gets\n%+v\nand with the state\n%+v", q.parts, got[0], want)
+			}
+			before = kept()
+		}
+		damaged := w.queries(nil, Going{}, fmt.Sprintf(`"machines":{},"events":{"where":{"id":{"min":2}},%s}`, give))[0]
+		usable := w.queries(nil, Going{}, fmt.Sprintf(`"machines":{},"stories":{},"events":{"where":{"id":{"min":2}},%s}`, give))[0]
+		delete(usable.Parts, "stories")
+		if !reflect.DeepEqual(damaged.Parts, usable.Parts) || last(damaged) != last(usable) {
+			t.Errorf("when %s, it gets\n%+v\nand with the state\n%+v", c.when, damaged, usable)
+		}
+	}
 }

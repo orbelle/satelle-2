@@ -15,7 +15,7 @@ func (r *rights) all(applied engine.Applied) (bool, error) {
 		return true, nil
 	}
 	if r.by == nil {
-		by, err := r.f.caller()
+		by, err := r.f.whoReads()
 		if err != nil {
 			return false, err
 		}

@@ -35,7 +35,7 @@ func (w *trial) countsEvents() {
 	w.t.Helper()
 	rows, err := w.store.db.Query("SELECT name, sql FROM sqlite_schema WHERE type = 'index' AND tbl_name = 'events' AND sql IS NOT NULL")
 	must(w.t, err)
-	var change []string
+	var change, counts []string
 	for rows.Next() {
 		var name, made string
 		must(w.t, rows.Scan(&name, &made))
@@ -43,13 +43,10 @@ func (w *trial) countsEvents() {
 		if counted == strings.Replace(made, "ON events", "ON kept", 1) {
 			w.t.Fatalf("the reads through %s are not counted: %s", name, made)
 		}
-		change = append(change, "DROP INDEX "+name, counted)
+		change, counts = append(change, "DROP INDEX "+name), append(counts, counted)
 	}
 	must(w.t, rows.Err())
-	change = slices.Insert(change, len(change)/2, "ALTER TABLE events RENAME TO kept")
-	if len(change) > 3 {
-		w.t.Fatalf("the ledger has more than one index: %q", change)
-	}
+	change = append(append(change, "ALTER TABLE events RENAME TO kept"), counts...)
 	for _, do := range append(change, "CREATE VIEW events AS SELECT sequence, counted(event) AS event FROM kept",
 		"CREATE TRIGGER passed_on INSTEAD OF INSERT ON events BEGIN INSERT INTO kept VALUES (new.sequence, new.event); END") {
 		_, err := w.store.db.Exec(do)

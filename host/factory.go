@@ -346,6 +346,10 @@ func (f *Factory) source() (string, error) {
 	if err != nil {
 		return "", err
 	}
+	return sourceOf(applied)
+}
+
+func sourceOf(applied engine.Applied) (string, error) {
 	if set := applied.Sets[applied.Current]; set != nil && set.Source != "" {
 		return set.Source, nil
 	}
