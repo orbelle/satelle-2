@@ -684,6 +684,27 @@ func eachEvent(f *Facts, look looking) error {
 	return f.Events(look.ask.span(), see)
 }
 
+func (q *Question) NeedsState() bool {
+	return q.After != nil || slices.ContainsFunc(q.asks, ask.needsState)
+}
+
+func (a ask) needsState() bool {
+	switch a.part.name {
+	case "machines":
+		return false
+	case "events":
+	default:
+		return true
+	}
+	named := func(field int) bool { return a.part.fields[field].name == "machine" }
+	return slices.ContainsFunc(a.give, named) ||
+		slices.ContainsFunc(a.where, func(c condition) bool { return named(c.field) }) ||
+		slices.ContainsFunc(a.order, func(s sorting) bool { return named(s.field) }) ||
+		!slices.ContainsFunc(a.where, func(c condition) bool {
+			return a.part.fields[c.field].name == "id" && (c.min != nil || len(c.one) != 0)
+		})
+}
+
 func (a ask) span() ledger.Span {
 	s := ledger.Span{Newest: a.newest()}
 	least, most := int64(0), int64(math.MaxInt64)

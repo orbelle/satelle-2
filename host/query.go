@@ -1,6 +1,7 @@
 package host
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -53,6 +54,9 @@ type inquiry struct {
 }
 
 func Query(ctx context.Context, root string, by *Opener, question *query.Question, goes Going, tell func([]byte) error) error {
+	if !question.NeedsState() && !goes.Follow && goes.Wait == nil {
+		return fromLedger(root, question, tell)
+	}
 	began := time.Now()
 	f, err := Read(root, by)
 	if err != nil {
@@ -116,6 +120,68 @@ func Query(ctx context.Context, root string, by *Opener, question *query.Questio
 			return err
 		}
 	}
+}
+
+func withoutState(root string) (f *Factory, last ledger.Event, applied engine.Applied, err error) {
+	f, err = open(root, func(f *Factory, _ string) error {
+		newest, err := f.store.newest(1)
+		if err != nil {
+			return err
+		}
+		if len(newest) == 0 {
+			return errNothingApplied
+		}
+		last = newest[0]
+		if applied, err = f.store.applied(last.Sequence); err == nil {
+			_, err = sourceOf(applied)
+		}
+		return err
+	})
+	return f, last, applied, err
+}
+
+func fromLedger(root string, question *query.Question, tell func([]byte) error) error {
+	f, last, applied, err := withoutState(root)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	q := &inquiry{f: f, store: &bounded{Store: f.store, to: last.Sequence}, rights: rights{f: f}, telling: question.Tell(), tell: tell}
+	if err := q.meets(); err != nil {
+		return err
+	}
+	all, err := q.rights.all(applied)
+	if err != nil {
+		return err
+	}
+	reads := func(string) error { return nil }
+	var fault error
+	if !all {
+		beside, err := openStore(f.runtime("ledger.db"), "ro")
+		if err != nil {
+			return err
+		}
+		defer beside.Close()
+		known := map[string]error{}
+		reads = func(item string) error {
+			if may, ok := known[item]; ok {
+				return may
+			}
+			raised, found, err := beside.raised(item)
+			if err != nil {
+				fault = err
+				return err
+			}
+			known[item] = q.rights.may(applied, raised, found)
+			return known[item]
+		}
+	}
+	q.facts = query.Facts{Event: last.Sequence, Hash: last.Hash, At: time.Now(), Applied: applied, Hosts: q.hosts, Events: q.events, Reads: reads}
+	line, err := q.telling.Whole(&q.facts)
+	if err = cmp.Or(fault, err); err != nil {
+		return err
+	}
+	return q.says(line)
 }
 
 func (f *Factory) readTo() (uint64, error) {

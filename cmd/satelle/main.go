@@ -320,7 +320,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		}
 		return c.screen(root)
 	}
-	words, name := args, args[0]
+	name := args[0]
 	args = args[1:]
 	if name == host.FindsFiles {
 		return host.Files(out, args)
@@ -332,8 +332,8 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		return host.GitCredential(ctx, args, os.Stdin, out)
 	}
 	name, args = resolved(name, args)
-	c.opener = opener(words)
-	defer heard(ctx, name, args, c.opener)()
+	c.opener = opener(name, args)
+	defer heard(ctx, name, args)()
 	if do, ok := anywhere[name]; ok {
 		c.args = args
 		return do(c)
@@ -394,13 +394,13 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 
 func warned(s string) { fmt.Fprintln(os.Stderr, "satelle:", s) }
 
-func heard(ctx context.Context, name string, args []string, by *host.Opener) (done func()) {
+func heard(ctx context.Context, name string, args []string) (done func()) {
 	dir, err := os.Getwd()
 	if err != nil {
 		return func() {}
 	}
 	serves := name == "serve" || name == "service run" || name == "worker" && slices.Contains(args, "--start")
-	done, err = host.HearSession(ctx, dir, by, serves)
+	done, err = host.HearSession(ctx, dir, serves)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "satelle: that this session is there cannot be written:", host.Veiled(err))
 	}
@@ -429,13 +429,9 @@ func known(words []string) bool {
 	return first || second || third || name == host.FindsFiles || name == host.JudgesCommand || name == host.GivesGit
 }
 
-func opener(words []string) *host.Opener {
-	name, args := resolved(words[0], words[1:])
-	switch {
-	case slices.Contains(wholeLedger, name), slices.Contains([]string{"service run", "worker", "brief"}, name), name == "query" && slices.Contains(args, "--follow"):
+func opener(name string, args []string) *host.Opener {
+	if name == "query" && slices.Contains(args, "--follow") {
 		name = ""
-	case !known(words):
-		name = "with an unknown command"
 	}
 	return &host.Opener{Command: name, Form: form()}
 }

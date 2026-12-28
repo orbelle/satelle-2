@@ -4,6 +4,8 @@ package main
 
 import (
 	"bytes"
+	"database/sql"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -210,4 +212,44 @@ func TestEachChangeOfALedgerOf80000EventsCostsAboutAsMuchAsStatus(t *testing.T) 
 			t.Errorf("%s takes %s of the processor, and status %s", of.name, of.took, took)
 		}
 	}
+}
+
+func TestAQuestionThatNeedsNoStateTakesLessThan200MBForALedgerOf100000EventsWithoutAKeptState(t *testing.T) {
+	const events, size, most, rows = 100_000, 285 << 20, 200_000_000 / 1024, 100
+	w := newNoted(t)
+	w.grow(func(g *grown, _ *engine.Book) {
+		g.adds(events-len(g.events), "host.checked", "", "", strings.Repeat("x", 3000))
+	})
+	info, err := os.Stat(w.path("runtime/ledger.db"))
+	w.must(err)
+	if info.Size() < size {
+		t.Fatalf("the ledger has only %d bytes", info.Size())
+	}
+	asks := func(t *testing.T, form string) {
+		for _, env := range [][]string{w.env, w.asSession().env} {
+			peak, took, out := w.costs(env, "query", fromEvent(events-rows+1))
+			t.Logf("a peak of %d kB in %s of the processor, on a ledger of %d bytes", peak, took, info.Size())
+			if got := w.answered(out); len(got.Parts["events"].Rows) != rows || got.event(t) != events {
+				t.Errorf("it gets %d rows as of event %d", len(got.Parts["events"].Rows), got.event(t))
+			}
+			if peak >= most {
+				t.Errorf("it takes %d kB of memory", peak)
+			}
+		}
+		if now := w.keptForm(); now != form {
+			t.Errorf("the state is made again, by %q", now)
+		}
+	}
+	t.Run("state.db is missing", func(t *testing.T) {
+		w.losesItsState()
+		db, err := sql.Open("sqlite", "file:"+w.path("runtime/ledger.db"))
+		w.must(err)
+		_, err = db.Exec("DROP INDEX IF EXISTS events_operation")
+		w.must(errors.Join(err, db.Close()))
+		asks(t, "")
+	})
+	t.Run("state.db has another form", func(t *testing.T) {
+		w.keepsAnotherForm()
+		asks(t, "another")
+	})
 }
