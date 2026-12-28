@@ -5,6 +5,7 @@ package main
 import (
 	"bytes"
 	"fmt"
+	"io"
 	"os"
 	"regexp"
 	"slices"
@@ -94,10 +95,17 @@ func TestAnIdleStreamTakesNoProcessorTimeAndServeNoMoreForTenThanForOne(t *testi
 
 func (w *world) costs(env []string, args ...string) (peak int, took time.Duration, out string) {
 	w.t.Helper()
+	var said bytes.Buffer
+	peak, took = w.costsInto(&said, env, args...)
+	return peak, took, strings.TrimSpace(said.String())
+}
+
+func (w *world) costsInto(out io.Writer, env []string, args ...string) (peak int, took time.Duration) {
+	w.t.Helper()
 	cmd := w.command(args...)
 	cmd.Env = env
-	var said, fault bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &said, &fault
+	var fault bytes.Buffer
+	cmd.Stdout, cmd.Stderr = out, &fault
 	w.must(cmd.Start())
 	ended := make(chan error, 1)
 	go func() { ended <- cmd.Wait() }()
@@ -105,9 +113,9 @@ func (w *world) costs(env []string, args ...string) (peak int, took time.Duratio
 		select {
 		case err := <-ended:
 			if err != nil || peak == 0 {
-				w.t.Fatalf("%v: %v, with a peak of %d kB\n%s%s", args, err, peak, said.String(), fault.String())
+				w.t.Fatalf("%v: %v, with a peak of %d kB\n%s", args, err, peak, fault.String())
 			}
-			return peak, cmd.ProcessState.UserTime() + cmd.ProcessState.SystemTime(), strings.TrimSpace(said.String())
+			return peak, cmd.ProcessState.UserTime() + cmd.ProcessState.SystemTime()
 		default:
 		}
 		data, _ := os.ReadFile(file)
@@ -123,6 +131,31 @@ func (w *world) costs(env []string, args ...string) (peak int, took time.Duratio
 }
 
 var peakMemory = regexp.MustCompile(`(?m)^VmHWM:\s+(\d+) kB$`)
+
+type counter int
+
+func (c *counter) Write(data []byte) (int, error) {
+	*c += counter(len(data))
+	return len(data), nil
+}
+
+func TestTheWholeLogAsJSONTakesLessThan100MBForALedgerOf174000Events(t *testing.T) {
+	const events, size, most = 174_000, 514 << 20, 100_000_000 / 1024
+	w := newNoted(t)
+	w.grow(func(g *grown, _ *engine.Book) {
+		g.adds(events-len(g.events), "host.checked", "", "", strings.Repeat("x", 3000))
+	})
+	w.ok("status")
+	var printed counter
+	peak, took := w.costsInto(&printed, w.env, "log", "--json")
+	t.Logf("log --json printed %d bytes with a peak of %d kB in %s of the processor", printed, peak, took)
+	if printed < size {
+		t.Errorf("log --json printed only %d bytes", printed)
+	}
+	if peak >= most {
+		t.Errorf("log --json takes %d kB of memory", peak)
+	}
+}
 
 func TestEachChangeOfALedgerOf80000EventsCostsAboutAsMuchAsStatus(t *testing.T) {
 	const events, size = 80_000, 230 << 20

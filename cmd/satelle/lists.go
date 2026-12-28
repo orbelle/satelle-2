@@ -1342,12 +1342,34 @@ func (e entry) who() string {
 	return engine.As(e.Actor, said.ByRole)
 }
 
+func entryOf(e ledger.Event) entry {
+	return entry{e.Sequence, e.At, e.Actor, e.ActorKind, strings.TrimPrefix(e.Operation, "engine."), e.Subject, e.Station, json.RawMessage(e.Evidence)}
+}
+
 func entries(events []ledger.Event) []entry {
 	out := []entry{}
 	for _, e := range events {
-		out = append(out, entry{e.Sequence, e.At, e.Actor, e.ActorKind, strings.TrimPrefix(e.Operation, "engine."), e.Subject, e.Station, json.RawMessage(e.Evidence)})
+		out = append(out, entryOf(e))
 	}
 	return out
+}
+
+func (c call) logAll(f *host.Factory) error {
+	before, end := "[\n  ", "[]\n"
+	err := f.EachEvent(func(e ledger.Event) error {
+		text, err := json.MarshalIndent(entryOf(e), "  ", "  ")
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintf(c.out, "%s%s", before, text)
+		before, end = ",\n  ", "\n]\n"
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprint(c.out, end)
+	return err
 }
 
 func (c call) log(f *host.Factory) error {
@@ -1357,6 +1379,9 @@ func (c call) log(f *host.Factory) error {
 	}
 	if err := mayRead(f, id); err != nil {
 		return err
+	}
+	if id == "" && c.json {
+		return c.logAll(f)
 	}
 	events, err := f.Log(id)
 	if err != nil {
