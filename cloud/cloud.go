@@ -583,6 +583,11 @@ func (h Host) CanRun() []string {
 	return offer.CanRun
 }
 
+func (h Host) LastResort() bool {
+	roles := h.CanRun()
+	return len(roles) != 0 && !slices.Contains(roles, staff.Orchestrator)
+}
+
 func (h Host) Full() string { return h.can().Full }
 
 type Room struct {

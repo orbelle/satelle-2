@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -52,6 +53,7 @@ type factory struct {
 	term    uint64
 	prime   int64
 	holder  int64
+	last    bool
 	until   time.Time
 	grace   time.Time
 	seen    time.Time
@@ -63,7 +65,7 @@ type factory struct {
 const holds = "SELECT pg_advisory_xact_lock($1)"
 
 var stands = `SELECT clock_timestamp(), coalesce(h.does, ''), h.removed IS NOT NULL, coalesce(e.sequence, 0), coalesce(e.hash, ''),
-	coalesce(p.term, 0), coalesce(p.host, 0), coalesce(p.until, 'epoch'), coalesce(l.grace, 'epoch'), coalesce(c.account, 0), ` + reachOf(calledMaker) + `
+	coalesce(p.term, 0), coalesce(p.host, 0), coalesce(p.until, 'epoch'), coalesce(l.grace, 'epoch'), coalesce(c.account, 0), jsonb_build_object('can_run', l.offer->'can_run'), ` + reachOf(calledMaker) + `
 	` + `FROM cloud.factories f LEFT JOIN cloud.described d ON d.factory = f.id LEFT JOIN cloud.hosts h ON h.factory = f.id AND h.host = $2
 	LEFT JOIN cloud.primes p ON p.factory = f.id LEFT JOIN cloud.hosts l ON l.factory = f.id AND l.host = p.host LEFT JOIN cloud.credentials c ON c.id = l.host AND l.removed IS NULL
 	LEFT JOIN LATERAL (SELECT sequence, hash FROM cloud.events WHERE factory = f.id ORDER BY sequence DESC LIMIT 1) e ON true WHERE f.id = $1`
@@ -74,9 +76,11 @@ func (f *factory) begin(ctx context.Context, reads func(f *factory, in *pgx.Batc
 	in.Queue(holds, f.id)
 	in.Queue(stands, f.id, f.who.Host).QueryRow(func(row pgx.Row) error {
 		var chose string
-		if err := row.Scan(&f.now, &chose, &f.removed, &f.head.Sequence, &f.head.Hash, &f.term, &f.prime, &f.until, &f.grace, &f.holder, &f.of); err != nil {
+		var prime cloud.Host
+		if err := row.Scan(&f.now, &chose, &f.removed, &f.head.Sequence, &f.head.Hash, &f.term, &f.prime, &f.until, &f.grace, &f.holder, &prime.Offer, &f.of); err != nil {
 			return missing(err)
 		}
+		f.last = f.holder != 0 && prime.LastResort()
 		a, ok := f.of.access(f.who.Account)
 		if !ok || len(a.Rights) == 0 {
 			return cloud.ErrNotFound
@@ -233,6 +237,7 @@ type serving struct {
 	chose   string
 	left    bool
 	chosen  bool
+	last    bool
 }
 
 func (s *serving) may(rights []string) {
@@ -254,6 +259,9 @@ func (f *factory) rightsOf(account int64) []string {
 }
 
 func (s *serving) before(o *serving) bool {
+	if s.last != o.last {
+		return o.last
+	}
 	if s.chosen != o.chosen {
 		return s.chosen
 	}
@@ -279,6 +287,14 @@ func (f *factory) choice() {
 		f.all[i].chosen = false
 	}
 	f.out.Queue(endChoice, f.id)
+}
+
+func (f *factory) passed() bool {
+	last := f.last
+	if i := slices.IndexFunc(f.all, func(s serving) bool { return s.ID == f.prime }); i >= 0 {
+		last = f.all[i].last
+	}
+	return last && slices.ContainsFunc(f.all, func(s serving) bool { return s.Leads() && s.serves.After(f.now) && !s.last })
 }
 
 const (
@@ -346,6 +362,7 @@ func (f *factory) beat(ctx context.Context, b cloud.Beat) (n cloud.Naming, err e
 		f.release()
 	}
 	f.choice()
+	passed := f.passed()
 	all, left := make([]*serving, 0, len(f.all)), []*serving(nil)
 	for i := range f.all {
 		switch s := &f.all[i]; {
@@ -363,7 +380,7 @@ func (f *factory) beat(ctx context.Context, b cloud.Beat) (n cloud.Naming, err e
 		if f.prime == f.who.Host {
 			f.release()
 		}
-	case f.spared():
+	case f.spared() && !passed:
 		if f.prime == f.who.Host {
 			f.name(b.Grace != nil)
 		}
@@ -468,6 +485,8 @@ func (h *Hub) Lead(ctx context.Context, who Machine, name string, l cloud.Lead) 
 		switch {
 		case i < 0:
 			return cloud.Refuse(http.StatusConflict, "%s is not in this factory", called)
+		case found[i].LastResort():
+			return cloud.Refuse(http.StatusConflict, "%s cannot lead: it was started with the roles %s, and %s is not among them", called, strings.Join(found[i].CanRun(), ", "), staff.Orchestrator)
 		case found[i].HandedBack:
 			return cloud.Refuse(http.StatusConflict, "%s handed the role back, and satelle join --as lead, run there, ends that", called)
 		case !found[i].Leads():
@@ -544,6 +563,7 @@ type told struct {
 	agents  []cloud.Agent
 	offer   json.RawMessage
 	heard   time.Time
+	last    bool
 	text    []byte
 }
 
@@ -562,11 +582,12 @@ func eachServing(rows pgx.Rows, this int64, known map[int64]told, each func(s se
 		}
 		s.This, s.Version, s.Aside, s.Agents, s.Offer = s.ID == this, t.version, t.aside, t.agents, t.offer
 		if sum != nil {
-			t.heard = s.SessionHeard()
+			t.heard, t.last = s.SessionHeard(), s.LastResort()
 			if t.text, err = s.Told(); err != nil {
 				return err
 			}
 		}
+		s.last = t.last
 		each(s, t)
 		return nil
 	})
