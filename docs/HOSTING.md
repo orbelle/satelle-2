@@ -167,7 +167,9 @@ To update, do steps 1 and 2 again, take the old container away with `docker stop
   refused. The provider of the sign-in must let invited people sign up, and must say that
   their address is confirmed. Only the owner makes factories.
 - While a second service, `satelle-hub`, still runs, update it before anybody is invited: an
-  older one does not judge the rights of members.
+  older one does not judge the rights of members. Update it too before a factory allows
+  [keys for work without a confirmation](RUN.md#keys-for-work-without-a-confirmation): an older one does not note that
+  it saw a machine of such a key, and does not refuse a key that has ended.
 
 ## The public pages
 

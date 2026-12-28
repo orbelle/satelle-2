@@ -326,9 +326,9 @@ func TestMembersOffersOnlyServicesWhereNoRoleIsDescribed(t *testing.T) {
 		}
 		return texts
 	}
-	w.same("a server without mail", offered(), "Name that the others see Add the service")
+	w.same("a server without mail", offered(), "Name that the others see Add the service", "Allow without a confirmation")
 	w.source.crew.Mail = true
-	w.same("a server with mail", offered(), "Name that the others see Add the service", "Address Name that the others see Register")
+	w.same("a server with mail", offered(), "Name that the others see Add the service", "Address Name that the others see Register", "Allow without a confirmation")
 	adds := w.form(membersAt, "Add the service")
 	if got := w.post(adds, "do", pages.DoService, "name", "sensor"); got.Code != http.StatusOK || !strings.Contains(got.Body.String(), "the-key-of-sensor") {
 		t.Errorf("the form answers %d %s", got.Code, got.Body)

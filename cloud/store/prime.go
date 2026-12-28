@@ -288,6 +288,9 @@ func (h *Hub) Beat(ctx context.Context, who Machine, name string, b cloud.Beat) 
 		}
 		return err
 	})
+	if err == nil {
+		err = h.saw(ctx, who)
+	}
 	return n, err
 }
 
@@ -301,6 +304,9 @@ func (h *Hub) HandBack(ctx context.Context, who Machine, name string) ([]cloud.H
 	}
 	if _, err := h.pool.Exec(ctx, `INSERT INTO cloud.hosts (factory, host, seen, serves, handed) VALUES ($1, $2, clock_timestamp(), clock_timestamp(), true)
 		ON CONFLICT (factory, host) DO UPDATE SET seen = clock_timestamp(), handed = true`, in.id, who.Host); err != nil {
+		return nil, err
+	}
+	if err := h.saw(ctx, who); err != nil {
 		return nil, err
 	}
 	return h.Hosts(ctx, who, name)

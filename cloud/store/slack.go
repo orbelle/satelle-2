@@ -132,9 +132,13 @@ func (s *Slack) Key(ctx context.Context, account int64, factory string) (team, k
 func errNoSlack() error { return refused("No Slack workspace is connected to this factory.") }
 
 func (a Access) notes(ctx context.Context, tx pgx.Tx, account int64, kind, did, what string) error {
+	return a.sends(ctx, tx, account, cloud.Act{What: kind, To: did, At: what})
+}
+
+func (a Access) sends(ctx context.Context, tx pgx.Tx, account int64, act cloud.Act) error {
 	var id [16]byte
 	rand.Read(id[:])
-	act := cloud.Act{ID: "act_" + hex.EncodeToString(id[:]), What: kind, To: did, At: what}
+	act.ID = "act_" + hex.EncodeToString(id[:])
 	text, err := a.told(act, a.Name)
 	if err != nil {
 		return err

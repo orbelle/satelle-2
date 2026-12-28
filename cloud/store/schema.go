@@ -40,6 +40,8 @@ var mailRights = append([]string{"letters INSERT", "mails SELECT", "mails UPDATE
 var dutyRights = append([]string{"accounts.id SELECT", "accounts.principal SELECT"}, mailRights...)
 var outgoingRights = append([]string{"outgoing INSERT"}, dutyRights...)
 
+var keyRights = append([]string{"credentials.key SELECT", "keys.id SELECT", "keys.unconfirmed SELECT", "keys.used SELECT", "keys.used UPDATE"}, outgoingRights...)
+
 var Schema = Versions{{Lowest: 1, Rights: firstRights, Tables: `
 CREATE TABLE cloud.accounts (
 	id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -530,6 +532,9 @@ CREATE TABLE cloud.detached (
 CREATE INDEX ON cloud.detached (factory, sha256);
 CREATE INDEX ON cloud.detached (next) WHERE gone IS NULL OR NOT sent;
 CREATE INDEX ON cloud.acts (factory) WHERE act->'attachments' IS NOT NULL;
+`}, {Lowest: 2, Rights: keyRights, Tables: `
+ALTER TABLE cloud.factories ADD COLUMN keys boolean NOT NULL DEFAULT false;
+ALTER TABLE cloud.keys ADD COLUMN unconfirmed bigint REFERENCES cloud.factories, ADD COLUMN used timestamptz;
 `}}
 
 type plain string

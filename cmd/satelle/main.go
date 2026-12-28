@@ -169,7 +169,8 @@ var usage = `satelle COMMAND
   key new NAME --to COMMAND [[--work] --factory FACTORY] [URL]
                                     make a key that signs machines in as you; you confirm it in a browser, and
                                     COMMAND takes the private half on its standard input;
-                                    with --work it signs machines in only to work for FACTORY
+                                    with --work it signs machines in only to work for FACTORY, and nobody confirms it
+                                    where the page Members of FACTORY allows that and you have the right change
   key ls [URL]                      list your keys
   key revoke NAME [URL]             revoke a key, and end the sign-ins that were made with it
   worker MACHINE [--trust] [--tools]

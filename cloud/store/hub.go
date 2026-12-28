@@ -36,7 +36,7 @@ func (h *Hub) Known(ctx context.Context) (int, error) {
 	if err != nil {
 		return at, err
 	}
-	if _, err := h.pool.Exec(ctx, "SELECT c.id, c.hash, c.account, c.machine, c.signed, c.factory, c.expires, c.makes, a.id, a.principal, h.does FROM cloud.credentials c, cloud.accounts a, cloud.hosts h, cloud.members, cloud.described, cloud.factories, cloud.events, cloud.primes, cloud.leases, cloud.acts, cloud.orders, cloud.mails LIMIT 0"); err != nil {
+	if _, err := h.pool.Exec(ctx, "SELECT c.id, c.hash, c.account, c.machine, c.signed, c.factory, c.expires, c.makes, c.key, k.id, k.unconfirmed, k.used, a.id, a.principal, h.does FROM cloud.credentials c, cloud.keys k, cloud.accounts a, cloud.hosts h, cloud.members, cloud.described, cloud.factories, cloud.events, cloud.primes, cloud.leases, cloud.acts, cloud.orders, cloud.mails LIMIT 0"); err != nil {
 		return at, cause(err)
 	}
 	return at, nil
@@ -50,11 +50,21 @@ type Machine struct {
 	Only    string
 	Works   bool
 	Makes   bool
+
+	key int64
 }
 
 func (h *Hub) Who(ctx context.Context, token string) (m Machine, err error) {
-	err = h.pool.QueryRow(ctx, "SELECT id, account, factory, "+forWork+", makes FROM cloud.credentials c WHERE hash = $1 AND "+live, hash(token)).Scan(&m.Host, &m.Account, &m.Only, &m.Works, &m.Makes)
+	err = h.pool.QueryRow(ctx, "SELECT id, account, factory, "+forWork+", makes, coalesce((SELECT k.id FROM cloud.keys k WHERE k.id = c.key AND k.unconfirmed IS NOT NULL), 0) FROM cloud.credentials c WHERE hash = $1 AND "+live, hash(token)).Scan(&m.Host, &m.Account, &m.Only, &m.Works, &m.Makes, &m.key)
 	return m, missing(err)
+}
+
+func (h *Hub) saw(ctx context.Context, who Machine) error {
+	if who.key == 0 {
+		return nil
+	}
+	_, err := h.pool.Exec(ctx, "UPDATE cloud.keys SET used = clock_timestamp() WHERE id = $1", who.key)
+	return err
 }
 
 func (h *Hub) Join(ctx context.Context, who Machine, name string, first ledger.Event, does string) (head cloud.Head, err error) {
@@ -105,6 +115,9 @@ func (h *Hub) Join(ctx context.Context, who Machine, name string, first ledger.E
 	if errors.As(err, &other) {
 		err = Mismatch(fmt.Sprintf("another factory has joined as %s, and its ledger is not this one: %s", name, other))
 	}
+	if err == nil {
+		err = h.saw(ctx, who)
+	}
 	return head, err
 }
 
@@ -154,6 +167,9 @@ func (h *Hub) Add(ctx context.Context, who Machine, name string, term uint64, ev
 		head = f.head
 		return err
 	})
+	if err == nil {
+		err = h.saw(ctx, who)
+	}
 	return head, err
 }
 

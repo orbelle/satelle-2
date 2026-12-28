@@ -98,7 +98,7 @@ var templates = assets.Page("page", `{{define "turn"}}{{if .Open}}<a href="?#{{.
 {{if .Keys}}<p>These keys sign machines in as {{.Session.Principal}}. Revoking one ends the sign-ins that were made with it.</p>
 <section class="panel"><table class="grid-table stack">
 <thead><tr><th scope="col">Key</th><th scope="col">Fingerprint</th><th scope="col">Good for</th><th scope="col">Made</th><th scope="col">Last used</th></tr></thead>
-<tbody>{{range .Keys}}{{$turn := $.Turn "key" .Fingerprint}}<tr id="{{$turn.Key}}"><td>{{template "turn" $turn}}{{.Name}}</a></td><td data-label="Fingerprint"><code>{{.Fingerprint}}</code></td><td data-label="Good for">{{or .Factory "every factory"}}{{if .Work}}, for work only{{end}}</td><td data-label="Made">{{$.Time .Made}}</td><td data-label="Last used">{{if .Used.IsZero}}never{{else}}{{$.Time .Used}}{{end}}</td></tr>
+<tbody>{{range .Keys}}{{$turn := $.Turn "key" .Fingerprint}}<tr id="{{$turn.Key}}"><td>{{template "turn" $turn}}{{.Name}}</a></td><td data-label="Fingerprint"><code>{{.Fingerprint}}</code></td><td data-label="Good for">{{or .Factory "every factory"}}{{if .Work}}, for work only{{end}}</td><td data-label="Made">{{$.Time .Made}}{{if .Unconfirmed}} by {{.Machine}}, and nobody confirmed it{{end}}</td><td data-label="Last used">{{if .Used.IsZero}}never{{else}}{{$.Time .Used}}{{end}}</td></tr>
 {{if $turn.Open}}<tr class="detail"><td class="opened" colspan="5"><p>The machines that it signed in stop.</p>
 <form method="post" action="{{$.KeysPage}}"><input type="hidden" name="form" value="{{$.Form}}"><button type="submit" name="key" value="{{.Fingerprint}}" aria-label="Revoke {{.Name}}">Revoke</button></form></td></tr>
 {{end}}{{end}}</tbody></table></section>
