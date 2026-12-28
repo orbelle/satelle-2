@@ -40,8 +40,8 @@ overlap:
 	@go run ./cmd/with-postgres go run ./cmd/overlap $(PACKAGES)
 
 measure-pages:
-	@MEASURED_LEDGER="$(abspath $(LEDGER))" MEASURED_SERVER="$(abspath $(SERVER))" go run ./cmd/with-postgres go test -tags perf -count=1 -timeout 2h -v \
-		-run '^TestThePagesOfAFactoryAreMeasuredUnderTheCallsOfTwentyMachines$$' ./cloud/web
+	@MEASURED_LEDGER="$(abspath $(LEDGER))" MEASURED_SERVER="$(abspath $(SERVER))" go run ./cmd/with-postgres go test -tags perf -count=1 -timeout 12h -v \
+		-run '^TestThePagesOfAFactoryAreMeasuredUnderTheCallsOfItsMachines$$' ./cloud/web
 
 pictures:
 	SATELLE_TEST_PICTURES=1 go test -count=1 -run '^(TestActiveAndTheWaitingStoriesLookAsKept|TestEachKindOfRowLooksAsKeptClosedAndOpen)$$' ./cloud/pages

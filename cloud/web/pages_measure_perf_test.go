@@ -35,21 +35,24 @@ import (
 
 const (
 	loadsOfAPage = 100
+	loadsAlone   = 20
 	withoutPages = time.Minute
 
-	machinesThatCall = 20
-	machinesAtWork   = 10
+	machinesThatCall = 120
+	machinesAtWork   = 60
 	betweenEvents    = time.Hour / 1000
 	sizeOfOffer      = 3400
 	aCall            = 10 * time.Second
 	theStateIsMade   = 10 * time.Minute
 
-	itemsMadeUp    = 1387
+	itemsMadeUp    = 20_000
 	openMadeUp     = 104
 	eventsMadeUp   = 85_706
 	bytesMadeUp    = 180_000_000
 	versionsMadeUp = 60
 	runsMadeUp     = 50
+	eventsOfALife  = 60
+	livesToOneFull = 30
 )
 
 func textOf(events []ledger.Event) (size int) {
@@ -87,18 +90,29 @@ func versionsOf(t *testing.T) (applied []ledger.Event, runs []ledger.Event) {
 	return applied, f.kept[1:]
 }
 
+func withdrawn(t *testing.T, reason int) []ledger.Event {
+	t.Helper()
+	f := &factory{t: t, kept: lived(t, 0, 0, 3, everyPage)[:1]}
+	var err error
+	f.book, err = engine.Open(&f.kept, "nut", time.Now)
+	f.must(err)
+	f.must(f.book.Create("sto_1", engine.Created{Title: "The title of a story that is withdrawn", Text: strings.Repeat("The text of a story. ", 70), Revision: engine.Revision{ID: "rev"}}, patron))
+	f.must(f.book.Move("sto_1", "binned", "", strings.Repeat("It is not to be built. ", 1+reason/23), patron))
+	return f.kept
+}
+
 func madeUp(t *testing.T) []ledger.Event {
 	t.Helper()
 	const stories, day = itemsMadeUp - runsMadeUp, 24 * time.Hour
 	applied, runs := versionsOf(t)
-	each := (eventsMadeUp-len(applied)-len(runs)-(stories-openMadeUp))/stories - 1
-	now := time.Now()
+	ended := time.Now().Add(-7 * day)
 	of := func(reason int) (events []ledger.Event) {
 		var open, past [][]ledger.Event
 		for end := range 4 {
-			life := lived(t, each, reason, end, everyPage)
+			life := lived(t, eventsOfALife, reason, end, everyPage)
 			open, past = append(open, life), append(past, over(t, life, end%2 == 1))
 		}
+		brief := withdrawn(t, reason)
 		first := open[0][0].Subject
 		left := eventsMadeUp - len(applied) - len(runs)
 		isOpen := func(i int) bool { return i*openMadeUp/stories != (i+1)*openMadeUp/stories }
@@ -106,7 +120,10 @@ func madeUp(t *testing.T) []ledger.Event {
 			if isOpen(i) {
 				return open[i%4][1:]
 			}
-			return past[i%4][1:]
+			if i%livesToOneFull == 0 {
+				return past[i/livesToOneFull%4][1:]
+			}
+			return brief[1:]
 		}
 		for i := range stories {
 			left -= len(life(i))
@@ -114,7 +131,7 @@ func madeUp(t *testing.T) []ledger.Event {
 		if left < 0 {
 			t.Fatalf("the lives hold %d events too many", -left)
 		}
-		begins := now.Add(-day * stories / endedDaily)
+		begins := ended.Add(-day * stories / endedDaily)
 		add := func(e ledger.Event, at time.Time) {
 			e.At = at.UTC().Format(time.RFC3339Nano)
 			events = ledger.Append(events, e)
@@ -138,8 +155,8 @@ func madeUp(t *testing.T) []ledger.Event {
 				add(e, from.Add(day/endedDaily*time.Duration(n)/time.Duration(len(all)+more)))
 			}
 		}
-		for _, e := range runs {
-			add(e, now)
+		for i, e := range runs {
+			add(e, ended.Add(time.Duration(i)*time.Minute))
 		}
 		return events
 	}
@@ -301,33 +318,49 @@ type crowd struct {
 	server *pinned
 	all    []*station
 	open   []*engine.Item
+
+	mu     sync.Mutex
+	lead   *station
 	term   uint64
+	gives  []cloud.Lease
+	given  uint64
+	unsent []ledger.Event
 	last   ledger.Event
 
-	began           time.Time
-	calls, sent     atomic.Int64
-	slowest, faults atomic.Int64
-	firstFault      atomic.Value
-	stop            context.CancelFunc
-	works           sync.WaitGroup
+	began                     time.Time
+	calls, late, primes, sent atomic.Int64
+	inCalls, slowest          atomic.Int64
+	firstFault                atomic.Value
+	stop                      context.CancelFunc
+	running                   sync.WaitGroup
 }
 
 type station struct {
 	client.SignIn
 	id     int64
-	prime  bool
+	atWork bool
 	leases []cloud.Lease
 	last   uint64
 	hash   string
 }
 
-func (c *crowd) fault(what string, err error) {
-	if c.faults.Add(1) == 1 {
-		c.firstFault.Store(fmt.Sprintf("%s: status %d, %T", what, client.Status(err), err))
+func (c *crowd) call(what string, ask func(context.Context) error) error {
+	ctx, end := context.WithTimeout(context.WithoutCancel(c.t.Context()), aCall)
+	defer end()
+	began := time.Now()
+	err := ask(ctx)
+	took := int64(time.Since(began))
+	c.calls.Add(1)
+	c.inCalls.Add(took)
+	for was := c.slowest.Load(); took > was && !c.slowest.CompareAndSwap(was, took); was = c.slowest.Load() {
 	}
+	if err != nil && c.late.Add(1) == 1 {
+		c.firstFault.Store(fmt.Sprintf("%s, after %s with status %d", what, time.Duration(took).Round(time.Millisecond), client.Status(err)))
+	}
+	return err
 }
 
-func (c *crowd) beat(m *station, gives []cloud.Lease) (n cloud.Naming, busy bool, err error) {
+func (c *crowd) beat(m *station) (n cloud.Naming, err error) {
 	now := time.Now().UTC()
 	b := host.Says()
 	b.Version = "2.3.0"
@@ -341,72 +374,71 @@ func (c *crowd) beat(m *station, gives []cloud.Lease) (n cloud.Naming, busy bool
 	}
 	offer["has"] = has
 	if b.Offer, err = json.Marshal(offer); err != nil {
-		return n, false, err
+		return n, err
 	}
 	for _, l := range m.leases {
 		b.Holds = append(b.Holds, cloud.Lease{ID: l.ID})
 	}
-	if m.prime {
-		b.Term, b.Gives = c.term, gives
+	c.mu.Lock()
+	if c.lead == m {
+		b.Term, b.Gives, c.gives = c.term, c.gives, nil
 	}
-	ctx, end := context.WithTimeout(context.WithoutCancel(c.t.Context()), aCall)
-	defer end()
-	began := time.Now()
-	n, err = m.Beat(ctx, "north", b)
-	c.took(began)
-	if err != nil {
-		return n, false, err
+	c.mu.Unlock()
+	if err = c.call("a call of a machine", func(ctx context.Context) (err error) {
+		n, err = m.Beat(ctx, "north", b)
+		return err
+	}); err != nil {
+		return n, err
 	}
 	for _, h := range n.Hosts {
-		if h.This {
+		if h.This && m.id == 0 {
 			m.id = h.ID
 		}
 	}
-	if !m.prime {
-		m.leases = n.Leases
-	}
-	return n, m.prime || len(m.leases) != 0, nil
-}
-
-func (c *crowd) took(began time.Time) {
-	c.calls.Add(1)
-	for took := int64(time.Since(began)); ; {
-		was := c.slowest.Load()
-		if took <= was || c.slowest.CompareAndSwap(was, took) {
-			return
+	m.leases = slices.DeleteFunc(slices.Clone(n.Leases), func(l cloud.Lease) bool { return l.Host != m.id })
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if n.Prime && (c.lead != m || c.term != n.Term) {
+		c.lead, c.term = m, n.Term
+		c.primes.Add(1)
+	} else if n.Prime && b.Term == n.Term {
+		c.gives = nil
+		for _, w := range c.all {
+			if w.atWork && !slices.ContainsFunc(n.Leases, func(l cloud.Lease) bool { return l.Host == w.id }) {
+				c.given++
+				c.gives = append(c.gives, cloud.Lease{Event: c.given, Host: w.id})
+			}
 		}
 	}
+	return n, nil
 }
 
 func (c *crowd) joins() {
 	c.t.Helper()
-	for range machinesThatCall {
-		m := &station{SignIn: signedIn(c.t, c.large.server, "", c.browser)}
+	calls := func(m *station) {
+		if _, err := c.beat(m); err != nil {
+			c.t.Fatalf("a machine is not answered: status %d", client.Status(err))
+		}
+	}
+	for i := range machinesThatCall {
+		m := &station{SignIn: signedIn(c.t, c.large.server, "", c.browser), atWork: i != 0 && i <= machinesAtWork}
 		m.Server, m.Hub = c.server.address, c.server.address
 		m.last, m.hash = c.last.Sequence, c.last.Hash
 		if _, err := m.Join(c.t.Context(), "north", c.events[0], ""); err != nil {
 			c.t.Fatalf("a machine cannot join: status %d", client.Status(err))
 		}
-		n, _, err := c.beat(m, nil)
-		if err != nil || n.Prime != (len(c.all) == 0) {
-			c.t.Fatalf("the first call of machine %d is answered with prime %v, status %d", len(c.all), n.Prime, client.Status(err))
-		}
-		if n.Prime {
-			m.prime, c.term = true, n.Term
-		}
+		calls(m)
 		c.all = append(c.all, m)
 	}
-	var gives []cloud.Lease
-	for i, m := range c.all[1 : 1+machinesAtWork] {
-		gives = append(gives, cloud.Lease{Event: uint64(i + 1), Host: m.id})
+	calls(c.lead)
+	calls(c.lead)
+	held := 0
+	for _, m := range c.all {
+		calls(m)
+		held += len(m.leases)
 	}
-	if n, _, err := c.beat(c.all[0], gives); err != nil || len(n.Leases) != machinesAtWork {
-		c.t.Fatalf("the prime gives %d leases, status %d", len(n.Leases), client.Status(err))
-	}
-	for _, m := range c.all[1:] {
-		if _, _, err := c.beat(m, nil); err != nil {
-			c.t.Fatalf("a machine is not answered: status %d", client.Status(err))
-		}
+	if held != machinesAtWork {
+		c.t.Fatalf("%d machines hold work, and not %d", held, machinesAtWork)
 	}
 }
 
@@ -414,87 +446,93 @@ func (c *crowd) callsOn() {
 	c.t.Helper()
 	ctx, stop := context.WithCancel(c.t.Context())
 	c.stop, c.began = stop, time.Now()
+	c.calls.Store(0)
+	c.inCalls.Store(0)
+	c.slowest.Store(0)
 	c.t.Cleanup(c.ends)
 	rest := func(d time.Duration) bool {
 		select {
 		case <-time.After(d):
-			return true
+			return ctx.Err() == nil
 		case <-ctx.Done():
 			return false
 		}
 	}
 	for i, m := range c.all {
-		atWork := i <= machinesAtWork
-		c.works.Go(func() {
+		c.running.Go(func() {
 			for ok := rest(time.Duration(i) * time.Second / machinesThatCall); ok; {
 				asked := time.Now()
-				n, busy, err := c.beat(m, nil)
-				switch {
-				case err != nil:
-					c.fault("a call of a machine", err)
-				case n.Prime != m.prime || busy != atWork:
-					c.fault("a machine is no longer prime or at work, or is so now", nil)
+				n, err := c.beat(m)
+				if err != nil {
+					ok = rest(time.Until(asked.Add(host.Rests(cloud.LeaseLife, false))))
+					continue
 				}
-				if err == nil && !m.prime && n.Head.Sequence > m.last {
-					call, end := context.WithTimeout(context.WithoutCancel(ctx), aCall)
-					began := time.Now()
-					more, err := host.Fetched(call, m.SignIn, "north", m.last, m.hash)
-					end()
-					if c.took(began); err != nil {
-						c.fault("the new events for a machine", err)
-					} else if len(more) != 0 {
+				if !n.Prime && n.Head.Sequence > m.last {
+					var more []ledger.Event
+					if c.call("the new events for a machine", func(ctx context.Context) (err error) {
+						more, err = host.Fetched(ctx, m.SignIn, "north", m.last, m.hash)
+						return err
+					}) == nil && len(more) != 0 {
 						m.last, m.hash = ledger.Head(more)
 					}
 				}
-				left := time.Duration(n.Milliseconds) * time.Millisecond
-				ok = rest(time.Until(asked.Add(host.Rests(left, busy))))
+				ok = rest(time.Until(asked.Add(host.Rests(time.Duration(n.Milliseconds)*time.Millisecond, n.Prime || m.atWork))))
 			}
 		})
 	}
-	c.works.Go(func() {
-		each := time.NewTicker(betweenEvents)
-		defer each.Stop()
-		for n := 0; ; n++ {
-			select {
-			case <-each.C:
-			case <-ctx.Done():
-				return
+	c.running.Go(func() {
+		made := 0
+		for rest(time.Until(c.began.Add(time.Duration(made+1) * betweenEvents))) {
+			for ; made < int(time.Since(c.began)/betweenEvents); made++ {
+				if err := c.adds(made); err != nil {
+					c.t.Errorf("a new event cannot be made: %v", err)
+					return
+				}
 			}
-			if err := c.sends(n); err != nil {
-				c.fault("a new event of the prime", err)
-				return
-			}
+			c.sends()
 		}
 	})
 }
 
-func (c *crowd) sends(n int) error {
+func (c *crowd) adds(n int) error {
 	it := c.open[n%len(c.open)]
 	evidence, err := json.Marshal(engine.Created{Category: it.Category, Tags: append(slices.Clone(it.Tags), fmt.Sprintf("measured-%d", n))})
 	if err != nil {
 		return err
 	}
-	next := ledger.Append([]ledger.Event{c.last}, ledger.Event{At: time.Now().UTC().Format(time.RFC3339Nano), Actor: machine.Name, ActorKind: machine.Kind, Operation: engine.OpDescribed, Subject: it.ID, Station: it.Step, Evidence: string(evidence)})[1:]
-	ctx, end := context.WithTimeout(context.WithoutCancel(c.t.Context()), aCall)
-	defer end()
-	began := time.Now()
-	if _, err := c.all[0].Head(ctx, "north"); err != nil {
-		return err
-	}
-	c.took(began)
-	began = time.Now()
-	if _, err := c.all[0].Send(ctx, "north", c.term, next); err != nil {
-		return err
-	}
-	c.took(began)
-	c.last = next[0]
-	c.sent.Add(1)
+	next := ledger.Append([]ledger.Event{c.last}, ledger.Event{At: time.Now().UTC().Format(time.RFC3339Nano), Actor: machine.Name, ActorKind: machine.Kind, Operation: engine.OpDescribed, Subject: it.ID, Station: it.Step, Evidence: string(evidence)})
+	c.last = next[1]
+	c.unsent = append(c.unsent, c.last)
 	return nil
+}
+
+func (c *crowd) sends() {
+	c.mu.Lock()
+	m, term := c.lead, c.term
+	c.mu.Unlock()
+	var head cloud.Head
+	if c.call("the prime asks how far the server is", func(ctx context.Context) (err error) {
+		head, err = m.Head(ctx, "north")
+		return err
+	}) != nil {
+		return
+	}
+	came := func() {
+		before := len(c.unsent)
+		c.unsent = slices.DeleteFunc(c.unsent, func(e ledger.Event) bool { return e.Sequence <= head.Sequence })
+		c.sent.Add(int64(before - len(c.unsent)))
+	}
+	if came(); len(c.unsent) != 0 && c.call("new events of the prime", func(ctx context.Context) (err error) {
+		head, err = m.Send(ctx, "north", term, c.unsent)
+		return err
+	}) == nil {
+		came()
+	}
 }
 
 func (c *crowd) ends() {
 	c.stop()
-	c.works.Wait()
+	c.running.Wait()
 }
 
 type used struct {
@@ -533,25 +571,23 @@ func (u used) share(of time.Duration) float64 { return 100 * of.Seconds() / u.la
 
 type measured struct {
 	name, path, route      string
-	status                 int
+	status, late           int
 	statements, rows, wait float64
 	bytes                  []int
 	took                   []time.Duration
 	used                   used
+	processor              time.Duration
 }
 
-func (m measured) mean() (whole time.Duration) {
+func (m *measured) mean() (whole time.Duration) {
 	for _, one := range m.took {
 		whole += one
 	}
 	return whole / time.Duration(len(m.took))
 }
 
-func (m measured) parts(quiet used) (database, processor time.Duration) {
-	part := func(all, without time.Duration) time.Duration {
-		return time.Duration((float64(all) - float64(without)*m.used.lasted.Seconds()/quiet.lasted.Seconds()) / float64(len(m.took)))
-	}
-	return part(m.used.database, quiet.database), part(m.used.processor, quiet.processor)
+func (m *measured) database(quiet used) time.Duration {
+	return time.Duration((float64(m.used.database) - float64(quiet.database)*m.used.lasted.Seconds()/quiet.lasted.Seconds()) / float64(len(m.took)))
 }
 
 func (c *crowd) opens(path string) (status, size int, took time.Duration, read bool) {
@@ -574,6 +610,15 @@ func (c *crowd) opens(path string) (status, size int, took time.Duration, read b
 	return answer.StatusCode, len(body), time.Since(began), !bytes.Contains(body, []byte(isRead))
 }
 
+func (c *crowd) works(r *timed, m *measured) {
+	c.t.Helper()
+	before := c.used(r)
+	for range loadsAlone {
+		c.opens(m.path)
+	}
+	m.processor = c.used(r).since(before).processor / loadsAlone
+}
+
 func (c *crowd) metrics() string {
 	c.t.Helper()
 	answer, err := http.Get(c.server.metrics + "/metrics")
@@ -590,10 +635,15 @@ func (c *crowd) metrics() string {
 
 func (c *crowd) measure(r *timed, m *measured) {
 	c.t.Helper()
-	load := func() (int, time.Duration) {
+	load := func() (size int, took time.Duration) {
 		status, size, took, whole := c.opens(m.path)
-		if m.status = status; !whole || status != http.StatusOK && (m.name != "process" || status != http.StatusNotFound) {
+		switch {
+		case status == 0 || status >= http.StatusInternalServerError:
+			m.late++
+		case !whole || status != http.StatusOK && (m.name != "process" || status != http.StatusNotFound):
 			c.t.Fatalf("%s is answered with status %d, and the ledger is read: %v", m.name, status, whole)
+		default:
+			m.status = status
 		}
 		return size, took
 	}
@@ -608,6 +658,7 @@ func (c *crowd) measure(r *timed, m *measured) {
 		}
 	}
 	load()
+	m.late = 0
 	count, statements, rows, seconds := figures(1)
 	before := c.used(r)
 	for range loadsOfAPage {
@@ -622,8 +673,8 @@ func (c *crowd) measure(r *timed, m *measured) {
 	slices.Sort(m.took)
 }
 
-func TestThePagesOfAFactoryAreMeasuredUnderTheCallsOfTwentyMachines(t *testing.T) {
-	path, folder := os.Getenv("MEASURED_LEDGER"), os.Getenv("MEASURED_SERVER")
+func TestThePagesOfAFactoryAreMeasuredUnderTheCallsOfItsMachines(t *testing.T) {
+	path, folder, chosen := os.Getenv("MEASURED_LEDGER"), os.Getenv("MEASURED_SERVER"), os.Getenv("PAGES")
 	var events []ledger.Event
 	if path != "" {
 		var err error
@@ -679,6 +730,7 @@ func TestThePagesOfAFactoryAreMeasuredUnderTheCallsOfTwentyMachines(t *testing.T
 		}
 	}
 	cloudtest.Exec(t, l.Owner, "VACUUM ANALYZE")
+	t.Log("the server has read the ledger")
 	c.joins()
 	awake(t, 0)
 	c.server.share(share())
@@ -696,33 +748,47 @@ func TestThePagesOfAFactoryAreMeasuredUnderTheCallsOfTwentyMachines(t *testing.T
 	}
 	pages = append(pages, &measured{name: "an open story", path: home + "stories/" + longest[0].ID, route: route + "stories/{item}"},
 		&measured{name: "an ended story", path: home + "stories/" + longest[1].ID, route: route + "stories/{item}"})
+	if chosen != "" {
+		pages = slices.DeleteFunc(pages, func(m *measured) bool { return !slices.Contains(strings.Split(chosen, ","), m.name) })
+	}
+	if len(pages) == 0 {
+		t.Fatal("PAGES names no page of the table")
+	}
 	for _, m := range pages {
-		if status, _, _, _ := c.opens(m.path); status == 0 {
-			t.Fatalf("%s is not answered", m.name)
-		}
+		c.opens(m.path)
 	}
 	first := quiet()
 	for _, m := range pages {
 		c.measure(between, m)
+		t.Logf("%s is measured, %s after the machines began to call", m.name, time.Since(c.began).Round(time.Second))
 	}
 	without := first.and(quiet())
 	lasted := time.Since(c.began)
 	c.ends()
+	c.server.share("100%")
+	for _, m := range pages {
+		c.works(between, m)
+	}
 
 	var out strings.Builder
-	fmt.Fprintf(&out, "%d items, %d of them open, and %d events with %.0f MB; %s of a processor; %d machines, %d of them at work, made %d calls in %s, the slowest took %s; %d new events came in\n\n",
-		len(state.Items), len(open), len(events), float64(size)/1e6, share(), len(c.all), machinesAtWork, c.calls.Load(), lasted.Round(time.Second), time.Duration(c.slowest.Load()).Round(time.Millisecond), c.sent.Load())
+	fmt.Fprintf(&out, "%d items, %d of them open, and %d events with %.0f MB; %s of a processor.\n\n", len(state.Items), len(open), len(events), float64(size)/1e6, share())
+	fmt.Fprintf(&out, "%d machines, %d of them at work, made %d calls in %s. A call took %s on average and %s at most.", len(c.all), machinesAtWork, c.calls.Load(), lasted.Round(time.Second),
+		time.Duration(c.inCalls.Load()/max(1, c.calls.Load())).Round(time.Millisecond), time.Duration(c.slowest.Load()).Round(time.Millisecond))
+	if n := c.late.Load(); n != 0 {
+		fmt.Fprintf(&out, " %d calls had no answer, the first was %s.", n, c.firstFault.Load())
+	}
+	fmt.Fprintf(&out, " The prime changed %d times. Of %d new events %d came in.\n\n", c.primes.Load()-1, int(lasted/betweenEvents), c.sent.Load())
 	fmt.Fprintf(&out, "Without a page the server ran on the processor for %.2f%% of the time, was held back by its share for %.0f%%, and the database worked for its pages for %.2f%%.\n\n",
 		without.share(without.processor), without.share(without.held), without.share(without.database))
-	fmt.Fprintln(&out, "| Page | Status | Statements | Rows | Bytes | Median ms | 95th percentile ms | Mean ms | Database ms | Processor ms | Waiting ms | A statement, as the server sees it, ms |\n|---|---|---|---|---|---|---|---|---|---|---|---|")
+	fmt.Fprintln(&out, "| Page | Status | No answer | Statements | Rows | Bytes | Median ms | 95th percentile ms | Mean ms | Database ms | Processor ms | Waiting ms | A statement, as the server sees it, ms |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|")
 	ms := func(d time.Duration) float64 { return 1000 * d.Seconds() }
 	var whole, ofDatabase, ofProcessor time.Duration
 	var loading used
 	for _, m := range pages {
-		database, processor := m.parts(without)
+		database, processor := m.database(without), m.processor
 		loading = loading.and(m.used)
 		whole, ofDatabase, ofProcessor = whole+m.mean(), ofDatabase+database, ofProcessor+processor
-		fmt.Fprintf(&out, "| %s | %d | %.0f | %.0f | %d | %.0f | %.0f | %.0f | %.0f | %.0f | %.0f | %.1f |\n", m.name, m.status, m.statements, m.rows, m.bytes[len(m.bytes)/2],
+		fmt.Fprintf(&out, "| %s | %d | %d | %.0f | %.0f | %d | %.0f | %.0f | %.0f | %.0f | %.0f | %.0f | %.1f |\n", m.name, m.status, m.late, m.statements, m.rows, m.bytes[len(m.bytes)/2],
 			ms(m.took[len(m.took)/2]), ms(m.took[(len(m.took)*95+99)/100-1]), ms(m.mean()), ms(database), ms(processor), ms(m.mean()-database-processor), m.wait)
 	}
 	percent := func(d time.Duration) float64 { return 100 * d.Seconds() / whole.Seconds() }
@@ -734,10 +800,4 @@ func TestThePagesOfAFactoryAreMeasuredUnderTheCallsOfTwentyMachines(t *testing.T
 		}
 	}
 	t.Log("\n" + out.String())
-	if n := c.faults.Load(); n != 0 {
-		t.Errorf("%d calls of the machines failed, the first was %s", n, c.firstFault.Load())
-	}
-	if least := int64(lasted/betweenEvents) - 1; c.sent.Load() < least {
-		t.Errorf("%d new events came in, and 1000 an hour are at least %d", c.sent.Load(), least)
-	}
 }

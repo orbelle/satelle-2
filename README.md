@@ -87,7 +87,7 @@ make test-postgres  # only the Postgres tests of internal/pgtest and cloud/
 make shots          # screenshots of the story list, in shots/
 make pictures       # makes the pictures anew that the pages are compared with
 make behaviours     # what Satelle does, as its tests say it
-make measure-pages  # what each page costs on a large ledger, in about 30 minutes
+make measure-pages  # what each page costs on a large ledger, under the calls of 120 machines
 go test -count=1 ./...
 ```
 
