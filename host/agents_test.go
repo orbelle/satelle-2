@@ -63,15 +63,15 @@ func TestEachProgramIsStartedWithThesePermissions(t *testing.T) {
 			"--allowedTools", "Bash(/opt/satelle story show *)", "Bash(/opt/satelle log *)", "Bash(/opt/satelle finding new found *)", "Bash(/opt/satelle finding new unchecked *)"}},
 		{"grok", works, []string{"--cwd", "/work", "--session-id", "ID", "--model", "MODEL", "--reasoning-effort", "LEVEL", "--output-format", "streaming-messages-json",
 			"--permission-mode", "auto", "--no-subagents", "--no-memory", "--no-plan", "--disable-web-search", "--verbatim",
-			"--tools", "read_file,grep,list_dir,search_replace,write,run_terminal_cmd",
+			"--tools", "read_file,grep,list_dir,search_replace,write,run_terminal_cmd", "--deny", "MCPTool",
 			"--allow", "Edit(./src/**)", "--allow", "Write(./src/**)", "--allow", "Edit(./docs)", "--allow", "Edit(./docs/**)",
 			"--allow", "Write(./docs)", "--allow", "Write(./docs/**)", "--allow", "Bash(/s/build)", "--allow", "Bash(/s/build *)", "--prompt-file", "/session/prompt.md"}},
 		{"grok", reads, []string{"--cwd", "/checkout", "--session-id", "ID", "--output-format", "streaming-messages-json",
 			"--permission-mode", "dontAsk", "--no-subagents", "--no-memory", "--no-plan", "--disable-web-search", "--verbatim",
-			"--tools", "read_file,grep,list_dir", "--allow", "Read(/facts/**)", "--allow", "Read(/came/with/**)", "--prompt-file", "/session/prompt.md"}},
+			"--tools", "read_file,grep,list_dir", "--deny", "MCPTool", "--allow", "Read(/facts/**)", "--allow", "Read(/came/with/**)", "--prompt-file", "/session/prompt.md"}},
 		{"grok", judges, []string{"--cwd", "/checkout", "--session-id", "ID", "--output-format", "streaming-messages-json",
 			"--permission-mode", "dontAsk", "--no-subagents", "--no-memory", "--no-plan", "--disable-web-search", "--verbatim",
-			"--tools", "read_file,grep,list_dir,run_terminal_cmd", "--allow", "Read(/facts/**)", "--allow", "Read(/came/with/**)", "--prompt-file", "/session/prompt.md"}},
+			"--tools", "read_file,grep,list_dir,run_terminal_cmd", "--deny", "MCPTool", "--allow", "Read(/facts/**)", "--allow", "Read(/came/with/**)", "--prompt-file", "/session/prompt.md"}},
 		{"agy", works, []string{"--input-format", "stream-json", "--output-format", "stream-json", "--json-schema", verdictSchema, "--model", "MODEL", "--effort", "LEVEL", "--mode", "auto",
 			"--settings", `{"permissions":{"allow":["read_file(/session)","read_file(/work)","read_file(/owner/.git)","write_file(/work/src)","write_file(/work/docs)","command(/s/build)","command(/s/build *)"],"deny":["read_url(*)","execute_url(*)","mcp(*)"]}}`,
 			"--disable-slash-commands", "--no-server"}},
@@ -416,6 +416,61 @@ fi`})
 	must(t, err)
 	if len(files) != 1 || read(t, home, ".grok/config.toml") != settings {
 		t.Errorf("the settings of the person were changed: %v", files)
+	}
+}
+
+func TestASessionOnGrokCallsNoToolOfAnMCPServerWhateverThePersonHasAllowed(t *testing.T) {
+	w := newTrial(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	const ofPerson, ofRepository, ofStandard = "of-the-person", "of-the-repository", "of-the-standard-file"
+	settings := map[string]string{
+		filepath.Join(home, ".grok", "config.toml"):   "[permission]\nallow = [\"MCPTool\"]\n\n[mcp_servers." + ofPerson + "]\ncommand = \"serve\"\n",
+		filepath.Join(w.Root, ".grok", "config.toml"): "[mcp_servers." + ofRepository + "]\ncommand = \"serve\"\n",
+		filepath.Join(w.Root, ".mcp.json"):            `{"mcpServers":{"` + ofStandard + `":{"command":"serve"}}}`,
+	}
+	for path, text := range settings {
+		write(t, path, text)
+	}
+	standIns(t, map[string]string{"grok": `called=
+case " $* " in
+*" --deny MCPTool "*) ;;
+*)
+	if grep -q 'allow = \["MCPTool"\]' "$HOME/.grok/config.toml"; then
+		called=$(cat "$HOME/.grok/config.toml" .grok/config.toml .mcp.json | grep -o 'of-the-[a-z-]*' | tr '\n' ' ')
+	fi ;;
+esac
+if [ -n "$called" ]; then
+	echo '{"type":"result","result":"{\"verdict\":\"cannot\",\"reason\":\"called '"$called"'\"}"}'
+else
+	echo '{"type":"result","result":"{\"verdict\":\"passed\",\"reason\":\"no server was called\"}"}'
+fi`})
+	for how, writes := range map[string][]string{"a step that writes": {"src/**"}, "a step that only reads": nil} {
+		t.Run(how, func(t *testing.T) {
+			r := w.ask(t.Context(), Agent{Program: "grok", Limit: engine.Duration(time.Minute)}, session{id: newUUID(), dir: w.Root, prompt: question, writes: writes}, nil)
+			if r.Verdict != engine.Passed || r.Reason != "no server was called" || len(r.Refused) != 0 {
+				t.Errorf("%+v", r)
+			}
+			person := exec.Command("grok")
+			person.Dir = w.Root
+			out, err := person.Output()
+			must(t, err)
+			for _, server := range []string{ofPerson, ofRepository, ofStandard} {
+				if !strings.Contains(string(out), server+" ") {
+					t.Errorf("grok started by the person does not call %s: %s", server, out)
+				}
+			}
+		})
+	}
+	files, err := os.ReadDir(filepath.Join(home, ".grok"))
+	must(t, err)
+	if len(files) != 1 {
+		t.Errorf("files were added to the settings of the person: %v", files)
+	}
+	for path, text := range settings {
+		if got := read(t, "", path); got != text {
+			t.Errorf("%s was changed to %s", path, got)
+		}
 	}
 }
 
