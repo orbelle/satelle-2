@@ -324,3 +324,29 @@ func TestTwoRequestsAtOnceAndAPrimeThatIsSilentNeverMakeTwoPrimes(t *testing.T) 
 	}
 	s.stays(t, "when the silent one is back", other, n.Term)
 }
+
+func TestTheChoiceMovesTheLeadAtOnceToAMachineThatLostItBySilence(t *testing.T) {
+	t.Parallel()
+	s := open(t)
+	account, _ := s.ann(t)
+	first, prime, third := s.joined(t, account, cloud.ByPerson), s.joined(t, account, cloud.ByDevice), s.joined(t, account, cloud.ByDevice)
+	term := s.fallsSilent(t, first, prime)
+	s.beat(t, third, false)
+	s.stays(t, "before the choice", prime, term)
+	must(t, s.leads(t, prime, term, first.Host))
+	if n := s.beat(t, prime, false); !n.Prime || !n.Yield {
+		t.Fatalf("after the choice the prime is told %+v", n)
+	}
+	s.beat(t, prime, true)
+	if n := s.beat(t, third, false); n.Prime {
+		t.Fatalf("a machine that was not named takes the role: %+v", n)
+	}
+	n := s.beat(t, first, false)
+	if !n.Prime || n.Yield || n.Term <= term {
+		t.Fatalf("the machine that was named is told %+v", n)
+	}
+	for range quietEnds + 1 {
+		s.stays(t, "beside the others", first, n.Term)
+		s.steps(t, 1, first, prime, third)
+	}
+}

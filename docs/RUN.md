@@ -461,7 +461,8 @@ says it without the question, as a script has to:
   It gives out no work before it has taken over, and when it cannot take over it
   gives the role back.
 - `satelle login --device URL` signs a machine in only for work: it is prime only
-  when no machine of a person can be. `satelle hand-back` gives the role up until
+  when no machine of a person can be, or when that machine has just
+  [lost the lead by silence](#a-machine-that-lost-the-lead-by-silence). `satelle hand-back` gives the role up until
   `satelle join` is run again. To name the machine that leads, see
   [Choose which machine leads](#choose-which-machine-leads). `satelle status` shows
   what each machine does and why an item waits.
@@ -586,6 +587,24 @@ A step with `prime = true` may run while the lead moves:
 - Update every machine first. With an earlier prime of an older release the result counts as
   before. With a new prime of an older release the step is started again, but `satelle log` says
   only that the lease ended.
+
+#### A machine that lost the lead by silence
+
+A prime that is silent until its lease of 20 seconds has ended loses the lead when another machine is named. So that
+the two do not pass it to and fro:
+
+- For 5 minutes from then on it does not get the lead back while another machine that can lead serves, also when it
+  would come first by its sign-in, or when the other one handed the role back.
+- When no such other machine serves, it is named at once, and then keeps the lead beside the others.
+- After the 5 minutes it comes first again as before. When it loses the lead by silence once more, they begin anew.
+- `satelle lead` moves the role to it at once, also within the 5 minutes, and it stays there.
+- A machine that handed the role over, stopped its serve in order, or was named again after an outage of the server
+  has not lost the lead by silence.
+- A machine started with roles but without `orchestrator` leads only as the
+  [last resort](#a-container-that-leads), and does not keep the lead from it.
+- When the prime runs `satelle hand-back`, and the only other machine that can lead lost the lead so, the role moves
+  only after the 5 minutes.
+- Only the server needs a release that has this. No machine has to be updated for it.
 
 ### Read an item by its ID
 
@@ -2626,7 +2645,8 @@ docker run --detach --stop-timeout 30 --env SATELLE_CAN_RUN=orchestrator,builder
   20 seconds, which it renews all the time. The others stand by, and one of them takes
   over when it is lost.
 - A machine that a person signed in without `--device`, or with a key made without `--work`, comes
-  before them when it can lead.
+  before them when it can lead, but for 5 minutes after it
+  [lost the lead by silence](#a-machine-that-lost-the-lead-by-silence).
 - While the machine is prime, a command on it that runs in no session of an agent and in no
   script, such as `docker exec CONTAINER satelle story new FILE`, is one of the orchestrator, and
   `satelle log` names `orchestrator` for it. On a machine that is not prime such a command is
@@ -2644,7 +2664,8 @@ docker run --detach --stop-timeout 30 --env SATELLE_CAN_RUN=orchestrator,builder
   has roles without `orchestrator` from `machines.toml`, and one that `satelle worker --start`
   started without roles. Between machines that said no roles at their start, or `orchestrator`
   among them, one that handed the role back leads only while none serves that can lead and did not
-  hand it back.
+  hand it back, or while each of those has just
+  [lost the lead by silence](#a-machine-that-lost-the-lead-by-silence).
 - A pool with no machine has nobody who leads. Its stories wait until one starts.
 - Lost with its disk are the events and the commits that were not sent yet, the
   attempts that ran, the files and logs of their sessions, and results that were set
