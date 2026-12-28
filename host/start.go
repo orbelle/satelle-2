@@ -174,17 +174,13 @@ func (s Start) join(ctx context.Context) error {
 }
 
 func (s Start) takesUp(ctx context.Context, f *Factory) error {
-	signed, err := client.Which(s.Server)
-	if err != nil {
-		return err
-	}
 	j, err := f.Join(ctx, s.Server, "")
 	if err != nil {
 		return err
 	}
 	f.role.know(j.Hosts)
 	f.begun.CanRun = s.CanRun
-	if can := f.canRun(cloud.Host{This: true}); len(can.Roles) != 0 && !signed.Work && !can.handsBack() {
+	if can := f.canRun(cloud.Host{This: true}); len(can.Roles) != 0 && !can.handsBack() {
 		return nil
 	}
 	return f.HandBack(ctx)

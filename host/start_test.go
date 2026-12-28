@@ -121,7 +121,9 @@ func TestAStartedMachineHandsTheRoleOfPrimeBack(t *testing.T) {
 	a.says("this machine is prime under number")
 	a.raise("sto_1")
 	a.until("the person's machine works", func() bool { return a.ended("sto_1") })
-	work, _ := s.forWork(w.clone())
+	keyed, _ := s.withKey(w.clone(), false)
+	leads, works, bare := s.member(w.clone(), false), s.member(w.clone(), false), s.member(w.clone(), false)
+	s.withOneKey(true, leads, works, bare)
 	for _, c := range []struct {
 		name  string
 		m     *member
@@ -130,7 +132,10 @@ func TestAStartedMachineHandsTheRoleOfPrimeBack(t *testing.T) {
 	}{
 		{"one of a person that can orchestrate", s.member(w.clone(), false), Start{CanRun: []string{"worker", engine.Orchestrator}}, false},
 		{"one that cannot orchestrate", s.member(w.clone(), false), Start{CanRun: []string{"worker"}}, true},
-		{"one that can orchestrate and is signed in only for work", work, Start{CanRun: []string{engine.Orchestrator}}, true},
+		{"one with the key of a person that can orchestrate", keyed, Start{CanRun: []string{engine.Orchestrator}}, false},
+		{"one with a key for work that can orchestrate", leads, Start{CanRun: []string{engine.Orchestrator}}, false},
+		{"one with a key for work that cannot orchestrate", works, Start{CanRun: []string{"worker"}}, true},
+		{"one with a key for work and no roles", bare, Start{}, true},
 	} {
 		c.start.Server, c.start.Root = c.m.server, c.m.Root
 		must(t, c.start.join(t.Context()))
@@ -154,19 +159,23 @@ func TestAContainerStartedToLeadTakesTheRoleFromOneThatHandedItBackAndHandsWorkO
 	back := s.member(w, false)
 	of := w.clone()
 	git(t, of.child, "remote", "set-url", "origin", bare)
-	leads, _ := s.withKey(of, false)
+	leads := s.member(of, false)
+	_, err := back.Join(t.Context(), back.server, "")
+	must(t, err)
+	s.withOneKey(true, back, leads)
 	must(t, Start{Server: back.server, Root: back.Root}.join(t.Context()))
 	back.trial.starts(begun{})
 	back.serve()
-	back.says("this machine is prime under number")
+	back.until("it leads as the last resort", back.orchestrates)
 
 	roles := []string{engine.Orchestrator, "worker"}
 	must(t, Start{Server: leads.server, Root: leads.Root, CanRun: roles}.join(t.Context()))
 	leads.trial.starts(begun{CanRun: roles})
 	leads.serve()
-	leads.says("this machine is prime under number")
-	leads.raise("sto_1")
-	leads.raise("sto_2")
+	leads.until("it leads", leads.orchestrates)
+	back.isRefusedForThePrime()
+	leads.raisesByCommand("sto_1")
+	leads.raisesByCommand("sto_2")
 	leads.until("each machine works on a story", func() bool {
 		one, two := leads.runs("sto_1"), leads.runs("sto_2")
 		return one != "" && two != "" && one != two

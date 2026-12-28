@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/orbelle/satelle/v2/cloud/client"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
 )
@@ -118,6 +119,8 @@ type Caller struct {
 	OfTrial bool
 	Proven  bool
 	Trials  bool
+
+	OnlyPrime bool
 }
 
 func (c Caller) IsAgentOfAStep() bool { return c.Inside == ofAgent }
@@ -145,17 +148,26 @@ func (f *Factory) caller() (Caller, error) {
 	case err != nil:
 		return Caller{}, fmt.Errorf("who asks for this cannot be told: %w", err)
 	case inside == ofScript || inside == ofGate:
-		return Caller{satelle, inside, item, f.trialOf(item) != "", proven, false}, nil
+		return Caller{Actor: satelle, Inside: inside, Item: item, OfTrial: f.trialOf(item) != "", Proven: proven}, nil
 	case inside != "":
 		if proven {
 			if by, stands := f.standsIn(item, os.Getenv("SATELLE_SESSION")); stands {
-				return Caller{by, inside, item, false, proven, false}, nil
+				return Caller{Actor: by, Inside: inside, Item: item, Proven: proven}, nil
 			}
 		}
-		return Caller{engine.Actor{Name: ofAgent, Kind: ledger.KindAgent}, inside, item, f.trialOf(item) != "", proven, false}, nil
+		return Caller{Actor: engine.Actor{Name: ofAgent, Kind: ledger.KindAgent}, Inside: inside, Item: item, OfTrial: f.trialOf(item) != "", Proven: proven}, nil
 	}
 	if program := agentAround(); program != "" {
 		return Caller{Actor: engine.Actor{Name: program, Kind: ledger.KindAgent, Roles: []string{engine.Orchestrator}}}, nil
+	}
+	j, err := f.joined()
+	if err != nil {
+		return Caller{}, err
+	}
+	if j != nil {
+		if s, err := client.SignedIn(j.Server); err == nil && s.Work {
+			return Caller{Actor: engine.Actor{Name: engine.Orchestrator, Kind: ledger.KindAgent, Roles: []string{engine.Orchestrator}}, OnlyPrime: true}, nil
+		}
 	}
 	name, err := Username()
 	return Caller{Actor: engine.Actor{Name: name, Kind: ledger.KindPerson}}, err

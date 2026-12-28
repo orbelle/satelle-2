@@ -2411,8 +2411,8 @@ package is private: sign in to `ghcr.io` with a GitHub token that has
 |---|---|
 | `SATELLE_SERVER` | The address of the server. |
 | `SATELLE_FACTORY_URL` | The git address of the factory. It holds no sign-in. |
-| `SATELLE_AGENT_SIGNIN_KEY` | The private half of a key of `satelle key new NAME --work --factory FACTORY --to COMMAND`, which signs machines in only to work for that factory. [A container that leads](#a-container-that-leads) needs another key. Without it the worker does not start. |
-| `SATELLE_CAN_RUN` | Optional: the roles that the machine [can run](#what-a-worker-can-run), with commas between them, such as `tester,builder`. It then gets only the work of the workflows that these roles list. With `orchestrator` among them it can [lead](#a-container-that-leads). Without it, or with an empty text, it can run every workflow, and hands the role of prime back. A text that names no role, such as `,`, ends the start. What `machines.toml` says for the machine goes before it. Releases up to 2.3.272 do not know it. |
+| `SATELLE_AGENT_SIGNIN_KEY` | The private half of a key of `satelle key new NAME --work --factory FACTORY --to COMMAND`, which signs machines in only to work for that factory. All machines of a pool start with the same one, also those that can [lead](#a-container-that-leads). Without it the worker does not start. |
+| `SATELLE_CAN_RUN` | Optional: the roles that the machine [can run](#what-a-worker-can-run), with commas between them, such as `tester,builder`. It then gets only the work of the workflows that these roles list. With `orchestrator` among them it can [lead](#a-container-that-leads). Without it, or with an empty text, it can run every workflow, and hands the role of prime back, so that it leads only as the [last resort](#a-container-that-leads). A text that names no role, such as `,`, ends the start. What `machines.toml` says for the machine goes before it. Releases up to 2.3.272 do not know it. |
 | `SATELLE_GIT_TOKEN` | Optional: the token for git over https. It is [not needed](#without-a-git-token) for a factory that is connected to GitHub. Satelle gives it to git, in its own calls and in the commands of steps and gates, also when the factory names secrets. The machine needs no credential helper for it. Where it has one, the token goes before it. The worker signs `gh` in with it in the commands of steps and gates too. It goes only to the host of `SATELLE_FACTORY_URL`, and never over plain http. A secret of the step or gate that signs `gh` in goes before it. One that is given is used until it ends, and the server is not asked for another: then start the container again with a new one. It must be able to push to each repository: with one that may only read the [machine check](#check-a-machine) fails and the worker gets no work. |
 | `SATELLE_MACHINE_TYPE` | Optional: `dedicated` when the machine only processes stories, so that it [may be loaded to the full](SUBSTRATE.md#how-many-items-a-machine-takes), or `balanced`. `off` and an empty text mean `balanced`, which it is without the variable too. Anything else ends the start. A running setting and `machines.toml` go before it. |
 | `SATELLE_MAX_STORIES` | Optional: the most stories that the machine [takes at once](SUBSTRATE.md#how-many-items-a-machine-takes), a whole number of at least 1, or `-1`, which leaves it to its load. Without it, or with an empty text, the machine goes by `machines.toml`, and else by its load. Anything else ends the start. A running setting and `machines.toml` go before it, also when they are higher. A release from before this variable does not read it, and the load decides there. |
@@ -2422,7 +2422,7 @@ package is private: sign in to `ghcr.io` with a GitHub token that has
 - Satelle uses the machines that join, and starts and stops none. Whoever runs the
   factory starts such a worker, by hand or with a script, and gives it a key for work.
 - It signs in, clones the factory, joins and hands the role of prime back, unless
-  its [roles](#what-a-worker-can-run) name `orchestrator` and its key may
+  its [roles](#what-a-worker-can-run) name `orchestrator`, so that it can
   [lead](#a-container-that-leads). Until that works it tries again
   every 30 seconds.
 - Then it clones each repository that has `repositories.NAME.url`, installs the
@@ -2450,8 +2450,9 @@ docker run --detach --stop-timeout 30 --env SATELLE_CAN_RUN=tester \
 - It gets only the work of the workflows that its roles list, with all their steps and
   gates. The lists are in the workflow files, and `machines.NAME.can_run` in
   `machines.toml` goes before the variable.
-- Without `orchestrator` among its roles it hands the role of prime back. With it, it
-  can be prime when its key may lead.
+- Without `orchestrator` among its roles it hands the role of prime back, and leads only
+  as the [last resort](#a-container-that-leads). With it, it can be prime when whoever made
+  its key has the right `manage`.
 - When it names a role that is not in the table `can_run.roles` it gets no work, but for
   what only the prime may do while it is prime. `satelle status` says which role that is.
   The start does not end, because the roles are known only after the join.
@@ -2480,7 +2481,8 @@ token as a secret. A token from the server does not sign `gh` in: a script that 
 ### A container that leads
 
 A container can be the prime of its factory, so that a factory runs where there
-are only containers:
+are only containers. The machines of such a pool all start alike, with the same key for
+work and with `orchestrator` among their roles:
 
 ```sh
 docker run --detach --stop-timeout 30 --env SATELLE_CAN_RUN=orchestrator,builder \
@@ -2498,22 +2500,33 @@ docker run --detach --stop-timeout 30 --env SATELLE_CAN_RUN=orchestrator,builder
   with `satelle join --as lead`, and let it serve until `satelle status` says
   `0 events still to be sent`. Then end it there, or that machine stays prime. A
   container starts with an empty disk and has only the ledger that the server has.
-- It needs a key of a person who has the right `manage`, made without `--work`:
-  `satelle key new NAME --factory FACTORY --to COMMAND`. Whoever holds this key
-  signs in as that person in that factory, so keep it as a secret.
-  `satelle key revoke NAME` ends it.
-- With a key for work, or one of a person without `manage`, the container joins and
-  does not lead.
-- It becomes prime when no other machine is, and it comes before the containers that
-  handed the role back. A second one that leads stands by, and takes over when the
-  first is lost.
+- The key is the one of `satelle key new NAME --work --factory FACTORY --to COMMAND`. It
+  gives no right to lead by itself. A machine leads with it only while it is prime, and only while
+  whoever made the key has the right `manage`.
+- The server names one machine prime. It leads as the orchestrator while it holds its lease of
+  20 seconds, which it renews all the time. The others stand by, and one of them takes
+  over when it is lost.
+- A machine that a person signed in without `--device`, or with a key made without `--work`, comes
+  before them when it can lead.
+- While the machine is prime, a command on it that runs in no session of an agent and in no
+  script, such as `docker exec CONTAINER satelle story new FILE`, is one of the orchestrator, and
+  `satelle log` names `orchestrator` for it. On a machine that is not prime such a command is
+  refused, and the answer names the one that is.
+- What is left to a person it cannot do, prime or not: answer an action that is marked only you, give
+  a yes or no that a person has to give, or run `satelle apply` with `--first` or `--repair`. Nor
+  can it make or list keys.
+- A machine without `orchestrator` among its roles, or without roles, hands the role back at its
+  start. It leads only as the last resort, while no machine serves that can lead and
+  did not hand the role back, so that the factory does not stand still. It gives the role up once
+  such a machine serves.
+- A pool with no machine has nobody who leads. Its stories wait until one starts.
 - Lost with its disk are the events and the commits that were not sent yet, the
   attempts that ran, the files and logs of their sessions, and results that were set
   aside there. What the server had is not lost.
-- When it is lost, start a new one in the same way. It fetches the ledger from the
-  server, becomes prime once the lease of 20 seconds has ended and no other machine
-  leads, and goes on with the open stories. It starts the lost work again when
-  `machine.work_grace` is over, which is 5 minutes when nothing is set.
+- When it is lost, another machine of the pool becomes prime once the lease has ended,
+  and goes on with the open stories. It starts the lost work again when
+  `machine.work_grace` is over, which is 5 minutes when nothing is set. Where no other is
+  left, start a new one in the same way: it fetches the ledger from the server first.
 - An item with no repository is worked on here while the container is prime. Its files
   are at the git remote of the factory, so the next prime goes on with them.
 
@@ -3363,7 +3376,7 @@ holds one test for each of these paths and no other:
 18. A developer joins a machine for their own stories, another machine judges what it did, and the work goes on there when their role gets smaller.
 19. A member asks a factory in Slack, writes with it in the thread, talks with its agent there, and reads the answers.
 20. A story is parked with a question for a person, who answers it on the web, and the story goes on with the answer.
-21. A factory runs in containers alone, the one that leads is lost, and a new one with an empty disk goes on with its stories.
+21. A factory runs in containers alone, started alike with one key for work; the one that leads is lost, and another goes on with its stories.
 22. An owner connects a factory to GitHub, confirms its repositories, reads in the ledger what is connected, gets a labelled issue as a request, and disconnects it.
 23. An agent raises a blocker, the orchestrator sees it among the actions and asks the operator, reads the answer and resolves it, and it is gone from every list.
 24. A person at a terminal repairs a factory whose workflow for changes of the process cannot run, and its story goes to its end.

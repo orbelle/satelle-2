@@ -3,6 +3,7 @@ package host
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
@@ -861,10 +862,57 @@ func (s *site) forWork(w *trial) (m *member, b *browsertest.Browser) {
 func (s *site) withKey(w *trial, work bool) (m *member, b *browsertest.Browser) {
 	s.t.Helper()
 	m = s.member(w, false)
-	b = s.SignIn(m.server, cloudtest.Ann)
-	_, err := client.LoginWithKey(s.t.Context(), m.server, m.newKey(b, "remotes", "trial", work))
-	must(s.t, err)
-	return m, b
+	return m, s.withOneKey(work, m)
+}
+
+func (s *site) withOneKey(work bool, all ...*member) *browsertest.Browser {
+	s.t.Helper()
+	name := "remotes"
+	if !work {
+		name = "person"
+	}
+	b := s.SignIn(all[0].server, cloudtest.Ann)
+	private := all[0].newKey(b, name, "trial", work)
+	for _, m := range all {
+		_, err := client.LoginWithKey(s.t.Context(), m.server, private)
+		must(s.t, err)
+	}
+	return b
+}
+
+func (m *member) commanded(act string) (Caller, error) {
+	m.t.Helper()
+	by, err := m.Caller(m.t.Context(), act)
+	must(m.t, err)
+	return by, m.ActsHere(m.t.Context(), by, act)
+}
+
+func (m *member) orchestrates() bool {
+	m.t.Helper()
+	by, err := m.commanded("story new")
+	if by.Name != engine.Orchestrator || by.Kind != ledger.KindAgent || !slices.Equal(by.Roles, []string{engine.Orchestrator}) {
+		m.t.Errorf("a command on a machine for work is of %+v", by)
+	}
+	return err == nil
+}
+
+func (m *member) raisesByCommand(id string) {
+	m.t.Helper()
+	by, err := m.commanded("story new")
+	must(m.t, err)
+	must(m.t, m.Book.Create(id, engine.Created{Title: id, Repository: "child"}, by.Actor))
+}
+
+func (m *member) isRefusedForThePrime() {
+	m.t.Helper()
+	hosts, err := m.askHosts(m.t.Context(), m.server, "trial")
+	must(m.t, err)
+	i := slices.IndexFunc(hosts, func(h cloud.Host) bool { return h.Prime })
+	if i < 0 || hosts[i].This {
+		m.t.Fatalf("no other machine is prime: %+v", hosts)
+	}
+	_, err = m.commanded("story new")
+	holds(m.t, err, "story new is refused here: "+cloud.NameOf(hosts, hosts[i].ID)+" is prime for this factory, so run it there")
 }
 
 func (m *member) newKey(b *browsertest.Browser, name, factory string, work bool) (private string) {
@@ -878,21 +926,114 @@ func (m *member) newKey(b *browsertest.Browser, name, factory string, work bool)
 	return private
 }
 
-func TestAPersonActsInTheBrowserAndNotAtAMachineForWork(t *testing.T) {
+func TestAMachineForWorkActsAsTheOrchestratorOnlyWhileItIsPrime(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
 	w := newSmall(t)
 	w.apply()
-	person, device := s.member(w, false), s.member(w.clone(), true)
+	person := s.member(w, false)
+	_, err := person.Join(t.Context(), person.server, "")
+	must(t, err)
 	work, _ := s.forWork(w.clone())
-	must(t, work.PersonMayAct("story new"))
-	for _, m := range []*member{person, device, work} {
+	_, err = work.Join(t.Context(), work.server, "")
+	must(t, err)
+	device := s.member(w.clone(), true)
+	keyed, _ := s.withKey(w.clone(), false)
+	for _, m := range []*member{device, keyed} {
 		_, err := m.Join(t.Context(), m.server, "")
 		must(t, err)
 	}
-	must(t, person.PersonMayAct("story new"))
-	must(t, device.PersonMayAct("story new"))
-	holds(t, work.PersonMayAct("story new"), "story new is refused here: this machine is signed in for work only, so do it in the browser at "+work.server+"/f/trial/")
+	user, err := Username()
+	must(t, err)
+	for name, m := range map[string]*member{"a person": person, "a device": device, "a key made without --work": keyed} {
+		if by, err := m.Caller(t.Context(), "story new"); err != nil || by.Name != user || by.Kind != ledger.KindPerson || by.OnlyPrime {
+			t.Errorf("a command on a machine signed in by %s is of %+v: %v", name, by, err)
+		}
+	}
+	for _, m := range []*member{person, device, keyed} {
+		_, err := client.Logout(t.Context(), m.server)
+		must(t, err)
+	}
+	_, err = work.commanded("story new")
+	holds(t, err, "story new is refused here: this machine is signed in for work only, and acts as the orchestrator only while it is prime and its serve runs")
+
+	work.serve()
+	work.until("a command on it acts as the orchestrator", work.orchestrates)
+	by, err := work.commanded("story new")
+	must(t, err)
+	file := filepath.Join(t.TempDir(), "story.toml")
+	write(t, file, "title = \"One\"\nrepository = \"child\"\n")
+	id, err := work.NewStory(t.Context(), file, by.Actor)
+	must(t, err)
+	work.until("the story ends, and the server has all of it", func() bool {
+		j, err := work.Joined()
+		must(t, err)
+		return work.ended(id) && j.Unsent == 0
+	})
+	for _, e := range work.events0() {
+		if e.Subject == id && e.Operation == engine.OpCreated && (e.Actor != engine.Orchestrator || e.ActorKind != ledger.KindAgent) {
+			t.Errorf("the log says that %s of kind %s raised the story", e.Actor, e.ActorKind)
+		}
+	}
+
+	s.signsIn(person, person.server, false)
+	_, err = person.Join(t.Context(), person.server, "")
+	must(t, err)
+	person.serve()
+	person.says("this machine is prime under number")
+	work.isRefusedForThePrime()
+}
+
+func TestAMachineForWorkDoesNothingThatIsLeftToAPerson(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	w := newSmall(t)
+	user, err := Username()
+	must(t, err)
+	write(t, filepath.Join(w.Root, folder, "workflows", "asks.toml"), "name = \"asks\"\nstart = \"first\"\n[steps.first]\ngates = [\"liked\"]\npass = \"last\"\n[steps.last]\nend = true\n")
+	write(t, filepath.Join(w.Root, folder, "workflows", "rules.toml"), "[gates.liked]\nperson = \"owner\"\n"+onlyRule)
+	w.config(fmt.Sprintf("[people]\n%q = [\"owner\"]\n[actions]\nfirst = \"orchestrator\"\n[apply]\nworkflow = \"small\"\nby = [\"owner\"]\n", user))
+	person := engine.Actor{Name: user, Kind: ledger.KindPerson, Roles: []string{"owner", engine.Orchestrator}}
+	_, err = w.Apply(t.Context(), Caller{Actor: person}, asFirst)
+	must(t, err)
+	m := s.member(w, false)
+	_, err = m.Join(t.Context(), m.server, "")
+	must(t, err)
+	must(t, w.Book.Create("sto_1", engine.Created{Title: "one", Repository: "child"}, person))
+	action, err := w.Book.Ask("sto_1", engine.Call{Kind: engine.CallDo, Title: "Pay", Reason: "it costs", Steps: []string{"pay"}}, person)
+	must(t, err)
+	must(t, w.Book.Release(action, "the card", person))
+	must(t, w.Book.Create("sto_2", engine.Created{Title: "two", Repository: "child", Workflow: "asks"}, person))
+	_, err = w.made(t.Context(), "sto_2")
+	must(t, err)
+	w.recorded("sto_2")
+	w.begin("sto_2", worker)
+
+	s.withOneKey(true, m)
+	for _, act := range []string{"reply", "answer", "apply"} {
+		_, err := m.commanded(act)
+		holds(t, err, act+" is refused here: ")
+	}
+	by, err := m.Caller(t.Context(), "answer")
+	must(t, err)
+	holds(t, w.Reply(action, engine.ReplyDone, "paid", by.Actor), "is only for the operator")
+	for _, yes := range []bool{true, false} {
+		holds(t, w.Answer("sto_2", "liked", yes, "it reads well", by.Actor), "gate liked is for the person owner to answer, and orchestrator is not")
+	}
+	by, err = m.Caller(t.Context(), "apply")
+	must(t, err)
+	_, err = w.Apply(t.Context(), by, asFirst)
+	holds(t, err, "is applied, so this is not the first one")
+	fresh := w.clone()
+	_, err = fresh.Apply(t.Context(), by, asFirst)
+	holds(t, err, "in person, and orchestrator is not that person")
+	_, err = fresh.Apply(t.Context(), Caller{Actor: person}, asFirst)
+	must(t, err)
+	source, err := w.source()
+	must(t, err)
+	must(t, os.Remove(filepath.Join(w.runtime("commits", source), configFile)))
+	_, err = w.Apply(t.Context(), by, Exception{As: engine.AsRepair, Reason: "it cannot be read"})
+	holds(t, err, "in person, and orchestrator is not that person")
 }
 
 func TestAMachineForWorkStopsWhenItsKeyIsRevokedAlsoWhenItIsAlone(t *testing.T) {
