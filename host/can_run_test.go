@@ -289,6 +289,9 @@ func TestAMachineThatCannotOrchestrateHandsTheRoleBack(t *testing.T) {
 	git(t, other.child, "remote", "set-url", "origin", bare)
 	_, err := tests.Join(t.Context(), tests.server, "")
 	must(t, err)
+	s.withOneKey(true, tests)
+	_, err = tests.Join(t.Context(), tests.server, "")
+	must(t, err)
 	tests.trial.starts(begun{CanRun: []string{"tester"}})
 	tests.serve()
 	tests.says("this machine is prime under number")
@@ -298,7 +301,8 @@ func TestAMachineThatCannotOrchestrateHandsTheRoleBack(t *testing.T) {
 		return slices.ContainsFunc(hosts, func(h cloud.Host) bool { return h.This && h.HandedBack && h.Prime })
 	}
 	tests.until("it hands the role back, and stays prime while it is alone", handed)
-	tests.raise("sto_1")
+	tests.until("it leads as the last resort", tests.orchestrates)
+	tests.raisesByCommand("sto_1")
 	tests.waits("sto_1", "waits for a machine that can run worker: the work of the step")
 
 	_, err = other.Join(t.Context(), other.server, "")
@@ -306,9 +310,10 @@ func TestAMachineThatCannotOrchestrateHandsTheRoleBack(t *testing.T) {
 	other.serve()
 	tests.says("it hands over to a machine that comes first")
 	other.says("this machine is prime under number")
+	tests.isRefusedForThePrime()
 	other.until("the other machine does the story", func() bool { return other.ended("sto_1") })
 	for _, a := range other.did("sto_1", engine.OpStarted) {
-		if a.Worker != "host 2" {
+		if a.Worker != other.me() {
 			t.Errorf("work for another role was given to %s", a.Worker)
 		}
 	}

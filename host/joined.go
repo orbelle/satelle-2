@@ -386,13 +386,16 @@ func MachineMayAct(root, act string) error {
 	return MayAct(Caller{Inside: inside, Item: item}, act)
 }
 
-func (f *Factory) PersonMayAct(act string) error {
-	j, err := f.joined()
-	if j == nil || err != nil {
+func (f *Factory) ActsHere(ctx context.Context, by Caller, act string) error {
+	if err := f.MayChange(ctx, act); err != nil || !by.OnlyPrime {
 		return err
 	}
-	if s, err := client.SignedIn(j.Server); err == nil && s.Work {
-		return fmt.Errorf("%s is refused here: this machine is signed in for work only, so do it in the browser at %s, or on a machine that a person is signed in on", act, j.Server+cloud.PageOf(j.Name))
+	j, err := f.joined()
+	if err != nil {
+		return err
+	}
+	if j == nil || !before(j.Until) {
+		return fmt.Errorf("%s is refused here: this machine is signed in for work only, and acts as the orchestrator only while it is prime and its serve runs", act)
 	}
 	return nil
 }

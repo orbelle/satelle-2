@@ -105,9 +105,10 @@ and a key in `SATELLE_AGENT_SIGNIN_KEY`. The table under
 up beforehand:
 
 1. It signs in, clones the factory and joins it. It hands the role of prime back, unless `orchestrator` is among the roles
-   that it was given with `SATELLE_CAN_RUN` or in `machines.toml`, and its key may lead. Each of these is tried again until
-   it works. Without `SATELLE_GIT_TOKEN`, and where git is not signed in otherwise, it asks the server for a token each time
-   that git needs one, from this first clone on. See [Without a git token](RUN.md#without-a-git-token).
+   that it was given with `SATELLE_CAN_RUN` or in `machines.toml`: then it can lead while whoever made its key has the
+   right `manage`. Each of these is tried again until it works. Without `SATELLE_GIT_TOKEN`, and where git is not signed in
+   otherwise, it asks the server for a token each time that git needs one, from this first clone on. See
+   [Without a git token](RUN.md#without-a-git-token).
 2. It clones each repository that has `repositories.NAME.url`, and installs the programs of `tools.toml`, in up to three
    attempts. What is still missing then fails the machine check.
 3. It goes on as `satelle serve`, so it needs no service. It records for the agent programs that they may trust the folders

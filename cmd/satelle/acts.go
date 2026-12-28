@@ -15,7 +15,6 @@ import (
 	"github.com/orbelle/satelle/v2/cloud/client"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/host"
-	"github.com/orbelle/satelle/v2/ledger"
 )
 
 func (c call) who(f *host.Factory, act string) (host.Caller, error) {
@@ -38,12 +37,7 @@ func (c call) change(f *host.Factory, act string) (host.Caller, error) {
 }
 
 func (c call) here(f *host.Factory, act string, by host.Caller) error {
-	if by.Kind == ledger.KindPerson {
-		if err := f.PersonMayAct(act); err != nil {
-			return err
-		}
-	}
-	return f.MayChange(c.ctx, act)
+	return f.ActsHere(c.ctx, by, act)
 }
 
 func (c call) init(here string) error {
