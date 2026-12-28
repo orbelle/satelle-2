@@ -1129,6 +1129,7 @@ func (f *folder) fold(e ledger.Event) error {
 			it.settlesAnswer(it.ID+" ended", at)
 		case OpAdopted:
 			f.leave(it, at)
+			f.leavesPark(it, at)
 			if v.To != v.Step {
 				it.settlesAnswer(it.ID+" was adopted at "+v.To, at)
 			}
@@ -1136,6 +1137,8 @@ func (f *folder) fold(e ledger.Event) error {
 			it.Version = v.Onto
 			delete(it.Failures, v.Step)
 			delete(it.Failures, v.To)
+			delete(it.Failures, it.Prior)
+			it.Prior = ""
 			for _, had := range []**Replied{&it.Replied, &it.Refused} {
 				if r := *had; r != nil && r.Step == v.Step {
 					*had = r.at(v.To)

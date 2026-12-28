@@ -106,7 +106,8 @@ satelle story show sto_1
 satelle log sto_1
 satelle move sto_1 plan "the plan was wrong"
 satelle move sto_1 @prior --at code
-satelle move sto_1 code --adopt
+satelle move sto_1 code --adopt "the process is mended"
+satelle move sto_2 cancelled "nobody can send it on"
 satelle answer sto_1 approval yes "it is what I asked for"
 satelle start release
 ```
@@ -126,6 +127,18 @@ satelle start release
   workflow is applied. Any other story takes the applied version when its first work
   begins, and finishes on that one unless it is stopped. See "Which version an item
   goes by" in [The files of a factory](SUBSTRATE.md).
+- An item is stuck when it stands at a parked step, or waits for a person that nobody is, and no route from its step, in the
+  version it has, is open to anybody. That happens when only a role that nobody holds any more may move it. A route is
+  open when its condition is met and it names nobody in `by`, or names the orchestrator, `satelle`, or a person or a
+  role that somebody of the factory is or holds now. A trial is never stuck.
+- A person with the right `answer` can end a stuck item or take it on, and no agent can. In a factory that describes no
+  roles that is a person named under `people`. Both need a reason, and the ledger adds that no route was open to anybody:
+  - `satelle move ID END REASON` ends it. END is an end to which a route leads from its step, and the gates of that route
+    judge the move first.
+  - `satelle move ID STEP --adopt REASON` takes it on at STEP under the applied workflow, also when that workflow no longer
+    has the step at which it stood. STEP is the first step, or one that is reached without passing over a gate that has not
+    passed for the revision of the item.
+- When a move or an adoption of a stuck item is refused, the refusal names those of the two commands that are possible.
 - To leave it to the orchestrator, [send a message](#tell-the-orchestrator-what-you-want-of-a-story).
 - `satelle answer` is for a gate or a step that `satelle status` lists under Actions as asking a person, and
   `satelle start` for a queue that waits for you or for more items.
@@ -1464,7 +1477,8 @@ the first step to its end only by routes of the workflow, when each step that it
 its work and every gate passed for that revision, and when the revision that landed is
 the one that passed. A gate that said no, a way back, a stop, a hold, a step or gate that
 the workflow skips by a condition, and a move by hand on a route are no breach. A move by hand
-past a step that was not done is one. An answer of the orchestrator to a gate that asks a
+past a step that was not done is one. To end a stuck item or to take it on, as under
+"Act on a story", is no breach by itself. An answer of the orchestrator to a gate that asks a
 person counts only where the gate has `orchestrator`. The view of the repository says how many complied, and lists
 each story that did not, with the step and what is missing. The page of a finished
 story says the same of that story.
