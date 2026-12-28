@@ -14,6 +14,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/host"
+	"github.com/orbelle/satelle/v2/internal/testutil"
 	"github.com/orbelle/satelle/v2/ledger"
 	"github.com/orbelle/satelle/v2/staff"
 )
@@ -160,6 +161,14 @@ func TestACommandFromAnotherMachinePrintsAndEndsAsOnThePrime(t *testing.T) {
 			t.Errorf("the prime answers %q with %+v", args, a)
 		}
 	}
+	server.carries = func(c cloud.Command) cloud.Answer {
+		c.Act = "a later act"
+		return prime.carrier(staff.Lead, u.Username)(c)
+	}
+	const refusal = "hold was not carried out, and nothing was changed: the prime does not carry out this command for another machine: a later act"
+	if got := afar.prints("", "hold", raised[afar], "why"); got.code != 1 || got.out != "" || !strings.Contains(got.err, refusal) {
+		t.Errorf("a command that the prime does not know ends with %+v", got)
+	}
 	n := len(server.sent())
 	if got := afar.prints("", "story", "tag", raised[afar], "big"); got.code != 2 || !strings.HasPrefix(got.err, "satelle COMMAND") || len(server.sent()) != n {
 		t.Errorf("a command that is not written as the list says ends with %d and is sent", got.code)
@@ -302,22 +311,12 @@ func TestAnInterruptedCommandIsWithdrawnAndSaysSo(t *testing.T) {
 	w := newWorld(t)
 	id := w.story("Part one", "a text")
 	server := standsBy(t, w)
-	cmd := w.command("hold", id, "wait")
-	var said bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &said, &said
-	w.must(cmd.Start())
-	ended := make(chan error, 1)
-	go func() { ended <- cmd.Wait() }()
+	hold := testutil.Start(t, w.command("hold", id, "wait"))
 	w.until("the command waits for the prime", func() bool { return len(server.sent()) == 1 })
-	w.must(cmd.Process.Signal(syscall.SIGINT))
-	select {
-	case <-ended:
-	case <-time.After(patience):
-		cmd.Process.Kill()
-		t.Fatal("the command does not end")
-	}
-	w.tells(said.String(), "hold: it was stopped before the prime had answered; it was withdrawn before the prime had it, and is never carried out")
-	if code := cmd.ProcessState.ExitCode(); code != 1 {
+	w.must(hold.Cmd.Process.Signal(syscall.SIGINT))
+	w.until("the command ends", hold.Ended)
+	w.tells(hold.Said(), "hold: it was stopped before the prime had answered; it was withdrawn before the prime had it, and is never carried out")
+	if code := hold.Cmd.ProcessState.ExitCode(); code != 1 {
 		t.Errorf("it ends with %d", code)
 	}
 	server.mu.Lock()
