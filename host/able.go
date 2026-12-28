@@ -46,6 +46,10 @@ type finding struct {
 	none  bool
 }
 
+func (n finding) lacksSecret(need string) bool {
+	return n.fault != "" && strings.HasPrefix(need, cloud.OfSecret)
+}
+
 type able struct {
 	mu     sync.Mutex
 	found  map[string]finding
@@ -159,7 +163,11 @@ func (a *able) lists(source string, many bool, agents map[string]Agent, tools ma
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.listed != "" && a.listed != source {
-		clear(a.found)
+		maps.DeleteFunc(a.found, func(need string, was finding) bool { return !was.lacksSecret(need) })
+		for need, was := range a.found {
+			was.again = time.Time{}
+			a.found[need] = was
+		}
 		clear(a.asking)
 		a.looked, a.from = false, time.Now()
 	}
@@ -247,12 +255,43 @@ func (a *able) learn(need string, good, bad time.Duration, look func() error) {
 	a.found[need] = now
 }
 
-type learner func(need string, good, bad time.Duration, do func() error)
-
-func (a *able) keepOnly(known map[string]bool, parts []string) {
+func (a *able) fails(need string, err error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	maps.DeleteFunc(a.found, func(need string, _ finding) bool { return !known[need] })
+	now := time.Now()
+	delete(a.asking, need)
+	a.found[need] = finding{at: now, again: now.Add(secretBad), until: now.Add(secretBad), fault: veil(err.Error())}
+}
+
+func (a *able) recalls(lacks []cloud.Lack) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, l := range lacks {
+		if _, known := a.found[l.What]; !known && strings.HasPrefix(l.What, cloud.OfSecret) {
+			a.found[l.What] = finding{fault: l.Why}
+		}
+	}
+}
+
+func (a *able) unreadSecrets() (names []string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, need := range slices.Sorted(maps.Keys(a.found)) {
+		if a.found[need].lacksSecret(need) {
+			names = append(names, strings.TrimPrefix(need, cloud.OfSecret))
+		}
+	}
+	return names
+}
+
+type learner func(need string, good, bad time.Duration, do func() error)
+
+func (a *able) keepOnly(known map[string]bool, parts []string, began time.Time) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	maps.DeleteFunc(a.found, func(need string, was finding) bool {
+		return !known[need] && !(was.lacksSecret(need) && was.at.After(began))
+	})
 	a.parts = parts
 }
 

@@ -202,7 +202,7 @@ func (f *Factory) runsGate(ctx context.Context, a engine.Action, limit engine.Du
 	case ctx.Err() == nil && within.Err() != nil:
 		return engine.Report{Verdict: engine.Cannot, Reason: fmt.Sprintf("the limit of %s ran out", limit)}
 	case err != nil:
-		return engine.Report{Verdict: engine.Cannot, Reason: err.Error()}
+		return engine.Report{Verdict: engine.Cannot, Reason: err.Error(), Lost: f.marksUnread(err)}
 	}
 	return r
 }
@@ -297,7 +297,7 @@ func (f *Factory) judge(ctx context.Context, a engine.Action, was engine.Revisio
 			if !p.hasCommits() {
 				why = fmt.Sprintf("the same files, %s, were held back before a push", commit)
 			}
-			return j.takesBack(ctx, r, halt{engine.Failed, why, ""})
+			return j.takesBack(ctx, r, halt{verdict: engine.Failed, reason: why})
 		}
 		fmt.Fprintf(&clears, "delete %s\n", ref)
 	}
@@ -317,13 +317,14 @@ func (f *Factory) judge(ctx context.Context, a engine.Action, was engine.Revisio
 type halt struct {
 	verdict     engine.Verdict
 	reason, ref string
+	waits       bool
 }
 
 func (j *prejudging) gates(ctx context.Context, now engine.Revision) (passed []string, stop *halt) {
 	f, id, step := j.f, j.action.Item, j.action.Step
 	it, err := f.item(id)
 	if err != nil {
-		return nil, &halt{engine.Cannot, err.Error(), unjudgedRef(id, refName(step), j.commit)}
+		return nil, &halt{verdict: engine.Cannot, reason: err.Error(), ref: unjudgedRef(id, refName(step), j.commit)}
 	}
 	var due []engine.Action
 	limits := map[string]engine.Duration{}
@@ -345,9 +346,9 @@ func (j *prejudging) gates(ctx context.Context, now engine.Revision) (passed []s
 		case engine.Passed:
 			passed = append(passed, a.Gate)
 		case engine.Failed:
-			return nil, &halt{engine.Failed, said.String(), stoppedRef(id, step, a.Gate, j.commit)}
+			return nil, &halt{verdict: engine.Failed, reason: said.String(), ref: stoppedRef(id, step, a.Gate, j.commit)}
 		default:
-			return nil, &halt{engine.Cannot, said.String(), unjudgedRef(id, refName(step), j.commit)}
+			return nil, &halt{engine.Cannot, said.String(), unjudgedRef(id, refName(step), j.commit), r.Lost != ""}
 		}
 	}
 	return passed, nil
@@ -358,6 +359,9 @@ func (j *prejudging) takesBack(ctx context.Context, r engine.Report, stop halt) 
 	if err := j.resets(ctx, stop.ref); err != nil {
 		out.Reason += "; the worktree is not reset: " + err.Error()
 		return out
+	}
+	if stop.waits {
+		out.Lost = out.Reason
 	}
 	if now, err := j.f.Revision(ctx, j.action.Item); err == nil {
 		out.Now = &now

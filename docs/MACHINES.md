@@ -88,7 +88,8 @@ What one factory needs beyond this stays in that factory, and is not listed here
 - **The programs of [tools.toml](SUBSTRATE.md#toolstoml)**, and the addresses that they come from. They are parts of the
   machine check.
 - **The programs of `secrets.NAME.command`**, with a sign-in of their own where they need one. A machine on which one gives
-  nothing gets no step and no gate that names this secret.
+  nothing gets no step and no gate that names this secret. That also holds when it gives nothing only as the command of a
+  step or gate starts, and until the secret has been read there again. `satelle status` names the machine and the secret.
 - **What the scripts call and no file of the factory names**, such as docker, a browser, a database or an address. Where
   every machine must have it, the script of `machine.check` looks for it. Where only some have it, the workflow that calls
   it stands only in a role that these have. See [Which machine a step goes to](SUBSTRATE.md#which-machine-a-step-goes-to).

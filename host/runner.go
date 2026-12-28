@@ -127,6 +127,9 @@ func (c counted) Run(ctx context.Context, a engine.Action) engine.Report {
 	if !h.goes(after) {
 		return engine.Report{Verdict: engine.Cannot, Reason: errHanded.Error()}
 	}
+	if why := c.f.marksUnread(err); why != "" {
+		return engine.Report{Verdict: engine.Cannot, Reason: why, Lost: why}
+	}
 	if err == nil && a.Gate == "" {
 		err = c.f.caughtUp(ctx, a)
 	}
@@ -139,10 +142,10 @@ func (c counted) Run(ctx context.Context, a engine.Action) engine.Report {
 	if r, is := c.f.cutOff(h, a, r); is {
 		return r
 	}
-	if r.Verdict == engine.Cannot && a.Kind != engine.KindCheck {
+	if r.Verdict == engine.Cannot && a.Kind != engine.KindCheck && r.Lost == "" {
 		c.f.able.forgetTools()
 	}
-	if r.Verdict == engine.Cannot && a.Agent != "" {
+	if r.Verdict == engine.Cannot && a.Agent != "" && r.Lost == "" {
 		c.f.able.forget(c.f.needOf(ctx, a.Item, a.Agent))
 	}
 	r.Reason, r.Answer, r.Because = veil(r.Reason), veil(r.Answer), veiled(r.Because)
@@ -371,7 +374,7 @@ func (f *Factory) script(ctx context.Context, a engine.Action) (_ *child, done f
 	for _, name := range a.Secrets {
 		value, err := f.read(ctx, name, s.config.Secrets[name])
 		if err != nil {
-			return nil, nil, true, err
+			return nil, nil, !errors.As(err, new(unreadSecret)), err
 		}
 		s.env = append(s.env, name+"="+value)
 	}

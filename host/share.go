@@ -483,7 +483,7 @@ func (f *Factory) carryOut(ctx context.Context, a engine.Action) parcel {
 		r = f.runners[a.Kind].Run(ctx, a)
 	}
 	if r.Lost != "" {
-		return parcel{Lost: r.Lost, Unfit: true}
+		return parcel{Lost: r.Lost, Unfit: f.lacksNoSecretOf(ctx, a)}
 	}
 	now, err := f.after(ctx, a, r)
 	if err != nil {
@@ -582,10 +582,12 @@ func (s spread) Run(ctx context.Context, a engine.Action) engine.Report {
 			if ctx.Err() != nil {
 				return r
 			}
-			if !f.isCut(a) {
+			if f.isCut(a) {
+				if p, err := f.place(ctx, a.Item); err == nil {
+					f.goesBack(ctx, p, a)
+				}
+			} else if f.lacksNoSecretOf(ctx, a) {
 				f.gaveBack.Store(refusal{a.Item, a.Step, who}, back{time.Now().Add(unwelcome), r.Lost})
-			} else if p, err := f.place(ctx, a.Item); err == nil {
-				f.goesBack(ctx, p, a)
 			}
 			return r
 		}
@@ -879,6 +881,9 @@ func (f *Factory) seatOf(ctx context.Context, c Config, a engine.Action) (who, w
 		if why := f.lacksRole(a, cloud.Host{This: true}, true); why != "" {
 			return "", why, nil, nil
 		}
+		if why, needs := f.withoutSecret(c, a, f.able.offer(nil)); why != "" {
+			return "", why, nil, needs
+		}
 		if why := f.leavesTo(a, cloud.Host{This: true}); why != "" {
 			return "", why, nil, nil
 		}
@@ -1137,10 +1142,14 @@ func (f *Factory) needsAt(ctx context.Context, h cloud.Host, a engine.Action, ta
 	if a.Agent != "" {
 		needs = append(needs, f.needOf(ctx, a.Item, a.Agent))
 	}
-	for _, name := range append(slices.Clone(a.Secrets), f.secretsBeforePush(a)...) {
-		needs = append(needs, secretOf(name))
-	}
-	return needs
+	c, _ := f.Config(ctx)
+	return append(needs, f.secretsFor(c, a)...)
+}
+
+func (f *Factory) lacksNoSecretOf(ctx context.Context, a engine.Action) bool {
+	c, _ := f.Config(ctx)
+	_, lacks := f.withoutSecret(c, a, f.able.offer(nil))
+	return len(lacks) == 0
 }
 
 func (f *Factory) missingAt(ctx context.Context, h cloud.Host, a engine.Action, target string) []string {

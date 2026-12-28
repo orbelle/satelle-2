@@ -595,3 +595,35 @@ func TestTheFilesOfAnItemWithNoRepositoryAreSentOnlyWhenItsGatesHavePassed(t *te
 		t.Errorf("the ledger holds %q", got)
 	}
 }
+
+func TestACommitWhoseGateCannotReadItsSecretIsSetAsideAndTheStepWaits(t *testing.T) {
+	t.Parallel()
+	m := alone(t, map[string]string{
+		configFile:             hasOne,
+		"workflows/small.toml": guarded,
+		"workflows/rules.toml": cleanly + "secrets = [\"ONE\"]\n",
+		"scripts/one":          "#!/bin/sh\n" + readsOne,
+		"scripts/make":         sameMade + "cd \"$SATELLE_FACTORY/..\"\n[ -e gone ] || mv one gone\n",
+		"scripts/clean":        "#!/bin/sh\ntest -n \"$ONE\"\necho it is clean\n",
+	})
+	bare := m.upstream("origin", "main")
+	write(t, m.vaultOne(), "a-value-of-one-4716\n")
+	m.serve()
+	m.raise("sto_1")
+	m.waits("sto_1", nobody+noOne)
+	m.publish(t.Context(), "sto_1")
+	_, made, _ := strings.Cut(strings.TrimPrefix(m.refsOf("unjudged"), unjudgedRefs+"sto_1/"), "/")
+	if it := m.itemNow("sto_1"); made == "" || it.Step != "first" || it.Revision.ID == made || has(t, bare, made) {
+		t.Errorf("%q is set aside, the item is at %s with %s, or the commit was pushed", made, it.Step, it.Revision.ID)
+	}
+	if lapsed := m.did("sto_1", engine.OpLapsed); len(lapsed) != 1 || !strings.Contains(lapsed[0].Reason, "clean cannot: secret ONE cannot be read") || len(m.did("sto_1", engine.OpFinished)) != 0 {
+		t.Errorf("the step ended as %+v", lapsed)
+	}
+	write(t, m.vaultOne(), "a-value-of-one-4716\n")
+	m.able.ages(secretOf("ONE"))
+	m.until("the story ends", func() bool { return m.ended("sto_1") })
+	m.publish(t.Context(), "sto_1")
+	if it := m.itemNow("sto_1"); it.Revision.ID != made || !has(t, bare, made) || m.refsOf("unjudged") != "" || !slices.Equal(m.prejudged("sto_1"), []string{"clean passed: it is clean"}) {
+		t.Errorf("the item is at %s and not at %s, or was not judged: %q", it.Revision.ID, made, m.prejudged("sto_1"))
+	}
+}

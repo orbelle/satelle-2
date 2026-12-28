@@ -297,7 +297,7 @@ func (f *Factory) looks(ctx context.Context) (*learning, error) {
 	number, _ := f.allows(c)
 	f.able.may(number)
 	f.able.lists(source, many, agents, tools)
-	l := &learning{config: c, agents: agents, known: map[string]bool{}}
+	l, began := &learning{config: c, agents: agents, known: map[string]bool{}}, time.Now()
 	idle := f.able.rests(self.TakesNone())
 	var later []func()
 	look := func(need string, good, bad time.Duration, do func() error) {
@@ -317,13 +317,13 @@ func (f *Factory) looks(ctx context.Context) (*learning, error) {
 	}
 	f.lookAtParts(ctx, l, tools, look)
 	parts := slices.Sorted(maps.Keys(l.known))
-	if many && self.TakesAny() {
-		f.lookAtSecrets(ctx, c, look)
+	if self.TakesAny() {
+		f.lookAtSecrets(ctx, c, many, look)
 	}
 	if many && !self.TakesNone() {
 		f.learnTrials(ctx, c, agents, look)
 	}
-	f.able.keepOnly(l.known, parts)
+	f.able.keepOnly(l.known, parts, began)
 	for _, do := range later {
 		l.all.Go(do)
 	}
@@ -381,11 +381,14 @@ func (f *Factory) lookAtParts(ctx context.Context, l *learning, tools map[string
 	}
 }
 
-func (f *Factory) lookAtSecrets(ctx context.Context, c Config, look learner) {
-	for _, name := range slices.Sorted(maps.Keys(c.Secrets)) {
+func (f *Factory) lookAtSecrets(ctx context.Context, c Config, many bool, look learner) {
+	names := slices.Sorted(maps.Keys(c.Secrets))
+	if !many {
+		unread := f.able.unreadSecrets()
+		names = slices.DeleteFunc(names, func(name string) bool { return !slices.Contains(unread, name) })
+	}
+	for _, name := range names {
 		look(secretOf(name), secretGood, secretBad, func() error {
-			ctx, cancel := context.WithTimeout(ctx, trying)
-			defer cancel()
 			_, err := f.read(ctx, name, c.Secrets[name])
 			return err
 		})

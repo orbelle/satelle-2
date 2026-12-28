@@ -810,10 +810,11 @@ What happens then:
 | The gate | The commit | The item |
 |---|---|---|
 | failed | is not pushed | goes to `fail`, or to `hold.to` at the failure that `hold` names |
-| could not judge: exit code 75, no script, a secret that cannot be read, or its `limit` ran out | is not pushed | goes to `stuck` |
+| could not judge: exit code 75, no script, or its `limit` ran out | is not pushed | goes to `stuck` |
+| has a secret that cannot be read | is not pushed | stays at its step, which is done again once a machine can read the secret |
 
-Without that step the item stays where it is, with the reason. In both cases its branch is back at the revision that
-the step began on, and the item can go on on any machine. The ledger holds what the script printed, in the result of
+Without `fail` or `stuck` the item stays where it is, with the reason. In each case its branch is back at the revision
+that the step began on, and the item can go on on any machine. The ledger holds what the script printed, in the result of
 the step, and nothing else of the work. So the script names the file and the line, and does not print the value.
 
 The commit stays on its machine until the item ends, under `refs/satelle/stopped/ITEM/` when a gate failed, and the
@@ -822,9 +823,9 @@ merged: a later commit that has it in its history is held back too, at every ste
 last commit no longer holds what the gate found. Only the gate that stopped it lets it go, by passing on that same
 commit. A commit that the target branch already has holds nothing back.
 
-- A commit of work that was interrupted, that a gate could not judge, or that somebody made by hand at such a step is
-  set aside under `refs/satelle/unjudged/ITEM/` and is not pushed. It is judged when the step makes it again or builds
-  on it. What was not yet committed on top of it is gone.
+- A commit of work that was interrupted, that a gate could not judge, also because its secret could not be read, or that
+  somebody made by hand at such a step is set aside under `refs/satelle/unjudged/ITEM/` and is not pushed. It is judged
+  when the step makes it again or builds on it. What was not yet committed on top of it is gone.
 - When the gate stops what a person handed in with a request, each attempt starts from that code again. The author hands
   in another commit.
 - The files of an item with no repository are judged in the same way before Satelle sends them to the git remote of the
@@ -2270,7 +2271,17 @@ whose name looks like one (token, secret, key, password, credential) is taken ou
 `GIT_CONFIG_KEY_` with a number stays, because it names a setting of git.
 
 The script of a secret runs in the root of the factory with `SATELLE_SECRET`, the name of the secret, and prints the
-value. The commands an agent runs also find `SATELLE_SESSION`, the session they are in.
+value.
+
+When it cannot read the secret as a command starts, the command does not run, and the step or gate waits without a
+failure. From then on the machine gets no step and no gate that names this secret, of any story, and all other work as
+before. Another machine that can read the secret gets the step or gate at once. Satelle looks again within about a
+minute, and once the secret has been read the machine gets such work again: nobody has to do anything. Until then
+`satelle status` names the machine and the secret. The same holds at a look for the answer of a gate with `ask`: the
+gate stays open, and the question is not asked again. A step or gate that names a secret which its repository may not
+use does not wait: it goes to `stuck`.
+
+The commands an agent runs also find `SATELLE_SESSION`, the session they are in.
 
 An agent of a step or a gate may run `"$SATELLE" raise`, which tells the orchestrator of a blocker or a limit and prints the
 ID of the action. The work of the agent goes on:
@@ -2646,7 +2657,8 @@ allow_at_once = 1
 | any other | It failed: `fail` | It failed: `fail` | The answer is no: `fail` |
 
 What the script prints is the reason: the last line when it passed, and the last 40 lines otherwise. A script of a
-secret that ends with anything but 0, or prints nothing, could not read it.
+secret that ends with anything but 0, prints nothing, or takes longer than 2 minutes, could not read it. Then the step or
+gate that names the secret waits for a machine that can read it, and does not go to `stuck`.
 
 ## Only a story applies the substrate
 
