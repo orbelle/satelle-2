@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -89,12 +90,71 @@ func TestAnOrchestratorThatComesBackGoesOnFromTheFilesOfTheLedger(t *testing.T) 
 			t.Errorf("%s was done on %s with %+v", step, a.lastOn("sto_1", step), done)
 		}
 	}
-	a.until("nothing of the item is left at the remote", func() bool {
-		a.sweepFiles(t.Context())
-		return branches(bare) == ""
-	})
 	if got := git(t, bare, "rev-parse", "refs/heads/main"); got != main {
 		t.Errorf("main of the factory moved to %s", got)
+	}
+}
+
+func TestServeTakesTheFilesOfAnEndedItemFromTheRemoteAndLeavesThoseOfAnOpenOne(t *testing.T) {
+	t.Parallel()
+	w := newSmall(t)
+	stage := t.TempDir()
+	w.put(map[string]string{
+		"workflows/small.toml": "name = \"small\"\nstart = \"first\"\n[steps.first]\ncommand = \"small\"\npass = \"second\"\n[steps.second]\ncommand = \"more\"\npass = \"last\"\n[steps.last]\nend = true\n",
+		"scripts/small":        "#!/bin/sh\necho $SATELLE_ITEM > paper\n",
+		"scripts/more":         "#!/bin/sh\nwhile [ ! -e " + stage + "/open-$SATELLE_ITEM ]; do sleep 0.1; done\necho more >> paper\n",
+	})
+	w.apply()
+	w.published()
+	bare := git(t, w.Root, "remote", "get-url", "origin")
+	m := &member{trial: w, line: "2.0.0"}
+	there := func(id string) bool { return git(t, bare, "for-each-ref", "refs/heads/satelle/"+id+".*") != "" }
+	m.serve()
+	for _, id := range []string{"sto_1", "sto_2"} {
+		must(t, w.Book.Create(id, engine.Created{Title: id}, ann))
+		m.until("the files of "+id+" are at the remote", func() bool { return there(id) })
+	}
+	write(t, filepath.Join(stage, "open-sto_1"), "")
+	m.until("the first item ends", func() bool { return m.ended("sto_1") })
+	m.stop()
+	m.serve()
+	m.until("the files of the ended item leave the remote", func() bool { return !there("sto_1") })
+	if !there("sto_2") {
+		t.Error("the files of the open item left the remote too")
+	}
+}
+
+func TestFilesThatAreSentAndFetchedSeveralTimesAtOnceArrive(t *testing.T) {
+	t.Parallel()
+	w := newSmall(t)
+	w.published()
+	c := w.clone()
+	w.apply()
+	c.apply()
+	git(t, c.Root, "remote", "set-url", "origin", git(t, w.Root, "remote", "get-url", "origin"))
+	p, to := w.story("sto_1", ""), c.story("sto_1", "")
+	write(t, filepath.Join(p.dir, "paper"), "made\n")
+	files := w.revision("sto_1").ID
+	must(t, w.sendFiles(t.Context(), p, files))
+	var all sync.WaitGroup
+	for range 8 {
+		for what, does := range map[string]func() error{
+			"sent":    func() error { return w.sendFiles(t.Context(), p, files) },
+			"fetched": func() error { return c.fetchFiles(t.Context(), to, files) },
+		} {
+			all.Go(func() {
+				if err := does(); err != nil {
+					t.Errorf("the files are not %s: %v", what, err)
+				}
+			})
+		}
+	}
+	all.Wait()
+	must(t, c.hasWork(t.Context(), to, files))
+	for _, at := range []string{w.Root, p.gitDir, c.Root, to.gitDir} {
+		if left := git(t, at, "for-each-ref", "refs/satelle/files/"); left != "" {
+			t.Errorf("%s still has %s", at, left)
+		}
 	}
 }
 

@@ -673,6 +673,9 @@ func TestAnItemWithNoRepositoryHasFilesAndTheirHash(t *testing.T) {
 	if now := w.revision("sto_1"); now.ID == one.ID || read(t, p.dir, "attachments/a.txt") != "z\n" {
 		t.Errorf("with no git remote of the factory the change does not count: %+v", now)
 	}
+	w.starts(begun{})
+	w.two(offer{Items: 9})
+	w.goes("on a started machine with no git remote of the factory an item with no repository", a, "", "would be lost with this machine")
 }
 
 func TestWritesCoverWhatTheyName(t *testing.T) {

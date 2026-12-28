@@ -26,8 +26,13 @@ func (f *Factory) filesRemote(ctx context.Context) (string, error) {
 	return "", nil
 }
 
-func (p place) sentAs(files string) string {
-	return fmt.Sprintf("refs/satelle/files/%s/%.12s", p.id, files)
+func (f *Factory) carrying(ctx context.Context, p place) (ref string, free func()) {
+	ref = "refs/satelle/files/" + p.id + "/" + newUUID()
+	return ref, func() {
+		for _, t := range []tree{f.tree(), p.tree} {
+			t.git(context.WithoutCancel(ctx), "update-ref", "-d", ref)
+		}
+	}
 }
 
 func (t tree) copies(ctx context.Context, from, ref, to string) error {
@@ -48,14 +53,14 @@ func (f *Factory) sendFiles(ctx context.Context, p place, files string) error {
 		return err
 	}
 	commit = strings.TrimSpace(commit)
-	ref := p.sentAs(files)
+	ref, free := f.carrying(ctx, p)
+	defer free()
 	if _, err := p.git(ctx, "update-ref", ref, commit); err != nil {
 		return err
 	}
 	if err := f.tree().copies(ctx, p.gitDir, ref, ref); err != nil {
 		return err
 	}
-	defer f.tree().git(context.WithoutCancel(ctx), "update-ref", "-d", ref)
 	_, err = f.tree().git(ctx, "push", "--quiet", remote, "+"+commit+":"+shared(p.id, files))
 	return err
 }
@@ -70,11 +75,11 @@ func (f *Factory) fetchFiles(ctx context.Context, p place, files string) error {
 	}
 	asked, cancel := context.WithTimeout(ctx, bringing)
 	defer cancel()
-	ref := p.sentAs(files)
+	ref, free := f.carrying(ctx, p)
+	defer free()
 	if err := f.tree().copies(asked, remote, shared(p.id, files), ref); err != nil {
 		return err
 	}
-	defer f.tree().git(context.WithoutCancel(ctx), "update-ref", "-d", ref)
 	if err := p.copies(asked, f.Root, ref, ref); err != nil {
 		return err
 	}
@@ -182,8 +187,12 @@ func (f *Factory) shareFiles(ctx context.Context, tell func(string), beside func
 			f.paused.Store(s.ref(), time.Now().Add(again))
 			continue
 		}
-		f.paused.Store(s.ref(), time.Now().Add(pause))
-		beside(func() { f.sharedNow(ctx, s, f.syncFiles(ctx, p, s.revision), false, tell) })
+		f.paused.Store(s.ref(), time.Now().Add(bringing))
+		beside(func() {
+			err := f.syncFiles(ctx, p, s.revision)
+			f.paused.Store(s.ref(), time.Now().Add(pause))
+			f.sharedNow(ctx, s, err, false, tell)
+		})
 	}
 }
 
