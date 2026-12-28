@@ -756,6 +756,7 @@ type offer struct {
 	CanRun []string `json:"can_run,omitempty"`
 
 	Missing []string `json:"missing,omitempty"`
+	Files   []string `json:"files,omitempty"`
 
 	Does []Doing `json:"does,omitempty"`
 

@@ -1,15 +1,18 @@
 package main
 
 import (
+	"os"
 	"os/user"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/host"
+	"github.com/orbelle/satelle/v2/ledger"
 )
 
 func inboxed(t *testing.T, by ...string) *world {
@@ -75,4 +78,55 @@ func TestStoryNewSaysWhereTheStoryIsAndWhatItWaitsFor(t *testing.T) {
 	if got := said.String(); got != id+" is at inbox and waits for gate story-shape, then for a move to backlog by owner\n" {
 		t.Fatalf("it says %q", got)
 	}
+}
+
+func TestAnItemWaitsForTheOrchestratorUntilItsFilesAreThereAndThenGoesOn(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	const id = "sto_article"
+	files, git := filepath.Join(w.stage, "elsewhere"), filepath.Join(w.stage, "elsewhere.git")
+	w.write(filepath.Join(files, "attachments/article.txt"), "A ledger only grows.\n")
+	w.git(w.stage, "init", "--quiet", "--bare", git)
+	there := []string{"--git-dir=" + git, "--work-tree=" + files}
+	w.git(files, append(there, "add", "--all")...)
+	revision := w.git(files, append(there, "write-tree")...)
+	w.growAt(func() time.Time { return time.Now().Add(-11 * time.Minute) }, func(g *grown, b *engine.Book) {
+		w.must(b.Create(id, engine.Created{Title: "On ledgers", Text: "Say what a ledger is.\nmake attachments/article.txt A ledger only grows. | A ledger only grows, still.", Category: "article"}, g.by))
+		due, err := b.Due()
+		w.must(err)
+		i := slices.IndexFunc(due, func(a engine.Action) bool { return a.Item == id })
+		satelle := engine.Actor{Name: "satelle", Kind: ledger.KindSatelle}
+		w.must(b.Do(due[i], satelle, "here"))
+		r := due[i].Answer(engine.Passed, "it is written")
+		r.After = &engine.Revision{ID: revision}
+		w.must(b.Finish(r, satelle))
+	})
+	why := "waits for its files at revision " + revision[:12] + ", which the orchestrator does not hold: host did the last work on them"
+	stands := func() (as []string) {
+		for _, v := range w.status().Views {
+			for _, e := range v.Entries {
+				if e.ID == id {
+					as = append(as, e.Stands)
+				}
+			}
+		}
+		return as
+	}
+	w.contains(w.ok("status"), id, why)
+	w.contains(w.ok("begin"), id, why)
+	w.contains(w.brief(w.factory), "Waits for the orchestrator: 1\n", id, why)
+	if as := stands(); !slices.Equal(as, []string{engine.Orchestrator}) {
+		t.Errorf("while its files are missing it stands as %q", as)
+	}
+
+	w.must(os.MkdirAll(w.path("runtime/files"), 0o755))
+	w.must(os.MkdirAll(w.path("runtime/work"), 0o755))
+	w.must(os.Rename(git, w.path("runtime/files/"+id+".git")))
+	w.must(os.Rename(files, w.path("runtime/work/"+id)))
+	if said := w.ok("status") + w.ok("begin"); strings.Contains(said, "waits for its files") || slices.Contains(stands(), engine.Orchestrator) {
+		t.Errorf("with its files there it is said:\n%s", said)
+	}
+	w.serve()
+	w.at("sign-off", id)
+	w.stop()
 }

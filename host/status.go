@@ -310,12 +310,16 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 	if serving {
 		s.Lacks, s.Shared = cloud.WithoutParts(f.lacking(), f.keptCheck()), f.shared()
 	}
+	var machines []cloud.Host
+	if joined != nil {
+		machines = joined.Hosts
+	}
 	if lacks == nil {
-		var all []cloud.Host
-		if joined != nil {
-			all = joined.Hosts
-		}
-		s.Unpassed = f.unpassed(all)
+		s.Unpassed = f.unpassed(machines)
+	}
+	files, err := f.withoutFiles(ctx, machines, joined != nil && joined.Others, due)
+	if err != nil {
+		return Status{}, err
 	}
 	titles := map[string]string{}
 	asides, listed := map[string]engine.Aside{}, map[string]bool{}
@@ -450,6 +454,9 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 			}
 			continue
 		}
+		if a.Works() && slices.ContainsFunc(files, func(l Line) bool { return l.Item == a.Item }) {
+			continue
+		}
 		var room string
 		var full bool
 		switch {
@@ -491,6 +498,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 	if err := f.ofMissing(&s, alone, lost, trials); err != nil {
 		return Status{}, err
 	}
+	s.needs(files, trials, true)
 	if err := f.ofOutage(&s, titles); err != nil {
 		return Status{}, err
 	}
@@ -598,13 +606,17 @@ func (f *Factory) ofMissing(s *Status, ids []string, items map[string]engine.Ite
 		return nil
 	}
 	hosts, err := f.whoSaved(ids)
+	if err != nil {
+		return err
+	}
+	var lines []Line
 	for _, id := range ids {
 		it := items[id]
-		s.fault(Line{Item: id, Step: it.Step, Since: &it.Since,
-			What: fmt.Sprintf("waits for commit %.12s, which is not at the git remote: %s did the work and has to run and reach the remote", it.Revision.ID, f.nameOf(hosts[id]))}, trials)
+		lines = append(lines, Line{Item: id, Step: it.Step, Since: &it.Since,
+			What: fmt.Sprintf("waits for commit %.12s, which is not at the git remote: %s did the work and has to run and reach the remote", it.Revision.ID, f.nameOf(hosts[id]))})
 	}
-	s.needs(ids, items)
-	return err
+	s.needs(lines, trials, false)
+	return nil
 }
 
 func (s *Status) fault(l Line, trials map[string]Line) {
@@ -620,7 +632,14 @@ func (s *Status) fault(l Line, trials map[string]Line) {
 	}
 }
 
-func (s *Status) needs(ids []string, items map[string]engine.Item) {
+func (s *Status) needs(lines []Line, trials map[string]Line, orchestrates bool) {
+	for _, l := range lines {
+		if _, tried := trials[l.Item]; orchestrates && !tried {
+			s.Orchestrator = append(s.Orchestrator, l)
+		} else {
+			s.fault(l, trials)
+		}
+	}
 	moved := map[string][]engine.Entry{}
 	for i := range s.Views {
 		v := &s.Views[i]
@@ -628,13 +647,15 @@ func (s *Status) needs(ids []string, items map[string]engine.Item) {
 			continue
 		}
 		v.Entries = slices.DeleteFunc(v.Entries, func(e engine.Entry) bool {
-			if !slices.Contains(ids, e.ID) {
+			l := slices.IndexFunc(lines, func(l Line) bool { return l.Item == e.ID })
+			if l < 0 {
 				return false
 			}
-			e.Runs, e.Since = nil, items[e.ID].Since
+			e.Runs, e.Since = nil, *lines[l].Since
 			to := engine.InActions
-			if e.Stands = engine.Operator; items[e.ID].Trial != nil {
-				to, e.Stands = engine.InStopped, engine.Orchestrator
+			e.Stands = engine.Operator
+			if _, tried := trials[e.ID]; tried || orchestrates {
+				to, e.Stands, e.Asks = engine.InStopped, engine.Orchestrator, engine.Orchestrator
 			}
 			moved[to] = append(moved[to], e)
 			return v.Kind != engine.InRunning

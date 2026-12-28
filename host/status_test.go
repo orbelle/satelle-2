@@ -638,6 +638,155 @@ func TestAnItemThatWaitsLongForACommitNeedsAPersonAndNamesTheMachine(t *testing.
 	}
 }
 
+func (w *trial) listedAs(id string) (views []engine.Entry, in []string, lines map[string][]Line) {
+	w.t.Helper()
+	s, err := w.Status(w.t.Context())
+	must(w.t, err)
+	for _, v := range s.Views {
+		for _, e := range v.Entries {
+			if e.ID == id {
+				views, in = append(views, e), append(in, v.Kind)
+			}
+		}
+	}
+	lines = map[string][]Line{}
+	for kind, all := range map[string][]Line{"orchestrator": s.Orchestrator, "person": s.Person, "waits": slices.Concat(s.Waits, s.Places)} {
+		for _, l := range all {
+			if l.Item == id {
+				lines[kind] = append(lines[kind], l)
+			}
+		}
+	}
+	return views, in, lines
+}
+
+func (w *trial) offeredOf(id string) (all []engine.Offered) {
+	w.t.Helper()
+	all, err := w.Offers(ann)
+	must(w.t, err)
+	return slices.DeleteFunc(all, func(o engine.Offered) bool { return o.Item != id })
+}
+
+func TestAnItemWhoseFilesTheOrchestratorLacksIsListedForItWithTheMachineThatHasThem(t *testing.T) {
+	t.Parallel()
+	w := newSmall(t)
+	w.put(map[string]string{
+		"workflows/small.toml": "name = \"small\"\nstart = \"first\"\n[steps.first]\ncommand = \"small\"\npass = \"second\"\n[steps.second]\ncommand = \"small\"\npass = \"last\"\n[steps.last]\nend = true\n",
+		"workflows/rules.toml": "[[workflows.rule]]\nworkflow = \"small\"\n",
+	})
+	now := time.Now()
+	var at time.Time
+	book, err := engine.Open(w.store, "nut", func() time.Time { return at })
+	must(t, err)
+	revised := func(id string) string {
+		must(t, book.Revise(id, engine.Revision{ID: strings.Repeat("a", 40)}, satelle))
+		return strings.Repeat("a", 12)
+	}
+	does := func(id string) bool {
+		due, err := book.Due()
+		must(t, err)
+		i := slices.IndexFunc(due, func(a engine.Action) bool { return a.Item == id })
+		if i < 0 {
+			return false
+		}
+		must(t, book.Do(due[i], satelle, "host 2"))
+		if due[i].Kind != engine.KindMove {
+			r := due[i].Answer(engine.Passed, "")
+			r.After = &engine.Revision{ID: strings.Repeat("b", 40)}
+			must(t, book.Finish(r, satelle))
+		}
+		return true
+	}
+	finished := func(id string) string {
+		if !does(id) || !does(id) {
+			t.Fatalf("nothing is due for %s", id)
+		}
+		return strings.Repeat("b", 12)
+	}
+	cases := []struct {
+		id      string
+		waited  time.Duration
+		does    func(id string) (revision string)
+		machine string
+		stands  string
+	}{
+		{"sto_lacks", 11 * time.Minute, revised, "nut", engine.Orchestrator},
+		{"sto_finished", 11 * time.Minute, finished, "host 2", engine.Orchestrator},
+		{"sto_recent", 9 * time.Minute, finished, "", engine.StandsNext},
+		{"sto_there", 11 * time.Minute, func(id string) string {
+			must(t, w.Book.Follow())
+			p, err := w.made(t.Context(), id)
+			must(t, err)
+			write(t, filepath.Join(p.dir, "a.txt"), "x\n")
+			made := w.revision(id)
+			finished(id)
+			must(t, book.Revise(id, made, satelle))
+			return ""
+		}, "", engine.StandsNext},
+		{"sto_held", 11 * time.Minute, func(id string) string {
+			must(t, book.Pause(id, "", time.Time{}, "not now", conductor))
+			return revised(id)
+		}, "", engine.StandsOnHold},
+		{"sto_over", 11 * time.Minute, func(id string) string {
+			for does(id) {
+			}
+			return ""
+		}, "", ""},
+	}
+	revisions := map[string]string{}
+	for _, c := range cases {
+		at = now.Add(-c.waited)
+		must(t, book.Create(c.id, engine.Created{Title: c.id}, ann))
+		revisions[c.id] = c.does(c.id)
+	}
+	must(t, w.Book.Follow())
+	if it, err := w.item("sto_over"); err != nil || !it.Ended {
+		t.Fatal("sto_over has not ended")
+	}
+	prime, err := json.Marshal([]cloud.Host{{ID: 1, Machine: "nut", This: true, Prime: true, Serves: true}, {ID: 2, Machine: "attic"}})
+	must(t, err)
+	for _, f := range []struct{ name, hosts, second string }{
+		{"on its own", "", "machine 2"},
+		{"as prime", string(prime), "m2"},
+		{"while no machine is prime", `[{"id":1,"machine":"nut","this":true,"serves":true}],"Others":true`, ""},
+	} {
+		if f.hosts != "" {
+			write(t, w.runtime("joined.json"), `{"Server":"http://status.invalid","Name":"trial","Sent":1,"Hosts":`+f.hosts+`}`)
+		}
+		for _, c := range cases {
+			entries, in, lines := w.listedAs(c.id)
+			offers := w.offeredOf(c.id)
+			if c.machine == "" || strings.HasPrefix(f.name, "while") {
+				if len(lines["orchestrator"])+len(offers) != 0 {
+					t.Errorf("%s, %s is listed for the orchestrator: %+v %+v", f.name, c.id, lines, offers)
+				}
+				if c.machine == "" && c.stands != "" && (len(entries) != 1 || entries[0].Stands != c.stands) {
+					t.Errorf("%s, %s stands as %+v", f.name, c.id, entries)
+				}
+				continue
+			}
+			it, err := w.item(c.id)
+			must(t, err)
+			if len(lines) != 1 || len(lines["orchestrator"]) != 1 || !slices.Equal(in, []string{engine.InStopped}) || entries[0].Stands != c.stands || entries[0].Asks != engine.Orchestrator {
+				t.Errorf("%s, %s is listed in %v as %+v, with %+v", f.name, c.id, in, entries, lines)
+				continue
+			}
+			machine := c.machine
+			if machine == "host 2" {
+				machine = f.second
+			}
+			why := "waits for its files at revision " + revisions[c.id] + ", which the orchestrator does not hold: " + machine + " did the last work on them"
+			l := lines["orchestrator"][0]
+			if l.What != why || !l.Since.Equal(it.Since) {
+				t.Errorf("%s, %s waits since %s: %s", f.name, c.id, l.Since, l.What)
+			}
+			if len(offers) != 1 || offers[0].What != c.id || offers[0].Title != l.What || !offers[0].Since.Equal(it.Since) {
+				t.Errorf("%s, what waits for the orchestrator about %s is %+v", f.name, c.id, offers)
+			}
+		}
+	}
+}
+
 func TestStatusNamesAStuckTrialWithItsStoryAndAsksNoPerson(t *testing.T) {
 	t.Parallel()
 	w := newSmall(t)
@@ -661,6 +810,12 @@ func TestStatusNamesAStuckTrialWithItsStoryAndAsksNoPerson(t *testing.T) {
 	past, err := engine.Open(w.store, "nut", func() time.Time { return time.Now().Add(-time.Hour) })
 	must(t, err)
 	must(t, past.Revise(missing, engine.Revision{ID: "made"}, satelle))
+	story := filepath.Join(t.TempDir(), "story.toml")
+	write(t, story, "title = \"Try\"\ntext = \"a text\"\n")
+	files, _, err := w.NewTrial(t.Context(), story, commit, Caller{Actor: ann})
+	must(t, err)
+	must(t, past.Follow())
+	must(t, past.Revise(files, engine.Revision{ID: "written"}, satelle))
 	must(t, w.Book.Follow())
 	said, err := offerText(offer{Items: 1, Missing: []string{missing}})
 	must(t, err)
@@ -672,7 +827,7 @@ func TestStatusNamesAStuckTrialWithItsStoryAndAsksNoPerson(t *testing.T) {
 	if len(s.Person) != 0 || len(s.Actions) != 0 {
 		t.Errorf("a person is asked %+v and %+v", s.Person, s.Actions)
 	}
-	for id, reason := range map[string]string{stayed: "the script is not there", asks: "waits for the orchestrator, action " + fmt.Sprint(action), missing: "waits for commit made, which is not at the git remote"} {
+	for id, reason := range map[string]string{stayed: "the script is not there", asks: "waits for the orchestrator, action " + fmt.Sprint(action), missing: "waits for commit made, which is not at the git remote", files: "waits for its files at revision written"} {
 		if !slices.ContainsFunc(s.Orchestrator, func(l Line) bool {
 			return l.Item == "sto_1" && l.Title == "The change" && strings.HasPrefix(l.What, "its trial "+id+" at first cannot go on: ") && strings.Contains(l.What, reason)
 		}) {
@@ -683,12 +838,18 @@ func TestStatusNamesAStuckTrialWithItsStoryAndAsksNoPerson(t *testing.T) {
 			for _, e := range v.Entries {
 				if e.ID == id {
 					listed = append(listed, v.Kind)
+					if e.Asks != engine.Orchestrator {
+						t.Errorf("%s asks %q", id, e.Asks)
+					}
 				}
 			}
 		}
 		if !slices.Equal(listed, []string{engine.InStopped}) {
 			t.Errorf("%s is listed in %v", id, listed)
 		}
+	}
+	if !slices.ContainsFunc(s.Orchestrator, func(l Line) bool { return l.Item == files }) {
+		t.Errorf("the trial that lacks its files is not listed: %+v", s.Orchestrator)
 	}
 	if !slices.ContainsFunc(s.Orchestrator, func(l Line) bool { return l.Item == asks && l.Do == fmt.Sprintf("action withdraw %d REASON", action) }) {
 		t.Errorf("nothing says how the action is ended: %+v", s.Orchestrator)

@@ -134,6 +134,24 @@ func TestAnAgentDealsOnlyWithWhatHasWaitedWhileASessionIsThere(t *testing.T) {
 	w.must(w.book.Reply(young, "1", "it is dear", seeing(by, false)))
 }
 
+func TestAnItemThatLacksItsFilesCanBeBegunOn(t *testing.T) {
+	t.Parallel()
+	w := newSteered(t)
+	w.create("sto_1", Created{})
+	lacks := Matter{What: "sto_1", Item: "sto_1", Title: "waits for its files", Since: w.now()}
+	w.pass(time.Minute)
+	all, err := w.book.Offers(orchestrator, Presence{There: true, Lacks: []Matter{lacks}})
+	w.must(err)
+	if len(all) != 1 || all[0].Matter != lacks || all[0].Refused != "" {
+		t.Errorf("what waits is %+v", all)
+	}
+	w.refused(w.book.BeginOn("sto_1", orchestrator), "sto_1 does not wait for the orchestrator")
+	w.must(w.book.BeginOn("sto_1", orchestrator, lacks))
+	if c := w.book.f.state.Orchestrating; len(c) != 1 || c[0].What != "sto_1" {
+		t.Errorf("begun is %+v", c)
+	}
+}
+
 func TestAnOfferedQueueWaitsSinceItCouldBeStarted(t *testing.T) {
 	t.Parallel()
 	w := newSteered(t, "factory.toml", `start = "auto"`, `start = "orchestrator"`, "factory.toml", "min = 1", "min = 2", "delivery.toml", `start = "backlog"`, `start = "approved"`,

@@ -444,6 +444,11 @@ says it without the question, as a script has to:
   it, prime or not, and tries again at least once a minute until the git remote
   has it. An item that has waited ten minutes for such a commit is listed by
   `satelle status` under Actions, with the machine that did the work.
+- An item without a repository whose files the orchestrator has lacked for ten
+  minutes while work on it is due is listed for the orchestrator by
+  `satelle status`, `satelle begin` and `satelle brief`, with the machine that did
+  the last work on them and the revision. It goes on by itself once the files are
+  there.
 - `satelle logout URL` ends the sign-in of a machine that is given away. To take one
   out of a factory, [remove it](#remove-a-machine).
 
@@ -2748,7 +2753,8 @@ A step of a workflow can let its agent act as the orchestrator, see
 [SUBSTRATE.md](SUBSTRATE.md#an-agent-that-acts-as-the-orchestrator). A session goes before it, and the two tell each other
 what they have begun on:
 
-- `satelle begin` lists what waits for the orchestrator: since when, who has begun on it, and why the caller may not.
+- `satelle begin` lists what waits for the orchestrator: since when, who has begun on it, and why the caller may not. An
+  item whose files the orchestrator lacks is among it.
 - `satelle begin WHAT` says that the caller has begun on an item, an action, a blocker or limit, a message, each by its
   number, or a queue. Any act on it says so too.
 - `satelle leave WHAT` says that the caller has ended with it.
