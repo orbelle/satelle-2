@@ -5,10 +5,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"html"
 	"io"
 	"maps"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"regexp"
 	"slices"
@@ -152,36 +154,108 @@ func (l *large) touches(do func(*relay)) map[string]int64 {
 type visited struct{ path, route string }
 
 var views = map[string]string{
-	"/f/north/process":                  "GET /f/{factory}/process",
-	"/f/north/stories?ended=1":          "GET /f/{factory}/stories",
-	"/f/north/stories/sto_e0000001":     "GET /f/{factory}/stories/{item}",
-	"/f/north/status":                   "GET /f/{factory}/status",
-	"/f/north/agents":                   "GET /f/{factory}/agents",
-	"/f/north/workflows":                "GET /f/{factory}/workflows",
-	"/f/north/epics":                    "GET /f/{factory}/epics",
-	"/f/north/tasks":                    "GET /f/{factory}/tasks",
-	"/f/north/inbox":                    "GET /f/{factory}/inbox",
-	"/f/north/needs?show=all":           "GET /f/{factory}/needs",
-	"/f/north/queues/monday":            "GET /f/{factory}/queues/{name}",
-	"/f/north/epics/epic-0":             "GET /f/{factory}/epics/{key}",
-	"/f/north/workflows/workflow-essay": "GET /f/{factory}/workflows/{key}",
-	"/f/north/tasks/workflow-press":     "GET /f/{factory}/tasks/{key}",
+	"/f/north/process":                                   "GET /f/{factory}/process",
+	"/f/north/stories?ended=1":                           "GET /f/{factory}/stories",
+	"/f/north/stories/sto_e0000001":                      "GET /f/{factory}/stories/{item}",
+	"/f/north/status":                                    "GET /f/{factory}/status",
+	"/f/north/agents":                                    "GET /f/{factory}/agents",
+	"/f/north/workflows":                                 "GET /f/{factory}/workflows",
+	"/f/north/epics":                                     "GET /f/{factory}/epics",
+	"/f/north/tasks":                                     "GET /f/{factory}/tasks",
+	"/f/north/inbox":                                     "GET /f/{factory}/inbox",
+	"/f/north/needs?show=all":                            "GET /f/{factory}/needs",
+	"/f/north/queues/monday":                             "GET /f/{factory}/queues/{name}",
+	"/f/north/epics/epic-0":                              "GET /f/{factory}/epics/{key}",
+	"/f/north/workflows/workflow-essay":                  "GET /f/{factory}/workflows/{key}",
+	"/f/north/tasks/workflow-press":                      "GET /f/{factory}/tasks/{key}",
+	"/f/north/now":                                       "GET /f/{factory}/now",
+	"/f/north/machines/machine-900":                      "GET /f/{factory}/machines/{key}",
+	"/f/north/agents/agent-scribe":                       "GET /f/{factory}/agents/{key}",
+	"/f/north/members":                                   "GET /f/{factory}/members",
+	"/f/north/members/member-ann":                        "GET /f/{factory}/members/{key}",
+	"/f/north/issues/iss_00000001":                       "GET /f/{factory}/issues/{issue}",
+	"/f/north/acts/act_00000000000000000000000000000001": "GET /f/{factory}/acts/{act}",
+	"/f/north/needs/STORY/NUMBER":                        "GET /f/{factory}/needs/{item}/{number}",
 }
 
-func (l *large) every() map[string]visited {
+func everyView() map[string]string {
+	all := maps.Clone(routes)
+	maps.Copy(all, views)
+	return all
+}
+
+func staffs(t *testing.T, owner string) {
+	t.Helper()
+	cloudtest.Exec(t, owner, "INSERT INTO cloud.credentials (id, hash, account, machine, signed) OVERRIDING SYSTEM VALUE SELECT 900, 'nut', id, 'nut', 'person' FROM cloud.accounts",
+		`INSERT INTO cloud.hosts (factory, host, seen, serves, offer, agents) SELECT id, 900, clock_timestamp() + interval '1 hour', clock_timestamp() + interval '1 hour', '{"items":1}', '[{"name":"scribe","program":"quill","model":"goose","state":"working"}]' FROM cloud.factories`,
+		"INSERT INTO cloud.issues (factory, id, key, kind, place, words, level, ended) SELECT id, 'iss_00000001', 'issue-room', 'room', 'desk', 'short of room', 1, clock_timestamp() FROM cloud.factories",
+		`INSERT INTO cloud.acts (factory, id, account, principal, subject, act, back) SELECT id, 'act_00000000000000000000000000000001', account, 'ann', 'sto_e0000001', '{"what":"move","about":"sto_e0000001","to":"binned"}', clock_timestamp() FROM cloud.factories`)
+}
+
+func (l *large) every(factory string) map[string]visited {
 	l.t.Helper()
 	all := map[string]visited{}
-	for _, some := range []map[string]string{routes, views} {
-		for path, route := range some {
-			all[path] = visited{path, route}
+	for listed, route := range everyView() {
+		path := strings.Replace(listed, "/north/", "/"+factory+"/", 1)
+		if strings.HasSuffix(path, "/STORY/NUMBER") {
+			path = regexp.MustCompile(`/f/` + factory + `/needs/sto_[0-9a-f]+/\d+`).FindString(l.fetch("/f/"+factory+"/needs", "").body)
+			if path == "" {
+				l.t.Errorf("no question is open in %s", factory)
+				continue
+			}
 		}
-	}
-	if asks := regexp.MustCompile(`/f/north/needs/sto_00000002/\d+`).FindString(l.fetch("/f/north/needs", "").body); asks != "" {
-		all["/f/north/needs/sto_00000002/N"] = visited{asks, "GET /f/{factory}/needs/{item}/{number}"}
-	} else {
-		l.t.Error("no question is open")
+		all[listed] = visited{path, route}
 	}
 	return all
+}
+
+func TestEveryPageThatAFactoryLeadsToIsInTheListOfPages(t *testing.T) {
+	t.Parallel()
+	l := largeOf(t, grown(t, 40, 10, 100, time.Now()))
+	staffs(t, l.Owner)
+	listed := http.NewServeMux()
+	for _, route := range slices.Compact(slices.Sorted(maps.Values(everyView()))) {
+		listed.HandleFunc(route, http.NotFound)
+	}
+	link, shape := regexp.MustCompile(`(?:href|data-item)="([^"#]+)`), regexp.MustCompile(`[0-9a-f]*\d[0-9a-f]*`)
+	seen, opened, todo := map[string]bool{}, map[string]int{}, []string{"/f/north/"}
+	for _, at := range l.every("north") {
+		if got := l.fetch(at.path, ""); got.status != http.StatusOK {
+			t.Errorf("%s of the list of pages answers %d", at.path, got.status)
+		}
+		todo = append(todo, at.path)
+	}
+	for ; len(todo) != 0; todo = todo[1:] {
+		at, err := url.Parse(todo[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		kind := shape.ReplaceAllString(at.Path, "N") + "?" + strings.Join(slices.Sorted(maps.Keys(at.Query())), "&")
+		if seen[todo[0]] || opened[kind] == 3 {
+			continue
+		}
+		seen[todo[0]] = true
+		got := l.fetch(todo[0], "")
+		if got.status != http.StatusOK {
+			continue
+		}
+		opened[kind]++
+		if _, route := listed.Handler(httptest.NewRequest(http.MethodGet, at.Path, nil)); route == "" {
+			t.Errorf("%s is a page of the factory and is not in the list of pages", todo[0])
+		}
+		for _, m := range link.FindAllStringSubmatch(got.body, -1) {
+			to, err := at.Parse(html.UnescapeString(m[1]))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if to.Host == "" && strings.HasPrefix(to.Path, "/f/north/") {
+				todo = append(todo, to.RequestURI())
+			}
+		}
+	}
+	if t.Logf("%d pages of %d kinds were opened", len(seen), len(opened)); len(opened) < len(views) {
+		t.Errorf("only %d kinds of pages were opened: %v", len(opened), opened)
+	}
 }
 
 func (l *large) beside(name string, events []ledger.Event) {
@@ -213,6 +287,7 @@ func TestTheMenuReadsNoLedgerAndAPageReadsNothingOfAnotherFactory(t *testing.T) 
 	for _, ended := range []int{40, 400} {
 		l := largeOf(t, north)
 		l.beside("south", marked(ended))
+		staffs(t, l.Owner)
 		_, token, _ := granted(t, l.server, l.browser)
 		answers := func(what string, status int, body string) {
 			t.Helper()
@@ -232,7 +307,7 @@ func TestTheMenuReadsNoLedgerAndAPageReadsNothingOfAnotherFactory(t *testing.T) 
 		direct := l.Server
 		r := l.relayed(marker)
 		l.restart()
-		pages := l.every()
+		pages := l.every("north")
 		r.cuts()
 		l.Server = direct
 		delete(pages, "/f/")
@@ -273,7 +348,8 @@ func TestAPageCostsWhatItShowsHoweverLongTheLedgerIs(t *testing.T) {
 	first := map[string]spent{}
 	for _, ended := range []int{500, 5000} {
 		l := largeOf(t, grown(t, ended, 10, 300, now))
-		pages, relay := l.every(), l.relayed(marker)
+		staffs(t, l.Owner)
+		pages, relay := l.every("north"), l.relayed(marker)
 		l.restart()
 		for path, at := range pages {
 			relay.takes()
@@ -284,7 +360,7 @@ func TestAPageCostsWhatItShowsHoweverLongTheLedgerIs(t *testing.T) {
 				again, _ := relay.takes()
 				sent = min(sent, again)
 			}
-			if got.status != http.StatusOK || got.rows == 0 && !strings.HasPrefix(path, "/f/?") {
+			if got.status != http.StatusOK || strings.Contains(got.body, isRead) || got.rows == 0 && !strings.HasPrefix(path, "/f/?") {
 				t.Errorf("%s answers %d after %d rows", path, got.status, got.rows)
 			}
 			was, found := first[path]
@@ -468,6 +544,7 @@ func TestAStateThatIsMissingDamagedOrOfAnotherFormIsMadeAgainByOneCopy(t *testin
 			t.Parallel()
 			c := copied(t, true, "")
 			cloudtest.Exec(t, c.Owner, "INSERT INTO cloud.factories (account, name) SELECT id, 'north' FROM cloud.accounts")
+			staffs(t, c.Owner)
 			cloudtest.Hold(t, c.Owner, 1, events)
 			c.Settle()
 			cloudtest.Exec(t, c.Owner, does.harm)
@@ -480,11 +557,9 @@ func TestAStateThatIsMissingDamagedOrOfAnotherFormIsMadeAgainByOneCopy(t *testin
 			}
 			c.browser = within
 			for i := range c.servers {
-				for _, some := range []map[string]string{routes, views} {
-					for path := range some {
-						if body := c.page(i, path); path != "/f/" && !strings.Contains(body, isRead) {
-							t.Errorf("copy %d answers %s without the line that the factory is being read:\n%s", i, path, body)
-						}
+				for path := range everyView() {
+					if body := c.page(i, path); path != "/f/" && !strings.Contains(body, isRead) {
+						t.Errorf("copy %d answers %s without the line that the factory is being read:\n%s", i, path, body)
 					}
 				}
 			}

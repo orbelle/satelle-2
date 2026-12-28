@@ -321,6 +321,8 @@ var routes = map[string]string{
 	"/f/north/performance/repository-north":                "GET /f/{factory}/performance/{key}",
 }
 
+func itself(got cost) bool { return got.status == http.StatusOK && !strings.Contains(got.body, isRead) }
+
 func TestAPageReadsOnlyWhatIsNewHoweverLargeTheFactoryIs(t *testing.T) {
 	l := newLarge(t, manyEvents, manyStories)
 	const (
@@ -330,8 +332,8 @@ func TestAPageReadsOnlyWhatIsNewHoweverLargeTheFactoryIs(t *testing.T) {
 
 	l.restart()
 	first := l.ask(home, routes[home], "")
-	if first.status != http.StatusOK {
-		t.Errorf("AC2: after a start the first page answers %d", first.status)
+	if !itself(first) {
+		t.Errorf("AC2: after a start the first page answers %d:\n%s", first.status, first.body)
 	}
 	if first.rows > held || first.statements > more {
 		t.Errorf("AC2: the first page read %d rows in %d statements", first.rows, first.statements)
@@ -339,8 +341,8 @@ func TestAPageReadsOnlyWhatIsNewHoweverLargeTheFactoryIs(t *testing.T) {
 
 	for _, path := range slices.Sorted(maps.Keys(routes)) {
 		got := l.ask(path, routes[path], "")
-		if got.status != http.StatusOK {
-			t.Errorf("AC2: %s answers %d", path, got.status)
+		if !itself(got) {
+			t.Errorf("AC2: %s answers %d:\n%s", path, got.status, got.body)
 		}
 		rows, statements := held, more
 		if strings.Contains(path, "/stories/") {
@@ -360,16 +362,33 @@ func TestAPageReadsOnlyWhatIsNewHoweverLargeTheFactoryIs(t *testing.T) {
 	}
 
 	quiet := l.ask(home, routes[home], "")
+	const (
+		firstRows, firstStatements = manyStories + 10, 20
+		laterRows                  = 5
+		laterEventsAStatement      = 20
+	)
 	for _, n := range []int{1, 1200} {
-		var more []ledger.Event
+		var news []ledger.Event
 		for range n {
-			e := l.events[len(l.events)-1]
-			l.events = ledger.Append(l.events, e)
-			more = append(more, l.events[len(l.events)-1])
+			l.events = ledger.Append(l.events, l.events[len(l.events)-1])
+			news = append(news, l.events[len(l.events)-1])
 		}
-		cloudtest.Hold(t, l.Server, l.id, more)
-		if got := l.ask(home, routes[home], ""); got.rows > got.statements/quiet.statements*held+n+held || got.statements > quiet.statements*(n/100+2) {
-			t.Errorf("AC2: after %d new events the page read %d rows in %d statements, and with none %d in %d", n, got.rows, got.statements, quiet.rows, quiet.statements)
+		cloudtest.Hold(t, l.Server, l.id, news)
+		rows, statements, opened := 0, 0, 0
+		for late := true; late; opened++ {
+			got := l.ask(home, routes[home], "")
+			if !itself(got) || !strings.Contains(got.body, fmt.Sprintf(`stories">Stories <span class="count">%d</span>`, manyStories)) {
+				t.Fatalf("AC2: after %d new events the page answers %d:\n%s", n, got.status, got.body)
+			}
+			if late = strings.Contains(got.body, "This page is behind"); late && opened == n/100 {
+				t.Fatalf("AC2: %d new events are not read after %d pages:\n%s", n, opened+1, got.body)
+			}
+			rows, statements = rows+got.rows, statements+got.statements
+		}
+		rows, statements = rows-opened*quiet.rows, statements-opened*quiet.statements
+		t.Logf("AC2: %d new events cost %d rows and %d statements", n, rows, statements)
+		if rows > firstRows+(n-1)*laterRows || statements > firstStatements+(n-1)/laterEventsAStatement {
+			t.Errorf("AC2: %d new events cost %d rows and %d statements", n, rows, statements)
 		}
 	}
 
@@ -404,14 +423,14 @@ func TestAPageReadsOnlyWhatIsNewHoweverLargeTheFactoryIs(t *testing.T) {
 		wait.Go(func() {
 			page := browsertest.New(t, nil)
 			page.SetCookie(l.server, l.browser.Cookie(l.server, "satelle-session"))
-			if got := page.Open(l.server + home); got.Status != http.StatusOK {
+			if got := page.Open(l.server + home); got.Status != http.StatusOK || strings.Contains(got.Body, isRead) {
 				t.Errorf("AC3: one of two requests at once answers %d", got.Status)
 			}
 		})
 	}
 	wait.Wait()
-	if rows := int(l.metric("satelle_database_rows_total", routes[home])); rows > 2*(held+more) {
-		t.Errorf("AC3: two requests at once read %d rows of a ledger of %d", rows, len(l.events))
+	if rows, statements := int(l.metric("satelle_database_rows_total", routes[home])), int(l.metric("satelle_database_statements_total", routes[home])); rows > 2*held || statements > 2*more {
+		t.Errorf("AC3: two requests at once read %d rows in %d statements, of a ledger of %d", rows, statements, len(l.events))
 	}
 }
 

@@ -28,7 +28,12 @@ func varied(t *testing.T) *world {
 	w.apply(func(set *engine.Set) {
 		wishing(set)
 		set.People = map[string][]string{"ann": {"patron"}, "bo": {}}
-		set.Depends = engine.Depends{Tag: "after", MetBy: []string{"printed"}}
+		set.Depends = engine.Depends{Tag: "after", MetBy: []string{"printed", "pressed"}}
+		set.Rules.Faults, set.Rules.Help = []string{"verse"}, []string{"shelf"}
+		set.Gates["reader"] = engine.Gate{Review: "read", Agents: []string{"grumbler"}, Criteria: true}
+		set.Workflows["poem"] = engine.Workflow{Name: "poem", Start: "proof", Steps: map[string]engine.Step{"proof": {Gates: [][]string{{"reader"}}, Pass: "printed", Fail: "printed"}, "printed": {End: true}}}
+		set.Rules.Rule = append(set.Rules.Rule, engine.Rule{Category: "poem", Workflow: "poem"})
+		set.Criteria = &engine.Criteria{Match: `(?m)^- (V\d+):`, Check: &engine.Independent{By: "gates.reader"}}
 		set.Epics = &engine.Epics{Tag: "mood"}
 		set.Trial = &engine.Trials{Ends: []string{"inking"}}
 		set.Workflows["sweeping"] = engine.Workflow{Name: "sweeping", Start: "sweep", Steps: map[string]engine.Step{"sweep": {Command: "sweep", Pass: "swept"}, "swept": {End: true}}}
@@ -36,15 +41,17 @@ func varied(t *testing.T) *world {
 	})
 	w.pleads("ask_1", "Two wishes", "A song for the feast", engine.Origin{Source: "slack", Name: "#shop"})
 	w.pleads("ask_2", "A wish refused", "", engine.Origin{Source: "azure"})
+	w.pleads("ask_3", "A wish too many", "", engine.Origin{})
 	w.create("sto_open", engine.Created{Title: "An old song", Tags: []string{"mood:old"}})
 	w.sows("ask_1", []string{"sto_open"}, seed("sto_song", "The song", "abbey"), seed("sto_map", "The map", "mill"))
 	w.must(w.book.Move("ask_2", "spurned", "", "no", patron))
+	w.must(w.book.Move("ask_3", "spurned", "", "no", patron))
 	time.Sleep(26 * time.Hour)
 
 	w.create("sto_1", engine.Created{Title: "Ode to rain", Text: "It *pours*.", Category: "verse", Tags: []string{"mood:wet", "after:sto_song"}})
 	w.create("sto_2", engine.Created{Title: "Sonnet of dust", Category: "prose"})
 	w.create("sto_3", engine.Created{Title: "Lost limerick", Category: "verse"})
-	w.create("sto_4", engine.Created{Title: "Ballad", Category: "verse", Repository: "abbey"})
+	w.create("sto_4", engine.Created{Title: "Ballad", Category: "verse", Repository: "abbey", Tags: []string{"mood:old"}})
 	w.create("sto_5", engine.Created{Title: "Untouched haiku", Tags: []string{"after:sto_map"}})
 	told, err := w.book.Tell("sto_song", "Sing it louder", keeper)
 	w.must(err)
@@ -66,6 +73,8 @@ func varied(t *testing.T) *world {
 	w.start("sto_4")
 	time.Sleep(time.Hour)
 
+	w.create("sto_long", engine.Created{Title: "An epic", Repository: "mill", Tags: []string{"mood:lost"}})
+	w.toInking("sto_long")
 	action := w.asks("sto_6", choosing)
 	w.asks("sto_7", errand)
 	w.must(w.book.Reply(action, "2", "the cheap one", patron))
@@ -87,6 +96,15 @@ func varied(t *testing.T) *world {
 	strayed := uint64(len(w.source.events["fac_1"]))
 	w.must(w.book.Explain(strayed-1, "sto_4", "pushed by hand", patron))
 	w.must(w.book.Explain(strayed, "", "a trial of the bell", patron))
+	w.create("sto_poem", engine.Created{Title: "A poem", Category: "poem", Repository: "mill", Text: verses(2)})
+	read := &timed{world: w}
+	read.rules(w.start("sto_poem"), engine.Met, engine.NotMet)
+	time.Sleep(time.Minute)
+	w.start("sto_poem")
+	w.must(w.book.Move("sto_long", "binned", "", "it was too long", patron))
+	w.create("sto_leap", engine.Created{Title: "A leap", Repository: "mill", Tags: []string{"mood:new"}})
+	read.clock = time.Now()
+	read.jumps("sto_leap", "printed", engine.CausePass)
 	number, err := w.book.Raise(engine.Raising{Kind: engine.KindBlocker, Item: "sto_1", Wrong: "The shop is closed", Mends: "another shop"}, 0, keeper)
 	w.must(err)
 	w.must(w.book.Resolve(number, "it opened", keeper))

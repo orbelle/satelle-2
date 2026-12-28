@@ -162,6 +162,17 @@ func (l *large) lives(items int, life []ledger.Event) {
 	l.events = []ledger.Event{last}
 }
 
+func (l *large) adds(id string, life []ledger.Event) {
+	l.t.Helper()
+	all := l.events[len(l.events)-1:]
+	for _, e := range life[1:] {
+		e.Subject = id
+		all = ledger.Append(all, e)
+	}
+	cloudtest.Hold(l.t, l.Server, l.id, all[1:])
+	l.events = all[len(all)-1:]
+}
+
 func (l *large) opens(when string) cost {
 	l.t.Helper()
 	began := time.Now()
@@ -216,9 +227,15 @@ func TestALargeLedgerIsShownWithinTheMemoryOfTheServer(t *testing.T) {
 	l := largeOf(t, life[:1])
 	l.lives(items, life)
 	life = nil
+	l.adds("sto_f0000001", lived(t, 10, 900, 2, everyPage))
 	names := []string{"north", "south", "east", "west"}
 	for i, ended := range []int{40, 20, 2} {
 		l.beside(names[i+1], grown(t, ended, 36, 1300, time.Now()))
+	}
+	staffs(t, l.Owner)
+	pages := map[string]map[string]visited{}
+	for _, name := range names {
+		pages[name] = l.every(name)
 	}
 	l.restart()
 	debug.FreeOSMemory()
@@ -227,10 +244,10 @@ func TestALargeLedgerIsShownWithinTheMemoryOfTheServer(t *testing.T) {
 	}
 	before, opened := heap(), 0
 	for _, name := range names {
-		for _, path := range slices.Concat(slices.Collect(maps.Keys(routes)), slices.Collect(maps.Keys(views))) {
-			got := l.fetch(strings.Replace(path, "/north/", "/"+name+"/", 1), "")
+		for _, at := range pages[name] {
+			got := l.fetch(at.path, "")
 			if got.status != http.StatusOK || strings.Contains(got.body, isRead) {
-				t.Errorf("%s of %s answers %d:\n%s", path, name, got.status, got.body)
+				t.Errorf("%s answers %d:\n%s", at.path, got.status, got.body)
 			}
 			opened++
 		}
@@ -246,7 +263,8 @@ func TestAPageTakesNoMoreMemoryWithALongerLedger(t *testing.T) {
 	now, first := time.Now(), map[string]float64{}
 	for _, ended := range []int{500, 5000} {
 		l := largeOf(t, grown(t, ended, 10, 300, now))
-		for path, at := range l.every() {
+		staffs(t, l.Owner)
+		for path, at := range l.every("north") {
 			l.fetch(at.path, "")
 			took := math.MaxFloat64
 			for range 5 {
