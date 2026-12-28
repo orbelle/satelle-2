@@ -360,7 +360,6 @@ func (h *Pages) forwards(o *store.State, pace *pace, most int) (n int, err error
 			return 0, o.Write(store.StateChange{StateHead: head})
 		}
 	}
-	h.site.folded(len(events))
 	change, err := k.changes(o)
 	if err != nil {
 		return 0, err
@@ -379,6 +378,7 @@ func (h *Pages) late(o *store.State) bool { return o.Remake || o.Sequence < o.He
 
 func (h *Pages) forward(o *store.State, wait time.Duration, pace *pace, most int) (n int, err error) {
 	for {
+		n = 0
 		_, err := o.Forward(wait, func(o *store.State) (err error) {
 			n, err = h.forwards(o, pace, most)
 			return err
@@ -387,11 +387,14 @@ func (h *Pages) forward(o *store.State, wait time.Duration, pace *pace, most int
 		switch {
 		case errors.As(err, &short):
 			most = short.at
+			continue
 		case errors.Is(err, flat.ErrDamaged):
 			return 0, o.MakeAgain()
-		default:
+		case err != nil:
 			return n, err
 		}
+		h.site.folded(n)
+		return n, nil
 	}
 }
 
@@ -572,7 +575,7 @@ func (h *Pages) works(ctx context.Context, of Works, b store.Behind, rests bool)
 			return n == batch, err
 		}
 		pace.rest()
-	} else if !b.Made || b.Counted == b.Sequence && b.Digest == b.Now && !b.Stale {
+	} else if !b.Made || b.Counted && b.Digest == b.Now && !b.Stale {
 		return false, nil
 	}
 	return false, h.count(ctx, of, b, pace)

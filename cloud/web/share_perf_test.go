@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -128,6 +129,7 @@ func loaded(t *testing.T, folder string, times, factories int) *load {
 type limited struct {
 	*pinned
 	machines []calling
+	quota    string
 	stop     context.CancelFunc
 	calls    sync.WaitGroup
 
@@ -161,6 +163,7 @@ func (l *load) starts(processor int) *limited {
 func (s *limited) under(quota string) {
 	s.t.Helper()
 	s.share(quota)
+	s.quota = quota
 	ctx, stop := context.WithCancel(s.t.Context())
 	s.stop = stop
 	s.t.Cleanup(func() {
@@ -222,12 +225,13 @@ func (s *limited) under(quota string) {
 	}, func() string { return "" })
 }
 
-func (s *limited) said(quota string) {
+func (s *limited) ends() {
 	s.t.Helper()
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.stop()
+	s.calls.Wait()
 	s.t.Logf("with %s of a processor the server takes at most %s; the slowest of %d /healthz takes %s, and of %d /v1/prime %s",
-		quota, s.peak(), len(s.health), slices.Max(s.health), len(s.primes), slices.Max(s.primes))
+		s.quota, s.peak(), len(s.health), slices.Max(s.health), len(s.primes), slices.Max(s.primes))
+	s.pinned.ends()
 }
 
 type way struct {
@@ -285,7 +289,7 @@ func TestTheFirstPageAfterAStartComesInTimeWhateverTheLengthOfTheLedger(t *testi
 	for i, times := range []int{1, 3} {
 		t.Run(fmt.Sprintf("%d MB", 134*times), func(t *testing.T) {
 			t.Parallel()
-			processor := 2 * i
+			processor := 2 * i % runtime.NumCPU()
 			l := loaded(t, folder, times, 4)
 			awake(t, processor)
 			l.Settle()
@@ -297,9 +301,7 @@ func TestTheFirstPageAfterAStartComesInTimeWhateverTheLengthOfTheLedger(t *testi
 				if !strings.Contains(body, theFactory.shows) || strings.Contains(body, "This factory is") || took > aPage {
 					t.Errorf("%s the page comes after %s:\n%s", when, took, body)
 				}
-				s.stop()
-				s.calls.Wait()
-				s.said(share())
+				s.ends()
 			}
 			opens("after a start")
 
@@ -335,6 +337,7 @@ func TestTheFirstPageAfterAStartComesInTimeWhateverTheLengthOfTheLedger(t *testi
 				last = part[at]
 			}
 			testutil.Until(t, 100*time.Millisecond, "the state has every event", func() bool { return l.reached(last.Sequence) }, func() string { return "" })
+			s.pinned.ends()
 			opens("after a day in which nobody opened it")
 		})
 	}
@@ -345,7 +348,7 @@ func TestTheMenuAndTheListComeInTimeWithManyFactories(t *testing.T) {
 	for i, factories := range []int{4, 20} {
 		t.Run(fmt.Sprintf("%d factories", factories), func(t *testing.T) {
 			t.Parallel()
-			processor := 2 * i
+			processor := 2 * i % runtime.NumCPU()
 			l := loaded(t, folder, 1, factories)
 			awake(t, processor)
 			l.Settle()
@@ -369,9 +372,7 @@ func TestTheMenuAndTheListComeInTimeWithManyFactories(t *testing.T) {
 				if strings.Count(body, w.shows) != w.most(factories) || strings.Contains(body, "being read") || took > aPage {
 					t.Errorf("%s comes after %s with %d factories:\n%s", w.name, took, strings.Count(body, w.shows), body)
 				}
-				s.stop()
-				s.calls.Wait()
-				s.said(share())
+				s.ends()
 			}
 		})
 	}
@@ -382,9 +383,8 @@ func TestMachinesAndTheHealthCheckAreAnsweredWhileALongLedgerIsRead(t *testing.T
 	awake(t, 0)
 	s := l.starts(0)
 	s.under(share())
-	const while = 2 * time.Minute
 	began, pages, whole := time.Now(), 0, uint64(len(l.ledgers[0]))
-	for !l.reached(whole) && (time.Since(began) < while || os.Getenv("WHOLE") != "") {
+	for !l.reached(whole) {
 		body, took := l.asks(s, theFactory)
 		if took > aPage || !strings.Contains(body, isRead) && !l.reached(whole) {
 			t.Errorf("while the ledger is read the page comes after %s:\n%s", took, body)
@@ -392,12 +392,10 @@ func TestMachinesAndTheHealthCheckAreAnsweredWhileALongLedgerIsRead(t *testing.T
 		pages++
 		time.Sleep(3 * time.Second)
 	}
-	if t.Logf("in %s %d pages came while the ledger was read", time.Since(began), pages); pages < 3 || !l.reached(500) {
-		t.Errorf("only %d pages came while the ledger was read, or none of it was", pages)
+	if t.Logf("in %s %d pages came while the ledger was read", time.Since(began), pages); pages < 3 {
+		t.Errorf("only %d pages came while the ledger was read", pages)
 	}
-	s.stop()
-	s.calls.Wait()
-	s.said(share())
+	s.ends()
 }
 
 func (l *load) reached(sequence uint64) (reached bool) {

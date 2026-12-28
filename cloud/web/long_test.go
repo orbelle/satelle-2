@@ -20,6 +20,7 @@ import (
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/internal/browsertest"
 	"github.com/orbelle/satelle/v2/ledger"
+	"github.com/orbelle/satelle/v2/staff"
 	"github.com/orbelle/satelle/v2/web/assets"
 )
 
@@ -66,7 +67,11 @@ func lived(t *testing.T, events, reason, end int, with ...func(*engine.Set)) []l
 	}
 	f.book, err = engine.Open(&f.kept, "nut", time.Now)
 	f.must(err)
-	_, err = f.book.Apply(set, patron)
+	how := engine.Brought{}
+	if set.Applies != nil {
+		how = engine.Brought{As: engine.AsFirst, Reason: "a new factory"}
+	}
+	_, err = f.book.Bring(set, how, "", nil, patron)
 	f.must(err)
 	f.must(f.book.Create("sto_1", engine.Created{Title: "The title of a story, which is as long as titles are", Text: strings.Repeat("The text of a story. ", 70), Revision: engine.Revision{ID: "rev"}}, patron))
 	said := strings.Repeat("What a gate said, <b>&</b>. ", reason/28)
@@ -147,11 +152,22 @@ const (
 	endedDaily  = 30
 )
 
+func everyPage(set *engine.Set) {
+	set.Epics = &engine.Epics{Tag: "mood"}
+	set.Workflows["wish"] = engine.Workflow{Name: "wish", Start: "heard",
+		Steps: map[string]engine.Step{"heard": {Agent: "scribe", Skill: "hear", Pass: "granted"}, "granted": {End: true}, "denied": {End: true}}}
+	set.Workflows["custom"] = engine.Workflow{Name: "custom", Start: "ruled", Steps: map[string]engine.Step{"ruled": {Command: "rule", Pass: "kept"}, "kept": {End: true}}}
+	set.Rules.Rule = append(set.Rules.Rule, engine.Rule{Category: "custom", Workflow: "custom"})
+	set.Roles, set.People = map[string][]string{"patron": staff.Rights()}, map[string][]string{"ann": {"patron"}}
+	set.Requests = &engine.Requests{Workflow: "wish", Taken: "granted", Declined: "denied"}
+	set.Applies = &engine.Applies{Workflow: "custom", By: []string{"patron"}, Manage: true, Repository: "desk", Branch: "main"}
+}
+
 func grown(t *testing.T, ended, each, reason int, now time.Time) (events []ledger.Event) {
 	t.Helper()
 	var open, past [][]ledger.Event
 	for end := range 4 {
-		life := lived(t, each, reason, end, func(set *engine.Set) { set.Epics = &engine.Epics{Tag: "mood"} })
+		life := lived(t, each, reason, end, everyPage)
 		open = append(open, life)
 		past = append(past, over(t, life, end%2 == 1))
 	}

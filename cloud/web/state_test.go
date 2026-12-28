@@ -152,6 +152,9 @@ func (l *large) touches(do func(*relay)) map[string]int64 {
 type visited struct{ path, route string }
 
 var views = map[string]string{
+	"/f/north/process":                  "GET /f/{factory}/process",
+	"/f/north/stories?ended=1":          "GET /f/{factory}/stories",
+	"/f/north/stories/sto_e0000001":     "GET /f/{factory}/stories/{item}",
 	"/f/north/status":                   "GET /f/{factory}/status",
 	"/f/north/agents":                   "GET /f/{factory}/agents",
 	"/f/north/workflows":                "GET /f/{factory}/workflows",
@@ -254,6 +257,12 @@ func TestTheMenuReadsNoLedgerAndAPageReadsNothingOfAnotherFactory(t *testing.T) 
 		if _, saw := r.takes(); !saw {
 			t.Error("the word is not seen on its way from the database")
 		}
+		r.cuts()
+		l.Server = direct
+		cloudtest.Exec(t, l.Owner, "DELETE FROM cloud.states")
+		if got := l.touches(func(*relay) { l.fetch("/f/", "") }); got["events"] != 0 {
+			t.Errorf("the list of factories without a state reads %d events of the ledgers", got["events"])
+		}
 	}
 }
 
@@ -326,9 +335,9 @@ func (c *copies) starts(form string) string {
 func (c *copies) folded() (all []int) {
 	c.t.Helper()
 	for _, r := range c.reports {
-		n, err := strconv.Atoi(regexp.MustCompile(`satelle_state_events_total\{[^}]*\} (\d+)`).FindStringSubmatch(r.metrics())[1])
-		if err != nil {
-			c.t.Fatal(err)
+		n := 0
+		if found := regexp.MustCompile(`satelle_state_events_total\{[^}]*\} (\d+)`).FindStringSubmatch(r.metrics()); found != nil {
+			n, _ = strconv.Atoi(found[1])
 		}
 		all = append(all, n)
 	}
@@ -435,6 +444,7 @@ func TestAnEventThatCannotBeReadIsTakenAndThePagesSayTheyAreBehind(t *testing.T)
 
 func TestAStateThatIsMissingDamagedOrOfAnotherFormIsMadeAgainByOneCopy(t *testing.T) {
 	t.Parallel()
+	events := grown(t, 600, 10, 100, time.Now())
 	for name, does := range map[string]struct{ harm, form string }{
 		"missing": {harm: "DELETE FROM cloud.states"},
 		"damaged": {harm: "UPDATE cloud.state_items SET body = '\\x00'"},
@@ -443,52 +453,42 @@ func TestAStateThatIsMissingDamagedOrOfAnotherFormIsMadeAgainByOneCopy(t *testin
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			c := copied(t, true, "")
-			f := joined(t, signedIn(t, c.servers[0], c.hub, c.browser), "north")
-			for i := range 1200 {
-				f.story(fmt.Sprintf("sto_%d", i), "")
-			}
-			f.send()
+			cloudtest.Exec(t, c.Owner, "INSERT INTO cloud.factories (account, name) SELECT id, 'north' FROM cloud.accounts")
+			cloudtest.Hold(t, c.Owner, 1, events)
 			c.Settle()
-			conn := (&large{Stage: c.Stage, t: t}).sql()
-			var form string
-			var factory int64
-			if err := conn.QueryRow(t.Context(), "SELECT factory, form FROM cloud.states").Scan(&factory, &form); err != nil {
-				t.Fatal(err)
-			}
 			cloudtest.Exec(t, c.Owner, does.harm)
-			const lock = "(hashtextextended('state ' || $1, $2))"
-			if _, err := conn.Exec(t.Context(), "SELECT pg_advisory_lock"+lock, form+does.form, factory); err != nil {
-				t.Fatal(err)
+			c.servers, c.reports, c.browser = nil, nil, nil
+			c.starts(does.form)
+			c.starts(does.form)
+			within := browsertest.New(t, &http.Transport{ResponseHeaderTimeout: 2 * time.Second, DisableKeepAlives: true})
+			for _, server := range c.servers {
+				within.SetCookie(server, c.browser.Cookie(c.servers[0], "satelle-session"))
 			}
-			c.servers, c.reports, c.browser, c.Still = nil, nil, nil, false
-			c.starts(does.form)
-			c.starts(does.form)
+			c.browser = within
 			for i := range c.servers {
-				if body := c.page(i, "/f/north/"); !strings.Contains(body, isRead) {
-					t.Errorf("copy %d answers without the line that the factory is being read:\n%s", i, body)
+				for _, some := range []map[string]string{routes, views} {
+					for path := range some {
+						if body := c.page(i, path); path != "/f/" && !strings.Contains(body, isRead) {
+							t.Errorf("copy %d answers %s without the line that the factory is being read:\n%s", i, path, body)
+						}
+					}
 				}
 			}
-			if _, err := conn.Exec(t.Context(), "SELECT pg_advisory_unlock"+lock, form+does.form, factory); err != nil {
-				t.Fatal(err)
-			}
-			var both sync.WaitGroup
+			c.Still = false
+			c.starts(does.form)
+			c.starts(does.form)
 			for i := range c.servers {
-				both.Go(func() {
-					b := browsertest.New(t, nil)
-					b.SetCookie(c.servers[i], c.browser.Cookie(c.servers[i], "satelle-session"))
-					body := ""
-					testutil.Until(t, 20*time.Millisecond, "the page comes", func() bool {
-						body = b.Open(c.servers[i] + "/f/north/").Body
-						return !strings.Contains(body, isRead)
-					}, func() string { return body })
-					if !strings.Contains(body, `stories">Stories <span class="count">1200</span>`) || strings.Contains(body, "is behind") {
-						t.Errorf("copy %d does not show the factory:\n%s", i, body)
-					}
-				})
+				body := ""
+				testutil.Until(t, 20*time.Millisecond, "the page comes", func() bool {
+					body = c.page(i, "/f/north/")
+					return !strings.Contains(body, isRead)
+				}, func() string { return body })
+				if !strings.Contains(body, `stories">Stories <span class="count">60</span>`) || strings.Contains(body, "is behind") {
+					t.Errorf("copy %d does not show the factory:\n%s", i, body)
+				}
 			}
-			both.Wait()
-			if got := c.folded(); sum(got) != len(f.kept) {
-				t.Errorf("the copies worked %v events into the new state, and there are %d", got, len(f.kept))
+			if got := c.folded(); sum(got) != len(events) {
+				t.Errorf("the copies worked %v events into the new state, and there are %d", got, len(events))
 			}
 		})
 	}

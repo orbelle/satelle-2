@@ -29,6 +29,7 @@ type State struct {
 	tx      pgx.Tx
 	factory int64
 	form    string
+	changed time.Time
 }
 
 type StateHead struct {
@@ -93,9 +94,9 @@ type StateChange struct {
 
 func (o *State) stated() error {
 	h := &o.StateHead
-	return o.tx.QueryRow(o.ctx, `SELECT coalesce(s.sequence, 0), coalesce(s.hash, ''), coalesce(s.made, false), coalesce(s.remake, false), s.rest, s.aside, coalesce(s.stopped, 0), coalesce(s.fault, ''), coalesce(s.program, ''),
+	return o.tx.QueryRow(o.ctx, `SELECT coalesce(s.sequence, 0), coalesce(s.hash, ''), coalesce(s.made, false), coalesce(s.remake, false), s.rest, s.aside, coalesce(s.stopped, 0), coalesce(s.fault, ''), coalesce(s.program, ''), coalesce(s.changed, 'epoch'),
 		coalesce((SELECT sequence FROM cloud.events e WHERE e.factory = $1 ORDER BY sequence DESC LIMIT 1), 0)
-		FROM (SELECT) one LEFT JOIN cloud.states s ON s.factory = $1 AND s.form = $2`, o.factory, o.form).Scan(&h.Sequence, &h.Hash, &h.Made, &h.Remake, &h.Rest, &h.Aside, &h.Stopped, &h.Fault, &h.Program, &o.Head)
+		FROM (SELECT) one LEFT JOIN cloud.states s ON s.factory = $1 AND s.form = $2`, o.factory, o.form).Scan(&h.Sequence, &h.Hash, &h.Made, &h.Remake, &h.Rest, &h.Aside, &h.Stopped, &h.Fault, &h.Program, &o.changed, &o.Head)
 }
 
 func (s *Server) State(ctx context.Context, account int64, factory, form string) (*State, error) {
@@ -157,7 +158,7 @@ func (o *State) Forward(wait time.Duration, do func(*State) error) (turn bool, e
 }
 
 func (o *State) MakeAgain() error {
-	_, err := o.server.states.Exec(o.ctx, "UPDATE cloud.states SET remake = true, made = false WHERE "+ofState, o.factory, o.form)
+	_, err := o.server.states.Exec(o.ctx, "UPDATE cloud.states SET remake = true, made = false WHERE "+ofState+" AND changed = $3", o.factory, o.form, o.changed)
 	return err
 }
 
@@ -609,14 +610,14 @@ type Behind struct {
 	Sequence uint64
 	Head     uint64
 	Made     bool
-	Counted  uint64
+	Counted  bool
 	Digest   string
 	Stale    bool
 	Now      string
 }
 
 func (s *Server) Behind(ctx context.Context, form, program string, factories ...int64) ([]Behind, error) {
-	rows, err := s.states.Query(ctx, `SELECT f.id, f.name, CASE WHEN s.remake THEN 0 WHEN s.stopped = s.sequence + 1 AND s.program = $2 THEN e.sequence ELSE coalesce(s.sequence, 0) END, e.sequence, coalesce(s.made AND NOT s.remake, false), coalesce(s.counted, 0), coalesce(s.digest, ''), coalesce(s.worked < clock_timestamp() - $5::interval, true),
+	rows, err := s.states.Query(ctx, `SELECT f.id, f.name, CASE WHEN s.remake THEN 0 WHEN s.stopped = s.sequence + 1 AND s.program = $2 THEN e.sequence ELSE coalesce(s.sequence, 0) END, e.sequence, coalesce(s.made AND NOT s.remake, false), coalesce(s.counted = s.sequence, false), coalesce(s.digest, ''), coalesce(s.worked < clock_timestamp() - $5::interval, true),
 		md5(concat_ws(' ', coalesce(d.sequence, 0),
 			(SELECT string_agg(concat_ws(',', h.host, h.handed, h.serves > clock_timestamp(), h.seen < clock_timestamp() - $3::interval, h.does, h.attachments, h.removed IS NULL, h.offer->>'stops', h.agents, p.host = h.host AND p.until > clock_timestamp()), ';' ORDER BY h.host)
 				FROM cloud.hosts h LEFT JOIN cloud.primes p ON p.factory = h.factory WHERE h.factory = f.id),
@@ -633,7 +634,7 @@ func (s *Server) Behind(ctx context.Context, form, program string, factories ...
 }
 
 func (s *Server) Count(ctx context.Context, factory int64, form string, sequence uint64, digest string, numbers []byte) error {
-	_, err := s.states.Exec(ctx, "UPDATE cloud.states SET numbers = $3, counted = $4, digest = $5, worked = clock_timestamp() WHERE "+ofState, factory, form, numbers, int64(sequence), digest)
+	_, err := s.states.Exec(ctx, "UPDATE cloud.states SET numbers = $3, counted = $4, digest = $5, worked = clock_timestamp() WHERE "+ofState+" AND counted <= $4 AND sequence >= $4", factory, form, numbers, int64(sequence), digest)
 	return err
 }
 

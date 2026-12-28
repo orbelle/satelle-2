@@ -2,12 +2,15 @@ package store_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"testing"
 	"time"
 
+	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/cloud/store"
+	"github.com/orbelle/satelle/v2/ledger"
 )
 
 func TestAStateGoesOnFromWhereItWasCutOff(t *testing.T) {
@@ -70,4 +73,81 @@ func TestAStateGoesOnFromWhereItWasCutOff(t *testing.T) {
 	must(t, forward(t.Context(), 3, "sto_2", whole))
 	must(t, forward(t.Context(), 5, "sto_3", whole))
 	holds(6, 3)
+}
+
+func TestACopyThatIsLateLeavesANewerStateAndItsNumbers(t *testing.T) {
+	t.Parallel()
+	s := open(t)
+	ann, _ := s.ann(t)
+	events := cloudtest.Ledger(4, "{}")
+	cloudtest.Exec(t, s.Owner, "INSERT INTO cloud.factories (account, name) SELECT id, 'trial' FROM cloud.accounts")
+	factory := count(t, connect(t, s.Owner), "SELECT id FROM cloud.factories")
+	cloudtest.Hold(t, s.Owner, factory, events)
+	state := func() *store.State {
+		o, err := s.server.State(t.Context(), ann, "trial", "a form")
+		must(t, err)
+		t.Cleanup(o.Close)
+		return o
+	}
+	reaches := func(e ledger.Event) {
+		_, err := state().Forward(time.Second, func(o *store.State) error {
+			return o.Write(store.StateChange{StateHead: store.StateHead{Sequence: e.Sequence, Hash: e.Hash, Made: true}})
+		})
+		must(t, err)
+	}
+	reaches(events[1])
+	late := state()
+	reaches(events[3])
+	must(t, late.MakeAgain())
+	must(t, s.server.Count(t.Context(), factory, "a form", 4, "", []byte("new")))
+	must(t, s.server.Count(t.Context(), factory, "a form", 2, "", []byte("old")))
+	if all, err := s.server.Numbers(t.Context(), ann, "a form"); err != nil || len(all) != 1 || !all[0].Made || string(all[0].Numbers) != "new" {
+		t.Errorf("after a late copy the state has %+v %v", all, err)
+	}
+	must(t, state().MakeAgain())
+	if got, err := s.server.Reached(t.Context(), ann, "trial", "a form"); err != nil || got.Made {
+		t.Errorf("a state that is damaged now is not made again: %+v %v", got, err)
+	}
+}
+
+func TestNumbersAreCountedAgainOnlyWhenWhatTheyShowChanged(t *testing.T) {
+	t.Parallel()
+	s := open(t)
+	ann, _ := s.ann(t)
+	events, who := cloudtest.Ledger(3, "{}"), s.host(t, ann)
+	_, err := s.hub.Join(t.Context(), who, "trial", events[0], "")
+	must(t, err)
+	_, err = s.hub.Add(t.Context(), who, "trial", 0, events[1:])
+	must(t, err)
+	beats := func(offer string) {
+		t.Helper()
+		_, err := s.hub.Beat(t.Context(), who, "trial", cloud.Beat{Offer: json.RawMessage(offer)})
+		must(t, err)
+	}
+	behind := func() store.Behind {
+		t.Helper()
+		all, err := s.server.Behind(t.Context(), "a form", "v1")
+		if err != nil || len(all) != 1 {
+			t.Fatalf("%+v %v", all, err)
+		}
+		return all[0]
+	}
+	beats(`{"items":1}`)
+	o, err := s.server.State(t.Context(), ann, "trial", "a form")
+	must(t, err)
+	defer o.Close()
+	_, err = o.Forward(time.Second, func(o *store.State) error {
+		return o.Write(store.StateChange{StateHead: store.StateHead{Sequence: 2, Hash: events[1].Hash, Made: true, Stopped: 3, Fault: "it cannot be read", Program: "v1"}})
+	})
+	must(t, err)
+	b := behind()
+	must(t, s.server.Count(t.Context(), b.Factory, "a form", 2, b.Now, []byte("numbers")))
+	beats(`{"items":2}`)
+	if got := behind(); got.Sequence != got.Head || !got.Counted || got.Digest != got.Now || got.Stale {
+		t.Errorf("with nothing new behind an event that cannot be read, the numbers are to be counted again: %+v", got)
+	}
+	beats(`{"items":2,"stops":true}`)
+	if got := behind(); got.Digest == got.Now {
+		t.Errorf("a machine that is switched off leaves the numbers as they are: %+v", got)
+	}
 }

@@ -101,7 +101,7 @@ func heap() int64 {
 
 func binned(t *testing.T, rounds int, said string) []ledger.Event {
 	t.Helper()
-	f := &factory{t: t, kept: lived(t, 0, 0, 3, func(set *engine.Set) { set.Epics = &engine.Epics{Tag: "mood"} })[:1]}
+	f := &factory{t: t, kept: lived(t, 0, 0, 3, everyPage)[:1]}
 	var err error
 	f.book, err = engine.Open(&f.kept, "nut", time.Now)
 	f.must(err)
@@ -145,8 +145,12 @@ func (l *large) lives(items int, life []ledger.Event) {
 		part, size = nil, 0
 	}
 	for i := range items {
+		id := fmt.Sprintf("sto_%08x", i)
+		if i == items-1 {
+			id = "sto_e0000001"
+		}
 		for _, e := range life[1:] {
-			e.Subject = fmt.Sprintf("sto_%08x", i)
+			e.Subject = id
 			last = ledger.Append([]ledger.Event{last}, e)[1]
 			part, size = append(part, last), size+len(e.Evidence)
 			if len(part) == 1000 || size > 8<<20 {

@@ -112,15 +112,15 @@ func TestARequestThatEndsEarlyLeavesWhatItReadAC3(t *testing.T) {
 	w := newWorld(t)
 	w.long(3000)
 	ctx, stop := context.WithCancel(t.Context())
-	w.source.stopAt, w.source.stop = 101, stop
+	w.source.stopAt, w.source.stop = 100, stop
 	w.handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(ctx, http.MethodGet, "/f/fac_1/", nil))
 	ended := w.source.read
-	if ended <= 100 || ended > 600 {
+	if ended < 100 || ended > 600 {
 		t.Fatalf("AC3: the request that ended read %d events", ended)
 	}
 	w.shows("/f/fac_1/stories/sto_1", "Ledger 2999")
-	if again := w.source.read - ended; again != 2900 {
-		t.Errorf("AC3: after 100 of 3000 events were worked in, %d more were read", again)
+	if again := w.source.read - ended; again != 3000-ended {
+		t.Errorf("AC3: after %d of 3000 events were worked in, %d more were read", ended, again)
 	}
 }
 

@@ -242,8 +242,7 @@ func (s *Server) Factories(ctx context.Context, account int64) (list []cloud.Fac
 		ID, Maker int64
 		Name      string
 	}
-	if err := s.pool.QueryRow(ctx, "SELECT "+reaching("$1", calledMaker)+`, (SELECT coalesce(json_agg(json_build_object('ID', f.id, 'Name', f.name, 'Maker', f.account)), '[]') FROM cloud.factories f
-		WHERE coalesce((SELECT true FROM cloud.states s WHERE s.factory = f.id LIMIT 1), (SELECT true FROM cloud.events e WHERE e.factory = f.id LIMIT 1), false) AND `+opens+")", account).Scan(&all, &heads); err != nil {
+	if err := s.pool.QueryRow(ctx, "SELECT "+reaching("$1", calledMaker)+`, (SELECT coalesce(json_agg(json_build_object('ID', f.id, 'Name', f.name, 'Maker', f.account)), '[]') FROM cloud.factories f WHERE `+opens+")", account).Scan(&all, &heads); err != nil {
 		return nil, err
 	}
 	mine := accesses(all, account)

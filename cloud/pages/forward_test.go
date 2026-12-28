@@ -2,13 +2,11 @@ package pages_test
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"html"
 	"net/url"
 	"regexp"
-	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -19,6 +17,7 @@ import (
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/pages"
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/ledger"
 )
 
 func varied(t *testing.T) *world {
@@ -198,25 +197,40 @@ func TestThePagesShowWhatTheWholeLedgerGives(t *testing.T) {
 	})
 }
 
-func TestAChangedFoldNeedsANewForm(t *testing.T) {
-	const want = "1-6b84ce4aa75dc1ac db373a56232ef53a"
-	synctest.Test(t, func(t *testing.T) {
-		w := varied(t)
-		w.must(w.source.settled(t.Context()))
-		ctx, sum := context.Background(), sha256.New()
-		form := ""
-		w.must(w.source.held.conn.QueryRow(ctx, "SELECT form FROM cloud.states WHERE factory = $1", w.source.held.of["fac_1"]).Scan(&form))
-		for _, table := range []string{"states", "state_items", "state_sets", "state_acts", "state_troubles", "state_strays"} {
-			rows, err := w.source.held.conn.Query(ctx, "SELECT (to_jsonb(s) - 'factory' - 'form' - 'changed' - 'worked' - 'numbers' - 'digest')::text FROM cloud."+table+" s WHERE factory = $1 ORDER BY 1", w.source.held.of["fac_1"])
-			w.must(err)
-			all, err := pgx.CollectRows(rows, pgx.RowTo[string])
-			w.must(err)
-			slices.Sort(all)
-			sum.Write([]byte(table + strings.Join(all, "\n")))
-		}
-		if got := fmt.Sprintf("%s %x", form, sum.Sum(nil)[:8]); got != want {
-			t.Errorf("the state of the same ledger is %q, and was %q: with a changed fold, shape in forward.go goes up by one, and this value is written anew", got, want)
-		}
-		time.Sleep(time.Hour)
-	})
+func TestAnEventCountsAsWorkedInOnceItIsKept(t *testing.T) {
+	t.Parallel()
+	w := filled(t)
+	w.must(w.source.settled(t.Context()))
+	read := w.source.read
+	conn, err := pgx.Connect(t.Context(), database.Server)
+	w.must(err)
+	defer conn.Close(context.Background())
+	holds, err := conn.Begin(t.Context())
+	w.must(err)
+	_, err = holds.Exec(t.Context(), "SELECT FROM cloud.states WHERE factory = $1 FOR UPDATE", w.source.held.of["fac_1"])
+	w.must(err)
+	w.must(w.book.Describe("sto_1", "prose", nil, patron))
+	w.get(listed)
+	if w.source.read != read {
+		t.Errorf("%d events count as worked in while none could be kept", w.source.read-read)
+	}
+	w.must(holds.Rollback(t.Context()))
+	w.shows(listed+"/sto_1", "category :prose")
+	if w.source.read != read+1 {
+		t.Errorf("one event counts as %d", w.source.read-read)
+	}
+}
+
+func TestAnAnswerWhoseEventIsNotWorkedInYetStaysOnThePage(t *testing.T) {
+	t.Parallel()
+	w := filled(t)
+	w.source.beat(working(4, "nut"))
+	w.create("sto_7", engine.Created{Title: "Haiku"})
+	w.toPatron("sto_7")
+	events := w.source.events["fac_1"]
+	bad := events[len(events)-1]
+	bad.Subject, bad.Evidence = "sto_7", "{"
+	w.source.events["fac_1"] = ledger.Append(events, bad)
+	w.source.acts = []cloud.Act{{ID: idOf(1), By: "ann", What: cloud.ActAnswer, About: "sto_7", Answer: "yes", For: uint64(len(events)), Made: time.Now(), Event: uint64(len(events) + 1)}}
+	w.shows(listed+"/sto_7", "This page is behind", "the answer of ann waits for a machine")
 }

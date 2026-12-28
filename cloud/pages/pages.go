@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"html/template"
+	"math"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -416,7 +417,7 @@ func (h *Pages) show(k *kept, f Factory, factories []Factory, template string, b
 	var title string
 	var content any
 	var acts []cloud.Act
-	for {
+	for last := uint64(math.MaxUint64); ; {
 		var found bool
 		title, content, found = build(k, r)
 		if template == "asking" && k.reader.err != nil {
@@ -441,17 +442,14 @@ func (h *Pages) show(k *kept, f Factory, factories []Factory, template string, b
 		if changed {
 			title, content, _ = build(k, r)
 		}
-		head := k.head
-		if !slices.Contains([]string{"story", "act", "asking"}, template) || !later(acts, head) {
+		if k.head == last || !slices.Contains([]string{"story", "act", "asking"}, template) || !later(acts, k.head) {
 			break
 		}
+		last = k.head
 		if err := h.refresh(r.Context(), k); err != nil {
 			return nil, "", err
 		}
 		k.meet(hosts)
-		if k.head == head {
-			break
-		}
 	}
 	p := page{Layout: l, kept: k, Name: f.Name, Base: Address(f.ID), Status: k.status, Hosts: hosts, Content: content, views: k.views, menu: k.menu, machines: seen, agents: known,
 		applied: k.applied, state: k.state, settled: k.acts, acts: acts, access: access, person: h.who(r.Context(), f.ID), now: time.Now(), files: h.site.Files}
