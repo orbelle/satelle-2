@@ -117,7 +117,8 @@ satelle start release
 - Where the factory has each criterion judged, `story show` and the page of the story list them with their newest
   verdicts. See "A verdict for each criterion" in [The files of a factory](SUBSTRATE.md).
 - For a program that reads them there are `satelle story show ID --json`,
-  `satelle log --json` and `satelle doctor --json`.
+  `satelle log --json` and `satelle doctor --json`. A program that needs only some events of the ledger asks for them as
+  under [Ask for what you need in one answer](#ask-for-what-you-need-in-one-answer).
 - A story that was stopped goes on under the applied workflow. Use `--at` when that
   workflow no longer has the step to go back to.
 - Use `--adopt` for a story whose own version has no way to stop it, once the mended
@@ -2341,6 +2342,15 @@ The last five releases that ended, and how:
 ```sh
 satelle query '{"version":1,"parts":{"releases":{"where":{"ended":true},"give":["queue","step","cause","reason"],"order":["-since"],"most":5}}}'
 ```
+
+Only the events `moved` and `paused` after event 412 of the ledger:
+
+```sh
+satelle query '{"version":1,"parts":{"events":{"where":{"did":["moved","paused"],"id":{"min":413}},"give":["at","did","item","reason"]}}}'
+```
+
+`min` includes the number that it names, so the events after 412 begin at 413. A script goes on with the number after
+the `id` of the last event that it read. `id` is always given, also when `give` does not name it.
 
 The work that has run for more than two hours:
 

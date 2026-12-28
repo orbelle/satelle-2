@@ -275,6 +275,22 @@ func TestAnOrchestratorLearnsOfABlockedStoryAWaitingActionOrMessageAnEndedReleas
 	if a := w.query(question(slow)); !reflect.DeepEqual(a.of("runs", "item"), []any{long}) || a.Parts["runs"].Rows[0]["gate"] != "story-shape" || a.Parts["runs"].Rows[0]["machine"] == "" {
 		t.Errorf("what takes too long is %+v", a.Parts["runs"].Rows)
 	}
+	third := w.story("Third", "a text")
+	w.ok("hold", third, "no", "ink")
+	w.ok("unhold", third)
+	w.ok("move", third, "blocked", "no", "paper")
+	paused, moved := w.entries(third, "paused")[0].Sequence, w.entries(third, "moved")[0].Sequence
+	some := fmt.Sprintf(`"events":{"where":{"did":["moved","paused"],"id":{"min":%d}},"give":["at","did","item","reason"]}`, paused)
+	rows := w.query(question(some)).Parts["events"].Rows
+	for _, row := range rows {
+		delete(row, "at")
+	}
+	if want := []map[string]any{
+		{"id": float64(paused), "did": "paused", "item": third, "reason": "no ink"},
+		{"id": float64(moved), "did": "moved", "item": third, "reason": "no paper"},
+	}; !reflect.DeepEqual(rows, want) {
+		t.Errorf("the events moved and paused from %d on are %+v, not %+v", paused, rows, want)
+	}
 }
 
 func TestAStreamGivesTheAnswerAndThenOneLineForEachChange(t *testing.T) {
