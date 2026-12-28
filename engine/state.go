@@ -416,6 +416,7 @@ type Outcome struct {
 	Backlog  *Backlog `json:",omitempty"`
 	Answer   string   `json:",omitempty"`
 	Again    bool     `json:",omitempty"`
+	Missed   bool     `json:",omitempty"`
 	Stood    *Stood   `json:",omitempty"`
 }
 
@@ -574,7 +575,8 @@ type Report struct {
 
 	Barred bool `json:"-"`
 
-	Lacks string `json:",omitempty"`
+	Lacks  string `json:",omitempty"`
+	Missed string `json:",omitempty"`
 
 	Now  *Revision `json:"-"`
 	Lost string    `json:"-"`
@@ -1528,7 +1530,7 @@ func (f *folder) finished(it *Item, e ledger.Event, at time.Time, v Result) {
 		it.Authors = nil
 	}
 	it.takes(v, at)
-	it.Work = &Outcome{Verdict: v.Verdict, Reason: v.Reason, Revision: it.Revision, Version: it.Version, Seq: open.seq}
+	it.Work = &Outcome{Verdict: v.Verdict, Reason: v.Reason, Revision: it.Revision, Version: it.Version, Seq: open.seq, Missed: v.Missed != ""}
 	if v.Verdict == Passed && slices.Contains(open.Words, v.Answer) {
 		it.Work.Answer = v.Answer
 	}

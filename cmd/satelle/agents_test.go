@@ -346,6 +346,73 @@ func TestTheAgentIsToldTheSkillTheStoryTheEvidenceAndTheFacts(t *testing.T) {
 	w.stop()
 }
 
+func TestTheNextRunIsNotToldTheWrongCallOfTheRunBefore(t *testing.T) {
+	t.Parallel()
+	const call, missed, other = "/wrong/scripts/vet ./parts", "the command /wrong/scripts/vet is not there", "the disk of the child is full"
+	const gates = `gates = [["scope", "vet"]]`
+	for _, c := range []struct {
+		name, stuck string
+		parked      bool
+	}{{"at once", "\nstuck = \"code\"", false}, {"after a parked step", "", true}} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t, "workflows/delivery.toml", gates, gates+c.stuck)
+			w.write(filepath.Join(w.stage, "does-code"), `
+if test -e "$STAGE/first-$item"; then
+	printf '{"type":"result","session_id":"%s","structured_output":%s}\n' "$id" "$(cat "$STAGE/first-$item")"
+	rm "$STAGE/first-$item"
+	exit 0
+fi
+`)
+			reasons := map[string]string{}
+			for reason, wrong := range map[string]string{missed: call, other: ""} {
+				id := w.story("Part told", part(fmt.Sprintf("told%d", len(reasons)), "2", "2"))
+				said, err := json.Marshal(map[string]string{"verdict": "cannot", "reason": reason, "missed": wrong})
+				w.must(err)
+				w.write(filepath.Join(w.stage, "first-"+id), string(said))
+				reasons[id] = reason
+			}
+			w.serve()
+			for id, reason := range reasons {
+				if c.parked {
+					w.at("blocked", id)
+					w.ok("move", id, "code", "go on")
+				}
+				w.at("done", id)
+				var runs []engine.Action
+				for _, e := range w.entries(id, "started") {
+					var a engine.Action
+					w.must(json.Unmarshal(e.Evidence, &a))
+					if e.Step == "code" && a.Gate == "" {
+						runs = append(runs, a)
+					}
+				}
+				if len(runs) != 2 {
+					t.Fatalf("%d runs of the step", len(runs))
+				}
+				prompt, evidence := w.read("sessions/"+runs[1].Session+".prompt"), strings.Join(runs[1].Evidence, "\n")
+				if !strings.Contains(prompt, "- item: "+id) {
+					t.Fatalf("the second run has the prompt %q", prompt)
+				}
+				for _, told := range []string{prompt, evidence} {
+					if strings.Contains(told, reason) != (reason == other) || strings.Contains(told, "/wrong/scripts") {
+						t.Errorf("after %q the next run is told\n%s", reason, told)
+					}
+				}
+				kept := slices.ContainsFunc(w.entries(id, "finished"), func(e entry) bool {
+					var r engine.Result
+					w.must(json.Unmarshal(e.Evidence, &r))
+					return r.Verdict == engine.Cannot && r.Reason == reason && (r.Missed == call) == (reason == missed)
+				})
+				if log := w.ok("log", id); !kept || !strings.Contains(log, reason) {
+					t.Errorf("the ledger keeps the result: %t, and the log says\n%s", kept, log)
+				}
+			}
+			w.stop()
+		})
+	}
+}
+
 func TestTwoStoriesAtOnceOnAMachineOfTwoAndNeverThree(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t, "machines.toml", "max_stories = 4", "max_stories = 2")

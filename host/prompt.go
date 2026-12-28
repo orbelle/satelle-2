@@ -363,7 +363,9 @@ func evidence(events []ledger.Event, id string, returned, sees []string) ([]stri
 		for _, p := range r.BeforePush {
 			say(p.Gate, 0, p.Verdict, p.Commit, cmp.Or(p.Reason, p.Rule))
 		}
-		say(r.Gate, r.Part, r.Verdict, r.Revision, r.Reason)
+		if r.Missed == "" {
+			say(r.Gate, r.Part, r.Verdict, r.Revision, r.Reason)
+		}
 	}
 	var out []string
 	for _, reason := range returned {

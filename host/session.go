@@ -95,6 +95,9 @@ func (f *Factory) ask(ctx context.Context, agent Agent, s session, env []string)
 		r.Reason = a.reason
 		r.Answer, r.Because = a.word, a.because
 		r.Lacks = strings.TrimSpace(a.lacks)
+		if a.missed != nil {
+			r.Missed = strings.TrimSpace(*a.missed)
+		}
 		if a.branch.Name != "" {
 			r.Branch = &engine.Chosen{Name: veil(a.branch.Name), Reason: veil(a.branch.Reason)}
 		}
@@ -123,6 +126,9 @@ func (f *Factory) ask(ctx context.Context, agent Agent, s session, env []string)
 	}
 	refusal := fmt.Sprintf("%s refused what the agent asked to do: %s", agent.Program, a.refused[len(a.refused)-1])
 	if r.Verdict == engine.Cannot {
+		if a.missed == nil && r.Limit == nil {
+			r.Missed = missedCall(a.refused[len(a.refused)-1], a.commands, a.dir)
+		}
 		r.Reason = fmt.Sprintf("%s (%s)", refusal, r.Reason)
 	} else {
 		r.Reason += "; " + refusal
@@ -194,7 +200,7 @@ func (f *Factory) begin(ctx context.Context, agent Agent, s session, env []strin
 	}
 	defer stderr.Close()
 	cmd.Stdout, cmd.Stderr = stdout, stderr
-	c := &child{file: file, agent: agent, session: s.id, attached: s.attached, answer: answer{calls: map[string]string{}}, doing: activity{Heard: time.Now()}}
+	c := &child{file: file, agent: agent, session: s.id, attached: s.attached, answer: answer{calls: map[string]string{}, commands: s.commands, dir: s.dir}, doing: activity{Heard: time.Now()}}
 	if err = c.hears(f, out, faults); err == nil {
 		err = ctx.Err()
 	}

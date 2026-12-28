@@ -363,15 +363,17 @@ func TestAChosenBranchIsKeptWhenAnotherProgramTakesTheSessionOver(t *testing.T) 
 		t.Errorf("the story is on %+v", b)
 	}
 
-	c := &child{session: newUUID(), agent: Agent{Program: "claude"}, exited: true, answer: answer{branch: engine.Chosen{Name: fixes, Reason: fix}}}
+	wrong := "/wrong/test"
+	c := &child{session: newUUID(), agent: Agent{Program: "claude"}, exited: true, answer: answer{branch: engine.Chosen{Name: fixes, Reason: fix},
+		missed: &wrong, commands: []string{"/s/test"}, dir: "/work"}}
 	must(t, os.MkdirAll(m.sessionDir(c.session), 0o755))
 	p, err := c.recorded(m.Factory, &loans{})
 	must(t, err)
 	again, err := p.child(m.Factory)
 	must(t, err)
 	defer again.log.Close()
-	if again.answer.branch != c.answer.branch {
-		t.Errorf("%+v", again.answer.branch)
+	if a := again.answer; a.branch != c.answer.branch || a.missed == nil || *a.missed != wrong || !slices.Equal(a.commands, c.answer.commands) || a.dir != c.answer.dir {
+		t.Errorf("%+v", a)
 	}
 }
 
