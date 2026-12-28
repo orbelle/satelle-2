@@ -169,7 +169,7 @@ func TestDoctorNamesEachFaultWithItsRepairAndChangesNothing(t *testing.T) {
 func (w *world) snapshot() string {
 	w.t.Helper()
 	files := w.git(w.stage, "hash-object", w.path("runtime/ledger.db"))
-	out, err := exec.Command("sh", "-c", `cd "$1" && find factory child -type f ! -name 'ledger.db-*' ! -name 'state.db*' ! -name state.lock -exec cksum {} + | sort -k3`, "sh", filepath.Dir(w.stage)).Output()
+	out, err := exec.Command("sh", "-c", `cd "$1" && find factory child -type f ! -name 'ledger.db-*' ! -name 'state.db*' ! -name state.lock ! -path '*/runtime/remade/*' -exec cksum {} + | sort -k3`, "sh", filepath.Dir(w.stage)).Output()
 	w.must(err)
 	return files + string(out)
 }

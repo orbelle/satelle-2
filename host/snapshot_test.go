@@ -52,7 +52,7 @@ func (w *trial) readsLikeTheLedger(form string) *Factory {
 	all, err := Open(w.Root)
 	must(w.t, err)
 	defer all.Close()
-	f, err := Read(w.Root, form)
+	f, err := Read(w.Root, &Opener{Command: "story ls", Form: form})
 	must(w.t, err)
 	got, want := w.saysAll(f), w.saysAll(all)
 	if len(want) < 5 {
@@ -104,6 +104,7 @@ func newKept(t *testing.T) *trial {
 type damage struct {
 	when string
 	does func()
+	why  string
 }
 
 func (w *trial) damages() []damage {
@@ -129,18 +130,19 @@ func (w *trial) damages() []damage {
 			must(t, w.store.TakeOver(uint64(len(mine)), uint64(len(common)), theirs[len(common):]))
 		}
 	}
+	const unread = "state.db cannot be opened or read: "
 	return []damage{
-		{"nothing is kept", func() {}},
-		{"another program kept it", changes("UPDATE head SET form = 'another'")},
-		{"an item is cut", changes("UPDATE bodies SET whole = substr(whole, 1, 20)")},
-		{"a row is cut", changes("UPDATE items SET row = substr(row, 1, 20)")},
-		{"the rest is cut", changes("UPDATE head SET rest = substr(rest, 1, 20)")},
-		{"what was set aside is cut", changes("UPDATE head SET aside = substr(aside, 1, 5)")},
-		{"a table is gone", changes("DROP TABLE sets")},
-		{"the acts are gone", changes("DROP TABLE acts")},
-		{"it is no database", func() { write(t, path, "this is no database, and it is long enough to look at") }},
-		{"its events were replaced", replaces(1, "one", "two")},
-		{"it is ahead of the ledger", replaces(2, "three")},
+		{"nothing is kept", func() {}, `there is no state.db`},
+		{"another program kept it", changes("UPDATE head SET form = 'another'"), `state.db is of another form: it has "another", and this program has "mine"`},
+		{"an item is cut", changes("UPDATE bodies SET whole = substr(whole, 1, 20)"), unread},
+		{"a row is cut", changes("UPDATE items SET row = substr(row, 1, 20)"), unread},
+		{"the rest is cut", changes("UPDATE head SET rest = substr(rest, 1, 20)"), unread},
+		{"what was set aside is cut", changes("UPDATE head SET aside = substr(aside, 1, 5)"), unread},
+		{"a table is gone", changes("DROP TABLE sets"), unread},
+		{"the acts are gone", changes("DROP TABLE acts"), unread},
+		{"it is no database", func() { write(t, path, "this is no database, and it is long enough to look at") }, unread},
+		{"its events were replaced", replaces(1, "one", "two"), `state.db does not fit the ledger: it is of entry `},
+		{"it is ahead of the ledger", replaces(2, "three"), `state.db does not fit the ledger: it is of entry `},
 	}
 }
 
@@ -150,7 +152,7 @@ func TestAKeptStateThatIsMissingOfAnotherProgramOrOfAnotherLedgerIsMadeAgain(t *
 	for _, c := range w.damages() {
 		c.does()
 		if c.when == "the acts are gone" {
-			f, err := Read(w.Root, "mine")
+			f, err := Read(w.Root, &Opener{Form: "mine"})
 			must(t, err)
 			if f.Book.Did("an act") || !f.Book.Anew() {
 				t.Error("a state without its acts is used to say what was done")
@@ -170,6 +172,43 @@ func TestAKeptStateThatIsMissingOfAnotherProgramOrOfAnotherLedgerIsMadeAgain(t *
 	}
 }
 
+func (w *trial) remade() (lines []string) {
+	w.t.Helper()
+	w.tellRemade(func(line string) { lines = append(lines, line) }, func(fault string) { w.t.Error(fault) })
+	return lines
+}
+
+func (w *trial) saysOnceWhy(when, command, why string) string {
+	w.t.Helper()
+	lines := w.remade()
+	if len(lines) != 1 || !strings.HasPrefix(lines[0], "the state was made again for satelle "+command+" at ") || !strings.Contains(lines[0], "Z: "+why) {
+		w.t.Fatalf("when %s, the log gets %q, and not one line with %q", when, lines, why)
+	}
+	return lines[0]
+}
+
+func TestACommandSaysWhyItCouldNotUseTheKeptState(t *testing.T) {
+	t.Parallel()
+	w := newKept(t)
+	reads := func() {
+		t.Helper()
+		f, err := Read(w.Root, &Opener{Command: "status", Form: "mine"})
+		must(t, err)
+		f.Book.Did("an act")
+		w.saysAll(f)
+		must(t, f.Close())
+	}
+	for _, c := range w.damages() {
+		c.does()
+		reads()
+		w.saysOnceWhy(c.when, "status", c.why)
+		reads()
+		if lines := w.remade(); len(lines) != 0 {
+			t.Errorf("after %s was mended, the log gets %q", c.when, lines)
+		}
+	}
+}
+
 func TestAChangeIsRecordedAndTheStateKeptAgainWhenTheKeptOneCannotBeUsed(t *testing.T) {
 	t.Parallel()
 	w := newKept(t)
@@ -179,7 +218,7 @@ func TestAChangeIsRecordedAndTheStateKeptAgainWhenTheKeptOneCannotBeUsed(t *test
 		must(t, err)
 		by, tag := ann, fmt.Sprintf("tag-%d", i)
 		by.Roles, by.Act = []string{engine.Orchestrator}, "act "+tag
-		f, err := Record(w.Root, "mine")
+		f, err := Record(w.Root, &Opener{Form: "mine"})
 		must(t, err)
 		changed, err := f.Book.Tag([]string{"sto_over"}, []string{tag}, nil, by)
 		if err != nil || !slices.Equal(changed, []string{"sto_over"}) {
@@ -194,7 +233,7 @@ func TestAChangeIsRecordedAndTheStateKeptAgainWhenTheKeptOneCannotBeUsed(t *test
 		if head, err := w.keptAt(); err != nil || head.form != "mine" || head.sequence != before+1 {
 			t.Errorf("when %s, the state is kept at %+v, %v, and the ledger has %d events", c.when, head, err, before+1)
 		}
-		next, err := Record(w.Root, "mine")
+		next, err := Record(w.Root, &Opener{Form: "mine"})
 		must(t, err)
 		if _, err := next.Book.Tag([]string{"sto_over"}, []string{"other"}, nil, by); !errors.Is(err, engine.ErrDone) {
 			t.Errorf("when %s, the next change does the same act again: %v", c.when, err)
@@ -215,12 +254,12 @@ func TestAChangeFromAKeptStateIsJudgedAgainWithWhatAnotherProcessRecorded(t *tes
 	fits := func(engine.Running) error { return nil }
 	during := func(other func(*Factory) error, changes []engine.RunningChange) (judged int, err error) {
 		t.Helper()
-		f, err := Record(w.Root, "mine")
+		f, err := Record(w.Root, &Opener{Form: "mine"})
 		must(t, err)
 		defer f.Close()
 		err = f.Book.SetRunning(changes, "less load", func(engine.Running) error {
 			if judged++; judged == 1 {
-				second, err := Record(w.Root, "mine")
+				second, err := Record(w.Root, &Opener{Form: "mine"})
 				must(t, err)
 				must(t, errors.Join(other(second), second.Close()))
 			}
@@ -264,7 +303,7 @@ func TestAKeptStateFollowsTheLedgerAndIsWrittenAgainOnceManyEventsCame(t *testin
 	}
 	knows := func(files ...string) {
 		t.Helper()
-		f, err := Read(w.Root, "mine")
+		f, err := Read(w.Root, &Opener{Command: "status", Form: "mine"})
 		must(t, err)
 		defer f.Close()
 		if f.Book.Anew() {
@@ -278,6 +317,7 @@ func TestAKeptStateFollowsTheLedgerAndIsWrittenAgainOnceManyEventsCame(t *testin
 	}
 	aside("file one")
 	w.readsLikeTheLedger("mine")
+	w.saysOnceWhy("nothing is kept", "story ls", "there is no state.db")
 	knows("file one")
 	first, err := w.keptAt()
 	must(t, err)
@@ -296,6 +336,9 @@ func TestAKeptStateFollowsTheLedgerAndIsWrittenAgainOnceManyEventsCame(t *testin
 	}
 	if f := w.readsLikeTheLedger("mine"); f.Book.Anew() || f.Book.Later() != 0 {
 		t.Error("what was written again is not used")
+	}
+	if lines := w.remade(); len(lines) != 0 {
+		t.Errorf("the kept state was used each time, and the log gets %q", lines)
 	}
 }
 
@@ -320,7 +363,7 @@ func TestAnEndedStoryIsStillThereAfterTheKeptStateCouldNotBeWrittenAgain(t *test
 	_, err = s.db.Exec("CREATE TRIGGER damaged BEFORE INSERT ON head BEGIN SELECT RAISE(ABORT, 'damaged'); END")
 	must(t, errors.Join(err, s.Close()))
 	last := w.manyEventsCome()
-	f, err := Read(w.Root, "mine")
+	f, err := Read(w.Root, &Opener{Form: "mine"})
 	must(t, err)
 	if f.Book.Anew() {
 		t.Fatal("the kept state is not used, so this shows nothing")
@@ -341,9 +384,16 @@ func TestAFactoryWhoseStateCannotBeKeptIsReadFromItsLedger(t *testing.T) {
 	write(t, filepath.Join(w.runtime(stateFile), "in the way"), "x")
 	for range 2 {
 		w.readsLikeTheLedger("mine")
+		w.saysOnceWhy("a folder is in the way", "story ls", "state.db cannot be opened or read: ")
 	}
 	if _, err := os.Stat(filepath.Join(w.runtime(stateFile), "in the way")); err != nil {
 		t.Error(err)
+	}
+	for i := range remadeMost + 2 {
+		w.madeAgain(&Opener{Command: fmt.Sprintf("number %d", i)}, 1, errNoState)
+	}
+	if lines := w.remade(); len(lines) != remadeMost || !strings.Contains(lines[0], "number 2 ") {
+		t.Errorf("while nothing serves, %d lines wait, from %q on", len(lines), lines[:min(1, len(lines))])
 	}
 }
 
@@ -353,7 +403,7 @@ func TestAFactoryOpenedToReadRecordsNothing(t *testing.T) {
 	before, err := w.store.Read(0)
 	must(t, err)
 	for range 2 {
-		f, err := Read(w.Root, "mine")
+		f, err := Read(w.Root, &Opener{Form: "mine"})
 		must(t, err)
 		if err := f.Book.Create("sto_new", engine.Created{Title: "new", Repository: "child"}, ann); !errors.Is(err, errOnlyReads) {
 			t.Errorf("a story is recorded by a command that only reads: %v", err)

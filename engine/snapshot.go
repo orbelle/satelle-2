@@ -87,6 +87,17 @@ type shade struct {
 	Look   *Look
 }
 
+type Unfit struct{ Why error }
+
+func (u Unfit) Error() string { return u.Why.Error() }
+
+func (f *folder) unfit(err error) error {
+	if err == nil || f.fault != nil {
+		return f.fault
+	}
+	return Unfit{err}
+}
+
 func Restore(store Store, shelf Shelf, host string, now func() time.Time) (*Book, error) {
 	b := &Book{store: store, now: now, host: host, f: newFolder(), shelf: shelf}
 	sequence, hash := shelf.Head()
@@ -120,6 +131,12 @@ func Resume(store Store, stock Stock, host string, now func() time.Time) (*Book,
 	return &Book{store: store, now: now, host: host, f: f}, nil
 }
 
+func (b *Book) Loses(tell func(why error)) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.lost = tell
+}
+
 func (b *Book) Later() int { return len(b.later) }
 
 func (b *Book) Anew() bool {
@@ -138,17 +155,20 @@ func (b *Book) load() error {
 	}
 	for _, e := range b.later {
 		if err == nil {
-			err = f.follow(e)
+			err = f.unfit(f.follow(e))
 		}
 	}
 	if err != nil {
-		return b.anew()
+		return b.anew(err)
 	}
 	b.f = f
 	return nil
 }
 
-func (b *Book) anew() error {
+func (b *Book) anew(why error) error {
+	if b.shelf != nil && why != nil && b.lost != nil {
+		b.lost(why)
+	}
 	b.shelf, b.f = nil, newFolder()
 	return b.sync()
 }
@@ -161,7 +181,7 @@ func (b *Book) soundly(do func()) error {
 	if b.f.fault == nil {
 		return nil
 	}
-	if err := b.anew(); err != nil {
+	if err := b.anew(b.f.fault); err != nil {
 		return err
 	}
 	do()
@@ -449,7 +469,7 @@ func (b *Book) loaded(id string) (*Item, error) {
 	if b.f.fault == nil || b.f.stock != nil {
 		return it, b.f.fault
 	}
-	if err := b.anew(); err != nil {
+	if err := b.anew(b.f.fault); err != nil {
 		return nil, err
 	}
 	return b.f.item(id), nil
@@ -467,13 +487,13 @@ func (b *Book) brief() (*folder, error) {
 		switch {
 		case err != nil:
 		case e.Operation == OpApplied:
-			err = with(e, func(v appliedEvent) { f.applied.puts(v) })
+			err = f.unfit(with(e, func(v appliedEvent) { f.applied.puts(v) }))
 		case strings.HasPrefix(e.Operation, "member."):
-			err = f.member(e)
+			err = f.unfit(f.member(e))
 		}
 	}
 	if err != nil {
-		err = b.anew()
+		err = b.anew(err)
 		return b.f, err
 	}
 	b.short = f
@@ -498,7 +518,7 @@ func (b *Book) Born(id string) (born Born, found bool, err error) {
 		if born, found, err = b.bornOf(id); err == nil {
 			return born, found, nil
 		}
-		if err := b.anew(); err != nil {
+		if err := b.anew(err); err != nil {
 			return Born{}, false, err
 		}
 	}
@@ -522,7 +542,7 @@ func (b *Book) bornOf(id string) (born Born, found bool, err error) {
 		}
 		if e.Subject == id && (e.Operation == OpCreated || e.Operation == OpTried) {
 			f := newFolder()
-			err = f.fold(e)
+			err = f.unfit(f.fold(e))
 			if it := f.state.Items[id]; it != nil {
 				born, found = it.born(), true
 			}

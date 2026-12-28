@@ -3,7 +3,10 @@ package host
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 	"time"
@@ -45,7 +48,7 @@ func asked(t *testing.T, after json.RawMessage, parts string) *query.Question {
 
 func (w *trial) queries(after json.RawMessage, goes Going, parts string) (lines []toldLine) {
 	w.t.Helper()
-	must(w.t, Query(w.t.Context(), w.Root, "mine", asked(w.t, after, parts), goes, func(text []byte) error {
+	must(w.t, Query(w.t.Context(), w.Root, &Opener{Form: "mine"}, asked(w.t, after, parts), goes, func(text []byte) error {
 		var l toldLine
 		err := json.Unmarshal(text, &l)
 		lines = append(lines, l)
@@ -59,7 +62,7 @@ func (w *trial) streams(after json.RawMessage, parts string) (next func(what str
 	ctx, cancel := context.WithCancel(w.t.Context())
 	lines, ended := make(chan toldLine, 100), make(chan error, 1)
 	go func() {
-		ended <- Query(ctx, w.Root, "mine", asked(w.t, after, parts), Going{Follow: true}, func(text []byte) error {
+		ended <- Query(ctx, w.Root, &Opener{Form: "mine"}, asked(w.t, after, parts), Going{Follow: true}, func(text []byte) error {
 			var l toldLine
 			err := json.Unmarshal(text, &l)
 			lines <- l
@@ -160,4 +163,51 @@ func TestAStreamSaysWhichMachineStoppedServingAlsoAfterARestart(t *testing.T) {
 		t.Errorf("when all serve again it says %+v", l)
 	}
 	end()
+}
+
+func TestAQuestionSaysOnceThatTheStateWasMadeAgain(t *testing.T) {
+	t.Parallel()
+	w := newGated(t)
+	asks := func(after json.RawMessage, follow bool) (last json.RawMessage) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(t.Context(), testutil.Patience)
+		defer cancel()
+		must(t, Query(ctx, w.Root, &Opener{Command: "query", Form: "mine"}, asked(t, after, `"stories":{}`), Going{Follow: follow}, func(text []byte) error {
+			var l toldLine
+			err := json.Unmarshal(text, &l)
+			last = l.Last
+			cancel()
+			return err
+		}))
+		if last == nil {
+			t.Fatal("the question has no answer")
+		}
+		return last
+	}
+	silent := func(when string) {
+		t.Helper()
+		if lines := w.remade(); len(lines) != 0 {
+			t.Errorf("%s the log gets %q", when, lines)
+		}
+	}
+	inTheWay := w.runtime(stateFile)
+	write(t, filepath.Join(inTheWay, "in the way"), "x")
+	asks(nil, false)
+	w.saysOnceWhy("a folder is in the way", "query", "state.db cannot be opened or read: ")
+	must(t, os.RemoveAll(inTheWay))
+	first := asks(nil, false)
+	w.saysOnceWhy("nothing is kept", "query", "there is no state.db")
+	asks(nil, false)
+	silent("with a good state")
+	before, err := w.store.last()
+	must(t, err)
+	must(t, w.Book.Create("sto_next", engine.Created{Repository: "child"}, ann))
+	must(t, os.Remove(inTheWay))
+	f, err := Read(w.Root, &Opener{Form: "mine"})
+	must(t, errors.Join(err, f.Close()))
+	asks(first, true)
+	silent("for a question that follows")
+	asks(first, false)
+	w.saysOnceWhy("the question goes on from an older entry", "query",
+		fmt.Sprintf("state.db does not fit the ledger: it is of entry %d, and the ledger is read only to entry %d", before+1, before))
 }

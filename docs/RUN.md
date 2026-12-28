@@ -716,6 +716,34 @@ factory.
   and the command that mends it. Its log is in `journalctl --user -u satelle`,
   or in `~/Library/Logs/satelle.log`.
 
+### When a command made the state again
+
+A command such as `satelle query` goes on from the state that the one before
+kept in `.satelle/runtime/state.db`. When it cannot use that, it reads the
+whole ledger, which takes more memory and time. The log of the service then
+gets one line for that command, with its time, its name without arguments, and
+the reason:
+
+```
+2026-12-29T11:11:12+01:00 /home/ann/factory: the state was made again for satelle story ls at 2026-12-29T10:11:12.123456789Z: there is no state.db
+```
+
+The first time is that of the log, and the second that of the command. A
+`satelle serve` started by hand writes the line to its terminal. When nothing
+serves the factory, the line waits in `.satelle/runtime/remade` and comes with
+the next serve; the newest 100 are kept.
+
+| Reason | What it means |
+|---|---|
+| `there is no state.db` | No command has kept a state here yet, or the file was removed. |
+| `state.db cannot be opened or read: ...` | It is damaged, your user may not read it, or another program held it locked for too long. |
+| `state.db is of another form: it has "...", and this program has "..."` | Another version of satelle wrote it. Once after an update is usual. When it comes again and again, two copies of satelle take turns in this factory. |
+| `state.db does not fit the ledger: ...` | The ledger was replaced by that of another machine, or a question with `after` goes on from an entry older than the state. |
+
+`serve`, `service run`, `join`, `worker`, `brief` and `query --follow` read the
+whole ledger each time, and never cause such a line. Nor does a command that
+uses the state, or that only writes it again after new entries.
+
 ### A machine that you also work at
 
 This is for Linux only. Everything that a serve starts, by the service or by
