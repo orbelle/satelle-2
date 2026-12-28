@@ -689,6 +689,7 @@ A file with `name` describes one workflow. Gates, principles, queues, groups and
 | `steps.NAME.branches` | The branches that the agent of this step may choose for the story, by name or as patterns, besides the one of the repository. See "The branch of a story". A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
 | `steps.NAME.secrets` | The secrets the command is given. |
 | `steps.NAME.prime` | With `true`, only the prime does the work of this step. It waits for a place there like any other work, unless the step has `no_place`, also when the item has its place on another machine, and that place goes with it. When another machine becomes prime, that one does it, after the one before has ended what it still runs of it or `machine.work_grace` is over. An attempt that was refused a command because the lead had moved is [started again](RUN.md#choose-which-machine-leads). Its gates are judged on any machine. Only for a step with `agent` or `command`, and not for a gate. A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
+| `steps.NAME.prime_offers` | A list of words of `offers.scripts`, as in `["signed-in"]`. The work of this step and the gates of its `needs` start only while the prime offers all of these words, and until then the item waits at the step. Only for a step with `prime = true`, with `agent` or `command`. See "Which machine a step goes to", and "What one story needs of a machine" for the words. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `steps.NAME.no_place` | With `true`, the command of this step needs no place, for one that takes seconds. It starts on a machine that may do it although that machine is full: the number of its items, its load and pressure, `parallel.limit` and the places it shares with other factories do not hold it back, and it is not counted among them. `prime`, the roles of the machine, tools, secrets and `groups.at_once` still hold. A machine runs one such command at a time for each factory, and the next one waits for its turn. The command may run for `steps.NAME.limit`, or for 2 minutes without one. After that it is ended, and the step could not be done, with the limit as the reason. The `needs` and `gates` of the step take a place like any other work, and so does the next step. Only for a step with `command`: the work of an agent is long and loads the machine. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `steps.NAME.orchestrates` | With `true`, the agent of this step may act as the orchestrator. Only for a step with `agent` and `prime = true`, in a factory that sets `session.gone_after` and `session.yields_after`. See "An agent that acts as the orchestrator". A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `steps.NAME.trials` | The script of this step may raise trials of the commit of its own item and let them in where stories wait. This is the most trials that scripts raise of one commit in all, at least 1: those that ended count, those of a person do not. Without it such a script is refused. Only for a step with `command` and `prime = true`, and only with the table `trial` in `satelle.toml`. See "A trial that a script raises". A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
@@ -1067,9 +1068,10 @@ that are there for stories are filled before the one that you sit at.
 
 - What only one machine may do goes there, whatever its type: a step with `prime`, work of a workflow that only
   that machine can run, and a gate that must run where its item is held.
-- Nothing waits for a machine that is not there, with two exceptions: work that needs a role which only that one can run,
-  and work of a workflow that the machines there leave to others, which waits no longer than their time. A worker that a script starts
-  is `balanced`, unless the script gives it `SATELLE_MACHINE_TYPE=dedicated`.
+- Nothing waits for a machine that is not there, with three exceptions: work that needs a role which only that one can run,
+  work that needs a word which no machine there offers, or which the prime does not offer for a step with `prime_offers`,
+  and work of a workflow that the machines there leave to others, which waits no longer than their time. A worker that a
+  script starts is `balanced`, unless the script gives it `SATELLE_MACHINE_TYPE=dedicated`.
 - A new commit has to be at the git remote before another machine can work on it. While it is being sent and a dedicated
   machine has a free place for the work, the work waits for that. If it cannot be sent, a balanced machine that has the
   commit gets the work.
@@ -1118,6 +1120,18 @@ Here `nut.lan` gets the work of the workflows `measure` and `infra` and nothing 
   command that applies the substrate. It does these whatever its roles are, also when it names a role that is not in the
   list, and also when `satelle worker --start` started it. For an item with no repository such a machine needs a factory
   with a git remote. The gates of a step with `prime` go where their workflow goes.
+- A step with `prime = true` can name with `prime_offers` what the prime has to offer for it, in the words of "What one story
+  needs of a machine". A machine without the words can still become prime and stay it.
+  - While the prime does not offer all of the words, neither the work of the step nor a gate of its `needs` starts on any
+    machine, and the item stays at the step. Work that runs goes on. A gate of `needs` that asks a person is still asked,
+    as it starts on no machine.
+  - The prime does all its other work meanwhile, also other steps with `prime`.
+  - `satelle status` names each word that the prime does not offer, and a blocker for the orchestrator names the word and
+    the item. The `limit` of the step and of its gates and `agent_wait` rest while the blocker is open.
+  - The step starts by itself, and the blocker ends, once the machine that leads offers all of the words, be it the same one
+    or another. The gates of `needs` then go to any machine, also to one that does not offer them.
+  - A program from before this key cannot read the file: set it only when every machine and the server run a release that
+    knows it.
 - A schedule with `on = "machine"` gives a task only to a machine that has a role with its workflow. The task of one with
   `on = "factory"` goes, step by step, to machines that have a role with its workflow.
 - `satelle check` fails for a role that lists a workflow that is not there, for a workflow that no role lists, and for a
@@ -1212,7 +1226,8 @@ Here a story tagged `needs:scanner` goes only to a machine on which the script `
   a queue, needs the words of all the stories that it carries.
 - `satelle story tag ID --add needs:scanner` gives an open story the tag, and `satelle story tag ID --remove needs:scanner`
   takes it away. That holds from the next step or gate on. Work that runs goes on, and the story does not begin anew.
-- What only the prime does, as listed above, is not held back by a word.
+- What only the prime does, as listed above, is not held back by the tag of a story. A step with `prime = true` names the
+  words that it needs with `prime_offers`: see "Which machine a step goes to".
 - The script runs on every machine that serves, in the folder of the factory, again and again beside other work. So let it
   only look and change nothing. Exit code 0 offers the word. After any other the machine does not offer it, and what the
   script printed is the reason. A pass holds for 10 minutes. After a failure the script runs again each minute. It has the

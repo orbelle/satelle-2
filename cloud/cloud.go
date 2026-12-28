@@ -440,6 +440,7 @@ const (
 	OfSecret = "secret "
 	OfRemote = "a git remote of repository "
 	OfWord   = "the word "
+	OnPrime  = " on the prime"
 )
 
 type Lack struct {
