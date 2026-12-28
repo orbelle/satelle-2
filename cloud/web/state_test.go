@@ -8,6 +8,7 @@ import (
 	"html"
 	"io"
 	"maps"
+	"math"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -220,8 +221,8 @@ func TestEveryPageThatAFactoryLeadsToIsInTheListOfPages(t *testing.T) {
 	link, shape := regexp.MustCompile(`(?:href|data-item)="([^"#]+)`), regexp.MustCompile(`[0-9a-f]*\d[0-9a-f]*`)
 	seen, opened, todo := map[string]bool{}, map[string]int{}, []string{"/f/north/"}
 	for _, at := range l.every("north") {
-		if got := l.fetch(at.path, ""); got.status != http.StatusOK {
-			t.Errorf("%s of the list of pages answers %d", at.path, got.status)
+		if got := l.fetch(at.path, ""); !itself(got) {
+			t.Errorf("%s of the list of pages answers %d:\n%s", at.path, got.status, got.body)
 		}
 		todo = append(todo, at.path)
 	}
@@ -236,7 +237,8 @@ func TestEveryPageThatAFactoryLeadsToIsInTheListOfPages(t *testing.T) {
 		}
 		seen[todo[0]] = true
 		got := l.fetch(todo[0], "")
-		if got.status != http.StatusOK {
+		if !itself(got) {
+			t.Errorf("%s answers %d:\n%s", todo[0], got.status, got.body)
 			continue
 		}
 		opened[kind]++
@@ -335,7 +337,11 @@ func TestTheMenuReadsNoLedgerAndAPageReadsNothingOfAnotherFactory(t *testing.T) 
 		r.cuts()
 		l.Server = direct
 		cloudtest.Exec(t, l.Owner, "DELETE FROM cloud.states")
-		if got := l.touches(func(*relay) { l.fetch("/f/", "") }); got["events"] != 0 {
+		if got := l.touches(func(*relay) {
+			if got := l.fetch("/f/", ""); got.status != http.StatusOK || strings.Count(got.body, isRead) != 2 {
+				t.Errorf("the list of factories without a state answers %d, and not that both are being read:\n%s", got.status, got.body)
+			}
+		}); got["events"] != 0 {
 			t.Errorf("the list of factories without a state reads %d events of the ledgers", got["events"])
 		}
 	}
@@ -353,15 +359,14 @@ func TestAPageCostsWhatItShowsHoweverLongTheLedgerIs(t *testing.T) {
 		l.restart()
 		for path, at := range pages {
 			relay.takes()
-			got := l.ask(at.path, at.route, "")
-			sent, _ := relay.takes()
-			for range 4 {
+			var got cost
+			sent := math.MaxInt
+			for range 5 {
 				got = l.ask(at.path, at.route, "")
 				again, _ := relay.takes()
-				sent = min(sent, again)
-			}
-			if got.status != http.StatusOK || strings.Contains(got.body, isRead) || got.rows == 0 && !strings.HasPrefix(path, "/f/?") {
-				t.Errorf("%s answers %d after %d rows", path, got.status, got.rows)
+				if sent = min(sent, again); !itself(got) || got.rows == 0 {
+					t.Errorf("%s answers %d after %d rows:\n%s", path, got.status, got.rows, got.body)
+				}
 			}
 			was, found := first[path]
 			if !found {
@@ -496,13 +501,7 @@ func TestAnEventThatCannotBeReadIsTakenAndThePagesSayTheyAreBehind(t *testing.T)
 	south.send()
 
 	behind := fmt.Sprintf("This page is behind: event %d cannot be read", number)
-	for _, path := range []string{"", "needs", "stories", "machines", "agents", "status", "performance", "workflows", "stories/sto_1"} {
-		body := c.page(0, "/f/north/"+path)
-		if !strings.Contains(body, behind) {
-			t.Errorf("the page %q does not say that it is behind:\n%s", path, body)
-		}
-	}
-	if body := c.page(0, "/f/north/stories"); !strings.Contains(body, "Ode to rain") || strings.Contains(body, "Sonnet of dust") {
+	if body := c.page(0, "/f/north/stories"); !strings.Contains(body, behind) || !strings.Contains(body, "Ode to rain") || strings.Contains(body, "Sonnet of dust") {
 		t.Errorf("the page does not show the state before the event:\n%s", body)
 	}
 	if body := c.page(0, "/f/south/stories"); !strings.Contains(body, "Ballad") || strings.Contains(body, "is behind") {
@@ -532,12 +531,41 @@ func TestAnEventThatCannotBeReadIsTakenAndThePagesSayTheyAreBehind(t *testing.T)
 	}
 }
 
+func TestEveryPageOfAFactorySaysThatItIsBehindAnEventThatCannotBeRead(t *testing.T) {
+	t.Parallel()
+	l := largeOf(t, grown(t, 40, 10, 100, time.Now()))
+	staffs(t, l.Owner)
+	before := tileOf(l.fetch("/f/", "").body)
+	bad := l.events[len(l.events)-1]
+	bad.Evidence = "{"
+	l.events = ledger.Append(l.events, bad)
+	cloudtest.Hold(t, l.Server, l.id, l.events[len(l.events)-1:])
+	behind := fmt.Sprintf("This page is behind: event %d cannot be read", len(l.events))
+	pages := l.every("north")
+	delete(pages, "/f/")
+	for _, at := range pages {
+		if got := l.fetch(at.path, ""); !itself(got) || !strings.Contains(got.body, behind) {
+			t.Errorf("%s answers %d and does not say that it is behind:\n%s", at.path, got.status, got.body)
+		}
+	}
+	if tile := tileOf(l.fetch("/f/", "").body); !strings.Contains(tile, "<dt>") || tile != before {
+		t.Errorf("the tile of the factory says:\n%s\nand before the event\n%s", tile, before)
+	}
+}
+
+func tileOf(body string) string {
+	return regexp.MustCompile(`(?s)<li class="panel tile">.*?</li>`).FindString(body)
+}
+
 func TestAStateThatIsMissingDamagedOrOfAnotherFormIsMadeAgainByOneCopy(t *testing.T) {
 	t.Parallel()
 	events := grown(t, 600, 10, 100, time.Now())
-	for name, does := range map[string]struct{ harm, form string }{
+	for name, does := range map[string]struct {
+		harm, form string
+		unmet      bool
+	}{
 		"missing": {harm: "DELETE FROM cloud.states"},
-		"damaged": {harm: "UPDATE cloud.state_items SET body = '\\x00'"},
+		"damaged": {harm: "UPDATE cloud.state_items SET body = '\\x00'", unmet: true},
 		"another": {harm: "SELECT 1", form: " of the next release"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -547,6 +575,10 @@ func TestAStateThatIsMissingDamagedOrOfAnotherFormIsMadeAgainByOneCopy(t *testin
 			staffs(t, c.Owner)
 			cloudtest.Hold(t, c.Owner, 1, events)
 			c.Settle()
+			before := tileOf(c.page(0, "/f/"))
+			if !strings.Contains(before, "<dt>") || strings.Contains(before, isRead) {
+				t.Fatalf("before the harm the tile of the factory says:\n%s", before)
+			}
 			cloudtest.Exec(t, c.Owner, does.harm)
 			c.servers, c.reports, c.browser = nil, nil, nil
 			c.starts(does.form)
@@ -557,10 +589,21 @@ func TestAStateThatIsMissingDamagedOrOfAnotherFormIsMadeAgainByOneCopy(t *testin
 			}
 			c.browser = within
 			for i := range c.servers {
+				if tile := tileOf(c.page(i, "/f/")); does.unmet && tile != before || !does.unmet && !strings.Contains(tile, isRead) {
+					t.Errorf("before a page met the harm, the tile of copy %d says:\n%s\nand before the harm\n%s", i, tile, before)
+				}
+			}
+			for i := range c.servers {
 				for path := range everyView() {
-					if body := c.page(i, path); path != "/f/" && !strings.Contains(body, isRead) {
+					if path == "/f/" {
+						continue
+					}
+					if body := c.page(i, path); !strings.Contains(body, isRead) {
 						t.Errorf("copy %d answers %s without the line that the factory is being read:\n%s", i, path, body)
 					}
+				}
+				if tile := tileOf(c.page(i, "/f/")); !strings.Contains(tile, isRead) {
+					t.Errorf("the tile of copy %d does not say that the factory is being read:\n%s", i, tile)
 				}
 			}
 			c.Still = false

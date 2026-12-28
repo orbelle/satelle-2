@@ -31,8 +31,8 @@ func TestThePagesOfALargeFactoryAnswerInTimeAC1(t *testing.T) {
 			began := time.Now()
 			got := l.fetch(path, "")
 			least = min(least, time.Since(began))
-			if got.status != http.StatusOK {
-				t.Fatalf("AC1: %s answers %d", path, got.status)
+			if !itself(got) {
+				t.Fatalf("AC1: %s answers %d:\n%s", path, got.status, got.body)
 			}
 		}
 		return least
@@ -178,8 +178,8 @@ func (l *large) opens(when string) cost {
 	began := time.Now()
 	got := l.ask("/f/north/", routes["/f/north/"], "")
 	l.t.Logf("%s the page takes %s and reads %d rows", when, time.Since(began), got.rows)
-	if got.status != http.StatusOK {
-		l.t.Fatalf("%s the page answers %d", when, got.status)
+	if !itself(got) {
+		l.t.Fatalf("%s the page answers %d:\n%s", when, got.status, got.body)
 	}
 	return got
 }
@@ -246,7 +246,7 @@ func TestALargeLedgerIsShownWithinTheMemoryOfTheServer(t *testing.T) {
 	for _, name := range names {
 		for _, at := range pages[name] {
 			got := l.fetch(at.path, "")
-			if got.status != http.StatusOK || strings.Contains(got.body, isRead) {
+			if !itself(got) {
 				t.Errorf("%s answers %d:\n%s", at.path, got.status, got.body)
 			}
 			opened++
@@ -265,13 +265,20 @@ func TestAPageTakesNoMoreMemoryWithALongerLedger(t *testing.T) {
 		l := largeOf(t, grown(t, ended, 10, 300, now))
 		staffs(t, l.Owner)
 		for path, at := range l.every("north") {
-			l.fetch(at.path, "")
+			looks := func(got cost) {
+				t.Helper()
+				if !itself(got) {
+					t.Errorf("%s answers %d:\n%s", at.path, got.status, got.body)
+				}
+			}
+			looks(l.fetch(at.path, ""))
 			took := math.MaxFloat64
 			for range 5 {
 				var before, after runtime.MemStats
 				runtime.ReadMemStats(&before)
-				l.fetch(at.path, "")
+				got := l.fetch(at.path, "")
 				runtime.ReadMemStats(&after)
+				looks(got)
 				took = min(took, float64(after.TotalAlloc-before.TotalAlloc))
 			}
 			was, found := first[path]

@@ -3,8 +3,8 @@ package pages_test
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"html"
+	"net/http"
 	"net/url"
 	"regexp"
 	"strings"
@@ -126,11 +126,14 @@ func (w *world) pagesByPath() map[string]string {
 	all := map[string]string{}
 	for todo := []string{"/f/", "/f/switch?of=fac_1&at=", home, home + "status", home + "epics", home + "workflows", home + "agents"}; len(todo) != 0; todo = todo[1:] {
 		path := todo[0]
-		if _, seen := all[path]; seen || strings.HasPrefix(path, "/f/fac_1/acts/") {
+		if _, seen := all[path]; seen {
 			continue
 		}
 		rec := w.lands(path)
-		all[path] = fmt.Sprint(rec.Code, "\n", rec.Body)
+		all[path] = rec.Body.String()
+		if rec.Code != http.StatusOK {
+			w.t.Errorf("%s answers %d:\n%s", path, rec.Code, rec.Body)
+		}
 		at, err := url.Parse(path)
 		w.must(err)
 		for _, m := range within.FindAllStringSubmatch(rec.Body.String(), -1) {
@@ -150,7 +153,8 @@ func (w *world) everyAnswer() map[string]string {
 	says := func(name string, a pages.Answer, err error) {
 		data, fault := json.Marshal(a)
 		w.must(fault)
-		all[name] = fmt.Sprint(string(data), err)
+		all[name] = string(data)
+		w.must(err)
 	}
 	a, err := p.Factories(ctx, 1)
 	says("factories", a, err)
@@ -168,7 +172,8 @@ func (w *world) everyAnswer() map[string]string {
 		found, err := p.Item(ctx, id, func(_ string, err error) { w.must(err) })
 		data, fault := json.Marshal(found)
 		w.must(fault)
-		all["item "+id] = fmt.Sprint(string(data), err)
+		all["item "+id] = string(data)
+		w.must(err)
 	}
 	return all
 }
@@ -228,7 +233,9 @@ func TestAnEventCountsAsWorkedInOnceItIsKept(t *testing.T) {
 	_, err = holds.Exec(t.Context(), "SELECT FROM cloud.states WHERE factory = $1 FOR UPDATE", w.source.held.of["fac_1"])
 	w.must(err)
 	w.must(w.book.Describe("sto_1", "prose", nil, patron))
-	w.get(listed)
+	if rec := w.get(listed); rec.Code != http.StatusInternalServerError || !strings.Contains(rec.Body.String(), "lock timeout") {
+		t.Errorf("while the state is locked the page answers %d:\n%s", rec.Code, rec.Body)
+	}
 	if w.source.read != read {
 		t.Errorf("%d events count as worked in while none could be kept", w.source.read-read)
 	}

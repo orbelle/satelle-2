@@ -645,7 +645,7 @@ func largeCall(tool string) string {
 func (l *large) call(token, tool string) string {
 	l.t.Helper()
 	status, _, body := rpc(l.t, l.server, token, "tools/call", largeCall(tool))
-	if status != http.StatusOK || strings.Contains(body, `"isError":true`) {
+	if status != http.StatusOK || strings.Contains(body, `"isError":true`) || strings.Contains(body, "being read") {
 		l.t.Fatalf("%s: %d %s", tool, status, body)
 	}
 	return body
@@ -657,18 +657,24 @@ func TestAC7AToolCostsNoMoreThanItsPage(t *testing.T) {
 	_, token, _ := granted(t, l.server, l.browser)
 	first := l.cost("/mcp", func() string { return l.call(token, "overview") })
 	page := l.ask("/f/north/", routes["/f/north/"], "")
+	if !itself(page) {
+		t.Errorf("AC7: after a start the page answers %d:\n%s", page.status, page.body)
+	}
 	if first.rows == 0 || first.rows > page.rows {
 		t.Errorf("AC7: after a start the first answer read %d rows, and the page %d", first.rows, page.rows)
 	}
 	l.call(token, "overview")
-	if again := l.ask("/f/north/", routes["/f/north/"], ""); again.rows != page.rows {
-		t.Errorf("AC7: a page after a tool read %d rows, and before it %d", again.rows, page.rows)
+	if again := l.ask("/f/north/", routes["/f/north/"], ""); !itself(again) || again.rows != page.rows {
+		t.Errorf("AC7: a page after a tool answers %d and read %d rows, and before it %d:\n%s", again.status, again.rows, page.rows, again.body)
 	}
 	for _, tool := range slices.Sorted(maps.Keys(pagesOf)) {
 		got := l.cost("/mcp", func() string { return l.call(token, tool) })
 		least := cost{rows: 1 << 30, statements: 1 << 30}
 		for _, path := range pagesOf[tool] {
 			page := l.ask(path, routes[path], "")
+			if !itself(page) {
+				t.Errorf("AC7: %s answers %d:\n%s", path, page.status, page.body)
+			}
 			least.rows, least.statements = min(least.rows, page.rows), min(least.statements, page.statements)
 		}
 		if got.statements == 0 || got.rows > least.rows || got.statements > least.statements {

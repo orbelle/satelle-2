@@ -352,16 +352,19 @@ func TestAPageReadsOnlyWhatIsNewHoweverLargeTheFactoryIs(t *testing.T) {
 			t.Errorf("AC2: with nothing new, %s read %d rows in %d statements", path, got.rows, got.statements)
 		}
 		again := l.ask(path, routes[path], got.tag)
-		for n := 0; n < 5 && again.status == http.StatusOK; n++ {
+		for n := 0; n < 5 && itself(again); n++ {
 			got = again
 			again = l.ask(path, routes[path], got.tag)
 		}
 		if got.tag == "" || again.status != http.StatusNotModified || again.body != "" {
-			t.Errorf("AC5: with nothing new, %s answers %d with %d bytes", path, again.status, len(again.body))
+			t.Errorf("AC5: with nothing new, %s answers %d with %d bytes:\n%s", path, again.status, len(again.body), again.body)
 		}
 	}
 
 	quiet := l.ask(home, routes[home], "")
+	if !itself(quiet) {
+		t.Errorf("AC2: with nothing new the page answers %d:\n%s", quiet.status, quiet.body)
+	}
 	const (
 		eventsOfTheFirstPartOfAPage                = 100
 		openStoriesAndTheirHead, statementsOfAPart = manyStories + 10, 20
@@ -415,11 +418,27 @@ func TestAPageReadsOnlyWhatIsNewHoweverLargeTheFactoryIs(t *testing.T) {
 	l.Settle()
 	l.machine("nut", `,"lacks":{"tool quill":"it is not installed"}`)
 	number := l.finds(missing("quill", engine.KindLimit))
-	l.ask(home, routes[home], "")
-	nut := regexp.MustCompile(`id="(machine-\d+)"`).FindStringSubmatch(l.fetch(home+"machines", "").body)[1]
+	actions := func(body string) int {
+		t.Helper()
+		m := regexp.MustCompile(`Actions <span class="count">(\d+)</span>`).FindStringSubmatch(body)
+		if m == nil {
+			t.Fatalf("AC2: the page does not count its actions:\n%s", body)
+		}
+		n, _ := strconv.Atoi(m[1])
+		return n
+	}
+	if got := l.ask(home, routes[home], ""); !itself(got) || actions(got.body) != actions(quiet.body)+1 {
+		t.Errorf("AC2: after a limit was found the page answers %d, without one action more:\n%s", got.status, got.body)
+	}
+	machines := l.fetch(home+"machines", "")
+	row := regexp.MustCompile(`id="(machine-\d+)"`).FindStringSubmatch(machines.body)
+	if !itself(machines) || row == nil {
+		t.Fatalf("AC2: the machines answer %d without a machine:\n%s", machines.status, machines.body)
+	}
+	nut := row[1]
 	for path, route := range map[string]string{home: routes[home], fmt.Sprintf("%sneeds/%d", home, number): "GET /f/{factory}/needs/{item}", home + "machines/" + nut: "GET /f/{factory}/machines/{key}"} {
-		if got := l.ask(path, route, ""); got.status != http.StatusOK || path != home && !strings.Contains(got.body, "tool quill") || got.rows > quiet.rows+2 || got.statements > quiet.statements+2 {
-			t.Errorf("AC2: with a limit %s read %d rows in %d statements, and without one %d in %d", path, got.rows, got.statements, quiet.rows, quiet.statements)
+		if got := l.ask(path, route, ""); !itself(got) || path != home && !strings.Contains(got.body, "tool quill") || got.rows > quiet.rows+2 || got.statements > quiet.statements+2 {
+			t.Errorf("AC2: with a limit %s answers %d and read %d rows in %d statements, and without one %d in %d", path, got.status, got.rows, got.statements, quiet.rows, quiet.statements)
 		}
 	}
 
@@ -495,7 +514,9 @@ func TestOpeningAnItemReadsItsPageHoweverLongItsHistoryAndTheLedgerAre(t *testin
 			add(fmt.Sprintf("sto_%08x", i), filler)
 		}
 		l := largeOf(t, events)
-		l.ask("/f/north/", routes["/f/north/"], "")
+		if got := l.ask("/f/north/", routes["/f/north/"], ""); !itself(got) {
+			t.Errorf("with a ledger of %d events the page answers %d:\n%s", size, got.status, got.body)
+		}
 		for id := range items {
 			got := l.ask("/f/north/stories/"+id, "GET /f/{factory}/stories/{item}", "")
 			t.Logf("with a ledger of %d events, %s reads %d rows in %d statements", size, id, got.rows, got.statements)
@@ -532,8 +553,8 @@ func (l *large) sizes() {
 		}
 		visited[path] = true
 		page := l.browser.Open(l.server + path)
-		if page.Status != http.StatusOK || len(page.Body) > most {
-			l.t.Errorf("AC4: %s answers %d with %d bytes", path, page.Status, len(page.Body))
+		if !itself(cost{status: page.Status, body: page.Body}) || len(page.Body) > most {
+			l.t.Errorf("AC4: %s answers %d with %d bytes:\n%s", path, page.Status, len(page.Body), page.Body)
 		}
 		if len(page.Body) > largest {
 			largest, at = len(page.Body), path
