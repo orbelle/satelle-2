@@ -268,6 +268,85 @@ func TestACommandIsCarriedOutOnceWhenItsAnswerIsLostOrThePrimeChanges(t *testing
 	})
 }
 
+func TestAMessageTakenFromAnotherMachineIsGivenOutOnceAndThePrimeLeadsOn(t *testing.T) {
+	t.Parallel()
+	_, a, b := notes(t)
+	for _, m := range []*member{a, b} {
+		m.Carry = func(ctx context.Context, c Carried) (cloud.Answer, error) {
+			by, err := m.CallerOf(c)
+			if err != nil {
+				return cloud.Answer{}, err
+			}
+			taken, err := m.TakeMessage(ctx, c.Args[0], by.Actor)
+			return cloud.Answer{Out: []byte(taken.Text), Exit: new(int)}, err
+		}
+	}
+	a.serve()
+	a.says("this machine is prime under number")
+	b.serve()
+	b.says("and this machine stands by")
+	must(t, a.Book.Create("sto_1", engine.Created{Title: "a wish", Category: "note", Repository: "child", Origin: eve}, ann))
+	first, err := a.WriteMessage("sto_1", "one", writer)
+	must(t, err)
+	second, err := a.WriteMessage("sto_1", "two", writer)
+	must(t, err)
+	a.until("the server has the messages", func() bool { hurry(a); return a.at().Sent >= second })
+
+	var held atomic.Bool
+	var beats atomic.Int32
+	held.Store(true)
+	a.whenAsking(func(r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == cloud.EventsPath && held.Load():
+			panic(http.ErrAbortHandler)
+		case r.URL.Path == cloud.PrimePath:
+			data, _ := io.ReadAll(r.Body)
+			var beat cloud.Beat
+			json.Unmarshal(data, &beat)
+			r.Body = io.NopCloser(strings.NewReader(string(data)))
+			beats.Add(1)
+			if len(beat.Answers) != 0 {
+				panic(http.ErrAbortHandler)
+			}
+		}
+	})
+	take := func() (cloud.Answer, error) {
+		return b.commandWithin(t.Context(), cloud.Command{Act: "message take", Args: []string{"mail"}, By: "laptop", Kind: ledger.KindPerson}, 2*time.Minute)
+	}
+	var answer cloud.Answer
+	done := make(chan error, 1)
+	go func() {
+		var err error
+		answer, err = take()
+		done <- err
+	}()
+	a.until("the prime gives the message out", func() bool { hurry(a); return !a.message("sto_1", first).Given.IsZero() })
+	n := beats.Load()
+	a.until("the prime asks the server again", func() bool { hurry(a); return beats.Load() >= n+2 })
+	if strings.Contains(b.said.String(), "this machine is prime under number") {
+		t.Error("the prime lost the lead while it could not send what it gave out")
+	}
+	held.Store(false)
+	b.until("the other machine knows that the message is given out", func() bool {
+		hurry(a, b)
+		return len(b.titled("a wish")) == 1 && !b.message("sto_1", first).Given.IsZero()
+	})
+	a.stop()
+	must(t, <-done)
+	if said := string(answer.Out) + string(answer.Err); !strings.Contains(said, "message take was carried out: it is entry ") || !strings.Contains(said, "about sto_1") {
+		t.Errorf("under the next prime it prints %q", said)
+	}
+	if m := b.message("sto_1", first); m.State != engine.MessageWaits {
+		t.Errorf("the message that was given out is %+v", m)
+	}
+	if m := b.message("sto_1", second); !m.Given.IsZero() {
+		t.Errorf("one command gave out another message too: %+v", m)
+	}
+	if answer, err := take(); err != nil || string(answer.Out) != "two" {
+		t.Errorf("the next command prints %q %v", answer.Out, err)
+	}
+}
+
 func TestACommandSaysWhetherTheServerOrThePrimeHasToBeUpdated(t *testing.T) {
 	t.Parallel()
 	_, a, b := notes(t)

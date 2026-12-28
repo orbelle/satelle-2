@@ -91,6 +91,8 @@ func TestACommandFromAnotherMachinePrintsAndEndsAsOnThePrime(t *testing.T) {
 		w.env = append(w.env, "TZ=Asia/Tokyo")
 		w.write(filepath.Join(w.stage, "story.toml"), "title = \"One\"\ntext = \"a text\"\nrepository = \"child\"\n")
 		w.write(filepath.Join(w.stage, "wrong.toml"), "title = \"One\"\ntext = \"a text\"\ncolour = \"red\"\n")
+		w.write(filepath.Join(w.stage, "revised.toml"), "title = \"Two\"\ntext = \"another text\"\nrepository = \"child\"\n")
+		w.write(filepath.Join(w.stage, "action.toml"), "kind = \"decide\"\ntitle = \"Which lamp\"\nreason = \"both cost money\"\n[[options]]\ntitle = \"the red one\"\nfollows = \"it is dear\"\n[[options]]\ntitle = \"the blue one\"\nfollows = \"it is slow\"\nrecommended = true\n")
 	}
 	raised := map[*world]string{}
 	masks := regexp.MustCompile(`\b(sto|tsk|act)_[0-9a-z]+\b`)
@@ -111,6 +113,8 @@ func TestACommandFromAnotherMachinePrintsAndEndsAsOnThePrime(t *testing.T) {
 		{1, "", []string{"move", "ID", "nowhere", "why"}},
 		{0, "", []string{"setting", "max_stories=2", "it", "is", "hot"}},
 		{1, "", []string{"setting", "max_stories=none", "why"}},
+		{0, "", []string{"story", "revise", "ID", "STAGE/revised.toml"}},
+		{0, "", []string{"ask", "ID", "STAGE/action.toml"}},
 		{0, "", []string{"message", "tell", "ID", "Look at it"}},
 		{0, "", []string{"message", "take", "mail"}},
 		{1, "", []string{"begin", "ID"}},
