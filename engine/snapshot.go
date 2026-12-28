@@ -194,8 +194,10 @@ func (f *folder) shelved() error {
 			}
 		}
 		var all []string
-		for _, id := range f.state.Live {
-			all = append(all, f.state.Items[id].refers()...)
+		for id, it := range f.state.Items {
+			if !f.small[id] {
+				all = append(all, it.refers()...)
+			}
 		}
 		f.meets(all...)
 	}

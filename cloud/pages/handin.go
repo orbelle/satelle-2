@@ -53,6 +53,7 @@ type DraftGateAnswer struct {
 func (k *kept) handed(it *engine.Item) *handed {
 	switch {
 	case it.Code != nil:
+		k.items(it.Stories...)
 		return &handed{*it.Code, k.state.Drafting(it)}
 	case it.Draft != nil:
 		return &handed{it.Draft.Handed, []*engine.Item{it}}
