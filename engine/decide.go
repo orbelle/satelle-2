@@ -103,6 +103,7 @@ type Action struct {
 	Stood       *Stood     `json:",omitempty"`
 	Unlike      string     `json:",omitempty"`
 	Lacks       string     `json:",omitempty"`
+	Unstuck     bool       `json:",omitempty"`
 	Last        *LastYes   `json:"-"`
 	seq         uint64
 	crowded     string
@@ -770,6 +771,7 @@ func (v view) request() []Action {
 			v.changes(&due[0], onto)
 			due[0].By = r.By
 			due[0].Role = r.Role
+			due[0].Unstuck = r.Unstuck
 			due[0].ForMessage = r.ForMessage
 			return due
 		}
