@@ -157,6 +157,11 @@ func TestAC9TheReportCountsRequestsTimesErrorsAndTheDatabase(t *testing.T) {
 	mux.HandleFunc("GET /things/{id}", func(w http.ResponseWriter, r *http.Request) {
 		statement(r.Context(), nil)
 		statement(r.Context(), errors.New("no"))
+		ctx := s.Report.TraceBatchStart(r.Context(), nil, pgx.TraceBatchStartData{})
+		for range 2 {
+			s.Report.TraceBatchQuery(ctx, nil, pgx.TraceBatchQueryData{CommandTag: pgconn.NewCommandTag("SELECT 5")})
+		}
+		s.Report.TraceBatchEnd(ctx, nil, pgx.TraceBatchEndData{})
 	})
 	mux.HandleFunc("GET /broken", func(w http.ResponseWriter, r *http.Request) {
 		s.Machine(func(http.ResponseWriter, *http.Request) error { return errors.New("the reason") }).ServeHTTP(w, r)
@@ -175,8 +180,8 @@ func TestAC9TheReportCountsRequestsTimesErrorsAndTheDatabase(t *testing.T) {
 		`satelle_request_seconds_count{service="satelle-trial",route="GET /things/{id}",kind="service"} 2`,
 		`satelle_request_seconds_bucket{service="satelle-trial",route="GET /things/{id}",kind="service",le="+Inf"} 2`,
 		`satelle_request_errors_total{service="satelle-trial",route="GET /broken",kind="service"} 1`,
-		`satelle_database_statements_total{service="satelle-trial",route="GET /things/{id}",kind="service"} 4`,
-		`satelle_database_rows_total{service="satelle-trial",route="GET /things/{id}",kind="service"} 28`,
+		`satelle_database_statements_total{service="satelle-trial",route="GET /things/{id}",kind="service"} 8`,
+		`satelle_database_rows_total{service="satelle-trial",route="GET /things/{id}",kind="service"} 48`,
 		`satelle_database_errors_total{service="satelle-trial",route="GET /things/{id}",kind="service"} 2`,
 		`satelle_database_seconds_total{service="satelle-trial",route="GET /things/{id}",kind="service"} `,
 	} {

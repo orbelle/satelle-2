@@ -1173,6 +1173,69 @@ type Naming struct {
 
 	Left   []Host `json:"left,omitempty"`
 	Others bool   `json:"others,omitempty"`
+
+	Told map[int64][]byte `json:"-"`
+}
+
+func (h Host) Told() ([]byte, error) {
+	return json.Marshal(struct {
+		Aside   []Aside         `json:"aside,omitempty"`
+		Version string          `json:"version"`
+		Agents  []Agent         `json:"agents"`
+		Offer   json.RawMessage `json:"offer,omitempty"`
+	}{h.Aside, h.Version, h.Agents, h.Offer})
+}
+
+func (n Naming) Append(to []byte) ([]byte, error) {
+	type naming Naming
+	rest, err := json.Marshal(struct {
+		naming
+		Left  []Host `json:"left,omitempty"`
+		Hosts []Host `json:"hosts"`
+	}{naming(n), nil, []Host{}})
+	if err != nil {
+		return to, err
+	}
+	size := len(rest)
+	for _, told := range n.Told {
+		size += len(told) + 512
+	}
+	to = append(slices.Grow(to, size), rest[:len(rest)-len("]}")]...)
+	if to, err = n.list(to, n.Hosts); err != nil {
+		return to, err
+	}
+	if len(n.Left) != 0 {
+		if to, err = n.list(append(to, `],"left":[`...), n.Left); err != nil {
+			return to, err
+		}
+	}
+	return append(to, "]}"...), nil
+}
+
+func (n Naming) list(to []byte, hosts []Host) ([]byte, error) {
+	for i, h := range hosts {
+		if i != 0 {
+			to = append(to, ',')
+		}
+		told, err := n.Told[h.ID], error(nil)
+		if told == nil {
+			if told, err = h.Told(); err != nil {
+				return to, err
+			}
+		}
+		rest, err := json.Marshal(struct {
+			Host
+			Aside   []Aside         `json:"aside,omitempty"`
+			Version string          `json:"version,omitempty"`
+			Agents  []Agent         `json:"agents,omitempty"`
+			Offer   json.RawMessage `json:"offer,omitempty"`
+		}{Host: h})
+		if err != nil {
+			return to, err
+		}
+		to = append(append(append(to, rest[:len(rest)-1]...), ','), told[1:]...)
+	}
+	return to, nil
 }
 
 type Reader interface {

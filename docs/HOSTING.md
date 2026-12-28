@@ -114,6 +114,8 @@ To update, do steps 1 and 2 again, take the old container away with `docker stop
 - `satelle-server` brings the state forward by itself, within about a second of a new event, also for a factory that nobody
   opens, and before it shows a page of that factory. Each event is worked in once, by one copy for all. For a page a copy
   reads what the page shows, and it holds nothing of the factory afterwards.
+- Of each machine that is there a copy keeps in memory what that machine last told of itself, so that it need not read and
+  write it anew at each call. It compares this with the database at every call, and loses nothing at a restart.
 - A state that is missing, damaged or of the form of another release is made again from the ledger, by one copy and with
   nothing to be done by hand. Until then the pages of that factory, the list and the AI clients say that it is being read.
   The making goes on after a restart from where it was. With a long ledger and the share of a processor that Fly gives,
@@ -129,7 +131,9 @@ To update, do steps 1 and 2 again, take the old container away with `docker stop
 - It takes `--addr`, `--behind-proxy`, `--metrics-addr` and `--drain`. Run with no
   arguments it lists its settings.
 - Pages cannot hold machines up. Machines have connections to the database of their
-  own, so a copy opens four pools of them: for machines, for the one connection of the notices, for people and for the state of the factories. At most 8 requests of people, AI clients and visitors
+  own, so a copy opens four pools of them: for machines, for the one connection of the notices, for people and for the state of the factories.
+  However many calls wait for the lock of one factory, only one connection of a pool waits for it, and the others stay free for
+  the health check, the pages and the other factories. At most 8 requests of people, AI clients and visitors
   are at work at once, and up to 64 wait for their turn. One more, and one that has
   waited 10 seconds, is answered `503` with `Retry-After: 5`. Requests under
   `/v1/items/` and `/v1/requests` wait for a turn too. The others under

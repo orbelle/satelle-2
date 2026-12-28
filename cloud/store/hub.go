@@ -28,6 +28,7 @@ type Hub struct {
 	notices *pgxpool.Pool
 	running context.Context
 	stop    context.CancelFunc
+	turns   turns
 
 	mu        sync.Mutex
 	listening map[*Notices]bool
@@ -98,17 +99,7 @@ func (h *Hub) Join(ctx context.Context, who Machine, name string, first ledger.E
 	if first.Sequence != 1 {
 		return head, Mismatch("a factory joins with the first event of its ledger")
 	}
-	err = pgx.BeginFunc(ctx, h.pool, func(tx pgx.Tx) error {
-		f, err := held(ctx, tx, who, name)
-		if errors.Is(err, cloud.ErrNotFound) && who.Makes && !who.Works {
-			if _, err := tx.Exec(ctx, "INSERT INTO cloud.factories (account, name) VALUES ($1, $2) ON CONFLICT DO NOTHING", who.Account, name); err != nil {
-				return err
-			}
-			f, err = held(ctx, tx, who, name)
-		}
-		if err != nil {
-			return err
-		}
+	joins := func(f *factory) error {
 		if may := staff.Fits(does, f.in.Rights); does != "" && may != does {
 			return cloud.Refuse(http.StatusForbidden, "%s needs the right %s, which %s has not got in this factory. This machine may do %s", does, staff.Needs(does), f.in.Name, strings.Join(f.in.duties(), ", "))
 		}
@@ -116,25 +107,46 @@ func (h *Hub) Join(ctx context.Context, who Machine, name string, first ledger.E
 		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO cloud.hosts AS h (factory, host, seen, serves, does) VALUES ($1, $2, $3, $3, $4)
+		if _, err := f.tx.Exec(ctx, `INSERT INTO cloud.hosts AS h (factory, host, seen, serves, does) VALUES ($1, $2, $3, $3, $4)
 			ON CONFLICT (factory, host) DO UPDATE SET seen = $3, handed = false, removed = NULL, chosen = h.chosen AND NOT h.handed AND h.removed IS NULL, does = CASE WHEN $4 = '' THEN h.does ELSE $4 END`, f.id, who.Host, f.now, does); err != nil {
 			return err
 		}
 		if len(fresh) != 0 {
-			term, err := f.name(ctx, false)
-			if err != nil {
+			f.name(false)
+			if err := f.send(ctx); err != nil {
 				return err
 			}
-			if err := f.add(ctx, term, fresh); err != nil {
+			if err := f.add(ctx, f.term, fresh); err != nil {
 				return err
 			}
-			if err := f.release(ctx); err != nil {
+			f.release()
+			if err := f.send(ctx); err != nil {
 				return err
 			}
 		}
 		head = f.head
 		return nil
-	})
+	}
+	in, err := machineIn(ctx, h.pool, who.Account, name)
+	switch {
+	case err == nil:
+		err = h.holding(ctx, who, in.id, nil, joins)
+	case errors.Is(err, cloud.ErrNotFound) && who.Makes && !who.Works:
+		err = pgx.BeginFunc(ctx, h.pool, func(tx pgx.Tx) error {
+			if _, err := tx.Exec(ctx, "INSERT INTO cloud.factories (account, name) VALUES ($1, $2) ON CONFLICT DO NOTHING", who.Account, name); err != nil {
+				return err
+			}
+			in, err := machineIn(ctx, tx, who.Account, name)
+			if err != nil {
+				return err
+			}
+			f := &factory{tx: tx, id: in.id, who: who}
+			if err := f.begin(ctx, nil); err != nil {
+				return err
+			}
+			return joins(f)
+		})
+	}
 	var other Mismatch
 	if errors.As(err, &other) {
 		err = Mismatch(fmt.Sprintf("another factory has joined as %s, and its ledger is not this one: %s", name, other))
@@ -162,11 +174,13 @@ func (h *Hub) Events(ctx context.Context, who Machine, name string, after uint64
 }
 
 func (h *Hub) Add(ctx context.Context, who Machine, name string, term uint64, events []ledger.Event) (head cloud.Head, err error) {
-	err = pgx.BeginFunc(ctx, h.pool, func(tx pgx.Tx) error {
-		f, err := heldStill(ctx, tx, who, name)
-		if err != nil {
-			return err
+	var reads func(f *factory, in *pgx.Batch)
+	if term == 0 {
+		if reads, err = beats(cloud.Beat{}); err != nil {
+			return head, err
 		}
+	}
+	err = h.inside(ctx, who, name, reads, func(f *factory) error {
 		if !f.in.May(staff.Needs(staff.Lead)) {
 			return ErrNotPrime
 		}

@@ -185,10 +185,7 @@ func membersAt(ctx context.Context, q querier, factory int64, address string) (a
 }
 
 func (s *Server) TakeIn(ctx context.Context, factory int64, m Mail) error {
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		if err := lock(ctx, tx, factory); err != nil {
-			return err
-		}
+	return s.inTurn(ctx, factory, func(tx pgx.Tx) error {
 		var wanted bool
 		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM cloud.addresses WHERE factory = $1 AND ended IS NULL AND since <= $3)
 			AND NOT EXISTS (SELECT FROM cloud.mails WHERE factory = $1 AND mail = $2)`, factory, m.ID, m.At).Scan(&wanted); err != nil || !wanted {

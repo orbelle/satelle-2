@@ -121,6 +121,15 @@ func (s *Server) AskKey(ctx context.Context, account int64, k cloud.NewKey, word
 	if _, err := s.pool.Exec(ctx, "DELETE FROM cloud.keys WHERE made IS NULL AND expires < now()"); err != nil {
 		return false, err
 	}
+	if k.Work {
+		if in, err := s.access(ctx, s.pool, account, k.Factory); err == nil && in.May(staff.Change) {
+			at, err := s.turns.take(ctx, in.id)
+			if err != nil {
+				return false, err
+			}
+			defer at.leave()
+		}
+	}
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		var by Access
 		var err error
