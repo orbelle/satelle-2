@@ -73,15 +73,20 @@ func (f *Factory) replaced(ctx context.Context, c Config) string {
 	return gone
 }
 
-func (f *Factory) canRunIn(applied engine.Applied, h cloud.Host) (c CanRun) {
-	name, said := h.Machine, f.begun.CanRun
+func (f *Factory) machineOf(h cloud.Host) string {
 	if h.This {
-		name = f.fullName()
-	} else {
+		return f.fullName()
+	}
+	return h.Machine
+}
+
+func (f *Factory) canRunIn(applied engine.Applied, h cloud.Host) (c CanRun) {
+	said := f.begun.CanRun
+	if !h.This {
 		o, _ := offered(h)
 		said = o.CanRun
 	}
-	c.Roles, c.Unknown = applied.CanRun(name, said)
+	c.Roles, c.Unknown = applied.CanRun(f.machineOf(h), said)
 	return c
 }
 

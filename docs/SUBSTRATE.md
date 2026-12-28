@@ -536,6 +536,7 @@ The machines of the factory with their settings: what holds for all, and a table
 | `machines.NAME.machine_type` | The same for this machine, in place of the one for all. |
 | `machines.NAME.alias` | The short name of the machine: one word without `@`. A name that is given twice is refused. Without it the machine is called `m` and its number, as in `m53`. See "What a machine is called". |
 | `machines.NAME.can_run` | The roles that the machine has, one or more of `can_run.roles` of the workflows. It is given only work of the workflows that these roles list, and hands the role of prime back unless `orchestrator` is among them. It goes before what the machine said with `SATELLE_CAN_RUN`. Without either the machine can run every role. An empty list is refused. See "Which machine a step goes to". Releases up to 2.3.272 cannot read this key and refuse the file, see "Which machine a step goes to". |
+| `machines.NAME.leaves` | The workflows that the machine leaves to other machines, each with a time above 0, as in `{ release = "20m" }`. It is given no step and no gate of them until their work has been ready for that long and no machine took it. An empty table, a workflow that is not there and a workflow without a time are refused. See "Which machine a step goes to". Releases up to 2.3.326 cannot read this key and refuse the file, see "Which machine a step goes to". |
 | `machines.NAME.dynamic` | Without effect, with any value: `max_stories` has taken its place. `satelle check` names it as a key to take out. |
 
 ```toml
@@ -544,6 +545,7 @@ max_stories = 6
 [machines.omarchy-ann-home]
 alias = "home"
 max_stories = 2
+leaves = { release = "20m" }
 
 [machines."nut.lan"]
 alias = "nut"
@@ -1045,8 +1047,9 @@ that are there for stories are filled before the one that you sit at.
 
 - What only one machine may do goes there, whatever its type: a step with `prime`, work of a workflow that only
   that machine can run, and a gate that must run where its item is held.
-- Nothing waits for a machine that is not there, unless it needs a role that only that
-  one can run. A worker that a script starts is `balanced`, unless the script gives it `SATELLE_MACHINE_TYPE=dedicated`.
+- Nothing waits for a machine that is not there, with two exceptions: work that needs a role which only that one can run,
+  and work of a workflow that the machines there leave to others, which waits no longer than their time. A worker that a script starts
+  is `balanced`, unless the script gives it `SATELLE_MACHINE_TYPE=dedicated`.
 - A new commit has to be at the git remote before another machine can work on it. While it is being sent and a dedicated
   machine has a free place for the work, the work waits for that. If it cannot be sent, a balanced machine that has the
   commit gets the work.
@@ -1108,6 +1111,20 @@ Here `nut.lan` gets the work of the workflows `measure` and `infra` and nothing 
 - Releases up to 2.3.290 cannot read roles that list workflows and refuse the file. The first one that can is the first
   whose `satelle help` says at `check` that each workflow has to be in a role. Set them only when every machine and the
   server run it. Which version a server runs is in its `/healthz`, see [HOSTING.md](HOSTING.md).
+- `machines.NAME.leaves` in `machines.toml` lets a machine leave a workflow to other machines for a time, as in
+  `leaves = { release = "20m" }`. So a machine that is made for that work, and started only when it waits, gets it. A
+  machine that can run the workflow, does not leave it and has a free place gets the work at once.
+  - Until the time has passed, the machine that leaves the workflow is given no step and no gate of its items, and does not
+    look for the `answer` of a gate with `ask`. After it the machine takes the work as it would without the key.
+  - The time counts for each item, while work of it is ready and no machine works on it. It begins anew each time after a
+    machine has worked on the item, and after the item was on hold or waited for something else.
+  - Once a machine that leaves the workflow has begun on an item after the time, the later steps and gates of that item do
+    not wait for it again.
+  - What only the prime may do is not held back.
+  - `satelle status` says of work that waits that the machine leaves it to others, and until when.
+  - Releases up to 2.3.326 cannot read this key and refuse the file. The first one that can is the first whose
+    `satelle help` says at `check` that a workflow that a machine leaves needs a time. Set it only when every machine and
+    the server run it.
 - No role replaces the machine check: a machine that lacks an agent, a tool, a repository or the right to push gets no work
   at all. A secret that it cannot read keeps only the work away that names it. See
   [What a machine needs](MACHINES.md#what-a-machine-needs).

@@ -44,6 +44,7 @@ func Check(s *Set) (notes []string, err error) {
 	c.requests()
 	c.criteria()
 	c.canRun()
+	c.leaves()
 	if len(c.faults) != 0 {
 		return c.notes, errors.New(strings.Join(c.faults, "\n"))
 	}

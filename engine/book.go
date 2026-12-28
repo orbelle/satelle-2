@@ -776,7 +776,7 @@ func (b *Book) begins(a Action, by Actor, worker string, author Author, done boo
 			n.For = author.For
 			n.Reason = cmp.Or(author.Reason, a.Reason)
 			if a.Kind != KindPerson {
-				n.Worker, n.Machine = worker, author.Machine
+				n.Worker, n.Machine, n.Overdue = worker, author.Machine, author.Overdue
 			} else {
 				unlike := ""
 				if a.Last != nil {

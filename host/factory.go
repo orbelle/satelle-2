@@ -52,11 +52,12 @@ type Config struct {
 	source  string                 `toml:"-"`
 	written []engine.RunningChange `toml:"-"`
 
-	runs    map[string][]string `toml:"-"`
-	stories map[string]int      `toml:"-"`
-	types   map[string]string   `toml:"-"`
-	idle    []string            `toml:"-"`
-	gone    []string            `toml:"-"`
+	runs    map[string][]string                   `toml:"-"`
+	leaves  map[string]map[string]engine.Duration `toml:"-"`
+	stories map[string]int                        `toml:"-"`
+	types   map[string]string                     `toml:"-"`
+	idle    []string                              `toml:"-"`
+	gone    []string                              `toml:"-"`
 }
 
 type Session struct {
@@ -70,6 +71,7 @@ type Named struct {
 	Alias      *string
 	Dynamic    any
 	CanRun     []string `toml:"can_run"`
+	Leaves     any      `toml:"leaves"`
 	MaxStories any      `toml:"max_stories"`
 	Type       any      `toml:"machine_type"`
 }
@@ -539,14 +541,14 @@ func (c *Config) name(dir string) error {
 	if err := decode(path, &file); err != nil {
 		return err
 	}
-	c.Machines, c.runs, c.stories, c.types = map[string]string{}, map[string][]string{}, map[string]int{}, map[string]string{}
+	c.Machines, c.runs, c.leaves, c.stories, c.types = map[string]string{}, map[string][]string{}, map[string]map[string]engine.Duration{}, map[string]int{}, map[string]string{}
 	if err := errors.Join(c.takes("", engine.RunningMax, file.MaxStories), c.isOf("", engine.RunningType, file.Type)); err != nil {
 		return err
 	}
 	for _, name := range slices.Sorted(maps.Keys(file.Machines)) {
 		m := file.Machines[name]
 		of := "machines." + name + "."
-		if err := errors.Join(c.takes(name, of+engine.RunningMax, m.MaxStories), c.isOf(name, of+engine.RunningType, m.Type)); err != nil {
+		if err := errors.Join(c.takes(name, of+engine.RunningMax, m.MaxStories), c.isOf(name, of+engine.RunningType, m.Type), c.leavesFor(name, of+"leaves", m.Leaves)); err != nil {
 			return err
 		}
 		if m.Dynamic != nil {
@@ -595,6 +597,30 @@ func (c *Config) isOf(machine, key string, value any) error {
 		return fmt.Errorf("%s: %s is %#v, and it is dedicated, balanced, off or an empty text", machinesFile, key, value)
 	}
 	c.types[machine] = of
+	return nil
+}
+
+func (c *Config) leavesFor(machine, key string, value any) error {
+	if value == nil {
+		return nil
+	}
+	table, is := value.(map[string]any)
+	if !is {
+		return fmt.Errorf("%s: %s is not a table that gives each workflow a time, as in { release = \"20m\" }", machinesFile, key)
+	}
+	if len(table) == 0 {
+		return fmt.Errorf("%s: %s is empty, and it names no workflow: leave it out for a machine that leaves none", machinesFile, key)
+	}
+	leaves := map[string]engine.Duration{}
+	for _, workflow := range slices.Sorted(maps.Keys(table)) {
+		var long engine.Duration
+		text, _ := table[workflow].(string)
+		if err := long.UnmarshalText([]byte(text)); err != nil || long == 0 {
+			return fmt.Errorf("%s: %s.%s needs a time above 0, such as 20m", machinesFile, key, workflow)
+		}
+		leaves[workflow] = long
+	}
+	c.leaves[machine] = leaves
 	return nil
 }
 

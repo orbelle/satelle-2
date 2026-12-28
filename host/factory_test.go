@@ -581,6 +581,26 @@ func TestCheckTakesOneOrMoreRolesForAMachine(t *testing.T) {
 	}
 }
 
+func TestCheckTakesAWorkflowThatAMachineLeavesOnlyWithATime(t *testing.T) {
+	w := newTrial(t)
+	const needs = "machines.toml: machines.nut.leaves.release needs a time above 0, such as 20m"
+	for leaves, want := range map[string]string{
+		"{ release = \"20m\", delivery = \"1d\" }": "",
+		"[\"release\"]":          "machines.toml: machines.nut.leaves is not a table that gives each workflow a time, as in { release = \"20m\" }",
+		"{}":                     "machines.toml: machines.nut.leaves is empty, and it names no workflow: leave it out for a machine that leaves none",
+		"{ release = \"\" }":     needs,
+		"{ release = \"0s\" }":   needs,
+		"{ release = \"soon\" }": needs,
+		"{ release = 20 }":       needs,
+		"{ releases = \"20m\" }": "machines.nut.leaves names workflow \"releases\", which is not there",
+	} {
+		write(t, filepath.Join(w.Root, folder, machinesFile), "[machines.nut]\nleaves = "+leaves+"\n")
+		if _, err := Check(w.Root); (want == "") != (err == nil) || err != nil && err.Error() != want {
+			t.Errorf("%s: %v, and not %q", leaves, err, want)
+		}
+	}
+}
+
 func TestTheKeysOfParallelHaveDefaultsAndAreChecked(t *testing.T) {
 	for text, want := range map[string]string{
 		"[parallel]\nlimit = -1\n":              "parallel.limit is -1",

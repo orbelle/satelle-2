@@ -3468,6 +3468,7 @@ holds one test for each of these paths and no other:
 25. A step asks for permission for one act, the operator allows it once on the web, the step runs again with it, and the story goes on.
 26. A person adds a contributor to a story that somebody else raised, and the machine of that contributor, which took none of its steps before, takes one.
 27. A person moves the lead from their machine to a container, which goes on with the stories, and a command there moves it back.
+28. A machine leaves a workflow to other machines for a time, a person reads until when, and when none has come it does the story to its end.
 
 Anything smaller is a unit test, beside the code.
 

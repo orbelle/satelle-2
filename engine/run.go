@@ -246,6 +246,7 @@ type Loop struct {
 	Machines  func() (serving, kept []string, known bool)
 	Runs      func(schedule, machine string) bool
 	Names     func(worker string) string
+	Overdue   func(a Action, worker string) bool
 	Presence  func() Presence
 	Seeks     time.Duration
 	looked    map[string]time.Time
@@ -441,6 +442,11 @@ func (s *session) round(ctx context.Context) (bool, error) {
 	due, err := s.Book.Due()
 	if err != nil {
 		return changed, err
+	}
+	if s.may() {
+		if err := s.told(s.Book.rests(due, s.By)); err != nil {
+			return changed, err
+		}
 	}
 	var works []Action
 	for _, a := range due {
@@ -658,6 +664,7 @@ func (s *session) begin(ctx context.Context, a Action, worker string, author Aut
 		author.Shows = s.Shows(ctx, a)
 	}
 	author.Machine = s.name(worker)
+	author.Overdue = a.Works() && s.Overdue != nil && s.Overdue(a, worker)
 	if err := s.Book.begin(a, s.By, worker, author); err != nil {
 		return false, s.told(err)
 	}
