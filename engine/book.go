@@ -933,6 +933,9 @@ func (b *Book) finish(v view, r Result, by Actor) (n entry, raised []entry, err 
 	for i, a := range r.Along {
 		r.Along[i].Refused = v.staysBehind(r, i, a.Item)
 	}
+	if r.Verdict != Cannot || r.Gate != "" {
+		r.Missed = ""
+	}
 	r.Again = open.Kind == KindCold && r.Verdict == Cannot && r.Unread && !slices.Contains(it.Unread, r.spot())
 	return entry{OpFinished, it.ID, it.Step, r}, raised, nil
 }
