@@ -103,6 +103,7 @@ type Action struct {
 	Stood       *Stood     `json:",omitempty"`
 	Unlike      string     `json:",omitempty"`
 	Lacks       string     `json:",omitempty"`
+	Unstuck     bool       `json:",omitempty"`
 	Last        *LastYes   `json:"-"`
 	seq         uint64
 	crowded     string
@@ -288,7 +289,11 @@ func (v view) next() []Action {
 		return v.wait("the step's work is under way, attempt %d", open.Attempt)
 	}
 	if it.Work != nil && it.Work.Verdict != Passed {
-		return v.settle(it.Work.Verdict, []string{it.Work.Reason}, nil)
+		due := v.settle(it.Work.Verdict, []string{it.Work.Reason}, nil)
+		if it.Work.Missed && due[0].Kind == KindMove {
+			due[0].Evidence = it.Last.Evidence
+		}
+		return due
 	}
 	needs := [][]string{}
 	for _, g := range v.step.Needs {
@@ -766,6 +771,7 @@ func (v view) request() []Action {
 			v.changes(&due[0], onto)
 			due[0].By = r.By
 			due[0].Role = r.Role
+			due[0].Unstuck = r.Unstuck
 			due[0].ForMessage = r.ForMessage
 			return due
 		}

@@ -236,6 +236,15 @@ func InstallBrief(dir, program string, known func(words []string) bool) (b Brief
 	return b, replaceKept(b.Path, made)
 }
 
+func (h *hooks) lacksBrief(dir string) (path string, lacks bool) {
+	path, data, err := h.read(dir)
+	if err != nil {
+		return path, false
+	}
+	made, taken, err := h.rewritten(path, data, h.event, func([]string) bool { return true })
+	return path, err == nil && made != string(data) && len(taken) == 0
+}
+
 func DeadHooks(dir string, known func(words []string) bool) (notes []string) {
 	for _, program := range Briefed() {
 		h := adapters[program].hooks
@@ -248,7 +257,7 @@ func DeadHooks(dir string, known func(words []string) bool) (notes []string) {
 			_, dead, err = h.replaced(path, data, "", known)
 		}
 		if err != nil {
-			notes = append(notes, fmt.Sprintf("it was not checked whether a hook calls a command that this program does not have: %v", err))
+			notes = append(notes, fmt.Sprintf("it was not checked whether a hook calls a command that this program does not have, or gives a session the brief: %v", err))
 		}
 		for _, hook := range dead {
 			notes = append(notes, fmt.Sprintf("%s: the hook of %s calls %s, which this program does not have: satelle %s install brief replaces it", h.file, hook.Event, hook.Calls, program))

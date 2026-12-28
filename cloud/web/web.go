@@ -146,6 +146,7 @@ func New(c Config, provider *oidc.RP, s *service.Service, held *store.Server, ma
 	page("GET "+settingsPath, w.signedIn(w.settings))
 	page("GET "+keysPath, w.signedIn(w.settings))
 	page("POST "+keysPath, w.signedIn(w.revokeKey))
+	page("GET "+cloud.LogzPath, w.signedIn(w.logz))
 	page("GET "+clientsPath, w.signedIn(w.clients))
 	page("POST "+clientsPath, w.signedIn(w.endClient))
 	page("GET "+changePath, w.signedIn(w.askChange))

@@ -1187,6 +1187,12 @@ What follows from it:
 - `cannot` without `lacks`, and 75 without a text in the file, say nothing about the machine. The story then goes where
   `stuck` says.
 
+An agent at a step with `commands` also says in `missed` when its cause for `cannot` is that it called a command of the step
+by a wrong path or name: it gives that call as it was written. When a session ends without this field after a refusal,
+Satelle compares the refused call with the commands of the step. Such a result stays whole in the ledger and in
+`satelle log`, and `satelle status` still says why the story stopped. The next run is not given it as evidence. It is
+given what the run before it was given. A result with both `missed` and `lacks` says nothing about the machine.
+
 #### What one story needs of a machine
 
 A role holds for all stories of a workflow. When only some stories need something that not every machine has, the factory

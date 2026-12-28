@@ -3,7 +3,6 @@ package web
 import (
 	"context"
 	"errors"
-	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -34,7 +33,7 @@ type source struct {
 	mail   bool
 	slack  *slack.Carrier
 	github *github.App
-	log    *log.Logger
+	log    cloud.Log
 	web    *web
 }
 

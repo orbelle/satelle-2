@@ -1,7 +1,9 @@
 package main
 
 import (
+	"fmt"
 	"os"
+	"os/user"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -127,6 +129,49 @@ func TestAStoryWhoseWorkflowHasNoStopIsMovedToTheAppliedWorkflow(t *testing.T) {
 	w.ok("move", id, "sketch", "--adopt", "the first step has a new name")
 	if got := w.items()[id].Step; got != "sketch" {
 		t.Fatalf("the story is at %s", got)
+	}
+}
+
+func TestAStoryWhoseRolesNobodyHoldsIsTakenOnOrEndedFromAShell(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	u, err := user.Current()
+	w.must(err)
+	settings := func(role string) string {
+		return fmt.Sprintf("name = \"small\"\n[machine]\n[roles]\n%s = [\"see\", \"change\", \"answer\", \"manage\"]\n[people]\n%q = [%q]\n", role, u.Username, role)
+	}
+	const parked = "[steps.dropped]\nend = true\n[steps.process]\npark = true\n[[route]]\nfrom = [\"first\"]\nto = \"process\"\n" +
+		"[[route]]\nfrom = [\"process\"]\nto = \"first\"\nby = [\"admin\"]\n[[route]]\nfrom = [\"process\"]\nto = \"dropped\"\nby = [\"admin\"]\n"
+	f := w.small("small", oneCommand+parked, "satelle.toml", settings("admin"))
+	f.ok("apply")
+	first := f.status().Applied
+	taken, ended := f.story("One", "a text", ""), f.story("Two", "a text", "")
+	for _, id := range []string{taken, ended} {
+		f.ok("move", id, "process", "the process is at fault")
+	}
+	f.write(f.path("workflows/small.toml"), oneCommand)
+	f.write(f.path("satelle.toml"), settings("lead"))
+	f.commit(f.factory, "Take the step and the role out")
+	f.ok("apply")
+	second := f.status().Applied
+
+	f.refused("is for admin, and "+u.Username+" is not one", "move", taken, "first", "go on")
+	f.refused("satelle move "+taken+" dropped REASON, or satelle move "+taken+" STEP --adopt REASON, where STEP is first", "move", taken, "first", "go on")
+	f.ok("move", taken, "first", "--adopt", "the process is mended")
+	f.ok("move", ended, "dropped", "nobody wants it")
+	for id, want := range map[string][]string{
+		taken: {u.Username + " as lead", "the process is mended; no route from process was open to anybody", "from commit " + first + " to commit " + second},
+		ended: {u.Username + " as lead", "nobody wants it; no route from process was open to anybody"},
+	} {
+		out := f.ok("log", id)
+		for _, text := range want {
+			if !strings.Contains(out, text) {
+				t.Errorf("the log of %s does not hold %q:\n%s", id, text, out)
+			}
+		}
+	}
+	if items := f.items(); items[taken].Step != "first" || !items[ended].Ended {
+		t.Errorf("they are %+v", items)
 	}
 }
 
