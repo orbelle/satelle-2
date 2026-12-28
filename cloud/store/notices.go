@@ -17,10 +17,17 @@ const (
 
 	ownLease = "lease "
 
+	canTake = `SELECT 'can ' || md5(coalesce(string_agg(jsonb_build_array(h.host, h.does,
+			h.offer->'items', coalesce(h.offer->>'full', '') <> '', h.offer->'ends',
+			h.offer->'has', jsonb_path_query_array(h.offer, '$.lacks.keyvalue().key', silent => true),
+			h.offer->'check'->'state', jsonb_path_query_array(h.offer, '$.check.parts[*] ? (@.passed == true).name', silent => true))::text, ' ' ORDER BY h.host), ''))
+		FROM cloud.hosts h WHERE h.factory = f.id AND h.host <> f.prime AND h.serves > clock_timestamp()`
+
 	lookFor = `WITH f AS (SELECT u.id, coalesce(p.term, 0) AS term, p.host AS prime FROM unnest($1::bigint[]) u (id) LEFT JOIN cloud.primes p ON p.factory = u.id)
-		SELECT id, 0::bigint, 'head ' || coalesce((SELECT e.sequence FROM cloud.events e WHERE e.factory = f.id ORDER BY e.sequence DESC LIMIT 1), 0) FROM f
-		UNION ALL SELECT id, 0, 'prime ' || term || ' ' || coalesce(prime, 0) FROM f
+		SELECT id, 0::bigint, 'prime ' || term || ' ' || coalesce(prime, 0) FROM f
 		UNION ALL SELECT f.id, l.host, '` + ownLease + `' || l.id FROM f JOIN cloud.leases l ON l.factory = f.id
+			WHERE EXISTS (SELECT FROM cloud.events e WHERE e.factory = l.factory AND e.sequence = l.event)
+		UNION ALL SELECT id, prime, (` + canTake + `) FROM f WHERE prime IS NOT NULL
 		UNION ALL SELECT f.id, prime, 'result ' || l.id FROM f JOIN cloud.leases l ON l.factory = f.id WHERE prime IS NOT NULL AND l.result <> ''
 		UNION ALL SELECT f.id, prime, 'act ' || a.id || ' ' || (a.back IS NOT NULL) FROM f JOIN cloud.acts a ON a.factory = f.id WHERE prime IS NOT NULL AND ` + toHand + `
 		UNION ALL SELECT f.id, prime, 'order ' || o.id FROM f JOIN cloud.orders o ON o.factory = f.id

@@ -92,12 +92,22 @@ To update, do steps 1 and 2 again, take the old container away with `docker stop
   the prime has read it. After a schema update a program of the release before goes
   on taking the events of a factory until its first prime is named.
 - A machine can keep one connection open, `GET /v1/notices?factory=NAME` with the sign-in that it uses for
-  `POST /v1/prime`. The server then tells it within a second that there is something for it: a lease that is given or taken, a
-  new event in the ledger, another prime, and for the prime also a result, an act, an answer, an order or a command. The
+  `POST /v1/prime`. The server then tells it within a second that there is something for it, as the table below says. The
   answer is a stream of events (`text/event-stream`), and `data: {}` is one notice. It holds no content: the machine fetches that with
   `POST /v1/prime` as before, so a lost notice loses no work. The first notice comes at once after each connecting. The connection ends within
   20 seconds after the machine is removed or its sign-in revoked, and at once when the server is stopped. A program that does not know
   the connection works as before.
+
+  | What happened | Who is told |
+  |---|---|
+  | a lease is given, once the server also holds its event | the machine that has the lease |
+  | a lease is taken | the machine that had it |
+  | a result, an act, an answer, an order or a command | the prime |
+  | another machine begins or stops to serve, or its free places, its machine check, its role, or a tool, agent, repository, secret or commit that it has or lacks change | the prime |
+  | another prime, or none after it leaves | every machine that listens |
+  | an event of the ledger alone, or load figures and times alone | nobody |
+
+  A machine learns of every other event at its next ordinary call, so it goes on calling.
 - For these connections a copy of the server looks at the database: one statement four times a second, and one every 5
   seconds that checks the sign-ins, for all of them together and only while one is open. It does so on one connection to the
   database, however many machines listen, and does not use `LISTEN`, so it does not matter through which copy something came.
