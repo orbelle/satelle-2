@@ -423,7 +423,8 @@ says it without the question, as a script has to:
 - Commits go from machine to machine through the git remote of the repository
   (the remote of its branch, else `origin`), on branches `satelle/ITEM.COMMIT`
   that go when the item has ended. A repository without a remote, and an item
-  without a repository, are worked on by the prime only.
+  without a repository, are worked on by the prime only. A workflow can name gates
+  that are judged [before the push](SUBSTRATE.md#gates-before-the-push).
 - A machine that holds the commit which the ledger names for an open item pushes
   it, prime or not, and tries again at least once a minute until the git remote
   has it. An item that has waited ten minutes for such a commit is listed by

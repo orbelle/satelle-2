@@ -1070,7 +1070,7 @@ func (f *Factory) needsAt(ctx context.Context, h cloud.Host, a engine.Action, ta
 	if a.Agent != "" {
 		needs = append(needs, f.needOf(ctx, a.Item, a.Agent))
 	}
-	for _, name := range a.Secrets {
+	for _, name := range append(slices.Clone(a.Secrets), f.secretsBeforePush(a)...) {
 		needs = append(needs, secretOf(name))
 	}
 	return needs

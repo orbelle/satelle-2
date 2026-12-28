@@ -30,6 +30,9 @@ func (f *Factory) NewTrial(ctx context.Context, file, name string, by Caller) (s
 	if commit == "" {
 		return "", nil, fmt.Errorf("the factory repository has no commit %s: give the whole ID of one that its git remote has", name)
 	}
+	if err := f.mayLeave(ctx, commit); err != nil {
+		return "", nil, err
+	}
 	set, notes, err := f.load(ctx, commit)
 	var agents map[string]Agent
 	if err == nil {

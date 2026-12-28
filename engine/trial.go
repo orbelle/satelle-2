@@ -274,7 +274,7 @@ func (s *Set) fits(w Workflow, ends, secrets []string) error {
 			}
 		}
 		uses = append(uses, step.Secrets...)
-		of(append(slices.Clone(step.Gates), step.Needs))
+		of(append(slices.Clone(step.Gates), step.Needs, step.BeforePush))
 		reach(step.Fail)
 		if step.Hold != nil {
 			reach(step.Hold.To)

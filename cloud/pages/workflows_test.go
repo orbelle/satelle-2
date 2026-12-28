@@ -100,7 +100,7 @@ func TestAnOpenedWorkflowDrawsTheWayOfAStoryThatPassesEverything(t *testing.T) {
 		inking := essay.Steps["inking"]
 		inking.Needs, inking.Stuck, inking.Pass = []string{"worthy", "critic"}, "cellar", "setting"
 		essay.Steps["inking"] = inking
-		essay.Steps["setting"] = engine.Step{Command: "typeset", Pass: "reading", Fail: "mending"}
+		essay.Steps["setting"] = engine.Step{Command: "typeset", BeforePush: []string{"worthy"}, Pass: "reading", Fail: "mending"}
 		essay.Steps["mending"] = engine.Step{Agent: "scribe", Skill: "ink", Pass: "setting"}
 		essay.Steps["reading"] = engine.Step{Person: "patron", Pass: "shelf"}
 		set.Workflows["essay"] = essay
@@ -111,7 +111,7 @@ func TestAnOpenedWorkflowDrawsTheWayOfAStoryThatPassesEverything(t *testing.T) {
 		{"porch", "only checks", "wall", "", "attic"},
 		{"idea", "only checks", "worthy", "idea", "attic"},
 		{"inking", "agent scribe", "worthy, critic, patron", "limbo", "cellar"},
-		{"setting", "script typeset", "", "mending", "attic"},
+		{"setting", "script typeset", "worthy", "mending", "attic"},
 		{"reading", "person patron", "", "", "attic"},
 		{"shelf", "waits in queue monday", "", "inking", "attic"},
 		{"printed", "only checks", "", "", ""},

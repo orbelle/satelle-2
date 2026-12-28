@@ -276,11 +276,11 @@ type look struct {
 }
 
 func (f *Factory) Revision(ctx context.Context, id string) (engine.Revision, error) {
-	r, err := f.look(ctx, id)
+	r, err := f.look(ctx, id, false)
 	return r, Veiled(err)
 }
 
-func (f *Factory) look(ctx context.Context, id string) (engine.Revision, error) {
+func (f *Factory) look(ctx context.Context, id string, own bool) (engine.Revision, error) {
 	p, err := f.made(ctx, id)
 	if err != nil {
 		return engine.Revision{}, err
@@ -302,7 +302,7 @@ func (f *Factory) look(ctx context.Context, id string) (engine.Revision, error) 
 			}
 		}
 	}
-	if err := f.align(ctx, p, it.Revision, false, false); err != nil {
+	if err := f.align(ctx, p, it.Revision, false, false, own); err != nil {
 		return engine.Revision{}, err
 	}
 	if !p.hasCommits() {
@@ -332,6 +332,9 @@ func (f *Factory) look(ctx context.Context, id string) (engine.Revision, error) 
 	ids := strings.Fields(out)
 	head, tip, base := ids[0], ids[1], ids[2]
 	keep := func(r engine.Revision) (engine.Revision, error) {
+		if own {
+			return r, nil
+		}
 		at, _ := f.at.Load(id)
 		if now, ok := f.basis(p, it.Revision); !known || !ok || now != on || head == it.Revision.ID && at != (aligned{head, on.settled}) {
 			on = basis{}
@@ -574,7 +577,9 @@ func (f *Factory) tidy(ctx context.Context, tell func(string)) {
 			continue
 		}
 		f.making.Lock()
-		err = p.repository.tree().drop(ctx, p.left(""))
+		for _, refs := range []string{p.left(""), judgedRefs + id + "/", stoppedRefs + id + "/", unjudgedRefs + id + "/"} {
+			err = cmp.Or(err, p.repository.tree().drop(ctx, refs))
+		}
 		if err == nil {
 			_, err = p.repository.tree().git(ctx, "worktree", "remove", p.dir)
 		}
