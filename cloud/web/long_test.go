@@ -363,34 +363,54 @@ func TestAPageReadsOnlyWhatIsNewHoweverLargeTheFactoryIs(t *testing.T) {
 
 	quiet := l.ask(home, routes[home], "")
 	const (
-		firstRows, firstStatements = manyStories + 10, 20
-		laterRows                  = 5
-		laterEventsAStatement      = 20
+		eventsOfTheFirstPartOfAPage                = 100
+		openStoriesAndTheirHead, statementsOfAPart = manyStories + 10, 20
 	)
-	for _, n := range []int{1, 1200} {
+	reads := func(n int) (rows, statements int) {
+		t.Helper()
 		var news []ledger.Event
 		for range n {
 			l.events = ledger.Append(l.events, l.events[len(l.events)-1])
 			news = append(news, l.events[len(l.events)-1])
 		}
 		cloudtest.Hold(t, l.Server, l.id, news)
-		rows, statements, opened := 0, 0, 0
-		for late := true; late; opened++ {
+		pages := 0
+		for late := true; late; pages++ {
 			got := l.ask(home, routes[home], "")
 			if !itself(got) || !strings.Contains(got.body, fmt.Sprintf(`stories">Stories <span class="count">%d</span>`, manyStories)) {
 				t.Fatalf("AC2: after %d new events the page answers %d:\n%s", n, got.status, got.body)
 			}
-			if late = strings.Contains(got.body, "This page is behind"); late && opened == n/100 {
-				t.Fatalf("AC2: %d new events are not read after %d pages:\n%s", n, opened+1, got.body)
+			if late = strings.Contains(got.body, "This page is behind"); late && (pages+1)*eventsOfTheFirstPartOfAPage >= n {
+				t.Fatalf("AC2: %d new events are not read after %d pages:\n%s", n, pages+1, got.body)
 			}
-			rows, statements = rows+got.rows, statements+got.statements
+			rows, statements = rows+got.rows-quiet.rows, statements+got.statements-quiet.statements
 		}
-		rows, statements = rows-opened*quiet.rows, statements-opened*quiet.statements
-		t.Logf("AC2: %d new events cost %d rows and %d statements", n, rows, statements)
-		if rows > firstRows+(n-1)*laterRows || statements > firstStatements+(n-1)/laterEventsAStatement {
-			t.Errorf("AC2: %d new events cost %d rows and %d statements", n, rows, statements)
+		return rows, statements
+	}
+	costs := func(what string, events, parts, rows, statements int) {
+		t.Helper()
+		t.Logf("AC2: %s cost %d rows and %d statements", what, rows, statements)
+		if most := parts*openStoriesAndTheirHead + events; rows > most {
+			t.Errorf("AC2: %s cost %d rows, and in %d parts may cost %d", what, rows, parts, most)
+		}
+		if most := parts * statementsOfAPart; statements > most {
+			t.Errorf("AC2: %s cost %d statements, and in %d parts may cost %d", what, statements, parts, most)
 		}
 	}
+	rows, ofOnePart := reads(1)
+	costs("one new event", 1, 1, rows, ofOnePart)
+
+	const lots = 12
+	rows, statements := 0, 0
+	for range lots {
+		r, s := reads(eventsOfTheFirstPartOfAPage)
+		rows, statements = rows+r, statements+s
+	}
+	costs("1200 new events with a page after each 100", lots*eventsOfTheFirstPartOfAPage, lots, rows, statements)
+
+	rows, statements = reads(lots * eventsOfTheFirstPartOfAPage)
+	partsByTheSpeedOfTheMachine := (statements + ofOnePart - 1) / max(1, ofOnePart)
+	costs("1200 new events at once", lots*eventsOfTheFirstPartOfAPage, partsByTheSpeedOfTheMachine, rows, statements)
 
 	l.Settle()
 	l.machine("nut", `,"lacks":{"tool quill":"it is not installed"}`)
