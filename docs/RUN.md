@@ -454,6 +454,11 @@ says it without the question, as a script has to:
   prime stops, another takes over. Commands that change the factory
   [work on any joined machine](#give-a-command-on-any-machine) where a person is
   signed in.
+  A machine that has just become prime keeps the lead while it takes over, also
+  when that takes longer than its lease of 20 seconds: it renews the lease beside
+  that work, for at most 5 minutes in which the work does not get to its next call.
+  It gives out no work before it has taken over, and when it cannot take over it
+  gives the role back.
 - `satelle login --device URL` signs a machine in only for work: it is prime only
   when no machine of a person can be. `satelle hand-back` gives the role up until
   `satelle join` is run again. To name the machine that leads, see
@@ -3703,6 +3708,61 @@ A turn of the service does not go through ended items or read the ledger again:
 The whole ledger is still read once at a start and at a join, for a file of
 events that was set aside, and for a session that judges a request to move a
 story or an action.
+
+### What a machine does when it becomes prime
+
+`TestAMachineThatBecomesPrimeWithFullProcessorsKeepsTheLead`
+(`takeover_perf_test.go`) lets a machine become prime with 32 open stories
+whose files it has to put back, while busy loops fill the processors, 2.5 for each
+one that the test may use. The hub has to name it under the same number for five
+minutes. By default each git process of that machine waits one second first, since
+full processors alone did not lose the lead. `TAKEOVER_GIT_WAIT` sets that wait, and
+`0s` runs git as it is. On a machine whose own serve is in use, hold the test to
+some of the processors:
+
+```sh
+taskset -c 0,1 go test -tags perf -count=1 -v -run TestAMachineThatBecomesPrimeWithFullProcessorsKeepsTheLead ./...
+```
+
+Measured on 2026-12-28 on a machine with 4 processors (Intel Xeon Platinum 8370C,
+Linux 6.6), held to 2 of them, with 5 busy loops and the tests of `satelle` running
+again and again on the same 2. The load of the machine was 7 to 13. "Before" is
+revision a3d5c578, and "after" is the change that brought this section. The timers
+were not kept in the program. All times are in seconds.
+
+Real: git as it is, three runs of each. The columns name the length of the ledger.
+
+| From the answer that names it prime | Before, short | After, short | Before, 40,000 events | After, 40,000 events |
+|---|---|---|---|---|
+| reading the answer | 0.00, 0.00, 0.00 | 0.00, 0.01, 0.00 | 0.34, 0.44, 0.76 | 0.57, 0.61, 0.44 |
+| following the ledger | 0.11, 0.06, 0.12 | 0.11, 0.11, 0.08 | 0.10, 0.03, 0.08 | 0.12, 0.14, 0.25 |
+| what was set aside, and counting again | 0.02, 0.00, 0.00 | 0.01, 0.00, 0.02 | 2.48, 1.52, 2.47 | 2.38, 2.56, 2.62 |
+| leases and kept work, orders, acts, refusals, settings, pace: each | up to 0.03 | up to 0.02 | up to 0.02 | up to 0.00 |
+| noting the agents | 0.00, 0.00, 0.00 | 0.00, 0.00, 0.00 | 4.41, 3.73, 9.56 | 4.51, 3.93, 5.50 |
+| noting the troubles | 0.34, 0.31, 0.23 | 0.33, 0.32, 0.95 | 1.43, 0.48, 4.82 | 0.69, 1.21, 0.86 |
+| pause until the next call | 4.52, 4.60, 5.01 | 4.52, 4.54, 4.07 | 0.50, 0.55, 0.52 | 0.51, 0.53, 0.51 |
+| putting the next call together | 0.19, 0.21, 0.12 | 0.12, 0.08, 0.47 | 0.49, 1.21, 1.05 | 0.63, 0.63, 1.74 |
+| of it, asking git which overdue stories lack their files | 0.18, 0.20, 0.12 | 0.12, 0.08, 0.45 | 0.49, 1.13, 0.97 | 0.63, 0.62, 1.73 |
+| the request | 0.04, 0.04, 0.07 | 0.03, 0.03, 0.05 | 0.03, 0.28, 0.38 | 0.09, 0.10, 0.05 |
+| **to the end of the next call** | 5.21, 5.25, 5.56 | 5.13, 5.11, 5.65 | 9.80, 8.24, 19.64 | 9.50, 9.72, 11.97 |
+| **to the end of the call after it** | 10.47, 10.64, 10.77 | 10.23, 10.32, 10.75 | 14.81, 12.22, 23.76 | 14.71, 15.19, 17.16 |
+
+No run lost the lead. With a long ledger, noting the agents holds the next call back
+the longest: a new prime reads the whole ledger for it once. In one run the next call
+ended 19.64 seconds after the naming, just within the lease of 20. In the second
+turn each part took at most 0.4 seconds beside the pause.
+
+Simulated: each git process of the new prime waits one second first, with a short
+ledger, one run of each. This shows only what the program does when git is slow.
+
+| From the answer that names it prime | Before | After |
+|---|---|---|
+| all of the first turn | 0.08 | 0.16 |
+| pause until the next call | 5.01 | 5.02 |
+| putting the next call together | 10.28 | 32.97 |
+| of it, asking git which overdue stories lack their files | 10.28 | 32.97 |
+| the request | 0.00, "context deadline exceeded" | 0.05 |
+| the lead | lost, the other machine leads under the next number | kept under the same number, renewed about every 7 seconds |
 
 ## Checking a revision with make check
 

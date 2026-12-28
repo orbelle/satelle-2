@@ -186,6 +186,7 @@ type Factory struct {
 	quick   map[string]int
 	syncing sync.Mutex
 	role    role
+	tenure  tenure
 	checks  map[string]int
 	kept    sync.Mutex
 	told    told

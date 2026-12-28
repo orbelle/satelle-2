@@ -224,6 +224,11 @@ func (f *Factory) rounds(program string, tell func(string), beside func(func()))
 			}
 		}},
 		{every, f.keepingPlaces(tell)},
+		{every, func(ctx context.Context) {
+			if err := f.keepsLead(ctx); err != nil && ctx.Err() == nil {
+				tell("the hub does not renew the lead of this machine: " + err.Error())
+			}
+		}},
 		{looking, func(ctx context.Context) {
 			beside(func() {
 				if err := f.learn(ctx); err != nil && ctx.Err() == nil {
