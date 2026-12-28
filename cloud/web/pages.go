@@ -37,6 +37,7 @@ type view struct {
 	Mailbox   store.Mailbox
 	Writes    string
 	Open      string
+	Copies    []cloud.Copy
 
 	Layout assets.Layout
 }
@@ -50,6 +51,8 @@ func (view) SignIn() string { return signInPath }
 func (view) Device() string { return devicePath }
 
 func (view) KeysPage() string { return keysPath }
+
+func (view) Logz() string { return cloud.LogzPath }
 
 func (view) ClientsPage() string { return clientsPath }
 
@@ -103,6 +106,18 @@ var templates = assets.Page("page", `{{define "turn"}}{{if .Open}}<a href="?#{{.
 <form method="post" action="{{$.KeysPage}}"><input type="hidden" name="form" value="{{$.Form}}"><button type="submit" name="key" value="{{.Fingerprint}}" aria-label="Revoke {{.Name}}">Revoke</button></form></td></tr>
 {{end}}{{end}}</tbody></table></section>
 {{else}}<p>You have no key. On a machine that is signed in, run <code>satelle key new NAME --to COMMAND</code>.</p>
+{{end}}{{if .Session.Owner}}<h2>The server</h2>
+<p><a href="{{.Logz}}">How the services do</a></p>
+{{end}}{{else if eq .Page "logz"}}<h1>How the services do</h1>
+<p>Each copy of a service says how it does at least every 15 seconds. The log keeps the newest lines of each. The full text of what is (left out) is in the logs of the provider.</p>
+{{range $copy := .Copies}}<section class="panel"><h2>{{.Name}} {{.ID}}</h2>
+<p>{{if .Silent}}It does not answer, last heard at {{$.Time .Heard}}. What it last said:{{else}}It answers, last heard at {{$.Time .Heard}}.{{end}}</p>
+<dl class="fields"><dt>Name</dt><dd>{{.Name}}</dd><dt>Version</dt><dd>{{.Version}}</dd><dt>Commit</dt><dd>{{or .Commit "not known"}}</dd><dt>Machine</dt><dd>{{or .Machine "not named"}}</dd><dt>Database</dt><dd>{{if .Database}}yes{{else}}no{{end}}</dd><dt>Schema</dt><dd>{{.Schema}}</dd></dl>
+<h3>Log</h3>
+{{if .Lines}}<pre class="text">{{range .Lines}}{{$.Time .At}} {{$copy.Name}} {{$copy.ID}}: {{.Text}}
+{{end}}</pre>{{else}}<p class="empty">It has written no line.</p>{{end}}
+<details><summary>Figures</summary><pre class="text">{{.Figures}}</pre></details></section>
+{{else}}<p class="empty">No copy has said anything yet.</p>
 {{end}}{{else if eq .Page "clients"}}<h1>Connected AI clients</h1>
 <p>A connected AI client is a program, such as Claude on the web, that you let read by MCP what you may see.</p>
 {{if .Clients}}<p>These AI clients read what {{.Session.Principal}} may see. One changes a factory only where you let it. Ending one takes all its access away at once.</p>
@@ -231,6 +246,6 @@ func (w *web) fault(out http.ResponseWriter, r *http.Request, f cloud.Fault) {
 		out.Header().Set("Retry-After", "5")
 	}
 	if err := w.show(out, f.Status, view{Page: "fault", Session: who, Text: f.Text}); err != nil {
-		w.Log.Print(err)
+		w.Log.Printf("a page cannot be made: %v", err)
 	}
 }
