@@ -88,7 +88,7 @@ func TestAPersonAndTheirSessionChangeTheFactoryFromAMachineThatStandsBy(t *testi
 			this = fmt.Sprintf("machine %d", h.ID)
 		}
 	}
-	if said := other.ok("lead", this); !strings.HasSuffix(said, "("+this+") is prime") {
+	if said := other.ok("lead", this); !strings.HasSuffix(said, "("+this+") is prime") || strings.Contains(said, "\n") {
 		t.Errorf("lead prints %q", said)
 	}
 	w.await("the machine that asked leads, and its log says who moved the role", func() bool {

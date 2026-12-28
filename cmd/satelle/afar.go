@@ -93,12 +93,12 @@ func (c call) afar(f *host.Factory, name string) error {
 	if err != nil {
 		return err
 	}
+	if name == "lead" && *a.Exit == 0 {
+		return c.leads(f.AwaitLead(c.ctx, c.args[0], moving))
+	}
 	_, unprinted := c.out.Write(a.Out)
 	_, unsaid := c.err.Write(a.Err)
 	if err := errors.Join(unprinted, unsaid); err != nil || *a.Exit == 0 {
-		if err == nil && name == "lead" {
-			return c.leads(f.AwaitLead(c.ctx, c.args[0], moving))
-		}
 		return err
 	}
 	return endedThere(*a.Exit)

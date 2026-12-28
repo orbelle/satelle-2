@@ -3570,6 +3570,7 @@ holds one test for each of these paths and no other:
 27. A person moves the lead from their machine to a container, which goes on with the stories, and a command there moves it back.
 28. A machine leaves a workflow to other machines for a time, a person reads until when, and when none has come it does the story to its end.
 29. The orchestrator of one factory asks another factory a question, reads the answer at its next turn, and marks it as read.
+30. A person and their agent session change the factory from a machine that stands by, the prime carries it out, and the person moves the lead to their machine from there.
 
 Anything smaller is a unit test, beside the code.
 
