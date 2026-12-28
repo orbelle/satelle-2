@@ -70,8 +70,11 @@ func (f *Factory) barring(hosts []cloud.Host, who func(int64) string) func(cloud
 	why := map[loan]string{}
 	for _, a := range f.Book.Begun(func(engine.Action) bool { return true }) {
 		for _, h := range hosts {
+			l := loan{a.Event(), a.Kind == engine.KindCheck, h.ID}
 			if said := f.barred(h, a); said != "" {
-				why[loan{a.Event(), a.Kind == engine.KindCheck, h.ID}] = who(h.ID) + " may not go on with it: " + said
+				why[l] = who(h.ID) + " may not go on with it: " + said
+			} else if ended := cutOn(h, a); ended != "" {
+				why[l] = ended
 			}
 		}
 	}

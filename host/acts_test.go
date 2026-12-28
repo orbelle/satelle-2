@@ -74,8 +74,12 @@ func TestTheItemOfACallerIsReadFromWhatItsKeeperRegistered(t *testing.T) {
 			file, _, err := f.registered(kind, item)
 			must(t, err)
 			must(t, register(file))
-			if inside, got, proven, err := f.inside(); err != nil || inside != kind || got != item || proven != (item != "") {
-				t.Errorf("it is inside %q of %q, proven %t, and not %s of %q: %v", inside, got, proven, kind, item, err)
+			want := file
+			if item == "" {
+				want = ""
+			}
+			if inside, got, run, err := f.inside(); err != nil || inside != kind || got != item || run != want {
+				t.Errorf("it is inside %q of %q, proven by %q, and not %s of %q, proven by %q: %v", inside, got, run, kind, item, want, err)
 			}
 			must(t, os.Remove(file))
 		}
@@ -90,7 +94,7 @@ func TestACallerIsKnownByItsMarkEvenOutsideTheProcessTree(t *testing.T) {
 		t.Setenv("SATELLE_ITEM", c.item)
 		t.Setenv("SATELLE_GATE", c.gate)
 		t.Setenv("SATELLE_SESSION", c.session)
-		if got, item, proven, err := f.inside(); err != nil || proven || got != c.want || item != c.item {
+		if got, item, run, err := f.inside(); err != nil || run != "" || got != c.want || item != c.item {
 			t.Errorf("item %q and session %q are inside %q, and not %q", c.item, c.session, got, c.want)
 		}
 	}

@@ -121,6 +121,8 @@ type Caller struct {
 	Trials  bool
 
 	OnlyPrime bool
+
+	run string
 }
 
 func (c Caller) IsAgentOfAStep() bool { return c.Inside == ofAgent }
@@ -143,19 +145,20 @@ func (f *Factory) Caller(ctx context.Context, act string) (Caller, error) {
 }
 
 func (f *Factory) caller() (Caller, error) {
-	inside, item, proven, err := f.inside()
+	inside, item, run, err := f.inside()
+	proven := run != ""
 	switch {
 	case err != nil:
 		return Caller{}, fmt.Errorf("who asks for this cannot be told: %w", err)
 	case inside == ofScript || inside == ofGate:
-		return Caller{Actor: satelle, Inside: inside, Item: item, OfTrial: f.trialOf(item) != "", Proven: proven}, nil
+		return Caller{Actor: satelle, Inside: inside, Item: item, OfTrial: f.trialOf(item) != "", Proven: proven, run: run}, nil
 	case inside != "":
 		if proven {
 			if by, stands := f.standsIn(item, os.Getenv("SATELLE_SESSION")); stands {
-				return Caller{Actor: by, Inside: inside, Item: item, Proven: proven}, nil
+				return Caller{Actor: by, Inside: inside, Item: item, Proven: proven, run: run}, nil
 			}
 		}
-		return Caller{Actor: engine.Actor{Name: ofAgent, Kind: ledger.KindAgent}, Inside: inside, Item: item, OfTrial: f.trialOf(item) != "", Proven: proven}, nil
+		return Caller{Actor: engine.Actor{Name: ofAgent, Kind: ledger.KindAgent}, Inside: inside, Item: item, OfTrial: f.trialOf(item) != "", Proven: proven, run: run}, nil
 	}
 	if program := agentAround(); program != "" {
 		return Caller{Actor: engine.Actor{Name: program, Kind: ledger.KindAgent, Roles: []string{engine.Orchestrator}}}, nil
@@ -173,7 +176,7 @@ func (f *Factory) caller() (Caller, error) {
 	return Caller{Actor: engine.Actor{Name: name, Kind: ledger.KindPerson}}, err
 }
 
-func (f *Factory) inside() (inside, item string, proven bool, err error) {
+func (f *Factory) inside() (inside, item, run string, err error) {
 	rank := []string{"", ofScript, ofGate, ofAgent}
 	kind := 0
 	item = os.Getenv("SATELLE_ITEM")
@@ -188,7 +191,7 @@ func (f *Factory) inside() (inside, item string, proven bool, err error) {
 	}
 	above, err := ancestors()
 	if err != nil && kind != 3 {
-		return "", "", false, err
+		return "", "", "", err
 	}
 	for _, file := range f.runningFiles() {
 		of, rest, _ := strings.Cut(filepath.Base(file), "-")
@@ -200,11 +203,13 @@ func (f *Factory) inside() (inside, item string, proven bool, err error) {
 			kind = max(kind, slices.Index(rank, of))
 			if rest = strings.TrimSuffix(rest, byKeeper); len(rest) > uuidLength {
 				item = rest[:len(rest)-uuidLength-1]
-				proven = same && (of == ofScript || of == ofAgent)
+				if run = ""; same && (of == ofScript || of == ofAgent) {
+					run = file
+				}
 			}
 		}
 	}
-	return rank[kind], item, proven, nil
+	return rank[kind], item, run, nil
 }
 
 func ancestors() ([]int, error) {

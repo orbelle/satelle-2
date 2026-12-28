@@ -381,7 +381,7 @@ func (f *Factory) offerWith(ctx context.Context, aside *ofAside) json.RawMessage
 		short = f.given(ctx)
 	}
 	o.Short, o.Type, o.MaxStories, o.CanRun, o.Missing, o.Does = short, f.begun.Type, f.begun.MaxStories, f.begun.CanRun, missing, does
-	o.Aside, o.Ends, o.Refused, o.Drains = aside, f.ends.Load(), refused, drains
+	o.Aside, o.Ends, o.Refused, o.Drains, o.Cut = aside, f.ends.Load(), refused, drains, f.cuts()
 	o.Stops, o.Kept = stops, kept
 	if prime, _ := cloud.PrimeOf(f.role.known()); prime.This {
 		if due, err := f.Book.Due(); err == nil {
