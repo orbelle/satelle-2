@@ -386,7 +386,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	}
 	defer f.Close()
 	f.Tells(warned)
-	if err := do.run(c, f); !errors.As(err, new(host.Elsewhere)) || !c.given.goes || !forPrime(name, c.given.args) {
+	if err := do.run(c, f); !errors.As(err, new(host.Elsewhere)) || !c.given.goes || !forPrime(name) {
 		return err
 	}
 	return c.afar(f, name)

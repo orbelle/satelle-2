@@ -156,7 +156,7 @@ func TestACommandFromAnotherMachinePrintsAndEndsAsOnThePrime(t *testing.T) {
 	if n := len(afar.entries("", "")); n != before {
 		t.Errorf("the machine that asked wrote %d entries of its own", n-before)
 	}
-	for _, args := range [][]string{{"apply"}, {"serve"}, {"story new", "a.toml", "--commit", "HEAD"}, {"setting"}, {"begin"}} {
+	for _, args := range [][]string{{"serve"}, {"setting"}, {"begin"}} {
 		if a := server.carries(cloud.Command{Act: args[0], Args: args[1:], By: "laptop", Kind: ledger.KindPerson}); !strings.Contains(a.Refused, "does not carry out this command for another machine") {
 			t.Errorf("the prime answers %q with %+v", args, a)
 		}
@@ -173,8 +173,105 @@ func TestACommandFromAnotherMachinePrintsAndEndsAsOnThePrime(t *testing.T) {
 	if got := afar.prints("", "story", "tag", raised[afar], "big"); got.code != 2 || !strings.HasPrefix(got.err, "satelle COMMAND") || len(server.sent()) != n {
 		t.Errorf("a command that is not written as the list says ends with %d and is sent", got.code)
 	}
-	afar.refused("so run it there", "apply")
-	afar.refused("so run it there", "story", "new", filepath.Join(afar.stage, "story.toml"), "--commit", "HEAD")
+}
+
+func TestAnApplyAndATrialFromAnotherMachineTakeTheCommitThatIsThere(t *testing.T) {
+	t.Parallel()
+	u, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	trials := []string{"satelle.toml", "[people]", "[trial]\nends = [\"backlog\"]\n\n[people]"}
+	here, afar, prime := newWorld(t, trials...), newWorld(t, trials...), newWorld(t, trials...)
+	server := standsBy(t, afar)
+	server.carries = prime.carrier(staff.Lead, u.Username)
+	origin := filepath.Join(prime.stage, "origin.git")
+	prime.git(prime.stage, "init", "--quiet", "--bare", origin)
+	for _, w := range []*world{afar, prime} {
+		w.git(w.factory, "remote", "add", "origin", origin)
+	}
+	both := func(title string, change func(w *world)) {
+		t.Helper()
+		for _, w := range []*world{here, afar} {
+			change(w)
+			w.commit(w.factory, title)
+			w.write(filepath.Join(w.stage, "trial.toml"), "title = \"Try it\"\ntext = \"a text\"\nrepository = \"child\"\n")
+		}
+	}
+	prime.edit("skills/plan.md", "", "Of the prime. ")
+	prime.commit(prime.factory, "Only on the prime")
+	both("With a note", func(w *world) {
+		w.edit("skills/plan.md", "", "Plan. ")
+		w.edit("satelle.toml", `["owner", "editor"]`, `["owner"]`)
+	})
+	apply, try := []string{"apply"}, []string{"story", "new", "trial.toml", "--commit", "HEAD"}
+	gives := func(w *world, args []string) ending {
+		args = slices.Clone(args)
+		if len(args) > 2 {
+			args[2] = filepath.Join(w.stage, args[2])
+		}
+		return w.prints("", args...)
+	}
+
+	applied := len(prime.entries("", "applied"))
+	for _, args := range [][]string{apply, try} {
+		if got := gives(afar, args); got.code != 1 || got.out != "" || !strings.Contains(got.err, "push it first") {
+			t.Errorf("%q of a commit that is not pushed ends with %+v", args, got)
+		}
+	}
+	if n := len(prime.entries("", "applied")); n != applied || len(prime.items()) != 0 {
+		t.Errorf("a commit that is not pushed left %d entries more and the stories %v", n-applied, prime.items())
+	}
+
+	masks := regexp.MustCompile(`\bsto_[0-9a-z]+\b|\b[0-9a-f]{40}\b|\b[0-9a-f]{12}\b`)
+	same := func(code int, holds string, args []string) (id string) {
+		t.Helper()
+		want, got := gives(here, args), gives(afar, args)
+		id = strings.TrimSpace(got.out)
+		for _, p := range []*ending{&want, &got} {
+			p.out, p.err = masks.ReplaceAllString(p.out, "ID"), masks.ReplaceAllString(p.err, "ID")
+		}
+		if got != want || got.code != code || !strings.Contains(got.out+got.err, holds) {
+			t.Errorf("%q on the prime ends with %+v, and from another machine with %+v", args, want, got)
+		}
+		return id
+	}
+	pushed := func() string {
+		t.Helper()
+		afar.git(afar.factory, "push", "--quiet", "--force", "origin", "HEAD:refs/heads/side")
+		return afar.head()
+	}
+	head := pushed()
+	id := same(0, "note: ", try)
+	if it := prime.items()[id]; it.Title != "Try it" || it.Trial == nil || it.Trial.Commit != head {
+		t.Errorf("the trial on the prime is %+v, and HEAD is %s", it, head)
+	}
+	same(0, "note: ", apply)
+	if _, said := prime.lastApplied(); said.Set.Source != head || head == prime.head() {
+		t.Errorf("the prime applied %s, and HEAD of the machine that asked is %s", said.Set.Source, head)
+	}
+	same(0, "is already applied", apply)
+
+	both("It cannot be loaded", func(w *world) { w.edit("workflows/delivery.toml", "start =", "colour = 1\nstart =") })
+	pushed()
+	same(1, "unknown key colour", apply)
+	same(1, "unknown key colour", try)
+	if _, said := prime.lastApplied(); said.Set.Source != head {
+		t.Errorf("the prime applied %s, which cannot be loaded", said.Set.Source)
+	}
+
+	n := len(server.sent())
+	if got := gives(afar, []string{"story", "new", "trial.toml", "--commit", "nowhere"}); got.code != 1 || !strings.Contains(got.err, "has no commit nowhere") || len(server.sent()) != n {
+		t.Errorf("a name that is not known where it is given ends with %+v", got)
+	}
+	for _, c := range []cloud.Command{{Act: "apply"}, {Act: "story new", Args: []string{"trial.toml", "--commit", "main"}, Text: []byte("title = \"Try it\"\ntext = \"a text\"\n")}} {
+		for _, name := range []string{"", "main"} {
+			c.Commit, c.By, c.Kind = name, "laptop", ledger.KindPerson
+			if a := server.carries(c); a.Exit == nil || *a.Exit != 1 || !strings.Contains(string(a.Err), "names no commit by its whole ID") {
+				t.Errorf("%s with the commit %q is answered with %+v", c.Act, name, a)
+			}
+		}
+	}
 }
 
 func TestAMachineSignedInForWorkRefusesACommandAndSendsNothing(t *testing.T) {
@@ -256,6 +353,7 @@ func TestEachCommandNamesTheStoriesThatAMachineOfAContributorMayChange(t *testin
 		"machine changed": {"nut", "ID", "why"},
 	}
 	none := map[string][]string{
+		"apply": {},
 		"order": {theirs}, "finding settle": {"1", "why"}, "begin": {theirs}, "leave": {theirs}, "reply": {"1", "done"}, "take-back": {"1"}, "seen": {"1"},
 		"action pass": {"1", "why"}, "action withdraw": {"1", "why"}, "action resolve": {"1", "why"},
 		"message ask": {"north", "Why"}, "message read": {"1"}, "message answer": {"1", "why"}, "message decline": {"1", "--affects", "all", "why"}, "message take": {"mail"}, "message sent": {"1"}, "message delivered": {"1"}, "message failed": {"1", "why"},
@@ -294,6 +392,9 @@ func TestEachCommandNamesTheStoriesThatAMachineOfAContributorMayChange(t *testin
 		if said := gives(staff.Watch, "bo", act, file, of(theirs)...); !strings.Contains(said, machine+" changes nothing: it does watch") {
 			t.Errorf("%s from a machine that does watch ends with %q", act, said)
 		}
+	}
+	if said := gives(staff.Own, "bo", "story new", file, "one.toml", "--commit", "HEAD"); !strings.Contains(said, machine+" does own, and trial is not given from there") {
+		t.Errorf("a trial from a machine that does own ends with %q", said)
 	}
 	for act, args := range map[string][]string{"story tag": {theirs, other, "--add", "more"}, "hold": {theirs, "--after", other, "why"}} {
 		if said := gives(staff.Own, "bo", act, nil, args...); !strings.Contains(said, only) {

@@ -184,6 +184,65 @@ func TestACommandWithoutAnAnswerIsWithdrawnAndSaysWhatIsKnown(t *testing.T) {
 	}
 }
 
+func TestAnApplyThatOutlastsItsCommandIsCarriedOutOnce(t *testing.T) {
+	t.Parallel()
+	_, a, b := notes(t)
+	write(t, filepath.Join(b.Root, folder, "skills", "more.md"), "Do more.\n")
+	git(t, b.Root, "add", "--all")
+	git(t, b.Root, "commit", "--quiet", "-m", "More")
+	git(t, b.Root, "push", "--quiet", "origin", "HEAD:refs/heads/side")
+	commit := git(t, b.Root, "rev-parse", "HEAD")
+	release, ran := make(chan struct{}), atomic.Int32{}
+	a.Carry = func(ctx context.Context, c Carried) (cloud.Answer, error) {
+		ran.Add(1)
+		select {
+		case <-release:
+		case <-ctx.Done():
+			return cloud.Answer{}, ctx.Err()
+		}
+		by, err := a.CallerOf(c)
+		if err == nil {
+			_, err = a.Apply(ctx, by, Exception{Commit: c.Commit})
+		}
+		return cloud.Answer{Exit: new(int)}, err
+	}
+	b.whenAsking(func(*http.Request) { hurry(a) })
+	a.serve()
+	a.says("this machine is prime under number")
+
+	_, err := b.commandWithin(t.Context(), cloud.Command{Act: "apply", Commit: commit, By: "laptop", Kind: ledger.KindPerson}, 10*time.Second)
+	for _, want := range []string{"the prime did not answer within 10s", "whether it is carried out is not known, and satelle log shows it"} {
+		holds(t, err, want)
+	}
+	if errors.As(err, new(NotNow)) {
+		t.Errorf("it is to be tried again, though the prime has it: %v", err)
+	}
+
+	applied := func() (n int) {
+		for _, e := range a.events0() {
+			if e.Operation == engine.OpApplied && strings.Contains(e.Evidence, commit) {
+				n++
+			}
+		}
+		return n
+	}
+	if n := applied(); n != 0 {
+		t.Errorf("before the prime went on it has %d entries", n)
+	}
+	close(release)
+	a.until("the prime has applied it", func() bool { return applied() != 0 })
+	beats := atomic.Int32{}
+	a.whenAsking(func(r *http.Request) {
+		if r.URL.Path == cloud.PrimePath {
+			beats.Add(1)
+		}
+	})
+	a.until("the prime leads on", func() bool { hurry(a); return beats.Load() > 2 })
+	if source, _ := a.source(); ran.Load() != 1 || applied() != 1 || source != commit {
+		t.Errorf("it ran %d times, with %d entries, and %s is applied", ran.Load(), applied(), source)
+	}
+}
+
 func TestACommandIsCarriedOutOnceWhenItsAnswerIsLostOrThePrimeChanges(t *testing.T) {
 	t.Parallel()
 	s, a, b := notes(t)

@@ -20,15 +20,12 @@ func (f *Factory) NewTrial(ctx context.Context, file, name string, by Caller) (s
 	if err != nil {
 		return "", nil, err
 	}
-	commit := f.Named(ctx, name)
-	if commit == "" && fullID.MatchString(name) {
-		if err := f.hold(ctx, name); err != nil {
-			return "", nil, err
-		}
-		commit = f.Named(ctx, name)
+	commit, err := f.CommitNamed(ctx, name)
+	if err != nil {
+		return "", nil, err
 	}
-	if commit == "" {
-		return "", nil, fmt.Errorf("the factory repository has no commit %s: give the whole ID of one that its git remote has", name)
+	if err := f.hold(ctx, commit); err != nil {
+		return "", nil, err
 	}
 	if err := f.mayLeave(ctx, commit); err != nil {
 		return "", nil, err
@@ -89,6 +86,16 @@ func (f *Factory) MayTouch(by Caller, id string) error {
 
 func (f *Factory) Named(ctx context.Context, name string) string {
 	return f.tree().commit(ctx, name)
+}
+
+func (f *Factory) CommitNamed(ctx context.Context, name string) (string, error) {
+	if commit := f.Named(ctx, name); commit != "" {
+		return commit, nil
+	}
+	if !fullID.MatchString(name) {
+		return "", fmt.Errorf("the factory repository has no commit %s: give the whole ID of one that its git remote has", name)
+	}
+	return name, nil
 }
 
 func (f *Factory) keepCommit(ctx context.Context, commit string) error {

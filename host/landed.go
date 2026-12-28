@@ -36,6 +36,9 @@ func (f *Factory) chosen(ctx context.Context, rule *engine.Applies, source, head
 		return "", how, err
 	}
 	if how.As != "" {
+		if err := f.hold(ctx, head); err != nil {
+			return "", how, err
+		}
 		return head, how, f.onBranch(ctx, rule.Branch, head)
 	}
 	commit, err := f.landed(ctx, rule, source, story)
