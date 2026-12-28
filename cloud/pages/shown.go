@@ -146,11 +146,14 @@ func (h *Pages) worksOut(o *store.State, k *kept, named []string) (s store.Shown
 	now := time.Now()
 	counts := k.counts(now)
 	s = store.Shown{Menu: write(k.bar()), Numbers: write(counts), Digest: h.digest(of.Stamp()), Until: now.Add(day), Rows: map[string][]store.ShownRow{}}
+	turns := []time.Time{engine.NextTurn(k.applied, k.state, now)}
 	if len(counts.Ends) != 0 {
-		s.Until = counts.Ends[0].Add(day)
+		turns = append(turns, counts.Ends[0].Add(day))
 	}
-	if turn := engine.NextTurn(k.applied, k.state, now); !turn.IsZero() && turn.Before(s.Until) {
-		s.Until = turn
+	for _, turn := range turns {
+		if !turn.IsZero() && turn.Before(s.Until) {
+			s.Until = turn
+		}
 	}
 	for list, rows := range k.lanes(acts) {
 		for _, r := range rows {

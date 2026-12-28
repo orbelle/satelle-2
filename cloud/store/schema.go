@@ -678,6 +678,7 @@ CREATE TABLE cloud.state_lines (
 	FOREIGN KEY (factory, form) REFERENCES cloud.states ON DELETE CASCADE
 );
 CREATE INDEX ON cloud.state_lines (factory, form) WHERE open;
+CREATE INDEX ON cloud.acts (factory, event);
 `}}
 
 type plain string

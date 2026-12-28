@@ -473,6 +473,7 @@ func TestWhoeverTakesAnAnswerBackTooLateIsToldWhatBeganAndWhen(t *testing.T) {
 	w.carries(reply)
 	page := r.Open(r.base + opens(needs, reply.ID))
 	w.start("sto_1")
+	r.lines("after work began", r.Open(r.base+atNow))
 	at := strings.Replace(w.source.events["fac_1"][len(w.source.events["fac_1"])-1].At[:16], "T", " ", 1) + " UTC"
 	why := "it is too late to take it back: gate worthy began at " + at
 	now := r.Follow(r.Submit(page, home+"acts/"+reply.ID+"/back", nil))

@@ -209,3 +209,37 @@ func TestTheNumbersOfAFactoryAreNotThoseOfAnotherWithItsName(t *testing.T) {
 	cloudtest.Exec(t, s.Owner, "INSERT INTO cloud.states (factory, form, made, numbers) SELECT f.id, 'a form', true, convert_to(a.principal, 'UTF8') FROM cloud.factories f JOIN cloud.accounts a ON a.id = f.account WHERE a.principal = 'ann'")
 	shows("with its own state", map[string]string{"alpha": "eve", "north": "ann"})
 }
+
+func TestTheLineOfAnAnswerIsWorkedOutAgainWhenItIsTakenBack(t *testing.T) {
+	t.Parallel()
+	s := open(t)
+	_, session := s.ann(t)
+	cloudtest.Exec(t, s.Owner, "INSERT INTO cloud.factories (account, name) SELECT id, 'trial' FROM cloud.accounts",
+		`INSERT INTO cloud.acts (factory, id, account, principal, subject, act, event) SELECT id, 'act_1', account, 'ann', 'sto_1', '{"what":"reply"}', 1 FROM cloud.factories`)
+	cloudtest.Hold(t, s.Owner, count(t, connect(t, s.Owner), "SELECT id FROM cloud.factories"), cloudtest.Ledger(4, "{}"))
+	works := func(when string, want ...string) {
+		t.Helper()
+		o, err := s.server.State(t.Context(), s.access(t, session), "a form")
+		must(t, err)
+		defer o.Close()
+		_, err = o.Forward(time.Second, func(o *store.State) error {
+			got, err := o.OpenLines()
+			if err != nil || !slices.Equal(got, want) {
+				t.Errorf("%s the lines %q are worked out again, and not %q: %v", when, got, want, err)
+			}
+			if err := o.Write(store.StateChange{StateHead: store.StateHead{Sequence: 2, Made: true}}); err != nil {
+				return err
+			}
+			return o.Show(store.Shown{Menu: []byte{}, Numbers: []byte{}, Lines: []store.ShownLine{{Act: "act_1", About: "sto_1", Body: []byte("a line")}}})
+		})
+		must(t, err)
+	}
+	works("before there is any,")
+	works("while nobody takes the answer back,")
+	cloudtest.Exec(t, s.Owner, `INSERT INTO cloud.acts (factory, id, account, principal, subject, act) SELECT id, 'act_2', account, 'ann', 'sto_1', '{"what":"`+cloud.ActTakeBack+`","to":"act_1"}' FROM cloud.factories`)
+	works("while a machine is to take it back,", "act_1")
+	cloudtest.Exec(t, s.Owner, "UPDATE cloud.acts SET event = 3 WHERE id = 'act_2'")
+	works("once a machine answered,", "act_1")
+	cloudtest.Exec(t, s.Owner, "UPDATE cloud.acts SET event = 2 WHERE id = 'act_2'")
+	works("once that was worked in,")
+}

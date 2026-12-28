@@ -117,8 +117,29 @@ func TestActiveFollowsWhatIsNoEventAtTheNextLoad(t *testing.T) {
 		w.apply(func(set *engine.Set) {
 			shelf := set.Workflows["essay"].Steps["shelf"]
 			shelf.Limit = engine.Duration(time.Hour)
-			set.Workflows["essay"].Steps["shelf"] = shelf
+			essay, critic := set.Workflows["essay"], set.Gates["critic"]
+			essay.Steps["shelf"] = shelf
+			essay.Steps["limbo"] = engine.Step{Park: true, For: engine.ForPerson}
+			for i, r := range essay.Routes {
+				if r.To == "binned" {
+					essay.Routes[i].Gates = [][]string{{"critic"}}
+				}
+			}
+			critic.AgentWait = engine.Duration(30 * time.Minute)
+			set.Gates["critic"] = critic
 		})
+		w.create("sto_8", engine.Created{Title: "Dirge"})
+		w.toLimbo("sto_8")
+		w.must(w.book.Move("sto_8", "binned", "", "no", patron))
+		loop := engine.Loop{Book: w.book, By: machine, Every: time.Minute, Revisions: revisions{w.book},
+			Take: func(engine.Action) (string, []string) { return "", nil },
+			Author: func(a engine.Action) (engine.Author, error) {
+				if a.Item != "sto_8" {
+					return engine.Author{Agent: a.Agent}, nil
+				}
+				return engine.Author{}, engine.Waits(a.Agent + " is at its limit")
+			}}
+		w.must(loop.Settle(t.Context()))
 		w.create("sto_7", engine.Created{Title: "Psalm"})
 		w.finish(w.toPatron("sto_7"), engine.Passed, "I like it", patron)
 		w.must(w.book.Do(w.next("sto_7"), machine, ""))
@@ -147,6 +168,9 @@ func TestActiveFollowsWhatIsNoEventAtTheNextLoad(t *testing.T) {
 		w.source.beat(nut)
 		load("when one leads again", "Which ink", false)
 		load("within the limit of a step", "queue monday holds 2", true)
+		w.shows(listed+"/sto_8", "gate critic, and 30m0s is left of its agent_wait")
+		load("while the reviewer of a move is at its limit", "sto_8 limbo next Dirge", true)
+		load("with a wait that goes on", "agent_wait", false)
 		time.Sleep(time.Hour)
 		load("when the limit has passed", "queue monday holds 1", true)
 		time.Sleep(time.Hour)

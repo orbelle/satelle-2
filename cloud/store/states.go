@@ -419,7 +419,9 @@ func (o *State) RowsOf(key string) ([]ShownRow, error) {
 }
 
 func (o *State) OpenLines() ([]string, error) {
-	return o.ids("SELECT act FROM cloud.state_lines WHERE " + ofState + " AND open")
+	return o.ids("SELECT act FROM cloud.state_lines WHERE "+ofState+` AND open
+		UNION SELECT l.act FROM cloud.acts b JOIN cloud.state_lines l ON l.factory = b.factory AND l.form = $2 AND l.act = b.act->>'to'
+			WHERE b.factory = $1 AND (b.event IS NULL OR b.event > $3) AND b.act->>'what' = '`+cloud.ActTakeBack+"'", int64(o.Counted))
 }
 
 func (o *State) Called() (id, name string) { return o.Name, o.Name }
