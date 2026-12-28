@@ -361,8 +361,11 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		return err
 	}
 	defer f.Close()
+	f.Tells(warned)
 	return do.run(c, f)
 }
+
+func warned(s string) { fmt.Fprintln(os.Stderr, "satelle:", s) }
 
 func heard(ctx context.Context, name string, args []string) (done func()) {
 	dir, err := os.Getwd()

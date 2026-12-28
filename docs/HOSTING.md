@@ -312,21 +312,38 @@ the database decides which machine is prime, whichever address each one uses.
 With two services, the server has these settings beside its others:
 
 - `SATELLE_SERVER_HUB_URL` is the address of the hub, which the server tells the
-  machines. Without it the server tells them its own address.
+  machines. Without it the server tells them its own address. Set it only once the hub
+  answers, because the machines go there.
 - `SATELLE_SERVER_HUB_LOGIN` and `SATELLE_SERVER_HUB_PASSWORD`, both or neither: the
   server makes that login for the hub at its start and gives it only what the hub
   needs. The hub can also use the login of the server. A hub that starts first says
   in `/healthz` that its database is not ready, and works once the server is done.
 
-Move in this order. No machine signs in again, and no factory stops.
+Machines take the address that the server names, from the server to a hub and from a hub
+to the server, with the same sign-in and without a restart:
+
+- A machine whose `satelle serve` runs for a joined factory asks once a minute, and
+  works at the new address within 2 minutes.
+- Where serve does not run, a command that calls the server for the factory, such as
+  `satelle join`, asks first and works at the address that is named.
+- A machine whose hub does not answer asks the server at once.
+- When the server does not answer, or does not know the question, the machine stays
+  where it is.
+- An address that is neither https nor a loopback address is not taken, and the machine
+  says so.
+
+A machine with an older satelle that works at the address of the server stays there
+until it is updated or signs in again.
+
+Move from two services to one in this order. No machine signs in again, and no factory
+stops.
 
 1. Deploy this release to both services, the server first.
 2. Update the machines. An older satelle that is signed in goes on at the old address.
    If it signs in again after step 3 it works at the new one, but its `satelle doctor`
    looks for satelle-hub there and reports it missing.
-3. Take `SATELLE_SERVER_HUB_URL` away and deploy the server. Each machine that serves a
-   factory asks the server for the address once a minute, and uses the new one from
-   then on. From here on, do not go back to a release of the server before this one:
+3. Take `SATELLE_SERVER_HUB_URL` away and deploy the server. The machines move to it as
+   said above. From here on, do not go back to a release of the server before this one:
    the machines that have moved no longer know the old address.
 4. Keep the hub until `satelle_requests_total` of its metrics counts no more requests
    of the kind `machine`. A machine with an older satelle asks there until it is

@@ -650,12 +650,12 @@ func (f *Factory) record(hosts []cloud.Host) error {
 }
 
 func (f *Factory) askHosts(whole context.Context, server, name string) ([]cloud.Host, error) {
-	ctx, cancel := context.WithTimeout(whole, answering)
-	defer cancel()
-	s, err := client.SignedIn(server)
+	s, err := f.signedIn(whole, server)
 	if err != nil {
 		return nil, err
 	}
+	ctx, cancel := context.WithTimeout(whole, answering)
+	defer cancel()
 	hosts, err := s.Hosts(ctx, name)
 	return hosts, answered(whole, err)
 }
@@ -711,7 +711,7 @@ func (f *Factory) HandBack(ctx context.Context) error {
 	if j == nil {
 		return errors.New("this factory has not joined a server, so there is no role to hand back")
 	}
-	s, err := client.SignedIn(j.Server)
+	s, err := f.signedIn(ctx, j.Server)
 	if err != nil {
 		return err
 	}

@@ -60,9 +60,16 @@ func (s *site) fleet(n int, config string, flows map[string]string, scripts map[
 			of = w.clone()
 			git(s.t, of.child, "remote", "set-url", "origin", fl.bare)
 		}
-		m := s.member(of, false)
-		_, err := m.Join(s.t.Context(), m.server, "")
-		must(s.t, err)
+		var m *member
+		if s.moves {
+			var deploy func(string) string
+			m, deploy = s.movable(of, "")
+			s.deploys = append(s.deploys, deploy)
+		} else {
+			m = s.member(of, false)
+			_, err := m.Join(s.t.Context(), m.server, "")
+			must(s.t, err)
+		}
 		fl.hosts = append(fl.hosts, m)
 	}
 	for i, m := range fl.hosts {

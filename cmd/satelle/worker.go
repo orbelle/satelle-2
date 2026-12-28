@@ -139,6 +139,7 @@ func (c call) worker(here string) error {
 		return err
 	}
 	defer f.Close()
+	f.Tells(warned)
 	if _, err := c.who(f, "worker"); err != nil {
 		return err
 	}

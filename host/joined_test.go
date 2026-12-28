@@ -1,6 +1,7 @@
 package host
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"io"
@@ -192,10 +193,14 @@ func TestABatchIsBoundedInNumberAndSizeAndNeverEmpty(t *testing.T) {
 func TestDoctorNamesAServiceThatDoesNotAnswerAndWhatMendsIt(t *testing.T) {
 	config := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", config)
-	service := func(name string, database bool) *httptest.Server {
+	service := func(name string, database bool, hub string) *httptest.Server {
 		s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == cloud.HealthPath {
 				json.NewEncoder(w).Encode(cloud.Health{Name: name, Database: database})
+				return
+			}
+			if r.URL.Path == cloud.AddressPath {
+				json.NewEncoder(w).Encode(cloud.Address{Hub: hub})
 				return
 			}
 			json.NewEncoder(w).Encode(cloud.Head{})
@@ -209,14 +214,17 @@ func TestDoctorNamesAServiceThatDoesNotAnswerAndWhatMendsIt(t *testing.T) {
 		name                string
 		server, hub, signed bool
 		database            bool
+		names               string
 	}{
-		{"all is well", true, true, true, true},
-		{"the hub is away", true, false, true, true},
-		{"the server is away", false, true, true, true},
-		{"the database of the hub is away", true, true, true, false},
-		{"the sign-in is gone", true, true, false, true},
+		{"all is well", true, true, true, true, ""},
+		{"the hub is away", true, false, true, true, ""},
+		{"the server is away", false, true, true, true, ""},
+		{"the database of the hub is away", true, true, true, false, ""},
+		{"the server names an address that is not safe", true, true, true, true, "http://hub.example"},
+		{"the sign-in is gone", true, true, false, true, ""},
 	} {
-		server, hub := service(cloud.ServerName, true), service(cloud.HubName, c.database)
+		hub := service(cloud.HubName, c.database, "")
+		server := service(cloud.ServerName, true, cmp.Or(c.names, hub.URL))
 		must(t, w.setJoined(func(*joined) *joined { return &joined{Server: server.URL, Name: "trial"} }))
 		if c.signed {
 			kept, err := json.Marshal(client.SignIn{Server: server.URL, Hub: hub.URL, Principal: "ann", Token: "a-token"})
@@ -228,6 +236,9 @@ func TestDoctorNamesAServiceThatDoesNotAnswerAndWhatMendsIt(t *testing.T) {
 			return "on its machine, " + name + " serve; and if its address has changed, " + login
 		}
 		want := map[string]string{cloud.ServerName: "", cloud.HubName: "", "sign-in": ""}
+		if c.names != "" {
+			want["address"] = "mend the address of the hub in the settings of the server, as docs/HOSTING.md says"
+		}
 		if !c.server {
 			server.Close()
 			want[cloud.ServerName] = serve(cloud.ServerName)
@@ -247,7 +258,7 @@ func TestDoctorNamesAServiceThatDoesNotAnswerAndWhatMendsIt(t *testing.T) {
 		}
 		got := map[string]string{}
 		for _, f := range Doctor(t.Context(), w.Root, "dev", false) {
-			if slices.Contains([]string{cloud.ServerName, cloud.HubName, "sign-in"}, f.What) {
+			if slices.Contains([]string{cloud.ServerName, cloud.HubName, "sign-in", "address"}, f.What) {
 				got[f.What] = f.Fix
 				if f.Works != (f.Fix == "") || f.Works != (f.Fault == "") {
 					t.Errorf("%s: %+v", c.name, f)

@@ -1,6 +1,7 @@
 package host
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -55,6 +56,9 @@ type site struct {
 	hands bool
 	items int
 	grace string
+
+	moves   bool
+	deploys []func(hub string) (pages string)
 }
 
 func newSite(t *testing.T, d cloudtest.Database) *site {
@@ -313,10 +317,18 @@ func TestTheOthersStandByFollowTheLedgerAndGoOnWhenThePrimeLeaves(t *testing.T) 
 	a.until("the other host is prime again", func() bool { return strings.Count(a.said.String(), "this machine is prime under number") == 2 })
 }
 
-func (s *site) movable(w *trial) (m *member, deploy func(hub string) (pages string)) {
+func (s *site) movable(w *trial, named string) (m *member, deploy func(hub string) (pages string)) {
 	s.t.Helper()
+	m = &member{trial: w, line: s.line, stop: func() {}}
+	w.left(9, time.Now())
 	var next atomic.Pointer[httputil.ReverseProxy]
-	front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { next.Load().ServeHTTP(w, r) }))
+	front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if m.cut.Load() && strings.HasPrefix(r.URL.Path, "/v1/") && r.URL.Path != cloud.AddressPath {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		next.Load().ServeHTTP(w, r)
+	}))
 	s.t.Cleanup(front.Close)
 	deploy = func(hub string) string {
 		s.t.Helper()
@@ -326,8 +338,8 @@ func (s *site) movable(w *trial) (m *member, deploy func(hub string) (pages stri
 		next.Store(httputil.NewSingleHostReverseProxy(to))
 		return pages
 	}
-	m = &member{trial: w, server: front.URL, line: s.line, stop: func() {}}
-	s.signsIn(m, deploy(s.hub), false)
+	m.server = front.URL
+	s.signsIn(m, deploy(cmp.Or(named, m.server)), false)
 	_, err := m.Join(s.t.Context(), m.server, "")
 	must(s.t, err)
 	return m, deploy
@@ -363,8 +375,8 @@ func TestTwoMachinesNeverLeadAtOnceWhileTheirServerMovesToOneAddress(t *testing.
 	s := &site{Stage: stage, t: t, hub: hub.URL, line: "satelle test"}
 	w := newSmall(t)
 	w.apply()
-	a, deployA := s.movable(w)
-	b, deployB := s.movable(w.clone())
+	a, deployA := s.movable(w, s.hub)
+	b, deployB := s.movable(w.clone(), s.hub)
 	a.serve()
 	a.says("this machine is prime under number")
 	b.serve()
@@ -391,6 +403,107 @@ func TestTwoMachinesNeverLeadAtOnceWhileTheirServerMovesToOneAddress(t *testing.
 	moves(b, deployB)
 	hub.Close()
 	ends("sto_3", b, a)
+}
+
+func TestMachinesThatServeMoveToAHubAndBackWhileAStepRuns(t *testing.T) {
+	t.Parallel()
+	stage := cloudtest.On(t, cloudtest.Migrated(t))
+	hub := stage.StartHub()
+	s := &site{Stage: stage, t: t, hub: hub.URL, line: "satelle test", moves: true}
+	fl := s.fleet(2, "", map[string]string{"small.toml": twoSteps, "rules.toml": seen}, map[string]string{"hold": hold, "look": "test -e made-$SATELLE_ITEM\n"})
+	a, b := fl.hosts[0], fl.hosts[1]
+	fl.ready()
+	held := func(first, second string) {
+		t.Helper()
+		for i, id := range []string{first, second} {
+			a.raise(id)
+			a.until(id+" runs", func() bool { return exists(filepath.Join(fl.stage, id)) })
+			if who, want := a.runs(id), fmt.Sprintf("host %d", i+1); who != want {
+				t.Fatalf("%s runs at %q, and not at %q", id, who, want)
+			}
+		}
+	}
+	named := func(address func(*member) string) {
+		t.Helper()
+		var wants []client.SignIn
+		for i, m := range fl.hosts {
+			want, err := client.SignedIn(m.server)
+			must(t, err)
+			want.Hub = address(m)
+			wants = append(wants, want)
+			s.deploys[i](want.Hub)
+		}
+		testutil.AwaitFor(t, 2*time.Minute, "both machines work at the address that is named, with the same sign-in", func() bool {
+			for i, m := range fl.hosts {
+				if now, err := client.SignedIn(m.server); err != nil || now != wants[i] {
+					return false
+				}
+			}
+			return true
+		}, func() string { return a.said.String() + b.said.String() })
+	}
+	end := func(ids ...string) {
+		t.Helper()
+		for _, id := range ids {
+			write(t, filepath.Join(fl.stage, "open-"+id), "")
+		}
+		for i, id := range ids {
+			for _, m := range fl.hosts {
+				m.until(id+" ends", func() bool { return m.ended(id) })
+			}
+			starts := slices.DeleteFunc(a.did(id, engine.OpStarted), func(x engine.Action) bool { return x.Step != "first" })
+			if want := fmt.Sprintf("host %d", i+1); len(starts) != 1 || starts[0].Worker != want {
+				t.Errorf("the step of %s was not started once at %s: %+v", id, want, starts)
+			}
+			done := 0
+			for _, e := range a.events0() {
+				if e.Subject == id && e.Station == "first" && e.Operation == engine.OpFinished {
+					done++
+				}
+			}
+			if lapsed := a.did(id, engine.OpLapsed); done != 1 || len(lapsed) != 0 {
+				t.Errorf("the step of %s was finished %d times, and lapsed: %+v", id, done, lapsed)
+			}
+		}
+		a.until("every event is sent", func() bool { j, err := a.Joined(); return err == nil && j.Unsent == 0 })
+	}
+
+	held("sto_1", "sto_2")
+	named(func(*member) string { return hub.URL })
+	for _, m := range fl.hosts {
+		m.cut.Store(true)
+	}
+	end("sto_1", "sto_2")
+	for _, m := range fl.hosts {
+		m.cut.Store(false)
+	}
+	held("sto_3", "sto_4")
+	named(func(m *member) string { return m.server })
+	hub.Close()
+	end("sto_3", "sto_4")
+
+	const leads = "this machine is prime under number"
+	if n := strings.Count(a.said.String(), leads); n != 1 || strings.Contains(b.said.String(), leads) {
+		t.Errorf("the prime changed in a move: the first machine led %d times, and the other said\n%s", n, b.said.String())
+	}
+}
+
+func TestAMachineThatServesSaysThatAnAddressIsNotSafeAndWorksOn(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	w := newSmall(t)
+	w.apply()
+	m, deploy := s.movable(w, "")
+	was, err := client.SignedIn(m.server)
+	must(t, err)
+	deploy("http://hub.example")
+	m.serve()
+	m.says("the address that " + m.server + " gives is not kept: the address of the hub, \"http://hub.example\": it must be https")
+	if now, err := client.SignedIn(m.server); err != nil || now != was || now.Hub != m.server {
+		t.Errorf("the machine works at %q, or its sign-in is another one: %v", now.Hub, err)
+	}
+	m.raise("sto_1")
+	m.until("it works on", func() bool { return m.ended("sto_1") })
 }
 
 func operations(events []ledger.Event, id string) (found []string) {

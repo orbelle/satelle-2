@@ -58,7 +58,7 @@ func (f *Factory) content(ctx context.Context, a ledger.Attachment) ([]byte, err
 	if j == nil {
 		return nil, errNoContent
 	}
-	s, err := client.SignedIn(j.Server)
+	s, err := f.signedIn(ctx, j.Server)
 	if err != nil {
 		return nil, err
 	}
