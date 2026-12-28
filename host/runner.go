@@ -767,7 +767,7 @@ func refusedWork(r engine.Report, why string) engine.Report {
 
 func (f *Factory) perform(ctx context.Context, a engine.Action) (engine.Report, error) {
 	var agent Agent
-	made := session{actions: true, raises: a.Raises, criteria: a.Criteria}
+	made := session{actions: true, answers: a.Words, raises: a.Raises, criteria: a.Criteria}
 	var env []string
 	var s setting
 	var err error

@@ -145,4 +145,8 @@ if test -n "$writes"; then
 		} > "$STAGE/meddled" 2>&1 ;;
 	esac
 fi
+if test "$(order omits)" = verdict; then
+	say passed "$step is done" | sed 's/\\*"verdict\\*":\\*"passed\\*",//'
+	exit 0
+fi
 say passed "$step is done"

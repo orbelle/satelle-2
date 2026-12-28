@@ -1277,9 +1277,10 @@ none that the next prime would make again.
 
 **Nothing to do.** The script of the first step writes `nothing` on the first line of the file `SATELLE_ANSWER` and
 ends with 0. The task then ends there: no gate is asked, no other step is taken, and its reason is the last line that
-the script wrote. An agent gives the same word as `answer` in its verdict. The lists of the web and `satelle story ls`
-leave such a task out. Its address, `satelle story show` and the ledger still have it. An empty file, or `done`, goes on
-as usual. Any other word means that the step could not be done. A task whose first step has
+the script wrote. An agent gives the same word as `answer`, and with `done` or `nothing` it can leave out the verdict:
+the step has then passed. A verdict or an action that it gives beside the answer counts. The lists of the web and
+`satelle story ls` leave such a task out. Its address, `satelle story show` and the ledger still have it. An empty file,
+or `done`, goes on as usual. Any other word means that the step could not be done. A task whose first step has
 `orchestrates` can also end so without its agent: see "An agent that acts as the orchestrator".
 
 ```sh

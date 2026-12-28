@@ -213,6 +213,54 @@ func TestEachProgramGivesANamedAnswerAndCanNameABranch(t *testing.T) {
 	}
 }
 
+func TestAnAnswerThatAStepIsAskedForCountsWithoutAVerdict(t *testing.T) {
+	w := newTrial(t)
+	const action = `"action":{"kind":"do","title":"Approve it","reason":"only a person may","steps":["Open it"]}`
+	const unread = "ended with no verdict that can be read"
+	step := session{actions: true, answers: []string{engine.FoundWork, engine.FoundNothing}}
+	for name, c := range map[string]struct {
+		asked   session
+		more    string
+		verdict engine.Verdict
+		answer  string
+		reason  string
+	}{
+		"done":                    {step, `"answer":"done"`, engine.Passed, "done", "I looked"},
+		"nothing":                 {step, `"answer":"nothing"`, engine.Passed, "nothing", "I looked"},
+		"no answer":               {step, `"because":[]`, engine.Cannot, "", unread},
+		"another word":            {step, `"answer":"perhaps"`, engine.Cannot, "", unread},
+		"an unknown verdict":      {step, `"verdict":"maybe","answer":"done"`, engine.Cannot, "", unread},
+		"beside failed":           {step, `"verdict":"failed","answer":"nothing"`, engine.Failed, "nothing", "I looked"},
+		"beside cannot":           {step, `"verdict":"cannot","answer":"done"`, engine.Cannot, "done", "I looked"},
+		"beside an action":        {step, action + `,"answer":"done"`, "", "", "I looked"},
+		"where none is asked for": {session{actions: true}, `"answer":"done"`, engine.Cannot, "", unread},
+		"of a gate":               {session{answers: []string{"keep", "stale"}}, `"answer":"stale"`, engine.Cannot, "", unread},
+	} {
+		t.Run(name, func(t *testing.T) {
+			output := `{"reason":"I looked",` + c.more + `}`
+			quoted, err := json.Marshal(output)
+			must(t, err)
+			standIns(t, map[string]string{
+				"claude": `printf '%s\n' '{"type":"result","structured_output":` + output + `}'`,
+				"grok":   `printf '%s\n' '{"type":"result","result":` + string(quoted) + `}'`,
+				"agy":    `printf '%s\n' '{"event":"result","result":{"structured_output":` + output + `}}'`,
+			})
+			for program := range adapters {
+				s := c.asked
+				s.id, s.dir, s.prompt = newUUID(), t.TempDir(), question
+				r := w.ask(t.Context(), Agent{Program: program, Limit: engine.Duration(time.Minute)}, s, nil)
+				reason := c.reason
+				if reason == unread {
+					reason = program + " " + unread
+				}
+				if r.Verdict != c.verdict || r.Answer != c.answer || r.Reason != reason || r.Unread != (c.reason == unread) || (r.Call != nil) != (c.verdict == "") {
+					t.Errorf("%s: %+v", program, r)
+				}
+			}
+		})
+	}
+}
+
 func TestEachProgramCanAskTheOperatorInPlaceOfAVerdict(t *testing.T) {
 	w := newTrial(t)
 	const sound = `{"kind":"do","title":"Approve it","reason":"only a person may","only":"the account at the bank","steps":["Open it"]}`
