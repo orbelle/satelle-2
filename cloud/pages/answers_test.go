@@ -63,7 +63,8 @@ func TestAC4EachAnswerHoldsWhatItsPageShows(t *testing.T) {
 	w.unread("fac_3", "Broken")
 	w.source.hosts = []cloud.Host{
 		{ID: 4, Machine: "nut", Signed: cloud.ByPerson, Principal: "ann", Prime: true, Serves: true, Seen: beaten, Version: "v2.4.0", Agents: []cloud.Agent{{Name: "scribe", Program: "quill", Model: "goose", Fallback: "clerk", State: cloud.Working, Checked: beaten}}},
-		{ID: 7, Machine: "attic", Signed: cloud.ByDevice, Principal: "ann", Seen: beaten, Agents: []cloud.Agent{{Name: "scribe", Program: "quill", Model: "goose", State: cloud.Failing, Reason: "no ink", Checked: beaten}}}}
+		{ID: 7, Machine: "attic", Signed: cloud.ByDevice, Principal: "ann", Seen: beaten, Agents: []cloud.Agent{{Name: "scribe", Program: "quill", Model: "goose", State: cloud.Failing, Reason: "no ink", Checked: beaten}}},
+		{ID: 8, Machine: "barn", Signed: cloud.ByDevice, ForWork: true, Principal: "ann", Seen: beaten}}
 	w.must(w.book.Create("sto_6", engine.Created{Title: "Run here", Revision: engine.Revision{ID: "rev"}}, patron))
 	attic := machine
 	attic.Place = "attic (host 7)"
@@ -168,10 +169,10 @@ func TestAC4EachAnswerHoldsWhatItsPageShows(t *testing.T) {
 	m, page := told[pages.MachinesAnswer](w)(p.Machines(ctx, "fac_1", 1, 1, 1))
 	same("the machines", keys(m.Machines, func(m pages.MachineAnswer) string {
 		return fmt.Sprintf("%s (machine %d) %s %s %s %v", m.Machine, m.ID, m.Role, m.SignedIn, m.Program, m.Works)
-	}), "nut (machine 4) orchestrator, does lead ann (person) satelle v2.4.0 []", "attic (machine 7) stands by, does lead ann (device) does not say which satelle it runs [sto_6]")
+	}), "nut (machine 4) orchestrator, does lead ann (person) satelle v2.4.0 []", "attic (machine 7) stands by, does lead ann (device) does not say which satelle it runs [sto_6]", "barn (machine 8) stands by, does lead the factory Scriptorium (key for work) does not say which satelle it runs []")
 	same("the agents", keys(m.Agents, func(a pages.AgentAnswer) string {
 		return fmt.Sprint(a.Agent, " ", a.Machine, " ", a.State, " ", a.Reason)
-	}), "scribe 4 working ", "scribe 7 failing no ink")
+	}), "scribe 4 working ", "scribe 7 failing no ink", "scribe 8 not checked lately ")
 	six, _ := told[pages.StoryAnswer](w)(p.Story(ctx, "fac_1", "sto_6", 1, 1, 1))
 	same("where the story is worked on", []string{six.Now}, "gate worthy (worthy@m7, on attic)")
 	event, _ := told[pages.TextAnswer](w)(p.Text(ctx, "fac_1", "sto_6", fmt.Sprintf("event %d", six.Ledger.Items[0].Event), 0))
@@ -189,7 +190,7 @@ func TestAC4EachAnswerHoldsWhatItsPageShows(t *testing.T) {
 	if whole, _ = told[pages.TextAnswer](w)(p.Text(ctx, "fac_1", "sto_3", "machine 7", 0)); !strings.HasPrefix(whole.Text, "attic\nshort name m7\ndoes lead\n") {
 		t.Errorf("AC1: the text of a machine, asked for with a story that no machine works on: %q", whole.Text)
 	}
-	for of, want := range map[string]string{"machine 4": "Signed in by ann (person) Does lead Orchestrator it is the orchestrator now Role all: neither machines.toml nor its start names a role Version satelle v2.4.0", "machine 7": "Works on Run here", "agent scribe 7": "attic fails: no ink", "queue monday": "Why it waits queue monday holds nothing"} {
+	for of, want := range map[string]string{"machine 4": "Signed in by ann (person) Does lead Orchestrator it is the orchestrator now Role all: neither machines.toml nor its start names a role Version satelle v2.4.0", "machine 7": "Works on Run here", "machine 8": "Signed in by the factory Scriptorium (key for work)", "agent scribe 7": "attic fails: no ink", "queue monday": "Why it waits queue monday holds nothing"} {
 		_, page := told[pages.TextAnswer](w)(p.Text(ctx, "fac_1", "", of, 0))
 		w.shows(page, want)
 	}

@@ -284,6 +284,7 @@ type Host struct {
 	ID         int64     `json:"id"`
 	Machine    string    `json:"machine"`
 	Signed     string    `json:"signed_in_as"`
+	ForWork    bool      `json:"for_work,omitempty"`
 	Seen       time.Time `json:"seen"`
 	Prime      bool      `json:"prime"`
 	This       bool      `json:"this"`

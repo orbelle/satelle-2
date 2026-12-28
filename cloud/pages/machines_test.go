@@ -583,10 +583,11 @@ func TestAMachineThatAScriptStartedIsListedAsAnyOther(t *testing.T) {
 	w := newWorld(t)
 	w.hadRemotes()
 	hosts := []cloud.Host{working(4, "nut")}
-	started := map[int64]string{9: cloud.ByDevice, 10: cloud.ByKey}
-	for id, signed := range started {
+	started := map[int64]string{9: "ann (device)", 10: "ann (key)", 11: "the factory Scriptorium (key for work)"}
+	how := map[int64]string{9: cloud.ByDevice, 10: cloud.ByKey, 11: cloud.ByDevice}
+	for id := range started {
 		box := working(id, fmt.Sprintf("box-%d", id))
-		box.Signed, box.Principal, box.Does = signed, "ann", staff.Work
+		box.Signed, box.ForWork, box.Principal, box.Does = how[id], id == 11, "ann", staff.Work
 		box.Offer = offers("2.3.32", "0123abcd", 3, 6, `,"remote":"rem_over"`)
 		hosts = append(hosts, box)
 	}
@@ -599,7 +600,7 @@ func TestAMachineThatAScriptStartedIsListedAsAnyOther(t *testing.T) {
 			t.Errorf("signed in by %s: the places in its row are %q", signed, got)
 		}
 		view := w.viewed(plants, key)
-		w.has("how it signed in", words(view), "Signed in by ann ("+signed+")")
+		w.showsField("how it signed in", view, "Signed in by", signed)
 		w.has("its load, signed in by "+signed, words(fieldsOf(view)["Load"]), "93.5")
 		w.has("its work, signed in by "+signed, words(fieldsOf(view)["Works on"]), "Ode of "+key)
 	}

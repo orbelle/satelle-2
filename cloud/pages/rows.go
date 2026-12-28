@@ -350,11 +350,8 @@ func (p page) machine(h machine) []field {
 	if len(works) == 0 {
 		works = []point{{Text: "nothing"}}
 	}
-	signed := h.Signed
-	if h.Principal != "" {
-		signed = h.Principal + " (" + signed + ")"
-	}
-	if fields = append(fields, h.check()); signed != "" {
+	fields = append(fields, h.check())
+	if signed := h.signedInAs(p.Name); signed != "" {
 		fields = append(fields, field{Label: "Signed in by", Text: signed})
 	}
 	primacy := h.primacy()

@@ -397,7 +397,7 @@ func staying(all []serving) []serving {
 func list(ctx context.Context, q querier, id, this int64) ([]serving, error) {
 	rows, err := q.Query(ctx, `SELECT h.host, c.machine, c.signed, h.seen, h.serves, h.handed, h.aside, h.offer, h.serves > clock_timestamp(), coalesce(p.host = h.host AND p.until > clock_timestamp(), false),
 		h.version, h.agents, h.seen < clock_timestamp() - $2::interval,
-		h.host <> $4 AND h.seen < clock_timestamp() - $3::interval AND `+forWork+`, `+signedInBy+`, c.account, h.does, h.attachments,
+		h.host <> $4 AND h.seen < clock_timestamp() - $3::interval AND `+forWork+`, `+forWork+`, `+signedInBy+`, c.account, h.does, h.attachments,
 		(SELECT `+reachOf(calledMaker)+` FROM cloud.factories f LEFT JOIN cloud.described d ON d.factory = f.id WHERE f.id = $1), h.chosen
 		FROM cloud.hosts h JOIN cloud.credentials c ON c.id = h.host LEFT JOIN cloud.primes p ON p.factory = h.factory
 		WHERE h.factory = $1 AND h.removed IS NULL ORDER BY h.host`, id, Lease, forgotten, this)
@@ -408,7 +408,7 @@ func list(ctx context.Context, q querier, id, this int64) ([]serving, error) {
 		var account int64
 		var chose string
 		var of reach
-		err = row.Scan(&s.ID, &s.Machine, &s.Signed, &s.Seen, &s.serves, &s.HandedBack, &s.Aside, &s.Offer, &s.Serves, &s.Prime, &s.Version, &s.Agents, &s.Gone, &s.left, &s.Principal, &account, &chose, &s.Attachments, &of, &s.chosen)
+		err = row.Scan(&s.ID, &s.Machine, &s.Signed, &s.Seen, &s.serves, &s.HandedBack, &s.Aside, &s.Offer, &s.Serves, &s.Prime, &s.Version, &s.Agents, &s.Gone, &s.left, &s.ForWork, &s.Principal, &account, &chose, &s.Attachments, &of, &s.chosen)
 		var rights []string
 		if in, ok := of.access(account); ok {
 			rights = in.Rights
