@@ -219,7 +219,7 @@ func open(ctx context.Context, s *service.Service) (service.Work, error) {
 			return none, fmt.Errorf("the settings of the mail: %w", err)
 		}
 	}
-	hosts, err := store.OpenHub(ctx, setup.Address, s.Report)
+	hosts, err := store.OpenHub(s.Report.Under(ctx, service.KindMachine, "notices"), setup.Address, s.Report)
 	if err != nil {
 		held.Close()
 		return none, fmt.Errorf("SATELLE_SERVER_DATABASE_URL: %w", err)

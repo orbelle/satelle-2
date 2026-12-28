@@ -43,6 +43,7 @@ const (
 	EventsPath    = "/v1/events"
 	HostsPath     = "/v1/hosts"
 	PrimePath     = "/v1/prime"
+	NoticesPath   = "/v1/notices"
 	HandBackPath  = "/v1/hand-back"
 	LeadPath      = "/v1/lead"
 	OrdersPath    = "/v1/orders"

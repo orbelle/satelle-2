@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -22,14 +23,37 @@ func (m Mismatch) Error() string { return string(m) }
 
 var ErrPerson = errors.New("this machine is signed in for work only, and an act of a person is confirmed by that person in the browser, and one of an AI client is sent by that client")
 
-type Hub struct{ pool *pgxpool.Pool }
+type Hub struct {
+	pool    *pgxpool.Pool
+	notices *pgxpool.Pool
+	running context.Context
+	stop    context.CancelFunc
+
+	mu        sync.Mutex
+	listening map[*Notices]bool
+	looking   bool
+}
 
 func OpenHub(ctx context.Context, address string, tracer pgx.QueryTracer) (*Hub, error) {
 	pool, err := connect(ctx, address, tracer)
-	return &Hub{pool}, err
+	if err != nil {
+		return nil, err
+	}
+	notices, err := connect(ctx, address, tracer, func(c *pgxpool.Config) { c.MaxConns = 1 })
+	if err != nil {
+		pool.Close()
+		return nil, err
+	}
+	h := &Hub{pool: pool, notices: notices, listening: map[*Notices]bool{}}
+	h.running, h.stop = context.WithCancel(ctx)
+	return h, nil
 }
 
-func (h *Hub) Close() { h.pool.Close() }
+func (h *Hub) Close() {
+	h.stop()
+	h.notices.Close()
+	h.pool.Close()
+}
 
 func (h *Hub) Known(ctx context.Context) (int, error) {
 	at, err := known(ctx, h.pool)
