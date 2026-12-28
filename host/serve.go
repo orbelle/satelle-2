@@ -231,6 +231,11 @@ func (f *Factory) rounds(program string, tell func(string), beside func(func()))
 			}
 		}},
 		{looking, func(ctx context.Context) { f.converse(ctx, tell, beside) }},
+		{looking, func(ctx context.Context) {
+			if err := f.askAround(ctx, time.Now(), tell); err != nil && ctx.Err() == nil {
+				tell("the questions to other factories stay as they are: " + err.Error())
+			}
+		}},
 		{looking, func(ctx context.Context) { f.noteRoom(ctx, time.Now()) }},
 		{every, func(ctx context.Context) {
 			if f.role.many() {

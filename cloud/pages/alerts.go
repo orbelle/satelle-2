@@ -27,28 +27,6 @@ var (
 	errNotYours  = cloud.Refuse(http.StatusNotFound, "this service has no such request")
 )
 
-type Became struct {
-	Request  string    `json:"request"`
-	State    string    `json:"state"`
-	Reason   string    `json:"reason,omitempty"`
-	Step     string    `json:"step,omitempty"`
-	Asked    time.Time `json:"asked"`
-	Moved    time.Time `json:"moved,omitzero"`
-	Ended    bool      `json:"ended,omitempty"`
-	Mark     string    `json:"mark,omitempty"`
-	Count    int       `json:"count,omitempty"`
-	Last     time.Time `json:"last_alert,omitzero"`
-	Resolved time.Time `json:"resolved,omitzero"`
-	Earlier  string    `json:"earlier,omitempty"`
-
-	Messages []Answered `json:"messages,omitempty"`
-}
-
-type Answered struct {
-	Text string    `json:"text"`
-	At   time.Time `json:"at"`
-}
-
 func (k *kept) place(name string, p cloud.Post, held []cloud.Act, notice bool) (cloud.Act, error) {
 	var id [16]byte
 	rand.Read(id[:])
@@ -130,7 +108,7 @@ func (h *Pages) Post(ctx context.Context, factory string, p cloud.Post) (request
 	return request, wait, err
 }
 
-func (h *Pages) Became(ctx context.Context, factory, id string) (b Became, err error) {
+func (h *Pages) Became(ctx context.Context, factory, id string) (b cloud.Became, err error) {
 	_, err = h.read(ctx, factory, engine.RightFollow, func(f Factory, k *kept) (Answer, error) {
 		posts, err := h.source.Posts(ctx, id)
 		if err != nil {
@@ -147,7 +125,7 @@ func (h *Pages) Became(ctx context.Context, factory, id string) (b Became, err e
 	return b, err
 }
 
-func (k *kept) became(name, id string, posts []cloud.Act) (Became, error) {
+func (k *kept) became(name, id string, posts []cloud.Act) (cloud.Became, error) {
 	k.knows(posts)
 	it, waits, reason := k.item(id), false, ""
 	for _, a := range posts {
@@ -165,7 +143,7 @@ func (k *kept) became(name, id string, posts []cloud.Act) (Became, error) {
 		}
 	}
 	if it.AlertOf(name) {
-		b := Became{Request: it.ID, State: alertOpen, Step: it.Step, Asked: it.Raised.At.UTC(), Moved: it.Entered.UTC(), Ended: it.Ended,
+		b := cloud.Became{Request: it.ID, State: alertOpen, Step: it.Step, Asked: it.Raised.At.UTC(), Moved: it.Entered.UTC(), Ended: it.Ended,
 			Mark: it.Alerts.Mark, Count: it.Alerts.Count, Last: it.Alerts.Last.At.UTC(), Resolved: it.Alerts.Resolved.UTC(), Earlier: it.Alerts.Earlier}
 		if it.Ended {
 			b.State = alertEnded
@@ -175,15 +153,15 @@ func (k *kept) became(name, id string, posts []cloud.Act) (Became, error) {
 		}
 		for _, m := range it.Messages {
 			if m.Direction == engine.MessageOut && m.Way == engine.WayService && m.To == name {
-				b.Messages = append(b.Messages, Answered{m.Text, m.At.UTC()})
+				b.Messages = append(b.Messages, cloud.Answered{Text: m.Text, At: m.At.UTC()})
 			}
 		}
 		return b, nil
 	}
 	if len(posts) == 0 {
-		return Became{}, errNotYours
+		return cloud.Became{}, errNotYours
 	}
-	b := Became{Request: id, State: alertRefused, Reason: reason, Asked: posts[0].Made.UTC(), Mark: posts[0].Alert.Mark}
+	b := cloud.Became{Request: id, State: alertRefused, Reason: reason, Asked: posts[0].Made.UTC(), Mark: posts[0].Alert.Mark}
 	if waits {
 		b.State, b.Reason = alertWaits, ""
 	}

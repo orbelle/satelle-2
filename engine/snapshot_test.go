@@ -156,7 +156,7 @@ func seenIn(applied Applied, state State, due []Action, now time.Time) map[strin
 		"wishes": UnansweredWishes(state), "stuck": StuckTrials(applied, state, now),
 		"strays": append([]Stray{}, state.Strays()...), "current": applied.Current, "brought": applied.Brought, "set": applied.Sets[applied.Current], "running": applied.Running,
 		"pace": state.Pace, "line": state.Line, "limits": state.Limits, "finished": state.Finished, "moved": state.Moved, "timetables": state.Schedules, "troubles": append([]Trouble{}, state.Troubles...),
-		"orchestrating": append([]Begun{}, state.Orchestrating...), "orchestrated": state.Orchestrated, "removed": state.Removed, "questions": state.Questions}
+		"orchestrating": append([]Begun{}, state.Orchestrating...), "orchestrated": state.Orchestrated, "removed": state.Removed, "questions": state.Questions, "asks": append([]Asked{}, state.Asks...)}
 	if set := applied.Sets[applied.Current]; set != nil {
 		for name := range set.Schedules {
 			if state.Schedules[name] == nil {
@@ -203,7 +203,7 @@ func goesOnFrom(t *testing.T, events []ledger.Event, now time.Time, cuts ...int)
 			t.Fatal(err)
 		}
 		seen, here := seenIn(few.f.applied, few.f.state, fewDue, now), fmt.Sprintf(" of the items by name from event %d of %d", cut, len(events))
-		for _, what := range []string{"live", "unheard", "due", "views", "next", "holding", "intake", "waiting", "wishes", "stuck", "current", "set", "line", "limits", "finished", "moved", "timetables", "troubles", "orchestrating", "schedules", "failures"} {
+		for _, what := range []string{"live", "unheard", "due", "views", "next", "holding", "intake", "waiting", "wishes", "stuck", "current", "set", "line", "limits", "finished", "moved", "timetables", "troubles", "orchestrating", "asks", "schedules", "failures"} {
 			same(what+here, seen[what], want[what])
 		}
 		same("the strays that nobody ruled on"+here, append([]Stray{}, unsaid(few.f.state)...), append([]Stray{}, unsaid(all.f.state)...))
@@ -358,6 +358,10 @@ func TestABookThatGoesOnFromAKeptStateDecidesAndShowsWhatTheWholeLedgerDoes(t *t
 	w.must(err)
 	wish, err := w.book.Tell("let_2", "hurry", cy)
 	w.must(err)
+	question := w.asksOther("north", "which lamp", orchestrator)
+	w.must(w.book.AskStands(question, Stance{Request: "sto_9", State: "open"}, satelle))
+	w.must(w.book.HearAnswers(question, []Heard{{Text: "the red one", At: w.now()}, {Text: "or the blue one", At: w.now()}}, satelle))
+	w.must(w.book.ReadAnswer(w.heard()[0], orchestrator))
 	w.must(w.book.Note("remote.started", "rem_1", map[string]any{"Name": "far", "Version": "one", "Reason": "work waits"}, satelle))
 	w.must(w.book.Note("remote.joined", "rem_1", map[string]any{"Host": "host 7"}, satelle))
 	for _, id := range []string{"let_1", "let_2"} {

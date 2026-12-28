@@ -978,6 +978,28 @@ type Posted struct {
 	Wait    int    `json:"wait_seconds,omitempty"`
 }
 
+type Became struct {
+	Request  string    `json:"request"`
+	State    string    `json:"state"`
+	Reason   string    `json:"reason,omitempty"`
+	Step     string    `json:"step,omitempty"`
+	Asked    time.Time `json:"asked"`
+	Moved    time.Time `json:"moved,omitzero"`
+	Ended    bool      `json:"ended,omitempty"`
+	Mark     string    `json:"mark,omitempty"`
+	Count    int       `json:"count,omitempty"`
+	Last     time.Time `json:"last_alert,omitzero"`
+	Resolved time.Time `json:"resolved,omitzero"`
+	Earlier  string    `json:"earlier,omitempty"`
+
+	Messages []Answered `json:"messages,omitempty"`
+}
+
+type Answered struct {
+	Text string    `json:"text"`
+	At   time.Time `json:"at"`
+}
+
 func oneLine(text string) bool {
 	return len(text) <= lineMost && strings.TrimSpace(text) != "" && !strings.ContainsFunc(text, func(r rune) bool {
 		return unicode.In(r, unicode.Cc, unicode.Zl, unicode.Zp)
@@ -1295,6 +1317,8 @@ type Fault struct {
 	Status  int    `json:"-"`
 	Text    string `json:"fault"`
 	Removed bool   `json:"removed,omitempty"`
+
+	Wait time.Duration `json:"-"`
 }
 
 var ErrRemoved = Fault{Status: http.StatusNotFound, Text: "this machine was removed from this factory, and satelle join brings it back", Removed: true}

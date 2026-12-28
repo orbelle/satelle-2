@@ -18,7 +18,6 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
-	"github.com/orbelle/satelle/v2/cloud/pages"
 	"github.com/orbelle/satelle/v2/cloud/store"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/internal/browsertest"
@@ -41,7 +40,7 @@ func (c *club) service(name, role string) (key string) {
 }
 
 type receipt struct {
-	pages.Became
+	cloud.Became
 	Fault  string
 	Wait   int `json:"wait_seconds"`
 	status int
@@ -577,10 +576,10 @@ func TestAServiceReadsTheAnswersToItsRequestAndNothingElseOfTheFactory(t *testin
 	writes("hidden: hello eve", ann)
 	c.north.send()
 
-	var want []pages.Answered
+	var want []cloud.Answered
 	c.north.book.View(func(_ engine.Applied, state engine.State) {
 		for _, m := range state.Items[id].Messages[:2] {
-			want = append(want, pages.Answered{Text: m.Text, At: m.At.UTC()})
+			want = append(want, cloud.Answered{Text: m.Text, At: m.At.UTC()})
 		}
 	})
 	s := c.reads(key, id)

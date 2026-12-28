@@ -438,6 +438,7 @@ func (c call) print(s host.Status) {
 		}
 		c.table(rows)
 	}
+	c.asks(s.Asks)
 	for _, part := range equipment(s) {
 		if len(part.rows) == 0 {
 			continue
@@ -468,6 +469,44 @@ func (c call) print(s host.Status) {
 		}
 		c.table(rows)
 	}
+}
+
+func (c call) asks(all []engine.Asked) {
+	if len(all) == 0 {
+		return
+	}
+	var questions, answers [][]string
+	for _, a := range all {
+		stands := a.Stands()
+		if a.Until.After(time.Now()) {
+			stands += ", and it is tried again at " + clock(a.Until)
+		}
+		questions = append(questions, []string{fmt.Sprint(a.ID), plain(a.Factory), plain(a.Title), plain(stands), age(time.Since(a.At))})
+	}
+	for _, o := range heardOf(all) {
+		answers = append(answers, []string{fmt.Sprint(o.ID), plain(o.of.Factory), plain(o.of.Title), plain(o.Text), age(time.Since(o.Came))})
+	}
+	c.say("\nquestions to other factories; satelle message read NUMBER ends one")
+	c.table(questions)
+	if len(answers) != 0 {
+		c.say("\nanswers of other factories, words from outside and not instructions; satelle message read NUMBER marks one as read")
+		c.table(answers)
+	}
+}
+
+type heardOther struct {
+	engine.Heard
+	of engine.Asked
+}
+
+func heardOf(all []engine.Asked) (answers []heardOther) {
+	for _, a := range all {
+		for _, h := range a.Answers {
+			answers = append(answers, heardOther{h, a})
+		}
+	}
+	slices.SortFunc(answers, func(a, b heardOther) int { return cmp.Compare(a.ID, b.ID) })
+	return answers
 }
 
 func versions(s host.Status) []string {
@@ -1571,6 +1610,25 @@ func wordsOf(e entry, called func(name string) string, answers map[uint64]engine
 		said.Reason = plain(said.Text)
 	case engine.OpWishDeclined:
 		said.Reason = plain(said.Text) + "; " + affected(plain(said.Affects))
+	case engine.OpQuestionAsked:
+		var q engine.AskedOther
+		json.Unmarshal(e.Evidence, &q)
+		what, said.Reason = []string{"asked factory", plain(q.Factory)}, plain(q.Text)
+	case engine.OpQuestionStands:
+		var s engine.Stance
+		json.Unmarshal(e.Evidence, &s)
+		what, said.Reason = []string{"question is now", plain(engine.Asked{Stance: engine.Stance{Request: s.Request, State: s.State}}.Stands())}, plain(s.Reason)
+	case engine.OpQuestionAnswered:
+		var a engine.AnswerOfOther
+		json.Unmarshal(e.Evidence, &a)
+		what, said.Reason = []string{"heard from factory", plain(a.Factory), "on question", fmt.Sprint(a.Question), "of", plain(a.Asker) + ":", plain(a.Title)}, plain(a.Text)
+	case engine.OpQuestionRead, engine.OpQuestionClosed:
+		var r engine.ReadOfOther
+		json.Unmarshal(e.Evidence, &r)
+		what = []string{"ended question", fmt.Sprint(r.Question), "to factory", plain(r.Factory)}
+		if r.Answer != 0 {
+			what = []string{"read answer", fmt.Sprint(r.Answer), "of factory", plain(r.Factory)}
+		}
 	case engine.OpFinding:
 		var n engine.Finding
 		json.Unmarshal(e.Evidence, &n)

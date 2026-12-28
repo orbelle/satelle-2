@@ -76,6 +76,9 @@ func ask(ctx context.Context, name, method, address, token string, body, into an
 		if json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&f); f.Text == "" {
 			f.Text = resp.Status
 		}
+		if seconds, err := strconv.ParseInt(resp.Header.Get("Retry-After"), 10, 32); err == nil && seconds > 0 {
+			f.Wait = time.Duration(seconds) * time.Second
+		}
 		f.Text = name + " at " + req.URL.Host + " says: " + f.Text
 		return f
 	}
