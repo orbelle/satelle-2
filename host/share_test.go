@@ -1231,7 +1231,9 @@ func TestWorkEndsOnAMachineThatTakesNothingNewAndGoesOnElsewhere(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
 	s.items = 2
-	fl := s.held()
+	fl := s.fleet(2, "", map[string]string{"small.toml": strings.Replace(twoSteps, "command = \"hold\"", "command = \"hold\"\ngates = [\"seen\"]", 1), "rules.toml": seen}, map[string]string{
+		"hold": strings.Replace(hold, "[ ! -e $stage/open-$SATELLE_ITEM ]", "[ ! -e $stage/open-$SATELLE_ITEM ] && [ ! -e $stage/step-$SATELLE_ITEM ]", 1),
+		"look": "echo start >> $stage/gate-$SATELLE_ITEM\nwhile [ ! -e $stage/open-$SATELLE_ITEM ]; do sleep 0.1; done\ntest -e made-$SATELLE_ITEM\n"})
 	a := fl.hosts[0]
 	cloudtest.Exec(t, s.Owner, "UPDATE cloud.credentials SET machine = 'attic' WHERE id = 2")
 	a.until("the second machine has its own name and takes two", func() bool {
@@ -1254,22 +1256,30 @@ func TestWorkEndsOnAMachineThatTakesNothingNewAndGoesOnElsewhere(t *testing.T) {
 	}
 	a.until("both work on two", func() bool { return len(at("host 1")) == 2 && len(at("host 2")) == 2 })
 	first, theirs := at("host 1"), at("host 2")
+	atGate, atStep := theirs[0], theirs[1]
+	write(t, filepath.Join(fl.stage, "step-"+atGate), "")
+	a.until("a gate runs on the second machine beside a step", func() bool {
+		return exists(filepath.Join(fl.stage, "gate-"+atGate)) && slices.Equal(at("host 2"), theirs)
+	})
 
 	a.sets("attic", "max_stories=0")
 	a.raise("sto_5")
 	a.lists("sto_5", func(s Status) []Line { return slices.Concat(s.Places, s.Waits) }, nothingNew)
-	fl.open(first[0])
+	write(t, filepath.Join(fl.stage, "open-"+first[0]), "")
 	a.until("the next goes to the first machine", func() bool { return a.runs("sto_5") == "host 1" })
 	if got := at("host 2"); !slices.Equal(got, theirs) {
 		t.Errorf("it works on %v, and no longer on %v", got, theirs)
 	}
-	fl.open(append(theirs, first[1], "sto_5")...)
-	for _, id := range theirs {
+	fl.open(slices.Concat(theirs, first, []string{"sto_5"})...)
+	for id, want := range map[string][]string{
+		atGate: {"first on host 2", "first seen on host 2", "second on host 1"},
+		atStep: {"first on host 2", "first seen on host 1", "second on host 1"},
+	} {
 		var on []string
 		for _, step := range a.did(id, engine.OpStarted) {
 			on = append(on, strings.TrimSpace(step.Step+" "+step.Gate)+" on "+step.Worker)
 		}
-		if want := []string{"first on host 2", "second on host 1", "second seen on host 1"}; !slices.Equal(on, want) {
+		if !slices.Equal(on, want) {
 			t.Errorf("%s was worked on as %q, and not %q", id, on, want)
 		}
 		if lapsed := a.did(id, engine.OpLapsed); len(lapsed) != 0 {
