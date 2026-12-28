@@ -117,7 +117,7 @@ func TestThePrimeDoesWhatOnlyItMayDoWhateverItsRolesAre(t *testing.T) {
 func primeDoesItsOwn(t *testing.T, table string, roles map[string]string, beside []string) {
 	t.Helper()
 	w := newSmall(t)
-	for name, text := range map[string]string{machinesFile: "max_stories = 9\n", "workflows/tidy.toml": strings.Replace(tidy, "\"tidy\"\npass", "\"small\"\npass", 1) + "on = \"factory\"\n", "workflows/rules.toml": table + onlyRule} {
+	for name, text := range map[string]string{machinesFile: "max_stories = 9\n[machines.nut]\nalias = \"n\"\n", "workflows/tidy.toml": strings.Replace(tidy, "\"tidy\"\npass", "\"small\"\npass", 1) + "on = \"factory\"\n", "workflows/rules.toml": table + onlyRule} {
 		write(t, filepath.Join(w.Root, folder, name), text)
 	}
 	w.config(smallApplies)
@@ -148,6 +148,24 @@ func primeDoesItsOwn(t *testing.T, table string, roles map[string]string, beside
 		for what, a := range ordinary {
 			w.goes(what+" beside another machine with "+role, a, "host 2", "")
 		}
+	}
+
+	w.begun.CanRun = nil
+	w.role.know(nil)
+	w.sets(hostname(), "max_stories=0")
+	w.sets("nut", "max_stories=0")
+	for what, a := range only {
+		w.goes(what+" alone with nothing new", a, w.me(), "")
+	}
+	for what, a := range ordinary {
+		w.goes(what+" alone with nothing new", a, "", nothingNew)
+	}
+	w.joinedBy(map[string]offer{"attic": {Items: 9, CanRun: beside}})
+	for what, a := range only {
+		w.goes(what+" beside another machine with nothing new", a, "host 1", "")
+	}
+	for what, a := range ordinary {
+		w.goes(what+" beside another machine with nothing new", a, "host 2", "")
 	}
 }
 

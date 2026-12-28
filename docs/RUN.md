@@ -737,6 +737,7 @@ satelle setting --machine nut                                 # those that hold 
 satelle setting max_stories=4 --machine nut "I work at it"    # for one machine
 satelle setting max_stories=8 "The others have room"          # for every machine that has none of its own
 satelle setting max_stories=-1 --machine nut "I am away"      # its load decides
+satelle setting max_stories=0 --machine nut "It leaves"       # nothing new, and what runs there goes on to its end
 satelle setting max_stories= --machine nut "As the others"    # take that of the machine back
 satelle setting machine_type=dedicated --machine nut "It only does stories"
 ```
@@ -775,8 +776,9 @@ an earlier release ends no value.
 - It holds on every machine within a minute, without an apply or a restart. What runs
   goes on: a machine with more than it may take gets nothing new until it has less.
 - `satelle status` lists each one that is not the usual one. For each machine it says `max_stories`, with `dynamic` for
-  `-1`, beside the number in force: `max_stories dynamic up to 6, 3 in force`. It also says the `machine_type`, the
-  measures of the load, and which limit holds the machine back, if any.
+  `-1`, beside the number in force: `max_stories dynamic up to 6, 3 in force`. Of a machine with `0` it says
+  `max_stories 0, takes nothing new`, and gives that as the reason at each item that waits for a machine. It also says
+  the `machine_type`, the measures of the load, and which limit holds the machine back, if any.
 - [Running settings](SUBSTRATE.md#running-settings) has every key and what holds without it.
   All other settings are in the files of the substrate and change with an apply.
 

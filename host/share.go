@@ -1,6 +1,7 @@
 package host
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -32,6 +33,8 @@ const (
 const onlyPrime = "only the orchestrator does this step"
 
 const nobody = "no machine can do it: "
+
+const nothingNew = "it takes nothing new: max_stories is 0"
 
 type refusing int
 
@@ -843,6 +846,9 @@ func (f *Factory) seat(ctx context.Context, c Config, a engine.Action) (who, why
 func (f *Factory) seatOf(ctx context.Context, c Config, a engine.Action) (who, why string, full, missing []string) {
 	check := a.Kind == engine.KindCheck
 	if !f.role.many() {
+		if why := f.rests(f.inForce(c), cloud.Host{This: true}, a); why != "" {
+			return "", why, nil, nil
+		}
 		if why, is, parts := withheld(f.checkNow()); is == wanting {
 			return "", nobody + why, nil, parts
 		} else if why != "" {
@@ -898,13 +904,43 @@ type tried struct {
 	missing []string
 }
 
-func (f *Factory) typeAt(r engine.Running, h cloud.Host) string {
-	machine := h.Machine
+func (f *Factory) machineOf(h cloud.Host) string {
 	if h.This {
-		machine = f.fullName()
+		return f.fullName()
 	}
-	is, _ := r.Type(machine, f.saidBy(h).kind)
+	return h.Machine
+}
+
+func (f *Factory) typeAt(r engine.Running, h cloud.Host) string {
+	is, _ := r.Type(f.machineOf(h), f.saidBy(h).kind)
 	return is
+}
+
+func (f *Factory) takesNothing(r engine.Running, h cloud.Host) bool {
+	return r.TakesNothing(f.machineOf(h))
+}
+
+func (f *Factory) rests(r engine.Running, h cloud.Host, a engine.Action) string {
+	if !f.takesNothing(r, h) || h.This && f.staysOnPrime(a) {
+		return ""
+	}
+	return nothingNew
+}
+
+func (f *Factory) resting(r engine.Running, a engine.Action) (whys string) {
+	if !f.role.many() {
+		if why := f.rests(r, cloud.Host{This: true}, a); why != "" {
+			return "; " + why
+		}
+		return ""
+	}
+	hosts := f.role.known()
+	for _, h := range hosts {
+		if why := f.rests(r, h, a); why != "" && !h.Gone {
+			whys += "; " + cloud.Short(h.Worker(), hosts) + ": " + why
+		}
+	}
+	return whys
 }
 
 func (f *Factory) pick(ctx context.Context, c Config, a engine.Action) (who, why string, full, missing []string) {
@@ -923,7 +959,7 @@ func (f *Factory) pick(ctx context.Context, c Config, a engine.Action) (who, why
 		if _, ok := busy[h.Worker()][a.Item]; !ok {
 			delete(held, a.Item)
 		}
-		if why := f.lacksRole(a, h, h.This); why != "" {
+		if why := cmp.Or(f.rests(running, h, a), f.lacksRole(a, h, h.This)); why != "" {
 			whys = append(whys, cloud.Short(h.Worker(), hosts)+": "+why)
 			continue
 		}

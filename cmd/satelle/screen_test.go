@@ -324,6 +324,18 @@ func TestStatusSaysMaxStoriesBesideTheNumberInForce(t *testing.T) {
 			t.Errorf("status of a machine alone does not say %q:\n%s", want, text)
 		}
 	}
+	s.Items, s.Stories = 0, &host.Stories{}
+	s.Machine.Measures = []cloud.Measure{{Name: "cpu use", Value: 20}}
+	rests := busy()
+	rests.Items = 0
+	rests.Joined.Hosts = []cloud.Host{{ID: 1, Machine: "nut", Prime: true, This: true},
+		{ID: 2, Machine: "box", Serves: true, Offer: json.RawMessage(`{"load":{"number":2,"most":4,"why":"all is within the limits","measures":[{"name":"cpu use","value":3}]}}`)}}
+	rests.Joined.Stories = map[int64]host.Stories{1: {Max: 4, Now: 3}, 2: {}}
+	for want, text := range map[string]string{`\nmax_stories 0, takes nothing new\n(.*\n)?load: cpu use 20%\n`: printed(s), `\n  box .*  max_stories 0, takes nothing new +cpu use 3%`: printed(rests)} {
+		if !regexp.MustCompile(want).MatchString(text) || strings.Contains(text, "at once") {
+			t.Errorf("status of a machine that takes nothing new does not say %q, or says how many it takes:\n%s", want, text)
+		}
+	}
 }
 
 func TestStatusSaysTheTypeTheLoadAndTheLimitThatHoldsAMachineBack(t *testing.T) {

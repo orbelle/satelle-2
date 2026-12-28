@@ -63,6 +63,10 @@ var (
 		n, err := strconv.Atoi(value)
 		return strconv.Itoa(n), err == nil && (n == Dynamic || n >= 1)
 	}}
+	RunningOfMachine = RunningKind{"-1, 0 for nothing new, or a whole number of at least 1", func(value string) (string, bool) {
+		n, err := strconv.Atoi(value)
+		return strconv.Itoa(n), err == nil && n >= Dynamic
+	}}
 	RunningTypes = RunningKind{Dedicated + " or " + Balanced, func(value string) (string, bool) { return value, value == Dedicated || value == Balanced }}
 )
 
@@ -109,9 +113,13 @@ func PlainRunning(changes []RunningChange, machine string) ([]RunningChange, err
 		if change.To == "" {
 			continue
 		}
-		plain, ok := k.Kind.Plain(change.To)
+		kind := k.Kind
+		if machine != "" && k.Name == RunningMax {
+			kind = RunningOfMachine
+		}
+		plain, ok := kind.Plain(change.To)
 		if !ok {
-			return nil, refuse("%s cannot be %q: it is %s", change.Key, change.To, k.Kind.Says)
+			return nil, refuse("%s cannot be %q: it is %s", change.Key, change.To, kind.Says)
 		}
 		changes[i].To = plain
 	}
@@ -187,6 +195,11 @@ func (r Running) Of(key, machine string) (RunningValue, bool) {
 		return v, true
 	}
 	return r.Own(key, "")
+}
+
+func (r Running) TakesNothing(machine string) bool {
+	v, _ := r.Own(RunningMax, machine)
+	return v.Value == "0"
 }
 
 func (r Running) All() []RunningValue {

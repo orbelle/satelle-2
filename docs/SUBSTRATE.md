@@ -28,7 +28,7 @@ with what the file says where that differs, and changes none. What was set is ke
 
 | Key | What it says | Without it |
 |---|---|---|
-| `max_stories` | How many stories a machine takes at once: a whole number of at least 1, or `-1`, which leaves it to the load of the machine. It is never more than the number in `machines.toml`, nor than `parallel.limit` where that is set. An item that only waits for a person or for an answer from outside takes no place, nor does the command of a step with `no_place`. A free place goes first to a task that carries items, then to an item that has left the step at which it waits, then to a new one, and within each to the one that holds the most others back, when `depends.passes` is set. See "Which item is next" and "How many items a machine takes". | the number in `machines.toml`, then what the machine said when it joined, and else `-1` |
+| `max_stories` | How many stories a machine takes at once: a whole number of at least 1, or `-1`, which leaves it to the load of the machine. For one machine also `0`: it takes nothing new, see below. It is never more than the number in `machines.toml`, nor than `parallel.limit` where that is set. An item that only waits for a person or for an answer from outside takes no place, nor does the command of a step with `no_place`. A free place goes first to a task that carries items, then to an item that has left the step at which it waits, then to a new one, and within each to the one that holds the most others back, when `depends.passes` is set. See "Which item is next" and "How many items a machine takes". | the number in `machines.toml`, then what the machine said when it joined, and else `-1` |
 | `machine_type` | By which limits the load of a machine is judged: `dedicated` for a machine that only processes stories, or `balanced` for one that is used for other things too. See "How many items a machine takes". | what `machines.toml` says, then what the machine said when it joined, and else `balanced` |
 | `parallel.limit` | The hard limit of the factory: how many items it works on at once at most, over all its machines, at least 1. See "How many stories a factory runs". | none: with the table `parallel` the places of the machines make the number, and without it each machine goes by its own |
 
@@ -36,6 +36,18 @@ with what the file says where that differs, and changes none. What was set is ke
   too, by its short or its full name, and that goes before. So the order is: the machine, the factory, and then the last column.
 - A change holds on every machine within a minute. Work that runs is not stopped by it: a machine that has more than it
   may take gets nothing new until it has less.
+- **`max_stories=0` with `--machine` empties one machine.** It is refused for all machines together, and `machines.toml`
+  does not take it.
+  - The machine is given no new step and no new gate, also none of an item that it has worked on, none with `no_place` and
+    no gate that takes no place. What runs there goes on to its end and counts as any other work. The next step or gate
+    of the item goes to another machine that may take it.
+  - A prime with `0` still does what only the prime may do.
+  - A task that a schedule made for that one machine waits for it.
+  - `satelle status` says `max_stories 0, takes nothing new` of the machine, and names it at each item that waits for a machine.
+  - `satelle setting max_stories= --machine NAME REASON` takes the value back, and the machine is given work again. An apply
+    that changes `machines.toml` ends it as it ends the other values, and the machine is then given work again too.
+  - Releases up to 2.3.326 do not know `0`: their `satelle setting` refuses it, and a prime with one goes on giving the
+    machine work. Set it only when every machine runs a later release that knows it.
 - A person with the right `answer` changes one, and so does the orchestrator with `satelle setting`: up and down, for the
   factory and for one machine. The agent of a step, a script and an AI client do not.
 - A value of `max_stories` or `machine_type`, for all machines or for one, holds until it is taken back or until the next
@@ -263,6 +275,7 @@ within it, at once. For each machine its own value goes before the one for all m
 | a number up to that of the file | the setting | the setting | the setting |
 | a number above that of the file, left by an apply of an earlier program | the number of the file: the setting does not count | the setting | the setting |
 | `-1` | the load decides, up to the number of the file | `-1` | `-1` |
+| `0`, for one machine only | nothing new | nothing new | nothing new |
 
 So the first of these that is there counts:
 
@@ -337,6 +350,7 @@ The command of a step with `no_place` is not counted here, and starts also on a 
 ```sh
 satelle setting max_stories=4 "The machines have room for more"
 satelle setting max_stories=-1 --machine nut "The load of nut decides"
+satelle setting max_stories=0 --machine nut "It is to be removed"
 satelle setting machine_type=dedicated --machine nut "It only does stories"
 ```
 

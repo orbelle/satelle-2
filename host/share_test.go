@@ -1176,6 +1176,116 @@ func TestAMachineWhoseCheckHasFailedIsGivenNoStepAndNoGate(t *testing.T) {
 	}
 }
 
+func TestAMachineThatTakesNothingNewIsGivenNoStepAndNoGate(t *testing.T) {
+	t.Parallel()
+	w := withAgents(t)
+	w.put(map[string]string{machinesFile: "max_stories = 9\n[machines.nut]\nalias = \"n\"\n[machines.attic]\nalias = \"a\"\n"})
+	w.able.items = 9
+	for _, id := range []string{"sto_1", "sto_2"} {
+		must(t, w.Book.Create(id, engine.Created{Title: id, Repository: "child"}, ann))
+	}
+	writer := agentOf("writer")
+	w.holdsAll(writer)
+	w.joinedBy(map[string]offer{"attic": {Items: 20, Type: engine.Dedicated, Has: []string{writer}}})
+	w.begin("sto_2", "host 2")
+	step := func(a engine.Action) engine.Action {
+		a.Item, a.Step = cmp.Or(a.Item, "sto_1"), "first"
+		return a
+	}
+	works := map[string]engine.Action{
+		"a command":                         step(engine.Action{Kind: engine.KindCommand, Command: "small"}),
+		"an agent":                          step(engine.Action{Kind: engine.KindAgent, Agent: "writer"}),
+		"a command without a place":         step(engine.Action{Kind: engine.KindCommand, Command: "small", NoPlace: true}),
+		"a gate with a command":             step(engine.Action{Kind: engine.KindCommand, Command: "small", Gate: "seen"}),
+		"a gate with a review":              step(engine.Action{Kind: engine.KindCold, Agent: "writer", Gate: "seen"}),
+		"a gate that asks":                  step(engine.Action{Kind: engine.KindAsk, Command: "small", Gate: "seen"}),
+		"a step of an item that it does":    step(engine.Action{Kind: engine.KindCommand, Command: "small", Item: "sto_2"}),
+		"a gate of an item that it does":    step(engine.Action{Kind: engine.KindCommand, Command: "small", Item: "sto_2", Gate: "seen"}),
+		"a quick step of an item it had":    step(engine.Action{Kind: engine.KindCommand, Command: "small", Item: "sto_2", NoPlace: true}),
+		"a review of an item that it works": step(engine.Action{Kind: engine.KindCold, Agent: "writer", Item: "sto_2", Gate: "seen"}),
+	}
+	look := step(engine.Action{Kind: engine.KindCheck, Command: "small", Gate: "seen"})
+	all := func(when, want string) {
+		t.Helper()
+		for what, a := range works {
+			w.goes(when+" "+what, a, want, "")
+		}
+	}
+	all("before", "host 2")
+	w.sets("attic", "max_stories=0")
+	all("with nothing new on the other machine", "host 1")
+	w.goes("a look for an answer", look, "host 1", "")
+	w.sets("nut", "max_stories=0")
+	works["a look for an answer"] = look
+	for what, a := range works {
+		if who, why, full := w.assign(t.Context(), a); who != "" || len(full) != 0 || why != "m1: "+nothingNew+"; m2: "+nothingNew {
+			t.Errorf("with nothing new on both %s goes to %q, %v are full: %s", what, who, full, why)
+		}
+	}
+	w.sets("attic", "max_stories=")
+	all("after it was taken back", "host 2")
+	w.goes("a look for an answer after it was taken back", look, "host 2", "")
+}
+
+func TestWorkEndsOnAMachineThatTakesNothingNewAndGoesOnElsewhere(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	s.items = 2
+	fl := s.held()
+	a := fl.hosts[0]
+	cloudtest.Exec(t, s.Owner, "UPDATE cloud.credentials SET machine = 'attic' WHERE id = 2")
+	a.until("the second machine has its own name and takes two", func() bool {
+		return slices.ContainsFunc(a.role.known(), func(h cloud.Host) bool {
+			o, _ := offered(h)
+			return h.ID == 2 && h.Machine == "attic" && o.Items == 2
+		})
+	})
+	fl.ready()
+	at := func(who string) (ids []string) {
+		for i := range 8 {
+			if id := fmt.Sprintf("sto_%d", i+1); a.runs(id) == who {
+				ids = append(ids, id)
+			}
+		}
+		return ids
+	}
+	for i := range 4 {
+		a.raise(fmt.Sprintf("sto_%d", i+1))
+	}
+	a.until("both work on two", func() bool { return len(at("host 1")) == 2 && len(at("host 2")) == 2 })
+	first, theirs := at("host 1"), at("host 2")
+
+	a.sets("attic", "max_stories=0")
+	a.raise("sto_5")
+	a.lists("sto_5", func(s Status) []Line { return slices.Concat(s.Places, s.Waits) }, nothingNew)
+	fl.open(first[0])
+	a.until("the next goes to the first machine", func() bool { return a.runs("sto_5") == "host 1" })
+	if got := at("host 2"); !slices.Equal(got, theirs) {
+		t.Errorf("it works on %v, and no longer on %v", got, theirs)
+	}
+	fl.open(append(theirs, first[1], "sto_5")...)
+	for _, id := range theirs {
+		var on []string
+		for _, step := range a.did(id, engine.OpStarted) {
+			on = append(on, strings.TrimSpace(step.Step+" "+step.Gate)+" on "+step.Worker)
+		}
+		if want := []string{"first on host 2", "second on host 1", "second seen on host 1"}; !slices.Equal(on, want) {
+			t.Errorf("%s was worked on as %q, and not %q", id, on, want)
+		}
+		if lapsed := a.did(id, engine.OpLapsed); len(lapsed) != 0 {
+			t.Errorf("the work of %s was cut off: %+v", id, lapsed)
+		}
+	}
+
+	a.sets("attic", "max_stories=")
+	again := []string{"sto_6", "sto_7", "sto_8"}
+	for _, id := range again {
+		a.raise(id)
+	}
+	a.until("a new story begins on the second machine", func() bool { return len(at("host 2")) != 0 })
+	fl.open(again...)
+}
+
 func TestTheNumberThatIsOfferedFollowsTheLoadWithoutAnotherLook(t *testing.T) {
 	w := newSmall(t)
 	proc(t)

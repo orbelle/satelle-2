@@ -505,13 +505,16 @@ func head(s host.Status) []string {
 	if s.Parallel != nil {
 		lines = append(lines, s.Parallel.String())
 	}
-	if own := ownStories(s); own != "" {
-		lines = append(lines, own)
+	own, known := ownStories(s)
+	if known {
+		lines = append(lines, own.String())
 	}
 	if own := ownType(s); own != "" {
 		lines = append(lines, engine.RunningType+" "+own)
 	}
 	switch {
+	case s.Machine != nil && known && own.Max == 0:
+		lines = append(lines, "load: "+s.Machine.Measured())
 	case s.Machine != nil:
 		lines = append(lines, "load: "+heldBack(*s.Machine), s.Machine.Measured())
 	case s.Serving:
@@ -568,18 +571,19 @@ func head(s host.Status) []string {
 		"this machine: "+role, "page "+j.Page)
 }
 
-func ownStories(s host.Status) string {
+func ownStories(s host.Status) (of host.Stories, known bool) {
 	if s.Stories != nil {
-		return s.Stories.String()
+		return *s.Stories, true
 	}
 	if s.Joined != nil {
 		for _, h := range s.Joined.Hosts {
-			if of, known := s.Joined.Stories[h.ID]; h.This && known {
-				return of.String()
+			if h.This {
+				of, known = s.Joined.Stories[h.ID]
+				return of, known
 			}
 		}
 	}
-	return ""
+	return of, false
 }
 
 func attended(o *host.Orchestrates) []string {
@@ -1221,17 +1225,21 @@ func (c call) hosts(joined host.Joined, runs []host.Line, unheard []host.Unheard
 				kept = fmt.Sprintf("not heard since %s, its work is kept until %s", clock(u.Since), clock(u.Until))
 			}
 		}
-		load := ""
-		if l := h.Load(); l != nil && !h.This {
-			load = heldBack(*l) + "; " + l.Measured()
-		}
 		runsRoles := ""
 		if can, shown := joined.CanRun[h.ID]; shown {
 			runsRoles = can.String()
 		}
 		stories := ""
-		if of, known := joined.Stories[h.ID]; known {
+		of, known := joined.Stories[h.ID]
+		if known {
 			stories = of.String()
+		}
+		load := ""
+		if l := h.Load(); l != nil && !h.This {
+			load = l.Measured()
+			if !known || of.Max != 0 {
+				load = heldBack(*l) + "; " + load
+			}
 		}
 		ofType := ""
 		if is := joined.Types[h.ID]; is != "" {

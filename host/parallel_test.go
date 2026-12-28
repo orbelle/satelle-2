@@ -253,6 +253,41 @@ func TestWithoutAHardLimitTheMachinesThatServeMakeTheNumber(t *testing.T) {
 	is("with one that said 5 and works on 3", engine.Pace{Number: 6, Limit: 8, Reach: 8, By: engine.ByLoad})
 }
 
+func TestAnItemThatWaitsForThePaceNamesTheMachineThatTakesNothingNew(t *testing.T) {
+	proc(t)
+	w := newSmall(t)
+	w.put(map[string]string{machinesFile: "max_stories = 3\n[machines.nut]\nmax_stories = 2\n[machines.work]\nalias = \"desk\"\n[machines.home]\nalias = \"box\"\n"})
+	w.parallel("[machine]\n", "[machine]\n[parallel]\n")
+	w.threeMachines(2, offer{Items: 3}, offer{Items: 1})
+	w.readyItems(5)
+	number := func(when string, want int) {
+		t.Helper()
+		if p := w.pace(); p.Number != want {
+			t.Errorf("%s the number is %d, and not %d: %s", when, p.Number, want, p.Reason)
+		}
+	}
+	waits := func(when, want string) {
+		t.Helper()
+		who, why, _ := w.assign(t.Context(), engine.Action{Item: "sto_5", Kind: engine.KindCommand, Step: "first"})
+		if who != "" || why != want {
+			t.Errorf("%s the next goes to %q: %q, and not %q", when, who, why, want)
+		}
+	}
+	w.sets("home", "max_stories=1")
+	number("with 2, 3 and 1 places", 6)
+	w.sets("work", "max_stories=0")
+	number("with an empty machine that takes nothing new", 3)
+	w.begin("sto_1", "host 2")
+	number("while it still works on one", 4)
+	for i, who := range []string{"host 1", "host 1", "host 3"} {
+		w.begin(fmt.Sprintf("sto_%d", i+2), who)
+	}
+	waits("without a hard limit", "the factory works on 4 of 4 items; m2: "+nothingNew)
+	w.sets("", "parallel.limit=4")
+	number("with a hard limit", 4)
+	waits("with a hard limit", "the factory works on 4 of 4 items")
+}
+
 func TestAMachineAtMinusOneAddsThePlacesThatItsLoadAllows(t *testing.T) {
 	proc(t)
 	w := newSmall(t)

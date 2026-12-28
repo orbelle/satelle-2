@@ -62,9 +62,10 @@ func TestASettingThatCannotBeIsRefusedWithTheReason(t *testing.T) {
 	} {
 		refused(c.want, "", c.value)
 	}
-	for _, machine := range []string{"", "nut"} {
-		for _, value := range []string{"0", "-2", "1.5", "many"} {
-			refused(`max_stories cannot be "`+value+`": it is -1 or a whole number of at least 1`, machine, "max_stories="+value)
+	refused(`max_stories cannot be "0": it is -1 or a whole number of at least 1`, "", "max_stories=0")
+	for machine, says := range map[string]string{"": "-1 or a whole number of at least 1", "nut": "-1, 0 for nothing new, or a whole number of at least 1"} {
+		for _, value := range []string{"-2", "1.5", "many"} {
+			refused(`max_stories cannot be "`+value+`": it is `+says, machine, "max_stories="+value)
 		}
 		for _, value := range []string{"off", "fast", "Dedicated"} {
 			refused(`machine_type cannot be "`+value+`": it is dedicated or balanced`, machine, "machine_type="+value)
