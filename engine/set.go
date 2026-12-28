@@ -249,6 +249,8 @@ type Schedule struct {
 	Zone       string   `json:",omitempty"`
 	On         string
 	Repository string
+
+	WhenWaiting bool `toml:"when_waiting" json:",omitempty"`
 }
 
 type Rules struct {

@@ -168,7 +168,11 @@ func (f *Factory) StartSchedule(name, machine string, by engine.Actor) ([]string
 		machine = f.me()
 	}
 	var able, lacks []string
+	finds := false
 	f.Book.View(func(applied engine.Applied, _ engine.State) {
+		if set := applied.Sets[applied.Current]; set != nil {
+			finds = set.Schedules[name].WhenWaiting
+		}
 		for _, who := range serving {
 			if why := f.lacksRoleOf(applied, name, f.hostOf(who, hosts)); why == "" {
 				able = append(able, who)
@@ -184,7 +188,15 @@ func (f *Factory) StartSchedule(name, machine string, by engine.Actor) ([]string
 	if len(lacks) != 0 && (machine != "" || len(able) == 0) {
 		return nil, engine.Refusal(fmt.Sprintf("no run of schedule %s starts: %s", name, strings.Join(lacks, "; ")))
 	}
-	return f.Book.StartSchedule(name, machine, able, func() (string, error) { return f.NewID("tsk") }, by)
+	var seen []engine.Presence
+	if finds {
+		p, err := f.presence()
+		if err != nil {
+			return nil, err
+		}
+		seen = append(seen, p)
+	}
+	return f.Book.StartSchedule(name, machine, able, func() (string, error) { return f.NewID("tsk") }, by, seen...)
 }
 
 func (f *Factory) HoldSchedule(name, reason string, by engine.Actor) error {

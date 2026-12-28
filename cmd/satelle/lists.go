@@ -1285,10 +1285,10 @@ func timetable(schedules []engine.Scheduled, now time.Time) (rows [][]string) {
 	for _, s := range schedules {
 		goes, next, last := "", "", "never ran"
 		if s.Running != nil {
-			goes = s.Running.Item + " goes on"
+			goes = s.Running.Item + " goes on" + because(s.Running)
 		}
 		if s.Last != nil {
-			last = "last " + clock(s.Last.Ended) + " " + s.Last.Item + " " + s.Last.Result()
+			last = "last " + clock(s.Last.Ended) + " " + s.Last.Item + " " + s.Last.Result() + because(s.Last)
 			if s.Last.Reason != "" {
 				last += ": " + s.Last.Reason
 			}
@@ -1306,6 +1306,17 @@ func timetable(schedules []engine.Scheduled, now time.Time) (rows [][]string) {
 		rows = append(rows, []string{s.Name, s.Machine, s.When, goes, next, last})
 	}
 	return rows
+}
+
+func because(r *engine.Run) string {
+	switch more := len(r.Because) - 1; {
+	case more < 0:
+		return ""
+	case more == 0:
+		return ", because " + r.Because[0] + " waited"
+	default:
+		return fmt.Sprintf(", because %s and %d more waited", r.Because[0], more)
+	}
 }
 
 func agentsOf(h cloud.Host) string {

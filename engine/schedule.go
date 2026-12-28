@@ -36,6 +36,17 @@ type Run struct {
 	Ended    time.Time `json:",omitzero"`
 	Cause    string    `json:",omitempty"`
 	Reason   string    `json:",omitempty"`
+	Because  []string  `json:",omitempty"`
+}
+
+type Woken struct {
+	By    []Waker  `json:",omitempty"`
+	Found []string `json:",omitempty"`
+}
+
+type Waker struct {
+	What  string
+	Title string `json:",omitempty"`
 }
 
 func (r *Run) Nothing() bool { return r != nil && r.Cause == CauseNothing }
@@ -63,7 +74,12 @@ type Timetable struct {
 	Runs     map[string]*Runs
 }
 
-type Runs struct{ Open, Last *Run }
+type Runs struct {
+	Open, Last, Timed *Run
+
+	Fails          time.Time
+	Found, Finding map[string]time.Time
+}
 
 type held struct{ Reason string }
 
@@ -101,7 +117,7 @@ func (s Schedule) after(from, first time.Time) time.Time {
 
 func (s Schedule) next(t *Timetable, machine string) time.Time {
 	from, first := t.Since, t.Since
-	if last := t.of(machine).Last; last != nil {
+	if last := t.of(machine).Timed; last != nil {
 		first = last.Began
 		if last.Ended.After(from) {
 			from = last.Ended
@@ -141,23 +157,55 @@ func (f *folder) timetable(name string) *Timetable {
 	return t
 }
 
-func (f *folder) runs(name, machine, item string, event uint64, at time.Time) *Run {
-	t := f.timetable(name)
-	if t.Runs[machine] == nil {
-		t.Runs[machine] = &Runs{}
+func (f *folder) runs(v Created, item string, event uint64, at time.Time) *Run {
+	t := f.timetable(v.Schedule)
+	if t.Runs[v.On] == nil {
+		t.Runs[v.On] = &Runs{}
 	}
-	run := &Run{Item: item, Schedule: name, Machine: machine, Event: event, Began: at}
-	t.Runs[machine].Open = run
+	run, of := &Run{Item: item, Schedule: v.Schedule, Machine: v.On, Event: event, Began: at}, t.Runs[v.On]
+	of.Open, of.Finding = run, nil
+	if v.Woken != nil {
+		of.Finding = map[string]time.Time{}
+		for _, what := range v.Woken.Found {
+			of.Finding[what] = at
+		}
+		for _, w := range v.Woken.By {
+			run.Because = append(run.Because, w.What)
+		}
+	}
 	return run
+}
+
+func (f *folder) found(run *Run, at time.Time, what ...string) {
+	if run == nil {
+		return
+	}
+	if of := f.timetable(run.Schedule).Runs[run.Machine]; of.Finding != nil && of.Open != nil && of.Open.Item == run.Item {
+		for _, w := range what {
+			of.Finding[w] = at
+		}
+	}
 }
 
 func (f *folder) ran(it *Item, at time.Time, cause, reason string) {
 	run := it.Run
 	run.Ended, run.Cause, run.Reason = at, cause, reason
 	of := f.timetable(run.Schedule).Runs[run.Machine]
-	of.Open = nil
-	if cause != CauseAway {
-		of.Last = run
+	if of.Finding != nil && (cause != CauseNothing || it.Tries[""] != 0) {
+		of.Found = of.Finding
+	}
+	of.Open, of.Finding = nil, nil
+	if cause == CauseAway {
+		return
+	}
+	of.Last = run
+	if len(run.Because) == 0 {
+		of.Timed = run
+	}
+	if cause != CauseFail {
+		of.Fails = time.Time{}
+	} else if of.Fails.IsZero() {
+		of.Fails = at
 	}
 }
 
@@ -192,7 +240,7 @@ func (b *Book) scheduled(name string) (*Set, Schedule, *Timetable, error) {
 	return set, s, b.f.timetable(name), nil
 }
 
-func (b *Book) run(id, name, machine, reason string, due func(Schedule, *Timetable) error, by Actor) error {
+func (b *Book) run(id, name, machine, reason string, p Presence, due func(Schedule, *Timetable) error, by Actor) error {
 	return b.record(by, RightChange, func() (entry, error) {
 		set, s, t, err := b.scheduled(name)
 		if err != nil {
@@ -207,12 +255,95 @@ func (b *Book) run(id, name, machine, reason string, due func(Schedule, *Timetab
 		if err := due(s, t); err != nil {
 			return entry{}, err
 		}
-		return b.create(id, set.Workflows[s.Workflow].Start, Created{Workflow: s.Workflow, Version: b.f.applied.Current, Title: name,
-			Repository: s.Repository, Schedule: name, On: machine, Reason: reason})
+		c := Created{Workflow: s.Workflow, Version: b.f.applied.Current, Title: name, Repository: s.Repository, Schedule: name, On: machine, Reason: reason}
+		if s.WhenWaiting {
+			fresh, found := b.deciding().wakes(t.of(machine).Found, p)
+			c.Woken = &Woken{Found: found}
+			if reason == "" {
+				if len(fresh) == 0 {
+					return entry{}, refuse("nothing new waits for schedule %s any more", name)
+				}
+				c.Woken.By, c.Reason = fresh, waitFor(fresh)
+			}
+		}
+		return b.create(id, set.Workflows[s.Workflow].Start, c)
 	})
 }
 
-type planned struct{ name, machine string }
+func waitFor(all []Waker) string {
+	if len(all) == 1 {
+		return all[0].What + " waits for the orchestrator"
+	}
+	var names []string
+	for _, w := range all {
+		names = append(names, w.What)
+	}
+	last := len(names) - 1
+	return strings.Join(names[:last], ", ") + " and " + names[last] + " wait for the orchestrator"
+}
+
+func (s Schedule) sleeps(t *Timetable) bool {
+	return s.WhenWaiting && t.Held == nil && t.of("").Open == nil
+}
+
+func (b *Book) sleeping(kept func(*Timetable) bool) (names []string, err error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if err := b.sync(); err != nil {
+		return nil, err
+	}
+	schedules := b.f.applied.set(b.f.applied.Current).Schedules
+	for _, name := range slices.Sorted(maps.Keys(schedules)) {
+		if t := b.f.timetable(name); schedules[name].sleeps(t) && kept(t) {
+			names = append(names, name)
+		}
+	}
+	return names, nil
+}
+
+func (s *session) wakes() (changed bool, err error) {
+	now := s.Book.now()
+	if s.Presence == nil || now.Before(s.sought.Add(s.Seeks)) {
+		return false, nil
+	}
+	s.sought = now
+	names, err := s.Book.sleeping(func(*Timetable) bool { return true })
+	if err != nil || len(names) == 0 {
+		return false, err
+	}
+	p := s.Presence()
+	names, err = s.Book.sleeping(func(t *Timetable) bool {
+		fresh, _ := s.Book.deciding().wakes(t.of("").Found, p)
+		return len(fresh) != 0
+	})
+	if err != nil {
+		return false, err
+	}
+	for _, name := range names {
+		if !s.may() {
+			break
+		}
+		id, err := s.NewID()
+		if err != nil {
+			return changed, err
+		}
+		if err := s.told(s.Book.run(id, name, "", "", p, func(d Schedule, t *Timetable) error {
+			if !d.sleeps(t) {
+				return refuse("schedule %s does not start for what waits now", name)
+			}
+			return nil
+		}, s.By)); err != nil {
+			return changed, err
+		}
+		changed = true
+	}
+	return changed, nil
+}
+
+type planned struct {
+	name, machine string
+	finds         bool
+}
 
 func (b *Book) dueRuns(serving []string) (all []planned, err error) {
 	b.mu.Lock()
@@ -225,7 +356,7 @@ func (b *Book) dueRuns(serving []string) (all []planned, err error) {
 		s, t := schedules[name], b.f.timetable(name)
 		for _, machine := range s.machines(serving) {
 			if t.of(machine).Open == nil && s.isDue(t, machine, b.now()) {
-				all = append(all, planned{name, machine})
+				all = append(all, planned{name, machine, s.WhenWaiting})
 			}
 		}
 	}
@@ -262,7 +393,11 @@ func (s *session) schedules() (changed bool, err error) {
 		if err != nil {
 			return changed, err
 		}
-		if err := s.told(s.Book.run(id, p.name, p.machine, "its time has come", func(d Schedule, t *Timetable) error {
+		seen := Presence{There: true}
+		if p.finds && s.Presence != nil {
+			seen = s.Presence()
+		}
+		if err := s.told(s.Book.run(id, p.name, p.machine, "its time has come", seen, func(d Schedule, t *Timetable) error {
 			if !d.isDue(t, p.machine, s.Book.now()) {
 				return refuse("schedule %s is no longer due", p.name)
 			}
@@ -272,7 +407,8 @@ func (s *session) schedules() (changed bool, err error) {
 		}
 		changed = true
 	}
-	return changed, nil
+	woke, err := s.wakes()
+	return changed || woke, err
 }
 
 func (it *Item) leftBehind(kept []string) bool {
@@ -295,7 +431,11 @@ func MaySchedule(by Actor) error {
 	return nil
 }
 
-func (b *Book) StartSchedule(name, machine string, serving []string, newID func() (string, error), by Actor) (ids []string, err error) {
+func (b *Book) StartSchedule(name, machine string, serving []string, newID func() (string, error), by Actor, seen ...Presence) (ids []string, err error) {
+	p := Presence{There: true}
+	if len(seen) != 0 {
+		p = seen[0]
+	}
 	if err := MaySchedule(by); err != nil {
 		return nil, err
 	}
@@ -343,7 +483,7 @@ func (b *Book) StartSchedule(name, machine string, serving []string, newID func(
 		if i != len(free)-1 {
 			who.Act = ""
 		}
-		if err := b.run(id, name, m, by.Name+" started it", func(Schedule, *Timetable) error { return nil }, who); err != nil {
+		if err := b.run(id, name, m, by.Name+" started it", p, func(Schedule, *Timetable) error { return nil }, who); err != nil {
 			return ids, err
 		}
 		ids = append(ids, id)
@@ -408,7 +548,7 @@ func Schedules(applied Applied, state State, now time.Time, there, gone []string
 		if s.On == OnMachine {
 			machines = slices.Clone(machines)
 			for _, m := range gone {
-				if t.of(m) != (Runs{}) {
+				if of := t.of(m); of.Open != nil || of.Last != nil {
 					machines = append(machines, m)
 				}
 			}
@@ -421,7 +561,7 @@ func Schedules(applied Applied, state State, now time.Time, there, gone []string
 			row := Scheduled{Name: name, Workflow: s.Workflow, When: s.String(), On: s.On, Machine: m, Running: runs.Open, Last: runs.Last, Held: t.Held}
 			if t.Held == nil {
 				row.Next = s.next(t, m)
-				if runs.Open != nil {
+				if runs.Open != nil && len(runs.Open.Because) == 0 {
 					row.Next = s.after(now, runs.Open.Began)
 				}
 			}

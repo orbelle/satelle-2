@@ -296,3 +296,45 @@ func TestTheAgentOfAStepAnswersAGateAsTheOrchestrator(t *testing.T) {
 	}
 	w.stop()
 }
+
+func TestASatelleThatServesStartsARunForWhatWaitsAndSaysWhy(t *testing.T) {
+	t.Parallel()
+	w := newSteered(t, "orchestrates = true", "")
+	w.edit("workflows/steering.toml", "on = \"factory\"", "on = \"factory\"\nwhen_waiting = true")
+	w.commit(w.factory, "Steer at once")
+	w.ok("apply")
+	w.ok("schedule", "hold", "steer", "wait")
+	w.serve()
+	ended := func(id string) func() bool {
+		return func() bool { last := w.status().Schedules[0].Last; return last != nil && last.Item == id }
+	}
+	first := strings.TrimSpace(w.ok("schedule", "start", "steer"))
+	w.until("the run by hand has ended", ended(first))
+	w.ok("schedule", "unhold", "steer")
+	four := w.story("Four", "a text")
+	w.ok("move", four, "blocked", "it", "is", "stuck")
+
+	runs := func() []entry {
+		return slices.DeleteFunc(w.entries("", "created"), func(e entry) bool { return !strings.HasPrefix(e.Item, "tsk_") })
+	}
+	w.until("a run begins by itself", func() bool { return len(runs()) > 1 })
+	second := runs()[1]
+	moved := w.entries(four, "moved")
+	stuck, err := time.Parse(time.RFC3339Nano, moved[len(moved)-1].At)
+	w.must(err)
+	began, err := time.Parse(time.RFC3339Nano, second.At)
+	w.must(err)
+	if took := began.Sub(stuck); took < 0 || took > 5*time.Second {
+		t.Errorf("the run began %s after the story was stuck", took)
+	}
+	w.until("that run has ended", ended(second.Item))
+	w.contains(w.ok("log", second.Item), four+" waits for the orchestrator")
+	w.contains(w.ok("status"), second.Item+" passed, because "+four+" waited")
+	if last := w.status().Schedules[0].Last; !slices.Equal(last.Because, []string{four}) {
+		t.Errorf("the status says that the run began because of %q", last.Because)
+	}
+	if n := len(runs()); n != 2 {
+		t.Errorf("there are %d runs", n)
+	}
+	w.stop()
+}

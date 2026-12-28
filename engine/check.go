@@ -576,6 +576,9 @@ func (c *checker) schedule(name string, s Schedule) {
 	if s.On != OnFactory && s.On != OnMachine {
 		c.faults.add("%s: on is %q, not factory or machine", at, s.On)
 	}
+	if s.WhenWaiting && s.On == OnMachine {
+		c.faults.add("%s: it has when_waiting, and what waits for the orchestrator waits for the factory and not for one machine", at)
+	}
 	if known := c.set.Repositories; s.Repository == "" || len(known) != 0 && !slices.Contains(known, s.Repository) {
 		c.faults.add("%s: repository is %q, which is not one of this factory", at, s.Repository)
 	}
@@ -586,6 +589,9 @@ func (c *checker) schedule(name string, s Schedule) {
 	}
 	if a := c.set.Applies; a != nil && a.Workflow == s.Workflow {
 		c.faults.add("%s: workflow %s applies commits of the factory, and only a story does that", at, s.Workflow)
+	}
+	if s.WhenWaiting && !w.Steps[w.Start].Orchestrates {
+		c.faults.add("%s: it has when_waiting, and workflow %s does not start at a step with orchestrates, so its agent could begin on nothing", at, s.Workflow)
 	}
 	if w.Waits != "" || w.Look != nil {
 		c.faults.add("%s: workflow %s has waits or look, and only stories wait and are looked at", at, s.Workflow)

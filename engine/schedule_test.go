@@ -22,6 +22,8 @@ const (
 	nightly = "[schedules.tidy]\nworkflow = \"upkeep\"\nat = \"02:30\"\nzone = \"Europe/Berlin\"\non = \"factory\"\nrepository = \"child\"\n"
 )
 
+const waking = "when_waiting = true\n"
+
 var eachMachine = strings.Replace(hourly, OnFactory, OnMachine, 1)
 
 func scheduling(t *testing.T, text string, changes ...string) *Set {
@@ -194,6 +196,9 @@ func TestAScheduleThatCannotRunIsRefused(t *testing.T) {
 		"tidy: workflow delivery, step approved: it has queue or branches": upkeep + strings.Replace(hourly, `"upkeep"`, `"delivery"`, 1),
 		"tidy: workflow upkeep, step clean: it has prime":                  strings.Replace(upkeep, "command = \"clean\"", "command = \"clean\"\nprime = true", 1) + eachMachine,
 		"tidy: workflow upkeep has waits or look":                          strings.Replace(upkeep, "start = \"clean\"", "start = \"clean\"\nwaits = \"report\"", 1) + hourly,
+		"tidy: it has when_waiting, and what waits for the orchestrator":   upkeep + eachMachine + waking,
+		"tidy: it has when_waiting, and workflow upkeep does not start at": strings.Replace(upkeep, "command = \"report\"", "agent = \"steward\"\nprime = true\norchestrates = true", 1) + hourly + waking,
+		"it needs either every, which is above 0, or at":                   upkeep + strings.Replace(hourly, "every = \"1h\"\n", "", 1) + waking,
 		"tidy: workflow upkeep applies commits of the factory":             upkeep + hourly + "\n[workflows]\ndefault = \"upkeep\"\n",
 	} {
 		dir := edited(t, "factory.toml", "[workflows]\ndefault = \"delivery\"\n\n[[workflows.rule]]\ncategory = \"substrate\"\nworkflow = \"substrate\"\n", "")
