@@ -98,10 +98,13 @@ func (r *role) set(stands, others bool, term uint64, until time.Time) {
 	r.stands, r.others, r.term, r.until, r.drains = stands, others || r.started, term, until, false
 }
 
-func (r *role) drain(term uint64) {
+func (r *role) drain(term uint64, anew bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.stands, r.others, r.term, r.until, r.drains, r.led = true, true, term, time.Time{}, true, time.Now()
+	if anew || !r.drains {
+		r.led = time.Now()
+	}
+	r.stands, r.others, r.term, r.until, r.drains = true, true, term, time.Time{}, true
 }
 
 func (r *role) draining() bool {
@@ -128,14 +131,15 @@ func before(until time.Time) bool {
 }
 
 type shift struct {
-	f    *Factory
-	ctx  context.Context
-	loop engine.Loop
-	tell func(string)
-	next time.Time
-	stop context.CancelFunc
-	done chan error
-	out  bool
+	f        *Factory
+	ctx      context.Context
+	loop     engine.Loop
+	tell     func(string)
+	next     time.Time
+	stop     context.CancelFunc
+	done     chan error
+	out      bool
+	followed bool
 	*change
 	answers []cloud.Answer
 }
@@ -205,6 +209,7 @@ func (s *shift) begin(ctx context.Context) {
 		}
 		s.loop.Worker = me
 	}
+	s.followed = false
 	ctx, s.stop = context.WithCancel(ctx)
 	done := make(chan error, 1)
 	s.done = done
@@ -338,9 +343,10 @@ func (s *shift) take(ctx context.Context) error {
 	me := thisOf(n.Hosts)
 	stays := me.OfManager() && me.TakesAny()
 	drains = s.done != nil && !n.Prime && stays && (named || f.role.draining())
+	follows := !drains || named && f.share.within(j.Sent)
 	switch {
 	case drains && named:
-		f.role.drain(n.Term)
+		f.role.drain(n.Term, !follows)
 	case !drains:
 		f.role.set(!leads, others, n.Term, until)
 	}
@@ -364,7 +370,7 @@ func (s *shift) take(ctx context.Context) error {
 			}
 		}
 		if s.done != nil {
-			f.role.drain(n.Term)
+			f.role.drain(n.Term, true)
 			if err := f.sendAs(ctx, n.Term); err != nil {
 				f.role.set(false, others, n.Term, until)
 				return err
@@ -381,6 +387,9 @@ func (s *shift) take(ctx context.Context) error {
 		_, _, err := f.beat(ctx, j, f.leaving())
 		return err
 	case n.Prime:
+		if s.followed {
+			s.halt()
+		}
 		err := f.follow(ctx, at, j, n.Head, true, s.halt)
 		behind := err == nil && s.done == nil && f.lacks(ctx) != nil
 		if err == nil && !behind {
@@ -413,13 +422,21 @@ func (s *shift) take(ctx context.Context) error {
 	if named {
 		who = fmt.Sprintf("%s is prime under number %d", cloud.NameOf(n.Hosts, prime.ID), n.Term)
 	}
+	halt := s.halt
 	if drains {
 		s.tell(who + ", and what runs here goes on to its end")
+		halt = func() bool {
+			s.followed = true
+			return false
+		}
+	} else {
+		s.halt()
+		s.tell(who + ", and this machine stands by for work")
+	}
+	if !follows {
 		return nil
 	}
-	s.halt()
-	s.tell(who + ", and this machine stands by for work")
-	if err = f.follow(ctx, at, j, n.Head, false, s.halt); err == nil {
+	if err = f.follow(ctx, at, j, n.Head, false, halt); err == nil {
 		err = f.recount(ctx)
 	}
 	err = errors.Join(err, f.take(s.ctx, n.Leases))

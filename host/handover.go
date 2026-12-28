@@ -156,21 +156,28 @@ func (s *share) inHand(a engine.Action, taken bool) bool {
 	return slices.ContainsFunc(s.hands, func(h *hand) bool { return sameWork(h.action, a) && (!taken || h.taken && h.lease.ID == 0) })
 }
 
-func (s *share) look(ctx context.Context, a engine.Action) {
+func (s *share) runs(ctx context.Context, a engine.Action) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.looking = append(s.looking, &a)
+	s.running = append(s.running, &a)
 	context.AfterFunc(ctx, func() {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		s.looking = slices.DeleteFunc(s.looking, func(o *engine.Action) bool { return o == &a })
+		s.running = slices.DeleteFunc(s.running, func(o *engine.Action) bool { return o == &a })
 	})
 }
 
-func (s *share) looks(a engine.Action) bool {
+func (s *share) own() (list []engine.Action) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return slices.ContainsFunc(s.looking, func(o *engine.Action) bool { return sameWork(*o, a) })
+	for _, a := range s.running {
+		list = append(list, *a)
+	}
+	return list
+}
+
+func (s *share) within(sent uint64) bool {
+	return !slices.ContainsFunc(s.own(), func(a engine.Action) bool { return a.Event() > sent })
 }
 
 func (s *share) atWork() bool {

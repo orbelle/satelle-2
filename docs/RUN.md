@@ -2766,6 +2766,8 @@ is a worker in a container: it keeps to its lease as if there were others.
   on this machine", until a person says `satelle seen N`.
 - A machine that hands the lead back ends what runs there, and the new prime
   waits for the result, as for the work of any machine that is out of reach.
+  Within a minute it serves again and takes new work for its free places, while
+  the old work goes on.
 - The work of a machine that is out of reach goes on there, and its result counts
   when the machine is heard again within 5 minutes, or `machine.work_grace` in
   `satelle.toml`. After that the prime starts the work again, and a result that

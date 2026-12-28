@@ -73,7 +73,7 @@ type share struct {
 	ends     []int64
 	tasks    map[int64]*task
 	hands    []*hand
-	looking  []*engine.Action
+	running  []*engine.Action
 	expected []cloud.Lease
 	lent     loans
 	handed   bool
@@ -347,6 +347,7 @@ func carriedBy(a engine.Action, l cloud.Lease) bool {
 
 func (f *Factory) take(ctx context.Context, leases []cloud.Lease) error {
 	host, me := f.role.this(), f.me()
+	own := f.share.own()
 	offers, err := f.offers()
 	begun := f.Book.Begun(func(engine.Action) bool { return true })
 	turns := make([]uint64, len(begun))
@@ -380,6 +381,9 @@ func (f *Factory) take(ctx context.Context, leases []cloud.Lease) error {
 		})
 		if i < 0 {
 			s.hurry.Store(true)
+			continue
+		}
+		if slices.ContainsFunc(own, func(a engine.Action) bool { return sameWork(a, begun[i]) }) {
 			continue
 		}
 		if !slices.ContainsFunc(offers, func(p *pended) bool { return p.fits(begun[i], turns[i]) }) {
@@ -561,9 +565,7 @@ func (s spread) Run(ctx context.Context, a engine.Action) engine.Report {
 	}
 	host, away := f.away(who)
 	if !away && !f.share.carries(a.Event()) {
-		if a.Kind == engine.KindCheck {
-			f.share.look(ctx, a)
-		}
+		f.share.runs(ctx, a)
 		if f.role.draining() && !f.share.inHand(a, true) {
 			why := "this machine handed the lead on before the work began"
 			return engine.Report{Verdict: engine.Cannot, Reason: why, Lost: why}
