@@ -362,7 +362,7 @@ func TestAnOrderWhoseAnswerWasLostIsDoneOnce(t *testing.T) {
 			if !errors.As(err, &later) {
 				t.Fatalf("AC4: %s with a lost answer: %v", act, err)
 			}
-			for lost := time.Now(); b.cut.Load() && !done() && time.Since(lost) < 2*cloud.LeaseLife; {
+			for lapsed := time.Now().Add(2 * cloud.LeaseLife); b.cut.Load() && !done() && time.Now().Before(lapsed); {
 				time.Sleep(20 * time.Millisecond)
 			}
 		}
