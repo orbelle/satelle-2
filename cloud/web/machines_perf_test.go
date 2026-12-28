@@ -48,6 +48,7 @@ type pinned struct {
 	t       *testing.T
 	name    string
 	address string
+	metrics string
 	pid     int
 	ends    func()
 }
@@ -56,7 +57,7 @@ var scopes = sync.OnceValue(func() bool { return exec.Command("systemctl", "--us
 
 func pin(t *testing.T, folder, name string, processor int, settings ...string) *pinned {
 	t.Helper()
-	line := []string{"taskset", "-c", fmt.Sprint(processor), filepath.Join(folder, name), "serve", "--addr", "127.0.0.1:0"}
+	line := []string{"taskset", "-c", fmt.Sprint(processor), filepath.Join(folder, name), "serve", "--addr", "127.0.0.1:0", "--metrics-addr", "127.0.0.1:0"}
 	if scopes() {
 		line = append([]string{"systemd-run", "--user", "--scope", "--quiet", "-p", "MemoryMax=1G", "-p", "MemorySwapMax=0"}, line...)
 	}
@@ -75,12 +76,13 @@ func pin(t *testing.T, folder, name string, processor int, settings ...string) *
 		}
 	})
 	t.Cleanup(ends)
-	var at []string
+	var at, metrics []string
 	testutil.Until(t, 10*time.Millisecond, name+" listens", func() bool {
 		at = regexp.MustCompile(`requests listening on (\S+)\n`).FindStringSubmatch(log.String())
-		return at != nil
+		metrics = regexp.MustCompile(`metrics listening on (\S+)\n`).FindStringSubmatch(log.String())
+		return at != nil && metrics != nil
 	}, log.String)
-	return &pinned{t, name, "http://" + at[1], cmd.Process.Pid, ends}
+	return &pinned{t, name, "http://" + at[1], "http://" + metrics[1], cmd.Process.Pid, ends}
 }
 
 func (p *pinned) peak() string {

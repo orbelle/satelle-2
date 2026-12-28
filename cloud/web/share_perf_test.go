@@ -3,6 +3,7 @@
 package web_test
 
 import (
+	"bufio"
 	"bytes"
 	"cmp"
 	"context"
@@ -13,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
@@ -225,9 +227,68 @@ type pace struct {
 	pause    time.Duration
 	patience time.Duration
 	beat     func(machine int, last cloud.Naming) cloud.Beat
+	listens  bool
+	records  func(context.Context) error
 }
 
-var eachSecond = pace{time.Second, aMachine, func(int, cloud.Naming) cloud.Beat { return cloud.Beat{} }}
+var eachSecond = pace{pause: time.Second, patience: aMachine, beat: func(int, cloud.Naming) cloud.Beat { return cloud.Beat{} }}
+
+func (s *limited) listens(ctx context.Context, m calling) <-chan struct{} {
+	s.t.Helper()
+	r, err := http.NewRequestWithContext(ctx, http.MethodGet, m.Hub+cloud.NoticesPath+"?factory="+m.factory, nil)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	r.Header.Set("Authorization", "Bearer "+m.Token)
+	answer, err := http.DefaultClient.Do(r)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	if answer.StatusCode != http.StatusOK {
+		answer.Body.Close()
+		s.t.Fatalf("a machine that listens is answered %d", answer.StatusCode)
+	}
+	notices := make(chan struct{}, 1000)
+	s.calls.Go(func() {
+		defer answer.Body.Close()
+		for lines := bufio.NewScanner(answer.Body); lines.Scan(); {
+			if strings.HasPrefix(lines.Text(), "data:") {
+				notices <- struct{}{}
+			}
+		}
+		if ctx.Err() == nil {
+			s.t.Error("the connection of a machine that listens ended")
+		}
+	})
+	return notices
+}
+
+var ofMachines = regexp.MustCompile(`(?m)^satelle_database_statements_total\{.*kind="machine"\} (\S+)$`)
+
+func (s *limited) statements() (all float64) {
+	s.t.Helper()
+	answer, err := http.Get(s.metrics + "/metrics")
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	defer answer.Body.Close()
+	text, err := io.ReadAll(answer.Body)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	found := ofMachines.FindAllSubmatch(text, -1)
+	if len(found) == 0 {
+		s.t.Fatalf("the metrics count no statement of a machine:\n%s", text)
+	}
+	for _, one := range found {
+		n, err := strconv.ParseFloat(string(one[1]), 64)
+		if err != nil {
+			s.t.Fatal(err)
+		}
+		all += n
+	}
+	return all
+}
 
 func (s *limited) under(quota string, p pace) {
 	s.t.Helper()
@@ -239,7 +300,7 @@ func (s *limited) under(quota string, p pace) {
 		stop()
 		s.calls.Wait()
 	})
-	every := func(first, pause time.Duration, call func(context.Context) error, what string, all *[]time.Duration) {
+	every := func(first, pause time.Duration, more <-chan struct{}, call func(context.Context) error, what string, all *[]time.Duration) {
 		s.calls.Go(func() {
 			select {
 			case <-time.After(first):
@@ -260,6 +321,7 @@ func (s *limited) under(quota string, p pace) {
 				s.mu.Unlock()
 				select {
 				case <-next.C:
+				case <-more:
 				case <-ctx.Done():
 					return
 				}
@@ -268,13 +330,20 @@ func (s *limited) under(quota string, p pace) {
 	}
 	for i, m := range s.machines {
 		var last cloud.Naming
-		every(time.Duration(i)*p.pause/time.Duration(len(s.machines)), p.pause, func(ctx context.Context) error {
+		var notices <-chan struct{}
+		if p.listens {
+			notices = s.listens(ctx, m)
+		}
+		every(time.Duration(i)*p.pause/time.Duration(len(s.machines)), p.pause, notices, func(ctx context.Context) error {
 			n, err := m.Beat(ctx, m.factory, p.beat(i, last))
 			last = n
 			return err
 		}, "POST /v1/prime", &s.primes)
 	}
-	every(0, time.Second, func(ctx context.Context) error {
+	if p.records != nil {
+		every(0, time.Second, nil, p.records, "POST /v1/events", new([]time.Duration))
+	}
+	every(0, time.Second, nil, func(ctx context.Context) error {
 		r, err := http.NewRequestWithContext(ctx, http.MethodGet, s.address+cloud.HealthPath, nil)
 		if err != nil {
 			return err
@@ -486,7 +555,6 @@ func TestAHundredAndTwentyMachinesAreAnsweredInTimeInAFactoryWithTwentyThousandS
 	const (
 		machines = 120
 		stories  = 20_000
-		aHealth  = 200 * time.Millisecond
 		aBeat    = time.Second
 	)
 	whole, err := time.ParseDuration(cmp.Or(os.Getenv("SHARE_FOR"), "5m"))
@@ -501,33 +569,77 @@ func TestAHundredAndTwentyMachinesAreAnsweredInTimeInAFactoryWithTwentyThousandS
 	l := &load{large: placed(t, events), folder: folder, names: []string{"north"}, ledgers: [][]ledger.Event{events}, hosts: []int{machines}}
 	l.Settle()
 	awake(t, 0)
-	s := l.starts(0)
 	text := strings.Repeat("What a machine can do. ", 125)
-	s.under(share(), pace{5 * time.Second, 10 * time.Second, func(machine int, last cloud.Naming) cloud.Beat {
-		b := cloud.Beat{Version: "v2.4.0", Duties: true, Acts: true, Commands: true, Agents: []cloud.Agent{{Name: "scribe", Program: "quill", Model: "goose", State: cloud.Working}},
-			Offer: json.RawMessage(fmt.Sprintf(`{"items":2,"minute":%d,"can":%q}`, (time.Now().Unix()+int64(machine))/60, text))}
-		if last.Prime {
-			b.Term = last.Term
-		}
-		return b
-	}})
-	s.mu.Lock()
-	s.primes, s.health = nil, nil
-	s.mu.Unlock()
-	before := s.used()
-	time.Sleep(whole)
-	used := s.used() - before
-	s.ends()
-	of := func(all []time.Duration, part int) time.Duration {
-		slices.Sort(all)
-		return all[(len(all)-1)*part/100]
-	}
-	t.Logf("%d events; of %d /v1/prime half take less than %s and 95 of 100 less than %s; of %d /healthz half less than %s and 95 of 100 less than %s; the server used %s of processor time for each /v1/prime",
-		len(events), len(s.primes), of(s.primes, 50), of(s.primes, 95), len(s.health), of(s.health, 50), of(s.health, 95), used/time.Duration(len(s.primes)))
-	if p := of(s.primes, 95); p >= aBeat {
-		t.Errorf("95 of 100 /v1/prime take up to %s", p)
-	}
-	if p := of(s.health, 95); p >= aHealth {
-		t.Errorf("95 of 100 /healthz take up to %s", p)
+	for _, one := range []struct {
+		name    string
+		listens bool
+		health  time.Duration
+		calls   float64
+		offer   func(machine int, now time.Time) string
+	}{
+		{"that ask", false, 200 * time.Millisecond, 0, func(machine int, now time.Time) string {
+			return fmt.Sprintf(`{"items":2,"minute":%d,"can":%q}`, (now.Unix()+int64(machine))/60, text)
+		}},
+		{"that listen", true, 500 * time.Millisecond, 15, func(machine int, now time.Time) string {
+			at := now.UTC().Format(time.RFC3339Nano)
+			return fmt.Sprintf(`{"items":2,"has":["agent scribe","repository north","tool go"],"lacks":{"commit 1234":"tried at %s"},"can":%q,
+				"load":{"at":%[1]q,"number":2,"most":2,"measures":[{"name":"cpu","value":%[3]d}]},
+				"check":{"state":"passed","at":%[1]q,"parts":[{"name":"git","passed":true,"at":%[1]q},{"name":"tool go","passed":true,"at":%[1]q}]}}`, at, text, now.UnixMilli()%100)
+		}},
+	} {
+		t.Run(one.name, func(t *testing.T) {
+			l.t = t
+			cloudtest.Exec(t, l.Owner, "UPDATE cloud.primes SET until = clock_timestamp()", "UPDATE cloud.hosts SET removed = clock_timestamp(), serves = clock_timestamp()")
+			s := l.starts(0)
+			beat := func(machine int, last cloud.Naming) cloud.Beat {
+				b := cloud.Beat{Version: "v2.4.0", Duties: true, Acts: true, Commands: true, Agents: []cloud.Agent{{Name: "scribe", Program: "quill", Model: "goose", State: cloud.Working}},
+					Offer: json.RawMessage(one.offer(machine, time.Now()))}
+				if last.Prime {
+					b.Term = last.Term
+				}
+				return b
+			}
+			p := pace{pause: 5 * time.Second, patience: 10 * time.Second, beat: beat, listens: one.listens}
+			if one.listens {
+				prime := s.machines[0]
+				named, err := prime.Beat(t.Context(), prime.factory, beat(0, cloud.Naming{}))
+				if err != nil || !named.Prime {
+					t.Fatalf("the first machine is not prime: %+v %v", named, err)
+				}
+				last := events[len(events)-1:]
+				p.records = func(ctx context.Context) error {
+					last = ledger.Append(last, last[len(last)-1])[1:]
+					_, err := prime.Send(ctx, prime.factory, named.Term, last)
+					return err
+				}
+			}
+			s.under(share(), p)
+			s.mu.Lock()
+			s.primes, s.health = nil, nil
+			s.mu.Unlock()
+			before, ran := s.used(), s.statements()
+			time.Sleep(whole)
+			used := s.used() - before
+			s.mu.Lock()
+			calls := float64(len(s.primes)) / machines / whole.Minutes()
+			s.mu.Unlock()
+			ran = (s.statements() - ran) / machines / whole.Minutes()
+			s.ends()
+			of := func(all []time.Duration, part int) time.Duration {
+				slices.Sort(all)
+				return all[(len(all)-1)*part/100]
+			}
+			t.Logf("%d events; of %d /v1/prime half take less than %s and 95 of 100 less than %s; of %d /healthz half less than %s and 95 of 100 less than %s; the server used %s of processor time for each /v1/prime; each machine made %.1f calls and caused %.1f statements in a minute",
+				len(events), len(s.primes), of(s.primes, 50), of(s.primes, 95), len(s.health), of(s.health, 50), of(s.health, 95), used/time.Duration(len(s.primes)), calls, ran)
+			if p := of(s.primes, 95); p >= aBeat {
+				t.Errorf("95 of 100 /v1/prime take up to %s", p)
+			}
+			if p := of(s.health, 95); p >= one.health {
+				t.Errorf("95 of 100 /healthz take up to %s", p)
+			}
+			if one.listens && calls >= one.calls {
+				t.Errorf("each machine that listens calls %.1f times in a minute", calls)
+			}
+		})
 	}
 }
