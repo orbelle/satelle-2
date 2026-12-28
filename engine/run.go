@@ -247,7 +247,9 @@ type Loop struct {
 	Runs      func(schedule, machine string) bool
 	Names     func(worker string) string
 	Presence  func() Presence
+	Seeks     time.Duration
 	looked    map[string]time.Time
+	sought    time.Time
 }
 
 type job struct {

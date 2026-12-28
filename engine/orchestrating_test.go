@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"context"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -41,7 +43,12 @@ type steered struct{ *world }
 
 func newSteered(t *testing.T, changes ...string) *steered {
 	t.Helper()
-	set := manned(scheduling(t, steering, changes...))
+	return steeredBy(t, steering, changes...)
+}
+
+func steeredBy(t *testing.T, flow string, changes ...string) *steered {
+	t.Helper()
+	set := manned(scheduling(t, flow, changes...))
 	set.Actions = &Actions{First: ForOrchestrator}
 	set.Trial = &Trials{Ends: []string{"pr"}}
 	set.StandIn = &StandIn{GoneAfter: Duration(15 * time.Minute), YieldsAfter: Duration(time.Hour)}
@@ -377,4 +384,301 @@ func TestAnAgentThatOrchestratesAnswersAGateThatLetsIt(t *testing.T) {
 	w.ends(by)
 	w.create("sto_2", Created{Revision: Revision{ID: "r"}})
 	w.refused(w.book.Reply(asks("sto_2", "editor").ID, "yes", "it is well", by), "is over")
+}
+
+const daily = "every = \"24h\"\n"
+
+type woken struct {
+	*steered
+	sees Presence
+	acts func(Actor) error
+}
+
+func newWoken(t *testing.T, flow string, changes ...string) *woken {
+	t.Helper()
+	w := &woken{steered: steeredBy(t, flow, changes...)}
+	w.loop.Machines = func() (serving, kept []string, known bool) { return []string{"host 1"}, []string{"host 1"}, true }
+	w.loop.Presence = func() Presence { return w.sees }
+	w.loop.Author = func(a Action) (Author, error) { return Author{Session: "s-" + a.Item, Agent: a.Agent}, nil }
+	w.loop.Take = func(a Action) (string, []string) {
+		if a.Schedule == "" {
+			return "", nil
+		}
+		return w.loop.Worker, nil
+	}
+	w.loop.Runners[KindAgent] = fake(func(ctx context.Context, a Action) Report {
+		if w.acts != nil && a.Schedule == "steer" {
+			by := Actor{Name: "steward", Kind: ledger.KindAgent, Roles: []string{Orchestrator}, StandsIn: &StandsIn{Item: a.Item, Session: "s-" + a.Item, Presence: w.sees}}
+			if err := w.acts(by); err != nil {
+				t.Error(err)
+			}
+		}
+		return w.agent(ctx, a)
+	})
+	return w
+}
+
+func whenWaiting(when string) string {
+	return strings.Replace(steering, daily, when+"when_waiting = true\n", 1)
+}
+
+func (w *woken) runs(want int, when string) (last *Run) {
+	w.t.Helper()
+	w.settle()
+	_, state := w.fold()
+	got := 0
+	for _, id := range state.Order {
+		if run := state.Items[id].Run; run != nil && run.Schedule == "steer" {
+			got, last = got+1, run
+		}
+	}
+	if got != want {
+		w.t.Fatalf("%s there are %d runs, want %d; the last is %+v", when, got, want, last)
+	}
+	return last
+}
+
+func (w *woken) startedFor(run *Run, what ...string) {
+	w.t.Helper()
+	if !slices.Equal(run.Because, what) {
+		w.t.Fatalf("%s was started for %q and not for %q", run.Item, run.Because, what)
+	}
+}
+
+func (w *woken) byHand() {
+	w.t.Helper()
+	_, err := w.book.StartSchedule("steer", "", nil, w.newID, keeper, w.sees)
+	w.must(err)
+}
+
+func (w *woken) stuckAgain(id string) {
+	w.t.Helper()
+	w.must(w.book.Move(id, "backlog", "", "again", owner))
+	w.pass(time.Minute)
+	w.must(w.book.Move(id, "blocked", "", "stuck", owner))
+}
+
+func TestAScheduleWithoutTheKeyIsNotStartedByWhatWaits(t *testing.T) {
+	t.Parallel()
+	for flow, want := range map[string]int{steering: 0, whenWaiting(daily): 1} {
+		w := newWoken(t, flow)
+		w.stopped("sto_1")
+		w.runs(want, "with an item that waits")
+	}
+}
+
+func TestWhateverWaitsForTheOrchestratorStartsARun(t *testing.T) {
+	t.Parallel()
+	number := func(n uint64) string { return strconv.FormatUint(n, 10) }
+	offered := []string{"factory.toml", `start = "auto"`, `start = "orchestrator"`, "delivery.toml", `start = "backlog"`, `start = "approved"`, "delivery.toml", `needs = ["unit", "review"]`, ""}
+	for name, c := range map[string]struct {
+		changes []string
+		comes   func(*woken) string
+	}{
+		"an item": {nil, func(w *woken) string { w.stopped("sto_1"); return "sto_1" }},
+		"an action": {nil, func(w *woken) string {
+			w.create("sto_1", Created{})
+			return number(w.asked("sto_1", toDecide()))
+		}},
+		"a message of a person": {nil, func(w *woken) string {
+			w.create("sto_1", Created{})
+			return number(w.tells("sto_1"))
+		}},
+		"a message from outside": {nil, func(w *woken) string {
+			w.create("sto_1", Created{Origin: Origin{Source: "mail", Name: "eve@shop.example"}})
+			return number(w.receives("sto_1", mail("m-1", "is it there")))
+		}},
+		"a blocker": {nil, func(w *woken) string { return number(w.raisesAs(orchestrator, blockerOn(""), 0)) }},
+		"a limit":   {nil, func(w *woken) string { return number(w.raisesAs(orchestrator, limitOn(""), 0)) }},
+		"a failed schedule": {nil, func(w *woken) string {
+			ids, err := w.book.StartSchedule("tend", "", nil, w.newID, keeper)
+			w.must(err)
+			w.reports[""] = []Report{{Verdict: Failed, Reason: "the disk is full"}}
+			return ids[0]
+		}},
+		"a queue": {offered, func(w *woken) string { w.create("sto_1", Created{}); return "release" }},
+		"an item without its files": {nil, func(w *woken) string {
+			w.create("sto_1", Created{})
+			w.sees.Lacks = []Matter{{What: "sto_1", Item: "sto_1", Title: "waits for its files", Since: w.now()}}
+			return "sto_1"
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newWoken(t, whenWaiting(daily), c.changes...)
+			w.pass(time.Minute)
+			w.runs(0, "before anything waits")
+			what := c.comes(w)
+			w.startedFor(w.runs(1, "once it waits"), what)
+			w.pass(time.Minute)
+			w.runs(1, "a minute later")
+		})
+	}
+}
+
+func TestWhatWaitsStartsARunBesideASessionOnlyOnceItHasWaited(t *testing.T) {
+	t.Parallel()
+	w := newWoken(t, whenWaiting(daily))
+	w.sees.There = true
+	w.stopped("sto_1")
+	w.pass(time.Hour)
+	w.runs(0, "when it has waited no longer than the session may take")
+	w.pass(time.Minute)
+	w.startedFor(w.runs(1, "when it has waited longer"), "sto_1")
+
+	w.stopped("sto_2")
+	w.pass(30 * time.Minute)
+	w.must(w.book.BeginOn("sto_2", orchestrator))
+	w.pass(31 * time.Minute)
+	w.runs(1, "while the session has begun on it")
+	w.must(w.book.Leave("sto_2", orchestrator))
+	w.startedFor(w.runs(2, "once the session has left it"), "sto_2")
+
+	for _, id := range []string{"sto_1", "sto_2"} {
+		w.must(w.book.Move(id, "backlog", "", "again", owner))
+	}
+	w.stopped("sto_3")
+	w.byHand()
+	if run := w.runs(3, "started by hand"); !run.Nothing() {
+		t.Fatalf("the run ended as %+v", run)
+	}
+	w.pass(61 * time.Minute)
+	w.startedFor(w.runs(4, "when it has waited longer, after a run without an agent"), "sto_3")
+}
+
+func TestWhatARunLeftWaitingStartsNoOther(t *testing.T) {
+	t.Parallel()
+	w := newWoken(t, whenWaiting(daily))
+	w.stopped("sto_1")
+	w.runs(1, "once it waits")
+	w.pass(time.Hour)
+	w.runs(1, "an hour after a run left it")
+
+	w.must(w.book.HoldSchedule("steer", "wait", keeper))
+	w.stopped("sto_2")
+	w.byHand()
+	w.runs(2, "started by hand")
+	w.must(w.book.UnholdSchedule("steer", keeper))
+	w.pass(time.Minute)
+	w.runs(2, "after a run by hand left it")
+
+	w.pass(24 * time.Hour)
+	w.stopped("sto_3")
+	w.startedFor(w.runs(3, "at the time of the schedule"))
+	w.pass(time.Minute)
+	w.runs(3, "after a run by the time left it")
+
+	w.acts = func(by Actor) error {
+		w.pass(time.Minute)
+		for _, to := range []string{"backlog", "blocked"} {
+			if err := w.book.Move("sto_1", to, "", "it stays", by); err != nil {
+				return err
+			}
+		}
+		if _, err := w.book.Ask("sto_2", *toDecide(), by); err != nil {
+			return err
+		}
+		_, err := w.book.Raise(limitOn(""), 0, by)
+		return err
+	}
+	w.stuckAgain("sto_1")
+	w.startedFor(w.runs(4, "when the same item is stuck again"), "sto_1")
+	w.acts = nil
+	w.pass(time.Minute)
+	w.runs(4, "after the agent changed, asked and raised something and left it")
+	w.pass(24 * time.Hour)
+	w.startedFor(w.runs(5, "at the next time of the schedule"))
+}
+
+func TestAScheduleThatKeepsFailingDoesNotStartItselfAgain(t *testing.T) {
+	t.Parallel()
+	w := newWoken(t, whenWaiting(daily))
+	fails := func(Actor) error {
+		w.pass(time.Minute)
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		w.reports[""] = []Report{{Verdict: Failed, Reason: "the disk is full"}}
+		return nil
+	}
+	w.acts = fails
+	w.byHand()
+	w.runs(2, "after its first failure")
+	w.pass(time.Hour)
+	w.runs(2, "after the failure of the run that this started")
+	w.acts = nil
+	w.byHand()
+	w.runs(3, "after a run that passed")
+	w.acts = fails
+	w.byHand()
+	w.runs(5, "after a new failure")
+}
+
+func TestWhatComesWhileARunGoesStartsOneRunAfterIt(t *testing.T) {
+	t.Parallel()
+	w := newWoken(t, whenWaiting(daily))
+	for _, id := range []string{"sto_2", "sto_3", "sto_4"} {
+		w.create(id, Created{})
+	}
+	during := func(steps ...string) {
+		w.acts = func(Actor) error {
+			w.acts = nil
+			for _, to := range steps {
+				w.pass(time.Minute)
+				for _, id := range []string{"sto_2", "sto_3", "sto_4"} {
+					if err := w.book.Move(id, to, "", "as told", owner); err != nil {
+						return err
+					}
+				}
+			}
+			time.Sleep(10 * w.loop.Every)
+			w.pass(time.Minute)
+			return nil
+		}
+	}
+	during("blocked")
+	w.stopped("sto_1")
+	last := w.runs(2, "after the run in which three came")
+	w.startedFor(last, "sto_2", "sto_3", "sto_4")
+	if first := w.item("tsk_00000001").Run; last.Began.Before(first.Ended) {
+		t.Errorf("the second run began at %s, and the first ended at %s", last.Began, first.Ended)
+	}
+	during("backlog", "blocked", "backlog")
+	w.stuckAgain("sto_1")
+	w.startedFor(w.runs(3, "after the run in which three came and were solved"), "sto_1")
+}
+
+func TestAScheduleOnHoldIsNotStartedByWhatWaits(t *testing.T) {
+	t.Parallel()
+	w := newWoken(t, whenWaiting(daily))
+	w.must(w.book.HoldSchedule("steer", "wait", keeper))
+	w.stopped("sto_1")
+	w.pass(time.Hour)
+	w.runs(0, "on hold")
+	w.must(w.book.UnholdSchedule("steer", keeper))
+	w.startedFor(w.runs(1, "after the hold"), "sto_1")
+}
+
+func TestTheTimeOfAScheduleGoesOnBesideWhatWaits(t *testing.T) {
+	t.Parallel()
+	for when, first := range map[string]time.Duration{daily: 24 * time.Hour, "at = \"12:00\"\nzone = \"UTC\"\n": 3 * time.Hour} {
+		w := newWoken(t, whenWaiting(when))
+		due := w.now().Add(first)
+		next := func(want time.Time) {
+			t.Helper()
+			applied, state := w.fold()
+			if row := Schedules(applied, state, w.now(), nil, nil)[0]; !row.Next.Equal(want) {
+				t.Fatalf("%s: the next run is at %s, want %s", fmt.Sprintf("%q", when), row.Next, want)
+			}
+		}
+		w.pass(time.Hour)
+		w.stopped("sto_1")
+		w.runs(1, "once something waits")
+		next(due)
+		w.pass(first - time.Hour - time.Minute)
+		w.create("sto_2", Created{})
+		w.acts = func(Actor) error { w.acts = nil; next(due); w.pass(2 * time.Minute); return nil }
+		w.must(w.book.Move("sto_2", "blocked", "", "stuck", owner))
+		w.startedFor(w.runs(3, "after a run that went on past the time"))
+		next(w.now().Add(24 * time.Hour).Add(map[bool]time.Duration{true: 0, false: -time.Minute}[when == daily]))
+	}
 }

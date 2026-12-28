@@ -860,7 +860,9 @@ satelle schedule unhold tidy
   `--machine` starts it on that one alone. It is refused while the run before
   still goes, and can be used while the schedule is on hold.
 - A hold does not end the task that goes on. It only keeps the next ones back,
-  and after `unhold` none is made for the times that passed meanwhile.
+  and after `unhold` none is made for the times that passed meanwhile. A schedule
+  with `when_waiting` is not started by what waits during a hold either. After it,
+  what still waits and no run has found starts one.
 
 ## The page Factories
 

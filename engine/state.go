@@ -503,6 +503,7 @@ type Created struct {
 	Code       *Code       `json:",omitempty"`
 	Process    bool        `json:",omitempty"`
 	Takes      *Takes      `json:",omitempty"`
+	Woken      *Woken      `json:",omitempty"`
 
 	Attachments []ledger.Attachment `json:",omitempty"`
 }
@@ -1123,7 +1124,7 @@ func (f *folder) created(e ledger.Event, at time.Time, v Created) {
 		it.handed(*v.Code, cmp.Or(v.For, e.Actor), at, e.Sequence)
 	}
 	if v.Schedule != "" {
-		it.Run = f.runs(v.Schedule, v.On, it.ID, e.Sequence, at)
+		it.Run = f.runs(v, it.ID, e.Sequence, at)
 	}
 	it.alerted(v, at)
 	f.posed(it)

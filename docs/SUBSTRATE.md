@@ -1220,7 +1220,8 @@ end and goes on showing the task as open, so update all of them.
 
 ### Schedules
 
-A schedule starts a task because time has passed, and not because a story was raised. Satelle has none of its own.
+A schedule starts a task because time has passed, and not because a story was raised. With `when_waiting` it also starts
+one when something waits for the orchestrator. Satelle has none of its own.
 
 | Key | What it says |
 |---|---|
@@ -1230,6 +1231,7 @@ A schedule starts a task because time has passed, and not because a story was ra
 | `schedules.NAME.zone` | The time zone of `at`, as in `Europe/Berlin` or `UTC`. It is required with `at`, and refused with `every`. |
 | `schedules.NAME.on` | `factory`: the task is done once for the factory, on a machine that the prime chooses. `machine`: each machine that serves has a task of its own, which is done there and on no other machine. |
 | `schedules.NAME.repository` | The repository in which the task works. |
+| `schedules.NAME.when_waiting` | With `true`, a run also starts at once when something waits for the orchestrator. Without it, only the time and a start by hand begin a run. The workflow must start at a step with `orchestrates = true`, and `on` must be `factory`. `every` or `at` stays required and goes on beside it. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 
 `workflow`, `on` and `repository` are required. A program from before this key cannot read the file: set it only when
 every machine runs a release that knows it. The server needs that release too.
@@ -1264,8 +1266,19 @@ When a run is due:
   brought the schedule or changed it.
 - With `at`, once each day at that time in its zone. On a day on which a change of the clock skips that time, the run
   comes earlier or later by what the clock skips. A time that comes twice on a day counts once.
-- A run that falls due while the one before still goes is left out, also when that one is parked. The next one comes at
-  the next time after its end.
+- With `when_waiting`, within seconds after something waits on which its agent may begin, see "An agent that acts as the
+  orchestrator". While a session is there, that is what has waited for longer than `session.yields_after` and what no
+  session has begun on. While another agent acts as the orchestrator, the run waits until that one has ended.
+  - What a run has found and left waiting starts no other run: what its agent could begin on when the run was made, and
+    what that agent itself changed, asked or raised. An item that is stuck again counts as new. A run that ended without
+    its agent has found nothing.
+  - What comes while a run goes starts one run after its end, if it still waits then, however much came.
+  - A schedule that failed starts one run, and starts another only for a failure after a run that passed or found nothing.
+  - On hold it starts nothing. After the hold, what still waits and was not found starts a run.
+  - Such a run does not count for the time: it moves neither `every` nor `at`, and a time that comes while it goes is due
+    right after its end.
+- A run that falls due while the one before, by the time or by hand, still goes is left out, also when that one is
+  parked. The next one comes at the next time after its end.
 - When no machine served for a while, one run is made for all that were missed.
 - A machine that serves for the first time has its first run as soon as one is due.
 - A machine that has not served for longer than `machine.work_grace` has its open run left out, once nothing of it is
@@ -1301,7 +1314,8 @@ to an end with `carried = "fail"`. The schedule is then listed for the orchestra
 `satelle status` and under Actions on the web and on the screen, until a later run passes or finds nothing. There is one entry for the schedule on a machine, however many runs failed. A person is asked
 only where the workflow says so: by a step or gate with `person`, an action, or a parked step with `for = "person"`.
 
-`satelle status` and the screen show each schedule with its last run, how that ended, and when the next is due. The page
+`satelle status` and the screen show each schedule with its last run, how that ended, and when the next is due. Of a
+run that `when_waiting` started they say what waited, as in `because sto_7 waited`. The ledger names all of it. The page
 Tasks shows when the next is due, and the view of a task has every run that ended, for each schedule that starts it. [RUN.md](RUN.md) says how one is started now or put on hold.
 
 ### An agent that acts as the orchestrator

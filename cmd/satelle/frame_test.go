@@ -832,10 +832,13 @@ func TestTheScreenShowsTheSchedules(t *testing.T) {
 			Last: &engine.Run{Item: "tsk_tidy", Schedule: "tidy", Ended: before(time.Minute), Cause: engine.CauseNothing, Reason: "all is clean"}},
 		{Name: "audit", When: "at 02:30 Europe/Berlin", On: engine.OnFactory, Held: &engine.Pause{By: "ann", Reason: "the disk is replaced"}},
 		{Name: "watch", When: "every 5m0s", On: engine.OnFactory, Next: noon},
+		{Name: "steer", When: "every 24h0m0s", On: engine.OnFactory, Next: noon.Add(time.Hour), Running: &engine.Run{Item: "tsk_2", Because: []string{"sto_7"}},
+			Last: &engine.Run{Item: "tsk_1", Ended: before(time.Minute), Cause: engine.CausePass, Because: []string{"sto_1", "123", "release"}}},
 	}
 	_, text := shownAt(t, s, 200, 30)
-	for _, want := range []string{"\nSchedules 3\n", `\n  tidy +every 1h0m0s +next 2026-12-23 13:00:00 +last 2026-12-23 11:59:00 tsk_tidy found nothing to do: all is clean\n`,
-		`\n  audit +at 02:30 Europe/Berlin +on hold by ann: the disk is replaced +never ran\n`, `\n  watch +every 5m0s +due now +never ran\n`} {
+	for _, want := range []string{"\nSchedules 4\n", `\n  tidy +every 1h0m0s +next 2026-12-23 13:00:00 +last 2026-12-23 11:59:00 tsk_tidy found nothing to do: all is clean\n`,
+		`\n  audit +at 02:30 Europe/Berlin +on hold by ann: the disk is replaced +never ran\n`, `\n  watch +every 5m0s +due now +never ran\n`,
+		`\n  steer .*tsk_2 goes on, because sto_7 waited .*tsk_1 passed, because sto_1 and 2 more waited\n`} {
 		if !regexp.MustCompile(want).MatchString(text) {
 			t.Errorf("the screen does not say %q:\n%s", want, text)
 		}

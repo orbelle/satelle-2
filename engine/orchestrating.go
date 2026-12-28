@@ -44,6 +44,8 @@ type Matter struct {
 
 	queue, schedule   string
 	message, incoming bool
+	machine           string
+	failing           time.Time
 }
 
 type Begun struct {
@@ -149,6 +151,48 @@ func (d decider) waited(m Matter, yields Duration) bool {
 	return d.now.Sub(m.Since) > time.Duration(yields)
 }
 
+func (m Matter) found(found map[string]time.Time) bool {
+	what, since := m.kept()
+	at, is := found[what]
+	return is && !since.After(at)
+}
+
+func (m Matter) kept() (what string, since time.Time) {
+	if m.schedule != "" {
+		return strings.TrimSpace("schedule " + m.schedule + " " + m.machine), m.failing
+	}
+	return m.What, m.Since
+}
+
+func (d decider) free(p Presence, waits []Matter, yields Duration) []Matter {
+	if !p.There {
+		return waits
+	}
+	return slices.DeleteFunc(slices.Clone(waits), func(m Matter) bool {
+		return !d.waited(m, yields) || slices.ContainsFunc(d.state.Orchestrating, func(c Begun) bool {
+			return c.Task == "" && c.about(m.What, m.Item) && d.keeps(c, p, waits, yields)
+		})
+	})
+}
+
+func (d decider) wakes(before map[string]time.Time, p Presence) (fresh []Waker, found []string) {
+	waits := d.matters(p)
+	free := d.free(p, waits, d.yields(""))
+	busy := slices.ContainsFunc(d.state.Live, func(id string) bool { return d.view(d.state.Items[id]).orchestrates() })
+	for _, m := range waits {
+		had := m.found(before)
+		if !had && !slices.Contains(free, m) {
+			continue
+		}
+		what, _ := m.kept()
+		found = include(found, what)
+		if !had && !busy && !slices.ContainsFunc(fresh, func(w Waker) bool { return w.What == m.What }) {
+			fresh = append(fresh, Waker{m.What, m.Title})
+		}
+	}
+	return fresh, found
+}
+
 func (d decider) matters(p Presence) (all []Matter) {
 	all = slices.Clone(p.Lacks)
 	due := Decide(d.applied, d.state, d.now)
@@ -189,7 +233,8 @@ func (d decider) asked(e Entry, due []Action) (all []Matter) {
 	}
 	it := d.state.Items[e.ID]
 	if it.Ended {
-		return []Matter{{What: it.ID, Item: it.ID, Title: e.What, Since: e.Since, schedule: it.Run.Schedule}}
+		return []Matter{{What: it.ID, Item: it.ID, Title: e.What, Since: e.Since, schedule: it.Run.Schedule, machine: it.Run.Machine,
+			failing: d.state.Schedules[it.Run.Schedule].of(it.Run.Machine).Fails}}
 	}
 	calls := it.questions()
 	if it.Call != nil {
@@ -540,11 +585,7 @@ func (b *Book) endsIdle(a Action, p Presence, by Actor) (ended bool, err error) 
 			return nil, err
 		}
 		waits, yields := v.matters(p), v.yields(a.Item)
-		if slices.ContainsFunc(waits, func(m Matter) bool {
-			return m.Item != a.Item && v.waited(m, yields) && !slices.ContainsFunc(v.state.Orchestrating, func(c Begun) bool {
-				return c.Task == "" && c.about(m.What, m.Item) && v.keeps(c, p, waits, yields)
-			})
-		}) {
+		if slices.ContainsFunc(v.free(p, waits, yields), func(m Matter) bool { return m.Item != a.Item }) {
 			return nil, nil
 		}
 		ended = true
@@ -585,6 +626,7 @@ func (f *folder) orchestrates(e ledger.Event) error {
 		f.state.Orchestrated = at
 	} else if it := f.item(how.Task); it != nil {
 		session = it.Open[""].Session
+		f.found(it.Run, at, e.Subject, strconv.FormatUint(e.Sequence, 10))
 	}
 	begun := slices.DeleteFunc(slices.Clone(f.state.Orchestrating), func(c Begun) bool {
 		again := slices.ContainsFunc(how.Begun, func(o Begun) bool { return o.What == c.What })

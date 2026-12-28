@@ -20,6 +20,7 @@ import (
 const (
 	worker  = "serve"
 	every   = 500 * time.Millisecond
+	seeks   = 2 * time.Second
 	tidied  = 10 * time.Second
 	unheld  = 500 * time.Millisecond
 	between = 10 * time.Millisecond
@@ -305,7 +306,7 @@ func (f *Factory) shift(ctx context.Context, program, version string, tell func(
 	}
 	s := &shift{f: f, ctx: ctx, tell: tell, change: c}
 	s.loop = engine.Loop{Book: f.Book, By: satelle, Worker: worker, Revisions: f, Every: every,
-		NewID: func() (string, error) { return f.NewID("tsk") }, Machines: f.scheduling(), Runs: f.runsSchedule, Names: f.named,
+		NewID: func() (string, error) { return f.NewID("tsk") }, Machines: f.scheduling(), Runs: f.runsSchedule, Names: f.named, Seeks: seeks,
 		Presence: func() engine.Presence {
 			p, err := f.presence()
 			if err != nil {
