@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/signal"
 	"runtime/debug"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -20,6 +21,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/blob"
 )
 
 const (
@@ -282,6 +284,33 @@ func Setting(name string) (string, error) {
 		return "", fmt.Errorf("%s is not set", name)
 	}
 	return value, nil
+}
+
+func (s *Service) AllOf(without string, settings map[string]*string) bool {
+	var missing []string
+	for name, into := range settings {
+		if *into = strings.TrimSpace(os.Getenv(name)); *into == "" {
+			missing = append(missing, name)
+		}
+	}
+	if len(missing) != 0 && len(missing) != len(settings) {
+		slices.Sort(missing)
+		s.Log.Printf("%s: not set is %s", without, strings.Join(missing, ", "))
+	}
+	return len(missing) == 0
+}
+
+func (s *Service) OpenContents(prefix, without string) (*blob.Store, error) {
+	var b blob.Settings
+	endpoint := prefix + "ENDPOINT"
+	if !s.AllOf(without, map[string]*string{prefix + "BUCKET": &b.Bucket, endpoint: &b.Endpoint, prefix + "ACCESS_KEY_ID": &b.KeyID, prefix + "SECRET_ACCESS_KEY": &b.Secret}) {
+		return nil, nil
+	}
+	var err error
+	if b.Endpoint, err = Origin(endpoint); err != nil {
+		return nil, err
+	}
+	return blob.New(b)
 }
 
 func Origin(name string) (string, error) {

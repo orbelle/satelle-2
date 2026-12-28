@@ -20,6 +20,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/blob"
 	"github.com/orbelle/satelle/v2/cloud/blobtest"
 	"github.com/orbelle/satelle/v2/cloud/githubtest"
 	"github.com/orbelle/satelle/v2/cloud/machine"
@@ -209,7 +210,11 @@ func (s *Stage) StartHub() *httptest.Server {
 	s.t.Helper()
 	held, err := store.OpenHub(s.t.Context(), s.Hub, nil)
 	must(s.t, err)
-	hub := httptest.NewServer(machine.New(s.service(cloud.HubName), held, nil))
+	var contents *blob.Store
+	if s.Store != nil {
+		contents = s.Store.Open(s.t)
+	}
+	hub := httptest.NewServer(machine.New(s.service(cloud.HubName), held, contents))
 	s.t.Cleanup(func() {
 		hub.Close()
 		held.Close()

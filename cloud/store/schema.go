@@ -42,6 +42,8 @@ var outgoingRights = append([]string{"outgoing INSERT"}, dutyRights...)
 
 var keyRights = append([]string{"credentials.key SELECT", "keys.id SELECT", "keys.unconfirmed SELECT", "keys.used SELECT", "keys.used UPDATE"}, outgoingRights...)
 
+var contentRights = append([]string{"detached.act SELECT", "detached.factory SELECT", "detached.n SELECT", "detached.sha256 SELECT"}, keyRights...)
+
 var Schema = Versions{{Lowest: 1, Rights: firstRights, Tables: `
 CREATE TABLE cloud.accounts (
 	id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -654,7 +656,7 @@ CREATE INDEX hosts_heard ON cloud.hosts (factory, (rtrim(offer->>'session', 'Z')
 	WHERE removed IS NULL AND offer->>'session' ~ '^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,9})?Z$';
 `}, {Lowest: 2, Rights: keyRights, Tables: `
 ALTER TABLE cloud.hosts ADD COLUMN lost timestamptz NOT NULL DEFAULT 'epoch';
-`}}
+`}, {Lowest: 2, Rights: contentRights}}
 
 type plain string
 

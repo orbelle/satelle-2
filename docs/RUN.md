@@ -2345,7 +2345,7 @@ the orchestrator on the page of a story, and the one that [raises a request](#as
 - Only who may see the story gets them. Whoever may see only their own requests gets the files that came with those
   requests, and no others.
 - The form offers no files when the server [has no store for them](HOSTING.md#files-with-an-answer), or while the prime of
-  the factory is of a release that does not know them. Update every machine first: an older one that becomes prime
+  the factory uses a hub that has none, or is of a release that does not know them. Update every machine first: an older one that becomes prime
   is not given such an answer, message or request, which then waits for one that knows them. Words alone can still be sent.
 - Without scripts files can be chosen, but not pasted, dropped or taken out one by one.
 
@@ -3649,11 +3649,11 @@ holds one test for each of these paths and no other:
 2. A person signs a machine in, joins a factory, raises a story, tells the orchestrator on the web what they want of it, reads the answer, and sees it done and released.
 3. An AI client raises a story and reads how it goes.
 4. Several machines share the stories of a factory, one is killed in the middle, and each story ends once.
-5. The server is away for a while and comes back, and no work is lost or done twice.
+5. The two services are away together, and then each of them alone, and no work is lost or done twice.
 6. A machine takes a new release while an agent works, and the work goes on.
 7. A machine with nobody present becomes a worker, does a story, and leaves.
 8. The service works for the factories of a machine after it is installed.
-9. The server moves from two services to one while machines share the stories of a factory, and no work is lost or done twice.
+9. A person pastes a picture into an answer, and the work that goes on has it.
 10. A step asks for a decision, a person takes it on the web, and the story goes on with it.
 11. A factory does its recurring work on each machine, and a person sees it, starts it and puts it on hold.
 12. A person who is invited to a factory joins it, raises a request on the page and one with an AI client, follows only their own, and is taken out.
