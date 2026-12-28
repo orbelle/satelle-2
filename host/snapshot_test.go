@@ -3,10 +3,12 @@ package host
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -99,10 +101,13 @@ func newKept(t *testing.T) *trial {
 	return w
 }
 
-func TestAKeptStateThatIsMissingOfAnotherProgramOrOfAnotherLedgerIsMadeAgain(t *testing.T) {
-	t.Parallel()
-	w := newKept(t)
-	path := w.runtime(stateFile)
+type damage struct {
+	when string
+	does func()
+}
+
+func (w *trial) damages() []damage {
+	t, path := w.t, w.runtime(stateFile)
 	changes := func(text string) func() {
 		return func() {
 			s, err := openStore(path, "rw")
@@ -124,10 +129,7 @@ func TestAKeptStateThatIsMissingOfAnotherProgramOrOfAnotherLedgerIsMadeAgain(t *
 			must(t, w.store.TakeOver(uint64(len(mine)), uint64(len(common)), theirs[len(common):]))
 		}
 	}
-	for _, c := range []struct {
-		when string
-		does func()
-	}{
+	return []damage{
 		{"nothing is kept", func() {}},
 		{"another program kept it", changes("UPDATE head SET form = 'another'")},
 		{"an item is cut", changes("UPDATE bodies SET whole = substr(whole, 1, 20)")},
@@ -135,11 +137,26 @@ func TestAKeptStateThatIsMissingOfAnotherProgramOrOfAnotherLedgerIsMadeAgain(t *
 		{"the rest is cut", changes("UPDATE head SET rest = substr(rest, 1, 20)")},
 		{"what was set aside is cut", changes("UPDATE head SET aside = substr(aside, 1, 5)")},
 		{"a table is gone", changes("DROP TABLE sets")},
+		{"the acts are gone", changes("DROP TABLE acts")},
 		{"it is no database", func() { write(t, path, "this is no database, and it is long enough to look at") }},
 		{"its events were replaced", replaces(1, "one", "two")},
 		{"it is ahead of the ledger", replaces(2, "three")},
-	} {
+	}
+}
+
+func TestAKeptStateThatIsMissingOfAnotherProgramOrOfAnotherLedgerIsMadeAgain(t *testing.T) {
+	t.Parallel()
+	w := newKept(t)
+	for _, c := range w.damages() {
 		c.does()
+		if c.when == "the acts are gone" {
+			f, err := Read(w.Root, "mine")
+			must(t, err)
+			if f.Book.Did("an act") || !f.Book.Anew() {
+				t.Error("a state without its acts is used to say what was done")
+			}
+			must(t, f.Close())
+		}
 		w.readsLikeTheLedger("mine")
 		head, err := w.keptAt()
 		last, unread := w.store.last()
@@ -150,6 +167,92 @@ func TestAKeptStateThatIsMissingOfAnotherProgramOrOfAnotherLedgerIsMadeAgain(t *
 		if f := w.readsLikeTheLedger("mine"); f.Book.Anew() {
 			t.Errorf("when %s, the whole ledger is read each time after it", c.when)
 		}
+	}
+}
+
+func TestAChangeIsRecordedAndTheStateKeptAgainWhenTheKeptOneCannotBeUsed(t *testing.T) {
+	t.Parallel()
+	w := newKept(t)
+	for i, c := range w.damages() {
+		c.does()
+		before, err := w.store.last()
+		must(t, err)
+		by, tag := ann, fmt.Sprintf("tag-%d", i)
+		by.Roles, by.Act = []string{engine.Orchestrator}, "act "+tag
+		f, err := Record(w.Root, "mine")
+		must(t, err)
+		changed, err := f.Book.Tag([]string{"sto_over"}, []string{tag}, nil, by)
+		if err != nil || !slices.Equal(changed, []string{"sto_over"}) {
+			t.Errorf("when %s, the change says %v, %v", c.when, changed, err)
+		}
+		must(t, f.Close())
+		events, err := w.store.Read(before)
+		must(t, err)
+		if len(events) != 1 || events[0].Operation != engine.OpTagged || events[0].Subject != "sto_over" || !strings.Contains(events[0].Evidence, tag) {
+			t.Errorf("when %s, the change recorded %+v", c.when, events)
+		}
+		if head, err := w.keptAt(); err != nil || head.form != "mine" || head.sequence != before+1 {
+			t.Errorf("when %s, the state is kept at %+v, %v, and the ledger has %d events", c.when, head, err, before+1)
+		}
+		next, err := Record(w.Root, "mine")
+		must(t, err)
+		if _, err := next.Book.Tag([]string{"sto_over"}, []string{"other"}, nil, by); !errors.Is(err, engine.ErrDone) {
+			t.Errorf("when %s, the next change does the same act again: %v", c.when, err)
+		}
+		if next.Book.Anew() {
+			t.Errorf("when %s, the next change reads the whole ledger", c.when)
+		}
+		must(t, next.Close())
+	}
+}
+
+func TestAChangeFromAKeptStateIsJudgedAgainWithWhatAnotherProcessRecorded(t *testing.T) {
+	t.Parallel()
+	w := newKept(t)
+	must(t, w.Book.TakeRunning(nil, "the files", satelle))
+	w.readsLikeTheLedger("mine")
+	one := []engine.RunningChange{{Key: engine.RunningMax, To: "1"}}
+	fits := func(engine.Running) error { return nil }
+	during := func(other func(*Factory) error, changes []engine.RunningChange) (judged int, err error) {
+		t.Helper()
+		f, err := Record(w.Root, "mine")
+		must(t, err)
+		defer f.Close()
+		err = f.Book.SetRunning(changes, "less load", func(engine.Running) error {
+			if judged++; judged == 1 {
+				second, err := Record(w.Root, "mine")
+				must(t, err)
+				must(t, errors.Join(other(second), second.Close()))
+			}
+			return nil
+		}, ann)
+		if f.Book.Anew() {
+			t.Error("the kept state is not used, so this shows nothing")
+		}
+		return judged, err
+	}
+	set := func() (n int) {
+		events, err := w.store.Read(0)
+		must(t, errors.Join(err, ledger.Verify(events)))
+		for _, e := range events {
+			if e.Operation == engine.OpRunningSet {
+				n++
+			}
+		}
+		return n
+	}
+	_, err := during(func(f *Factory) error { return f.Book.SetRunning(one, "less load", fits, ann) }, one)
+	holds(t, err, engine.RunningMax+" is 1 already")
+	if n := set(); n != 1 {
+		t.Errorf("the ledger holds the setting %d times", n)
+	}
+	judged, err := during(func(f *Factory) error {
+		return f.Book.Note("host.checked", "", map[string]string{"Reason": "x"}, satelle)
+	},
+		[]engine.RunningChange{{Key: engine.RunningMax, To: "2"}})
+	must(t, err)
+	if n := set(); n != 2 || judged != 2 {
+		t.Errorf("after something else came between, the ledger holds %d settings, and the change was judged %d times", n, judged)
 	}
 }
 

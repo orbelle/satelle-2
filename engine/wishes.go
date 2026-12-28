@@ -132,7 +132,7 @@ func (b *Book) DeclineWish(message uint64, affects, reason string, by Actor) err
 
 func (b *Book) settles(op string, v wordsOfWish, by Actor) error {
 	return b.record(by, RightChange, func() (entry, error) {
-		it, w, err := b.f.state.wishFor(v.Message, by)
+		it, w, err := b.f.wishFor(v.Message, by)
 		switch {
 		case err != nil:
 			return entry{}, err
@@ -150,15 +150,16 @@ func (b *Book) settles(op string, v wordsOfWish, by Actor) error {
 	})
 }
 
-func (s State) wishFor(message uint64, by Actor) (*Item, *Wish, error) {
+func (f *folder) wishFor(message uint64, by Actor) (*Item, *Wish, error) {
 	if !by.is(Orchestrator) || by.For != "" {
 		return nil, nil, refuse("a message to the orchestrator is dealt with by a person of the factory or the orchestrator, and %s is neither", by.Name)
 	}
-	it, w := s.wish(message)
-	if w == nil {
+	it, _ := f.state.wish(message)
+	if it == nil {
 		return nil, nil, refuse("there is no message %d to the orchestrator", message)
 	}
-	return it, w, nil
+	it = f.item(it.ID)
+	return it, it.wish(message), nil
 }
 
 func (f *folder) causes(by Actor) error {
@@ -168,7 +169,7 @@ func (f *folder) causes(by Actor) error {
 	if err := f.applied.May(by, RightChange); err != nil {
 		return err
 	}
-	_, w, err := f.state.wishFor(by.Wish, by)
+	_, w, err := f.wishFor(by.Wish, by)
 	if err == nil && w.State == WishDeclined {
 		err = refuse("message %d was declined by %s, and causes nothing", w.ID, w.By)
 	}

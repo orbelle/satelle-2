@@ -20,6 +20,8 @@ type inMemory struct {
 	rest     []byte
 	items    map[string]KeptItem
 	sets     map[string][]byte
+	acts     map[string]KeptAct
+	unread   error
 }
 
 func (s *inMemory) puts(k *Kept) {
@@ -30,6 +32,17 @@ func (s *inMemory) puts(k *Kept) {
 	for version, set := range k.Sets {
 		s.sets[version] = set
 	}
+	if s.acts == nil {
+		s.acts = map[string]KeptAct{}
+	}
+	for _, a := range k.Acts {
+		s.acts[a.Act] = a
+	}
+}
+
+func (s *inMemory) Act(act string) (string, uint64, bool, error) {
+	a, ok := s.acts[act]
+	return a.Subject, a.Sequence, ok, s.unread
 }
 
 func (s *inMemory) Head() (uint64, string) { return s.sequence, s.hash }
@@ -124,7 +137,6 @@ func followed(t *testing.T, events []ledger.Event, kept *inMemory, at func() tim
 }
 
 func seenIn(applied Applied, state State, due []Action, now time.Time) map[string]any {
-	unsaid := slices.DeleteFunc(state.Strays(), func(s Stray) bool { return s.Said })
 	rows := map[string]any{}
 	for _, id := range state.Order {
 		it := state.Items[id]
@@ -142,7 +154,7 @@ func seenIn(applied Applied, state State, due []Action, now time.Time) map[strin
 	seen := map[string]any{"order": state.Order, "live": state.Live, "ended": ended, "unheard": state.Unheard, "rows": rows, "due": due, "views": Views(applied, state, due, now, nil), "next": WhatNext(applied, state, now),
 		"holding": Holding(applied, state, now), "intake": applied.Intake(state, now), "flow": applied.Flow(state, now), "waiting": WaitingStories(applied, state),
 		"wishes": UnansweredWishes(state), "stuck": StuckTrials(applied, state, now),
-		"strays": append([]Stray{}, unsaid...), "current": applied.Current, "brought": applied.Brought[applied.Current], "set": applied.Sets[applied.Current], "running": applied.Running,
+		"strays": append([]Stray{}, state.Strays()...), "current": applied.Current, "brought": applied.Brought, "set": applied.Sets[applied.Current], "running": applied.Running,
 		"pace": state.Pace, "line": state.Line, "limits": state.Limits, "finished": state.Finished, "moved": state.Moved, "timetables": state.Schedules, "troubles": append([]Trouble{}, state.Troubles...),
 		"orchestrating": append([]Begun{}, state.Orchestrating...), "orchestrated": state.Orchestrated, "removed": state.Removed}
 	if set := applied.Sets[applied.Current]; set != nil {
@@ -191,9 +203,10 @@ func goesOnFrom(t *testing.T, events []ledger.Event, now time.Time, cuts ...int)
 			t.Fatal(err)
 		}
 		seen, here := seenIn(few.f.applied, few.f.state, fewDue, now), fmt.Sprintf(" of the items by name from event %d of %d", cut, len(events))
-		for _, what := range []string{"live", "unheard", "due", "views", "next", "holding", "intake", "waiting", "wishes", "stuck", "strays", "current", "set", "line", "limits", "finished", "moved", "timetables", "troubles", "orchestrating", "schedules", "failures"} {
+		for _, what := range []string{"live", "unheard", "due", "views", "next", "holding", "intake", "waiting", "wishes", "stuck", "current", "set", "line", "limits", "finished", "moved", "timetables", "troubles", "orchestrating", "schedules", "failures"} {
 			same(what+here, seen[what], want[what])
 		}
+		same("the strays that nobody ruled on"+here, append([]Stray{}, unsaid(few.f.state)...), append([]Stray{}, unsaid(all.f.state)...))
 		for _, id := range few.f.state.Order {
 			same("row "+id+here, seen["rows"].(map[string]any)[id], want["rows"].(map[string]any)[id])
 		}
@@ -263,6 +276,12 @@ func goesOnFrom(t *testing.T, events []ledger.Event, now time.Time, cuts ...int)
 			}
 			same(id+where, got, *all.f.state.Items[id])
 			same("the criteria of "+id+where, b.f.applied.Criteria(got), all.f.applied.Criteria(*all.f.state.Items[id]))
+			commit, err := b.BroughtBy(id)
+			wanted, _ := all.BroughtBy(id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			same("what "+id+" applied"+where, commit, wanted)
 		}
 		if b.Anew() {
 			t.Fatalf("the items kept at event %d were given up", cut)
@@ -407,8 +426,16 @@ func TestABookThatGoesOnFromAKeptStateDecidesAndShowsWhatTheWholeLedgerDoes(t *t
 	w.must(w.book.BeginOn("let_3", steward))
 	w.must(w.book.BeginOn("let_4", orchestrator))
 	w.must(w.book.Move("let_3", "yard", "", "", ann))
-	next := governed(t, "three", func(s *Set) { s.Depends = Depends{Tag: "after", MetBy: []string{"sent"}} })
-	w.must(w.book.Note(OpApplied, next.Version(), appliedEvent{Version: next.Version(), Set: next}, satelle))
+	for _, source := range []string{"three", "four"} {
+		next, how := governed(t, source, func(s *Set) { s.Depends = Depends{Tag: "after", MetBy: []string{"sent"}} }), Brought{}
+		if source == "three" {
+			how = Brought{Item: "gua_1", Revision: w.item("gua_1").Revision.ID}
+		}
+		w.must(w.book.Note(OpApplied, next.Version(), appliedEvent{Version: next.Version(), Set: next, Brought: how}, satelle))
+	}
+	if commit, err := w.book.BroughtBy("gua_1"); err != nil || commit != "three" {
+		t.Fatalf("gua_1 applied %q, %v", commit, err)
+	}
 	w.pass(time.Hour)
 	events, err := w.store.Read(0)
 	w.must(err)
@@ -530,5 +557,77 @@ func TestAnEntryOfAnEndedItemIsAnsweredFromAKeptState(t *testing.T) {
 		if b.Anew() != c.anew {
 			t.Errorf("%s: that the kept state was given up is %v", what, b.Anew())
 		}
+	}
+}
+
+func (w *world) restored(k *Kept, change func(*inMemory)) *Book {
+	w.t.Helper()
+	s := &inMemory{items: map[string]KeptItem{}, sets: map[string][]byte{}}
+	s.puts(k)
+	change(s)
+	b, err := Restore(w.store, s, "host", w.now)
+	w.must(err)
+	return b
+}
+
+func TestAnActFromBeforeAKeptStateIsNotRecordedAgain(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, far())
+	by := satelle
+	by.Act = "order 1"
+	w.must(w.book.Create("sto_1", Created{Title: "one"}, by))
+	_, made := w.book.Head()
+	at := uint64(len(w.store.events))
+	k, err := w.book.Keep()
+	w.must(err)
+	for what, change := range map[string]func(*inMemory){
+		"kept":             func(*inMemory) {},
+		"that cannot read": func(s *inMemory) { s.unread = errors.New("no acts") },
+	} {
+		if b := w.restored(k, change); !b.Did("order 1") || b.Did("order 2") {
+			t.Errorf("a state %s does not say which act was done", what)
+		}
+		subject, sequence, ok, err := w.restored(k, change).Made("order 1")
+		if err != nil || !ok || subject != "sto_1" || sequence != at {
+			t.Errorf("a state %s says that the act made %q at event %d: %v, %v", what, subject, sequence, ok, err)
+		}
+		b := w.restored(k, change)
+		if err := b.Note("host.checked", "", map[string]string{"Reason": "again"}, by); !errors.Is(err, ErrDone) {
+			t.Errorf("a state %s lets the act be recorded again: %v", what, err)
+		}
+		if _, now := b.Head(); now != made {
+			t.Errorf("a state %s recorded something", what)
+		}
+	}
+}
+
+func TestAChangeThatFindsAKeptItemDamagedAfterItRecordedSucceedsOnce(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, far())
+	w.must(w.book.Create("sto_1", Created{Title: "one", Revision: Revision{ID: "r"}}, owner))
+	w.must(w.book.Do(w.starting("sto_1", ""), satelle, "host 1"))
+	w.must(w.book.Finish(w.item("sto_1").Open[""].Answer(Passed, "good"), satelle))
+	due, err := w.book.Due()
+	w.must(err)
+	w.must(w.book.Do(due[0], satelle, ""))
+	k, err := w.book.Keep()
+	w.must(err)
+	b := w.restored(k, func(s *inMemory) {
+		it := s.items["sto_1"]
+		if !it.Small {
+			t.Fatal("the ended item is not kept small")
+		}
+		it.Whole = it.Whole[:len(it.Whole)/2]
+		s.items["sto_1"] = it
+	})
+	before := len(w.store.events)
+	changed, err := b.Tag([]string{"sto_1"}, []string{"blue"}, nil, orchestrator)
+	if err != nil || !slices.Equal(changed, []string{"sto_1"}) {
+		t.Errorf("the tag was recorded, and the change says %v, %v", changed, err)
+	}
+	it, _, err := b.Item("sto_1")
+	w.must(err)
+	if len(w.store.events) != before+1 || !slices.Contains(it.Tags, "blue") {
+		t.Errorf("%d events were recorded, and the tags are %v", len(w.store.events)-before, it.Tags)
 	}
 }

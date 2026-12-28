@@ -487,7 +487,8 @@ func (b *Book) TakeBack(answer uint64, reason string, by Actor) (item string, er
 		it, g = nil, GivenAnswer{}
 		for _, of := range b.f.state.Items {
 			if i := of.given(answer); i >= 0 {
-				it, g = of, of.Given[i]
+				it = b.f.item(of.ID)
+				g = it.Given[i]
 			}
 		}
 		return b.f.applied.role(by, b.f.applied.toAnswer(by, it != nil && g.call.orchestrators()))
@@ -562,7 +563,7 @@ func (b *Book) asking(action uint64) (it *Item, first bool, err error) {
 	if action == 0 || action > b.f.head.Sequence {
 		return nil, false, none
 	}
-	events, err := b.store.Read(action - 1)
+	events, err := b.following(action)
 	if err != nil {
 		return nil, false, err
 	}
@@ -587,6 +588,15 @@ func (b *Book) asking(action uint64) (it *Item, first bool, err error) {
 		}
 	}
 	return nil, true, none
+}
+
+func (b *Book) following(event uint64) ([]ledger.Event, error) {
+	if s, ok := b.store.(interface {
+		Following(event uint64) ([]ledger.Event, error)
+	}); ok {
+		return s.Following(event)
+	}
+	return b.store.Read(event - 1)
 }
 
 func (it *Item) notNow() error {

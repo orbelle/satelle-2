@@ -144,6 +144,16 @@ func (o *stock) Set(version string) ([]byte, error) {
 	return data, o.failed(err)
 }
 
+func (o *stock) Act(act string) (subject string, sequence uint64, found bool, err error) {
+	rows, err := o.State.Acts([]string{act})
+	if err != nil || len(rows) == 0 {
+		return "", 0, false, o.failed(err)
+	}
+	var e ledger.Event
+	err = flat.Read(rows[0].Body, &e)
+	return e.Subject, e.Sequence, err == nil, err
+}
+
 func (o *stock) Small(ids []string) ([]engine.ShelfRow, error) { return o.given(o.State.Small(ids)) }
 
 func (o *stock) Ended(since time.Time) ([]engine.ShelfRow, error) {

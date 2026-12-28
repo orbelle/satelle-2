@@ -42,9 +42,9 @@ func (it *Item) Contributes(name string) bool {
 }
 
 func (b *Book) Contributor(id, name string, out bool, by Actor) error {
-	may := func() (string, error) { return b.f.applied.adds(by, b.f.state.Items[id]) }
+	may := func() (string, error) { return b.f.applied.adds(by, b.f.item(id)) }
 	return b.judged(by, may, one(func() (entry, error) {
-		it := b.f.state.Items[id]
+		it := b.f.item(id)
 		switch {
 		case it == nil:
 			return entry{}, refuse("there is no item %s", id)

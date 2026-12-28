@@ -169,13 +169,13 @@ func (s State) Drafting(request *Item) (stories []*Item) {
 func (b *Book) HandIn(id string, c Code, by Actor) error {
 	who := cmp.Or(by.For, by.Name)
 	may := func() (string, error) {
-		if b.f.state.Items[id].RaisedBy(who) {
+		if b.f.item(id).RaisedBy(who) {
 			return b.f.applied.role(by, RightAsk)
 		}
 		return b.f.applied.role(by, RightChange)
 	}
 	return b.judged(by, may, one(func() (entry, error) {
-		it, set := b.f.state.Items[id], b.f.applied.set(b.f.applied.Current)
+		it, set := b.f.item(id), b.f.applied.set(b.f.applied.Current)
 		if it == nil {
 			return entry{}, refuse("there is no item %s", id)
 		}
@@ -200,7 +200,7 @@ func (b *Book) HandIn(id string, c Code, by Actor) error {
 
 func (b *Book) Received(id string, seq uint64, r Reading, by Actor) error {
 	return b.recordAll(by, RightChange, func() ([]entry, error) {
-		it := b.f.state.Items[id]
+		it := b.f.item(id)
 		if it == nil || it.Code == nil || it.Code.Seq != seq || it.Code.Read {
 			return nil, refuse("%s does not wait for this commit to be read", id)
 		}

@@ -88,9 +88,7 @@ func (b *Book) Settle(number uint64, text string, by Actor) error {
 		if it = b.f.state.written(number); it == nil {
 			return "", refuse("there is no entry %d of what was found or could not be checked", number)
 		}
-		if it, err = b.loaded(it.ID); err != nil {
-			return "", err
-		}
+		it = b.f.item(it.ID)
 		return b.f.applied.works(by, it)
 	}, one(func() (entry, error) {
 		w := it.entry(number)

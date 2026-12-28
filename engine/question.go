@@ -229,6 +229,9 @@ func (f *folder) question(action uint64) (*Item, *OpenCall, error) {
 				return it, open, nil
 			}
 		}
+		if slices.ContainsFunc(it.Closed, func(old ClosedQuestion) bool { return old.ID == action }) {
+			it = f.item(it.ID)
+		}
 		for _, old := range it.Closed {
 			switch {
 			case old.ID != action:

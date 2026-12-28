@@ -18,21 +18,6 @@ func (f *Factory) rule() (rule *engine.Applies, source, version string) {
 	return rule, source, version
 }
 
-func (f *Factory) broughtBy(item string) (commit string) {
-	f.Book.View(func(applied engine.Applied, state engine.State) {
-		it := state.Items[item]
-		if it == nil || it.Revision.ID == "" {
-			return
-		}
-		for version, how := range applied.Brought {
-			if how.As == "" && how.Item == item && how.Revision == it.Revision.ID {
-				commit = applied.Sets[version].Source
-			}
-		}
-	})
-	return commit
-}
-
 func (f *Factory) chosen(ctx context.Context, rule *engine.Applies, source, head string, how engine.Brought, by engine.Actor) (string, engine.Brought, error) {
 	var story engine.Item
 	switch {
