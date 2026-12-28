@@ -130,6 +130,22 @@ func New(s *service.Service, held *store.Hub, contents *blob.Store) http.Handler
 		}
 		return held.Order(r.Context(), who, factory, o)
 	})
+	of("POST "+cloud.CommandsPath, func(w http.ResponseWriter, r *http.Request, who store.Machine, factory string) (any, error) {
+		var c cloud.Command
+		if err := service.Read(w, r, small, &c); err != nil {
+			return nil, err
+		}
+		if c.ID == "" || c.Act == "" {
+			return nil, cloud.Refuse(http.StatusBadRequest, "the command has no ID or no act")
+		}
+		return held.Command(r.Context(), who, factory, c)
+	})
+	of("GET "+cloud.CommandsPath, func(_ http.ResponseWriter, r *http.Request, who store.Machine, factory string) (any, error) {
+		return held.Commanded(r.Context(), who, factory, r.URL.Query().Get("id"))
+	})
+	of("DELETE "+cloud.CommandsPath, func(_ http.ResponseWriter, r *http.Request, who store.Machine, factory string) (any, error) {
+		return held.Withdraw(r.Context(), who, factory, r.URL.Query().Get("id"))
+	})
 	of("POST "+cloud.HandBackPath, func(_ http.ResponseWriter, r *http.Request, who store.Machine, factory string) (any, error) {
 		return held.HandBack(r.Context(), who, factory)
 	})

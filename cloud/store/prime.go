@@ -201,9 +201,9 @@ func (f *factory) beat(ctx context.Context, b cloud.Beat) (n cloud.Naming, err e
 		return n, err
 	}
 	offer := cmp.Or(string(b.Offer), "null")
-	if _, err := f.tx.Exec(ctx, `INSERT INTO cloud.hosts (factory, host, seen, serves, aside, offer, version, agents, attachments) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-		ON CONFLICT (factory, host) DO UPDATE SET seen = $3, serves = $4, aside = $5, offer = $6, version = $7, agents = $8, attachments = $9`,
-		f.id, f.who.Host, f.now, serves, string(aside), offer, b.Version, string(agents), b.AnswerAttachments); err != nil {
+	if _, err := f.tx.Exec(ctx, `INSERT INTO cloud.hosts (factory, host, seen, serves, aside, offer, version, agents, attachments, commands) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+		ON CONFLICT (factory, host) DO UPDATE SET seen = $3, serves = $4, aside = $5, offer = $6, version = $7, agents = $8, attachments = $9, commands = $10`,
+		f.id, f.who.Host, f.now, serves, string(aside), offer, b.Version, string(agents), b.AnswerAttachments, b.Commands); err != nil {
 		return n, err
 	}
 	all, err := list(ctx, f.tx, f.id, f.who.Host)
@@ -264,6 +264,9 @@ func (f *factory) beat(ctx context.Context, b cloud.Beat) (n cloud.Naming, err e
 	}
 	if err == nil && leads {
 		n.Orders, err = f.orders(ctx, b.Answers)
+	}
+	if err == nil && leads && b.Commands {
+		n.Commands, err = f.commands(ctx)
 	}
 	n.Others = len(left) != 0
 	last, heard := time.Time{}, int64(0)

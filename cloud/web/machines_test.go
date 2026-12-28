@@ -128,6 +128,16 @@ func TestMachinesGetTheSameAnswersFromTheServerAsFromTheHub(t *testing.T) {
 			{http.MethodGet, cloud.HostsPath + of, second, nil, http.StatusOK},
 			{http.MethodPost, cloud.OrdersPath + of, second, cloud.Order{ID: "ord_1", What: "status"}, http.StatusOK},
 			{http.MethodPost, cloud.OrdersPath + of, second, cloud.Order{}, http.StatusBadRequest},
+			{http.MethodPost, cloud.CommandsPath + of, second, cloud.Command{ID: "cmd_1", Act: "apply"}, http.StatusConflict},
+			{http.MethodPost, cloud.PrimePath + of, first, cloud.Beat{Term: 2, Commands: true}, http.StatusOK},
+			{http.MethodPost, cloud.CommandsPath + of, second, cloud.Command{ID: "cmd_1", Act: "apply"}, http.StatusOK},
+			{http.MethodPost, cloud.PrimePath + of, first, cloud.Beat{Term: 2, Commands: true}, http.StatusOK},
+			{http.MethodPost, cloud.PrimePath + of, first, cloud.Beat{Term: 2, Commands: true, Answers: []cloud.Answer{{ID: "cmd_1", Exit: new(int)}}}, http.StatusOK},
+			{http.MethodGet, cloud.CommandsPath + of + "&id=cmd_1", second, nil, http.StatusOK},
+			{http.MethodGet, cloud.CommandsPath + of + "&id=cmd_1", first, nil, http.StatusNotFound},
+			{http.MethodDelete, cloud.CommandsPath + of + "&id=cmd_1", second, nil, http.StatusOK},
+			{http.MethodPost, cloud.CommandsPath + of, second, cloud.Command{}, http.StatusBadRequest},
+			{http.MethodPost, cloud.CommandsPath + of, bound, cloud.Command{ID: "cmd_2", Act: "apply"}, http.StatusForbidden},
 			{http.MethodPost, cloud.HandBackPath + of, first, nil, http.StatusOK},
 			{http.MethodPost, cloud.HeadPath + of, first, nil, http.StatusNotFound},
 			{http.MethodGet, "/v1/nothing", first, nil, http.StatusNotFound},
@@ -166,8 +176,10 @@ func TestMachinesGetTheSameAnswersFromTheServerAsFromTheHub(t *testing.T) {
 			t.Errorf("the hub answers\n%s\nand the server\n%s", of[i], at[i])
 		}
 	}
-	if !slices.ContainsFunc(at, func(line string) bool { return strings.Contains(line, `"prime":true`) }) {
-		t.Errorf("no machine was named prime:\n%s", strings.Join(at, "\n"))
+	for what, holds := range map[string]string{"no machine was named prime": `"prime":true`, "the prime was given no command": `"commands":[{`, "the asker was given no exit code": `"exit":0`} {
+		if !slices.ContainsFunc(at, func(line string) bool { return strings.Contains(line, holds) }) {
+			t.Errorf("%s:\n%s", what, strings.Join(at, "\n"))
+		}
 	}
 }
 
