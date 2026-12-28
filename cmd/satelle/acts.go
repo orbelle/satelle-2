@@ -110,7 +110,7 @@ func (c call) check(dir string) error {
 		return errUsage
 	}
 	notes, err := host.Check(dir)
-	for _, note := range host.DeadHooks(dir, c.knows) {
+	for _, note := range append(host.DeadHooks(dir, c.knows), host.BriefLacks(dir)...) {
 		notes = append(notes, plain(note))
 	}
 	for _, note := range notes {

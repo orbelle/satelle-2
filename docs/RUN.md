@@ -2911,6 +2911,12 @@ satelle claude install brief
   program wrote. Every other hook stays, also a script of yours that calls `satelle` among other things, and so does all
   else in the file.
 - `satelle check` names each such hook in a note until then.
+- `satelle check` prints a note for each agent program with such an installer that an agent in `agents.toml` uses or that
+  is found on this machine, when no hook in the checked folder runs `satelle brief` at the start of its sessions. The
+  note names the program and the command, and is gone once the command was run in that folder. A script of yours that
+  calls `satelle brief` among other things is not seen.
+- `satelle check` prints another note when `satelle.toml` sets no `session.skill`: the brief then has no words of the
+  factory. A factory with only these notes passes, and neither asks the server anything.
 - A file that cannot be read as settings, or that is a link to a place outside of the checkout, is left as it is.
 
 For another agent program, have it run `satelle brief` when a session starts and again after its context was compacted,
