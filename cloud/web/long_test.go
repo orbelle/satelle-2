@@ -400,11 +400,11 @@ func TestAPageReadsOnlyWhatIsNewHoweverLargeTheFactoryIs(t *testing.T) {
 			t.Errorf("AC2: %s cost %d statements, and in %d parts may cost %d", what, statements, parts, most)
 		}
 	}
-	rows, ofOnePart := reads(1)
-	costs("one new event", 1, 1, rows, ofOnePart)
+	rows, statements := reads(1)
+	costs("one new event", 1, 1, rows, statements)
 
 	const lots = 12
-	rows, statements := 0, 0
+	rows, statements = 0, 0
 	for range lots {
 		r, s := reads(eventsOfTheFirstPartOfAPage)
 		rows, statements = rows+r, statements+s
@@ -412,8 +412,7 @@ func TestAPageReadsOnlyWhatIsNewHoweverLargeTheFactoryIs(t *testing.T) {
 	costs("1200 new events with a page after each 100", lots*eventsOfTheFirstPartOfAPage, lots, rows, statements)
 
 	rows, statements = reads(lots * eventsOfTheFirstPartOfAPage)
-	partsByTheSpeedOfTheMachine := (statements + ofOnePart - 1) / max(1, ofOnePart)
-	costs("1200 new events at once", lots*eventsOfTheFirstPartOfAPage, partsByTheSpeedOfTheMachine, rows, statements)
+	costs("1200 new events at once", lots*eventsOfTheFirstPartOfAPage, lots, rows, statements)
 
 	l.Settle()
 	l.machine("nut", `,"lacks":{"tool quill":"it is not installed"}`)

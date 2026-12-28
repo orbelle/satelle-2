@@ -55,8 +55,11 @@ type side struct {
 
 type aside struct{ Last, Since, Until time.Time }
 
+type opened func() ([]store.StateRow, error)
+
 type stock struct {
 	*store.State
+	open  opened
 	rows  map[string]store.StateRow
 	sides map[string]*side
 	held  map[string]bool
@@ -100,7 +103,7 @@ func (o *stock) takes(r store.StateRow) error {
 }
 
 func (o *stock) Rows() ([]engine.ShelfRow, error) {
-	rows, err := o.State.Held()
+	rows, err := o.open()
 	for _, r := range rows {
 		o.held[r.ID] = true
 	}
@@ -160,8 +163,8 @@ func (o *stock) Ended(since time.Time) ([]engine.ShelfRow, error) {
 	return o.given(o.State.Ended(since))
 }
 
-func (k *kept) opens(o *store.State) (err error) {
-	k.stock = &stock{State: o, rows: map[string]store.StateRow{}, sides: map[string]*side{}, held: map[string]bool{}}
+func (k *kept) opens(o *store.State, open opened) (err error) {
+	k.stock = &stock{State: o, open: open, rows: map[string]store.StateRow{}, sides: map[string]*side{}, held: map[string]bool{}}
 	k.head = o.Sequence
 	if k.book, err = engine.Resume(k, k.stock, "", time.Now); err != nil {
 		return err
@@ -329,9 +332,29 @@ func (k *kept) strays(since time.Time) (all []engine.Stray) {
 	return all
 }
 
-type cutShort struct{ at int }
-
-func (cutShort) Error() string { return "an event cannot be worked into the state" }
+func (k *kept) folds(o *store.State, open opened, events []ledger.Event, rest func()) (n int, fault, err error) {
+	if err := k.opens(o, open); err != nil {
+		return 0, nil, err
+	}
+	var ids []string
+	for _, e := range events {
+		ids = append(append(ids, e.Subject), taken(e)...)
+	}
+	k.items(ids...)
+	for i, e := range events {
+		rest()
+		if err := k.take(e); err != nil {
+			if of := cmp.Or(k.stock.err, k.broke); of != nil {
+				return i, nil, of
+			}
+			if errors.Is(err, flat.ErrDamaged) {
+				return i, nil, err
+			}
+			return i, err, nil
+		}
+	}
+	return len(events), nil, nil
+}
 
 func (h *Pages) forwards(o *store.State, pace *pace, most int) (n int, err error) {
 	if h.stays(o) {
@@ -341,43 +364,34 @@ func (h *Pages) forwards(o *store.State, pace *pace, most int) (n int, err error
 	if err != nil || len(events) == 0 {
 		return 0, err
 	}
-	long := len(events) == most
-	k := newKept("", "")
-	if err := k.opens(o); err != nil {
-		return 0, err
-	}
-	var ids []string
-	for _, e := range events {
-		ids = append(append(ids, e.Subject), taken(e)...)
-	}
-	k.items(ids...)
-	for i, e := range events {
-		if long {
+	rest := func() {
+		if len(events) == most {
 			pace.rest()
 		}
-		if err := k.take(e); err != nil {
-			if of := cmp.Or(k.stock.err, k.broke); of != nil {
-				return i, of
-			}
-			if errors.Is(err, flat.ErrDamaged) {
-				return i, err
-			}
-			if i != 0 {
-				return i, cutShort{i}
-			}
-			head := o.StateHead
-			head.Stopped, head.Fault, head.Program, head.Made = e.Sequence, err.Error(), h.site.Version, true
-			return 0, o.Write(store.StateChange{StateHead: head})
-		}
 	}
-	change, err := k.changes(o)
+	open := sync.OnceValues(o.Held)
+	k := newKept("", "")
+	n, fault, err := k.folds(o, open, events, rest)
 	if err != nil {
 		return 0, err
 	}
-	if long {
-		pace.rest()
+	if fault != nil && n != 0 {
+		k = newKept("", "")
+		if _, again, err := k.folds(o, open, events[:n], rest); err != nil || again != nil {
+			return 0, cmp.Or(err, again)
+		}
 	}
-	return len(events), o.Write(change)
+	change := store.StateChange{StateHead: o.StateHead}
+	if n != 0 {
+		if change, err = k.changes(o); err != nil {
+			return 0, err
+		}
+	}
+	if fault != nil {
+		change.Stopped, change.Fault, change.Program, change.Made = events[n].Sequence, fault.Error(), h.site.Version, true
+	}
+	rest()
+	return n, o.Write(change)
 }
 
 func (h *Pages) stays(o *store.State) bool {
@@ -387,25 +401,18 @@ func (h *Pages) stays(o *store.State) bool {
 func (h *Pages) late(o *store.State) bool { return o.Remake || o.Sequence < o.Head && !h.stays(o) }
 
 func (h *Pages) forward(o *store.State, wait time.Duration, pace *pace, most int) (n int, err error) {
-	for {
-		n = 0
-		_, err := o.Forward(wait, func(o *store.State) (err error) {
-			n, err = h.forwards(o, pace, most)
-			return err
-		})
-		var short cutShort
-		switch {
-		case errors.As(err, &short):
-			most = short.at
-			continue
-		case errors.Is(err, flat.ErrDamaged):
-			return 0, o.MakeAgain()
-		case err != nil:
-			return n, err
-		}
-		h.site.folded(n)
-		return n, nil
+	_, err = o.Forward(wait, func(o *store.State) (err error) {
+		n, err = h.forwards(o, pace, most)
+		return err
+	})
+	if errors.Is(err, flat.ErrDamaged) {
+		return 0, o.MakeAgain()
 	}
+	if err != nil {
+		return n, err
+	}
+	h.site.folded(n)
+	return n, nil
 }
 
 func (k *kept) changes(o *store.State) (c store.StateChange, err error) {
@@ -620,7 +627,7 @@ func (h *Pages) count(ctx context.Context, of Works, b store.Behind, pace *pace)
 }
 
 func (k *kept) recounted(ctx context.Context, of Works, b store.Behind, pace *pace) (n numbers, err error) {
-	if err := k.opens(k.origin); err != nil {
+	if err := k.opens(k.origin, k.origin.Held); err != nil {
 		return n, err
 	}
 	crew, err := of.CrewOf(ctx, b.Factory)
