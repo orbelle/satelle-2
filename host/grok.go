@@ -99,7 +99,7 @@ var grokVerbs = map[string]string{"read_file": reading, "search_replace": editin
 var grok = adapter{
 	inWords: true,
 	markers: []string{"GROK_SESSION_ID"},
-	sets:    []string{"GROK_RESPECT_GITIGNORE=0"},
+	sets:    []string{"GROK_RESPECT_GITIGNORE=0", "GROK_LOGIN_ENV=false"},
 	levels:  []string{"low", "medium", "high", "xhigh", "max"},
 	install: "curl -fsSL https://x.ai/cli/install.sh | bash",
 	signIn:  "grok login",

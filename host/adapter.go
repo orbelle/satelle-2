@@ -331,10 +331,12 @@ func (s session) rules(edits []string, before, command string) (rules []string) 
 		}
 	}
 	for _, c := range s.commands {
-		rules = append(rules, command+"("+c+")", command+"("+c+" *)")
+		rules = append(rules, command+"("+calledAs(c)+")", command+"("+calledAs(c)+" *)")
 	}
 	return rules
 }
+
+func calledAs(script string) string { return "step-" + filepath.Base(script) }
 
 var recording sync.Mutex
 

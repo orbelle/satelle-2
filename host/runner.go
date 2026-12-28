@@ -564,8 +564,10 @@ func (f *Factory) session(ctx context.Context, a engine.Action) (_ setting, _ Ag
 	f.Book.View(func(applied engine.Applied, _ engine.State) {
 		made.proposes = applied.Sets[applied.Current].Actions.OrchestratorFirst()
 	})
+	var called []string
 	for _, name := range a.Commands {
 		made.commands = append(made.commands, scriptIn(s.substrate, name))
+		called = append(called, calledAs(name))
 	}
 	if a.Kind == engine.KindCold {
 		reads := false
@@ -623,7 +625,7 @@ func (f *Factory) session(ctx context.Context, a engine.Action) (_ setting, _ Ag
 		{"revision", a.Revision.ID},
 		{"changed files", strings.Join(paths, ", ")},
 		{"files that may be written", strings.Join(a.Writes, ", ")},
-		{"commands that may be run", strings.Join(made.commands, ", ")},
+		{"commands that may be run", strings.Join(called, ", ")},
 		{"items carried", strings.Join(carries, ", ")},
 	}
 	if len(made.reads) != 0 {

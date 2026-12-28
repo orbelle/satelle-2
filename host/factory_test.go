@@ -114,9 +114,17 @@ func TestApplyRefusesWhatIsNotThereAndWhatItDoesNotKnow(t *testing.T) {
 	if _, err := Check(w.Root); err != nil {
 		t.Fatalf("sound settings are refused: %v", err)
 	}
+	for _, name := range []string{"a/same", "b/same"} {
+		write(t, filepath.Join(w.Root, folder, "scripts", name), "#!/bin/sh\n")
+		must(t, os.Chmod(filepath.Join(w.Root, folder, "scripts", name), 0o755))
+	}
+	w.edit("workflows/delivery.toml", `"build", `, `"a/same", "b/same", `)
+	_, err := Check(w.Root)
+	holds(t, err, `step code names scripts "a/same" and "b/same", and an agent would call both step-same`)
+	w.edit("workflows/delivery.toml", `"a/same", "b/same", `, `"build", `)
 	must(t, os.Chmod(filepath.Join(w.Root, folder, "scripts/pr"), 0o644))
 	git(t, w.Root, "commit", "--quiet", "-am", "Break it")
-	_, err := w.Apply(t.Context(), Caller{Actor: ann}, Exception{})
+	_, err = w.Apply(t.Context(), Caller{Actor: ann}, Exception{})
 	holds(t, err, `script "pr", which is not executable`)
 }
 
