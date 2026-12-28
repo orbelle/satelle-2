@@ -115,7 +115,7 @@ var grok = adapter{
 		args := slices.Concat([]string{"--cwd", s.dir, "--session-id", s.id}, s.option("--model", s.model), s.option("--reasoning-effort", s.effort), []string{
 			"--output-format", "streaming-messages-json", "--permission-mode", s.mode("dontAsk", "dontAsk", "auto"),
 			"--no-subagents", "--no-memory", "--no-plan", "--disable-web-search", "--verbatim",
-			"--tools", strings.Join(tools, ","),
+			"--tools", strings.Join(tools, ","), "--deny", "MCPTool",
 		})
 		for _, rule := range s.rules([]string{"Edit", "Write"}, "./", "Bash") {
 			args = append(args, "--allow", rule)
