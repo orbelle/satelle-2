@@ -113,10 +113,7 @@ type counter struct {
 }
 
 func (s *Server) atCounter(ctx context.Context, factory int64, do func(c counter) error) error {
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		if err := lock(ctx, tx, factory); err != nil {
-			return err
-		}
+	return s.inTurn(ctx, factory, func(tx pgx.Tx) error {
 		c := counter{tx: tx, factory: factory}
 		if err := tx.QueryRow(ctx, "SELECT clock_timestamp()").Scan(&c.now); err != nil {
 			return err

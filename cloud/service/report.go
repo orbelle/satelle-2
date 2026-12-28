@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 const (
@@ -193,10 +194,47 @@ func (r *Report) TraceQueryStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQu
 
 func (r *Report) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, end pgx.TraceQueryEndData) {
 	began, _ := ctx.Value(statementKey{}).(time.Time)
-	one := use{statements: 1, rows: uint64(end.CommandTag.RowsAffected()), seconds: time.Since(began).Seconds()}
-	if end.Err != nil {
+	one := used(end.CommandTag, end.Err)
+	one.seconds = time.Since(began).Seconds()
+	r.uses(ctx, one)
+}
+
+func (r *Report) TraceBatchStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceBatchStartData) context.Context {
+	return context.WithValue(ctx, statementKey{}, &batch{began: time.Now()})
+}
+
+func (r *Report) TraceBatchQuery(ctx context.Context, _ *pgx.Conn, one pgx.TraceBatchQueryData) {
+	if b, ok := ctx.Value(statementKey{}).(*batch); ok {
+		b.use.add(used(one.CommandTag, one.Err))
+	}
+}
+
+func (r *Report) TraceBatchEnd(ctx context.Context, _ *pgx.Conn, end pgx.TraceBatchEndData) {
+	b, ok := ctx.Value(statementKey{}).(*batch)
+	if !ok {
+		return
+	}
+	if end.Err != nil && b.use.errors == 0 {
+		b.use.errors = 1
+	}
+	b.use.seconds = time.Since(b.began).Seconds()
+	r.uses(ctx, b.use)
+}
+
+type batch struct {
+	began time.Time
+	use   use
+}
+
+func used(tag pgconn.CommandTag, err error) use {
+	one := use{statements: 1, rows: uint64(tag.RowsAffected())}
+	if err != nil {
 		one.errors = 1
 	}
+	return one
+}
+
+func (r *Report) uses(ctx context.Context, one use) {
 	at, held := place{"none", KindService}, (*request)(nil)
 	if held, _ = ctx.Value(requestKey{}).(*request); held != nil && held.under == nil {
 		held.mu.Lock()

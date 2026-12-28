@@ -1,15 +1,18 @@
 package store_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/orbelle/satelle/v2/cloud"
@@ -268,7 +271,7 @@ func TestAC7MigrateTakesADatabaseOfTheReleaseBefore(t *testing.T) {
 	cloudtest.Hold(t, d.Owner, 1, events[:2])
 	server := d.Open(t, cloudtest.Ann, silent)
 	t.Cleanup(server.Close)
-	if at, err := server.Known(t.Context()); err != nil || at != 31 {
+	if at, err := server.Known(t.Context()); err != nil || at != 32 {
 		t.Fatalf("AC7: %d %v", at, err)
 	}
 	cloudtest.Hold(t, d.Hub, 1, events[2:3])
@@ -649,5 +652,143 @@ func TestAMachineThatDoesNotLeadIsNeverPrime(t *testing.T) {
 	s.beat(t, prime, true)
 	if s.beat(t, prime, false).Prime || s.beat(t, other, false).Prime {
 		t.Error("a machine that does not lead is named when none does")
+	}
+}
+
+func TestACallForThePrimeHoldsTheFactoryForAtMostThreeRoundTrips(t *testing.T) {
+	t.Parallel()
+	d := newDesk(t)
+	worker, box, gone := d.joined(t, d.ann.ID, cloud.ByPerson), d.box(t, d.ann.ID), d.joined(t, d.ann.ID, cloud.ByPerson)
+	for _, who := range []store.Machine{worker, box} {
+		d.beat(t, who, false)
+	}
+	d.removes(gone)
+	leads := func() {
+		d.beat(t, worker, true)
+		d.beat(t, box, true)
+		d.term = d.beat(t, d.prime, false).Term
+	}
+	n := 0
+	address, trips := cloudtest.Counted(t, d.Hub)
+	for name, c := range map[string]struct {
+		before func()
+		who    store.Machine
+		beat   func() cloud.Beat
+		shows  func(n cloud.Naming, err error) bool
+	}{
+		"a call that brings nothing": {leads, worker, func() cloud.Beat { return cloud.Beat{} }, func(n cloud.Naming, err error) bool { return err == nil && !n.Prime }},
+		"a new prime": {func() { leads(); d.lapse(t) }, worker, func() cloud.Beat { return cloud.Beat{} }, func(n cloud.Naming, err error) bool {
+			return err == nil && n.Prime && n.Term == d.term+1
+		}},
+		"a prime that brings everything": {func() {
+			leads()
+			n++
+			d.beat(t, worker, false)
+			d.with(t, d.prime, cloud.Beat{Term: d.term, Commands: true, Gives: []cloud.Lease{{Event: uint64(10 * n), Host: d.prime.Host}, {Event: uint64(10*n + 1), Host: worker.Host}}})
+			d.send(fmt.Sprintf("act_%d", n))
+			d.order(worker, fmt.Sprintf("run_%d", n))
+			must(t, d.command(worker, fmt.Sprintf("cmd_%d", n)))
+		}, d.prime, func() cloud.Beat {
+			held := d.with(t, d.prime, cloud.Beat{Term: d.term, Commands: true}).Leases
+			ms := minute.Milliseconds()
+			return cloud.Beat{Term: d.term, Grace: &ms, Acts: true, Commands: true, Holds: []cloud.Lease{{ID: held[len(held)-2].ID, Result: "done"}}, Ends: []int64{held[len(held)-1].ID},
+				Gives: []cloud.Lease{{Event: uint64(10*n + 2), Host: worker.Host}, {Event: uint64(10*n + 3), Host: worker.Host}}, Answers: []cloud.Answer{{ID: "run_0"}, {ID: "run_00"}}}
+		}, func(n cloud.Naming, err error) bool {
+			return err == nil && n.Prime && len(n.Leases) >= 3 && len(n.Acts) != 0 && len(n.Orders) != 0 && len(n.Commands) != 0
+		}},
+		"the end of a choice": {func() {
+			leads()
+			d.beat(t, box, false)
+			must(t, d.leads(t, d.prime, d.term, box.Host))
+			d.beat(t, box, true)
+		}, d.prime, func() cloud.Beat { return cloud.Beat{Term: d.term} }, func(n cloud.Naming, err error) bool {
+			return err == nil && n.Prime && !n.Yield && count(t, connect(t, d.Owner), "SELECT count(*) FROM cloud.hosts WHERE chosen") == 0
+		}},
+		"a machine that leaves":      {leads, d.prime, func() cloud.Beat { return cloud.Beat{Leaves: true} }, func(n cloud.Naming, err error) bool { return err == nil && !n.Prime }},
+		"a machine that was removed": {leads, gone, func() cloud.Beat { return cloud.Beat{} }, func(_ cloud.Naming, err error) bool { return errors.Is(err, cloud.ErrRemoved) }},
+	} {
+		hub, err := store.OpenHub(t.Context(), address, nil)
+		must(t, err)
+		for _, connection := range []string{"a new", "a known"} {
+			c.before()
+			b := c.beat()
+			trips.Take()
+			n, err := hub.Beat(t.Context(), c.who, "trial", b)
+			if !c.shows(n, err) {
+				t.Errorf("%s over %s connection is told %+v %v", name, connection, n, err)
+			}
+			if held := trips.Take(); len(held) != 1 || held[0] > 3 {
+				t.Errorf("%s over %s connection holds the factory for %v round trips", name, connection, held)
+			}
+		}
+		hub.Close()
+	}
+}
+
+type readRows struct{ atomic.Int64 }
+
+func (r *readRows) TraceQueryStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQueryStartData) context.Context {
+	return ctx
+}
+
+func (r *readRows) TraceQueryEnd(_ context.Context, _ *pgx.Conn, end pgx.TraceQueryEndData) {
+	r.Add(end.CommandTag.RowsAffected())
+}
+
+func (r *readRows) TraceBatchStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceBatchStartData) context.Context {
+	return ctx
+}
+
+func (r *readRows) TraceBatchQuery(_ context.Context, _ *pgx.Conn, one pgx.TraceBatchQueryData) {
+	r.Add(one.CommandTag.RowsAffected())
+}
+
+func (r *readRows) TraceBatchEnd(context.Context, *pgx.Conn, pgx.TraceBatchEndData) {}
+
+func TestMachinesThatLeftAddNoRowsToACall(t *testing.T) {
+	t.Parallel()
+	d := newDesk(t)
+	left := func(who store.Machine) {
+		d.with(t, who, cloud.Beat{Offer: json.RawMessage(`{"session":"2026-12-25T10:00:00Z"}`)})
+		d.unseen(t, 11*time.Minute, who)
+	}
+	first := d.box(t, d.ann.ID)
+	left(first)
+	var rows readRows
+	hub, err := store.OpenHub(t.Context(), d.Hub, &rows)
+	must(t, err)
+	t.Cleanup(hub.Close)
+	calls := func() (cloud.Naming, int64) {
+		t.Helper()
+		before := rows.Load()
+		n, err := hub.Beat(t.Context(), d.prime, "trial", cloud.Beat{Term: d.term})
+		must(t, err)
+		if !n.Others || len(n.Hosts) != 1 {
+			t.Errorf("it is told of %v, and that others left: %t", idsOf(n.Hosts), n.Others)
+		}
+		return n, rows.Load() - before
+	}
+	n, one := calls()
+	if !slices.Equal(idsOf(n.Left), []int64{first.Host}) {
+		t.Errorf("of the machine that left it is told %v", idsOf(n.Left))
+	}
+	cloudtest.Exec(t, d.Owner, fmt.Sprintf(`WITH made AS (INSERT INTO cloud.credentials (hash, account, machine, signed, factory)
+			SELECT sha256(i::text::bytea), account, machine, signed, factory FROM cloud.credentials, generate_series(1, 999) i WHERE id = %[1]d RETURNING id)
+		INSERT INTO cloud.hosts (factory, host, seen, serves, offer) SELECT h.factory, made.id, h.seen, h.serves, '{"session":"2026-12-25T09:00:00Z"}' FROM made, cloud.hosts h WHERE h.host = %[1]d`, first.Host))
+	n, thousand := calls()
+	if !slices.Equal(idsOf(n.Left), []int64{first.Host}) {
+		t.Errorf("of 1000 machines that left it is told %v", idsOf(n.Left))
+	}
+	if thousand > one+2 {
+		t.Errorf("a call reads %d rows beside one machine that left, and %d beside 1000", one, thousand)
+	}
+
+	works, asks := d.box(t, d.ann.ID), d.box(t, d.ann.ID)
+	d.beat(t, works, false)
+	d.works(works, 7)
+	d.order(asks, "run_a")
+	d.unseen(t, 11*time.Minute, works, asks)
+	if n, _ := calls(); !slices.Equal(idsOf(n.Left), []int64{first.Host, works.Host, asks.Host}) {
+		t.Errorf("of those that hold work or an order it is told %v", idsOf(n.Left))
 	}
 }

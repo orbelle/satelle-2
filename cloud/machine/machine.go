@@ -118,13 +118,35 @@ func New(s *service.Service, held *store.Hub, contents *blob.Store) http.Handler
 	of("GET "+cloud.HostsPath, func(_ http.ResponseWriter, r *http.Request, who store.Machine, factory string) (any, error) {
 		return held.Hosts(r.Context(), who, factory)
 	})
-	of("POST "+cloud.PrimePath, func(w http.ResponseWriter, r *http.Request, who store.Machine, factory string) (any, error) {
+	texts := make(chan []byte, 4)
+	signed("POST "+cloud.PrimePath, func(w http.ResponseWriter, r *http.Request, who store.Machine) error {
+		factory := r.URL.Query().Get("factory")
+		if err := may(who, factory); err != nil {
+			return err
+		}
 		var b cloud.Beat
 		if err := service.Read(w, r, small, &b); err != nil {
-			return nil, err
+			return err
 		}
 		b.AnswerAttachments = b.AnswerAttachments && contents != nil
-		return held.Beat(r.Context(), who, factory, b)
+		n, err := held.Beat(r.Context(), who, factory, b)
+		if err != nil {
+			return err
+		}
+		var text []byte
+		select {
+		case text = <-texts:
+		default:
+		}
+		if text, err = n.Append(text[:0]); err != nil {
+			return err
+		}
+		service.WriteText(w, http.StatusOK, text)
+		select {
+		case texts <- text:
+		default:
+		}
+		return nil
 	})
 	signed("GET "+cloud.NoticesPath, func(w http.ResponseWriter, r *http.Request, who store.Machine) error {
 		factory := r.URL.Query().Get("factory")

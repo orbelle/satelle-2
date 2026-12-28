@@ -2,6 +2,7 @@ package cloud_test
 
 import (
 	"encoding/json"
+	"errors"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -10,10 +11,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/ledger"
@@ -302,6 +305,47 @@ func TestAnActNamesAttachmentsOnlyWhereAPersonAddsThem(t *testing.T) {
 		a := away
 		if lacks(&a); a.Whole() {
 			t.Errorf("%+v takes an attachment away", a)
+		}
+	}
+}
+
+func TestTheAnswerToAMachineReadsBackAsItWasGiven(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2026, 12, 25, 10, 0, 0, 500, time.UTC)
+	one := cloud.Host{ID: 7, Machine: `a "b" <c> & é`, Signed: cloud.ByKey, ForWork: true, Seen: at, Prime: true, This: true, HandedBack: true, Aside: []cloud.Aside{{File: "<&>", Events: 2}}, Version: "v2 <&>",
+		Agents: []cloud.Agent{{Name: "scribe", State: cloud.AtLimit, Until: at}}, Principal: "ann", Gone: true, Serves: true, Does: "work", Chose: "lead", Manages: true, Attachments: true,
+		Offer: json.RawMessage(`{"items":2,"why":"<b> & \u003c é"}`)}
+	bare := cloud.Host{ID: 8, Seen: at}
+	full := cloud.Naming{Term: 3, Prime: true, Yield: true, Milliseconds: 9, Head: cloud.Head{Sequence: 4, Hash: "h"}, Hosts: []cloud.Host{one, bare}, Leases: []cloud.Lease{{ID: 1, Host: 7}},
+		Acts: []cloud.Act{{ID: "act_1"}}, Orders: []cloud.Order{{ID: "run_1"}}, Commands: []cloud.Command{{ID: "cmd_1"}}, Left: []cloud.Host{bare, one}, Others: true}
+	for _, given := range []any{one, full} {
+		for v, i := reflect.ValueOf(given), 0; i < v.NumField(); i++ {
+			if v.Type().Field(i).Tag.Get("json") != "-" && v.Field(i).IsZero() {
+				t.Errorf("%s of %s is not given here", v.Type().Field(i).Name, v.Type())
+			}
+		}
+	}
+	told := full
+	told.Told = map[int64][]byte{}
+	for _, h := range full.Hosts {
+		text, err := h.Told()
+		if err != nil {
+			t.Fatal(err)
+		}
+		told.Told[h.ID] = text
+	}
+	for name, n := range map[string]cloud.Naming{"every field": full, "texts that are kept": told, "no machine": {Hosts: []cloud.Host{}}} {
+		before, err := json.Marshal(n)
+		if err != nil {
+			t.Fatal(err)
+		}
+		now, err := n.Append([]byte("x"))
+		if err != nil || !json.Valid(now[1:]) {
+			t.Fatalf("%s: %v\n%s", name, err, now)
+		}
+		var want, got any
+		if err := errors.Join(json.Unmarshal(before, &want), json.Unmarshal(now[1:], &got)); err != nil || !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: a machine reads %v, and before it read %v: %v", name, got, want, err)
 		}
 	}
 }

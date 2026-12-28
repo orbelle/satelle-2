@@ -90,14 +90,14 @@ func (s *Server) EndClient(ctx context.Context, account, id int64) error {
 }
 
 func (s *Server) LetChange(ctx context.Context, account, client int64, factory string, yes bool) error {
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		a, err := s.access(ctx, tx, account, factory)
-		if err != nil {
-			return err
-		}
-		if err := lock(ctx, tx, a.id); err != nil {
-			return err
-		}
+	a, err := s.access(ctx, s.pool, account, factory)
+	if errors.Is(err, cloud.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	err = s.inTurn(ctx, a.id, func(tx pgx.Tx) error {
 		if _, err := s.access(ctx, tx, account, factory); err != nil {
 			return err
 		}
@@ -105,7 +105,7 @@ func (s *Server) LetChange(ctx context.Context, account, client int64, factory s
 		if !yes {
 			statement = "DELETE FROM cloud.client_factories l USING cloud.clients c WHERE l.client = c.id AND c.account = $1 AND c.id = $2 AND l.factory = $3"
 		}
-		_, err = tx.Exec(ctx, statement, account, client, a.id)
+		_, err := tx.Exec(ctx, statement, account, client, a.id)
 		return err
 	})
 	if errors.Is(err, cloud.ErrNotFound) {

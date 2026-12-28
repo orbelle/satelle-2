@@ -52,10 +52,15 @@ type pinned struct {
 	ends    func()
 }
 
+var scopes = sync.OnceValue(func() bool { return exec.Command("systemctl", "--user", "show-environment").Run() == nil })
+
 func pin(t *testing.T, folder, name string, processor int, settings ...string) *pinned {
 	t.Helper()
-	cmd := exec.Command("systemd-run", "--user", "--scope", "--quiet", "-p", "MemoryMax=1G", "-p", "MemorySwapMax=0",
-		"taskset", "-c", fmt.Sprint(processor), filepath.Join(folder, name), "serve", "--addr", "127.0.0.1:0")
+	line := []string{"taskset", "-c", fmt.Sprint(processor), filepath.Join(folder, name), "serve", "--addr", "127.0.0.1:0"}
+	if scopes() {
+		line = append([]string{"systemd-run", "--user", "--scope", "--quiet", "-p", "MemoryMax=1G", "-p", "MemorySwapMax=0"}, line...)
+	}
+	cmd := exec.Command(line[0], line[1:]...)
 	log := &heard{}
 	cmd.Env, cmd.Stdout, cmd.Stderr = append(os.Environ(), settings...), log, log
 	if err := cmd.Start(); err != nil {

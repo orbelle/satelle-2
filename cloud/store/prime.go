@@ -11,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/staff"
@@ -37,48 +38,109 @@ func fenced(err error) error {
 }
 
 type factory struct {
-	tx    pgx.Tx
-	id    int64
-	in    Access
-	does  string
-	who   Machine
-	now   time.Time
-	head  cloud.Head
-	term  uint64
-	prime int64
-	until time.Time
-	grace time.Time
+	tx      pgx.Tx
+	at      *place
+	out     *pgx.Batch
+	id      int64
+	of      reach
+	in      Access
+	does    string
+	removed bool
+	who     Machine
+	now     time.Time
+	head    cloud.Head
+	term    uint64
+	prime   int64
+	holder  int64
+	until   time.Time
+	grace   time.Time
+	seen    time.Time
+	all     []serving
+	away    *serving
+	rights  map[int64][]string
 }
 
-func held(ctx context.Context, tx pgx.Tx, who Machine, name string) (*factory, error) {
-	f := &factory{tx: tx, who: who}
-	var err error
-	if f.in, err = machineIn(ctx, tx, who.Account, name); err != nil {
-		return nil, err
+const holds = "SELECT pg_advisory_xact_lock($1)"
+
+var stands = `SELECT clock_timestamp(), coalesce(h.does, ''), h.removed IS NOT NULL, coalesce(e.sequence, 0), coalesce(e.hash, ''),
+	coalesce(p.term, 0), coalesce(p.host, 0), coalesce(p.until, 'epoch'), coalesce(l.grace, 'epoch'), coalesce(c.account, 0), ` + reachOf(calledMaker) + `
+	` + `FROM cloud.factories f LEFT JOIN cloud.described d ON d.factory = f.id LEFT JOIN cloud.hosts h ON h.factory = f.id AND h.host = $2
+	LEFT JOIN cloud.primes p ON p.factory = f.id LEFT JOIN cloud.hosts l ON l.factory = f.id AND l.host = p.host LEFT JOIN cloud.credentials c ON c.id = l.host AND l.removed IS NULL
+	LEFT JOIN LATERAL (SELECT sequence, hash FROM cloud.events WHERE factory = f.id ORDER BY sequence DESC LIMIT 1) e ON true WHERE f.id = $1`
+
+func (f *factory) begin(ctx context.Context, reads func(f *factory, in *pgx.Batch)) error {
+	f.out, f.rights = &pgx.Batch{}, map[int64][]string{}
+	in := &pgx.Batch{}
+	in.Queue(holds, f.id)
+	in.Queue(stands, f.id, f.who.Host).QueryRow(func(row pgx.Row) error {
+		var chose string
+		if err := row.Scan(&f.now, &chose, &f.removed, &f.head.Sequence, &f.head.Hash, &f.term, &f.prime, &f.until, &f.grace, &f.holder, &f.of); err != nil {
+			return missing(err)
+		}
+		a, ok := f.of.access(f.who.Account)
+		if !ok || len(a.Rights) == 0 {
+			return cloud.ErrNotFound
+		}
+		var err error
+		f.in, err = a.ofMachine(f.who.Account)
+		f.does = staff.Fits(chose, f.in.Rights)
+		return err
+	})
+	if reads != nil {
+		reads(f, in)
 	}
-	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", f.in.id); err != nil {
-		return nil, err
+	return f.tx.SendBatch(ctx, in).Close()
+}
+
+func (f *factory) send(ctx context.Context) error {
+	out := f.out
+	f.out = &pgx.Batch{}
+	return fenced(f.tx.SendBatch(ctx, out).Close())
+}
+
+func ready(ctx context.Context, conn *pgx.Conn) error {
+	if conn.Config().DefaultQueryExecMode != pgx.QueryExecModeCacheStatement {
+		return nil
 	}
-	if f.in, err = machineIn(ctx, tx, who.Account, name); err != nil {
-		return nil, err
+	for _, statement := range fixed {
+		if _, err := conn.Prepare(ctx, statement, statement); err != nil {
+			return err
+		}
 	}
-	f.id = f.in.id
-	var chose string
-	if err := tx.QueryRow(ctx, "SELECT coalesce((SELECT does FROM cloud.hosts WHERE factory = $1 AND host = $2), '')", f.id, who.Host).Scan(&chose); err != nil {
-		return nil, err
+	return nil
+}
+
+func (h *Hub) holding(ctx context.Context, who Machine, id int64, reads func(f *factory, in *pgx.Batch), do func(f *factory) error) error {
+	at, err := h.turns.take(ctx, id)
+	if err != nil {
+		return err
 	}
-	f.does = staff.Fits(chose, f.in.Rights)
-	if err := tx.QueryRow(ctx, "SELECT clock_timestamp()").Scan(&f.now); err != nil {
-		return nil, err
+	defer at.leave()
+	return h.pool.AcquireFunc(ctx, func(conn *pgxpool.Conn) error {
+		if err := ready(ctx, conn.Conn()); err != nil {
+			return err
+		}
+		return pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
+			f := &factory{tx: tx, at: at, id: id, who: who}
+			if err := f.begin(ctx, reads); err != nil {
+				return err
+			}
+			return do(f)
+		})
+	})
+}
+
+func (h *Hub) inside(ctx context.Context, who Machine, name string, reads func(f *factory, in *pgx.Batch), do func(f *factory) error) error {
+	in, err := machineIn(ctx, h.pool, who.Account, name)
+	if err != nil {
+		return err
 	}
-	if f.head, err = headOf(ctx, tx, f.id); err != nil {
-		return nil, err
-	}
-	err = tx.QueryRow(ctx, "SELECT term, coalesce(host, 0), until FROM cloud.primes WHERE factory = $1", f.id).Scan(&f.term, &f.prime, &f.until)
-	if errors.Is(err, pgx.ErrNoRows) {
-		err = nil
-	}
-	return f, err
+	return h.holding(ctx, who, in.id, reads, func(f *factory) error {
+		if f.removed {
+			return cloud.ErrRemoved
+		}
+		return do(f)
+	})
 }
 
 func joinedStill(ctx context.Context, q querier, factory, host int64) error {
@@ -90,96 +152,108 @@ func joinedStill(ctx context.Context, q querier, factory, host int64) error {
 	return err
 }
 
-func heldStill(ctx context.Context, tx pgx.Tx, who Machine, name string) (*factory, error) {
-	f, err := held(ctx, tx, who, name)
-	if err != nil {
-		return nil, err
-	}
-	return f, joinedStill(ctx, tx, f.id, who.Host)
-}
-
 func (f *factory) valid() bool { return f.prime != 0 && f.until.After(f.now) }
 
-func (f *factory) spare(ctx context.Context, grace *int64) error {
-	if f.prime == 0 || f.valid() && grace == nil {
-		return nil
-	}
-	var seen time.Time
-	err := f.tx.QueryRow(ctx, "SELECT coalesce(max(seen), 'epoch'), coalesce(max(grace) FILTER (WHERE host = $2), 'epoch') FROM cloud.hosts WHERE factory = $1",
-		f.id, f.prime).Scan(&seen, &f.grace)
-	if err != nil || grace == nil || *grace <= 0 || f.prime == f.who.Host ||
-		f.now.Sub(seen) <= Lease/3 || !seen.Before(f.until) && !seen.Before(f.grace) {
-		return err
+const (
+	giveGrace   = "UPDATE cloud.hosts SET grace = $3 WHERE factory = $1 AND host = $2"
+	endPrime    = "UPDATE cloud.primes SET host = NULL, until = $2 WHERE factory = $1"
+	endChoice   = "UPDATE cloud.hosts SET chosen = false WHERE factory = $1 AND chosen"
+	namePrime   = `INSERT INTO cloud.primes (factory, term, host, until) VALUES ($1, $2, $3, $4) ON CONFLICT (factory) DO UPDATE SET term = excluded.term, host = excluded.host, until = excluded.until`
+	keepLeases  = `WITH kept AS (UPDATE cloud.leases SET until = greatest(until, $2) WHERE factory = $1) UPDATE cloud.hosts SET grace = NULL WHERE factory = $1 AND grace IS NOT NULL`
+	renewLease  = "UPDATE cloud.leases SET until = $1, result = CASE WHEN result = '' THEN $2 ELSE result END WHERE factory = $3 AND id = $4 AND host = $5"
+	leaveLeases = "UPDATE cloud.leases SET until = $1 WHERE factory = $2 AND host = $3 AND NOT id = ANY($4)"
+	endLeases   = "DELETE FROM cloud.leases WHERE factory = $1 AND id = ANY($2)"
+	giveLease   = `INSERT INTO cloud.leases (factory, event, turn, host, until) SELECT factory, $2, $3, host, CASE WHEN serves > $5 THEN $6 ELSE $5 END
+		FROM cloud.hosts WHERE factory = $1 AND host = $4 AND host = ANY($7) ON CONFLICT DO NOTHING`
+	readLeases = "SELECT id, event, turn, host, until, result FROM cloud.leases WHERE factory = $1 AND (host = $2 OR $3) ORDER BY id"
+)
+
+var fixed = []string{giveGrace, endPrime, endChoice, namePrime, keepLeases, renewLease, leaveLeases, endLeases, giveLease, readLeases, handActs, answerOrder, readOrders, handCommands}
+
+func (f *factory) spare(grace *int64) {
+	if grace == nil || *grace <= 0 || f.prime == 0 || f.prime == f.who.Host ||
+		f.now.Sub(f.seen) <= Lease/3 || !f.seen.Before(f.until) && !f.seen.Before(f.grace) {
+		return
 	}
 	f.grace = f.now.Add(time.Duration(*grace) * time.Millisecond)
-	_, err = f.tx.Exec(ctx, "UPDATE cloud.hosts SET grace = $3 WHERE factory = $1 AND host = $2", f.id, f.prime, f.grace)
-	return err
+	f.out.Queue(giveGrace, f.id, f.prime, f.grace)
 }
 
 func (f *factory) spared() bool { return f.prime != 0 && !f.valid() && f.grace.After(f.now) }
 
-func (f *factory) name(ctx context.Context, back bool) (uint64, error) {
-	rise := 1
-	if f.valid() && f.prime == f.who.Host {
-		rise = 0
+func (f *factory) name(back bool) {
+	again := f.valid() && f.prime == f.who.Host
+	if !again {
+		f.term++
 	}
 	f.prime, f.until = f.who.Host, f.now.Add(Lease)
-	err := f.tx.QueryRow(ctx, `INSERT INTO cloud.primes AS p (factory, term, host, until) VALUES ($1, 1, $2, $3) ON CONFLICT (factory) DO UPDATE
-		SET term = p.term + $4, host = $2, until = $3 RETURNING term`, f.id, f.prime, f.until, rise).Scan(&f.term)
-	if err == nil && (rise == 1 || back) {
-		_, err = f.tx.Exec(ctx, `WITH kept AS (UPDATE cloud.leases SET until = greatest(until, $2) WHERE factory = $1)
-			UPDATE cloud.hosts SET grace = NULL WHERE factory = $1 AND grace IS NOT NULL`, f.id, f.until)
+	f.out.Queue(namePrime, f.id, int64(f.term), f.prime, f.until)
+	if !again || back {
+		f.out.Queue(keepLeases, f.id, f.until)
 	}
-	return f.term, fenced(err)
 }
 
-func (f *factory) release(ctx context.Context) error {
+func (f *factory) release() {
 	f.prime = 0
-	_, err := f.tx.Exec(ctx, "UPDATE cloud.primes SET host = NULL, until = $2 WHERE factory = $1", f.id, f.now)
-	return err
+	f.out.Queue(endPrime, f.id, f.now)
 }
 
-func (f *factory) lease(ctx context.Context, b cloud.Beat, leads bool, takers []int64) (leases []cloud.Lease, err error) {
-	batch := &pgx.Batch{}
+func (f *factory) lease(b cloud.Beat, leads bool, takers []int64, leases *[]cloud.Lease) {
 	kept := []int64{}
 	for _, l := range b.Holds {
 		kept = append(kept, l.ID)
-		batch.Queue("UPDATE cloud.leases SET until = $1, result = CASE WHEN result = '' THEN $2 ELSE result END WHERE factory = $3 AND id = $4 AND host = $5",
-			f.now.Add(Lease), l.Result, f.id, l.ID, f.who.Host)
+		f.out.Queue(renewLease, f.now.Add(Lease), l.Result, f.id, l.ID, f.who.Host)
 	}
 	if b.Leaves {
-		batch.Queue("UPDATE cloud.leases SET until = $1 WHERE factory = $2 AND host = $3 AND NOT id = ANY($4)", f.now, f.id, f.who.Host, kept)
+		f.out.Queue(leaveLeases, f.now, f.id, f.who.Host, kept)
 	}
 	if leads {
-		batch.Queue("DELETE FROM cloud.leases WHERE factory = $1 AND id = ANY($2)", f.id, slices.Concat([]int64{}, b.Ends))
+		if len(b.Ends) != 0 {
+			f.out.Queue(endLeases, f.id, b.Ends)
+		}
 		for _, l := range b.Gives {
-			batch.Queue(`INSERT INTO cloud.leases (factory, event, turn, host, until) SELECT factory, $2, $3, host, CASE WHEN serves > $5 THEN $6 ELSE $5 END
-				FROM cloud.hosts WHERE factory = $1 AND host = $4 AND host = ANY($7) ON CONFLICT DO NOTHING`, f.id, int64(l.Event), l.Turn, l.Host, f.now, f.now.Add(Lease), takers)
+			f.out.Queue(giveLease, f.id, int64(l.Event), l.Turn, l.Host, f.now, f.now.Add(Lease), takers)
 		}
 	}
-	if err := f.tx.SendBatch(ctx, batch).Close(); err != nil {
-		return nil, err
-	}
-	rows, err := f.tx.Query(ctx, "SELECT id, event, turn, host, until, result FROM cloud.leases WHERE factory = $1 AND (host = $2 OR $3) ORDER BY id", f.id, f.who.Host, leads)
-	if err != nil {
-		return nil, err
-	}
-	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (l cloud.Lease, err error) {
-		var until time.Time
-		err = row.Scan(&l.ID, &l.Event, &l.Turn, &l.Host, &until, &l.Result)
-		l.Milliseconds = until.Sub(f.now).Milliseconds()
-		return l, err
+	f.out.Queue(readLeases, f.id, f.who.Host, leads).Query(func(rows pgx.Rows) (err error) {
+		*leases, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (l cloud.Lease, err error) {
+			var until time.Time
+			err = row.Scan(&l.ID, &l.Event, &l.Turn, &l.Host, &until, &l.Result)
+			l.Milliseconds = until.Sub(f.now).Milliseconds()
+			return l, err
+		})
+		return err
 	})
 }
 
 type serving struct {
 	cloud.Host
-	serves time.Time
-	left   bool
-	chosen bool
+	serves  time.Time
+	account int64
+	chose   string
+	left    bool
+	chosen  bool
 }
 
-func (s serving) before(o serving) bool {
+func (s *serving) may(rights []string) {
+	s.Does, s.Manages = staff.Fits(s.chose, rights), slices.Contains(rights, staff.Manage)
+	if chose := cmp.Or(s.chose, staff.Lead); chose != s.Does {
+		s.Chose = chose
+	}
+}
+
+func (f *factory) rightsOf(account int64) []string {
+	rights, known := f.rights[account]
+	if !known {
+		if in, ok := f.of.access(account); ok {
+			rights = in.Rights
+		}
+		f.rights[account] = rights
+	}
+	return rights
+}
+
+func (s *serving) before(o *serving) bool {
 	if s.chosen != o.chosen {
 		return s.chosen
 	}
@@ -189,83 +263,114 @@ func (s serving) before(o serving) bool {
 	return s.Signed != cloud.ByDevice && o.Signed == cloud.ByDevice
 }
 
-func (f *factory) choice(ctx context.Context, all []serving) error {
+func (f *factory) choice() {
+	all := f.all
+	if f.away != nil {
+		all = append(slices.Clone(all), *f.away)
+	}
 	i := slices.IndexFunc(all, func(s serving) bool { return s.chosen })
 	if i < 0 {
-		return nil
+		return
 	}
-	s := &all[i]
-	if s.Leads() && !s.HandedBack && (s.serves.After(f.now) || f.spared() && s.ID == f.prime) {
-		return nil
+	if s := all[i]; s.Leads() && !s.HandedBack && (s.serves.After(f.now) || f.spared() && s.ID == f.prime) {
+		return
 	}
-	s.chosen = false
-	_, err := f.tx.Exec(ctx, "UPDATE cloud.hosts SET chosen = false WHERE factory = $1 AND chosen", f.id)
-	return err
+	for i := range f.all {
+		f.all[i].chosen = false
+	}
+	f.out.Queue(endChoice, f.id)
 }
 
-func (f *factory) beat(ctx context.Context, b cloud.Beat) (n cloud.Naming, err error) {
-	serves := f.now.Add(Lease)
-	if b.Leaves {
-		serves = f.now
-	}
+const (
+	lastSeen = "SELECT coalesce(max(seen), 'epoch') FROM cloud.hosts WHERE factory = $1"
+	serves   = `WITH t AS MATERIALIZED (SELECT clock_timestamp() AS at)
+		INSERT INTO cloud.hosts (factory, host, seen, serves, aside, offer, version, agents, attachments, commands)
+		SELECT $1::bigint, $2::bigint, at, at + $3::interval, $4::jsonb, $5::jsonb, $6::text, $7::jsonb, $8::boolean, $9::boolean FROM t
+		ON CONFLICT (factory, host) DO UPDATE SET seen = excluded.seen, serves = excluded.serves, aside = excluded.aside, offer = excluded.offer, version = excluded.version,
+			agents = excluded.agents, attachments = excluded.attachments, commands = excluded.commands RETURNING seen`
+)
+
+func beats(b cloud.Beat) (func(f *factory, in *pgx.Batch), error) {
 	aside, err := json.Marshal(slices.Concat([]cloud.Aside{}, b.Aside))
 	if err != nil {
-		return n, err
+		return nil, err
 	}
 	agents, err := json.Marshal(b.Agents)
 	if err != nil {
-		return n, err
+		return nil, err
 	}
-	if err := f.spare(ctx, b.Grace); err != nil {
-		return n, err
+	life := Lease
+	if b.Leaves {
+		life = 0
 	}
-	offer := cmp.Or(string(b.Offer), "null")
-	if _, err := f.tx.Exec(ctx, `INSERT INTO cloud.hosts (factory, host, seen, serves, aside, offer, version, agents, attachments, commands) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-		ON CONFLICT (factory, host) DO UPDATE SET seen = $3, serves = $4, aside = $5, offer = $6, version = $7, agents = $8, attachments = $9, commands = $10`,
-		f.id, f.who.Host, f.now, serves, string(aside), offer, b.Version, string(agents), b.AnswerAttachments, b.Commands); err != nil {
-		return n, err
+	return func(f *factory, in *pgx.Batch) {
+		if b.Grace != nil {
+			in.Queue(lastSeen, f.id).QueryRow(func(row pgx.Row) error { return row.Scan(&f.seen) })
+		}
+		in.Queue(serves, f.id, f.who.Host, life, string(aside), cmp.Or(string(b.Offer), "null"), b.Version, string(agents), b.AnswerAttachments, b.Commands).
+			QueryRow(func(row pgx.Row) error { return row.Scan(&f.now) })
+		hosts, sums := []int64{}, []string{}
+		for host, t := range f.at.told {
+			hosts, sums = append(hosts, host), append(sums, t.sum)
+		}
+		in.Queue(present, f.id, f.who.Host, forgotten, Lease, hosts, sums).Query(func(rows pgx.Rows) error {
+			now := make(map[int64]told, len(f.at.told)+1)
+			f.all = make([]serving, 0, len(f.at.told)+1)
+			err := eachServing(rows, f.who.Host, f.at.told, func(s serving, t told) {
+				s.may(f.rightsOf(s.account))
+				f.all, now[s.ID] = append(f.all, s), t
+			})
+			if err == nil {
+				f.at.told = now
+			}
+			return err
+		})
+		in.Queue(others, f.id, f.who.Host, forgotten).Query(func(rows pgx.Rows) error {
+			s, err := pgx.CollectOneRow(rows, func(row pgx.CollectableRow) (s serving, err error) {
+				err = row.Scan(&s.ID, &s.account, &s.chose, &s.HandedBack, &s.serves, &s.chosen)
+				return s, err
+			})
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil
+			}
+			s.may(f.rightsOf(s.account))
+			f.away = &s
+			return err
+		})
+	}, nil
+}
+
+func (f *factory) beat(ctx context.Context, b cloud.Beat) (n cloud.Naming, err error) {
+	f.spare(b.Grace)
+	if f.prime != 0 && f.holder != 0 && !slices.Contains(f.rightsOf(f.holder), staff.Manage) {
+		f.release()
 	}
-	all, err := list(ctx, f.tx, f.id, f.who.Host)
-	if err != nil {
-		return n, err
-	}
-	if slices.ContainsFunc(all, func(s serving) bool { return s.ID == f.prime && !s.Manages }) {
-		if err := f.release(ctx); err != nil {
-			return n, err
+	f.choice()
+	all, left := make([]*serving, 0, len(f.all)), []*serving(nil)
+	for i := range f.all {
+		switch s := &f.all[i]; {
+		case s.left:
+			left = append(left, s)
+		case b.Duties || s.This || s.TakesAny() && s.Manages:
+			all = append(all, s)
 		}
 	}
-	if err := f.choice(ctx, all); err != nil {
-		return n, err
-	}
-	var left []cloud.Host
-	for _, s := range all {
-		if s.left {
-			left = append(left, s.Host)
-		}
-	}
-	all = staying(all)
-	if !b.Duties {
-		all = slices.DeleteFunc(all, func(s serving) bool { return !s.This && (!s.TakesAny() || !s.Manages) })
-	}
-	me := all[slices.IndexFunc(all, func(s serving) bool { return s.This })]
-	better := slices.ContainsFunc(all, func(s serving) bool { return s.Leads() && s.serves.After(f.now) && s.before(me) })
+	me := all[slices.IndexFunc(all, func(s *serving) bool { return s.This })]
+	better := slices.ContainsFunc(all, func(s *serving) bool { return s.Leads() && s.serves.After(f.now) && s.before(me) })
 	mine := f.valid() && f.prime == f.who.Host
 	switch {
 	case b.Leaves:
 		if f.prime == f.who.Host {
-			err = f.release(ctx)
+			f.release()
 		}
 	case f.spared():
 		if f.prime == f.who.Host {
-			_, err = f.name(ctx, b.Grace != nil)
+			f.name(b.Grace != nil)
 		}
 	case better || !me.Leads():
 		n.Yield = mine
 	case mine || !f.valid():
-		_, err = f.name(ctx, b.Grace != nil)
-	}
-	if err != nil {
-		return n, err
+		f.name(b.Grace != nil)
 	}
 	takers := []int64{}
 	n.Term, n.Head = f.term, f.head
@@ -273,44 +378,57 @@ func (f *factory) beat(ctx context.Context, b cloud.Beat) (n cloud.Naming, err e
 	if n.Prime = f.valid() && f.prime == f.who.Host; n.Prime {
 		n.Milliseconds = f.until.Sub(f.now).Milliseconds()
 	}
+	last, heard := time.Time{}, int64(0)
+	hears := func(s *serving) {
+		if at := f.at.told[s.ID].heard; at.After(last) {
+			last, heard = at, s.ID
+		}
+	}
+	n.Told = make(map[int64][]byte, len(all))
+	n.Hosts = make([]cloud.Host, 0, len(all))
 	for _, s := range all {
 		s.Prime = f.valid() && s.ID == f.prime
-		n.Hosts = append(n.Hosts, s.Host)
+		n.Hosts, n.Told[s.ID] = append(n.Hosts, s.Host), f.at.told[s.ID].text
 		if !s.TakesNone() {
 			takers = append(takers, s.ID)
 		}
+		hears(s)
 	}
 	leads := n.Prime && !n.Yield && b.Term == f.term
-	if n.Leases, err = f.lease(ctx, b, leads, takers); err == nil && leads && b.Acts {
-		n.Acts, err = f.acts(ctx, b)
+	f.lease(b, leads, takers, &n.Leases)
+	if leads && b.Acts {
+		f.acts(b, &n.Acts)
 	}
-	if err == nil && leads {
-		n.Orders, err = f.orders(ctx, b.Answers)
-	}
-	if err == nil && leads && b.Commands {
-		n.Commands, err = f.commands(ctx)
-	}
-	n.Others = len(left) != 0
-	last, heard := time.Time{}, int64(0)
-	for _, h := range slices.Concat(n.Hosts, left) {
-		if at := h.SessionHeard(); at.After(last) {
-			last, heard = at, h.ID
+	if leads {
+		if err := f.orders(b.Answers, &n.Orders); err != nil {
+			return n, err
 		}
 	}
-	for _, h := range left {
-		if h.ID == heard || slices.ContainsFunc(n.Leases, func(l cloud.Lease) bool { return l.Host == h.ID }) || slices.ContainsFunc(n.Orders, func(o cloud.Order) bool { return o.Host == h.ID }) {
-			n.Left = append(n.Left, h)
+	if leads && b.Commands {
+		f.commands(&n.Commands)
+	}
+	if err := f.send(ctx); err != nil {
+		return n, err
+	}
+	n.Others = f.away != nil
+	for _, s := range left {
+		hears(s)
+	}
+	for _, s := range left {
+		if s.ID == heard || slices.ContainsFunc(n.Leases, func(l cloud.Lease) bool { return l.Host == s.ID }) || slices.ContainsFunc(n.Orders, func(o cloud.Order) bool { return o.Host == s.ID }) {
+			n.Left, n.Told[s.ID] = append(n.Left, s.Host), f.at.told[s.ID].text
 		}
 	}
-	return n, err
+	return n, nil
 }
 
 func (h *Hub) Beat(ctx context.Context, who Machine, name string, b cloud.Beat) (n cloud.Naming, err error) {
-	err = pgx.BeginFunc(ctx, h.pool, func(tx pgx.Tx) error {
-		f, err := heldStill(ctx, tx, who, name)
-		if err == nil {
-			n, err = f.beat(ctx, b)
-		}
+	reads, err := beats(b)
+	if err != nil {
+		return n, err
+	}
+	err = h.inside(ctx, who, name, reads, func(f *factory) error {
+		n, err = f.beat(ctx, b)
 		return err
 	})
 	if err == nil {
@@ -338,15 +456,11 @@ func (h *Hub) HandBack(ctx context.Context, who Machine, name string) ([]cloud.H
 }
 
 func (h *Hub) Lead(ctx context.Context, who Machine, name string, l cloud.Lead) (found []cloud.Host, err error) {
-	err = pgx.BeginFunc(ctx, h.pool, func(tx pgx.Tx) error {
-		f, err := heldStill(ctx, tx, who, name)
-		if err != nil {
-			return err
-		}
+	err = h.inside(ctx, who, name, nil, func(f *factory) error {
 		if !f.in.May(staff.Needs(staff.Lead)) || !f.valid() || f.prime != who.Host || f.term != l.Term {
 			return ErrNotPrime
 		}
-		if found, err = hosts(ctx, tx, f.id, who.Host); err != nil {
+		if found, err = hosts(ctx, f.tx, f.id, who.Host); err != nil {
 			return err
 		}
 		called := cloud.NameOf(found, l.Host)
@@ -361,7 +475,7 @@ func (h *Hub) Lead(ctx context.Context, who Machine, name string, l cloud.Lead) 
 		case !found[i].Serves:
 			return cloud.Refuse(http.StatusConflict, "%s does not serve now", called)
 		}
-		_, err = tx.Exec(ctx, "UPDATE cloud.hosts SET chosen = (host = $2) WHERE factory = $1 AND (chosen OR host = $2)", f.id, l.Host)
+		_, err := f.tx.Exec(ctx, "UPDATE cloud.hosts SET chosen = (host = $2) WHERE factory = $1 AND (chosen OR host = $2)", f.id, l.Host)
 		return err
 	})
 	if err == nil {
@@ -382,42 +496,79 @@ func (h *Hub) Hosts(ctx context.Context, who Machine, name string) ([]cloud.Host
 }
 
 func hosts(ctx context.Context, q querier, id, this int64) ([]cloud.Host, error) {
-	all, err := list(ctx, q, id, this)
-	found := []cloud.Host{}
-	for _, s := range staying(all) {
-		found = append(found, s.Host)
-	}
-	return found, err
-}
-
-func staying(all []serving) []serving {
-	return slices.DeleteFunc(all, func(s serving) bool { return s.left })
-}
-
-func list(ctx context.Context, q querier, id, this int64) ([]serving, error) {
-	rows, err := q.Query(ctx, `SELECT h.host, c.machine, c.signed, h.seen, h.serves, h.handed, h.aside, h.offer, h.serves > clock_timestamp(), coalesce(p.host = h.host AND p.until > clock_timestamp(), false),
-		h.version, h.agents, h.seen < clock_timestamp() - $2::interval,
-		h.host <> $4 AND h.seen < clock_timestamp() - $3::interval AND `+forWork+`, `+forWork+`, `+signedInBy+`, c.account, h.does, h.attachments,
-		(SELECT `+reachOf(calledMaker)+` FROM cloud.factories f LEFT JOIN cloud.described d ON d.factory = f.id WHERE f.id = $1), h.chosen
-		FROM cloud.hosts h JOIN cloud.credentials c ON c.id = h.host LEFT JOIN cloud.primes p ON p.factory = h.factory
-		WHERE h.factory = $1 AND h.removed IS NULL ORDER BY h.host`, id, Lease, forgotten, this)
+	rows, err := q.Query(ctx, staying, id, this, forgotten, Lease, nil, nil)
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (s serving, err error) {
-		var account int64
-		var chose string
-		var of reach
-		err = row.Scan(&s.ID, &s.Machine, &s.Signed, &s.Seen, &s.serves, &s.HandedBack, &s.Aside, &s.Offer, &s.Serves, &s.Prime, &s.Version, &s.Agents, &s.Gone, &s.left, &s.ForWork, &s.Principal, &account, &chose, &s.Attachments, &of, &s.chosen)
-		var rights []string
-		if in, ok := of.access(account); ok {
-			rights = in.Rights
+	found := []cloud.Host{}
+	var of reach
+	err = eachServing(rows, this, nil, func(s serving, _ told) {
+		in, _ := of.access(s.account)
+		s.may(in.Rights)
+		found = append(found, s.Host)
+	}, &of)
+	return found, err
+}
+
+const (
+	hasLeft = "(c.id <> $2 AND h.seen < clock_timestamp() - $3::interval AND " + forWork + ")"
+
+	others = `SELECT h.host, c.account, h.does, h.handed, h.serves, h.chosen FROM cloud.hosts h JOIN cloud.credentials c ON c.id = h.host
+		WHERE h.factory = $1 AND h.removed IS NULL AND ` + hasLeft + ` ORDER BY h.chosen DESC LIMIT 1`
+	working   = "SELECT host FROM cloud.leases WHERE factory = $1"
+	asking    = "SELECT (asked->>'host')::bigint FROM cloud.orders WHERE factory = $1 AND command IS NULL AND answer IS NULL AND until > clock_timestamp()"
+	lastHeard = `SELECT h.host FROM cloud.hosts h JOIN cloud.credentials c ON c.id = h.host WHERE h.factory = $1 AND h.removed IS NULL
+		AND offer->>'session' ~ '^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,9})?Z$' AND ` + hasLeft + ` ORDER BY rtrim(offer->>'session', 'Z') COLLATE "C" DESC, c.id LIMIT 1`
+)
+
+var (
+	present = machinesWhere("", "(NOT "+hasLeft+" OR c.id IN ("+working+") OR c.id IN ("+asking+") OR c.id = ("+lastHeard+"))")
+	staying = machinesWhere(", (SELECT "+reachOf(calledMaker)+" FROM cloud.factories f LEFT JOIN cloud.described d ON d.factory = f.id WHERE f.id = $1)", "NOT "+hasLeft)
+)
+
+func machinesWhere(more, which string) string {
+	return `SELECT h.host, c.machine, c.signed, h.seen, h.serves, h.handed, h.serves > clock_timestamp(), coalesce(p.host = h.host AND p.until > clock_timestamp(), false),
+		h.seen < clock_timestamp() - $4::interval, ` + hasLeft + `, ` + forWork + `, ` + signedInBy + `, c.account, h.does, h.attachments, h.chosen, CASE WHEN n.new THEN s.sum END,
+		CASE WHEN n.new THEN h.version END, CASE WHEN n.new THEN h.aside::text END, CASE WHEN n.new THEN h.agents::text END, CASE WHEN n.new THEN h.offer::text END` + more + `
+		FROM cloud.hosts h JOIN cloud.credentials c ON c.id = h.host LEFT JOIN cloud.primes p ON p.factory = h.factory
+		LEFT JOIN unnest($5::bigint[], $6::text[]) k (host, sum) ON k.host = h.host
+		CROSS JOIN LATERAL (SELECT md5(concat_ws(' ', h.aside, h.agents, h.offer, h.version)) AS sum OFFSET 0) s
+		CROSS JOIN LATERAL (SELECT k.sum IS DISTINCT FROM s.sum AS new) n
+		WHERE h.factory = $1 AND h.removed IS NULL AND ` + which + ` ORDER BY c.id`
+}
+
+type told struct {
+	sum     string
+	version string
+	aside   []cloud.Aside
+	agents  []cloud.Agent
+	offer   json.RawMessage
+	heard   time.Time
+	text    []byte
+}
+
+func eachServing(rows pgx.Rows, this int64, known map[int64]told, each func(s serving, t told), more ...any) error {
+	var row serving
+	var sum, version *string
+	var aside, agents, offer []byte
+	_, err := pgx.ForEachRow(rows, append([]any{&row.ID, &row.Machine, &row.Signed, &row.Seen, &row.serves, &row.HandedBack, &row.Serves, &row.Prime, &row.Gone, &row.left, &row.ForWork, &row.Principal, &row.account, &row.chose, &row.Attachments, &row.chosen,
+		&sum, &version, &aside, &agents, &offer}, more...), func() (err error) {
+		s, t := row, known[row.ID]
+		if sum != nil {
+			t = told{sum: *sum, version: *version, offer: offer}
+			if err := errors.Join(json.Unmarshal(aside, &t.aside), json.Unmarshal(agents, &t.agents)); err != nil {
+				return err
+			}
 		}
-		s.Does, s.Manages = staff.Fits(chose, rights), slices.Contains(rights, staff.Manage)
-		if chose = cmp.Or(chose, staff.Lead); chose != s.Does {
-			s.Chose = chose
+		s.This, s.Version, s.Aside, s.Agents, s.Offer = s.ID == this, t.version, t.aside, t.agents, t.offer
+		if sum != nil {
+			t.heard = s.SessionHeard()
+			if t.text, err = s.Told(); err != nil {
+				return err
+			}
 		}
-		s.This = s.ID == this
-		return s, err
+		each(s, t)
+		return nil
 	})
+	return err
 }

@@ -19,23 +19,19 @@ func (h *Hub) Order(ctx context.Context, who Machine, name string, o cloud.Order
 	if err != nil {
 		return a, err
 	}
-	err = pgx.BeginFunc(ctx, h.pool, func(tx pgx.Tx) error {
-		f, err := heldStill(ctx, tx, who, name)
-		if err != nil {
-			return err
-		}
+	err = h.inside(ctx, who, name, nil, func(f *factory) error {
 		if f.does == staff.Watch {
 			return cloud.Refuse(http.StatusForbidden, "this machine only watches the factory, and gives no order")
 		}
 		if err := f.runOut(ctx); err != nil {
 			return err
 		}
-		err = tx.QueryRow(ctx, "DELETE FROM cloud.orders WHERE factory = $1 AND id = $2 AND command IS NULL AND answer IS NOT NULL RETURNING answer", f.id, o.ID).Scan(&a)
+		err := f.tx.QueryRow(ctx, "DELETE FROM cloud.orders WHERE factory = $1 AND id = $2 AND command IS NULL AND answer IS NOT NULL RETURNING answer", f.id, o.ID).Scan(&a)
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
 		a = cloud.Answer{ID: o.ID}
-		kept, err := tx.Exec(ctx, "INSERT INTO cloud.orders (factory, id, until, asked) VALUES ($1, $2, $3, $4) ON CONFLICT (factory, id) DO UPDATE SET until = $3 WHERE cloud.orders.command IS NULL",
+		kept, err := f.tx.Exec(ctx, "INSERT INTO cloud.orders (factory, id, until, asked) VALUES ($1, $2, $3, $4) ON CONFLICT (factory, id) DO UPDATE SET until = $3 WHERE cloud.orders.command IS NULL",
 			f.id, o.ID, f.now.Add(Lease), string(asked))
 		if err == nil && kept.RowsAffected() == 0 {
 			err = errOther
@@ -72,11 +68,7 @@ func (f *factory) commanded(ctx context.Context, id string, withdraws bool) (a c
 }
 
 func (h *Hub) onCommand(ctx context.Context, who Machine, name string, do func(f *factory) error) error {
-	return pgx.BeginFunc(ctx, h.pool, func(tx pgx.Tx) error {
-		f, err := heldStill(ctx, tx, who, name)
-		if err != nil {
-			return err
-		}
+	return h.inside(ctx, who, name, nil, func(f *factory) error {
 		if err := f.runOut(ctx); err != nil {
 			return err
 		}
@@ -147,30 +139,33 @@ func (h *Hub) again(ctx context.Context, who Machine, name, id string, withdraws
 	return a, err
 }
 
-func (f *factory) commands(ctx context.Context) ([]cloud.Command, error) {
-	rows, err := f.tx.Query(ctx, `WITH given AS (UPDATE cloud.orders SET handed = true
+const (
+	answerOrder  = "UPDATE cloud.orders SET answer = $3 WHERE factory = $1 AND id = $2 AND answer IS NULL"
+	readOrders   = "SELECT asked FROM cloud.orders WHERE factory = $1 AND command IS NULL AND answer IS NULL AND until > $2 ORDER BY made, id"
+	handCommands = `WITH given AS (UPDATE cloud.orders SET handed = true
 		WHERE factory = $1 AND command IS NOT NULL AND answer IS NULL AND NOT withdrawn AND until > $2 RETURNING command, made, id)
-		SELECT command FROM given ORDER BY made, id`, f.id, f.now)
-	if err != nil {
-		return nil, err
-	}
-	return pgx.CollectRows(rows, pgx.RowTo[cloud.Command])
+		SELECT command FROM given ORDER BY made, id`
+)
+
+func (f *factory) commands(commands *[]cloud.Command) {
+	f.out.Queue(handCommands, f.id, f.now).Query(func(rows pgx.Rows) (err error) {
+		*commands, err = pgx.CollectRows(rows, pgx.RowTo[cloud.Command])
+		return err
+	})
 }
 
-func (f *factory) orders(ctx context.Context, answers []cloud.Answer) ([]cloud.Order, error) {
+func (f *factory) orders(answers []cloud.Answer, orders *[]cloud.Order) error {
 	for _, a := range answers {
 		a.Refused = strings.ReplaceAll(a.Refused, "\x00", "\uFFFD")
 		text, err := json.Marshal(a)
 		if err != nil {
-			return nil, err
+			return err
 		}
-		if _, err := f.tx.Exec(ctx, "UPDATE cloud.orders SET answer = $3 WHERE factory = $1 AND id = $2 AND answer IS NULL", f.id, a.ID, string(text)); err != nil {
-			return nil, err
-		}
+		f.out.Queue(answerOrder, f.id, a.ID, string(text))
 	}
-	rows, err := f.tx.Query(ctx, "SELECT asked FROM cloud.orders WHERE factory = $1 AND command IS NULL AND answer IS NULL AND until > $2 ORDER BY made, id", f.id, f.now)
-	if err != nil {
-		return nil, err
-	}
-	return pgx.CollectRows(rows, pgx.RowTo[cloud.Order])
+	f.out.Queue(readOrders, f.id, f.now).Query(func(rows pgx.Rows) (err error) {
+		*orders, err = pgx.CollectRows(rows, pgx.RowTo[cloud.Order])
+		return err
+	})
+	return nil
 }

@@ -49,6 +49,7 @@ type Server struct {
 	pool   *pgxpool.Pool
 	states *pgxpool.Pool
 	owner  Owner
+	turns  turns
 }
 
 var _ cloud.Reader = (*Server)(nil)
@@ -66,12 +67,26 @@ func OpenServer(ctx context.Context, s Setup, tracer pgx.QueryTracer, log *log.L
 		pool.Close()
 		return nil, err
 	}
-	return &Server{pool, states, s.Owner}, nil
+	return &Server{pool: pool, states: states, owner: s.Owner}, nil
 }
 
 func (s *Server) Close() {
 	s.states.Close()
 	s.pool.Close()
+}
+
+func (s *Server) inTurn(ctx context.Context, factory int64, do func(tx pgx.Tx) error) error {
+	at, err := s.turns.take(ctx, factory)
+	if err != nil {
+		return err
+	}
+	defer at.leave()
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if err := lock(ctx, tx, factory); err != nil {
+			return err
+		}
+		return do(tx)
+	})
 }
 
 func (s *Server) Known(ctx context.Context) (int, error) { return known(ctx, s.pool) }

@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -17,10 +18,12 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"golang.org/x/sys/unix"
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/client"
@@ -39,8 +42,66 @@ func (p *pinned) group() string {
 	return path
 }
 
+func (p *pinned) used() time.Duration {
+	p.t.Helper()
+	var at unix.Timespec
+	if err := unix.ClockGettime(int32(^p.pid<<3|2), &at); err != nil {
+		p.t.Fatal(err)
+	}
+	return time.Duration(at.Nano())
+}
+
+func (p *pinned) pauses(quota string) {
+	p.t.Helper()
+	percent, err := strconv.ParseFloat(strings.TrimSuffix(quota, "%"), 64)
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	const period = 80 * time.Millisecond
+	each := time.Duration(percent / 100 * float64(period))
+	ctx, stop := context.WithCancel(context.Background())
+	var holds sync.WaitGroup
+	holds.Go(func() {
+		defer syscall.Kill(p.pid, syscall.SIGCONT)
+		next, may := time.NewTicker(period), p.used()+each
+		defer next.Stop()
+		for ctx.Err() == nil {
+			for stopped := false; ; {
+				if used := p.used(); !stopped && used >= may {
+					syscall.Kill(p.pid, syscall.SIGSTOP)
+					stopped = true
+				}
+				select {
+				case <-next.C:
+				case <-ctx.Done():
+					return
+				default:
+					time.Sleep(100 * time.Microsecond)
+					continue
+				}
+				break
+			}
+			used := p.used()
+			if may = min(may, used) + each; may > used {
+				syscall.Kill(p.pid, syscall.SIGCONT)
+			}
+		}
+	})
+	ends := p.ends
+	p.ends = sync.OnceFunc(func() {
+		stop()
+		holds.Wait()
+		ends()
+	})
+	p.t.Cleanup(p.ends)
+}
+
 func (p *pinned) share(quota string) {
 	p.t.Helper()
+	if !scopes() {
+		p.pauses(quota)
+		return
+	}
 	if out, err := exec.Command("systemctl", "--user", "set-property", "--runtime", filepath.Base(p.group()), "CPUQuotaPeriodSec=80ms", "CPUQuota="+quota).CombinedOutput(); err != nil {
 		p.t.Fatalf("%v\n%s", err, out)
 	}
@@ -160,7 +221,15 @@ func (l *load) starts(processor int) *limited {
 	return s
 }
 
-func (s *limited) under(quota string) {
+type pace struct {
+	pause    time.Duration
+	patience time.Duration
+	beat     func(machine int, last cloud.Naming) cloud.Beat
+}
+
+var eachSecond = pace{time.Second, aMachine, func(int, cloud.Naming) cloud.Beat { return cloud.Beat{} }}
+
+func (s *limited) under(quota string, p pace) {
 	s.t.Helper()
 	s.share(quota)
 	s.quota = quota
@@ -170,18 +239,18 @@ func (s *limited) under(quota string) {
 		stop()
 		s.calls.Wait()
 	})
-	every := func(first time.Duration, call func(context.Context) error, what string, all *[]time.Duration) {
+	every := func(first, pause time.Duration, call func(context.Context) error, what string, all *[]time.Duration) {
 		s.calls.Go(func() {
 			select {
 			case <-time.After(first):
 			case <-ctx.Done():
 				return
 			}
-			next := time.NewTicker(time.Second)
+			next := time.NewTicker(pause)
 			defer next.Stop()
 			for {
 				began := time.Now()
-				answered, end := context.WithTimeout(context.WithoutCancel(ctx), aMachine)
+				answered, end := context.WithTimeout(context.WithoutCancel(ctx), p.patience)
 				err := call(answered)
 				end()
 				s.mu.Lock()
@@ -198,12 +267,14 @@ func (s *limited) under(quota string) {
 		})
 	}
 	for i, m := range s.machines {
-		every(time.Duration(i)*time.Second/time.Duration(len(s.machines)), func(ctx context.Context) error {
-			_, err := m.Beat(ctx, m.factory, cloud.Beat{})
+		var last cloud.Naming
+		every(time.Duration(i)*p.pause/time.Duration(len(s.machines)), p.pause, func(ctx context.Context) error {
+			n, err := m.Beat(ctx, m.factory, p.beat(i, last))
+			last = n
 			return err
 		}, "POST /v1/prime", &s.primes)
 	}
-	every(0, func(ctx context.Context) error {
+	every(0, time.Second, func(ctx context.Context) error {
 		r, err := http.NewRequestWithContext(ctx, http.MethodGet, s.address+cloud.HealthPath, nil)
 		if err != nil {
 			return err
@@ -296,7 +367,7 @@ func TestTheFirstPageAfterAStartComesInTimeWhateverTheLengthOfTheLedger(t *testi
 			opens := func(when string) {
 				t.Helper()
 				s := l.starts(processor)
-				s.under(share())
+				s.under(share(), eachSecond)
 				body, took := l.asks(s, theFactory)
 				if !strings.Contains(body, theFactory.shows) || strings.Contains(body, "This factory is") || took > aPage {
 					t.Errorf("%s the page comes after %s:\n%s", when, took, body)
@@ -367,7 +438,7 @@ func TestTheMenuAndTheListComeInTimeWithManyFactories(t *testing.T) {
 				}},
 			} {
 				s := l.starts(processor)
-				s.under(share())
+				s.under(share(), eachSecond)
 				body, took := l.asks(s, w)
 				if strings.Count(body, w.shows) != w.most(factories) || strings.Contains(body, "being read") || took > aPage {
 					t.Errorf("%s comes after %s with %d factories:\n%s", w.name, took, strings.Count(body, w.shows), body)
@@ -382,7 +453,7 @@ func TestMachinesAndTheHealthCheckAreAnsweredWhileALongLedgerIsRead(t *testing.T
 	l := loaded(t, program(t), 3, 4)
 	awake(t, 0)
 	s := l.starts(0)
-	s.under(share())
+	s.under(share(), eachSecond)
 	began, pages, whole := time.Now(), 0, uint64(len(l.ledgers[0]))
 	for !l.reached(whole) {
 		body, took := l.asks(s, theFactory)
@@ -409,4 +480,54 @@ func (l *load) reached(sequence uint64) (reached bool) {
 		l.t.Fatal(err)
 	}
 	return reached
+}
+
+func TestAHundredAndTwentyMachinesAreAnsweredInTimeInAFactoryWithTwentyThousandStories(t *testing.T) {
+	const (
+		machines = 120
+		stories  = 20_000
+		aHealth  = 200 * time.Millisecond
+		aBeat    = time.Second
+	)
+	whole, err := time.ParseDuration(cmp.Or(os.Getenv("SHARE_FOR"), "5m"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	folder := os.Getenv("SERVER_BEFORE")
+	if folder == "" {
+		folder = program(t)
+	}
+	events := grown(t, stories-openStories, 9, 0, time.Now())
+	l := &load{large: placed(t, events), folder: folder, names: []string{"north"}, ledgers: [][]ledger.Event{events}, hosts: []int{machines}}
+	l.Settle()
+	awake(t, 0)
+	s := l.starts(0)
+	text := strings.Repeat("What a machine can do. ", 125)
+	s.under(share(), pace{5 * time.Second, 10 * time.Second, func(machine int, last cloud.Naming) cloud.Beat {
+		b := cloud.Beat{Version: "v2.4.0", Duties: true, Acts: true, Commands: true, Agents: []cloud.Agent{{Name: "scribe", Program: "quill", Model: "goose", State: cloud.Working}},
+			Offer: json.RawMessage(fmt.Sprintf(`{"items":2,"minute":%d,"can":%q}`, (time.Now().Unix()+int64(machine))/60, text))}
+		if last.Prime {
+			b.Term = last.Term
+		}
+		return b
+	}})
+	s.mu.Lock()
+	s.primes, s.health = nil, nil
+	s.mu.Unlock()
+	before := s.used()
+	time.Sleep(whole)
+	used := s.used() - before
+	s.ends()
+	of := func(all []time.Duration, part int) time.Duration {
+		slices.Sort(all)
+		return all[(len(all)-1)*part/100]
+	}
+	t.Logf("%d events; of %d /v1/prime half take less than %s and 95 of 100 less than %s; of %d /healthz half less than %s and 95 of 100 less than %s; the server used %s of processor time for each /v1/prime",
+		len(events), len(s.primes), of(s.primes, 50), of(s.primes, 95), len(s.health), of(s.health, 50), of(s.health, 95), used/time.Duration(len(s.primes)))
+	if p := of(s.primes, 95); p >= aBeat {
+		t.Errorf("95 of 100 /v1/prime take up to %s", p)
+	}
+	if p := of(s.health, 95); p >= aHealth {
+		t.Errorf("95 of 100 /healthz take up to %s", p)
+	}
 }

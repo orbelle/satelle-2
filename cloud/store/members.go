@@ -138,13 +138,20 @@ func accessTo(ctx context.Context, q querier, account int64, factory, maker stri
 
 func machineIn(ctx context.Context, q querier, account int64, factory string) (Access, error) {
 	a, err := accessTo(ctx, q, account, factory, untoldMaker)
+	if err != nil {
+		return a, err
+	}
+	return a.ofMachine(account)
+}
+
+func (a Access) ofMachine(account int64) (Access, error) {
 	if a.makes && a.Maker == account {
 		a.Rights = staff.Rights()
 	}
-	if err == nil && len(a.duties()) == 0 {
-		err = cloud.ErrNotFound
+	if len(a.duties()) == 0 {
+		return a, cloud.ErrNotFound
 	}
-	return a, err
+	return a, nil
 }
 
 func (a Access) Content(sum string) string { return fmt.Sprintf("%d/%s", a.id, sum) }
@@ -277,15 +284,13 @@ func (a Access) given(i int, role string) []staff.Member {
 }
 
 func (s *Server) managing(ctx context.Context, account int64, factory string, do func(tx pgx.Tx, by Access) error) error {
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	a, err := s.access(ctx, s.pool, account, factory)
+	if err != nil {
+		return err
+	}
+	return s.inTurn(ctx, a.id, func(tx pgx.Tx) error {
 		by, err := s.access(ctx, tx, account, factory)
 		if err != nil {
-			return err
-		}
-		if err := lock(ctx, tx, by.id); err != nil {
-			return err
-		}
-		if by, err = s.access(ctx, tx, account, factory); err != nil {
 			return err
 		}
 		if !by.May(staff.Manage) {
@@ -451,15 +456,11 @@ func (s *Server) Invitation(ctx context.Context, account int64, secret string) (
 }
 
 func (s *Server) Accept(ctx context.Context, account int64, secret string) (factory string, err error) {
-	return factory, pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		var id, maker int64
-		err := tx.QueryRow(ctx, "SELECT f.id, f.name, f.account FROM cloud.invitations i JOIN cloud.factories f ON f.id = i.factory WHERE "+invited, hash(secret), account).Scan(&id, &factory, &maker)
-		if err != nil {
-			return missing(err)
-		}
-		if err := lock(ctx, tx, id); err != nil {
-			return err
-		}
+	var id, maker int64
+	if err := s.pool.QueryRow(ctx, "SELECT f.id, f.name, f.account FROM cloud.invitations i JOIN cloud.factories f ON f.id = i.factory WHERE "+invited, hash(secret), account).Scan(&id, &factory, &maker); err != nil {
+		return "", missing(err)
+	}
+	return factory, s.inTurn(ctx, id, func(tx pgx.Tx) error {
 		var name, role string
 		if err := tx.QueryRow(ctx, "UPDATE cloud.invitations i SET used = clock_timestamp(), address = '' WHERE "+invited+" RETURNING name, role", hash(secret), account).Scan(&name, &role); err != nil {
 			return missing(err)
