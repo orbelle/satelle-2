@@ -22,6 +22,7 @@ const (
 	Lease = cloud.LeaseLife
 
 	forgotten = 10 * time.Minute
+	quiet     = 5 * time.Minute
 )
 
 const (
@@ -160,6 +161,7 @@ func (f *factory) valid() bool { return f.prime != 0 && f.until.After(f.now) }
 
 const (
 	giveGrace   = "UPDATE cloud.hosts SET grace = $3 WHERE factory = $1 AND host = $2"
+	loseLead    = "UPDATE cloud.hosts SET lost = $3 WHERE factory = $1 AND host = $2"
 	endPrime    = "UPDATE cloud.primes SET host = NULL, until = $2 WHERE factory = $1"
 	endChoice   = "UPDATE cloud.hosts SET chosen = false WHERE factory = $1 AND chosen"
 	namePrime   = `INSERT INTO cloud.primes (factory, term, host, until) VALUES ($1, $2, $3, $4) ON CONFLICT (factory) DO UPDATE SET term = excluded.term, host = excluded.host, until = excluded.until`
@@ -172,7 +174,7 @@ const (
 	readLeases = "SELECT id, event, turn, host, until, result FROM cloud.leases WHERE factory = $1 AND (host = $2 OR $3) ORDER BY id"
 )
 
-var fixed = []string{giveGrace, endPrime, endChoice, namePrime, keepLeases, renewLease, leaveLeases, endLeases, giveLease, readLeases, handActs, answerOrder, readOrders, handCommands}
+var fixed = []string{giveGrace, loseLead, endPrime, endChoice, namePrime, keepLeases, renewLease, leaveLeases, endLeases, giveLease, readLeases, handActs, answerOrder, readOrders, handCommands}
 
 func (f *factory) spare(grace *int64) {
 	if grace == nil || *grace <= 0 || f.prime == 0 || f.prime == f.who.Host ||
@@ -189,6 +191,9 @@ func (f *factory) name(back bool) {
 	again := f.valid() && f.prime == f.who.Host
 	if !again {
 		f.term++
+		if f.prime != 0 && f.prime != f.who.Host {
+			f.out.Queue(loseLead, f.id, f.prime, f.now)
+		}
 	}
 	f.prime, f.until = f.who.Host, f.now.Add(Lease)
 	f.out.Queue(namePrime, f.id, int64(f.term), f.prime, f.until)
@@ -237,6 +242,8 @@ type serving struct {
 	chose   string
 	left    bool
 	chosen  bool
+	lost    time.Time
+	silent  bool
 	last    bool
 }
 
@@ -264,6 +271,9 @@ func (s *serving) before(o *serving) bool {
 	}
 	if s.chosen != o.chosen {
 		return s.chosen
+	}
+	if s.silent != o.silent {
+		return o.silent
 	}
 	if s.HandedBack != o.HandedBack {
 		return o.HandedBack
@@ -361,11 +371,14 @@ func (f *factory) beat(ctx context.Context, b cloud.Beat) (n cloud.Naming, err e
 	if f.prime != 0 && f.holder != 0 && !slices.Contains(f.rightsOf(f.holder), staff.Manage) {
 		f.release()
 	}
+	mine := f.valid() && f.prime == f.who.Host
 	f.choice()
 	passed := f.passed()
 	all, left := make([]*serving, 0, len(f.all)), []*serving(nil)
 	for i := range f.all {
-		switch s := &f.all[i]; {
+		s := &f.all[i]
+		s.silent = s.lost.After(f.now.Add(-quiet)) && !(mine && s.This)
+		switch {
 		case s.left:
 			left = append(left, s)
 		case b.Duties || s.This || s.TakesAny() && s.Manages:
@@ -374,7 +387,6 @@ func (f *factory) beat(ctx context.Context, b cloud.Beat) (n cloud.Naming, err e
 	}
 	me := all[slices.IndexFunc(all, func(s *serving) bool { return s.This })]
 	better := slices.ContainsFunc(all, func(s *serving) bool { return s.Leads() && s.serves.After(f.now) && s.before(me) })
-	mine := f.valid() && f.prime == f.who.Host
 	switch {
 	case b.Leaves:
 		if f.prime == f.who.Host {
@@ -547,7 +559,7 @@ var (
 
 func machinesWhere(more, which string) string {
 	return `SELECT h.host, c.machine, c.signed, h.seen, h.serves, h.handed, h.serves > clock_timestamp(), coalesce(p.host = h.host AND p.until > clock_timestamp(), false),
-		h.seen < clock_timestamp() - $4::interval, ` + hasLeft + `, ` + forWork + `, ` + signedInBy + `, c.account, h.does, h.attachments, h.chosen, CASE WHEN n.new THEN s.sum END,
+		h.seen < clock_timestamp() - $4::interval, ` + hasLeft + `, ` + forWork + `, ` + signedInBy + `, c.account, h.does, h.attachments, h.chosen, h.lost, CASE WHEN n.new THEN s.sum END,
 		CASE WHEN n.new THEN h.version END, CASE WHEN n.new THEN h.aside::text END, CASE WHEN n.new THEN h.agents::text END, CASE WHEN n.new THEN h.offer::text END` + more + `
 		FROM cloud.hosts h JOIN cloud.credentials c ON c.id = h.host LEFT JOIN cloud.primes p ON p.factory = h.factory
 		LEFT JOIN unnest($5::bigint[], $6::text[]) k (host, sum) ON k.host = h.host
@@ -571,7 +583,7 @@ func eachServing(rows pgx.Rows, this int64, known map[int64]told, each func(s se
 	var row serving
 	var sum, version *string
 	var aside, agents, offer []byte
-	_, err := pgx.ForEachRow(rows, append([]any{&row.ID, &row.Machine, &row.Signed, &row.Seen, &row.serves, &row.HandedBack, &row.Serves, &row.Prime, &row.Gone, &row.left, &row.ForWork, &row.Principal, &row.account, &row.chose, &row.Attachments, &row.chosen,
+	_, err := pgx.ForEachRow(rows, append([]any{&row.ID, &row.Machine, &row.Signed, &row.Seen, &row.serves, &row.HandedBack, &row.Serves, &row.Prime, &row.Gone, &row.left, &row.ForWork, &row.Principal, &row.account, &row.chose, &row.Attachments, &row.chosen, &row.lost,
 		&sum, &version, &aside, &agents, &offer}, more...), func() (err error) {
 		s, t := row, known[row.ID]
 		if sum != nil {

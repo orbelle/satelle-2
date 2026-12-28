@@ -652,6 +652,8 @@ ALTER TABLE cloud.hosts ADD COLUMN chosen boolean NOT NULL DEFAULT false;
 `}, {Lowest: 2, Rights: keyRights, Tables: `
 CREATE INDEX hosts_heard ON cloud.hosts (factory, (rtrim(offer->>'session', 'Z') COLLATE "C") DESC, host)
 	WHERE removed IS NULL AND offer->>'session' ~ '^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,9})?Z$';
+`}, {Lowest: 2, Rights: keyRights, Tables: `
+ALTER TABLE cloud.hosts ADD COLUMN lost timestamptz NOT NULL DEFAULT 'epoch';
 `}}
 
 type plain string
