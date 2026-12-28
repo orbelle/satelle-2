@@ -64,6 +64,9 @@ const (
 	signedFor = "satelle login --key\n"
 
 	LeaseLife = 20 * time.Second
+
+	KeysUnconfirmed = 2
+	KeyLife         = 30 * 24 * time.Hour
 )
 
 const (
@@ -78,6 +81,7 @@ const (
 	OpTakenBack  = "web.taken-back"
 	OpSlack      = "web.slack"
 	OpGitHub     = "web.github"
+	OpKey        = "web.key"
 	OpAskedAgain = "host.asked-again"
 
 	Slack  = "slack"
@@ -115,6 +119,7 @@ const (
 	ActSlack       = "slack"
 	ActGitHub      = "github"
 	ActMachine     = "machine"
+	ActKey         = "key"
 	ActIssue       = "issue"
 	ActDetach      = "detach"
 	Yes            = "yes"
@@ -834,6 +839,7 @@ type Act struct {
 	Story  *Story `json:"story,omitempty"`
 	Alert  *Alert `json:"alert,omitempty"`
 	Code   *Code  `json:"code,omitempty"`
+	Key    *Key   `json:"key,omitempty"`
 
 	Made   time.Time `json:"made,omitzero"`
 	Handed bool      `json:"handed,omitempty"`
@@ -1107,6 +1113,7 @@ type Beat struct {
 	GitHub   bool `json:"github,omitempty"`
 	Machines bool `json:"machines,omitempty"`
 	Issues   bool `json:"issues,omitempty"`
+	Keys     bool `json:"keys,omitempty"`
 
 	Attachments       bool `json:"attachments,omitempty"`
 	AnswerAttachments bool `json:"answer_attachments,omitempty"`
@@ -1174,6 +1181,7 @@ type Crew struct {
 	Mail        bool
 	Slack       bool
 	GitHub      bool
+	Keys        bool
 }
 
 type CrewChange struct {
@@ -1301,6 +1309,8 @@ type Key struct {
 	Made        time.Time `json:"made"`
 	Used        time.Time `json:"used"`
 	Work        bool      `json:"work,omitempty"`
+	Machine     string    `json:"machine,omitempty"`
+	Unconfirmed bool      `json:"unconfirmed,omitempty"`
 }
 
 type RevokeKey struct {

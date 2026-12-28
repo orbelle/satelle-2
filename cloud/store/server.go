@@ -206,7 +206,7 @@ type signing struct {
 
 const makes = "(SELECT lower(btrim(a.email)) = lower(btrim($8)) FROM cloud.accounts a WHERE a.id = $2)"
 
-const live = "(c.expires IS NULL OR c.expires > clock_timestamp())"
+var live = "(c.expires IS NULL OR c.expires > clock_timestamp()) AND NOT EXISTS (SELECT FROM cloud.keys k WHERE k.id = c.key AND " + unused + ")"
 
 func (s *Server) credit(ctx context.Context, tx pgx.Tx, token, replaces string, g signing) error {
 	same, err := tx.Exec(ctx, `UPDATE cloud.credentials SET hash = $1, machine = $3, signed = $4, key = $5, factory = $6, pass = NULL, expires = NULL, made = now(), makes = `+makes+`

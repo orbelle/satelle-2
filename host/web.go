@@ -23,6 +23,14 @@ type askedAgain struct {
 
 type connected struct{ Did, What string }
 
+type keyed struct {
+	Did, What string
+
+	Machine string    `json:",omitempty"`
+	Made    time.Time `json:",omitzero"`
+	Reason  string    `json:",omitempty"`
+}
+
 type notDone struct {
 	What   string
 	About  string
@@ -58,6 +66,14 @@ func (f *Factory) obeyOne(ctx context.Context, a cloud.Act) error {
 	if a.What == cloud.ActMachine {
 		h, _ := cloud.Recorded(a.At)
 		return f.Book.Note(engine.OpRemoved, "", engine.Removal{Worker: h.Worker(), Host: veil(a.At), At: a.Made}, engine.Actor{Name: a.By, Kind: ledger.KindPerson, Place: cloud.Web, Act: a.ID})
+	}
+	if a.What == cloud.ActKey {
+		said := keyed{Did: veil(a.To), What: veil(a.At)}
+		if k := a.Key; k != nil {
+			machine := veil(k.Machine)
+			said = keyed{Did: "made", What: veil(k.Name), Machine: machine, Made: k.Made, Reason: "made " + k.Made.UTC().Format(time.DateTime) + " UTC by the machine " + machine + ", and nobody confirmed it"}
+		}
+		return f.Book.Note(cloud.OpKey, "", said, engine.Actor{Name: a.By, Kind: ledger.KindPerson, Place: cloud.Web, Act: a.ID})
 	}
 	var by engine.Actor
 	var named bool

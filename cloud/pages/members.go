@@ -21,6 +21,8 @@ const (
 	DoService  = "service"
 	DoRekey    = "rekey"
 	DoRegister = "register"
+	DoKeysOn   = "keys-on"
+	DoKeysOff  = "keys-off"
 
 	unrecorded = "not recorded yet"
 	unposted   = "not posted yet"
@@ -37,6 +39,10 @@ type people struct {
 
 	Sender string
 }
+
+func (people) KeysMost() int { return cloud.KeysUnconfirmed }
+
+func (people) KeyDays() int { return int(cloud.KeyLife.Hours() / 24) }
 
 func (c people) here() string { return c.At }
 

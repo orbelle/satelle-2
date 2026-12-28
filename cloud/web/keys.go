@@ -69,12 +69,16 @@ func (w *web) askKey(out http.ResponseWriter, r *http.Request, h store.Holder) e
 		return cloud.Refuse(http.StatusBadRequest, "it is not the public half of an Ed25519 key")
 	}
 	word := newWord()
-	err := w.store.AskKey(r.Context(), h.ID, asked, word)
+	made, err := w.store.AskKey(r.Context(), h.ID, asked, word)
 	if errors.Is(err, store.ErrName) {
 		return cloud.Refuse(http.StatusConflict, "%v", err)
 	}
 	if err != nil {
 		return err
+	}
+	if made {
+		service.Write(out, http.StatusOK, cloud.Device{})
+		return nil
 	}
 	service.Write(out, http.StatusOK, w.waits("", word))
 	return nil

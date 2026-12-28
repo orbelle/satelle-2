@@ -223,7 +223,14 @@
 <label>Name that the others see <input name="name" autocomplete="off" required></label>
 {{if .Roles}}<label>Role <select name="role">{{range .Roles}}<option>{{.}}</option>{{end}}</select></label>
 {{end}}<button type="submit" name="do" value="register">Register</button></form></section>
-{{end}}{{with .SlackPage}}<p><a href="{{.}}">Requests from Slack</a></p>
+{{end}}<section class="panel"><h2>Keys for work</h2>
+{{if .Keys}}<p>Whoever has the right <code>change</code> makes keys for work here with nobody confirming them.</p>
+{{else}}<p>Each key that signs machines in to work for this factory is confirmed by a person in the browser. You can allow whoever has the right <code>change</code>, and an agent that uses their sign-in, to make such keys with nobody confirming them.</p>
+{{end}}<p>There are at most {{.KeysMost}} of them at a time. One ends when no machine has used it for {{.KeyDays}} days. Every other key is still confirmed.</p>
+<form class="filters" method="post" action="{{.At}}"><input type="hidden" name="form" value="{{$page.Account.Form}}">
+{{if .Keys}}<button type="submit" name="do" value="keys-off">Ask for a confirmation again</button></form>
+<p class="quiet">This ends no key that is there.</p>{{else}}<button type="submit" name="do" value="keys-on">Allow without a confirmation</button></form>{{end}}</section>
+{{with .SlackPage}}<p><a href="{{.}}">Requests from Slack</a></p>
 {{end}}{{with .GitHubPage}}<p><a href="{{.}}">GitHub</a></p>
 {{end}}{{end}}{{template "close" .}}{{end}}
 

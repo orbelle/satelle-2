@@ -4,7 +4,10 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"errors"
+	"fmt"
+	"net/http"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -33,7 +36,8 @@ func (s stage) keyOf(t *testing.T, account int64, name, factory string, work boo
 	public, _, err := ed25519.GenerateKey(nil)
 	must(t, err)
 	word := store.Secret()[:8]
-	must(t, s.server.AskKey(t.Context(), account, cloud.NewKey{Name: name, Public: public, Factory: factory, Machine: "nut", Work: work}, word))
+	_, err = s.server.AskKey(t.Context(), account, cloud.NewKey{Name: name, Public: public, Factory: factory, Machine: "nut", Work: work}, word)
+	must(t, err)
 	_, _, err = s.server.DecideKey(t.Context(), word, account, true)
 	must(t, err)
 	return cloud.Fingerprint(public)
@@ -125,7 +129,8 @@ func TestAC1AKeyThatNobodyConfirmsIsGoneAfterAWhile(t *testing.T) {
 	s := open(t)
 	ann, _ := s.ann(t)
 	public := make([]byte, ed25519.PublicKeySize)
-	must(t, s.server.AskKey(t.Context(), ann, cloud.NewKey{Name: "late", Public: public, Machine: "nut"}, "WORD"))
+	_, err := s.server.AskKey(t.Context(), ann, cloud.NewKey{Name: "late", Public: public, Machine: "nut"}, "WORD")
+	must(t, err)
 	if _, err := s.server.KeyMade(t.Context(), ann, cloud.Fingerprint(public)); !errors.Is(err, store.ErrWaiting) {
 		t.Errorf("AC1: before it is confirmed: %v", err)
 	}
@@ -215,5 +220,169 @@ func TestAC5AKeyOfTheSchemaBeforeGoesOnAsItWas(t *testing.T) {
 	}
 	if keys, err := server.Keys(t.Context(), ann); err != nil || len(keys) != 1 || keys[0].Name != "old" || keys[0].Factory != "trial" || keys[0].Work || keys[0].Used.IsZero() {
 		t.Errorf("AC5: the keys are %+v %v", keys, err)
+	}
+}
+
+func (d *desk) allows() *desk {
+	d.t.Helper()
+	must(d.t, d.server.AllowKeys(d.t.Context(), d.ann.ID, "trial", true))
+	return d
+}
+
+func (d *desk) unconfirmed(account int64, name string) (key string, err error) {
+	public, _, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		return "", err
+	}
+	made, err := d.server.AskKey(d.t.Context(), account, cloud.NewKey{Name: name, Public: public, Factory: "trial", Machine: "nut", Work: true}, name)
+	if err == nil && !made {
+		err = errors.New(name + " waits for a person")
+	}
+	return cloud.Fingerprint(public), err
+}
+
+func (d *desk) names(account int64) (names []string) {
+	d.t.Helper()
+	keys, err := d.server.Keys(d.t.Context(), account)
+	must(d.t, err)
+	for _, k := range keys {
+		names = append(names, k.Name)
+	}
+	return names
+}
+
+func TestAFactoryHasAtMostTwoKeysThatNobodyConfirmed(t *testing.T) {
+	t.Parallel()
+	d := manned(t).allows()
+	bo, _ := d.joins("bo", "developer")
+	d.keyOf(t, d.ann.ID, "confirmed", "", false)
+	_, err := d.unconfirmed(d.ann.ID, "first")
+	must(t, err)
+	second, err := d.unconfirmed(bo.ID, "second")
+	must(t, err)
+	full := func(account int64, one, two string) {
+		t.Helper()
+		_, err := d.unconfirmed(account, "third")
+		var f cloud.Fault
+		if !errors.As(err, &f) || f.Status != http.StatusConflict || !strings.Contains(f.Text, one) || !strings.Contains(f.Text, two) || !strings.Contains(f.Text, "has to be revoked first") {
+			t.Errorf("a third key is answered %v", err)
+		}
+	}
+	full(d.ann.ID, "first of ann", "second of bo")
+	full(bo.ID, "first of ann", "second of bo")
+	must(t, d.server.RevokeKey(t.Context(), d.ann.ID, "first"))
+	_, err = d.unconfirmed(d.ann.ID, "third")
+	must(t, err)
+	full(bo.ID, "second of bo", "third of ann")
+	cloudtest.Exec(t, d.Owner, "UPDATE cloud.keys SET used = used - interval '31 days' WHERE fingerprint = '"+second+"'")
+	_, err = d.unconfirmed(bo.ID, "second")
+	must(t, err)
+
+	must(t, d.server.RevokeKey(t.Context(), d.ann.ID, "third"))
+	must(t, d.server.RevokeKey(t.Context(), bo.ID, "second"))
+	results := make(chan error)
+	for i := range 4 {
+		go func() {
+			_, err := d.unconfirmed(d.ann.ID, fmt.Sprint("at-once-", i))
+			results <- err
+		}()
+	}
+	good := 0
+	for range 4 {
+		var f cloud.Fault
+		if err := <-results; err == nil {
+			good++
+		} else if !errors.As(err, &f) || f.Status != http.StatusConflict {
+			t.Error(err)
+		}
+	}
+	if good != 2 || len(d.names(d.ann.ID)) != 3 {
+		t.Errorf("four requests at once made %d keys, and ann has %q", good, d.names(d.ann.ID))
+	}
+}
+
+func TestAKeyThatNobodyConfirmedEndsAfterThirtyDaysWithoutUse(t *testing.T) {
+	t.Parallel()
+	d := manned(t)
+	old := d.keyOf(t, d.ann.ID, "confirmed", "trial", true)
+	key, err := d.allows().unconfirmed(d.ann.ID, "remotes")
+	must(t, err)
+	confirmed := d.withKey(t, old, "")
+	passes := func(days int) {
+		t.Helper()
+		cloudtest.Exec(t, d.Owner, fmt.Sprintf("UPDATE cloud.keys SET made = made - interval '%d days', used = used - interval '%[1]d days'", days),
+			fmt.Sprintf("UPDATE cloud.key_sign_ins SET at = at - interval '%d days'", days))
+	}
+	signsIn := func(key string) error {
+		t.Helper()
+		value, err := d.server.Challenge(t.Context())
+		must(t, err)
+		_, err = d.use(t, key, value, "")
+		return err
+	}
+	passes(29)
+	token := d.withKey(t, key, "")
+	passes(29)
+	who := d.enters(t, token)
+	passes(29)
+	d.beat(t, who, false)
+	passes(29)
+	_, err = d.hub.HandBack(t.Context(), who, "trial")
+	must(t, err)
+	must(t, d.server.Revoke(t.Context(), token))
+	passes(29)
+	token = d.withKey(t, key, "")
+	who = d.enters(t, token)
+	if !d.known(t, token) {
+		t.Fatal("a key that is used ends")
+	}
+	d.removes(who)
+	passes(30)
+	if _, err := d.hub.Beat(t.Context(), who, "trial", cloud.Beat{}); err == nil {
+		t.Error("a machine that was removed is taken")
+	}
+	if d.known(t, token) {
+		t.Error("a machine goes on with a key that has ended")
+	}
+	if err := signsIn(key); !errors.Is(err, store.ErrKey) {
+		t.Errorf("a key that has ended signs in: %v", err)
+	}
+	if got := d.names(d.ann.ID); !slices.Equal(got, []string{"confirmed"}) {
+		t.Errorf("after 30 days the keys are %q", got)
+	}
+	if !d.known(t, confirmed) || signsIn(old) != nil {
+		t.Error("a key that a person confirmed ends by itself")
+	}
+
+	key, err = d.unconfirmed(d.ann.ID, "remotes")
+	must(t, err)
+	passes(30)
+	if err := signsIn(key); !errors.Is(err, store.ErrKey) {
+		t.Errorf("a key that was never used signs in 30 days after it was made: %v", err)
+	}
+}
+
+func TestAKeyThatNobodyConfirmedWaitsForAPrimeThatKnowsIt(t *testing.T) {
+	t.Parallel()
+	d := manned(t).allows()
+	_, err := d.unconfirmed(d.ann.ID, "remotes")
+	must(t, err)
+	b := cloud.Beat{Term: d.term, Acts: true, Clients: true, Members: true, Services: true, Mail: true, Letters: true, Slack: true, GitHub: true, Machines: true, Issues: true, AnswerAttachments: true}
+	if given := d.with(t, d.prime, b).Acts; len(given) != 0 {
+		t.Errorf("a prime that does not know keys is given %+v", given)
+	}
+	b.Keys = true
+	given := d.with(t, d.prime, b).Acts
+	if len(given) != 2 || given[0].What != cloud.ActKey || given[0].To != store.KeysAllowed || given[1].What != cloud.ActKey || given[1].By != "ann" || given[1].Key == nil {
+		t.Fatalf("a prime that knows them is given %+v", given)
+	}
+	keys, err := d.server.Keys(t.Context(), d.ann.ID)
+	must(t, err)
+	if k := given[1].Key; len(keys) != 1 || k.Name != "remotes" || k.Machine != "nut" || !k.Made.Equal(keys[0].Made) {
+		t.Errorf("it is told of the key %+v, and the keys are %+v", k, keys)
+	}
+	must(t, d.server.TakeBack(t.Context(), d.ann, "trial", given[1].ID))
+	if again := d.with(t, d.prime, b).Acts; len(again) != 2 || again[1].Back {
+		t.Errorf("after it was to be taken back the prime is given %+v", again)
 	}
 }

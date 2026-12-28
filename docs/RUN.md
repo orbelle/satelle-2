@@ -439,7 +439,7 @@ satelle key new nut --to "store-secret nut"
 satelle login URL --key --key-from "read-secret nut"
 ```
 
-- You confirm the key in the browser, and COMMAND after `--to`, such as the
+- You confirm the key in the browser, unless [the factory allows it without](#keys-for-work-without-a-confirmation), and COMMAND after `--to`, such as the
   program of a store of secrets, takes the private half on its standard input.
 - The second line then signs any machine in with it. Without `--key-from` the
   private half is read from `SATELLE_AGENT_SIGNIN_KEY`. Set that variable for
@@ -456,6 +456,39 @@ satelle login URL --key --key-from "read-secret nut"
 - When a key is lost or no longer needed, find its name with `satelle key ls` and
   end it with `satelle key revoke NAME`: the machines that it signed in stop. On the web,
   open the key on the page Settings and press Revoke.
+
+#### Keys for work without a confirmation
+
+A factory can allow that its keys for work are made with nobody present, so that its orchestrator gives its own
+machines a key when they need one. Somebody with the right `manage` opens Members of the factory in the browser and
+presses "Allow without a confirmation". It is off at first. No command turns it on or off, and neither a machine nor
+an AI client can.
+
+While it is on, whoever has the right `change` in the factory, and an agent that uses their sign-in, makes a key with
+
+```sh
+satelle key new NAME --work --factory FACTORY --to COMMAND
+```
+
+and nobody confirms it. Every other key is confirmed as before: one without `--work`, one for a factory that does not
+allow it, and one that somebody without the right `change` asks for.
+
+- A factory has at most two such keys at a time, whoever made them. A third is refused, and the answer names the two.
+  One has to be revoked first, by whoever made it.
+- Such a key ends by itself once no machine has used it for 30 days, and the machines that it signed in stop. The days
+  count from when it was made, from the last sign-in with it or from when the server last saw a machine that it signed
+  in, whichever is latest. A key that a person confirmed does not end by itself.
+- Settings shows whoever made it when that was, by which machine, and that nobody confirmed it. `satelle log` says the
+  same as `web.key`, and who allowed such keys or ended that.
+- "Ask for a confirmation again" on Members ends no key that is there.
+- The machine that asks and the prime need this release. Until the prime has it, such a key is not in the log.
+- A machine that signed in with a key for one factory makes no key.
+
+To replace such a key without a gap:
+
+1. Make a second key with another name.
+2. Sign each machine in with it, or start new machines with it.
+3. End the first with `satelle key revoke NAME`. The machines of the second go on.
 
 ### Read an item by its ID
 

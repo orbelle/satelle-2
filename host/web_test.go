@@ -1213,6 +1213,28 @@ func TestThePrimeWritesWhoRemovedWhichMachineAndWhen(t *testing.T) {
 	}
 }
 
+func TestThePrimeWritesWhichKeyWasMadeWithNobodyConfirmingIt(t *testing.T) {
+	t.Parallel()
+	w := newLetters(t)
+	at := time.Date(2026, 12, 28, 1, 2, 3, 0, time.UTC)
+	made := cloud.Act{ID: "act_key", By: "zed", What: cloud.ActKey, Key: &cloud.Key{Name: "remotes", Machine: "attic", Made: at}}
+	allowed := cloud.Act{ID: "act_on", By: "ann", What: cloud.ActKey, To: "allowed", At: "keys for work without a confirmation"}
+	for range 2 {
+		must(t, w.obey(t.Context(), []cloud.Act{made, allowed}))
+	}
+	events, err := w.Log("")
+	must(t, err)
+	events = slices.DeleteFunc(events, func(e ledger.Event) bool { return e.Session != made.ID && e.Session != allowed.ID })
+	if len(events) != 2 {
+		t.Fatalf("two acts that came twice are recorded as %+v", events)
+	}
+	for i, want := range [][]string{{"zed", "remotes", "made 2026-12-28 01:02:03 UTC by the machine attic, and nobody confirmed it"}, {"ann", "allowed", "keys for work without a confirmation"}} {
+		if e := events[i]; e.Operation != cloud.OpKey || e.Actor != want[0] || e.ActorKind != ledger.KindPerson || e.Host != cloud.Web || !strings.Contains(e.Evidence, want[1]) || !strings.Contains(e.Evidence, want[2]) {
+			t.Errorf("the event is %+v, and not of %q", e, want)
+		}
+	}
+}
+
 func TestThePrimeWritesWhoChangedTheConnectionToGitHub(t *testing.T) {
 	t.Parallel()
 	w := newLetters(t)

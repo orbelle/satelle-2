@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"os"
 	"regexp"
 	"strings"
 	"testing"
@@ -85,6 +86,30 @@ func (m maker) signIn(key ed25519.PrivateKey) client.SignIn {
 		m.t.Fatalf("the key does not sign in: %d", status)
 	}
 	return client.SignIn{Server: m.server, Hub: c.Hub, Principal: c.Principal, Token: c.Token, Key: c.Key}
+}
+
+func (m maker) turns(factory, to string) {
+	m.t.Helper()
+	members := "/f/" + factory + "/members"
+	if done := m.browser.Submit(m.browser.Open(m.server+members), members, url.Values{"do": {to}}); done.Status != http.StatusSeeOther {
+		m.t.Fatalf("%s is answered %d:\n%s", to, done.Status, done.Body)
+	}
+}
+
+func (m maker) unasked(name, factory string) (ed25519.PrivateKey, cloud.Key) {
+	m.t.Helper()
+	var private ed25519.PrivateKey
+	made, err := m.at.NewKey(m.t.Context(), name, factory, true, func(format string, args ...any) {
+		m.t.Errorf("for the key %s it is said: "+format, append([]any{name}, args...)...)
+	}, func(text string) error {
+		seed, err := base64.StdEncoding.DecodeString(text)
+		private = ed25519.NewKeyFromSeed(seed)
+		return err
+	})
+	if err != nil {
+		m.t.Fatal(err)
+	}
+	return private, made
 }
 
 func newMaker(t *testing.T, s *cloudtest.Stage) maker {
@@ -338,6 +363,10 @@ func TestAC6OnlyThePublicHalfIsInTheDatabase(t *testing.T) {
 	m.works = true
 	worker, _ := m.key("remote", "trial")
 	m.signIn(worker)
+	m.isPrimeOf("trial")
+	m.turns("trial", "keys-on")
+	alone, _ := m.unasked("alone", "trial")
+	m.signIn(alone)
 	conn, err := pgx.Connect(t.Context(), s.Owner)
 	if err != nil {
 		t.Fatal(err)
@@ -361,7 +390,7 @@ func TestAC6OnlyThePublicHalfIsInTheDatabase(t *testing.T) {
 			all += *text
 		}
 	}
-	for _, key := range []ed25519.PrivateKey{key, worker} {
+	for _, key := range []ed25519.PrivateKey{key, worker, alone} {
 		if !strings.Contains(all, hex.EncodeToString(key.Public().(ed25519.PublicKey))) {
 			t.Error("AC6: the public half is not in the database")
 		}
@@ -599,5 +628,125 @@ func TestTheServerGivesNoPassAndSignsNobodyInWithOne(t *testing.T) {
 	}
 	if after := signIns(); after != before {
 		t.Errorf("%d sign-ins became %d", before, after)
+	}
+}
+
+func TestOnlyWhoeverManagesTurnsTheSwitchForKeysAndOnlyInABrowser(t *testing.T) {
+	t.Parallel()
+	c := newClub(t, cloudtest.New(t))
+	const members, allows, asksAgain = "/f/north/members", "Allow without a confirmation", "Ask for a confirmation again"
+	manager := c.member("mo", "manager")
+	stands := func(want, not string) {
+		t.Helper()
+		if page := manager.Open(c.server + members); page.Status != http.StatusOK || !strings.Contains(page.Body, want) || strings.Contains(page.Body, not) {
+			t.Errorf("the page answers %d and does not offer only %q:\n%s", page.Status, want, page.Body)
+		}
+	}
+	stands(allows, asksAgain)
+	turn := func(to string) url.Values { return url.Values{"do": {to}} }
+	if done := c.asks(manager, "north", turn("keys-on")); done.Status != http.StatusSeeOther {
+		t.Fatalf("whoever manages is answered %d:\n%s", done.Status, done.Body)
+	}
+	stands(asksAgain, allows)
+	if done := c.asks(manager, "north", turn("keys-off")); done.Status != http.StatusSeeOther {
+		t.Fatalf("whoever manages is answered %d:\n%s", done.Status, done.Body)
+	}
+	stands(allows, asksAgain)
+
+	cloudtest.Exec(t, c.Owner, "UPDATE cloud.described SET roles = roles::jsonb || '{\"most\": [\"ask\", \"follow\", \"see\", \"contribute\", \"change\", \"answer\"]}'")
+	other := c.member("bo", "most")
+	c.sameAsNone(other, "bo", members)
+	if got, none := c.asks(other, "north", turn("keys-on")), c.asks(other, "nowhere", turn("keys-on")); got.Status != http.StatusNotFound || got.Body != none.Body {
+		t.Errorf("who does not manage is answered %d:\n%s", got.Status, got.Body)
+	}
+	_, access, _ := granted(t, c.server, c.ann)
+	noRedirect := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	form := url.Values{"do": {"keys-on"}, "form": {c.ann.Open(c.server + members).Field("form")}}
+	for who, token := range map[string]string{"a machine": c.at.Token, "an AI client": access} {
+		for how, header := range map[string][2]string{"bearer": {"Authorization", "Bearer " + token}, "cookie": {"Cookie", "satelle-session=" + token}} {
+			r, _ := http.NewRequest(http.MethodPost, c.server+members, strings.NewReader(form.Encode()))
+			r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			r.Header.Set("Origin", c.server)
+			r.Header.Set(header[0], header[1])
+			resp, err := noRedirect.Do(r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp.Body.Close()
+			if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusSeeOther && !strings.HasPrefix(resp.Header.Get("Location"), "/auth/login") {
+				t.Errorf("%s with its token as %s is answered %d to %q", who, how, resp.StatusCode, resp.Header.Get("Location"))
+			}
+		}
+	}
+	stands(allows, asksAgain)
+}
+
+func TestAKeyForWorkNeedsNoConfirmationOnlyWhereTheFactoryAllowsItAndThePersonMayChange(t *testing.T) {
+	t.Parallel()
+	c := newClub(t, cloudtest.New(t))
+	c.founded("south")
+	of := func(name, role string) maker {
+		b := c.member(name, role)
+		return maker{t: t, server: c.server, browser: b, at: signedIn(t, c.server, c.hub, b), works: true}
+	}
+	changer, seer, ann := of("bo", "changer"), of("si", "seer"), c.maker()
+	asked := func(m maker, name, factory string) {
+		t.Helper()
+		if page, _, err := m.ask(name, factory, "approve", func(string) error { return nil }); err != nil || page == nil || !strings.Contains(page.Body, "Make the key "+name+"?") {
+			t.Errorf("nobody was asked about the key %s: %v", name, err)
+		}
+	}
+	asked(changer, "before", "north")
+	ann.turns("north", "keys-on")
+	key, made := changer.unasked("alone", "north")
+	if !made.Work || made.Factory != "north" {
+		t.Errorf("the key is %+v", made)
+	}
+	if _, err := changer.signIn(key).Head(t.Context(), "north"); err != nil {
+		t.Errorf("the key does not work for its factory: %v", err)
+	}
+	if _, err := changer.at.NewKey(t.Context(), "lost", "north", true, func(string, ...any) {}, func(string) error { return errors.New("the store is shut") }); err == nil || !strings.Contains(err.Error(), "the store is shut") {
+		t.Errorf("a command that fails: %v", err)
+	}
+	changer.unasked("next", "north")
+
+	asked(seer, "of-a-seer", "north")
+	asked(ann, "elsewhere", "south")
+	whole := ann
+	whole.works = false
+	asked(whole, "whole", "north")
+	asked(whole, "everywhere", "")
+	ann.turns("north", "keys-off")
+	asked(changer, "after", "north")
+	if _, err := changer.signIn(key).Head(t.Context(), "north"); err != nil {
+		t.Errorf("turning the switch off ended a key: %v", err)
+	}
+}
+
+func TestSettingsSaysWhichKeyNobodyConfirmed(t *testing.T) {
+	t.Parallel()
+	m := newMaker(t, cloudtest.New(t))
+	m.isPrimeOf("trial")
+	_, confirmed := m.key("confirmed", "")
+	m.turns("trial", "keys-on")
+	private, alone := m.unasked("alone", "trial")
+	machine, err := os.Hostname()
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := opened(t, m.browser, m.server+"/settings", "key")
+	cell := func(k cloud.Key, more string) string {
+		return `<td data-label="Made">` + k.Made.UTC().Format("2006-01-02 15:04:05 UTC") + more + `</td>`
+	}
+	if !strings.Contains(page.Body, cell(alone, " by "+machine+", and nobody confirmed it")) || !strings.Contains(page.Body, cell(confirmed, "")) {
+		t.Errorf("the keys are shown as\n%s", page.Body)
+	}
+	at := m.signIn(private)
+	page = m.browser.Open(m.server + "/settings?open=key-" + url.QueryEscape(alone.Fingerprint))
+	if done := m.browser.Follow(m.browser.Submit(page, "/keys", url.Values{"key": {alone.Fingerprint}})); strings.Contains(done.Body, "nobody confirmed it") {
+		t.Errorf("after it was revoked the page says\n%s", done.Body)
+	}
+	if _, err := at.Head(t.Context(), "trial"); client.Status(err) != http.StatusUnauthorized {
+		t.Errorf("a sign-in of the key that was revoked: %v", err)
 	}
 }

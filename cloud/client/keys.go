@@ -80,7 +80,8 @@ func (s SignIn) NewKey(ctx context.Context, name, factory string, work bool, say
 		return made, err
 	}
 	var device cloud.Device
-	if err := s.server(ctx, http.MethodPost, cloud.KeysPath, cloud.NewKey{Name: name, Public: public, Factory: factory, Machine: machine, Work: work}, &device); err != nil {
+	err = s.server(ctx, http.MethodPost, cloud.KeysPath, cloud.NewKey{Name: name, Public: public, Factory: factory, Machine: machine, Work: work}, &device)
+	if status := Status(err); status >= 400 && status < 500 {
 		return made, err
 	}
 	mark := fingerprint(key)
@@ -94,7 +95,12 @@ func (s SignIn) NewKey(ctx context.Context, name, factory string, work bool, say
 			err = fmt.Errorf("%w; and the key could not be revoked, so if it is listed run satelle key revoke %s: %w", err, name, left)
 		}
 	}()
-	say("open %s in a browser, and confirm there that %s has the code %s, for the key %s with the fingerprint %s", device.Address, machine, device.Word, name, mark)
+	if err != nil {
+		return made, err
+	}
+	if device.Word != "" {
+		say("open %s in a browser, and confirm there that %s has the code %s, for the key %s with the fingerprint %s", device.Address, machine, device.Word, name, mark)
+	}
 	for made.Name == "" {
 		select {
 		case <-ctx.Done():

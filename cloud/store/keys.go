@@ -3,22 +3,32 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/staff"
 )
 
-const ChallengeLife = time.Minute
+const (
+	ChallengeLife = time.Minute
+
+	KeysAllowed = "allowed"
+	KeysEnded   = "ended"
+)
 
 var (
 	ErrName  = errors.New("there is a key with that name already")
 	ErrSpent = errors.New("the value was not given for it, was used before, or is too old")
 	ErrKey   = errors.New("no such key is in use, or it did not sign this")
 )
+
+var unused = fmt.Sprintf("k.unconfirmed IS NOT NULL AND k.used <= clock_timestamp() - interval '%d seconds'", int(cloud.KeyLife.Seconds()))
 
 type Holder struct {
 	Account
@@ -53,21 +63,109 @@ func named(err error) error {
 	return err
 }
 
-func (s *Server) AskKey(ctx context.Context, account int64, k cloud.NewKey, word string) error {
-	if _, err := s.pool.Exec(ctx, "DELETE FROM cloud.keys WHERE made IS NULL AND expires < now()"); err != nil {
+func (s *Server) endUnused(ctx context.Context) error {
+	_, err := s.pool.Exec(ctx, `WITH over AS (SELECT id FROM cloud.keys k WHERE revoked IS NULL AND `+unused+` ORDER BY id FOR NO KEY UPDATE),
+		ended AS (UPDATE cloud.keys SET revoked = now() WHERE id IN (SELECT id FROM over) RETURNING id)
+		DELETE FROM cloud.credentials WHERE key IN (SELECT id FROM ended)`)
+	return err
+}
+
+func (s *Server) AllowKeys(ctx context.Context, account int64, factory string, on bool) error {
+	return s.managing(ctx, account, factory, func(tx pgx.Tx, by Access) error {
+		changed, err := tx.Exec(ctx, "UPDATE cloud.factories SET keys = $2 WHERE id = $1 AND keys <> $2", by.id, on)
+		if err != nil || changed.RowsAffected() == 0 {
+			return err
+		}
+		did := KeysEnded
+		if on {
+			did = KeysAllowed
+		}
+		return by.notes(ctx, tx, account, cloud.ActKey, did, "keys for work without a confirmation")
+	})
+}
+
+func (s *Server) allowed(ctx context.Context, tx pgx.Tx, account int64, factory string) (by Access, yes bool, err error) {
+	by, err = s.access(ctx, tx, account, factory)
+	if err == nil && by.May(staff.Change) {
+		if err = lock(ctx, tx, by.id); err == nil {
+			by, err = s.access(ctx, tx, account, factory)
+		}
+	}
+	if errors.Is(err, cloud.ErrNotFound) {
+		return by, false, nil
+	}
+	if err != nil || !by.May(staff.Change) {
+		return by, false, err
+	}
+	err = tx.QueryRow(ctx, "SELECT keys FROM cloud.factories WHERE id = $1", by.id).Scan(&yes)
+	return by, yes, err
+}
+
+func (a Access) room(ctx context.Context, tx pgx.Tx) error {
+	rows, err := tx.Query(ctx, `SELECT k.name || ' of ' || coalesce((SELECT m.name FROM cloud.members m WHERE m.factory = $1 AND m.account = k.account), (SELECT principal FROM cloud.accounts WHERE id = k.account))
+		FROM cloud.keys k WHERE unconfirmed = $1 AND revoked IS NULL ORDER BY made, id`, a.id)
+	if err != nil {
 		return err
 	}
+	held, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil || len(held) < cloud.KeysUnconfirmed {
+		return err
+	}
+	return refused("The factory %s has %d keys that nobody confirmed, and may have no more: %s. One of them has to be revoked first, by whoever made it, with satelle key revoke NAME.", a.Factory, len(held), strings.Join(held, " and "))
+}
+
+func (s *Server) AskKey(ctx context.Context, account int64, k cloud.NewKey, word string) (made bool, err error) {
+	if err := s.endUnused(ctx); err != nil {
+		return false, err
+	}
+	if _, err := s.pool.Exec(ctx, "DELETE FROM cloud.keys WHERE made IS NULL AND expires < now()"); err != nil {
+		return false, err
+	}
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		var by Access
+		var err error
+		if k.Work {
+			if by, made, err = s.allowed(ctx, tx, account, k.Factory); err != nil {
+				return err
+			}
+		}
+		if err := freeName(ctx, tx, account, k.Name); err != nil {
+			return err
+		}
+		if made {
+			return by.makesKey(ctx, tx, account, k)
+		}
+		_, err = tx.Exec(ctx, `INSERT INTO cloud.keys (account, name, fingerprint, public, factory, machine, word, expires, work)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, now() + $8::interval, $9)`,
+			account, k.Name, cloud.Fingerprint(k.Public), k.Public, k.Factory, k.Machine, hash(word), DeviceLife, k.Work)
+		return err
+	})
+	return made && err == nil, err
+}
+
+func (a Access) makesKey(ctx context.Context, tx pgx.Tx, account int64, k cloud.NewKey) error {
+	if err := a.room(ctx, tx); err != nil {
+		return err
+	}
+	key := cloud.Key{Name: k.Name, Fingerprint: cloud.Fingerprint(k.Public), Factory: k.Factory, Work: true, Machine: k.Machine, Unconfirmed: true}
+	err := tx.QueryRow(ctx, `INSERT INTO cloud.keys (account, name, fingerprint, public, factory, machine, expires, work, made, used, unconfirmed)
+		VALUES ($1, $2, $3, $4, $5, $6, now(), true, now(), now(), $7) RETURNING made`,
+		account, key.Name, key.Fingerprint, k.Public, key.Factory, key.Machine, a.id).Scan(&key.Made)
+	if err != nil {
+		return named(err)
+	}
+	return a.sends(ctx, tx, account, cloud.Act{What: cloud.ActKey, Key: &key})
+}
+
+func freeName(ctx context.Context, tx pgx.Tx, account int64, name string) error {
 	var held bool
-	if err := s.pool.QueryRow(ctx, "SELECT EXISTS (SELECT FROM cloud.keys WHERE account = $1 AND name = $2 AND made IS NOT NULL AND revoked IS NULL)", account, k.Name).Scan(&held); err != nil {
+	if err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT FROM cloud.keys WHERE account = $1 AND name = $2 AND made IS NOT NULL AND revoked IS NULL)", account, name).Scan(&held); err != nil {
 		return err
 	}
 	if held {
 		return ErrName
 	}
-	_, err := s.pool.Exec(ctx, `INSERT INTO cloud.keys (account, name, fingerprint, public, factory, machine, word, expires, work)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, now() + $8::interval, $9)`,
-		account, k.Name, cloud.Fingerprint(k.Public), k.Public, k.Factory, k.Machine, hash(word), DeviceLife, k.Work)
-	return err
+	return nil
 }
 
 const undecidedKey = "word = $1 AND account = $2 AND made IS NULL AND NOT refused AND revoked IS NULL AND expires > now()"
@@ -77,6 +175,9 @@ func (s *Server) AskingKey(ctx context.Context, word string, account int64) (*cl
 }
 
 func (s *Server) DecideKey(ctx context.Context, word string, account int64, yes bool) (*cloud.Key, string, error) {
+	if err := s.endUnused(ctx); err != nil {
+		return nil, "", err
+	}
 	return askedKey(s.pool.QueryRow(ctx, "UPDATE cloud.keys SET refused = NOT $3, made = CASE WHEN $3 THEN now() END, word = NULL WHERE "+undecidedKey+
 		" RETURNING name, fingerprint, factory, work, machine", hash(word), account, yes))
 }
@@ -109,14 +210,17 @@ func (s *Server) KeyMade(ctx context.Context, account int64, fingerprint string)
 }
 
 func (s *Server) Keys(ctx context.Context, account int64) ([]cloud.Key, error) {
-	rows, err := s.pool.Query(ctx, `SELECT name, fingerprint, factory, work, made, (SELECT max(at) FROM cloud.key_sign_ins WHERE key = k.id)
+	if err := s.endUnused(ctx); err != nil {
+		return nil, err
+	}
+	rows, err := s.pool.Query(ctx, `SELECT name, fingerprint, factory, work, machine, unconfirmed IS NOT NULL, made, (SELECT max(at) FROM cloud.key_sign_ins WHERE key = k.id)
 		FROM cloud.keys k WHERE account = $1 AND made IS NOT NULL AND revoked IS NULL ORDER BY name`, account)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (k cloud.Key, err error) {
 		var used *time.Time
-		if err = row.Scan(&k.Name, &k.Fingerprint, &k.Factory, &k.Work, &k.Made, &used); err == nil && used != nil {
+		if err = row.Scan(&k.Name, &k.Fingerprint, &k.Factory, &k.Work, &k.Machine, &k.Unconfirmed, &k.Made, &used); err == nil && used != nil {
 			k.Used = *used
 		}
 		return k, err
@@ -124,6 +228,9 @@ func (s *Server) Keys(ctx context.Context, account int64) ([]cloud.Key, error) {
 }
 
 func (s *Server) RevokeKey(ctx context.Context, account int64, key string) error {
+	if err := s.endUnused(ctx); err != nil {
+		return err
+	}
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `UPDATE cloud.keys SET revoked = now()
 			WHERE account = $1 AND revoked IS NULL AND (fingerprint = $2 OR name = $2 AND made IS NOT NULL) RETURNING id`, account, key)
@@ -160,12 +267,15 @@ func (s *Server) SignInWithKey(ctx context.Context, said cloud.Statement, replac
 	if spent.RowsAffected() == 0 {
 		return c, ErrSpent
 	}
+	if err := s.endUnused(ctx); err != nil {
+		return c, err
+	}
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		var key, account int64
 		var factory string
 		var public []byte
 		err := tx.QueryRow(ctx, `SELECT k.id, k.account, k.name, k.factory, k.work, k.public, `+called+` FROM cloud.keys k JOIN cloud.accounts a ON a.id = k.account
-			WHERE k.fingerprint = $1 AND k.made IS NOT NULL AND k.revoked IS NULL FOR SHARE OF k`, said.Key).Scan(&key, &account, &c.Key, &factory, &c.Work, &public, &c.Principal)
+			WHERE k.fingerprint = $1 AND k.made IS NOT NULL AND k.revoked IS NULL FOR NO KEY UPDATE OF k`, said.Key).Scan(&key, &account, &c.Key, &factory, &c.Work, &public, &c.Principal)
 		found := !errors.Is(err, pgx.ErrNoRows)
 		if err != nil && found {
 			return err
@@ -182,6 +292,9 @@ func (s *Server) SignInWithKey(ctx context.Context, said cloud.Statement, replac
 			as = cloud.ByDevice
 		}
 		if err := s.credit(ctx, tx, c.Token, replaces, signing{account: account, machine: said.Host, signed: as, factory: factory, key: &key}); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, "UPDATE cloud.keys SET used = clock_timestamp() WHERE id = $1 AND unconfirmed IS NOT NULL", key); err != nil {
 			return err
 		}
 		_, err = tx.Exec(ctx, "INSERT INTO cloud.key_sign_ins (key, account, machine) VALUES ($1, $2, $3)", key, account, said.Host)

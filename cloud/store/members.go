@@ -215,6 +215,9 @@ func (s *Server) Members(ctx context.Context, account int64, factory string) (c 
 	for _, role := range c.Roles {
 		c.Rights[role] = slices.DeleteFunc(staff.Rights(), func(right string) bool { return !staff.Gives(a.crew.Roles[role], right) })
 	}
+	if err := s.pool.QueryRow(ctx, "SELECT keys FROM cloud.factories WHERE id = $1", a.id).Scan(&c.Keys); err != nil {
+		return c, err
+	}
 	rows, err := s.pool.Query(ctx, `SELECT coalesce(m.name, a.principal), CASE WHEN m.key IS NOT NULL THEN '' ELSE a.email END,
 			CASE WHEN m.service THEN greatest(v.at, (SELECT max(p.made) FROM cloud.acts p WHERE p.factory = $1 AND p.account = a.id)) ELSE v.at END
 		FROM cloud.accounts a LEFT JOIN cloud.members m ON m.account = a.id AND m.factory = $1

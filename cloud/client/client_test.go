@@ -208,6 +208,30 @@ func TestAC1AServerThatDoesNotKnowKeysForWorkGivesNone(t *testing.T) {
 	}
 }
 
+func TestAKeyWhoseAnswerIsLostIsRevoked(t *testing.T) {
+	t.Parallel()
+	var asked cloud.NewKey
+	var revoked cloud.RevokeKey
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST "+cloud.KeysPath, func(_ http.ResponseWriter, r *http.Request) {
+		json.NewDecoder(r.Body).Decode(&asked)
+		panic(http.ErrAbortHandler)
+	})
+	mux.HandleFunc("POST "+cloud.KeyRevokePath, func(w http.ResponseWriter, r *http.Request) {
+		json.NewDecoder(r.Body).Decode(&revoked)
+		w.WriteHeader(http.StatusNoContent)
+	})
+	server := httptest.NewServer(mux)
+	defer server.Close()
+	_, err := client.SignIn{Server: server.URL}.NewKey(t.Context(), "remotes", "trial", true, func(string, ...any) {}, func(string) error {
+		t.Error("the private half was given out")
+		return nil
+	})
+	if err == nil || len(asked.Public) == 0 || revoked.Key != cloud.Fingerprint(asked.Public) {
+		t.Errorf("%v, and %q was revoked", err, revoked.Key)
+	}
+}
+
 func TestLogoutWithTheServerAwayStaysSignedIn(t *testing.T) {
 	config := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", config)

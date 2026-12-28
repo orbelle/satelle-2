@@ -50,6 +50,8 @@ func (o source) ChangeCrew(ctx context.Context, factory string, c cloud.CrewChan
 		return "", o.store.SetRole(ctx, account, factory, c.Name, c.Role)
 	case pages.DoOut:
 		return "", o.store.TakeOut(ctx, account, factory, c.Name)
+	case pages.DoKeysOn, pages.DoKeysOff:
+		return "", o.store.AllowKeys(ctx, account, factory, c.Do == pages.DoKeysOn)
 	}
 	return "", cloud.Refuse(http.StatusBadRequest, "This form does not say what is asked. Open the page again.")
 }
