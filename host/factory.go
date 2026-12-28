@@ -19,6 +19,7 @@ import (
 
 	"github.com/pelletier/go-toml/v2"
 
+	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
 )
 
@@ -390,7 +391,7 @@ func (f *Factory) configAt(ctx context.Context, commit string) (Config, error) {
 	c, err := f.configs.read(dir, filesIn, configFile, machinesFile)
 	c.Repositories, c.Secrets = maps.Clone(c.Repositories), maps.Clone(c.Secrets)
 	if err == nil {
-		c, err = c.with(f.inForce(c), f.fullName(), f.begun.Type)
+		c, err = c.with(f.inForce(c), f.fullName(), f.saidBy(cloud.Host{This: true}))
 	}
 	c.source = commit
 	for name, r := range c.Repositories {
@@ -438,7 +439,7 @@ func configIn(dir string) (Config, error) {
 	if err != nil {
 		return c, err
 	}
-	if c, err = c.with(runningOf(c.written), "", ""); err != nil {
+	if c, err = c.with(runningOf(c.written), "", said{}); err != nil {
 		return c, fmt.Errorf("%s: %w", configFile, err)
 	}
 	return c, nil

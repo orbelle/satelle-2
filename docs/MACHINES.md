@@ -159,13 +159,15 @@ containers, and `systemctl --user status satelle` the processor time and memory 
 
 Change one thing, and watch it for a day before the next.
 
-1. **The most stories of a machine.** `max_stories` is how many a machine takes at once. Without it, or with `-1`, the
-   load decides: a machine begins with one, and takes one more only while all its places are taken and it is within the
-   limits of its load. Leave it so at first, and give a number to a machine that shall never take more. `max_stories`
-   in `machines.toml` is the most, for all machines or as `machines.NAME.max_stories` for one, and the running setting
-   moves within it. A program from before cannot read `machines.toml` with this key: update every machine, then the
-   server, and only then write it. `parallel.limit` is the most of the whole factory. With the table `parallel` in
-   `satelle.toml` you may leave it out: then each machine that joins adds its own places. See [Change how much
+1. **The most stories of a machine.** `max_stories` is how many a machine takes at once. With `-1`, and where nothing
+   is set, written or said, the load decides: a machine begins with one, and takes one more only while all its places
+   are taken and it is within the limits of its load. Leave it so at first, and give a number to a machine that shall
+   never take more. `max_stories` in `machines.toml` is the most, for all machines or as `machines.NAME.max_stories`
+   for one, and the running setting moves within it. A machine that a script starts has no name beforehand, so it says
+   its number itself: start its worker with `SATELLE_MAX_STORIES=1`. `machines.toml` and the running setting go before
+   it. A program from before cannot read `machines.toml` with this key: update every machine, then the server, and
+   only then write it. `parallel.limit` is the most of the whole factory. With the table `parallel` in `satelle.toml`
+   you may leave it out: then each machine that joins adds its own places. See [Change how much
    runs](RUN.md#change-how-much-runs).
 2. **The type of a machine.** A machine takes fewer items while it is busy, with a number as with `-1`. `machine_type` says
    by which limits: `dedicated` for a machine that only processes stories, and `balanced`, which holds where nothing is

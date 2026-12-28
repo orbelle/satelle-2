@@ -331,6 +331,37 @@ func TestAnIdleMachineOffersAtMostOneMoreThanItLastWorkedOn(t *testing.T) {
 	})
 }
 
+func TestAMachineTakesNoMoreStoriesThanItSaidAtItsStart(t *testing.T) {
+	for _, c := range []struct{ said, want int }{{1, 1}, {0, 2}} {
+		w := newSmall(t)
+		proc(t)
+		alias := func(name string) {
+			w.put(map[string]string{machinesFile: "[machines.\"other.lan\"]\nalias = \"" + name + "\"\n"})
+		}
+		alias("nut")
+		w.begun.MaxStories = c.said
+		w.checkPasses()
+		w.role.know([]cloud.Host{{ID: 1, Machine: "this.lan", This: true}, {ID: 2, Machine: "other.lan"}})
+		w.count("sto_1", 1)
+		now, all := time.Now(), 0
+		w.recall(now)
+		calm := func(when string) {
+			t.Helper()
+			for range 40 {
+				now, all = now.Add(measuring), all+100
+				stat(t, 0, all)
+				must(t, w.measure(t.Context(), now))
+			}
+			if o := w.offers(); o.Items != c.want {
+				t.Errorf("%s a machine that said %d offers %d, and not %d", when, c.said, o.Items, c.want)
+			}
+		}
+		calm("with one story")
+		alias("box")
+		calm("after an apply of another alias")
+	}
+}
+
 func TestAMachineWithoutAHighestNumberTakesOneMoreWhenMarkedGatesFillItsPlaces(t *testing.T) {
 	w := newSmall(t)
 	proc(t)

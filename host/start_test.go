@@ -99,7 +99,7 @@ func TestAStartedMachineHandsTheRoleOfPrimeBack(t *testing.T) {
 	a, b := s.member(w, false), s.member(w.clone(), false)
 	_, err := a.Join(t.Context(), a.server, "")
 	must(t, err)
-	start := Start{Server: b.server, Root: b.Root, Type: engine.Dedicated}
+	start := Start{Server: b.server, Root: b.Root, Type: engine.Dedicated, MaxStories: 1}
 	must(t, start.join(t.Context()))
 	must(t, os.RemoveAll(b.child))
 	must(t, start.equip(t.Context(), func(string) {}))
@@ -111,6 +111,9 @@ func TestAStartedMachineHandsTheRoleOfPrimeBack(t *testing.T) {
 	}
 	if o := b.offers(); o.Type != engine.Dedicated || b.settings().Machine.Type != engine.Dedicated {
 		t.Errorf("a machine that began as a dedicated one says %q and is %s", o.Type, b.settings().Machine.Type)
+	}
+	if o := b.offers(); o.MaxStories != 1 {
+		t.Errorf("a machine that said 1 at its start offers %d as its most", o.MaxStories)
 	}
 	b.serve()
 	b.says("this machine is prime under number")

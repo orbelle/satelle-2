@@ -741,10 +741,12 @@ satelle setting max_stories= --machine nut "As the others"    # take that of the
 satelle setting machine_type=dedicated --machine nut "It only does stories"
 ```
 
-With `-1`, which holds where nothing is set, the load of a machine decides: it takes one more while all its places are
-taken and it is within its limits, and one less while it is not. The most stories of a machine is `max_stories` in
-`machines.toml`, for all machines or for one: a commit changes it, and it counts from its apply. The running setting
-moves within that number. One above it is refused, and one that an apply of an earlier program left above it does not count.
+With `-1`, which holds where nothing is set, written or said, the load of a machine decides: it takes one more while
+all its places are taken and it is within its limits, and one less while it is not. The most stories of a machine is
+`max_stories` in `machines.toml`, for all machines or for one: a commit changes it, and it counts from its apply. The
+running setting moves within that number. One above it is refused, and one that an apply of an earlier program left
+above it does not count. A worker says its own number with `SATELLE_MAX_STORIES`, see [A worker in a
+container](#a-worker-in-a-container). The running setting and `machines.toml` go before it, also when they are higher.
 See [How many items a machine takes](SUBSTRATE.md#how-many-items-a-machine-takes).
 
 `machine_type` says by which limits the load is judged. A `balanced` machine, which each one is of which nothing else is
@@ -2413,6 +2415,7 @@ package is private: sign in to `ghcr.io` with a GitHub token that has
 | `SATELLE_CAN_RUN` | Optional: the roles that the machine [can run](#what-a-worker-can-run), with commas between them, such as `tester,builder`. It then gets only the work of the workflows that these roles list. With `orchestrator` among them it can [lead](#a-container-that-leads). Without it, or with an empty text, it can run every workflow, and hands the role of prime back. A text that names no role, such as `,`, ends the start. What `machines.toml` says for the machine goes before it. Releases up to 2.3.272 do not know it. |
 | `SATELLE_GIT_TOKEN` | Optional: the token for git over https. It is [not needed](#without-a-git-token) for a factory that is connected to GitHub. Satelle gives it to git, in its own calls and in the commands of steps and gates, also when the factory names secrets. The machine needs no credential helper for it. Where it has one, the token goes before it. The worker signs `gh` in with it in the commands of steps and gates too. It goes only to the host of `SATELLE_FACTORY_URL`, and never over plain http. A secret of the step or gate that signs `gh` in goes before it. One that is given is used until it ends, and the server is not asked for another: then start the container again with a new one. It must be able to push to each repository: with one that may only read the [machine check](#check-a-machine) fails and the worker gets no work. |
 | `SATELLE_MACHINE_TYPE` | Optional: `dedicated` when the machine only processes stories, so that it [may be loaded to the full](SUBSTRATE.md#how-many-items-a-machine-takes), or `balanced`. `off` and an empty text mean `balanced`, which it is without the variable too. Anything else ends the start. A running setting and `machines.toml` go before it. |
+| `SATELLE_MAX_STORIES` | Optional: the most stories that the machine [takes at once](SUBSTRATE.md#how-many-items-a-machine-takes), a whole number of at least 1, or `-1`, which leaves it to its load. Without it, or with an empty text, the machine goes by `machines.toml`, and else by its load. Anything else ends the start. A running setting and `machines.toml` go before it, also when they are higher. A release from before this variable does not read it, and the load decides there. |
 | `SATELLE_HEALTH_PORT` | Optional: the port, from 1 to 65535, on which the worker answers [whether it is well](#whether-a-worker-is-well). Without it the worker listens on nothing. |
 | those of `agents.NAME.sign_in` | What each agent program signs in with. |
 

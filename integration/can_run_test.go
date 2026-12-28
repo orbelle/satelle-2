@@ -28,6 +28,7 @@ func TestAFactoryKeepsAContainerForItsTests(t *testing.T) {
 	const flow = "name = \"small\"\nstart = \"first\"\n[steps.first]\ncommand = \"add\"\nwrites = [\"**\"]\ngates = [\"neat\"]\npass = \"last\"\n[steps.last]\nend = true\n"
 	person.makeFactory("trial", map[string]string{
 		"satelle.toml":           settings("trial", "items = 1\nwork_grace = \"0s\""),
+		"machines.toml":          "",
 		"workflows/small.toml":   flow,
 		"workflows/measure.toml": strings.Replace(flow, "\"small\"", "\"measure\"", 1),
 		"workflows/rules.toml": strings.Replace(rules, "[[workflows.rule]]", "[[workflows.rule]]\ncategory = \"measure\"\nworkflow = \"measure\"\n[[workflows.rule]]", 1) +
@@ -57,7 +58,7 @@ func TestAFactoryKeepsAContainerForItsTests(t *testing.T) {
 		t.Errorf("without a machine for tests these were started: %q", did)
 	}
 
-	tests := w.container("tests", key, "SATELLE_CAN_RUN=tester")
+	tests := w.container("tests", key, "SATELLE_CAN_RUN=tester", "SATELLE_MAX_STORIES=1")
 	w.await("the story to measure ends", func() bool { return leads.ended(id) })
 	if did := leads.doers(id); !slices.Equal(did, both(tests)) {
 		t.Errorf("these were started: %q, and not %q", did, both(tests))
@@ -66,4 +67,9 @@ func TestAFactoryKeepsAContainerForItsTests(t *testing.T) {
 		return strings.Contains(w.opened("machines", leads.shownAs()), "Role orchestrator, worker, from its start") &&
 			strings.Contains(w.opened("machines", tests.shownAs()), "Role tester, from its start")
 	})
+	for m, want := range map[*machine]string{leads: "Max stories dynamic the usual value", tests: "Max stories 1 said by the machine when it joined"} {
+		if said := w.opened("machines", m.shownAs()); !strings.Contains(said, want) {
+			t.Errorf("the view of the machine does not say %q:\n%s", want, said)
+		}
+	}
 }

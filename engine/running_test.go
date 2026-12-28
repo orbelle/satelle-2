@@ -118,8 +118,46 @@ func TestTheSettingOfAMachineMovesWithinTheNumberOfItsFile(t *testing.T) {
 		{file{"home": 2}, "", "", "", -1, 0, 0},
 	} {
 		r := Running{Written: c.file}.With([]RunningChange{{Key: RunningMax, Machine: "nut", To: c.own}, {Key: RunningMax, To: c.all}, {Key: RunningLimit, To: c.limit}}, "ann", time.Now(), "why")
-		if max, upTo := r.Stories("nut"); max != c.max || upTo != c.upTo || r.Most("nut") != c.most {
-			t.Errorf("%+v gives %d up to %d, and at most %d", c, max, upTo, r.Most("nut"))
+		if max, upTo := r.Stories("nut", 0); max != c.max || upTo != c.upTo || r.Most("nut", 0) != c.most {
+			t.Errorf("%+v gives %d up to %d, and at most %d", c, max, upTo, r.Most("nut", 0))
+		}
+	}
+}
+
+func TestTheMaxStoriesOfAMachineComeFromTheSettingThenTheFileThenWhatItSaid(t *testing.T) {
+	t.Parallel()
+	type file = map[string]int
+	for _, c := range []struct {
+		own, all  string
+		file      file
+		said      int
+		limit     string
+		max, upTo int
+		most      int
+	}{
+		{"", "", nil, 1, "", 1, 0, 1},
+		{"", "", nil, -1, "", -1, 0, 0},
+		{"", "", nil, 0, "", -1, 0, 0},
+		{"", "", nil, -5, "", -1, 0, 0},
+		{"", "", nil, 6, "4", 6, 0, 4},
+		{"", "", file{"nut": 2}, 1, "", 2, 0, 2},
+		{"", "", file{"nut": 2, "": 5}, 3, "", 2, 0, 2},
+		{"", "", file{"": 4}, 1, "", 4, 0, 4},
+		{"", "", file{"": 4}, 6, "", 4, 0, 4},
+		{"", "", file{"": -1}, 1, "", -1, 0, 0},
+		{"", "", file{"nut": -1}, 1, "", -1, 0, 0},
+		{"", "", file{"home": 4}, 1, "", 1, 0, 1},
+		{"3", "", nil, 1, "", 3, 0, 3},
+		{"1", "", nil, 3, "", 1, 0, 1},
+		{"-1", "", nil, 1, "", -1, 0, 0},
+		{"", "3", nil, 1, "", 3, 0, 3},
+		{"", "1", nil, 3, "", 1, 0, 1},
+		{"", "-1", nil, 1, "", -1, 0, 0},
+		{"-1", "", file{"": 4}, 1, "", -1, 4, 4},
+	} {
+		r := Running{Written: c.file}.With([]RunningChange{{Key: RunningMax, Machine: "nut", To: c.own}, {Key: RunningMax, To: c.all}, {Key: RunningLimit, To: c.limit}}, "ann", time.Now(), "why")
+		if max, upTo := r.Stories("nut", c.said); max != c.max || upTo != c.upTo || r.Most("nut", c.said) != c.most {
+			t.Errorf("%+v gives %d up to %d, and at most %d", c, max, upTo, r.Most("nut", c.said))
 		}
 	}
 }

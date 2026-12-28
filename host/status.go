@@ -91,7 +91,7 @@ func (s Stories) String() string {
 }
 
 func (f *Factory) storiesOf(c Config, r engine.Running, h cloud.Host) (s Stories) {
-	s.Max, s.UpTo = r.Stories(h.Machine)
+	s.Max, s.UpTo = r.Stories(h.Machine, f.saidBy(h).stories)
 	o, _ := offered(h)
 	switch {
 	case h.Gone || !h.Serves || h.TakesNone() || h.Cannot() != "":
@@ -328,7 +328,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 	there, gone := f.fleet(joined)
 	serve := f.there(serving)
 	var named []string
-	running := f.inForce(c)
+	running, saidThere := f.inForce(c), f.saidOf(machines)
 	var parallel engine.Parallel
 	if c.Parallel != nil {
 		parallel = f.parallel(c)
@@ -417,7 +417,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 			s.Parallel = &Parallel{flow.Runs, flow.Parked, now.Number, now.Limit, now.Reach, now.By, now.Reason}
 		}
 		s.loads(applied.Sets[applied.Current].Groups, state)
-		s.Settings = unusual(running)
+		s.Settings = unusual(running, saidThere)
 		s.Schedules = f.onMachines(engine.Schedules(applied, state, time.Now(), there, gone), applied, state, hosts, serve)
 		for _, e := range slices.Concat(engine.Failures(applied, state, away), engine.StuckTrials(applied, state, time.Now())) {
 			s.Orchestrator = append(s.Orchestrator, Line{Item: e.ID, Step: e.Step, What: e.What, Since: &e.Since})

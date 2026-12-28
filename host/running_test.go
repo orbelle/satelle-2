@@ -340,3 +340,45 @@ func TestSettingSaysWhereTheTypeOfAMachineComesFrom(t *testing.T) {
 	says("", "balanced", "box dedicated said by the machine when it joined")
 	says("box", "box dedicated said by the machine when it joined")
 }
+
+func TestSettingSaysWhereTheMaxStoriesOfAMachineComeFrom(t *testing.T) {
+	w := newSmall(t)
+	file := func(text string) {
+		t.Helper()
+		w.put(map[string]string{machinesFile: text})
+	}
+	file("[machines.desk]\nalias = \"nut\"\n")
+	w.role.know(nil)
+	box := cloud.Host{ID: 2, Machine: "box", Offer: []byte(`{"max_stories":1}`)}
+	must(t, w.setJoined(func(*joined) *joined {
+		return &joined{Server: "http://127.0.0.1:1", Name: "trial", Hosts: []cloud.Host{{ID: 1, Machine: hostname(), This: true}, box, {ID: 3, Machine: "desk"}}}
+	}))
+	says := func(machine string, want ...string) {
+		t.Helper()
+		all, err := w.Settings(t.Context(), machine)
+		must(t, err)
+		var got []string
+		for _, s := range all {
+			if s.Key == engine.RunningMax {
+				got = append(got, strings.TrimSpace(s.Machine+" "+s.Value+" "+s.Reason))
+			}
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("of %q it says %q, and not %q", machine, got, want)
+		}
+	}
+	const said = "box 1 said by the machine when it joined"
+	says("", "-1", said)
+	says("box", said)
+	says("desk", "-1")
+	must(t, w.takeSettings(t.Context()))
+	w.sets("", "max_stories=3")
+	says("", "3 it is so")
+	says("box", "3 it is so")
+	file("[machines.desk]\nalias = \"oak\"\n")
+	says("", "-1", said)
+	says("box", said)
+	file("max_stories = 2\n")
+	says("", "2 written in machines.toml")
+	says("box", "2 written in machines.toml")
+}
