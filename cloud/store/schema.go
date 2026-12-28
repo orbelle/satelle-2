@@ -671,15 +671,14 @@ func cause(err error) error {
 	return plain("the database does not answer")
 }
 
-func connect(ctx context.Context, address string, tracer pgx.QueryTracer, most ...int32) (*pgxpool.Pool, error) {
+func connect(ctx context.Context, address string, tracer pgx.QueryTracer, set ...func(*pgxpool.Config)) (*pgxpool.Pool, error) {
 	config, err := pgxpool.ParseConfig(address)
 	if err != nil {
 		return nil, plain("it is not the address of a Postgres database")
 	}
 	config.ConnConfig.Tracer = tracer
-	if len(most) != 0 {
-		config.MaxConns = most[0]
-		config.ConnConfig.RuntimeParams["enable_seqscan"] = "off"
+	for _, one := range set {
+		one(config)
 	}
 	return pgxpool.NewWithConfig(ctx, config)
 }

@@ -91,6 +91,23 @@ To update, do steps 1 and 2 again, take the old container away with `docker stop
   each piece of work that the prime gives to another machine, and its result until
   the prime has read it. After a schema update a program of the release before goes
   on taking the events of a factory until its first prime is named.
+- A machine can keep one connection open, `GET /v1/notices?factory=NAME` with the sign-in that it uses for
+  `POST /v1/prime`. The server then tells it within a second that there is something for it: a lease that is given or taken, a
+  new event in the ledger, another prime, and for the prime also a result, an act, an answer, an order or a command. The
+  answer is a stream of events (`text/event-stream`), and `data: {}` is one notice. It holds no content: the machine fetches that with
+  `POST /v1/prime` as before, so a lost notice loses no work. The first notice comes at once after each connecting. The connection ends within
+  20 seconds after the machine is removed or its sign-in revoked, and at once when the server is stopped. A program that does not know
+  the connection works as before.
+- For these connections a copy of the server looks at the database: one statement four times a second, and one every 5
+  seconds that checks the sign-ins, for all of them together and only while one is open. It does so on one connection to the
+  database, however many machines listen, and does not use `LISTEN`, so it does not matter through which copy something came.
+  The metrics count these statements as the route `notices`.
+- Each machine that listens takes one of the requests that a proxy counts, for as long as it is connected. Add one for
+  each machine to the 184 named below. A proxy must pass this answer on without buffering it, and may cut a connection that is
+  silent for 60 seconds or longer: the server writes at least every 20 seconds.
+- `SATELLE_SERVER_DATABASE_URL` may lead through a pooler in transaction mode, such as PgBouncer. That pooler must keep prepared statements
+  (`max_prepared_statements` above 0), or the address needs the parameter `default_query_exec_mode=exec`. The pages read
+  their state over connections that set `enable_seqscan` when they begin, which PgBouncer refuses unless its `ignore_startup_parameters` names it.
 - It keeps no data on its machine and can run as several copies. The state that the pages show is kept in the
   database, in the table `cloud.states` and the tables `cloud.state_*`: how each item stands, the applied workflows and the
   numbers of the menu and the list of factories. It is derived from the ledger, so it needs no backup.
@@ -112,13 +129,13 @@ To update, do steps 1 and 2 again, take the old container away with `docker stop
 - It takes `--addr`, `--behind-proxy`, `--metrics-addr` and `--drain`. Run with no
   arguments it lists its settings.
 - Pages cannot hold machines up. Machines have connections to the database of their
-  own, so a copy opens three pools of them: for machines, for people and for the state of the factories. At most 8 requests of people, AI clients and visitors
+  own, so a copy opens four pools of them: for machines, for the one connection of the notices, for people and for the state of the factories. At most 8 requests of people, AI clients and visitors
   are at work at once, and up to 64 wait for their turn. One more, and one that has
   waited 10 seconds, is answered `503` with `Retry-After: 5`. Requests under
   `/v1/items/` and `/v1/requests` wait for a turn too. The others under
   `/v1/`, and the styles, scripts and pictures of the pages, wait for no turn. A
   proxy that limits the requests at once must let in clearly more than 184: 72 of these, 64 AI clients that wait, and
-  48 downloads of [files that came with an answer](#files-with-an-answer).
+  48 downloads of [files that came with an answer](#files-with-an-answer). The machines that listen come on top.
   Bringing a state forward does not take the processor from machines either: after each stretch of work it leaves it free for
   twice as long, and a page works at most a second on it. So machines and the health check are answered while a long
   ledger is read. The metrics count its statements as the route `state`, and the events as `satelle_state_events_total`.
