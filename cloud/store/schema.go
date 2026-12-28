@@ -535,6 +535,8 @@ CREATE INDEX ON cloud.acts (factory) WHERE act->'attachments' IS NOT NULL;
 `}, {Lowest: 2, Rights: keyRights, Tables: `
 ALTER TABLE cloud.factories ADD COLUMN keys boolean NOT NULL DEFAULT false;
 ALTER TABLE cloud.keys ADD COLUMN unconfirmed bigint REFERENCES cloud.factories, ADD COLUMN used timestamptz;
+`}, {Lowest: 2, Rights: keyRights, Tables: `
+ALTER TABLE cloud.hosts ADD COLUMN chosen boolean NOT NULL DEFAULT false;
 `}}
 
 type plain string

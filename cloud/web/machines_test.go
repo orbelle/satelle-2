@@ -92,6 +92,12 @@ func TestMachinesGetTheSameAnswersFromTheServerAsFromTheHub(t *testing.T) {
 	b := s.SignIn(server, cloudtest.Ann)
 	first, second, bound := signedIn(t, server, hub, b).Token, signedIn(t, server, hub, b).Token, signedIn(t, server, hub, b).Token
 	cloudtest.Exec(t, s.Owner, "UPDATE cloud.credentials SET factory = 'elsewhere' WHERE id = (SELECT max(id) FROM cloud.credentials)")
+	conn := cloudtest.Connect(t, s.Owner)
+	defer conn.Close(t.Context())
+	var next int64
+	if err := conn.QueryRow(t.Context(), "SELECT max(id) FROM cloud.credentials WHERE factory = ''").Scan(&next); err != nil {
+		t.Fatal(err)
+	}
 	events := cloudtest.Ledger(3, "{}")
 	large := `{"version":"` + strings.Repeat("x", 1<<20) + `"}`
 	changing := regexp.MustCompile(`"(id|seen|milliseconds)":("[^"]*"|\d+)`)
@@ -117,6 +123,11 @@ func TestMachinesGetTheSameAnswersFromTheServerAsFromTheHub(t *testing.T) {
 			{http.MethodPost, cloud.PrimePath + of, bound, cloud.Beat{}, http.StatusForbidden},
 			{http.MethodPost, cloud.PrimePath + of, first, large, http.StatusRequestEntityTooLarge},
 			{http.MethodPost, cloud.PrimePath + of, first, "{", http.StatusBadRequest},
+			{http.MethodPost, cloud.LeadPath + of, bound, cloud.Lead{Host: next, Term: 2}, http.StatusForbidden},
+			{http.MethodPost, cloud.LeadPath + of, first, "{", http.StatusBadRequest},
+			{http.MethodPost, cloud.LeadPath + of, second, cloud.Lead{Host: next, Term: 2}, http.StatusPreconditionFailed},
+			{http.MethodPost, cloud.LeadPath + of, first, cloud.Lead{Term: 2}, http.StatusConflict},
+			{http.MethodPost, cloud.LeadPath + of, first, cloud.Lead{Host: next, Term: 2}, http.StatusOK},
 			{http.MethodPost, cloud.EventsPath + of, first, events[2:], http.StatusConflict},
 			{http.MethodPost, cloud.EventsPath + of, first, events[1:], http.StatusOK},
 			{http.MethodPost, cloud.EventsPath + of, first, events[1:], http.StatusOK},

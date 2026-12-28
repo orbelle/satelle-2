@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"slices"
 	"time"
 
@@ -175,13 +176,31 @@ type serving struct {
 	cloud.Host
 	serves time.Time
 	left   bool
+	chosen bool
 }
 
 func (s serving) before(o serving) bool {
+	if s.chosen != o.chosen {
+		return s.chosen
+	}
 	if s.HandedBack != o.HandedBack {
 		return o.HandedBack
 	}
 	return s.Signed != cloud.ByDevice && o.Signed == cloud.ByDevice
+}
+
+func (f *factory) choice(ctx context.Context, all []serving) error {
+	i := slices.IndexFunc(all, func(s serving) bool { return s.chosen })
+	if i < 0 {
+		return nil
+	}
+	s := &all[i]
+	if s.Leads() && !s.HandedBack && (s.serves.After(f.now) || f.spared() && s.ID == f.prime) {
+		return nil
+	}
+	s.chosen = false
+	_, err := f.tx.Exec(ctx, "UPDATE cloud.hosts SET chosen = false WHERE factory = $1 AND chosen", f.id)
+	return err
 }
 
 func (f *factory) beat(ctx context.Context, b cloud.Beat) (n cloud.Naming, err error) {
@@ -214,6 +233,9 @@ func (f *factory) beat(ctx context.Context, b cloud.Beat) (n cloud.Naming, err e
 		if err := f.release(ctx); err != nil {
 			return n, err
 		}
+	}
+	if err := f.choice(ctx, all); err != nil {
+		return n, err
 	}
 	var left []cloud.Host
 	for _, s := range all {
@@ -312,6 +334,39 @@ func (h *Hub) HandBack(ctx context.Context, who Machine, name string) ([]cloud.H
 	return h.Hosts(ctx, who, name)
 }
 
+func (h *Hub) Lead(ctx context.Context, who Machine, name string, l cloud.Lead) (found []cloud.Host, err error) {
+	err = pgx.BeginFunc(ctx, h.pool, func(tx pgx.Tx) error {
+		f, err := heldStill(ctx, tx, who, name)
+		if err != nil {
+			return err
+		}
+		if !f.in.May(staff.Needs(staff.Lead)) || !f.valid() || f.prime != who.Host || f.term != l.Term {
+			return ErrNotPrime
+		}
+		if found, err = hosts(ctx, tx, f.id, who.Host); err != nil {
+			return err
+		}
+		called := cloud.NameOf(found, l.Host)
+		i := slices.IndexFunc(found, func(h cloud.Host) bool { return h.ID == l.Host })
+		switch {
+		case i < 0:
+			return cloud.Refuse(http.StatusConflict, "%s is not in this factory", called)
+		case found[i].HandedBack:
+			return cloud.Refuse(http.StatusConflict, "%s handed the role back, and satelle join --as lead, run there, ends that", called)
+		case !found[i].Leads():
+			return cloud.Refuse(http.StatusConflict, "%s cannot lead: it does %s", called, found[i].DoesNow())
+		case !found[i].Serves:
+			return cloud.Refuse(http.StatusConflict, "%s does not serve now", called)
+		}
+		_, err = tx.Exec(ctx, "UPDATE cloud.hosts SET chosen = (host = $2) WHERE factory = $1 AND (chosen OR host = $2)", f.id, l.Host)
+		return err
+	})
+	if err == nil {
+		err = h.saw(ctx, who)
+	}
+	return found, err
+}
+
 func (h *Hub) Hosts(ctx context.Context, who Machine, name string) ([]cloud.Host, error) {
 	in, err := machineIn(ctx, h.pool, who.Account, name)
 	if err != nil {
@@ -340,7 +395,7 @@ func list(ctx context.Context, q querier, id, this int64) ([]serving, error) {
 	rows, err := q.Query(ctx, `SELECT h.host, c.machine, c.signed, h.seen, h.serves, h.handed, h.aside, h.offer, h.serves > clock_timestamp(), coalesce(p.host = h.host AND p.until > clock_timestamp(), false),
 		h.version, h.agents, h.seen < clock_timestamp() - $2::interval,
 		h.host <> $4 AND h.seen < clock_timestamp() - $3::interval AND `+forWork+`, `+signedInBy+`, c.account, h.does, h.attachments,
-		(SELECT `+reachOf(calledMaker)+` FROM cloud.factories f LEFT JOIN cloud.described d ON d.factory = f.id WHERE f.id = $1)
+		(SELECT `+reachOf(calledMaker)+` FROM cloud.factories f LEFT JOIN cloud.described d ON d.factory = f.id WHERE f.id = $1), h.chosen
 		FROM cloud.hosts h JOIN cloud.credentials c ON c.id = h.host LEFT JOIN cloud.primes p ON p.factory = h.factory
 		WHERE h.factory = $1 AND h.removed IS NULL ORDER BY h.host`, id, Lease, forgotten, this)
 	if err != nil {
@@ -350,7 +405,7 @@ func list(ctx context.Context, q querier, id, this int64) ([]serving, error) {
 		var account int64
 		var chose string
 		var of reach
-		err = row.Scan(&s.ID, &s.Machine, &s.Signed, &s.Seen, &s.serves, &s.HandedBack, &s.Aside, &s.Offer, &s.Serves, &s.Prime, &s.Version, &s.Agents, &s.Gone, &s.left, &s.Principal, &account, &chose, &s.Attachments, &of)
+		err = row.Scan(&s.ID, &s.Machine, &s.Signed, &s.Seen, &s.serves, &s.HandedBack, &s.Aside, &s.Offer, &s.Serves, &s.Prime, &s.Version, &s.Agents, &s.Gone, &s.left, &s.Principal, &account, &chose, &s.Attachments, &of, &s.chosen)
 		var rights []string
 		if in, ok := of.access(account); ok {
 			rights = in.Rights

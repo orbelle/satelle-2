@@ -93,7 +93,7 @@ func (h *Hub) Join(ctx context.Context, who Machine, name string, first ledger.E
 			return err
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO cloud.hosts AS h (factory, host, seen, serves, does) VALUES ($1, $2, $3, $3, $4)
-			ON CONFLICT (factory, host) DO UPDATE SET seen = $3, handed = false, removed = NULL, does = CASE WHEN $4 = '' THEN h.does ELSE $4 END`, f.id, who.Host, f.now, does); err != nil {
+			ON CONFLICT (factory, host) DO UPDATE SET seen = $3, handed = false, removed = NULL, chosen = h.chosen AND NOT h.handed AND h.removed IS NULL, does = CASE WHEN $4 = '' THEN h.does ELSE $4 END`, f.id, who.Host, f.now, does); err != nil {
 			return err
 		}
 		if len(fresh) != 0 {

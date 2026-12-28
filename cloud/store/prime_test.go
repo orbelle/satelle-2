@@ -268,7 +268,7 @@ func TestAC7MigrateTakesADatabaseOfTheReleaseBefore(t *testing.T) {
 	cloudtest.Hold(t, d.Owner, 1, events[:2])
 	server := d.Open(t, cloudtest.Ann, silent)
 	t.Cleanup(server.Close)
-	if at, err := server.Known(t.Context()); err != nil || at != 28 {
+	if at, err := server.Known(t.Context()); err != nil || at != 29 {
 		t.Fatalf("AC7: %d %v", at, err)
 	}
 	cloudtest.Hold(t, d.Hub, 1, events[2:3])
@@ -594,6 +594,9 @@ func TestAPrimeWhosePersonLosesManageIsReplacedAtOnce(t *testing.T) {
 	next := ledger.Append(d.events, ledger.Event{At: "2026-12-22T01:02:03.5Z", Operation: "more", Evidence: "{}"})
 	if _, err := d.hub.Add(t.Context(), first, "trial", was.Term, next[len(next)-1:]); !errors.Is(err, store.ErrNotPrime) {
 		t.Errorf("an event of a prime without manage: %v", err)
+	}
+	if err := d.leads(t, first, was.Term, d.prime.Host); !errors.Is(err, store.ErrNotPrime) {
+		t.Errorf("a machine named by a prime without manage: %v", err)
 	}
 	now := d.beat(t, d.prime, false)
 	if !now.Prime || now.Term <= was.Term {
