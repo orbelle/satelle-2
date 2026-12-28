@@ -78,6 +78,7 @@ func TestAC3AnAIClientReadsAllThatIsToBeFinishedNext(t *testing.T) {
 	w.create("out", engine.Created{Title: nasty(60)})
 	w.finish(w.start("out"), engine.Failed, nasty(90), machine)
 	p, ctx := w.answers(), t.Context()
+	w.must(w.source.settled(ctx))
 	first, err := p.Overview(ctx, "fac_1", 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1)
 	w.must(err)
 	known := map[string]string{}

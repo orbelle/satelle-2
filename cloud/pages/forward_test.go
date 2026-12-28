@@ -1,0 +1,299 @@
+package pages_test
+
+import (
+	"context"
+	"encoding/json"
+	"html"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strings"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/pages"
+	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/ledger"
+)
+
+func varied(t *testing.T) *world {
+	t.Helper()
+	w := newWorld(t)
+	w.source.hosts = []cloud.Host{{ID: 4, Machine: "nut", Prime: true, Serves: true}, {ID: 7, Machine: "box", Serves: true, Offer: json.RawMessage(`{"items":1}`)},
+		{ID: 9, Machine: "old", Gone: true, Offer: json.RawMessage(`{"items":1}`)}}
+	w.apply(func(set *engine.Set) {
+		wishing(set)
+		set.People = map[string][]string{"ann": {"patron"}, "bo": {}}
+		set.Depends = engine.Depends{Tag: "after", MetBy: []string{"printed", "pressed"}}
+		set.Rules.Faults, set.Rules.Help = []string{"verse"}, []string{"shelf"}
+		set.Gates["reader"] = engine.Gate{Review: "read", Agents: []string{"grumbler"}, Criteria: true}
+		set.Workflows["poem"] = engine.Workflow{Name: "poem", Start: "proof", Steps: map[string]engine.Step{"proof": {Gates: [][]string{{"reader"}}, Pass: "printed", Fail: "printed"}, "printed": {End: true}}}
+		set.Rules.Rule = append(set.Rules.Rule, engine.Rule{Category: "poem", Workflow: "poem"})
+		set.Criteria = &engine.Criteria{Match: `(?m)^- (V\d+):`, Check: &engine.Independent{By: "gates.reader"}}
+		set.Epics = &engine.Epics{Tag: "mood"}
+		set.Trial = &engine.Trials{Ends: []string{"inking"}}
+		set.Workflows["sweeping"] = engine.Workflow{Name: "sweeping", Start: "sweep", Steps: map[string]engine.Step{"sweep": {Command: "sweep", Pass: "swept"}, "swept": {End: true}}}
+		set.Schedules = map[string]engine.Schedule{"dust": {Workflow: "sweeping", Every: engine.Duration(6 * time.Hour), On: engine.OnMachine, Repository: "abbey"}}
+	})
+	w.pleads("ask_1", "Two wishes", "A song for the feast", engine.Origin{Source: "slack", Name: "#shop"})
+	w.pleads("ask_2", "A wish refused", "", engine.Origin{Source: "azure"})
+	w.pleads("ask_3", "A wish too many", "", engine.Origin{})
+	w.create("sto_open", engine.Created{Title: "An old song", Tags: []string{"mood:old"}})
+	w.sows("ask_1", []string{"sto_open"}, seed("sto_song", "The song", "abbey"), seed("sto_map", "The map", "mill"))
+	w.must(w.book.Move("ask_2", "spurned", "", "no", patron))
+	w.must(w.book.Move("ask_3", "spurned", "", "no", patron))
+	time.Sleep(26 * time.Hour)
+
+	w.create("sto_1", engine.Created{Title: "Ode to rain", Text: "It *pours*.", Category: "verse", Tags: []string{"mood:wet", "after:sto_song"}})
+	w.create("sto_2", engine.Created{Title: "Sonnet of dust", Category: "prose"})
+	w.create("sto_3", engine.Created{Title: "Lost limerick", Category: "verse"})
+	w.create("sto_4", engine.Created{Title: "Ballad", Category: "verse", Repository: "abbey", Tags: []string{"mood:old"}})
+	w.create("sto_5", engine.Created{Title: "Untouched haiku", Tags: []string{"after:sto_map"}})
+	told, err := w.book.Tell("sto_song", "Sing it louder", keeper)
+	w.must(err)
+	w.must(w.book.Move("sto_song", "printed", "", "sung", patron))
+	time.Sleep(time.Hour)
+	w.must(w.book.AnswerWish(told, "It is louder now", keeper))
+	w.toPatron("sto_1")
+	w.toInking("sto_2")
+	w.start("sto_2")
+	w.toInking("sto_3")
+	w.finish(w.start("sto_3"), engine.Failed, "the ink ran dry", machine)
+	w.start("sto_3")
+	w.finish(w.toPatron("sto_4"), engine.Passed, "I like it", patron)
+	w.start("sto_4")
+	time.Sleep(20 * time.Minute)
+	w.must(w.book.Do(w.offer(), patron, ""))
+	w.work("tsk_1")
+	w.start("tsk_1")
+	w.start("sto_4")
+	time.Sleep(time.Hour)
+
+	w.create("sto_long", engine.Created{Title: "An epic", Repository: "mill", Tags: []string{"mood:lost"}})
+	w.toInking("sto_long")
+	action := w.asks("sto_6", choosing)
+	w.asks("sto_7", errand)
+	w.must(w.book.Reply(action, "2", "the cheap one", patron))
+	_, err = w.book.Tell("sto_4", "It rhymes too much", keeper)
+	w.must(err)
+	_, err = w.book.Tell("sto_5", "Hold it", keeper)
+	w.must(err)
+	w.must(w.book.Pause("sto_5", "sto_3", time.Time{}, "it waits", conductor))
+	for _, run := range [][2]string{{"host 4", engine.FoundNothing}, {"host 7", ""}} {
+		w.ends(w.starts("dust", run[0], "host 4", "host 7")[0], engine.Passed, run[1], "swept "+run[0])
+	}
+	time.Sleep(3 * time.Hour)
+	w.finds(away(), spent(), lacking("sto_1", "sto_song"))
+	w.finds(away())
+	past := func(commit string) engine.Past {
+		return engine.Past{Repository: "abbey", Branch: "main", Commit: commit, Author: "eve", At: time.Now().UTC(), Subject: "x " + commit}
+	}
+	w.must(w.book.Strayed([]engine.Past{past("one"), past("two"), past("three")}, machine))
+	strayed := uint64(len(w.source.events["fac_1"]))
+	w.must(w.book.Explain(strayed-1, "sto_4", "pushed by hand", patron))
+	w.must(w.book.Explain(strayed, "", "a trial of the bell", patron))
+	w.create("sto_poem", engine.Created{Title: "A poem", Category: "poem", Repository: "mill", Text: verses(2)})
+	read := &timed{world: w}
+	read.rules(w.start("sto_poem"), engine.Met, engine.NotMet)
+	time.Sleep(time.Minute)
+	w.start("sto_poem")
+	w.must(w.book.Move("sto_long", "binned", "", "it was too long", patron))
+	w.create("sto_leap", engine.Created{Title: "A leap", Repository: "mill", Tags: []string{"mood:new"}})
+	read.clock = time.Now()
+	read.jumps("sto_leap", "printed", engine.CausePass)
+	number, err := w.book.Raise(engine.Raising{Kind: engine.KindBlocker, Item: "sto_1", Wrong: "The shop is closed", Mends: "another shop"}, 0, keeper)
+	w.must(err)
+	w.must(w.book.Resolve(number, "it opened", keeper))
+	set, err := engine.Load("testdata/factory")
+	w.must(err)
+	set.Source, set.Trial = strings.Repeat("b", 40), &engine.Trials{Ends: []string{"inking"}}
+	w.must(w.book.Try("try_1", engine.Created{Title: "A trial", Workflow: "essay", Revision: engine.Revision{ID: "rev"}}, set, patron))
+	w.must(w.book.Describe("sto_map", "prose", []string{"mood:new"}, patron))
+	w.must(w.book.Move("sto_map", "binned", "", "it is lost", patron))
+	w.must(w.book.Move("sto_3", "binned", "", "no", patron))
+	time.Sleep(10 * time.Minute)
+	return w
+}
+
+var within = regexp.MustCompile(`(?:href|data-item)="([^"#]*)`)
+
+func (w *world) pagesByPath() map[string]string {
+	w.t.Helper()
+	all := map[string]string{}
+	for todo := []string{"/f/", "/f/switch?of=fac_1&at=", home, home + "status", home + "epics", home + "workflows", home + "agents"}; len(todo) != 0; todo = todo[1:] {
+		path := todo[0]
+		if _, seen := all[path]; seen {
+			continue
+		}
+		rec := w.lands(path)
+		all[path] = rec.Body.String()
+		if rec.Code != http.StatusOK {
+			w.t.Errorf("%s answers %d:\n%s", path, rec.Code, rec.Body)
+		}
+		at, err := url.Parse(path)
+		w.must(err)
+		for _, m := range within.FindAllStringSubmatch(rec.Body.String(), -1) {
+			to, err := at.Parse(html.UnescapeString(m[1]))
+			w.must(err)
+			if to.Host == "" && strings.HasPrefix(to.Path, "/f/") && (len(all) < 150 || to.RawQuery == "") {
+				todo = append(todo, to.RequestURI())
+			}
+		}
+	}
+	return all
+}
+
+func (w *world) everyAnswer() map[string]string {
+	w.t.Helper()
+	all, p, ctx := map[string]string{}, w.answers(), w.t.Context()
+	says := func(name string, a pages.Answer, err error) {
+		data, fault := json.Marshal(a)
+		w.must(fault)
+		all[name] = string(data)
+		w.must(err)
+	}
+	a, err := p.Factories(ctx, 1)
+	says("factories", a, err)
+	a, err = p.Overview(ctx, "fac_1", 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1)
+	says("overview", a, err)
+	a, err = p.Stories(ctx, "fac_1", pages.Filter{}, 1)
+	says("stories", a, err)
+	a, err = p.Releases(ctx, "fac_1", 1, 1, 1)
+	says("releases", a, err)
+	a, err = p.Machines(ctx, "fac_1", 1, 1, 1)
+	says("machines", a, err)
+	for _, id := range []string{"sto_1", "sto_4", "sto_song", "tsk_1", "ask_1"} {
+		a, err = p.Story(ctx, "fac_1", id, 1, 1, 1)
+		says("story "+id, a, err)
+		found, err := p.Item(ctx, id, func(_ string, err error) { w.must(err) })
+		data, fault := json.Marshal(found)
+		w.must(fault)
+		all["item "+id] = string(data)
+		w.must(err)
+	}
+	return all
+}
+
+func TestThePagesShowWhatTheWholeLedgerGives(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := varied(t)
+		events := w.source.events["fac_1"]
+		if len(events) > 400 {
+			t.Fatalf("%d events are not worked in at once", len(events))
+		}
+		w.must(w.source.settled(t.Context()))
+		shown, answered := w.pagesByPath(), w.everyAnswer()
+		if len(shown) < 100 {
+			t.Fatalf("only %d pages were opened", len(shown))
+		}
+		for _, step := range []int{1, 7} {
+			other := newWorld(t)
+			other.source.hosts = w.source.hosts
+			for n := step; ; n = min(n+step, len(events)) {
+				other.source.events["fac_1"] = events[:n]
+				other.must(other.source.settled(t.Context()))
+				if n == len(events) {
+					break
+				}
+			}
+			compares := func(what string, whole, got map[string]string) {
+				t.Helper()
+				for at, want := range whole {
+					if got[at] != want {
+						i := 0
+						for i < min(len(want), len(got[at])) && got[at][i] == want[i] {
+							i++
+						}
+						cut := func(s string) string { return s[max(0, min(i, len(s))-200):min(len(s), i+300)] }
+						t.Errorf("worked in %d by %d, the %s %s says\n%s\nand from the whole ledger\n%s", step, step, what, at, cut(got[at]), cut(want))
+					}
+				}
+			}
+			compares("page", shown, other.pagesByPath())
+			compares("answer", answered, other.everyAnswer())
+		}
+		time.Sleep(time.Hour)
+	})
+}
+
+func TestAnEventCountsAsWorkedInOnceItIsKept(t *testing.T) {
+	t.Parallel()
+	w := filled(t)
+	w.must(w.source.settled(t.Context()))
+	read := w.source.read
+	conn, err := pgx.Connect(t.Context(), database.Server)
+	w.must(err)
+	defer conn.Close(context.Background())
+	holds, err := conn.Begin(t.Context())
+	w.must(err)
+	_, err = holds.Exec(t.Context(), "SELECT FROM cloud.states WHERE factory = $1 FOR UPDATE", w.source.held.of["fac_1"])
+	w.must(err)
+	w.must(w.book.Describe("sto_1", "prose", nil, patron))
+	if rec := w.get(listed); rec.Code != http.StatusInternalServerError || !strings.Contains(rec.Body.String(), "lock timeout") {
+		t.Errorf("while the state is locked the page answers %d:\n%s", rec.Code, rec.Body)
+	}
+	if w.source.read != read {
+		t.Errorf("%d events count as worked in while none could be kept", w.source.read-read)
+	}
+	w.must(holds.Rollback(t.Context()))
+	w.shows(listed+"/sto_1", "category :prose")
+	if w.source.read != read+1 {
+		t.Errorf("one event counts as %d", w.source.read-read)
+	}
+}
+
+func TestAnAnswerWhoseEventIsNotWorkedInYetStaysOnThePage(t *testing.T) {
+	t.Parallel()
+	w := filled(t)
+	w.source.beat(working(4, "nut"))
+	w.create("sto_7", engine.Created{Title: "Haiku"})
+	w.toPatron("sto_7")
+	events := w.source.events["fac_1"]
+	bad := events[len(events)-1]
+	bad.Subject, bad.Evidence = "sto_7", "{"
+	w.source.events["fac_1"] = ledger.Append(events, bad)
+	w.source.acts = []cloud.Act{{ID: idOf(1), By: "ann", What: cloud.ActAnswer, About: "sto_7", Answer: "yes", For: uint64(len(events)), Made: time.Now(), Event: uint64(len(events) + 1)}}
+	w.shows(listed+"/sto_7", "This page is behind", "the answer of ann waits for a machine")
+}
+
+func TestAStateWithADamagedRowIsMadeAgainByTheCountAndByAPage(t *testing.T) {
+	t.Parallel()
+	w := filled(t)
+	w.must(w.book.Move("sto_5", "binned", "", "no", patron))
+	w.must(w.source.settled(t.Context()))
+	conn, err := pgx.Connect(t.Context(), database.Server)
+	w.must(err)
+	defer conn.Close(context.Background())
+	id := w.source.held.of["fac_1"]
+	damages := func() {
+		t.Helper()
+		done, err := conn.Exec(t.Context(), "UPDATE cloud.state_items SET stays = '\\xff' WHERE factory = $1 AND id = 'sto_5' AND NOT held", id)
+		w.must(err)
+		if done.RowsAffected() != 1 {
+			t.Fatalf("%d rows were damaged", done.RowsAffected())
+		}
+	}
+	whole := func() int {
+		w.source.read = 0
+		return len(w.source.events["fac_1"])
+	}
+	damages()
+	w.must(w.book.Describe("sto_1", "prose", nil, patron))
+	all := whole()
+	for range 2 {
+		w.must(w.source.settled(t.Context()))
+	}
+	if w.source.read != all+1 {
+		t.Errorf("after the count met a damaged row %d events were worked in, and not one and then all %d", w.source.read, all)
+	}
+	damages()
+	all = whole()
+	w.shows(listed+"/sto_5", "Untouched haiku", "step :binned")
+	if w.source.read != all {
+		t.Errorf("after a page met a damaged row %d events were worked in, and not all %d", w.source.read, all)
+	}
+}

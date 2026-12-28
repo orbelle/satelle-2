@@ -70,14 +70,19 @@ func (h *Pages) switching(w http.ResponseWriter, r *http.Request) {
 		h.site.Fault(w, r, errUnlisted)
 		return
 	}
+	numbers, err := h.numbers(r.Context())
+	if err != nil {
+		h.site.Fault(w, r, errUnlisted)
+		return
+	}
 	of, at := r.URL.Query().Get("of"), r.URL.Query().Get("at")
 	if !slices.Contains(places, at) {
 		at = ""
 	}
 	s, now := h.choices(r.Context(), of, at, list), time.Now()
 	for i, f := range list {
-		if t := h.tile(r.Context(), f, now); !t.Bare {
-			s.Choices[i].Stand = &assets.Stand{Fault: t.Fault, Active: t.Serving != 0, Waits: t.Waits}
+		if t := h.tile(r.Context(), f, numbers, now); !t.Bare {
+			s.Choices[i].Stand = &assets.Stand{Fault: t.Fault, Reading: t.Reading, Active: t.Serving != 0, Waits: t.Waits}
 		}
 	}
 	body, err := render("switch", s)

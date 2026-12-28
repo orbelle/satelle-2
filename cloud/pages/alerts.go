@@ -53,6 +53,9 @@ func (k *kept) place(name string, p cloud.Post, held []cloud.Act, notice bool) (
 	} else if p.Kind == cloud.KindResolved {
 		a.Alert.Kind, a.Alert.Count = cloud.KindResolved, 0
 	}
+	over, err := k.stock.AlertOf(alertKey(name, a.Alert.Mark, notice))
+	k.fails(err)
+	k.items(over...)
 	open, closed := k.state.Alerted(name, a.Alert.Mark, notice)
 	waits := slices.IndexFunc(held, func(o cloud.Act) bool {
 		return o.Alert != nil && o.Alert.Kind == cloud.KindAlert && o.Alert.Mark == a.Alert.Mark && o.Alert.Notice == notice && (notice || a.Alert.Mark != "")
@@ -71,7 +74,7 @@ func (k *kept) place(name string, p cloud.Post, held []cloud.Act, notice bool) (
 		return a, nil
 	}
 	fresh, err := ledger.NewID("sto", func(id string) bool {
-		return k.state.Items[id] != nil || slices.ContainsFunc(held, func(o cloud.Act) bool { return o.About == id || o.Alert != nil && o.Alert.Fresh == id })
+		return k.item(id) != nil || slices.ContainsFunc(held, func(o cloud.Act) bool { return o.About == id || o.Alert != nil && o.Alert.Fresh == id })
 	})
 	a.Alert.Fresh = fresh
 	if a.About == "" {
@@ -99,7 +102,7 @@ func (h *Pages) Became(ctx context.Context, factory, id string) (b Became, err e
 			return Answer{}, err
 		}
 		if later(posts, k.head) {
-			if err := k.refresh(ctx, h.source, h.grow(k)); err != nil {
+			if err := h.refresh(ctx, k); err != nil {
 				return Answer{}, err
 			}
 		}
@@ -110,7 +113,8 @@ func (h *Pages) Became(ctx context.Context, factory, id string) (b Became, err e
 }
 
 func (k *kept) became(name, id string, posts []cloud.Act) (Became, error) {
-	it, waits, reason := k.state.Items[id], false, ""
+	k.knows(posts)
+	it, waits, reason := k.item(id), false, ""
 	for _, a := range posts {
 		e, settled := k.acts[a.ID]
 		switch {
@@ -121,8 +125,8 @@ func (k *kept) became(name, id string, posts []cloud.Act) (Became, error) {
 			if reason = said.Reason; said.Full {
 				reason = cloud.NoRoom
 			}
-		case k.state.Items[e.Subject] != nil:
-			it = k.state.Items[e.Subject]
+		case k.item(e.Subject) != nil:
+			it = k.item(e.Subject)
 		}
 	}
 	if it.AlertOf(name) {

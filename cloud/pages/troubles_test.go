@@ -42,7 +42,7 @@ func away() engine.Trouble {
 }
 
 func spent() engine.Trouble {
-	return engine.Trouble{Key: atLimit, Kind: engine.KindLimit, For: engine.ForNobody, Title: "scribe: at its limit", Follows: "The fallback spare takes over", Reason: "enough for this week", Until: time.Now().Add(time.Hour), Machines: []string{"home (host 4)"}}
+	return engine.Trouble{Key: atLimit, Kind: engine.KindLimit, For: engine.ForNobody, Title: "scribe: at its limit", Follows: "The fallback spare takes over", Reason: "enough for this week", Until: time.Now().UTC().Add(time.Hour), Machines: []string{"home (host 4)"}}
 }
 
 func lacking(items ...string) engine.Trouble {

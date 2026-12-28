@@ -159,7 +159,7 @@ func plainLines(text string) string {
 
 func (h *Pages) judgeTalk(ctx context.Context, factory string, a cloud.Act, access Access) error {
 	_, err := h.read(ctx, factory, anyRight, func(_ Factory, k *kept) (Answer, error) {
-		it := k.state.Items[a.About]
+		it := k.item(a.About)
 		own := it.RaisedBy(h.who(ctx, factory)) && access.May(engine.RightFollow)
 		switch {
 		case it == nil, !own && !access.May(engine.RightSee) && !access.May(engine.RightChange):

@@ -362,7 +362,7 @@ func TestAC7AnAccountReadsItsOwnFactoriesAndNoOthers(t *testing.T) {
 	_, err = s.hub.Join(t.Context(), bobs, "trial", cloudtest.Ledger(1, "of bob")[0], "")
 	must(t, err)
 	got, err := reader.Factories(t.Context(), ann)
-	if err != nil || len(got) != 2 || got[0].Name != "a second" || got[1].Name != "trial" || got[1].Events != 4 || got[1].Last.Format("15:04:05.0") != "01:02:03.5" {
+	if err != nil || len(got) != 2 || got[0].Name != "a second" || got[1].Name != "trial" {
 		t.Errorf("AC7: %+v %v", got, err)
 	}
 	if got, err := reader.Events(t.Context(), ann, "trial", 2); err != nil || !slices.Equal(got, events[2:]) {

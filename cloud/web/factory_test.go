@@ -13,6 +13,7 @@ import (
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/internal/browsertest"
+	"github.com/orbelle/satelle/v2/internal/testutil"
 	"github.com/orbelle/satelle/v2/ledger"
 	"github.com/orbelle/satelle/v2/web/assets"
 )
@@ -265,6 +266,11 @@ func TestEveryCopyAnswersWithWhatTheLedgerHoldsNowAC13(t *testing.T) {
 		f.story(fmt.Sprintf("sto_%d", i), "")
 	}
 	f.send()
+	body := ""
+	testutil.Until(t, 20*time.Millisecond, "the state holds all that was sent", func() bool {
+		body = b.Open(servers[0] + "/f/north/stories").Body
+		return strings.Contains(body, "1200 / 1200")
+	}, func() string { return body })
 	for round, want := range []string{"1200 / 1200", "1201 / 1201", "1202 / 1202"} {
 		if round > 0 {
 			f.story(fmt.Sprintf("sto_new_%d", round), "")

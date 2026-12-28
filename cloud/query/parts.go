@@ -38,6 +38,7 @@ type Facts struct {
 	Worker  func(name string) string
 	Events  func(span ledger.Span, each func(ledger.Event) bool) error
 	Fresh   []ledger.Event
+	Ended   func(talks bool) error
 }
 
 type part struct {
@@ -341,7 +342,20 @@ func reasonOf(it *engine.Item) string {
 	return it.Last.Reason
 }
 
-func (f *Facts) items(see func(it *engine.Item) bool) error {
+func (f *Facts) items(see func(it *engine.Item) bool) error { return f.within(nil, see) }
+
+func (l looking) onlyOpen() bool {
+	return slices.ContainsFunc(l.ask.where, func(c condition) bool {
+		return l.ask.part.fields[c.field].name == "ended" && c.one != nil && !slices.Contains(c.one, any(true))
+	})
+}
+
+func (f *Facts) within(ended func() error, see func(it *engine.Item) bool) error {
+	if ended != nil {
+		if err := ended(); err != nil {
+			return err
+		}
+	}
 	for _, id := range f.State.Order {
 		if it := f.State.Items[id]; f.Reads(id) == nil && !see(it) {
 			break
@@ -350,12 +364,19 @@ func (f *Facts) items(see func(it *engine.Item) bool) error {
 	return nil
 }
 
+func (f *Facts) ended(look looking, talks bool) func() error {
+	if f.Ended == nil || look.onlyOpen() {
+		return nil
+	}
+	return func() error { return f.Ended(talks) }
+}
+
 func eachStory(f *Facts, look looking) error {
-	return f.items(func(it *engine.Item) bool { return it.IsTask() || look.see(story{it, f}) })
+	return f.within(f.ended(look, false), func(it *engine.Item) bool { return it.IsTask() || look.see(story{it, f}) })
 }
 
 func eachRelease(f *Facts, look looking) error {
-	return f.items(func(it *engine.Item) bool { return it.Queue == "" || look.see(story{it, f}) })
+	return f.within(f.ended(look, false), func(it *engine.Item) bool { return it.Queue == "" || look.see(story{it, f}) })
 }
 
 type run struct {
@@ -548,7 +569,11 @@ const stateNew = "new"
 
 func eachMessage(f *Facts, look looking) (err error) {
 	waiting := look.onlyWaiting()
-	f.items(func(it *engine.Item) bool {
+	ended := f.ended(look, true)
+	if waiting {
+		ended = nil
+	}
+	fault := f.within(ended, func(it *engine.Item) bool {
 		fresh := it.NewMessages()
 		if it.Ended && (!waiting || len(fresh) != 0) {
 			var all engine.Item
@@ -572,7 +597,7 @@ func eachMessage(f *Facts, look looking) (err error) {
 		}
 		return true
 	})
-	return err
+	return cmp.Or(err, fault)
 }
 
 func (l looking) onlyWaiting() bool {

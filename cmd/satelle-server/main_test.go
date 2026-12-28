@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"fmt"
 	"io"
 	"log"
 	"maps"
@@ -20,7 +19,6 @@ import (
 	"github.com/orbelle/satelle/v2/cloud/blobtest"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/cloud/githubtest"
-	"github.com/orbelle/satelle/v2/cloud/pages"
 	"github.com/orbelle/satelle/v2/cloud/posttest"
 	"github.com/orbelle/satelle/v2/cloud/service"
 	"github.com/orbelle/satelle/v2/internal/pgtest"
@@ -82,13 +80,13 @@ func TestAC1TheServerTakesTheseSettingsAndNamesTheOneThatIsMissing(t *testing.T)
 		t.Errorf("AC2: with the login of the hub: %v", err)
 	}
 	cloudtest.Exec(t, d.Hub, "SELECT * FROM cloud.version")
-	if !strings.Contains(usage, "SATELLE_SERVER_KEPT_MB ") || !strings.Contains(usage, fmt.Sprintf(" %d when it is not set", pages.Kept>>20)) {
-		t.Error("AC6: the usage does not name SATELLE_SERVER_KEPT_MB and its default")
+	if strings.Contains(usage, "SATELLE_SERVER_KEPT_MB") {
+		t.Error("the usage names SATELLE_SERVER_KEPT_MB")
 	}
-	for _, value := range []string{"0", "-1", "much", "64", ""} {
+	for _, value := range []string{"64", "0", "much"} {
 		t.Setenv("SATELLE_SERVER_KEPT_MB", value)
-		if err := opened(t); (value == "64" || value == "") != (err == nil) || err != nil && !strings.HasPrefix(err.Error(), "SATELLE_SERVER_KEPT_MB is not a number of MB") {
-			t.Errorf("AC6: %q MB: %v", value, err)
+		if err := opened(t); err != nil {
+			t.Errorf("a server on which SATELLE_SERVER_KEPT_MB is still set to %q: %v", value, err)
 		}
 	}
 	for name, value := range settings {

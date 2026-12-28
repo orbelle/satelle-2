@@ -265,12 +265,12 @@ func (f *folder) left(e ledger.Event) error {
 	}
 	f.elapses(at)
 	if it := f.item(e.Subject); it != nil {
-		f.places(it, e.Operation)
+		f.goesAt(it, e.Operation)
 	}
 	return nil
 }
 
-func (f *folder) places(it *Item, operation string) {
+func (f *folder) goesAt(it *Item, operation string) {
 	if it.Place != "" && !it.usesPlace() && (slices.Contains([]string{OpLapsed, OpWaited, OpLeft}, operation) || !f.goesOn(it)) {
 		it.Place = ""
 	}

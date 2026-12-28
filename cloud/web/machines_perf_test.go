@@ -49,6 +49,7 @@ type pinned struct {
 	name    string
 	address string
 	pid     int
+	ends    func()
 }
 
 func pin(t *testing.T, folder, name string, processor int, settings ...string) *pinned {
@@ -62,18 +63,19 @@ func pin(t *testing.T, folder, name string, processor int, settings ...string) *
 	}
 	ended := make(chan error, 1)
 	go func() { ended <- cmd.Wait() }()
-	t.Cleanup(func() {
+	ends := sync.OnceFunc(func() {
 		cmd.Process.Signal(syscall.SIGTERM)
 		if err := <-ended; err != nil {
 			t.Errorf("%s ended with %v:\n%s", name, err, log)
 		}
 	})
+	t.Cleanup(ends)
 	var at []string
 	testutil.Until(t, 10*time.Millisecond, name+" listens", func() bool {
 		at = regexp.MustCompile(`requests listening on (\S+)\n`).FindStringSubmatch(log.String())
 		return at != nil
 	}, log.String)
-	return &pinned{t, name, "http://" + at[1], cmd.Process.Pid}
+	return &pinned{t, name, "http://" + at[1], cmd.Process.Pid, ends}
 }
 
 func (p *pinned) peak() string {

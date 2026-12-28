@@ -128,7 +128,7 @@ func (k *kept) entered(e placed) (at time.Time) {
 	}
 	if e.it == nil {
 		for _, c := range e.carries() {
-			first(k.state.Items[c.Item].Since)
+			first(k.small(c.Item).Since)
 		}
 		return at
 	}
@@ -245,7 +245,7 @@ func (k *kept) sort(due []engine.Action) {
 			if held[e.ID] != nil {
 				lines = slices.DeleteFunc(slices.Clone(lines), func(l line) bool { return l.Due })
 			}
-			f.entries = append(f.entries, placed{it: k.state.Items[e.ID], lines: lines, held: held[e.ID], kind: v.Kind, stands: e.Stands, holds: back[e.ID]})
+			f.entries = append(f.entries, placed{it: k.item(e.ID), lines: lines, held: held[e.ID], kind: v.Kind, stands: e.Stands, holds: back[e.ID]})
 		}
 		k.views = append(k.views, f)
 	}
@@ -281,7 +281,7 @@ func (k *kept) sort(due []engine.Action) {
 		}
 	}
 	k.menu = k.labelled("")
-	k.epics = k.counted()
+	k.epics, k.aimed = k.counted(false), nil
 }
 
 func (k *kept) labelled(repository string) labels {
@@ -356,7 +356,7 @@ func (k *kept) pull() {
 		if slices.ContainsFunc(actions.entries, is) {
 			continue
 		}
-		e := placed{it: k.state.Items[w.Item]}
+		e := placed{it: k.item(w.Item)}
 		for i := range k.views {
 			f := &k.views[i]
 			if at := slices.IndexFunc(f.entries, is); at >= 0 {
@@ -673,7 +673,7 @@ func (p page) entries(t table, all []placed) table {
 		if e.answer == nil {
 			continue
 		}
-		if q := p.kept.facts.questions[e.answer.For]; q != nil && q.at != 0 {
+		if q := p.kept.side(e.answer.About).facts.questions[e.answer.For]; q != nil && q.at != 0 {
 			named = append(named, q.asked, q.at)
 		}
 	}
@@ -961,7 +961,7 @@ func (p page) next(it *engine.Item) field {
 	var on []string
 	f.Text, on = engine.Ahead(p.applied, p.state, p.now, it.ID)
 	for _, id := range on {
-		other := p.state.Items[id]
+		other := p.kept.item(id)
 		if other == nil {
 			f.List = append(f.List, point{Text: id, Note: "is not in the ledger"})
 			continue

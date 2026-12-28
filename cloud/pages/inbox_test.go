@@ -524,3 +524,29 @@ func TestAnAIClientIsToldWhichWordsOfARequestCameFromAService(t *testing.T) {
 	w.must(w.book.Reword("ask_1", engine.Created{Title: "Clear the disk", Text: alert.Text, Category: "plea", Repository: "abbey"}, patron))
 	w.equal("those that the factory left", outside("ask_1"), "text")
 }
+
+func TestAnEndedRequestShowsWhatBecameOfItsCodeOnceItsStoryEnded(t *testing.T) {
+	t.Parallel()
+	for name, held := range map[string]bool{"kept short": false, "kept whole": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t)
+			w.apply(drafting)
+			w.handsIn("ask_5", patron)
+			w.drafts("ask_5", "sto_bell")
+			w.must(w.book.Move("sto_bell", "printed", "", "it rings", patron))
+			w.start("ask_5")
+			if held {
+				_, err := w.book.Tell("ask_5", "Is it loud?", keeper)
+				w.must(err)
+			}
+			w.create("sto_later", engine.Created{Title: "Later"})
+			w.must(w.book.Move("sto_later", "printed", "", "done", patron))
+			w.must(w.source.settled(t.Context()))
+			for what, detail := range map[string]string{"the page": w.page(listed + "/ask_5"), "the opened request": w.unfoldedAt(asked+"?ended=1", "ask_5")} {
+				w.saysWhatBecame(what, detail)
+				w.showsField(what, detail, "Stories", "The bell step :printed repository :abbey")
+			}
+		})
+	}
+}

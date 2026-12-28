@@ -626,6 +626,11 @@ type folder struct {
 	shelf   Shelf
 	small   map[string]bool
 	shades  map[string]bool
+	stock   Stock
+	absent  map[string]bool
+	changed map[string]bool
+	had     map[string]bool
+	places  int
 	fault   error
 }
 
@@ -709,7 +714,8 @@ func (f *folder) follow(e ledger.Event) error {
 			if _, ok := f.applied.set(it.Version).Workflows[it.Workflow].Steps[it.Step]; !ok {
 				err = fmt.Errorf("the ledger does not hold step %s of %s that it is at", it.Step, it.Workflow)
 			} else {
-				f.places(it, e.Operation)
+				f.meets(it.refers()...)
+				f.goesAt(it, e.Operation)
 				f.lands(it, e.Operation)
 				if !slices.Contains([]string{OpTagged, OpDescribed, OpRevised, OpWaited, OpResumed, OpLimited}, e.Operation) {
 					it.Settled = f.at
@@ -786,7 +792,10 @@ func (f *folder) follow(e ledger.Event) error {
 		}
 	}
 	if e.Operation == OpOrdered {
-		if err := with(e, func(v ordered) { f.state.Line = v.Items }); err != nil {
+		if err := with(e, func(v ordered) {
+			f.meets(v.Items...)
+			f.state.Line = v.Items
+		}); err != nil {
 			return fmt.Errorf("event %d (%s): %w", e.Sequence, e.Operation, err)
 		}
 	}
@@ -806,6 +815,14 @@ func (f *folder) follow(e ledger.Event) error {
 	}
 	if e.Session != "" {
 		f.acts[e.Session] = made{e.Subject, e.Sequence}
+	}
+	f.changes(e.Subject)
+	if e.Operation == OpApplied && f.stock != nil {
+		if err := f.recent(); err != nil {
+			return err
+		}
+		f.state.Ends = nil
+		f.state.endsAgain()
 	}
 	f.head = e
 	return f.fault
@@ -1112,7 +1129,9 @@ func (f *folder) created(e ledger.Event, at time.Time, v Created) {
 	it.Fresh = f.fresh(it.Repository, e.Sequence, at)
 	it.enter(e.Station, e.Sequence, at)
 	f.state.Items[it.ID] = it
-	it.place = len(f.state.Order)
+	it.place = f.places
+	f.places++
+	f.changes(it.ID)
 	f.state.Order = append(f.state.Order, it.ID)
 	f.state.Live = append(f.state.Live, it.ID)
 	if from := f.item(v.From); from != nil {

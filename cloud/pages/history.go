@@ -11,13 +11,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
-	flat "github.com/orbelle/satelle/v2/internal/whole"
 	"github.com/orbelle/satelle/v2/ledger"
-)
-
-const (
-	perEvent = 144
-	perItem  = 16 << 10
 )
 
 var errNoHistory = cloud.Refuse(http.StatusServiceUnavailable, "The history of this item cannot be read now. Ask again in a moment.")
@@ -36,15 +30,16 @@ type reads struct {
 
 type facts struct {
 	acts      map[uint64]string
-	workers   map[string]string
+	worker    string
+	worked    bool
 	askers    map[uint64]string
 	released  map[uint64]bool
 	questions map[uint64]*exchange
-	moving    map[string][]uint64
-	judging   map[string][]judging
+	moving    []uint64
+	judging   []judging
 	judged    map[uint64]uint64
-	classes   map[station]uint64
-	starts    map[string]*start
+	classes   map[string]uint64
+	start     *start
 }
 
 type exchange struct{ asked, at, moves uint64 }
@@ -54,8 +49,6 @@ type judging struct {
 	gate        string
 	part, visit int
 }
-
-type station struct{ item, step string }
 
 type start struct {
 	verdicts map[string]map[int]bool
@@ -68,17 +61,13 @@ type departure struct {
 }
 
 func newFacts() facts {
-	return facts{map[uint64]string{}, map[string]string{}, map[uint64]string{}, map[uint64]bool{}, map[uint64]*exchange{}, map[string][]uint64{},
-		map[string][]judging{}, map[uint64]uint64{}, map[station]uint64{}, map[string]*start{}}
+	return facts{acts: map[uint64]string{}, askers: map[uint64]string{}, released: map[uint64]bool{}, questions: map[uint64]*exchange{}, judged: map[uint64]uint64{}, classes: map[string]uint64{}}
 }
 
-func (k *kept) begin(ctx context.Context, source Source) (end func()) {
-	k.mu.Lock()
-	k.reader = &reads{ctx: ctx, source: source, held: map[uint64]ledger.Event{}}
-	return func() {
-		k.reader = nil
-		k.mu.Unlock()
-	}
+func (h *Pages) begin(ctx context.Context, f Factory) *kept {
+	k := newKept(f.ID, f.Name)
+	k.reader = &reads{ctx: ctx, source: h.source, held: map[uint64]ledger.Event{}}
+	return k
 }
 
 func (k *kept) fetch(sequences []uint64) {
@@ -102,7 +91,7 @@ func (k *kept) fetch(sequences []uint64) {
 }
 
 func (k *kept) spot(id string, sequence uint64) (noted, bool) {
-	log := k.log[id]
+	log := k.side(id).log
 	i, found := slices.BinarySearchFunc(log, sequence, func(s noted, at uint64) int { return cmp.Compare(s.sequence, at) })
 	if !found {
 		return noted{}, false
@@ -130,7 +119,7 @@ func (k *kept) event(id string, sequence uint64) (e ledger.Event) {
 
 func (k *kept) each(id string, span ledger.Span, do func(ledger.Event) bool) error {
 	var all []uint64
-	for _, s := range k.log[id] {
+	for _, s := range k.side(id).log {
 		if s.sequence >= span.From && s.sequence <= span.To {
 			all = append(all, s.sequence)
 		}
@@ -166,7 +155,6 @@ func (f *facts) question(id uint64) *exchange {
 }
 
 func (f *facts) follow(e ledger.Event, s said, it *engine.Item) {
-	id := it.ID
 	switch e.Operation {
 	case engine.OpAsked:
 		if s.Call != nil {
@@ -184,13 +172,13 @@ func (f *facts) follow(e ledger.Event, s said, it *engine.Item) {
 		f.released[s.ID] = e.ActorKind == ledger.KindAgent
 	case engine.OpStarted:
 		if s.Gate == "" {
-			f.workers[id] = s.where()
+			f.worker, f.worked = s.where(), true
 		}
 		if s.Kind == engine.KindPerson {
-			f.judging[id] = append(f.judging[id], judging{e.Sequence, s.Gate, s.Part, s.Visit})
+			f.judging = append(f.judging, judging{e.Sequence, s.Gate, s.Part, s.Visit})
 		}
 	case engine.OpFinished:
-		f.judging[id] = slices.DeleteFunc(f.judging[id], func(q judging) bool {
+		f.judging = slices.DeleteFunc(f.judging, func(q judging) bool {
 			same := q.gate == s.Gate && q.part == s.Part && q.visit == s.Visit
 			if same {
 				f.judged[q.id] = e.Sequence
@@ -198,30 +186,30 @@ func (f *facts) follow(e ledger.Event, s said, it *engine.Item) {
 			return same
 		})
 		if s.Gate == "" && (s.Verdict == string(engine.Passed) || s.Verdict == string(engine.Failed)) {
-			f.classes[station{id, e.Station}] = e.Sequence
+			f.classes[e.Station] = e.Sequence
 		}
 	}
 	if e.Operation == engine.OpMoved {
-		delete(f.moving, id)
+		f.moving = nil
 	}
 	if e.Operation == engine.OpDeclined || e.Operation == engine.OpReworded && s.Withdrawn {
-		for _, of := range f.moving[id] {
+		for _, of := range f.moving {
 			if q := f.questions[of]; q.at == q.moves {
 				q.at = 0
 			}
 		}
-		delete(f.moving, id)
+		f.moving = nil
 	}
 	if moved := e.Operation == engine.OpMoved; s.Answered != nil && (moved || e.Operation == engine.OpRequested) {
 		q := f.question(s.Answered.ID)
 		*q = exchange{asked: e.Sequence, at: e.Sequence}
 		if !moved {
 			q.moves = e.Sequence
-			f.moving[id] = append(f.moving[id], s.Answered.ID)
+			f.moving = append(f.moving, s.Answered.ID)
 		}
 	}
-	if worker, worked := f.workers[id]; worked && asksAt(it, e.Sequence) && engine.EndsWork(e) {
-		f.askers[e.Sequence] = worker
+	if f.worked && asksAt(it, e.Sequence) && engine.EndsWork(e) {
+		f.askers[e.Sequence] = f.worker
 	}
 }
 
@@ -242,7 +230,7 @@ func (k *kept) leaves(e ledger.Event, s said, it *engine.Item) {
 		return
 	}
 	if it.Worded == e.Sequence {
-		delete(k.facts.starts, it.ID)
+		k.side(it.ID).facts.start = nil
 		return
 	}
 	version, ok := it.Version, false
@@ -260,11 +248,11 @@ func (k *kept) leaves(e ledger.Event, s said, it *engine.Item) {
 	if set == nil || e.Station != set.Workflows[it.Workflow].Start {
 		return
 	}
-	at := k.facts.starts[it.ID]
-	if at == nil {
-		at = &start{verdicts: map[string]map[int]bool{}}
-		k.facts.starts[it.ID] = at
+	of := &k.side(it.ID).facts
+	if of.start == nil {
+		of.start = &start{verdicts: map[string]map[int]bool{}}
 	}
+	at := of.start
 	if e.Operation != engine.OpMoved {
 		if at.verdicts[s.Gate] == nil {
 			at.verdicts[s.Gate] = map[int]bool{}
@@ -286,9 +274,10 @@ func (k *kept) leaves(e ledger.Event, s said, it *engine.Item) {
 }
 
 func (k *kept) passed(it *engine.Item, set *engine.Set) bool {
-	flow, at := set.Workflows[it.Workflow], k.facts.starts[it.ID]
+	flow, at := set.Workflows[it.Workflow], k.side(it.ID).facts.start
 	begins := flow.Steps[flow.Start]
 	return at != nil && slices.ContainsFunc(at.left, func(left departure) bool {
+		k.fails(k.book.Needs(left.version))
 		then := k.applied.Sets[left.version]
 		if then.Workflows[it.Workflow].Start != flow.Start || !reflect.DeepEqual(then.Workflows[it.Workflow].Steps[flow.Start], begins) {
 			return false
@@ -300,26 +289,36 @@ func (k *kept) passed(it *engine.Item, set *engine.Set) bool {
 }
 
 func (k *kept) trails(e ledger.Event, it *engine.Item, named bool) {
+	s := k.side(it.ID)
 	if aStory(it) {
-		if k.trail[it.ID] == nil {
-			k.trail[it.ID] = engine.NewTrail(it.ID)
+		if s.trail == nil {
+			s.trail = engine.NewTrail(it.ID)
 		}
-		k.trail[it.ID].Follow(k.applied, e, named)
+		k.goes(s.trail, e, named)
 	}
 	for _, c := range it.Carries {
-		if !slices.Contains(k.carried[it.ID], c.Item) {
-			k.carried[it.ID] = append(k.carried[it.ID], c.Item)
+		if !slices.Contains(s.carried, c.Item) {
+			s.carried = append(s.carried, c.Item)
 		}
 	}
-	for _, id := range k.carried[it.ID] {
-		if trail := k.trail[id]; trail != nil {
-			trail.Follow(k.applied, e, false)
+	k.items(s.carried...)
+	for _, id := range s.carried {
+		if k.state.Items[id] == nil {
+			continue
+		}
+		if trail := k.side(id).trail; trail != nil {
+			k.goes(trail, e, false)
 		}
 	}
 }
 
+func (k *kept) goes(trail *engine.Trail, e ledger.Event, named bool) {
+	k.fails(k.book.Needs(trail.Versions()...))
+	trail.Follow(k.applied, e, named)
+}
+
 func (k *kept) replied(about string, action uint64) (r engine.Replied, at uint64) {
-	q := k.facts.questions[action]
+	q := k.side(about).facts.questions[action]
 	if q == nil {
 		return r, 0
 	}
@@ -345,18 +344,4 @@ func (k *kept) replied(about string, action uint64) (r engine.Replied, at uint64
 	}
 	r.Call = call
 	return r, q.at
-}
-
-func (k *kept) weighs(grow func(int64)) {
-	for id := range k.touched {
-		k.pace.rest()
-		size := int64(perItem)
-		if data, err := flat.Write(*k.state.Items[id]); err == nil {
-			size += int64(len(data)) * 3 / 2
-		}
-		k.weight += size - k.weights[id]
-		k.weights[id] = size
-	}
-	clear(k.touched)
-	grow(k.weight)
 }

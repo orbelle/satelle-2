@@ -46,8 +46,9 @@ func hash(secret string) []byte {
 }
 
 type Server struct {
-	pool  *pgxpool.Pool
-	owner Owner
+	pool   *pgxpool.Pool
+	states *pgxpool.Pool
+	owner  Owner
 }
 
 var _ cloud.Reader = (*Server)(nil)
@@ -57,10 +58,18 @@ func OpenServer(ctx context.Context, s Setup, tracer pgx.QueryTracer, log *log.L
 	if err != nil {
 		return nil, err
 	}
-	return &Server{pool, s.Owner}, nil
+	states, err := connect(ctx, s.Address, tracer, statesAtOnce)
+	if err != nil {
+		pool.Close()
+		return nil, err
+	}
+	return &Server{pool, states, s.Owner}, nil
 }
 
-func (s *Server) Close() { s.pool.Close() }
+func (s *Server) Close() {
+	s.states.Close()
+	s.pool.Close()
+}
 
 func (s *Server) Known(ctx context.Context) (int, error) { return known(ctx, s.pool) }
 
@@ -231,19 +240,15 @@ func (s *Server) Factories(ctx context.Context, account int64) (list []cloud.Fac
 	var all []reach
 	var heads []struct {
 		ID, Maker int64
-		Name, At  string
-		Events    uint64
+		Name      string
 	}
-	if err := s.pool.QueryRow(ctx, "SELECT "+reaching("$1", calledMaker)+`, (SELECT coalesce(json_agg(json_build_object('ID', f.id, 'Name', f.name, 'Maker', f.account, 'Events', e.sequence, 'At', coalesce(e.at, ''))), '[]')
-		FROM cloud.factories f CROSS JOIN LATERAL (SELECT sequence, event::json->>'At' AS at FROM cloud.events WHERE factory = f.id ORDER BY sequence DESC LIMIT 1) e WHERE `+opens+")", account).Scan(&all, &heads); err != nil {
+	if err := s.pool.QueryRow(ctx, "SELECT "+reaching("$1", calledMaker)+`, (SELECT coalesce(json_agg(json_build_object('ID', f.id, 'Name', f.name, 'Maker', f.account)), '[]') FROM cloud.factories f WHERE `+opens+")", account).Scan(&all, &heads); err != nil {
 		return nil, err
 	}
 	mine := accesses(all, account)
 	for _, h := range heads {
 		if slices.ContainsFunc(mine, func(a Access) bool { return a.id == h.ID }) {
-			f := cloud.Factory{Name: h.Name, Maker: h.Maker, Events: h.Events}
-			f.Last, _ = time.Parse(time.RFC3339Nano, h.At)
-			list = append(list, f)
+			list = append(list, cloud.Factory{Name: h.Name, Maker: h.Maker})
 		}
 	}
 	slices.SortFunc(list, func(a, b cloud.Factory) int { return byName(a.Name, b.Name) })

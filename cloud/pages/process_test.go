@@ -169,6 +169,10 @@ func TestWhoeverAskedReadsWhatBecameOfTheirRequestAndNothingElse(t *testing.T) {
 	reads("sto_90", "sto_93 takes it up: a good idea; sto_93 is at said")
 	w.must(w.book.Move("sto_93", "kept", "", "the gate is gone", patron))
 	reads("sto_90", "sto_93 takes it up: a good idea; sto_93 ended at kept: the gate is gone")
+	_, err := w.book.Tell("sto_90", "Is it gone for good?", keeper)
+	w.must(err)
+	w.must(w.book.Move("sto_5", "binned", "", "no", patron))
+	reads("sto_90", "sto_93 takes it up: a good idea; sto_93 ended at kept: the gate is gone")
 	for _, path := range []string{wanted, home + "stories/sto_93", home + "stories/sto_91"} {
 		if got := w.get(path); got.Code != http.StatusNotFound {
 			t.Errorf("cy asks for %s and is answered %d", path, got.Code)

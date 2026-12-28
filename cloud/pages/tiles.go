@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
 )
 
@@ -18,6 +17,8 @@ const (
 	metInDay = "done in 24 hours"
 	allInDay = "ended in 24 hours"
 
+	needsPerson = "Actions"
+
 	toneQuiet = "quiet"
 )
 
@@ -25,6 +26,7 @@ type tile struct {
 	Name    string
 	Href    string
 	Fault   bool
+	Reading bool
 	Bare    bool
 	Serving int
 	Last    time.Time
@@ -74,10 +76,15 @@ func (h *Pages) factories(w http.ResponseWriter, r *http.Request) {
 		h.site.Fault(w, r, err)
 		return
 	}
+	of, err := h.numbers(r.Context())
+	if err != nil {
+		h.site.Fault(w, r, err)
+		return
+	}
 	now := time.Now()
 	var tiles []tile
 	for _, f := range list {
-		tiles = append(tiles, h.tile(r.Context(), f, now))
+		tiles = append(tiles, h.tile(r.Context(), f, of, now))
 	}
 	p := page{Layout: h.layout(r, "Factories"), Content: tiles, Ask: Root + "changes"}
 	faulty := slices.ContainsFunc(tiles, func(t tile) bool { return t.Fault })
@@ -95,32 +102,20 @@ func (h *Pages) factories(w http.ResponseWriter, r *http.Request) {
 	answer(w, r, body, untimed(body, p.Mark))
 }
 
-func (h *Pages) tile(ctx context.Context, f Factory, now time.Time) tile {
+func (h *Pages) tile(ctx context.Context, f Factory, of map[string]counted, now time.Time) tile {
 	access := h.source.Access(ctx, f.ID)
 	t := tile{Name: f.Name, Href: access.opens(f), Bare: !access.May(engine.RightSee)}
-	if t.Bare {
-		return t
-	}
-	k := h.keep(f)
-	defer h.release(k)
-	defer k.begin(ctx, h.source)()
-	if err := k.refresh(ctx, h.source, h.grow(k)); err != nil {
+	n := of[f.ID]
+	switch {
+	case t.Bare:
+	case n.Fault:
 		t.Fault = true
-		return t
+	case !n.Made:
+		t.Reading = true
+	default:
+		t.Waits, t.Serving, t.Last, t.Rows, t.Word = n.Waits, n.Serving, n.Last, n.Rows, n.Word
+		t.ends = slices.DeleteFunc(slices.Clone(n.Ends), func(at time.Time) bool { return now.Sub(at) >= day })
 	}
-	hosts, err := h.source.Hosts(ctx, f.ID)
-	if err != nil {
-		t.Fault = true
-		return t
-	}
-	k.meet(hosts)
-	if _, _, err := h.hear(ctx, k); err != nil {
-		t.Fault = true
-		return t
-	}
-	t.Waits = k.persons(k.demands().entries)
-	t.Serving, t.Last, t.Rows = serving(hosts), k.last, k.measures(t.Waits)
-	t.ends, t.Word = k.ended(now)
 	return t
 }
 
@@ -134,21 +129,18 @@ func (a Access) opens(f Factory) string {
 	return Address(f.ID)
 }
 
-func serving(hosts []cloud.Host) (n int) {
-	for _, h := range hosts {
-		if h.Serves && !h.Gone {
-			n++
-		}
+func measured(label string, size int, tone, path string) measure {
+	if size == 0 {
+		tone = toneQuiet
 	}
-	return n
+	return measure{Label: label, Size: size, Tone: tone, Href: path}
 }
+
+func needing(path string, size int) measure { return measured(needsPerson, size, toneSome, path) }
 
 func (k *kept) measures(needs int) []measure {
 	at := func(label string, size int, tone, path string) measure {
-		if size == 0 {
-			tone = toneQuiet
-		}
-		return measure{Label: label, Size: size, Tone: tone, Href: k.to(path)}
+		return measured(label, size, tone, k.to(path))
 	}
 	running, backlog := k.view(engine.InRunning), k.backlog()
 	inbox := measure{Label: "Inbox", Tone: toneQuiet, Lacks: true}
@@ -156,7 +148,7 @@ func (k *kept) measures(needs int) []measure {
 		inbox = at(inbox.Label, len(asked.Entries), "", atInbox)
 	}
 	return []measure{
-		at("Actions", needs, toneSome, atActions),
+		needing(k.to(atActions), needs),
 		at("Running", running.number(), "", running.at),
 		at("Next", k.next.number(), "", "#list-coming"),
 		at(backlog.Label, backlog.number(), "", backlog.at),
@@ -169,12 +161,19 @@ func (k *kept) ended(now time.Time) (ends []time.Time, word string) {
 	if set := k.applied.Sets[k.applied.Current]; set != nil {
 		met = set.Depends.MetBy
 	}
-	for _, id := range k.state.Order {
-		it := k.state.Items[id]
-		if it.Ended && !it.IsTask() && it.Trial == nil && now.Sub(it.Entered) < day && (len(met) == 0 || slices.Contains(met, it.Step)) {
-			ends = append(ends, it.Entered)
+	add := func(story, over bool, step string, at time.Time) {
+		if over && story && now.Sub(at) < day && (len(met) == 0 || slices.Contains(met, step)) {
+			ends = append(ends, at)
 		}
 	}
+	for id := range k.stock.held {
+		it := k.item(id)
+		add(aStory(it), it.Ended, it.Step, it.Entered)
+	}
+	for _, r := range k.recent(now) {
+		add(r.Work, r.Ended, r.Stands, r.Entered)
+	}
+	slices.SortFunc(ends, time.Time.Compare)
 	if len(met) == 0 {
 		return ends, allInDay
 	}
@@ -182,24 +181,19 @@ func (k *kept) ended(now time.Time) (ends []time.Time, word string) {
 }
 
 func (h *Pages) glance(ctx context.Context) (said []any, err error) {
-	all, err := h.look(ctx, "", h.source.LookAll(ctx))
+	all, err := h.look(ctx, "", h.source.LookAll(ctx, h.form()))
 	if err != nil {
 		return nil, err
 	}
+	of := h.counted(ctx, all.Numbers)
 	for _, f := range all.Factories {
 		access := h.source.Access(ctx, f.ID)
 		if len(access.Rights) == 0 {
 			continue
 		}
 		said = append(said, f.ID, f.Name)
-		if !access.May(engine.RightSee) {
-			continue
-		}
-		if seen, err := h.seen(ctx, f.ID); err == nil {
-			said = append(said, seen.Head, seen.Cleared)
-			for _, h := range seen.Hosts {
-				said = append(said, shownOf(h))
-			}
+		if access.May(engine.RightSee) {
+			said = append(said, of[f.ID].mark())
 		}
 	}
 	return said, nil

@@ -44,7 +44,7 @@ func (p page) Messages(it *engine.Item) *messages {
 	for _, w := range it.Wishes {
 		m.All = append(m.All, message{From: engine.As(w.From, w.Role), At: w.At, Text: w.Text, Open: w.State == engine.WishOpen, Note: w.State == engine.WishNote,
 			By: engine.As(w.By, w.ByRole), Answered: w.Answered, Answer: w.Answer, Affects: w.Affects,
-			Came: p.attached(cloud.Act{ID: p.kept.facts.acts[w.ID]}, it, w.ID)})
+			Came: p.attached(cloud.Act{ID: p.kept.side(it.ID).facts.acts[w.ID]}, it, w.ID)})
 	}
 	for _, a := range p.of(it.ID) {
 		if a.What != cloud.ActTell {

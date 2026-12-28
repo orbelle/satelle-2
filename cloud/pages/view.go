@@ -192,7 +192,7 @@ func (k *kept) viewOf(key string) string {
 	if e, ok := k.entry(key); ok {
 		return k.viewAt(e)
 	}
-	if k.state.Items[key] != nil {
+	if k.item(key) != nil {
 		return cloud.StoryAt(key)
 	}
 	return ""
@@ -245,8 +245,17 @@ func (p page) spotsOf(list address) (all []spot) {
 	case atActions:
 		return k.spots(k.demanded(list.query, true).all())
 	case atInbox:
-		_, content, _ := inbox(k, r)
-		return requests(content.(wishes).whole)
+		in := k.applied.Inbox()
+		if in == nil {
+			return nil
+		}
+		whole := k.asksIn(in, list.query.Get("ended") != "")
+		for _, key := range p.query["open"] {
+			if whole.at(key) >= 0 {
+				all = append(all, spot{key, cloud.StoryAt(key)})
+			}
+		}
+		return all
 	case atProcess:
 		return requests(engine.AboutProcess(k.state))
 	case atMachines:
@@ -279,7 +288,11 @@ func (p page) spotsOf(list address) (all []spot) {
 		return k.spots(k.epicOf(key).open)
 	case atTasks:
 		for _, name := range k.schedulesOf(strings.TrimPrefix(key, workflowKey(""))) {
-			all = append(all, requests(k.ranOf(name))...)
+			for _, key := range p.query["open"] {
+				if k.ranAt(name, key) >= 0 {
+					all = append(all, spot{key, cloud.StoryAt(key)})
+				}
+			}
 		}
 		return all
 	}
@@ -515,11 +528,11 @@ func (k *kept) holding(id string) placed {
 	if e, ok := k.placed[id]; ok {
 		return e
 	}
-	return placed{it: k.state.Items[id]}
+	return placed{it: k.item(id)}
 }
 
 func asks(k *kept, r *http.Request) (string, any, bool) {
-	it := k.state.Items[r.PathValue("item")]
+	it := k.item(r.PathValue("item"))
 	if it == nil {
 		return "", nil, false
 	}
@@ -544,7 +557,7 @@ func (k *kept) closedQuestion(id string, number uint64) (a *action, found bool) 
 	}
 	switch r, at := k.replied(id, number); {
 	case r.Call.Title != "" && at != 0:
-		return of(r.Call, answeredAt(r.By, k.asked(k.state.Items[id], at), r.Says(), r.Note))
+		return of(r.Call, answeredAt(r.By, k.asked(k.item(id), at), r.Says(), r.Note))
 	case r.Call.Title != "":
 		return of(r.Call, noLonger)
 	}
@@ -552,8 +565,8 @@ func (k *kept) closedQuestion(id string, number uint64) (a *action, found bool) 
 	s := read(e)
 	switch {
 	case e.Operation == engine.OpStarted && s.Kind == engine.KindPerson:
-		return k.judgedBy(k.state.Items[id], e), true
-	case s.To != "" && len(k.workflow(k.state.Items[id]).Steps[s.To].Answers) != 0:
+		return k.judgedBy(k.item(id), e), true
+	case s.To != "" && len(k.workflow(k.item(id)).Steps[s.To].Answers) != 0:
 		return of(engine.Call{Kind: engine.CallDecide, Title: cmp.Or(engine.Opening(s.Reason), "What follows step "+s.To)}, noLonger)
 	}
 	return nil, false
@@ -618,7 +631,7 @@ func (k *kept) judgedBy(it *engine.Item, e ledger.Event) *action {
 	if of.Question != nil {
 		a.Call = *of.Question
 	}
-	if later := k.event(it.ID, k.facts.judged[e.Sequence]); later.Sequence != 0 {
+	if later := k.event(it.ID, k.side(it.ID).facts.judged[e.Sequence]); later.Sequence != 0 {
 		s, answer := read(later), engine.ReplyNo
 		if s.Verdict == string(engine.Passed) {
 			answer = engine.ReplyYes

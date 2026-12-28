@@ -15,6 +15,7 @@ import (
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/pages"
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/ledger"
 )
 
 func (w *world) tiles() map[string]string {
@@ -244,6 +245,7 @@ func TestATileCountsWhatEndedAsMetInTheLastDay(t *testing.T) {
 		}
 		says("nothing ended", "0 done in 24 hours, 2 machines")
 		w.must(w.book.Move("sto_5", "binned", "", "no", patron))
+		ended := len(w.source.events["fac_1"])
 		says("a story that was cancelled", "0 done in 24 hours, 2 machines")
 		w.must(w.book.Do(w.offer(), patron, ""))
 		w.work("tsk_1")
@@ -259,6 +261,10 @@ func TestATileCountsWhatEndedAsMetInTheLastDay(t *testing.T) {
 		says("within the day", "2 ended in 24 hours, 1 machine")
 		time.Sleep(2 * time.Hour)
 		says("after the day", "0 ended in 24 hours, 1 machine")
+		again := w.source.events["fac_1"][ended-1]
+		again.At = time.Now().UTC().Format(time.RFC3339Nano)
+		w.source.events["fac_1"] = ledger.Append(w.source.events["fac_1"], again)
+		says("a story whose ledger moves it from its end to an end", "1 ended in 24 hours, 1 machine")
 		time.Sleep(time.Hour)
 	})
 }
@@ -305,7 +311,8 @@ func TestActionsStandOutOnATileOnlyWhileTheOperatorIsNeeded(t *testing.T) {
 func TestAFactoryThatCannotBeReadLeavesTheOtherTiles(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		w := filled(t)
-		w.source.factories = append(w.source.factories, pages.Factory{ID: "fac_2", Name: "Bindery"})
+		w.beside("fac_2", "Bindery")
+		w.tiles()
 		w.source.closed = "fac_1"
 		all := w.tiles()
 		if got := words(all["Scriptorium"]); got != "its ledger cannot be read now" {
@@ -327,15 +334,15 @@ func TestAFactoryThatCannotBeReadLeavesTheOtherTiles(t *testing.T) {
 			return said.Mark != mark
 		}
 		w.source.closed = ""
-		read, fetched := w.source.calls, false
+		read, fetched := w.source.read, false
 		for range 7 {
 			time.Sleep(10 * time.Second)
 			if fetched = asked(); fetched {
 				break
 			}
 		}
-		if !fetched || w.source.calls != read {
-			t.Fatalf("in 70 seconds the page is told to fetch itself: %t, and the ledgers were read %d times for it", fetched, w.source.calls-read)
+		if !fetched || w.source.read != read {
+			t.Fatalf("in 70 seconds the page is told to fetch itself: %t, and the ledgers were read %d times for it", fetched, w.source.read-read)
 		}
 		w.equal("the tile, once its ledger can be read", countsOf(w.tiles()["Scriptorium"]), "Actions 2", "Running 1", "Next 1", "Backlog 1", "Inbox —")
 		body = w.page("/f/")
@@ -351,7 +358,8 @@ func TestAFactoryThatCannotBeReadLeavesTheOtherTiles(t *testing.T) {
 func TestTheTilesStandBesideEachOtherWhereThereIsRoom(t *testing.T) {
 	t.Parallel()
 	w := layout(t)
-	w.source.factories = append(w.source.factories, pages.Factory{ID: "fac_2", Name: strings.Repeat("Bindery", 20)}, pages.Factory{ID: "fac_3", Name: "Broken"})
+	w.beside("fac_2", strings.Repeat("Bindery", 20))
+	w.unread("fac_3", "Broken")
 	c, _ := w.chromium("/f/")
 	for _, width := range []int{1600, 360} {
 		for _, scheme := range []string{"light", "dark"} {
