@@ -45,6 +45,7 @@ const (
 	PrimePath     = "/v1/prime"
 	HandBackPath  = "/v1/hand-back"
 	OrdersPath    = "/v1/orders"
+	CommandsPath  = "/v1/commands"
 	GitTokenPath  = "/v1/git-token"
 	AddressPath   = "/v1/address"
 	RequestsPath  = "/v1/requests"
@@ -1094,6 +1095,27 @@ type Answer struct {
 	ID      string `json:"id"`
 	Story   string `json:"story,omitempty"`
 	Refused string `json:"refused,omitempty"`
+
+	Out    []byte `json:"out,omitempty"`
+	Err    []byte `json:"err,omitempty"`
+	Exit   *int   `json:"exit,omitempty"`
+	Handed bool   `json:"handed,omitempty"`
+}
+
+type Command struct {
+	ID       string   `json:"id"`
+	Act      string   `json:"act"`
+	Args     []string `json:"args,omitempty"`
+	Text     []byte   `json:"text,omitempty"`
+	Commit   string   `json:"commit,omitempty"`
+	Terminal bool     `json:"terminal,omitempty"`
+
+	By      string `json:"by"`
+	Kind    string `json:"kind"`
+	Session string `json:"session,omitempty"`
+
+	Host    int64  `json:"host,omitempty"`
+	Account string `json:"account,omitempty"`
 }
 
 type Beat struct {
@@ -1124,6 +1146,7 @@ type Beat struct {
 	Machines bool `json:"machines,omitempty"`
 	Issues   bool `json:"issues,omitempty"`
 	Keys     bool `json:"keys,omitempty"`
+	Commands bool `json:"commands,omitempty"`
 
 	Attachments       bool `json:"attachments,omitempty"`
 	AnswerAttachments bool `json:"answer_attachments,omitempty"`
@@ -1140,8 +1163,11 @@ type Naming struct {
 	Leases []Lease `json:"leases,omitempty"`
 	Acts   []Act   `json:"acts,omitempty"`
 	Orders []Order `json:"orders,omitempty"`
-	Left   []Host  `json:"left,omitempty"`
-	Others bool    `json:"others,omitempty"`
+
+	Commands []Command `json:"commands,omitempty"`
+
+	Left   []Host `json:"left,omitempty"`
+	Others bool   `json:"others,omitempty"`
 }
 
 type Reader interface {
