@@ -288,7 +288,11 @@ func (v view) next() []Action {
 		return v.wait("the step's work is under way, attempt %d", open.Attempt)
 	}
 	if it.Work != nil && it.Work.Verdict != Passed {
-		return v.settle(it.Work.Verdict, []string{it.Work.Reason}, nil)
+		due := v.settle(it.Work.Verdict, []string{it.Work.Reason}, nil)
+		if it.Work.Missed && due[0].Kind == KindMove {
+			due[0].Evidence = it.Last.Evidence
+		}
+		return due
 	}
 	needs := [][]string{}
 	for _, g := range v.step.Needs {
