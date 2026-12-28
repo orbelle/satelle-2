@@ -1,6 +1,7 @@
 package store_test
 
 import (
+	"errors"
 	"fmt"
 	"reflect"
 	"slices"
@@ -312,5 +313,44 @@ func TestACommandThatNobodyAsksForAnyMoreIsNotHandedOut(t *testing.T) {
 			t.Errorf("a command that nobody asks for is handed out: %v", got)
 		}
 		d.unknown(other, "cmd_a")
+	}
+}
+
+func TestAPrimeForWorkRecordsWhatAPersonCommandedAndNothingElseInTheirName(t *testing.T) {
+	t.Parallel()
+	d := newDesk(t)
+	other := d.joined(t, d.ann.ID, cloud.ByPerson)
+	works := d.enters(t, d.withKey(t, d.keyOf(t, d.ann.ID, "remotes", "trial", true), ""))
+	d.beat(t, d.prime, true)
+	term := d.with(t, works, cloud.Beat{Commands: true}).Term
+	add := func(kind, actor string, sessions ...string) error {
+		all := slices.Clone(d.events)
+		for _, id := range sessions {
+			all = ledger.Append(all, ledger.Event{At: "2026-12-22T01:02:03.5Z", Actor: actor, ActorKind: kind, Session: id, Host: "nut", Operation: "noted", Evidence: "{}"})
+		}
+		_, err := d.hub.Add(t.Context(), works, "trial", term, all[len(d.events):])
+		if err == nil {
+			d.events = all
+		}
+		return err
+	}
+	refused := func(name string, err error) {
+		t.Helper()
+		if !errors.Is(err, store.ErrPerson) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	must(t, d.command(other, "cmd_a"))
+	refused("a command that was not handed out", add(ledger.KindPerson, "ann", "cmd_a"))
+	if got := d.with(t, works, cloud.Beat{Term: term, Commands: true}).Commands; len(got) != 1 {
+		t.Fatalf("it is given %+v", got)
+	}
+	refused("a command that nobody gave", add(ledger.KindPerson, "ann", "cmd_x"))
+	refused("the command of another person", add(ledger.KindPerson, "eve", "cmd_a"))
+	must(t, add(ledger.KindPerson, "ann", "cmd_a", "cmd_a"))
+	cloudtest.Exec(t, d.Owner, "UPDATE cloud.orders SET until = clock_timestamp() - interval '1 day'")
+	d.unknown(other, "cmd_a")
+	if err := add(ledger.KindPerson, "ann", "cmd_a"); err != nil {
+		t.Errorf("what was carried out while the server was away is refused: %v", err)
 	}
 }

@@ -61,13 +61,15 @@ func (f *Factory) takeMessage(ctx context.Context, way string, by engine.Actor, 
 		return taken, NotNow{errors.New("no message is given out while serve does not run, because the server would not know of it")}
 	}
 	once := by
-	once.Act = newUUID()
+	if by.SignedIn == "" {
+		once.Act = newUUID()
+	}
 	taken, err = f.Book.TakeMessage(strings.TrimSpace(veil(way)), once)
 	if err != nil || taken.Item == "" {
 		return engine.Taken{}, err
 	}
 	taken.Message = veiledMessage(taken.Message)
-	if j == nil {
+	if j == nil || by.SignedIn != "" {
 		return taken, nil
 	}
 	err = f.reaches(ctx, taken.Event, once.Act, limit)

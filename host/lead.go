@@ -27,36 +27,65 @@ func (f *Factory) handsOver(tell func(string)) *os.File {
 	return held
 }
 
+type move struct {
+	at    *joined
+	hosts []cloud.Host
+	id    int64
+}
+
 func (f *Factory) Lead(ctx context.Context, name string, within time.Duration, by engine.Actor) (called string, err error) {
-	j, err := f.joined()
+	m, err := f.moves(ctx, name, by)
 	if err != nil {
 		return "", err
 	}
-	if j == nil {
-		return "", errors.New("this factory has not joined a server, so there is no role to move")
+	return cloud.NameOf(m.hosts, m.id), f.awaitsPrime(ctx, m, within)
+}
+
+func (f *Factory) MoveLead(ctx context.Context, name string, by engine.Actor) error {
+	_, err := f.moves(ctx, name, by)
+	return err
+}
+
+func (f *Factory) AwaitLead(ctx context.Context, name string, within time.Duration) (called string, err error) {
+	m, err := f.moveTo(ctx, name)
+	if err != nil {
+		return "", err
 	}
+	return cloud.NameOf(m.hosts, m.id), f.awaitsPrime(ctx, m, within)
+}
+
+func (f *Factory) moves(ctx context.Context, name string, by engine.Actor) (m move, err error) {
 	f.Book.View(func(applied engine.Applied, _ engine.State) { err = applied.MayMoveRole(by) })
 	if err != nil {
-		return "", err
+		return m, err
+	}
+	if m, err = f.moveTo(ctx, name); err != nil {
+		return m, err
+	}
+	m.hosts, err = f.moveRole(ctx, m.at, m.hosts, m.id, by)
+	return m, err
+}
+
+func (f *Factory) moveTo(ctx context.Context, name string) (m move, err error) {
+	if m.at, err = f.joined(); err != nil {
+		return m, err
+	}
+	if m.at == nil {
+		return m, errors.New("this factory has not joined a server, so there is no role to move")
 	}
 	c, err := f.Config(ctx)
 	if err != nil {
-		return "", err
+		return m, err
 	}
-	hosts, err := f.askHosts(ctx, j.Server, j.Name)
-	if err != nil {
-		return "", err
+	if m.hosts, err = f.askHosts(ctx, m.at.Server, m.at.Name); err != nil {
+		return m, err
 	}
-	found := c.called(hosts, name)
+	found := c.called(m.hosts, name)
 	if len(found) != 1 {
-		return "", unclear(name, len(found), hosts)
+		return m, unclear(name, len(found), m.hosts)
 	}
-	id := found[0].ID
-	called = cloud.NameOf(hosts, id)
-	if hosts, err = f.moveRole(ctx, j, hosts, id, by); err != nil {
-		return "", err
-	}
-	return called, f.awaitsPrime(ctx, j, hosts, id, within)
+	m.id = found[0].ID
+	return m, nil
 }
 
 func unclear(name string, fit int, hosts []cloud.Host) error {
@@ -111,7 +140,8 @@ func (f *Factory) moveRole(ctx context.Context, j *joined, hosts []cloud.Host, i
 	return after, nil
 }
 
-func (f *Factory) awaitsPrime(whole context.Context, j *joined, hosts []cloud.Host, id int64, within time.Duration) error {
+func (f *Factory) awaitsPrime(whole context.Context, m move, within time.Duration) error {
+	hosts, id := m.hosts, m.id
 	ctx, cancel := context.WithTimeout(whole, within)
 	defer cancel()
 	var fault error
@@ -121,7 +151,7 @@ func (f *Factory) awaitsPrime(whole context.Context, j *joined, hosts []cloud.Ho
 			return nil
 		}
 		wait(ctx, every)
-		now, err := f.askHosts(ctx, j.Server, j.Name)
+		now, err := f.askHosts(ctx, m.at.Server, m.at.Name)
 		switch {
 		case whole.Err() != nil:
 			return whole.Err()

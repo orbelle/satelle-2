@@ -6,10 +6,12 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/ledger"
 	"github.com/orbelle/satelle/v2/staff"
 )
 
@@ -46,8 +48,10 @@ var (
 	errNoCommand = cloud.Refuse(http.StatusNotFound, "this machine has no command with this ID, or it ran out")
 )
 
+const recorded = 30 * 24 * time.Hour
+
 func (f *factory) runOut(ctx context.Context) error {
-	_, err := f.tx.Exec(ctx, "DELETE FROM cloud.orders WHERE factory = $1 AND until <= $2", f.id, f.now)
+	_, err := f.tx.Exec(ctx, "DELETE FROM cloud.orders WHERE factory = $1 AND until <= $2 AND (NOT handed OR answer IS NOT NULL OR until <= $2 - $3::interval)", f.id, f.now, recorded)
 	return err
 }
 
@@ -55,8 +59,8 @@ func (f *factory) commanded(ctx context.Context, id string, withdraws bool) (a c
 	var answer *cloud.Answer
 	var handed bool
 	err = f.tx.QueryRow(ctx, `UPDATE cloud.orders SET until = CASE WHEN answer IS NULL THEN $4 ELSE until END, withdrawn = withdrawn OR $5
-		WHERE factory = $1 AND id = $2 AND host = $3 RETURNING answer, handed, withdrawn`,
-		f.id, id, f.who.Host, f.now.Add(Lease), withdraws).Scan(&answer, &handed, &withdrawn)
+		WHERE factory = $1 AND id = $2 AND host = $3 AND until > $6 RETURNING answer, handed, withdrawn`,
+		f.id, id, f.who.Host, f.now.Add(Lease), withdraws, f.now).Scan(&answer, &handed, &withdrawn)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return a, false, errNoCommand
 	}
@@ -65,6 +69,21 @@ func (f *factory) commanded(ctx context.Context, id string, withdraws bool) (a c
 	}
 	a.ID, a.Handed = id, handed
 	return a, withdrawn, err
+}
+
+func (f *factory) givenOut(ctx context.Context, ids []string) (by map[string]string, err error) {
+	rows, err := f.tx.Query(ctx, "SELECT command FROM cloud.orders WHERE factory = $1 AND command IS NOT NULL AND handed AND id = ANY($2)", f.id, ids)
+	if err != nil {
+		return nil, err
+	}
+	commands, err := pgx.CollectRows(rows, pgx.RowTo[cloud.Command])
+	by = map[string]string{}
+	for _, c := range commands {
+		if c.Kind == ledger.KindPerson {
+			by[c.ID] = c.By
+		}
+	}
+	return by, err
 }
 
 func (h *Hub) onCommand(ctx context.Context, who Machine, name string, do func(f *factory) error) error {

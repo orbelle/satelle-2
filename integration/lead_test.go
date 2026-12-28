@@ -168,6 +168,12 @@ func TestAPersonMovesTheLeadToAContainerAndItMovesItBack(t *testing.T) {
 		return err == nil
 	})
 	w.await("the story ends", func() bool { return box.ended(raised) })
+	person.ok("setting", "max_stories=1", "the lamp is mended")
+	if set := slices.IndexFunc(box.log(), func(e entry) bool {
+		return e.Did == "running.set" && e.Kind == "person" && e.Evidence.SignedIn == "ann"
+	}); set < 0 {
+		t.Error("the container that leads has no entry of what the person set from their machine")
+	}
 	box.ok("lead", desk)
 	w.await("the machine of the person is prime again", func() bool { return person.status().prime() })
 

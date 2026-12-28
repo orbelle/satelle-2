@@ -76,12 +76,16 @@ func (w *world) sing() {
 	w.at("sto_1", "sung")
 }
 
-func signedAndReleased(t *testing.T) *world {
+func signedAndReleased(t *testing.T) *world { return signedBy(t, owner) }
+
+func signedBy(t *testing.T, by Actor) *world {
 	t.Helper()
-	w := newWorld(t, loaded(t, factoryDir))
+	set := loaded(t, factoryDir)
+	set.People = map[string][]string{owner.Name: owner.Roles}
+	w := newWorld(t, set)
 	w.create("sto_1", Created{Tags: []string{"risk:high"}})
 	w.until("sto_1", "approval")
-	w.must(w.book.Finish(w.item("sto_1").Open["owner#0"].Answer(Passed, "I have read it"), owner))
+	w.must(w.book.Finish(w.item("sto_1").Open["owner#0"].Answer(Passed, "I have read it"), by))
 	w.until("sto_1", "done")
 	return w
 }
@@ -299,6 +303,9 @@ func TestAStoryThatKeptToItsWorkflowHasNoBreach(t *testing.T) {
 	for name, run := range map[string]func(*testing.T) *world{
 		"straight on":                  released(loaded(t, factoryDir), func(*world) {}),
 		"a person whom the gate names": signedAndReleased,
+		"that person under the user name of another machine": func(t *testing.T) *world {
+			return signedBy(t, Actor{Name: "laptop", Kind: owner.Kind, Roles: owner.Roles, SignedIn: owner.Name})
+		},
 		"the orchestrator where the gate lets it": func(t *testing.T) *world {
 			w := entrusted(t, nil)
 			w.must(w.book.Reply(w.puts("sto_1").ID, "yes", "it is safe", orchestrator))

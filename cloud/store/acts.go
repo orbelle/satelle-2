@@ -250,9 +250,25 @@ func (f *factory) sent(ctx context.Context, fresh []ledger.Event) error {
 	if !f.who.Works {
 		return nil
 	}
+	var persons []string
+	for _, e := range fresh {
+		if e.ActorKind == ledger.KindPerson && e.Session != "" {
+			persons = append(persons, e.Session)
+		}
+	}
+	by := map[string]string{}
+	if len(persons) != 0 {
+		var err error
+		if by, err = f.givenOut(ctx, persons); err != nil {
+			return err
+		}
+	}
 	var ids, names []string
 	var clients []bool
 	for _, e := range fresh {
+		if name, given := by[e.Session]; given && e.ActorKind == ledger.KindPerson && name == e.Actor {
+			continue
+		}
 		client := e.ActorKind == ledger.KindAgent && (e.Host == cloud.Web || cloud.ActID(e.Session))
 		if client || e.ActorKind == ledger.KindPerson {
 			ids = append(ids, e.Session)

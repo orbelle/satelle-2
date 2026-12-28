@@ -238,6 +238,9 @@ func (b *Book) judge(by Actor, may func() (string, error), build func() ([]entry
 		if err == nil && role != "" {
 			evidence, err = withField(evidence, "ByRole", role)
 		}
+		if err == nil && by.SignedIn != "" {
+			evidence, err = withField(evidence, "SignedIn", by.SignedIn)
+		}
 		if err == nil && by.Wish != 0 {
 			evidence, err = withField(evidence, "ForMessage", by.Wish)
 		}

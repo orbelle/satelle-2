@@ -38,7 +38,7 @@ func (c call) query(dir string) error {
 	if goes.Follow = len(args) != given; goes.Follow && goes.Wait != nil {
 		return errUsage
 	}
-	text, err := wordsGiven(args)
+	text, err := c.wordsGiven(args)
 	if err != nil {
 		return err
 	}
