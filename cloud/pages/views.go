@@ -610,10 +610,10 @@ func (p page) Views() []section {
 		work = add(work, "Process", atProcess, fmt.Sprint(len(open)))
 	}
 	work = add(work, "Stories", atStories, fmt.Sprint(p.kept.open))
-	var rest []place
 	if p.kept.aim() != nil {
-		rest = add(rest, "Epics", atEpics, fmt.Sprint(p.Aims()))
+		work = add(work, "Epics", atEpics, fmt.Sprint(p.Aims()))
 	}
+	var rest []place
 	rest = add(rest, "Performance", atPerformance, fmt.Sprint(len(p.kept.homes())))
 	rest = add(rest, "Workflows", atWorkflows, fmt.Sprint(len(p.kept.flows(false))))
 	rest = add(rest, "Tasks", atTasks, fmt.Sprint(len(p.kept.flows(true))))

@@ -900,10 +900,10 @@ A factory opens on Active. On a wide screen the menu stands on the left:
 - Process, with the number of open requests about the process, in a factory that keeps them
   apart. See "Ask for a change of the process"
 - Stories, with how many are open. Tasks are not counted
-- under the heading Operations: Epics, in a factory that names them, Performance, with
-  the number of its repositories, Workflows and Tasks, each with how many its page lists, which
-  is 0 for Tasks when there are none, Machines and Agents once one is known, and Members for
-  those who may manage the factory
+- Epics, in a factory that names them, with how many have an open story
+- under the heading Operations: Performance, with the number of its repositories, Workflows and
+  Tasks, each with how many its page lists, which is 0 for Tasks when there are none, Machines
+  and Agents once one is known, and Members for those who may manage the factory
 - under the heading Repos: each repository that the applied substrate names, in its order, and
   the one of the factory itself last. The number is that of its open stories, without tasks, and
   one with none has a 0. A story without a repository belongs to the one of the factory. That
