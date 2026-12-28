@@ -26,7 +26,7 @@ func TestOnlyASessionOutsideOfSatelleIsHeard(t *testing.T) {
 	}
 	hears := func(t *testing.T, want bool) {
 		t.Helper()
-		done, err := HearSession(t.Context(), w.Root, &Opener{Form: "test"}, false)
+		done, err := HearSession(t.Context(), w.Root, false)
 		must(t, err)
 		done()
 		at, err := w.sessionHeard()

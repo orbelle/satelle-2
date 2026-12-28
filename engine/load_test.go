@@ -142,6 +142,20 @@ func TestAFactoryNamesTheTagOfItsEpicsAndTheirTitles(t *testing.T) {
 	}
 }
 
+func TestAFactoryNamesTheTagOfItsWordsAndTheScriptOfEach(t *testing.T) {
+	set := loaded(t, edited(t, "factory.toml", "[depends]", "[offers]\ntag = \"needs\"\n\n[offers.scripts]\nscanner = \"has-scanner\"\nkiln = \"has-kiln\"\n\n[depends]"))
+	want := &Offers{Tag: "needs", Scripts: map[string]string{"scanner": "has-scanner", "kiln": "has-kiln"}}
+	if !reflect.DeepEqual(set.Offers, want) {
+		t.Errorf("offers: %+v, want %+v", set.Offers, want)
+	}
+	if notes, err := Check(set); err != nil || !slices.Equal(notes, withoutWords) {
+		t.Errorf("notes %v, err %v", notes, err)
+	}
+	if words := set.Words([]string{"needs:scanner", "other:kiln", "needs", "needs:", "needs:kiln", "needs:scanner"}); !slices.Equal(words, []string{"kiln", "scanner"}) {
+		t.Errorf("a story needs the words %q", words)
+	}
+}
+
 func checked(key string) string {
 	return "[criteria]\nmatch = \"(AC1)\"\n\n[criteria.check]\n" + key + "\n\n[depends]"
 }
@@ -171,6 +185,12 @@ func TestCheckRefusesWhatCannotRun(t *testing.T) {
 		{"factory.toml", "[depends]", "[epics]\ntag = \"after\"\n\n[depends]", "which is the tag of depends"},
 		{"factory.toml", "[depends]", "[epics]\ntag = \"aim\"\ntitles = { \"platform//vault\" = \"The vault\" }\n\n[depends]", `"platform//vault", which has an empty part`},
 		{"factory.toml", "[depends]", "[epics]\ntag = \"aim\"\ntitles = { web = \" \" }\n\n[depends]", `the title of "web" is not one line`},
+		{"factory.toml", "[depends]", "[offers]\n\n[depends]", `offers: tag is ""`},
+		{"factory.toml", "[depends]", "[offers]\ntag = \"needs:\"\n\n[depends]", `offers: tag is "needs:"`},
+		{"factory.toml", "[depends]", "[offers]\ntag = \"after\"\n\n[depends]", `offers: tag is "after", which is the tag of depends`},
+		{"factory.toml", "[depends]", "[epics]\ntag = \"aim\"\n\n[offers]\ntag = \"aim\"\n\n[depends]", `offers: tag is "aim", which is the tag of epics`},
+		{"factory.toml", "[depends]", "[offers]\ntag = \"needs\"\nscripts = { \"a kiln\" = \"has-kiln\" }\n\n[depends]", `offers: scripts names "a kiln"`},
+		{"factory.toml", "[depends]", "[offers]\ntag = \"needs\"\nscripts = { kiln = \"\" }\n\n[depends]", "offers: scripts.kiln names no script"},
 		{"factory.toml", `default = "delivery"`, `default = "none"`, `names workflow "none"`},
 		{"factory.toml", `default = "delivery"`, `faults = []`, "faults names no category"},
 		{"factory.toml", `default = "delivery"`, `faults = [""]`, `faults names "", and a category is one word`},

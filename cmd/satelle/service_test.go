@@ -317,9 +317,7 @@ func TestTheLogOfTheServiceSaysOnceWhichCommandMadeTheStateAgainAndWhy(t *testin
 	w.logged("satelle story show at ")
 	w.must(os.Remove(state))
 	w.refused("satelle COMMAND", "story", "SECRETWORD")
-	w.logged("satelle with an unknown command at ")
-	w.ok("story", "ls")
-	w.must(os.Remove(state))
+	w.query(fromEvent(1))
 	w.ok("log")
 	w.logged("satelle log at ")
 	var lines []string
@@ -328,7 +326,7 @@ func TestTheLogOfTheServiceSaysOnceWhichCommandMadeTheStateAgainAndWhy(t *testin
 			lines = append(lines, line)
 		}
 	}
-	want := [][2]string{{"story ls", "state.db cannot be opened or read: .+"}, {"story show", "there is no state.db"}, {"with an unknown command", "there is no state.db"}, {"log", "there is no state.db"}}
+	want := [][2]string{{"story ls", "state.db cannot be opened or read: .+"}, {"story show", "there is no state.db"}, {"log", "there is no state.db"}}
 	if len(lines) != len(want) {
 		t.Fatalf("%d commands made the state again, and the log says %q", len(want), lines)
 	}

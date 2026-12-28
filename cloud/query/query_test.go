@@ -297,3 +297,33 @@ func TestAShortAnswerIsCutAndSaysHowToGetTheRest(t *testing.T) {
 		t.Errorf("the whole answer of the command line is cut: %v", err)
 	}
 }
+
+func TestAQuestionNeedsTheStateUnlessItAsksOnlyForMachinesAndForEventsFromAnID(t *testing.T) {
+	t.Parallel()
+	for parts, want := range map[string]bool{
+		`"events":{"where":{"id":{"min":3}},"give":["at","did"]}`:                              false,
+		`"events":{"where":{"id":{"min":3,"max":5},"item":"sto_a"},"give":[],"order":["-id"]}`: false,
+		`"events":{"where":{"id":3},"give":["evidence"]}`:                                      false,
+		`"events":{"where":{"id":[5,3]},"give":[]}`:                                            false,
+		`"machines":{}`: false,
+		`"machines":{"where":{"id":{"max":3}}},"events":{"where":{"id":{"min":3}},"give":["at"]}`: false,
+		`"events":{"give":["at"]}`:                                               true,
+		`"events":{"where":{"item":"sto_a"},"give":["at"]}`:                      true,
+		`"events":{"where":{"id":{"max":3}},"give":["at"]}`:                      true,
+		`"events":{"where":{"id":[]},"give":["at"]}`:                             true,
+		`"events":{"where":{"id":{"min":3}}}`:                                    true,
+		`"events":{"where":{"id":{"min":3}},"give":["machine"]}`:                 true,
+		`"events":{"where":{"id":{"min":3},"machine":"desk"},"give":["at"]}`:     true,
+		`"events":{"where":{"id":{"min":3}},"give":["at"],"order":["-machine"]}`: true,
+		`"events":{"where":{"id":{"min":3}},"give":["at"]},"stories":{}`:         true,
+		`"machines":{},"runs":{}`:                                                true,
+	} {
+		if got := reads(t, parts).NeedsState(); got != want {
+			t.Errorf("%s needs the state: %v", parts, got)
+		}
+	}
+	later, err := query.Read([]byte(`{"version":1,"after":{"event":2},"parts":{"machines":{}}}`))
+	if err != nil || !later.NeedsState() {
+		t.Errorf("a question that goes on from an event needs no state, %v", err)
+	}
+}

@@ -589,6 +589,25 @@ func TestTheListOfMachinesHasBothNames(t *testing.T) {
 	}
 }
 
+func TestStatusNamesTheWordsThatEachMachineOffers(t *testing.T) {
+	t.Parallel()
+	s := busy()
+	s.Joined.Hosts = []cloud.Host{{ID: 1, Machine: "nut", Prime: true, This: true}, {ID: 2, Machine: "box"}}
+	s.Joined.Offers = map[int64][]string{2: {"kiln", "scanner"}}
+	_, list, _ := strings.Cut(printed(s), "\nmachines\n")
+	if !regexp.MustCompile(`(?m)^  box .*  offers kiln, scanner  `).MatchString(list) || strings.Count(list, "offers") != 1 {
+		t.Errorf("the machines do not say what each offers:\n%s", list)
+	}
+	s.Joined = nil
+	if said := printed(s); strings.Contains(said, "offers") {
+		t.Errorf("a machine alone that offers no word says:\n%s", said)
+	}
+	s.Offers = []string{"kiln"}
+	if said := printed(s); !strings.Contains(said, "\nthis machine: offers kiln\n") {
+		t.Errorf("a machine alone does not say what it offers:\n%s", said)
+	}
+}
+
 func TestTheListOfMachinesNamesWhatEachCanRun(t *testing.T) {
 	t.Parallel()
 	s := busy()

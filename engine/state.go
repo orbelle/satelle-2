@@ -288,6 +288,7 @@ type Item struct {
 	Idle     time.Duration
 	Tallied  time.Time
 	Away     time.Time
+	Rests    bool
 
 	LeftSince time.Time
 	Overdue   bool
@@ -905,6 +906,9 @@ func (f *folder) fold(e ledger.Event) error {
 	if it == nil {
 		return fmt.Errorf("there is no item %s", e.Subject)
 	}
+	if it.Rests {
+		f.passesBy(it, at)
+	}
 	switch e.Operation {
 	case OpDescribed:
 		return with(e, func(v Created) {
@@ -1158,10 +1162,23 @@ func (f *folder) fold(e ledger.Event) error {
 	})
 }
 
+func raisedBy(e ledger.Event, at time.Time, v Created) Raised {
+	return Raised{By: e.Actor, Kind: e.ActorKind, Host: e.Host, At: at, Item: v.From, For: v.For, SignedIn: signedIn(e)}
+}
+
+func RaisedBy(e ledger.Event) (r Raised, err error) {
+	at, err := time.Parse(time.RFC3339Nano, e.At)
+	if err != nil {
+		return r, err
+	}
+	err = with(e, func(v Created) { r = raisedBy(e, at, v) })
+	return r, err
+}
+
 func (f *folder) created(e ledger.Event, at time.Time, v Created) {
 	it := &Item{ID: e.Subject, Workflow: v.Workflow, Version: v.Version, Category: v.Category, Tags: v.Tags,
 		Revision: v.Revision, Queue: v.Queue, Carries: v.Carries, Title: v.Title, Text: v.Text, Repository: v.Repository, Worded: e.Sequence,
-		Raised: Raised{By: e.Actor, Kind: e.ActorKind, Host: e.Host, At: at, Item: v.From, For: v.For, SignedIn: signedIn(e)}, Origin: v.Origin, Process: v.Process,
+		Raised: raisedBy(e, at, v), Origin: v.Origin, Process: v.Process,
 		Tries: map[string]int{}, Results: map[string]Outcome{}, Failures: map[string]int{}}
 	if v.Code != nil {
 		it.handed(*v.Code, cmp.Or(v.For, e.Actor), at, e.Sequence)

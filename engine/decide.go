@@ -172,12 +172,18 @@ type view struct {
 	set  *Set
 	flow Workflow
 	step Step
+
+	counts time.Time
 }
 
 func (d decider) view(it *Item) view {
 	set := d.applied.set(it.Version)
 	flow := set.Workflows[it.Workflow]
-	return view{d, it, set, flow, flow.Steps[it.Step]}
+	counts := d.now
+	if it.Rests && it.Away.Before(counts) {
+		counts = it.Away
+	}
+	return view{d, it, set, flow, flow.Steps[it.Step], counts}
 }
 
 func (v view) left() bool {
@@ -268,7 +274,7 @@ func (v view) next() []Action {
 	if began.IsZero() && !v.step.works() && len(v.step.Gates) == 0 {
 		began = it.Entered.Add(it.Rested)
 	}
-	if v.step.Queue == "" && !began.IsZero() && len(it.Waiting) == 0 && v.over(v.step.Limit, began) {
+	if v.step.Queue == "" && !began.IsZero() && len(it.Waiting) == 0 && v.spent(v.step.Limit, began) {
 		return v.ranOut()
 	}
 	if v.step.Stories != nil {
@@ -306,7 +312,7 @@ func (v view) next() []Action {
 		return v.settle(verdict, reasons, due)
 	case returned:
 		return v.settle(Passed, []string{it.Queued.Reason}, nil)
-	case v.over(v.step.Limit, it.Since):
+	case v.spent(v.step.Limit, it.Since):
 		return v.ranOut()
 	}
 	due = v.wait("waits in queue %s", v.step.Queue)
@@ -332,7 +338,7 @@ func (v view) mixed() string {
 
 func (v view) overstays() bool {
 	open := v.it.Open[""]
-	return open.NoPlace && v.over(v.step.placeless(), open.Started)
+	return open.NoPlace && v.spent(v.step.placeless(), open.Started)
 }
 
 func (v view) expires() []Action {
@@ -392,7 +398,7 @@ func (v view) patience(gate string, part int, asked bool) (left time.Duration, l
 	if _, awaited := spent[k]; !awaited && !waits {
 		return 0, 0, false
 	}
-	running := max(0, v.now.Sub(it.Tallied))
+	running := max(0, v.counts.Sub(it.Tallied))
 	if v.step.AgentWait != 0 && !asked {
 		left, limit, set = time.Duration(v.step.AgentWait)-it.Idle, v.step.AgentWait, true
 		if live && len(it.Waiting) != 0 {
@@ -446,9 +452,13 @@ func (v view) unmet(w When) string {
 	return w.unmet(v.it.Category, v.it.Tags, v.it.Repository, v.it.Revision.Paths)
 }
 
-func (d decider) over(limit Duration, since time.Time) bool {
-	return limit != 0 && !d.now.Before(since.Add(time.Duration(limit)))
+func ranOver(limit Duration, since, at time.Time) bool {
+	return limit != 0 && !at.Before(since.Add(time.Duration(limit)))
 }
+
+func (d decider) over(limit Duration, since time.Time) bool { return ranOver(limit, since, d.now) }
+
+func (v view) spent(limit Duration, since time.Time) bool { return ranOver(limit, since, v.counts) }
 
 func (v view) base(kind Kind, reason string) Action {
 	revision := v.it.Revision
@@ -708,7 +718,7 @@ func (v view) ask(name string, part int, g Gate) Action {
 
 func (v view) pending(name string, part int, g Gate, open Attempt) Action {
 	a := v.base(KindWait, fmt.Sprintf("%s is under way, attempt %d", WorkOf(name), open.Attempt))
-	if v.over(g.Limit, open.Started) {
+	if v.spent(g.Limit, open.Started) {
 		a = v.base(KindExpire, fmt.Sprintf("the limit of %s ran out", g.Limit))
 	} else if open.Asked {
 		a = v.base(KindCheck, "gate "+name+" has been asked and not answered")

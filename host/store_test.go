@@ -12,6 +12,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
+	"github.com/orbelle/satelle/v2/staff"
 )
 
 func TestTheLoserOfTwoWritersIsToldThatTheLedgerMoved(t *testing.T) {
@@ -100,7 +101,23 @@ func TestTheEventsOfOneStoryAreFoundInALedgerThatAnEarlierProgramBegan(t *testin
 		}
 		must(t, s.Append(all[n:]))
 	}
+	rules := func(s *Store, by, version, member string) {
+		t.Helper()
+		n := len(all)
+		for _, e := range []ledger.Event{
+			{Operation: engine.OpApplied, Subject: version, Evidence: `{"Version":"` + version + `","Set":{"Source":"` + version + `"}}`},
+			{Operation: staff.Joined, Evidence: `{"Who":"` + member + `","Role":"user"}`},
+			{Operation: engine.OpCreated, Subject: "sto_of_" + by, Evidence: `{"For":"` + member + `"}`},
+			{Operation: engine.OpCreated + "-not", Subject: "sto_of_" + by, Evidence: `{"For":"nobody"}`},
+			{Operation: "members", Evidence: `{"Who":"nobody"}`},
+		} {
+			e.At, e.Actor, e.ActorKind = "2026-12-29T01:16:00Z", by, ledger.KindPerson
+			all = ledger.Append(all, e)
+		}
+		must(t, s.Append(all[n:]))
+	}
 	adds(earlier, "sto_1", "sto_2", "", "sto_1")
+	rules(earlier, "ann", "one", "cy")
 	now, err := OpenStore(path)
 	must(t, err)
 	defer now.Close()
@@ -117,14 +134,36 @@ func TestTheEventsOfOneStoryAreFoundInALedgerThatAnEarlierProgramBegan(t *testin
 			}
 		}
 	}
+	looksUp := func(when, version string, members string, by ...string) {
+		t.Helper()
+		applied, err := now.applied(uint64(len(all)))
+		must(t, err)
+		if got := fmt.Sprint(applied.Members); applied.Current != version || applied.Sets[version] == nil || applied.Sets[version].Source != version || got != members {
+			t.Errorf("%s %s is applied, with the members %s", when, applied.Current, got)
+		}
+		for _, who := range []string{"ann", "bob"} {
+			raised, found, err := now.raised("sto_of_" + who)
+			must(t, err)
+			if want := slices.Contains(by, who); found != want || want && (raised.By != who || raised.Kind != ledger.KindPerson || raised.For == "nobody") {
+				t.Errorf("%s the story of %s was raised by %+v, %v", when, who, raised, found)
+			}
+		}
+	}
 	finds("at first")
+	looksUp("at first", "one", "[{cy user false}]", "ann")
 	adds(earlier, "sto_3", "sto_1")
+	rules(earlier, "bob", "two", "di")
 	finds("after the earlier program wrote")
-	common := all[:3]
+	looksUp("after the earlier program wrote", "two", "[{cy user false} {di user false}]", "ann", "bob")
+	if before, err := now.applied(9); err != nil || before.Current != "one" || len(before.Members) != 1 {
+		t.Errorf("as of an earlier event %+v is applied, %v", before, err)
+	}
+	common := all[:9]
 	taken := ledger.Append(slices.Clone(common), ledger.Event{Operation: "y", Subject: "sto_2", Actor: "b", ActorKind: ledger.KindSatelle})
 	must(t, now.TakeOver(uint64(len(all)), uint64(len(common)), taken[len(common):]))
 	all = taken
 	finds("after another machine took over")
+	looksUp("after another machine took over", "one", "[{cy user false}]", "ann")
 }
 
 func TestACopyOfALedgerIsReadAndNothingIsWrittenBesideIt(t *testing.T) {

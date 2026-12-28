@@ -130,6 +130,10 @@ func (f *Factory) files(ctx context.Context) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	return f.filesOf(ctx, source)
+}
+
+func (f *Factory) filesOf(ctx context.Context, source string) (Config, error) {
 	dir, err := f.substrate(ctx, source)
 	if err != nil {
 		return Config{}, err

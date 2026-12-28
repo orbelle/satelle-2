@@ -60,6 +60,7 @@ type able struct {
 	noting sync.Mutex
 	kept   string
 	said   string
+	words  string
 	listed string
 	stuck  map[string]stuck
 

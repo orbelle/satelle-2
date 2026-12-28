@@ -92,7 +92,9 @@ What one factory needs beyond this stays in that factory, and is not listed here
   step or gate starts, and until the secret has been read there again. `satelle status` names the machine and the secret.
 - **What the scripts call and no file of the factory names**, such as docker, a browser, a database or an address. Where
   every machine must have it, the script of `machine.check` looks for it. Where only some have it, the workflow that calls
-  it stands only in a role that these have. See [Which machine a step goes to](SUBSTRATE.md#which-machine-a-step-goes-to).
+  it stands only in a role that these have. Where only some stories need it, a tag of `offers.tag` names it at the story,
+  and a script of `offers.scripts` looks for it on each machine. See
+  [Which machine a step goes to](SUBSTRATE.md#which-machine-a-step-goes-to).
 - **A load that can be read.** Satelle reads it in `/proc`, so on Linux alone. A measure that cannot be read does not
   count, so where none can, no limit holds the machine back. Give such a machine a number with `max_stories`, or it takes
   one more each time that all its places have been taken for a while. See
