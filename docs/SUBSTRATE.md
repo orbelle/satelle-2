@@ -1113,6 +1113,13 @@ Here `nut.lan` gets the work of the workflows `measure` and `infra` and nothing 
   at all. A secret that it cannot read keeps only the work away that names it. See
   [What a machine needs](MACHINES.md#what-a-machine-needs).
 - Among machines of one type, a gate goes first to the machine that holds its item, unless it is marked to run apart.
+  `needs`, a gate with `room` and both scripts of a gate with `ask` are gates like any other.
+- The `answer` of a gate with `ask` needs a machine that can run its workflow at each look. A person can take days to
+  answer, so list such a workflow in a role that a machine which is always there has.
+- **A token that only reads** is not enough. The machine check tries a push to the git remote of each repository, and a
+  machine that may not push gets no step and no gate. A new token is noticed within 10 minutes, and within one while the
+  check fails. A push that is refused only for what a commit holds, such as a file under `.github/workflows`, does not
+  show in that check. See the refusal of a push below.
 
 A step or gate that a machine could not do because of something it lacks is not given to that machine again for that story.
 There are two causes:
@@ -1141,13 +1148,6 @@ What follows from it:
 - After any other cause, such as a git server that does not answer, the step can go to the same machine after 5 minutes.
 - `cannot` without `lacks`, and 75 without a text in the file, say nothing about the machine. The story then goes where
   `stuck` says.
-  `needs`, a gate with `room` and both scripts of a gate with `ask` are gates like any other.
-- The `answer` of a gate with `ask` needs a machine that can run its workflow at each look. A person can take days to
-  answer, so list such a workflow in a role that a machine which is always there has.
-- **A token that only reads** is not enough. The machine check tries a push to the git remote of each repository, and a
-  machine that may not push gets no step and no gate. A new token is noticed within 10 minutes, and within one while the
-  check fails. A push that is refused only for what a commit holds, such as a file under `.github/workflows`, does not
-  show in that check. See the refusal of a push above.
 
 #### From one role for a step to lists of workflows
 
