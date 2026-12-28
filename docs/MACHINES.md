@@ -233,7 +233,8 @@ Change one thing, and watch it for a day before the next.
    hands the role of prime back. What only the prime may do it does whatever its roles are. Releases up to 2.3.290 cannot
    read roles that list workflows. The first one that can is the first whose `satelle help` says at `check` that each
    workflow has to be in a role. Update every machine and the server first, and only then write them. See
-   [Which machine a step goes to](SUBSTRATE.md#which-machine-a-step-goes-to). A factory with an
+   [Which machine a step goes to](SUBSTRATE.md#which-machine-a-step-goes-to). There is also how a machine leaves a workflow
+   to other machines for a time, with `machines.NAME.leaves`. A factory with an
    earlier form leaves it as in
    [From one role for a step to lists of workflows](SUBSTRATE.md#from-one-role-for-a-step-to-lists-of-workflows) or
    [From labels to can_run](SUBSTRATE.md#from-labels-to-can_run).

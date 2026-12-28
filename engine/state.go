@@ -275,6 +275,9 @@ type Item struct {
 	Tallied  time.Time
 	Away     time.Time
 
+	LeftSince time.Time
+	Overdue   bool
+
 	Stayed  bool
 	Counted bool
 	Stay    string
@@ -374,6 +377,7 @@ type Author struct {
 	Code    string
 	Shows   string
 	Machine string
+	Overdue bool
 }
 
 type Attempt struct {
@@ -642,6 +646,7 @@ func newFolder() *folder {
 
 func (s *State) ended(it *Item, seq uint64) {
 	s.Live = s.with(s.Live, it, false)
+	it.LeftSince = time.Time{}
 	last := End{it.ID, seq, it.Entered}
 	if n := len(s.Ends); n != 0 && s.Ends[n-1].until.After(last.until) {
 		last.until = s.Ends[n-1].until
@@ -770,6 +775,11 @@ func (f *folder) follow(e ledger.Event) error {
 	}
 	if strings.HasPrefix(e.Operation, "schedule.") {
 		if err := f.scheduled(e); err != nil {
+			return fmt.Errorf("event %d (%s %s): %w", e.Sequence, e.Operation, e.Subject, err)
+		}
+	}
+	if strings.HasPrefix(e.Operation, "share.") {
+		if err := f.shared(e); err != nil {
 			return fmt.Errorf("event %d (%s %s): %w", e.Sequence, e.Operation, e.Subject, err)
 		}
 	}
@@ -1009,6 +1019,7 @@ func (f *folder) fold(e ledger.Event) error {
 			it.Open[k] = Attempt{Action: v, Started: at, Call: it.opensQuestion(v, at), place: it.Place}
 			if v.Worker != "" {
 				f.state.Ran[v.seq] = []Working{{v.Who(), v.Where(), at, v.seq, v.NoPlace}}
+				it.taken(v.Overdue)
 			}
 			it.Place = cmp.Or(v.Worker, it.Place)
 			beside := v.Look != nil || v.Gate == ReviewGate

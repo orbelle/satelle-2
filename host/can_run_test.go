@@ -101,23 +101,29 @@ func TestThePrimeDoesWhatOnlyItMayDoWhateverItsRolesAre(t *testing.T) {
 	const unlisted = "SATELLE_CAN_RUN names role smth"
 	for name, c := range map[string]struct {
 		table  string
+		leaves string
 		roles  map[string]string
 		beside []string
 	}{
-		"a table":  {roleTable, map[string]string{"smith": "it can run smith, and workflow small is for scribe", "smth": unlisted}, []string{"scribe"}},
-		"no table": {"", map[string]string{"smth": unlisted}, nil},
+		"a table":                             {roleTable, "", map[string]string{"smith": "it can run smith, and workflow small is for scribe", "smth": unlisted}, []string{"scribe"}},
+		"no table":                            {"", "", map[string]string{"smth": unlisted}, nil},
+		"a workflow that it leaves to others": {"", "small = \"1h\"\n", map[string]string{"": "it leaves workflow small to other machines"}, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			primeDoesItsOwn(t, c.table, c.roles, c.beside)
+			primeDoesItsOwn(t, c.table, c.leaves, c.roles, c.beside)
 		})
 	}
 }
 
-func primeDoesItsOwn(t *testing.T, table string, roles map[string]string, beside []string) {
+func primeDoesItsOwn(t *testing.T, table, leaves string, roles map[string]string, beside []string) {
 	t.Helper()
 	w := newSmall(t)
-	for name, text := range map[string]string{machinesFile: "max_stories = 9\n", "workflows/tidy.toml": strings.Replace(tidy, "\"tidy\"\npass", "\"small\"\npass", 1) + "on = \"factory\"\n", "workflows/rules.toml": table + onlyRule} {
+	machines := "max_stories = 9\n"
+	if leaves != "" {
+		machines += fmt.Sprintf("[machines.%q.leaves]\n%s[machines.nut.leaves]\n%s", w.fullName(), leaves, leaves)
+	}
+	for name, text := range map[string]string{machinesFile: machines, "workflows/tidy.toml": strings.Replace(tidy, "\"tidy\"\npass", "\"small\"\npass", 1) + "on = \"factory\"\n", "workflows/rules.toml": table + onlyRule} {
 		write(t, filepath.Join(w.Root, folder, name), text)
 	}
 	w.config(smallApplies)
@@ -133,7 +139,7 @@ func primeDoesItsOwn(t *testing.T, table string, roles map[string]string, beside
 	only := map[string]engine.Action{"a step with prime": prime, "the gate of look": look, "what applies the substrate": applies,
 		"a step without a repository": bare["a step"], "a gate without a repository": bare["a gate"]}
 	for role, because := range roles {
-		w.begun.CanRun = []string{role}
+		w.begun.CanRun = strings.Fields(role)
 		w.role.know(nil)
 		for what, a := range only {
 			w.goes(what+" alone with "+role, a, w.me(), "")

@@ -557,7 +557,11 @@ func (s spread) Run(ctx context.Context, a engine.Action) engine.Report {
 		} else if at, ok := f.share.expects(a); ok {
 			who = cloud.Host{ID: at}.Worker()
 		} else {
-			who, why, _ = f.assign(ctx, a)
+			if who, why, _ = f.assign(ctx, a); who != "" {
+				if err := f.Book.Looks(a.Item, f.overdue(a, who), satelle); err != nil {
+					f.tell(err.Error())
+				}
+			}
 		}
 		if f.waits.Store(a.Item, obstacle{why: why}); who == "" {
 			return engine.Report{Verdict: engine.Cannot, Reason: why, Lost: why}
@@ -796,6 +800,15 @@ func waits(hosts []cloud.Host) (o offer, prime bool) {
 }
 
 func (f *Factory) assign(ctx context.Context, a engine.Action) (who, why string, full []string) {
+	if who, why, full = f.chooses(ctx, a); who == "" {
+		if err := f.Book.LeavesToOthers(a, satelle); err != nil {
+			f.tell(err.Error())
+		}
+	}
+	return who, why, full
+}
+
+func (f *Factory) chooses(ctx context.Context, a engine.Action) (who, why string, full []string) {
 	if err := f.lacks(ctx); err != nil {
 		return "", err.Error(), nil
 	}
@@ -854,6 +867,9 @@ func (f *Factory) seatOf(ctx context.Context, c Config, a engine.Action) (who, w
 		if why := f.lacksRole(a, cloud.Host{This: true}, true); why != "" {
 			return "", why, nil, nil
 		}
+		if why := f.leavesTo(a, cloud.Host{This: true}); why != "" {
+			return "", why, nil, nil
+		}
 		if !check {
 			if why := f.passedOver(a, f.me()); why != "" {
 				return "", why, nil, nil
@@ -899,11 +915,7 @@ type tried struct {
 }
 
 func (f *Factory) typeAt(r engine.Running, h cloud.Host) string {
-	machine := h.Machine
-	if h.This {
-		machine = f.fullName()
-	}
-	is, _ := r.Type(machine, f.saidBy(h).kind)
+	is, _ := r.Type(f.machineOf(h), f.saidBy(h).kind)
 	return is
 }
 
@@ -935,6 +947,11 @@ func (f *Factory) pick(ctx context.Context, c Config, a engine.Action) (who, why
 			level += 2
 		}
 		why, is := f.unfit(ctx, h, a, target, held)
+		if left := f.leavesTo(a, h); left != "" && is != never && is != wanting {
+			mayYet = true
+			whys = append(whys, cloud.Short(h.Worker(), hosts)+": "+left)
+			continue
+		}
 		if is == sending && !further {
 			awaits = max(awaits, level)
 		}

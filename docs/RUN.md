@@ -3435,6 +3435,7 @@ holds one test for each of these paths and no other:
 24. A person at a terminal repairs a factory whose workflow for changes of the process cannot run, and its story goes to its end.
 25. A step asks for permission for one act, the operator allows it once on the web, the step runs again with it, and the story goes on.
 26. A person adds a contributor to a story that somebody else raised, and the machine of that contributor, which took none of its steps before, takes one.
+27. A machine leaves a workflow to other machines for a time, a person reads until when, and when none has come it does the story to its end.
 
 Anything smaller is a unit test, beside the code.
 

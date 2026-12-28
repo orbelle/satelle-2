@@ -862,3 +862,46 @@ func TestStatusNamesAStuckTrialWithItsStoryAndAsksNoPerson(t *testing.T) {
 		t.Errorf("nothing says how the action is ended: %+v", s.Orchestrator)
 	}
 }
+
+func TestStatusSaysUntilWhenAMachineLeavesWorkToOthers(t *testing.T) {
+	t.Parallel()
+	w := newSmall(t)
+	w.put(map[string]string{
+		machinesFile:           fmt.Sprintf("[machines.%q]\nleaves = { small = \"1h\", asked = \"2h\" }\n", w.fullName()),
+		"workflows/asked.toml": strings.NewReplacer("\"small\"\nstart", "\"asked\"\nstart", "command = \"small\"", "gates = [\"asked\"]").Replace(oneStep),
+		"workflows/rules.toml": "[gates.asked]\nask = \"small\"\nanswer = \"small\"\n" + onlyRule})
+	for id, workflow := range map[string]string{"sto_1": "small", "sto_asked": "asked"} {
+		must(t, w.Book.Create(id, engine.Created{Title: id, Repository: "child", Workflow: workflow}, ann))
+		_, err := w.made(t.Context(), id)
+		must(t, err)
+		w.recorded(id)
+	}
+	w.checkPasses()
+	ask := w.begin("sto_asked", worker)
+	must(t, w.Book.Finish(ask.Answer(engine.Passed, ""), satelle))
+	says := func(until map[string]string) {
+		t.Helper()
+		s, err := w.Status(t.Context())
+		must(t, err)
+		for id, want := range map[string]string{"sto_1": "it leaves workflow small to other machines ",
+			"sto_asked": "gate asked waits for an answer from outside, and nobody looks for it: it leaves workflow asked to other machines "} {
+			if want += until[id]; !slices.ContainsFunc(s.Waits, func(l Line) bool { return l.Item == id && l.What == want }) {
+				t.Errorf("status does not say of %s %q: %+v", id, want, s.Waits)
+			}
+		}
+	}
+	const ready = ", counted from when its work is ready and no machine works on it"
+	says(map[string]string{"sto_1": "for 1h0m0s" + ready, "sto_asked": "for 2h0m0s" + ready})
+	due, err := w.Book.Due()
+	must(t, err)
+	for _, a := range due {
+		w.goes("what is due", a, "", "it leaves workflow")
+	}
+	until := map[string]string{}
+	for id, long := range map[string]time.Duration{"sto_1": time.Hour, "sto_asked": 2 * time.Hour} {
+		it, err := w.item(id)
+		must(t, err)
+		until[id] = "until " + it.LeftSince.Add(long).UTC().Format(time.RFC3339)
+	}
+	says(until)
+}

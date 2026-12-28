@@ -472,7 +472,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		default:
 			room, full = f.obstacle(ctx, a)
 			if a.Kind == engine.KindCheck {
-				answers[pieceOf(a)] = cmp.Or(f.lacksRole(a, cloud.Host{This: true}, true), f.checkHolds())
+				answers[pieceOf(a)] = cmp.Or(f.lacksRole(a, cloud.Host{This: true}, true), f.leavesTo(a, cloud.Host{This: true}), f.checkHolds())
 			}
 			if room == "" && serving && a.Works() && a.Gate == "" {
 				if room, err = f.lapsed(a.Item); err != nil {
@@ -741,7 +741,7 @@ func (f *Factory) obstacle(ctx context.Context, a engine.Action) (why string, fu
 	if why := f.paced(c, a); why != "" {
 		return why, true
 	}
-	if why := f.lacksRole(a, cloud.Host{This: true}, true); why != "" {
+	if why := cmp.Or(f.lacksRole(a, cloud.Host{This: true}, true), f.leavesTo(a, cloud.Host{This: true})); why != "" {
 		return why, false
 	}
 	name, why := f.doneAlone(ctx, a)

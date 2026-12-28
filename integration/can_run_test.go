@@ -1,9 +1,12 @@
 package integration
 
 import (
+	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func (m *machine) doers(id string) (all []string) {
@@ -71,5 +74,53 @@ func TestAFactoryKeepsAContainerForItsTests(t *testing.T) {
 		if said := w.opened("machines", m.shownAs()); !strings.Contains(said, want) {
 			t.Errorf("the view of the machine does not say %q:\n%s", want, said)
 		}
+	}
+}
+
+func TestAMachineAloneTakesTheWorkItLeavesToOthersAfterItsTime(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	name, err := os.Hostname()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const (
+		long = 15 * time.Second
+		flow = "name = \"small\"\nstart = \"first\"\n[steps.first]\ncommand = \"add\"\nwrites = [\"**\"]\ngates = [\"neat\"]\npass = \"second\"\n[steps.second]\ncommand = \"look\"\npass = \"last\"\n[steps.last]\nend = true\n"
+	)
+	m := w.machine("laptop", w.newer)
+	m.makeFactory("trial", map[string]string{
+		"machines.toml":        fmt.Sprintf("max_stories = 2\n[machines.%q]\nleaves = { small = %q }\n", name, long),
+		"workflows/small.toml": flow,
+		"workflows/plain.toml": strings.Replace(flow, "\"small\"", "\"plain\"", 1),
+		"workflows/rules.toml": strings.Replace(rules, "[[workflows.rule]]", "[[workflows.rule]]\ncategory = \"plain\"\nworkflow = \"plain\"\n[[workflows.rule]]", 1),
+	})
+	m.serve()
+	left := m.raise("one", "Do it")
+	plain := m.raise("two", "Do it", "category = \"plain\"")
+	w.await("status says until when the story is left to others", func() bool {
+		return strings.Contains(m.ok("status"), "it leaves workflow small to other machines until ")
+	})
+	w.await("both stories end", func() bool { return m.ended(left, plain) })
+	waited := func(id string) (all []time.Duration) {
+		var before time.Time
+		for _, e := range m.log() {
+			if e.Item != id {
+				continue
+			}
+			if e.Did == "started" {
+				all = append(all, e.At.Sub(before))
+			}
+			if e.Did == "created" || e.Did == "finished" {
+				before = e.At
+			}
+		}
+		return all
+	}
+	if all := waited(left); len(all) != 3 || all[0] < long || all[1] >= long || all[2] >= long {
+		t.Errorf("the work of the story that is left to others waited %v", all)
+	}
+	if all := waited(plain); len(all) != 3 || slices.Max(all) >= long {
+		t.Errorf("the work of the other story waited %v", all)
 	}
 }

@@ -15,34 +15,35 @@ import (
 )
 
 type Set struct {
-	Source       string
-	Workflows    map[string]Workflow
-	Gates        map[string]Gate
-	Queues       map[string]Queue
-	Rules        Rules
-	Depends      Depends
-	Epics        *Epics `json:",omitempty"`
-	Groups       []Group
-	Waiting      *Waiting             `json:",omitempty"`
-	Inbox        *Inbox               `json:",omitempty"`
-	People       map[string][]string  `json:",omitempty"`
-	Roles        map[string][]string  `json:",omitempty"`
-	Repositories []string             `json:",omitempty"`
-	Own          []string             `json:",omitempty"`
-	Trial        *Trials              `json:",omitempty"`
-	Actions      *Actions             `json:",omitempty"`
-	Applies      *Applies             `json:",omitempty"`
-	Commit       Commit               `json:"-"`
-	CanRun       *CanRun              `json:",omitempty"`
-	MachinesRun  map[string][]string  `json:",omitempty"`
-	MaxStories   map[string]int       `json:",omitempty"`
-	MachineTypes map[string]string    `json:",omitempty"`
-	Schedules    map[string]Schedule  `json:",omitempty"`
-	Principles   map[string]Principle `json:",omitempty"`
-	Requests     *Requests            `json:",omitempty"`
-	Criteria     *Criteria            `json:",omitempty"`
-	StandIn      *StandIn             `json:",omitempty"`
-	From         map[string]string    `json:"-"`
+	Source        string
+	Workflows     map[string]Workflow
+	Gates         map[string]Gate
+	Queues        map[string]Queue
+	Rules         Rules
+	Depends       Depends
+	Epics         *Epics `json:",omitempty"`
+	Groups        []Group
+	Waiting       *Waiting                       `json:",omitempty"`
+	Inbox         *Inbox                         `json:",omitempty"`
+	People        map[string][]string            `json:",omitempty"`
+	Roles         map[string][]string            `json:",omitempty"`
+	Repositories  []string                       `json:",omitempty"`
+	Own           []string                       `json:",omitempty"`
+	Trial         *Trials                        `json:",omitempty"`
+	Actions       *Actions                       `json:",omitempty"`
+	Applies       *Applies                       `json:",omitempty"`
+	Commit        Commit                         `json:"-"`
+	CanRun        *CanRun                        `json:",omitempty"`
+	MachinesRun   map[string][]string            `json:",omitempty"`
+	MaxStories    map[string]int                 `json:",omitempty"`
+	MachinesLeave map[string]map[string]Duration `json:",omitempty"`
+	MachineTypes  map[string]string              `json:",omitempty"`
+	Schedules     map[string]Schedule            `json:",omitempty"`
+	Principles    map[string]Principle           `json:",omitempty"`
+	Requests      *Requests                      `json:",omitempty"`
+	Criteria      *Criteria                      `json:",omitempty"`
+	StandIn       *StandIn                       `json:",omitempty"`
+	From          map[string]string              `json:"-"`
 }
 
 type Requests struct {

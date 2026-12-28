@@ -60,6 +60,7 @@ type Action struct {
 	Person      string     `json:",omitempty"`
 	Worker      string     `json:",omitempty"`
 	Machine     string     `json:",omitempty"`
+	Overdue     bool       `json:",omitempty"`
 	Session     string     `json:",omitempty"`
 	Family      string     `json:",omitempty"`
 	Writes      []string   `json:",omitempty"`

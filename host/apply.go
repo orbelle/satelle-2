@@ -322,7 +322,7 @@ func loadIn(dir string) (*engine.Set, []string, error) {
 	set.People = c.People
 	set.Trial = c.Trial
 	set.Actions = c.Actions
-	set.MachinesRun, set.MaxStories, set.MachineTypes = c.runs, c.stories, c.types
+	set.MachinesRun, set.MachinesLeave, set.MaxStories, set.MachineTypes = c.runs, c.leaves, c.stories, c.types
 	own := ownRepositories(c)
 	if set.Applies = c.Apply; c.Apply != nil && len(own) == 1 {
 		set.Applies.Repository, set.Applies.Branch = own[0], c.Repositories[own[0]].Branch
