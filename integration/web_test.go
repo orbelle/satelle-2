@@ -232,7 +232,7 @@ func TestAnOperatorDecidesOnTheWebAndTheStoryGoesOn(t *testing.T) {
 	w.await("the page asks for the decision", func() bool {
 		page = w.item("/f/trial/needs?open=" + id)
 		action = form.FindStringSubmatch(page.Body)
-		return action != nil
+		return action != nil && strings.HasPrefix(page.URL.Path, "/f/trial/needs/")
 	})
 	if said := shown(page.Body); !regexp.MustCompile(`Which ink who ?: ?operator kind ?: ?decide story ?: ?` + id + ` waiting ?: ?.*Both cost money.*Black It is dear Blue recommended It fades.*Reason Needed for None of these and Send back Choose None of these Send back Open the story that waits: A letter`).MatchString(said) {
 		t.Errorf("the page shows the decision as:\n%s", said)
