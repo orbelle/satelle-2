@@ -3,6 +3,7 @@ package integration
 import (
 	"fmt"
 	"os/user"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -27,7 +28,7 @@ func TestAPersonAndTheirSessionChangeTheFactoryFromAMachineThatStandsBy(t *testi
 	prime := w.machine("prime", w.newer)
 	prime.makeFactory("trial", map[string]string{
 		"satelle.toml": strings.Replace(settings("trial", ""), "ann = [\"reader\"]\n", fmt.Sprintf("ann = [\"reader\", \"admin\", \"mover\"]\n%q = [\"guest\"]\n[roles]\nreader = []\nmover = []\n"+
-			"admin = [\"ask\", \"follow\", \"see\", \"change\", \"answer\", \"manage\"]\nguest = [\"see\"]\n[session]\ngone_after = \"1h\"\nyields_after = \"1h\"\n", u.Username), 1),
+			"admin = [\"ask\", \"follow\", \"see\", \"change\", \"answer\", \"manage\"]\nguest = [\"see\"]\n[session]\ngone_after = \"1h\"\nyields_after = \"1h\"\n[trial]\nends = [\"shelf\"]\n", u.Username), 1),
 		"workflows/calm.toml":  calm,
 		"workflows/steer.toml": steer,
 		"workflows/rules.toml": rules + "[[workflows.rule]]\ncategory = \"steer\"\nworkflow = \"steer\"\n[requests]\nworkflow = \"calm\"\n",
@@ -81,6 +82,39 @@ func TestAPersonAndTheirSessionChangeTheFactoryFromAMachineThatStandsBy(t *testi
 		t.Errorf("begin of a person ends with %v\n%s", err, out)
 	}
 	session.ok("begin", number)
+
+	push := func(title, name, text, branch string) string {
+		t.Helper()
+		writeFile(t, filepath.Join(other.factory, ".satelle", name), text)
+		git(t, other.factory, "add", "--all")
+		git(t, other.factory, "commit", "-q", "-m", title)
+		git(t, other.factory, "push", "-q", "origin", "HEAD:"+branch)
+		return git(t, other.factory, "rev-parse", "HEAD")
+	}
+	git(t, other.factory, "checkout", "-q", "-b", "side")
+	tried := push("Try the calm way", "workflows/rules.toml", "[[workflows.rule]]\ncategory = \"tried\"\nworkflow = \"calm\"\n"+rules+"[requests]\nworkflow = \"calm\"\n", "side")
+	git(t, other.factory, "checkout", "-q", "main")
+	head := push("Do it well", "skills/do.md", "Do it well.\n", "main")
+	if held := git(t, prime.factory, "rev-list", "--all"); strings.Contains(held, tried) || strings.Contains(held, head) {
+		t.Fatal("the prime has the commits already, and the test shows nothing")
+	}
+	file := filepath.Join(other.home, "tried.toml")
+	writeFile(t, file, "title = \"Try it\"\ntext = \"a text\"\ncategory = \"tried\"\nrepository = \"trial\"\n")
+	trial := strings.Fields(other.ok("story", "new", file, "--commit", "side"))[0]
+	if said := other.ok("apply"); !strings.Contains(said, "applied "+head) {
+		t.Errorf("apply prints %q", said)
+	}
+	for _, want := range []struct{ did, item, commit string }{{"tried", trial, tried}, {"applied", "", head}} {
+		n := 0
+		for _, e := range prime.log() {
+			if e.Did == want.did && (want.item == "" || e.Item == want.item) && e.Evidence.Set.Source == want.commit && e.Actor == u.Username && e.Kind == "person" && e.Evidence.SignedIn == "ann" {
+				n++
+			}
+		}
+		if n != 1 {
+			t.Errorf("the prime has %d entries %s of commit %s", n, want.did, want.commit)
+		}
+	}
 
 	var this string
 	for _, h := range other.status().Joined.Hosts {

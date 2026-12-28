@@ -72,7 +72,7 @@ func (f *Factory) hold(ctx context.Context, commit string) error {
 			return nil
 		}
 		if err == nil {
-			err = fmt.Errorf("no branch of %s holds it, so push it from the machine that has it", remote)
+			err = fmt.Errorf("no branch of %s holds it, so push it first, from the machine that has it", remote)
 		}
 	}
 	return f.missing(ctx, commit, err)

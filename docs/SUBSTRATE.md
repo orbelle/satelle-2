@@ -189,8 +189,9 @@ monitor = ["service"]
 - What Satelle does itself, and so what the script of a step raises or applies, needs no right.
 - The ledger says with each act the role by which it was done: the first role of the person, in the order under
   `people`, that has the right. `satelle log` shows it as `ann as admin`.
-- `satelle apply` by hand needs `manage` for the user name on the machine. Where the table `apply` leaves the apply to a
-  workflow, the step of the story applies, and an apply in person needs `manage` beside `apply.by`.
+- `satelle apply` by hand needs `manage` for the user name on the machine. Given on a machine that is not prime, it needs
+  it for the account that is signed in there instead. Where the table `apply` leaves the apply to a workflow, the step of
+  the story applies, and an apply in person needs `manage` beside `apply.by`.
 - `satelle check` refuses a right that is not in the table, a role under `people` that is not described, and a factory in
   which nobody has `manage`.
 - A factory that describes no role works as it did before there were rights, except that a service there raises requests
@@ -2732,8 +2733,9 @@ ann = ["owner"]
 
 A person who is in `apply.by` can apply without a story in two cases, at a terminal and with a reason, and the ledger
 says so: the first apply of a factory, and a repair when the workflow itself cannot run. RUN.md has the commands. The commit
-is then the one that is checked out, and it must be on that branch too. An agent's session is refused. This keeps apart what
-satelle can tell apart, and is no wall against a program of the same user that hides what it is.
+is then the one that is checked out on the machine where the command is given, and it must be on that branch too. An
+agent's session is refused. This keeps apart what satelle can tell apart, and is no wall against a program of the same
+user that hides what it is.
 
 A program from before this key cannot read the file: set it only when every machine runs a release that knows it.
 

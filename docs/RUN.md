@@ -82,7 +82,8 @@ satelle apply --first "a new factory"                               # nothing is
 satelle apply --repair "the script land is broken" --story sto_1    # the workflow itself cannot run
 ```
 
-- Both apply the commit that is checked out. It must be on the branch of the factory, at the git remote where there is one.
+- Both apply the commit that is checked out on the machine where the command is given. It must be on the branch of the
+  factory, at the git remote where there is one.
 - A repair is taken when this program cannot load the applied commit, or when `--story` names an open story of that
   workflow that stands still: at a parked step, on hold, or waiting for a change. When the workflow is broken and its story
   does not stop by itself, put it on hold first with `satelle hold ID REASON`.
@@ -305,7 +306,8 @@ satelle story new story.toml --commit COMMIT    # raises a trial, and prints its
 satelle story ls --commit COMMIT --json         # lists the trials of that commit, with their results
 ```
 
-- COMMIT is a commit of the factory's repository. It need not be merged or
+- COMMIT is a commit of the factory's repository. A branch, a short ID or `HEAD`
+  is looked up on the machine where the command is given. It need not be merged or
   applied. It is checked as `satelle apply` checks it, and refused with the
   reason.
 - The applied `satelle.toml` must allow trials with the table `trial`, which
@@ -373,11 +375,19 @@ satelle hold sto_1 "wait for the ink"
   | It does | Commands that the prime carries out for it |
   |---|---|
   | `lead`, `work` | all of them |
-  | `own` | `story new` and `request`, and each that names items, when you contribute to every one of them; no other, such as `setting`, `order`, `start` or `begin` |
+  | `own` | `story new` without `--commit`, `request`, and each that names items, when you contribute to every one of them; no other, such as `apply`, `setting`, `order`, `start` or `begin` |
   | `watch` | none |
 
 - A machine that is signed in with a key for work gives no command while another machine is prime.
-- `satelle apply` and `satelle story new --commit` are still run on the prime.
+- `satelle apply` applies the commit that is checked out on the machine where it is given, and `satelle story new FILE
+  --commit COMMIT` tries the commit that COMMIT names there:
+  - Push the commit first, to any branch at the git remote of the factory. The prime fetches it from there when it does not
+    have it. When no branch there holds it, nothing is applied or raised, and the command says to push it first.
+  - Where [only a story applies the substrate](#when-only-a-story-applies-the-substrate), a plain `satelle apply` is refused,
+    as on the prime. `--first` and `--repair` need a person at a terminal on the machine where they are given, and the
+    account that is signed in there has to be in `apply.by`.
+  - When the prime takes longer than the command waits, the command says that the outcome is not known. The prime goes on,
+    and does it once. `satelle log` shows what became of it, and `satelle status` shows the applied commit.
 - When no machine is prime, the command says so at once, and nothing was changed. When the prime does not answer within two
   minutes, or you stop the command, it is withdrawn. It then says that it is never carried out, or that the outcome is
   not known because the prime had it already: look in `satelle log` before you give it again.
@@ -3637,7 +3647,7 @@ holds one test for each of these paths and no other:
 28. A machine leaves a workflow to other machines for a time, a person reads until when, and when none has come it does the story to its end.
 29. The orchestrator of one factory asks another factory a question, reads the answer at its next turn, and marks it as read.
 30. A person moves the lead while a step raises a trial, the machine that leads now does the step again, and the story goes on.
-31. A person and their agent session change the factory from a machine that stands by, the prime carries it out, and the person moves the lead to their machine from there.
+31. A person and their agent session change the factory from a machine that stands by, the prime carries it out, the person applies one commit and tries another that the prime did not have, and moves the lead to their machine from there.
 
 Anything smaller is a unit test, beside the code.
 

@@ -501,9 +501,9 @@ func (b *Book) widens(set *Set, how Brought) error {
 
 func (b *Book) inPerson(set *Set, rule *Applies, how Brought, by Actor) error {
 	crew := b.f.applied.madeBy(by.Maker).StaffOf(set)
-	who := Actor{Name: by.Name, Roles: crew.RolesOf(by.Name)}
+	who := Actor{Name: by.account(), Roles: crew.RolesOf(by.account())}
 	switch {
-	case by.Kind != ledger.KindPerson || !crew.Named(by.Name) || !slices.ContainsFunc(rule.By, who.is):
+	case by.Kind != ledger.KindPerson || !crew.Named(who.Name) || !slices.ContainsFunc(rule.By, who.is):
 		return refuse("only %s applies a commit without a story, in person, and %s is not that person", strings.Join(rule.By, " or "), by.Name)
 	case how.Reason == "":
 		return refuse("a commit that is applied without a story needs a reason")

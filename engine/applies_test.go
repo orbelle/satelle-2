@@ -128,7 +128,11 @@ func TestAC4FirstAndRepairNeedAPersonInByAReasonAndEvidence(t *testing.T) {
 	w.refused(w.brings(set, first, agent), "only owner applies a commit without a story")
 	w.refused(w.brings(set, Brought{As: AsFirst}, owner), "needs a reason")
 	w.refused(w.brings(loaded(t, factoryDir), first, owner), "needs no exception")
-	w.must(w.brings(set, first, owner))
+	signedIn := func(name, account string) Actor {
+		return Actor{Name: name, Kind: owner.Kind, SignedIn: account}
+	}
+	w.refused(w.brings(set, first, signedIn(owner.Name, "cy")), "only owner applies a commit without a story")
+	w.must(w.brings(set, first, signedIn("cy", owner.Name)))
 	w.refused(w.brings(next, first, owner), "commit aaa is applied, so this is not the first one")
 
 	w.refused(w.brings(next, repair, owner), "there is nothing to repair")
@@ -138,8 +142,9 @@ func TestAC4FirstAndRepairNeedAPersonInByAReasonAndEvidence(t *testing.T) {
 	w.must(w.book.Pause("sto_1", "", w.now().AddDate(0, 0, 1), "the step hangs", orchestrator))
 	w.refused(w.brings(next, repair, bystander), "only owner")
 	w.refused(w.brings(next, repair, agent), "only owner")
+	w.refused(w.brings(next, repair, signedIn(owner.Name, "cy")), "only owner")
 	w.refused(w.brings(next, Brought{As: AsRepair, Item: "sto_1"}, owner), "needs a reason")
-	w.must(w.brings(next, repair, owner))
+	w.must(w.brings(next, repair, signedIn("cy", owner.Name)))
 	applied, _ := w.fold()
 	if got := applied.Brought[applied.Current]; got.As != AsRepair || got.Reason != "it is broken" || !strings.Contains(got.Cannot, "sto_1 is at apply") || !strings.Contains(got.Cannot, "the step hangs") {
 		t.Errorf("AC4: the ledger says %+v", got)

@@ -1,6 +1,7 @@
 package host
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -26,6 +27,7 @@ type Exception struct {
 	As     string
 	Reason string
 	Story  string
+	Commit string
 }
 
 func (f *Factory) Apply(ctx context.Context, by Caller, x Exception) (Applying, error) {
@@ -41,12 +43,15 @@ func (f *Factory) Apply(ctx context.Context, by Caller, x Exception) (Applying, 
 			return Applying{Commit: done, Already: true}, nil
 		}
 	}
-	commit := f.tree().commit(ctx, "HEAD")
+	commit := cmp.Or(x.Commit, f.tree().commit(ctx, "HEAD"))
 	if commit == "" {
 		return Applying{}, errors.New("the factory repository has no commit to apply")
 	}
 	if rule == nil {
 		over = ""
+		if err := f.hold(ctx, commit); err != nil {
+			return Applying{}, err
+		}
 	} else {
 		var err error
 		if commit, how, err = f.chosen(ctx, rule, source, commit, how, by.Actor); err != nil {
