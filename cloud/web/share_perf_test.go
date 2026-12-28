@@ -203,11 +203,15 @@ type calling struct {
 	factory string
 }
 
+func (l *large) settings(database string) []string {
+	return []string{"SATELLE_SERVER_BASE_URL=" + l.server, "SATELLE_SERVER_DATABASE_URL=" + database, "SATELLE_SERVER_OIDC_ISSUER=" + l.Issuer.URL,
+		"SATELLE_SERVER_OIDC_CLIENT_ID=" + l.Issuer.ClientID, "SATELLE_SERVER_OIDC_CLIENT_SECRET=" + l.Issuer.ClientSecret, "SATELLE_SERVER_OIDC_NAMESPACE=stand-in",
+		"SATELLE_SERVER_OWNER_EMAIL=ann@example.com", "SATELLE_SERVER_OWNER_PRINCIPAL=ann", "SATELLE_SERVER_HUB_URL="}
+}
+
 func (l *load) starts(processor int) *limited {
 	l.t.Helper()
-	s := &limited{pinned: pin(l.t, l.folder, cloud.ServerName, processor, "SATELLE_SERVER_BASE_URL="+l.server, "SATELLE_SERVER_DATABASE_URL="+l.Server, "SATELLE_SERVER_OIDC_ISSUER="+l.Issuer.URL,
-		"SATELLE_SERVER_OIDC_CLIENT_ID="+l.Issuer.ClientID, "SATELLE_SERVER_OIDC_CLIENT_SECRET="+l.Issuer.ClientSecret, "SATELLE_SERVER_OIDC_NAMESPACE=stand-in",
-		"SATELLE_SERVER_OWNER_EMAIL=ann@example.com", "SATELLE_SERVER_OWNER_PRINCIPAL=ann", "SATELLE_SERVER_HUB_URL=")}
+	s := &limited{pinned: pin(l.t, l.folder, cloud.ServerName, processor, l.settings(l.Server)...)}
 	for i, n := range l.hosts {
 		for range n {
 			m := calling{signedIn(l.t, l.server, "", l.browser), l.names[i]}
@@ -469,7 +473,7 @@ func TestMachinesAndTheHealthCheckAreAnsweredWhileALongLedgerIsRead(t *testing.T
 	s.ends()
 }
 
-func (l *load) reached(sequence uint64) (reached bool) {
+func (l *large) reached(sequence uint64) (reached bool) {
 	l.t.Helper()
 	conn, err := pgx.Connect(l.t.Context(), l.Server)
 	if err != nil {

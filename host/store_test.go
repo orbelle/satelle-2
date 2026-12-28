@@ -3,6 +3,7 @@ package host
 import (
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"sync"
@@ -124,4 +125,41 @@ func TestTheEventsOfOneStoryAreFoundInALedgerThatAnEarlierProgramBegan(t *testin
 	must(t, now.TakeOver(uint64(len(all)), uint64(len(common)), taken[len(common):]))
 	all = taken
 	finds("after another machine took over")
+}
+
+func TestACopyOfALedgerIsReadAndNothingIsWrittenBesideIt(t *testing.T) {
+	folder := t.TempDir()
+	path := filepath.Join(folder, "copy.db")
+	s, err := OpenStore(path)
+	must(t, err)
+	want := ledger.Append(nil, ledger.Event{Operation: "x", Actor: "a", ActorKind: ledger.KindSatelle})
+	want = ledger.Append(want, ledger.Event{Operation: "y", Subject: "sto_1", Evidence: `{"Reason":"<b>&</b>"}`, Actor: "a", ActorKind: ledger.KindSatelle})
+	must(t, s.Append(want))
+	must(t, s.Close())
+	before, err := os.ReadFile(path)
+	must(t, err)
+	beside, err := filepath.Glob(filepath.Join(folder, "*"))
+	must(t, err)
+	must(t, os.Chmod(path, 0o440))
+	must(t, os.Chmod(folder, 0o550))
+	t.Cleanup(func() { os.Chmod(folder, 0o700) })
+	got, err := ReadCopy(path)
+	must(t, err)
+	if !slices.Equal(got, want) {
+		t.Errorf("the copy holds %+v, and not %+v", got, want)
+	}
+	after, err := os.ReadFile(path)
+	must(t, err)
+	now, err := os.Stat(path)
+	must(t, err)
+	files, err := filepath.Glob(filepath.Join(folder, "*"))
+	must(t, err)
+	if !slices.Equal(after, before) || now.Mode() != 0o440 || !slices.Equal(files, beside) {
+		t.Errorf("reading changed the copy: it has the mode %s, and its folder holds %v", now.Mode(), files)
+	}
+
+	must(t, os.Chmod(folder, 0o700))
+	write(t, path+"-wal", "events that the copy lacks")
+	_, err = ReadCopy(path)
+	holds(t, err, ".backup")
 }

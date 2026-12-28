@@ -74,6 +74,37 @@ func openStore(path, mode string) (*Store, error) {
 	return &Store{db, bellOf(path)}, nil
 }
 
+func ReadCopy(path string) ([]ledger.Event, error) {
+	if log, err := os.Stat(path + "-wal"); err == nil && log.Size() != 0 {
+		return nil, errors.New("beside the copy is a -wal file with events that the copy lacks: make it with sqlite3 \"file:LEDGER?mode=ro\" \".backup COPY\"")
+	}
+	dsn := url.URL{Scheme: "file", Path: path, RawQuery: url.Values{"mode": {"ro"}, "immutable": {"1"}}.Encode()}
+	db, err := sql.Open("sqlite", dsn.String())
+	if err != nil {
+		return nil, err
+	}
+	defer db.Close()
+	rows, err := db.Query("SELECT sequence, event FROM events ORDER BY sequence")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var events []ledger.Event
+	for rows.Next() {
+		var number int64
+		var text string
+		if err := rows.Scan(&number, &text); err != nil {
+			return nil, err
+		}
+		var e ledger.Event
+		if json.Unmarshal([]byte(text), &e) != nil {
+			return nil, fmt.Errorf("event %d of the copy cannot be read", number)
+		}
+		events = append(events, e)
+	}
+	return events, rows.Err()
+}
+
 func (s *Store) Close() error { return s.db.Close() }
 
 func (s *Store) Read(after uint64) ([]ledger.Event, error) {

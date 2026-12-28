@@ -256,13 +256,18 @@ func (l *large) metrics() string {
 
 func (l *large) metric(name, route string) float64 {
 	l.t.Helper()
-	m := regexp.MustCompile(regexp.QuoteMeta(fmt.Sprintf("%s{service=%q,route=%q,kind=", name, "satelle-server", route)) + `"[a-z]+"\} (\S+)`).FindStringSubmatch(l.metrics())
+	return metricIn(l.t, l.metrics(), name, route)
+}
+
+func metricIn(t *testing.T, text, name, route string) float64 {
+	t.Helper()
+	m := regexp.MustCompile(regexp.QuoteMeta(fmt.Sprintf("%s{service=%q,route=%q,kind=", name, "satelle-server", route)) + `"[a-z]+"\} (\S+)`).FindStringSubmatch(text)
 	if m == nil {
 		return 0
 	}
 	n, err := strconv.ParseFloat(m[1], 64)
 	if err != nil {
-		l.t.Fatal(err)
+		t.Fatal(err)
 	}
 	return n
 }

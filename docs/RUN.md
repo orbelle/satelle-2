@@ -3807,6 +3807,75 @@ ledger, one run of each. This shows only what the program does when git is slow.
 | the request | 0.00, "context deadline exceeded" | 0.05 |
 | the lead | lost, the other machine leads under the next number | kept under the same number, renewed about every 7 seconds |
 
+### What the pages cost on a real ledger
+
+`make measure-pages` loads each page of a factory 100 times, while 120 machines
+call the server, and prints what a load costs. It changes nothing and judges
+nothing. Give it a copy of a ledger. The machine that leads a factory has the
+ledger in `.satelle/runtime/ledger.db`, and every joined machine has the same one:
+
+```sh
+folder=$(mktemp -d)
+sqlite3 "file:.satelle/runtime/ledger.db?mode=ro" ".backup $folder/copy.db"
+make measure-pages LEDGER="$folder/copy.db"
+rm -r "$folder"
+```
+
+Keep the copy outside every repository, because it holds the whole ledger. The
+command only reads it, and prints fixed names of pages and numbers, and nothing
+of its content. Without `LEDGER` the ledger is made up: 20,000 items, 104 of them
+open, and 85,706 events with 180 MB. Most of its stories were withdrawn soon, so
+they have few events.
+
+| Setting | What it does |
+|---|---|
+| `SERVER=FOLDER` | measures the `satelle-server` in that folder, not the one of this commit |
+| `SHARE=100%` | gives the server a whole processor; without it, it has 6.25% |
+| `PAGES="machines,an open story"` | measures only these pages, by their names in the table |
+
+It needs Linux with systemd for the user, `taskset`, `chrt`, and
+[Postgres or Docker](#prerequisites). It takes about 15 minutes with a whole
+processor. With 6.25% a page can take seconds, and the 1400 loads take one to
+several hours. Choose some of the pages when that is too long. Other work on the
+machine makes the times longer.
+
+While it measures, the machines call as the program of this commit does: a prime
+and 60 machines that hold work each second, and the other 59 every five seconds.
+The prime makes 1000 new events an hour, and the others fetch them. A machine
+that has no answer after ten seconds calls again as the program does, and another
+machine becomes prime when the prime is not heard for 20 seconds. Above the table
+stand how long a call took, how many had no answer, and how many of the new events
+came in. When these are bad, the server does not bear the machines, and the times
+of the pages hold that too.
+
+| Column | What it is, for one load |
+|---|---|
+| No answer | how many loads the server refused because it was too busy; they come on top of the 100, are not in the times, and a page with 100 of them is given up |
+| Statements, Rows | the mean of all loads, as the metrics of the server count them |
+| Bytes | the median size of the answer |
+| Median, 95th percentile, Mean | from the request to the last byte of the answer |
+| Database | from a whole request to Postgres until Postgres is ready again |
+| Processor | how long the server ran on the processor |
+| Waiting | the rest of the mean: the server waits for its share of the processor or for the database |
+| A statement, as the server sees it | the time of a statement by the metrics of the server, which holds the waiting too |
+
+The processor of a load is measured after all this, with a whole processor, over 20
+loads while no machine calls, because the server also works for the machines. What
+the database does beside the pages is measured for a minute before them and a
+minute after them, and is taken off.
+
+What the limits of the server rest on:
+
+- It has the size `shared-cpu-1x` of Fly with 1 GB: one processor, 1 GB of memory
+  and no swap.
+- [Fly gives a shared processor](https://fly.io/docs/machines/cpu-performance/)
+  5 ms in each 80 ms, which is 6.25%. A machine that uses less saves the rest up,
+  and may then run at the full speed of the processor for a while. The measurement
+  gives no such reserve, so it shows a server that has used it up. `SHARE=100%` shows one that still has it.
+- A processor of the machine that measures may be faster or slower than one of Fly.
+- The database has no limit and is on the same machine. The way to a database
+  elsewhere comes on top, once for each statement.
+
 ## Checking a revision with make check
 
 ### Prerequisites

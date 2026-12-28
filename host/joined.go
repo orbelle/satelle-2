@@ -259,10 +259,10 @@ func (f *Factory) continued(ctx context.Context, s client.SignIn, name string, m
 		return nil, err
 	}
 	last, hash := ledger.Head(mine)
-	return fetched(ctx, s, name, last, hash)
+	return Fetched(ctx, s, name, last, hash)
 }
 
-func fetched(ctx context.Context, s client.SignIn, name string, last uint64, hash string) (events []ledger.Event, err error) {
+func Fetched(ctx context.Context, s client.SignIn, name string, last uint64, hash string) (events []ledger.Event, err error) {
 	for {
 		more, err := s.Events(ctx, name, last)
 		if err != nil || len(more) == 0 {
