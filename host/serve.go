@@ -221,6 +221,7 @@ func (f *Factory) rounds(program string, tell func(string), beside func(func()))
 			}
 		}},
 		{looking, func(ctx context.Context) { f.supply(ctx, tell) }},
+		{looking, func(ctx context.Context) { f.equips(ctx, tell, beside) }},
 		{looking, func(ctx context.Context) {
 			if err := f.measure(ctx, time.Now()); err != nil && ctx.Err() == nil {
 				tell("the load of this machine is not known: " + err.Error())

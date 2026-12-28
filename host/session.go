@@ -135,7 +135,7 @@ func (f *Factory) begin(ctx context.Context, agent Agent, s session, env []strin
 	program, err := f.finds(agent.Program)
 	if err != nil {
 		fault := errors.New(cloud.NotInstalled(agent.Program))
-		if why := f.begun.Tools[agent.Program]; why != "" {
+		if why := f.lastFailure(agent.Program); why != "" {
 			fault = fmt.Errorf("%w: %s", fault, why)
 		}
 		return nil, fault
