@@ -20,6 +20,7 @@ import (
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/client"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
+	"github.com/orbelle/satelle/v2/cloud/pages"
 	"github.com/orbelle/satelle/v2/internal/browsertest"
 	"github.com/orbelle/satelle/v2/ledger"
 )
@@ -435,8 +436,8 @@ func TestAC1AKeyForWorkSaysWhatItCanDoAndCountsOnceConfirmed(t *testing.T) {
 	if err != nil || !made.Work || made.Factory != "trial" {
 		t.Fatalf("AC1: %+v %v", made, err)
 	}
-	for _, want := range []string{"<h1>Make the key remotes?</h1>", "for ann as devices that are only there to work, with nobody present", "Several machines may use it at once.",
-		"They may join the factory trial, take its work, record what they did and leave.", "reaches no other factory, does no act of a person, and makes or lists no key", "<dd>the factory trial only, for work only</dd>"} {
+	for _, want := range []string{"<h1>Make the key remotes?</h1>", "signs machines in for the factory trial, with nobody present", "Several machines may use it at once.",
+		"They may join the factory trial, take its work, record what they did and leave.", "While one of them is prime, it leads the factory as its orchestrator.", "reaches no other factory, does no act of a person, and makes or lists no key", "<dd>the factory trial only, for work only</dd>"} {
 		if !strings.Contains(page.Body, want) {
 			t.Errorf("AC1: the page lacks %s:\n%s", want, page.Body)
 		}
@@ -473,14 +474,17 @@ func (m maker) onlyWorks(s *cloudtest.Stage, at client.SignIn, events []ledger.E
 	_, head := at.Head(t.Context(), "trial")
 	_, read := at.Events(t.Context(), "trial", 0)
 	n, beat := at.Beat(t.Context(), "trial", cloud.Beat{})
-	if err := errors.Join(join, head, read, beat); err != nil || len(n.Hosts) != 2 || !n.Hosts[1].This || n.Hosts[1].Signed != cloud.ByDevice {
+	if err := errors.Join(join, head, read, beat); err != nil || !n.Prime || len(n.Hosts) != 2 || !n.Hosts[1].This || n.Hosts[1].Signed != cloud.ByDevice {
 		t.Errorf("AC2: in its own factory: %+v %v", n.Hosts, err)
 	}
 	if _, err := at.Send(t.Context(), "trial", n.Term, events[1:]); client.Status(err) != http.StatusForbidden || !strings.Contains(err.Error(), "confirmed by that person in the browser") {
 		t.Errorf("AC2: an act of a person: %v", err)
 	}
-	if _, err := at.Beat(t.Context(), "trial", cloud.Beat{Leaves: true}); err != nil {
-		t.Errorf("AC2: it cannot leave: %v", err)
+	leads := func() {
+		t.Helper()
+		if now, err := at.Beat(t.Context(), "trial", cloud.Beat{Term: n.Term}); err != nil || !now.Prime || now.Term != n.Term {
+			t.Fatalf("the machine did not stay prime with term %d: %+v %v", n.Term, now, err)
+		}
 	}
 	for _, name := range []string{"other", "nothing", ""} {
 		_, join := at.Join(t.Context(), name+"x", events[0], "")
@@ -496,6 +500,7 @@ func (m maker) onlyWorks(s *cloudtest.Stage, at client.SignIn, events []ledger.E
 			}
 		}
 	}
+	leads()
 	_, list := at.Keys(t.Context())
 	_, more := at.NewKey(t.Context(), "more", "trial", true, func(string, ...any) {}, func(string) error { return nil })
 	for act, err := range map[string]error{"key ls": list, "key new": more, "key revoke": at.RevokeKey(t.Context(), "remotes")} {
@@ -504,6 +509,9 @@ func (m maker) onlyWorks(s *cloudtest.Stage, at client.SignIn, events []ledger.E
 		}
 	}
 
+	cloudtest.Exec(t, s.Owner, "INSERT INTO cloud.accounts (namespace, subject, email, principal) VALUES ('stand-in', 'sub-bo', 'bo@example.com', 'bo')",
+		"INSERT INTO cloud.members (factory, account, name, role) SELECT f.id, a.id, 'bo', 'user' FROM cloud.factories f, cloud.accounts a WHERE f.name = 'trial' AND a.principal = 'bo'")
+	const members = "/f/trial/members"
 	var device cloud.Device
 	post(t, m.server+cloud.DevicePath, cloud.Asked{Machine: "another"}, &device)
 	noRedirect := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
@@ -515,7 +523,14 @@ func (m maker) onlyWorks(s *cloudtest.Stage, at client.SignIn, events []ledger.E
 		{http.MethodPost, "/f/trial/acts/act_00000001", url.Values{"what": {cloud.ActStart}, "about": {"q"}}},
 		{http.MethodPost, "/device", url.Values{"user_code": {device.Word}, "decision": {"approve"}}},
 		{http.MethodPost, "/keys", url.Values{"key": {"remotes"}}},
+		{http.MethodGet, members, nil},
+		{http.MethodPost, members, url.Values{"do": {pages.DoInvite}, "address": {"eve@example.com"}, "name": {"eve"}, "role": {"user"}, "sure": {"yes"}}},
+		{http.MethodPost, members, url.Values{"do": {pages.DoRegister}, "address": {"eve@example.com"}, "name": {"eve"}, "role": {"user"}, "sure": {"yes"}}},
+		{http.MethodPost, members, url.Values{"do": {pages.DoRole}, "name": {"bo"}, "role": {"admin"}, "sure": {"yes"}}},
+		{http.MethodPost, members, url.Values{"do": {pages.DoOut}, "name": {"bo"}, "sure": {"yes"}}},
+		{http.MethodPost, members, url.Values{"do": {pages.DoKeysOn}}},
 	} {
+		leads()
 		for how, header := range map[string][2]string{"bearer": {"Authorization", "Bearer " + at.Token}, "cookie": {"Cookie", "satelle-session=" + at.Token}} {
 			r, _ := http.NewRequest(asked.method, m.server+asked.path, strings.NewReader(asked.form.Encode()))
 			r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -545,6 +560,21 @@ func (m maker) onlyWorks(s *cloudtest.Stage, at client.SignIn, events []ledger.E
 	var acts int
 	if err := conn.QueryRow(t.Context(), "SELECT count(*) FROM cloud.acts").Scan(&acts); err != nil || acts != 0 {
 		t.Errorf("AC2: %d acts were sent, %v", acts, err)
+	}
+	var crew string
+	if err := conn.QueryRow(t.Context(), "SELECT coalesce(string_agg(name || ' ' || role || coalesce(' ended ' || ended, ''), ', '), '') FROM cloud.members").Scan(&crew); err != nil || crew != "bo user" {
+		t.Errorf("the members are %q, %v", crew, err)
+	}
+	var invited int
+	if err := conn.QueryRow(t.Context(), "SELECT count(*) FROM cloud.invitations").Scan(&invited); err != nil || invited != 0 {
+		t.Errorf("%d are invited, %v", invited, err)
+	}
+	if page := m.browser.Open(m.server + members); !strings.Contains(page.Body, "Allow without a confirmation") {
+		t.Errorf("the switch for keys is not off:\n%s", page.Body)
+	}
+	leads()
+	if _, err := at.Beat(t.Context(), "trial", cloud.Beat{Leaves: true}); err != nil {
+		t.Errorf("AC2: it cannot leave: %v", err)
 	}
 }
 
@@ -740,6 +770,14 @@ func TestSettingsSaysWhichKeyNobodyConfirmed(t *testing.T) {
 	}
 	if !strings.Contains(page.Body, cell(alone, " by "+machine+", and nobody confirmed it")) || !strings.Contains(page.Body, cell(confirmed, "")) {
 		t.Errorf("the keys are shown as\n%s", page.Body)
+	}
+	for _, want := range []string{"A key for work only signs machines in for its factory. Every other key signs them in as ann.", `<td data-label="Good for">trial, for work only</td>`, `<td data-label="Good for">every factory</td>`} {
+		if !strings.Contains(page.Body, want) {
+			t.Errorf("the page lacks %s:\n%s", want, page.Body)
+		}
+	}
+	if strings.Contains(page.Body, "These keys sign machines in as") {
+		t.Errorf("the page says of every key that it signs in as its maker:\n%s", page.Body)
 	}
 	at := m.signIn(private)
 	page = m.browser.Open(m.server + "/settings?open=key-" + url.QueryEscape(alone.Fingerprint))

@@ -103,6 +103,10 @@ func TestAFactoryInContainersGoesOnWhenTheOneThatLeadsIsLost(t *testing.T) {
 		}
 		return err == nil
 	})
+	by := func(name string) bool {
+		return strings.Contains(w.open("/f/trial/stories/"+raised), `<td data-label="By">`+name+`</td>`)
+	}
+	w.await("the page of the story says that the orchestrator raised it", func() bool { return by("orchestrator") })
 	proposed := client.asksFor("answer", map[string]any{"key": "answer", "story": paper, "for": asked.Asks[0].For, "answer": "yes", "reason": "it reads well"})
 	w.carriedOut(w.browser.Submit(w.browser.Open(proposed.Page), strings.TrimPrefix(proposed.Page, w.server), url.Values{"answer": {"yes"}, "reason": {"it reads well"}}))
 	ids = append(ids, paper, raised)
@@ -111,6 +115,13 @@ func TestAFactoryInContainersGoesOnWhenTheOneThatLeadsIsLost(t *testing.T) {
 	w.endedOnce(log, ids...)
 	if !slices.ContainsFunc(log, func(e entry) bool { return e.Item == raised && e.Did == "created" && e.Actor == "orchestrator" }) {
 		t.Errorf("the log does not say that the orchestrator raised %s: %+v", raised, log)
+	}
+	w.await("the page of the story shows its end", func() bool { return w.pageShows(raised, "last") })
+	if by("ann") {
+		t.Errorf("the page of %s names who made the key for what the machine did", raised)
+	}
+	if view := w.opened("machines", other.shownAs()); !strings.Contains(view, "Signed in by the factory trial (key for work)") || !strings.Contains(view, "it is the orchestrator now") {
+		t.Errorf("the view of the container that leads:\n%s", view)
 	}
 	if now := other.entries(); len(now) < len(sent) || !slices.Equal(now[:len(sent)], sent) {
 		t.Errorf("the server had\n%s\nand the other container holds\n%s", strings.Join(sent, "\n"), strings.Join(now, "\n"))

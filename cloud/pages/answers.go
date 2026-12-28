@@ -739,7 +739,15 @@ func (m machine) role() string {
 	return "stands by, does " + m.DoesNow()
 }
 
-func (m machine) signedInAs() string { return fmt.Sprintf("%s (%s)", m.Principal, m.Signed) }
+func (m machine) signedInAs(factory string) string {
+	switch {
+	case m.ForWork:
+		return fmt.Sprintf("the factory %s (key for work)", factory)
+	case m.Principal == "":
+		return m.Signed
+	}
+	return fmt.Sprintf("%s (%s)", m.Principal, m.Signed)
+}
 
 func (m machine) fault() string {
 	fault := m.Cannot()
@@ -760,12 +768,12 @@ func (m machine) of() string { return fmt.Sprintf("machine %d", m.ID) }
 
 func (m machine) key() string { return strings.Replace(m.of(), " ", "-", 1) }
 
-func (m machine) whole() string {
+func (m machine) whole(factory string) string {
 	short := ""
 	if m.Short != m.Called {
 		short = "short name " + m.Short
 	}
-	said := []string{m.Called, short, m.role(), m.signedInAs(), m.Program.Program, m.fault(), m.load()}
+	said := []string{m.Called, short, m.role(), m.signedInAs(factory), m.Program.Program, m.fault(), m.load()}
 	for _, run := range m.Runs {
 		said = append(said, "works on "+run.Item)
 	}
@@ -797,7 +805,7 @@ func (h *Pages) Machines(ctx context.Context, factory string, page, agents, sche
 				a := MachineAnswer{ID: m.ID, Role: m.role(), Differs: m.Program.Differs, Seen: m.Seen.UTC(), Works: []string{}, WorksTotal: len(m.Runs)}
 				a.Machine = a.More.part(m.Host.Machine, sizeName, of)
 				a.Short = a.More.part(m.Short, sizeName, of)
-				a.SignedIn = a.More.part(m.signedInAs(), sizeName, of)
+				a.SignedIn = a.More.part(m.signedInAs(k.name), sizeName, of)
 				a.Program = a.More.part(m.Program.Program, sizeName, of)
 				a.Fault = a.More.part(m.fault(), sizeReason, of)
 				a.Load = a.More.part(m.load(), sizeBrief, of)
@@ -877,7 +885,7 @@ func (k *kept) whole(ctx context.Context, id, of string) (page, text string, err
 	case "machine ", "agent ":
 		for _, m := range machines(k.hosts, k.status.Runs) {
 			if of == m.of() {
-				return viewAt(atMachines, m.key()), m.whole(), nil
+				return viewAt(atMachines, m.key()), m.whole(k.name), nil
 			}
 		}
 		for _, s := range statesOf(k.hosts, time.Now()) {

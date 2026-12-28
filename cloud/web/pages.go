@@ -84,8 +84,8 @@ var templates = assets.Page("page", `{{define "turn"}}{{if .Open}}<a href="?#{{.
 <label>The code that the machine shows <input name="user_code" autocomplete="off" autofocus required></label>
 <button type="submit">Go on</button></form>
 {{else if eq .Page "confirm"}}{{with .Key}}<h1>Make the key {{.Name}}?</h1>
-<p>The machine <strong>{{$.Machine}}</strong> asks for a key that signs machines in {{if .Work}}for {{$.Session.Principal}} as devices that are only there to work{{else}}as {{$.Session.Principal}}{{end}}, with nobody present. Approve it only if you started this yourself, and the machine shows the same fingerprint.</p>
-{{if .Work}}<p>Several machines may use it at once. They may join the factory {{.Factory}}, take its work, record what they did and leave. The key reaches no other factory, does no act of a person, and makes or lists no key.</p>
+<p>The machine <strong>{{$.Machine}}</strong> asks for a key that signs machines in {{if .Work}}for the factory {{.Factory}}{{else}}as {{$.Session.Principal}}{{end}}, with nobody present. Approve it only if you started this yourself, and the machine shows the same fingerprint.</p>
+{{if .Work}}<p>Several machines may use it at once. They may join the factory {{.Factory}}, take its work, record what they did and leave. While one of them is prime, it leads the factory as its orchestrator. The key reaches no other factory, does no act of a person, and makes or lists no key.</p>
 {{end}}<dl class="fields"><dt>Name</dt><dd>{{.Name}}</dd><dt>Fingerprint</dt><dd><code>{{.Fingerprint}}</code></dd><dt>Machine</dt><dd>{{$.Machine}}</dd><dt>Good for</dt><dd>{{with .Factory}}the factory {{.}} only{{else}}every factory of {{$.Session.Principal}}{{end}}{{if .Work}}, for work only{{end}}</dd></dl>
 {{else}}<h1>Sign {{.Machine}} in?</h1>
 <p>The machine <strong>{{.Machine}}</strong> asks to act for {{.Session.Principal}}{{if .AsDevice}}, as a device that is only there to work{{end}}. Approve it only if you started this yourself.</p>
@@ -95,7 +95,7 @@ var templates = assets.Page("page", `{{define "turn"}}{{if .Open}}<a href="?#{{.
 {{else if eq .Page "settings"}}<h1>Settings</h1>
 <h2>Keys</h2>
 <p>A key signs a machine in when nobody is there to confirm it in a browser, such as a machine that is started on demand. Most people need none.</p>
-{{if .Keys}}<p>These keys sign machines in as {{.Session.Principal}}. Revoking one ends the sign-ins that were made with it.</p>
+{{if .Keys}}<p>A key for work only signs machines in for its factory. Every other key signs them in as {{.Session.Principal}}. Revoking one ends the sign-ins that were made with it.</p>
 <section class="panel"><table class="grid-table stack">
 <thead><tr><th scope="col">Key</th><th scope="col">Fingerprint</th><th scope="col">Good for</th><th scope="col">Made</th><th scope="col">Last used</th></tr></thead>
 <tbody>{{range .Keys}}{{$turn := $.Turn "key" .Fingerprint}}<tr id="{{$turn.Key}}"><td>{{template "turn" $turn}}{{.Name}}</a></td><td data-label="Fingerprint"><code>{{.Fingerprint}}</code></td><td data-label="Good for">{{or .Factory "every factory"}}{{if .Work}}, for work only{{end}}</td><td data-label="Made">{{$.Time .Made}}{{if .Unconfirmed}} by {{.Machine}}, and nobody confirmed it{{end}}</td><td data-label="Last used">{{if .Used.IsZero}}never{{else}}{{$.Time .Used}}{{end}}</td></tr>

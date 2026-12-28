@@ -53,7 +53,7 @@ func TestAC2AHostOfAPersonOrAKeyComesBeforeADeviceAndOneThatHandedBackComesLast(
 		account, _ := s.ann(t)
 		device, better := s.joined(t, account, "device"), s.joined(t, account, first)
 		n := s.beat(t, device, false)
-		if !n.Prime || n.Yield || n.Milliseconds != store.Lease.Milliseconds() || len(n.Hosts) != 2 {
+		if !n.Prime || n.Yield || n.Milliseconds != store.Lease.Milliseconds() || len(n.Hosts) != 2 || n.Hosts[0].ForWork || n.Hosts[1].ForWork {
 			t.Fatalf("AC2: a device that serves alone: %+v", n)
 		}
 		if other := s.beat(t, better, false); other.Prime || other.Term != n.Term || !other.Hosts[0].Prime || !other.Hosts[1].This {

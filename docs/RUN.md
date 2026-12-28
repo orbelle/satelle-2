@@ -398,7 +398,8 @@ says it without the question, as a script has to:
   `orchestrator:active` there. Any other that does `own`, `watch` or `nothing`
   has the tag `does:own`, `does:watch` or `does:nothing`: that is what it leaves of its roles.
 - The view of a machine that has joined names the account in Signed in by and has the word
-  of `satelle join` at Does. It says at Orchestrator whether the machine is the orchestrator
+  of `satelle join` at Does. For a machine that signed in with a key for work, Signed in by names the
+  factory and the key for work, and not who made the key. It says at Orchestrator whether the machine is the orchestrator
   now, can become it or cannot, and whether it handed the role back. It says at Role whether
   its roles come from `machines.toml` or from its start, where `machines.toml` goes first. A
   machine with a role that is not in `can_run.roles` gets no work, but for what only the
@@ -466,8 +467,8 @@ satelle login URL --key --key-from "read-secret nut"
   private half is read from `SATELLE_AGENT_SIGNIN_KEY`. Set that variable for
   `login` alone, and not for `serve`.
 - A key made with `satelle key new NAME --work --factory FACTORY --to COMMAND`
-  signs machines in as devices that can only work for that factory. Several may
-  use it at once.
+  signs machines in for that factory, and they reach no other. Several may
+  use it at once. While one of them is prime, it leads the factory as its orchestrator.
 - A machine that signed in with such a key leaves the list of machines
   by itself when the server has not seen it for 10 minutes, and is then no limit any more. It is
   back in the list, and gets work, as soon as it is seen, without a new join. What it
@@ -1074,7 +1075,7 @@ a link to Active. That includes the address of a repository, to which the label 
 story leads. Beside its heading Active has one entry there, Status, at
 `/f/FACTORY/status`: the machines and then the agents of the factory. An agent has the row of
 the page Agents. A machine has its short name, its version, its status, its places and when it was last seen,
-and a click opens it. Of the tags of the page Machines its status has only `orchestrator:active`, `does:` and `role:`, in the same colours. Its view names the account in Signed in by, and says at Places how many items it takes. A machine that is not seen or that is in trouble, and an
+and a click opens it. Of the tags of the page Machines its status has only `orchestrator:active`, `does:` and `role:`, in the same colours. Its view names the account in Signed in by, or the factory and the key for work when it signed in with one, and says at Places how many items it takes. A machine that is not seen or that is in trouble, and an
 agent that cannot work, stands first with its trouble as a mark, and an agent at
 its limit says until when. Status sets nothing.
 
@@ -1262,7 +1263,8 @@ story in it began to wait. Its view begins with the question, and has the catego
 See "Actions for the operator".
 
 The view of a machine and `satelle status` say with which account it signed in and what it does, how many items it takes
-at once, of how many, and what holds it back. In the view Signed in by names the account and how it signed in, and Places
+at once, of how many, and what holds it back. In the view Signed in by names the account and how it signed in, or for a key for work
+the factory, as in `the factory trial (key for work)`, and Places
 has the numbers, as in `takes 8 of 12`. Load has the rest in one line: the measures, and then which limit holds the
 machine back, as in `cpu use 40%, io pressure 14%; held back by io pressure: ` and the reason, or `no limit holds it back`.
 For a machine whose load decides it says `dynamic: ` and the reason, which names the limit that it is past, or that all is

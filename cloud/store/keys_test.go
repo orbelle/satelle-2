@@ -162,7 +162,7 @@ func TestAC3MachinesWithOneKeyForWorkAreHostsOfTheirOwn(t *testing.T) {
 	}
 	hosts, err := s.server.Hosts(t.Context(), ann, "trial")
 	must(t, err)
-	if len(hosts) != 3 || hosts[1].ID == hosts[2].ID || hosts[1].Machine != "remote" || hosts[2].Machine != "remote" || hosts[1].Signed != cloud.ByDevice || hosts[2].Signed != cloud.ByDevice {
+	if len(hosts) != 3 || hosts[1].ID == hosts[2].ID || hosts[1].Machine != "remote" || hosts[2].Machine != "remote" || hosts[1].Signed != cloud.ByDevice || hosts[2].Signed != cloud.ByDevice || hosts[0].ForWork || !hosts[1].ForWork || !hosts[2].ForWork {
 		t.Fatalf("AC3: the hosts are %+v", hosts)
 	}
 	must(t, s.server.Revoke(t.Context(), tokens[0]))
