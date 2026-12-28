@@ -275,6 +275,14 @@ func (w *world) logsAll() int {
 	if !bytes.Equal(got, want.Bytes()) {
 		w.t.Errorf("log --json of %d events printed:\n%s\nand not:\n%s", len(events), got, want.Bytes())
 	}
+	got, err = w.command("log").Output()
+	w.must(err)
+	want.Reset()
+	list := entries(events)
+	call{out: &want}.entries(list, othersIn(list, nil))
+	if !bytes.Equal(got, want.Bytes()) {
+		w.t.Errorf("log of %d events printed:\n%s\nand not:\n%s", len(events), got, want.Bytes())
+	}
 	return len(events)
 }
 
