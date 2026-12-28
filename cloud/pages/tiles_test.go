@@ -15,6 +15,7 @@ import (
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/pages"
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/ledger"
 )
 
 func (w *world) tiles() map[string]string {
@@ -244,6 +245,7 @@ func TestATileCountsWhatEndedAsMetInTheLastDay(t *testing.T) {
 		}
 		says("nothing ended", "0 done in 24 hours, 2 machines")
 		w.must(w.book.Move("sto_5", "binned", "", "no", patron))
+		ended := len(w.source.events["fac_1"])
 		says("a story that was cancelled", "0 done in 24 hours, 2 machines")
 		w.must(w.book.Do(w.offer(), patron, ""))
 		w.work("tsk_1")
@@ -259,6 +261,10 @@ func TestATileCountsWhatEndedAsMetInTheLastDay(t *testing.T) {
 		says("within the day", "2 ended in 24 hours, 1 machine")
 		time.Sleep(2 * time.Hour)
 		says("after the day", "0 ended in 24 hours, 1 machine")
+		again := w.source.events["fac_1"][ended-1]
+		again.At = time.Now().UTC().Format(time.RFC3339Nano)
+		w.source.events["fac_1"] = ledger.Append(w.source.events["fac_1"], again)
+		says("a story whose ledger moves it from its end to an end", "1 ended in 24 hours, 1 machine")
 		time.Sleep(time.Hour)
 	})
 }

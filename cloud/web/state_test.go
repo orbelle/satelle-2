@@ -306,6 +306,7 @@ type copies struct {
 	hub     string
 	servers []string
 	reports []*large
+	stops   []func()
 	browser *browsertest.Browser
 }
 
@@ -329,6 +330,7 @@ func (c *copies) starts(form string) string {
 		c.browser.SetCookie(server, c.browser.Cookie(c.servers[0], "satelle-session"))
 	}
 	c.servers, c.reports = append(c.servers, server), append(c.reports, &large{Stage: &cloudtest.Stage{Report: c.Report}, t: c.t})
+	c.stops = append(c.stops, c.Stop)
 	return server
 }
 
@@ -342,6 +344,18 @@ func (c *copies) folded() (all []int) {
 		all = append(all, n)
 	}
 	return all
+}
+
+func (c *copies) worked(least int) (all []int) {
+	c.t.Helper()
+	testutil.Until(c.t, 5*time.Millisecond, "the copies count what they worked in", func() bool {
+		all = c.folded()
+		return sum(all) >= least
+	}, func() string { return fmt.Sprintf("they count %v, and there are %d", all, least) })
+	for _, stop := range c.stops {
+		stop()
+	}
+	return c.folded()
 }
 
 func (c *copies) page(server int, path string) string {
@@ -381,7 +395,7 @@ func TestTwoCopiesWorkEachEventIntoTheStateOnce(t *testing.T) {
 		}
 		open.Wait()
 	}
-	if got := c.folded(); sum(got) != len(f.kept) {
+	if got := c.worked(len(f.kept)); sum(got) != len(f.kept) {
 		t.Errorf("the copies worked %v events into the state, and there are %d", got, len(f.kept))
 	}
 }
@@ -487,7 +501,7 @@ func TestAStateThatIsMissingDamagedOrOfAnotherFormIsMadeAgainByOneCopy(t *testin
 					t.Errorf("copy %d does not show the factory:\n%s", i, body)
 				}
 			}
-			if got := c.folded(); sum(got) != len(events) {
+			if got := c.worked(len(events)); sum(got) != len(events) {
 				t.Errorf("the copies worked %v events into the new state, and there are %d", got, len(events))
 			}
 		})
@@ -514,8 +528,9 @@ func TestCopiesOfTwoReleasesTakeEventsAndShowRightPages(t *testing.T) {
 			}
 		}
 	}
-	for i, n := range c.folded() {
-		if want := len(of[0].kept) + len(of[1].kept); n != want {
+	want := len(of[0].kept) + len(of[1].kept)
+	for i, n := range c.worked(len(c.servers) * want) {
+		if n != want {
 			t.Errorf("copy %d worked %d events into its state, and there are %d", i, n, want)
 		}
 	}

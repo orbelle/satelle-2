@@ -22,7 +22,6 @@ import (
 	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/cloud/store"
 	"github.com/orbelle/satelle/v2/engine"
-	flat "github.com/orbelle/satelle/v2/internal/whole"
 	"github.com/orbelle/satelle/v2/ledger"
 	"github.com/orbelle/satelle/v2/web/assets"
 )
@@ -364,6 +363,7 @@ func (h *Pages) page(template string, build build) http.HandlerFunc {
 		}
 		k := h.begin(r.Context(), f)
 		body, tag, err := h.show(k, f, all, template, build, w, r, marks)
+		err = k.mended(err)
 		k.closes()
 		if errors.Is(err, errReading) {
 			body, tag, err = h.reading(r, f, all, marks)
@@ -519,12 +519,7 @@ func (h *Pages) show(k *kept, f Factory, factories []Factory, template string, b
 	if template == "asking" {
 		err = cmp.Or(err, k.reader.err)
 	}
-	if err = cmp.Or(err, k.broke); errors.Is(err, flat.ErrDamaged) {
-		o := k.origin
-		k.closes()
-		return nil, "", cmp.Or(o.MakeAgain(), errReading)
-	}
-	if err != nil {
+	if err = cmp.Or(err, k.broke); err != nil {
 		return nil, "", err
 	}
 	if !slices.Equal(ids, left) {

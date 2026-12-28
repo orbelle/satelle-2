@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
@@ -652,14 +651,21 @@ type Numbers struct {
 }
 
 func (s *Server) Numbers(ctx context.Context, account int64, form string) ([]Numbers, error) {
+	var reached []reach
+	if err := s.pool.QueryRow(ctx, "SELECT "+reaching("$1", calledMaker), account).Scan(&reached); err != nil {
+		return nil, err
+	}
+	var ids []int64
+	for _, a := range accesses(reached, account) {
+		ids = append(ids, a.id)
+	}
 	rows, err := s.pool.Query(ctx, `SELECT f.name, s.made AND NOT s.remake, s.sequence, s.numbers,
 		(SELECT count(*) FROM cloud.hosts h WHERE h.factory = f.id AND h.removed IS NULL AND h.serves > clock_timestamp() AND h.seen >= clock_timestamp() - $3::interval)
-		FROM cloud.factories f JOIN cloud.states s ON s.factory = f.id AND s.form = $2 WHERE `+opens+` ORDER BY f.account <> $1, f.id`, account, form, Lease)
+		FROM cloud.factories f JOIN cloud.states s ON s.factory = f.id AND s.form = $2 WHERE f.id = ANY($1)`, ids, form, Lease)
 	if err != nil {
 		return nil, err
 	}
-	all, err := pgx.CollectRows(rows, pgx.RowToStructByPos[Numbers])
-	return slices.CompactFunc(all, func(a, b Numbers) bool { return a.Factory == b.Factory }), err
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[Numbers])
 }
 
 func (s *Server) HostsOf(ctx context.Context, factory int64) ([]cloud.Host, error) {

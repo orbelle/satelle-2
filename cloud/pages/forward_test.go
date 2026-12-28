@@ -234,3 +234,41 @@ func TestAnAnswerWhoseEventIsNotWorkedInYetStaysOnThePage(t *testing.T) {
 	w.source.acts = []cloud.Act{{ID: idOf(1), By: "ann", What: cloud.ActAnswer, About: "sto_7", Answer: "yes", For: uint64(len(events)), Made: time.Now(), Event: uint64(len(events) + 1)}}
 	w.shows(listed+"/sto_7", "This page is behind", "the answer of ann waits for a machine")
 }
+
+func TestAStateWithADamagedRowIsMadeAgainByTheCountAndByAPage(t *testing.T) {
+	t.Parallel()
+	w := filled(t)
+	w.must(w.book.Move("sto_5", "binned", "", "no", patron))
+	w.must(w.source.settled(t.Context()))
+	conn, err := pgx.Connect(t.Context(), database.Server)
+	w.must(err)
+	defer conn.Close(context.Background())
+	id := w.source.held.of["fac_1"]
+	damages := func() {
+		t.Helper()
+		done, err := conn.Exec(t.Context(), "UPDATE cloud.state_items SET stays = '\\xff' WHERE factory = $1 AND id = 'sto_5' AND NOT held", id)
+		w.must(err)
+		if done.RowsAffected() != 1 {
+			t.Fatalf("%d rows were damaged", done.RowsAffected())
+		}
+	}
+	whole := func() int {
+		w.source.read = 0
+		return len(w.source.events["fac_1"])
+	}
+	damages()
+	w.must(w.book.Describe("sto_1", "prose", nil, patron))
+	all := whole()
+	for range 2 {
+		w.must(w.source.settled(t.Context()))
+	}
+	if w.source.read != all+1 {
+		t.Errorf("after the count met a damaged row %d events were worked in, and not one and then all %d", w.source.read, all)
+	}
+	damages()
+	all = whole()
+	w.shows(listed+"/sto_5", "Untouched haiku", "step :binned")
+	if w.source.read != all {
+		t.Errorf("after a page met a damaged row %d events were worked in, and not all %d", w.source.read, all)
+	}
+}

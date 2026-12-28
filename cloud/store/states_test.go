@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"testing"
 	"time"
 
@@ -150,4 +151,33 @@ func TestNumbersAreCountedAgainOnlyWhenWhatTheyShowChanged(t *testing.T) {
 	if got := behind(); got.Digest == got.Now {
 		t.Errorf("a machine that is switched off leaves the numbers as they are: %+v", got)
 	}
+}
+
+func TestTheNumbersOfAFactoryAreNotThoseOfAnotherWithItsName(t *testing.T) {
+	t.Parallel()
+	s := open(t)
+	ann, _ := s.ann(t)
+	cloudtest.Exec(t, s.Owner,
+		"INSERT INTO cloud.accounts (namespace, subject, email, principal) VALUES ('stand-in', 'sub-eve', 'eve@example.com', 'eve')",
+		"INSERT INTO cloud.factories (account, name) SELECT id, 'north' FROM cloud.accounts WHERE principal = 'ann'",
+		"INSERT INTO cloud.factories (account, name) SELECT id, 'alpha' FROM cloud.accounts WHERE principal = 'eve'",
+		"INSERT INTO cloud.factories (account, name) SELECT id, 'north' FROM cloud.accounts WHERE principal = 'eve'",
+		`INSERT INTO cloud.described (factory, sequence, roles, people) SELECT f.id, 1, '{"admin": ["see"]}', '{}' FROM cloud.factories f JOIN cloud.accounts a ON a.id = f.account WHERE a.principal = 'eve'`,
+		"INSERT INTO cloud.members (factory, account, name, role) SELECT f.id, m.id, 'ann', 'admin' FROM cloud.factories f JOIN cloud.accounts a ON a.id = f.account, cloud.accounts m WHERE a.principal = 'eve' AND m.principal = 'ann'",
+		"INSERT INTO cloud.states (factory, form, made, numbers) SELECT f.id, 'a form', true, convert_to(a.principal, 'UTF8') FROM cloud.factories f JOIN cloud.accounts a ON a.id = f.account WHERE a.principal = 'eve'")
+	shows := func(when string, want map[string]string) {
+		t.Helper()
+		all, err := s.server.Numbers(t.Context(), ann, "a form")
+		must(t, err)
+		got := map[string]string{}
+		for _, n := range all {
+			got[n.Factory] += string(n.Numbers)
+		}
+		if !maps.Equal(got, want) {
+			t.Errorf("%s the numbers are of %v, and not %v", when, got, want)
+		}
+	}
+	shows("before its own state is made", map[string]string{"alpha": "eve"})
+	cloudtest.Exec(t, s.Owner, "INSERT INTO cloud.states (factory, form, made, numbers) SELECT f.id, 'a form', true, convert_to(a.principal, 'UTF8') FROM cloud.factories f JOIN cloud.accounts a ON a.id = f.account WHERE a.principal = 'ann'")
+	shows("with its own state", map[string]string{"alpha": "eve", "north": "ann"})
 }

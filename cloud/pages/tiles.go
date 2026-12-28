@@ -170,7 +170,7 @@ func (k *kept) ended(now time.Time) (ends []time.Time, word string) {
 		it := k.item(id)
 		add(aStory(it), it.Ended, it.Step, it.Entered)
 	}
-	for _, r := range k.recent() {
+	for _, r := range k.recent(now) {
 		add(r.Work, r.Ended, r.Stands, r.Entered)
 	}
 	slices.SortFunc(ends, time.Time.Compare)

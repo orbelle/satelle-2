@@ -462,6 +462,9 @@ func (k *kept) rowed(row engine.KeptItem) (r store.StateItem, err error) {
 	if n := len(s.stays); n != 0 {
 		r.Stood = s.stays[n-1].at
 	}
+	if it.Ended && it.Entered.After(r.Stood) {
+		r.Stood = it.Entered
+	}
 	if n := len(s.proven); n != 0 {
 		r.Checked = s.proven[n-1].at
 	}
@@ -592,46 +595,50 @@ func (h *Pages) count(ctx context.Context, of Works, b store.Behind, pace *pace)
 	if !o.Made || o.Remake {
 		return nil
 	}
-	if err := k.opens(o); err != nil {
-		if errors.Is(err, flat.ErrDamaged) {
-			k.closes()
-			return o.MakeAgain()
-		}
-		return err
+	n, err := k.recounted(ctx, of, b, pace)
+	if err = k.mended(err); errors.Is(err, errReading) {
+		return nil
 	}
-	crew, err := of.CrewOf(ctx, b.Factory)
 	if err != nil {
 		return err
-	}
-	k.peopled(Access{Members: crew.Members, Out: crew.Out})
-	pace.rest()
-	if err := k.decides(); err != nil {
-		return err
-	}
-	pace.rest()
-	hosts, err := of.HostsOf(ctx, b.Factory)
-	if err != nil {
-		return err
-	}
-	k.meet(hosts)
-	pace.rest()
-	var acts []cloud.Act
-	if len(k.asks) != 0 {
-		if acts, err = of.ActsOf(ctx, b.Factory, k.asks...); err != nil {
-			return err
-		}
-	}
-	k.heed(acts)
-	pace.rest()
-	n := k.counts(time.Now())
-	if k.broke != nil {
-		return k.broke
 	}
 	data, err := flat.Write(n)
 	if err != nil {
 		return err
 	}
 	return of.Count(ctx, b.Factory, h.form(), k.head, b.Now, data)
+}
+
+func (k *kept) recounted(ctx context.Context, of Works, b store.Behind, pace *pace) (n numbers, err error) {
+	if err := k.opens(k.origin); err != nil {
+		return n, err
+	}
+	crew, err := of.CrewOf(ctx, b.Factory)
+	if err != nil {
+		return n, err
+	}
+	k.peopled(Access{Members: crew.Members, Out: crew.Out})
+	pace.rest()
+	if err := k.decides(); err != nil {
+		return n, err
+	}
+	pace.rest()
+	hosts, err := of.HostsOf(ctx, b.Factory)
+	if err != nil {
+		return n, err
+	}
+	k.meet(hosts)
+	pace.rest()
+	var acts []cloud.Act
+	if len(k.asks) != 0 {
+		if acts, err = of.ActsOf(ctx, b.Factory, k.asks...); err != nil {
+			return n, err
+		}
+	}
+	k.heed(acts)
+	pace.rest()
+	n = k.counts(time.Now())
+	return n, k.broke
 }
 
 func (k *kept) counts(now time.Time) numbers {

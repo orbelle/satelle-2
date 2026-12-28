@@ -3,7 +3,6 @@ package pages
 import (
 	"cmp"
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -16,7 +15,6 @@ import (
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/engine"
-	flat "github.com/orbelle/satelle/v2/internal/whole"
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
@@ -375,15 +373,10 @@ func (h *Pages) of(ctx context.Context, f Factory, do func(f Factory, k *kept) (
 	k := h.begin(ctx, f)
 	defer k.closes()
 	if err := h.refresh(ctx, k); err != nil {
-		return Answer{}, err
+		return Answer{}, k.mended(err)
 	}
 	a, err := do(f, k)
-	if errors.Is(k.broke, flat.ErrDamaged) {
-		o := k.origin
-		k.closes()
-		return Answer{}, cmp.Or(o.MakeAgain(), errReading)
-	}
-	a.Behind, err = k.lags(), cmp.Or(err, k.broke)
+	a.Behind, err = k.lags(), k.mended(cmp.Or(err, k.broke))
 	a.Page = h.site.Base + Address(f.ID) + a.Page
 	return a, err
 }

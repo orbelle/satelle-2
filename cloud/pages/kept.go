@@ -136,6 +136,15 @@ func (k *kept) closes() {
 	}
 }
 
+func (k *kept) mended(err error) error {
+	o := k.origin
+	if o == nil || !errors.Is(err, flat.ErrDamaged) && !errors.Is(k.broke, flat.ErrDamaged) {
+		return err
+	}
+	k.closes()
+	return cmp.Or(o.MakeAgain(), errReading)
+}
+
 func (k *kept) Read(after uint64) ([]ledger.Event, error) {
 	i := slices.IndexFunc(k.fresh, func(e ledger.Event) bool { return e.Sequence > after })
 	if i < 0 {
@@ -188,10 +197,6 @@ func (h *Pages) refresh(ctx context.Context, k *kept) error {
 		}
 	}
 	if err := k.opens(o); err != nil {
-		if errors.Is(err, flat.ErrDamaged) {
-			k.closes()
-			return cmp.Or(o.MakeAgain(), errReading)
-		}
 		return err
 	}
 	k.peopled(h.source.Access(ctx, k.id))
@@ -800,23 +805,23 @@ func (k *kept) load(g engine.Group, now time.Time) load {
 	return l
 }
 
-func (k *kept) recent() []store.StateStay {
+func (k *kept) recent(now time.Time) []store.StateStay {
 	if k.lately == nil {
-		all, err := k.stock.Stood(time.Now().Add(-day))
+		all, err := k.stock.Stood(now.Add(-day))
 		k.fails(err)
 		k.lately = append([]store.StateStay{}, all...)
 	}
 	return k.lately
 }
 
-func (k *kept) standing() (all [][]stay) {
+func (k *kept) standing(now time.Time) (all [][]stay) {
 	if k.stays != nil {
 		return k.stays
 	}
 	for id := range k.stock.held {
 		k.stays = append(k.stays, k.side(id).stays)
 	}
-	for _, r := range k.recent() {
+	for _, r := range k.recent(now) {
 		var one []stay
 		k.fails(flat.Read(r.Stays, &one))
 		k.stays = append(k.stays, one)
@@ -831,7 +836,7 @@ func (k *kept) lastDay(g engine.Group, now time.Time) (most int, mean float64) {
 	}
 	var turns []turn
 	var held time.Duration
-	for _, all := range k.standing() {
+	for _, all := range k.standing(now) {
 		for i, s := range all {
 			if !slices.Contains(g.Steps, s.step) {
 				continue
