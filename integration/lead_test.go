@@ -2,6 +2,7 @@ package integration
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -114,5 +115,62 @@ func TestAFactoryInContainersGoesOnWhenTheOneThatLeadsIsLost(t *testing.T) {
 	}
 	if now := other.entries(); len(now) < len(sent) || !slices.Equal(now[:len(sent)], sent) {
 		t.Errorf("the server had\n%s\nand the other container holds\n%s", strings.Join(sent, "\n"), strings.Join(now, "\n"))
+	}
+}
+
+func TestAPersonMovesTheLeadToAContainerAndItMovesItBack(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.serveThePages()
+	person := w.machine("laptop", w.newer)
+	person.makeFactory("trial", map[string]string{"workflows/roles.toml": "[can_run.roles]\norchestrator = []\nworker = [\"small\"]\n"})
+	person.works()
+	w.await("the machine of the person is prime", func() bool { return person.status().prime() })
+	box := w.container("box", person.keyOf("containers", "--work"), "SATELLE_CAN_RUN=orchestrator,worker")
+	var desk, there string
+	w.await("both machines serve", func() bool {
+		hosts := box.status().Joined.Hosts
+		for _, h := range hosts {
+			if h.This {
+				there = fmt.Sprintf("machine %d", h.ID)
+			} else {
+				desk = fmt.Sprintf("machine %d", h.ID)
+			}
+		}
+		return len(hosts) == 2 && hosts[0].Serves && hosts[1].Serves
+	})
+	if said, err := box.satelle("lead", there); err == nil || !strings.Contains(said, "lead is refused here: ") || !strings.Contains(said, "("+desk+") is prime for this factory, so run it there") {
+		t.Errorf("the container that stands by takes the role: %v\n%s", err, said)
+	}
+
+	if said := person.ok("lead", there); !strings.HasSuffix(said, "("+there+") is prime") {
+		t.Errorf("the command says %q", said)
+	}
+	story := filepath.Join(box.home, "story.toml")
+	writeFile(t, story, "title = \"one\"\ntext = \"Do it\\nmake one made | changed\"\nrepository = \"trial\"\n")
+	var raised string
+	w.await("a command in the container raises a story", func() bool {
+		said, err := box.satelle("story", "new", story)
+		if err == nil {
+			raised = strings.Fields(said)[0]
+		}
+		return err == nil
+	})
+	w.await("the story ends", func() bool { return box.ended(raised) })
+	box.ok("lead", desk)
+	w.await("the machine of the person is prime again", func() bool { return person.status().prime() })
+
+	for _, m := range []*machine{person, box} {
+		var led record
+		w.await(m.name+" has both moves in its log", func() bool {
+			led = slices.DeleteFunc(m.log(), func(e entry) bool { return e.Did != "host.led" })
+			return len(led) == 2
+		})
+		for i, way := range [][2]string{{desk, there}, {there, desk}} {
+			from, to := led[i].Evidence.From, led[i].Evidence.To
+			if !strings.HasSuffix(from, "("+way[0]+")") || !strings.HasSuffix(to, "("+way[1]+")") || (led[i].Actor == "orchestrator") != (i == 1) || led[i].Actor == "" {
+				t.Errorf("on %s move %d is by %q from %q to %q", m.name, i+1, led[i].Actor, from, to)
+			}
+		}
 	}
 }

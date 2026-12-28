@@ -8,12 +8,23 @@ import (
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
-const OpRemoved = "host.removed"
+const (
+	OpRemoved = "host.removed"
+	OpLed     = "host.led"
+)
 
 type Removal struct {
 	Worker string
 	Host   string
 	At     time.Time
+}
+
+type Led struct{ From, To string }
+
+func (b *Book) Led(v Led, by Actor) error {
+	return b.judged(by, func() (string, error) { return b.f.applied.orOrchestrator(by, RightManage) }, one(func() (entry, error) {
+		return entry{op: OpLed, payload: v}, nil
+	}))
 }
 
 func (f *folder) removed(e ledger.Event) error {

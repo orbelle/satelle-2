@@ -995,6 +995,19 @@ func (c call) handBack(f *host.Factory) error {
 	return nil
 }
 
+func (c call) lead(f *host.Factory) error {
+	by, err := c.change(f, "lead")
+	if err != nil {
+		return err
+	}
+	called, err := f.Lead(c.ctx, c.args[0], 2*time.Minute, by.Actor)
+	if err != nil {
+		return err
+	}
+	c.say("%s is prime", called)
+	return nil
+}
+
 func (c call) serve(f *host.Factory) error {
 	if _, err := c.who(f, "serve"); err != nil {
 		return err

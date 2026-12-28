@@ -386,7 +386,7 @@ func Init(ctx context.Context, root string) ([]string, error) {
 
 var carrying = []string{"message receive", "message take", "message sent", "message delivered", "message failed"}
 
-var ofItsMachine = []string{"serve", "join", "hand-back"}
+var ofItsMachine = []string{"serve", "join", "hand-back", "lead"}
 
 func MayAct(c Caller, act string) error {
 	switch {

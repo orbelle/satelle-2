@@ -401,7 +401,7 @@ func (m *machine) status() (s standing) {
 type entry struct {
 	At                     time.Time
 	Actor, Did, Item, Step string
-	Evidence               struct{ Gate, To, Schedule, Reason, Agent, For, Worker string }
+	Evidence               struct{ Gate, From, To, Schedule, Reason, Agent, For, Worker string }
 }
 
 type record []entry

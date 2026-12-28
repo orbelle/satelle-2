@@ -33,11 +33,18 @@ func (a Applied) MaySet(by Actor) error {
 	return err
 }
 
-func (a Applied) sets(by Actor) (string, error) {
+func (a Applied) MayMoveRole(by Actor) error {
+	_, err := a.orOrchestrator(by, RightManage)
+	return err
+}
+
+func (a Applied) sets(by Actor) (string, error) { return a.orOrchestrator(by, RightAnswer) }
+
+func (a Applied) orOrchestrator(by Actor, right string) (string, error) {
 	if by.Kind == ledger.KindAgent && by.For == "" && slices.Contains(by.Roles, Orchestrator) {
 		return Orchestrator, nil
 	}
-	return a.role(by, RightAnswer)
+	return a.role(by, right)
 }
 
 func (a Applied) MayWork(by Actor, it *Item) error {

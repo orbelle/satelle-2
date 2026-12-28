@@ -494,6 +494,16 @@ func (f *Factory) unpassed(hosts []cloud.Host) (all []Unpassed) {
 	return all
 }
 
+func (c Config) called(hosts []cloud.Host, name string) (found []cloud.Host) {
+	shorts := cloud.Shorts(hosts)
+	for _, h := range hosts {
+		if h.Machine != "" && slices.Contains([]string{cloud.NameOf(hosts, h.ID), h.Machine, shorts[h.ID], c.Machines[h.Machine], fmt.Sprintf("machine %d", h.ID)}, name) {
+			found = append(found, h)
+		}
+	}
+	return found
+}
+
 func (f *Factory) hostNamed(ctx context.Context, name string) (h cloud.Host, called string, err error) {
 	c, err := f.Config(ctx)
 	if err != nil {
@@ -507,15 +517,10 @@ func (f *Factory) hostNamed(ctx context.Context, name string) (h cloud.Host, cal
 	if j != nil && len(j.Hosts) != 0 {
 		hosts = j.Hosts
 	}
-	shorts := cloud.Shorts(hosts)
-	var found []cloud.Host
+	found := c.called(hosts, name)
 	var known []string
 	for _, h := range hosts {
-		called := cloud.NameOf(hosts, h.ID)
-		known = append(known, called)
-		if h.Machine != "" && slices.Contains([]string{called, h.Machine, shorts[h.ID], c.Machines[h.Machine], fmt.Sprintf("machine %d", h.ID)}, name) {
-			found = append(found, h)
-		}
+		known = append(known, cloud.NameOf(hosts, h.ID))
 	}
 	slices.Sort(known)
 	switch len(found) {

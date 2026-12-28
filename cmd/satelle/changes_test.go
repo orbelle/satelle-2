@@ -325,6 +325,7 @@ mal = ["admin"]`)
 	do("schedule", "start", "steer")
 	not("no machine", "machine", "check", "attic")
 	not("has not joined a server", "hand-back")
+	not("has not joined a server", "lead", "attic")
 	not("is refused: it is for a person at a terminal", "claude", "install", "automode")
 }
 
@@ -418,7 +419,7 @@ func TestAChangeRecordsPrintsAndRefusesTheSameFromAKeptStateAsFromTheWholeLedger
 			t.Errorf("from a kept state\n%s\nand from the whole ledger\n%s", a, b)
 		}
 	}
-	if missing := whole.notRun(ran); !slices.Equal(slices.Sorted(slices.Values(missing)), []string{"finding new", "hand-back", installAutomode, "machine check", "process ls"}) {
+	if missing := whole.notRun(ran); !slices.Equal(slices.Sorted(slices.Values(missing)), []string{"finding new", "hand-back", installAutomode, "lead", "machine check", "process ls"}) {
 		t.Errorf("no run of these commands recorded something: %q", missing)
 	}
 }

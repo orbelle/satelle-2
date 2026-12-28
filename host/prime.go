@@ -351,7 +351,7 @@ func (s *shift) take(ctx context.Context) error {
 		f.role.set(!leads, others, n.Term, until)
 	}
 	if err := f.amend(j, func(now *joined) {
-		now.Removed = false
+		now.Removed, now.Term = false, n.Term
 		if now.Hosts, now.Others = n.Hosts, n.Others; !n.Prime || n.Yield {
 			now.Until = time.Time{}
 		}
@@ -364,6 +364,7 @@ func (s *shift) take(ctx context.Context) error {
 	switch {
 	case n.Yield:
 		s.tell(fmt.Sprintf("this machine was prime under number %d, and it hands over to a machine that comes first", n.Term))
+		defer f.handsOver(s.tell).Close()
 		if !stays && s.halt() {
 			if err := f.lapse(); err != nil {
 				return err
@@ -511,6 +512,7 @@ func (f *Factory) leave(tell func(string)) {
 	if j == nil || err != nil {
 		return
 	}
+	defer f.handsOver(tell).Close()
 	ctx, cancel := context.WithTimeout(context.Background(), answering)
 	defer cancel()
 	if err = f.amend(j, func(now *joined) { now.Until = time.Time{} }); err == nil {
