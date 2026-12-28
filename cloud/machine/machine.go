@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/orbelle/satelle/v2/cloud"
@@ -19,6 +20,11 @@ import (
 const (
 	large = 64 << 20
 	small = 1 << 20
+
+	quiet    = 20 * time.Second
+	patience = 10 * time.Second
+	nothing  = ":\n\n"
+	notice   = "data: {}\n\n"
 )
 
 func may(who store.Machine, factory string) error {
@@ -119,6 +125,41 @@ func New(s *service.Service, held *store.Hub, contents *blob.Store) http.Handler
 		}
 		b.AnswerAttachments = b.AnswerAttachments && contents != nil
 		return held.Beat(r.Context(), who, factory, b)
+	})
+	signed("GET "+cloud.NoticesPath, func(w http.ResponseWriter, r *http.Request, who store.Machine) error {
+		factory := r.URL.Query().Get("factory")
+		if err := may(who, factory); err != nil {
+			return err
+		}
+		n, err := held.Listen(r.Context(), service.Bearer(r), who, factory)
+		if err != nil {
+			return err
+		}
+		defer n.Close()
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.Header().Set("Cache-Control", "no-store")
+		out := http.NewResponseController(w)
+		defer out.SetWriteDeadline(time.Time{})
+		silent := time.NewTicker(quiet)
+		defer silent.Stop()
+		for text := nothing; ; {
+			out.SetWriteDeadline(time.Now().Add(patience))
+			if _, err := io.WriteString(w, text); err != nil || out.Flush() != nil {
+				return nil
+			}
+			select {
+			case <-r.Context().Done():
+				return nil
+			case _, more := <-n.Told():
+				if !more {
+					return nil
+				}
+				text = notice
+				silent.Reset(quiet)
+			case <-silent.C:
+				text = nothing
+			}
+		}
 	})
 	of("POST "+cloud.OrdersPath, func(w http.ResponseWriter, r *http.Request, who store.Machine, factory string) (any, error) {
 		var o cloud.Order

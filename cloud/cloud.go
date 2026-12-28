@@ -43,6 +43,7 @@ const (
 	EventsPath    = "/v1/events"
 	HostsPath     = "/v1/hosts"
 	PrimePath     = "/v1/prime"
+	NoticesPath   = "/v1/notices"
 	HandBackPath  = "/v1/hand-back"
 	LeadPath      = "/v1/lead"
 	OrdersPath    = "/v1/orders"
@@ -956,6 +957,7 @@ type Alert struct {
 const (
 	KindAlert    = "alert"
 	KindResolved = "resolved"
+	KindQuestion = "question"
 
 	TextMost = 100 << 10
 	lineMost = 255
@@ -985,8 +987,8 @@ func oneLine(text string) bool {
 func (p Post) Fault() error {
 	wrong := func(format string, args ...any) error { return Refuse(http.StatusBadRequest, format, args...) }
 	switch {
-	case p.Kind != "" && p.Kind != KindAlert && p.Kind != KindResolved:
-		return wrong("kind is %s or %s", KindAlert, KindResolved)
+	case p.Kind != "" && p.Kind != KindAlert && p.Kind != KindResolved && p.Kind != KindQuestion:
+		return wrong("kind is %s, %s or %s", KindAlert, KindResolved, KindQuestion)
 	case !oneLine(p.Title):
 		return wrong("title is one line of 1 to %d bytes", lineMost)
 	case strings.TrimSpace(p.Text) == "" || !sound([]string{p.Text}):
@@ -997,6 +999,8 @@ func (p Post) Fault() error {
 		return wrong("mark is one line of 1 to %d bytes", lineMost)
 	case p.Mark == "" && p.Kind == KindResolved:
 		return wrong("a post of the kind %s needs the mark of the fault", KindResolved)
+	case p.Mark == "" && p.Kind == KindQuestion:
+		return wrong("a post of the kind %s needs a mark of its own", KindQuestion)
 	}
 	if p.Link == "" {
 		return nil
@@ -1146,6 +1150,8 @@ type Beat struct {
 	Issues   bool `json:"issues,omitempty"`
 	Keys     bool `json:"keys,omitempty"`
 	Commands bool `json:"commands,omitempty"`
+
+	Questions bool `json:"questions,omitempty"`
 
 	Attachments       bool `json:"attachments,omitempty"`
 	AnswerAttachments bool `json:"answer_attachments,omitempty"`

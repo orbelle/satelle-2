@@ -41,7 +41,7 @@ func open(ctx context.Context, s *service.Service) (service.Work, error) {
 	if err != nil {
 		return none, err
 	}
-	held, err := store.OpenHub(ctx, database, s.Report)
+	held, err := store.OpenHub(s.Report.Under(ctx, service.KindMachine, "notices"), database, s.Report)
 	if err != nil {
 		return none, fmt.Errorf("%s: %w", databaseSetting, err)
 	}

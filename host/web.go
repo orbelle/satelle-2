@@ -249,7 +249,7 @@ func (f *Factory) takeAlert(a cloud.Act, by engine.Actor) error {
 	}
 	s := Story(*a.Story).veiled()
 	return f.Book.Alert(a.Alert.Fresh, engine.Alert{Title: s.Title, Text: s.Text, Link: s.Link, Mark: veil(a.Alert.Mark),
-		Resolved: a.Alert.Kind == cloud.KindResolved, Notice: a.Alert.Notice, Count: a.Alert.Count}, by)
+		Resolved: a.Alert.Kind == cloud.KindResolved, Question: a.Alert.Kind == cloud.KindQuestion, Notice: a.Alert.Notice, Count: a.Alert.Count}, by)
 }
 
 func (f *Factory) word(ctx context.Context, a cloud.Act, by engine.Actor) error {

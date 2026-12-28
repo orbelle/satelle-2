@@ -428,6 +428,15 @@ func TestTheInboxShowsTheWordsOfAServiceAsPlainText(t *testing.T) {
 		}
 		w.equal(name+" leads to the earlier request", hrefs(linksOf(fields["Earlier"])), listed+"/ask_1")
 	}
+	w.must(w.book.Alert("ask_4", engine.Alert{Title: "Which lamp?", Text: "The one in the hall?", Mark: "<b>lamp</b>", Question: true}, monitor))
+	for id, want := range map[string]string{"ask_2": "", "ask_4": "with the mark <b>lamp</b>"} {
+		for name, body := range map[string]string{"the inbox": w.unfoldedAt(asked, id), "its page": w.page(listed + "/" + id)} {
+			fields := fieldsOf(body)
+			if _, alerted := fields["Alerted"]; html.UnescapeString(words(fields["Question"])) != want || alerted == (want != "") {
+				t.Errorf("%s says of %s that it is the question %q, and that it alerted is %v", name, id, fields["Question"], alerted)
+			}
+		}
+	}
 	if by := words(fieldsOf(w.unfoldedAt(asked, "ask_2"))["Asked by"]); !strings.HasPrefix(by, "monitor with the key of a service, 20") {
 		t.Errorf("it was asked by %q", by)
 	}
