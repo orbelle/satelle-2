@@ -530,6 +530,21 @@ satelle lead MACHINE
   release that has it: those up to 2.3.322 do not, and `satelle help` lists `lead` where it is
   there. The serve on that machine has to run that release too. The machine that is named needs no newer one.
 
+A step with `prime = true` may run while the lead moves:
+
+- It goes on to its end on the earlier prime, and its result counts.
+- When satelle refused a command in it because the machine does not lead any more, and the step did
+  not pass, that attempt has no verdict and does not count as failed. The story stays at its step,
+  and the new prime starts the step again as soon as the earlier attempt has ended. A machine that
+  leads again before that starts it again itself.
+- A machine that is not heard is waited for as long as `machine.work_grace` says, as for
+  [any other work](#when-the-server-does-not-answer).
+- `satelle log` says of such an attempt that the lead moved away, and which command was refused.
+- The step is done again from its beginning, so its script or agent has to be safe to start again.
+- Update every machine first. With an earlier prime of an older release the result counts as
+  before. With a new prime of an older release the step is started again, but `satelle log` says
+  only that the lease ended.
+
 ### Read an item by its ID
 
 ```sh
@@ -2874,7 +2889,8 @@ is a worker in a container: it keeps to its lease as if there were others.
 - A machine that hands the lead back ends what runs there, and the new prime
   waits for the result, as for the work of any machine that is out of reach.
   Within a minute it serves again and takes new work for its free places, while
-  the old work goes on.
+  the old work goes on. A step with `prime = true` that was refused a command meanwhile is
+  [started again](#choose-which-machine-leads).
 - The work of a machine that is out of reach goes on there, and its result counts
   when the machine is heard again within 5 minutes, or `machine.work_grace` in
   `satelle.toml`. After that the prime starts the work again, and a result that
@@ -3468,6 +3484,7 @@ holds one test for each of these paths and no other:
 25. A step asks for permission for one act, the operator allows it once on the web, the step runs again with it, and the story goes on.
 26. A person adds a contributor to a story that somebody else raised, and the machine of that contributor, which took none of its steps before, takes one.
 27. A person moves the lead from their machine to a container, which goes on with the stories, and a command there moves it back.
+28. A person moves the lead while a step raises a trial, the machine that leads now does the step again, and the story goes on.
 
 Anything smaller is a unit test, beside the code.
 

@@ -25,7 +25,29 @@ var ann = engine.Actor{Name: "ann", Kind: ledger.KindPerson, Roles: []string{"ow
 
 const stage = "../cmd/satelle/testdata"
 
+const actsHere = "acts-here"
+
+func asksToAct() error {
+	f, err := Open(os.Getenv("SATELLE_FACTORY"))
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	by, err := f.Caller(context.Background(), "trial")
+	if err != nil {
+		return err
+	}
+	return f.ActsHere(context.Background(), by, "trial")
+}
+
 func TestMain(m *testing.M) {
+	if len(os.Args) == 2 && os.Args[1] == actsHere {
+		if err := asksToAct(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
 	if len(os.Args) > 3 && os.Args[1] == Keeping {
 		os.Exit(Keep(os.Args[2:]))
 	}

@@ -185,3 +185,71 @@ func TestAPersonMovesTheLeadToAContainerAndItMovesItBack(t *testing.T) {
 		}
 	}
 }
+
+func TestAPersonMovesTheLeadWhileAStepRaisesATrialAndTheStoryGoesOn(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.serveThePages()
+	desk := w.machine("desk", w.newer)
+	trial := filepath.Join(w.stage, "trial.toml")
+	writeFile(t, trial, "title = \"try it\"\ntext = \"Try it\"\ncategory = \"tried\"\nrepository = \"trial\"\n")
+	desk.makeFactory("trial", map[string]string{
+		"satelle.toml":          settings("trial", "") + "[trial]\nends = [\"runs\"]\n",
+		"workflows/change.toml": "name = \"change\"\nstart = \"makes\"\n[steps.makes]\ncommand = \"makes\"\npass = \"tries\"\n[steps.tries]\ncommand = \"tries\"\nprime = true\ntrials = 1\npass = \"last\"\nstuck = \"parked\"\n[steps.last]\nend = true\n[steps.parked]\npark = true\n[[route]]\nfrom = [\"*\"]\nto = \"parked\"\n",
+		"workflows/tried.toml":  "name = \"tried\"\nstart = \"runs\"\n[steps.runs]\ncommand = \"look\"\npass = \"over\"\n[steps.over]\nend = true\n",
+		"workflows/rules.toml":  strings.Replace(rules, "[[workflows.rule]]", "[[workflows.rule]]\nworkflow = \"change\"\ncategory = \"change\"\n[[workflows.rule]]\nworkflow = \"tried\"\ncategory = \"tried\"\n[[workflows.rule]]", 1),
+		"scripts/makes":         "#!/bin/sh\nset -eu\necho 'Do it well.' >> .satelle/skills/do.md\ngit commit -q -a -m 'Change how it is done'\n",
+		"scripts/tries":         "#!/bin/sh\nset -eu\nwhile [ -e \"$STAGE/pause-tries\" ]; do sleep 0.1; done\n\"$SATELLE\" story new \"$STAGE/trial.toml\" --commit \"$SATELLE_REVISION\" || exit 75\n",
+	})
+	desk.works()
+	w.await("the first machine is prime", func() bool { return desk.status().prime() })
+	shelf := w.machine("shelf", w.newer)
+	shelf.clones("trial")
+	shelf.works()
+	there := ""
+	w.await("both machines serve", func() bool {
+		hosts := shelf.status().Joined.Hosts
+		for _, h := range hosts {
+			if h.This {
+				there = fmt.Sprintf("machine %d", h.ID)
+			}
+		}
+		return len(hosts) == 2 && hosts[0].Serves && hosts[1].Serves
+	})
+
+	goOn := w.pauses("tries")
+	id := desk.raise("change it", "Change how it is done", "category = \"change\"")
+	w.await("the step that raises the trial runs", func() bool {
+		return slices.ContainsFunc(desk.status().Runs, func(r struct{ Item, Step, Worker string }) bool { return r.Item == id && r.Step == "tries" })
+	})
+	desk.ok("lead", there)
+	goOn()
+	w.await("the story ends", func() bool { return shelf.ended(id) })
+
+	log := shelf.log()
+	w.endedOnce(log, id)
+	var began, lapsed []string
+	for _, e := range log {
+		switch {
+		case e.Item != id:
+		case e.Did == "started" && e.Step == "tries":
+			began = append(began, e.Evidence.Worker)
+		case e.Did == "lapsed":
+			lapsed = append(lapsed, e.Evidence.Reason)
+		case e.Did == "moved" && e.Evidence.To == "parked":
+			t.Errorf("the story was parked: %+v", e)
+		}
+	}
+	if len(began) != 2 || began[0] == began[1] || !strings.HasSuffix(began[1], strings.TrimPrefix(there, "machine ")) {
+		t.Errorf("the step was started on %q, and the lead went to %s", began, there)
+	}
+	if len(lapsed) != 1 || !strings.Contains(lapsed[0], "the lead moved away from") {
+		t.Errorf("the log says of the first attempt %q", lapsed)
+	}
+	if said := shelf.ok("log", id); !strings.Contains(said, "the lead moved away from") {
+		t.Errorf("satelle log says\n%s", said)
+	}
+	if tried := slices.DeleteFunc(shelf.stories(), func(s story) bool { return s.Workflow != "tried" }); len(tried) != 1 {
+		t.Errorf("the trials are %+v", tried)
+	}
+}

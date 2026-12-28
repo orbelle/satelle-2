@@ -389,7 +389,7 @@ func MachineMayAct(root, act string) error {
 
 func (f *Factory) ActsHere(ctx context.Context, by Caller, act string) error {
 	if err := f.MayChange(ctx, act); err != nil || !by.OnlyPrime {
-		return err
+		return f.marks(by, err)
 	}
 	j, err := f.joined()
 	if err != nil {

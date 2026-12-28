@@ -572,8 +572,13 @@ func (s spread) Run(ctx context.Context, a engine.Action) engine.Report {
 		}
 		r := s.local.Run(ctx, a)
 		if r.Lost != "" {
-			if ctx.Err() == nil {
+			if ctx.Err() != nil {
+				return r
+			}
+			if !f.isCut(a) {
 				f.gaveBack.Store(refusal{a.Item, a.Step, who}, back{time.Now().Add(unwelcome), r.Lost})
+			} else if p, err := f.place(ctx, a.Item); err == nil {
+				f.goesBack(ctx, p, a)
 			}
 			return r
 		}
@@ -748,6 +753,7 @@ type offer struct {
 	Runs *cloud.Program `json:"runs,omitempty"`
 
 	Aside   *ofAside     `json:"aside,omitempty"`
+	Cut     []cut        `json:"cut,omitempty"`
 	Refused []refusedAct `json:"refused,omitempty"`
 
 	Short string `json:"short,omitempty"`

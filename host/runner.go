@@ -133,8 +133,11 @@ func (c counted) Run(ctx context.Context, a engine.Action) engine.Report {
 	if err != nil {
 		r = engine.Report{Verdict: engine.Cannot, Reason: err.Error(), Refused: r.Refused, Barred: r.Barred}
 	}
-	if a.Gate == "" {
+	if a.Gate == "" && c.f.refusedIn(h, a, r) == "" {
 		r = c.f.judge(ctx, a, was, r)
+	}
+	if r, is := c.f.cutOff(h, a, r); is {
+		return r
 	}
 	if r.Verdict == engine.Cannot && a.Kind != engine.KindCheck {
 		c.f.able.forgetTools()

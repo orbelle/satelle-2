@@ -267,6 +267,9 @@ func (s *shift) take(ctx context.Context) error {
 		b.Answers, s.answers = s.answers, nil
 	}
 	f.share.beat(&b)
+	if err := f.dropCuts(j); err != nil {
+		s.tell("why work ended here is still offered: " + err.Error())
+	}
 	at, n, err := f.beat(ctx, j, b)
 	if ctx.Err() == nil {
 		f.able.heard(err)
@@ -410,6 +413,9 @@ func (s *shift) take(ctx context.Context) error {
 		}
 		noted := errors.Join(f.record(n.Hosts), f.settleAsides(), f.recount(ctx))
 		f.role.set(false, others, n.Term, until)
+		if s.done == nil {
+			noted = errors.Join(noted, f.endsCut())
+		}
 		s.tell(fmt.Sprintf("this machine is prime under number %d", n.Term))
 		s.begin(ctx)
 		taken, kept := f.take(s.ctx, n.Leases), f.carryOutKept()
@@ -688,19 +694,19 @@ func (f *Factory) MayChange(ctx context.Context, act string) error {
 	case err != nil && !j.others() && j.leads():
 		return nil
 	case err == nil && !thisOf(hosts).Leads() && prime < 0:
-		return fmt.Errorf("%s is refused here: only the prime changes the factory, no machine is prime now, and this one cannot be: it does %s", act, thisOf(hosts).DoesNow())
+		return notLeading{fmt.Errorf("%s is refused here: only the prime changes the factory, no machine is prime now, and this one cannot be: it does %s", act, thisOf(hosts).DoesNow())}
 	case err != nil:
 		who := "no machine was"
 		if i := slices.IndexFunc(j.Hosts, func(h cloud.Host) bool { return h.Prime }); i >= 0 {
 			who = cloud.NameOf(j.Hosts, j.Hosts[i].ID) + " was"
 		}
-		return fmt.Errorf("%s is refused here: only the prime changes the factory, %s prime when the hub last answered, and now: %w", act, who, err)
+		return notLeading{fmt.Errorf("%s is refused here: only the prime changes the factory, %s prime when the hub last answered, and now: %w", act, who, err)}
 	case prime >= 0 && !hosts[prime].This:
-		return fmt.Errorf("%s is refused here: %s is prime for this factory, so run it there", act, cloud.NameOf(hosts, hosts[prime].ID))
+		return notLeading{fmt.Errorf("%s is refused here: %s is prime for this factory, so run it there", act, cloud.NameOf(hosts, hosts[prime].ID))}
 	case prime >= 0 && j.others():
-		return fmt.Errorf("%s is refused here: this machine is prime and its serve has not taken the factory over yet, so run it again when satelle status says that serve runs", act)
+		return notLeading{fmt.Errorf("%s is refused here: this machine is prime and its serve has not taken the factory over yet, so run it again when satelle status says that serve runs", act)}
 	case prime < 0 && slices.ContainsFunc(hosts, func(h cloud.Host) bool { return !h.This }):
-		return fmt.Errorf("%s is refused here: only the prime changes the factory, and no machine is prime now: run satelle serve", act)
+		return notLeading{fmt.Errorf("%s is refused here: only the prime changes the factory, and no machine is prime now: run satelle serve", act)}
 	}
 	return nil
 }
