@@ -94,11 +94,26 @@ func (f *Factory) presence() (engine.Presence, error) {
 	}
 	p.There = after == 0 || orchestrates(heard, after, time.Now()).There
 	if j != nil {
+		if !f.Serving() {
+			if hosts, err := f.askHosts(context.Background(), j.Server, j.Name); err == nil {
+				j.Hosts = hosts
+			}
+		}
 		now := &Joined{Hosts: j.Hosts}
 		_, p.Gone = f.fleet(now)
 		f.Book.View(func(_ engine.Applied, state engine.State) { p.Gone = append(p.Gone, now.left(state)...) })
+	} else {
+		j = &joined{}
 	}
-	return p, nil
+	due, err := f.Book.Due()
+	if err != nil {
+		return p, err
+	}
+	lines, err := f.withoutFiles(context.Background(), j.Hosts, j.Others, due)
+	for _, l := range lines {
+		p.Lacks = append(p.Lacks, engine.Matter{What: l.Item, Item: l.Item, Title: l.What, Since: *l.Since})
+	}
+	return p, err
 }
 
 func (f *Factory) standsIn(item, session string) (by engine.Actor, stands bool) {
@@ -114,7 +129,13 @@ func (f *Factory) standsIn(item, session string) (by engine.Actor, stands bool) 
 	return by, true
 }
 
-func (f *Factory) BeginOn(what string, by engine.Actor) error { return f.Book.BeginOn(what, by) }
+func (f *Factory) BeginOn(what string, by engine.Actor) error {
+	p, err := f.presence()
+	if err != nil {
+		return err
+	}
+	return f.Book.BeginOn(what, by, p.Lacks...)
+}
 
 func (f *Factory) Leave(what string, by engine.Actor) error { return f.Book.Leave(what, by) }
 

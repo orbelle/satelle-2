@@ -27,6 +27,7 @@ type Presence struct {
 	There  bool
 	Gone   []string
 	Listed func(Applied, State, []Action, time.Time, []string) []Trouble
+	Lacks  []Matter
 }
 
 type StandsIn struct {
@@ -149,6 +150,7 @@ func (d decider) waited(m Matter, yields Duration) bool {
 }
 
 func (d decider) matters(p Presence) (all []Matter) {
+	all = slices.Clone(p.Lacks)
 	due := Decide(d.applied, d.state, d.now)
 	for _, view := range Views(d.applied, d.state, due, d.now, p.Gone) {
 		for _, e := range view.Entries {
@@ -456,7 +458,7 @@ func (b *Book) mayBegin(by Actor) error {
 	return nil
 }
 
-func (b *Book) BeginOn(what string, by Actor) error {
+func (b *Book) BeginOn(what string, by Actor, lacks ...Matter) error {
 	return b.recordAll(by, RightChange, func() ([]entry, error) {
 		if err := b.mayBegin(by); err != nil {
 			return nil, err
@@ -465,7 +467,11 @@ func (b *Book) BeginOn(what string, by Actor) error {
 			return nil, refuse("no step of this factory lets an agent act as the orchestrator, so there is nobody to keep %s from", what)
 		}
 		d := b.deciding()
-		waits := d.matters(by.sees())
+		p := by.sees()
+		if by.StandsIn == nil {
+			p.Lacks = lacks
+		}
+		waits := d.matters(p)
 		i := slices.IndexFunc(waits, func(m Matter) bool { return m.What == what })
 		if i < 0 {
 			i = slices.IndexFunc(waits, func(m Matter) bool { return m.Item == what })
@@ -477,7 +483,7 @@ func (b *Book) BeginOn(what string, by Actor) error {
 			return nil, refuse("%s does not wait for the orchestrator", what)
 		}
 		if slices.ContainsFunc(b.f.state.Orchestrating, func(c Begun) bool {
-			return by.mine(c) && c.What == m.What && d.keeps(c, by.sees(), waits, d.yields(c.Task))
+			return by.mine(c) && c.What == m.What && d.keeps(c, p, waits, d.yields(c.Task))
 		}) {
 			return nil, nil
 		}

@@ -39,7 +39,7 @@ func stampOf(path string) (stamp, error) {
 
 func (t tree) folders() (own, common string, err error) {
 	if t.gitDir != "" {
-		return "", "", errors.New("its git folder is given")
+		return t.gitDir, t.gitDir, nil
 	}
 	own = filepath.Join(t.dir, ".git")
 	about, err := os.Stat(own)

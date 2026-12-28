@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
 )
@@ -693,6 +694,61 @@ func (f *Factory) missingNow() (ids []string) {
 		}
 	})
 	return ids
+}
+
+func (f *Factory) overdueWork(due []engine.Action) (ids []string) {
+	f.Book.View(func(_ engine.Applied, state engine.State) {
+		for _, a := range due {
+			if a.Works() && !slices.Contains(ids, a.Item) && time.Since(state.Items[a.Item].Since) >= overdue {
+				ids = append(ids, a.Item)
+			}
+		}
+	})
+	return ids
+}
+
+func (f *Factory) filesMissing(ctx context.Context, ids []string) (missing []string) {
+	for _, id := range ids {
+		p, err := f.place(ctx, id)
+		if err != nil || p.hasCommits() {
+			continue
+		}
+		it, err := f.item(id)
+		if err == nil && f.hasWork(ctx, p, it.Revision.ID) != nil {
+			missing = append(missing, id)
+		}
+	}
+	if ctx.Err() != nil {
+		return nil
+	}
+	return missing
+}
+
+func (f *Factory) withoutFiles(ctx context.Context, hosts []cloud.Host, others bool, due []engine.Action) (lines []Line, err error) {
+	ids := f.overdueWork(due)
+	prime, named := cloud.PrimeOf(hosts)
+	switch many := f.role.started || others || len(hosts) > 1; {
+	case !many || prime.This:
+		ids = f.filesMissing(ctx, ids)
+	case named:
+		o, _ := offered(prime)
+		ids = slices.DeleteFunc(ids, func(id string) bool { return !slices.Contains(o.Files, id) })
+	default:
+		return nil, nil
+	}
+	saved, err := f.whoSaved(ids)
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range ids {
+		it, err := f.item(id)
+		if err != nil {
+			return nil, err
+		}
+		lines = append(lines, Line{Item: id, Step: it.Step, Since: &it.Since,
+			What: fmt.Sprintf("waits for its files at revision %.12s, which the orchestrator does not hold: %s did the last work on them", it.Revision.ID, cloud.Short(f.recalled(saved[id]), hosts))})
+	}
+	return lines, nil
 }
 
 func (f *Factory) exchange(ctx context.Context, tell func(string)) {

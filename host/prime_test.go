@@ -237,6 +237,40 @@ func TestASecondHostJoinsWithTheLedgerOfTheHubAndAnotherLedgerIsRefusedUntouched
 	refused(altered, "hash does not match its content")
 }
 
+func TestAMachineWithoutServeListsWhatThePrimeLacks(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	w := newSmall(t)
+	w.apply()
+	past, err := engine.Open(w.store, "nut", func() time.Time { return time.Now().Add(-11 * time.Minute) })
+	must(t, err)
+	must(t, past.Create("sto_1", engine.Created{Title: "a story"}, ann))
+	must(t, past.Revise("sto_1", engine.Revision{ID: strings.Repeat("a", 40)}, satelle))
+	must(t, w.Book.Follow())
+	a := s.member(w, false)
+	_, err = a.Join(t.Context(), a.server, "")
+	must(t, err)
+	must(t, a.send(t.Context()))
+	b := s.member(w.clone(), false)
+	_, err = b.Join(t.Context(), b.server, "")
+	must(t, err)
+	a.serve()
+	a.says("this machine is prime under number")
+	const why = "waits for its files at revision aaaaaaaaaaaa, which the orchestrator does not hold: nut did the last work on them"
+	a.until("status lists it on the other machine", func() bool {
+		_, _, lines := b.listedAs("sto_1")
+		return len(lines["orchestrator"]) == 1 && lines["orchestrator"][0].What == why && len(lines["waits"]) == 0
+	})
+	if offers := b.offeredOf("sto_1"); len(offers) != 1 || offers[0].Title != why {
+		t.Errorf("what waits for the orchestrator there is %+v", offers)
+	}
+	j, err := b.joined()
+	must(t, err)
+	if o, _ := waits(j.Hosts); len(o.Files) != 0 {
+		t.Errorf("what it kept of the prime says already that it lacks %v", o.Files)
+	}
+}
+
 func TestTheOthersStandByFollowTheLedgerAndGoOnWhenThePrimeLeaves(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))

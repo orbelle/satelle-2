@@ -383,6 +383,11 @@ func (f *Factory) offerWith(ctx context.Context, aside *ofAside) json.RawMessage
 	o.Short, o.Type, o.CanRun, o.Missing, o.Does = short, f.begun.Type, f.begun.CanRun, missing, does
 	o.Aside, o.Ends, o.Refused, o.Drains = aside, f.ends.Load(), refused, drains
 	o.Stops, o.Kept = stops, kept
+	if prime, _ := cloud.PrimeOf(f.role.known()); prime.This {
+		if due, err := f.Book.Due(); err == nil {
+			o.Files = f.filesMissing(ctx, f.overdueWork(due))
+		}
+	}
 	if !session.IsZero() {
 		o.Session = &session
 	}

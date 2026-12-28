@@ -2,6 +2,7 @@ package host
 
 import (
 	"database/sql/driver"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -17,6 +18,7 @@ import (
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/internal/testutil"
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
@@ -159,6 +161,38 @@ func countsGit(t *testing.T) (started func() []string) {
 		must(t, err)
 		must(t, os.WriteFile(list, nil, 0o644))
 		return strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")[:strings.Count(string(data), "\n")]
+	}
+}
+
+func TestAPrimeStartsNoGitForFilesThatItHolds(t *testing.T) {
+	started := countsGit(t)
+	w := newSmall(t)
+	w.apply()
+	p := w.story("sto_1", "")
+	write(t, filepath.Join(p.dir, "a.txt"), "x\n")
+	made := w.revision("sto_1")
+	past, err := engine.Open(w.store, "nut", func() time.Time { return time.Now().Add(-time.Hour) })
+	must(t, err)
+	must(t, past.Revise("sto_1", made, satelle))
+	must(t, w.Book.Follow())
+	w.role.know([]cloud.Host{{ID: 1, Machine: "nut", This: true, Prime: true}})
+	offers := func() (o offer) {
+		must(t, json.Unmarshal(w.offerWith(t.Context(), nil), &o))
+		return o
+	}
+	testutil.Until(t, fileTick, "files that are there are not asked for again", func() bool {
+		started()
+		if o := offers(); len(o.Files) != 0 {
+			t.Fatalf("the prime lacks %v", o.Files)
+		}
+		return !slices.ContainsFunc(started(), func(did string) bool { return strings.Contains(did, made.ID) })
+	}, func() string { return "git is asked each time" })
+	object := filepath.Join(p.gitDir, "objects", made.ID[:2], made.ID[2:])
+	must(t, os.Rename(object, filepath.Join(t.TempDir(), "object")))
+	before := time.Now().Add(-time.Hour)
+	must(t, os.Chtimes(filepath.Dir(object), before, before))
+	if o := offers(); !slices.Equal(o.Files, []string{"sto_1"}) {
+		t.Errorf("once they are gone the prime lacks %v", o.Files)
 	}
 }
 
