@@ -2897,6 +2897,7 @@ An agent session that a person opens in the factory knows nothing of Satelle by 
 in its chat. `satelle brief` prints what it needs to know:
 
 - the name of the factory and its folder,
+- that work that is done outside of Satelle is not recorded in it,
 - how a question is put to the operator with `satelle ask`, with the three kinds of an action, their keys and their
   answers,
 - the words of the factory, when it has some: `session.skill` in [The files of a factory](SUBSTRATE.md),
