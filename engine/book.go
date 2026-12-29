@@ -1018,26 +1018,30 @@ func (b *Book) Away(from time.Time, by Actor) error {
 }
 
 func (b *Book) Move(id, to, step, reason string, by Actor) error {
-	return b.leaving(id, by, func(v view) (entry, error) { return v.admit(v.take(to, step, reason, by)) })
+	return b.unsticks(id, by, b.leaves(id, func(v view) (entry, error) { return v.admit(v.leave(to, step, reason, by)) }))
 }
 
 func (b *Book) leaving(id string, by Actor, build func(view) (entry, error)) error {
-	return b.work(id, by, one(func() (entry, error) {
+	return b.work(id, by, one(b.leaves(id, build)))
+}
+
+func (b *Book) leaves(id string, build func(view) (entry, error)) func() (entry, error) {
+	return func() (entry, error) {
 		v, err := b.view(id)
 		if err != nil && (v.it == nil || !slices.ContainsFunc(v.flow.Routes, func(r Route) bool { return v.flow.covers(r, v.it.Step) })) {
 			return entry{}, err
 		}
 		return build(v)
-	}))
+	}
 }
 
 func (b *Book) MoveSince(id string, entered uint64, to, step, reason string, by Actor) error {
-	return b.leaving(id, by, func(v view) (entry, error) {
+	return b.unsticks(id, by, b.leaves(id, func(v view) (entry, error) {
 		if v.it.EnteredBy != entered {
 			return entry{}, v.it.Left()
 		}
-		return v.admit(v.take(to, step, reason, by))
-	})
+		return v.admit(v.leave(to, step, reason, by))
+	}))
 }
 
 func (it *Item) Left() error {
@@ -1126,21 +1130,26 @@ func (v view) admit(e entry, err error) (entry, error) {
 }
 
 func (b *Book) Adopt(id, step, reason string, by Actor) error {
-	return b.working(id, by, func(v view) (entry, error) {
+	return b.unsticks(id, by, b.opened(id, func(v view) (entry, error) {
+		v = v.with(by)
+		stuck := v.nobodys()
 		if err := v.resting(); err != nil {
 			return entry{}, err
 		}
 		if t := v.it.Trial; t != nil {
 			return entry{}, refuse("%s is a trial, and stays on commit %s until it ends", id, t.Commit)
 		}
-		if v.step.Park {
+		if v.step.Park && !stuck {
 			return entry{}, refuse("%s is set aside at %s, and leaves it only by a route", id, v.it.Step)
 		}
-		if v.it.Request != nil && !v.queues() {
+		if v.it.Request != nil && !v.queues() && (!stuck || v.judging()) {
 			return entry{}, refuse("a move of %s to %s is already being judged", id, v.it.Request.To)
 		}
 		if v.it.Version == v.applied.Current {
 			return entry{}, refuse("%s is already on the applied workflow", id)
+		}
+		if stuck {
+			return v.adopts(step, reason, by)
 		}
 		for _, r := range v.flow.Routes {
 			if v.flow.covers(r, v.it.Step) && v.flow.Steps[r.To].Park && v.unmet(r.When) == "" {
@@ -1156,7 +1165,7 @@ func (b *Book) Adopt(id, step, reason string, by Actor) error {
 		a.By = by.Name
 		v.changes(&a, onto)
 		return v.admit(entry{OpAdopted, id, v.it.Step, a}, nil)
-	})
+	}))
 }
 
 func (v view) resting() error {

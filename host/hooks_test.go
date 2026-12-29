@@ -2,6 +2,7 @@ package host
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -122,5 +123,64 @@ func TestHarnessSettingsThatCannotBeReadAreLeft(t *testing.T) {
 	holds(t, err, "is a work folder of the factory")
 	if now := read(t, dir, claudeFile); now != "{}" {
 		t.Errorf("from the work folder of another repository it wrote %q", now)
+	}
+}
+
+func TestABriefIsLackingOnlyForAProgramThatIsUsedOrFound(t *testing.T) {
+	const (
+		stands  = "#!/bin/sh\n"
+		byHand  = `{"hooks":{"SessionStart":[{"matcher":"startup","hooks":[{"type":"command","command":"satelle brief"}]}]}}`
+		dead    = `{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"satelle hook gate"}]}]}}`
+		besides = `{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"satelle hook gate"}]}],"SessionStart":[{"hooks":[` + briefHook + `]}]}}`
+	)
+	real, err := exec.LookPath("git")
+	must(t, err)
+	uses := func(program string) string {
+		return "[agents.coder]\nprogram = \"" + program + "\"\nmodel = \"m\"\nfamily = \"f\"\nlimit = \"1h\"\n"
+	}
+	for _, c := range []struct {
+		name, settings, agents string
+		onPath, tool, linked   bool
+		lacks                  bool
+	}{
+		{name: "used", settings: "{}", agents: uses("claude"), lacks: true},
+		{name: "on the PATH", settings: "{}", onPath: true, lacks: true},
+		{name: "a tool of the factory", settings: "{}", tool: true, lacks: true},
+		{name: "a tool of the factory, seen from a worktree", settings: "{}", tool: true, linked: true, lacks: true},
+		{name: "only a dead hook", settings: dead, onPath: true, lacks: true},
+		{name: "neither used nor found", settings: "{}"},
+		{name: "only another program is used", settings: "{}", agents: uses("grok")},
+		{name: "a brief written by hand", settings: byHand, onPath: true},
+		{name: "a brief beside a dead hook", settings: besides, onPath: true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			bin := t.TempDir()
+			must(t, os.Symlink(real, filepath.Join(bin, "git")))
+			t.Setenv("PATH", bin)
+			dir, _ := checkout(t, c.settings)
+			write(t, filepath.Join(dir, folder, configFile), "name = \"trial\"\n[session]\nskill = \"session\"\n")
+			write(t, filepath.Join(dir, folder, agentsFile), c.agents)
+			for at, there := range map[string]bool{filepath.Join(bin, "claude"): c.onPath, filepath.Join(dir, folder, "runtime/tools/bin/claude"): c.tool} {
+				if there {
+					write(t, at, stands)
+					must(t, os.Chmod(at, 0o755))
+				}
+			}
+			if c.linked {
+				git(t, dir, "init", "--quiet")
+				git(t, dir, "add", claudeFile, folder+"/"+configFile, folder+"/"+agentsFile)
+				git(t, dir, "commit", "--quiet", "-m", "Start")
+				linked := filepath.Join(t.TempDir(), "linked")
+				git(t, dir, "worktree", "add", "--quiet", linked)
+				dir = linked
+			}
+			var want []string
+			if c.lacks {
+				want = []string{filepath.Join(dir, claudeFile) + ": no hook gives a session of claude the brief: satelle claude install brief, run in that checkout, adds it"}
+			}
+			if notes := BriefLacks(dir); !slices.Equal(notes, want) {
+				t.Errorf("it names %q", notes)
+			}
+		})
 	}
 }

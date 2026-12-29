@@ -768,7 +768,7 @@ func TestAFactoryStaysOnTheStateBeforeWhileTheNewOneCannotReachTheLastEvent(t *t
 
 func TestPagesAreShownFromAStateThatAnEarlierReleaseWrote(t *testing.T) {
 	t.Parallel()
-	for _, version := range []string{"v2.3.349", "v2.3.350"} {
+	for _, version := range []string{"v2.3.349", "v2.3.350", "v2.3.353"} {
 		t.Run(version, func(t *testing.T) {
 			t.Parallel()
 			c := copied(t, true, " of the next release", " of the next release")

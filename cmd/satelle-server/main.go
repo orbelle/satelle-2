@@ -112,7 +112,7 @@ func main() {
 	service.Program{Name: cloud.ServerName, Version: Version, Commit: Commit, Usage: usage, Address: "127.0.0.1:27652", Open: open}.Main()
 }
 
-func allOf(s *service.Service, without string, settings map[string]*string) bool {
+func allOf(s *service.Service, without cloud.Own, settings map[string]*string) bool {
 	var missing []string
 	for name, into := range settings {
 		if *into = strings.TrimSpace(os.Getenv(name)); *into == "" {
@@ -121,7 +121,7 @@ func allOf(s *service.Service, without string, settings map[string]*string) bool
 	}
 	if len(missing) != 0 && len(missing) != len(settings) {
 		slices.Sort(missing)
-		s.Log.Printf("%s: not set is %s", without, strings.Join(missing, ", "))
+		s.Log.Printf("%s: not set is %s", without, cloud.Own(strings.Join(missing, ", ")))
 	}
 	return len(missing) == 0
 }
@@ -235,7 +235,7 @@ func open(ctx context.Context, s *service.Service) (service.Work, error) {
 	}
 	site := web.New(c, provider, s, held, machine.New(s, hosts, c.Contents))
 	works.Go(func() { site.Run(running) })
-	return service.Work{Handler: site, Known: hosts.Known, Close: func() {
+	return service.Work{Handler: site, Known: hosts.Known, Tell: hosts.Tell, Close: func() {
 		if c.Slack != nil {
 			c.Slack.Close()
 		}

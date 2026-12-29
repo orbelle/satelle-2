@@ -1,6 +1,7 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -15,6 +16,7 @@ import (
 	"runtime/debug"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -39,12 +41,13 @@ type Program struct {
 type Work struct {
 	Handler http.Handler
 	Known   func(context.Context) (int, error)
+	Tell    func(context.Context, cloud.Copy) error
 	Close   func()
 }
 
 type Service struct {
 	Report *Report
-	Log    *log.Logger
+	Log    cloud.Log
 }
 
 func (p Program) Main() {
@@ -108,7 +111,8 @@ func (p Program) serve(ctx context.Context, args []string, logs io.Writer) error
 			return fmt.Errorf("--metrics-addr %s: %w", *metrics, err)
 		}
 	}
-	s := &Service{Report: NewReport(p.Name), Log: log.New(logs, p.Name+": ", log.LstdFlags|log.Lmsgprefix)}
+	kept := newDiary(p.Name, logs)
+	s := &Service{Report: NewReport(p.Name), Log: kept}
 	work, err := p.Open(ctx, s)
 	if err != nil {
 		return err
@@ -119,19 +123,32 @@ func (p Program) serve(ctx context.Context, args []string, logs io.Writer) error
 	handler := s.Report.Watch(through(mux, work.Handler, *proxy))
 	servers := []*http.Server{{Handler: handler}, {Handler: metricsOnly(s.Report)}}
 	ended := make(chan error, len(public)+len(private))
+	at := ""
 	for i, addrs := range [][]string{public, private} {
 		srv := servers[i]
 		srv.ReadHeaderTimeout, srv.ReadTimeout, srv.IdleTimeout = 10*time.Second, time.Minute, 2*time.Minute
-		srv.ErrorLog = s.Log
+		srv.ErrorLog = log.New(kept, "", 0)
 		defer srv.Close()
 		for _, a := range addrs {
 			ln, err := net.Listen("tcp", a)
 			if err != nil {
 				return err
 			}
-			s.Log.Printf("%s listening on %s", []string{"requests", "metrics"}[i], ln.Addr())
+			s.Log.Printf("%s listening on %s", []cloud.Own{"requests", "metrics"}[i], cloud.Own(ln.Addr().String()))
+			at = cmp.Or(at, ln.Addr().String())
 			go func() { ended <- srv.Serve(ln) }()
 		}
+	}
+	if work.Tell != nil {
+		t := teller{p, kept, s.Report, work, copyID(at)}
+		running, stop := context.WithCancel(ctx)
+		var telling sync.WaitGroup
+		telling.Go(func() { t.run(running) })
+		defer func() {
+			stop()
+			telling.Wait()
+			t.tell(context.Background(), lastMoment)
+		}()
 	}
 	select {
 	case err := <-ended:
@@ -142,9 +159,17 @@ func (p Program) serve(ctx context.Context, args []string, logs io.Writer) error
 	stopping, cancel := context.WithTimeout(context.Background(), *drain)
 	defer cancel()
 	if err := servers[0].Shutdown(stopping); err != nil {
-		s.Log.Print("requests were still in flight and were cut")
+		s.Log.Printf("requests were still in flight and were cut")
 	}
 	return nil
+}
+
+func copyID(at string) string {
+	if id := os.Getenv(machineSetting); id != "" {
+		return id
+	}
+	name, _ := os.Hostname()
+	return strings.TrimSpace(name + " " + at)
 }
 
 func through(own *http.ServeMux, work http.Handler, proxy bool) http.Handler {
@@ -167,27 +192,31 @@ func metricsOnly(report *Report) http.Handler {
 	return mux
 }
 
-func (p Program) health(known func(context.Context) (int, error), log *log.Logger) http.HandlerFunc {
+func (p Program) stands(ctx context.Context, known func(context.Context) (int, error)) (cloud.Health, error) {
+	at, err := known(ctx)
+	return cloud.Health{Name: p.Name, Version: p.Version, Commit: p.commit(), Machine: os.Getenv(machineSetting), Database: err == nil, Schema: at}, err
+}
+
+func (p Program) health(known func(context.Context) (int, error), log cloud.Log) http.HandlerFunc {
 	var fault atomic.Value
 	fault.Store("")
 	return func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), patience)
 		defer cancel()
 		now := ""
-		at, err := known(ctx)
+		h, err := p.stands(ctx, known)
 		if err != nil && r.Context().Err() != nil {
-			log.Print("a health check ended because its asker went away")
+			log.Printf("a health check ended because its asker went away")
 			return
 		}
 		if err != nil {
 			now = err.Error()
 		}
 		if was := fault.Swap(now); was != now && now != "" {
-			log.Printf("the database is not ready: %s", now)
+			log.Printf("the database is not ready: %v", err)
 		} else if was != now {
-			log.Print("the database is ready")
+			log.Printf("the database is ready")
 		}
-		h := cloud.Health{Name: p.Name, Version: p.Version, Commit: p.commit(), Machine: os.Getenv(machineSetting), Database: err == nil, Schema: at}
 		status := http.StatusOK
 		if !h.Database {
 			status = http.StatusServiceUnavailable
@@ -248,7 +277,7 @@ func (s *Service) Handle(do Do, show func(w http.ResponseWriter, r *http.Request
 		}
 		var f cloud.Fault
 		if !errors.As(err, &f) {
-			s.Log.Printf("%s failed: %v", r.Pattern, err)
+			s.Log.Printf("%s failed: %v", cloud.Own(r.Pattern), err)
 			f = cloud.Fault{Status: http.StatusInternalServerError, Text: "the service failed, and its log says why"}
 		}
 		show(w, r, f)

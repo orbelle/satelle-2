@@ -60,6 +60,13 @@ func (f Fault) Error() string {
 	return fmt.Sprintf("GitHub gives no answer that can be used, with status %d: %s", f.Status, f.Doing)
 }
 
+func (f Fault) Shown() string {
+	if f.Status == 0 {
+		return "GitHub does not answer"
+	}
+	return fmt.Sprintf("GitHub gives no answer that can be used, with status %d", f.Status)
+}
+
 var (
 	number = regexp.MustCompile(`^[1-9][0-9]{0,17}$`)
 	slug   = regexp.MustCompile(`^[A-Za-z0-9-]+$`)

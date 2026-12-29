@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"math"
 	"slices"
 	"strings"
@@ -56,7 +55,7 @@ type Server struct {
 
 var _ cloud.Reader = (*Server)(nil)
 
-func OpenServer(ctx context.Context, s Setup, tracer pgx.QueryTracer, log *log.Logger) (*Server, error) {
+func OpenServer(ctx context.Context, s Setup, tracer pgx.QueryTracer, log cloud.Log) (*Server, error) {
 	pool, err := Schema.SetUp(ctx, s, tracer, log)
 	if err != nil {
 		return nil, err

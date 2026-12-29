@@ -252,6 +252,11 @@ func (r *Report) uses(ctx context.Context, one use) {
 
 func (r *Report) ServeHTTP(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+	io.WriteString(w, r.figures())
+}
+
+func (r *Report) figures() string {
+	w := &strings.Builder{}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	family(w, "satelle_requests_total", "counter")
@@ -292,6 +297,7 @@ func (r *Report) ServeHTTP(w http.ResponseWriter, _ *http.Request) {
 			fmt.Fprintf(w, "%s{%s} %g\n", f.name, p.labels(r.name), f.of(r.routes[p]))
 		}
 	}
+	return w.String()
 }
 
 func family(w io.Writer, name, kind string) { fmt.Fprintf(w, "# TYPE %s %s\n", name, kind) }
