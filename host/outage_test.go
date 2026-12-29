@@ -1,6 +1,7 @@
 package host
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,12 +11,14 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/internal/testutil"
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
@@ -48,9 +51,10 @@ func (m *member) cutOff() {
 func (s *site) passes(d time.Duration, members ...*member) {
 	s.t.Helper()
 	by := fmt.Sprintf("interval '%d milliseconds'", d.Milliseconds())
-	cloudtest.Exec(s.t, s.Owner, "ALTER TABLE cloud.primes DISABLE TRIGGER one_prime", "UPDATE cloud.primes SET until = until - "+by,
+	cloudtest.Exec(s.t, s.Owner, "BEGIN", "SELECT pg_advisory_xact_lock(id) FROM cloud.factories",
+		"ALTER TABLE cloud.primes DISABLE TRIGGER one_prime", "UPDATE cloud.primes SET until = until - "+by,
 		"UPDATE cloud.hosts SET seen = seen - "+by+", serves = serves - "+by+", grace = grace - "+by, "UPDATE cloud.leases SET until = until - "+by,
-		"ALTER TABLE cloud.primes ENABLE TRIGGER one_prime")
+		"ALTER TABLE cloud.primes ENABLE TRIGGER one_prime", "COMMIT")
 	for _, m := range members {
 		must(s.t, m.setJoined(func(j *joined) *joined {
 			for _, at := range []*time.Time{&j.Away, &j.Unled, &j.Until} {
@@ -110,6 +114,44 @@ func (s *site) namesAnother(m *member) {
 	s.t.Helper()
 	cloudtest.Exec(s.t, s.Owner, "UPDATE cloud.primes SET until = clock_timestamp()")
 	m.says("this machine is prime under number")
+}
+
+func TestTimePassesForNoMachineWhileTheLockOfTheFactoryIsHeld(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	s.pair()
+	var passing sync.WaitGroup
+	defer passing.Wait()
+	holder := cloudtest.Connect(t, s.Owner)
+	defer holder.Close(context.Background())
+	hosts := func() (rows string, seen []time.Time) {
+		t.Helper()
+		must(t, holder.QueryRow(t.Context(), "SELECT string_agg(h::text, ' ' ORDER BY h.host), array_agg(h.seen ORDER BY h.host) FROM (SELECT * FROM cloud.hosts FOR UPDATE NOWAIT) h").Scan(&rows, &seen))
+		return rows, seen
+	}
+	_, err := holder.Exec(t.Context(), "SELECT pg_advisory_lock(id) FROM cloud.factories WHERE name = 'trial'")
+	must(t, err)
+	before, seen := hosts()
+	var passed atomic.Bool
+	passing.Go(func() {
+		defer passed.Store(true)
+		s.passes(time.Minute)
+	})
+	testutil.Until(t, 10*time.Millisecond, "the time passes or waits for the lock", func() bool {
+		var waits bool
+		must(t, holder.QueryRow(t.Context(), "SELECT EXISTS (SELECT FROM pg_stat_activity WHERE usename = current_user AND pg_backend_pid() = ANY(pg_blocking_pids(pid)))").Scan(&waits))
+		return waits || passed.Load()
+	}, nil)
+	if now, _ := hosts(); passed.Load() || now != before {
+		t.Errorf("the time passed while the lock was held: %s\nbefore: %s", now, before)
+	}
+	_, err = holder.Exec(t.Context(), "SELECT pg_advisory_unlock_all()")
+	must(t, err)
+	passing.Wait()
+	_, after := hosts()
+	if len(seen) != 2 || !slices.EqualFunc(seen, after, func(was, is time.Time) bool { return was.Add(-time.Minute).Equal(is) }) {
+		t.Errorf("the machines were seen at %v, and after a minute at %v", seen, after)
+	}
 }
 
 func TestAPrimeThatIsCutOffStopsAlsoWhenTheOnlyOtherMachineHasLeftTheList(t *testing.T) {
