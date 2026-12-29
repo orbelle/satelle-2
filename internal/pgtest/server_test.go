@@ -2,6 +2,7 @@ package pgtest
 
 import (
 	"context"
+	"fmt"
 	"net/url"
 	"slices"
 	"strings"
@@ -136,6 +137,17 @@ func TestOnlyATestInsideOneThatHasRoomSharesItsRoom(t *testing.T) {
 	must(t, run.leave(t.Context(), one))
 	if p := takes("TestB"); p == nil || p.number != one.number {
 		t.Errorf("a place that was given back is not given to the next test: %v", p)
+	}
+	run.Places = 8
+	var more []*place
+	for i := range run.Places - 2 {
+		more = append(more, takes(fmt.Sprint("TestC", i)))
+	}
+	for _, p := range more {
+		must(t, run.leave(t.Context(), p))
+	}
+	if left := read(t, run, "SELECT objid::text FROM pg_locks WHERE locktype = 'advisory' AND objsubid = 2 AND pid = pg_backend_pid()"); len(left) != 2 {
+		t.Errorf("a run with two places in use keeps the places %v from other runs", left)
 	}
 }
 

@@ -129,17 +129,20 @@ func (s *Server) Place(t testing.TB) {
 func (s *Server) take(ctx context.Context, test string) (*place, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	own := []int{}
+	free := make([]int, s.Places)
+	for i := range free {
+		free[i] = i + 1
+	}
 	for _, p := range s.held {
 		if test == p.test || strings.HasPrefix(test, p.test+"/") {
 			p.users++
 			return p, nil
 		}
-		own = append(own, p.number)
+		free = slices.DeleteFunc(free, func(n int) bool { return n == p.number })
 	}
 	var number int
-	err := s.conn.QueryRow(ctx, "SELECT n FROM generate_series(1, $1::int) n WHERE n <> ALL ($2::int[]) AND pg_try_advisory_lock($3::int, n) LIMIT 1",
-		s.Places, own, PlaceClass).Scan(&number)
+	err := s.conn.QueryRow(ctx, "SELECT n FROM unnest($1::int[]) n WHERE pg_try_advisory_lock($2::int, n) LIMIT 1",
+		free, PlaceClass).Scan(&number)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
