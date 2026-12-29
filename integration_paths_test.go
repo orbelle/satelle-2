@@ -37,6 +37,7 @@ var paths = []string{
 	"TestAPersonWritesToAFactoryByMailAndItsPageShowsTheExchange",
 	"TestAPictureThatIsPastedIntoAnAnswerReachesTheWorkThatGoesOn",
 	"TestAReaderOpensTheLivePagesOfAFactoryUntilItIsTakenOut",
+	"TestASignedInPersonOpensTheMainPagesOfALargeFactoryWithinTheirLimits",
 	"TestAStepWaitsForTheWordThatItsMachineHasChanged",
 	"TestAStoryParkedForAPersonIsAnsweredOnTheWebAndGoesOnWithTheAnswer",
 	"TestAWorkerWhereAnAgentIsNotSignedInDoesItsWorkWithItsFallback",
