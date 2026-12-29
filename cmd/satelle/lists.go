@@ -1629,6 +1629,9 @@ func wordsOf(e entry, o *others) words {
 	if said.State != "" {
 		what = append(what, "on", o.called(said.Host), said.State)
 	}
+	if strings.HasPrefix(e.Did, "limit.") {
+		what = append(what, "on", o.called(said.Host))
+	}
 	if e.Did == engine.OpRemoved || e.Did == engine.OpMachineChanged {
 		what = append(what, o.called(said.Host))
 	}
