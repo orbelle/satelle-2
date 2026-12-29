@@ -8,18 +8,26 @@
 {{end}}<div class="mail">
 <nav class="views" aria-label="Views">{{range .Views}}{{with .Name}}<h2>{{.}}</h2>
 {{end}}<ul>
-{{range $place := .Places}}<li><a href="{{.Href}}"{{if .Active}} aria-current="page"{{end}}>{{.Label}}{{with .Counts}} <span class="count" role="img" aria-label="{{$place.Says}}">{{range $i, $count := .}}{{if $i}} / {{end}}<span{{with .Tone}} class="{{.}}"{{end}}>{{.Size}}</span>{{end}}</span>{{end}}{{with .Number}} <span class="count">{{.}}</span>{{end}}</a></li>
+{{range $place := .Places}}<li><a href="{{.Href}}"{{if .Active}} aria-current="page"{{end}}>{{.Label}}{{with .Counts}} <span class="count" role="img" aria-label="{{$place.Says}}">{{range $i, $count := .}}{{if $i}} / {{end}}<span{{with .Tone}} class="{{.}}"{{end}}>{{.Size}}</span>{{end}}</span>{{end}}{{with .Number}} <span class="count">{{.}}</span>{{end}}{{if .Awaits}} <span class="count bone" aria-hidden="true"></span>{{end}}</a></li>
 {{end}}</ul>{{end}}</nav>
-<div class="entries">{{if .Ask}}{{template "fresh" .}}{{end}}{{template "behind" .}}{{end}}
+<div class="entries">{{template "renews" .}}{{template "behind" .}}{{end}}
+
+{{define "renews"}}{{if .Ask}}{{if .Silent}}<div hidden>{{template "fresh" .}}</div>{{else}}{{template "fresh" .}}{{end}}{{end}}{{end}}
 
 {{define "behind"}}{{with .Behind}}<p class="tone-held" role="status">{{.}}</p>
 {{end}}{{end}}
 
-{{define "reading"}}{{template "top" .}}
-{{if .Ask}}{{template "fresh" .}}
-{{end}}<h1>{{.Name}}</h1>
-<p data-reading>This factory is being read. The page comes as soon as it has been read. So far {{.Content.Read}} of the {{.Content.All}} events of its ledger have been read.</p>
-{{template "bottom" .}}{{end}}
+{{define "reading"}}{{$own := .Content.Own}}{{if $own}}{{template "top" .}}{{template "renews" .}}{{else}}{{template "open" .}}{{end}}
+{{if eq .Content.Page "now"}}{{template "heading" .}}
+{{else if .Content.Title}}<h1>{{.Content.Title}}</h1>
+{{else}}{{if $own}}<p><a href="{{.Base}}">Your requests</a></p>
+{{else}}<div class="to-items" aria-hidden="true"><span class="bone"></span></div>
+{{end}}<div class="unnamed bone" aria-hidden="true"></div>
+{{end}}<div data-reading><p>This factory is being read. The page comes as soon as it has been read. So far {{.Content.Read}} of the {{.Content.All}} events of its ledger have been read.</p>
+<div class="bones" aria-hidden="true"><div class="bone"></div><div class="bone"></div><div class="bone"></div><div class="bone"></div></div></div>
+{{if $own}}{{template "bottom" .}}{{else}}{{template "close" .}}{{end}}{{end}}
+
+{{define "heading"}}<div class="heading"><h1>Active</h1> <a class="to-status" href="{{.Base}}status">Status</a>{{if .Manages}} <a class="to-status" href="{{.Base}}members">Members</a>{{end}}</div>{{end}}
 
 {{define "find"}}<form class="list find" method="get" action="{{.Base}}stories"><button class="skip">Search</button><div class="search"><input type="search" name="q" value="{{.Sought}}" aria-label="Search all views" placeholder="Search all views"></div></form>{{end}}
 
@@ -88,7 +96,7 @@
 {{end}}{{end}}
 
 {{define "now"}}{{template "open" .}}
-<div class="heading"><h1>Active</h1> <a class="to-status" href="{{.Base}}status">Status</a>{{if .Manages}} <a class="to-status" href="{{.Base}}members">Members</a>{{end}}{{$page := .}}</div>
+{{template "heading" .}}{{$page := .}}
 {{range .Lines}}<div class="meta asked" id="{{.ID}}"><span>Sent for {{.For}}: <a href="{{.Href}}">{{.Says}}</a> {{template "became" .}}</span></div>
 {{end}}{{if not .Seen}}<p class="meta"><a href="{{.Base}}machines">No machine has been seen yet.</a></p>
 {{end}}{{range .Content.Groups}}<section class="group"><h2>{{with .Href}}<a href="{{.}}">{{end}}{{.Label}} <span class="count">{{.Size}}</span>{{if .Href}}</a>{{end}}</h2>

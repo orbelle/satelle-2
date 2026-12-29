@@ -562,6 +562,7 @@ type place struct {
 	Number string
 	Counts []count
 	Active bool
+	Awaits bool
 }
 
 func (p place) Says() string {
@@ -592,31 +593,39 @@ func (p page) Views() []section {
 		}
 		return []section{{Places: add(own, "Members", atMembers, "")}}
 	}
-	work := add(nil, "Active", "", "")
-	counts := p.kept.active()
-	work[0].Counts = counts
-	f := p.kept.view(engine.InActions)
-	work = add(work, f.Label, f.at, "")
-	work[1].Counts = counts[:1]
-	inbox, fresh := noInbox.Label(), "0"
-	if asked := engine.NewRequests(p.kept.applied, p.kept.state); asked != nil {
-		inbox = asked.Label
-		if n := len(asked.Entries); n != 0 {
-			fresh = fmt.Sprintf("%d new", n)
+	unmade := p.unmade()
+	of := func(all []place, label, at, number string) []place {
+		if !unmade {
+			return add(all, label, at, number)
 		}
+		all = add(all, label, at, "")
+		all[len(all)-1].Awaits = true
+		return all
 	}
-	work = add(work, inbox, atInbox, fresh)
-	if open := engine.AboutProcess(p.state); len(open) != 0 || p.applied.TakesProcess() {
-		work = add(work, "Process", atProcess, fmt.Sprint(len(open)))
+	work := of(nil, headings["now"].title, "", "")
+	work = of(work, headings["view"].title, atActions, "")
+	if !unmade {
+		counts := p.kept.active()
+		work[0].Counts, work[1].Counts = counts, counts[:1]
+		work[1].Label = p.kept.view(engine.InActions).Label
 	}
-	work = add(work, "Stories", atStories, fmt.Sprint(p.kept.open))
+	fresh := "0"
+	if asked := engine.NewRequests(p.kept.applied, p.kept.state); asked != nil && len(asked.Entries) != 0 {
+		fresh = fmt.Sprintf("%d new", len(asked.Entries))
+	}
+	work = of(work, p.kept.inbox().Label(), atInbox, fresh)
+	open, takes := len(engine.AboutProcess(p.state)), p.applied.TakesProcess()
+	if takes {
+		work = of(work, "Process", atProcess, fmt.Sprint(open))
+	}
+	work = of(work, "Stories", atStories, fmt.Sprint(p.kept.open))
 	if p.kept.aim() != nil {
-		work = add(work, "Epics", atEpics, fmt.Sprint(p.Aims()))
+		work = of(work, "Epics", atEpics, fmt.Sprint(p.Aims()))
 	}
 	var rest []place
-	rest = add(rest, "Performance", atPerformance, fmt.Sprint(len(p.kept.homes())))
-	rest = add(rest, "Workflows", atWorkflows, fmt.Sprint(len(p.kept.flows(false))))
-	rest = add(rest, "Tasks", atTasks, fmt.Sprint(len(p.kept.flows(true))))
+	rest = of(rest, "Performance", atPerformance, fmt.Sprint(len(p.kept.homes())))
+	rest = of(rest, "Workflows", atWorkflows, fmt.Sprint(len(p.kept.flows(false))))
+	rest = of(rest, "Tasks", atTasks, fmt.Sprint(len(p.kept.flows(true))))
 	if p.machines != 0 {
 		rest = add(rest, "Machines", atMachines, fmt.Sprint(p.machines))
 	}
@@ -626,11 +635,18 @@ func (p page) Views() []section {
 	if p.Manages() {
 		rest = add(rest, "Members", atMembers, "")
 	}
+	if open != 0 && !takes {
+		rest = add(rest, "Process", atProcess, fmt.Sprint(open))
+	}
+	all := []section{{Places: work}, {Name: "Operations", Places: rest}}
+	if unmade && !takes {
+		return all
+	}
 	var repositories []place
 	for _, name := range p.kept.homes() {
-		repositories = add(repositories, name, inRepository(name), fmt.Sprint(p.kept.opened[name]))
+		repositories = of(repositories, name, inRepository(name), fmt.Sprint(p.kept.opened[name]))
 	}
-	return []section{{Places: work}, {Name: "Operations", Places: rest}, {Name: "Repos", Places: repositories}}
+	return append(all, section{Name: "Repos", Places: repositories})
 }
 
 func (p page) Labels() labels {

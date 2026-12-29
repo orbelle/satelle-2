@@ -17,6 +17,8 @@ const described = "docs/SUBSTRATE.md"
 
 var noInbox = &engine.Inbox{}
 
+func (k *kept) inbox() *engine.Inbox { return cmp.Or(k.applied.Inbox(), noInbox) }
+
 type requests struct {
 	Label string
 	Count int

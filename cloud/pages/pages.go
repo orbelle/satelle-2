@@ -38,6 +38,7 @@ type Source interface {
 	Numbers(ctx context.Context, form string) ([]store.Numbers, error)
 	Ledger(ctx context.Context, factory string, span ledger.Span, most int, each func(ledger.Event) bool) error
 	Picked(ctx context.Context, factory string, sequences []uint64) ([]ledger.Event, error)
+	Settings(ctx context.Context, factory string) (applied ledger.Event, found bool, err error)
 	Hosts(ctx context.Context, factory string) ([]cloud.Host, error)
 	Acts(ctx context.Context, factory string, about ...string) ([]cloud.Act, error)
 	Send(ctx context.Context, factory string, a cloud.Act) error
@@ -122,6 +123,7 @@ type page struct {
 	Base    string
 	Mark    string
 	Ask     string
+	Silent  bool
 	Status  status
 	Hosts   []cloud.Host
 	Content any
@@ -340,7 +342,7 @@ func (h *Pages) toTask(other http.HandlerFunc) http.HandlerFunc {
 		}
 		path, err := h.taskOf(r.Context(), r.PathValue("factory"), schedule)
 		if err != nil {
-			h.unread(w, r, err)
+			h.unread(w, r, "item", err)
 			return
 		}
 		http.Redirect(w, r, path, http.StatusFound)
@@ -366,7 +368,11 @@ func (h *Pages) page(template string, build build) http.HandlerFunc {
 		err = k.mended(err)
 		k.closes()
 		if far := (underway{}); errors.As(err, &far) {
-			body, tag, err = h.reading(r, f, all, far, marks(false, false, true, time.Now()))
+			last := ""
+			if !seen.Reached.Made {
+				last = marks(false, false, true, time.Now())
+			}
+			body, tag, err = h.reading(r, f, all, template, far, last)
 		}
 		if err != nil {
 			h.fault(w, r, err)
@@ -376,7 +382,7 @@ func (h *Pages) page(template string, build build) http.HandlerFunc {
 	}
 }
 
-func (h *Pages) unread(w http.ResponseWriter, r *http.Request, err error) {
+func (h *Pages) unread(w http.ResponseWriter, r *http.Request, template string, err error) {
 	far := underway{}
 	if !errors.As(err, &far) {
 		h.site.Fault(w, r, err)
@@ -387,22 +393,12 @@ func (h *Pages) unread(w http.ResponseWriter, r *http.Request, err error) {
 		h.site.Fault(w, r, err)
 		return
 	}
-	body, tag, err := h.reading(r, f, all, far, "")
+	body, tag, err := h.reading(r, f, all, template, far, "")
 	if err != nil {
 		h.site.Fault(w, r, err)
 		return
 	}
 	answer(w, r, body, tag)
-}
-
-func (h *Pages) reading(r *http.Request, f Factory, factories []Factory, far underway, mark string) ([]byte, string, error) {
-	p := page{Layout: h.layout(r, f.Name), Name: f.Name, Base: Address(f.ID), Content: far, Mark: mark}
-	if h.source.Access(r.Context(), f.ID).May(engine.RightSee) {
-		p.Ask = p.Base + "changes?late=1"
-	}
-	h.heads(r, &p.Layout, f, factories)
-	body, err := render("reading", p)
-	return body, untimed(body, p.Mark), err
 }
 
 func (h *Pages) fault(w http.ResponseWriter, r *http.Request, err error) {

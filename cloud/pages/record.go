@@ -90,7 +90,7 @@ func (h *Pages) search(stories http.HandlerFunc) http.HandlerFunc {
 				return Answer{}, nil
 			})
 			if err != nil {
-				h.unread(w, r, err)
+				h.unread(w, r, "stories", err)
 				return
 			}
 			if found {

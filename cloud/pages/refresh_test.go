@@ -677,12 +677,26 @@ func unreadWorld(t *testing.T) (w *world, trouble uint64) {
 	w.create("sto_1", engine.Created{Title: "Ode"})
 	trouble, err := w.book.Raise(engine.Raising{Kind: engine.KindBlocker, Item: "sto_1", Wrong: "The shop is closed", Mends: "another shop"}, 0, keeper)
 	w.must(err)
+	w.lengthens()
+	return w, trouble
+}
+
+func (w *world) lengthens() {
 	events := w.source.events["fac_1"]
 	for len(events) < unread {
 		events = ledger.Append(events, events[len(events)-1])
 	}
 	w.source.events["fac_1"] = events
-	return w, trouble
+}
+
+func (w *world) asItIs(path string) string {
+	w.t.Helper()
+	rec := httptest.NewRecorder()
+	w.handler.ServeHTTP(rec, httptest.NewRequest("GET", path, nil))
+	if rec.Code != http.StatusOK {
+		w.t.Fatalf("%s answers %d: %s", path, rec.Code, rec.Body)
+	}
+	return rec.Body.String()
 }
 
 func (w *world) round() {
@@ -725,6 +739,14 @@ func TestThePageOfAFactoryThatIsReadCountsUpUntilThePageComes(t *testing.T) {
 		waits[i].desk = w.desk(waits[i].asked)
 		waits[i].is(waits[i].asked+" at first", readSoFar(0))
 	}
+	again := waits[0]
+	again.Run("window.left = true", nil)
+	again.Open(again.base + listed)
+	again.Wait("!window.left && window.tick")
+	if got := again.requests(); got != "page" {
+		t.Errorf("a page of a factory that is read asks for %q when it is opened", got)
+	}
+	again.is("a page that is left before it has come is not kept for the way back", "!Object.keys(sessionStorage).some(name => name.startsWith('satelle-list '))")
 	w.round()
 	w.restart()
 	for _, d := range waits {
@@ -751,6 +773,44 @@ func TestThePageOfAFactoryThatIsReadCountsUpUntilThePageComes(t *testing.T) {
 	list.requests()
 	if got := list.tick(10 * time.Minute); got != "" {
 		t.Errorf("once the page has come and nobody uses it, it asks for %q", got)
+	}
+}
+
+func TestAPageThatMetADamagedStateComesByItself(t *testing.T) {
+	t.Parallel()
+	for _, o := range []struct {
+		rights      []string
+		path, comes string
+	}{
+		{[]string{engine.RightSee}, home, "document.querySelector('#s-sto_1')"},
+		{[]string{engine.RightFollow}, home, "document.querySelector('#main').innerText.includes('Ode to rain')"},
+		{[]string{engine.RightSee, engine.RightManage}, home + "github", "document.querySelector('#main').innerText.includes('Choose an installation at GitHub')"},
+	} {
+		w := filled(t)
+		w.page(home)
+		w.source.rights, w.source.github = o.rights, &cloud.GitHubLink{}
+		w.source.held.mu.Lock()
+		_, err := w.source.held.conn.Exec(t.Context(), "UPDATE cloud.state_items SET body = '\\x00' WHERE factory = $1", w.source.held.of["fac_1"])
+		w.source.held.mu.Unlock()
+		w.must(err)
+		w.restart()
+		d := w.desk(o.path)
+		d.is(fmt.Sprintf("%s with the rights %q met the damage", o.path, o.rights), "document.querySelector('[data-reading]')")
+		w.makes()
+		d.Run("void tick(10000)", nil)
+		d.Wait("!document.querySelector('[data-reading]') && " + o.comes)
+	}
+}
+
+func TestWithoutScriptsThePageThatIsReadLoadsItselfAgain(t *testing.T) {
+	t.Parallel()
+	w, _ := unreadWorld(t)
+	for right, menu := range map[string]int{engine.RightSee: 1, engine.RightFollow: 0} {
+		w.source.rights = []string{right}
+		_, page := w.browse(home)
+		if !strings.Contains(page.Body, again) || !strings.Contains(words(page.Body), fmt.Sprintf("So far 0 of the %d events", unread)) || strings.Count(page.Body, `<nav class="views"`) != menu {
+			t.Errorf("with the right %s and without scripts the page is\n%s", right, page.Body)
+		}
 	}
 }
 

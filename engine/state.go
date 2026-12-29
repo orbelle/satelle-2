@@ -625,6 +625,11 @@ func Fold(events []ledger.Event) (Applied, State, error) {
 	return Replay(events, func(ledger.Event, State) error { return nil })
 }
 
+func AppliedAt(e ledger.Event) (Applied, error) {
+	a := newFolder().applied
+	return a, with(e, a.puts)
+}
+
 func Replay(events []ledger.Event, each func(ledger.Event, State) error) (Applied, State, error) {
 	f := newFolder()
 	for _, e := range events {

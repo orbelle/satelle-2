@@ -599,8 +599,8 @@ func TestAStateThatIsMissingDamagedOrOfAnotherFormIsMadeAgainByOneCopy(t *testin
 					if path == "/f/" {
 						continue
 					}
-					if body := c.page(i, path); !strings.Contains(body, isRead) || !strings.Contains(body, none) {
-						t.Errorf("copy %d answers %s without the line that the factory is being read, and how far:\n%s", i, path, body)
+					if body := c.page(i, path); !strings.Contains(body, isRead) || !strings.Contains(body, none) || strings.Count(body, "<div data-reading>") != 1 {
+						t.Errorf("copy %d answers %s without one skeleton and the line that the factory is being read, and how far:\n%s", i, path, body)
 					}
 				}
 				if tile := tileOf(c.page(i, "/f/")); !strings.Contains(tile, isRead) {
