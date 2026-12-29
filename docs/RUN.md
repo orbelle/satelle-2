@@ -3949,8 +3949,7 @@ These tests measure what [a machine calls](#when-a-machine-calls-the-server):
 | `TestAHundredAndTwentyMachinesAreAnsweredInTimeInAFactoryWithTwentyThousandStories` | how long a call takes with 120 machines |
 
 ```sh
-go test -tags perf -count=1 -timeout 60m -v -run 'TestWhatTheCalls|TestWorkBeginsNoLater|TestAQuietConnection' ./host
-go test -tags perf -count=1 -timeout 60m -v -run 'TestTheFirstPageTakesNoLonger' ./cloud/web
+go test -tags perf -p 1 -count=1 -timeout 60m -v -run 'TestWhatTheCalls|TestWorkBeginsNoLater|TestAQuietConnection|TestTheFirstPageTakesNoLonger' ./...
 ```
 
 ## Checking a revision with make check

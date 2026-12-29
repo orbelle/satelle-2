@@ -253,9 +253,10 @@ func TestWhatTheCallsOfTwentyMachinesCost(t *testing.T) {
 	for _, kind := range kinds {
 		less, more := found[kind][few], found[kind][many]
 		to := func(less, more float64) float64 { return more + (more-less)*(wanted-many)/(many-few) }
-		prime, others, statements := to(less.prime, more.prime), more.others, to(less.statements, more.statements)
-		t.Logf("%d machines %s this story, calculated: in a minute the prime calls %.1f times and each other %.1f times, %.1f calls a second in all, and the server runs %.0f statements, %.1f for each machine",
-			wanted, kind, prime, others, (prime+others*(wanted-1))/60, statements, statements/wanted)
+		calls := to(less.prime+less.others*(few-1), more.prime+more.others*(many-1))
+		statements := to(less.statements, more.statements)
+		t.Logf("%d machines %s this story, calculated: %.1f calls a second in all, %.1f in a minute for each machine, and the server runs %.0f statements in a minute, %.1f for each machine",
+			wanted, kind, calls/60, calls/wanted, statements, statements/wanted)
 	}
 	before, after := found["at work before"][many], found["at work after"][many]
 	if after.others >= before.others || after.statements >= before.statements {

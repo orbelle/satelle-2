@@ -520,7 +520,9 @@ func TestANewProgramKnowsAtOnceWhatItsHostHas(t *testing.T) {
 						a.atWork(id)
 					}
 				}
-				m.until("its check passes", func() bool { return m.checkNow().State == cloud.CheckPassed })
+				m.until("its check passes and it has the secret", func() bool {
+					return m.checkNow().State == cloud.CheckPassed && slices.Contains(m.able.offer(nil).Has, secretOf("ONE"))
+				})
 				before := m.able.offer(nil)
 				asked := read(t, filepath.Dir(m.Root), "asked")
 				load, err := json.Marshal(cloud.Load{Number: 1, Most: 1, Why: "it is so"})
