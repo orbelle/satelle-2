@@ -137,15 +137,31 @@ func TestTimePassesForNoMachineWhileTheLockOfTheFactoryIsHeld(t *testing.T) {
 		defer passed.Store(true)
 		s.passes(time.Minute)
 	})
-	testutil.Until(t, 10*time.Millisecond, "the time passes or waits for the lock", func() bool {
-		var waits bool
-		must(t, holder.QueryRow(t.Context(), "SELECT EXISTS (SELECT FROM pg_stat_activity WHERE usename = current_user AND pg_backend_pid() = ANY(pg_blocking_pids(pid)))").Scan(&waits))
-		return waits || passed.Load()
-	}, nil)
+	waits := func() {
+		t.Helper()
+		testutil.Until(t, 10*time.Millisecond, "the time passes or waits for the holder", func() bool {
+			_, err := holder.Exec(t.Context(), "SELECT pg_stat_clear_snapshot()")
+			must(t, err)
+			var waits bool
+			must(t, holder.QueryRow(t.Context(), "SELECT EXISTS (SELECT FROM pg_stat_activity WHERE usename = current_user AND pg_backend_pid() = ANY(pg_blocking_pids(pid)))").Scan(&waits))
+			return waits || passed.Load()
+		}, nil)
+	}
+	waits()
+	_, err = holder.Exec(t.Context(), "BEGIN")
+	must(t, err)
 	if now, _ := hosts(); passed.Load() || now != before {
 		t.Errorf("the time passed while the lock was held: %s\nbefore: %s", now, before)
 	}
 	_, err = holder.Exec(t.Context(), "SELECT pg_advisory_unlock_all()")
+	must(t, err)
+	waits()
+	var free bool
+	must(t, holder.QueryRow(t.Context(), "SELECT pg_try_advisory_lock(id) FROM cloud.factories WHERE name = 'trial'").Scan(&free))
+	if free || passed.Load() {
+		t.Error("the rows of the machines are changed without the lock")
+	}
+	_, err = holder.Exec(t.Context(), "COMMIT")
 	must(t, err)
 	passing.Wait()
 	_, after := hosts()
