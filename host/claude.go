@@ -114,7 +114,33 @@ func claudeAllow(data []byte, list []string) ([]byte, error) {
 	return made.Bytes(), err
 }
 
-const briefHook = `{"type":"command","command":"satelle brief","timeout":30}`
+const (
+	briefHook     = `{"type":"command","command":"satelle brief","timeout":30}`
+	beforeCommand = "PreToolUse"
+	runsCommands  = "Bash|Monitor"
+)
+
+func claudeOwns(asks string) string {
+	command, _ := json.Marshal(asks + " || exit 1")
+	return `{"type":"command","command":` + string(command) + `,"timeout":30}`
+}
+
+func (h hook) group() json.RawMessage {
+	if h.matcher == "" {
+		return json.RawMessage(`{"hooks":[` + h.handler + `]}`)
+	}
+	matcher, _ := json.Marshal(h.matcher)
+	return json.RawMessage(`{"matcher":` + string(matcher) + `,"hooks":[` + h.handler + `]}`)
+}
+
+func (h hook) matches(group []jsonField) bool {
+	at := slices.IndexFunc(group, func(f jsonField) bool { return f.name == "matcher" })
+	if at < 0 || h.matcher == "" {
+		return at < 0 && h.matcher == ""
+	}
+	matcher, _ := json.Marshal(h.matcher)
+	return sameJSON(group[at].value, matcher)
+}
 
 var claudeOldCall = regexp.MustCompile(`"\$p" (hook(?:-v2)?) (claude) (\w+)`)
 
@@ -127,15 +153,14 @@ func claudeCall(command string) (words []string, ours bool) {
 	return callOf(command)
 }
 
-func claudeHooks(value []byte, brief string, known func([]string) bool) ([]byte, []Hook, error) {
+func claudeHooks(value []byte, wanted hook, known func([]string) bool) ([]byte, []Hook, error) {
 	events, err := fieldsOf(value)
 	if err != nil {
 		return nil, nil, err
 	}
 	var now []jsonField
 	var taken []Hook
-	adds := json.RawMessage(`{"hooks":[` + briefHook + `]}`)
-	briefed, added := brief == "", false
+	there, added := wanted.event == "", false
 	for _, event := range events {
 		var groups, kept []json.RawMessage
 		if err := json.Unmarshal(event.value, &groups); err != nil {
@@ -146,7 +171,7 @@ func claudeHooks(value []byte, brief string, known func([]string) bool) ([]byte,
 			if err != nil {
 				return nil, nil, fmt.Errorf("%s: %w", event.name, err)
 			}
-			always := !slices.ContainsFunc(parts, func(f jsonField) bool { return f.name == "matcher" })
+			fits := event.name == wanted.event && wanted.matches(parts)
 			at := slices.IndexFunc(parts, func(f jsonField) bool { return f.name == "hooks" })
 			var handlers, stay []json.RawMessage
 			if at < 0 || json.Unmarshal(parts[at].value, &handlers) != nil {
@@ -160,10 +185,11 @@ func claudeHooks(value []byte, brief string, known func([]string) bool) ([]byte,
 				words, ours := claudeCall(does.Command)
 				ours = ours && does.Type == "command"
 				replaced := ours && !known(words)
-				if ours && brief == event.name && slices.Equal(words, []string{"brief"}) {
-					replaced = briefed || !always || !sameJSON(handler, []byte(briefHook))
-					briefed = briefed || !replaced
+				is := fits && sameJSON(handler, []byte(wanted.handler))
+				if ours && event.name == wanted.event && len(wanted.calls) != 0 && slices.Equal(words, wanted.calls) {
+					replaced = there || !is
 				}
+				there = there || is && !replaced
 				if replaced {
 					taken = append(taken, Hook{event.name, strings.Join(append([]string{"satelle"}, words...), " ")})
 				} else {
@@ -178,16 +204,16 @@ func claudeHooks(value []byte, brief string, known func([]string) bool) ([]byte,
 				kept = append(kept, group)
 			}
 		}
-		if event.name == brief && !briefed {
-			kept = append(kept, adds)
-			briefed, added = true, true
+		if event.name == wanted.event && !there {
+			kept = append(kept, wanted.group())
+			there, added = true, true
 		}
 		if len(kept) != 0 || len(groups) == 0 {
 			now = append(now, jsonField{event.name, arrayOf(kept)})
 		}
 	}
-	if !briefed {
-		now = append(now, jsonField{brief, arrayOf([]json.RawMessage{adds})})
+	if !there {
+		now = append(now, jsonField{wanted.event, arrayOf([]json.RawMessage{wanted.group()})})
 		added = true
 	}
 	if !added && len(taken) == 0 {
@@ -223,7 +249,9 @@ var claude = adapter{
 	},
 	hooks: &hooks{
 		file:   ".claude/settings.json",
-		event:  "SessionStart",
+		dir:    "CLAUDE_PROJECT_DIR",
+		brief:  hook{event: "SessionStart", handler: briefHook, calls: []string{"brief"}},
+		owns:   hook{event: beforeCommand, matcher: runsCommands, handler: claudeOwns("satelle " + ChangesCommand)},
 		change: claudeHooks,
 	},
 	args: func(s session) []string {
@@ -246,6 +274,9 @@ var claude = adapter{
 			for _, begins := range slices.Concat(s.reads, s.notes) {
 				rules = append(rules, "Bash("+begins+"*)")
 			}
+		} else if s.asks != "" {
+			before := hook{matcher: runsCommands, handler: claudeOwns(s.asks)}
+			args = append(args, "--settings", `{"hooks":{"`+beforeCommand+`":[`+string(before.group())+`]}}`)
 		}
 		if len(rules) != 0 {
 			args = append(append(args, "--allowedTools"), rules...)

@@ -28,6 +28,8 @@ func TestEachProgramIsStartedWithThesePermissions(t *testing.T) {
 	judges := reads
 	judges.reads = []string{"/opt/satelle story show ", "/opt/satelle log "}
 	judges.notes = []string{"/opt/satelle finding new found ", "/opt/satelle finding new unchecked "}
+	asks := works
+	asks.asks = "/opt/satelle may-change press release print"
 	finding := func(allowed, denied, folders string) string {
 		program, err := os.Executable()
 		must(t, err)
@@ -61,6 +63,11 @@ func TestEachProgramIsStartedWithThesePermissions(t *testing.T) {
 			"--json-schema", verdictSchema, "--tools", "Read,Glob,Grep,Bash", "--add-dir", "/facts", "--add-dir", "/came/with",
 			"--settings", `{"hooks":{"PreToolUse":[{"hooks":[{"command":"/opt/satelle may-run /opt/satelle || exit 2","onFailure":"block","type":"command"}],"matcher":"Bash"}]}}`,
 			"--allowedTools", "Bash(/opt/satelle story show *)", "Bash(/opt/satelle log *)", "Bash(/opt/satelle finding new found *)", "Bash(/opt/satelle finding new unchecked *)"}},
+		{"claude", asks, []string{"--print", "--session-id", "ID", "--model", "MODEL", "--effort", "LEVEL", "--output-format", "stream-json", "--verbose",
+			"--permission-mode", "auto", "--permission-prompts", "none", "--setting-sources", "", "--strict-mcp-config", "--disable-slash-commands",
+			"--json-schema", verdictSchema, "--tools", "Read,Glob,Grep,Edit,Write,Bash",
+			"--settings", `{"hooks":{"PreToolUse":[{"matcher":"Bash|Monitor","hooks":[{"type":"command","command":"/opt/satelle may-change press release print || exit 1","timeout":30}]}]}}`,
+			"--allowedTools", "Edit(/src/**)", "Edit(/docs)", "Edit(/docs/**)", "Bash(step-build)", "Bash(step-build *)"}},
 		{"grok", works, []string{"--cwd", "/work", "--session-id", "ID", "--model", "MODEL", "--reasoning-effort", "LEVEL", "--output-format", "streaming-messages-json",
 			"--permission-mode", "auto", "--no-subagents", "--no-memory", "--no-plan", "--disable-web-search", "--verbatim",
 			"--tools", "read_file,grep,list_dir,search_replace,write,run_terminal_cmd", "--deny", "MCPTool",

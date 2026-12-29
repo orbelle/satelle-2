@@ -586,6 +586,9 @@ func (f *Factory) session(ctx context.Context, a engine.Action) (_ setting, _ Ag
 		made.commands = append(made.commands, scriptIn(s.substrate, name))
 		called = append(called, calledAs(name))
 	}
+	if made.asks, err = f.asksOwner(ctx, s, a); err != nil {
+		return s, agent, made, err
+	}
 	if a.Kind == engine.KindCold {
 		reads := false
 		f.Book.View(func(applied engine.Applied, _ engine.State) {

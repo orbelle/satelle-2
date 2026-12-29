@@ -4,6 +4,7 @@ A factory's substrate is the `.satelle` folder of its repository:
 
     .satelle/satelle.toml      the machine, the repositories, the people and the secrets
     .satelle/machines.toml     the machines: how many stories each takes at most, what it is called, and what it can run
+    .satelle/owns.toml         which repository owns which command
     .satelle/agents.toml       the agents
     .satelle/tools.toml        the tools that every machine needs
     .satelle/workflows/*.toml  the workflows, gates, principles, queues and rules, in as many files as wanted
@@ -590,6 +591,43 @@ machine_type = "dedicated"
   two: keep the file, and take the table out.
 - A program from before this file does not see it, and says nothing about it: it gives its machine
   no alias. So update every machine first, and add the file after that.
+
+## owns.toml
+
+Which repository owns which command. An agent on `claude` is refused a command that another repository owns, before it
+runs. The file may be left out, and then nothing is refused. Each table `[[owns]]` is an entry:
+
+| Key | What it says |
+|---|---|
+| `repositories` | One or more repositories of `satelle.toml` that own the commands. |
+| `commands` | One or more commands by which what they own is changed, each a program or script with its first words, as in `press print`. |
+| `reads` | The commands that only read, which everybody may run, written in the same way. |
+| `steps` | A table from a workflow to its steps, as in `{ release = ["print"] }`: only there may the agent of an item of these repositories run the commands. Without it, it may at each step. |
+
+```toml
+[[owns]]
+repositories = ["press"]
+commands = ["press", "plates.sh go"]
+reads = ["press show"]
+steps = { release = ["print"] }
+```
+
+- **Which agent may run them.** Only the agent of a step whose item is of a repository of the entry, at one of its `steps`.
+  A session that a person opened may not, where it has the hook: see
+  [Keep a session from what another repository owns](RUN.md#keep-a-session-from-what-another-repository-owns). The agent
+  of a step needs nothing installed.
+- **Which entry decides.** The longest command of the file whose words begin the call. In the example `press show` runs, and
+  every other call of `press` is refused. A command that no entry names runs.
+- **List a program whole**, with the commands of it that read. With only `press print` listed, `press --fast print` is
+  not seen, since an option stands between the words.
+- The folder of a program does not count, neither here nor in the call: `plates.sh go` is also `./tools/plates.sh go`.
+- `satelle check` and `satelle apply` refuse an unknown key, a repository, workflow or step that is not there, an entry
+  without a repository or a command, an empty text, `steps` without a workflow or a workflow without a step, and a command
+  that the file lists twice.
+- The applied file counts, and not the one in the checkout. An agent that was started before the first apply of the file
+  is not asked.
+- A program from before this file does not see it, and refuses nothing. So update every machine first, and add the file
+  after that.
 
 ## agents.toml
 

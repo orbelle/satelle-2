@@ -231,7 +231,7 @@ var usage = `satelle COMMAND
                                     line of JSON; --follow goes on with a line for each change, until it is ended;
                                     --wait ends with the first change, or once TIME is over, such as 90s or 15m
   query --parts                     the parts that a question can name, and the fields of each
-` + briefUsage() + automodeUsage() + `  doctor                            check everything, and change nothing
+` + briefUsage() + ownsUsage() + automodeUsage() + `  doctor                            check everything, and change nothing
   help, -h, --help                  list the commands
   update                            put the newest release in the place of this program, and keep the one before
                                     beside it; a serve that runs goes on as the new one, and so does what it runs;
@@ -331,6 +331,9 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	if name == host.JudgesCommand && len(args) == 1 {
 		return host.MayRun(os.Stdin, args[0])
 	}
+	if name == host.ChangesCommand && (len(args) == 0 || len(args) == 3) {
+		return host.MayChange(ctx, os.Stdin, out, args)
+	}
 	if name == host.GivesGit {
 		return host.GitCredential(ctx, args, os.Stdin, out)
 	}
@@ -413,7 +416,7 @@ func heard(ctx context.Context, name string, args []string) (done func()) {
 func resolved(name string, args []string) (string, []string) {
 	does := strings.Join(args, " ")
 	switch {
-	case does == installAutomode && slices.Contains(host.Automodes(), name), does == installBrief && slices.Contains(host.Briefed(), name):
+	case does == installAutomode && slices.Contains(host.Automodes(), name), (does == installBrief || does == installOwns) && slices.Contains(host.Briefed(), name):
 		return does, []string{name}
 	case slices.Contains(groups, name) && len(args) != 0:
 		return name + " " + args[0], args[1:]
@@ -429,7 +432,7 @@ func known(words []string) bool {
 	_, first := anywhere[name]
 	_, second := outside[name]
 	_, third := commands[name]
-	return first || second || third || name == host.FindsFiles || name == host.JudgesCommand || name == host.GivesGit
+	return first || second || third || name == host.FindsFiles || name == host.JudgesCommand || name == host.ChangesCommand || name == host.GivesGit
 }
 
 func opener(name string, args []string) *host.Opener {
@@ -507,6 +510,7 @@ var outside = map[string]func(call, string) error{
 	"service run":     call.serviceRun,
 	"brief":           call.brief,
 	installBrief:      call.installBrief,
+	installOwns:       call.installOwns,
 }
 
 var onlyRead = []string{"story ls", "story show", "status", "log", "attachment"}
