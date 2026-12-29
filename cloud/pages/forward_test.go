@@ -224,7 +224,7 @@ func TestThePagesShowWhatTheWholeLedgerGives(t *testing.T) {
 		if len(shown) < 100 {
 			t.Fatalf("only %d pages were opened", len(shown))
 		}
-		var written map[string]string
+		written := w.itemsWritten()
 		for _, way := range []struct {
 			step int
 			anew bool
@@ -244,6 +244,11 @@ func TestThePagesShowWhatTheWholeLedgerGives(t *testing.T) {
 			}
 			compares := func(what string, whole, got map[string]string) {
 				t.Helper()
+				for at := range got {
+					if _, there := whole[at]; !there {
+						t.Errorf("worked in %d by %d, there is a %s %s, and none from the whole ledger", step, step, what, at)
+					}
+				}
 				for at, want := range whole {
 					if got[at] != want {
 						i := 0
@@ -257,11 +262,7 @@ func TestThePagesShowWhatTheWholeLedgerGives(t *testing.T) {
 			}
 			compares("page", shown, opened(other))
 			compares("answer", answered, other.everyAnswer())
-			if rows := other.itemsWritten(); way.anew {
-				compares("row of", written, rows)
-			} else {
-				written = rows
-			}
+			compares("row of", written, other.itemsWritten())
 		}
 		time.Sleep(time.Hour)
 	})
