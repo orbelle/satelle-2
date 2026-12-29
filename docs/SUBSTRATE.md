@@ -589,7 +589,7 @@ machine_type = "dedicated"
 | `agents.NAME.effort` | The thinking level: `low`, `medium`, `high`, `xhigh` or `max` for `claude` and `grok`, and also `none` for `agy`. Without it the level is `medium`, for every agent. It is always passed to the program, so a setting of the person or of the program does not count. A fallback has its own level. `satelle check` and `satelle apply` refuse a model whose name ends in a level of its program: instead of `model = "gemini-helium-high"` write `model = "gemini-helium"` with `effort = "high"`. A model that takes no level is shown as failing, with what its program said. A Satelle from before this key cannot read an `agents.toml` that has it, so set it once every machine runs a release that knows it. |
 | `agents.NAME.family` | The family of that model, which `other_family` compares. |
 | `agents.NAME.limit` | How long one session may take. |
-| `agents.NAME.fallback` | The agent that takes over while the account of this one is at a usage or token limit. It also takes over on a machine where this agent is not signed in or not installed and the fallback works, for the work of that machine alone: where this agent works, it does its work itself. Such a machine passes its check. It has no fallback itself. A gate with `other_family` does not use one of a family that did the work. |
+| `agents.NAME.fallback` | The agent that takes over while the account of this one is at a usage or token limit. It also takes over on a machine where this agent is not signed in or not installed and the fallback works, for the work of that machine alone: where this agent works, it does its work itself. Such a machine gets work of this agent only while no machine where the agent itself works may take it and has a free place, see "Which machine a step goes to". It passes its check. It has no fallback itself. A gate with `other_family` does not use one of a family that did the work. |
 | `agents.NAME.again` | How long after a limit for which the program names no time the agent is asked again. Without it, as long as `limit`. |
 | `agents.NAME.check` | How long after its last check `serve` asks the agent a short question again. A session that did its work counts as a check. Without it the agent is asked again 6 hours after a result, and 15 minutes after a failure. Each agent is also asked when `serve` starts. An agent at its limit is not asked before the limit ends. A result counts as current for twice the time to the next question and one `limit`; after that the agent is shown as not checked lately. |
 | `agents.NAME.at_once` | How many of its sessions run at once. Without it there is no limit but the machine's. |
@@ -766,7 +766,7 @@ A gate is one of `command`, `review` with `agents`, `person`, or `ask` with `ans
 | `gates.NAME.limit` | How long the gate may take, counted from when it was asked. After that it could not be done. |
 | `gates.NAME.agent_wait` | The same for each agent of the gate by itself: how long it may be waited for in all, in one stay at the step, while it is at its limit. After that it could not judge, which is no failure. The gate of a route counts anew for each move that is asked for. Where the step has `agent_wait` too, the one that ends first counts. Only for a gate with `agents`. |
 | `gates.NAME.secrets` | The secrets its scripts are given. |
-| `gates.NAME.apart` | With `true`, the gate is marked to run apart: it goes to a machine that runs no other marked gate of the same step and item, while one that may take it has a free place. `false` is the same as leaving it out. Not for a gate with `person`, nor for the one that `look.gate` names. See "Gates that run apart". A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
+| `gates.NAME.apart` | With `true`, the gate is marked to run apart: it goes to a machine that runs no other marked gate of the same step and item, while one that may take it has a free place. For a gate with `review`, a machine where the agent itself works goes before that. `false` is the same as leaving it out. Not for a gate with `person`, nor for the one that `look.gate` names. See "Gates that run apart". A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `gates.NAME.carry` | A pass stands for a later revision that makes the same change. |
 | `gates.NAME.carry_paths` | With `true`, a yes stands for a later revision of the same item in which the files that `when.paths` matches are changed in the same way, whatever else has changed. Only for a gate with `person` and `when.paths`. See "When a yes stands for a later revision". A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `gates.NAME.when.category` | The gate is skipped, on the record, unless the item has this category. |
@@ -1063,7 +1063,15 @@ gate lists, and do not refuse it.
 
 ### Which machine a step goes to
 
-The `machine_type` of the machines gives the order, see "How many items a machine takes". A new step or gate goes to a
+A step or gate of an agent goes first to a machine where that agent itself works, while one that may take it has a free
+place. This comes before the whole order below: it holds also when a machine where only the `fallback` of the agent would do
+the work is `dedicated`, holds the item or has more free places. When no machine where the agent itself works may take the
+work and has a free place, one where the fallback works gets it at once. A machine that still leaves the workflow to others
+may not take the work until its time has passed, so the fallback does not wait for it. While the agent is at its limit,
+this question is not asked.
+
+Among the machines where the agent itself works, among those where only its fallback does, and for work without an agent,
+the `machine_type` gives the order, see "How many items a machine takes". A new step or gate goes to a
 `dedicated` machine while one that may take it has a free place, by its `max_stories` and its load. When none has, a
 `balanced` machine gets it at once. Among machines of one type, the one with the most free places gets it. So the machines
 that are there for stories are filled before the one that you sit at.
@@ -1076,7 +1084,8 @@ that are there for stories are filled before the one that you sit at.
   script starts is `balanced`, unless the script gives it `SATELLE_MACHINE_TYPE=dedicated`.
 - A new commit has to be at the git remote before another machine can work on it. While it is being sent and a dedicated
   machine has a free place for the work, the work waits for that. If it cannot be sent, a balanced machine that has the
-  commit gets the work.
+  commit gets the work. In the same way work of an agent waits, and does not go to a fallback, while only its commit keeps
+  it from a machine of any type where the agent itself works. If the commit cannot be sent, the fallback gets the work.
 - Work that runs stays where it is. The next step or gate of an item that a balanced machine had goes to a dedicated one
   with a free place.
 - The command of a step with `no_place` needs no free place, so it goes to a dedicated machine also when that is full.
@@ -1165,7 +1174,8 @@ Here `nut.lan` gets the work of the workflows `measure` and `infra` and nothing 
   at all. A secret that it cannot read keeps only the work away that names it, and a word of `offers.scripts` that it does
   not offer only the stories whose tag of `offers.tag` names it. See
   [What a machine needs](MACHINES.md#what-a-machine-needs).
-- Among machines of one type, a gate goes first to the machine that holds its item, unless it is marked to run apart.
+- Among machines of one type, a gate goes first to the machine that holds its item, unless it is marked to run apart. For a
+  gate with `review`, a machine where its agent itself works goes before that.
   `needs`, a gate with `room` and both scripts of a gate with `ask` are gates like any other.
 - The `answer` of a gate with `ask` needs a machine that can run its workflow at each look. A person can take days to
   answer, so list such a workflow in a role that a machine which is always there has.
@@ -1300,7 +1310,12 @@ apart = true
   short gates are done sooner where the item is.
 - A machine that runs no other marked gate of the item goes before one that does, also when that one is `dedicated` or holds
   the item. Among several such machines the usual order holds.
+- For a gate with `review`, a machine where its agent itself works goes before all of this, see
+  [Which machine a step goes to](#which-machine-a-step-goes-to). So two marked gates can run on one machine where the agent
+  works, while a machine where only its `fallback` works is free.
 - While the commit is on its way to the git remote, the gate waits for such a machine only as long as that has a free place.
+  It waits also for a machine that runs another marked gate, when the agent itself works there and otherwise its fallback
+  would do the gate.
 - With too few machines several marked gates run on one, at once and without waiting for another machine. The first uses
   the place of its item, and each further one needs a free place of its own. When no machine has one, the gate waits. So on
   a single machine with `max_stories = 1` they run one after another.

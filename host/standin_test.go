@@ -2,6 +2,8 @@ package host
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -105,4 +107,137 @@ func TestWorkOfAnAgentThatIsNotSignedInGoesOnlyWhereItsFallbackMayDoIt(t *testin
 			t.Errorf("%s: on the third machine it is done by %+v, %v", name, author, err)
 		}
 	}
+}
+
+const signedOut = "cannot: Not logged in"
+
+func (w *trial) reviewedByCoder(machines string) {
+	w.t.Helper()
+	files := apartFlow(`"left", "right", "usual"`)
+	files["workflows/gates.toml"] = ""
+	for _, name := range []string{"left", "right", "usual"} {
+		files["workflows/gates.toml"] += fmt.Sprintf("[gates.%s]\nreview = \"do\"\nagents = [\"coder\"]\napart = %t\n", name, name != "usual")
+	}
+	files["skills/do.md"] = "Do it.\n"
+	files[agentsFile] = coder + "fallback = \"spare\"\nat_once = 2\n[agents.spare]\nprogram = \"claude\"\nmodel = \"spare\"\nfamily = \"two\"\nlimit = \"5m\"\n"
+	files[machinesFile] = "max_stories = 9\n" + machines
+	w.put(files)
+}
+
+func TestWorkOfAnAgentGoesFirstWhereTheAgentItselfWorks(t *testing.T) {
+	t.Parallel()
+	itself := func(o offer) offer {
+		o.Has = []string{agentOf("coder"), agentOf("spare")}
+		return o
+	}
+	without := func(fault string, o offer) offer {
+		o.Has, o.Lacks = []string{agentOf("spare")}, map[string]string{agentOf("coder"): fault}
+		return o
+	}
+	instead := func(o offer) offer { return without(signedOut, o) }
+	two, dedicated := offer{Items: 2}, offer{Items: 2, Type: engine.Dedicated}
+	none := func(*trial) {}
+	for name, c := range map[string]struct {
+		attic, barn offer
+		machines    string
+		gate        string
+		before      func(*trial)
+		want        string
+	}{
+		"beside an equal machine":                  {instead(two), itself(two), "", "usual", none, "host 3"},
+		"beside one where it is not installed":     {without("cannot: claude is not installed on this machine", two), itself(two), "", "usual", none, "host 3"},
+		"beside a dedicated machine":               {itself(two), instead(dedicated), "", "usual", none, "host 2"},
+		"beside a machine with more free places":   {itself(two), instead(offer{Items: 9}), "", "usual", none, "host 2"},
+		"beside the machine that holds the item":   {itself(two), instead(two), "", "usual", func(w *trial) { w.beginGate("sto_1", "left", "host 3") }, "host 2"},
+		"beside one without another marked gate":   {itself(two), instead(two), "", "right", func(w *trial) { w.beginGate("sto_1", "left", "host 2") }, "host 2"},
+		"with the agent's machine at its number":   {itself(offer{Items: 1}), instead(two), "", "usual", func(w *trial) { w.beginGate("sto_2", "left", "host 2") }, "host 3"},
+		"with the agent's machine past its load":   {itself(offer{Items: 2, Full: "the load is past its limit"}), instead(two), "", "usual", none, "host 3"},
+		"with all sessions of the agent open":      {itself(offer{Items: 9}), instead(two), "", "usual", func(w *trial) { w.beginGate("sto_2", "left", "host 2"); w.beginGate("sto_2", "right", "host 2") }, "host 3"},
+		"with the agent's machine leaving it":      {itself(two), instead(two), "[machines.attic]\nleaves = { small = \"1h\" }\n", "usual", none, "host 3"},
+		"with the agent on a dedicated one too":    {itself(two), itself(dedicated), "", "usual", none, "host 3"},
+		"with the agent where there is more room":  {itself(two), itself(offer{Items: 9}), "", "usual", none, "host 3"},
+		"with only the fallback, one is dedicated": {instead(two), instead(dedicated), "", "usual", none, "host 3"},
+		"with only the fallback, one has room":     {instead(two), instead(offer{Items: 9}), "", "usual", none, "host 3"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newSmall(t)
+			w.reviewedByCoder(c.machines)
+			w.able.found[agentOf("coder")] = finding{until: time.Now().Add(time.Hour), fault: "cannot: it crashed here"}
+			w.withRevision("sto_1")
+			w.withRevision("sto_2")
+			w.joinedBy(map[string]offer{"attic": c.attic, "barn": c.barn})
+			c.before(w)
+			w.goes("a gate", w.gate("sto_1", c.gate), c.want, "")
+			if c.gate == "usual" {
+				step := engine.Action{Item: "sto_1", Workflow: "small", Step: "first", Kind: engine.KindAgent, Agent: "coder", Revision: engine.Revision{ID: "r1"}}
+				w.goes("a step", step, c.want, "")
+			}
+		})
+	}
+	t.Run("with the agent at its limit", func(t *testing.T) {
+		t.Parallel()
+		w := newSmall(t)
+		w.reviewedByCoder("")
+		w.able.found[agentOf("spare")] = finding{until: time.Now().Add(time.Hour), fault: "cannot: it crashed here"}
+		w.withRevision("sto_1")
+		w.joinedBy(map[string]offer{"attic": itself(two), "barn": instead(dedicated)})
+		a := w.gate("sto_1", "usual")
+		w.goes("before the limit it", a, "host 2", "")
+		limit := engine.Limit{Account: engine.Account{Agent: "coder", Program: "claude", Model: "coder"}, Until: time.Now().Add(time.Hour)}
+		w.Book.View(func(_ engine.Applied, state engine.State) { state.Limits[limit.Account] = limit })
+		who, err := w.author(t.Context(), a)
+		must(t, err)
+		a.Agent = who.Agent
+		w.goes("at the limit it", a, "host 3", "")
+	})
+}
+
+func TestWorkOfAnAgentWaitsForItsCommitBeforeAFallbackDoesIt(t *testing.T) {
+	t.Parallel()
+	begin := func(t *testing.T, places int) (w *trial, bare string) {
+		w = newSmall(t)
+		w.reviewedByCoder("")
+		bare = filepath.Join(t.TempDir(), "child.git")
+		git(t, w.child, "clone", "--quiet", "--bare", w.child, bare)
+		git(t, w.child, "remote", "add", "origin", bare)
+		w.story("sto_1", "child")
+		must(t, w.Book.Revise("sto_1", w.revision("sto_1"), ann))
+		w.holdsAll(agentOf("spare"))
+		w.able.found[agentOf("coder")] = finding{until: time.Now().Add(time.Hour), fault: signedOut}
+		w.joinedBy(map[string]offer{"attic": {Items: places, Has: []string{agentOf("coder")}}})
+		return w, bare
+	}
+	share := func(w *trial) { w.shareWork(t.Context(), func(string) {}, func(do func()) { do() }) }
+	const way = "is not at the git remote yet"
+	t.Run("sent", func(t *testing.T) {
+		t.Parallel()
+		w, _ := begin(t, 1)
+		w.goes("before the push it", w.gate("sto_1", "usual"), "", way)
+		share(w)
+		w.goes("after the push it", w.gate("sto_1", "usual"), "host 2", "")
+	})
+	t.Run("not sent", func(t *testing.T) {
+		t.Parallel()
+		w, bare := begin(t, 1)
+		must(t, os.Rename(bare, bare+".gone"))
+		w.goes("before the push it", w.gate("sto_1", "usual"), "", way)
+		share(w)
+		w.goes("after the push has failed it", w.gate("sto_1", "usual"), "host 1", "")
+	})
+	t.Run("beside another marked gate", func(t *testing.T) {
+		t.Parallel()
+		w, _ := begin(t, 2)
+		w.beginGate("sto_1", "left", "host 2")
+		w.goes("before the push it", w.gate("sto_1", "right"), "", way)
+		share(w)
+		w.goes("after the push it", w.gate("sto_1", "right"), "host 2", "")
+	})
+	t.Run("no free place", func(t *testing.T) {
+		t.Parallel()
+		w, _ := begin(t, 1)
+		w.withRevision("sto_2")
+		w.beginGate("sto_2", "left", "host 2")
+		w.goes("with the other machine full it", w.gate("sto_1", "usual"), "host 1", "")
+	})
 }
