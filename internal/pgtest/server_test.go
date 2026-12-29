@@ -100,6 +100,45 @@ func TestTwoRunsAtOnceLeaveEachOtherAlone(t *testing.T) {
 	}
 }
 
+func TestOnlyATestInsideOneThatHasRoomSharesItsRoom(t *testing.T) {
+	t.Parallel()
+	s := Shared(t)
+	database, err := s.Name()
+	must(t, err)
+	t.Cleanup(func() {
+		if err := s.Remove(context.Background(), database); err != nil {
+			t.Error(err)
+		}
+	})
+	must(t, s.Make(t.Context(), "CREATE DATABASE "+database))
+	run := opened(t, on(t, s.Address, database))
+	run.Places = 2
+	takes := func(test string) *place {
+		t.Helper()
+		p, err := run.take(t.Context(), test)
+		must(t, err)
+		return p
+	}
+	one, two := takes("TestA/one"), takes("TestA/two")
+	if one == nil || two == nil || one == two {
+		t.Fatalf("two tests side by side have the places %v and %v", one, two)
+	}
+	if p := takes("TestA/one/inside"); p != one {
+		t.Errorf("a test inside another has the place %v, not %v", p, one)
+	}
+	if p := takes("TestA/onemore"); p != nil {
+		t.Errorf("with no place left a test gets %v", p)
+	}
+	must(t, run.leave(t.Context(), one))
+	if p := takes("TestB"); p != nil {
+		t.Errorf("a place that is still used is given to another test: %v", p)
+	}
+	must(t, run.leave(t.Context(), one))
+	if p := takes("TestB"); p == nil || p.number != one.number {
+		t.Errorf("a place that was given back is not given to the next test: %v", p)
+	}
+}
+
 func TestRunsThatRemoveTheSameLeftoversAtOnceAllStart(t *testing.T) {
 	t.Parallel()
 	s := Shared(t)

@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -21,6 +22,10 @@ const (
 	prefix     = "satelle_test_"
 	connecting = 10 * time.Second
 	removing   = 30 * time.Second
+
+	PlaceClass = 0x706c6163
+
+	connectionsOfATest = 16
 )
 
 var (
@@ -31,10 +36,17 @@ var (
 
 type Server struct {
 	Address string
+	Places  int
 
 	run  string
 	mu   sync.Mutex
 	conn *pgx.Conn
+	held []*place
+}
+
+type place struct {
+	test          string
+	number, users int
 }
 
 func Open(ctx context.Context, address string) (*Server, error) {
@@ -79,6 +91,11 @@ func (s *Server) begin(ctx context.Context) error {
 	if used {
 		return errInUse
 	}
+	var room int
+	if err := s.conn.QueryRow(ctx, "SELECT current_setting('max_connections')::int - current_setting('superuser_reserved_connections')::int").Scan(&room); err != nil {
+		return fmt.Errorf("reading how many connections the Postgres server allows: %w", err)
+	}
+	s.Places = max(1, room/connectionsOfATest)
 	key, err := strconv.ParseUint(s.run, 16, 64)
 	if err != nil {
 		return err
@@ -87,6 +104,62 @@ func (s *Server) begin(ctx context.Context) error {
 		return err
 	}
 	return s.clear(ctx, func(_, run string, live []string) bool { return !slices.Contains(live, run) })
+}
+
+func (s *Server) Place(t testing.TB) {
+	t.Helper()
+	var p *place
+	for {
+		var err error
+		if p, err = s.take(context.Background(), t.Name()); err != nil {
+			t.Fatalf("waiting for room on the Postgres server: %v", err)
+		}
+		if p != nil {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Cleanup(func() {
+		if err := s.leave(context.Background(), p); err != nil {
+			t.Errorf("giving back the room on the Postgres server: %v", err)
+		}
+	})
+}
+
+func (s *Server) take(ctx context.Context, test string) (*place, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	own := []int{}
+	for _, p := range s.held {
+		if test == p.test || strings.HasPrefix(test, p.test+"/") {
+			p.users++
+			return p, nil
+		}
+		own = append(own, p.number)
+	}
+	var number int
+	err := s.conn.QueryRow(ctx, "SELECT n FROM generate_series(1, $1::int) n WHERE n <> ALL ($2::int[]) AND pg_try_advisory_lock($3::int, n) LIMIT 1",
+		s.Places, own, PlaceClass).Scan(&number)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	p := &place{test: test, number: number, users: 1}
+	s.held = append(s.held, p)
+	return p, nil
+}
+
+func (s *Server) leave(ctx context.Context, p *place) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if p.users--; p.users > 0 {
+		return nil
+	}
+	s.held = slices.DeleteFunc(s.held, func(other *place) bool { return other == p })
+	_, err := s.conn.Exec(ctx, "SELECT pg_advisory_unlock($1::int, $2::int)", PlaceClass, p.number)
+	return err
 }
 
 func (s *Server) Name() (string, error) {

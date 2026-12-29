@@ -32,6 +32,7 @@ type whole struct {
 }
 
 func (*whole) Helper()             {}
+func (*whole) Name() string        { return "TestMain" }
 func (w *whole) Cleanup(do func()) { w.last = append(w.last, do) }
 func (*whole) Context() context.Context {
 	return context.Background()

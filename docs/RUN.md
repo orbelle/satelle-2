@@ -3927,7 +3927,10 @@ What the limits of the server rest on:
     pooler that shares sessions;
   - Postgres 17, as in the container;
   - a login that is a superuser;
-  - room for the connections of the tests. The container allows 400.
+  - room for the connections of the tests: at least 100. The container allows
+    400. The tests of all runs on one server share its connections, and a test
+    waits while there is no room for its database. So a server with fewer
+    connections makes a run slower.
 
   **It is never the database of a server in use, nor any database on that
   server.** A database that holds the tables of a Satelle server is refused

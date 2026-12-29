@@ -85,6 +85,7 @@ func Exec(t testing.TB, address string, statements ...string) {
 func Empty(t testing.TB) Database {
 	t.Helper()
 	server := pgtest.Shared(t)
+	server.Place(t)
 	name, err := server.Name()
 	must(t, err)
 	d := Database{ServerRole: name + "_server", HubRole: name + "_hub"}
