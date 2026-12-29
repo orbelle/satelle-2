@@ -42,6 +42,7 @@ func aLife(t *testing.T) (applied ledger.Event, waits, works []ledger.Event) {
 	must(t, err)
 	set, err := engine.Load("../pages/testdata/factory")
 	must(t, err)
+	set.People = map[string][]string{"ann": {"patron"}}
 	_, err = book.Apply(set, owner)
 	must(t, err)
 	must(t, book.Create("sto_1", engine.Created{Title: "A sonnet", Text: "Fourteen lines.", Revision: engine.Revision{ID: "rev"}}, owner))
@@ -213,16 +214,38 @@ func TestAnEventWritesOnlyTheLiveRowsItTouches(t *testing.T) {
 			t.Fatalf("%d of %d stories have a row", n, stories)
 		}
 		rows.take()
-		wrote := []string{}
-		for _, story := range []int{0, stories - 1} {
-			events = tags(t, events, story, "red")
-			_, err = hub.Add(t.Context(), who, "trial", 0, events[len(events)-1:])
-			must(t, err)
-			wrote = append(wrote, fmt.Sprint(rows.take()))
+		kept := &heldLedger{events}
+		book, err := engine.Open(kept, "nut", func() time.Time { return lifeFrom.Add(time.Minute) })
+		must(t, err)
+		atWork, waiting := named(0), named(stories-1)
+		must(t, book.Describe(atWork, "", []string{"mood:wet"}, owner))
+		due, err := book.Due()
+		must(t, err)
+		i := slices.IndexFunc(due, func(a engine.Action) bool { return a.Item == waiting && a.Kind == engine.KindCommand })
+		if i < 0 {
+			t.Fatalf("no command of %s is due", waiting)
 		}
-		said := strings.Join(wrote, ", ")
-		if want := fmt.Sprint(map[string]int64{"live": 1, "live_items": 1}); said != want+", "+want {
-			t.Errorf("with %d stories the events wrote %s", stories, said)
+		satelle := engine.Actor{Name: "satelle", Kind: ledger.KindSatelle}
+		must(t, book.Do(due[i], satelle, "nut"))
+		must(t, book.Finish(due[i].Answer(engine.Passed, ""), satelle))
+		question, err := book.Ask(waiting, engine.Call{Kind: engine.CallDecide, Title: "Which end?", Reason: "Both rhyme.", Options: []engine.Option{{Title: "The sad one", Follows: "It rains.", Recommended: true}, {Title: "The glad one", Follows: "It clears."}}}, engine.Actor{Name: "quill", Kind: ledger.KindAgent, Roles: []string{engine.Orchestrator}})
+		must(t, err)
+		must(t, book.Reply(question, "1", "", owner))
+		must(t, book.Move(waiting, "binned", "", "It does not rhyme.", owner))
+		said, does := "", map[string]bool{}
+		for _, e := range kept.events[len(events):] {
+			_, err = hub.Add(t.Context(), who, "trial", 0, []ledger.Event{e})
+			must(t, err)
+			wrote := rows.take()
+			if wrote["live"] != 1 || wrote["live_items"] != 1 {
+				t.Errorf("with %d stories %s wrote %v", stories, e.Operation, wrote)
+			}
+			said, does[e.Operation] = fmt.Sprintf("%s%s %v\n", said, e.Operation, wrote), true
+		}
+		for _, operation := range []string{engine.OpStarted, engine.OpFinished, engine.OpAsked, engine.OpReplied, engine.OpMoved} {
+			if !does[operation] {
+				t.Errorf("there was no %s among\n%s", operation, said)
+			}
 		}
 		if before == "" {
 			before = said
@@ -339,6 +362,12 @@ func TestAnEventThatCannotBeWorkedInStopsItsStoryAlone(t *testing.T) {
 	}
 	if all, err := s.server.Unfilled(t.Context()); err != nil || len(all) != 0 {
 		t.Errorf("the other program would try once more: %v %v", all, err)
+	}
+	_, err = s.hub.Add(t.Context(), who, "trial", 0, tags(t, events, 2, "late")[len(events):])
+	must(t, err)
+	is("after an event that the first program stored", 2, []string{"pink", "white", "black", "late"}, 0)
+	if all, err := s.server.Unfilled(t.Context()); err != nil || len(all) != 0 {
+		t.Errorf("the other program would try again after each event that the first one stores: %v %v", all, err)
 	}
 }
 

@@ -152,7 +152,8 @@ with each release, after the server.
   their state over connections that set `enable_seqscan` when they begin, which PgBouncer refuses unless its `ignore_startup_parameters` names it.
 - It keeps no data on its machine and can run as several copies. The state that the pages show is kept in the
   database, in the table `cloud.states` and the tables `cloud.state_*`: how each item stands, the applied workflows and the
-  numbers of the menu and the list of factories. It is derived from the ledger, so it needs no backup.
+  numbers of the menu and the list of factories. The list of stories is read from [the live rows](#the-live-rows). Both are
+  derived from the ledger, so they need no backup.
 - `satelle-server` brings the state forward by itself, within about a second of a new event, also for a factory that nobody
   opens, and before it shows a page of that factory. Each event is worked in once, by one copy for all. For a page a copy
   reads what the page shows, and it holds nothing of the factory afterwards.
@@ -171,7 +172,8 @@ with each release, after the server.
 - The state before is deleted when the new state of its factory is ready, it has not changed for a day and the new form has
   been in use for a day. The table `cloud.forms` describes each form, so that a release can read the state of another.
 - An event that cannot be worked in is still taken from its machine. The pages of its factory then show the state before
-  it, and say that they are behind, since which event and why. A program of another version tries it again.
+  it, and say that they are behind, since which event and why. A program of another version tries it again. The list of
+  stories goes on with all other stories. What it says of itself and what it says of the menu beside it are two sentences.
 - When somebody opens an item, the server reads from the database the at most 100
   events that the page shows, by their numbers, and those that they name, such as the
   question of an answer. No event of an item that has nothing to do with it is read.
@@ -243,6 +245,60 @@ with each release, after the server.
   older one does not judge the rights of members. Update it as well before a factory allows
   [keys for work without a confirmation](RUN.md#keys-for-work-without-a-confirmation): an older one does not note that
   it saw a machine of such a key, and does not refuse a key that has ended.
+
+## The live rows
+
+The list of stories, and the answer to an AI client that asks for it, are read from live rows: tables of columns and `jsonb` that
+Postgres filters, searches and counts, a page of at most 100 stories at a time. [Live rows](LIVE.md) says why, and which
+pages follow. The other pages, and the menu beside the list, still show the state in `cloud.states`.
+
+| Table | One row for | What it holds |
+|---|---|---|
+| `cloud.live` | a factory | the last event that is worked in, the version of the workflows, what the rules need of the factory as a whole, and since when the rows are filled |
+| `cloud.live_items` | a story or task | what the list shows, filters and searches, in columns, and in `state` what the rules need besides |
+| `cloud.live_revisions` | a revision of a story | its base, its change and its paths. The patch is in the ledger |
+| `cloud.live_schedules` | a schedule | how it stands |
+| `cloud.live_sets` | an applied version of the workflows | its source, the event that has it, and the steps that the list draws |
+
+**When they are written.** In the transaction that stores the event, by the program that stores it: `satelle-hub`, or
+`satelle-server` for a machine that was not told of a hub. Only the rows that the event touches are written. When the transaction
+does not commit, neither the event nor its rows are there. The login of the hub may read, add and change live rows, and not
+delete them.
+
+**The first filling.** A factory that is there before the release that brings the tables is filled once, by `satelle-server` in the
+background, from the state in `cloud.states`. The ledger is not replayed. Until that is done the list is shown from that state, as
+before. A filling that was cut off begins again by itself. A new factory has its rows from its first event. No later release makes the
+rows again.
+
+**While copies of the release before run.** They store events without rows. The next event that a copy of this release stores,
+or the next load of the list, works them in first, up to 500 of them. When more are missing, the list says from
+which event on it is behind, and `satelle-server` works in the rest in the background.
+
+**An event that cannot be worked in** is stored all the same. It stops the one story that it is about: `stopped` has the number
+of the event, `fault` why, and `program` the version that tried. The list shows that story as it was before, and says since which event
+it is behind. All other stories go on. When the event is about no story, or its story has no row, the three columns of
+`cloud.live` say so. A `satelle-server` of another version tries again and empties them when it succeeds. To find what is stopped:
+
+```sql
+SELECT factory, id, stopped, program, fault FROM cloud.live_items WHERE stopped IS NOT NULL
+UNION ALL SELECT factory, '', stopped, program, fault FROM cloud.live WHERE stopped IS NOT NULL;
+```
+
+**How a column is added.**
+
+1. A new version at the end of `Schema` in `cloud/store/schema.go` adds the column. It may be null and has no default, so Postgres
+   does not write the table anew, and the release before goes on writing rows without it.
+2. The function that writes the row writes the column as well. Each row has in `written_by` the version of the schema that its writer
+   knew. A row with a lower number may lack the column, also when it was filled before and a copy of the release before has written it since.
+3. `satelle-server` fills the rows with a lower number in the background, in small batches under the lock of the factory, from the row
+   itself or from the events of that one story, and never by a replay of the ledger. The release that adds the first such column
+   brings this filler.
+4. Until a row is filled, the list works the value out for that row, or shows it as it did before.
+5. A column goes in a release after the one that stopped using it.
+
+What only the rules need has no column: it is a key in `state`, by the name of the field in Go. A program changes only the keys that it
+knows and leaves all others, so a new key needs no version of the schema. The name of a key is never changed, and never gets
+another meaning. A new key is added instead.
 
 ## How the services do
 

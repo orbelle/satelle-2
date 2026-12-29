@@ -86,6 +86,7 @@ type liveRows struct {
 	sets    *liveSets
 	read    map[string]bool
 	ready   map[string]engine.LiveItem
+	halter  string
 	broke   error
 }
 
@@ -131,11 +132,12 @@ func (r *liveRows) which(which string, args ...any) (all []engine.LiveItem, err 
 	return all, r.breaks(r.tx.SendBatch(r.ctx, b).Close())
 }
 
-func (r *liveRows) begins(ids []string, found *[]engine.LiveItem) (head engine.LiveHead, filled bool, program string, err error) {
+func (r *liveRows) begins(ids []string, found *[]engine.LiveItem) (head engine.LiveHead, filled bool, err error) {
+	r.halter = ""
 	b := &pgx.Batch{}
 	b.Queue(readsLive, r.factory).QueryRow(func(row pgx.Row) error {
 		var state []byte
-		err := row.Scan(&head.Sequence, &head.Hash, &head.At, &head.Version, &head.Places, &head.Placed, &head.Worked, &head.Crowd, &state, &filled, &head.Stopped, &head.Fault, &program)
+		err := row.Scan(&head.Sequence, &head.Hash, &head.At, &head.Version, &head.Places, &head.Placed, &head.Worked, &head.Crowd, &state, &filled, &head.Stopped, &head.Fault, &r.halter)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
@@ -147,7 +149,7 @@ func (r *liveRows) begins(ids []string, found *[]engine.LiveItem) (head engine.L
 	}
 	b.Queue(marksLive)
 	if err = r.breaks(r.tx.SendBatch(r.ctx, b).Close()); err != nil {
-		return head, filled, program, err
+		return head, filled, err
 	}
 	r.read, r.ready = map[string]bool{}, map[string]engine.LiveItem{}
 	for _, id := range ids {
@@ -156,7 +158,7 @@ func (r *liveRows) begins(ids []string, found *[]engine.LiveItem) (head engine.L
 	for _, it := range *found {
 		r.ready[it.ID] = it
 	}
-	return head, filled, program, nil
+	return head, filled, nil
 }
 
 func (r *liveRows) Items(ids []string) (all []engine.LiveItem, err error) {
@@ -256,22 +258,22 @@ func AlertKey(service, mark string, notice bool) string {
 	return fmt.Sprintf("%t %q %s", notice, mark, service)
 }
 
-func putsChange(factory int64, c engine.LiveChange, program string, filled bool) *pgx.Batch {
+func putsChange(factory int64, c engine.LiveChange, program, halter string, filled bool) *pgx.Batch {
 	b := &pgx.Batch{}
-	by := func(stopped uint64, fault string) (*int64, *string, *string) {
+	by := func(stopped uint64, fault, program string) (*int64, *string, *string) {
 		if stopped == 0 {
 			return nil, nil, nil
 		}
 		fault = text(fault)
 		return number(stopped), &fault, &program
 	}
-	stopped, fault, stopper := by(c.Stopped, c.Fault)
+	stopped, fault, stopper := by(c.Stopped, c.Fault, halter)
 	b.Queue(putsLive, factory, int64(c.Sequence), c.Hash, c.At, text(c.Version), c.Places, c.Placed, int64(c.Worked), int64(c.Crowd), string(c.State), len(Schema), stopped, fault, stopper, filled)
 	for _, set := range c.Sets {
 		b.Queue(putsSet, factory, text(set.Version), int64(set.Event), text(set.Source), string(set.Looks))
 	}
 	for _, it := range c.Items {
-		stopped, fault, stopper := by(it.Stopped, it.Fault)
+		stopped, fault, stopper := by(it.Stopped, it.Fault, program)
 		schedule, alert, people := "", "", []string{}
 		if it.Run != nil && !it.Run.Ended.IsZero() {
 			schedule = it.Run.Schedule
@@ -342,7 +344,11 @@ func (w *liveWriter) works(head engine.LiveHead, again bool, do func(l *engine.L
 	if err != nil {
 		return fails(err)
 	}
-	b := putsChange(w.factory, c, w.program, w.filled)
+	halter := w.program
+	if !again && c.Stopped == head.Stopped {
+		halter = w.halter
+	}
+	b := putsChange(w.factory, c, w.program, halter, w.filled)
 	b.Queue(marksLive)
 	if err := w.tx.SendBatch(w.ctx, b).Close(); refuses(err) {
 		return refusal{err}
@@ -359,7 +365,7 @@ func (w *liveWriter) back() error {
 
 func (w *liveWriter) next(again bool, e ledger.Event, do func(l *engine.Live) error) error {
 	var found []engine.LiveItem
-	head, _, _, err := w.begins([]string{e.Subject}, &found)
+	head, _, err := w.begins([]string{e.Subject}, &found)
 	if err != nil {
 		return err
 	}
@@ -438,12 +444,12 @@ func (f *factory) live(ctx context.Context, fresh []ledger.Event) error {
 
 func (w *liveWriter) takes(fresh []ledger.Event, filling bool) (more bool, err error) {
 	var found []engine.LiveItem
-	head, filled, by, err := w.begins(subjects(fresh), &found)
+	head, filled, err := w.begins(subjects(fresh), &found)
 	if err != nil {
 		return false, err
 	}
 	joins := head.Hash == "" && len(fresh) != 0 && fresh[0].Sequence == 1
-	if !filled && !joins && !filling || halted(head, by, w.program) {
+	if !filled && !joins && !filling || halted(head, w.halter, w.program) {
 		return false, nil
 	}
 	w.filled = joins
@@ -581,7 +587,7 @@ func (s *Server) Mend(ctx context.Context, factory int64) (more bool, err error)
 
 func (w *liveWriter) again() error {
 	var found []engine.LiveItem
-	head, _, by, err := w.begins(nil, &found)
+	head, _, err := w.begins(nil, &found)
 	if err != nil {
 		return err
 	}
@@ -593,7 +599,7 @@ func (w *liveWriter) again() error {
 	for _, it := range broken {
 		from[it.ID] = it.Stopped
 	}
-	if head.Stopped != 0 && by != w.program {
+	if head.Stopped != 0 && w.halter != w.program {
 		l, err := engine.ResumeLive(head, w)
 		if err != nil {
 			return cmp.Or(w.broke, nil)
@@ -647,7 +653,7 @@ func (s *Server) Fill(ctx context.Context, factory int64, head engine.LiveChange
 					return err
 				}
 			}
-			return w.tx.SendBatch(ctx, putsChange(factory, head, w.program, false)).Close()
+			return w.tx.SendBatch(ctx, putsChange(factory, head, w.program, w.program, false)).Close()
 		})
 		if err != nil {
 			return err
@@ -656,7 +662,7 @@ func (s *Server) Fill(ctx context.Context, factory int64, head engine.LiveChange
 			c.LiveHead = head.LiveHead
 			c.State = json.RawMessage("{}")
 			return s.underLock(ctx, factory, func(w *liveWriter) error {
-				return w.tx.SendBatch(ctx, putsChange(factory, c, w.program, false)).Close()
+				return w.tx.SendBatch(ctx, putsChange(factory, c, w.program, w.program, false)).Close()
 			})
 		}); err != nil {
 			return err
