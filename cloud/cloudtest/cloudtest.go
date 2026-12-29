@@ -2,8 +2,9 @@ package cloudtest
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
-	_ "embed"
+	"embed"
 	"encoding/json"
 	"errors"
 	"io"
@@ -119,6 +120,21 @@ func Before(t testing.TB) Database {
 	return d
 }
 
+//go:embed *.sql.gz
+var states embed.FS
+
+func StateOf(t testing.TB, address, version string) {
+	t.Helper()
+	file, err := states.Open(version + ".sql.gz")
+	must(t, err)
+	defer file.Close()
+	unpacked, err := gzip.NewReader(file)
+	must(t, err)
+	statements, err := io.ReadAll(unpacked)
+	must(t, err)
+	Exec(t, address, string(statements))
+}
+
 func Hold(t testing.TB, address string, factory int64, events []ledger.Event) {
 	t.Helper()
 	conn := Connect(t, address)
@@ -180,6 +196,7 @@ type Stage struct {
 
 	Form   string
 	Still  bool
+	Round  func() (more bool)
 	Settle func()
 	Stop   func()
 	Issuer *oidctest.Issuer
@@ -256,14 +273,16 @@ func (s *Stage) StartServer(owner Person, hub string) *httptest.Server {
 	}
 	site := web.New(c, &oidc.RP{Issuer: s.Issuer.URL, ClientID: s.Issuer.ClientID, ClientSecret: s.Issuer.ClientSecret}, at, held, machine.New(at, hosts, c.Contents))
 	works.Go(func() { site.Run(running) })
+	s.Round = func() bool {
+		s.t.Helper()
+		more, err := site.Round(s.t.Context())
+		must(s.t, err)
+		return more
+	}
+	round := s.Round
 	s.Settle = func() {
 		s.t.Helper()
-		for {
-			more, err := site.Round(s.t.Context())
-			must(s.t, err)
-			if !more {
-				return
-			}
+		for round() {
 		}
 	}
 	server.Config.Handler = at.Report.Watch(site)

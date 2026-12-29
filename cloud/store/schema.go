@@ -2,8 +2,10 @@ package store
 
 import (
 	"context"
+	"embed"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -677,7 +679,28 @@ CREATE TABLE cloud.copy_lines (
 	PRIMARY KEY (name, copy, at, n),
 	FOREIGN KEY (name, copy) REFERENCES cloud.copies ON DELETE CASCADE
 );
-`}, {Lowest: 2, Rights: contentRights}}
+`}, {Lowest: 2, Rights: contentRights}, {Lowest: 2, Rights: contentRights, Tables: `
+CREATE TABLE cloud.forms (
+	form text PRIMARY KEY,
+	layout text NOT NULL,
+	since timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+` + formsOf("1-8f9ac5e8370d7291", "1-07d280ffec38753e", "1-db212948e100c5cc", "1-682eebb1f98dd3bd")}}
+
+//go:embed forms/*.json
+var forms embed.FS
+
+func formsOf(names ...string) string {
+	var all strings.Builder
+	for _, name := range names {
+		layout, err := forms.ReadFile("forms/" + name + ".json")
+		if err != nil {
+			panic(err)
+		}
+		all.WriteString("INSERT INTO cloud.forms (form, layout) VALUES ('" + name + "', '" + strings.ReplaceAll(string(layout), "'", "''") + "');\n")
+	}
+	return all.String()
+}
 
 type plain string
 

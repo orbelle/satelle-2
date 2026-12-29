@@ -12,6 +12,7 @@ import (
 	"math"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -45,10 +46,11 @@ func hash(secret string) []byte {
 }
 
 type Server struct {
-	pool   *pgxpool.Pool
-	states *pgxpool.Pool
-	owner  Owner
-	turns  turns
+	pool    *pgxpool.Pool
+	states  *pgxpool.Pool
+	owner   Owner
+	turns   turns
+	layouts sync.Map
 }
 
 var _ cloud.Reader = (*Server)(nil)

@@ -23,6 +23,7 @@ import (
 	"github.com/orbelle/satelle/v2/cloud/pages"
 	kept "github.com/orbelle/satelle/v2/cloud/store"
 	"github.com/orbelle/satelle/v2/internal/pgtest"
+	flat "github.com/orbelle/satelle/v2/internal/whole"
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
@@ -271,6 +272,10 @@ func (s *source) CrewOf(context.Context, int64) (kept.Access, error) { return ke
 
 func (s *source) Count(ctx context.Context, factory int64, form string, sequence uint64, digest string, numbers []byte) error {
 	return s.held.server.Count(ctx, factory, form, sequence, digest, numbers)
+}
+
+func (s *source) KeepForm(ctx context.Context, form string, layout *flat.Layout) error {
+	return s.held.server.KeepForm(ctx, form, layout)
 }
 
 func (s *source) DropStates(context.Context, string, time.Duration) error { return nil }

@@ -25,7 +25,10 @@ type Stock interface {
 	Shelf
 	Small(ids []string) ([]ShelfRow, error)
 	Ended(since time.Time) ([]ShelfRow, error)
+	Read(data []byte, into any) error
 }
+
+func Shelved() []any { return []any{rest{}, shade{}, Item{}, (*Set)(nil)} }
 
 type ShelfRow struct {
 	ID    string
@@ -117,10 +120,10 @@ func Restore(store Store, shelf Shelf, host string, now func() time.Time) (*Book
 
 func Resume(store Store, stock Stock, host string, now func() time.Time) (*Book, error) {
 	f := newFolder()
-	f.shelf, f.small, f.shades = stock, map[string]bool{}, map[string]bool{}
+	f.read, f.shelf, f.small, f.shades = stock.Read, stock, map[string]bool{}, map[string]bool{}
 	if sequence, _ := stock.Head(); sequence != 0 {
 		var err error
-		if f, err = unshelve(stock); err != nil {
+		if f, err = unshelve(stock, stock.Read); err != nil {
 			return nil, err
 		}
 	}
@@ -149,7 +152,7 @@ func (b *Book) load() error {
 	if b.shelf == nil || b.f.shelf != nil {
 		return nil
 	}
-	f, err := unshelve(b.shelf)
+	f, err := unshelve(b.shelf, whole.Read)
 	if err == nil {
 		err = f.shelved()
 	}
@@ -188,19 +191,19 @@ func (b *Book) soundly(do func()) error {
 	return nil
 }
 
-func unshelve(shelf Shelf) (*folder, error) {
+func unshelve(shelf Shelf, read func(data []byte, into any) error) (*folder, error) {
 	data, err := shelf.Rest()
 	if err != nil {
 		return nil, err
 	}
 	var r rest
-	if err := whole.Read(data, &r); err != nil {
+	if err := read(data, &r); err != nil {
 		return nil, err
 	}
 	f := newFolder()
 	r.State.Items, r.State.Ran, r.State.landings = f.state.Items, f.state.Ran, f.state.landings
 	r.Applied.Sets = f.applied.Sets
-	f.applied, f.state, f.at, f.places, f.shelf = r.Applied, r.State, r.At, r.Places, shelf
+	f.applied, f.state, f.at, f.places, f.shelf, f.read = r.Applied, r.State, r.At, r.Places, shelf, read
 	f.small, f.shades = map[string]bool{}, map[string]bool{}
 	f.head.Sequence, f.head.Hash = shelf.Head()
 	for _, id := range r.Called {
@@ -261,11 +264,11 @@ func (f *folder) puts(rows []ShelfRow) error {
 		}
 		it, stub := &Item{}, shade{}
 		if row.Small {
-			if err := whole.Read(row.Data, &stub); err != nil {
+			if err := f.read(row.Data, &stub); err != nil {
 				return err
 			}
 			it, f.small[row.ID] = &stub.Item, true
-		} else if err := whole.Read(row.Data, it); err != nil {
+		} else if err := f.read(row.Data, it); err != nil {
 			return err
 		}
 		f.state.Items[row.ID] = it
@@ -404,7 +407,7 @@ func (f *folder) fetch(version string) {
 	data, err := f.shelf.Set(version)
 	var set *Set
 	if err == nil {
-		err = whole.Read(data, &set)
+		err = f.read(data, &set)
 	}
 	if err != nil {
 		f.fault = err
@@ -439,7 +442,7 @@ func (f *folder) item(id string) *Item {
 	data, err := f.shelf.Item(id)
 	var all Item
 	if err == nil {
-		err = whole.Read(data, &all)
+		err = f.read(data, &all)
 	}
 	if err != nil {
 		f.fault = err
@@ -482,7 +485,7 @@ func (b *Book) brief() (*folder, error) {
 	if b.short != nil {
 		return b.short, nil
 	}
-	f, err := unshelve(b.shelf)
+	f, err := unshelve(b.shelf, whole.Read)
 	for _, e := range b.later {
 		if err == nil {
 			err = f.unfit(f.ruled(e))

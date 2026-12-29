@@ -12,7 +12,6 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud/store"
 	"github.com/orbelle/satelle/v2/engine"
-	flat "github.com/orbelle/satelle/v2/internal/whole"
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
@@ -249,7 +248,7 @@ func (k *kept) checked(all map[string]*record, since time.Time) {
 	var ids []string
 	for _, r := range rows {
 		s := &side{}
-		k.fails(flat.Read(r.Side, s))
+		k.fails(k.stock.Read(r.Side, s))
 		for _, c := range s.proven {
 			if by.Judges(c.step, c.gate) && c.at.After(since) {
 				id, _ := by.Names(c.text)
