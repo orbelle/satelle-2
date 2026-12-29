@@ -19,7 +19,7 @@ type speaker struct {
 	name string
 }
 
-type hearing struct {
+type noticeLine struct {
 	mu    sync.Mutex
 	to    speaker
 	ends  context.CancelFunc
@@ -27,58 +27,58 @@ type hearing struct {
 	woken chan struct{}
 }
 
-func (h *hearing) goes(at client.SignIn, name string) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
+func (l *noticeLine) goes(at client.SignIn, name string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
 	to := speaker{at, name}
-	if h.to == to {
+	if l.to == to {
 		return
 	}
-	h.to, h.open = to, false
-	if h.ends != nil {
-		h.ends()
+	l.to, l.open = to, false
+	if l.ends != nil {
+		l.ends()
 	}
 }
 
-func (h *hearing) begins(ctx context.Context) (context.Context, speaker) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if h.ends != nil {
-		h.ends()
+func (l *noticeLine) begins(ctx context.Context) (context.Context, speaker) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.ends != nil {
+		l.ends()
 	}
-	ctx, h.ends = context.WithCancel(ctx)
-	return ctx, h.to
+	ctx, l.ends = context.WithCancel(ctx)
+	return ctx, l.to
 }
 
-func (h *hearing) opens(ctx context.Context) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	h.open = ctx.Err() == nil
+func (l *noticeLine) opens(ctx context.Context) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.open = ctx.Err() == nil
 }
 
-func (h *hearing) lost() {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	h.open = false
+func (l *noticeLine) lost() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.open = false
 }
 
-func (h *hearing) listens() bool {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	return h.open
+func (l *noticeLine) listens() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.open
 }
 
-func (h *hearing) wakes() {
+func (l *noticeLine) wakes() {
 	select {
-	case h.woken <- struct{}{}:
+	case l.woken <- struct{}{}:
 	default:
 	}
 }
 
-func (h *hearing) keeps(whole context.Context, connect func(ctx context.Context, to speaker, opened func())) {
+func (l *noticeLine) keeps(whole context.Context, connect func(ctx context.Context, to speaker, opened func())) {
 	pause := leastPause
 	for whole.Err() == nil {
-		ctx, to := h.begins(whole)
+		ctx, to := l.begins(whole)
 		if to == (speaker{}) {
 			<-ctx.Done()
 			continue
@@ -86,9 +86,9 @@ func (h *hearing) keeps(whole context.Context, connect func(ctx context.Context,
 		var since time.Time
 		connect(ctx, to, func() {
 			since = time.Now()
-			h.opens(ctx)
+			l.opens(ctx)
 		})
-		h.lost()
+		l.lost()
 		if !since.IsZero() && time.Since(since) >= mostPause {
 			pause = leastPause
 		}

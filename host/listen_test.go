@@ -417,7 +417,7 @@ func TestTheTriesForALostConnectionGrowToAMinuteAndComeApart(t *testing.T) {
 		var loops sync.WaitGroup
 		defer loops.Wait()
 		defer stop()
-		all, tries := make([]hearing, machines), make([][]time.Time, machines)
+		all, tries := make([]noticeLine, machines), make([][]time.Time, machines)
 		for i := range all {
 			all[i].goes(client.SignIn{Hub: "https://example.com", Token: "token"}, "trial")
 			loops.Go(func() {
