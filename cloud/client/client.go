@@ -1,6 +1,7 @@
 package client
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -9,17 +10,22 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"net/url"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
-const asking = 5 * time.Second
+const (
+	asking = 5 * time.Second
+	mute   = 45 * time.Second
+)
 
 var web = &http.Client{Transport: transport(), Timeout: time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
@@ -262,6 +268,37 @@ func (s SignIn) Events(ctx context.Context, factory string, after uint64) (event
 func (s SignIn) Beat(ctx context.Context, factory string, b cloud.Beat) (n cloud.Naming, err error) {
 	err = s.hub(ctx, http.MethodPost, cloud.PrimePath, of(factory), b, &n)
 	return n, err
+}
+
+func (s SignIn) Listen(ctx context.Context, factory string, opened, told func()) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	silent := time.AfterFunc(mute, cancel)
+	defer silent.Stop()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.Hub+cloud.NoticesPath+"?"+of(factory).Encode(), nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Accept", "text/event-stream")
+	req.Header.Set("Authorization", "Bearer "+s.Token)
+	stays := http.Client{Transport: web.Transport, CheckRedirect: web.CheckRedirect}
+	resp, err := stays.Do(req)
+	if err != nil {
+		return fmt.Errorf("%s gives no notices: %w", s.Hub, err)
+	}
+	defer resp.Body.Close()
+	if kind, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type")); resp.StatusCode != http.StatusOK || kind != "text/event-stream" {
+		return fmt.Errorf("%s gives no notices: %s", s.Hub, resp.Status)
+	}
+	opened()
+	lines := bufio.NewScanner(resp.Body)
+	for lines.Scan() {
+		silent.Reset(mute)
+		if strings.HasPrefix(lines.Text(), "data:") {
+			told()
+		}
+	}
+	return lines.Err()
 }
 
 func (s SignIn) Hosts(ctx context.Context, factory string) (hosts []cloud.Host, err error) {

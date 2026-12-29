@@ -448,6 +448,22 @@ func TestAStepWhoseLeaseEndsIsGivenOutAgainAndTheLateResultIsRefused(t *testing.
 	}
 }
 
+func TestAMachineBeginsNoWorkUnderALeaseThatHasRunOut(t *testing.T) {
+	t.Parallel()
+	h := newAhead(t)
+	h.begin("host 1")
+	begun := h.Book.Begun(func(engine.Action) bool { return true })
+	l := cloud.Lease{ID: 7, Event: begun[0].Event(), Host: 1}
+	t.Cleanup(h.share.stop)
+	for _, left := range []int64{-1, 0, 1000} {
+		l.Milliseconds = left
+		must(t, h.Factory.take(t.Context(), []cloud.Lease{l}))
+		if began := h.share.carries(l.Event); began != (left > 0) {
+			t.Errorf("with %d milliseconds left on its lease the work is begun: %v", left, began)
+		}
+	}
+}
+
 const leaves = "leave $stage/left-$SATELLE_ITEM-$SATELLE_ATTEMPT\n" + hold
 
 const parks = "[steps.parked]\npark = true\n[[route]]\nfrom = [\"*\"]\nto = \"parked\"\n"
@@ -1891,7 +1907,7 @@ func TestARefusalOnAnotherHostReachesTheLedgerOnce(t *testing.T) {
 		return n
 	}
 	b.until("the ledger holds it, and the file is gone", func() bool { return noted() == 1 && files() == 0 })
-	time.Sleep(brisk)
+	time.Sleep(again + every)
 	if noted() != 1 {
 		t.Errorf("it is noted %d times", noted())
 	}

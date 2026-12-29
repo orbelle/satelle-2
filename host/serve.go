@@ -159,6 +159,7 @@ func (f *Factory) serveAs(ctx context.Context, program, version string, tell fun
 	tidying, done := context.WithCancel(ctx)
 	var beside sync.WaitGroup
 	beside.Go(func() { f.deliver(tidying, tell) })
+	beside.Go(func() { f.listen(tidying) })
 	beside.Go(func() { f.watch(tidying, tell) })
 	f.keepingPlaces(tell)(tidying)
 	for _, r := range append(f.rounds(program, tell, beside.Go), round{every, func(context.Context) { f.tellRemade(log, tell) }}) {
