@@ -300,6 +300,7 @@ func TestAPageWithAKeyOrAnInvitationIsNotKept(t *testing.T) {
 	d.Run("document.querySelector('#link').innerText", &secret)
 	d.open(home + "stories")
 	d.is("only the stories are kept", keptHere+" === 'satelle-page "+listed+"'")
+	d.is("only the stories are kept for the way back", "Object.keys(sessionStorage).filter(name => name.startsWith('satelle-list ')).join() === 'satelle-list "+listed+"?'")
 	d.is("the invitation is not kept", fmt.Sprintf("![...Object.values(localStorage), ...Object.values(sessionStorage)].some(text => text.includes('/invitation/') || text.includes(%q))", strings.TrimSpace(secret)))
 }
 

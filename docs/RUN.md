@@ -1317,7 +1317,8 @@ With scripts, the arrow shows a list that this tab has shown before at once, as 
 does not answer. "Shown ... ago" says how long ago the server last confirmed it. While the server does not answer, the
 list says so, and it takes in what is new by itself once the server answers. After you log out, no list that was kept is
 shown. A list that this tab has not shown, or no longer keeps because the storage of the browser is full, is loaded from
-the server, as it is without scripts. What you see while the server reads the factory is in
+the server, as it is without scripts. So are the lists of the pages Members and Slack, which the browser never keeps.
+What you see while the server reads the factory is in
 [While the factory is being read](#while-the-factory-is-being-read).
 
 | Item | What its view has |

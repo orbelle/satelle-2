@@ -637,10 +637,10 @@
     }
   }
 
-  // Keeps the page that is left when it is a list that the server confirmed.
+  // Keeps the page that is left when it is a list that the server confirmed, and that the browser may keep.
   function keep(place) {
     var bar = document.querySelector('.mail #refresh');
-    if (!bar || document.querySelector('[data-reading]') || bar.querySelector('time').parentNode.hidden || !place && document.querySelector('a.back') || !live()) {
+    if (!bar || !kind(document) || document.querySelector('[data-reading]') || bar.querySelector('time').parentNode.hidden || !place && document.querySelector('a.back') || !live()) {
       return;
     }
     var about = { form: session(document), left: Date.now(), place: place };
