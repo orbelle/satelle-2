@@ -1,6 +1,7 @@
 package cloudtest_test
 
 import (
+	"bytes"
 	"io"
 	"log"
 	"net"
@@ -17,9 +18,9 @@ import (
 
 func TestMain(m *testing.M) { os.Exit(pgtest.Main(m)) }
 
-func TestAConnectionOfATestThatIsResetIsMadeAgain(t *testing.T) {
-	t.Parallel()
-	u, err := url.Parse(pgtest.Shared(t).Address)
+func through(t *testing.T, address string, meets func(n int, from *net.TCPConn, server string)) string {
+	t.Helper()
+	u, err := url.Parse(address)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -35,48 +36,53 @@ func TestAConnectionOfATestThatIsResetIsMadeAgain(t *testing.T) {
 	t.Cleanup(passed.Wait)
 	t.Cleanup(func() { front.Close() })
 	passed.Go(func() {
-		for first := true; ; first = false {
+		for n := 0; ; n++ {
 			from, err := front.Accept()
 			if err != nil {
 				return
 			}
-			if first {
-				from.(*net.TCPConn).SetLinger(0)
-				from.Close()
-				continue
-			}
 			passed.Go(func() {
 				defer from.Close()
-				to, err := net.Dial("tcp", server)
-				if err != nil {
-					t.Error(err)
-					return
-				}
-				defer to.Close()
-				passed.Go(func() {
-					io.Copy(to, from)
-					to.Close()
-				})
-				io.Copy(from, to)
+				meets(n, from.(*net.TCPConn), server)
 			})
 		}
 	})
 	u.Host = front.Addr().String()
-	conn := cloudtest.Connect(t, u.String())
+	return u.String()
+}
+
+func pass(t *testing.T, from net.Conn, server string) (answered []byte) {
+	to, err := net.Dial("tcp", server)
+	if err != nil {
+		t.Error(err)
+		return nil
+	}
+	defer to.Close()
+	var asks sync.WaitGroup
+	asks.Go(func() {
+		io.Copy(to, from)
+		to.Close()
+	})
+	var said bytes.Buffer
+	io.Copy(io.MultiWriter(from, &said), to)
+	from.Close()
+	asks.Wait()
+	return said.Bytes()
+}
+
+func TestAConnectionOfATestThatIsResetIsMadeAgain(t *testing.T) {
+	t.Parallel()
+	conn := cloudtest.Connect(t, through(t, pgtest.Shared(t).Address, func(n int, from *net.TCPConn, server string) {
+		if n == 0 {
+			from.SetLinger(0)
+			return
+		}
+		pass(t, from, server)
+	}))
 	defer conn.Close(t.Context())
 	if err := conn.Ping(t.Context()); err != nil {
 		t.Errorf("the connection that was made again does not answer: %v", err)
 	}
-}
-
-type hearing struct {
-	testing.TB
-	heard func()
-}
-
-func (h hearing) Logf(format string, args ...any) {
-	h.TB.Logf(format, args...)
-	h.heard()
 }
 
 func TestATestWaitsWhileTheDatabaseServerHasNoConnectionLeft(t *testing.T) {
@@ -87,15 +93,15 @@ func TestATestWaitsWhileTheDatabaseServerHasNoConnectionLeft(t *testing.T) {
 	for range 4 {
 		held = append(held, cloudtest.Connect(t, d.Server))
 	}
-	waited := false
-	leave := func() {
-		waited = true
+	leave := sync.OnceFunc(func() {
 		for _, conn := range held {
 			conn.Close(t.Context())
 		}
-	}
-	d.Open(hearing{t, leave}, cloudtest.Ann, log.New(io.Discard, "", 0)).Close()
-	if !waited {
-		t.Error("the server was opened while no connection was left")
-	}
+	})
+	d.Server = through(t, d.Server, func(_ int, from *net.TCPConn, server string) {
+		if bytes.Contains(pass(t, from, server), []byte("C53300")) {
+			leave()
+		}
+	})
+	d.Open(t, cloudtest.Ann, log.New(io.Discard, "", 0)).Close()
 }

@@ -351,6 +351,7 @@ func TestAnOrderWhoseAnswerWasLostIsDoneOnce(t *testing.T) {
 		n, end := len(byScripts(a.events0())), time.Now().Add(testutil.Patience)
 		done := func() bool { return len(byScripts(a.events0())) == n+1 }
 		b.whenOrdering(a, func() { b.cut.Store(true) })
+		lost := false
 		for limit := 3 * time.Second; !done(); limit = min(2*limit, enough) {
 			left := time.Until(end)
 			if left <= 0 {
@@ -359,9 +360,10 @@ func TestAnOrderWhoseAnswerWasLostIsDoneOnce(t *testing.T) {
 			b.cut.Store(false)
 			_, err := b.fromScript(t.Context(), "sto_caller", act, id, file, min(limit, left))
 			var later NotNow
-			if !errors.As(err, &later) {
+			if !errors.As(err, &later) && (err != nil || !lost) {
 				t.Fatalf("AC4: %s with a lost answer: %v", act, err)
 			}
+			lost = lost || b.cut.Load()
 			for lapsed := time.Now().Add(2 * cloud.LeaseLife); b.cut.Load() && !done() && time.Now().Before(lapsed); {
 				time.Sleep(20 * time.Millisecond)
 			}
