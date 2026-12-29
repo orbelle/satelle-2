@@ -123,7 +123,12 @@ func (m *member) serve() {
 	ctx, cancel := context.WithCancel(context.Background())
 	var all sync.WaitGroup
 	all.Go(func() {
-		if err := m.Serve(ctx, m.line, func(s string) { m.said.Write([]byte(s + "\n")) }); err != nil {
+		if err := m.Serve(ctx, m.line, func(s string) {
+			m.said.Write([]byte(s + "\n"))
+			if m.hears != nil {
+				m.hears(s)
+			}
+		}); err != nil {
 			m.t.Errorf("serve: %v", err)
 		}
 	})
