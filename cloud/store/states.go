@@ -918,7 +918,7 @@ func (s *Server) reaches(ctx context.Context, account int64) (ids []int64, err e
 	return ids, err
 }
 
-const servingNow = "(SELECT count(*) FROM cloud.hosts h WHERE h.factory = f.id AND h.removed IS NULL AND h.serves > clock_timestamp() AND h.seen >= clock_timestamp() - %s::interval)"
+const servingNow = "SELECT count(*) FROM cloud.hosts h WHERE h.factory = f.id AND h.removed IS NULL AND h.serves > clock_timestamp() AND h.seen >= clock_timestamp() - %s::interval"
 
 type Stamp struct {
 	Factory string
@@ -933,7 +933,7 @@ func (s *Server) Stamps(ctx context.Context, account int64) ([]Stamp, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.pool.Query(ctx, "SELECT f.name, "+readyLive+", coalesce((SELECT sequence FROM cloud.events WHERE factory = f.id ORDER BY sequence DESC LIMIT 1), 0), "+digested+", "+fmt.Sprintf(servingNow, "$2")+`
+	rows, err := s.pool.Query(ctx, "SELECT f.name, "+readyLive+", coalesce((SELECT sequence FROM cloud.events WHERE factory = f.id ORDER BY sequence DESC LIMIT 1), 0), "+digested+", ("+fmt.Sprintf(servingNow, "$2")+`)
 		FROM cloud.factories f LEFT JOIN cloud.live l ON l.factory = f.id WHERE f.id = ANY($1) ORDER BY f.id`, ids, Lease)
 	if err != nil {
 		return nil, err
@@ -947,7 +947,7 @@ func (s *Server) Numbers(ctx context.Context, account int64, form string) ([]Num
 		return nil, err
 	}
 	rows, err := s.pool.Query(ctx, `SELECT f.name, s.made AND NOT s.remake, s.sequence, s.numbers,
-		`+fmt.Sprintf(servingNow, "$3")+`,
+		(`+fmt.Sprintf(servingNow, "$3")+`),
 		s.form, s.counted, CASE WHEN s.form = $2 THEN 0 ELSE (SELECT sequence FROM cloud.events WHERE factory = f.id ORDER BY sequence DESC LIMIT 1) END
 		FROM cloud.factories f LEFT JOIN cloud.states own ON own.factory = f.id AND own.form = $2
 		JOIN cloud.states s ON s.factory = f.id AND s.form = CASE WHEN own.made AND NOT own.remake AND own.numbers IS NOT NULL THEN $2
