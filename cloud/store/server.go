@@ -54,6 +54,7 @@ type Server struct {
 	owner   Owner
 	turns   turns
 	layouts sync.Map
+	held    heldRows
 }
 
 var _ cloud.Reader = (*Server)(nil)
@@ -71,7 +72,7 @@ func OpenServer(ctx context.Context, s Setup, tracer pgx.QueryTracer, log cloud.
 		pool.Close()
 		return nil, err
 	}
-	return &Server{pool: pool, states: states, owner: s.Owner}, nil
+	return &Server{pool: pool, states: states, owner: s.Owner, held: heldRows{most: heldMost}}, nil
 }
 
 func (s *Server) Close() {
