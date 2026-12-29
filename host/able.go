@@ -196,6 +196,12 @@ func (a *able) asksSince(need string) time.Time {
 	return a.from
 }
 
+func (a *able) askedAt() time.Time {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.since
+}
+
 func (a *able) sees(known map[string]bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -429,6 +435,10 @@ func (f *Factory) offerWith(ctx context.Context, aside *ofAside) json.RawMessage
 	o.Short, o.Type, o.MaxStories, o.CanRun, o.Missing, o.Does = short, f.begun.Type, f.begun.MaxStories, f.begun.CanRun, missing, does
 	o.Aside, o.Ends, o.Refused, o.Drains, o.Cut = aside, f.ends.Load(), refused, drains, f.cuts()
 	o.Stops, o.Kept = stops, kept
+	heard, _ := f.results()
+	for _, name := range slices.Sorted(maps.Keys(heard)) {
+		o.Heard = append(o.Heard, heard[name])
+	}
 	if prime, _ := cloud.PrimeOf(f.role.known()); prime.This {
 		if due, err := f.Book.Due(); err == nil {
 			o.Files = f.filesMissing(ctx, f.overdueWork(due))
@@ -439,7 +449,9 @@ func (f *Factory) offerWith(ctx context.Context, aside *ofAside) json.RawMessage
 	}
 	f.able.mu.Lock()
 	o.Asks = f.able.asks
+	agents := f.able.agents
 	f.able.mu.Unlock()
+	o.Absent = f.absentOf(agents)
 	o.Waits = map[string]string{}
 	f.Book.View(func(_ engine.Applied, state engine.State) {
 		f.waits.Range(func(id, why any) bool {

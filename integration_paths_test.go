@@ -42,6 +42,7 @@ var paths = []string{
 	"TestAWorkerWithoutAGitTokenWorksWithTokensOfTheServerAndGoesOnWhenTheyEnd",
 	"TestAnAIClientChangesMovesAndStartsUntilThePersonEndsItsAccess",
 	"TestAnAIClientRaisesAStoryAndReadsHowItGoes",
+	"TestAnAgentThatAnswersEarlyWorksAgainOnEveryMachine",
 	"TestAnInvitedPersonRaisesARequestFollowsItAndIsTakenOut",
 	"TestAnOperatorAllowsAnActOnceOnTheWebAndTheStoryGoesOn",
 	"TestAnOperatorChangesHowMuchAMachineTakesAtATerminalAndReadsItOnTheWeb",

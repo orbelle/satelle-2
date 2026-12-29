@@ -788,6 +788,9 @@ type offer struct {
 
 	Check *cloud.Check `json:"check,omitempty"`
 	Asks  []ask        `json:"asks,omitempty"`
+
+	Heard  []lately `json:"heard,omitempty"`
+	Absent []string `json:"absent,omitempty"`
 }
 
 type obstacle struct {

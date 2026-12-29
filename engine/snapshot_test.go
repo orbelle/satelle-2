@@ -155,7 +155,7 @@ func seenIn(applied Applied, state State, due []Action, now time.Time) map[strin
 		"holding": Holding(applied, state, now), "intake": applied.Intake(state, now), "flow": applied.Flow(state, now), "waiting": WaitingStories(applied, state),
 		"wishes": UnansweredWishes(state), "stuck": StuckTrials(applied, state, now),
 		"strays": append([]Stray{}, state.Strays()...), "current": applied.Current, "brought": applied.Brought, "set": applied.Sets[applied.Current], "running": applied.Running,
-		"pace": state.Pace, "line": state.Line, "limits": state.Limits, "finished": state.Finished, "moved": state.Moved, "timetables": state.Schedules, "troubles": append([]Trouble{}, state.Troubles...),
+		"pace": state.Pace, "line": state.Line, "limits": state.Limits, "probes": state.Probes, "finished": state.Finished, "moved": state.Moved, "timetables": state.Schedules, "troubles": append([]Trouble{}, state.Troubles...),
 		"orchestrating": append([]Begun{}, state.Orchestrating...), "orchestrated": state.Orchestrated, "removed": state.Removed, "questions": state.Questions, "asks": append([]Asked{}, state.Asks...)}
 	if set := applied.Sets[applied.Current]; set != nil {
 		for name := range set.Schedules {
@@ -203,7 +203,7 @@ func goesOnFrom(t *testing.T, events []ledger.Event, now time.Time, cuts ...int)
 			t.Fatal(err)
 		}
 		seen, here := seenIn(few.f.applied, few.f.state, fewDue, now), fmt.Sprintf(" of the items by name from event %d of %d", cut, len(events))
-		for _, what := range []string{"live", "unheard", "due", "views", "next", "holding", "intake", "waiting", "wishes", "stuck", "current", "set", "line", "limits", "finished", "moved", "timetables", "troubles", "orchestrating", "asks", "schedules", "failures"} {
+		for _, what := range []string{"live", "unheard", "due", "views", "next", "holding", "intake", "waiting", "wishes", "stuck", "current", "set", "line", "limits", "probes", "finished", "moved", "timetables", "troubles", "orchestrating", "asks", "schedules", "failures"} {
 			same(what+here, seen[what], want[what])
 		}
 		same("the strays that nobody ruled on"+here, append([]Stray{}, unsaid(few.f.state)...), append([]Stray{}, unsaid(all.f.state)...))

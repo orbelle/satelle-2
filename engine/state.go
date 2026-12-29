@@ -179,6 +179,7 @@ type State struct {
 	Ends     []End
 	Unheard  []string
 	Limits   map[Account]Limit
+	Probes   map[Account]Probe
 	Finished map[string]int
 	Pace     Pace
 	Line     []string
@@ -664,7 +665,7 @@ type folder struct {
 
 func newFolder() *folder {
 	return &folder{applied: Applied{Sets: map[string]*Set{}, Brought: map[string]Brought{}, Out: map[string]bool{}}, acts: map[string]made{}, placed: map[string]*Item{}, called: map[string]*Item{},
-		state: State{Items: map[string]*Item{}, Limits: map[Account]Limit{}, Finished: map[string]int{}, Ran: map[uint64][]Working{}, Moved: map[Spot]time.Time{}, Schedules: map[string]*Timetable{}, landings: map[string]*landings{}}}
+		state: State{Items: map[string]*Item{}, Limits: map[Account]Limit{}, Probes: map[Account]Probe{}, Finished: map[string]int{}, Ran: map[uint64][]Working{}, Moved: map[Spot]time.Time{}, Schedules: map[string]*Timetable{}, landings: map[string]*landings{}}}
 }
 
 func (s *State) ended(it *Item, seq uint64) {
@@ -809,6 +810,11 @@ func (f *folder) follow(e ledger.Event) error {
 	if strings.HasPrefix(e.Operation, "schedule.") {
 		if err := f.scheduled(e); err != nil {
 			return fmt.Errorf("event %d (%s %s): %w", e.Sequence, e.Operation, e.Subject, err)
+		}
+	}
+	if strings.HasPrefix(e.Operation, "limit.") {
+		if err := f.limits(e); err != nil {
+			return fmt.Errorf("event %d (%s): %w", e.Sequence, e.Operation, err)
 		}
 	}
 	if strings.HasPrefix(e.Operation, "share.") {
@@ -1595,6 +1601,7 @@ func (f *folder) limited(it *Item, seq uint64, at time.Time, v Result) {
 	if !old.Named || !at.Before(old.Until) || limit.Named && limit.Until.After(old.Until) {
 		f.state.Limits[limit.Account] = limit
 	}
+	f.probed(limit.Account, func(p *Probe) { p.Said, p.SaidAt = seq, at })
 	k := key(v.Gate, v.Part)
 	open, ok := it.Open[k]
 	if !ok || v.Visit != it.Visit || v.Attempt != open.Attempt {
