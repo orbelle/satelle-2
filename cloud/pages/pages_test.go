@@ -177,6 +177,17 @@ func (s *source) Picked(_ context.Context, factory string, sequences []uint64) (
 	return found, s.unpicked
 }
 
+func (s *source) Settings(_ context.Context, factory string) (applied ledger.Event, found bool, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, e := range slices.Backward(s.events[factory]) {
+		if e.Operation == engine.OpApplied {
+			return e, true, nil
+		}
+	}
+	return applied, false, nil
+}
+
 func (s *source) Hosts(context.Context, string) ([]cloud.Host, error) {
 	s.asked++
 	return s.hosts, nil

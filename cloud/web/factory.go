@@ -74,6 +74,10 @@ func (o source) Picked(ctx context.Context, factory string, sequences []uint64) 
 	return events, err
 }
 
+func (o source) Settings(ctx context.Context, factory string) (ledger.Event, bool, error) {
+	return o.store.Settings(ctx, sessionOf(ctx).ID, factory)
+}
+
 func (o source) Hosts(ctx context.Context, factory string) ([]cloud.Host, error) {
 	return o.reader.Hosts(ctx, sessionOf(ctx).ID, factory)
 }

@@ -1291,3 +1291,134 @@ func TestAStoryThatTheOrchestratorMayMoveIsNotInAmber(t *testing.T) {
 	numbers(one, true)
 	w.equal(one, entriesOf(w.page(needs)), "sto_2", "sto_1")
 }
+
+func hub(t *testing.T, then func(w *world, set *engine.Set)) *world {
+	t.Helper()
+	w := newWorld(t)
+	of := func(set *engine.Set) {
+		full(set)
+		set.Repositories, set.Inbox.Name = []string{"desk", "loft", "abbey-by-the-river-end"}, "Letters to the scribes of the abbey"
+	}
+	w.apply(of)
+	w.create("sto_1", engine.Created{Title: "Ode to rain", Repository: "loft", Tags: []string{"aim:sea"}})
+	w.wishes("sto_wish", "One gate less", "The critic is slow.", "cy")
+	if then != nil {
+		set, err := engine.Load("testdata/factory")
+		w.must(err)
+		of(set)
+		then(w, set)
+	}
+	w.must(w.book.Describe("sto_1", "verse", []string{"aim:sea"}, patron))
+	w.source.crew, w.source.slack, w.source.github = staffed(), &cloud.SlackLink{}, &cloud.GitHubLink{}
+	nut := working(4, "nut")
+	nut.Agents = []cloud.Agent{{Name: "scribe", Program: "quill", Model: "goose", State: cloud.Working, Checked: beaten}}
+	w.source.beat(nut, working(5, "attic"))
+	w.lengthens()
+	return w
+}
+
+type frame struct {
+	Groups, Entries, Marked []string
+	Search, Title           string
+}
+
+func frameOf(body string) (f frame) {
+	menu := between(body, `<nav class="views"`, "</nav>")
+	for _, m := range regexp.MustCompile(`<h2>([^<]*)</h2>`).FindAllStringSubmatch(menu, -1) {
+		f.Groups = append(f.Groups, m[1])
+	}
+	for _, m := range regexp.MustCompile(`<a href="([^"]*)"[^>]*>([^<]*)`).FindAllStringSubmatch(menu, -1) {
+		f.Entries = append(f.Entries, strings.TrimSpace(m[2])+" "+m[1])
+	}
+	f.Marked, f.Search = markedOf(body), between(body, `<form class="list find"`, "</form>")
+	title, _, _ := strings.Cut(between(body, "<h1", "</h1>"), "<span")
+	_, title, _ = strings.Cut(title, ">")
+	f.Title = strings.TrimSpace(title)
+	return f
+}
+
+func TestAPageThatIsReadHasTheMenuAndTitleOfThePageThatComes(t *testing.T) {
+	t.Parallel()
+	w := hub(t, nil)
+	w.source.acts = []cloud.Act{{ID: idOf(1), By: "ann", What: cloud.ActNew, Story: &cloud.Story{Title: "Ode to rain"}, Made: time.Now()}}
+	untitled := []string{listed + "/sto_1", home + "acts/" + idOf(1)}
+	type opened struct {
+		rights []string
+		path   string
+	}
+	var all []opened
+	read := map[string]string{}
+	for _, rights := range [][]string{{"see"}, {"see", "manage"}, {"follow"}, {"follow", "manage"}, {"manage"}} {
+		w.source.rights = rights
+		var paths []string
+		if slices.Contains(rights, "manage") {
+			paths = append(paths, membersAt)
+		}
+		if slices.Contains(rights, "follow") {
+			paths = append(append(paths, home), untitled...)
+		}
+		if slices.Contains(rights, "see") {
+			paths = []string{home + "status", listed + "?q=99999", listed + "/sto_1"}
+			for _, l := range viewsOf(w.asItIs(home)) {
+				paths = append(paths, l.href)
+			}
+		}
+		if len(rights) == 2 && rights[0] == "see" {
+			paths = append(paths, home+"slack", home+"github")
+		}
+		for _, path := range paths {
+			all, read[fmt.Sprint(rights, path)] = append(all, opened{rights, path}), w.asItIs(path)
+		}
+	}
+	w.makes()
+	w.restart()
+	for _, o := range all {
+		w.source.rights = o.rights
+		what := fmt.Sprintf("%s with the rights %q", o.path, o.rights)
+		before, after := read[fmt.Sprint(o.rights, o.path)], w.page(o.path)
+		was, is := frameOf(before), frameOf(after)
+		titled := !slices.Contains(untitled, o.path)
+		if !titled {
+			is.Title = ""
+		}
+		if fmt.Sprintf("%q", was) != fmt.Sprintf("%q", is) {
+			t.Errorf("%s has while it is read\n%q\nand then\n%q", what, was, is)
+		}
+		if was.Title == "" && titled || header(before) != header(after) {
+			t.Errorf("%s has the title %q and the head\n%s\nand then\n%s", what, was.Title, header(before), header(after))
+		}
+		var counts []string
+		for _, m := range regexp.MustCompile(`([^<>]*)<(?:span|div) class="(?:count|[^"]*\bbone)\b[^>]*>(?:[^<]|<[^/])`).FindAllStringSubmatch(before, -1) {
+			counts = append(counts, strings.TrimSpace(m[1]))
+		}
+		want := []string{"Machines", "Agents"}
+		if o.rights[0] != "see" {
+			want = nil
+		}
+		w.equal("the counts of "+what, counts, want...)
+		for _, unknown := range []string{"<tr", "<h2>Tags", "Ode to rain", "One gate less"} {
+			if strings.Contains(before, unknown) {
+				t.Errorf("%s shows %q while it is read", what, unknown)
+			}
+		}
+	}
+}
+
+func TestAMenuThatCannotKnowOfAProcessRequestPutsItBelowWhatItShows(t *testing.T) {
+	t.Parallel()
+	w := hub(t, func(w *world, set *engine.Set) {
+		set.Requests, set.Applies = nil, nil
+		_, err := w.book.Bring(set, engine.Brought{As: engine.AsRepair, Reason: "nobody takes them", Cannot: "it cannot be loaded"}, "", nil, patron)
+		w.must(err)
+	})
+	before := frameOf(w.asItIs(home))
+	w.makes()
+	w.restart()
+	after := frameOf(w.page(home))
+	w.equal("the groups while it is read", before.Groups, "Operations")
+	w.equal("the groups", after.Groups, "Operations", "Repos")
+	n := len(before.Entries)
+	if n >= len(after.Entries) || !slices.Equal(before.Entries, after.Entries[:n]) || after.Entries[n] != "Process "+wanted {
+		t.Errorf("the menu is %q while it is read, and then %q", before.Entries, after.Entries)
+	}
+}

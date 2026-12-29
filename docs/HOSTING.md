@@ -176,9 +176,11 @@ with each release, after the server.
 - Of each machine that is there a copy keeps in memory what that machine last told of itself, so that it need not read and
   write it anew at each call. It compares this with the database at every call, and loses nothing at a restart.
 - A state that is missing, damaged or of a form that `cloud.forms` does not describe is made again from the ledger, by one
-  copy and with nothing to be done by hand. Until then the pages of that factory say how many events of its ledger have
-  been read, and the list and the AI clients say that it is being read. The making goes on after a restart from where it
-  was. With a long ledger and the share of a processor that Fly gives, it can take hours.
+  copy and with nothing to be done by hand. Until then each page of that factory keeps its head, its search, its menu and
+  its title, without the numbers that are not known yet. Where the data goes stands a skeleton, which says how many events
+  of the ledger have been read. The page fills in by itself once the state is made. The list and the AI clients say that
+  the factory is being read. The making goes on after a restart from where it was. With a long ledger and the share of a
+  processor that Fly gives, it can take hours.
 - After a release that changes the form of the state, the new state of each factory is made in the same way, and the deploy
   does not wait for it. Until it is ready, the pages of the factory, its tile in the list and the AI clients show the state
   before. When that lacks events, the pages and the tile say that they are behind, and from which event on. During a deploy
@@ -215,7 +217,10 @@ with each release, after the server.
   then. A copy of `satelle-server` answers from memory: while somebody has a
   factory open, it looks once every 5 seconds at the number of the last event and
   at the machines, however many pages are open, and stops a minute after the last
-  one. An asking costs the database the check of the sign-in only. The metrics
+  one. An asking costs the database the check of the sign-in only. A person who may follow their own requests or
+  manage, but not see the factory, is answered too: while the state is made, with a mark that changes as more of the ledger
+  is read, and after that with one mark that stays the same. That answer names no machine and tells of no later event,
+  and of their pages only the skeleton asks. The metrics
   count these looks as the route `look`. A hidden tab asks nothing, and neither
   does a page that saw no mouse, key, click, scroll or touch for a minute. While the
   server does not answer the pauses grow to 5 minutes. The list of factories asks
