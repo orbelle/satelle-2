@@ -25,9 +25,8 @@ const (
 	looking    = 100 * time.Millisecond
 
 	connectionsOfATest = 16
+	placeLock          = 0x5a7e11e
 )
-
-const Places = 0x5a7e11e
 
 var (
 	names    = regexp.MustCompile(`^` + prefix + `([0-9a-f]{16})_[0-9a-f]{8}(_[a-z0-9_]+)?$`)
@@ -113,13 +112,17 @@ func (s *Server) Name() (string, error) {
 func (s *Server) Place(t testing.TB) {
 	t.Helper()
 	test, _, _ := strings.Cut(t.Name(), "/")
-	for ; ; time.Sleep(looking) {
+	for waits := false; ; time.Sleep(looking) {
 		got, err := s.take(context.Background(), test)
 		if err != nil {
 			t.Fatalf("taking a place on the Postgres server: %v", err)
 		}
 		if got {
 			break
+		}
+		if !waits {
+			waits = true
+			t.Log("waits for room on the Postgres server")
 		}
 	}
 	t.Cleanup(func() {
@@ -142,7 +145,7 @@ func (s *Server) take(ctx context.Context, test string) (bool, error) {
 	}
 	var number int
 	err := s.conn.QueryRow(ctx, `SELECT n FROM generate_series(1, $1::int) n
-		WHERE CASE WHEN n = ANY($2::int[]) THEN false ELSE pg_try_advisory_lock($3::int, n) END LIMIT 1`, s.places, own, Places).Scan(&number)
+		WHERE CASE WHEN n = ANY($2::int[]) THEN false ELSE pg_try_advisory_lock($3::int, n) END LIMIT 1`, s.places, own, placeLock).Scan(&number)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
@@ -161,7 +164,7 @@ func (s *Server) giveBack(ctx context.Context, test string) error {
 		return nil
 	}
 	delete(s.held, test)
-	_, err := s.conn.Exec(ctx, "SELECT pg_advisory_unlock($1::int, $2::int)", Places, p.number)
+	_, err := s.conn.Exec(ctx, "SELECT pg_advisory_unlock($1::int, $2::int)", placeLock, p.number)
 	return err
 }
 
