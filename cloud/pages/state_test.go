@@ -80,7 +80,12 @@ type itemRows struct {
 	statements []string
 }
 
-type statementKey struct{}
+type (
+	statementKey struct{}
+	apartKey     struct{}
+)
+
+func apart(ctx context.Context) context.Context { return context.WithValue(ctx, apartKey{}, true) }
 
 func (i *itemRows) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
 	i.mu.Lock()
@@ -107,6 +112,9 @@ func readsItems(statement string) bool {
 }
 
 func (i *itemRows) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryEndData) {
+	if ctx.Value(apartKey{}) != nil {
+		return
+	}
 	statement, _ := ctx.Value(statementKey{}).(string)
 	i.notes(statement)
 	i.counts(statement, data.CommandTag)
@@ -328,7 +336,7 @@ func (s *source) Unfilled(ctx context.Context) (all []kept.Unfilled, err error) 
 	h := &s.held
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	every, err := h.server.Unfilled(ctx)
+	every, err := h.server.Unfilled(apart(ctx))
 	for _, u := range every {
 		if h.names[u.Factory] != "" {
 			all = append(all, u)
@@ -499,7 +507,7 @@ func (s *source) Look(_ context.Context, factory, form string) func(context.Cont
 		if !held {
 			return seen, unseen
 		}
-		o, err := s.held.server.StateOf(ctx, id, form)
+		o, err := s.held.server.StateOf(apart(ctx), id, form)
 		if err != nil {
 			return seen, cmp.Or(unseen, err)
 		}
