@@ -19,6 +19,7 @@ const (
 	DoOut      = "out"
 	DoWithdraw = "withdraw"
 	DoService  = "service"
+	DoReader   = "reader"
 	DoRekey    = "rekey"
 	DoRegister = "register"
 	DoKeysOn   = "keys-on"
@@ -75,10 +76,17 @@ func (m member) Buttons() (all []button) {
 		if m.Person.Service {
 			follows = "What it sends is not taken any more."
 		}
+		if m.Person.Reader {
+			follows = "Its key and the pages opened with it end at once."
+		}
 		all = append(all, button{Text: "Take out", Follows: follows})
 	}
 	if m.Person.Service && m.Person.Address == "" {
-		all = append(all, button{Text: "Replace the key", Follows: "The key that it has now ends, and the new one is shown once."})
+		follows := "The key that it has now ends, and the new one is shown once."
+		if m.Person.Reader {
+			follows = "The key that it has now and the pages opened with it end at once, and the new key is shown once."
+		}
+		all = append(all, button{Text: "Replace the key", Follows: follows})
 	}
 	return all
 }
@@ -137,7 +145,9 @@ func (p page) crewOf(c people) (all []standsAs) {
 			if who.Address != "" {
 				s.in = "by mail from " + who.Address
 			}
-			if who.Last.IsZero() {
+			if who.Reader {
+				s.may += ", and change nothing"
+			} else if who.Last.IsZero() {
 				s.last.Text = unposted
 			}
 		}
@@ -150,6 +160,13 @@ func (p page) crewOf(c people) (all []standsAs) {
 	return all
 }
 
+func kindOfService(who cloud.Person) string {
+	if who.Reader {
+		return "reader"
+	}
+	return "service"
+}
+
 func (p page) People() table {
 	t := p.table("members", "Nobody is a member.", "Name", "Role", "May", "Comes in", "Last here")
 	t.Class = "people"
@@ -160,8 +177,8 @@ func (p page) People() table {
 		}
 		s.last.Class = "updated"
 		if s.Person.Service {
-			enters.Text, enters.Chips = s.in+" ", []chip{ofKind.chip("service")}
-			if !s.last.Ago.IsZero() {
+			enters.Text, enters.Chips = s.in+" ", []chip{ofKind.chip(kindOfService(s.Person))}
+			if !s.Person.Reader && !s.last.Ago.IsZero() {
 				s.last.Text = "posted "
 			}
 		}
@@ -181,7 +198,10 @@ func (p page) showMember(v *item, t thing) bool {
 	s := all[i]
 	seen := field{Label: "Last here", Text: s.last.Text, At: s.last.Ago}
 	if s.Person.Service {
-		v.Fields, seen.Label = []field{{Label: "Kind", Chips: []chip{ofKind.chip("service")}}}, "Last posted"
+		v.Fields = []field{{Label: "Kind", Chips: []chip{ofKind.chip(kindOfService(s.Person))}}}
+		if !s.Person.Reader {
+			seen.Label = "Last posted"
+		}
 	}
 	if s.Invitation != 0 {
 		v.Fields, s.in = []field{{Label: "State", Text: "invited"}}, s.Person.Address+", "+s.in
@@ -247,7 +267,7 @@ func (h *Pages) changeMembers(w http.ResponseWriter, r *http.Request, c people) 
 		if c.Crew, err = h.source.Crew(r.Context(), factory); err != nil {
 			return err
 		}
-		if change.Do == DoService || change.Do == DoRekey {
+		if change.Do == DoService || change.Do == DoReader || change.Do == DoRekey {
 			c.Key, c.Of = secret, change.Name
 			return h.members(w, r, c)
 		}
@@ -281,10 +301,16 @@ func (c people) asks(change cloud.CrewChange) *sure {
 			if c.People[i].Address != "" {
 				s.Text = "Mail from its address is held from then on. It can be registered again by this name."
 			}
+			if c.People[i].Reader {
+				s.Text = "Its key and the pages opened with it end at once. It can be added again by this name, and gets another key."
+			}
 		}
 	case change.Do == DoRekey && i >= 0 && c.People[i].Service && c.People[i].Address == "":
 		s.Title, s.Says = "Replace the key of "+change.Name+" in", "Replace the key of "+change.Name
 		s.Text = "The key that it has now ends at once, and what it posts with that key is refused. The new key is shown once, for you to give to the service."
+		if c.People[i].Reader {
+			s.Text = "The key that it has now and the pages opened with it end at once. The new key is shown once, for you to give to whoever uses it."
+		}
 	case change.Do == DoRole && manages && i >= 0 && !c.People[i].Service:
 		s.Title, s.Says, s.Text = "Let "+change.Name+" manage", "Give "+change.Name+" the role "+change.Role, all
 	case change.Do == DoInvite && manages:

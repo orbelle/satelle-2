@@ -34,6 +34,7 @@ const (
 	signInPath   = "/auth/login"
 	callbackPath = "/auth/callback"
 	signOutPath  = "/auth/logout"
+	readerPath   = "/auth/key"
 	devicePath   = "/device"
 	eventsPath   = "/events"
 	keysPath     = "/keys"
@@ -140,6 +141,8 @@ func New(c Config, provider *oidc.RP, s *service.Service, held *store.Server, ma
 	at(service.KindPublic, "GET "+feedPath, plain("application/atom+xml; charset=utf-8", w.feed()))
 	page("GET "+signInPath, w.signIn)
 	page("GET "+callbackPath, w.callback)
+	page("GET "+readerPath, w.askReaderKey)
+	page("POST "+readerPath, w.readerSignIn())
 	page("POST "+signOutPath, w.signedIn(w.signOut))
 	page("GET "+devicePath, w.signedIn(w.device))
 	page("POST "+devicePath, w.signedIn(w.decide))
@@ -247,6 +250,7 @@ func local(to string) string {
 type session struct {
 	store.Account
 	secret  string
+	reader  bool
 	client  store.Client
 	service store.Service
 	files   []received
@@ -269,6 +273,10 @@ func (w *web) session(r *http.Request) (session, error) {
 	secret := w.get(r, "session")
 	if secret == "" {
 		return session{}, cloud.ErrNotFound
+	}
+	if secret, reader := strings.CutPrefix(secret, readerMark); reader {
+		account, err := w.store.Reading(r.Context(), secret)
+		return session{Account: account, secret: secret, reader: true}, err
 	}
 	account, err := w.store.Session(r.Context(), secret)
 	return session{Account: account, secret: secret}, err
@@ -307,6 +315,9 @@ func (w *web) signedInBy(read func(http.ResponseWriter, *http.Request, *session)
 		}
 		if err != nil {
 			return err
+		}
+		if s.reader && !reads(r) {
+			return errOnlyReads
 		}
 		if r.Method == http.MethodPost {
 			done, err := read(out, r, &s)

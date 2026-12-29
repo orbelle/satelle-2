@@ -756,7 +756,7 @@ func (l *Live) Changes() (c LiveChange, err error) {
 		if now.State, some, err = changed(v.was[id], now.State); err != nil {
 			return c, err
 		}
-		if some || v.was[id] == nil || f.columns(now.Item) != v.columns[id] {
+		if some || v.was[id] == nil || f.columns(now.Item) != v.columns[id] || v.again && now.Stopped != 0 {
 			c.Items = append(c.Items, now)
 		}
 	}

@@ -18,12 +18,12 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/cloud/pages"
 	kept "github.com/orbelle/satelle/v2/cloud/store"
-	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/internal/pgtest"
 	flat "github.com/orbelle/satelle/v2/internal/whole"
 	"github.com/orbelle/satelle/v2/ledger"
@@ -75,12 +75,21 @@ type held struct {
 type itemRows struct {
 	mu         sync.Mutex
 	rows       []int
+	events     int
+	refuses    string
 	statements []string
 }
 
 type statementKey struct{}
 
-func (*itemRows) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+func (i *itemRows) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	if i.refuses != "" && strings.HasPrefix(data.SQL, i.refuses) {
+		refused, cancel := context.WithCancel(ctx)
+		cancel()
+		ctx = refused
+	}
 	return context.WithValue(ctx, statementKey{}, data.SQL)
 }
 
@@ -100,6 +109,7 @@ func readsItems(statement string) bool {
 func (i *itemRows) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryEndData) {
 	statement, _ := ctx.Value(statementKey{}).(string)
 	i.notes(statement)
+	i.counts(statement, data.CommandTag)
 	if readsItems(statement) {
 		i.mu.Lock()
 		defer i.mu.Unlock()
@@ -113,6 +123,15 @@ func (*itemRows) TraceBatchStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceBa
 
 func (i *itemRows) TraceBatchQuery(_ context.Context, _ *pgx.Conn, data pgx.TraceBatchQueryData) {
 	i.notes(data.SQL)
+	i.counts(data.SQL, data.CommandTag)
+}
+
+func (i *itemRows) counts(statement string, tag pgconn.CommandTag) {
+	if strings.Contains(statement, "cloud.events") {
+		i.mu.Lock()
+		defer i.mu.Unlock()
+		i.events += int(tag.RowsAffected())
+	}
 }
 
 func (*itemRows) TraceBatchEnd(context.Context, *pgx.Conn, pgx.TraceBatchEndData) {}
@@ -127,7 +146,7 @@ func (i *itemRows) asked() []string {
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	all := i.statements
-	i.statements = nil
+	i.statements, i.events = nil, 0
 	return all
 }
 
@@ -145,10 +164,7 @@ func (i *itemRows) readings(stories int) (n int) {
 func (s *source) opens(t testing.TB) {
 	t.Helper()
 	pgtest.Shared(t).Place(t)
-	server, err := kept.OpenServer(context.Background(), database.Setup(cloudtest.Ann), &s.held.items, log.New(io.Discard, "", 0))
-	if err != nil {
-		t.Fatal(err)
-	}
+	s.serves(t, database.Server)
 	conn, err := pgx.Connect(context.Background(), database.Server)
 	if err != nil {
 		t.Fatal(err)
@@ -157,14 +173,31 @@ func (s *source) opens(t testing.TB) {
 		s.held.mu.Lock()
 		defer s.held.mu.Unlock()
 		conn.Close(context.Background())
-		server.Close()
+		s.held.server.Close()
 	})
 	h := &s.held
-	h.server, h.conn, h.of, h.names, h.events = server, conn, map[string]int64{}, map[int64]string{}, map[string][]ledger.Event{}
+	h.conn, h.of, h.names, h.events = conn, map[string]int64{}, map[int64]string{}, map[string][]ledger.Event{}
 	name := fmt.Sprint("world ", accounts.Add(1))
 	if err := conn.QueryRow(context.Background(), "INSERT INTO cloud.accounts (namespace, subject, email, principal) VALUES ('pages', $1, $1, $1) RETURNING id", name).Scan(&h.account); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func (s *source) serves(t testing.TB, address string) {
+	t.Helper()
+	setup := database.Setup(cloudtest.Ann)
+	setup.Address = address
+	server, err := kept.OpenServer(context.Background(), setup, &s.held.items, log.New(io.Discard, "", 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.held.server = server
+}
+
+func (s *source) reopens(t testing.TB, address string) {
+	t.Helper()
+	s.held.server.Close()
+	s.serves(t, address)
 }
 
 func (w *world) serve(site pages.Site) {
@@ -247,26 +280,38 @@ func (s *source) State(ctx context.Context, factory, form string) (*kept.State, 
 	if err := s.stores(id); err != nil {
 		return nil, err
 	}
-	return s.held.server.StateOf(ctx, id, form)
-}
-
-func (s *source) Live(ctx context.Context, factory string) (*kept.Live, error) {
-	id, err := s.holds(factory)
+	o, err := s.held.server.StateOf(ctx, id, form)
 	if err != nil {
 		return nil, err
 	}
+	return s.lives(ctx, o, id, form)
+}
+
+func (s *source) CatchUp(ctx context.Context, factory string) error {
+	id, err := s.holds(factory)
+	if err != nil {
+		return err
+	}
+	return s.held.server.CatchUpOf(ctx, id)
+}
+
+func (s *source) lives(ctx context.Context, o *kept.State, factory int64, form string) (*kept.State, error) {
+	if !o.Made || o.Filled != s.unfilled {
+		return o, nil
+	}
+	o.Close()
 	if s.unfilled {
-		_, err := s.held.conn.Exec(ctx, "UPDATE cloud.live SET filled = NULL WHERE factory = $1", id)
-		if err != nil {
+		if _, err := s.held.conn.Exec(ctx, "UPDATE cloud.live SET filled = NULL WHERE factory = $1", factory); err != nil {
 			return nil, err
 		}
 	}
 	for more := !s.unfilled; more; {
+		var err error
 		if more, err = s.held.pages.Round(ctx, filler{s}, false); err != nil {
 			return nil, err
 		}
 	}
-	return s.held.server.LiveOf(ctx, id)
+	return s.held.server.StateOf(ctx, factory, form)
 }
 
 type filler struct{ *source }
@@ -274,6 +319,10 @@ type filler struct{ *source }
 func (filler) Behind(context.Context, string, string, ...int64) ([]kept.Behind, error) {
 	return nil, nil
 }
+
+type onlyStates struct{ *source }
+
+func (onlyStates) Unfilled(context.Context) ([]kept.Unfilled, error) { return nil, nil }
 
 func (s *source) Unfilled(ctx context.Context) (all []kept.Unfilled, err error) {
 	h := &s.held
@@ -288,10 +337,17 @@ func (s *source) Unfilled(ctx context.Context) (all []kept.Unfilled, err error) 
 	return all, err
 }
 
-func (s *source) Fill(ctx context.Context, factory int64, head engine.LiveChange, rows func(put func(engine.LiveChange) error) error) error {
-	return s.held.server.Fill(ctx, factory, head, func(put func(engine.LiveChange) error) error {
-		return rows(func(c engine.LiveChange) error { return cmp.Or(put(c), s.breaks) })
-	})
+func (s *source) Fill(ctx context.Context, factory int64, form string, part func(*kept.State) (kept.FillPart, error), rest func()) error {
+	parts := 0
+	return s.held.server.Fill(ctx, factory, form, func(o *kept.State) (kept.FillPart, error) {
+		if parts++; parts > 1 && s.breaks != nil {
+			return kept.FillPart{}, s.breaks
+		}
+		if s.filling != nil {
+			s.filling()
+		}
+		return part(o)
+	}, rest)
 }
 
 func (s *source) Mend(ctx context.Context, factory int64) (bool, error) {

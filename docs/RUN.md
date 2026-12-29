@@ -2601,7 +2601,7 @@ package is private: sign in to `ghcr.io` with a GitHub token that has
 | `SATELLE_SERVER` | The address of the server. |
 | `SATELLE_FACTORY_URL` | The git address of the factory. It holds no sign-in. |
 | `SATELLE_AGENT_SIGNIN_KEY` | The private half of a key of `satelle key new NAME --work --factory FACTORY --to COMMAND`, which signs machines in only to work for that factory. All machines of a pool start with the same one, also those that can [lead](#a-container-that-leads). Without it the worker does not start. |
-| `SATELLE_CAN_RUN` | Optional: the roles that the machine [can run](#what-a-worker-can-run), with commas between them, such as `tester,builder`. It then gets only the work of the workflows that these roles list. With `orchestrator` among them it can [lead](#a-container-that-leads). Without it, or with an empty text, it can run every workflow, and hands the role of prime back, so that it leads only as the [last resort](#a-container-that-leads). A text that names no role, such as `,`, ends the start. What `machines.toml` says for the machine goes before it. Releases up to 2.3.272 do not know it. |
+| `SATELLE_CAN_RUN` | Optional: the roles that the machine [can run](#what-a-worker-can-run), with commas between them, such as `tester,builder`. It then gets only the work of the workflows and gates that these roles list. With `orchestrator` among them it can [lead](#a-container-that-leads). Without it, or with an empty text, it can run every workflow, and hands the role of prime back, so that it leads only as the [last resort](#a-container-that-leads). A text that names no role, such as `,`, ends the start. What `machines.toml` says for the machine goes before it. Releases up to 2.3.272 do not know it. |
 | `SATELLE_GIT_TOKEN` | Optional: the token for git over https. It is [not needed](#without-a-git-token) for a factory that is connected to GitHub. Satelle gives it to git, in its own calls and in the commands of steps and gates, also when the factory names secrets. The machine needs no credential helper for it. Where it has one, the token goes before it. The worker signs `gh` in with it in the commands of steps and gates too. It goes only to the host of `SATELLE_FACTORY_URL`, and never over plain http. A secret of the step or gate that signs `gh` in goes before it. One that is given is used until it ends, and the server is not asked for another: then start the container again with a new one. It must be able to push to each repository: with one that may only read the [machine check](#check-a-machine) fails and the worker gets no work. |
 | `SATELLE_MACHINE_TYPE` | Optional: `dedicated` when the machine only processes stories, so that it [may be loaded to the full](SUBSTRATE.md#how-many-items-a-machine-takes), or `balanced`. `off` and an empty text mean `balanced`, which it is without the variable too. Anything else ends the start. A running setting and `machines.toml` go before it. |
 | `SATELLE_MAX_STORIES` | Optional: the most stories that the machine [takes at once](SUBSTRATE.md#how-many-items-a-machine-takes), a whole number of at least 1, or `-1`, which leaves it to its load. Without it, or with an empty text, the machine goes by `machines.toml`, and else by its load. Anything else ends the start. A running setting and `machines.toml` go before it, also when they are higher. A release from before this variable does not read it, and the load decides there. |
@@ -2637,7 +2637,9 @@ docker run --detach --stop-timeout 30 --env SATELLE_CAN_RUN=tester \
 ```
 
 - It gets only the work of the workflows that its roles list, with all their steps and
-  gates. The lists are in the workflow files, and `machines.NAME.can_run` in
+  gates, but for a gate that a role lists by its name: that goes only to machines with
+  such a role, see [Which machine a step goes to](SUBSTRATE.md#which-machine-a-step-goes-to).
+  The lists are in the workflow files, and `machines.NAME.can_run` in
   `machines.toml` goes before the variable.
 - Without `orchestrator` among its roles it hands the role of prime back, and leads only
   as the [last resort](#a-container-that-leads). With it, it can be prime when whoever made
@@ -2844,13 +2846,14 @@ A step that needs docker cannot run where the service gives none. Azure Containe
 Apps gives none, because it allows no privileged container. A role for the workflow
 of such a step keeps it away from there:
 
-- A workflow with a step or gate that needs docker stands only in a role of its own,
+- A workflow with a step that needs docker stands only in a role of its own,
   such as `docker`, in `can_run.roles`. The machines with docker have that role in
   their `can_run`, beside the others that they shall take.
 - A container without docker is started with `SATELLE_CAN_RUN` that names only the
   other roles. Without the variable it would take the work of every workflow.
-- A role holds for the whole workflow. So where one gate needs docker, all steps and
-  gates of its workflow run on machines with docker.
+- A workflow in a role goes there with all steps and gates. Where only one gate needs
+  docker, the role can list that gate alone, as `{ gate = "NAME" }`, and its workflow
+  stays in another role.
 
 Any other step that needs something special, such as a sign-in of a person, names a
 role for it in the same way. See
@@ -3494,6 +3497,33 @@ python3 alerts.py
 - The service is answered with the status of Satelle, so it sees that a post was not taken.
   For several alerts at once that is the highest one.
 
+## Let a check read the pages
+
+A check, such as a script that drives a browser, can see the live pages of a factory as a
+signed-in person with the right `see` does. It comes in as a reader: a member with a key for
+this one factory, which only sees and changes nothing. What it may do is under "Members" in
+[The files of a factory](SUBSTRATE.md).
+
+Update the server, the hub and every machine of the factory first. A prime with an older satelle
+leaves the ledger entries about the reader waiting on the server, until it is updated.
+
+1. Whoever has the right `manage` opens `SERVER/f/NAME/members` and, under "Add a reader", types
+   its name. It needs no role, also where the factory describes roles. The key is shown only
+   then.
+2. In the browser of the check, open `SERVER/auth/key`, paste the key and press "Sign in". A
+   script does the same: it fills in the field `key` and sends the form. The browser then shows
+   the page Active of the factory, and opens its other pages by their addresses.
+3. The sign-in ends by itself after an hour. From then on a page leads to the sign-in of a
+   person, and the check gives its key at `SERVER/auth/key` again.
+
+- Never put the key into an address: it would stay in histories and logs, and the server does not
+  take it from there. Keep it in a file that only the user of the check can read.
+- Use a browser profile of its own for the check. In one browser a sign-in with a key replaces that of a
+  person, and the other way round.
+- "Replace the key", in the view of the reader on the page Members, gives it a new key. "Take
+  out" ends the reader. The page asks once more before it does either. The old key, and each
+  browser that was signed in with it, is refused from the next request on.
+
 ## Install a release
 
 A machine joins a factory without a source checkout or a Go toolchain. On Linux
@@ -3697,6 +3727,7 @@ holds one test for each of these paths and no other:
 29. The orchestrator of one factory asks another factory a question, reads the answer at its next turn, and marks it as read.
 30. A person moves the lead while a step raises a trial, the machine that leads now does the step again, and the story goes on.
 31. A person and their agent session change the factory from a machine that stands by, the prime carries it out, the person applies one commit and tries another that the prime did not have, and moves the lead to their machine from there.
+32. An owner adds a reader to a factory without roles, a browser signs in with its key and opens the live pages, and none opens any more once the reader is taken out.
 
 Anything smaller is a unit test, beside the code.
 

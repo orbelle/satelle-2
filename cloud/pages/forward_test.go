@@ -40,6 +40,9 @@ func varied(t *testing.T) *world {
 		set.Epics = &engine.Epics{Tag: "mood"}
 		set.Trial = &engine.Trials{Ends: []string{"inking"}}
 		set.Workflows["sweeping"] = engine.Workflow{Name: "sweeping", Start: "sweep", Steps: map[string]engine.Step{"sweep": {Command: "sweep", Pass: "swept"}, "swept": {End: true}}}
+		essay := set.Workflows["essay"]
+		essay.Routes = append(essay.Routes, engine.Route{From: []string{"binned"}, To: "inking", By: []string{"patron"}})
+		set.Workflows["essay"] = essay
 		set.Schedules = map[string]engine.Schedule{"dust": {Workflow: "sweeping", Every: engine.Duration(6 * time.Hour), On: engine.OnMachine, Repository: "abbey"}}
 	})
 	w.pleads("ask_1", "Two wishes", "A song for the feast", engine.Origin{Source: "slack", Name: "#shop"})
@@ -118,6 +121,9 @@ func varied(t *testing.T) *world {
 	w.must(w.book.Describe("sto_map", "prose", []string{"mood:new"}, patron))
 	w.must(w.book.Move("sto_map", "binned", "", "it is lost", patron))
 	w.must(w.book.Move("sto_3", "binned", "", "no", patron))
+	w.create("sto_back", engine.Created{Title: "A song that comes back", Repository: "mill"})
+	w.must(w.book.Move("sto_back", "binned", "", "it is dull", patron))
+	w.must(w.book.Move("sto_back", "inking", "", "it is not", patron))
 	time.Sleep(10 * time.Minute)
 	return w
 }
@@ -181,6 +187,16 @@ func (w *world) everyAnswer() map[string]string {
 	return all
 }
 
+func (w *world) itemsWritten() map[string]string {
+	w.t.Helper()
+	rows, err := w.source.held.conn.Query(w.t.Context(), "SELECT id, (to_jsonb(i) - 'factory')::text FROM cloud.state_items i WHERE factory = $1", w.source.held.of["fac_1"])
+	w.must(err)
+	all, id, row := map[string]string{}, "", ""
+	_, err = pgx.ForEachRow(rows, []any{&id, &row}, func() error { all[id] = row; return nil })
+	w.must(err)
+	return all
+}
+
 func TestThePagesShowWhatTheWholeLedgerGives(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		w := varied(t)
@@ -209,10 +225,18 @@ func TestThePagesShowWhatTheWholeLedgerGives(t *testing.T) {
 		if len(shown) < 100 {
 			t.Fatalf("only %d pages were opened", len(shown))
 		}
-		for _, step := range []int{1, 7} {
+		written := w.itemsWritten()
+		for _, way := range []struct {
+			step int
+			anew bool
+		}{{1, false}, {7, false}, {7, true}} {
+			step := way.step
 			other := newWorld(t)
 			other.source.hosts, other.source.acts, other.source.cleared = w.source.hosts, w.source.acts, w.source.cleared
 			for n := step; ; n = min(n+step, len(events)) {
+				if way.anew {
+					other.source.reopens(t, database.Server)
+				}
 				other.source.events["fac_1"] = events[:n]
 				other.must(other.source.settled(t.Context()))
 				if n == len(events) {
@@ -221,6 +245,11 @@ func TestThePagesShowWhatTheWholeLedgerGives(t *testing.T) {
 			}
 			compares := func(what string, whole, got map[string]string) {
 				t.Helper()
+				for at := range got {
+					if _, there := whole[at]; !there {
+						t.Errorf("worked in %d by %d, there is a %s %s, and none from the whole ledger", step, step, what, at)
+					}
+				}
 				for at, want := range whole {
 					if got[at] != want {
 						i := 0
@@ -234,6 +263,7 @@ func TestThePagesShowWhatTheWholeLedgerGives(t *testing.T) {
 			}
 			compares("page", shown, opened(other))
 			compares("answer", answered, other.everyAnswer())
+			compares("row of", written, other.itemsWritten())
 		}
 		time.Sleep(time.Hour)
 	})

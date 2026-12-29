@@ -52,8 +52,8 @@ func (o source) State(ctx context.Context, factory, form string) (*store.State, 
 	return o.store.State(ctx, sessionOf(ctx).In(factory), form)
 }
 
-func (o source) Live(ctx context.Context, factory string) (*store.Live, error) {
-	return o.store.Live(ctx, sessionOf(ctx).In(factory))
+func (o source) CatchUp(ctx context.Context, factory string) error {
+	return o.store.CatchUp(ctx, sessionOf(ctx).In(factory))
 }
 
 func (source) Around(o *store.State) pages.Around { return o }

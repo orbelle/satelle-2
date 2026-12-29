@@ -101,23 +101,56 @@ func TestACheckTakesNoPlaceFromAStory(t *testing.T) {
 	w.stop()
 }
 
-func TestNoCheckIsMadeWhileTheAgentIsAtItsLimit(t *testing.T) {
+func TestAnAgentAtItsLimitIsAskedAgainBeforeTheEndThatItNamed(t *testing.T) {
 	t.Parallel()
-	w := newWorld(t, "agents.toml", "[agents.coder]", "[agents.coder]\ncheck = \"1s\"")
-	until := time.Now().Add(10 * time.Second).Truncate(time.Second)
-	w.limit("coder-model", fmt.Sprint(until.Unix()))
-	w.serve()
-	w.until("the agent is at its limit", func() bool { return w.agent("coder").State == cloud.AtLimit })
-	if got := w.agent("coder"); !got.Until.Equal(until) || !strings.Contains(got.Reason, "You've hit your 5-hour limit") {
-		t.Errorf("the limit is shown as %+v", got)
+	for name, c := range map[string]struct {
+		limit, more string
+		again       time.Duration
+	}{
+		"with a time for it": {"60s", "\nagain = \"3s\"", 3 * time.Second},
+		"without one":        {"4s", "", 4 * time.Second},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t, "agents.toml", "limit = \"60s\"", "limit = \""+c.limit+"\"\ncheck = \"1s\""+c.more)
+			until := time.Now().Add(time.Hour).Truncate(time.Second)
+			w.limit("coder-model", fmt.Sprint(until.Unix()))
+			w.serve()
+			w.until("the agent is asked twice more", func() bool { return w.checks("coder-model") >= 3 })
+			asked := w.checks("coder-model")
+			var last time.Time
+			for _, e := range w.entries("", "") {
+				var said struct{ Agent string }
+				if e.Did != "host.checked" && e.Did != "limit.asked" {
+					continue
+				}
+				w.must(json.Unmarshal(e.Evidence, &said))
+				if said.Agent != "coder" {
+					continue
+				}
+				at, err := time.Parse(time.RFC3339Nano, e.At)
+				w.must(err)
+				if e.Did == "limit.asked" {
+					if asked--; at.Before(last.Add(c.again)) {
+						t.Errorf("it is to be asked at %s, and the time before was %s", at, last)
+					}
+				}
+				last = at
+			}
+			if asked > 1 {
+				t.Errorf("it was asked %d times more than the ledger says", asked-1)
+			}
+			if got := w.agent("coder"); got.State != cloud.AtLimit || !got.Until.Equal(until) || !strings.Contains(got.Reason, "You've hit your 5-hour limit") {
+				t.Errorf("the limit is shown as %+v", got)
+			}
+			w.unlimit("coder-model")
+			w.until("the agent works", func() bool { return w.agent("coder").State == cloud.Working })
+			if !time.Now().Before(until) {
+				t.Error("that was after the end that it named")
+			}
+			w.stop()
+		})
 	}
-	w.unlimit("coder-model")
-	time.Sleep(time.Until(until) - time.Second)
-	if n := w.checks("coder-model"); n != 1 {
-		t.Errorf("the agent was asked %d times before its limit ended", n)
-	}
-	w.until("the agent is asked after its limit", func() bool { return w.checks("coder-model") > 1 && w.agent("coder").State == cloud.Working })
-	w.stop()
 }
 
 func TestOnlyAChangeOfStateIsRecorded(t *testing.T) {

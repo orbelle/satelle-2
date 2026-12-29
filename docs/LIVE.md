@@ -52,6 +52,7 @@ One row for a factory. Key: `factory`. No other index. Its pages are filled to h
 | `worked`, `crowd` | bigint | every event that has a time: two running sums, see [the rules that look past the item](#the-rules-that-look-past-the-item) |
 | `state` | jsonb | by key: `Limits` `engine.limited`; `Pace` `parallel.changed`; `Line` `line.ordered`; `Moved` carries, and steps at a step where stories are set aside; `Finished` `engine.moved`; `Questions` born from a question of a service; `Asks` `question.*`; `Orchestrating`, `Orchestrated` `orchestrator.*` and the events of the agent that acts; `Removed` `host.removed`; `Running` `running.*`; `Members`, `Out` `member.*`; `Landings` `engine.moved`, `engine.ended`; `Until`, the latest time seen, every event that raises it |
 | `filled` | timestamptz | no event: the filler, once the factory has all its rows |
+| `filling` | timestamptz | no event: the filler, with each part, and empty once it is done |
 | `written_by` | integer | every event: the version of the schema that the program knows |
 | `stopped`, `fault`, `program` | bigint, text, text | an event about no item that cannot be worked in, and the event that mends it |
 
@@ -176,13 +177,13 @@ The function is Go and uses the rules in `engine`. In PL/pgSQL they would be the
 All of this is under the lock of the factory that `begin` in `cloud/store/prime.go` takes today:
 
 1. The events are stored as before.
-2. In one round trip the row of `live` and the items that the events name are read, with their revisions, and a savepoint is set.
+2. In one round trip the row of `live` and the items that the events name are read, each with its revisions, and a savepoint is set.
 3. The rules run in the program. Where they ask for more, it is read then: the items that these refer to, those with an open action,
    and for a gate for room or a look the open ones.
 4. The rows that changed and the sums in `live` are written in one batch. `live_sections` comes with its story.
 
-Several events in one transaction read and write each row once. In the busy hour an event needed 21 statements in all at the
-median, and 24 at the 95th percentile.
+Several events in one transaction read and write each row once. In the busy hour an event needed 20 statements in all at the
+median, and 22 at the 95th percentile.
 
 ### The rules that look past the item
 
@@ -207,7 +208,7 @@ rows:
 | the same with its live rows and the rules | 5.05 | 13.45 |
 | **longer in all** | **4.41** | **10.55** |
 
-Two more runs gave 4.40 and 10.55, and 4.36 and 10.50. The processor worked 5.7 ms more for an event, in the mean: 3.0 ms in the
+Two more runs gave 4.40 and 10.55, and 4.36 and 10.50. A run after the revisions came to be read with their item gave 3.82 and 9.43. The processor worked 5.7 ms more for an event, in the mean: 3.0 ms in the
 program with the rules, and 2.7 ms in Postgres. That is 8 seconds in the busiest hour. The loop that writes `cloud.states` took 63 to 89 statements and
 about 0.6 s in the database for an event, as measured on the running server on 2026-12-29, and still runs after the event is stored,
 until [the last page has moved](#the-steps).
@@ -241,8 +242,8 @@ numbers of the menu and of the list of factories come from the same function.
 
 These are of the trial. A load depends on the number of open items and not on that of all stories: of 20,000 stories it read 106 rows.
 
-With the program, a load of the real ledger took 123 ms at the median and 129 ms at the 95th percentile, for 154 open items. It read
-293 rows. Three quarters of what it read was the `state` of 138 ended stories to which open ones refer, and it needs only
+With the program, a load of the real ledger took 123 ms at the median and 129 ms at the 95th percentile, for 154 open items.
+Three quarters of what it read was the `state` of 138 ended stories to which open ones refer, and it needs only
 narrow columns of those. Reading them so is left to sto_63c8d65f, which has the menu of every page make this load.
 
 Reasons for the load:
@@ -276,11 +277,17 @@ A column goes in the way of [HOSTING.md](HOSTING.md): in a release after the one
 **The factories that are there.** A filler in `satelle-server` goes through them one by one, in the background:
 
 1. It reads the newest state that is made, in `cloud.states` and `cloud.state_*`, with its layout from `cloud.forms`, and
-   writes the live rows from it, item by item and the open ones first.
-2. The state does not say which event brought a revision. For that it reads the events of the item, by their numbers. It
-   runs no rule on them.
-3. It works in the events that came after that state, by their numbers.
-4. The last batch holds the lock of the factory, takes what is left and sets `filled`.
+   writes the live rows from it, item by item and the open ones first. Each part of at most 100 items is a short transaction of its
+   own, which reads the state and writes the rows over one connection. Between two parts it holds no connection.
+2. The state may go on between two parts. The items that changed since are then filled again, so at the end all rows are of
+   the same event.
+3. The state does not say which event brought a revision. For that it reads the events of the item that brought one, by their
+   numbers. It runs no rule on them.
+4. It works in the events that came after that state, by their numbers, in parts that hold the lock of the factory. The last of them
+   sets `filled`. The parts before hold no lock that an event waits for: no event writes a live row of a factory that is not filled.
+
+`filling` in `cloud.live` says when the filler last wrote a part. Another copy of `satelle-server` leaves the factory alone until that is a
+minute ago, and then begins the filling again.
 
 Until `filled` is set, the pages read as before. No ledger is replayed. How long this takes was not measured. A factory
 without a made state waits until the loop has made one. A new factory has its rows from its first event.

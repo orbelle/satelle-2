@@ -40,6 +40,8 @@ func (o source) ChangeCrew(ctx context.Context, factory string, c cloud.CrewChan
 		return o.base + invitationPath + secret, nil
 	case pages.DoService:
 		return o.store.AddService(ctx, account, factory, c.Name, c.Role)
+	case pages.DoReader:
+		return o.store.AddReader(ctx, account, factory, c.Name)
 	case pages.DoRegister:
 		return "", o.store.Register(ctx, account, factory, c.Address, c.Name, c.Role)
 	case pages.DoRekey:

@@ -226,7 +226,9 @@ Change one thing, and watch it for a day before the next.
    ```
 
    `machines.NAME.can_run` in `machines.toml` gives a machine one or more of these roles. It then gets only the work of their
-   workflows, with all steps and gates. So a machine can be kept for one workflow:
+   workflows, with all steps and gates, but for a gate that a role lists by its name: that goes only to machines with such
+   a role, see [Which machine a step goes to](SUBSTRATE.md#which-machine-a-step-goes-to).
+   So a machine can be kept for one workflow:
 
    ```toml
    [machines.nut]

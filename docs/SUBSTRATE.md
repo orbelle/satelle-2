@@ -136,7 +136,7 @@ which rights each has is the choice of the factory. The rights are these:
 | `contribute` | Revise, move, hold and take off hold the stories that one contributes to, and answer a gate or a step of them that asks a person. It includes `see`, raising a request and leaving the orchestrator a message, and nothing else of `change`. |
 | `change` | Write to the agent about any request, and raise a draft of the talk as a story. Raise, revise, tag, try, move, order and hold stories, answer a gate or a step that asks a person, add, pass and withdraw an action, answer one that waits for the orchestrator and that it did not add itself, start a queue, start and hold schedules, write and carry the messages of an item, answer or decline a message to the orchestrator, and [ask another factory](RUN.md#ask-another-factory) and mark its answers as read. It includes raising a request, and `contribute` for every story. |
 | `answer` | Answer any action, also one that only the operator can, change the [running settings](#running-settings), and say yes to what `permits` asks for. |
-| `manage` | Apply the substrate, which holds the settings, [move the role of prime](RUN.md#choose-which-machine-leads) to another machine, and on the web invite members, register services, give them another role and take them out, switch the address for mail on and off, let in or drop mail that is held, let mail go again to an address that it came back from, and connect the factory to [Slack](RUN.md#ask-a-factory-in-slack) and to [GitHub](RUN.md#connect-a-factory-to-github). Where `apply.manage` is set, also start a change of the process, and take up or decline a request for one. |
+| `manage` | Apply the substrate, which holds the settings, [move the role of prime](RUN.md#choose-which-machine-leads) to another machine, and on the web invite members, register services, give them another role and take them out, add and take out [readers](RUN.md#let-a-check-read-the-pages), switch the address for mail on and off, let in or drop mail that is held, let mail go again to an address that it came back from, and connect the factory to [Slack](RUN.md#ask-a-factory-in-slack) and to [GitHub](RUN.md#connect-a-factory-to-github). Where `apply.manage` is set, also start a change of the process, and take up or decline a request for one. |
 
 ```toml
 [roles]
@@ -183,6 +183,8 @@ monitor = ["service"]
 - An AI client has the rights of the person who connected it, but never `answer` or `manage`.
 - A service has at most `ask` and `follow`, also when its role gives more. It has exactly these two where the factory
   describes no role. Whoever has `manage` adds it on the page Members, see "Connect a monitoring service" in RUN.md.
+- A reader has `see`, with the `follow` that it includes, and nothing else. No role, no line under `people` and no
+  factory without roles gives it more or less. See "Members".
 - Where actions are for the orchestrator first, it answers one without the mark `only you` by its right `change`. An
   answer is taken back by the same right that gives it. An action of the kind `allow` always has the mark, so it is
   answered only with the right `answer`.
@@ -205,7 +207,7 @@ The agent of a step with `orchestrates` has the rights of the orchestrator while
 ### Members
 
 A factory on a server has members. Each has one role that `roles` describes, and a sign-in of their own. A
-service has no sign-in, and needs no role where none is described.
+service has no sign-in, and needs no role where none is described. A reader never has a role.
 
 - The account that made the factory is a member. Until somebody gives it a role it keeps what `people` gives it, or else
   a role with `manage`. One member with `manage` always remains: the last one is neither taken out nor given a role
@@ -234,8 +236,17 @@ service has no sign-in, and needs no role where none is described.
   and writes by mail. A service opens no page, and is neither an AI client nor a machine. The page Members lists it with
   what it may do, how it comes in and when it last posted. It may raise a story, but adds no contributor and is not
   added as one.
+- A reader is a member for a check that looks at the live pages, see "Let a check read the pages" in RUN.md. Whoever has
+  `manage` adds it on the page Members, also where no role is described. It has a key for this one factory, of which the
+  server keeps only the hash, and a browser is signed in with that key for an hour. It opens each page that the
+  right `see` alone opens, with the same data. It opens no page of another factory, not Members, Slack, GitHub or the
+  mail of the factory, and no settings, keys or AI clients. Each request that would change something is refused, and
+  nothing is recorded for it. It is neither an AI client nor a machine, and its key posts nothing. A new key, or taking
+  the reader out, ends the old key and what was opened with it from the next request on. The page Members lists it as
+  one that sees everything and changes nothing.
 - The ledger names each change with who did it, by name and without the address: `member.invited`, `member.withdrawn`,
-  `member.joined`, `member.changed`, `member.left`, and `member.rekeyed` when a service got another key. An alert that is
+  `member.joined`, `member.changed`, `member.left`, and `member.rekeyed` when a service or a reader got another key.
+  What is written of a reader has the mark `Reader`. An alert that is
   added to an open request is `alert.added`, and the word that a fault is over is `alert.resolved`. The service is who
   did both.
 - What a service posts with its key is taken as words from outside. The pages show it as plain text, and an agent is
@@ -248,7 +259,7 @@ service has no sign-in, and needs no role where none is described.
 - A factory that describes no role can invite nobody, and an invitation that is still open is not accepted there. Whoever
   has `manage` can add a service with a key, or register one with an address for mail, without a role. It raises requests
   and reads what became of its own and what the factory wrote to it there. It can neither read another item nor change, move, approve, answer or apply anything.
-- Settings without roles are applied while the members of the factory are only its maker and services. With another
+- Settings without roles are applied while the members of the factory are only its maker, services and readers. With another
   member they are refused: take that one out first. The maker keeps every right, also when somebody gave them a role. A
   service that was registered with a role keeps its key, and has the two rights of a service without one.
 - A service without a role keeps these two rights when the settings describe roles later, until somebody gives it a role
@@ -552,8 +563,8 @@ The machines of the factory with their settings: what holds for all, and a table
 | `machine_type` | What a machine is for: `dedicated`, when it only processes stories, or `balanced`. `off` and an empty text mean `balanced`. It says by which limits the load is judged, see "How many items a machine takes". It is for each machine without one of its own. Without it, what the machine said when it joined counts, and else `balanced`. The running setting `machine_type` goes before it. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `machines.NAME.machine_type` | The same for this machine, in place of the one for all. |
 | `machines.NAME.alias` | The short name of the machine: one word without `@`. A name that is given twice is refused. Without it the machine is called `m` and its number, as in `m53`. See "What a machine is called". |
-| `machines.NAME.can_run` | The roles that the machine has, one or more of `can_run.roles` of the workflows. It is given only work of the workflows that these roles list, and hands the role of prime back unless `orchestrator` is among them. It goes before what the machine said with `SATELLE_CAN_RUN`. Without either the machine can run every role. An empty list is refused. See "Which machine a step goes to". Releases up to 2.3.272 cannot read this key and refuse the file, see "Which machine a step goes to". |
-| `machines.NAME.leaves` | The workflows that the machine leaves to other machines, each with a time above 0, as in `{ release = "20m" }`. It is given no step and no gate of them until their work has been ready for that long and no machine took it. An empty table, a workflow that is not there and a workflow without a time are refused. See "Which machine a step goes to". Releases up to 2.3.326 cannot read this key and refuse the file, see "Which machine a step goes to". |
+| `machines.NAME.can_run` | The roles that the machine has, one or more of `can_run.roles` of the workflows. It is given only work of the workflows and gates that these roles list, and hands the role of prime back unless `orchestrator` is among them. It goes before what the machine said with `SATELLE_CAN_RUN`. Without either the machine can run every role. An empty list is refused. See "Which machine a step goes to". Releases up to 2.3.272 cannot read this key and refuse the file, see "Which machine a step goes to". |
+| `machines.NAME.leaves` | The workflows that the machine leaves to other machines, each with a time above 0, as in `{ release = "20m" }`. It is given no step and no gate of them, also no gate that a role lists by its name, until their work has been ready for that long and no machine took it. An empty table, a workflow that is not there and a workflow without a time are refused. See "Which machine a step goes to". Releases up to 2.3.326 cannot read this key and refuse the file, see "Which machine a step goes to". |
 | `machines.NAME.dynamic` | Without effect, with any value: `max_stories` has taken its place. `satelle check` names it as a key to take out. |
 
 ```toml
@@ -590,8 +601,8 @@ machine_type = "dedicated"
 | `agents.NAME.family` | The family of that model, which `other_family` compares. |
 | `agents.NAME.limit` | How long one session may take. |
 | `agents.NAME.fallback` | The agent that takes over while the account of this one is at a usage or token limit. It also takes over on a machine where this agent is not signed in or not installed and the fallback works, for the work of that machine alone: where this agent works, it does its work itself. Such a machine gets work of this agent only while no machine where the agent itself works may take it and has a free place, see "Which machine a step goes to". It passes its check. It has no fallback itself. A gate with `other_family` does not use one of a family that did the work. |
-| `agents.NAME.again` | How long after a limit for which the program names no time the agent is asked again. Without it, as long as `limit`. |
-| `agents.NAME.check` | How long after its last check `serve` asks the agent a short question again. A session that did its work counts as a check. Without it the agent is asked again 6 hours after a result, and 15 minutes after a failure. Each agent is also asked when `serve` starts. An agent at its limit is not asked before the limit ends. A result counts as current for twice the time to the next question and one `limit`; after that the agent is shown as not checked lately. |
+| `agents.NAME.again` | How long after the agent last said that it is at its limit, or was last asked at it, it is asked the short question again, also when the program named an end. Without it, as long as `limit`. One machine of the factory asks each time, and it is one where the agent is installed and signed in. When the agent answers, its limit ends for all machines at once, and the next work for it goes to it and not to its fallback. What the fallback has begun by then goes on to its end, and its result counts. When the agent does not answer, the limit stands. A limit for which the program names no end is over after this time. |
+| `agents.NAME.check` | How long after its last check `serve` asks the agent a short question again. A session that did its work counts as a check. Without it the agent is asked again 6 hours after a result, and 15 minutes after a failure. Each agent is also asked when `serve` starts. While an agent is at its limit, `again` counts in place of `check`. A machine where it was then found not to be signed in is chosen for that question again after `satelle machine check`, or when the limit is over. A result counts as current for twice the time to the next question and one `limit`; after that the agent is shown as not checked lately. |
 | `agents.NAME.at_once` | How many of its sessions run at once. Without it there is no limit but the machine's. |
 | `agents.NAME.sign_in` | The variables the program signs in with, which are kept in its environment. On a machine started with `satelle worker --start` the program gets no other variable that looks like a secret, and none that only another agent names. None of them can also be the name of a secret. |
 
@@ -1092,19 +1103,19 @@ that are there for stories are filled before the one that you sit at.
 - The `answer` of a gate with `ask` is looked for on the prime where it can be, whatever its type.
 
 What a machine can run comes before all of this. A role is a list of workflows, and a machine that has the role gets the
-work of these workflows, with all their steps and gates. The factory lists its roles once, in one file of
-`.satelle/workflows`:
+work of these workflows, with all their steps and gates, but for a gate that a role lists by its name. The factory lists
+its roles once, in one file of `.satelle/workflows`:
 
 ```toml
 [can_run.roles]
 orchestrator = ["request"]
 builder = ["delivery", "infra"]
-tester = ["measure", "infra"]
+tester = ["measure", "infra", { gate = "unit" }]
 ```
 
 | Key | What it says |
 |---|---|
-| `can_run.roles` | A table that gives each role of the factory the list of its workflows. A role is one word without a comma. Satelle knows only `orchestrator`, the one that hands out the work. All others are names that the factory chooses. An empty list is a role without workflows. Needed in the table `can_run`. |
+| `can_run.roles` | A table that gives each role of the factory the list of its workflows, and of single gates, each written `{ gate = "NAME" }`. A text is always a workflow and a table always a gate, also when both have the same name. A role is one word without a comma. Satelle knows only `orchestrator`, the one that hands out the work. All others are names that the factory chooses. An empty list is a role without workflows. Needed in the table `can_run`. |
 
 In `machines.toml`:
 
@@ -1113,8 +1124,20 @@ In `machines.toml`:
 can_run = ["tester"]
 ```
 
-Here `nut.lan` gets the work of the workflows `measure` and `infra` and nothing else.
+Here `nut.lan` gets the work of the workflows `measure` and `infra`, the gate `unit` of every workflow, and nothing else.
 
+- A gate that a role lists goes only to a machine that has a role which lists it, or that has no roles. This holds in every
+  workflow that uses the gate. A machine whose roles list only the workflow does not get it: here a machine with the role
+  `builder` does the steps and the other gates of `delivery`, and `unit` waits for a machine with `tester`.
+  - A machine whose roles list only gates gets these gates, no step and no other gate. A schedule with `on = "machine"` gives
+    it no task.
+  - A gate that no role lists goes where its workflow goes.
+  - Every workflow still has to be in a role as a whole.
+  - The task of a schedule with `on = "machine"` stays on its machine with all its gates. So give a machine that runs such a
+    task also a role for each listed gate of that workflow, or the task waits at the gate.
+  - A gate in `before_push` runs where its step runs, and the gate of `look` on the prime, so neither can be listed.
+  - Releases up to 2.3.368 cannot read a list with a gate and refuse the file. The first one that can is the first whose
+    `satelle help` says at `check` that a role can also list a gate. Set it only when every machine and the server run it.
 - Several roles can list the same workflow, as with `infra` here. Then each machine with one of them can do its work.
 - A machine can have several roles, as in `can_run = ["builder", "tester"]`. It gets the work of the workflows of all of
   them.
@@ -1130,7 +1153,8 @@ Here `nut.lan` gets the work of the workflows `measure` and `infra` and nothing 
 - Only the prime does the work of a step with `prime`, the gate of `look`, the work of an item with no repository, and the
   command that applies the substrate. It does these whatever its roles are, also when it names a role that is not in the
   list, and also when `satelle worker --start` started it. For an item with no repository such a machine needs a factory
-  with a git remote. The gates of a step with `prime` go where their workflow goes.
+  with a git remote. The gates of a step with `prime` go where their workflow goes, or where a role
+  lists them.
 - A step with `prime = true` can name with `prime_offers` what the prime has to offer for it, in the words of "What one story
   needs of a machine". A machine without the words can still become prime and stay it.
   - While the prime does not offer all of the words, neither the work of the step nor a gate of its `needs` starts on any
@@ -1145,22 +1169,24 @@ Here `nut.lan` gets the work of the workflows `measure` and `infra` and nothing 
     knows it.
 - A schedule with `on = "machine"` gives a task only to a machine that has a role with its workflow. The task of one with
   `on = "factory"` goes, step by step, to machines that have a role with its workflow.
-- `satelle check` fails for a role that lists a workflow that is not there, for a workflow that no role lists, and for a
-  role of a machine that is not in the table. It passes for a role that no machine has yet, because a machine can say its
+- `satelle check` fails for a role that lists a workflow or a gate that is not there, for a workflow that no role lists as a
+  whole, for a listed gate that is in `before_push` or is the gate of `look`, and for a role of a machine that is not in the
+  table. It passes for a role that no machine has yet, because a machine can say its
   roles at its start.
 - A worker whose `SATELLE_CAN_RUN` names a role that is not in the table gets no work but what only the prime may do, while
   it is prime. `satelle status` says which role it is.
 - `satelle status` says what each machine can run. Work that no machine there can run waits, and it names the roles that have
-  its workflow: `waits for a machine that can run builder or tester`. A schedule with `on = "machine"` says the same in
-  place of its next run.
+  its workflow, or for a listed gate the roles that list the gate: `waits for a machine that can run
+  builder or tester`. A schedule with `on = "machine"` says the same in place of its next run.
 - Releases up to 2.3.290 cannot read roles that list workflows and refuse the file. The first one that can is the first
   whose `satelle help` says at `check` that each workflow has to be in a role. Set them only when every machine and the
   server run it. Which version a server runs is in its `/healthz`, see [HOSTING.md](HOSTING.md).
 - `machines.NAME.leaves` in `machines.toml` lets a machine leave a workflow to other machines for a time, as in
   `leaves = { release = "20m" }`. So a machine that is made for that work, and started only when it waits, gets it. A
   machine that can run the workflow, does not leave it and has a free place gets the work at once.
-  - Until the time has passed, the machine that leaves the workflow is given no step and no gate of its items, and does not
-    look for the `answer` of a gate with `ask`. After it the machine takes the work as it would without the key.
+  - Until the time has passed, the machine that leaves the workflow is given no step and no gate of its items, also no gate
+    that its roles list, and does not look for the `answer` of a gate with `ask`. After it the machine takes the
+    work as it would without the key.
   - The time counts for each item, while work of it is ready and no machine works on it. It begins anew each time after a
     machine has worked on the item, and after the item was on hold or waited for something else.
   - Once a machine that leaves the workflow has begun on an item after the time, the later steps and gates of that item do
@@ -1177,8 +1203,9 @@ Here `nut.lan` gets the work of the workflows `measure` and `infra` and nothing 
 - Among machines of one type, a gate goes first to the machine that holds its item, unless it is marked to run apart. For a
   gate with `review`, a machine where its agent itself works goes before that.
   `needs`, a gate with `room` and both scripts of a gate with `ask` are gates like any other.
-- The `answer` of a gate with `ask` needs a machine that can run its workflow at each look. A person can take days to
-  answer, so list such a workflow in a role that a machine which is always there has.
+- The `answer` of a gate with `ask` needs a machine that can run its workflow, or that has a role which lists the gate where
+  one does, at each look. A person can take days to answer, so list such a workflow or gate in a role that a machine which is
+  always there has.
 - **A token that only reads** is not enough. The machine check tries a push to the git remote of each repository, and a
   machine that may not push gets no step and no gate. A new token is noticed within 10 minutes, and within one while the
   check fails. A push that is refused only for what a commit holds, such as a file under `.github/workflows`, does not
@@ -1274,8 +1301,8 @@ which takes its place. A factory with that form changes in this order:
    [Which machine a step goes to](#which-machine-a-step-goes-to), to the last before this one.
 2. Write each role with its workflows in `can_run.roles`, so that every workflow is in at least one.
 3. Take out `can_run.default` and each `role` of a step and a gate.
-4. A gate that had a role of its own now runs where its workflow runs. So every machine with a role must be able to do all
-   steps and gates of the workflows of that role.
+4. A gate that had a role of its own now runs where its workflow runs, unless a role lists it as `{ gate = "NAME" }`. So
+   every machine with a role must be able to do all steps and gates of the workflows of that role, but for the listed gates.
 5. Keep the names of the roles that machines have in `machines.toml` or say at their start, or change these too. A machine
    that names a role which is not in the table gets only what the prime alone may do, while it is prime.
 6. Before a workflow goes away, let its stories end. No role lists it then, so only a machine without roles does their work.

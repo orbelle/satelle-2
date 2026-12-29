@@ -35,7 +35,7 @@ type Factory struct {
 type Source interface {
 	Factories(ctx context.Context) ([]Factory, error)
 	State(ctx context.Context, factory, form string) (*store.State, error)
-	Live(ctx context.Context, factory string) (*store.Live, error)
+	CatchUp(ctx context.Context, factory string) error
 	Around(o *store.State) Around
 	Numbers(ctx context.Context, form string) ([]store.Numbers, error)
 	Ledger(ctx context.Context, factory string, span ledger.Span, most int, each func(ledger.Event) bool) error
@@ -378,6 +378,7 @@ func (h *Pages) page(template string, build build) http.HandlerFunc {
 			return mark(seen, all, less, late, now)
 		}
 		k := h.begin(r.Context(), f)
+		k.lively = template == "stories"
 		body, tag, err := h.show(k, f, all, template, build, w, r, marks)
 		err = k.mended(err)
 		k.closes()
@@ -559,10 +560,7 @@ func (h *Pages) show(k *kept, f Factory, factories []Factory, template string, b
 	if template == "asking" {
 		err = cmp.Or(err, k.reader.err)
 	}
-	if k.rows != nil {
-		k.fails(k.rows.broke)
-	}
-	if err = cmp.Or(err, k.broke); err != nil {
+	if err = cmp.Or(err, k.faults()); err != nil {
 		return nil, "", err
 	}
 	if !slices.Equal(ids, left) {

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -45,6 +46,8 @@ type State struct {
 	Until   time.Time
 	Menu    []byte
 	Layout  *whole.Layout
+	Filled  bool
+	Late    bool
 
 	ctx     context.Context
 	server  *Server
@@ -117,9 +120,10 @@ type StateChange struct {
 func (o *State) stated() error {
 	h := &o.StateHead
 	return o.tx.QueryRow(o.ctx, `SELECT coalesce(s.sequence, 0), coalesce(s.hash, ''), coalesce(s.made, false), coalesce(s.remake, false), s.aside, coalesce(s.stopped, 0), coalesce(s.fault, ''), coalesce(s.program, ''), coalesce(s.changed, 'epoch'),
-		coalesce((SELECT sequence FROM cloud.events e WHERE e.factory = $1 ORDER BY sequence DESC LIMIT 1), 0), f.name, `+digested+`, coalesce(s.counted, 0), coalesce(s.digest, ''), coalesce(s.until, 'epoch'), s.menu
-		FROM cloud.factories f LEFT JOIN cloud.states s ON s.factory = f.id AND s.form = $2 WHERE f.id = $1`, o.factory, o.form).Scan(&h.Sequence, &h.Hash, &h.Made, &h.Remake, &h.Aside, &h.Stopped, &h.Fault, &h.Program, &o.changed, &o.Head,
-		&o.Name, &o.Now, &o.Counted, &o.Digest, &o.Until, &o.Menu)
+		coalesce((SELECT sequence FROM cloud.events e WHERE e.factory = $1 ORDER BY sequence DESC LIMIT 1), 0), f.name, `+digested+`, coalesce(s.counted, 0), coalesce(s.digest, ''), coalesce(s.until, 'epoch'), s.menu, l.filled IS NOT NULL,
+		coalesce(l.filled IS NOT NULL AND NOT coalesce(l.stopped = l.sequence + 1 AND l.program = $3, false) AND l.sequence < (SELECT sequence FROM cloud.events e WHERE e.factory = $1 ORDER BY sequence DESC LIMIT 1), false)
+		FROM cloud.factories f LEFT JOIN cloud.states s ON s.factory = f.id AND s.form = $2 LEFT JOIN cloud.live l ON l.factory = f.id WHERE f.id = $1`, o.factory, o.form, o.server.by.program).Scan(&h.Sequence, &h.Hash, &h.Made, &h.Remake, &h.Aside, &h.Stopped, &h.Fault, &h.Program, &o.changed, &o.Head,
+		&o.Name, &o.Now, &o.Counted, &o.Digest, &o.Until, &o.Menu, &o.Filled, &o.Late)
 }
 
 func (s *Server) State(ctx context.Context, in Access, form string) (*State, error) {
@@ -262,24 +266,6 @@ func (o *State) Picked(sequences []uint64) ([]ledger.Event, error) {
 	return pgx.CollectRows(rows, event)
 }
 
-func (o *State) Named(operations []string, each func(ledger.Event) error) error {
-	rows, err := o.tx.Query(o.ctx, "SELECT event FROM cloud.events WHERE factory = $1 AND sequence <= $2 AND event::json->>'Operation' = ANY($3) ORDER BY sequence", o.factory, int64(o.Sequence), operations)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		e, err := event(rows)
-		if err == nil {
-			err = each(e)
-		}
-		if err != nil {
-			return err
-		}
-	}
-	return rows.Err()
-}
-
 func (o *State) Ranked() ([]string, error) {
 	rows, err := o.query("SELECT id FROM cloud.state_items WHERE " + ofState + " ORDER BY held DESC, place DESC")
 	if err != nil {
@@ -293,12 +279,34 @@ func stateRow(row pgx.CollectableRow) (r StateRow, err error) {
 	return r, err
 }
 
+const heldOnes = `SELECT i.id, v.version, k.version IS NOT NULL, CASE WHEN k.version IS NULL THEN i.body END, CASE WHEN k.version IS NULL THEN i.side END
+	FROM cloud.state_items i CROSS JOIN LATERAL (SELECT concat_ws(' ', extract(epoch FROM pg_postmaster_start_time()), i.xmin, i.ctid) AS version) v
+	LEFT JOIN unnest($3::text[]) k (version) ON k.version = v.version WHERE ` + ofState + " AND held"
+
 func (o *State) Held() ([]StateRow, error) {
-	rows, err := o.query("SELECT id, false, body, side FROM cloud.state_items WHERE " + ofState + " AND held")
+	of := heldKey{o.factory, o.form}
+	last, now := o.server.held.last(of), map[string]StateRow{}
+	rows, err := o.query(heldOnes, slices.AppendSeq([]string{}, maps.Keys(last)))
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, stateRow)
+	all, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (r StateRow, err error) {
+		var version string
+		var known bool
+		if err := row.Scan(&r.ID, &version, &known, &r.Data, &r.Side); err != nil {
+			return r, err
+		}
+		if known {
+			r = last[version]
+		}
+		now[version] = r
+		return r, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	o.server.held.keep(of, now, o.Layout == nil && o.Made && !o.Remake)
+	return all, nil
 }
 
 func (o *State) Small(ids []string) ([]StateRow, error) {
@@ -376,14 +384,17 @@ func (o *State) StraysAt(events []uint64) ([][]byte, error) {
 	return o.bodies("SELECT body FROM cloud.state_strays WHERE "+ofState+" AND event = ANY($3)", events)
 }
 
-const inItems = `INSERT INTO cloud.state_items (factory, form, id, place, held, small, brief, body, side, stays, ended, seq, entered, raised, first, stood, checked,
-	work, task, nothing, finished, lands, breached, talks, title, stands, flow, category, repository, schedule, alert, source, words, homes, tags, people, writers, visited)
+const itemColumns = `place, held, small, brief, body, side, stays, ended, seq, entered, raised, first, stood, checked,
+	work, task, nothing, finished, lands, breached, talks, title, stands, flow, category, repository, schedule, alert, source, words, homes, tags, people, writers, visited`
+
+var inItems = `INSERT INTO cloud.state_items AS i (factory, form, id, ` + itemColumns + `)
 	VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, $38)
-	ON CONFLICT (factory, form, id) DO UPDATE SET (place, held, small, brief, body, side, stays, ended, seq, entered, raised, first, stood, checked,
-	work, task, nothing, finished, lands, breached, talks, title, stands, flow, category, repository, schedule, alert, source, words, homes, tags, people, writers, visited) =
-	(excluded.place, excluded.held, excluded.small, excluded.brief, excluded.body, excluded.side, excluded.stays, excluded.ended, excluded.seq, excluded.entered, excluded.raised, excluded.first, excluded.stood, excluded.checked,
-	excluded.work, excluded.task, excluded.nothing, excluded.finished, excluded.lands, excluded.breached, excluded.talks, excluded.title, excluded.stands, excluded.flow, excluded.category, excluded.repository, excluded.schedule, excluded.alert,
-	excluded.source, excluded.words, excluded.homes, excluded.tags, excluded.people, excluded.writers, excluded.visited)`
+	ON CONFLICT (factory, form, id) DO UPDATE SET (` + itemColumns + `) = (` + itemsOf("excluded") + `)
+	WHERE (` + itemsOf("i") + `) IS DISTINCT FROM (` + itemsOf("excluded") + `)`
+
+func itemsOf(row string) string {
+	return row + "." + strings.Join(strings.Fields(itemColumns), " "+row+".")
+}
 
 func text(s string) string { return strings.ToValidUTF8(strings.ReplaceAll(s, "\x00", ""), "") }
 

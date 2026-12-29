@@ -586,7 +586,7 @@ type Works interface {
 	DropStates(ctx context.Context, form string, old time.Duration) error
 	KeepForm(ctx context.Context, form string, layout *flat.Layout) error
 	Unfilled(ctx context.Context) ([]store.Unfilled, error)
-	Fill(ctx context.Context, factory int64, head engine.LiveChange, rows func(put func(engine.LiveChange) error) error) error
+	Fill(ctx context.Context, factory int64, form string, part func(o *store.State) (store.FillPart, error), rest func()) error
 	Mend(ctx context.Context, factory int64) (more bool, err error)
 }
 

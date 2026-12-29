@@ -74,6 +74,7 @@ type kept struct {
 	cleared  []uint64
 
 	told   []string
+	lively bool
 	looked bool
 	rows   *kept
 	live   *store.Live
@@ -139,14 +140,18 @@ func newKept(id, name string) *kept {
 }
 
 func (k *kept) closes() {
-	if k.rows != nil {
-		k.rows.live.Close()
-		k.rows = nil
-	}
+	k.rows = nil
 	if k.origin != nil {
 		k.origin.Close()
 		k.origin = nil
 	}
+}
+
+func (k *kept) faults() error {
+	if k.rows != nil {
+		k.fails(k.rows.broke)
+	}
+	return k.broke
 }
 
 func (k *kept) mended(err error) error {
@@ -188,11 +193,19 @@ func (k *kept) Append([]ledger.Event) error {
 
 func (h *Pages) reach(ctx context.Context, k *kept, named ...string) error {
 	k.closes()
-	until, shown := time.Now().Add(patient), false
+	until, shown, caught := time.Now().Add(patient), false, false
 	for most := begins; ; {
 		o, err := h.source.State(ctx, k.id, h.form())
 		if err != nil {
 			return err
+		}
+		if k.lively && o.Late && !caught {
+			o.Close()
+			if err := h.source.CatchUp(ctx, k.id); err != nil {
+				return err
+			}
+			caught = true
+			continue
 		}
 		behind, late := left(o), h.late(o)
 		if late && (behind >= far || most < int(min(begins, behind))) || !late && (shown || !o.Made || len(named) == 0 && h.fits(o)) || !time.Now().Before(until) {
@@ -241,7 +254,7 @@ func (h *Pages) refresh(ctx context.Context, k *kept) error {
 	}
 	o, was := k.origin, *k
 	*k = *newKept(was.id, was.name)
-	k.origin, k.far, k.hosts, k.source, k.reader, k.behind = o, was.far, was.hosts, was.source, was.reader, was.behind
+	k.origin, k.far, k.hosts, k.source, k.reader, k.behind, k.lively = o, was.far, was.hosts, was.source, was.reader, was.behind, was.lively
 	if err := k.opens(o, o.Held); err != nil {
 		return err
 	}

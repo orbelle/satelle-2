@@ -370,13 +370,19 @@ func (h *Pages) read(ctx context.Context, factory, right string, do func(f Facto
 }
 
 func (h *Pages) of(ctx context.Context, f Factory, do func(f Factory, k *kept) (Answer, error)) (Answer, error) {
-	k := h.begin(ctx, f)
+	return h.on(ctx, f, h.begin(ctx, f), do)
+}
+
+func (h *Pages) on(ctx context.Context, f Factory, k *kept, do func(f Factory, k *kept) (Answer, error)) (Answer, error) {
 	defer k.closes()
 	if err := h.refresh(ctx, k); err != nil {
 		return Answer{}, k.mended(err)
 	}
 	a, err := do(f, k)
-	a.Behind, err = k.lags(), k.mended(cmp.Or(err, k.broke))
+	err = k.mended(cmp.Or(err, k.faults()))
+	if k.rows == nil {
+		a.Behind = k.lags()
+	}
 	a.Page = h.site.Base + Address(f.ID) + a.Page
 	return a, err
 }
@@ -389,6 +395,22 @@ func (h *Pages) named(ctx context.Context, factory, story string, do func(f Fact
 			}
 		}
 		return do(f, k)
+	})
+}
+
+func (h *Pages) listing(ctx context.Context, factory string, do func(f Factory, k *kept) (Answer, error)) (Answer, error) {
+	f, err := h.find(ctx, factory, engine.RightSee)
+	if err != nil {
+		return Answer{}, err
+	}
+	k := h.begin(ctx, f)
+	k.lively = true
+	return h.on(ctx, f, k, func(f Factory, k *kept) (Answer, error) {
+		if err := h.meets(ctx, k); err != nil {
+			return Answer{}, err
+		}
+		a, err := do(f, k)
+		return a, cmp.Or(err, k.reader.err)
 	})
 }
 
@@ -608,6 +630,9 @@ func (k *kept) listed(ctx context.Context, q url.Values, size, asked int) (*list
 	q.Set("page", outer(asked, size, rows))
 	_, content, _ := stories(k, asking(ctx, "", q), "")
 	l := content.(*list)
+	if l.live != nil {
+		k = l.live
+	}
 	return l, inside(l.items(), l.part, rows, size, asked, k.rowOf)
 }
 
@@ -615,7 +640,7 @@ func (h *Pages) Stories(ctx context.Context, factory string, by Filter, page int
 	if h.only(ctx, factory) {
 		return h.ownStories(ctx, factory, by, page)
 	}
-	return h.named(ctx, factory, "", func(_ Factory, k *kept) (Answer, error) {
+	return h.listing(ctx, factory, func(_ Factory, k *kept) (Answer, error) {
 		q, err := by.query()
 		if err != nil {
 			return Answer{}, err
@@ -626,7 +651,7 @@ func (h *Pages) Stories(ctx context.Context, factory string, by Filter, page int
 		if !l.Ended {
 			a.Hidden = l.Hidden
 		}
-		return Answer{Page: "stories" + l.To(l.Number), Data: a}, nil
+		return Answer{Page: "stories" + l.To(l.Number), Data: a, Behind: l.lags()}, nil
 	})
 }
 
@@ -695,7 +720,7 @@ func (k *kept) tell(ctx context.Context, id string, q url.Values) (told, error) 
 }
 
 func (h *Pages) Releases(ctx context.Context, factory string, queues, carries, tasks int) (Answer, error) {
-	return h.named(ctx, factory, "", func(f Factory, k *kept) (Answer, error) {
+	return h.listing(ctx, factory, func(f Factory, k *kept) (Answer, error) {
 		type held struct {
 			queue, item string
 			page        int
@@ -719,7 +744,7 @@ func (h *Pages) Releases(ctx context.Context, factory string, queues, carries, t
 		} else if a.Queues.Total != 0 {
 			page = viewAt(atQueues, k.queues()[(a.Queues.Number-1)*perList].Queue)
 		}
-		return Answer{Page: page, Data: a}, nil
+		return Answer{Page: page, Data: a, Behind: lines(done.lags(), k.lags())}, nil
 	})
 }
 

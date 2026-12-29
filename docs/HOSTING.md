@@ -156,7 +156,11 @@ with each release, after the server.
   derived from the ledger, so they need no backup.
 - `satelle-server` brings the state forward by itself, within about a second of a new event, also for a factory that nobody
   opens, and before it shows a page of that factory. Each event is worked in once, by one copy for all. For a page a copy
-  reads what the page shows, and it holds nothing of the factory afterwards.
+  reads what the page shows.
+- Of each factory and form of the state a copy keeps in memory the open stories as it last read them. At each read the
+  database compares their versions and sends only the stories that changed. A story goes from memory when it is no longer
+  held, and all of a form go when the state of the new form is made. What is kept takes at most 128 MiB in a process. Above
+  that the factory that was used longest ago goes first, and is read in full the next time. Nothing is lost at a restart.
 - What the page Active and the menu show is stored ready to read: the numbers of the menu in the column `menu` of
   `cloud.states`, the rows of Active and the tags in `cloud.state_rows`, and the lines of the acts that somebody sent in
   `cloud.state_lines`. What differs between people, such as the limits that somebody has cleared, is applied when the page is
@@ -279,11 +283,13 @@ delete them.
 
 **The first filling.** A factory that is there before the release that brings the tables is filled once, by `satelle-server` in the
 background, from the state in `cloud.states`. The ledger is not replayed. Until that is done the list is shown from that state, as
-before. A filling that was cut off begins again by itself. A new factory has its rows from its first event. No later release makes the
+before. It is written in short transactions of at most 100 stories. Each uses one connection, and events are stored meanwhile as always. A story that
+changes meanwhile is filled again. Only one copy fills a factory. A filling that was cut off is begun again by another copy a minute later at
+the latest. A new factory has its rows from its first event. No later release makes the
 rows again.
 
 **While copies of the release before run.** They store events without rows. The next event that a copy of this release stores,
-or the next load of the list, works them in first, up to 500 of them. When more are missing, the list says from
+or the next load of the list or the next question of an AI client for stories or releases, works them in first, up to 500 of them. When more are missing, the list says from
 which event on it is behind, and `satelle-server` works in the rest in the background.
 
 **An event that cannot be worked in** is stored all the same. It stops the one story that it is about: `stopped` has the number

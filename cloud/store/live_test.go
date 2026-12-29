@@ -349,6 +349,48 @@ func TestAnEventThatCannotBeWorkedInStopsItsStoryAlone(t *testing.T) {
 	}
 }
 
+func TestAStoppedStoryIsTriedAgainAlthoughANewerProgramWroteItsRowBefore(t *testing.T) {
+	t.Parallel()
+	s := open(t)
+	s.hub.As("one")
+	account, _ := s.ann(t)
+	who := s.host(t, account)
+	events := ledgerOf(t, 2, 0)
+	s.holds(t, s.hub, who, events)
+	conn := connect(t, s.Owner)
+	adds := func(e ledger.Event) {
+		t.Helper()
+		events = ledger.Append(events, e)
+		_, err := s.hub.Add(t.Context(), who, "trial", 0, events[len(events)-1:])
+		must(t, err)
+	}
+	row := func() []string {
+		t.Helper()
+		return column(t, conn, "SELECT stopped || ' ' || program || ' ' || (event = (SELECT max(sequence) FROM cloud.events)) FROM cloud.live_items WHERE id = '"+named(0)+"'")
+	}
+	born := events[1]
+	bad := born
+	bad.Operation, bad.Evidence = engine.OpTagged, `{"Added": 5}`
+	adds(bad)
+	at := len(events)
+	s.hub.As("two")
+	born.Subject, born.Evidence = named(7), strings.Replace(born.Evidence, "{", `{"From":"`+named(0)+`",`, 1)
+	adds(born)
+	if got, want := row(), []string{fmt.Sprint(at, " one true")}; !slices.Equal(got, want) {
+		t.Errorf("after an event of another story that changes it the stopped story is %q and not %q", got, want)
+	}
+	s.server.As("two")
+	all, err := s.server.Unfilled(t.Context())
+	if err != nil || len(all) != 1 {
+		t.Fatalf("the newer program does not try again: %v %v", all, err)
+	}
+	_, err = s.server.Mend(t.Context(), all[0].Factory)
+	must(t, err)
+	if got, want := row(), []string{fmt.Sprint(at, " two true")}; !slices.Equal(got, want) {
+		t.Errorf("after the newer program tried in vain the story is %q and not %q", got, want)
+	}
+}
+
 func TestEventsStoredWithoutLiveRowsAreWorkedInByWhoComesNext(t *testing.T) {
 	t.Parallel()
 	s := open(t)
@@ -370,7 +412,6 @@ func TestEventsStoredWithoutLiveRowsAreWorkedInByWhoComesNext(t *testing.T) {
 	reached := func(when string, want int, loaded *store.Live) {
 		t.Helper()
 		if loaded != nil {
-			defer loaded.Close()
 			if loaded.Sequence != uint64(want) || loaded.Behind() != (want < len(events)) {
 				t.Errorf("%s a load reads the rows at %d of %d", when, loaded.Sequence, len(events))
 			}
@@ -379,11 +420,22 @@ func TestEventsStoredWithoutLiveRowsAreWorkedInByWhoComesNext(t *testing.T) {
 			t.Errorf("%s the rows are at %d, and not at %d", when, sequence, want)
 		}
 	}
+	caught := 0
 	loads := func() *store.Live {
 		t.Helper()
-		l, err := s.server.LiveOf(t.Context(), 1)
-		must(t, err)
-		return l
+		for {
+			o, err := s.server.StateOf(t.Context(), 1, "")
+			must(t, err)
+			if !o.Late || caught == len(events) {
+				defer o.Close()
+				l, err := o.Live()
+				must(t, err)
+				return l
+			}
+			o.Close()
+			caught = len(events)
+			must(t, s.server.CatchUpOf(t.Context(), 1))
+		}
 	}
 	stores(3)
 	reached("after three such events", len(events), loads())
@@ -422,10 +474,10 @@ func TestAFillingThatAnotherProgramHasEndedIsNotBegunAgain(t *testing.T) {
 	conn := connect(t, s.Owner)
 	const rows = "SELECT string_agg(to_jsonb(l)::text || (SELECT string_agg(to_jsonb(i)::text, '' ORDER BY id) FROM cloud.live_items i), '') FROM cloud.live l"
 	before := column(t, conn, rows)
-	must(t, s.server.Fill(t.Context(), 1, engine.LiveChange{LiveHead: engine.LiveHead{State: json.RawMessage("{}")}}, func(func(engine.LiveChange) error) error {
+	must(t, s.server.Fill(t.Context(), 1, "", func(*store.State) (store.FillPart, error) {
 		t.Error("the stories are written again")
-		return nil
-	}))
+		return store.FillPart{Last: true}, nil
+	}, func() {}))
 	if after := column(t, conn, rows); !slices.Equal(after, before) {
 		t.Errorf("the rows are\n%s\nand were\n%s", after, before)
 	}

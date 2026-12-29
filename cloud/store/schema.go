@@ -713,6 +713,13 @@ CREATE TABLE cloud.state_lines (
 );
 CREATE INDEX ON cloud.state_lines (factory, form) WHERE open;
 CREATE INDEX ON cloud.acts (factory, event);
+`}, {Lowest: 2, Rights: contentRights, Tables: `
+ALTER TABLE cloud.members ADD COLUMN reader boolean NOT NULL DEFAULT false;
+CREATE TABLE cloud.readings (
+	hash bytea PRIMARY KEY,
+	key bytea NOT NULL,
+	expires timestamptz NOT NULL
+);
 `}, {Lowest: 2, Rights: liveRights, Tables: `
 CREATE TABLE cloud.live (
 	factory bigint PRIMARY KEY REFERENCES cloud.factories,
@@ -726,6 +733,7 @@ CREATE TABLE cloud.live (
 	crowd bigint NOT NULL,
 	state jsonb NOT NULL,
 	filled timestamptz,
+	filling timestamptz,
 	written_by integer NOT NULL,
 	stopped bigint,
 	fault text,

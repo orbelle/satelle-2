@@ -38,7 +38,7 @@ func (c CanRun) unlisted() string {
 	return fmt.Sprintf("%s names %s %s, which the workflows do not list", CanRunAtStart, roles, strings.Join(c.Unknown, ", "))
 }
 
-func (c CanRun) lacksWorkflow(workflow string, roles []string) string {
+func (c CanRun) lacksRoles(roles []string, of string) string {
 	can := strings.Join(c.Roles, ", ")
 	switch {
 	case len(c.Roles) == 0:
@@ -48,9 +48,9 @@ func (c CanRun) lacksWorkflow(workflow string, roles []string) string {
 	case slices.ContainsFunc(c.Roles, func(role string) bool { return slices.Contains(roles, role) }):
 		return ""
 	case len(roles) == 0:
-		return fmt.Sprintf("it can run %s, and no role lists workflow %s", can, workflow)
+		return fmt.Sprintf("it can run %s, and no role lists %s", can, of)
 	}
-	return fmt.Sprintf("it can run %s, and workflow %s is for %s", can, workflow, strings.Join(roles, " or "))
+	return fmt.Sprintf("it can run %s, and %s is for %s", can, of, strings.Join(roles, " or "))
 }
 
 func (c CanRun) handsBack() bool {
@@ -110,9 +110,11 @@ func (f *Factory) hostOf(who string, hosts []cloud.Host) cloud.Host {
 	return cloud.Host{This: true}
 }
 
-func (f *Factory) rolesWith(workflow string) (roles []string, byWorkflow bool) {
-	f.Book.View(func(applied engine.Applied, _ engine.State) { roles, byWorkflow = applied.RolesWith(workflow) })
-	return roles, byWorkflow
+func (f *Factory) rolesWith(a engine.Action) (roles []string, of string, byWorkflow bool) {
+	f.Book.View(func(applied engine.Applied, _ engine.State) {
+		roles, of, byWorkflow = applied.RolesWith(a.Workflow, a.Gate)
+	})
+	return roles, of, byWorkflow
 }
 
 func (f *Factory) staysOnPrime(a engine.Action) bool {
@@ -124,8 +126,8 @@ func (f *Factory) staysOnPrime(a engine.Action) bool {
 }
 
 func (f *Factory) lacksRole(a engine.Action, h cloud.Host, prime bool) string {
-	roles, _ := f.rolesWith(a.Workflow)
-	why := f.canRun(h).lacksWorkflow(a.Workflow, roles)
+	roles, of, _ := f.rolesWith(a)
+	why := f.canRun(h).lacksRoles(roles, of)
 	if why != "" && prime && f.staysOnPrime(a) {
 		return ""
 	}
@@ -137,9 +139,8 @@ func (f *Factory) lacksRoleOf(applied engine.Applied, schedule string, h cloud.H
 	if set == nil || set.Schedules[schedule].On != engine.OnMachine {
 		return ""
 	}
-	workflow := set.Schedules[schedule].Workflow
-	roles, _ := applied.RolesWith(workflow)
-	return f.canRunIn(applied, h).lacksWorkflow(workflow, roles)
+	roles, of, _ := applied.RolesWith(set.Schedules[schedule].Workflow, "")
+	return f.canRunIn(applied, h).lacksRoles(roles, of)
 }
 
 func (f *Factory) runsSchedule(schedule, who string) (may bool) {
@@ -175,7 +176,7 @@ func (f *Factory) withoutRole(a engine.Action, serving bool) string {
 	if !a.Works() && a.Kind != engine.KindCheck {
 		return ""
 	}
-	roles, byWorkflow := f.rolesWith(a.Workflow)
+	roles, _, byWorkflow := f.rolesWith(a)
 	if !byWorkflow || f.staysOnPrime(a) {
 		return ""
 	}

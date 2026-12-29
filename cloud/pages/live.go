@@ -37,18 +37,15 @@ func (k *kept) lives(ctx context.Context) *kept {
 }
 
 func (k *kept) opensLive(ctx context.Context) (l *kept, err error) {
-	source := k.source
-	o, err := source.Live(ctx, k.id)
+	if !k.origin.Filled {
+		return nil, nil
+	}
+	o, err := k.origin.Live()
 	if err != nil {
 		return nil, err
 	}
-	if !o.Filled {
-		o.Close()
-		return nil, nil
-	}
 	defer func() {
 		if err != nil {
-			o.Close()
 			l = nil
 		}
 	}()
@@ -62,7 +59,7 @@ func (k *kept) opensLive(ctx context.Context) (l *kept, err error) {
 		return l, err
 	}
 	l.sees()
-	l.peopled(source.Access(ctx, k.id))
+	l.peopled(k.source.Access(ctx, k.id))
 	var about []uint64
 	for _, id := range l.state.Order {
 		it := l.state.Items[id]
@@ -144,12 +141,22 @@ func (p page) lives() page {
 	}
 	k := l.live
 	p.kept, p.applied, p.state, p.settled, p.acts, p.Status, p.views = k, k.applied, k.state, k.acts, k.heard, k.status, k.views
+	if p.Account != nil {
+		p.who, p.named = p.applied.Person(p.Account.Name)
+	}
 	return p
 }
 
 func (p page) waitsForLive() bool {
 	l, ok := p.Content.(*list)
 	return ok && (l.live == nil || l.live.lagsLive() != "")
+}
+
+func (l *list) lags() string {
+	if l.live == nil {
+		return ""
+	}
+	return l.live.lagsLive()
 }
 
 func (l *list) entries(p page, views []folder) (open []store.LiveEntry, failed map[string]bool) {
