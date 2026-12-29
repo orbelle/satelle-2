@@ -191,8 +191,6 @@ func TestABatchIsBoundedInNumberAndSizeAndNeverEmpty(t *testing.T) {
 }
 
 func TestDoctorNamesAServiceThatDoesNotAnswerAndWhatMendsIt(t *testing.T) {
-	config := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", config)
 	service := func(name string, database bool, hub string) *httptest.Server {
 		s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == cloud.HealthPath {
@@ -223,6 +221,8 @@ func TestDoctorNamesAServiceThatDoesNotAnswerAndWhatMendsIt(t *testing.T) {
 		{"the server names an address that is not safe", true, true, true, true, "http://hub.example"},
 		{"the sign-in is gone", true, true, false, true, ""},
 	} {
+		config := t.TempDir()
+		t.Setenv("XDG_CONFIG_HOME", config)
 		hub := service(cloud.HubName, c.database, "")
 		server := service(cloud.ServerName, true, cmp.Or(c.names, hub.URL))
 		must(t, w.setJoined(func(*joined) *joined { return &joined{Server: server.URL, Name: "trial"} }))
