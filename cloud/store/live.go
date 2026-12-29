@@ -410,7 +410,8 @@ func turnsOf(t *engine.Turns) (of, to any) {
 	}
 	turned := map[uint64]uint64{}
 	maps.Copy(turned, t.Of)
-	return turned, int64(t.To)
+	written, _ := json.Marshal(turned)
+	return string(written), int64(t.To)
 }
 
 func putsChange(factory int64, c engine.LiveChange, halter string, halterOf func(engine.LiveItem) string, filled bool) *pgx.Batch {
