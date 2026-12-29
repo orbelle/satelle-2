@@ -161,7 +161,7 @@ func TestEachActNeedsItsRightAndTheLedgerNamesTheRole(t *testing.T) {
 		}},
 		{"describe", RightChange, func(_ *world, b *Book, by Actor) error { return b.Describe("plain", "small", nil, by) }},
 		{"tag", RightChange, func(_ *world, b *Book, by Actor) error {
-			_, err := b.Tag([]string{"plain"}, []string{"epic:web"}, nil, by)
+			_, err := b.Tag([]string{"plain"}, []string{"epic:web"}, nil, "", by)
 			return err
 		}},
 		{"revise", RightChange, func(_ *world, b *Book, by Actor) error { return b.Revise("plain", Revision{ID: "r"}, by) }},

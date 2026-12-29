@@ -39,9 +39,11 @@ var usage = `satelle COMMAND
                                     factory, which need not be applied, and changes nothing for other stories
   story revise ID FILE [--for NUMBER]
                                     replace what a story says with a TOML file
-  story tag ID... [--add TAG]... [--remove TAG]... [--for NUMBER]
+  story tag ID... [--add TAG]... [--remove TAG]... [REASON] [--for NUMBER]
                                     give tags to stories and take tags away, open or ended, and nothing else of them
-                                    changes; a tag that the applied files act on is refused
+                                    changes; a tag that the when of a step or a gate names is given only to an open
+                                    story, needs REASON, and is not taken away this way; any other tag that the
+                                    applied files act on is refused
   story contributor ID add|remove NAME [--for NUMBER]
                                     let a person of the factory contribute to a story, or no longer; it prints who
                                     contributes now. Whoever raised it always does

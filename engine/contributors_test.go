@@ -209,7 +209,7 @@ func TestWhoeverContributesChangesOnlyTheirOwnStories(t *testing.T) {
 		"try":   func() error { return b.Try("new", Created{}, staffed("three"), bo) },
 		"order": func() error { return b.Order([]string{"plain"}, bo) },
 		"tag": func() error {
-			_, err := b.Tag([]string{"plain"}, []string{"epic:web"}, nil, bo)
+			_, err := b.Tag([]string{"plain"}, []string{"epic:web"}, nil, "", bo)
 			return err
 		},
 		"start a queue":   func() error { return b.Start(offer, bo) },

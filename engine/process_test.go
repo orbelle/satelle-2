@@ -109,7 +109,10 @@ func (w *world) leads() []lead {
 		{"raise", func(b *Book, by Actor) error { return b.Create("new", toProcess("new"), by) }},
 		{"reword", func(b *Book, by Actor) error { return b.Reword("plain", toProcess("in other words"), by) }},
 		{"bring another there", func(b *Book, by Actor) error { return b.Reword("other", toProcess("other"), by) }},
-		{"tag", func(b *Book, by Actor) error { _, err := b.Tag([]string{"plain"}, []string{"a"}, nil, by); return err }},
+		{"tag", func(b *Book, by Actor) error {
+			_, err := b.Tag([]string{"plain"}, []string{"a"}, nil, "", by)
+			return err
+		}},
 		{"move", func(b *Book, by Actor) error { return b.Move("plain", "burnt", "", "", by) }},
 		{"hold", func(b *Book, by Actor) error { return b.Pause("plain", "", time.Time{}, "why", by) }},
 		{"take off hold", func(b *Book, by Actor) error { return b.Unpause("held", "", by) }},

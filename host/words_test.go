@@ -238,7 +238,7 @@ func TestAStoryWaitsWhereItIsUntilAMachineOffersItsWord(t *testing.T) {
 	fl.ready()
 	tag := func(add, remove []string) {
 		t.Helper()
-		_, err := a.Tag([]string{"sto_2"}, add, remove, engine.Client("ann", "ann"))
+		_, err := a.Tag([]string{"sto_2"}, add, remove, "", engine.Client("ann", "ann"))
 		must(t, err)
 	}
 	must(t, a.Book.Create("sto_1", engine.Created{Title: "one", Repository: "child", Tags: []string{"needs:kiln"}}, ann))

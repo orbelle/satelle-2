@@ -304,6 +304,14 @@ func (c call) storyRevise(f *host.Factory) error {
 	return f.UnknownKey(c.ctx, by, act, err)
 }
 
+func isID(f *host.Factory, word string) bool {
+	if strings.HasPrefix(word, "sto_") || strings.HasPrefix(word, "tsk_") {
+		return true
+	}
+	_, found, _ := f.Book.Item(word)
+	return found
+}
+
 func (c call) storyTag(f *host.Factory) error {
 	add, ids, err := repeated(c.args, "--add")
 	if err != nil {
@@ -316,11 +324,15 @@ func (c call) storyTag(f *host.Factory) error {
 	if len(ids) == 0 || len(add)+len(remove) == 0 {
 		return errUsage
 	}
+	reason, last := "", len(c.args)-1
+	if len(ids) > 1 && !slices.Contains([]string{"--add", "--remove"}, c.args[last-1]) && !isID(f, c.args[last]) {
+		ids, reason = ids[:len(ids)-1], c.args[last]
+	}
 	by, err := c.change(f, "story tag", ids...)
 	if err != nil {
 		return err
 	}
-	changed, err := f.Tag(ids, add, remove, by.Actor)
+	changed, err := f.Tag(ids, add, remove, reason, by.Actor)
 	if err != nil {
 		return err
 	}

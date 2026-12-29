@@ -176,7 +176,7 @@ boss = ["admin"]`, "satelle.toml", fmt.Sprintf("%q = [\"owner\", \"editor\"]\n",
 	w.grow(func(g *grown, b *engine.Book) {
 		one := func(id string, by engine.Actor) {
 			g.must(b.Create(id, engine.Created{Title: id, Text: "a text", Repository: "child"}, by))
-			_, err := b.Tag([]string{id}, []string{"red"}, nil, engine.Client("claude", ""))
+			_, err := b.Tag([]string{id}, []string{"red"}, nil, "", engine.Client("claude", ""))
 			g.must(err)
 		}
 		one("sto_own", g.by)

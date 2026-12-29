@@ -200,7 +200,7 @@ func TestAC3AWordingThatWasChangedSinceIsNotOverwritten(t *testing.T) {
 	w.must(w.book.Describe("sto_1", "", []string{"seen"}, owner))
 	w.refused(w.book.RewordSince("sto_1", second, Created{Title: "three"}, owner), "sto_1 was changed since this was asked")
 	third := w.item("sto_1")
-	_, err := w.book.Tag([]string{"sto_1"}, []string{"epic:web"}, nil, orchestrator)
+	_, err := w.book.Tag([]string{"sto_1"}, []string{"epic:web"}, nil, "", orchestrator)
 	w.must(err)
 	w.refused(w.book.RewordSince("sto_1", third.Said(), Created{Title: "three"}, owner), "sto_1 was changed since this was asked")
 	fourth := w.item("sto_1")

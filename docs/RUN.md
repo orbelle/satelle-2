@@ -255,15 +255,33 @@ satelle story tag sto_1 sto_2 --add epic:web --remove epic:cli
 
 - It works on every story, also on one that has ended. No step, revision or result of a gate changes.
 - When one of the stories or tags is refused, none is changed.
-- Refused are the tags that the process acts on: the one of `depends`, those of `waiting.tags`, and each that a rule, or
-  the `when` of a gate, a step or a route names. An open story is also held to the version that it goes by. For these
+- Refused are the tag of `depends`, those of `waiting.tags`, and each that a rule or the `when` of a route names. For these
   `satelle story revise` stays the way.
+- A tag that the `when` of a step or a gate names brings that step or gate. It can be added to an open story, with a reason
+  as the last argument, and counts for what is still to come:
+
+  ```sh
+  satelle story tag sto_1 --add risk:high "it opens a port"
+  ```
+
+  Without a reason it is refused, and so it is on a story that has ended. With other tags the reason may be left out.
+- The reason stands behind the last `--add` or `--remove`, as one argument. An argument that begins with `sto_` or `tsk_`, or
+  that is the ID of an item, is always an ID.
+- While the story is open, only a person of the factory takes such a tag away, with `satelle story revise`. An agent, also
+  one that acts as the orchestrator, and a script are refused there too. A story that was let in then goes back to the start.
+- For all this both the version in force and the one that an open story goes by count.
+- The agent of a step or a gate can add the tags that `adds_tags` lists for it. See "Tags that an agent adds" in
+  [The files of a factory](SUBSTRATE.md).
+- `satelle log` and `satelle story show` say who added a tag, at which step and why. For a tag from an agent the record is of
+  `satelle` and names the agent, and its gate where it was one.
 - A tag that only a script reads is not refused, since Satelle cannot know what a script does with it.
 - It works on [any joined machine](#give-a-command-on-any-machine) where a person is signed in. It
   is not kept for later while the server is away.
 
 Update every machine of the factory and its server before the first `satelle story tag`. An earlier program refuses a
-ledger with a record that it does not know.
+ledger with a record that it does not know. Releases up to 2.3.378 take no reason and refuse every tag that a `when` names.
+The first one that takes it is the first whose `satelle help` names REASON at `story tag`. Any release that has
+`satelle story tag` reads the records of the later ones.
 
 ## Let somebody contribute to a story
 

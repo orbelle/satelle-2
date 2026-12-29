@@ -125,6 +125,12 @@ func (f *Factory) ask(ctx context.Context, agent Agent, s session, env []string)
 			}
 		}
 	}
+	if err == nil {
+		var unread error
+		if r.Tags, unread = a.tagged(); unread != nil {
+			r.Reason = strings.TrimPrefix(r.Reason+"; "+unread.Error(), "; ")
+		}
+	}
 	if a.limited && a.verdict == "" && r.Call == nil {
 		now := time.Now()
 		named := a.until.After(now)
