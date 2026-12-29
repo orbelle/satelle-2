@@ -360,16 +360,17 @@ func TestAStartedMachineInstallsAToolOnceItCanReadItsSecret(t *testing.T) {
 	const program = "#!/bin/sh\necho quill 1.2\n"
 	from, fetched := countedShelf(t, program)
 	m := newSite(t, cloudtest.Migrated(t)).lone(map[string]string{
-		configFile:             hasOne,
+		configFile:             hasOne + hasNone,
 		"workflows/small.toml": usesOne,
 		"workflows/plain.toml": plainWork,
 		"scripts/one":          "#!/bin/sh\n" + readsOne,
+		"scripts/none":         readsNone,
 		"scripts/use":          "#!/bin/sh\nquill\n",
 	}, begun{})
 	m.remote("")
 	m.serve()
 	m.checksEnd()
-	m.put(map[string]string{toolsFile: listAt("quill", "1.2", from+"quill", summed(program)) + forOne})
+	m.put(map[string]string{toolsFile: listAt("quill", "1.2", from+"quill", summed(program)) + forEither})
 	m.lacking("secret ONE: secret ONE cannot be read")
 	m.raise("sto_1")
 	m.raiseAs("sto_plain", "child", "plain")
@@ -385,6 +386,9 @@ func TestAStartedMachineInstallsAToolOnceItCanReadItsSecret(t *testing.T) {
 	if started, lapsed := len(m.did("sto_1", engine.OpStarted)), len(m.did("sto_1", engine.OpLapsed)); started != 1 || lapsed != 0 || !exists(link) {
 		t.Errorf("the step was started %d times and lapsed %d times, or the tool is not installed", started, lapsed)
 	}
+	must(t, os.RemoveAll(m.toolsDir()))
+	m.able.ages(secretOf("ONE"))
+	m.until("the tool that is gone is installed again", func() bool { return exists(link) })
 }
 
 func TestAStartedMachineRemovesAToolThatItHasNoUseFor(t *testing.T) {

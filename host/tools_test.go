@@ -284,19 +284,23 @@ func TestAMachineThatIsAloneRunsNoScriptWithoutItsTool(t *testing.T) {
 
 const (
 	forOne    = "secrets = [\"ONE\"]\n"
+	forEither = "secrets = [\"NONE\", \"ONE\"]\n"
+	hasNone   = "[secrets.NONE]\ncommand = \"none\"\n"
+	readsNone = "#!/bin/sh\nexit 4\n"
 	plainWork = "name = \"plain\"\nstart = \"first\"\n[steps.first]\ncommand = \"small\"\npass = \"last\"\n[steps.last]\nend = true\n"
 )
 
 func TestAToolOfASecretIsAskedForOnlyWhereTheSecretCanBeRead(t *testing.T) {
 	t.Parallel()
 	m := alone(t, map[string]string{
-		toolsFile:                listOf("quill", "1.2") + forOne,
-		configFile:               hasOne,
+		toolsFile:                listOf("quill", "1.2") + forEither,
+		configFile:               hasOne + hasNone,
 		"workflows/small.toml":   usesOne,
 		"workflows/plain.toml":   plainWork,
 		"workflows/guarded.toml": strings.Replace(guarded, "\"small\"", "\"guarded\"", 1),
 		"workflows/rules.toml":   cleanly + forOne,
 		"scripts/one":            "#!/bin/sh\n" + readsOne,
+		"scripts/none":           readsNone,
 		"scripts/use":            "#!/bin/sh\nquill\n",
 		"scripts/make":           sameMade,
 		"scripts/clean":          "#!/bin/sh\nquill\n",
