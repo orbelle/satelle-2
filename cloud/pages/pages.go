@@ -340,7 +340,7 @@ func (h *Pages) toTask(other http.HandlerFunc) http.HandlerFunc {
 		}
 		path, err := h.taskOf(r.Context(), r.PathValue("factory"), schedule)
 		if err != nil {
-			h.site.Fault(w, r, err)
+			h.unread(w, r, err)
 			return
 		}
 		http.Redirect(w, r, path, http.StatusFound)
@@ -365,8 +365,8 @@ func (h *Pages) page(template string, build build) http.HandlerFunc {
 		body, tag, err := h.show(k, f, all, template, build, w, r, marks)
 		err = k.mended(err)
 		k.closes()
-		if errors.Is(err, errReading) {
-			body, tag, err = h.reading(r, f, all, marks)
+		if far := (underway{}); errors.As(err, &far) {
+			body, tag, err = h.reading(r, f, all, far, marks(false, false, true, time.Now()))
 		}
 		if err != nil {
 			h.fault(w, r, err)
@@ -376,12 +376,29 @@ func (h *Pages) page(template string, build build) http.HandlerFunc {
 	}
 }
 
-func (h *Pages) reading(r *http.Request, f Factory, factories []Factory, mark func(all, less, late bool, now time.Time) string) ([]byte, string, error) {
-	p := page{Layout: h.layout(r, f.Name), Name: f.Name, Base: Address(f.ID)}
-	if mark != nil {
-		p.Mark, p.Ask = mark(false, false, true, time.Now()), p.Base+"changes?late=1"
-	} else {
-		p.Layout.Again = again
+func (h *Pages) unread(w http.ResponseWriter, r *http.Request, err error) {
+	far := underway{}
+	if !errors.As(err, &far) {
+		h.site.Fault(w, r, err)
+		return
+	}
+	f, all, err := h.locate(r.Context(), r.PathValue("factory"), engine.RightSee)
+	if err != nil {
+		h.site.Fault(w, r, err)
+		return
+	}
+	body, tag, err := h.reading(r, f, all, far, "")
+	if err != nil {
+		h.site.Fault(w, r, err)
+		return
+	}
+	answer(w, r, body, tag)
+}
+
+func (h *Pages) reading(r *http.Request, f Factory, factories []Factory, far underway, mark string) ([]byte, string, error) {
+	p := page{Layout: h.layout(r, f.Name), Name: f.Name, Base: Address(f.ID), Content: far, Mark: mark}
+	if h.source.Access(r.Context(), f.ID).May(engine.RightSee) {
+		p.Ask = p.Base + "changes?late=1"
 	}
 	h.heads(r, &p.Layout, f, factories)
 	body, err := render("reading", p)
