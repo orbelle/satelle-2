@@ -477,8 +477,9 @@ func (s *shift) take(ctx context.Context) error {
 			noted = errors.Join(noted, f.endsCut())
 		}
 		s.tell(fmt.Sprintf("this machine is prime under number %d", n.Term))
+		taken := f.take(s.ctx, n.Leases)
 		s.begin(ctx)
-		taken, kept := f.take(s.ctx, n.Leases), f.carryOutKept()
+		kept := f.carryOutKept()
 		var fault error
 		if s.answers, fault = f.orders(ctx, everyone, n.Orders); b.Term == n.Term {
 			carried, faults := f.carryCommands(ctx, everyone, n.Head, n.Commands)

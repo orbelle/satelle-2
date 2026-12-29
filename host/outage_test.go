@@ -641,6 +641,7 @@ func TestWorkGoesOnWhenTheLeadComesBackBecauseNoOtherTookIt(t *testing.T) {
 		}
 		a.opens("sto_1")
 		a.until("the old work ends", func() bool { return a.ended("sto_1") })
+		fl.begins("sto_1", 2)
 	})
 }
 
