@@ -72,6 +72,13 @@ type kept struct {
 	troubles map[uint64]*trouble
 	stops    []engine.Trouble
 	cleared  []uint64
+
+	told   []string
+	looked bool
+	rows   *kept
+	live   *store.Live
+	said   map[uint64]ledger.Event
+	broken []string
 }
 
 type wrote struct {
@@ -132,6 +139,10 @@ func newKept(id, name string) *kept {
 }
 
 func (k *kept) closes() {
+	if k.rows != nil {
+		k.rows.live.Close()
+		k.rows = nil
+	}
 	if k.origin != nil {
 		k.origin.Close()
 		k.origin = nil
@@ -777,7 +788,7 @@ func (k *kept) summary(due []engine.Action) status {
 	for _, e := range slices.Concat(engine.Failures(k.applied, k.state, k.away()), engine.StuckTrials(k.applied, k.state, time.Now())) {
 		s.Orchestrator = append(s.Orchestrator, line{Item: e.ID, Title: e.Title, Step: e.Step, What: e.What, Since: e.Since})
 	}
-	if set := k.applied.Sets[k.applied.Current]; set != nil {
+	if set := k.applied.Sets[k.applied.Current]; set != nil && k.live == nil {
 		s.Applied, s.Commit = cmp.Or(set.Source, k.applied.Current), set.Commit
 		now := time.Now()
 		for _, g := range set.Groups {

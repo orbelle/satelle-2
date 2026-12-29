@@ -54,6 +54,7 @@ type Server struct {
 	owner   Owner
 	turns   turns
 	layouts sync.Map
+	by      liveBy
 }
 
 var _ cloud.Reader = (*Server)(nil)
@@ -72,6 +73,11 @@ func OpenServer(ctx context.Context, s Setup, tracer pgx.QueryTracer, log cloud.
 		return nil, err
 	}
 	return &Server{pool: pool, states: states, owner: s.Owner}, nil
+}
+
+func (s *Server) As(program string) *Server {
+	s.by.program = program
+	return s
 }
 
 func (s *Server) Close() {

@@ -53,6 +53,8 @@ type source struct {
 	unseen    error
 	closed    string
 	staffed   bool
+	unfilled  bool
+	breaks    error
 	rights    []string
 	crew      cloud.Crew
 	changed   []cloud.CrewChange

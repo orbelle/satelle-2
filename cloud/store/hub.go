@@ -29,6 +29,7 @@ type Hub struct {
 	running context.Context
 	stop    context.CancelFunc
 	turns   turns
+	by      liveBy
 
 	mu        sync.Mutex
 	listening map[*Notices]bool
@@ -50,6 +51,11 @@ func OpenHub(ctx context.Context, address string, tracer pgx.QueryTracer) (*Hub,
 	return h, nil
 }
 
+func (h *Hub) As(program string) *Hub {
+	h.by.program = program
+	return h
+}
+
 func (h *Hub) Close() {
 	h.stop()
 	h.notices.Close()
@@ -61,7 +67,7 @@ func (h *Hub) Known(ctx context.Context) (int, error) {
 	if err != nil {
 		return at, err
 	}
-	if _, err := h.pool.Exec(ctx, "SELECT c.id, c.hash, c.account, c.machine, c.signed, c.factory, c.expires, c.makes, c.key, k.id, k.unconfirmed, k.used, a.id, a.principal, h.does FROM cloud.credentials c, cloud.keys k, cloud.accounts a, cloud.hosts h, cloud.members, cloud.described, cloud.factories, cloud.events, cloud.primes, cloud.leases, cloud.acts, cloud.orders, cloud.mails LIMIT 0"); err != nil {
+	if _, err := h.pool.Exec(ctx, "SELECT c.id, c.hash, c.account, c.machine, c.signed, c.factory, c.expires, c.makes, c.key, k.id, k.unconfirmed, k.used, a.id, a.principal, h.does FROM cloud.credentials c, cloud.keys k, cloud.accounts a, cloud.hosts h, cloud.members, cloud.described, cloud.factories, cloud.events, cloud.primes, cloud.leases, cloud.acts, cloud.orders, cloud.mails, cloud.live, cloud.live_items, cloud.live_revisions, cloud.live_schedules, cloud.live_sets LIMIT 0"); err != nil {
 		return at, cause(err)
 	}
 	return at, nil
@@ -140,7 +146,7 @@ func (h *Hub) Join(ctx context.Context, who Machine, name string, first ledger.E
 			if err != nil {
 				return err
 			}
-			f := &factory{tx: tx, id: in.id, who: who}
+			f := &factory{tx: tx, id: in.id, who: who, by: &h.by}
 			if err := f.begin(ctx, nil); err != nil {
 				return err
 			}
@@ -269,6 +275,9 @@ func (f *factory) add(ctx context.Context, term uint64, fresh []ledger.Event) er
 		return fenced(err)
 	}
 	f.head.Sequence, f.head.Hash = ledger.Head(fresh)
+	if err := f.live(ctx, fresh); err != nil {
+		return err
+	}
 	if err := f.described(ctx, fresh); err != nil {
 		return err
 	}

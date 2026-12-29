@@ -1,0 +1,408 @@
+package store_test
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/orbelle/satelle/v2/cloud/cloudtest"
+	"github.com/orbelle/satelle/v2/cloud/store"
+	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/internal/testutil"
+	"github.com/orbelle/satelle/v2/ledger"
+)
+
+type heldLedger struct{ events []ledger.Event }
+
+func (w *heldLedger) Read(after uint64) ([]ledger.Event, error) {
+	return w.events[min(after, uint64(len(w.events))):], nil
+}
+
+func (w *heldLedger) Append(events []ledger.Event) error {
+	w.events = append(w.events, events...)
+	return nil
+}
+
+var (
+	owner    = engine.Actor{Name: "ann", Kind: ledger.KindPerson, Roles: []string{"patron"}}
+	lifeFrom = time.Date(2026, 12, 22, 9, 0, 0, 0, time.UTC)
+)
+
+func aLife(t *testing.T) (applied ledger.Event, waits, works []ledger.Event) {
+	t.Helper()
+	kept, now := &heldLedger{}, lifeFrom
+	book, err := engine.Open(kept, "nut", func() time.Time { return now })
+	must(t, err)
+	set, err := engine.Load("../pages/testdata/factory")
+	must(t, err)
+	_, err = book.Apply(set, owner)
+	must(t, err)
+	must(t, book.Create("sto_1", engine.Created{Title: "A sonnet", Text: "Fourteen lines.", Revision: engine.Revision{ID: "rev"}}, owner))
+	born := len(kept.events)
+	due, err := book.Due()
+	must(t, err)
+	i := slices.IndexFunc(due, func(a engine.Action) bool { return a.Item == "sto_1" && a.Kind == engine.KindCommand })
+	if i < 0 {
+		t.Fatalf("no command is due: %+v", due)
+	}
+	must(t, book.Do(due[i], engine.Actor{Name: "satelle", Kind: ledger.KindSatelle}, "nut"))
+	return kept.events[0], kept.events[1:born], kept.events[born:]
+}
+
+func ledgerOf(t *testing.T, stories, atWork int) (events []ledger.Event) {
+	t.Helper()
+	applied, waits, works := aLife(t)
+	events = ledger.Append(nil, applied)
+	add := func(n int, all []ledger.Event) {
+		for _, e := range all {
+			e.Subject = named(n)
+			events = ledger.Append(events, e)
+		}
+	}
+	for n := range stories {
+		add(n, waits)
+	}
+	for n := range atWork {
+		add(n, works)
+	}
+	return events
+}
+
+func named(n int) string { return fmt.Sprintf("sto_%08x", n) }
+
+func tags(t *testing.T, events []ledger.Event, n int, tag string) []ledger.Event {
+	t.Helper()
+	data, err := json.Marshal(map[string][]string{"Added": {tag}})
+	must(t, err)
+	return ledger.Append(events, ledger.Event{At: lifeFrom.Add(time.Minute).Format(time.RFC3339Nano), Actor: "ann", ActorKind: ledger.KindPerson, Host: "nut", Operation: engine.OpTagged, Subject: named(n), Evidence: string(data)})
+}
+
+func (s stage) holds(t *testing.T, hub *store.Hub, who store.Machine, events []ledger.Event) {
+	t.Helper()
+	_, err := hub.Join(t.Context(), who, "trial", events[0], "")
+	must(t, err)
+	for some := range slices.Chunk(events[1:], 500) {
+		_, err := hub.Add(t.Context(), who, "trial", 0, some)
+		must(t, err)
+	}
+}
+
+func (s stage) stands(t *testing.T, conn *pgx.Conn) (sequence, last int64, tags []string, stopped *int64, fault *string) {
+	t.Helper()
+	must(t, conn.QueryRow(t.Context(), "SELECT l.sequence, (SELECT max(sequence) FROM cloud.events), i.tags, i.stopped, i.fault FROM cloud.live l JOIN cloud.live_items i USING (factory) WHERE i.id = $1", named(0)).Scan(&sequence, &last, &tags, &stopped, &fault))
+	return sequence, last, tags, stopped, fault
+}
+
+func TestAnEventAndItsLiveRowsAreStoredTogetherOrNotAtAll(t *testing.T) {
+	t.Parallel()
+	for _, login := range []string{"satelle-hub", "satelle-server"} {
+		t.Run(login, func(t *testing.T) {
+			t.Parallel()
+			s := open(t)
+			hub := s.hub
+			if login == "satelle-server" {
+				var err error
+				hub, err = store.OpenHub(t.Context(), s.Server, nil)
+				must(t, err)
+				t.Cleanup(hub.Close)
+			}
+			account, _ := s.ann(t)
+			who := s.host(t, account)
+			events := ledgerOf(t, 2, 1)
+			s.holds(t, hub, who, events)
+			conn, other := connect(t, s.Owner), connect(t, s.Owner)
+			cloudtest.Exec(t, s.Owner, "INSERT INTO cloud.acts (factory, id, account, principal, subject, act) SELECT id, 'act_1', account, 'ann', 'x', '{}' FROM cloud.factories")
+			next := tags(t, events, 0, "red")
+			next[len(next)-1].Session = "act_1"
+			next = ledger.Append(events, next[len(next)-1])
+			lock, err := other.Begin(t.Context())
+			must(t, err)
+			_, err = lock.Exec(t.Context(), "SELECT FROM cloud.acts FOR UPDATE")
+			must(t, err)
+			ctx, cancel := context.WithCancel(t.Context())
+			done := make(chan error, 1)
+			go func() {
+				_, err := hub.Add(ctx, who, "trial", 0, next[len(events):])
+				done <- err
+			}()
+			for deadline := time.Now().Add(testutil.Patience); count(t, conn, "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%UPDATE cloud.acts%'") == 0; time.Sleep(5 * time.Millisecond) {
+				if time.Now().After(deadline) {
+					t.Fatal("the event is not held up after its rows were written")
+				}
+			}
+			cancel()
+			if err := <-done; err == nil {
+				t.Fatal("the event was stored although its transaction ended before its commit")
+			}
+			must(t, lock.Rollback(t.Context()))
+			if sequence, last, tags, _, _ := s.stands(t, conn); last != int64(len(events)) || sequence != last || len(tags) != 0 {
+				t.Errorf("after a transaction that ended before its commit the ledger is at %d, its rows at %d, and the story has the tags %q", last, sequence, tags)
+			}
+			_, err = hub.Add(t.Context(), who, "trial", 0, next[len(events):])
+			must(t, err)
+			if sequence, last, tags, _, _ := s.stands(t, conn); last != int64(len(next)) || sequence != last || !slices.Equal(tags, []string{"red"}) {
+				t.Errorf("after the commit the ledger is at %d, its rows at %d, and the story has the tags %q", last, sequence, tags)
+			}
+		})
+	}
+}
+
+type rowsWritten struct {
+	mu  sync.Mutex
+	all map[string]int64
+}
+
+func (r *rowsWritten) TraceQueryStart(ctx context.Context, _ *pgx.Conn, d pgx.TraceQueryStartData) context.Context {
+	return context.WithValue(ctx, r, d.SQL)
+}
+
+func (r *rowsWritten) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, d pgx.TraceQueryEndData) {
+	r.counts(ctx.Value(r).(string), d.CommandTag.RowsAffected())
+}
+
+func (r *rowsWritten) TraceBatchStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceBatchStartData) context.Context {
+	return ctx
+}
+
+func (r *rowsWritten) TraceBatchQuery(_ context.Context, _ *pgx.Conn, d pgx.TraceBatchQueryData) {
+	r.counts(d.SQL, d.CommandTag.RowsAffected())
+}
+
+func (r *rowsWritten) TraceBatchEnd(context.Context, *pgx.Conn, pgx.TraceBatchEndData) {}
+
+func (r *rowsWritten) counts(sql string, n int64) {
+	into, found := strings.CutPrefix(sql, "INSERT INTO cloud.live")
+	if !found {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.all["live"+strings.TrimSuffix(strings.Fields(into + " ")[0], "AS")] += n
+}
+
+func (r *rowsWritten) take() map[string]int64 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	all := r.all
+	r.all = map[string]int64{}
+	return all
+}
+
+func TestAnEventWritesOnlyTheLiveRowsItTouches(t *testing.T) {
+	t.Parallel()
+	var before string
+	for _, stories := range []int{2000, 20000} {
+		s := open(t)
+		rows := &rowsWritten{all: map[string]int64{}}
+		hub, err := store.OpenHub(t.Context(), s.Hub, rows)
+		must(t, err)
+		defer hub.Close()
+		account, _ := s.ann(t)
+		who := s.host(t, account)
+		events := ledgerOf(t, stories, 50)
+		s.holds(t, hub, who, events)
+		conn := connect(t, s.Owner)
+		if n := count(t, conn, "SELECT count(*) FROM cloud.live_items"); n != int64(stories) {
+			t.Fatalf("%d of %d stories have a row", n, stories)
+		}
+		rows.take()
+		wrote := []string{}
+		for _, story := range []int{0, stories - 1} {
+			events = tags(t, events, story, "red")
+			_, err = hub.Add(t.Context(), who, "trial", 0, events[len(events)-1:])
+			must(t, err)
+			wrote = append(wrote, fmt.Sprint(rows.take()))
+		}
+		said := strings.Join(wrote, ", ")
+		if want := fmt.Sprint(map[string]int64{"live": 1, "live_items": 1}); said != want+", "+want {
+			t.Errorf("with %d stories the events wrote %s", stories, said)
+		}
+		if before == "" {
+			before = said
+		} else if said != before {
+			t.Errorf("with %d stories the events wrote %s, and with fewer %s", stories, said, before)
+		}
+	}
+}
+
+func TestAnEventThatCannotBeWorkedInStopsItsStoryAlone(t *testing.T) {
+	t.Parallel()
+	s := open(t)
+	s.hub.As("one")
+	account, _ := s.ann(t)
+	who := s.host(t, account)
+	events := ledgerOf(t, 3, 0)
+	s.holds(t, s.hub, who, events)
+	conn := connect(t, s.Owner)
+	breaks := func(all []ledger.Event, operation, subject, evidence string) []ledger.Event {
+		return ledger.Append(all, ledger.Event{At: lifeFrom.Add(time.Minute).Format(time.RFC3339Nano), Actor: "ann", ActorKind: ledger.KindPerson, Host: "nut", Operation: operation, Subject: subject, Evidence: evidence})
+	}
+	adds := func(more []ledger.Event) {
+		t.Helper()
+		head, err := s.hub.Add(t.Context(), who, "trial", 0, more[len(events):])
+		must(t, err)
+		if events = more; head.Sequence != uint64(len(events)) {
+			t.Fatalf("the ledger is at %d and not at %d", head.Sequence, len(events))
+		}
+	}
+	type row struct {
+		tags    []string
+		stopped uint64
+		program string
+	}
+	of := func(n int) (r row) {
+		t.Helper()
+		must(t, conn.QueryRow(t.Context(), "SELECT tags, coalesce(stopped, 0), coalesce(program, '') FROM cloud.live_items WHERE id = $1", named(n)).Scan(&r.tags, &r.stopped, &r.program))
+		return r
+	}
+	whole := func() (sequence, stopped uint64, fault string) {
+		t.Helper()
+		must(t, conn.QueryRow(t.Context(), "SELECT sequence, coalesce(stopped, 0), coalesce(fault, '') FROM cloud.live").Scan(&sequence, &stopped, &fault))
+		return sequence, stopped, fault
+	}
+	is := func(when string, n int, tags []string, stopped uint64) {
+		t.Helper()
+		if r := of(n); !slices.Equal(r.tags, tags) || r.stopped != stopped || (r.program == "") != (stopped == 0) {
+			t.Errorf("%s, story %d is %+v, and not with the tags %q and stopped at %d", when, n, r, tags, stopped)
+		}
+	}
+
+	more := breaks(tags(t, events, 0, "red"), engine.OpTagged, named(0), `{"Added": 5}`)
+	at := uint64(len(more))
+	adds(tags(t, tags(t, more, 0, "blue"), 1, "green"))
+	is("after an event that the rules refuse", 0, []string{"red"}, at)
+	is("after an event of another story that the rules refuse", 1, []string{"green"}, 0)
+	adds(tags(t, tags(t, events, 0, "grey"), 2, "pink"))
+	is("after later events", 0, []string{"red"}, at)
+	is("after later events", 2, []string{"pink"}, 0)
+	if sequence, stopped, _ := whole(); sequence != uint64(len(events)) || stopped != 0 {
+		t.Errorf("the rows are at %d of %d, and stopped at %d", sequence, len(events), stopped)
+	}
+
+	var long strings.Builder
+	for long.Len() < 12000 {
+		long.WriteString(store.Secret())
+	}
+	_, waits, _ := aLife(t)
+	waits[0].Subject = "sto_" + long.String()
+	tooLong := len(events) + 1
+	adds(tags(t, ledger.Append(events, waits[0]), 2, "white"))
+	is("after an event whose row Postgres refuses", 2, []string{"pink", "white"}, 0)
+	if sequence, stopped, fault := whole(); sequence != uint64(len(events)) || stopped != uint64(tooLong) || !strings.Contains(fault, "index") {
+		t.Errorf("after an event whose row Postgres refuses the rows are at %d of %d, and stopped at %d: %s", sequence, len(events), stopped, fault)
+	}
+	adds(tags(t, breaks(events, engine.OpApplied, "", "[]"), 2, "black"))
+	is("after an event about no story", 2, []string{"pink", "white", "black"}, 0)
+
+	born := waits[0]
+	bornAt := uint64(len(events) + 1)
+	adds(breaks(events, engine.OpCreated, named(9), "{"))
+	_, err := conn.Exec(t.Context(), "UPDATE cloud.events SET event = $1 WHERE sequence = $2", func() string {
+		mended := events[bornAt-1]
+		mended.Evidence, mended.Station = born.Evidence, born.Station
+		text, err := json.Marshal(mended)
+		must(t, err)
+		return string(text)
+	}(), int64(bornAt))
+	must(t, err)
+
+	must(t, func() error {
+		_, err := conn.Exec(t.Context(), "UPDATE cloud.events SET event = replace(event, '{\\\"Added\\\": 5}', '{\\\"Added\\\": [\\\"gold\\\"]}') WHERE sequence = $1", at)
+		return err
+	}())
+	s.server.As("one")
+	if all, err := s.server.Unfilled(t.Context()); err != nil || len(all) != 0 {
+		t.Errorf("the same program would try again: %v %v", all, err)
+	}
+	s.server.As("two")
+	all, err := s.server.Unfilled(t.Context())
+	if err != nil || len(all) != 1 {
+		t.Fatalf("another program does not try again: %v %v", all, err)
+	}
+	_, err = s.server.Mend(t.Context(), all[0].Factory)
+	must(t, err)
+	is("after another program", 0, []string{"red", "gold", "blue", "grey"}, 0)
+	is("after another program", 2, []string{"pink", "white", "black"}, 0)
+	is("after another program", 9, nil, 0)
+	if n := count(t, conn, "SELECT count(*) FROM cloud.live WHERE state::text LIKE '%"+named(9)+"%'"); n != 0 {
+		t.Error("the story whose beginning was worked in later is still said to be stopped")
+	}
+	if _, stopped, _ := whole(); stopped != uint64(tooLong) {
+		t.Errorf("what no program can work in is stopped at %d and not at %d", stopped, tooLong)
+	}
+	if all, err := s.server.Unfilled(t.Context()); err != nil || len(all) != 0 {
+		t.Errorf("the other program would try once more: %v %v", all, err)
+	}
+}
+
+func TestEventsStoredWithoutLiveRowsAreWorkedInByWhoComesNext(t *testing.T) {
+	t.Parallel()
+	s := open(t)
+	account, _ := s.ann(t)
+	who := s.host(t, account)
+	events := ledgerOf(t, 3, 1)
+	s.holds(t, s.hub, who, events)
+	conn := connect(t, s.Owner)
+	stores := func(n int) {
+		t.Helper()
+		from := len(events)
+		for i := range n {
+			events = tags(t, events, 0, fmt.Sprintf("mood:%d", i))
+		}
+		cloudtest.Exec(t, s.Owner, "ALTER TABLE cloud.events DISABLE TRIGGER USER")
+		cloudtest.Hold(t, s.Owner, 1, events[from:])
+		cloudtest.Exec(t, s.Owner, "ALTER TABLE cloud.events ENABLE TRIGGER USER")
+	}
+	reached := func(when string, want int, loaded *store.Live) {
+		t.Helper()
+		if loaded != nil {
+			defer loaded.Close()
+			if loaded.Sequence != uint64(want) || loaded.Behind() != (want < len(events)) {
+				t.Errorf("%s a load reads the rows at %d of %d", when, loaded.Sequence, len(events))
+			}
+		}
+		if sequence, _, _, _, _ := s.stands(t, conn); sequence != int64(want) {
+			t.Errorf("%s the rows are at %d, and not at %d", when, sequence, want)
+		}
+	}
+	loads := func() *store.Live {
+		t.Helper()
+		l, err := s.server.LiveOf(t.Context(), 1)
+		must(t, err)
+		return l
+	}
+	stores(3)
+	reached("after three such events", len(events), loads())
+
+	stores(3)
+	next := tags(t, events, 1, "red")
+	_, err := s.hub.Add(t.Context(), who, "trial", 0, next[len(events):])
+	must(t, err)
+	events = next
+	reached("after the next event of a program that writes them", len(events), nil)
+	reached("after the next event of a program that writes them", len(events), loads())
+
+	before := len(events)
+	stores(1100)
+	reached("after more such events than one load works in", before+500, loads())
+	for more, rounds := true, 0; more; rounds++ {
+		all, err := s.server.Unfilled(t.Context())
+		must(t, err)
+		if len(all) != 1 || !all[0].Filled || rounds > 3 {
+			t.Fatalf("round %d is told of %+v", rounds, all)
+		}
+		more, err = s.server.Mend(t.Context(), all[0].Factory)
+		must(t, err)
+	}
+	reached("after the rounds of the server", len(events), loads())
+	if all, err := s.server.Unfilled(t.Context()); err != nil || len(all) != 0 {
+		t.Errorf("the rounds go on with %v %v", all, err)
+	}
+}

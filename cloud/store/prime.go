@@ -61,6 +61,7 @@ type factory struct {
 	all     []serving
 	away    *serving
 	rights  map[int64][]string
+	by      *liveBy
 }
 
 const holds = "SELECT pg_advisory_xact_lock($1)"
@@ -126,7 +127,7 @@ func (h *Hub) holding(ctx context.Context, who Machine, id int64, reads func(f *
 			return err
 		}
 		return pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
-			f := &factory{tx: tx, at: at, id: id, who: who}
+			f := &factory{tx: tx, at: at, id: id, who: who, by: &h.by}
 			if err := f.begin(ctx, reads); err != nil {
 				return err
 			}
@@ -174,7 +175,8 @@ const (
 	readLeases = "SELECT id, event, turn, host, until, result FROM cloud.leases WHERE factory = $1 AND (host = $2 OR $3) ORDER BY id"
 )
 
-var fixed = []string{giveGrace, loseLead, endPrime, endChoice, namePrime, keepLeases, renewLease, leaveLeases, endLeases, giveLease, readLeases, handActs, answerOrder, readOrders, handCommands}
+var fixed = []string{giveGrace, loseLead, endPrime, endChoice, namePrime, keepLeases, renewLease, leaveLeases, endLeases, giveLease, readLeases, handActs, answerOrder, readOrders, handCommands,
+	readsLive, liveItem + liveNamed, liveRevision + liveNamed, liveItem + liveAsking, liveRevision + liveAsking, putsLive, putsItem, putsRevision, putsSchedule, putsSet}
 
 func (f *factory) spare(grace *int64) {
 	if grace == nil || *grace <= 0 || f.prime == 0 || f.prime == f.who.Host ||

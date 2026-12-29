@@ -1,0 +1,172 @@
+package pages_test
+
+import (
+	"errors"
+	"fmt"
+	"maps"
+	"net/url"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/ledger"
+)
+
+func storiesOf(t *testing.T, open, ended int) *world {
+	t.Helper()
+	w := newWorld(t)
+	applied := len(w.source.events["fac_1"])
+	w.create("sto_1", engine.Created{Title: "Ode NUMBER", Text: "It pours.", Category: "verse", Tags: []string{"mood:wet"}})
+	born := len(w.source.events["fac_1"])
+	w.must(w.book.Move("sto_1", "binned", "", "no", patron))
+	all := w.source.events["fac_1"]
+	var events []ledger.Event
+	began := time.Now().Add(-time.Duration(ended+3*24*60) * time.Minute)
+	for _, e := range all[:applied] {
+		e.At = began.UTC().Format(time.RFC3339Nano)
+		events = ledger.Append(events, e)
+	}
+	add := func(n int, life []ledger.Event) {
+		for _, e := range life {
+			e.At = began.Add(time.Duration(n) * time.Minute).UTC().Format(time.RFC3339Nano)
+			e.Subject, e.Evidence = fmt.Sprintf("sto_%d", n), strings.Replace(e.Evidence, "NUMBER", fmt.Sprintf("n%d.", n), 1)
+			events = ledger.Append(events, e)
+		}
+	}
+	for n := range ended {
+		add(n, all[applied:])
+	}
+	for n := range open {
+		add(ended+n, all[applied:born])
+	}
+	w.source.events["fac_1"] = events
+	w.must(w.source.settled(t.Context()))
+	w.must(w.source.settled(t.Context()))
+	return w
+}
+
+func ofTheOldRows(statements []string) []string {
+	read := map[string]bool{}
+	for _, s := range statements {
+		if strings.Contains(s, "cloud.state") {
+			read[s] = true
+		}
+	}
+	return slices.Sorted(maps.Keys(read))
+}
+
+func TestTheListOfStoriesIsReadFromTheLiveRowsAlone(t *testing.T) {
+	t.Parallel()
+	const some = 250
+	w := storiesOf(t, some, some)
+	w.page(home + "workflows")
+	w.source.held.items.asked()
+	w.page(home + "workflows")
+	menu := ofTheOldRows(w.source.held.items.asked())
+	events := w.source.events["fac_1"]
+	tagged := events[len(events)-1]
+	tagged.Operation, tagged.Subject, tagged.Evidence = engine.OpTagged, "sto_0", `{"Added":["mood:dry"]}`
+	w.source.events["fac_1"] = ledger.Append(events, tagged)
+	w.must(w.source.settled(t.Context()))
+	_, err := w.source.held.conn.Exec(t.Context(), "DELETE FROM cloud.state_items WHERE factory = $1 AND NOT held", w.source.held.of["fac_1"])
+	w.must(err)
+	last := func(from, n int) (all []string) {
+		for i := range n {
+			all = append(all, fmt.Sprintf("sto_%d", from-i))
+		}
+		return all
+	}
+	for _, c := range []struct {
+		query, all string
+		first      []string
+	}{
+		{"", "All 250", nil},
+		{"ended=1", "All 500", nil},
+		{"ended=1&page=4", "All 500", last(some-1-50, 100)},
+		{"ended=1&page=5", "All 500", last(some-1-150, 100)},
+		{"ended=1&q=n7.", "All 1", []string{"sto_7"}},
+		{"ended=1&step=binned", "All 250", last(some-1, 100)},
+		{"ended=1&tag=mood:dry", "All 1", []string{"sto_0"}},
+		{"q=n499.", "All 1", []string{"sto_499"}},
+		{"q=pours&page=3", "All 250", nil},
+	} {
+		w.source.held.items.asked()
+		body := w.page(listed + "?" + c.query)
+		asked := w.source.held.items.asked()
+		if read := ofTheOldRows(asked); !slices.Equal(read, menu) {
+			t.Errorf("the list with %q reads of the old rows more than the menu of any page:\n%s\nand not\n%s", c.query, strings.Join(read, "\n"), strings.Join(menu, "\n"))
+		}
+		got := entriesOf(body)
+		if c.first != nil && !slices.Equal(got, c.first) || len(got) == 0 || len(got) > 100 {
+			t.Errorf("the list with %q shows %d stories: %q", c.query, len(got), got)
+		}
+		if text := words(body); !strings.Contains(text, c.all) {
+			t.Errorf("the list with %q does not say %q:\n%s", c.query, c.all, text)
+		}
+	}
+}
+
+func TestAPageOfTheListTakesAsManyStatementsHoweverManyStoriesThereAre(t *testing.T) {
+	t.Parallel()
+	took := map[string]int{}
+	for _, stories := range []int{2000, 20000} {
+		w := storiesOf(t, 60, stories-60)
+		for _, query := range []string{"", "ended=1", "ended=1&page=3", "ended=1&q=" + url.QueryEscape("mood:wet"), "ended=1&step=binned", "ended=1&item=s-sto_9"} {
+			w.source.held.items.asked()
+			w.page(listed + "?" + query)
+			n := len(w.source.held.items.asked())
+			if was := took[query]; was != 0 && was != n {
+				t.Errorf("the list with %q takes %d statements with %d stories, and %d with a tenth", query, n, stories, was)
+			}
+			took[query] = n
+		}
+	}
+	t.Logf("%v", took)
+}
+
+func TestTheListStaysAsItWasUntilItsLiveRowsAreFilled(t *testing.T) {
+	t.Parallel()
+	w := storiesOf(t, 150, 150)
+	lists := func() (all []string) {
+		for _, query := range []string{"", "ended=1", "ended=1&page=3", "ended=1&q=n7", "tag=mood:wet"} {
+			all = append(all, ofTheFilling.ReplaceAllString(w.page(listed+"?"+query), ""))
+		}
+		return all
+	}
+	rows := func() (some int, filled bool) {
+		t.Helper()
+		w.must(w.source.held.conn.QueryRow(t.Context(), "SELECT (SELECT count(*) FROM cloud.live_items WHERE factory = $1), coalesce((SELECT filled IS NOT NULL FROM cloud.live WHERE factory = $1), false)", w.source.held.of["fac_1"]).Scan(&some, &filled))
+		return some, filled
+	}
+	filled := lists()
+	for _, table := range []string{"live_items", "live_revisions", "live_schedules", "live_sets", "live"} {
+		_, err := w.source.held.conn.Exec(t.Context(), "DELETE FROM cloud."+table+" WHERE factory = $1", w.source.held.of["fac_1"])
+		w.must(err)
+	}
+	w.source.unfilled = true
+	before := lists()
+	w.source.breaks = errors.New("the program ended")
+	if _, err := w.source.held.pages.Round(t.Context(), w.source, false); !errors.Is(err, w.source.breaks) {
+		t.Fatalf("the filling ended with %v", err)
+	}
+	if some, all := rows(); some != 100 || all {
+		t.Fatalf("after its first part the filling wrote %d stories, and is at its end: %t", some, all)
+	}
+	partly := lists()
+	w.source.breaks, w.source.read = nil, 0
+	w.must(w.source.settled(t.Context()))
+	if some, all := rows(); some != 300 || !all {
+		t.Errorf("a filling that began again wrote %d stories, and is at its end: %t", some, all)
+	}
+	if w.source.read != 0 {
+		t.Errorf("the filling worked %d events of the ledger in", w.source.read)
+	}
+	w.source.unfilled = false
+	for i, after := range lists() {
+		if before[i] != partly[i] || partly[i] != filled[i] || filled[i] != after {
+			t.Errorf("list %d changes with the filling:\n%s\n%s\n%s\n%s", i, before[i], partly[i], filled[i], after)
+		}
+	}
+}

@@ -51,6 +51,10 @@ func (o source) State(ctx context.Context, factory, form string) (*store.State, 
 	return o.store.State(ctx, sessionOf(ctx).ID, factory, form)
 }
 
+func (o source) Live(ctx context.Context, factory string) (*store.Live, error) {
+	return o.store.Live(ctx, sessionOf(ctx).ID, factory)
+}
+
 func (o source) Numbers(ctx context.Context, form string) ([]store.Numbers, error) {
 	return o.store.Numbers(ctx, sessionOf(ctx).ID, form)
 }

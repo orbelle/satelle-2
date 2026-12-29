@@ -249,10 +249,19 @@ func (a Applied) Flow(state State, now time.Time) (f Flow) {
 }
 
 func (f *folder) elapses(at time.Time) {
+	if f.live != nil && f.live.again && at.Before(f.at) {
+		return
+	}
 	if past := at.Sub(f.at); !f.at.IsZero() && past > 0 {
+		at := time.Duration(len(f.placed))
+		if f.live != nil {
+			at += time.Duration(f.live.others)
+			f.live.worked += past
+			f.live.crowd += past * at
+		}
 		for _, it := range f.placed {
 			it.worked += past
-			it.crowd += past * time.Duration(len(f.placed))
+			it.crowd += past * at
 		}
 	}
 	f.at = at
@@ -286,7 +295,8 @@ func (a Action) advances() bool {
 }
 
 func (f *folder) goesOn(it *Item) bool {
-	return slices.ContainsFunc(deciding(f.applied, f.state, f.at).item(it), func(a Action) bool {
+	next := f.nextOf(it)
+	return slices.ContainsFunc(next, func(a Action) bool {
 		return a.advances() || a.Kind == KindMove || a.Kind == KindAdopt || a.Kind == KindSkip || a.Kind == KindStand || a.Kind == KindExpire
 	})
 }

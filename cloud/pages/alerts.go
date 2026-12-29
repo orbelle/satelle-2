@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/store"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
 )
@@ -49,7 +50,7 @@ func (k *kept) place(name string, p cloud.Post, held []cloud.Act, notice bool) (
 		err := k.newID(&a, held)
 		return a, err
 	}
-	over, err := k.stock.AlertOf(alertKey(name, a.Alert.Mark, notice))
+	over, err := k.stock.AlertOf(store.AlertKey(name, a.Alert.Mark, notice))
 	k.fails(err)
 	k.items(over...)
 	open, closed := k.state.Alerted(name, a.Alert.Mark, notice)

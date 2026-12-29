@@ -1,0 +1,862 @@
+package engine
+
+import (
+	"bytes"
+	"cmp"
+	"encoding/json"
+	"fmt"
+	"maps"
+	"reflect"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/orbelle/satelle/v2/internal/whole"
+	"github.com/orbelle/satelle/v2/ledger"
+	"github.com/orbelle/satelle/v2/staff"
+)
+
+type LiveHead struct {
+	Sequence uint64
+	Hash     string
+	At       time.Time
+	Version  string
+	Places   int
+	Placed   int
+	Worked   time.Duration
+	Crowd    time.Duration
+	State    json.RawMessage
+	Stopped  uint64
+	Fault    string
+}
+
+type LiveStop struct {
+	Event uint64
+	Fault string
+}
+
+type LiveItem struct {
+	*Item
+	Place     int
+	Open      bool
+	Asks      bool
+	Closed    uint64
+	Revised   uint64
+	Text      uint64
+	Lands     bool
+	Homes     []string
+	Words     *string
+	State     json.RawMessage
+	Stopped   uint64
+	Fault     string
+	Revisions []LiveRevision
+	Source    string
+	Look      json.RawMessage
+}
+
+type LiveRevision struct {
+	Item  string
+	Event uint64
+	Revision
+}
+
+type LiveSet struct {
+	Version string
+	Event   uint64
+	Source  string
+	Looks   json.RawMessage
+}
+
+type LiveRows interface {
+	Items(ids []string) ([]LiveItem, error)
+	Open() ([]LiveItem, error)
+	Asking() ([]LiveItem, error)
+	Ended(since time.Time) ([]LiveItem, error)
+	Sets(versions []string) (map[string]*Set, error)
+	Schedules(name string) (map[string]json.RawMessage, error)
+	Events(sequences []uint64) ([]ledger.Event, error)
+}
+
+type LiveChange struct {
+	LiveHead
+	Items     []LiveItem
+	Revisions []LiveRevision
+	Schedules map[string]json.RawMessage
+	Sets      []LiveSet
+}
+
+type liveRest struct {
+	Limits        map[Account]Limit
+	Pace          Pace
+	Line          []string
+	Moved         map[Spot]time.Time
+	Finished      map[string]int
+	Questions     map[Posed]string
+	Asks          []Asked
+	Orchestrating []Begun
+	Orchestrated  time.Time
+	Removed       map[string]string
+	Troubles      []Trouble
+	Strays        []Stray
+	Stops         map[string]LiveStop
+	At            time.Time
+	Until         time.Time
+	Brought       Brought
+	Members       []staff.Member
+	Out           map[string]bool
+	Maker         string
+	Running       Running
+}
+
+type live struct {
+	LiveRows
+	worked, crowd time.Duration
+	others        int
+	all, asked    bool
+	again         bool
+	event         uint64
+	rest          []byte
+	was           map[string][]byte
+	columns       map[string]string
+	rows          map[string]LiveItem
+	revisions     map[string][]LiveRevision
+	fresh         []LiveRevision
+	plans         map[string][]byte
+	sets          []LiveSet
+	stops         map[string]LiveStop
+}
+
+type liveStock struct{ *live }
+
+func (s liveStock) given(rows []LiveItem, err error) ([]ShelfRow, error) {
+	all := make([]ShelfRow, len(rows))
+	for i := range rows {
+		all[i] = ShelfRow{ID: rows[i].ID, Live: &rows[i]}
+	}
+	return all, err
+}
+
+func (s liveStock) Head() (uint64, string)                 { return 0, "" }
+func (s liveStock) Rest() ([]byte, error)                  { return nil, nil }
+func (s liveStock) Rows() ([]ShelfRow, error)              { return s.given(s.Open()) }
+func (s liveStock) Row(string) ([]byte, bool, error)       { return nil, false, nil }
+func (s liveStock) Item(string) ([]byte, error)            { return nil, nil }
+func (s liveStock) Set(string) ([]byte, error)             { return nil, nil }
+func (s liveStock) Read([]byte, any) error                 { return nil }
+func (s liveStock) Small(ids []string) ([]ShelfRow, error) { return s.given(s.Items(ids)) }
+func (s liveStock) Ended(since time.Time) ([]ShelfRow, error) {
+	return s.given(s.LiveRows.Ended(since))
+}
+func (s liveStock) Act(string) (string, uint64, bool, error) { return "", 0, false, nil }
+
+func liven(head LiveHead, rows LiveRows) (*folder, error) {
+	f := newFolder()
+	v := &live{LiveRows: rows, worked: head.Worked, crowd: head.Crowd, others: head.Placed, was: map[string][]byte{}, columns: map[string]string{}, rows: map[string]LiveItem{},
+		revisions: map[string][]LiveRevision{}, plans: map[string][]byte{}}
+	f.live, f.stock, f.shelf = v, liveStock{v}, liveStock{v}
+	f.small, f.shades, f.absent, f.had = map[string]bool{}, map[string]bool{}, map[string]bool{}, map[string]bool{}
+	f.head.Sequence, f.head.Hash, f.places = head.Sequence, head.Hash, head.Places
+	r := liveRest{Limits: f.state.Limits, Moved: f.state.Moved, Finished: f.state.Finished, Out: f.applied.Out}
+	if len(head.State) != 0 {
+		if err := whole.ReadText(head.State, &r, nil); err != nil {
+			return nil, err
+		}
+	}
+	s, a := &f.state, &f.applied
+	s.Limits, s.Pace, s.Line, s.Moved, s.Finished, s.Questions, s.Asks = r.Limits, r.Pace, r.Line, r.Moved, r.Finished, r.Questions, r.Asks
+	s.Orchestrating, s.Orchestrated, s.Removed, s.Troubles, s.strays = r.Orchestrating, r.Orchestrated, r.Removed, r.Troubles, r.Strays
+	s.Ends, f.at, v.stops = []End{{until: r.Until}}, r.At, r.Stops
+	a.Current, a.Members, a.Out, a.Maker, a.Running = head.Version, r.Members, r.Out, r.Maker, r.Running
+	if r.Brought != (Brought{}) {
+		a.Brought[a.Current] = r.Brought
+	}
+	f.fetches(a.Current)
+	if f.fault != nil {
+		return nil, f.fault
+	}
+	var err error
+	v.rest, err = f.restText()
+	return f, err
+}
+
+func (f *folder) restText() ([]byte, error) {
+	s, a := f.state, f.applied
+	r := liveRest{s.Limits, s.Pace, s.Line, s.Moved, s.Finished, s.Questions, s.Asks, s.Orchestrating, s.Orchestrated, s.Removed, s.Troubles, unsaid(s), f.live.stops, f.at, time.Time{},
+		a.Brought[a.Current], a.Members, a.Out, a.Maker, a.Running}
+	if n := len(s.Ends); n != 0 {
+		r.Until = s.Ends[n-1].until
+	}
+	return whole.WriteText(r, nil)
+}
+
+func OpenLive(store Store, head LiveHead, rows LiveRows, now func() time.Time) (*Book, error) {
+	f, err := liven(head, rows)
+	if err != nil {
+		return nil, err
+	}
+	f.plans("")
+	if f.widens(); f.fault != nil {
+		return nil, f.fault
+	}
+	for _, it := range f.state.Items {
+		if !it.Ended {
+			f.patches(it, true)
+		}
+	}
+	return &Book{store: store, now: now, f: f}, f.fault
+}
+
+func (f *folder) fails(err error) {
+	if err != nil {
+		f.fault = cmp.Or(f.fault, err)
+	}
+}
+
+func (f *folder) fetches(versions ...string) {
+	var ask []string
+	for _, version := range versions {
+		if _, ok := f.applied.Sets[version]; version != "" && (!ok || f.shades[version]) && !f.had[version] {
+			f.had[version] = true
+			ask = append(ask, version)
+		}
+	}
+	if len(ask) == 0 {
+		return
+	}
+	sets, err := f.live.Sets(ask)
+	f.fails(err)
+	for version, set := range sets {
+		f.applied.Sets[version] = set
+		delete(f.shades, version)
+	}
+}
+
+func (f *folder) plans(name string) {
+	if _, asked := f.live.plans[name]; asked {
+		return
+	}
+	f.live.plans[name] = nil
+	all, err := f.live.Schedules(name)
+	f.fails(err)
+	for name, text := range all {
+		t := &Timetable{}
+		f.fails(whole.ReadText(text, t, nil))
+		if t.Runs == nil {
+			t.Runs = map[string]*Runs{}
+		}
+		f.state.Schedules[name] = t
+		f.live.plans[name], err = whole.WriteText(*t, nil)
+		f.fails(err)
+	}
+}
+
+func (f *folder) widens() {
+	if f.live == nil || f.live.all || f.fault != nil {
+		return
+	}
+	f.live.all = true
+	rows, err := f.shelf.Rows()
+	if err == nil {
+		err = f.puts(rows)
+	}
+	if err == nil {
+		err = f.beside()
+	}
+	f.fails(err)
+	f.state.Ends = nil
+	f.state.endsAgain()
+}
+
+func (f *folder) asking() {
+	if f.live == nil || f.live.asked {
+		return
+	}
+	f.live.asked = true
+	rows, err := f.live.Asking()
+	given, err := liveStock{f.live}.given(rows, err)
+	if err == nil {
+		err = f.puts(given)
+	}
+	f.fails(err)
+	for id, it := range f.state.Items {
+		if it.Call != nil {
+			f.called[id] = f.item(id)
+		}
+	}
+}
+
+func (f *folder) nextOf(it *Item) []Action {
+	d := deciding(f.applied, f.state, f.at)
+	if f.live == nil {
+		return d.item(it)
+	}
+	f.meets(it.refers()...)
+	d.state, d.known.narrow = f.state, !f.live.all
+	next := d.item(it)
+	if !d.known.short {
+		return next
+	}
+	f.widens()
+	return deciding(f.applied, f.state, f.at).item(it)
+}
+
+func (v *live) elsewhere(id string) *whole.Elsewhere {
+	return &whole.Elsewhere{Of: reflect.TypeFor[Revision](), Name: func(of any) (string, bool) {
+		r := of.(Revision)
+		if at := v.revision(id, r); at != nil {
+			return strconv.FormatUint(at.Event, 10) + ":" + r.ID, true
+		}
+		return "", false
+	}, Find: func(name string, into any) error {
+		for _, r := range v.revisions[id] {
+			if name == strconv.FormatUint(r.Event, 10)+":"+r.ID {
+				*into.(*Revision) = r.Revision
+				return nil
+			}
+		}
+		return fmt.Errorf("the revision %s of %s is not held", name, id)
+	}}
+}
+
+func (v *live) revision(id string, r Revision) *LiveRevision {
+	i := slices.IndexFunc(v.revisions[id], func(o LiveRevision) bool {
+		return o.ID == r.ID && o.Base == r.Base && o.Change == r.Change && slices.Equal(o.Paths, r.Paths)
+	})
+	if i < 0 || len(r.Paths) == 0 {
+		return nil
+	}
+	return &v.revisions[id][i]
+}
+
+func (f *folder) keepsRevision(it *Item) {
+	r := it.Revision
+	if len(r.Paths) == 0 || f.live.revision(it.ID, r) != nil {
+		return
+	}
+	r.Files = nil
+	of := LiveRevision{it.ID, f.live.event, r}
+	f.live.revisions[it.ID] = append(f.live.revisions[it.ID], of)
+	f.live.fresh = append(f.live.fresh, of)
+}
+
+func (f *folder) livens(rows []ShelfRow) error {
+	var fresh []*Item
+	var versions []string
+	for _, row := range rows {
+		if f.state.Items[row.ID] != nil {
+			continue
+		}
+		of := *row.Live
+		it := of.Item
+		f.live.rows[it.ID], f.live.revisions[it.ID] = of, of.Revisions
+		if err := whole.ReadText(of.State, it, f.live.elsewhere(it.ID)); err != nil {
+			return fmt.Errorf("the row of %s cannot be read: %w", it.ID, err)
+		}
+		it.place = of.Place
+		var also struct{ Placed bool }
+		if bytes.Contains(of.State, []byte(`"Placed"`)) {
+			if err := whole.ReadText(of.State, &also, nil); err != nil {
+				return err
+			}
+		}
+		if also.Placed {
+			it.worked += f.live.worked
+			it.crowd += f.live.crowd
+			f.placed[it.ID] = it
+			f.live.others--
+		}
+		f.state.Items[it.ID] = it
+		f.state.Order = f.state.with(f.state.Order, it, true)
+		f.state.Live = f.state.with(f.state.Live, it, !it.Ended)
+		f.state.Unheard = f.state.with(f.state.Unheard, it, it.unheard())
+		if it.Call != nil {
+			f.called[it.ID] = it
+		}
+		if !it.settled() {
+			fresh, versions = append(fresh, it), append(versions, it.versions()...)
+			continue
+		}
+		f.small[it.ID] = true
+		if _, ok := f.applied.Sets[it.Version]; !ok {
+			f.applied.Sets[it.Version], f.shades[it.Version] = &Set{Source: of.Source, Workflows: map[string]Workflow{}}, true
+		}
+		if f.shades[it.Version] {
+			var look *Look
+			if len(of.Look) != 0 {
+				if err := whole.ReadText(of.Look, &look, nil); err != nil {
+					return err
+				}
+			}
+			f.applied.Sets[it.Version].Workflows[it.Workflow] = Workflow{Look: look}
+		}
+	}
+	f.fetches(versions...)
+	return f.fault
+}
+
+func (it *Item) versions() (all []string) {
+	all = append(all, it.Version)
+	for _, r := range it.Results {
+		all = append(all, r.Version)
+	}
+	for _, yes := range it.Yes {
+		all = append(all, yes.Version)
+	}
+	return all
+}
+
+func (f *folder) touches(it *Item) {
+	if f.small[it.ID] {
+		delete(f.small, it.ID)
+		f.fetches(it.versions()...)
+	}
+	if _, touched := f.live.was[it.ID]; touched {
+		return
+	}
+	if _, kept := f.live.rows[it.ID]; !kept {
+		f.live.was[it.ID] = nil
+		return
+	}
+	text, err := f.itemText(it)
+	f.fails(err)
+	f.live.was[it.ID], f.live.columns[it.ID] = text, f.columns(it)
+}
+
+func (f *folder) columns(it *Item) string {
+	return fmt.Sprintf("%q %q %q %q %q %q %q %q %t %d", it.Title, it.Category, it.Tags, it.Repository, it.Workflow, it.Version, it.Step, it.Task, it.Ended, f.live.rows[it.ID].Stopped)
+}
+
+func (it *Item) untold() Item {
+	bare := *it
+	bare.Text = ""
+	bare.Messages, bare.Wishes, bare.Entries, bare.Attached = slices.Clone(it.Messages), slices.Clone(it.Wishes), slices.Clone(it.Entries), slices.Clone(it.Attached)
+	bare.Talk.Lines, bare.Talk.Drafts = slices.Clone(it.Talk.Lines), slices.Clone(it.Talk.Drafts)
+	for i := range bare.Messages {
+		bare.Messages[i].Text, bare.Messages[i].Sent = "", ""
+	}
+	for i := range bare.Wishes {
+		bare.Wishes[i].Text, bare.Wishes[i].Answer = "", ""
+	}
+	for i := range bare.Entries {
+		bare.Entries[i].Text, bare.Entries[i].Answer = "", ""
+	}
+	for i := range bare.Attached {
+		bare.Attached[i].Words = ""
+	}
+	for i := range bare.Talk.Lines {
+		bare.Talk.Lines[i].Text = ""
+	}
+	for i := range bare.Talk.Drafts {
+		bare.Talk.Drafts[i].Text = ""
+	}
+	if it.Alerts != nil {
+		alerts := *it.Alerts
+		alerts.Text, alerts.Last.Text, alerts.Resolving.Text = "", "", ""
+		bare.Alerts = &alerts
+	}
+	return bare
+}
+
+func (f *folder) itemText(it *Item) ([]byte, error) {
+	bare := it.untold()
+	bare.ID, bare.Title, bare.Category, bare.Tags, bare.Repository, bare.Workflow, bare.Version = "", "", "", nil, "", "", ""
+	bare.Step, bare.Ended, bare.Task, bare.place = "", false, "", 0
+	_, placed := f.placed[it.ID]
+	if placed {
+		bare.worked -= f.live.worked
+		bare.crowd -= f.live.crowd
+	}
+	text, err := whole.WriteText(bare, f.live.elsewhere(it.ID))
+	if placed && err == nil {
+		text = append([]byte(`{"Placed":true,`), text[1:]...)
+	}
+	return text, err
+}
+
+func revisionsIn(e ledger.Event) (all []Revision) {
+	if e.Operation == OpRevised {
+		with(e, func(v Revision) { all = []Revision{v} })
+		return all
+	}
+	with(e, func(v struct {
+		Revision json.RawMessage
+		After    Revision
+	}) {
+		var own Revision
+		if json.Unmarshal(v.Revision, &own) == nil {
+			all = append(all, own)
+		}
+		all = append(all, v.After)
+	})
+	return all
+}
+
+func patchIn(e ledger.Event, id string) []FileChange {
+	for _, r := range slices.Backward(revisionsIn(e)) {
+		if r.ID == id && len(r.Files) != 0 {
+			return r.Files
+		}
+	}
+	return nil
+}
+
+func (f *folder) patches(it *Item, onlyCarried bool) {
+	want, now := map[string]*Revision{}, it.Revision
+	for k, yes := range it.Yes {
+		gate, _, _ := strings.Cut(k, "#")
+		if yes.Over || len(yes.Revision.Paths) == 0 || onlyCarried && (yes.Revision.ID == it.Revision.ID || !f.applied.set(yes.Version).Gates[gate].CarryPaths) {
+			continue
+		}
+		want[k] = &yes.Revision
+	}
+	if len(want) == 0 {
+		return
+	}
+	want[""] = &now
+	var ask []uint64
+	for _, r := range want {
+		if at := f.live.revision(it.ID, *r); at != nil && r.Files == nil {
+			ask = append(ask, at.Event)
+		}
+	}
+	if len(ask) == 0 {
+		return
+	}
+	events, err := f.live.Events(ask)
+	f.fails(err)
+	for _, r := range want {
+		for _, e := range events {
+			if at := f.live.revision(it.ID, *r); at != nil && at.Event == e.Sequence {
+				r.Files = patchIn(e, r.ID)
+			}
+		}
+	}
+	it.Revision, it.Yes = now, maps.Clone(it.Yes)
+	for k, r := range want {
+		if yes, is := it.Yes[k]; is {
+			yes.Revision = *r
+			it.Yes[k] = yes
+		}
+	}
+}
+
+type Live struct{ f *folder }
+
+func ResumeLive(head LiveHead, rows LiveRows) (*Live, error) {
+	f, err := liven(head, rows)
+	return &Live{f}, err
+}
+
+func (l *Live) Again() { l.f.live.again = true }
+
+func (l *Live) Broken() error { return l.f.fault }
+
+func (l *Live) Expects(events ...ledger.Event) error {
+	var ids []string
+	for _, e := range events {
+		if about(e) {
+			ids = append(ids, e.Subject)
+		}
+		switch e.Operation {
+		case OpCreated, OpTried:
+			with(e, func(v Created) {
+				ids = append(ids, v.From)
+				if v.Takes != nil {
+					ids = append(ids, v.Takes.Requests...)
+				}
+				for _, c := range v.Carries {
+					ids = append(ids, c.Item)
+				}
+			})
+		case OpStarted:
+			with(e, func(v Action) { ids = append(ids, v.Passes...) })
+		case OpFinished:
+			with(e, func(v Result) {
+				for _, a := range v.Along {
+					ids = append(ids, a.Item)
+				}
+				if v.Stories != nil {
+					ids = append(ids, v.Stories.Open...)
+				}
+			})
+		}
+	}
+	l.f.meets(ids...)
+	return l.f.fault
+}
+
+func about(e ledger.Event) bool {
+	return !slices.ContainsFunc([]string{"trouble.", "question.", "schedule."}, func(of string) bool { return strings.HasPrefix(e.Operation, of) })
+}
+
+func SubjectOf(e ledger.Event) string {
+	class, _, _ := strings.Cut(e.Operation, ".")
+	return cmp.Or(e.Subject, class+".")
+}
+
+func (l *Live) About(e ledger.Event) (item string) {
+	if e.Subject != "" && about(e) && l.f.state.Items[e.Subject] != nil {
+		item = e.Subject
+	}
+	return item
+}
+
+func (l *Live) passed(e ledger.Event) bool {
+	if l.f.live.again {
+		return false
+	}
+	if id := l.About(e); id != "" {
+		return l.f.live.rows[id].Stopped != 0
+	}
+	_, stopped := l.f.live.stops[SubjectOf(e)]
+	return stopped
+}
+
+func (l *Live) Follow(e ledger.Event) error {
+	f, v := l.f, l.f.live
+	if v.event = e.Sequence; f.head.Sequence >= e.Sequence && !v.again {
+		return fmt.Errorf("event %d is worked in already", e.Sequence)
+	}
+	if err := l.Expects(e); err != nil {
+		return err
+	}
+	if l.passed(e) {
+		f.head = e
+		return nil
+	}
+	head := f.head
+	var carried []Carried
+	runs := false
+	it := f.state.Items[e.Subject]
+	if it != nil && strings.HasPrefix(e.Operation, "engine.") {
+		carried, runs = it.Carries, it.Queue != "" && it.Trial == nil && !it.Ended
+		if len(carried) != 0 {
+			f.meets(it.refers()...)
+		}
+		f.item(it.ID)
+		f.patches(it, false)
+	}
+	if err := f.worksIn(e); err != nil || f.fault != nil {
+		return cmp.Or(f.fault, err)
+	}
+	if v.again {
+		f.head = head
+	}
+	switch e.Operation {
+	case OpApplied, OpTried:
+		set, err := LiveSetIn(e)
+		if err != nil {
+			return err
+		}
+		v.sets = append(v.sets, set)
+	}
+	it = f.state.Items[e.Subject]
+	if it == nil || !strings.HasPrefix(e.Operation, "engine.") {
+		return f.fault
+	}
+	f.keepsRevision(it)
+	row := v.rows[it.ID]
+	if row.Item = it; it.Worded == e.Sequence && e.Operation != OpDescribed {
+		words := searched(it)
+		row.Words, row.Text = &words, e.Sequence
+	}
+	if runs && it.Ended {
+		row.Homes = f.homes(it, carried)
+		row.Lands = len(row.Homes) != 0
+	}
+	v.rows[it.ID] = row
+	return f.fault
+}
+
+func (f *folder) homes(it *Item, carries []Carried) (homes []string) {
+	if it.Repository != "" {
+		return []string{it.Repository}
+	}
+	var ids []string
+	for _, c := range carries {
+		ids = append(ids, c.Item)
+	}
+	f.meets(ids...)
+	for _, id := range ids {
+		if story := f.state.Items[id]; story != nil && !slices.Contains(homes, story.Repository) {
+			homes = append(homes, story.Repository)
+		}
+	}
+	return homes
+}
+
+func LiveSetIn(e ledger.Event) (of LiveSet, err error) {
+	set, version, err := SetIn(e)
+	if err != nil || set == nil {
+		return of, err
+	}
+	looks := map[string]*Look{}
+	for name, flow := range set.Workflows {
+		if flow.Look != nil {
+			looks[name] = flow.Look
+		}
+	}
+	of = LiveSet{Version: version, Event: e.Sequence, Source: set.Source}
+	of.Looks, err = whole.WriteText(looks, nil)
+	return of, err
+}
+
+func (l *Live) Stops(e ledger.Event, why string) error {
+	if err := l.Expects(e); err != nil {
+		return err
+	}
+	l.Mends(e.Subject, e.Sequence, why)
+	if l.About(e) == "" {
+		if l.f.live.stops == nil {
+			l.f.live.stops = map[string]LiveStop{}
+		}
+		l.f.live.stops[SubjectOf(e)] = LiveStop{e.Sequence, why}
+	}
+	if !l.f.live.again {
+		l.f.head = e
+	}
+	return l.f.fault
+}
+
+func (l *Live) Stopped() (stops map[string]LiveStop) { return maps.Clone(l.f.live.stops) }
+
+func (l *Live) Mends(subject string, event uint64, why string) {
+	if it := l.f.item(subject); it != nil {
+		row := l.f.live.rows[subject]
+		row.Item, row.Stopped, row.Fault = it, event, why
+		l.f.live.rows[subject] = row
+	}
+	delete(l.f.live.stops, subject)
+}
+
+func (l *Live) Changes() (c LiveChange, err error) {
+	f, v := l.f, l.f.live
+	c.LiveHead = LiveHead{Sequence: f.head.Sequence, Hash: f.head.Hash, At: f.at, Version: f.applied.Current, Places: f.places, Placed: len(f.placed) + v.others, Worked: v.worked, Crowd: v.crowd}
+	for _, s := range v.stops {
+		if c.Stopped == 0 || s.Event < c.Stopped {
+			c.Stopped, c.Fault = s.Event, s.Fault
+		}
+	}
+	text, err := f.restText()
+	if err != nil {
+		return c, err
+	}
+	if c.State, _, err = changed(v.rest, text); err != nil {
+		return c, err
+	}
+	for id := range v.was {
+		now, err := f.liveRow(f.state.Items[id])
+		if err != nil {
+			return c, err
+		}
+		some := false
+		if now.State, some, err = changed(v.was[id], now.State); err != nil {
+			return c, err
+		}
+		if some || v.was[id] == nil || f.columns(now.Item) != v.columns[id] {
+			c.Items = append(c.Items, now)
+		}
+	}
+	slices.SortFunc(c.Items, func(a, b LiveItem) int { return cmp.Compare(a.Place, b.Place) })
+	c.Revisions, c.Sets, c.Schedules = v.fresh, v.sets, map[string]json.RawMessage{}
+	for name, t := range f.state.Schedules {
+		if text, err = whole.WriteText(*t, nil); err != nil {
+			return c, err
+		}
+		patch, some, err := changed(v.plans[name], text)
+		if err != nil {
+			return c, err
+		}
+		if some || v.plans[name] == nil {
+			c.Schedules[name] = patch
+		}
+	}
+	return c, f.fault
+}
+
+func (f *folder) liveRow(it *Item) (now LiveItem, err error) {
+	row := f.live.rows[it.ID]
+	now = LiveItem{Item: it, Place: it.place, Open: it.stillOpen(), Asks: it.Call != nil, Closed: it.end.seq, Text: row.Text, Lands: row.Lands, Homes: row.Homes, Words: row.Words, Stopped: row.Stopped, Fault: row.Fault}
+	if !it.IsTask() || !row.Lands {
+		if now.Homes = f.homes(it, it.Carries); len(now.Homes) == 0 {
+			now.Homes = []string{""}
+		}
+	}
+	if !it.IsTask() {
+		now.Lands = false
+		for _, step := range f.applied.set(it.Version).Workflows[it.Workflow].Steps {
+			now.Lands = now.Lands || step.Queue != ""
+		}
+	}
+	if at := f.live.revision(it.ID, it.Revision); at != nil {
+		now.Revised = at.Event
+	}
+	now.State, err = f.itemText(it)
+	return now, err
+}
+
+func changed(was, now []byte) (patch json.RawMessage, some bool, err error) {
+	all, err := whole.Changes(was, now)
+	if err != nil {
+		return nil, false, err
+	}
+	patch, err = json.Marshal(all)
+	return patch, len(all) != 0, err
+}
+
+func SetIn(e ledger.Event) (set *Set, version string, err error) {
+	of := newFolder().applied
+	err = with(e, func(v triedEvent) {
+		of.add(v.Version, v.Set, v.Head)
+		set, version = of.Sets[v.Version], v.Version
+	})
+	return set, version, err
+}
+
+func (b *Book) Lives(ids []string, events map[string][]ledger.Event) (rows []LiveItem, all []LiveRevision, err error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	f := *b.f
+	v := &live{rows: map[string]LiveItem{}, revisions: map[string][]LiveRevision{}}
+	f.live = v
+	for _, id := range ids {
+		it := f.state.Items[id]
+		for _, e := range events[id] {
+			v.event = e.Sequence
+			for _, r := range revisionsIn(e) {
+				of := *it
+				of.Revision = r
+				f.keepsRevision(&of)
+			}
+		}
+		row, err := f.liveRow(it)
+		if err != nil {
+			return nil, nil, err
+		}
+		words := searched(it)
+		row.Text, row.Words = it.Worded, &words
+		rows = append(rows, row)
+	}
+	return rows, v.fresh, b.f.fault
+}
+
+func (b *Book) LiveHead() (head LiveHead, schedules map[string]json.RawMessage, err error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	f := *b.f
+	f.live = &live{}
+	head = LiveHead{Sequence: f.head.Sequence, Hash: f.head.Hash, At: f.at, Version: f.applied.Current, Places: f.places, Placed: len(f.placed)}
+	if head.State, err = f.restText(); err != nil {
+		return head, nil, err
+	}
+	schedules = map[string]json.RawMessage{}
+	for name, t := range f.state.Schedules {
+		if schedules[name], err = whole.WriteText(*t, nil); err != nil {
+			return head, nil, err
+		}
+	}
+	return head, schedules, b.f.fault
+}
+
+func searched(it *Item) string { return strings.ToLower(it.ID + "\n" + it.Title + "\n" + it.Text) }

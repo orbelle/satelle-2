@@ -783,6 +783,7 @@ func (it *Item) goesOn(seq uint64, at time.Time) {
 }
 
 func (f *folder) opens(at time.Time) {
+	f.asking()
 	for {
 		open, allows := 0, 0
 		for _, it := range f.called {

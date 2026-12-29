@@ -22,6 +22,7 @@ import (
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/cloud/pages"
 	kept "github.com/orbelle/satelle/v2/cloud/store"
+	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/internal/pgtest"
 	flat "github.com/orbelle/satelle/v2/internal/whole"
 	"github.com/orbelle/satelle/v2/ledger"
@@ -71,8 +72,9 @@ type held struct {
 }
 
 type itemRows struct {
-	mu   sync.Mutex
-	rows []int
+	mu         sync.Mutex
+	rows       []int
+	statements []string
 }
 
 type statementKey struct{}
@@ -82,11 +84,37 @@ func (*itemRows) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.Trac
 }
 
 func (i *itemRows) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryEndData) {
-	if statement, _ := ctx.Value(statementKey{}).(string); strings.Contains(statement, "FROM cloud.state_items") {
+	statement, _ := ctx.Value(statementKey{}).(string)
+	i.notes(statement)
+	if strings.Contains(statement, "FROM cloud.state_items") {
 		i.mu.Lock()
 		defer i.mu.Unlock()
 		i.rows = append(i.rows, int(data.CommandTag.RowsAffected()))
 	}
+}
+
+func (*itemRows) TraceBatchStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceBatchStartData) context.Context {
+	return ctx
+}
+
+func (i *itemRows) TraceBatchQuery(_ context.Context, _ *pgx.Conn, data pgx.TraceBatchQueryData) {
+	i.notes(data.SQL)
+}
+
+func (*itemRows) TraceBatchEnd(context.Context, *pgx.Conn, pgx.TraceBatchEndData) {}
+
+func (i *itemRows) notes(statement string) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	i.statements = append(i.statements, statement)
+}
+
+func (i *itemRows) asked() []string {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	all := i.statements
+	i.statements = nil
+	return all
 }
 
 func (i *itemRows) readings(stories int) (n int) {
@@ -168,7 +196,7 @@ func (s *source) holds(factory string) (id int64, err error) {
 	}
 	there := h.events[factory]
 	if len(there) > len(events) || !slices.Equal(there, events[:len(there)]) {
-		for _, table := range []string{"states", "events"} {
+		for _, table := range []string{"live_items", "live_revisions", "live_schedules", "live_sets", "live", "states", "acts", "events"} {
 			if _, err := h.conn.Exec(ctx, "DELETE FROM cloud."+table+" WHERE factory = $1", id); err != nil {
 				return 0, err
 			}
@@ -183,6 +211,13 @@ func (s *source) holds(factory string) (id int64, err error) {
 		})); err != nil {
 		return 0, err
 	}
+	for _, e := range more {
+		if cloud.ActID(e.Session) {
+			if _, err := h.conn.Exec(ctx, "INSERT INTO cloud.acts (factory, id, account, principal, subject, act, event) VALUES ($1, $2, $3, $4, $5, '{}', $6) ON CONFLICT DO NOTHING", id, e.Session, h.account, e.Actor, e.Subject, int64(e.Sequence)); err != nil {
+				return 0, err
+			}
+		}
+	}
 	h.events[factory] = slices.Clone(events)
 	return id, nil
 }
@@ -196,6 +231,54 @@ func (s *source) State(ctx context.Context, factory, form string) (*kept.State, 
 		return nil, err
 	}
 	return s.held.server.StateOf(ctx, id, form)
+}
+
+func (s *source) Live(ctx context.Context, factory string) (*kept.Live, error) {
+	id, err := s.holds(factory)
+	if err != nil {
+		return nil, err
+	}
+	if s.unfilled {
+		_, err := s.held.conn.Exec(ctx, "UPDATE cloud.live SET filled = NULL WHERE factory = $1", id)
+		if err != nil {
+			return nil, err
+		}
+	}
+	for more := !s.unfilled; more; {
+		if more, err = s.held.pages.Round(ctx, filler{s}, false); err != nil {
+			return nil, err
+		}
+	}
+	return s.held.server.LiveOf(ctx, id)
+}
+
+type filler struct{ *source }
+
+func (filler) Behind(context.Context, string, string, ...int64) ([]kept.Behind, error) {
+	return nil, nil
+}
+
+func (s *source) Unfilled(ctx context.Context) (all []kept.Unfilled, err error) {
+	h := &s.held
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	every, err := h.server.Unfilled(ctx)
+	for _, u := range every {
+		if h.names[u.Factory] != "" {
+			all = append(all, u)
+		}
+	}
+	return all, err
+}
+
+func (s *source) Fill(ctx context.Context, factory int64, head engine.LiveChange, rows func(put func(engine.LiveChange) error) error) error {
+	return s.held.server.Fill(ctx, factory, head, func(put func(engine.LiveChange) error) error {
+		return rows(func(c engine.LiveChange) error { return cmp.Or(put(c), s.breaks) })
+	})
+}
+
+func (s *source) Mend(ctx context.Context, factory int64) (bool, error) {
+	return s.held.server.Mend(ctx, factory)
 }
 
 func (s *source) settled(ctx context.Context) error {

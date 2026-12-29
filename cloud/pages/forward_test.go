@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -222,6 +223,79 @@ func TestThePagesShowWhatTheWholeLedgerGives(t *testing.T) {
 	})
 }
 
+var ofTheFilling = regexp.MustCompile(`"[0-9a-f]{32}"|(\?|&amp;)late=1`)
+
+func TestTheListShowsTheSameBeforeAndAfterItsLiveRowsAreFilled(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := varied(t)
+		w.source.beat(working(4, "nut"))
+		w.source.acts = []cloud.Act{{ID: idOf(1), By: "ann", What: cloud.ActMove, About: "sto_5", To: "binned", Made: time.Now()}}
+		w.must(w.source.settled(t.Context()))
+		paths := []string{listed}
+		asks := func(name string, values ...string) {
+			for _, value := range values {
+				paths = append(paths, listed+"?"+url.Values{name: {value}}.Encode())
+			}
+		}
+		seen := map[string]bool{}
+		for _, l := range w.everyView() {
+			if at := reach(l); strings.HasPrefix(at, listed) && !seen[at] {
+				seen[at], paths = true, append(paths, at)
+			}
+		}
+		asks("ended", "1")
+		asks("mine", "1")
+		asks("kind", "story", "task")
+		asks("step", "inking", "printed", "binned", "pressed", "none")
+		asks("category", "verse", "prose", "poem")
+		asks("workflow", "essay", "poem", "sweeping")
+		asks("repository", "abbey", "mill", "Scriptorium")
+		asks("tag", "mood:old", "mood:new", "mood:lost")
+		asks("machine", "nut", "box")
+		asks("assignee", "quill", "goose", "ann")
+		asks("next", "patron", "decide", "run")
+		asks("item", "s-sto_4", "s-sto_song", "s-sto_leap", "sto_4", "sto_none")
+		asks("page", "1", "2", "9")
+		asks("q", "ode", "SONG", "sto_song", "mood:old", "tag:mood", "category:verse", "step:printed", "repository:mill", "assignee:", "machine:nut", "azure", "#shop", "wish", "slack", "rhymes", "rain pours", "it is lost", "the ink ran dry", "patron", "%", "_", `\`, "zebra")
+		for _, more := range []string{"&ended=1", "&mine=1", "&kind=story", "&ended=1&repository=mill", "&ended=1&tag=mood:old"} {
+			for _, q := range []string{"song", "a", "sto_", "step:binned"} {
+				paths = append(paths, listed+"?q="+url.QueryEscape(q)+more)
+			}
+		}
+		reads := func(unfilled bool) map[string]string {
+			w.source.unfilled = unfilled
+			all := map[string]string{}
+			for name, rights := range map[string][]string{"ann": nil, "bo": {"see"}, "cy": {"see", "change"}} {
+				w.source.person, w.source.rights = name, rights
+				for _, path := range paths {
+					rec := w.get(path)
+					all[name+" "+path] = strconv.Itoa(rec.Code) + ofTheFilling.ReplaceAllString(rec.Body.String(), "")
+				}
+			}
+			w.source.person, w.source.rights = "ann", nil
+			for name, f := range map[string]pages.Filter{"all": {}, "ended": {Ended: true}, "words": {Words: "song"}, "tags": {Tags: []string{"mood:old"}, Ended: true}, "step": {Step: "printed", Ended: true}, "repository": {Repository: "mill"}} {
+				a, err := w.answers().Stories(t.Context(), "fac_1", f, 1)
+				data, fault := json.Marshal(a)
+				w.must(fault)
+				all["answer "+name] = fmt.Sprint(string(data), err)
+			}
+			return all
+		}
+		before, after := reads(true), reads(false)
+		for at, want := range before {
+			if got := after[at]; got != want {
+				i := 0
+				for i < min(len(want), len(got)) && got[i] == want[i] {
+					i++
+				}
+				cut := func(s string) string { return s[max(0, min(i, len(s))-200):min(len(s), i+300)] }
+				t.Errorf("%s says from the live rows\n%s\nand said before\n%s", at, cut(got), cut(want))
+			}
+		}
+		time.Sleep(time.Hour)
+	})
+}
+
 func TestAnEventCountsAsWorkedInOnceItIsKept(t *testing.T) {
 	t.Parallel()
 	w := filled(t)
@@ -356,8 +430,8 @@ func TestASlowMachineReadsTheOpenStoriesOnceForEach100NewEvents(t *testing.T) {
 						t.Errorf("page %d works %d events in with %d readings of the open stories, and may take %d", pages+1, worked, readings, most)
 					}
 					left -= worked
-					says := fmt.Sprintf("This page is behind: the events from %d on are still being read.", head-left+1)
-					if behind := strings.Contains(body, "This page is behind"); behind != (left != 0) || behind && !strings.Contains(body, says) {
+					says := fmt.Sprintf("The menu is behind: the events from %d on are still being read.", head-left+1)
+					if behind := strings.Contains(body, "The menu is behind"); behind != (left != 0) || behind && !strings.Contains(body, says) {
 						t.Errorf("with %d events left page %d does not say so:\n%s", left, pages+1, body)
 					}
 				}

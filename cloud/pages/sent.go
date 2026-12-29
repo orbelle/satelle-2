@@ -168,6 +168,9 @@ func (p page) refused(e placed) (sent, bool) {
 }
 
 func (p page) cue(e placed) string {
+	if e.it != nil && slices.Contains(p.kept.broken, e.it.ID) {
+		return "behind"
+	}
 	if _, waits := p.awaits(e); waits {
 		switch s, _ := p.pending(e); {
 		case s.Back:

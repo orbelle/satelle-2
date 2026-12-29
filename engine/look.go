@@ -84,6 +84,9 @@ func (v view) stale() bool {
 }
 
 func (v view) before() string {
+	if v.falls() {
+		return ""
+	}
 	first := v.it
 	at := slices.Index(v.state.Live, first.ID)
 	for i, id := range v.state.Live {
@@ -105,6 +108,9 @@ func (v view) before() string {
 
 func (v view) looking() *Looking {
 	l := &Looking{To: v.flow.Look.To, Dependents: v.dependents()}
+	if v.falls() {
+		return l
+	}
 	for _, other := range v.state.back(func(e End) bool { return e.seq > v.it.Fresh.Seq }, func(it *Item) bool { return it.Finished() && it.Repository == v.it.Repository }) {
 		l.Finished = append(l.Finished, other.ID)
 	}
