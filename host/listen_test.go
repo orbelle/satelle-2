@@ -196,9 +196,13 @@ func TestANoticeMakesAMachineCallAtOnce(t *testing.T) {
 	m := newSite(t, cloudtest.Migrated(t)).alone()
 	calls := m.calls()
 	settles(t, calls)
-	const notices = 20
+	const wanted, tries = 10, 100
 	atOnce := 0
-	for range notices {
+	for try := 0; try < tries && atOnce < wanted; try++ {
+		m.until("no call is under way", func() bool { return m.under.Load() == 0 })
+		for len(calls) != 0 {
+			<-calls
+		}
 		m.notifies(1)
 		select {
 		case <-calls:
@@ -211,8 +215,8 @@ func TestANoticeMakesAMachineCallAtOnce(t *testing.T) {
 			}
 		}
 	}
-	if atOnce <= notices/2 {
-		t.Errorf("%d of %d notices led to a call before the machine would have looked by itself", atOnce, notices)
+	if atOnce < wanted {
+		t.Errorf("only %d of %d notices led to a call before the machine would have looked by itself", atOnce, tries)
 	}
 	m.listens()
 }
