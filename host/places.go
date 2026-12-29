@@ -142,15 +142,15 @@ func readOwnLimits() (*ownLimits, error) {
 
 func (m *sharer) holds(item string) bool { return m.held[item] || m.begins[item] != 0 }
 
-func (m *sharer) count() int {
-	n := len(m.held)
+func (m *sharer) places() map[string]bool {
+	all := maps.Clone(m.held)
 	for item := range m.begins {
-		if !m.held[item] {
-			n++
-		}
+		all[item] = true
 	}
-	return n
+	return all
 }
+
+func (m *sharer) count() int { return len(m.places()) }
 
 func (p *places) member(root string) *sharer {
 	if i := slices.IndexFunc(p.members, func(m *sharer) bool { return m.root == root }); i >= 0 {
@@ -164,6 +164,28 @@ func (p *places) taken() (n int) {
 		n += m.count()
 	}
 	return n
+}
+
+func (p *places) held() map[occupied]bool {
+	all := map[occupied]bool{}
+	for _, m := range p.members {
+		for place := range m.places() {
+			all[occupied{m.root, place}] = true
+		}
+	}
+	return all
+}
+
+func (p *places) stands(root string) (begun int, settled bool, load *Limits) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if m := p.member(root); m != nil {
+		begun = m.count()
+	}
+	if p.file != nil {
+		load = p.file.Load
+	}
+	return begun, p.gauge.settled(p.held()), load
 }
 
 func (p *places) number() (number, most int) {
@@ -414,6 +436,7 @@ func (p *places) read(now time.Time) []cloud.Measure {
 func (p *places) reads(now time.Time) []cloud.Measure {
 	if p.gauge.at.IsZero() || now.Sub(p.gauge.at) >= measuring {
 		p.gauge.at, p.measures = now, p.gauge.read()
+		p.gauge.notes(p.held())
 	}
 	return p.measures
 }
@@ -453,7 +476,11 @@ func (p *places) measure(now time.Time) error {
 		return p.keep(now)
 	}
 	if p.file != nil && p.file.Load != nil {
-		p.last = p.gauge.governor.next(now, *p.file.Load, bounds{most: p.file.Items}, measures)
+		b := bounds{most: p.file.Items, idle: p.file.Load.idle(measures), settled: p.gauge.settled(p.held())}
+		if !p.unheard(now) {
+			b.begun = p.taken()
+		}
+		p.last = p.gauge.governor.next(now, *p.file.Load, b, measures)
 	} else {
 		p.gauge.governor = governor{}
 		p.last = cloud.Load{At: now, Measures: measures, Why: p.basis()}

@@ -309,14 +309,14 @@ Each further gate of an item with `apart` on the same machine takes a place like
 **With `-1` the load decides.** There is no highest number.
 
 - The machine takes one more when all its places have been taken, and all measures within their limits, for the whole of
-  1 minute. While a place is free it takes no more. So an idle machine offers at most one place above what it
-  last worked on.
+  1 minute. An idle machine does not wait that long, see below. While a place is free it takes no more. So a machine
+  without work offers at most one place above what it last worked on.
 - It takes one less when a measure is past its limit for 1 minute, down to one.
 - A machine that is changed from a number to `-1` goes on with at most one place more than it works on.
 
 **With a number of at least 1** the machine takes no more than that. While its load is past a limit it takes fewer, by one
-at a time and at least one, and then more again up to the number, whether its places are taken or not. This holds with and
-without `parallel.limit`.
+at a time and at least one, and then more again up to the number, whether its places are taken or not. When it is idle and
+all its places are taken, it does not wait for that, see below. This holds with and without `parallel.limit`.
 
 **The limits follow from the type of the machine**, and nobody sets them one by one:
 
@@ -328,7 +328,7 @@ without `parallel.limit`.
 | Memory pressure | no limit | no limit |
 | Input and output pressure, at most | 10 | 10 |
 | One item less, after it was past a limit for | 1 minute | 1 minute |
-| One item more, after it was within all for | 1 minute | 1 minute |
+| One item more when it is not idle, after it was within all for | 1 minute | 1 minute |
 
 A pressure is `avg10` in percent. A measure that the machine cannot read does not count.
 
@@ -336,6 +336,16 @@ A pressure is `avg10` in percent. A measure that the machine cannot read does no
   nothing else is said.
 - `dedicated` is a machine that only processes stories, such as one that a script starts. It may be loaded to the full:
   only what makes the work itself fail holds it back. New work goes to it first, see "Which machine a step goes to".
+
+**A machine is idle** when its CPU use and each pressure are at most half of their limits, and its free memory is within
+its limit. For `balanced` that is a CPU use of 42.5 %, a CPU pressure of 15 and an input and output pressure of 5, and for
+`dedicated` a CPU pressure of 30 and an input and output pressure of 5. A measure without a limit, or one that cannot be
+read, does not count. A machine is not called idle when neither its CPU use nor any pressure counts.
+
+An idle machine whose places are all taken takes one more at its next measurement, up to its most, however often its
+number fell before. It takes at most one more at each measurement, and only at one that covers 15 seconds in which no item
+began there, so the load of an item is measured before the next one gets a place. With a place free, or when it is not
+idle, a machine goes by the wait of the table.
 
 The type of a machine is the first of these that is there:
 
@@ -349,13 +359,13 @@ When satelle starts, a machine begins with the number of places that it had when
 than an hour ago, and otherwise with the number of items that it still has, at least one and never more than its most.
 It also begins with the items that it still has when it stopped with a number and starts with `-1`.
 
-`serve` measures every 15 seconds, and the number changes only then, or when a setting does. When the
-number falls soon after it rose, the wait for the next rise is doubled, up to 8 minutes; a rise that holds for its whole
-wait sets it back to 1 minute. Work that runs is not stopped when the number falls, and one item can
-always run. `satelle status` shows `max_stories` of each machine beside the number in force, as in
-`max_stories dynamic, 3 in force`, then its `machine_type`, its measures, the number and why. That names the limit that
-holds the machine back, as in `held back by io pressure`, and where the number began, until it moves. The page Status
-shows the measures, the number and why too.
+`serve` measures every 15 seconds, and the number changes only then, or when a setting does. When the number falls soon
+after it rose, the wait for the next rise is doubled, up to 8 minutes; a rise that holds for its whole wait sets it back
+to 1 minute. An idle machine whose places are all taken goes by neither. Work that runs is not stopped when the number
+falls, and one item can always run. `satelle status` shows `max_stories` of each machine beside the number in force, as
+in `max_stories dynamic, 3 in force`, then its `machine_type`, its measures, the number and why. That names the limit
+that holds the machine back, as in `held back by io pressure`, and where the number began, until it moves. The page
+Status shows the measures, the number and why too.
 
 A machine that takes fewer items than its most is no limit. `machine.room_after` says how long work that is ready may
 find no place before Active says that the factory is short of room.
@@ -393,8 +403,9 @@ up = "3m"
 - `load` holds limits for all factories together. `cpu` is the most CPU use and `memory` the least free memory, and
   `pressure.cpu`, `pressure.memory` and `pressure.io` are the most pressure, all in percent from 0 to 100. A limit that is
   0 or left out does not count, nor does a measure that cannot be read. `down` is how long a measure is past its limit
-  before there is one place less, and `up` how long all are within theirs before there is one more. It needs these two
-  and at least one limit. With `load` the number moves between 1 and `items`, and begins after a restart as that of a
+  before there is one place less, and `up` how long all are within theirs before there is one more. `load`
+  needs these two and at least one limit. The machine is idle by these limits, for each of its factories too, and `up` is
+  the wait when it is not idle. With `load` the number moves between 1 and `items`, and begins after a restart as that of a
   factory does. Without it the number is `items`.
 - Without the file, the machine has as many places as the factory that allows the most at that moment: the largest
   number of its factories, and not their sum. A machine with one factory so takes what that factory allows.

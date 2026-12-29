@@ -76,6 +76,7 @@ func (d *driven) reads(cpu float64) int { return d.sees(cloud.Measure{Name: cpuU
 
 func (d *driven) sees(m ...cloud.Measure) int {
 	d.t.Helper()
+	d.idle = d.limits.idle(m)
 	l := d.g.next(d.now, d.limits, d.bounds, m)
 	d.now = d.now.Add(measuring)
 	if l.Number < 1 || l.Number > l.Most || l.Most != d.highest(l.Number) || l.Dynamic != d.dynamic || l.Why == "" {
@@ -194,6 +195,147 @@ func TestTheNumberFollowsTheLoadAndDoesNotSwing(t *testing.T) {
 	d.expect(30, 3, 3, 3, 3, 3, 3, 3, 3, 4)
 }
 
+const (
+	risesIdle = "this machine is idle and all its places are taken, so one item more is taken"
+	waitsIdle = "this machine is idle, and one item more is taken at the next measurement before which no item began for 15s"
+)
+
+func TestAnIdleMachineTakesOneMoreAtItsNextMeasurement(t *testing.T) {
+	d := drive(t, 3, time.Minute, 2*time.Minute)
+	d.begun, d.settled = 3, true
+	falls := func() {
+		t.Helper()
+		d.expect(90, 3, 3, 3, 3, 2)
+	}
+	for range 4 {
+		falls()
+		if d.expect(40, 3); d.why != risesIdle {
+			t.Errorf("of the rise it says %q", d.why)
+		}
+		d.expect(40, 3)
+	}
+	falls()
+	d.settled = false
+	if d.expect(40, 2, 2); d.why != waitsIdle {
+		t.Errorf("before the next measurement it says %q", d.why)
+	}
+	d.settled = true
+	d.expect(40, 3)
+	falls()
+	if d.expect(41, slices.Repeat([]int{2}, 64)...); !strings.Contains(d.why, "of the 16m0s before one item more is taken") {
+		t.Errorf("a machine that is not idle says %q", d.why)
+	}
+	d.expect(41, 3)
+	falls()
+	d.begun = 1
+	d.expect(40, 2, 2)
+	d.begun = 2
+	d.expect(40, 3)
+
+	type measures []cloud.Measure
+	calm := cloud.Measure{Name: cpuUse}
+	for _, c := range []struct {
+		of   string
+		idle bool
+		measures
+	}{
+		{engine.Balanced, true, measures{{Name: cpuUse, Value: 42.5}, {Name: "cpu pressure", Value: 15}, {Name: "io pressure", Value: 5}, {Name: freeMemory, Value: 10}}},
+		{engine.Balanced, false, measures{{Name: cpuUse, Value: 42.6}}},
+		{engine.Balanced, false, measures{calm, {Name: "cpu pressure", Value: 15.1}}},
+		{engine.Balanced, false, measures{calm, {Name: "io pressure", Value: 5.1}}},
+		{engine.Balanced, false, measures{calm, {Name: freeMemory, Value: 9.9}}},
+		{engine.Balanced, true, measures{calm, {Name: "memory pressure", Value: 100}}},
+		{engine.Balanced, true, measures{calm, {Name: "io pressure", Fault: "gone"}}},
+		{engine.Balanced, false, measures{{Name: cpuUse, Fault: "gone"}, {Name: freeMemory, Value: 90}}},
+		{engine.Dedicated, true, measures{{Name: cpuUse, Value: 100}, {Name: "cpu pressure", Value: 30}}},
+		{engine.Dedicated, false, measures{{Name: "cpu pressure", Value: 30.1}}},
+	} {
+		d := drive(t, 2, 0, 0)
+		d.limits, d.begun, d.settled = limitsOf(c.of), 1, true
+		d.g = governor{number: 1, wait: 1, past: map[string]time.Time{}}
+		if n := d.sees(c.measures...); (n == 2) != c.idle {
+			t.Errorf("a %s machine at %+v takes %d: %s", c.of, c.measures, n, d.why)
+		}
+	}
+}
+
+func TestAMachineThatFellHasTwoPlacesSoonAndTheSecondTestRunWaitsForTheLoadOfTheFirst(t *testing.T) {
+	for name, c := range map[string]struct {
+		service bool
+		file    string
+		cpu     int
+		rounds  int
+	}{
+		"by hand":                            {false, "", 10, 1},
+		"in the service":                     {true, "", 10, 1},
+		"between idle and the limits":        {true, "", 50, 5},
+		"idle by the limits of its file":     {true, "cpu = 100\ndown = \"1m\"\nup = \"1h\"\n", 50, 1},
+		"not idle by the limits of its file": {true, "cpu = 60\ndown = \"1m\"\nup = \"3m\"\n", 40, 13},
+	} {
+		t.Run(name, func(t *testing.T) {
+			folder := ownFolder(t)
+			if c.file != "" {
+				write(t, filepath.Join(folder, ownFile), "items = 3\n[load]\n"+c.file)
+			}
+			proc(t)
+			w := newSmall(t)
+			w.stories(3)
+			w.parallel("", "")
+			w.checkPasses()
+			w.role.know([]cloud.Host{{ID: 1, Machine: "this.lan", This: true}, {ID: 2, Machine: "other.lan"}})
+			p, now, busy, all := &places{}, time.Now(), 0, 0
+			if c.service {
+				must(t, p.joins([]string{w.Root}, now))
+				w.lentBy(p)
+			}
+			reads := func(cpu, rounds, want int) {
+				t.Helper()
+				for range rounds {
+					now, busy, all = now.Add(measuring), busy+cpu, all+100
+					stat(t, busy, all-busy)
+					must(t, w.measure(t.Context(), now))
+					must(t, w.keepPlaces(t.Context(), now))
+				}
+				if o := w.offers(); o.Items != want {
+					t.Fatalf("at %d%% it offers %d places, and not %d: %s; %s", cpu, o.Items, want, o.Load.Why, p.last.Why)
+				}
+			}
+			says := func(want string) {
+				t.Helper()
+				if why := w.kept().Why; why != want {
+					t.Errorf("the factory says %q, and not %q", why, want)
+				}
+				if c.file != "" && p.last.Why != want {
+					t.Errorf("the machine says %q, and not %q", p.last.Why, want)
+				}
+			}
+			takes := func(id string) {
+				t.Helper()
+				if why := w.takesIn(p, id, now); why != "" {
+					t.Fatalf("%s gets no place: %s", id, why)
+				}
+			}
+			stat(t, 0, 0)
+			must(t, w.measure(t.Context(), now))
+			must(t, w.keepPlaces(t.Context(), now))
+			takes("sto_1")
+			reads(100, 10, 1)
+			if c.rounds > 1 {
+				reads(c.cpu, c.rounds-1, 1)
+				reads(c.cpu, 1, 2)
+				return
+			}
+			reads(c.cpu, 1, 2)
+			says(risesIdle)
+			takes("sto_2")
+			reads(c.cpu, 1, 2)
+			says(waitsIdle)
+			reads(c.cpu, 1, 3)
+			says(risesIdle)
+		})
+	}
+}
+
 func TestTheLoadIsRenewedAtMostEvery15Seconds(t *testing.T) {
 	w := newTrial(t)
 	proc(t)
@@ -303,7 +445,7 @@ func TestAnIdleMachineOffersAtMostOneMoreThanItLastWorkedOn(t *testing.T) {
 		w.count("sto_1", 1)
 		w.count("sto_2", 1)
 		w.recall(time.Now())
-		offers(5, 2)
+		offers(1, 2)
 		offers(1, 3)
 		offers(40, 3)
 		w.count("sto_2", -1)
