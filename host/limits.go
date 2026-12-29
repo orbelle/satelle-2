@@ -89,7 +89,7 @@ type hearing struct {
 	offer offer
 }
 
-func (f *Factory) noteLimits(ctx context.Context, hosts []cloud.Host) error {
+func (f *Factory) noteLimits(ctx context.Context, hosts []cloud.Host, now time.Time) error {
 	if f.lacks(ctx) != nil {
 		return nil
 	}
@@ -117,7 +117,7 @@ func (f *Factory) noteLimits(ctx context.Context, hosts []cloud.Host) error {
 		all = append(all, hearing{h, o})
 	}
 	for _, name := range slices.Sorted(maps.Keys(agents)) {
-		if err := f.noteLimit(name, agents[name], all, time.Now()); err != nil {
+		if err := f.noteLimit(name, agents[name], all, now); err != nil {
 			return err
 		}
 	}

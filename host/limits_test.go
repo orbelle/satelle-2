@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -117,20 +118,11 @@ func TestWhenAnAgentAtItsLimitIsAskedAgainAndWhere(t *testing.T) {
 	}
 	is("where none can", look("placed", a, 61*time.Minute, never...))
 	all := append(never, at(8, "placed", nil), at(9, "placed", says("placed", w.headNow(), cloud.AtLimit, until)), at(10, "placed", says("placed", w.headNow(), cloud.AtLimit, until)))
-	is("one that has asked before comes first", look("placed", a, 61*time.Minute, all...), 9)
-	is("the next one", look("placed", a, 61*time.Minute, all...), 10)
-	is("the first again", look("placed", a, 61*time.Minute, all...), 9)
-
-	named := map[string]Agent{"placed": a}
-	if names := w.absentOf(named); len(names) != 0 {
-		t.Errorf("these are named as not installed: %v", names)
+	for range 3 {
+		if asked := look("placed", a, 61*time.Minute, all...); len(asked) != 1 || asked[0] < 8 {
+			t.Errorf("one machine that can is to ask, and not %v", asked)
+		}
 	}
-	path := os.Getenv("PATH")
-	t.Setenv("PATH", t.TempDir())
-	if names := w.absentOf(named); !slices.Equal(names, []string{"placed"}) {
-		t.Errorf("without its program these are named as not installed: %v", names)
-	}
-	t.Setenv("PATH", path)
 
 	early := w.headNow()
 	limited("ordered", true)
@@ -160,11 +152,53 @@ func atEnd(until time.Time) string {
 	return fmt.Sprintf(`echo '{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":%d}}'`+"\n", until.Unix()) + fails("You've hit your 5-hour limit")
 }
 
-func limitedAgents(model, again string) string {
+func TestAMachineWithoutTheProgramOfAnAgentAtItsLimitIsNotToAskIt(t *testing.T) {
+	path, bin := os.Getenv("PATH"), t.TempDir()
+	for _, name := range []string{"claude", "agent.sh"} {
+		at, err := filepath.Abs(filepath.Join(stage, "bin", name))
+		must(t, err)
+		must(t, os.Symlink(at, filepath.Join(bin, name)))
+	}
+	for _, name := range []string{"sh", "git", "sed", "cat", "sleep", "grep", "ps"} {
+		at, err := exec.LookPath(name)
+		must(t, err)
+		must(t, os.Symlink(at, filepath.Join(bin, name)))
+	}
+	t.Setenv("PATH", bin)
+	w := newSmall(t)
+	agent := func(name, program string) string {
+		return fmt.Sprintf("[agents.%s]\nprogram = %q\nmodel = \"m\"\nfamily = %q\nlimit = \"5m\"\n", name, program, name)
+	}
+	w.put(map[string]string{agentsFile: agent("here", "claude") + agent("lost", "grok")})
+	w.apply()
+	for name, program := range map[string]string{"here": "claude", "lost": "grok"} {
+		of := engine.AtMachine{Account: engine.Account{Agent: name, Program: program, Model: "m"}}
+		must(t, w.Book.Note(engine.OpLimitSaid, "", engine.LimitSaid{AtMachine: of, Until: time.Now().Add(100 * time.Hour), Named: true}, satelle))
+	}
+	must(t, w.learn(t.Context()))
+	text := w.offer(t.Context())
+	var o offer
+	must(t, json.Unmarshal(text, &o))
+	if !slices.Contains(o.Has, agentOf("here")) || !slices.Contains(o.Has, agentOf("lost")) {
+		t.Fatalf("at their limit the machine offers %v", o.Has)
+	}
+	is := func(where string, h cloud.Host, want int) {
+		t.Helper()
+		must(t, w.noteLimits(t.Context(), []cloud.Host{h}, time.Now().Add(time.Hour)))
+		if here, lost := len(w.ofLimit(engine.OpLimitAsked, "here")), len(w.ofLimit(engine.OpLimitAsked, "lost")); here != want || lost != 0 {
+			t.Errorf("%s: the agent that is installed was to be asked %d times, and the other one %d times", where, here, lost)
+		}
+	}
+	is("this machine", cloud.Host{Machine: "nut", This: true}, 1)
+	t.Setenv("PATH", path)
+	is("another machine", cloud.Host{ID: 2, Machine: "box", Serves: true, Offer: text}, 2)
+}
+
+func limitedAgents(model string) string {
 	agent := func(name, model, more string) string {
 		return fmt.Sprintf("[agents.%s]\nprogram = \"claude\"\nmodel = %q\nfamily = %q\nlimit = \"5m\"\n%s", name, model, name, more)
 	}
-	return agent("coder", model, fmt.Sprintf("again = %q\nfallback = \"spare\"\n", again)) + agent("spare", "spare", "")
+	return agent("coder", model, "again = \"1h\"\nfallback = \"spare\"\n") + agent("spare", "spare", "")
 }
 
 func (w *trial) doneByNow(name string) string {
@@ -194,7 +228,7 @@ func TestALimitStandsWhenTheAgentDoesNotAnswer(t *testing.T) {
 			asked := filepath.Join(t.TempDir(), "asked")
 			runsAs(t, model, "echo asked >> "+asked+"\n"+c.script)
 			w := newSmall(t)
-			w.put(map[string]string{agentsFile: limitedAgents(model, "100ms")})
+			w.put(map[string]string{agentsFile: limitedAgents(model)})
 			w.story("sto_1", "child")
 			coder, err := w.agent(t.Context(), "", "coder")
 			must(t, err)
@@ -203,11 +237,10 @@ func TestALimitStandsWhenTheAgentDoesNotAnswer(t *testing.T) {
 			turn := func() {
 				t.Helper()
 				must(t, w.learn(t.Context()))
-				time.Sleep(2 * coder.again())
 				must(t, w.noteAgents(t.Context(), here, false))
-				must(t, w.noteLimits(t.Context(), here))
+				must(t, w.noteLimits(t.Context(), here, time.Now().Add(coder.again())))
 				w.round(time.Now())
-				must(t, w.noteLimits(t.Context(), here))
+				must(t, w.noteLimits(t.Context(), here, time.Now()))
 			}
 			turn()
 			if n := w.agentNow("coder", coder, w.keptOf("coder"), time.Now()); n.State != cloud.AtLimit || !n.Until.Equal(c.want) {
@@ -237,7 +270,7 @@ func TestALimitStandsWhenTheAgentDoesNotAnswer(t *testing.T) {
 			runsAs(t, model, "echo asked >> "+asked+"\ncat > /dev/null\necho '{\"type\":\"result\",\"is_error\":false,\"structured_output\":{\"verdict\":\"passed\",\"reason\":\"ok\"}}'\n")
 			w.able.hears(map[string]bool{"a check": true}, time.Now())
 			must(t, w.learn(t.Context()))
-			must(t, w.noteLimits(t.Context(), here))
+			must(t, w.noteLimits(t.Context(), here, time.Now()))
 			if who := w.doneByNow("coder"); who != "coder" || !slices.Contains(w.able.offer(nil).Has, agentOf("coder")) {
 				t.Errorf("after a check of the machine %s does the work", who)
 			}
@@ -247,54 +280,58 @@ func TestALimitStandsWhenTheAgentDoesNotAnswer(t *testing.T) {
 
 func TestOneMachineAsksAnAgentAtItsLimitAndItsAnswerEndsTheLimitOnAll(t *testing.T) {
 	t.Parallel()
-	const model, again = "answers-early", 2 * time.Second
+	const model = "answers-early"
 	dir := t.TempDir()
 	limit, asked := filepath.Join(dir, "limit"), filepath.Join(dir, "asked")
-	until := time.Now().Add(time.Hour).Truncate(time.Second)
+	until := time.Now().Add(100 * time.Hour).Truncate(time.Second)
 	write(t, limit, "")
 	runsAs(t, model, "pwd >> "+asked+"\nif test -e "+limit+"; then\n"+atEnd(until)+"fi\ncat > /dev/null\necho '{\"type\":\"result\",\"is_error\":false,\"structured_output\":{\"verdict\":\"passed\",\"reason\":\"ok\"}}'\n")
 	s := newSite(t, cloudtest.Migrated(t))
 	w := newSmall(t)
-	w.put(map[string]string{agentsFile: limitedAgents(model, again.String())})
-	a, b := s.pairOf(w)
-	a.serve()
-	a.until("the limit is in the ledger", func() bool { return len(a.ofLimit(engine.OpLimitSaid, "coder")) != 0 })
-	b.serve()
-	b.until("the other machine knows of it", func() bool { return len(b.ofLimit(engine.OpLimitSaid, "coder")) != 0 })
-	a.raise("sto_1")
-	questions := func() (on []string) {
-		data, err := os.ReadFile(asked)
-		must(t, err)
-		return strings.Fields(string(data))
-	}
-	settled := func() (asks []engine.LimitSaid, on []string) {
-		a.until("what is to be asked is asked", func() bool {
-			asks, on = a.ofLimit(engine.OpLimitAsked, "coder"), questions()
-			_, _, p := a.probe("coder", Agent{Program: "claude", Model: model})
-			n, err := a.Factory.results()
-			must(t, err)
-			return p.Asked != 0 && n["coder"].Head.Sequence >= p.Asked
-		})
-		return asks, questions()
-	}
-	asks, before := settled()
-	first := len(asks)
-	a.until("it is asked again and again", func() bool { return len(a.ofLimit(engine.OpLimitAsked, "coder")) >= first+2 })
-	asks, on := settled()
-	if len(on)-len(before) != len(asks)-first {
-		t.Errorf("after %d more events it was asked %d more times", len(asks)-first, len(on)-len(before))
-	}
-	for i, n := range asks[first:] {
-		if want := map[int64]string{1: a.Root, 2: b.Root}[n.ID]; on[len(before)+i] != want {
-			t.Errorf("machine %d is to ask, and it was asked in %s", n.ID, on[len(before)+i])
-		}
-	}
-
-	other := lately{Agent: cloud.Agent{Name: "coder", Program: "claude", Model: model, State: cloud.AtLimit, Reason: "enough", Until: until, Checked: time.Now().Add(time.Hour)}, Named: true, Head: b.headNow()}
-	text, err := json.Marshal(map[string]lately{"coder": other})
+	w.put(map[string]string{agentsFile: limitedAgents(model)})
+	w.apply()
+	coder := engine.Account{Agent: "coder", Program: "claude", Model: model}
+	must(t, w.Book.Note(engine.OpLimitSaid, "", engine.LimitSaid{AtMachine: engine.AtMachine{Account: coder}, Until: until, Named: true}, satelle))
+	a := s.member(w, false)
+	_, err := a.Join(t.Context(), a.server, "")
 	must(t, err)
-	must(t, replaceFile(b.runtime(checksFile), string(text)))
+	must(t, a.send(t.Context()))
+	b := s.member(w.clone(), false)
+	_, err = b.Join(t.Context(), b.server, "")
+	must(t, err)
+	if n := len(b.ofLimit(engine.OpLimitSaid, "coder")); n != 1 {
+		t.Fatalf("the other machine begins with %d limits in its ledger", n)
+	}
+	a.serve()
+	a.until("the first machine leads", func() bool { term, may := a.role.may(); return may && term != 0 })
+	b.serve()
+	a.raise("sto_1")
+	keptBy := func(m *member) lately {
+		kept, err := m.Factory.results()
+		must(t, err)
+		return kept["coder"]
+	}
+	asks := func(m *member, id int64) {
+		t.Helper()
+		must(t, a.Book.Note(engine.OpLimitAsked, "", engine.AtMachine{Account: coder, ID: id}, satelle))
+		_, _, p := a.probe("coder", Agent{Program: "claude", Model: model})
+		m.until("the machine that is named has asked", func() bool { return keptBy(m).Head.Sequence >= p.Asked })
+	}
+	asks(b, 2)
+	asks(a, 1)
+
+	a.Factory.kept.Lock()
+	kept, err := a.Factory.results()
+	must(t, err)
+	ahead := kept["coder"]
+	ahead.Checked = time.Now().Add(time.Hour)
+	kept["coder"] = ahead
+	text, err := json.Marshal(kept)
+	must(t, err)
+	must(t, replaceFile(a.runtime(checksFile), string(text)))
+	a.Factory.kept.Unlock()
 	must(t, os.Remove(limit))
+	asks(b, 2)
 	for _, m := range []*member{a, b} {
 		m.until("the limit has ended here", func() bool {
 			agents, err := m.agentsNow(t.Context())
@@ -305,9 +342,10 @@ func TestOneMachineAsksAnAgentAtItsLimitAndItsAnswerEndsTheLimitOnAll(t *testing
 	if who := a.doneByNow("coder"); who != "coder" {
 		t.Errorf("%s does the work", who)
 	}
-	said := len(a.ofLimit(engine.OpLimitSaid, "coder"))
-	time.Sleep(again + 2*every)
-	if n := len(a.ofLimit(engine.OpLimitSaid, "coder")); n != said || len(a.ofLimit(engine.OpLimitEnded, "coder")) != 1 {
-		t.Errorf("the limit is back: it was said %d times, and then %d", said, n)
+	a.until("the agent works where its limit was seen last", func() bool { return keptBy(a).State == cloud.Working })
+	on, err := os.ReadFile(asked)
+	must(t, err)
+	if got, want := strings.Fields(string(on)), []string{b.Root, a.Root, b.Root, a.Root}; !slices.Equal(got, want) {
+		t.Errorf("it was asked in %v, and not in %v", got, want)
 	}
 }

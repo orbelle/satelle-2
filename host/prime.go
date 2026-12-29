@@ -294,7 +294,7 @@ func (s *shift) take(ctx context.Context) error {
 			return err
 		}
 		machine, _ := os.Hostname()
-		return errors.Join(f.noteAgents(ctx, []cloud.Host{{Machine: machine, This: true}}, false), f.noteLimits(ctx, []cloud.Host{{Machine: machine, This: true}}), f.noteTroubles(ctx, []cloud.Host{{Machine: machine, This: true}}), f.takeSettings(ctx), f.notePace(ctx))
+		return errors.Join(f.noteAgents(ctx, []cloud.Host{{Machine: machine, This: true}}, false), f.noteLimits(ctx, []cloud.Host{{Machine: machine, This: true}}, time.Now()), f.noteTroubles(ctx, []cloud.Host{{Machine: machine, This: true}}), f.takeSettings(ctx), f.notePace(ctx))
 	}
 	s.next = time.Now().Add(again)
 	lacks := f.lacks(ctx)
@@ -346,7 +346,7 @@ func (s *shift) take(ctx context.Context) error {
 			f.role.set(false, false, term, time.Time{})
 			if lacks == nil {
 				s.begin(ctx)
-				err = errors.Join(err, f.noteAgents(ctx, j.Hosts, false), f.noteLimits(ctx, j.Hosts), f.noteTroubles(ctx, j.Hosts), f.takeSettings(ctx), f.notePace(ctx))
+				err = errors.Join(err, f.noteAgents(ctx, j.Hosts, false), f.noteLimits(ctx, j.Hosts, time.Now()), f.noteTroubles(ctx, j.Hosts), f.takeSettings(ctx), f.notePace(ctx))
 			}
 		}
 		return fmt.Errorf("the hub does not say which machine is prime: %w", err)
@@ -483,7 +483,7 @@ func (s *shift) take(ctx context.Context) error {
 		if len(s.answers) != 0 {
 			f.share.hurry.Store(true)
 		}
-		return errors.Join(noted, taken, kept, fault, f.obey(ctx, n.Acts), f.noteRefusals(n.Hosts), f.noteAgents(ctx, n.Hosts, true), f.noteLimits(ctx, n.Hosts), f.noteTroubles(ctx, n.Hosts), f.takeSettings(ctx), f.notePace(ctx))
+		return errors.Join(noted, taken, kept, fault, f.obey(ctx, n.Acts), f.noteRefusals(n.Hosts), f.noteAgents(ctx, n.Hosts, true), f.noteLimits(ctx, n.Hosts, time.Now()), f.noteTroubles(ctx, n.Hosts), f.takeSettings(ctx), f.notePace(ctx))
 	}
 	who := "no machine is prime now"
 	if named {
