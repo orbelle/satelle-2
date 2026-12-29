@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"os/user"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -68,7 +69,8 @@ func TestStoriesAreTaggedFromTheCommandLine(t *testing.T) {
 
 func TestAReviewThatAnAgentAsksForByATagIsHeldAndTheLogSaysWhy(t *testing.T) {
 	t.Parallel()
-	w := newWorld(t, "workflows/delivery.toml", "agent = \"planner\"\n", "agent = \"planner\"\nadds_tags = [\"risk:high\"]\n")
+	w := newWorld(t, "workflows/delivery.toml", "agent = \"planner\"\n", "agent = \"planner\"\nadds_tags = [\"risk:high\"]\n",
+		"workflows/factory.toml", "review = \"plan-review\"\n", "review = \"plan-review\"\nadds_tags = [\"calm\"]\n")
 	id := w.story("Part one", part("one", "1", "2")+`
 gives-plan "tags":[{"tag":"risk:high","reason":"it opens a port"},{"tag":"wild","reason":"why not"}]`)
 	without := w.story("Part two", part("two", "1", "2"))
@@ -77,6 +79,29 @@ gives-plan "tags":[{"tag":"risk:high","reason":"it opens a port"},{"tag":"wild",
 	w.ok("answer", id, "owner", "yes", "the port is fine")
 	w.at("done", id, without)
 	w.stop()
+	sessions, err := filepath.Glob(filepath.Join(w.stage, "sessions", "*.prompt"))
+	w.must(err)
+	offered := map[string]int{}
+	for _, file := range sessions {
+		name := "sessions/" + strings.TrimSuffix(filepath.Base(file), ".prompt")
+		prompt := w.read(name + ".prompt")
+		told, want := prompt+w.read(name+".args"), ""
+		switch {
+		case strings.Contains(prompt, "\n- gate: plan-review\n"):
+			want = "calm"
+		case strings.Contains(prompt, "\n- step: plan\n") && !strings.Contains(prompt, "\n- gate: "):
+			want = "risk:high"
+		}
+		offered[want]++
+		for _, tag := range []string{"calm", "risk:high"} {
+			if strings.Contains(told, `"enum":["`+tag+`"]`) != (tag == want) {
+				t.Errorf("a session that may add %q is told\n%s", want, told)
+			}
+		}
+	}
+	if offered["calm"] != 2 || offered["risk:high"] != 2 || offered[""] == 0 {
+		t.Errorf("the sessions by the tag that they may add are %v", offered)
+	}
 	passed := func(id, gate string) bool {
 		return slices.ContainsFunc(w.entries(id, "finished"), func(e entry) bool {
 			var said engine.Result
