@@ -202,6 +202,7 @@ type Factory struct {
 	able     able
 	crowd    crowd
 	supplied supplied
+	fits     fits
 	program  program
 	gauge    gauge
 	runners  map[engine.Kind]engine.Runner

@@ -16,10 +16,10 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
-	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/cloud/store"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
@@ -35,6 +35,7 @@ type Factory struct {
 type Source interface {
 	Factories(ctx context.Context) ([]Factory, error)
 	State(ctx context.Context, factory, form string) (*store.State, error)
+	Around(o *store.State) Around
 	Numbers(ctx context.Context, form string) ([]store.Numbers, error)
 	Ledger(ctx context.Context, factory string, span ledger.Span, most int, each func(ledger.Event) bool) error
 	Picked(ctx context.Context, factory string, sequences []uint64) ([]ledger.Event, error)
@@ -76,11 +77,18 @@ type Site struct {
 	Version string
 	Form    string
 	Folded  func(events int)
+	Shown   func(why string)
 }
 
 func (s Site) folded(events int) {
 	if s.Folded != nil {
 		s.Folded(events)
+	}
+}
+
+func (s Site) shown(why string) {
+	if s.Shown != nil {
+		s.Shown(why)
 	}
 }
 
@@ -113,6 +121,8 @@ type Pages struct {
 	site    Site
 	mux     *http.ServeMux
 	watches watches
+
+	described atomic.Bool
 }
 
 type page struct {
@@ -131,7 +141,8 @@ type page struct {
 	settled map[string]ledger.Event
 	acts    []cloud.Act
 	views   []folder
-	menu    labels
+	menu    menu
+	tags    labels
 	who     engine.Actor
 	named   bool
 	access  Access
@@ -145,8 +156,6 @@ type page struct {
 
 	Item    *item
 	Inquiry *inquiry
-
-	machines, agents int
 }
 
 func (p page) works(it *engine.Item) bool { return p.named && p.applied.MayWork(p.who, it) == nil }
@@ -168,6 +177,8 @@ func (k *kept) lags() string {
 	switch {
 	case k == nil || k.behind == nil:
 		return ""
+	case k.behind.stuck != 0 && k.behind.stuck != k.behind.event:
+		return fmt.Sprintf("This page is behind: the events from %d on are not shown, because event %d cannot be read. %s", k.behind.event, k.behind.stuck, k.behind.why)
 	case k.behind.why != "":
 		return fmt.Sprintf("This page is behind: event %d cannot be read, and nothing after it is shown. %s", k.behind.event, k.behind.why)
 	}
@@ -202,8 +213,8 @@ func New(source Source, site Site) *Pages {
 	mux.HandleFunc("GET "+Root+"changes", h.changesOfList)
 	mux.HandleFunc("GET "+Root+"switch", h.switching)
 	mux.HandleFunc("GET "+Root+"{factory}/to/{page}", h.toPage)
-	mux.HandleFunc("GET "+Root+"{factory}/{$}", h.front(h.either(h.page("now", now), h.own("own", engine.RightFollow, h.ownList))))
-	mux.HandleFunc("GET "+Root+"{factory}/"+atNow, h.page("now", now))
+	mux.HandleFunc("GET "+Root+"{factory}/{$}", h.front(h.either(h.page("now", active), h.own("own", engine.RightFollow, h.ownList))))
+	mux.HandleFunc("GET "+Root+"{factory}/"+atNow, h.page("now", active))
 	mux.HandleFunc("GET "+Root+"{factory}/"+atIssues, h.toActions)
 	mux.HandleFunc("GET "+Root+"{factory}/"+atIssues+"/{issue}", h.issue)
 	mux.HandleFunc("GET "+Root+"{factory}/"+atInbox, h.page("inbox", inbox))
@@ -340,7 +351,7 @@ func (h *Pages) toTask(other http.HandlerFunc) http.HandlerFunc {
 		}
 		path, err := h.taskOf(r.Context(), r.PathValue("factory"), schedule)
 		if err != nil {
-			h.site.Fault(w, r, err)
+			h.unread(w, r, err)
 			return
 		}
 		http.Redirect(w, r, path, http.StatusFound)
@@ -365,8 +376,8 @@ func (h *Pages) page(template string, build build) http.HandlerFunc {
 		body, tag, err := h.show(k, f, all, template, build, w, r, marks)
 		err = k.mended(err)
 		k.closes()
-		if errors.Is(err, errReading) {
-			body, tag, err = h.reading(r, f, all, marks)
+		if far := (underway{}); errors.As(err, &far) {
+			body, tag, err = h.reading(r, f, all, far, marks(false, false, true, time.Now()))
 		}
 		if err != nil {
 			h.fault(w, r, err)
@@ -376,12 +387,29 @@ func (h *Pages) page(template string, build build) http.HandlerFunc {
 	}
 }
 
-func (h *Pages) reading(r *http.Request, f Factory, factories []Factory, mark func(all, less, late bool, now time.Time) string) ([]byte, string, error) {
-	p := page{Layout: h.layout(r, f.Name), Name: f.Name, Base: Address(f.ID)}
-	if mark != nil {
-		p.Mark, p.Ask = mark(false, false, true, time.Now()), p.Base+"changes?late=1"
-	} else {
-		p.Layout.Again = again
+func (h *Pages) unread(w http.ResponseWriter, r *http.Request, err error) {
+	far := underway{}
+	if !errors.As(err, &far) {
+		h.site.Fault(w, r, err)
+		return
+	}
+	f, all, err := h.locate(r.Context(), r.PathValue("factory"), engine.RightSee)
+	if err != nil {
+		h.site.Fault(w, r, err)
+		return
+	}
+	body, tag, err := h.reading(r, f, all, far, "")
+	if err != nil {
+		h.site.Fault(w, r, err)
+		return
+	}
+	answer(w, r, body, tag)
+}
+
+func (h *Pages) reading(r *http.Request, f Factory, factories []Factory, far underway, mark string) ([]byte, string, error) {
+	p := page{Layout: h.layout(r, f.Name), Name: f.Name, Base: Address(f.ID), Content: far, Mark: mark}
+	if h.source.Access(r.Context(), f.ID).May(engine.RightSee) {
+		p.Ask = p.Base + "changes?late=1"
 	}
 	h.heads(r, &p.Layout, f, factories)
 	body, err := render("reading", p)
@@ -396,24 +424,43 @@ func (h *Pages) fault(w http.ResponseWriter, r *http.Request, err error) {
 	h.site.Fault(w, r, err)
 }
 
+func (h *Pages) framed(k *kept, f Factory, factories []Factory, r *http.Request) page {
+	p := page{Layout: h.layout(r, ""), kept: k, Name: f.Name, Base: Address(f.ID), access: h.source.Access(r.Context(), f.ID), query: r.URL.Query()}
+	h.heads(r, &p.Layout, f, factories)
+	if p.Account != nil && p.access.Name != "" {
+		account := *p.Account
+		account.Name = p.access.Name
+		p.Layout.Account = &account
+	}
+	return p
+}
+
+func (p *page) marks(mark func(all, less, late bool, now time.Time) string, all, less bool) {
+	late := p.kept.behind != nil
+	p.Mark, p.Ask = mark(all, less, late, p.now), p.Base+"changes"
+	asks := url.Values{}
+	for name, is := range map[string]bool{"all": all, "less": less, "late": late} {
+		if is {
+			asks.Set(name, "1")
+		}
+	}
+	if len(asks) != 0 {
+		p.Ask += "?" + asks.Encode()
+	}
+}
+
 func (h *Pages) show(k *kept, f Factory, factories []Factory, template string, build build, w http.ResponseWriter, r *http.Request, mark func(all, less, late bool, now time.Time) string) (body []byte, tag string, err error) {
+	if template == "now" && !r.URL.Query().Has("open") {
+		return h.now(k, f, factories, w, r, mark)
+	}
 	if err := h.refresh(r.Context(), k); err != nil {
 		return nil, "", err
-	}
-	l := h.layout(r, "")
-	h.heads(r, &l, f, factories)
-	access := h.source.Access(r.Context(), f.ID)
-	if l.Account != nil && access.Name != "" {
-		account := *l.Account
-		account.Name = access.Name
-		l.Account = &account
 	}
 	hosts, err := h.source.Hosts(r.Context(), f.ID)
 	if err != nil {
 		return nil, "", err
 	}
 	k.meet(hosts)
-	seen, known := len(machines(hosts, k.status.Runs)), len(query.Agents(hosts, time.Now()))
 	var title string
 	var content any
 	var acts []cloud.Act
@@ -451,8 +498,12 @@ func (h *Pages) show(k *kept, f Factory, factories []Factory, template string, b
 		}
 		k.meet(hosts)
 	}
-	p := page{Layout: l, kept: k, Name: f.Name, Base: Address(f.ID), Status: k.status, Hosts: hosts, Content: content, views: k.views, menu: k.menu, machines: seen, agents: known,
-		applied: k.applied, state: k.state, settled: k.acts, acts: acts, access: access, person: h.who(r.Context(), f.ID), now: time.Now(), files: h.site.Files}
+	p := h.framed(k, f, factories, r)
+	p.Status, p.Hosts, p.Content, p.views, p.applied, p.state, p.settled, p.acts = k.status, hosts, content, k.views, k.applied, k.state, k.acts, acts
+	p.person, p.now, p.files = h.who(r.Context(), f.ID), time.Now(), h.site.Files
+	if err := h.menus(&p); err != nil {
+		return nil, "", err
+	}
 	if p.away, err = h.away(r.Context(), f.ID); err != nil {
 		return nil, "", err
 	}
@@ -462,6 +513,9 @@ func (h *Pages) show(k *kept, f Factory, factories []Factory, template string, b
 	}
 	if err := p.opened(); err != nil {
 		return nil, "", err
+	}
+	if template == "now" {
+		return h.now(k, f, factories, w, r, mark)
 	}
 	switch c := content.(type) {
 	case thing:
@@ -484,30 +538,11 @@ func (h *Pages) show(k *kept, f Factory, factories []Factory, template string, b
 	}
 	ids := sentBy(r)
 	left := ids
-	switch {
-	case template == "now" && r.Header.Get(Refreshes) != "":
-		p.Lines, _ = p.lines(ids, true)
-	case template == "now":
-		p.Lines, left = p.lines(ids, false)
-	case template == "act" && slices.Contains([]string{stateRefused, stateStands}, p.Asked().State):
+	if template == "act" && slices.Contains([]string{stateRefused, stateStands}, p.Asked().State) {
 		left = without(ids, p.Asked().ID)
 	}
 	one, _ := content.(thing)
-	all, less := one.kind == kindMachine, slices.Contains([]string{"now", "view", "status"}, template)
-	p.Mark, p.Ask = mark(all, less, k.behind != nil, p.now), p.Base+"changes"
-	asks := url.Values{}
-	switch {
-	case all:
-		asks.Set("all", "1")
-	case less:
-		asks.Set("less", "1")
-	}
-	if k.behind != nil {
-		asks.Set("late", "1")
-	}
-	if len(asks) != 0 {
-		p.Ask += "?" + asks.Encode()
-	}
+	p.marks(mark, one.kind == kindMachine, slices.Contains([]string{"view", "status"}, template))
 	if template == "github" || template == "members" && r.Method == http.MethodPost {
 		p.Ask = ""
 	}

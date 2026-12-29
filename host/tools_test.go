@@ -5,6 +5,7 @@ import (
 	"bufio"
 	"bytes"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -12,21 +13,28 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/orbelle/satelle/v2/engine"
 )
 
 func shelfOfTools(t *testing.T, files map[string]string) (address string) {
 	t.Helper()
-	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return shelfThat(t, func(w http.ResponseWriter, r *http.Request) {
 		text, found := files[strings.TrimPrefix(r.URL.Path, "/")]
 		if !found {
 			http.NotFound(w, r)
 			return
 		}
 		w.Write([]byte(text))
-	}))
+	})
+}
+
+func shelfThat(t *testing.T, answers http.HandlerFunc) (address string) {
+	t.Helper()
+	server := httptest.NewTLSServer(answers)
 	before := http.DefaultClient.Transport
 	http.DefaultClient.Transport = server.Client().Transport
 	t.Cleanup(func() { http.DefaultClient.Transport = before; server.Close() })
@@ -53,7 +61,11 @@ func packedTool(t *testing.T, files map[string]string) string {
 }
 
 func listOf(name, version string) string {
-	return fmt.Sprintf("[tools.%s]\nversion = %q\nurl = \"https://tools.example/%s\"\nsha256 = %q\n", name, version, name, summed(name))
+	return listAt(name, version, "https://tools.example/"+name, summed(name))
+}
+
+func listAt(name, version, url, sum string) string {
+	return fmt.Sprintf("[tools.%s]\nversion = %q\nurl = %q\nsha256 = %q\n", name, version, url, sum)
 }
 
 func (w *trial) gets(name, version string) {
@@ -73,8 +85,11 @@ func TestAFileWithAnotherSumIsRefusedAndNeverRun(t *testing.T) {
 	at := filepath.Join(dir, "tools")
 	err := tool.install(t.Context(), "quill", at)
 	holds(t, err, "the sha256 of "+from+"quill is "+summed(program)+", and tools.toml says "+summed("another"))
-	if exists(ran) || exists(filepath.Join(at, "bin", "quill")) || exists(filepath.Join(at, "quill", summed("another")[:12], "quill")) {
-		t.Error("AC3: a file with another sum was run, linked or kept")
+	if exists(ran) || exists(filepath.Join(at, "bin", "quill")) {
+		t.Error("AC3: a file with another sum was run or linked")
+	}
+	if left, err := os.ReadDir(filepath.Join(at, "quill")); err != nil || len(left) != 0 {
+		t.Errorf("of the refused file this was kept: %v, %v", left, err)
 	}
 	tool.SHA256 = summed(program)
 	must(t, tool.install(t.Context(), "quill", at))
@@ -164,14 +179,44 @@ func TestANewerVersionLeavesTheOneThatRunsInItsPlace(t *testing.T) {
 		t.Fatalf("the older one says %q, %v", line, err)
 	}
 	must(t, newer.install(t.Context(), "quill", at))
+	if got, err := exec.Command(link, "--version").Output(); err != nil || string(got) != "quill 1.3\n" {
+		t.Errorf("what starts now says %q, %v", got, err)
+	}
+	must(t, older.install(t.Context(), "quill", at))
 	must(t, in.Close())
 	if line, err := said.ReadString('\n'); line != "the words of 1.2\n" {
 		t.Errorf("the one that ran says %q, %v", line, err)
 	}
 	runs.Wait()
-	if got, err := exec.Command(link, "--version").Output(); err != nil || string(got) != "quill 1.3\n" {
-		t.Errorf("what starts now says %q, %v", got, err)
+}
+
+func TestThePauseBetweenInstallsGrowsToALimitAndANewVersionDoesNotWait(t *testing.T) {
+	t.Parallel()
+	var s fits
+	now := time.Now()
+	older, newer := Tool{Version: "1.2", Bin: []string{"quill"}}, Tool{Version: "1.3", Bin: []string{"quill"}}
+	fails := func(tool Tool, seconds ...time.Duration) {
+		t.Helper()
+		for i, pause := range seconds {
+			if !s.due("quill", tool, true, now) {
+				t.Fatalf("attempt %d of %s does not begin after its pause", i+1, tool.Version)
+			}
+			s.tried("quill", tool, errors.New("gone"), now)
+			now = now.Add(pause * time.Second)
+			if s.due("quill", tool, true, now.Add(-time.Millisecond)) {
+				t.Errorf("after attempt %d of %s the pause is shorter than %d seconds", i+1, tool.Version, pause)
+			}
+		}
 	}
+	fails(older, 5, 10, 20, 40, 80, 160, 300, 300)
+	s.tried("quill", older, errors.New("gone"), now)
+	fails(newer, 5, 10)
+	s.tried("quill", newer, nil, now)
+	now = now.Add(time.Hour)
+	if s.due("quill", newer, false, now) {
+		t.Error("a tool that is there is installed again")
+	}
+	fails(newer, 5)
 }
 
 func TestAnInstalledToolIsUsedByWhatItsFactoryStartsAndByNoOther(t *testing.T) {
@@ -198,15 +243,24 @@ func TestAnInstalledToolIsUsedByWhatItsFactoryStartsAndByNoOther(t *testing.T) {
 }
 
 func TestAMachineThatIsAloneRunsNoScriptWithoutItsTool(t *testing.T) {
-	t.Parallel()
-	m := alone(t, map[string]string{toolsFile: listOf("quill", "1.2")})
+	const right = "#!/bin/sh\necho quill 1.2\n"
+	var asked atomic.Int32
+	from := shelfThat(t, func(w http.ResponseWriter, r *http.Request) {
+		asked.Add(1)
+		w.Write([]byte(right))
+	})
+	m := alone(t, map[string]string{toolsFile: listAt("quill", "1.2", from+"quill", summed(right))})
 	m.serve()
 	m.raise("sto_1")
-	const lack = "tool quill 1.2: quill is not on the PATH; install quill 1.2 from https://tools.example/quill on the PATH of its login shell, or run satelle worker MACHINE --tools"
+	lack := "tool quill 1.2: quill is not on the PATH; install quill 1.2 from " + from + "quill on the PATH of its login shell, or run satelle worker MACHINE --tools"
 	m.waits("sto_1", "no machine can do it: its machine check has not passed: "+lack)
 	m.lacking(lack)
 	if n := len(m.did("sto_1", engine.OpStarted)); n != 0 {
 		t.Errorf("the script was started %d times without its tool", n)
+	}
+	m.equips(t.Context(), func(said string) { t.Errorf("it says %s", said) }, func(do func()) { do() })
+	if n := asked.Load(); n != 0 || exists(m.toolsDir()) {
+		t.Errorf("a machine that no script started asked %d times for the tool, or made a folder for it", n)
 	}
 	m.gets("quill", "1.2")
 	m.until("the script runs with its tool", func() bool { return m.ended("sto_1") })

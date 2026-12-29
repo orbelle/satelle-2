@@ -73,6 +73,9 @@ func (s *site) fleet(n int, config string, flows map[string]string, scripts map[
 		fl.hosts = append(fl.hosts, m)
 	}
 	for i, m := range fl.hosts {
+		if s.unswept {
+			m.swept = time.Now().Add(24 * time.Hour)
+		}
 		if s.hands {
 			m.serveNext(takes)
 		} else {
@@ -179,6 +182,7 @@ func (m *member) obstacleOf(id string) (obstacle, bool) {
 func TestAStepGoesOnlyWhereItsSecretAndItsRepositoryAreAndTheCommitComesBackByTheGitRemote(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
+	s.unswept = true
 	value := "s3cret-of-one-host-4711"
 	fl := s.fleet(2, "secrets = [\"ONE\"]\n[repositories.moon]\npath = \"../moon\"\nbranch = \"main\"\n[secrets.ONE]\ncommand = \"one\"\n", map[string]string{
 		"small.toml": strings.NewReplacer("command = \"hold\"", "command = \"use\"\nsecrets = [\"ONE\"]", "[\"seen\"]", "[\"seen\", \"asked\"]").Replace(twoSteps),

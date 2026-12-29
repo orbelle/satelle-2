@@ -418,11 +418,7 @@ func (c *copies) starts(form string) string {
 func (c *copies) folded() (all []int) {
 	c.t.Helper()
 	for _, r := range c.reports {
-		n := 0
-		if found := regexp.MustCompile(`satelle_state_events_total\{[^}]*\} (\d+)`).FindStringSubmatch(r.metrics()); found != nil {
-			n, _ = strconv.Atoi(found[1])
-		}
-		all = append(all, n)
+		all = append(all, r.counted("satelle_state_events_total"))
 	}
 	return all
 }
@@ -478,6 +474,50 @@ func TestTwoCopiesWorkEachEventIntoTheStateOnce(t *testing.T) {
 	}
 	if got := c.worked(len(f.kept)); sum(got) != len(f.kept) {
 		t.Errorf("the copies worked %v events into the state, and there are %d", got, len(f.kept))
+	}
+}
+
+func (c *copies) shown() (n int) {
+	c.t.Helper()
+	for _, r := range c.reports {
+		n += r.counted("satelle_state_shown_total")
+	}
+	return n
+}
+
+func TestTwoCopiesWorkOutWhatActiveShowsOnceForEachBatch(t *testing.T) {
+	t.Parallel()
+	const batches, pages = 20, 20
+	c := copied(t, false, "", "")
+	f := joined(t, signedIn(t, c.servers[0], c.hub, c.browser), "north")
+	loads := func(want string) {
+		t.Helper()
+		var open sync.WaitGroup
+		for i := range pages * len(c.servers) {
+			open.Go(func() {
+				server := c.servers[i%len(c.servers)]
+				b := browsertest.New(t, nil)
+				b.SetCookie(server, c.browser.Cookie(c.servers[0], "satelle-session"))
+				if page := b.Open(server + "/f/north/"); !strings.Contains(page.Body, want) {
+					t.Errorf("a page does not show %q: %d\n%s", want, page.Status, page.Body)
+				}
+			})
+		}
+		open.Wait()
+	}
+	loads("Active")
+	cloudtest.Exec(t, c.Owner, "UPDATE cloud.hosts SET seen = clock_timestamp() + interval '1 hour'", "UPDATE cloud.primes SET until = clock_timestamp() + interval '1 hour'")
+	loads("Active")
+	before := c.shown()
+	for i := range batches {
+		f.story(fmt.Sprint("sto_", i), "")
+		f.story(fmt.Sprint("sto_more_", i), "")
+		f.send()
+		loads(fmt.Sprintf(`stories">Stories <span class="count">%d</span>`, 2*(i+1)))
+	}
+	c.worked(len(f.kept))
+	if got := c.shown() - before; got != batches {
+		t.Errorf("for %d batches what Active shows was worked out %d times", batches, got)
 	}
 }
 
@@ -557,16 +597,17 @@ func tileOf(body string) string {
 	return regexp.MustCompile(`(?s)<li class="panel tile">.*?</li>`).FindString(body)
 }
 
-func TestAStateThatIsMissingDamagedOrOfAnotherFormIsMadeAgainByOneCopy(t *testing.T) {
+func TestAStateThatIsMissingDamagedOrOfAnUnknownFormIsMadeAgainByOneCopy(t *testing.T) {
 	t.Parallel()
 	events := grown(t, 600, 10, 100, time.Now())
+	none := fmt.Sprintf("So far 0 of the %d events", len(events))
 	for name, does := range map[string]struct {
 		harm, form string
 		unmet      bool
 	}{
 		"missing": {harm: "DELETE FROM cloud.states"},
-		"damaged": {harm: "UPDATE cloud.state_items SET body = '\\x00'", unmet: true},
-		"another": {harm: "SELECT 1", form: " of the next release"},
+		"damaged": {harm: "WITH menus AS (UPDATE cloud.states SET menu = '\\x00') UPDATE cloud.state_items SET body = '\\x00'", unmet: true},
+		"unknown": {harm: "DELETE FROM cloud.forms", form: " of the next release"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -594,12 +635,12 @@ func TestAStateThatIsMissingDamagedOrOfAnotherFormIsMadeAgainByOneCopy(t *testin
 				}
 			}
 			for i := range c.servers {
-				for path := range everyView() {
+				for _, path := range slices.Sorted(maps.Keys(everyView())) {
 					if path == "/f/" {
 						continue
 					}
-					if body := c.page(i, path); !strings.Contains(body, isRead) {
-						t.Errorf("copy %d answers %s without the line that the factory is being read:\n%s", i, path, body)
+					if body := c.page(i, path); !strings.Contains(body, isRead) || !strings.Contains(body, none) {
+						t.Errorf("copy %d answers %s without the line that the factory is being read, and how far:\n%s", i, path, body)
 					}
 				}
 				if tile := tileOf(c.page(i, "/f/")); !strings.Contains(tile, isRead) {
@@ -621,6 +662,202 @@ func TestAStateThatIsMissingDamagedOrOfAnotherFormIsMadeAgainByOneCopy(t *testin
 			}
 			if got := c.worked(len(events)); sum(got) != len(events) {
 				t.Errorf("the copies worked %v events into the new state, and there are %d", got, len(events))
+			}
+		})
+	}
+}
+
+func TestAPageThatSaysHowFarItsFactoryIsReadReadsNoEventOfTheLedger(t *testing.T) {
+	t.Parallel()
+	l := placed(t, grown(t, 600, 10, 100, time.Now()))
+	none := fmt.Sprintf("So far 0 of the %d events", len(l.events))
+	for _, path := range []string{"", "stories", "machines/schedule-x", "stories?q=12"} {
+		got := l.touches(func(*relay) {
+			if got := l.fetch("/f/north/"+path, ""); got.status != http.StatusOK || !strings.Contains(got.body, none) {
+				t.Errorf("/f/north/%s answers %d, and not how far the factory is read:\n%s", path, got.status, got.body)
+			}
+		})
+		if got["events"] >= 10 {
+			t.Errorf("/f/north/%s reads %d rows of the %d events", path, got["events"], len(l.events))
+		}
+	}
+}
+
+func (c *copies) opensAll(server int, factory, when string, shows func(path, body string)) {
+	c.t.Helper()
+	l := &large{t: c.t, browser: c.browser, server: c.servers[server]}
+	var open sync.WaitGroup
+	defer open.Wait()
+	for _, at := range l.every(factory) {
+		open.Go(func() {
+			got := l.fetch(at.path, "")
+			if !itself(got) {
+				c.t.Errorf("%s copy %d answers %d for %s:\n%s", when, server, got.status, at.path, got.body)
+				return
+			}
+			shows(at.path, got.body)
+		})
+	}
+}
+
+func (c *copies) replaces(server int, form string) func() bool {
+	c.t.Helper()
+	c.stops[server]()
+	c.starts(form)
+	last := len(c.servers) - 1
+	c.servers[server] = c.servers[last]
+	c.servers = c.servers[:last]
+	return c.Round
+}
+
+func tileFor(factory, body string) string {
+	for _, tile := range regexp.MustCompile(`(?s)<li class="panel tile">.*?</li>`).FindAllString(body, -1) {
+		if strings.Contains(tile, `href="/f/`+factory+`/"`) {
+			return tile
+		}
+	}
+	return ""
+}
+
+func TestPagesStayWhileAReleaseWithAnotherFormReplacesTheCopies(t *testing.T) {
+	t.Parallel()
+	const later = " of the next release"
+	c := copied(t, true, "", "")
+	ledgers := map[string][]ledger.Event{"north": grown(t, 600, 10, 100, time.Now()), "south": grown(t, 40, 10, 100, time.Now())}
+	for i, name := range []string{"north", "south"} {
+		cloudtest.Exec(t, c.Owner, "INSERT INTO cloud.factories (account, name) SELECT id, '"+name+"' FROM cloud.accounts")
+		cloudtest.Hold(t, c.Owner, int64(i+1), ledgers[name])
+	}
+	staffs(t, c.Owner)
+	c.Settle()
+	arrives := func(name, title string) (number int) {
+		t.Helper()
+		e := ledgers[name][1]
+		e.Subject = fmt.Sprintf("sto_f%07x", len(ledgers[name]))
+		e.Evidence = strings.Replace(e.Evidence, "The title of a story", title, 1)
+		ledgers[name] = ledger.Append(ledgers[name], e)
+		number = len(ledgers[name])
+		cloudtest.Hold(t, c.Owner, map[string]int64{"north": 1, "south": 2}[name], ledgers[name][number-1:])
+		return number
+	}
+	from := func(number int) string {
+		return fmt.Sprintf("behind: the events from %d on are still being read", number)
+	}
+	const stories = "/f/north/stories"
+
+	before := c.Round
+	c.replaces(0, later)
+	first := arrives("north", "Ode to rain")
+	if body := c.page(0, stories); !strings.Contains(body, "The title of a story") || strings.Contains(body, "Ode to rain") || !strings.Contains(body, from(first)) {
+		t.Errorf("the new copy does not show the state before the event and that it is behind from event %d on:\n%s", first, body)
+	}
+	for _, server := range []int{1, 0} {
+		if body := c.page(server, stories); !strings.Contains(body, "Ode to rain") || strings.Contains(body, "is behind") {
+			t.Errorf("copy %d does not show the event that the copy of the release before worked in:\n%s", server, body)
+		}
+	}
+	for server := range c.servers {
+		c.opensAll(server, "north", "with one copy replaced", func(string, string) {})
+	}
+
+	before()
+	round := c.replaces(1, later)
+	second := arrives("north", "Sonnet of dust")
+	for server := range c.servers {
+		c.opensAll(server, "north", "with both copies replaced", func(path, body string) {
+			if path == "/f/" {
+				if tile := tileFor("north", body); !strings.Contains(tile, "<dt>") || !strings.Contains(tile, fmt.Sprintf("Behind: the events from %d on", second)) {
+					t.Errorf("the tile of copy %d does not say from which event on it is behind:\n%s", server, tile)
+				}
+			} else if !strings.Contains(body, from(second)) {
+				t.Errorf("copy %d does not say on %s that it is behind from event %d on:\n%s", server, path, second, body)
+			}
+		})
+	}
+
+	arrives("south", "Ballad of salt")
+	alone, switched := false, false
+	for n := 0; !switched; n++ {
+		if n == 30 {
+			t.Fatal("the new state is not made after 30 rounds")
+		}
+		round()
+		south, north := c.page(0, "/f/south/stories"), c.page(0, stories)
+		switched = !strings.Contains(north, "is behind")
+		if switched != strings.Contains(north, "Sonnet of dust") || !switched && !strings.Contains(north, from(second)) {
+			t.Errorf("after round %d the page of the long ledger is not wholly of the one state or of the other:\n%s", n, north)
+		}
+		alone = alone || !switched && strings.Contains(south, "Ballad of salt") && !strings.Contains(south, "is behind")
+		for server := range c.servers {
+			c.opensAll(server, "north", fmt.Sprintf("after round %d", n), func(string, string) {})
+		}
+	}
+	if !alone {
+		t.Error("the factory with the short ledger waited for the other")
+	}
+	c.Settle()
+	for server := range c.servers {
+		for _, name := range []string{"north", "south"} {
+			if tile := tileFor(name, c.page(server, "/f/")); !strings.Contains(tile, "<dt>") || strings.Contains(tile, "Behind") {
+				t.Errorf("at the end the tile of %s on copy %d says:\n%s", name, server, tile)
+			}
+		}
+	}
+}
+
+func TestAFactoryStaysOnTheStateBeforeWhileTheNewOneCannotReachTheLastEvent(t *testing.T) {
+	t.Parallel()
+	l := largeOf(t, grown(t, 40, 10, 100, time.Now()))
+	const bad = 5
+	cloudtest.Exec(t, l.Owner, fmt.Sprintf(`UPDATE cloud.events SET event = jsonb_set(event::jsonb, '{evidence}', '"{"')::text WHERE sequence = %d`, bad))
+	cloudtest.Hold(t, l.Owner, l.id, ledger.Append(l.events, l.events[1])[len(l.events):])
+	l.Form = " of the next release"
+	l.restart()
+	l.Settle()
+	behind := fmt.Sprintf("This page is behind: the events from %d on are not shown, because event %d cannot be read.", len(l.events)+1, bad)
+	if got := l.fetch("/f/north/stories", ""); !itself(got) || !strings.Contains(got.body, `>Stories <span class="count">60</span>`) || !strings.Contains(got.body, behind) {
+		t.Errorf("the page answers %d and does not show all stories of the state before, and why it is behind:\n%s", got.status, got.body)
+	}
+	if tile := tileOf(l.fetch("/f/", "").body); !strings.Contains(tile, "<dt>") {
+		t.Errorf("the tile does not show the numbers of the state before:\n%s", tile)
+	}
+}
+
+func TestPagesAreShownFromAStateThatAnEarlierReleaseWrote(t *testing.T) {
+	t.Parallel()
+	for _, version := range []string{"v2.3.349", "v2.3.350", "v2.3.353", "v2.3.359"} {
+		t.Run(version, func(t *testing.T) {
+			t.Parallel()
+			c := copied(t, true, " of the next release", " of the next release")
+			cloudtest.Exec(t, c.Owner, "INSERT INTO cloud.factories (account, name) SELECT id, 'north' FROM cloud.accounts")
+			cloudtest.StateOf(t, c.Owner, version)
+			staffs(t, c.Owner)
+			var text string
+			if err := (&large{Stage: c.Stage, t: t}).sql().QueryRow(t.Context(), "SELECT event FROM cloud.events ORDER BY sequence DESC LIMIT 1").Scan(&text); err != nil {
+				t.Fatal(err)
+			}
+			var last ledger.Event
+			if err := json.Unmarshal([]byte(text), &last); err != nil {
+				t.Fatal(err)
+			}
+			events := []ledger.Event{last}
+			for range 5000 {
+				events = ledger.Append(events, last)
+			}
+			cloudtest.Hold(t, c.Owner, 1, events[1:])
+			behind := fmt.Sprintf("the events from %d on are still being read", last.Sequence+1)
+			for server := range c.servers {
+				c.opensAll(server, "north", "from the state of "+version, func(path, body string) {
+					if !strings.Contains(body, behind) || path == "/f/" && !strings.Contains(body, "<dt>") {
+						t.Errorf("copy %d does not show %s and that it is behind from event %d on:\n%s", server, path, last.Sequence+1, body)
+					}
+				})
+				story := c.page(server, "/f/north/stories/sto_00000002")
+				for _, word := range []string{"The title of a story", "The text of a story", "inking"} {
+					if !strings.Contains(story, word) {
+						t.Errorf("copy %d does not show %q of an open story:\n%s", server, word, story)
+					}
+				}
 			}
 		})
 	}
@@ -650,6 +887,55 @@ func TestCopiesOfTwoReleasesTakeEventsAndShowRightPages(t *testing.T) {
 	for i, n := range c.worked(len(c.servers) * want) {
 		if n != want {
 			t.Errorf("copy %d worked %d events into its state, and there are %d", i, n, want)
+		}
+	}
+}
+
+func (l *large) repeats(n int) {
+	l.t.Helper()
+	var news, last []ledger.Event
+	seen := map[string]bool{}
+	for _, e := range slices.Backward(l.events) {
+		if !seen[e.Subject] && e.Operation == engine.OpDescribed {
+			last = append(last, e)
+		}
+		seen[e.Subject] = true
+	}
+	for i := range n {
+		l.events = ledger.Append(l.events, last[i%len(last)])
+		news = append(news, l.events[len(l.events)-1])
+	}
+	cloudtest.Hold(l.t, l.Server, l.id, news)
+}
+
+func TestWorkingInCostsNoMoreStatementsThanBefore(t *testing.T) {
+	t.Parallel()
+	l := largeOf(t, grown(t, 40, 10, 100, time.Now()))
+	staffs(t, l.Owner)
+	for i := range 12 {
+		l.machine(fmt.Sprint("nut-", i), "")
+	}
+	var sent []string
+	for i := range 10 {
+		sent = append(sent, fmt.Sprintf("act_%032x", 16+i))
+		cloudtest.Exec(t, l.Owner, fmt.Sprintf(`INSERT INTO cloud.acts (factory, id, account, principal, subject, act) SELECT id, '%s', account, 'ann', 'sto_%08x', '{"what":"move","about":"sto_%08[2]x","to":"binned"}' FROM cloud.factories`, sent[i], i))
+	}
+	l.browser.SetCookie(l.server+"/f/north/", &http.Cookie{Name: "satelle-sent", Value: strings.Join(sent, "."), Path: "/f/north"})
+	if page := l.browser.Open(l.server + "/f/north/"); strings.Count(page.Body, "waits for a machine") < len(sent) {
+		t.Fatalf("Active does not have a line for each of %d acts: %d\n%s", len(sent), page.Status, page.Body)
+	}
+	l.Settle()
+	for _, c := range []struct{ events, most int }{{1, 29}, {500, 74}} {
+		l.repeats(c.events)
+		before, folded, shown := l.statements(), l.counted("satelle_state_events_total"), l.counted("satelle_state_shown_total")
+		l.Settle()
+		got := l.statements() - before
+		t.Logf("%d events cost %d statements", c.events, got)
+		if folded, shown = l.counted("satelle_state_events_total")-folded, l.counted("satelle_state_shown_total")-shown; folded != c.events || shown != 1 {
+			t.Errorf("of %d events %d are worked in, and what they show is worked out %d times", c.events, folded, shown)
+		}
+		if got == 0 || got > c.most {
+			t.Errorf("%d events cost %d statements until the numbers are there, and may cost %d", c.events, got, c.most)
 		}
 	}
 }

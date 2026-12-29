@@ -106,7 +106,8 @@ satelle story show sto_1
 satelle log sto_1
 satelle move sto_1 plan "the plan was wrong"
 satelle move sto_1 @prior --at code
-satelle move sto_1 code --adopt
+satelle move sto_1 code --adopt "the process is mended"
+satelle move sto_2 cancelled "nobody can send it on"
 satelle answer sto_1 approval yes "it is what I asked for"
 satelle start release
 ```
@@ -126,6 +127,18 @@ satelle start release
   workflow is applied. Any other story takes the applied version when its first work
   begins, and finishes on that one unless it is stopped. See "Which version an item
   goes by" in [The files of a factory](SUBSTRATE.md).
+- An item is stuck when it stands at a parked step, or waits for a person that nobody is, and no route from its step, in the
+  version it has, is open to anybody. That happens when only a role that nobody holds any more may move it. A route is
+  open when its condition is met and it names nobody in `by`, or names the orchestrator, `satelle`, or a person or a
+  role that somebody of the factory is or holds now. A trial is never stuck.
+- A person with the right `answer` can end a stuck item or take it on, and no agent can. In a factory that describes no
+  roles that is a person named under `people`. Both need a reason, and the ledger adds that no route was open to anybody:
+  - `satelle move ID END REASON` ends it. END is an end to which a route leads from its step, and the gates of that route
+    judge the move first.
+  - `satelle move ID STEP --adopt REASON` takes it on at STEP under the applied workflow, also when that workflow no longer
+    has the step at which it stood. STEP is the first step, or one that is reached without passing over a gate that has not
+    passed for the revision of the item.
+- When a move or an adoption of a stuck item is refused, the refusal names those of the two commands that are possible.
 - To leave it to the orchestrator, [send a message](#tell-the-orchestrator-what-you-want-of-a-story).
 - `satelle answer` is for a gate or a step that `satelle status` lists under Actions as asking a person, and
   `satelle start` for a queue that waits for you or for more items.
@@ -1464,7 +1477,8 @@ the first step to its end only by routes of the workflow, when each step that it
 its work and every gate passed for that revision, and when the revision that landed is
 the one that passed. A gate that said no, a way back, a stop, a hold, a step or gate that
 the workflow skips by a condition, and a move by hand on a route are no breach. A move by hand
-past a step that was not done is one. An answer of the orchestrator to a gate that asks a
+past a step that was not done is one. To end a stuck item or to take it on, as under
+"Act on a story", is no breach by itself. An answer of the orchestrator to a gate that asks a
 person counts only where the gate has `orchestrator`. The view of the repository says how many complied, and lists
 each story that did not, with the step and what is missing. The page of a finished
 story says the same of that story.
@@ -2345,7 +2359,7 @@ the orchestrator on the page of a story, and the one that [raises a request](#as
 - Only who may see the story gets them. Whoever may see only their own requests gets the files that came with those
   requests, and no others.
 - The form offers no files when the server [has no store for them](HOSTING.md#files-with-an-answer), or while the prime of
-  the factory is of a release that does not know them. Update every machine first: an older one that becomes prime
+  the factory uses a hub that has none, or is of a release that does not know them. Update every machine first: an older one that becomes prime
   is not given such an answer, message or request, which then waits for one that knows them. Words alone can still be sent.
 - Without scripts files can be chosen, but not pasted, dropped or taken out one by one.
 
@@ -2883,6 +2897,7 @@ An agent session that a person opens in the factory knows nothing of Satelle by 
 in its chat. `satelle brief` prints what it needs to know:
 
 - the name of the factory and its folder,
+- that work that happens outside of Satelle is not recorded in it,
 - how a question is put to the operator with `satelle ask`, with the three kinds of an action, their keys and their
   answers,
 - the words of the factory, when it has some: `session.skill` in [The files of a factory](SUBSTRATE.md),
@@ -2911,6 +2926,12 @@ satelle claude install brief
   program wrote. Every other hook stays, also a script of yours that calls `satelle` among other things, and so does all
   else in the file.
 - `satelle check` names each such hook in a note until then.
+- `satelle check` prints a note for each agent program with such an installer that an agent in `agents.toml` uses or that
+  is found on this machine, when no hook in the checked folder runs `satelle brief` at the start of its sessions. The
+  note names the program and the command, and is gone once the command was run in that folder. A script of yours that
+  calls `satelle brief` among other things is not seen.
+- `satelle check` prints another note when `satelle.toml` sets no `session.skill`: the brief then has no words of the
+  factory. A factory with only these notes passes, and neither asks the server anything.
 - A file that cannot be read as settings, or that is a link to a place outside of the checkout, is left as it is.
 
 For another agent program, have it run `satelle brief` when a session starts and again after its context was compacted,
@@ -3669,11 +3690,11 @@ holds one test for each of these paths and no other:
 2. A person signs a machine in, joins a factory, raises a story, tells the orchestrator on the web what they want of it, reads the answer, and sees it done and released.
 3. An AI client raises a story and reads how it goes.
 4. Several machines share the stories of a factory, one is killed in the middle, and each story ends once.
-5. The server is away for a while and comes back, and no work is lost or done twice.
+5. The two services are away together, and then each of them alone, and no work is lost or done twice.
 6. A machine takes a new release while an agent works, and the work goes on.
 7. A machine with nobody present becomes a worker, does a story, and leaves.
 8. The service works for the factories of a machine after it is installed.
-9. The server moves from two services to one while machines share the stories of a factory, and no work is lost or done twice.
+9. A person pastes a picture into an answer, and the work that goes on has it.
 10. A step asks for a decision, a person takes it on the web, and the story goes on with it.
 11. A factory does its recurring work on each machine, and a person sees it, starts it and puts it on hold.
 12. A person who is invited to a factory joins it, raises a request on the page and one with an AI client, follows only their own, and is taken out.
@@ -3868,9 +3889,10 @@ ledger, one run of each. This shows only what the program does when git is slow.
 ### What the pages cost on a real ledger
 
 `make measure-pages` loads each page of a factory 100 times, while 120 machines
-call the server, and prints what a load costs. It changes nothing and judges
-nothing. Give it a copy of a ledger. The machine that leads a factory has the
-ledger in `.satelle/runtime/ledger.db`, and every joined machine has the same one:
+call the server, and prints what a load costs. It changes nothing, and fails only
+when a load of Active takes more than 10 statements. Give it a copy of a ledger.
+The machine that leads a factory has the ledger in `.satelle/runtime/ledger.db`,
+and every joined machine has the same one:
 
 ```sh
 folder=$(mktemp -d)
@@ -3965,7 +3987,8 @@ go test -tags perf -p 1 -count=1 -timeout 60m -v -run 'TestWhatTheCalls|TestWork
     pooler that shares sessions;
   - Postgres 17, as in the container;
   - a login that is a superuser;
-  - room for the connections of the tests. The container allows 400.
+  - room for the connections of the tests: at least 100. The container allows
+    400.
 
   **It is never the database of a server in use, nor any database on that
   server.** A database that holds the tables of a Satelle server is refused
@@ -3976,6 +3999,11 @@ go test -tags perf -p 1 -count=1 -timeout 60m -v -run 'TestWhatTheCalls|TestWork
   roles with such a name are removed. A run removes its own when it ends. What a
   killed run left is removed by the next run. Several runs can use one server at
   the same time.
+
+  The tests of all runs with the same address share the connections of the
+  server, 16 for each test with a database, and a test waits while none are left.
+  With fewer than 400 connections a run is slower. With fewer than 100 it can
+  fail, because a single test has used 26.
 - Without the address, `cmd/with-postgres` (and a plain `go test`, once per
   package) uses Docker to start a throwaway
   `postgres:17-alpine` container. The container keeps its data in memory, on

@@ -139,8 +139,10 @@ func (h *Pages) own(template, right string, fill func(o *owned, r *http.Request,
 			body, err = render(template, o)
 			return Answer{}, err
 		})
-		if errors.Is(err, errReading) {
-			body, _, err = h.reading(r, f, list, nil)
+		if far := (underway{}); errors.As(err, &far) {
+			if body, _, err = h.reading(r, f, list, far, ""); err == nil {
+				w.Header().Set("Refresh", again)
+			}
 		}
 		if err != nil {
 			h.fault(w, r, err)

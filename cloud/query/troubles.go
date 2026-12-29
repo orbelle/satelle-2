@@ -395,6 +395,9 @@ func saysOf(t engine.Trouble, hosts []cloud.Host) (wrong, mends string) {
 	}
 	switch kind {
 	case ofLack:
+		if word, is := strings.CutSuffix(name, cloud.OnPrime); is {
+			return "The prime does not offer " + word + ".", "It is mended once the prime offers it."
+		}
 		switch len(machines) {
 		case 0:
 			return "No machine has " + name + ".", "It is mended once a machine has it."

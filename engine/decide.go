@@ -97,12 +97,14 @@ type Action struct {
 	From        *time.Time `json:",omitempty"`
 	Request     *Action    `json:"-"`
 	Every       Duration   `json:"-"`
+	PrimeOffers []string   `json:"-"`
 	Question    *Call      `json:",omitempty"`
 	First       bool       `json:",omitempty"`
 	Answered    *Answered  `json:",omitempty"`
 	Stood       *Stood     `json:",omitempty"`
 	Unlike      string     `json:",omitempty"`
 	Lacks       string     `json:",omitempty"`
+	Unstuck     bool       `json:",omitempty"`
 	Last        *LastYes   `json:"-"`
 	seq         uint64
 	crowded     string
@@ -299,6 +301,9 @@ func (v view) next() []Action {
 		needs = append(needs, []string{g})
 	}
 	if verdict, reasons, due := v.judge(needs, it.EnteredBy, false); verdict != Passed {
+		for i := range due {
+			due[i].PrimeOffers = v.step.PrimeOffers
+		}
 		return v.settle(verdict, reasons, due)
 	}
 	if v.step.works() && it.Work == nil {
@@ -507,6 +512,7 @@ func (v view) do() Action {
 	a.Reason = "the step names it"
 	a.Agent = s.Agent
 	a.Prime = s.Prime
+	a.PrimeOffers = s.PrimeOffers
 	a.NoPlace = s.NoPlace
 	a.Skill = s.Skill
 	a.Writes = s.Writes
@@ -770,6 +776,7 @@ func (v view) request() []Action {
 			v.changes(&due[0], onto)
 			due[0].By = r.By
 			due[0].Role = r.Role
+			due[0].Unstuck = r.Unstuck
 			due[0].ForMessage = r.ForMessage
 			return due
 		}

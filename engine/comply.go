@@ -14,6 +14,8 @@ import (
 
 type Breach struct{ Step, Missing string }
 
+const passedOver = "it was passed over, and the story went on at %s"
+
 type facts struct {
 	category, repository string
 	tags                 []string
@@ -267,11 +269,25 @@ func (t *Trail) acts(v Action, operation string) {
 		t.moves(v)
 	case OpAdopted:
 		t.leaves(v)
+		t.adopted(v)
+		t.version, t.prior = v.Onto, ""
+		t.enters(v.To, v.seq)
+	}
+}
+
+func (t *Trail) adopted(v Action) {
+	if !v.Unstuck {
 		if !t.goesOn(v, v.Step) {
 			t.lacks(v.Step, "no route leads to %s", v.To)
 		}
-		t.version = v.Onto
-		t.enters(v.To, v.seq)
+		return
+	}
+	flow, from := t.flow(v.Version), v.Step
+	if flow.Steps[from].Park {
+		from = t.prior
+	}
+	if flow.passes(from, v.To) {
+		t.lacks(from, passedOver, v.To)
 	}
 }
 
@@ -290,7 +306,7 @@ func (t *Trail) goesOn(v Action, at string) bool {
 		return false
 	}
 	if flow.passes(at, v.To) {
-		t.lacks(at, "it was passed over, and the story went on at %s", v.To)
+		t.lacks(at, passedOver, v.To)
 	}
 	return true
 }
@@ -395,7 +411,7 @@ func (t *Trail) taken(v Action, flow Workflow) string {
 		if to == Prior {
 			to = t.prior
 		}
-		by := len(r.By) == 0 || slices.Contains(r.By, v.Role) || slices.Contains(r.By, v.By)
+		by := v.Unstuck || len(r.By) == 0 || slices.Contains(r.By, v.Role) || slices.Contains(r.By, v.By)
 		if to == "" || !by || !flow.covers(r, v.Step) {
 			continue
 		}

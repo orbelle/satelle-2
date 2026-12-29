@@ -2,26 +2,49 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/internal/whole"
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
 const (
 	ofState      = "factory = $1 AND form = $2"
 	statesAtOnce = 6
-	outdate      = time.Minute
 )
+
+var digested = "(" + fmt.Sprintf(`SELECT md5(json_build_array(
+	(SELECT sequence FROM cloud.described WHERE factory = f.id),
+	(SELECT json_agg(json_build_array(h.host, c.machine, c.account, h.does, h.serves > clock_timestamp(), h.offer->>'short', h.offer->>'stops', h.offer->>'cannot',
+			CASE WHEN h.seen < clock_timestamp() - interval '%[1]d seconds' THEN h.seen END, CASE WHEN p.until > clock_timestamp() THEN h.offer->'waits' END, p.until > clock_timestamp()) ORDER BY h.host)
+		FROM cloud.hosts h JOIN cloud.credentials c ON c.id = h.host LEFT JOIN cloud.primes p ON p.factory = h.factory AND p.host = h.host
+		WHERE h.factory = f.id AND h.removed IS NULL AND NOT (h.seen < clock_timestamp() - interval '%[2]d seconds' AND %[3]s)),
+	(SELECT jsonb_array_length(h.agents) FROM cloud.hosts h JOIN cloud.credentials c ON c.id = h.host LEFT JOIN cloud.primes p ON p.factory = h.factory AND p.host = h.host AND p.until > clock_timestamp()
+		WHERE h.factory = f.id AND h.removed IS NULL AND NOT (h.seen < clock_timestamp() - interval '%[2]d seconds' AND %[3]s) AND jsonb_typeof(h.agents) = 'array'
+		ORDER BY p.host IS NULL, h.seen DESC, h.host LIMIT 1),
+	(SELECT json_agg(json_build_array(a.id, a.handed, a.back) ORDER BY a.id) FROM cloud.acts a WHERE a.factory = f.id AND a.event IS NULL),
+	(SELECT json_agg(json_build_array(a.id, a.back) ORDER BY a.id) FROM cloud.proposals a WHERE a.factory = f.id),
+	(SELECT json_agg(json_build_array(m.account, m.name, m.role, m.service, m.ended) ORDER BY m.account) FROM cloud.members m WHERE m.factory = f.id))::text)`,
+	int(Lease.Seconds()), int(forgotten.Seconds()), forWork) + ")"
 
 type State struct {
 	StateHead
-	Head uint64
+	Head    uint64
+	Name    string
+	Now     string
+	Counted uint64
+	Digest  string
+	Until   time.Time
+	Menu    []byte
+	Layout  *whole.Layout
 
 	ctx     context.Context
 	server  *Server
@@ -36,7 +59,6 @@ type StateHead struct {
 	Hash     string
 	Made     bool
 	Remake   bool
-	Rest     []byte
 	Aside    []byte
 	Stopped  uint64
 	Fault    string
@@ -84,6 +106,7 @@ type StateStray struct {
 
 type StateChange struct {
 	StateHead
+	Rest     []byte
 	Items    []StateItem
 	Sets     map[string][]byte
 	Acts     map[string][]byte
@@ -93,17 +116,17 @@ type StateChange struct {
 
 func (o *State) stated() error {
 	h := &o.StateHead
-	return o.tx.QueryRow(o.ctx, `SELECT coalesce(s.sequence, 0), coalesce(s.hash, ''), coalesce(s.made, false), coalesce(s.remake, false), s.rest, s.aside, coalesce(s.stopped, 0), coalesce(s.fault, ''), coalesce(s.program, ''), coalesce(s.changed, 'epoch'),
-		coalesce((SELECT sequence FROM cloud.events e WHERE e.factory = $1 ORDER BY sequence DESC LIMIT 1), 0)
-		FROM (SELECT) one LEFT JOIN cloud.states s ON s.factory = $1 AND s.form = $2`, o.factory, o.form).Scan(&h.Sequence, &h.Hash, &h.Made, &h.Remake, &h.Rest, &h.Aside, &h.Stopped, &h.Fault, &h.Program, &o.changed, &o.Head)
+	return o.tx.QueryRow(o.ctx, `SELECT coalesce(s.sequence, 0), coalesce(s.hash, ''), coalesce(s.made, false), coalesce(s.remake, false), s.aside, coalesce(s.stopped, 0), coalesce(s.fault, ''), coalesce(s.program, ''), coalesce(s.changed, 'epoch'),
+		coalesce((SELECT sequence FROM cloud.events e WHERE e.factory = $1 ORDER BY sequence DESC LIMIT 1), 0), f.name, `+digested+`, coalesce(s.counted, 0), coalesce(s.digest, ''), coalesce(s.until, 'epoch'), s.menu
+		FROM cloud.factories f LEFT JOIN cloud.states s ON s.factory = f.id AND s.form = $2 WHERE f.id = $1`, o.factory, o.form).Scan(&h.Sequence, &h.Hash, &h.Made, &h.Remake, &h.Aside, &h.Stopped, &h.Fault, &h.Program, &o.changed, &o.Head,
+		&o.Name, &o.Now, &o.Counted, &o.Digest, &o.Until, &o.Menu)
 }
 
-func (s *Server) State(ctx context.Context, account int64, factory, form string) (*State, error) {
-	a, err := s.access(ctx, s.pool, account, factory)
-	if err != nil {
-		return nil, err
+func (s *Server) State(ctx context.Context, in Access, form string) (*State, error) {
+	if in.id == 0 {
+		return nil, cloud.ErrNotFound
 	}
-	return s.StateOf(ctx, a.id, form)
+	return s.StateOf(ctx, in.id, form)
 }
 
 func (s *Server) StateOf(ctx context.Context, factory int64, form string) (*State, error) {
@@ -117,6 +140,51 @@ func (s *Server) StateOf(ctx context.Context, factory int64, form string) (*Stat
 		return nil, err
 	}
 	return o, nil
+}
+
+const (
+	shown  = "s.made AND NOT s.remake"
+	former = "SELECT s.form FROM cloud.states s JOIN cloud.forms USING (form) WHERE s.factory = %s AND s.form <> %s AND " + shown + "%s ORDER BY s.sequence DESC, s.changed DESC LIMIT 1"
+)
+
+func (o *State) Former() (*State, error) {
+	was := &State{ctx: o.ctx, server: o.server, tx: o.tx, factory: o.factory}
+	err := o.tx.QueryRow(o.ctx, fmt.Sprintf(former, "$1", "$2", ""), o.factory, o.form).Scan(&was.form)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if was.Layout, err = o.server.layout(o.ctx, o.tx, was.form); err != nil {
+		return nil, err
+	}
+	return was, was.stated()
+}
+
+func (s *Server) layout(ctx context.Context, q querier, form string) (*whole.Layout, error) {
+	if known, there := s.layouts.Load(form); there {
+		return known.(*whole.Layout), nil
+	}
+	var text string
+	if err := q.QueryRow(ctx, "SELECT layout FROM cloud.forms WHERE form = $1", form).Scan(&text); err != nil {
+		return nil, err
+	}
+	l := &whole.Layout{}
+	if err := json.Unmarshal([]byte(text), l); err != nil {
+		return nil, err
+	}
+	known, _ := s.layouts.LoadOrStore(form, l)
+	return known.(*whole.Layout), nil
+}
+
+func (s *Server) KeepForm(ctx context.Context, form string, layout *whole.Layout) error {
+	text, err := json.Marshal(layout)
+	if err != nil {
+		return err
+	}
+	_, err = s.states.Exec(ctx, "INSERT INTO cloud.forms (form, layout) VALUES ($1, $2) ON CONFLICT DO NOTHING", form, string(text))
+	return err
 }
 
 func (o *State) Close() { o.tx.Rollback(context.WithoutCancel(o.ctx)) }
@@ -146,7 +214,7 @@ func (o *State) Forward(wait time.Duration, do func(*State) error) (turn bool, e
 			if _, err := tx.Exec(o.ctx, "DELETE FROM cloud.states WHERE "+ofState, o.factory, o.form); err != nil {
 				return err
 			}
-			now.StateHead = StateHead{}
+			now.StateHead, now.Counted, now.Digest, now.Menu = StateHead{}, 0, "", nil
 		}
 		return do(now)
 	})
@@ -173,8 +241,21 @@ func (o *State) one(text string, args ...any) (data []byte, found bool, err erro
 	return data, err == nil, err
 }
 
+func (o *State) Rest() ([]byte, error) {
+	data, _, err := o.one("SELECT rest FROM cloud.states WHERE " + ofState)
+	return data, err
+}
+
 func (o *State) Events(most int) ([]ledger.Event, error) {
 	rows, err := o.tx.Query(o.ctx, "SELECT event FROM cloud.events WHERE factory = $1 AND sequence > $2 ORDER BY sequence LIMIT $3", o.factory, int64(o.Sequence), most)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, event)
+}
+
+func (o *State) Picked(sequences []uint64) ([]ledger.Event, error) {
+	rows, err := o.tx.Query(o.ctx, "SELECT event FROM cloud.events WHERE factory = $1 AND sequence = ANY($2) ORDER BY sequence", o.factory, sequences)
 	if err != nil {
 		return nil, err
 	}
@@ -300,7 +381,7 @@ func (o *State) Write(c StateChange) error {
 	put := func(text string, args ...any) { b.Queue(text, append([]any{o.factory, o.form}, args...)...) }
 	put(`INSERT INTO cloud.states (factory, form, sequence, hash, made, rest, aside, stopped, fault, program) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 		ON CONFLICT (factory, form) DO UPDATE SET (sequence, hash, made, rest, aside, stopped, fault, program, changed) =
-		(excluded.sequence, excluded.hash, excluded.made, excluded.rest, excluded.aside, excluded.stopped, excluded.fault, excluded.program, clock_timestamp())`,
+		(excluded.sequence, excluded.hash, excluded.made, coalesce(excluded.rest, states.rest), excluded.aside, excluded.stopped, excluded.fault, excluded.program, clock_timestamp())`,
 		int64(c.Sequence), c.Hash, c.Made, c.Rest, c.Aside, int64(c.Stopped), text(c.Fault), text(c.Program))
 	for _, it := range c.Items {
 		put(inItems, it.ID, it.Place, it.Held, it.Small, it.Brief, it.Body, it.Side, it.Stays, it.Ended, int64(it.Seq), it.Entered, it.Raised, it.First, it.Stood, instant(it.Checked),
@@ -320,6 +401,101 @@ func (o *State) Write(c StateChange) error {
 		put("INSERT INTO cloud.state_strays VALUES ($1, $2, $3, $4, $5) ON CONFLICT (factory, form, event) DO UPDATE SET body = excluded.body", int64(s.Event), s.Reached, s.Body)
 	}
 	return o.tx.SendBatch(o.ctx, b).Close()
+}
+
+type ShownRow struct {
+	List  string
+	At    int
+	Key   string
+	Body  []byte
+	Title string
+}
+
+type ShownLine struct {
+	Act, About string
+	Open       bool
+	Body       []byte
+}
+
+type Shown struct {
+	Menu, Numbers []byte
+	Digest        string
+	Until         time.Time
+	Rows          map[string][]ShownRow
+	Lines         []ShownLine
+}
+
+func (o *State) Show(s Shown) error {
+	var lists, keys, sized []string
+	var at, sizes []int
+	var bodies [][]byte
+	for list, rows := range s.Rows {
+		sized, sizes = append(sized, list), append(sizes, len(rows))
+		for i, r := range rows {
+			lists, at, keys, bodies = append(lists, list), append(at, i), append(keys, text(r.Key)), append(bodies, r.Body)
+		}
+	}
+	b := &pgx.Batch{}
+	b.Queue("UPDATE cloud.states SET (menu, numbers, counted, digest, until, worked) = ($3, $4, sequence, $5, $6, clock_timestamp()) WHERE "+ofState, o.factory, o.form, s.Menu, s.Numbers, s.Digest, s.Until)
+	b.Queue(`DELETE FROM cloud.state_rows r WHERE `+ofState+` AND NOT EXISTS (SELECT FROM unnest($3::text[], $4::bigint[]) n (list, size) WHERE n.list = r.list AND r.at < n.size)`, o.factory, o.form, sized, sizes)
+	b.Queue(`INSERT INTO cloud.state_rows AS r SELECT $1, $2, n.* FROM unnest($3::text[], $4::bigint[], $5::text[], $6::bytea[]) n
+		ON CONFLICT (factory, form, list, at) DO UPDATE SET (key, body) = (excluded.key, excluded.body) WHERE (r.key, r.body) IS DISTINCT FROM (excluded.key, excluded.body)`, o.factory, o.form, lists, at, keys, bodies)
+	if len(s.Lines) != 0 {
+		var acts, about []string
+		var open []bool
+		var lines [][]byte
+		for _, l := range s.Lines {
+			acts, about, open, lines = append(acts, l.Act), append(about, text(l.About)), append(open, l.Open), append(lines, l.Body)
+		}
+		b.Queue(`INSERT INTO cloud.state_lines SELECT $1, $2, n.* FROM unnest($3::text[], $4::text[], $5::boolean[], $6::bytea[]) n
+			ON CONFLICT (factory, form, act) DO UPDATE SET (open, body) = (excluded.open, excluded.body)`, o.factory, o.form, acts, about, open, lines)
+	}
+	return o.tx.SendBatch(o.ctx, b).Close()
+}
+
+func (o *State) Rows(lists []string, at []int, acts []string) (found []ShownRow, err error) {
+	rows, err := o.query(`SELECT r.list, r.at, r.key, r.body, '' FROM unnest($3::text[], $4::bigint[]) n (list, at) JOIN cloud.state_rows r ON r.factory = $1 AND r.form = $2 AND r.list = n.list AND r.at = n.at
+		UNION ALL SELECT '', 0, l.act, l.body, coalesce(i.title, '') FROM cloud.state_lines l LEFT JOIN cloud.state_items i ON i.factory = l.factory AND i.form = l.form AND i.id = l.about
+			WHERE l.factory = $1 AND l.form = $2 AND l.act = ANY($5)
+		UNION ALL SELECT '', 0, n.id, NULL, '' FROM unnest($5::text[]) n (id) WHERE NOT EXISTS (SELECT FROM cloud.state_lines l WHERE l.factory = $1 AND l.form = $2 AND l.act = n.id)
+			AND (EXISTS (SELECT FROM cloud.acts a WHERE a.factory = $1 AND a.id = n.id AND a.`+unasked+`) OR EXISTS (SELECT FROM cloud.proposals p WHERE p.factory = $1 AND p.id = n.id AND `+notTaken+`))`, lists, at, acts)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[ShownRow])
+}
+
+func (o *State) RowsOf(key string) ([]ShownRow, error) {
+	rows, err := o.query("SELECT list, at, key, body, '' FROM cloud.state_rows WHERE "+ofState+" AND key = $3", text(key))
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[ShownRow])
+}
+
+func (o *State) OpenLines() ([]string, error) {
+	return o.ids("SELECT act FROM cloud.state_lines WHERE "+ofState+` AND open
+		UNION SELECT l.act FROM cloud.acts b JOIN cloud.state_lines l ON l.factory = b.factory AND l.form = $2 AND l.act = b.act->>'to'
+			WHERE b.factory = $1 AND (b.event IS NULL OR b.event > $3) AND b.act->>'what' = '`+cloud.ActTakeBack+"'", int64(o.Counted))
+}
+
+func (o *State) Called() (id, name string) { return o.Name, o.Name }
+
+func (o *State) Stamp() string { return o.Now }
+
+func (o *State) Hosts() ([]cloud.Host, error) { return hosts(o.ctx, o.tx, o.factory, 0) }
+
+func (o *State) Crew() (a Access, err error) {
+	var of reach
+	if err := o.tx.QueryRow(o.ctx, "SELECT "+reachOf(calledMaker)+" FROM cloud.factories f LEFT JOIN cloud.described d ON d.factory = f.id WHERE f.id = $1", o.factory).Scan(&of); err != nil {
+		return a, err
+	}
+	a, _ = of.access(of.Account)
+	return a, nil
+}
+
+func (o *State) Sent(about ...string) ([]cloud.Act, error) {
+	return actsIn(o.ctx, o.tx, "SELECT $1::bigint AS id WHERE $2 = ''", " OR "+actOpen, o.factory, "", about)
 }
 
 type Stories struct {
@@ -587,20 +763,24 @@ func (o *State) Every() ([]StateRow, error) {
 
 type Reached struct {
 	Sequence uint64
+	Form     string
 	Made     bool
 	Stopped  uint64
 }
 
-func (s *Server) Reached(ctx context.Context, account int64, factory, form string) (r Reached, err error) {
-	a, err := s.access(ctx, s.pool, account, factory)
+func (s *Server) Look(ctx context.Context, account int64, in Access, form string) (head uint64, r Reached, found []cloud.Host, err error) {
+	var all []reach
+	err = s.pool.QueryRow(ctx, "SELECT "+reaching("$1", calledMaker)+`, coalesce((SELECT sequence FROM cloud.events WHERE factory = $2 ORDER BY sequence DESC LIMIT 1), 0), coalesce(was.sequence, own.sequence, 0), coalesce(was.form, own.form, ''), coalesce(own.made AND NOT own.remake, false), coalesce(own.stopped, 0)
+		FROM (SELECT) one LEFT JOIN cloud.states own ON own.factory = $2 AND own.form = $3
+		LEFT JOIN cloud.states was ON was.factory = $2 AND (own.made AND NOT own.remake) IS NOT TRUE AND was.form = (`+fmt.Sprintf(former, "$2", "$3", "")+")", account, in.id, form).Scan(&all, &head, &r.Sequence, &r.Form, &r.Made, &r.Stopped)
+	if err == nil && !slices.ContainsFunc(accesses(all, account), func(a Access) bool { return a.id == in.id }) {
+		err = cloud.ErrNotFound
+	}
 	if err != nil {
-		return r, err
+		return head, r, nil, err
 	}
-	err = s.pool.QueryRow(ctx, "SELECT sequence, made AND NOT remake, stopped FROM cloud.states WHERE "+ofState, a.id, form).Scan(&r.Sequence, &r.Made, &r.Stopped)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return r, nil
-	}
-	return r, err
+	found, err = hosts(ctx, s.pool, in.id, 0)
+	return head, r, found, err
 }
 
 type Behind struct {
@@ -611,34 +791,26 @@ type Behind struct {
 	Made     bool
 	Counted  bool
 	Digest   string
-	Stale    bool
+	Until    time.Time
 	Now      string
 }
 
 func (s *Server) Behind(ctx context.Context, form, program string, factories ...int64) ([]Behind, error) {
-	rows, err := s.states.Query(ctx, `SELECT f.id, f.name, CASE WHEN s.remake THEN 0 WHEN s.stopped = s.sequence + 1 AND s.program = $2 THEN e.sequence ELSE coalesce(s.sequence, 0) END, e.sequence, coalesce(s.made AND NOT s.remake, false), coalesce(s.counted = s.sequence, false), coalesce(s.digest, ''), coalesce(s.worked < clock_timestamp() - $5::interval, true),
-		md5(concat_ws(' ', coalesce(d.sequence, 0),
-			(SELECT string_agg(concat_ws(',', h.host, h.handed, h.serves > clock_timestamp(), h.seen < clock_timestamp() - $3::interval, h.does, h.attachments, h.removed IS NULL, h.offer->>'stops', h.agents, p.host = h.host AND p.until > clock_timestamp()), ';' ORDER BY h.host)
-				FROM cloud.hosts h LEFT JOIN cloud.primes p ON p.factory = h.factory WHERE h.factory = f.id),
-			(SELECT string_agg(concat_ws(',', a.id, a.handed, a.back), ';' ORDER BY a.id) FROM cloud.acts a WHERE a.factory = f.id AND a.event IS NULL),
-			(SELECT string_agg(concat_ws(',', a.id, a.back), ';' ORDER BY a.id) FROM cloud.proposals a WHERE a.factory = f.id),
-			(SELECT string_agg(concat_ws(',', m.account, m.name, m.role, m.ended), ';' ORDER BY m.account) FROM cloud.members m WHERE m.factory = f.id)))
+	rows, err := s.states.Query(ctx, `SELECT f.id, f.name, CASE WHEN s.remake THEN 0 WHEN s.stopped = s.sequence + 1 AND s.program = $2 THEN e.sequence ELSE coalesce(s.sequence, 0) END, e.sequence, coalesce(s.made AND NOT s.remake, false),
+			coalesce(s.counted = s.sequence, false), coalesce(s.digest, ''), coalesce(s.until, 'epoch'), `+digested+`
 		FROM cloud.factories f CROSS JOIN LATERAL (SELECT sequence FROM cloud.events WHERE factory = f.id ORDER BY sequence DESC LIMIT 1) e
-		LEFT JOIN cloud.states s ON s.factory = f.id AND s.form = $1 LEFT JOIN cloud.described d ON d.factory = f.id
-		WHERE cardinality($4::bigint[]) = 0 OR f.id = ANY($4) ORDER BY f.id`, form, program, Lease, append([]int64{}, factories...), outdate)
+		LEFT JOIN cloud.states s ON s.factory = f.id AND s.form = $1
+		WHERE cardinality($3::bigint[]) = 0 OR f.id = ANY($3) ORDER BY f.id`, form, program, append([]int64{}, factories...))
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[Behind])
 }
 
-func (s *Server) Count(ctx context.Context, factory int64, form string, sequence uint64, digest string, numbers []byte) error {
-	_, err := s.states.Exec(ctx, "UPDATE cloud.states SET numbers = $3, counted = $4, digest = $5, worked = clock_timestamp() WHERE "+ofState+" AND counted <= $4 AND sequence >= $4", factory, form, numbers, int64(sequence), digest)
-	return err
-}
-
 func (s *Server) DropStates(ctx context.Context, form string, old time.Duration) error {
-	_, err := s.states.Exec(ctx, "DELETE FROM cloud.states WHERE form <> $1 AND changed < clock_timestamp() - $2::interval", form, old)
+	_, err := s.states.Exec(ctx, `DELETE FROM cloud.states o USING cloud.states s, cloud.forms f
+		WHERE o.form <> $1 AND o.changed < clock_timestamp() - $2::interval AND s.factory = o.factory AND s.form = $1 AND `+shown+` AND s.numbers IS NOT NULL
+		AND f.form = $1 AND f.since < clock_timestamp() - $2::interval`, form, old)
 	return err
 }
 
@@ -648,6 +820,10 @@ type Numbers struct {
 	Sequence uint64
 	Numbers  []byte
 	Serving  int
+	Form     string
+	Counted  uint64
+	Head     uint64
+	Layout   *whole.Layout `db:"-"`
 }
 
 func (s *Server) Numbers(ctx context.Context, account int64, form string) ([]Numbers, error) {
@@ -660,23 +836,20 @@ func (s *Server) Numbers(ctx context.Context, account int64, form string) ([]Num
 		ids = append(ids, a.id)
 	}
 	rows, err := s.pool.Query(ctx, `SELECT f.name, s.made AND NOT s.remake, s.sequence, s.numbers,
-		(SELECT count(*) FROM cloud.hosts h WHERE h.factory = f.id AND h.removed IS NULL AND h.serves > clock_timestamp() AND h.seen >= clock_timestamp() - $3::interval)
-		FROM cloud.factories f JOIN cloud.states s ON s.factory = f.id AND s.form = $2 WHERE f.id = ANY($1)`, ids, form, Lease)
+		(SELECT count(*) FROM cloud.hosts h WHERE h.factory = f.id AND h.removed IS NULL AND h.serves > clock_timestamp() AND h.seen >= clock_timestamp() - $3::interval),
+		s.form, s.counted, CASE WHEN s.form = $2 THEN 0 ELSE (SELECT sequence FROM cloud.events WHERE factory = f.id ORDER BY sequence DESC LIMIT 1) END
+		FROM cloud.factories f LEFT JOIN cloud.states own ON own.factory = f.id AND own.form = $2
+		JOIN cloud.states s ON s.factory = f.id AND s.form = CASE WHEN own.made AND NOT own.remake AND own.numbers IS NOT NULL THEN $2
+			ELSE coalesce((`+fmt.Sprintf(former, "f.id", "$2", " AND s.numbers IS NOT NULL")+`), $2) END
+		WHERE f.id = ANY($1)`, ids, form, Lease)
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, pgx.RowToStructByPos[Numbers])
-}
-
-func (s *Server) HostsOf(ctx context.Context, factory int64) ([]cloud.Host, error) {
-	return hosts(ctx, s.states, factory, 0)
-}
-
-func (s *Server) CrewOf(ctx context.Context, factory int64) (a Access, err error) {
-	var of reach
-	if err := s.states.QueryRow(ctx, "SELECT "+reachOf(calledMaker)+" FROM cloud.factories f LEFT JOIN cloud.described d ON d.factory = f.id WHERE f.id = $1", factory).Scan(&of); err != nil {
-		return a, err
+	all, err := pgx.CollectRows(rows, pgx.RowToStructByPos[Numbers])
+	for i := range all {
+		if all[i].Form != form && err == nil {
+			all[i].Layout, err = s.layout(ctx, s.pool, all[i].Form)
+		}
 	}
-	a, _ = of.access(of.Account)
-	return a, nil
+	return all, err
 }

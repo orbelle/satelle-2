@@ -86,6 +86,7 @@ func newWorld(t *testing.T, set *Set) *world {
 	t.Cleanup(func() {
 		if events, _ := w.store.Read(0); !t.Failed() {
 			goesOnFrom(t, events, w.now(), len(events)/4, len(events)/2)
+			w.steady()
 		}
 	})
 	for _, d := range []string{"items", "ran", "exits", "state"} {

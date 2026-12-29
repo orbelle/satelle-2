@@ -30,14 +30,22 @@ const (
 	disused = 24 * time.Hour
 )
 
+var states = []any{engine.Item{}, engine.Set{}, engine.Applied{}, engine.State{}, side{}, aside{}, trouble{}, engine.Stray{}, ledger.Event{}, numbers{}, []stay{}}
+
 var ofForm = sync.OnceValue(func() string {
-	var all strings.Builder
-	for _, v := range []any{engine.Item{}, engine.Set{}, engine.Applied{}, engine.State{}, side{}, aside{}, trouble{}, engine.Stray{}, ledger.Event{}, numbers{}, []stay{}} {
-		all.WriteString(flat.Form(v))
-	}
-	sum := sha256.Sum256([]byte(all.String()))
-	return fmt.Sprintf("%d-%s", shape, hex.EncodeToString(sum[:8]))
+	return formsOf(states...)
 })
+
+func formsOf(all ...any) string {
+	var forms strings.Builder
+	for _, v := range all {
+		forms.WriteString(flat.Form(v))
+	}
+	sum := sha256.Sum256([]byte(forms.String()))
+	return fmt.Sprintf("%d-%s", shape, hex.EncodeToString(sum[:8]))
+}
+
+func layout() *flat.Layout { return flat.LayoutOf(append(engine.Shelved(), states...)...) }
 
 func (h *Pages) form() string { return ofForm() + h.site.Form }
 
@@ -73,9 +81,9 @@ func (o *stock) failed(err error) error {
 	return err
 }
 
-func (o *stock) Head() (uint64, string) { return o.State.Sequence, o.State.Hash }
+func (o *stock) Read(data []byte, into any) error { return o.Layout.Read(data, into) }
 
-func (o *stock) Rest() ([]byte, error) { return o.State.Rest, nil }
+func (o *stock) Head() (uint64, string) { return o.State.Sequence, o.State.Hash }
 
 func (o *stock) given(rows []store.StateRow, err error) ([]engine.ShelfRow, error) {
 	if err != nil {
@@ -95,7 +103,7 @@ func (o *stock) given(rows []store.StateRow, err error) ([]engine.ShelfRow, erro
 
 func (o *stock) takes(r store.StateRow) error {
 	s := &side{}
-	if err := flat.Read(r.Side, s); err != nil {
+	if err := o.Read(r.Side, s); err != nil {
 		return err
 	}
 	o.sides[r.ID] = s
@@ -153,7 +161,7 @@ func (o *stock) Act(act string) (subject string, sequence uint64, found bool, er
 		return "", 0, false, o.failed(err)
 	}
 	var e ledger.Event
-	err = flat.Read(rows[0].Body, &e)
+	err = o.Read(rows[0].Body, &e)
 	return e.Subject, e.Sequence, err == nil, err
 }
 
@@ -172,11 +180,16 @@ func (k *kept) opens(o *store.State, open opened) (err error) {
 	k.sees()
 	if len(o.Aside) != 0 {
 		var a aside
-		if err := flat.Read(o.Aside, &a); err != nil {
+		if err := k.stock.Read(o.Aside, &a); err != nil {
 			return err
 		}
 		k.last, k.since, k.until = a.Last, a.Since, a.Until
 	}
+	k.troubling()
+	return k.broke
+}
+
+func (k *kept) troubling() {
 	var ids []uint64
 	for _, t := range k.state.Troubles {
 		ids = append(ids, t.ID)
@@ -187,7 +200,6 @@ func (k *kept) opens(o *store.State, open opened) (err error) {
 			at.Trouble = t
 		}
 	}
-	return k.broke
 }
 
 func (k *kept) sees() {
@@ -284,7 +296,7 @@ func (k *kept) troublesOf(ids ...uint64) {
 
 func (k *kept) keepsTrouble(body []byte) *trouble {
 	t := &trouble{}
-	k.fails(flat.Read(body, t))
+	k.fails(k.stock.Read(body, t))
 	if k.troubles[t.ID] == nil {
 		k.troubles[t.ID] = t
 	}
@@ -311,7 +323,7 @@ func (k *kept) knows(acts []cloud.Act, more ...string) {
 	k.fails(err)
 	for _, r := range rows {
 		var e ledger.Event
-		k.fails(flat.Read(r.Body, &e))
+		k.fails(k.stock.Read(r.Body, &e))
 		k.acts[r.ID] = e
 	}
 }
@@ -326,7 +338,7 @@ func (k *kept) strays(since time.Time) (all []engine.Stray) {
 	k.fails(err)
 	for _, body := range bodies {
 		var s engine.Stray
-		k.fails(flat.Read(body, &s))
+		k.fails(k.stock.Read(body, &s))
 		all = append(all, s)
 	}
 	return all
@@ -356,13 +368,13 @@ func (k *kept) folds(o *store.State, open opened, events []ledger.Event, rest fu
 	return len(events), nil, nil
 }
 
-func (h *Pages) forwards(o *store.State, pace *pace, most int) (n int, err error) {
+func (h *Pages) forwards(o *store.State, pace *pace, most int) (k *kept, n int, err error) {
 	if h.stays(o) {
-		return 0, nil
+		return nil, 0, nil
 	}
 	events, err := o.Events(most)
 	if err != nil || len(events) == 0 {
-		return 0, err
+		return nil, 0, err
 	}
 	rest := func() {
 		if len(events) == most {
@@ -370,28 +382,39 @@ func (h *Pages) forwards(o *store.State, pace *pace, most int) (n int, err error
 		}
 	}
 	open := sync.OnceValues(o.Held)
-	k := newKept("", "")
+	k = newKept(h.source.Around(o).Called())
 	n, fault, err := k.folds(o, open, events, rest)
 	if err != nil {
-		return 0, err
+		return nil, 0, err
 	}
 	if fault != nil && n != 0 {
-		k = newKept("", "")
+		k = newKept(h.source.Around(o).Called())
 		if _, again, err := k.folds(o, open, events[:n], rest); err != nil || again != nil {
-			return 0, cmp.Or(err, again)
+			return nil, 0, cmp.Or(err, again)
 		}
 	}
 	change := store.StateChange{StateHead: o.StateHead}
 	if n != 0 {
 		if change, err = k.changes(o); err != nil {
-			return 0, err
+			return nil, 0, err
 		}
 	}
 	if fault != nil {
-		change.Stopped, change.Fault, change.Program, change.Made = events[n].Sequence, fault.Error(), h.site.Version, true
+		former, err := o.Former()
+		if err != nil {
+			return nil, 0, err
+		}
+		change.Stopped, change.Fault, change.Program = events[n].Sequence, fault.Error(), h.site.Version
+		change.Made = change.Made || former == nil
 	}
 	rest()
-	return n, o.Write(change)
+	if err := o.Write(change); err != nil {
+		return nil, n, err
+	}
+	if o.StateHead = change.StateHead; n == 0 {
+		k = nil
+	}
+	return k, n, nil
 }
 
 func (h *Pages) stays(o *store.State) bool {
@@ -400,19 +423,38 @@ func (h *Pages) stays(o *store.State) bool {
 
 func (h *Pages) late(o *store.State) bool { return o.Remake || o.Sequence < o.Head && !h.stays(o) }
 
-func (h *Pages) forward(o *store.State, wait time.Duration, pace *pace, most int) (n int, err error) {
-	_, err = o.Forward(wait, func(o *store.State) (err error) {
-		n, err = h.forwards(o, pace, most)
-		return err
+func (h *Pages) forward(o *store.State, wait time.Duration, pace *pace, most int, named ...string) (n int, shown bool, err error) {
+	why := ""
+	_, err = o.Forward(wait, func(o *store.State) error {
+		k, folded, err := h.forwards(o, pace, most)
+		if n = folded; err != nil || h.late(o) || !o.Made {
+			return err
+		}
+		switch {
+		case o.Counted != o.Sequence:
+			why = byEvents
+		case len(named) != 0 || !h.fits(o):
+			why = byOther
+		default:
+			return nil
+		}
+		s, err := h.worksOut(o, k, named)
+		if err != nil {
+			return err
+		}
+		return o.Show(s)
 	})
 	if errors.Is(err, flat.ErrDamaged) {
-		return 0, o.MakeAgain()
+		return 0, false, o.MakeAgain()
 	}
 	if err != nil {
-		return n, err
+		return n, false, err
 	}
 	h.site.folded(n)
-	return n, nil
+	if why != "" {
+		h.site.shown(why)
+	}
+	return n, why != "", nil
 }
 
 func (k *kept) changes(o *store.State) (c store.StateChange, err error) {
@@ -420,7 +462,8 @@ func (k *kept) changes(o *store.State) (c store.StateChange, err error) {
 	if err != nil {
 		return c, err
 	}
-	c.StateHead = store.StateHead{Sequence: kept.Sequence, Hash: kept.Hash, Made: o.Made || kept.Sequence >= o.Head, Rest: kept.Rest}
+	c.StateHead = store.StateHead{Sequence: kept.Sequence, Hash: kept.Hash, Made: o.Made || kept.Sequence >= o.Head}
+	c.Rest = kept.Rest
 	if c.Aside, err = flat.Write(aside{k.last, k.since, k.until}); err != nil {
 		return c, err
 	}
@@ -432,6 +475,9 @@ func (k *kept) changes(o *store.State) (c store.StateChange, err error) {
 			return c, err
 		}
 		c.Items = append(c.Items, it)
+		if delete(k.stock.held, it.ID); it.Held {
+			k.stock.held[it.ID] = true
+		}
 	}
 	for id := range k.wrote.acts {
 		if c.Acts[id], err = flat.Write(k.acts[id]); err != nil {
@@ -532,11 +578,8 @@ type numbers struct {
 type Works interface {
 	Behind(ctx context.Context, form, program string, factories ...int64) ([]store.Behind, error)
 	StateOf(ctx context.Context, factory int64, form string) (*store.State, error)
-	HostsOf(ctx context.Context, factory int64) ([]cloud.Host, error)
-	ActsOf(ctx context.Context, factory int64, about ...string) ([]cloud.Act, error)
-	CrewOf(ctx context.Context, factory int64) (store.Access, error)
-	Count(ctx context.Context, factory int64, form string, sequence uint64, digest string, numbers []byte) error
 	DropStates(ctx context.Context, form string, old time.Duration) error
+	KeepForm(ctx context.Context, form string, layout *flat.Layout) error
 }
 
 func (h *Pages) Run(ctx context.Context, of Works, fails func(error)) {
@@ -567,6 +610,12 @@ func (h *Pages) Run(ctx context.Context, of Works, fails func(error)) {
 }
 
 func (h *Pages) Round(ctx context.Context, of Works, rests bool) (more bool, err error) {
+	if !h.described.Load() {
+		if err := of.KeepForm(ctx, h.form(), layout()); err != nil {
+			return false, err
+		}
+		h.described.Store(true)
+	}
 	all, err := of.Behind(ctx, h.form(), h.site.Version)
 	if err != nil {
 		return false, err
@@ -584,78 +633,16 @@ func (h *Pages) Round(ctx context.Context, of Works, rests bool) (more bool, err
 func (h *Pages) works(ctx context.Context, of Works, b store.Behind, rests bool) (more bool, err error) {
 	pace := &pace{ctx: ctx, from: time.Now(), awake: !rests}
 	defer pace.rest()
-	if b.Sequence < b.Head {
-		o, err := of.StateOf(ctx, b.Factory, h.form())
-		if err != nil {
-			return false, err
-		}
-		o.Close()
-		n, err := h.forward(o, 0, pace, batch)
-		if err != nil || n == batch {
-			return n == batch, err
-		}
-		pace.rest()
-	} else if !b.Made || b.Counted && b.Digest == b.Now && !b.Stale {
+	if b.Sequence >= b.Head && (!b.Made || b.Counted && b.Digest == h.digest(b.Now) && time.Now().Before(b.Until)) {
 		return false, nil
 	}
-	return false, h.count(ctx, of, b, pace)
-}
-
-func (h *Pages) count(ctx context.Context, of Works, b store.Behind, pace *pace) error {
 	o, err := of.StateOf(ctx, b.Factory, h.form())
 	if err != nil {
-		return err
+		return false, err
 	}
-	k := newKept(b.Name, b.Name)
-	defer k.closes()
-	k.origin = o
-	if !o.Made || o.Remake {
-		return nil
-	}
-	n, err := k.recounted(ctx, of, b, pace)
-	if err = k.mended(err); errors.Is(err, errReading) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	data, err := flat.Write(n)
-	if err != nil {
-		return err
-	}
-	return of.Count(ctx, b.Factory, h.form(), k.head, b.Now, data)
-}
-
-func (k *kept) recounted(ctx context.Context, of Works, b store.Behind, pace *pace) (n numbers, err error) {
-	if err := k.opens(k.origin, k.origin.Held); err != nil {
-		return n, err
-	}
-	crew, err := of.CrewOf(ctx, b.Factory)
-	if err != nil {
-		return n, err
-	}
-	k.peopled(Access{Members: crew.Members, Out: crew.Out})
-	pace.rest()
-	if err := k.decides(); err != nil {
-		return n, err
-	}
-	pace.rest()
-	hosts, err := of.HostsOf(ctx, b.Factory)
-	if err != nil {
-		return n, err
-	}
-	k.meet(hosts)
-	pace.rest()
-	var acts []cloud.Act
-	if len(k.asks) != 0 {
-		if acts, err = of.ActsOf(ctx, b.Factory, k.asks...); err != nil {
-			return n, err
-		}
-	}
-	k.heed(acts)
-	pace.rest()
-	n = k.counts(time.Now())
-	return n, k.broke
+	o.Close()
+	n, _, err := h.forward(o, 0, pace, batch)
+	return n == batch, err
 }
 
 func (k *kept) counts(now time.Time) numbers {
@@ -696,8 +683,11 @@ func (h *Pages) counted(ctx context.Context, all []store.Numbers) map[string]cou
 	of := map[string]counted{}
 	for _, n := range all {
 		c := counted{Made: n.Made && len(n.Numbers) != 0, Serving: n.Serving}
-		if c.Made && flat.Read(n.Numbers, &c.numbers) != nil {
+		if c.Made && n.Layout.Read(n.Numbers, &c.numbers) != nil {
 			c.Fault = true
+		}
+		if c.Made && n.Layout != nil && n.Counted < n.Head {
+			c.Behind = n.Counted + 1
 		}
 		c.numbers = c.numbers.of(h.source.Access(ctx, n.Factory).Cleared)
 		of[n.Factory] = c
@@ -709,9 +699,10 @@ type counted struct {
 	numbers
 	Made, Fault bool
 	Serving     int
+	Behind      uint64
 }
 
 func (c counted) mark() string {
-	data, _ := json.Marshal([]any{c.Made, c.Fault, c.Serving, c.Last, c.Rows, c.Waits, c.Word, len(c.Ends)})
+	data, _ := json.Marshal([]any{c.Made, c.Fault, c.Serving, c.Last, c.Rows, c.Waits, c.Word, len(c.Ends), c.Behind})
 	return digest(data)
 }

@@ -130,7 +130,7 @@ func (w *web) redeemKey(out http.ResponseWriter, r *http.Request) error {
 	if err := service.Read(out, r, small, &asked); err != nil {
 		return err
 	}
-	refused := func(why string) error {
+	refused := func(why cloud.Own) error {
 		w.Log.Printf("a sign-in with a key was refused: %s", why)
 		return cloud.Refuse(http.StatusForbidden, "the sign-in was refused: the key is not in use here, or what it signed is for another server, is used, or is more than a minute from the server's clock")
 	}
@@ -147,8 +147,10 @@ func (w *web) redeemKey(out http.ResponseWriter, r *http.Request) error {
 	c, err := w.store.SignInWithKey(r.Context(), said, asked.Replaces, func(public []byte) bool {
 		return ed25519.Verify(public, asked.Message(), asked.Signature)
 	})
-	if errors.Is(err, store.ErrSpent) || errors.Is(err, store.ErrKey) {
-		return refused(err.Error())
+	for _, why := range []error{store.ErrSpent, store.ErrKey} {
+		if errors.Is(err, why) {
+			return refused(cloud.Own(why.Error()))
+		}
 	}
 	if err != nil {
 		return err

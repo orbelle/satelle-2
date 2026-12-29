@@ -30,6 +30,7 @@ const (
 	HubName    = "satelle-hub"
 
 	HealthPath    = "/healthz"
+	LogzPath      = "/logz"
 	DevicePath    = "/v1/device"
 	TokenPath     = "/v1/token"
 	RevokePath    = "/v1/revoke"
@@ -440,6 +441,7 @@ const (
 	OfSecret = "secret "
 	OfRemote = "a git remote of repository "
 	OfWord   = "the word "
+	OnPrime  = " on the prime"
 )
 
 type Lack struct {
@@ -1261,6 +1263,23 @@ type Health struct {
 	Machine  string `json:"machine"`
 	Database bool   `json:"database"`
 	Schema   int    `json:"schema"`
+}
+
+const LinesKept = 500
+
+type Line struct {
+	At   time.Time
+	N    int64
+	Text string
+}
+
+type Copy struct {
+	Health
+	ID      string
+	Heard   time.Time
+	Silent  bool
+	Figures string
+	Lines   []Line
 }
 
 type Person struct {

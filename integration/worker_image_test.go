@@ -52,7 +52,8 @@ test -n "${SATELLE_ITEM-}" || say passed ok
 test PROGRAM != claude || echo made > "made-$SATELLE_ITEM"
 say passed "PROGRAM did it"
 `
-	quill = "#!/bin/sh\ntest \"${1-}\" = version && echo quill 3.2 || echo written with a quill\n"
+	quill      = "#!/bin/sh\ntest \"${1-}\" = version && echo quill 3.2 || echo written with a quill\n"
+	newerQuill = "#!/bin/sh\ntest \"${1-}\" = version && echo quill 3.3 || echo written with a newer quill\n"
 )
 
 func agentProgram(program, own, right, other string) string {
@@ -457,7 +458,7 @@ func TestAMachineWithNobodyPresentBecomesAWorkerDoesAStoryAndLeaves(t *testing.T
 	w.holdsWhatAWorkerNeeds(image)
 
 	files := map[string]string{"claude": agentProgram("claude", "CODER_KEY", coderKey, "READER_KEY"),
-		"grok.tar.gz": packed(t, "grok-7.1/bin/grok", agentProgram("grok", "READER_KEY", readerKey, "CODER_KEY")), "quill": quill, "gh": testutil.Gh}
+		"grok.tar.gz": packed(t, "grok-7.1/bin/grok", agentProgram("grok", "READER_KEY", readerKey, "CODER_KEY")), "quill": quill, "quill-3.3": newerQuill, "gh": testutil.Gh}
 	tools := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		io.WriteString(w, files[strings.TrimPrefix(r.URL.Path, "/")])
 	}))
@@ -482,17 +483,21 @@ func TestAMachineWithNobodyPresentBecomesAWorkerDoesAStoryAndLeaves(t *testing.T
 		return fmt.Sprintf("name = %q\nstart = \"first\"\n[steps.first]\nagent = \"coder\"\nskill = \"do\"\nwrites = [\"**\"]\npass = \"second\"\n[steps.second]\n%s\npass = \"last\"\n[steps.last]\nend = true\n", name, second)
 	}
 
+	toolsWith := func(quillFile, version string) string {
+		return tool("claude", "claude", "version = \"7.1\"") + tool("grok", "grok.tar.gz", "version = \"7.1\"\nbin = [\"grok-7.1/bin/grok\"]") + tool("quill", quillFile, "version = \""+version+"\"\ncheck = [\"version\"]") + tool("gh", "gh", "version = \"2.108.0\"")
+	}
+
 	m := w.machine("laptop", w.newer)
 	m.makeChild()
 	m.makeFactory("trial", map[string]string{
 		"satelle.toml": "name = \"trial\"\n[machine]\nitems = 1\n[repositories.child]\npath = \"../child\"\nbranch = \"main\"\nurl = \"" + gitURL + "/child.git\"\n[secrets.OTHER]\ncommand = \"other\"\n[people]\nann = [\"owner\"]\n",
 		"agents.toml": "[agents.coder]\nprogram = \"claude\"\nmodel = \"one\"\nfamily = \"one\"\nlimit = \"2h\"\nsign_in = [\"CODER_KEY\"]\n" +
 			"[agents.reader]\nprogram = \"grok\"\nmodel = \"two\"\nfamily = \"two\"\nlimit = \"2h\"\nsign_in = [\"READER_KEY\"]\n",
-		"tools.toml":           tool("claude", "claude", "version = \"7.1\"") + tool("grok", "grok.tar.gz", "version = \"7.1\"\nbin = [\"grok-7.1/bin/grok\"]") + tool("quill", "quill", "version = \"3.2\"\ncheck = [\"version\"]") + tool("gh", "gh", "version = \"2.108.0\""),
+		"tools.toml":           toolsWith("quill", "3.2"),
 		"workflows/small.toml": flow("small", "command = \"work\"\ngates = [\"seen\"]"),
 		"workflows/held.toml":  flow("held", "command = \"hold\""),
 		"workflows/rules.toml": "[gates.seen]\nreview = \"do\"\nagents = [\"reader\"]\n[[workflows.rule]]\nworkflow = \"held\"\ncategory = \"held\"\n[[workflows.rule]]\nworkflow = \"small\"\n",
-		"scripts/work": "#!/bin/sh\nset -e\n" + asksGh + "echo \"signed in with $signed\"\ntest -e \"made-$SATELLE_ITEM\"\nquill > written\ngit add written\ngit commit --quiet -m written\ngit fetch --quiet origin main\ngit push --quiet origin HEAD:refs/heads/by-the-step\n" +
+		"scripts/work": "#!/bin/sh\nset -e\n" + asksGh + "echo \"signed in with $signed\"\ntest -e \"made-$SATELLE_ITEM\"\nquill > written\ngit add written\ngit commit --quiet -m written\ngit fetch --quiet origin main\ngit push --quiet origin \"HEAD:refs/heads/by-the-step-$SATELLE_ITEM\"\n" +
 			"gh api --hostname " + repositories.address + " --method POST \"repos/team/child/statuses/$(git rev-parse HEAD)\" -f state=success -f context=trial\n",
 		"scripts/other": "#!/bin/sh\necho a-secret-of-the-factory\n",
 		"scripts/hold":  "#!/bin/sh\nset -e\n" + asksGh + "test -e \"made-$SATELLE_ITEM\"\nwhile test ! -e \"$HOME/open\"; do sleep 0.1; done\n",
@@ -532,7 +537,7 @@ func TestAMachineWithNobodyPresentBecomesAWorkerDoesAStoryAndLeaves(t *testing.T
 	w.await("the page shows the machine, with nothing to do", func() bool { return w.machineWith("Works on nothing") != "" })
 	small := raises("a small one", "small")
 	w.await("the page shows the first story done", func() bool { return w.pageShows(small, "last") })
-	pushed := git(t, filepath.Join(w.remotes, "child.git"), "rev-parse", "refs/heads/by-the-step")
+	pushed := git(t, filepath.Join(w.remotes, "child.git"), "rev-parse", "refs/heads/by-the-step-"+small)
 	select {
 	case got := <-statuses:
 		if got != strings.TrimSpace(pushed)+" trial success" {
@@ -609,13 +614,23 @@ func TestAMachineWithNobodyPresentBecomesAWorkerDoesAStoryAndLeaves(t *testing.T
 	if ports := second.listening(); !slices.Equal(ports, []string{second.port}) {
 		t.Errorf("the worker listens on %v, and the port for its health is %s", ports, second.port)
 	}
+	writeFile(t, filepath.Join(m.factory, ".satelle", "tools.toml"), toolsWith("quill-3.3", "3.3"))
+	git(t, m.factory, "commit", "-q", "-a", "-m", "A newer quill")
+	git(t, m.factory, "push", "-q", "origin", "main")
+	m.ok("apply")
+	w.await("the worker installs the newer tool", func() bool { second.Alive(); return strings.Contains(second.Said(), "tool quill 3.3: installed") })
 	writeFile(t, filepath.Join(second.home, "open"), "")
 	w.await("the page shows the held story done", func() bool { return w.pageShows(held, "last") })
+	after := raises("a small one with the newer tool", "small")
+	w.await("the page shows the story after it done", func() bool { return w.pageShows(after, "last") })
+	if said := git(t, filepath.Join(w.remotes, "child.git"), "show", "refs/heads/by-the-step-"+after+":written"); said != "written with a newer quill" {
+		t.Errorf("with the newer tool the step wrote %q", said)
+	}
 	var log record
 	if err := json.Unmarshal([]byte(second.satelle("log", "--json")), &log); err != nil {
 		t.Fatal(err)
 	}
-	w.endedOnce(log, small, held)
+	w.endedOnce(log, small, held, after)
 	for _, c := range []struct {
 		did, step string
 		times     int

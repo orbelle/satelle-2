@@ -47,12 +47,12 @@ type kept struct {
 	views   []folder
 	next    folder
 	placed  map[string]placed
-	menu    labels
 	open    int
 	opened  map[string]int
 	epics   []epic
 	aimed   []epic
 	hosts   []cloud.Host
+	far     underway
 	gone    []string
 	due     []engine.Action
 	waits   map[string]string
@@ -81,6 +81,7 @@ type wrote struct {
 
 type lag struct {
 	event uint64
+	stuck uint64
 	why   string
 }
 
@@ -142,7 +143,23 @@ func (k *kept) mended(err error) error {
 		return err
 	}
 	k.closes()
-	return cmp.Or(o.MakeAgain(), errReading)
+	if o.Layout != nil {
+		return k.far
+	}
+	return cmp.Or(o.MakeAgain(), error(underway{All: o.Head}))
+}
+
+type underway struct{ Read, All uint64 }
+
+func (underway) Error() string { return errReading.Error() }
+
+func (underway) Unwrap() error { return errReading }
+
+func left(o *store.State) uint64 {
+	if o.Remake {
+		return o.Head
+	}
+	return o.Head - o.Sequence
 }
 
 func (k *kept) Read(after uint64) ([]ledger.Event, error) {
@@ -157,28 +174,26 @@ func (k *kept) Append([]ledger.Event) error {
 	return errors.New("the pages do not write to a ledger")
 }
 
-func (h *Pages) refresh(ctx context.Context, k *kept) error {
+func (h *Pages) reach(ctx context.Context, k *kept, named ...string) error {
 	k.closes()
-	until := time.Now().Add(patient)
+	until, shown := time.Now().Add(patient), false
 	for most := begins; ; {
 		o, err := h.source.State(ctx, k.id, h.form())
 		if err != nil {
 			return err
 		}
-		behind := o.Head - o.Sequence
-		if o.Remake {
-			behind = o.Head
-		}
-		if !h.late(o) || behind >= far || most < int(min(begins, behind)) || !time.Now().Before(until) {
+		behind, late := left(o), h.late(o)
+		if late && (behind >= far || most < int(min(begins, behind))) || !late && (shown || !o.Made || len(named) == 0 && h.fits(o)) || !time.Now().Before(until) {
 			k.origin = o
 			break
 		}
 		o.Close()
 		began := time.Now()
-		n, err := h.forward(o, until.Sub(began), &pace{awake: true}, most)
+		n, shows, err := h.forward(o, until.Sub(began), &pace{awake: true}, most, named...)
 		if err != nil {
 			return err
 		}
+		shown = shows || !late
 		switch took := time.Since(began); {
 		case 0 < n && n < begins:
 			most = 0
@@ -186,19 +201,35 @@ func (h *Pages) refresh(ctx context.Context, k *kept) error {
 			most = min(batch, int(time.Duration(n)*time.Until(until)/(2*took)))
 		}
 	}
-	o := k.origin
+	o, own := k.origin, k.origin
+	far := underway{Read: o.Head - left(o), All: o.Head}
 	if !o.Made || o.Remake {
-		return errReading
+		former, err := o.Former()
+		if err != nil {
+			return err
+		}
+		if former == nil {
+			return far
+		}
+		o = former
 	}
-	hosts, reader, id, name := k.hosts, k.reader, k.id, k.name
-	*k = *newKept(id, name)
-	k.origin, k.hosts, k.reader = o, hosts, reader
+	k.origin, k.far, k.behind = o, far, nil
 	if o.Sequence < o.Head {
 		k.behind = &lag{event: o.Sequence + 1}
-		if h.stays(o) {
-			k.behind.why = o.Fault
+		if h.stays(own) {
+			k.behind.stuck, k.behind.why = own.Stopped, own.Fault
 		}
 	}
+	return nil
+}
+
+func (h *Pages) refresh(ctx context.Context, k *kept) error {
+	if err := h.reach(ctx, k); err != nil {
+		return err
+	}
+	o, was := k.origin, *k
+	*k = *newKept(was.id, was.name)
+	k.origin, k.far, k.hosts, k.reader, k.behind = o, was.far, was.hosts, was.reader, was.behind
 	if err := k.opens(o, o.Held); err != nil {
 		return err
 	}
@@ -389,7 +420,7 @@ func (k *kept) strayed(e ledger.Event) {
 			return
 		}
 		s = &engine.Stray{}
-		k.fails(flat.Read(bodies[0], s))
+		k.fails(k.stock.Read(bodies[0], s))
 		k.wrote.strays[at] = s
 	}
 	rule(s)
@@ -826,7 +857,7 @@ func (k *kept) standing(now time.Time) (all [][]stay) {
 	}
 	for _, r := range k.recent(now) {
 		var one []stay
-		k.fails(flat.Read(r.Stays, &one))
+		k.fails(k.stock.Read(r.Stays, &one))
 		k.stays = append(k.stays, one)
 	}
 	return k.stays

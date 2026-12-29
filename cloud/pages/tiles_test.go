@@ -258,9 +258,14 @@ func TestATileCountsWhatEndedAsMetInTheLastDay(t *testing.T) {
 		met()
 		says("a factory that does not say what counts", "2 ended in 24 hours, 1 machine")
 		time.Sleep(23 * time.Hour)
+		w.source.beat(cloud.Host{ID: 7, Serves: true})
 		says("within the day", "2 ended in 24 hours, 1 machine")
+		within := w.get("/f/changes").Body.String()
 		time.Sleep(2 * time.Hour)
 		says("after the day", "0 ended in 24 hours, 1 machine")
+		if w.get("/f/changes").Body.String() == within {
+			t.Error("a list that is open is not told that the stories of the day before no longer count")
+		}
 		again := w.source.events["fac_1"][ended-1]
 		again.At = time.Now().UTC().Format(time.RFC3339Nano)
 		w.source.events["fac_1"] = ledger.Append(w.source.events["fac_1"], again)

@@ -319,3 +319,15 @@ func TestWhoeverOnlyFollowsSeesNoRepositoryInTheMenuOrOnThePageStories(t *testin
 	hides(membersAt)
 	w.equal("the menu of whoever follows and manages", textsOf(viewsOf(w.page(membersAt))), "Your requests", "Members")
 }
+
+func TestTheRequestsOfWhoeverFollowsComeByThemselvesOnceTheFactoryIsRead(t *testing.T) {
+	t.Parallel()
+	w, _ := unreadWorld(t)
+	w.source.rights = []string{engine.RightFollow}
+	c, _ := w.chromium(home)
+	c.Wait(readSoFar(0))
+	w.round()
+	c.Wait(readSoFar(500))
+	w.makes()
+	c.Wait("document.querySelector('h1').textContent === 'Your requests'")
+}

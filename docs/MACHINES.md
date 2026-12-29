@@ -113,10 +113,12 @@ up beforehand:
    otherwise, it asks the server for a token each time that git needs one, from this first clone on. See
    [Without a git token](RUN.md#without-a-git-token).
 2. It clones each repository that has `repositories.NAME.url`, and installs the programs of `tools.toml`, in up to three
-   attempts. What is still missing then fails the machine check.
+   attempts. What is still missing then fails the machine check, and `satelle serve` goes on trying to install the programs.
 3. It goes on as `satelle serve`, so it needs no service. It records for the agent programs that they may trust the folders
    in which they work.
 4. It runs the machine check, and takes work only once that has passed.
+5. It installs a list of `tools.toml` that is applied later while it runs, without a restart. It stays joined, and what
+   runs on it goes on. It takes new work once the machine check has passed.
 
 It does not install `satelle` or git, and signs no agent program in. It gives git no access but the tokens of the server.
 It installs an agent program only when `tools.toml` lists it.

@@ -12,7 +12,6 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud/store"
 	"github.com/orbelle/satelle/v2/engine"
-	flat "github.com/orbelle/satelle/v2/internal/whole"
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
@@ -120,6 +119,10 @@ func (k *kept) homesOf(repository string, carries []engine.Carried) (homes []str
 }
 
 func (k *kept) belongs(it *engine.Item, repository string) bool {
+	return slices.Contains(k.homesFor(it), k.home(repository))
+}
+
+func (k *kept) homesFor(it *engine.Item) (all []string) {
 	homes := k.side(it.ID).runs
 	if len(homes) == 0 {
 		homes = k.homesOf(it.Repository, it.Carries)
@@ -127,7 +130,12 @@ func (k *kept) belongs(it *engine.Item, repository string) bool {
 	if len(homes) == 0 {
 		homes = []string{""}
 	}
-	return slices.ContainsFunc(homes, func(name string) bool { return k.home(name) == k.home(repository) })
+	for _, name := range homes {
+		if name = k.home(name); !slices.Contains(all, name) {
+			all = append(all, name)
+		}
+	}
+	return all
 }
 
 func (k *kept) rules() *engine.Set {
@@ -249,7 +257,7 @@ func (k *kept) checked(all map[string]*record, since time.Time) {
 	var ids []string
 	for _, r := range rows {
 		s := &side{}
-		k.fails(flat.Read(r.Side, s))
+		k.fails(k.stock.Read(r.Side, s))
 		for _, c := range s.proven {
 			if by.Judges(c.step, c.gate) && c.at.After(since) {
 				id, _ := by.Names(c.text)

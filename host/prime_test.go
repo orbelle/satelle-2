@@ -59,6 +59,7 @@ type site struct {
 	grace string
 
 	moves   bool
+	unswept bool
 	deploys []func(hub string) (pages string)
 }
 

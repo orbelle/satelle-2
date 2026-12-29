@@ -999,7 +999,14 @@ func (f *Factory) pick(ctx context.Context, c Config, a engine.Action) (who, why
 			whys = append(whys, cloud.Short(h.Worker(), hosts)+": "+why)
 			continue
 		}
-		further, level := placeFor(a, held[a.Item]) != a.Item, 0
+		o, _ := f.offerOf(h)
+		further, own := placeFor(a, held[a.Item]) != a.Item, 0
+		if a.Agent != "" {
+			if name, _, _ := f.doneBy(ctx, o, a); name == a.Agent {
+				own = 4
+			}
+		}
+		level := own
 		if !check && f.typeAt(running, h) == engine.Dedicated {
 			level++
 		}
@@ -1012,7 +1019,9 @@ func (f *Factory) pick(ctx context.Context, c Config, a engine.Action) (who, why
 			whys = append(whys, cloud.Short(h.Worker(), hosts)+": "+left)
 			continue
 		}
-		if is == sending && !further {
+		if is == sending && further {
+			awaits = max(awaits, own)
+		} else if is == sending {
 			awaits = max(awaits, level)
 		}
 		if is == crowded {
@@ -1026,7 +1035,6 @@ func (f *Factory) pick(ctx context.Context, c Config, a engine.Action) (who, why
 			}
 			continue
 		}
-		o, _ := f.offerOf(h)
 		rank := 2 * (o.Items - len(placesIn(held)))
 		if h.This {
 			rank++
