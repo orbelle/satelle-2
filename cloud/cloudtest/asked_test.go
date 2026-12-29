@@ -1,6 +1,7 @@
 package cloudtest_test
 
 import (
+	"errors"
 	"io"
 	"log"
 	"strings"
@@ -41,6 +42,7 @@ func TestWhatAServiceAsksIsCountedApartFromWhatItAsksByTheClock(t *testing.T) {
 		}
 	}
 	const large = "SELECT repeat('a', $1)"
+	const byTheClock = large + " FROM cloud.version"
 	costs("a connection", 0, 0)
 	read(conn.QueryRow(t.Context(), large, size))
 	costs("the first question", 1, size)
@@ -85,8 +87,35 @@ func TestWhatAServiceAsksIsCountedApartFromWhatItAsksByTheClock(t *testing.T) {
 	_, err = hub.Known(t.Context())
 	must(err)
 	must(hub.Tell(t.Context(), cloud.Copy{Health: cloud.Health{Name: "satelle-server"}, ID: "one"}))
-	if got := asked.Take(); got != (cloudtest.Cost{Rounds: rounds, Looks: looks}) {
+	got := asked.Take()
+	if largest := got.LargestByTheClock; largest == 0 || largest >= size {
+		t.Errorf("the largest answer to a question of the clock has %d bytes", largest)
+	}
+	if got.LargestByTheClock = 0; got != (cloudtest.Cost{Rounds: rounds, Looks: looks}) {
 		t.Errorf("what is asked by the clock is counted as %+v", got)
+	}
+
+	_, err = server.Hosts(t.Context(), person.ID, "north")
+	must(err)
+	alone := asked.Take()
+	if _, _, _, err := server.Look(t.Context(), person.ID, store.Access{}, "form"); !errors.Is(err, cloud.ErrNotFound) {
+		t.Fatalf("a look at no factory gives %v", err)
+	}
+	_, err = server.Hosts(t.Context(), person.ID, "north")
+	must(err)
+	if got := asked.Take(); alone.Statements != 2 || got.Statements != 2 || got.Looks != 1 {
+		t.Errorf("the machines that a page asks for are counted as %+v, and after a look that failed as %+v", alone, got)
+	}
+
+	must(pgx.BeginFunc(t.Context(), conn, func(tx pgx.Tx) error {
+		read(tx.QueryRow(t.Context(), byTheClock, size))
+		read(tx.QueryRow(t.Context(), large, size))
+		return nil
+	}))
+	costs("a transaction that asks more than the clock does", 4, 2*size)
+	read(conn.QueryRow(t.Context(), byTheClock, size))
+	if got := asked.Take(); got.Statements != 0 || got.LargestByTheClock < size {
+		t.Errorf("a large answer to a question of the clock is counted as %+v", got)
 	}
 	read(conn.QueryRow(t.Context(), large, size))
 	costs("a question after them", 1, size)

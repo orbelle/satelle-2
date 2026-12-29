@@ -31,7 +31,8 @@ var (
 		{"an open story", "/f/trial/stories/" + changedStory, []string{"The title of a story", `<tr id="e`},
 			opening{figure{18, 27}, figure{3_691_763, 5_500_000}}, opening{figure{18, 27}, figure{93_889, 150_000}}, figure{60_687, 90_000}},
 	}
-	oneChange = figure{537_092, 800_000}
+	oneChange  = figure{546_843, 800_000}
+	byTheClock = figure{3_928, 6_000}
 )
 
 func TestASignedInPersonOpensTheMainPagesOfALargeFactoryWithinTheirLimits(t *testing.T) {
@@ -93,19 +94,18 @@ func TestASignedInPersonOpensTheMainPagesOfALargeFactoryWithinTheirLimits(t *tes
 	story := mainPages[len(mainPages)-1]
 	quiet()
 	cloudtest.Change(t, direct, changedStory, "mood:changed")
-	most := oneChange
-	w.await("the page of the story shows the change", func() bool {
-		body := opens(story.path)
-		if strings.Contains(body, "mood:changed") {
-			return true
+	last := cloudtest.Cost{}
+	w.await("satelle-server has worked the change in", func() bool {
+		seen := asked.Seen()
+		if seen.Statements != last.Statements {
+			last = seen
 		}
-		if !behind(body) {
-			t.Fatalf("the page does not say that it is behind, and does not show the change:\n%s", body)
-		}
-		most.limit += story.again.bytes.limit
-		return false
+		return last.Statements != 0 && seen.Rounds >= last.Rounds+2
 	})
-	within("one change, bytes from the database", asked.Take().Bytes, most)
+	if body := opens(story.path); behind(body) || !strings.Contains(body, "mood:changed") {
+		t.Fatalf("the page does not show the change:\n%s", body)
+	}
+	within("one change, bytes from the database", asked.Take().Bytes, oneChange)
 
 	quiet()
 	w.await("satelle-server looked again by the clock, with no page opened", func() bool {
@@ -115,4 +115,5 @@ func TestASignedInPersonOpensTheMainPagesOfALargeFactoryWithinTheirLimits(t *tes
 	if seen := asked.Seen(); seen.Statements != 0 || seen.Bytes != 0 {
 		t.Errorf("with no page opened %+v is counted", seen)
 	}
+	within("the largest answer to a question of the clock, in bytes", asked.Seen().LargestByTheClock, byTheClock)
 }
