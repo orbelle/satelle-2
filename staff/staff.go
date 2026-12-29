@@ -47,6 +47,7 @@ type Member struct {
 	Name    string
 	Role    string
 	Service bool `json:",omitempty"`
+	Reader  bool `json:",omitempty"`
 }
 
 type Staff struct {
@@ -63,6 +64,7 @@ type Membership struct {
 	Was     string `json:",omitempty"`
 	Maker   string `json:",omitempty"`
 	Service bool   `json:",omitempty"`
+	Reader  bool   `json:",omitempty"`
 }
 
 func (s Staff) member(name string) (Member, bool) {
@@ -161,6 +163,8 @@ func (s Staff) Managed() bool {
 func (s Staff) May(name, right string) bool {
 	m, _ := s.member(name)
 	switch {
+	case m.Reader:
+		return Gives([]string{See}, right)
 	case s.onlyAsks(m):
 		return right == Ask || right == Follow
 	case len(s.Roles) == 0:
@@ -195,6 +199,8 @@ func (s Staff) Lacks(name, right string) string {
 	roles := s.judged(name)
 	m, _ := s.member(name)
 	switch {
+	case m.Reader:
+		return "is a reader, which only sees the factory and changes nothing"
 	case s.onlyAsks(m):
 		return "is a service, which may only raise requests and read what became of its own"
 	case len(roles) == 0:

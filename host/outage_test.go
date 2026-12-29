@@ -446,8 +446,9 @@ func TestStatusKnowsSinceWhenTheServerIsAwayAndHowManyEventsWait(t *testing.T) {
 	if now, err := a.Status(t.Context()); err != nil || now.Joined.Away != nil || now.Joined.Until == nil {
 		t.Fatalf("AC5: a server that answers: %+v %v", now.Joined, err)
 	}
-	began := time.Now()
+	began := a.role.heard()
 	a.cutOff()
+	a.leadsForAnHour()
 	a.raise("sto_1")
 	a.until("it works while its time runs", func() bool { return a.ended("sto_1") })
 	now, err := a.Status(t.Context())

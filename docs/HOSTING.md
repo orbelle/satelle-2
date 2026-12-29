@@ -155,7 +155,11 @@ with each release, after the server.
   numbers of the menu and the list of factories. It is derived from the ledger, so it needs no backup.
 - `satelle-server` brings the state forward by itself, within about a second of a new event, also for a factory that nobody
   opens, and before it shows a page of that factory. Each event is worked in once, by one copy for all. For a page a copy
-  reads what the page shows, and it holds nothing of the factory afterwards.
+  reads what the page shows.
+- Of each factory and form of the state a copy keeps in memory the open stories as it last read them. At each read the
+  database compares their versions and sends only the stories that changed. A story goes from memory when it is no longer
+  held, and all of a form go when the state of the new form is made. What is kept takes at most 128 MiB in a process. Above
+  that the factory that was used longest ago goes first, and is read in full the next time. Nothing is lost at a restart.
 - What the page Active and the menu show is stored ready to read: the numbers of the menu in the column `menu` of
   `cloud.states`, the rows of Active and the tags in `cloud.state_rows`, and the lines of the acts that somebody sent in
   `cloud.state_lines`. What differs between people, such as the limits that somebody has cleared, is applied when the page is

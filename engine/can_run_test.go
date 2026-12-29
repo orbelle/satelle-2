@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -80,30 +81,53 @@ func TestAWorkflowCanStandInSeveralRoles(t *testing.T) {
 	}
 	applied, _ := newWorld(t, set).fold()
 	for workflow, want := range map[string][]string{"small": {"scribe", "smith"}, "gone": nil} {
-		if got, byWorkflow := applied.RolesWith(workflow); !byWorkflow || !slices.Equal(got, want) {
+		if got, _, byWorkflow := applied.RolesWith(workflow, ""); !byWorkflow || !slices.Equal(got, want) {
 			t.Errorf("workflow %s is in the roles %q, and not %q: %v", workflow, got, want, byWorkflow)
+		}
+	}
+}
+
+func TestARoleCanListAGateBesideWorkflows(t *testing.T) {
+	t.Parallel()
+	text := strings.Replace(roleFlow, "[\"other\", \"own\"]", "[\"small\", \"own\"]", 1)
+	text = strings.Replace(text, "[gates.other]", "[gates.small]", 1)
+	set := withRoles(t, "gates", text+"[can_run.roles]\nsmith = [\"small\"]\ntester = [{ gate = \"small\" }, { gate = \"own\" }]\n")
+	if notes, err := Check(set); err != nil || len(notes) != 0 {
+		t.Fatalf("check says %v, with the notes %q", err, notes)
+	}
+	applied, _ := newWorld(t, set).fold()
+	for gate, want := range map[string][2]string{"": {"smith", "workflow small"}, "plain": {"smith", "workflow small"}, "small": {"tester", "gate small"}, "own": {"tester", "gate own"}} {
+		if roles, of, _ := applied.RolesWith("small", gate); !slices.Equal(roles, want[:1]) || of != want[1] {
+			t.Errorf("gate %q goes to the roles %q for %s, and not to %q", gate, roles, of, want)
 		}
 	}
 }
 
 func TestCheckRefusesRolesThatDoNotFitTheWorkflows(t *testing.T) {
 	t.Parallel()
-	const unlisted = ", which is not in the list can_run.roles of the workflows"
+	const (
+		unlisted = ", which is not in the list can_run.roles of the workflows"
+		notAList = "can_run.roles.smith is not a list of workflows and gates, where a gate is written { gate = \"NAME\" }"
+	)
 	for name, c := range map[string]struct {
 		text     string
 		machines map[string][]string
 		want     string
 	}{
-		"a workflow that is not there": {roleFlow + roleTable + "judge = [\"smal\"]\n", nil, "can_run: role judge lists workflow \"smal\", which is not there"},
-		"a workflow in no role":        {roleFlow + "[can_run.roles]\nsmith = []\n", nil, "workflow small is in no role of can_run.roles"},
-		"a machine":                    {roleFlow + roleTable, map[string][]string{"nut": {"smith", "smth"}}, "machines.nut.can_run names \"smth\"" + unlisted},
-		"a machine and no table":       {roleFlow, map[string][]string{"nut": {"smith"}}, "machines.nut.can_run names \"smith\"" + unlisted},
-		"the one that hands work out":  {roleFlow, map[string][]string{"nut": {Orchestrator}}, "machines.nut.can_run names \"orchestrator\"" + unlisted},
-		"no roles":                     {roleFlow + "[can_run]\n", nil, "can_run: roles names no role\nworkflow small is in no role of can_run.roles"},
-		"a role without a name":        {roleFlow + roleTable + "\"\" = []\n", nil, "can_run: roles names \"\", and a role is one word without a comma"},
-		"a role with a comma":          {roleFlow + roleTable + "\"a,b\" = []\n", nil, "can_run: roles names \"a,b\", and a role is one word without a comma"},
-		"no role":                      {roleFlow + "[can_run.roles]\n", nil, "can_run: roles names no role\nworkflow small is in no role of can_run.roles"},
-		"a role of two words":          {roleFlow + roleTable + "\"a b\" = []\n", nil, "can_run: roles names \"a b\", and a role is one word without a comma"},
+		"a workflow that is not there":          {roleFlow + roleTable + "judge = [\"smal\"]\n", nil, "can_run: role judge lists workflow \"smal\", which is not there"},
+		"a workflow in no role":                 {roleFlow + "[can_run.roles]\nsmith = []\n", nil, "workflow small is in no role of can_run.roles"},
+		"a gate that is not there":              {roleFlow + roleTable + "judge = [{ gate = \"small\" }]\n", nil, "can_run: role judge lists gate \"small\", which is not there"},
+		"a workflow with only a gate in a role": {roleFlow + "[can_run.roles]\nsmith = [{ gate = \"own\" }]\n", nil, "workflow small is in no role of can_run.roles"},
+		"a gate before the push": {strings.Replace(roleFlow, "needs = [\"plain\"]\n", "before_push = [\"plain\"]\n", 1) + roleTable + "judge = [{ gate = \"plain\" }]\n", nil,
+			"can_run: role judge lists gate plain, which is in before_push of step first of workflow small, and that runs where the step runs"},
+		"a machine":                   {roleFlow + roleTable, map[string][]string{"nut": {"smith", "smth"}}, "machines.nut.can_run names \"smth\"" + unlisted},
+		"a machine and no table":      {roleFlow, map[string][]string{"nut": {"smith"}}, "machines.nut.can_run names \"smith\"" + unlisted},
+		"the one that hands work out": {roleFlow, map[string][]string{"nut": {Orchestrator}}, "machines.nut.can_run names \"orchestrator\"" + unlisted},
+		"no roles":                    {roleFlow + "[can_run]\n", nil, "can_run: roles names no role\nworkflow small is in no role of can_run.roles"},
+		"a role without a name":       {roleFlow + roleTable + "\"\" = []\n", nil, "can_run: roles names \"\", and a role is one word without a comma"},
+		"a role with a comma":         {roleFlow + roleTable + "\"a,b\" = []\n", nil, "can_run: roles names \"a,b\", and a role is one word without a comma"},
+		"no role":                     {roleFlow + "[can_run.roles]\n", nil, "can_run: roles names no role\nworkflow small is in no role of can_run.roles"},
+		"a role of two words":         {roleFlow + roleTable + "\"a b\" = []\n", nil, "can_run: roles names \"a b\", and a role is one word without a comma"},
 	} {
 		set := withRoles(t, "", c.text)
 		set.MachinesRun = c.machines
@@ -112,13 +136,23 @@ func TestCheckRefusesRolesThatDoNotFitTheWorkflows(t *testing.T) {
 		}
 	}
 	for roles, want := range map[string]string{
-		"roles = \"smith\"":               "can_run.roles is not a table that gives each role its workflows",
-		"roles = {smith = \"small\"}":     "can_run.roles.smith is not a list of workflows",
-		"roles = {smith = [[\"small\"]]}": "can_run.roles.smith is not a list of workflows",
+		"roles = \"smith\"":                                          "can_run.roles is not a table that gives each role its workflows",
+		"roles = {smith = \"small\"}":                                notAList,
+		"roles = {smith = [[\"small\"]]}":                            notAList,
+		"roles = {smith = [{gate = 1}]}":                             notAList,
+		"roles = {smith = [{gate = \"\"}]}":                          notAList,
+		"roles = {smith = [{step = \"first\"}]}":                     notAList,
+		"roles = {smith = [{gate = \"own\", workflow = \"small\"}]}": notAList,
 	} {
 		if _, err := Load(rolesIn(t, roleFlow+"[can_run]\n"+roles+"\n")); err == nil || err.Error() != "small.toml: "+want {
 			t.Errorf("%s: %v, and not %q", roles, err, want)
 		}
+	}
+	looked := loaded(t, lookedAt(t))
+	looked.CanRun = &CanRun{Roles: []string{"smith"}, Workflows: map[string][]string{"smith": slices.Sorted(maps.Keys(looked.Workflows))}, Gates: map[string][]string{"smith": {"still-wanted"}}}
+	const looks = "can_run: role smith lists gate still-wanted, which is the gate of look of workflow delivery, and only the prime does that"
+	if _, err := Check(looked); err == nil || err.Error() != looks {
+		t.Errorf("the gate of look: %v, and not %q", err, looks)
 	}
 	dir := rolesIn(t, roleFlow+roleTable)
 	if err := os.WriteFile(filepath.Join(dir, "twice.toml"), []byte(roleTable), 0o644); err != nil {

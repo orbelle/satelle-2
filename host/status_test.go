@@ -195,14 +195,15 @@ func TestStatusNamesTheRolesThatHaveTheWorkflowOfWaitingWork(t *testing.T) {
 	t.Parallel()
 	w := newSmall(t)
 	const last = "pass = \"last\"\n[steps.last]\nend = true\n"
-	const table = "[can_run.roles]\norchestrator = []\njudge = [\"tidy\"]\nscribe = [\"small\", \"asked\", \"gated\", \"tidy\"]\nsmith = [\"small\", \"asked\", \"gated\"%s]\n[gates.one]\ncommand = \"small\"\n[gates.asked]\nask = \"small\"\nanswer = \"small\"\n" + onlyRule
+	const table = "[can_run.roles]\norchestrator = []\njudge = [\"tidy\"]\nprover = [{ gate = \"proof\" }]\nscribe = [\"small\", \"asked\", \"gated\", \"proven\", \"tidy\"]\nsmith = [\"small\", \"asked\", \"gated\", \"proven\"%s]\ntester = [{ gate = \"proof\" }]\n[gates.proof]\ncommand = \"small\"\n[gates.one]\ncommand = \"small\"\n[gates.asked]\nask = \"small\"\nanswer = \"small\"\n" + onlyRule
 	w.put(map[string]string{
-		machinesFile:           "max_stories = 9\n",
-		"workflows/gated.toml": "name = \"gated\"\nstart = \"first\"\n[steps.first]\ngates = [\"one\"]\n" + last,
-		"workflows/asked.toml": "name = \"asked\"\nstart = \"first\"\n[steps.first]\ngates = [\"asked\"]\n" + last,
-		"workflows/left.toml":  "name = \"left\"\nstart = \"first\"\n[steps.first]\ncommand = \"small\"\n" + last,
-		"workflows/tidy.toml":  strings.Replace(tidy, "command = \"tidy\"", "command = \"small\"", 1) + "on = \"machine\"\n",
-		"workflows/rules.toml": fmt.Sprintf(table, ", \"left\"")})
+		machinesFile:            "max_stories = 9\n",
+		"workflows/gated.toml":  "name = \"gated\"\nstart = \"first\"\n[steps.first]\ngates = [\"one\"]\n" + last,
+		"workflows/proven.toml": "name = \"proven\"\nstart = \"first\"\n[steps.first]\ngates = [\"proof\"]\n" + last,
+		"workflows/asked.toml":  "name = \"asked\"\nstart = \"first\"\n[steps.first]\ngates = [\"asked\"]\n" + last,
+		"workflows/left.toml":   "name = \"left\"\nstart = \"first\"\n[steps.first]\ncommand = \"small\"\n" + last,
+		"workflows/tidy.toml":   strings.Replace(tidy, "command = \"tidy\"", "command = \"small\"", 1) + "on = \"machine\"\n",
+		"workflows/rules.toml":  fmt.Sprintf(table, ", \"left\"")})
 	raised := func(id, workflow string) {
 		t.Helper()
 		must(t, w.Book.Create(id, engine.Created{Title: id, Repository: "child", Workflow: workflow}, ann))
@@ -216,6 +217,7 @@ func TestStatusNamesTheRolesThatHaveTheWorkflowOfWaitingWork(t *testing.T) {
 	raised("sto_step", "small")
 	raised("sto_gate", "gated")
 	raised("sto_asked", "asked")
+	raised("sto_proof", "proven")
 	must(t, w.Book.Create("sto_bare", engine.Created{Title: "no repository", Workflow: "small"}, ann))
 	ask := w.begin("sto_asked", worker)
 	must(t, w.Book.Finish(ask.Answer(engine.Passed, ""), satelle))
@@ -226,6 +228,7 @@ func TestStatusNamesTheRolesThatHaveTheWorkflowOfWaitingWork(t *testing.T) {
 		must(t, err)
 		const both = "waits for a machine that can run scribe or smith: "
 		want := map[string]string{"sto_step": both + "the work of the step", "sto_gate": both + "gate one",
+			"sto_proof": "waits for a machine that can run prover or tester: gate proof",
 			"sto_asked": "gate asked waits for an answer from outside, and nobody looks for it: " + both + "gate asked",
 			"sto_left":  "waits for a machine without roles, because no role lists workflow left: the work of the step"}
 		for _, l := range s.Waits {

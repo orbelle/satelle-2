@@ -38,6 +38,7 @@ type role struct {
 	hosts   []cloud.Host
 	drains  bool
 	led     time.Time
+	follows time.Time
 	loops   atomic.Bool
 }
 
@@ -132,6 +133,18 @@ func (r *role) draining() bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.drains
+}
+
+func (r *role) followed(at time.Time) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.follows = at
+}
+
+func (r *role) current() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return before(r.follows.Add(silence))
 }
 
 func (r *role) leaves() bool {
@@ -269,7 +282,7 @@ func (s *shift) turn(ctx context.Context) {
 }
 
 func Says() cloud.Beat {
-	return cloud.Beat{Acts: true, Clients: true, Members: true, Services: true, Questions: true, Mail: true, Letters: true, Duties: true, Slack: true, GitHub: true, Machines: true, Issues: true, Keys: true, Attachments: true, AnswerAttachments: true, Commands: true}
+	return cloud.Beat{Acts: true, Clients: true, Members: true, Services: true, Readers: true, Questions: true, Mail: true, Letters: true, Duties: true, Slack: true, GitHub: true, Machines: true, Issues: true, Keys: true, Attachments: true, AnswerAttachments: true, Commands: true}
 }
 
 func Rests(left time.Duration, busy bool) time.Duration {
@@ -294,7 +307,7 @@ func (s *shift) take(ctx context.Context) error {
 			return err
 		}
 		machine, _ := os.Hostname()
-		return errors.Join(f.noteAgents(ctx, []cloud.Host{{Machine: machine, This: true}}, false), f.noteTroubles(ctx, []cloud.Host{{Machine: machine, This: true}}), f.takeSettings(ctx), f.notePace(ctx))
+		return errors.Join(f.noteAgents(ctx, []cloud.Host{{Machine: machine, This: true}}, false), f.noteLimits(ctx, []cloud.Host{{Machine: machine, This: true}}, time.Now()), f.noteTroubles(ctx, []cloud.Host{{Machine: machine, This: true}}), f.takeSettings(ctx), f.notePace(ctx))
 	}
 	s.next = time.Now().Add(again)
 	s.soon = s.next
@@ -350,7 +363,7 @@ func (s *shift) take(ctx context.Context) error {
 			f.role.set(false, false, term, time.Time{})
 			if lacks == nil {
 				s.begin(ctx)
-				err = errors.Join(err, f.noteAgents(ctx, j.Hosts, false), f.noteTroubles(ctx, j.Hosts), f.takeSettings(ctx), f.notePace(ctx))
+				err = errors.Join(err, f.noteAgents(ctx, j.Hosts, false), f.noteLimits(ctx, j.Hosts, time.Now()), f.noteTroubles(ctx, j.Hosts), f.takeSettings(ctx), f.notePace(ctx))
 			}
 		}
 		return fmt.Errorf("the hub does not say which machine is prime: %w", err)
@@ -488,7 +501,7 @@ func (s *shift) take(ctx context.Context) error {
 		if len(s.answers) != 0 {
 			f.share.hurry.Store(true)
 		}
-		return errors.Join(noted, taken, kept, fault, f.obey(ctx, n.Acts), f.noteRefusals(n.Hosts), f.noteAgents(ctx, n.Hosts, true), f.noteTroubles(ctx, n.Hosts), f.takeSettings(ctx), f.notePace(ctx))
+		return errors.Join(noted, taken, kept, fault, f.obey(ctx, n.Acts), f.noteRefusals(n.Hosts), f.noteAgents(ctx, n.Hosts, true), f.noteLimits(ctx, n.Hosts, time.Now()), f.noteTroubles(ctx, n.Hosts), f.takeSettings(ctx), f.notePace(ctx))
 	}
 	who := "no machine is prime now"
 	if named {
@@ -509,6 +522,7 @@ func (s *shift) take(ctx context.Context) error {
 		return nil
 	}
 	if err = f.follow(ctx, at, j, n.Head, false, halt); err == nil {
+		f.role.followed(asked)
 		err = f.recount(ctx)
 	}
 	err = errors.Join(err, f.take(s.ctx, n.Leases))

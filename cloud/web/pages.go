@@ -82,6 +82,11 @@ var templates = assets.Page("page", `{{define "turn"}}{{if .Open}}<a href="?#{{.
 {{if eq .Page "fault"}}<h1>That did not work</h1>
 <p>{{.Text}}</p>
 <p><a href="{{.Layout.Home}}">Home</a>{{if not .Session}} <a href="{{.SignIn}}">Sign in</a>{{end}}</p>
+{{else if eq .Page "key"}}<h1>Sign in with the key of a reader</h1>
+<p>A reader sees the pages of one factory for an hour, and changes nothing.</p>
+<form class="filters" method="post" action="{{.ReaderSignIn}}">
+<label>Key <input name="key" type="password" autocomplete="off" autofocus required></label>
+<button type="submit">Sign in</button></form>
 {{else if eq .Page "device"}}<h1>Confirm what a machine asks</h1>
 <form class="filters" method="post" action="{{.Device}}"><input type="hidden" name="form" value="{{.Form}}">
 <label>The code that the machine shows <input name="user_code" autocomplete="off" autofocus required></label>
@@ -193,6 +198,8 @@ func (w *web) layout(s *session, path string) assets.Layout {
 		l.Last = assets.Link{Href: signInPath, Label: "Sign in"}
 	} else {
 		l.Nav = append([]assets.Link{{Href: pages.Root, Label: "Factories"}}, l.Nav...)
+	}
+	if s != nil && !s.reader {
 		l.Account = &assets.Account{Name: s.Principal, Email: s.Email, Settings: settingsPath, Clients: clientsPath, SignOut: signOutPath, Form: s.form()}
 	}
 	for i, link := range l.Nav {

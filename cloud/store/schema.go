@@ -710,6 +710,13 @@ CREATE TABLE cloud.state_lines (
 );
 CREATE INDEX ON cloud.state_lines (factory, form) WHERE open;
 CREATE INDEX ON cloud.acts (factory, event);
+`}, {Lowest: 2, Rights: contentRights, Tables: `
+ALTER TABLE cloud.members ADD COLUMN reader boolean NOT NULL DEFAULT false;
+CREATE TABLE cloud.readings (
+	hash bytea PRIMARY KEY,
+	key bytea NOT NULL,
+	expires timestamptz NOT NULL
+);
 `}}
 
 //go:embed forms/*.json
