@@ -133,7 +133,7 @@ func (f *Factory) whereItRuns(rows []engine.Scheduled, applied engine.Applied, h
 		}
 	}
 	for i, r := range kept {
-		roles, byWorkflow := applied.RolesWith(r.Workflow)
+		roles, _, byWorkflow := applied.RolesWith(r.Workflow, "")
 		if !byWorkflow || r.On != engine.OnMachine || r.Running != nil {
 			continue
 		}

@@ -210,22 +210,37 @@ func canRun(roles any) (*CanRun, error) {
 		return nil, errors.New("can_run.roles is not a table that gives each role its workflows")
 	}
 	for _, role := range slices.Sorted(maps.Keys(table)) {
-		if c.Workflows[role], ok = namesIn(table[role]); !ok {
-			return nil, fmt.Errorf("can_run.roles.%s is not a list of workflows", role)
+		workflows, gates, ok := listOf(table[role])
+		if !ok {
+			return nil, fmt.Errorf("can_run.roles.%s is not a list of workflows and gates, where a gate is written { gate = \"NAME\" }", role)
 		}
-		c.Roles = append(c.Roles, role)
+		c.Roles, c.Workflows[role] = append(c.Roles, role), workflows
+		if len(gates) != 0 {
+			if c.Gates == nil {
+				c.Gates = map[string][]string{}
+			}
+			c.Gates[role] = gates
+		}
 	}
 	return c, nil
 }
 
-func namesIn(of any) (list []string, ok bool) {
+func listOf(of any) (workflows, gates []string, ok bool) {
 	entries, ok := of.([]any)
-	list = []string{}
+	workflows = []string{}
 	for _, e := range entries {
-		name, is := e.(string)
-		list, ok = append(list, name), ok && is
+		if name, is := e.(string); is {
+			workflows = append(workflows, name)
+			continue
+		}
+		table, _ := e.(map[string]any)
+		gate, _ := table["gate"].(string)
+		if gate == "" || len(table) != 1 {
+			return nil, nil, false
+		}
+		gates = append(gates, gate)
 	}
-	return list, ok
+	return workflows, gates, ok
 }
 
 func (f file) workflow() (Workflow, error) {
