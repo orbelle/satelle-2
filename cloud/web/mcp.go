@@ -173,7 +173,7 @@ func (t *toolbox) counted(next mcp.MethodHandler) mcp.MethodHandler {
 		ctx = context.WithValue(ctx, heldKey{}, &held)
 		defer func() {
 			if fault := recover(); fault != nil {
-				t.Log.Printf("%s failed: %v", mcpPath, fault)
+				t.Log.Printf("%s failed: %v", cloud.Own(mcpPath), fault)
 				result, err, outcome = refusal(errFailed), nil, outcomeFailed
 			}
 			name := "other"
@@ -268,7 +268,7 @@ func (t *toolbox) told(name string, err error) error {
 	if errors.As(err, &f) {
 		return f
 	}
-	t.Log.Printf("%s %s failed: %v", mcpPath, name, err)
+	t.Log.Printf("%s %s failed: %v", cloud.Own(mcpPath), cloud.Own(name), err)
 	return errFailed
 }
 

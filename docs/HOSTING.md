@@ -205,6 +205,29 @@ To update, do steps 1 and 2 again, take the old container away with `docker stop
   [keys for work without a confirmation](RUN.md#keys-for-work-without-a-confirmation): an older one does not note that
   it saw a machine of such a key, and does not refuse a key that has ended.
 
+## How the services do
+
+The account of `SATELLE_SERVER_OWNER_EMAIL`, and nobody else, reads at `/logz` of `satelle-server` how each
+running copy of `satelle-server` does, and of `satelle-hub` where it runs. **Settings** leads there for that account.
+Whoever is not signed in is led to the sign-in, and everybody else is refused. For each copy the page shows:
+
+- whether it answers, and when it was last heard.
+- what its `/healthz` says: name, version, commit, machine, and whether the database answers it.
+- its newest 500 log lines, each with its time, its program and its copy.
+- the figures that its `GET /metrics` gives. Port 9091 stays private: the page needs no way to it.
+
+What stands behind it:
+
+- Each copy stores this in the database at least every 15 seconds, and a new log line within about a second. No
+  machine keeps it. The metrics count this as the route `tell`.
+- A copy that was not heard for a minute is shown as not answering, with what it last said. It leaves
+  the page 7 days after it was last heard. Until then a copy that was stopped or replaced on purpose is shown too.
+- A log line on the page holds no text that could be a secret or the words of a customer: of an error it
+  shows only its kind, such as the `SQLSTATE` of the database, and other texts are `(left out)`. The full text is in the
+  logs of the provider, which are the standard error of the program.
+- When `satelle-server` or the database does not answer, neither does the page, and the logs of the provider are the
+  way. They also have the last words of a program that did not start or that crashed.
+
 ## The public pages
 
 `satelle-server` shows `/`, `/install`, `/docs` and `/blog` to everybody, and `/about` leads
@@ -414,7 +437,7 @@ stops.
   | `mcp` | AI clients: `/mcp`, `/oauth/` and `/.well-known/oauth-*` |
   | `public` | the public pages, `/robots.txt`, `/sitemap.xml` and `/blog/feed.xml`, and `/about` |
   | `slack` | `/slack/events`, `/slack/connected`, and the task `carry` that works off what came and what is to be posted |
-  | `service` | `/healthz`, `/hooks/resend`, `/hooks/github`, and an address that does not exist |
+  | `service` | `/healthz`, `/hooks/resend`, `/hooks/github`, an address that does not exist, and the task `tell` with which a copy stores [how it does](#how-the-services-do) |
 
 - On `SIGINT` or `SIGTERM` the server takes no new request and lets those
   in flight finish for `--drain` (25 seconds unless given). Give the machine longer than that

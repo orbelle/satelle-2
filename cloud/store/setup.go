@@ -9,7 +9,6 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"log"
 	"regexp"
 	"slices"
 	"strings"
@@ -18,6 +17,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/orbelle/satelle/v2/cloud"
 )
 
 type Setup struct {
@@ -50,7 +51,7 @@ const (
 	breath = 500 * time.Millisecond
 )
 
-func (v Versions) SetUp(ctx context.Context, s Setup, tracer pgx.QueryTracer, log *log.Logger) (*pgxpool.Pool, error) {
+func (v Versions) SetUp(ctx context.Context, s Setup, tracer pgx.QueryTracer, log cloud.Log) (*pgxpool.Pool, error) {
 	began, at := time.Now(), reached
 	var before, after int
 	pool, err := connect(ctx, s.Address, tracer)
@@ -283,7 +284,7 @@ func (v Versions) migrate(ctx context.Context, tx pgx.Tx, until time.Time) (befo
 	return before, len(v), err
 }
 
-func (s Setup) hub(ctx context.Context, tx pgx.Tx, rights []string, log *log.Logger) error {
+func (s Setup) hub(ctx context.Context, tx pgx.Tx, rights []string, log cloud.Log) error {
 	var same, there, may bool
 	if s.HubLogin == "" {
 		return nil

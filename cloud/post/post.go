@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"log"
 	"net/http"
 	"net/mail"
 	"regexp"
@@ -13,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/store"
 )
 
@@ -45,11 +45,11 @@ type Office struct {
 	links  *regexp.Regexp
 	resend resend
 	store  *store.Server
-	log    *log.Logger
+	log    cloud.Log
 	turns  chan struct{}
 }
 
-func New(s Settings, held *store.Server, log *log.Logger) (*Office, error) {
+func New(s Settings, held *store.Server, log cloud.Log) (*Office, error) {
 	key, err := keyOf(s.Secret)
 	if err != nil {
 		return nil, err

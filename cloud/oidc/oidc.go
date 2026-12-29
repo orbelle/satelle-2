@@ -12,13 +12,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"math/big"
 	"net/http"
 	"net/url"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/orbelle/satelle/v2/cloud"
 )
 
 type Provider struct {
@@ -80,7 +81,7 @@ type RP struct {
 	Issuer, ClientID, ClientSecret string
 	HTTP                           *http.Client
 	Now                            func() time.Time
-	Log                            *log.Logger
+	Log                            cloud.Log
 
 	mu       sync.Mutex
 	provider *Provider

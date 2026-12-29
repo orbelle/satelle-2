@@ -142,7 +142,7 @@ func (d Database) Setup(owner Person) store.Setup {
 		Owner: store.Owner{Namespace: "stand-in", Email: owner.Email, Principal: owner.Principal}}
 }
 
-func (d Database) Open(t testing.TB, owner Person, log *log.Logger) *store.Server {
+func (d Database) Open(t testing.TB, owner Person, log cloud.Log) *store.Server {
 	t.Helper()
 	return opened(t, d.Setup(owner), nil, log)
 }
