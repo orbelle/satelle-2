@@ -120,6 +120,7 @@ func (p page) row(key, path, name string) row {
 func badge(tone, text string) cell { return cell{Badge: &chip{Class: tone, Text: text}} }
 
 func (p page) Held(lines []line) table {
+	p = p.lives()
 	var all []placed
 	for _, l := range lines {
 		e, _ := p.entry(queueKey(l.Queue))

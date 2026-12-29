@@ -128,7 +128,7 @@ func (a Applied) StandsIn(state State, item, session string) (agent string, stan
 }
 
 func (v view) orchestrator() string {
-	if !v.step.Orchestrates || v.it.Trial != nil {
+	if !v.step.Orchestrates || v.it.Trial != nil || v.falls() {
 		return ""
 	}
 	for _, id := range v.state.Live {
@@ -628,6 +628,11 @@ func (f *folder) orchestrates(e ledger.Event) error {
 		session = it.Open[""].Session
 		f.found(it.Run, at, e.Subject, strconv.FormatUint(e.Sequence, 10))
 	}
+	var on []string
+	for _, c := range f.state.Orchestrating {
+		on = append(on, c.Item, c.Task)
+	}
+	f.meets(on...)
 	begun := slices.DeleteFunc(slices.Clone(f.state.Orchestrating), func(c Begun) bool {
 		again := slices.ContainsFunc(how.Begun, func(o Begun) bool { return o.What == c.What })
 		return c.Task == how.Task && (again || slices.Contains(left, c.What)) || !f.open(c)

@@ -474,6 +474,7 @@ func resting(troubles []Trouble) (items []string) {
 
 func (f *folder) restsNow(was []Trouble, at time.Time) {
 	before, now := resting(was), resting(f.state.Troubles)
+	f.meets(slices.Concat(before, now)...)
 	for _, id := range before {
 		if !slices.Contains(now, id) {
 			f.rests(id, false, at)

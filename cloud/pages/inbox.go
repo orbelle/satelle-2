@@ -58,10 +58,7 @@ func (k *kept) done(it *engine.Item) string {
 	return fmt.Sprintf("%d of %d done", n, len(it.Stories))
 }
 
-func from(it *engine.Item) string {
-	origin := it.Source(cloud.Means)
-	return strings.Join(strings.Fields(origin.Source+" "+origin.Name+" "+origin.Link), " ")
-}
+func from(it *engine.Item) string { return store.Source(it) }
 
 func (k *kept) class(it *engine.Item) string {
 	in := k.applied.Inbox()

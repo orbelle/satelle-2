@@ -1,9 +1,10 @@
 # Live rows: how the pages will read a factory
 
-This page is a plan. No released program does yet what it says. [HOSTING.md](HOSTING.md) says what runs today, and each
-step below changes that page when it lands.
+This page is a plan, and its first step is done: the list of stories reads live rows. [The steps](#the-steps) say what is there
+and what is still to come. [HOSTING.md](HOSTING.md#the-live-rows) says what runs today, and each step changes that page when it
+lands.
 
-Today `satelle-server` keeps a second picture of each factory in `cloud.states` and `cloud.state_*`, in bytes that only a
+For all other pages `satelle-server` still keeps a second picture of each factory in `cloud.states` and `cloud.state_*`, in bytes that only a
 program with the same Go types can read. A loop writes it after the event is stored, and a changed Go type makes it again
 from the first event. The plan replaces it:
 
@@ -12,13 +13,14 @@ from the first event. The plan replaces it:
 - **They are written in the transaction that stores the event**, by the program that stores it, and only those that the event touches.
 - **No release makes them again.** A replay of the whole ledger is a repair that a person starts.
 
-The figures below come from [the measurement](#the-measurement), unless they are said to be from elsewhere. Where nothing
-was measured, the page says so.
+The figures below come from [the measurement](#the-measurement): those of the program that writes the rows, where the page says so,
+and else those of the trial from which this design came. Where nothing was measured, the page says so.
 
 ## The tables
 
-All are in the schema `cloud`, and every key begins with `factory`. None has a `form`. The measurement makes the same tables
-in a schema `trial`, and the first step brings them into the schema of the server.
+All are in the schema `cloud`, and every key begins with `factory`. None has a `form`. `cloud.live`, `cloud.live_items`,
+`cloud.live_revisions`, `cloud.live_schedules` and `cloud.live_sets` are there. The other tables, and the columns and indexes that no page
+reads yet, come with the step whose page reads them, as [the steps](#the-steps) say.
 
 These names of groups of events are used below:
 
@@ -50,6 +52,7 @@ One row for a factory. Key: `factory`. No other index. Its pages are filled to h
 | `worked`, `crowd` | bigint | every event that has a time: two running sums, see [the rules that look past the item](#the-rules-that-look-past-the-item) |
 | `state` | jsonb | by key: `Limits` `engine.limited`; `Pace` `parallel.changed`; `Line` `line.ordered`; `Moved` carries, and steps at a step where stories are set aside; `Finished` `engine.moved`; `Questions` born from a question of a service; `Asks` `question.*`; `Orchestrating`, `Orchestrated` `orchestrator.*` and the events of the agent that acts; `Removed` `host.removed`; `Running` `running.*`; `Members`, `Out` `member.*`; `Landings` `engine.moved`, `engine.ended`; `Until`, the latest time seen, every event that raises it |
 | `filled` | timestamptz | no event: the filler, once the factory has all its rows |
+| `filling` | timestamptz | no event: the filler, with each part, and empty once it is done |
 | `written_by` | integer | every event: the version of the schema that the program knows |
 | `stopped`, `fault`, `program` | bigint, text, text | an event about no item that cannot be worked in, and the event that mends it |
 
@@ -63,7 +66,7 @@ One row for a story or task. Key: `(factory, id)`. Filled to 70 percent.
 | `open` | boolean | steps, calls: it is not ended, or something of it is still open |
 | `asks` | boolean | calls: it has an open action |
 | `ended`, `finished`, `closed` | boolean, boolean, bigint | steps: whether it ended, whether by passing, and the event that ended it |
-| `step`, `entered` | text, timestamptz | steps; `entered` also `engine.resumed`, `trouble.*` and each event of an item that rests, which take out the time in which nobody could work on it |
+| `stands`, `entered` | text, timestamptz | steps: the step it is at; `entered` also `engine.resumed`, `trouble.*` and each event of an item that rests, which take out the time in which nobody could work on it |
 | `flow`, `version` | text | steps |
 | `category`, `tags`, `title` | text, text[], text | worded; `tags` also `engine.tagged`, `title` also `engine.finished` with a wording |
 | `repository` | text | born, `engine.reworded` |
@@ -78,7 +81,7 @@ One row for a story or task. Key: `(factory, id)`. Filled to 70 percent.
 | `breached` | boolean | of an item |
 | `talks` | boolean | `message.*` |
 | `writers` | text[] | born, `story.contributor-added`, `story.contributor-removed` |
-| `words` | text | worded, `engine.tagged`, `engine.finished` with a wording: what the search looks in |
+| `words` | text | worded, `engine.finished` with a wording: the id, the title and the text in lower case. What the search finds by a step, a category or a tag it takes from their columns, so a move does not write the text again |
 | `state` | jsonb | of an item, and each event that touches it as above: what the rules need and no column has, such as open attempts, the results of the gates, the open action, a pause, how often a step was tried |
 | `trail` | jsonb | of an item: what the check of the rules for a story needs. It names revisions by their event |
 | `event`, `written_by` | bigint, integer | every event that writes the row |
@@ -86,7 +89,8 @@ One row for a story or task. Key: `(factory, id)`. Filled to 70 percent.
 
 Indexes, all beginning with `factory`: `place` (unique); a partial one of the open items; a partial one of those with an open
 action; `closed` and `entered` of the ended ones; `(flow, place)`; `(schedule, place)` and `(alert, place)` where there is
-one; and two GIN indexes on `people` and on `tags`.
+one; and two GIN indexes on `people` and on `tags`. Those of the place, of the open, of the asking and of the ended ones by
+`entered` are there, and one of the stopped ones. The columns `trail`, `breached` and `talks` are not there yet.
 
 ### The other tables
 
@@ -99,7 +103,7 @@ one; and two GIN indexes on `people` and on `tags`.
 | `cloud.live_schedules` `(factory, name)` | `state` jsonb; `event` bigint | `schedule.*`, `engine.applied`, and born and steps of a run | none |
 | `cloud.live_troubles` `(factory, id)` | `kind` text; `since`, `ended` timestamptz; `items` text[]; `turns`, `state` jsonb | `trouble.raised` all; `trouble.ended` and `trouble.resolved` `ended`; every `trouble.*` `turns`, and `kind`, `items` and `state` when they change; an event that hands a waiting question on, `state` | `(factory, ended)` |
 | `cloud.live_strays` `(factory, event)` | `reached` timestamptz; `said` boolean; `explained` text | `branch.past` the row; `branch.seen` `said`; `branch.explained` `explained` | `(factory, reached)` |
-| `cloud.live_sets` `(factory, version)` | `event` bigint; `source`, `commit` text | `engine.applied`, `engine.tried`. A row never changes. The workflows are in the event | none |
+| `cloud.live_sets` `(factory, version)` | `event` bigint; `source` text; `looks` jsonb, the chain of steps of each workflow, as a list draws it | `engine.applied`, `engine.tried`. The workflows are in the event | none |
 | `cloud.live_sections` `(factory, section)` | `version`, `event` bigint; `at` timestamptz | every event that changes what the section shows, see [How a change is seen](#how-a-change-is-seen) | none |
 
 Three things came out of the measurement, and not out of the request:
@@ -107,7 +111,7 @@ Three things came out of the measurement, and not out of the request:
 - **A revision is held once.** Today each result of a gate repeats the revision with its paths and patches. With them, the
   trail of an open story of the real ledger took 180 KB in the mean, as the measurement writes it.
 - **Each schedule has a row.** Together they had 144 KB, and in one value a change to one would write them all. While both
-  were otherwise, an event added 6.9 ms at the median and 27 ms at the 95th percentile. Now it adds 3.1 and 8.1 ms. The
+  were otherwise, an event added 6.9 ms at the median and 27 ms at the 95th percentile, and then 3.1 and 8.1 ms. The
   figures of before are from an earlier form of the measurement, which was not kept.
 - **`event` is in the key of a revision**, because an id is not enough: in the real ledger 48 revisions came
   with an id that their story already had, and with another base or other paths.
@@ -139,7 +143,6 @@ Three things came out of the measurement, and not out of the request:
 | `stays`, `stood`, `visited` | `live_steps` |
 | `checked` | `live_checks.at` |
 | `seq` | `live_items.closed` |
-| `stands` | `live_items.step` |
 | all others | `live_items`, the same names |
 
 The other tables:
@@ -165,24 +168,22 @@ Two things are kept although the ledger has them:
 ## How an event reaches its rows
 
 `satelle-hub` stores the events of the machines, and `satelle-server` those of machines that were not told of a hub. Both do
-it through `add` in `cloud/store/hub.go`. One function that `add` calls writes the live rows, for both. The first step that
-builds it gives the login of the hub the rights on the live tables.
+it through `add` in `cloud/store/hub.go`. One function that `add` calls, in `cloud/store/live.go`, writes the live rows, for both. The
+login of the hub may read, add and change them.
 
 The function is Go and uses the rules in `engine`. In PL/pgSQL they would be there twice and could judge differently.
 `engine` imports nothing of `cloud`, so `cloud/store` can import it.
 
 All of this is under the lock of the factory that `begin` in `cloud/store/prime.go` takes today:
 
-1. With what `begin` reads, in the same round trip: the row of `live`; the items that the events name, with their current
-   revision and those that a person said yes to; and which items have an open action.
-2. If one of these refers to other items, their narrow columns: id, place, step, flow, version, category, tags, repository,
-   carrier, revision and times.
-3. The events are stored as today, and a savepoint is set.
-4. The rules run in the program.
-5. The rows that changed, `live_sections` and the sums in `live` are written in one batch, and the savepoint is released.
+1. The events are stored as before.
+2. In one round trip the row of `live` and the items that the events name are read, each with its revisions, and a savepoint is set.
+3. The rules run in the program. Where they ask for more, it is read then: the items that these refer to, those with an open action,
+   and for a gate for room or a look the open ones.
+4. The rows that changed and the sums in `live` are written in one batch. `live_sections` comes with its story.
 
-Several events in one transaction read and write each row once. In the busy hour an event read 12 rows at the median and
-155 at the 95th percentile, wrote one item, and needed 17 statements in all, at the 95th percentile 19.
+Several events in one transaction read and write each row once. In the busy hour an event needed 20 statements in all at the
+median, and 22 at the 95th percentile.
 
 ### The rules that look past the item
 
@@ -194,23 +195,23 @@ Several events in one transaction read and write each row once. In the busy hour
 | `restsNow` | lets items rest and go on with a trouble | the items of that trouble |
 | `under`, `posed`, and the answer to a message | find one item by its revision, by a mark or by a message | `live_items` by the key, after one look in `live_revisions`, `live.state` or `live_events` |
 
-`engine` needs changes for this: the two sums, and a way to give it rows and to get back what changed. They belong to
-sto_b42a3b3a.
+`engine/live.go` gives the rules their rows and says what changed. It names no table.
 
 ## How long the factory is locked
 
-The busiest hour of the real ledger had 1443 events, with 137 open items at the median. In milliseconds:
+The busiest hour of the real ledger had 1443 events, with 154 open items at its end. In milliseconds, by the program that writes the
+rows:
 
 | One event | Median | 95th percentile |
 |---|---|---|
-| from the lock to the end of the commit, the event alone | 0.73 | 4.10 |
-| the same with the live rows, without the rules | 3.75 | 8.78 |
-| the rules | 0.09 | 1.84 |
-| **longer in all** | **3.10** | **8.13** |
+| from the lock to the end of the commit, the event alone | 0.59 | 2.69 |
+| the same with its live rows and the rules | 5.05 | 13.45 |
+| **longer in all** | **4.41** | **10.55** |
 
-Other runs gave up to 3.28 and 8.53. The processor worked 5.7 ms more for an event, in the mean: 3.6 ms in the program with the
-rules, and 2.1 ms in Postgres. That is 8 seconds in the busiest hour. Today the same work takes 63 to 89 statements and about
-0.6 s in the database for an event, as measured on the running server on 2026-12-29, and comes after the event is stored.
+Two more runs gave 4.40 and 10.55, and 4.36 and 10.50. A run after the revisions came to be read with their item gave 3.82 and 9.43. The processor worked 5.7 ms more for an event, in the mean: 3.0 ms in the
+program with the rules, and 2.7 ms in Postgres. That is 8 seconds in the busiest hour. The loop that writes `cloud.states` took 63 to 89 statements and
+about 0.6 s in the database for an event, as measured on the running server on 2026-12-29, and still runs after the event is stored,
+until [the last page has moved](#the-steps).
 
 **The limit for each step after this one, by the same command, with a whole processor, on the events of the busiest hour:**
 
@@ -239,7 +240,11 @@ numbers of the menu and of the list of factories come from the same function.
 | stored with the event, on top of what it takes already | 17.2 and 24.8 ms | 35.6 and 46.8 ms |
 | processor for storing it, program and Postgres | 22.2 and 7.7 ms | 46.4 and 19.2 ms |
 
-A load depends on the number of open items and not on that of all stories: of 20,000 stories it read 106 rows.
+These are of the trial. A load depends on the number of open items and not on that of all stories: of 20,000 stories it read 106 rows.
+
+With the program, a load of the real ledger took 123 ms at the median and 129 ms at the 95th percentile, for 154 open items.
+Three quarters of what it read was the `state` of 138 ended stories to which open ones refer, and it needs only
+narrow columns of those. Reading them so is left to sto_63c8d65f, which has the menu of every page make this load.
 
 Reasons for the load:
 
@@ -272,20 +277,43 @@ A column goes in the way of [HOSTING.md](HOSTING.md): in a release after the one
 **The factories that are there.** A filler in `satelle-server` goes through them one by one, in the background:
 
 1. It reads the newest state that is made, in `cloud.states` and `cloud.state_*`, with its layout from `cloud.forms`, and
-   writes the live rows from it, item by item and the open ones first.
-2. The state does not say which event brought a revision. For that it reads the events of the item, by their numbers. It
-   runs no rule on them.
-3. It works in the events that came after that state, by their numbers.
-4. The last batch holds the lock of the factory, takes what is left and sets `filled`.
+   writes the live rows from it, item by item and the open ones first. Each part of at most 100 items is a short transaction of its
+   own, which reads the state and writes the rows over one connection. Between two parts it holds no connection.
+2. The state may go on between two parts. The filler keeps which version of each row of `cloud.state_items` it filled from, as
+   Postgres numbers the versions of a row. Each part fills those that are of another version now. So an item is filled again
+   whatever changed it: an event about it, one about another item, or a state of another form. No list of such events is
+   kept. At the end all rows are of the same event.
+3. The state does not say which event brought a revision. For that it reads the events of the item that brought one, by their
+   numbers. It runs no rule on them. Nor does the state say which event brought a version of the workflows, and no column or
+   index of `cloud.events` does. So the filler first looks for those through the whole ledger, in parts of 500 events, each a
+   short transaction of its own.
+4. It works in the events that came after that state, by their numbers, in parts that hold the lock of the factory. The last of them
+   sets `filled`. The parts before hold no lock that an event waits for: no event writes a live row of a factory that is not filled.
 
-Until `filled` is set, the pages read as before. No ledger is replayed. How long this takes was not measured. A factory
-without a made state is filled from its first event, as one that joins.
+`filling` in `cloud.live` says when the filler last wrote a part. Another copy of `satelle-server` leaves the factory alone until that is a
+minute ago, and then begins the filling again.
+
+Until `filled` is set, the pages read as before. No ledger is replayed. A factory
+without a made state waits until the loop has made one. A new factory has its rows from its first event.
+
+**What a first filling costs.** Measured on the real ledger of 111,004 events, with its state made and nothing else at work, on a
+machine of the factory:
+
+| | |
+|---|---|
+| the whole filling of 2,670 items, without its pauses | 14 s |
+| of it, looking for the 512 events that brought the 190 versions of the workflows, in 223 statements | 2.6 s |
+| one such statement, median, 95th percentile and longest | 8, 31 and 83 ms |
+
+The server rests after each part for twice as long as the part took, so there it takes at least three times as long. On Fly it
+was not measured.
 
 A program that knows no live rows stores events and leaves `live.sequence` behind. Whoever comes next, a writer or a load,
 first works in what is missing. When more than one batch is missing, the filler does it.
 
 **A factory that joins with a long ledger.** Its events come in batches and go through `add` like all others, so it needs no
-replay afterwards. With batches of 500:
+replay afterwards. With the program, a batch of 500 events of the real ledger took 218 ms at the median and 415 ms at the 95th
+percentile. With batches of 500 in the trial:
 
 | | 85,706 events, 20,000 items | real ledger, 105,378 events |
 |---|---|---|
@@ -407,7 +435,7 @@ the machines need of it.
 
 | Step | What the pages read after it |
 |---|---|
-| sto_b42a3b3a: the tables, writing them, filling them | the list of stories from live rows. All else from `cloud.states` and `cloud.state_*`, which the loop goes on writing |
+| sto_b42a3b3a, which is done: the five tables that [the tables](#the-tables) names, writing them, filling them | the list of stories from live rows. All else from `cloud.states` and `cloud.state_*`, which the loop goes on writing |
 | sto_e3419484: the repair that a person starts | the same |
 | sto_63c8d65f | also Active, the menu and the numbers in the list of factories from live rows |
 | sto_53e32693 | every page and every answer to an AI client from live rows. The loop ends, and so does the making again |
@@ -436,29 +464,34 @@ make measure-live LEDGER="$folder/copy.db"
 
 [RUN.md](RUN.md#what-the-pages-cost-on-a-real-ledger) says how the copy of a ledger is made, and that it stays outside every
 repository. Without `LEDGER` the ledger is made up: 20,000 items, 104 of them open, and 85,706 events. It needs
-[Postgres or Docker](RUN.md#prerequisites) and took two minutes. It prints fixed names and numbers, and nothing of the ledger. For
+[Postgres or Docker](RUN.md#prerequisites) and took a minute and a half with the real ledger. It prints fixed names and numbers, and nothing of the ledger. For
 another version of Postgres, give the address of a server that is there only for this:
 
 ```sh
 SATELLE_TEST_POSTGRES_URL=postgres://postgres:secret@127.0.0.1:5432/postgres?sslmode=disable make measure-live LEDGER="$folder/copy.db"
 ```
 
-`TestTheLiveRowsOfABusyHourAreMeasured` makes the tables, writes the ledger into them in batches, and stores each event of
-the busiest hour twice, in two factories: once alone and once with its live rows, in turns. It fails when the open items in
-the rows are not those that the ledger gives. It judges no time.
+`TestTheLiveRowsOfABusyHourAreMeasured` joins two factories with the ledger, one with live rows and one without. It stores each
+event of the busiest hour in both, in turns, by the function that `satelle-hub` calls. It fails when an event is above
+[the limit](#how-long-the-factory-is-locked), when an event cannot be worked in, and when an item does not stand in the rows as the ledger
+says.
 
-The figures are of 2026-12-29, with the programs of commit 607b2ad7, on Linux 6.6 with 4 processors of an Intel Xeon Platinum 8573C and
-Postgres 17.12 on the same machine, which had other work at a load of about 3. The real ledger is that of the factory that builds Satelle, with
-105,378 events and 2,403 items.
+The processor of Postgres is counted only where the test can see its processes, and else the test says that it cannot. A container
+shows them when it is started with `--pid=host`.
 
-What it does not show:
+The figures of the program are of 2026-12-29, on Linux 7.3 with an Intel Core i5-10210U and Postgres 17.12 in a container on the
+same machine, which had little other work. The container of the run in the table was started with `--pid=host` and the settings of its
+image, and that of the two more runs by the test. The real ledger is that of the factory that builds Satelle, with 110,039 events and 2,135 items
+at the end of its busiest hour.
 
-- **It is not the program that will be built.** It takes the items from a replay in memory and writes them as `encoding/json`
-  does. `lands`, `alert`, `breached`, `homes`, `names` and `turns` are simplified or empty, and so are parts of `live.state`,
-  such as `Running`.
-- The trail is stored as bytes that hold no paths and patches, because no other form of it can be had outside `engine`.
-- A test outside `engine` cannot give it whether an item has begun. In the made-up ledger 27 of 105 actions differ for that
-  reason and no other. In the real ledger all 217 were the same.
-- Neither ledger has a gate that judged criteria, so nothing was written to `live_checks`.
-- The commit does not wait for a disk, one program writes at a time, and the database is on the same machine. A shared
+The figures of the trial are of the same day, with the programs of commit 607b2ad7, on Linux 6.6 with 4 processors of an Intel Xeon
+Platinum 8573C and Postgres 17.12, with 105,378 events and 2,403 items. The trial wrote all the tables of this page by a copy of the rules in
+the test, and is no longer there.
+
+What they do not show:
+
+- The tables that are still to come cost more for each event. Each step measures again.
+- The trial simplified `lands`, `alert`, `breached`, `homes`, `names`, `turns` and parts of `live.state`. Neither ledger had a gate that
+  judged criteria, so it wrote nothing to `live_checks`.
+- But for the run in the table, the commit does not wait for a disk. One program writes at a time, and the database is on the same machine. A shared
   processor of Fly is slower.

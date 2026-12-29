@@ -333,6 +333,9 @@ func TestAPageReadsOnlyWhatIsNewHoweverLargeTheFactoryIs(t *testing.T) {
 	const (
 		home       = "/f/north/"
 		held, more = manyStories + 10, 20
+
+		openLiveRows, askedStories, rowsOfTheList = manyStories, manyStories / 4, 103
+		statementsOfTheList                       = 6
 	)
 
 	l.restart()
@@ -352,6 +355,9 @@ func TestAPageReadsOnlyWhatIsNewHoweverLargeTheFactoryIs(t *testing.T) {
 		rows, statements := held, more
 		if strings.Contains(path, "/stories/") {
 			rows, statements = rows+3*100, statements+4
+		}
+		if routes[path] == "GET /f/{factory}/stories" {
+			rows, statements = rows+openLiveRows+askedStories+rowsOfTheList, statements+statementsOfTheList
 		}
 		if got.rows > rows || got.statements > statements {
 			t.Errorf("AC2: with nothing new, %s read %d rows in %d statements", path, got.rows, got.statements)

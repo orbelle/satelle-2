@@ -660,6 +660,7 @@ type folder struct {
 	absent  map[string]bool
 	changed map[string]bool
 	had     map[string]bool
+	live    *live
 	places  int
 	fault   error
 }
@@ -723,18 +724,26 @@ func (f *folder) follow(e ledger.Event) error {
 	if err := follows(f.head, e); err != nil {
 		return err
 	}
+	return f.worksIn(e)
+}
+
+func (f *folder) worksIn(e ledger.Event) error {
 	if strings.HasPrefix(e.Operation, "engine.") {
 		was, worker := "", ""
+		asks := e.Operation == OpApplied
 		if it := f.item(e.Subject); it != nil {
 			was, worker = it.Revision.ID, it.Open[""].Where()
+			asks = asks || it.Call != nil
 		}
 		err := f.fold(e)
 		if it := f.item(e.Subject); it != nil && it.Call != nil {
-			f.called[it.ID] = it
+			f.called[it.ID], asks = it, true
 		} else {
 			delete(f.called, e.Subject)
 		}
-		f.opens(f.at)
+		if f.live == nil || asks {
+			f.opens(f.at)
+		}
 		if it := f.item(e.Subject); err == nil && it != nil {
 			if it.Revision.ID != was {
 				it.Saved = Saved{Host: e.Host}
@@ -745,7 +754,9 @@ func (f *folder) follow(e ledger.Event) error {
 			if _, ok := f.applied.set(it.Version).Workflows[it.Workflow].Steps[it.Step]; !ok {
 				err = fmt.Errorf("the ledger does not hold step %s of %s that it is at", it.Step, it.Workflow)
 			} else {
-				f.meets(it.refers()...)
+				if f.live == nil {
+					f.meets(it.refers()...)
+				}
 				f.goesAt(it, e.Operation)
 				f.lands(it, e.Operation)
 				if !slices.Contains([]string{OpTagged, OpDescribed, OpRevised, OpWaited, OpResumed, OpLimited}, e.Operation) {
@@ -844,7 +855,9 @@ func (f *folder) follow(e ledger.Event) error {
 	}
 	if e.Operation == OpOrdered {
 		if err := with(e, func(v ordered) {
-			f.meets(v.Items...)
+			if f.live == nil {
+				f.meets(v.Items...)
+			}
 			f.state.Line = v.Items
 		}); err != nil {
 			return fmt.Errorf("event %d (%s): %w", e.Sequence, e.Operation, err)
@@ -862,13 +875,13 @@ func (f *folder) follow(e ledger.Event) error {
 		}
 	}
 	if it := f.state.Items[e.Subject]; it != nil && !f.small[it.ID] {
-		f.state.Unheard = f.state.with(f.state.Unheard, it, it.Talk.Open != 0 || it.Code != nil && !it.Code.Read)
+		f.state.Unheard = f.state.with(f.state.Unheard, it, it.unheard())
 	}
 	if e.Session != "" {
 		f.acts[e.Session] = made{e.Subject, e.Sequence}
 	}
 	f.changes(e.Subject)
-	if e.Operation == OpApplied && f.stock != nil {
+	if e.Operation == OpApplied && f.stock != nil && (f.live == nil || f.live.all) {
 		if err := f.recent(); err != nil {
 			return err
 		}
@@ -906,6 +919,9 @@ func (f *folder) fold(e ledger.Event) error {
 		return with(e, func(v triedEvent) {
 			f.applied.add(v.Version, v.Set, v.Head)
 			commit := f.applied.set(v.Version).Source
+			if v.Raiser.Item == "" {
+				f.widens()
+			}
 			story := f.state.under(commit)
 			f.created(e, at, v.Created)
 			f.item(e.Subject).Trial = &Trial{Commit: commit, Story: cmp.Or(v.Raiser.Item, story), Step: v.Raiser.Step, By: e.Actor, Ends: v.Ends, Secrets: v.Secrets}

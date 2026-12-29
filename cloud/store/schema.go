@@ -49,6 +49,9 @@ var copyRights = append([]string{"copies DELETE", "copies INSERT", "copies SELEC
 
 var contentRights = append([]string{"detached.act SELECT", "detached.factory SELECT", "detached.n SELECT", "detached.sha256 SELECT"}, copyRights...)
 
+var liveRights = append([]string{"live INSERT", "live SELECT", "live UPDATE", "live_items INSERT", "live_items SELECT", "live_items UPDATE", "live_revisions INSERT", "live_revisions SELECT", "live_revisions UPDATE",
+	"live_schedules INSERT", "live_schedules SELECT", "live_schedules UPDATE", "live_sets INSERT", "live_sets SELECT", "live_sets UPDATE"}, contentRights...)
+
 var Schema = Versions{{Lowest: 1, Rights: firstRights, Tables: `
 CREATE TABLE cloud.accounts (
 	id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -716,6 +719,97 @@ CREATE TABLE cloud.readings (
 	hash bytea PRIMARY KEY,
 	key bytea NOT NULL,
 	expires timestamptz NOT NULL
+);
+`}, {Lowest: 2, Rights: liveRights, Tables: `
+CREATE TABLE cloud.live (
+	factory bigint PRIMARY KEY REFERENCES cloud.factories,
+	sequence bigint NOT NULL,
+	hash text NOT NULL,
+	at timestamptz NOT NULL,
+	version text NOT NULL,
+	places bigint NOT NULL,
+	placed integer NOT NULL,
+	worked bigint NOT NULL,
+	crowd bigint NOT NULL,
+	state jsonb NOT NULL,
+	filled timestamptz,
+	filling timestamptz,
+	written_by integer NOT NULL,
+	stopped bigint,
+	fault text,
+	program text
+) WITH (fillfactor = 50);
+CREATE TABLE cloud.live_items (
+	factory bigint NOT NULL REFERENCES cloud.live,
+	id text NOT NULL,
+	place bigint NOT NULL,
+	raised timestamptz NOT NULL,
+	open boolean NOT NULL,
+	asks boolean NOT NULL,
+	ended boolean NOT NULL,
+	finished boolean NOT NULL,
+	closed bigint,
+	stands text NOT NULL,
+	entered timestamptz NOT NULL,
+	flow text NOT NULL,
+	version text NOT NULL,
+	category text NOT NULL,
+	tags text[] NOT NULL,
+	title text NOT NULL,
+	repository text NOT NULL,
+	carrier text NOT NULL,
+	revision text NOT NULL,
+	revised bigint,
+	worded bigint NOT NULL,
+	first timestamptz,
+	work boolean NOT NULL,
+	task boolean NOT NULL,
+	schedule text NOT NULL,
+	alert text NOT NULL,
+	people text[] NOT NULL,
+	nothing boolean NOT NULL,
+	source text NOT NULL,
+	lands boolean NOT NULL,
+	homes text[] NOT NULL,
+	writers text[] NOT NULL,
+	words text NOT NULL,
+	state jsonb NOT NULL,
+	event bigint NOT NULL,
+	written_by integer NOT NULL,
+	stopped bigint,
+	fault text,
+	program text,
+	PRIMARY KEY (factory, id)
+) WITH (fillfactor = 70);
+CREATE UNIQUE INDEX ON cloud.live_items (factory, place);
+CREATE INDEX ON cloud.live_items (factory) WHERE open;
+CREATE INDEX ON cloud.live_items (factory) WHERE asks;
+CREATE INDEX ON cloud.live_items (factory, entered) WHERE ended;
+CREATE INDEX ON cloud.live_items (factory) WHERE stopped IS NOT NULL;
+CREATE TABLE cloud.live_revisions (
+	factory bigint NOT NULL,
+	item text NOT NULL,
+	event bigint NOT NULL,
+	id text NOT NULL,
+	base text NOT NULL,
+	change text NOT NULL,
+	paths text[] NOT NULL,
+	PRIMARY KEY (factory, item, event, id)
+);
+CREATE TABLE cloud.live_schedules (
+	factory bigint NOT NULL,
+	name text NOT NULL,
+	state jsonb NOT NULL,
+	event bigint NOT NULL,
+	PRIMARY KEY (factory, name)
+) WITH (fillfactor = 70);
+CREATE TABLE cloud.live_sets (
+	factory bigint NOT NULL,
+	version text NOT NULL,
+	event bigint NOT NULL,
+	source text NOT NULL,
+	looks jsonb NOT NULL,
+	PRIMARY KEY (factory, version)
 );
 `}}
 

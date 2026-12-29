@@ -150,6 +150,10 @@ func (f *folder) stands(set *Set, at time.Time) {
 
 func (f *folder) timetable(name string) *Timetable {
 	t := f.state.Schedules[name]
+	if t == nil && f.live != nil {
+		f.plans(name)
+		t = f.state.Schedules[name]
+	}
 	if t == nil {
 		t = &Timetable{Runs: map[string]*Runs{}}
 		f.state.Schedules[name] = t

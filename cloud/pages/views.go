@@ -273,6 +273,9 @@ func (k *kept) sort(due []engine.Action) {
 		}
 	}
 	k.next = k.coming(due)
+	if k.live != nil {
+		return
+	}
 	k.open, k.opened = 0, map[string]int{}
 	for _, it := range k.state.Items {
 		if !it.Ended && !it.IsTask() {

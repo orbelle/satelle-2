@@ -193,6 +193,8 @@ func open(ctx context.Context, s *service.Service) (service.Work, error) {
 		held.Close()
 		return none, fmt.Errorf("SATELLE_SERVER_DATABASE_URL: %w", err)
 	}
+	held.As(Version)
+	hosts.As(Version)
 	provider := &oidc.RP{Issuer: issuer, ClientID: client, ClientSecret: secret, Log: s.Log}
 	running, stop := context.WithCancel(ctx)
 	var works sync.WaitGroup

@@ -70,7 +70,7 @@ curl -fsSL https://github.com/orbelle/satelle-2/releases/latest/download/install
 `make build` and `make dist` produce only the CLI. `make build-server` builds
 `satelle-server` and `satelle-hub`, and `make dist-server` packages the hub.
 [Hosting](docs/HOSTING.md) describes the image contract. [Live rows](docs/LIVE.md)
-plans how the pages will read a factory. `images.toml` says what the images hold
+says how the list of stories reads a factory, and how the other pages will. `images.toml` says what the images hold
 (versioned from `.version`). A release is built and published on a
 machine of your own with `scripts/release/build.sh` and `scripts/release/publish.sh`
 ([Publish a release](docs/RUN.md#publish-a-release)). `publish.sh` has

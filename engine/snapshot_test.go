@@ -56,7 +56,7 @@ func (s *inMemory) Rows() ([]ShelfRow, error) {
 		if it.Small {
 			data = it.Row
 		}
-		rows[it.Place] = ShelfRow{id, it.Small, data}
+		rows[it.Place] = ShelfRow{ID: id, Small: it.Small, Data: data}
 	}
 	return rows, nil
 }
@@ -89,9 +89,9 @@ func (s byName) rows(want func(KeptItem) bool) (rows []ShelfRow, err error) {
 		switch {
 		case !want(it):
 		case it.Small:
-			rows = append(rows, ShelfRow{id, true, it.Row})
+			rows = append(rows, ShelfRow{ID: id, Small: true, Data: it.Row})
 		default:
-			rows = append(rows, ShelfRow{id, false, it.Whole})
+			rows = append(rows, ShelfRow{ID: id, Data: it.Whole})
 		}
 	}
 	return rows, nil
@@ -189,6 +189,11 @@ func goesOnFrom(t *testing.T, events []ledger.Event, now time.Time, cuts ...int)
 			a, _ := json.Marshal(got)
 			b, _ := json.Marshal(want)
 			t.Errorf("%s is\n%.3000s\nand by the whole ledger\n%.3000s", what, a, b)
+		}
+	}
+	for _, of := range [][2]int{{0, 1}, {0, 7}, {len(events) / 2, 1}} {
+		if livesLike(t, events, all, want, now, of[0], of[1]); t.Failed() {
+			return
 		}
 	}
 	shelf := &inMemory{items: map[string]KeptItem{}, sets: map[string][]byte{}}

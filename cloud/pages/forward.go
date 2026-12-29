@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -233,7 +234,9 @@ func (k *kept) items(ids ...string) (all []*engine.Item) {
 		if len(some) != 0 {
 			k.meets(some...)
 			some = slices.DeleteFunc(some, func(id string) bool { return k.state.Items[id] == nil || k.born[id] })
-			k.fails(k.stock.wants(some))
+			if k.live == nil {
+				k.fails(k.stock.wants(some))
+			}
 			k.fails(k.book.Meets(true, some...))
 			k.fails(k.book.Refers(some...))
 			k.sees()
@@ -317,6 +320,12 @@ func (k *kept) knows(acts []cloud.Act, more ...string) {
 	}
 	more = slices.DeleteFunc(more, func(id string) bool { _, known := k.acts[id]; return known || !cloud.ActID(id) })
 	if len(more) == 0 {
+		return
+	}
+	if k.live != nil {
+		settled, err := k.live.Settled(more)
+		k.fails(err)
+		maps.Copy(k.acts, settled)
 		return
 	}
 	rows, err := k.stock.State.Acts(more)
@@ -546,7 +555,7 @@ func (k *kept) rowed(row engine.KeptItem) (r store.StateItem, err error) {
 		r.Schedule = it.Run.Schedule
 	}
 	if it.Alerts != nil && !it.Alerts.Question && it.Trial == nil {
-		r.Alert = alertKey(it.Raised.By, it.Alerts.Mark, it.Alerts.Notice)
+		r.Alert = store.AlertKey(it.Raised.By, it.Alerts.Mark, it.Alerts.Notice)
 	}
 	for _, name := range []string{it.Raised.By, it.Raised.For} {
 		if it.RaisedBy(name) && !slices.Contains(r.People, name) {
@@ -559,10 +568,6 @@ func (k *kept) rowed(row engine.KeptItem) (r store.StateItem, err error) {
 		}
 	}
 	return r, err
-}
-
-func alertKey(service, mark string, notice bool) string {
-	return fmt.Sprintf("%t %q %s", notice, mark, service)
 }
 
 type numbers struct {
@@ -580,6 +585,9 @@ type Works interface {
 	StateOf(ctx context.Context, factory int64, form string) (*store.State, error)
 	DropStates(ctx context.Context, form string, old time.Duration) error
 	KeepForm(ctx context.Context, form string, layout *flat.Layout) error
+	Unfilled(ctx context.Context) ([]store.Unfilled, error)
+	Fill(ctx context.Context, factory int64, form string, part func(o *store.State) (store.FillPart, error), rest func()) error
+	Mend(ctx context.Context, factory int64) (more bool, err error)
 }
 
 func (h *Pages) Run(ctx context.Context, of Works, fails func(error)) {
@@ -625,6 +633,15 @@ func (h *Pages) Round(ctx context.Context, of Works, rests bool) (more bool, err
 			return false, ctx.Err()
 		}
 		late, fault := h.works(ctx, of, b, rests)
+		more, err = more || late, cmp.Or(err, fault)
+	}
+	unfilled, fault := of.Unfilled(ctx)
+	err = cmp.Or(err, fault)
+	for _, u := range unfilled {
+		if ctx.Err() != nil {
+			return false, ctx.Err()
+		}
+		late, fault := h.livens(ctx, of, u, rests)
 		more, err = more || late, cmp.Or(err, fault)
 	}
 	return more, err

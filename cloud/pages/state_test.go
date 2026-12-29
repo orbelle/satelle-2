@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
@@ -72,13 +73,28 @@ type held struct {
 }
 
 type itemRows struct {
-	mu   sync.Mutex
-	rows []int
+	mu         sync.Mutex
+	rows       []int
+	events     int
+	refuses    string
+	statements []string
 }
 
-type statementKey struct{}
+type (
+	statementKey struct{}
+	apartKey     struct{}
+)
 
-func (*itemRows) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+func apart(ctx context.Context) context.Context { return context.WithValue(ctx, apartKey{}, true) }
+
+func (i *itemRows) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	if i.refuses != "" && strings.HasPrefix(data.SQL, i.refuses) {
+		refused, cancel := context.WithCancel(ctx)
+		cancel()
+		ctx = refused
+	}
 	return context.WithValue(ctx, statementKey{}, data.SQL)
 }
 
@@ -96,11 +112,50 @@ func readsItems(statement string) bool {
 }
 
 func (i *itemRows) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryEndData) {
-	if statement, _ := ctx.Value(statementKey{}).(string); readsItems(statement) {
+	if ctx.Value(apartKey{}) != nil {
+		return
+	}
+	statement, _ := ctx.Value(statementKey{}).(string)
+	i.notes(statement)
+	i.counts(statement, data.CommandTag)
+	if readsItems(statement) {
 		i.mu.Lock()
 		defer i.mu.Unlock()
 		i.rows = append(i.rows, int(data.CommandTag.RowsAffected()))
 	}
+}
+
+func (*itemRows) TraceBatchStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceBatchStartData) context.Context {
+	return ctx
+}
+
+func (i *itemRows) TraceBatchQuery(_ context.Context, _ *pgx.Conn, data pgx.TraceBatchQueryData) {
+	i.notes(data.SQL)
+	i.counts(data.SQL, data.CommandTag)
+}
+
+func (i *itemRows) counts(statement string, tag pgconn.CommandTag) {
+	if strings.Contains(statement, "cloud.events") {
+		i.mu.Lock()
+		defer i.mu.Unlock()
+		i.events += int(tag.RowsAffected())
+	}
+}
+
+func (*itemRows) TraceBatchEnd(context.Context, *pgx.Conn, pgx.TraceBatchEndData) {}
+
+func (i *itemRows) notes(statement string) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	i.statements = append(i.statements, statement)
+}
+
+func (i *itemRows) asked() []string {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	all := i.statements
+	i.statements, i.events = nil, 0
+	return all
 }
 
 func (i *itemRows) readings(stories int) (n int) {
@@ -196,7 +251,7 @@ func (s *source) holds(factory string) (id int64, err error) {
 	}
 	there := h.events[factory]
 	if len(there) > len(events) || !slices.Equal(there, events[:len(there)]) {
-		for _, table := range []string{"states", "events"} {
+		for _, table := range []string{"live_items", "live_revisions", "live_schedules", "live_sets", "live", "states", "acts", "events"} {
 			if _, err := h.conn.Exec(ctx, "DELETE FROM cloud."+table+" WHERE factory = $1", id); err != nil {
 				return 0, err
 			}
@@ -210,6 +265,13 @@ func (s *source) holds(factory string) (id int64, err error) {
 			return []any{id, int64(more[i].Sequence), more[i].Hash, string(text)}, err
 		})); err != nil {
 		return 0, err
+	}
+	for _, e := range more {
+		if cloud.ActID(e.Session) {
+			if _, err := h.conn.Exec(ctx, "INSERT INTO cloud.acts (factory, id, account, principal, subject, act, event) VALUES ($1, $2, $3, $4, $5, '{}', $6) ON CONFLICT (factory, id) DO UPDATE SET event = excluded.event", id, e.Session, h.account, e.Actor, e.Subject, int64(e.Sequence)); err != nil {
+				return 0, err
+			}
+		}
 	}
 	h.events[factory] = slices.Clone(events)
 	return id, nil
@@ -226,7 +288,78 @@ func (s *source) State(ctx context.Context, factory, form string) (*kept.State, 
 	if err := s.stores(id); err != nil {
 		return nil, err
 	}
-	return s.held.server.StateOf(ctx, id, form)
+	o, err := s.held.server.StateOf(ctx, id, form)
+	if err != nil {
+		return nil, err
+	}
+	return s.lives(ctx, o, id, form)
+}
+
+func (s *source) CatchUp(ctx context.Context, factory string) error {
+	id, err := s.holds(factory)
+	if err != nil {
+		return err
+	}
+	return s.held.server.CatchUpOf(ctx, id)
+}
+
+func (s *source) lives(ctx context.Context, o *kept.State, factory int64, form string) (*kept.State, error) {
+	if !o.Made || o.Filled != s.unfilled {
+		return o, nil
+	}
+	o.Close()
+	if s.unfilled {
+		if _, err := s.held.conn.Exec(ctx, "UPDATE cloud.live SET filled = NULL WHERE factory = $1", factory); err != nil {
+			return nil, err
+		}
+	}
+	for more := !s.unfilled; more; {
+		var err error
+		if more, err = s.held.pages.Round(ctx, filler{s}, false); err != nil {
+			return nil, err
+		}
+	}
+	return s.held.server.StateOf(ctx, factory, form)
+}
+
+type filler struct{ *source }
+
+func (filler) Behind(context.Context, string, string, ...int64) ([]kept.Behind, error) {
+	return nil, nil
+}
+
+type onlyStates struct{ *source }
+
+func (onlyStates) Unfilled(context.Context) ([]kept.Unfilled, error) { return nil, nil }
+
+func (s *source) Unfilled(ctx context.Context) (all []kept.Unfilled, err error) {
+	h := &s.held
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	every, err := h.server.Unfilled(apart(ctx))
+	for _, u := range every {
+		if h.names[u.Factory] != "" {
+			all = append(all, u)
+		}
+	}
+	return all, err
+}
+
+func (s *source) Fill(ctx context.Context, factory int64, form string, part func(*kept.State) (kept.FillPart, error), rest func()) error {
+	parts := 0
+	return s.held.server.Fill(ctx, factory, form, func(o *kept.State) (kept.FillPart, error) {
+		if parts++; parts > 1 && s.breaks != nil {
+			return kept.FillPart{}, s.breaks
+		}
+		if s.filling != nil {
+			s.filling()
+		}
+		return part(o)
+	}, rest)
+}
+
+func (s *source) Mend(ctx context.Context, factory int64) (bool, error) {
+	return s.held.server.Mend(ctx, factory)
 }
 
 func (s *source) stores(factory int64) error {
@@ -241,7 +374,7 @@ func (s *source) stores(factory int64) error {
 		if err != nil {
 			return err
 		}
-		if _, err := h.conn.Exec(context.Background(), "INSERT INTO cloud.acts (factory, id, account, principal, subject, act) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING",
+		if _, err := h.conn.Exec(context.Background(), "INSERT INTO cloud.acts (factory, id, account, principal, subject, act) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (factory, id) DO UPDATE SET act = excluded.act",
 			factory, a.ID, h.account, a.By, a.About, string(text)); err != nil {
 			return err
 		}
@@ -374,7 +507,7 @@ func (s *source) Look(_ context.Context, factory, form string) func(context.Cont
 		if !held {
 			return seen, unseen
 		}
-		o, err := s.held.server.StateOf(ctx, id, form)
+		o, err := s.held.server.StateOf(apart(ctx), id, form)
 		if err != nil {
 			return seen, cmp.Or(unseen, err)
 		}

@@ -44,15 +44,17 @@ type State struct {
 	Counted uint64
 	Digest  string
 	Until   time.Time
+	Changed time.Time
 	Menu    []byte
 	Layout  *whole.Layout
+	Filled  bool
+	Late    bool
 
 	ctx     context.Context
 	server  *Server
 	tx      pgx.Tx
 	factory int64
 	form    string
-	changed time.Time
 }
 
 type StateHead struct {
@@ -118,9 +120,10 @@ type StateChange struct {
 func (o *State) stated() error {
 	h := &o.StateHead
 	return o.tx.QueryRow(o.ctx, `SELECT coalesce(s.sequence, 0), coalesce(s.hash, ''), coalesce(s.made, false), coalesce(s.remake, false), s.aside, coalesce(s.stopped, 0), coalesce(s.fault, ''), coalesce(s.program, ''), coalesce(s.changed, 'epoch'),
-		coalesce((SELECT sequence FROM cloud.events e WHERE e.factory = $1 ORDER BY sequence DESC LIMIT 1), 0), f.name, `+digested+`, coalesce(s.counted, 0), coalesce(s.digest, ''), coalesce(s.until, 'epoch'), s.menu
-		FROM cloud.factories f LEFT JOIN cloud.states s ON s.factory = f.id AND s.form = $2 WHERE f.id = $1`, o.factory, o.form).Scan(&h.Sequence, &h.Hash, &h.Made, &h.Remake, &h.Aside, &h.Stopped, &h.Fault, &h.Program, &o.changed, &o.Head,
-		&o.Name, &o.Now, &o.Counted, &o.Digest, &o.Until, &o.Menu)
+		coalesce((SELECT sequence FROM cloud.events e WHERE e.factory = $1 ORDER BY sequence DESC LIMIT 1), 0), f.name, `+digested+`, coalesce(s.counted, 0), coalesce(s.digest, ''), coalesce(s.until, 'epoch'), s.menu, l.filled IS NOT NULL,
+		coalesce(l.filled IS NOT NULL AND NOT coalesce(l.stopped = l.sequence + 1 AND l.program = $3, false) AND l.sequence < (SELECT sequence FROM cloud.events e WHERE e.factory = $1 ORDER BY sequence DESC LIMIT 1), false)
+		FROM cloud.factories f LEFT JOIN cloud.states s ON s.factory = f.id AND s.form = $2 LEFT JOIN cloud.live l ON l.factory = f.id WHERE f.id = $1`, o.factory, o.form, o.server.by.program).Scan(&h.Sequence, &h.Hash, &h.Made, &h.Remake, &h.Aside, &h.Stopped, &h.Fault, &h.Program, &o.Changed, &o.Head,
+		&o.Name, &o.Now, &o.Counted, &o.Digest, &o.Until, &o.Menu, &o.Filled, &o.Late)
 }
 
 func (s *Server) State(ctx context.Context, in Access, form string) (*State, error) {
@@ -226,7 +229,7 @@ func (o *State) Forward(wait time.Duration, do func(*State) error) (turn bool, e
 }
 
 func (o *State) MakeAgain() error {
-	_, err := o.server.states.Exec(o.ctx, "UPDATE cloud.states SET remake = true, made = false WHERE "+ofState+" AND changed = $3", o.factory, o.form, o.changed)
+	_, err := o.server.states.Exec(o.ctx, "UPDATE cloud.states SET remake = true, made = false WHERE "+ofState+" AND changed = $3", o.factory, o.form, o.Changed)
 	return err
 }
 
@@ -263,14 +266,27 @@ func (o *State) Picked(sequences []uint64) ([]ledger.Event, error) {
 	return pgx.CollectRows(rows, event)
 }
 
+type StateVersion struct{ ID, Version string }
+
+func (o *State) Versions() ([]StateVersion, error) {
+	rows, err := o.query("SELECT i.id, " + rowVersion + " FROM cloud.state_items i WHERE " + ofState + " ORDER BY held DESC, place DESC")
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[StateVersion])
+}
+
 func stateRow(row pgx.CollectableRow) (r StateRow, err error) {
 	err = row.Scan(&r.ID, &r.Small, &r.Data, &r.Side)
 	return r, err
 }
 
-const heldOnes = `SELECT i.id, v.version, k.version IS NOT NULL, CASE WHEN k.version IS NULL THEN i.body END, CASE WHEN k.version IS NULL THEN i.side END
-	FROM cloud.state_items i CROSS JOIN LATERAL (SELECT concat_ws(' ', extract(epoch FROM pg_postmaster_start_time()), i.xmin, i.ctid) AS version) v
+const (
+	rowVersion = "concat_ws(' ', extract(epoch FROM pg_postmaster_start_time()), i.xmin, i.ctid)"
+	heldOnes   = `SELECT i.id, v.version, k.version IS NOT NULL, CASE WHEN k.version IS NULL THEN i.body END, CASE WHEN k.version IS NULL THEN i.side END
+	FROM cloud.state_items i CROSS JOIN LATERAL (SELECT ` + rowVersion + ` AS version) v
 	LEFT JOIN unnest($3::text[]) k (version) ON k.version = v.version WHERE ` + ofState + " AND held"
+)
 
 func (o *State) Held() ([]StateRow, error) {
 	of := heldKey{o.factory, o.form}
@@ -542,58 +558,94 @@ type Stories struct {
 	Not        []string
 	Named      string
 	Only       bool
+	Labels     StoryLabels
+	Agents     []string
+	Machines   []string
+	Next       []string
+	Nobody     bool
+}
+
+type StoryLabels struct{ Stands, Category, Flow, Repository, Tag string }
+
+type asks struct {
+	args []any
+	from int
+}
+
+func (a *asks) arg(v any) string {
+	a.args = append(a.args, v)
+	return fmt.Sprintf("$%d", len(a.args)+a.from)
 }
 
 func (f Stories) where(args *[]any) (covers, fits string) {
-	arg := func(v any) string {
-		*args = append(*args, v)
-		return fmt.Sprintf("$%d", len(*args)+2)
-	}
-	covers = ofState + " AND ended AND NOT id = ANY(" + arg(append([]string{}, f.Not...)) + ")"
-	named := "lower(id) = lower(" + arg(f.Named) + ")"
+	a := &asks{args: *args, from: 2}
+	covers, fits = f.ended(a, ofState, "words")
+	*args = a.args
+	return covers, fits
+}
+
+func (f Stories) ours() []string { return append([]string{"", f.Own}, f.Ours...) }
+
+func (f Stories) ended(a *asks, of, words string) (covers, fits string) {
+	covers = of + " AND ended AND NOT id = ANY(" + a.arg(append([]string{}, f.Not...)) + ")"
+	named := "lower(id) = lower(" + a.arg(f.Named) + ")"
 	covers += " AND (NOT nothing OR " + named + ")"
 	if f.Only {
 		covers += " AND " + named
 	}
-	own := append([]string{"", f.Own}, f.Ours...)
-	for _, home := range f.Homes {
-		if home == f.Own {
-			covers += " AND homes && " + arg(own)
-		} else {
-			covers += " AND homes @> " + arg([]string{home})
-		}
-	}
-	fits = "true"
-	for _, of := range []struct {
-		column string
-		values []string
-	}{{"stands", f.Stands}, {"category", f.Categories}, {"flow", f.Flows}} {
-		for _, value := range of.values {
-			fits += " AND " + of.column + " = " + arg(value)
-		}
-	}
-	if len(f.Tags) != 0 {
-		fits += " AND tags @> " + arg(f.Tags)
-	}
-	if f.Mine != "" {
-		fits += " AND writers @> " + arg([]string{f.Mine})
-	}
-	if f.Kind != "" {
-		fits += " AND task = " + arg(f.Kind == "task")
-	}
+	covers += f.at(a, "homes")
+	fits = f.fits(a)
 	if f.Words != "" {
 		var places, names []string
 		for stands, name := range f.Status {
 			places, names = append(places, stands), append(names, name)
 		}
-		inbox := "(flow = " + arg(f.Inbox) + " AND NOT task)"
-		kind := "CASE WHEN task THEN " + arg(f.OfTask) + "::text ELSE " + arg(f.OfOther) + "::text END"
-		status := "CASE WHEN " + inbox + " THEN ' status:' || lower(coalesce((SELECT n FROM unnest(" + arg(places) + "::text[], " + arg(names) + "::text[]) of (s, n) WHERE s = stands LIMIT 1), stands)) || ' ' ELSE ' ' END"
-		left := "replace(replace(" + arg(f.Words) + "::text, " + kind + ", ' '), " + status + ", ' ')"
-		holds := "words || CASE WHEN repository = ANY(" + arg(own[1:]) + ") THEN E'\nrepository:' || lower(" + arg(f.Own) + "::text) ELSE '' END || CASE WHEN " + inbox + " THEN E'\nsource:' || source ELSE '' END"
-		fits += " AND NOT EXISTS (SELECT FROM unnest(string_to_array(btrim(" + left + "), ' ')) word WHERE word <> '' AND strpos(" + holds + ", word) = 0)"
+		kind := "CASE WHEN task THEN " + a.arg(f.OfTask) + "::text ELSE " + a.arg(f.OfOther) + "::text END"
+		status := "CASE WHEN " + f.inbox(a) + " THEN ' status:' || lower(coalesce((SELECT n FROM unnest(" + a.arg(places) + "::text[], " + a.arg(names) + "::text[]) of (s, n) WHERE s = stands LIMIT 1), stands)) || ' ' ELSE ' ' END"
+		left := "replace(replace(" + a.arg(f.Words) + "::text, " + kind + ", ' '), " + status + ", ' ')"
+		fits += f.holds(a, "string_to_array(btrim("+left+"), ' ')", words)
 	}
 	return covers, fits
+}
+
+func (f Stories) at(a *asks, homes string) (covers string) {
+	for _, home := range f.Homes {
+		if home == f.Own {
+			covers += " AND " + homes + " && " + a.arg(f.ours())
+		} else {
+			covers += " AND " + homes + " @> " + a.arg([]string{home})
+		}
+	}
+	return covers
+}
+
+func (f Stories) fits(a *asks) string {
+	fits := "true"
+	for _, of := range []struct {
+		column string
+		values []string
+	}{{"stands", f.Stands}, {"category", f.Categories}, {"flow", f.Flows}} {
+		for _, value := range of.values {
+			fits += " AND " + of.column + " = " + a.arg(value)
+		}
+	}
+	if len(f.Tags) != 0 {
+		fits += " AND tags @> " + a.arg(f.Tags)
+	}
+	if f.Mine != "" {
+		fits += " AND writers @> " + a.arg([]string{f.Mine})
+	}
+	if f.Kind != "" {
+		fits += " AND task = " + a.arg(f.Kind == "task")
+	}
+	return fits
+}
+
+func (f Stories) inbox(a *asks) string { return "(flow = " + a.arg(f.Inbox) + " AND NOT task)" }
+
+func (f Stories) holds(a *asks, asked, words string) string {
+	all := words + " || CASE WHEN repository = ANY(" + a.arg(f.ours()[1:]) + ") THEN E'\nrepository:' || lower(" + a.arg(f.Own) + "::text) ELSE '' END || CASE WHEN " + f.inbox(a) + " THEN E'\nsource:' || source ELSE '' END"
+	return " AND NOT EXISTS (SELECT FROM unnest(" + asked + ") word WHERE word <> '' AND strpos(" + all + ", word) = 0)"
 }
 
 func (o *State) CountStories(f Stories) (all, fits int, err error) {
@@ -792,13 +844,16 @@ type Reached struct {
 	Form     string
 	Made     bool
 	Stopped  uint64
+	Filled   bool
+	Since    uint64
 }
 
 func (s *Server) Look(ctx context.Context, account int64, in Access, form string) (head uint64, r Reached, found []cloud.Host, err error) {
 	var all []reach
-	err = s.pool.QueryRow(ctx, "SELECT "+reaching("$1", calledMaker)+`, coalesce((SELECT sequence FROM cloud.events WHERE factory = $2 ORDER BY sequence DESC LIMIT 1), 0), coalesce(was.sequence, own.sequence, 0), coalesce(was.form, own.form, ''), coalesce(own.made AND NOT own.remake, false), coalesce(own.stopped, 0)
-		FROM (SELECT) one LEFT JOIN cloud.states own ON own.factory = $2 AND own.form = $3
-		LEFT JOIN cloud.states was ON was.factory = $2 AND (own.made AND NOT own.remake) IS NOT TRUE AND was.form = (`+fmt.Sprintf(former, "$2", "$3", "")+")", account, in.id, form).Scan(&all, &head, &r.Sequence, &r.Form, &r.Made, &r.Stopped)
+	err = s.pool.QueryRow(ctx, "SELECT "+reaching("$1", calledMaker)+`, coalesce((SELECT sequence FROM cloud.events WHERE factory = $2 ORDER BY sequence DESC LIMIT 1), 0), coalesce(was.sequence, own.sequence, 0), coalesce(was.form, own.form, ''), coalesce(own.made AND NOT own.remake, false), coalesce(own.stopped, 0), l.filled IS NOT NULL,
+		coalesce(least(l.stopped, (SELECT min(stopped) FROM cloud.live_items WHERE factory = $2 AND stopped IS NOT NULL)), 0)
+		FROM (SELECT) one LEFT JOIN cloud.states own ON own.factory = $2 AND own.form = $3 LEFT JOIN cloud.live l ON l.factory = $2
+		LEFT JOIN cloud.states was ON was.factory = $2 AND (own.made AND NOT own.remake) IS NOT TRUE AND was.form = (`+fmt.Sprintf(former, "$2", "$3", "")+")", account, in.id, form).Scan(&all, &head, &r.Sequence, &r.Form, &r.Made, &r.Stopped, &r.Filled, &r.Since)
 	if err == nil && !slices.ContainsFunc(accesses(all, account), func(a Access) bool { return a.id == in.id }) {
 		err = cloud.ErrNotFound
 	}

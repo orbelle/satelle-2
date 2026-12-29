@@ -82,10 +82,10 @@ func (w Waiting) letsIn(category string, tags []string) string {
 }
 
 func (d decider) room(refusal, category string, tags []string, ahead int) (note string, err error) {
-	i := d.applied.Intake(d.state, d.now)
-	if i == nil {
+	if d.applied.set(d.applied.Current).Waiting == nil || d.falls() {
 		return "", nil
 	}
+	i := d.applied.Intake(d.state, d.now)
 	if i.Waiting += ahead; i.Waiting < i.Limit {
 		return "", nil
 	}

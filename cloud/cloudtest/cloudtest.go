@@ -254,6 +254,7 @@ func (s *Stage) StartHub() *httptest.Server {
 	s.t.Helper()
 	held, err := store.OpenHub(s.t.Context(), s.Hub, nil)
 	must(s.t, err)
+	held.As(s.Version)
 	var contents *blob.Store
 	if s.Store != nil {
 		contents = s.Store.Open(s.t)
@@ -273,6 +274,8 @@ func (s *Stage) StartServer(owner Person, hub string) *httptest.Server {
 	held := opened(s.t, s.Setup(owner), at.Report, log.New(io.Discard, "", 0))
 	hosts, err := store.OpenHub(at.Report.Under(s.t.Context(), service.KindMachine, "notices"), s.Server, at.Report)
 	must(s.t, err)
+	held.As(s.Version)
+	hosts.As(s.Version)
 	server := httptest.NewUnstartedServer(nil)
 	c := web.Config{Base: "http://" + server.Listener.Addr().String(), Hub: hub, Namespace: "stand-in", Email: owner.Email, Principal: owner.Principal, Version: s.Version, Form: s.Form, Still: s.Still}
 	running, stop := context.WithCancel(context.Background())

@@ -35,6 +35,7 @@ type Factory struct {
 type Source interface {
 	Factories(ctx context.Context) ([]Factory, error)
 	State(ctx context.Context, factory, form string) (*store.State, error)
+	CatchUp(ctx context.Context, factory string) error
 	Around(o *store.State) Around
 	Numbers(ctx context.Context, form string) ([]store.Numbers, error)
 	Ledger(ctx context.Context, factory string, span ledger.Span, most int, each func(ledger.Event) bool) error
@@ -171,7 +172,20 @@ func (p page) Title(id string) string {
 
 func (p page) Unread() bool { return p.kept.reader.err != nil }
 
-func (p page) Behind() string { return p.kept.lags() }
+func (p page) Behind() string {
+	own := p.lives().kept
+	if own == p.kept {
+		return p.kept.lags()
+	}
+	said := own.lagsLive()
+	if menu := p.kept.lags(); menu != "" {
+		if said != "" {
+			said = strings.TrimSuffix(said, ".") + ". "
+		}
+		said += strings.Replace(menu, "This page", "The menu", 1)
+	}
+	return said
+}
 
 func (k *kept) lags() string {
 	switch {
@@ -273,22 +287,13 @@ func (h *Pages) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.mux.ServeHTTP(w, r)
 }
 
-func (h *Pages) hear(ctx context.Context, k *kept, about ...string) (acts []cloud.Act, changed bool, err error) {
-	if names := slices.Concat(k.asks, about); len(names) != 0 {
-		if acts, err = h.source.Acts(ctx, k.id, names...); err != nil {
-			return nil, false, err
-		}
-	}
-	return acts, k.heed(acts), nil
-}
-
 func (h *Pages) meets(ctx context.Context, k *kept) error {
 	hosts, err := h.source.Hosts(ctx, k.id)
 	if err != nil {
 		return err
 	}
 	k.meet(hosts)
-	_, _, err = h.hear(ctx, k)
+	_, _, err = k.hears(ctx)
 	return err
 }
 
@@ -373,6 +378,7 @@ func (h *Pages) page(template string, build build) http.HandlerFunc {
 			return mark(seen, all, less, late, now)
 		}
 		k := h.begin(r.Context(), f)
+		k.lively = template == "stories"
 		body, tag, err := h.show(k, f, all, template, build, w, r, marks)
 		err = k.mended(err)
 		k.closes()
@@ -436,7 +442,7 @@ func (h *Pages) framed(k *kept, f Factory, factories []Factory, r *http.Request)
 }
 
 func (p *page) marks(mark func(all, less, late bool, now time.Time) string, all, less bool) {
-	late := p.kept.behind != nil
+	late := p.kept.behind != nil || p.waitsForLive()
 	p.Mark, p.Ask = mark(all, less, late, p.now), p.Base+"changes"
 	asks := url.Values{}
 	for name, is := range map[string]bool{"all": all, "less": less, "late": late} {
@@ -478,7 +484,7 @@ func (h *Pages) show(k *kept, f Factory, factories []Factory, template string, b
 			about = on.about()
 		}
 		var changed bool
-		if acts, changed, err = h.hear(r.Context(), k, about...); err != nil {
+		if acts, changed, err = k.hears(r.Context(), about...); err != nil {
 			return nil, "", err
 		}
 		if on, ok := content.(asked); ok {
@@ -554,7 +560,7 @@ func (h *Pages) show(k *kept, f Factory, factories []Factory, template string, b
 	if template == "asking" {
 		err = cmp.Or(err, k.reader.err)
 	}
-	if err = cmp.Or(err, k.broke); err != nil {
+	if err = cmp.Or(err, k.faults()); err != nil {
 		return nil, "", err
 	}
 	if !slices.Equal(ids, left) {
