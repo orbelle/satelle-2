@@ -2,6 +2,7 @@ package pgtest
 
 import (
 	"context"
+	"fmt"
 	"net/url"
 	"slices"
 	"strings"
@@ -97,6 +98,56 @@ func TestTwoRunsAtOnceLeaveEachOtherAlone(t *testing.T) {
 	must(t, first.Close(t.Context()))
 	if left := ofRun(t, s, first.run); len(left) != 0 {
 		t.Errorf("a run that ended leaves %q", left)
+	}
+}
+
+func TestOnlyATestInsideOneThatHasRoomSharesItsRoom(t *testing.T) {
+	t.Parallel()
+	s := Shared(t)
+	database, err := s.Name()
+	must(t, err)
+	t.Cleanup(func() {
+		if err := s.Remove(context.Background(), database); err != nil {
+			t.Error(err)
+		}
+	})
+	must(t, s.Make(t.Context(), "CREATE DATABASE "+database))
+	run := opened(t, on(t, s.Address, database))
+	run.Places = 2
+	takes := func(test string) *place {
+		t.Helper()
+		p, err := run.take(t.Context(), test)
+		must(t, err)
+		return p
+	}
+	one, two := takes("TestA/one"), takes("TestA/two")
+	if one == nil || two == nil || one == two {
+		t.Fatalf("two tests side by side have the places %v and %v", one, two)
+	}
+	if p := takes("TestA/one/inside"); p != one {
+		t.Errorf("a test inside another has the place %v, not %v", p, one)
+	}
+	if p := takes("TestA/onemore"); p != nil {
+		t.Errorf("with no place left a test gets %v", p)
+	}
+	must(t, run.leave(t.Context(), one))
+	if p := takes("TestB"); p != nil {
+		t.Errorf("a place that is still used is given to another test: %v", p)
+	}
+	must(t, run.leave(t.Context(), one))
+	if p := takes("TestB"); p == nil || p.number != one.number {
+		t.Errorf("a place that was given back is not given to the next test: %v", p)
+	}
+	run.Places = 8
+	var more []*place
+	for i := range run.Places - 2 {
+		more = append(more, takes(fmt.Sprint("TestC", i)))
+	}
+	for _, p := range more {
+		must(t, run.leave(t.Context(), p))
+	}
+	if left := read(t, run, "SELECT objid::text FROM pg_locks WHERE locktype = 'advisory' AND objsubid = 2 AND pid = pg_backend_pid()"); len(left) != 2 {
+		t.Errorf("a run with two places in use keeps the places %v from other runs", left)
 	}
 }
 

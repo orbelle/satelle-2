@@ -32,6 +32,8 @@ type Nowhere struct {
 
 func LackOf(t engine.Trouble) (need string, is bool) { return strings.CutPrefix(t.Key, ofLack) }
 
+func LackKey(need string) string { return ofLack + need }
+
 func IsOfStep(t engine.Trouble) bool { return strings.HasPrefix(t.Key, ofStep) }
 
 type equipped struct {
@@ -177,12 +179,12 @@ func (f Finder) lacking(all, works []Machine, open []engine.Trouble, nowhere map
 		}
 	}
 	for _, need := range needs {
-		t := engine.Trouble{Key: ofLack + need, Items: items[need], Title: need + ": missing"}
+		t := engine.Trouble{Key: LackKey(need), Items: items[need], Title: need + ": missing", Rests: strings.HasPrefix(need, cloud.OfWord)}
 		t.Machines = f.kept(open, t.Key)
 		i := Issue{For: engine.ForOrchestrator, On: on[need], Reason: strings.Join(whys[need], "; ")}
 		if i.Reason == "" {
 			at := slices.IndexFunc(open, func(o engine.Trouble) bool { return o.Key == t.Key })
-			if at >= 0 {
+			if at >= 0 && !t.Rests {
 				i.Reason = open[at].Reason
 			} else {
 				i.Reason = nowhere[items[need][0]].Why
@@ -393,6 +395,9 @@ func saysOf(t engine.Trouble, hosts []cloud.Host) (wrong, mends string) {
 	}
 	switch kind {
 	case ofLack:
+		if word, is := strings.CutSuffix(name, cloud.OnPrime); is {
+			return "The prime does not offer " + word + ".", "It is mended once the prime offers it."
+		}
 		switch len(machines) {
 		case 0:
 			return "No machine has " + name + ".", "It is mended once a machine has it."

@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -11,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/internal/whole"
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
@@ -42,6 +44,7 @@ type State struct {
 	Digest  string
 	Until   time.Time
 	Menu    []byte
+	Layout  *whole.Layout
 
 	ctx     context.Context
 	server  *Server
@@ -137,6 +140,51 @@ func (s *Server) StateOf(ctx context.Context, factory int64, form string) (*Stat
 		return nil, err
 	}
 	return o, nil
+}
+
+const (
+	shown  = "s.made AND NOT s.remake"
+	former = "SELECT s.form FROM cloud.states s JOIN cloud.forms USING (form) WHERE s.factory = %s AND s.form <> %s AND " + shown + "%s ORDER BY s.sequence DESC, s.changed DESC LIMIT 1"
+)
+
+func (o *State) Former() (*State, error) {
+	was := &State{ctx: o.ctx, server: o.server, tx: o.tx, factory: o.factory}
+	err := o.tx.QueryRow(o.ctx, fmt.Sprintf(former, "$1", "$2", ""), o.factory, o.form).Scan(&was.form)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if was.Layout, err = o.server.layout(o.ctx, o.tx, was.form); err != nil {
+		return nil, err
+	}
+	return was, was.stated()
+}
+
+func (s *Server) layout(ctx context.Context, q querier, form string) (*whole.Layout, error) {
+	if known, there := s.layouts.Load(form); there {
+		return known.(*whole.Layout), nil
+	}
+	var text string
+	if err := q.QueryRow(ctx, "SELECT layout FROM cloud.forms WHERE form = $1", form).Scan(&text); err != nil {
+		return nil, err
+	}
+	l := &whole.Layout{}
+	if err := json.Unmarshal([]byte(text), l); err != nil {
+		return nil, err
+	}
+	known, _ := s.layouts.LoadOrStore(form, l)
+	return known.(*whole.Layout), nil
+}
+
+func (s *Server) KeepForm(ctx context.Context, form string, layout *whole.Layout) error {
+	text, err := json.Marshal(layout)
+	if err != nil {
+		return err
+	}
+	_, err = s.states.Exec(ctx, "INSERT INTO cloud.forms (form, layout) VALUES ($1, $2) ON CONFLICT DO NOTHING", form, string(text))
+	return err
 }
 
 func (o *State) Close() { o.tx.Rollback(context.WithoutCancel(o.ctx)) }
@@ -715,14 +763,16 @@ func (o *State) Every() ([]StateRow, error) {
 
 type Reached struct {
 	Sequence uint64
+	Form     string
 	Made     bool
 	Stopped  uint64
 }
 
 func (s *Server) Look(ctx context.Context, account int64, in Access, form string) (head uint64, r Reached, found []cloud.Host, err error) {
 	var all []reach
-	err = s.pool.QueryRow(ctx, "SELECT "+reaching("$1", calledMaker)+`, coalesce((SELECT sequence FROM cloud.events WHERE factory = $2 ORDER BY sequence DESC LIMIT 1), 0), coalesce(s.sequence, 0), coalesce(s.made AND NOT s.remake, false), coalesce(s.stopped, 0)
-		FROM (SELECT) one LEFT JOIN cloud.states s ON s.factory = $2 AND s.form = $3`, account, in.id, form).Scan(&all, &head, &r.Sequence, &r.Made, &r.Stopped)
+	err = s.pool.QueryRow(ctx, "SELECT "+reaching("$1", calledMaker)+`, coalesce((SELECT sequence FROM cloud.events WHERE factory = $2 ORDER BY sequence DESC LIMIT 1), 0), coalesce(was.sequence, own.sequence, 0), coalesce(was.form, own.form, ''), coalesce(own.made AND NOT own.remake, false), coalesce(own.stopped, 0)
+		FROM (SELECT) one LEFT JOIN cloud.states own ON own.factory = $2 AND own.form = $3
+		LEFT JOIN cloud.states was ON was.factory = $2 AND (own.made AND NOT own.remake) IS NOT TRUE AND was.form = (`+fmt.Sprintf(former, "$2", "$3", "")+")", account, in.id, form).Scan(&all, &head, &r.Sequence, &r.Form, &r.Made, &r.Stopped)
 	if err == nil && !slices.ContainsFunc(accesses(all, account), func(a Access) bool { return a.id == in.id }) {
 		err = cloud.ErrNotFound
 	}
@@ -758,7 +808,9 @@ func (s *Server) Behind(ctx context.Context, form, program string, factories ...
 }
 
 func (s *Server) DropStates(ctx context.Context, form string, old time.Duration) error {
-	_, err := s.states.Exec(ctx, "DELETE FROM cloud.states WHERE form <> $1 AND changed < clock_timestamp() - $2::interval", form, old)
+	_, err := s.states.Exec(ctx, `DELETE FROM cloud.states o USING cloud.states s, cloud.forms f
+		WHERE o.form <> $1 AND o.changed < clock_timestamp() - $2::interval AND s.factory = o.factory AND s.form = $1 AND `+shown+` AND s.numbers IS NOT NULL
+		AND f.form = $1 AND f.since < clock_timestamp() - $2::interval`, form, old)
 	return err
 }
 
@@ -768,6 +820,10 @@ type Numbers struct {
 	Sequence uint64
 	Numbers  []byte
 	Serving  int
+	Form     string
+	Counted  uint64
+	Head     uint64
+	Layout   *whole.Layout `db:"-"`
 }
 
 func (s *Server) Numbers(ctx context.Context, account int64, form string) ([]Numbers, error) {
@@ -780,10 +836,20 @@ func (s *Server) Numbers(ctx context.Context, account int64, form string) ([]Num
 		ids = append(ids, a.id)
 	}
 	rows, err := s.pool.Query(ctx, `SELECT f.name, s.made AND NOT s.remake, s.sequence, s.numbers,
-		(SELECT count(*) FROM cloud.hosts h WHERE h.factory = f.id AND h.removed IS NULL AND h.serves > clock_timestamp() AND h.seen >= clock_timestamp() - $3::interval)
-		FROM cloud.factories f JOIN cloud.states s ON s.factory = f.id AND s.form = $2 WHERE f.id = ANY($1)`, ids, form, Lease)
+		(SELECT count(*) FROM cloud.hosts h WHERE h.factory = f.id AND h.removed IS NULL AND h.serves > clock_timestamp() AND h.seen >= clock_timestamp() - $3::interval),
+		s.form, s.counted, CASE WHEN s.form = $2 THEN 0 ELSE (SELECT sequence FROM cloud.events WHERE factory = f.id ORDER BY sequence DESC LIMIT 1) END
+		FROM cloud.factories f LEFT JOIN cloud.states own ON own.factory = f.id AND own.form = $2
+		JOIN cloud.states s ON s.factory = f.id AND s.form = CASE WHEN own.made AND NOT own.remake AND own.numbers IS NOT NULL THEN $2
+			ELSE coalesce((`+fmt.Sprintf(former, "f.id", "$2", " AND s.numbers IS NOT NULL")+`), $2) END
+		WHERE f.id = ANY($1)`, ids, form, Lease)
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, pgx.RowToStructByPos[Numbers])
+	all, err := pgx.CollectRows(rows, pgx.RowToStructByPos[Numbers])
+	for i := range all {
+		if all[i].Form != form && err == nil {
+			all[i].Layout, err = s.layout(ctx, s.pool, all[i].Form)
+		}
+	}
+	return all, err
 }

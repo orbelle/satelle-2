@@ -209,13 +209,13 @@ func (f *Factory) takeAsks(now time.Time) {
 	}
 }
 
-func (f *Factory) runsScript(ctx context.Context, c Config, dir string, env []string, command string) (engine.Report, error) {
+func (f *Factory) runsScript(ctx context.Context, dir string, base, env []string, command string) (engine.Report, error) {
 	file, through, err := f.registered(ofScript, "")
 	if err != nil {
 		return engine.Report{}, err
 	}
 	defer ended(file)
-	return engine.Commands{Base: f.environ(c), Env: env, Through: through, End: syscall.SIGTERM, Hide: veil, Work: func(string) string { return f.Root },
+	return engine.Commands{Base: base, Env: env, Through: through, End: syscall.SIGTERM, Hide: veil, Work: func(string) string { return f.Root },
 		Scripts: func(string) string { return filepath.Join(dir, "scripts") }}.Run(ctx, engine.Action{Command: command}), nil
 }
 
@@ -233,12 +233,16 @@ func inTime(ctx context.Context, limit time.Duration, command string, run func(c
 }
 
 func (f *Factory) checkScript(ctx context.Context, c Config) error {
-	said := inTime(ctx, c.Machine.checkTime(), c.Machine.Check, func(ctx context.Context) (engine.Report, error) {
+	return f.scriptPasses(ctx, c, c.Machine.Check, f.environ(c), nil)
+}
+
+func (f *Factory) scriptPasses(ctx context.Context, c Config, script string, base, env []string) error {
+	said := inTime(ctx, c.Machine.checkTime(), script, func(ctx context.Context) (engine.Report, error) {
 		dir, err := f.substrate(ctx, c.source)
 		if err != nil {
 			return engine.Report{}, err
 		}
-		return f.runsScript(ctx, c, dir, nil, c.Machine.Check)
+		return f.runsScript(ctx, dir, base, env, script)
 	})
 	if said.Verdict == engine.Passed {
 		return nil
@@ -261,7 +265,7 @@ func (f *Factory) learn(ctx context.Context) error {
 	}
 	l.all.Wait()
 	f.able.sees(l.known)
-	return errors.Join(f.noteLacks(), f.noteCheck())
+	return errors.Join(f.noteLacks(), f.noteWords(), f.noteCheck())
 }
 
 func (f *Factory) looks(ctx context.Context) (*learning, error) {
@@ -317,6 +321,7 @@ func (f *Factory) looks(ctx context.Context) (*learning, error) {
 	}
 	f.lookAtParts(ctx, l, tools, look)
 	parts := slices.Sorted(maps.Keys(l.known))
+	f.lookAtWords(ctx, c, look)
 	if self.TakesAny() {
 		f.lookAtSecrets(ctx, c, many, look)
 	}
@@ -339,8 +344,8 @@ func (f *Factory) lookAtParts(ctx context.Context, l *learning, tools map[string
 			if err == nil {
 				return nil
 			}
-			if why := f.begun.Tools[name]; why != "" {
-				err = fmt.Errorf("%w; when it was started: %s", err, why)
+			if why := f.notInstalled(name, t); why != "" {
+				err = fmt.Errorf("%w; the last attempt to install it failed: %s", err, why)
 			}
 			return fmt.Errorf("%w; %s", err, f.mendsTool(name, t))
 		})

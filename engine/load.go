@@ -36,6 +36,7 @@ type file struct {
 	Workflows  *Rules
 	Depends    *Depends
 	Epics      *Epics
+	Offers     *Offers
 	CanRun     *struct{ Roles any } `toml:"can_run"`
 	Groups     []Group
 	Waiting    *Waiting
@@ -171,6 +172,10 @@ func (s *Set) add(name string) error {
 	if f.Epics != nil {
 		once("table epics")
 		s.Epics = f.Epics
+	}
+	if f.Offers != nil {
+		once("table offers")
+		s.Offers = f.Offers
 	}
 	if f.CanRun != nil {
 		once("table can_run")

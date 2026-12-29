@@ -60,6 +60,7 @@ type able struct {
 	noting sync.Mutex
 	kept   string
 	said   string
+	words  string
 	listed string
 	stuck  map[string]stuck
 
@@ -148,6 +149,12 @@ func (a *able) forget(need string) {
 	delete(a.found, need)
 	delete(a.asking, need)
 	a.looked, a.from = false, time.Now()
+}
+
+func (a *able) misses(need string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.found[need].fault != ""
 }
 
 func (a *able) forgetTools() {

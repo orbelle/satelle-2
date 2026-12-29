@@ -92,7 +92,9 @@ What one factory needs beyond this stays in that factory, and is not listed here
   step or gate starts, and until the secret has been read there again. `satelle status` names the machine and the secret.
 - **What the scripts call and no file of the factory names**, such as docker, a browser, a database or an address. Where
   every machine must have it, the script of `machine.check` looks for it. Where only some have it, the workflow that calls
-  it stands only in a role that these have. See [Which machine a step goes to](SUBSTRATE.md#which-machine-a-step-goes-to).
+  it stands only in a role that these have. Where only some stories need it, a tag of `offers.tag` names it at the story,
+  and a script of `offers.scripts` looks for it on each machine. See
+  [Which machine a step goes to](SUBSTRATE.md#which-machine-a-step-goes-to).
 - **A load that can be read.** Satelle reads it in `/proc`, so on Linux alone. A measure that cannot be read does not
   count, so where none can, no limit holds the machine back. Give such a machine a number with `max_stories`, or it takes
   one more each time that all its places have been taken for a while. See
@@ -111,10 +113,12 @@ up beforehand:
    otherwise, it asks the server for a token each time that git needs one, from this first clone on. See
    [Without a git token](RUN.md#without-a-git-token).
 2. It clones each repository that has `repositories.NAME.url`, and installs the programs of `tools.toml`, in up to three
-   attempts. What is still missing then fails the machine check.
+   attempts. What is still missing then fails the machine check, and `satelle serve` goes on trying to install the programs.
 3. It goes on as `satelle serve`, so it needs no service. It records for the agent programs that they may trust the folders
    in which they work.
 4. It runs the machine check, and takes work only once that has passed.
+5. It installs a list of `tools.toml` that is applied later while it runs, without a restart. It stays joined, and what
+   runs on it goes on. It takes new work once the machine check has passed.
 
 It does not install `satelle` or git, and signs no agent program in. It gives git no access but the tokens of the server.
 It installs an agent program only when `tools.toml` lists it.

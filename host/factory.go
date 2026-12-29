@@ -201,6 +201,7 @@ type Factory struct {
 	able     able
 	crowd    crowd
 	supplied supplied
+	fits     fits
 	program  program
 	gauge    gauge
 	runners  map[engine.Kind]engine.Runner
@@ -348,6 +349,10 @@ func (f *Factory) source() (string, error) {
 	if err != nil {
 		return "", err
 	}
+	return sourceOf(applied)
+}
+
+func sourceOf(applied engine.Applied) (string, error) {
 	if set := applied.Sets[applied.Current]; set != nil && set.Source != "" {
 		return set.Source, nil
 	}

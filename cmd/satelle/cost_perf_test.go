@@ -4,6 +4,8 @@ package main
 
 import (
 	"bytes"
+	"database/sql"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -15,6 +17,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/ledger"
 )
 
 func TestEachReadOfALedgerOf35000EventsTakesAtMostAFifthOfASecondOfTheProcessor(t *testing.T) {
@@ -157,6 +160,36 @@ func TestTheWholeLogAsJSONTakesLessThan100MBForALedgerOf174000Events(t *testing.
 	}
 }
 
+func TestTheWholeLogForPeopleTakesLessThan200MBForALedgerOf200000Events(t *testing.T) {
+	const events, size, most = 200_000, 590 << 20, 200_000_000 / 1024
+	w := newNoted(t)
+	w.grow(func(g *grown, _ *engine.Book) {
+		var each []string
+		for _, name := range []string{"nut (host 1)", "mac (host 2)", "nut (host 4)"} {
+			each = append(each, fmt.Sprintf(`{"Host":%q,"Agent":"coder","State":"working","Reason":%q}`, name, strings.Repeat("x", 3000)))
+		}
+		at := time.Now().UTC().Format(time.RFC3339Nano)
+		for i := len(g.events); i < events; i++ {
+			g.events = ledger.Append(g.events, ledger.Event{At: at, Actor: "satelle", ActorKind: ledger.KindSatelle, Operation: "host.checked", Evidence: each[i%len(each)]})
+		}
+	})
+	info, err := os.Stat(w.path("runtime/ledger.db"))
+	w.must(err)
+	if info.Size() < size {
+		t.Fatalf("the ledger has only %d bytes", info.Size())
+	}
+	w.ok("status")
+	var printed counter
+	peak, took := w.costsInto(&printed, w.env, "log")
+	t.Logf("log printed %d bytes of a ledger of %d with a peak of %d kB in %s of the processor", printed, info.Size(), peak, took)
+	if printed < size {
+		t.Errorf("log printed only %d bytes", printed)
+	}
+	if peak >= most {
+		t.Errorf("log takes %d kB of memory", peak)
+	}
+}
+
 func TestEachChangeOfALedgerOf80000EventsCostsAboutAsMuchAsStatus(t *testing.T) {
 	const events, size = 80_000, 230 << 20
 	c := newChanged(t)
@@ -210,4 +243,44 @@ func TestEachChangeOfALedgerOf80000EventsCostsAboutAsMuchAsStatus(t *testing.T) 
 			t.Errorf("%s takes %s of the processor, and status %s", of.name, of.took, took)
 		}
 	}
+}
+
+func TestAQuestionThatNeedsNoStateTakesLessThan200MBForALedgerOf100000EventsWithoutAKeptState(t *testing.T) {
+	const events, size, most, rows = 100_000, 285 << 20, 200_000_000 / 1024, 100
+	w := newNoted(t)
+	w.grow(func(g *grown, _ *engine.Book) {
+		g.adds(events-len(g.events), "host.checked", "", "", strings.Repeat("x", 3000))
+	})
+	info, err := os.Stat(w.path("runtime/ledger.db"))
+	w.must(err)
+	if info.Size() < size {
+		t.Fatalf("the ledger has only %d bytes", info.Size())
+	}
+	asks := func(t *testing.T, form string) {
+		for _, env := range [][]string{w.env, w.asSession().env} {
+			peak, took, out := w.costs(env, "query", fromEvent(events-rows+1))
+			t.Logf("a peak of %d kB in %s of the processor, on a ledger of %d bytes", peak, took, info.Size())
+			if got := w.answered(out); len(got.Parts["events"].Rows) != rows || got.event(t) != events {
+				t.Errorf("it gets %d rows as of event %d", len(got.Parts["events"].Rows), got.event(t))
+			}
+			if peak >= most {
+				t.Errorf("it takes %d kB of memory", peak)
+			}
+		}
+		if now := w.keptForm(); now != form {
+			t.Errorf("the state is made again, by %q", now)
+		}
+	}
+	t.Run("state.db is missing", func(t *testing.T) {
+		w.losesItsState()
+		db, err := sql.Open("sqlite", "file:"+w.path("runtime/ledger.db"))
+		w.must(err)
+		_, err = db.Exec("DROP INDEX IF EXISTS events_operation")
+		w.must(errors.Join(err, db.Close()))
+		asks(t, "")
+	})
+	t.Run("state.db has another form", func(t *testing.T) {
+		w.keepsAnotherForm()
+		asks(t, "another")
+	})
 }

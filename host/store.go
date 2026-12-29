@@ -22,6 +22,7 @@ CREATE TABLE IF NOT EXISTS events (sequence INTEGER PRIMARY KEY, event TEXT NOT 
 CREATE TRIGGER IF NOT EXISTS events_kept BEFORE DELETE ON events BEGIN SELECT RAISE(ABORT, 'the ledger is append only'); END;
 CREATE TRIGGER IF NOT EXISTS events_fixed BEFORE UPDATE ON events BEGIN SELECT RAISE(ABORT, 'the ledger is append only'); END;
 CREATE INDEX IF NOT EXISTS events_subject ON events(json_extract(event, '$.Subject'));
+CREATE INDEX IF NOT EXISTS events_operation ON events(json_extract(event, '$.Operation'));
 `
 
 const patience = 30 * time.Second
@@ -124,6 +125,30 @@ const ofSubject = "SELECT event FROM events WHERE json_extract(event, '$.Subject
 func (s *Store) about(id string) ([]ledger.Event, error) { return s.query(ofSubject, id) }
 
 func (s *Store) born(id string) (ledger.Event, error) { return s.single(ofSubject+" LIMIT 1", id) }
+
+func (s *Store) applied(to uint64) (engine.Applied, error) {
+	last, err := s.query("SELECT event FROM events WHERE json_extract(event, '$.Operation') = ? AND sequence <= ? ORDER BY sequence DESC LIMIT 1", engine.OpApplied, int64(to))
+	if err != nil {
+		return engine.Applied{}, err
+	}
+	members, err := s.query("SELECT event FROM events WHERE json_extract(event, '$.Operation') >= 'member.' AND json_extract(event, '$.Operation') < 'member/' AND sequence <= ? ORDER BY sequence", int64(to))
+	if err != nil {
+		return engine.Applied{}, err
+	}
+	return engine.AppliedBy(append(last, members...)...)
+}
+
+func (s *Store) raised(id string) (raised engine.Raised, found bool, err error) {
+	if id == "" {
+		return raised, false, nil
+	}
+	e, err := s.single("SELECT event FROM events WHERE json_extract(event, '$.Subject') = ? AND json_extract(event, '$.Operation') IN (?, ?) ORDER BY sequence LIMIT 1", id, engine.OpCreated, engine.OpTried)
+	if err != nil || e.Sequence == 0 {
+		return raised, false, err
+	}
+	raised, err = engine.RaisedBy(e)
+	return raised, err == nil, err
+}
 
 func (s *Store) Following(event uint64) ([]ledger.Event, error) {
 	e, err := s.one(event - 1)

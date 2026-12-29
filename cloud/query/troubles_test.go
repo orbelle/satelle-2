@@ -218,6 +218,24 @@ func TestAToolThatSeveralMachinesLackIsOneActionWithAllThatWaitForIt(t *testing.
 	}
 }
 
+func TestAWordThatOnlySomeMachinesOfferIsNoTroubleUntilWorkWaitsForIt(t *testing.T) {
+	t.Parallel()
+	const lacks = `{"items":2,"lacks":{"the word kiln":"no kiln here"}}`
+	f := finder(hostWith(1, "desk", lacks), hostWith(2, "nut", lacks))
+	if found := f.Troubles(nil, nil, nil); len(found) != 0 {
+		t.Errorf("a machine without the word is %+v", found)
+	}
+	needs := func(why string) query.Nowhere { return query.Nowhere{Why: why, Needs: []string{"the word kiln"}} }
+	found := f.Troubles(nil, map[string]query.Nowhere{"sto_a": needs("sto_a needs the word kiln")}, nil)
+	if len(found) != 1 || found[0].Kind != engine.KindBlocker || found[0].For != engine.ForOrchestrator || !found[0].Rests || !strings.Contains(found[0].Title, "the word kiln") ||
+		!slices.Equal(found[0].Items, []string{"sto_a"}) || found[0].Reason != "sto_a needs the word kiln" {
+		t.Fatalf("a story that waits for the word is %+v", found)
+	}
+	if now := f.Troubles(found, map[string]query.Nowhere{"sto_b": needs("sto_b needs the word kiln")}, nil); len(now) != 1 || now[0].Key != found[0].Key || now[0].Reason != "sto_b needs the word kiln" {
+		t.Errorf("once another story waits it is %+v", now)
+	}
+}
+
 func TestWhatSeveralMachinesReportAlikeIsReadAsOneText(t *testing.T) {
 	t.Parallel()
 	lacks := func(why string) string {
@@ -256,6 +274,7 @@ func TestEachKindOfTroubleSaysWhatIsWrongAndWhatMendsIt(t *testing.T) {
 		"a tool that one lacks":        {trouble: engine.Trouble{Key: "lacks-tool quill", Machines: one}, wrong: "tool quill is missing on m2.", mends: "It is mended once m2 has it."},
 		"a tool that several lack":     {trouble: engine.Trouble{Key: "lacks-tool quill", Machines: both}, wrong: "tool quill is missing on m1, m2.", mends: "It is mended once each of these machines has it."},
 		"a tool that is nowhere":       {trouble: engine.Trouble{Key: "lacks-tool quill"}, wrong: "No machine has tool quill.", mends: "It is mended once a machine has it."},
+		"a word of the prime":          {trouble: engine.Trouble{Key: "lacks-the word kiln on the prime"}, wrong: "The prime does not offer the word kiln.", mends: "It is mended once the prime offers it."},
 		"no answer":                    {trouble: engine.Trouble{Key: "away-2", Title: "nut: no answer", Reason: "off", Machines: one}, wrong: "nut takes no work.", mends: "It is mended once it is on and its serve runs and reaches the server."},
 		"no serve":                     {trouble: engine.Trouble{Key: "away-2", Title: "nut: not serving", Reason: "off", Machines: one}, wrong: "nut takes no work.", mends: "It is mended once its serve runs."},
 		"it cannot work":               {trouble: engine.Trouble{Key: "away-2", Title: "nut: cannot work", Reason: "the commit is away", Machines: one}, wrong: "nut takes no work.", mends: "It is mended once the reason below is put right."},

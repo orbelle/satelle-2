@@ -106,9 +106,20 @@ func (fl *fleet) works(on *member, id string) {
 	})
 }
 
+func (s *site) decides(m *member, change string) {
+	s.t.Helper()
+	cloudtest.Exec(s.t, s.Owner, "BEGIN; SELECT pg_advisory_xact_lock(id) FROM cloud.factories; "+fmt.Sprintf(change, m.role.this())+"; COMMIT")
+}
+
+func (m *member) leadsForAnHour() {
+	m.role.mu.Lock()
+	defer m.role.mu.Unlock()
+	m.role.until = time.Now().Add(time.Hour)
+}
+
 func (s *site) namesAnother(m *member) {
 	s.t.Helper()
-	cloudtest.Exec(s.t, s.Owner, "UPDATE cloud.primes SET until = clock_timestamp()")
+	s.decides(m, "ALTER TABLE cloud.primes DISABLE TRIGGER one_prime; UPDATE cloud.primes SET until = least(until, clock_timestamp()) WHERE host <> %d; ALTER TABLE cloud.primes ENABLE TRIGGER one_prime")
 	m.says("this machine is prime under number")
 }
 
@@ -198,11 +209,16 @@ func TestThePrimeOfBeforeEndsItsOwnWorkWhenAnotherIsPrime(t *testing.T) {
 				a.raise("sto_3")
 			}
 			a.sentAll()
+			if c.unsent {
+				s.decides(b, "UPDATE cloud.hosts SET does = 'work' WHERE host = %d")
+			}
 			a.cutOff()
 			if c.unsent {
+				a.leadsForAnHour()
 				a.opens(id)
 				id = "sto_3"
 				a.until("it begins the next", func() bool { return exists(filepath.Join(fl.stage, id)) })
+				s.decides(b, "UPDATE cloud.hosts SET does = 'lead' WHERE host = %d")
 			}
 			if c.away == 0 {
 				s.namesAnother(b)

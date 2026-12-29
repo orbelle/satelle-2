@@ -194,10 +194,11 @@ func TestAMachineIsToldWithinASecondOfEachThingThatIsForIt(t *testing.T) {
 				do   func()
 			}{
 				{"a lease is given", both[1:], func() {
-					lease = f.beat(prime, cloud.Beat{Term: term, Commands: true, Gives: []cloud.Lease{{Event: 7, Host: host}}}).Leases[0].ID
+					lease = f.beat(prime, cloud.Beat{Term: term, Commands: true, Gives: []cloud.Lease{{Event: 1, Host: host}}}).Leases[0].ID
 				}},
 				{"a lease has a result", both[:1], func() { f.beat(worker, cloud.Beat{Holds: []cloud.Lease{{ID: lease, Result: "done"}}}) }},
 				{"a lease is taken", both[1:], func() { f.beat(prime, cloud.Beat{Term: term, Commands: true, Ends: []int64{lease}}) }},
+				{"a machine has more places", both[:1], func() { f.beat(worker, cloud.Beat{Offer: json.RawMessage(`{"items":2}`)}) }},
 				{"an act", both[:1], func() { send(cloud.ActMove, "act_a") }},
 				{"an answer", both[:1], func() { send(cloud.ActAnswer, "act_b") }},
 				{"an act that was handed over is taken back", both[:1], func() {
@@ -219,7 +220,11 @@ func TestAMachineIsToldWithinASecondOfEachThingThatIsForIt(t *testing.T) {
 						t.Fatalf("the command is answered %d %s", resp.StatusCode, text)
 					}
 				}},
-				{"a new head", both, func() {
+				{"a lease comes before its event", nil, func() {
+					f.beat(prime, cloud.Beat{Term: term, Commands: true, Gives: []cloud.Lease{{Event: 2, Host: host}}})
+					time.Sleep(time.Second)
+				}},
+				{"the event of that lease", both[1:], func() {
 					_, err := prime.Send(t.Context(), "trial", term, f.events[1:])
 					must(t, err)
 				}},
@@ -275,7 +280,7 @@ func TestAMachineThatConnectsAgainIsToldAtOnce(t *testing.T) {
 	for range heard {
 		t.Error("nothing happened, and a notice came")
 	}
-	f.beat(prime, cloud.Beat{Term: term, Commands: true, Gives: []cloud.Lease{{Event: 7, Host: host}}})
+	f.beat(prime, cloud.Beat{Term: term, Commands: true, Gives: []cloud.Lease{{Event: 1, Host: host}}})
 	heard, _ = f.listens(at, f.second)
 	soon(t, "the connection after a loss", heard)
 }
@@ -348,7 +353,7 @@ func TestASilentConnectionOutlivesAProxyThatCutsSilentOnes(t *testing.T) {
 			t.Fatalf("within 10 minutes with nothing to tell a notice came, or the connection ended (open: %v)", open)
 		case <-time.After(10 * time.Minute):
 		}
-		gives, err := json.Marshal(cloud.Beat{Term: term, Gives: []cloud.Lease{{Event: 7, Host: host}}})
+		gives, err := json.Marshal(cloud.Beat{Term: term, Gives: []cloud.Lease{{Event: 1, Host: host}}})
 		must(t, err)
 		given := httptest.NewRecorder()
 		machines.ServeHTTP(given, request(t.Context(), http.MethodPost, "http://server", cloud.PrimePath, "trial", f.first, string(gives)))
@@ -429,7 +434,7 @@ func TestMoreMachinesListenThanTheServerHasConnectionsToItsDatabase(t *testing.T
 	}
 	patient, stop := context.WithTimeout(t.Context(), 5*time.Second)
 	defer stop()
-	if _, err := prime.Beat(patient, "trial", cloud.Beat{Term: term, Gives: []cloud.Lease{{Event: 7, Host: host}}}); err != nil {
+	if _, err := prime.Beat(patient, "trial", cloud.Beat{Term: term, Gives: []cloud.Lease{{Event: 1, Host: host}}}); err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
 			t.Fatal("while 10 machines listen the prime is not answered")
 		}

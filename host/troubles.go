@@ -41,10 +41,11 @@ func (f *Factory) noteTroubles(ctx context.Context, hosts []cloud.Host) error {
 	}
 	find := query.Finder{Hosts: hosts, At: now}
 	var found []engine.Trouble
+	words := f.wordsDue(due)
 	f.Book.View(func(applied engine.Applied, state engine.State) {
 		find.Applied, find.State = applied, state
 		find.Full, find.Stalls = engine.WhatNext(applied, state, now).Full, engine.Stalls(applied, state, due)
-		found = find.Troubles(state.Troubles, f.nowhere(state.Troubles, due), due)
+		found = find.Troubles(state.Troubles, f.nowhere(state.Troubles, due, words), due)
 	})
 	for i := range found {
 		for _, text := range []*string{&found[i].Title, &found[i].Follows, &found[i].Reason} {
@@ -67,7 +68,7 @@ func (f *Factory) withThis(ctx context.Context, hosts []cloud.Host) ([]cloud.Hos
 	return hosts, err
 }
 
-func (f *Factory) nowhere(open []engine.Trouble, due []engine.Action) map[string]query.Nowhere {
+func (f *Factory) nowhere(open []engine.Trouble, due []engine.Action, words []wordsWait) map[string]query.Nowhere {
 	all := map[string]query.Nowhere{}
 	add := func(item, why string, missing ...string) {
 		n := all[item]
@@ -77,8 +78,11 @@ func (f *Factory) nowhere(open []engine.Trouble, due []engine.Action) map[string
 		n.Needs = append(n.Needs, missing...)
 		all[item] = n
 	}
-	for _, a := range due {
+	for i, a := range due {
 		if a.Item == "" || !a.Works() && a.Kind != engine.KindCheck {
+			continue
+		}
+		if words[i].missing(open, a.Item, add) {
 			continue
 		}
 		if t, ok := f.tried.Load(pieceOf(a)); ok && t.(tried).of == nowOf(a) {
@@ -90,7 +94,7 @@ func (f *Factory) nowhere(open []engine.Trouble, due []engine.Action) map[string
 		for _, t := range open {
 			need, lacks := query.LackOf(t)
 			switch {
-			case !slices.Contains(t.Items, a.Item):
+			case !slices.Contains(t.Items, a.Item), isWord(need):
 			case lacks:
 				add(a.Item, t.Reason, need)
 			case query.IsOfStep(t):

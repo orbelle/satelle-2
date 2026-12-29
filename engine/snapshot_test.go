@@ -82,6 +82,8 @@ func (s *inMemory) Set(version string) ([]byte, error) {
 
 type byName struct{ *inMemory }
 
+func (byName) Read(data []byte, into any) error { return whole.Read(data, into) }
+
 func (s byName) rows(want func(KeptItem) bool) (rows []ShelfRow, err error) {
 	for id, it := range s.items {
 		switch {

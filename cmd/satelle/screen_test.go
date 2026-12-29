@@ -199,7 +199,8 @@ func TestTheLogNamesMachines(t *testing.T) {
 	}
 	said := func(known []cloud.Host, events ...ledger.Event) string {
 		var out bytes.Buffer
-		call{out: &out}.entries(entries(events), known)
+		list := entries(events)
+		call{out: &out}.entries(list, othersIn(list, known))
 		return out.String()
 	}
 	nut := []cloud.Host{{ID: 1, Machine: "nut"}}
@@ -237,7 +238,8 @@ func TestTheLogColoursOnlyTheMarkAndKeepsItsColumnsInLine(t *testing.T) {
 	}
 	said := func(colours bool) string {
 		var out bytes.Buffer
-		call{out: &out, colours: colours}.entries(entries(events), nil)
+		list := entries(events)
+		call{out: &out, colours: colours}.entries(list, othersIn(list, nil))
 		return out.String()
 	}
 	bare, coloured := said(false), said(true)
@@ -253,6 +255,84 @@ func TestTheLogColoursOnlyTheMarkAndKeepsItsColumnsInLine(t *testing.T) {
 	}
 	if got := strings.NewReplacer(magenta, "", usual, "").Replace(coloured); got != bare {
 		t.Errorf("with colours the log is\n%s\nand without\n%s", got, bare)
+	}
+}
+
+func TestTheLogOfAllItemsIsPrintedWhileItIsReadWithTheNamesAndTitlesOfTheWholeLedger(t *testing.T) {
+	t.Parallel()
+	long := strings.Repeat("w", 300)
+	add := func(events []ledger.Event, operation, evidence string) []ledger.Event {
+		return append(events, ledger.Event{Sequence: uint64(len(events) + 1), At: "2026-12-26T01:02:03Z", Actor: "satelle", Operation: operation, Subject: "sto_a", Station: "code", Evidence: evidence})
+	}
+	checked := func(name, reason string) string {
+		return fmt.Sprintf(`{"Host":%q,"Agent":"coder","State":"working","Reason":%q}`, name, reason)
+	}
+	events := add(nil, "host.checked", checked("nut (host 1)", "first"))
+	events = add(events, "engine.asked", `{"First":true,"Call":{"Kind":"allow","Title":"Clean up","Reason":"it is for good","Act":"Delete it","Target":"the bucket","By":"coder"}}`)
+	for len(events) < 2*aPart+100 {
+		events = add(events, "host.checked", checked("mac (host 2)", "well"))
+	}
+	events = add(events, "engine.replied", `{"ID":2,"Answer":"once"}`)
+	events = add(events, "engine.taken-back", fmt.Sprintf(`{"Reply":%d}`, len(events)))
+	events = add(events, "host.checked", checked(long, "wide"))
+	events = add(events, "host.checked", checked("nut (host 4)", "last"))
+	said := func(colours bool) string {
+		var out bytes.Buffer
+		pass, early := 0, 0
+		each := func(see func(ledger.Event) error) error {
+			pass++
+			handed := events
+			if pass == 2 {
+				handed = add(events[:len(events):len(events)], "host.checked", checked("late (host 7)", "written meanwhile"))
+			}
+			for i, e := range handed {
+				if pass == 2 && i == len(events)-1 {
+					early = out.Len()
+				}
+				if err := see(e); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+		if err := (call{out: &out, colours: colours}).logInParts(each, nil); err != nil {
+			t.Fatal(err)
+		}
+		if early == 0 {
+			t.Error("the log prints nothing before the last entry is read for printing")
+		}
+		return out.String()
+	}
+	atOnce := func(colours bool) string {
+		var out bytes.Buffer
+		list := entries(events)
+		call{out: &out, colours: colours}.entries(list, othersIn(list, nil))
+		return out.String()
+	}
+	words := func(text string) string { return regexp.MustCompile(` +`).ReplaceAllString(text, " ") }
+	bare, coloured := said(false), said(true)
+	if words(bare) != words(atOnce(false)) {
+		t.Error("the log in parts does not say what the log at once says")
+	}
+	lines := strings.Split(strings.TrimSuffix(bare, "\n"), "\n")
+	if len(lines) != len(events) {
+		t.Fatalf("the log of %d entries has %d lines", len(events), len(lines))
+	}
+	for line, want := range map[int]string{0: "on nut (machine 1) working", len(lines) - 4: "replied 2 once: allowed for this one run (Clean up)",
+		len(lines) - 3: "taken-back 2 once: allowed for this one run (Clean up)", len(lines) - 2: "on " + long + " working", len(lines) - 1: "on nut (machine 4) working"} {
+		if !strings.Contains(lines[line], want) {
+			t.Errorf("line %d does not say %q:\n%s", line+1, want, lines[line])
+		}
+	}
+	if len(lines[0]) >= len(long) {
+		t.Errorf("a wide text of the last part widens the first line to %d characters", len(lines[0]))
+	}
+	marked := regexp.MustCompile(`\x1b\[35m([^\x1b]+)\x1b\[39m`).FindAllString(coloured, -1)
+	if len(marked) != 1 || marked[0] != magenta+onlyYou+usual || !strings.Contains(strings.Split(coloured, "\n")[1], "asked allow, "+marked[0]) {
+		t.Errorf("the coloured parts are %q", marked)
+	}
+	if strings.NewReplacer(magenta, "", usual, "").Replace(coloured) != bare {
+		t.Error("with colours the log has other columns than without")
 	}
 }
 
@@ -586,6 +666,25 @@ func TestTheListOfMachinesHasBothNames(t *testing.T) {
 		if !strings.Contains(programs.String(), want) {
 			t.Errorf("AC6: programs do not read %s:\n%s", want, programs.String())
 		}
+	}
+}
+
+func TestStatusNamesTheWordsThatEachMachineOffers(t *testing.T) {
+	t.Parallel()
+	s := busy()
+	s.Joined.Hosts = []cloud.Host{{ID: 1, Machine: "nut", Prime: true, This: true}, {ID: 2, Machine: "box"}}
+	s.Joined.Offers = map[int64][]string{2: {"kiln", "scanner"}}
+	_, list, _ := strings.Cut(printed(s), "\nmachines\n")
+	if !regexp.MustCompile(`(?m)^  box .*  offers kiln, scanner  `).MatchString(list) || strings.Count(list, "offers") != 1 {
+		t.Errorf("the machines do not say what each offers:\n%s", list)
+	}
+	s.Joined = nil
+	if said := printed(s); strings.Contains(said, "offers") {
+		t.Errorf("a machine alone that offers no word says:\n%s", said)
+	}
+	s.Offers = []string{"kiln"}
+	if said := printed(s); !strings.Contains(said, "\nthis machine: offers kiln\n") {
+		t.Errorf("a machine alone does not say what it offers:\n%s", said)
 	}
 }
 

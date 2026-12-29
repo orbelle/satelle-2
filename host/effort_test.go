@@ -16,17 +16,19 @@ import (
 
 var flagOf = map[string]string{"claude": "--effort", "grok": "--reasoning-effort", "agy": "--effort"}
 
+var saysPassed = map[string]string{
+	"claude": `echo '{"type":"result","structured_output":{"verdict":"passed","reason":"ok"}}'`,
+	"grok":   `echo '{"type":"result","result":"{\"verdict\":\"passed\",\"reason\":\"ok\"}"}'`,
+	"agy":    `echo '{"event":"result","result":{"structured_output":{"verdict":"passed","reason":"ok"}}}'`,
+}
+
 func standIns(t *testing.T, ends map[string]string) (told func(program string) []string) {
 	t.Helper()
 	bin := t.TempDir()
 	for program := range adapters {
 		end := ends[program]
 		if end == "" {
-			end = map[string]string{
-				"claude": `echo '{"type":"result","structured_output":{"verdict":"passed","reason":"ok"}}'`,
-				"grok":   `echo '{"type":"result","result":"{\"verdict\":\"passed\",\"reason\":\"ok\"}"}'`,
-				"agy":    `echo '{"event":"result","result":{"structured_output":{"verdict":"passed","reason":"ok"}}}'`,
-			}[program]
+			end = saysPassed[program]
 		}
 		path := filepath.Join(bin, program)
 		write(t, path, "#!/bin/sh\n{ printf '%s\\n' \"$@\"; echo \"variable $CLAUDE_CODE_EFFORT_LEVEL\"; } > \"$0.told\"\ncat > /dev/null\n"+end+"\n")

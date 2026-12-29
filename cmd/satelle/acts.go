@@ -110,7 +110,7 @@ func (c call) check(dir string) error {
 		return errUsage
 	}
 	notes, err := host.Check(dir)
-	for _, note := range host.DeadHooks(dir, c.knows) {
+	for _, note := range append(host.DeadHooks(dir, c.knows), host.BriefLacks(dir)...) {
 		notes = append(notes, plain(note))
 	}
 	for _, note := range notes {
@@ -157,12 +157,23 @@ func (c call) apply(f *host.Factory) error {
 	if err != nil {
 		return err
 	}
-	by, err := c.change(f, "apply")
+	const act = "apply"
+	by, err := c.who(f, act)
 	if err != nil {
 		return err
 	}
-	if x.As != "" && (!isTerminal(os.Stdin) || !isTerminal(os.Stdout)) {
+	from := c.given.from
+	if x.As != "" && (!c.typed || from == nil && !isTerminal(os.Stdout)) {
 		return fmt.Errorf("apply --%s is refused: it is for a person at a terminal, and this is none", x.As)
+	}
+	if from != nil {
+		x.Commit = from.Commit
+	} else {
+		x.Commit = f.Named(c.ctx, "HEAD")
+	}
+	c.given.commit = x.Commit
+	if err := c.here(f, act, by); err != nil {
+		return err
 	}
 	a, err := f.Apply(c.ctx, by, x)
 	for _, note := range a.Notes {
@@ -170,7 +181,7 @@ func (c call) apply(f *host.Factory) error {
 	}
 	switch {
 	case err != nil:
-		return f.UnknownKey(c.ctx, by, "apply", err)
+		return f.UnknownKey(c.ctx, by, act, err)
 	case a.Already:
 		c.say("%s is already applied", a.Commit)
 	default:
@@ -215,11 +226,24 @@ func (c call) storyNew(f *host.Factory) error {
 
 func (c call) trial(f *host.Factory, file, commit string) error {
 	const act = "trial"
-	by, err := c.change(f, act)
+	by, err := c.who(f, act)
 	if err != nil {
 		return err
 	}
-	id, notes, err := f.NewTrial(c.ctx, file, commit, by)
+	if from := c.given.from; from != nil {
+		commit = from.Commit
+	} else if commit, err = f.CommitNamed(c.ctx, commit); err != nil {
+		return err
+	}
+	c.given.file, c.given.commit = file, commit
+	if err := c.here(f, act, by); err != nil {
+		return err
+	}
+	var notes []string
+	id, err := c.withFile(func(file string) (id string, err error) {
+		id, notes, err = f.NewTrial(c.ctx, file, commit, by)
+		return id, err
+	})
 	for _, note := range notes {
 		fmt.Fprintln(c.err, "note: "+note)
 	}

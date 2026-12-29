@@ -19,6 +19,7 @@ type sending struct {
 	args    []string
 	text    []byte
 	file    string
+	commit  string
 	by      engine.Actor
 	goes    bool
 	from    *host.Carried
@@ -34,12 +35,10 @@ var ofPrime = []string{
 	"move", "hold", "unhold", "order", "answer", "ask", "raise", "finding settle", "begin", "leave", "reply", "take-back", "seen", "explain",
 	"action pass", "action withdraw", "action resolve",
 	"message tell", "message answer", "message decline", "message write", "message ask", "message read", "message receive", "message take", "message sent", "message delivered", "message failed",
-	"start", "setting", "lead", "machine changed", "schedule start", "schedule hold", "schedule unhold",
+	"apply", "start", "setting", "lead", "machine changed", "schedule start", "schedule hold", "schedule unhold",
 }
 
-func forPrime(name string, args []string) bool {
-	return slices.Contains(ofPrime, name) && !(name == "story new" && slices.Contains(args, "--commit"))
-}
+func forPrime(name string) bool { return slices.Contains(ofPrime, name) }
 
 func named(item string) []string {
 	if item == "" {
@@ -89,7 +88,7 @@ func (c call) afar(f *host.Factory, name string) error {
 			return err
 		}
 	}
-	a, err := f.Command(c.ctx, cloud.Command{Act: name, Args: c.given.args, Text: text, Terminal: c.typed, By: c.given.by.Name, Kind: c.given.by.Kind})
+	a, err := f.Command(c.ctx, cloud.Command{Act: name, Args: c.given.args, Text: text, Commit: c.given.commit, Terminal: c.typed, By: c.given.by.Name, Kind: c.given.by.Kind})
 	if err != nil {
 		return err
 	}
@@ -108,7 +107,7 @@ func (c call) carries(f *host.Factory) func(context.Context, host.Carried) (clou
 	return func(ctx context.Context, from host.Carried) (cloud.Answer, error) {
 		do, name := c.commands[from.Act], from.Act
 		no := cloud.Answer{Refused: "the prime does not carry out this command for another machine: " + name}
-		if !forPrime(name, from.Args) {
+		if !forPrime(name) {
 			return no, nil
 		}
 		var out, fault bytes.Buffer

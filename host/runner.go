@@ -149,9 +149,12 @@ func (c counted) Run(ctx context.Context, a engine.Action) engine.Report {
 		c.f.able.forget(c.f.needOf(ctx, a.Item, a.Agent))
 	}
 	if r.Verdict != engine.Cannot {
+		r.Lacks, r.Missed = "", ""
+	}
+	if r.Missed != "" {
 		r.Lacks = ""
 	}
-	r.Lacks = veil(r.Lacks)
+	r.Lacks, r.Missed = veil(r.Lacks), veil(r.Missed)
 	r.Reason, r.Answer, r.Because = veil(r.Reason), veil(r.Answer), veiled(r.Because)
 	if r.Call != nil {
 		r.Call = r.Call.Changed(veil)
@@ -335,6 +338,21 @@ func (f *Factory) replied(it engine.Item, a engine.Action) ([]string, error) {
 		"SATELLE_REFUSED=" + refused, "SATELLE_REFUSED_REASON=" + veil(no.Note)}, nil
 }
 
+func (f *Factory) signs(c Config) (base, env []string, signIn string, err error) {
+	base = f.environ(c)
+	if signIn, err = f.signsGhIn(); err != nil {
+		return nil, nil, "", err
+	}
+	switch {
+	case signIn != "":
+		base = ownHelper(without(base, ghTokens))
+		env = []string{"GH_CONFIG_DIR=" + signIn, gitSignIn + "=" + signIn}
+	case len(c.Secrets) == 0:
+		base = asksServer(base)
+	}
+	return base, env, signIn, nil
+}
+
 func (f *Factory) script(ctx context.Context, a engine.Action) (_ *child, done func(), barred bool, err error) {
 	s, err := f.setting(ctx, a)
 	if err != nil {
@@ -364,17 +382,11 @@ func (f *Factory) script(ctx context.Context, a engine.Action) (_ *child, done f
 			os.RemoveAll(signIn)
 		}
 	}()
-	base := f.environ(s.config)
-	if signIn, err = f.signsGhIn(); err != nil {
+	base, signed, signIn, err := f.signs(s.config)
+	if err != nil {
 		return nil, nil, false, err
 	}
-	switch {
-	case signIn != "":
-		base = ownHelper(without(base, ghTokens))
-		s.env = append(s.env, "GH_CONFIG_DIR="+signIn, gitSignIn+"="+signIn)
-	case len(s.config.Secrets) == 0:
-		base = asksServer(base)
-	}
+	s.env = append(s.env, signed...)
 	for _, name := range a.Secrets {
 		value, err := f.read(ctx, name, s.config.Secrets[name])
 		if err != nil {
@@ -561,11 +573,14 @@ func (f *Factory) session(ctx context.Context, a engine.Action) (_ setting, _ Ag
 	made.raises = a.Raises
 	made.criteria = a.Criteria
 	made.lacks = true
+	made.misses = a.Kind == engine.KindAgent && len(a.Commands) != 0
 	f.Book.View(func(applied engine.Applied, _ engine.State) {
 		made.proposes = applied.Sets[applied.Current].Actions.OrchestratorFirst()
 	})
+	var called []string
 	for _, name := range a.Commands {
 		made.commands = append(made.commands, scriptIn(s.substrate, name))
+		called = append(called, calledAs(name))
 	}
 	if a.Kind == engine.KindCold {
 		reads := false
@@ -623,7 +638,7 @@ func (f *Factory) session(ctx context.Context, a engine.Action) (_ setting, _ Ag
 		{"revision", a.Revision.ID},
 		{"changed files", strings.Join(paths, ", ")},
 		{"files that may be written", strings.Join(a.Writes, ", ")},
-		{"commands that may be run", strings.Join(made.commands, ", ")},
+		{"commands that may be run", strings.Join(called, ", ")},
 		{"items carried", strings.Join(carries, ", ")},
 	}
 	if len(made.reads) != 0 {

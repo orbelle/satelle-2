@@ -137,7 +137,13 @@ func (f *Factory) withdraw(ctx context.Context, s client.SignIn, name string, c 
 }
 
 func (f *Factory) MayCarry(c Carried, act string, items []string) error {
-	return mayOrder(c.Hosts, c.Host, act, items, f.contributes)
+	if err := mayOrder(c.Hosts, c.Host, act, items, f.contributes); err != nil {
+		return err
+	}
+	if (act == "apply" || act == "trial") && !fullID.MatchString(c.Commit) {
+		return engine.Refusal("the command names no commit by its whole ID")
+	}
+	return nil
 }
 
 func (f *Factory) CallerOf(c Carried) (Caller, error) {

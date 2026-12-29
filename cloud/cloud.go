@@ -30,6 +30,7 @@ const (
 	HubName    = "satelle-hub"
 
 	HealthPath    = "/healthz"
+	LogzPath      = "/logz"
 	DevicePath    = "/v1/device"
 	TokenPath     = "/v1/token"
 	RevokePath    = "/v1/revoke"
@@ -439,6 +440,8 @@ const (
 	OfAgent  = "agent "
 	OfSecret = "secret "
 	OfRemote = "a git remote of repository "
+	OfWord   = "the word "
+	OnPrime  = " on the prime"
 )
 
 type Lack struct {
@@ -452,7 +455,7 @@ func (l Lack) SignIn() bool {
 
 func Lacking(lacks map[string]string) (all []Lack) {
 	for _, what := range slices.Sorted(maps.Keys(lacks)) {
-		if !strings.HasPrefix(what, OfAgent) {
+		if !strings.HasPrefix(what, OfAgent) && !strings.HasPrefix(what, OfWord) {
 			all = append(all, Lack{what, lacks[what]})
 		}
 	}
@@ -1260,6 +1263,23 @@ type Health struct {
 	Machine  string `json:"machine"`
 	Database bool   `json:"database"`
 	Schema   int    `json:"schema"`
+}
+
+const LinesKept = 500
+
+type Line struct {
+	At   time.Time
+	N    int64
+	Text string
+}
+
+type Copy struct {
+	Health
+	ID      string
+	Heard   time.Time
+	Silent  bool
+	Figures string
+	Lines   []Line
 }
 
 type Person struct {

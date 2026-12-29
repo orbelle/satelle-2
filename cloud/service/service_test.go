@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -19,6 +20,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
 type lines struct {
@@ -54,12 +56,17 @@ type running struct {
 
 func start(t *testing.T, known func() (int, error), work http.Handler, open *Service, args ...string) running {
 	t.Helper()
+	return telling(t, nil, known, work, open, args...)
+}
+
+func telling(t *testing.T, tell func(context.Context, cloud.Copy) error, known func() (int, error), work http.Handler, open *Service, args ...string) running {
+	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
 	log := &lines{}
 	p := Program{Name: "satelle-trial", Version: "1.2.3", Commit: "abc", Usage: "usage", Address: "127.0.0.1:0",
 		Open: func(_ context.Context, s *Service) (Work, error) {
 			*open = *s
-			return Work{Handler: work, Known: func(context.Context) (int, error) { return known() }, Close: func() {}}, nil
+			return Work{Handler: work, Known: func(context.Context) (int, error) { return known() }, Tell: tell, Close: func() {}}, nil
 		}}
 	done := make(chan error, 1)
 	go func() {
@@ -197,6 +204,101 @@ func TestAC9TheReportCountsRequestsTimesErrorsAndTheDatabase(t *testing.T) {
 	}
 	if err := r.stop(); err != nil {
 		t.Error(err)
+	}
+}
+
+type toldCopies struct {
+	mu    sync.Mutex
+	fault error
+	tries int
+	all   []cloud.Copy
+}
+
+func (c *toldCopies) tell(_ context.Context, said cloud.Copy) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.tries++
+	if c.fault == nil {
+		c.all = append(c.all, said)
+	}
+	return c.fault
+}
+
+func (c *toldCopies) now() (tries int, last cloud.Copy, texts []string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, said := range c.all {
+		last = said
+		for _, l := range said.Lines {
+			texts = append(texts, l.Text)
+		}
+	}
+	return c.tries, last, texts
+}
+
+func TestACopyTellsItsHealthItsFiguresAndItsLastLines(t *testing.T) {
+	t.Setenv(machineSetting, "machine-7")
+	const last = "stopping: the requests in flight have 25s"
+	broken := func() (int, error) { return 3, errors.New("no") }
+	until := func(what string, done func() bool) {
+		t.Helper()
+		testutil.Until(t, 5*time.Millisecond, what, done, nil)
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /things/{id}", func(http.ResponseWriter, *http.Request) {})
+
+	var s Service
+	works := &toldCopies{}
+	r := telling(t, works.tell, broken, mux, &s)
+	get(t, r.address+"/things/1")
+	until("the request is counted", func() bool {
+		_, figures := get(t, r.metrics+"/metrics")
+		return strings.Contains(figures, `route="GET /things/{id}"`)
+	})
+	s.Log.Printf("a thing was made, number %d", 1)
+	until("the line is told", func() bool {
+		_, _, texts := works.now()
+		return slices.Contains(texts, "a thing was made, number 1")
+	})
+	_, said, _ := works.now()
+	if want := (cloud.Health{Name: "satelle-trial", Version: "1.2.3", Commit: "abc", Machine: "machine-7", Schema: 3}); said.Health != want || said.ID != "machine-7" {
+		t.Errorf("the copy tells %+v as %q and not %+v", said.Health, said.ID, want)
+	}
+	_, figures := get(t, r.metrics+"/metrics")
+	of := func(text string) (lines []string) {
+		for line := range strings.Lines(text) {
+			if strings.Contains(line, `route="GET /things/{id}"`) {
+				lines = append(lines, line)
+			}
+		}
+		return lines
+	}
+	if want := of(figures); len(want) == 0 || !slices.Equal(of(said.Figures), want) {
+		t.Errorf("the copy tells of the route\n%q\nand GET /metrics\n%q", of(said.Figures), want)
+	}
+	if err := r.stop(); err != nil {
+		t.Error(err)
+	}
+	_, _, texts := works.now()
+	if slices.Sort(texts); len(slices.Compact(slices.Clone(texts))) != len(texts) || !slices.Contains(texts, last) {
+		t.Errorf("a line is told twice, or not the last one: %q", texts)
+	}
+
+	fails := &toldCopies{fault: errors.New("the database is away")}
+	r = telling(t, fails.tell, level, mux, &s)
+	until("a telling has failed", func() bool { tries, _, _ := fails.now(); return tries != 0 })
+	r.log.find(t, `(is told again: the database is away)`)
+	for n := range 600 {
+		s.Log.Printf("line %d", n)
+	}
+	fails.mu.Lock()
+	fails.fault = nil
+	fails.mu.Unlock()
+	if err := r.stop(); err != nil {
+		t.Error(err)
+	}
+	if _, _, texts = fails.now(); len(texts) != 500 || texts[0] != "line 101" || texts[498] != "line 599" || texts[499] != last {
+		t.Errorf("after 600 lines %d are told: %q", len(texts), texts)
 	}
 }
 

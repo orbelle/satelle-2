@@ -2,7 +2,9 @@ package main
 
 import (
 	"bytes"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -198,5 +200,89 @@ func TestAChangeReadsNoMoreOfALongerLedger(t *testing.T) {
 		if more := long[i].read - c.read; more > allowed {
 			t.Errorf("run %d, %s, read %d bytes, and %d of a ledger with ten times the events", i, c.name, c.read, long[i].read)
 		}
+	}
+}
+
+func (w *world) losesItsState() {
+	w.t.Helper()
+	for _, end := range []string{"", "-wal", "-shm"} {
+		if err := os.Remove(w.path("runtime/state.db" + end)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			w.t.Fatal(err)
+		}
+	}
+}
+
+func (w *world) onState(do func(db *sql.DB) error) {
+	w.t.Helper()
+	db, err := sql.Open("sqlite", "file:"+w.path("runtime/state.db")+"?mode=rw")
+	w.must(err)
+	defer db.Close()
+	w.must(do(db))
+}
+
+func (w *world) keepsAnotherForm() {
+	w.t.Helper()
+	w.ok("status")
+	w.onState(func(db *sql.DB) error {
+		_, err := db.Exec("UPDATE head SET form = 'another'")
+		return err
+	})
+}
+
+func (w *world) keptForm() (form string) {
+	w.t.Helper()
+	if _, err := os.Stat(w.path("runtime/state.db")); errors.Is(err, os.ErrNotExist) {
+		return ""
+	}
+	w.onState(func(db *sql.DB) error { return db.QueryRow("SELECT form FROM head").Scan(&form) })
+	return form
+}
+
+func fromEvent(id int) string {
+	return question(fmt.Sprintf(`"events":{"where":{"id":{"min":%d}},"give":["at","did","item","reason"]}`, id))
+}
+
+func TestAQuestionThatNeedsNoStateReadsNoMoreOfALongerLedgerWhenTheKeptStateCannotBeUsed(t *testing.T) {
+	t.Parallel()
+	const size, rows = 6 << 20, 3
+	for _, c := range []struct {
+		name, form string
+		spoils     func(*world)
+	}{
+		{"state.db is missing", "", (*world).losesItsState},
+		{"state.db has another form", "another", (*world).keepsAnotherForm},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			w := newNoted(t)
+			w.grow(func(g *grown, b *engine.Book) { g.notes(b, "sto", 5, "said", false) })
+			reads := func() (read []int) {
+				t.Helper()
+				c.spoils(w)
+				last := w.query(question(`"events":{"where":{"id":{"min":1}},"give":[],"order":["-id"],"most":1}`)).event(t)
+				for _, env := range [][]string{w.env, w.asSession().env} {
+					n, out, err := w.counted(env, "query", fromEvent(int(last)-rows+1))
+					w.must(err)
+					if got := w.answered(strings.TrimSpace(out)); len(got.Parts["events"].Rows) != rows || got.event(t) != last {
+						t.Fatalf("it gets %s", out)
+					}
+					read = append(read, n)
+				}
+				if form := w.keptForm(); form != c.form {
+					t.Errorf("the state is made again, by %q", form)
+				}
+				return read
+			}
+			before := reads()
+			w.grow(func(g *grown, b *engine.Book) {
+				g.adds(size/4096, "host.checked", "", "", strings.Repeat("x", 4096))
+				g.adds(rows, "host.checked", "", "", "short")
+			})
+			for i, after := range reads() {
+				if more := after - before[i]; more > noise {
+					t.Errorf("caller %d read %d bytes, and %d of a ledger that is %d bytes longer", i, before[i], after, size)
+				}
+			}
+		})
 	}
 }

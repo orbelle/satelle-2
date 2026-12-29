@@ -142,6 +142,20 @@ func TestAFactoryNamesTheTagOfItsEpicsAndTheirTitles(t *testing.T) {
 	}
 }
 
+func TestAFactoryNamesTheTagOfItsWordsAndTheScriptOfEach(t *testing.T) {
+	set := loaded(t, edited(t, "factory.toml", "[depends]", "[offers]\ntag = \"needs\"\n\n[offers.scripts]\nscanner = \"has-scanner\"\nkiln = \"has-kiln\"\n\n[depends]"))
+	want := &Offers{Tag: "needs", Scripts: map[string]string{"scanner": "has-scanner", "kiln": "has-kiln"}}
+	if !reflect.DeepEqual(set.Offers, want) {
+		t.Errorf("offers: %+v, want %+v", set.Offers, want)
+	}
+	if notes, err := Check(set); err != nil || !slices.Equal(notes, withoutWords) {
+		t.Errorf("notes %v, err %v", notes, err)
+	}
+	if words := set.Words([]string{"needs:scanner", "other:kiln", "needs", "needs:", "needs:kiln", "needs:scanner"}); !slices.Equal(words, []string{"kiln", "scanner"}) {
+		t.Errorf("a story needs the words %q", words)
+	}
+}
+
 func checked(key string) string {
 	return "[criteria]\nmatch = \"(AC1)\"\n\n[criteria.check]\n" + key + "\n\n[depends]"
 }
@@ -171,6 +185,12 @@ func TestCheckRefusesWhatCannotRun(t *testing.T) {
 		{"factory.toml", "[depends]", "[epics]\ntag = \"after\"\n\n[depends]", "which is the tag of depends"},
 		{"factory.toml", "[depends]", "[epics]\ntag = \"aim\"\ntitles = { \"platform//vault\" = \"The vault\" }\n\n[depends]", `"platform//vault", which has an empty part`},
 		{"factory.toml", "[depends]", "[epics]\ntag = \"aim\"\ntitles = { web = \" \" }\n\n[depends]", `the title of "web" is not one line`},
+		{"factory.toml", "[depends]", "[offers]\n\n[depends]", `offers: tag is ""`},
+		{"factory.toml", "[depends]", "[offers]\ntag = \"needs:\"\n\n[depends]", `offers: tag is "needs:"`},
+		{"factory.toml", "[depends]", "[offers]\ntag = \"after\"\n\n[depends]", `offers: tag is "after", which is the tag of depends`},
+		{"factory.toml", "[depends]", "[epics]\ntag = \"aim\"\n\n[offers]\ntag = \"aim\"\n\n[depends]", `offers: tag is "aim", which is the tag of epics`},
+		{"factory.toml", "[depends]", "[offers]\ntag = \"needs\"\nscripts = { \"a kiln\" = \"has-kiln\" }\n\n[depends]", `offers: scripts names "a kiln"`},
+		{"factory.toml", "[depends]", "[offers]\ntag = \"needs\"\nscripts = { kiln = \"\" }\n\n[depends]", "offers: scripts.kiln names no script"},
 		{"factory.toml", `default = "delivery"`, `default = "none"`, `names workflow "none"`},
 		{"factory.toml", `default = "delivery"`, `faults = []`, "faults names no category"},
 		{"factory.toml", `default = "delivery"`, `faults = [""]`, `faults names "", and a category is one word`},
@@ -582,6 +602,41 @@ func TestAC5PrimeIsOnlyForTheWorkOfAStep(t *testing.T) {
 	}
 	if _, err := Load(edited(t, "factory.toml", "[gates.vet]", "[gates.vet]\nprime = true")); err == nil || !strings.Contains(err.Error(), "gates.vet.prime") {
 		t.Errorf("a gate: %v", err)
+	}
+}
+
+func TestAStepOfThePrimeNamesOnlyWordsThatHaveAScript(t *testing.T) {
+	const table = "[offers]\ntag = \"needs\"\n\n[offers.scripts]\nkiln = \"has-kiln\"\n\n[depends]"
+	for _, c := range []struct{ step, keys, table, want string }{
+		{"pr", "prime = true\nprime_offers = [\"kiln\"]", table, ""},
+		{"code", "prime = true\nprime_offers = [\"kiln\"]", table, ""},
+		{"pr", "prime_offers = [\"kiln\"]", table, "it has prime_offers, and only a step with prime = true waits for what the prime offers"},
+		{"pr", "prime = true\nprime_offers = [\"kiln\", \"klin\"]", table, "prime_offers names \"klin\", and offers.scripts names no script for it"},
+		{"pr", "prime = true\nprime_offers = [\"kiln\"]", "[depends]", "prime_offers names \"kiln\", and offers.scripts names no script for it"},
+	} {
+		at := "[steps." + c.step + "]"
+		dir := edited(t, "delivery.toml", at, at+"\n"+c.keys)
+		text, err := os.ReadFile(filepath.Join(dir, "factory.toml"))
+		if err == nil {
+			err = os.WriteFile(filepath.Join(dir, "factory.toml"), []byte(strings.Replace(string(text), "[depends]", c.table, 1)), 0o644)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		set := loaded(t, dir)
+		if words := set.Workflows["delivery"].Steps[c.step].PrimeOffers; len(words) == 0 || words[0] != "kiln" {
+			t.Errorf("%s: the key is read as %q", c.step, words)
+		}
+		got, want := "", c.want
+		if _, err := Check(set); err != nil {
+			got = err.Error()
+		}
+		if want != "" {
+			want = "workflow delivery, step " + c.step + ": " + want
+		}
+		if got != want {
+			t.Errorf("%s with %q: %q, want %q", c.step, c.keys, got, want)
+		}
 	}
 }
 

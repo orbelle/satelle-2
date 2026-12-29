@@ -155,20 +155,20 @@ func (f *Factory) hearOthers(hosts []cloud.Host) error {
 	return f.hearSession(last)
 }
 
-func keepsSessions(ctx context.Context, root string, by *Opener) bool {
-	f, err := Read(root, by)
+func keepsSessions(ctx context.Context, root string) bool {
+	f, _, applied, err := withoutState(root)
 	if err != nil {
 		return false
 	}
 	defer f.Close()
-	if c, err := f.files(ctx); err != nil || c.Session.GoneAfter == nil {
+	if c, err := f.filesOf(ctx, applied.Sets[applied.Current].Source); err != nil || c.Session.GoneAfter == nil {
 		return false
 	}
 	inside, _, _, err := f.inside()
 	return err == nil && inside == ""
 }
 
-func HearSession(ctx context.Context, dir string, by *Opener, serves bool) (done func(), err error) {
+func HearSession(ctx context.Context, dir string, serves bool) (done func(), err error) {
 	nothing := func() {}
 	if agentAround() == "" {
 		return nothing, nil
@@ -181,7 +181,7 @@ func HearSession(ctx context.Context, dir string, by *Opener, serves bool) (done
 	if now, err := f.served(); serves && err == nil && now.Process == os.Getpid() {
 		return nothing, nil
 	}
-	if !exists(f.runtime("ledger.db")) || !keepsSessions(ctx, root, by) {
+	if !exists(f.runtime("ledger.db")) || !keepsSessions(ctx, root) {
 		return nothing, nil
 	}
 	if err := f.hearSession(time.Now()); err != nil || serves {

@@ -2,6 +2,9 @@ package store_test
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -43,6 +46,157 @@ func told(n *store.Notices) (told, open bool) {
 	}
 }
 
+type listener struct {
+	name string
+	who  store.Machine
+	*store.Notices
+}
+
+func (d *desk) allListen(tokens map[string]string) (all []listener) {
+	d.t.Helper()
+	for name, token := range tokens {
+		who, n := d.listens(d.t, token)
+		all = append(all, listener{name, who, n})
+	}
+	return all
+}
+
+func heard(all []listener) (names []string) {
+	time.Sleep(time.Second)
+	for _, l := range all {
+		if got, _ := told(l.Notices); got {
+			names = append(names, l.name)
+		}
+	}
+	slices.Sort(names)
+	return names
+}
+
+func (d *desk) leading(more ...string) (led *desk, tokens map[string]string) {
+	d.t.Helper()
+	tokens = map[string]string{}
+	for _, name := range append([]string{"prime"}, more...) {
+		tokens[name] = d.token(d.t, d.ann.ID, "")
+		who := d.enters(d.t, tokens[name])
+		if name == "prime" {
+			d.beat(d.t, d.prime, true)
+			d.prime = who
+			d.term = d.beat(d.t, who, false).Term
+		}
+	}
+	return d, tokens
+}
+
+func of(all []listener, name string) store.Machine {
+	return all[slices.IndexFunc(all, func(l listener) bool { return l.name == name })].who
+}
+
+func TestOnlyTheMachinesThatHaveToActAreToldAmongAHundredAndTwenty(t *testing.T) {
+	t.Parallel()
+	names := []string{"worker"}
+	for i := range 118 {
+		names = append(names, fmt.Sprintf("other %d", i))
+	}
+	outer, tokens := newDesk(t).leading(names...)
+	everyone := append([]string{"prime"}, names...)
+	slices.Sort(everyone)
+	synctest.Test(t, func(t *testing.T) {
+		d := outer.inBubble(t, nil)
+		all := d.allListen(tokens)
+		worker := of(all, "worker")
+		d.beat(t, worker, false)
+		if got := heard(all); !slices.Equal(got, everyone) {
+			t.Fatalf("after connecting %v are told", got)
+		}
+		for _, one := range []struct {
+			what string
+			told []string
+			do   func()
+		}{
+			{"an event", nil, func() { d.settle("ses_a") }},
+			{"a lease", []string{"worker"}, func() { d.works(worker, 2) }},
+			{"an act", []string{"prime"}, func() { d.send("act_a") }},
+			{"a new prime", everyone, func() {
+				d.beat(t, d.prime, true)
+				if !d.beat(t, worker, false).Prime {
+					t.Fatal("the worker is not prime")
+				}
+			}},
+		} {
+			one.do()
+			if got := heard(all); !slices.Equal(got, one.told) {
+				t.Errorf("%s tells %v, and not %v", one.what, got, one.told)
+			}
+		}
+	})
+}
+
+func TestALeaseIsToldOnceItsEventIsHeld(t *testing.T) {
+	t.Parallel()
+	outer, tokens := newDesk(t).leading("worker")
+	synctest.Test(t, func(t *testing.T) {
+		d := outer.inBubble(t, nil)
+		all := d.allListen(tokens)
+		worker := of(all, "worker")
+		d.beat(t, worker, false)
+		heard(all)
+		if !d.works(worker, 2) {
+			t.Fatal("the lease is not given")
+		}
+		if got := heard(all); len(got) != 0 {
+			t.Errorf("a lease whose event the server does not hold tells %v", got)
+		}
+		d.settle("ses_a")
+		if got := heard(all); !slices.Equal(got, []string{"worker"}) {
+			t.Errorf("the event of the lease tells %v", got)
+		}
+		if n := d.beat(t, worker, false); len(n.Leases) != 1 || n.Leases[0].Event != 2 || n.Head.Sequence < 2 {
+			t.Errorf("the call after the notice gives %+v and the head %d", n.Leases, n.Head.Sequence)
+		}
+	})
+}
+
+func TestThePrimeIsToldWhenWhatAMachineCanTakeChanges(t *testing.T) {
+	t.Parallel()
+	outer, tokens := newDesk(t).leading("worker", "other")
+	synctest.Test(t, func(t *testing.T) {
+		d := outer.inBubble(t, nil)
+		all := d.allListen(tokens)
+		worker, other := of(all, "worker"), of(all, "other")
+		heard(all)
+		offers := func(who store.Machine, offer string) func() {
+			return func() { d.with(t, who, cloud.Beat{Offer: json.RawMessage(offer)}) }
+		}
+		for _, one := range []struct {
+			what string
+			do   func()
+		}{
+			{"it begins to serve", offers(worker, `{"items":1}`)},
+			{"it has more places", offers(worker, `{"items":3}`)},
+			{"it has fewer places", offers(worker, `{"items":2}`)},
+			{"it is full", offers(worker, `{"items":2,"full":"no memory is free"}`)},
+			{"it has room again", offers(worker, `{"items":2}`)},
+			{"its check runs", offers(worker, `{"items":2,"check":{"state":"running","parts":[{"name":"git","passed":false}]}}`)},
+			{"a part of its check passes", offers(worker, `{"items":2,"check":{"state":"running","parts":[{"name":"git","passed":true}]}}`)},
+			{"its check passes", offers(worker, `{"items":2,"check":{"state":"passed","parts":[{"name":"git","passed":true}]}}`)},
+			{"its check fails", offers(worker, `{"items":2,"check":{"state":"failed","parts":[{"name":"git","passed":false,"why":"gone"}]}}`)},
+			{"it gets a tool", offers(worker, `{"items":2,"has":["tool go"]}`)},
+			{"it lacks a commit", offers(worker, `{"items":2,"has":["tool go"],"lacks":{"commit 1234":"not fetched"}}`)},
+			{"another gives an offer of an odd form", offers(other, `{"lacks":5,"check":[]}`)},
+			{"it has the commit", offers(worker, `{"items":2,"has":["commit 1234","tool go"],"lacks":{}}`)},
+			{"it starts nothing new", offers(worker, `{"items":2,"has":["commit 1234","tool go"],"ends":true}`)},
+			{"it leaves", func() { d.beat(t, worker, true) }},
+			{"it serves again", offers(worker, `{"items":2}`)},
+			{"it falls silent", func() { d.unseen(t, time.Second, worker) }},
+		} {
+			one.do()
+			if got := heard(all); !slices.Equal(got, []string{"prime"}) {
+				t.Errorf("when %s, %v are told", one.what, got)
+			}
+		}
+	})
+}
+
 func TestARenewalTellsNobody(t *testing.T) {
 	t.Parallel()
 	s := open(t)
@@ -58,9 +212,15 @@ func TestARenewalTellsNobody(t *testing.T) {
 		worker, hears := d.listens(t, first)
 		asker, _ := d.listens(t, second)
 		_, prime := d.listens(t, leads)
-		d.beat(t, worker, false)
+		offer := func(n int) json.RawMessage {
+			at := time.Date(2026, 12, 28, 1, 2, n, 0, time.UTC).Format(time.RFC3339)
+			return json.RawMessage(fmt.Sprintf(`{"items":2,"full":"%d MB are free","has":["tool go"],"lacks":{"commit 1234":"tried %[1]d times"},
+				"load":{"at":"%[2]s","number":2,"measures":[{"name":"cpu","value":%[1]d}]},
+				"check":{"state":"passed","at":"%[2]s","parts":[{"name":"git","passed":true,"at":"%[2]s"}]}}`, n, at))
+		}
+		d.with(t, worker, cloud.Beat{Offer: offer(0)})
 		d.beat(t, asker, false)
-		lease := d.with(t, d.prime, cloud.Beat{Term: d.term, Gives: []cloud.Lease{{Event: 7, Host: worker.Host}}}).Leases[0].ID
+		lease := d.with(t, d.prime, cloud.Beat{Term: d.term, Gives: []cloud.Lease{{Event: 1, Host: worker.Host}}}).Leases[0].ID
 		d.order(asker, "run_a")
 		time.Sleep(1100 * time.Millisecond)
 		for name, n := range map[string]*store.Notices{"worker": hears, "prime": prime} {
@@ -70,7 +230,8 @@ func TestARenewalTellsNobody(t *testing.T) {
 		}
 		for second := range 60 {
 			d.with(t, d.prime, cloud.Beat{Term: d.term})
-			d.with(t, worker, cloud.Beat{Holds: []cloud.Lease{{ID: lease}}})
+			d.with(t, worker, cloud.Beat{Holds: []cloud.Lease{{ID: lease}}, Offer: offer(second + 1)})
+			d.beat(t, asker, false)
 			d.order(asker, "run_a")
 			time.Sleep(time.Second)
 			for name, n := range map[string]*store.Notices{"worker": hears, "prime": prime} {
@@ -79,7 +240,7 @@ func TestARenewalTellsNobody(t *testing.T) {
 				}
 			}
 		}
-		d.works(worker, 8)
+		d.with(t, d.prime, cloud.Beat{Term: d.term, Gives: []cloud.Lease{{Event: 1, Turn: 1, Host: worker.Host}}})
 		time.Sleep(time.Second)
 		if got, _ := told(hears); !got {
 			t.Error("after the renewals a lease tells nobody")

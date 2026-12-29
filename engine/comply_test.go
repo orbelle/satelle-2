@@ -430,6 +430,15 @@ func TestAStoryThatKeptToItsWorkflowHasNoBreach(t *testing.T) {
 			w.at("sto_1", "sung")
 			return w
 		},
+		"ended through a gate when no route was open to anybody": func(t *testing.T) *world {
+			w := newWorld(t, parking())
+			w.parks("sto_1")
+			w.applies(withoutAdmin(nil))
+			w.must(w.book.Move("sto_1", "closed", "", "no", w.person("ann")))
+			w.end(w.startsGate("sto_1", "leave"), Passed)
+			w.does(KindMove, "sto_1")
+			return w
+		},
 		"reworded on its way": func(t *testing.T) *world {
 			w := singing(t, songs(nil))
 			w.verse()
@@ -530,5 +539,21 @@ func TestEachStepIsJudgedByTheVersionUnderWhichItRan(t *testing.T) {
 		}
 		w.coda()
 		found("its step is gone and it goes on at "+step, w, w.store.events, want...)
+	}
+
+	for step, want := range map[string][]Breach{"intake": nil, "ready": {{"intake", "it was passed over, and the story went on at ready"}}} {
+		w := newWorld(t, parking())
+		w.jobs("sto_1")
+		w.end(w.startsGate("sto_1", "shape"), Passed)
+		w.must(w.book.Move("sto_1", "process", "", "wait", w.person("ann")))
+		w.applies(withoutAdmin(nil))
+		w.must(w.book.Adopt("sto_1", step, "nobody can move it", w.person("ann")))
+		if step == "intake" {
+			w.does(KindMove, "sto_1")
+		}
+		w.end(w.startsGate("sto_1", "sign"), Passed)
+		w.does(KindMove, "sto_1")
+		w.at("sto_1", "done")
+		found("nobody could move it and it goes on at "+step, w, w.store.events, want...)
 	}
 }

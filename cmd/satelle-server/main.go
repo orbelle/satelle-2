@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
-	"github.com/orbelle/satelle/v2/cloud/blob"
 	"github.com/orbelle/satelle/v2/cloud/github"
 	"github.com/orbelle/satelle/v2/cloud/machine"
 	"github.com/orbelle/satelle/v2/cloud/oidc"
@@ -40,15 +39,11 @@ const (
 	githubHook   = "SATELLE_SERVER_GITHUB_WEBHOOK_SECRET"
 	githubSite   = "SATELLE_SERVER_GITHUB_URL"
 	githubAPI    = "SATELLE_SERVER_GITHUB_API_URL"
-	filesBucket  = "SATELLE_SERVER_ATTACHMENTS_BUCKET"
-	filesOrigin  = "SATELLE_SERVER_ATTACHMENTS_ENDPOINT"
-	filesKey     = "SATELLE_SERVER_ATTACHMENTS_ACCESS_KEY_ID"
-	filesSecret  = "SATELLE_SERVER_ATTACHMENTS_SECRET_ACCESS_KEY"
 )
 
 const usage = `usage: satelle-server serve [--addr HOST:PORT] [--behind-proxy] [--metrics-addr HOST:PORT] [--drain DURATION] | satelle-server version
 
-The server is for people and machines: it signs both in, shows people their factories, and takes the ledgers of the factories that have joined.
+The server is for people: it shows them their factories. It signs people and machines in, and also answers the machines that are not told of a hub.
 It listens on a loopback address, or with --behind-proxy on a private one behind a TLS proxy.
 HOST may be the word private: each private address of this machine.
 
@@ -61,9 +56,9 @@ HOST may be the word private: each private address of this machine.
   SATELLE_SERVER_OWNER_EMAIL         the email of the owner, who is always super admin and alone makes factories; whoever a factory invites signs in too
   SATELLE_SERVER_OWNER_PRINCIPAL     the name of the owner
 
-This one is only needed while satelle-hub still runs beside the server:
+With satelle-hub, which does the work of the machines:
 
-  SATELLE_SERVER_HUB_URL             the address of that hub, which machines are told; when it is not set they are told SATELLE_SERVER_BASE_URL
+  SATELLE_SERVER_HUB_URL             the address of the hub, which machines are told; when it is not set they are told SATELLE_SERVER_BASE_URL
 
 Both or neither of these:
 
@@ -76,7 +71,7 @@ The server takes and sends mail for the factories with all of these, and has no 
   SATELLE_SERVER_RESEND_WEBHOOK_SECRET  the signing secret of the webhook at Resend that posts to /hooks/resend
   SATELLE_SERVER_MAIL_DOMAIN            the domain of the addresses of the factories
 
-People can add files to their answers with all of these, and cannot without one of them:
+People can add files to their answers with all of these, and cannot without one of them. The hub needs four settings of its own for the same bucket:
 
   SATELLE_SERVER_ATTACHMENTS_BUCKET             the private bucket that holds the files, at a store that speaks the protocol of S3
   SATELLE_SERVER_ATTACHMENTS_ENDPOINT           the address of that store
@@ -112,22 +107,8 @@ func main() {
 	service.Program{Name: cloud.ServerName, Version: Version, Commit: Commit, Usage: usage, Address: "127.0.0.1:27652", Open: open}.Main()
 }
 
-func allOf(s *service.Service, without string, settings map[string]*string) bool {
-	var missing []string
-	for name, into := range settings {
-		if *into = strings.TrimSpace(os.Getenv(name)); *into == "" {
-			missing = append(missing, name)
-		}
-	}
-	if len(missing) != 0 && len(missing) != len(settings) {
-		slices.Sort(missing)
-		s.Log.Printf("%s: not set is %s", without, strings.Join(missing, ", "))
-	}
-	return len(missing) == 0
-}
-
 func mailSettings(s *service.Service) (m post.Settings, on bool, err error) {
-	if !allOf(s, "the server has no mail", map[string]*string{mailKey: &m.Key, mailSecret: &m.Secret, mailDomain: &m.Domain}) {
+	if !s.AllOf("the server has no mail", map[string]*string{mailKey: &m.Key, mailSecret: &m.Secret, mailDomain: &m.Domain}) {
 		return m, false, nil
 	}
 	m.Origin = post.Origin
@@ -135,18 +116,6 @@ func mailSettings(s *service.Service) (m post.Settings, on bool, err error) {
 		m.Origin, err = service.Origin(mailOrigin)
 	}
 	return m, true, err
-}
-
-func contents(s *service.Service) (*blob.Store, error) {
-	var b blob.Settings
-	if !allOf(s, "nobody can add files to an answer", map[string]*string{filesBucket: &b.Bucket, filesOrigin: &b.Endpoint, filesKey: &b.KeyID, filesSecret: &b.Secret}) {
-		return nil, nil
-	}
-	var err error
-	if b.Endpoint, err = service.Origin(filesOrigin); err != nil {
-		return nil, err
-	}
-	return blob.New(b)
 }
 
 func open(ctx context.Context, s *service.Service) (service.Work, error) {
@@ -195,7 +164,7 @@ func open(ctx context.Context, s *service.Service) (service.Work, error) {
 	if err != nil {
 		return none, err
 	}
-	if c.Contents, err = contents(s); err != nil {
+	if c.Contents, err = s.OpenContents("SATELLE_SERVER_ATTACHMENTS_", "nobody can add files to an answer"); err != nil {
 		return none, err
 	}
 	app, err := slackApp()
@@ -235,7 +204,7 @@ func open(ctx context.Context, s *service.Service) (service.Work, error) {
 	}
 	site := web.New(c, provider, s, held, machine.New(s, hosts, c.Contents))
 	works.Go(func() { site.Run(running) })
-	return service.Work{Handler: site, Known: hosts.Known, Close: func() {
+	return service.Work{Handler: site, Known: hosts.Known, Tell: hosts.Tell, Close: func() {
 		if c.Slack != nil {
 			c.Slack.Close()
 		}

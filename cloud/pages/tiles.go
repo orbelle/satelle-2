@@ -33,6 +33,7 @@ type tile struct {
 	Rows    []measure
 	Waits   int
 	Word    string
+	Behind  uint64
 	ends    []time.Time
 }
 
@@ -113,7 +114,7 @@ func (h *Pages) tile(ctx context.Context, f Factory, of map[string]counted, now 
 	case !n.Made:
 		t.Reading = true
 	default:
-		t.Waits, t.Serving, t.Last, t.Rows, t.Word = n.Waits, n.Serving, n.Last, n.Rows, n.Word
+		t.Waits, t.Serving, t.Last, t.Rows, t.Word, t.Behind = n.Waits, n.Serving, n.Last, n.Rows, n.Word, n.Behind
 		t.ends = slices.DeleteFunc(slices.Clone(n.Ends), func(at time.Time) bool { return now.Sub(at) >= day })
 	}
 	return t

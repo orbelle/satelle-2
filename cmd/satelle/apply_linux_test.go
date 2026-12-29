@@ -2,11 +2,16 @@ package main
 
 import (
 	"os"
+	"os/user"
 	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
 	"testing"
+
+	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/ledger"
+	"github.com/orbelle/satelle/v2/staff"
 )
 
 func (w *world) inPerson(args ...string) (string, error) {
@@ -98,4 +103,57 @@ func TestAPersonRepairsTheSubstrateWhileNoMachinePasses(t *testing.T) {
 		t.Errorf("what is in force is %+v", said)
 	}
 	w.at("done", other)
+}
+
+func TestAPersonRepairsFromAnotherMachineOnlyAtATerminal(t *testing.T) {
+	t.Parallel()
+	u, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	afar, prime := newRuledWorld(t), newRuledWorld(t)
+	server := standsBy(t, afar)
+	server.carries = prime.carrier(staff.Lead, u.Username)
+	origin := filepath.Join(prime.stage, "origin.git")
+	prime.git(prime.stage, "init", "--quiet", "--bare", origin)
+	for _, w := range []*world{afar, prime} {
+		w.git(w.factory, "remote", "add", "origin", origin)
+	}
+	id := prime.substrate("Change the plan", "make .satelle/skills/plan.md none | Plan it well.")
+	prime.ok("hold", id, "the workflow is broken")
+	afar.edit("skills/plan.md", "", "Plan. ")
+	afar.commit(afar.factory, "Mended by hand")
+	afar.git(afar.factory, "push", "--quiet", "origin", "HEAD:refs/heads/main")
+	before := prime.lastSource()
+
+	afar.refused("only a step of a story in workflow substrate applies", "apply")
+	const person = "it is for a person at a terminal"
+	first, repair := []string{"apply", "--first", "a new factory"}, []string{"apply", "--repair", "it is broken", "--story", id}
+	n := len(server.sent())
+	for _, args := range [][]string{first, repair} {
+		afar.refused(person, args...)
+	}
+	if sent := len(server.sent()); sent != n {
+		t.Errorf("without a terminal %d commands were sent", sent-n)
+	}
+	a := server.carries(cloud.Command{Act: "apply", Args: repair[1:], Commit: afar.head(), By: u.Username, Kind: ledger.KindPerson})
+	if a.Exit == nil || *a.Exit != 1 || !strings.Contains(string(a.Err), person) {
+		t.Errorf("a command that names no terminal is answered with %+v", a)
+	}
+	if out, err := afar.asSession().inPerson(repair...); err == nil || !strings.Contains(out, "is not that person") {
+		t.Errorf("a repair of an agent session ends with %v: %s", err, out)
+	}
+	if out, err := afar.inPerson(first...); err == nil || !strings.Contains(out, "so this is not the first one") {
+		t.Errorf("a first apply where one is applied ends with %v: %s", err, out)
+	}
+	if now := prime.lastSource(); now != before {
+		t.Errorf("a refused command applied %s", now)
+	}
+	if out, err := afar.inPerson(repair...); err != nil {
+		t.Fatalf("a person at a terminal is refused: %v: %s", err, out)
+	}
+	e, said := prime.lastApplied()
+	if e.Kind != ledger.KindPerson || said.Brought.As != "repair" || said.Brought.Reason != "it is broken" || !strings.Contains(said.Brought.Cannot, id) || said.Set.Source != afar.head() {
+		t.Errorf("the prime recorded %+v by %s", said, e.Actor)
+	}
 }

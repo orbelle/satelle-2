@@ -1,6 +1,7 @@
 package host
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -26,6 +27,7 @@ type Exception struct {
 	As     string
 	Reason string
 	Story  string
+	Commit string
 }
 
 func (f *Factory) Apply(ctx context.Context, by Caller, x Exception) (Applying, error) {
@@ -41,12 +43,15 @@ func (f *Factory) Apply(ctx context.Context, by Caller, x Exception) (Applying, 
 			return Applying{Commit: done, Already: true}, nil
 		}
 	}
-	commit := f.tree().commit(ctx, "HEAD")
+	commit := cmp.Or(x.Commit, f.tree().commit(ctx, "HEAD"))
 	if commit == "" {
 		return Applying{}, errors.New("the factory repository has no commit to apply")
 	}
 	if rule == nil {
 		over = ""
+		if err := f.hold(ctx, commit); err != nil {
+			return Applying{}, err
+		}
 	} else {
 		var err error
 		if commit, how, err = f.chosen(ctx, rule, source, commit, how, by.Actor); err != nil {
@@ -473,6 +478,11 @@ func missing(set *engine.Set, dir string, c Config, agents map[string]Agent) err
 		}
 	}
 	scripts(configFile+": machine.check", c.Machine.Check)
+	if set.Offers != nil {
+		for _, word := range slices.Sorted(maps.Keys(set.Offers.Scripts)) {
+			scripts(set.From["table offers"]+": offers.scripts."+word, set.Offers.Scripts[word])
+		}
+	}
 	if c.Apply != nil {
 		if own := ownRepositories(c); len(own) != 1 {
 			faults = append(faults, fmt.Sprintf("%s: apply needs exactly one repository whose path is \".\", which is the factory itself, and there are %d", configFile, len(own)))
@@ -544,6 +554,14 @@ func missing(set *engine.Set, dir string, c Config, agents map[string]Agent) err
 			s := steps[name]
 			at := fmt.Sprintf("workflow %s, step %s", flow, name)
 			scripts(at, append(slices.Clone(s.Commands), s.Command)...)
+			called := map[string]string{}
+			for _, script := range s.Commands {
+				as := calledAs(script)
+				if other := called[as]; other != "" && filepath.Clean(other) != filepath.Clean(script) {
+					faults = append(faults, fmt.Sprintf("%s names scripts %q and %q, and an agent would call both %s", at, other, script, as))
+				}
+				called[as] = script
+			}
 			secret(set.From["workflow "+flow]+": "+at, s.Secrets...)
 			repository(set.From["workflow "+flow]+": "+at+", when", s.When.Repository)
 			skill(at, s.Skill)

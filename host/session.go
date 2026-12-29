@@ -67,6 +67,19 @@ func (l *lines) end() {
 
 func (f *Factory) sessionDir(id string) string { return f.runtime("sessions", id) }
 
+func (f *Factory) launchers(s session) (dir string, err error) {
+	dir = filepath.Join(f.sessionDir(s.id), "commands")
+	if err := errors.Join(os.RemoveAll(dir), os.MkdirAll(dir, 0o700)); err != nil {
+		return "", err
+	}
+	for _, script := range s.commands {
+		if err := os.WriteFile(filepath.Join(dir, calledAs(script)), []byte("#!/bin/sh\nexec "+word(script)+" \"$@\"\n"), 0o700); err != nil {
+			return "", err
+		}
+	}
+	return dir, nil
+}
+
 func (f *Factory) ask(ctx context.Context, agent Agent, s session, env []string) engine.Report {
 	if c := handOf(ctx).at(); c != nil {
 		agent.Effort = c.agent.Effort
@@ -95,6 +108,9 @@ func (f *Factory) ask(ctx context.Context, agent Agent, s session, env []string)
 		r.Reason = a.reason
 		r.Answer, r.Because = a.word, a.because
 		r.Lacks = strings.TrimSpace(a.lacks)
+		if a.missed != nil {
+			r.Missed = strings.TrimSpace(*a.missed)
+		}
 		if a.branch.Name != "" {
 			r.Branch = &engine.Chosen{Name: veil(a.branch.Name), Reason: veil(a.branch.Reason)}
 		}
@@ -123,6 +139,9 @@ func (f *Factory) ask(ctx context.Context, agent Agent, s session, env []string)
 	}
 	refusal := fmt.Sprintf("%s refused what the agent asked to do: %s", agent.Program, a.refused[len(a.refused)-1])
 	if r.Verdict == engine.Cannot {
+		if a.missed == nil && r.Limit == nil {
+			r.Missed = missedCall(a.refused[len(a.refused)-1], a.commands, a.dir)
+		}
 		r.Reason = fmt.Sprintf("%s (%s)", refusal, r.Reason)
 	} else {
 		r.Reason += "; " + refusal
@@ -135,7 +154,7 @@ func (f *Factory) begin(ctx context.Context, agent Agent, s session, env []strin
 	program, err := f.finds(agent.Program)
 	if err != nil {
 		fault := errors.New(cloud.NotInstalled(agent.Program))
-		if why := f.begun.Tools[agent.Program]; why != "" {
+		if why := f.lastFailure(agent.Program); why != "" {
 			fault = fmt.Errorf("%w: %s", fault, why)
 		}
 		return nil, fault
@@ -169,6 +188,13 @@ func (f *Factory) begin(ctx context.Context, agent Agent, s session, env []strin
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Dir = s.dir
 	cmd.Env = slices.Concat(without(withoutMarkers(append(around, env...)), use.outranks), use.sets, []string{"SATELLE_SESSION=" + s.id})
+	if len(s.commands) != 0 {
+		commands, err := f.launchers(s)
+		if err != nil {
+			return nil, err
+		}
+		cmd.Env = append(cmd.Env, "PATH="+commands+string(os.PathListSeparator)+f.path())
+	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if use.stdin != nil {
 		given := filepath.Join(dir, "stdin")
@@ -194,7 +220,7 @@ func (f *Factory) begin(ctx context.Context, agent Agent, s session, env []strin
 	}
 	defer stderr.Close()
 	cmd.Stdout, cmd.Stderr = stdout, stderr
-	c := &child{file: file, agent: agent, session: s.id, attached: s.attached, answer: answer{calls: map[string]string{}}, doing: activity{Heard: time.Now()}}
+	c := &child{file: file, agent: agent, session: s.id, attached: s.attached, answer: answer{calls: map[string]string{}, commands: s.commands, dir: s.dir}, doing: activity{Heard: time.Now()}}
 	if err = c.hears(f, out, faults); err == nil {
 		err = ctx.Err()
 	}
