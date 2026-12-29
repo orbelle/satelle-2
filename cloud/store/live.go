@@ -48,9 +48,10 @@ const (
 		WHERE e.factory = $1 AND e.sequence > $2 AND e.sequence <= $3 AND s.item <> '' AND octet_length(s.item) <= $4 ON CONFLICT DO NOTHING`
 	mostName = 1000
 
-	withoutText = `SELECT e.event FROM cloud.live_items i JOIN cloud.events d ON d.factory = i.factory AND d.sequence = i.worded JOIN cloud.live_events n ON n.factory = i.factory AND n.item = i.id AND n.event < i.worded
-		JOIN cloud.events e ON e.factory = n.factory AND e.sequence = n.event
-		WHERE i.factory = $1 AND i.worded > $2 AND i.worded <= $3 AND cloud.told(d.event)->>'Operation' = $4 AND cloud.told(e.event)->>'Operation' = ANY($5) ORDER BY e.sequence`
+	withoutText = `WITH lost AS MATERIALIZED (SELECT i.id, i.worded FROM cloud.live_items i CROSS JOIN LATERAL (SELECT event FROM cloud.events WHERE factory = $1 AND sequence = i.worded OFFSET 0) d
+			WHERE i.factory = $1 AND i.worded > $2 AND i.worded <= $3 AND cloud.told(d.event)->>'Operation' = $4)
+		SELECT e.event FROM lost CROSS JOIN LATERAL (SELECT event AS at FROM cloud.live_events WHERE factory = $1 AND item = lost.id AND event < lost.worded OFFSET 0) n
+		CROSS JOIN LATERAL (SELECT event FROM cloud.events WHERE factory = $1 AND sequence = n.at OFFSET 0) e WHERE cloud.told(e.event)->>'Operation' = ANY($5) ORDER BY n.at`
 	putsText = "UPDATE cloud.live_items i SET worded = t.event FROM unnest($2::text[], $3::bigint[]) t (item, event) WHERE i.factory = $1 AND i.id = t.item"
 
 	putsItem = `INSERT INTO cloud.live_items AS i (factory, id, place, raised, open, asks, ended, finished, closed, stands, entered, flow, version, category, tags, title, repository, carrier, revision, revised, worded, first,

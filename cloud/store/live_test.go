@@ -233,6 +233,48 @@ func TestAnEventWritesOnlyTheLiveRowsItTouches(t *testing.T) {
 	}
 }
 
+func TestTheEventsOfAFactoryAreNamedSoonThoughPostgresHasNotCountedThem(t *testing.T) {
+	t.Parallel()
+	s := open(t)
+	account, _ := s.ann(t)
+	who := s.host(t, account)
+	s.holds(t, s.hub, who, ledgerOf(t, 1, 0))
+	cloudtest.Exec(t, s.Owner, "ALTER TABLE cloud.events SET (autovacuum_enabled = false)", "ALTER TABLE cloud.live_items SET (autovacuum_enabled = false)", "ALTER TABLE cloud.live_events SET (autovacuum_enabled = false)", "ANALYZE")
+	const stories = 100
+	var events []ledger.Event
+	for _, e := range ledgerOf(t, stories, 0) {
+		if e.Operation == engine.OpCreated {
+			var c engine.Created
+			must(t, json.Unmarshal([]byte(e.Evidence), &c))
+			c.Text = strings.Repeat("<b>", 10000)
+			data, err := json.Marshal(c)
+			must(t, err)
+			e.Evidence = string(data)
+		}
+		events = ledger.Append(events, e)
+	}
+	_, err := s.hub.Join(t.Context(), who, "grown", events[0], "")
+	must(t, err)
+	for some := range slices.Chunk(events[1:], 50) {
+		_, err := s.hub.Add(t.Context(), who, "grown", 0, some)
+		must(t, err)
+	}
+	conn := connect(t, s.Owner)
+	const names = "SELECT count(*) FROM cloud.live_events v JOIN cloud.factories f ON f.id = v.factory WHERE f.name = 'grown'"
+	before := count(t, conn, names)
+	grown := count(t, conn, "SELECT id FROM cloud.factories WHERE name = 'grown'")
+	cloudtest.Exec(t, s.Owner, fmt.Sprintf("DELETE FROM cloud.live_events WHERE factory = %d", grown), fmt.Sprintf("UPDATE cloud.live SET named = NULL WHERE factory = %d", grown))
+	soon, cancel := context.WithTimeout(t.Context(), testutil.Patience)
+	defer cancel()
+	for more := true; more; {
+		more, err = s.server.Mend(soon, grown)
+		must(t, err)
+	}
+	if n := count(t, conn, names); n != before || n < stories {
+		t.Errorf("%d events are named, and %d were before", n, before)
+	}
+}
+
 func TestAnEventThatCannotBeWorkedInStopsItsStoryAlone(t *testing.T) {
 	t.Parallel()
 	s := open(t)
