@@ -29,6 +29,12 @@ const agyTold = `- how to list a folder: %[1]s list FOLDER
 - which commands run: only these two%[2]s, each written as it is here, alone and on one line, with nothing joined to it; put a FOLDER with a space in its name in single quotes
 `
 
+const agyPasses = 191985
+
+const agyCut = `The end of this prompt is cut off, because the prompt is longer than what reaches you. The whole prompt is in the file %s: read there what is missing here.
+
+`
+
 func agyFolders(s session) []string {
 	folders := []string{filepath.Dir(s.file), s.dir}
 	if s.git != "" {
@@ -111,17 +117,27 @@ var agy = adapter{
 	trust:   agyTrust,
 	records: agyTrust.record,
 	stdin: func(s session) string {
-		if finds := agyFinds(s); finds != "" {
-			also := ""
-			if len(s.reads) != 0 {
-				also = " and the four for the ledger that are named above"
+		told := func(named string) string {
+			finds, also := agyFinds(s), ""
+			if finds == "" {
+				return ""
 			}
-			s.prompt = strings.TrimSuffix(s.prompt, "\n") + "\n" + fmt.Sprintf(agyTold, finds, also)
+			if len(s.reads) != 0 {
+				also = " and the four for the ledger that are " + named
+			}
+			return fmt.Sprintf(agyTold, finds, also)
+		}
+		content := s.prompt
+		if after := told("named above"); after != "" {
+			content = strings.TrimSuffix(s.prompt, "\n") + "\n" + after
+		}
+		if len(content) > agyPasses {
+			content = fmt.Sprintf(agyCut, s.file) + told("named in that file") + "\n" + s.prompt
 		}
 		var line bytes.Buffer
 		write := json.NewEncoder(&line)
 		write.SetEscapeHTML(false)
-		write.Encode(map[string]any{"event": "user", "message": map[string]string{"content": s.prompt}})
+		write.Encode(map[string]any{"event": "user", "message": map[string]string{"content": content}})
 		return line.String()
 	},
 	args: func(s session) []string {

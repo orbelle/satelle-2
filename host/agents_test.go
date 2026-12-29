@@ -743,6 +743,47 @@ func TestAgyIsGivenItsPromptOnOneLineOfItsInput(t *testing.T) {
 	}
 }
 
+func TestAReviewerOnAgyIsToldWhereItsWholePromptIsWhenTheEndIsCutOff(t *testing.T) {
+	const passes = 191985
+	w := newTrial(t)
+	started := standIns(t, nil)
+	reads, notes, err := ledgerHere()
+	must(t, err)
+	given := func(prompt string) (content, file string) {
+		t.Helper()
+		s := session{id: newUUID(), dir: w.child, prompt: prompt, reads: reads, notes: notes}
+		w.ask(t.Context(), Agent{Program: "agy", Limit: engine.Duration(time.Minute)}, s, nil)
+		var m struct{ Message struct{ Content string } }
+		must(t, json.Unmarshal([]byte(read(t, w.sessionDir(s.id), "stdin")), &m))
+		return m.Message.Content, filepath.Join(w.sessionDir(s.id), "prompt.md")
+	}
+	short, _ := given("é\n")
+	fits := "é" + strings.Repeat("x", passes-len(short)) + "\n"
+
+	whole, file := given(fits)
+	if len(whole) != passes || !strings.HasPrefix(whole, fits+"- how to list") || strings.Contains(whole, "cut off") || strings.Contains(whole, file) {
+		t.Errorf("a prompt of %d bytes that agy passes on whole is given as %.300q", len(whole), whole)
+	}
+
+	long := "x" + fits
+	content, file := given(long)
+	reaches := content[:min(passes, len(content))]
+	for _, told := range []string{"The end of this prompt is cut off", " " + file + ":", "- how to list a folder: ", "- how to search all files", "named in that file"} {
+		if !strings.Contains(reaches, told) {
+			t.Errorf("what reaches the reviewer does not say %q: %.1500q", told, reaches)
+		}
+	}
+	if held := read(t, filepath.Dir(file), filepath.Base(file)); held != long {
+		t.Errorf("the file holds %d bytes of the %d of the prompt", len(held), len(long))
+	}
+	args := started("agy")
+	var settings struct{ Permissions struct{ Allow []string } }
+	must(t, json.Unmarshal([]byte(args[slices.Index(args, "--settings")+1]), &settings))
+	if !slices.Contains(settings.Permissions.Allow, "read_file("+filepath.Dir(file)+")") {
+		t.Errorf("the reviewer may not read %s: %q", file, settings.Permissions.Allow)
+	}
+}
+
 func agyRules(t *testing.T, s session) (allows, denies func(action, line string) bool) {
 	t.Helper()
 	args := agy.args(s)
