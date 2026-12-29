@@ -95,7 +95,7 @@ func TestAQuestionReadsAsManyRowsWith200OpenStoriesAsWith2000(t *testing.T) {
 		a := newLarge(t, 14*open, open).asker()
 		for name, parts := range map[string]string{"stories": stories, "events": events} {
 			for who, ask := range map[string]func(string) map[string]rowsSaid{"POST /v1/query": a.told, "/mcp": a.asClient} {
-				ask(parts)
+				a.cost(who, func() string { return fmt.Sprint(ask(parts)) })
 				got := a.cost(who, func() string { return fmt.Sprint(len(ask(parts)[name].Rows)) })
 				if want := map[string]string{"stories": "7", "events": "9"}[name]; got.body != want || got.statements == 0 || got.rows == 0 {
 					t.Errorf("with %d open stories %s gives %s rows of %s from %d rows in %d statements", open, who, got.body, name, got.rows, got.statements)
