@@ -45,6 +45,8 @@ var keyRights = append([]string{"credentials.key SELECT", "keys.id SELECT", "key
 
 var copyRights = append([]string{"copies DELETE", "copies INSERT", "copies SELECT", "copies UPDATE", "copy_lines DELETE", "copy_lines INSERT", "copy_lines SELECT"}, keyRights...)
 
+var contentRights = append([]string{"detached.act SELECT", "detached.factory SELECT", "detached.n SELECT", "detached.sha256 SELECT"}, copyRights...)
+
 var Schema = Versions{{Lowest: 1, Rights: firstRights, Tables: `
 CREATE TABLE cloud.accounts (
 	id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -675,7 +677,7 @@ CREATE TABLE cloud.copy_lines (
 	PRIMARY KEY (name, copy, at, n),
 	FOREIGN KEY (name, copy) REFERENCES cloud.copies ON DELETE CASCADE
 );
-`}}
+`}, {Lowest: 2, Rights: contentRights}}
 
 type plain string
 

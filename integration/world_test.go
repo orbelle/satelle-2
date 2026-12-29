@@ -174,12 +174,10 @@ func (s *service) kill() {
 	s.w.kill(s.program)
 }
 
-const tellsTheHub = "SATELLE_SERVER_HUB_URL="
-
 func (w *world) pages(hub *service) *service {
 	w.t.Helper()
 	s := &service{Address: testutil.Hold(w.t), w: w, name: "satelle-server"}
-	s.env = []string{"SATELLE_SERVER_BASE_URL=" + s.URL, tellsTheHub + hub.URL,
+	s.env = []string{"SATELLE_SERVER_BASE_URL=" + s.URL, "SATELLE_SERVER_HUB_URL=" + hub.URL,
 		"SATELLE_SERVER_DATABASE_URL=" + w.db.Server, "SATELLE_SERVER_OIDC_ISSUER=" + w.issuer.URL, "SATELLE_SERVER_OIDC_CLIENT_ID=satelle",
 		"SATELLE_SERVER_OIDC_CLIENT_SECRET=provider-secret-1", "SATELLE_SERVER_OIDC_NAMESPACE=stand-in", "SATELLE_SERVER_OWNER_EMAIL=ann@example.com",
 		"SATELLE_SERVER_OWNER_PRINCIPAL=ann", "SATELLE_SERVER_HUB_LOGIN=" + w.db.HubRole, "SATELLE_SERVER_HUB_PASSWORD=" + cloudtest.Password}
@@ -214,6 +212,10 @@ func (w *world) serveThePages() {
 	w.db, w.issuer = cloudtest.Empty(w.t), oidctest.New(w.t, "satelle", "provider-secret-1")
 	hub := &service{Address: testutil.Hold(w.t), w: w, name: "satelle-hub"}
 	hub.env = []string{"SATELLE_HUB_BASE_URL=" + hub.URL, "SATELLE_HUB_DATABASE_URL=" + w.db.Hub}
+	if w.contents != nil {
+		hub.env = append(hub.env, "SATELLE_HUB_ATTACHMENTS_BUCKET="+w.contents.Bucket, "SATELLE_HUB_ATTACHMENTS_ENDPOINT="+w.contents.Endpoint,
+			"SATELLE_HUB_ATTACHMENTS_ACCESS_KEY_ID="+w.contents.KeyID, "SATELLE_HUB_ATTACHMENTS_SECRET_ACCESS_KEY="+w.contents.Secret)
+	}
 	server := w.pages(hub)
 	w.services = []*service{server, hub}
 	for _, s := range w.services {
