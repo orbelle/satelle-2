@@ -646,7 +646,11 @@ func (s *Server) Fill(ctx context.Context, factory int64, head engine.LiveChange
 		if err := tx.QueryRow(ctx, "SELECT pg_try_advisory_xact_lock(hashtextextended('live', $1))", factory).Scan(&turn); err != nil || !turn {
 			return err
 		}
+		var filled bool
 		err := s.underLock(ctx, factory, func(w *liveWriter) error {
+			if err := w.tx.QueryRow(ctx, "SELECT EXISTS (SELECT FROM cloud.live WHERE factory = $1 AND filled IS NOT NULL)", factory).Scan(&filled); err != nil || filled {
+				return err
+			}
 			for _, table := range []string{"live_items", "live_revisions", "live_schedules", "live_sets", "live"} {
 				if _, err := w.tx.Exec(ctx, "DELETE FROM cloud."+table+" WHERE factory = $1", factory); err != nil {
 					return err
@@ -654,7 +658,7 @@ func (s *Server) Fill(ctx context.Context, factory int64, head engine.LiveChange
 			}
 			return w.tx.SendBatch(ctx, putsChange(factory, head, w.program, w.program, false)).Close()
 		})
-		if err != nil {
+		if err != nil || filled {
 			return err
 		}
 		if err := rows(func(c engine.LiveChange) error {

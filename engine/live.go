@@ -649,7 +649,9 @@ func (l *Live) Follow(e ledger.Event) error {
 		if err != nil {
 			return err
 		}
-		v.sets = append(v.sets, set)
+		if set.Version != "" {
+			v.sets = append(v.sets, set)
+		}
 	}
 	it = f.state.Items[e.Subject]
 	if it == nil || !strings.HasPrefix(e.Operation, "engine.") {

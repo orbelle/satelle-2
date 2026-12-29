@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/http"
 	"net/url"
 	"slices"
 	"strings"
@@ -47,31 +48,38 @@ func storiesOf(t *testing.T, open, ended int) *world {
 	return w
 }
 
-func ofTheOldRows(statements []string) []string {
-	read := map[string]bool{}
+func ofTheOldRows(statements []string) map[string]int {
+	read := map[string]int{}
 	for _, s := range statements {
 		if strings.Contains(s, "cloud.state") {
-			read[s] = true
+			read[s]++
 		}
 	}
-	return slices.Sorted(maps.Keys(read))
+	return read
 }
 
 func TestTheListOfStoriesIsReadFromTheLiveRowsAlone(t *testing.T) {
 	t.Parallel()
 	const some = 250
 	w := storiesOf(t, some, some)
-	w.page(home + "workflows")
-	w.source.held.items.asked()
-	w.page(home + "workflows")
-	menu := ofTheOldRows(w.source.held.items.asked())
 	events := w.source.events["fac_1"]
 	tagged := events[len(events)-1]
 	tagged.Operation, tagged.Subject, tagged.Evidence = engine.OpTagged, "sto_0", `{"Added":["mood:dry"]}`
 	w.source.events["fac_1"] = ledger.Append(events, tagged)
 	w.must(w.source.settled(t.Context()))
-	_, err := w.source.held.conn.Exec(t.Context(), "DELETE FROM cloud.state_items WHERE factory = $1 AND NOT held", w.source.held.of["fac_1"])
-	w.must(err)
+	w.page(listed)
+	for _, change := range []string{
+		"DELETE FROM cloud.state_items WHERE factory = $1 AND NOT held",
+		"DELETE FROM cloud.live_items WHERE factory = $1 AND id BETWEEN 'sto_260' AND 'sto_269'",
+		"UPDATE cloud.live_items SET category = 'prose', title = 'Tale of ' || id, words = 'tale of ' || id WHERE factory = $1 AND id BETWEEN 'sto_300' AND 'sto_319'",
+	} {
+		_, err := w.source.held.conn.Exec(t.Context(), change, w.source.held.of["fac_1"])
+		w.must(err)
+	}
+	w.page(home + "workflows")
+	w.source.held.items.asked()
+	w.page(home + "workflows")
+	menu := ofTheOldRows(w.source.held.items.asked())
 	last := func(from, n int) (all []string) {
 		for i := range n {
 			all = append(all, fmt.Sprintf("sto_%d", from-i))
@@ -82,24 +90,28 @@ func TestTheListOfStoriesIsReadFromTheLiveRowsAlone(t *testing.T) {
 		query, all string
 		first      []string
 	}{
-		{"", "All 250", nil},
-		{"ended=1", "All 500", nil},
-		{"ended=1&page=4", "All 500", last(some-1-50, 100)},
-		{"ended=1&page=5", "All 500", last(some-1-150, 100)},
+		{"", "All 240", nil},
+		{"ended=1", "All 490", nil},
+		{"ended=1&page=4", "All 490", last(some-1-60, 100)},
+		{"ended=1&page=5", "All 490", last(some-1-160, 90)},
 		{"ended=1&q=n7.", "All 1", []string{"sto_7"}},
 		{"ended=1&step=binned", "All 250", last(some-1, 100)},
 		{"ended=1&tag=mood:dry", "All 1", []string{"sto_0"}},
 		{"q=n499.", "All 1", []string{"sto_499"}},
-		{"q=pours&page=3", "All 250", nil},
+		{"q=pours&page=3", "All 220", nil},
+		{"q=tale", "All 20", nil},
+		{"q=n310.", "All 0", []string{}},
+		{"category=prose", "All 20", nil},
+		{"category=verse", "All 220", nil},
 	} {
 		w.source.held.items.asked()
 		body := w.page(listed + "?" + c.query)
 		asked := w.source.held.items.asked()
-		if read := ofTheOldRows(asked); !slices.Equal(read, menu) {
-			t.Errorf("the list with %q reads of the old rows more than the menu of any page:\n%s\nand not\n%s", c.query, strings.Join(read, "\n"), strings.Join(menu, "\n"))
+		if read := ofTheOldRows(asked); !maps.Equal(read, menu) {
+			t.Errorf("the list with %q reads of the old rows other than the menu of any page:\n%v\nand not\n%v", c.query, read, menu)
 		}
 		got := entriesOf(body)
-		if c.first != nil && !slices.Equal(got, c.first) || len(got) == 0 || len(got) > 100 {
+		if c.first != nil && !slices.Equal(got, c.first) || c.first == nil && len(got) == 0 || len(got) > 100 {
 			t.Errorf("the list with %q shows %d stories: %q", c.query, len(got), got)
 		}
 		if text := words(body); !strings.Contains(text, c.all) {
@@ -167,6 +179,19 @@ func TestTheListStaysAsItWasUntilItsLiveRowsAreFilled(t *testing.T) {
 	for i, after := range lists() {
 		if before[i] != partly[i] || partly[i] != filled[i] || filled[i] != after {
 			t.Errorf("list %d changes with the filling:\n%s\n%s\n%s\n%s", i, before[i], partly[i], filled[i], after)
+		}
+	}
+}
+
+func TestAListWhoseLiveRowsCannotBeReadAnswersWithTheFault(t *testing.T) {
+	t.Parallel()
+	w := storiesOf(t, 3, 3)
+	w.page(listed)
+	_, err := w.source.held.conn.Exec(t.Context(), `UPDATE cloud.live_items SET state = '{"Visit": "none"}' WHERE factory = $1`, w.source.held.of["fac_1"])
+	w.must(err)
+	for _, path := range []string{listed, listed + "?ended=1", listed + "?view=backlog"} {
+		if rec := w.get(path); rec.Code != http.StatusInternalServerError {
+			t.Errorf("%s answers %d:\n%s", path, rec.Code, rec.Body)
 		}
 	}
 }

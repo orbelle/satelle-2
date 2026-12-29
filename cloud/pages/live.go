@@ -46,6 +46,12 @@ func (k *kept) opensLive(ctx context.Context) (l *kept, err error) {
 		o.Close()
 		return nil, nil
 	}
+	defer func() {
+		if err != nil {
+			o.Close()
+			l = nil
+		}
+	}()
 	l = newKept(k.id, k.name)
 	l.live, l.source, l.reader, l.hosts, l.gone, l.waits, l.led, l.head = o, k.source, k.reader, k.hosts, k.gone, k.waits, k.led, o.Sequence
 	l.stock, l.said = &stock{sides: map[string]*side{}}, map[uint64]ledger.Event{}

@@ -203,12 +203,12 @@ rows:
 
 | One event | Median | 95th percentile |
 |---|---|---|
-| from the lock to the end of the commit, the event alone | 0.28 | 1.44 |
-| the same with its live rows and the rules | 2.84 | 9.39 |
-| **longer in all** | **2.55** | **6.67** |
+| from the lock to the end of the commit, the event alone | 0.59 | 2.69 |
+| the same with its live rows and the rules | 5.05 | 13.45 |
+| **longer in all** | **4.41** | **10.55** |
 
-Another run gave 3.09 and 7.91. The processor worked 3.6 ms more for an event, in the mean: 2.2 ms in the program with the
-rules, and 1.4 ms in Postgres. That is 5 seconds in the busiest hour. The loop that writes `cloud.states` took 63 to 89 statements and
+Two more runs gave 4.40 and 10.55, and 4.36 and 10.50. The processor worked 5.7 ms more for an event, in the mean: 3.0 ms in the
+program with the rules, and 2.7 ms in Postgres. That is 8 seconds in the busiest hour. The loop that writes `cloud.states` took 63 to 89 statements and
 about 0.6 s in the database for an event, as measured on the running server on 2026-12-29, and still runs after the event is stored,
 until [the last page has moved](#the-steps).
 
@@ -241,7 +241,7 @@ numbers of the menu and of the list of factories come from the same function.
 
 These are of the trial. A load depends on the number of open items and not on that of all stories: of 20,000 stories it read 106 rows.
 
-With the program, a load of the real ledger took 70 ms at the median and 74 ms at the 95th percentile, for 154 open items. It read
+With the program, a load of the real ledger took 123 ms at the median and 129 ms at the 95th percentile, for 154 open items. It read
 293 rows. Three quarters of what it read was the `state` of 138 ended stories to which open ones refer, and it needs only
 narrow columns of those. Reading them so is left to sto_63c8d65f, which has the menu of every page make this load.
 
@@ -289,7 +289,7 @@ A program that knows no live rows stores events and leaves `live.sequence` behin
 first works in what is missing. When more than one batch is missing, the filler does it.
 
 **A factory that joins with a long ledger.** Its events come in batches and go through `add` like all others, so it needs no
-replay afterwards. With the program, a batch of 500 events of the real ledger took 123 ms at the median and 270 ms at the 95th
+replay afterwards. With the program, a batch of 500 events of the real ledger took 218 ms at the median and 415 ms at the 95th
 percentile. With batches of 500 in the trial:
 
 | | 85,706 events, 20,000 items | real ledger, 105,378 events |
@@ -441,7 +441,7 @@ make measure-live LEDGER="$folder/copy.db"
 
 [RUN.md](RUN.md#what-the-pages-cost-on-a-real-ledger) says how the copy of a ledger is made, and that it stays outside every
 repository. Without `LEDGER` the ledger is made up: 20,000 items, 104 of them open, and 85,706 events. It needs
-[Postgres or Docker](RUN.md#prerequisites) and took one minute with the real ledger. It prints fixed names and numbers, and nothing of the ledger. For
+[Postgres or Docker](RUN.md#prerequisites) and took a minute and a half with the real ledger. It prints fixed names and numbers, and nothing of the ledger. For
 another version of Postgres, give the address of a server that is there only for this:
 
 ```sh
@@ -456,8 +456,9 @@ says.
 The processor of Postgres is counted only where the test can see its processes, and else the test says that it cannot. A container
 shows them when it is started with `--pid=host`.
 
-The figures of the program are of 2026-12-29, on Linux 7.3 with a 13th Gen Intel Core i7-13700H and Postgres 17 in a container on the
-same machine, which had other work. The real ledger is that of the factory that builds Satelle, with 107,615 events and 2,135 items
+The figures of the program are of 2026-12-29, on Linux 7.3 with an Intel Core i5-10210U and Postgres 17.12 in a container on the
+same machine, which had little other work. The container of the run in the table was started with `--pid=host` and the settings of its
+image, and that of the two more runs by the test. The real ledger is that of the factory that builds Satelle, with 110,039 events and 2,135 items
 at the end of its busiest hour.
 
 The figures of the trial are of the same day, with the programs of commit 607b2ad7, on Linux 6.6 with 4 processors of an Intel Xeon
@@ -469,5 +470,5 @@ What they do not show:
 - The tables that are still to come cost more for each event. Each step measures again.
 - The trial simplified `lands`, `alert`, `breached`, `homes`, `names`, `turns` and parts of `live.state`. Neither ledger had a gate that
   judged criteria, so it wrote nothing to `live_checks`.
-- The commit does not wait for a disk, one program writes at a time, and the database is on the same machine. A shared
+- But for the run in the table, the commit does not wait for a disk. One program writes at a time, and the database is on the same machine. A shared
   processor of Fly is slower.

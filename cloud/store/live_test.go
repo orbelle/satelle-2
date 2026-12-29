@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -155,45 +154,28 @@ func TestAnEventAndItsLiveRowsAreStoredTogetherOrNotAtAll(t *testing.T) {
 	}
 }
 
-type rowsWritten struct {
-	mu  sync.Mutex
-	all map[string]int64
-}
-
-func (r *rowsWritten) TraceQueryStart(ctx context.Context, _ *pgx.Conn, d pgx.TraceQueryStartData) context.Context {
-	return context.WithValue(ctx, r, d.SQL)
-}
-
-func (r *rowsWritten) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, d pgx.TraceQueryEndData) {
-	r.counts(ctx.Value(r).(string), d.CommandTag.RowsAffected())
-}
-
-func (r *rowsWritten) TraceBatchStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceBatchStartData) context.Context {
-	return ctx
-}
-
-func (r *rowsWritten) TraceBatchQuery(_ context.Context, _ *pgx.Conn, d pgx.TraceBatchQueryData) {
-	r.counts(d.SQL, d.CommandTag.RowsAffected())
-}
-
-func (r *rowsWritten) TraceBatchEnd(context.Context, *pgx.Conn, pgx.TraceBatchEndData) {}
-
-func (r *rowsWritten) counts(sql string, n int64) {
-	into, found := strings.CutPrefix(sql, "INSERT INTO cloud.live")
-	if !found {
-		return
+func countsLiveRows(t *testing.T, owner string) (take func() map[string]int64) {
+	t.Helper()
+	cloudtest.Exec(t, owner, "CREATE TABLE cloud.written (name text)",
+		"CREATE FUNCTION cloud.writes() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$ BEGIN INSERT INTO cloud.written VALUES (TG_TABLE_NAME); RETURN NULL; END $$",
+		`DO $$ DECLARE name text; BEGIN
+			FOR name IN SELECT tablename FROM pg_tables WHERE schemaname = 'cloud' AND tablename LIKE 'live%' LOOP
+				EXECUTE format('CREATE TRIGGER writes AFTER INSERT OR UPDATE OR DELETE ON cloud.%I FOR EACH ROW EXECUTE FUNCTION cloud.writes()', name);
+			END LOOP;
+		END $$`)
+	conn := connect(t, owner)
+	return func() map[string]int64 {
+		t.Helper()
+		rows, err := conn.Query(t.Context(), "WITH taken AS (DELETE FROM cloud.written RETURNING name) SELECT name, count(*) FROM taken GROUP BY name")
+		must(t, err)
+		all, name, n := map[string]int64{}, "", int64(0)
+		_, err = pgx.ForEachRow(rows, []any{&name, &n}, func() error {
+			all[name] = n
+			return nil
+		})
+		must(t, err)
+		return all
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.all["live"+strings.TrimSuffix(strings.Fields(into + " ")[0], "AS")] += n
-}
-
-func (r *rowsWritten) take() map[string]int64 {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	all := r.all
-	r.all = map[string]int64{}
-	return all
 }
 
 func TestAnEventWritesOnlyTheLiveRowsItTouches(t *testing.T) {
@@ -201,19 +183,15 @@ func TestAnEventWritesOnlyTheLiveRowsItTouches(t *testing.T) {
 	var before string
 	for _, stories := range []int{2000, 20000} {
 		s := open(t)
-		rows := &rowsWritten{all: map[string]int64{}}
-		hub, err := store.OpenHub(t.Context(), s.Hub, rows)
-		must(t, err)
-		defer hub.Close()
 		account, _ := s.ann(t)
 		who := s.host(t, account)
 		events := ledgerOf(t, stories, 50)
-		s.holds(t, hub, who, events)
+		s.holds(t, s.hub, who, events)
 		conn := connect(t, s.Owner)
 		if n := count(t, conn, "SELECT count(*) FROM cloud.live_items"); n != int64(stories) {
 			t.Fatalf("%d of %d stories have a row", n, stories)
 		}
-		rows.take()
+		take := countsLiveRows(t, s.Owner)
 		kept := &heldLedger{events}
 		book, err := engine.Open(kept, "nut", func() time.Time { return lifeFrom.Add(time.Minute) })
 		must(t, err)
@@ -234,9 +212,9 @@ func TestAnEventWritesOnlyTheLiveRowsItTouches(t *testing.T) {
 		must(t, book.Move(waiting, "binned", "", "It does not rhyme.", owner))
 		said, does := "", map[string]bool{}
 		for _, e := range kept.events[len(events):] {
-			_, err = hub.Add(t.Context(), who, "trial", 0, []ledger.Event{e})
+			_, err = s.hub.Add(t.Context(), who, "trial", 0, []ledger.Event{e})
 			must(t, err)
-			wrote := rows.take()
+			wrote := take()
 			if wrote["live"] != 1 || wrote["live_items"] != 1 {
 				t.Errorf("with %d stories %s wrote %v", stories, e.Operation, wrote)
 			}
@@ -433,5 +411,44 @@ func TestEventsStoredWithoutLiveRowsAreWorkedInByWhoComesNext(t *testing.T) {
 	reached("after the rounds of the server", len(events), loads())
 	if all, err := s.server.Unfilled(t.Context()); err != nil || len(all) != 0 {
 		t.Errorf("the rounds go on with %v %v", all, err)
+	}
+}
+
+func TestAFillingThatAnotherProgramHasEndedIsNotBegunAgain(t *testing.T) {
+	t.Parallel()
+	s := open(t)
+	account, _ := s.ann(t)
+	s.holds(t, s.hub, s.host(t, account), ledgerOf(t, 3, 1))
+	conn := connect(t, s.Owner)
+	const rows = "SELECT string_agg(to_jsonb(l)::text || (SELECT string_agg(to_jsonb(i)::text, '' ORDER BY id) FROM cloud.live_items i), '') FROM cloud.live l"
+	before := column(t, conn, rows)
+	must(t, s.server.Fill(t.Context(), 1, engine.LiveChange{LiveHead: engine.LiveHead{State: json.RawMessage("{}")}}, func(func(engine.LiveChange) error) error {
+		t.Error("the stories are written again")
+		return nil
+	}))
+	if after := column(t, conn, rows); !slices.Equal(after, before) {
+		t.Errorf("the rows are\n%s\nand were\n%s", after, before)
+	}
+}
+
+func TestAVersionThatComesWithoutItsWorkflowsStopsNothing(t *testing.T) {
+	t.Parallel()
+	s := open(t)
+	account, _ := s.ann(t)
+	who := s.host(t, account)
+	events := ledgerOf(t, 1, 0)
+	s.holds(t, s.hub, who, events)
+	next := ledger.Append(events, ledger.Event{At: lifeFrom.Add(time.Minute).Format(time.RFC3339Nano), Actor: "ann", ActorKind: ledger.KindPerson, Host: "nut", Operation: engine.OpApplied, Subject: "later", Evidence: `{"Version":"later"}`})
+	_, err := s.hub.Add(t.Context(), who, "trial", 0, tags(t, next, 0, "red")[len(events):])
+	must(t, err)
+	conn := connect(t, s.Owner)
+	if fault := column(t, conn, "SELECT coalesce(fault, '') FROM cloud.live"); !slices.Equal(fault, []string{""}) {
+		t.Errorf("the rows are stopped: %q", fault)
+	}
+	if sequence, last, tags, _, _ := s.stands(t, conn); sequence != last || !slices.Equal(tags, []string{"red"}) {
+		t.Errorf("the rows are at %d of %d, and the story has the tags %q", sequence, last, tags)
+	}
+	if sets := column(t, conn, "SELECT version FROM cloud.live_sets WHERE looks IS NULL OR version IN ('', 'later')"); len(sets) != 0 {
+		t.Errorf("a version without its workflows is kept: %q", sets)
 	}
 }
