@@ -326,10 +326,12 @@ func TestTheMenuReadsNoMoreOfALongerLedgerAndAPageReadsNothingOfAnotherFactory(t
 					t.Errorf("for %s the database sends %d bytes, and with them the other factory: %t", path, sent, saw)
 				}
 			})
-			if at.route == "GET /f/{factory}/stories" {
-				delete(got, "live_items")
+			was := read[path]
+			if more := got["live_items"] - was["live_items"]; at.route == "GET /f/{factory}/stories" && more > 0 && more <= openStories {
+				t.Logf("%s finds the ended stories by an index that also names the %d open ones of its own factory", path, more)
+				got["live_items"] = was["live_items"]
 			}
-			if was := read[path]; was != nil && !maps.Equal(got, was) {
+			if was != nil && !maps.Equal(got, was) {
 				t.Errorf("%s reads %v, and with a tenth of the other factory %v", path, got, was)
 			}
 			read[path] = got

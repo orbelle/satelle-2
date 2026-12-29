@@ -60,16 +60,27 @@ func storesBeside(t *testing.T, commit string) {
 	m.works()
 	const listed = "/f/trial/stories"
 	raised := 0
-	raises := func(when, title string) {
+	list := func(when, id, title string) {
 		t.Helper()
-		raised++
-		id := m.raise(title, "Do it\nmake away made | changed")
-		w.await("the event is stored "+when, func() bool { return m.status().Joined.Unsent == 0 })
 		if page := w.open(listed + "?ended=1&q=" + id); !strings.Contains(page, title) || strings.Contains(page, "This list is behind") {
 			t.Errorf("the next load of the list does not show the story that was raised %s:\n%s", when, page)
 		}
+	}
+	active := func(when, _, _ string) {
+		t.Helper()
 		if page := shown(w.open("/f/trial/")); !strings.Contains(page, fmt.Sprintf("Stories %d ", raised)) || strings.Contains(page, "is behind") || strings.Contains(page, "being read") {
 			t.Errorf("the menu of the next load of Active does not count the %d stories, of which the last was raised %s:\n%s", raised, when, page)
+		}
+	}
+	raises := func(when, title string) {
+		t.Helper()
+		for _, loads := range [][]func(when, id, title string){{active, list}, {list, active}} {
+			raised++
+			id := m.raise(title, "Do it\nmake away made | changed")
+			w.await("the event is stored "+when, func() bool { return m.status().Joined.Unsent == 0 })
+			for _, load := range loads {
+				load(when, id, title)
+			}
 		}
 	}
 	w.await("the list has live rows", func() bool {
