@@ -97,7 +97,7 @@ func TestARowIsTwoLinesOrAtMostThreeAtEveryWidth(t *testing.T) {
 				if (part.matches('.standing > :first-child') && long(part)) bad.push(part.textContent + ' is cut');
 			}
 			const names = [...row.querySelectorAll('.standing .one > .works + *')].filter(e => !long(e) && at(e).right <= box.right + 0.5).map(e => e.textContent);
-			all.push({ID: row.id, Names: names.join(' '), Tags: [...row.querySelectorAll('.under .chip')].filter(e => !e.closest('.standing') && at(e).bottom <= box.bottom + 0.5).length, Bad: bad});
+			all.push({ID: row.id, Names: names.join(' '), Tags: [...row.querySelectorAll('.under .chip')].filter(e => !e.closest('.standing') && at(e).width > 0 && at(e).bottom <= box.bottom + 0.5).map(e => e.textContent.trim().replace(/^tag:/, '')), Bad: bad});
 		}
 		const scroll = document.querySelector('table.rows').parentElement;
 		return {Rows: all, Page: document.documentElement.scrollWidth <= innerWidth, Table: scroll.scrollWidth <= scroll.clientWidth};
@@ -130,8 +130,7 @@ func TestARowIsTwoLinesOrAtMostThreeAtEveryWidth(t *testing.T) {
 			var at struct {
 				Rows []struct {
 					ID, Names string
-					Tags      int
-					Bad       []string
+					Tags, Bad []string
 				}
 				Page, Table bool
 			}
@@ -149,8 +148,8 @@ func TestARowIsTwoLinesOrAtMostThreeAtEveryWidth(t *testing.T) {
 				if r.ID == "s-sto_ballad" && r.Names != "metre rhyme sense" {
 					t.Errorf("at %d pixels %s of %s shows whole the names %q", width, r.ID, path, r.Names)
 				}
-				if r.ID == "s-sto_short" && (r.Tags == 0 || r.Tags == len(tenTags) && width == 360) {
-					t.Errorf("at %d pixels %s of %s shows %d tags", width, r.ID, path, r.Tags)
+				if r.ID == "s-sto_short" && (len(r.Tags) == 0 || len(r.Tags) == len(tenTags) && width == 360 || !slices.Equal(r.Tags, tenTags[:min(len(r.Tags), len(tenTags))])) {
+					t.Errorf("at %d pixels %s of %s shows the tags %q, and not the first ones", width, r.ID, path, r.Tags)
 				}
 			}
 			if slices.Sort(seen); path == home && !slices.Equal(seen, troubles) {

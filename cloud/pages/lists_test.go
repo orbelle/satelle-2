@@ -10,6 +10,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/internal/browsertest"
 )
@@ -300,6 +301,23 @@ func TestUpdatedShowsTheLastEventAlsoWhenTheStoryDoesNotMove(t *testing.T) {
 		says("after a new tag", listed, "s-ask_3", "for 3h 5m", "5m 0s")
 		says("after a new tag", asked, "s-ask_3", "raised 3h 5m ago", "5m 0s")
 		says("without an event", asked, "s-ask_4", "raised 3h 5m ago", "3h 5m")
+		w.source.rights, w.source.person = []string{"follow"}, "ann"
+		says("after a new tag, for whoever only follows,", home, "s-ask_3", "asked 3h 5m ago", "3h 5m")
+
+		w = newWorld(t)
+		w.asks("sto_1", choosing)
+		time.Sleep(3 * time.Hour)
+		now := time.Now()
+		w.source.beat(working(4, "home"), working(5, "nut"), working(6, "shed"))
+		for i, checked := range []time.Duration{2 * time.Hour, time.Hour, 3 * time.Hour} {
+			w.source.hosts[i].Agents = []cloud.Agent{{Name: "scribe", Program: "quill", Model: "goose", State: cloud.Working, Checked: now.Add(-checked)}}
+		}
+		w.post(w.reply("sto_1", "Choose"), "option", "2")
+		time.Sleep(5 * time.Minute)
+		says("after the answer", needs, w.last().ID, "answered ann", "5m 0s")
+		for _, path := range []string{home + "agents", standing} {
+			says("with three machines", path, "agent-scribe", "m4 m5 m6", "1h 5m")
+		}
 		time.Sleep(time.Hour)
 	})
 }

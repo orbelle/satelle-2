@@ -562,9 +562,23 @@ func (w *world) statements(path string, person ...string) int {
 	return len(w.source.held.items.asked())
 }
 
+func (c *tally) statementsAnew(path string) int {
+	c.t.Helper()
+	c.statements(path)
+	hosts := slices.Clone(c.source.hosts)
+	hosts[0].Seen = hosts[0].Seen.Add(time.Second)
+	c.source.beat(hosts...)
+	before := len(c.shown)
+	c.pageOf("ann", path)
+	if len(c.shown) == before {
+		c.t.Fatalf("%s does not work its rows out again", path)
+	}
+	return len(c.source.held.items.asked())
+}
+
 func TestNoPageTakesMoreStatementsForMoreRowsTagsOrNames(t *testing.T) {
 	t.Parallel()
-	w := stocked(t, crowding)
+	w := counting(stocked(t, crowding))
 	grows := func(from, to int) {
 		w.crowds(from, to)
 		for i := from; i < to; i++ {
@@ -584,8 +598,12 @@ func TestNoPageTakesMoreStatementsForMoreRowsTagsOrNames(t *testing.T) {
 	}
 	pages := map[string]int{home: 4, home + "?cleared=1": 4, needs: 12, home + "inbox": 16, wanted: 12, plants: 12, home + "agents": 12, standing: 12, membersAt: 12, home + "slack": 12, epics: 13, epics + "/epic-web": 13,
 		workflows: 12, tasks: 12, tasks + "/workflow-sweeping": 16, performance: 16}
+	anew := map[string]int{home: 26, home + "?cleared=1": 26}
 	grows(0, 2)
-	few := map[string]int{}
+	few, fewAnew := map[string]int{}, map[string]int{}
+	for path := range anew {
+		fewAnew[path] = w.statementsAnew(path)
+	}
 	for path := range pages {
 		few[path] = w.statements(path)
 	}
@@ -596,6 +614,11 @@ func TestNoPageTakesMoreStatementsForMoreRowsTagsOrNames(t *testing.T) {
 	for path, want := range pages {
 		if many := w.statements(path); many != few[path] || many != want {
 			t.Errorf("%s takes %d statements with few rows and %d with many, and took %d", path, few[path], many, want)
+		}
+	}
+	for path, want := range anew {
+		if many := w.statementsAnew(path); many != fewAnew[path] || many != want {
+			t.Errorf("%s takes %d statements to work out few rows and %d for many, and took %d", path, fewAnew[path], many, want)
 		}
 	}
 	w.source.staffed = true

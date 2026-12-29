@@ -1242,8 +1242,8 @@ the menu, the search and the labels. Every other address still opens there, and 
 a link to Active. That includes the address of a repository, to which the label `repository` on the page of a
 story leads. Beside its heading Active has one entry there, Status, at
 `/f/FACTORY/status`: the machines and then the agents of the factory. An agent has the row of
-the page Agents. A machine has its short name, its version, its status, its places and when it was last seen,
-and a click opens it. Of the tags of the page Machines its status has only `orchestrator:active`, `does:` and `role:`, in the same colours. Its view names the account in Signed in by, or the factory and the key for work when it signed in with one, and says at Places how many items it takes. A machine that is not seen or that is in trouble, and an
+the page Agents. A machine has the row of the page Machines, with its full name as the title, its alias below it
+and all its status tags in the same colours, and a click opens it. Its view names the account in Signed in by, or the factory and the key for work when it signed in with one, and says at Places how many items it takes. A machine that is not seen or that is in trouble, and an
 agent that cannot work, stands first with its trouble as a mark, and an agent at
 its limit says until when. Status sets nothing.
 
