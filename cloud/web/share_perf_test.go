@@ -3,7 +3,6 @@
 package web_test
 
 import (
-	"bufio"
 	"bytes"
 	"cmp"
 	"context"
@@ -239,31 +238,18 @@ var eachSecond = pace{pause: time.Second, patience: aMachine, beat: func(int, cl
 
 func (s *limited) listens(ctx context.Context, m calling) <-chan struct{} {
 	s.t.Helper()
-	r, err := http.NewRequestWithContext(ctx, http.MethodGet, m.Hub+cloud.NoticesPath+"?factory="+m.factory, nil)
-	if err != nil {
-		s.t.Fatal(err)
-	}
-	r.Header.Set("Authorization", "Bearer "+m.Token)
-	answer, err := http.DefaultClient.Do(r)
-	if err != nil {
-		s.t.Fatal(err)
-	}
-	if answer.StatusCode != http.StatusOK {
-		answer.Body.Close()
-		s.t.Fatalf("a machine that listens is answered %d", answer.StatusCode)
-	}
-	notices := make(chan struct{}, 1000)
+	notices, opened := make(chan struct{}, 1000), make(chan struct{})
 	s.calls.Go(func() {
-		defer answer.Body.Close()
-		for lines := bufio.NewScanner(answer.Body); lines.Scan(); {
-			if strings.HasPrefix(lines.Text(), "data:") {
-				notices <- struct{}{}
-			}
-		}
+		err := m.Listen(ctx, m.factory, func() { close(opened) }, func() { notices <- struct{}{} })
 		if ctx.Err() == nil {
-			s.t.Error("the connection of a machine that listens ended")
+			s.t.Errorf("the connection of a machine that listens ended: %v", err)
 		}
 	})
+	select {
+	case <-opened:
+	case <-time.After(time.Minute):
+		s.t.Fatal("a machine that listens is not answered")
+	}
 	return notices
 }
 
@@ -563,6 +549,11 @@ func (l *large) reached(sequence uint64) (reached bool) {
 	return reached
 }
 
+func (l *load) removesMachines() {
+	l.t.Helper()
+	cloudtest.Exec(l.t, l.Owner, "DELETE FROM cloud.leases", "UPDATE cloud.primes SET until = clock_timestamp()", "UPDATE cloud.hosts SET removed = clock_timestamp(), serves = clock_timestamp()")
+}
+
 func TestAHundredAndTwentyMachinesAreAnsweredInTimeInAFactoryWithTwentyThousandStories(t *testing.T) {
 	const (
 		machines = 120
@@ -601,7 +592,7 @@ func TestAHundredAndTwentyMachinesAreAnsweredInTimeInAFactoryWithTwentyThousandS
 	} {
 		t.Run(one.name, func(t *testing.T) {
 			l.t = t
-			cloudtest.Exec(t, l.Owner, "UPDATE cloud.primes SET until = clock_timestamp()", "UPDATE cloud.hosts SET removed = clock_timestamp(), serves = clock_timestamp()")
+			l.removesMachines()
 			s := l.starts(0)
 			beat := func(machine int, last cloud.Naming) cloud.Beat {
 				b := cloud.Beat{Version: "v2.4.0", Duties: true, Acts: true, Commands: true, Agents: []cloud.Agent{{Name: "scribe", Program: "quill", Model: "goose", State: cloud.Working}},
@@ -653,5 +644,92 @@ func TestAHundredAndTwentyMachinesAreAnsweredInTimeInAFactoryWithTwentyThousandS
 				t.Errorf("each machine that listens calls %.1f times in a minute", calls)
 			}
 		})
+	}
+}
+
+type steps struct {
+	mu    sync.Mutex
+	given uint64
+}
+
+func (g *steps) beat(machines int) func(int, cloud.Naming) cloud.Beat {
+	return func(_ int, last cloud.Naming) cloud.Beat {
+		b := cloud.Beat{Version: "v2.4.0", Duties: true, Acts: true, Commands: true, Offer: json.RawMessage(`{"items":2,"has":["agent scribe","repository north","tool go"]}`)}
+		i := slices.IndexFunc(last.Hosts, func(h cloud.Host) bool { return h.This })
+		if i < 0 {
+			return b
+		}
+		if !last.Prime {
+			for _, l := range last.Leases {
+				if l.Host == last.Hosts[i].ID {
+					b.Holds = append(b.Holds, cloud.Lease{ID: l.ID})
+				}
+			}
+			return b
+		}
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		b.Term = last.Term
+		works := map[int64]bool{}
+		for n, l := range last.Leases {
+			if n < machines/10 {
+				b.Ends = append(b.Ends, l.ID)
+			}
+			works[l.Host] = true
+		}
+		for _, h := range last.Hosts {
+			if len(works) < machines/2 && !h.This && !works[h.ID] {
+				works[h.ID] = true
+				g.given++
+				b.Gives = append(b.Gives, cloud.Lease{Event: g.given, Host: h.ID})
+			}
+		}
+		return b
+	}
+}
+
+func TestTheFirstPageTakesNoLongerWithTwiceTheMachines(t *testing.T) {
+	const few, many, loads, most = 10, 20, 20, 1.2
+	events := grown(t, 20_000-openStories, 9, 0, time.Now())
+	l := &load{large: placed(t, events), folder: program(t), names: []string{"north"}, ledgers: [][]ledger.Event{events}}
+	l.Settle()
+	awake(t, 0)
+	last, given := events[len(events)-1:], &steps{}
+	took := map[int][]time.Duration{}
+	for _, machines := range []int{few, many, few, many} {
+		l.removesMachines()
+		l.hosts = []int{machines}
+		s := l.starts(0)
+		prime, beat := s.machines[0], given.beat(machines)
+		named, err := prime.Beat(t.Context(), prime.factory, beat(0, cloud.Naming{}))
+		if err != nil || !named.Prime {
+			t.Fatalf("the first machine is not prime: %+v %v", named, err)
+		}
+		s.under(share(), pace{pause: 5 * time.Second, patience: 10 * time.Second, beat: beat, listens: true, records: func(ctx context.Context) error {
+			last = ledger.Append(last, last[len(last)-1])[1:]
+			_, err := prime.Send(ctx, prime.factory, named.Term, last)
+			return err
+		}})
+		l.asks(s, theFactory)
+		for range loads {
+			body, one := l.asks(s, theFactory)
+			if !strings.Contains(body, theFactory.shows) {
+				t.Fatalf("the page is not whole:\n%s", body)
+			}
+			took[machines] = append(took[machines], one)
+		}
+		s.mu.Lock()
+		s.t.Logf("%d machines made %d calls", machines, len(s.primes))
+		s.mu.Unlock()
+		s.ends()
+	}
+	median := func(machines int) time.Duration {
+		all := took[machines]
+		slices.Sort(all)
+		return (all[len(all)/2-1] + all[len(all)/2]) / 2
+	}
+	t.Logf("half of %d loads take less than %s with %d machines, and of %d less than %s with %d", len(took[few]), median(few), few, len(took[many]), median(many), many)
+	if more := float64(median(many)) / float64(median(few)); more > most {
+		t.Errorf("with twice the machines the page takes %.2f times as long", more)
 	}
 }

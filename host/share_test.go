@@ -1887,7 +1887,7 @@ func TestARefusalOnAnotherHostReachesTheLedgerOnce(t *testing.T) {
 		return n
 	}
 	b.until("the ledger holds it, and the file is gone", func() bool { return noted() == 1 && files() == 0 })
-	time.Sleep(brisk)
+	time.Sleep(again + every)
 	if noted() != 1 {
 		t.Errorf("it is noted %d times", noted())
 	}

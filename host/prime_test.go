@@ -35,7 +35,8 @@ type member struct {
 	*trial
 	server string
 	line   string
-	cut    atomic.Bool
+	cut    cutting
+	wire   wire
 	under  atomic.Int64
 	asked  atomic.Pointer[func(*http.Request)]
 	said   cloudtest.Log
@@ -70,11 +71,16 @@ func newSite(t *testing.T, d cloudtest.Database) *site {
 func (s *site) member(w *trial, asDevice bool) *member {
 	s.t.Helper()
 	m := &member{trial: w, line: s.line, stop: func() {}}
+	m.cut.wire = &m.wire
 	w.left(9, time.Now())
 	to, err := url.Parse(s.hub)
 	must(s.t, err)
 	forward := httputil.NewSingleHostReverseProxy(to)
 	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == cloud.NoticesPath {
+			m.wire.carry(w, r, &m.cut, forward)
+			return
+		}
 		m.under.Add(1)
 		defer m.under.Add(-1)
 		if m.cut.Load() {
@@ -320,9 +326,14 @@ func TestTheOthersStandByFollowTheLedgerAndGoOnWhenThePrimeLeaves(t *testing.T) 
 func (s *site) movable(w *trial, named string) (m *member, deploy func(hub string) (pages string)) {
 	s.t.Helper()
 	m = &member{trial: w, line: s.line, stop: func() {}}
+	m.cut.wire = &m.wire
 	w.left(9, time.Now())
 	var next atomic.Pointer[httputil.ReverseProxy]
 	front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == cloud.NoticesPath {
+			m.wire.carry(w, r, &m.cut, next.Load())
+			return
+		}
 		if m.cut.Load() && strings.HasPrefix(r.URL.Path, "/v1/") && r.URL.Path != cloud.AddressPath {
 			w.WriteHeader(http.StatusBadGateway)
 			return
@@ -382,6 +393,12 @@ func TestTwoMachinesNeverLeadAtOnceWhileTheirServerMovesToOneAddress(t *testing.
 	b.serve()
 	b.says("(machine 1) is prime under number")
 	neverBothLead(t, a, b)
+	listens := func(m *member) {
+		t.Helper()
+		m.until("its connection for notices is open where it calls", m.listensWhereItCalls)
+	}
+	listens(a)
+	listens(b)
 	moves := func(m *member, deploy func(string) string) {
 		t.Helper()
 		deploy(m.server)
@@ -401,6 +418,8 @@ func TestTwoMachinesNeverLeadAtOnceWhileTheirServerMovesToOneAddress(t *testing.
 	b.says("this machine is prime under number")
 	ends("sto_2", b, a)
 	moves(b, deployB)
+	listens(a)
+	listens(b)
 	hub.Close()
 	ends("sto_3", b, a)
 }
@@ -441,6 +460,9 @@ func TestMachinesThatServeMoveToAHubAndBackWhileAStepRuns(t *testing.T) {
 			}
 			return true
 		}, func() string { return a.said.String() + b.said.String() })
+		for _, m := range fl.hosts {
+			m.until("its connection for notices is open where it calls", m.listensWhereItCalls)
+		}
 	}
 	end := func(ids ...string) {
 		t.Helper()

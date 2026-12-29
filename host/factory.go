@@ -198,6 +198,7 @@ type Factory struct {
 	ends     atomic.Bool
 	stops    atomic.Bool
 	share    share
+	hearing  hearing
 	able     able
 	crowd    crowd
 	supplied supplied
@@ -311,7 +312,7 @@ func readsAll(f *Factory, host string) (err error) {
 func Open(root string) (*Factory, error) { return open(root, readsAll) }
 
 func open(root string, read func(f *Factory, host string) error) (*Factory, error) {
-	f := &Factory{Root: root, live: map[string]int{}, quick: map[string]int{}, checks: map[string]int{}, share: share{tasks: map[int64]*task{}}, able: able{found: map[string]finding{}}}
+	f := &Factory{Root: root, live: map[string]int{}, quick: map[string]int{}, checks: map[string]int{}, share: share{tasks: map[int64]*task{}}, hearing: hearing{woken: make(chan struct{}, 1)}, able: able{found: map[string]finding{}}}
 	if err := errors.Join(os.MkdirAll(f.runtime(), 0o700), os.Chmod(f.runtime(), 0o700)); err != nil {
 		return nil, err
 	}

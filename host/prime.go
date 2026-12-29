@@ -157,6 +157,7 @@ type shift struct {
 	loop     engine.Loop
 	tell     func(string)
 	next     time.Time
+	soon     time.Time
 	stop     context.CancelFunc
 	done     chan error
 	out      bool
@@ -179,7 +180,7 @@ func (s *shift) run(ctx context.Context) error {
 		if err := s.step(ctx); err != nil {
 			return err
 		}
-		if s.f.share.hurry.Swap(false) || !time.Now().Before(s.next) {
+		if s.f.share.hurry.Swap(false) || s.due() {
 			s.turn(ctx)
 		}
 		select {
@@ -197,7 +198,7 @@ func (s *shift) run(ctx context.Context) error {
 				return err
 			}
 			if s.f.role.draining() {
-				s.next = time.Time{}
+				s.next, s.soon = time.Time{}, time.Time{}
 				continue
 			}
 			if s.f.share.over() || s.canTake() {
@@ -214,9 +215,18 @@ func (s *shift) run(ctx context.Context) error {
 				s.takeBack()
 				s.begin(ctx)
 			}
+		case <-s.f.hearing.woken:
 		case <-time.After(every):
 		}
 	}
+}
+
+func (s *shift) due() bool {
+	at := s.next
+	if s.soon.Before(at) && !s.f.hearing.listens() && s.f.share.busy() {
+		at = s.soon
+	}
+	return !time.Now().Before(at)
 }
 
 func (s *shift) begin(ctx context.Context) {
@@ -272,6 +282,9 @@ func Rests(left time.Duration, busy bool) time.Duration {
 func (s *shift) take(ctx context.Context) error {
 	f := s.f
 	j, err := f.joined()
+	if j == nil {
+		f.hearing.goes(client.SignIn{}, "")
+	}
 	if j == nil && f.role.started {
 		return cmp.Or(err, errors.New("this machine has not joined its factory"))
 	}
@@ -284,6 +297,7 @@ func (s *shift) take(ctx context.Context) error {
 		return errors.Join(f.noteAgents(ctx, []cloud.Host{{Machine: machine, This: true}}, false), f.noteTroubles(ctx, []cloud.Host{{Machine: machine, This: true}}), f.takeSettings(ctx), f.notePace(ctx))
 	}
 	s.next = time.Now().Add(again)
+	s.soon = s.next
 	lacks := f.lacks(ctx)
 	drains := s.done != nil && f.role.draining()
 	b := Says()
@@ -311,6 +325,9 @@ func (s *shift) take(ctx context.Context) error {
 		}
 	}
 	out := client.Status(err) == http.StatusNotFound
+	if out || client.Status(err) == http.StatusUnauthorized {
+		f.hearing.goes(client.SignIn{}, "")
+	}
 	if err != nil && (out || at.Work && client.Status(err) == http.StatusUnauthorized) {
 		s.out = !out
 		term, _ := f.role.may()
@@ -340,7 +357,10 @@ func (s *shift) take(ctx context.Context) error {
 	}
 	s.out = false
 	left := time.Duration(n.Milliseconds) * time.Millisecond
-	s.next = asked.Add(Rests(left, false))
+	s.next, s.soon = asked.Add(Rests(left, false)), asked.Add(Rests(left, true))
+	if now, err := client.SignedIn(j.Server); err == nil {
+		f.hearing.goes(now, j.Name)
+	}
 	f.role.know(n.Hosts)
 	f.role.expects(n.Others)
 	everyone := slices.Concat(n.Hosts, n.Left)
@@ -351,9 +371,6 @@ func (s *shift) take(ctx context.Context) error {
 	}
 	if err := f.hearOthers(everyone); err != nil {
 		s.tell("when a session was last heard cannot be written: " + err.Error())
-	}
-	if f.share.busy() {
-		s.next = asked.Add(Rests(left, true))
 	}
 	var unheard []Unheard
 	if n.Prime && !n.Yield && b.Term == n.Term {

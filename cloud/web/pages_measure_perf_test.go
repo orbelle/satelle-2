@@ -342,6 +342,9 @@ type station struct {
 	leases []cloud.Lease
 	last   uint64
 	hash   string
+
+	hears   atomic.Bool
+	notices chan struct{}
 }
 
 func (c *crowd) call(what string, ask func(context.Context) error) error {
@@ -421,7 +424,7 @@ func (c *crowd) joins() {
 		}
 	}
 	for i := range machinesThatCall {
-		m := &station{SignIn: signedIn(c.t, c.large.server, "", c.browser), atWork: i != 0 && i <= machinesAtWork}
+		m := &station{SignIn: signedIn(c.t, c.large.server, "", c.browser), atWork: i != 0 && i <= machinesAtWork, notices: make(chan struct{}, 1)}
 		m.Server, m.Hub = c.server.address, c.server.address
 		m.last, m.hash = c.last.Sequence, c.last.Hash
 		if _, err := m.Join(c.t.Context(), "north", c.events[0], ""); err != nil {
@@ -460,11 +463,30 @@ func (c *crowd) callsOn() {
 	}
 	for i, m := range c.all {
 		c.running.Go(func() {
+			for ok, pause := true, 2*time.Second; ok; ok, pause = rest(pause), min(2*pause, time.Minute) {
+				m.Listen(ctx, "north", func() { m.hears.Store(true) }, func() {
+					select {
+					case m.notices <- struct{}{}:
+					default:
+					}
+				})
+				m.hears.Store(false)
+			}
+		})
+		waits := func(d time.Duration) bool {
+			select {
+			case <-time.After(d):
+			case <-m.notices:
+			case <-ctx.Done():
+			}
+			return ctx.Err() == nil
+		}
+		c.running.Go(func() {
 			for ok := rest(time.Duration(i) * time.Second / machinesThatCall); ok; {
 				asked := time.Now()
 				n, err := c.beat(m)
 				if err != nil {
-					ok = rest(time.Until(asked.Add(host.Rests(cloud.LeaseLife, false))))
+					ok = waits(time.Until(asked.Add(host.Rests(cloud.LeaseLife, false))))
 					continue
 				}
 				if !n.Prime && n.Head.Sequence > m.last {
@@ -476,7 +498,7 @@ func (c *crowd) callsOn() {
 						m.last, m.hash = ledger.Head(more)
 					}
 				}
-				ok = rest(time.Until(asked.Add(host.Rests(time.Duration(n.Milliseconds)*time.Millisecond, n.Prime || m.atWork))))
+				ok = waits(time.Until(asked.Add(host.Rests(time.Duration(n.Milliseconds)*time.Millisecond, !m.hears.Load() && (n.Prime || m.atWork)))))
 			}
 		})
 	}
