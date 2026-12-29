@@ -55,14 +55,20 @@ commands use come on top of the image.
 
 ### What the machine check asks for
 
-Every machine that takes work needs all of this. It is checked on each machine in the same way, whoever started it, before
-it gets its first step or gate and again while it works: see [Check a machine](RUN.md#check-a-machine). A machine that
-lacks one of these gets no step and no gate at all, also none that could do without it, until a later check passes.
+Every machine that takes work needs all of this, but for the agents, which only some machines need. It is checked on each
+machine in the same way, whoever started it, before it gets its first step or gate and again while it works: see
+[Check a machine](RUN.md#check-a-machine). A machine that lacks a part of its check gets no step and no gate at all, also
+none that could do without it, until a later check passes.
+
+The agents are a part of the check on a machine without roles, and on one with a role that has a step or gate which calls an
+agent. A machine that has roles, none of which has such work, is asked for no agent: none has to be installed or signed in
+there, and it is given no work of an agent. [Which machine a step goes to](SUBSTRATE.md#which-machine-a-step-goes-to) says
+what counts as such work. All other parts are the same for it.
 
 | Part of the check | What it has to be |
 |---|---|
-| Each program of [tools.toml](SUBSTRATE.md#toolstoml) | In the version that is named there. |
-| Each agent of [agents.toml](SUBSTRATE.md#agentstoml) | Its program is installed and signed in, by a person or with the variables of `agents.NAME.sign_in`, reaches the addresses that it calls, and answers a short question. An agent at its usage limit passes. So does one that is not signed in or not installed, as long as its `agents.NAME.fallback` answers there: the fallback then does its work. |
+| Each program of [tools.toml](SUBSTRATE.md#toolstoml) | In the version that is named there, on every machine, also when it is the program of an agent that the machine is not asked for. |
+| Each agent of [agents.toml](SUBSTRATE.md#agentstoml), where a role of the machine has work of any agent, or the machine has no roles | Its program is installed and signed in, by a person or with the variables of `agents.NAME.sign_in`, reaches the addresses that it calls, and answers a short question. An agent at its usage limit passes. So does one that is not signed in or not installed, as long as its `agents.NAME.fallback` answers there: the fallback then does its work. |
 | Each repository of the factory | It is there, and its git remote takes a push. That is tried with `git push --dry-run`, which changes nothing. A token that only reads is not enough. A repository without a git remote has no push to try, but on a machine that `satelle worker --start` started it fails. |
 | The script of `machine.check` | It exits with 0, where the factory names one. It is the place for what no file of the factory names, such as docker, a browser or a database: see [A check of the factory's own](SUBSTRATE.md#a-check-of-the-factorys-own). |
 

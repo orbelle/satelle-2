@@ -42,6 +42,39 @@ func (a Applied) RolesWith(workflow, gate string) (roles []string, of string, by
 	return list.with(list.Workflows, workflow), of, true
 }
 
+func (a Applied) CallsAgents(roles []string) bool {
+	set := a.set(a.Current)
+	list := set.CanRun
+	if len(roles) == 0 || list == nil || list.Workflows == nil {
+		return true
+	}
+	reviews := func(gate string) bool { return set.Gates[gate].Review != "" }
+	for _, role := range roles {
+		if !list.lists(role) || slices.ContainsFunc(list.Gates[role], reviews) {
+			return true
+		}
+		if len(list.Workflows[role]) != 0 && slices.ContainsFunc(CallKinds, func(kind string) bool { return set.Actions.Of(kind) != nil }) {
+			return true
+		}
+		for _, name := range list.Workflows[role] {
+			w := set.Workflows[name]
+			gates := w.gates()
+			if w.Look != nil {
+				gates = append(gates, w.Look.Gate)
+			}
+			if slices.ContainsFunc(gates, func(gate string) bool { return reviews(gate) && len(list.with(list.Gates, gate)) == 0 }) {
+				return true
+			}
+			for _, step := range w.Steps {
+				if step.Agent != "" {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
 func (c *CanRun) with(lists map[string][]string, name string) (roles []string) {
 	for _, role := range c.Roles {
 		if slices.Contains(lists[role], name) {

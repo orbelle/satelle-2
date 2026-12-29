@@ -614,7 +614,8 @@ list. They are looked for again after a step that could not run or a script that
 
 - A machine that lacks one of them or has another version gets no work. It goes to the machines that have them all. When there is none
   it waits, and `satelle status` and the page Active say that no machine can do it.
-- A tool that is the program of agents may be missing where each agent that uses it has a `fallback` that answers there.
+- A tool that is the program of agents may be missing where each agent that uses it has a `fallback` that answers there. On a
+  machine that is not asked for agents, see [Which machine a step goes to](#which-machine-a-step-goes-to), it may not.
 - `satelle status`, `satelle doctor` and the page Status name each tool that is missing and how to mend it. On a machine that was not
   started with `satelle worker --start`, install that version on the PATH of its login shell, or run `satelle worker MACHINE --tools`,
   which installs it for the use of Satelle alone, in `.satelle/runtime/tools`. What Satelle starts for this factory finds the programs
@@ -643,9 +644,10 @@ bin = ["gh_2.83.1_linux_amd64/bin/gh"]
 
 ## A check of the factory's own
 
-Before a machine gets work it must pass its [machine check](RUN.md#check-a-machine): the tools, the agents, a push to each
-repository, and one script of the factory where it names one. The script is for what every machine needs and no file of the
-factory can name, such as a container engine or a database that answers:
+Before a machine gets work it must pass its [machine check](RUN.md#check-a-machine): the tools, the agents unless it has
+roles and none of them has work of one, a push to each repository, and one script of the factory where it names one. The
+script is for what every machine needs and no file of the factory can name, such as a container engine or a database
+that answers:
 
 ```toml
 [machine]
@@ -1188,11 +1190,11 @@ Here `nut.lan` gets the work of the workflows `measure` and `infra`, the gate `u
   machine can be prime it stays prime, and still takes only the work of its roles. When it is given `orchestrator` later,
   `satelle join` or a new start of its worker takes the role up again. `orchestrator` gives no right: the person of the
   machine needs `manage` to lead.
-- Only the prime does the work of a step with `prime`, the gate of `look`, the work of an item with no repository, and the
-  command that applies the substrate. It does these whatever its roles are, also when it names a role that is not in the
-  list, and also when `satelle worker --start` started it. For an item with no repository such a machine needs a factory
-  with a git remote. The gates of a step with `prime` go where their workflow goes, or where a role
-  lists them.
+- Only the prime does the work of a step with `prime`, the gate of `look`, the work of an item with no repository, and
+  the command that applies the substrate. It does these whatever its roles are, but for work of an agent when none of
+  its roles has any, see the machine check below. It does them also when it names a role that is not in the list, and
+  also when `satelle worker --start` started it. For an item with no repository such a machine needs a factory with a
+  git remote. The gates of a step with `prime` go where their workflow goes, or where a role lists them.
 - A step with `prime = true` can name with `prime_offers` what the prime has to offer for it, in the words of "What one story
   needs of a machine". A machine without the words can still become prime and stay it.
   - While the prime does not offer all of the words, neither the work of the step nor a gate of its `needs` starts on any
@@ -1234,10 +1236,21 @@ Here `nut.lan` gets the work of the workflows `measure` and `infra`, the gate `u
   - Releases up to 2.3.326 cannot read this key and refuse the file. The first one that can is the first whose
     `satelle help` says at `check` that a workflow that a machine leaves needs a time. Set it only when every machine and
     the server run it.
-- No role replaces the machine check: a machine that lacks an agent, a tool, a repository or the right to push gets no work
-  at all. A secret that it cannot read keeps only the work away that names it, and a word of `offers.scripts` that it does
-  not offer only the stories whose tag of `offers.tag` names it. See
-  [What a machine needs](MACHINES.md#what-a-machine-needs).
+- No role replaces the machine check: a machine that lacks a tool, a repository or the right to push, or on which the script
+  of `machine.check` fails, gets no work at all. The same holds for an agent, with one exception: a machine that has roles,
+  none of which has work that calls an agent, is not asked for any. It passes the check without them and is given no work of
+  an agent. See [What a machine needs](MACHINES.md#what-a-machine-needs).
+  - A role has work that calls an agent when one of these holds:
+    - One of its workflows has a step with `agent`, also a step with `prime`.
+    - One of its workflows has a gate with `review`, also as the gate of `look`, and no role lists that gate by its name.
+    - The role itself lists a gate with `review`.
+    - The role lists a workflow, and a table `actions.do`, `actions.decide` or `actions.allow` in `satelle.toml` names an
+      agent that reviews actions. Such a review goes where the workflow of its item goes.
+  - A machine without roles, or with a role that is not in the table, needs every agent.
+  - This also holds for the prime: one whose roles have no work that calls an agent does none, also none that only the prime
+    may do. To have it done there, give a role of the prime, such as `orchestrator`, a workflow with such work.
+- A secret that a machine cannot read keeps only the work away that names it, and a word of `offers.scripts` that it does
+  not offer only the stories whose tag of `offers.tag` names it.
 - Among machines of one type, a gate goes first to the machine that holds its item, unless it is marked to run apart. For a
   gate with `review`, a machine where its agent itself works goes before that.
   `needs`, a gate with `room` and both scripts of a gate with `ask` are gates like any other.

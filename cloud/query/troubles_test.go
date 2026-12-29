@@ -159,6 +159,20 @@ func TestAnAgentThatIsNotInstalledIsNoTroubleWhereItsFallbackStandsIn(t *testing
 	}
 }
 
+func TestAPrimeWithoutAgentsDoesNotHideThoseOfOtherMachines(t *testing.T) {
+	t.Parallel()
+	desk, nut := hostWith(1, "desk", "{}"), hostWith(2, "nut", "{}", scribe("", cloud.Failing))
+	desk.Agents = []cloud.Agent{}
+	all := query.Agents([]cloud.Host{desk, nut}, noon)
+	if len(all) != 1 || all[0].Name != "scribe" || all[0].On[0].State != cloud.Unchecked || all[0].On[1].State != cloud.Failing {
+		t.Errorf("the agents are %+v", all)
+	}
+	found := finder(desk, nut).Troubles(nil, nil, nil)
+	if len(found) != 1 || found[0].Title != "scribe: unreachable" || !slices.Equal(found[0].Machines, []string{"nut (host 2)"}) {
+		t.Errorf("the troubles are %+v", found)
+	}
+}
+
 func TestAnIssueIsTheTroubleOfTheSameCause(t *testing.T) {
 	t.Parallel()
 	key := func(key string) engine.Trouble { return engine.Trouble{Key: key} }

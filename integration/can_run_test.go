@@ -1,8 +1,10 @@
 package integration
 
 import (
+	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -62,6 +64,8 @@ func TestAFactoryKeepsAContainerForItsTests(t *testing.T) {
 		t.Errorf("without a machine for tests these were started: %q", did)
 	}
 
+	asked := filepath.Join(w.stage, "asked-on-tests")
+	writeFile(t, filepath.Join(commandRoot(t), "tests", "bin", "claude"), "#!/bin/sh\necho \"$@\" >> '"+asked+"'\necho Not logged in\nexit 1\n")
 	tests := w.container("tests", key, "SATELLE_CAN_RUN=tester", "SATELLE_MAX_STORIES=1")
 	w.await("the story to measure ends", func() bool { return leads.ended(id) })
 	if did := leads.doers(id); !slices.Equal(did, both(tests)) {
@@ -76,6 +80,14 @@ func TestAFactoryKeepsAContainerForItsTests(t *testing.T) {
 		return strings.Contains(w.opened("machines", leads.shownAs()), "Role orchestrator, worker, from its start") &&
 			strings.Contains(w.opened("machines", tests.shownAs()), "Role tester, from its start")
 	})
+	if said, err := os.ReadFile(asked); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("on the machine for tests an agent was called: %s %v", said, err)
+	}
+	for what, said := range map[string]string{"status": tests.ok("status"), "the view of the machine": w.opened("machines", tests.shownAs())} {
+		if strings.Contains(said, "coder") {
+			t.Errorf("%s names an agent of the machine for tests:\n%s", what, said)
+		}
+	}
 	for m, want := range map[*machine]string{leads: "Max stories dynamic the usual value", tests: "Max stories 1 said by the machine when it joined"} {
 		if said := w.opened("machines", m.shownAs()); !strings.Contains(said, want) {
 			t.Errorf("the view of the machine does not say %q:\n%s", want, said)

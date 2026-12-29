@@ -74,7 +74,7 @@ func Machines(hosts []cloud.Host) (all []Machine) {
 func Agents(hosts []cloud.Host, now time.Time) (all []Agent) {
 	var from cloud.Host
 	for _, h := range hosts {
-		if h.Agents != nil && (from.Agents == nil || h.Prime || !from.Prime && h.Seen.After(from.Seen)) {
+		if len(h.Agents) != 0 && (from.Agents == nil || h.Prime || !from.Prime && h.Seen.After(from.Seen)) {
 			from = h
 		}
 	}

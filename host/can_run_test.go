@@ -213,6 +213,43 @@ func primeDoesItsOwn(t *testing.T, table, leaves string, roles map[string]string
 	}
 }
 
+func TestAMachineWithoutWorkOfAnAgentIsGivenNone(t *testing.T) {
+	t.Parallel()
+	const none = "its roles have no work of an agent, so its agents are not checked"
+	w := newSmall(t)
+	w.put(someAgentWork("coder"))
+	must(t, w.Book.Create("sto_1", engine.Created{Title: "one", Repository: "child"}, ann))
+	source, err := w.source()
+	must(t, err)
+	agents, err := w.agentsAt(t.Context(), source)
+	must(t, err)
+	must(t, w.heard("coder", agents["coder"], engine.Report{Verdict: engine.Passed}))
+	work := workOf("sto_1", "small")
+	step, gate := work["a step"], work["a gate"]
+	step.Kind, step.Agent, gate.Kind, gate.Agent = engine.KindAgent, "coder", engine.KindCold, "coder"
+	only := step
+	only.Prime = true
+	ofAgents := map[string]engine.Action{"a step": step, "a gate": gate, "a step with prime": only}
+	tests := []string{"tester", "checker"}
+
+	w.begun.CanRun = tests
+	w.holdsAll(repositoryOf("child"), agentOf("coder"))
+	for what, a := range ofAgents {
+		w.goes("alone "+what+" of an agent", a, "", nobody+none)
+	}
+	for what, a := range work {
+		w.goes("alone "+what+" of a command", a, w.me(), "")
+	}
+	w.joinedBy(map[string]offer{"attic": {Items: 9, CanRun: tests, Has: []string{agentOf("coder")}}})
+	for what, a := range ofAgents {
+		w.goes("beside another machine "+what+" of an agent", a, "", "m1: "+none)
+	}
+	for _, what := range []string{"a step", "a gate"} {
+		w.goes("on another machine "+what+" of an agent", ofAgents[what], "", nobody+"m1: "+none+"; m2: "+none)
+		w.goes("on another machine "+what+" of a command", work[what], "host 2", "")
+	}
+}
+
 func (w *trial) appliedByAnEarlierRelease(name, text string) {
 	w.t.Helper()
 	var set engine.Set

@@ -897,6 +897,9 @@ func (f *Factory) seatOf(ctx context.Context, c Config, a engine.Action) (who, w
 		if why := f.lacksRole(a, cloud.Host{This: true}, true); why != "" {
 			return "", why, nil, nil
 		}
+		if why := f.withoutAgents(a, cloud.Host{This: true}); why != "" {
+			return "", nobody + why, nil, nil
+		}
 		if why, _ := f.able.offer(nil).hasNot(f.wordsNeeded(a)); why != "" {
 			return "", why, nil, nil
 		}
@@ -1117,6 +1120,9 @@ func (f *Factory) unfit(ctx context.Context, h cloud.Host, a engine.Action, targ
 		if remote, err := f.filesRemote(ctx); err == nil && remote == "" {
 			return "the files of an item with no repository would be lost with this machine", never
 		}
+	}
+	if why := f.withoutAgents(a, h); why != "" {
+		return why, wanting
 	}
 	if a.Agent != "" {
 		name, why, is := f.doneBy(ctx, o, a)
