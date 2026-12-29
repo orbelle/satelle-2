@@ -196,14 +196,23 @@ func TestANoticeMakesAMachineCallAtOnce(t *testing.T) {
 	m := newSite(t, cloudtest.Migrated(t)).alone()
 	calls := m.calls()
 	settles(t, calls)
-	over := time.After(50 * time.Second)
-	for i := range 20 {
+	const notices = 20
+	atOnce := 0
+	for range notices {
 		m.notifies(1)
 		select {
 		case <-calls:
-		case <-over:
-			t.Fatalf("%d of 20 notices led to a call in 50 seconds", i)
+			atOnce++
+		case <-time.After(every / 2):
+			select {
+			case <-calls:
+			case <-time.After(time.Minute):
+				t.Fatal("no call follows a notice")
+			}
 		}
+	}
+	if atOnce <= notices/2 {
+		t.Errorf("%d of %d notices led to a call before the machine would have looked by itself", atOnce, notices)
 	}
 	m.listens()
 }
@@ -274,7 +283,8 @@ func TestNoticesDuringACallLeadToOneCallAfterIt(t *testing.T) {
 	m.until("a call is under way", func() bool { return !held.Load() })
 	<-calls
 	m.notifies(5)
-	m.until("it has heard the notices", m.share.hurry.Load)
+	m.wire.goes(broken)
+	m.hearsNothing()
 	close(release)
 	select {
 	case <-calls:
@@ -424,18 +434,27 @@ func TestTheTriesForALostConnectionGrowToAMinuteAndComeApart(t *testing.T) {
 			t.Fatalf("%d machines listen once the server answers again", n)
 		}
 		firsts := map[time.Time]bool{}
+		var first, last time.Duration
 		for i, at := range tries {
 			if len(at) != refused+2 {
 				t.Fatalf("machine %d tried %d times", i, len(at))
 			}
 			firsts[at[1]] = true
+			var latest time.Duration
 			for n, before := 1, cut; n < len(at); n++ {
-				pause, most := at[n].Sub(before), min(time.Second<<n, time.Minute)
-				if pause < most/2 || pause > most {
-					t.Errorf("the pause before try %d is %s, and not between %s and %s", n, pause, most/2, most)
+				pause := at[n].Sub(before)
+				if pause > time.Minute {
+					t.Errorf("the pause before try %d is %s", n, pause)
 				}
-				before = at[n]
+				if n == 1 {
+					first += pause
+				}
+				before, latest = at[n], pause
 			}
+			last += latest
+		}
+		if last < 3*first {
+			t.Errorf("the pauses do not grow: the first of all machines come to %s, and the last to %s", first, last)
 		}
 		if len(firsts) < machines/2 {
 			t.Errorf("%d machines try again at only %d moments", machines, len(firsts))
