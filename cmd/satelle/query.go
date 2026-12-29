@@ -34,13 +34,23 @@ func (c call) query(dir string) error {
 		goes.Wait = (*time.Duration)(&length)
 	}
 	given := len(args)
+	args = slices.DeleteFunc(args, func(a string) bool { return a == "--server" })
+	server := len(args) != given
+	given = len(args)
 	args = slices.DeleteFunc(args, func(a string) bool { return a == "--follow" })
-	if goes.Follow = len(args) != given; goes.Follow && goes.Wait != nil {
+	if goes.Follow = len(args) != given; goes.Follow && goes.Wait != nil || server && (goes.Follow || goes.Wait != nil) {
 		return errUsage
 	}
 	text, err := c.wordsGiven(args)
 	if err != nil {
 		return err
+	}
+	if server {
+		root, err := host.Find(dir)
+		if err != nil {
+			return err
+		}
+		return host.QueryServer(c.ctx, root, []byte(text), line)
 	}
 	question, err := query.Read([]byte(text))
 	if err != nil {

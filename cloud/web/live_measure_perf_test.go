@@ -219,7 +219,7 @@ func TestTheLiveRowsOfABusyHourAreMeasured(t *testing.T) {
 	must(conn.QueryRow(t.Context(), "SELECT id FROM cloud.factories WHERE name = 'plain'").Scan(&plain))
 	cloudtest.Exec(t, s.Owner, "ALTER TABLE cloud.events DISABLE TRIGGER USER")
 	cloudtest.Hold(t, s.Owner, plain, events[1:from])
-	cloudtest.Exec(t, s.Owner, "ALTER TABLE cloud.events ENABLE TRIGGER USER", fmt.Sprintf("DELETE FROM cloud.live WHERE factory = %d", plain), "VACUUM ANALYZE")
+	cloudtest.Exec(t, s.Owner, "ALTER TABLE cloud.events ENABLE TRIGGER USER", fmt.Sprintf("DELETE FROM cloud.live_events WHERE factory = %d", plain), fmt.Sprintf("DELETE FROM cloud.live WHERE factory = %d", plain), "VACUUM ANALYZE")
 	all, hour := len(events), slices.Clone(events[from:to])
 	events = nil
 	runtime.GC()

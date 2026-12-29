@@ -16,10 +16,12 @@ const atOnce = 100
 var errAgain = errors.New("the state is behind the rows that are filled from it")
 
 func (h *Pages) livens(ctx context.Context, of Works, u store.Unfilled, rests bool) (more bool, err error) {
+	pace := &pace{ctx: ctx, from: time.Now(), awake: !rests}
 	if u.Filled {
+		defer pace.rest()
 		return of.Mend(ctx, u.Factory)
 	}
-	f, pace := &filling{done: map[string]string{}}, &pace{ctx: ctx, from: time.Now(), awake: !rests}
+	f := &filling{done: map[string]string{}}
 	err = of.Fill(ctx, u.Factory, h.form(), f.part, pace.rest)
 	if errors.Is(err, flat.ErrDamaged) || errors.Is(err, errAgain) {
 		return false, nil

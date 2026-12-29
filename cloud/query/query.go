@@ -79,37 +79,44 @@ type condition struct {
 func (c condition) moves() bool { return c.older != nil || c.newer != nil }
 
 func Read(data []byte) (*Question, error) {
-	version, err := versionOf(data)
+	q, asked, err := opened(data)
 	if err != nil {
 		return nil, err
 	}
+	return q, q.take(asked, "where", "give", "order", "most")
+}
+
+func opened(data []byte) (q *Question, asked map[string]json.RawMessage, err error) {
+	version, err := versionOf(data)
+	if err != nil {
+		return nil, nil, err
+	}
 	if version != Version {
-		return nil, fmt.Errorf("this program answers questions of version %d, and this one has version %d", Version, version)
+		return nil, nil, fmt.Errorf("this program answers questions of version %d, and this one has version %d", Version, version)
 	}
 	whole, err := object(data, "the question", "version", "parts", "after")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	q := &Question{}
+	q = &Question{}
 	if after, ok := whole["after"]; ok {
 		if q.After, err = ReadMark(after); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 	names := Names()
-	asked, err := object(whole["parts"], "parts")
-	if err != nil {
-		return nil, err
+	if asked, err = object(whole["parts"], "parts"); err != nil {
+		return nil, nil, err
 	}
 	for name := range asked {
 		if !slices.Contains(names, name) {
-			return nil, NoPart(name, names)
+			return nil, nil, NoPart(name, names)
 		}
 	}
 	if len(asked) == 0 {
-		return nil, fmt.Errorf("the question names no part: the parts are %s", strings.Join(names, ", "))
+		return nil, nil, fmt.Errorf("the question names no part: the parts are %s", strings.Join(names, ", "))
 	}
-	return q, q.take(asked, "where", "give", "order", "most")
+	return q, asked, nil
 }
 
 func (q *Question) take(asked map[string]json.RawMessage, keys ...string) error {
@@ -272,7 +279,14 @@ func (p *part) asked(data json.RawMessage, keys ...string) (a ask, err error) {
 			}
 		}
 	}
+	if p.needs != "" && !a.names(p.needs) {
+		return a, fmt.Errorf("%s needs where on %s, with the %s that it is read for", p.name, p.needs, p.needs)
+	}
 	return a, nil
+}
+
+func (a ask) names(field string) bool {
+	return slices.ContainsFunc(a.where, func(c condition) bool { return a.part.fields[c.field].name == field && c.one != nil })
 }
 
 func (f column) condition(data json.RawMessage) (c condition, err error) {

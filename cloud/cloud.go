@@ -42,6 +42,7 @@ const (
 	FactoriesPath = "/v1/factories"
 	HeadPath      = "/v1/head"
 	EventsPath    = "/v1/events"
+	QueryPath     = "/v1/query"
 	HostsPath     = "/v1/hosts"
 	PrimePath     = "/v1/prime"
 	NoticesPath   = "/v1/notices"

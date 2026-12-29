@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/client"
 	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
@@ -182,6 +183,41 @@ func fromLedger(root string, question *query.Question, tell func([]byte) error) 
 		return err
 	}
 	return q.says(line)
+}
+
+func QueryServer(ctx context.Context, root string, question []byte, tell func([]byte) error) error {
+	if _, err := query.ReadAsked(question); err != nil {
+		return err
+	}
+	f, _, applied, err := withoutState(root)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	r := &rights{f: f}
+	if all, err := r.all(applied); err != nil {
+		return err
+	} else if !all {
+		if err := r.may(applied, engine.Raised{}, false); err != nil {
+			return err
+		}
+	}
+	j, err := f.joined()
+	if err != nil {
+		return err
+	}
+	if j == nil {
+		return errors.New("this factory has not joined a server, so there is none to ask")
+	}
+	s, err := client.SignedIn(j.Server)
+	if err != nil {
+		return err
+	}
+	answer, err := s.Query(ctx, j.Name, question)
+	if err != nil {
+		return err
+	}
+	return tell(append(answer, '\n'))
 }
 
 func (f *Factory) readTo() (uint64, error) {

@@ -13,6 +13,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
@@ -23,7 +24,10 @@ const (
 	setsAtOnce = 64
 	catchUp    = time.Second
 
-	readsLive = `SELECT sequence, hash, at, version, places, placed, worked, crowd, state, filled IS NOT NULL, coalesce(stopped, 0), coalesce(fault, ''), coalesce(program, '') FROM cloud.live WHERE factory = $1`
+	liveHead  = "SELECT sequence, hash, at, version, places, placed, worked, crowd, state, filled IS NOT NULL, coalesce(stopped, 0), coalesce(fault, ''), coalesce(program, '')"
+	readsLive = liveHead + " FROM cloud.live WHERE factory = $1"
+	asksLive  = liveHead + `, filled IS NOT NULL AND named IS NOT DISTINCT FROM sequence, coalesce((SELECT sequence FROM cloud.events WHERE factory = $1 ORDER BY sequence DESC LIMIT 1), 0) FROM cloud.live WHERE factory = $1`
+	stuckLive = "SELECT count(*) OVER (), id, title, stopped, coalesce(fault, '') FROM cloud.live_items i WHERE factory = $1 AND stopped IS NOT NULL AND ($2::text[] IS NULL OR id = ANY($2)) AND %s ORDER BY stopped, place LIMIT 1"
 	liveItem  = `SELECT i.id, i.place, i.open, i.asks, i.ended, coalesce(i.closed, 0), i.stands, i.flow, i.version, i.category, i.tags, i.title, i.repository, i.carrier, coalesce(i.revised, 0), i.worded,
 		i.lands, i.homes, i.state, coalesce(i.stopped, 0), coalesce(i.fault, ''), coalesce(i.program, ''), coalesce(s.source, ''), s.looks->i.flow,
 		(SELECT json_agg(json_build_object('Item', r.item, 'Event', r.event, 'ID', r.id, 'Base', r.base, 'Change', r.change, 'Paths', r.paths)) FROM cloud.live_revisions r WHERE r.factory = i.factory AND r.item = i.id)
@@ -33,11 +37,16 @@ const (
 	liveAsking = "i.asks"
 	liveEnded  = "i.ended AND (i.entered >= $2 OR i.closed = (SELECT max(closed) FROM cloud.live_items WHERE factory = $1 AND ended))"
 
-	putsLive = `INSERT INTO cloud.live AS l (factory, sequence, hash, at, version, places, placed, worked, crowd, state, written_by, stopped, fault, program, filled)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, CASE WHEN $15::boolean THEN clock_timestamp() END)
+	putsLive = `INSERT INTO cloud.live AS l (factory, sequence, hash, at, version, places, placed, worked, crowd, state, written_by, stopped, fault, program, filled, named)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, CASE WHEN $15::boolean THEN clock_timestamp() END, $2)
 		ON CONFLICT (factory) DO UPDATE SET (sequence, hash, at, version, places, placed, worked, crowd, written_by, stopped, fault, program, filled) =
 		(excluded.sequence, excluded.hash, excluded.at, excluded.version, excluded.places, excluded.placed, excluded.worked, excluded.crowd, excluded.written_by, excluded.stopped, excluded.fault, excluded.program, coalesce(l.filled, excluded.filled)),
+		named = CASE WHEN l.named = l.sequence THEN excluded.sequence ELSE l.named END,
 		state = CASE WHEN excluded.state = '{}' THEN l.state ELSE l.state || excluded.state END`
+	putsNames = "INSERT INTO cloud.live_events (factory, item, event) SELECT $1, * FROM unnest($2::text[], $3::bigint[]) ON CONFLICT DO NOTHING"
+	namesPart = `INSERT INTO cloud.live_events (factory, item, event) SELECT e.factory, s.item, e.sequence FROM cloud.events e CROSS JOIN LATERAL (SELECT cloud.told(e.event)->>'Subject' AS item OFFSET 0) s
+		WHERE e.factory = $1 AND e.sequence > $2 AND e.sequence <= $3 AND s.item <> '' AND octet_length(s.item) <= $4 ON CONFLICT DO NOTHING`
+	mostName = 1000
 	putsItem = `INSERT INTO cloud.live_items AS i (factory, id, place, raised, open, asks, ended, finished, closed, stands, entered, flow, version, category, tags, title, repository, carrier, revision, revised, worded, first,
 		work, task, schedule, alert, people, nothing, source, lands, homes, writers, state, event, written_by, stopped, fault, program, words)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, $38, coalesce($39::text, ''))
@@ -253,7 +262,9 @@ func AlertKey(service, mark string, notice bool) string {
 	return fmt.Sprintf("%t %q %s", notice, mark, service)
 }
 
-func putsChange(factory int64, c engine.LiveChange, halter string, halterOf func(engine.LiveItem) string, filled bool) *pgx.Batch {
+func nameable(item string) bool { return item != "" && len(item) <= mostName }
+
+func putsChange(factory int64, c engine.LiveChange, events []ledger.Event, halter string, halterOf func(engine.LiveItem) string, filled bool) *pgx.Batch {
 	b := &pgx.Batch{}
 	by := func(stopped uint64, fault, program string) (*int64, *string, *string) {
 		if stopped == 0 {
@@ -264,6 +275,16 @@ func putsChange(factory int64, c engine.LiveChange, halter string, halterOf func
 	}
 	stopped, fault, stopper := by(c.Stopped, c.Fault, halter)
 	b.Queue(putsLive, factory, int64(c.Sequence), c.Hash, c.At, text(c.Version), c.Places, c.Placed, int64(c.Worked), int64(c.Crowd), string(c.State), len(Schema), stopped, fault, stopper, filled)
+	var names []string
+	var numbers []int64
+	for _, e := range events {
+		if name := text(e.Subject); nameable(name) {
+			names, numbers = append(names, name), append(numbers, int64(e.Sequence))
+		}
+	}
+	if len(names) != 0 {
+		b.Queue(putsNames, factory, names, numbers)
+	}
 	for _, set := range c.Sets {
 		b.Queue(putsSet, factory, text(set.Version), int64(set.Event), text(set.Source), string(set.Looks))
 	}
@@ -313,7 +334,7 @@ type liveWriter struct {
 	filled  bool
 }
 
-func (w *liveWriter) works(head engine.LiveHead, again bool, do func(l *engine.Live) error) (err error) {
+func (w *liveWriter) works(head engine.LiveHead, again bool, events []ledger.Event, do func(l *engine.Live) error) (err error) {
 	defer func() {
 		if why := recover(); why != nil {
 			err = refusal{fmt.Errorf("the rules broke off: %v", why)}
@@ -343,7 +364,10 @@ func (w *liveWriter) works(head engine.LiveHead, again bool, do func(l *engine.L
 	if !again && c.Stopped == head.Stopped {
 		halter = w.halter
 	}
-	b := putsChange(w.factory, c, halter, func(it engine.LiveItem) string {
+	if again {
+		events = nil
+	}
+	b := putsChange(w.factory, c, events, halter, func(it engine.LiveItem) string {
 		if was := w.halters[it.ID]; !again && was.event == it.Stopped {
 			return was.program
 		}
@@ -369,7 +393,7 @@ func (w *liveWriter) next(again bool, e ledger.Event, do func(l *engine.Live) er
 	if err != nil {
 		return err
 	}
-	return w.works(head, again, do)
+	return w.works(head, again, []ledger.Event{e}, do)
 }
 
 func (w *liveWriter) one(again bool, e ledger.Event) (stopped bool, err error) {
@@ -386,7 +410,7 @@ func (w *liveWriter) one(again bool, e ledger.Event) (stopped bool, err error) {
 
 func (w *liveWriter) follows(head engine.LiveHead, events []ledger.Event) error {
 	var why refusal
-	err := w.works(head, false, func(l *engine.Live) error {
+	err := w.works(head, false, events, func(l *engine.Live) error {
 		if err := l.Expects(events...); err != nil {
 			return err
 		}
@@ -480,23 +504,67 @@ type Live struct {
 	Filled bool
 	Last   uint64
 	Broken []engine.LiveItem
+
+	named bool
+	stuck stuck
+}
+
+type stuck struct {
+	Count int
+	ID    string
+	Title string
+	Event uint64
+	Fault string
+}
+
+func (l *Live) scan(row pgx.Row, more ...any) error {
+	h := &l.LiveHead
+	err := row.Scan(append([]any{&h.Sequence, &h.Hash, &h.At, &h.Version, &h.Places, &h.Placed, &h.Worked, &h.Crowd, (*[]byte)(&h.State), &l.Filled, &h.Stopped, &h.Fault, &l.halter}, more...)...)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	return err
 }
 
 func (l *Live) Behind() bool { return l.Sequence < l.Last }
 
-func (o *State) Live() (*Live, error) {
-	l := &Live{liveRows: &liveRows{ctx: o.ctx, tx: o.tx, factory: o.factory, sets: &o.server.by.sets}, Last: o.Head}
-	b := &pgx.Batch{}
-	b.Queue(readsLive, o.factory).QueryRow(func(row pgx.Row) error {
-		h := &l.LiveHead
-		err := row.Scan(&h.Sequence, &h.Hash, &h.At, &h.Version, &h.Places, &h.Placed, &h.Worked, &h.Crowd, (*[]byte)(&h.State), &l.Filled, &h.Stopped, &h.Fault, &l.halter)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil
+func (l *Live) Ready() bool { return l.named }
+
+func (l *Live) Lags() string {
+	switch {
+	case l.Behind() && l.Stopped == l.Sequence+1:
+		return fmt.Sprintf("This list is behind: event %d cannot be worked in, and nothing after it is shown. %s", l.Stopped, l.Fault)
+	case l.Behind():
+		return fmt.Sprintf("This list is behind: the events from %d on are still being read.", l.Sequence+1)
+	case l.stuck.Count != 0 || l.Stopped != 0:
+		first, about, why := l.Stopped, "", l.Fault
+		if l.stuck.Count != 0 && (first == 0 || l.stuck.Event < first) {
+			first, about, why = l.stuck.Event, fmt.Sprintf(" %q is shown as it was before.", cmp.Or(l.stuck.Title, l.stuck.ID)), l.stuck.Fault
 		}
-		return err
-	})
+		more := ""
+		if l.stuck.Count > 1 {
+			more = fmt.Sprintf(" %d stories are behind.", l.stuck.Count)
+		}
+		return fmt.Sprintf("This list is behind since event %d, which cannot be worked in.%s%s %s", first, about, more, why)
+	}
+	return ""
+}
+
+func (o *State) lives() *Live {
+	return &Live{liveRows: &liveRows{ctx: o.ctx, tx: o.tx, factory: o.factory, sets: &o.server.by.sets}, Last: o.Head}
+}
+
+func (o *State) Live() (*Live, error) {
+	l, b := o.lives(), &pgx.Batch{}
+	b.Queue(readsLive, o.factory).QueryRow(func(row pgx.Row) error { return l.scan(row) })
 	l.asks(b, "i.stopped IS NOT NULL", &l.Broken)
-	return l, o.tx.SendBatch(o.ctx, b).Close()
+	err := o.tx.SendBatch(o.ctx, b).Close()
+	for _, it := range l.Broken {
+		if l.stuck.Count++; l.stuck.Event == 0 || it.Stopped < l.stuck.Event {
+			l.stuck.ID, l.stuck.Title, l.stuck.Event, l.stuck.Fault = it.ID, it.Title, it.Stopped, it.Fault
+		}
+	}
+	return l, err
 }
 
 func (s *Server) CatchUp(ctx context.Context, in Access) error {
@@ -507,9 +575,16 @@ func (s *Server) CatchUp(ctx context.Context, in Access) error {
 }
 
 func (s *Server) CatchUpOf(ctx context.Context, factory int64) error {
+	return s.by.catchesUpSoon(ctx, &s.turns, s.states, factory)
+}
+
+func (by *liveBy) catchesUpSoon(ctx context.Context, turns *turns, pool *pgxpool.Pool, factory int64) error {
 	soon, cancel := context.WithTimeout(ctx, catchUp)
 	defer cancel()
-	_, err := s.catchesUp(soon, factory)
+	err := by.underLock(soon, turns, pool, factory, func(w *liveWriter) error {
+		_, err := w.takes(nil, false)
+		return err
+	})
 	if soon.Err() != nil {
 		return ctx.Err()
 	}
@@ -517,22 +592,44 @@ func (s *Server) CatchUpOf(ctx context.Context, factory int64) error {
 }
 
 func (s *Server) underLock(ctx context.Context, factory int64, do func(w *liveWriter) error) error {
-	at, err := s.turns.take(ctx, factory)
+	return s.by.underLock(ctx, &s.turns, s.states, factory, do)
+}
+
+func (by *liveBy) underLock(ctx context.Context, turns *turns, pool *pgxpool.Pool, factory int64, do func(w *liveWriter) error) error {
+	at, err := turns.take(ctx, factory)
 	if err != nil {
 		return err
 	}
 	defer at.leave()
-	return pgx.BeginFunc(ctx, s.states, func(tx pgx.Tx) error {
+	return pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
 		if err := lock(ctx, tx, factory); err != nil {
 			return err
 		}
-		return do(&liveWriter{liveRows: &liveRows{ctx: ctx, tx: tx, factory: factory, sets: &s.by.sets}, program: s.by.program})
+		return do(&liveWriter{liveRows: &liveRows{ctx: ctx, tx: tx, factory: factory, sets: &by.sets}, program: by.program})
 	})
 }
 
 func (s *Server) catchesUp(ctx context.Context, factory int64) (more bool, err error) {
 	err = s.underLock(ctx, factory, func(w *liveWriter) error {
 		more, err = w.takes(nil, false)
+		return err
+	})
+	return more, err
+}
+
+func (s *Server) names(ctx context.Context, factory int64) (more bool, err error) {
+	err = s.underLock(ctx, factory, func(w *liveWriter) error {
+		var named, last int64
+		err := w.tx.QueryRow(ctx, "SELECT coalesce(named, 0), sequence FROM cloud.live WHERE factory = $1", factory).Scan(&named, &last)
+		if err != nil || named == last {
+			return err
+		}
+		to := min(named+page, last)
+		more = to < last
+		if _, err := w.tx.Exec(ctx, namesPart, factory, named, to, mostName); err != nil {
+			return err
+		}
+		_, err = w.tx.Exec(ctx, "UPDATE cloud.live SET named = $2 WHERE factory = $1", factory, to)
 		return err
 	})
 	return more, err
@@ -545,7 +642,7 @@ type Unfilled struct {
 
 func (s *Server) Unfilled(ctx context.Context) ([]Unfilled, error) {
 	rows, err := s.states.Query(ctx, `SELECT f.id, l.filled IS NOT NULL FROM cloud.factories f CROSS JOIN LATERAL (SELECT sequence FROM cloud.events WHERE factory = f.id ORDER BY sequence DESC LIMIT 1) e
-		LEFT JOIN cloud.live l ON l.factory = f.id WHERE l.filled IS NULL OR l.sequence < e.sequence AND NOT coalesce(l.stopped = l.sequence + 1 AND l.program = $1, false)
+		LEFT JOIN cloud.live l ON l.factory = f.id WHERE l.filled IS NULL OR l.named IS DISTINCT FROM l.sequence OR l.sequence < e.sequence AND NOT coalesce(l.stopped = l.sequence + 1 AND l.program = $1, false)
 		OR l.stopped IS NOT NULL AND l.program <> $1 OR EXISTS (SELECT FROM cloud.live_items i WHERE i.factory = f.id AND i.stopped IS NOT NULL AND i.program <> $1) ORDER BY f.id`, s.by.program)
 	if err != nil {
 		return nil, err
@@ -555,6 +652,9 @@ func (s *Server) Unfilled(ctx context.Context) ([]Unfilled, error) {
 
 func (s *Server) Mend(ctx context.Context, factory int64) (more bool, err error) {
 	if more, err = s.catchesUp(ctx, factory); err != nil || more {
+		return more, err
+	}
+	if more, err = s.names(ctx, factory); err != nil || more {
 		return more, err
 	}
 	return false, s.underLock(ctx, factory, func(w *liveWriter) error { return w.again() })

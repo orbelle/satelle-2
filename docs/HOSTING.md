@@ -264,7 +264,7 @@ with each release, after the server.
 
 ## The live rows
 
-The list of stories, and the answer to an AI client that asks for it, are read from live rows: tables of columns and `jsonb` that
+The list of stories, and the answers to the questions of machines and AI clients, are read from live rows: tables of columns and `jsonb` that
 Postgres filters, searches and counts, a page of at most 100 stories at a time. [Live rows](LIVE.md) says why, and which
 pages follow. The other pages, and the menu beside the list, still show the state in `cloud.states`.
 
@@ -272,6 +272,7 @@ pages follow. The other pages, and the menu beside the list, still show the stat
 |---|---|---|
 | `cloud.live` | a factory | the last event that is worked in, the version of the workflows, what the rules need of the factory as a whole, and since when the rows are filled |
 | `cloud.live_items` | a story or task | what the list shows, filters and searches, in columns, and in `state` what the rules need besides |
+| `cloud.live_events` | an event about a story, a task or a blocker | its number in the ledger, so the events of one story are found without the others |
 | `cloud.live_revisions` | a revision of a story | its base, its change and its paths. The patch is in the ledger |
 | `cloud.live_schedules` | a schedule | how it stands |
 | `cloud.live_sets` | an applied version of the workflows | its source, the event that has it, and the steps that the list draws |
@@ -291,6 +292,29 @@ rows again.
 **While copies of the release before run.** They store events without rows. The next event that a copy of this release stores,
 or the next load of the list or the next question of an AI client for stories or releases, works them in first, up to 500 of them. When more are missing, the list says from
 which event on it is behind, and `satelle-server` works in the rest in the background.
+
+**Where the rows of an answer are read.** A machine puts a question with `POST /v1/query?factory=NAME`, and an AI client with
+the tool `read`. [Ask the server](RUN.md#ask-the-server) says how. The same code answers both. Postgres chooses, sorts and
+counts the rows of the first two lines, and sends only those that the answer needs:
+
+| Part | Where its rows are read |
+|---|---|
+| `stories`, `releases` | `cloud.live_items` |
+| `events` | `cloud.events`, and for events about an item `cloud.live_events` first |
+| `work` | `cloud.live_items` and `cloud.live_revisions` for the items that are named, and from `cloud.events` the events with the text and the revision |
+| `messages` with `where` on `item` | the same, with the events that hold the words |
+| `runs` | `cloud.live_items`, of the stories with work under way, or of those that `where` on `item` names |
+| `machines` | what the machines last told the server |
+| `actions`, and `messages` without `where` on `item` | `cloud.states` and `cloud.state_*`, for an AI client only. A machine is refused with status 400, which names the part |
+
+- An answer to a machine has at most 500 rows of a part, 1 MiB of one text and about 4 MiB in all. A question has at most 1 MiB.
+- Without `where` on `item` at most 5000 events are looked through, and `stopped_at` says where that ended.
+- A machine asks with its sign-in, and gets only the factories that it may join. A key for one factory is refused for each other.
+- `named` in `cloud.live` is the event up to which `cloud.live_events` is complete. In a factory that was there before that table,
+  `satelle-server` names the events in the background, 500 in a transaction. Until that and the first filling are done, a
+  machine is answered with status 409, and an AI client from the state in `cloud.states`, as before. The same holds while a copy of the
+  release before has stored events that are not named yet.
+- When one story is stopped by an event, a question about another one does not mention it. `behind` in an answer says what is.
 
 **An event that cannot be worked in** is stored all the same. It stops the one story that it is about: `stopped` has the number
 of the event, `fault` why, and `program` the version that tried. The list shows that story as it was before, and says since which event

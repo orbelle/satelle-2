@@ -106,6 +106,10 @@ one; and two GIN indexes on `people` and on `tags`. Those of the place, of the o
 | `cloud.live_sets` `(factory, version)` | `event` bigint; `source` text; `looks` jsonb, the chain of steps of each workflow, as a list draws it | `engine.applied`, `engine.tried`. The workflows are in the event | none |
 | `cloud.live_sections` `(factory, section)` | `version`, `event` bigint; `at` timestamptz | every event that changes what the section shows, see [How a change is seen](#how-a-change-is-seen) | none |
 
+Of `cloud.live_events` the key is there. `at`, `act`, `names` and the rows for the requests that are taken up come with the
+page that reads them. sto_53e32693, and sto_0d9bcf1a in its place, need not do again what a question reads. An item with an ID of more than 1000 bytes
+has no row there, because no index takes it.
+
 Three things came out of the measurement, and not out of the request:
 
 - **A revision is held once.** Today each result of a gate repeats the revision with its paths and patches. With them, the
@@ -427,7 +431,7 @@ server and without one:
 - with a server also `joined.json`, what the server said last, such as the other machines. `satelle serve` brings new
   events into `ledger.db`.
 
-No command reads live rows, and live rows do not come to a machine. So for sto_1f039227 the shared thing is the function
+`satelle query --server` has the server read live rows, and no other command does. Live rows do not come to a machine. So for sto_1f039227 the shared thing is the function
 that works out a section, and not the store. `state.db` keeps its bytes and its form, so `internal/whole` stays, with what
 the machines need of it.
 
@@ -436,6 +440,7 @@ the machines need of it.
 | Step | What the pages read after it |
 |---|---|
 | sto_b42a3b3a, which is done: the five tables that [the tables](#the-tables) names, writing them, filling them | the list of stories from live rows. All else from `cloud.states` and `cloud.state_*`, which the loop goes on writing |
+| sto_3e1d610a, which is done: `cloud.live_events` with its key alone, and `named` in `cloud.live` | the answers to the questions of AI clients and machines from live rows, but for `actions` and for `messages` that name no item, as [Hosting](HOSTING.md#the-live-rows) lists them. The views of an AI client as before |
 | sto_e3419484: the repair that a person starts | the same |
 | sto_63c8d65f | also Active, the menu and the numbers in the list of factories from live rows |
 | sto_53e32693 | every page and every answer to an AI client from live rows. The loop ends, and so does the making again |

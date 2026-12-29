@@ -2,6 +2,7 @@ package machine
 
 import (
 	"cmp"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/blob"
+	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/cloud/service"
 	"github.com/orbelle/satelle/v2/cloud/store"
 	"github.com/orbelle/satelle/v2/ledger"
@@ -117,6 +119,29 @@ func New(s *service.Service, held *store.Hub, contents *blob.Store) http.Handler
 	})
 	of("GET "+cloud.HostsPath, func(_ http.ResponseWriter, r *http.Request, who store.Machine, factory string) (any, error) {
 		return held.Hosts(r.Context(), who, factory)
+	})
+	signed("POST "+cloud.QueryPath, func(w http.ResponseWriter, r *http.Request, who store.Machine) error {
+		factory := r.URL.Query().Get("factory")
+		if err := may(who, factory); err != nil {
+			return err
+		}
+		var asked json.RawMessage
+		if err := service.Read(w, r, small, &asked); err != nil {
+			return err
+		}
+		q, err := query.ReadAsked(asked)
+		if err != nil {
+			return cloud.Refuse(http.StatusBadRequest, "%v", err)
+		}
+		said, err := held.Ask(r.Context(), who, factory, q)
+		if err != nil {
+			return err
+		}
+		text, err := said.JSON()
+		if err == nil {
+			service.WriteText(w, http.StatusOK, text)
+		}
+		return err
 	})
 	texts := make(chan []byte, 4)
 	signed("POST "+cloud.PrimePath, func(w http.ResponseWriter, r *http.Request, who store.Machine) error {

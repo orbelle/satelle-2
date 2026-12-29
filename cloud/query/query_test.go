@@ -150,8 +150,8 @@ func TestAnUnknownPartOrFieldIsRefusedWithTheNamesThatThereAre(t *testing.T) {
 		t.Fatal(err)
 	}
 	var list query.PartList
-	if err := json.Unmarshal(text, &list); err != nil || len(list.Parts) != 7 || list.Version != 1 {
-		t.Fatalf("the parts are not seven of version 1: %v\n%s", err, text)
+	if err := json.Unmarshal(text, &list); err != nil || len(list.Parts) != 8 || list.Version != 1 {
+		t.Fatalf("the parts are not eight of version 1: %v\n%s", err, text)
 	}
 	var parts []string
 	for _, p := range list.Parts {
@@ -164,7 +164,11 @@ func TestAnUnknownPartOrFieldIsRefusedWithTheNamesThatThereAre(t *testing.T) {
 			}
 		}
 		given, _ := json.Marshal(fields)
-		reads(t, fmt.Sprintf(`%q:{"give":%s,"order":["-id"]}`, p.Name, given))
+		where := ""
+		if p.Name == "work" {
+			where = `"where":{"id":"sto_1"},`
+		}
+		reads(t, fmt.Sprintf(`%q:{%s"give":%s,"order":["-id"]}`, p.Name, where, given))
 		for _, asks := range []string{`{"where":{"wrong":1}}`, `{"give":["id","wrong"]}`, `{"order":["-wrong"]}`} {
 			_, err := query.Read([]byte(fmt.Sprintf(`{"version":1,"parts":{%q:%s}}`, p.Name, asks)))
 			if err == nil || !strings.Contains(err.Error(), `"wrong"`) || !strings.Contains(err.Error(), p.Name) || !strings.HasSuffix(err.Error(), strings.Join(fields, ", ")) {
@@ -186,6 +190,7 @@ func TestAnUnknownPartOrFieldIsRefusedWithTheNamesThatThereAre(t *testing.T) {
 		{`"actions":{"where":{"options":"a"}}`, "options holds a list or an object"},
 		{`"stories":{"most":0}`, "most of stories is not a number of 1 or more"},
 		{`"events":{"where":{"at":{"older":"2h"}}}`, "at takes no older"},
+		{`"work":{"where":{"text":"dry"}}`, "work needs where on id"},
 	} {
 		if _, err := query.Read([]byte(`{"version":1,"parts":{` + c.asks + `}}`)); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s is refused with %v, and not with %q", c.asks, err, c.want)
@@ -291,6 +296,73 @@ func TestAShortAnswerIsCutAndSaysHowToGetTheRest(t *testing.T) {
 	}
 	if _, err := query.ReadShort(map[string]json.RawMessage{"stories": json.RawMessage(`{"most":201}`)}, false); err == nil || !strings.Contains(err.Error(), "at most 200") {
 		t.Errorf("201 rows are refused with %v", err)
+	}
+	deep := story("sto_deep", "open", time.Hour)
+	deep.Text = strings.Repeat(long, 300)
+	for i := range 9 {
+		deep.Revision.Files = append(deep.Revision.Files, engine.FileChange{To: fmt.Sprintf("ode_%d", i), Patch: strings.Repeat("x", 600<<10)})
+	}
+	for i := range 700 {
+		items = append(items, story(fmt.Sprintf("sto_more_%03d", i), "open", time.Hour))
+	}
+	of := facts(append(items, deep)...)
+	of.Item = func(id string) (engine.Item, bool, error) { return *deep, id == deep.ID, nil }
+	answers := func(asks string) map[string]query.Shown {
+		t.Helper()
+		q, err := query.ReadAsked([]byte(`{"version":1,"parts":{` + asks + `}}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, err := query.Begin("trial", nil, 3, "sha256:0f", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.Answers(q, of, q.Room()); err != nil {
+			t.Fatal(err)
+		}
+		given := map[string]query.Shown{}
+		size := 0
+		for part, text := range r.Parts {
+			var s query.Shown
+			if err := json.Unmarshal(text, &s); err != nil {
+				t.Fatal(err)
+			}
+			given[part], size = s, size+len(text)
+		}
+		if size > 4<<20+1<<10 {
+			t.Errorf("a machine gets %d bytes for %s", size, asks)
+		}
+		return given
+	}
+	if s := answers(`"stories":{"give":["id"]}`)["stories"]; len(s.Rows) != 500 || s.Next != 500 || *s.Total != 746 {
+		t.Errorf("a machine gets %d of %d rows, and the next is %d", len(s.Rows), *s.Total, s.Next)
+	}
+	texts := map[string]string{}
+	for _, name := range []string{"text", "files"} {
+		for from, turns := 0, 0; turns < 40; turns++ {
+			s := answers(fmt.Sprintf(`"work":{"where":{"id":"sto_deep"},"give":[%q],"from":%d}`, name, from))["work"]
+			var r struct {
+				Text, Files string
+				Cut         map[string]int
+			}
+			if err := json.Unmarshal(s.Rows[0], &r); err != nil {
+				t.Fatal(err)
+			}
+			texts[name] += r.Text + r.Files
+			if from = r.Cut[name]; from == 0 {
+				break
+			}
+		}
+	}
+	var files []engine.FileChange
+	if err := json.Unmarshal([]byte(texts["files"]), &files); err != nil || !slices.Equal(files, deep.Revision.Files) || texts["text"] != deep.Text {
+		t.Errorf("piece after piece gives a machine %d bytes of the text and %d files: %v", len(texts["text"]), len(files), err)
+	}
+	if s := answers(`"work":{"where":{"id":"sto_deep"}},"stories":{}`); len(s["work"].Rows) != 1 || !strings.Contains(string(s["work"].Rows[0]), `"cut":{"files":`) {
+		t.Errorf("a long revision comes in %d rows, and does not say where it is cut", len(s["work"].Rows))
+	}
+	if _, err := query.ReadAsked([]byte(`{"version":1,"parts":{"stories":{"most":501}}}`)); err == nil || !strings.Contains(err.Error(), "at most 500") {
+		t.Errorf("501 rows for a machine are refused with %v", err)
 	}
 	line, err := reads(t, `"stories":{"where":{"id":"sto_07"}}`).Tell().Whole(f)
 	if err != nil || !strings.Contains(string(line.Parts["stories"].Rows[0]), long) {

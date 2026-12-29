@@ -146,7 +146,7 @@ func TestAPageOfTheListTakesAsManyStatementsHoweverManyStoriesThereAre(t *testin
 
 func (w *world) empties() {
 	w.t.Helper()
-	for _, table := range []string{"live_items", "live_revisions", "live_schedules", "live_sets", "live"} {
+	for _, table := range []string{"live_events", "live_items", "live_revisions", "live_schedules", "live_sets", "live"} {
 		_, err := w.source.held.conn.Exec(w.t.Context(), "DELETE FROM cloud."+table+" WHERE factory = $1", w.source.held.of["fac_1"])
 		w.must(err)
 	}

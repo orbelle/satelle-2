@@ -228,6 +228,8 @@ var usage = `satelle COMMAND
                                     answer a question in JSON, given as one argument or on standard input, with one
                                     line of JSON; --follow goes on with a line for each change, until it is ended;
                                     --wait ends with the first change, or once TIME is over, such as 90s or 15m
+  query --server QUESTION           put a question to the server that this factory has joined, which answers it from its
+                                    own rows, with at most 500 rows of a part, and print the answer in one line
   query --parts                     the parts that a question can name, and the fields of each
 ` + briefUsage() + automodeUsage() + `  doctor                            check everything, and change nothing
   help, -h, --help                  list the commands

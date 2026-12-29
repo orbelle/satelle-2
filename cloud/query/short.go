@@ -10,19 +10,26 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/orbelle/satelle/v2/ledger"
 )
 
 const (
 	mostRows  = 200
+	wholeRows = 500
 	leastText = 300
 	leastRoom = 1 << 10
 )
 
-type size struct{ rows, text, bytes int }
+type size struct {
+	rows, text, bytes int
+	halves            bool
+}
 
 var (
-	short = size{20, leastText, 8 << 10}
-	large = size{50, 6000, 32 << 10}
+	short   = size{20, leastText, 8 << 10, false}
+	large   = size{50, 6000, 32 << 10, false}
+	machine = size{wholeRows, 1 << 20, 4 << 20, true}
 )
 
 func Room(detailed bool) int {
@@ -37,19 +44,27 @@ func ReadShort(asked map[string]json.RawMessage, detailed bool) (*Question, erro
 	if detailed {
 		q.size = large
 	}
-	if err := q.take(asked, "where", "give", "order", "most", "skip", "from"); err != nil {
+	if err := q.pieces(asked, mostRows); err != nil {
 		return nil, err
 	}
 	for i := range q.asks {
-		a := &q.asks[i]
-		if a.most > mostRows {
-			return nil, fmt.Errorf("most of %s is at most %d here: the answer gives under next the skip that goes on", a.part.name, mostRows)
-		}
-		if !a.chosen && !detailed {
+		if a := &q.asks[i]; !a.chosen && !detailed {
 			a.give = a.part.brief()
 		}
 	}
 	return q, nil
+}
+
+func (q *Question) pieces(asked map[string]json.RawMessage, most int) error {
+	if err := q.take(asked, "where", "give", "order", "most", "skip", "from"); err != nil {
+		return err
+	}
+	for _, a := range q.asks {
+		if a.most > most {
+			return fmt.Errorf("most of %s is at most %d here: the answer gives under next the skip that goes on", a.part.name, most)
+		}
+	}
+	return nil
 }
 
 func (p *part) brief() (fields []int) {
@@ -119,12 +134,18 @@ type Look struct {
 	Turn  time.Time
 	size  size
 	asks  []ask
-	found map[string][]told
-	heads map[string]string
+	found map[string]looked
+}
+
+type looked struct {
+	rows    []row
+	total   int
+	digest  string
+	stopped uint64
 }
 
 func (q *Question) Look(f *Facts, after uint64) (*Look, error) {
-	tells, l := q.Tell(), &Look{size: q.size, found: map[string][]told{}, heads: map[string]string{}}
+	tells, l := q.Tell(), &Look{size: q.size, found: map[string]looked{}}
 	for _, a := range q.asks {
 		a.where, a.order = slices.Clone(a.where), slices.Clone(a.order)
 		if a.part.stream {
@@ -133,6 +154,25 @@ func (q *Question) Look(f *Facts, after uint64) (*Look, error) {
 			} else if len(a.order) == 0 {
 				a.order = []sorting{{0, true}}
 			}
+		}
+		l.asks = append(l.asks, a)
+		if f.Find != nil && slices.Contains(foundParts, a.part.name) {
+			found, err := f.Find(a.asked(l.rows(a), f.At))
+			if err != nil {
+				return nil, err
+			}
+			of := looked{total: found.Total, digest: found.Digest, stopped: found.Stopped}
+			for _, one := range found.Rows {
+				if e, recorded := one.(ledger.Event); recorded {
+					one = event{e, f}
+				}
+				of.rows = append(of.rows, row{a.part, one})
+			}
+			if a.part.stream {
+				of.total = a.skip + len(of.rows)
+			}
+			l.found[a.part.name], l.Turn = of, sooner(l.Turn, found.Turn, f.At)
+			continue
 		}
 		all := a
 		all.most = 0
@@ -143,15 +183,41 @@ func (q *Question) Look(f *Facts, after uint64) (*Look, error) {
 		if err != nil {
 			return nil, err
 		}
-		l.asks, l.found[a.part.name] = append(l.asks, a), rows
-		if !a.part.stream {
-			l.heads[a.part.name] = digest(rows)
+		of := looked{total: len(rows)}
+		for _, r := range rows[min(a.skip, len(rows)):] {
+			of.rows = append(of.rows, r.row)
 		}
+		if a.part.stream {
+			of.stopped = f.Stopped
+		} else {
+			of.digest = digest(rows)
+		}
+		l.found[a.part.name] = of
 	}
 	for _, turn := range []time.Time{tells.Turn(), tells.RestTurn()} {
 		l.Turn = sooner(l.Turn, turn, f.At)
 	}
 	return l, nil
+}
+
+var foundParts = []string{"stories", "releases", "events"}
+
+func (a ask) asked(most int, at time.Time) Asked {
+	of := Asked{Part: a.part.name, Skip: a.skip, Most: most, At: at}
+	if a.part.stream {
+		of.Span = a.span()
+	}
+	for _, c := range a.where {
+		f := a.part.fields[c.field]
+		of.Where = append(of.Where, Condition{f.name, string(f.kind), c.one, c.min, c.max, c.older, c.newer})
+	}
+	for _, i := range a.give {
+		of.Give = append(of.Give, a.part.fields[i].name)
+	}
+	for _, by := range a.order {
+		of.Order = append(of.Order, Sorting{a.part.fields[by.field].name, by.down})
+	}
+	return of
 }
 
 func digest(rows []told) string {
@@ -166,13 +232,6 @@ func digest(rows []told) string {
 	}
 	return hex.EncodeToString(sum.Sum(nil)[:6])
 }
-
-func (l *Look) Digest(name string) (sum string, stream bool) {
-	sum, known := l.heads[name]
-	return sum, !known
-}
-
-func (l *Look) Any(name string) bool { return len(l.found[name]) != 0 }
 
 func (l *Look) rows(a ask) int {
 	if a.most != 0 {
@@ -199,30 +258,35 @@ func (l *Look) Show(names []string, room int) (map[string]Shown, error) {
 
 func (l *Look) show(a ask, room int) (s Shown, used int, err error) {
 	found := l.found[a.part.name]
-	s.Rows = []json.RawMessage{}
-	if total := len(found); !a.part.stream {
-		s.Total = &total
+	s.Rows, s.Stopped = []json.RawMessage{}, found.stopped
+	if !a.part.stream {
+		s.Total = &found.total
 	}
-	for i := a.skip; i < len(found); i++ {
+	for i, r := range found.rows {
 		if len(s.Rows) == l.rows(a) {
-			s.Next = i
 			break
 		}
-		row, err := a.cut(found[i].row, l.size.text)
+		row, err := a.cut(r, l.size.text)
 		if err != nil {
 			return s, 0, err
 		}
-		if used+len(row) > room && len(s.Rows) != 0 {
-			s.Next = i
+		if used+len(row) > room && i != 0 {
 			break
 		}
-		if len(row) > room {
-			if row, err = a.cut(found[i].row, leastText); err != nil {
+		for most := l.size.text; len(row) > room && most > leastText; {
+			before := most
+			if most = leastText; l.size.halves {
+				most = max(before/2, leastText)
+			}
+			if row, err = a.cut(r, most); err != nil {
 				return s, 0, err
 			}
 		}
 		s.Rows = append(s.Rows, row)
 		used += len(row)
+	}
+	if next := a.skip + len(s.Rows); next < found.total && len(s.Rows) != 0 {
+		s.Next = next
 	}
 	return s, used, nil
 }

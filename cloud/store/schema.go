@@ -52,6 +52,8 @@ var contentRights = append([]string{"detached.act SELECT", "detached.factory SEL
 var liveRights = append([]string{"live INSERT", "live SELECT", "live UPDATE", "live_items INSERT", "live_items SELECT", "live_items UPDATE", "live_revisions INSERT", "live_revisions SELECT", "live_revisions UPDATE",
 	"live_schedules INSERT", "live_schedules SELECT", "live_schedules UPDATE", "live_sets INSERT", "live_sets SELECT", "live_sets UPDATE"}, contentRights...)
 
+var questionRights = append([]string{"live_events INSERT", "live_events SELECT"}, liveRights...)
+
 var Schema = Versions{{Lowest: 1, Rights: firstRights, Tables: `
 CREATE TABLE cloud.accounts (
 	id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -811,6 +813,24 @@ CREATE TABLE cloud.live_sets (
 	looks jsonb NOT NULL,
 	PRIMARY KEY (factory, version)
 );
+`}, {Lowest: 2, Rights: questionRights, Tables: `
+CREATE TABLE cloud.live_events (
+	factory bigint NOT NULL REFERENCES cloud.live,
+	item text NOT NULL,
+	event bigint NOT NULL,
+	PRIMARY KEY (factory, item, event)
+);
+ALTER TABLE cloud.live ADD COLUMN named bigint;
+CREATE FUNCTION cloud.told(text) RETURNS json LANGUAGE sql IMMUTABLE AS $$
+	SELECT CASE WHEN strpos($1, '\u0000') = 0 THEN $1 ELSE regexp_replace($1, '(?<!\\)((?:\\\\)*)\\u0000', '\1', 'g') END::json
+$$;
+CREATE FUNCTION cloud.said(evidence text) RETURNS text LANGUAGE plpgsql IMMUTABLE AS $$
+BEGIN
+	RETURN (SELECT coalesce(nullif(CASE json_typeof(v->'Reason') WHEN 'string' THEN v->>'Reason' END, ''), nullif(CASE json_typeof(v->'Note') WHEN 'string' THEN v->>'Note' END, ''),
+		CASE json_typeof(v->'Text') WHEN 'string' THEN v->>'Text' END, '') FROM cloud.told(evidence) v);
+EXCEPTION WHEN data_exception THEN
+	RETURN '';
+END $$;
 `}}
 
 //go:embed forms/*.json
