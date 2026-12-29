@@ -2,6 +2,10 @@ package main
 
 import (
 	"bytes"
+	"crypto/ecdh"
+	"crypto/rand"
+	"crypto/x509"
+	"encoding/base64"
 	"io"
 	"log"
 	"maps"
@@ -356,6 +360,70 @@ func TestAC3SatelleServerTakesTheDatabaseURLOnlyFromItsEnvironment(t *testing.T)
 		out, err := exec.Command(program, "serve", flag, "postgres://satelle:fixture-secret@127.0.0.1:1/satelle").CombinedOutput()
 		if err == nil || !strings.Contains(string(out), "usage") || strings.Contains(string(out), "fixture-secret") {
 			t.Errorf("AC3: satelle-server serve %s: %v\n%s", flag, err, out)
+		}
+	}
+}
+
+func TestTheServerTakesTheKeysOfChecksWithTheirFactoryOrNeither(t *testing.T) {
+	configured(t, cloudtest.Empty(t))
+	const keys, factory = "SATELLE_SERVER_CHECK_KEYS", "SATELLE_SERVER_CHECK_FACTORY"
+	first, second := cloudtest.NewCheck(t), cloudtest.NewCheck(t)
+	private, err := x509.MarshalPKCS8PrivateKey(first.Private)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := ecdh.X25519().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kind, err := x509.MarshalPKIXPublicKey(other.PublicKey())
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := base64.StdEncoding.EncodeToString
+	for _, c := range []struct{ what, keys, factory, says string }{
+		{"neither", "", "", ""},
+		{"two keys with a comma", first.Public + "," + second.Public, "trial", ""},
+		{"two keys with a space", first.Public + " " + second.Public, "trial", ""},
+		{"no factory", first.Public, "", factory + " is not set"},
+		{"no keys", "", "trial", keys + " is not set"},
+		{"a list without a key", " , ", "trial", keys + " holds no key"},
+		{"junk", "no-key-at-all", "trial", keys + ": value 1 is not the public half of an Ed25519 key"},
+		{"a private key", text(private), "trial", keys + ": value 1 is not the public half of an Ed25519 key"},
+		{"a key of another kind", text(kind), "trial", keys + ": value 1 is not the public half of an Ed25519 key"},
+		{"32 bare bytes", first.Secret(), "trial", keys + ": value 1 is not the public half of an Ed25519 key"},
+		{"a bad second key", first.Public + "," + "no-key-at-all", "trial", keys + ": value 2 is not the public half of an Ed25519 key"},
+	} {
+		t.Setenv(keys, c.keys)
+		t.Setenv(factory, c.factory)
+		said := ""
+		if err := opened(t); err != nil {
+			said = err.Error()
+		}
+		if said != c.says {
+			t.Errorf("with %s the server says %q, and not %q", c.what, said, c.says)
+		}
+	}
+}
+
+func TestTheUsageSaysHowTheKeyOfACheckIsMadeReplacedAndTakenOut(t *testing.T) {
+	_, part, _ := strings.Cut(usage, "Both or neither of these, for a check")
+	part, _, _ = strings.Cut(part, "\nThese have a default:")
+	part = strings.Join(strings.Fields(part), " ")
+	for what, says := range map[string][]string{
+		"which settings there are": {"SATELLE_SERVER_CHECK_KEYS ", "SATELLE_SERVER_CHECK_FACTORY "},
+		"how a pair is made":       {"openssl genpkey -algorithm ed25519 -out check.pem", "openssl pkey -in check.pem -pubout -outform DER | base64 -w0"},
+		"what a key opens":         {"the pages of that factory as a reader sees them", "for an hour", "the head of its ledger at the hub", "it changes nothing"},
+		"how a key is replaced":    {"set the old and the new one and start the server", "let the check use the new one", "set the new one alone and start again"},
+		"how the way in is closed": {"set neither and start the server", "ends every session of a check"},
+	} {
+		rest := part
+		for _, one := range says {
+			_, after, there := strings.Cut(rest, one)
+			if !there {
+				t.Errorf("the usage does not say %s: %q is not there in its place", what, one)
+			}
+			rest = after
 		}
 	}
 }

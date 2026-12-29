@@ -52,6 +52,8 @@ var contentRights = append([]string{"detached.act SELECT", "detached.factory SEL
 var liveRights = append([]string{"live INSERT", "live SELECT", "live UPDATE", "live_items INSERT", "live_items SELECT", "live_items UPDATE", "live_revisions INSERT", "live_revisions SELECT", "live_revisions UPDATE",
 	"live_schedules INSERT", "live_schedules SELECT", "live_schedules UPDATE", "live_sets INSERT", "live_sets SELECT", "live_sets UPDATE"}, contentRights...)
 
+var checkRights = append([]string{"check_sessions.expires SELECT", "check_sessions.factory SELECT", "check_sessions.hash SELECT"}, liveRights...)
+
 var Schema = Versions{{Lowest: 1, Rights: firstRights, Tables: `
 CREATE TABLE cloud.accounts (
 	id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -810,6 +812,18 @@ CREATE TABLE cloud.live_sets (
 	source text NOT NULL,
 	looks jsonb NOT NULL,
 	PRIMARY KEY (factory, version)
+);
+`}, {Lowest: 2, Rights: checkRights, Tables: `
+CREATE TABLE cloud.checks (
+	fingerprint text PRIMARY KEY,
+	public bytea NOT NULL,
+	factory text NOT NULL
+);
+CREATE TABLE cloud.check_sessions (
+	hash bytea PRIMARY KEY,
+	key text NOT NULL REFERENCES cloud.checks ON DELETE CASCADE,
+	factory bigint NOT NULL REFERENCES cloud.factories,
+	expires timestamptz NOT NULL
 );
 `}}
 

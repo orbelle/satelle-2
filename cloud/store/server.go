@@ -65,6 +65,10 @@ func OpenServer(ctx context.Context, s Setup, tracer pgx.QueryTracer, log cloud.
 	if err != nil {
 		return nil, err
 	}
+	if err := s.checks(ctx, pool); err != nil {
+		pool.Close()
+		return nil, cause(err)
+	}
 	states, err := connect(ctx, s.Address, tracer, func(c *pgxpool.Config) {
 		c.MaxConns = statesAtOnce
 		c.ConnConfig.RuntimeParams["enable_seqscan"] = "off"

@@ -78,6 +78,7 @@ type world struct {
 	slack        *slacktest.Slack
 	github       *githubtest.GitHub
 	contents     *blobtest.Store
+	check        *cloudtest.Check
 	browser      *browsertest.Browser
 	services     []*service
 	runs         []*testutil.Program
@@ -197,6 +198,9 @@ func (w *world) pages(hub *service) *service {
 	if w.contents != nil {
 		s.env = append(s.env, "SATELLE_SERVER_ATTACHMENTS_BUCKET="+w.contents.Bucket, "SATELLE_SERVER_ATTACHMENTS_ENDPOINT="+w.contents.Endpoint,
 			"SATELLE_SERVER_ATTACHMENTS_ACCESS_KEY_ID="+w.contents.KeyID, "SATELLE_SERVER_ATTACHMENTS_SECRET_ACCESS_KEY="+w.contents.Secret)
+	}
+	if w.check != nil {
+		s.env = append(s.env, "SATELLE_SERVER_CHECK_KEYS="+w.check.Public, "SATELLE_SERVER_CHECK_FACTORY=trial")
 	}
 	return s
 }

@@ -34,10 +34,28 @@ func may(who store.Machine, factory string) error {
 	return nil
 }
 
+func check(w http.ResponseWriter, r *http.Request, held *store.Hub, pattern, secret string) error {
+	factory, head, err := held.Check(r.Context(), secret)
+	if errors.Is(err, cloud.ErrNotFound) {
+		return cloud.Refuse(http.StatusUnauthorized, "this check is not signed in")
+	}
+	if err != nil {
+		return err
+	}
+	if pattern != "GET "+cloud.HeadPath || r.URL.Query().Get("factory") != factory {
+		return cloud.Refuse(http.StatusForbidden, "a check may only ask for the head of its own factory")
+	}
+	service.Write(w, http.StatusOK, head)
+	return nil
+}
+
 func New(s *service.Service, held *store.Hub, contents *blob.Store) http.Handler {
 	mux := http.NewServeMux()
 	signed := func(pattern string, do func(w http.ResponseWriter, r *http.Request, who store.Machine) error) {
 		mux.Handle(pattern, s.Machine(func(w http.ResponseWriter, r *http.Request) error {
+			if secret, is := strings.CutPrefix(service.Bearer(r), cloud.CheckMark); is {
+				return check(w, r, held, pattern, secret)
+			}
 			who, err := held.Who(r.Context(), service.Bearer(r))
 			if errors.Is(err, cloud.ErrNotFound) {
 				return cloud.Refuse(http.StatusUnauthorized, "this machine is not signed in")

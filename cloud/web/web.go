@@ -35,6 +35,7 @@ const (
 	callbackPath = "/auth/callback"
 	signOutPath  = "/auth/logout"
 	readerPath   = "/auth/key"
+	checkPath    = "/auth/check"
 	devicePath   = "/device"
 	eventsPath   = "/events"
 	keysPath     = "/keys"
@@ -143,6 +144,7 @@ func New(c Config, provider *oidc.RP, s *service.Service, held *store.Server, ma
 	page("GET "+callbackPath, w.callback)
 	page("GET "+readerPath, w.askReaderKey)
 	page("POST "+readerPath, w.readerSignIn())
+	page("POST "+checkPath, w.checkSignIn())
 	page("POST "+signOutPath, w.signedIn(w.signOut))
 	page("GET "+devicePath, w.signedIn(w.device))
 	page("POST "+devicePath, w.signedIn(w.decide))
@@ -251,6 +253,7 @@ type session struct {
 	store.Account
 	secret  string
 	reader  bool
+	check   bool
 	client  store.Client
 	service store.Service
 	files   []received
@@ -277,6 +280,10 @@ func (w *web) session(r *http.Request) (session, error) {
 	if secret, reader := strings.CutPrefix(secret, readerMark); reader {
 		account, err := w.store.Reading(r.Context(), secret)
 		return session{Account: account, secret: secret, reader: true}, err
+	}
+	if secret, check := strings.CutPrefix(secret, cloud.CheckMark); check {
+		account, err := w.store.Checking(r.Context(), secret)
+		return session{Account: account, secret: secret, reader: true, check: true}, err
 	}
 	account, err := w.store.Session(r.Context(), secret)
 	return session{Account: account, secret: secret}, err

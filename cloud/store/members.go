@@ -32,7 +32,7 @@ const (
 const visited = `INSERT INTO cloud.visits AS v (factory, account, at) VALUES ($1, $2, clock_timestamp())
 	ON CONFLICT (factory, account) DO UPDATE SET at = excluded.at WHERE v.at < excluded.at - interval '1 minute'`
 
-const opens = "(f.account = $1 AND NOT EXISTS (SELECT FROM cloud.members m WHERE m.factory = f.id AND m.account = $1) OR EXISTS (SELECT FROM cloud.members m WHERE m.factory = f.id AND m.account = $1 AND m.ended IS NULL))"
+const opens = "(-f.id = $1 OR f.account = $1 AND NOT EXISTS (SELECT FROM cloud.members m WHERE m.factory = f.id AND m.account = $1) OR EXISTS (SELECT FROM cloud.members m WHERE m.factory = f.id AND m.account = $1 AND m.ended IS NULL))"
 
 type Access struct {
 	Factory string
@@ -73,7 +73,7 @@ type reach struct {
 func reaching(account, maker string) string {
 	return `(SELECT coalesce(json_agg(` + reachOf(maker) + ` ORDER BY f.account <> ` + account + `, f.id), '[]')
 		FROM cloud.factories f LEFT JOIN cloud.described d ON d.factory = f.id
-		WHERE f.account = ` + account + ` OR EXISTS (SELECT FROM cloud.members m WHERE m.factory = f.id AND m.account = ` + account + ` AND m.ended IS NULL))`
+		WHERE -f.id = ` + account + ` OR f.account = ` + account + ` OR EXISTS (SELECT FROM cloud.members m WHERE m.factory = f.id AND m.account = ` + account + ` AND m.ended IS NULL))`
 }
 
 func reachOf(maker string) string {
@@ -112,6 +112,10 @@ func (r reach) access(account int64) (a Access, ok bool) {
 		}
 	}
 	a.Rights = a.crew.Rights(a.Name)
+	if account == checkOf(r.ID) {
+		a.Name, a.Role, ok = aCheck, "", true
+		a.Rights = slices.DeleteFunc(staff.Rights(), func(right string) bool { return !staff.Gives([]string{staff.See}, right) })
+	}
 	return a, ok
 }
 

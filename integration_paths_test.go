@@ -12,6 +12,7 @@ import (
 
 var paths = []string{
 	"TestABlockerOfAnAgentIsAskedAboutAnsweredAndResolvedAndEnds",
+	"TestACheckSignsInWithItsPrivateKeyAndReadsAFactoryUntilItsKeyIsTakenOut",
 	"TestADeveloperAsksForAChangeOfTheProcessAndTheOwnerDecides",
 	"TestADeveloperHandsInACommitOfAForkAndSeesOnItsRequestWhatBecameOfIt",
 	"TestADeveloperWorksOnTheirOwnStoryAndAnotherMachineJudgesIt",
