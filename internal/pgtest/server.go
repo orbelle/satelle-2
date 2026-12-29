@@ -22,6 +22,7 @@ const (
 	prefix     = "satelle_test_"
 	connecting = 10 * time.Second
 	removing   = 30 * time.Second
+	looking    = 100 * time.Millisecond
 
 	PlaceClass = 0x706c6163
 
@@ -109,7 +110,7 @@ func (s *Server) begin(ctx context.Context) error {
 func (s *Server) Place(t testing.TB) {
 	t.Helper()
 	var p *place
-	for {
+	for waits := false; ; time.Sleep(looking) {
 		var err error
 		if p, err = s.take(context.Background(), t.Name()); err != nil {
 			t.Fatalf("waiting for room on the Postgres server: %v", err)
@@ -117,7 +118,10 @@ func (s *Server) Place(t testing.TB) {
 		if p != nil {
 			break
 		}
-		time.Sleep(100 * time.Millisecond)
+		if !waits {
+			waits = true
+			t.Log("waits for room on the Postgres server")
+		}
 	}
 	t.Cleanup(func() {
 		if err := s.leave(context.Background(), p); err != nil {

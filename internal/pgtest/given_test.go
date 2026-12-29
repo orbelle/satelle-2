@@ -1,12 +1,14 @@
 package pgtest_test
 
 import (
+	"bufio"
 	"context"
 	"fmt"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -22,7 +24,17 @@ import (
 const (
 	apart = "GO_TEST_ON_A_GIVEN_SERVER"
 	made  = "made "
+	tests = "GO_TESTS_WITH_A_DATABASE"
+	has   = "has room"
+	waits = "waits for room"
 )
+
+type named struct {
+	testing.TB
+	name string
+}
+
+func (n named) Name() string { return n.name }
 
 func must(t *testing.T, err error) {
 	t.Helper()
@@ -88,6 +100,76 @@ func TestAPackageOnAGivenServer(t *testing.T) {
 		must(t, err)
 		must(t, s.Make(t.Context(), "CREATE DATABASE "+name, "CREATE ROLE "+name+"_server"))
 		fmt.Println(made + name)
+	case "fills":
+		n, err := strconv.Atoi(os.Getenv(tests))
+		must(t, err)
+		s, in, others := pgtest.Shared(t), bufio.NewReader(os.Stdin), make(chan struct{})
+		go func() {
+			defer close(others)
+			in.ReadString('\n')
+		}()
+		t.Run("all", func(t *testing.T) {
+			for i := range n {
+				t.Run(strconv.Itoa(i), func(t *testing.T) {
+					t.Parallel()
+					test := fmt.Sprint("Test", i)
+					s.Place(named{t, test})
+					t.Run("part", func(t *testing.T) { s.Place(named{t, test + "/part"}) })
+					fmt.Println(has)
+					<-others
+				})
+			}
+		})
+		in.ReadString('\n')
+	case "waits second":
+		name, err := pgtest.Shared(t).Name()
+		must(t, err)
+		fmt.Println(made + name)
+		cloudtest.Empty(t)
+		fmt.Println(has)
+	}
+}
+
+func TestTestsShareTheConnectionsOfTheServerAndWaitWhileNoneAreLeft(t *testing.T) {
+	t.Parallel()
+	const each = 16
+	allowed := count(t, "SELECT current_setting('max_connections')::int - current_setting('superuser_reserved_connections')::int")
+	all := allowed/each + 1
+	address := pgtest.Env + "=" + cloudtest.Empty(t).Owner
+
+	command := onGiven(t, "TestAPackageOnAGivenServer", apart+"=fills", tests+"="+strconv.Itoa(all), address)
+	command.Args = append(command.Args, "-test.v", "-test.parallel="+strconv.Itoa(all))
+	in, err := command.StdinPipe()
+	must(t, err)
+	first := testutil.Start(t, command)
+	having := func() int { return strings.Count(first.Said(), has) }
+	testutil.Await(t, "each test of the first run has room or waits", func() bool {
+		return having()+strings.Count(first.Said(), waits) == all
+	}, first.Said, first)
+	if n := having(); n != all-1 {
+		t.Fatalf("%d tests use the server at once, and it has room for %d", n, all-1)
+	}
+
+	command = onGiven(t, "TestAPackageOnAGivenServer", apart+"=waits second", address)
+	command.Args = append(command.Args, "-test.v")
+	second := testutil.Start(t, command)
+	testutil.Await(t, "the second run waits", func() bool { return strings.Contains(second.Said(), waits) }, second.Said, first, second)
+	_, name, _ := strings.Cut(second.Said(), made)
+	name, _, _ = strings.Cut(name, "\n")
+	if n := leftOf(t, runIn(t, name)); n != 0 {
+		t.Errorf("the run that waits has made %d databases and roles", n)
+	}
+
+	fmt.Fprintln(in)
+	testutil.Await(t, "every test has had room while the first run goes on", func() bool {
+		return having() == all && second.Ended()
+	}, func() string { return first.Said() + second.Said() }, first)
+	if err := second.Wait(); err != nil || !strings.Contains(second.Said(), has) {
+		t.Errorf("the second run failed: %v\n%s", err, second.Said())
+	}
+	must(t, in.Close())
+	if err := first.Wait(); err != nil {
+		t.Errorf("the first run failed: %v\n%s", err, first.Said())
 	}
 }
 
