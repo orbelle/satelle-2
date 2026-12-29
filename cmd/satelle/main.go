@@ -278,6 +278,14 @@ func main() {
 	if len(os.Args) > 3 && os.Args[1] == host.Keeping {
 		os.Exit(host.Keep(os.Args[2:]))
 	}
+	if len(os.Args) > 1 {
+		if name, _ := resolved(os.Args[1], os.Args[2:]); slices.Contains([]string{"serve", "service run", "worker"}, name) {
+			if err := host.Closes(); err != nil {
+				warned("other programs of this user can read this one: " + err.Error())
+			}
+			host.Readable()
+		}
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), ends...)
 	defer stop()
 	err := run(ctx, os.Args[1:], os.Stdout)

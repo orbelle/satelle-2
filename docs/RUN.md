@@ -32,7 +32,10 @@ The line that begins with `orchestrator:` says
 in a factory that sets `session.gone_after`.
 "machine check not passed" names each machine that gets no work, with every part
 that it lacks and why: see [Check a machine](#check-a-machine). "machines lack"
-names what else a machine cannot use, such as a secret, and why. When git fails in
+names what else a machine cannot use, such as a secret, and why. "agents kept from
+secrets" there says what the machine does not allow for that, and stops no work: see
+[What keeps a secret from an agent](MACHINES.md#what-keeps-a-secret-from-an-agent).
+When git fails in
 a repository, the line has the name of the machine, the repository and the words
 of git. `repository NAME` says that git cannot work in it at all. A line about one worktree, or about the
 commits of one story, holds no other story back. Satelle looks again by itself,

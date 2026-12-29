@@ -2424,6 +2424,21 @@ minute, and once the secret has been read the machine gets such work again: nobo
 gate stays open, and the question is not asked again. A step or gate that names a secret which its repository may not
 use does not wait: it goes to `stuck`.
 
+**From whom a secret is kept.** On Linux, where
+[the machine allows it](MACHINES.md#what-keeps-a-secret-from-an-agent), the environment and the memory of a process that
+holds a secret are closed to others, although all run as the same user:
+
+- **An agent**, with all that it starts, can read those of no process that it did not start itself. So it is kept from
+  `satelle serve`, from `satelle worker` before it, from the script of a secret, and from each step or gate that is given one.
+- **The script of a step or gate that names no secret** is kept from `satelle serve` and `satelle worker` only. It still sees
+  the other processes of its user, for example to end what a test left.
+- **A script that runs at the same time as one with a secret is not kept from that one**, nor from a program that
+  `satelle serve` starts itself, such as git, which gets its environment. Give no step or gate a script that you would not
+  trust with every secret that is used on the same machine.
+
+An agent that can reach something else that starts programs for it, such as docker, is not held by this. Neither are files:
+what the user has on the disk, as a sign-in at a provider, an agent can read as far as its own rules let it.
+
 The commands an agent runs also find `SATELLE_SESSION`, the session they are in.
 
 An agent of a step or a gate may run `"$SATELLE" raise`, which tells the orchestrator of a blocker or a limit and prints the

@@ -1,0 +1,104 @@
+package host
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"runtime"
+	"syscall"
+	"unsafe"
+
+	"golang.org/x/sys/unix"
+)
+
+const ownerReads = 0o400
+
+var keepsApart = func() error {
+	program, err := os.Executable()
+	if err == nil {
+		err = hides(program)
+	}
+	apart := make(chan error)
+	go func() {
+		runtime.LockOSThread()
+		apart <- Apart()
+	}()
+	return errors.Join(Closes(), err, <-apart)
+}
+
+func Closes() error {
+	if err := unix.Prctl(unix.PR_SET_DUMPABLE, 0, 0, 0, 0); err != nil {
+		return fmt.Errorf("prctl(PR_SET_DUMPABLE): %w", err)
+	}
+	return nil
+}
+
+func Readable() {
+	if program, err := os.Executable(); err == nil {
+		allows(program, ownerReads)
+	}
+}
+
+func allows(program string, reads os.FileMode) error {
+	about, err := os.Stat(program)
+	if err != nil || about.Mode()&ownerReads == reads {
+		return err
+	}
+	return os.Chmod(program, about.Mode()&^ownerReads|reads)
+}
+
+func hides(program string) error {
+	syscall.ForkLock.RLock()
+	defer syscall.ForkLock.RUnlock()
+	about, err := os.Stat(program)
+	if err != nil {
+		return err
+	}
+	return os.Chmod(program, about.Mode())
+}
+
+func Become(program string, args, environment []string) error {
+	hidden := isBinary(program) && allows(program, 0) == nil
+	err := syscall.Exec(program, args, environment)
+	if hidden {
+		err = errors.Join(err, allows(program, ownerReads))
+	}
+	return err
+}
+
+func isBinary(program string) bool {
+	file, err := os.Open(program)
+	if err != nil {
+		return false
+	}
+	defer file.Close()
+	begins := make([]byte, 4)
+	_, err = io.ReadFull(file, begins)
+	return err == nil && string(begins) == "\x7fELF"
+}
+
+func Apart() error {
+	rules := unix.LandlockRulesetAttr{Access_fs: unix.LANDLOCK_ACCESS_FS_REFER}
+	set, _, refused := unix.Syscall(unix.SYS_LANDLOCK_CREATE_RULESET, uintptr(unsafe.Pointer(&rules)), unsafe.Sizeof(rules), 0)
+	if refused != 0 {
+		return fmt.Errorf("landlock_create_ruleset: %w", refused)
+	}
+	defer unix.Close(int(set))
+	root, err := unix.Open("/", unix.O_PATH|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return fmt.Errorf("/ cannot be opened: %w", err)
+	}
+	defer unix.Close(root)
+	below := unix.LandlockPathBeneathAttr{Allowed_access: unix.LANDLOCK_ACCESS_FS_REFER, Parent_fd: int32(root)}
+	if _, _, refused = unix.Syscall6(unix.SYS_LANDLOCK_ADD_RULE, set, unix.LANDLOCK_RULE_PATH_BENEATH, uintptr(unsafe.Pointer(&below)), 0, 0, 0); refused != 0 {
+		return fmt.Errorf("landlock_add_rule: %w", refused)
+	}
+	if err := unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0); err != nil {
+		return fmt.Errorf("prctl(PR_SET_NO_NEW_PRIVS): %w", err)
+	}
+	if _, _, refused = unix.Syscall(unix.SYS_LANDLOCK_RESTRICT_SELF, set, 0, 0); refused != 0 {
+		return fmt.Errorf("landlock_restrict_self: %w", refused)
+	}
+	return nil
+}

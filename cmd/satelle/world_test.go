@@ -27,7 +27,9 @@ const patience = testutil.Patience
 
 var program string
 
-func TestMain(m *testing.M) {
+type built struct{ m *testing.M }
+
+func (b built) Run() int {
 	dir, err := os.MkdirTemp("", "satelle-")
 	if err != nil {
 		panic(err)
@@ -35,12 +37,12 @@ func TestMain(m *testing.M) {
 	program = filepath.Join(dir, "satelle")
 	if out, err := exec.Command("go", "build", "-o", program, ".").CombinedOutput(); err != nil {
 		fmt.Fprintf(os.Stderr, "%s", out)
-		os.Exit(1)
+		return 1
 	}
-	code := testutil.Main(testutil.Apart{M: m})
-	os.RemoveAll(dir)
-	os.Exit(code)
+	return testutil.Apart{M: b.m}.Run()
 }
+
+func TestMain(m *testing.M) { os.Exit(testutil.Main(built{m})) }
 
 type world struct {
 	t       *testing.T

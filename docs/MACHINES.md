@@ -81,6 +81,28 @@ These are no part of the check. The table says what follows when one is missing.
 | A folder of the program `satelle` that the user can write, on a file system that takes hard links | The same as in the row above: `satelle update` and `machine.follow_prime` change nothing and say why. The install script needs no hard link. |
 | A port that can be reached from outside | Nothing. It is there only for whoever asks [whether a worker is well](RUN.md#whether-a-worker-is-well), where `SATELLE_HEALTH_PORT` is set. |
 
+### What keeps a secret from an agent
+
+On Linux Satelle keeps what `satelle serve` and the scripts with a secret hold from the agents: see
+[From whom a secret is kept](SUBSTRATE.md#what-a-script-is-given). A machine has to allow three things for it:
+
+| What it has to allow | What follows without it |
+|---|---|
+| Landlock: Linux 5.19 or later with Landlock switched on, and, in a container, a profile that lets a program call `landlock_create_ruleset`, `landlock_add_rule` and `landlock_restrict_self` | An agent can read the environment of a script, a step or a gate with a secret that runs beside it. |
+| The call `prctl(PR_SET_DUMPABLE)` | A script can read `satelle serve`. |
+| A program file `satelle` that belongs to the user of `satelle serve`, on a file system that lets its mode be changed | A script can read `satelle serve` in the moment in which it hands over to a new program. |
+
+Where Landlock and one of the other two are missing, an agent can read `satelle serve` like a script. Work goes on in any case. `satelle status` then lists
+the machine under "machines lack" with "agents kept from secrets" and the call or the file that was refused. It is looked at
+again within a minute.
+
+Two more things are not looked at, and open `satelle serve` to a script, but not to an agent: that `satelle serve` runs as
+root, and that `/proc/sys/fs/suid_dumpable` is 1.
+
+On a machine with Landlock an agent, and all that it starts, cannot gain rights through `sudo` or another program that runs
+as its owner, cannot mount, and cannot look into a process that it did not start itself, such as with a debugger. A script
+of a step or gate still can.
+
 ### What the factory itself names
 
 What one factory needs beyond this stays in that factory, and is not listed here:
@@ -257,7 +279,9 @@ Change one thing, and watch it for a day before the next.
 | Work that is ready does not start | `satelle status`: the row of each machine says how many items it takes, of how many, and why. | the reason is a limit of the load. With `machine.room_after` set, the page Active says "short of room". |
 
 It is broken and not busy when it also fails with nothing beside it, when `satelle status` lists something under
-"machine check not passed" or "machines lack", or when `satelle doctor` names a fault. More room does not help then.
+"machine check not passed" or "machines lack", or when `satelle doctor` names a fault. More room does not help then. Only
+the line "agents kept from secrets" stops no work: see
+[What keeps a secret from an agent](#what-keeps-a-secret-from-an-agent).
 
 A longer limit hides a busy machine and does not mend it. First let fewer items run there, and then look at the limit.
 

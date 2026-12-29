@@ -555,7 +555,7 @@ func TestAMachineWithNobodyPresentBecomesAWorkerDoesAStoryAndLeaves(t *testing.T
 	})
 
 	if ports := first.listening(); len(ports) != 0 {
-		t.Errorf("without a port for its health the worker listens on %v", ports)
+		t.Errorf("without a port for its health what the worker started listens on %v", ports)
 	}
 	if said := first.satelle("log", "--json"); !strings.Contains(said, "signed in with [hidden]") {
 		t.Errorf("the log does not say that gh is signed in in a step:\n%s", said)
@@ -611,9 +611,6 @@ func TestAMachineWithNobodyPresentBecomesAWorkerDoesAStoryAndLeaves(t *testing.T
 		next := w.machineWith("Works on a held one step :second")
 		return next != "" && next != machine
 	})
-	if ports := second.listening(); !slices.Equal(ports, []string{second.port}) {
-		t.Errorf("the worker listens on %v, and the port for its health is %s", ports, second.port)
-	}
 	writeFile(t, filepath.Join(m.factory, ".satelle", "tools.toml"), toolsWith("quill-3.3", "3.3"))
 	git(t, m.factory, "commit", "-q", "-a", "-m", "A newer quill")
 	git(t, m.factory, "push", "-q", "origin", "main")
