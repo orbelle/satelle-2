@@ -147,7 +147,7 @@ func (d Database) Open(t testing.TB, owner Person, log cloud.Log) *store.Server 
 	return opened(t, d.Setup(owner), nil, log)
 }
 
-func opened(t testing.TB, s store.Setup, tracer pgx.QueryTracer, log *log.Logger) *store.Server {
+func opened(t testing.TB, s store.Setup, tracer pgx.QueryTracer, log cloud.Log) *store.Server {
 	t.Helper()
 	for deadline := time.Now().Add(testutil.Patience); ; time.Sleep(100 * time.Millisecond) {
 		held, err := store.OpenServer(t.Context(), s, tracer, log)
