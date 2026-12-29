@@ -36,6 +36,7 @@ import (
 	"github.com/orbelle/satelle/v2/cloud/web"
 	"github.com/orbelle/satelle/v2/internal/browsertest"
 	"github.com/orbelle/satelle/v2/internal/pgtest"
+	"github.com/orbelle/satelle/v2/internal/testutil"
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
@@ -175,9 +176,20 @@ func (d Database) Setup(owner Person) store.Setup {
 
 func (d Database) Open(t testing.TB, owner Person, log cloud.Log) *store.Server {
 	t.Helper()
-	held, err := store.OpenServer(t.Context(), d.Setup(owner), nil, log)
-	must(t, err)
-	return held
+	return opened(t, d.Setup(owner), nil, log)
+}
+
+func opened(t testing.TB, s store.Setup, tracer pgx.QueryTracer, log cloud.Log) *store.Server {
+	t.Helper()
+	for deadline := time.Now().Add(testutil.Patience); ; time.Sleep(100 * time.Millisecond) {
+		held, err := store.OpenServer(t.Context(), s, tracer, log)
+		if err != nil && strings.Contains(err.Error(), "SQLSTATE 53300") && time.Now().Before(deadline) {
+			t.Logf("opening the server again: %v", err)
+			continue
+		}
+		must(t, err)
+		return held
+	}
 }
 
 type Log struct {
@@ -258,8 +270,7 @@ func (s *Stage) StartServer(owner Person, hub string) *httptest.Server {
 	s.t.Helper()
 	at := s.service(cloud.ServerName)
 	s.Report = at.Report
-	held, err := store.OpenServer(s.t.Context(), s.Setup(owner), at.Report, log.New(io.Discard, "", 0))
-	must(s.t, err)
+	held := opened(s.t, s.Setup(owner), at.Report, log.New(io.Discard, "", 0))
 	hosts, err := store.OpenHub(s.t.Context(), s.Server, at.Report)
 	must(s.t, err)
 	server := httptest.NewUnstartedServer(nil)
