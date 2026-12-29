@@ -579,14 +579,16 @@ func (b *Book) Describe(id, category string, tags []string, by Actor) error {
 	})
 }
 
-func (b *Book) Tag(ids, add, remove []string, by Actor) (changed []string, err error) {
+func isTag(tag string) bool { return tag != "" && !strings.ContainsFunc(tag, unicode.IsSpace) }
+
+func (b *Book) Tag(ids, add, remove []string, reason string, by Actor) (changed []string, err error) {
 	err = b.recordAll(by, RightChange, func() (entries []entry, err error) {
 		changed = nil
 		if !by.is(Orchestrator) {
 			return nil, refuse("the tags of a story are changed by a person of the factory or the orchestrator, and %s is neither", by.Name)
 		}
 		for _, tag := range add {
-			if tag == "" || strings.ContainsFunc(tag, unicode.IsSpace) {
+			if !isTag(tag) {
 				return nil, refuse("%q is no tag to add: a tag is one word", tag)
 			}
 			if slices.Contains(remove, tag) {
@@ -602,15 +604,20 @@ func (b *Book) Tag(ids, add, remove []string, by Actor) (changed []string, err e
 				return nil, refuse("%s is named twice", id)
 			}
 			for _, tag := range slices.Concat(add, remove) {
-				names := b.f.applied.set(b.f.applied.Current).actsOn(tag)
-				if names == "" && !it.Ended {
-					names = b.f.applied.set(it.Version).actsOn(tag)
-				}
-				if names != "" {
-					return nil, refuse("tag %s of %s is not changed this way, because %s names it: satelle story revise changes it while the story is open", tag, id, names)
+				names, brings := b.f.applied.fixes(it, tag), b.f.applied.brings(it, tag)
+				switch {
+				case names != "" || brings != "" && it.Ended:
+					return nil, refuse("tag %s of %s is not changed this way, because %s names it: satelle story revise changes it while the story is open", tag, id, cmp.Or(names, brings))
+				case brings != "" && slices.Contains(remove, tag):
+					return nil, refuse("tag %s of %s is not taken away this way, because %s names it: only a person of the factory takes it away, with satelle story revise, while the story is open", tag, id, brings)
+				case brings != "" && blank(reason):
+					return nil, refuse("tag %s of %s needs a reason, because %s names it", tag, id, brings)
 				}
 			}
 			if v := it.retag(add, remove); v.Reason != "" {
+				if !blank(reason) {
+					v.Reason += ": " + reason
+				}
 				changed = append(changed, id)
 				entries = append(entries, entry{OpTagged, id, it.Step, v})
 			}
@@ -642,6 +649,48 @@ func (it *Item) retag(add, remove []string) (v tagged) {
 	return v
 }
 
+func (v view) tags(r *Result, open Attempt) (added []entry) {
+	it, may := v.it, v.applied.MayTag(open.Action)
+	of := "step " + open.Step
+	if r.Gate != "" {
+		of = "gate " + r.Gate
+	}
+	var had []string
+	for _, t := range r.Tags {
+		why := ""
+		if names := v.applied.fixes(it, t.Tag); !slices.Contains(may, t.Tag) {
+			why = of + " does not list it in adds_tags"
+		} else if names != "" {
+			why = names + " names it"
+		} else if blank(t.Reason) {
+			why = "it has no reason"
+		}
+		if why != "" {
+			r.Reason = strings.TrimPrefix(fmt.Sprintf("%s; tag %q is not added: %s", r.Reason, t.Tag, why), "; ")
+			continue
+		}
+		if slices.Contains(it.Tags, t.Tag) || slices.Contains(had, t.Tag) {
+			continue
+		}
+		had = append(had, t.Tag)
+		added = append(added, entry{OpTagged, it.ID, it.Step, tagged{Added: []string{t.Tag}, Gate: r.Gate, Agent: open.Agent, Reason: "added " + t.Tag + ": " + t.Reason}})
+	}
+	r.Tags = nil
+	return added
+}
+
+func (v view) keeps(tags []string, by Actor) error {
+	if by.Kind == ledger.KindPerson && by.is(Orchestrator) {
+		return nil
+	}
+	for _, tag := range v.it.Tags {
+		if names := v.applied.brings(v.it, tag); names != "" && !slices.Contains(tags, tag) {
+			return refuse("tag %s of %s is taken away only by a person of the factory, because %s names it", tag, v.it.ID, names)
+		}
+	}
+	return nil
+}
+
 func (v view) rewordable() error {
 	it, id := v.it, v.it.ID
 	for _, open := range it.Open {
@@ -661,7 +710,7 @@ func (v view) rewordable() error {
 }
 
 func (b *Book) Reword(id string, c Created, by Actor) error {
-	return b.working(id, by, func(v view) (entry, error) { return v.reword(c) })
+	return b.working(id, by, func(v view) (entry, error) { return v.reword(c, by) })
 }
 
 func (b *Book) RewordSince(id string, said uint64, c Created, by Actor) error {
@@ -669,13 +718,16 @@ func (b *Book) RewordSince(id string, said uint64, c Created, by Actor) error {
 		if v.it.Said() != said {
 			return entry{}, refuse("%s was changed since this was asked", id)
 		}
-		return v.reword(c)
+		return v.reword(c, by)
 	})
 }
 
-func (v view) reword(c Created) (entry, error) {
+func (v view) reword(c Created, by Actor) (entry, error) {
 	it := v.it
 	if err := v.rewordable(); err != nil {
+		return entry{}, err
+	}
+	if err := v.keeps(c.Tags, by); err != nil {
 		return entry{}, err
 	}
 	if c.Repository != it.Repository && (!it.IsTask() || c.Repository != "") {
@@ -889,7 +941,8 @@ func (b *Book) finish(v view, r Result, by Actor) (n entry, raised []entry, err 
 		r.Call, r.Back, r.Along, r.Branch, r.Stories, r.Verdict = call, nil, nil, nil, nil, ""
 		if err := v.mayAsk(*call); err == nil {
 			r.First = b.f.applied.set(b.f.applied.Current).Actions.OrchestratorFirst()
-			return entry{OpAsked, it.ID, it.Step, r}, nil, nil
+			added := v.tags(&r, open)
+			return entry{OpAsked, it.ID, it.Step, r}, added, nil
 		} else {
 			r.Call, r.Verdict, r.Reason = nil, Failed, err.Error()
 		}
@@ -938,7 +991,8 @@ func (b *Book) finish(v view, r Result, by Actor) (n entry, raised []entry, err 
 		r.Missed = ""
 	}
 	r.Again = open.Kind == KindCold && r.Verdict == Cannot && r.Unread && !slices.Contains(it.Unread, r.spot())
-	return entry{OpFinished, it.ID, it.Step, r}, raised, nil
+	added := v.tags(&r, open)
+	return entry{OpFinished, it.ID, it.Step, r}, append(added, raised...), nil
 }
 
 func (v view) staysBehind(r Result, line int, id string) string {

@@ -376,11 +376,16 @@ func TestAGateThatCannotJudgeHoldsTheCommitBackAndTheItemSaysWhy(t *testing.T) {
 				must(t, os.Remove(scriptIn(at, "clean")))
 			}
 			var made string
-			w.works(t.Context(), "sto_1", func(ctx context.Context, a engine.Action) (engine.Report, error) {
+			said := []engine.Tagging{{Tag: "big", Reason: "it grew"}}
+			r := w.works(t.Context(), "sto_1", func(ctx context.Context, a engine.Action) (engine.Report, error) {
 				r, err := w.command(ctx, a)
+				r.Tags = slices.Clone(said)
 				made = git(t, w.workDir("sto_1"), "rev-parse", "HEAD")
 				return r, err
 			})
+			if !slices.Equal(r.Tags, said) {
+				t.Errorf("the report has the tags %v", r.Tags)
+			}
 			w.recorded("sto_1")
 			w.begin("sto_1", w.me())
 			w.publish(t.Context(), "sto_1")

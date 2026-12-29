@@ -134,7 +134,7 @@ func (c counted) Run(ctx context.Context, a engine.Action) engine.Report {
 		err = c.f.caughtUp(ctx, a)
 	}
 	if err != nil {
-		r = engine.Report{Verdict: engine.Cannot, Reason: err.Error(), Refused: r.Refused, Barred: r.Barred}
+		r = engine.Report{Verdict: engine.Cannot, Reason: err.Error(), Refused: r.Refused, Barred: r.Barred, Tags: r.Tags}
 	}
 	if a.Gate == "" && c.f.refusedIn(h, a, r) == "" {
 		r = c.f.judge(ctx, a, was, r)
@@ -161,6 +161,9 @@ func (c counted) Run(ctx context.Context, a engine.Action) engine.Report {
 	}
 	for i, c := range r.Criteria {
 		r.Criteria[i].Name, r.Criteria[i].Shown = veil(c.Name), veil(c.Shown)
+	}
+	for i, t := range r.Tags {
+		r.Tags[i] = engine.Tagging{Tag: veil(t.Tag), Reason: veil(t.Reason)}
 	}
 	for i := range r.Back {
 		r.Back[i].Reason = veil(r.Back[i].Reason)
@@ -576,6 +579,7 @@ func (f *Factory) session(ctx context.Context, a engine.Action) (_ setting, _ Ag
 	made.misses = a.Kind == engine.KindAgent && len(a.Commands) != 0
 	f.Book.View(func(applied engine.Applied, _ engine.State) {
 		made.proposes = applied.Sets[applied.Current].Actions.OrchestratorFirst()
+		made.tags = applied.MayTag(a)
 	})
 	var called []string
 	for _, name := range a.Commands {

@@ -305,8 +305,8 @@ func (f *Factory) Explain(event uint64, story, reason string, by engine.Actor) e
 
 func (f *Factory) Order(ids []string, by engine.Actor) error { return f.Book.Order(ids, by) }
 
-func (f *Factory) Tag(ids, add, remove []string, by engine.Actor) ([]string, error) {
-	return f.Book.Tag(ids, veiledTags(add), remove, by)
+func (f *Factory) Tag(ids, add, remove []string, reason string, by engine.Actor) ([]string, error) {
+	return f.Book.Tag(ids, veiledTags(add), remove, veil(reason), by)
 }
 
 func (f *Factory) Contributor(id, name string, out bool, by engine.Actor) ([]string, error) {
