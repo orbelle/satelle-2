@@ -127,7 +127,11 @@ func TestABriefThatIsTooLongCountsTheRestAndNamesTheCommand(t *testing.T) {
 func TestTheWordsOfAFactoryAreInTheBriefOnceTheyAreApplied(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
+	recorded := ", in " + w.factory + "\nWork that happens outside of Satelle is not recorded in it.\n\nA question to the operator is put with: "
 	without := w.brief(w.factory)
+	if !strings.Contains(without, recorded) {
+		t.Errorf("without words of the factory the brief is\n%s", without)
+	}
 	w.write(w.path("skills/session.md"), "Ask before a deploy.\nThen wait.\n")
 	w.edit("satelle.toml", "[machine]", "[session]\nskill = \"session\"\n\n[machine]")
 	w.commit(w.factory, "Words for a session")
@@ -135,7 +139,7 @@ func TestTheWordsOfAFactoryAreInTheBriefOnceTheyAreApplied(t *testing.T) {
 		t.Errorf("before it is applied the brief became\n%s", said)
 	}
 	w.ok("apply")
-	if said := w.brief(w.factory); strings.Replace(said, "\nAsk before a deploy.\nThen wait.\n", "", 1) != without || said == without {
+	if said := w.brief(w.factory); strings.Replace(said, "\nAsk before a deploy.\nThen wait.\n", "", 1) != without || said == without || !strings.Contains(said, recorded) {
 		t.Errorf("once applied the brief is\n%s", said)
 	}
 }
