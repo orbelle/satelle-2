@@ -1657,7 +1657,9 @@ func TestASearchFromTheBarGoesThroughAllViewsAndKeepsItsWordsWhileItIsNarrowed(t
 	}
 }
 
-const placed = `(() => {
+const placed = `(async () => {
+	document.body.getBoundingClientRect();
+	await document.fonts.ready;
 	const at = r => [r.left + scrollX, r.top + scrollY].map(Math.round).join(), text = document.createRange(), h1 = document.querySelector('#main h1'), bar = document.querySelector('.find .search');
 	text.selectNodeContents(h1.firstChild);
 	const seen = {title: h1.firstChild.data.trim() + ' ' + at(text.getBoundingClientRect())};
@@ -1685,7 +1687,7 @@ func TestNothingThatIsShownMovesWhenTheDataComes(t *testing.T) {
 					w.source.rights = []string{"follow"}
 				}
 				c.Open(base + cmp.Or(path, home))
-				c.Wait(fmt.Sprintf("document.readyState === 'complete' && document.querySelector('#main h1') && Boolean(document.querySelector('[data-reading]')) === %t && document.fonts.ready.then(() => true)", unmade))
+				c.Wait(fmt.Sprintf("document.readyState === 'complete' && document.querySelector('#main h1') && Boolean(document.querySelector('[data-reading]')) === %t", unmade))
 				at := map[string]string{}
 				c.Run(placed, &at)
 				all[fmt.Sprintf("%q at %d pixels", path, width)] = at
