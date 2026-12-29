@@ -166,6 +166,7 @@ func TestWhoeverAskedReadsWhatBecameOfTheirRequestAndNothingElse(t *testing.T) {
 	w.must(w.book.Take([]string{"sto_90", "sto_91"}, "sto_93", engine.Created{Reason: "a good idea"}, patron))
 	w.must(w.book.Decline("sto_92", "we need it", patron))
 	reads("sto_92", "was declined: we need it")
+	w.equal("the declined request in the list", []string{inPlaces(w.line(home, "s-sto_92"))}, "sto_92 | No more ink | denied ended asked AGE ago About the process: was declined: we need it | AGE")
 	reads("sto_90", "sto_93 takes it up: a good idea; sto_93 is at said")
 	w.must(w.book.Move("sto_93", "kept", "", "the gate is gone", patron))
 	reads("sto_90", "sto_93 takes it up: a good idea; sto_93 ended at kept: the gate is gone")
