@@ -6,7 +6,7 @@ import (
 )
 
 const (
-	Patience = 5 * time.Minute
+	Patience = 90 * time.Second
 	Reserve  = time.Minute
 
 	awaits = 200 * time.Millisecond

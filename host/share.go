@@ -376,7 +376,7 @@ func (f *Factory) take(ctx context.Context, leases []cloud.Lease) error {
 		if t := s.tasks[l.ID]; t != nil {
 			t.kept = l.Result != ""
 		}
-		if l.Host != host || l.Result != "" || s.tasks[l.ID] != nil {
+		if l.Host != host || l.Result != "" || l.Milliseconds <= 0 || s.tasks[l.ID] != nil {
 			continue
 		}
 		i := slices.IndexFunc(begun, func(a engine.Action) bool {
