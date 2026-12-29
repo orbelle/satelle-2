@@ -1,6 +1,7 @@
 # Live rows: how the pages will read a factory
 
-This page is a plan, and its first step is done: the list of stories reads live rows. [The steps](#the-steps) say what is there
+This page is a plan, and its first two steps are done: the list of stories reads live rows, and the owner of the server can have
+those of a factory written anew from its ledger. [The steps](#the-steps) say what is there
 and what is still to come. [HOSTING.md](HOSTING.md#the-live-rows) says what runs today, and each step changes that page when it
 lands.
 
@@ -436,7 +437,7 @@ the machines need of it.
 | Step | What the pages read after it |
 |---|---|
 | sto_b42a3b3a, which is done: the five tables that [the tables](#the-tables) names, writing them, filling them | the list of stories from live rows. All else from `cloud.states` and `cloud.state_*`, which the loop goes on writing |
-| sto_e3419484: the repair that a person starts | the same |
+| sto_38b28b25, which is done: [the repair that a person starts](HOSTING.md#the-live-rows) | the same |
 | sto_63c8d65f | also Active, the menu and the numbers in the list of factories from live rows |
 | sto_53e32693 | every page and every answer to an AI client from live rows. The loop ends, and so does the making again |
 | sto_1de4097b | the same. The old tables are dropped |
