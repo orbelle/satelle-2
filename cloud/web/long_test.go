@@ -617,7 +617,11 @@ func (l *large) statements() int { return l.counted("satelle_database_statements
 
 func (l *large) counted(name string) (n int) {
 	l.t.Helper()
-	for _, m := range regexp.MustCompile(`(?m)^`+name+`\{.*\} (\d+)$`).FindAllStringSubmatch(l.metrics(), -1) {
+	return countedIn(l.metrics(), name)
+}
+
+func countedIn(text, name string) (n int) {
+	for _, m := range regexp.MustCompile(`(?m)^`+name+`\{.*\} (\d+)$`).FindAllStringSubmatch(text, -1) {
 		one, _ := strconv.Atoi(m[1])
 		n += one
 	}
@@ -627,84 +631,97 @@ func (l *large) counted(name string) (n int) {
 func TestActiveTakesAtMostTenStatementsHoweverLargeTheFactoryIs(t *testing.T) {
 	t.Parallel()
 	const most = 10
+	life := lived(t, 10, 100, 0, everyPage)
+	f := &factory{t: t, kept: slices.Clone(life)}
+	var err error
+	f.book, err = engine.Open(&f.kept, "nut", time.Now)
+	f.must(err)
+	_, err = f.book.Ask("sto_1", engine.Call{Kind: engine.CallDecide, Title: "Which ink", Reason: "Both cost money.", Options: []engine.Option{{Title: "Black", Follows: "It is dear."}, {Title: "Blue", Follows: "It fades.", Recommended: true}}},
+		engine.Actor{Name: engine.Orchestrator, Kind: ledger.KindAgent, Roles: []string{engine.Orchestrator}})
+	f.must(err)
+	short := over(t, life[:2], false)
+	past := func(minutes int) string {
+		return time.Now().AddDate(0, 0, -30).Add(time.Duration(minutes) * time.Minute).UTC().Format(time.RFC3339Nano)
+	}
+	life[0].At = past(0)
+	events, stories := ledger.Append(nil, life[0]), 0
+	adds := func(n int, of []ledger.Event, ended bool) {
+		for range n {
+			for _, e := range of[1:] {
+				if e.Subject = fmt.Sprintf("sto_%08x", stories); ended {
+					e.At = past(stories)
+				}
+				events = ledger.Append(events, e)
+			}
+			stories++
+		}
+	}
+	adds(1_896, short, true)
+	moved := stories
+	adds(103, life, false)
+	adds(1, f.kept, false)
+	l := placed(t, events)
+	cloudtest.Exec(t, l.Owner, fmt.Sprintf(`INSERT INTO cloud.acts (factory, id, account, principal, subject, act) SELECT id, 'act_%032x', account, 'ann', 'sto_%08x', '{"what":"move","about":"sto_%08[2]x","to":"binned"}' FROM cloud.factories`, 1, moved))
+
 	type load struct {
 		statements, rows int
 		touched          map[string]int64
 	}
-	var mu sync.Mutex
-	loads := map[int]load{}
-	t.Cleanup(func() {
-		if few, all := loads[2_000], loads[20_000]; !t.Failed() && !reflect.DeepEqual(few, all) {
-			t.Errorf("with 104 open stories a load of Active takes %+v among 2000 stories, and %+v among 20000", few, all)
-		}
-	})
-	for _, c := range []struct{ ended, open, machines int }{{1_896, 104, 12}, {19_896, 104, 12}, {18_960, 1_040, 120}} {
-		t.Run(fmt.Sprintf("%d of %d stories are open", c.open, c.ended+c.open), func(t *testing.T) {
-			t.Parallel()
-			life := lived(t, 10, 100, 0, everyPage)
-			f := &factory{t: t, kept: slices.Clone(life)}
-			var err error
-			f.book, err = engine.Open(&f.kept, "nut", time.Now)
-			f.must(err)
-			_, err = f.book.Ask("sto_1", engine.Call{Kind: engine.CallDecide, Title: "Which ink", Reason: "Both cost money.", Options: []engine.Option{{Title: "Black", Follows: "It is dear."}, {Title: "Blue", Follows: "It fades.", Recommended: true}}},
-				engine.Actor{Name: engine.Orchestrator, Kind: ledger.KindAgent, Roles: []string{engine.Orchestrator}})
-			f.must(err)
-			asks := f.kept
-			short := over(t, life[:2], false)
-			past := func(minutes int) string {
-				return time.Now().AddDate(0, 0, -30).Add(time.Duration(minutes) * time.Minute).UTC().Format(time.RFC3339Nano)
-			}
-			life[0].At = past(0)
-			events := ledger.Append(nil, life[0])
-			for i := range c.ended + c.open {
-				of := short
-				if i >= c.ended {
-					of = life
-				}
-				if i == c.ended+c.open-1 {
-					of = asks
-				}
-				for _, e := range of[1:] {
-					if e.Subject = fmt.Sprintf("sto_%08x", i); i < c.ended {
-						e.At = past(i)
-					}
-					events = ledger.Append(events, e)
-				}
-			}
-			l := placed(t, events)
-			for i := range c.machines {
-				l.machine(fmt.Sprint("nut-", i), "")
-			}
-			l.Settle()
-			cloudtest.Exec(t, l.Owner, fmt.Sprintf(`INSERT INTO cloud.acts (factory, id, account, principal, subject, act) SELECT id, 'act_%032x', account, 'ann', 'sto_%08x', '{"what":"move","about":"sto_%08[2]x","to":"binned"}' FROM cloud.factories`, 1, c.ended), "VACUUM ANALYZE")
-			l.browser.SetCookie(l.server+"/f/north/", &http.Cookie{Name: "satelle-sent", Value: fmt.Sprintf("act_%032x", 1), Path: "/f/north"})
-			var last load
-			for _, when := range []string{"after a start", "with nothing new", "and again"} {
-				if when == "after a start" {
-					l.restart()
-				}
-				before := l.statements()
-				got := l.ask("/f/north/", routes["/f/north/"], "")
-				took := l.statements() - before
-				last = load{statements: took, rows: got.rows}
-				t.Logf("%s a load takes %d statements and reads %d rows", when, took, got.rows)
-				if !itself(got) || took == 0 || took > most || !strings.Contains(got.body, fmt.Sprintf(`Machines <span class="count">%d</span>`, c.machines)) {
-					t.Errorf("%s the page answers %d after %d statements, and may take %d:\n%s", when, got.status, took, most, got.body)
-				}
-				if !strings.Contains(got.body, "Which ink") || !strings.Contains(got.body, "waits for a machine") {
-					t.Errorf("%s the page does not show the question and the act that was sent:\n%s", when, got.body)
-				}
-			}
-			last.touched = l.touches(func(*relay) { l.fetch("/f/north/", "") })
-			t.Logf("a load touches %v", last.touched)
-			if last.touched["live_items"] == 0 {
-				t.Errorf("a load reads no live row: %v", last.touched)
-			}
-			if c.open == 104 {
-				mu.Lock()
-				loads[c.ended+c.open] = last
-				mu.Unlock()
-			}
-		})
+	made := func() int {
+		text := l.metrics()
+		return countedIn(text, "satelle_database_statements_total") - int(metricIn(t, text, "satelle_database_statements_total", "look"))
 	}
+	machines := 0
+	loads := func(serving int) (last load) {
+		t.Helper()
+		for ; machines < serving; machines++ {
+			l.machine(fmt.Sprint("nut-", machines), "")
+		}
+		l.Settle()
+		cloudtest.Exec(t, l.Owner, "VACUUM (INDEX_CLEANUP ON, ANALYZE)")
+		direct := l.Server
+		measured := l.relayed(marker)
+		for _, when := range []string{"after a start", "with nothing new", "and again"} {
+			if when == "after a start" {
+				l.restart()
+				l.browser.SetCookie(l.server+"/f/north/", &http.Cookie{Name: "satelle-sent", Value: fmt.Sprintf("act_%032x", 1), Path: "/f/north"})
+			}
+			before := made()
+			got := l.ask("/f/north/", routes["/f/north/"], "")
+			took := made() - before
+			last = load{statements: took, rows: got.rows}
+			t.Logf("among %d stories, %s a load takes %d statements and reads %d rows", stories, when, took, got.rows)
+			if !itself(got) || took == 0 || took > most || !strings.Contains(got.body, fmt.Sprintf(`Machines <span class="count">%d</span>`, serving)) {
+				t.Errorf("among %d stories, %s the page answers %d after %d statements, and may take %d:\n%s", stories, when, got.status, took, most, got.body)
+			}
+			if !strings.Contains(got.body, "Which ink") || !strings.Contains(got.body, "waits for a machine") {
+				t.Errorf("among %d stories, %s the page does not show the question and the act that was sent:\n%s", stories, when, got.body)
+			}
+		}
+		measured.cuts()
+		l.Server = direct
+		last.touched = l.touches(func(*relay) { l.fetch("/f/north/", "") })
+		t.Logf("among %d stories a load touches %v", stories, last.touched)
+		if last.touched["live_items"] == 0 {
+			t.Errorf("among %d stories a load reads no live row: %v", stories, last.touched)
+		}
+		return last
+	}
+	grows := func(n int, of []ledger.Event, ended bool) {
+		t.Helper()
+		held := len(events)
+		adds(n, of, ended)
+		today := life[len(life)-1]
+		today.Subject = fmt.Sprintf("sto_%08x", moved)
+		events = ledger.Append(events, today)
+		cloudtest.Hold(t, l.Server, l.id, events[held:])
+		l.restart()
+	}
+	few := loads(12)
+	grows(18_000, short, true)
+	if all := loads(12); !reflect.DeepEqual(few, all) {
+		t.Errorf("with 104 open stories a load of Active takes %+v among 2000 stories, and %+v among 20000", few, all)
+	}
+	grows(936, life, false)
+	loads(120)
 }
