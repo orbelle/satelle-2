@@ -103,7 +103,7 @@ func (f *Factory) has(c Config) map[string]map[string][]engine.Action {
 	me := f.me()
 	f.mu.Lock()
 	for id, runs := range f.live {
-		if runs > f.quick[id] {
+		if runs > len(f.quick[id]) {
 			add(me, id)
 		}
 	}

@@ -234,6 +234,7 @@ type Gate struct {
 	LabelWait   Duration `toml:"-" json:",omitempty"`
 	Role        string   `toml:"-" json:",omitempty"`
 	Apart       bool     `json:",omitempty"`
+	NoPlace     bool     `toml:"no_place" json:",omitempty"`
 	Agents      []string
 	Evidence    []string `json:",omitzero"`
 	Combine     string
@@ -249,6 +250,13 @@ type Gate struct {
 	When        When
 
 	Orchestrator bool `json:",omitempty"`
+}
+
+func (g Gate) most() Duration {
+	if g.NoPlace && g.Command != "" {
+		return cmp.Or(g.Limit, briefly)
+	}
+	return g.Limit
 }
 
 type Queue struct {

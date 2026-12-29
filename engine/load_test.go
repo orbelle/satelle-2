@@ -509,11 +509,11 @@ func TestIssueAfterIsRefusedOnAStepThatIsNotParked(t *testing.T) {
 	}
 }
 
-func TestOnlyACommandCanGoWithoutAPlace(t *testing.T) {
-	const fault = ": it has no_place, and only a step with a command can go without a place"
+func TestOnlyWorkOfACommandOrAnAgentCanGoWithoutAPlace(t *testing.T) {
+	const fault = ": it has no_place, and only a step with an agent or a command can go without a place"
 	for _, c := range []struct{ step, want string }{
 		{"pr", ""},
-		{"code", fault + ": the work of an agent is long and loads the machine, so it waits for a place"},
+		{"code", ""},
 		{"unit-tests", fault},
 		{"done", fault},
 		{"blocked", fault},
@@ -537,8 +537,25 @@ func TestOnlyACommandCanGoWithoutAPlace(t *testing.T) {
 	if _, err := Check(loaded(t, edited(t, "delivery.toml", "command = \"pr\"", "person = \"reader\"\nno_place = true"))); err == nil || !strings.Contains(err.Error(), "step pr"+fault) {
 		t.Errorf("the work of a person: %v", err)
 	}
-	if _, err := Load(edited(t, "factory.toml", "[gates.vet]", "[gates.vet]\nno_place = true")); err == nil || !strings.Contains(err.Error(), "gates.vet.no_place") {
-		t.Errorf("a gate: %v", err)
+	const doer = "it has no_place, and only a gate with a command or a cold reader can go without a place"
+	for _, c := range []struct{ gate, more, want string }{
+		{"vet", "", ""},
+		{"review", "", ""},
+		{"legal", "", "gate legal: " + doer},
+		{"owner", "", "gate owner: " + doer},
+		{"vet", "\napart = true", "gate vet: it has no_place and apart, and a gate that needs no place is not marked to run apart"},
+	} {
+		at := "[gates." + c.gate + "]"
+		set, got := loaded(t, edited(t, "factory.toml", at, at+"\nno_place = true"+c.more)), ""
+		if !set.Gates[c.gate].NoPlace {
+			t.Errorf("gate %s: the key is not read", c.gate)
+		}
+		if _, err := Check(set); err != nil {
+			got = err.Error()
+		}
+		if got != c.want {
+			t.Errorf("gate %s%s: %q, want %q", c.gate, c.more, got, c.want)
+		}
 	}
 }
 

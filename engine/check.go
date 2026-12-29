@@ -238,12 +238,8 @@ func (c *checker) step(at string, w Workflow, name string, s Step) {
 			c.faults.add("%s: prime_offers names %q, and offers.scripts names no script for it", at, word)
 		}
 	}
-	if s.NoPlace && s.Command == "" {
-		why := ""
-		if s.Agent != "" {
-			why = ": the work of an agent is long and loads the machine, so it waits for a place"
-		}
-		c.faults.add("%s: it has no_place, and only a step with a command can go without a place%s", at, why)
+	if s.NoPlace && s.Agent == "" && s.Command == "" {
+		c.faults.add("%s: it has no_place, and only a step with an agent or a command can go without a place", at)
 	}
 	c.orchestrates(at, s)
 	if s.Trials < 0 {
@@ -461,6 +457,12 @@ func (c *checker) gate(name string, g Gate) {
 	c.principles(at, g.Principles, g.Review != "")
 	if g.Apart && g.Person != "" {
 		c.faults.add("%s: it has apart = true, and a person is no machine", at)
+	}
+	if g.NoPlace && g.Command == "" && g.Review == "" {
+		c.faults.add("%s: it has no_place, and only a gate with a command or a cold reader can go without a place", at)
+	}
+	if g.NoPlace && g.Apart {
+		c.faults.add("%s: it has no_place and apart, and a gate that needs no place is not marked to run apart", at)
 	}
 	c.evidence(at, name, g)
 }

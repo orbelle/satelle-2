@@ -98,6 +98,18 @@ func (l Limits) past(m cloud.Measure) string {
 	return ""
 }
 
+func lean(a engine.Action, l Limits, now *cloud.Load) string {
+	if !a.NoPlace || a.Agent == "" || now == nil {
+		return ""
+	}
+	for _, m := range now.Measures {
+		if m.Name == freeMemory {
+			return l.past(m)
+		}
+	}
+	return ""
+}
+
 type bounds struct {
 	most    int
 	dynamic bool

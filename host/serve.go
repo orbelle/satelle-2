@@ -1,6 +1,7 @@
 package host
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -441,7 +442,7 @@ func (f *Factory) room(ctx context.Context, a engine.Action) (why string, full b
 	busy := f.busyHere(c)
 	why, full = f.crowded(ctx, a, busy, f.held()[f.me()], here, f.number(c))
 	if why == "" && a.NoPlace {
-		why = f.runsQuick()
+		why = cmp.Or(f.runsQuick(ctx, a), lean(a, c.Machine.Limits, f.loaded()))
 	}
 	place := placeFor(a, busy[a.Item])
 	if placesIn(busy)[place] || why != "" && !full {
@@ -469,7 +470,7 @@ func (f *Factory) busyHere(c Config) map[string][]engine.Action {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for id, runs := range f.live {
-		if runs > f.quick[id] {
+		if runs > len(f.quick[id]) {
 			busy[id] = held[id]
 		}
 	}
@@ -480,27 +481,24 @@ func (f *Factory) crowded(ctx context.Context, a engine.Action, busy, held map[s
 	if why := f.filled(a, held, who); why != "" {
 		return why, false
 	}
-	if a.NoPlace {
-		for _, id := range slices.Sorted(maps.Keys(held)) {
-			if slices.ContainsFunc(held[id], needsNoPlace) {
-				return alreadyQuick(id), false
-			}
-		}
-		return "", false
+	agents, err := f.agentsFor(ctx, a)
+	if err != nil {
+		return err.Error(), false
+	}
+	if why := waitsItsTurn(a, held, agents); why != "" {
+		return why, false
 	}
 	if a.Agent != "" {
-		source, _ := f.sourceOf(a.Item)
-		agents, err := f.agentsAt(ctx, source)
-		if err != nil {
-			return err.Error(), false
-		}
-		most, open := agents[a.Agent].AtOnce, sessions(busy, a.Agent)
+		most, open := agents[a.Agent].AtOnce, sessions(held, a.Agent)
 		if who == here {
 			open += f.talks.with(a.Agent)
 		}
 		if most != 0 && open >= most {
 			return fmt.Sprintf("agent %s has %d of %d sessions open", a.Agent, open, most), false
 		}
+	}
+	if a.NoPlace {
+		return "", false
 	}
 	places := placesIn(busy)
 	if !places[placeFor(a, busy[a.Item])] && len(places) >= items {
