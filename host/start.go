@@ -208,6 +208,7 @@ func (s Start) equip(ctx context.Context, tell func(string)) error {
 	if err != nil {
 		return err
 	}
+	maps.DeleteFunc(tools, func(_ string, t Tool) bool { return len(t.Secrets) != 0 })
 	at := f.runtime("tools")
 	if err := os.RemoveAll(at); err != nil {
 		return err

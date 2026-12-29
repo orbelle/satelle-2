@@ -903,6 +903,9 @@ func (f *Factory) seatOf(ctx context.Context, c Config, a engine.Action) (who, w
 		if why, needs := f.withoutSecret(c, a, f.able.offer(nil)); why != "" {
 			return "", why, nil, needs
 		}
+		if why, _ := f.able.offer(nil).hasNot(f.able.ofTools(f.secretsFor(c, a))); why != "" {
+			return "", why, nil, nil
+		}
 		if why := f.leavesTo(a, cloud.Host{This: true}); why != "" {
 			return "", why, nil, nil
 		}

@@ -5,7 +5,7 @@ A factory's substrate is the `.satelle` folder of its repository:
     .satelle/satelle.toml      the machine, the repositories, the people and the secrets
     .satelle/machines.toml     the machines: how many stories each takes at most, what it is called, and what it can run
     .satelle/agents.toml       the agents
-    .satelle/tools.toml        the tools that every machine needs
+    .satelle/tools.toml        the programs that the work needs
     .satelle/workflows/*.toml  the workflows, gates, principles, queues and rules, in as many files as wanted
     .satelle/scripts/          the scripts that those files name, each executable
     .satelle/skills/NAME.md    the text given to an agent, or to a cold reader
@@ -608,12 +608,15 @@ machine_type = "dedicated"
 
 ## tools.toml
 
-The programs that the work of the factory needs. Each is a part of the [machine check](RUN.md#check-a-machine), by the check of the
-list. They are looked for again after a step that could not run or a script that ended with 127, for a program that is not there.
+The programs that the work of the factory needs. Each without `secrets` is a part of the [machine check](RUN.md#check-a-machine), by
+the check of the list. They are looked for again after a step that could not run or a script that ended with 127, for a program that is not there.
 [What a machine needs](MACHINES.md#what-a-machine-needs) has what a machine needs besides these.
 
 - A machine that lacks one of them or has another version gets no work. It goes to the machines that have them all. When there is none
   it waits, and `satelle status` and the page Active say that no machine can do it.
+- A tool with `secrets` is needed only by a machine that can read one of them, and is no part of the machine check. Such a machine
+  without the tool gets no step and no gate that names that secret, and all other work. `satelle status` names the secret, the tool
+  and how to mend it. A machine that can read none of them is not asked for the tool.
 - A tool that is the program of agents may be missing where each agent that uses it has a `fallback` that answers there.
 - `satelle status`, `satelle doctor` and the page Status name each tool that is missing and how to mend it. On a machine that was not
   started with `satelle worker --start`, install that version on the PATH of its login shell, or run `satelle worker MACHINE --tools`,
@@ -621,7 +624,9 @@ list. They are looked for again after a step that could not run or a script that
   there first. No other program does.
 - A machine started with `satelle worker --start` installs them there by itself before it takes work. A list that is applied later it
   installs while it runs, without a restart. What runs on it goes on, and it gets new work once its machine check has passed. An install
-  that fails is tried again by itself, with a pause that grows to 5 minutes.
+  that fails is tried again by itself, with a pause that grows to 5 minutes. A tool with `secrets` it installs once it has read one of
+  them, also when that is later, and before it gets work that names that secret. A copy from before is removed when
+  `satelle worker --start` begins, and only a machine that can read one of them gets it again.
 - When a wrong list keeps all machines from work, a person applies the mended one with
   `satelle apply --repair REASON --story ID`: see RUN.md.
 
@@ -632,6 +637,7 @@ list. They are looked for again after a step that could not run or a script that
 | `tools.NAME.sha256` | The sha256 of that file, 64 hex digits in small letters. A file with another sum is deleted and never unpacked or run. |
 | `tools.NAME.bin` | The paths of its programs, when the file is a tar archive. The check runs the first. Without it the file itself is the program NAME. |
 | `tools.NAME.check` | The arguments of the check. Without it, `--version`. |
+| `tools.NAME.secrets` | The names of secrets of `satelle.toml` that the tool is for. Only a machine that can read one of them needs it. Without this key every machine does. `satelle check` and `satelle apply` refuse an empty list and a name that `satelle.toml` does not hold. The command of such a secret must work without the tool, since the tool is installed only after the secret was read. An earlier release, from before this key, cannot read a `tools.toml` that has it, so set it once every machine runs a release that knows it. |
 
 ```toml
 [tools.gh]

@@ -332,7 +332,9 @@ func TestDoctorNamesAToolThatThisMachineLacksAndHowToMendIt(t *testing.T) {
 	w.script(filepath.Join(bin, "nib"), "echo nib 1.9")
 	w.env = append(w.env, "PATH="+bin+":"+w.shellPath())
 	const from = "https://tools.example/"
-	w.write(w.path("tools.toml"), toolOf("quill", "1.2", from+"quill", "", "")+toolOf("nib", "2.0", from+"nib", "", "")+toolOf("pen", "3", from+"pen", "", ""))
+	w.write(w.path("tools.toml"), toolOf("quill", "1.2", from+"quill", "", "")+toolOf("nib", "2.0", from+"nib", "", "")+toolOf("pen", "3", from+"pen", "", "")+
+		toolOf("seal", "5", from+"seal", "", "secrets = [\"IMAGES\", \"PRINTS\"]")+toolOf("wax", "6", from+"wax", "", "secrets = [\"IMAGES\"]"))
+	w.namesSecrets("PRINTS")
 	w.commit(w.factory, "The tools")
 	w.ok("apply")
 	found, text := w.doctor()
@@ -343,6 +345,7 @@ func TestDoctorNamesAToolThatThisMachineLacksAndHowToMendIt(t *testing.T) {
 	for what, want := range map[string][2]string{
 		"tool nib 2.0": {filepath.Join(bin, "nib") + " is not the right one: nib --version does not say 2.0: nib 1.9", "install nib 2.0 from " + from + "nib " + ssh},
 		"tool pen 3":   {"pen is not on the PATH", "install pen 3 from " + from + "pen " + ssh},
+		"tool seal 5":  {"seal is not on the PATH", "install seal 5 from " + from + "seal " + ssh},
 	} {
 		if n := found[what]; n.Works || n.Fault != want[0] || n.Fix != want[1] {
 			t.Errorf("of %s doctor says %+v", what, n)
@@ -350,6 +353,9 @@ func TestDoctorNamesAToolThatThisMachineLacksAndHowToMendIt(t *testing.T) {
 		if line := "fault  " + what + ": " + want[0] + "\n       fix: " + want[1]; !strings.Contains(text, line) {
 			t.Errorf("doctor does not say %q:\n%s", line, text)
 		}
+	}
+	if n, named := found["tool wax 6"]; named {
+		t.Errorf("of a tool whose secret cannot be read here doctor says %+v", n)
 	}
 }
 

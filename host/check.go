@@ -338,17 +338,9 @@ func (f *Factory) looks(ctx context.Context) (*learning, error) {
 func (f *Factory) lookAtParts(ctx context.Context, l *learning, tools map[string]Tool, look learner) {
 	c := l.config
 	for _, name := range slices.Sorted(maps.Keys(tools)) {
-		t := tools[name]
-		look(toolOf(name, t.Version), accessGood, again, func() error {
-			_, err := f.toolFault(ctx, name, t)
-			if err == nil {
-				return nil
-			}
-			if why := f.notInstalled(name, t); why != "" {
-				err = fmt.Errorf("%w; the last attempt to install it failed: %s", err, why)
-			}
-			return fmt.Errorf("%w; %s", err, f.mendsTool(name, t))
-		})
+		if t := tools[name]; len(t.Secrets) == 0 {
+			look(toolOf(name, t.Version), accessGood, again, func() error { return f.lacksTool(ctx, name, t) })
+		}
 	}
 	concealKeys(l.agents)
 	for _, name := range slices.Sorted(maps.Keys(l.agents)) {
@@ -390,11 +382,13 @@ func (f *Factory) lookAtSecrets(ctx context.Context, c Config, many bool, look l
 	names := slices.Sorted(maps.Keys(c.Secrets))
 	if !many {
 		unread := f.able.unreadSecrets()
-		names = slices.DeleteFunc(names, func(name string) bool { return !slices.Contains(unread, name) })
+		names = slices.DeleteFunc(names, func(name string) bool {
+			return !slices.Contains(unread, name) && len(f.able.ofTools([]string{secretOf(name)})) == 0
+		})
 	}
 	for _, name := range names {
 		look(secretOf(name), secretGood, secretBad, func() error {
-			_, err := f.read(ctx, name, c.Secrets[name])
+			_, err := f.readWithTools(ctx, c, name)
 			return err
 		})
 	}

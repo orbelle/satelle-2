@@ -44,6 +44,7 @@ type finding struct {
 	until time.Time
 	fault string
 	none  bool
+	tool  bool
 }
 
 func (n finding) lacksSecret(need string) bool {
@@ -157,10 +158,40 @@ func (a *able) misses(need string) bool {
 	return a.found[need].fault != ""
 }
 
+func (a *able) reads(names []string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return slices.ContainsFunc(names, func(name string) bool {
+		found, ok := a.found[secretOf(name)]
+		return ok && (found.fault == "" || found.tool)
+	})
+}
+
+func (a *able) lacksToolFor(names []string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return slices.ContainsFunc(names, func(name string) bool { return a.found[secretOf(name)].tool })
+}
+
+func (a *able) namedByTool(need string) bool {
+	for _, t := range a.tools {
+		if slices.ContainsFunc(t.Secrets, func(name string) bool { return secretOf(name) == need }) {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *able) ofTools(needs []string) []string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return slices.DeleteFunc(slices.Clone(needs), func(need string) bool { return !a.namedByTool(need) })
+}
+
 func (a *able) forgetTools() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	tool := func(need string) bool { return strings.HasPrefix(need, ofTool) }
+	tool := func(need string) bool { return strings.HasPrefix(need, ofTool) || a.namedByTool(need) }
 	maps.DeleteFunc(a.found, func(need string, _ finding) bool { return tool(need) })
 	maps.DeleteFunc(a.asking, func(need string, _ time.Time) bool { return tool(need) })
 	a.looked = false
@@ -264,8 +295,14 @@ func (a *able) learn(need string, good, bad time.Duration, look func() error) {
 	if err != nil {
 		now.again, now.until = ended.Add(bad), ended.Add(bad)
 		now.fault, now.none = veil(err.Error()), errors.As(err, new(noRemote))
+		now.tool = lacksOnlyTool(err)
 	}
 	a.found[need] = now
+}
+
+func lacksOnlyTool(err error) bool {
+	var unread unreadSecret
+	return errors.As(err, &unread) && unread.tool
 }
 
 func (a *able) fails(need string, err error) {
@@ -273,7 +310,7 @@ func (a *able) fails(need string, err error) {
 	defer a.mu.Unlock()
 	now := time.Now()
 	delete(a.asking, need)
-	a.found[need] = finding{at: now, again: now.Add(secretBad), until: now.Add(secretBad), fault: veil(err.Error())}
+	a.found[need] = finding{at: now, again: now.Add(secretBad), until: now.Add(secretBad), fault: veil(err.Error()), tool: lacksOnlyTool(err)}
 }
 
 func (a *able) recalls(lacks []cloud.Lack) {

@@ -29,6 +29,7 @@ type Tool struct {
 	SHA256  string
 	Bin     []string
 	Check   []string
+	Secrets []string
 }
 
 func toolsIn(dir string) (map[string]Tool, error) {
@@ -60,6 +61,8 @@ func (t Tool) fault(name string) error {
 		return errors.New(".sha256 is not the 64 hex digits of a sha256")
 	case slices.ContainsFunc(t.Bin, func(at string) bool { return !filepath.IsLocal(at) || filepath.Clean(at) == "." }):
 		return errors.New(".bin names a program outside its archive")
+	case t.Secrets != nil && len(t.Secrets) == 0:
+		return errors.New(".secrets is empty")
 	}
 	if err := plain("the tool", t.URL); err != nil {
 		return fmt.Errorf(".url: %w", err)
@@ -130,6 +133,42 @@ func (f *Factory) mendsTool(name string, t Tool) string {
 		return way
 	}
 	return fmt.Sprintf("install %s %s from %s on the PATH of its login shell, or %s", name, t.Version, t.URL, way)
+}
+
+func (f *Factory) lacksTool(ctx context.Context, name string, t Tool) error {
+	_, err := f.toolFault(ctx, name, t)
+	if err == nil {
+		return nil
+	}
+	if why := f.notInstalled(name, t); why != "" {
+		err = fmt.Errorf("%w; the last attempt to install it failed: %s", err, why)
+	}
+	return fmt.Errorf("%w; %s", err, f.mendsTool(name, t))
+}
+
+func (f *Factory) lacksToolOf(ctx context.Context, secret string) error {
+	source, err := f.source()
+	if err != nil {
+		return err
+	}
+	tools, err := f.toolsAt(ctx, source)
+	if err != nil {
+		return err
+	}
+	var faults []string
+	for _, name := range slices.Sorted(maps.Keys(tools)) {
+		t := tools[name]
+		if !slices.Contains(t.Secrets, secret) {
+			continue
+		}
+		if err := f.lacksTool(ctx, name, t); err != nil {
+			faults = append(faults, toolOf(name, t.Version)+": "+err.Error())
+		}
+	}
+	if len(faults) != 0 {
+		return errors.New(strings.Join(faults, "; "))
+	}
+	return nil
 }
 
 type fit struct {
@@ -213,7 +252,14 @@ func (f *Factory) equips(ctx context.Context, tell func(string), beside func(fun
 	for _, name := range slices.Sorted(maps.Keys(tools)) {
 		t := tools[name]
 		need := toolOf(name, t.Version)
-		if !f.fits.due(name, t, f.able.misses(need), time.Now()) {
+		missing := f.able.misses(need)
+		if len(t.Secrets) != 0 {
+			if !f.able.reads(t.Secrets) {
+				continue
+			}
+			missing = f.able.lacksToolFor(t.Secrets)
+		}
+		if !f.fits.due(name, t, missing, time.Now()) {
 			continue
 		}
 		var err error
@@ -230,6 +276,9 @@ func (f *Factory) equips(ctx context.Context, tell func(string), beside func(fun
 			tell(need + ": not installed, and it is tried again: " + err.Error())
 		case fault != nil:
 			f.able.forget(need)
+			for _, secret := range t.Secrets {
+				f.able.forget(secretOf(secret))
+			}
 			for _, user := range usersOf(t.program(name), agents) {
 				beside(func() {
 					defer f.onlyAsker(user)()

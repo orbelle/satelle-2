@@ -388,7 +388,7 @@ func (f *Factory) script(ctx context.Context, a engine.Action) (_ *child, done f
 	}
 	s.env = append(s.env, signed...)
 	for _, name := range a.Secrets {
-		value, err := f.read(ctx, name, s.config.Secrets[name])
+		value, err := f.readWithTools(ctx, s.config, name)
 		if err != nil {
 			return nil, nil, !errors.As(err, new(unreadSecret)), err
 		}
