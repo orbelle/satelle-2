@@ -468,6 +468,18 @@ this hub. With some of them it is the same, and the log of the hub names those t
 - Let the bucket keep no older versions of an object: a deletion would leave them there.
 - The files of an answer that was not stored after they were stay in the bucket.
 
+## The keys of checks
+
+A check, such as a test after a deployment, can sign in with a private key and nobody present
+([how, and how a key is replaced](RUN.md#let-a-check-sign-in-with-a-key-pair)). It takes both of these settings.
+Without any, this way in is closed. With one alone, or with a value that is no public key, the server does not start and
+names the setting that is wrong.
+
+| Setting | What it is |
+|---|---|
+| `SATELLE_SERVER_CHECK_KEYS` | The public halves of the pairs, with a space or a comma between them. Never a private half. |
+| `SATELLE_SERVER_CHECK_FACTORY` | The name of the one factory that they open. |
+
 ## The two services
 
 Both services work on the same database, and neither calls the other. Each has connections to the

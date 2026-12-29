@@ -3560,11 +3560,9 @@ at every server that has its public half in the settings.
 
    Keep `check.pem` where only the user of the check can read it, and never put it into a
    repository.
-2. Give the server both of these settings, or neither, and start it:
-
-   - `SATELLE_SERVER_CHECK_KEYS`: the public halves, with a space or a comma between them.
-   - `SATELLE_SERVER_CHECK_FACTORY`: the name of the one factory that they open. When no factory
-     of the server has that name, or more than one, the sign-in is refused.
+2. Give the server [both settings for checks](HOSTING.md#the-keys-of-checks), the public half and
+   the name of the one factory that it opens, and start it. When no factory of the server has that
+   name, or more than one, the sign-in is refused.
 
 The check signs in like this. It gets a value from the server, which is good once and for a minute,
 and signs it together with the address of the server and the fingerprint of its key:
@@ -3581,9 +3579,9 @@ curl -sS -c cookies --data-urlencode "statement=$STATEMENT" --data-urlencode "si
 curl -sS -b cookies "$SERVER/f/NAME/now"
 ```
 
-`SERVER` is written exactly as `SATELLE_SERVER_BASE_URL` has it, without a slash at the end. A
-script that drives a browser sends the same two fields as a form to `/auth/check` from a page
-of the server, and the browser keeps the cookie.
+`SERVER` is written exactly as the setting of the server for its own address has it, without a
+slash at the end. A script that drives a browser sends the same two fields as a form to
+`/auth/check` from a page of the server, and the browser keeps the cookie.
 
 - The sign-in lasts an hour. It opens the pages of that factory as
   [a reader](#let-a-check-read-the-pages) sees them, and changes nothing.
