@@ -486,12 +486,11 @@ func (l *Live) Close() { l.tx.Rollback(context.WithoutCancel(l.ctx)) }
 
 func (l *Live) Behind() bool { return l.Sequence < l.Last }
 
-func (s *Server) Live(ctx context.Context, account int64, factory string) (*Live, error) {
-	a, err := s.access(ctx, s.pool, account, factory)
-	if err != nil {
-		return nil, err
+func (s *Server) Live(ctx context.Context, in Access) (*Live, error) {
+	if in.id == 0 {
+		return nil, cloud.ErrNotFound
 	}
-	return s.LiveOf(ctx, a.id)
+	return s.LiveOf(ctx, in.id)
 }
 
 func (s *Server) LiveOf(ctx context.Context, factory int64) (*Live, error) {

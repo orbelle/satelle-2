@@ -37,7 +37,7 @@ func (k *kept) lives(ctx context.Context) *kept {
 }
 
 func (k *kept) opensLive(ctx context.Context) (l *kept, err error) {
-	source := k.reader.source
+	source := k.source
 	o, err := source.Live(ctx, k.id)
 	if err != nil {
 		return nil, err
@@ -47,7 +47,7 @@ func (k *kept) opensLive(ctx context.Context) (l *kept, err error) {
 		return nil, nil
 	}
 	l = newKept(k.id, k.name)
-	l.live, l.reader, l.hosts, l.gone, l.waits, l.led, l.head = o, k.reader, k.hosts, k.gone, k.waits, k.led, o.Sequence
+	l.live, l.source, l.reader, l.hosts, l.gone, l.waits, l.led, l.head = o, k.source, k.reader, k.hosts, k.gone, k.waits, k.led, o.Sequence
 	l.stock, l.said = &stock{sides: map[string]*side{}}, map[uint64]ledger.Event{}
 	for _, it := range o.Broken {
 		l.broken = append(l.broken, it.ID)
@@ -87,7 +87,7 @@ func (k *kept) hears(ctx context.Context, about ...string) (acts []cloud.Act, ch
 		return k.heard, false, nil
 	}
 	names = slices.Concat(k.told, names)
-	if acts, err = k.reader.source.Acts(ctx, k.id, names...); err != nil {
+	if acts, err = k.source.Acts(ctx, k.id, names...); err != nil {
 		return nil, false, err
 	}
 	k.told = names

@@ -71,6 +71,13 @@ func (s stage) ann(t *testing.T) (account int64, session string) {
 	return who.ID, session
 }
 
+func (s stage) access(t *testing.T, session string) store.Access {
+	t.Helper()
+	who, err := s.server.Session(t.Context(), session)
+	must(t, err)
+	return who.In("trial")
+}
+
 func (s stage) token(t *testing.T, account int64, replaces string) string {
 	t.Helper()
 	return s.signIn(t, account, replaces, cloud.ByPerson)

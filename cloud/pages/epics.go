@@ -202,8 +202,10 @@ func (k *kept) epicOf(key string) *epic {
 	return nil
 }
 
-func (p page) Aims() (n int) {
-	for _, e := range p.kept.epics {
+func (p page) Aims() int { return p.kept.aims() }
+
+func (k *kept) aims() (n int) {
+	for _, e := range k.epics {
 		if e.value != "" && len(e.open) != 0 {
 			n++
 		}

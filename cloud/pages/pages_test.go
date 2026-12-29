@@ -740,6 +740,7 @@ func (w *world) browse(path string) (*browsertest.Browser, *browsertest.Page) {
 	mux.Handle(assets.Prefix, assets.Handler())
 	ts := httptest.NewServer(mux)
 	w.t.Cleanup(ts.Close)
+	w.get(path)
 	b := browsertest.New(w.t, nil)
 	return b, b.Open(ts.URL + path)
 }

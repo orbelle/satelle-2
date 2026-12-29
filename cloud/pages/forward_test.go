@@ -188,14 +188,30 @@ func TestThePagesShowWhatTheWholeLedgerGives(t *testing.T) {
 		if len(events) > 400 {
 			t.Fatalf("%d events are not worked in at once", len(events))
 		}
+		for _, e := range events {
+			if e.Operation == engine.OpTroubleRaised && w.source.cleared == nil {
+				w.source.cleared = map[string][]uint64{"ann": {e.Sequence}}
+			}
+		}
+		w.source.acts = []cloud.Act{{ID: idOf(1), By: "ann", What: cloud.ActMove, About: "sto_1", To: "binned", Made: time.Now()},
+			{ID: idOf(2), By: "ann", What: cloud.ActHold, About: "sto_2", Made: time.Now()}}
+		opened := func(w *world) map[string]string {
+			all := w.pagesByPath()
+			all["what another sees"], all["what is cleared"] = w.as("bo", home), w.page(home+"?cleared=1")
+			all["what its sender sees"] = w.get(home, "Cookie", "satelle-sent="+idOf(2)).Body.String()
+			w.source.rights = []string{"see"}
+			all["what whoever only sees is shown"] = w.as("bo", home)
+			w.source.rights = nil
+			return all
+		}
 		w.must(w.source.settled(t.Context()))
-		shown, answered := w.pagesByPath(), w.everyAnswer()
+		shown, answered := opened(w), w.everyAnswer()
 		if len(shown) < 100 {
 			t.Fatalf("only %d pages were opened", len(shown))
 		}
 		for _, step := range []int{1, 7} {
 			other := newWorld(t)
-			other.source.hosts = w.source.hosts
+			other.source.hosts, other.source.acts, other.source.cleared = w.source.hosts, w.source.acts, w.source.cleared
 			for n := step; ; n = min(n+step, len(events)) {
 				other.source.events["fac_1"] = events[:n]
 				other.must(other.source.settled(t.Context()))
@@ -216,7 +232,7 @@ func TestThePagesShowWhatTheWholeLedgerGives(t *testing.T) {
 					}
 				}
 			}
-			compares("page", shown, other.pagesByPath())
+			compares("page", shown, opened(other))
 			compares("answer", answered, other.everyAnswer())
 		}
 		time.Sleep(time.Hour)
@@ -363,8 +379,8 @@ func TestAStateWithADamagedRowIsMadeAgainByTheCountAndByAPage(t *testing.T) {
 	for range 2 {
 		w.must(w.source.settled(t.Context()))
 	}
-	if w.source.read != all+1 {
-		t.Errorf("after the count met a damaged row %d events were worked in, and not one and then all %d", w.source.read, all)
+	if w.source.read != all {
+		t.Errorf("after the count met a damaged row %d events were worked in, and not all %d", w.source.read, all)
 	}
 	damages()
 	all = whole()

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -153,6 +154,22 @@ func TestTheLogOfOneStoryReadsNothingOfOtherStoriesAndAListOnlyASmallRowOfAnEnde
 	}
 }
 
+func (w *world) seesOnlyItsOwn() {
+	w.t.Helper()
+	ps, err := exec.LookPath("ps")
+	w.must(err)
+	bin := filepath.Join(w.stage, "bin")
+	w.env = append(slices.Clone(w.env), "PATH="+bin+":"+w.shellPath())
+	w.script(filepath.Join(bin, "ps"), fmt.Sprintf("ps=%s\n", ps)+`[ "$1" = -A ] || exec "$ps" "$@"
+at=$PPID
+while [ "$at" -gt 1 ]; do
+	line=$("$ps" -o pid=,ppid=,pgid= -p "$at")
+	echo "$line"
+	set -- $line
+	at=$2
+done`)
+}
+
 func TestAChangeReadsNoMoreOfALongerLedger(t *testing.T) {
 	t.Parallel()
 	type ran struct {
@@ -163,6 +180,7 @@ func TestAChangeReadsNoMoreOfALongerLedger(t *testing.T) {
 	tried := map[string]bool{}
 	reads := func(times int) (all []ran, log int) {
 		c := newChanged(t)
+		c.seesOnlyItsOwn()
 		c.grow(func(g *grown, _ *engine.Book) {
 			g.adds(200*times, "host.checked", "", "", strings.Repeat("x", 2500))
 			g.adds(200*times, engine.OpTagged, longEnded, "over", strings.Repeat("y", 2500))

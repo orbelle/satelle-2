@@ -23,9 +23,11 @@ type noted struct {
 
 type reads struct {
 	ctx    context.Context
-	source Source
-	held   map[uint64]ledger.Event
-	err    error
+	source interface {
+		Picked(ctx context.Context, factory string, sequences []uint64) ([]ledger.Event, error)
+	}
+	held map[uint64]ledger.Event
+	err  error
 }
 
 type facts struct {
@@ -66,7 +68,7 @@ func newFacts() facts {
 
 func (h *Pages) begin(ctx context.Context, f Factory) *kept {
 	k := newKept(f.ID, f.Name)
-	k.reader = &reads{ctx: ctx, source: h.source, held: map[uint64]ledger.Event{}}
+	k.source, k.reader = h.source, &reads{ctx: ctx, source: h.source, held: map[uint64]ledger.Event{}}
 	return k
 }
 
