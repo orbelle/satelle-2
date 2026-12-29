@@ -33,16 +33,23 @@ func (o Owner) claim(ctx context.Context, pool *pgxpool.Pool, until time.Time) e
 	if done, err := o.settled(ctx, pool); err != nil || done {
 		return err
 	}
-	return pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
-		if err := turn(ctx, tx, claiming, until); err != nil {
+	for _, do := range []func(tx pgx.Tx) error{
+		func(tx pgx.Tx) error { return o.endOthers(ctx, tx, 0) },
+		func(tx pgx.Tx) error {
+			_, err := o.account(ctx, tx, "")
+			return err
+		},
+	} {
+		if err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+			if err := turn(ctx, tx, claiming, until); err != nil {
+				return err
+			}
+			return do(tx)
+		}); err != nil {
 			return err
 		}
-		if err := o.endOthers(ctx, tx, 0); err != nil {
-			return err
-		}
-		_, err := o.account(ctx, tx, "")
-		return err
-	})
+	}
+	return nil
 }
 
 func (o Owner) settled(ctx context.Context, q querier) (done bool, err error) {
@@ -71,15 +78,17 @@ func (o Owner) endOthers(ctx context.Context, tx pgx.Tx, only int64) error {
 	for _, statement := range []string{
 		"DELETE FROM cloud.sessions WHERE account = ANY($1)",
 		"DELETE FROM cloud.devices WHERE account = ANY($1)",
-		"DELETE FROM cloud.credentials WHERE account = ANY($1)",
-		"DELETE FROM cloud.clients WHERE account = ANY($1)",
 		"UPDATE cloud.keys SET revoked = now() WHERE account = ANY($1) AND revoked IS NULL",
 	} {
 		if _, err := tx.Exec(ctx, statement, ended); err != nil {
 			return err
 		}
 	}
-	return nil
+	if err := endSignIns(ctx, tx, "c.account = ANY($1)", ended); err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, "DELETE FROM cloud.clients WHERE account = ANY($1)", ended)
+	return err
 }
 
 func (o Owner) signedIn(ctx context.Context, tx pgx.Tx, subject, email string) (id int64, err error) {
