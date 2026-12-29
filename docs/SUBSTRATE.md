@@ -552,8 +552,8 @@ The machines of the factory with their settings: what holds for all, and a table
 | `machine_type` | What a machine is for: `dedicated`, when it only processes stories, or `balanced`. `off` and an empty text mean `balanced`. It says by which limits the load is judged, see "How many items a machine takes". It is for each machine without one of its own. Without it, what the machine said when it joined counts, and else `balanced`. The running setting `machine_type` goes before it. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `machines.NAME.machine_type` | The same for this machine, in place of the one for all. |
 | `machines.NAME.alias` | The short name of the machine: one word without `@`. A name that is given twice is refused. Without it the machine is called `m` and its number, as in `m53`. See "What a machine is called". |
-| `machines.NAME.can_run` | The roles that the machine has, one or more of `can_run.roles` of the workflows. It is given only work of the workflows that these roles list, and hands the role of prime back unless `orchestrator` is among them. It goes before what the machine said with `SATELLE_CAN_RUN`. Without either the machine can run every role. An empty list is refused. See "Which machine a step goes to". Releases up to 2.3.272 cannot read this key and refuse the file, see "Which machine a step goes to". |
-| `machines.NAME.leaves` | The workflows that the machine leaves to other machines, each with a time above 0, as in `{ release = "20m" }`. It is given no step and no gate of them until their work has been ready for that long and no machine took it. An empty table, a workflow that is not there and a workflow without a time are refused. See "Which machine a step goes to". Releases up to 2.3.326 cannot read this key and refuse the file, see "Which machine a step goes to". |
+| `machines.NAME.can_run` | The roles that the machine has, one or more of `can_run.roles` of the workflows. It is given only work of the workflows and gates that these roles list, and hands the role of prime back unless `orchestrator` is among them. It goes before what the machine said with `SATELLE_CAN_RUN`. Without either the machine can run every role. An empty list is refused. See "Which machine a step goes to". Releases up to 2.3.272 cannot read this key and refuse the file, see "Which machine a step goes to". |
+| `machines.NAME.leaves` | The workflows that the machine leaves to other machines, each with a time above 0, as in `{ release = "20m" }`. It is given no step and no gate of them, also no gate that a role lists by its name, until their work has been ready for that long and no machine took it. An empty table, a workflow that is not there and a workflow without a time are refused. See "Which machine a step goes to". Releases up to 2.3.326 cannot read this key and refuse the file, see "Which machine a step goes to". |
 | `machines.NAME.dynamic` | Without effect, with any value: `max_stories` has taken its place. `satelle check` names it as a key to take out. |
 
 ```toml
@@ -1092,19 +1092,19 @@ that are there for stories are filled before the one that you sit at.
 - The `answer` of a gate with `ask` is looked for on the prime where it can be, whatever its type.
 
 What a machine can run comes before all of this. A role is a list of workflows, and a machine that has the role gets the
-work of these workflows, with all their steps and gates. The factory lists its roles once, in one file of
-`.satelle/workflows`:
+work of these workflows, with all their steps and gates, but for a gate that a role lists by its name. The factory lists
+its roles once, in one file of `.satelle/workflows`:
 
 ```toml
 [can_run.roles]
 orchestrator = ["request"]
 builder = ["delivery", "infra"]
-tester = ["measure", "infra"]
+tester = ["measure", "infra", { gate = "unit" }]
 ```
 
 | Key | What it says |
 |---|---|
-| `can_run.roles` | A table that gives each role of the factory the list of its workflows. A role is one word without a comma. Satelle knows only `orchestrator`, the one that hands out the work. All others are names that the factory chooses. An empty list is a role without workflows. Needed in the table `can_run`. |
+| `can_run.roles` | A table that gives each role of the factory the list of its workflows, and of single gates, each written `{ gate = "NAME" }`. A text is always a workflow and a table always a gate, also when both have the same name. A role is one word without a comma. Satelle knows only `orchestrator`, the one that hands out the work. All others are names that the factory chooses. An empty list is a role without workflows. Needed in the table `can_run`. |
 
 In `machines.toml`:
 
@@ -1113,8 +1113,20 @@ In `machines.toml`:
 can_run = ["tester"]
 ```
 
-Here `nut.lan` gets the work of the workflows `measure` and `infra` and nothing else.
+Here `nut.lan` gets the work of the workflows `measure` and `infra`, the gate `unit` of every workflow, and nothing else.
 
+- A gate that a role lists goes only to a machine that has a role which lists it, or that has no roles. This holds in every
+  workflow that uses the gate. A machine whose roles list only the workflow does not get it: here a machine with the role
+  `builder` does the steps and the other gates of `delivery`, and `unit` waits for a machine with `tester`.
+  - A machine whose roles list only gates gets these gates, no step and no other gate. A schedule with `on = "machine"` gives
+    it no task.
+  - A gate that no role lists goes where its workflow goes.
+  - Every workflow still has to be in a role as a whole.
+  - The task of a schedule with `on = "machine"` stays on its machine with all its gates. So give a machine that runs such a
+    task also a role for each listed gate of that workflow, or the task waits at the gate.
+  - A gate in `before_push` runs where its step runs, and the gate of `look` on the prime, so neither can be listed.
+  - Releases up to 2.3.368 cannot read a list with a gate and refuse the file. The first one that can is the first whose
+    `satelle help` says at `check` that a role can also list a gate. Set it only when every machine and the server run it.
 - Several roles can list the same workflow, as with `infra` here. Then each machine with one of them can do its work.
 - A machine can have several roles, as in `can_run = ["builder", "tester"]`. It gets the work of the workflows of all of
   them.
@@ -1130,7 +1142,8 @@ Here `nut.lan` gets the work of the workflows `measure` and `infra` and nothing 
 - Only the prime does the work of a step with `prime`, the gate of `look`, the work of an item with no repository, and the
   command that applies the substrate. It does these whatever its roles are, also when it names a role that is not in the
   list, and also when `satelle worker --start` started it. For an item with no repository such a machine needs a factory
-  with a git remote. The gates of a step with `prime` go where their workflow goes.
+  with a git remote. The gates of a step with `prime` go where their workflow goes, or where a role
+  lists them.
 - A step with `prime = true` can name with `prime_offers` what the prime has to offer for it, in the words of "What one story
   needs of a machine". A machine without the words can still become prime and stay it.
   - While the prime does not offer all of the words, neither the work of the step nor a gate of its `needs` starts on any
@@ -1145,22 +1158,24 @@ Here `nut.lan` gets the work of the workflows `measure` and `infra` and nothing 
     knows it.
 - A schedule with `on = "machine"` gives a task only to a machine that has a role with its workflow. The task of one with
   `on = "factory"` goes, step by step, to machines that have a role with its workflow.
-- `satelle check` fails for a role that lists a workflow that is not there, for a workflow that no role lists, and for a
-  role of a machine that is not in the table. It passes for a role that no machine has yet, because a machine can say its
+- `satelle check` fails for a role that lists a workflow or a gate that is not there, for a workflow that no role lists as a
+  whole, for a listed gate that is in `before_push` or is the gate of `look`, and for a role of a machine that is not in the
+  table. It passes for a role that no machine has yet, because a machine can say its
   roles at its start.
 - A worker whose `SATELLE_CAN_RUN` names a role that is not in the table gets no work but what only the prime may do, while
   it is prime. `satelle status` says which role it is.
 - `satelle status` says what each machine can run. Work that no machine there can run waits, and it names the roles that have
-  its workflow: `waits for a machine that can run builder or tester`. A schedule with `on = "machine"` says the same in
-  place of its next run.
+  its workflow, or for a listed gate the roles that list the gate: `waits for a machine that can run
+  builder or tester`. A schedule with `on = "machine"` says the same in place of its next run.
 - Releases up to 2.3.290 cannot read roles that list workflows and refuse the file. The first one that can is the first
   whose `satelle help` says at `check` that each workflow has to be in a role. Set them only when every machine and the
   server run it. Which version a server runs is in its `/healthz`, see [HOSTING.md](HOSTING.md).
 - `machines.NAME.leaves` in `machines.toml` lets a machine leave a workflow to other machines for a time, as in
   `leaves = { release = "20m" }`. So a machine that is made for that work, and started only when it waits, gets it. A
   machine that can run the workflow, does not leave it and has a free place gets the work at once.
-  - Until the time has passed, the machine that leaves the workflow is given no step and no gate of its items, and does not
-    look for the `answer` of a gate with `ask`. After it the machine takes the work as it would without the key.
+  - Until the time has passed, the machine that leaves the workflow is given no step and no gate of its items, also no gate
+    that its roles list, and does not look for the `answer` of a gate with `ask`. After it the machine takes the
+    work as it would without the key.
   - The time counts for each item, while work of it is ready and no machine works on it. It begins anew each time after a
     machine has worked on the item, and after the item was on hold or waited for something else.
   - Once a machine that leaves the workflow has begun on an item after the time, the later steps and gates of that item do
@@ -1177,8 +1192,9 @@ Here `nut.lan` gets the work of the workflows `measure` and `infra` and nothing 
 - Among machines of one type, a gate goes first to the machine that holds its item, unless it is marked to run apart. For a
   gate with `review`, a machine where its agent itself works goes before that.
   `needs`, a gate with `room` and both scripts of a gate with `ask` are gates like any other.
-- The `answer` of a gate with `ask` needs a machine that can run its workflow at each look. A person can take days to
-  answer, so list such a workflow in a role that a machine which is always there has.
+- The `answer` of a gate with `ask` needs a machine that can run its workflow, or that has a role which lists the gate where
+  one does, at each look. A person can take days to answer, so list such a workflow or gate in a role that a machine which is
+  always there has.
 - **A token that only reads** is not enough. The machine check tries a push to the git remote of each repository, and a
   machine that may not push gets no step and no gate. A new token is noticed within 10 minutes, and within one while the
   check fails. A push that is refused only for what a commit holds, such as a file under `.github/workflows`, does not
@@ -1274,8 +1290,8 @@ which takes its place. A factory with that form changes in this order:
    [Which machine a step goes to](#which-machine-a-step-goes-to), to the last before this one.
 2. Write each role with its workflows in `can_run.roles`, so that every workflow is in at least one.
 3. Take out `can_run.default` and each `role` of a step and a gate.
-4. A gate that had a role of its own now runs where its workflow runs. So every machine with a role must be able to do all
-   steps and gates of the workflows of that role.
+4. A gate that had a role of its own now runs where its workflow runs, unless a role lists it as `{ gate = "NAME" }`. So
+   every machine with a role must be able to do all steps and gates of the workflows of that role, but for the listed gates.
 5. Keep the names of the roles that machines have in `machines.toml` or say at their start, or change these too. A machine
    that names a role which is not in the table gets only what the prime alone may do, while it is prime.
 6. Before a workflow goes away, let its stories end. No role lists it then, so only a machine without roles does their work.

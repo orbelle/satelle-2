@@ -96,6 +96,44 @@ func TestAMachineGetsTheWorkOfTheWorkflowsOfItsRoles(t *testing.T) {
 	w.goes("a step beside a machine that names a role in a factory without a table", workOf("sto_1", "small")["a step"], "host 1", "")
 }
 
+const gatesOfSmall = "[gates.seen]\ncommand = \"small\"\n[gates.asked]\nask = \"small\"\nanswer = \"small\"\n" + onlyRule
+
+func TestAGateThatARoleListsGoesOnlyToAMachineWithThatRole(t *testing.T) {
+	t.Parallel()
+	w := newSmall(t)
+	lists := func(gates string) {
+		t.Helper()
+		w.put(map[string]string{"workflows/small.toml": strings.Replace(oneStep, "pass", "gates = [\"seen\", \"asked\"]\npass", 1),
+			"workflows/rules.toml": "[can_run.roles]\norchestrator = []\nworker = [\"small\"]\ntester = [" + gates + "]\n" + gatesOfSmall,
+			machinesFile:           "max_stories = 9\n[machines.nut]\ncan_run = [\"orchestrator\"]\n[machines.attic]\ncan_run = [\"worker\"]\n[machines.barn]\ncan_run = [\"tester\"]\n"})
+	}
+	lists("{ gate = \"seen\" }")
+	must(t, w.Book.Create("sto_1", engine.Created{Title: "one", Repository: "child"}, ann))
+	work := workOf("sto_1", "small")
+	free := offer{Items: 9}
+
+	w.joinedBy(map[string]offer{"attic": free, "barn": free})
+	w.goes("beside both the step", work["a step"], "host 2", "")
+	w.goes("beside both the gate that no role lists", work["a look for an answer"], "host 2", "")
+	w.goes("beside both the listed gate", work["a gate"], "host 3", "")
+	w.joinedBy(map[string]offer{"attic": free})
+	w.goes("beside a machine for the workflow the listed gate", work["a gate"], "", "m2: it can run worker, and gate seen is for tester")
+	w.joinedBy(map[string]offer{"barn": free})
+	w.goes("beside a machine for the gate that gate", work["a gate"], "host 2", "")
+	w.goes("beside a machine for the gate the step", work["a step"], "", "m2: it can run tester, and workflow small is for worker")
+	w.goes("beside a machine for the gate another gate", work["a look for an answer"], "", "m2: it can run tester, and workflow small is for worker")
+	w.joinedBy(map[string]offer{"box": free})
+	for what, a := range work {
+		w.goes("beside a machine without roles "+what, a, "host 2", "")
+	}
+
+	lists("{ gate = \"seen\" }, { gate = \"asked\" }")
+	w.joinedBy(map[string]offer{"attic": free})
+	w.goes("beside a machine for the workflow the look for an answer of a listed gate", work["a look for an answer"], "", "m2: it can run worker, and gate asked is for tester")
+	w.joinedBy(map[string]offer{"attic": free, "barn": free})
+	w.goes("beside both the look for an answer of a listed gate", work["a look for an answer"], "host 3", "")
+}
+
 func TestThePrimeDoesWhatOnlyItMayDoWhateverItsRolesAre(t *testing.T) {
 	t.Parallel()
 	const unlisted = "SATELLE_CAN_RUN names role smth"

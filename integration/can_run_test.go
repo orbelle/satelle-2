@@ -34,8 +34,9 @@ func TestAFactoryKeepsAContainerForItsTests(t *testing.T) {
 		"machines.toml":          "",
 		"workflows/small.toml":   flow,
 		"workflows/measure.toml": strings.Replace(flow, "\"small\"", "\"measure\"", 1),
-		"workflows/rules.toml": strings.Replace(rules, "[[workflows.rule]]", "[[workflows.rule]]\ncategory = \"measure\"\nworkflow = \"measure\"\n[[workflows.rule]]", 1) +
-			"[can_run.roles]\norchestrator = []\nworker = [\"small\"]\ntester = [\"measure\"]\n",
+		"workflows/proven.toml":  strings.Replace(strings.Replace(flow, "\"small\"", "\"proven\"", 1), "[\"neat\"]", "[[\"neat\"], [\"tested\"]]", 1),
+		"workflows/rules.toml": strings.Replace(rules, "[[workflows.rule]]", "[[workflows.rule]]\ncategory = \"measure\"\nworkflow = \"measure\"\n[[workflows.rule]]\ncategory = \"proven\"\nworkflow = \"proven\"\n[[workflows.rule]]", 1) +
+			"[gates.tested]\ncommand = \"look\"\n[can_run.roles]\norchestrator = []\nworker = [\"small\", \"proven\"]\ntester = [\"measure\", { gate = \"tested\" }]\n",
 	})
 	person.login()
 	person.ok("join", "--as", "lead", "--no-service")
@@ -65,6 +66,11 @@ func TestAFactoryKeepsAContainerForItsTests(t *testing.T) {
 	w.await("the story to measure ends", func() bool { return leads.ended(id) })
 	if did := leads.doers(id); !slices.Equal(did, both(tests)) {
 		t.Errorf("these were started: %q, and not %q", did, both(tests))
+	}
+	proven := client.raises(map[string]any{"key": "three", "title": "three", "text": "Prove it\nmake three made | changed", "category": "proven", "repository": "trial"})
+	w.await("the story with a gate for tests ends", func() bool { return leads.ended(proven) })
+	if did, want := leads.doers(proven), append(both(leads), "first tested on "+tests.worker()); !slices.Equal(did, want) {
+		t.Errorf("of the story with a gate for tests these were started: %q, and not %q", did, want)
 	}
 	w.await("the views of the machines say what each can run", func() bool {
 		return strings.Contains(w.opened("machines", leads.shownAs()), "Role orchestrator, worker, from its start") &&
