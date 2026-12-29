@@ -115,6 +115,9 @@ func (l *wire) carry(w http.ResponseWriter, r *http.Request, cut *cutting, on ht
 			case <-r.Context().Done():
 				return
 			case text = <-l.texts:
+				if text == "" {
+					return
+				}
 			case <-silent.C:
 				text = ":\n\n"
 			}
@@ -129,6 +132,15 @@ func (m *member) notifies(n int) {
 	case <-time.After(10 * time.Second):
 		m.t.Fatal("no connection for notices takes a notice")
 	}
+}
+
+func (m *member) readsToTheEnd() {
+	m.t.Helper()
+	m.wire.mu.Lock()
+	m.wire.way = broken
+	m.wire.mu.Unlock()
+	m.notifies(0)
+	m.hearsNothing()
 }
 
 func (m *member) listens() {
@@ -287,8 +299,7 @@ func TestNoticesDuringACallLeadToOneCallAfterIt(t *testing.T) {
 	m.until("a call is under way", func() bool { return !held.Load() })
 	<-calls
 	m.notifies(5)
-	m.wire.goes(broken)
-	m.hearsNothing()
+	m.readsToTheEnd()
 	close(release)
 	select {
 	case <-calls:
