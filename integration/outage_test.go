@@ -1,6 +1,7 @@
 package integration
 
 import (
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
@@ -26,7 +27,35 @@ func TestTheServerIsAwayAndComesBackAndNoWorkIsLost(t *testing.T) {
 	for _, s := range w.services {
 		s.start()
 	}
-	w.await("every story ends", func() bool { return prime.ended(ids...) })
-	w.await("every event is sent", func() bool { return prime.status().Joined.Unsent == 0 && other.status().Joined.Unsent == 0 })
+	end := func(when string) {
+		t.Helper()
+		w.await("every story ends "+when, func() bool { return prime.ended(ids...) })
+		w.await("every event is sent "+when, func() bool { return prime.status().Joined.Unsent == 0 && other.status().Joined.Unsent == 0 })
+	}
+	end("once both services are back")
+
+	pages, hub := w.services[0], w.services[1]
+	pages.kill()
+	without := []string{prime.raise("without the pages", "Do it\nmake one-more made | changed"), prime.raise("still without the pages", "Do it\nmake another made | changed")}
+	ids = append(ids, without...)
+	end("while only the pages are away")
+	pages.start()
+	const listed = "/f/trial/stories?ended=1"
+	lists := func(page string) bool {
+		return !slices.ContainsFunc(without, func(id string) bool { return !strings.Contains(page, id) })
+	}
+	w.await("the pages show what ended while they were away", func() bool { return lists(w.open(listed)) })
+
+	healthy := w.open("/healthz")
+	hub.kill()
+	for _, path := range []string{"/f/trial/", "/f/trial/machines", listed, "/healthz"} {
+		got := w.browser.Open(w.server + path)
+		if got.Status != http.StatusOK || path == listed && !lists(got.Body) || path == "/healthz" && got.Body != healthy {
+			t.Errorf("while the hub is away %s is answered %d:\n%s", path, got.Status, got.Body)
+		}
+	}
+	hub.start()
+	ids = append(ids, prime.raise("after the hub", "Do it\nmake last made | changed"))
+	end("once the hub is back")
 	w.endedOnce(prime.log(), ids...)
 }

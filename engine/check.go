@@ -230,6 +230,14 @@ func (c *checker) step(at string, w Workflow, name string, s Step) {
 	if s.Prime && s.Agent == "" && s.Command == "" {
 		c.faults.add("%s: it has prime, and only the work of an agent or a command is given to a machine", at)
 	}
+	if s.PrimeOffers != nil && !s.Prime {
+		c.faults.add("%s: it has prime_offers, and only a step with prime = true waits for what the prime offers", at)
+	}
+	for _, word := range s.PrimeOffers {
+		if c.set.Offers == nil || c.set.Offers.Scripts[word] == "" {
+			c.faults.add("%s: prime_offers names %q, and offers.scripts names no script for it", at, word)
+		}
+	}
 	if s.NoPlace && s.Command == "" {
 		why := ""
 		if s.Agent != "" {

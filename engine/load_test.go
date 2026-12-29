@@ -605,6 +605,41 @@ func TestAC5PrimeIsOnlyForTheWorkOfAStep(t *testing.T) {
 	}
 }
 
+func TestAStepOfThePrimeNamesOnlyWordsThatHaveAScript(t *testing.T) {
+	const table = "[offers]\ntag = \"needs\"\n\n[offers.scripts]\nkiln = \"has-kiln\"\n\n[depends]"
+	for _, c := range []struct{ step, keys, table, want string }{
+		{"pr", "prime = true\nprime_offers = [\"kiln\"]", table, ""},
+		{"code", "prime = true\nprime_offers = [\"kiln\"]", table, ""},
+		{"pr", "prime_offers = [\"kiln\"]", table, "it has prime_offers, and only a step with prime = true waits for what the prime offers"},
+		{"pr", "prime = true\nprime_offers = [\"kiln\", \"klin\"]", table, "prime_offers names \"klin\", and offers.scripts names no script for it"},
+		{"pr", "prime = true\nprime_offers = [\"kiln\"]", "[depends]", "prime_offers names \"kiln\", and offers.scripts names no script for it"},
+	} {
+		at := "[steps." + c.step + "]"
+		dir := edited(t, "delivery.toml", at, at+"\n"+c.keys)
+		text, err := os.ReadFile(filepath.Join(dir, "factory.toml"))
+		if err == nil {
+			err = os.WriteFile(filepath.Join(dir, "factory.toml"), []byte(strings.Replace(string(text), "[depends]", c.table, 1)), 0o644)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		set := loaded(t, dir)
+		if words := set.Workflows["delivery"].Steps[c.step].PrimeOffers; len(words) == 0 || words[0] != "kiln" {
+			t.Errorf("%s: the key is read as %q", c.step, words)
+		}
+		got, want := "", c.want
+		if _, err := Check(set); err != nil {
+			got = err.Error()
+		}
+		if want != "" {
+			want = "workflow delivery, step " + c.step + ": " + want
+		}
+		if got != want {
+			t.Errorf("%s with %q: %q, want %q", c.step, c.keys, got, want)
+		}
+	}
+}
+
 func TestOnlyAGateThatIsGivenToAMachineCanBeMarkedToRunApart(t *testing.T) {
 	for gate, want := range map[string]string{
 		"vet":          "",

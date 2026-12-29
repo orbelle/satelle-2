@@ -274,6 +274,7 @@ func TestEachKindOfTroubleSaysWhatIsWrongAndWhatMendsIt(t *testing.T) {
 		"a tool that one lacks":        {trouble: engine.Trouble{Key: "lacks-tool quill", Machines: one}, wrong: "tool quill is missing on m2.", mends: "It is mended once m2 has it."},
 		"a tool that several lack":     {trouble: engine.Trouble{Key: "lacks-tool quill", Machines: both}, wrong: "tool quill is missing on m1, m2.", mends: "It is mended once each of these machines has it."},
 		"a tool that is nowhere":       {trouble: engine.Trouble{Key: "lacks-tool quill"}, wrong: "No machine has tool quill.", mends: "It is mended once a machine has it."},
+		"a word of the prime":          {trouble: engine.Trouble{Key: "lacks-the word kiln on the prime"}, wrong: "The prime does not offer the word kiln.", mends: "It is mended once the prime offers it."},
 		"no answer":                    {trouble: engine.Trouble{Key: "away-2", Title: "nut: no answer", Reason: "off", Machines: one}, wrong: "nut takes no work.", mends: "It is mended once it is on and its serve runs and reaches the server."},
 		"no serve":                     {trouble: engine.Trouble{Key: "away-2", Title: "nut: not serving", Reason: "off", Machines: one}, wrong: "nut takes no work.", mends: "It is mended once its serve runs."},
 		"it cannot work":               {trouble: engine.Trouble{Key: "away-2", Title: "nut: cannot work", Reason: "the commit is away", Machines: one}, wrong: "nut takes no work.", mends: "It is mended once the reason below is put right."},

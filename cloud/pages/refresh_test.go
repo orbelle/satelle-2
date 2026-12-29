@@ -13,6 +13,7 @@ import (
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/internal/browsertest"
+	"github.com/orbelle/satelle/v2/ledger"
 	"github.com/orbelle/satelle/v2/web/assets"
 )
 
@@ -665,6 +666,91 @@ func TestThePageRestsWhileNobodyIsAtIt(t *testing.T) {
 	d.is("AC6: a press ends the pause", usual)
 	if got := d.requests(); got != "page" {
 		t.Errorf("AC6: a press while the page rests asks for %q", got)
+	}
+}
+
+const unread = 6500
+
+func unreadWorld(t *testing.T) (w *world, trouble uint64) {
+	t.Helper()
+	w = swept(t)
+	w.create("sto_1", engine.Created{Title: "Ode"})
+	trouble, err := w.book.Raise(engine.Raising{Kind: engine.KindBlocker, Item: "sto_1", Wrong: "The shop is closed", Mends: "another shop"}, 0, keeper)
+	w.must(err)
+	events := w.source.events["fac_1"]
+	for len(events) < unread {
+		events = ledger.Append(events, events[len(events)-1])
+	}
+	w.source.events["fac_1"] = events
+	return w, trouble
+}
+
+func (w *world) round() {
+	w.t.Helper()
+	_, err := w.source.held.pages.Round(w.t.Context(), w.source, false)
+	w.must(err)
+}
+
+func (w *world) makes() {
+	w.t.Helper()
+	for made := false; !made; {
+		w.must(w.source.settled(w.t.Context()))
+		w.source.held.mu.Lock()
+		err := w.source.held.conn.QueryRow(w.t.Context(), "SELECT made FROM cloud.states WHERE factory = $1", w.source.held.of["fac_1"]).Scan(&made)
+		w.source.held.mu.Unlock()
+		w.must(err)
+	}
+}
+
+func readSoFar(n int) string {
+	return fmt.Sprintf("document.querySelector('#main')?.innerText.includes('So far %d of the %d events')", n, unread)
+}
+
+func TestThePageOfAFactoryThatIsReadCountsUpUntilThePageComes(t *testing.T) {
+	t.Parallel()
+	w, trouble := unreadWorld(t)
+	const task, dust = tasks + "/workflow-sweeping", "document.querySelector('#schedule-dust')"
+	waits := []struct {
+		asked, comes, shows string
+		*desk
+	}{
+		{asked: listed, comes: listed, shows: "document.querySelector('#s-sto_1')"},
+		{asked: plants + "/schedule-dust", comes: task, shows: dust},
+		{asked: home + "schedules/schedule-dust", comes: task, shows: dust},
+		{asked: workflows + "/workflow-sweeping", comes: task, shows: dust},
+		{asked: fmt.Sprintf("%s?q=%d", listed, trouble), comes: fmt.Sprintf("%s/%d", needs, trouble), shows: "document.querySelector('#main').innerText.includes('The shop is closed')"},
+		{asked: listed + "?q=99999", comes: listed, shows: "document.querySelector('.list .empty')"},
+	}
+	for i := range waits {
+		waits[i].desk = w.desk(waits[i].asked)
+		waits[i].is(waits[i].asked+" at first", readSoFar(0))
+	}
+	w.round()
+	w.restart()
+	for _, d := range waits {
+		d.tick(10 * time.Second)
+		d.is(d.asked+" after a part was read", readSoFar(500))
+		if got := strings.Count(d.tick(2*time.Minute), "changes"); got != 12 {
+			t.Errorf("%s: in two minutes without use the page asks %d times, and not 12", d.asked, got)
+		}
+	}
+	w.round()
+	w.restart()
+	for _, d := range waits {
+		d.tick(10 * time.Second)
+		d.is(d.asked+" after another part was read", readSoFar(1000))
+	}
+	w.makes()
+	w.restart()
+	for _, d := range waits {
+		d.Run("void tick(10000)", nil)
+		d.Wait(fmt.Sprintf("location.pathname === %q && !document.querySelector('[data-reading]') && %s", d.comes, d.shows))
+		d.is(d.asked+" once the page has come", "!document.body.innerText.includes('signed out')")
+	}
+	list := waits[0]
+	list.requests()
+	if got := list.tick(10 * time.Minute); got != "" {
+		t.Errorf("once the page has come and nobody uses it, it asks for %q", got)
 	}
 }
 

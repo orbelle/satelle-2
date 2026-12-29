@@ -53,6 +53,7 @@ type kept struct {
 	epics   []epic
 	aimed   []epic
 	hosts   []cloud.Host
+	far     underway
 	gone    []string
 	due     []engine.Action
 	waits   map[string]string
@@ -81,6 +82,7 @@ type wrote struct {
 
 type lag struct {
 	event uint64
+	stuck uint64
 	why   string
 }
 
@@ -142,7 +144,23 @@ func (k *kept) mended(err error) error {
 		return err
 	}
 	k.closes()
-	return cmp.Or(o.MakeAgain(), errReading)
+	if o.Layout != nil {
+		return k.far
+	}
+	return cmp.Or(o.MakeAgain(), error(underway{All: o.Head}))
+}
+
+type underway struct{ Read, All uint64 }
+
+func (underway) Error() string { return errReading.Error() }
+
+func (underway) Unwrap() error { return errReading }
+
+func left(o *store.State) uint64 {
+	if o.Remake {
+		return o.Head
+	}
+	return o.Head - o.Sequence
 }
 
 func (k *kept) Read(after uint64) ([]ledger.Event, error) {
@@ -165,10 +183,7 @@ func (h *Pages) refresh(ctx context.Context, k *kept) error {
 		if err != nil {
 			return err
 		}
-		behind := o.Head - o.Sequence
-		if o.Remake {
-			behind = o.Head
-		}
+		behind := left(o)
 		if !h.late(o) || behind >= far || most < int(min(begins, behind)) || !time.Now().Before(until) {
 			k.origin = o
 			break
@@ -186,17 +201,25 @@ func (h *Pages) refresh(ctx context.Context, k *kept) error {
 			most = min(batch, int(time.Duration(n)*time.Until(until)/(2*took)))
 		}
 	}
-	o := k.origin
+	o, own := k.origin, k.origin
+	far := underway{Read: o.Head - left(o), All: o.Head}
 	if !o.Made || o.Remake {
-		return errReading
+		former, err := o.Former()
+		if err != nil {
+			return err
+		}
+		if former == nil {
+			return far
+		}
+		o = former
 	}
 	hosts, reader, id, name := k.hosts, k.reader, k.id, k.name
 	*k = *newKept(id, name)
-	k.origin, k.hosts, k.reader = o, hosts, reader
+	k.origin, k.far, k.hosts, k.reader = o, far, hosts, reader
 	if o.Sequence < o.Head {
 		k.behind = &lag{event: o.Sequence + 1}
-		if h.stays(o) {
-			k.behind.why = o.Fault
+		if h.stays(own) {
+			k.behind.stuck, k.behind.why = own.Stopped, own.Fault
 		}
 	}
 	if err := k.opens(o, o.Held); err != nil {
@@ -389,7 +412,7 @@ func (k *kept) strayed(e ledger.Event) {
 			return
 		}
 		s = &engine.Stray{}
-		k.fails(flat.Read(bodies[0], s))
+		k.fails(k.stock.Read(bodies[0], s))
 		k.wrote.strays[at] = s
 	}
 	rule(s)
@@ -826,7 +849,7 @@ func (k *kept) standing(now time.Time) (all [][]stay) {
 	}
 	for _, r := range k.recent(now) {
 		var one []stay
-		k.fails(flat.Read(r.Stays, &one))
+		k.fails(k.stock.Read(r.Stays, &one))
 		k.stays = append(k.stays, one)
 	}
 	return k.stays

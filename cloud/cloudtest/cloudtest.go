@@ -2,8 +2,9 @@ package cloudtest
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
-	_ "embed"
+	"embed"
 	"encoding/json"
 	"errors"
 	"io"
@@ -20,6 +21,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/blob"
 	"github.com/orbelle/satelle/v2/cloud/blobtest"
 	"github.com/orbelle/satelle/v2/cloud/githubtest"
 	"github.com/orbelle/satelle/v2/cloud/machine"
@@ -84,6 +86,12 @@ func Exec(t testing.TB, address string, statements ...string) {
 
 func Empty(t testing.TB) Database {
 	t.Helper()
+	pgtest.Shared(t).Place(t)
+	return empty(t)
+}
+
+func empty(t testing.TB) Database {
+	t.Helper()
 	server := pgtest.Shared(t)
 	name, err := server.Name()
 	must(t, err)
@@ -117,6 +125,21 @@ func Before(t testing.TB) Database {
 	return d
 }
 
+//go:embed *.sql.gz
+var states embed.FS
+
+func StateOf(t testing.TB, address, version string) {
+	t.Helper()
+	file, err := states.Open(version + ".sql.gz")
+	must(t, err)
+	defer file.Close()
+	unpacked, err := gzip.NewReader(file)
+	must(t, err)
+	statements, err := io.ReadAll(unpacked)
+	must(t, err)
+	Exec(t, address, string(statements))
+}
+
 func Hold(t testing.TB, address string, factory int64, events []ledger.Event) {
 	t.Helper()
 	conn := Connect(t, address)
@@ -131,7 +154,16 @@ func Hold(t testing.TB, address string, factory int64, events []ledger.Event) {
 
 func Migrated(t testing.TB) Database {
 	t.Helper()
-	d := Empty(t)
+	return migrated(t, Empty(t))
+}
+
+func Common(t testing.TB) Database {
+	t.Helper()
+	return migrated(t, empty(t))
+}
+
+func migrated(t testing.TB, d Database) Database {
+	t.Helper()
 	d.Open(t, Ann, log.New(io.Discard, "", 0)).Close()
 	return d
 }
@@ -141,7 +173,7 @@ func (d Database) Setup(owner Person) store.Setup {
 		Owner: store.Owner{Namespace: "stand-in", Email: owner.Email, Principal: owner.Principal}}
 }
 
-func (d Database) Open(t testing.TB, owner Person, log *log.Logger) *store.Server {
+func (d Database) Open(t testing.TB, owner Person, log cloud.Log) *store.Server {
 	t.Helper()
 	held, err := store.OpenServer(t.Context(), d.Setup(owner), nil, log)
 	must(t, err)
@@ -178,6 +210,7 @@ type Stage struct {
 
 	Form   string
 	Still  bool
+	Round  func() (more bool)
 	Settle func()
 	Stop   func()
 	Issuer *oidctest.Issuer
@@ -209,7 +242,11 @@ func (s *Stage) StartHub() *httptest.Server {
 	s.t.Helper()
 	held, err := store.OpenHub(s.t.Context(), s.Hub, nil)
 	must(s.t, err)
-	hub := httptest.NewServer(machine.New(s.service(cloud.HubName), held, nil))
+	var contents *blob.Store
+	if s.Store != nil {
+		contents = s.Store.Open(s.t)
+	}
+	hub := httptest.NewServer(machine.New(s.service(cloud.HubName), held, contents))
 	s.t.Cleanup(func() {
 		hub.Close()
 		held.Close()
@@ -250,14 +287,16 @@ func (s *Stage) StartServer(owner Person, hub string) *httptest.Server {
 	}
 	site := web.New(c, &oidc.RP{Issuer: s.Issuer.URL, ClientID: s.Issuer.ClientID, ClientSecret: s.Issuer.ClientSecret}, at, held, machine.New(at, hosts, c.Contents))
 	works.Go(func() { site.Run(running) })
+	s.Round = func() bool {
+		s.t.Helper()
+		more, err := site.Round(s.t.Context())
+		must(s.t, err)
+		return more
+	}
+	round := s.Round
 	s.Settle = func() {
 		s.t.Helper()
-		for {
-			more, err := site.Round(s.t.Context())
-			must(s.t, err)
-			if !more {
-				return
-			}
+		for round() {
 		}
 	}
 	server.Config.Handler = at.Report.Watch(site)

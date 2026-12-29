@@ -57,6 +57,7 @@ type session struct {
 	proposes bool
 	criteria []string
 	lacks    bool
+	misses   bool
 }
 
 type answer struct {
@@ -78,6 +79,10 @@ type answer struct {
 	rulings json.RawMessage
 	did     string
 	lacks   string
+
+	missed   *string
+	commands []string
+	dir      string
 }
 
 var adapters = map[string]adapter{"claude": claude, "grok": grok, "agy": agy}
@@ -97,6 +102,7 @@ func (a *answer) judged(raw json.RawMessage) {
 		Joins   json.RawMessage
 		Rulings json.RawMessage `json:"criteria"`
 		Lacks   string
+		Missed  *string
 	}
 	if json.Unmarshal(raw, &v) != nil {
 		return
@@ -106,7 +112,7 @@ func (a *answer) judged(raw json.RawMessage) {
 	}
 	if v.Verdict == "" && v.Answer != "" || slices.Contains([]engine.Verdict{engine.Passed, engine.Failed, engine.Cannot}, v.Verdict) {
 		a.verdict = v.Verdict
-		a.reason, a.lacks = v.Reason, v.Lacks
+		a.reason, a.lacks, a.missed = v.Reason, v.Lacks, v.Missed
 		a.word, a.because = v.Answer, v.Because
 		a.stories, a.joins, a.rulings = v.Stories, v.Joins, v.Rulings
 		a.branch = engine.Chosen{Name: strings.TrimSpace(v.Branch), Reason: strings.TrimSpace(v.Why)}
@@ -116,6 +122,8 @@ func (a *answer) judged(raw json.RawMessage) {
 const wordOf = "nothing when there was nothing to do, and the task then ends at this step"
 
 const lacksOf = "with the verdict cannot: what this machine lacks for the work, or left out; the work then goes to another machine"
+
+const missedOf = "with the verdict cannot, when the cause is that a command of the step was called by a wrong path or name, and was refused or not found: that call as it was written; otherwise empty. It is not something that the machine lacks"
 
 const becauseOf = "the ID of each story that made it so"
 
@@ -176,13 +184,20 @@ func (s session) schema() string {
 	if s.lacks {
 		schema = strings.Replace(schema, `"properties":{`, `"properties":{"lacks":{"type":"string","description":"`+lacksOf+`"},`, 1)
 	}
+	if s.misses {
+		schema = requiring(schema, "missed", `{"type":"string","description":"`+missedOf+`"}`)
+	}
 	if len(s.criteria) == 0 {
 		return schema
 	}
+	return requiring(schema, "criteria", s.criteriaSchema())
+}
+
+func requiring(schema, name, of string) string {
 	const required = `"required":[`
 	at := strings.LastIndex(schema, required) + len(required)
-	schema = schema[:at] + `"criteria",` + schema[at:]
-	return strings.Replace(schema, `"properties":{`, `"properties":{"criteria":`+s.criteriaSchema()+`,`, 1)
+	schema = schema[:at] + `"` + name + `",` + schema[at:]
+	return strings.Replace(schema, `"properties":{`, `"properties":{"`+name+`":`+of+`,`, 1)
 }
 
 func (s session) answerSchema() string {
@@ -219,6 +234,9 @@ func (s session) inWords() string {
 	words := s.answerWords()
 	if s.lacks {
 		words = strings.TrimSuffix(words, "\n") + `; the object can also hold "lacks", a string, ` + lacksOf + "\n"
+	}
+	if s.misses {
+		words = strings.TrimSuffix(words, "\n") + `; the object also holds "missed", a string, ` + missedOf + "\n"
 	}
 	if len(s.criteria) == 0 {
 		return words
@@ -331,10 +349,12 @@ func (s session) rules(edits []string, before, command string) (rules []string) 
 		}
 	}
 	for _, c := range s.commands {
-		rules = append(rules, command+"("+c+")", command+"("+c+" *)")
+		rules = append(rules, command+"("+calledAs(c)+")", command+"("+calledAs(c)+" *)")
 	}
 	return rules
 }
+
+func calledAs(script string) string { return "step-" + filepath.Base(script) }
 
 var recording sync.Mutex
 

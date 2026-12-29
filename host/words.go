@@ -18,6 +18,7 @@ const wordsFile = "words.json"
 type wordNeed struct {
 	need    string
 	items   []string
+	prime   bool
 	script  bool
 	offered bool
 	nowhere bool
@@ -29,6 +30,13 @@ type wordsWait struct {
 }
 
 func needOfWord(name string) string { return cloud.OfWord + name }
+
+func (n wordNeed) name() string {
+	if n.prime {
+		return n.need + cloud.OnPrime
+	}
+	return n.need
+}
 
 func isWord(need string) bool { return strings.HasPrefix(need, cloud.OfWord) }
 
@@ -57,14 +65,32 @@ func (f *Factory) wordsOf(a engine.Action) (needs []wordNeed) {
 		}
 	})
 	if len(needs) != 0 && f.staysOnPrime(a) {
-		return nil
+		needs = nil
+	}
+	if len(a.PrimeOffers) == 0 {
+		return needs
+	}
+	offers := f.offersInForce()
+	for _, word := range a.PrimeOffers {
+		needs = append(needs, wordNeed{need: needOfWord(word), items: []string{a.Item}, prime: true, script: offers != nil && offers.Scripts[word] != ""})
 	}
 	return needs
 }
 
+func (f *Factory) offersInForce() (offers *engine.Offers) {
+	f.Book.View(func(applied engine.Applied, _ engine.State) {
+		if set := applied.Sets[applied.Current]; set != nil {
+			offers = set.Offers
+		}
+	})
+	return offers
+}
+
 func (f *Factory) wordsNeeded(a engine.Action) (needs []string) {
 	for _, n := range f.wordsOf(a) {
-		needs = append(needs, n.need)
+		if !n.prime || a.Prime {
+			needs = append(needs, n.need)
+		}
 	}
 	return needs
 }
@@ -79,12 +105,7 @@ func (f *Factory) offersWord(ctx context.Context, c Config, script string) error
 }
 
 func (f *Factory) lookAtWords(ctx context.Context, c Config, look learner) {
-	var offers *engine.Offers
-	f.Book.View(func(applied engine.Applied, _ engine.State) {
-		if set := applied.Sets[applied.Current]; set != nil {
-			offers = set.Offers
-		}
-	})
+	offers := f.offersInForce()
 	if offers == nil {
 		return
 	}
@@ -98,13 +119,17 @@ func (f *Factory) unoffered(a engine.Action, own offer, serving bool) (w wordsWa
 		return w
 	}
 	var whys []string
+	surely := false
 	for i := range w.needs {
-		if why := f.offeredWhere(&w.needs[i], own, serving); w.needs[i].nowhere {
+		n := &w.needs[i]
+		if why := f.offeredWhere(n, own, serving); n.nowhere || n.prime && !n.offered {
 			whys = append(whys, why)
 		}
+		surely = surely || n.nowhere
 	}
-	if len(whys) != 0 {
-		w.why = nobody + strings.Join(whys, "; and ")
+	w.why = strings.Join(whys, "; and ")
+	if surely {
+		w.why = nobody + w.why
 	}
 	return w
 }
@@ -114,10 +139,13 @@ func (f *Factory) offeredWhere(n *wordNeed, own offer, serving bool) (why string
 	if len(n.items) > 1 {
 		needs = " need "
 	}
-	why = strings.Join(n.items, ", ") + needs + n.need
+	why = strings.Join(n.items, ", ") + needs + n.name()
 	if !n.script {
 		n.nowhere = true
 		return why + ", and offers.scripts names no script for it"
+	}
+	if n.prime {
+		return why + ": " + f.primeOffers(n, own)
 	}
 	var lacks []string
 	unsaid, many, hosts := false, f.role.many(), f.role.known()
@@ -143,6 +171,24 @@ func (f *Factory) offeredWhere(n *wordNeed, own offer, serving bool) (why string
 	return why + ": " + strings.Join(lacks, "; ")
 }
 
+func (f *Factory) primeOffers(n *wordNeed, own offer) (why string) {
+	o, name := own, here
+	if f.role.many() {
+		hosts := f.role.known()
+		prime, found := cloud.PrimeOf(hosts)
+		if !found {
+			return "no machine is the orchestrator now"
+		}
+		name = cloud.Short(prime.Worker(), hosts)
+		if !prime.This {
+			o, _ = offered(prime)
+		}
+	}
+	why, n.nowhere = o.hasNot([]string{n.need})
+	n.offered = why == ""
+	return name + ": " + why
+}
+
 func (f *Factory) wordsDue(due []engine.Action) []wordsWait {
 	own, all := f.able.offer(nil), make([]wordsWait, len(due))
 	for i, a := range due {
@@ -158,7 +204,7 @@ func (w wordsWait) missing(open []engine.Trouble, id string, add func(item, why 
 		why := w.why
 		if !n.nowhere {
 			i := slices.IndexFunc(open, func(t engine.Trouble) bool {
-				return t.Key == query.LackKey(n.need) && (slices.Contains(t.Items, id) || slices.ContainsFunc(n.items, func(item string) bool { return slices.Contains(t.Items, item) }))
+				return t.Key == query.LackKey(n.name()) && (slices.Contains(t.Items, id) || slices.ContainsFunc(n.items, func(item string) bool { return slices.Contains(t.Items, item) }))
 			})
 			if n.offered || i < 0 {
 				continue
@@ -166,10 +212,10 @@ func (w wordsWait) missing(open []engine.Trouble, id string, add func(item, why 
 			why = open[i].Reason
 		}
 		is = true
-		add(id, why, n.need)
+		add(id, why, n.name())
 		for _, item := range n.items {
 			if item != id {
-				add(item, why, n.need)
+				add(item, why, n.name())
 			}
 		}
 	}

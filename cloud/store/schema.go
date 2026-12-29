@@ -2,13 +2,16 @@ package store
 
 import (
 	"context"
+	"embed"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/staff"
 )
 
@@ -41,6 +44,10 @@ var dutyRights = append([]string{"accounts.id SELECT", "accounts.principal SELEC
 var outgoingRights = append([]string{"outgoing INSERT"}, dutyRights...)
 
 var keyRights = append([]string{"credentials.key SELECT", "keys.id SELECT", "keys.unconfirmed SELECT", "keys.used SELECT", "keys.used UPDATE"}, outgoingRights...)
+
+var copyRights = append([]string{"copies DELETE", "copies INSERT", "copies SELECT", "copies UPDATE", "copy_lines DELETE", "copy_lines INSERT", "copy_lines SELECT"}, keyRights...)
+
+var contentRights = append([]string{"detached.act SELECT", "detached.factory SELECT", "detached.n SELECT", "detached.sha256 SELECT"}, copyRights...)
 
 var Schema = Versions{{Lowest: 1, Rights: firstRights, Tables: `
 CREATE TABLE cloud.accounts (
@@ -654,26 +661,75 @@ CREATE INDEX hosts_heard ON cloud.hosts (factory, (rtrim(offer->>'session', 'Z')
 	WHERE removed IS NULL AND offer->>'session' ~ '^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,9})?Z$';
 `}, {Lowest: 2, Rights: keyRights, Tables: `
 ALTER TABLE cloud.hosts ADD COLUMN lost timestamptz NOT NULL DEFAULT 'epoch';
-`}}
+`}, {Lowest: 2, Rights: copyRights, Tables: `
+CREATE TABLE cloud.copies (
+	name text NOT NULL,
+	copy text NOT NULL,
+	heard timestamptz NOT NULL,
+	health jsonb NOT NULL,
+	figures text NOT NULL,
+	PRIMARY KEY (name, copy)
+);
+CREATE TABLE cloud.copy_lines (
+	name text NOT NULL,
+	copy text NOT NULL,
+	at timestamptz NOT NULL,
+	n bigint NOT NULL,
+	text text NOT NULL,
+	PRIMARY KEY (name, copy, at, n),
+	FOREIGN KEY (name, copy) REFERENCES cloud.copies ON DELETE CASCADE
+);
+`}, {Lowest: 2, Rights: contentRights}, {Lowest: 2, Rights: contentRights, Tables: `
+CREATE TABLE cloud.forms (
+	form text PRIMARY KEY,
+	layout text NOT NULL,
+	since timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+` + formsOf("1-8f9ac5e8370d7291", "1-07d280ffec38753e", "1-db212948e100c5cc", "1-682eebb1f98dd3bd")}}
+
+//go:embed forms/*.json
+var forms embed.FS
+
+func formsOf(names ...string) string {
+	var all strings.Builder
+	for _, name := range names {
+		layout, err := forms.ReadFile("forms/" + name + ".json")
+		if err != nil {
+			panic(err)
+		}
+		all.WriteString("INSERT INTO cloud.forms (form, layout) VALUES ('" + name + "', '" + strings.ReplaceAll(string(layout), "'", "''") + "');\n")
+	}
+	return all.String()
+}
 
 type plain string
 
 func (p plain) Error() string { return string(p) }
 
+type caused struct {
+	plain
+	by error
+}
+
+func (c caused) Unwrap() error { return c.by }
+
 func cause(err error) error {
 	var refused *pgconn.PgError
 	var said plain
+	var own cloud.Own
 	switch {
 	case errors.As(err, &refused) && refused.Code[:2] == "28":
-		return plain("the database refuses the login (SQLSTATE " + refused.Code + ")")
+		return caused{plain("the database refuses the login (SQLSTATE " + refused.Code + ")"), err}
 	case errors.As(err, &refused):
-		return plain(refused.Message + " (SQLSTATE " + refused.Code + ")")
+		return caused{plain(refused.Message + " (SQLSTATE " + refused.Code + ")"), err}
 	case errors.As(err, &said):
 		return said
+	case errors.As(err, &own):
+		return own
 	case errors.Is(err, context.DeadlineExceeded):
-		return plain("the database took too long")
+		return caused{"the database took too long", err}
 	}
-	return plain("the database does not answer")
+	return caused{"the database does not answer", err}
 }
 
 func connect(ctx context.Context, address string, tracer pgx.QueryTracer, set ...func(*pgxpool.Config)) (*pgxpool.Pool, error) {
@@ -690,10 +746,10 @@ func connect(ctx context.Context, address string, tracer pgx.QueryTracer, set ..
 
 func (v Versions) fits(at, lowest int) error {
 	if at < len(v) {
-		return plain(fmt.Sprintf("the schema cloud is at version %d, and this program needs %d, which satelle-server makes when it starts", at, len(v)))
+		return cloud.Own(fmt.Sprintf("the schema cloud is at version %d, and this program needs %d, which satelle-server makes when it starts", at, len(v)))
 	}
 	if lowest > len(v) {
-		return plain(fmt.Sprintf("the schema cloud is at version %d, which needs a program of version %d or later, and this program is of version %d", at, lowest, len(v)))
+		return cloud.Own(fmt.Sprintf("the schema cloud is at version %d, which needs a program of version %d or later, and this program is of version %d", at, lowest, len(v)))
 	}
 	return nil
 }

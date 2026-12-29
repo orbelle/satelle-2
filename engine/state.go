@@ -416,6 +416,7 @@ type Outcome struct {
 	Backlog  *Backlog `json:",omitempty"`
 	Answer   string   `json:",omitempty"`
 	Again    bool     `json:",omitempty"`
+	Missed   bool     `json:",omitempty"`
 	Stood    *Stood   `json:",omitempty"`
 }
 
@@ -574,7 +575,8 @@ type Report struct {
 
 	Barred bool `json:"-"`
 
-	Lacks string `json:",omitempty"`
+	Lacks  string `json:",omitempty"`
+	Missed string `json:",omitempty"`
 
 	Now  *Revision `json:"-"`
 	Lost string    `json:"-"`
@@ -650,6 +652,7 @@ type folder struct {
 	called  map[string]*Item
 	at      time.Time
 	shelf   Shelf
+	read    func(data []byte, into any) error
 	small   map[string]bool
 	shades  map[string]bool
 	stock   Stock
@@ -1133,6 +1136,7 @@ func (f *folder) fold(e ledger.Event) error {
 			it.settlesAnswer(it.ID+" ended", at)
 		case OpAdopted:
 			f.leave(it, at)
+			f.leavesPark(it, at)
 			if v.To != v.Step {
 				it.settlesAnswer(it.ID+" was adopted at "+v.To, at)
 			}
@@ -1140,6 +1144,8 @@ func (f *folder) fold(e ledger.Event) error {
 			it.Version = v.Onto
 			delete(it.Failures, v.Step)
 			delete(it.Failures, v.To)
+			delete(it.Failures, it.Prior)
+			it.Prior = ""
 			for _, had := range []**Replied{&it.Replied, &it.Refused} {
 				if r := *had; r != nil && r.Step == v.Step {
 					*had = r.at(v.To)
@@ -1528,7 +1534,7 @@ func (f *folder) finished(it *Item, e ledger.Event, at time.Time, v Result) {
 		it.Authors = nil
 	}
 	it.takes(v, at)
-	it.Work = &Outcome{Verdict: v.Verdict, Reason: v.Reason, Revision: it.Revision, Version: it.Version, Seq: open.seq}
+	it.Work = &Outcome{Verdict: v.Verdict, Reason: v.Reason, Revision: it.Revision, Version: it.Version, Seq: open.seq, Missed: v.Missed != ""}
 	if v.Verdict == Passed && slices.Contains(open.Words, v.Answer) {
 		it.Work.Answer = v.Answer
 	}

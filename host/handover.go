@@ -333,6 +333,9 @@ type spoken struct {
 	Joins    json.RawMessage   `json:",omitempty"`
 	Rulings  json.RawMessage   `json:",omitempty"`
 	Lacks    string            `json:",omitempty"`
+	Missed   *string           `json:",omitempty"`
+	Commands []string          `json:",omitempty"`
+	Dir      string            `json:",omitempty"`
 }
 
 type process struct {
@@ -369,8 +372,13 @@ func (c *child) recorded(f *Factory, l *loans) (p *process, err error) {
 	doing := c.doing
 	p.Activity = &doing
 	p.Agent, p.Output = &c.agent, filepath.Join(f.sessionDir(c.session), "output.log")
+	missed := a.missed
+	if missed != nil {
+		said := veil(*missed)
+		missed = &said
+	}
 	p.Said = &spoken{a.verdict, veil(a.reason), a.session, a.refused, veil(a.fault), calls, a.limited, a.until, veil(c.last), veil(a.word), veiled(a.because), veil(a.ran), engine.Chosen{Name: veil(a.branch.Name), Reason: veil(a.branch.Reason)}, json.RawMessage(veil(string(a.action))),
-		json.RawMessage(veil(string(a.stories))), json.RawMessage(veil(string(a.joins))), json.RawMessage(veil(string(a.rulings))), veil(a.lacks)}
+		json.RawMessage(veil(string(a.stories))), json.RawMessage(veil(string(a.joins))), json.RawMessage(veil(string(a.rulings))), veil(a.lacks), missed, a.commands, a.dir}
 	for _, o := range c.outs {
 		fd := -1
 		if !o.over && !c.exited {
@@ -400,7 +408,7 @@ func (p *process) child(f *Factory) (*child, error) {
 	if p.Said != nil {
 		a := p.Said
 		c.last = a.Last
-		c.answer = answer{a.Verdict, a.Reason, a.Session, a.Refusals, a.Fault, a.Calls, a.Limited, a.Until, a.Answer, a.Because, a.Ran, a.Branch, a.Action, a.Stories, a.Joins, a.Rulings, "", a.Lacks}
+		c.answer = answer{a.Verdict, a.Reason, a.Session, a.Refusals, a.Fault, a.Calls, a.Limited, a.Until, a.Answer, a.Because, a.Ran, a.Branch, a.Action, a.Stories, a.Joins, a.Rulings, "", a.Lacks, a.Missed, a.Commands, a.Dir}
 	}
 	if c.answer.calls == nil {
 		c.answer.calls = map[string]string{}

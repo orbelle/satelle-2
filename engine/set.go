@@ -188,7 +188,8 @@ type Step struct {
 	Criteria   bool     `json:",omitempty"`
 	IssueAfter Duration `toml:"issue_after" json:",omitempty"`
 
-	Orchestrates bool `json:",omitempty"`
+	Orchestrates bool     `json:",omitempty"`
+	PrimeOffers  []string `toml:"prime_offers" json:",omitempty"`
 }
 
 const briefly = Duration(2 * time.Minute)

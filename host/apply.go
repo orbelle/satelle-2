@@ -554,6 +554,14 @@ func missing(set *engine.Set, dir string, c Config, agents map[string]Agent) err
 			s := steps[name]
 			at := fmt.Sprintf("workflow %s, step %s", flow, name)
 			scripts(at, append(slices.Clone(s.Commands), s.Command)...)
+			called := map[string]string{}
+			for _, script := range s.Commands {
+				as := calledAs(script)
+				if other := called[as]; other != "" && filepath.Clean(other) != filepath.Clean(script) {
+					faults = append(faults, fmt.Sprintf("%s names scripts %q and %q, and an agent would call both %s", at, other, script, as))
+				}
+				called[as] = script
+			}
 			secret(set.From["workflow "+flow]+": "+at, s.Secrets...)
 			repository(set.From["workflow "+flow]+": "+at+", when", s.When.Repository)
 			skill(at, s.Skill)
