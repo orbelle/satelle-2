@@ -211,15 +211,13 @@ func TestANoticeMakesAMachineCallAtOnce(t *testing.T) {
 	m := newSite(t, cloudtest.Migrated(t)).alone()
 	calls := m.calls()
 	settles(t, calls)
-	follows := func(what string) time.Duration {
+	follows := func(what string) {
 		t.Helper()
-		began := time.Now()
 		select {
 		case <-calls:
 		case <-time.After(time.Minute):
 			t.Fatal("no call follows " + what)
 		}
-		return time.Since(began)
 	}
 	follows("the last one by itself")
 	const tries = 20
@@ -230,8 +228,11 @@ func TestANoticeMakesAMachineCallAtOnce(t *testing.T) {
 			<-calls
 		}
 		m.notifies(1)
-		if follows("a notice") < again/2 {
+		select {
+		case <-calls:
 			atOnce++
+		case <-time.After(again / 2):
+			follows("a notice")
 		}
 	}
 	if atOnce < tries*9/10 {
