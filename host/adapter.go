@@ -48,6 +48,7 @@ type session struct {
 	commands []string
 	reads    []string
 	notes    []string
+	asks     string
 	config   Config
 	trusted  []string
 	answers  []string

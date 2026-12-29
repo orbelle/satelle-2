@@ -2941,6 +2941,31 @@ For another agent program, have it run `satelle brief` when a session starts and
 where it has a hook for that whose output the session reads. Where it has none, write in the file of instructions that it
 reads at the start, such as `AGENTS.md`, that it runs `satelle brief` first, and again after its context was compacted.
 
+## Keep a session from what another repository owns
+
+`owns.toml` says which repository owns which command: see [owns.toml](SUBSTRATE.md#ownstoml). The agents of steps that
+run on `claude` are asked before each command with nothing installed. For the sessions of Claude Code that a person
+opens, run this once in the checkout of the factory:
+
+```sh
+satelle claude install owns
+```
+
+- It writes a hook for `PreToolUse` into `.claude/settings.json` of that checkout. Every other hook and setting stays, and
+  run again it changes nothing. Commit the file.
+- Whoever opens the factory needs `satelle` on the `PATH`.
+- An owned command does not run in such a session. The agent reads which command it was, which repositories own it, and that
+  the change is raised there with `satelle request`. A command that the file lists as reading runs, and so does one that it
+  does not name.
+- The answer comes from the applied files on this machine. It needs no server.
+- When Satelle cannot judge a command, such as when the applied file cannot be read, the command runs and the session shows
+  why. So a fault of Satelle does not keep a session from mending it.
+
+It stops a slip and is no lock:
+
+- A command inside a script is not seen. Nor is one that another program starts, such as `env`, `timeout` or `xargs`.
+- A session that is opened in a checkout without the hook is not asked.
+
 ## Whether an orchestrator session is there
 
 With `session.gone_after` in `satelle.toml`, Satelle keeps when an orchestrator session was last heard:
