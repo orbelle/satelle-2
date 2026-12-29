@@ -153,9 +153,12 @@ func (m *member) listens() {
 
 func (m *member) listensWhereItCalls() bool {
 	now, err := client.SignedIn(m.server)
-	m.hearing.mu.Lock()
-	defer m.hearing.mu.Unlock()
-	return err == nil && m.hearing.open && m.hearing.to.at == now
+	atServer := 0
+	if now.Hub == m.server {
+		atServer = 1
+	}
+	_, open := m.wire.now()
+	return err == nil && m.hearing.listens() && open == atServer
 }
 
 func (m *member) hearsNothing() {
@@ -208,27 +211,31 @@ func TestANoticeMakesAMachineCallAtOnce(t *testing.T) {
 	m := newSite(t, cloudtest.Migrated(t)).alone()
 	calls := m.calls()
 	settles(t, calls)
-	const wanted, tries = 10, 100
+	follows := func(what string) time.Duration {
+		t.Helper()
+		began := time.Now()
+		select {
+		case <-calls:
+		case <-time.After(time.Minute):
+			t.Fatal("no call follows " + what)
+		}
+		return time.Since(began)
+	}
+	follows("the last one by itself")
+	const tries = 20
 	atOnce := 0
-	for try := 0; try < tries && atOnce < wanted; try++ {
+	for range tries {
 		m.until("no call is under way", func() bool { return m.under.Load() == 0 })
 		for len(calls) != 0 {
 			<-calls
 		}
 		m.notifies(1)
-		select {
-		case <-calls:
+		if follows("a notice") < again/2 {
 			atOnce++
-		case <-time.After(every / 2):
-			select {
-			case <-calls:
-			case <-time.After(time.Minute):
-				t.Fatal("no call follows a notice")
-			}
 		}
 	}
-	if atOnce < wanted {
-		t.Errorf("only %d of %d notices led to a call before the machine would have looked by itself", atOnce, tries)
+	if atOnce < tries*9/10 {
+		t.Errorf("only %d of %d notices led to a call well before the slow call", atOnce, tries)
 	}
 	m.listens()
 }
