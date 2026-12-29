@@ -180,12 +180,21 @@ func (p page) moves(s sent) bool {
 	return s.State == stateWaits || s.Waiting() && !s.Back || s.What == cloud.ActReply && s.Begun == "" && it != nil && !it.Ended
 }
 
+func (k *kept) outline(hosts []cloud.Host) menu {
+	m := menu{Aimed: k.aim() != nil, Inbox: k.inbox().Label(), Takes: k.applied.TakesProcess(),
+		Workflows: len(k.flows(false)), Tasks: len(k.flows(true)), Machines: len(hosts), Agents: len(query.Agents(hosts, time.Now()))}
+	for _, name := range k.homes() {
+		m.Repositories = append(m.Repositories, label{Name: name, Count: k.opened[name]})
+	}
+	return m
+}
+
 func (k *kept) bar() menu {
 	defer func(cleared []uint64) { k.cleared = cleared }(k.cleared)
 	k.cleared = nil
 	needs := k.demands()
-	m := menu{Persons: k.persons(needs.entries), Open: k.open, Aims: k.aims(), Aimed: k.aim() != nil, Inbox: noInbox.Label(),
-		Workflows: len(k.flows(false)), Tasks: len(k.flows(true)), Machines: len(k.hosts), Agents: len(query.Agents(k.hosts, time.Now()))}
+	m := k.outline(k.hosts)
+	m.Persons, m.Open, m.Aims = k.persons(needs.entries), k.open, k.aims()
 	for _, f := range []folder{needs, *k.view(engine.InRunning), k.next} {
 		m.Lanes = append(m.Lanes, lane{f.Label, f.Empty, f.at, f.number()})
 	}
@@ -197,12 +206,9 @@ func (k *kept) bar() menu {
 		}
 	}
 	if asked := engine.NewRequests(k.applied, k.state); asked != nil {
-		m.Inbox, m.New = asked.Label, len(asked.Entries)
+		m.New = len(asked.Entries)
 	}
-	m.Process, m.Takes = len(engine.AboutProcess(k.state)), k.applied.TakesProcess()
-	for _, name := range k.homes() {
-		m.Repositories = append(m.Repositories, label{Name: name, Count: k.opened[name]})
-	}
+	m.Process = len(engine.AboutProcess(k.state))
 	return m
 }
 

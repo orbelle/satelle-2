@@ -435,6 +435,21 @@ func (s *Server) Picked(ctx context.Context, account int64, factory string, sequ
 	return found, err
 }
 
+func (s *Server) Settings(ctx context.Context, account int64, factory string) (e ledger.Event, found bool, err error) {
+	a, err := s.access(ctx, s.pool, account, factory)
+	if err != nil {
+		return e, false, err
+	}
+	rows, err := s.pool.Query(ctx, "SELECT e.event FROM cloud.described d JOIN cloud.events e ON e.factory = d.factory AND e.sequence = d.sequence WHERE d.factory = $1", a.id)
+	if err != nil {
+		return e, false, err
+	}
+	if e, err = pgx.CollectOneRow(rows, event); errors.Is(err, pgx.ErrNoRows) {
+		return e, false, nil
+	}
+	return e, err == nil, err
+}
+
 func (s *Server) Head(ctx context.Context, account int64, factory string) (cloud.Head, error) {
 	a, err := s.access(ctx, s.pool, account, factory)
 	if err != nil {

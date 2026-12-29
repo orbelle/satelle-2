@@ -243,6 +243,9 @@ func TestEachRightOpensOnlyItsPagesAndTools(t *testing.T) {
 			if path == "members" {
 				rights = []string{"manage"}
 			}
+			if path == "changes" {
+				rights = []string{"see", "follow", "manage"}
+			}
 			opens("/f/north/"+path, rights...)
 		}
 		for _, path := range []string{"issues/iss_00000001", "stories?q=iss_00000001", fmt.Sprintf("needs/%d", number), fmt.Sprintf("stories?q=%d", number)} {
@@ -632,7 +635,7 @@ func TestAChangeOfAMemberHoldsForTheNextRequest(t *testing.T) {
 	const overview, faulty = `{"factory":"north"}`, `"isError":true`
 	holds := func(when string, whole, follows bool) {
 		t.Helper()
-		for path, want := range map[string]bool{"/f/north/now": whole, "/f/north/changes": whole, "/f/north/members": whole, "/f/north/": follows} {
+		for path, want := range map[string]bool{"/f/north/now": whole, "/f/north/changes": follows, "/f/north/members": whole, "/f/north/": follows} {
 			if got := b.Open(c.server + path); (got.Status == http.StatusOK) != want {
 				t.Errorf("%s the open session is answered %d at %s", when, got.Status, path)
 			}

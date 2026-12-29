@@ -125,6 +125,7 @@ func (h *Pages) own(template, right string, fill func(o *owned, r *http.Request,
 			h.site.Fault(w, r, err)
 			return
 		}
+		seen, unseen := h.seen(r.Context(), f.ID)
 		var body []byte
 		_, err = h.of(r.Context(), f, func(f Factory, k *kept) (Answer, error) {
 			l := h.layout(r, "")
@@ -140,9 +141,11 @@ func (h *Pages) own(template, right string, fill func(o *owned, r *http.Request,
 			return Answer{}, err
 		})
 		if far := (underway{}); errors.As(err, &far) {
-			if body, _, err = h.reading(r, f, list, far, ""); err == nil {
-				w.Header().Set("Refresh", again)
+			last := ""
+			if unseen == nil && !seen.Reached.Made {
+				last = progress(seen)
 			}
+			body, _, err = h.reading(r, f, list, template, far, last)
 		}
 		if err != nil {
 			h.fault(w, r, err)

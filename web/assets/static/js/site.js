@@ -600,7 +600,7 @@
   // Keeps the page that is left when it is a list that the server confirmed.
   function keep(place) {
     var bar = document.querySelector('.mail #refresh');
-    if (!bar || bar.querySelector('time').parentNode.hidden || !place && document.querySelector('a.back') || !live()) {
+    if (!bar || document.querySelector('[data-reading]') || bar.querySelector('time').parentNode.hidden || !place && document.querySelector('a.back') || !live()) {
       return;
     }
     var about = { form: session(document), left: Date.now(), place: place };
@@ -1041,7 +1041,7 @@
     // The pause is counted from here, as a server may take long to fail.
     // The page that was waited for may be at another address, to which only a load leads.
     function bad(error) {
-      if (error.message === 'out' && main.querySelector('[data-reading]') && !main.querySelector('form')) {
+      if (error.message === 'out' && main.querySelector('[data-reading]')) {
         location.replace(link.href);
         return '';
       }
@@ -1076,6 +1076,11 @@
           if (!held) {
             shown();
           }
+          return false;
+        }
+        // The page that comes here has no bar, so it is loaded and not merged.
+        if (bar.closest('div[hidden]')) {
+          location.replace(link.href);
           return false;
         }
         return get(link.href).then(function (page) {
