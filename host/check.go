@@ -344,8 +344,8 @@ func (f *Factory) lookAtParts(ctx context.Context, l *learning, tools map[string
 			if err == nil {
 				return nil
 			}
-			if why := f.begun.Tools[name]; why != "" {
-				err = fmt.Errorf("%w; when it was started: %s", err, why)
+			if why := f.notInstalled(name, t); why != "" {
+				err = fmt.Errorf("%w; the last attempt to install it failed: %s", err, why)
 			}
 			return fmt.Errorf("%w; %s", err, f.mendsTool(name, t))
 		})

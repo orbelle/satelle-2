@@ -604,11 +604,13 @@ list. They are looked for again after a step that could not run or a script that
 - A machine that lacks one of them or has another version gets no work. It goes to the machines that have them all. When there is none
   it waits, and `satelle status` and the page Active say that no machine can do it.
 - A tool that is the program of agents may be missing where each agent that uses it has a `fallback` that answers there.
-- `satelle status`, `satelle doctor` and the page Status name each tool that is missing and how to mend it: install that version on the
-  PATH of the login shell of the machine, or run `satelle worker MACHINE --tools`, which installs it for the use of Satelle alone, in
-  `.satelle/runtime/tools`. What Satelle starts for this factory finds the programs there first. No other program does.
-- A machine started with `satelle worker --start` installs them by itself before it takes work. A list that is applied later it installs
-  at its next start, and it gets no work until then.
+- `satelle status`, `satelle doctor` and the page Status name each tool that is missing and how to mend it. On a machine that was not
+  started with `satelle worker --start`, install that version on the PATH of its login shell, or run `satelle worker MACHINE --tools`,
+  which installs it for the use of Satelle alone, in `.satelle/runtime/tools`. What Satelle starts for this factory finds the programs
+  there first. No other program does.
+- A machine started with `satelle worker --start` installs them there by itself before it takes work. A list that is applied later it
+  installs while it runs, without a restart. What runs on it goes on, and it gets new work once its machine check has passed. An install
+  that fails is tried again by itself, with a pause that grows to 5 minutes.
 - When a wrong list keeps all machines from work, a person applies the mended one with
   `satelle apply --repair REASON --story ID`: see RUN.md.
 

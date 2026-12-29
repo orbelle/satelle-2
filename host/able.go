@@ -151,6 +151,12 @@ func (a *able) forget(need string) {
 	a.looked, a.from = false, time.Now()
 }
 
+func (a *able) misses(need string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.found[need].fault != ""
+}
+
 func (a *able) forgetTools() {
 	a.mu.Lock()
 	defer a.mu.Unlock()

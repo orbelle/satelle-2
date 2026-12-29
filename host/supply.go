@@ -22,6 +22,8 @@ type supplied struct {
 	pause  time.Duration
 }
 
+func longer(pause time.Duration) time.Duration { return min(max(2*pause, again), rarest) }
+
 func (f *Factory) remote(ctx context.Context) (string, error) {
 	branch, _ := f.tree().line(ctx, "symbolic-ref", "--short", "HEAD")
 	name, err := Repository{Path: f.Root, Branch: branch}.remote(ctx)
@@ -128,7 +130,7 @@ func (f *Factory) supply(ctx context.Context, tell func(string)) {
 	if s.err = err; err == nil {
 		s.next, s.pause = time.Time{}, 0
 	} else {
-		s.pause = min(max(2*s.pause, again), rarest)
+		s.pause = longer(s.pause)
 		s.next = time.Now().Add(s.pause)
 	}
 	s.mu.Unlock()
