@@ -2926,9 +2926,10 @@ satelle claude install brief
   else in the file.
 - `satelle check` names each such hook in a note until then.
 - `satelle check` prints a note for each agent program with such an installer that an agent in `agents.toml` uses or that
-  is found on this machine, when no hook in the checked folder runs `satelle brief` at the start of its sessions. The
-  note names the program and the command, and is gone once the command was run in that folder. A script of yours that
-  calls `satelle brief` among other things is not seen.
+  is found on this machine, when no hook in the checked folder runs `satelle brief` at the start of its sessions, or for
+  grok, when `.grok/rules/satelle.md` there does not name `satelle brief`. The note names the program and the command,
+  and is gone once the command was run in that folder. A script of yours that calls `satelle brief` among other things
+  is not seen, and neither is a line for grok in another file.
 - `satelle check` prints another note when `satelle.toml` sets no `session.skill`: the brief then has no words of the
   factory. A factory with only these notes passes, and neither asks the server anything.
 - A file that cannot be read as settings, or that is a link to a place outside of the checkout, is left as it is.

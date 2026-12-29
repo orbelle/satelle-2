@@ -324,8 +324,10 @@ func TestCheckNamesWhatAFactoryLacksOfTheBriefUntilItIsThere(t *testing.T) {
 	}
 	installs := func(dir string) {
 		t.Helper()
-		if out, fault, err := w.in(dir, w.env, w.program, "claude", "install", "brief"); err != nil {
-			t.Fatalf("%v\n%s%s", err, out, fault)
+		for _, program := range []string{"claude", "grok"} {
+			if out, fault, err := w.in(dir, w.env, w.program, program, "install", "brief"); err != nil {
+				t.Fatalf("%v\n%s%s", err, out, fault)
+			}
 		}
 	}
 	says(w.factory, withoutBrief(w.factory))

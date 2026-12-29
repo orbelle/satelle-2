@@ -221,11 +221,11 @@ func TestHarnessSettingsThatCannotBeReadAreLeft(t *testing.T) {
 
 func TestABriefIsLackingOnlyForAProgramThatIsUsedOrFound(t *testing.T) {
 	const (
-		stands  = "#!/bin/sh\n"
-		byHand  = `{"hooks":{"SessionStart":[{"matcher":"startup","hooks":[{"type":"command","command":"satelle brief"}]}]}}`
-		dead    = `{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"satelle hook gate"}]}]}}`
-		besides = `{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"satelle hook gate"}]}],"SessionStart":[{"hooks":[` + briefHook + `]}]}}`
+		stands = "#!/bin/sh\n"
+		byHand = `{"hooks":{"SessionStart":[{"matcher":"startup","hooks":[{"type":"command","command":"satelle brief"}]}]}}`
+		dead   = `{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"satelle hook gate"}]}]}}`
 	)
+	besides := `{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"satelle hook gate"}]}],"SessionStart":[{"hooks":[` + briefHook + `]}]}}`
 	real, err := exec.LookPath("git")
 	must(t, err)
 	uses := func(program string) string {
@@ -235,6 +235,8 @@ func TestABriefIsLackingOnlyForAProgramThatIsUsedOrFound(t *testing.T) {
 		name, settings, agents string
 		onPath, tool, linked   bool
 		lacks                  bool
+		lacksRule              bool
+		rule                   string
 	}{
 		{name: "used", settings: "{}", agents: uses("claude"), lacks: true},
 		{name: "on the PATH", settings: "{}", onPath: true, lacks: true},
@@ -242,7 +244,9 @@ func TestABriefIsLackingOnlyForAProgramThatIsUsedOrFound(t *testing.T) {
 		{name: "a tool of the factory, seen from a worktree", settings: "{}", tool: true, linked: true, lacks: true},
 		{name: "only a dead hook", settings: dead, onPath: true, lacks: true},
 		{name: "neither used nor found", settings: "{}"},
-		{name: "only another program is used", settings: "{}", agents: uses("grok")},
+		{name: "only grok is used", settings: "{}", agents: uses("grok"), lacksRule: true},
+		{name: "grok has only instructions of others", settings: "{}", agents: uses("grok"), rule: "Use tabs.\n", lacksRule: true},
+		{name: "grok has its instructions", settings: "{}", agents: uses("grok"), rule: grokRule},
 		{name: "a brief written by hand", settings: byHand, onPath: true},
 		{name: "a brief beside a dead hook", settings: besides, onPath: true},
 	} {
@@ -253,6 +257,9 @@ func TestABriefIsLackingOnlyForAProgramThatIsUsedOrFound(t *testing.T) {
 			dir, _ := checkout(t, c.settings)
 			write(t, filepath.Join(dir, folder, configFile), "name = \"trial\"\n[session]\nskill = \"session\"\n")
 			write(t, filepath.Join(dir, folder, agentsFile), c.agents)
+			if c.rule != "" {
+				write(t, filepath.Join(dir, grok.rule.file), c.rule)
+			}
 			for at, there := range map[string]bool{filepath.Join(bin, "claude"): c.onPath, filepath.Join(dir, folder, "runtime/tools/bin/claude"): c.tool} {
 				if there {
 					write(t, at, stands)
@@ -270,6 +277,9 @@ func TestABriefIsLackingOnlyForAProgramThatIsUsedOrFound(t *testing.T) {
 			var want []string
 			if c.lacks {
 				want = []string{filepath.Join(dir, claudeFile) + ": no hook gives a session of claude the brief: satelle claude install brief, run in that checkout, adds it"}
+			}
+			if c.lacksRule {
+				want = []string{filepath.Join(dir, grok.rule.file) + ": nothing there tells a session of grok to run satelle brief: satelle grok install brief, run in that checkout, adds it"}
 			}
 			if notes := BriefLacks(dir); !slices.Equal(notes, want) {
 				t.Errorf("it names %q", notes)

@@ -241,8 +241,13 @@ func (h *hooks) lacksBrief(dir string) (path string, lacks bool) {
 	if err != nil {
 		return path, false
 	}
-	made, taken, err := h.rewritten(path, data, h.event, func([]string) bool { return true })
+	made, taken, err := h.replaced(path, data, h.event, func([]string) bool { return true })
 	return path, err == nil && made != string(data) && len(taken) == 0
+}
+
+func (r *rule) lacksBrief(dir string) (path string, lacks bool) {
+	path, data, err := readWithin(dir, r.file, "")
+	return path, err == nil && !strings.Contains(string(data), "satelle brief")
 }
 
 func DeadHooks(dir string, known func(words []string) bool) (notes []string) {
