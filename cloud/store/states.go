@@ -392,8 +392,15 @@ func (o *State) Show(s Shown) error {
 	b.Queue(`DELETE FROM cloud.state_rows r WHERE `+ofState+` AND NOT EXISTS (SELECT FROM unnest($3::text[], $4::bigint[]) n (list, size) WHERE n.list = r.list AND r.at < n.size)`, o.factory, o.form, sized, sizes)
 	b.Queue(`INSERT INTO cloud.state_rows AS r SELECT $1, $2, n.* FROM unnest($3::text[], $4::bigint[], $5::text[], $6::bytea[]) n
 		ON CONFLICT (factory, form, list, at) DO UPDATE SET (key, body) = (excluded.key, excluded.body) WHERE (r.key, r.body) IS DISTINCT FROM (excluded.key, excluded.body)`, o.factory, o.form, lists, at, keys, bodies)
-	for _, l := range s.Lines {
-		b.Queue(`INSERT INTO cloud.state_lines VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (factory, form, act) DO UPDATE SET (open, body) = (excluded.open, excluded.body)`, o.factory, o.form, l.Act, text(l.About), l.Open, l.Body)
+	if len(s.Lines) != 0 {
+		var acts, about []string
+		var open []bool
+		var lines [][]byte
+		for _, l := range s.Lines {
+			acts, about, open, lines = append(acts, l.Act), append(about, text(l.About)), append(open, l.Open), append(lines, l.Body)
+		}
+		b.Queue(`INSERT INTO cloud.state_lines SELECT $1, $2, n.* FROM unnest($3::text[], $4::text[], $5::boolean[], $6::bytea[]) n
+			ON CONFLICT (factory, form, act) DO UPDATE SET (open, body) = (excluded.open, excluded.body)`, o.factory, o.form, acts, about, open, lines)
 	}
 	return o.tx.SendBatch(o.ctx, b).Close()
 }

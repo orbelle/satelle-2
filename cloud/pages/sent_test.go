@@ -597,3 +597,25 @@ func TestARowSaysUnderWhoThatItsAnswerWaitsOrWasRefused(t *testing.T) {
 	w.carries(w.last())
 	under("once it was taken back", "")
 }
+
+func TestARowOnActiveSaysToTheSenderAloneThatTheirActWaits(t *testing.T) {
+	t.Parallel()
+	w := filled(t)
+	const asked, running = "s-sto_1", "s-sto_2"
+	w.source.acts = []cloud.Act{{ID: idOf(1), By: "ann", What: cloud.ActMove, About: "sto_1", To: "binned", Made: time.Now()},
+		{ID: idOf(2), By: "ann", What: cloud.ActHold, About: "sto_2", Made: time.Now()}}
+	says := func(when, person, named string, want map[string]string) {
+		t.Helper()
+		rows := rowsOf(w.get(home, "Person", person, "Cookie", "satelle-sent="+named).Body.String())
+		for key, cue := range want {
+			if got := words(between(rows[key], `<small class="cue">`, "</small>")); rows[key] == "" || got != cue {
+				t.Errorf("%s the row %s says %q to %s, and not %q: %s", when, key, got, person, cue, rows[key])
+			}
+		}
+	}
+	says("in a browser that sent nothing", "ann", "", map[string]string{asked: "sent", running: ""})
+	says("in the browser that sent it", "ann", idOf(2), map[string]string{asked: "sent", running: "sent"})
+	says("in the browser of another", "bo", idOf(2), map[string]string{asked: "", running: ""})
+	w.source.acts[1].Handed, w.source.acts[1].Back = true, true
+	says("while it is taken back", "ann", idOf(2), map[string]string{asked: "sent", running: "taking back"})
+}

@@ -696,9 +696,16 @@ func TestCopiesOfTwoReleasesTakeEventsAndShowRightPages(t *testing.T) {
 
 func (l *large) repeats(n int) {
 	l.t.Helper()
-	var news []ledger.Event
-	for range n {
-		l.events = ledger.Append(l.events, l.events[len(l.events)-1])
+	var news, last []ledger.Event
+	seen := map[string]bool{}
+	for _, e := range slices.Backward(l.events) {
+		if !seen[e.Subject] && e.Operation == engine.OpDescribed {
+			last = append(last, e)
+		}
+		seen[e.Subject] = true
+	}
+	for i := range n {
+		l.events = ledger.Append(l.events, last[i%len(last)])
 		news = append(news, l.events[len(l.events)-1])
 	}
 	cloudtest.Hold(l.t, l.Server, l.id, news)
@@ -708,8 +715,20 @@ func TestWorkingInCostsNoMoreStatementsThanBefore(t *testing.T) {
 	t.Parallel()
 	l := largeOf(t, grown(t, 40, 10, 100, time.Now()))
 	staffs(t, l.Owner)
+	for i := range 12 {
+		l.machine(fmt.Sprint("nut-", i), "")
+	}
+	var sent []string
+	for i := range 10 {
+		sent = append(sent, fmt.Sprintf("act_%032x", 16+i))
+		cloudtest.Exec(t, l.Owner, fmt.Sprintf(`INSERT INTO cloud.acts (factory, id, account, principal, subject, act) SELECT id, '%s', account, 'ann', 'sto_%08x', '{"what":"move","about":"sto_%08[2]x","to":"binned"}' FROM cloud.factories`, sent[i], i))
+	}
+	l.browser.SetCookie(l.server+"/f/north/", &http.Cookie{Name: "satelle-sent", Value: strings.Join(sent, "."), Path: "/f/north"})
+	if page := l.browser.Open(l.server + "/f/north/"); strings.Count(page.Body, "waits for a machine") < len(sent) {
+		t.Fatalf("Active does not have a line for each of %d acts: %d\n%s", len(sent), page.Status, page.Body)
+	}
 	l.Settle()
-	for _, c := range []struct{ events, most int }{{1, 28}, {500, 29}} {
+	for _, c := range []struct{ events, most int }{{1, 29}, {500, 74}} {
 		l.repeats(c.events)
 		before, folded, shown := l.metric("satelle_database_statements_total", "state"), l.counted("satelle_state_events_total"), l.counted("satelle_state_shown_total")
 		l.Settle()

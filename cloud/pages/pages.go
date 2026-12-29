@@ -85,6 +85,12 @@ func (s Site) folded(events int) {
 	}
 }
 
+func (s Site) shown(why string) {
+	if s.Shown != nil {
+		s.Shown(why)
+	}
+}
+
 var (
 	ErrNotFound = errors.New("there is no such page")
 	errReading  = cloud.Refuse(http.StatusServiceUnavailable, "This factory is being read. Ask again in a moment.")

@@ -372,7 +372,7 @@ func TestAPageReadsOnlyWhatIsNewHoweverLargeTheFactoryIs(t *testing.T) {
 	}
 	const (
 		eventsOfTheFirstPartOfAPage                = 100
-		openStoriesAndTheirHead, statementsOfAPart = manyStories + 11, 28
+		openStoriesAndTheirHead, statementsOfAPart = manyStories + 10, 20
 	)
 	reads := func(n int) (rows, statements int) {
 		t.Helper()
@@ -391,11 +391,7 @@ func TestAPageReadsOnlyWhatIsNewHoweverLargeTheFactoryIs(t *testing.T) {
 			if late = strings.Contains(got.body, "This page is behind"); late && (pages+1)*eventsOfTheFirstPartOfAPage >= n {
 				t.Fatalf("AC2: %d new events are not read after %d pages:\n%s", n, pages+1, got.body)
 			}
-			own := quiet
-			if late {
-				own = others
-			}
-			rows, statements = rows+got.rows-own.rows, statements+got.statements-own.statements
+			rows, statements = rows+got.rows-others.rows, statements+got.statements-others.statements
 		}
 		return rows, statements
 	}

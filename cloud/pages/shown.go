@@ -25,6 +25,7 @@ const (
 
 	byEvents = "events"
 	byOther  = "other"
+	byPage   = "page"
 )
 
 var lanes = []string{"actions", "running", "coming"}
@@ -299,6 +300,7 @@ func (h *Pages) shelf(o *store.State, named []string) (from shelf, m menu, err e
 		if err != nil {
 			return nil, m, err
 		}
+		h.site.shown(byPage)
 		from, data = loose{s}, s.Menu
 	}
 	return from, m, flat.Read(data, &m)

@@ -123,7 +123,8 @@ To update, do steps 1 and 2 again, take the old container away with `docker stop
   no event: a machine came, went or tells something else, another machine leads, an answer waits or was handed over, a member
   changed, or a time passed that a limit, a pause or a queue waits for. That is so once a day at the least, and after the start
   of a program of another version. It is so once, too, for an act that the browser of its sender still names and that has no
-  line stored yet. The metrics count how often as `satelle_state_shown_total`, with `why="events"` or `why="other"`.
+  line stored yet. The metrics count how often as `satelle_state_shown_total`, with `why="events"` or `why="other"`. A page
+  that cannot wait for the copy that works it out does so for itself alone and stores nothing, which counts as `why="page"`.
 - Of each machine that is there a copy keeps in memory what that machine last told of itself, so that it need not read and
   write it anew at each call. It compares this with the database at every call, and loses nothing at a restart.
 - A state that is missing, damaged or of the form of another release is made again from the ledger, by one copy and with

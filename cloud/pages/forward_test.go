@@ -192,10 +192,15 @@ func TestThePagesShowWhatTheWholeLedgerGives(t *testing.T) {
 				w.source.cleared = map[string][]uint64{"ann": {e.Sequence}}
 			}
 		}
-		w.source.acts = []cloud.Act{{ID: idOf(1), By: "ann", What: cloud.ActMove, About: "sto_1", To: "binned", Made: time.Now()}}
+		w.source.acts = []cloud.Act{{ID: idOf(1), By: "ann", What: cloud.ActMove, About: "sto_1", To: "binned", Made: time.Now()},
+			{ID: idOf(2), By: "ann", What: cloud.ActHold, About: "sto_2", Made: time.Now()}}
 		opened := func(w *world) map[string]string {
 			all := w.pagesByPath()
 			all["what another sees"], all["what is cleared"] = w.as("bo", home), w.page(home+"?cleared=1")
+			all["what its sender sees"] = w.get(home, "Cookie", "satelle-sent="+idOf(2)).Body.String()
+			w.source.rights = []string{"see"}
+			all["what whoever only sees is shown"] = w.as("bo", home)
+			w.source.rights = nil
 			return all
 		}
 		w.must(w.source.settled(t.Context()))

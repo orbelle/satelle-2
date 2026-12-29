@@ -440,8 +440,8 @@ func (h *Pages) forward(o *store.State, wait time.Duration, pace *pace, most int
 		return n, false, err
 	}
 	h.site.folded(n)
-	if why != "" && h.site.Shown != nil {
-		h.site.Shown(why)
+	if why != "" {
+		h.site.shown(why)
 	}
 	return n, why != "", nil
 }
