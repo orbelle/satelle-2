@@ -3948,7 +3948,8 @@ What the limits of the server rest on:
     pooler that shares sessions;
   - Postgres 17, as in the container;
   - a login that is a superuser;
-  - room for the connections of the tests. The container allows 400.
+  - room for the connections of the tests: at least 100. The container allows
+    400.
 
   **It is never the database of a server in use, nor any database on that
   server.** A database that holds the tables of a Satelle server is refused
@@ -3959,6 +3960,11 @@ What the limits of the server rest on:
   roles with such a name are removed. A run removes its own when it ends. What a
   killed run left is removed by the next run. Several runs can use one server at
   the same time.
+
+  The tests of all runs with the same address share the connections of the
+  server, 16 for each test with a database, and a test waits while none are left.
+  With fewer than 400 connections a run is slower. With fewer than 100 it can
+  fail, because a single test has used 26.
 - Without the address, `cmd/with-postgres` (and a plain `go test`, once per
   package) uses Docker to start a throwaway
   `postgres:17-alpine` container. The container keeps its data in memory, on

@@ -30,14 +30,18 @@ const (
 	disused = 24 * time.Hour
 )
 
+var states = []any{engine.Item{}, engine.Set{}, engine.Applied{}, engine.State{}, side{}, aside{}, trouble{}, engine.Stray{}, ledger.Event{}, numbers{}, []stay{}}
+
 var ofForm = sync.OnceValue(func() string {
 	var all strings.Builder
-	for _, v := range []any{engine.Item{}, engine.Set{}, engine.Applied{}, engine.State{}, side{}, aside{}, trouble{}, engine.Stray{}, ledger.Event{}, numbers{}, []stay{}} {
+	for _, v := range states {
 		all.WriteString(flat.Form(v))
 	}
 	sum := sha256.Sum256([]byte(all.String()))
 	return fmt.Sprintf("%d-%s", shape, hex.EncodeToString(sum[:8]))
 })
+
+func layout() *flat.Layout { return flat.LayoutOf(append(engine.Shelved(), states...)...) }
 
 func (h *Pages) form() string { return ofForm() + h.site.Form }
 
@@ -73,6 +77,8 @@ func (o *stock) failed(err error) error {
 	return err
 }
 
+func (o *stock) Read(data []byte, into any) error { return o.Layout.Read(data, into) }
+
 func (o *stock) Head() (uint64, string) { return o.State.Sequence, o.State.Hash }
 
 func (o *stock) Rest() ([]byte, error) { return o.State.Rest, nil }
@@ -95,7 +101,7 @@ func (o *stock) given(rows []store.StateRow, err error) ([]engine.ShelfRow, erro
 
 func (o *stock) takes(r store.StateRow) error {
 	s := &side{}
-	if err := flat.Read(r.Side, s); err != nil {
+	if err := o.Read(r.Side, s); err != nil {
 		return err
 	}
 	o.sides[r.ID] = s
@@ -153,7 +159,7 @@ func (o *stock) Act(act string) (subject string, sequence uint64, found bool, er
 		return "", 0, false, o.failed(err)
 	}
 	var e ledger.Event
-	err = flat.Read(rows[0].Body, &e)
+	err = o.Read(rows[0].Body, &e)
 	return e.Subject, e.Sequence, err == nil, err
 }
 
@@ -172,7 +178,7 @@ func (k *kept) opens(o *store.State, open opened) (err error) {
 	k.sees()
 	if len(o.Aside) != 0 {
 		var a aside
-		if err := flat.Read(o.Aside, &a); err != nil {
+		if err := k.stock.Read(o.Aside, &a); err != nil {
 			return err
 		}
 		k.last, k.since, k.until = a.Last, a.Since, a.Until
@@ -284,7 +290,7 @@ func (k *kept) troublesOf(ids ...uint64) {
 
 func (k *kept) keepsTrouble(body []byte) *trouble {
 	t := &trouble{}
-	k.fails(flat.Read(body, t))
+	k.fails(k.stock.Read(body, t))
 	if k.troubles[t.ID] == nil {
 		k.troubles[t.ID] = t
 	}
@@ -311,7 +317,7 @@ func (k *kept) knows(acts []cloud.Act, more ...string) {
 	k.fails(err)
 	for _, r := range rows {
 		var e ledger.Event
-		k.fails(flat.Read(r.Body, &e))
+		k.fails(k.stock.Read(r.Body, &e))
 		k.acts[r.ID] = e
 	}
 }
@@ -326,7 +332,7 @@ func (k *kept) strays(since time.Time) (all []engine.Stray) {
 	k.fails(err)
 	for _, body := range bodies {
 		var s engine.Stray
-		k.fails(flat.Read(body, &s))
+		k.fails(k.stock.Read(body, &s))
 		all = append(all, s)
 	}
 	return all
@@ -388,7 +394,12 @@ func (h *Pages) forwards(o *store.State, pace *pace, most int) (n int, err error
 		}
 	}
 	if fault != nil {
-		change.Stopped, change.Fault, change.Program, change.Made = events[n].Sequence, fault.Error(), h.site.Version, true
+		former, err := o.Former()
+		if err != nil {
+			return 0, err
+		}
+		change.Stopped, change.Fault, change.Program = events[n].Sequence, fault.Error(), h.site.Version
+		change.Made = change.Made || former == nil
 	}
 	rest()
 	return n, o.Write(change)
@@ -537,6 +548,7 @@ type Works interface {
 	CrewOf(ctx context.Context, factory int64) (store.Access, error)
 	Count(ctx context.Context, factory int64, form string, sequence uint64, digest string, numbers []byte) error
 	DropStates(ctx context.Context, form string, old time.Duration) error
+	KeepForm(ctx context.Context, form string, layout *flat.Layout) error
 }
 
 func (h *Pages) Run(ctx context.Context, of Works, fails func(error)) {
@@ -567,6 +579,12 @@ func (h *Pages) Run(ctx context.Context, of Works, fails func(error)) {
 }
 
 func (h *Pages) Round(ctx context.Context, of Works, rests bool) (more bool, err error) {
+	if !h.described.Load() {
+		if err := of.KeepForm(ctx, h.form(), layout()); err != nil {
+			return false, err
+		}
+		h.described.Store(true)
+	}
 	all, err := of.Behind(ctx, h.form(), h.site.Version)
 	if err != nil {
 		return false, err
@@ -696,8 +714,11 @@ func (h *Pages) counted(ctx context.Context, all []store.Numbers) map[string]cou
 	of := map[string]counted{}
 	for _, n := range all {
 		c := counted{Made: n.Made && len(n.Numbers) != 0, Serving: n.Serving}
-		if c.Made && flat.Read(n.Numbers, &c.numbers) != nil {
+		if c.Made && n.Layout.Read(n.Numbers, &c.numbers) != nil {
 			c.Fault = true
+		}
+		if c.Made && n.Layout != nil && n.Counted < n.Head {
+			c.Behind = n.Counted + 1
 		}
 		c.numbers = c.numbers.of(h.source.Access(ctx, n.Factory).Cleared)
 		of[n.Factory] = c
@@ -709,9 +730,10 @@ type counted struct {
 	numbers
 	Made, Fault bool
 	Serving     int
+	Behind      uint64
 }
 
 func (c counted) mark() string {
-	data, _ := json.Marshal([]any{c.Made, c.Fault, c.Serving, c.Last, c.Rows, c.Waits, c.Word, len(c.Ends)})
+	data, _ := json.Marshal([]any{c.Made, c.Fault, c.Serving, c.Last, c.Rows, c.Waits, c.Word, len(c.Ends), c.Behind})
 	return digest(data)
 }

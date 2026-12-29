@@ -23,6 +23,7 @@ import (
 	"github.com/orbelle/satelle/v2/cloud/pages"
 	kept "github.com/orbelle/satelle/v2/cloud/store"
 	"github.com/orbelle/satelle/v2/internal/pgtest"
+	flat "github.com/orbelle/satelle/v2/internal/whole"
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
@@ -49,7 +50,7 @@ var (
 
 func TestMain(m *testing.M) {
 	w := &whole{}
-	database = cloudtest.Migrated(w)
+	database = cloudtest.Common(w)
 	os.Exit(pgtest.Main(m, func() {
 		for _, do := range slices.Backward(w.last) {
 			do()
@@ -101,6 +102,7 @@ func (i *itemRows) readings(stories int) (n int) {
 
 func (s *source) opens(t testing.TB) {
 	t.Helper()
+	pgtest.Shared(t).Place(t)
 	server, err := kept.OpenServer(context.Background(), database.Setup(cloudtest.Ann), &s.held.items, log.New(io.Discard, "", 0))
 	if err != nil {
 		t.Fatal(err)
@@ -270,6 +272,10 @@ func (s *source) CrewOf(context.Context, int64) (kept.Access, error) { return ke
 
 func (s *source) Count(ctx context.Context, factory int64, form string, sequence uint64, digest string, numbers []byte) error {
 	return s.held.server.Count(ctx, factory, form, sequence, digest, numbers)
+}
+
+func (s *source) KeepForm(ctx context.Context, form string, layout *flat.Layout) error {
+	return s.held.server.KeepForm(ctx, form, layout)
 }
 
 func (s *source) DropStates(context.Context, string, time.Duration) error { return nil }

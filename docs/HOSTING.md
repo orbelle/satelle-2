@@ -158,12 +158,18 @@ with each release, after the server.
   reads what the page shows, and it holds nothing of the factory afterwards.
 - Of each machine that is there a copy keeps in memory what that machine last told of itself, so that it need not read and
   write it anew at each call. It compares this with the database at every call, and loses nothing at a restart.
-- A state that is missing, damaged or of the form of another release is made again from the ledger, by one copy and with
-  nothing to be done by hand. Until then the pages of that factory say how many events of its ledger have been read,
-  and the list and the AI clients say that it is being read.
-  The making goes on after a restart from where it was. With a long ledger and the share of a processor that Fly gives,
-  it can take many minutes. That is so after the first deploy of this release, and of each one that changes the form. During
-  a deploy the copies of two releases each keep the state in their own form. A form that no copy has used for a day is deleted.
+- A state that is missing, damaged or of a form that `cloud.forms` does not describe is made again from the ledger, by one
+  copy and with nothing to be done by hand. Until then the pages of that factory say how many events of its ledger have
+  been read, and the list and the AI clients say that it is being read. The making goes on after a restart from where it
+  was. With a long ledger and the share of a processor that Fly gives, it can take hours.
+- After a release that changes the form of the state, the new state of each factory is made in the same way, and the deploy
+  does not wait for it. Until it is ready, the pages of the factory, its tile in the list and the AI clients show the state
+  before. When that lacks events, the pages and the tile say that they are behind, and from which event on. During a deploy
+  the copies of the release before still bring that state forward. Each factory is switched by itself, as soon as its new
+  state has reached the last event of the ledger. When the new release cannot read an event, the factory stays on the state
+  before, and its pages say which event it is and why.
+- The state before is deleted when the new state of its factory is ready, it has not changed for a day and the new form has
+  been in use for a day. The table `cloud.forms` describes each form, so that a release can read the state of another.
 - An event that cannot be worked in is still taken from its machine. The pages of its factory then show the state before
   it, and say that they are behind, since which event and why. A program of another version tries it again.
 - When somebody opens an item, the server reads from the database the at most 100

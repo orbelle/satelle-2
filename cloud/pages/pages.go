@@ -16,6 +16,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
@@ -113,6 +114,8 @@ type Pages struct {
 	site    Site
 	mux     *http.ServeMux
 	watches watches
+
+	described atomic.Bool
 }
 
 type page struct {
@@ -168,6 +171,8 @@ func (k *kept) lags() string {
 	switch {
 	case k == nil || k.behind == nil:
 		return ""
+	case k.behind.stuck != 0 && k.behind.stuck != k.behind.event:
+		return fmt.Sprintf("This page is behind: the events from %d on are not shown, because event %d cannot be read. %s", k.behind.event, k.behind.stuck, k.behind.why)
 	case k.behind.why != "":
 		return fmt.Sprintf("This page is behind: event %d cannot be read, and nothing after it is shown. %s", k.behind.event, k.behind.why)
 	}

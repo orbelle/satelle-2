@@ -652,6 +652,7 @@ type folder struct {
 	called  map[string]*Item
 	at      time.Time
 	shelf   Shelf
+	read    func(data []byte, into any) error
 	small   map[string]bool
 	shades  map[string]bool
 	stock   Stock
