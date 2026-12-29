@@ -24,6 +24,7 @@ import (
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/cloud/pages"
 	kept "github.com/orbelle/satelle/v2/cloud/store"
+	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/internal/pgtest"
 	flat "github.com/orbelle/satelle/v2/internal/whole"
 	"github.com/orbelle/satelle/v2/ledger"
@@ -529,5 +530,76 @@ func (s *source) LookAll(_ context.Context, form string) func(context.Context) (
 		var err error
 		seen.Numbers, err = s.Numbers(ctx, form)
 		return seen, err
+	}
+}
+
+func crowding(set *engine.Set) {
+	for _, gate := range []string{"rhyme", "metre", "sense"} {
+		set.Gates[gate] = engine.Gate{Command: gate}
+	}
+	set.Workflows["joint"] = engine.Workflow{Name: "joint", Start: "bench", Steps: map[string]engine.Step{"bench": {Gates: [][]string{{"rhyme", "metre", "sense"}}, Pass: "kept"}, "kept": {End: true}}}
+	set.Rules.Rule = append(set.Rules.Rule, engine.Rule{Category: "joint", Workflow: "joint"}, engine.Rule{Category: "single", Workflow: "joint"})
+}
+
+var tenTags = []string{"mood:wet", "place:mill", "season:autumn", "metre:iambic", "reader:abbey", "paper:vellum", "ink:walnut", "long", "short", "aim:web"}
+
+func (w *world) crowds(from, to int) {
+	w.t.Helper()
+	for i := from; i < to; i++ {
+		id := fmt.Sprintf("sto_crowd%03d", i)
+		w.create(id, engine.Created{Title: "Verse " + id, Category: "joint", Tags: tenTags})
+		for range 3 {
+			w.start(id)
+		}
+	}
+}
+
+func (w *world) statements(path string, person ...string) int {
+	w.t.Helper()
+	w.pageOf(append(person, "ann")[0], path)
+	w.source.held.items.asked()
+	w.pageOf(append(person, "ann")[0], path)
+	return len(w.source.held.items.asked())
+}
+
+func TestNoPageTakesMoreStatementsForMoreRowsTagsOrNames(t *testing.T) {
+	t.Parallel()
+	w := stocked(t, crowding)
+	grows := func(from, to int) {
+		w.crowds(from, to)
+		for i := from; i < to; i++ {
+			w.wishes(fmt.Sprintf("sto_w%03d", i), "A wish", "It scratches.", "cy")
+			w.asks(fmt.Sprintf("sto_a%03d", i), errand)
+			run := w.starts("dust", "host 4", "host 4")[0]
+			w.ends(run, engine.Passed, "", "")
+			id := fmt.Sprintf("sto_e%03d", i)
+			w.create(id, engine.Created{Title: "Ends", Tags: tenTags})
+			w.must(w.book.Move(id, "binned", "", "no", patron))
+			host := working(int64(100+i), fmt.Sprint("m", i))
+			host.Agents = []cloud.Agent{{Name: fmt.Sprint("agent", i), Program: "quill", Model: "goose", State: cloud.Working, Checked: beaten}}
+			w.source.beat(append(w.source.hosts, host)...)
+			w.source.crew.People = append(w.source.crew.People, cloud.Person{Name: fmt.Sprint("one", i), Role: "reader", Rights: []string{"ask"}, Last: beaten})
+			w.source.slack.Channels = append(w.source.slack.Channels, cloud.SlackChannel{ID: fmt.Sprint("D", i), Name: fmt.Sprint("room", i)})
+		}
+	}
+	pages := map[string]int{home: 4, home + "?cleared=1": 4, needs: 12, home + "inbox": 16, wanted: 12, plants: 12, home + "agents": 12, standing: 12, membersAt: 12, home + "slack": 12, epics: 13, epics + "/epic-web": 13,
+		workflows: 12, tasks: 12, tasks + "/workflow-sweeping": 16, performance: 16}
+	grows(0, 2)
+	few := map[string]int{}
+	for path := range pages {
+		few[path] = w.statements(path)
+	}
+	w.source.staffed = true
+	own := w.statements(home, "cy")
+	w.source.staffed = false
+	grows(2, 25)
+	for path, want := range pages {
+		if many := w.statements(path); many != few[path] || many != want {
+			t.Errorf("%s takes %d statements with few rows and %d with many, and took %d", path, few[path], many, want)
+		}
+	}
+	w.source.staffed = true
+	if many := w.statements(home, "cy"); many != own || many != 11 {
+		t.Errorf("Your requests takes %d statements with few rows and %d with many, and took 11", own, many)
 	}
 }

@@ -26,6 +26,8 @@ const (
 	byEvents = "events"
 	byOther  = "other"
 	byPage   = "page"
+
+	cleared = "cleared"
 )
 
 var lanes = []string{"actions", "running", "coming"}
@@ -220,7 +222,7 @@ func (k *kept) lanes(acts []cloud.Act) map[string][]shownRow {
 			if i == 0 {
 				r.calms()
 			}
-			r.Cells[len(r.Cells)-1].Age = ""
+			r.ages(func(time.Time) string { return "" })
 			of := shownRow{Row: r}
 			if e := f.entries[j]; e.trouble == nil && e.silent == nil {
 				if _, answered := p.replying(e); !answered {
@@ -234,8 +236,19 @@ func (k *kept) lanes(acts []cloud.Act) map[string][]shownRow {
 }
 
 func (r row) calms() {
-	for i, c := range r.Cells[1].Chips {
-		r.Cells[1].Chips[i].Class = strings.TrimSuffix(c.Class, " "+toneBad)
+	for i, c := range r.Stands[0].Chips {
+		r.Stands[0].Chips[i].Class = strings.TrimSuffix(c.Class, " "+toneBad)
+	}
+}
+
+func (r *row) ages(of func(at time.Time) string) {
+	if !r.Updated.Ago.IsZero() {
+		r.Updated.Age = of(r.Updated.Ago)
+	}
+	for i, c := range r.Under {
+		if !c.Ago.IsZero() {
+			r.Under[i].Age = of(c.Ago)
+		}
 	}
 }
 
@@ -362,7 +375,6 @@ func (p page) groups(from shelf, q url.Values) (all []group, err error) {
 			}
 		}
 		g.List = p.table(lanes[i], l.Empty)
-		g.List.lists()
 		g.at, g.List.part = cut(at, some, paged, lanes[i])
 		g.List.Name, g.List.part.query = l.Label, g.List.query
 		all = append(all, g)
@@ -372,21 +384,21 @@ func (p page) groups(from shelf, q url.Values) (all []group, err error) {
 
 func (p page) shows(s shownRow, named []string, away bool) row {
 	r := s.Row
-	r.Cells[3].Href = p.link(r.path)
-	if r.Cells[0].Href != "" {
-		r.Cells[0].Href = r.Cells[3].Href
+	if r.Title.Href = p.link(r.path); r.ID.Href != "" {
+		r.ID.Href = r.Title.Href
 	}
-	if last := &r.Cells[len(r.Cells)-1]; !last.Ago.IsZero() {
-		last.Age = age(p.now.Sub(last.Ago))
-	}
+	r.ages(func(at time.Time) string { return age(p.now.Sub(at)) })
 	if away {
-		r.Quiet, r.Cells[1].Cue = true, "cleared"
+		r.Quiet = true
+		r.cues(cleared)
 	}
 	i := slices.IndexFunc(s.Acts, func(a actOn) bool { return a.Asked || slices.Contains(named, a.ID) })
 	if i >= 0 && p.Account != nil && s.Acts[i].By == p.Account.Name {
-		if r.Cells[2].Cue = "sent"; s.Acts[i].Back {
-			r.Cells[2].Cue = "taking back"
+		cue := "sent"
+		if s.Acts[i].Back {
+			cue = "taking back"
 		}
+		r.cues(cue)
 	}
 	return r
 }

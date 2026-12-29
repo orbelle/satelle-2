@@ -811,6 +811,8 @@ CREATE TABLE cloud.live_sets (
 	looks jsonb NOT NULL,
 	PRIMARY KEY (factory, version)
 );
+`}, {Lowest: 2, Rights: liveRights, Tables: `
+CREATE INDEX ON cloud.events (factory, left(split_part(split_part(event, '"Subject":"', 2), '"', 1), 100), sequence);
 `}}
 
 //go:embed forms/*.json

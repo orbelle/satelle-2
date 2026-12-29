@@ -90,7 +90,8 @@ One row for a story or task. Key: `(factory, id)`. Filled to 70 percent.
 Indexes, all beginning with `factory`: `place` (unique); a partial one of the open items; a partial one of those with an open
 action; `closed` and `entered` of the ended ones; `(flow, place)`; `(schedule, place)` and `(alert, place)` where there is
 one; and two GIN indexes on `people` and on `tags`. Those of the place, of the open, of the asking and of the ended ones by
-`entered` are there, and one of the stopped ones. The columns `trail`, `breached` and `talks` are not there yet.
+`entered` are there, and one of the stopped ones. The columns `trail`, `breached` and `talks` are not there yet. Until `cloud.live_events` is
+there, an index of `cloud.events` on the item of each event finds the last event of a row, and that table then takes its place.
 
 ### The other tables
 

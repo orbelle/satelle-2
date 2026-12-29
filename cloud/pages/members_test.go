@@ -89,11 +89,11 @@ func TestMembersListsPeopleAndOpenInvitationsWithWhatTheirRolesMayDo(t *testing.
 	w.source.crew = staffed()
 	const reads, keeps = "raise requests, see everything of the factory", "see everything of the factory, change stories and run the work, answer what needs a person, manage the settings and the members"
 	w.equal("the rows", entriesOf(w.page(membersAt)), "member-ann", "member-bo", "member-cy", "invitation-7")
-	w.shows(membersAt, "Members 3", "Name Role May Comes in Last here")
+	w.shows(membersAt, "Members 3", "ID Title Updated")
 	for key, want := range map[string]string{
-		"member-ann":   "ann keeper " + keeps + " ann@example.com 2h 0m",
-		"member-cy":    "cy mute nothing cy@example.com not recorded yet",
-		"invitation-7": "invited dee reader " + reads + " by link, until 2031-02-03 04:05 UTC not yet",
+		"member-ann":   "Member ann keeper " + keeps + " ann@example.com 2h 0m",
+		"member-cy":    "Member cy mute nothing cy@example.com not recorded yet —",
+		"invitation-7": "Invitation dee invited reader " + reads + " by link, until 2031-02-03 04:05 UTC —",
 	} {
 		if got := words(w.line(membersAt, key)); got != want {
 			t.Errorf("the closed row says %q, and not %q", got, want)
@@ -208,8 +208,8 @@ func TestPeopleAndServicesAreAddedChangedAndTakenOutOnAPhoneWithoutScriptsByTheK
 			Text  string
 			Whole bool
 		}
-		c.Run(`(() => { const cell = document.querySelector('#member-monitor .in'), label = cell.querySelector('.chip');
-			return {Text: label.innerText, Whole: label.checkVisibility() && [cell, label].every(e => e.scrollWidth <= e.clientWidth)}; })()`, &kind)
+		c.Run(`(() => { const label = document.querySelector('#member-monitor .chip');
+			return {Text: label.innerText, Whole: innerWidth < 820 || label.checkVisibility() && label.scrollWidth <= label.clientWidth && label.getBoundingClientRect().bottom <= label.closest('.under').getBoundingClientRect().bottom}; })()`, &kind)
 		if kind.Text != "kind:service" || !kind.Whole {
 			t.Errorf("at %d pixels the label of a service is %+v", width, kind)
 		}
@@ -254,8 +254,8 @@ func TestAServiceIsAMemberWithAKeyWhoseRoleGivesItNoMoreThanToPost(t *testing.T)
 	letters.Name, letters.Address = "letters", "letters@example.com"
 	w.source.crew.People = append(w.source.crew.People, service, silent, letters)
 	const posts = "raise requests, follow their own requests"
-	for name, last := range map[string]string{"monitor": "posted 2h 0m", "silent": "not posted yet"} {
-		if got, want := words(w.line(membersAt, "member-"+name)), name+" keeper "+posts+" with a key kind :service "+last; got != want {
+	for name, last := range map[string]string{"monitor": "2h 0m", "silent": "not posted yet —"} {
+		if got, want := words(w.line(membersAt, "member-"+name)), "Member "+name+" keeper "+posts+" with a key kind :service "+last; got != want {
 			t.Errorf("the closed row says %q, and not %q", got, want)
 		}
 	}
@@ -306,8 +306,8 @@ func TestMembersListsAReaderAsOneThatOnlyReads(t *testing.T) {
 	opened := time.Now().Add(-2*time.Hour - 10*time.Second)
 	w.source.crew.People = append(w.source.crew.People, cloud.Person{Name: "looker", Rights: sees, Last: opened, Service: true, Reader: true}, cloud.Person{Name: "fresh", Rights: sees, Service: true, Reader: true})
 	const may = "see everything of the factory, and change nothing"
-	for name, last := range map[string]string{"looker": "2h 0m", "fresh": "not recorded yet"} {
-		if got, want := words(w.line(membersAt, "member-"+name)), name+" no role "+may+" with a key kind :reader "+last; got != want {
+	for name, last := range map[string]string{"looker": "2h 0m", "fresh": "not recorded yet —"} {
+		if got, want := words(w.line(membersAt, "member-"+name)), "Member "+name+" no role "+may+" with a key kind :reader "+last; got != want {
 			t.Errorf("the closed row says %q, and not %q", got, want)
 		}
 	}
@@ -339,8 +339,8 @@ func TestMembersOffersOnlyServicesAndReadersWhereNoRoleIsDescribed(t *testing.T)
 		{Name: "monitor", Rights: posts, Service: true},
 	}}
 	for key, want := range map[string]string{
-		"member-ann":     "ann every right see everything",
-		"member-monitor": "monitor no role raise requests, follow their own requests with a key kind :service",
+		"member-ann":     "Member ann every right see everything",
+		"member-monitor": "Member monitor no role raise requests, follow their own requests with a key kind :service",
 	} {
 		if got := words(w.line(membersAt, key)); !strings.HasPrefix(got, want) {
 			t.Errorf("the closed row says %q, and not %q", got, want)

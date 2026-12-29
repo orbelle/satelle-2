@@ -57,7 +57,7 @@ func TestTheRequestsAboutTheProcessAreOneListThatThoseWithManageTakeFrom(t *test
 	w.wishes("sto_90", "One gate less", "The critic is *slow*.", "cy")
 	w.wishes("sto_91", "A softer pen", "It scratches.", "bo")
 	w.wishes("sto_92", "No more ink", "It stains.", "cy")
-	list := []string{"Requests about the process 3", "sto_90 heard operator One gate less", "sto_91 heard operator A softer pen", "No more ink"}
+	list := []string{"Requests about the process 3", "sto_90 One gate less heard operator raised ", "sto_91 A softer pen heard operator raised ", "No more ink"}
 
 	w.source.person = "bo"
 	w.shows(wanted, list...)
@@ -106,7 +106,7 @@ func TestTheRequestsAboutTheProcessAreOneListThatThoseWithManageTakeFrom(t *test
 	if a.What != cloud.ActTake || !slices.Equal(a.Items, []string{"sto_90", "sto_91"}) || a.Story.Title != "A lighter desk" || a.Story.Text != "Both at once." || a.Reason != "good ideas" {
 		t.Errorf("what is sent is %+v", a)
 	}
-	w.shows(wanted, "ann asked: take up sto_90, sto_91 waits", "sto_90 heard operator sent One gate less", "sto_91 heard operator sent A softer pen")
+	w.shows(wanted, "ann asked: take up sto_90, sto_91 waits", "sto_90 One gate less heard operator sent raised ", "sto_91 A softer pen heard operator sent raised ")
 	for _, id := range a.Items {
 		w.has("the opened request that is taken up", w.openedAt(wanted, "s-"+id), "What was sent waits for a machine: take up sto_90, sto_91")
 	}
@@ -255,12 +255,12 @@ func TestADeclinedRequestSaysInTheListThatItWaitsAndThenLeavesIt(t *testing.T) {
 		if to := got.Header().Get("Location"); got.Code != http.StatusSeeOther || to != wanted {
 			t.Fatalf("a decline is answered %d and leads to %q: %s", got.Code, to, got.Body)
 		}
-		w.has("the row once it is declined", words(w.line(wanted, "s-sto_90")), "operator sent One gate less")
+		w.has("the row once it is declined", words(w.line(wanted, "s-sto_90")), "One gate less heard operator sent raised ")
 		w.has("the request once it is declined", w.openedAt(wanted, "s-sto_90"), "What was sent waits for a machine: decline sto_90")
 		return w.last()
 	}
 	w.refuse(declines(), "a story takes it up now")
-	w.has("the row once the decline was refused", words(w.line(wanted, "s-sto_90")), "operator refused One gate less")
+	w.has("the row once the decline was refused", words(w.line(wanted, "s-sto_90")), "One gate less heard operator refused raised ")
 	w.has("the request once the decline was refused", w.openedAt(wanted, "s-sto_90"), "What was sent decline sto_90 was refused: a story takes it up now")
 	a := declines()
 	w.must(w.book.Decline("sto_90", a.Reason, engine.Actor{Name: "ann", Kind: ledger.KindPerson, Place: cloud.Web, Act: a.ID}))

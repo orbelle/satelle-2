@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -502,5 +503,52 @@ func TestAVersionThatComesWithoutItsWorkflowsStopsNothing(t *testing.T) {
 	}
 	if sets := column(t, conn, "SELECT version FROM cloud.live_sets WHERE looks IS NULL OR version IN ('', 'later')"); len(sets) != 0 {
 		t.Errorf("a version without its workflows is kept: %q", sets)
+	}
+}
+
+func TestTheNewestEventOfAStoryIsFoundForEachRowOfAPage(t *testing.T) {
+	t.Parallel()
+	s := open(t)
+	account, _ := s.ann(t)
+	who := s.host(t, account)
+	events := ledgerOf(t, 3, 0)
+	s.holds(t, s.hub, who, events)
+	begun := strings.Repeat("sto_", 25)
+	at := time.Date(2026, 12, 30, 1, 2, 3, 0, time.UTC)
+	adds := func(subject, evidence string) time.Time {
+		t.Helper()
+		at = at.Add(time.Hour)
+		e := events[1]
+		e.Operation, e.Subject, e.At, e.Evidence = engine.OpTagged, subject, at.Format(time.RFC3339Nano), evidence
+		events = ledger.Append(events, e)
+		_, err := s.hub.Add(t.Context(), who, "trial", 0, events[len(events)-1:])
+		must(t, err)
+		return at
+	}
+	want := map[string]time.Time{}
+	want[named(0)] = adds(named(0), `{"Added": ["one"]}`)
+	want[named(1)] = adds(named(1), `{"Added": ["one"]}`)
+	want[begun+"a"] = adds(begun+"a", `{"Added": ["\"Subject\":\"`+named(0)+`\""]}`)
+	want[begun+"b"] = adds(begun+"b", `{"Added": ["one"]}`)
+	adds(strings.Repeat("s", 9000), `{"Added": ["one"]}`)
+	want[begun+"c"] = time.Time{}
+	var open []store.LiveEntry
+	for _, id := range slices.Sorted(maps.Keys(want)) {
+		open = append(open, store.LiveEntry{At: len(open), Key: "row of " + id, ID: id})
+	}
+	o, err := s.server.StateOf(t.Context(), 1, "")
+	must(t, err)
+	defer o.Close()
+	live, err := o.Live()
+	must(t, err)
+	hits, err := live.Page(store.Stories{}, store.Stories{}, open, []int{0}, false, 0, 100)
+	must(t, err)
+	if len(hits) != len(open) {
+		t.Fatalf("the page has %d rows, and not %d", len(hits), len(open))
+	}
+	for i, hit := range hits {
+		if id := open[i].ID; hit.ID != open[i].Key || !hit.Last.Equal(want[id]) {
+			t.Errorf("row %d is %s, last at %s, and not %s, last at %s", i, hit.ID, hit.Last, open[i].Key, want[id])
+		}
 	}
 }

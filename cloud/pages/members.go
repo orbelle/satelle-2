@@ -27,6 +27,7 @@ const (
 
 	unrecorded = "not recorded yet"
 	unposted   = "not posted yet"
+	invited    = "invited"
 )
 
 type people struct {
@@ -168,21 +169,25 @@ func kindOfService(who cloud.Person) string {
 }
 
 func (p page) People() table {
-	t := p.table("members", "Nobody is a member.", "Name", "Role", "May", "Comes in", "Last here")
-	t.Class = "people"
+	t := p.table("members", "Nobody is a member.")
 	for _, s := range p.crewOf(p.Content.(people)) {
-		r, enters := p.row(s.key, viewAt(atMembers, s.key), s.Name), cell{Class: "in", Text: s.in}
+		kind, state := kindMember, cell{Text: s.role}
 		if s.Invitation != 0 {
-			r.Cells[0].Tone, r.Cells[0].Text, r.Cells[0].Badge, r.Cells[0].Label = toneSome, "invited", &chip{Class: toneSome, Text: "invited"}, "state"
+			kind = kindInvitation
 		}
-		s.last.Class = "updated"
-		if s.Person.Service {
-			enters.Text, enters.Chips = s.in+" ", []chip{ofKind.chip(kindOfService(s.Person))}
-			if !s.Person.Reader && !s.last.Ago.IsZero() {
-				s.last.Text = "posted "
-			}
+		r := p.row(wordOf(kind), s.key, viewAt(atMembers, s.key), s.Name)
+		if r.Stands = []cell{state}; s.Invitation != 0 {
+			r.Title.Tone, r.Title.Text = toneSome, invited
+			r.Stands = []cell{badge(toneSome, invited), state}
 		}
-		r.Cells = append(r.Cells, cell{Class: "role", Text: s.role, Label: "role"}, cell{Class: "may", Text: s.may}, enters, s.last)
+		if r.under(s.may, s.in); s.Person.Service {
+			r.Under = append(r.Under, cell{Chips: []chip{ofKind.chip(kindOfService(s.Person))}})
+		}
+		if r.Updated = (cell{Text: none}); !s.last.Ago.IsZero() {
+			r.Updated = s.last
+		} else if s.Invitation == 0 {
+			r.under(s.last.Text)
+		}
 		t.Rows = append(t.Rows, r)
 	}
 	return t
@@ -204,7 +209,7 @@ func (p page) showMember(v *item, t thing) bool {
 		}
 	}
 	if s.Invitation != 0 {
-		v.Fields, s.in = []field{{Label: "State", Text: "invited"}}, s.Person.Address+", "+s.in
+		v.Fields, s.in = []field{{Label: "State", Text: invited}}, s.Person.Address+", "+s.in
 	}
 	v.Title = s.Name
 	v.Fields = append(v.Fields, filledIn(field{Label: "Role", Text: s.role}, field{Label: "May", Text: s.may}, field{Label: "Has now", Text: s.now}, field{Label: "Comes in", Text: s.in}, seen)...)

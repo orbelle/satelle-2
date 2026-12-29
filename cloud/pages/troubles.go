@@ -149,21 +149,21 @@ func mender(who string) string {
 }
 
 func (p page) held(e placed) row {
-	id, state, who, title, since := cell{}, chip{}, "", "", time.Time{}
+	id, state, who, title, since := cell{}, "", "", "", time.Time{}
 	if i := e.silent; i != nil {
-		id, state.Text = cell{Href: p.link(p.kept.viewAt(e)), Text: "Machine"}, i.Trouble
+		id, state = cell{Href: p.link(p.kept.viewAt(e)), Text: capital(kindMachine)}, i.Trouble
 		who, title, since = i.For, i.Name+": "+i.Follows, i.Since
 	} else {
 		t := e.trouble
-		id, state.Text = cell{ID: fmt.Sprint(t.ID)}, t.Kind
+		id, state = cell{ID: fmt.Sprint(t.ID)}, t.Kind
 		who, title, since = t.Whose(), t.Title, t.Since
 	}
-	r := p.row(e.key(), p.kept.viewAt(e), title)
-	stands := plain(state)
+	r := p.row(id, e.key(), p.kept.viewAt(e), title)
+	r.Stands, r.Updated = stands(plain(chip{Text: state}), [][]chip{named(mender(who))}), p.age(since)
 	if e.trouble != nil && p.kept.clears(e.trouble) {
-		r.Quiet, stands.Cue = true, "cleared"
+		r.Quiet = true
+		r.cues(cleared)
 	}
-	r.Cells = inPlaces(id, stands, cell{Names: [][]chip{named(mender(who))}}, r.Cells[0], p.age(since))
 	return r
 }
 
