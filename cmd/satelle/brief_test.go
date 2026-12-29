@@ -127,7 +127,7 @@ func TestABriefThatIsTooLongCountsTheRestAndNamesTheCommand(t *testing.T) {
 func TestTheWordsOfAFactoryAreInTheBriefOnceTheyAreApplied(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	recorded := ", in " + w.factory + "\nWork that is done outside of Satelle is not recorded in it.\n\nA question to the operator is put with: "
+	recorded := ", in " + w.factory + "\nWork that happens outside of Satelle is not recorded in it.\n\nA question to the operator is put with: "
 	without := w.brief(w.factory)
 	if !strings.Contains(without, recorded) {
 		t.Errorf("without words of the factory the brief is\n%s", without)

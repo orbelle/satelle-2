@@ -17,7 +17,7 @@ const (
 	briefRow     = 300
 )
 
-const notRecorded = "Work that is done outside of Satelle is not recorded in it.\n"
+const notRecorded = "Work that happens outside of Satelle is not recorded in it.\n"
 
 const howToAsk = `
 A question to the operator is put with: satelle ask ITEM FILE
