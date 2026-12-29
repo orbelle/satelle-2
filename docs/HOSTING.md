@@ -156,6 +156,18 @@ with each release, after the server.
 - `satelle-server` brings the state forward by itself, within about a second of a new event, also for a factory that nobody
   opens, and before it shows a page of that factory. Each event is worked in once, by one copy for all. For a page a copy
   reads what the page shows, and it holds nothing of the factory afterwards.
+- What the page Active and the menu show is stored ready to read: the numbers of the menu in the column `menu` of
+  `cloud.states`, the rows of Active and the tags in `cloud.state_rows`, and the lines of the acts that somebody sent in
+  `cloud.state_lines`. What differs between people, such as the limits that somebody has cleared, is applied when the page is
+  read. So Active without a new event reads no item, however large the factory is.
+- The copy that works new events in works this out with them, once for each batch and in the same transaction. It is also
+  worked out again, by the first copy that sees it and at the latest when somebody loads a page, when something changed that is
+  no event: a machine came, went or tells something else, another machine leads, an answer waits or was handed over, a member
+  changed, or a time passed that a limit, a pause or a queue waits for. That is so once a day at the least, and after the start
+  of a program of another version. It is so once, too, for an act that the browser of its sender still names and that has no
+  line stored yet. The metrics count how often as `satelle_state_shown_total`, with `why="events"` or `why="other"`. A page
+  that cannot wait for the copy that works it out does so for itself alone and stores nothing, which counts as `why="page"`.
+  So does a page Active that shows the state before a release while the new one is made.
 - Of each machine that is there a copy keeps in memory what that machine last told of itself, so that it need not read and
   write it anew at each call. It compares this with the database at every call, and loses nothing at a restart.
 - A state that is missing, damaged or of a form that `cloud.forms` does not describe is made again from the ledger, by one

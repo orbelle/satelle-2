@@ -685,7 +685,32 @@ CREATE TABLE cloud.forms (
 	layout text NOT NULL,
 	since timestamptz NOT NULL DEFAULT clock_timestamp()
 );
-` + formsOf("1-8f9ac5e8370d7291", "1-07d280ffec38753e", "1-db212948e100c5cc", "1-682eebb1f98dd3bd")}}
+` + formsOf("1-8f9ac5e8370d7291", "1-07d280ffec38753e", "1-db212948e100c5cc", "1-682eebb1f98dd3bd")}, {Lowest: 2, Rights: contentRights, Tables: `
+ALTER TABLE cloud.states ADD COLUMN menu bytea, ADD COLUMN until timestamptz NOT NULL DEFAULT 'epoch';
+CREATE TABLE cloud.state_rows (
+	factory bigint NOT NULL,
+	form text NOT NULL,
+	list text NOT NULL,
+	at bigint NOT NULL,
+	key text NOT NULL,
+	body bytea NOT NULL,
+	PRIMARY KEY (factory, form, list, at),
+	FOREIGN KEY (factory, form) REFERENCES cloud.states ON DELETE CASCADE
+);
+CREATE INDEX ON cloud.state_rows (factory, form, key);
+CREATE TABLE cloud.state_lines (
+	factory bigint NOT NULL,
+	form text NOT NULL,
+	act text NOT NULL,
+	about text NOT NULL,
+	open boolean NOT NULL,
+	body bytea NOT NULL,
+	PRIMARY KEY (factory, form, act),
+	FOREIGN KEY (factory, form) REFERENCES cloud.states ON DELETE CASCADE
+);
+CREATE INDEX ON cloud.state_lines (factory, form) WHERE open;
+CREATE INDEX ON cloud.acts (factory, event);
+`}}
 
 //go:embed forms/*.json
 var forms embed.FS

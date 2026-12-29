@@ -418,11 +418,7 @@ func (c *copies) starts(form string) string {
 func (c *copies) folded() (all []int) {
 	c.t.Helper()
 	for _, r := range c.reports {
-		n := 0
-		if found := regexp.MustCompile(`satelle_state_events_total\{[^}]*\} (\d+)`).FindStringSubmatch(r.metrics()); found != nil {
-			n, _ = strconv.Atoi(found[1])
-		}
-		all = append(all, n)
+		all = append(all, r.counted("satelle_state_events_total"))
 	}
 	return all
 }
@@ -478,6 +474,50 @@ func TestTwoCopiesWorkEachEventIntoTheStateOnce(t *testing.T) {
 	}
 	if got := c.worked(len(f.kept)); sum(got) != len(f.kept) {
 		t.Errorf("the copies worked %v events into the state, and there are %d", got, len(f.kept))
+	}
+}
+
+func (c *copies) shown() (n int) {
+	c.t.Helper()
+	for _, r := range c.reports {
+		n += r.counted("satelle_state_shown_total")
+	}
+	return n
+}
+
+func TestTwoCopiesWorkOutWhatActiveShowsOnceForEachBatch(t *testing.T) {
+	t.Parallel()
+	const batches, pages = 20, 20
+	c := copied(t, false, "", "")
+	f := joined(t, signedIn(t, c.servers[0], c.hub, c.browser), "north")
+	loads := func(want string) {
+		t.Helper()
+		var open sync.WaitGroup
+		for i := range pages * len(c.servers) {
+			open.Go(func() {
+				server := c.servers[i%len(c.servers)]
+				b := browsertest.New(t, nil)
+				b.SetCookie(server, c.browser.Cookie(c.servers[0], "satelle-session"))
+				if page := b.Open(server + "/f/north/"); !strings.Contains(page.Body, want) {
+					t.Errorf("a page does not show %q: %d\n%s", want, page.Status, page.Body)
+				}
+			})
+		}
+		open.Wait()
+	}
+	loads("Active")
+	cloudtest.Exec(t, c.Owner, "UPDATE cloud.hosts SET seen = clock_timestamp() + interval '1 hour'", "UPDATE cloud.primes SET until = clock_timestamp() + interval '1 hour'")
+	loads("Active")
+	before := c.shown()
+	for i := range batches {
+		f.story(fmt.Sprint("sto_", i), "")
+		f.story(fmt.Sprint("sto_more_", i), "")
+		f.send()
+		loads(fmt.Sprintf(`stories">Stories <span class="count">%d</span>`, 2*(i+1)))
+	}
+	c.worked(len(f.kept))
+	if got := c.shown() - before; got != batches {
+		t.Errorf("for %d batches what Active shows was worked out %d times", batches, got)
 	}
 }
 
@@ -566,7 +606,7 @@ func TestAStateThatIsMissingDamagedOrOfAnUnknownFormIsMadeAgainByOneCopy(t *test
 		unmet      bool
 	}{
 		"missing": {harm: "DELETE FROM cloud.states"},
-		"damaged": {harm: "UPDATE cloud.state_items SET body = '\\x00'", unmet: true},
+		"damaged": {harm: "WITH menus AS (UPDATE cloud.states SET menu = '\\x00') UPDATE cloud.state_items SET body = '\\x00'", unmet: true},
 		"unknown": {harm: "DELETE FROM cloud.forms", form: " of the next release"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -595,7 +635,7 @@ func TestAStateThatIsMissingDamagedOrOfAnUnknownFormIsMadeAgainByOneCopy(t *test
 				}
 			}
 			for i := range c.servers {
-				for path := range everyView() {
+				for _, path := range slices.Sorted(maps.Keys(everyView())) {
 					if path == "/f/" {
 						continue
 					}
@@ -847,6 +887,55 @@ func TestCopiesOfTwoReleasesTakeEventsAndShowRightPages(t *testing.T) {
 	for i, n := range c.worked(len(c.servers) * want) {
 		if n != want {
 			t.Errorf("copy %d worked %d events into its state, and there are %d", i, n, want)
+		}
+	}
+}
+
+func (l *large) repeats(n int) {
+	l.t.Helper()
+	var news, last []ledger.Event
+	seen := map[string]bool{}
+	for _, e := range slices.Backward(l.events) {
+		if !seen[e.Subject] && e.Operation == engine.OpDescribed {
+			last = append(last, e)
+		}
+		seen[e.Subject] = true
+	}
+	for i := range n {
+		l.events = ledger.Append(l.events, last[i%len(last)])
+		news = append(news, l.events[len(l.events)-1])
+	}
+	cloudtest.Hold(l.t, l.Server, l.id, news)
+}
+
+func TestWorkingInCostsNoMoreStatementsThanBefore(t *testing.T) {
+	t.Parallel()
+	l := largeOf(t, grown(t, 40, 10, 100, time.Now()))
+	staffs(t, l.Owner)
+	for i := range 12 {
+		l.machine(fmt.Sprint("nut-", i), "")
+	}
+	var sent []string
+	for i := range 10 {
+		sent = append(sent, fmt.Sprintf("act_%032x", 16+i))
+		cloudtest.Exec(t, l.Owner, fmt.Sprintf(`INSERT INTO cloud.acts (factory, id, account, principal, subject, act) SELECT id, '%s', account, 'ann', 'sto_%08x', '{"what":"move","about":"sto_%08[2]x","to":"binned"}' FROM cloud.factories`, sent[i], i))
+	}
+	l.browser.SetCookie(l.server+"/f/north/", &http.Cookie{Name: "satelle-sent", Value: strings.Join(sent, "."), Path: "/f/north"})
+	if page := l.browser.Open(l.server + "/f/north/"); strings.Count(page.Body, "waits for a machine") < len(sent) {
+		t.Fatalf("Active does not have a line for each of %d acts: %d\n%s", len(sent), page.Status, page.Body)
+	}
+	l.Settle()
+	for _, c := range []struct{ events, most int }{{1, 29}, {500, 74}} {
+		l.repeats(c.events)
+		before, folded, shown := l.statements(), l.counted("satelle_state_events_total"), l.counted("satelle_state_shown_total")
+		l.Settle()
+		got := l.statements() - before
+		t.Logf("%d events cost %d statements", c.events, got)
+		if folded, shown = l.counted("satelle_state_events_total")-folded, l.counted("satelle_state_shown_total")-shown; folded != c.events || shown != 1 {
+			t.Errorf("of %d events %d are worked in, and what they show is worked out %d times", c.events, folded, shown)
+		}
+		if got == 0 || got > c.most {
+			t.Errorf("%d events cost %d statements until the numbers are there, and may cost %d", c.events, got, c.most)
 		}
 	}
 }
