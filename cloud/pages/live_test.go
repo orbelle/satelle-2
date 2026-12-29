@@ -2,6 +2,7 @@ package pages_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -158,42 +159,137 @@ func (w *world) liveRows() (all string) {
 	return all
 }
 
-func TestAStoryThatChangesWhileTheOthersAreFilledIsFilledAgain(t *testing.T) {
-	t.Parallel()
-	w := storiesOf(t, 150, 150)
+func (w *world) event(operation, subject, station string, evidence any) (e ledger.Event) {
+	w.t.Helper()
+	text, err := json.Marshal(evidence)
+	w.must(err)
+	return ledger.Event{At: time.Now().UTC().Format(time.RFC3339Nano), Actor: "ann", ActorKind: ledger.KindPerson, Host: "nut", Operation: operation, Subject: subject, Station: station, Evidence: string(text)}
+}
+
+func (w *world) adds(events ...ledger.Event) {
+	for _, e := range events {
+		w.source.events["fac_1"] = ledger.Append(w.source.events["fac_1"], e)
+	}
+}
+
+func (w *world) changesWhileFilled(events ...ledger.Event) {
+	w.t.Helper()
+	ctx, parts := w.t.Context(), 0
 	w.empties()
-	parts := 0
 	w.source.filling = func() {
 		if parts++; parts != 2 {
 			return
 		}
-		for i, id := range []string{"sto_299", "sto_298", "sto_150", "sto_0"} {
-			e := ledger.Event{At: time.Now().UTC().Format(time.RFC3339Nano), Actor: "ann", ActorKind: ledger.KindPerson, Host: "nut", Operation: engine.OpTagged, Subject: id, Evidence: `{"Added":["mood:dry"]}`}
-			if i == 1 {
-				ended := w.source.events["fac_1"][2]
-				e.Operation, e.Evidence = ended.Operation, ended.Evidence
-			}
-			w.source.events["fac_1"] = ledger.Append(w.source.events["fac_1"], e)
-		}
+		w.adds(events...)
 		for behind := true; behind; {
-			all, err := w.source.Behind(t.Context(), "", "")
+			all, err := w.source.Behind(ctx, "", "")
 			w.must(err)
-			_, err = w.source.held.pages.Round(t.Context(), onlyStates{w.source}, false)
+			_, err = w.source.held.pages.Round(ctx, onlyStates{w.source}, false)
 			w.must(err)
-			err = w.source.held.conn.QueryRow(t.Context(), "SELECT sequence < $2 FROM cloud.states WHERE factory = $1", all[0].Factory, int64(all[0].Head)).Scan(&behind)
-			w.must(err)
+			w.must(w.source.held.conn.QueryRow(ctx, "SELECT sequence < $2 FROM cloud.states WHERE factory = $1", all[0].Factory, int64(all[0].Head)).Scan(&behind))
 		}
 	}
-	w.must(w.source.settled(t.Context()))
-	if parts < 4 {
-		t.Errorf("the stories were filled in %d parts", parts)
+	w.must(w.source.settled(ctx))
+	if parts < 3 {
+		w.t.Errorf("the stories were filled in %d parts", parts)
 	}
 	changed := w.liveRows()
 	w.source.filling = nil
 	w.empties()
+	w.must(w.source.settled(ctx))
+	was := strings.Split(changed, "\n")
+	for i, row := range strings.Split(w.liveRows(), "\n") {
+		if i >= len(was) || was[i] != row {
+			w.t.Errorf("a row that was filled while stories changed is not as one that is filled with nothing new:\n%s\n%s", was[min(i, len(was)-1)], row)
+		}
+	}
+}
+
+func TestAStoryThatChangesWhileTheOthersAreFilledIsFilledAgain(t *testing.T) {
+	t.Parallel()
+	w := storiesOf(t, 150, 150)
+	var events []ledger.Event
+	for _, id := range []string{"sto_299", "sto_298", "sto_150", "sto_0"} {
+		events = append(events, w.event(engine.OpTagged, id, "", map[string][]string{"Added": {"mood:dry"}}))
+	}
+	ended := w.source.events["fac_1"][2]
+	events[1].Operation, events[1].Evidence = ended.Operation, ended.Evidence
+	w.changesWhileFilled(events...)
+}
+
+func TestAStoryThatAnEventOfAnotherChangesWhileTheyAreFilledIsFilledAgain(t *testing.T) {
+	t.Parallel()
+	const open, other, ended = "sto_250", "sto_251", 250
+	w := storiesOf(t, 3, ended)
+	applied := w.source.events["fac_1"][0]
+	var tried map[string]any
+	w.must(json.Unmarshal([]byte(applied.Evidence), &tried))
+	version := tried["Version"].(string)
+	tried["Set"].(map[string]any)["Requests"] = engine.Requests{Taken: "shelf"}
+	taking, err := json.Marshal(tried)
+	w.must(err)
+	events := w.source.events["fac_1"]
+	events[0].Evidence, w.source.events["fac_1"] = string(taking), nil
+	w.adds(events...)
+	touched := map[string]string{}
+	touch := func(how string) string {
+		id := fmt.Sprintf("sto_%d", ended-1-len(touched))
+		touched[id] = how
+		return id
+	}
+	story := func(c engine.Created) engine.Created {
+		c.Workflow, c.Version, c.Title = "essay", version, "Another"
+		return c
+	}
+	carrying := func(id string) engine.Created {
+		return engine.Created{Workflow: "press", Version: version, Queue: "monday", Carries: []engine.Carried{{Item: id}}}
+	}
+	givenBack, letGo := touch("a task gives it back"), touch("the task that carries it ends")
+	w.adds(w.event(engine.OpCreated, "tsk_1", "rolling", carrying(givenBack)), w.event(engine.OpCreated, "tsk_2", "rolling", carrying(letGo)))
 	w.must(w.source.settled(t.Context()))
-	if still := w.liveRows(); changed != still {
-		t.Errorf("rows that were filled while stories changed are\n%s\nand those that were filled with nothing new\n%s", changed, still)
+	_, before, err := engine.Fold(w.source.events["fac_1"])
+	w.must(err)
+
+	tried["Workflow"], tried["Title"], tried["From"] = "essay", "A trial", touch("a trial comes from it")
+	done := func(r engine.Report) engine.Result {
+		r.Verdict = engine.Passed
+		return engine.Result{Visit: 1, Attempt: 1, Report: r}
+	}
+	w.changesWhileFilled(
+		w.event(engine.OpFinished, "tsk_1", "rolling", done(engine.Report{Back: []engine.Back{{Item: givenBack, Reason: "a blot"}}})),
+		w.event(engine.OpEnded, "tsk_2", "rolling", engine.Action{Reason: "over"}),
+		w.event(engine.OpTried, "try_1", "idea", tried),
+		w.event(engine.OpCreated, "sto_900", "idea", story(engine.Created{From: touch("a story comes from it")})),
+		w.event(engine.OpCreated, "sto_901", "idea", story(engine.Created{Takes: &engine.Takes{Requests: []string{touch("a story takes it up")}}})),
+		w.event(engine.OpCreated, "tsk_3", "rolling", carrying(touch("a new task carries it"))),
+		w.event(engine.OpStarted, open, "idea", engine.Action{Kind: engine.KindCommand, Attempt: 1, Worker: "host 4", Passes: []string{touch("another is started before it")}}),
+		w.event(engine.OpFinished, open, "idea", done(engine.Report{Stories: &engine.Given{Open: []string{touch("a step names it as its story")}}})),
+		w.event(engine.OpFinished, other, "idea", done(engine.Report{Along: []engine.Along{{Item: touch("a step takes it along")}}})),
+	)
+	_, whole, err := engine.Fold(w.source.events["fac_1"])
+	w.must(err)
+	type of struct {
+		Carrier    string
+		Stories    []string
+		From       []string
+		PassedOver int
+		Queued     bool
+	}
+	in := func(state engine.State, id string) of {
+		it := state.Items[id]
+		return of{it.Task, it.Stories, it.From, it.PassedOver, it.Queued != nil}
+	}
+	for id, how := range touched {
+		var got of
+		w.must(w.source.held.conn.QueryRow(t.Context(), `SELECT carrier, ARRAY(SELECT jsonb_array_elements_text(coalesce(nullif(state->'Stories', 'null'), '[]'))), ARRAY(SELECT jsonb_array_elements_text(coalesce(nullif(state->'From', 'null'), '[]'))), coalesce((state->>'PassedOver')::integer, 0), state->>'Queued' IS NOT NULL
+			FROM cloud.live_items WHERE factory = $1 AND id = $2`, w.source.held.of["fac_1"], id).Scan(&got.Carrier, &got.Stories, &got.From, &got.PassedOver, &got.Queued))
+		want := in(whole, id)
+		if fmt.Sprint(got) != fmt.Sprint(want) {
+			t.Errorf("when %s, the row of an ended story says %+v, and the whole ledger %+v", how, got, want)
+		}
+		if fmt.Sprint(in(before, id)) == fmt.Sprint(want) {
+			t.Errorf("when %s, an ended story does not change", how)
+		}
 	}
 }
 

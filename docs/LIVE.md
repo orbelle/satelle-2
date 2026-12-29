@@ -279,18 +279,34 @@ A column goes in the way of [HOSTING.md](HOSTING.md): in a release after the one
 1. It reads the newest state that is made, in `cloud.states` and `cloud.state_*`, with its layout from `cloud.forms`, and
    writes the live rows from it, item by item and the open ones first. Each part of at most 100 items is a short transaction of its
    own, which reads the state and writes the rows over one connection. Between two parts it holds no connection.
-2. The state may go on between two parts. The items that changed since are then filled again, so at the end all rows are of
-   the same event.
+2. The state may go on between two parts. The filler keeps which version of each row of `cloud.state_items` it filled from, as
+   Postgres numbers the versions of a row. Each part fills those that are of another version now. So an item is filled again
+   whatever changed it: an event about it, one about another item, or a state of another form. No list of such events is
+   kept. At the end all rows are of the same event.
 3. The state does not say which event brought a revision. For that it reads the events of the item that brought one, by their
-   numbers. It runs no rule on them.
+   numbers. It runs no rule on them. Nor does the state say which event brought a version of the workflows, and no column or
+   index of `cloud.events` does. So the filler first looks for those through the whole ledger, in parts of 500 events, each a
+   short transaction of its own.
 4. It works in the events that came after that state, by their numbers, in parts that hold the lock of the factory. The last of them
    sets `filled`. The parts before hold no lock that an event waits for: no event writes a live row of a factory that is not filled.
 
 `filling` in `cloud.live` says when the filler last wrote a part. Another copy of `satelle-server` leaves the factory alone until that is a
 minute ago, and then begins the filling again.
 
-Until `filled` is set, the pages read as before. No ledger is replayed. How long this takes was not measured. A factory
+Until `filled` is set, the pages read as before. No ledger is replayed. A factory
 without a made state waits until the loop has made one. A new factory has its rows from its first event.
+
+**What a first filling costs.** Measured on the real ledger of 111,004 events, with its state made and nothing else at work, on a
+machine of the factory:
+
+| | |
+|---|---|
+| the whole filling of 2,670 items, without its pauses | 14 s |
+| of it, looking for the 512 events that brought the 190 versions of the workflows, in 223 statements | 2.6 s |
+| one such statement, median, 95th percentile and longest | 8, 31 and 83 ms |
+
+The server rests after each part for twice as long as the part took, so there it takes at least three times as long. On Fly it
+was not measured.
 
 A program that knows no live rows stores events and leaves `live.sequence` behind. Whoever comes next, a writer or a load,
 first works in what is missing. When more than one batch is missing, the filler does it.

@@ -44,6 +44,7 @@ type State struct {
 	Counted uint64
 	Digest  string
 	Until   time.Time
+	Changed time.Time
 	Menu    []byte
 	Layout  *whole.Layout
 	Filled  bool
@@ -54,7 +55,6 @@ type State struct {
 	tx      pgx.Tx
 	factory int64
 	form    string
-	changed time.Time
 }
 
 type StateHead struct {
@@ -122,7 +122,7 @@ func (o *State) stated() error {
 	return o.tx.QueryRow(o.ctx, `SELECT coalesce(s.sequence, 0), coalesce(s.hash, ''), coalesce(s.made, false), coalesce(s.remake, false), s.aside, coalesce(s.stopped, 0), coalesce(s.fault, ''), coalesce(s.program, ''), coalesce(s.changed, 'epoch'),
 		coalesce((SELECT sequence FROM cloud.events e WHERE e.factory = $1 ORDER BY sequence DESC LIMIT 1), 0), f.name, `+digested+`, coalesce(s.counted, 0), coalesce(s.digest, ''), coalesce(s.until, 'epoch'), s.menu, l.filled IS NOT NULL,
 		coalesce(l.filled IS NOT NULL AND NOT coalesce(l.stopped = l.sequence + 1 AND l.program = $3, false) AND l.sequence < (SELECT sequence FROM cloud.events e WHERE e.factory = $1 ORDER BY sequence DESC LIMIT 1), false)
-		FROM cloud.factories f LEFT JOIN cloud.states s ON s.factory = f.id AND s.form = $2 LEFT JOIN cloud.live l ON l.factory = f.id WHERE f.id = $1`, o.factory, o.form, o.server.by.program).Scan(&h.Sequence, &h.Hash, &h.Made, &h.Remake, &h.Aside, &h.Stopped, &h.Fault, &h.Program, &o.changed, &o.Head,
+		FROM cloud.factories f LEFT JOIN cloud.states s ON s.factory = f.id AND s.form = $2 LEFT JOIN cloud.live l ON l.factory = f.id WHERE f.id = $1`, o.factory, o.form, o.server.by.program).Scan(&h.Sequence, &h.Hash, &h.Made, &h.Remake, &h.Aside, &h.Stopped, &h.Fault, &h.Program, &o.Changed, &o.Head,
 		&o.Name, &o.Now, &o.Counted, &o.Digest, &o.Until, &o.Menu, &o.Filled, &o.Late)
 }
 
@@ -229,7 +229,7 @@ func (o *State) Forward(wait time.Duration, do func(*State) error) (turn bool, e
 }
 
 func (o *State) MakeAgain() error {
-	_, err := o.server.states.Exec(o.ctx, "UPDATE cloud.states SET remake = true, made = false WHERE "+ofState+" AND changed = $3", o.factory, o.form, o.changed)
+	_, err := o.server.states.Exec(o.ctx, "UPDATE cloud.states SET remake = true, made = false WHERE "+ofState+" AND changed = $3", o.factory, o.form, o.Changed)
 	return err
 }
 
@@ -266,12 +266,14 @@ func (o *State) Picked(sequences []uint64) ([]ledger.Event, error) {
 	return pgx.CollectRows(rows, event)
 }
 
-func (o *State) Ranked() ([]string, error) {
-	rows, err := o.query("SELECT id FROM cloud.state_items WHERE " + ofState + " ORDER BY held DESC, place DESC")
+type StateVersion struct{ ID, Version string }
+
+func (o *State) Versions() ([]StateVersion, error) {
+	rows, err := o.query("SELECT i.id, " + rowVersion + " FROM cloud.state_items i WHERE " + ofState + " ORDER BY held DESC, place DESC")
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, pgx.RowTo[string])
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[StateVersion])
 }
 
 func stateRow(row pgx.CollectableRow) (r StateRow, err error) {
@@ -279,9 +281,12 @@ func stateRow(row pgx.CollectableRow) (r StateRow, err error) {
 	return r, err
 }
 
-const heldOnes = `SELECT i.id, v.version, k.version IS NOT NULL, CASE WHEN k.version IS NULL THEN i.body END, CASE WHEN k.version IS NULL THEN i.side END
-	FROM cloud.state_items i CROSS JOIN LATERAL (SELECT concat_ws(' ', extract(epoch FROM pg_postmaster_start_time()), i.xmin, i.ctid) AS version) v
+const (
+	rowVersion = "concat_ws(' ', extract(epoch FROM pg_postmaster_start_time()), i.xmin, i.ctid)"
+	heldOnes   = `SELECT i.id, v.version, k.version IS NOT NULL, CASE WHEN k.version IS NULL THEN i.body END, CASE WHEN k.version IS NULL THEN i.side END
+	FROM cloud.state_items i CROSS JOIN LATERAL (SELECT ` + rowVersion + ` AS version) v
 	LEFT JOIN unnest($3::text[]) k (version) ON k.version = v.version WHERE ` + ofState + " AND held"
+)
 
 func (o *State) Held() ([]StateRow, error) {
 	of := heldKey{o.factory, o.form}

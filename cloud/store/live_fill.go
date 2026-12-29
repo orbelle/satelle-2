@@ -144,12 +144,12 @@ func (s *Server) Fill(ctx context.Context, factory int64, form string, part func
 	return nil
 }
 
-func (o *State) After(sequence uint64, each func(ledger.Event) error) error {
-	return o.each(each, "SELECT event FROM cloud.events WHERE factory = $1 AND sequence > $2 AND sequence <= $3 ORDER BY sequence", int64(sequence), int64(o.Sequence))
-}
-
-func (o *State) Named(from, to uint64, operations []string, each func(ledger.Event) error) error {
-	return o.each(each, "SELECT event FROM cloud.events WHERE factory = $1 AND sequence > $2 AND sequence <= $3 AND event::json->>'Operation' = ANY($4) ORDER BY sequence", int64(from), int64(to), operations)
+func (o *State) Named(from, to uint64, operations []string) ([]ledger.Event, error) {
+	rows, err := o.tx.Query(o.ctx, "SELECT event FROM cloud.events WHERE factory = $1 AND sequence > $2 AND sequence <= $3 AND event::json->>'Operation' = ANY($4) ORDER BY sequence", o.factory, int64(from), int64(to), operations)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, event)
 }
 
 func (o *State) Revised(sequences []uint64) ([]ledger.Event, error) {
@@ -158,22 +158,4 @@ func (o *State) Revised(sequences []uint64) ([]ledger.Event, error) {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, event)
-}
-
-func (o *State) each(each func(ledger.Event) error, text string, args ...any) error {
-	rows, err := o.tx.Query(o.ctx, text, append([]any{o.factory}, args...)...)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		e, err := event(rows)
-		if err == nil {
-			err = each(e)
-		}
-		if err != nil {
-			return err
-		}
-	}
-	return rows.Err()
 }

@@ -283,8 +283,8 @@ delete them.
 
 **The first filling.** A factory that is there before the release that brings the tables is filled once, by `satelle-server` in the
 background, from the state in `cloud.states`. The ledger is not replayed. Until that is done the list is shown from that state, as
-before. It is written in short transactions of at most 100 stories. Each uses one connection, and events are stored meanwhile as always. A story that
-changes meanwhile is filled again. Only one copy fills a factory. A filling that was cut off is begun again by another copy a minute later at
+before. It is written in short transactions of at most 100 stories. Each uses one connection, and events are stored meanwhile as always. A story whose
+row in `cloud.state_items` is written anew meanwhile is filled again, whichever event did that. Only one copy fills a factory. A filling that was cut off is begun again by another copy a minute later at
 the latest. A new factory has its rows from its first event. No later release makes the
 rows again.
 
