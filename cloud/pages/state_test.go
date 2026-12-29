@@ -117,10 +117,7 @@ func (i *itemRows) readings(stories int) (n int) {
 func (s *source) opens(t testing.TB) {
 	t.Helper()
 	pgtest.Shared(t).Place(t)
-	server, err := kept.OpenServer(context.Background(), database.Setup(cloudtest.Ann), &s.held.items, log.New(io.Discard, "", 0))
-	if err != nil {
-		t.Fatal(err)
-	}
+	s.serves(t, database.Server)
 	conn, err := pgx.Connect(context.Background(), database.Server)
 	if err != nil {
 		t.Fatal(err)
@@ -129,14 +126,31 @@ func (s *source) opens(t testing.TB) {
 		s.held.mu.Lock()
 		defer s.held.mu.Unlock()
 		conn.Close(context.Background())
-		server.Close()
+		s.held.server.Close()
 	})
 	h := &s.held
-	h.server, h.conn, h.of, h.names, h.events = server, conn, map[string]int64{}, map[int64]string{}, map[string][]ledger.Event{}
+	h.conn, h.of, h.names, h.events = conn, map[string]int64{}, map[int64]string{}, map[string][]ledger.Event{}
 	name := fmt.Sprint("world ", accounts.Add(1))
 	if err := conn.QueryRow(context.Background(), "INSERT INTO cloud.accounts (namespace, subject, email, principal) VALUES ('pages', $1, $1, $1) RETURNING id", name).Scan(&h.account); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func (s *source) serves(t testing.TB, address string) {
+	t.Helper()
+	setup := database.Setup(cloudtest.Ann)
+	setup.Address = address
+	server, err := kept.OpenServer(context.Background(), setup, &s.held.items, log.New(io.Discard, "", 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.held.server = server
+}
+
+func (s *source) reopens(t testing.TB, address string) {
+	t.Helper()
+	s.held.server.Close()
+	s.serves(t, address)
 }
 
 func (w *world) serve(site pages.Site) {
