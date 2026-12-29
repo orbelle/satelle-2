@@ -730,9 +730,9 @@ func TestWorkingInCostsNoMoreStatementsThanBefore(t *testing.T) {
 	l.Settle()
 	for _, c := range []struct{ events, most int }{{1, 29}, {500, 74}} {
 		l.repeats(c.events)
-		before, folded, shown := l.metric("satelle_database_statements_total", "state"), l.counted("satelle_state_events_total"), l.counted("satelle_state_shown_total")
+		before, folded, shown := l.statements(), l.counted("satelle_state_events_total"), l.counted("satelle_state_shown_total")
 		l.Settle()
-		got := int(l.metric("satelle_database_statements_total", "state") - before)
+		got := l.statements() - before
 		t.Logf("%d events cost %d statements", c.events, got)
 		if folded, shown = l.counted("satelle_state_events_total")-folded, l.counted("satelle_state_shown_total")-shown; folded != c.events || shown != 1 {
 			t.Errorf("of %d events %d are worked in, and what they show is worked out %d times", c.events, folded, shown)

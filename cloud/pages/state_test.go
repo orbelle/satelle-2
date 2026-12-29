@@ -9,6 +9,7 @@ import (
 	"io"
 	"log"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -80,8 +81,21 @@ func (*itemRows) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.Trac
 	return context.WithValue(ctx, statementKey{}, data.SQL)
 }
 
+var (
+	itemsNamed  = regexp.MustCompile(`(?:FROM |JOIN |, )cloud\.state_items\b(?: (?:AS )?([a-z]+)\b)?`)
+	bodyOfItems = regexp.MustCompile(`(?:^|[^.\w])(?:body|side|brief|stays|\*)(?:\W|$)`)
+)
+
+func readsItems(statement string) bool {
+	return slices.ContainsFunc(itemsNamed.FindAllStringSubmatch(statement, -1), func(named []string) bool {
+		of := regexp.QuoteMeta(named[1])
+		rest := regexp.MustCompile(`\b`+of+`\.(?:factory|form|id|title)\b`).ReplaceAllString(strings.ReplaceAll(statement, named[0], ""), "")
+		return of == "" || regexp.MustCompile(`\b`+of+`\b`).MatchString(rest) || bodyOfItems.MatchString(rest)
+	})
+}
+
 func (i *itemRows) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryEndData) {
-	if statement, _ := ctx.Value(statementKey{}).(string); strings.Contains(statement, "FROM cloud.state_items") {
+	if statement, _ := ctx.Value(statementKey{}).(string); readsItems(statement) {
 		i.mu.Lock()
 		defer i.mu.Unlock()
 		i.rows = append(i.rows, int(data.CommandTag.RowsAffected()))

@@ -370,11 +370,18 @@ func TestAPageReadsOnlyWhatIsNewHoweverLargeTheFactoryIs(t *testing.T) {
 	if !itself(quiet) {
 		t.Errorf("AC2: with nothing new the page answers %d:\n%s", quiet.status, quiet.body)
 	}
+	cloudtest.Exec(t, l.Owner, "CREATE SEQUENCE cloud.parts",
+		"CREATE FUNCTION cloud.part() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$ BEGIN PERFORM nextval('cloud.parts'); RETURN NULL; END $$",
+		"CREATE TRIGGER part AFTER UPDATE ON cloud.states FOR EACH ROW WHEN (old.sequence < new.sequence) EXECUTE FUNCTION cloud.part()")
 	const (
-		eventsOfTheFirstPartOfAPage                = 100
-		openStoriesAndTheirHead, statementsOfAPart = manyStories + 10, 20
+		main              = "db70b746"
+		eventsOfAPart     = 100
+		rowsOfAPage       = 1_006
+		statementsOfAPage = 14
+		rowsOfAPart       = 1_009
+		statementsOfAPart = 17
 	)
-	reads := func(n int) (rows, statements int) {
+	reads := func(n, leastParts, rowsOfMain, statementsOfMain int) {
 		t.Helper()
 		var news []ledger.Event
 		for range n {
@@ -382,42 +389,34 @@ func TestAPageReadsOnlyWhatIsNewHoweverLargeTheFactoryIs(t *testing.T) {
 			news = append(news, l.events[len(l.events)-1])
 		}
 		cloudtest.Hold(t, l.Server, l.id, news)
-		pages := 0
+		cloudtest.Exec(t, l.Owner, "ALTER SEQUENCE cloud.parts RESTART")
+		pages, rows, statements := 0, 0, 0
 		for late := true; late; pages++ {
 			got := l.ask(home, routes[home], "")
 			if !itself(got) || !strings.Contains(got.body, fmt.Sprintf(`stories">Stories <span class="count">%d</span>`, manyStories)) {
 				t.Fatalf("AC2: after %d new events the page answers %d:\n%s", n, got.status, got.body)
 			}
-			if late = strings.Contains(got.body, "This page is behind"); late && (pages+1)*eventsOfTheFirstPartOfAPage >= n {
+			if late = strings.Contains(got.body, "This page is behind"); late && (pages+1)*eventsOfAPart >= n {
 				t.Fatalf("AC2: %d new events are not read after %d pages:\n%s", n, pages+1, got.body)
 			}
-			rows, statements = rows+got.rows-others.rows, statements+got.statements-others.statements
+			rows, statements = rows+got.rows, statements+got.statements
 		}
-		return rows, statements
-	}
-	costs := func(what string, events, parts, rows, statements int) {
-		t.Helper()
-		t.Logf("AC2: %s cost %d rows and %d statements", what, rows, statements)
-		if most := parts*openStoriesAndTheirHead + events; rows > most {
-			t.Errorf("AC2: %s cost %d rows, and in %d parts may cost %d", what, rows, parts, most)
+		var parts int
+		if err := cloudtest.Connect(t, l.Owner).QueryRow(t.Context(), "SELECT nextval('cloud.parts') - 1").Scan(&parts); err != nil {
+			t.Fatal(err)
 		}
-		if most := parts * statementsOfAPart; statements > most {
-			t.Errorf("AC2: %s cost %d statements, and in %d parts may cost %d", what, statements, parts, most)
+		mostRows := rowsOfMain + (pages-1)*rowsOfAPage + (parts-leastParts)*rowsOfAPart
+		mostStatements := statementsOfMain + (pages-1)*statementsOfAPage + (parts-leastParts)*statementsOfAPart
+		t.Logf("AC2: %d new events cost %d rows and %d statements in %d pages and %d parts, and at %s %d and %d", n, rows, statements, pages, parts, main, mostRows, mostStatements)
+		if parts < leastParts || rows > mostRows || statements > mostStatements {
+			t.Errorf("AC2: %d new events in %d pages and %d parts cost %d rows and %d statements, and may cost the %d and %d of %s", n, pages, parts, rows, statements, mostRows, mostStatements, main)
 		}
 	}
-	rows, statements := reads(1)
-	costs("one new event", 1, 1, rows, statements)
-
-	const lots = 12
-	rows, statements = 0, 0
-	for range lots {
-		r, s := reads(eventsOfTheFirstPartOfAPage)
-		rows, statements = rows+r, statements+s
+	reads(1, 1, 2_016, 31)
+	for range 12 {
+		reads(eventsOfAPart, 1, 2_115, 31)
 	}
-	costs("1200 new events with a page after each 100", lots*eventsOfTheFirstPartOfAPage, lots, rows, statements)
-
-	rows, statements = reads(lots * eventsOfTheFirstPartOfAPage)
-	costs("1200 new events at once", lots*eventsOfTheFirstPartOfAPage, lots, rows, statements)
+	reads(1_200, 4, 6_242, 82)
 
 	l.Settle()
 	l.machine("nut", `,"lacks":{"tool quill":"it is not installed"}`)
