@@ -64,10 +64,18 @@ func named(err error) error {
 }
 
 func (s *Server) endUnused(ctx context.Context) error {
-	_, err := s.pool.Exec(ctx, `WITH over AS (SELECT id FROM cloud.keys k WHERE revoked IS NULL AND `+unused+` ORDER BY id FOR NO KEY UPDATE),
-		ended AS (UPDATE cloud.keys SET revoked = now() WHERE id IN (SELECT id FROM over) RETURNING id)
-		DELETE FROM cloud.credentials WHERE key IN (SELECT id FROM ended)`)
-	return err
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `WITH over AS (SELECT id FROM cloud.keys k WHERE revoked IS NULL AND `+unused+` ORDER BY id FOR NO KEY UPDATE)
+			UPDATE cloud.keys SET revoked = now() WHERE id IN (SELECT id FROM over) RETURNING id`)
+		if err != nil {
+			return err
+		}
+		ids, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+		if err != nil || len(ids) == 0 {
+			return err
+		}
+		return endSignIns(ctx, tx, "c.key = ANY($1)", ids)
+	})
 }
 
 func (s *Server) AllowKeys(ctx context.Context, account int64, factory string, on bool) error {
@@ -253,8 +261,7 @@ func (s *Server) RevokeKey(ctx context.Context, account int64, key string) error
 		if len(ids) == 0 {
 			return cloud.ErrNotFound
 		}
-		_, err = tx.Exec(ctx, "DELETE FROM cloud.credentials WHERE key = ANY($1)", ids)
-		return err
+		return endSignIns(ctx, tx, "c.key = ANY($1)", ids)
 	})
 }
 
