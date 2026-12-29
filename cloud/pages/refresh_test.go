@@ -709,6 +709,7 @@ func readSoFar(n int) string {
 func TestThePageOfAFactoryThatIsReadCountsUpUntilThePageComes(t *testing.T) {
 	t.Parallel()
 	w, trouble := unreadWorld(t)
+	before(w)
 	const task, dust = tasks + "/workflow-sweeping", "document.querySelector('#schedule-dust')"
 	waits := []struct {
 		asked, comes, shows string

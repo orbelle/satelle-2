@@ -136,26 +136,37 @@ func (h *Pages) worksOut(o *store.State, k *kept, named []string) (s store.Shown
 	if err != nil {
 		return s, err
 	}
-	k.heed(slices.DeleteFunc(slices.Clone(acts), func(a cloud.Act) bool {
-		return !slices.Contains(k.asks, a.About) && !slices.Contains(about, a.ID)
-	}))
+	k.heed(only(acts, k.asks, about))
+	now := time.Now()
+	counts := k.counts(now)
+	if s, err = k.shown(acts, named); err != nil {
+		return s, err
+	}
+	s.Digest, s.Until = h.digest(of.Stamp()), now.Add(day)
+	if turn := k.turns(counts, now); !turn.IsZero() && turn.Before(s.Until) {
+		s.Until = turn
+	}
+	s.Numbers, err = flat.Write(counts)
+	return s, cmp.Or(err, k.broke, k.reader.err)
+}
+
+func (k *kept) turns(counts numbers, now time.Time) time.Time {
+	turn := engine.NextTurn(k.applied, k.state, now)
+	if len(counts.Ends) != 0 {
+		if first := counts.Ends[0].Add(day); turn.IsZero() || first.Before(turn) {
+			return first
+		}
+	}
+	return turn
+}
+
+func (k *kept) shown(acts []cloud.Act, named []string) (s store.Shown, err error) {
 	write := func(v any) []byte {
 		data, fault := flat.Write(v)
 		err = cmp.Or(err, fault)
 		return data
 	}
-	now := time.Now()
-	counts := k.counts(now)
-	s = store.Shown{Menu: write(k.bar()), Numbers: write(counts), Digest: h.digest(of.Stamp()), Until: now.Add(day), Rows: map[string][]store.ShownRow{}}
-	turns := []time.Time{engine.NextTurn(k.applied, k.state, now)}
-	if len(counts.Ends) != 0 {
-		turns = append(turns, counts.Ends[0].Add(day))
-	}
-	for _, turn := range turns {
-		if !turn.IsZero() && turn.Before(s.Until) {
-			s.Until = turn
-		}
-	}
+	s = store.Shown{Menu: write(k.bar()), Rows: map[string][]store.ShownRow{}}
 	for list, rows := range k.lanes(acts) {
 		for _, r := range rows {
 			s.Rows[list] = append(s.Rows[list], store.ShownRow{Key: r.Row.Value, Body: write(r)})
@@ -180,9 +191,14 @@ func (p page) moves(s sent) bool {
 	return s.State == stateWaits || s.Waiting() && !s.Back || s.What == cloud.ActReply && s.Begun == "" && it != nil && !it.Ended
 }
 
-func (k *kept) bar() menu {
-	defer func(cleared []uint64) { k.cleared = cleared }(k.cleared)
+func (k *kept) uncleared() func() {
+	cleared := k.cleared
 	k.cleared = nil
+	return func() { k.cleared = cleared }
+}
+
+func (k *kept) bar() menu {
+	defer k.uncleared()()
 	needs := k.demands()
 	m := menu{Persons: k.persons(needs.entries), Open: k.open, Aims: k.aims(), Aimed: k.aim() != nil, Inbox: noInbox.Label(),
 		Workflows: len(k.flows(false)), Tasks: len(k.flows(true)), Machines: len(k.hosts), Agents: len(query.Agents(k.hosts, time.Now()))}
@@ -214,6 +230,7 @@ func (k *kept) lanes(acts []cloud.Act) map[string][]shownRow {
 			waits[a.About] = append(waits[a.About], actOn{a.ID, a.By, a.Back, slices.Contains(k.asks, a.About)})
 		}
 	}
+	defer k.uncleared()()
 	p, all := k.sheet(), map[string][]shownRow{}
 	for i, f := range []folder{k.demands(), *k.view(engine.InRunning), k.next} {
 		for j, r := range p.entries(table{}, f.entries).Rows {
@@ -293,7 +310,15 @@ type shelf interface {
 	RowsOf(key string) ([]store.ShownRow, error)
 }
 
-func (h *Pages) shelf(o *store.State, named []string) (from shelf, m menu, err error) {
+func (h *Pages) shelf(k *kept, named []string) (from shelf, m menu, err error) {
+	if k.live != nil {
+		s, err := k.shown(k.sent, named)
+		if err != nil {
+			return nil, m, err
+		}
+		return loose{s}, m, flat.Read(s.Menu, &m)
+	}
+	o := k.origin
 	from, data := o, o.Menu
 	if !h.fits(o) {
 		s, err := h.worksOut(o, nil, named)
@@ -391,23 +416,29 @@ func (p page) shows(s shownRow, named []string, away bool) row {
 	return r
 }
 
-func (h *Pages) now(k *kept, f Factory, factories []Factory, w http.ResponseWriter, r *http.Request, mark func(all, less, late bool, now time.Time) string) (body []byte, tag string, err error) {
-	p, ids := h.framed(k, f, factories, r), sentBy(r)
-	var named []string
+func actsOf(ids []string) (named []string) {
 	for _, id := range ids {
 		named = append(named, strings.TrimPrefix(id, unseen))
 	}
+	return named
+}
+
+func (h *Pages) now(k *kept, f Factory, factories []Factory, w http.ResponseWriter, r *http.Request, mark func(all, less, late bool, now time.Time) string) (body []byte, tag string, err error) {
+	p, ids := h.framed(k, f, factories, r), sentBy(r)
+	named := actsOf(ids)
 	here := addressed("", p.query)
 	p.from = &here
 	var groups []group
 	lines := map[string]shownLine{}
 	var missing []string
 	for asked := false; ; asked = true {
-		if err := h.reach(r.Context(), k, missing...); err != nil {
-			return nil, "", err
+		if k.live == nil {
+			if err := h.reach(r.Context(), k, missing...); err != nil {
+				return nil, "", err
+			}
 		}
 		p.now = time.Now()
-		from, m, err := h.shelf(k.origin, named)
+		from, m, err := h.shelf(k, named)
 		if err != nil {
 			return nil, "", err
 		}
@@ -479,14 +510,23 @@ func (h *Pages) now(k *kept, f Factory, factories []Factory, w http.ResponseWrit
 	return body, untimed(body, p.Mark), nil
 }
 
-func (h *Pages) menus(p *page) error {
+func (h *Pages) menus(ctx context.Context, p *page) error {
 	k, home := p.kept, ""
 	var repository url.Values
 	if l, ok := p.Content.(*list); ok && l.repository() != "" {
 		home, repository = k.home(l.repository()), url.Values{ofRepository.name(): {l.repository()}}
 	}
 	m, tags := menu{}, labels{}
-	if h.fits(k.origin) {
+	l := k.rows
+	if l == nil && k.origin.Ready {
+		l = k.lives(ctx)
+	}
+	if err := k.faults(); err != nil {
+		return err
+	}
+	if l != nil && l.live.Ready {
+		m, tags = l.bar(), l.tagged()[home]
+	} else if h.fits(k.origin) {
 		rows, err := k.origin.RowsOf(home)
 		err = cmp.Or(err, flat.Read(k.origin.Menu, &m))
 		for _, r := range rows {

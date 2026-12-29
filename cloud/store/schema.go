@@ -811,6 +811,9 @@ CREATE TABLE cloud.live_sets (
 	looks jsonb NOT NULL,
 	PRIMARY KEY (factory, version)
 );
+`}, {Lowest: 2, Rights: liveRights, Tables: `
+ALTER TABLE cloud.live ADD COLUMN turned jsonb, ADD COLUMN turned_to bigint;
+CREATE INDEX ON cloud.live_items (factory, closed) WHERE ended;
 `}}
 
 //go:embed forms/*.json

@@ -850,16 +850,13 @@ func TestAC15AViewAsksTheStoreOnce(t *testing.T) {
 		}
 		w.post(w.form(home+"needs", "Yes No"), "answer", "yes")
 		w.source.acts[0].Event = uint64(len(w.source.events["fac_1"]) + 1)
+		w.must(w.source.settled(t.Context()))
 		asks := func(path string) int {
 			t.Helper()
 			s := w.source
 			s.listed, s.states, s.asked, s.about, s.read = 0, 0, 0, 0, 0
 			w.page(path)
-			asked := 1
-			if path == home {
-				asked = 0
-			}
-			if s.listed != 1 || s.states != 1 || s.asked != asked || s.about > asked || s.read != 0 {
+			if s.listed != 1 || s.states != 1 || s.asked != 1 || s.about > 1 || s.read != 0 {
 				t.Errorf("AC15: with %d more, %s asks %d times for the factories, %d for the state, %d for the hosts and %d for the acts, and reads %d events", n, path, s.listed, s.states, s.asked, s.about, s.read)
 			}
 			return s.about
@@ -869,7 +866,7 @@ func TestAC15AViewAsksTheStoreOnce(t *testing.T) {
 		}
 		calm := asks(home + "needs")
 		w.finds(away(), spent(), lacking("sto_waits"))
-		w.page(home)
+		w.must(w.source.settled(t.Context()))
 		for _, path := range []string{home + "needs", fmt.Sprintf("%s/%d", needs, w.numberOf(noQuill))} {
 			if got := asks(path); got != calm {
 				t.Errorf("with a blocker %s asks %d times for the acts, and without %d", path, got, calm)

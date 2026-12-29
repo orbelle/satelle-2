@@ -196,7 +196,20 @@ func (v view) left() bool {
 }
 
 func (v view) held() bool {
-	return !v.it.Ended && !v.it.IsTask() && (v.flow.Before(v.it.Step) || v.step.Park && v.flow.Before(v.it.Prior))
+	return !v.it.Ended && !v.it.IsTask() && (v.early(v.it.Step) || v.step.Park && v.early(v.it.Prior))
+}
+
+func (v view) early(step string) bool {
+	at := [3]string{v.it.Version, v.it.Workflow, step}
+	is, known := v.known.early[at]
+	if !known {
+		if v.known.early == nil {
+			v.known.early = map[[3]string]bool{}
+		}
+		is = v.flow.Before(step)
+		v.known.early[at] = is
+	}
+	return is
 }
 
 func (v view) letIn() bool {

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -23,20 +24,41 @@ const (
 	setsAtOnce = 64
 	catchUp    = time.Second
 
-	readsLive = `SELECT sequence, hash, at, version, places, placed, worked, crowd, state, filled IS NOT NULL, coalesce(stopped, 0), coalesce(fault, ''), coalesce(program, '') FROM cloud.live WHERE factory = $1`
+	readsLive = `SELECT sequence, hash, at, version, places, placed, worked, crowd, state, filled IS NOT NULL, coalesce(stopped, 0), coalesce(fault, ''), coalesce(program, ''), turned, turned_to%s FROM cloud.live WHERE factory = $1`
 	liveItem  = `SELECT i.id, i.place, i.open, i.asks, i.ended, coalesce(i.closed, 0), i.stands, i.flow, i.version, i.category, i.tags, i.title, i.repository, i.carrier, coalesce(i.revised, 0), i.worded,
-		i.lands, i.homes, i.state, coalesce(i.stopped, 0), coalesce(i.fault, ''), coalesce(i.program, ''), coalesce(s.source, ''), s.looks->i.flow,
-		(SELECT json_agg(json_build_object('Item', r.item, 'Event', r.event, 'ID', r.id, 'Base', r.base, 'Change', r.change, 'Paths', r.paths)) FROM cloud.live_revisions r WHERE r.factory = i.factory AND r.item = i.id)
-		FROM cloud.live_items i LEFT JOIN cloud.live_sets s ON s.factory = i.factory AND s.version = i.version WHERE i.factory = $1 AND `
+		i.lands, i.homes, n.narrow, CASE WHEN n.narrow THEN %s ELSE i.state END, coalesce(i.stopped, 0), coalesce(i.fault, ''), coalesce(i.program, ''), coalesce(s.source, ''), s.looks->i.flow,
+		CASE WHEN NOT n.narrow THEN (SELECT json_agg(json_build_object('Item', r.item, 'Event', r.event, 'ID', r.id, 'Base', r.base, 'Change', r.change, 'Paths', CASE WHEN n.bare THEN ARRAY[''] ELSE r.paths END)) FROM cloud.live_revisions r WHERE r.factory = i.factory AND r.item = i.id) END, NULL::text
+		FROM cloud.live_items i LEFT JOIN cloud.live_sets s ON s.factory = i.factory AND s.version = i.version CROSS JOIN LATERAL (SELECT %s AS narrow, %s AS bare) n WHERE i.factory = $1 AND `
+	liveSmall  = "i.ended AND NOT i.open AND NOT i.asks"
 	liveNamed  = "i.id = ANY($2)"
 	liveOpen   = "i.open"
 	liveAsking = "i.asks"
-	liveEnded  = "i.ended AND (i.entered >= $2 OR i.closed = (SELECT max(closed) FROM cloud.live_items WHERE factory = $1 AND ended))"
+	liveBegun  = "i.id = ANY(ARRAY(SELECT id FROM cloud.live_items WHERE factory = $1 AND open UNION ALL SELECT id FROM cloud.live_items WHERE factory = $1 AND stopped IS NOT NULL AND NOT open))"
+	liveWithin = "i.ended AND (i.entered >= $2 OR i.closed = (SELECT max(closed) FROM cloud.live_items WHERE factory = $1 AND ended))"
+	liveSaid   = " UNION ALL SELECT '', 0, false, false, false, 0, '', '', '', '', NULL, '', '', '', 0, 0, false, NULL, false, NULL, 0, '', '', '', NULL, NULL, e.event FROM cloud.events e WHERE e.factory = $1 AND e.sequence "
+	saidNamed  = liveSaid + "= ANY($5)"
+	saidByActs = liveSaid + "IN (SELECT event FROM cloud.acts WHERE factory = $1 AND id = ANY($3))"
+	liveEnds   = `SELECT id FROM cloud.live_items WHERE factory = $1 AND ended AND entered >= $2
+		UNION ALL (SELECT id FROM cloud.live_items WHERE factory = $1 AND ended AND closed IS NOT NULL ORDER BY closed DESC LIMIT 1)`
+	liveEnded  = "i.id = ANY(ARRAY(" + liveEnds + "))"
+	liveBeside = "i.id = ANY(ARRAY(" + liveEnds + ") || $3::text[] || $4::text[])"
 
-	putsLive = `INSERT INTO cloud.live AS l (factory, sequence, hash, at, version, places, placed, worked, crowd, state, written_by, stopped, fault, program, filled)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, CASE WHEN $15::boolean THEN clock_timestamp() END)
-		ON CONFLICT (factory) DO UPDATE SET (sequence, hash, at, version, places, placed, worked, crowd, written_by, stopped, fault, program, filled) =
-		(excluded.sequence, excluded.hash, excluded.at, excluded.version, excluded.places, excluded.placed, excluded.worked, excluded.crowd, excluded.written_by, excluded.stopped, excluded.fault, excluded.program, coalesce(l.filled, excluded.filled)),
+	liveSet = `SELECT s.version, s.event, CASE WHEN NOT s.event = ANY($3) THEN (SELECT e.event FROM cloud.events e WHERE e.factory = s.factory AND e.sequence = s.event) END
+		FROM cloud.live_sets s WHERE s.factory = $1 AND `
+	setsNamed = "s.version = ANY($2)"
+	setsAhead = `(s.version = ANY($2) OR cardinality($2) = 0 AND s.version IN (SELECT version FROM cloud.live WHERE factory = $1
+		UNION ALL SELECT version FROM cloud.live_items WHERE factory = $1 AND open
+		UNION ALL SELECT jsonb_path_query(state, '$.*.**{0 to 1}.Version') #>> '{}' FROM (SELECT jsonb_build_array(state->'Results', state->'Yes') AS state FROM cloud.live_items WHERE factory = $1 AND open) open))`
+
+	liveAhead = `, (SELECT json_build_object('Sequence', sequence, 'At', coalesce(event::json->>'At', '')) FROM cloud.events WHERE factory = $1 ORDER BY sequence DESC LIMIT 1),
+		(SELECT json_object_agg(name, state) FROM cloud.live_schedules WHERE factory = $1), (SELECT json_agg(json_build_object('Version', version, 'Event', event, 'Said', said)) FROM (` + liveSet + setsAhead + `) a (version, event, said))`
+
+	readyLive = "coalesce(l.filled IS NOT NULL AND l.sequence - l.turned_to <= 500, false)"
+
+	putsLive = `INSERT INTO cloud.live AS l (factory, sequence, hash, at, version, places, placed, worked, crowd, state, written_by, stopped, fault, program, filled, turned, turned_to)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, CASE WHEN $15::boolean THEN clock_timestamp() END, $16, $17)
+		ON CONFLICT (factory) DO UPDATE SET (sequence, hash, at, version, places, placed, worked, crowd, written_by, stopped, fault, program, filled, turned, turned_to) =
+		(excluded.sequence, excluded.hash, excluded.at, excluded.version, excluded.places, excluded.placed, excluded.worked, excluded.crowd, excluded.written_by, excluded.stopped, excluded.fault, excluded.program, coalesce(l.filled, excluded.filled), coalesce(excluded.turned, l.turned), coalesce(excluded.turned_to, l.turned_to)),
 		state = CASE WHEN excluded.state = '{}' THEN l.state ELSE l.state || excluded.state END`
 	putsItem = `INSERT INTO cloud.live_items AS i (factory, id, place, raised, open, asks, ended, finished, closed, stands, entered, flow, version, category, tags, title, repository, carrier, revision, revised, worded, first,
 		work, task, schedule, alert, people, nothing, source, lands, homes, writers, state, event, written_by, stopped, fault, program, words)
@@ -49,8 +71,21 @@ const (
 	putsRevision = "INSERT INTO cloud.live_revisions (factory, item, event, id, base, change, paths) VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT DO NOTHING"
 	putsSchedule = "INSERT INTO cloud.live_schedules AS s (factory, name, state, event) VALUES ($1, $2, $3, $4) ON CONFLICT (factory, name) DO UPDATE SET (state, event) = (s.state || excluded.state, excluded.event)"
 	putsSet      = "INSERT INTO cloud.live_sets (factory, version, event, source, looks) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (factory, version) DO UPDATE SET (event, source, looks) = (excluded.event, excluded.source, excluded.looks)"
+	eventsNamed  = "SELECT event FROM cloud.events WHERE factory = $1 AND sequence = ANY($2) ORDER BY sequence"
 	marksLive    = "SAVEPOINT live"
 	backToLive   = "ROLLBACK TO SAVEPOINT live"
+)
+
+var (
+	headWhole = fmt.Sprintf(readsLive, "")
+	headAhead = fmt.Sprintf(readsLive, liveAhead)
+
+	inWhole  = fmt.Sprintf(liveItem, "i.state", "false", "false")
+	inBare   = fmt.Sprintf(liveItem, "i.state", "false", "i.version || ' ' || i.flow = ANY($2) AND (SELECT version FROM cloud.live WHERE factory = $1) || ' ' || i.flow = ANY($2)")
+	inNarrow = fmt.Sprintf(liveItem, narrowState, liveSmall, "false")
+	inAhead  = fmt.Sprintf(liveItem, "CASE WHEN i.id = ANY($4) AND i.stands = ANY($6) AND ("+liveWithin+") IS NOT TRUE THEN '{}' ELSE "+narrowState+" END", liveSmall, "false")
+
+	narrowState = `(SELECT jsonb_strip_nulls(to_jsonb(r)) || jsonb_strip_nulls(jsonb_build_object('Given', (SELECT jsonb_agg(jsonb_build_object('Event', g->'Event')) FROM jsonb_array_elements(nullif(r."Given", 'null')) g))) FROM jsonb_to_record(i.state) AS r("` + strings.Join(engine.LiveNarrow, `" jsonb, "`) + `" jsonb))`
 )
 
 type setAt struct {
@@ -59,24 +94,42 @@ type setAt struct {
 	event   uint64
 }
 
-type liveSets struct {
-	mu sync.Mutex
-	of map[setAt]*engine.Set
+type readSet struct {
+	*engine.Set
+	pathless []string
 }
 
-func (s *liveSets) held(at setAt) *engine.Set {
+type liveSets struct {
+	mu sync.Mutex
+	of map[setAt]readSet
+}
+
+func (s *liveSets) known(factory int64) (versions []string, events []uint64, sets map[uint64]*engine.Set, pathless []string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.of[at]
+	versions, events, sets, pathless = []string{}, []uint64{}, map[uint64]*engine.Set{}, []string{}
+	for at, set := range s.of {
+		if at.factory == factory {
+			versions, events, sets[at.event] = append(versions, at.version), append(events, at.event), set.Set
+			pathless = append(pathless, set.pathless...)
+		}
+	}
+	return versions, events, sets, pathless
 }
 
 func (s *liveSets) holds(at setAt, set *engine.Set) {
+	of := readSet{Set: set}
+	for name := range set.Workflows {
+		if !set.ReadsPaths(name) {
+			of.pathless = append(of.pathless, at.version+" "+name)
+		}
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.of == nil || len(s.of) >= setsAtOnce {
-		s.of = map[setAt]*engine.Set{}
+		s.of = map[setAt]readSet{}
 	}
-	s.of[at] = set
+	s.of[at] = of
 }
 
 type liveRows struct {
@@ -86,6 +139,12 @@ type liveRows struct {
 	sets    *liveSets
 	read    map[string]bool
 	ready   map[string]engine.LiveItem
+	small   map[string]engine.LiveItem
+	sought  map[string]bool
+	ended   []engine.LiveItem
+	since   time.Time
+	said    map[uint64]ledger.Event
+	applied map[string]*engine.Set
 	halter  string
 	halters map[string]halt
 	broke   error
@@ -101,59 +160,87 @@ func (r *liveRows) breaks(err error) error {
 	return err
 }
 
-func (r *liveRows) asks(b *pgx.Batch, which string, into *[]engine.LiveItem, args ...any) {
+func (r *liveRows) asks(b *pgx.Batch, do string, into *[]engine.LiveItem, said *[]ledger.Event, args ...any) {
 	args = append([]any{r.factory}, args...)
 	if r.halters == nil {
 		r.halters = map[string]halt{}
 	}
-	b.Queue(liveItem+which, args...).Query(func(rows pgx.Rows) (err error) {
-		*into, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (engine.LiveItem, error) {
-			it, program := engine.LiveItem{Item: &engine.Item{}}, ""
-			err := row.Scan(&it.ID, &it.Place, &it.Open, &it.Asks, &it.Ended, &it.Closed, &it.Step, &it.Workflow, &it.Version, &it.Category, &it.Tags, &it.Title, &it.Repository, &it.Task, &it.Revised, &it.Text,
-				&it.Lands, &it.Homes, (*[]byte)(&it.State), &it.Stopped, &it.Fault, &program, &it.Source, (*[]byte)(&it.Look), &it.Revisions)
+	b.Queue(do, args...).Query(func(rows pgx.Rows) error {
+		for rows.Next() {
+			it, program, text := engine.LiveItem{Item: &engine.Item{}}, "", (*string)(nil)
+			if err := rows.Scan(&it.ID, &it.Place, &it.Open, &it.Asks, &it.Ended, &it.Closed, &it.Step, &it.Workflow, &it.Version, &it.Category, &it.Tags, &it.Title, &it.Repository, &it.Task, &it.Revised, &it.Text,
+				&it.Lands, &it.Homes, &it.Narrow, (*[]byte)(&it.State), &it.Stopped, &it.Fault, &program, &it.Source, (*[]byte)(&it.Look), &it.Revisions, &text); err != nil {
+				return err
+			}
+			if text != nil {
+				var e ledger.Event
+				if err := json.Unmarshal([]byte(*text), &e); err != nil {
+					return err
+				}
+				*said = append(*said, e)
+				continue
+			}
 			if len(it.Tags) == 0 {
 				it.Tags = nil
 			}
 			r.halters[it.ID] = halt{it.Stopped, program}
-			return it, err
-		})
-		return err
+			*into = append(*into, it)
+		}
+		return rows.Err()
 	})
 }
 
-func (r *liveRows) which(which string, args ...any) (all []engine.LiveItem, err error) {
+func (r *liveRows) sends(b *pgx.Batch) error { return r.breaks(r.tx.SendBatch(r.ctx, b).Close()) }
+
+func (r *liveRows) which(item, which string, args ...any) (all []engine.LiveItem, err error) {
 	b := &pgx.Batch{}
-	r.asks(b, which, &all, args...)
-	return all, r.breaks(r.tx.SendBatch(r.ctx, b).Close())
+	r.asks(b, item+which, &all, nil, args...)
+	return all, r.sends(b)
 }
 
-func (r *liveRows) begins(ids []string, found *[]engine.LiveItem) (head engine.LiveHead, filled bool, err error) {
-	r.halter = ""
-	b := &pgx.Batch{}
-	b.Queue(readsLive, r.factory).QueryRow(func(row pgx.Row) error {
-		var state []byte
-		err := row.Scan(&head.Sequence, &head.Hash, &head.At, &head.Version, &head.Places, &head.Placed, &head.Worked, &head.Crowd, &state, &filled, &head.Stopped, &head.Fault, &r.halter)
+func (r *liveRows) heads(b *pgx.Batch, do string, head *engine.LiveHead, filled *bool, more []any, args ...any) {
+	b.Queue(do, append([]any{r.factory}, args...)...).QueryRow(func(row pgx.Row) error {
+		var turned map[uint64]uint64
+		var to *int64
+		err := row.Scan(append([]any{&head.Sequence, &head.Hash, &head.At, &head.Version, &head.Places, &head.Placed, &head.Worked, &head.Crowd, (*[]byte)(&head.State), filled, &head.Stopped, &head.Fault, &r.halter, &turned, &to}, more...)...)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
-		head.State = state
+		if to != nil {
+			head.Turns = &engine.Turns{Of: turned, To: uint64(*to)}
+		}
 		return err
 	})
+}
+
+func (r *liveRows) begins(ids []string, found *[]engine.LiveItem) (head engine.LiveHead, filled bool, err error) {
+	r.halter, r.applied = "", nil
+	b := &pgx.Batch{}
+	r.heads(b, headWhole, &head, &filled, nil)
 	if len(ids) != 0 {
-		r.asks(b, liveNamed, found, ids)
+		r.asks(b, inWhole+liveNamed, found, nil, ids)
 	}
 	b.Queue(marksLive)
-	if err = r.breaks(r.tx.SendBatch(r.ctx, b).Close()); err != nil {
+	if err = r.sends(b); err != nil {
 		return head, filled, err
 	}
-	r.read, r.ready = map[string]bool{}, map[string]engine.LiveItem{}
+	r.read, r.ready = nil, nil
+	if found != nil {
+		r.holds(ids, *found)
+	}
+	return head, filled, nil
+}
+
+func (r *liveRows) holds(ids []string, found []engine.LiveItem) {
+	if r.ready == nil {
+		r.read, r.ready = map[string]bool{}, map[string]engine.LiveItem{}
+	}
 	for _, id := range ids {
 		r.read[id] = true
 	}
-	for _, it := range *found {
+	for _, it := range found {
 		r.ready[it.ID] = it
 	}
-	return head, filled, nil
 }
 
 func (r *liveRows) Items(ids []string) (all []engine.LiveItem, err error) {
@@ -169,71 +256,135 @@ func (r *liveRows) Items(ids []string) (all []engine.LiveItem, err error) {
 	if len(more) == 0 {
 		return all, nil
 	}
-	some, err := r.which(liveNamed, more)
+	some, err := r.which(inWhole, liveNamed, more)
 	return append(all, some...), err
 }
 
-func (r *liveRows) Open() ([]engine.LiveItem, error) { return r.which(liveOpen) }
-
-func (r *liveRows) Asking() ([]engine.LiveItem, error) { return r.which(liveAsking) }
-
-func (r *liveRows) Ended(since time.Time) ([]engine.LiveItem, error) {
-	return r.which(liveEnded, since)
-}
-
-func (r *liveRows) Sets(versions []string) (map[string]*engine.Set, error) {
-	rows, err := r.tx.Query(r.ctx, "SELECT version, event FROM cloud.live_sets WHERE factory = $1 AND version = ANY($2)", r.factory, versions)
-	if err != nil {
-		return nil, r.breaks(err)
-	}
-	all, more := map[string]*engine.Set{}, []uint64(nil)
-	at := setAt{factory: r.factory}
-	if _, err := pgx.ForEachRow(rows, []any{&at.version, &at.event}, func() error {
-		if set := r.sets.held(at); set != nil {
-			all[at.version] = set
-		} else {
-			more = append(more, at.event)
+func (r *liveRows) Small(ids []string) (all []engine.LiveItem, err error) {
+	var more []string
+	for _, id := range ids {
+		if it, there := r.small[id]; there {
+			all = append(all, it)
+		} else if !r.sought[id] {
+			more = append(more, id)
 		}
-		return nil
-	}); err != nil {
-		return nil, r.breaks(err)
 	}
 	if len(more) == 0 {
 		return all, nil
 	}
-	events, err := r.Events(more)
-	for _, e := range events {
-		set, version, err := engine.SetIn(e)
+	some, err := r.which(inNarrow, liveNamed, more)
+	return append(all, some...), err
+}
+
+func (r *liveRows) Open() ([]engine.LiveItem, error) { return r.which(inWhole, liveOpen) }
+
+func (r *liveRows) Asking() ([]engine.LiveItem, error) { return r.which(inWhole, liveAsking) }
+
+func (r *liveRows) Ended(since time.Time) ([]engine.LiveItem, error) {
+	if !since.IsZero() && since.Equal(r.since) {
+		return r.ended, nil
+	}
+	return r.which(inNarrow, liveEnded, since)
+}
+
+func (r *liveRows) Ahead(ask engine.LiveAhead) error {
+	b, found, said := &pgx.Batch{}, []engine.LiveItem{}, []ledger.Event{}
+	r.asks(b, inAhead+liveBeside+saidNamed, &found, &said, ask.Ended, texts(ask.Small), texts(ask.Named), append([]uint64{}, ask.Events...), texts(ask.Met))
+	err := r.sends(b)
+	r.since, r.small, r.sought, r.said = ask.Ended, map[string]engine.LiveItem{}, map[string]bool{}, map[uint64]ledger.Event{}
+	for _, id := range slices.Concat(ask.Small, ask.Named) {
+		r.sought[id] = true
+	}
+	for _, it := range found {
+		if r.small[it.ID] = it; !r.sought[it.ID] {
+			r.ended = append(r.ended, it)
+		}
+	}
+	for _, e := range said {
+		r.said[e.Sequence] = e
+	}
+	return err
+}
+
+func (r *liveRows) asksSets(b *pgx.Batch, versions []string) {
+	_, events, sets, _ := r.sets.known(r.factory)
+	b.Queue(liveSet+setsNamed, r.factory, versions, events).Query(func(rows pgx.Rows) error {
+		var version string
+		var at uint64
+		var text *string
+		_, err := pgx.ForEachRow(rows, []any{&version, &at, &text}, func() error { return r.applies(version, at, text, sets) })
+		return err
+	})
+}
+
+func (r *liveRows) applies(version string, at uint64, text *string, sets map[uint64]*engine.Set) error {
+	set := sets[at]
+	if text != nil {
+		var e ledger.Event
+		err := json.Unmarshal([]byte(*text), &e)
+		if err == nil {
+			set, _, err = engine.SetIn(e)
+		}
 		if err != nil {
+			return err
+		}
+		r.sets.holds(setAt{r.factory, version, at}, set)
+	}
+	if r.applied == nil {
+		r.applied = map[string]*engine.Set{}
+	}
+	r.applied[version] = set
+	return nil
+}
+
+func (r *liveRows) Sets(versions []string) (map[string]*engine.Set, error) {
+	all, missing := map[string]*engine.Set{}, func(version string) bool { return r.applied[version] == nil }
+	if more := slices.DeleteFunc(slices.Clone(versions), func(version string) bool { return !missing(version) }); len(more) != 0 {
+		b := &pgx.Batch{}
+		r.asksSets(b, more)
+		if err := r.sends(b); err != nil {
 			return nil, err
 		}
-		all[version] = set
-		r.sets.holds(setAt{r.factory, version, e.Sequence}, set)
 	}
-	return all, err
+	for _, version := range versions {
+		if !missing(version) {
+			all[version] = r.applied[version]
+		}
+	}
+	return all, nil
 }
 
 func (r *liveRows) Schedules(name string) (map[string]json.RawMessage, error) {
-	rows, err := r.tx.Query(r.ctx, "SELECT name, state FROM cloud.live_schedules WHERE factory = $1 AND ($2 = '' OR name = $2)", r.factory, name)
-	if err != nil {
-		return nil, r.breaks(err)
-	}
-	all := map[string]json.RawMessage{}
-	var state []byte
-	_, err = pgx.ForEachRow(rows, []any{&name, &state}, func() error {
-		all[name] = slices.Clone(state)
-		return nil
+	b, all := &pgx.Batch{}, map[string]json.RawMessage{}
+	b.Queue("SELECT name, state FROM cloud.live_schedules WHERE factory = $1 AND ($2 = '' OR name = $2)", r.factory, name).Query(func(rows pgx.Rows) error {
+		var state []byte
+		_, err := pgx.ForEachRow(rows, []any{&name, &state}, func() error {
+			all[name] = slices.Clone(state)
+			return nil
+		})
+		return err
 	})
-	return all, r.breaks(err)
+	return all, r.sends(b)
 }
 
-func (r *liveRows) Events(sequences []uint64) ([]ledger.Event, error) {
-	rows, err := r.tx.Query(r.ctx, "SELECT event FROM cloud.events WHERE factory = $1 AND sequence = ANY($2) ORDER BY sequence", r.factory, sequences)
+func (r *liveRows) Events(sequences []uint64) (all []ledger.Event, err error) {
+	var more []uint64
+	for _, at := range sequences {
+		if e, there := r.said[at]; there {
+			all = append(all, e)
+		} else {
+			more = append(more, at)
+		}
+	}
+	if len(more) == 0 {
+		return all, nil
+	}
+	rows, err := r.tx.Query(r.ctx, eventsNamed, r.factory, more)
 	if err != nil {
 		return nil, r.breaks(err)
 	}
-	all, err := pgx.CollectRows(rows, event)
-	return all, r.breaks(err)
+	some, err := pgx.CollectRows(rows, event)
+	return append(all, some...), r.breaks(err)
 }
 
 func number(n uint64) *int64 {
@@ -253,6 +404,15 @@ func AlertKey(service, mark string, notice bool) string {
 	return fmt.Sprintf("%t %q %s", notice, mark, service)
 }
 
+func turnsOf(t *engine.Turns) (of, to any) {
+	if t == nil {
+		return nil, nil
+	}
+	turned := map[uint64]uint64{}
+	maps.Copy(turned, t.Of)
+	return turned, int64(t.To)
+}
+
 func putsChange(factory int64, c engine.LiveChange, halter string, halterOf func(engine.LiveItem) string, filled bool) *pgx.Batch {
 	b := &pgx.Batch{}
 	by := func(stopped uint64, fault, program string) (*int64, *string, *string) {
@@ -263,7 +423,8 @@ func putsChange(factory int64, c engine.LiveChange, halter string, halterOf func
 		return number(stopped), &fault, &program
 	}
 	stopped, fault, stopper := by(c.Stopped, c.Fault, halter)
-	b.Queue(putsLive, factory, int64(c.Sequence), c.Hash, c.At, text(c.Version), c.Places, c.Placed, int64(c.Worked), int64(c.Crowd), string(c.State), len(Schema), stopped, fault, stopper, filled)
+	turned, to := turnsOf(c.Turns)
+	b.Queue(putsLive, factory, int64(c.Sequence), c.Hash, c.At, text(c.Version), c.Places, c.Placed, int64(c.Worked), int64(c.Crowd), string(c.State), len(Schema), stopped, fault, stopper, filled, turned, to)
 	for _, set := range c.Sets {
 		b.Queue(putsSet, factory, text(set.Version), int64(set.Event), text(set.Source), string(set.Looks))
 	}
@@ -311,6 +472,12 @@ type liveWriter struct {
 	*liveRows
 	program string
 	filled  bool
+}
+
+func (w *liveWriter) Small(ids []string) ([]engine.LiveItem, error) { return w.Items(ids) }
+
+func (w *liveWriter) Ended(since time.Time) ([]engine.LiveItem, error) {
+	return w.which(inWhole, liveEnded, since)
 }
 
 func (w *liveWriter) works(head engine.LiveHead, again bool, do func(l *engine.Live) error) (err error) {
@@ -452,7 +619,9 @@ func (w *liveWriter) takes(fresh []ledger.Event, filling bool) (more bool, err e
 	if !filled && !joins && !filling || halted(head, w.halter, w.program) {
 		return false, nil
 	}
-	w.filled = joins
+	if w.filled = joins; joins {
+		head.Turns = &engine.Turns{}
+	}
 	if len(fresh) == 0 || fresh[0].Sequence > head.Sequence+1 {
 		rows, err := w.tx.Query(w.ctx, "SELECT event FROM cloud.events WHERE factory = $1 AND sequence > $2 ORDER BY sequence LIMIT $3", w.factory, int64(head.Sequence), page+len(fresh))
 		if err != nil {
@@ -478,25 +647,103 @@ type Live struct {
 	*liveRows
 	engine.LiveHead
 	Filled bool
+	Ready  bool
 	Last   uint64
+	Heard  time.Time
 	Broken []engine.LiveItem
+
+	open      []engine.LiveItem
+	schedules map[string]json.RawMessage
+	settled   map[string]ledger.Event
+	heard     map[string]bool
 }
+
+type lastEvent struct {
+	Sequence uint64
+	At       string
+}
+
+type appliedSet struct {
+	Version string
+	Event   uint64
+	Said    *string
+}
+
+func (l *Live) Hosts() ([]cloud.Host, error) { return hosts(l.ctx, l.tx, l.factory, 0) }
 
 func (l *Live) Behind() bool { return l.Sequence < l.Last }
 
-func (o *State) Live() (*Live, error) {
-	l := &Live{liveRows: &liveRows{ctx: o.ctx, tx: o.tx, factory: o.factory, sets: &o.server.by.sets}, Last: o.Head}
+func (l *Live) Close() { l.tx.Rollback(context.WithoutCancel(l.ctx)) }
+
+func (l *Live) Open() ([]engine.LiveItem, error) { return l.open, nil }
+
+func (l *Live) Schedules(string) (map[string]json.RawMessage, error) { return l.schedules, nil }
+
+func (s *Server) opensLive(ctx context.Context, tx pgx.Tx, factory int64) (*Live, error) {
+	l := &Live{liveRows: &liveRows{ctx: ctx, tx: tx, factory: factory, sets: &s.by.sets}, schedules: map[string]json.RawMessage{}, settled: map[string]ledger.Event{}, heard: map[string]bool{}}
+	all, held, sets, pathless := l.sets.known(factory)
+	var last lastEvent
+	var applied []appliedSet
 	b := &pgx.Batch{}
-	b.Queue(readsLive, o.factory).QueryRow(func(row pgx.Row) error {
-		h := &l.LiveHead
-		err := row.Scan(&h.Sequence, &h.Hash, &h.At, &h.Version, &h.Places, &h.Placed, &h.Worked, &h.Crowd, (*[]byte)(&h.State), &l.Filled, &h.Stopped, &h.Fault, &l.halter)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil
+	l.heads(b, headAhead, &l.LiveHead, &l.Filled, []any{&last, &l.schedules, &applied}, all, held)
+	var found []engine.LiveItem
+	l.asks(b, inBare+liveBegun, &found, nil, pathless)
+	if err := l.sends(b); err != nil {
+		return l, err
+	}
+	l.Last = last.Sequence
+	l.Heard, _ = time.Parse(time.RFC3339Nano, last.At)
+	for _, s := range applied {
+		if err := l.applies(s.Version, s.Event, s.Said, sets); err != nil {
+			return l, l.breaks(err)
 		}
-		return err
-	})
-	l.asks(b, "i.stopped IS NOT NULL", &l.Broken)
-	return l, o.tx.SendBatch(o.ctx, b).Close()
+	}
+	for _, it := range found {
+		if it.Open {
+			l.open = append(l.open, it)
+		}
+		if it.Stopped != 0 {
+			l.Broken = append(l.Broken, it)
+		}
+	}
+	l.Ready = l.Filled && l.Turns != nil && l.Turns.To+page >= l.Sequence
+	if !l.Ready || l.Turns.To == l.Sequence {
+		return l, nil
+	}
+	turned, err := between(ctx, tx, factory, l.Turns.To, l.Sequence, []string{engine.OpTroubleChanged})
+	if err == nil {
+		l.Turns, err = l.Turned(turned, l.Sequence)
+	}
+	return l, err
+}
+
+func (o *State) Live() (*Live, error) { return o.server.opensLive(o.ctx, o.tx, o.factory) }
+
+func (s *Server) Live(ctx context.Context, in Access) (*Live, error) {
+	if in.id == 0 {
+		return nil, cloud.ErrNotFound
+	}
+	return s.LiveOf(ctx, in.id)
+}
+
+func (s *Server) LiveOf(ctx context.Context, factory int64) (*Live, error) {
+	for caught := false; ; caught = true {
+		tx, err := s.states.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+		if err != nil {
+			return nil, err
+		}
+		l, err := s.opensLive(ctx, tx, factory)
+		late := err == nil && !caught && l.Filled && l.Turns != nil && l.Behind() && !halted(l.LiveHead, l.halter, s.by.program)
+		if err == nil && !late && l.Ready {
+			return l, nil
+		}
+		if l.Close(); !late {
+			return nil, err
+		}
+		if err := s.CatchUpOf(ctx, factory); err != nil {
+			return nil, err
+		}
+	}
 }
 
 func (s *Server) CatchUp(ctx context.Context, in Access) error {
@@ -541,11 +788,12 @@ func (s *Server) catchesUp(ctx context.Context, factory int64) (more bool, err e
 type Unfilled struct {
 	Factory int64
 	Filled  bool
+	Turned  bool
 }
 
 func (s *Server) Unfilled(ctx context.Context) ([]Unfilled, error) {
-	rows, err := s.states.Query(ctx, `SELECT f.id, l.filled IS NOT NULL FROM cloud.factories f CROSS JOIN LATERAL (SELECT sequence FROM cloud.events WHERE factory = f.id ORDER BY sequence DESC LIMIT 1) e
-		LEFT JOIN cloud.live l ON l.factory = f.id WHERE l.filled IS NULL OR l.sequence < e.sequence AND NOT coalesce(l.stopped = l.sequence + 1 AND l.program = $1, false)
+	rows, err := s.states.Query(ctx, `SELECT f.id, l.filled IS NOT NULL, l.turned_to IS NOT NULL FROM cloud.factories f CROSS JOIN LATERAL (SELECT sequence FROM cloud.events WHERE factory = f.id ORDER BY sequence DESC LIMIT 1) e
+		LEFT JOIN cloud.live l ON l.factory = f.id WHERE l.filled IS NULL OR l.turned_to IS NULL OR l.turned_to < l.sequence OR l.sequence < e.sequence AND NOT coalesce(l.stopped = l.sequence + 1 AND l.program = $1, false)
 		OR l.stopped IS NOT NULL AND l.program <> $1 OR EXISTS (SELECT FROM cloud.live_items i WHERE i.factory = f.id AND i.stopped IS NOT NULL AND i.program <> $1) ORDER BY f.id`, s.by.program)
 	if err != nil {
 		return nil, err
@@ -557,7 +805,39 @@ func (s *Server) Mend(ctx context.Context, factory int64) (more bool, err error)
 	if more, err = s.catchesUp(ctx, factory); err != nil || more {
 		return more, err
 	}
-	return false, s.underLock(ctx, factory, func(w *liveWriter) error { return w.again() })
+	err = s.underLock(ctx, factory, func(w *liveWriter) error {
+		if err := w.again(); err != nil {
+			return err
+		}
+		more, err = w.turns()
+		return err
+	})
+	return more, err
+}
+
+func (w *liveWriter) turns() (more bool, err error) {
+	head, _, err := w.begins(nil, nil)
+	if err != nil || head.Turns == nil || head.Turns.To >= head.Sequence {
+		return false, err
+	}
+	to := min(head.Sequence, head.Turns.To+page)
+	turned, err := between(w.ctx, w.tx, w.factory, head.Turns.To, to, []string{engine.OpTroubleChanged})
+	if err != nil {
+		return false, err
+	}
+	now, err := head.Turned(turned, to)
+	if err != nil {
+		return false, err
+	}
+	of, at := turnsOf(now)
+	_, err = w.tx.Exec(w.ctx, "UPDATE cloud.live SET turned = $2, turned_to = $3 WHERE factory = $1", w.factory, of, at)
+	return to < head.Sequence, err
+}
+
+func (s *Server) Turn(ctx context.Context, factory int64, turns *engine.Turns) error {
+	of, to := turnsOf(turns)
+	_, err := s.states.Exec(ctx, "UPDATE cloud.live SET turned = $2, turned_to = $3 WHERE factory = $1 AND filled IS NOT NULL AND turned_to IS NULL AND sequence >= $3", factory, of, to)
+	return err
 }
 
 func (w *liveWriter) again() error {
@@ -566,7 +846,7 @@ func (w *liveWriter) again() error {
 	if err != nil {
 		return err
 	}
-	broken, err := w.which("i.stopped IS NOT NULL AND i.program <> $2", w.program)
+	broken, err := w.which(inWhole, "i.stopped IS NOT NULL AND i.program <> $2", w.program)
 	if err != nil {
 		return err
 	}

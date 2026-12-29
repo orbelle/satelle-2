@@ -130,7 +130,10 @@ type Applied struct {
 }
 
 func (a Applied) set(version string) *Set {
-	return cmp.Or(a.Sets[version], &Set{})
+	if set := a.Sets[version]; set != nil {
+		return set
+	}
+	return &Set{}
 }
 
 func (a Applied) BeforePush(of Action, now Revision, category string, tags []string, repository string) (gates []Action) {

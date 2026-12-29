@@ -635,9 +635,9 @@ func agentsOf(agents []cloud.Agent) any {
 	return all
 }
 
-func actedOn(applied engine.Applied, state engine.State, due []engine.Action, now time.Time, gone []string) map[string]bool {
+func actedOn(views []engine.View, state engine.State) map[string]bool {
 	acted := map[string]bool{}
-	for _, v := range engine.Views(applied, state, due, now, gone) {
+	for _, v := range views {
 		if v.Kind != engine.InActions && v.Kind != engine.InStopped {
 			continue
 		}

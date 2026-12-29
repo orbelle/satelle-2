@@ -221,7 +221,8 @@ func (v viewing) place(it *Item) (kind, name string) {
 	}
 	queue = cmp.Or(queue, v.queued[it.ID])
 	aside, set := v.asides[it.ID]
-	_, _, stuck := v.view(it).stuck()
+	at := v.view(it)
+	_, _, stuck := at.stuck()
 	is := func(of func(Attempt) bool) bool { return slices.ContainsFunc(slices.Collect(maps.Values(it.Open)), of) }
 	switch {
 	case it.Process:
@@ -238,7 +239,7 @@ func (v viewing) place(it *Item) (kind, name string) {
 		return InHold, ""
 	case it.Run != nil:
 		return InWaiting, ""
-	case flow.Before(it.Step):
+	case at.early(it.Step):
 		return InBefore, it.Step
 	case it.Step == flow.Place():
 		return InStart, it.Step

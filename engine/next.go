@@ -67,6 +67,7 @@ type known struct {
 	line    []string
 	lined   bool
 	urgent  map[string]bool
+	early   map[[3]string]bool
 
 	narrow, short bool
 }

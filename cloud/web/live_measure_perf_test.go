@@ -9,6 +9,7 @@ import (
 	"io"
 	"log"
 	"maps"
+	"net/http"
 	"os"
 	"runtime"
 	"slices"
@@ -36,6 +37,7 @@ const (
 	mostLockedAtTheMedian = 10 * time.Millisecond
 	mostLockedAt95        = 50 * time.Millisecond
 	mostProcessor         = 10 * time.Millisecond
+	mostForALoad          = 75 * time.Millisecond
 )
 
 type lengths []time.Duration
@@ -290,7 +292,7 @@ func TestTheLiveRowsOfABusyHourAreMeasured(t *testing.T) {
 		must(err)
 		l, err := o.Live()
 		must(err)
-		book, err := engine.OpenLive(&ledgerless{}, l.LiveHead, l, time.Now)
+		book, err := engine.OpenLive(&ledgerless{}, l.LiveHead, l, time.Now, func(engine.Applied, engine.State) []uint64 { return nil })
 		must(err)
 		_, err = book.Due()
 		must(err)
@@ -298,6 +300,35 @@ func TestTheLiveRowsOfABusyHourAreMeasured(t *testing.T) {
 		loads = append(loads, time.Since(began))
 	}
 	t.Logf("%-58s %s", "a load of the open items, and what is next", loads)
+
+	cookie := browser.Cookie(at, "satelle-session")
+	for _, page := range [][2]string{{"/f/live/", "Active with the menu"}, {"/f/", "the numbers in the list of factories"}} {
+		var took, own, postgres lengths
+		for i := range liveLoads + 1 {
+			before, began := seen.now(conn).own, time.Now()
+			spent := spentBy(t, conn)
+			r, err := http.NewRequestWithContext(t.Context(), http.MethodGet, at+page[0], nil)
+			must(err)
+			r.AddCookie(cookie)
+			got, err := http.DefaultClient.Do(r)
+			must(err)
+			body, err := io.ReadAll(got.Body)
+			got.Body.Close()
+			must(err)
+			if got.StatusCode != http.StatusOK || page[0] != "/f/" && (strings.Contains(string(body), isRead) || strings.Contains(string(body), "is behind")) {
+				t.Fatalf("%s answers %d", page[1], got.StatusCode)
+			}
+			if i != 0 {
+				took, own, postgres = append(took, time.Since(began)), append(own, seen.now(conn).own-before), append(postgres, spentBy(t, conn)-spent)
+			}
+		}
+		t.Logf("%-58s %s", page[1], took)
+		t.Logf("%-58s %s", "  work of the processor in the program", own)
+		t.Logf("%-58s %s", "  work of the processor in Postgres", postgres)
+		if of := own.mean() + postgres.mean(); of > mostForALoad {
+			t.Errorf("a load of %s takes %.2f ms of the processor, and docs/LIVE.md allows %.2f", page[1], inMs(of), inMs(mostForALoad))
+		}
+	}
 
 	rows, err = conn.Query(t.Context(), `SELECT relname, n_live_tup, pg_table_size(relid) >> 10, pg_indexes_size(relid) >> 10, CASE WHEN n_tup_upd = 0 THEN 0 ELSE 100 * n_tup_hot_upd / n_tup_upd END
 		FROM pg_stat_user_tables WHERE schemaname = 'cloud' AND relname LIKE 'live%' ORDER BY relname`)
@@ -320,6 +351,31 @@ func TestTheLiveRowsOfABusyHourAreMeasured(t *testing.T) {
 	if more := own.mean() + postgres.mean(); more > mostProcessor {
 		t.Errorf("an event takes %.2f ms more of the processor, and docs/LIVE.md allows %.2f", inMs(more), inMs(mostProcessor))
 	}
+}
+
+func spentBy(t *testing.T, conn *pgx.Conn) (all time.Duration) {
+	t.Helper()
+	rows, err := conn.Query(t.Context(), "SELECT pid FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid()")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pids, err := pgx.CollectRows(rows, pgx.RowTo[int])
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, pid := range pids {
+		name, _ := os.ReadFile(fmt.Sprintf("/proc/%d/comm", pid))
+		text, err := os.ReadFile(fmt.Sprintf("/proc/%d/schedstat", pid))
+		if err != nil || !strings.HasPrefix(string(name), "postgres") {
+			continue
+		}
+		spent, err := strconv.ParseInt(strings.Fields(string(text))[0], 10, 64)
+		if err != nil {
+			t.Fatal(err)
+		}
+		all += time.Duration(spent)
+	}
+	return all
 }
 
 type ledgerless struct{}

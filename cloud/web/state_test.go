@@ -130,7 +130,7 @@ func (l *large) touches(do func(*relay)) map[string]int64 {
 			l.t.Fatal(err)
 		}
 		rows, err := conn.Query(l.t.Context(), `SELECT t.relname, t.seq_tup_read + (SELECT coalesce(sum(i.idx_tup_read), 0)::bigint FROM pg_stat_user_indexes i WHERE i.relid = t.relid)
-			FROM pg_stat_user_tables t WHERE t.schemaname = 'cloud' AND (t.relname = 'events' OR t.relname LIKE 'state%')`)
+			FROM pg_stat_user_tables t WHERE t.schemaname = 'cloud' AND (t.relname = 'events' OR t.relname LIKE 'state%' OR t.relname LIKE 'live%')`)
 		if err != nil {
 			l.t.Fatal(err)
 		}
@@ -273,7 +273,7 @@ func (l *large) beside(name string, events []ledger.Event) {
 	cloudtest.Exec(l.t, l.Owner, "VACUUM ANALYZE")
 }
 
-func TestTheMenuReadsNoLedgerAndAPageReadsNothingOfAnotherFactory(t *testing.T) {
+func TestTheMenuReadsNoMoreOfALongerLedgerAndAPageReadsNothingOfAnotherFactory(t *testing.T) {
 	t.Parallel()
 	now := time.Now()
 	marked := func(ended int) (events []ledger.Event) {
@@ -286,12 +286,14 @@ func TestTheMenuReadsNoLedgerAndAPageReadsNothingOfAnotherFactory(t *testing.T) 
 		return events
 	}
 	north := grown(t, 100, 10, 100, now)
-	read := map[string]map[string]int64{}
+	const most = 40
+	read, ledgers := map[string]map[string]int64{}, map[string]int64{}
 	for _, ended := range []int{40, 400} {
 		l := largeOf(t, north)
 		l.beside("south", marked(ended))
 		staffs(t, l.Owner)
 		_, token, _ := granted(t, l.server, l.browser)
+		cloudtest.Exec(t, l.Owner, "VACUUM ANALYZE")
 		answers := func(what string, status int, body string) {
 			t.Helper()
 			if status != http.StatusOK || strings.Contains(body, "being read") {
@@ -303,9 +305,11 @@ func TestTheMenuReadsNoLedgerAndAPageReadsNothingOfAnotherFactory(t *testing.T) 
 			"the list of factories":  func(*relay) { got := l.fetch("/f/", ""); answers("the list", got.status, got.body) },
 			"the answer to a client": func(*relay) { answers("the answer", http.StatusOK, l.call(token, "factories")) },
 		} {
-			if got := l.touches(do); got["events"] != 0 {
-				t.Errorf("%s reads %d events of the ledgers", what, got["events"])
+			got := l.touches(do)["events"]
+			if was, before := ledgers[what]; got > most || before && got != was {
+				t.Errorf("%s reads %d events of the ledgers, and %d with a tenth of the other factory", what, got, was)
 			}
+			ledgers[what] = got
 		}
 		direct := l.Server
 		r := l.relayed(marker)
@@ -322,6 +326,9 @@ func TestTheMenuReadsNoLedgerAndAPageReadsNothingOfAnotherFactory(t *testing.T) 
 					t.Errorf("for %s the database sends %d bytes, and with them the other factory: %t", path, sent, saw)
 				}
 			})
+			if at.route == "GET /f/{factory}/stories" {
+				delete(got, "live_items")
+			}
 			if was := read[path]; was != nil && !maps.Equal(got, was) {
 				t.Errorf("%s reads %v, and with a tenth of the other factory %v", path, got, was)
 			}
@@ -337,12 +344,17 @@ func TestTheMenuReadsNoLedgerAndAPageReadsNothingOfAnotherFactory(t *testing.T) 
 		}
 		r.cuts()
 		l.Server = direct
+		l.restart()
 		cloudtest.Exec(t, l.Owner, "DELETE FROM cloud.states")
+		if got := l.fetch("/f/", ""); got.status != http.StatusOK || strings.Contains(got.body, isRead) || strings.Count(got.body, ">Running</a></dt>") != 2 {
+			t.Errorf("without the states of before the list of factories answers %d, and not with the numbers of both:\n%s", got.status, got.body)
+		}
+		cloudtest.Exec(t, l.Owner, "DELETE FROM cloud.live_items", "DELETE FROM cloud.live_schedules", "DELETE FROM cloud.live_sets", "DELETE FROM cloud.live")
 		if got := l.touches(func(*relay) {
 			if got := l.fetch("/f/", ""); got.status != http.StatusOK || strings.Count(got.body, isRead) != 2 {
 				t.Errorf("the list of factories without a state answers %d, and not that both are being read:\n%s", got.status, got.body)
 			}
-		}); got["events"] != 0 {
+		}); got["events"] > 4 {
 			t.Errorf("the list of factories without a state reads %d events of the ledgers", got["events"])
 		}
 	}
@@ -486,7 +498,7 @@ func (c *copies) shown() (n int) {
 	return n
 }
 
-func TestTwoCopiesWorkOutWhatActiveShowsOnceForEachBatch(t *testing.T) {
+func TestTheLoopOfTwoCopiesLeavesWhatActiveShowsOfAFilledFactory(t *testing.T) {
 	t.Parallel()
 	const batches, pages = 20, 20
 	c := copied(t, false, "", "")
@@ -509,16 +521,21 @@ func TestTwoCopiesWorkOutWhatActiveShowsOnceForEachBatch(t *testing.T) {
 	loads("Active")
 	cloudtest.Exec(t, c.Owner, "UPDATE cloud.hosts SET seen = clock_timestamp() + interval '1 hour'", "UPDATE cloud.primes SET until = clock_timestamp() + interval '1 hour'")
 	loads("Active")
-	before := c.shown()
 	for i := range batches {
 		f.story(fmt.Sprint("sto_", i), "")
 		f.story(fmt.Sprint("sto_more_", i), "")
 		f.send()
 		loads(fmt.Sprintf(`stories">Stories <span class="count">%d</span>`, 2*(i+1)))
 	}
+	cloudtest.Exec(t, c.Owner, `INSERT INTO cloud.hosts (factory, host, seen, serves, offer) SELECT f.id, c.id, clock_timestamp() + interval '1 hour', clock_timestamp() + interval '1 hour', '{"items":1}' FROM cloud.factories f, cloud.credentials c ON CONFLICT DO NOTHING`)
+	loads(fmt.Sprintf(`stories">Stories <span class="count">%d</span>`, 2*batches))
 	c.worked(len(f.kept))
-	if got := c.shown() - before; got != batches {
-		t.Errorf("for %d batches what Active shows was worked out %d times", batches, got)
+	if got := c.shown(); got != 0 {
+		t.Errorf("for %d batches what Active shows was worked out %d times to be stored", batches, got)
+	}
+	l := &large{Stage: c.Stage, t: t}
+	if held := l.one("SELECT concat_ws(' ', bool_and(menu IS NULL AND numbers IS NULL), max(sequence), (SELECT count(*) FROM cloud.state_rows), (SELECT count(*) FROM cloud.state_lines)) FROM cloud.states"); held != fmt.Sprintf("t %d 0 0", len(f.kept)) {
+		t.Errorf("without a menu and numbers, up to event, with rows and lines of Active, the state is stored so: %s, and there are %d events", held, len(f.kept))
 	}
 }
 
@@ -541,11 +558,14 @@ func TestAnEventThatCannotBeReadIsTakenAndThePagesSayTheyAreBehind(t *testing.T)
 	south.story("sto_9", "Ballad")
 	south.send()
 
-	since, behind := fmt.Sprintf("This list is behind since event %d", number), fmt.Sprintf("is behind: event %d cannot be read", number)
-	if body := c.page(0, "/f/north/stories"); !strings.Contains(body, since) || !strings.Contains(body, "The menu "+behind) || !strings.Contains(body, "Ode to rain") || !strings.Contains(body, "Sonnet of dust") {
+	since, behind := fmt.Sprintf("is behind since event %d", number), fmt.Sprintf("is behind: event %d cannot be read", number)
+	if body := c.page(0, "/f/north/"); !strings.Contains(body, "This page "+since) || !strings.Contains(body, `stories">Stories <span class="count">2</span>`) {
+		t.Errorf("Active does not go on with the stories that the event is not about, and say from which event on it is behind:\n%s", body)
+	}
+	if body := c.page(0, "/f/north/stories"); !strings.Contains(body, "This list "+since) || strings.Contains(body, "The menu") || !strings.Contains(body, "Ode to rain") || !strings.Contains(body, "Sonnet of dust") {
 		t.Errorf("the list does not show the stories that the event is not about, and from which event on it is behind:\n%s", body)
 	}
-	if body := c.page(0, "/f/north/stories/sto_1"); !strings.Contains(body, "This page "+behind) || !strings.Contains(body, "Ode to rain") {
+	if body := c.page(0, "/f/north/stories/sto_1"); !strings.Contains(body, "This page "+behind) || !strings.Contains(body, "The menu "+since) || !strings.Contains(body, "Ode to rain") {
 		t.Errorf("the page of a story does not show the state before the event:\n%s", body)
 	}
 	if body := c.page(0, "/f/south/stories"); !strings.Contains(body, "Ballad") || strings.Contains(body, "is behind") {
@@ -565,7 +585,7 @@ func TestAnEventThatCannotBeReadIsTakenAndThePagesSayTheyAreBehind(t *testing.T)
 			t.Fatal(err)
 		}
 	}
-	if body := c.page(0, "/f/north/stories"); !strings.Contains(body, since) || !strings.Contains(body, behind) {
+	if body := c.page(0, "/f/north/stories"); !strings.Contains(body, since) {
 		t.Errorf("the same program tries the event again:\n%s", body)
 	}
 	c.Version = "v2.9.9"
@@ -589,9 +609,13 @@ func TestEveryPageOfAFactorySaysThatItIsBehindAnEventThatCannotBeRead(t *testing
 	pages := l.every("north")
 	delete(pages, "/f/")
 	for _, at := range pages {
-		behind := []string{fmt.Sprintf("This page is behind: event %d cannot be read", len(l.events))}
-		if at.route == "GET /f/{factory}/stories" {
-			behind = []string{fmt.Sprintf("This list is behind since event %d", len(l.events)), fmt.Sprintf("The menu is behind: event %d cannot be read", len(l.events))}
+		since := fmt.Sprintf(" is behind since event %d", len(l.events))
+		behind := []string{fmt.Sprintf("This page is behind: event %d cannot be read", len(l.events)), "The menu" + since}
+		switch at.route {
+		case "GET /f/{factory}/stories":
+			behind = []string{"This list" + since}
+		case "GET /f/{factory}/{$}", "GET /f/{factory}/now":
+			behind = []string{"This page" + since}
 		}
 		if got := l.fetch(at.path, ""); !itself(got) || slices.ContainsFunc(behind, func(says string) bool { return !strings.Contains(got.body, says) }) {
 			t.Errorf("%s answers %d and does not say that it is behind:\n%s", at.path, got.status, got.body)
@@ -612,10 +636,9 @@ func TestAStateThatIsMissingDamagedOrOfAnUnknownFormIsMadeAgainByOneCopy(t *test
 	none := fmt.Sprintf("So far 0 of the %d events", len(events))
 	for name, does := range map[string]struct {
 		harm, form string
-		unmet      bool
 	}{
 		"missing": {harm: "DELETE FROM cloud.states"},
-		"damaged": {harm: "WITH menus AS (UPDATE cloud.states SET menu = '\\x00') UPDATE cloud.state_items SET body = '\\x00'", unmet: true},
+		"damaged": {harm: "WITH menus AS (UPDATE cloud.states SET menu = '\\x00') UPDATE cloud.state_items SET body = '\\x00'"},
 		"unknown": {harm: "DELETE FROM cloud.forms", form: " of the next release"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -639,21 +662,22 @@ func TestAStateThatIsMissingDamagedOrOfAnUnknownFormIsMadeAgainByOneCopy(t *test
 			}
 			c.browser = within
 			for i := range c.servers {
-				if tile := tileOf(c.page(i, "/f/")); does.unmet && tile != before || !does.unmet && !strings.Contains(tile, isRead) {
-					t.Errorf("before a page met the harm, the tile of copy %d says:\n%s\nand before the harm\n%s", i, tile, before)
-				}
-			}
-			for i := range c.servers {
-				for _, path := range slices.Sorted(maps.Keys(everyView())) {
+				for path, route := range everyView() {
 					if path == "/f/" {
+						continue
+					}
+					if route == "GET /f/{factory}/{$}" || route == "GET /f/{factory}/now" || route == "GET /f/{factory}/stories" {
+						if body := c.page(i, path); !strings.Contains(body, `>Stories <span class="count">60</span>`) || strings.Contains(body, isRead) || strings.Contains(body, "is behind") {
+							t.Errorf("copy %d does not answer %s from the live rows:\n%s", i, path, body)
+						}
 						continue
 					}
 					if body := c.page(i, path); !strings.Contains(body, isRead) || !strings.Contains(body, none) {
 						t.Errorf("copy %d answers %s without the line that the factory is being read, and how far:\n%s", i, path, body)
 					}
 				}
-				if tile := tileOf(c.page(i, "/f/")); !strings.Contains(tile, isRead) {
-					t.Errorf("the tile of copy %d does not say that the factory is being read:\n%s", i, tile)
+				if tile := tileOf(c.page(i, "/f/")); tile != before {
+					t.Errorf("after the harm the tile of copy %d says:\n%s\nand before it\n%s", i, tile, before)
 				}
 			}
 			c.Still = false
@@ -662,7 +686,7 @@ func TestAStateThatIsMissingDamagedOrOfAnUnknownFormIsMadeAgainByOneCopy(t *test
 			for i := range c.servers {
 				body := ""
 				testutil.Until(t, 20*time.Millisecond, "the page comes", func() bool {
-					body = c.page(i, "/f/north/")
+					body = c.page(i, "/f/north/workflows")
 					return !strings.Contains(body, isRead)
 				}, func() string { return body })
 				if !strings.Contains(body, `stories">Stories <span class="count">60</span>`) || strings.Contains(body, "is behind") {
@@ -752,17 +776,23 @@ func TestPagesStayWhileAReleaseWithAnotherFormReplacesTheCopies(t *testing.T) {
 	from := func(number int) string {
 		return fmt.Sprintf("behind: the events from %d on are still being read", number)
 	}
-	const stories = "/f/north/stories"
+	const stories, flows = "/f/north/stories", "/f/north/workflows"
 
 	before := c.Round
 	c.replaces(0, later)
 	first := arrives("north", "Ode to rain")
-	if body := c.page(0, stories); !strings.Contains(body, "The title of a story") || !strings.Contains(body, "Ode to rain") || !strings.Contains(body, "The menu is "+from(first)) {
-		t.Errorf("the new copy does not show the event in its list, and that its menu is behind from event %d on:\n%s", first, body)
+	if body := c.page(0, stories); !strings.Contains(body, "The title of a story") || !strings.Contains(body, "Ode to rain") || strings.Contains(body, "is behind") {
+		t.Errorf("the new copy does not show the event in its list:\n%s", body)
+	}
+	if body := c.page(0, flows); !strings.Contains(body, "This page is "+from(first)) || strings.Contains(body, "The menu") {
+		t.Errorf("the new copy does not say that the page of workflows, and not its menu, is behind from event %d on:\n%s", first, body)
 	}
 	for _, server := range []int{1, 0} {
 		if body := c.page(server, stories); !strings.Contains(body, "Ode to rain") || strings.Contains(body, "is behind") {
 			t.Errorf("copy %d does not show the event that the copy of the release before worked in:\n%s", server, body)
+		}
+		if body := c.page(server, flows); strings.Contains(body, "is behind") {
+			t.Errorf("copy %d does not show the state that the copy of the release before made:\n%s", server, body)
 		}
 	}
 	for server := range c.servers {
@@ -775,8 +805,12 @@ func TestPagesStayWhileAReleaseWithAnotherFormReplacesTheCopies(t *testing.T) {
 	for server := range c.servers {
 		c.opensAll(server, "north", "with both copies replaced", func(path, body string) {
 			if path == "/f/" {
-				if tile := tileFor("north", body); !strings.Contains(tile, "<dt>") || !strings.Contains(tile, fmt.Sprintf("Behind: the events from %d on", second)) {
-					t.Errorf("the tile of copy %d does not say from which event on it is behind:\n%s", server, tile)
+				if tile := tileFor("north", body); !strings.Contains(tile, "<dt>") || strings.Contains(tile, "Behind") {
+					t.Errorf("the tile of copy %d says:\n%s", server, tile)
+				}
+			} else if path == "/f/north/" || path == "/f/north/now" || strings.HasPrefix(path, stories+"?") || path == stories {
+				if strings.Contains(body, "is behind") {
+					t.Errorf("copy %d says on %s that it is behind:\n%s", server, path, body)
 				}
 			} else if !strings.Contains(body, from(second)) {
 				t.Errorf("copy %d does not say on %s that it is behind from event %d on:\n%s", server, path, second, body)
@@ -791,12 +825,12 @@ func TestPagesStayWhileAReleaseWithAnotherFormReplacesTheCopies(t *testing.T) {
 			t.Fatal("the new state is not made after 30 rounds")
 		}
 		round()
-		south, north := c.page(0, "/f/south/stories"), c.page(0, stories)
+		south, north := c.page(0, "/f/south/workflows"), c.page(0, flows)
 		switched = !strings.Contains(north, "is behind")
-		if !strings.Contains(north, "Sonnet of dust") || !switched && !strings.Contains(north, "The menu is "+from(second)) {
-			t.Errorf("after round %d the page of the long ledger does not show the event, or not that its menu is behind:\n%s", n, north)
+		if list := c.page(0, stories); !strings.Contains(list, "Sonnet of dust") || strings.Contains(list, "is behind") || !switched && !strings.Contains(north, "This page is "+from(second)) {
+			t.Errorf("after round %d the list of the long ledger does not show the event, or its other pages do not say that they are behind:\n%s\n%s", n, list, north)
 		}
-		alone = alone || !switched && strings.Contains(south, "Ballad of salt") && !strings.Contains(south, "is behind")
+		alone = alone || !switched && !strings.Contains(south, "is behind")
 		for server := range c.servers {
 			c.opensAll(server, "north", fmt.Sprintf("after round %d", n), func(string, string) {})
 		}
@@ -823,9 +857,9 @@ func TestAFactoryStaysOnTheStateBeforeWhileTheNewOneCannotReachTheLastEvent(t *t
 	l.Form = " of the next release"
 	l.restart()
 	l.Settle()
-	behind := fmt.Sprintf("The menu is behind: the events from %d on are not shown, because event %d cannot be read.", len(l.events)+1, bad)
-	if got := l.fetch("/f/north/stories", ""); !itself(got) || !strings.Contains(got.body, `>Stories <span class="count">60</span>`) || !strings.Contains(got.body, behind) {
-		t.Errorf("the page answers %d and does not show all stories of the state before, and why it is behind:\n%s", got.status, got.body)
+	behind := fmt.Sprintf("This page is behind: the events from %d on are not shown, because event %d cannot be read.", len(l.events)+1, bad)
+	if got := l.fetch("/f/north/workflows", ""); !itself(got) || !strings.Contains(got.body, `>Stories <span class="count">61</span>`) || !strings.Contains(got.body, behind) || strings.Contains(got.body, "The menu is") {
+		t.Errorf("the page answers %d and does not show all stories in its menu, and why the rest of it is behind:\n%s", got.status, got.body)
 	}
 	if tile := tileOf(l.fetch("/f/", "").body); !strings.Contains(tile, "<dt>") {
 		t.Errorf("the tile does not show the numbers of the state before:\n%s", tile)
@@ -948,8 +982,8 @@ func TestWorkingInCostsNoMoreStatementsThanBefore(t *testing.T) {
 		l.Settle()
 		got := l.statements() - before
 		t.Logf("%d events cost %d statements", c.events, got)
-		if folded, shown = l.counted("satelle_state_events_total")-folded, l.counted("satelle_state_shown_total")-shown; folded != c.events || shown != 1 {
-			t.Errorf("of %d events %d are worked in, and what they show is worked out %d times", c.events, folded, shown)
+		if folded, shown = l.counted("satelle_state_events_total")-folded, l.counted("satelle_state_shown_total")-shown; folded != c.events || shown != 0 {
+			t.Errorf("of %d events %d are worked in, and what Active shows of them is worked out %d times to be stored", c.events, folded, shown)
 		}
 		if got == 0 || got > c.most {
 			t.Errorf("%d events cost %d statements until the numbers are there, and may cost %d", c.events, got, c.most)

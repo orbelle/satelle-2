@@ -54,6 +54,7 @@ type source struct {
 	closed    string
 	staffed   bool
 	unfilled  bool
+	old       bool
 	breaks    error
 	filling   func()
 	rights    []string

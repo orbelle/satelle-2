@@ -3,9 +3,13 @@ package store
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
@@ -90,16 +94,42 @@ func (f Stories) liveEnded(a *asks) (covers, fits string) {
 }
 
 func (l *Live) Settled(acts []string) (map[string]ledger.Event, error) {
-	rows, err := l.tx.Query(l.ctx, "SELECT e.event FROM cloud.acts a JOIN cloud.events e ON e.factory = a.factory AND e.sequence = a.event WHERE a.factory = $1 AND a.id = ANY($2)", l.factory, acts)
+	return l.settled, l.Hears(acts, nil)
+}
+
+func (l *Live) Hears(acts, about []string) error {
+	acts = slices.DeleteFunc(acts, func(id string) bool { return l.heard[id] })
+	if len(acts)+len(about) == 0 {
+		return nil
+	}
+	b, found, said := &pgx.Batch{}, []engine.LiveItem{}, []ledger.Event{}
+	l.asks(b, inWhole+liveNamed+saidByActs, &found, &said, texts(about), texts(acts))
+	err := l.sends(b)
+	for _, e := range said {
+		l.settled[e.Session] = e
+	}
+	for _, id := range acts {
+		l.heard[id] = true
+	}
+	l.holds(about, found)
+	return err
+}
+
+func (l *Live) Sent(about ...string) ([]cloud.Act, error) {
+	return actsIn(l.ctx, l.tx, "SELECT $1::bigint AS id WHERE $2 = ''", " OR "+actOpen, l.factory, "", about)
+}
+
+type LiveEnd struct {
+	Stands  string
+	Entered time.Time
+}
+
+func (l *Live) Ends(since time.Time) ([]LiveEnd, error) {
+	rows, err := l.tx.Query(l.ctx, "SELECT stands, entered FROM cloud.live_items WHERE factory = $1 AND ended AND entered > $2 AND work", l.factory, since)
 	if err != nil {
 		return nil, err
 	}
-	events, err := pgx.CollectRows(rows, event)
-	settled := map[string]ledger.Event{}
-	for _, e := range events {
-		settled[e.Session] = e
-	}
-	return settled, err
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[LiveEnd])
 }
 
 func (l *Live) Counts(f Stories, open []LiveEntry) (map[int]LiveCount, error) {

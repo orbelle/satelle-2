@@ -33,7 +33,7 @@ func WriteText(v any, held *Elsewhere) ([]byte, error) {
 }
 
 func ReadText(data []byte, into any, held *Elsewhere) error {
-	r := &textReader{data: data, texts: texts{held}}
+	r := &textReader{data: string(data), texts: texts{held}}
 	if err := r.read(reflect.ValueOf(into).Elem()); err != nil {
 		return err
 	}
@@ -187,7 +187,7 @@ func fieldsByName(t reflect.Type) map[string]int {
 
 type textReader struct {
 	texts
-	data []byte
+	data string
 	at   int
 }
 
@@ -230,14 +230,14 @@ func (r *textReader) list(open, end byte, each func() error) error {
 	}
 }
 
-func (r *textReader) quoted() ([]byte, error) {
+func (r *textReader) quoted() (string, error) {
 	if err := r.takes('"'); err != nil {
-		return nil, err
+		return "", err
 	}
 	for from := r.at; ; r.at++ {
-		end := bytes.IndexByte(r.data[r.at:], '"')
+		end := strings.IndexByte(r.data[r.at:], '"')
 		if end < 0 {
-			return nil, errText
+			return "", errText
 		}
 		r.at += end
 		slashes := 0
@@ -256,11 +256,38 @@ func (r *textReader) text() (said string, err error) {
 	if err != nil {
 		return "", err
 	}
-	if bytes.IndexByte(raw, '\\') < 0 && utf8.Valid(raw) {
-		return string(raw), nil
+	if said, plain := unescaped(raw); plain {
+		return said, nil
 	}
-	err = json.Unmarshal(r.data[r.at-len(raw)-2:r.at], &said)
+	err = json.Unmarshal([]byte(r.data[r.at-len(raw)-2:r.at]), &said)
 	return said, err
+}
+
+var escapes = map[byte]byte{'"': '"', '\\': '\\', '/': '/', 'b': '\b', 'f': '\f', 'n': '\n', 'r': '\r', 't': '\t'}
+
+func unescaped(raw string) (said string, plain bool) {
+	if !utf8.ValidString(raw) {
+		return "", false
+	}
+	if strings.IndexByte(raw, '\\') < 0 {
+		return raw, true
+	}
+	var text strings.Builder
+	text.Grow(len(raw))
+	for {
+		at := strings.IndexByte(raw, '\\')
+		if at < 0 {
+			text.WriteString(raw)
+			return text.String(), true
+		}
+		means, there := escapes[raw[at+1]]
+		if !there {
+			return "", false
+		}
+		text.WriteString(raw[:at])
+		text.WriteByte(means)
+		raw = raw[at+2:]
+	}
 }
 
 func (r *textReader) word() string {
@@ -269,7 +296,7 @@ func (r *textReader) word() string {
 	for r.at < len(r.data) && !strings.ContainsRune(" \n\t\r,:]}", rune(r.data[r.at])) {
 		r.at++
 	}
-	return string(r.data[from:r.at])
+	return r.data[from:r.at]
 }
 
 func (r *textReader) past() error {

@@ -16,6 +16,11 @@ const atOnce = 100
 var errAgain = errors.New("the state is behind the rows that are filled from it")
 
 func (h *Pages) livens(ctx context.Context, of Works, u store.Unfilled, rests bool) (more bool, err error) {
+	if u.Filled && !u.Turned {
+		if err := h.turnsOf(ctx, of, u.Factory); err != nil && !errors.Is(err, flat.ErrDamaged) {
+			return false, err
+		}
+	}
 	if u.Filled {
 		return of.Mend(ctx, u.Factory)
 	}
@@ -25,6 +30,37 @@ func (h *Pages) livens(ctx context.Context, of Works, u store.Unfilled, rests bo
 		return false, nil
 	}
 	return false, err
+}
+
+func (h *Pages) turnsOf(ctx context.Context, of Works, factory int64) error {
+	o, err := of.StateOf(ctx, factory, h.form())
+	if err != nil {
+		return err
+	}
+	defer o.Close()
+	from := o
+	if !o.Made || o.Remake {
+		if from, err = o.Former(); err != nil || from == nil {
+			return err
+		}
+	}
+	k := newKept("", "")
+	if err := k.opens(from, from.Held); err != nil {
+		return err
+	}
+	turns := k.turned()
+	o.Close()
+	return of.Turn(ctx, factory, turns)
+}
+
+func (k *kept) turned() *engine.Turns {
+	t := &engine.Turns{Of: map[uint64]uint64{}, To: k.head}
+	for _, open := range k.state.Troubles {
+		if at := k.troubles[open.ID]; at != nil && at.since != open.ID {
+			t.Of[open.ID] = at.since
+		}
+	}
+	return t
 }
 
 type filling struct {
@@ -70,6 +106,7 @@ func (f *filling) part(o *store.State) (p store.FillPart, err error) {
 		if p.LiveHead, p.Schedules, err = k.book.LiveHead(); err != nil {
 			return p, err
 		}
+		p.Turns = k.turned()
 	}
 	var some []string
 	for _, v := range left[:min(atOnce, len(left))] {
