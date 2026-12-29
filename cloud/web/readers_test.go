@@ -160,7 +160,7 @@ func TestAReaderSeesWhatTheRightSeeShowsAndNothingBeyond(t *testing.T) {
 	if list := reader.Open(c.server + "/f/"); list.Status != http.StatusOK || !strings.Contains(list.Body, "north") || strings.Contains(list.Body, "south") {
 		t.Errorf("the list of the factories answers a reader %d\n%s", list.Status, list.Body)
 	}
-	for _, path := range []string{"/settings", "/keys", "/clients", "/clients/change", "/device", "/oauth/authorize", cloud.LogzPath} {
+	for _, path := range []string{"/settings", "/keys", "/clients", "/clients/change", "/device", "/oauth/authorize", cloud.LogzPath, "/replay"} {
 		if page := reader.Open(c.server + path); page.Status != http.StatusForbidden || !strings.Contains(page.Body, onlyReads) {
 			t.Errorf("%s answers a reader %d\n%s", path, page.Status, page.Body)
 		}

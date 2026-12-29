@@ -55,6 +55,7 @@ var paths = []string{
 	"TestSeveralMachinesShareTheStoriesAndOneIsKilled",
 	"TestTheAdminReadsHowEachServiceDoesAndSeesWhichOneIsGone",
 	"TestTheOrchestratorAsksAnotherFactoryAndReadsItsAnswerAtItsNextTurn",
+	"TestTheOwnerRepairsTheListOfAFactory",
 	"TestTheServerIsAwayAndComesBackAndNoWorkIsLost",
 	"TestTheServiceWorksForTheFactoriesOfAMachine",
 }

@@ -41,6 +41,7 @@ const (
 	settingsPath = "/settings"
 	clientsPath  = "/clients"
 	changePath   = "/clients/change"
+	replayPath   = "/replay"
 
 	flowLife = 10 * time.Minute
 	every    = 1
@@ -82,6 +83,8 @@ type web struct {
 	over     context.Context
 	stop     context.CancelFunc
 	made     map[string]leaf
+	starting sync.Mutex
+	replays  sync.WaitGroup
 }
 
 type Site struct {
@@ -104,8 +107,11 @@ func (s Site) Run(ctx context.Context) {
 		})
 	}
 	<-ctx.Done()
+	s.web.starting.Lock()
 	s.web.stop()
+	s.web.starting.Unlock()
 	clearing.Wait()
+	s.web.replays.Wait()
 }
 
 func New(c Config, provider *oidc.RP, s *service.Service, held *store.Server, machines http.Handler) Site {
@@ -150,6 +156,8 @@ func New(c Config, provider *oidc.RP, s *service.Service, held *store.Server, ma
 	page("GET "+keysPath, w.signedIn(w.settings))
 	page("POST "+keysPath, w.signedIn(w.revokeKey))
 	page("GET "+cloud.LogzPath, w.signedIn(w.logz))
+	page("GET "+replayPath, w.signedIn(w.replayable))
+	page("POST "+replayPath, w.signedIn(w.replay))
 	page("GET "+clientsPath, w.signedIn(w.clients))
 	page("POST "+clientsPath, w.signedIn(w.endClient))
 	page("GET "+changePath, w.signedIn(w.askChange))

@@ -811,6 +811,15 @@ CREATE TABLE cloud.live_sets (
 	looks jsonb NOT NULL,
 	PRIMARY KEY (factory, version)
 );
+`}, {Lowest: 2, Rights: liveRights, Tables: `
+CREATE TABLE cloud.replays (
+	factory bigint PRIMARY KEY REFERENCES cloud.factories,
+	began timestamptz NOT NULL,
+	told timestamptz NOT NULL,
+	reached bigint NOT NULL,
+	ended timestamptz,
+	fault text NOT NULL DEFAULT ''
+);
 `}}
 
 //go:embed forms/*.json

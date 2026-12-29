@@ -259,6 +259,7 @@ with each release, after the server.
 - The account of `SATELLE_SERVER_OWNER_EMAIL` is super admin after every start.
   When the setting names another address, the sessions, machine sign-ins, keys
   and AI clients of the earlier one end, unless a factory has them as a member.
+- The same account can have [the live rows of a factory written anew](#the-live-rows), at `/replay`.
 - Whoever a factory has invited, and each of its members, signs in too. Everybody else is
   refused. The provider of the sign-in must let invited people sign up, and must say that
   their address is confirmed. Only the owner makes factories.
@@ -306,6 +307,26 @@ it is behind. All other stories go on. When the event is about no story, or its 
 SELECT factory, id, stopped, program, fault FROM cloud.live_items WHERE stopped IS NOT NULL
 UNION ALL SELECT factory, '', stopped, program, fault FROM cloud.live WHERE stopped IS NOT NULL;
 ```
+
+**Writing the live rows of a factory anew.** The owner of the server can have all live rows of one factory written anew from its
+ledger. Nothing else does that: no start of a program, no release and no page.
+
+- *When it is of use.* When rows are wrong by a fault that wrote them, and the running release no longer has that fault.
+  It is not for a story that is stopped at an event which the running program cannot work in: it stops there again. Nor is it for
+  a factory whose first filling has not ended, and the page offers none there. Let all copies of `satelle-server` and `satelle-hub`
+  be of one release first, because a program writes only the columns and keys that it knows.
+- *How it is started.* The account of `SATELLE_SERVER_OWNER_EMAIL` opens **Settings**, then **Write live rows anew**, which is `/replay` of
+  `satelle-server`, and presses **Write anew** at the factory. Everybody else is refused, also whoever has every right in that factory.
+- *How its end is seen.* The same page says at the factory which event of how many it has reached, and then when it ended, or when it
+  failed and why. Load the page again to see it go on. When the program ended meanwhile, it says that the writing was cut off:
+  at once, or after a minute when the program was killed. After a failure or a cut the rows are as they were before. Press the button again: it
+  begins at the first event.
+- *What goes on meanwhile.* Machines store events and the pages show the rows of before. The events that come are in the new rows too. Only while the
+  rows are exchanged, in one transaction at the end, does an event of that factory wait. No other factory is touched. After each part of
+  500 events the program rests twice as long as the part took.
+- *What it writes.* The new rows are made in tables of their own, `cloud.remade_NUMBER` and `cloud.remade_NUMBER_*`, with the number of the factory. They
+  are dropped at the end. Those of a program that was killed stay until the next start for that factory. `cloud.replays` has one row for
+  each factory for which it was ever started. The login of the hub has no right to any of these.
 
 **How a column is added.**
 
