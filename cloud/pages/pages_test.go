@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -463,15 +464,20 @@ func (w *world) get(path string, header ...string) *httptest.ResponseRecorder {
 	if person := r.Header.Get("Person"); person != "" {
 		r = r.WithContext(context.WithValue(r.Context(), personKey{}, person))
 	}
+	return w.answered(r)
+}
+
+func (w *world) answered(r *http.Request) (rec *httptest.ResponseRecorder) {
+	w.t.Helper()
 	for range 100 {
-		rec := httptest.NewRecorder()
+		rec = httptest.NewRecorder()
 		w.handler.ServeHTTP(rec, r)
-		if body := rec.Body.String(); !strings.Contains(body, "This factory is being read.") && !strings.Contains(body, "are still being read.") {
+		if body := rec.Body.String(); r.Method != http.MethodGet || !strings.Contains(body, "This factory is being read.") && !strings.Contains(body, "are still being read.") {
 			return rec
 		}
 	}
-	w.t.Fatalf("%s is being read and never shown", path)
-	return nil
+	w.t.Errorf("%s is being read and never shown", r.URL)
+	return rec
 }
 
 var markup = regexp.MustCompile(`(?s)<[^>]*>`)
@@ -734,7 +740,12 @@ func TestAPageIsUnchangedByAnEventItDoesNotShowAC5(t *testing.T) {
 func (w *world) browse(path string) (*browsertest.Browser, *browsertest.Page) {
 	w.t.Helper()
 	mux := http.NewServeMux()
-	mux.Handle("/f/", w.handler)
+	mux.HandleFunc("/f/", func(rw http.ResponseWriter, r *http.Request) {
+		rec := w.answered(r)
+		maps.Copy(rw.Header(), rec.Header())
+		rw.WriteHeader(rec.Code)
+		rw.Write(rec.Body.Bytes())
+	})
 	mux.Handle(assets.Prefix, assets.Handler())
 	ts := httptest.NewServer(mux)
 	w.t.Cleanup(ts.Close)

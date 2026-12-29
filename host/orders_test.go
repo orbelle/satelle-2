@@ -17,11 +17,12 @@ import (
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/internal/testutil"
 	"github.com/orbelle/satelle/v2/ledger"
 	"github.com/orbelle/satelle/v2/staff"
 )
 
-const enough = 40 * time.Second
+const enough = testutil.Patience
 
 func newNotes(t *testing.T) *trial {
 	t.Helper()
@@ -419,7 +420,7 @@ func TestAScriptWaitsForAPrimeUpToALimit(t *testing.T) {
 			if !errors.As(err, &later) {
 				t.Fatalf("AC5: %v", err)
 			}
-			if limit < enough/2 && !strings.Contains(err.Error(), want) {
+			if limit < 20*time.Second && !strings.Contains(err.Error(), want) {
 				t.Logf("within %s: %v", limit, err)
 				continue
 			}

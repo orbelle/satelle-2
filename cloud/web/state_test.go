@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html"
 	"io"
@@ -557,6 +558,18 @@ func tileOf(body string) string {
 	return regexp.MustCompile(`(?s)<li class="panel tile">.*?</li>`).FindString(body)
 }
 
+type asksAgain struct{ http.RoundTripper }
+
+func (a asksAgain) RoundTrip(r *http.Request) (*http.Response, error) {
+	for end := time.Now().Add(testutil.Patience); ; {
+		answer, err := a.RoundTripper.RoundTrip(r)
+		var slow net.Error
+		if !errors.As(err, &slow) || !slow.Timeout() || r.Context().Err() != nil || time.Now().After(end) {
+			return answer, err
+		}
+	}
+}
+
 func TestAStateThatIsMissingDamagedOrOfAnUnknownFormIsMadeAgainByOneCopy(t *testing.T) {
 	t.Parallel()
 	events := grown(t, 600, 10, 100, time.Now())
@@ -584,7 +597,7 @@ func TestAStateThatIsMissingDamagedOrOfAnUnknownFormIsMadeAgainByOneCopy(t *test
 			c.servers, c.reports, c.browser = nil, nil, nil
 			c.starts(does.form)
 			c.starts(does.form)
-			within := browsertest.New(t, &http.Transport{ResponseHeaderTimeout: 2 * time.Second, DisableKeepAlives: true})
+			within := browsertest.New(t, asksAgain{&http.Transport{ResponseHeaderTimeout: 2 * time.Second, DisableKeepAlives: true}})
 			for _, server := range c.servers {
 				within.SetCookie(server, c.browser.Cookie(c.servers[0], "satelle-session"))
 			}

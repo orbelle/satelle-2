@@ -183,7 +183,7 @@ func TestAMachineThatSaysItStopsIsNotWaitedFor(t *testing.T) {
 	fl.works(c, "sto_3")
 	a.sentAll()
 	a.cutOff()
-	cloudtest.Exec(t, s.Owner, "ALTER TABLE cloud.primes DISABLE TRIGGER one_prime", "UPDATE cloud.primes SET until = until + interval '1 hour'", "ALTER TABLE cloud.primes ENABLE TRIGGER one_prime")
+	s.leadLasts()
 	b.stop()
 	c.cutOff()
 	a.cut.Store(false)

@@ -45,6 +45,24 @@ func (m *member) cutOff() {
 	m.until("no request of it is under way, and it knows that the server is away", func() bool { return m.under.Load() == 0 && !m.at().Away.IsZero() })
 }
 
+func (s *site) leadLasts() {
+	s.t.Helper()
+	cloudtest.Exec(s.t, s.Owner, "ALTER TABLE cloud.primes DISABLE TRIGGER one_prime", "UPDATE cloud.primes SET until = until + interval '1 hour'", "ALTER TABLE cloud.primes ENABLE TRIGGER one_prime")
+}
+
+func (s *site) endsCutOff(prime *member, id string) {
+	s.t.Helper()
+	lasts := func(d time.Duration) {
+		prime.role.mu.Lock()
+		defer prime.role.mu.Unlock()
+		prime.role.until = prime.role.until.Add(d)
+	}
+	s.leadLasts()
+	lasts(time.Hour)
+	prime.until("the prime that is cut off ends it", func() bool { return prime.ended(id) })
+	lasts(-time.Hour)
+}
+
 func (s *site) passes(d time.Duration, members ...*member) {
 	s.t.Helper()
 	by := fmt.Sprintf("interval '%d milliseconds'", d.Milliseconds())
