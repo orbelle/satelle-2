@@ -109,12 +109,12 @@ func (w *world) desk(path string) *desk {
 	return d
 }
 
-func (d *desk) open(path string) {
+func (d *desk) open(path string) string {
 	d.w.t.Helper()
 	d.Run("window.left = true", nil)
 	d.Open(d.base + path)
 	d.Wait("!window.left && window.tick")
-	d.requests()
+	return d.requests()
 }
 
 func (d *desk) requests() string {
@@ -737,23 +737,21 @@ func TestThePageOfAFactoryThatIsReadCountsUpUntilThePageComes(t *testing.T) {
 	}
 	for i := range waits {
 		waits[i].desk = w.desk(waits[i].asked)
+		if got := waits[i].open(waits[i].asked); got != "page" {
+			t.Errorf("%s asks for %q when it is opened", waits[i].asked, got)
+		}
 		waits[i].is(waits[i].asked+" at first", readSoFar(0))
 	}
-	again := waits[0]
-	again.Run("window.left = true", nil)
-	again.Open(again.base + listed)
-	again.Wait("!window.left && window.tick")
-	if got := again.requests(); got != "page" {
-		t.Errorf("a page of a factory that is read asks for %q when it is opened", got)
-	}
-	again.is("a page that is left before it has come is not kept for the way back", "!Object.keys(sessionStorage).some(name => name.startsWith('satelle-list '))")
+	waits[0].is("a page that is left before it has come is not kept for the way back", "!Object.keys(sessionStorage).some(name => name.startsWith('satelle-list '))")
 	w.round()
 	w.restart()
 	for _, d := range waits {
-		d.tick(10 * time.Second)
+		if got := d.tick(10 * time.Second); got != "changes page" {
+			t.Errorf("%s: once a part was read the page asks for %q", d.asked, got)
+		}
 		d.is(d.asked+" after a part was read", readSoFar(500))
-		if got := strings.Count(d.tick(2*time.Minute), "changes"); got != 12 {
-			t.Errorf("%s: in two minutes without use the page asks %d times, and not 12", d.asked, got)
+		if got := d.tick(2 * time.Minute); got != strings.TrimSpace(strings.Repeat("changes ", 12)) {
+			t.Errorf("%s: in two minutes without use the page asks for %q", d.asked, got)
 		}
 	}
 	w.round()

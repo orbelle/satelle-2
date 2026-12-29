@@ -328,6 +328,9 @@ func TestTheRequestsOfWhoeverFollowsComeByThemselvesOnceTheFactoryIsRead(t *test
 	w, _ := unreadWorld(t)
 	w.source.rights = []string{engine.RightFollow}
 	d := w.desk(home)
+	if got := d.open(home); got != "page" {
+		t.Errorf("the page asks for %q when it is opened", got)
+	}
 	d.is("at first", readSoFar(0)+" && document.querySelector('h1').textContent === 'Your requests'")
 	if got := d.tick(9 * time.Second); got != "" {
 		t.Errorf("within 10 seconds the page asks for %q", got)

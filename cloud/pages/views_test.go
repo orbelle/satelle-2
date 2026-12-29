@@ -1336,17 +1336,22 @@ func frameOf(body string) (f frame) {
 func TestAPageThatIsReadHasTheMenuAndTitleOfThePageThatComes(t *testing.T) {
 	t.Parallel()
 	w := hub(t, nil)
+	w.source.acts = []cloud.Act{{ID: idOf(1), By: "ann", What: cloud.ActNew, Story: &cloud.Story{Title: "Ode to rain"}, Made: time.Now()}}
+	untitled := []string{listed + "/sto_1", home + "acts/" + idOf(1)}
 	type opened struct {
 		rights []string
 		path   string
 	}
 	var all []opened
 	read := map[string]string{}
-	for _, rights := range [][]string{{"see"}, {"see", "manage"}, {"follow", "manage"}, {"manage"}} {
+	for _, rights := range [][]string{{"see"}, {"see", "manage"}, {"follow"}, {"follow", "manage"}, {"manage"}} {
 		w.source.rights = rights
-		paths := []string{membersAt}
+		var paths []string
+		if slices.Contains(rights, "manage") {
+			paths = append(paths, membersAt)
+		}
 		if slices.Contains(rights, "follow") {
-			paths = append(paths, home)
+			paths = append(append(paths, home), untitled...)
 		}
 		if slices.Contains(rights, "see") {
 			paths = []string{home + "status", listed + "?q=99999", listed + "/sto_1"}
@@ -1368,18 +1373,19 @@ func TestAPageThatIsReadHasTheMenuAndTitleOfThePageThatComes(t *testing.T) {
 		what := fmt.Sprintf("%s with the rights %q", o.path, o.rights)
 		before, after := read[fmt.Sprint(o.rights, o.path)], w.page(o.path)
 		was, is := frameOf(before), frameOf(after)
-		if o.path == listed+"/sto_1" {
+		titled := !slices.Contains(untitled, o.path)
+		if !titled {
 			is.Title = ""
 		}
 		if fmt.Sprintf("%q", was) != fmt.Sprintf("%q", is) {
 			t.Errorf("%s has while it is read\n%q\nand then\n%q", what, was, is)
 		}
-		if was.Title == "" && o.path != listed+"/sto_1" || header(before) != header(after) {
+		if was.Title == "" && titled || header(before) != header(after) {
 			t.Errorf("%s has the title %q and the head\n%s\nand then\n%s", what, was.Title, header(before), header(after))
 		}
 		var counts []string
-		for _, m := range regexp.MustCompile(`([^<>]*) <span class="count"[^>]*>`).FindAllStringSubmatch(before, -1) {
-			counts = append(counts, m[1])
+		for _, m := range regexp.MustCompile(`([^<>]*)<(?:span|div) class="(?:count|[^"]*\bbone)\b[^>]*>(?:[^<]|<[^/])`).FindAllStringSubmatch(before, -1) {
+			counts = append(counts, strings.TrimSpace(m[1]))
 		}
 		want := []string{"Machines", "Agents"}
 		if o.rights[0] != "see" {
