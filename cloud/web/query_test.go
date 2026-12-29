@@ -216,6 +216,22 @@ func TestAQuestionIsAnsweredAsBeforeUntilTheRowsAreThere(t *testing.T) {
 			if got := a.told(aStep); len(got["events"].Rows) != all || len(got["work"].Rows) != 1 || got["work"].Rows[0]["text"] != "It pours." {
 				t.Errorf("a machine gets %d of %d events and the work %v", len(got["events"].Rows), all, got["work"])
 			}
+			from := len(l.events)
+			for _, e := range l.events[:from] {
+				if e.Subject == "sto_other_2" {
+					e.Subject = "sto_late"
+					l.events = ledger.Append(l.events, e)
+				}
+			}
+			cloudtest.Hold(t, l.Server, l.id, l.events[from:])
+			l.Settle()
+			got := a.told(`"work":{"where":{"id":["sto_other_2","sto_late"]},"give":["text","revision","base","change","files"]}`)["work"].Rows
+			for _, row := range got {
+				delete(row, "id")
+			}
+			if len(got) != 2 || got[1]["text"] != "It pours." || fmt.Sprint(got[0]) != fmt.Sprint(got[1]) {
+				t.Errorf("the same story is read from filled rows and from rows that were written with its events as %v", got)
+			}
 		})
 	}
 }
