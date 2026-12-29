@@ -136,7 +136,7 @@ func (h *Pages) own(template, right string, fill func(o *owned, r *http.Request,
 			if err != nil {
 				return Answer{}, err
 			}
-			o.Layout.Title = title + " · " + f.Name
+			o.Layout.Title, o.Layout.Keep = title+" · "+f.Name, keptAs(w, r, template)
 			body, err = render(template, o)
 			return Answer{}, err
 		})
@@ -145,7 +145,7 @@ func (h *Pages) own(template, right string, fill func(o *owned, r *http.Request,
 			if unseen == nil && !seen.Reached.Made {
 				last = progress(seen)
 			}
-			body, _, err = h.reading(r, f, list, template, far, last)
+			body, _, err = h.reading(w, r, f, list, template, far, last)
 		}
 		if err != nil {
 			h.fault(w, r, err)

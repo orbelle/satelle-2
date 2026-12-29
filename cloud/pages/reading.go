@@ -44,11 +44,11 @@ func (p page) unmade() bool {
 	return unmade
 }
 
-func (h *Pages) reading(r *http.Request, f Factory, factories []Factory, template string, far underway, mark string) ([]byte, string, error) {
+func (h *Pages) reading(w http.ResponseWriter, r *http.Request, f Factory, factories []Factory, template string, far underway, mark string) ([]byte, string, error) {
 	ctx, k := r.Context(), newKept(f.ID, f.Name)
 	p := page{Layout: h.layout(r, f.Name), kept: k, Name: f.Name, Base: Address(f.ID), Mark: mark, access: h.source.Access(ctx, f.ID), query: r.URL.Query()}
 	h.heads(r, &p.Layout, f, factories)
-	p.Layout.Again, p.Ask, p.Silent = again, p.Base+"changes?late=1", !p.Sees() || template == "github"
+	p.Layout.Keep, p.Layout.Again, p.Ask, p.Silent = keptAs(w, r, template), again, p.Base+"changes?late=1", !p.Sees() || template == "github"
 	if p.Sees() {
 		applied, found, err := h.source.Settings(ctx, f.ID)
 		if err != nil {
