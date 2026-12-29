@@ -53,7 +53,7 @@ func (o owned) Talk() *talking {
 }
 
 func (p page) talk(it *engine.Item, mine string) *talking {
-	t := &talking{page: p, Here: p.Story(it.ID), Busy: it.Talk.Open != 0, Sees: p.may(engine.RightSee)}
+	t := &talking{page: p, Here: p.Story(it.ID), Busy: it.Talk.Open != 0, Sees: p.Sees()}
 	var refused cloud.Act
 	for _, a := range p.of(it.ID) {
 		if !slices.Contains(talkActs, a.What) {
@@ -127,7 +127,7 @@ func (p page) drafted(d engine.Draft) (all []chip) {
 		for _, value := range values {
 			switch {
 			case value == "":
-			case p.may(engine.RightSee):
+			case p.Sees():
 				all = append(all, p.linked(&engine.Item{}, f, value))
 			default:
 				all = append(all, f.chip(value))

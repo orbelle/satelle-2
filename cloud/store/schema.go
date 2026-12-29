@@ -685,7 +685,14 @@ CREATE TABLE cloud.forms (
 	layout text NOT NULL,
 	since timestamptz NOT NULL DEFAULT clock_timestamp()
 );
-` + formsOf("1-8f9ac5e8370d7291", "1-07d280ffec38753e", "1-db212948e100c5cc", "1-682eebb1f98dd3bd")}}
+` + formsOf("1-8f9ac5e8370d7291", "1-07d280ffec38753e", "1-db212948e100c5cc", "1-682eebb1f98dd3bd")}, {Lowest: 2, Rights: contentRights, Tables: `
+ALTER TABLE cloud.members ADD COLUMN reader boolean NOT NULL DEFAULT false;
+CREATE TABLE cloud.readings (
+	hash bytea PRIMARY KEY,
+	key bytea NOT NULL,
+	expires timestamptz NOT NULL
+);
+`}}
 
 //go:embed forms/*.json
 var forms embed.FS

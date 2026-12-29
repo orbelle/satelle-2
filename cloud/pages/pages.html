@@ -209,7 +209,7 @@
 <p>Give this link to {{.Made.Name}} yourself, as no mail is sent. It is shown only now, and works once, until {{template "time" .Made.Expires}}, for a sign-in with {{.Made.Address}}.</p>
 <p><code id="link">{{.Link}}</code> <button type="button" data-copy="link" hidden>Copy</button></p></section>
 {{end}}{{if .Key}}<section class="panel made"><h2>The key of {{.Of}}</h2>
-<p>Give this key to the service now. It is not shown again. A key that the service had before is not good any more.</p>
+<p>Give this key to whoever uses it now. It is not shown again. A key that {{.Of}} had before is not good any more.</p>
 <p><span id="key"><code class="invitation">{{.Key}}</code></span> <button type="button" data-copy="key" hidden>Copy</button></p></section>
 {{end}}{{end}}<section class="group">{{template "list" .People}}</section>
 {{with .Content}}{{if .Roles}}<section class="panel"><h2>Invite a person</h2>
@@ -219,13 +219,18 @@
 <fieldset><legend>Role</legend>{{$c := .}}{{range .Roles}}<label><input type="radio" name="role" value="{{.}}" required> <span><b>{{.}}</b> <span>{{$c.May .}}</span></span></label>
 {{end}}</fieldset>
 <p><button type="submit" name="do" value="invite">Invite</button></p></form></section>
-{{else}}<p>The settings of this factory describe no role, so nobody can be invited until they do: describe the roles under <code>roles</code> in <code>satelle.toml</code>, and bring that into force. A service needs no role.</p>
+{{else}}<p>The settings of this factory describe no role, so nobody can be invited until they do: describe the roles under <code>roles</code> in <code>satelle.toml</code>, and bring that into force. A service and a reader need no role.</p>
 {{end}}<section class="panel"><h2>Add a service</h2>
 <p>A service, such as one that watches your machines, posts alerts with a key. {{if .Roles}}Whatever its role, it{{else}}It{{end}} can only raise requests and read what became of its own.</p>
 <form class="filters" method="post" action="{{.At}}"><input type="hidden" name="form" value="{{$page.Account.Form}}">
 <label>Name that the others see <input name="name" autocomplete="off" required></label>
 {{if .Roles}}<label>Role <select name="role">{{range .Roles}}<option>{{.}}</option>{{end}}</select></label>
 {{end}}<button type="submit" name="do" value="service">Add the service</button></form></section>
+<section class="panel"><h2>Add a reader</h2>
+<p>A reader, such as a check of the live pages, opens the pages of this factory in a browser with a key. It sees everything of the factory, and changes nothing.</p>
+<form class="filters" method="post" action="{{.At}}"><input type="hidden" name="form" value="{{$page.Account.Form}}">
+<label>Name that the others see <input name="name" autocomplete="off" required></label>
+<button type="submit" name="do" value="reader">Add the reader</button></form></section>
 {{if .Mail}}<section class="panel"><h2>Register a service</h2>
 <p>A service that writes by mail needs no key and no sign-in. It asks from the address that you give here, and may do no more than a service with a key.</p>
 <form class="filters" method="post" action="{{.At}}"><input type="hidden" name="form" value="{{$page.Account.Form}}">

@@ -58,7 +58,7 @@ func (f *Factory) obey(ctx context.Context, acts []cloud.Act) (faults error) {
 
 func (f *Factory) obeyOne(ctx context.Context, a cloud.Act) error {
 	if a.What == cloud.ActMember {
-		return f.Book.Member(a.To, staff.Membership{Who: veil(a.About), Role: a.At, Was: a.Reason, Maker: a.Maker, Service: a.Service}, engine.Actor{Name: a.By, Kind: ledger.KindPerson, Place: cloud.Web, Act: a.ID})
+		return f.Book.Member(a.To, staff.Membership{Who: veil(a.About), Role: a.At, Was: a.Reason, Maker: a.Maker, Service: a.Service, Reader: a.Reader}, engine.Actor{Name: a.By, Kind: ledger.KindPerson, Place: cloud.Web, Act: a.ID})
 	}
 	if op, ok := mailNotes[a.To]; ok && a.What == cloud.ActMail {
 		return f.Book.Note(op, "", struct{}{}, engine.Actor{Name: a.By, Kind: ledger.KindPerson, Place: cloud.Web, Act: a.ID})

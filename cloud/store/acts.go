@@ -237,10 +237,10 @@ func (s *Server) TakeBackFor(ctx context.Context, client int64, account Account,
 	})
 }
 
-const handActs = "UPDATE cloud.acts a SET handed = true WHERE a.factory = $1 AND (a.person = '' OR $2) AND ($3 OR a.act->>'what' <> '" + cloud.ActMember + "') AND ($4 OR NOT " + ofService + ") AND ($5 OR a.act->>'what' <> '" + cloud.ActMail + "') AND ($6 OR a.act->>'what' <> '" + cloud.ActLetter + "') AND ($7 OR a.act->>'what' NOT IN ('" + ofSlack + "')) AND ($8 OR a.act->>'what' <> '" + cloud.ActGitHub + "') AND ($9 OR a.act->>'what' <> '" + cloud.ActMachine + "') AND ($10 OR a.act->>'what' <> '" + cloud.ActIssue + "') AND ($11 OR a.act->'attachments' IS NULL AND a.act->>'what' <> '" + cloud.ActDetach + "') AND ($12 OR a.act->>'what' <> '" + cloud.ActKey + "') AND ($13 OR coalesce(a.act->'alert'->>'kind', '') <> '" + cloud.KindQuestion + "') AND " + toHand + " RETURNING " + actColumns
+const handActs = "UPDATE cloud.acts a SET handed = true WHERE a.factory = $1 AND (a.person = '' OR $2) AND ($3 OR a.act->>'what' <> '" + cloud.ActMember + "') AND ($4 OR NOT " + ofService + ") AND ($5 OR a.act->>'what' <> '" + cloud.ActMail + "') AND ($6 OR a.act->>'what' <> '" + cloud.ActLetter + "') AND ($7 OR a.act->>'what' NOT IN ('" + ofSlack + "')) AND ($8 OR a.act->>'what' <> '" + cloud.ActGitHub + "') AND ($9 OR a.act->>'what' <> '" + cloud.ActMachine + "') AND ($10 OR a.act->>'what' <> '" + cloud.ActIssue + "') AND ($11 OR a.act->'attachments' IS NULL AND a.act->>'what' <> '" + cloud.ActDetach + "') AND ($12 OR a.act->>'what' <> '" + cloud.ActKey + "') AND ($13 OR coalesce(a.act->'alert'->>'kind', '') <> '" + cloud.KindQuestion + "') AND ($14 OR NOT coalesce((a.act->>'reader')::boolean, false)) AND " + toHand + " RETURNING " + actColumns
 
 func (f *factory) acts(b cloud.Beat, acts *[]cloud.Act) {
-	f.out.Queue(handActs, f.id, b.Clients, b.Members, b.Services, b.Mail, b.Letters, b.Slack, b.GitHub, b.Machines, b.Issues, b.AnswerAttachments, b.Keys, b.Questions).Query(func(rows pgx.Rows) (err error) {
+	f.out.Queue(handActs, f.id, b.Clients, b.Members, b.Services, b.Mail, b.Letters, b.Slack, b.GitHub, b.Machines, b.Issues, b.AnswerAttachments, b.Keys, b.Questions, b.Readers).Query(func(rows pgx.Rows) (err error) {
 		*acts, err = collectActs(rows, nil)
 		return err
 	})

@@ -112,6 +112,7 @@ func TestAC2TheHubsLoginHasOnlyTheRightsTheHubNeeds(t *testing.T) {
 		"SELECT * FROM cloud.accounts",
 		"SELECT email FROM cloud.accounts",
 		"SELECT * FROM cloud.sessions",
+		"SELECT * FROM cloud.readings",
 		"SELECT * FROM cloud.devices",
 		"SELECT made FROM cloud.credentials",
 		"SELECT * FROM cloud.passes",
