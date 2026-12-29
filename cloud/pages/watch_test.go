@@ -211,8 +211,8 @@ func TestWhoeverOnlyFollowsIsToldOnlyHowFarTheFactoryIsRead(t *testing.T) {
 	if all := []string{first, part, made}; len(slices.Compact(slices.Sorted(slices.Values(all)))) != 3 {
 		t.Errorf("the marks while the state is made are %q", all)
 	}
-	w.must(w.source.settled(t.Context()))
 	w.source.events["fac_1"] = ledger.Append(w.source.events["fac_1"], w.source.events["fac_1"][unread-1])
+	w.must(w.source.settled(t.Context()))
 	w.source.beat(working(4, "nut"), working(5, "attic"))
 	if later := marks("after an event and a machine"); later != made {
 		t.Error("the mark tells whoever only follows of an event or a machine")
