@@ -188,6 +188,7 @@ func (fl *fleet) bothWork() {
 	fl.t.Helper()
 	fl.ready()
 	a := fl.hosts[0]
+	a.until("the check of the first one passes", func() bool { return a.checkNow().State == cloud.CheckPassed })
 	for i, id := range []string{"sto_1", "sto_2"} {
 		a.raise(id)
 		a.until(id+" is begun", func() bool { return exists(filepath.Join(fl.stage, id)) })

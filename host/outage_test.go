@@ -706,6 +706,12 @@ func TestWorkGoesOnWhenTheLeadComesBackBecauseNoOtherTookIt(t *testing.T) {
 		b.until("the other does new work", func() bool { return exists(filepath.Join(fl.stage, "sto_2")) && b.runs("sto_2") == "host 2" })
 		a.until("both hold one ledger", func() bool { return slices.Equal(a.events0(), b.events0()) })
 		b.cutOff()
+		a.hears = func(said string) {
+			if strings.Contains(said, "this machine is prime under number") {
+				a.pending.mu.Lock()
+				time.AfterFunc(3*time.Second, a.pending.mu.Unlock)
+			}
+		}
 		s.silent(2*time.Minute, 2)
 		s.namesAnother(a)
 		a.until("it is prime again", func() bool { return strings.Count(a.said.String(), "this machine is prime under number") == 2 })
@@ -716,6 +722,10 @@ func TestWorkGoesOnWhenTheLeadComesBackBecauseNoOtherTookIt(t *testing.T) {
 		}
 		a.opens("sto_1")
 		a.until("the old work ends", func() bool { return a.ended("sto_1") })
+		fl.begins("sto_1", 2)
+		if lapsed := a.did("sto_1", engine.OpLapsed); len(lapsed) != 0 {
+			t.Errorf("what lapsed is %+v", lapsed)
+		}
 	})
 }
 

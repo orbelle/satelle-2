@@ -3024,6 +3024,26 @@ satelle claude install automode
 - A factory that was moved to another folder no longer knows its entries. Remove
   the old ones by hand.
 
+## When a machine calls the server
+
+`satelle serve` keeps one connection for notices open to the server for each joined factory that it serves. It goes to the
+address where the machine also makes its calls. A notice says only that there is something for this machine, such as
+work, a result or an answer. What it is comes with the call.
+
+| When | What the machine does |
+|---|---|
+| a notice comes | it calls at once; the notices that come while a call is under way lead to one call after it |
+| it has something to send itself, such as a result | it calls at once |
+| nothing happens | it calls every 5 seconds, which also renews the lease of the prime and those of the work |
+| the connection is not open | it calls every second while it has work and for 30 seconds after, and else every 5 seconds |
+
+- A lost connection loses no work. Work, results and answers then come with the calls alone.
+- The machine opens a lost connection again by itself, first after 1 to 2 seconds. While that fails, the pause grows to at
+  most a minute. Each machine tries at another moment.
+- When nothing has come over the connection for 45 seconds, the machine gives it up and opens another. The server writes at least
+  every 20 seconds.
+- With a server of an older release, which does not know the connection, the machine works by its calls alone.
+
 ## When the server does not answer
 
 With several machines, one is prime by a lease of 20 seconds that the server
@@ -3930,8 +3950,10 @@ processor. With 6.25% a page can take seconds, and the 1400 loads take one to
 several hours. Choose some of the pages when that is too long. Other work on the
 machine makes the times longer.
 
-While it measures, the machines call as the program of this commit does: a prime
-and 60 machines that hold work each second, and the other 59 every five seconds.
+While it measures, the machines call as the program of this commit does: each of the
+120 keeps a connection for notices open, and calls at a notice and else every five
+seconds. With a server that does not know the connection, the prime and the 60
+machines that hold work call each second.
 The prime makes 1000 new events an hour, and the others fetch them. A machine
 that has no answer after ten seconds calls again as the program does, and another
 machine becomes prime when the prime is not heard for 20 seconds. Above the table
@@ -3966,6 +3988,22 @@ What the limits of the server rest on:
 - A processor of the machine that measures may be faster or slower than one of Fly.
 - The database has no limit and is on the same machine. The way to a database
   elsewhere comes on top, once for each statement.
+
+### What the calls of the machines cost
+
+These tests measure what [a machine calls](#when-a-machine-calls-the-server):
+
+| Test | What it shows |
+|---|---|
+| `TestWhatTheCallsOfTwentyMachinesCost` | the calls and the statements of the server in a minute, with 10 and with 20 machines, at rest and at work, and what 120 come to by calculation; `COSTS_FOR=30s` makes each of its 8 measurements shorter than two minutes |
+| `TestWorkBeginsNoLaterWithNoticesThanWithoutThem` | the time from the start of a step in the ledger until its script runs on another machine |
+| `TestAQuietConnectionKeepsThePrimeAndEveryLeaseForFiveMinutes` | the lead and the leases stay while no notice comes |
+| `TestTheFirstPageTakesNoLongerWithTwiceTheMachines` | the first page of a factory with 20,000 stories, with 10 and with 20 machines, under 6.25% of a processor |
+| `TestAHundredAndTwentyMachinesAreAnsweredInTimeInAFactoryWithTwentyThousandStories` | how long a call takes with 120 machines |
+
+```sh
+go test -tags perf -p 1 -count=1 -timeout 60m -v -run 'TestWhatTheCalls|TestWorkBeginsNoLater|TestAQuietConnection|TestTheFirstPageTakesNoLonger' ./...
+```
 
 ## Checking a revision with make check
 

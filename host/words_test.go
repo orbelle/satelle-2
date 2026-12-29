@@ -549,7 +549,7 @@ func TestAStepWaitsWhileAPrimeWithoutItsWordLeadsAndGoesOnWithTheNext(t *testing
 		prime, found := cloud.PrimeOf(b.role.known())
 		return found && prime.This
 	}
-	b.until("the second machine leads", leads)
+	b.says("this machine is prime under number")
 	b.raise("sto_1")
 	const lacks = nobody + "sto_1 needs the word kiln on the prime: m2: it has not got the word kiln: no kiln here"
 	b.waits("sto_1", lacks)

@@ -267,6 +267,7 @@ func (fl *fleet) shares() (a, b *member, replace func(), over chan error) {
 	a, b = fl.hosts[0], fl.hosts[1]
 	replace, over = b.serveReplaceable()
 	fl.ready()
+	a.until("the check of the prime passes", func() bool { return a.checkNow().State == cloud.CheckPassed })
 	a.raise("sto_1")
 	a.until("the prime works on the first", a.started("sto_1"))
 	a.raise("sto_2")
