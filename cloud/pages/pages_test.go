@@ -105,7 +105,7 @@ func (s *source) Crew(context.Context, string) (cloud.Crew, error) { return s.cr
 
 func (s *source) ChangeCrew(_ context.Context, _ string, c cloud.CrewChange) (secret string, err error) {
 	s.changed = append(s.changed, c)
-	if c.Do == pages.DoService || c.Do == pages.DoRekey {
+	if c.Do == pages.DoService || c.Do == pages.DoReader || c.Do == pages.DoRekey {
 		return "the-key-of-" + c.Name, nil
 	}
 	if c.Do != pages.DoInvite {

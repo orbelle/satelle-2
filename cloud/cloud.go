@@ -871,6 +871,7 @@ type Act struct {
 	Proposed string `json:"proposed,omitempty"`
 	Maker    string `json:"maker,omitempty"`
 	Service  bool   `json:"service,omitempty"`
+	Reader   bool   `json:"reader,omitempty"`
 
 	BackAt time.Time `json:"back_at,omitzero"`
 
@@ -1152,6 +1153,7 @@ type Beat struct {
 	Letters bool `json:"letters,omitempty"`
 
 	Services bool `json:"services,omitempty"`
+	Readers  bool `json:"readers,omitempty"`
 	Duties   bool `json:"duties,omitempty"`
 	Slack    bool `json:"slack,omitempty"`
 	GitHub   bool `json:"github,omitempty"`
@@ -1291,6 +1293,7 @@ type Person struct {
 	Stays   string
 	Roles   []string
 	Service bool
+	Reader  bool
 }
 
 type Invitation struct {

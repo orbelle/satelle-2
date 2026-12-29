@@ -96,7 +96,7 @@ func (c *club) carriesOut() {
 	c.t.Helper()
 	n, err := c.at.Beat(c.t.Context(), "north", cloud.Beat{})
 	if err == nil {
-		n, err = c.at.Beat(c.t.Context(), "north", cloud.Beat{Term: n.Term, Acts: true, Clients: true, Members: true, Services: true, Questions: true, Slack: true, GitHub: true, Machines: true, Issues: true})
+		n, err = c.at.Beat(c.t.Context(), "north", cloud.Beat{Term: n.Term, Acts: true, Clients: true, Members: true, Services: true, Readers: true, Questions: true, Slack: true, GitHub: true, Machines: true, Issues: true})
 	}
 	if err != nil {
 		c.t.Fatal(err)
@@ -106,7 +106,7 @@ func (c *club) carriesOut() {
 		var err error
 		switch a.What {
 		case cloud.ActMember:
-			err = c.north.book.Member(a.To, staff.Membership{Who: a.About, Role: a.At, Maker: a.Maker, Service: a.Service}, by)
+			err = c.north.book.Member(a.To, staff.Membership{Who: a.About, Role: a.At, Maker: a.Maker, Service: a.Service, Reader: a.Reader}, by)
 		case cloud.ActAlert:
 			err = c.north.book.Alert(a.Alert.Fresh, engine.Alert{Title: a.Story.Title, Text: a.Story.Text, Link: a.Story.Link, Mark: a.Alert.Mark,
 				Resolved: a.Alert.Kind == cloud.KindResolved, Question: a.Alert.Kind == cloud.KindQuestion, Notice: a.Alert.Notice, Count: a.Alert.Count}, by)
@@ -194,6 +194,9 @@ func TestAServiceKeyIsShownOnceAndEndsWhenItIsReplacedOrTakenAway(t *testing.T) 
 	stranger.SetCookie(c.server, &http.Cookie{Name: "satelle-session", Value: first})
 	if page := stranger.Open(c.server + "/f/north/"); page.Status == http.StatusOK {
 		t.Errorf("the key opens a page:\n%s", page.Body)
+	}
+	if page := readsWith(stranger, c.server, first); page.Status != http.StatusForbidden {
+		t.Errorf("the key signs a browser in: %d\n%s", page.Status, page.Body)
 	}
 	ended := func(when, key string) {
 		t.Helper()

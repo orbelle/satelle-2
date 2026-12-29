@@ -298,7 +298,39 @@ func TestAServiceIsAMemberWithAKeyWhoseRoleGivesItNoMoreThanToPost(t *testing.T)
 	}
 }
 
-func TestMembersOffersOnlyServicesWhereNoRoleIsDescribed(t *testing.T) {
+func TestMembersListsAReaderAsOneThatOnlyReads(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.source.crew = staffed()
+	sees := []string{"follow", "see"}
+	opened := time.Now().Add(-2*time.Hour - 10*time.Second)
+	w.source.crew.People = append(w.source.crew.People, cloud.Person{Name: "looker", Rights: sees, Last: opened, Service: true, Reader: true}, cloud.Person{Name: "fresh", Rights: sees, Service: true, Reader: true})
+	const may = "see everything of the factory, and change nothing"
+	for name, last := range map[string]string{"looker": "2h 0m", "fresh": "not recorded yet"} {
+		if got, want := words(w.line(membersAt, "member-"+name)), name+" no role "+may+" with a key kind :reader "+last; got != want {
+			t.Errorf("the closed row says %q, and not %q", got, want)
+		}
+	}
+	row := w.openedAt(membersAt, "member-looker")
+	w.has("a reader", row, "Kind kind :reader", "May "+may, "Comes in with a key", "Last here "+opened.UTC().Format("2006-01-02 15:04"), "Take out", "Replace the key", "the pages opened with it end at once")
+	if strings.Contains(row, "Give this role") || strings.Contains(row, "osted") {
+		t.Errorf("a reader is shown what is a service's: %s", row)
+	}
+	sends := func(do, name string) string {
+		t.Helper()
+		return w.post(offered{action: membersAt, fields: url.Values{"do": {do}, "name": {name}}}).Body.String()
+	}
+	for do, asks := range map[string]string{pages.DoRekey: "Replace the key of looker in Scriptorium?", pages.DoOut: "Take looker out of Scriptorium?"} {
+		if got := words(sends(do, "looker")); !strings.Contains(got, asks) || !strings.Contains(got, "the pages opened with it end at once") || len(w.source.changed) != 0 {
+			t.Errorf("before %s the page says %s", do, got)
+		}
+	}
+	if got := sends(pages.DoReader, "check"); !strings.Contains(got, `<code class="invitation">the-key-of-check</code>`) || !strings.Contains(got, "It is not shown again.") {
+		t.Errorf("after a reader is added the page says %s", got)
+	}
+}
+
+func TestMembersOffersOnlyServicesAndReadersWhereNoRoleIsDescribed(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	posts := []string{"ask", "follow"}
@@ -326,9 +358,9 @@ func TestMembersOffersOnlyServicesWhereNoRoleIsDescribed(t *testing.T) {
 		}
 		return texts
 	}
-	w.same("a server without mail", offered(), "Name that the others see Add the service", "Allow without a confirmation")
+	w.same("a server without mail", offered(), "Name that the others see Add the service", "Name that the others see Add the reader", "Allow without a confirmation")
 	w.source.crew.Mail = true
-	w.same("a server with mail", offered(), "Name that the others see Add the service", "Address Name that the others see Register", "Allow without a confirmation")
+	w.same("a server with mail", offered(), "Name that the others see Add the service", "Name that the others see Add the reader", "Address Name that the others see Register", "Allow without a confirmation")
 	adds := w.form(membersAt, "Add the service")
 	if got := w.post(adds, "do", pages.DoService, "name", "sensor"); got.Code != http.StatusOK || !strings.Contains(got.Body.String(), "the-key-of-sensor") {
 		t.Errorf("the form answers %d %s", got.Code, got.Body)

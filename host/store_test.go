@@ -150,11 +150,11 @@ func TestTheEventsOfOneStoryAreFoundInALedgerThatAnEarlierProgramBegan(t *testin
 		}
 	}
 	finds("at first")
-	looksUp("at first", "one", "[{cy user false}]", "ann")
+	looksUp("at first", "one", "[{cy user false false}]", "ann")
 	adds(earlier, "sto_3", "sto_1")
 	rules(earlier, "bob", "two", "di")
 	finds("after the earlier program wrote")
-	looksUp("after the earlier program wrote", "two", "[{cy user false} {di user false}]", "ann", "bob")
+	looksUp("after the earlier program wrote", "two", "[{cy user false false} {di user false false}]", "ann", "bob")
 	if before, err := now.applied(9); err != nil || before.Current != "one" || len(before.Members) != 1 {
 		t.Errorf("as of an earlier event %+v is applied, %v", before, err)
 	}
@@ -163,7 +163,7 @@ func TestTheEventsOfOneStoryAreFoundInALedgerThatAnEarlierProgramBegan(t *testin
 	must(t, now.TakeOver(uint64(len(all)), uint64(len(common)), taken[len(common):]))
 	all = taken
 	finds("after another machine took over")
-	looksUp("after another machine took over", "one", "[{cy user false}]", "ann")
+	looksUp("after another machine took over", "one", "[{cy user false false}]", "ann")
 }
 
 func TestACopyOfALedgerIsReadAndNothingIsWrittenBesideIt(t *testing.T) {

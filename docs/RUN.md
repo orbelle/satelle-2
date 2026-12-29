@@ -3497,6 +3497,33 @@ python3 alerts.py
 - The service is answered with the status of Satelle, so it sees that a post was not taken.
   For several alerts at once that is the highest one.
 
+## Let a check read the pages
+
+A check, such as a script that drives a browser, can see the live pages of a factory as a
+signed-in person with the right `see` does. It comes in as a reader: a member with a key for
+this one factory, which only sees and changes nothing. What it may do is under "Members" in
+[The files of a factory](SUBSTRATE.md).
+
+Update the server, the hub and every machine of the factory first. A prime with an older satelle
+leaves the ledger entries about the reader waiting on the server, until it is updated.
+
+1. Whoever has the right `manage` opens `SERVER/f/NAME/members` and, under "Add a reader", types
+   its name. It needs no role, also where the factory describes roles. The key is shown only
+   then.
+2. In the browser of the check, open `SERVER/auth/key`, paste the key and press "Sign in". A
+   script does the same: it fills in the field `key` and sends the form. The browser then shows
+   the page Active of the factory, and opens its other pages by their addresses.
+3. The sign-in ends by itself after an hour. From then on a page leads to the sign-in of a
+   person, and the check gives its key at `SERVER/auth/key` again.
+
+- Never put the key into an address: it would stay in histories and logs, and the server does not
+  take it from there. Keep it in a file that only the user of the check can read.
+- Use a browser profile of its own for the check. In one browser a sign-in with a key replaces that of a
+  person, and the other way round.
+- "Replace the key", in the view of the reader on the page Members, gives it a new key. "Take
+  out" ends the reader. The page asks once more before it does either. The old key, and each
+  browser that was signed in with it, is refused from the next request on.
+
 ## Install a release
 
 A machine joins a factory without a source checkout or a Go toolchain. On Linux
@@ -3700,6 +3727,7 @@ holds one test for each of these paths and no other:
 29. The orchestrator of one factory asks another factory a question, reads the answer at its next turn, and marks it as read.
 30. A person moves the lead while a step raises a trial, the machine that leads now does the step again, and the story goes on.
 31. A person and their agent session change the factory from a machine that stands by, the prime carries it out, the person applies one commit and tries another that the prime did not have, and moves the lead to their machine from there.
+32. An owner adds a reader to a factory without roles, a browser signs in with its key and opens the live pages, and none opens any more once the reader is taken out.
 
 Anything smaller is a unit test, beside the code.
 

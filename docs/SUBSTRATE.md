@@ -136,7 +136,7 @@ which rights each has is the choice of the factory. The rights are these:
 | `contribute` | Revise, move, hold and take off hold the stories that one contributes to, and answer a gate or a step of them that asks a person. It includes `see`, raising a request and leaving the orchestrator a message, and nothing else of `change`. |
 | `change` | Write to the agent about any request, and raise a draft of the talk as a story. Raise, revise, tag, try, move, order and hold stories, answer a gate or a step that asks a person, add, pass and withdraw an action, answer one that waits for the orchestrator and that it did not add itself, start a queue, start and hold schedules, write and carry the messages of an item, answer or decline a message to the orchestrator, and [ask another factory](RUN.md#ask-another-factory) and mark its answers as read. It includes raising a request, and `contribute` for every story. |
 | `answer` | Answer any action, also one that only the operator can, change the [running settings](#running-settings), and say yes to what `permits` asks for. |
-| `manage` | Apply the substrate, which holds the settings, [move the role of prime](RUN.md#choose-which-machine-leads) to another machine, and on the web invite members, register services, give them another role and take them out, switch the address for mail on and off, let in or drop mail that is held, let mail go again to an address that it came back from, and connect the factory to [Slack](RUN.md#ask-a-factory-in-slack) and to [GitHub](RUN.md#connect-a-factory-to-github). Where `apply.manage` is set, also start a change of the process, and take up or decline a request for one. |
+| `manage` | Apply the substrate, which holds the settings, [move the role of prime](RUN.md#choose-which-machine-leads) to another machine, and on the web invite members, register services, give them another role and take them out, add and take out [readers](RUN.md#let-a-check-read-the-pages), switch the address for mail on and off, let in or drop mail that is held, let mail go again to an address that it came back from, and connect the factory to [Slack](RUN.md#ask-a-factory-in-slack) and to [GitHub](RUN.md#connect-a-factory-to-github). Where `apply.manage` is set, also start a change of the process, and take up or decline a request for one. |
 
 ```toml
 [roles]
@@ -183,6 +183,8 @@ monitor = ["service"]
 - An AI client has the rights of the person who connected it, but never `answer` or `manage`.
 - A service has at most `ask` and `follow`, also when its role gives more. It has exactly these two where the factory
   describes no role. Whoever has `manage` adds it on the page Members, see "Connect a monitoring service" in RUN.md.
+- A reader has `see`, with the `follow` that it includes, and nothing else. No role, no line under `people` and no
+  factory without roles gives it more or less. See "Members".
 - Where actions are for the orchestrator first, it answers one without the mark `only you` by its right `change`. An
   answer is taken back by the same right that gives it. An action of the kind `allow` always has the mark, so it is
   answered only with the right `answer`.
@@ -205,7 +207,7 @@ The agent of a step with `orchestrates` has the rights of the orchestrator while
 ### Members
 
 A factory on a server has members. Each has one role that `roles` describes, and a sign-in of their own. A
-service has no sign-in, and needs no role where none is described.
+service has no sign-in, and needs no role where none is described. A reader never has a role.
 
 - The account that made the factory is a member. Until somebody gives it a role it keeps what `people` gives it, or else
   a role with `manage`. One member with `manage` always remains: the last one is neither taken out nor given a role
@@ -234,8 +236,17 @@ service has no sign-in, and needs no role where none is described.
   and writes by mail. A service opens no page, and is neither an AI client nor a machine. The page Members lists it with
   what it may do, how it comes in and when it last posted. It may raise a story, but adds no contributor and is not
   added as one.
+- A reader is a member for a check that looks at the live pages, see "Let a check read the pages" in RUN.md. Whoever has
+  `manage` adds it on the page Members, also where no role is described. It has a key for this one factory, of which the
+  server keeps only the hash, and a browser is signed in with that key for an hour. It opens each page that the
+  right `see` alone opens, with the same data. It opens no page of another factory, not Members, Slack, GitHub or the
+  mail of the factory, and no settings, keys or AI clients. Each request that would change something is refused, and
+  nothing is recorded for it. It is neither an AI client nor a machine, and its key posts nothing. A new key, or taking
+  the reader out, ends the old key and what was opened with it from the next request on. The page Members lists it as
+  one that sees everything and changes nothing.
 - The ledger names each change with who did it, by name and without the address: `member.invited`, `member.withdrawn`,
-  `member.joined`, `member.changed`, `member.left`, and `member.rekeyed` when a service got another key. An alert that is
+  `member.joined`, `member.changed`, `member.left`, and `member.rekeyed` when a service or a reader got another key.
+  What is written of a reader has the mark `Reader`. An alert that is
   added to an open request is `alert.added`, and the word that a fault is over is `alert.resolved`. The service is who
   did both.
 - What a service posts with its key is taken as words from outside. The pages show it as plain text, and an agent is
@@ -248,7 +259,7 @@ service has no sign-in, and needs no role where none is described.
 - A factory that describes no role can invite nobody, and an invitation that is still open is not accepted there. Whoever
   has `manage` can add a service with a key, or register one with an address for mail, without a role. It raises requests
   and reads what became of its own and what the factory wrote to it there. It can neither read another item nor change, move, approve, answer or apply anything.
-- Settings without roles are applied while the members of the factory are only its maker and services. With another
+- Settings without roles are applied while the members of the factory are only its maker, services and readers. With another
   member they are refused: take that one out first. The maker keeps every right, also when somebody gave them a role. A
   service that was registered with a role keeps its key, and has the two rights of a service without one.
 - A service without a role keeps these two rights when the settings describe roles later, until somebody gives it a role
