@@ -72,7 +72,7 @@ One row for a story or task. Key: `(factory, id)`. Filled to 70 percent.
 | `repository` | text | born, `engine.reworded` |
 | `carrier` | text | carries: the task that has it |
 | `revision`, `revised` | text, bigint | revisions: its id, and the `event` of its row in `live_revisions` |
-| `worded` | bigint | worded, and `engine.finished` with a wording: the event that has the text |
+| `worded` | bigint | born, `engine.reworded`, and `engine.asked` and `engine.finished` with a wording: the event that has the text |
 | `first` | timestamptz | `engine.started`, and `engine.moved` out of an end |
 | `work`, `task`, `schedule`, `alert`, `people` | boolean, boolean, text, text, text[] | born; `schedule` also steps, when the run ends |
 | `nothing` | boolean | steps: a run that found nothing |

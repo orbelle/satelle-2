@@ -242,8 +242,8 @@ func (w *world) ofEachKind() {
 
 func TestAnAIClientGetsTheSameAnswerFromTheLiveRowsAsBefore(t *testing.T) {
 	t.Parallel()
-	now := time.Now().Add(-6 * time.Hour)
-	w := newWorldAt(t, func() time.Time { now = now.Add(10 * time.Second); return now })
+	now := time.Now().Add(-1000*time.Hour + 30*time.Minute)
+	w := newWorldAt(t, func() time.Time { now = now.Add(time.Hour); return now })
 	w.ofEachKind()
 	h := w.answers()
 	w.source.unfilled = true
@@ -288,7 +288,7 @@ func TestAnAIClientGetsTheSameAnswerFromTheLiveRowsAsBefore(t *testing.T) {
 				add(p.Name, fmt.Sprintf(`{%s"order":["-%s"],"most":3,"skip":2}`, first, f.Name))
 			}
 			if f.Kind == "a time" && p.Name != "events" {
-				for _, length := range []string{"5h52m", "5h55m", "1h"} {
+				for _, length := range []string{"952h", "970h", "1h"} {
 					add(p.Name, fmt.Sprintf(`{"where":{%s%q:{"older":%q}}}`, within, f.Name, length))
 					add(p.Name, fmt.Sprintf(`{"where":{%s%q:{"newer":%q}}}`, within, f.Name, length))
 				}
@@ -308,7 +308,7 @@ func TestAnAIClientGetsTheSameAnswerFromTheLiveRowsAsBefore(t *testing.T) {
 			}
 		}
 	}
-	add("events", `{"where":{"at":{"newer":"5h50m"}}}`)
+	add("events", `{"where":{"at":{"newer":"940h"}}}`)
 	for _, state := range []string{"new", "open", "answered", "declined"} {
 		add("messages", `{"where":{`+about+`,"state":"`+state+`"}}`)
 	}

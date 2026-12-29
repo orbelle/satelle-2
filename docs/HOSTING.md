@@ -314,6 +314,8 @@ counts the rows of the first two lines, and sends only those that the answer nee
   `satelle-server` names the events in the background, 500 in a transaction. Until that and the first filling are done, a
   machine is answered with status 409, and an AI client from the state in `cloud.states`, as before. The same holds while a copy of the
   release before has stored events that are not named yet.
+- For a story whose category or tags were changed after its text, the filling first puts the event of that change into `worded`.
+  While `satelle-server` names the events, it puts the event with the text there. No question reads `worded` before that.
 - When one story is stopped by an event, a question about another one does not mention it. `behind` in an answer says what is.
 
 **An event that cannot be worked in** is stored all the same. It stops the one story that it is about: `stopped` has the number

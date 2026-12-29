@@ -123,6 +123,7 @@ func oneAmong(t *testing.T, others int) []ledger.Event {
 		from := len(f.kept)
 		f.must(f.book.Create(id, engine.Created{Title: "Ode of " + id, Text: "It pours.", Tags: []string{"mood:wet"},
 			Revision: engine.Revision{ID: "rev", Base: "base", Change: "change", Paths: []string{"ode"}, Files: []engine.FileChange{{To: "0f", Patch: "digest"}}}}, patron))
+		f.must(f.book.Describe(id, "verse", []string{"mood:wet"}, patron))
 		f.answer(engine.Passed, "it is worthy", machine)
 		f.next()
 		_, err := f.book.Tell(id, "Hold it", patron)
@@ -189,8 +190,9 @@ func TestAQuestionAboutOneStoryReadsNoOther(t *testing.T) {
 func TestAQuestionIsAnsweredAsBeforeUntilTheRowsAreThere(t *testing.T) {
 	t.Parallel()
 	for name, before := range map[string][]string{
-		"no live rows":                  {"DELETE FROM cloud.live_events", "DELETE FROM cloud.live_items", "DELETE FROM cloud.live_revisions", "DELETE FROM cloud.live_schedules", "DELETE FROM cloud.live_sets", "DELETE FROM cloud.live"},
-		"rows of the release before it": {"DELETE FROM cloud.live_events", "UPDATE cloud.live SET named = NULL"},
+		"no live rows": {"DELETE FROM cloud.live_events", "DELETE FROM cloud.live_items", "DELETE FROM cloud.live_revisions", "DELETE FROM cloud.live_schedules", "DELETE FROM cloud.live_sets", "DELETE FROM cloud.live"},
+		"rows of the release before it": {"DELETE FROM cloud.live_events", "UPDATE cloud.live SET named = NULL",
+			"UPDATE cloud.live_items i SET worded = (SELECT max(e.sequence) FROM cloud.events e WHERE e.factory = i.factory AND e.event::json->>'Subject' = i.id AND e.event::json->>'Operation' = 'engine.described')"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -211,7 +213,7 @@ func TestAQuestionIsAnsweredAsBeforeUntilTheRowsAreThere(t *testing.T) {
 					all++
 				}
 			}
-			if got := a.told(aStep); len(got["events"].Rows) != all || len(got["work"].Rows) != 1 {
+			if got := a.told(aStep); len(got["events"].Rows) != all || len(got["work"].Rows) != 1 || got["work"].Rows[0]["text"] != "It pours." {
 				t.Errorf("a machine gets %d of %d events and the work %v", len(got["events"].Rows), all, got["work"])
 			}
 		})

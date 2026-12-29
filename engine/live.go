@@ -265,6 +265,22 @@ func (b *Book) Tells(ids []string, events []ledger.Event) {
 	}
 }
 
+func WithText() []string { return []string{OpCreated, OpTried, OpReworded, OpAsked, OpFinished} }
+
+func TextsAt(events []ledger.Event) map[string]uint64 {
+	at := map[string]uint64{}
+	for _, e := range events {
+		has := slices.Contains(WithText(), e.Operation)
+		if e.Operation == OpAsked || e.Operation == OpFinished {
+			with(e, func(v Result) { has = v.Wording != nil })
+		}
+		if has {
+			at[e.Subject] = e.Sequence
+		}
+	}
+	return at
+}
+
 func textIn(e ledger.Event) (text string) {
 	with(e, func(v struct {
 		Text    string

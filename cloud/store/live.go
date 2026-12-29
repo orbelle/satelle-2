@@ -47,6 +47,12 @@ const (
 	namesPart = `INSERT INTO cloud.live_events (factory, item, event) SELECT e.factory, s.item, e.sequence FROM cloud.events e CROSS JOIN LATERAL (SELECT cloud.told(e.event)->>'Subject' AS item OFFSET 0) s
 		WHERE e.factory = $1 AND e.sequence > $2 AND e.sequence <= $3 AND s.item <> '' AND octet_length(s.item) <= $4 ON CONFLICT DO NOTHING`
 	mostName = 1000
+
+	withoutText = `SELECT e.event FROM cloud.live_items i JOIN cloud.events d ON d.factory = i.factory AND d.sequence = i.worded JOIN cloud.live_events n ON n.factory = i.factory AND n.item = i.id AND n.event < i.worded
+		JOIN cloud.events e ON e.factory = n.factory AND e.sequence = n.event
+		WHERE i.factory = $1 AND i.worded > $2 AND i.worded <= $3 AND cloud.told(d.event)->>'Operation' = $4 AND cloud.told(e.event)->>'Operation' = ANY($5) ORDER BY e.sequence`
+	putsText = "UPDATE cloud.live_items i SET worded = t.event FROM unnest($2::text[], $3::bigint[]) t (item, event) WHERE i.factory = $1 AND i.id = t.item"
+
 	putsItem = `INSERT INTO cloud.live_items AS i (factory, id, place, raised, open, asks, ended, finished, closed, stands, entered, flow, version, category, tags, title, repository, carrier, revision, revised, worded, first,
 		work, task, schedule, alert, people, nothing, source, lands, homes, writers, state, event, written_by, stopped, fault, program, words)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, $38, coalesce($39::text, ''))
@@ -629,10 +635,31 @@ func (s *Server) names(ctx context.Context, factory int64) (more bool, err error
 		if _, err := w.tx.Exec(ctx, namesPart, factory, named, to, mostName); err != nil {
 			return err
 		}
+		if err := w.findsTexts(named, to); err != nil {
+			return err
+		}
 		_, err = w.tx.Exec(ctx, "UPDATE cloud.live SET named = $2 WHERE factory = $1", factory, to)
 		return err
 	})
 	return more, err
+}
+
+func (w *liveWriter) findsTexts(from, to int64) error {
+	rows, err := w.tx.Query(w.ctx, withoutText, w.factory, from, to, engine.OpDescribed, engine.WithText())
+	if err != nil {
+		return err
+	}
+	events, err := pgx.CollectRows(rows, event)
+	if err != nil || len(events) == 0 {
+		return err
+	}
+	var items []string
+	var at []int64
+	for item, sequence := range engine.TextsAt(events) {
+		items, at = append(items, item), append(at, int64(sequence))
+	}
+	_, err = w.tx.Exec(w.ctx, putsText, w.factory, items, at)
+	return err
 }
 
 type Unfilled struct {
