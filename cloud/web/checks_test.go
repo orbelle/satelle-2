@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/blobtest"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/internal/browsertest"
 )
@@ -21,6 +22,7 @@ func newChecked(t *testing.T) (*club, cloudtest.Check) {
 	pair := cloudtest.NewCheck(t)
 	s := cloudtest.New(t)
 	s.Checks, s.CheckFactory = []cloudtest.Check{pair}, "north"
+	s.Store = blobtest.New(t)
 	c := newClub(t, s)
 	c.founded("south")
 	return c, pair
@@ -204,7 +206,8 @@ func TestACheckReadsTheHeadOfItsFactoryAtTheHubAndNothingElse(t *testing.T) {
 		}
 	}
 	for _, route := range []string{"POST " + cloud.FactoriesPath, "POST " + cloud.EventsPath, "GET " + cloud.EventsPath, "GET " + cloud.HostsPath, "POST " + cloud.PrimePath, "GET " + cloud.NoticesPath,
-		"POST " + cloud.OrdersPath, "POST " + cloud.CommandsPath, "GET " + cloud.CommandsPath, "DELETE " + cloud.CommandsPath, "POST " + cloud.HandBackPath, "POST " + cloud.LeadPath} {
+		"POST " + cloud.OrdersPath, "POST " + cloud.CommandsPath, "GET " + cloud.CommandsPath, "DELETE " + cloud.CommandsPath, "POST " + cloud.HandBackPath, "POST " + cloud.LeadPath,
+		"GET " + cloud.AttachmentsPath + strings.Repeat("a", 64)} {
 		method, path, _ := strings.Cut(route, " ")
 		if status := c.asksHub(method, path+"?factory=north", session, &said); status != http.StatusForbidden {
 			t.Errorf("%s answers the check %d %s", route, status, said)

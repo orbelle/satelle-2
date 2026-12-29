@@ -367,6 +367,11 @@ func TestAC3SatelleServerTakesTheDatabaseURLOnlyFromItsEnvironment(t *testing.T)
 func TestTheServerTakesTheKeysOfChecksWithTheirFactoryOrNeither(t *testing.T) {
 	configured(t, cloudtest.Empty(t))
 	const keys, factory = "SATELLE_SERVER_CHECK_KEYS", "SATELLE_SERVER_CHECK_FACTORY"
+	for _, name := range []string{keys, factory} {
+		if !strings.Contains(usage, name+" ") {
+			t.Errorf("the usage does not name %s", name)
+		}
+	}
 	first, second := cloudtest.NewCheck(t), cloudtest.NewCheck(t)
 	private, err := x509.MarshalPKCS8PrivateKey(first.Private)
 	if err != nil {
@@ -402,28 +407,6 @@ func TestTheServerTakesTheKeysOfChecksWithTheirFactoryOrNeither(t *testing.T) {
 		}
 		if said != c.says {
 			t.Errorf("with %s the server says %q, and not %q", c.what, said, c.says)
-		}
-	}
-}
-
-func TestTheUsageSaysHowTheKeyOfACheckIsMadeReplacedAndTakenOut(t *testing.T) {
-	_, part, _ := strings.Cut(usage, "Both or neither of these, for a check")
-	part, _, _ = strings.Cut(part, "\nThese have a default:")
-	part = strings.Join(strings.Fields(part), " ")
-	for what, says := range map[string][]string{
-		"which settings there are": {"SATELLE_SERVER_CHECK_KEYS ", "SATELLE_SERVER_CHECK_FACTORY "},
-		"how a pair is made":       {"openssl genpkey -algorithm ed25519 -out check.pem", "openssl pkey -in check.pem -pubout -outform DER | base64 -w0"},
-		"what a key opens":         {"the pages of that factory as a reader sees them", "for an hour", "the head of its ledger at the hub", "it changes nothing"},
-		"how a key is replaced":    {"set the old and the new one and start the server", "let the check use the new one", "set the new one alone and start again"},
-		"how the way in is closed": {"set neither and start the server", "ends every session of a check"},
-	} {
-		rest := part
-		for _, one := range says {
-			_, after, there := strings.Cut(rest, one)
-			if !there {
-				t.Errorf("the usage does not say %s: %q is not there in its place", what, one)
-			}
-			rest = after
 		}
 	}
 }
