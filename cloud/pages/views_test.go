@@ -193,10 +193,10 @@ func TestTheNumberOfActionsInTheMenuIsWhatNeedsTheOperatorAlone(t *testing.T) {
 		w := newWorld(t)
 		w.source.beat(working(4, "nut"))
 		w.asks("sto_1", choosing)
-		form, open := w.reply("sto_1", "Choose"), 1
+		form, left := w.reply("sto_1", "Choose"), 0
 		if held {
 			w.must(w.book.Pause("sto_1", "", time.Time{}, "no ink", keeper))
-			open = 0
+			left = 1
 		}
 		tag, body := "", ""
 		menu := func(when, says, label string) {
@@ -212,10 +212,10 @@ func TestTheNumberOfActionsInTheMenuIsWhatNeedsTheOperatorAlone(t *testing.T) {
 			w.equal(fmt.Sprintf("on hold %t, %s", held, when), textsOf(viewsOf(body))[1:2], says)
 			w.has(when, between(body, `/needs"`, "</a>"), `role="img" aria-label="`+label+`"`)
 		}
-		before, label := fmt.Sprintf("Actions %d", open), fmt.Sprintf("for the operator: %d", open)
+		const before, label = "Actions 1", "for the operator: 1"
 		menu("before the answer", before, label)
 		w.post(form, "option", "2")
-		menu("once it was answered", "Actions 0", "for the operator: 0")
+		menu("once it was answered", fmt.Sprintf("Actions %d", left), fmt.Sprintf("for the operator: %d", left))
 		w.post(backOf(w.last()))
 		menu("once it was taken back", before, label)
 		w.finds(away(), spent(), lacking("sto_1"))

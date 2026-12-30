@@ -927,6 +927,9 @@ satelle unhold sto_1
   screen it is under Actions, with `orchestrator` as the one it waits for. A story under Actions in `satelle status`
   can wait for the orchestrator too: the row says `operator` or `orchestrator`. A parked step says with `for` in which list
   its stories are, see [SUBSTRATE.md](SUBSTRATE.md).
+- An open action for the operator or the orchestrator puts its story under Actions also while the story is on hold, and
+  the row says until when and why it is on hold. After an answer that moves nothing the story is under On hold again. An
+  action that is still in review, or over the limit of open actions, leaves it under On hold.
 
 Update every machine of the factory and its server before the first hold. An
 earlier program refuses a ledger with a record that it does not know.
@@ -1196,8 +1199,8 @@ these views, by the first that holds:
 1. Actions, when a message to the orchestrator about it has no answer, whatever else holds. Its row then names
    `orchestrator`, before whoever works on it or has to answer. A story that has ended is here too until then.
 2. Running: a machine works on it.
-3. Actions: it waits for a person or for the orchestrator. Its row says which, `operator` or `orchestrator`, and those for the operator come first. It says `operator` only where the workflow lets nobody but a person act, or where the orchestrator passed the item on. What waits for a move is for the orchestrator when a route onward names it in `by` or has no `by`, and so is what waits for a change of its text. A person can still do it. `satelle status` and the screen say the same. A schedule whose last task failed waits for the orchestrator.
-4. On hold.
+3. Actions: it waits for a person or for the orchestrator. Its row says which, `operator` or `orchestrator`, and those for the operator come first. It says `operator` only where the workflow lets nobody but a person act, or where the orchestrator passed the item on. What waits for a move is for the orchestrator when a route onward names it in `by` or has no `by`, and so is what waits for a change of its text. A person can still do it. `satelle status` and the screen say the same. A schedule whose last task failed waits for the orchestrator. A story with an open action for the operator or the orchestrator is here also while it is on hold, and its row says that it is on hold.
+4. On hold, without such an action.
 5. A view for each step before the place where stories wait to start.
 6. A view for each step at that place.
 7. A view for each queue.
@@ -2252,7 +2255,7 @@ For both ways:
   room. Until then the item is under Running while the agent reads, and before that in the view of its step or queue, or
   under Waiting. On Active it is then under Next when it is past the backlog.
 - An action that its review did not let through, and that does not go back to its step, is under Stopped in
-  `satelle status`, with its text and the reason of the review. The orchestrator, or a person of the factory, does one of
+  `satelle status`, or under Actions while its story is on hold, with its text and the reason of the review. The orchestrator, or a person of the factory, does one of
   two things with it, and gives a reason:
 
   ```sh
