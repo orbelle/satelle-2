@@ -837,6 +837,14 @@
     if (!arrow || !plain(event)) {
       return;
     }
+    // The list that the click came from is still there, below the page that was clicked.
+    if (aside && listAt(arrow.href) === listAt(shownAt)) {
+      event.preventDefault();
+      window.stop();
+      unveil();
+      calm();
+      return;
+    }
     if (turn && live()) {
       var list = records(lists).find(function (e) { return e.name === lists.prefix + listAt(arrow.href) && e.form === session(document); });
       if (list) {
@@ -1026,14 +1034,15 @@
   }
 
   // The layout of a page of which nothing is kept, as the server draws it for
-  // one that it cannot show yet. Active has a link beside its title.
+  // one that it cannot show yet. Active has a link beside its title. Who does not
+  // see the factory has no search, and at that address their own requests.
   function skeleton(address, title) {
     var parts = [];
     if (title) {
       var name = document.createElement('h1');
       name.textContent = title;
       parts.push(name);
-      if (address.split('?')[0] === base(address)) {
+      if (address.split('?')[0] === base(address) && document.querySelector('.find')) {
         var row = document.createElement('div');
         var link = document.createElement('a');
         row.className = 'heading';

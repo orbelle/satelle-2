@@ -32,7 +32,7 @@ const (
 				Usable: [...document.querySelectorAll('.entries :is(form, input, button, textarea, select)')].filter(e => !e.closest('[inert]')).length,
 				Typed: document.querySelector('.message textarea')?.value || '',
 				Pictures: [...document.querySelectorAll('.entries img')].map(e => e.alt + (e.hasAttribute('src') ? ' with its address' : '')),
-				Placed: h1 && h1.firstChild ? await (` + placed + `) : {},
+				Placed: h1 && h1.firstChild ? {head: (e => [e.offsetLeft, e.offsetTop, e.offsetWidth, e.offsetHeight].join())(document.querySelector('.site-header')), ...await (` + placed + `)} : {},
 			});
 			sessionStorage.setItem('seen', JSON.stringify(seen));
 		};
@@ -162,7 +162,7 @@ func TestASlowViewShowsItsLayoutAfterASecondAndStaysInPlace(t *testing.T) {
 				if !slow.blank() || slow.Blank || slow.Line != waits || !slices.Equal(slow.Marked, []string{view.href}) {
 					t.Errorf("%s: after a second the page is not the skeleton of the view: %+v", view.href, slow)
 				}
-				if after.Bones || after.Over != "" || slow.Name != after.Name || slow.Marked[0] != after.Marked[0] || len(slow.Placed) == 0 || width == 1440 && len(slow.Placed) < 14 || !maps.Equal(slow.Placed, after.Placed) {
+				if after.Bones || after.Over != "" || slow.Name != after.Name || !slices.Equal(slow.Marked, after.Marked) || len(slow.Placed) < 2 || width == 1440 && len(slow.Placed) < 15 || !maps.Equal(slow.Placed, after.Placed) {
 					t.Errorf("%s: the slow view %q has %v, and the answer %q %v", view.href, slow.Name, slow.Placed, after.Name, after.Placed)
 				}
 				delete(before.Placed, "title")
@@ -186,15 +186,29 @@ func TestASlowViewShowsWhatThisBrowserShowedThereLast(t *testing.T) {
 	from := time.UnixMilli(left).UTC().Format("2006-01-02T15:04:05Z")
 
 	m.goes(home)
-	m.clicks(entry(listed), release, 1100, "#s-sto_5 .title", 1100)
+	m.clicks(entry(listed), release, 900, 1100, "#s-sto_5 .title", 1100)
 	m.lands("document.querySelector('.item-title')?.textContent === 'Untouched haiku' && document.querySelector('.message textarea')")
-	seen := m.looks(2)
-	if kept := seen[0]; kept.Bones || kept.Title != "Stories" || kept.Name != "Stories · Scriptorium" || !slices.Equal(kept.Marked, []string{listed}) ||
+	seen := m.looks(3)
+	if early := seen[0]; early.Title != "Active" || early.Bones || early.Over != "" {
+		t.Errorf("before a second is over the page is not the one before: %+v", early)
+	}
+	kept := seen[1]
+	if kept.Bones || kept.Title != "Stories" || kept.Name != "Stories · Scriptorium" || !slices.Equal(kept.Marked, []string{listed}) ||
 		!strings.Contains(kept.Text, "Untouched haiku") || kept.From != from || !strings.Contains(kept.Over, "The server has not sent this page yet.") || kept.Usable != 0 {
 		t.Errorf("a list that was seen at %s is shown as %+v", from, kept)
 	}
-	if next := seen[1]; !next.blank() || !next.Blank {
+	if next := seen[2]; !next.blank() || !next.Blank {
 		t.Errorf("a link in the data from before leads to %+v", next)
+	}
+
+	m.goes(home)
+	m.clicks(entry(listed), release, 900)
+	m.lands("document.querySelector('#s-sto_5')")
+	if early := m.looks(1)[0]; early.Title != "Active" || early.Bones || early.Over != "" {
+		t.Errorf("a view that comes within a second is first shown as %+v", early)
+	}
+	if after := m.now(); after.Bones || after.Over != "" || !maps.Equal(kept.Placed, after.Placed) {
+		t.Errorf("the data from before is at %v, and the answer is %+v", kept.Placed, after)
 	}
 
 	m.goes(membersAt)
@@ -211,6 +225,20 @@ func TestASlowViewShowsWhatThisBrowserShowedThereLast(t *testing.T) {
 	m.lands("document.querySelector('#s-sto_5')")
 	if other := m.looks(1)[0]; !other.blank() || strings.Contains(other.Text, "haiku") {
 		t.Errorf("after another sign-in the list is shown as %+v", other)
+	}
+}
+
+func TestASlowViewOfWhoeverDoesNotSeeTheFactoryHasNoLinkToItsStatus(t *testing.T) {
+	t.Parallel()
+	w := filled(t)
+	w.source.crew, w.source.rights = staffed(), []string{"follow", "manage"}
+	m := w.mute(360)
+	m.goes(membersAt)
+	m.Run("localStorage.clear()", nil)
+	m.clicks(entry(home), release, 1100)
+	m.lands("document.querySelector('#main h1').textContent === 'Your requests'")
+	if slow := m.looks(1)[0]; !slow.blank() || slow.Title != "Your requests" || strings.Contains(slow.Text, "Status") {
+		t.Errorf("the requests of a person are shown as %+v", slow)
 	}
 }
 
@@ -348,24 +376,29 @@ func TestARefusalTakesThePlaceOfTheSlowView(t *testing.T) {
 func TestBackFromASlowViewLeadsToThePageBefore(t *testing.T) {
 	t.Parallel()
 	const words = "because I sa"
-	story, last := listed+"/sto_5", home+"workflows"
+	story, last, known := listed+"/sto_5", home+"workflows", home+"tasks"
 	for name, switches := range map[string][]string{"as it is": nil, "without its page cache": {bypassed}} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			w := filled(t)
 			m := w.mute(1200, switches...)
 			m.Look(1200, 300, "light", "reduce")
+			m.goes(known)
 			m.goes(listed)
 			m.goes(story)
 			m.Run("document.querySelector('.message textarea').focus({preventScroll: true})", nil)
 			m.Type(words)
-			for _, at := range []int{1100, 500} {
+			for _, c := range []struct {
+				path, title string
+				at          int
+			}{{last, "Workflows", 1100}, {known, "Tasks", 1100}, {known, "Tasks", 500}} {
+				at, shown := c.at, c.at > 1000
 				m.Run("window.ended = false", nil)
-				m.clicks(entry(last), gone, 0, at)
+				m.clicks(entry(c.path), gone, 0, at)
 				m.Wait("window.ended")
 				seen := m.looks(3)
 				before, slow, after := seen[0], seen[1], seen[2]
-				if at > 1000 && (slow.Title != "Workflows" || slow.Top != 0) || before.Top == 0 || before.Typed != words {
+				if strings.HasPrefix(slow.Title, c.title) != shown || shown && slow.Top != 0 || slow.Bones != (shown && c.path == last) || (slow.Over != "") != (shown && c.path == known) || before.Top == 0 || before.Typed != words {
 					t.Errorf("the page %+v becomes %+v after %d ms", before, slow, at)
 				}
 				if after.Line != "" || after.Typed != words || after.Top != before.Top || after.Name != before.Name || after.Title != before.Title || !slices.Equal(after.Marked, before.Marked) || after.Bones || after.Over != "" {
@@ -385,8 +418,8 @@ func TestBackFromASlowViewLeadsToThePageBefore(t *testing.T) {
 				t.Errorf("the slow view is not seen: %+v", slow)
 			}
 			m.Run("window.stale = true", nil)
-			m.Click(entry(home + "tasks"))
-			for _, press := range []struct{ way, path string }{{"", home + "tasks"}, {"back", last}, {"back", story}, {"back", listed}, {"forward", story}, {"forward", last}, {"forward", home + "tasks"}} {
+			m.Click(entry(known))
+			for _, press := range []struct{ way, path string }{{"", known}, {"back", last}, {"back", story}, {"back", listed}, {"forward", story}, {"forward", last}, {"forward", known}} {
 				if press.way != "" {
 					m.Run("void setTimeout(() => history."+press.way+"())", nil)
 					m.Run("void tick(0)", nil)
@@ -397,6 +430,43 @@ func TestBackFromASlowViewLeadsToThePageBefore(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestAListIsLeftWithOnePressAfterASlowStoryLedBackToIt(t *testing.T) {
+	t.Parallel()
+	w := filled(t)
+	m := w.mute(1200)
+	const (
+		row    = "#s-sto_5 .title"
+		arrow  = "async () => { document.querySelector('.back').click(); await look(); await fetch('/release'); window.ended = true; }"
+		leaves = "location.pathname === '" + home + "' && document.querySelector('#main h1')?.textContent === 'Active'"
+	)
+	address := ""
+	m.goes(listed)
+	m.Run("document.querySelector('"+row+"').getAttribute('href')", &address)
+	m.goes(address)
+	for _, by := range []string{"the arrow", "the menu"} {
+		m.goes(listed)
+		m.goes(home)
+		m.goes(listed)
+		if by == "the arrow" {
+			m.clicks(row, arrow, 1100)
+			m.Wait("window.ended")
+			seen := m.looks(2)
+			if slow, list := seen[0], seen[1]; slow.Over == "" || slow.Title != "Untouched haiku" || list.Title != "Stories" || list.Over != "" || list.Line != "" {
+				t.Errorf("the arrow of the slow story %+v leads to %+v", slow, list)
+			}
+		} else {
+			m.clicks(row, release, 1100, entry(listed))
+			m.lands("document.querySelector('" + row + "')")
+			if slow := m.looks(1)[0]; slow.Over == "" || slow.Title != "Untouched haiku" {
+				t.Errorf("the slow story is not seen: %+v", slow)
+			}
+		}
+		m.Run("void setTimeout(() => history.back())", nil)
+		m.Run("void tick(0)", nil)
+		m.Wait(leaves)
 	}
 }
 

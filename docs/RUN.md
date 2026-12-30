@@ -1437,7 +1437,8 @@ the page. In the place of the data you see:
 
 Nothing more is asked of the server for this. The answer takes the place of what is shown when it comes, also when the
 server refuses the page or says that it is not there. Back leads to the page before, with what you typed in it and at the
-place where you left it, and ends the wait.
+place where you left it, and ends the wait. So does the arrow of a story that is shown this way, when you came from its
+list.
 
 A search, a filter that is sent as a form, a form that is posted, and a link to another factory or to a file leave the
 page as it is while they wait. So does every click without scripts. A page that comes within one second is shown at once.
