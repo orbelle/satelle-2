@@ -987,7 +987,7 @@ func (f *Factory) pick(ctx context.Context, c Config, a engine.Action) (who, why
 	}
 	var whys []string
 	most, busy, has := 0, f.busy(c), f.has(c)
-	mayYet, lacks := false, false
+	mayYet, lacks, places := false, false, false
 	running, whoLevel, awaits := f.inForce(c), 0, 0
 	hosts := f.role.known()
 	for _, h := range hosts {
@@ -1019,6 +1019,7 @@ func (f *Factory) pick(ctx context.Context, c Config, a engine.Action) (who, why
 			whys = append(whys, cloud.Short(h.Worker(), hosts)+": "+left)
 			continue
 		}
+		places = places || is == sending
 		if is == sending && further {
 			awaits = max(awaits, own)
 		} else if is == sending {
@@ -1050,6 +1051,9 @@ func (f *Factory) pick(ctx context.Context, c Config, a engine.Action) (who, why
 		why := strings.Join(whys, "; ")
 		if lacks && !mayYet {
 			why = nobody + why
+		}
+		if places {
+			full = nil
 		}
 		return "", why, full, missing
 	}
