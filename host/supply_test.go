@@ -240,8 +240,8 @@ func TestACommitThatCannotBeHadIsTriedWithGrowingPausesAndSaidOnce(t *testing.T)
 		pauses = append(pauses, b.pause())
 		write(t, fmt.Sprintf("%s-%d", pack, n), "")
 	}
-	if pauses[0] <= 0 || pauses[1] <= pauses[0] {
-		t.Errorf("AC3: the pauses do not grow: %v, with tries at %v", pauses, at)
+	if want := []time.Duration{5 * time.Second, 10 * time.Second}; !slices.Equal(pauses, want) {
+		t.Errorf("AC3: the pauses do not grow as %v: %v, with tries at %v", want, pauses, at)
 	}
 	for i, pause := range pauses {
 		if waited := time.Duration(at[i+1]-at[i]) * time.Second; waited < pause {
