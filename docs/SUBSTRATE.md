@@ -136,7 +136,7 @@ which rights each has is the choice of the factory. The rights are these:
 | `see` | See everything of the factory. It includes `follow`. |
 | `contribute` | Revise, move, hold and take off hold the stories that one contributes to, and answer a gate or a step of them that asks a person. It includes `see`, raising a request and leaving the orchestrator a message, and nothing else of `change`. |
 | `change` | Write to the agent about any request, and raise a draft of the talk as a story. Raise, revise, tag, try, move, order and hold stories, answer a gate or a step that asks a person, add, pass and withdraw an action, answer one that waits for the orchestrator and that it did not add itself, start a queue, start and hold schedules, write and carry the messages of an item, answer or decline a message to the orchestrator, and [ask another factory](RUN.md#ask-another-factory) and mark its answers as read. It includes raising a request, and `contribute` for every story. |
-| `answer` | Answer any action, also one that only the operator can, change the [running settings](#running-settings), and say yes to what `permits` asks for. |
+| `answer` | Answer any action, also one that only the operator can, open and end [an exception for an outage](RUN.md#open-an-exception-for-an-outage), change the [running settings](#running-settings), and say yes to what `permits` asks for. |
 | `manage` | Apply the substrate, which holds the settings, [move the role of prime](RUN.md#choose-which-machine-leads) to another machine, and on the web invite members, register services, give them another role and take them out, add and take out [readers](RUN.md#let-a-check-read-the-pages), switch the address for mail on and off, let in or drop mail that is held, let mail go again to an address that it came back from, and connect the factory to [Slack](RUN.md#ask-a-factory-in-slack) and to [GitHub](RUN.md#connect-a-factory-to-github). Where `apply.manage` is set, also start a change of the process, and take up or decline a request for one. |
 
 ```toml
@@ -179,7 +179,7 @@ monitor = ["service"]
 - The people and roles that `by` and `person` name hold beside the rights: who takes a route that is for `owner` needs
   both that role and `change`, or `contribute` for a story of their own.
 - The orchestrator, which is an agent session in a shell, has `ask`, `follow`, `see` and `change`, and never `answer` or
-  `manage`. It changes the [running settings](#running-settings) and
+  `manage`. It changes the [running settings](#running-settings), ends an exception that a person opened, and
   [moves the role of prime](RUN.md#choose-which-machine-leads) all the same. No role is called `orchestrator`.
 - An AI client has the rights of the person who connected it, but never `answer` or `manage`.
 - A service has at most `ask` and `follow`, also when its role gives more. It has exactly these two where the factory
@@ -604,7 +604,15 @@ runs. The file may be left out, and then nothing is refused. Each table `[[owns]
 | `reads` | The commands that only read, which everybody may run, written in the same way. |
 | `steps` | A table from a workflow to its steps, as in `{ release = ["print"] }`: only there may the agent of an item of these repositories run the commands. Without it, it may at each step. |
 
+One key stands above the entries:
+
+| Key | What it says |
+|---|---|
+| `longest_exception` | The longest time that an exception may last, such as `4h`, more than nothing. Without it no exception can be opened. See [Open an exception for an outage](RUN.md#open-an-exception-for-an-outage). A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
+
 ```toml
+longest_exception = "4h"
+
 [[owns]]
 repositories = ["press"]
 commands = ["press", "plates.sh go"]
@@ -613,7 +621,7 @@ steps = { release = ["print"] }
 ```
 
 - **Which agent may run them.** Only the agent of a step whose item is of a repository of the entry, at one of its `steps`.
-  A session that a person opened may not, where it has the hook: see
+  A session that a person opened may not, where it has the hook, unless a person opened an exception: see
   [Keep a session from what another repository owns](RUN.md#keep-a-session-from-what-another-repository-owns). The agent
   of a step needs nothing installed.
 - **Which entry decides.** The longest command of the file whose words begin the call. In the example `press show` runs, and

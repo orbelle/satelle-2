@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/orbelle/satelle/v2/engine"
 	"mvdan.cc/sh/v3/syntax"
@@ -31,20 +32,34 @@ type owned struct {
 	Steps        map[string][]string
 }
 
-func ownsIn(dir string) ([]owned, error) {
-	var file struct{ Owns []owned }
+type ownsSaid struct {
+	Longest *engine.Duration `toml:"longest_exception"`
+	Owns    []owned
+}
+
+func (s ownsSaid) longest() time.Duration {
+	if s.Longest == nil {
+		return 0
+	}
+	return time.Duration(*s.Longest)
+}
+
+func ownsIn(dir string) (file ownsSaid, err error) {
 	if err := decode(filepath.Join(dir, ownsFile), &file); errors.Is(err, os.ErrNotExist) {
-		return nil, nil
+		return ownsSaid{}, nil
 	} else if err != nil {
-		return nil, err
+		return ownsSaid{}, err
+	}
+	if file.Longest != nil && *file.Longest <= 0 {
+		return ownsSaid{}, fmt.Errorf("%s: longest_exception is %s: it is how long an exception may last at most, so it is more than nothing", ownsFile, file.Longest)
 	}
 	listed := map[string]int{}
 	for i, o := range file.Owns {
 		if err := o.fault(i+1, listed); err != nil {
-			return nil, fmt.Errorf("%s: entry %d %w", ownsFile, i+1, err)
+			return ownsSaid{}, fmt.Errorf("%s: entry %d %w", ownsFile, i+1, err)
 		}
 	}
-	return file.Owns, nil
+	return file, nil
 }
 
 func (o owned) fault(entry int, listed map[string]int) error {
@@ -84,7 +99,7 @@ func withoutFolder(words []string) []string {
 	return append([]string{path.Base(words[0])}, words[1:]...)
 }
 
-func ownerOf(all []owned, call []string) (owner owned, command string) {
+func ownerOf(all []owned, call []string) (owner owned, command, written string) {
 	most := 0
 	for _, o := range all {
 		for i, listed := range slices.Concat(o.Commands, o.Reads) {
@@ -92,13 +107,13 @@ func ownerOf(all []owned, call []string) (owner owned, command string) {
 			if len(words) <= most || len(words) > len(call) || !slices.Equal(words, call[:len(words)]) {
 				continue
 			}
-			most, owner, command = len(words), o, ""
+			most, owner, command, written = len(words), o, "", ""
 			if i < len(o.Commands) {
-				command = strings.Join(words, " ")
+				command, written = strings.Join(words, " "), listed
 			}
 		}
 	}
-	return owner, command
+	return owner, command, written
 }
 
 func callsIn(command string) (calls [][]string, err error) {
@@ -229,18 +244,56 @@ func judgesChange(ctx context.Context, in io.Reader, item []string) (refusal str
 	if strings.TrimSpace(call.Input.Command) == "" {
 		return "", nil
 	}
-	all, err := ownsApplied(ctx)
-	if err != nil || len(all) == 0 {
+	f, all, err := ownsApplied(ctx)
+	if err != nil || f == nil {
 		return "", err
 	}
+	defer f.Close()
 	calls, err := callsIn(call.Input.Command)
+	type use struct{ exception, written, refusal string }
+	var uses []use
+	var open []engine.Exception
 	for _, words := range calls {
-		owner, command := ownerOf(all, words)
-		if command != "" && (len(item) != 3 || !owner.allows(item[0], item[1], item[2])) {
-			return owner.refuses(command, len(item) != 0), nil
+		owner, command, written := ownerOf(all, words)
+		if command == "" || len(item) == 3 && owner.allows(item[0], item[1], item[2]) {
+			continue
+		}
+		refusal = owner.refuses(command, len(item) != 0)
+		if len(item) != 0 {
+			return refusal, nil
+		}
+		if len(uses) == 0 {
+			var unread error
+			if open, unread = f.exceptedHere(); unread != nil {
+				return fmt.Sprintf("%s Whether an exception is open cannot be told: %v", refusal, veil(unread.Error())), nil
+			}
+		}
+		i := slices.IndexFunc(open, func(x engine.Exception) bool { return slices.Contains(owner.Repositories, x.Repository) })
+		if i < 0 {
+			return refusal, nil
+		}
+		uses = append(uses, use{open[i].ID, written, refusal})
+	}
+	for _, u := range uses {
+		if unkept := f.ranUnder(u.exception, u.written); unkept != nil {
+			return fmt.Sprintf("%s Exception %s is open, and that this ran under it cannot be written, so it does not run: %v", u.refusal, u.exception, veil(unkept.Error())), nil
 		}
 	}
 	return "", err
+}
+
+func (f *Factory) exceptedHere() (open []engine.Exception, err error) {
+	all, err := f.exceptions()
+	now := time.Now()
+	open = slices.DeleteFunc(all, func(x engine.Exception) bool { return !x.Open(now) })
+	if err != nil || len(open) == 0 {
+		return nil, err
+	}
+	inside, _, _, err := f.inside()
+	if err != nil || inside != "" {
+		return nil, err
+	}
+	return open, nil
 }
 
 func (f *Factory) asksOwner(ctx context.Context, s setting, a engine.Action) (string, error) {
@@ -258,36 +311,38 @@ func (f *Factory) asksOwner(ctx context.Context, s setting, a engine.Action) (st
 	return strings.Join([]string{word(program), ChangesCommand, word(s.place.name), word(a.Workflow), word(a.Step)}, " "), nil
 }
 
-func ownsApplied(ctx context.Context) ([]owned, error) {
+func ownsApplied(ctx context.Context) (_ *Factory, all []owned, err error) {
 	dir := ""
 	for _, program := range Briefed() {
 		dir = cmp.Or(dir, os.Getenv(adapters[program].hooks.dir))
 	}
 	if dir == "" {
-		var err error
 		if dir, err = os.Getwd(); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 	root, err := Find(dir)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	f, _, applied, err := withoutState(root)
 	if errors.Is(err, errNothingApplied) {
-		return nil, nil
+		return nil, nil, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	defer f.Close()
+	var said ownsSaid
 	source, err := sourceOf(applied)
-	if err != nil {
-		return nil, err
+	if err == nil {
+		dir, err = f.substrate(ctx, source)
 	}
-	at, err := f.substrate(ctx, source)
-	if err != nil {
-		return nil, err
+	if err == nil {
+		said, err = ownsIn(dir)
 	}
-	return ownsIn(at)
+	if err != nil || len(said.Owns) == 0 {
+		f.Close()
+		return nil, nil, err
+	}
+	return f, said.Owns, nil
 }

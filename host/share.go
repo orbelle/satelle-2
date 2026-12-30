@@ -772,6 +772,8 @@ type offer struct {
 	Cut     []cut        `json:"cut,omitempty"`
 	Refused []refusedAct `json:"refused,omitempty"`
 
+	Exceptions []keptException `json:"exceptions,omitempty"`
+
 	Short string `json:"short,omitempty"`
 	Type  string `json:"type,omitempty"`
 

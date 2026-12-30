@@ -693,6 +693,9 @@ func (v view) keeps(tags []string, by Actor) error {
 
 func (v view) rewordable() error {
 	it, id := v.it, v.it.ID
+	if err := v.excepted(); err != nil {
+		return err
+	}
 	for _, open := range it.Open {
 		what := "the work of step " + it.Step
 		if open.Gate != "" {
@@ -1248,7 +1251,7 @@ func (v view) unpausable(by Actor) error {
 	if v.it.Paused == nil {
 		return refuse("%s is not on hold", v.it.ID)
 	}
-	return nil
+	return v.excepted()
 }
 
 func (b *Book) Pause(id, after string, until time.Time, reason string, by Actor) error {

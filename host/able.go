@@ -422,7 +422,7 @@ func (f *Factory) offerWith(ctx context.Context, aside *ofAside) json.RawMessage
 	o := f.ownOffer()
 	o.Runs, o.Room = f.running(), f.crowd.now()
 	refused, drains, missing := f.refusals(), f.drains(), f.missingNow()
-	stops, kept := f.stops.Load(), f.share.kept()
+	stops, kept, exceptions := f.stops.Load(), f.share.kept(), f.offeredExceptions()
 	does, short := f.doing(time.Now()), ""
 	session, _ := f.sessionHeard()
 	if err := f.lacks(ctx); err != nil {
@@ -434,7 +434,7 @@ func (f *Factory) offerWith(ctx context.Context, aside *ofAside) json.RawMessage
 	}
 	o.Short, o.Type, o.MaxStories, o.CanRun, o.Missing, o.Does = short, f.begun.Type, f.begun.MaxStories, f.begun.CanRun, missing, does
 	o.Aside, o.Ends, o.Refused, o.Drains, o.Cut = aside, f.ends.Load(), refused, drains, f.cuts()
-	o.Stops, o.Kept = stops, kept
+	o.Stops, o.Kept, o.Exceptions = stops, kept, exceptions
 	heard, _ := f.results()
 	for _, name := range slices.Sorted(maps.Keys(heard)) {
 		o.Heard = append(o.Heard, heard[name])

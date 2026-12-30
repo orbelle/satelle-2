@@ -31,6 +31,7 @@ var paths = []string{
 	"TestAPersonMakesAnotherMachineAWorkerWithOneCommandAndItDoesAStory",
 	"TestAPersonMovesTheLeadToAContainerAndItMovesItBack",
 	"TestAPersonMovesTheLeadWhileAStepRaisesATrialAndTheStoryGoesOn",
+	"TestAPersonOpensAnExceptionWhileTheServerIsAwayAndItsRequestGoesOnAfterwards",
 	"TestAPersonRepairsTheProcessAtATerminalAndItsStoryEnds",
 	"TestAPersonSignsInJoinsRaisesAStoryAndSeesItReleasedOnTheWeb",
 	"TestAPersonStartsAFactoryFromOneThatWorksAndItsFirstStoryEnds",

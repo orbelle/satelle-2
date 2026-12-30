@@ -35,7 +35,7 @@ var ofPrime = []string{
 	"move", "hold", "unhold", "order", "answer", "ask", "raise", "finding settle", "begin", "leave", "reply", "take-back", "seen", "explain",
 	"action pass", "action withdraw", "action resolve",
 	"message tell", "message answer", "message decline", "message write", "message ask", "message read", "message receive", "message take", "message sent", "message delivered", "message failed",
-	"apply", "start", "setting", "lead", "machine changed", "schedule start", "schedule hold", "schedule unhold",
+	"apply", "start", "setting", "lead", "machine changed", "schedule start", "schedule hold", "schedule unhold", host.ExceptionBegin, host.ExceptionEnd,
 }
 
 func forPrime(name string) bool { return slices.Contains(ofPrime, name) }

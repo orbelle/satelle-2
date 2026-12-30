@@ -536,7 +536,7 @@ func head(s host.Status) []string {
 		most = ""
 	}
 	lines := append([]string{fmt.Sprintf("%s: %s, %s%s", s.Name, serve, most, applied(s))}, attended(s.Session)...)
-	lines = append(lines, outage(s)...)
+	lines = append(append(lines, exceptionLines(s.Exceptions, time.Now())...), outage(s)...)
 	if s.Replaced != "" {
 		lines = append(lines, "no work is given out: "+s.Replaced)
 	}
@@ -1759,6 +1759,25 @@ func wordsOf(e entry, o *others) words {
 		var v engine.Settling
 		json.Unmarshal(e.Evidence, &v)
 		what, said.Reason = []string{"answered entry", fmt.Sprint(v.Entry)}, plain(v.Text)
+	case engine.OpExceptionBegun:
+		var x engine.NewException
+		json.Unmarshal(e.Evidence, &x)
+		what, said.Reason = []string{"opened exception", x.ID, "for repository", plain(x.Repository), "from", clock(x.At), "until", clock(x.Until)}, plain(x.Reason)
+	case engine.OpExceptionRan:
+		var x struct {
+			ID string
+			engine.OwnedRun
+		}
+		json.Unmarshal(e.Evidence, &x)
+		what, said.Reason = []string{"ran", plain(x.Command), "under exception", x.ID, "at", clock(x.At), "on", plain(x.Machine)}, ""
+	case engine.OpExceptionEnded:
+		var x struct {
+			ID   string
+			What string
+			At   time.Time
+		}
+		json.Unmarshal(e.Evidence, &x)
+		what, said.Reason = []string{"ended exception", x.ID, "at", clock(x.At)}, plain(x.What)
 	case engine.OpTroubleRaised, engine.OpTroubleChanged, engine.OpTroubleEnded:
 		var t engine.Trouble
 		var was struct {

@@ -132,6 +132,13 @@ var usage = `satelle COMMAND
   explain N --story ID REASON       say to which story a commit belongs that status names with this number, because it
                                     reached the branch without one; said again, the last word counts
   explain N --meant REASON          say that such a commit was meant to come without a story
+  exception begin REPOSITORY --for TIME REASON
+                                    for a person with the right answer: let the sessions that a person opened run what
+                                    REPOSITORY owns by owns.toml, for TIME, such as 90m, and no longer than that file
+                                    allows; a request to bring REPOSITORY into line is raised with it, and waits for the
+                                    end; while the server does not answer, it holds on this machine
+  exception end WHAT                for the same or the orchestrator: end it, and say what was changed; one whose time is
+                                    over has ended by itself, and still takes WHAT
   message tell ID [TEXT]            for whoever may ask: leave the orchestrator a message about an item, open or ended,
                                     with one argument or standard input as the words; it prints the number of the message
                                     and changes nothing else; what the orchestrator leaves is a note for the agent that
@@ -483,7 +490,7 @@ func (c call) version() error {
 	return errUsage
 }
 
-var groups = []string{"story", "key", "service", "action", "schedule", "message", "process", "machine", "finding"}
+var groups = []string{"story", "key", "service", "action", "schedule", "message", "process", "machine", "finding", "exception"}
 
 var anywhere = map[string]func(call) error{
 	"help":    call.help,
@@ -577,6 +584,9 @@ var commands = map[string]command{
 	"log":               {0, 1, call.log},
 	"attachment":        {3, 3, call.attachment},
 	"doctor":            {0, 0, nil},
+
+	"exception begin": {1, -1, call.exceptionBegin},
+	"exception end":   {0, -1, call.exceptionEnd},
 
 	"message delivered": {1, 1, call.messageDelivered},
 	"message failed":    {2, -1, call.messageFailed},

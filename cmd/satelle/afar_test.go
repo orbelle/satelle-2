@@ -85,6 +85,9 @@ func TestACommandFromAnotherMachinePrintsAndEndsAsOnThePrime(t *testing.T) {
 	}
 	changes := []string{"workflows/factory.toml", "[depends]", "[requests]\nworkflow = \"article\"\n\n[depends]", "satelle.toml", "[machine]", "[session]\ngone_after = \"1h\"\n\n[machine]"}
 	here, afar, prime := newWorld(t, changes...), newWorld(t, changes...), newWorld(t, changes...)
+	for _, w := range []*world{here, afar, prime} {
+		w.ownsPress()
+	}
 	server := standsBy(t, afar)
 	server.carries = prime.carrier(staff.Lead, u.Username)
 	before := len(afar.entries("", ""))
@@ -96,7 +99,7 @@ func TestACommandFromAnotherMachinePrintsAndEndsAsOnThePrime(t *testing.T) {
 		w.write(filepath.Join(w.stage, "action.toml"), "kind = \"decide\"\ntitle = \"Which lamp\"\nreason = \"both cost money\"\n[[options]]\ntitle = \"the red one\"\nfollows = \"it is dear\"\n[[options]]\ntitle = \"the blue one\"\nfollows = \"it is slow\"\nrecommended = true\n")
 	}
 	raised := map[*world]string{}
-	masks := regexp.MustCompile(`\b(sto|tsk|act)_[0-9a-z]+\b`)
+	masks := regexp.MustCompile(`\b(sto|tsk|act|exc)_[0-9a-z]+\b|(is open for repository child |is open )until \S+( \S+)?`)
 	for _, c := range []struct {
 		code  int
 		input string
@@ -118,6 +121,10 @@ func TestACommandFromAnotherMachinePrintsAndEndsAsOnThePrime(t *testing.T) {
 		{0, "", []string{"ask", "ID", "STAGE/action.toml"}},
 		{0, "", []string{"message", "tell", "ID", "Look at it"}},
 		{0, "", []string{"message", "take", "mail"}},
+		{0, "", []string{"exception", "begin", "child", "--for", "1h", "the press is down"}},
+		{1, "", []string{"exception", "begin", "child", "--for", "1h", "again"}},
+		{0, "", []string{"exception", "end", "all of it"}},
+		{1, "", []string{"exception", "end", "again"}},
 		{1, "", []string{"begin", "ID"}},
 		{1, "", []string{"order", "sto_none"}},
 		{1, "", []string{"start", "nothing"}},
@@ -358,6 +365,7 @@ func TestEachCommandNamesTheStoriesThatAMachineOfAContributorMayChange(t *testin
 		"action pass": {"1", "why"}, "action withdraw": {"1", "why"}, "action resolve": {"1", "why"},
 		"message ask": {"north", "Why"}, "message read": {"1"}, "message answer": {"1", "why"}, "message decline": {"1", "--affects", "all", "why"}, "message take": {"mail"}, "message sent": {"1"}, "message delivered": {"1"}, "message failed": {"1", "why"},
 		"lead": {"machine 2"}, "start": {"release"}, "setting": {"max_stories=2", "why"}, "schedule start": {"nightly"}, "schedule hold": {"nightly", "why"}, "schedule unhold": {"nightly"},
+		"exception begin": {"child", "--for", "1h", "why"}, "exception end": {"all of it"},
 	}
 	for _, act := range ofPrime {
 		if act == "story new" || act == "request" {

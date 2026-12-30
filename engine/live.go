@@ -98,6 +98,7 @@ type liveRest struct {
 	Orchestrated  time.Time
 	Removed       map[string]string
 	Troubles      []Trouble
+	Exceptions    []Exception
 	Strays        []Stray
 	Stops         map[string]LiveStop
 	At            time.Time
@@ -165,7 +166,7 @@ func liven(head LiveHead, rows LiveRows) (*folder, error) {
 	}
 	s, a := &f.state, &f.applied
 	s.Limits, s.Pace, s.Line, s.Moved, s.Finished, s.Questions, s.Asks = r.Limits, r.Pace, r.Line, r.Moved, r.Finished, r.Questions, r.Asks
-	s.Orchestrating, s.Orchestrated, s.Removed, s.Troubles, s.strays = r.Orchestrating, r.Orchestrated, r.Removed, r.Troubles, r.Strays
+	s.Orchestrating, s.Orchestrated, s.Removed, s.Troubles, s.Exceptions, s.strays = r.Orchestrating, r.Orchestrated, r.Removed, r.Troubles, r.Exceptions, r.Strays
 	s.Ends, f.at, v.stops = []End{{until: r.Until}}, r.At, r.Stops
 	a.Current, a.Members, a.Out, a.Maker, a.Running = head.Version, r.Members, r.Out, r.Maker, r.Running
 	if r.Brought != (Brought{}) {
@@ -182,7 +183,7 @@ func liven(head LiveHead, rows LiveRows) (*folder, error) {
 
 func (f *folder) restText() ([]byte, error) {
 	s, a := f.state, f.applied
-	r := liveRest{s.Limits, s.Pace, s.Line, s.Moved, s.Finished, s.Questions, s.Asks, s.Orchestrating, s.Orchestrated, s.Removed, s.Troubles, unsaid(s), f.live.stops, f.at, time.Time{},
+	r := liveRest{s.Limits, s.Pace, s.Line, s.Moved, s.Finished, s.Questions, s.Asks, s.Orchestrating, s.Orchestrated, s.Removed, s.Troubles, s.Exceptions, unsaid(s), f.live.stops, f.at, time.Time{},
 		a.Brought[a.Current], a.Members, a.Out, a.Maker, a.Running}
 	if n := len(s.Ends); n != 0 {
 		r.Until = s.Ends[n-1].until
@@ -654,7 +655,7 @@ func (l *Live) Follow(e ledger.Event) error {
 		}
 	}
 	it = f.state.Items[e.Subject]
-	if it == nil || !strings.HasPrefix(e.Operation, "engine.") {
+	if it == nil || !strings.HasPrefix(e.Operation, "engine.") && !strings.HasPrefix(e.Operation, "exception.") {
 		return f.fault
 	}
 	f.keepsRevision(it)

@@ -343,7 +343,7 @@ func loadIn(dir string) (*engine.Set, []string, error) {
 	if err != nil {
 		return nil, notes, err
 	}
-	return set, slices.Concat(notes, unfilled(set, c), c.idle), missing(set, dir, c, agents, owns)
+	return set, slices.Concat(notes, unfilled(set, c), c.idle), missing(set, dir, c, agents, owns.Owns)
 }
 
 func goneIn(c Config, loaded error) string {

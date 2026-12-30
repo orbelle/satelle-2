@@ -307,7 +307,7 @@ func (s *shift) take(ctx context.Context) error {
 			return err
 		}
 		machine, _ := os.Hostname()
-		return errors.Join(f.noteAgents(ctx, []cloud.Host{{Machine: machine, This: true}}, false), f.noteLimits(ctx, []cloud.Host{{Machine: machine, This: true}}, time.Now()), f.noteTroubles(ctx, []cloud.Host{{Machine: machine, This: true}}), f.takeSettings(ctx), f.notePace(ctx))
+		return errors.Join(f.noteAgents(ctx, []cloud.Host{{Machine: machine, This: true}}, false), f.noteLimits(ctx, []cloud.Host{{Machine: machine, This: true}}, time.Now()), f.noteTroubles(ctx, []cloud.Host{{Machine: machine, This: true}}), f.takeSettings(ctx), f.notePace(ctx), f.carryExceptions())
 	}
 	s.next = time.Now().Add(again)
 	s.soon = s.next
@@ -363,7 +363,7 @@ func (s *shift) take(ctx context.Context) error {
 			f.role.set(false, false, term, time.Time{})
 			if lacks == nil {
 				s.begin(ctx)
-				err = errors.Join(err, f.noteAgents(ctx, j.Hosts, false), f.noteLimits(ctx, j.Hosts, time.Now()), f.noteTroubles(ctx, j.Hosts), f.takeSettings(ctx), f.notePace(ctx))
+				err = errors.Join(err, f.noteAgents(ctx, j.Hosts, false), f.noteLimits(ctx, j.Hosts, time.Now()), f.noteTroubles(ctx, j.Hosts), f.takeSettings(ctx), f.notePace(ctx), f.carryExceptions())
 			}
 		}
 		return fmt.Errorf("the hub does not say which machine is prime: %w", err)
@@ -501,7 +501,7 @@ func (s *shift) take(ctx context.Context) error {
 		if len(s.answers) != 0 {
 			f.share.hurry.Store(true)
 		}
-		return errors.Join(noted, taken, kept, fault, f.obey(ctx, n.Acts), f.noteRefusals(n.Hosts), f.noteAgents(ctx, n.Hosts, true), f.noteLimits(ctx, n.Hosts, time.Now()), f.noteTroubles(ctx, n.Hosts), f.takeSettings(ctx), f.notePace(ctx))
+		return errors.Join(noted, taken, kept, fault, f.obey(ctx, n.Acts), f.noteRefusals(n.Hosts), f.exceptionsOf(n.Hosts, n.Head), f.noteAgents(ctx, n.Hosts, true), f.noteLimits(ctx, n.Hosts, time.Now()), f.noteTroubles(ctx, n.Hosts), f.takeSettings(ctx), f.notePace(ctx))
 	}
 	who := "no machine is prime now"
 	if named {
@@ -763,7 +763,7 @@ func (f *Factory) MayChange(ctx context.Context, act string) error {
 	if j == nil || err != nil {
 		return err
 	}
-	keeps := (act == "story new" || act == "request" || act == "story revise") && !f.alone(j) && j.led()
+	keeps := !f.alone(j) && (act == ExceptionBegin || act == ExceptionEnd || (act == "story new" || act == "request" || act == "story revise") && j.led())
 	if keeps && !j.Away.IsZero() && f.Serving() {
 		return Away{j.Away}
 	}
