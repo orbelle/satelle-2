@@ -24,6 +24,13 @@ html { overflow-anchor: none; }
 @media (prefers-reduced-motion: no-preference) { .fresh [aria-disabled] svg { animation: turning 1s linear infinite; } }
 .taken { position: fixed; inset: auto 0 0; z-index: 3; box-sizing: border-box; background: var(--panel); color: var(--ink); text-align: center; overflow-wrap: anywhere; }
 .taken:not(:empty) { padding: var(--space-3); border-top: 1px solid var(--line); }
+.before { position: fixed; inset: auto 0 var(--space-3); z-index: 2; box-sizing: border-box; width: fit-content; max-width: min(44rem, calc(100% - 2 * var(--space-3))); margin: 0 auto; padding: var(--space-2) var(--space-4); border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--ink); box-shadow: 0 8px 24px rgb(0 0 0 / 0.18); font-size: var(--text-meta); pointer-events: none; }
+.before::before { content: ""; position: fixed; inset: 0; z-index: -1; background: color-mix(in srgb, var(--ink) 6%, transparent); }
+.before p { margin: 0; }
+main:has(> .before) { padding-bottom: 11rem; }
+html:has(.before) { scroll-padding-bottom: 9rem; }
+body:has(.taken:not(:empty)) .before { bottom: 4rem; }
+@media (max-width: 700px) { body:has(.taken:not(:empty)) .before { bottom: 7rem; } }
 .to-status { display: none; }
 .to-items { display: flex; flex-wrap: wrap; gap: var(--space-1); position: relative; margin-bottom: var(--space-2); }
 .to-items > :is(a, button) { display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; min-width: 44px; min-height: 44px; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--ink); line-height: 1; cursor: pointer; }

@@ -469,7 +469,7 @@ func (h *Pages) now(k *kept, f Factory, factories []Factory, w http.ResponseWrit
 		}
 	}
 	var left []string
-	p.Layout.Title = "Active · " + f.Name
+	p.Layout.Title, p.Layout.Keep = "Active · "+f.Name, keptAs(w, r, "now")
 	p.Content = current{base: p.Base, Groups: groups}
 	refresh := r.Header.Get(Refreshes) != ""
 	if p.Lines, left = p.lines(ids, lines, refresh); refresh {

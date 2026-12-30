@@ -389,7 +389,7 @@ func (h *Pages) page(template string, build build) http.HandlerFunc {
 			if !seen.Reached.Made {
 				last = marks(false, false, true, time.Now())
 			}
-			body, tag, err = h.reading(r, f, all, template, far, last)
+			body, tag, err = h.reading(w, r, f, all, template, far, last)
 		}
 		if err != nil {
 			h.fault(w, r, err)
@@ -410,7 +410,7 @@ func (h *Pages) unread(w http.ResponseWriter, r *http.Request, template string, 
 		h.site.Fault(w, r, err)
 		return
 	}
-	body, tag, err := h.reading(r, f, all, template, far, "")
+	body, tag, err := h.reading(w, r, f, all, template, far, "")
 	if err != nil {
 		h.site.Fault(w, r, err)
 		return
@@ -534,7 +534,7 @@ func (h *Pages) show(k *kept, f Factory, factories []Factory, template string, b
 			return nil, "", elsewhere(sought(p.keeps(to), p.query.Get("q")))
 		}
 	}
-	p.Layout.Title = title + " · " + f.Name
+	p.Layout.Title, p.Layout.Keep = title+" · "+f.Name, keptAs(w, r, template)
 	if template == "act" && p.Asked().State == stateWaits {
 		p.Layout.Again = again
 	}
@@ -575,6 +575,13 @@ func (h *Pages) layout(r *http.Request, title string) assets.Layout {
 	l := h.site.Layout(r)
 	l.Title = title
 	return l
+}
+
+func keptAs(w http.ResponseWriter, r *http.Request, template string) string {
+	if r.Method != http.MethodGet || strings.Contains(w.Header().Get("Cache-Control"), "no-store") {
+		return ""
+	}
+	return template
 }
 
 func render(template string, p any) ([]byte, error) {

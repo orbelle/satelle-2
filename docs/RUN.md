@@ -1338,7 +1338,9 @@ With scripts, the arrow shows a list that this tab has shown before at once, as 
 does not answer. "Shown ... ago" says how long ago the server last confirmed it. While the server does not answer, the
 list says so, and it takes in what is new by itself once the server answers. After you log out, no list that was kept is
 shown. A list that this tab has not shown, or no longer keeps because the storage of the browser is full, is loaded from
-the server, as it is without scripts.
+the server, as it is without scripts. So are the lists of the pages Members and Slack, which the browser never keeps.
+What you see while the server reads the factory is in
+[While the factory is being read](#while-the-factory-is-being-read).
 
 | Item | What its view has |
 |---|---|
@@ -1379,6 +1381,32 @@ has only the arrow.
 A field without a value is not there. A refresh keeps what you have typed and the place. When the item ends while it is
 open, or somebody else answers it, the view says so and stays. An address of before that opened a row, with `open=` in it, leads to the item. All
 this works without scripts and by keyboard, at 360 pixels and in both themes. A screen reader hears the title first.
+
+#### While the factory is being read
+
+After some releases, and when a factory is new to the server, the server first has to read its ledger. Until then it has no
+data for the pages of that factory. When your browser has shown the page before, the data from then stays on the screen
+under an overlay: a light veil, and a card at the lower edge. The card says that the factory is being read, how many of its
+events have been read so far, and from when the data is that you see.
+
+The data under the overlay is from before. What happened since then is not in it, so look at the time on the card before
+you act on it. You can read it, scroll it and follow its links. The new data takes its place by itself once the factory
+has been read, and the overlay goes. What you typed, selected or scrolled to stays. As long as text is selected, the card
+says that what is new is shown once no text is selected.
+
+This holds for an open page, for one that you load again, and for one that you open in another tab of the same browser. An
+address that this browser has not shown has grey bars in place of the data. So has every page without scripts.
+
+- The browser keeps the data only for your present sign-in. After you log out none of it is left, in no tab.
+- When the server refuses a page, or says that it is not there, what was kept of it is removed, and an overlay goes with
+  its data.
+- The pages Members, Slack and GitHub are never kept, as a key or an invitation may stand on them. Open, they keep their
+  data on the screen under the overlay. Loaded again they have the grey bars.
+- Whoever signed in with the key of a reader has nothing kept in the browser either.
+- All pages together take at most 2 million characters. What was shown longest ago goes first. When the browser allows no
+  storage, the grey bars are shown.
+
+A screen reader is told once that the data shown is from before and that new data is being read.
 
 #### When the server does not answer a click
 

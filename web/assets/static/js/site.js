@@ -4,8 +4,9 @@
 // the zone of the reader, counts ages on, lets a press anywhere on a row
 // of a list open its item, leads back to the place in a list, keeps the lists
 // that this tab has shown until the person signs out, so that the arrow back
-// shows them at once, reads the numbers of the list of factories, refreshes
-// their pages, says what became of a click while the server does not answer,
+// shows them at once, keeps the pages that this browser has shown last in the
+// same sign-in, and shows them under an overlay while the server reads the
+// factory, reads the numbers of the list of factories, refreshes their pages, says what became of a click while the server does not answer,
 // and adds pictures and files that are pasted, dropped or chosen to an answer,
 // a message or a request.
 // Every page reads fully without it; it is loaded from the same origin (no inline script).
@@ -504,43 +505,73 @@
   }
 
   function save(all) {
-    store('satelle-places', JSON.stringify(all.slice(0, 10)));
+    store(lists, 'satelle-places', JSON.stringify(all.slice(0, 10)));
   }
 
-  // The lists that this tab keeps. Each is a line about it, and then its page.
-  var prefix = 'satelle-list ';
+  // What is kept: the lists of this tab for the way back, and for all tabs of
+  // this browser the data that each page showed last. Each is a line about it,
+  // and then its page. A storage that cannot be used throws where it is named.
+  var lists = { prefix: 'satelle-list ', most: Infinity, storage: function () { return sessionStorage; } };
+  var pages = { prefix: 'satelle-page ', most: 2000000, storage: function () { return localStorage; } };
 
-  function record(name) {
-    var text = sessionStorage.getItem(name);
-    var end = text.indexOf('\n');
-    var about = JSON.parse(text.slice(0, end));
-    about.name = name;
-    about.page = text.slice(end + 1);
-    return about;
-  }
-
-  function records() {
+  function drop(shelf, name) {
     try {
-      return Object.keys(sessionStorage).filter(function (name) { return name.indexOf(prefix) === 0; }).map(record);
+      shelf.storage().removeItem(name);
+    } catch (e) {
+      /* nothing is kept there */
+    }
+  }
+
+  // One that cannot be read goes, and does not hide the others.
+  function record(shelf, name) {
+    try {
+      var text = shelf.storage().getItem(name);
+      var end = text.indexOf('\n');
+      var about = JSON.parse(text.slice(0, end));
+      about.name = name;
+      about.size = name.length + text.length;
+      about.page = text.slice(end + 1);
+      return about;
+    } catch (e) {
+      drop(shelf, name);
+      return null;
+    }
+  }
+
+  function records(shelf) {
+    try {
+      return Object.keys(shelf.storage()).filter(function (name) { return name.indexOf(shelf.prefix) === 0; })
+        .map(function (name) { return record(shelf, name); }).filter(Boolean);
     } catch (e) {
       return [];
     }
   }
 
-  // A full storage gives up the list that was left longest ago. Without room
+  // A full storage gives up what was left longest ago. Without room for a list
   // the arrow is a link, and leads to the list and not to the place in it.
-  function store(name, value) {
+  function store(shelf, name, value) {
+    var full = name.length + value.length;
+    if (full > shelf.most) {
+      drop(shelf, name);
+      return;
+    }
+    var all = records(shelf).sort(function (a, b) { return a.left - b.left; });
+    all.forEach(function (one) { full += one.name === name ? 0 : one.size; });
     for (;;) {
       try {
-        sessionStorage.setItem(name, value);
-        return;
-      } catch (e) {
-        var oldest = records().sort(function (a, b) { return a.left - b.left; })[0];
-        if (!oldest) {
+        if (full <= shelf.most) {
+          shelf.storage().setItem(name, value);
           return;
         }
-        sessionStorage.removeItem(oldest.name);
+      } catch (e) {
+        /* the oldest makes room */
       }
+      var oldest = all.shift();
+      if (!oldest) {
+        return;
+      }
+      drop(shelf, oldest.name);
+      full -= oldest.name === name ? 0 : oldest.size;
     }
   }
 
@@ -560,10 +591,12 @@
 
   // Leaves only what was kept in the given session.
   function forget(but) {
-    records().forEach(function (list) {
-      if (list.form !== but) {
-        sessionStorage.removeItem(list.name);
-      }
+    [lists, pages].forEach(function (shelf) {
+      records(shelf).forEach(function (one) {
+        if (one.form !== but) {
+          drop(shelf, one.name);
+        }
+      });
     });
     views.forEach(function (view, address) {
       if (session(view.page) !== but) {
@@ -589,6 +622,13 @@
     forget('');
   }
 
+  // Another tab signed out: what it could not reach here goes too.
+  function signedOut(event) {
+    if (event.key === ended + session(document)) {
+      forget('');
+    }
+  }
+
   function live() {
     try {
       return !out && localStorage.getItem(ended + session(document)) === null;
@@ -597,14 +637,129 @@
     }
   }
 
-  // Keeps the page that is left when it is a list that the server confirmed.
+  // Keeps the page that is left when it is a list that the server confirmed, and that the browser may keep.
   function keep(place) {
     var bar = document.querySelector('.mail #refresh');
-    if (!bar || document.querySelector('[data-reading]') || bar.querySelector('time').parentNode.hidden || !place && document.querySelector('a.back') || !live()) {
+    if (!bar || !kind(document) || document.querySelector('[data-reading]') || bar.querySelector('time').parentNode.hidden || !place && document.querySelector('a.back') || !live()) {
       return;
     }
     var about = { form: session(document), left: Date.now(), place: place };
-    store(prefix + listAt(shownAt), JSON.stringify(about) + '\n' + root.outerHTML);
+    store(lists, lists.prefix + listAt(shownAt), JSON.stringify(about) + '\n' + root.outerHTML);
+  }
+
+  // Which page the server says that it is, or nothing for one that the browser may not keep.
+  function kind(page) {
+    return page.body.getAttribute('data-keep') || '';
+  }
+
+  // Keeps the data that is shown, as the server sent it at the given time.
+  function hold(html, at) {
+    if (kind(document) && session(document) && live() && !document.querySelector('[data-reading]')) {
+      var about = { form: session(document), left: at, kind: kind(document), title: document.title };
+      store(pages, pages.prefix + shownAt, JSON.stringify(about) + '\n' + html);
+    }
+  }
+
+  // What is kept of the page that is shown is as young as the last answer that confirmed it.
+  function confirm() {
+    var time = document.querySelector('#refresh time');
+    var one = time && !time.parentNode.hidden && !document.querySelector('[data-reading]') && live() && record(pages, pages.prefix + shownAt);
+    if (one && one.form === session(document) && one.left < Date.parse(time.dateTime)) {
+      store(pages, one.name, JSON.stringify({ form: one.form, left: Date.parse(time.dateTime), kind: one.kind, title: one.title }) + '\n' + one.page);
+    }
+  }
+
+  // Leaves nothing of a page that the server refuses.
+  function refused() {
+    drop(pages, pages.prefix + shownAt);
+    drop(lists, lists.prefix + listAt(shownAt));
+    views.delete(shownAt);
+  }
+
+  // Lays the overlay over the data that is shown, which is from the given time,
+  // or only brings its words up to date. It says so to a screen reader once,
+  // and later than it is there, as nobody hears what comes with the page itself.
+  var told = 'The data shown is from before. New data is being read.';
+
+  function lay(words, at) {
+    var main = document.getElementById('main');
+    var over = main.querySelector('.before');
+    if (over) {
+      write(over.firstChild, words);
+      return;
+    }
+    over = document.createElement('div');
+    over.className = 'before';
+    over.setAttribute('data-reading', '');
+    var says = document.createElement('p');
+    var since = document.createElement('p');
+    says.textContent = words;
+    since.textContent = 'What you see is from before.';
+    if (at) {
+      var time = document.createElement('time');
+      var ago = document.createElement('time');
+      ago.setAttribute('data-ago', '');
+      stamp(time, at);
+      stamp(ago, at);
+      since.replaceChildren('What you see is from before: from ', time, ', ', ago, ' ago.');
+    }
+    over.append(says, since);
+    main.append(over);
+    count();
+    setTimeout(function () {
+      if (main.querySelector('.before')) {
+        speaker.textContent = told;
+      }
+    }, 100);
+  }
+
+  function lift() {
+    var over = document.querySelector('.before');
+    if (over) {
+      over.remove();
+    }
+    if (speaker.textContent === told) {
+      speaker.textContent = '';
+    }
+  }
+
+  // What the server says of how far the factory is read, in a page without its data.
+  function reading(page) {
+    var words = page.querySelector('#main [data-reading]:not(.before) > p');
+    return words ? words.textContent : '';
+  }
+
+  // Shows what this browser kept of the page that is opened, when the server
+  // is still reading the factory, and says from when it is. Else keeps the page.
+  function opens() {
+    var main = document.getElementById('main');
+    var way = performance.getEntriesByType('navigation')[0];
+    if (document.body.hasAttribute('data-refused')) {
+      refused();
+    }
+    var words = main && reading(document);
+    if (!words) {
+      if (main && !(way && way.type === 'back_forward')) {
+        hold(main.innerHTML, Date.now());
+      }
+      return 0;
+    }
+    var one = kind(document) && live() && record(pages, pages.prefix + shownAt);
+    if (!one || one.form !== session(document) || one.kind !== kind(document)) {
+      return 0;
+    }
+    var page = new DOMParser().parseFromString(one.page, 'text/html');
+    var bar = document.getElementById('refresh');
+    var its = page.getElementById('refresh');
+    if (its) {
+      its.replaceWith(bar);
+    } else {
+      page.body.prepend(bar.parentNode);
+    }
+    main.replaceChildren.apply(main, Array.from(page.body.childNodes));
+    document.title = one.title;
+    lay(words, one.left);
+    return one.left;
   }
 
   // The address of a list, without the item that it is asked for and the order of its filters.
@@ -627,6 +782,7 @@
 
   function leave() {
     hush();
+    confirm();
     var rows = Array.from(document.querySelectorAll('tr.row[id]'));
     if (!rows.length) {
       keep(null);
@@ -679,7 +835,7 @@
       return;
     }
     if (turn && live()) {
-      var list = records().find(function (e) { return e.name === prefix + listAt(arrow.href) && e.form === session(document); });
+      var list = records(lists).find(function (e) { return e.name === lists.prefix + listAt(arrow.href) && e.form === session(document); });
       if (list) {
         event.preventDefault();
         leave();
@@ -813,6 +969,9 @@
       if (answer.type === 'opaqueredirect') {
         throw new Error('out');
       }
+      if (answer.status === 403 || answer.status === 404 || answer.status === 410) {
+        throw new Error('gone');
+      }
       if (!answer.ok) {
         throw new Error('fault');
       }
@@ -820,7 +979,8 @@
     }).finally(function () { clearTimeout(late); });
   }
 
-  function refresh(bar) {
+  // The data that an overlay stands over is from the time that is given.
+  function refresh(bar, since) {
     var beat = 10000;
     var longest = 300000;
     var idle = 60000;
@@ -829,15 +989,19 @@
     var link = bar.querySelector('a');
     var button = bar.querySelector('button');
     var time = bar.querySelector('time');
-    var told = bar.querySelector('.said');
+    var word = bar.querySelector('.said');
     var fault = bar.querySelector('p');
     var mark = bar.getAttribute('data-mark');
     var began = Date.now();
-    var checked = began;
+    var checked = since || began;
     var wait = beat;
     var busy = false;
     var asking = 0;
     var held = null;
+    var raw = '';
+    // Some pages have no bar once the data has come. A page that was refused shows no data.
+    var barless = Boolean(bar.closest('div[hidden]'));
+    var emptied = false;
     var used = began;
     var resting = false;
     var place = '';
@@ -851,9 +1015,33 @@
       count();
     }
 
+    // A page that has no bar once its data has come asks no more then.
+    function gone() {
+      return barless && !bar.isConnected;
+    }
+
+    function over() {
+      return Boolean(main.querySelector('.before'));
+    }
+
+    // Whether the data that is shown stays, as the page that came has none.
+    function stays(now) {
+      return Boolean(reading(now)) && !reading(document) && !emptied && session(now) === session(document) &&
+        (!kind(now) || !kind(document) || kind(now) === kind(document));
+    }
+
+    // From when the data is that is shown. A page that the browser kept does not show it.
+    function shownSince() {
+      if (!time.parentNode.hidden) {
+        return Date.parse(time.dateTime);
+      }
+      var one = record(pages, pages.prefix + shownAt);
+      return one ? one.left : 0;
+    }
+
     function plan(pause) {
       clearTimeout(timer);
-      if (!resting && !document.hidden && !busy) {
+      if (!gone() && !resting && !document.hidden && !busy) {
         timer = setTimeout(next, Math.max(0, began + pause - Date.now()));
       }
     }
@@ -869,6 +1057,9 @@
     // Rests once nobody has used the page for a minute. One that says how far its factory is read goes on.
     function watch() {
       clearTimeout(watcher);
+      if (gone()) {
+        return;
+      }
       var left = used + idle - Date.now();
       if (left <= 0 && main.querySelector('[data-reading]')) {
         left = idle;
@@ -926,12 +1117,25 @@
       return Boolean(String(s)) && s.containsNode(main, true);
     }
 
-    // Shows a page that was fetched, once no text is selected.
+    // Shows a page that was fetched, once no text is selected. One without data only says how far the factory is read.
     function put() {
-      if (!held || selected()) {
+      if (!held) {
         return false;
       }
       var now = held;
+      if (stays(now)) {
+        held = null;
+        confirm();
+        lay(reading(now), shownSince());
+        bar.setAttribute('data-ask', now.getElementById('refresh').getAttribute('data-ask'));
+        return false;
+      }
+      if (selected()) {
+        if (over()) {
+          lay('What is new is shown once no text is selected.');
+        }
+        return false;
+      }
       var changed = false;
       held = null;
       still(function () {
@@ -951,27 +1155,37 @@
         copies();
         shown();
       });
+      emptied = false;
+      lift();
       document.title = now.title;
-      bar.setAttribute('data-ask', now.getElementById('refresh').getAttribute('data-ask'));
+      document.body.setAttribute('data-keep', kind(now));
+      if (now.getElementById('refresh')) {
+        bar.setAttribute('data-ask', now.getElementById('refresh').getAttribute('data-ask'));
+      }
       var token = now.querySelector('#account input[name=form]');
       document.querySelectorAll('input[type=hidden][name=form]').forEach(function (field) {
         field.value = token ? token.value : field.value;
       });
       forget(session(document));
+      hold(raw, checked);
       return changed;
     }
 
     function take(text) {
       var now = new DOMParser().parseFromString(text, 'text/html');
       var its = now.getElementById('refresh');
-      if (!its) {
+      if (!its && !barless) {
         throw new Error('fault');
       }
+      raw = now.getElementById('main').innerHTML;
       zones(now);
       ids(now);
       held = now;
-      checked = Date.now();
-      return its.getAttribute('data-mark');
+      out = false;
+      if (!stays(now)) {
+        checked = Date.now();
+      }
+      return its ? its.getAttribute('data-mark') : '';
     }
 
     function begin() {
@@ -980,13 +1194,13 @@
       asking++;
       began = Date.now();
       button.setAttribute('aria-disabled', 'true');
-      told.textContent = '';
+      word.textContent = '';
     }
 
-    function end(word) {
+    function end(says) {
       busy = false;
       button.removeAttribute('aria-disabled');
-      told.textContent = word;
+      word.textContent = says;
       plan(wait);
     }
 
@@ -996,6 +1210,8 @@
       if (late.length) {
         window.stop();
       }
+      lift();
+      emptied = false;
       views.set(shownAt, { page: document.cloneNode(true), mail: main.querySelector('.mail'), top: scrollY });
       shownAt = here();
       var its = page.getElementById('refresh');
@@ -1015,6 +1231,7 @@
       // The list of a page that was kept may still mark an entry.
       calm();
       document.title = page.title;
+      document.body.setAttribute('data-keep', kind(page));
       bar.setAttribute('data-ask', its.getAttribute('data-ask'));
       held = null;
       mark = '';
@@ -1038,10 +1255,34 @@
       }
     }
 
+    // Takes the data from the screen, and leaves the bar that says why.
+    function empty() {
+      for (var part = bar; part !== main; part = part.parentNode) {
+        part.hidden = false;
+        Array.from(part.parentNode.childNodes).forEach(function (node) {
+          if (node !== part) {
+            node.remove();
+          }
+        });
+      }
+      main.style.minHeight = '';
+      document.title = 'Satelle';
+      lift();
+      emptied = true;
+      held = null;
+      mark = '';
+    }
+
     // The pause is counted from here, as a server may take long to fail.
     // The page that was waited for may be at another address, to which only a load leads.
     function bad(error) {
-      if (error.message === 'out' && main.querySelector('[data-reading]')) {
+      if (error.message === 'gone') {
+        refused();
+        if (over()) {
+          empty();
+        }
+      }
+      if (error.message === 'out' && main.querySelector('[data-reading]') && !(over() && own(main))) {
         location.replace(link.href);
         return '';
       }
@@ -1051,7 +1292,8 @@
         out = true;
         forget('');
       }
-      var text = error.message === 'out' ? 'You are signed out. Sign in in another tab.' : 'The server does not answer.';
+      var text = error.message === 'out' ? 'You are signed out. Sign in in another tab.' :
+        error.message === 'gone' && emptied ? 'The server refuses this page, or it is not there.' : 'The server does not answer.';
       text += ' This page goes on when it can.';
       var first = fault.hidden || fault.textContent !== text;
       still(function () {
@@ -1067,19 +1309,21 @@
         var said = JSON.parse(text);
         document.querySelectorAll('[data-seen]').forEach(function (e) {
           var at = said.seen[e.getAttribute('data-seen')];
-          if (at) {
+          if (at && !over()) {
             stamp(e.matches('time') ? e : e.querySelector('time'), at);
           }
         });
         if (said.mark === mark) {
-          checked = Date.now();
-          if (!held) {
+          if (held || !over()) {
+            checked = Date.now();
+          }
+          if (!held && !over()) {
             shown();
           }
           return false;
         }
-        // The page that comes here has no bar, so it is loaded and not merged.
-        if (bar.closest('div[hidden]')) {
+        // The page that comes here has no bar, so it is loaded where nothing is shown that a merge would keep.
+        if (barless && reading(document)) {
           location.replace(link.href);
           return false;
         }
@@ -1105,13 +1349,13 @@
         mark = take(page);
         put();
         good();
-        return held ? 'What is new is shown once no text is selected.' : 'The page is up to date.';
+        return held ? 'What is new is shown once no text is selected.' : over() ? 'This factory is still being read.' : 'The page is up to date.';
       }).catch(function (error) {
         return bad(error) || fault.textContent;
-      }).then(function (word) {
+      }).then(function (says) {
         setTimeout(function () {
           if (mine === asking) {
-            end(word);
+            end(says);
           }
         }, Math.max(0, pressed + 1000 - Date.now()));
       });
@@ -1131,7 +1375,7 @@
     });
     document.addEventListener('selectionchange', function () {
       if (put() && !busy) {
-        told.textContent = news;
+        word.textContent = news;
       }
     });
     addEventListener('pageshow', function (event) {
@@ -1149,11 +1393,12 @@
 
     watch();
     var way = performance.getEntriesByType('navigation')[0];
-    if (way && way.type === 'back_forward') {
+    var back = way && way.type === 'back_forward';
+    if (back && !over()) {
       old();
     } else {
       shown();
-      plan(beat);
+      plan(back ? 0 : beat);
     }
   }
 
@@ -1382,6 +1627,8 @@
     });
     document.addEventListener('click', takeOut);
     addEventListener('pageshow', again);
+    forget(session(document));
+    var since = opens();
     zones(document);
     ids(document);
     if (factory()) {
@@ -1401,13 +1648,13 @@
       });
     }
     document.addEventListener('submit', signOut);
-    forget(session(document));
+    addEventListener('storage', signedOut);
     addEventListener('popstate', step);
     addEventListener('pagehide', leave);
     addEventListener('pageshow', come);
     var bar = document.getElementById('refresh');
     if (bar) {
-      refresh(bar);
+      refresh(bar, since);
     }
     if (document.querySelector('time[data-ago]')) {
       count();

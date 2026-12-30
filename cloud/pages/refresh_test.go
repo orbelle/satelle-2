@@ -24,7 +24,7 @@ const clock = `(() => {
 	Date.now = () => now;
 	window.setTimeout = (run, wait) => { timers.set(++last, {run, at: now + (wait || 0)}); return last; };
 	window.clearTimeout = id => { timers.delete(id); };
-	window.fetch = (...of) => { const flight = {at: now}; flights.add(flight); return ask(...of).then(async a => { const text = await a.text(); return {type: a.type, ok: a.ok, text: async () => text}; }).finally(() => flights.delete(flight)); };
+	window.fetch = (...of) => { const flight = {at: now}; flights.add(flight); return ask(...of).then(async a => { const text = await a.text(); return {type: a.type, ok: a.ok, status: a.status, text: async () => text}; }).finally(() => flights.delete(flight)); };
 	window.flying = after => [...flights].filter(f => f.at > after).length;
 	Object.defineProperty(document, 'hidden', {get: () => away});
 	window.leave = left => { away = left; document.dispatchEvent(new Event('visibilitychange')); };

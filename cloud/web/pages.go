@@ -228,6 +228,7 @@ func (w *web) strict(out http.ResponseWriter) {
 func (w *web) show(out http.ResponseWriter, status int, v view) error {
 	named, target := v.Layout, v.Asking.origin()
 	v.Layout = w.layout(v.Session, "")
+	v.Layout.Refused = v.Page == "fault" && slices.Contains([]int{http.StatusForbidden, http.StatusNotFound, http.StatusGone}, status)
 	if v.Layout.Factory, v.Layout.Switch = named.Factory, named.Switch; named.Switch != nil {
 		target += "; connect-src 'self'"
 	}
