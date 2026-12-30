@@ -29,11 +29,11 @@ func (f *Factory) takesTurn(ctx context.Context) (done func(), err error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	turn, err := f.awaits(ctx, turnFile)
+	turn, err := f.holdsAlone(ctx, turnFile)
 	if err != nil {
 		return nil, err
 	}
-	ahead, err := f.awaits(ctx, aheadFile)
+	ahead, err := f.holdsAlone(ctx, aheadFile)
 	ahead.Close()
 	if err != nil {
 		turn.Close()
@@ -42,7 +42,7 @@ func (f *Factory) takesTurn(ctx context.Context) (done func(), err error) {
 	return func() { turn.Close() }, nil
 }
 
-func (f *Factory) awaits(ctx context.Context, name string) (*os.File, error) {
+func (f *Factory) holdsAlone(ctx context.Context, name string) (*os.File, error) {
 	file, err := f.opensForAll(name)
 	if err != nil {
 		return nil, nil
