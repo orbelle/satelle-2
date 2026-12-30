@@ -544,6 +544,20 @@ func TestCheckTakesOnlyMinusOneOrAWholeNumberAsMaxStories(t *testing.T) {
 	}
 }
 
+func TestCheckTakesOnlyAnAmountOfMemoryForARun(t *testing.T) {
+	w := newTrial(t)
+	for key, at := range map[string]string{"run_memory": "", "machines.nut.run_memory": "[machines.nut]\n"} {
+		for value, good := range map[string]bool{`"512M"`: true, `"8G"`: true, `"1T"`: true, `"0G"`: false, `"-1G"`: false, `"1.5G"`: false, `"8"`: false, `"8g"`: false, `"8GB"`: false,
+			`"G"`: false, `""`: false, `"9999999999T"`: false, "8": false, "true": false} {
+			write(t, filepath.Join(w.Root, folder, machinesFile), at+"run_memory = "+value+"\n")
+			_, err := Check(w.Root)
+			if want := "machines.toml: " + key + " is " + value + `, and it is a whole number above 0 with M, G or T, such as "8G"`; good != (err == nil) || err != nil && err.Error() != want {
+				t.Errorf("%s = %s: %v", key, value, err)
+			}
+		}
+	}
+}
+
 func TestCheckTakesOnlyTheTypesOfAMachineAndOffOrNothingMeansBalanced(t *testing.T) {
 	w := newTrial(t)
 	const says = ", and it is dedicated, balanced, off or an empty text"

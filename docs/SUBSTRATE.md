@@ -417,7 +417,8 @@ down = "1m"
 up = "3m"
 ```
 
-- `items` is the most places of the machine, at least 1. It is needed.
+- `items` is the most places of the machine, at least 1. It is needed, but in a file that holds only `run_memory`: the
+  places are then as without the file.
 - `load` holds limits for all factories together. `cpu` is the most CPU use and `memory` the least free memory, and
   `pressure.cpu`, `pressure.memory` and `pressure.io` are the most pressure, all in percent from 0 to 100. A limit that is
   0 or left out does not count, nor does a measure that cannot be read. `down` is how long a measure is past its limit
@@ -430,6 +431,8 @@ up = "3m"
   Factories at `-1` take one more each while all these places are taken, and one that is full below that number rises to
   it. So the places of the machine rise only while all are taken.
 - With the file, no factory at `-1` rises above `items`.
+- `run_memory`, above the table `load`, is the most memory that one run may take, for the runs of each factory here. See
+  "How much memory a run takes".
 - The file is read with each measurement, so a change counts within 15 seconds. One that is wrong does not count: the last
   good one stays, or else the number follows from the factories. The log of the service and `satelle status` say what is
   wrong with it.
@@ -441,6 +444,33 @@ up = "3m"
   seconds.
 - The work of a step or gate with `no_place` takes none of these places and waits for none.
 - A `satelle serve` started by hand, and the service of another user, do not share these places and are not counted.
+
+### How much memory a run takes
+
+A run is one session of an agent, or one script of a step, a gate or a question. Without a limit it takes what it can get.
+A limit is an amount such as `"8G"`: a whole number above 0 with `M`, `G` or `T`, each 1024 times the one before. It is
+set in two places:
+
+- The factory sets `run_memory` in `machines.toml`, for all machines, or `machines.NAME.run_memory` for one, which goes
+  first. An amount that is none is refused by `satelle check`.
+- The user of a machine sets `run_memory` in `~/.config/satelle/machine.toml`, for the runs of each factory there. An amount
+  that is none does not count, and `satelle status` names the fault. The limit of the factory still counts.
+
+Where both are set, the lower one counts. `satelle status` shows it with the file that it is from. A change counts for each
+run that starts after it.
+
+The limit is for all processes of the run together, also for one that left its group of processes. When they go above it,
+all of them are ended at once. Satelle and the other runs go on. The ledger then says that the limit of memory ended the
+run, with the limit and the machine, and the verdict of the run is `cannot`: the item goes where it goes when the limit
+of time ends such a run.
+
+- A run with a limit gets no swap. Its files in a file system in memory, such as `/tmp` on many machines, count too.
+- What a run asks another service to start is outside the run and its limit: a container of Docker, a unit of `systemd-run`,
+  or a `satelle serve` that moves to a scope of its own.
+- The script of `machine.check`, the commands of `secrets.NAME.command` and the install of a tool have no such limit.
+- A machine that cannot hold the limit starts the run without it. `satelle status` then lists the machine under
+  "machines lack" with "limit of memory of a run" and the reason, and `satelle doctor` gives the reason at "memory of a run".
+  See [What a machine can do without](MACHINES.md#what-a-machine-can-do-without).
 
 ### How many stories a factory runs
 
@@ -592,6 +622,8 @@ The machines of the factory with their settings: what holds for all, and a table
 | `machines.NAME.max_stories` | The same for this machine, in place of the one for all. |
 | `machine_type` | What a machine is for: `dedicated`, when it only processes stories, or `balanced`. `off` and an empty text mean `balanced`. It says by which limits the load is judged, see "How many items a machine takes". It is for each machine without one of its own. Without it, what the machine said when it joined counts, and else `balanced`. The running setting `machine_type` goes before it. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `machines.NAME.machine_type` | The same for this machine, in place of the one for all. |
+| `run_memory` | The most memory that one run may take: a whole number above 0 with `M`, `G` or `T`, as in `"8G"`. It is for each machine without one of its own. Without it there is no limit from the factory. See "How much memory a run takes". A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
+| `machines.NAME.run_memory` | The same for this machine, in place of the one for all. |
 | `machines.NAME.alias` | The short name of the machine: one word without `@`. A name that is given twice is refused. Without it the machine is called `m` and its number, as in `m53`. See "What a machine is called". |
 | `machines.NAME.can_run` | The roles that the machine has, one or more of `can_run.roles` of the workflows. It is given only work of the workflows and gates that these roles list, and hands the role of prime back unless `orchestrator` is among them. It goes before what the machine said with `SATELLE_CAN_RUN`. Without either the machine can run every role. An empty list is refused. See "Which machine a step goes to". Releases up to 2.3.272 cannot read this key and refuse the file, see "Which machine a step goes to". |
 | `machines.NAME.leaves` | The workflows that the machine leaves to other machines, each with a time above 0, as in `{ release = "20m" }`. It is given no step and no gate of them, also no gate that a role lists by its name, until their work has been ready for that long and no machine took it. An empty table, a workflow that is not there and a workflow without a time are refused. See "Which machine a step goes to". Releases up to 2.3.326 cannot read this key and refuse the file, see "Which machine a step goes to". |
@@ -614,7 +646,7 @@ machine_type = "dedicated"
 - An apply that changes this file ends the values of `max_stories` and `machine_type` that were set with
   `satelle setting`, see "Running settings".
 - NAME is the full name of the machine, in quotes when it holds a dot.
-- `max_stories` and `machine_type` for all machines stand above the first table.
+- `max_stories`, `machine_type` and `run_memory` for all machines stand above the first table.
 - A machine that the file does not name has no alias, and is called `m` and its number, as in `m53`. It can run what it said at its start or else every role, and has `max_stories` and `machine_type` for all. Where the file has none for all, what the machine said when it joined counts.
 - The file does not go together with the table `machines` of `satelle.toml`. `satelle check` and `satelle apply` refuse the
   two: keep the file, and take the table out.

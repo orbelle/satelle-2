@@ -20,6 +20,7 @@ func TestThePageNamesEveryKeyAndEveryVariable(t *testing.T) {
 	var machines struct {
 		MaxStories any `toml:"max_stories"`
 		Type       any `toml:"machine_type"`
+		RunMemory  any `toml:"run_memory"`
 		Machines   map[string]Named
 	}
 	var agents struct{ Agents map[string]Agent }

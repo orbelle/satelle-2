@@ -51,6 +51,7 @@ type child struct {
 	exited bool
 	lost   bool
 	status syscall.WaitStatus
+	spent  int64
 	over   chan struct{}
 
 	looks  sync.WaitGroup
@@ -156,6 +157,9 @@ func (c *child) watch() {
 		o.file.Close()
 	}
 	c.log.Close()
+	c.mu.Lock()
+	c.spent = cmp.Or(c.spent, spentIn(c.file))
+	c.mu.Unlock()
 	ended(c.file)
 	close(c.over)
 }

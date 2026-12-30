@@ -570,6 +570,9 @@ func head(s host.Status) []string {
 	if s.Shared != nil {
 		lines = append(lines, s.Shared.String())
 	}
+	if s.RunMemory != nil {
+		lines = append(lines, s.RunMemory.String())
+	}
 	if s.Change != nil {
 		lines = append(lines, changes(s))
 	}

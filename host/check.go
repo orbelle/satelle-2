@@ -324,6 +324,9 @@ func (f *Factory) looks(ctx context.Context) (*learning, error) {
 	if keepsApart != nil {
 		look(setApart, accessGood, again, keepsApart)
 	}
+	if limit := f.runMemory(c).Most; limit != 0 {
+		look(holdsRun, accessGood, secretBad, func() error { return f.holdsMemory(ctx, c, limit) })
+	}
 	f.lookAtWords(ctx, c, look)
 	if self.TakesAny() {
 		f.lookAtSecrets(ctx, c, many, look)

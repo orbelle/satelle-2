@@ -202,6 +202,26 @@ func TestStatusSaysHowManyPlacesTheMachineHasAndWhoHoldsThem(t *testing.T) {
 	}
 }
 
+func TestStatusNamesTheMemoryOfARunAndTheFaultOfItsFile(t *testing.T) {
+	t.Parallel()
+	s := busy()
+	if text := printed(s); strings.Contains(text, "memory of one run") {
+		t.Errorf("status speaks of a limit that nobody set:\n%s", text)
+	}
+	const fault = `machine.toml: run_memory is "8", and it is a whole number above 0`
+	for want, m := range map[string]host.RunMemory{
+		"at most 8G, from machines.toml":                                       {Most: 8 << 30, From: "machines.toml"},
+		"at most 1536M, from machine.toml":                                     {Most: 1536 << 20, From: "machine.toml"},
+		"at most 8G, from machines.toml; " + fault + ", and it does not count": {Most: 8 << 30, From: "machines.toml", Fault: fault},
+		"no limit; " + fault + ", and it does not count":                       {Fault: fault},
+	} {
+		s.RunMemory = &m
+		if text := printed(s); !strings.Contains(text, "\nmemory of one run: "+want+"\n") {
+			t.Errorf("status does not say %q:\n%s", want, text)
+		}
+	}
+}
+
 func TestAFactoryWithLabelsIsToldToUseCanRunAndItsMachineThenDoesTheStep(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)

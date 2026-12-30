@@ -83,6 +83,7 @@ These are no part of the check. The table says what follows when one is missing.
 | `user.name` and `user.email` of git | No work is kept away, but a script that commits or merges fails. `satelle doctor` names what is not set. The worker image has both. |
 | `tar`, and `xz` for an archive that is packed with it | Satelle cannot install a tool that comes as such an archive. Until the tool is there in another way the machine check fails. |
 | For [the service](RUN.md#the-service): systemd of the user or launchd, a login shell that says its PATH, and leave to start at boot | Without systemd or launchd the service cannot be set up, and `satelle serve` does all the work. Until the login shell says its PATH, the service works for no factory. Without the leave it starts only when the user signs in, and may end with the session. |
+| For [a limit of memory for one run](SUBSTRATE.md#how-much-memory-a-run-takes): Linux 5.7 or later with cgroup v2 and the accounting of swap, a systemd of the user that is given the memory controller, and `busctl` and `systemctl` on `PATH` | A run starts without the limit that is set. `satelle status` and `satelle doctor` say so with the reason. It is looked at again within a minute. A container has most often no systemd of the user: limit the memory of the whole container there. |
 | ssh to the machine without a password | Nothing. Only `satelle worker MACHINE` needs it, to set the machine up. |
 | The address of the releases: GitHub, or the one in `SATELLE_RELEASE_BASE` | Nothing, as long as its release can read the applied commit. Only the install, `satelle update` and `machine.follow_prime` need it. A machine whose release is too old for that commit gets no work until it has a newer one. |
 | A folder of the program `satelle` that the user can write, on a file system that takes hard links | The same as in the row above: `satelle update` and `machine.follow_prime` change nothing and say why. The install script needs no hard link. |
@@ -247,6 +248,11 @@ Change one thing, and watch it for a day before the next.
 
    Without the file the factory that allows the most decides for all. See
    [Several factories on one machine](SUBSTRATE.md#several-factories-on-one-machine).
+
+   The same file can limit the memory of each run, with `run_memory = "8G"` above the table `load`. A run that goes above it
+   ends alone, and the machine goes on. The factory can set it too, with `run_memory` in `machines.toml`, and the lower one
+   counts. Without either there is no limit. See
+   [How much memory a run takes](SUBSTRATE.md#how-much-memory-a-run-takes).
 5. **What each machine can run.** A file of `.satelle/workflows` gives each role of the factory the list of its workflows,
    in `can_run.roles`:
 
