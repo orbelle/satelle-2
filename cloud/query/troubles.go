@@ -276,7 +276,14 @@ func Listed(applied engine.Applied, state engine.State, due []engine.Action, now
 	if len(state.Troubles) == 0 {
 		return nil
 	}
-	acted := actedOn(applied, state, due, now, gone)
+	return ListedIn(engine.Views(applied, state, due, now, gone), state)
+}
+
+func ListedIn(views []engine.View, state engine.State) []engine.Trouble {
+	if len(state.Troubles) == 0 {
+		return nil
+	}
+	acted := actedOn(views, state)
 	return slices.DeleteFunc(slices.Clone(state.Troubles), func(t engine.Trouble) bool {
 		if len(t.Raised) != 0 || t.Call != nil || t.Answered != nil || t.Done != nil {
 			return false

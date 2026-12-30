@@ -855,6 +855,15 @@ EXCEPTION WHEN data_exception THEN
 END $$;
 `}, {Lowest: 2, Rights: questionRights, Tables: `
 CREATE INDEX ON cloud.events (factory, left(split_part(split_part(event, '"Subject":"', 2), '"', 1), 100), sequence);
+`}, {Lowest: 2, Rights: questionRights, Tables: `
+ALTER TABLE cloud.live ADD COLUMN turned jsonb, ADD COLUMN turned_to bigint;
+CREATE INDEX ON cloud.live_items (factory, closed) WHERE ended;
+DO $$
+BEGIN
+	EXECUTE 'ALTER TABLE cloud.live_items ALTER COLUMN state SET COMPRESSION lz4';
+EXCEPTION WHEN syntax_error OR feature_not_supported THEN
+	NULL;
+END $$;
 `}}
 
 //go:embed forms/*.json

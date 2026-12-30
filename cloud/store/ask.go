@@ -432,7 +432,9 @@ func (l *Live) HashOf(at uint64) (hash string, err error) {
 }
 
 func (l *Live) asked(q *query.Question, own *string) error {
-	if err := l.scan(l.tx.QueryRow(l.ctx, asksLive, l.factory), &l.named, &l.Last); err != nil || !l.named {
+	head := &pgx.Batch{}
+	l.heads(head, headAsked, &l.LiveHead, &l.Filled, []any{&l.Named, &l.Last})
+	if err := l.sends(head); err != nil || !l.Named {
 		return err
 	}
 	ids, all := q.Items()
@@ -457,7 +459,7 @@ func (l *Live) asked(q *query.Question, own *string) error {
 }
 
 func (o *State) Asked(q *query.Question, own *string) (*Live, error) {
-	l := o.lives()
+	l := &Live{liveRows: &liveRows{ctx: o.ctx, tx: o.tx, factory: o.factory, sets: &o.server.by.sets}}
 	return l, l.asked(q, own)
 }
 
@@ -479,7 +481,7 @@ func (h *Hub) Ask(ctx context.Context, who Machine, name string, q *query.Questi
 			if late = l.Filled && l.Behind() && !caught && !halted(l.LiveHead, l.halter, h.by.program); late {
 				return nil
 			}
-			if !l.Ready() {
+			if !l.Named {
 				return errNotReady
 			}
 			said, err = l.says(q, name, who.Host)
@@ -510,5 +512,5 @@ func (l *Live) says(q *query.Question, name string, this int64) (said query.Said
 	if _, err := r.Answers(q, f, q.Room()); err != nil {
 		return said, err
 	}
-	return r.Says(l.Lags()), nil
+	return r.Says(l.Lags("This list")), nil
 }

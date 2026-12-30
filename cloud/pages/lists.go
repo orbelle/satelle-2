@@ -101,7 +101,9 @@ func (p page) numbered(e placed) *engine.OpenCall {
 
 func (k *kept) lastOf(e placed) time.Time {
 	at := e.last
-	if at.IsZero() && k.live == nil {
+	if at.IsZero() && k.live != nil {
+		at = k.live.Lasts[e.it.ID]
+	} else if at.IsZero() {
 		if log := k.side(e.it.ID).log; len(log) != 0 {
 			at = log[len(log)-1].at
 		}

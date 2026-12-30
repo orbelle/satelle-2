@@ -36,7 +36,7 @@ func TestOnlyTheBodiesOfStoriesThatChangedAreRead(t *testing.T) {
 		}
 		return ids
 	}
-	w.page(listed)
+	w.page(home + "status")
 	if got := bodies(); len(got) != stories {
 		t.Fatalf("a first page reads %d bodies, and not those of %d open stories", len(got), stories)
 	}

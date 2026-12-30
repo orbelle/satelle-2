@@ -72,10 +72,6 @@ func (k *kept) troubled(e ledger.Event) {
 	}
 }
 
-func (k *kept) stopped(due []engine.Action) []engine.Trouble {
-	return query.Listed(k.applied, k.state, due, time.Now(), k.away())
-}
-
 func (k *kept) clears(t *trouble) bool {
 	return t.Kind == engine.KindLimit && !t.Asked() && slices.Contains(k.cleared, t.since)
 }
