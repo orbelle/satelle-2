@@ -383,19 +383,22 @@ func TestTheLabelOfAStepIsTheSameWhateverItsPlaceAndVersion(t *testing.T) {
 
 func TestEveryListGivesAStepTheSameColour(t *testing.T) {
 	t.Parallel()
-	aStep := regexp.MustCompile(`(?s)<(?:span|a|button) class="(?:word|chip) at-step( step-\d+)?[^"]*"[^>]*>(.*?)</(?:span|a|button)>`)
+	aStep := regexp.MustCompile(`(?s)<(?:span|a|button) class="(word|chip) at-step( step-\d+)?[^"]*"[^>]*>(.*?)</(?:span|a|button)>`)
 	colours, first := map[string]string{}, map[string]string{}
-	sees := func(what, body string, want ...string) {
+	sees := func(what, look, body string, want ...string) {
 		t.Helper()
 		seen := map[string]bool{}
 		for _, m := range aStep.FindAllStringSubmatch(body, -1) {
-			name := words(m[2])
+			name := words(m[3])
 			name = strings.TrimPrefix(name[strings.LastIndex(name, ":")+1:], "! ")
 			if seen[name] = true; first[name] == "" {
-				colours[name], first[name] = m[1], what
+				colours[name], first[name] = m[2], what
 			}
-			if m[1] == "" || m[1] != colours[name] {
-				t.Errorf("%s: the step %s has the colour %q, and in %s %q", what, name, m[1], first[name], colours[name])
+			if m[1] != look {
+				t.Errorf("%s: the step %s is a %s, and not a %s", what, name, m[1], look)
+			}
+			if m[2] == "" || m[2] != colours[name] {
+				t.Errorf("%s: the step %s has the colour %q, and in %s %q", what, name, m[2], first[name], colours[name])
 			}
 		}
 		for _, name := range want {
@@ -418,18 +421,18 @@ func TestEveryListGivesAStepTheSameColour(t *testing.T) {
 	w.start("sto_ink")
 	w.create("sto_later", engine.Created{Title: "Later", Tags: []string{"after:sto_new", "after:sto_ink"}})
 	w.wishes("sto_wish", "A softer pen", "", "cy")
-	sees("the list of stories", row(w, listed, "sto_new")+row(w, listed, "sto_ink")+row(w, listed, "sto_wish"), "idea", "inking", "heard")
-	sees("Active", row(w, home, "sto_ink"), "inking")
-	sees("the view of an epic", w.page(epics+"/epic-night"), "idea", "inking")
-	sees("what an item waits for", fieldsOf(w.unfoldedAt(listed, "sto_later"))["Next"], "idea", "inking")
-	sees("the requests about the process", row(w, wanted, "sto_wish"), "heard")
+	sees("the list of stories", "word", row(w, listed, "sto_new")+row(w, listed, "sto_ink")+row(w, listed, "sto_wish"), "idea", "inking", "heard")
+	sees("Active", "word", row(w, home, "sto_ink"), "inking")
+	sees("the view of an epic", "word", w.page(epics+"/epic-night"), "idea", "inking")
+	sees("what an item waits for", "chip", fieldsOf(w.unfoldedAt(listed, "sto_later"))["Next"], "idea", "inking")
+	sees("the requests about the process", "word", row(w, wanted, "sto_wish"), "heard")
 	w.source.rights, w.source.person = []string{engine.RightFollow}, "cy"
-	sees("Your requests", row(w, home, "sto_wish"), "heard")
-	sees("the view of one's own request", between(w.page(listed+"/sto_wish"), `<p class="meta">sto_wish`, "</p>"), "heard")
+	sees("Your requests", "word", row(w, home, "sto_wish"), "heard")
+	sees("the view of one's own request", "word", between(w.page(listed+"/sto_wish"), `<p class="meta">sto_wish`, "</p>"), "heard")
 
 	w = wished(t)
 	w.toInking("sto_song")
-	sees("the stories of a request of the inbox", fieldsOf(w.unfoldedAt(asked, "ask_1"))["Stories"], "idea", "inking")
+	sees("the stories of a request of the inbox", "chip", fieldsOf(w.unfoldedAt(asked, "ask_1"))["Stories"], "idea", "inking")
 
 	w = newWorld(t)
 	for i := range 101 {
@@ -437,7 +440,7 @@ func TestEveryListGivesAStepTheSameColour(t *testing.T) {
 	}
 	body := w.page(listed)
 	w.has("a long list", body, "shown in short")
-	sees("a list shown in short", w.rowOf(body, "sto_050"), "idea")
+	sees("a list shown in short", "word", w.rowOf(body, "sto_050"), "idea")
 }
 
 func TestAnEpicShowsItsChildrenAC3(t *testing.T) {

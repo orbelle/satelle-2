@@ -303,7 +303,7 @@ func TestAStepHasTheColourOfItsNameAndIsRedOnlyWhereAFaultStoppedIt(t *testing.T
 			const s = getComputedStyle(e), word = e.classList.contains('word'), row = e.closest('tr.row'), text = e.textContent, since = row && row.querySelector('.since');
 			const red = word ? as(e, false, 'color-mix(in srgb, var(--state-held) 62%, var(--ink))') : as(e, true, '');
 			const grey = [as(e, false, 'var(--muted)'), since && getComputedStyle(since).color];
-			return {In: row ? 'list' : e.closest('.where') ? 'where' : e.closest('.way') ? 'way' : e.closest('td[data-label=Step]') ? 'ledger' : 'other',
+			return {In: row ? 'list' : e.closest('.where') ? (text.startsWith('next:') ? 'next' : 'where') : e.closest('.way') ? 'way' : e.closest('td[data-label=Step]') ? 'ledger' : 'other',
 				ID: row ? row.id.slice(2) : location.pathname.split('/').pop(), Name: text.replace(/^(step|next):/, '').replace(/^! /, ''), Colour: s.color, Text: text, Title: e.title,
 				Red: s.color === red, Framed: word && (s.borderTopWidth !== '0px' || s.textTransform !== 'none' || s.backgroundColor !== 'rgba(0, 0, 0, 0)'), Grey: grey.includes(s.color)};
 		}); })()`
@@ -355,7 +355,7 @@ func TestAStepHasTheColourOfItsNameAndIsRedOnlyWhereAFaultStoppedIt(t *testing.T
 				colours[l.Name] = l.Colour
 			}
 		}
-		for _, place := range []string{"list", "where", "way", "ledger", "machine"} {
+		for _, place := range []string{"list", "where", "next", "way", "ledger", "machine"} {
 			if !places[place] {
 				t.Errorf("%s: no step was seen in the %s", scheme, place)
 			}
