@@ -294,7 +294,7 @@ func mainCheckout(root string) string {
 	return main
 }
 
-func Look(root, exports string) (*Factory, error) {
+func Look(ctx context.Context, root, exports string) (*Factory, error) {
 	f := &Factory{Root: root, exports: exports, live: map[string]int{}, quick: map[string][]engine.Action{}, checks: map[string]int{}}
 	path := f.runtime("ledger.db")
 	if !exists(path) {
@@ -304,7 +304,7 @@ func Look(root, exports string) (*Factory, error) {
 	if err != nil {
 		return nil, err
 	}
-	return f.opened(store, readsAll)
+	return f.opened(store, readsInTurn(ctx))
 }
 
 func readsAll(f *Factory, host string) (err error) {
@@ -312,7 +312,16 @@ func readsAll(f *Factory, host string) (err error) {
 	return err
 }
 
-func Open(root string) (*Factory, error) { return open(root, readsAll) }
+func Open(root string) (*Factory, error) {
+	return open(root, func(f *Factory, host string) error {
+		defer f.goesAhead()()
+		return readsAll(f, host)
+	})
+}
+
+func OpenInTurn(ctx context.Context, root string) (*Factory, error) {
+	return open(root, readsInTurn(ctx))
+}
 
 func open(root string, read func(f *Factory, host string) error) (*Factory, error) {
 	f := &Factory{Root: root, live: map[string]int{}, quick: map[string][]engine.Action{}, checks: map[string]int{}, share: share{tasks: map[int64]*task{}}, hearing: noticeLine{woken: make(chan struct{}, 1)}, able: able{found: map[string]finding{}}}

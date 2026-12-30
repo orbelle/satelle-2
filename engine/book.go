@@ -48,7 +48,7 @@ type Book struct {
 	shelf Shelf
 	later []ledger.Event
 	short *folder
-	lost  func(why error)
+	lost  func(why error) (done func(), err error)
 }
 
 func Open(store Store, host string, now func() time.Time) (*Book, error) {

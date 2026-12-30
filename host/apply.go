@@ -206,7 +206,7 @@ func Strands(ctx context.Context, dir string) (notes []string, err error) {
 		return nil, err
 	}
 	defer os.RemoveAll(exports)
-	f, err := Look(root, exports)
+	f, err := Look(ctx, root, exports)
 	if errors.Is(err, errNothingApplied) {
 		return []string{"no ledger is here, so it was not checked whether an open item still uses what this change takes away"}, nil
 	}

@@ -802,9 +802,27 @@ the next serve; the newest 100 are kept.
 whole ledger each time, and never cause such a line. Nor does a command that
 uses the state, or that only writes it again after new entries.
 
-A command that gets Ctrl-C or TERM while it reads the ledger or makes the state
-ends within 5 seconds, and not with 0. If it had not made its change yet, it
-records nothing. `serve` and `service run` first bring what runs to an order.
+Only one command of a user makes the state on a machine at a time, for all
+factories together. Another one that cannot use the kept state waits for its
+turn without a word. Then it goes on from what was kept, or makes the state
+itself, so a line comes only for the command that made it.
+
+- `doctor`, `brief`, `query --follow`, `check` and the screen wait too, for they
+  read the whole ledger each time.
+- All of these also wait while a `serve`, `service run`, `join` or `worker` that
+  has just started reads its ledger.
+- `serve`, `service run`, `join` and `worker` wait for no command, and neither
+  does a command that can use the kept state.
+- `status` waits even with a kept state when the service runs another copy of
+  satelle, for it then tries that copy on a copy of the whole ledger.
+- Commands take turns when they share the folder `~/.config/satelle`, or that in
+  `XDG_CONFIG_HOME`. When that folder cannot be used, only the commands of one
+  factory do.
+
+A command that gets Ctrl-C or TERM while it waits for its turn, reads the ledger
+or makes the state ends within 5 seconds, and not with 0. If it had not made its
+change yet, it records nothing. `serve` and `service run` first bring what runs
+to an order.
 
 ### A machine that you also work at
 

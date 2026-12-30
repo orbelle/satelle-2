@@ -2301,7 +2301,7 @@ func TestAStepWaitsWhileTheRemoteDoesNotAnswer(t *testing.T) {
 	must(t, os.Rename(bare, bare+".away"))
 	m.raise("sto_1")
 	m.until("the attempt lapses", func() bool { return len(m.did("sto_1", engine.OpLapsed)) == 1 })
-	other, err := Look(m.Root, t.TempDir())
+	other, err := Look(t.Context(), m.Root, t.TempDir())
 	must(t, err)
 	defer other.Close()
 	s, err := other.Status(t.Context())

@@ -770,7 +770,7 @@ func (w *newWorker) service(ctx context.Context) error {
 	const what = "service"
 	did, err := Install(ctx, false, "")
 	if errors.As(err, new(Another)) {
-		for _, part := range LookAtService(ctx, w.root).Parts[:2] {
+		for _, part := range LookAtService(ctx, w.root, false).Parts[:2] {
 			if !part.Works {
 				return w.stops(what, errors.New(part.What+": "+part.Fault+": "+part.Fix), w.over(false, "cd "+word(w.root)+" && "+word(w.program)+" status"))
 			}
