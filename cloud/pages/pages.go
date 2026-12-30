@@ -32,7 +32,7 @@ type Factory struct {
 
 type Source interface {
 	Factories(ctx context.Context) ([]Factory, error)
-	Live(ctx context.Context, factory string, dated bool) (*store.Live, error)
+	Live(ctx context.Context, factory string, dated bool, shown string) (*store.Live, error)
 	Asked(ctx context.Context, factory string, q *query.Question, own *string) (*store.Live, error)
 	Sent(l *store.Live, about ...string) ([]cloud.Act, error)
 	HostsIn(l *store.Live) ([]cloud.Host, error)
@@ -356,13 +356,17 @@ func (h *Pages) page(template string, build build) http.HandlerFunc {
 func (h *Pages) starts(r *http.Request, f Factory, template string) (k *kept, seen Seen, unseen, err error) {
 	ctx := r.Context()
 	late, named := !h.isWatched(ctx, f.ID), []string(nil)
-	if template == "now" {
+	shown := ""
+	switch template {
+	case "now":
 		named = actsOf(sentBy(r))
+	case "story":
+		shown = r.PathValue("item")
 	}
 	if !late {
 		seen, unseen = h.seen(ctx, f.ID)
 	}
-	if k, err = h.opens(ctx, f, template != "stories", named...); err == nil && late && k.behind() == "" {
+	if k, err = h.opens(ctx, f, template != "stories", shown, named...); err == nil && late && k.behind() == "" {
 		h.watchesFrom(ctx, f.ID, Seen{Head: k.live.Last, Hosts: k.hosts, Reached: store.Reached{Sequence: k.live.Sequence, Filled: true}})
 	}
 	if late {

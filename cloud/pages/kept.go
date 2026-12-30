@@ -55,6 +55,7 @@ type kept struct {
 	led     bool
 	figures map[int]map[string]*record
 
+	shown    string
 	asks     []string
 	heard    []cloud.Act
 	given    map[uint64]cloud.Act

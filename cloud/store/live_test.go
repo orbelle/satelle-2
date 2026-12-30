@@ -460,7 +460,7 @@ func TestEventsStoredWithoutLiveRowsAreWorkedInByWhoComesNext(t *testing.T) {
 	}
 	loads := func() *store.Live {
 		t.Helper()
-		l, err := s.server.LiveOf(t.Context(), 1, false)
+		l, err := s.server.LiveOf(t.Context(), 1, false, "")
 		must(t, err)
 		defer l.Close()
 		return l
@@ -556,7 +556,7 @@ func TestTheNewestEventOfAStoryIsFoundForEachRowOfAPage(t *testing.T) {
 	for _, id := range slices.Sorted(maps.Keys(want)) {
 		open = append(open, store.LiveEntry{At: len(open), Key: "row of " + id, ID: id})
 	}
-	live, err := s.server.LiveOf(t.Context(), 1, false)
+	live, err := s.server.LiveOf(t.Context(), 1, false, "")
 	must(t, err)
 	defer live.Close()
 	hits, err := live.Page(store.Stories{}, store.Stories{}, open, []int{0}, false, 0, 100)

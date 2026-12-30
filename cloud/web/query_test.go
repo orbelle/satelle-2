@@ -187,7 +187,7 @@ func TestAQuestionAboutOneStoryReadsNoOther(t *testing.T) {
 	t.Logf("%v", read)
 }
 
-func TestAQuestionIsAnsweredAsBeforeUntilTheRowsAreThere(t *testing.T) {
+func TestAQuestionIsAnsweredOnceTheRowsAreThere(t *testing.T) {
 	t.Parallel()
 	for name, before := range map[string][]string{
 		"no live rows": {"DELETE FROM cloud.live_events", "DELETE FROM cloud.live_items", "DELETE FROM cloud.live_revisions", "DELETE FROM cloud.live_schedules", "DELETE FROM cloud.live_sets", "DELETE FROM cloud.live"},
@@ -202,10 +202,12 @@ func TestAQuestionIsAnsweredAsBeforeUntilTheRowsAreThere(t *testing.T) {
 			if _, err := a.asMachine(aStep); client.Status(err) != http.StatusConflict || !strings.Contains(fmt.Sprint(err), "still being filled") {
 				t.Errorf("a machine is answered with %v", err)
 			}
-			early := fmt.Sprint(a.asClient(aStep))
+			if early := l.call(a.token, "read"); !strings.Contains(early, "being read") && !strings.Contains(early, "still being filled") {
+				t.Errorf("a client is answered with\n%s", early)
+			}
 			l.Settle()
-			if late := fmt.Sprint(a.asClient(aStep)); late != early {
-				t.Errorf("a client reads before\n%s\nand after\n%s", early, late)
+			if got := a.asClient(aStep); len(got["work"].Rows) != 1 || got["work"].Rows[0]["text"] != "It pours." {
+				t.Errorf("a client gets the work %v", got["work"])
 			}
 			all := 0
 			for _, e := range l.events {

@@ -778,7 +778,7 @@ func (l *Live) Again() { l.f.live.again = true }
 func (l *Live) Broken() error { return l.f.fault }
 
 func (l *Live) Expects(events ...ledger.Event) error {
-	var ids []string
+	var ids, versions []string
 	for _, e := range events {
 		if about(e) {
 			ids = append(ids, e.Subject)
@@ -786,7 +786,7 @@ func (l *Live) Expects(events ...ledger.Event) error {
 		switch e.Operation {
 		case OpCreated, OpTried:
 			with(e, func(v Created) {
-				ids = append(ids, v.From)
+				ids, versions = append(ids, v.From), append(versions, v.Version)
 				if v.Takes != nil {
 					ids = append(ids, v.Takes.Requests...)
 				}
@@ -808,6 +808,7 @@ func (l *Live) Expects(events ...ledger.Event) error {
 		}
 	}
 	l.f.meets(ids...)
+	l.f.fetches(versions...)
 	return l.f.fault
 }
 

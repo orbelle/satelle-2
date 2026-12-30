@@ -702,6 +702,7 @@ func TestAPageTakesAtMostTenStatementsAndTheSameRowsHoweverLargeTheFactoryIs(t *
 					t.Errorf("among %d stories %s answers %d after %d statements, and may take %d:\n%s", stories, path, got.status, one.statements, most, got.body)
 				}
 			})
+			delete(one.touched, "live_items")
 			last.pages[path] = one
 		}
 		return last

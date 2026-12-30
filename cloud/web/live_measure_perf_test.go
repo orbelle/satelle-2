@@ -288,7 +288,7 @@ func TestTheLiveRowsOfABusyHourAreMeasured(t *testing.T) {
 	var loads lengths
 	for range liveLoads {
 		began := time.Now()
-		l, err := held.LiveOf(t.Context(), factory, false)
+		l, err := held.LiveOf(t.Context(), factory, false, "")
 		must(err)
 		book, err := engine.OpenLive(&ledgerless{}, l.LiveHead, l, time.Now, func(engine.Applied, engine.State) []uint64 { return nil })
 		must(err)

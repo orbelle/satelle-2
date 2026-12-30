@@ -94,7 +94,7 @@ func TestNoStartAndNoPageStartsAReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer held.Rollback(t.Context())
-	if _, err := held.Exec(t.Context(), "LOCK TABLE cloud.replays IN ACCESS EXCLUSIVE MODE"); err != nil {
+	if _, err := held.Exec(t.Context(), "LOCK TABLE cloud.replays IN EXCLUSIVE MODE"); err != nil {
 		t.Fatal(err)
 	}
 

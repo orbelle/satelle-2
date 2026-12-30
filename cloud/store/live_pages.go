@@ -2,7 +2,9 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -11,6 +13,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/ledger"
 )
 
 const ofLive = "factory = $1"
@@ -201,14 +204,92 @@ func (l *Live) Before(place, most int) (ids []string, last int, err error) {
 	return ids, last, err
 }
 
-func (l *Live) Values(most, longest int) (categories, repositories, tags []string, err error) {
+func offered() string {
 	const last = "SELECT value, max(place) AS place, min(at) AS at FROM (SELECT %s FROM %s WHERE " + ofLive + ") every WHERE octet_length(value) BETWEEN 1 AND $3 GROUP BY value ORDER BY max(ARRAY[place, -at]) DESC, value LIMIT $2"
 	list := func(what, from string) string {
 		return "ARRAY(SELECT value FROM (" + fmt.Sprintf(last, what, from) + ") newest)"
 	}
-	err = l.tx.QueryRow(l.ctx, "SELECT "+list("category AS value, place, 0::bigint AS at", "cloud.live_items")+", "+list("repository AS value, place, 0::bigint AS at", "cloud.live_items")+", "+
-		list("value, place, at", "cloud.live_items, unnest(tags) WITH ORDINALITY of (value, at)"), l.factory, most, longest).Scan(&categories, &repositories, &tags)
-	return categories, repositories, tags, err
+	return "json_build_object('Categories', " + list("category AS value, place, 0::bigint AS at", "cloud.live_items") + ", 'Repositories', " + list("repository AS value, place, 0::bigint AS at", "cloud.live_items") + ", 'Tags', " +
+		list("value, place, at", "cloud.live_items, unnest(tags) WITH ORDINALITY of (value, at)") + ")"
+}
+
+type Offers struct{ Categories, Repositories, Tags []string }
+
+func (l *Live) Values(most, longest int) (o Offers, err error) {
+	if l.told != nil && l.told.offers != nil {
+		return *l.told.offers, nil
+	}
+	err = l.tx.QueryRow(l.ctx, "SELECT "+offered(), l.factory, most, longest).Scan(&o)
+	return o, err
+}
+
+type Told struct {
+	ID     string
+	Texts  []uint64
+	Whole  bool
+	Page   int
+	Rows   int
+	Open   uint64
+	Offers int
+
+	tale   *engine.Tale
+	log    []uint64
+	events []ledger.Event
+	offers *Offers
+}
+
+func (t *Told) of(id string) bool { return t != nil && t.ID == id }
+
+var refersTo = `'\\"(?:ID|Reply|For)\\":(\d{1,18})'`
+
+var tells = `WITH i AS MATERIALIZED (SELECT CASE WHEN NOT ` + lacksTale + ` THEN i.tale END AS tale FROM cloud.live_items i WHERE ` + ofLive + ` AND id = $4),
+	log AS MATERIALIZED (SELECT sequence, row_number() OVER (ORDER BY sequence DESC) - 1 AS n FROM (SELECT e.sequence FROM cloud.events e WHERE e.sequence <= $5 AND ` + fmt.Sprintf(ofSubject, "$4") + `
+		UNION SELECT t::bigint FROM i CROSS JOIN LATERAL jsonb_array_elements_text(CASE jsonb_typeof(i.tale->'Took') WHEN 'array' THEN i.tale->'Took' ELSE '[]' END) t) every),
+	shown AS MATERIALIZED (SELECT e.sequence, e.event FROM cloud.events e WHERE e.` + ofLive + ` AND e.sequence = ANY(ARRAY(SELECT unnest($6::bigint[])
+		UNION SELECT sequence FROM log WHERE $7 OR n / $8 = coalesce((SELECT n / $8 FROM log WHERE sequence = $10), least($9, (SELECT max(n) / $8 FROM log)))))),
+	named AS (SELECT DISTINCT m[1]::bigint AS sequence FROM shown CROSS JOIN LATERAL regexp_matches(event, ` + refersTo + `, 'g') m
+		WHERE strpos(event, '"Operation":"` + engine.OpReplied + `"') <> 0 OR strpos(event, '"Operation":"` + engine.OpTakenBack + `"') <> 0 OR strpos(event, '"Operation":"` + cloud.OpTakenBack + `"') <> 0)
+	SELECT 0::bigint, tale::text FROM i WHERE tale IS NOT NULL UNION ALL SELECT -1, json_agg(sequence ORDER BY sequence)::text FROM log
+	UNION ALL SELECT -2, ` + offered() + `::text WHERE $2 > 0 UNION ALL SELECT sequence, event FROM shown
+	UNION ALL SELECT e.sequence, e.event FROM cloud.events e WHERE e.` + ofLive + ` AND e.sequence = ANY(ARRAY(SELECT sequence FROM named EXCEPT SELECT sequence FROM shown))`
+
+func (l *Live) Tells(t Told) error {
+	rows, err := l.query(tells, t.Offers, t.Offers, text(t.ID), int64(l.Sequence), append([]uint64{}, t.Texts...), t.Whole, t.Rows, max(t.Page, 1)-1, int64(min(t.Open, math.MaxInt64)))
+	if err != nil {
+		return err
+	}
+	if l.said == nil {
+		l.said = map[uint64]ledger.Event{}
+	}
+	var at int64
+	var body string
+	if _, err := pgx.ForEachRow(rows, []any{&at, &body}, func() (err error) {
+		switch at {
+		case 0:
+			t.tale, err = engine.ReadTale([]byte(body))
+		case -1:
+			err = json.Unmarshal([]byte(body), &t.log)
+		case -2:
+			err = json.Unmarshal([]byte(body), &t.offers)
+		default:
+			var e ledger.Event
+			err = json.Unmarshal([]byte(body), &e)
+			l.said[e.Sequence] = e
+		}
+		return err
+	}); err != nil {
+		return err
+	}
+	if t.tale == nil {
+		return nil
+	}
+	if t.Whole {
+		for _, at := range t.log {
+			t.events = append(t.events, l.said[at])
+		}
+	}
+	l.told = &t
+	return nil
 }
 
 type StateEpic struct {
@@ -344,6 +425,9 @@ func (l *Live) talesWhere(which string, args ...any) (all []ItemTale, err error)
 }
 
 func (l *Live) Tales(ids []string) ([]ItemTale, error) {
+	if len(ids) == 1 && l.told.of(ids[0]) {
+		return []ItemTale{{ids[0], l.told.tale}}, nil
+	}
 	return l.talesWhere("id = ANY($2)", texts(ids))
 }
 

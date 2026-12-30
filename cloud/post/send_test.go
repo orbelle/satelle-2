@@ -77,7 +77,7 @@ func newBureau(t *testing.T) *bureau {
 	b.office = b.opens()
 	session, err := b.held.SignIn(t.Context(), cloudtest.Ann.Subject, cloudtest.Ann.Email)
 	must(t, err)
-	who, err := b.held.Session(t.Context(), session)
+	who, err := b.held.Session(t.Context(), session, "")
 	must(t, err)
 	code := store.Secret()
 	must(t, b.held.Ask(t.Context(), code, code[:8], "nut", cloud.ByPerson))

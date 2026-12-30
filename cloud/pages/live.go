@@ -5,7 +5,9 @@ import (
 	"context"
 	"errors"
 	"maps"
+	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -15,14 +17,14 @@ import (
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
-func (h *Pages) opens(ctx context.Context, f Factory, dated bool, named ...string) (*kept, error) {
-	o, err := h.source.Live(ctx, f.ID, dated)
+func (h *Pages) opens(ctx context.Context, f Factory, dated bool, shown string, named ...string) (*kept, error) {
+	o, err := h.source.Live(ctx, f.ID, dated, shown)
 	if err != nil {
 		return nil, unfilled(err)
 	}
 	k := newKept(f.ID, f.Name)
-	k.source = h.source
-	if err := k.starts(ctx, o, named...); err != nil {
+	k.source, k.shown = h.source, shown
+	if err := k.starts(ctx, o, shown, named...); err != nil {
 		o.Close()
 		return nil, err
 	}
@@ -42,7 +44,7 @@ func unfilled(err error) error {
 	return err
 }
 
-func (k *kept) starts(ctx context.Context, o *store.Live, named ...string) error {
+func (k *kept) starts(ctx context.Context, o *store.Live, shown string, named ...string) error {
 	if err := k.reads(ctx, o); err != nil {
 		return err
 	}
@@ -55,6 +57,9 @@ func (k *kept) starts(ctx context.Context, o *store.Live, named ...string) error
 		return err
 	}
 	about := slices.Clone(k.asks)
+	if it := k.state.Items[shown]; it != nil {
+		about = append(about, told{Item: it, answer: k.answer(it)}.about()...)
+	}
 	for _, id := range named {
 		about = append(about, withBack(id)...)
 	}
@@ -68,7 +73,7 @@ func (k *kept) starts(ctx context.Context, o *store.Live, named ...string) error
 
 func (h *Pages) renews(ctx context.Context, k *kept) error {
 	k.closes()
-	now, err := h.opens(ctx, Factory{ID: k.id, Name: k.name}, true)
+	now, err := h.opens(ctx, Factory{ID: k.id, Name: k.name}, true, k.shown)
 	if err == nil {
 		*k = *now
 	}
@@ -112,7 +117,7 @@ func (k *kept) hearsOf(acts []cloud.Act) error {
 func (k *kept) exchanges() (about []uint64) {
 	for _, it := range k.state.Items {
 		about = append(about, k.questions(it)...)
-		if n := len(it.Given); n != 0 && !it.Ended {
+		if n := len(it.Given); n != 0 && (!it.Ended || it.ID == k.shown) {
 			about = append(about, it.Given[n-1].Event)
 			if call := it.Given[n-1].Asked(); call != nil {
 				about = append(about, call.ID)
@@ -297,6 +302,19 @@ func (k *kept) worded(ids ...string) {
 		k.spoken[id] = true
 	}
 	k.sees()
+}
+
+func (k *kept) follows(it *engine.Item, q url.Values) {
+	if k.sides[it.ID] != nil {
+		return
+	}
+	t := store.Told{ID: it.ID, Texts: k.book.Untold([]string{it.ID}), Whole: len(it.Stories) == 0 && k.book.Talkative(it.ID), Rows: rows}
+	t.Page, _ = strconv.Atoi(q.Get("page"))
+	t.Open, _ = strconv.ParseUint(q.Get("event"), 10, 64)
+	if !it.Ended {
+		t.Offers = offered
+	}
+	k.fails(k.live.Tells(t))
 }
 
 func (k *kept) item(id string) *engine.Item {

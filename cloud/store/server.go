@@ -172,12 +172,16 @@ func (a *Account) reach(all []reach) {
 	}
 }
 
-func (s *Server) Session(ctx context.Context, session string) (Account, error) {
+func (s *Server) Session(ctx context.Context, session, visits string) (Account, error) {
 	var a Account
 	var all []reach
 	var cleared []clearedIn
-	err := s.pool.QueryRow(ctx, "SELECT a.id, "+called+", a.email, "+isOwner+", "+reaching("a.id", calledMaker)+", "+clears+` FROM cloud.sessions s JOIN cloud.accounts a ON a.id = s.account
-		WHERE s.hash = $1 AND s.expires > now() AND (`+isOwner+" OR "+isMember+" OR "+isGuest+")", hash(session), s.owner.Email).Scan(&a.ID, &a.Principal, &a.Email, &a.Owner, &all, &cleared)
+	args, seen := []any{hash(session), s.owner.Email}, ""
+	if visits != "" {
+		args, seen = append(args, visits), visiting
+	}
+	err := s.pool.QueryRow(ctx, seen+"SELECT a.id, "+called+", a.email, "+isOwner+", "+reaching("a.id", calledMaker)+", "+clears+` FROM cloud.sessions s JOIN cloud.accounts a ON a.id = s.account
+		WHERE s.hash = $1 AND s.expires > now() AND (`+isOwner+" OR "+isMember+" OR "+isGuest+")", args...).Scan(&a.ID, &a.Principal, &a.Email, &a.Owner, &all, &cleared)
 	a.reach(all)
 	a.clears(cleared)
 	return a, missing(err)

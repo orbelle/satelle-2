@@ -297,6 +297,8 @@ func (s *Stage) StartServer(owner Person, hub string) *httptest.Server {
 		look := Connect(s.t, s.Database.Server)
 		defer look.Close(context.Background())
 		for left, until := true, time.Now().Add(testutil.Patience); ; time.Sleep(10 * time.Millisecond) {
+			_, err := look.Exec(s.t.Context(), "UPDATE cloud.live l SET filling = clock_timestamp() WHERE filled IS NOT NULL AND stopped IS DISTINCT FROM sequence + 1 AND sequence < (SELECT sequence FROM cloud.events e WHERE e.factory = l.factory ORDER BY sequence DESC LIMIT 1)")
+			must(s.t, err)
 			must(s.t, site.Round(s.t.Context()))
 			must(s.t, look.QueryRow(s.t.Context(), "SELECT EXISTS (SELECT FROM cloud.factories f LEFT JOIN cloud.live l ON l.factory = f.id WHERE l.filled IS NULL)").Scan(&left))
 			if !left {

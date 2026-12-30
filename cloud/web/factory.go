@@ -49,8 +49,8 @@ func listed(held []cloud.Factory) (list []pages.Factory) {
 	return list
 }
 
-func (o source) Live(ctx context.Context, factory string, dated bool) (*store.Live, error) {
-	return o.store.Live(ctx, sessionOf(ctx).In(factory), dated)
+func (o source) Live(ctx context.Context, factory string, dated bool, shown string) (*store.Live, error) {
+	return o.store.Live(ctx, sessionOf(ctx).In(factory), dated, shown)
 }
 
 func (o source) Asked(ctx context.Context, factory string, q *query.Question, own *string) (*store.Live, error) {
@@ -180,11 +180,18 @@ func (w *web) newPages() *pages.Pages {
 	})
 }
 
+func visits(r *http.Request) (factory string) {
+	path, of := strings.CutPrefix(r.URL.Path, pages.Root)
+	if name, at, in := strings.Cut(path, "/"); of && in && at != "changes" && r.Header.Get(pages.Refreshes) == "" {
+		factory = name
+	}
+	return factory
+}
+
 func (w *web) factory(out http.ResponseWriter, r *http.Request, s session) error {
 	w.strict(out)
-	name, at, in := strings.Cut(strings.TrimPrefix(r.URL.Path, pages.Root), "/")
-	if in && at != "changes" && r.Header.Get(pages.Refreshes) == "" {
-		w.visit(r.Context(), service.KindPage, &s, name)
+	if visits(r) != "" && s.reader {
+		w.visit(r.Context(), service.KindPage, &s, visits(r))
 	}
 	asked := r.WithContext(context.WithValue(r.Context(), sessionKey{}, &s))
 	w.pages.ServeHTTP(out, asked)

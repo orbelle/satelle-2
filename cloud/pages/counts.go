@@ -65,7 +65,7 @@ func (h *Pages) numbers(ctx context.Context) (map[string]counted, error) {
 
 func (h *Pages) countsNow(ctx context.Context, s store.Stamp) counted {
 	c := counted{Serving: s.Serving, Made: true}
-	k, err := h.opens(ctx, Factory{ID: s.Factory, Name: s.Factory}, false)
+	k, err := h.opens(ctx, Factory{ID: s.Factory, Name: s.Factory}, false, "")
 	if err != nil {
 		c.Fault = !errors.Is(err, errReading)
 		c.Made = c.Fault

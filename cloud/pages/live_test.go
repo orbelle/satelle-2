@@ -186,7 +186,7 @@ func (w *world) changesWhileFilled(events ...ledger.Event) {
 			return
 		}
 		w.adds(events...)
-		l, err := w.source.Live(w.t.Context(), "fac_1", false)
+		l, err := w.source.Live(w.t.Context(), "fac_1", false, "")
 		if !errors.As(err, new(kept.Unread)) {
 			w.must(err)
 			l.Close()
@@ -311,7 +311,7 @@ func TestEachPageAndAWholeFillingEndWithOneConnection(t *testing.T) {
 	defer cancel()
 	const others = 5
 	for range others {
-		o, err := w.source.held.server.LiveOf(ctx, w.source.held.of["fac_1"], false)
+		o, err := w.source.held.server.LiveOf(ctx, w.source.held.of["fac_1"], false, "")
 		w.must(err)
 		defer o.Close()
 	}

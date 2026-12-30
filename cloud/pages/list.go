@@ -447,8 +447,28 @@ func stories(k *kept, r *http.Request, who string) (string, any, bool) {
 	every := l.tab("All", "")
 	l.Tabs = []tab{every}
 	open, failed := l.entries(p, views)
-	fits, err := k.live.Counts(l.over(k, nil), open)
+	over := l.over(k, failed)
+	only := over
+	only.Only = true
+	var past []store.Stories
+	if every.Active || l.Ended || l.Words != "" {
+		past = append(past, over)
+	}
+	if l.Words != "" {
+		past = append(past, only)
+	}
+	fits, counted, err := k.live.Counts(l.over(k, nil), open, past...)
 	k.fails(err)
+	covered, fitting, named := 0, 0, 0
+	if len(counted) != 0 {
+		covered, fitting = counted[0].Covers, counted[0].Fits
+	}
+	if len(counted) > 1 {
+		named = counted[1].Fits
+	}
+	if l.endless() {
+		fitting, named = 0, 0
+	}
 	var groups []found
 	var active []int
 	listed := 0
@@ -469,16 +489,7 @@ func stories(k *kept, r *http.Request, who string) (string, any, bool) {
 	if !slices.ContainsFunc(l.Tabs, func(t tab) bool { return t.Active }) {
 		l.Tabs = append(l.Tabs, l.tab(emptied(l.Show), l.Show))
 	}
-	ended, over := found{tab: tab{Label: "Ended"}}, l.over(k, failed)
-	covered, fitting := 0, 0
-	if every.Active || l.Ended || l.Words != "" {
-		covered, fitting = k.countsOver(l, over)
-	}
-	over.Only = true
-	named := 0
-	if l.Words != "" {
-		_, named = k.countsOver(l, over)
-	}
+	ended := found{tab: tab{Label: "Ended"}}
 	if over.Only = !l.Ended; every.Active {
 		l.All += covered
 		l.Hidden = fitting - named
@@ -554,18 +565,8 @@ func (l *list) over(k *kept, not map[string]bool) store.Stories {
 	return f
 }
 
-func (k *kept) countsOver(l *list, f store.Stories) (covered, fitting int) {
-	covered, fitting, err := k.live.CountStories(f)
-	k.fails(err)
-	for _, of := range []facet{ofAssignee, ofMachine, ofNext} {
-		if l.query.Has(of.name()) {
-			return covered, 0
-		}
-	}
-	if l.Mine && l.who == "" {
-		return covered, 0
-	}
-	return covered, fitting
+func (l *list) endless() bool {
+	return l.Mine && l.who == "" || slices.ContainsFunc([]facet{ofAssignee, ofMachine, ofNext}, func(of facet) bool { return l.query.Has(of.name()) })
 }
 
 type hit struct {

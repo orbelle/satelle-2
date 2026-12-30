@@ -192,11 +192,17 @@ func (r *liveRows) histories(head engine.LiveHead, ids []string) (map[string]*Hi
 }
 
 func (l *Live) Log(id string, took []uint64) (log []uint64, err error) {
+	if l.told.of(id) {
+		return l.told.log, nil
+	}
 	err = l.tx.QueryRow(l.ctx, "SELECT ARRAY(SELECT e.sequence FROM cloud.events e WHERE e.sequence <= $3 AND "+fmt.Sprintf(ofSubject, "$2")+" UNION SELECT unnest($4::bigint[]) ORDER BY 1)", l.factory, id, int64(l.Sequence), took).Scan(&log)
 	return log, err
 }
 
 func (l *Live) Histories(ids []string) (map[string]*History, error) {
+	if len(ids) == 1 && l.told.of(ids[0]) && l.told.Whole {
+		return map[string]*History{ids[0]: {l.told.tale, l.told.events}}, nil
+	}
 	return l.histories(l.LiveHead, ids)
 }
 

@@ -125,6 +125,7 @@ func story(k *kept, r *http.Request) (string, any, bool) {
 	if it == nil {
 		return "", nil, false
 	}
+	k.follows(it, r.URL.Query())
 	t := told{Item: it, Mark: k.mark(it), Way: k.side(it.ID).Ways, Last: it.Last.Reason, Criteria: k.applied.Criteria(*it), typed: typed(r), answer: k.answer(it), Spoken: exchangeOf(it)}
 	if t.Judged = aStory(it) && k.finished(it); t.Judged {
 		t.Lacks = missing(k.breaches(it))

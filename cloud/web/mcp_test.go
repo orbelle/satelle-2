@@ -620,7 +620,7 @@ func (l *large) cost(route string, do func() string) (c cost) {
 
 var pagesOf = map[string][]string{
 	"factories": {"/f/"},
-	"overview":  {"/f/north/needs"},
+	"overview":  {"/f/north/machines"},
 	"stories":   {"/f/north/stories"},
 	"story":     {"/f/north/stories/sto_00000000"},
 	"releases":  {"/f/north/stories"},
@@ -656,8 +656,8 @@ func TestAC7AToolCostsNoMoreThanItsPage(t *testing.T) {
 	l := newLarge(t, 10_000, 200)
 	_, token, _ := granted(t, l.server, l.browser)
 	first := l.cost("/mcp", func() string { return l.call(token, "overview") })
-	l.fetch("/f/north/needs", "")
-	page := l.ask("/f/north/needs", routes["/f/north/needs"], "")
+	l.fetch("/f/north/machines", "")
+	page := l.ask("/f/north/machines", routes["/f/north/machines"], "")
 	if !itself(page) {
 		t.Errorf("AC7: after a start the page answers %d:\n%s", page.status, page.body)
 	}
@@ -665,7 +665,7 @@ func TestAC7AToolCostsNoMoreThanItsPage(t *testing.T) {
 		t.Errorf("AC7: after a start the first answer read %d rows, and the page %d", first.rows, page.rows)
 	}
 	l.call(token, "overview")
-	if again := l.ask("/f/north/needs", routes["/f/north/needs"], ""); !itself(again) || again.rows != page.rows {
+	if again := l.ask("/f/north/machines", routes["/f/north/machines"], ""); !itself(again) || again.rows != page.rows {
 		t.Errorf("AC7: a page after a tool answers %d and read %d rows, and before it %d:\n%s", again.status, again.rows, page.rows, again.body)
 	}
 	for _, tool := range slices.Sorted(maps.Keys(pagesOf)) {

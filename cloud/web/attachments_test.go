@@ -399,6 +399,8 @@ func TestWhoeverSeesOnlyTheirOwnRequestsGetsTheFilesOfThoseAndNoOthers(t *testin
 	c.north.must(err)
 	c.north.must(c.north.book.ReplyWith(action, engine.ReplyDone, "", with, by("ann", act(3))))
 	c.north.send()
+	cloudtest.Exec(t, c.Owner, `INSERT INTO cloud.acts (factory, id, account, principal, subject, act, event) SELECT f.id, e.event::json->>'Session', f.account, 'ann', e.event::json->>'Subject', '{"what":"tell"}', e.sequence
+		FROM cloud.events e JOIN cloud.factories f ON f.id = e.factory WHERE f.name = 'north' AND e.event::json->>'Session' LIKE 'act_%' ON CONFLICT (factory, id) DO UPDATE SET event = excluded.event`)
 
 	gets := func(who string, b *browsertest.Browser, at string, want bool) {
 		t.Helper()

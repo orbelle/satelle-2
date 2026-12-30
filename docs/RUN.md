@@ -4339,7 +4339,7 @@ ledger, one run of each. This shows only what the program does when git is slow.
 
 `make measure-pages` loads each page of a factory 100 times, while 120 machines
 call the server, and prints what a load costs. It changes nothing, and fails only
-when a load of Active takes more than 10 statements. Give it a copy of a ledger.
+when a load of one of the pages takes more than 10 statements. Give it a copy of a ledger.
 The machine that leads a factory has the ledger in `.satelle/runtime/ledger.db`,
 and every joined machine has the same one:
 

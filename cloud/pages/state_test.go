@@ -233,12 +233,12 @@ func (s *source) holds(factory string) (id int64, err error) {
 	return id, nil
 }
 
-func (s *source) Live(ctx context.Context, factory string, dated bool) (*kept.Live, error) {
+func (s *source) Live(ctx context.Context, factory string, dated bool, shown string) (*kept.Live, error) {
 	id, err := s.opened(ctx, factory, false)
 	if err != nil {
 		return nil, err
 	}
-	return s.held.server.LiveOf(ctx, id, dated)
+	return s.held.server.LiveOf(ctx, id, dated, shown)
 }
 
 func (s *source) Asked(ctx context.Context, factory string, q *query.Question, own *string) (*kept.Live, error) {
@@ -246,7 +246,7 @@ func (s *source) Asked(ctx context.Context, factory string, q *query.Question, o
 	if err != nil {
 		return nil, err
 	}
-	person, err := s.held.server.Session(ctx, s.held.session)
+	person, err := s.held.server.Session(ctx, s.held.session, "")
 	if err != nil {
 		return nil, err
 	}

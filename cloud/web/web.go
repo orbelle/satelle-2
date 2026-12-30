@@ -301,7 +301,7 @@ func (w *web) session(r *http.Request) (session, error) {
 		account, err := w.store.Checking(r.Context(), secret)
 		return session{Account: account, secret: secret, reader: true, check: true}, err
 	}
-	account, err := w.store.Session(r.Context(), secret)
+	account, err := w.store.Session(r.Context(), secret, visits(r))
 	return session{Account: account, secret: secret}, err
 }
 

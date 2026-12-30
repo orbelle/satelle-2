@@ -340,9 +340,18 @@ func TestEveryPageShowsTheSameBeforeAndAfterItsLiveRowsAreFilled(t *testing.T) {
 			}
 			return all
 		}
-		after := reads()
+		added := func() (all string) {
+			t.Helper()
+			w.must(w.source.held.conn.QueryRow(t.Context(), "SELECT string_agg(concat_ws(' ', id, tale, visited, stood, checked, breached, talks), E'\\n' ORDER BY id) FROM cloud.live_items WHERE factory = $1", w.source.held.of["fac_1"]).Scan(&all))
+			return all
+		}
+		after, written := reads(), added()
 		w.lacks()
 		before := reads()
+		w.must(w.source.settled(t.Context()))
+		if filled := added(); filled != written {
+			t.Errorf("the filling gives rows that differ from those written with their events:\n%s", apart(written, filled))
+		}
 		for at, want := range before {
 			if got := after[at]; got != want {
 				i := 0

@@ -367,7 +367,7 @@ func (h *Pages) read(ctx context.Context, factory, right string, do func(f Facto
 }
 
 func (h *Pages) of(ctx context.Context, f Factory, dated bool, do func(f Factory, k *kept) (Answer, error)) (Answer, error) {
-	k, err := h.opens(ctx, f, dated)
+	k, err := h.opens(ctx, f, dated, "")
 	if err != nil {
 		return Answer{}, err
 	}

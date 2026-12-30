@@ -37,6 +37,7 @@ const (
 	liveOpen   = "i.open"
 	liveAsking = "i.asks"
 	liveBegun  = "i.id = ANY(ARRAY(SELECT id FROM cloud.live_items WHERE factory = $1 AND open UNION ALL SELECT id FROM cloud.live_items WHERE factory = $1 AND stopped IS NOT NULL AND NOT open))"
+	liveShut   = "i.id = $3 AND i.ended AND NOT i.open AND i.stopped IS NULL"
 	liveWithin = "i.ended AND (i.entered >= $2 OR i.closed = (SELECT max(closed) FROM cloud.live_items WHERE factory = $1 AND ended))"
 	liveSaid   = " UNION ALL SELECT '', 0, false, false, false, 0, '', '', '', '', NULL, '', '', '', 0, 0, false, NULL, false, NULL, 0, '', '', '', NULL, NULL, e.event, '', NULL FROM cloud.events e WHERE e.factory = $1 AND e.sequence "
 	saidNamed  = liveSaid + "= ANY($5)"
@@ -715,6 +716,7 @@ type Live struct {
 	heard     map[string]bool
 	stuck     stuck
 	gap       []ledger.Event
+	told      *Told
 }
 
 type stuck struct {
@@ -766,7 +768,7 @@ func (l *Live) Open() ([]engine.LiveItem, error) { return l.open, nil }
 
 func (l *Live) Schedules(string) (map[string]json.RawMessage, error) { return l.schedules, nil }
 
-func (s *Server) opensLive(ctx context.Context, tx pgx.Tx, factory int64, dated bool) (*Live, error) {
+func (s *Server) opensLive(ctx context.Context, tx pgx.Tx, factory int64, dated bool, shown string) (*Live, error) {
 	l := &Live{Lasts: map[string]time.Time{}, liveRows: &liveRows{ctx: ctx, tx: tx, factory: factory, sets: &s.by.sets}, schedules: map[string]json.RawMessage{}, settled: map[string]ledger.Event{}, heard: map[string]bool{}}
 	all, held, sets, pathless := l.sets.known(factory)
 	var last lastEvent
@@ -778,7 +780,11 @@ func (s *Server) opensLive(ctx context.Context, tx pgx.Tx, factory int64, dated 
 	if dated {
 		items = inDated
 	}
-	l.asks(b, items+liveBegun, &found, nil, pathless)
+	if shown == "" {
+		l.asks(b, items+liveBegun, &found, nil, pathless)
+	} else {
+		l.asks(b, items+liveBegun+" UNION ALL "+inWhole+liveShut, &found, nil, pathless, text(shown))
+	}
 	if err := l.sends(b); err != nil {
 		return l, err
 	}
@@ -795,6 +801,8 @@ func (s *Server) opensLive(ctx context.Context, tx pgx.Tx, factory int64, dated 
 	for _, it := range found {
 		if it.Open {
 			l.open, l.Lasts[it.ID] = append(l.open, it), it.Last
+		} else if it.ID == shown {
+			l.open = append(l.open, it)
 		}
 		if it.Stopped != 0 {
 			l.Broken = append(l.Broken, it)
@@ -842,20 +850,20 @@ func (r *liveRows) turning(head *engine.LiveHead) error {
 	return err
 }
 
-func (s *Server) Live(ctx context.Context, in Access, dated bool) (*Live, error) {
+func (s *Server) Live(ctx context.Context, in Access, dated bool, shown string) (*Live, error) {
 	if in.id == 0 {
 		return nil, cloud.ErrNotFound
 	}
-	return s.LiveOf(ctx, in.id, dated)
+	return s.LiveOf(ctx, in.id, dated, shown)
 }
 
-func (s *Server) LiveOf(ctx context.Context, factory int64, dated bool) (*Live, error) {
+func (s *Server) LiveOf(ctx context.Context, factory int64, dated bool, shown string) (*Live, error) {
 	for caught := false; ; caught = true {
 		tx, err := s.lives.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 		if err != nil {
 			return nil, err
 		}
-		l, err := s.opensLive(ctx, tx, factory, dated)
+		l, err := s.opensLive(ctx, tx, factory, dated, shown)
 		late := err == nil && !caught && l.Filled && l.Behind() && !halted(l.LiveHead, l.halter, s.by.program)
 		if err == nil && !late && l.Filled {
 			return l, nil
