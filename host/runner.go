@@ -606,6 +606,12 @@ func (f *Factory) session(ctx context.Context, a engine.Action) (_ setting, _ Ag
 	if err != nil {
 		return s, agent, made, err
 	}
+	sent := ""
+	if a.Kind == engine.KindAgent {
+		if sent, err = sentFor(events, a.Item); err != nil {
+			return s, agent, made, err
+		}
+	}
 	made.dir = s.dir
 	made.config = s.config
 	made.writes = a.Writes
@@ -781,7 +787,7 @@ func (f *Factory) session(ctx context.Context, a engine.Action) (_ setting, _ Ag
 	var principles []string
 	f.Book.View(func(applied engine.Applied, _ engine.State) { principles = applied.Principles(a) })
 	s.item.Talk.Drafts = f.openDrafts(s.item)
-	made.prompt = prompt(skill, principles, s.item, said, facts)
+	made.prompt = prompt(skill, principles, s.item, said, sent, facts)
 	return s, agent, made, nil
 }
 
