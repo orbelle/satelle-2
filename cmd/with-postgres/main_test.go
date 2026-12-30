@@ -88,7 +88,7 @@ func TestACommandThatFailsForLackOfRoomSaysSoInOneLine(t *testing.T) {
 		return pgtest.StartWithin(ctx, 128<<10)
 	}
 	t.Cleanup(func() { start = pgtest.Start })
-	const line = pgtest.NoRoom + "its container has a limit of 128 MB, and Postgres reached it\n"
+	const line = "no room for the database of the tests: its container has a limit of 128 MB, and Postgres reached it\n"
 	for how, want := range map[string]struct {
 		code int
 		said string

@@ -16,8 +16,6 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-const NoRoom = "no room for the database of the tests: "
-
 var (
 	logged   = regexp.MustCompile(`(?m)^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+ \S+ \[\d+\] (?:LOG|WARNING|ERROR|FATAL|PANIC|DETAIL):  (.*)$`)
 	cutShort = regexp.MustCompile(`^could not extend file .*: wrote only \d+ of \d+ bytes`)
@@ -43,7 +41,7 @@ func StartWithin(ctx context.Context, kb int) (address string, end func(code int
 	return address, func(code int, out io.Writer) {
 		defer remove()
 		if code != 0 && outOfRoom(logOf(id)) {
-			fmt.Fprintf(out, "%sits container has a limit of %d MB, and Postgres reached it\n", NoRoom, kb>>10)
+			fmt.Fprintf(out, "no room for the database of the tests: its container has a limit of %d MB, and Postgres reached it\n", kb>>10)
 		}
 	}, nil
 }

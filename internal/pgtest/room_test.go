@@ -46,6 +46,7 @@ func TestAPackageThatFillsItsDatabase(t *testing.T) {
 
 func TestAPackageThatFailsForLackOfRoomSaysSoInOneLine(t *testing.T) {
 	NeedsContainer(t)
+	const begins = "no room for the database of the tests: "
 	for how, want := range map[string]struct {
 		code, lines int
 		holds, not  string
@@ -66,11 +67,11 @@ func TestAPackageThatFailsForLackOfRoomSaysSoInOneLine(t *testing.T) {
 			}
 			out, lines := string(b), 0
 			for line := range strings.Lines(out) {
-				if strings.HasPrefix(line, NoRoom) && strings.Contains(line, " 128 MB") {
+				if strings.HasPrefix(line, begins) && strings.Contains(line, " 128 MB") {
 					lines++
 				}
 			}
-			if code := run.ProcessState.ExitCode(); code != want.code || lines != want.lines || strings.Count(out, NoRoom) != want.lines {
+			if code := run.ProcessState.ExitCode(); code != want.code || lines != want.lines || strings.Count(out, begins) != want.lines {
 				t.Errorf("it ended with %d and %d lines, not with %d and %d:\n%s", code, lines, want.code, want.lines, out)
 			}
 			if !strings.Contains(out, want.holds) || want.not != "" && strings.Contains(out, want.not) {
