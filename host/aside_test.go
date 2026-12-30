@@ -40,7 +40,7 @@ func TestAResultThatWasSetAsideIsTakenAndItsStepIsNotDoneAgain(t *testing.T) {
 	fl.works(a, "sto_1")
 	fl.works(b, "sto_2")
 	a.sentAll()
-	a.cutOff()
+	s.cutsOffPrime(a)
 	a.opens("sto_1")
 	s.endsCutOff(a, "sto_1")
 	s.namesAnother(b)
@@ -103,7 +103,7 @@ func TestAFileIsNamedOnlyTogetherWithItsResults(t *testing.T) {
 		}
 	}
 	a.asked.Store(&asked)
-	a.cutOff()
+	s.cutsOffPrime(a)
 	git(t, a.child, "remote", "set-url", "--push", "origin", fl.bare+".gone")
 	a.opens("sto_1")
 	s.endsCutOff(a, "sto_1")
@@ -276,7 +276,7 @@ func (fl *fleet) endsAside(keeps bool) (a, b *member) {
 	fl.works(a, "sto_1")
 	fl.works(b, "sto_2")
 	a.sentAll()
-	a.cutOff()
+	fl.cutsOffPrime(a)
 	if keeps {
 		git(fl.t, a.child, "remote", "set-url", "--push", "origin", fl.bare+".gone")
 	}

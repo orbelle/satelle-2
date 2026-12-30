@@ -528,7 +528,7 @@ func TestAPrimeThatIsCutOffStartsNothingNewAndNothingItDidIsDroppedWithoutAWord(
 		j, _ := a.Joined()
 		return j.Unsent == 0 && slices.Contains(operations(a.events0(), ""), engine.OpRunningTaken) && slices.Equal(a.events0(), b.events0())
 	})
-	a.cutOff()
+	s.cutsOffPrime(a)
 	a.raise("sto_1")
 	s.endsCutOff(a, "sto_1")
 	a.role.set(false, true, 1, time.Now())

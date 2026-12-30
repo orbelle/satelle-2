@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"html"
 	"io"
@@ -558,18 +557,6 @@ func tileOf(body string) string {
 	return regexp.MustCompile(`(?s)<li class="panel tile">.*?</li>`).FindString(body)
 }
 
-type asksAgain struct{ http.RoundTripper }
-
-func (a asksAgain) RoundTrip(r *http.Request) (*http.Response, error) {
-	for end := time.Now().Add(testutil.Patience); ; {
-		answer, err := a.RoundTripper.RoundTrip(r)
-		var slow net.Error
-		if !errors.As(err, &slow) || !slow.Timeout() || r.Context().Err() != nil || time.Now().After(end) {
-			return answer, err
-		}
-	}
-}
-
 func TestAStateThatIsMissingDamagedOrOfAnUnknownFormIsMadeAgainByOneCopy(t *testing.T) {
 	t.Parallel()
 	events := grown(t, 600, 10, 100, time.Now())
@@ -597,7 +584,6 @@ func TestAStateThatIsMissingDamagedOrOfAnUnknownFormIsMadeAgainByOneCopy(t *test
 			c.servers, c.reports, c.browser = nil, nil, nil
 			c.starts(does.form)
 			c.starts(does.form)
-			within := &http.Transport{ResponseHeaderTimeout: 2 * time.Second, DisableKeepAlives: true}
 			asks := func(by http.RoundTripper) {
 				next := browsertest.New(t, by)
 				for _, server := range c.servers {
@@ -605,7 +591,7 @@ func TestAStateThatIsMissingDamagedOrOfAnUnknownFormIsMadeAgainByOneCopy(t *test
 				}
 				c.browser = next
 			}
-			asks(within)
+			asks(&http.Transport{ResponseHeaderTimeout: 2 * time.Second, DisableKeepAlives: true})
 			for i := range c.servers {
 				if tile := tileOf(c.page(i, "/f/")); does.unmet && tile != before || !does.unmet && !strings.Contains(tile, isRead) {
 					t.Errorf("before a page met the harm, the tile of copy %d says:\n%s\nand before the harm\n%s", i, tile, before)
@@ -624,7 +610,7 @@ func TestAStateThatIsMissingDamagedOrOfAnUnknownFormIsMadeAgainByOneCopy(t *test
 					t.Errorf("the tile of copy %d does not say that the factory is being read:\n%s", i, tile)
 				}
 			}
-			asks(asksAgain{within})
+			asks(nil)
 			c.Still = false
 			c.starts(does.form)
 			c.starts(does.form)
