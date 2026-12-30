@@ -134,7 +134,8 @@ func TestWhatIsNotSeenOrCannotWorkStandsFirstOnStatusWithItsMark(t *testing.T) {
 	}{
 		{"at its limit with a stand-in", "tone-parked at its limit", agent("scribe", "spare", cloud.AtLimit)},
 		{"at its limit with none", "tone-held at its limit", agent("scribe", "", cloud.AtLimit)},
-		{"out of reach", "tone-held unreachable", agent("scribe", "spare", cloud.Failing)},
+		{"out of reach with a stand-in", "tone-waiting unreachable", agent("scribe", "spare", cloud.Failing)},
+		{"out of reach with none", "tone-held unreachable", agent("scribe", "", cloud.Failing)},
 	} {
 		first, second := working(4, "home"), working(5, "nut")
 		first.Agents = []cloud.Agent{spare, c.scribe}

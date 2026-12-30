@@ -1015,6 +1015,13 @@ func details(s host.Status, e engine.Entry) (lines []detail) {
 	if s.Next == nil {
 		return lines
 	}
+	switch place := slices.Index(s.Next.Order, e.ID) + 1; place {
+	case 0:
+	case 1:
+		lines = append(lines, plainly("place 1 in the order: it goes first")...)
+	default:
+		lines = append(lines, plainly(fmt.Sprintf("place %d in the order", place))...)
+	}
 	for _, b := range s.Next.Stories {
 		if b.ID == e.ID {
 			lines = append(lines, plainly(fmt.Sprintf("holds %d back", b.Holds))...)
@@ -1207,6 +1214,19 @@ func equipment(s host.Status) []section {
 			}
 			ill.rows = append(ill.rows, []string{a.Name, "", state, a.Reason, checked})
 			ill.does = append(ill.does, "satelle doctor")
+		}
+	}
+	for _, h := range machinesIn(s) {
+		c := h.Check()
+		if h.This || h.Gone || !h.Serves || c == nil {
+			continue
+		}
+		name := cloud.NameOf(machinesIn(s), h.ID)
+		for _, p := range c.Parts {
+			if agent, is := strings.CutPrefix(p.Name, cloud.OfAgent); is && p.Narrow {
+				ill.rows = append(ill.rows, []string{agent, "", cloud.Failing + " on " + name, p.Why, "checked " + clock(p.At)})
+				ill.does = append(ill.does, "satelle machine check "+name)
+			}
 		}
 	}
 	return []section{all, change, ill, old, unchecked(s), lacking(s), keptFrom(s)}

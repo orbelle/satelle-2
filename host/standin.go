@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
@@ -13,18 +14,18 @@ import (
 
 func (f *Factory) doneBy(ctx context.Context, o offer, a engine.Action) (name, why string, is refusing) {
 	need := f.needOf(ctx, a.Item, a.Agent)
-	if fault := o.Lacks[need]; fault == "" || !cloud.Replaced(fault) {
+	if o.Lacks[need] == "" {
 		return a.Agent, "", perhaps
 	}
 	agent, err := f.agent(ctx, a.Item, a.Agent)
+	why, _ = o.hasNot([]string{need})
 	if err != nil || agent.Fallback == "" {
-		return a.Agent, "", perhaps
+		return "", why, wanting
 	}
 	other, err := f.agent(ctx, a.Item, agent.Fallback)
 	if err != nil {
 		return "", err.Error(), perhaps
 	}
-	why, _ = o.hasNot([]string{need})
 	if a.OtherFamily && slices.Contains(a.Families, other.Family) {
 		return "", fmt.Sprintf("%s, and its fallback %s is of the family %s, which did the work", why, agent.Fallback, other.Family), wanting
 	}
@@ -46,29 +47,34 @@ func (f *Factory) aloneOffer(ctx context.Context) (o offer, err error) {
 	}
 	o.Lacks = map[string]string{}
 	for _, a := range agents {
-		switch a.State {
-		case cloud.Working, cloud.AtLimit:
+		switch {
+		case a.State == cloud.Working, a.State == cloud.AtLimit, f.able.isAwaited(a.Name, a.Checked):
 			o.Has = append(o.Has, agentOf(a.Name))
-		case cloud.Failing:
+		case a.State == cloud.Failing:
 			o.Lacks[agentOf(a.Name)] = a.Reason
+		}
+	}
+	for need, fault := range f.able.offer(nil).Lacks {
+		if strings.HasPrefix(need, cloud.OfAgent) {
+			o.Lacks[need] = fault
 		}
 	}
 	return o, nil
 }
 
-func (f *Factory) doneAlone(ctx context.Context, a engine.Action) (name, why string) {
+func (f *Factory) doneAlone(ctx context.Context, a engine.Action) (name, why string, missing []string) {
 	if a.Agent == "" {
-		return "", ""
+		return "", "", nil
 	}
 	o, err := f.aloneOffer(ctx)
 	if err != nil {
-		return "", err.Error()
+		return "", err.Error(), nil
 	}
 	name, why, is := f.doneBy(ctx, o, a)
 	if is == wanting {
-		return a.Agent, ""
+		return "", nobody + why, []string{f.needOf(ctx, a.Item, a.Agent)}
 	}
-	return name, why
+	return name, why, nil
 }
 
 func (f *Factory) offerAt(ctx context.Context, worker string) (o offer, machine string, err error) {
@@ -93,10 +99,7 @@ func (f *Factory) authorAt(ctx context.Context, a engine.Action, worker string, 
 	if err != nil {
 		return who, err
 	}
-	name, why, is := f.doneBy(ctx, o, a)
-	if is == wanting && !f.role.many() {
-		return who, nil
-	}
+	name, why, _ := f.doneBy(ctx, o, a)
 	if why != "" {
 		return who, errors.New(why)
 	}

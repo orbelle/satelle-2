@@ -70,6 +70,7 @@ func newWorld(t *testing.T, changes ...string) *world {
 	if err != nil {
 		t.Fatal(err)
 	}
+	testutil.DropLeftFolders(t, dir)
 	w := &world{t: t, program: program, stage: filepath.Join(dir, "stage"), factory: filepath.Join(dir, "factory"), child: filepath.Join(dir, "child")}
 	bin, err := filepath.Abs("testdata/bin")
 	w.must(err)

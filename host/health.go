@@ -7,6 +7,7 @@ import (
 	"errors"
 	"maps"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -25,6 +26,15 @@ const (
 	checksFile = "agents.json"
 	askedFile  = "agents.asked"
 )
+
+var timedOut = regexp.MustCompile(`(?i)\brequests?\b.*\btimed[ -]?out\b`)
+
+type slowly struct {
+	at  time.Time
+	why string
+}
+
+func (s slowly) Error() string { return s.why }
 
 func short(text string) string {
 	text = strings.Join(strings.FieldsFunc(veil(text), func(r rune) bool { return unicode.IsSpace(r) || !unicode.IsPrint(r) }), " ")
@@ -86,17 +96,17 @@ func resultOf(name string, a Agent, r engine.Report, now time.Time) cloud.Agent 
 }
 
 func (f *Factory) heard(name string, a Agent, r engine.Report) error {
-	return f.keepResult(name, a, r, nil)
+	return f.keepResult(name, a, r, nil, time.Now())
 }
 
-func (f *Factory) keepResult(name string, a Agent, r engine.Report, asked *cloud.Head) error {
+func (f *Factory) keepResult(name string, a Agent, r engine.Report, asked *cloud.Head, at time.Time) error {
 	f.kept.Lock()
 	defer f.kept.Unlock()
 	kept, err := f.results()
 	if err != nil {
 		return err
 	}
-	n := lately{Agent: resultOf(name, a, r, time.Now()), Named: r.Limit != nil && r.Limit.Named}
+	n := lately{Agent: resultOf(name, a, r, at), Named: r.Limit != nil && r.Limit.Named}
 	if asked != nil {
 		n.Head, n.Answered = *asked, n.State == cloud.Working
 	} else if was := kept[name]; a.is(was.Agent) {
@@ -192,6 +202,18 @@ func (f *Factory) due(name string, a Agent, kept cloud.Agent, began, now time.Ti
 		(n.Checked.Before(began) || kept.State == cloud.AtLimit || now.Sub(n.Checked) >= a.interval(kept.State))
 }
 
+func (f *Factory) awaits(name string, a Agent) (again time.Time, is bool) {
+	f.able.mu.Lock()
+	at, slow := f.able.slow[name]
+	f.able.mu.Unlock()
+	if !slow {
+		return again, false
+	}
+	kept, err := f.checked()
+	last := kept[name]
+	return at.Add(agentLate), err == nil && a.counts(last) && last.Checked.Equal(at)
+}
+
 func (f *Factory) watch(ctx context.Context, tell func(string)) {
 	w := &watch{f: f, began: time.Now(), tell: tell, asking: map[string]bool{}}
 	defer w.all.Wait()
@@ -260,6 +282,9 @@ func (w *watch) look(ctx context.Context) error {
 
 func (w *watch) isToAsk(name string, a Agent, kept cloud.Agent) bool {
 	now := time.Now()
+	if again, is := w.f.awaits(name, a); is {
+		return !now.Before(again) && w.f.agentNow(name, a, kept, now).State != cloud.AtLimit && !w.f.limitedElsewhere(name, a, now)
+	}
 	return w.f.due(name, a, kept, w.began, now) || w.f.wanted(name, a, kept, now) || w.f.probes(name, a, now)
 }
 
@@ -270,7 +295,10 @@ func (w *watch) asks(ctx context.Context, name string, a Agent, c Config) error 
 		return err
 	}
 	r, err := w.f.question(ctx, name, a, c)
-	if _, reached := w.f.limit(name, a); reached && r.Limit == nil && r.Verdict != engine.Passed && cloud.Replaced(r.Reason) {
+	if errors.As(err, new(slowly)) {
+		return nil
+	}
+	if _, reached := w.f.limit(name, a); ctx.Err() == nil && r.Limit == nil && r.Verdict != engine.Passed && (!reached || cloud.Replaced(r.Reason)) {
 		w.f.able.fails(agentOf(name), fault(r))
 	}
 	return err
@@ -290,12 +318,26 @@ func (f *Factory) question(ctx context.Context, name string, a Agent, c Config) 
 	defer os.RemoveAll(f.sessionDir(s.id))
 	var head cloud.Head
 	head.Sequence, head.Hash = f.Book.Head()
+	_, second := f.awaits(name, a)
 	began := time.Now()
-	r := f.ask(ctx, a, s, nil)
-	if errors.Is(ctx.Err(), context.Canceled) || f.asked().After(began) {
-		return r, nil
+	within, cancel := context.WithTimeout(ctx, trying)
+	defer cancel()
+	r := f.ask(within, a, s, nil)
+	at := time.Now()
+	late := errors.Is(within.Err(), context.DeadlineExceeded) || timedOut.MatchString(r.Reason)
+	var slow error
+	if late && !second && r.Limit == nil && r.Verdict != engine.Passed && f.gauge.strainedSince(began) {
+		slow = slowly{at, r.Reason}
 	}
-	err := f.keepResult(name, a, r, &head)
+	if errors.Is(ctx.Err(), context.Canceled) || f.asked().After(began) {
+		return r, slow
+	}
+	if slow != nil {
+		f.able.mu.Lock()
+		f.able.awaits(name, at)
+		f.able.mu.Unlock()
+	}
+	err := cmp.Or(f.keepResult(name, a, r, &head, at), slow)
 	if _, reached := f.limit(name, a); reached {
 		f.share.hurry.Store(true)
 	}
@@ -304,6 +346,7 @@ func (f *Factory) question(ctx context.Context, name string, a Agent, c Config) 
 
 func (f *Factory) answers(ctx context.Context, name string, a Agent, c Config, since time.Time) error {
 	defer f.onlyAsker(name)()
+	again, awaited := f.awaits(name, a)
 	kept, err := f.checked()
 	if err != nil {
 		return err
@@ -316,14 +359,16 @@ func (f *Factory) answers(ctx context.Context, name string, a Agent, c Config, s
 		if !last.Checked.Before(f.able.askedAt()) {
 			return errors.New(string(engine.Cannot) + ": " + last.Reason)
 		}
-	case now.State == cloud.Unchecked || now.Checked.Before(since):
+	case awaited && time.Now().Before(again):
+		return slowly{last.Checked, last.Reason}
+	case awaited || now.State == cloud.Unchecked || now.Checked.Before(since):
 	case now.State == cloud.Failing:
 		return errors.New(string(engine.Cannot) + ": " + now.Reason)
 	default:
 		return nil
 	}
 	r, err := f.question(ctx, name, a, c)
-	if r.Limit != nil {
+	if r.Limit != nil || errors.As(err, new(slowly)) {
 		return err
 	}
 	return errors.Join(fault(r), err)

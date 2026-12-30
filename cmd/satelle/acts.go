@@ -657,7 +657,7 @@ func (c call) order(f *host.Factory) error {
 	if err := f.Order(c.args, by.Actor); err != nil {
 		return err
 	}
-	c.say("the order is %s: the first that lacks nothing but room goes on when there is some", strings.Join(c.args, ", "))
+	c.say("the order is %s: the next free place goes to the first of them that is ready", strings.Join(c.args, ", "))
 	return nil
 }
 

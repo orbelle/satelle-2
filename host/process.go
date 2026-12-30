@@ -81,17 +81,16 @@ func (g group) kill() {
 }
 
 func end(file string) (left int) {
-	defer os.Remove(file)
 	g := groupIn(file)
-	if !g.alive() {
-		return 0
+	if g.alive() {
+		same, known := g.ours()
+		if same {
+			g.kill()
+		} else if !known {
+			return g.id
+		}
 	}
-	same, known := g.ours()
-	if same {
-		g.kill()
-	} else if !known {
-		return g.id
-	}
+	os.Remove(file)
 	return 0
 }
 

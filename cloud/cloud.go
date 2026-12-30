@@ -236,10 +236,13 @@ func Absent(reason string) bool { return strings.Contains(reason, notInstalled) 
 func Replaced(reason string) bool { return SignedOut(reason) || Absent(reason) }
 
 func Away(reason string) string {
-	if Absent(reason) {
+	switch {
+	case Absent(reason):
 		return "not installed"
+	case SignedOut(reason):
+		return "not signed in"
 	}
-	return "not signed in"
+	return "failing"
 }
 
 func StandIn(agents []Agent, name string) string {
@@ -251,7 +254,7 @@ func StandIn(agents []Agent, name string) string {
 		return agents[i]
 	}
 	a := named(name)
-	if a.Fallback == "" || a.State != Failing || !Replaced(a.Reason) {
+	if a.Fallback == "" || a.State != Failing {
 		return ""
 	}
 	if other := named(a.Fallback); other.State != Working && other.State != AtLimit {
@@ -476,6 +479,7 @@ const (
 type Part struct {
 	Name   string    `json:"name"`
 	Passed bool      `json:"passed"`
+	Narrow bool      `json:"narrow,omitempty"`
 	Due    bool      `json:"due,omitempty"`
 	Why    string    `json:"why,omitempty"`
 	At     time.Time `json:"at,omitzero"`
@@ -490,7 +494,7 @@ type Check struct {
 
 func (c Check) Lacks() (parts []Part) {
 	for _, p := range c.Parts {
-		if !p.Passed && p.Why != "" {
+		if !p.Passed && !p.Narrow && p.Why != "" {
 			parts = append(parts, p)
 		}
 	}
@@ -506,7 +510,7 @@ func (c Check) Says() string {
 		return "its machine check has not ended"
 	case CheckAgain:
 		for _, p := range c.Parts {
-			if p.Due {
+			if p.Due && !p.Narrow {
 				said = append(said, p.Name)
 			}
 		}
@@ -529,7 +533,7 @@ func WithoutParts(lacks []Lack, c *Check) []Lack {
 		return lacks
 	}
 	return slices.DeleteFunc(slices.Clone(lacks), func(l Lack) bool {
-		return slices.ContainsFunc(c.Parts, func(p Part) bool { return p.Name == l.What })
+		return slices.ContainsFunc(c.Parts, func(p Part) bool { return p.Name == l.What && !p.Narrow })
 	})
 }
 

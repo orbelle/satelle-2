@@ -209,7 +209,7 @@ func TestAnOrderWithoutManageLeavesTheStoriesOfTheProcessWhereTheyStand(t *testi
 	w.must(w.book.Order([]string{"a", "p", "b", "c"}, ann))
 	w.must(w.book.Order([]string{"c", "a"}, bo))
 	_, state := w.fold()
-	if want := []string{"c", "p", "a", "b"}; !slices.Equal(state.Line, want) {
+	if want := []string{"c", "p", "a"}; !slices.Equal(state.Line, want) {
 		t.Errorf("after an order of bo the line is %v, and not %v", state.Line, want)
 	}
 	w.must(w.book.Order([]string{"b"}, ann))

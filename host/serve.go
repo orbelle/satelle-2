@@ -149,6 +149,7 @@ func (f *Factory) serveAs(ctx context.Context, program, version string, tell fun
 			tell(fmt.Sprintf("process group %d may be left from an earlier serve, and it was not ended: when it began is not known", g))
 		}
 	}
+	f.dropFolders(files)
 	f.dropMarks(files)
 	f.dropCopies(attached)
 	f.dropSignIns(signIns)

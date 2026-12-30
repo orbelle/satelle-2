@@ -409,6 +409,11 @@ func (f *Factory) carry(ctx context.Context, l cloud.Lease, a engine.Action) {
 		var why string
 		if h.at() == nil && h.parcel == nil {
 			why = f.awaitsCheck(ctx)
+			if why == "" && a.Agent != "" {
+				if lacks, surely := f.able.offer(nil).hasNot([]string{f.needOf(ctx, a.Item, a.Agent)}); surely {
+					why = lacks
+				}
+			}
 			if why == "" && l.Turn == attempted && !f.getsPlace(ctx, a) {
 				f.letGo(h)
 				return
@@ -440,7 +445,7 @@ func (f *Factory) carryOut(ctx context.Context, a engine.Action) parcel {
 	h := handOf(ctx)
 	if a.Prime && (h == nil || h.parcel == nil) {
 		if c := h.at(); c != nil {
-			c.end()
+			f.endChild(c)
 		}
 		return lost("%s, and this machine is not the orchestrator any more", onlyPrime)
 	}
@@ -927,9 +932,9 @@ func (f *Factory) seatOf(ctx context.Context, c Config, a engine.Action) (who, w
 			if why := f.passedOver(a, f.me()); why != "" {
 				return "", why, nil, nil
 			}
-			name, why := f.doneAlone(ctx, a)
+			name, why, missing := f.doneAlone(ctx, a)
 			if why != "" {
-				return "", why, nil, nil
+				return "", why, nil, missing
 			}
 			a.Agent = name
 			why, crowded := f.room(ctx, a)
@@ -986,6 +991,9 @@ func (f *Factory) rests(r engine.Running, h cloud.Host, a engine.Action) string 
 	}
 	if f.isStopped(h) {
 		return nothingMore
+	}
+	if f.machineOfTask(a.Item) != "" {
+		return ""
 	}
 	return nothingNew
 }

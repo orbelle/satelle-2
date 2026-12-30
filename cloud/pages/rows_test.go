@@ -507,7 +507,7 @@ func TestAnAgentSaysWhereItsFallbackDoesItsWork(t *testing.T) {
 		"it stands in on each machine":          {out, absent, spare, "fallback does its work", does + signIn, does + "quill is not installed on this machine"},
 		"one machine is at its limit":           {full, out, spare, "fallback does its work", limit, does + signIn},
 		"one machine works":                     {works, out, spare, "works on some", "works", does + signIn},
-		"one failure is not for the fallback":   {out, broken, spare, "fails", does + signIn, "fails: no ink"},
+		"one machine fails otherwise":           {out, broken, spare, "fallback does its work", does + signIn, does + "no ink"},
 		"the fallback fails on one machine too": {out, out, spent, "fails", does + signIn, "fails: " + signIn},
 	} {
 		w.source.hosts = []cloud.Host{
