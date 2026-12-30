@@ -51,6 +51,7 @@ var paths = []string{
 	"TestAnOperatorAllowsAnActOnceOnTheWebAndTheStoryGoesOn",
 	"TestAnOperatorChangesHowMuchAMachineTakesAtATerminalAndReadsItOnTheWeb",
 	"TestAnOperatorDecidesOnTheWebAndTheStoryGoesOn",
+	"TestAnOperatorTestsTheServicesWithOneCommandAndReadsWhatEachPageTook",
 	"TestAnOrchestratorReplacesTheKeyOfItsMachinesWithNobodyPresent",
 	"TestAnOrchestratorsSessionHearsWhatWaitsAndAnswersItAtTheTerminal",
 	"TestAnOwnerConnectsAFactoryToGitHubAndTheLedgerSaysWhatIsConnected",

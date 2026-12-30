@@ -30,7 +30,7 @@ const buildThePrograms = `
 to=$1
 platform=$2
 mkdir -p "$to/source" "$to/releases/download" "$to/releases/latest"
-go build -o "$to/" ./cmd/satelle-hub ./cmd/satelle-server
+go build -o "$to/" ./cmd/satelle-hub ./cmd/satelle-server ./cmd/smoke
 git ls-files -z --cached --others --exclude-standard | tar --null --ignore-failed-read -T - -cf - | tar -xf - -C "$to/source"
 cd "$to/source"
 git init -q -b main
