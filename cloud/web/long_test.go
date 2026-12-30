@@ -341,7 +341,7 @@ func TestAPageReadsOnlyWhatIsNewHoweverLargeTheFactoryIs(t *testing.T) {
 		askedStories                             = manyStories / 4
 		rowsOfALiveReading, rowsOfTheList        = manyStories + askedStories + 10, 103
 		statementsOfTheMenu, statementsOfCatchUp = 8, 15
-		mostCaughtUp                             = 500
+		mostCaughtUp, rowsOfACaughtUpEvent       = 500, 2
 	)
 
 	l.restart()
@@ -417,7 +417,7 @@ func TestAPageReadsOnlyWhatIsNewHoweverLargeTheFactoryIs(t *testing.T) {
 		if err := cloudtest.Connect(t, l.Owner).QueryRow(t.Context(), "SELECT nextval('cloud.parts') - 1").Scan(&parts); err != nil {
 			t.Fatal(err)
 		}
-		mostRows := rowsOfMain + (pages-1)*rowsOfAPage + (parts-leastParts)*rowsOfAPart + pages*(rowsOfALiveReading+min(n, mostCaughtUp))
+		mostRows := rowsOfMain + (pages-1)*rowsOfAPage + (parts-leastParts)*rowsOfAPart + pages*(rowsOfALiveReading+rowsOfACaughtUpEvent*min(n, mostCaughtUp))
 		mostStatements := statementsOfMain + (pages-1)*statementsOfAPage + (parts-leastParts)*statementsOfAPart + pages*(statementsOfTheMenu+statementsOfCatchUp)
 		t.Logf("AC2: %d new events cost %d rows and %d statements in %d pages and %d parts, and at %s with the live rows of the menu %d and %d", n, rows, statements, pages, parts, main, mostRows, mostStatements)
 		if parts < leastParts || rows > mostRows || statements > mostStatements {

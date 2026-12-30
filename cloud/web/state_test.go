@@ -351,7 +351,7 @@ func TestTheMenuReadsNoMoreOfALongerLedgerAndAPageReadsNothingOfAnotherFactory(t
 		if got := l.fetch("/f/", ""); got.status != http.StatusOK || strings.Contains(got.body, isRead) || strings.Count(got.body, ">Running</a></dt>") != 2 {
 			t.Errorf("without the states of before the list of factories answers %d, and not with the numbers of both:\n%s", got.status, got.body)
 		}
-		cloudtest.Exec(t, l.Owner, "DELETE FROM cloud.live_items", "DELETE FROM cloud.live_schedules", "DELETE FROM cloud.live_sets", "DELETE FROM cloud.live")
+		cloudtest.Exec(t, l.Owner, "DELETE FROM cloud.live_events", "DELETE FROM cloud.live_items", "DELETE FROM cloud.live_schedules", "DELETE FROM cloud.live_sets", "DELETE FROM cloud.live")
 		if got := l.touches(func(*relay) {
 			if got := l.fetch("/f/", ""); got.status != http.StatusOK || strings.Count(got.body, isRead) != 2 {
 				t.Errorf("the list of factories without a state answers %d, and not that both are being read:\n%s", got.status, got.body)
