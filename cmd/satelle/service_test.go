@@ -166,14 +166,17 @@ func (b *booted) count() int {
 	return b.starts
 }
 
-func (b *booted) end() {
+func (b *booted) end() { b.endsBy(syscall.SIGTERM) }
+
+func (b *booted) endsBy(sent os.Signal) *os.ProcessState {
 	b.mu.Lock()
 	b.over = true
 	if b.cmd.Process != nil {
-		b.cmd.Process.Signal(syscall.SIGTERM)
+		b.cmd.Process.Signal(sent)
 	}
 	b.mu.Unlock()
 	<-b.ended
+	return b.cmd.ProcessState
 }
 
 func (w *world) changing() (calls []string) {

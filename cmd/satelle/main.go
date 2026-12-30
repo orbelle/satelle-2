@@ -267,6 +267,8 @@ var errUsage = errors.New("usage")
 
 var ends = []os.Signal{os.Interrupt, syscall.SIGTERM, syscall.SIGHUP}
 
+const byItself = 3 * time.Second
+
 type call struct {
 	ctx         context.Context
 	out         io.Writer
@@ -359,6 +361,10 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	}
 	name, args = resolved(name, args)
 	c.opener = opener(name, args)
+	c.opener.Ends = ctx
+	if endsSoon(name) {
+		defer c.endedByForce()()
+	}
 	defer heard(ctx, name, args)()
 	if do, ok := anywhere[name]; ok {
 		c.args = args
@@ -395,6 +401,38 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
+	if err := c.does(root, name, do); err != nil || name != "doctor" && !slices.Contains(onlyRead, name) {
+		return err
+	}
+	return host.Ended(ctx)
+}
+
+func endsSoon(name string) bool {
+	_, does := commands[name]
+	return does && name != "serve" || name == "query" || name == "brief"
+}
+
+func (c call) endedByForce() (done func()) {
+	over := make(chan struct{})
+	go func() {
+		select {
+		case <-over:
+			return
+		case <-c.ctx.Done():
+		}
+		select {
+		case <-over:
+			return
+		case <-time.After(byItself):
+		}
+		if !c.given.away.Load() {
+			os.Exit(reports(host.ErrEnded, os.Stderr))
+		}
+	}()
+	return func() { close(over) }
+}
+
+func (c call) does(root, name string, do command) (err error) {
 	if name == "doctor" {
 		return c.doctor(root)
 	}
@@ -411,6 +449,9 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		return err
 	}
 	defer f.Close()
+	if err := host.Ended(c.ctx); err != nil && name != "serve" {
+		return err
+	}
 	f.Tells(warned)
 	if err := do.run(c, f); !errors.As(err, new(host.Elsewhere)) || !c.given.goes || !forPrime(name) {
 		return err

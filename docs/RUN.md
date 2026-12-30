@@ -802,6 +802,10 @@ the next serve; the newest 100 are kept.
 whole ledger each time, and never cause such a line. Nor does a command that
 uses the state, or that only writes it again after new entries.
 
+A command that gets Ctrl-C or TERM while it reads the ledger or makes the state
+ends within 5 seconds, and not with 0. If it had not made its change yet, it
+records nothing. `serve` and `service run` first bring what runs to an order.
+
 ### A machine that you also work at
 
 This is for Linux only. Everything that a serve starts, by the service or by
