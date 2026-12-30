@@ -3800,6 +3800,52 @@ slash at the end. A script that drives a browser sends the same two fields as a 
 - Before you go back to a release that does not know these settings, close the way in. That release
   does not take the keys away.
 
+## Test the services that run
+
+One command signs in with the private key of [a pair](#let-a-check-sign-in-with-a-key-pair) and opens
+the main pages of one factory in a browser, as after a deployment. It runs in a checkout of this
+repository, on Linux with Go and chromium. The integration tests run the same program against the
+services that they build.
+
+```sh
+export SATELLE_TEST_CHECK_KEY="$(cat check.pem)"
+sh scripts/smoke.sh -server https://satelle.example -hub https://hub.satelle.example -factory NAME -limit 10s
+```
+
+- `SATELLE_TEST_CHECK_KEY` holds the private key itself, as `openssl genpkey` writes it, and not the
+  name of a file. The command takes it from nowhere else, never prints it, and gives it neither to
+  the browser nor to Playwright.
+- `-server` is the address of `satelle-server` exactly as its own setting has it, and `-hub` the
+  address of `satelle-hub`. `-factory` is the factory that the server opens to checks.
+- `-limit` is the longest that a page may take from its opening until its data is shown, and the
+  longest for each question to a service. With `-limit 0` there is none.
+
+It asks both services for `/healthz`, signs in, asks the hub for the head of the factory, and opens
+Active, Stories with the ended ones, Machines, and the first story of that list. Each page is opened
+once, and nothing is changed. A page passes when it shows the data of the factory. One that is
+behind or being read, or that shows a sign-in or an error, fails.
+
+Each thing that is well has a line, and that of a page says how long it took, such as
+`Stories 412ms`. Each fault has a line that begins with `smoke:`, names the service or the page, and
+says what it answered. The command goes on after a fault, so that one run names all of them. Without a sign-in
+the head and the pages are not tried, and it says so.
+
+| It ends with | It means |
+| --- | --- |
+| 0 | Both services, the sign-in, the head and all pages are well. |
+| 1 | A service, the sign-in, the head or a page failed, or a page took longer than the limit. |
+| 2 | The call is wrong, or the variable holds no private key. No service was asked. |
+| 69 | The browser or Playwright cannot be had, and no service was asked. The line begins `smoke: this test needs a Chromium` or `smoke: this test needs Playwright`, and says why. It says nothing about the services. |
+| 70 | The command could not be built. No service was asked. |
+
+The pages are opened with [Playwright](https://playwright.dev), in the chromium that is installed:
+the first of `chromium`, `chromium-browser`, `google-chrome`, `google-chrome-stable` and `chrome` on
+`PATH`, or the program that `SATELLE_TEST_BROWSER` names. The first run on a machine downloads
+Playwright from registry.npmjs.org and the Node.js that it runs on from nodejs.org, at pinned
+versions, and refuses a file whose checksum is another. They take about 135 MB in `satelle-test` in
+the cache folder of the user, which is `~/.cache` when `XDG_CACHE_HOME` does not say another. Later
+runs download nothing. The folder can be deleted at any time.
+
 ## Install a release
 
 A machine joins a factory without a source checkout or a Go toolchain. On Linux
@@ -4057,6 +4103,7 @@ holds one test for each of these paths and no other:
 32. An owner adds a reader to a factory without roles, a browser signs in with its key and opens the live pages, and none opens any more once the reader is taken out.
 33. A check signs in to the server with a private key and nobody present, opens a story of its factory and reads the head of its ledger at the hub, and is refused once the server has started without its key.
 34. A person opens an exception while the server is away, their session runs what another repository owns, the person ends it, and once the server is back its request goes on with what ran and what was changed.
+35. An operator tests the services with one command, which signs in with a private key and opens the main pages in a browser, and reads how long each page took.
 
 Anything smaller is a unit test, beside the code.
 
@@ -4319,6 +4366,8 @@ go test -tags perf -p 1 -count=1 -timeout 60m -v -run 'TestWhatTheCalls|TestWork
 ### Prerequisites
 
 - Go at the version `go.mod` names, `make` and `git`.
+- Chromium, and at the first run the network for
+  [what the test of the pages downloads](#test-the-services-that-run).
 - Postgres for the Postgres tests. The machine decides which: it gives
   `SATELLE_TEST_POSTGRES_URL`, or it has Docker.
 - With `SATELLE_TEST_POSTGRES_URL` the tests use the server that it names, and

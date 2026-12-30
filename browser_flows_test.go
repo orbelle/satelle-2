@@ -14,6 +14,7 @@ import (
 var browserFlowTests = map[string][]string{
 	"attachments_test.go": {"TestAPictureThatIsPastedIntoAnAnswerReachesTheWorkThatGoesOn"},
 	"client_test.go":      {"TestAnAIClientRaisesAStoryAndReadsHowItGoes"},
+	"smoke_test.go":       {"TestAnOperatorTestsTheServicesWithOneCommandAndReadsWhatEachPageTook"},
 	"web_test.go":         {"TestAPersonSignsInJoinsRaisesAStoryAndSeesItReleasedOnTheWeb", "TestAnOperatorChangesHowMuchAMachineTakesAtATerminalAndReadsItOnTheWeb", "TestAnOperatorDecidesOnTheWebAndTheStoryGoesOn"},
 }
 

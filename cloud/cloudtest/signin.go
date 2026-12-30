@@ -5,6 +5,7 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
 	"net/http"
 	"net/url"
 	"testing"
@@ -53,6 +54,13 @@ func (c Check) public() ed25519.PublicKey { return c.Private.Public().(ed25519.P
 func (c Check) Fingerprint() string { return cloud.Fingerprint(c.public()) }
 
 func (c Check) Secret() string { return base64.StdEncoding.EncodeToString(c.Private.Seed()) }
+
+func (c Check) PEM(t testing.TB) string {
+	t.Helper()
+	der, err := x509.MarshalPKCS8PrivateKey(c.Private)
+	must(t, err)
+	return string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))
+}
 
 func Value(t testing.TB, server string) string {
 	t.Helper()
