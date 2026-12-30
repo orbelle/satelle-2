@@ -154,6 +154,22 @@ func TestWhatEachProgramLeftGoesWhenItsTimeHasPassed(t *testing.T) {
 	}
 }
 
+func TestWhatASessionLeftGoesAfterTheTimeThatTheFactorySets(t *testing.T) {
+	home := leaving(t)
+	w := newSmall(t)
+	w.edit(configFile, "[machine]\n", "[machine]\nsessions_kept = \"2d\"\n")
+	w.put(nil)
+	id := w.asksIn("claude", w.Root)
+	for _, c := range []struct {
+		after time.Duration
+		stays bool
+	}{{47 * time.Hour, true}, {48 * time.Hour, false}} {
+		if said := w.dropsLeft(c.after); len(said) != 0 || (len(namedIn(filesOf(t, home), id)) != 0) != c.stays {
+			t.Errorf("after %s there is %v: %q", c.after, namedIn(filesOf(t, home), id), said)
+		}
+	}
+}
+
 func TestWhatACutOffRunLeftGoesAfterTheNextStart(t *testing.T) {
 	for _, program := range []string{"claude", "agy"} {
 		t.Run(program, func(t *testing.T) {
