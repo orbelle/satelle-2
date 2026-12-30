@@ -254,23 +254,29 @@ func TestASecondHostJoinsWithTheLedgerOfTheHubAndAnotherLedgerIsRefusedUntouched
 	refused(altered, "hash does not match its content")
 }
 
+func (s *site) lacking() (a, b *member) {
+	s.t.Helper()
+	w := newSmall(s.t)
+	w.apply()
+	past, err := engine.Open(w.store, "nut", func() time.Time { return time.Now().Add(-11 * time.Minute) })
+	must(s.t, err)
+	must(s.t, past.Create("sto_1", engine.Created{Title: "a story"}, ann))
+	must(s.t, past.Revise("sto_1", engine.Revision{ID: strings.Repeat("a", 40)}, satelle))
+	must(s.t, w.Book.Follow())
+	a = s.member(w, false)
+	_, err = a.Join(s.t.Context(), a.server, "")
+	must(s.t, err)
+	must(s.t, a.send(s.t.Context()))
+	b = s.member(w.clone(), false)
+	_, err = b.Join(s.t.Context(), b.server, "")
+	must(s.t, err)
+	return a, b
+}
+
 func TestAMachineWithoutServeListsWhatThePrimeLacks(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
-	w := newSmall(t)
-	w.apply()
-	past, err := engine.Open(w.store, "nut", func() time.Time { return time.Now().Add(-11 * time.Minute) })
-	must(t, err)
-	must(t, past.Create("sto_1", engine.Created{Title: "a story"}, ann))
-	must(t, past.Revise("sto_1", engine.Revision{ID: strings.Repeat("a", 40)}, satelle))
-	must(t, w.Book.Follow())
-	a := s.member(w, false)
-	_, err = a.Join(t.Context(), a.server, "")
-	must(t, err)
-	must(t, a.send(t.Context()))
-	b := s.member(w.clone(), false)
-	_, err = b.Join(t.Context(), b.server, "")
-	must(t, err)
+	a, b := s.lacking()
 	a.serve()
 	a.says("this machine is prime under number")
 	const why = "waits for its files at revision aaaaaaaaaaaa, which the orchestrator does not hold: nut did the last work on them"
