@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -104,20 +105,29 @@ esac
 `)
 	other := ""
 	died := 0
+	items := w.items()
+	state := func() string {
+		text := fmt.Sprint(died)
+		for _, id := range slices.Sorted(maps.Keys(items)) {
+			text += " " + id + " " + items[id].Step
+		}
+		return text
+	}
 	w.serve()
-	w.until("both stories are done", func() bool {
+	w.goesOn("both stories are done", state, func() bool {
 		if w.dead() {
 			died++
 			w.serve()
 		}
-		items := w.items()
+		items = w.items()
 		if other == "" && items[small].Step == "done" && items[big].Step == "approved" {
 			other = w.story("Part other", part("other", "1", "1"))
 		}
 		return other != "" && items[small].Step == "done" && items[big].Step == "done" && items[other].Step == "done"
 	})
-	w.until("the release ends", func() bool {
-		for _, it := range w.items() {
+	w.goesOn("the release ends", state, func() bool {
+		items = w.items()
+		for _, it := range items {
 			if !it.Ended {
 				return false
 			}

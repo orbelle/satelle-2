@@ -62,6 +62,8 @@ func (w *world) hadPlaces() {
 	w.write(w.path("runtime/load.json"), string(left))
 }
 
+const mayBeHeld = `limit = "1h"`
+
 func newWorld(t *testing.T, changes ...string) *world {
 	t.Helper()
 	dir, err := filepath.EvalSymlinks(t.TempDir())
@@ -105,6 +107,7 @@ branch = "main"
 	w.hadPlaces()
 	w.edit("workflows/factory.toml", `wait = "15m"`, "")
 	w.edit("workflows/factory.toml", "[depends]", "[[workflows.rule]]\ncategory = \"article\"\nworkflow = \"article\"\n\n[depends]")
+	w.edit("agents.toml", `limit = "50s"`, mayBeHeld)
 	for i := 0; i < len(changes); i += 3 {
 		w.edit(changes[i], changes[i+1], changes[i+2])
 	}
@@ -284,6 +287,17 @@ func (w *world) stop() {
 func (w *world) until(what string, done func() bool) {
 	w.t.Helper()
 	testutil.Until(w.t, 100*time.Millisecond, what, done, nil)
+}
+
+func (w *world) goesOn(what string, state func() string, done func() bool) {
+	w.t.Helper()
+	for ended := false; !ended; {
+		began := state()
+		w.until(what, func() bool {
+			ended = done()
+			return ended || state() != began
+		})
+	}
 }
 
 func (w *world) items() map[string]row {
