@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/orbelle/satelle/v2/engine"
@@ -109,6 +110,9 @@ func briefOf(s host.Status, root, words string) string {
 	text := briefLine("This is the Satelle factory %s, in %s", s.Name, root) + notRecorded + fmt.Sprintf(howToAsk, replies(engine.CallDo), replies(engine.CallDecide), replies(engine.CallAllow))
 	if words = strings.TrimSpace(words); words != "" {
 		text += "\n" + words + "\n"
+	}
+	for _, line := range exceptionLines(s.Exceptions, time.Now()) {
+		text += "\n" + briefLine("%s", line)
 	}
 	var waits, wishes, messages, answers []string
 	for _, v := range s.Views {

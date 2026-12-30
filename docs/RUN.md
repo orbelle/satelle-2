@@ -3003,6 +3003,7 @@ in its chat. `satelle brief` prints what it needs to know:
   answers,
 - the words of the factory, when it has some: `session.skill` in [The files of a factory](SUBSTRATE.md),
 - what waits for the orchestrator, and which messages, to the orchestrator and from outside, have no answer,
+- which [exception](#open-an-exception-for-an-outage) is open, or has ended without words on what was changed,
 - which answers of other factories are not marked as read, see [Ask another factory](#ask-another-factory).
 
 The brief has at most 8,000 characters. Each list says how many entries it has, and each entry is cut at 300 characters.
@@ -3063,6 +3064,37 @@ It stops a slip and is no lock:
 
 - A command inside a script is not seen. Nor is one that another program starts, such as `env`, `timeout` or `xargs`.
 - A session that is opened in a checkout without the hook is not asked.
+
+### Open an exception for an outage
+
+In an outage a session may have to run what another repository owns. A person opens an exception for that repository, with
+the time that it may last and the reason, and ends it with what was changed:
+
+```sh
+satelle exception begin shop --for 2h "The shop does not answer, and its pipeline is down"
+satelle exception end "Set the memory of the shop to 1 GB"
+```
+
+- Every machine and the server first need a release that knows exceptions. Only then set `longest_exception` in
+  [owns.toml](SUBSTRATE.md#ownstoml), the longest time that an exception may last: a program from before that key cannot
+  read the file. Without the key no exception can be opened.
+- Only a person with the right `answer` opens one. An agent session, a script, a gate and an AI client are refused. A person
+  with that right or the orchestrator ends it.
+- While it is open, the sessions that a person opened run what that repository owns, on every machine that knows of it. What
+  other repositories own stays refused, also in one line with a command that is excepted. The agent of a step gets nothing
+  by it.
+- `exception begin` raises a request to bring the repository into line, by the workflow for requests. When no request can
+  be raised, no exception is opened. The request waits until the exception has ended. Until then it is not taken off hold
+  and its words are not changed. Its text then names each command that ran, and what was changed.
+- An exception ends by itself when its time is over. The next owned command is refused, and the request goes on. The
+  orchestrator is shown that nobody has said what was changed, until `satelle exception end` says it. Those words are then
+  added to the request.
+- One exception is open at a time. The next is opened once the last one has ended and has its words.
+- The ledger holds who opened it, when, for how long and why, each owned command that ran under it, and who ended it, when
+  and with which words. A command stands there as `owns.toml` writes it, and never with its arguments. That it ran means
+  that the hook let it through: how it ended is not known.
+- `satelle status` and `satelle brief` show it with its repository, its reason and its end.
+- It works without the server too: see [When the server does not answer](#when-the-server-does-not-answer).
 
 ## Whether an orchestrator session is there
 
@@ -3181,6 +3213,10 @@ is a worker in a container: it keeps to its lease as if there were others.
   minute, or `machine.prime_grace` in `satelle.toml`.
 - `satelle story new`, `satelle request` and `satelle story revise` on the machine that was prime
   are kept there, and carried out when it is prime again.
+- `satelle exception begin` and `satelle exception end` work on every machine that is signed in for a person. The
+  exception holds on that machine at once. The ledger has it, with each command that ran and the times as they were, and
+  its request is raised, once the server answers and `satelle serve` runs there. `satelle status` names what the prime then
+  refuses. See [Open an exception for an outage](#open-an-exception-for-an-outage).
 - Work that starts without the server lacks the
   [attachments](#what-comes-with-an-answer-a-message-or-a-request) of its item, and is told which.
 - `satelle message take` gives nothing out and ends with 75, so that no message goes out
@@ -3928,6 +3964,7 @@ holds one test for each of these paths and no other:
 31. A person and their agent session change the factory from a machine that stands by, the prime carries it out, the person applies one commit and tries another that the prime did not have, and moves the lead to their machine from there.
 32. An owner adds a reader to a factory without roles, a browser signs in with its key and opens the live pages, and none opens any more once the reader is taken out.
 33. A check signs in to the server with a private key and nobody present, opens a story of its factory and reads the head of its ledger at the hub, and is refused once the server has started without its key.
+34. A person opens an exception while the server is away, their session runs what another repository owns, the person ends it, and once the server is back its request goes on with what ran and what was changed.
 
 Anything smaller is a unit test, beside the code.
 

@@ -27,6 +27,8 @@ func TestCheckAndApplyRefuseAnOwnsFileThatIsWrong(t *testing.T) {
 	const press = `commands = ["press"]`
 	for _, c := range []struct{ name, text, want string }{
 		{"an unknown key", entry(`"child"`, press+"\ncolour = 1"), "owns.toml: unknown key owns.colour"},
+		{"no time for an exception", "longest_exception = \"0s\"\n" + entry(`"child"`, press), "owns.toml: longest_exception is 0s"},
+		{"a time that is none", "longest_exception = \"-1h\"\n" + entry(`"child"`, press), `"-1h" is not a length of time`},
 		{"an unknown repository", entry(`"moon"`, press), `owns.toml: entry 1 names repository "moon", and satelle.toml does not hold it`},
 		{"an unknown workflow", entry(`"child"`, press+"\nsteps = { gone = [\"first\"] }"), `owns.toml: entry 1 names workflow "gone", and workflows/ does not hold it`},
 		{"an unknown step", entry(`"child"`, press+"\nsteps = { small = [\"first\", \"gone\"] }"), `owns.toml: entry 1 names step "gone", and workflow small does not hold it`},
@@ -53,7 +55,7 @@ func TestCheckAndApplyRefuseAnOwnsFileThatIsWrong(t *testing.T) {
 			}
 		})
 	}
-	w.put(map[string]string{ownsFile: pressOwns + "steps = { small = [\"first\"] }\n" + entry(`"factory", "child"`, `commands = ["ink"]`)})
+	w.put(map[string]string{ownsFile: "longest_exception = \"4h\"\n" + pressOwns + "steps = { small = [\"first\"] }\n" + entry(`"factory", "child"`, `commands = ["ink"]`)})
 	if _, err := Check(w.Root); err != nil {
 		t.Errorf("a sound file is refused: %v", err)
 	}

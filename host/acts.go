@@ -410,6 +410,8 @@ func MayAct(c Caller, act string) error {
 		return nil
 	case c.Inside == ofScript && act != "apply" && act != "story new" && act != "request" && act != "story revise" && (c.OfTrial || !slices.Contains(carrying, act)):
 		return fmt.Errorf("%s is refused: this is a script that Satelle runs, and only a person does it", act)
+	case c.Kind == ledger.KindAgent && act == ExceptionBegin:
+		return fmt.Errorf("%s is refused: this is a session of %s, and only a person opens an exception", act, c.Name)
 	case c.Kind == ledger.KindAgent && act == "seen":
 		return fmt.Errorf("%s is refused: this is a session of %s, and only a person says that they saw it", act, c.Name)
 	case c.Kind == ledger.KindAgent && act == "explain":

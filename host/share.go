@@ -773,6 +773,8 @@ type offer struct {
 	Refused []refusedAct `json:"refused,omitempty"`
 	Notes   []givenNote  `json:"notes,omitempty"`
 
+	Exceptions []keptException `json:"exceptions,omitempty"`
+
 	Short string `json:"short,omitempty"`
 	Type  string `json:"type,omitempty"`
 

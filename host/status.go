@@ -72,6 +72,8 @@ type Status struct {
 
 	Asks []engine.Asked `json:",omitempty"`
 
+	Exceptions []engine.Exception `json:",omitempty"`
+
 	KeptFrom []Line `json:",omitempty"`
 
 	Attached []Attachments `json:",omitempty"`
@@ -533,6 +535,11 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 	if err := f.ofOutage(&s, titles); err != nil {
 		return Status{}, err
 	}
+	exceptions, err := f.exceptions()
+	if err != nil {
+		return Status{}, err
+	}
+	s.Exceptions = notEnded(exceptions)
 	if joined != nil {
 		joined.Shorts = cloud.Shorts(hosts)
 		delete(joined.Shorts, 0)
