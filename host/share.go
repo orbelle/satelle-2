@@ -771,6 +771,7 @@ type offer struct {
 	Aside   *ofAside     `json:"aside,omitempty"`
 	Cut     []cut        `json:"cut,omitempty"`
 	Refused []refusedAct `json:"refused,omitempty"`
+	Notes   []givenNote  `json:"notes,omitempty"`
 
 	Short string `json:"short,omitempty"`
 	Type  string `json:"type,omitempty"`

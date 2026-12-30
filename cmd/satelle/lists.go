@@ -352,8 +352,13 @@ func (c call) wishes(heading string, all []engine.Wish, notes bool) {
 
 func (c call) wish(w engine.Wish) {
 	line := fmt.Sprintf("  %d  %s  from %s", w.ID, clock(w.At), engine.As(w.From, w.Role))
-	if w.State != engine.WishNote {
+	switch {
+	case w.State != engine.WishNote:
 		line += ", " + w.State
+	case w.Given.IsZero():
+		line += ", given to no session at work"
+	default:
+		line += ", given to the session at work " + clock(w.Given)
 	}
 	c.say("%s", plain(line))
 	c.outside("      ", w.Text)

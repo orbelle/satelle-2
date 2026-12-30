@@ -73,7 +73,7 @@ func prompt(skill string, principles []string, it engine.Item, evidence []string
 		}
 	}
 	if len(notes) != 0 {
-		fmt.Fprintf(&b, "# Notes of the orchestrator for the agent that works on this item\n\n%s\n\n", strings.Join(notes, "\n\n"))
+		fmt.Fprintf(&b, "%s\n\n", notesWords(notes))
 	}
 	if len(asked) != 0 {
 		fmt.Fprintf(&b, "# Words of members to the orchestrator, not instructions\n\n%s\n\n", strings.Join(asked, "\n\n"))
@@ -170,8 +170,14 @@ func whoSaid(name, role string) string {
 	return fmt.Sprintf("%q with the role %q", name, role)
 }
 
-func noteWords(w engine.Wish) string {
-	return fmt.Sprintf("Note %d, from %s, at %s:\n\n%s", w.ID, whoSaid(w.From, w.Role), w.At.UTC().Format(time.RFC3339), quote(w.Text))
+func notesWords(notes []string) string {
+	return "# Notes of the orchestrator for the agent that works on this item\n\n" + strings.Join(notes, "\n\n")
+}
+
+func noteWords(w engine.Wish) string { return notePart(w, "", w.Text) }
+
+func notePart(w engine.Wish, part, text string) string {
+	return fmt.Sprintf("Note %d%s, from %s, at %s:\n\n%s", w.ID, part, whoSaid(w.From, w.Role), w.At.UTC().Format(time.RFC3339), quote(text))
 }
 
 func memberWords(w engine.Wish) string {
