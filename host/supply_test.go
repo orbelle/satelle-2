@@ -120,6 +120,31 @@ func TestAnAppliedCommitIsFetchedAtAStartAfterASignInAndWhileItRuns(t *testing.T
 	}
 }
 
+func holdsRefs(t *testing.T, dir string, changes ...string) (free func()) {
+	t.Helper()
+	other := exec.Command("git", "-C", dir, "update-ref", "--stdin")
+	tell, err := other.StdinPipe()
+	must(t, err)
+	heard, err := other.StdoutPipe()
+	must(t, err)
+	must(t, other.Start())
+	end := sync.OnceValue(func() error {
+		tell.Close()
+		return other.Wait()
+	})
+	t.Cleanup(func() { end() })
+	fmt.Fprintf(tell, "start\n%s\nprepare\n", strings.Join(changes, "\n"))
+	for answers := bufio.NewScanner(heard); answers.Text() != "prepare: ok"; {
+		if !answers.Scan() {
+			t.Fatal("the other git does not hold the refs")
+		}
+	}
+	return func() {
+		t.Helper()
+		must(t, end())
+	}
+}
+
 func TestAFetchThatLosesTheRefsToAnotherFetchStillBringsTheCommit(t *testing.T) {
 	t.Parallel()
 	w := newSmall(t)
@@ -134,20 +159,7 @@ func TestAFetchThatLosesTheRefsToAnotherFetchStillBringsTheCommit(t *testing.T) 
 	commit := next()
 	git(t, w.Root, "branch", "-D", "stale")
 
-	other := exec.Command("git", "-C", c.Root, "update-ref", "--stdin")
-	tell, err := other.StdinPipe()
-	must(t, err)
-	heard, err := other.StdoutPipe()
-	must(t, err)
-	must(t, other.Start())
-	defer other.Wait()
-	defer tell.Close()
-	fmt.Fprintf(tell, "start\nupdate refs/satelle/remote/main %s\ndelete refs/satelle/remote/stale\nprepare\n", held)
-	for answers := bufio.NewScanner(heard); answers.Text() != "prepare: ok"; {
-		if !answers.Scan() {
-			t.Fatal("the other git does not hold the refs")
-		}
-	}
+	free := holdsRefs(t, c.Root, "update refs/satelle/remote/main "+held, "delete refs/satelle/remote/stale")
 
 	if c.tree().commit(t.Context(), commit) != "" {
 		t.Fatal("the commit is there before it is fetched")
@@ -161,8 +173,7 @@ func TestAFetchThatLosesTheRefsToAnotherFetchStillBringsTheCommit(t *testing.T) 
 			t.Errorf("the other git did not hold %s", name)
 		}
 	}
-	must(t, tell.Close())
-	must(t, other.Wait())
+	free()
 
 	commit = next()
 	var all sync.WaitGroup
