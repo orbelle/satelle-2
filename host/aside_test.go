@@ -40,9 +40,9 @@ func TestAResultThatWasSetAsideIsTakenAndItsStepIsNotDoneAgain(t *testing.T) {
 	fl.works(a, "sto_1")
 	fl.works(b, "sto_2")
 	a.sentAll()
-	a.cutOff()
+	s.cutsOffPrime(a)
 	a.opens("sto_1")
-	a.until("the prime of before ends it", func() bool { return a.ended("sto_1") })
+	s.endsCutOff(a, "sto_1")
 	s.namesAnother(b)
 	b.until("the new prime has no place for it", func() bool {
 		now, err := b.Status(t.Context())
@@ -103,10 +103,10 @@ func TestAFileIsNamedOnlyTogetherWithItsResults(t *testing.T) {
 		}
 	}
 	a.asked.Store(&asked)
-	a.cutOff()
+	s.cutsOffPrime(a)
 	git(t, a.child, "remote", "set-url", "--push", "origin", fl.bare+".gone")
 	a.opens("sto_1")
-	a.until("the prime of before ends it", func() bool { return a.ended("sto_1") })
+	s.endsCutOff(a, "sto_1")
 	s.namesAnother(b)
 	a.cut.Store(false)
 	a.until("its events are set aside", func() bool { return a.asideCount() == 1 && slices.Equal(a.events0(), b.events0()) })
@@ -276,12 +276,12 @@ func (fl *fleet) endsAside(keeps bool) (a, b *member) {
 	fl.works(a, "sto_1")
 	fl.works(b, "sto_2")
 	a.sentAll()
-	a.cutOff()
+	fl.cutsOffPrime(a)
 	if keeps {
 		git(fl.t, a.child, "remote", "set-url", "--push", "origin", fl.bare+".gone")
 	}
 	a.opens("sto_1")
-	a.until("the prime of before ends it", func() bool { return a.ended("sto_1") })
+	fl.endsCutOff(a, "sto_1")
 	fl.namesAnother(b)
 	b.cut.Store(true)
 	a.cut.Store(false)

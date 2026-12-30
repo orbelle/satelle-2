@@ -392,6 +392,7 @@ func TestWorkGoesOnlyToAMachineThatHasTheToolsOfTheList(t *testing.T) {
 func TestAStepWhoseLeaseEndsIsGivenOutAgainAndTheLateResultIsRefused(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
+	s.grace = "work_grace = \"30m\"\n"
 	fl := s.fleet(2, "", map[string]string{"small.toml": twoSteps, "rules.toml": seen}, map[string]string{"hold": hold, "look": "test -e made-$SATELLE_ITEM\n"})
 	a, b := fl.hosts[0], fl.hosts[1]
 	fl.ready()
@@ -420,7 +421,7 @@ func TestAStepWhoseLeaseEndsIsGivenOutAgainAndTheLateResultIsRefused(t *testing.
 	if lapsed := a.did("sto_2", engine.OpLapsed); len(lapsed) != 0 {
 		t.Errorf("AC3: the work was taken back before its time was over: %+v", lapsed)
 	}
-	s.silent(2*time.Minute, 2)
+	s.silent(30*time.Minute, 2)
 	a.until("the lease has ended", func() bool { return len(a.did("sto_2", engine.OpLapsed)) == 1 })
 	write(t, filepath.Join(fl.stage, "open-sto_2"), "")
 	b.until("the late result is there", func() bool {

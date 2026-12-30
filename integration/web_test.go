@@ -274,9 +274,7 @@ func TestAnOperatorDecidesOnTheWebAndTheStoryGoesOn(t *testing.T) {
 	if body := w.open("/f/trial/needs"); strings.Contains(body, `id="s-`+id+`"`) {
 		t.Errorf("the first page after the answer still lists the decision:\n%s", shown(body))
 	}
-	if said := shown(w.open("/f/")); !strings.Contains(said, "Actions 0") {
-		t.Errorf("after the answer the tile of the factory says:\n%s", said)
-	}
+	w.await("after the answer the tile of the factory has no action", func() bool { return strings.Contains(shown(w.open("/f/")), "Actions 0") })
 	done := w.carriedOut(sent)
 	if !strings.Contains(shown(done.Body), "Which ink: 1: Black") {
 		t.Errorf("the page does not say what was chosen:\n%s", shown(done.Body))
