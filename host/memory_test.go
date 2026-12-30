@@ -38,6 +38,9 @@ func TestTheLowerLimitOfMemoryOfARunCounts(t *testing.T) {
 		}
 	}
 	write(t, file, "run_memory = \"512M\"\n")
+	if got := w.runMemory(Config{}); got != user(512) {
+		t.Errorf("with only a limit of the user a run has %+v", got)
+	}
 	if limits, err := readOwnLimits(); limits != nil || err != nil {
 		t.Errorf("a file with only run_memory sets the places %+v: %v", limits, err)
 	}
