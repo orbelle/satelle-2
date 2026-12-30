@@ -1464,6 +1464,9 @@ address that this browser has not shown has grey bars in place of the data. So h
 
 A screen reader is told once that the data shown is from before and that new data is being read.
 
+A page that you click on, and that is slow for whatever reason, is shown in the same way: see
+[When the server does not answer a click](#when-the-server-does-not-answer-a-click).
+
 #### When the server does not answer a click
 
 A click on a link, or on a button that sends a form, is shown at once: a line at the lower edge of the page says
@@ -1477,6 +1480,24 @@ A click on a link, or on a button that sends a form, is shown at once: a line at
 
 One click sends a form once, and the page never sends it again by itself. While the first waits, a further click on a
 button that sends a form sends nothing. What you typed or chose stays in the form, with its files.
+
+When you click a link to a page of the same factory, and no answer came after one second, that page is shown while you
+wait. The header, the search and the menu stay where they are, the entry of the menu is marked, and the title is that of
+the page. In the place of the data you see:
+
+- what this browser showed at that address last, under the overlay of
+  [While the factory is being read](#while-the-factory-is-being-read). The card says from when it is. You can read it and
+  follow its links. Its forms and buttons cannot be used, and a picture is shown by its name
+- grey bars, when the browser keeps nothing of that address. A title that is not known yet, as of a story, is a grey bar
+  too
+
+Nothing more is asked of the server for this. The answer takes the place of what is shown when it comes, also when the
+server refuses the page or says that it is not there. Back leads to the page before, with what you typed in it and at the
+place where you left it, and ends the wait. So does the arrow of a story that is shown this way, when you came from its
+list.
+
+A search, a filter that is sent as a form, a form that is posted, and a link to another factory or to a file leave the
+page as it is while they wait. So does every click without scripts. A page that comes within one second is shown at once.
 
 After 20 seconds the page stops waiting, and the line stays. For a form with files it waits 1 second longer for each
 64 KiB of them. From then on a click on the button sends the form again.

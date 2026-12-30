@@ -541,6 +541,7 @@ func health(k *kept, _ *http.Request) (string, any, bool) {
 
 type place struct {
 	Label  string
+	Title  string
 	Href   string
 	Number string
 	Counts []count
@@ -567,7 +568,11 @@ func (p page) Views() []section {
 		here = c.here()
 	}
 	add := func(all []place, label, at, number string) []place {
-		return append(all, place{Label: label, Href: p.Base + at, Number: number, Active: p.Base+at == here})
+		one := place{Label: label, Href: p.Base + at, Number: number, Active: p.Base+at == here}
+		if at == atProcess {
+			one.Title = headings["process"].title
+		}
+		return append(all, one)
 	}
 	if !p.Sees() {
 		var own []place
@@ -626,6 +631,7 @@ func (p page) Views() []section {
 	var repositories []place
 	for _, r := range m.Repositories {
 		repositories = of(repositories, r.Name, inRepository(r.Name), fmt.Sprint(r.Count))
+		repositories[len(repositories)-1].Title = storiesOf(r.Name)
 	}
 	return append(all, section{Name: "Repos", Places: repositories})
 }

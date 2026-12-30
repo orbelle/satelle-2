@@ -260,10 +260,12 @@ func (l *list) repository() string {
 
 func (l *list) Heading() string {
 	if name := l.repository(); name != "" {
-		return "Stories of " + name
+		return storiesOf(name)
 	}
 	return "Stories"
 }
+
+func storiesOf(repository string) string { return "Stories of " + repository }
 
 func (l *list) covers(k *kept, e placed) bool {
 	return !slices.ContainsFunc(l.query[ofRepository.name()], func(name string) bool { return e.it == nil || !k.belongs(e.it, name) })

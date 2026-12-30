@@ -1617,8 +1617,11 @@ const placed = `(async () => {
 	document.body.getBoundingClientRect();
 	await document.fonts.ready;
 	const at = r => [r.left + scrollX, r.top + scrollY].map(Math.round).join(), text = document.createRange(), h1 = document.querySelector('#main h1'), bar = document.querySelector('.find .search');
-	text.selectNodeContents(h1.firstChild);
-	const seen = {title: h1.firstChild.data.trim() + ' ' + at(text.getBoundingClientRect())};
+	const seen = {};
+	if (h1) {
+		text.selectNodeContents(h1.firstChild);
+		seen.title = h1.firstChild.data.trim() + ' ' + at(text.getBoundingClientRect());
+	}
 	if (bar?.checkVisibility()) seen.search = at(bar.getBoundingClientRect()) + ' ' + Math.round(bar.getBoundingClientRect().width);
 	document.querySelectorAll('.views a').forEach(a => { if (a.checkVisibility()) seen[a.getAttribute('href')] = at(a.getBoundingClientRect()) + ' ' + Math.round(a.getBoundingClientRect().height); });
 	return seen;

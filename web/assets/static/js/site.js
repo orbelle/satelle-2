@@ -6,7 +6,9 @@
 // that this tab has shown until the person signs out, so that the arrow back
 // shows them at once, keeps the pages that this browser has shown last in the
 // same sign-in, and shows them under an overlay while the server reads the
-// factory, reads the numbers of the list of factories, refreshes their pages, says what became of a click while the server does not answer,
+// factory, reads the numbers of the list of factories, refreshes their pages,
+// says what became of a click while the server does not answer, shows the page
+// that was clicked with what was kept of it or with a skeleton until it comes,
 // and adds pictures and files that are pasted, dropped or chosen to an answer,
 // a message or a request.
 // Every page reads fully without it; it is loaded from the same origin (no inline script).
@@ -781,6 +783,7 @@
   }
 
   function leave() {
+    unveil();
     hush();
     confirm();
     var rows = Array.from(document.querySelectorAll('tr.row[id]'));
@@ -834,6 +837,14 @@
     if (!arrow || !plain(event)) {
       return;
     }
+    // The list that the click came from is still there, below the page that was clicked.
+    if (aside && listAt(arrow.href) === listAt(shownAt)) {
+      event.preventDefault();
+      window.stop();
+      unveil();
+      calm();
+      return;
+    }
     if (turn && live()) {
       var list = records(lists).find(function (e) { return e.name === lists.prefix + listAt(arrow.href) && e.form === session(document); });
       if (list) {
@@ -842,6 +853,7 @@
         // A list that was seen again, and not confirmed then, has a newer place than its copy.
         var place = places().find(function (e) { return e.at === listAt(arrow.href); }) || list.place;
         history.pushState(null, '', arrow.href);
+        stood = null;
         var page = new DOMParser().parseFromString(list.page, 'text/html');
         turn(page, page.querySelector('.mail'), function () {
           reach(0);
@@ -864,9 +876,24 @@
     save(all);
   }
 
-  // The browser goes back and forward between the pages that were shown in this document.
+  // The browser goes back and forward between the pages that were shown in this
+  // document, and between the two entries of one page.
   function step() {
+    var before = stood;
+    stood = history.state;
     if (here() === shownAt) {
+      if (!before || !stood || before.pair !== stood.pair || before.second === stood.second) {
+        return;
+      }
+      if (aimed && before.second) {
+        pause(true);
+        window.stop();
+        unveil();
+        pause(false);
+        calm();
+      } else {
+        history.go(stood.second ? 1 : -1);
+      }
       return;
     }
     var view = views.get(here());
@@ -890,6 +917,14 @@
   var sent = false;
   var late = [];
 
+  // The address that the last click waits for, the entry of the history that the
+  // page stands at, what was put away for the page that was clicked, and what
+  // holds the refresh of the page.
+  var aimed = '';
+  var stood = history.state;
+  var aside = null;
+  var pause = function () {};
+
   function settle() {
     late.forEach(clearTimeout);
     late = [];
@@ -898,6 +933,7 @@
   function calm() {
     settle();
     sent = false;
+    aimed = '';
     line.textContent = '';
     mark('');
   }
@@ -921,6 +957,7 @@
   // the loading, as an error page of a proxy would take what was typed.
   function waitFor(address, bytes) {
     settle();
+    aimed = address;
     mark(address);
     line.textContent = 'Waiting for the server.';
     late = [setTimeout(function () {
@@ -942,6 +979,175 @@
       return;
     }
     waitFor(link.href);
+    if (link.origin === location.origin && base(shownAt) && base(link.pathname) === base(shownAt) && !link.querySelector('img')) {
+      if (link.href.split('#')[0] !== document.URL.split('#')[0]) {
+        pair();
+      }
+      late.push(setTimeout(function () { veil(link.pathname + link.search); }, 1000));
+    }
+  }
+
+  // The address of the factory that a page belongs to.
+  function base(address) {
+    return (address.match(/^\/f\/[^\/]+\//) || [''])[0];
+  }
+
+  // Gives the page a second entry in the history, so that going back while
+  // another page is awaited leads to it. Firefox needs it within the click.
+  function pair() {
+    if (stood && stood.second) {
+      return;
+    }
+    var name = Date.now() + ' ' + Math.random();
+    history.replaceState({ pair: name, second: false }, '');
+    history.pushState({ pair: name, second: true }, '');
+    stood = history.state;
+  }
+
+  // The entry of the menu that leads to the address, the most exact one first.
+  function entryOf(address) {
+    var at = new URL(address, document.URL);
+    var most = -1;
+    var found = null;
+    document.querySelectorAll('.views a').forEach(function (entry) {
+      var asked = Array.from(new URL(entry.href).searchParams);
+      if (entry.pathname === at.pathname && asked.length > most && asked.every(function (one) { return at.searchParams.getAll(one[0]).join('\n') === one[1]; })) {
+        most = asked.length;
+        found = entry;
+      }
+    });
+    return found;
+  }
+
+  function choose(entry) {
+    document.querySelectorAll('.views [aria-current]').forEach(function (other) { other.removeAttribute('aria-current'); });
+    if (entry) {
+      entry.setAttribute('aria-current', 'page');
+    }
+  }
+
+  function bone(name) {
+    var part = document.createElement('div');
+    part.className = name;
+    part.setAttribute('aria-hidden', 'true');
+    return part;
+  }
+
+  // The layout of a page of which nothing is kept, as the server draws it for
+  // one that it cannot show yet. Active has a link beside its title. Who does not
+  // see the factory has no search, and at that address their own requests.
+  function skeleton(address, title) {
+    var parts = [];
+    if (title) {
+      var name = document.createElement('h1');
+      name.textContent = title;
+      parts.push(name);
+      if (address.split('?')[0] === base(address) && document.querySelector('.find')) {
+        var row = document.createElement('div');
+        var link = document.createElement('a');
+        row.className = 'heading';
+        link.className = 'to-status';
+        link.href = base(address) + 'status';
+        link.textContent = 'Status';
+        row.append(name, ' ', link);
+        parts = [row];
+      }
+    } else {
+      var tools = bone('to-items');
+      var tool = document.createElement('span');
+      tool.className = 'bone';
+      tools.append(tool);
+      parts.push(tools, bone('unnamed bone'));
+    }
+    var bones = bone('bones');
+    for (var i = 0; i < 4; i++) {
+      bones.append(bone('bone'));
+    }
+    return parts.concat(bones);
+  }
+
+  // Shows the page that was clicked before its answer is there: what this
+  // browser kept of it under the overlay, or its layout. What was shown is put
+  // away as it is. This asks the server for nothing: a picture that was kept
+  // loses its address before it is put into the page, and shows its name.
+  function veil(address) {
+    if (aside && aside.address === address) {
+      return;
+    }
+    var main = document.getElementById('main');
+    var part = main.querySelector('.entries') || main;
+    var bar = document.getElementById('refresh');
+    var copy = bar && bar.cloneNode(true);
+    var one = live() && record(pages, pages.prefix + address);
+    var page = one && one.form === session(document) && new DOMParser().parseFromString(one.page, 'text/html');
+    var from = page && (page.querySelector('.entries') || page.body);
+    if (from && (from === page.body) !== (part === main)) {
+      from = null;
+    }
+    if (!aside) {
+      pause(true);
+      aside = { part: part, nodes: Array.from(part.childNodes), over: part === main ? null : main.querySelector('.before'), title: document.title,
+        top: scrollY, height: main.style.minHeight, focus: document.activeElement, entry: document.querySelector('.views [aria-current]') };
+    }
+    aside.address = address;
+    lift();
+    if (copy) {
+      copy.inert = true;
+      copy.querySelectorAll('span, p').forEach(function (word) { word.hidden = true; });
+    }
+    var entry = entryOf(address);
+    var title = entry ? entry.parentNode.getAttribute('data-title') || entry.firstChild.data.trim() : '';
+    if (from) {
+      from.querySelectorAll('img').forEach(function (picture) { picture.removeAttribute('src'); });
+      from.querySelectorAll('form, button, input, select, textarea').forEach(function (field) { field.inert = true; });
+      var its = page.getElementById('refresh');
+      if (its && copy) {
+        its.replaceWith(copy);
+      }
+      part.replaceChildren.apply(part, Array.from(from.childNodes));
+    } else {
+      part.replaceChildren.apply(part, (copy && part !== main ? [copy] : []).concat(skeleton(address, title)));
+    }
+    main.style.minHeight = '';
+    var factory = document.querySelector('.site-header .factory');
+    document.title = from ? one.title : [title, factory ? factory.title : ''].filter(Boolean).join(' · ');
+    choose(entry);
+    zones(document);
+    ids(document);
+    copies();
+    if (from) {
+      lay('The server has not sent this page yet.', one.left);
+    }
+    if (document.activeElement === document.body) {
+      main.focus({ preventScroll: true });
+    }
+    scrollTo({ top: 0, behavior: 'instant' });
+    kept = scrollY;
+  }
+
+  // Puts back what the page showed before the click.
+  function unveil() {
+    if (!aside) {
+      return;
+    }
+    var was = aside;
+    var main = document.getElementById('main');
+    aside = null;
+    lift();
+    was.part.replaceChildren.apply(was.part, was.nodes);
+    if (was.over) {
+      main.append(was.over);
+    }
+    main.style.minHeight = was.height;
+    document.title = was.title;
+    choose(was.entry);
+    if (was.focus && was.focus !== document.activeElement) {
+      was.focus.focus({ preventScroll: true });
+    }
+    scrollTo({ top: was.top, behavior: 'instant' });
+    kept = scrollY;
+    count();
+    pause(false);
   }
 
   // A second form would end the first, of which nobody knows whether it was done.
@@ -1004,6 +1210,7 @@
     var emptied = false;
     var used = began;
     var resting = false;
+    var paused = false;
     var place = '';
     var timer;
     var watcher;
@@ -1039,10 +1246,10 @@
       return one ? one.left : 0;
     }
 
-    function plan(pause) {
+    function plan(rests) {
       clearTimeout(timer);
-      if (!gone() && !resting && !document.hidden && !busy) {
-        timer = setTimeout(next, Math.max(0, began + pause - Date.now()));
+      if (!gone() && !resting && !paused && !document.hidden && !busy) {
+        timer = setTimeout(next, Math.max(0, began + rests - Date.now()));
       }
     }
 
@@ -1119,7 +1326,7 @@
 
     // Shows a page that was fetched, once no text is selected. One without data only says how far the factory is read.
     function put() {
-      if (!held) {
+      if (!held || paused) {
         return false;
       }
       var now = held;
@@ -1203,6 +1410,20 @@
       word.textContent = says;
       plan(wait);
     }
+
+    // While a page that was clicked is shown, nothing is asked for the page
+    // before, and an answer under way is dropped.
+    pause = function (on) {
+      paused = on;
+      clearTimeout(timer);
+      if (on && busy) {
+        asking++;
+        end('');
+      }
+      if (!on) {
+        plan(wait);
+      }
+    };
 
     // Shows another page in this document. The one that was shown is held as it is, with what was typed in it.
     turn = function (page, mail, scroll) {
@@ -1644,6 +1865,7 @@
       addEventListener('pageshow', function (event) {
         if (event.persisted) {
           calm();
+          stood = history.state;
         }
       });
     }
