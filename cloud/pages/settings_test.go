@@ -61,7 +61,7 @@ func TestMachinesShowsTheValuesInForce(t *testing.T) {
 	is := func(when, nut, attic string) {
 		t.Helper()
 		for key, want := range map[string]string{"machine-4": nut, "machine-5": attic} {
-			status := words(between(w.line(plants, key), `<td class="status" data-label="status">`, "</td>"))
+			status := labelsIn(w.line(plants, key))
 			_, after, _ := strings.Cut(status, "max :")
 			if got, _, _ := strings.Cut(after, " "); got != want {
 				t.Errorf("%s the row of %s says at most %q stories, and not %q", when, key, got, want)
@@ -116,7 +116,7 @@ func TestAnOpenedMachineShowsItsTypeAndWhereItComesFrom(t *testing.T) {
 		w.has("the second machine "+when, words(w.openedAt(plants, "machine-5")), "Machine type "+attic)
 		for key, says := range map[string]string{"machine-4": nut, "machine-5": attic} {
 			want, _, _ := strings.Cut(says, " ")
-			if got := words(between(w.line(plants, key), `<td class="status" data-label="status">`, "</td>")); !strings.Contains(got+" ", " type :"+want+" ") {
+			if got := labelsIn(w.line(plants, key)); !strings.Contains(got+" ", " type :"+want+" ") {
 				t.Errorf("%s the row of %s says the type %q, and not %q", when, key, got, want)
 			}
 		}

@@ -52,15 +52,19 @@ func TestStatusShowsEachMachineAndThenEachAgentWithWhatItCanDo(t *testing.T) {
 	hosts[0].Offer = offers("2.3.32", "0123abcd", 3, 6, "")
 	hosts[0].Agents = []cloud.Agent{agent("scribe", cloud.Working), agent("critic", cloud.Working), agent("spare", cloud.Unchecked), agent("grumbler", cloud.AtLimit)}
 	hosts[1].Agents = []cloud.Agent{agent("scribe", cloud.Working), agent("critic", cloud.Unchecked), agent("spare", cloud.Unchecked), agent("grumbler", cloud.AtLimit)}
+	checked := words(between(w.line(standing, "agent-scribe"), `<td class="updated">`, "</td>"))
+	if shortAge.FindString(" "+checked) == "" {
+		t.Errorf("an agent does not say when it was last checked: %q", checked)
+	}
 	body := w.page(standing)
 	w.equal("the lists", headsOf(body), "Machines 2", "Agents 4")
 	w.equal("the rows", entriesOf(body), "machine-4", "machine-7", "agent-grumbler", "agent-scribe", "agent-critic", "agent-spare")
-	w.dotted("machine-4", "tone-running seen", "m4 2.3.32 orchestrator :active role :all █ ░░░░░ 1 / 6 2h 10m")
-	w.dotted("machine-7", "tone-running seen", "m7 2.3.32 role :all ░░ 0 / 2 3h 4m")
-	w.dotted("agent-scribe", "tone-running works", "scribe works m4 , m7 quill goose")
-	w.dotted("agent-critic", "tone-waiting works on some", "critic works on some m4 , m7 quill goose")
-	w.dotted("agent-spare", "tone-parked not checked yet", "spare not checked yet m4 , m7 quill goose")
-	if got, want := words(w.line(standing, "agent-grumbler")), "grumbler at its limit until "+until.UTC().Format("2 Jan 15:04")+" UTC m4 , m7 quill goose"; got != want {
+	w.dotted("machine-4", "tone-running seen", "Machine ann-nut m4 2.3.32 orchestrator :active check :unchecked role :all █ ░░░░░ 1 / 6 2h 10m")
+	w.dotted("machine-7", "tone-running seen", "Machine ann-attic m7 2.3.32 check :unchecked role :all ░░ 0 / 2 3h 4m")
+	w.dotted("agent-scribe", "tone-running works", "Agent scribe works m4 m7 quill goose "+checked)
+	w.dotted("agent-critic", "tone-waiting works on some", "Agent critic works on some m4 m7 quill goose "+checked)
+	w.dotted("agent-spare", "tone-parked not checked yet", "Agent spare not checked yet m4 m7 quill goose "+checked)
+	if got, want := words(w.line(standing, "agent-grumbler")), "Agent grumbler at its limit until "+until.UTC().Format("2 Jan 15:04")+" UTC m4 m7 quill goose "+checked; got != want {
 		t.Errorf("an agent at its limit says %q, and not %q", got, want)
 	}
 	if strings.Contains(between(body, `<div class="entries">`, `<nav class="labels"`), `method="post"`) {
@@ -143,7 +147,7 @@ func TestWhatIsNotSeenOrCannotWorkStandsFirstOnStatusWithItsMark(t *testing.T) {
 		second.Agents = []cloud.Agent{spare, agent("scribe", "", cloud.Working)}
 		w.source.hosts = []cloud.Host{first, second}
 		w.equal(c.when+" on one of two machines", entriesOf(w.page(standing)), "machine-4", "machine-5", "agent-spare", "agent-scribe")
-		w.has(c.when+" on one of two machines", words(w.line(standing, "agent-scribe")), "scribe works on some m4 , m5")
+		w.has(c.when+" on one of two machines", words(w.line(standing, "agent-scribe")), "scribe works on some m4 m5")
 	}
 }
 

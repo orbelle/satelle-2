@@ -208,10 +208,10 @@ func (r *replay) lists() {
 		r.newest(func(it *engine.Item) bool { return it.Run != nil && it.Run.Schedule == "dust" && it.Ended })...)
 
 	r.source.rights, r.source.person = []string{"follow"}, "ann"
-	r.equal("the requests of ann", regexp.MustCompile(`<h2><a href="[^"]*/stories/([^"]+)">`).FindAllString(r.page(home), -1),
+	r.equal("the requests of ann", entriesOf(r.page(home)),
 		func() (all []string) {
 			for _, id := range r.newest(func(it *engine.Item) bool { return it.RaisedBy("ann") }) {
-				all = append(all, `<h2><a href="`+listed+`/`+id+`">`)
+				all = append(all, id)
 			}
 			return all
 		}()...)

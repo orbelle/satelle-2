@@ -33,17 +33,9 @@ func process(k *kept, _ *http.Request) (string, any, bool) {
 func (p page) Wanted() table {
 	t := p.table("process", "No request about the process is open.")
 	t.Name = "Requests about the process"
-	t.lists()
 	for _, it := range p.Content.(wanted).Open {
-		e, known := p.kept.placed[it.ID]
-		if !known {
-			e = placed{it: it}
-		}
-		r := p.row(it.ID, cloud.StoryAt(it.ID), p.name(e))
 		cue, _ := p.wantedNow(it.ID)
-		r.Key = "s-" + it.ID
-		r.Cells = inPlaces(cell{ID: it.ID}, plain(p.stopped(it, p.label(it, ofStep, it.Step))), cell{Names: p.awaited(e), Cue: cue}, r.Cells[0], p.age(it.Raised.At))
-		t.Rows = append(t.Rows, r)
+		t.Rows = append(t.Rows, p.requestRow(it, p.stopped(it, p.label(it, ofStep, it.Step)), cue))
 	}
 	return t
 }
