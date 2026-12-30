@@ -254,8 +254,8 @@ type Gate struct {
 	AddsTags     []string `toml:"adds_tags" json:",omitempty"`
 }
 
-func (g Gate) most() Duration {
-	if g.NoPlace && g.Command != "" {
+func (g Gate) most(asked bool) Duration {
+	if g.NoPlace && g.Command != "" || g.Ask != "" && !asked {
 		return cmp.Or(g.Limit, briefly)
 	}
 	return g.Limit

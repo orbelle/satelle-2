@@ -183,6 +183,8 @@ func TestWorkWithoutAPlaceEndsAtItsTimeLimit(t *testing.T) {
 	}{
 		{"the command of a gate", nil, Gate{Command: "it", NoPlace: true}, KindCommand, briefly, "the limit of 2m0s ran out"},
 		{"the command of a gate with a limit", nil, Gate{Command: "it", NoPlace: true, Limit: 5 * briefly}, KindCommand, 5 * briefly, "the limit of 10m0s ran out"},
+		{"the script ask", nil, Gate{Ask: "it", Answer: "it"}, KindAsk, briefly, "the limit of 2m0s ran out"},
+		{"the script ask with a limit", nil, Gate{Ask: "it", Answer: "it", Limit: 5 * briefly}, KindAsk, 5 * briefly, "the limit of 10m0s ran out"},
 		{"a review", nil, Gate{Review: "it", Agents: []string{"reader"}, NoPlace: true, Limit: hour}, KindCold, hour, "the limit of 1h0m0s ran out"},
 		{"the agent of a step", func(s *Step) { s.Command, s.Agent, s.Needs, s.Limit = "", "coder", nil, hour }, Gate{Command: "it"}, KindAgent, 0, ""},
 	} {
@@ -205,5 +207,47 @@ func TestWorkWithoutAPlaceEndsAtItsTimeLimit(t *testing.T) {
 		if due := w.due(KindExpire, "sto_1"); len(due) != 1 || due[0].Reason != c.why {
 			t.Errorf("%s at its limit: %+v", c.name, due)
 		}
+	}
+}
+
+func TestTheTimeOfTheScriptAskEndsWithItAndNotWithTheWaitForTheAnswer(t *testing.T) {
+	t.Parallel()
+	asks := func() *world {
+		w := withoutPlace(t, func(s *Step) { s.NoPlace = false }, map[string]Gate{"ready": {Ask: "it", Answer: "it"}})
+		w.atSecond("sto_1")
+		return w
+	}
+	w := asks()
+	cancelled := false
+	w.loop.Runners[KindAsk] = fake(func(ctx context.Context, _ Action) Report {
+		w.pass(2 * time.Minute)
+		<-ctx.Done()
+		cancelled = true
+		return Report{Verdict: Failed}
+	})
+	w.settle()
+	if it := w.item("sto_1"); !cancelled || it.Step != "held" || it.Last.Reason != "ready cannot: the limit of 2m0s ran out" {
+		t.Errorf("a script that does not end: it is at %s because %q\n%s", it.Step, it.Last.Reason, w.history("sto_1"))
+	}
+
+	w = asks()
+	is := func(when string, want Flow) {
+		t.Helper()
+		if it := w.item("sto_1"); it.Place != "" {
+			t.Errorf("%s it has the place %q", when, it.Place)
+		}
+		if applied, state := w.fold(); applied.Flow(state, w.now()) != want {
+			t.Errorf("%s the flow is %+v and not %+v", when, applied.Flow(state, w.now()), want)
+		}
+	}
+	ask := w.first(KindAsk, "sto_1")
+	w.must(w.book.Do(ask, satelle, "host 1"))
+	is("while it asks", Flow{})
+	w.passed(ask)
+	w.pass(365 * 24 * time.Hour)
+	is("while it waits for the answer", Flow{Waiting: 1})
+	w.first(KindCheck, "sto_1")
+	if due := w.due(KindExpire, "sto_1"); len(due) != 0 {
+		t.Errorf("the wait for the answer has an end: %+v", due)
 	}
 }

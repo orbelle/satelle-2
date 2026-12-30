@@ -454,7 +454,7 @@ func (v view) timed() bool {
 	}
 	timed := v.step.Limit != 0 || v.step.Queue != "" || v.step.NoPlace
 	for _, open := range v.it.Open {
-		timed = timed || v.set.Gates[open.Gate].most() != 0
+		timed = timed || v.set.Gates[open.Gate].most(open.Asked) != 0
 	}
 	if len(v.it.Waiting) == 0 {
 		return timed
@@ -725,7 +725,7 @@ func (v view) ask(name string, part int, g Gate) Action {
 			a.Last = g.last(v.it.Yes[key(name, part)], v.it.Revision)
 		}
 	case g.Ask != "":
-		a.Kind, a.Command = KindAsk, g.Ask
+		a.Kind, a.Command, a.NoPlace, a.Apart = KindAsk, g.Ask, true, false
 	default:
 		a.Command = g.Command
 	}
@@ -743,8 +743,8 @@ func (v view) ask(name string, part int, g Gate) Action {
 
 func (v view) pending(name string, part int, g Gate, open Attempt) Action {
 	a := v.base(KindWait, fmt.Sprintf("%s is under way, attempt %d", WorkOf(name), open.Attempt))
-	if v.spent(g.most(), open.Started) {
-		a = v.base(KindExpire, fmt.Sprintf("the limit of %s ran out", g.most()))
+	if most := g.most(open.Asked); v.spent(most, open.Started) {
+		a = v.base(KindExpire, fmt.Sprintf("the limit of %s ran out", most))
 	} else if open.Asked {
 		a = v.base(KindCheck, "gate "+name+" has been asked and not answered")
 		a.seq = open.seq

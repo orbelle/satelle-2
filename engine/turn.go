@@ -35,7 +35,7 @@ func NextTurn(applied Applied, state State, now time.Time) (next time.Time) {
 		}
 		for _, open := range it.Open {
 			after(v.step.placeless(), open.Started)
-			after(v.set.Gates[open.Gate].most(), open.Started)
+			after(v.set.Gates[open.Gate].most(open.Asked), open.Started)
 		}
 		if len(it.Waiting) == 0 {
 			continue
