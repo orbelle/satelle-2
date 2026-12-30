@@ -347,6 +347,81 @@ func TestAStartedMachineInstallsAnAppliedToolWhileItsWorkGoesOnAndItLeads(t *tes
 	}
 }
 
+func countedShelf(t *testing.T, text string) (address string, fetched *atomic.Int32) {
+	t.Helper()
+	fetched = &atomic.Int32{}
+	return shelfThat(t, func(w http.ResponseWriter, r *http.Request) {
+		fetched.Add(1)
+		w.Write([]byte(text))
+	}), fetched
+}
+
+func TestAStartedMachineInstallsAToolOnceItCanReadItsSecret(t *testing.T) {
+	const program = "#!/bin/sh\necho quill 1.2\n"
+	from, fetched := countedShelf(t, program)
+	m := newSite(t, cloudtest.Migrated(t)).lone(map[string]string{
+		configFile:             hasOne + hasNone,
+		"workflows/small.toml": usesOne,
+		"workflows/plain.toml": plainWork,
+		"scripts/one":          "#!/bin/sh\n" + readsOne,
+		"scripts/none":         readsNone,
+		"scripts/use":          "#!/bin/sh\nquill\n",
+	}, begun{})
+	m.remote("")
+	m.serve()
+	m.checksEnd()
+	m.put(map[string]string{toolsFile: listAt("quill", "1.2", from+"quill", summed(program)) + forEither})
+	m.lacking("secret ONE: secret ONE cannot be read")
+	m.raise("sto_1")
+	m.raiseAs("sto_plain", "child", "plain")
+	m.until("a story without the secret ends", func() bool { return m.ended("sto_plain") })
+	m.equips(t.Context(), func(said string) { t.Errorf("it says %s", said) }, func(do func()) { do() })
+	link := filepath.Join(m.toolsDir(), "bin", "quill")
+	if n := fetched.Load(); n != 0 || exists(link) {
+		t.Errorf("a machine that cannot read the secret fetched its tool %d times, or has it", n)
+	}
+	write(t, m.vaultOne(), "a-value-of-one-4718\n")
+	m.able.ages(secretOf("ONE"))
+	m.until("the story ends with the tool", func() bool { return m.ended("sto_1") })
+	if started, lapsed := len(m.did("sto_1", engine.OpStarted)), len(m.did("sto_1", engine.OpLapsed)); started != 1 || lapsed != 0 || !exists(link) {
+		t.Errorf("the step was started %d times and lapsed %d times, or the tool is not installed", started, lapsed)
+	}
+	must(t, os.RemoveAll(m.toolsDir()))
+	m.able.ages(secretOf("ONE"))
+	m.until("the tool that is gone is installed again", func() bool { return exists(link) })
+}
+
+func TestAStartedMachineRemovesAToolThatItHasNoUseFor(t *testing.T) {
+	const program = "#!/bin/sh\necho quill 1.2\n"
+	from, fetched := countedShelf(t, program)
+	own := filepath.Join(t.TempDir(), "quill")
+	write(t, own, program)
+	must(t, os.Chmod(own, 0o755))
+	t.Setenv("PATH", filepath.Dir(own)+":"+os.Getenv("PATH"))
+	m := newSite(t, cloudtest.Migrated(t)).lone(map[string]string{
+		configFile:    hasOne,
+		"scripts/one": "#!/bin/sh\n" + readsOne,
+		toolsFile:     listAt("quill", "1.2", from+"quill", summed(program)) + forOne,
+	}, begun{})
+	m.remote("")
+	m.gets("quill", "1.2")
+	must(t, Start{Server: m.server, Root: m.Root}.equip(t.Context(), func(string) {}))
+	must(t, m.Close())
+	var err error
+	m.Factory, err = Open(m.Root)
+	must(t, err)
+	m.serve()
+	m.checksEnd()
+	m.lacking("secret ONE: secret ONE cannot be read")
+	m.equips(t.Context(), func(said string) { t.Errorf("it says %s", said) }, func(do func()) { do() })
+	if n := fetched.Load(); n != 0 || exists(filepath.Join(m.toolsDir(), "bin", "quill")) {
+		t.Errorf("the copy is still there, or the tool was fetched %d times", n)
+	}
+	if got := read(t, filepath.Dir(own), "quill"); got != program {
+		t.Errorf("the program of the owner is now %q", got)
+	}
+}
+
 func TestAnAgentIsAskedAtOnceWhenItsProgramWasInstalled(t *testing.T) {
 	s := newSite(t, cloudtest.Migrated(t))
 	atHome(t)

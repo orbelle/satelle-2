@@ -61,7 +61,7 @@ lacks one of these gets no step and no gate at all, also none that could do with
 
 | Part of the check | What it has to be |
 |---|---|
-| Each program of [tools.toml](SUBSTRATE.md#toolstoml) | In the version that is named there. |
+| Each program of [tools.toml](SUBSTRATE.md#toolstoml) without `secrets` | In the version that is named there. |
 | Each agent of [agents.toml](SUBSTRATE.md#agentstoml) | Its program is installed and signed in, by a person or with the variables of `agents.NAME.sign_in`, reaches the addresses that it calls, and answers a short question. An agent at its usage limit passes. So does one that is not signed in or not installed, as long as its `agents.NAME.fallback` answers there: the fallback then does its work. |
 | Each repository of the factory | It is there, and its git remote takes a push. That is tried with `git push --dry-run`, which changes nothing. A token that only reads is not enough. A repository without a git remote has no push to try, but on a machine that `satelle worker --start` started it fails. |
 | The script of `machine.check` | It exits with 0, where the factory names one. It is the place for what no file of the factory names, such as docker, a browser or a database: see [A check of the factory's own](SUBSTRATE.md#a-check-of-the-factorys-own). |
@@ -73,6 +73,7 @@ These are no part of the check. The table says what follows when one is missing.
 | Need | What a machine without it does not get |
 |---|---|
 | The right of its person in the factory: `manage` to `lead`, `change` to `work`, `contribute` to `own` | Without `manage` it is never prime. With `contribute` alone it gets only the work of stories that its person contributes to, and no secret. With less it gets no work. See [Sign a machine in](RUN.md#sign-a-machine-in). |
+| A program of [tools.toml](SUBSTRATE.md#toolstoml) with `secrets` | Only a machine that can read one of these secrets needs it. Without it that machine gets no step and no gate that names that secret, and all other work. `satelle status` names the program and how to mend it. |
 | `user.name` and `user.email` of git | No work is kept away, but a script that commits or merges fails. `satelle doctor` names what is not set. The worker image has both. |
 | `tar`, and `xz` for an archive that is packed with it | Satelle cannot install a tool that comes as such an archive. Until the tool is there in another way the machine check fails. |
 | For [the service](RUN.md#the-service): systemd of the user or launchd, a login shell that says its PATH, and leave to start at boot | Without systemd or launchd the service cannot be set up, and `satelle serve` does all the work. Until the login shell says its PATH, the service works for no factory. Without the leave it starts only when the user signs in, and may end with the session. |
@@ -86,7 +87,7 @@ These are no part of the check. The table says what follows when one is missing.
 What one factory needs beyond this stays in that factory, and is not listed here:
 
 - **The programs of [tools.toml](SUBSTRATE.md#toolstoml)**, and the addresses that they come from. They are parts of the
-  machine check.
+  machine check, but for those with `secrets`: only a machine that can read one of these secrets needs them.
 - **The programs of `secrets.NAME.command`**, with a sign-in of their own where they need one. A machine on which one gives
   nothing gets no step and no gate that names this secret. That also holds when it gives nothing only as the command of a
   step or gate starts, and until the secret has been read there again. `satelle status` names the machine and the secret.
@@ -114,11 +115,13 @@ up beforehand:
    [Without a git token](RUN.md#without-a-git-token).
 2. It clones each repository that has `repositories.NAME.url`, and installs the programs of `tools.toml`, in up to three
    attempts. What is still missing then fails the machine check, and `satelle serve` goes on trying to install the programs.
+   What Satelle installed there before is removed first. A program with `secrets` is not installed in this step.
 3. It goes on as `satelle serve`, so it needs no service. It records for the agent programs that they may trust the folders
    in which they work.
 4. It runs the machine check, and takes work only once that has passed.
 5. It installs a list of `tools.toml` that is applied later while it runs, without a restart. It stays joined, and what
-   runs on it goes on. It takes new work once the machine check has passed.
+   runs on it goes on. It takes new work once the machine check has passed. A program with `secrets` it installs once it
+   has read one of them, also when that is later, and before it takes work that names that secret.
 
 It does not install `satelle` or git, and signs no agent program in. It gives git no access but the tokens of the server.
 It installs an agent program only when `tools.toml` lists it.

@@ -821,7 +821,7 @@ that nobody else asks for, and gives way as soon as your programs want it.
 A machine gets a step or a gate only while its machine check has passed. The check is the same for every machine, whether it
 is alone, a person joined it or a script started it, and it has these parts:
 
-- each program of `tools.toml`, in its version;
+- each program of [`tools.toml`](SUBSTRATE.md#toolstoml) without `secrets`, in its version;
 - each agent of `agents.toml`, by a short question;
 - each repository of the factory: that it is there, and that its git remote takes a push, tried with `--dry-run`;
 - the script that `machine.check` names, where there is one: see

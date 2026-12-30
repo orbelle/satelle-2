@@ -311,7 +311,8 @@ func loadIn(dir string) (*engine.Set, []string, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	if _, err := toolsIn(dir); err != nil {
+	tools, err := toolsIn(dir)
+	if err != nil {
 		return nil, nil, err
 	}
 	owns, err := ownsIn(dir)
@@ -343,7 +344,7 @@ func loadIn(dir string) (*engine.Set, []string, error) {
 	if err != nil {
 		return nil, notes, err
 	}
-	return set, slices.Concat(notes, unfilled(set, c), c.idle), missing(set, dir, c, agents, owns)
+	return set, slices.Concat(notes, unfilled(set, c), c.idle), missing(set, dir, c, agents, tools, owns)
 }
 
 func goneIn(c Config, loaded error) string {
@@ -441,7 +442,7 @@ func unfilled(set *engine.Set, c Config) []string {
 	return notes
 }
 
-func missing(set *engine.Set, dir string, c Config, agents map[string]Agent, owns []owned) error {
+func missing(set *engine.Set, dir string, c Config, agents map[string]Agent, tools map[string]Tool, owns []owned) error {
 	var faults []string
 	scripts := func(at string, list ...string) {
 		for _, name := range list {
@@ -559,6 +560,9 @@ func missing(set *engine.Set, dir string, c Config, agents map[string]Agent, own
 	}
 	for _, name := range slices.Sorted(maps.Keys(c.Repositories)) {
 		secret(fmt.Sprintf("%s: repositories.%s", configFile, name), c.Repositories[name].Secrets...)
+	}
+	for _, name := range slices.Sorted(maps.Keys(tools)) {
+		secret(toolsFile+": tools."+name+".secrets", tools[name].Secrets...)
 	}
 	for _, name := range slices.Sorted(maps.Keys(agents)) {
 		for _, variable := range agents[name].SignIn {

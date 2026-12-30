@@ -669,11 +669,20 @@ func (w *newWorker) tools(ctx context.Context) error {
 	if err == nil {
 		tools, err = w.f.toolsAt(ctx, source)
 	}
+	var c Config
+	if err == nil {
+		c, err = w.f.configAt(ctx, source)
+	}
 	if err != nil {
 		return w.stops("tools", err, "satelle check")
 	}
 	for _, name := range slices.Sorted(maps.Keys(tools)) {
-		if !w.tool(ctx, name, tools[name]) {
+		t := tools[name]
+		if len(t.Secrets) != 0 && !w.f.readsAny(ctx, c, t.Secrets) {
+			w.ok(toolOf(name, t.Version), "not needed: this machine reads none of its secrets")
+			continue
+		}
+		if !w.tool(ctx, name, t) && len(t.Secrets) == 0 {
 			w.missing = append(w.missing, name)
 		}
 	}

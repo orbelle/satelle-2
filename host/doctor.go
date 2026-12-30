@@ -227,7 +227,7 @@ func (d *doctor) substrate(ctx context.Context, commit string) {
 	}
 	agents, err := f.agentsAt(ctx, commit)
 	d.found(agentsFile, err, edit)
-	d.tools(ctx, f, commit, edit)
+	d.tools(ctx, f, c, commit, edit)
 	_, _, err = f.load(ctx, commit)
 	d.found("workflows", err, edit)
 	kept, err := d.f.results()
@@ -253,14 +253,18 @@ func (d *doctor) substrate(ctx context.Context, commit string) {
 	}
 }
 
-func (d *doctor) tools(ctx context.Context, f *Factory, commit, edit string) {
+func (d *doctor) tools(ctx context.Context, f *Factory, c Config, commit, edit string) {
 	tools, err := f.toolsAt(ctx, commit)
 	if err != nil {
 		d.found(toolsFile, err, edit)
 	}
 	for _, name := range slices.Sorted(maps.Keys(tools)) {
-		_, err := f.toolFault(ctx, name, tools[name])
-		d.found(toolOf(name, tools[name].Version), err, f.mendsTool(name, tools[name]))
+		t := tools[name]
+		if len(t.Secrets) != 0 && !f.readsAny(ctx, c, t.Secrets) {
+			continue
+		}
+		_, err := f.toolFault(ctx, name, t)
+		d.found(toolOf(name, t.Version), err, f.mendsTool(name, t))
 	}
 }
 

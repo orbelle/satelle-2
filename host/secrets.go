@@ -126,9 +126,15 @@ func (f *Factory) withoutSecret(c Config, a engine.Action, o offer) (why string,
 type unreadSecret struct {
 	name string
 	err  error
+	tool bool
 }
 
-func (u unreadSecret) Error() string { return "secret " + u.name + " cannot be read: " + u.err.Error() }
+func (u unreadSecret) Error() string {
+	if u.tool {
+		return "secret " + u.name + " cannot be used here: " + u.err.Error()
+	}
+	return "secret " + u.name + " cannot be read: " + u.err.Error()
+}
 
 func (u unreadSecret) Unwrap() error { return u.err }
 
@@ -173,10 +179,32 @@ func (f *Factory) read(ctx context.Context, name string, s Secret) (string, erro
 		return "", fmt.Errorf("secret %s was not read: %w", name, err)
 	}
 	if err != nil {
-		return "", unreadSecret{name, err}
+		return "", unreadSecret{name: name, err: err}
 	}
 	conceal(value)
 	return value, nil
+}
+
+func (f *Factory) readWithTools(ctx context.Context, c Config, name string) (string, error) {
+	value, err := f.read(ctx, name, c.Secrets[name])
+	if err != nil {
+		return "", err
+	}
+	err = f.lacksToolOf(ctx, name)
+	switch {
+	case err != nil && ctx.Err() != nil:
+		return "", fmt.Errorf("the tools of secret %s were not looked for: %w", name, err)
+	case err != nil:
+		return "", unreadSecret{name: name, err: err, tool: true}
+	}
+	return value, nil
+}
+
+func (f *Factory) readsAny(ctx context.Context, c Config, names []string) bool {
+	return slices.ContainsFunc(names, func(name string) bool {
+		_, err := f.read(ctx, name, c.Secrets[name])
+		return err == nil
+	})
 }
 
 func veil(text string) string {

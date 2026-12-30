@@ -376,6 +376,12 @@ func toolOf(name, version, url, sum, more string) string {
 	return fmt.Sprintf("[tools.%s]\nversion = %q\nurl = %q\nsha256 = \"%x\"\n%s\n", name, version, url, sha256.Sum256([]byte(sum)), more)
 }
 
+func (w *world) namesSecrets(readable string) {
+	w.t.Helper()
+	w.edit("satelle.toml", "[repositories.child]", "[secrets.IMAGES]\ncommand = \"vault\"\n[secrets.PRINTS]\ncommand = \"vault\"\n\n[repositories.child]\nsecrets = [\"IMAGES\", \"PRINTS\"]")
+	w.script(w.path("scripts/vault"), `test "$SATELLE_SECRET" = `+readable+` && echo a-value-of-the-vault`)
+}
+
 func TestAWorkerIsToldEachToolThatIsMissingOrOfAnotherVersion(t *testing.T) {
 	t.Parallel()
 	r := newReleaseWorld(t, steadyAgent)
@@ -384,7 +390,8 @@ func TestAWorkerIsToldEachToolThatIsMissingOrOfAnotherVersion(t *testing.T) {
 	r.script(filepath.Join(at, "nib"), "echo nib 1.9")
 	r.script(filepath.Join(at, "ink"), "test \"$*\" = \"say version\" && echo ink 4")
 	const from = "https://tools.example/"
-	r.lists(toolOf("quill", "1.2", from+"quill", "", "") + toolOf("nib", "2.0", from+"nib", "", "") + toolOf("pen", "3", from+"pen", "", "") + toolOf("ink", "4", from+"ink", "", "check = [\"say\", \"version\"]"))
+	r.namesSecrets("PRINTS")
+	r.lists(toolOf("seal", "5", from+"seal", "", "secrets = [\"IMAGES\", \"PRINTS\"]") + toolOf("wax", "6", from+"wax", "", "secrets = [\"IMAGES\"]") + toolOf("quill", "1.2", from+"quill", "", "") + toolOf("nib", "2.0", from+"nib", "", "") + toolOf("pen", "3", from+"pen", "", "") + toolOf("ink", "4", from+"ink", "", "check = [\"say\", \"version\"]"))
 	out, err := r.worker("")
 	if err == nil {
 		t.Errorf("without two of its tools it ends well:\n%s", out)
@@ -392,6 +399,8 @@ func TestAWorkerIsToldEachToolThatIsMissingOrOfAnotherVersion(t *testing.T) {
 	r.tells(out, "ok     tool quill 1.2: "+filepath.Join(at, "quill")+"\n", "ok     tool ink 4: "+filepath.Join(at, "ink")+"\n",
 		"fault  tool nib 2.0: "+filepath.Join(at, "nib")+" is not the right one: nib --version does not say 2.0: nib 1.9\n       fix: satelle worker nut --tools\n",
 		"fault  tool pen 3: pen is not on the PATH\n       fix: satelle worker nut --tools\n",
+		"fault  tool seal 5: seal is not on the PATH\n       fix: satelle worker nut --tools\n",
+		"ok     tool wax 6: not needed: this machine reads none of its secrets\n",
 		"ok     agent steady: works\n",
 		" has joined trial, and lacks tools: it gets no work until it has nib, pen as the list has it")
 	if strings.Contains(out, "works for trial") {
@@ -413,7 +422,8 @@ func TestToolsAreInstalledOnlyAfterAYesOrWithTheFlag(t *testing.T) {
 	own := filepath.Join(r.home, "agents", "quill")
 	r.script(own, "echo quill 1.1")
 	before := r.holds(own)
-	r.lists(toolOf("quill", "1.2", server.URL+"/quill", right, ""))
+	r.namesSecrets("PRINTS")
+	r.lists(toolOf("quill", "1.2", server.URL+"/quill", right, "") + toolOf("wax", "1.2", server.URL+"/wax", right, "secrets = [\"IMAGES\"]"))
 	tools := filepath.Join(r.root(), ".satelle", "runtime", "tools")
 	asked := "may Satelle install quill 1.2 from " + server.URL + "/quill on nut, for its own use? yes or no\n"
 	for _, c := range []struct {
@@ -427,6 +437,9 @@ func TestToolsAreInstalledOnlyAfterAYesOrWithTheFlag(t *testing.T) {
 		made := filepath.Join(tools, "bin", "quill")
 		if exists(made) != c.set || (err == nil) != c.set || c.set && r.holds(made) != right {
 			t.Errorf("after %q and %q, %v, the tool is there: %v\n%s", c.in, c.more, err, exists(made), out)
+		}
+		if exists(filepath.Join(tools, "bin", "wax")) || strings.Contains(out, "may Satelle install wax") {
+			t.Errorf("after %q and %q a tool is installed or asked for whose secret cannot be read:\n%s", c.in, c.more, out)
 		}
 		if r.holds(own) != before {
 			t.Errorf("after %q and %q the program of the owner is another", c.in, c.more)
