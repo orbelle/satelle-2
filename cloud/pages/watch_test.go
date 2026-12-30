@@ -171,8 +171,8 @@ func TestAnAskingThatCannotBeAnsweredSaysSoAC3(t *testing.T) {
 		if rec := w.get(changes); rec.Code != status {
 			t.Errorf("AC3: with %v an asking answers %d and not %d", fault, rec.Code, status)
 		}
-		if body := w.page(home + "status"); !strings.Contains(body, `data-mark=""`) {
-			t.Errorf("AC3: with %v a page that asks for the mark first has one", fault)
+		if body := w.page(home + "status"); strings.Contains(body, `data-mark=""`) != (status == http.StatusServiceUnavailable) {
+			t.Errorf("AC3: with %v a page has the mark %q", fault, between(body, `data-mark="`, `"`))
 		}
 		if rec := w.get("/f/changes"); rec.Code != http.StatusServiceUnavailable {
 			t.Errorf("AC3: with %v an asking for the list answers %d", fault, rec.Code)

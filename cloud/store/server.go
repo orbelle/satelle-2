@@ -8,11 +8,8 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"math"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -48,14 +45,14 @@ func hash(secret string) []byte {
 	return sum[:]
 }
 
+const livesAtOnce = 6
+
 type Server struct {
-	pool    *pgxpool.Pool
-	states  *pgxpool.Pool
-	owner   Owner
-	turns   turns
-	layouts sync.Map
-	by      liveBy
-	held    heldRows
+	pool  *pgxpool.Pool
+	lives *pgxpool.Pool
+	owner Owner
+	turns turns
+	by    liveBy
 }
 
 var _ cloud.Reader = (*Server)(nil)
@@ -69,15 +66,15 @@ func OpenServer(ctx context.Context, s Setup, tracer pgx.QueryTracer, log cloud.
 		pool.Close()
 		return nil, cause(err)
 	}
-	states, err := connect(ctx, s.Address, tracer, func(c *pgxpool.Config) {
-		c.MaxConns = statesAtOnce
+	lives, err := connect(ctx, s.Address, tracer, func(c *pgxpool.Config) {
+		c.MaxConns = livesAtOnce
 		c.ConnConfig.RuntimeParams["enable_seqscan"] = "off"
 	})
 	if err != nil {
 		pool.Close()
 		return nil, err
 	}
-	return &Server{pool: pool, states: states, owner: s.Owner, held: heldRows{most: heldMost}}, nil
+	return &Server{pool: pool, lives: lives, owner: s.Owner}, nil
 }
 
 func (s *Server) As(program string) *Server {
@@ -86,7 +83,7 @@ func (s *Server) As(program string) *Server {
 }
 
 func (s *Server) Close() {
-	s.states.Close()
+	s.lives.Close()
 	s.pool.Close()
 }
 
@@ -100,7 +97,10 @@ func (s *Server) inTurn(ctx context.Context, factory int64, do func(tx pgx.Tx) e
 		if err := lock(ctx, tx, factory); err != nil {
 			return err
 		}
-		return do(tx)
+		if err := do(tx); err != nil {
+			return err
+		}
+		return raises(ctx, tx, factory, 0, sections...)
 	})
 }
 
@@ -395,48 +395,6 @@ func (s *Server) Follow(ctx context.Context, account int64, factory string, afte
 		}
 	}
 	return rows.Err()
-}
-
-func (s *Server) Ledger(ctx context.Context, account int64, factory string, span ledger.Span, most int, each func(ledger.Event) bool) error {
-	a, err := s.access(ctx, s.pool, account, factory)
-	if err != nil {
-		return err
-	}
-	text := "SELECT event FROM cloud.events WHERE factory = $1 AND sequence >= $2 AND sequence <= $3 ORDER BY sequence"
-	if span.Newest {
-		text += " DESC"
-	}
-	rows, err := s.pool.Query(ctx, text+" LIMIT $4", a.id, int64(min(span.From, math.MaxInt64)), int64(min(span.To, math.MaxInt64)), most)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		e, err := event(rows)
-		if err != nil {
-			return err
-		}
-		if !each(e) {
-			return nil
-		}
-	}
-	return rows.Err()
-}
-
-func (s *Server) Picked(ctx context.Context, account int64, factory string, sequences []uint64) ([]ledger.Event, error) {
-	a, err := s.access(ctx, s.pool, account, factory)
-	if err != nil {
-		return nil, err
-	}
-	rows, err := s.pool.Query(ctx, "SELECT event FROM cloud.events WHERE factory = $1 AND sequence = ANY($2) ORDER BY sequence", a.id, sequences)
-	if err != nil {
-		return nil, err
-	}
-	found, err := pgx.CollectRows(rows, event)
-	if err == nil && len(found) != len(sequences) {
-		err = fmt.Errorf("%d events were asked for, and the ledger gave %d", len(sequences), len(found))
-	}
-	return found, err
 }
 
 func (s *Server) Settings(ctx context.Context, account int64, factory string) (e ledger.Event, found bool, err error) {

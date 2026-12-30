@@ -62,7 +62,7 @@ type Config struct {
 	Slack     *slack.Carrier
 	GitHub    *github.App
 	Contents  *blob.Store
-	Form      string
+	Fills     time.Duration
 	Still     bool
 }
 
@@ -93,9 +93,7 @@ type Site struct {
 	web *web
 }
 
-func (s Site) Round(ctx context.Context) (more bool, err error) {
-	return s.web.pages.Round(s.web.Report.Under(ctx, service.KindService, "state"), s.web.store, false)
-}
+func (s Site) Round(ctx context.Context) error { return s.web.fills(ctx) }
 
 func (s Site) Run(ctx context.Context) {
 	var clearing sync.WaitGroup
@@ -104,7 +102,17 @@ func (s Site) Run(ctx context.Context) {
 	}
 	if !s.web.Still {
 		clearing.Go(func() {
-			s.web.pages.Run(s.web.Report.Under(ctx, service.KindService, "state"), s.web.store, func(err error) { s.web.Log.Printf("the state of a factory cannot be brought forward: %v", err) })
+			for once := time.NewTicker(cmp.Or(s.web.Fills, fillEach)); ; {
+				if err := s.web.fills(ctx); err != nil && ctx.Err() == nil {
+					s.web.Log.Printf("the live rows of a factory cannot be filled: %v", err)
+				}
+				select {
+				case <-ctx.Done():
+					once.Stop()
+					return
+				case <-once.C:
+				}
+			}
 		})
 	}
 	<-ctx.Done()

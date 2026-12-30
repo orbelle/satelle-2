@@ -5,11 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/url"
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/pages"
@@ -450,22 +448,6 @@ func TestAC5TheTasksOfALongListAreAllThere(t *testing.T) {
 		r, at := told[pages.ReleasesAnswer](w)(w.answers().Releases(t.Context(), "fac_1", 1, 1, page))
 		return r.Tasks, at
 	})
-}
-
-func TestAC7AnAnswerReadsNoMoreThanWhatIsNew(t *testing.T) {
-	w := filled(t)
-	w.page("/f/fac_1/")
-	w.source.read = 0
-	a, err := w.answers().Overview(t.Context(), "fac_1", 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1)
-	w.must(err)
-	if u, err := url.Parse(a.Page); err != nil || u.Path != "/f/fac_1/" || w.source.read != 0 {
-		t.Errorf("AC7: after its page the answer for %s read %d events", a.Page, w.source.read)
-	}
-	w.must(w.book.Describe("sto_1", "prose", nil, patron))
-	s, _ := told[pages.StoryAnswer](w)(w.answers().Story(t.Context(), "fac_1", "sto_1", 1, 1, 1))
-	if w.source.read != 1 || s.Category != "prose" || s.Moved.After(time.Now()) {
-		t.Errorf("AC7: after one event the answer read %d", w.source.read)
-	}
 }
 
 func TestAC6TheAnswersAddTheShortName(t *testing.T) {

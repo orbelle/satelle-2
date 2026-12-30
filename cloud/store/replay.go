@@ -20,7 +20,7 @@ const (
 	liveName  = "cloud.live"
 	lastWords = 5 * time.Second
 
-	beginsReplay = `INSERT INTO cloud.replays AS r (factory, began, told, reached) SELECT factory, clock_timestamp(), clock_timestamp(), 0 FROM cloud.live WHERE factory = $1 AND filled IS NOT NULL
+	beginsReplay = `INSERT INTO cloud.replays AS r (factory, began, told, reached) SELECT id, clock_timestamp(), clock_timestamp(), 0 FROM cloud.factories WHERE id = $1 AND $3 = NOT EXISTS (SELECT FROM cloud.live WHERE factory = $1 AND filled IS NOT NULL)
 		ON CONFLICT (factory) DO UPDATE SET (began, told, reached, ended, fault) = (clock_timestamp(), clock_timestamp(), 0, NULL, '') WHERE r.ended IS NOT NULL OR r.told < clock_timestamp() - $2::interval RETURNING began`
 	goesOnReplay  = "UPDATE cloud.replays SET told = clock_timestamp() WHERE factory = $1 AND began = $2 AND ended IS NULL"
 	reachesReplay = "UPDATE cloud.replays SET reached = coalesce((SELECT sequence FROM cloud.live WHERE factory = $1), 0) WHERE factory = $1"
@@ -28,7 +28,7 @@ const (
 	columnsOf     = "SELECT string_agg(quote_ident(attname), ', ' ORDER BY attnum) FROM pg_attribute WHERE attrelid = to_regclass($1) AND attnum > 0 AND NOT attisdropped"
 )
 
-var liveTables = []string{liveName + "_events", liveName + "_revisions", liveName + "_schedules", liveName + "_sets", liveName + "_items", liveName}
+var liveTables = []string{liveName + "_troubles", liveName + "_strays", liveName + "_events", liveName + "_revisions", liveName + "_schedules", liveName + "_sets", liveName + "_items", liveName}
 
 type remade struct {
 	pgx.Tx
@@ -124,14 +124,22 @@ type replaying struct {
 	server  *Server
 	factory int64
 	began   time.Time
+	first   bool
 	sets    liveSets
 }
 
 func (s *Server) Replay(ctx context.Context, factory int64) (run func(ctx context.Context, rest func()) error, err error) {
-	r := &replaying{server: s, factory: factory}
-	err = pgx.BeginFunc(ctx, s.states, func(tx pgx.Tx) error {
-		err := tx.QueryRow(ctx, beginsReplay, factory, leftAlone).Scan(&r.began)
+	return s.replay(ctx, factory, false)
+}
+
+func (s *Server) replay(ctx context.Context, factory int64, first bool) (run func(ctx context.Context, rest func()) error, err error) {
+	r := &replaying{server: s, factory: factory, first: first}
+	err = pgx.BeginFunc(ctx, s.lives, func(tx pgx.Tx) error {
+		err := tx.QueryRow(ctx, beginsReplay, factory, leftAlone, first).Scan(&r.began)
 		if errors.Is(err, pgx.ErrNoRows) {
+			if first {
+				return errNotMine
+			}
 			return r.refused(ctx, tx)
 		}
 		if err != nil {
@@ -164,7 +172,7 @@ func (r *replaying) run(ctx context.Context, rest func()) error {
 	}
 	last, cancel := context.WithTimeout(context.WithoutCancel(ctx), lastWords)
 	defer cancel()
-	return errors.Join(err, pgx.BeginFunc(last, r.server.states, func(tx pgx.Tx) error {
+	return errors.Join(err, pgx.BeginFunc(last, r.server.lives, func(tx pgx.Tx) error {
 		mine, err := tx.Exec(last, endsReplay, r.factory, r.began, text(why))
 		if err != nil || mine.RowsAffected() == 0 {
 			return err
@@ -176,7 +184,7 @@ func (r *replaying) run(ctx context.Context, rest func()) error {
 func (r *replaying) replays(ctx context.Context, rest func()) error {
 	for ended := false; ; rest() {
 		for more := true; more; rest() {
-			if err := pgx.BeginFunc(ctx, r.server.states, func(tx pgx.Tx) (err error) {
+			if err := pgx.BeginFunc(ctx, r.server.lives, func(tx pgx.Tx) (err error) {
 				more, err = r.part(&liveWriter{liveRows: &liveRows{ctx: ctx, tx: tx, factory: r.factory}, program: r.server.by.program})
 				return err
 			}); err != nil {
@@ -189,6 +197,7 @@ func (r *replaying) replays(ctx context.Context, rest func()) error {
 			if ended = !more; err != nil || more {
 				return err
 			}
+			w.raised, w.tx = nil, tx
 			return r.ends(ctx, tx)
 		}); err != nil || ended {
 			return err
@@ -205,7 +214,8 @@ func (r *replaying) part(w *liveWriter) (more bool, err error) {
 		return false, errNotMine
 	}
 	w.tx, w.sets = remadeOf(w.tx, r.factory), &r.sets
-	if more, err = w.takes(nil, true); err != nil {
+	more, err = w.takes(nil, true)
+	if w.raised = nil; err != nil {
 		return false, unreadable(err)
 	}
 	_, err = w.tx.Exec(w.ctx, reachesReplay, r.factory)
@@ -229,13 +239,16 @@ func (r *replaying) ends(ctx context.Context, tx pgx.Tx) error {
 		LEFT JOIN cloud.live l ON l.factory = $1`, r.factory).Scan(&last, &reached, &fault); err != nil {
 		return err
 	}
-	if reached != last {
+	if reached != last && !r.first {
 		return plain(fmt.Sprintf("event %d cannot be worked in: %s", reached+1, fault))
 	}
 	if _, err := made.Exec(ctx, "UPDATE cloud.live SET filled = clock_timestamp() WHERE factory = $1", r.factory); err != nil {
 		return err
 	}
 	if err := made.takesOver(ctx, r.factory); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, "SELECT cloud.raises($1, $2::text[] || ARRAY(SELECT section FROM cloud.live_sections WHERE factory = $1), $3)", r.factory, sections, last); err != nil {
 		return err
 	}
 	_, err := tx.Exec(ctx, endsReplay, r.factory, r.began, "")

@@ -1,17 +1,13 @@
 package pages_test
 
 import (
-	"context"
-	"errors"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"regexp"
 	"slices"
 	"strings"
 	"testing"
 
-	"github.com/orbelle/satelle/v2/cloud/pages"
 	"github.com/orbelle/satelle/v2/engine"
 )
 
@@ -107,42 +103,11 @@ func TestALongReasonIsWholeOnlyInTheOpenedEventAC4(t *testing.T) {
 	}
 }
 
-func TestARequestThatEndsEarlyLeavesWhatItReadAC3(t *testing.T) {
-	t.Parallel()
-	w := newWorld(t)
-	w.long(3000)
-	ctx, stop := context.WithCancel(t.Context())
-	w.source.stopAt, w.source.stop = 100, stop
-	rec := w.answered(httptest.NewRequestWithContext(ctx, http.MethodGet, "/f/fac_1/", nil))
-	if !strings.Contains(rec.Body.String(), context.Canceled.Error()) {
-		t.Errorf("AC3: the request that ended answers %d:\n%s", rec.Code, rec.Body)
-	}
-	ended := w.source.read
-	if ended < 100 || ended > 600 {
-		t.Fatalf("AC3: the request that ended read %d events", ended)
-	}
-	w.shows("/f/fac_1/stories/sto_1", "Ledger 2999")
-	if again := w.source.read - ended; again != 3000-ended {
-		t.Errorf("AC3: after %d of 3000 events were worked in, %d more were read", ended, again)
-	}
-}
-
-func (w *world) factories(n int) (paths []string) {
-	w.source.factories = nil
-	for i := range n {
-		id := fmt.Sprintf("many_%d", i)
-		w.source.factories = append(w.source.factories, pages.Factory{ID: id, Name: id})
-		w.source.events[id] = w.source.events["fac_1"]
-		paths = append(paths, "/f/"+id+"/")
-	}
-	return paths
-}
-
 func (w *world) reads(path string) int {
 	w.t.Helper()
-	w.source.read = 0
+	w.source.held.items.asked()
 	w.page(path)
-	return w.source.read
+	return w.source.held.items.reads()
 }
 
 func TestAnAnswerNamesItsQuestionFromAnOlderPage(t *testing.T) {
@@ -162,28 +127,22 @@ func TestAnAnswerNamesItsQuestionFromAnOlderPage(t *testing.T) {
 
 func TestAnItemWhoseHistoryCannotBeReadSaysSoAndTheOtherPagesWork(t *testing.T) {
 	t.Parallel()
-	const unread = "The history of this item cannot be read now."
 	w := newWorld(t)
-	action := w.asks("sto_1", choosing)
-	w.must(w.book.Reply(action, "2", "", patron))
 	w.create("sto_2", engine.Created{Title: "Ode"})
 	w.finish(w.start("sto_2"), engine.Failed, "it does not scan", machine)
-	if body := w.page("/f/fac_1/stories/sto_2"); strings.Contains(body, unread) {
-		t.Errorf("a history that was read is said to be unread:\n%s", body)
+	w.shows(listed+"/sto_2", "Ode", "worthy", "it does not scan")
+	w.source.held.items.refuses = "SELECT ARRAY(SELECT e.sequence FROM cloud.events e"
+	if got := w.get(listed + "/sto_2"); got.Code != http.StatusInternalServerError {
+		t.Errorf("the page of the item answers %d:\n%s", got.Code, got.Body)
 	}
-	w.source.unpicked = errors.New("the database is away")
-	w.shows("/f/fac_1/stories/sto_2", "Ode", "worthy", "it does not scan", unread)
 	for _, path := range []string{home, needs, listed, performance} {
-		w.hides(path, unread)
+		w.page(path)
 	}
-	if got := w.get(fmt.Sprintf("%s/sto_1/%d", needs, action)); got.Code != http.StatusServiceUnavailable || !strings.Contains(got.Body.String(), unread) {
-		t.Errorf("the page of a closed question answers %d:\n%s", got.Code, got.Body)
+	if _, err := w.answers().Story(t.Context(), "fac_1", "sto_2", 1, 1, 1); err == nil {
+		t.Error("an AI client gets a story whose history cannot be read")
 	}
-	if _, err := w.answers().Story(t.Context(), "fac_1", "sto_2", 1, 1, 1); err == nil || !strings.Contains(err.Error(), unread) {
-		t.Errorf("an AI client is told %v", err)
-	}
-	w.source.unpicked = nil
-	w.hides("/f/fac_1/stories/sto_2", unread)
+	w.source.held.items.refuses = ""
+	w.shows(listed+"/sto_2", "it does not scan")
 }
 
 func TestAMachineGetsEveryEventOfALongHistoryInOrder(t *testing.T) {

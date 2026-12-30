@@ -1,156 +1,83 @@
 package store
 
 import (
-	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 
-	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
-const (
-	leftAlone = time.Minute
+const leftAlone = time.Minute
 
-	beginsFilling = `INSERT INTO cloud.live AS l (factory, sequence, hash, at, version, places, placed, worked, crowd, state, written_by, filling) VALUES ($1, 0, '', 'epoch', '', 0, 0, 0, 0, '{}', $2, clock_timestamp())
-		ON CONFLICT (factory) DO UPDATE SET filling = clock_timestamp() WHERE l.filled IS NULL AND (l.filling IS NULL OR l.filling < clock_timestamp() - $3::interval) RETURNING filling`
-	goesOnFilling = "UPDATE cloud.live SET filling = clock_timestamp() WHERE factory = $1 AND filled IS NULL AND filling = $2 RETURNING filling"
-	endsFilling   = "UPDATE cloud.live SET filled = clock_timestamp(), filling = NULL WHERE factory = $1"
-	leavesFilling = "UPDATE cloud.live SET filling = NULL WHERE factory = $1 AND filling = $2"
+var (
+	errNotMine = errors.New("another program fills these rows, or they are filled")
 
-	conflicts = "40001"
+	unfilled = `SELECT f.id, l.filled IS NOT NULL FROM cloud.factories f LEFT JOIN cloud.live l ON l.factory = f.id LEFT JOIN cloud.replays r ON r.factory = f.id
+		WHERE l.filled IS NULL AND (r.told IS NULL OR r.told < clock_timestamp() - $2::interval)
+		OR l.filled IS NOT NULL AND (l.named IS DISTINCT FROM l.sequence OR l.added IS DISTINCT FROM l.sequence OR l.turned_to IS DISTINCT FROM l.sequence OR l.stopped IS NOT NULL AND l.program <> $1
+			OR EXISTS (SELECT FROM cloud.live_items i WHERE i.factory = f.id AND i.tale IS NULL) OR EXISTS (SELECT FROM cloud.live_items i WHERE i.factory = f.id AND i.written_by < ` + fmt.Sprint(taleSince) + `)
+			OR EXISTS (SELECT FROM cloud.live_items i WHERE i.factory = f.id AND i.stopped IS NOT NULL AND i.program <> $1)) ORDER BY f.id`
 )
 
-var errNotMine = errors.New("another program fills these rows, or they are filled")
-
-type FillPart struct {
-	engine.LiveChange
-	Last bool
+type Unfilled struct {
+	Factory int64
+	Filled  bool
 }
 
-type fillTurn struct {
-	server  *Server
-	factory int64
-	since   time.Time
-}
-
-func (t *fillTurn) goesOn(ctx context.Context, tx pgx.Tx) error {
-	text, args := goesOnFilling, []any{t.factory, t.since}
-	if t.since.IsZero() {
-		text, args = beginsFilling, []any{t.factory, len(Schema), leftAlone}
+func (s *Server) Unfilled(ctx context.Context) ([]Unfilled, error) {
+	rows, err := s.lives.Query(ctx, unfilled, s.by.program, leftAlone)
+	if err != nil {
+		return nil, err
 	}
-	err := tx.QueryRow(ctx, text, args...).Scan(&t.since)
-	var refused *pgconn.PgError
-	if errors.Is(err, pgx.ErrNoRows) || errors.As(err, &refused) && refused.Code == conflicts {
-		return errNotMine
-	}
-	return err
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[Unfilled])
 }
 
-func (t *fillTurn) part(ctx context.Context, form string, part func(o *State) (FillPart, error)) (last bool, err error) {
-	was := t.since
-	err = pgx.BeginTxFunc(ctx, t.server.states, pgx.TxOptions{IsoLevel: pgx.RepeatableRead}, func(tx pgx.Tx) error {
-		if err := t.goesOn(ctx, tx); err != nil {
-			return err
+func (s *Server) Fill(ctx context.Context, u Unfilled, rest func()) error {
+	if !u.Filled {
+		run, err := s.replay(ctx, u.Factory, true)
+		if errors.Is(err, errNotMine) {
+			return nil
 		}
-		o := &State{ctx: ctx, server: t.server, tx: tx, factory: t.factory, form: form}
-		if err := o.stated(); err != nil {
-			return err
-		}
-		if !o.Made || o.Remake {
-			former, err := o.Former()
-			if err != nil {
-				return err
-			}
-			if former == nil {
-				return errNotMine
-			}
-			o = former
-		}
-		p, err := part(o)
 		if err != nil {
 			return err
 		}
-		last = p.Last
-		return tx.SendBatch(ctx, putsPart(t.factory, p)).Close()
-	})
-	if err != nil {
-		t.since = was
+		return run(ctx, rest)
 	}
-	return last, err
-}
-
-func putsPart(factory int64, p FillPart) *pgx.Batch {
-	var ids []string
-	for _, it := range p.Items {
-		ids = append(ids, it.ID)
-	}
-	b := &pgx.Batch{}
-	b.Queue("DELETE FROM cloud.live_revisions WHERE factory = $1 AND item = ANY($2)", factory, ids)
-	b.Queue("DELETE FROM cloud.live_items WHERE factory = $1 AND id = ANY($2)", factory, ids)
-	b.Queue("DELETE FROM cloud.live_schedules WHERE factory = $1", factory)
-	b.Queue("UPDATE cloud.live SET state = '{}' WHERE factory = $1", factory)
-	if !p.Last {
-		p.LiveHead = engine.LiveHead{Sequence: p.Sequence, State: json.RawMessage("{}")}
-	}
-	b.QueuedQueries = append(b.QueuedQueries, putsChange(factory, p.LiveChange, nil, "", func(engine.LiveItem) string { return "" }, false).QueuedQueries...)
-	return b
-}
-
-func (t *fillTurn) catchesUp(ctx context.Context) (more bool, err error) {
-	was := t.since
-	err = t.server.underLock(ctx, t.factory, func(w *liveWriter) error {
-		if err := t.goesOn(ctx, w.tx); err != nil {
-			return err
-		}
-		if more, err = w.takes(nil, true); err != nil || more {
-			return err
-		}
-		_, err := w.tx.Exec(ctx, endsFilling, t.factory)
-		return err
-	})
-	if err != nil {
-		t.since = was
-	}
-	return more, err
-}
-
-func (s *Server) Fill(ctx context.Context, factory int64, form string, part func(o *State) (FillPart, error), rest func()) (err error) {
-	t := &fillTurn{server: s, factory: factory}
-	defer func() {
-		if errors.Is(err, errNotMine) {
-			err = nil
-		}
-		if err != nil && !t.since.IsZero() {
-			_, left := s.states.Exec(context.WithoutCancel(ctx), leavesFilling, factory, t.since)
-			err = cmp.Or(err, left)
-		}
-	}()
-	for last := false; !last; rest() {
-		if last, err = t.part(ctx, form, part); err != nil {
-			return err
-		}
-	}
-	for more := true; more; rest() {
-		if more, err = t.catchesUp(ctx); err != nil {
-			return err
-		}
-	}
-	for more := true; more; rest() {
-		if more, err = s.names(ctx, factory); err != nil {
-			return err
+	for _, part := range []func(context.Context, int64) (bool, error){s.catchesUp, s.names, s.addsBeside, s.addsTales, s.mends} {
+		for more := true; more; rest() {
+			var err error
+			if more, err = part(ctx, u.Factory); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
 }
 
-func (o *State) Named(from, to uint64, operations []string) ([]ledger.Event, error) {
-	return between(o.ctx, o.tx, o.factory, from, to, operations)
+func (s *Server) mends(ctx context.Context, factory int64) (more bool, err error) {
+	return false, s.underLock(ctx, factory, func(w *liveWriter) error {
+		if err := w.again(); err != nil {
+			return err
+		}
+		return w.turns()
+	})
+}
+
+func (w *liveWriter) turns() error {
+	head, _, err := w.begins(nil, nil)
+	if err != nil || head.Turns != nil && head.Turns.To == head.Sequence {
+		return err
+	}
+	if err := w.turning(&head); err != nil {
+		return err
+	}
+	of, at := turnsOf(head.Turns)
+	_, err = w.tx.Exec(w.ctx, "UPDATE cloud.live SET turned = $2, turned_to = $3 WHERE factory = $1", w.factory, of, at)
+	return err
 }
 
 func between(ctx context.Context, q querier, factory int64, from, to uint64, operations []string) ([]ledger.Event, error) {
@@ -161,10 +88,15 @@ func between(ctx context.Context, q querier, factory int64, from, to uint64, ope
 	return pgx.CollectRows(rows, event)
 }
 
-func (o *State) Revised(sequences []uint64) ([]ledger.Event, error) {
-	rows, err := o.tx.Query(o.ctx, "SELECT event FROM cloud.events WHERE factory = $1 AND sequence = ANY($2) AND strpos(event, 'Paths') <> 0 ORDER BY sequence", o.factory, sequences)
+type Unread struct{ Read, All uint64 }
+
+func (Unread) Error() string { return "the rows of this factory are being filled" }
+
+func (s *Server) unread(ctx context.Context, factory int64) error {
+	var u Unread
+	err := s.lives.QueryRow(ctx, "SELECT coalesce((SELECT reached FROM cloud.replays WHERE factory = $1 AND ended IS NULL), 0), coalesce((SELECT sequence FROM cloud.events WHERE factory = $1 ORDER BY sequence DESC LIMIT 1), 0)", factory).Scan(&u.Read, &u.All)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	return pgx.CollectRows(rows, event)
+	return u
 }

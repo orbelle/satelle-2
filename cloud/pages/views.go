@@ -228,15 +228,13 @@ func (k *kept) sort(views []engine.View) {
 	}
 	back := engine.HoldsBack(k.applied, k.state)
 	k.views, k.placed = nil, map[string]placed{}
-	if k.live != nil {
-		var ids []string
-		for _, v := range views {
-			for _, e := range v.Entries {
-				ids = append(ids, e.ID)
-			}
+	var ids []string
+	for _, v := range views {
+		for _, e := range v.Entries {
+			ids = append(ids, e.ID)
 		}
-		k.items(ids...)
 	}
+	k.items(ids...)
 	for _, v := range views {
 		if v.Kind == engine.InStopped {
 			v.Label = k.view(engine.InActions).Label
@@ -679,11 +677,11 @@ func (p page) entries(t table, all []placed) table {
 		if e.answer == nil {
 			continue
 		}
-		if q := p.kept.side(e.answer.About).facts.questions[e.answer.For]; q != nil && q.at != 0 {
-			named = append(named, q.asked, q.at)
+		if q := p.kept.exchanged(e.answer.About, e.answer.For); q != nil && q.At != 0 {
+			named = append(named, q.Asked, q.At)
 		}
 	}
-	p.kept.fetch(named)
+	p.kept.fails(p.kept.asksFor(named))
 	for _, e := range all {
 		switch {
 		case e.trouble != nil || e.silent != nil:

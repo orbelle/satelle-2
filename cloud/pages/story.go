@@ -87,7 +87,7 @@ func (t told) about() []string {
 type told struct {
 	Item     *engine.Item
 	Mark     string
-	Way      []visit
+	Way      []engine.Visited
 	Last     string
 	Person   []line
 	Gates    []gate
@@ -125,7 +125,7 @@ func story(k *kept, r *http.Request) (string, any, bool) {
 	if it == nil {
 		return "", nil, false
 	}
-	t := told{Item: it, Mark: k.mark(it), Way: k.side(it.ID).ways, Last: it.Last.Reason, Criteria: k.applied.Criteria(*it), typed: typed(r), answer: k.answer(it), Spoken: exchangeOf(it)}
+	t := told{Item: it, Mark: k.mark(it), Way: k.side(it.ID).Ways, Last: it.Last.Reason, Criteria: k.applied.Criteria(*it), typed: typed(r), answer: k.answer(it), Spoken: exchangeOf(it)}
 	if t.Judged = aStory(it) && k.finished(it); t.Judged {
 		t.Lacks = missing(k.breaches(it))
 	}
@@ -157,7 +157,7 @@ func story(k *kept, r *http.Request) (string, any, bool) {
 	}
 	slices.Sort(names)
 	for _, key := range slices.Compact(names) {
-		j := k.side(it.ID).judges[key]
+		j := k.side(it.ID).Judges[key]
 		o := it.Results[key]
 		g := gate{strings.TrimSuffix(key, "#0"), j.Who, string(o.Verdict), o.Says(), j.At}
 		if open, ok := it.Open[key]; ok {
@@ -165,22 +165,19 @@ func story(k *kept, r *http.Request) (string, any, bool) {
 		}
 		t.Gates = append(t.Gates, g)
 	}
-	log := slices.Clone(k.side(it.ID).log)
+	log := slices.Clone(k.log(it.ID))
 	slices.Reverse(log)
 	q := r.URL.Query()
 	t.Carries, t.Carried = cut(it.Carries, some, q, "carried")
 	open, _ := strconv.ParseUint(q.Get("event"), 10, 64)
 	q.Del("event")
-	if i := slices.IndexFunc(log, func(s noted) bool { return s.sequence == open }); i >= 0 {
+	if i := slices.IndexFunc(log, func(at uint64) bool { return at == open }); i >= 0 {
 		q.Set("page", strconv.Itoa(i/rows+1))
 	}
 	log, t.part = cut(log, rows, q, "page")
 	t.at = "#ledger"
-	var shown, also []uint64
-	for _, s := range log {
-		shown = append(shown, s.sequence)
-	}
-	events := k.events(it.ID, shown...)
+	var also []uint64
+	events := k.events(it.ID, log...)
 	for _, e := range events {
 		also = append(also, refers(e)...)
 	}

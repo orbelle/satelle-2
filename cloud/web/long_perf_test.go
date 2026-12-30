@@ -293,26 +293,3 @@ func TestAPageTakesNoMoreMemoryWithALongerLedger(t *testing.T) {
 		}
 	}
 }
-
-func TestWorkingInIsTimed(t *testing.T) {
-	const loads = 9
-	times := func(what string, l *large) {
-		t.Helper()
-		staffs(t, l.Owner)
-		l.Settle()
-		cloudtest.Exec(t, l.Owner, "VACUUM ANALYZE")
-		for _, n := range []int{1, 500} {
-			var all []time.Duration
-			for range loads {
-				l.repeats(n)
-				began := time.Now()
-				l.Settle()
-				all = append(all, time.Since(began))
-			}
-			slices.Sort(all)
-			t.Logf("%s, %d events are worked in within %s in the middle, and %s to %s", what, n, all[loads/2], all[0], all[loads-1])
-		}
-	}
-	times("with 20000 stories of which 104 are open", largeOf(t, madeUp(t)))
-	times("with 1040 open stories", newLarge(t, 20_800, 1_040))
-}

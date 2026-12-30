@@ -128,8 +128,7 @@ func (k *kept) first(it *engine.Item) *engine.OpenCall {
 }
 
 func (k *kept) asked(it *engine.Item, id uint64) time.Time {
-	s, _ := k.spot(it.ID, id)
-	return s.at
+	return moment(k.event(it.ID, id))
 }
 
 func (p page) Question(l line) *action {
@@ -184,7 +183,7 @@ func (p page) action(it *engine.Item, call *engine.OpenCall) *action {
 		a.Shared = p.applied.MayLead(orchestrator, it) == nil
 		a.Passes = !a.Shared && it.Trial == nil
 	}
-	reviewed, on := p.kept.side(it.ID).facts.released[call.ID]
+	reviewed, on := p.kept.side(it.ID).Released[call.ID]
 	if advice := call.Advice; advice != nil {
 		by := advice.By
 		if reviewed {
@@ -377,7 +376,7 @@ func secure(address string) bool {
 
 func (p page) asker(it *engine.Item, call *engine.OpenCall) [][]chip {
 	who := []chip{{Look: "name", Text: call.By}}
-	if where, worked := p.kept.side(it.ID).facts.askers[call.ID]; worked {
+	if where, worked := p.kept.tale(it.ID).Worker(p.kept.event(it.ID, call.ID)); worked {
 		who = append(who, chip{Look: "name", Text: p.kept.short(where), Whole: p.On(where)})
 	}
 	return [][]chip{who}
@@ -388,17 +387,10 @@ func (k *kept) answer(it *engine.Item) []string {
 		return nil
 	}
 	last := it.Given[len(it.Given)-1].Event
-	if k.live != nil {
-		if e, there := k.hasSaid(last); there && cloud.ActID(e.Session) {
-			return withBack(e.Session)
-		}
-		return nil
+	if e, there := k.hasSaid(last); there && cloud.ActID(e.Session) {
+		return withBack(e.Session)
 	}
-	act, sent := k.side(it.ID).facts.acts[last]
-	if !sent {
-		return nil
-	}
-	return withBack(act)
+	return nil
 }
 
 type answered struct {

@@ -79,7 +79,7 @@ func TestOnlyTheOwnerOfTheServerStartsAReplay(t *testing.T) {
 
 func TestNoStartAndNoPageStartsAReplay(t *testing.T) {
 	t.Parallel()
-	c := copied(t, false, "")
+	c := copied(t, false, "v2.9.8")
 	l := &large{Stage: c.Stage, t: t}
 	f := joined(t, signedIn(t, c.servers[0], c.hub, c.browser), "north")
 	f.story("sto_1", "Ode to rain")
@@ -98,7 +98,7 @@ func TestNoStartAndNoPageStartsAReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	c.starts(" of the next release")
+	c.starts("v2.9.9")
 	c.Settle()
 	for server := range c.servers {
 		if body := c.page(server, "/f/north/stories"); !strings.Contains(body, "A wrong title") {

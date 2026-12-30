@@ -53,6 +53,11 @@ func eventful(t *testing.T, stories int) []ledger.Event {
 		must(t, book.Revise(named(last-1-n), engine.Revision{ID: id, Base: "base", Change: "change", Paths: []string{"ode.txt"}, Files: []engine.FileChange{{To: "ode.txt", Patch: "+rain"}}}, owner))
 	}
 	must(t, book.Describe(named(last-2), "", []string{"mood:wet"}, owner))
+	must(t, book.Strayed([]engine.Past{{Repository: "attic", Branch: "main", Commit: "c0", Author: "bob", At: now, Subject: "By hand"}, {Repository: "attic", Branch: "main", Commit: "c1", Author: "bob", At: now, Subject: "By foot"}}, satelle))
+	must(t, book.Explain(kept.events[len(kept.events)-1].Sequence, "", "A trial of the bell.", owner))
+	for _, wrong := range []string{"The broom is broken.", "The attic is dark."} {
+		must(t, book.Troubled([]engine.Trouble{{Key: wrong, Kind: engine.KindLimit, Title: wrong}}, func(engine.Trouble) bool { return false }, satelle))
+	}
 	refused := func(operation, subject, evidence string) {
 		now = now.Add(time.Second)
 		kept.events = ledger.Append(kept.events, ledger.Event{At: now.Format(time.RFC3339Nano), Actor: "ann", ActorKind: ledger.KindPerson, Host: "nut", Operation: operation, Subject: subject, Evidence: evidence})
@@ -93,6 +98,7 @@ func keyOf(row liveRow) string {
 
 func same(t *testing.T, when string, got, want map[string][]liveRow, last uint64) {
 	t.Helper()
+	delete(want, "live_sections")
 	apart := func(table string, rows []liveRow) (texts map[string]string, events map[string]float64) {
 		texts, events = map[string]string{}, map[string]float64{}
 		for _, row := range rows {
@@ -149,7 +155,7 @@ func damages(t *testing.T, conn *pgx.Conn, factory int64) {
 		must(t, err)
 	}
 	for table := range allLive(t, conn, factory) {
-		if table != "live" {
+		if table != "live" && table != "live_sections" {
 			_, err := conn.Exec(t.Context(), "DELETE FROM cloud."+table+" WHERE ctid = (SELECT min(ctid) FROM cloud."+table+" WHERE factory = $1)", factory)
 			must(t, err)
 		}

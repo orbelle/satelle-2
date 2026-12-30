@@ -827,7 +827,7 @@ func TestThePagesOfAFactoryAreMeasuredUnderTheCallsOfItsMachines(t *testing.T) {
 			ms(m.took[len(m.took)/2]), ms(m.took[(len(m.took)*95+99)/100-1]), ms(m.mean()), ms(database), ms(processor), ms(m.mean()-database-processor), m.wait)
 	}
 	for _, m := range pages {
-		if all := m.statements + m.beside; m.path == home && (all == 0 || all > 10) {
+		if all := m.statements + m.beside; all == 0 || all > 10 {
 			t.Errorf("%s takes %.1f statements with the visit and the looks, and may take 10", m.name, all)
 		}
 	}

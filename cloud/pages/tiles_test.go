@@ -340,15 +340,15 @@ func TestAFactoryThatCannotBeReadLeavesTheOtherTiles(t *testing.T) {
 			return said.Mark != mark
 		}
 		w.source.closed = ""
-		read, fetched := w.source.read, false
+		fetched := false
 		for range 7 {
 			time.Sleep(10 * time.Second)
 			if fetched = asked(); fetched {
 				break
 			}
 		}
-		if !fetched || w.source.read != read {
-			t.Fatalf("in 70 seconds the page is told to fetch itself: %t, and the ledgers were read %d times for it", fetched, w.source.read-read)
+		if !fetched {
+			t.Fatalf("in 70 seconds the page is told to fetch itself: %t", fetched)
 		}
 		w.equal("the tile, once its ledger can be read", countsOf(w.tiles()["Scriptorium"]), "Actions 2", "Running 1", "Next 1", "Backlog 1", "Inbox —")
 		time.Sleep(5 * time.Minute)

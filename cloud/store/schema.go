@@ -54,6 +54,8 @@ var liveRights = append([]string{"live INSERT", "live SELECT", "live UPDATE", "l
 
 var checkRights = append([]string{"check_sessions.expires SELECT", "check_sessions.factory SELECT", "check_sessions.hash SELECT"}, liveRights...)
 var questionRights = append([]string{"live_events INSERT", "live_events SELECT"}, checkRights...)
+var sectionRights = append([]string{"live_sections INSERT", "live_sections SELECT", "live_sections UPDATE", "live_strays INSERT", "live_strays SELECT", "live_strays UPDATE",
+	"live_troubles INSERT", "live_troubles SELECT", "live_troubles UPDATE"}, questionRights...)
 
 var Schema = Versions{{Lowest: 1, Rights: firstRights, Tables: `
 CREATE TABLE cloud.accounts (
@@ -863,6 +865,49 @@ BEGIN
 	EXECUTE 'ALTER TABLE cloud.live_items ALTER COLUMN state SET COMPRESSION lz4';
 EXCEPTION WHEN syntax_error OR feature_not_supported THEN
 	NULL;
+END $$;
+`}, {Lowest: 2, Rights: sectionRights, Tables: `
+ALTER TABLE cloud.live_items ADD COLUMN tale jsonb, ADD COLUMN visited text[], ADD COLUMN stood timestamptz, ADD COLUMN checked timestamptz, ADD COLUMN breached boolean, ADD COLUMN talks boolean;
+ALTER TABLE cloud.live ADD COLUMN added bigint;
+CREATE INDEX ON cloud.live_items (factory, written_by);
+CREATE INDEX ON cloud.live_items (factory) WHERE tale IS NULL;
+CREATE INDEX ON cloud.live_items (factory, stood);
+CREATE INDEX ON cloud.live_items (factory, checked) WHERE checked IS NOT NULL;
+CREATE INDEX ON cloud.live_items (factory) WHERE talks AND ended;
+CREATE INDEX ON cloud.live_items (factory, flow, place);
+CREATE INDEX ON cloud.live_items (factory, schedule, place) WHERE schedule <> '';
+CREATE INDEX ON cloud.live_items (factory, alert, place) WHERE alert <> '';
+CREATE INDEX ON cloud.live_items USING gin (people);
+CREATE INDEX ON cloud.live_items USING gin (tags);
+CREATE TABLE cloud.live_troubles (
+	factory bigint NOT NULL REFERENCES cloud.live,
+	id bigint NOT NULL,
+	ended timestamptz,
+	state jsonb NOT NULL,
+	PRIMARY KEY (factory, id)
+);
+CREATE INDEX ON cloud.live_troubles (factory, ended);
+CREATE TABLE cloud.live_strays (
+	factory bigint NOT NULL REFERENCES cloud.live,
+	event bigint NOT NULL,
+	reached timestamptz NOT NULL,
+	state jsonb NOT NULL,
+	PRIMARY KEY (factory, event)
+);
+CREATE INDEX ON cloud.live_strays (factory, reached);
+CREATE TABLE cloud.live_sections (
+	factory bigint NOT NULL REFERENCES cloud.factories,
+	section text NOT NULL,
+	version bigint NOT NULL,
+	event bigint NOT NULL,
+	at timestamptz NOT NULL,
+	PRIMARY KEY (factory, section)
+) WITH (fillfactor = 70);
+CREATE FUNCTION cloud.raises(of bigint, names text[], by bigint) RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+	PERFORM pg_advisory_xact_lock(hashtextextended('sections', of));
+	INSERT INTO cloud.live_sections AS s SELECT of, n, 1, by, clock_timestamp() FROM (SELECT DISTINCT unnest(names) AS n) every
+		ON CONFLICT (factory, section) DO UPDATE SET (version, event, at) = (s.version + 1, greatest(s.event, excluded.event), excluded.at);
 END $$;
 `}}
 

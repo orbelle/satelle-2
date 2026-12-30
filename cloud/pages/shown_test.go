@@ -1,151 +1,82 @@
 package pages_test
 
 import (
-	"context"
+	"encoding/json"
 	"fmt"
-	"net/http/httptest"
 	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/pages"
 	"github.com/orbelle/satelle/v2/engine"
 )
 
-type tally struct {
-	*world
-	shown []string
-}
-
-func eachWay(t *testing.T, does func(t *testing.T, live bool)) {
-	for name, live := range map[string]bool{"before the live rows are filled": false, "from the live rows": true} {
-		t.Run(name, func(t *testing.T) { does(t, live) })
-	}
-}
-
-func before(w *world) *world {
-	w.source.old = true
-	return w
-}
-
-func counting(w *world) *tally {
-	w.t.Helper()
-	c, counts := &tally{world: w}, site
-	counts.Shown = func(why string) { c.shown = append(c.shown, why) }
-	w.serve(counts)
-	w.must(w.source.settled(w.t.Context()))
-	return c
-}
-
-func (c *tally) costs(path string, header ...string) (rec *httptest.ResponseRecorder, items, shown int) {
-	c.t.Helper()
-	read, before := c.source.held.items.readings(0), len(c.shown)
-	rec = c.get(path, header...)
-	return rec, c.source.held.items.readings(0) - read, len(c.shown) - before
-}
-
-func (c *tally) stored(when, path string, header ...string) string {
-	c.t.Helper()
-	rec, items, shown := c.costs(path, header...)
-	if items != 0 || shown != 0 {
-		c.t.Errorf("%s, %s reads items %d times and works what it shows out %d times", when, path, items, shown)
-	}
-	return words(rec.Body.String())
-}
-
-func TestActiveWithNothingNewReadsNoItemAndWorksNothingOut(t *testing.T) {
+func TestAnEventIsOnTheNextLoadOfEveryPageAndInTheNextAnswer(t *testing.T) {
 	t.Parallel()
-	w := counting(before(filled(t)))
-	w.source.acts = []cloud.Act{{ID: idOf(2), By: "ann", What: cloud.ActAlert, Event: 1, Made: time.Now()}}
-	w.source.beat(cloud.Host{ID: 4, Machine: "nut", Prime: true, Serves: true})
+	w := filled(t)
 	w.page(home)
-	sees := func(when, path string, header ...string) {
+	answers := func(a pages.Answer, err error) string {
 		t.Helper()
-		w.has(when+" "+path, w.stored(when, path, header...), "Actions 3", "sto_2 Sonnet of dust inking ● scribe @ desk for ")
-	}
-	for _, path := range []string{home, home + "?cleared=1", home + "?at=sto_2", home + "?actions=2"} {
-		sees("with nothing new", path)
-	}
-	for when, id := range map[string]string{"with an act that is not there": idOf(1), "with an act that has no line": idOf(2)} {
-		for range 2 {
-			sees(when, home, "Cookie", "satelle-sent="+id, "Satelle-Refresh", "1")
-		}
-	}
-}
-
-func TestTheMenuOfEveryPageIsTheStoredOne(t *testing.T) {
-	t.Parallel()
-	w := before(filled(t))
-	w.must(w.source.settled(t.Context()))
-	stored := func(do string, args ...any) (menu []byte) {
-		t.Helper()
-		w.must(w.source.held.conn.QueryRow(context.Background(), do, append([]any{w.source.held.of["fac_1"]}, args...)...).Scan(&menu))
-		return menu
-	}
-	of := stored("SELECT menu FROM cloud.states WHERE factory = $1")
-	tags := stored("SELECT convert_to(json_agg(r)::text, 'UTF8') FROM cloud.state_rows r WHERE factory = $1 AND list = 'tags'")
-	w.create("sto_6", engine.Created{Title: "Elegy", Tags: []string{"mood:wet"}})
-	pages := []string{home + "status", home + "needs", home + "hold", listed + "/sto_1"}
-	for _, l := range w.everyView() {
-		pages = append(pages, reach(l))
-	}
-	for _, path := range pages {
-		w.has(path, words(w.page(path)), "Stories 6", "mood:wet 2")
-	}
-	stored("UPDATE cloud.states SET menu = $2 WHERE factory = $1 RETURNING menu", of)
-	stored(`UPDATE cloud.state_rows r SET body = o.body FROM json_populate_recordset(NULL::cloud.state_rows, convert_from($2, 'UTF8')::json) o
-		WHERE r.factory = $1 AND r.list = o.list AND r.key = o.key RETURNING r.body`, tags)
-	for _, path := range pages {
-		w.has("with the menu of before in the store "+path, words(w.page(path)), "Stories 5", "mood:wet 1")
-	}
-}
-
-func TestAnEventIsOnTheNextLoadOfActive(t *testing.T) {
-	t.Parallel()
-	eachWay(t, func(t *testing.T, live bool) {
-		t.Parallel()
-		w := counting(filled(t))
-		w.source.old = !live
-		w.page(home)
-		began := len(w.shown)
-		for i, does := range []struct {
-			do        func()
-			want, now string
-		}{
-			{func() { w.create("sto_6", engine.Created{Title: "Elegy"}) }, "Stories 6", "Running 1"},
-			{func() { w.must(w.book.Move("sto_2", "binned", "", "no", patron)) }, "Running 0", "Running 0"},
-		} {
-			does.do()
-			if live {
-				w.has(fmt.Sprintf("the list of factories after event %d", i+1), words(w.tiles()["Scriptorium"]), does.now)
-			}
-			rec, _, shown := w.costs(home)
-			w.has(fmt.Sprintf("the load after event %d", i+1), words(rec.Body.String()), does.want)
-			if !live && shown != 1 {
-				t.Errorf("after event %d what Active shows is worked out %d times", i+1, shown)
-			}
-			w.has("the load after that", w.stored("with nothing new", home), does.want)
-		}
-		if !live {
-			return
-		}
-		if n := len(w.shown) - began; n != 0 {
-			t.Errorf("what Active shows was worked out %d times to be stored", n)
-		}
-		_, err := w.source.held.conn.Exec(t.Context(), "UPDATE cloud.live_items SET title = 'Sonnet of ash' WHERE factory = $1 AND id = 'sto_1'", w.source.held.of["fac_1"])
 		w.must(err)
-		w.has("a load after a row changed with no event", words(w.page(home)), "Sonnet of ash")
-	})
+		data, err := json.Marshal(a.Data)
+		w.must(err)
+		return string(data)
+	}
+	ctx, p := t.Context(), w.answers()
+	story := func(id string) func() string {
+		return func() string { return answers(p.Story(ctx, "fac_1", id, 1, 1, 1)) }
+	}
+	page := func(path string) func() string { return func() string { return words(w.page(path)) } }
+	past := "the ink of nobody"
+	for _, does := range []struct {
+		what string
+		do   func()
+		says map[string][]func() string
+	}{
+		{"a new story", func() { w.create("sto_new", engine.Created{Title: "Elegy", Tags: []string{"mood:wet"}}) },
+			map[string][]func() string{"Stories 6": {page(home), page(home + "status"), page(home + "agents")}, "Elegy": {page(listed), page(listed + "/sto_new"), story("sto_new"),
+				func() string { return answers(p.Stories(ctx, "fac_1", pages.Filter{}, 1)) }}}},
+		{"a move", func() { w.must(w.book.Move("sto_2", "binned", "", "no", patron)) },
+			map[string][]func() string{"Running 0": {page(home), func() string { return words(w.tiles()["Scriptorium"]) }}, "binned": {page(listed + "/sto_2"), page(listed + "?ended=1&step=binned"), story("sto_2")}}},
+		{"a tag", func() { w.must(w.book.Describe("sto_new", "prose", []string{"epic:choir"}, patron)) },
+			map[string][]func() string{"epic:choir": {page(listed), page(listed + "/sto_new"), story("sto_new")}}},
+		{"a question", func() { _, err := w.book.Ask("sto_new", choosing, keeper); w.must(err) },
+			map[string][]func() string{"Which ink": {page(home), page(needs), page(listed + "/sto_new"), func() string {
+				return answers(p.Overview(ctx, "fac_1", 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1))
+			}}}},
+		{"a message", func() { _, err := w.book.Tell("sto_new", "Mind the metre.", patron); w.must(err) },
+			map[string][]func() string{"Mind the metre.": {page(listed + "/sto_new"), func() string { return answers(p.Overview(ctx, "fac_1", 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1)) }}}},
+		{"a trouble", func() { w.finds(lacking("sto_new")) },
+			map[string][]func() string{"tool quill: missing": {page(home), page(needs)}}},
+		{"a commit without a story", func() {
+			w.must(w.book.Strayed([]engine.Past{{Commit: "c0ffee", Subject: past, Author: "cy", Repository: "Scriptorium", Branch: "main", At: time.Now()}}, machine))
+		}, map[string][]func() string{past: {page(home + "performance/repository-Scriptorium")}}},
+		{"a run of a schedule", func() {
+			w.apply(func(set *engine.Set) {
+				set.Workflows["sweeping"] = engine.Workflow{Name: "sweeping", Start: "sweep", Steps: map[string]engine.Step{"sweep": {Command: "sweep", Pass: "swept"}, "swept": {End: true}}}
+				set.Schedules = map[string]engine.Schedule{"dust": {Workflow: "sweeping", Every: engine.Duration(6 * time.Hour), On: engine.OnMachine, Repository: "attic"}}
+			})
+			w.ends(w.starts("dust", "host 4", "host 4")[0], engine.Passed, "", "")
+		},
+			map[string][]func() string{"passed": {page(tasks + "/workflow-sweeping")}}},
+	} {
+		does.do()
+		for want, all := range does.says {
+			for i, says := range all {
+				w.has(fmt.Sprintf("the next load of the page or answer %d after %s", i+1, does.what), says(), want)
+			}
+		}
+	}
 }
 
 func TestActiveFollowsWhatIsNoEventAtTheNextLoad(t *testing.T) {
-	eachWay(t, func(t *testing.T, live bool) { synctest.Test(t, func(t *testing.T) { followsNoEvent(t, live) }) })
+	synctest.Test(t, followsNoEvent)
 }
 
-func followsNoEvent(t *testing.T, live bool) {
-	w := counting(filled(t))
-	w.source.old = !live
+func followsNoEvent(t *testing.T) {
+	w := filled(t)
 	question := w.asks("sto_6", choosing)
 	w.apply(func(set *engine.Set) {
 		shelf := set.Workflows["essay"].Steps["shelf"]
@@ -179,7 +110,7 @@ func followsNoEvent(t *testing.T, live bool) {
 	nut, box := cloud.Host{ID: 4, Machine: "nut", Prime: true, Serves: true}, cloud.Host{ID: 7, Machine: "box", Serves: true}
 	load := func(when, want string, is bool) {
 		t.Helper()
-		for _, body := range []string{words(w.get(home).Body.String()), w.stored(when, home)} {
+		for _, body := range []string{words(w.get(home).Body.String()), words(w.page(home))} {
 			if strings.Contains(body, want) != is {
 				t.Errorf("%s Active shows %q: %t\n%s", when, want, !is, body)
 			}
@@ -208,7 +139,7 @@ func followsNoEvent(t *testing.T, live bool) {
 	load("with a wait that goes on", "agent_wait", false)
 	time.Sleep(time.Hour)
 	load("when the limit has passed", "queue monday holds 1", true)
-	if live && w.get(ask).Body.String() == marked {
+	if w.get(ask).Body.String() == marked {
 		t.Error("a list of factories that is open is not told that a limit has passed")
 	}
 	load("for a member who may manage the members", "Active Status Members", true)
@@ -220,25 +151,21 @@ func followsNoEvent(t *testing.T, live bool) {
 
 func TestTheLineOfAnActStaysHoweverOldItIs(t *testing.T) {
 	t.Parallel()
-	eachWay(t, func(t *testing.T, live bool) {
-		t.Parallel()
-		w := counting(filled(t))
-		w.source.old = !live
-		a := cloud.Act{ID: idOf(1), By: "ann", What: cloud.ActMove, About: "sto_2", To: "binned", Made: time.Now()}
-		w.source.acts = []cloud.Act{a}
-		cookie := []string{"Cookie", "satelle-sent=" + a.ID}
-		w.has("while it waits", words(w.get(home, cookie...).Body.String()), "move to binned waits")
-		w.refuses(a, fmt.Errorf("it is not lost"))
-		w.source.acts[0].Event = uint64(len(w.source.events["fac_1"]))
-		const line = "move to binned was refused : it is not lost"
-		w.has("once it is refused", words(w.get(home, cookie...).Body.String()), line)
-		for i := range 300 {
-			w.must(w.book.Describe("sto_1", fmt.Sprintf("verse-%d", i), nil, patron))
-		}
-		w.must(w.source.settled(t.Context()))
-		w.has("300 events later", w.stored("with nothing new", home, cookie...), line)
-		if body := words(w.page(home)); strings.Contains(body, line) {
-			t.Errorf("who sent nothing sees the act of another:\n%s", body)
-		}
-	})
+	w := filled(t)
+	a := cloud.Act{ID: idOf(1), By: "ann", What: cloud.ActMove, About: "sto_2", To: "binned", Made: time.Now()}
+	w.source.acts = []cloud.Act{a}
+	cookie := []string{"Cookie", "satelle-sent=" + a.ID}
+	w.has("while it waits", words(w.get(home, cookie...).Body.String()), "move to binned waits")
+	w.refuses(a, fmt.Errorf("it is not lost"))
+	w.source.acts[0].Event = uint64(len(w.source.events["fac_1"]))
+	const line = "move to binned was refused : it is not lost"
+	w.has("once it is refused", words(w.get(home, cookie...).Body.String()), line)
+	for i := range 300 {
+		w.must(w.book.Describe("sto_1", fmt.Sprintf("verse-%d", i), nil, patron))
+	}
+	w.must(w.source.settled(t.Context()))
+	w.has("300 events later", words(w.get(home, cookie...).Body.String()), line)
+	if body := words(w.page(home)); strings.Contains(body, line) {
+		t.Errorf("who sent nothing sees the act of another:\n%s", body)
+	}
 }

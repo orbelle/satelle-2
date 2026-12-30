@@ -1,0 +1,38 @@
+package web
+
+import (
+	"cmp"
+	"context"
+	"time"
+
+	"github.com/orbelle/satelle/v2/cloud/service"
+)
+
+const (
+	fillEach = time.Minute
+	stint    = time.Millisecond
+)
+
+func (w *web) fills(ctx context.Context) error {
+	ctx = w.Report.Under(ctx, service.KindService, "fill")
+	all, err := w.store.Unfilled(ctx)
+	for _, u := range all {
+		err = cmp.Or(err, w.store.Fill(ctx, u, rests(ctx, w.Still)))
+	}
+	return err
+}
+
+func rests(ctx context.Context, awake bool) func() {
+	from := time.Now()
+	return func() {
+		worked := time.Since(from)
+		if awake || worked < stint {
+			return
+		}
+		select {
+		case <-time.After(2 * worked):
+		case <-ctx.Done():
+		}
+		from = time.Now()
+	}
+}

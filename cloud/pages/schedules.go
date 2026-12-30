@@ -75,7 +75,7 @@ func startedIn(all []timetable, workflow string) []timetable {
 }
 
 func (k *kept) ranAt(name, id string) int {
-	i, err := k.stock.RunAt(name, id)
+	i, err := k.live.RunAt(name, id)
 	k.fails(err)
 	return i
 }
@@ -159,10 +159,10 @@ func (p page) planned(workflow string) (all []planned) {
 
 func (p page) ranBefore(name string, turned url.Values) table {
 	t := p.table("The runs of "+name, "No run has ended.")
-	count, err := p.kept.stock.CountRuns(name)
+	count, err := p.kept.live.CountRuns(name)
 	p.kept.fails(err)
 	from, to, part := cutAt(count, some, turned, runsOf(name))
-	ids, err := p.kept.stock.Runs(name, from, to-from)
+	ids, err := p.kept.live.Runs(name, from, to-from)
 	p.kept.fails(err)
 	t.part = part
 	t.part.at = "#" + url.PathEscape(scheduleKey(name))

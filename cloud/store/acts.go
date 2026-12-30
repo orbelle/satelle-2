@@ -64,7 +64,10 @@ func (s *Server) inFactory(ctx context.Context, account Account, factory, act st
 		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1, $2))", act, a.id); err != nil {
 			return err
 		}
-		return do(tx, a)
+		if err := do(tx, a); err != nil {
+			return err
+		}
+		return raisesActs(ctx, tx, a.id, act)
 	})
 }
 
@@ -238,6 +241,9 @@ const handActs = "UPDATE cloud.acts a SET handed = true WHERE a.factory = $1 AND
 func (f *factory) acts(b cloud.Beat, acts *[]cloud.Act) {
 	f.out.Queue(handActs, f.id, b.Clients, b.Members, b.Services, b.Mail, b.Letters, b.Slack, b.GitHub, b.Machines, b.Issues, b.AnswerAttachments, b.Keys, b.Questions, b.Readers).Query(func(rows pgx.Rows) (err error) {
 		*acts, err = collectActs(rows, nil)
+		for _, a := range *acts {
+			f.raised = append(f.raised, raisedByAct(a.About)...)
+		}
 		return err
 	})
 }

@@ -162,7 +162,7 @@ func (h *Pages) sentAs(ctx context.Context, k *kept, act string, n int) (about s
 	}
 	access, e := h.source.Access(ctx, k.id), k.settled(act)
 	about = e.Subject
-	it := k.item(about)
+	it := k.inFull(about)
 	came := cameWith(it, e.Sequence)
 	if len(came) == 0 && access.May(engine.RightSee) {
 		acts, err := h.source.Acts(ctx, k.id, act)
@@ -189,7 +189,7 @@ func (p page) Enclosed(it *engine.Item) (all []attached) {
 	for _, a := range it.Attached {
 		if a.With == engine.WithRequest && a.Event != of {
 			of = a.Event
-			all = append(all, p.attached(cloud.Act{ID: p.kept.side(it.ID).facts.acts[of]}, it, of)...)
+			all = append(all, p.attached(cloud.Act{ID: p.kept.actAt(it.ID, of)}, it, of)...)
 		}
 	}
 	return all

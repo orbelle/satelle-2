@@ -267,10 +267,7 @@ func TestTheEventsOfAFactoryAreNamedSoonThoughPostgresHasNotCountedThem(t *testi
 	cloudtest.Exec(t, s.Owner, fmt.Sprintf("DELETE FROM cloud.live_events WHERE factory = %d", grown), fmt.Sprintf("UPDATE cloud.live SET named = NULL WHERE factory = %d", grown))
 	soon, cancel := context.WithTimeout(t.Context(), testutil.Patience)
 	defer cancel()
-	for more := true; more; {
-		more, err = s.server.Mend(soon, grown)
-		must(t, err)
-	}
+	must(t, s.server.Fill(soon, store.Unfilled{Factory: grown, Filled: true}, func() {}))
 	if n := count(t, conn, names); n != before || n < stories {
 		t.Errorf("%d events are named, and %d were before", n, before)
 	}
@@ -370,8 +367,7 @@ func TestAnEventThatCannotBeWorkedInStopsItsStoryAlone(t *testing.T) {
 	if err != nil || len(all) != 1 {
 		t.Fatalf("another program does not try again: %v %v", all, err)
 	}
-	_, err = s.server.Mend(t.Context(), all[0].Factory)
-	must(t, err)
+	must(t, s.server.Fill(t.Context(), all[0], func() {}))
 	is("after another program", 0, []string{"red", "gold", "blue", "grey"}, 0)
 	is("after another program", 2, []string{"pink", "white", "black"}, 0)
 	is("after another program", 9, nil, 0)
@@ -427,8 +423,7 @@ func TestAStoppedStoryIsTriedAgainAlthoughANewerProgramWroteItsRowBefore(t *test
 	if err != nil || len(all) != 1 {
 		t.Fatalf("the newer program does not try again: %v %v", all, err)
 	}
-	_, err = s.server.Mend(t.Context(), all[0].Factory)
-	must(t, err)
+	must(t, s.server.Fill(t.Context(), all[0], func() {}))
 	if got, want := row(), []string{fmt.Sprint(at, " two true")}; !slices.Equal(got, want) {
 		t.Errorf("after the newer program tried in vain the story is %q and not %q", got, want)
 	}
@@ -463,22 +458,12 @@ func TestEventsStoredWithoutLiveRowsAreWorkedInByWhoComesNext(t *testing.T) {
 			t.Errorf("%s the rows are at %d, and not at %d", when, sequence, want)
 		}
 	}
-	caught := 0
 	loads := func() *store.Live {
 		t.Helper()
-		for {
-			o, err := s.server.StateOf(t.Context(), 1, "")
-			must(t, err)
-			if !o.Late || caught == len(events) {
-				defer o.Close()
-				l, err := o.Live()
-				must(t, err)
-				return l
-			}
-			o.Close()
-			caught = len(events)
-			must(t, s.server.CatchUpOf(t.Context(), 1))
-		}
+		l, err := s.server.LiveOf(t.Context(), 1, false)
+		must(t, err)
+		defer l.Close()
+		return l
 	}
 	stores(3)
 	reached("after three such events", len(events), loads())
@@ -494,15 +479,11 @@ func TestEventsStoredWithoutLiveRowsAreWorkedInByWhoComesNext(t *testing.T) {
 	before := len(events)
 	stores(1100)
 	reached("after more such events than one load works in", before+500, loads())
-	for more, rounds := true, 0; more; rounds++ {
-		all, err := s.server.Unfilled(t.Context())
-		must(t, err)
-		if len(all) != 1 || !all[0].Filled || rounds > 3 {
-			t.Fatalf("round %d is told of %+v", rounds, all)
-		}
-		more, err = s.server.Mend(t.Context(), all[0].Factory)
-		must(t, err)
+	rounds, all := 0, []store.Unfilled(nil)
+	for all, err = s.server.Unfilled(t.Context()); len(all) != 0 && rounds < 3; all, err = s.server.Unfilled(t.Context()) {
+		must(t, s.server.Fill(t.Context(), all[0], func() { rounds++ }))
 	}
+	must(t, err)
 	reached("after the rounds of the server", len(events), loads())
 	if all, err := s.server.Unfilled(t.Context()); err != nil || len(all) != 0 {
 		t.Errorf("the rounds go on with %v %v", all, err)
@@ -517,10 +498,7 @@ func TestAFillingThatAnotherProgramHasEndedIsNotBegunAgain(t *testing.T) {
 	conn := connect(t, s.Owner)
 	const rows = "SELECT string_agg(to_jsonb(l)::text || (SELECT string_agg(to_jsonb(i)::text, '' ORDER BY id) FROM cloud.live_items i), '') FROM cloud.live l"
 	before := column(t, conn, rows)
-	must(t, s.server.Fill(t.Context(), 1, "", func(*store.State) (store.FillPart, error) {
-		t.Error("the stories are written again")
-		return store.FillPart{Last: true}, nil
-	}, func() {}))
+	must(t, s.server.Fill(t.Context(), store.Unfilled{Factory: 1}, func() { t.Error("the stories are written again") }))
 	if after := column(t, conn, rows); !slices.Equal(after, before) {
 		t.Errorf("the rows are\n%s\nand were\n%s", after, before)
 	}
@@ -578,11 +556,9 @@ func TestTheNewestEventOfAStoryIsFoundForEachRowOfAPage(t *testing.T) {
 	for _, id := range slices.Sorted(maps.Keys(want)) {
 		open = append(open, store.LiveEntry{At: len(open), Key: "row of " + id, ID: id})
 	}
-	o, err := s.server.StateOf(t.Context(), 1, "")
+	live, err := s.server.LiveOf(t.Context(), 1, false)
 	must(t, err)
-	defer o.Close()
-	live, err := o.Live()
-	must(t, err)
+	defer live.Close()
 	hits, err := live.Page(store.Stories{}, store.Stories{}, open, []int{0}, false, 0, 100)
 	must(t, err)
 	if len(hits) != len(open) {

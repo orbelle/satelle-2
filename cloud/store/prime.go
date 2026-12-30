@@ -62,6 +62,8 @@ type factory struct {
 	away    *serving
 	rights  map[int64][]string
 	by      *liveBy
+	raised  []string
+	event   uint64
 }
 
 const holds = "SELECT pg_advisory_xact_lock($1)"
@@ -131,7 +133,10 @@ func (h *Hub) holding(ctx context.Context, who Machine, id int64, reads func(f *
 			if err := f.begin(ctx, reads); err != nil {
 				return err
 			}
-			return do(f)
+			if err := do(f); err != nil {
+				return err
+			}
+			return raises(ctx, f.tx, f.id, f.event, f.raised...)
 		})
 	})
 }
@@ -192,6 +197,7 @@ func (f *factory) spared() bool { return f.prime != 0 && !f.valid() && f.grace.A
 func (f *factory) name(back bool) {
 	again := f.valid() && f.prime == f.who.Host
 	if !again {
+		f.moves()
 		f.term++
 		if f.prime != 0 && f.prime != f.who.Host {
 			f.out.Queue(loseLead, f.id, f.prime, f.now)
@@ -204,7 +210,10 @@ func (f *factory) name(back bool) {
 	}
 }
 
+func (f *factory) moves() { f.raised = append(f.raised, ofMachines...) }
+
 func (f *factory) release() {
+	f.moves()
 	f.prime = 0
 	f.out.Queue(endPrime, f.id, f.now)
 }
@@ -298,6 +307,7 @@ func (f *factory) choice() {
 	for i := range f.all {
 		f.all[i].chosen = false
 	}
+	f.moves()
 	f.out.Queue(endChoice, f.id)
 }
 
@@ -311,11 +321,13 @@ func (f *factory) passed() bool {
 
 const (
 	lastSeen = "SELECT coalesce(max(seen), 'epoch') FROM cloud.hosts WHERE factory = $1"
-	serves   = `WITH t AS MATERIALIZED (SELECT clock_timestamp() AS at)
+	serves   = `WITH t AS MATERIALIZED (SELECT clock_timestamp() AS at), was AS (SELECT * FROM cloud.hosts WHERE factory = $1 AND host = $2)
 		INSERT INTO cloud.hosts (factory, host, seen, serves, aside, offer, version, agents, attachments, commands)
 		SELECT $1::bigint, $2::bigint, at, at + $3::interval, $4::jsonb, $5::jsonb, $6::text, $7::jsonb, $8::boolean, $9::boolean FROM t
 		ON CONFLICT (factory, host) DO UPDATE SET seen = excluded.seen, serves = excluded.serves, aside = excluded.aside, offer = excluded.offer, version = excluded.version,
-			agents = excluded.agents, attachments = excluded.attachments, commands = excluded.commands RETURNING seen`
+			agents = excluded.agents, attachments = excluded.attachments, commands = excluded.commands RETURNING seen,
+			NOT EXISTS (SELECT FROM was WHERE (was.serves > hosts.seen, was.seen >= hosts.seen - $10::interval, was.aside, nullif(was.offer, 'null') - 'session', was.version, was.agents, was.attachments)
+				IS NOT DISTINCT FROM (hosts.serves > hosts.seen, true, hosts.aside, nullif(hosts.offer, 'null') - 'session', hosts.version, hosts.agents, hosts.attachments))`
 )
 
 func beats(b cloud.Beat) (func(f *factory, in *pgx.Batch), error) {
@@ -335,8 +347,15 @@ func beats(b cloud.Beat) (func(f *factory, in *pgx.Batch), error) {
 		if b.Grace != nil {
 			in.Queue(lastSeen, f.id).QueryRow(func(row pgx.Row) error { return row.Scan(&f.seen) })
 		}
-		in.Queue(serves, f.id, f.who.Host, life, string(aside), cmp.Or(string(b.Offer), "null"), b.Version, string(agents), b.AnswerAttachments, b.Commands).
-			QueryRow(func(row pgx.Row) error { return row.Scan(&f.now) })
+		in.Queue(serves, f.id, f.who.Host, life, string(aside), cmp.Or(string(b.Offer), "null"), b.Version, string(agents), b.AnswerAttachments, b.Commands, Lease).
+			QueryRow(func(row pgx.Row) error {
+				changed := false
+				err := row.Scan(&f.now, &changed)
+				if changed {
+					f.moves()
+				}
+				return err
+			})
 		hosts, sums := []int64{}, []string{}
 		for host, t := range f.at.told {
 			hosts, sums = append(hosts, host), append(sums, t.sum)
@@ -476,8 +495,13 @@ func (h *Hub) HandBack(ctx context.Context, who Machine, name string) ([]cloud.H
 	if err := joinedStill(ctx, h.pool, in.id, who.Host); err != nil {
 		return nil, err
 	}
-	if _, err := h.pool.Exec(ctx, `INSERT INTO cloud.hosts (factory, host, seen, serves, handed) VALUES ($1, $2, clock_timestamp(), clock_timestamp(), true)
-		ON CONFLICT (factory, host) DO UPDATE SET seen = clock_timestamp(), handed = true`, in.id, who.Host); err != nil {
+	if err := pgx.BeginFunc(ctx, h.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `INSERT INTO cloud.hosts (factory, host, seen, serves, handed) VALUES ($1, $2, clock_timestamp(), clock_timestamp(), true)
+			ON CONFLICT (factory, host) DO UPDATE SET seen = clock_timestamp(), handed = true`, in.id, who.Host); err != nil {
+			return err
+		}
+		return raises(ctx, tx, in.id, 0, ofMachines...)
+	}); err != nil {
 		return nil, err
 	}
 	if err := h.saw(ctx, who); err != nil {
@@ -509,6 +533,7 @@ func (h *Hub) Lead(ctx context.Context, who Machine, name string, l cloud.Lead) 
 			return cloud.Refuse(http.StatusConflict, "%s does not serve now", called)
 		}
 		_, err := f.tx.Exec(ctx, "UPDATE cloud.hosts SET chosen = (host = $2) WHERE factory = $1 AND (chosen OR host = $2)", f.id, l.Host)
+		f.moves()
 		return err
 	})
 	if err == nil {

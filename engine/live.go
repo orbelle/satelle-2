@@ -60,6 +60,8 @@ type LiveItem struct {
 	Look      json.RawMessage
 	Narrow    bool
 	Last      time.Time
+	Tale      string
+	Moves     bool
 }
 
 type LiveRevision struct {
@@ -84,6 +86,8 @@ type LiveRows interface {
 	Sets(versions []string) (map[string]*Set, error)
 	Schedules(name string) (map[string]json.RawMessage, error)
 	Events(sequences []uint64) ([]ledger.Event, error)
+	Told(ids []string) ([]ledger.Event, error)
+	Carriers(ids []string, spans []Span) ([]ledger.Event, error)
 }
 
 type LiveAhead struct {
@@ -156,6 +160,9 @@ type live struct {
 	ahead         func() error
 	turns         *Turns
 	turned        bool
+	tales         map[string]*Tale
+	judges        []string
+	crews         func() ([]Crew, error)
 }
 
 type liveStock struct{ *live }
@@ -184,7 +191,7 @@ func (s liveStock) Act(string) (string, uint64, bool, error) { return "", 0, fal
 func liven(head LiveHead, rows LiveRows) (*folder, error) {
 	f := newFolder()
 	v := &live{LiveRows: rows, worked: head.Worked, crowd: head.Crowd, others: head.Placed, was: map[string][]byte{}, columns: map[string]string{}, rows: map[string]LiveItem{},
-		revisions: map[string][]LiveRevision{}, plans: map[string][]byte{}, narrow: map[string]bool{}}
+		revisions: map[string][]LiveRevision{}, plans: map[string][]byte{}, narrow: map[string]bool{}, tales: map[string]*Tale{}}
 	if t := head.Turns; t != nil {
 		v.turns, v.turned = &Turns{maps.Clone(t.Of), t.To}, t.To == head.Sequence
 	}
@@ -302,15 +309,15 @@ func (b *Book) Tells(ids []string, events []ledger.Event) {
 		if it == nil {
 			continue
 		}
-		it.Text = textIn(said[b.f.live.rows[id].Text])
+		it.Text = TextOf(said[b.f.live.rows[id].Text])
 		if at := b.f.live.revision(id, it.Revision); at != nil {
 			it.Revision.Files = patchIn(said[at.Event], it.Revision.ID)
 		}
 		for i, w := range it.Wishes {
-			it.Wishes[i].Text, it.Wishes[i].Answer = textIn(said[w.ID]), textIn(said[w.AnswerID])
+			it.Wishes[i].Text, it.Wishes[i].Answer = TextOf(said[w.ID]), TextOf(said[w.AnswerID])
 		}
 		for i, m := range it.Messages {
-			it.Messages[i].Text = textIn(said[m.ID])
+			it.Messages[i].Text = TextOf(said[m.ID])
 		}
 	}
 }
@@ -331,7 +338,7 @@ func TextsAt(events []ledger.Event) map[string]uint64 {
 	return at
 }
 
-func textIn(e ledger.Event) (text string) {
+func TextOf(e ledger.Event) (text string) {
 	with(e, func(v struct {
 		Text    string
 		Wording *Wording
@@ -855,8 +862,12 @@ func (l *Live) Follow(e ledger.Event) error {
 		f.item(it.ID)
 		f.patches(it, false)
 	}
+	was := f.stood(e)
 	if err := f.worksIn(e); err != nil || f.fault != nil {
 		return cmp.Or(f.fault, err)
+	}
+	if about(e) {
+		f.tells(e, was)
 	}
 	if v.again {
 		f.head = head
@@ -1017,6 +1028,11 @@ func (l *Live) Changes() (c LiveChange, err error) {
 	if c.State, _, err = changed(v.rest, text); err != nil {
 		return c, err
 	}
+	for _, id := range v.judges {
+		if err := f.breaches(id, v.tales[id]); err != nil {
+			return c, err
+		}
+	}
 	for id := range v.was {
 		now, err := f.liveRow(f.state.Items[id])
 		if err != nil {
@@ -1027,7 +1043,15 @@ func (l *Live) Changes() (c LiveChange, err error) {
 			return c, err
 		}
 		now.State = string(patch)
-		if some || v.was[id] == nil || f.columns(now.Item) != v.columns[id] || v.again && now.Stopped != 0 {
+		if t := f.tale(id); t != nil {
+			text, err := t.Text()
+			if err != nil {
+				return c, err
+			}
+			now.Tale = string(text)
+		}
+		now.Moves = v.was[id] == nil || now.Tale != v.rows[id].Tale || f.columns(now.Item) != v.columns[id]
+		if some || now.Moves || v.again && now.Stopped != 0 {
 			c.Items = append(c.Items, now)
 		}
 	}

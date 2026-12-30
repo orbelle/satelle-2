@@ -33,8 +33,6 @@ type Report struct {
 	requests map[answered]uint64
 	routes   map[place]*route
 	calls    map[call]*route
-	folded   uint64
-	shown    map[string]uint64
 }
 
 type call struct{ tool, outcome string }
@@ -70,7 +68,7 @@ type use struct {
 }
 
 func NewReport(name string) *Report {
-	return &Report{name: name, requests: map[answered]uint64{}, routes: map[place]*route{}, calls: map[call]*route{}, shown: map[string]uint64{}}
+	return &Report{name: name, requests: map[answered]uint64{}, routes: map[place]*route{}, calls: map[call]*route{}}
 }
 
 type request struct {
@@ -157,18 +155,6 @@ func (at *route) took(seconds float64) {
 
 func (r *Report) Under(ctx context.Context, kind, name string) context.Context {
 	return context.WithValue(ctx, requestKey{}, &request{under: &place{name, kind}})
-}
-
-func (r *Report) Folded(events int) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.folded += uint64(events)
-}
-
-func (r *Report) Shown(why string) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.shown[why]++
 }
 
 func (r *Report) Called(tool, outcome string, seconds float64) {
@@ -284,16 +270,6 @@ func (r *Report) figures() string {
 		return cmp.Or(strings.Compare(a.tool, b.tool), strings.Compare(a.outcome, b.outcome))
 	}) {
 		r.calls[k].print(w, "satelle_mcp_call_seconds", fmt.Sprintf("service=%q,tool=%q,outcome=%q", r.name, k.tool, k.outcome))
-	}
-	if r.folded != 0 {
-		family(w, "satelle_state_events_total", "counter")
-		fmt.Fprintf(w, "satelle_state_events_total{service=%q} %d\n", r.name, r.folded)
-	}
-	if len(r.shown) != 0 {
-		family(w, "satelle_state_shown_total", "counter")
-	}
-	for _, why := range slices.Sorted(maps.Keys(r.shown)) {
-		fmt.Fprintf(w, "satelle_state_shown_total{service=%q,why=%q} %d\n", r.name, why, r.shown[why])
 	}
 	for _, f := range []struct {
 		name string

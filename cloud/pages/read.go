@@ -2,7 +2,6 @@ package pages
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -14,9 +13,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/query"
-	"github.com/orbelle/satelle/v2/cloud/store"
 	"github.com/orbelle/satelle/v2/engine"
-	"github.com/orbelle/satelle/v2/ledger"
 )
 
 const (
@@ -132,20 +129,17 @@ func (h *Pages) rowsOf(ctx context.Context, r *reading, room int) (used int, err
 			if rest != nil {
 				share = room * len(some.Asks()) / len(question.Asks())
 			}
-			ready, given, err := h.live(ctx, r, f, some, own, share)
-			if err != nil {
+			if used, err = h.asks(ctx, r, f, some, own, share); err != nil {
 				return 0, err
 			}
-			if ready {
-				used, question = given, rest
-			}
+			question = rest
 		}
 	}
 	if question != nil || r.reply == nil {
-		at, err := h.of(ctx, f, func(f Factory, k *kept) (Answer, error) {
-			given, err := h.fills(ctx, r, k, question, own, room-used)
+		at, err := h.of(ctx, f, false, func(f Factory, k *kept) (Answer, error) {
+			given, err := h.fills(r, k, question, own, room-used)
 			used += given
-			return Answer{}, cmp.Or(err, k.reader.err)
+			return Answer{}, err
 		})
 		if err != nil {
 			return used, err
@@ -187,46 +181,26 @@ func (r *reading) narrows(access Access, name string) (own *string, err error) {
 	return &name, nil
 }
 
-func (h *Pages) live(ctx context.Context, r *reading, f Factory, q *query.Question, own *string, room int) (ready bool, used int, err error) {
-	for caught := false; ; caught = true {
-		o, err := h.source.State(ctx, f.ID, h.form())
-		if err != nil {
-			return false, 0, err
-		}
-		if !o.Late || caught {
-			defer o.Close()
-			ready, used, err = h.asks(ctx, r, f, o, q, own, room)
-			return ready, used, err
-		}
-		o.Close()
-		if err := h.source.CatchUp(ctx, f.ID); err != nil {
-			return false, 0, err
-		}
-	}
-}
-
-func (h *Pages) asks(ctx context.Context, r *reading, f Factory, o *store.State, q *query.Question, own *string, room int) (ready bool, used int, err error) {
-	if !o.Filled {
-		return false, 0, nil
-	}
-	l, err := o.Asked(q, own)
-	if err != nil || !l.Named {
-		return false, 0, err
-	}
-	hosts, err := h.source.Hosts(ctx, f.ID)
+func (h *Pages) asks(ctx context.Context, r *reading, f Factory, q *query.Question, own *string, room int) (used int, err error) {
+	l, err := h.source.Asked(ctx, f.ID, q, own)
 	if err != nil {
-		return false, 0, err
+		return 0, unfilled(err)
+	}
+	defer l.Close()
+	hosts, err := h.source.HostsIn(l)
+	if err != nil {
+		return 0, err
 	}
 	if r.reply, err = query.Begin(f.ID, r.After, l.Sequence, l.Hash, l.HashOf); err != nil {
-		return false, 0, err
+		return 0, err
 	}
 	facts, err := l.Facts(q, hosts, own, time.Now())
 	if err != nil {
-		return false, 0, err
+		return 0, err
 	}
 	used, err = r.reply.Answers(q, facts, room)
 	r.Behind = l.Lags("This list")
-	return true, used, err
+	return used, err
 }
 
 func (r *reading) fails(part string, err error) {
@@ -237,34 +211,23 @@ func (r *reading) fails(part string, err error) {
 	}
 }
 
-func (h *Pages) fills(ctx context.Context, r *reading, k *kept, question *query.Question, own *string, room int) (used int, err error) {
+func (h *Pages) fills(r *reading, k *kept, question *query.Question, own *string, room int) (used int, err error) {
 	event, hash := k.book.Head()
 	if r.reply == nil {
-		r.reply, err = query.Begin(k.id, r.After, event, hash, func(at uint64) (hash string, err error) {
-			err = h.source.Ledger(ctx, k.id, ledger.Span{From: at, To: at}, 1, func(e ledger.Event) bool {
-				hash = e.Hash
-				return false
-			})
-			return hash, err
-		})
-		if err != nil {
+		if r.reply, err = query.Begin(k.id, r.After, event, hash, k.live.HashOf); err != nil {
 			return 0, err
 		}
 	}
 	if question == nil {
 		return 0, nil
 	}
-	if own == nil {
-		if err := h.meets(ctx, k); err != nil {
-			return 0, err
-		}
-	}
-	facts := &query.Facts{Event: event, Hash: hash, At: time.Now(), Applied: k.applied, State: k.state, Hosts: k.hosts, Due: k.book.Due,
+	k.worded(slices.Collect(maps.Keys(k.state.Items))...)
+	facts := &query.Facts{Event: event, Hash: hash, At: time.Now(), Applied: k.applied, State: k.state, Hosts: k.hosts, Due: k.book.Due, Worker: k.called,
 		Item: func(id string) (it engine.Item, found bool, err error) {
-			if at := k.item(id); at != nil {
-				it, found = *at, true
+			if k.worded(id); k.state.Items[id] != nil {
+				it, found = *k.state.Items[id], true
 			}
-			return it, found, nil
+			return it, found, k.broke
 		},
 		Reads: func(item string) error {
 			if own == nil || k.item(item).RaisedBy(*own) {
@@ -272,25 +235,11 @@ func (h *Pages) fills(ctx context.Context, r *reading, k *kept, question *query.
 			}
 			return lacks(engine.RightSee)
 		},
-		Worker: k.called,
 	}
-	facts.Events = func(span ledger.Span, each func(ledger.Event) bool) error {
-		span.To = min(span.To, event)
-		if k.item(span.Subject) != nil {
-			return k.each(span.Subject, span, func(e ledger.Event) bool { return e.Subject != span.Subject || each(e) })
-		}
-		looked, more, last := 0, true, uint64(0)
-		err := h.source.Ledger(ctx, k.id, span, farLook, func(e ledger.Event) bool {
-			looked, last, more = looked+1, e.Sequence, each(e)
-			return more
-		})
-		if more && looked == farLook {
-			facts.Stopped = last
-		}
-		return err
-	}
-	facts.Ended = func(talks bool) error {
-		k.meetsEnded(talks)
+	facts.Ended = func(bool) error {
+		ids, err := k.live.Talking()
+		k.fails(err)
+		k.worded(ids...)
 		facts.State = k.state
 		return k.broke
 	}
