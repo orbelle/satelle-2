@@ -141,7 +141,7 @@ func TestActiveTheMenuAndTheFactoriesAreReadFromTheLiveRowsAlone(t *testing.T) {
 		w.has(path, words(rec.Body.String()), says...)
 	}
 	menu := []string{"Actions 2", "Stories 6", "mood:wet 2"}
-	reads(home, append(menu, "sto_2 Sonnet of dust inking ● scribe @ desk for ", "Untouched haiku (sto_5): move to binned waits")...)
+	reads(home, append(menu, "sto_2 Sonnet of dust inking ● scribe @ desk ", "Untouched haiku (sto_5): move to binned waits")...)
 	reads(listed, menu...)
 	reads("/f/", "Actions 2", "Running 1", "Next 1", "Backlog 2")
 	reads("/f/switch?of=fac_1&at=", "2 actions wait")

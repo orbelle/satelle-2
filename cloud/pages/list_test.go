@@ -120,7 +120,7 @@ func TestAStoryIsOneRowWithItsChipsAC1(t *testing.T) {
 	w.finish(work, engine.Passed, "", machine)
 	critic := w.next("sto_1")
 	w.must(w.book.Do(critic, machine, "host 7"))
-	if row, view := words(w.row("", "sto_1")), words(w.unfolded("", "sto_1")); !strings.Contains(row, "Ode to rain inking ● grumbler @ m7 for ") || !strings.Contains(view, "Machine attic, since") {
+	if row, view := words(w.row("", "sto_1")), words(w.unfolded("", "sto_1")); !strings.Contains(row, "Ode to rain inking ● grumbler @ m7 priority :high tag :long ") || !strings.Contains(view, "Machine attic, since") {
 		t.Errorf("AC1: the name of the host is not in the row %s, or not in the view %s", row, view)
 	}
 	tag := w.get(listed).Header().Get("ETag")
@@ -130,7 +130,7 @@ func TestAStoryIsOneRowWithItsChipsAC1(t *testing.T) {
 	}
 	w.finish(critic, engine.Passed, "", machine)
 	w.start("sto_1")
-	if row := w.row("", "sto_1"); !strings.Contains(words(row), "Ode to rain: patron is asked to pass it inking operator for ") {
+	if row := w.row("", "sto_1"); !strings.Contains(words(row), "Ode to rain: patron is asked to pass it inking operator priority :high tag :long ") {
 		t.Errorf("AC1: with a person to answer the row says %s", words(row))
 	}
 }
@@ -581,7 +581,7 @@ func TestAFullPageStaysUnderItsLimitAC6(t *testing.T) {
 			t.Error("AC6: the page does not say that it is shown in short")
 		}
 		for key, row := range rowsOf(body) {
-			if under := strings.Split(inPlaces(row), " | ")[2]; !strings.HasPrefix(under, "idea backlog for AGE tag-0:<") || !strings.HasSuffix(under, "…") {
+			if under := strings.Split(inPlaces(row), " | ")[2]; !strings.HasPrefix(under, "idea backlog tag-0:<") || !strings.HasSuffix(under, "…") {
 				t.Errorf("under the title %s says %q", key, under)
 			}
 		}

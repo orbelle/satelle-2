@@ -319,8 +319,8 @@ func TestAListInShortStillSaysThatAMessageWaits(t *testing.T) {
 		t.Errorf("a line in short names %q: %s", whoIn(row), row)
 	}
 	for id, want := range map[string]string{
-		"sto_049": "idea backlog for AGE " + strings.Repeat("t", 900) + " …",
-		"sto_051": "idea backlog for AGE " + strings.Join(tenTags, ", "),
+		"sto_049": "idea backlog " + strings.Repeat("t", 900) + " …",
+		"sto_051": "idea backlog " + strings.Join(tenTags, ", "),
 	} {
 		row := rowsOf(body)["s-"+id]
 		if got := strings.Split(inPlaces(row), " | ")[2]; got != want {

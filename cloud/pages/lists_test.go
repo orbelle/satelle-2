@@ -219,13 +219,13 @@ func TestTheLineUnderTheTitleSaysForEachKindWhatBelongsToIt(t *testing.T) {
 			w.last().ID:    fmt.Sprintf("%d | Which ink (Title of sto_told): 2: Blue | answered ann | AGE", w.last().For),
 			"queue-monday": "Queue | queue monday holds 1 and waits to be started by person | waits operator | AGE",
 			"s-sto_errand": fmt.Sprintf("%d | Fetch the paper (Title of sto_errand) | do operator | AGE", w.asks("sto_errand", errand)),
-			"s-sto_fault":  "sto_fault | Title of sto_fault: the ink ran dry | ! limbo orchestrator for AGE | AGE",
+			"s-sto_fault":  "sto_fault | Title of sto_fault: the ink ran dry | ! limbo orchestrator | AGE",
 		},
 		listed + "?ended=1": {
-			"s-sto_crowd000": "sto_crowd000 | Verse sto_crowd000 | bench ● metre @ desk , ● rhyme @ desk , ● sense @ desk for AGE " + ten + " | AGE",
-			"s-sto_waits":    "sto_waits | Title of sto_waits | inking next for AGE aim :web | AGE",
-			"s-sto_told":     "sto_told | Title of sto_told | porch next answered for AGE | AGE",
-			"s-sto_gone":     "sto_gone | Gone | binned for AGE mood :wet | AGE",
+			"s-sto_crowd000": "sto_crowd000 | Verse sto_crowd000 | bench ● metre @ desk , ● rhyme @ desk , ● sense @ desk " + ten + " | AGE",
+			"s-sto_waits":    "sto_waits | Title of sto_waits | inking next aim :web | AGE",
+			"s-sto_told":     "sto_told | Title of sto_told | porch next answered | AGE",
+			"s-sto_gone":     "sto_gone | Gone | binned mood :wet | AGE",
 		},
 		home + "inbox": {"s-sto_90": "sto_90 | One gate less | unheard operator raised AGE ago | AGE"},
 		wanted:         {"s-sto_90": "sto_90 | One gate less | heard operator raised AGE ago | AGE"},
@@ -284,13 +284,13 @@ func TestUpdatedShowsTheLastEventAlsoWhenTheStoryDoesNotMove(t *testing.T) {
 			}
 		}
 		for _, path := range []string{home, listed, epics + "/epic-web"} {
-			says("after a new title", path, "s-sto_waits", "for 3h 5m", "5m 0s")
+			says("after a new title", path, "s-sto_waits", "inking next aim :web", "5m 0s")
 		}
-		says("without an event", epics+"/epic-web", "s-sto_other", "for 3h 5m", "3h 5m")
+		says("without an event", epics+"/epic-web", "s-sto_other", "porch backlog aim :web", "3h 5m")
 		says("after a new title of one story", epics, "epic-web", "0 done, 4 open", "5m 0s")
 		w.must(w.book.Take([]string{"sto_90"}, "sto_93", engine.Created{Title: "A lighter desk", Reason: "a good idea"}, patron))
 		time.Sleep(2 * time.Minute)
-		says("once a story took it up", listed+"?ended=1", "s-sto_90", "for 2m 0s", "2m 0s")
+		says("once a story took it up", listed+"?ended=1", "s-sto_90", "granted", "2m 0s")
 		says("once a story took it up", home+"inbox?ended=1", "s-sto_90", "raised 3h 7m ago", "2m 0s")
 		w.must(w.book.Move("sto_other", "binned", "", "no", patron))
 		time.Sleep(time.Minute)
@@ -298,7 +298,7 @@ func TestUpdatedShowsTheLastEventAlsoWhenTheStoryDoesNotMove(t *testing.T) {
 		_, err := w.book.Tag([]string{"sto_other"}, []string{"mood:wet"}, nil, "", keeper)
 		w.must(err)
 		time.Sleep(30 * time.Second)
-		says("after a new tag of a story that ended", listed+"?ended=1", "s-sto_other", "binned for 1m 30s", "30s")
+		says("after a new tag of a story that ended", listed+"?ended=1", "s-sto_other", "binned aim :web mood :wet", "30s")
 		says("after a new tag of a story that ended", epics, "epic-web", "0 done, 3 open", "8m 30s")
 
 		w = wished(t)
@@ -306,7 +306,7 @@ func TestUpdatedShowsTheLastEventAlsoWhenTheStoryDoesNotMove(t *testing.T) {
 		_, err = w.book.Tag([]string{"ask_3"}, []string{"mood:wet"}, nil, "", keeper)
 		w.must(err)
 		time.Sleep(5 * time.Minute)
-		says("after a new tag", listed, "s-ask_3", "for 3h 5m", "5m 0s")
+		says("after a new tag", listed, "s-ask_3", "heard backlog mood :wet", "5m 0s")
 		says("after a new tag", asked, "s-ask_3", "raised 3h 5m ago", "5m 0s")
 		says("without an event", asked, "s-ask_4", "raised 3h 5m ago", "3h 5m")
 		w.must(w.book.Move("ask_4", "spurned", "", "no", patron))

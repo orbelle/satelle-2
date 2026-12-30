@@ -1197,7 +1197,7 @@ queue that a person starts, a task that no machine has taken yet, an item at a p
 an item whose answer waits for the machine that is prime. What is on hold is not in it, nor what
 waits for somebody or has a message without an answer: that is under Actions. A trial that cannot go on is not in it either: its story says so. What a machine can take stands first, in the order in
 which it is taken. The rest follows, with what has waited longest first, so the first of a queue
-stands before the others of that queue. A row says for how long the item waits, and the page of the item for what, such as
+stands before the others of that queue. The page of the item says for what it waits, such as
 `waits for a machine: step code`. An item in Next is also in one of the views of the page Stories.
 
 The page Stories has a filter for each step, queue and state. Every open story and
@@ -1345,8 +1345,8 @@ The line under the title, and what Updated shows, by the kind of the row:
 | Action, blocker or limit | its kind, such as `do` or `blocker`, and who has it | since when it is asked or is there |
 | A silent machine under Actions | its trouble, and who mends it | since when it is silent |
 | An answered question | `answered`, and who answered | the answer |
-| A story or a task that runs or waits | its step, who has it, since when it is at that step, its tags | its last event in the ledger |
-| A story or a task that ended | the step at which it ended, since when, its tags | its last event in the ledger |
+| A story or a task that runs or waits | its step, who has it, its tags | its last event in the ledger |
+| A story or a task that ended | the step at which it ended, its tags | its last event in the ledger |
 | A request in the inbox or on Process | its status or step, who has it, since when it was raised, its tags | its last event in the ledger |
 | A request on "Your requests" | its step, `ended` when it has ended, when it was asked, what became of it | when it came to its step |
 | A queue | `waits` or `empty`, and for whom it waits | since when its first story waits |
@@ -1360,10 +1360,10 @@ The line under the title, and what Updated shows, by the kind of the row:
 | A run that ended | its result, when it began, the reason and the machine | when it ended |
 | A channel of Slack | nothing | a dash |
 
-After who has an item stands a word for what was sent about it, or `cleared`, and after its times in which part the search
+After who has an item stands a word for what was sent about it, or `cleared`, and after that in which part the search
 found a word, as in `found in: Why it waits`.
 
-A story that was given a tag or other words has a new Updated, and is as long at its step as before. The order of a list does
+A story that was given a tag or other words has a new Updated. The order of a list does
 not follow Updated.
 
 The step is a plain word without a frame, and one that says a fault keeps its mark and its colour. Each tag is a chip. In

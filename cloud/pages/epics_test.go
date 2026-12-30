@@ -242,7 +242,7 @@ func TestAnEpicOpensWithItsOpenStories(t *testing.T) {
 	address := ""
 	c.Run("location.pathname + location.search", &address)
 	w.equal("the open stories", inner(w.page(address)), ids[1:26]...)
-	w.has("a line", words(w.line(address, "s-sto_01")), "sto_01 Title of sto_01 idea backlog for ")
+	w.has("a line", words(w.line(address, "s-sto_01")), "sto_01 Title of sto_01 idea backlog aim :platform/vault ")
 	c.Click(".entries .cut a")
 	c.Wait(shows(5))
 	c.Click("#s-sto_27 .title")
