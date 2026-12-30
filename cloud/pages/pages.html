@@ -585,7 +585,8 @@
 <section class="panel"><p>{{.By}} asked this at {{template "time" .Made}}. It {{template "state" .}}.</p>
 {{if .Item}}<p><a href="{{$.Story .Item}}">{{$.Title .Item}}</a></p>{{end}}
 {{template "back" .}}</section>
-{{end}}{{template "bottom" .}}{{end}}
+{{if .Takes}}<p><a href="">Look again</a></p>
+{{end}}{{end}}{{template "bottom" .}}{{end}}
 
 {{define "cut"}}{{if or .Newer .Older}}<nav class="cut" aria-label="More">{{if .Newer}}<a href="{{.To .Newer}}">Newer</a>{{end}} {{if .Older}}<a href="{{.To .Older}}">Older</a>{{end}}</nav>{{end}}{{end}}
 
