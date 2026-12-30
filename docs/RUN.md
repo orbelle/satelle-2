@@ -844,7 +844,8 @@ whether it is alone, a person joined it or a script started it, and it has these
 
 - each program of [`tools.toml`](SUBSTRATE.md#toolstoml) without `secrets`, in its version;
 - each agent of `agents.toml`, by a short question. A machine that has roles, none of which has a step or gate that calls an
-  agent, has no such part, and no agent is asked there;
+  agent, has no such part, and no agent is asked there. In the same session an agent of a step with `commands`, and its
+  `fallback`, is asked to run one command, see below;
 - each repository of the factory: that it is there, and that its git remote takes a push, tried with `--dry-run`;
 - the script that `machine.check` names, where there is one: see
   [A check of the factory's own](SUBSTRATE.md#a-check-of-the-factorys-own).
@@ -866,6 +867,19 @@ result. It prints a line for each part, with `passed`, or `failed` and why. It e
 - **An agent** that is not signed in or not installed passes where its `fallback` answers, and one at its usage limit
   passes too. When the roles of a machine, or what they list, change so that one has work of an agent, the agents become a
   part of its check, and it gets no work of an agent before they were asked.
+- **A command is tried** for each agent of a step with `commands`, and for the `fallback` of such an agent. It is one that
+  Satelle brings, and no script of the factory. The session gets it by the same wrapper and with the same rules as a command
+  of a step, and Satelle sees by the command itself that it started, not by what the agent says. When it did not start and
+  the session gave no verdict that passed, the short question alone is asked in a second session, to tell an agent that
+  cannot run commands from one that does not work.
+- **An agent that cannot run the command** does not fail the check. The machine gets no step with `commands` for that agent:
+  the `fallback` of the agent does it there when it can run commands, else it goes to another machine, or waits when there
+  is none. All other work of the agent goes on there. `satelle machine check` says it in the line of the agent, and
+  `satelle status` lists `commands of agent NAME` under "machines lack", with what was seen. It is tried again after 15
+  minutes, or the time in `agents.NAME.check`, also while the agent does other work, and at once with
+  `satelle machine check`. Once the command ran, the agent gets such steps there again, without a restart. After a command
+  that ran it is tried again after 6 hours, or that same time. A machine that says nothing about commands, because it runs
+  an earlier release, gets such steps as before, and it all counts once the prime runs a release that has it.
 - **A result holds** for 6 hours for an agent, 10 minutes for a tool, a push and the script, and one minute for the rest.
   When it is older, the part is checked again and the work waits for that. Most are looked at again before, at half that
   time. A part that failed is looked at again after 15 minutes for an agent, and after at most one minute for the others.

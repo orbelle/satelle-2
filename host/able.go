@@ -120,6 +120,7 @@ func (f *Factory) noteLacks() error {
 	f.able.noting.Lock()
 	defer f.able.noting.Unlock()
 	lacks := f.able.offer(nil).Lacks
+	maps.Copy(lacks, f.commandLacksHere())
 	f.able.mu.Lock()
 	hub := f.able.hub
 	f.able.mu.Unlock()

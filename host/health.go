@@ -39,6 +39,8 @@ type lately struct {
 	Named    bool       `json:"named,omitempty"`
 	Head     cloud.Head `json:"head,omitzero"`
 	Answered bool       `json:"answered,omitempty"`
+
+	Ran *ranCommand `json:"ran,omitempty"`
 }
 
 func (f *Factory) results() (map[string]lately, error) {
@@ -86,21 +88,25 @@ func resultOf(name string, a Agent, r engine.Report, now time.Time) cloud.Agent 
 }
 
 func (f *Factory) heard(name string, a Agent, r engine.Report) error {
-	return f.keepResult(name, a, r, nil)
+	return f.keepResult(name, a, r, nil, nil)
 }
 
-func (f *Factory) keepResult(name string, a Agent, r engine.Report, asked *cloud.Head) error {
+func (f *Factory) keepResult(name string, a Agent, r engine.Report, asked *cloud.Head, ran *ranCommand) error {
 	f.kept.Lock()
 	defer f.kept.Unlock()
 	kept, err := f.results()
 	if err != nil {
 		return err
 	}
-	n := lately{Agent: resultOf(name, a, r, time.Now()), Named: r.Limit != nil && r.Limit.Named}
+	n := lately{Agent: resultOf(name, a, r, time.Now()), Named: r.Limit != nil && r.Limit.Named, Ran: ran}
+	was := kept[name]
 	if asked != nil {
 		n.Head, n.Answered = *asked, n.State == cloud.Working
-	} else if was := kept[name]; a.is(was.Agent) {
+	} else if a.is(was.Agent) {
 		n.Head, n.Answered = was.Head, was.Answered
+	}
+	if ran == nil && a.is(was.Agent) {
+		n.Ran = was.Ran
 	}
 	kept[name] = n
 	data, err := json.Marshal(kept)
@@ -241,12 +247,12 @@ func (w *watch) look(ctx context.Context) error {
 	}
 	for name, a := range agents {
 		if w.asking[name] || a.AtOnce != 0 && sessions(held, name)+w.f.talks.with(name) >= a.AtOnce ||
-			!w.isToAsk(name, a, kept[name]) {
+			!w.isToAsk(name, a, kept[name], agents) {
 			continue
 		}
 		w.asking[name] = true
 		w.all.Go(func() {
-			err := w.asks(ctx, name, a, c)
+			err := w.asks(ctx, name, a, c, agents)
 			w.mu.Lock()
 			defer w.mu.Unlock()
 			delete(w.asking, name)
@@ -258,18 +264,19 @@ func (w *watch) look(ctx context.Context) error {
 	return nil
 }
 
-func (w *watch) isToAsk(name string, a Agent, kept cloud.Agent) bool {
+func (w *watch) isToAsk(name string, a Agent, kept cloud.Agent, agents map[string]Agent) bool {
 	now := time.Now()
-	return w.f.due(name, a, kept, w.began, now) || w.f.wanted(name, a, kept, now) || w.f.probes(name, a, now)
+	return w.f.due(name, a, kept, w.began, now) || w.f.wanted(name, a, kept, now) || w.f.probes(name, a, now) ||
+		w.f.agentNow(name, a, kept, now).State != cloud.AtLimit && !w.f.limitedElsewhere(name, a, now) && w.f.triesCommand(name, a, agents, now)
 }
 
-func (w *watch) asks(ctx context.Context, name string, a Agent, c Config) error {
+func (w *watch) asks(ctx context.Context, name string, a Agent, c Config, agents map[string]Agent) error {
 	defer w.f.onlyAsker(name)()
 	kept, err := w.f.checked()
-	if err != nil || !w.isToAsk(name, a, kept[name]) {
+	if err != nil || !w.isToAsk(name, a, kept[name], agents) {
 		return err
 	}
-	r, err := w.f.question(ctx, name, a, c)
+	r, err := w.f.question(ctx, name, a, c, w.f.needsCommands(agents)[name])
 	if _, reached := w.f.limit(name, a); reached && r.Limit == nil && r.Verdict != engine.Passed && cloud.Replaced(r.Reason) {
 		w.f.able.fails(agentOf(name), fault(r))
 	}
@@ -282,7 +289,7 @@ func (f *Factory) onlyAsker(name string) (done func()) {
 	return found.(*sync.Mutex).Unlock
 }
 
-func (f *Factory) question(ctx context.Context, name string, a Agent, c Config) (engine.Report, error) {
+func (f *Factory) question(ctx context.Context, name string, a Agent, c Config, commands bool) (engine.Report, error) {
 	s := session{id: newUUID(), dir: f.Root, config: c, prompt: question}
 	for _, name := range slices.Sorted(maps.Keys(c.Repositories)) {
 		s.trusted = append(s.trusted, c.Repositories[name].Path)
@@ -291,18 +298,24 @@ func (f *Factory) question(ctx context.Context, name string, a Agent, c Config) 
 	var head cloud.Head
 	head.Sequence, head.Hash = f.Book.Head()
 	began := time.Now()
-	r := f.ask(ctx, a, s, nil)
+	var r engine.Report
+	var ran *ranCommand
+	if commands {
+		r, ran = f.asksWithCommand(ctx, a, s)
+	} else {
+		r = f.ask(ctx, a, s, nil)
+	}
 	if errors.Is(ctx.Err(), context.Canceled) || f.asked().After(began) {
 		return r, nil
 	}
-	err := f.keepResult(name, a, r, &head)
+	err := f.keepResult(name, a, r, &head, ran)
 	if _, reached := f.limit(name, a); reached {
 		f.share.hurry.Store(true)
 	}
 	return r, err
 }
 
-func (f *Factory) answers(ctx context.Context, name string, a Agent, c Config, since time.Time) error {
+func (f *Factory) answers(ctx context.Context, name string, a Agent, c Config, agents map[string]Agent, since time.Time) error {
 	defer f.onlyAsker(name)()
 	kept, err := f.checked()
 	if err != nil {
@@ -319,10 +332,11 @@ func (f *Factory) answers(ctx context.Context, name string, a Agent, c Config, s
 	case now.State == cloud.Unchecked || now.Checked.Before(since):
 	case now.State == cloud.Failing:
 		return errors.New(string(engine.Cannot) + ": " + now.Reason)
+	case f.triesCommand(name, a, agents, time.Now()):
 	default:
 		return nil
 	}
-	r, err := f.question(ctx, name, a, c)
+	r, err := f.question(ctx, name, a, c, f.needsCommands(agents)[name])
 	if r.Limit != nil {
 		return err
 	}

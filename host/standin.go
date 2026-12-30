@@ -13,12 +13,19 @@ import (
 
 func (f *Factory) doneBy(ctx context.Context, o offer, a engine.Action) (name, why string, is refusing) {
 	need := f.needOf(ctx, a.Item, a.Agent)
-	if fault := o.Lacks[need]; fault == "" || !cloud.Replaced(fault) {
-		return a.Agent, "", perhaps
+	away := cloud.Replaced(o.Lacks[need])
+	if !away {
+		if need = f.commandNeed(ctx, a); o.Lacks[need] == "" {
+			return a.Agent, "", perhaps
+		}
 	}
 	agent, err := f.agent(ctx, a.Item, a.Agent)
 	if err != nil || agent.Fallback == "" {
-		return a.Agent, "", perhaps
+		if away {
+			return a.Agent, "", perhaps
+		}
+		why, _ = o.hasNot([]string{need})
+		return "", why, wanting
 	}
 	other, err := f.agent(ctx, a.Item, agent.Fallback)
 	if err != nil {
@@ -28,7 +35,10 @@ func (f *Factory) doneBy(ctx context.Context, o offer, a engine.Action) (name, w
 	if a.OtherFamily && slices.Contains(a.Families, other.Family) {
 		return "", fmt.Sprintf("%s, and its fallback %s is of the family %s, which did the work", why, agent.Fallback, other.Family), wanting
 	}
-	if also, surely := o.hasNot([]string{f.needOf(ctx, a.Item, agent.Fallback)}); surely {
+	instead := a
+	instead.Agent = agent.Fallback
+	needs := append([]string{f.needOf(ctx, a.Item, agent.Fallback)}, o.missing([]string{f.commandNeed(ctx, instead)})...)
+	if also, surely := o.hasNot(needs); surely {
 		return "", why + ", and its fallback does not take over: " + also, wanting
 	} else if also != "" {
 		return "", why + ", and its fallback does not take over: " + also, perhaps
@@ -44,7 +54,15 @@ func (f *Factory) aloneOffer(ctx context.Context) (o offer, err error) {
 	if err != nil {
 		return o, err
 	}
-	o.Lacks = map[string]string{}
+	source, err := f.source()
+	if err != nil {
+		return o, err
+	}
+	here, err := f.agentsHere(ctx, source)
+	if err != nil {
+		return o, err
+	}
+	o.Lacks = f.commandLacks(here)
 	for _, a := range agents {
 		switch a.State {
 		case cloud.Working, cloud.AtLimit:
@@ -56,19 +74,22 @@ func (f *Factory) aloneOffer(ctx context.Context) (o offer, err error) {
 	return o, nil
 }
 
-func (f *Factory) doneAlone(ctx context.Context, a engine.Action) (name, why string) {
+func (f *Factory) doneAlone(ctx context.Context, a engine.Action) (name, why string, missing []string) {
 	if a.Agent == "" {
-		return "", ""
+		return "", "", nil
 	}
 	o, err := f.aloneOffer(ctx)
 	if err != nil {
-		return "", err.Error()
+		return "", err.Error(), nil
 	}
 	name, why, is := f.doneBy(ctx, o, a)
 	if is == wanting {
-		return a.Agent, ""
+		if missing = f.missingCommands(ctx, o, a); len(missing) != 0 {
+			return "", nobody + why, missing
+		}
+		return a.Agent, "", nil
 	}
-	return name, why
+	return name, why, nil
 }
 
 func (f *Factory) offerAt(ctx context.Context, worker string) (o offer, machine string, err error) {
@@ -95,6 +116,9 @@ func (f *Factory) authorAt(ctx context.Context, a engine.Action, worker string, 
 	}
 	name, why, is := f.doneBy(ctx, o, a)
 	if is == wanting && !f.role.many() {
+		if len(f.missingCommands(ctx, o, a)) != 0 {
+			return who, errors.New(nobody + why)
+		}
 		return who, nil
 	}
 	if why != "" {
@@ -108,7 +132,12 @@ func (f *Factory) authorAt(ctx context.Context, a engine.Action, worker string, 
 		return who, err
 	}
 	who.Agent, who.Model, who.Effort, who.Family = name, other.Model, other.Effort, other.Family
-	who.For, who.Reason = a.Agent, standsFor(a.Agent, machine, o.Lacks[f.needOf(ctx, a.Item, a.Agent)])
+	who.For = a.Agent
+	if fault := o.Lacks[f.needOf(ctx, a.Item, a.Agent)]; cloud.Replaced(fault) {
+		who.Reason = standsFor(a.Agent, machine, fault)
+	} else {
+		who.Reason = cannotRunOn(a.Agent, machine, o.Lacks[commandsOf(a.Agent)])
+	}
 	return who, nil
 }
 

@@ -927,9 +927,9 @@ func (f *Factory) seatOf(ctx context.Context, c Config, a engine.Action) (who, w
 			if why := f.passedOver(a, f.me()); why != "" {
 				return "", why, nil, nil
 			}
-			name, why := f.doneAlone(ctx, a)
+			name, why, missing := f.doneAlone(ctx, a)
 			if why != "" {
-				return "", why, nil, nil
+				return "", why, nil, missing
 			}
 			a.Agent = name
 			why, crowded := f.room(ctx, a)
@@ -1225,7 +1225,7 @@ func (f *Factory) missingAt(ctx context.Context, h cloud.Host, a engine.Action, 
 	if _, is, parts := withheld(o.Check); is == wanting {
 		return parts
 	}
-	return slices.DeleteFunc(o.missing(f.needsAt(ctx, h, a, target)), isWord)
+	return append(slices.DeleteFunc(o.missing(f.needsAt(ctx, h, a, target)), isWord), f.missingCommands(ctx, o, a)...)
 }
 
 func crowdedOr(why string, full bool) (string, refusing) {

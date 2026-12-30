@@ -255,7 +255,7 @@ func TestAnAgentIsCheckedAgainWhenAskedFor(t *testing.T) {
 	must(t, writeFile(w.runtime(askedFile), time.Now().Add(time.Hour).Format(time.RFC3339Nano)))
 	c, err := w.Config(t.Context())
 	must(t, err)
-	_, err = w.question(t.Context(), "coder", coder, c)
+	_, err = w.question(t.Context(), "coder", coder, c, true)
 	must(t, err)
 	if n := w.keptOf("coder"); !n.Checked.Equal(second.Checked) {
 		t.Errorf("a question that began before the file is kept: %+v", n)
@@ -302,4 +302,47 @@ func TestALimitOfThisMachineAnswersAndOneOfTheLedgerDoesNot(t *testing.T) {
 	if again := w.keptOf("coder"); !again.Checked.Equal(n.Checked) {
 		t.Error("it is asked twice for one file")
 	}
+}
+
+func TestAnAgentThatCouldNotRunACommandIsTriedAgainWhileItDoesOtherWork(t *testing.T) {
+	w := newTrial(t)
+	w.apply()
+	coder, err := w.agent(t.Context(), "", "coder")
+	must(t, err)
+	unrun := filepath.Join(os.Getenv("STAGE"), "unrun")
+	write(t, filepath.Join(unrun, coder.Model), "")
+	defer os.RemoveAll(unrun)
+	began := time.Now()
+	is := func(when string, lacks bool) {
+		t.Helper()
+		must(t, w.learn(t.Context()))
+		w.round(began)
+		must(t, w.noteLacks())
+		kept, err := w.results()
+		must(t, err)
+		if found := slices.ContainsFunc(w.lacking(), func(l cloud.Lack) bool { return l.What == commandsOf("coder") }); found != lacks || kept["coder"].State != cloud.Working {
+			t.Errorf("%s the agent is %+v, and this machine lacks %v", when, kept["coder"], w.lacking())
+		}
+	}
+	reviews := func(after time.Duration) {
+		t.Helper()
+		kept, err := w.results()
+		must(t, err)
+		kept["coder"].Ran.At = kept["coder"].Ran.At.Add(-after)
+		data, err := json.Marshal(kept)
+		must(t, err)
+		must(t, writeFile(w.runtime(checksFile), string(data)))
+		must(t, w.heard("coder", coder, engine.Report{Verdict: engine.Passed}))
+	}
+	is("at first", true)
+	must(t, os.RemoveAll(unrun))
+	reviews(14 * time.Minute)
+	is("before its time", true)
+	reviews(time.Minute)
+	is("once it is mended", false)
+	write(t, filepath.Join(unrun, coder.Model), "")
+	reviews(5 * time.Hour)
+	is("before a good result is old", false)
+	reviews(time.Hour)
+	is("once a good result is old", true)
 }

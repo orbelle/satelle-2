@@ -810,7 +810,7 @@ func (f *Factory) obstacle(ctx context.Context, a engine.Action) (why string, fu
 	if why := cmp.Or(f.lacksRole(a, cloud.Host{This: true}, true), f.secretHolds(c, a), f.leavesTo(a, cloud.Host{This: true})); why != "" {
 		return why, false
 	}
-	name, why := f.doneAlone(ctx, a)
+	name, why, _ := f.doneAlone(ctx, a)
 	if why != "" {
 		return why, false
 	}
