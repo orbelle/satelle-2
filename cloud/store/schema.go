@@ -869,8 +869,7 @@ END $$;
 `}, {Lowest: 2, Rights: sectionRights, Tables: `
 ALTER TABLE cloud.live_items ADD COLUMN tale jsonb, ADD COLUMN visited text[], ADD COLUMN stood timestamptz, ADD COLUMN checked timestamptz, ADD COLUMN breached boolean, ADD COLUMN talks boolean;
 ALTER TABLE cloud.live ADD COLUMN added bigint;
-CREATE INDEX ON cloud.live_items (factory, written_by);
-CREATE INDEX ON cloud.live_items (factory) WHERE tale IS NULL;
+CREATE INDEX ON cloud.live_items (factory) WHERE written_by < 45;
 CREATE INDEX ON cloud.live_items (factory, stood);
 CREATE INDEX ON cloud.live_items (factory, checked) WHERE checked IS NOT NULL;
 CREATE INDEX ON cloud.live_items (factory) WHERE talks AND ended;

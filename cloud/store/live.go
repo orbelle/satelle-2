@@ -482,13 +482,17 @@ func putsChange(factory int64, c engine.LiveChange, events []ledger.Event, halte
 				people = append(people, name)
 			}
 		}
+		tale, by := taleOf(it), len(Schema)
+		if tale == nil {
+			by = taleSince - 1
+		}
 		if it.Words != nil {
 			words := text(*it.Words)
 			it.Words = &words
 		}
 		b.Queue(putsItem, append([]any{factory, it.ID, it.Place, it.Raised.At, it.Open, it.Asks, it.Ended, it.Finished(), number(it.Closed), text(it.Step), it.Entered, text(it.Workflow), text(it.Version), text(it.Category), texts(it.Tags), text(it.Title),
 			text(it.Repository), text(it.Task), text(it.Revision.ID), number(it.Revised), int64(it.Text), instant(it.First), !it.IsTask() && it.Trial == nil, it.IsTask(), text(schedule), text(alert), texts(people), it.Run.Nothing(),
-			text(strings.ToLower(Source(it.Item))), it.Lands, texts(it.Homes), texts(it.Contributors()), it.State, int64(c.Sequence), len(Schema), stopped, fault, stopper, it.Words}, taleColumns(taleOf(it), it.Item)...)...)
+			text(strings.ToLower(Source(it.Item))), it.Lands, texts(it.Homes), texts(it.Contributors()), it.State, int64(c.Sequence), by, stopped, fault, stopper, it.Words}, taleColumns(tale, it.Item)...)...)
 	}
 	for _, r := range c.Revisions {
 		b.Queue(putsRevision, factory, r.Item, int64(r.Event), text(r.ID), text(r.Base), text(r.Change), texts(r.Paths))
