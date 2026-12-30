@@ -953,6 +953,10 @@ session, and the item stays at its step meanwhile. When that also ends so, the g
 program refused what the reader asked to do, or at the limit of the account, is not asked again in this way. The ledger
 holds both tries, and the result of the first says `Again`.
 
+Of the reply of an agent, at a step or a gate, the next step gets the reason. Text that the agent wrote beside its
+answer is not given on. The reason of a failed one therefore holds each finding in full, with the file and the line
+where it has one. Satelle says this to each agent where it asks for the verdict.
+
 ### Gates before the push
 
 Satelle pushes the commit of a step to the git remote, and the `gates` of the step are judged after that. A gate in
