@@ -679,6 +679,7 @@ func unreadWorld(t *testing.T) (w *world, trouble uint64) {
 	w.create("sto_1", engine.Created{Title: "Ode"})
 	trouble, err := w.book.Raise(engine.Raising{Kind: engine.KindBlocker, Item: "sto_1", Wrong: "The shop is closed", Mends: "another shop"}, 0, keeper)
 	w.must(err)
+	w.create("sto_2", engine.Created{Title: "Elegy"})
 	w.lengthens()
 	return w, trouble
 }
