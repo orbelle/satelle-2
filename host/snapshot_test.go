@@ -1,6 +1,7 @@
 package host
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -242,6 +243,29 @@ func TestAChangeIsRecordedAndTheStateKeptAgainWhenTheKeptOneCannotBeUsed(t *test
 			t.Errorf("when %s, the next change reads the whole ledger", c.when)
 		}
 		must(t, next.Close())
+	}
+}
+
+func TestAChangeThatIsEndedBeforeItIsRecordedRecordsNothing(t *testing.T) {
+	t.Parallel()
+	w := newKept(t)
+	before, err := w.store.last()
+	must(t, err)
+	ctx, end := context.WithCancel(t.Context())
+	f, err := Record(w.Root, &Opener{Form: "mine", Ends: ctx})
+	must(t, err)
+	end()
+	by := ann
+	by.Roles = []string{engine.Orchestrator}
+	if _, err := f.Book.Tag([]string{"sto_over"}, []string{"late"}, nil, "", by); !errors.Is(err, ErrEnded) {
+		t.Errorf("the change says %v", err)
+	}
+	must(t, f.Close())
+	if last, err := w.store.last(); err != nil || last != before {
+		t.Errorf("the ledger had %d events, and has %d: %v", before, last, err)
+	}
+	if head, err := w.keptAt(); err == nil {
+		t.Errorf("a state is kept after it was ended: %+v", head)
 	}
 }
 

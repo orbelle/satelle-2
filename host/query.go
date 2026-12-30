@@ -39,6 +39,7 @@ func (b *bounded) Read(after uint64) ([]ledger.Event, error) {
 }
 
 type inquiry struct {
+	ctx     context.Context
 	f       *Factory
 	by      *Opener
 	store   *bounded
@@ -56,7 +57,7 @@ type inquiry struct {
 
 func Query(ctx context.Context, root string, by *Opener, question *query.Question, goes Going, tell func([]byte) error) error {
 	if !question.NeedsState() && !goes.Follow && goes.Wait == nil {
-		return fromLedger(root, question, tell)
+		return fromLedger(ctx, root, question, tell)
 	}
 	began := time.Now()
 	f, err := Read(root, by)
@@ -87,7 +88,7 @@ func Query(ctx context.Context, root string, by *Opener, question *query.Questio
 		}
 		defer l.Close()
 	}
-	q := &inquiry{f: f, by: by, store: &bounded{Store: f.store}, rights: rights{f: f}, rules: rules, ruled: ruled, telling: question.Tell(), tell: tell}
+	q := &inquiry{ctx: ctx, f: f, by: by, store: &bounded{Store: f.store}, rights: rights{f: f}, rules: rules, ruled: ruled, telling: question.Tell(), tell: tell}
 	if err := q.meets(); err != nil {
 		return err
 	}
@@ -103,6 +104,9 @@ func Query(ctx context.Context, root string, by *Opener, question *query.Questio
 		end = began.Add(*goes.Wait)
 	}
 	if err := q.begins(question.After, goes.Wait != nil); err != nil {
+		return err
+	}
+	if err := Ended(ctx); err != nil && !q.told {
 		return err
 	}
 	for rang := true; ; {
@@ -141,13 +145,13 @@ func withoutState(root string) (f *Factory, last ledger.Event, applied engine.Ap
 	return f, last, applied, err
 }
 
-func fromLedger(root string, question *query.Question, tell func([]byte) error) error {
+func fromLedger(ctx context.Context, root string, question *query.Question, tell func([]byte) error) error {
 	f, last, applied, err := withoutState(root)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
-	q := &inquiry{f: f, store: &bounded{Store: f.store, to: last.Sequence}, rights: rights{f: f}, telling: question.Tell(), tell: tell}
+	q := &inquiry{ctx: ctx, f: f, store: &bounded{Store: f.store, to: last.Sequence}, rights: rights{f: f}, telling: question.Tell(), tell: tell}
 	if err := q.meets(); err != nil {
 		return err
 	}
@@ -365,6 +369,9 @@ func (q *inquiry) events(span ledger.Span, each func(ledger.Event) bool) error {
 }
 
 func (q *inquiry) says(line query.Line) error {
+	if err := Ended(q.ctx); err != nil && (!q.told || line.Anew) {
+		return err
+	}
 	text, err := line.JSON()
 	if err != nil {
 		return err
