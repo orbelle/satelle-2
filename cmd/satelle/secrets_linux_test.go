@@ -19,6 +19,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+const neverBegan = "the program that peek starts did not begin within 30 seconds"
+
 const peek = `reads() {
 	case $2 in
 	mem) { ! head -c 1 <&3 > /dev/null; } 3< "/proc/$1/mem" ;;
@@ -30,7 +32,17 @@ looks() {
 		if reads "$2" "$what"; then echo "$1 $what read"; else echo "$1 $what closed"; fi
 	done
 }
-sleep 5 &
+sleep 60 &
+tries=0
+until test "$(tr '\0' ' ' < "/proc/$!/cmdline")" = "sleep 60 "; do
+	tries=$((tries + 1))
+	if test $tries = 300; then
+		echo "` + neverBegan + `"
+		kill $!
+		exit
+	fi
+	sleep 0.1
+done
 looks own $!
 kill $!
 while test $# != 0; do
@@ -45,11 +57,21 @@ func (w *world) peeks() string {
 	return path
 }
 
+func (w *world) peeked() string {
+	w.t.Helper()
+	said := w.read("peeked")
+	if strings.Contains(said, neverBegan) {
+		w.t.Fatal(neverBegan)
+	}
+	return said
+}
+
 func (w *world) looksMore(of ...string) {
 	w.t.Helper()
 	seen := func() (n []int) {
+		said := w.peeked()
 		for _, name := range append(of, "own") {
-			n = append(n, strings.Count(w.read("peeked"), name+" environ "))
+			n = append(n, strings.Count(said, name+" environ "))
 		}
 		return n
 	}
@@ -68,7 +90,7 @@ func (w *world) nothingWasRead(open ...string) {
 	w.t.Helper()
 	open = append(open, "own")
 	seen := map[string]bool{}
-	for line := range strings.Lines(w.read("peeked")) {
+	for line := range strings.Lines(w.peeked()) {
 		line = strings.TrimSpace(line)
 		name, _, _ := strings.Cut(line, " ")
 		if !seen[line] && !slices.Contains(open, name) && strings.HasSuffix(line, " read") {
