@@ -561,16 +561,16 @@ func filled(t *testing.T) *world {
 
 func TestTheOverviewShowsWhatStatusPrintsAC1(t *testing.T) {
 	w := filled(t)
-	w.shows(home, "Scriptorium", "sto_2 inking scribe @ desk Sonnet of dust", "Actions 3")
+	w.shows(home, "Scriptorium", "sto_2 Sonnet of dust inking ● scribe @ desk for ", "Actions 3")
 	w.shows(home+"machines", "Atelier 2 0 3")
-	w.shows(home+"start/idea", "sto_5 idea backlog Untouched haiku")
+	w.shows(home+"start/idea", "sto_5 Untouched haiku idea backlog for ")
 	w.has("what sto_5 waits for", w.openedAt(home+"start/idea", "s-sto_5"), "Why it waits gate worthy has no result that stands for this revision")
-	w.shows(filter("queues/monday"), "queue monday holds 1 and waits to be started by person", "sto_4 shelf next Ballad")
+	w.shows(filter("queues/monday"), "queue monday holds 1 and waits to be started by person", "sto_4 Ballad shelf next for ")
 	w.has("what sto_4 waits for", w.openedAt(filter("queues/monday"), "s-sto_4"), "Why it waits waits in queue monday")
 	w.shows(home+"needs",
-		"sto_1 inking operator Ode to rain: patron is asked to pass it",
-		"sto_3 ! limbo orchestrator Lost limerick: the ink ran dry",
-		"Queue waits operator queue monday holds 1 and waits to be started by person")
+		"sto_1 Ode to rain: patron is asked to pass it inking operator for ",
+		"sto_3 Lost limerick: the ink ran dry ! limbo orchestrator for ",
+		"Queue queue monday holds 1 and waits to be started by person waits operator")
 	w.shows("/f/", "Scriptorium no machine last event", "Actions 2")
 	w.shows(listed+"/sto_3", "Last move the ink ran dry")
 	w.hides(listed+"/sto_3", "Needs a person")
@@ -907,13 +907,13 @@ func TestAC1TheStoryPageNamesTheMachine(t *testing.T) {
 		w.startsAt(id, "host 7", c.name, engine.Actor{Name: "satelle", Kind: ledger.KindSatelle, Place: c.place})
 		events := w.source.events["fac_1"]
 		page := fmt.Sprintf("/f/fac_1/stories/%s?event=%d", id, events[len(events)-1].Sequence)
-		if body := w.page(page); !strings.Contains(words(body), "Runs now gate worthy: weigh Checks 0 of 1 passed, worthy waits for the command weigh Next waits for gate worthy Who worthy @ m7 Machine attic, since") || !strings.Contains(body, "<dt>Machine</dt><dd>attic</dd>") || strings.Contains(body, "<dt>Host</dt>") {
+		if body := w.page(page); !strings.Contains(words(body), "Runs now gate worthy: weigh Checks 0 of 1 passed, worthy waits for the command weigh Next waits for gate worthy Who ● worthy @ m7 Machine attic, since") || !strings.Contains(body, "<dt>Machine</dt><dd>attic</dd>") || strings.Contains(body, "<dt>Host</dt>") {
 			t.Errorf("AC1: the page of %s says\n%s", id, body)
 		}
 		w.source.hosts = both
-		w.shows(page, "Who worthy @ m7 Machine attic (machine 7), since", "Machine attic (machine 7) Hash")
+		w.shows(page, "Who ● worthy @ m7 Machine attic (machine 7), since", "Machine attic (machine 7) Hash")
 		w.source.hosts = nil
-		w.shows(page, "Who worthy @ "+c.was+" Machine "+c.was+", since", "Machine "+c.gone+" Hash")
+		w.shows(page, "Who ● worthy @ "+c.was+" Machine "+c.was+", since", "Machine "+c.gone+" Hash")
 	}
 }
 
@@ -989,7 +989,7 @@ func TestAC3TheStoryPageShowsWhoWorksAndWhere(t *testing.T) {
 	a := w.next("sto_1")
 	w.must(w.book.Do(a, machine, "host 4"))
 	path := "/f/fac_1/stories/sto_1"
-	if said := atWork(w.page(path)); !strings.HasPrefix(said, "Runs now step inking") || !strings.Contains(said, "Who scribe @ m4 Machine ann-nut, since") {
+	if said := atWork(w.page(path)); !strings.HasPrefix(said, "Runs now step inking") || !strings.Contains(said, "Who ● scribe @ m4 Machine ann-nut, since") {
 		t.Errorf("AC3: the page of a story that is worked on says %q", said)
 	}
 	w.finish(a, engine.Passed, "", machine)
@@ -997,7 +997,7 @@ func TestAC3TheStoryPageShowsWhoWorksAndWhere(t *testing.T) {
 		w.must(w.book.Do(w.next("sto_1"), machine, place))
 	}
 	said := atWork(w.page(path))
-	for _, want := range []string{"Runs now gate critic; gate rhyme", "Who grumbler @ m4 , rhyme @ m7", "Machine ann-nut, since", "Machine ann-attic, since"} {
+	for _, want := range []string{"Runs now gate critic; gate rhyme", "Who ● grumbler @ m4 , ● rhyme @ m7", "Machine ann-nut, since", "Machine ann-attic, since"} {
 		if !strings.Contains(said, want) {
 			t.Errorf("AC3: with two at work the page does not say %q: %q", want, said)
 		}

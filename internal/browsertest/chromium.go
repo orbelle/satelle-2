@@ -63,7 +63,7 @@ const Unreadable = `(() => {
 const settled = `(document.readyState === 'complete' && (window.settled ||= !document.querySelector('[autofocus]') ||
 	document.activeElement !== document.body || Boolean(document.querySelector(':target'))))`
 
-func program() (string, error) {
+func Program() (string, error) {
 	if named := os.Getenv("SATELLE_TEST_BROWSER"); named != "" {
 		return exec.LookPath(named)
 	}
@@ -83,7 +83,7 @@ func NewChromium(t testing.TB, switches ...string) *Chromium {
 			t.Fatalf("this test needs a Chromium: %v. Install one, or set SATELLE_TEST_BROWSER to its program", err)
 		}
 	}
-	path, err := program()
+	path, err := Program()
 	must(err)
 	home, err := os.MkdirTemp("", "chromium")
 	must(err)

@@ -144,7 +144,7 @@ func TestACopiedIDSaysSoForAMomentWithoutMovingItsRow(t *testing.T) {
 	w := filled(t)
 	w.asks("sto_6", errand)
 	d := w.copier(home)
-	const boxes = `JSON.stringify([...document.querySelectorAll('tr.row, tr.row td, tr.row td *')].filter(e => !e.closest('time')).map(e => e.getBoundingClientRect()).map(r => [r.x, r.y + scrollY, r.width, r.height]))`
+	const boxes = `JSON.stringify([...document.querySelectorAll('tr.row, tr.row td, tr.row td *')].filter(e => !e.closest('time, .under > div')).map(e => e.getBoundingClientRect()).map(r => [r.x, r.y + scrollY, r.width, r.height]))`
 	for path, keys := range map[string][2]string{listed: {"s-sto_5", "s-sto_2"}, needs: {"s-sto_6", "s-sto_3"}} {
 		d.open(path)
 		first, second := "#"+keys[0]+" .id [data-id]", "#"+keys[1]+" .id [data-id]"

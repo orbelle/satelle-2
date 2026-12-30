@@ -523,6 +523,8 @@ func (f *folder) ruled(e ledger.Event) error {
 		return with(e, func(v appliedEvent) { f.applied.puts(v) })
 	case strings.HasPrefix(e.Operation, "member."):
 		return f.member(e)
+	case e.Operation == OpRunningTaken || e.Operation == OpRunningSet:
+		return f.running(e)
 	}
 	return nil
 }

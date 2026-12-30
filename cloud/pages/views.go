@@ -40,6 +40,8 @@ type placed struct {
 	holds  int
 	told   bool
 
+	last time.Time
+
 	answer  *cloud.Act
 	trouble *trouble
 	silent  *query.Issue
@@ -539,6 +541,7 @@ func health(k *kept, _ *http.Request) (string, any, bool) {
 
 type place struct {
 	Label  string
+	Title  string
 	Href   string
 	Number string
 	Counts []count
@@ -565,7 +568,11 @@ func (p page) Views() []section {
 		here = c.here()
 	}
 	add := func(all []place, label, at, number string) []place {
-		return append(all, place{Label: label, Href: p.Base + at, Number: number, Active: p.Base+at == here})
+		one := place{Label: label, Href: p.Base + at, Number: number, Active: p.Base+at == here}
+		if at == atProcess {
+			one.Title = headings["process"].title
+		}
+		return append(all, one)
 	}
 	if !p.Sees() {
 		var own []place
@@ -624,6 +631,7 @@ func (p page) Views() []section {
 	var repositories []place
 	for _, r := range m.Repositories {
 		repositories = of(repositories, r.Name, inRepository(r.Name), fmt.Sprint(r.Count))
+		repositories[len(repositories)-1].Title = storiesOf(r.Name)
 	}
 	return append(all, section{Name: "Repos", Places: repositories})
 }
@@ -655,7 +663,6 @@ func (p page) Called(it *engine.Item) *action {
 }
 
 func (p page) entries(t table, all []placed) table {
-	t.lists()
 	var named []uint64
 	for _, e := range all {
 		if e.answer == nil {
@@ -667,18 +674,14 @@ func (p page) entries(t table, all []placed) table {
 	}
 	p.kept.fetch(named)
 	for _, e := range all {
-		if e.trouble != nil || e.silent != nil {
+		switch {
+		case e.trouble != nil || e.silent != nil:
 			t.Rows = append(t.Rows, p.held(e))
-			continue
-		}
-		if e.answer != nil {
+		case e.answer != nil:
 			t.Rows = append(t.Rows, p.given(e))
-			continue
+		default:
+			t.Rows = append(t.Rows, p.itemRow(e))
 		}
-		r := p.row(e.key(), p.kept.viewAt(e), p.headline(e))
-		r.Key = rowKey(e)
-		r.Cells = p.closed(e, r.Cells[0])
-		t.Rows = append(t.Rows, r)
 	}
 	return t
 }
@@ -691,9 +694,8 @@ func (p page) given(e placed) row {
 		s.Chose = s.Asks + ": " + s.Answer
 	}
 	chose := strings.TrimPrefix(strings.TrimPrefix(s.Chose, s.Asks), ": ")
-	r := p.row(e.key(), p.kept.viewAt(e), p.questioned(e.it, s.For, s.Asks)+": "+chose)
-	r.Quiet = true
-	r.Cells = inPlaces(cell{ID: fmt.Sprint(s.For)}, plain(chip{Text: says}), cell{Names: [][]chip{{{Look: "name", Text: s.By}}}}, r.Cells[0], p.age(s.Made))
+	r := p.row(cell{ID: fmt.Sprint(s.For)}, e.key(), p.kept.viewAt(e), p.questioned(e.it, s.For, s.Asks)+": "+chose)
+	r.Quiet, r.Stands, r.Updated = true, stands(plain(chip{Text: says}), [][]chip{{{Look: "name", Text: s.By}}}), p.age(s.Made)
 	return r
 }
 
@@ -733,6 +735,7 @@ func (p page) workers(e placed) (all [][]chip) {
 		if l.Agent != "" {
 			who = p.called(ofAssignee, l.Agent, l.Agent)
 		}
+		who.Works = true
 		all = append(all, []chip{who, p.called(ofMachine, p.On(l.Where), p.kept.short(l.Where))})
 	}
 	return all
@@ -754,15 +757,18 @@ func (p page) awaited(e placed) [][]chip {
 	}
 	switch runs := p.workers(e); {
 	case turn == engine.Operator:
-		return append(who, named(operator))
-	case !e.listed() && len(runs) != 0:
+		if who = append(who, named(operator)); p.numbered(e) != nil {
+			return who
+		}
+		return append(who, runs...)
+	case p.numbered(e) == nil && len(runs) != 0:
 		return append(who, runs...)
 	case len(who) != 0:
 		return who
 	case e.listed():
 		return [][]chip{named(engine.StandsNext)}
-	case e.it != nil && e.it.Ended:
-		return [][]chip{named(e.it.Step)}
+	case e.it != nil && e.it.Ended || e.stands == "" || e.stands == none:
+		return nil
 	}
 	return [][]chip{named(e.stands)}
 }
@@ -890,23 +896,7 @@ func (p page) name(e placed) string {
 	if e.it == nil {
 		return e.queue
 	}
-	return cmp.Or(e.it.Title, e.it.ID)
-}
-
-func (p page) closed(e placed, title cell) []cell {
-	var id, state cell
-	title.Found = p.foundIn(e)
-	if it := e.it; it != nil {
-		id, state = cell{ID: it.ID}, plain(p.stopped(it, p.label(it, ofStep, it.Step)))
-	} else {
-		id, state = cell{Href: p.link(p.kept.viewAt(e)), Text: "Queue"}, queued(e.carries())
-	}
-	if e.listed() {
-		if call := p.kept.first(e.it); call != nil && (call == e.it.Call || call.Judges() || call.Station != "" && !engine.Faulted(p.applied, p.state, e.it.ID)) {
-			id.ID, state = fmt.Sprint(call.ID), plain(chip{Text: call.Kind})
-		}
-	}
-	return inPlaces(id, state, cell{Names: p.awaited(e), Cue: p.cue(e)}, title, p.age(p.kept.stood(e)))
+	return nameOf(e.it)
 }
 
 func (p page) Standing(it *engine.Item) (fields []field) {

@@ -550,8 +550,7 @@ func (h *Pages) show(k *kept, f Factory, factories []Factory, template string, b
 	}
 	body, err = render(template, p)
 	if l, ok := content.(*list); ok && err == nil && len(body) > limit {
-		l.Short = true
-		body, err = render(template, p)
+		body, err = l.shortened(func() ([]byte, error) { return render(template, p) })
 	}
 	if template == "asking" {
 		err = cmp.Or(err, k.reader.err)

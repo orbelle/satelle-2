@@ -171,16 +171,8 @@ func inbox(k *kept, r *http.Request) (string, any, bool) {
 func (p page) Requests(g requests) table {
 	t := p.table("inbox", "")
 	t.Name = g.Label
-	t.lists()
 	for _, it := range g.holds {
-		r := p.row(it.ID, cloud.StoryAt(it.ID), cmp.Or(it.Title, it.ID))
-		r.Key = "s-" + it.ID
-		e, listed := p.kept.placed[it.ID]
-		if !listed {
-			e = placed{it: it}
-		}
-		r.Cells = inPlaces(cell{ID: it.ID}, plain(chip{Text: g.Label}), cell{Names: p.awaited(e)}, r.Cells[0], p.age(it.Raised.At))
-		t.Rows = append(t.Rows, r)
+		t.Rows = append(t.Rows, p.requestRow(it, chip{Text: g.Label}, ""))
 	}
 	return t
 }

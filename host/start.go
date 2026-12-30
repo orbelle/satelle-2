@@ -30,6 +30,7 @@ type Start struct {
 	From   string
 	Root   string
 	Type   string
+	Tags   []string
 	CanRun []string
 
 	MaxStories int
@@ -44,6 +45,7 @@ type begun struct {
 	Tools        map[string]string
 	Repositories map[string]string
 	Type         string   `json:",omitempty"`
+	Tags         []string `json:",omitempty"`
 	MaxStories   int      `json:",omitempty"`
 	CanRun       []string `json:",omitempty"`
 }
@@ -216,7 +218,7 @@ func (s Start) equip(ctx context.Context, tell func(string)) error {
 	if err := os.Setenv("PATH", filepath.Join(at, "bin")+string(os.PathListSeparator)+os.Getenv("PATH")); err != nil {
 		return err
 	}
-	b := begun{Tools: map[string]string{}, Repositories: map[string]string{}, Type: s.Type, MaxStories: s.MaxStories, CanRun: s.CanRun}
+	b := begun{Tools: map[string]string{}, Repositories: map[string]string{}, Type: s.Type, Tags: s.Tags, MaxStories: s.MaxStories, CanRun: s.CanRun}
 	for name := range c.Repositories {
 		b.Repositories[name] = "it was not brought yet"
 	}

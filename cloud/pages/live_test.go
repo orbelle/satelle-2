@@ -142,6 +142,19 @@ func TestAPageOfTheListTakesAsManyStatementsHoweverManyStoriesThereAre(t *testin
 		}
 	}
 	t.Logf("%v", took)
+	const before = 20
+	w := laid(t, crowding)
+	w.crowds(0, 100)
+	w.create("sto_bare", engine.Created{Title: "Bare", Category: "single"})
+	for query, rows := range map[string]int{"category=joint": 100, "category=single": 1} {
+		if n := w.statements(listed + "?" + query); n != before {
+			t.Errorf("the list with %q takes %d statements, and took %d", query, n, before)
+		}
+		body := w.page(listed + "?" + query)
+		if all := entriesOf(body); len(all) != rows || strings.Contains(body, "shown in short") {
+			t.Errorf("the list with %q has %d rows, and not %d in full", query, len(all), rows)
+		}
+	}
 }
 
 func (w *world) empties() {
@@ -432,7 +445,7 @@ func TestAnAIClientIsAnsweredFromTheLiveRowsAsTheListIs(t *testing.T) {
 	if a, err = w.answers().Releases(t.Context(), "fac_1", 1, 1, 1); err != nil || !strings.Contains(a.Behind, "no ink") || !strings.Contains(a.Behind, "blot") {
 		t.Errorf("an answer from both says that it is behind so: %q %v", a.Behind, err)
 	}
-	for _, statement := range []string{"SELECT v, count(*)", "SELECT count(*), count(*) FILTER", "SELECT v, n, id FROM"} {
+	for _, statement := range []string{"SELECT v, count(*)", "SELECT count(*), count(*) FILTER", "SELECT v, n, id,"} {
 		w.source.held.items.refuses = statement
 		if a, err := asks(); err == nil {
 			t.Errorf("without what %q reads the answer is %+v", statement, a)

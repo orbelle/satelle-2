@@ -194,7 +194,7 @@ func TestAStepThatAsksStillSaysThatAFaultStoppedTheWork(t *testing.T) {
 	w.create("sto_1", engine.Created{Title: "Ode"})
 	w.toLimbo("sto_1")
 	for _, path := range []string{home, needs, listed} {
-		w.has("the closed row on "+path, words(w.line(path, "s-sto_1")), "sto_1 ! limbo operator ")
+		w.has("the closed row on "+path, words(w.line(path, "s-sto_1")), "sto_1 the ink ran dry (Ode) ! limbo operator ")
 	}
 	w.equal("the buttons of a story that a fault stopped", buttonsOf(w.viewed(needs, "s-sto_1")), "Dry it", "Burn it")
 }

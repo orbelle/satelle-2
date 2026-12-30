@@ -180,7 +180,7 @@ func TestAnAnsweredItemIsNotOfferedForAnAnswerOnActiveWhileTheActWaits(t *testin
 		t.Errorf("another person sees the answered item as %s", words(others))
 	}
 	w.refuse(reply, "the shop is closed")
-	if closed, _ := offers("after the refusal", "s-sto_6", true); !strings.Contains(closed, " refused Which ink (Title of sto_6)") {
+	if closed, _ := offers("after the refusal", "s-sto_6", true); !strings.Contains(closed, "Which ink (Title of sto_6) decide operator refused") {
 		t.Errorf("after the refusal the row is %q", closed)
 	}
 }
@@ -562,7 +562,7 @@ func TestAnAnswerHasNoLineOnActiveUnlessItDoesNotCount(t *testing.T) {
 	}
 }
 
-func TestARowSaysUnderWhoThatItsAnswerWaitsOrWasRefused(t *testing.T) {
+func TestARowSaysAfterWhoThatItsAnswerWaitsOrWasRefused(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	w.source.beat(working(7, "attic"))
@@ -574,11 +574,11 @@ func TestARowSaysUnderWhoThatItsAnswerWaitsOrWasRefused(t *testing.T) {
 		for _, person := range viewers {
 			for _, path := range []string{atNow, needs, listed} {
 				rows := rowsOf(w.as(person, path))
-				if got := words(between(rows["s-sto_1"], `<small class="cue">`, "</small>")); got != cue || !strings.HasSuffix(whoIn(rows["s-sto_1"]), cue) {
-					t.Errorf("%s the row on %s says %q to %s, and not %q", when, path, whoIn(rows["s-sto_1"]), person, cue)
+				if got := cueIn(rows["s-sto_1"]); got != cue {
+					t.Errorf("%s the row on %s says %q to %s, and not %q", when, path, got, person, cue)
 				}
 				if other := rows["s-sto_2"]; other == "" || strings.Contains(other, `class="cue"`) {
-					t.Errorf("%s the row on %s that nobody answered says %q to %s", when, path, whoIn(other), person)
+					t.Errorf("%s the row on %s that nobody answered says %q to %s", when, path, cueIn(other), person)
 				}
 			}
 		}
@@ -608,7 +608,7 @@ func TestARowOnActiveSaysToTheSenderAloneThatTheirActWaits(t *testing.T) {
 		t.Helper()
 		rows := rowsOf(w.get(home, "Person", person, "Cookie", "satelle-sent="+named).Body.String())
 		for key, cue := range want {
-			if got := words(between(rows[key], `<small class="cue">`, "</small>")); rows[key] == "" || got != cue {
+			if got := cueIn(rows[key]); rows[key] == "" || got != cue {
 				t.Errorf("%s the row %s says %q to %s, and not %q: %s", when, key, got, person, cue, rows[key])
 			}
 		}

@@ -234,6 +234,7 @@ func (b *Book) judge(by Actor, may func() (string, error), build func() ([]entry
 		return nil, err
 	}
 	events, at := []ledger.Event{b.f.head}, b.now().UTC().Format(time.RFC3339Nano)
+	ended := map[uint64]bool{}
 	for i, n := range all {
 		evidence, err := json.Marshal(n.payload)
 		if err == nil && role != "" {
@@ -247,6 +248,9 @@ func (b *Book) judge(by Actor, may func() (string, error), build func() ([]entry
 		}
 		if err == nil && len(orchestrates) != 0 {
 			evidence, err = withField(evidence, orchestratesField, orchestrates[i])
+		}
+		if tags := b.f.tagsOfEnded(n, ended); err == nil && len(tags) != 0 {
+			evidence, err = withField(evidence, "MachineTags", tags)
 		}
 		if err != nil {
 			return nil, err
@@ -803,26 +807,26 @@ func (b *Book) begin(a Action, by Actor, worker string, author Author) error {
 }
 
 func (b *Book) begins(a Action, by Actor, worker string, author Author, done bool) error {
-	return b.record(by, RightChange, func() (entry, error) {
+	return b.recordAll(by, RightChange, func() ([]entry, error) {
 		if a.Kind != KindOffer && by.Kind != ledger.KindSatelle {
-			return entry{}, refuse("only Satelle carries out what is due, and %s is not Satelle", by.Name)
+			return nil, refuse("only Satelle carries out what is due, and %s is not Satelle", by.Name)
 		}
 		if a.Kind == KindTask || a.Kind == KindOffer {
-			return b.start(a, by, false)
+			return one(func() (entry, error) { return b.start(a, by, false) })()
 		}
 		v, err := b.view(a.Item)
 		if err != nil {
-			return entry{}, err
+			return nil, err
 		}
 		if !slices.ContainsFunc(v.item(v.it), func(due Action) bool { return reflect.DeepEqual(due, a) }) {
-			return entry{}, refuse("%s for %s is no longer due: it has moved on since", a.Kind, a.Item)
+			return nil, refuse("%s for %s is no longer due: it has moved on since", a.Kind, a.Item)
 		}
 		op := map[Kind]string{KindMove: OpMoved, KindSkip: OpSkipped, KindStand: OpStood, KindStay: OpStayed, KindDecline: OpDeclined, KindGoOn: OpUnpaused, KindEnd: OpEnded, KindAdopt: OpAdopted}[a.Kind]
 		n := a
 		n.Revision.Paths = nil
 		switch {
 		case a.Kind == KindExpire:
-			return entry{OpFinished, a.Item, a.Step, a.Answer(Cannot, a.Reason)}, nil
+			return []entry{{OpFinished, a.Item, a.Step, a.Answer(Cannot, a.Reason)}}, nil
 		case a.begins():
 			op = OpStarted
 			n.Passes = v.passesOver(a)
@@ -835,7 +839,7 @@ func (b *Book) begins(a Action, by Actor, worker string, author Author, done boo
 			n.For = author.For
 			n.Reason = cmp.Or(author.Reason, a.Reason)
 			if a.Kind != KindPerson {
-				n.Worker, n.Machine, n.Overdue = worker, author.Machine, author.Overdue
+				n.Worker, n.Machine, n.MachineTags, n.Overdue = worker, author.Machine, author.MachineTags, author.Overdue
 			} else {
 				unlike := ""
 				if a.Last != nil {
@@ -848,9 +852,13 @@ func (b *Book) begins(a Action, by Actor, worker string, author Author, done boo
 				}
 			}
 		case op == "":
-			return entry{}, refuse("there is nothing to record for %s", a.Kind)
+			return nil, refuse("there is nothing to record for %s", a.Kind)
 		}
-		return entry{op, a.Item, a.Step, n}, nil
+		due := entry{op, a.Item, a.Step, n}
+		if op == OpMoved && v.it.Paused != nil {
+			return []entry{{OpUnpaused, a.Item, a.Step, v.base("", a.Reason)}, due}, nil
+		}
+		return []entry{due}, nil
 	})
 }
 

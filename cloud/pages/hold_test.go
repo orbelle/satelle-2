@@ -57,9 +57,9 @@ func TestActionsHoldsWhatWaitsForAPersonOrTheOrchestratorAndNotWhatIsOnHold(t *t
 	w.must(w.book.Do(w.next("sto_4"), machine, ""))
 	w.toPatron("sto_1")
 
-	const heads = " ID State Who Title Age "
-	w.shows(needs, "Actions 3"+heads+"sto_1 inking operator Ode: patron is asked to pass it", "sto_2 ! limbo orchestrator Elegy: the ink ran dry", "Queue waits orchestrator queue monday holds 1 and waits to be started by orchestrator")
-	w.shows(hold, "On hold 1"+heads+"sto_3 idea on hold Haiku")
+	const heads = " ID Title Updated "
+	w.shows(needs, "Actions 3"+heads+"sto_1 Ode: patron is asked to pass it inking operator for ", "sto_2 Elegy: the ink ran dry ! limbo orchestrator for ", "Queue queue monday holds 1 and waits to be started by orchestrator waits orchestrator")
+	w.shows(hold, "On hold 1"+heads+"sto_3 Haiku idea on hold for ")
 	w.has("why it is on hold", w.openedAt(hold, "s-sto_3"), "Why it waits on hold until it is taken off: no paper")
 	w.shows("/f/", "Actions 1")
 	w.same("AC2: ann", w.offersOpened(needs, "ann"), "Reason Yes No", "Start monday")
@@ -109,16 +109,16 @@ func TestAReviewedActionStandsUnderActionsWithWhomItWaitsFor(t *testing.T) {
 	for _, a := range reviews {
 		w.finish(a, engine.Failed, "there is ink", machine)
 	}
-	w.shows(needs, "Actions 2", "orchestrator Ode: waits for the orchestrator, action", "Buy ink for sto_1", "orchestrator Elegy: waits for the orchestrator, action", "Buy ink for sto_2")
+	w.shows(needs, "Actions 2", "Ode: waits for the orchestrator, action", "Buy ink for sto_1", "Elegy: waits for the orchestrator, action", "Buy ink for sto_2", "tray orchestrator for ")
 	for _, id := range []string{"sto_1", "sto_2"} {
 		w.must(w.book.Release(ids[id], "it is another ink", keeper))
 	}
-	w.shows(needs, "Actions 2", "do operator Buy ink for sto_1 (Ode)", "sto_2 tray orchestrator Elegy: waits for room, action", "Buy ink for sto_2: "+engine.NoRoom)
+	w.shows(needs, "Actions 2", "Buy ink for sto_1 (Ode) do operator", "sto_2 Elegy: waits for room, action", "Buy ink for sto_2: "+engine.NoRoom)
 	w.shows("/f/", "Actions 1")
 	set.Actions.AtOnce = nil
 	_, err := w.book.Apply(set, patron)
 	w.must(err)
-	w.shows(needs, "Actions 2", "do operator Buy ink for sto_1 (Ode)", "do operator Buy ink for sto_2 (Elegy)")
+	w.shows(needs, "Actions 2", "Buy ink for sto_1 (Ode) do operator", "Buy ink for sto_2 (Elegy) do operator")
 	w.shows("/f/", "Actions 2")
 }
 
@@ -171,7 +171,7 @@ func TestAC4TheListSaysWhatEachWaitsForAndSinceWhen(t *testing.T) {
 		w.shows(home+"hold?open="+id, "Why it waits on hold until "+ends, "Next is on hold until "+ends)
 		w.shows(listed+"/"+id, "Now Why it waits on hold until "+ends)
 	}
-	if page := w.page(home + "hold"); len(regexp.MustCompile(`<time (data-ago )?datetime="`+day).FindAllString(page, -1)) != 3 {
+	if page := w.page(home + "hold"); len(regexp.MustCompile(`<time (data-ago )?datetime="`+day).FindAllString(page, -1)) != 6 {
 		t.Errorf("AC4: the view does not say since when all are on hold:\n%s", page)
 	}
 	w.must(w.book.Move("sto_3", "binned", "", "no", patron))
@@ -220,10 +220,10 @@ func TestTheQuestionOfAGateNamesTheOrchestratorUntilItIsPassedOn(t *testing.T) {
 			t.Errorf("%s Actions in the menu is in amber: %t\n%s", when, !want, entry)
 		}
 	}
-	w.equal("before it is passed on", []string{w.ageless("before it is passed on", w.line(needs, "s-sto_1"))}, fmt.Sprintf("%d decide orchestrator Does Ode please?", question))
+	w.equal("before it is passed on", []string{w.ageless("before it is passed on", w.line(needs, "s-sto_1"))}, fmt.Sprintf("%d Does Ode please? decide orchestrator", question))
 	w.has("before it is passed on", w.openedAt(needs, "s-sto_1"), "who :orchestrator")
 	coloured("before it is passed on", false)
 	w.must(w.book.Release(question, "yes It scans well.", keeper))
-	w.equal("once it is passed on", []string{w.ageless("once it is passed on", w.line(needs, "s-sto_1"))}, fmt.Sprintf("%d decide operator Does Ode please?", question))
+	w.equal("once it is passed on", []string{w.ageless("once it is passed on", w.line(needs, "s-sto_1"))}, fmt.Sprintf("%d Does Ode please? decide operator", question))
 	coloured("once it is passed on", true)
 }

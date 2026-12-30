@@ -32,8 +32,23 @@ with what the file says where that differs, and changes none. What was set is ke
 | `max_stories` | How many stories a machine takes at once: a whole number of at least 1, or `-1`, which leaves it to the load of the machine. For one machine also `0`: it takes nothing new, see below. It is never more than the number in `machines.toml`, nor than `parallel.limit` where that is set. An item that only waits for a person or for an answer from outside takes no place, nor does the work of a step or gate with `no_place`. A free place goes first to a story in the order of `satelle order`, then to an urgent one, then to a task that carries items, then to an item that has left the step at which it waits, then to a new one, and within each to the one that holds the most others back, when `depends.passes` is set. See "Which item is next" and "How many items a machine takes". | the number in `machines.toml`, then what the machine said when it joined, and else `-1` |
 | `machine_type` | By which limits the load of a machine is judged: `dedicated` for a machine that only processes stories, or `balanced` for one that is used for other things too. See "How many items a machine takes". | what `machines.toml` says, then what the machine said when it joined, and else `balanced` |
 | `parallel.limit` | The hard limit of the factory: how many items it works on at once at most, over all its machines, at least 1. See "How many stories a factory runs". | none: with the table `parallel` the places of the machines make the number, and without it each machine goes by its own |
+| `machine_tags` | The tags of one machine: one or more with commas between them, each one word without white space or a comma, such as `machine:container,size:small`. They tell kinds of machine apart, see below. | what the machine said when it joined, and else none |
 
-- Each can be set for the factory. `max_stories` and `machine_type` can be set for one machine
+A worker that is started with `SATELLE_MACHINE_TAGS=machine:container,size:small` says these tags when it joins. An empty
+text gives none, and anything that is no tag ends the start. The running setting goes before them. See "A worker in a
+container" in RUN.md.
+
+- **Satelle attaches no meaning to a tag.** Which work a machine is given does not depend on it.
+  - `machine_tags` is set for one machine, and refused without `--machine`. `machines.toml` has no key for it.
+  - It holds until it is taken back or set anew, also after an apply that changes `machines.toml`.
+  - `satelle status` names the tags, and the page Machines shows each as a chip with its text.
+  - In `satelle query` the part `machines` has them in the field `tags`. The part `events` has the field `machine_tags`:
+    at the start and the end of a run, the tags that its machine had when the run started. `where` on either finds the
+    rows that have a tag.
+  - Releases up to 2.3.397 do not know them. The first one that does is the first whose `satelle query --parts` lists
+    `tags` in the part `machines`. A prime of an earlier release records no tags with a run, so update every machine that
+    can lead first.
+- Each but `machine_tags` can be set for the factory. `max_stories` and `machine_type` can be set for one machine
   too, by its short or its full name, and that goes before. So the order is: the machine, the factory, and then the last column.
 - A change holds on every machine within a minute. Work that runs is not stopped by it: a machine that has more than it
   may take gets nothing new until it has less.
@@ -2448,11 +2463,20 @@ A story is looked at while its work at that step has not begun, or while it stay
 story is one that `waiting` counts. The look comes after all other work, one story at a time, and the one that has waited
 longest for it is first. A story that is due starts no work before its look.
 
+A story on hold is looked at too, when it is due by the same time or number, as long as its work at that step has not
+begun. One that is on hold at another step, or whose work there has begun, is not. That includes one that stays there
+until it changes.
+
 The gate judges against the branch of the repository as it is then, and not against the story's own branch. It is told
 which stories finished since the last look, which wait beside this one, and which wait for it. It gives one of the
 answers in `look.to`, a reason, and the IDs of the stories that made it so. An answer that keeps the story where it is
 changes nothing else. A look that could not be done, or that gave another answer, keeps the story too, and says why.
-`satelle status` shows the age and the last look of each waiting story, and the page of a story shows the whole of it.
+`satelle status` shows the age and the last look of each waiting story, also of one on hold, and the page of a story
+shows the whole of it.
+
+An answer that keeps a story on hold leaves the hold with its reason, its time and the story it waits for, and starts no
+work. An answer that leads to another step ends the hold and moves the story there. The ledger has the reason of the look
+at both.
 
 In a workflow with `look`, a story that others wait for is not cancelled in silence. While a story waits for this one by
 the tag of `depends` and has not begun, no answer and no move brings this one to an end outside `met_by` unless the
@@ -2553,6 +2577,21 @@ minute, and once the secret has been read the machine gets such work again: nobo
 `satelle status` names the machine and the secret. The same holds at a look for the answer of a gate with `ask`: the
 gate stays open, and the question is not asked again. A step or gate that names a secret which its repository may not
 use does not wait: it goes to `stuck`.
+
+**From whom a secret is kept.** On Linux, where
+[the machine allows it](MACHINES.md#what-keeps-a-secret-from-an-agent), the environment and the memory of a process that
+holds a secret are closed to others, although all run as the same user:
+
+- **An agent**, with all that it starts, can read those of no process that it did not start itself. So it is kept from
+  `satelle serve`, from `satelle worker` before it, from the script of a secret, and from each step or gate that is given one.
+- **The script of a step or gate that names no secret** is kept from `satelle serve` and `satelle worker` only. It still sees
+  the other processes of its user, for example to end what a test left.
+- **A script that runs at the same time as one with a secret is not kept from that one**, nor from a program that
+  `satelle serve` starts itself, such as git, which gets its environment. Give no step or gate a script that you would not
+  trust with every secret that is used on the same machine.
+
+An agent that can reach something else that starts programs for it, such as docker, is not held by this. Neither are files:
+what the user has on the disk, as a sign-in at a provider, an agent can read as far as its own rules let it.
 
 The commands an agent runs also find `SATELLE_SESSION`, the session they are in.
 
