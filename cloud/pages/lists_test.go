@@ -258,7 +258,7 @@ func TestTheLineUnderTheTitleSaysForEachKindWhatBelongsToIt(t *testing.T) {
 	}
 
 	own := wished(t)
-	_, err := own.book.Tag([]string{"ask_3"}, []string{"mood:wet"}, nil, keeper)
+	_, err := own.book.Tag([]string{"ask_3"}, []string{"mood:wet"}, nil, "", keeper)
 	own.must(err)
 	own.equal("a request in the inbox", []string{inPlaces(own.line(asked, "s-ask_3"))}, "ask_3 | One more verse | unheard backlog raised AGE ago mood :wet | AGE")
 	own.source.rights, own.source.person = []string{"follow"}, "ann"
@@ -295,7 +295,7 @@ func TestUpdatedShowsTheLastEventAlsoWhenTheStoryDoesNotMove(t *testing.T) {
 		w.must(w.book.Move("sto_other", "binned", "", "no", patron))
 		time.Sleep(time.Minute)
 		says("once another story of it ended", epics, "epic-web", "0 done, 3 open", "8m 0s")
-		_, err := w.book.Tag([]string{"sto_other"}, []string{"mood:wet"}, nil, keeper)
+		_, err := w.book.Tag([]string{"sto_other"}, []string{"mood:wet"}, nil, "", keeper)
 		w.must(err)
 		time.Sleep(30 * time.Second)
 		says("after a new tag of a story that ended", listed+"?ended=1", "s-sto_other", "binned for 1m 30s", "30s")
@@ -303,7 +303,7 @@ func TestUpdatedShowsTheLastEventAlsoWhenTheStoryDoesNotMove(t *testing.T) {
 
 		w = wished(t)
 		time.Sleep(3 * time.Hour)
-		_, err = w.book.Tag([]string{"ask_3"}, []string{"mood:wet"}, nil, keeper)
+		_, err = w.book.Tag([]string{"ask_3"}, []string{"mood:wet"}, nil, "", keeper)
 		w.must(err)
 		time.Sleep(5 * time.Minute)
 		says("after a new tag", listed, "s-ask_3", "for 3h 5m", "5m 0s")

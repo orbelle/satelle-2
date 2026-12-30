@@ -41,7 +41,7 @@ func (p page) since(before string, at time.Time, after string) cell {
 	return c
 }
 
-func (p page) tagging(it *engine.Item) (all []cell) {
+func (p page) tagging(it *engine.Item) (all []chip) {
 	for _, tag := range it.Tags {
 		if tag == "" {
 			continue
@@ -52,7 +52,7 @@ func (p page) tagging(it *engine.Item) (all []cell) {
 		} else if c.Href = p.search(ofTag, tag); it.Ended {
 			c.Href += "&ended=1"
 		}
-		all = append(all, cell{Chips: []chip{c}})
+		all = append(all, c)
 	}
 	return all
 }
@@ -83,7 +83,7 @@ func (p page) itemRow(e placed) row {
 	}
 	r.Under = append(r.Under, p.since("for ", it.Entered, ""))
 	r.finding(p.foundIn(e))
-	r.Under = append(r.Under, p.tagging(it)...)
+	r.Tags = p.tagging(it)
 	r.Updated = p.age(p.kept.lastOf(e))
 	return r
 }
@@ -127,7 +127,7 @@ func (p page) requestRow(it *engine.Item, state chip, cue string) row {
 	r := p.row(cell{ID: it.ID}, it.ID, cloud.StoryAt(it.ID), nameOf(it))
 	r.Key, r.Stands = "s-"+it.ID, stands(plain(state), p.awaited(e))
 	r.cues(cue)
-	r.Under = append(append(r.Under, p.since("raised ", it.Raised.At, " ago")), p.tagging(it)...)
+	r.Under, r.Tags = append(r.Under, p.since("raised ", it.Raised.At, " ago")), p.tagging(it)
 	r.Updated = p.age(p.kept.lastOf(e))
 	return r
 }

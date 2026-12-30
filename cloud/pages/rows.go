@@ -48,6 +48,7 @@ type row struct {
 	Title   cell
 	Stands  []cell
 	Under   []cell
+	Tags    []chip
 	Updated cell
 	Cells   []cell
 	Quiet   bool

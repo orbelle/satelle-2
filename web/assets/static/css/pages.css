@@ -232,6 +232,7 @@ details .write { margin-top: var(--space-3); }
 .under:has(:focus-visible) > div { position: relative; z-index: 1; background: var(--bg); }
 .rows .row .under :is(.badge, .chip) { vertical-align: top; }
 .rows .row .under .chip { margin-top: 2px; }
+.under > div > .chip { align-self: start; height: auto; }
 .rows .row:hover .under .chip:not([class*="kv-"]) { color: color-mix(in srgb, var(--kv) 50%, var(--ink)); }
 .rows .row .under .badge { height: 20px; line-height: 18px; }
 .standing { display: flex; gap: 8px; min-width: 0; }

@@ -76,7 +76,7 @@
 
 {{define "rows"}}{{if .Rows}}<div class="table-scroll" tabindex="0" role="region" aria-label="{{.Name}}"><table class="rows listed">
 <colgroup><col class="ids"><col><col class="ages"></colgroup><thead><tr><th scope="col">ID</th><th scope="col">Title</th><th scope="col">Updated</th></tr></thead>
-{{range .Rows}}<tbody id="of-{{.Key}}"{{if .Quiet}} class="quiet"{{end}}><tr class="row" id="{{.Key}}"><td class="id">{{template "cell" .ID}}</td><td class="says">{{template "titled" .Title}}{{if or .Stands .Under}}<div class="under"><div>{{with .Stands}}<span class="standing">{{range .}}{{template "under" .}} {{end}}</span> {{end}}{{range .Under}}{{template "under" .}} {{end}}</div></div>{{end}}</td>
+{{range .Rows}}<tbody id="of-{{.Key}}"{{if .Quiet}} class="quiet"{{end}}><tr class="row" id="{{.Key}}"><td class="id">{{template "cell" .ID}}</td><td class="says">{{template "titled" .Title}}{{if or .Stands .Under}}<div class="under"><div>{{with .Stands}}<span class="standing">{{range .}}{{template "under" .}} {{end}}</span> {{end}}{{range .Under}}{{template "under" .}} {{end}}{{range .Tags}}{{template "chip" .}} {{end}}</div></div>{{end}}</td>
 <td class="updated">{{template "cell" .Updated}}</td></tr>
 </tbody>
 {{end}}</table></div>

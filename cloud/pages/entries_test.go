@@ -789,7 +789,7 @@ func TestALabelAMachineAndAnAgentOpenTheSearch(t *testing.T) {
 	of := stocked(t)
 	of.create("sto_other", engine.Created{Title: "Other", Tags: []string{"aim:web"}})
 	wishes := wished(t)
-	_, err := wishes.book.Tag([]string{"ask_3"}, []string{"aim:web", "long"}, nil, keeper)
+	_, err := wishes.book.Tag([]string{"ask_3"}, []string{"aim:web", "long"}, nil, "", keeper)
 	wishes.must(err)
 	for _, s := range []struct {
 		w         *world
