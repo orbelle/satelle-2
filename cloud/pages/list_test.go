@@ -366,17 +366,24 @@ func TestTheLabelOfAStepIsTheSameWhateverItsPlaceAndVersion(t *testing.T) {
 		}
 	})
 	body := w.page(listed + "?ended=1")
-	hues := map[string]int{"idea": 6, "inking": 1, "binned": 1}
+	colours := map[string]string{}
 	for id, step := range map[string]string{"sto_early": "idea", "sto_late": "idea", "sto_2": "inking", "sto_5": "idea", "sto_1": "binned"} {
-		if row, word := w.rowOf(body, id), fmt.Sprintf(`<button class="word at-step step-%d" name="step" value="%s" form="finds">%[2]s</button>`, hues[step], step); !strings.Contains(row, word) {
-			t.Errorf("%s lacks %s: %s", id, word, row)
+		row := w.rowOf(body, id)
+		word := regexp.MustCompile(`<button class="word at-step (step-\d+)" name="step" value="` + step + `" form="finds">` + step + `</button>`).FindStringSubmatch(row)
+		if word == nil {
+			t.Errorf("%s lacks the word %s: %s", id, step, row)
+			continue
 		}
+		if was := colours[step]; was != "" && was != word[1] {
+			t.Errorf("%s has %s for %s, and another item has %s", id, word[1], step, was)
+		}
+		colours[step] = word[1]
 	}
 }
 
 func TestEveryListGivesAStepTheSameColour(t *testing.T) {
 	t.Parallel()
-	aStep := regexp.MustCompile(`(?s)<(?:span|a|button) class="(?:word|chip) at-step( step-\d)?[^"]*"[^>]*>(.*?)</(?:span|a|button)>`)
+	aStep := regexp.MustCompile(`(?s)<(?:span|a|button) class="(?:word|chip) at-step( step-\d+)?[^"]*"[^>]*>(.*?)</(?:span|a|button)>`)
 	colours, first := map[string]string{}, map[string]string{}
 	sees := func(what, body string, want ...string) {
 		t.Helper()
@@ -403,19 +410,26 @@ func TestEveryListGivesAStepTheSameColour(t *testing.T) {
 	w.apply(func(set *engine.Set) {
 		ruled(set)
 		set.Epics = &engine.Epics{Tag: "epic"}
+		set.Depends = engine.Depends{Tag: "after", MetBy: []string{"printed"}}
 	})
 	w.create("sto_new", engine.Created{Title: "New", Tags: []string{"epic:night"}})
 	w.create("sto_ink", engine.Created{Title: "Ink", Tags: []string{"epic:night"}})
 	w.toInking("sto_ink")
 	w.start("sto_ink")
+	w.create("sto_later", engine.Created{Title: "Later", Tags: []string{"after:sto_new", "after:sto_ink"}})
 	w.wishes("sto_wish", "A softer pen", "", "cy")
 	sees("the list of stories", row(w, listed, "sto_new")+row(w, listed, "sto_ink")+row(w, listed, "sto_wish"), "idea", "inking", "heard")
 	sees("Active", row(w, home, "sto_ink"), "inking")
 	sees("the view of an epic", w.page(epics+"/epic-night"), "idea", "inking")
+	sees("what an item waits for", fieldsOf(w.unfoldedAt(listed, "sto_later"))["Next"], "idea", "inking")
 	sees("the requests about the process", row(w, wanted, "sto_wish"), "heard")
 	w.source.rights, w.source.person = []string{engine.RightFollow}, "cy"
 	sees("Your requests", row(w, home, "sto_wish"), "heard")
 	sees("the view of one's own request", between(w.page(listed+"/sto_wish"), `<p class="meta">sto_wish`, "</p>"), "heard")
+
+	w = wished(t)
+	w.toInking("sto_song")
+	sees("the stories of a request of the inbox", fieldsOf(w.unfoldedAt(asked, "ask_1"))["Stories"], "idea", "inking")
 
 	w = newWorld(t)
 	for i := range 101 {

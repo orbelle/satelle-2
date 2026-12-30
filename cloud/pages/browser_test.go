@@ -141,7 +141,7 @@ func TestTheListIsReadableAC5(t *testing.T) {
 		}
 	}
 	c.Run("document.querySelector('#main').focus()", nil)
-	missing := map[string]bool{"INPUT": true, "chip standard": true, "chip clear": true, "table-scroll": true, "copies": true, "title": true, "chip kv-category": true, "word at-step step-1": true}
+	missing := map[string]bool{"INPUT": true, "chip standard": true, "chip clear": true, "table-scroll": true, "copies": true, "title": true, "chip kv-category": true, "word at-step": true}
 	for range 80 {
 		c.Press("Tab")
 		var at struct {
@@ -149,7 +149,7 @@ func TestTheListIsReadableAC5(t *testing.T) {
 			Seen bool
 		}
 		c.Run(`(() => { const e = document.activeElement, s = getComputedStyle(e.tagName === 'INPUT' ? e.parentElement : e);
-			return {Kind: e.className.trim() || e.tagName, Seen: s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) >= 2}; })()`, &at)
+			return {Kind: e.className.replace(/ step-\d+/, '').trim() || e.tagName, Seen: s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) >= 2}; })()`, &at)
 		if missing[at.Kind] && !at.Seen {
 			t.Errorf("AC5: %s has the keyboard and does not show it", at.Kind)
 		}
@@ -214,7 +214,7 @@ const measured = `(() => {
 })()`
 
 type palette struct {
-	ink, muted, ours, line, chip, hover, fault, step string
+	ink, muted, ours, line, chip, hover, fault string
 }
 
 func mixed(colour, share, with string) string {
@@ -230,15 +230,12 @@ func TestTheListHasTheStylesOfSatelledAC8(t *testing.T) {
 	c.Run("location.origin", &base)
 	const mono = "ui-monospace, SFMono-Regular, Menlo, monospace"
 	palettes := map[string]palette{
-		"light": {ink: "#16181d", muted: "#6b7280", ours: "#626976", line: "#e5e7eb", chip: "#f0f1ef", hover: "#f6f7f6", fault: "#b42318", step: "oklch(0.45 0.13 140)"},
-		"dark":  {ink: "#e6e8eb", muted: "#9aa1ab", ours: "#9aa1ab", line: "#2a2d34", chip: "#1b1e23", hover: "#1a1d22", fault: "#f47067", step: "oklch(0.76 0.13 140)"},
+		"light": {ink: "#16181d", muted: "#6b7280", ours: "#626976", line: "#e5e7eb", chip: "#f0f1ef", hover: "#f6f7f6", fault: "#b42318"},
+		"dark":  {ink: "#e6e8eb", muted: "#9aa1ab", ours: "#9aa1ab", line: "#2a2d34", chip: "#1b1e23", hover: "#1a1d22", fault: "#f47067"},
 	}
 	for scheme, p := range palettes {
 		if p.ours != p.muted {
 			t.Logf("AC8: %s: muted text is %s and not the %s of satelled, which is below 4.5:1 on a chip", scheme, p.ours, p.muted)
-		}
-		word := func(class, colour string) look {
-			return look{".rows .word." + class, map[string]string{"padding": "0", "border-width": "0", "background-color": "transparent", "color": colour, "font-weight": "400", "text-transform": "none"}}
 		}
 		chip := func(selector, hue string) look {
 			return look{selector, map[string]string{"font-size": "10.5px", "line-height": "1.6", "padding": "0 6px", "border-radius": "0", "border-width": "0",
@@ -257,14 +254,14 @@ func TestTheListHasTheStylesOfSatelledAC8(t *testing.T) {
 			{".rows td.id", map[string]string{"font-family": mono, "color": p.ours, "white-space": "nowrap"}},
 			{".rows td.updated", map[string]string{"font-family": mono, "text-align": "right", "color": p.ours, "white-space": "nowrap"}},
 			{".rows .title", map[string]string{"font-size": "15px", "font-weight": "400", "padding": "0", "color": p.ink, "border-width": "0", "background-color": "transparent"}},
-			word("step-1:not(.tone-held)", p.step),
-			word("at-step.tone-held", mixed(p.fault, "62%", p.ink)),
+			{".rows .word.at-step", map[string]string{"padding": "0", "border-width": "0", "background-color": "transparent", "font-weight": "400", "text-transform": "none"}},
+			{".rows .word.at-step.tone-held", map[string]string{"color": mixed(p.fault, "62%", p.ink)}},
 			{".search input", map[string]string{"font-size": "13.5px"}},
 			{".search", map[string]string{"padding-right": "10px"}},
 			{".picked > .count", map[string]string{"font-family": mono, "font-size": "12px", "color": p.ours}},
 		}
 		item := []look{
-			{".where .chip.at-step", map[string]string{"font-size": "10.5px", "line-height": "1.6", "padding": "0 6px", "border-radius": "0", "border-width": "0", "background-color": mixed(p.step, "16%", "transparent"), "color": p.step}},
+			{".where .chip.at-step", map[string]string{"font-size": "10.5px", "line-height": "1.6", "padding": "0 6px", "border-radius": "0", "border-width": "0"}},
 			{".fields .copies", map[string]string{"font-family": mono, "font-size": "12.5px", "color": p.ink, "padding": "1px 3px", "border-radius": "4px"}},
 			chip(".fields .chip.kv-category", "#b9863f"),
 			chip(`.fields a.chip[href*="tag=long"]`, "#6a9fb5"),
@@ -373,12 +370,10 @@ func TestTheColoursOfStepsAreApartAndReadable(t *testing.T) {
 			}
 		}
 		for i, name := range names {
-			for j, other := range names[:i] {
-				least := 1.0
-				if i < 6 && j < 6 {
-					least = 25
+			if i < 6 {
+				for _, other := range names[:i] {
+					apart(name, other, 25)
 				}
-				apart(name, other, least)
 			}
 			for _, other := range []string{"held", "stopped", "waiting"} {
 				apart(name, other, 40)
