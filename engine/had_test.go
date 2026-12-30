@@ -19,7 +19,7 @@ func (w *world) results(reports map[Kind]*Report) *atomic.Int32 {
 			return nil, Action{}, false
 		}
 		took.Add(1)
-		return r, Action{Worker: "host 7", Session: "of host 7", Family: "far", Agent: "coder", Model: "m"}, false
+		return r, Action{Worker: "host 7", Session: "of host 7", Family: "far", Agent: "coder", Model: "m", MachineTags: []string{"of:then"}}, false
 	}
 	return &took
 }
@@ -37,6 +37,7 @@ func TestAC3AResultThatIsThereIsTakenBeforeAnAuthorOrAPlaceIsAsked(t *testing.T)
 		w.results(map[Kind]*Report{KindAgent: {Verdict: Passed, Session: "of host 7", Family: "far", Now: &now, From: "one"},
 			KindAsk: {Verdict: Passed, Now: &now, From: "two"}, KindCheck: {Verdict: Passed, Reason: "they agree", Now: &now, From: "three"}})
 		w.loop.Revisions = fixed{&now}
+		w.loop.Tags = func(string) []string { return []string{"of:now"} }
 		w.settle()
 		it := w.item("sto_1")
 		if it.Step != "ready" || it.Revision.ID != "r2" {
@@ -47,6 +48,9 @@ func TestAC3AResultThatIsThereIsTakenBeforeAnAuthorOrAPlaceIsAsked(t *testing.T)
 			if !strings.Contains(said, want) {
 				t.Errorf("AC3: %s: the ledger does not hold %s\n%s", name, want, said)
 			}
+		}
+		if n := strings.Count(said, `"MachineTags":["of:then"]`); n != 4 || strings.Contains(said, "of:now") {
+			t.Errorf("%s: %d events, and not the starts and the ends of both runs, hold the tags of the start that was handed over\n%s", name, n, said)
 		}
 		if n := strings.Count(said, OpStarted); n != 2 {
 			t.Errorf("AC3: %s: %d attempts are recorded and not 2\n%s", name, n, said)

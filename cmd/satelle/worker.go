@@ -16,6 +16,7 @@ import (
 const (
 	typeOfMachine = "SATELLE_MACHINE_TYPE"
 	mostOfMachine = "SATELLE_MAX_STORIES"
+	tagsOfMachine = "SATELLE_MACHINE_TAGS"
 )
 
 func storiesAtStart(said string) (int, error) {
@@ -27,6 +28,17 @@ func storiesAtStart(said string) (int, error) {
 		return 0, fmt.Errorf("a worker cannot start: %s is %q, and it can only be %s, or empty", mostOfMachine, said, engine.RunningStories.Says)
 	}
 	return strconv.Atoi(plain)
+}
+
+func tagsAtStart(said string) ([]string, error) {
+	if said == "" {
+		return nil, nil
+	}
+	tags, ok := engine.MachineTags(said)
+	if !ok {
+		return nil, fmt.Errorf("a worker cannot start: %s is %q, and it can only be %s, or empty", tagsOfMachine, said, engine.RunningTagged.Says)
+	}
+	return tags, nil
 }
 
 func rolesAtStart(said string) (roles []string, err error) {
@@ -51,6 +63,10 @@ func (c call) startWorker() error {
 	} else if machineType != "" {
 		machineType = of
 	}
+	tags, err := tagsAtStart(os.Getenv(tagsOfMachine))
+	if err != nil {
+		return err
+	}
 	most, err := storiesAtStart(os.Getenv(mostOfMachine))
 	if err != nil {
 		return err
@@ -62,7 +78,7 @@ func (c call) startWorker() error {
 	if port := os.Getenv(healthPort); port != "" {
 		return c.answersWhile(port)
 	}
-	s := host.Start{Server: os.Getenv("SATELLE_SERVER"), Key: c.key, From: os.Getenv("SATELLE_FACTORY_URL"), Root: os.Getenv("SATELLE_FACTORY"), Type: machineType, MaxStories: most, CanRun: canRun}
+	s := host.Start{Server: os.Getenv("SATELLE_SERVER"), Key: c.key, From: os.Getenv("SATELLE_FACTORY_URL"), Root: os.Getenv("SATELLE_FACTORY"), Type: machineType, Tags: tags, MaxStories: most, CanRun: canRun}
 	needs := map[string]string{"SATELLE_SERVER": s.Server, "SATELLE_FACTORY_URL": s.From, "SATELLE_FACTORY": s.Root}
 	var lacks []string
 	if s.Key == "" {

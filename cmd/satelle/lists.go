@@ -551,6 +551,9 @@ func head(s host.Status) []string {
 	if own := ownType(s); own != "" {
 		lines = append(lines, engine.RunningType+" "+own)
 	}
+	if own := tagsSaid(ownTags(s)); own != "" {
+		lines = append(lines, own)
+	}
 	switch {
 	case s.Machine != nil && known && own.Max == 0:
 		lines = append(lines, "load: "+s.Machine.Measured())
@@ -649,6 +652,24 @@ func ownType(s host.Status) string {
 		}
 	}
 	return s.Type
+}
+
+func ownTags(s host.Status) []string {
+	if s.Joined != nil {
+		for _, h := range s.Joined.Hosts {
+			if h.This {
+				return s.Joined.Tags[h.ID]
+			}
+		}
+	}
+	return s.Tags
+}
+
+func tagsSaid(tags []string) string {
+	if len(tags) == 0 {
+		return ""
+	}
+	return "tags " + strings.Join(tags, ", ")
 }
 
 func heldBack(l cloud.Load) string {
@@ -1329,7 +1350,7 @@ func (c call) hosts(joined host.Joined, runs []host.Line, unheard []host.Unheard
 		if !h.This && !h.Gone {
 			agents = agentsOf(h)
 		}
-		rows = append(rows, []string{name, short, role, dutyOf(h), runsRoles, offers, "signed in as a " + h.Signed, "seen " + clock(h.Seen), strings.Join(work, ", "), kept, this, stories, ofType, load, nothing,
+		rows = append(rows, []string{name, short, role, dutyOf(h), runsRoles, offers, "signed in as a " + h.Signed, "seen " + clock(h.Seen), strings.Join(work, ", "), kept, this, stories, ofType, tagsSaid(joined.Tags[h.ID]), load, nothing,
 			at.Program, differs, at.Unread, at.Stays, agents})
 	}
 	c.table(rows)

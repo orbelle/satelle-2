@@ -82,13 +82,28 @@ func (f *Factory) inForce(c Config) engine.Running {
 type said struct {
 	kind    string
 	stories int
+	tags    []string
 }
 
 func (f *Factory) saidBy(h cloud.Host) said {
 	if h.This {
-		return said{f.begun.Type, f.begun.MaxStories}
+		return said{f.begun.Type, f.begun.MaxStories, f.begun.Tags}
 	}
-	return said{h.Type(), h.MaxStories()}
+	return said{h.Type(), h.MaxStories(), h.Tags()}
+}
+
+func (f *Factory) tagsAt(who string) (tags []string) {
+	h := cloud.Host{This: true}
+	if id, away := f.away(who); away {
+		hosts := f.role.known()
+		i := slices.IndexFunc(hosts, func(h cloud.Host) bool { return h.ID == id })
+		if i < 0 {
+			return nil
+		}
+		h = hosts[i]
+	}
+	f.Book.View(func(applied engine.Applied, _ engine.State) { tags = f.tagsOn(applied.Running, h) })
+	return tags
 }
 
 func (f *Factory) saidOf(hosts []cloud.Host) map[string]said {
@@ -284,6 +299,27 @@ func typeOf(r engine.Running, machine, said string) Setting {
 	return s
 }
 
+func tagSetting(r engine.Running, machine string, said []string) Setting {
+	if v, set := r.Own(engine.RunningTags, machine); set {
+		return settingOf(v)
+	}
+	if len(said) == 0 {
+		return Setting{Key: engine.RunningTags, Machine: machine, Usual: true}
+	}
+	return Setting{Key: engine.RunningTags, Machine: machine, Value: strings.Join(said, ","), From: engine.FromAMachine, Reason: saidAtJoin}
+}
+
+func ownTags(r engine.Running, says map[string]said) (all []Setting) {
+	names := slices.Concat(r.Machines(), slices.Collect(maps.Keys(says)))
+	slices.Sort(names)
+	for _, name := range slices.Compact(names) {
+		if s := tagSetting(r, name, says[name].tags); s.Value != "" {
+			all = append(all, s)
+		}
+	}
+	return all
+}
+
 func ownStories(r engine.Running, says map[string]said) (all []Setting) {
 	with := r.WithStories()
 	names := slices.Concat(with, slices.Collect(maps.Keys(says)))
@@ -330,6 +366,14 @@ func (f *Factory) Settings(ctx context.Context, machine string) (all []Setting, 
 	says := f.saidOf(hosts)
 	for _, k := range engine.RunningKeys {
 		key := k.Name
+		if key == engine.RunningTags {
+			if machine != "" {
+				all = append(all, tagSetting(r, machine, says[machine].tags))
+			} else {
+				all = append(all, ownTags(r, says)...)
+			}
+			continue
+		}
 		if key == engine.RunningMax {
 			all = append(all, storiesOf(r, machine, says[machine].stories))
 		} else if key == engine.RunningType {

@@ -256,6 +256,9 @@ func (p page) Machines() table {
 		if most := p.stories(m); most != none {
 			tags = append(tags, chip{Key: "max", Text: most})
 		}
+		for _, tag := range p.applied.Running.Tags(m.Host.Machine, m.Host.Tags()) {
+			tags = append(tags, chip{Text: tag})
+		}
 		r.Cells = append(r.Cells, cell{Class: "alias", Text: m.alias()})
 		r.Cells = append(r.Cells, p.facts(m, tags...)...)
 		t.Rows = append(t.Rows, r)
@@ -299,6 +302,9 @@ func (p page) facts(m machine, more ...chip) []cell {
 		status.Chips = append(status.Chips, chip{Key: "role", Text: role})
 	}
 	for i, tag := range status.Chips {
+		if tag.Key == "" {
+			continue
+		}
 		status.Chips[i].Class = "kv-" + tag.Key
 		if tag.Key == "check" && tag.Text == cloud.CheckFailed {
 			status.Chips[i].Class += " " + toneBad

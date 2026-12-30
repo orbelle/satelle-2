@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -219,6 +220,8 @@ func TestAQuestionThatNeedsNoStateIsAnsweredAlikeWhateverBecameOfTheKeptState(t 
 	must(t, w.setJoined(func(*joined) *joined {
 		return &joined{Server: "http://127.0.0.1:1", Name: "trial", Hosts: []cloud.Host{{ID: 1, Machine: "desk", This: true, Serves: true}, {ID: 2, Machine: "nut"}}}
 	}))
+	w.sets("nut", "machine_tags=a,b")
+	must(t, w.Book.Note(OpNotTaken, "sto_open", notTaken{Item: "sto_open", Host: "host 2", Event: "y", Reason: "too late"}, satelle))
 	kept := func() (all [2]string) {
 		for i, end := range []string{"", "-wal"} {
 			data, err := os.ReadFile(w.runtime(stateFile + end))
@@ -270,6 +273,10 @@ func TestAQuestionThatNeedsNoStateIsAnsweredAlikeWhateverBecameOfTheKeptState(t 
 				t.Errorf("%s gets\n%+v\nand with the state\n%+v", q.parts, got[0], want)
 			}
 			before = kept()
+		}
+		tagged := w.queries(nil, Going{}, `"machines":{"where":{"tags":"b"},"give":["name"]}`)[0]
+		if rows := fmt.Sprint(tagged.Parts["machines"].Rows); !strings.Contains(rows, "nut") || strings.Contains(rows, "desk") {
+			t.Errorf("when %s, the machines with the tag that was set are %s", c.when, rows)
 		}
 		damaged := w.queries(nil, Going{}, fmt.Sprintf(`"machines":{},"events":{"where":{"id":{"min":2}},%s}`, give))[0]
 		usable := w.queries(nil, Going{}, fmt.Sprintf(`"machines":{},"stories":{},"events":{"where":{"id":{"min":2}},%s}`, give))[0]

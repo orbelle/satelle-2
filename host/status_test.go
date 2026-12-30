@@ -392,6 +392,36 @@ func TestStatusHasTheTypeOfEveryMachine(t *testing.T) {
 	}
 }
 
+func TestStatusHasTheTagsOfEveryMachineThatHasSome(t *testing.T) {
+	t.Parallel()
+	w := newSmall(t)
+	w.put(nil)
+	alone := func(want ...string) {
+		t.Helper()
+		s, err := w.Status(t.Context())
+		must(t, err)
+		if !slices.Equal(s.Tags, want) {
+			t.Errorf("a machine alone has the tags %q, and not %q", s.Tags, want)
+		}
+	}
+	alone()
+	w.begun.Tags = []string{"a", "b"}
+	alone("a", "b")
+	w.sets(hostname(), "machine_tags=c")
+	alone("c")
+	said := json.RawMessage(`{"items":2,"tags":["machine:container","a"]}`)
+	must(t, w.setJoined(func(*joined) *joined {
+		return &joined{Server: "http://127.0.0.1:1", Name: "trial", Hosts: []cloud.Host{{ID: 1, Machine: hostname(), This: true, Prime: true},
+			{ID: 2, Machine: "attic", Serves: true, Offer: said}, {ID: 3, Machine: "work", Serves: true, Offer: said}, {ID: 4, Machine: "old", Serves: true, Offer: json.RawMessage(`{"items":2}`)}}}
+	}))
+	w.sets("work", "machine_tags=d")
+	s, err := w.Status(t.Context())
+	must(t, err)
+	if want := map[int64][]string{1: {"c"}, 2: {"machine:container", "a"}, 3: {"d"}}; !maps.EqualFunc(s.Joined.Tags, want, slices.Equal) {
+		t.Errorf("the machines have the tags %v, and not %v", s.Joined.Tags, want)
+	}
+}
+
 func TestOnlyACommitThatChangesTheSubstrateAndIsAheadIsNewer(t *testing.T) {
 	t.Parallel()
 	w := newTrial(t)

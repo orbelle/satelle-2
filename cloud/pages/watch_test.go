@@ -89,6 +89,12 @@ func TestTheMarkChangesWithTheLedgerAndTheMachinesAC3(t *testing.T) {
 	if w.mark("") != narrow || w.mark("?all=1") == wide {
 		t.Error("a new reason of the load changes the mark of a page that does not show it, or not of one that does")
 	}
+	tagged := attic
+	tagged.Offer = offers("2.3.32", "0123abcd", 2, 2, `,"tags":["a"]`)
+	w.source.beat(nut, tagged)
+	if w.mark("") == narrow {
+		t.Error("other tags of a machine do not change the mark")
+	}
 	held := attic
 	held.Offer = offers("2.3.32", "0123abcd", 1, 2, "")
 	w.source.beat(nut, held)
