@@ -55,6 +55,9 @@ func (c call) brief(here string) error {
 		return err
 	}
 	defer f.Close()
+	if err := host.Ended(c.ctx); err != nil {
+		return err
+	}
 	f.Tells(warned)
 	by, err := f.Caller(c.ctx, "brief")
 	if by.Inside != "" {
@@ -72,6 +75,9 @@ func (c call) brief(here string) error {
 	}
 	words, err := f.SessionWords(c.ctx)
 	if err != nil {
+		return err
+	}
+	if err := host.Ended(c.ctx); err != nil {
 		return err
 	}
 	_, err = fmt.Fprint(c.out, briefOf(s, root, words))

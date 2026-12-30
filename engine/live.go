@@ -108,6 +108,7 @@ type liveRest struct {
 	Out           map[string]bool
 	Maker         string
 	Running       Running
+	Pool          *OpenPoolCall
 }
 
 type live struct {
@@ -167,6 +168,7 @@ func liven(head LiveHead, rows LiveRows) (*folder, error) {
 	s, a := &f.state, &f.applied
 	s.Limits, s.Pace, s.Line, s.Moved, s.Finished, s.Questions, s.Asks = r.Limits, r.Pace, r.Line, r.Moved, r.Finished, r.Questions, r.Asks
 	s.Orchestrating, s.Orchestrated, s.Removed, s.Troubles, s.Exceptions, s.strays = r.Orchestrating, r.Orchestrated, r.Removed, r.Troubles, r.Exceptions, r.Strays
+	s.Pool = r.Pool
 	s.Ends, f.at, v.stops = []End{{until: r.Until}}, r.At, r.Stops
 	a.Current, a.Members, a.Out, a.Maker, a.Running = head.Version, r.Members, r.Out, r.Maker, r.Running
 	if r.Brought != (Brought{}) {
@@ -184,7 +186,7 @@ func liven(head LiveHead, rows LiveRows) (*folder, error) {
 func (f *folder) restText() ([]byte, error) {
 	s, a := f.state, f.applied
 	r := liveRest{s.Limits, s.Pace, s.Line, s.Moved, s.Finished, s.Questions, s.Asks, s.Orchestrating, s.Orchestrated, s.Removed, s.Troubles, s.Exceptions, unsaid(s), f.live.stops, f.at, time.Time{},
-		a.Brought[a.Current], a.Members, a.Out, a.Maker, a.Running}
+		a.Brought[a.Current], a.Members, a.Out, a.Maker, a.Running, s.Pool}
 	if n := len(s.Ends); n != 0 {
 		r.Until = s.Ends[n-1].until
 	}

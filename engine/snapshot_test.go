@@ -158,7 +158,7 @@ func seenIn(applied Applied, state State, due []Action, now time.Time) map[strin
 		"wishes": UnansweredWishes(state), "stuck": StuckTrials(applied, state, now),
 		"strays": append([]Stray{}, state.Strays()...), "current": applied.Current, "brought": applied.Brought, "set": applied.Sets[applied.Current], "running": applied.Running,
 		"pace": state.Pace, "line": state.Line, "limits": state.Limits, "probes": state.Probes, "finished": state.Finished, "moved": state.Moved, "timetables": state.Schedules, "troubles": append([]Trouble{}, state.Troubles...),
-		"orchestrating": append([]Begun{}, state.Orchestrating...), "orchestrated": state.Orchestrated, "removed": state.Removed, "questions": state.Questions, "asks": append([]Asked{}, state.Asks...), "exceptions": append([]Exception{}, state.Exceptions...)}
+		"orchestrating": append([]Begun{}, state.Orchestrating...), "orchestrated": state.Orchestrated, "removed": state.Removed, "questions": state.Questions, "asks": append([]Asked{}, state.Asks...), "exceptions": append([]Exception{}, state.Exceptions...), "pool": state.Pool}
 	if set := applied.Sets[applied.Current]; set != nil {
 		for name := range set.Schedules {
 			if state.Schedules[name] == nil {
@@ -210,7 +210,7 @@ func goesOnFrom(t *testing.T, events []ledger.Event, now time.Time, cuts ...int)
 			t.Fatal(err)
 		}
 		seen, here := seenIn(few.f.applied, few.f.state, fewDue, now), fmt.Sprintf(" of the items by name from event %d of %d", cut, len(events))
-		for _, what := range []string{"live", "unheard", "due", "views", "next", "holding", "intake", "waiting", "wishes", "stuck", "current", "set", "line", "limits", "probes", "finished", "moved", "timetables", "troubles", "orchestrating", "asks", "schedules", "failures"} {
+		for _, what := range []string{"live", "unheard", "due", "views", "next", "holding", "intake", "waiting", "wishes", "stuck", "current", "set", "line", "limits", "probes", "finished", "moved", "timetables", "troubles", "orchestrating", "asks", "pool", "schedules", "failures"} {
 			same(what+here, seen[what], want[what])
 		}
 		same("the strays that nobody ruled on"+here, append([]Stray{}, unsaid(few.f.state)...), append([]Stray{}, unsaid(all.f.state)...))
@@ -401,6 +401,9 @@ func TestABookThatGoesOnFromAKeptStateDecidesAndShowsWhatTheWholeLedgerDoes(t *t
 	does(ids[0], Report{Verdict: Passed})
 	moves(ids[0], "to its end")
 	w.must(w.book.HoldSchedule("tidy", "a rest", ann))
+	w.must(w.book.CallsPool(PoolCall{ID: "one", Act: PoolStart, Role: "builder", Host: "host 1", Reason: "work waits"}, satelle))
+	w.must(w.book.PoolAnswered("one", Passed, "it comes", satelle))
+	w.must(w.book.CallsPool(PoolCall{ID: "two", Act: PoolStop, Machine: "builder-1", Worker: "host 7", Host: "host 1", Reason: "it had no work"}, satelle))
 	w.must(w.book.Note("remote.ending", "rem_1", map[string]any{"Reason": "idle"}, satelle))
 	w.must(w.book.Note("remote.ended", "rem_1", map[string]any{"Reason": "idle"}, satelle))
 	w.must(w.book.Note("remote.started", "rem_2", map[string]any{"Name": "far", "Version": "one", "Reason": "more waits"}, satelle))

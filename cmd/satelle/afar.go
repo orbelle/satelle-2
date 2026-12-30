@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sync/atomic"
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
@@ -24,6 +25,7 @@ type sending struct {
 	goes    bool
 	from    *host.Carried
 	changes bool
+	away    atomic.Bool
 }
 
 type endedThere int
@@ -81,6 +83,11 @@ func (c call) withFile(do func(file string) (string, error)) (string, error) {
 }
 
 func (c call) afar(f *host.Factory, name string) error {
+	c.given.away.Store(true)
+	defer c.given.away.Store(false)
+	if err := host.Ended(c.ctx); err != nil {
+		return err
+	}
 	text := c.given.text
 	if c.given.file != "" {
 		var err error

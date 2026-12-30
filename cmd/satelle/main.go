@@ -29,7 +29,9 @@ var usage = `satelle COMMAND
                                     lose an agent or repository it still needs;
                                     where can_run gives roles, each workflow has to be in a role;
                                     a role can also list a gate, which has to be there;
-                                    a workflow that a machine leaves to others has to be there and needs a time
+                                    a workflow that a machine leaves to others has to be there and needs a time;
+                                    pool names the command that starts and stops machines, the secret it needs and
+                                    how long a machine may be idle
   apply                             apply the committed .satelle folder; where the factory names a workflow for that,
                                     only a step of a story in it does, and applies what the story landed
   apply --first REASON              for a person at a terminal: the first apply of such a factory
@@ -227,7 +229,7 @@ var usage = `satelle COMMAND
   service drop [DIR]                take that factory from the service
   service run                       be the service; systemd or launchd runs this
   status                            what needs a person, what is stopped, what runs and what waits, in the categories of
-                                    the web, with the detail
+                                    the web, with the detail; where the factory names a pool, also its machines
   log [ID]                          the ledger, or what it has of an item, or of a blocker or limit by its number
   attachment NUMBER NAME FILE       write what somebody added to an answer, a message or a request to the new file FILE;
                                     NUMBER is the one that the log shows for it, and NAME that of the attachment
@@ -267,6 +269,8 @@ const (
 var errUsage = errors.New("usage")
 
 var ends = []os.Signal{os.Interrupt, syscall.SIGTERM, syscall.SIGHUP}
+
+const byItself = 3 * time.Second
 
 type call struct {
 	ctx         context.Context
@@ -360,6 +364,10 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	}
 	name, args = resolved(name, args)
 	c.opener = opener(name, args)
+	c.opener.Ends = ctx
+	if endsSoon(name) {
+		defer c.endedByForce()()
+	}
 	defer heard(ctx, name, args)()
 	if do, ok := anywhere[name]; ok {
 		c.args = args
@@ -396,6 +404,38 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
+	if err := c.does(root, name, do); err != nil || name != "doctor" && !slices.Contains(onlyRead, name) {
+		return err
+	}
+	return host.Ended(ctx)
+}
+
+func endsSoon(name string) bool {
+	_, does := commands[name]
+	return does && name != "serve" || name == "query" || name == "brief"
+}
+
+func (c call) endedByForce() (done func()) {
+	over := make(chan struct{})
+	go func() {
+		select {
+		case <-over:
+			return
+		case <-c.ctx.Done():
+		}
+		select {
+		case <-over:
+			return
+		case <-time.After(byItself):
+		}
+		if !c.given.away.Load() {
+			os.Exit(reports(host.ErrEnded, os.Stderr))
+		}
+	}()
+	return func() { close(over) }
+}
+
+func (c call) does(root, name string, do command) (err error) {
 	if name == "doctor" {
 		return c.doctor(root)
 	}
@@ -412,6 +452,9 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		return err
 	}
 	defer f.Close()
+	if err := host.Ended(c.ctx); err != nil && name != "serve" {
+		return err
+	}
 	f.Tells(warned)
 	if err := do.run(c, f); !errors.As(err, new(host.Elsewhere)) || !c.given.goes || !forPrime(name) {
 		return err
