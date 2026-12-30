@@ -606,7 +606,11 @@ func (c *Config) isOf(machine, key string, value any) error {
 	text, is := value.(string)
 	of, known := engine.MachineType(text)
 	if !is || !known {
-		return fmt.Errorf("%s: %s is %#v, and it is dedicated, balanced, off or an empty text", machinesFile, key, value)
+		return fmt.Errorf("%s: %s is %#v, and it is server, balanced, off or an empty text", machinesFile, key, value)
+	}
+	if text == engine.Dedicated {
+		of = text
+		c.idle = append(c.idle, fmt.Sprintf("%s: %s says %s, which is now called %s: write %s once every machine and the server run a release that knows it", machinesFile, key, text, engine.Server, engine.Server))
 	}
 	c.types[machine] = of
 	return nil

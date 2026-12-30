@@ -247,8 +247,8 @@ func TestAnIdleMachineTakesOneMoreAtItsNextMeasurement(t *testing.T) {
 		{engine.Balanced, true, measures{calm, {Name: "memory pressure", Value: 100}}},
 		{engine.Balanced, true, measures{calm, {Name: "io pressure", Fault: "gone"}}},
 		{engine.Balanced, false, measures{{Name: cpuUse, Fault: "gone"}, {Name: freeMemory, Value: 90}}},
-		{engine.Dedicated, true, measures{{Name: cpuUse, Value: 100}, {Name: "cpu pressure", Value: 30}}},
-		{engine.Dedicated, false, measures{{Name: "cpu pressure", Value: 30.1}}},
+		{engine.Server, true, measures{{Name: cpuUse, Value: 100}, {Name: "cpu pressure", Value: 30}}},
+		{engine.Server, false, measures{{Name: "cpu pressure", Value: 30.1}}},
 	} {
 		d := drive(t, 2, 0, 0)
 		d.limits, d.begun, d.settled = limitsOf(c.of), 1, true
@@ -561,14 +561,14 @@ func TestTheLimitsHoldWithAndWithoutAHardLimitAndAnUnreadMeasureDoesNotCount(t *
 	}
 }
 
-func TestABalancedAndADedicatedMachineAreHeldBackByTheirOwnLimits(t *testing.T) {
+func TestABalancedAndAServerAreHeldBackByTheirOwnLimits(t *testing.T) {
 	type limit struct {
 		name         string
 		within, past float64
 	}
 	for of, limits := range map[string][]limit{
-		engine.Balanced:  {{cpuUse, 85, 85.1}, {freeMemory, 10, 9.9}, {"cpu pressure", 30, 30.1}, {"io pressure", 10, 10.1}},
-		engine.Dedicated: {{freeMemory, 10, 9.9}, {"cpu pressure", 60, 60.1}, {"io pressure", 10, 10.1}},
+		engine.Balanced: {{cpuUse, 85, 85.1}, {freeMemory, 10, 9.9}, {"cpu pressure", 30, 30.1}, {"io pressure", 10, 10.1}},
+		engine.Server:   {{freeMemory, 10, 9.9}, {"cpu pressure", 60, 60.1}, {"io pressure", 10, 10.1}},
 	} {
 		for _, l := range limits {
 			d := drive(t, 3, 0, 0)
@@ -592,8 +592,8 @@ func TestABalancedAndADedicatedMachineAreHeldBackByTheirOwnLimits(t *testing.T) 
 		}
 	}
 	free := map[string][]cloud.Measure{
-		engine.Balanced:  {{Name: "memory pressure", Value: 100}},
-		engine.Dedicated: {{Name: cpuUse, Value: 100}, {Name: "memory pressure", Value: 100}},
+		engine.Balanced: {{Name: "memory pressure", Value: 100}},
+		engine.Server:   {{Name: cpuUse, Value: 100}, {Name: "memory pressure", Value: 100}},
 	}
 	for of, measures := range free {
 		d := drive(t, 3, 0, 0)

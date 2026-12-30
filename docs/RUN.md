@@ -939,7 +939,7 @@ satelle setting max_stories=8 "The others have room"          # for every machin
 satelle setting max_stories=-1 --machine nut "I am away"      # its load decides
 satelle setting max_stories=0 --machine nut "It leaves"       # nothing new, and what runs there goes on to its end
 satelle setting max_stories= --machine nut "As the others"    # take that of the machine back
-satelle setting machine_type=dedicated --machine nut "It only does stories"
+satelle setting machine_type=server --machine nut "It only does stories"
 ```
 
 With `-1`, which holds where nothing is set, written or said, the load of a machine decides: it takes one more while
@@ -952,13 +952,14 @@ See [How many items a machine takes](SUBSTRATE.md#how-many-items-a-machine-takes
 
 `machine_type` says by which limits the load is judged. A `balanced` machine, which each one is of which nothing else is
 said, takes one story less after 1 minute above 85% use of the processors, below 10% free memory, above a CPU pressure
-of 30 or above an io pressure of 10. A `dedicated` one only processes stories: the use of its processors is no limit, and
-its CPU pressure may be up to 60. Both take one more after 1 minute within all their limits.
+of 30 or above an io pressure of 10. One of type `server` only processes stories: the use of its processors is no
+limit, and its CPU pressure may be up to 60. Both take one more after 1 minute within all their limits.
 A machine is idle when the use of its processors and each pressure are at most half of their limits, and its free memory
 is within its limit. When all its places are taken, it then takes one more at its next measurement before which no item
 began for 15 seconds, and does not wait that minute.
 `machines.toml` can say the type too, for all machines or for one, and a worker says its own with `SATELLE_MACHINE_TYPE`,
 see [A worker in a container](#a-worker-in-a-container). The running setting goes before both.
+`server` was called `dedicated` before, and `dedicated` is still read as `server`, see "From `dedicated` to `server`" below.
 
 A value of `max_stories` or `machine_type` that was set, for one machine or for all, ends when it is taken back, or with
 the next apply that changes `machines.toml` in any way. Then the file holds again, or else the load and what the machine
@@ -1021,12 +1022,24 @@ values. Change over in this order:
    `balanced`. A machine with a number and without `parallel` in the factory had no limits before, and now has those of its
    type. So it begins with the places that it had within the last hour, or else with the items that it still has, at
    least one, and rises from there up to its number.
-3. Say which machines only do stories: `satelle setting machine_type=dedicated --machine NAME REASON`. A worker that a
-   script starts says it itself, with `SATELLE_MACHINE_TYPE=dedicated`.
+3. Say which machines only do stories: `satelle setting machine_type=server --machine NAME REASON`. A worker that a
+   script starts says it itself, with `SATELLE_MACHINE_TYPE=server`.
 4. Only when all machines and the server run this release, you may write `machine_type` in `machines.toml`, and apply. A
    program from before cannot read a `machines.toml` with this key: its machine takes no work.
 5. `satelle check` names `machine.load` and `machine.pressure` in `satelle.toml` as without effect. They stop nothing.
    Take them out, and apply.
+
+**From `dedicated` to `server`.** The type of a machine that only processes stories is now called `server`. Its limits and
+its place in the order of the machines are the same, and `dedicated` is still read as `server`. Write `server` only once
+every machine and the server of Satelle run a release that knows it. An earlier release refuses a `machines.toml` with
+`server`, does not start a worker with `SATELLE_MACHINE_TYPE=server`, and takes a machine or a setting that says `server`
+for `balanced`. Change over in this order:
+
+1. Update every machine, and then the server of Satelle. Nothing else changes by that.
+2. See where `dedicated` is still found. `satelle check` names each key of `machines.toml`, `satelle status` each running
+   setting, and a worker says at its start that its `SATELLE_MACHINE_TYPE` has the old name. None of them stops anything.
+3. Write `server` there. In `machines.toml` that is a change of the file, so its apply ends the values of `max_stories` and
+   `machine_type` that were set with `satelle setting`.
 
 **Without one number for the whole factory.** `parallel.limit` holds the whole factory down, also when a machine joins. To
 let each machine add its own places instead, change over in this order:
@@ -1196,7 +1209,7 @@ The status tags are these, in this order:
   - `check:unchecked`: there is no result. Its check has not ended, or its release is from before the machine
     check.
   - `check:gone`: the machine is gone, whatever it reported last.
-- `type:balanced` or `type:dedicated`: the type of the machine. There is no such tag until the prime has
+- `type:balanced` or `type:server`: the type of the machine. There is no such tag until the prime has
   taken over the values of the files.
 - `max:NUMBER` or `max:dynamic`: how many stories the machine takes at most, or that its load decides. It is
   missing as long as `type:` is.
@@ -2736,7 +2749,7 @@ package is private: sign in to `ghcr.io` with a GitHub token that has
 | `SATELLE_AGENT_SIGNIN_KEY` | The private half of a key of `satelle key new NAME --work --factory FACTORY --to COMMAND`, which signs machines in only to work for that factory. All machines of a pool start with the same one, also those that can [lead](#a-container-that-leads). Without it the worker does not start. |
 | `SATELLE_CAN_RUN` | Optional: the roles that the machine [can run](#what-a-worker-can-run), with commas between them, such as `tester,builder`. It then gets only the work of the workflows and gates that these roles list. With `orchestrator` among them it can [lead](#a-container-that-leads). Without it, or with an empty text, it can run every workflow, and hands the role of prime back, so that it leads only as the [last resort](#a-container-that-leads). A text that names no role, such as `,`, ends the start. What `machines.toml` says for the machine goes before it. Releases up to 2.3.272 do not know it. |
 | `SATELLE_GIT_TOKEN` | Optional: the token for git over https. It is [not needed](#without-a-git-token) for a factory that is connected to GitHub. Satelle gives it to git, in its own calls and in the commands of steps and gates, also when the factory names secrets. The machine needs no credential helper for it. Where it has one, the token goes before it. The worker signs `gh` in with it in the commands of steps and gates too. It goes only to the host of `SATELLE_FACTORY_URL`, and never over plain http. A secret of the step or gate that signs `gh` in goes before it. One that is given is used until it ends, and the server is not asked for another: then start the container again with a new one. It must be able to push to each repository: with one that may only read the [machine check](#check-a-machine) fails and the worker gets no work. |
-| `SATELLE_MACHINE_TYPE` | Optional: `dedicated` when the machine only processes stories, so that it [may be loaded to the full](SUBSTRATE.md#how-many-items-a-machine-takes), or `balanced`. `off` and an empty text mean `balanced`, which it is without the variable too. Anything else ends the start. A running setting and `machines.toml` go before it. |
+| `SATELLE_MACHINE_TYPE` | Optional: `server` when the machine only processes stories, so that it [may be loaded to the full](SUBSTRATE.md#how-many-items-a-machine-takes), or `balanced`. `off` and an empty text mean `balanced`, which it is without the variable too. `dedicated` is still read as `server`, and the worker says so at its start. Anything else ends the start. Write `server` only once every machine and the server of Satelle run a release that knows it. A running setting and `machines.toml` go before it. |
 | `SATELLE_MAX_STORIES` | Optional: the most stories that the machine [takes at once](SUBSTRATE.md#how-many-items-a-machine-takes), a whole number of at least 1, or `-1`, which leaves it to its load. Without it, or with an empty text, the machine goes by `machines.toml`, and else by its load. Anything else ends the start. A running setting and `machines.toml` go before it, also when they are higher. A release from before this variable does not read it, and the load decides there. |
 | `SATELLE_HEALTH_PORT` | Optional: the port, from 1 to 65535, on which the worker answers [whether it is well](#whether-a-worker-is-well). Without it the worker listens on nothing. |
 | those of `agents.NAME.sign_in` | What each agent program signs in with. A worker whose [roles](#what-a-worker-can-run) have no step or gate that calls an agent needs none of them. |

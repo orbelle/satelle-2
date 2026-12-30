@@ -46,10 +46,8 @@ func (c call) startWorker() error {
 		return fmt.Errorf("a worker cannot start: SATELLE_DOES is not read any more, and %s takes its place: name %s among its roles for a machine that leads", host.CanRunAtStart, engine.Orchestrator)
 	}
 	machineType := os.Getenv(typeOfMachine)
-	if of, known := engine.MachineType(machineType); !known {
-		return fmt.Errorf("a worker cannot start: %s is %q, and it can only be %s, %s, off or empty", typeOfMachine, machineType, engine.Dedicated, engine.Balanced)
-	} else if machineType != "" {
-		machineType = of
+	if _, known := engine.MachineType(machineType); !known {
+		return fmt.Errorf("a worker cannot start: %s is %q, and it can only be %s, %s, off or empty", typeOfMachine, machineType, engine.Server, engine.Balanced)
 	}
 	most, err := storiesAtStart(os.Getenv(mostOfMachine))
 	if err != nil {
@@ -61,6 +59,9 @@ func (c call) startWorker() error {
 	}
 	if port := os.Getenv(healthPort); port != "" {
 		return c.answersWhile(port)
+	}
+	if machineType == engine.Dedicated {
+		logged(typeOfMachine + ": " + engine.NowServer)
 	}
 	s := host.Start{Server: os.Getenv("SATELLE_SERVER"), Key: c.key, From: os.Getenv("SATELLE_FACTORY_URL"), Root: os.Getenv("SATELLE_FACTORY"), Type: machineType, MaxStories: most, CanRun: canRun}
 	needs := map[string]string{"SATELLE_SERVER": s.Server, "SATELLE_FACTORY_URL": s.From, "SATELLE_FACTORY": s.Root}

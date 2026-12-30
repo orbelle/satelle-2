@@ -546,11 +546,11 @@ func TestCheckTakesOnlyMinusOneOrAWholeNumberAsMaxStories(t *testing.T) {
 
 func TestCheckTakesOnlyTheTypesOfAMachineAndOffOrNothingMeansBalanced(t *testing.T) {
 	w := newTrial(t)
-	const says = ", and it is dedicated, balanced, off or an empty text"
+	const says = ", and it is server, balanced, off or an empty text"
 	for key, c := range map[string]struct{ at, machine string }{"machine_type": {"", "another"}, "machines.nut.machine_type": {"[machines.nut]\n", "nut"}} {
-		for value, want := range map[string]string{`"dedicated"`: engine.Dedicated, `"balanced"`: engine.Balanced, `"off"`: engine.Balanced, `""`: engine.Balanced, `"fast"`: "", `"Dedicated"`: "", "true": "", "1": ""} {
+		for value, want := range map[string]string{`"server"`: engine.Server, `"dedicated"`: engine.Server, `"balanced"`: engine.Balanced, `"off"`: engine.Balanced, `""`: engine.Balanced, `"fast"`: "", `"Dedicated"`: "", "true": "", "1": ""} {
 			write(t, filepath.Join(w.Root, folder, machinesFile), c.at+"machine_type = "+value+"\n")
-			_, err := Check(w.Root)
+			said, err := Check(w.Root)
 			if want == "" {
 				if err == nil || err.Error() != "machines.toml: "+key+" is "+value+says {
 					t.Errorf("%s = %s: %v", key, value, err)
@@ -558,6 +558,15 @@ func TestCheckTakesOnlyTheTypesOfAMachineAndOffOrNothingMeansBalanced(t *testing
 				continue
 			}
 			must(t, err)
+			var old []string
+			for _, note := range said {
+				if strings.Contains(note, "write server") {
+					old = append(old, note)
+				}
+			}
+			if is := value == `"dedicated"`; is != (len(old) == 1) || len(old) > 1 || is && !strings.HasPrefix(old[0], "machines.toml: "+key+" says dedicated, ") {
+				t.Errorf("of %s = %s check notes %q", key, value, old)
+			}
 			git(t, w.Root, "commit", "--quiet", "--all", "--allow-empty", "-m", "Set a type")
 			w.apply()
 			if got := w.on(c.machine).Machine; got.Type != want || got.Limits != limitsOf(want) {

@@ -229,10 +229,14 @@ type Setting struct {
 	By      string     `json:",omitempty"`
 	At      *time.Time `json:",omitempty"`
 	Reason  string     `json:",omitempty"`
+	Note    string     `json:",omitempty"`
 }
 
 func settingOf(v engine.RunningValue) Setting {
-	s := Setting{Key: v.Key, Machine: v.Machine, Value: v.Value, By: v.By, Reason: v.Reason}
+	s := Setting{Key: v.Key, Machine: v.Machine, Value: v.Read(), By: v.By, Reason: v.Reason}
+	if v.Key == engine.RunningType && v.Value == engine.Dedicated {
+		s.Note = engine.NowServer
+	}
 	if !v.At.IsZero() {
 		s.At = &v.At
 	}
@@ -359,10 +363,11 @@ func unusual(r engine.Running, says map[string]said) (all []Setting) {
 			without = strconv.Itoa(most)
 		}
 		if of, set := r.Own(v.Key, ""); set && v.Machine != "" {
-			without = of.Value
+			without = of.Read()
 		}
-		if _, err := engine.RunningNamed(v.Key); err == nil && v.Value != without && r.Counts(v, v.Machine) {
-			all = append(all, settingOf(v))
+		s := settingOf(v)
+		if _, err := engine.RunningNamed(v.Key); err == nil && (s.Value != without || s.Note != "") && r.Counts(v, v.Machine) {
+			all = append(all, s)
 		}
 	}
 	return all

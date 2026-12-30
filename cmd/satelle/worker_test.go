@@ -53,11 +53,14 @@ func TestWorkerRefusesWhatItCannotDo(t *testing.T) {
 	}
 	for _, more := range []string{"", "SATELLE_HEALTH_PORT=1", "SATELLE_AGENT_SIGNIN_KEY=a-key"} {
 		w.env = append(slices.Clone(plain), "SATELLE_MACHINE_TYPE=fast", more)
-		w.refused(`a worker cannot start: SATELLE_MACHINE_TYPE is "fast", and it can only be dedicated, balanced, off or empty`, "worker", "--start")
+		w.refused(`a worker cannot start: SATELLE_MACHINE_TYPE is "fast", and it can only be server, balanced, off or empty`, "worker", "--start")
 	}
-	for _, known := range []string{"dedicated", "balanced", "off", ""} {
+	for _, known := range []string{"server", "dedicated", "balanced", "off", ""} {
 		w.env = append(slices.Clone(plain), "SATELLE_MACHINE_TYPE="+known)
-		w.refused(needs, "worker", "--start")
+		said, err := w.command("worker", "--start").CombinedOutput()
+		if err == nil || !strings.Contains(string(said), needs) || strings.Contains(string(said), "dedicated is now called server") != (known == "dedicated") {
+			t.Errorf("a start as %q says %v:\n%s", known, err, said)
+		}
 	}
 	for _, wrong := range []string{"0", "-2", "1.5", "many", " "} {
 		for _, more := range []string{"", "SATELLE_HEALTH_PORT=1"} {

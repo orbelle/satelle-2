@@ -374,7 +374,7 @@ func TestStatusHasTheTypeOfEveryMachine(t *testing.T) {
 	}
 	alone(engine.Balanced)
 	w.begun.Type = engine.Dedicated
-	alone(engine.Dedicated)
+	alone(engine.Server)
 	w.sets("", "machine_type=balanced")
 	alone(engine.Balanced)
 	w.sets("", "machine_type=")
@@ -387,7 +387,7 @@ func TestStatusHasTheTypeOfEveryMachine(t *testing.T) {
 	w.sets("desk", "machine_type=balanced")
 	s, err := w.Status(t.Context())
 	must(t, err)
-	if want := map[int64]string{1: engine.Dedicated, 2: engine.Dedicated, 3: engine.Balanced, 4: engine.Dedicated, 5: engine.Balanced, 6: engine.Balanced}; !maps.Equal(s.Joined.Types, want) {
+	if want := map[int64]string{1: engine.Server, 2: engine.Server, 3: engine.Balanced, 4: engine.Server, 5: engine.Balanced, 6: engine.Balanced}; !maps.Equal(s.Joined.Types, want) {
 		t.Errorf("the machines are %v, and not %v", s.Joined.Types, want)
 	}
 }

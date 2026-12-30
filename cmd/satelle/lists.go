@@ -1355,6 +1355,9 @@ func settings(all []host.Setting) (rows [][]string) {
 		if s.At != nil {
 			by = "by " + s.By + " at " + clock(*s.At) + ": " + s.Reason
 		}
+		if s.Note != "" {
+			by += "; " + s.Note
+		}
 		rows = append(rows, []string{s.Key, on, cmp.Or(s.Value, "not set"), by})
 	}
 	return rows

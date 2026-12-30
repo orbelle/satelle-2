@@ -185,10 +185,10 @@ Change one thing, and watch it for a day before the next.
    you may leave it out: then each machine that joins adds its own places. See [Change how much
    runs](RUN.md#change-how-much-runs).
 2. **The type of a machine.** A machine takes fewer items while it is busy, with a number as with `-1`. `machine_type` says
-   by which limits: `dedicated` for a machine that only processes stories, and `balanced`, which holds where nothing is
+   by which limits: `server` for a machine that only processes stories, and `balanced`, which holds where nothing is
    said, for one that you also use.
 
-   | It takes one story less after 1 minute | `balanced` | `dedicated` |
+   | It takes one story less after 1 minute | `balanced` | `server` |
    |---|---|---|
    | above this use of the processors | 85 % | no limit |
    | below this free memory | 10 % | 10 % |
@@ -199,13 +199,17 @@ Change one thing, and watch it for a day before the next.
    [How many items a machine takes](SUBSTRATE.md#how-many-items-a-machine-takes).
 
    ```sh
-   satelle setting machine_type=dedicated --machine nut "It only does stories"
+   satelle setting machine_type=server --machine nut "It only does stories"
    ```
 
    `machine_type` in `machines.toml` says it for all machines, and `machines.NAME.machine_type` for one. A machine that a
    script starts has no name beforehand, so it says its type itself: start its worker with
-   `SATELLE_MACHINE_TYPE=dedicated`. See [How many items a machine
+   `SATELLE_MACHINE_TYPE=server`. See [How many items a machine
    takes](SUBSTRATE.md#how-many-items-a-machine-takes).
+
+   `server` was called `dedicated` before, and `dedicated` is still read as `server`. Write `server` only once every
+   machine and the server of Satelle run a release that knows it, see [Change how much
+   runs](RUN.md#change-how-much-runs).
 3. **Give way where somebody works.** On Linux what a factory starts gives way to your other programs from the start, and
    `satelle service install --give-way on` turns that on again where it was turned off. It does not reach containers
    that Docker starts: only the limits above keep those down. See

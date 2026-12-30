@@ -68,7 +68,7 @@ func TestASettingThatCannotBeIsRefusedWithTheReason(t *testing.T) {
 			refused(`max_stories cannot be "`+value+`": it is `+says, machine, "max_stories="+value)
 		}
 		for _, value := range []string{"off", "fast", "Dedicated"} {
-			refused(`machine_type cannot be "`+value+`": it is dedicated or balanced`, machine, "machine_type="+value)
+			refused(`machine_type cannot be "`+value+`": it is server or balanced`, machine, "machine_type="+value)
 		}
 	}
 	refused(`"moon" is no machine of this factory`, "moon", "max_stories=1")
@@ -76,7 +76,7 @@ func TestASettingThatCannotBeIsRefusedWithTheReason(t *testing.T) {
 
 	w.sets("", "machine_type=balanced")
 	w.sets("nut", "machine_type=dedicated")
-	if m := w.on("nut-one").Machine; m.Type != engine.Dedicated || m.Limits != limitsOf(engine.Dedicated) {
+	if m := w.on("nut-one").Machine; m.Type != engine.Server || m.Limits != limitsOf(engine.Server) {
 		t.Errorf("the machine that is named by its short name is %+v", m)
 	}
 	if m := w.on("another").Machine; m.Type != engine.Balanced || m.Limits != limitsOf(engine.Balanced) {
@@ -85,7 +85,7 @@ func TestASettingThatCannotBeIsRefusedWithTheReason(t *testing.T) {
 }
 
 func TestTheOrchestratorSetsAndTakesBackEachRunningSettingWithAndWithoutRoles(t *testing.T) {
-	values := map[string][]string{engine.RunningStories.Says: {"-1", "6", "1"}, engine.RunningCount.Says: {"4", "6", "3"}, engine.RunningTypes.Says: {"dedicated", "balanced"}}
+	values := map[string][]string{engine.RunningStories.Says: {"-1", "6", "1"}, engine.RunningCount.Says: {"4", "6", "3"}, engine.RunningTypes.Says: {"server", "dedicated", "balanced"}}
 	for _, people := range []string{"[people]\nann = []\n", roster} {
 		w := newTrial(t)
 		w.put(map[string]string{configFile: read(t, w.Root, filepath.Join(folder, configFile)) + people,
@@ -269,7 +269,7 @@ func TestAnApplyThatChangesMachinesTomlEndsWhatWasSetForTheMachines(t *testing.T
 	all := []string{"machine_type=dedicated", "max_stories=4", "parallel.limit=9", "nut-one machine_type=dedicated", "nut-one max_stories=4"}
 	w.put(map[string]string{"skills/other.md": "Do it.\n"})
 	remain("after an apply of another file", all...)
-	inForce("after an apply of another file", 4, engine.Dedicated)
+	inForce("after an apply of another file", 4, engine.Server)
 
 	w.put(file("box", 6))
 	remain("after an apply of another alias", "parallel.limit=9")
@@ -333,13 +333,13 @@ func TestSettingSaysWhereTheTypeOfAMachineComesFrom(t *testing.T) {
 			t.Errorf("of %q it says %q, and not %q", machine, got, want)
 		}
 	}
-	says("", "dedicated written in machines.toml", "desk balanced written in machines.toml")
+	says("", "server written in machines.toml", "desk balanced written in machines.toml")
 	w.sets("desk", "machine_type=dedicated")
-	says("", "dedicated written in machines.toml", "desk dedicated it is so")
-	says("box", "dedicated written in machines.toml")
+	says("", "server written in machines.toml", "desk server it is so")
+	says("box", "server written in machines.toml")
 	w.put(map[string]string{machinesFile: "max_stories = 2\n"})
-	says("", "balanced", "box dedicated said by the machine when it joined")
-	says("box", "box dedicated said by the machine when it joined")
+	says("", "balanced", "box server said by the machine when it joined")
+	says("box", "box server said by the machine when it joined")
 }
 
 func TestSettingSaysWhereTheMaxStoriesOfAMachineComeFrom(t *testing.T) {
