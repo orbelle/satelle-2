@@ -31,13 +31,19 @@ type LiveCount struct{ View, Covers, Fits int }
 type LiveHit struct {
 	View, At int
 	ID       string
+	Last     time.Time
 }
 
 const (
 	liveEntries = "jsonb_to_recordset($2::jsonb) AS g (v integer, n integer, key text, item text, homes text[], agents text[], machines text[], next text, words text, asked text[])"
 	liveShown   = "cloud.live_items i"
 	liveOver    = "i.factory = $1 AND $2::jsonb IS NOT NULL"
+	liveSubject = `split_part(split_part(e.event, '"Subject":"', 2), '"', 1)`
 )
+
+func lastFor(item string) string {
+	return `coalesce((SELECT split_part(split_part(e.event, '"At":"', 2), '"', 1) FROM cloud.events e WHERE e.factory = $1 AND left(` + liveSubject + `, 100) = left(` + item + `, 100) AND ` + liveSubject + ` = ` + item + ` ORDER BY e.sequence DESC LIMIT 1), '')`
+}
 
 func (n StoryLabels) in(a *asks) string {
 	label := func(name, column string) string {
@@ -82,7 +88,7 @@ func (f Stories) open(a *asks) string {
 	if f.Nobody {
 		fits = "false"
 	}
-	return "SELECT g.v, g.n, g.key, " + covers + " AS covers, " + covers + " AND coalesce(" + fits + ", false) AS fits FROM " + liveEntries + " LEFT JOIN cloud.live_items i ON i.factory = $1 AND i.id = g.item"
+	return "SELECT g.v, g.n, g.key, g.item, " + covers + " AS covers, " + covers + " AND coalesce(" + fits + ", false) AS fits FROM " + liveEntries + " LEFT JOIN cloud.live_items i ON i.factory = $1 AND i.id = g.item"
 }
 
 func (f Stories) liveEnded(a *asks) (covers, fits string) {
@@ -183,14 +189,19 @@ func (l *Live) Page(f, over Stories, open []LiveEntry, views []int, ended bool, 
 		return nil, err
 	}
 	a := &asks{from: 2}
-	all := "SELECT v, n, key AS id, 0::bigint AS place FROM (" + f.open(a) + ") one WHERE fits AND v = ANY(" + a.arg(views) + ")"
+	all := "SELECT v, n, key AS id, 0::bigint AS place, item FROM (" + f.open(a) + ") one WHERE fits AND v = ANY(" + a.arg(views) + ")"
 	if ended {
 		covers, fits := over.liveEnded(a)
-		all += fmt.Sprintf(" UNION ALL (SELECT -1, 0, id, place FROM "+liveShown+" WHERE %s AND %s ORDER BY place DESC LIMIT %d)", covers, fits, from+most)
+		all += fmt.Sprintf(" UNION ALL (SELECT -1, 0, id, place, id FROM "+liveShown+" WHERE %s AND %s ORDER BY place DESC LIMIT %d)", covers, fits, from+most)
 	}
-	rows, err := l.tx.Query(l.ctx, fmt.Sprintf("SELECT v, n, id FROM (%s) every ORDER BY v < 0, v, n, place DESC LIMIT %d OFFSET %d", all, most, from), append([]any{l.factory, given}, a.args...)...)
+	rows, err := l.tx.Query(l.ctx, fmt.Sprintf("SELECT v, n, id, "+lastFor("item")+" FROM (SELECT * FROM (%s) every ORDER BY v < 0, v, n, place DESC LIMIT %d OFFSET %d) page ORDER BY v < 0, v, n, place DESC", all, most, from), append([]any{l.factory, given}, a.args...)...)
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, pgx.RowToStructByPos[LiveHit])
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (h LiveHit, err error) {
+		at := ""
+		err = row.Scan(&h.View, &h.At, &h.ID, &at)
+		h.Last, _ = time.Parse(time.RFC3339Nano, at)
+		return h, err
+	})
 }

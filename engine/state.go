@@ -426,6 +426,8 @@ type Author struct {
 	Shows   string
 	Machine string
 	Overdue bool
+
+	MachineTags []string `json:",omitempty"`
 }
 
 type Attempt struct {
@@ -1481,9 +1483,11 @@ func (it *Item) away(from, at time.Time) {
 		}
 		return t.Add(at.Sub(since))
 	}
-	it.Entered, it.Since = moved(it.Entered), moved(it.Since)
-	if len(it.Waiting) == 0 {
-		it.Began = moved(it.Began)
+	if it.Paused == nil {
+		it.Entered, it.Since = moved(it.Entered), moved(it.Since)
+		if len(it.Waiting) == 0 {
+			it.Began = moved(it.Began)
+		}
 	}
 	for k, open := range it.Open {
 		open.Started = moved(open.Started)

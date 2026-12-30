@@ -854,6 +854,8 @@ EXCEPTION WHEN data_exception THEN
 	RETURN '';
 END $$;
 `}, {Lowest: 2, Rights: questionRights, Tables: `
+CREATE INDEX ON cloud.events (factory, left(split_part(split_part(event, '"Subject":"', 2), '"', 1), 100), sequence);
+`}, {Lowest: 2, Rights: questionRights, Tables: `
 ALTER TABLE cloud.live ADD COLUMN turned jsonb, ADD COLUMN turned_to bigint;
 CREATE INDEX ON cloud.live_items (factory, closed) WHERE ended;
 DO $$

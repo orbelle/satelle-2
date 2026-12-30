@@ -29,7 +29,7 @@ const (
 	stuckLive = "SELECT count(*) OVER (), id, title, stopped, coalesce(fault, '') FROM cloud.live_items i WHERE factory = $1 AND stopped IS NOT NULL AND ($2::text[] IS NULL OR id = ANY($2)) AND %s ORDER BY stopped, place LIMIT 1"
 	liveItem  = `SELECT i.id, i.place, i.open, i.asks, i.ended, coalesce(i.closed, 0), i.stands, i.flow, i.version, i.category, i.tags, i.title, i.repository, i.carrier, coalesce(i.revised, 0), i.worded,
 		i.lands, i.homes, n.narrow, CASE WHEN n.narrow THEN %s ELSE i.state END, coalesce(i.stopped, 0), coalesce(i.fault, ''), coalesce(i.program, ''), coalesce(s.source, ''), s.looks->i.flow,
-		CASE WHEN NOT n.narrow THEN (SELECT json_agg(json_build_object('Item', r.item, 'Event', r.event, 'ID', r.id, 'Base', r.base, 'Change', r.change, 'Paths', CASE WHEN n.bare THEN ARRAY[''] ELSE r.paths END)) FROM cloud.live_revisions r WHERE r.factory = i.factory AND r.item = i.id) END, NULL::text
+		CASE WHEN NOT n.narrow THEN (SELECT json_agg(json_build_object('Item', r.item, 'Event', r.event, 'ID', r.id, 'Base', r.base, 'Change', r.change, 'Paths', CASE WHEN n.bare THEN ARRAY[''] ELSE r.paths END)) FROM cloud.live_revisions r WHERE r.factory = i.factory AND r.item = i.id) END, NULL::text, %s
 		FROM cloud.live_items i LEFT JOIN cloud.live_sets s ON s.factory = i.factory AND s.version = i.version CROSS JOIN LATERAL (SELECT %s AS narrow, %s AS bare) n WHERE i.factory = $1 AND `
 	liveSmall  = "i.ended AND NOT i.open AND NOT i.asks"
 	liveNamed  = "i.id = ANY($2)"
@@ -37,7 +37,7 @@ const (
 	liveAsking = "i.asks"
 	liveBegun  = "i.id = ANY(ARRAY(SELECT id FROM cloud.live_items WHERE factory = $1 AND open UNION ALL SELECT id FROM cloud.live_items WHERE factory = $1 AND stopped IS NOT NULL AND NOT open))"
 	liveWithin = "i.ended AND (i.entered >= $2 OR i.closed = (SELECT max(closed) FROM cloud.live_items WHERE factory = $1 AND ended))"
-	liveSaid   = " UNION ALL SELECT '', 0, false, false, false, 0, '', '', '', '', NULL, '', '', '', 0, 0, false, NULL, false, NULL, 0, '', '', '', NULL, NULL, e.event FROM cloud.events e WHERE e.factory = $1 AND e.sequence "
+	liveSaid   = " UNION ALL SELECT '', 0, false, false, false, 0, '', '', '', '', NULL, '', '', '', 0, 0, false, NULL, false, NULL, 0, '', '', '', NULL, NULL, e.event, '' FROM cloud.events e WHERE e.factory = $1 AND e.sequence "
 	saidNamed  = liveSaid + "= ANY($5)"
 	saidByActs = liveSaid + "IN (SELECT event FROM cloud.acts WHERE factory = $1 AND id = ANY($3))"
 	liveEnds   = `SELECT id FROM cloud.live_items WHERE factory = $1 AND ended AND entered >= $2
@@ -95,10 +95,10 @@ var (
 	headAhead = fmt.Sprintf(readsLive, liveAhead)
 	headAsked = fmt.Sprintf(readsLive, ", filled IS NOT NULL AND named IS NOT DISTINCT FROM sequence, coalesce((SELECT sequence FROM cloud.events WHERE factory = $1 ORDER BY sequence DESC LIMIT 1), 0)")
 
-	inWhole  = fmt.Sprintf(liveItem, "i.state", "false", "false")
-	inBare   = fmt.Sprintf(liveItem, "i.state", "false", "i.version || ' ' || i.flow = ANY($2) AND (SELECT version FROM cloud.live WHERE factory = $1) || ' ' || i.flow = ANY($2)")
-	inNarrow = fmt.Sprintf(liveItem, narrowState, liveSmall, "false")
-	inAhead  = fmt.Sprintf(liveItem, "CASE WHEN i.id = ANY($4) AND i.stands = ANY($6) AND ("+liveWithin+") IS NOT TRUE THEN '{}' ELSE "+narrowState+" END", liveSmall, "false")
+	inWhole  = fmt.Sprintf(liveItem, "i.state", "''", "false", "false")
+	inBare   = fmt.Sprintf(liveItem, "i.state", lastFor("i.id"), "false", "i.version || ' ' || i.flow = ANY($2) AND (SELECT version FROM cloud.live WHERE factory = $1) || ' ' || i.flow = ANY($2)")
+	inNarrow = fmt.Sprintf(liveItem, narrowState, "''", liveSmall, "false")
+	inAhead  = fmt.Sprintf(liveItem, "CASE WHEN i.id = ANY($4) AND i.stands = ANY($6) AND ("+liveWithin+") IS NOT TRUE THEN '{}' ELSE "+narrowState+" END", "''", liveSmall, "false")
 
 	narrowState = `(SELECT jsonb_strip_nulls(to_jsonb(r)) || jsonb_strip_nulls(jsonb_build_object('Given', (SELECT jsonb_agg(jsonb_build_object('Event', g->'Event')) FROM jsonb_array_elements(nullif(r."Given", 'null')) g))) FROM jsonb_to_record(i.state) AS r("` + strings.Join(engine.LiveNarrow, `" jsonb, "`) + `" jsonb))`
 )
@@ -182,10 +182,10 @@ func (r *liveRows) asks(b *pgx.Batch, do string, into *[]engine.LiveItem, said *
 	}
 	b.Queue(do, args...).Query(func(rows pgx.Rows) error {
 		for rows.Next() {
-			it, program := engine.LiveItem{Item: &engine.Item{}}, ""
+			it, program, last := engine.LiveItem{Item: &engine.Item{}}, "", ""
 			var state, text *string
 			if err := rows.Scan(&it.ID, &it.Place, &it.Open, &it.Asks, &it.Ended, &it.Closed, &it.Step, &it.Workflow, &it.Version, &it.Category, &it.Tags, &it.Title, &it.Repository, &it.Task, &it.Revised, &it.Text,
-				&it.Lands, &it.Homes, &it.Narrow, &state, &it.Stopped, &it.Fault, &program, &it.Source, (*[]byte)(&it.Look), &it.Revisions, &text); err != nil {
+				&it.Lands, &it.Homes, &it.Narrow, &state, &it.Stopped, &it.Fault, &program, &it.Source, (*[]byte)(&it.Look), &it.Revisions, &text, &last); err != nil {
 				return err
 			}
 			if text != nil {
@@ -202,6 +202,7 @@ func (r *liveRows) asks(b *pgx.Batch, do string, into *[]engine.LiveItem, said *
 			if len(it.Tags) == 0 {
 				it.Tags = nil
 			}
+			it.Last, _ = time.Parse(time.RFC3339Nano, last)
 			r.halters[it.ID] = halt{it.Stopped, program}
 			*into = append(*into, it)
 		}
@@ -687,6 +688,7 @@ type Live struct {
 	Heard  time.Time
 	Broken []engine.LiveItem
 	Named  bool
+	Lasts  map[string]time.Time
 
 	open      []engine.LiveItem
 	schedules map[string]json.RawMessage
@@ -745,7 +747,7 @@ func (l *Live) Open() ([]engine.LiveItem, error) { return l.open, nil }
 func (l *Live) Schedules(string) (map[string]json.RawMessage, error) { return l.schedules, nil }
 
 func (s *Server) opensLive(ctx context.Context, tx pgx.Tx, factory int64) (*Live, error) {
-	l := &Live{liveRows: &liveRows{ctx: ctx, tx: tx, factory: factory, sets: &s.by.sets}, schedules: map[string]json.RawMessage{}, settled: map[string]ledger.Event{}, heard: map[string]bool{}}
+	l := &Live{Lasts: map[string]time.Time{}, liveRows: &liveRows{ctx: ctx, tx: tx, factory: factory, sets: &s.by.sets}, schedules: map[string]json.RawMessage{}, settled: map[string]ledger.Event{}, heard: map[string]bool{}}
 	all, held, sets, pathless := l.sets.known(factory)
 	var last lastEvent
 	var applied []appliedSet
@@ -765,7 +767,7 @@ func (s *Server) opensLive(ctx context.Context, tx pgx.Tx, factory int64) (*Live
 	}
 	for _, it := range found {
 		if it.Open {
-			l.open = append(l.open, it)
+			l.open, l.Lasts[it.ID] = append(l.open, it), it.Last
 		}
 		if it.Stopped != 0 {
 			l.Broken = append(l.Broken, it)

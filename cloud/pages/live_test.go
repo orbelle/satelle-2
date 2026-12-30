@@ -141,7 +141,7 @@ func TestActiveTheMenuAndTheFactoriesAreReadFromTheLiveRowsAlone(t *testing.T) {
 		w.has(path, words(rec.Body.String()), says...)
 	}
 	menu := []string{"Actions 2", "Stories 6", "mood:wet 2"}
-	reads(home, append(menu, "sto_2 inking scribe @ desk Sonnet of dust", "Untouched haiku (sto_5): move to binned waits")...)
+	reads(home, append(menu, "sto_2 Sonnet of dust inking ● scribe @ desk for ", "Untouched haiku (sto_5): move to binned waits")...)
 	reads(listed, menu...)
 	reads("/f/", "Actions 2", "Running 1", "Next 1", "Backlog 2")
 	reads("/f/switch?of=fac_1&at=", "2 actions wait")
@@ -173,6 +173,19 @@ func TestAPageOfTheListTakesAsManyStatementsHoweverManyStoriesThereAre(t *testin
 		}
 	}
 	t.Logf("%v", took)
+	const before = 8
+	w := laid(t, crowding)
+	w.crowds(0, 100)
+	w.create("sto_bare", engine.Created{Title: "Bare", Category: "single"})
+	for query, rows := range map[string]int{"category=joint": 100, "category=single": 1} {
+		if n := w.statements(listed + "?" + query); n != before {
+			t.Errorf("the list with %q takes %d statements, and took %d", query, n, before)
+		}
+		body := w.page(listed + "?" + query)
+		if all := entriesOf(body); len(all) != rows || strings.Contains(body, "shown in short") {
+			t.Errorf("the list with %q has %d rows, and not %d in full", query, len(all), rows)
+		}
+	}
 }
 
 func (w *world) empties() {
@@ -484,7 +497,7 @@ func TestAnAIClientIsAnsweredFromTheLiveRowsAsTheListIs(t *testing.T) {
 	if a, err = w.answers().Releases(t.Context(), "fac_1", 1, 1, 1); err != nil || !strings.Contains(a.Behind, "no ink") || strings.Contains(a.Behind, "blot") {
 		t.Errorf("the queues and their tasks from the live rows say that they are behind so: %q %v", a.Behind, err)
 	}
-	for _, statement := range []string{"SELECT v, count(*)", "SELECT count(*), count(*) FILTER", "SELECT v, n, id FROM"} {
+	for _, statement := range []string{"SELECT v, count(*)", "SELECT count(*), count(*) FILTER", "SELECT v, n, id,"} {
 		w.source.held.items.refuses = statement
 		if a, err := asks(); err == nil {
 			t.Errorf("without what %q reads the answer is %+v", statement, a)

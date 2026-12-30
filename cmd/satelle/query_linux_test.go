@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -11,6 +12,17 @@ func (w *world) ioOf(pid int) string {
 	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/io", pid))
 	w.must(err)
 	return string(data)
+}
+
+func (w *world) ranFor(pid int) (all string) {
+	w.t.Helper()
+	threads, err := filepath.Glob(fmt.Sprintf("/proc/%d/task/*/schedstat", pid))
+	w.must(err)
+	for _, thread := range threads {
+		data, _ := os.ReadFile(thread)
+		all += string(data)
+	}
+	return all
 }
 
 func TestAStreamReadsNothingWhileNothingChanges(t *testing.T) {
@@ -27,8 +39,8 @@ func TestAStreamReadsNothingWhileNothingChanges(t *testing.T) {
 	w.until("the stream reads nothing in five turns of an idle serve", func() bool {
 		before := w.ioOf(reader)
 		for range 5 {
-			turn := w.ioOf(serve)
-			w.until("serve takes a turn", func() bool { return w.ioOf(serve) != turn })
+			turn := w.ranFor(serve)
+			w.until("serve takes a turn", func() bool { return w.ranFor(serve) != turn })
 		}
 		return w.ioOf(reader) == before
 	})

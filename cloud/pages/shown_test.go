@@ -62,7 +62,7 @@ func TestActiveWithNothingNewReadsNoItemAndWorksNothingOut(t *testing.T) {
 	w.page(home)
 	sees := func(when, path string, header ...string) {
 		t.Helper()
-		w.has(when+" "+path, w.stored(when, path, header...), "Actions 3", "sto_2 inking scribe @ desk Sonnet of dust")
+		w.has(when+" "+path, w.stored(when, path, header...), "Actions 3", "sto_2 Sonnet of dust inking ● scribe @ desk for ")
 	}
 	for _, path := range []string{home, home + "?cleared=1", home + "?at=sto_2", home + "?actions=2"} {
 		sees("with nothing new", path)
@@ -202,7 +202,7 @@ func followsNoEvent(t *testing.T, live bool) {
 	load("when one leads again", "Which ink", false)
 	load("within the limit of a step", "queue monday holds 2", true)
 	w.shows(listed+"/sto_8", "gate critic, and 30m0s is left of its agent_wait")
-	load("while the reviewer of a move is at its limit", "sto_8 limbo next Dirge", true)
+	load("while the reviewer of a move is at its limit", "sto_8 Dirge limbo next for ", true)
 	ask := between(w.page("/f/"), `data-ask="`, `"`)
 	marked := w.get(ask).Body.String()
 	load("with a wait that goes on", "agent_wait", false)

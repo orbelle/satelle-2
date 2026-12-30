@@ -73,6 +73,12 @@ func TestASettingThatCannotBeIsRefusedWithTheReason(t *testing.T) {
 	}
 	refused(`"moon" is no machine of this factory`, "moon", "max_stories=1")
 	refused("parallel.limit is a setting of the factory", "nut", "parallel.limit=2")
+	for _, value := range []string{"a", ""} {
+		refused("machine_tags is a setting of one machine: name it with --machine", "", "machine_tags="+value)
+	}
+	for _, value := range []string{"a b", " a", "a, b", ",", "a,", "a,,b", " "} {
+		refused(`machine_tags cannot be "`+value+`": it is one or more tags with commas between them, each one word without white space or a comma`, "nut", "machine_tags="+value)
+	}
 
 	w.sets("", "machine_type=balanced")
 	w.sets("nut", "machine_type=dedicated")
@@ -85,7 +91,8 @@ func TestASettingThatCannotBeIsRefusedWithTheReason(t *testing.T) {
 }
 
 func TestTheOrchestratorSetsAndTakesBackEachRunningSettingWithAndWithoutRoles(t *testing.T) {
-	values := map[string][]string{engine.RunningStories.Says: {"-1", "6", "1"}, engine.RunningCount.Says: {"4", "6", "3"}, engine.RunningTypes.Says: {"dedicated", "balanced"}}
+	values := map[string][]string{engine.RunningStories.Says: {"-1", "6", "1"}, engine.RunningCount.Says: {"4", "6", "3"}, engine.RunningTypes.Says: {"dedicated", "balanced"},
+		engine.RunningTagged.Says: {"machine:container", "a,b"}}
 	for _, people := range []string{"[people]\nann = []\n", roster} {
 		w := newTrial(t)
 		w.put(map[string]string{configFile: read(t, w.Root, filepath.Join(folder, configFile)) + people,
@@ -111,7 +118,7 @@ func TestTheOrchestratorSetsAndTakesBackEachRunningSettingWithAndWithoutRoles(t 
 		}
 		for _, k := range engine.RunningKeys {
 			for _, machine := range []string{"", "nut"} {
-				if machine != "" && !k.OfMachine() {
+				if machine != "" && !k.OfMachine() || machine == "" && k.Name == engine.RunningTags {
 					continue
 				}
 				for _, to := range append(values[k.Kind.Says], "") {
@@ -265,14 +272,15 @@ func TestAnApplyThatChangesMachinesTomlEndsWhatWasSetForTheMachines(t *testing.T
 	w.put(file("nut", 6))
 	must(t, w.takeSettings(t.Context()))
 	w.sets("", "max_stories=4", "machine_type=dedicated", "parallel.limit=9")
-	w.sets("nut", "max_stories=4", "machine_type=dedicated")
-	all := []string{"machine_type=dedicated", "max_stories=4", "parallel.limit=9", "nut-one machine_type=dedicated", "nut-one max_stories=4"}
+	const tags = "nut-one machine_tags=machine:container,b"
+	w.sets("nut", "max_stories=4", "machine_type=dedicated", "machine_tags=machine:container,b")
+	all := []string{"machine_type=dedicated", "max_stories=4", "parallel.limit=9", tags, "nut-one machine_type=dedicated", "nut-one max_stories=4"}
 	w.put(map[string]string{"skills/other.md": "Do it.\n"})
 	remain("after an apply of another file", all...)
 	inForce("after an apply of another file", 4, engine.Dedicated)
 
 	w.put(file("box", 6))
-	remain("after an apply of another alias", "parallel.limit=9")
+	remain("after an apply of another alias", "parallel.limit=9", tags)
 	inForce("after an apply of another alias", 6, engine.Balanced)
 
 	w.sets("", "max_stories=4", "machine_type=dedicated")
@@ -280,13 +288,13 @@ func TestAnApplyThatChangesMachinesTomlEndsWhatWasSetForTheMachines(t *testing.T
 	w.put(map[string]string{"skills/other.md": "Do it well.\n"})
 	remain("set again, and after an apply of another file", all...)
 	w.put(file("box", 5))
-	remain("after an apply of another number", "parallel.limit=9")
+	remain("after an apply of another number", "parallel.limit=9", tags)
 	inForce("after an apply of another number", 5, engine.Balanced)
 
 	w.sets("", "max_stories=4")
 	must(t, os.Remove(filepath.Join(w.Root, folder, machinesFile)))
 	w.put(nil)
-	remain("after an apply without the file", "parallel.limit=9")
+	remain("after an apply without the file", "parallel.limit=9", tags)
 }
 
 func TestAnApplyEndsWhatWasSetWhenTheCommitBeforeItCannotBeRead(t *testing.T) {
@@ -340,6 +348,49 @@ func TestSettingSaysWhereTheTypeOfAMachineComesFrom(t *testing.T) {
 	w.put(map[string]string{machinesFile: "max_stories = 2\n"})
 	says("", "balanced", "box dedicated said by the machine when it joined")
 	says("box", "box dedicated said by the machine when it joined")
+}
+
+func TestSettingSaysWhichTagsAMachineHasAndWhereTheyComeFrom(t *testing.T) {
+	w := newSmall(t)
+	w.put(map[string]string{machinesFile: "max_stories = 2\n"})
+	w.role.know(nil)
+	w.begun.Tags = []string{"here"}
+	box := cloud.Host{ID: 2, Machine: "box", Offer: []byte(`{"tags":["machine:container","b"]}`)}
+	must(t, w.setJoined(func(*joined) *joined {
+		return &joined{Server: "http://127.0.0.1:1", Name: "trial", Hosts: []cloud.Host{{ID: 1, Machine: "a-" + hostname(), This: true}, box, {ID: 3, Machine: "desk"}}}
+	}))
+	says := func(machine string, want ...string) {
+		t.Helper()
+		all, err := w.Settings(t.Context(), machine)
+		must(t, err)
+		var got []string
+		for _, s := range all {
+			if s.Key == engine.RunningTags {
+				got = append(got, strings.TrimSpace(s.Machine+" "+s.Value+" "+s.Reason))
+			}
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("of %q it says %q, and not %q", machine, got, want)
+		}
+	}
+	here := hostname() + " here said by the machine when it joined"
+	const said = "box machine:container,b said by the machine when it joined"
+	one := func(want ...string) []string {
+		all := append([]string{here}, want...)
+		slices.Sort(all)
+		return all
+	}
+	says("", one(said)...)
+	says("box", said)
+	says("desk", "desk")
+	w.sets("box", "machine_tags=c")
+	w.sets("desk", "machine_tags=d,e")
+	says("", one("box c it is so", "desk d,e it is so")...)
+	says("box", "box c it is so")
+	w.sets("box", "machine_tags=")
+	w.sets("desk", "machine_tags=")
+	says("", one(said)...)
+	says("desk", "desk")
 }
 
 func TestSettingSaysWhereTheMaxStoriesOfAMachineComeFrom(t *testing.T) {

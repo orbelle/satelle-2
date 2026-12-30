@@ -78,8 +78,8 @@ func TestRequestsStandByStatusWithTheNewestFirst(t *testing.T) {
 	w.equal("the statuses", headsOf(body), "unheard 2", "growing 1")
 	w.equal("the requests", entriesOf(body), "ask_4", "ask_3", "ask_1")
 	for id, want := range map[string]string{
-		"ask_1": "ask_1 growing next Two wishes",
-		"ask_3": "ask_3 unheard backlog One more verse",
+		"ask_1": "ask_1 Two wishes growing next raised ago",
+		"ask_3": "ask_3 One more verse unheard backlog raised ago",
 	} {
 		if got := w.ageless(id, w.rowOf(body, id)); got != want {
 			t.Errorf("%s stands as %q, and not as %q", id, got, want)

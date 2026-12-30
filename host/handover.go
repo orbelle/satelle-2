@@ -834,7 +834,7 @@ func GoOn(next Replaced, args, environment []string, handed []*Factory) error {
 	for _, fd := range lending {
 		unix.FcntlInt(uintptr(fd), unix.F_SETFD, 0)
 	}
-	err := syscall.Exec(next.Program, args, environment)
+	err := Become(next.Program, args, environment)
 	for _, fd := range lending {
 		unix.FcntlInt(uintptr(fd), unix.F_SETFD, unix.FD_CLOEXEC)
 	}

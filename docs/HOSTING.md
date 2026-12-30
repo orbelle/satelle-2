@@ -261,6 +261,8 @@ with each release, after the server.
   service works when its own version lies between that one and the version of the
   database. A version that takes something away raises the lowest one, in a
   release after the one that stopped using it.
+- `cloud.events` has an index on the item of each event, by which the list of stories and Active find the last event of each row. Version
+  43 of the schema makes it, and nothing can be stored in a ledger while it is made.
 - A start that cannot get a lock on the database within 10 seconds ends and names
   the login that holds it. A change of the schema that could not get its tables
   has then changed nothing, and the release before goes on serving.

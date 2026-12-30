@@ -321,6 +321,9 @@ func (f *Factory) looks(ctx context.Context) (*learning, error) {
 	}
 	f.lookAtParts(ctx, l, tools, look)
 	parts := slices.Sorted(maps.Keys(l.known))
+	if keepsApart != nil {
+		look(setApart, accessGood, again, keepsApart)
+	}
 	f.lookAtWords(ctx, c, look)
 	if self.TakesAny() {
 		f.lookAtSecrets(ctx, c, many, look)

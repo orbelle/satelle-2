@@ -135,11 +135,18 @@ func (s *Store) applied(to uint64) (engine.Applied, error) {
 	if err != nil {
 		return engine.Applied{}, err
 	}
-	members, err := s.query("SELECT event FROM events WHERE json_extract(event, '$.Operation') >= 'member.' AND json_extract(event, '$.Operation') < 'member/' AND sequence <= ? ORDER BY sequence", int64(to))
+	ruled := func(kind string) ([]ledger.Event, error) {
+		return s.query("SELECT event FROM events WHERE json_extract(event, '$.Operation') >= ? AND json_extract(event, '$.Operation') < ? AND sequence <= ? ORDER BY sequence", kind+".", kind+"/", int64(to))
+	}
+	members, err := ruled("member")
 	if err != nil {
 		return engine.Applied{}, err
 	}
-	return engine.AppliedBy(append(last, members...)...)
+	settings, err := ruled("running")
+	if err != nil {
+		return engine.Applied{}, err
+	}
+	return engine.AppliedBy(slices.Concat(last, members, settings)...)
 }
 
 func (s *Store) raised(id string) (raised engine.Raised, found bool, err error) {

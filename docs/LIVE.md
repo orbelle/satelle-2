@@ -93,7 +93,9 @@ One row for a story or task. Key: `(factory, id)`. Filled to 70 percent.
 Indexes, all beginning with `factory`: `place` (unique); a partial one of the open items; a partial one of those with an open
 action; `closed` and `entered` of the ended ones; `(flow, place)`; `(schedule, place)` and `(alert, place)` where there is
 one; and two GIN indexes on `people` and on `tags`. Those of the place, of the open, of the asking and of the ended ones by
-`closed` and by `entered` are there, and one of the stopped ones. The columns `trail`, `breached` and `talks` are not there yet.
+`closed` and by `entered` are there, and one of the stopped ones. The columns `trail`, `breached` and `talks` are not there yet. An index of
+`cloud.events` on the item of each event finds the last event of a row in the list of stories and in Active. `cloud.live_events` does not take
+its place yet: it is complete only up to `named`, and has no row for an item with an ID of more than 1000 bytes.
 
 ### The other tables
 
@@ -267,6 +269,10 @@ processor and not 151, and the numbers 111 ms and not 124.
 
 A load may take 75 ms of the processor in the mean, and the measurement fails above that. An event was locked 3.9 ms longer at the
 median and 10.3 ms at the 95th percentile, and took 5.2 ms more of the processor.
+
+The full measurement of the program after that, but before Active read the last event of each row, took at best 78.7 ms of the processor for a load of Active and 61.6 ms for the numbers,
+beside other work of the machine, and a load of Active took 17% less than before in runs taken in turns, 125.0 ms against 151.1. So 75 ms
+was not shown for Active, and a note of the orchestrator of the factory, 123924 of 2026-12-30, let it through.
 
 Reasons for the load:
 

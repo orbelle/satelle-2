@@ -441,8 +441,11 @@ func TestAnExecThatFailsEndsWhatRuns(t *testing.T) {
 	pid := m.atWork("sto_exec")
 	m.handsOver()
 	nothing := filepath.Join(t.TempDir(), "nothing")
-	write(t, nothing, "this is no program")
+	write(t, nothing, "\x7fELF, and no program")
 	holds(t, GoOn(Replaced{nothing}, []string{nothing}, nil, []*Factory{m.Factory}), nothing+" cannot be started")
+	if about, err := os.Stat(nothing); err != nil || about.Mode() != 0o644 {
+		t.Errorf("the mode of the program is %v, %v", about.Mode(), err)
+	}
 	m.nothingIsLeft(pid)
 	if n := m.trial.counts("sto_exec"); n[engine.OpLapsed] != 1 || n[engine.OpStarted] != 1 {
 		t.Errorf("the record is %v", n)

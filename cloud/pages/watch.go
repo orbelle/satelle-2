@@ -126,7 +126,7 @@ func mark(seen Seen, all, less, late bool, now time.Time) string {
 	said := []any{seen.Head}
 	for _, h := range seen.Hosts {
 		word, check := checked(h)
-		said = append(said, word, h.ID, h.Machine, h.Signed, h.ForWork, h.Principal, h.Does, h.Chose, h.Prime, h.HandedBack, h.Gone, h.Serves, h.Cannot(), h.Given(), h.CanRun(), h.Runs(), h.Places(), h.Lacks(), h.Agents)
+		said = append(said, word, h.ID, h.Machine, h.Signed, h.ForWork, h.Principal, h.Does, h.Chose, h.Prime, h.HandedBack, h.Gone, h.Serves, h.Cannot(), h.Given(), h.CanRun(), h.Tags(), h.Runs(), h.Places(), h.Lacks(), h.Agents)
 		for _, a := range h.Agents {
 			said = append(said, a.Until.After(now))
 		}

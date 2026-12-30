@@ -59,6 +59,7 @@ type LiveItem struct {
 	Source    string
 	Look      json.RawMessage
 	Narrow    bool
+	Last      time.Time
 }
 
 type LiveRevision struct {
