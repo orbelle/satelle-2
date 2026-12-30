@@ -943,6 +943,8 @@ satelle setting max_stories=-1 --machine nut "I am away"      # its load decides
 satelle setting max_stories=0 --machine nut "It leaves"       # nothing new, and what runs there goes on to its end
 satelle setting max_stories= --machine nut "As the others"    # take that of the machine back
 satelle setting machine_type=dedicated --machine nut "It only does stories"
+satelle setting machine_tags=machine:container,size:small --machine nut "To compare it"   # in place of the tags that it said
+satelle setting machine_tags= --machine nut "As it said"      # take them back
 ```
 
 With `-1`, which holds where nothing is set, written or said, the load of a machine decides: it takes one more while
@@ -969,6 +971,22 @@ said. An apply that leaves the file as it was ends none, and `parallel.limit` st
 values that ended as `running.set`, right after the apply. When the commit that was applied before cannot be read, nobody
 can tell whether the file changed, and the values end too. The program of the machine that applies decides: an apply by
 an earlier release ends no value.
+
+`machine_tags` gives a machine tags, with which you tell kinds of machine apart. A tag is one word without white space or
+a comma, and may hold a colon. Satelle attaches no meaning to a tag, and which work a machine is given does not depend on
+it.
+
+- A worker says its own with `SATELLE_MACHINE_TAGS`, see [A worker in a container](#a-worker-in-a-container). The running
+  setting goes before them. `machines.toml` has no key for tags.
+- They are set for one machine: without `--machine` the setting is refused, also when it is taken back.
+- They hold until they are taken back or set anew. An apply does not end them, also not one that changes `machines.toml`.
+- `satelle status` says `tags machine:container, size:small` of each machine that has some. The page Machines shows each
+  tag as a chip with its text.
+- The start and the end of a run are recorded with the tags that its machine had when the run started. [Ask for them with
+  `satelle query`](#ask-for-what-you-need-in-one-answer).
+- Releases up to 2.3.397 do not know them. The first one that does is the first whose `satelle query --parts` lists
+  `tags` in the part `machines`. A prime of an earlier release records no tags with a run, so update every machine that
+  can lead first.
 
 - Run it on [any joined machine](#give-a-command-on-any-machine) where a person is signed in,
   as a person with the right `answer` or as the orchestrator. The agent of a step may not do it. The reason is needed, and `satelle log`
@@ -1203,6 +1221,8 @@ The status tags are these, in this order:
   taken over the values of the files.
 - `max:NUMBER` or `max:dynamic`: how many stories the machine takes at most, or that its load decides. It is
   missing as long as `type:` is.
+- Each [tag that the machine was given](#change-how-much-runs), with its text as it was given, such as
+  `machine:container`. A machine without tags has none here.
 - `does:own`, `does:watch` or `does:nothing`: the machine takes less than all work, see
   [what a machine does](#sign-a-machine-in). One that takes all work, or that hands it out now, has no such tag.
 - `role:NAME`, one for each role of the machine, or `role:all` where it is given none. How to give a machine its
@@ -1210,6 +1230,7 @@ The status tags are these, in this order:
 
 The colour of a tag stands for its key, and is the same on every machine and with every value. Only `check:failed` differs:
 it stands out in the colour of what failed or is held.
+The tags that a machine was given all have one colour, whatever their text.
 
 `type:` and `max:` have the values in force, wherever they were changed. The alias is the word behind the @ in names such as
 `code@home`: the alias that the factory gives the machine, or else `m` and its number in the factory, as in `m53`. It
@@ -2655,6 +2676,17 @@ The work that has run for more than two hours:
 satelle query '{"version":1,"parts":{"runs":{"where":{"since":{"older":"2h"}},"give":["item","step","gate","agent","machine","since"]}}}'
 ```
 
+The machines that have a tag now, and the start and the end of each run on a machine that had it when the run started:
+
+```sh
+satelle query '{"version":1,"parts":{"machines":{"where":{"tags":"machine:container"},"give":["name","tags"]}}}'
+satelle query '{"version":1,"parts":{"events":{"where":{"machine_tags":"machine:container"},"give":["at","did","item","step","machine_tags"]}}}'
+```
+
+The second gives the runs of a machine that is gone or has other tags by now too. An event that ends several runs at
+once has the tags of all of them. A run that was recorded by an earlier release, and a machine that runs one, have no
+tags. See [Change how much runs](#change-how-much-runs) for how a machine gets them and from which release on.
+
 In `where` a field has one value, a list of values of which one is enough, or for a number or a time `min` and `max`.
 A time also has `older` and `newer`, with a length such as `90s`, `15m` or `5d`.
 
@@ -2761,6 +2793,7 @@ package is private: sign in to `ghcr.io` with a GitHub token that has
 | `SATELLE_CAN_RUN` | Optional: the roles that the machine [can run](#what-a-worker-can-run), with commas between them, such as `tester,builder`. It then gets only the work of the workflows and gates that these roles list. With `orchestrator` among them it can [lead](#a-container-that-leads). Without it, or with an empty text, it can run every workflow, and hands the role of prime back, so that it leads only as the [last resort](#a-container-that-leads). A text that names no role, such as `,`, ends the start. What `machines.toml` says for the machine goes before it. Releases up to 2.3.272 do not know it. |
 | `SATELLE_GIT_TOKEN` | Optional: the token for git over https. It is [not needed](#without-a-git-token) for a factory that is connected to GitHub. Satelle gives it to git, in its own calls and in the commands of steps and gates, also when the factory names secrets. The machine needs no credential helper for it. Where it has one, the token goes before it. The worker signs `gh` in with it in the commands of steps and gates too. It goes only to the host of `SATELLE_FACTORY_URL`, and never over plain http. A secret of the step or gate that signs `gh` in goes before it. One that is given is used until it ends, and the server is not asked for another: then start the container again with a new one. It must be able to push to each repository: with one that may only read the [machine check](#check-a-machine) fails and the worker gets no work. |
 | `SATELLE_MACHINE_TYPE` | Optional: `dedicated` when the machine only processes stories, so that it [may be loaded to the full](SUBSTRATE.md#how-many-items-a-machine-takes), or `balanced`. `off` and an empty text mean `balanced`, which it is without the variable too. Anything else ends the start. A running setting and `machines.toml` go before it. |
+| `SATELLE_MACHINE_TAGS` | Optional: one or more tags of the machine with commas between them, such as `machine:container,size:small`. Each is one word without white space or a comma, and may hold a colon. Without it, or with an empty text, the machine says none. Anything else ends the start. The running setting [`machine_tags`](#change-how-much-runs) goes before it. Satelle attaches no meaning to a tag. Releases up to 2.3.397 do not know it. |
 | `SATELLE_MAX_STORIES` | Optional: the most stories that the machine [takes at once](SUBSTRATE.md#how-many-items-a-machine-takes), a whole number of at least 1, or `-1`, which leaves it to its load. Without it, or with an empty text, the machine goes by `machines.toml`, and else by its load. Anything else ends the start. A running setting and `machines.toml` go before it, also when they are higher. A release from before this variable does not read it, and the load decides there. |
 | `SATELLE_HEALTH_PORT` | Optional: the port, from 1 to 65535, on which the worker answers [whether it is well](#whether-a-worker-is-well). Without it the worker listens on nothing. |
 | those of `agents.NAME.sign_in` | What each agent program signs in with. A worker whose [roles](#what-a-worker-can-run) have no step or gate that calls an agent needs none of them. |

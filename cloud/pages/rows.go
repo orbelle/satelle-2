@@ -309,6 +309,9 @@ func (p page) tagsOf(m machine) (all []chip) {
 	if most := p.stories(m); most != none {
 		all = append(all, chip{Key: "max", Text: most})
 	}
+	for _, tag := range p.applied.Running.Tags(m.Host.Machine, m.Host.Tags()) {
+		all = append(all, chip{Text: tag})
+	}
 	if !m.Prime && !m.TakesAny() {
 		all = append(all, chip{Key: "does", Text: m.Duty()})
 	}
@@ -320,6 +323,9 @@ func (p page) tagsOf(m machine) (all []chip) {
 		all = append(all, chip{Key: "role", Text: role})
 	}
 	for i, tag := range all {
+		if tag.Key == "" {
+			continue
+		}
 		all[i].Class = "kv-" + tag.Key
 		if tag.Key == "check" && tag.Text == cloud.CheckFailed {
 			all[i].Class += " " + toneBad

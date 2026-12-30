@@ -234,6 +234,7 @@ func (b *Book) judge(by Actor, may func() (string, error), build func() ([]entry
 		return nil, err
 	}
 	events, at := []ledger.Event{b.f.head}, b.now().UTC().Format(time.RFC3339Nano)
+	ended := map[uint64]bool{}
 	for i, n := range all {
 		evidence, err := json.Marshal(n.payload)
 		if err == nil && role != "" {
@@ -247,6 +248,9 @@ func (b *Book) judge(by Actor, may func() (string, error), build func() ([]entry
 		}
 		if err == nil && len(orchestrates) != 0 {
 			evidence, err = withField(evidence, orchestratesField, orchestrates[i])
+		}
+		if tags := b.f.tagsOfEnded(n, ended); err == nil && len(tags) != 0 {
+			evidence, err = withField(evidence, "MachineTags", tags)
 		}
 		if err != nil {
 			return nil, err
@@ -835,7 +839,7 @@ func (b *Book) begins(a Action, by Actor, worker string, author Author, done boo
 			n.For = author.For
 			n.Reason = cmp.Or(author.Reason, a.Reason)
 			if a.Kind != KindPerson {
-				n.Worker, n.Machine, n.Overdue = worker, author.Machine, author.Overdue
+				n.Worker, n.Machine, n.MachineTags, n.Overdue = worker, author.Machine, author.MachineTags, author.Overdue
 			} else {
 				unlike := ""
 				if a.Last != nil {

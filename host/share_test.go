@@ -2651,19 +2651,48 @@ func TestNewWorkGoesToABalancedMachineOnlyWhenNoDedicatedOneHasAFreePlace(t *tes
 	for _, id := range []string{"sto_1", "sto_2", "sto_3", "sto_4"} {
 		must(t, w.Book.Create(id, engine.Created{Title: id, Repository: "child"}, ann))
 	}
+	must(t, w.takeSettings(t.Context()))
+	goes := func(what string, a engine.Action, want, because string) {
+		t.Helper()
+		w.goes(what, a, want, because)
+		plain := w.role.known()
+		tagged := slices.Clone(plain)
+		var set, back []engine.RunningChange
+		for i, h := range plain {
+			o, _ := offered(h)
+			o.Tags = []string{engine.Balanced, "machine:container"}
+			if o.Type != engine.Dedicated {
+				o.Tags[0] = engine.Dedicated
+			}
+			text, err := offerText(o)
+			must(t, err)
+			tagged[i].Offer = text
+			set = append(set, engine.RunningChange{Key: engine.RunningTags, Machine: h.Machine, To: o.Tags[0]})
+			back = append(back, engine.RunningChange{Key: engine.RunningTags, Machine: h.Machine})
+		}
+		w.role.know(tagged)
+		w.goes(what+", and tags that the machines say,", a, want, because)
+		change := func(changes []engine.RunningChange) {
+			must(t, w.Book.SetRunning(changes, "it is so", func(engine.Running) error { return nil }, ann))
+		}
+		change(set)
+		w.goes(what+", and tags that were set,", a, want, because)
+		change(back)
+		w.role.know(plain)
+	}
 	step := engine.Action{Item: "sto_1", Step: "first", Kind: engine.KindCommand}
 	gate, check := step, step
 	gate.Gate, check.Gate, check.Kind = "seen", "asked", engine.KindCheck
 	both := func(what, want string) {
 		t.Helper()
-		w.goes("a step "+what, step, want, "")
-		w.goes("a gate "+what, gate, want, "")
+		goes("a step "+what, step, want, "")
+		goes("a gate "+what, gate, want, "")
 	}
 	dedicated := func(items int) offer { return offer{Items: items, Type: engine.Dedicated} }
 
 	w.joinedBy(map[string]offer{"attic": dedicated(1), "barn": dedicated(2), "desk": {Items: 20}})
 	both("with a free place on two dedicated machines", "host 3")
-	w.goes("a look for an answer", check, "host 1", "")
+	goes("a look for an answer", check, "host 1", "")
 	w.begin("sto_2", "host 3")
 	w.begin("sto_3", "host 3")
 	both("with a free place on one dedicated machine", "host 2")
@@ -2678,7 +2707,7 @@ func TestNewWorkGoesToABalancedMachineOnlyWhenNoDedicatedOneHasAFreePlace(t *tes
 
 	w.begin("sto_1", "host 4")
 	w.joinedBy(map[string]offer{"attic": dedicated(2), "barn": dedicated(1), "desk": {Items: 20}})
-	w.goes("a gate of an item that a balanced machine works on", gate, "host 2", "")
+	goes("a gate of an item that a balanced machine works on", gate, "host 2", "")
 
 	step.Item, gate.Item = "sto_5", "sto_5"
 	must(t, w.Book.Create("sto_5", engine.Created{Title: "five", Repository: "child"}, ann))

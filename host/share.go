@@ -778,6 +778,8 @@ type offer struct {
 	Short string `json:"short,omitempty"`
 	Type  string `json:"type,omitempty"`
 
+	Tags []string `json:"tags,omitempty"`
+
 	CanRun []string `json:"can_run,omitempty"`
 
 	MaxStories int `json:"max_stories,omitempty"`
@@ -962,6 +964,10 @@ type tried struct {
 func (f *Factory) typeAt(r engine.Running, h cloud.Host) string {
 	is, _ := r.Type(f.machineOf(h), f.saidBy(h).kind)
 	return is
+}
+
+func (f *Factory) tagsOn(r engine.Running, h cloud.Host) []string {
+	return r.Tags(f.machineOf(h), f.saidBy(h).tags)
 }
 
 func (f *Factory) takesNothing(r engine.Running, h cloud.Host) bool {

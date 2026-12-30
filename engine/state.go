@@ -423,6 +423,8 @@ type Author struct {
 	Shows   string
 	Machine string
 	Overdue bool
+
+	MachineTags []string `json:",omitempty"`
 }
 
 type Attempt struct {

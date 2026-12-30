@@ -32,8 +32,23 @@ with what the file says where that differs, and changes none. What was set is ke
 | `max_stories` | How many stories a machine takes at once: a whole number of at least 1, or `-1`, which leaves it to the load of the machine. For one machine also `0`: it takes nothing new, see below. It is never more than the number in `machines.toml`, nor than `parallel.limit` where that is set. An item that only waits for a person or for an answer from outside takes no place, nor does the work of a step or gate with `no_place`. A free place goes first to a task that carries items, then to an item that has left the step at which it waits, then to a new one, and within each to the one that holds the most others back, when `depends.passes` is set. See "Which item is next" and "How many items a machine takes". | the number in `machines.toml`, then what the machine said when it joined, and else `-1` |
 | `machine_type` | By which limits the load of a machine is judged: `dedicated` for a machine that only processes stories, or `balanced` for one that is used for other things too. See "How many items a machine takes". | what `machines.toml` says, then what the machine said when it joined, and else `balanced` |
 | `parallel.limit` | The hard limit of the factory: how many items it works on at once at most, over all its machines, at least 1. See "How many stories a factory runs". | none: with the table `parallel` the places of the machines make the number, and without it each machine goes by its own |
+| `machine_tags` | The tags of one machine: one or more with commas between them, each one word without white space or a comma, such as `machine:container,size:small`. They tell kinds of machine apart, see below. | what the machine said when it joined, and else none |
 
-- Each can be set for the factory. `max_stories` and `machine_type` can be set for one machine
+A worker that is started with `SATELLE_MACHINE_TAGS=machine:container,size:small` says these tags when it joins. An empty
+text gives none, and anything that is no tag ends the start. The running setting goes before them. See "A worker in a
+container" in RUN.md.
+
+- **Satelle attaches no meaning to a tag.** Which work a machine is given does not depend on it.
+  - `machine_tags` is set for one machine, and refused without `--machine`. `machines.toml` has no key for it.
+  - It holds until it is taken back or set anew, also after an apply that changes `machines.toml`.
+  - `satelle status` names the tags, and the page Machines shows each as a chip with its text.
+  - In `satelle query` the part `machines` has them in the field `tags`. The part `events` has the field `machine_tags`:
+    at the start and the end of a run, the tags that its machine had when the run started. `where` on either finds the
+    rows that have a tag.
+  - Releases up to 2.3.397 do not know them. The first one that does is the first whose `satelle query --parts` lists
+    `tags` in the part `machines`. A prime of an earlier release records no tags with a run, so update every machine that
+    can lead first.
+- Each but `machine_tags` can be set for the factory. `max_stories` and `machine_type` can be set for one machine
   too, by its short or its full name, and that goes before. So the order is: the machine, the factory, and then the last column.
 - A change holds on every machine within a minute. Work that runs is not stopped by it: a machine that has more than it
   may take gets nothing new until it has less.

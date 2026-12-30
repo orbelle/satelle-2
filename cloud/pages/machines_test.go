@@ -383,6 +383,29 @@ func TestATagOfAMachineHasTheColourOfItsKeyAndAFailedCheckStandsOut(t *testing.T
 	}
 }
 
+func TestMachinesShowsEachTagOfAMachineAsAChipWithItsText(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	for i, name := range []string{"said", "set", "older", "back"} {
+		h := cloud.Host{ID: int64(i + 1), Machine: name, Prime: i == 0, Serves: true, Seen: beaten, Offer: offers("2.3.32", "0123abcd", 2, 6, `,"tags":["machine:container","a&b"]`)}
+		if name == "older" {
+			h.Offer = offers("2.3.32", "0123abcd", 2, 6, "")
+		}
+		w.source.hosts = append(w.source.hosts, h)
+	}
+	w.takesOver(engine.RunningChange{Key: engine.RunningTags, Machine: "set", To: "role:big,c"})
+	rows := rowsOf(w.page(plants))
+	for key, want := range map[string]string{"machine-1": "machine:container a&b", "machine-2": "role:big c", "machine-3": "", "machine-4": "machine:container a&b"} {
+		var plain []string
+		for _, found := range regexp.MustCompile(`<span class="chip ">([^<]*)</span>`).FindAllStringSubmatch(rows[key], -1) {
+			plain = append(plain, html.UnescapeString(found[1]))
+		}
+		if got := strings.Join(plain, " "); got != want {
+			t.Errorf("the tags of %s are shown as %q, and not %q:\n%s", key, got, want, rows[key])
+		}
+	}
+}
+
 func TestTheViewOfAMachineListsThePartsOfItsCheckAndTakesLessDoesNotRepeatThem(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
