@@ -33,20 +33,27 @@ func TestWhatIsDueStaysTheSameUntilTheNextTurnAndNoLonger(t *testing.T) {
 		t.Errorf("before the work begins a time changes it: %s", turn)
 	}
 	w.beginsNext("sto_1")
+	if turn := w.steady(); !turn.IsZero() {
+		t.Errorf("a time changes work without a place that has begun: %s", turn)
+	}
+
+	gate := func(g Gate) *world {
+		w := withoutPlace(t, func(s *Step) { s.NoPlace, s.Gates = false, nil }, map[string]Gate{"ready": g})
+		w.atSecond("sto_1")
+		w.beginsNext("sto_1")
+		return w
+	}
+	if turn := gate(Gate{Command: "it", NoPlace: true}).steady(); !turn.IsZero() {
+		t.Errorf("a time changes a gate without a place that has begun: %s", turn)
+	}
+	w = gate(Gate{Command: "it", Limit: briefly})
 	began := w.now()
 	w.pass(30 * time.Second)
 	if turn := w.steady(); !turn.Equal(began.Add(time.Duration(briefly))) {
-		t.Fatalf("work that began at %s without a place turns at %s", began, turn)
+		t.Fatalf("a gate that began at %s turns at %s", began, turn)
 	}
 	w.pass(began.Add(time.Duration(briefly)).Sub(w.now()))
 	if due := w.due(KindExpire, "sto_1"); len(due) != 1 {
-		t.Errorf("at the turn the work does not end: %+v", due)
-	}
-
-	w = withoutPlace(t, func(s *Step) { s.NoPlace, s.Gates = false, nil }, map[string]Gate{"ready": {Command: "it", NoPlace: true}})
-	w.atSecond("sto_1")
-	w.beginsNext("sto_1")
-	if turn := w.steady(); !turn.Equal(w.now().Add(time.Duration(briefly))) {
-		t.Errorf("a gate that began at %s without a place turns at %s", w.now(), turn)
+		t.Errorf("at the turn the gate does not end: %+v", due)
 	}
 }

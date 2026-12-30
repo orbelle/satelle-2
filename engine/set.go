@@ -195,7 +195,14 @@ type Step struct {
 
 const briefly = Duration(2 * time.Minute)
 
-func (s Step) placeless() Duration { return cmp.Or(s.Limit, briefly) }
+func (s Step) light() bool { return s.NoPlace && s.Command != "" }
+
+func (s Step) stay() Duration {
+	if s.light() {
+		return 0
+	}
+	return s.Limit
+}
 
 type Raises struct {
 	Workflows []string
@@ -254,12 +261,7 @@ type Gate struct {
 	AddsTags     []string `toml:"adds_tags" json:",omitempty"`
 }
 
-func (g Gate) most() Duration {
-	if g.NoPlace && g.Command != "" {
-		return cmp.Or(g.Limit, briefly)
-	}
-	return g.Limit
-}
+func (g Gate) light() bool { return g.NoPlace && g.Command != "" }
 
 type Queue struct {
 	Workflow string

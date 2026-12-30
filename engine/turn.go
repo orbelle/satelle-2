@@ -21,9 +21,10 @@ func NextTurn(applied Applied, state State, now time.Time) (next time.Time) {
 	for _, id := range state.Live {
 		v := d.view(state.Items[id])
 		it := v.it
-		for _, since := range []time.Time{it.Began, it.Entered.Add(it.Rested), it.Since} {
-			after(v.step.Limit, since)
+		for _, since := range []time.Time{it.Began, it.Entered.Add(it.Rested)} {
+			after(v.step.stay(), since)
 		}
+		after(v.step.Limit, it.Since)
 		for _, set := range []*Set{current, v.set} {
 			after(set.Queues[v.step.Queue].Wait, it.Since)
 		}
@@ -34,8 +35,9 @@ func NextTurn(applied Applied, state State, now time.Time) (next time.Time) {
 			turns(it.Paused.Until)
 		}
 		for _, open := range it.Open {
-			after(v.step.placeless(), open.Started)
-			after(v.set.Gates[open.Gate].most(), open.Started)
+			if g := v.set.Gates[open.Gate]; !g.light() {
+				after(g.Limit, open.Started)
+			}
 		}
 		if len(it.Waiting) == 0 {
 			continue

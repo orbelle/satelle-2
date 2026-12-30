@@ -224,6 +224,8 @@ type Factory struct {
 
 	handedPrime bool
 	entryWait   time.Duration
+	aroundWork  time.Duration
+	scripts     scripts
 
 	at       sync.Map
 	pushed   sync.Map

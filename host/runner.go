@@ -478,6 +478,9 @@ func (f *Factory) script(ctx context.Context, a engine.Action) (_ *child, done f
 	if err == nil {
 		defer out.Close()
 		if err = ctx.Err(); err == nil {
+			if limit, _ := f.Book.ScriptLimit(a); limit != 0 {
+				c.deadline = time.Now().Add(time.Duration(limit))
+			}
 			err = c.start(cmd)
 		}
 	}
@@ -487,6 +490,7 @@ func (f *Factory) script(ctx context.Context, a engine.Action) (_ *child, done f
 		return nil, nil, false, err
 	}
 	h.works(c)
+	f.scripts.notes(a.Event(), false)
 	return c, done, false, nil
 }
 
@@ -496,6 +500,7 @@ func (f *Factory) command(ctx context.Context, a engine.Action) (engine.Report, 
 	if c != nil {
 		h := handOf(ctx)
 		done, h.done = h.done, nil
+		f.scripts.notes(a.Event(), false)
 	} else {
 		var barred bool
 		var err error
@@ -508,6 +513,11 @@ func (f *Factory) command(ctx context.Context, a engine.Action) (engine.Report, 
 		return engine.Report{}, err
 	}
 	defer c.clear()
+	f.scripts.notes(a.Event(), true)
+	if c.late {
+		_, over := f.Book.ScriptLimit(a)
+		return engine.Report{Verdict: engine.Cannot, Reason: over}, nil
+	}
 	code, err := c.outcome()
 	if code == noProgram {
 		f.able.forgetTools()

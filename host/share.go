@@ -457,6 +457,9 @@ func (f *Factory) carryOut(ctx context.Context, a engine.Action) parcel {
 	if err == nil {
 		p, err = f.place(ctx, a.Item)
 	}
+	if h != nil && h.parcel != nil {
+		f.scripts.notes(a.Event(), true)
+	}
 	if h != nil && h.parcel != nil && err == nil {
 		return f.bringBack(ctx, p, a, h.parcel.report(), *h.parcel.Now, h.since)
 	}
@@ -795,6 +798,8 @@ type offer struct {
 	Files   []string `json:"files,omitempty"`
 
 	Does []Doing `json:"does,omitempty"`
+
+	Scripts []scriptAt `json:"scripts,omitempty"`
 
 	Session *time.Time `json:"session,omitempty"`
 

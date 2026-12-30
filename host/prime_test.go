@@ -61,6 +61,7 @@ type site struct {
 
 	moves   bool
 	unswept bool
+	around  time.Duration
 	deploys []func(hub string) (pages string)
 }
 
