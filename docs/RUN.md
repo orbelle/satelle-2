@@ -55,10 +55,15 @@ busy one shows.
 ```sh
 satelle init --from git@git.example.com:team/factory.git --revision v1
 satelle init --from ../factory
+satelle init --from ../shop --folder factories/small
 ```
 
 SOURCE is a folder or a git address. REVISION is a commit, branch or tag of it;
 without one it is what the source has checked out.
+
+FOLDER is for a factory that is kept beside other files: a path from the top of
+the source to the folder that holds `.satelle`. Without one it is the top. A path
+that leads out of the source is refused, and so is a link.
 
 - The committed `.satelle` folder is taken: workflows, agents, skills, scripts
   and the tables `machine` and `parallel`. What is not committed there is not taken.
@@ -72,8 +77,8 @@ without one it is what the source has checked out.
 - `init` runs nothing of the source. Its scripts run on this machine once they
   are applied, so read `.satelle/scripts` and `.satelle/skills` before
   `satelle apply`.
-- The first line of `satelle.toml` names the source and its commit, to compare
-  the two later.
+- The first line of `satelle.toml` names the source, the FOLDER where one was given,
+  and the commit, to compare the two later.
 - A `.satelle` folder that is already there is never overwritten.
 
 ### When only a story applies the substrate

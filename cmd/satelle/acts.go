@@ -67,15 +67,19 @@ func (c call) init(here string) error {
 	if err != nil {
 		return err
 	}
+	within, args, err := option(args, "--folder")
+	if err != nil {
+		return err
+	}
 	revision, args, err := option(args, "--revision")
 	if err != nil {
 		return err
 	}
-	if len(args) != 0 || revision != "" && from == "" {
+	if len(args) != 0 || from == "" && (within != "" || revision != "") {
 		return errUsage
 	}
 	if from != "" {
-		return c.initFrom(here, from, revision)
+		return c.initFrom(here, from, within, revision)
 	}
 	wrote, err := host.Init(c.ctx, here)
 	for _, name := range wrote {
@@ -84,8 +88,8 @@ func (c call) init(here string) error {
 	return err
 }
 
-func (c call) initFrom(here, from, revision string) error {
-	s, err := host.InitFrom(c.ctx, here, from, revision)
+func (c call) initFrom(here, from, within, revision string) error {
+	s, err := host.InitFrom(c.ctx, here, from, within, revision)
 	if err != nil {
 		return err
 	}
