@@ -288,6 +288,19 @@ Change one thing, and watch it for a day before the next.
 | Memory moved to disk, and everything slow | `satelle status` on that machine: `free memory`, `memory pressure` and `io pressure` under `load`. For another machine, open its row on the page Status, at Load. | the pressure falls when fewer items run. Lower `max_stories` there. |
 | `address already in use` | `satelle log ID`: the reason of the check names the port. Then see what else ran on that machine. | it passes when it runs again. The test asks for a fixed port, or lost a race for one: see the next part. Of 99 test checks that did not pass in the factory above, 4 said this. |
 | Work that is ready does not start | `satelle status`: the row of each machine says how many items it takes, of how many, and why. | the reason is a limit of the load. With `machine.room_after` set, the page Active says "short of room". |
+| The load is held back by `cpu pressure`, although the processors are not all in use | `satelle status` on that machine: the reason under `load`. | the reason names no processor quota. When it does, the quota is used up and not the machine: see below. |
+
+A processor quota that is used up looks like a machine that is full, because the kernel counts the wait for the quota as
+cpu pressure. The reason under `load` tells them apart when `cpu pressure` is above its limit:
+
+- **It says "the processor quota of its service holds it back (processors: 3)".** The quota was used up since the
+  measurement before. It gives 3 processors, and other programs may still find free ones.
+- **It names only the pressure and its limit.** No quota that Satelle can read held the service back since then, so the
+  processors themselves are short.
+
+Fewer items run in both cases, because the quota is a true limit of the work. A higher quota or less work gives more
+places, and a higher `max_stories` does not. `systemctl --user cat satelle` shows a `CPUQuota` that was set on the service.
+Satelle reads the quota on Linux with cgroup v2. Elsewhere the reason never names one.
 
 It is broken and not busy when it also fails with nothing beside it, when `satelle status` lists something under
 "machine check not passed" or "machines lack", or when `satelle doctor` names a fault. More room does not help then. Only

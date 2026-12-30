@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -273,6 +274,8 @@ type gauge struct {
 	mu        sync.Mutex
 	at        time.Time
 	busy, all float64
+	throttled map[string]float64
+	quota     float64
 	governor  governor
 	last      *cloud.Load
 	start     *beginning
@@ -315,7 +318,63 @@ func (g *gauge) read() []cloud.Measure {
 		now, err := pressed(r.name)
 		found = append(found, measured(pressureOf(r.name), now, err))
 	}
+	g.quota = g.throttling()
 	return found
+}
+
+func (g *gauge) throttling() (least float64) {
+	before := g.throttled
+	g.throttled = map[string]float64{}
+	data, _ := os.ReadFile(filepath.Join(procDir, "self", "cgroup"))
+	for line := range strings.Lines(string(data)) {
+		group, ok := strings.CutPrefix(strings.TrimSpace(line), "0::")
+		if !ok {
+			continue
+		}
+		for group = path.Join("/", group); ; group = path.Dir(group) {
+			dir := filepath.Join(cgroupDir, group)
+			if count, ok := throttledIn(dir); ok {
+				g.throttled[group] = count
+				had, known := before[group]
+				if quota := quotaOf(dir); known && count > had && quota > 0 && (least == 0 || quota < least) {
+					least = quota
+				}
+			}
+			if group == "/" {
+				break
+			}
+		}
+	}
+	return least
+}
+
+func throttledIn(dir string) (float64, bool) {
+	data, _ := os.ReadFile(filepath.Join(dir, "cpu.stat"))
+	for line := range strings.Lines(string(data)) {
+		if value, ok := strings.CutPrefix(line, "nr_throttled "); ok {
+			count, err := strconv.ParseUint(strings.TrimSpace(value), 10, 64)
+			return float64(count), err == nil
+		}
+	}
+	return 0, false
+}
+
+func quotaOf(dir string) float64 {
+	data, _ := os.ReadFile(filepath.Join(dir, "cpu.max"))
+	var quota, period uint64
+	if _, err := fmt.Sscan(string(data), &quota, &period); err != nil || period == 0 {
+		return 0
+	}
+	return float64(quota) / float64(period)
+}
+
+func (l Limits) explained(load cloud.Load, quota float64) cloud.Load {
+	for _, m := range load.Measures {
+		if quota > 0 && m.Name == pressureOf("cpu") && l.past(m) != "" {
+			load.Why += fmt.Sprintf("; the processor quota of its service holds it back (processors: %v)", math.Round(quota*100)/100)
+		}
+	}
+	return load
 }
 
 func (g *gauge) use() (float64, error) {
@@ -383,7 +442,7 @@ func (f *Factory) recall(now time.Time) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.at, g.busy, g.all, g.governor, g.last, g.start = time.Time{}, 0, 0, governor{}, nil, s
-	g.held, g.before = nil, nil
+	g.held, g.before, g.throttled, g.quota = nil, nil, nil, 0
 }
 
 func (f *Factory) settle(c Config) error {
@@ -532,8 +591,11 @@ func (f *Factory) gauges(c Config, now time.Time) error {
 	g, p, own := &f.gauge, f.pool(), &c.Machine.Limits
 	read := g.read
 	if p != nil {
-		shared := p.read(now)
-		read = func() []cloud.Measure { return shared }
+		shared, quota := p.read(now)
+		read = func() []cloud.Measure {
+			g.quota = quota
+			return shared
+		}
 		b.crowded, b.shared = p.crowded(now)
 		var load *Limits
 		b.begun, b.settled, load = p.stands(f.Root)
@@ -554,7 +616,7 @@ func (f *Factory) gauges(c Config, now time.Time) error {
 	if b.idle = own.idle(measures); p == nil {
 		b.settled = g.settled(held)
 	}
-	return f.keepLoad(g.governor.next(now, c.Machine.Limits, b, measures))
+	return f.keepLoad(c.Machine.Limits.explained(g.governor.next(now, c.Machine.Limits, b, measures), g.quota))
 }
 
 func (f *Factory) loaded() *cloud.Load {

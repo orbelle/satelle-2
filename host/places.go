@@ -427,10 +427,11 @@ func (p *places) could(root string, now time.Time) (more, holds int, why string,
 	return more, m.count(), why, true
 }
 
-func (p *places) read(now time.Time) []cloud.Measure {
+func (p *places) read(now time.Time) (measures []cloud.Measure, quota float64) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.reads(now)
+	measures = p.reads(now)
+	return measures, p.gauge.quota
 }
 
 func (p *places) reads(now time.Time) []cloud.Measure {
@@ -480,7 +481,7 @@ func (p *places) measure(now time.Time) error {
 		if !p.unheard(now) {
 			b.begun = p.taken()
 		}
-		p.last = p.gauge.governor.next(now, *p.file.Load, b, measures)
+		p.last = p.file.Load.explained(p.gauge.governor.next(now, *p.file.Load, b, measures), p.gauge.quota)
 	} else {
 		p.gauge.governor = governor{}
 		p.last = cloud.Load{At: now, Measures: measures, Why: p.basis()}
