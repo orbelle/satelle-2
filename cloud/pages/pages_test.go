@@ -472,7 +472,7 @@ func (w *world) answered(r *http.Request) (rec *httptest.ResponseRecorder) {
 	for range 100 {
 		rec = httptest.NewRecorder()
 		w.handler.ServeHTTP(rec, r)
-		if body := rec.Body.String(); r.Method != http.MethodGet || !strings.Contains(body, "This factory is being read.") && !strings.Contains(body, "are still being read.") {
+		if body := rec.Body.String(); r.Method != http.MethodGet || r.Context().Err() != nil || !strings.Contains(body, "This factory is being read.") && !strings.Contains(body, "are still being read.") {
 			return rec
 		}
 	}

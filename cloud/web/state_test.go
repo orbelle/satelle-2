@@ -597,11 +597,15 @@ func TestAStateThatIsMissingDamagedOrOfAnUnknownFormIsMadeAgainByOneCopy(t *test
 			c.servers, c.reports, c.browser = nil, nil, nil
 			c.starts(does.form)
 			c.starts(does.form)
-			within := browsertest.New(t, asksAgain{&http.Transport{ResponseHeaderTimeout: 2 * time.Second, DisableKeepAlives: true}})
-			for _, server := range c.servers {
-				within.SetCookie(server, c.browser.Cookie(c.servers[0], "satelle-session"))
+			within := &http.Transport{ResponseHeaderTimeout: 2 * time.Second, DisableKeepAlives: true}
+			asks := func(by http.RoundTripper) {
+				next := browsertest.New(t, by)
+				for _, server := range c.servers {
+					next.SetCookie(server, c.browser.Cookie(c.servers[0], "satelle-session"))
+				}
+				c.browser = next
 			}
-			c.browser = within
+			asks(within)
 			for i := range c.servers {
 				if tile := tileOf(c.page(i, "/f/")); does.unmet && tile != before || !does.unmet && !strings.Contains(tile, isRead) {
 					t.Errorf("before a page met the harm, the tile of copy %d says:\n%s\nand before the harm\n%s", i, tile, before)
@@ -620,6 +624,7 @@ func TestAStateThatIsMissingDamagedOrOfAnUnknownFormIsMadeAgainByOneCopy(t *test
 					t.Errorf("the tile of copy %d does not say that the factory is being read:\n%s", i, tile)
 				}
 			}
+			asks(asksAgain{within})
 			c.Still = false
 			c.starts(does.form)
 			c.starts(does.form)
