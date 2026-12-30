@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
@@ -155,11 +156,14 @@ func TestWhatIsNotSeenOrCannotWorkStandsFirstOnStatusWithItsMark(t *testing.T) {
 
 func TestARowOfStatusOpensAsOnThePageOfItsKind(t *testing.T) {
 	t.Parallel()
-	w := busy(t)
-	if got, want := w.openedAt(standing, "agent-scribe"), w.openedAt(home+"agents", "agent-scribe"); got != want || got == "" {
-		t.Errorf("an agent opens on Status as %q, and on its page as %q", got, want)
-	}
-	w.source.hosts[0].Machine, w.source.hosts[1].Machine = "ann-nut", "ann-attic"
-	detail := w.viewed(standing, "machine-4")
-	w.showsField("under its short name", detail, "Name", "ann-nut")
+	synctest.Test(t, func(t *testing.T) {
+		w := busy(t)
+		if got, want := w.openedAt(standing, "agent-scribe"), w.openedAt(home+"agents", "agent-scribe"); got != want || got == "" {
+			t.Errorf("an agent opens on Status as %q, and on its page as %q", got, want)
+		}
+		w.source.hosts[0].Machine, w.source.hosts[1].Machine = "ann-nut", "ann-attic"
+		detail := w.viewed(standing, "machine-4")
+		w.showsField("under its short name", detail, "Name", "ann-nut")
+		time.Sleep(time.Hour)
+	})
 }
