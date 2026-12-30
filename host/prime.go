@@ -330,7 +330,7 @@ func (s *shift) take(ctx context.Context) error {
 	if err := f.dropCuts(j); err != nil {
 		s.tell("why work ended here is still offered: " + err.Error())
 	}
-	at, asked, sent, n, err := f.beat(ctx, j, b)
+	at, asked, n, err := f.beat(ctx, j, b)
 	if ctx.Err() == nil {
 		f.able.heard(err)
 		if fault := f.noteLacks(); fault != nil {
@@ -419,7 +419,7 @@ func (s *shift) take(ctx context.Context) error {
 		f.role.drain(n.Term, !follows)
 	case n.Prime && !n.Yield:
 		f.role.set(!leads, others, n.Term, f.role.good(n.Term, until))
-		f.tenure.begins(j, sent, n.Term)
+		f.tenure.begins(j, n.Term)
 	case !drains:
 		f.role.set(!leads, others, n.Term, until)
 	}
@@ -458,7 +458,7 @@ func (s *shift) take(ctx context.Context) error {
 		if f.share.over() {
 			return nil
 		}
-		_, _, _, _, err := f.beat(ctx, j, f.leaving())
+		_, _, _, err := f.beat(ctx, j, f.leaving())
 		return err
 	case n.Prime:
 		if s.followed {
@@ -481,7 +481,7 @@ func (s *shift) take(ctx context.Context) error {
 			if f.share.over() {
 				return err
 			}
-			_, _, _, _, left := f.beat(ctx, j, f.leaving())
+			_, _, _, left := f.beat(ctx, j, f.leaving())
 			return errors.Join(err, left)
 		}
 		noted := errors.Join(f.record(n.Hosts), f.settleAsides(), f.recount(ctx))
@@ -527,7 +527,7 @@ func (s *shift) take(ctx context.Context) error {
 	}
 	err = errors.Join(err, f.take(s.ctx, n.Leases))
 	if lacks == nil && !f.share.over() && f.lacks(ctx) != nil {
-		_, _, _, _, left := f.beat(ctx, j, f.leaving())
+		_, _, _, left := f.beat(ctx, j, f.leaving())
 		return errors.Join(err, left)
 	}
 	return err
@@ -551,18 +551,18 @@ func (f *Factory) leadsAgain(j *joined) error {
 	return f.amend(j, func(now *joined) { now.Unled = time.Time{} })
 }
 
-func (f *Factory) beat(whole context.Context, j *joined, b cloud.Beat) (s client.SignIn, asked time.Time, sent cloud.Beat, n cloud.Naming, err error) {
+func (f *Factory) beat(whole context.Context, j *joined, b cloud.Beat) (s client.SignIn, asked time.Time, n cloud.Naming, err error) {
 	if b.Leaves {
 		f.tenure.ends()
 	}
 	asked = time.Now()
 	if s, err = client.SignedIn(j.Server); err != nil {
-		return s, asked, b, n, err
+		return s, asked, n, err
 	}
 	made, done := context.WithTimeout(whole, bringing)
 	defer done()
 	if b.Aside, b.Offer, err = f.offering(made); err != nil {
-		return s, asked, b, n, err
+		return s, asked, n, err
 	}
 	if !j.Away.IsZero() {
 		c, _ := f.Config(made)
@@ -571,15 +571,16 @@ func (f *Factory) beat(whole context.Context, j *joined, b cloud.Beat) (s client
 	}
 	b.Version = f.Version
 	b.Agents, _ = f.agentsNow(made)
+	f.tenure.says(b)
 	asked = time.Now()
 	ctx, cancel := context.WithTimeout(whole, answering)
 	defer cancel()
 	n, err = s.Beat(ctx, j.Name, b)
 	if errors.Is(whole.Err(), context.Canceled) {
-		return s, asked, b, n, err
+		return s, asked, n, err
 	}
 	err = answered(whole, err)
-	return s, asked, b, n, errors.Join(err, f.heardOf(j, asked, err))
+	return s, asked, n, errors.Join(err, f.heardOf(j, asked, err))
 }
 
 func (f *Factory) heardOf(j *joined, asked time.Time, err error) error {
@@ -611,7 +612,7 @@ func (f *Factory) leave(tell func(string)) {
 	if err == nil {
 		f.stops.Store(true)
 		defer f.stops.Store(false)
-		_, _, _, _, err = f.beat(ctx, j, f.leaving())
+		_, _, _, err = f.beat(ctx, j, f.leaving())
 	}
 	if err != nil {
 		tell("the hub is not told that this machine leaves: " + err.Error())
