@@ -22,7 +22,9 @@ func newSwap(t *testing.T) *stage {
 	s := newStage(t)
 	s.published()
 	s.world.Fly = &standInFly{
-		Org: "somebody",
+		App:     flyApp,
+		Address: flyAddress,
+		Org:     "somebody",
 		Settings: map[string]any{
 			"env":    map[string]any{"OWNER": privateValue},
 			"deploy": map[string]any{"strategy": "rolling"},
@@ -39,11 +41,16 @@ func newSwap(t *testing.T) *stage {
 
 func (s *stage) swap(env []string, args ...string) (string, error) {
 	s.t.Helper()
-	s.world.save(s.dir)
 	cmd := exec.Command("sh", append([]string{filepath.Join("..", "..", "scripts", "release", "swap.sh")}, args...)...)
-	cmd.Env = append(append(os.Environ(), standInState+"="+s.dir, "PATH="+filepath.Join(s.dir, "bin")+string(os.PathListSeparator)+os.Getenv("PATH"),
-		"GH_REPO=orbelle/satelle-2", "GH_TOKEN="+registryToken, "RELEASE_WAIT=0", "RELEASE_ATTEMPTS=2", "GITHUB_REF=refs/heads/main",
-		"FLY_API_TOKEN="+flyToken, "FLY_APP="+flyApp, "FLY_ORG=somebody", "PUBLIC_ADDRESS="+flyAddress), env...)
+	return s.runSwap(cmd, append([]string{
+		"GH_REPO=orbelle/satelle-2", "GH_TOKEN=" + registryToken, "RELEASE_WAIT=0", "RELEASE_ATTEMPTS=2", "GITHUB_REF=refs/heads/main",
+		"FLY_API_TOKEN=" + flyToken, "FLY_APP=" + flyApp, "FLY_ORG=somebody", "PUBLIC_ADDRESS=" + flyAddress}, env...))
+}
+
+func (s *stage) runSwap(cmd *exec.Cmd, env []string) (string, error) {
+	s.t.Helper()
+	s.world.save(s.dir)
+	cmd.Env = append(append(os.Environ(), standInState+"="+s.dir, "PATH="+filepath.Join(s.dir, "bin")+string(os.PathListSeparator)+os.Getenv("PATH")), env...)
 	out, err := s.finish(cmd)
 	for _, hidden := range []string{flyToken, privateValue} {
 		if strings.Contains(out, hidden) || len(s.calls(hidden)) != 0 {
@@ -104,7 +111,9 @@ func TestASwapThatIsRefusedChangesNothingAtFly(t *testing.T) {
 		"older than the live one":  {older("2.3.10"), "", nil, "runs v2.3.10, which is newer"},
 		"the live one is unknown":  {older("dev"), "", nil, "v2.3.4 may be older"},
 		"the way back is another":  {older("2.3.10"), "", []string{"v2.3.4", oldTag}, "the way back names 'v2.3.3', not v2.3.4"},
-		"another branch":           {none, "GITHUB_REF=refs/pull/1/merge", nil, "not from 'refs/pull/1/merge'"},
+		"a pull request":           {none, "GITHUB_REF=refs/pull/1/merge", nil, "not from 'refs/pull/1/merge'"},
+		"another branch":           {none, "GITHUB_REF=refs/heads/other", nil, "not from 'refs/heads/other'"},
+		"a tag":                    {none, "GITHUB_REF=refs/tags/v2.3.4", nil, "not from 'refs/tags/v2.3.4'"},
 		"no token":                 {none, "FLY_API_TOKEN=", nil, "it gives no FLY_API_TOKEN"},
 		"another organisation":     {func(s *stage) { s.world.Fly.Org = "another" }, "", nil, "not in the organisation"},
 		"no machine":               {func(s *stage) { s.world.Fly.Machines = []map[string]any{} }, "", nil, "it has no machine"},

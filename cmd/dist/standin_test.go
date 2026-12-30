@@ -39,6 +39,8 @@ type standInHealth struct {
 }
 
 type standInFly struct {
+	App      string
+	Address  string
 	Org      string
 	Settings map[string]any
 	Machines []map[string]any
@@ -315,7 +317,7 @@ func (w *world) curl(_ string, args []string) error {
 		}
 		return answer(map[string]string{"token": "for everybody"}, "")
 	}
-	if w.Fly != nil && args[len(args)-1] == flyAddress+"/healthz" {
+	if w.Fly != nil && args[len(args)-1] == w.Fly.Address+"/healthz" {
 		id := strings.TrimPrefix(after(args, "-H"), "Fly-Force-Instance-Id: ")
 		m := w.Fly.machine(id)
 		if m == nil || m["state"] != "started" {
@@ -350,10 +352,10 @@ func (w *world) flyctl(dir string, args []string) error {
 		fmt.Println(flyToken, privateValue)
 		return fmt.Errorf("%s %s", flyToken, privateValue)
 	}
-	of := " --app " + flyApp
+	of := " --app " + f.App
 	switch {
 	case call == "status"+of+" --json":
-		return answer(map[string]any{"Name": flyApp, "Organization": map[string]string{"Slug": f.Org}}, "")
+		return answer(map[string]any{"Name": f.App, "Organization": map[string]string{"Slug": f.Org}}, "")
 	case call == "machines list"+of+" --json":
 		return answer(f.Machines, "")
 	case call == "config show"+of:
@@ -384,8 +386,8 @@ func (f *standInFly) deploy(call, image, id string, images map[string]string) er
 	for ref, manifest := range images {
 		held = held || strings.HasPrefix(ref, repo+":") && digest([]byte(manifest)) == sum
 	}
-	want := "deploy --app " + flyApp + " --image " + image + " --only-machines " + id + " --update-only --ha=false --deploy-retries 0 --yes"
-	if call != want || m == nil || !held || repo != flyRegistry+"/"+flyApp {
+	want := "deploy --app " + f.App + " --image " + image + " --only-machines " + id + " --update-only --ha=false --deploy-retries 0 --yes"
+	if call != want || m == nil || !held || repo != flyRegistry+"/"+f.App {
 		return fmt.Errorf("this is no deployment of one machine to an image that is there: %q", call)
 	}
 	f.Releases = append(f.Releases, image)

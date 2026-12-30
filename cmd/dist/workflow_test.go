@@ -255,6 +255,76 @@ func TestWorkflowsAreStartedByHandAndOnlyTheSwapReadsTheTokenOfFly(t *testing.T)
 	}
 }
 
+func dispatched(t *testing.T, text, environment string, inputs map[string]string) func(string) string {
+	t.Helper()
+	_, declared, _ := strings.Cut(text, "\n    inputs:\n")
+	declared, _, _ = strings.Cut(declared, "\n\n")
+	values := map[string]string{
+		"secrets.FLY_API_TOKEN": flyToken, "github.token": registryToken, "github.repository": "orbelle/satelle-2",
+		"vars.FLY_APP": "app-" + environment, "vars.FLY_ORG": "org-" + environment, "vars.PUBLIC_ADDRESS": "https://" + environment + ".example",
+	}
+	for _, input := range parts(declared, ` {6}\S`) {
+		name, _, _ := strings.Cut(strings.TrimSpace(input), ":")
+		values["inputs."+name] = inputs[name]
+	}
+	expression := regexp.MustCompile(`\$\{\{ *(\S+) *\}\}`)
+	return func(line string) string {
+		return expression.ReplaceAllStringFunc(line, func(found string) string { return values[expression.FindStringSubmatch(found)[1]] })
+	}
+}
+
+func TestTheWorkflowGivesTheServerAndThenTheHubTheReleaseItIsStartedWith(t *testing.T) {
+	text := workflows(t)[swapWorkflow]
+	named := regexp.MustCompile(`(?m)^run-name: (.*)$`).FindStringSubmatch(text)
+	if named == nil || dispatched(t, text, "", map[string]string{"tag": "v2.3.4"})(named[1]) != "swap v2.3.4" {
+		t.Errorf("the run is not named by the tag: %q", named)
+	}
+	_, all, _ := strings.Cut(text, "\njobs:\n")
+	jobs := parts(all, ` {2}\S`)
+	if len(jobs) != 2 {
+		t.Fatalf("the swap has %d jobs", len(jobs))
+	}
+	for i, kind := range []string{"server", "hub"} {
+		needs := regexp.MustCompile(`(?m)^ {4}needs: (.*)$`).FindStringSubmatch(jobs[i])
+		if i == 0 && needs != nil || i == 1 && (needs == nil || !strings.HasPrefix(jobs[0], "  "+needs[1]+":\n")) {
+			t.Errorf("the job of the %s waits for %q", kind, needs)
+		}
+		environment := "satelle-2-" + kind
+		if !strings.Contains(jobs[i], "\n    environment: "+environment+"\n") {
+			t.Fatalf("job %d does not wait for the confirmation of %s", i, environment)
+		}
+		steps := slices.DeleteFunc(parts(jobs[i], ` {6}- `), func(step string) bool { return !strings.Contains(step, "\n        run: ") })
+		if len(steps) != 1 {
+			t.Fatalf("the job of the %s runs %d commands", kind, len(steps))
+		}
+		given, command, _ := strings.Cut(steps[0], "\n        run: ")
+		_, given, _ = strings.Cut(given, "\n        env:\n")
+		s := newSwap(t)
+		s.world.Fly.App, s.world.Fly.Org, s.world.Fly.Address = "app-"+environment, "org-"+environment, "https://"+environment+".example"
+		before := digest([]byte("the image before"))
+		s.world.Fly.Health[before] = standInHealth{"2.3.10", s.world.Fly.Health[before].Commit, true}
+		start := func(inputs map[string]string) (string, error) {
+			value := dispatched(t, text, environment, inputs)
+			env := []string{"GITHUB_REF=refs/heads/main"}
+			for _, line := range strings.Split(given, "\n") {
+				name, setting, _ := strings.Cut(strings.TrimSpace(line), ": ")
+				env = append(env, name+"="+value(setting))
+			}
+			cmd := exec.Command("sh", "-ec", value(strings.TrimSpace(command)))
+			cmd.Dir = repository
+			return s.runSwap(cmd, env)
+		}
+		out, err := start(map[string]string{"tag": s.tag})
+		mustFail(t, kind+" without the way back", out, err, "refused", "runs v2.3.10, which is newer")
+		out, err = start(map[string]string{"tag": s.tag, "way_back": s.tag})
+		must(t, kind+" with the way back", out, err, s.world.Fly.App+" runs "+s.tag)
+		image := flyRegistry + "/" + s.world.Fly.App + "@" + digest([]byte("the manifest of "+kind))
+		if got := s.world.Fly.Releases; !slices.Equal(got, []string{image, image}) {
+			t.Errorf("the job of the %s gave its app %q", kind, got)
+		}
+	}
+}
+
 func TestAC8TheReleaseDoesNotMeasureTheOldServer(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(repository, "scripts", "cost-gate.sh")); !os.IsNotExist(err) {
 		t.Errorf("AC8: scripts/cost-gate.sh is there (%v)", err)
