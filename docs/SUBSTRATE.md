@@ -684,7 +684,7 @@ steps = { release = ["print"] }
 | `agents.NAME.effort` | The thinking level: `low`, `medium`, `high`, `xhigh` or `max` for `claude` and `grok`, and also `none` for `agy`. Without it the level is `medium`, for every agent. It is always passed to the program, so a setting of the person or of the program does not count. A fallback has its own level. `satelle check` and `satelle apply` refuse a model whose name ends in a level of its program: instead of `model = "gemini-helium-high"` write `model = "gemini-helium"` with `effort = "high"`. A model that takes no level is shown as failing, with what its program said. A Satelle from before this key cannot read an `agents.toml` that has it, so set it once every machine runs a release that knows it. |
 | `agents.NAME.family` | The family of that model, which `other_family` compares. |
 | `agents.NAME.limit` | How long one session may take. |
-| `agents.NAME.fallback` | The agent that takes over while the account of this one is at a usage or token limit. It also takes over on a machine where this agent fails for any reason, such as not signed in or not installed, and the fallback works, for the work of that machine alone: where this agent works, it does its work itself. Such a machine gets work of this agent only while no machine where the agent itself works may take it and has a free place, see "Which machine a step goes to". Where neither works, the machine gets no work of this agent and all other work. It has no fallback itself. A gate with `other_family` does not use one of a family that did the work. |
+| `agents.NAME.fallback` | The agent that takes over while the account of this one is at a usage or token limit. It also takes over on a machine where this agent fails for any reason, such as not signed in or not installed, and the fallback works, for the work of that machine alone: where this agent works, it does its work itself. Such a machine gets work of this agent only while no machine where the agent itself works may take it and has a free place, see "Which machine a step goes to". Where neither works, the machine gets no work of this agent and all other work. The fallback also takes over the steps with `commands` on a machine where this agent cannot run a command of a step and the fallback can. It has no fallback itself. A gate with `other_family` does not use one of a family that did the work. |
 | `agents.NAME.again` | How long after the agent last said that it is at its limit, or was last asked at it, it is asked the short question again, also when the program named an end. Without it, as long as `limit`. One machine of the factory asks each time, and it is one where the agent is installed and signed in. When the agent answers, its limit ends for all machines at once, and the next work for it goes to it and not to its fallback. What the fallback has begun by then goes on to its end, and its result counts. When the agent does not answer, the limit stands. A limit for which the program names no end is over after this time. |
 | `agents.NAME.check` | How long after its last check `serve` asks the agent a short question again. A session that did its work counts as a check. Without it the agent is asked again 6 hours after a result, and 15 minutes after a failure. An agent that did not answer in time on a machine under load is asked once more after one minute, whatever this says: see [Check a machine](RUN.md#check-a-machine). Each agent is also asked when `serve` starts. While an agent is at its limit, `again` counts in place of `check`. A machine where it was then found not to be signed in is chosen for that question again after `satelle machine check`, or when the limit is over. A result counts as current for twice the time to the next question and one `limit`; after that the agent is shown as not checked lately. |
 | `agents.NAME.at_once` | How many of its sessions run at once. Without it there is no limit but the machine's. |
@@ -1277,7 +1277,8 @@ place. This comes before the whole order below: it holds also when a machine whe
 the work is `dedicated`, holds the item or has more free places. When no machine where the agent itself works may take the
 work and has a free place, one where the fallback works gets it at once. A machine that still leaves the workflow to others
 may not take the work until its time has passed, so the fallback does not wait for it. While the agent is at its limit,
-this question is not asked.
+this question is not asked. For a step with `commands`, a machine where the agent cannot run a command counts as one where
+the agent does not work, see [Check a machine](RUN.md#check-a-machine).
 
 Among the machines where the agent itself works, among those where only its fallback does, and for work without an agent,
 the `machine_type` gives the order, see "How many items a machine takes". A new step or gate goes to a
@@ -2689,6 +2690,8 @@ An agent that can reach something else that starts programs for it, such as dock
 what the user has on the disk, as a sign-in at a provider, an agent can read as far as its own rules let it.
 
 The commands an agent runs also find `SATELLE_SESSION`, the session they are in.
+In a [machine check](RUN.md#check-a-machine) the command that Satelle brings finds `SATELLE_RAN`: the pipe by which Satelle
+sees that it started. No script of a factory gets it.
 
 An agent of a step or a gate may run `"$SATELLE" raise`, which tells the orchestrator of a blocker or a limit and prints the
 ID of the action. The work of the agent goes on:

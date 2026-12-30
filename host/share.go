@@ -1233,7 +1233,7 @@ func (f *Factory) missingAt(ctx context.Context, h cloud.Host, a engine.Action, 
 	if _, is, parts := withheld(o.Check); is == wanting {
 		return parts
 	}
-	return slices.DeleteFunc(o.missing(f.needsAt(ctx, h, a, target)), isWord)
+	return append(slices.DeleteFunc(o.missing(f.needsAt(ctx, h, a, target)), isWord), f.missingCommands(ctx, o, a)...)
 }
 
 func crowdedOr(why string, full bool) (string, refusing) {

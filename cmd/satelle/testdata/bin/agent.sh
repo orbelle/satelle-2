@@ -55,6 +55,13 @@ if test -z "$item"; then
 		exit 1
 	fi
 	test ! -r "$STAGE/limits/$model" || limit "$(cat "$STAGE/limits/$model")"
+	case $prompt in
+	*step-satelle-runs*)
+		(
+			test ! -e "$STAGE/unrun/$model" || PATH=/usr/bin:/bin
+			step-satelle-runs
+		) > /dev/null 2>&1 || true ;;
+	esac
 	say passed ok
 fi
 printf '%s\n' "$prompt" > "$STAGE/sessions/$id.prompt"

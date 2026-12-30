@@ -418,3 +418,47 @@ func TestAStoryGoesOnUntilItNeedsTheAgentThatFails(t *testing.T) {
 	w.at("done", id)
 	w.stop()
 }
+
+func TestAnAgentThatAnswersAndCannotStartACommandGetsNoStepWithCommandsUntilItCan(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, "agents.toml", "[agents.coder]", fmt.Sprintf(spare, "gemini")+"\nfallback = \"spare\"")
+	unrun := filepath.Join(w.stage, "unrun", "coder-model")
+	w.write(unrun, "")
+	machine, err := os.Hostname()
+	w.must(err)
+	w.serve()
+	w.until("serve runs", func() bool { return w.status().Serving })
+	const seen = "it cannot run a command of a step: step-satelle-runs was not started: its session ended with: ok"
+	if out := w.ok("machine", "check", machine); !strings.Contains("\n"+out, "\nagent coder: passed: "+seen+"\n") || !strings.HasSuffix(out, "the machine check of "+machine+" has passed") {
+		t.Errorf("the machine check says\n%s", out)
+	}
+	_, shown, _ := strings.Cut(w.ok("status"), "machines lack\n")
+	if line, _, _ := strings.Cut(shown, "\n"); !strings.Contains(line, "this machine") || !strings.Contains(line, "commands of agent coder") || !strings.Contains(line, seen) {
+		t.Errorf("status says %q", line)
+	}
+	did := func(id string) (agent, instead, why string) {
+		t.Helper()
+		w.at("done", id)
+		for _, e := range w.entries(id, "started") {
+			var said struct{ Step, Agent, For, Reason string }
+			w.must(json.Unmarshal(e.Evidence, &said))
+			if said.Agent == "coder" || said.For == "coder" {
+				agent, instead, why = said.Agent, said.For, said.Reason
+			}
+		}
+		return agent, instead, why
+	}
+	if agent, instead, why := did(w.story("Part one", part("one", "2", "2"))); agent != "spare" || instead != "coder" ||
+		!strings.Contains(why, "agent coder cannot run a command of a step on ") || len(w.asked("coder-model")) != 0 {
+		t.Errorf("the step with commands was done by %q for %q: %s", agent, instead, why)
+	}
+	w.must(os.Remove(unrun))
+	w.ok("machine", "check", machine)
+	if agent, instead, why := did(w.story("Part two", part("two", "2", "2"))); agent != "coder" || instead != "" {
+		t.Errorf("once the agent can run commands the step was done by %q for %q: %s", agent, instead, why)
+	}
+	if out := w.ok("status"); strings.Contains(out, "commands of agent") {
+		t.Errorf("status still says\n%s", out)
+	}
+	w.stop()
+}
