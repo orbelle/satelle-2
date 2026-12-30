@@ -45,7 +45,7 @@ container" in RUN.md.
   - In `satelle query` the part `machines` has them in the field `tags`. The part `events` has the field `machine_tags`:
     at the start and the end of a run, the tags that its machine had when the run started. `where` on either finds the
     rows that have a tag.
-  - Releases up to 2.3.393 do not know them. The first one that does is the first whose `satelle query --parts` lists
+  - Releases up to 2.3.397 do not know them. The first one that does is the first whose `satelle query --parts` lists
     `tags` in the part `machines`. A prime of an earlier release records no tags with a run, so update every machine that
     can lead first.
 - Each but `machine_tags` can be set for the factory. `max_stories` and `machine_type` can be set for one machine
