@@ -687,7 +687,7 @@ func (w *newWorker) tools(ctx context.Context) error {
 			continue
 		}
 		narrow := func(err error) bool { return t.gone(name, err.Error()) && len(usersOf(t.program(name), agents)) != 0 }
-		if err := w.tool(ctx, name, t); err != nil && len(t.Secrets) == 0 && !narrow(err) {
+		if err := w.tool(ctx, name, t); err != nil && t.everywhere() && !narrow(err) {
 			w.missing = append(w.missing, name)
 		}
 	}

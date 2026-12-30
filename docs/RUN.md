@@ -845,7 +845,7 @@ A machine gets a step or a gate only while its machine check has passed. An agen
 not fail it: it keeps only its own work away. The check goes the same way on every machine,
 whether it is alone, a person joined it or a script started it, and it has these parts:
 
-- each program of [`tools.toml`](SUBSTRATE.md#toolstoml) without `secrets`, in its version;
+- each program of [`tools.toml`](SUBSTRATE.md#toolstoml) without `secrets`, `repositories` and `workflows`, in its version;
 - each agent of `agents.toml`, by a short question. A machine that has roles, none of which has a step or gate that calls an
   agent, has no such part, and no agent is asked there;
 - each repository of the factory: that it is there, and that its git remote takes a push, tried with `--dry-run`;
@@ -867,13 +867,19 @@ when an agent failed.
 
 - **One part fails, and the machine gets nothing**, also no work that could do without that part. The other machines go on.
   An agent, and a missing tool that is the program of agents, are the exceptions.
-  What a secret of `satelle.toml` is needed for is no part: one that cannot be read keeps only the work away that names it.
+  A tool that names `repositories` or `workflows` is no part, see below.
+  What a secret of `satelle.toml` is needed for is no part either: one that cannot be read keeps only the work away that names it.
 - **An agent that fails**, for whatever reason, keeps away only its own steps and gates, and those only where its `fallback`
   does not answer either. Where the `fallback` answers, it does the work of the agent there. A `fallback` that fails keeps
   nothing away from an agent that answers. All other work goes on, and work of an agent that no machine can do waits, with
   the agent named in `satelle status`. An agent at its usage limit passes.
 - **A tool that is the program of agents** and is not on the PATH keeps away what these agents keep away when they fail, and
   nothing else. In another version than the list has it fails the check like any other tool.
+- **A tool with `repositories` or `workflows`** in `tools.toml` is looked for beside the check. Where it is missing or of
+  another version, the machine gets no step and no gate of an item whose repository or workflow the tool names, and all
+  other work. `satelle status` lists the tool under "machines lack", with how to mend it and what it is for, and says it at
+  each story that waits because no machine has the tool. `satelle doctor` names it too. Set these keys only once every machine
+  runs a release that knows them: an earlier one cannot read a `tools.toml` that has them.
 - **When the roles of a machine, or what they list, change** so that one has work of an agent, the agents become a
   part of its check, and it gets no work of an agent before they were asked.
 - **A result holds** for 6 hours for an agent, 10 minutes for a tool, a push and the script, and one minute for the rest.
@@ -3100,7 +3106,8 @@ satelle worker nut --tools    # also installs there what is missing of tools.tom
   or with `--tools`: from the address in the list, after its sha256, and for
   Satelle alone. The programs that are there stay as they are. While one is
   missing the machine gets no work, and it says so. A missing program of an agent
-  keeps only the work of its agents away.
+  keeps only the work of its agents away, and a missing tool that names
+  `repositories` or `workflows` only the work of these.
 - Run it again at any time: it mends what is not right. Files that are not
   committed there, and a factory of another name, are left as they are.
 - The service ends with the ssh session until an administrator lets it linger, see

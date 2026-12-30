@@ -17,6 +17,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/orbelle/satelle/v2/engine"
 )
 
 const toolsFile = "tools.toml"
@@ -30,6 +32,9 @@ type Tool struct {
 	Bin     []string
 	Check   []string
 	Secrets []string
+
+	Repositories []string
+	Workflows    []string
 }
 
 func toolsIn(dir string) (map[string]Tool, error) {
@@ -63,11 +68,36 @@ func (t Tool) fault(name string) error {
 		return errors.New(".bin names a program outside its archive")
 	case t.Secrets != nil && len(t.Secrets) == 0:
 		return errors.New(".secrets is empty")
+	case t.Repositories != nil && len(t.Repositories) == 0:
+		return errors.New(".repositories is empty")
+	case t.Workflows != nil && len(t.Workflows) == 0:
+		return errors.New(".workflows is empty")
+	case slices.Contains(t.Repositories, ""):
+		return errors.New(".repositories holds an empty name")
+	case slices.Contains(t.Workflows, ""):
+		return errors.New(".workflows holds an empty name")
+	case len(t.Secrets) != 0 && t.scoped():
+		return errors.New(" has secrets beside repositories or workflows, and only one of the two can say what needs it")
 	}
 	if err := plain("the tool", t.URL); err != nil {
 		return fmt.Errorf(".url: %w", err)
 	}
 	return nil
+}
+
+func (t Tool) scoped() bool { return len(t.Repositories)+len(t.Workflows) != 0 }
+
+func (t Tool) everywhere() bool { return len(t.Secrets) == 0 && !t.scoped() }
+
+func (t Tool) scope() string {
+	var of []string
+	for _, name := range t.Repositories {
+		of = append(of, "repository "+name)
+	}
+	for _, name := range t.Workflows {
+		of = append(of, "workflow "+name)
+	}
+	return strings.Join(of, " and ")
 }
 
 func toolOf(name, version string) string { return ofTool + name + " " + version }
@@ -103,7 +133,24 @@ func (f *Factory) toolsAt(ctx context.Context, commit string) (map[string]Tool, 
 	if err != nil {
 		return nil, err
 	}
-	return toolsIn(dir)
+	return f.tooled.read(dir, toolsIn, toolsFile)
+}
+
+func (f *Factory) toolsFor(ctx context.Context, c Config, a engine.Action) (needs []string) {
+	where, err := f.target(a.Item)
+	if err != nil {
+		return nil
+	}
+	tools, err := f.toolsAt(ctx, c.source)
+	if err != nil {
+		return nil
+	}
+	for _, name := range slices.Sorted(maps.Keys(tools)) {
+		if t := tools[name]; slices.Contains(t.Repositories, where) || slices.Contains(t.Workflows, a.Workflow) {
+			needs = append(needs, toolOf(name, t.Version))
+		}
+	}
+	return needs
 }
 
 func (t Tool) program(name string) string {
@@ -116,6 +163,11 @@ func (t Tool) program(name string) string {
 func (t Tool) gone(name, fault string) bool { return strings.HasPrefix(fault, t.program(name)+offPath) }
 
 func (f *Factory) toolFault(ctx context.Context, name string, t Tool) (at string, err error) {
+	defer func() {
+		if err != nil && t.scoped() {
+			err = fmt.Errorf("%w; it is for %s", err, t.scope())
+		}
+	}()
 	program := t.program(name)
 	if at, err = f.finds(program); err != nil {
 		return "", errors.New(program + offPath)

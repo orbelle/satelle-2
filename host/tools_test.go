@@ -104,6 +104,9 @@ func TestAFileWithAnotherSumIsRefusedAndNeverRun(t *testing.T) {
 func TestAToolNeedsAVersionAnHttpsAddressAndASum(t *testing.T) {
 	t.Parallel()
 	const nobodyHolds = `tools.toml: tools.quill.secrets names secret "NOBODY", and satelle.toml does not hold it`
+	const noRepository = `tools.toml: tools.quill.repositories names repository "nowhere", and satelle.toml does not hold it`
+	const noWorkflow = `tools.toml: tools.quill.workflows names workflow "nothing", and workflows/ does not hold it`
+	const both = "secrets = [\"BUILDER\"]\n"
 	w := newTrial(t)
 	w.vault("echo x")
 	sum := summed("x")
@@ -120,6 +123,14 @@ func TestAToolNeedsAVersionAnHttpsAddressAndASum(t *testing.T) {
 		strings.Replace(file("1", "https://x.example/q", sum, ""), "quill", "\"a/b\"", 1): "is no name of a file",
 		file("1", "https://x.example/q", sum, "secrets = []\n"):                           "tools.quill.secrets is empty",
 		file("1", "https://x.example/q", sum, "secrets = [\"NOBODY\"]\n"):                 nobodyHolds,
+		file("1", "https://x.example/q", sum, "repositories = []\n"):                      "tools.quill.repositories is empty",
+		file("1", "https://x.example/q", sum, "workflows = []\n"):                         "tools.quill.workflows is empty",
+		file("1", "https://x.example/q", sum, "repositories = [\"\"]\n"):                  "tools.quill.repositories holds an empty name",
+		file("1", "https://x.example/q", sum, "workflows = [\"\"]\n"):                     "tools.quill.workflows holds an empty name",
+		file("1", "https://x.example/q", sum, both+"repositories = [\"child\"]\n"):        "tools.quill has secrets beside repositories or workflows",
+		file("1", "https://x.example/q", sum, both+"workflows = [\"delivery\"]\n"):        "tools.quill has secrets beside repositories or workflows",
+		file("1", "https://x.example/q", sum, "repositories = [\"nowhere\"]\n"):           noRepository,
+		file("1", "https://x.example/q", sum, "workflows = [\"nothing\"]\n"):              noWorkflow,
 	} {
 		write(t, filepath.Join(w.Root, folder, toolsFile), text)
 		_, err := Check(w.Root)
@@ -132,12 +143,18 @@ func TestAToolNeedsAVersionAnHttpsAddressAndASum(t *testing.T) {
 	if _, err := Check(w.Root); err != nil {
 		t.Errorf("AC3: %v", err)
 	}
+	write(t, filepath.Join(w.Root, folder, toolsFile), file("1", "https://x.example/q", sum, "repositories = [\"child\"]\nworkflows = [\"delivery\"]\n"))
+	if _, err := Check(w.Root); err != nil {
+		t.Errorf("a tool of a repository and a workflow that are there is refused: %v", err)
+	}
 	w.apply()
-	write(t, filepath.Join(w.Root, folder, toolsFile), file("1", "https://x.example/q", sum, "secrets = [\"NOBODY\"]\n"))
-	git(t, w.Root, "add", "--all")
-	git(t, w.Root, "commit", "--quiet", "-m", "Name nobody")
-	_, err := w.Apply(t.Context(), Caller{Actor: ann}, Exception{})
-	holds(t, err, nobodyHolds)
+	for more, want := range map[string]string{"secrets = [\"NOBODY\"]\n": nobodyHolds, "repositories = [\"nowhere\"]\n": noRepository, "workflows = [\"nothing\"]\n": noWorkflow} {
+		write(t, filepath.Join(w.Root, folder, toolsFile), file("1", "https://x.example/q", sum, more))
+		git(t, w.Root, "add", "--all")
+		git(t, w.Root, "commit", "--quiet", "-m", "Name what is not there")
+		_, err := w.Apply(t.Context(), Caller{Actor: ann}, Exception{})
+		holds(t, err, want)
+	}
 }
 
 func TestAToolIsTheFileItselfOrProgramsOfAnArchive(t *testing.T) {
@@ -337,6 +354,33 @@ func TestAToolOfASecretIsAskedForOnlyWhereTheSecretCanBeRead(t *testing.T) {
 	m.gets("quill", "1.2")
 	m.able.ages(secretOf("ONE"))
 	m.until("the step and the gate run with the tool", func() bool { return m.ended("sto_step") && m.ended("sto_gate") })
+}
+
+func TestAStoryWaitsForTheToolOfItsWorkflowWhileOthersEnd(t *testing.T) {
+	t.Parallel()
+	m := alone(t, map[string]string{toolsFile: listOf("quill", "1.2") + "workflows = [\"plain\"]\n", "workflows/plain.toml": plainWork})
+	m.serve()
+	m.raiseAs("sto_needs", "child", "plain")
+	m.raise("sto_other")
+	const lack = "tool quill 1.2: quill is not on the PATH; it is for workflow plain; install quill 1.2 from https://tools.example/quill on the PATH of its login shell, or run satelle worker MACHINE --tools"
+	m.waits("sto_needs", nobody+"it has not got "+lack)
+	m.lacking(lack)
+	m.until("the story of the other workflow ends", func() bool { return m.ended("sto_other") })
+	now, err := m.Status(t.Context())
+	must(t, err)
+	if len(now.Unpassed) != 0 {
+		t.Errorf("status says that the machine check has not passed: %+v", now.Unpassed)
+	}
+	if n := len(m.did("sto_needs", engine.OpStarted)); n != 0 {
+		t.Errorf("the step was started %d times without its tool", n)
+	}
+	m.gets("quill", "1.2")
+	m.until("the story ends with its tool", func() bool { return m.ended("sto_needs") })
+	m.until("status names nothing that is missing", func() bool {
+		now, err := m.Status(t.Context())
+		must(t, err)
+		return len(now.Lacks)+len(now.Unpassed) == 0
+	})
 }
 
 func TestTheToolsOfAnAppliedListAreLookedForAtOnce(t *testing.T) {
