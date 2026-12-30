@@ -90,10 +90,13 @@ One row for a story or task. Key: `(factory, id)`. Filled to 70 percent.
 
 Indexes, all beginning with `factory`: `place` (unique); a partial one of the open items; a partial one of those with an open
 action; `closed` and `entered` of the ended ones; `(flow, place)`; `(schedule, place)` and `(alert, place)` where there is
-one; `written_by`, `stood`, `checked`, and partial ones of the rows without a `tale`, of the ended ones with an open message and of the
+one; `stood`, `checked`, and partial ones of the rows that a release without `tale` wrote, of the ended ones with an open message and of the
 stopped ones; and two GIN indexes on `people` and on `tags`. An index of `cloud.events` on the item of each event finds the events of an
 item. `cloud.live_events` does not take its place: it is complete only up to `named`, and has no row for an item with an ID of more
 than 1000 bytes.
+
+No index names `tale` or `state`, also not in its condition: nearly every event writes them, and Postgres changes a row in place only when
+no column of an index changes. With an index of the rows without a `tale`, a run took 10.35 ms of the processor for an event, and one without it 8.23.
 
 ### The other tables
 
@@ -156,7 +159,7 @@ The other tables:
 | Table | What a page reads instead |
 |---|---|
 | `cloud.state_sets` | the event that `live_sets.event` names |
-| `cloud.state_acts` | the event that the act in `cloud.acts` names |
+| `cloud.state_acts` | the event that the act in `cloud.acts` names. An act of a ledger that came from another server has no row there, so an address of such an act finds nothing |
 | `cloud.state_troubles` | `live_troubles` |
 | `cloud.state_strays` | `live_strays`, and the event it names |
 | `cloud.forms`: `form`, `layout`, `since` | nothing needs it. It serves only to read bytes of another release and to say when they are deleted, and there are no such bytes |
@@ -219,6 +222,10 @@ Two more runs gave 4.40 and 10.55, and 4.36 and 10.50. A run after the revisions
 program with the rules, and 2.7 ms in Postgres. That is 8 seconds in the busiest hour. The loop that wrote `cloud.states` took 63 to 89 statements and
 about 0.6 s in the database for an event, as measured on the running server on 2026-12-29, after the event was stored. It has ended.
 
+With `tale`, the troubles, the strays and the sections, measured on 2026-12-31 on the same hour of the ledger of 129,939 events with 154 open
+items, on the same machine beside other work: the factory was locked 5.89 ms longer at the median and 18.02 ms at the 95th percentile, and the
+processor worked 8.2 ms more for an event in the mean, 4.6 ms in the program and 3.6 ms in Postgres.
+
 **The limit for each step after this one, by the same command, with a whole processor, on the events of the busiest hour:**
 
 - the factory is locked at most 10 ms longer at the median, and at most 50 ms longer at the 95th percentile;
@@ -279,6 +286,18 @@ Reasons for the load:
   share one result.
 - **It would be wrong.** The result also depends on the clock, on machines that come and go and on acts that wait. None of
   these is an event, so a stored result would need the loop again.
+
+## How many statements a page takes
+
+At most 10 for each page that [`make measure-pages`](RUN.md#what-the-pages-cost-on-a-real-ledger) loads, with the check of the sign-in, which also
+notes the visit. Eight are the same for every page: the sign-in, the begin and the end of the snapshot, the row of `live`, the open items, what
+these name, the machines and the acts. So a page has two for its own content. Therefore the page of one item is told to the reading of the
+open items, which brings an ended one with it, and one statement returns the `tale`, the numbers of all events of the item, the at most 100
+events that the page shows with those that these name, and the texts. The list counts all its groups in one statement and reads its rows in
+another.
+
+Sums over ended stories, such as the epics and the figures, are made in Postgres. It goes through more rows for them in a longer ledger, and sends
+as many.
 
 ## How a column is added
 
