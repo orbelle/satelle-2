@@ -408,6 +408,7 @@ func (f *folder) keepsRevision(it *Item) {
 
 func (f *folder) livens(rows []ShelfRow) error {
 	versions := []string{f.applied.Current}
+	var fresh, open, unheard []string
 	for _, row := range rows {
 		if f.state.Items[row.ID] != nil {
 			continue
@@ -430,9 +431,13 @@ func (f *folder) livens(rows []ShelfRow) error {
 			f.live.others--
 		}
 		f.state.Items[it.ID] = it
-		f.state.Order = f.state.with(f.state.Order, it, true)
-		f.state.Live = f.state.with(f.state.Live, it, !it.Ended)
-		f.state.Unheard = f.state.with(f.state.Unheard, it, it.unheard())
+		fresh = append(fresh, it.ID)
+		if !it.Ended {
+			open = append(open, it.ID)
+		}
+		if it.unheard() {
+			unheard = append(unheard, it.ID)
+		}
 		if it.Call != nil {
 			f.called[it.ID] = it
 		}
@@ -454,6 +459,8 @@ func (f *folder) livens(rows []ShelfRow) error {
 			f.applied.Sets[it.Version].Workflows[it.Workflow] = Workflow{Look: look}
 		}
 	}
+	s := &f.state
+	s.Order, s.Live, s.Unheard = s.joined(s.Order, fresh), s.joined(s.Live, open), s.joined(s.Unheard, unheard)
 	f.fetches(versions...)
 	return f.fault
 }

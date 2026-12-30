@@ -251,7 +251,7 @@ func (r *textReader) quoted() (string, error) {
 	}
 }
 
-func (r *textReader) text() (said string, err error) {
+func (r *textReader) text() (string, error) {
 	raw, err := r.quoted()
 	if err != nil {
 		return "", err
@@ -259,6 +259,7 @@ func (r *textReader) text() (said string, err error) {
 	if said, plain := unescaped(raw); plain {
 		return said, nil
 	}
+	var said string
 	err = json.Unmarshal([]byte(r.data[r.at-len(raw)-2:r.at]), &said)
 	return said, err
 }

@@ -273,6 +273,7 @@ func (f *folder) puts(rows []ShelfRow) error {
 	if f.live != nil {
 		return f.livens(rows)
 	}
+	var fresh []string
 	for _, row := range rows {
 		if f.state.Items[row.ID] != nil {
 			continue
@@ -288,7 +289,7 @@ func (f *folder) puts(rows []ShelfRow) error {
 		}
 		f.state.Items[row.ID] = it
 		if f.stock != nil {
-			f.state.Order = f.state.with(f.state.Order, it, true)
+			fresh = append(fresh, it.ID)
 		} else {
 			f.state.Order = append(f.state.Order, row.ID)
 		}
@@ -303,6 +304,7 @@ func (f *folder) puts(rows []ShelfRow) error {
 			f.applied.Sets[it.Version].Workflows[it.Workflow] = Workflow{Look: stub.Look}
 		}
 	}
+	f.state.Order = f.state.joined(f.state.Order, fresh)
 	return nil
 }
 
