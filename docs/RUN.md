@@ -1222,7 +1222,8 @@ small upright mark is the average over that time. The numbers beside it stand un
 had items counts as 0. A group that held nothing in the last 24 hours has an empty bar without a mark, and three zeros. No
 number is a limit.
 
-The list of Machines has a row for each machine, with its alias, version, status tags and places under its name.
+The list of Machines has a row for each machine, with its alias, version and status tags under its name. The
+column Load before Updated shows its places, as a bar and the number in use, such as `3 / 4`.
 The status tags are these, in this order:
 
 - `orchestrator:active`: the machine hands out the work now. No other machine has this tag.
@@ -1309,8 +1310,8 @@ Stories in the menu leads back to all stories, and the × of the label `reposito
 repository alone. All this works without scripts.
 
 Epics is there when the table `epics` of the substrate names the tag of the
-epics. Each epic is one row with a bar of its stories: done, waits for a
-release, in work and not started. A screen reader hears the number of each part, and
+epics. Each epic is one row. Its column Progress has a bar of its stories (done, waits for a
+release, in work and not started), the share that is done and the numbers. A screen reader hears the number of each part, and
 the view of the epic has them in words, at Progress. The menu counts the epics that have an open
 story, and those come first. A click opens an epic with its open
 stories, and the tag on the page of a story leads there. See "Epics" in
@@ -1333,10 +1334,20 @@ actions, stories, tasks, requests, queues, machines, agents, members, epics, wor
 |---|---|
 | ID | the ID of the item or the number of an action. What has neither shows the word for its kind: `Queue`, `Machine`, `Agent`, `Member`, `Invitation`, `Epic`, `Workflow`, `Task` or `Channel` |
 | Title | the title, on at most two lines, and below it one line with what belongs to the row |
+| Load, Progress or Last run | only in the lists of machines, epics and tasks: what shows load or progress, in a column of its own, as below |
 | Updated | when something last happened to it, at the right edge, in one short form such as `3h 4m` or `2d 5h`. A dash stands where no such time is known |
 
-A screen reader hears these three names, and no line of headings is seen. Only Performance is a table with columns of its
-own, because its figures are read down their columns.
+The column before Updated begins at the same left edge in every row of a list. Where a row has no such value, it has a dash.
+No other list has this column:
+
+| List | Name of the column | What it shows | A dash stands for |
+|---|---|---|---|
+| Machines, also on the page Status | Load | a bar with a light for each place, at most 15, and the number of the places in use, such as `3 / 4` | a machine that reports no places |
+| Epics | Progress | the bar of its stories, the share that is done and the numbers, such as `40%` and `4 done, 6 open` | |
+| Tasks | Last run | the result of the run that ended last, of all its schedules and machines, and how long it took, such as `passed` and `10m 0s` | a task without a run that ended, or that only a queue starts |
+
+A screen reader hears the names ID, Title and Updated, and Load, Progress or Last run where that column is. No line of
+headings is seen. Only Performance is a table with columns of its own, because its figures are read down their columns.
 
 The line under the title, and what Updated shows, by the kind of the row:
 
@@ -1350,13 +1361,13 @@ The line under the title, and what Updated shows, by the kind of the row:
 | A request in the inbox or on Process | its status or step, who has it, since when it was raised, its tags | its last event in the ledger |
 | A request on "Your requests" | its step, `ended` when it has ended, when it was asked, what became of it | when it came to its step |
 | A queue | `waits` or `empty`, and for whom it waits | since when its first story waits |
-| A machine | its trouble or state on the page Status, its alias, version, status tags and places | when it was last seen |
+| A machine | its trouble or state on the page Status, its alias, version and status tags | when it was last seen |
 | An agent | its state, until when, its machines, program and model | the newest check of it on a machine |
 | A member | the role, what the member may do, how the member comes in, and `not recorded yet` or `not posted yet` where no time is known | when the member was last here, or a service last posted |
 | An invitation | `invited`, the role, what the person may do, and until when the link is good | a dash |
-| An epic | its bar, its share and its numbers of stories | the newest of its open stories |
+| An epic | nothing | the newest of its open stories |
 | A workflow | what starts it | a dash |
-| A task on the page Tasks | what starts it, its state, when it runs and the next time | a dash |
+| A task on the page Tasks | what starts it, its state, when it runs and the next time | a dash. How its last run ended is in the column Last run |
 | A run that ended | its result, when it began, the reason and the machine | when it ended |
 | A channel of Slack | nothing | a dash |
 
@@ -1373,7 +1384,8 @@ category, the source of a request and how many of its stories are done, is in th
 
 A row is two lines high when its title fits in one, and otherwise three, on every screen. What finds no room under the title
 is left out from the end, so the tags go first, and the step and who has the item always show. All of it is in the view of the
-item. On a narrow screen, as at 360 pixels, the line under the title begins below the ID. All this is so in both
+item. On a narrow screen, as at 360 pixels, the line under the title begins below the ID. The column Load, Progress or Last
+run may then take a third line, and the line under the title ends before it. All this is so in both
 themes and without scripts. With scripts the times count on, and without them they are those of the last time the page was loaded.
 
 A list that would be larger than 300 KB is shown in short, and says so. The line under the title is then plain words without

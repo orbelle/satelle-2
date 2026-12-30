@@ -11,6 +11,7 @@ import (
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/internal/browsertest"
+	"github.com/orbelle/satelle/v2/staff"
 )
 
 const tasks = home + "tasks"
@@ -174,22 +175,57 @@ func TestTheRowOfATaskSaysHowItsSchedulesStandTogether(t *testing.T) {
 			}
 		}
 		const by = "Task sweeping schedule audit; schedule dust; schedule wax"
-		says("at first", "workflow-sweeping", by+" waits"+times+"the next at 2000-01-01 04:00 UTC —")
-		says("with only a queue", "workflow-press", "Task press queue monday —")
+		says("at first", "workflow-sweeping", by+" waits"+times+"the next at 2000-01-01 04:00 UTC — —")
+		says("with only a queue", "workflow-press", "Task press queue monday — —")
 		w.must(w.book.HoldSchedule("dust", "the broom is away", ann))
-		says("with one on hold", "workflow-sweeping", by+" waits"+times+"the next at 2000-01-01 06:00 UTC —")
+		says("with one on hold", "workflow-sweeping", by+" waits"+times+"the next at 2000-01-01 06:00 UTC — —")
 		goes := w.starts("audit", "", "host 4")[0]
-		says("with one on hold and one that runs", "workflow-sweeping", by+" runs"+times+"the next at 2000-01-01 06:00 UTC —")
+		says("with one on hold and one that runs", "workflow-sweeping", by+" runs"+times+"the next at 2000-01-01 06:00 UTC — —")
 		for _, name := range []string{"audit", "wax"} {
 			w.must(w.book.HoldSchedule(name, "the broom is away", ann))
 		}
-		says("with all on hold while a run goes", "workflow-sweeping", by+" on hold"+times+"—")
+		says("with all on hold while a run goes", "workflow-sweeping", by+" on hold"+times+"— —")
 		w.ends(goes, engine.Passed, "", "")
 		for _, name := range []string{"audit", "dust", "wax"} {
 			w.must(w.book.UnholdSchedule(name, ann))
 		}
 		time.Sleep(5 * time.Hour)
-		says("past the time of one", "workflow-sweeping", by+" waits"+times+"the next is due —")
+		says("past the time of one", "workflow-sweeping", by+" waits"+times+"the next is due passed 0s —")
+		time.Sleep(time.Hour)
+	})
+}
+
+func TestTheRowOfATaskShowsHowItsLastRunEndedAndHowLongItTook(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := swept(t)
+		says := func(when, want string) {
+			t.Helper()
+			if got := words(between(w.line(tasks, "workflow-sweeping"), `<td class="measure">`, "</td>")); got != want {
+				t.Errorf("%s the last run is %q, and not %q", when, got, want)
+			}
+		}
+		serving := []string{"host 4", "host 7"}
+		says("before any run", "—")
+		early := w.starts("dust", "host 7", serving...)[0]
+		says("while the first run goes", "—")
+		time.Sleep(5 * time.Minute)
+		late := w.starts("dust", "host 4", serving...)[0]
+		time.Sleep(10 * time.Minute)
+		w.ends(late, engine.Passed, "", "")
+		says("after a run of ten minutes", "passed 10m 0s")
+		time.Sleep(time.Minute)
+		w.ends(early, engine.Failed, "", "the broom broke")
+		says("after a run on another machine that began earlier and ended later", "failed 16m 0s")
+		audit := w.starts("audit", "", serving...)[0]
+		time.Sleep(30 * time.Second)
+		w.ends(audit, engine.Passed, engine.FoundNothing, "")
+		says("after a run of another schedule", "found nothing to do 30s")
+		last := w.starts("dust", "host 7", serving...)[0]
+		time.Sleep(2 * time.Hour)
+		says("while another run goes", "found nothing to do 30s")
+		w.ends(last, engine.Failed, "", "the broom broke")
+		w.source.hosts[1].Does = staff.Watch
+		says("once its machine takes no work any more", "failed 2h 0m")
 		time.Sleep(time.Hour)
 	})
 }
