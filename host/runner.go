@@ -625,6 +625,9 @@ func (f *Factory) session(ctx context.Context, a engine.Action) (_ setting, _ Ag
 		made.tags = applied.MayTag(a)
 	})
 	var called []string
+	if len(a.Commands) != 0 {
+		made.applied = s.substrate
+	}
 	for _, name := range a.Commands {
 		made.commands = append(made.commands, scriptIn(s.substrate, name))
 		called = append(called, calledAs(name))

@@ -29,6 +29,8 @@ const agyTold = `- how to list a folder: %[1]s list FOLDER
 - which commands run: only these two%[2]s, each written as it is here, alone and on one line, with nothing joined to it; put a FOLDER with a space in its name in single quotes
 `
 
+const agyRuns = "- how to run %s: outside the terminal sandbox, which hides what they need. Where run_command takes BypassSandbox, set it to true for them. Write each alone on one line, with nothing joined to it\n"
+
 const agyPasses = 191985
 
 const agyCut = `The end of this prompt is cut off, because the prompt is longer than what reaches you. The whole prompt is in the file %s: read there what is missing here.
@@ -42,6 +44,9 @@ func agyFolders(s session) []string {
 	}
 	if s.attached != "" {
 		folders = append(folders, s.attached)
+	}
+	if s.applied != "" {
+		folders = append(folders, s.applied)
 	}
 	return folders
 }
@@ -118,6 +123,13 @@ var agy = adapter{
 	records: agyTrust.record,
 	stdin: func(s session) string {
 		told := func(named string) string {
+			if len(s.commands) != 0 {
+				var called []string
+				for _, script := range s.commands {
+					called = append(called, calledAs(script))
+				}
+				return fmt.Sprintf(agyRuns, strings.Join(called, ", "))
+			}
 			finds, also := agyFinds(s), ""
 			if finds == "" {
 				return ""
