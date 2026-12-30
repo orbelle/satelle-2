@@ -3920,8 +3920,8 @@ needed.
 ## Publish a release
 
 The images and the program are built and published on a machine of your own.
-GitHub only copies the worker's image into the registry: it builds nothing and
-runs no test. A release changes no server that runs:
+GitHub only copies images, and puts them on apps when it is asked to: it builds
+nothing and runs no test. A release changes no server that runs:
 [Hosting](HOSTING.md#run-the-image) says how to run its image, and how to update it.
 
 Each command takes the full commit. `RELEASE_BRANCH` names the released branch
@@ -3951,6 +3951,57 @@ Each command takes the full commit. `RELEASE_BRANCH` names the released branch
 
 `make dist-release` builds the program's files locally into `dist-release/`
 (`go run ./cmd/dist -release -only linux/amd64` builds one platform).
+
+### Put a release on Fly
+
+`.github/workflows/swap.yml` puts the images of a published release on the app of the
+server and then on the app of the hub, at Fly. Publishing a release does not start it.
+
+```sh
+gh workflow run swap.yml -f tag=vX.Y.Z
+```
+
+The run is named `swap vX.Y.Z`. Before each app it waits until a reviewer of the
+environment confirms it: open the run at GitHub and choose "Review deployments". One run
+goes at a time, and the others wait. To go back to an older release, give its tag twice:
+
+```sh
+gh workflow run swap.yml -f tag=vX.Y.Z -f way_back=vX.Y.Z
+```
+
+For each app the workflow runs `scripts/release/swap.sh`, which
+
+- refuses a tag that is not published, a commit or an image that is not that of
+  `release.json`, and a release older than the live one without `way_back`;
+- gives one machine after the other the image, and goes on only when `/healthz` of that
+  machine names the commit and a database that answers;
+- changes nothing else. It compares the number of machines, their size and region and all
+  settings with what they were, and fails with the names of those that differ. The log
+  shows no value, since the logs of a public repository are public;
+- changes nothing when the release is live already, and says so.
+
+Each machine is one release of the app at Fly, so an app with two machines shows two for
+one swap, in its releases and in the activity of the organisation.
+
+A machine that is stopped is started while the others are replaced, and stopped at the
+end. When a run fails, the machines that it did not come to keep the older image, and one
+that it started stays started. Start the workflow again with the same tag: it does the
+rest. A machine that is started then stays so, and `fly machine stop` stops it. The log
+does not show what `flyctl` said. The releases and logs of the app at Fly do.
+
+Another repository that uses the workflow needs:
+
+- two apps at Fly that run already, with the strategy rolling. The first deployment is not
+  made here. A size in the `[[vm]]` of the last release has `cpu_kind`, `cpus` and
+  `memory`, and is that of the machines;
+- the environments `satelle-2-server` and `satelle-2-hub` at GitHub, each with a required
+  reviewer and with `main` as the only branch that may deploy;
+- in each environment the secret `FLY_API_TOKEN`, a deploy token of that app alone, and
+  the variables `FLY_APP` (the app), `FLY_ORG` (the slug of its organisation) and
+  `PUBLIC_ADDRESS` (such as `https://satelle.example`, where the app answers `/healthz`).
+
+The token is a secret of the environments and not of the repository. No workflow starts
+on a pull request, and one of a fork gets no secret.
 
 ## Where the full suite runs
 

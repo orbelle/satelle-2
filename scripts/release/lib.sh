@@ -52,6 +52,12 @@ try() {
 	done
 }
 
+scratch() {
+	SCRATCH=$(mktemp -d "${TMPDIR:-/tmp}/satelle-2-release.XXXXXX")
+	trap cleanup EXIT
+	trap 'exit 1' HUP INT TERM
+}
+
 start() {
 	PROG=$1
 	COMMIT=${2:-}
@@ -59,9 +65,7 @@ start() {
 	*[!0-9a-f]*) refuse "reading the commit" "$COMMIT is not a full 40-hex commit" ;;
 	esac
 	[ ${#COMMIT} -eq 40 ] || refuse "reading the commit" "'$COMMIT' is not a full 40-hex commit"
-	SCRATCH=$(mktemp -d "${TMPDIR:-/tmp}/satelle-2-release.XXXXXX")
-	trap cleanup EXIT
-	trap 'exit 1' HUP INT TERM
+	scratch
 }
 
 build_dir() {
