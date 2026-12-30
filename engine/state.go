@@ -381,6 +381,8 @@ type Pause struct {
 	Reason string
 	After  string
 	Until  time.Time
+
+	Leaving bool
 }
 
 type Raised struct {
@@ -1180,6 +1182,11 @@ func (f *folder) fold(e ledger.Event) error {
 			it.resume(at)
 			it.hears(e, at, v)
 			it.Request, it.Requested, it.Declined, it.Call = &v, at, "", nil
+			if it.Paused != nil {
+				p := *it.Paused
+				p.Leaving = true
+				it.Paused = &p
+			}
 			maps.DeleteFunc(it.Asked, func(of string, _ time.Duration) bool { return flow.Look == nil || of != key(flow.Look.Gate, 0) })
 		case OpDeclined:
 			it.resume(at)

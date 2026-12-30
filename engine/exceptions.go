@@ -278,8 +278,12 @@ func (b *Book) endException(end ExceptionEnded, by Actor, which func() ([]Except
 }
 
 func (v view) excepted() error {
+	now := v.now
+	if p := v.it.Paused; p != nil && p.At.After(now) {
+		now = p.At
+	}
 	for _, x := range v.state.Exceptions {
-		if x.Request == v.it.ID && x.Open(v.now) {
+		if x.Request == v.it.ID && x.Open(now) {
 			return refuse("%s waits for the end of exception %s, which satelle exception end WHAT ends", v.it.ID, x.ID)
 		}
 	}
