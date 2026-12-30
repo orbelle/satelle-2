@@ -4458,7 +4458,10 @@ go test -tags perf -p 1 -count=1 -timeout 60m -v -run 'TestWhatTheCalls|TestWork
 - Without the address, `cmd/with-postgres` (and a plain `go test`, once per
   package) uses Docker to start a throwaway
   `postgres:17-alpine` container. The container keeps its data in memory, on
-  a tmpfs of at most 1 GB.
+  a tmpfs. Its limit is a quarter of the memory that is free when the container
+  starts (`MemAvailable` of `/proc/meminfo`), but at least 1 GB and at most
+  3 GB. Where that cannot be read, it is 1 GB. The tmpfs takes memory only for
+  what is written to it.
   A guard process in a session of its own removes the container when the run
   ends, also when the run is killed with SIGKILL. When the guard is killed too,
   the container ends by itself.

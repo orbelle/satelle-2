@@ -28,7 +28,7 @@ const (
 
 const tied = `docker-entrypoint.sh "$@" & cat >/dev/null`
 
-const DataMount = "/var/lib/postgresql/data:size=1g"
+var memoryFile = "/proc/meminfo"
 
 var Settings = []string{"-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off", "-c", "max_wal_size=128MB", "-c", "max_connections=1000"}
 
@@ -122,6 +122,20 @@ func CheckDataInMemory(t testing.TB, container string) {
 	}
 }
 
+func dataMount() string {
+	return fmt.Sprintf("/var/lib/postgresql/data:size=%dk", min(max(freeMemory()/4, 1<<20), 3<<20))
+}
+
+func freeMemory() int {
+	b, _ := os.ReadFile(memoryFile)
+	_, rest, _ := strings.Cut(string(b), "MemAvailable:")
+	kb := 0
+	if _, err := fmt.Sscan(rest, &kb); err != nil {
+		return 0
+	}
+	return kb
+}
+
 func Start(ctx context.Context) (string, func(), error) {
 	var b [16]byte
 	if _, err := rand.Read(b[:]); err != nil {
@@ -129,7 +143,7 @@ func Start(ctx context.Context) (string, func(), error) {
 	}
 	password := hex.EncodeToString(b[:])
 	id, port, stop, err := publish(ctx, "satelle-test-postgres-", 5432, append([]string{"--rm", "--label", "satelle-test-postgres=1",
-		"--tmpfs", DataMount, "-e", "POSTGRES_PASSWORD=" + password,
+		"--tmpfs", dataMount(), "-e", "POSTGRES_PASSWORD=" + password,
 		"--entrypoint", "sh", Image, "-c", tied, "sh", "postgres"}, Settings...)...)
 	if err != nil {
 		return "", nil, err
