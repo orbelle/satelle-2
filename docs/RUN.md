@@ -21,6 +21,13 @@ workflow. Write the workflows under `.satelle` and commit them before
 `apply`. `satelle check .` in a worktree of a story fails when an open item
 would lose what it still needs.
 
+`init` also installs the brief for each agent program that has
+`satelle PROGRAM install brief`: today Claude Code, in `.claude/settings.json`.
+What others wrote in that file stays. A file that cannot be read, or that leads
+out of the repository, is left as it is: the factory is still made, and `init`
+names the file and the reason. Commit the file with `.satelle`. See
+[Tell a session what waits](#tell-a-session-what-waits).
+
 `satelle status` lists the open work in the categories of
 [the pages](#the-pages-of-a-factory), and what is known of each entry under it.
 Under Running, a story has its step, who works on it and where, as in
@@ -72,6 +79,9 @@ that leads out of the source is refused, and so is a link.
   source are not taken. `init` lists what the workflows still need of them, and
   `satelle check` lists it again until it is filled in. Further repositories
   are added in `satelle.toml`.
+- The brief is installed as `satelle init` does it without a source, and for the
+  same programs: today Claude Code, in `.claude/settings.json`. The hooks of the
+  source are not taken.
 - An address that holds a password, a token, a query or a fragment is refused:
   git asks its credential helper.
 - `init` runs nothing of the source. Its scripts run on this machine once they
@@ -3220,7 +3230,8 @@ them.
 
 It prints nothing in a folder that is no factory, and nothing to an agent, a script or a gate that Satelle started.
 
-Run this once in the checkout of the factory, so that each session of Claude Code gets the brief:
+`satelle init` installs the brief in a new factory, so that each session of Claude Code gets it. In a factory that was
+made before, or where `init` left the file as it was, run this once in the checkout:
 
 ```sh
 satelle claude install brief

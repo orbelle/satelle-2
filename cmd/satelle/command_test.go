@@ -28,7 +28,7 @@ func TestInitWritesTwoFilesAndLeavesNoWorkflow(t *testing.T) {
 	w.refused("run git init first", "init")
 	w.git(dir, "init", "--quiet")
 	w.ok("init")
-	if got := w.git(dir, "status", "--porcelain", "--untracked-files=all"); got != "?? .satelle/.gitignore\n?? .satelle/satelle.toml" {
+	if got := w.git(dir, "status", "--porcelain", "--untracked-files=all", "--", ".satelle"); got != "?? .satelle/.gitignore\n?? .satelle/satelle.toml" {
 		t.Fatalf("init wrote:\n%s", got)
 	}
 	w.refused("is already here", "init")

@@ -149,6 +149,10 @@ func TestInitTakesAFactoryFromAFolderOfTheSource(t *testing.T) {
 	w.must(os.RemoveAll(filepath.Join(filepath.Dir(source), "bare.git")))
 	bare := w.bare(source)
 	w.write(skill, "Not committed.")
+	w.fresh("alone")
+	w.ok("init")
+	alone, err := os.ReadDir(w.factory)
+	w.must(err)
 	for name, x := range map[string]struct {
 		from, folder, revision, commit string
 	}{
@@ -163,7 +167,7 @@ func TestInitTakesAFactoryFromAFolderOfTheSource(t *testing.T) {
 			args = append(args, "--revision", x.revision)
 		}
 		w.ok(args...)
-		w.holdsOnly(2)
+		w.holdsOnly(len(alone))
 		w.commit(w.factory, "Start")
 		if got, want := w.listed(w.factory, "HEAD:.satelle"), w.listed(source, x.commit+":"+folder+"/.satelle"); got != want {
 			t.Errorf("%s: it holds\n%s\nand not\n%s", name, got, want)
