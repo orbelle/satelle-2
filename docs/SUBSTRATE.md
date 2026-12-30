@@ -705,8 +705,9 @@ the check of the list. They are looked for again after a step that could not run
   their `fallback` does not answer. On a machine that is not asked for agents, see
   [Which machine a step goes to](#which-machine-a-step-goes-to), it keeps nothing away. In another version it fails the check.
 - `satelle status`, `satelle doctor` and the page Status name each tool that is missing and how to mend it. On a machine that was not
-  started with `satelle worker --start`, install that version on the PATH of its login shell, or run `satelle worker MACHINE --tools`,
-  which installs it for the use of Satelle alone, in `.satelle/runtime/tools`. What Satelle starts for this factory finds the programs
+  started with `satelle worker --start`, install that version on the PATH of its login shell, or run
+  [`satelle machine tools`](RUN.md#install-the-tools-on-this-machine) in the factory on that machine, which puts it in
+  `.satelle/runtime/tools` for the use of Satelle alone. What Satelle starts for this factory finds the programs
   there first. No other program does.
 - A machine started with `satelle worker --start` installs them there by itself before it takes work. A list that is applied later it
   installs while it runs, without a restart. What runs on it goes on, and it gets new work once its machine check has passed. An install

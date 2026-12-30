@@ -201,6 +201,8 @@ var usage = `satelle COMMAND
                                     factory; --tools installs there what is missing of tools.toml, for Satelle alone
   machine check MACHINE             have the whole machine check run on that machine of the factory now, and print each part
                                     with passed, or failed and why; only a machine whose check has passed gets work
+  machine tools                     install on this machine each tool of the applied tools.toml that is missing or of another
+                                    version, for Satelle alone, and print a line for each; it needs no ssh and no server
   machine changed MACHINE ID [--for NUMBER] REASON
                                     say that what MACHINE lacked for the story has changed; the steps and gates of the
                                     story that status shows as kept from it can go there again
@@ -579,7 +581,7 @@ var outside = map[string]func(call, string) error{
 	installOwns:       call.installOwns,
 }
 
-var onlyRead = []string{"story ls", "story show", "status", "log", "attachment"}
+var onlyRead = []string{"story ls", "story show", "status", "log", "attachment", "machine tools"}
 
 var wholeLedger = []string{"serve", "join"}
 
@@ -634,6 +636,7 @@ var commands = map[string]command{
 	"schedule hold":     {2, -1, call.scheduleHold},
 	"schedule unhold":   {1, 1, call.scheduleUnhold},
 	"machine check":     {1, 1, call.machineCheck},
+	"machine tools":     {0, 0, call.machineTools},
 	"machine changed":   {3, -1, call.machineChanged},
 	"join":              {0, 4, call.join},
 	"hand-back":         {0, 0, call.handBack},
