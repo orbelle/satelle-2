@@ -32,9 +32,11 @@ func (s *liveTables) puts(c LiveChange) error {
 	s.head, s.head.State = c.LiveHead, state
 	for _, it := range c.Items {
 		was := s.items[it.ID]
-		if it.State, err = patched(was.State, it.State); err != nil {
+		state, err := patched(json.RawMessage(was.State), json.RawMessage(it.State))
+		if err != nil {
 			return err
 		}
+		it.State = string(state)
 		if it.Words == nil {
 			it.Words = was.Words
 		}
@@ -110,7 +112,7 @@ func narrowed(rows []LiveItem, err error) ([]LiveItem, error) {
 			continue
 		}
 		state := map[string]json.RawMessage{}
-		if err := json.Unmarshal(it.State, &state); err != nil {
+		if err := json.Unmarshal([]byte(it.State), &state); err != nil {
 			return nil, err
 		}
 		maps.DeleteFunc(state, func(name string, _ json.RawMessage) bool { return !slices.Contains(LiveNarrow, name) })
@@ -122,9 +124,11 @@ func narrowed(rows []LiveItem, err error) ([]LiveItem, error) {
 			}
 			state["Given"], _ = json.Marshal(given)
 		}
-		if rows[i].State, err = json.Marshal(state); err != nil {
+		text, err := json.Marshal(state)
+		if err != nil {
 			return nil, err
 		}
+		rows[i].State = string(text)
 		rows[i].Narrow, rows[i].Revisions = true, nil
 	}
 	return rows, err
@@ -137,7 +141,7 @@ func (s *liveTables) Small(ids []string) ([]LiveItem, error) {
 	rows, err := narrowed(s.Items(ids))
 	for i, it := range rows {
 		if it.Narrow && slices.Contains(s.ahead.Named, it.ID) && slices.Contains(s.ahead.Met, it.Step) {
-			rows[i].State = json.RawMessage("{}")
+			rows[i].State = "{}"
 		}
 	}
 	return rows, err

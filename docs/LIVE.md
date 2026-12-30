@@ -261,6 +261,10 @@ in the mean, with the check of the sign-in:
 | processor, program and Postgres | 40.6 and 21.5 ms | 32.8 and 21.2 ms |
 | **processor in all** | **62.1 ms** | **53.9 ms** |
 
+These are from before a load read each state without a second copy, walked a workflow once for a decision, and had its states kept with
+`lz4`. In turns with the program before that, on the same machine with much other work, a load of Active then took 125 ms of the
+processor and not 151, and the numbers 111 ms and not 124.
+
 A load may take 75 ms of the processor in the mean, and the measurement fails above that. An event was locked 3.9 ms longer at the
 median and 10.3 ms at the 95th percentile, and took 5.2 ms more of the processor.
 
@@ -375,9 +379,10 @@ told so and sends the events again, as today.
 | writing or changing | `INSERT ... ON CONFLICT` | [9.5](https://www.postgresql.org/docs/9.5/release-9-5.html) |
 | changing one key | `jsonb` with `\|\|` | [9.5](https://www.postgresql.org/docs/9.5/release-9-5.html) |
 | finding a value in it | SQL/JSON paths | [12](https://www.postgresql.org/docs/12/release-12.html) |
+| reading `live_items.state` faster | `lz4` for a long value, where the server is built with it. Else the state is kept with the compression of that server, and nothing else differs | [14](https://www.postgresql.org/docs/14/release-14.html) |
 | a new column | adding one [without writing the table anew](https://www.postgresql.org/docs/16/sql-altertable.html) | without a default in every version; with a constant one since [11](https://www.postgresql.org/docs/11/release-11.html) |
 
-So the oldest version that has all of it is 12, and 16 lacks nothing. The measurement ran on 16.16 and on 17.12, with the
+So the oldest version that has all that is needed is 12, and 16 lacks nothing. The measurement ran on 16.16 and on 17.12, with the
 same rows and nearly the same times. No extension is used.
 
 What later versions would bring. Nothing rests on it:
@@ -456,7 +461,7 @@ the machines need of it.
 | sto_b42a3b3a, which is done: the five tables that [the tables](#the-tables) names, writing them, filling them | the list of stories from live rows. All else from `cloud.states` and `cloud.state_*`, which the loop goes on writing |
 | sto_38b28b25, which is done: [the repair that a person starts](HOSTING.md#the-live-rows) | the same |
 | sto_3e1d610a, which is done: `cloud.live_events` with its key alone, and `named` in `cloud.live` | the answers to the questions of AI clients and machines from live rows, but for `actions` and for `messages` that name no item, as [Hosting](HOSTING.md#the-live-rows) lists them. The views of an AI client as before |
-| sto_1544a159, which is done: the columns `turned` and `turned_to` of `live`, and an index of the ended items by `closed` | also Active, the menu and the numbers in the list of factories from live rows |
+| sto_1544a159, which is done: the columns `turned` and `turned_to` of `live`, an index of the ended items by `closed`, and `lz4` for `live_items.state` | also Active, the menu and the numbers in the list of factories from live rows |
 | sto_53e32693 | every page and every answer to an AI client from live rows. The loop ends, and so does the making again |
 | sto_1de4097b | the same. The old tables are dropped |
 

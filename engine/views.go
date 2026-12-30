@@ -337,8 +337,9 @@ func (v viewing) empty(used map[string][]string) []View {
 		queues = slices.Collect(maps.Keys(set.Queues))
 		for _, name := range set.order() {
 			flow := set.Workflows[name]
+			early := flow.before()
 			for _, step := range slices.Concat(flow.Chain(), slices.Sorted(maps.Keys(flow.Steps))) {
-				if flow.Before(step) {
+				if early[step] {
 					before = append(before, step)
 				}
 			}

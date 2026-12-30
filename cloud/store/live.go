@@ -182,9 +182,10 @@ func (r *liveRows) asks(b *pgx.Batch, do string, into *[]engine.LiveItem, said *
 	}
 	b.Queue(do, args...).Query(func(rows pgx.Rows) error {
 		for rows.Next() {
-			it, program, text := engine.LiveItem{Item: &engine.Item{}}, "", (*string)(nil)
+			it, program := engine.LiveItem{Item: &engine.Item{}}, ""
+			var state, text *string
 			if err := rows.Scan(&it.ID, &it.Place, &it.Open, &it.Asks, &it.Ended, &it.Closed, &it.Step, &it.Workflow, &it.Version, &it.Category, &it.Tags, &it.Title, &it.Repository, &it.Task, &it.Revised, &it.Text,
-				&it.Lands, &it.Homes, &it.Narrow, (*[]byte)(&it.State), &it.Stopped, &it.Fault, &program, &it.Source, (*[]byte)(&it.Look), &it.Revisions, &text); err != nil {
+				&it.Lands, &it.Homes, &it.Narrow, &state, &it.Stopped, &it.Fault, &program, &it.Source, (*[]byte)(&it.Look), &it.Revisions, &text); err != nil {
 				return err
 			}
 			if text != nil {
@@ -194,6 +195,9 @@ func (r *liveRows) asks(b *pgx.Batch, do string, into *[]engine.LiveItem, said *
 				}
 				*said = append(*said, e)
 				continue
+			}
+			if state != nil {
+				it.State = *state
 			}
 			if len(it.Tags) == 0 {
 				it.Tags = nil
@@ -476,7 +480,7 @@ func putsChange(factory int64, c engine.LiveChange, events []ledger.Event, halte
 		}
 		b.Queue(putsItem, factory, it.ID, it.Place, it.Raised.At, it.Open, it.Asks, it.Ended, it.Finished(), number(it.Closed), text(it.Step), it.Entered, text(it.Workflow), text(it.Version), text(it.Category), texts(it.Tags), text(it.Title),
 			text(it.Repository), text(it.Task), text(it.Revision.ID), number(it.Revised), int64(it.Text), instant(it.First), !it.IsTask() && it.Trial == nil, it.IsTask(), text(schedule), text(alert), texts(people), it.Run.Nothing(),
-			text(strings.ToLower(Source(it.Item))), it.Lands, texts(it.Homes), texts(it.Contributors()), string(it.State), int64(c.Sequence), len(Schema), stopped, fault, stopper, it.Words)
+			text(strings.ToLower(Source(it.Item))), it.Lands, texts(it.Homes), texts(it.Contributors()), it.State, int64(c.Sequence), len(Schema), stopped, fault, stopper, it.Words)
 	}
 	for _, r := range c.Revisions {
 		b.Queue(putsRevision, factory, r.Item, int64(r.Event), text(r.ID), text(r.Base), text(r.Change), texts(r.Paths))

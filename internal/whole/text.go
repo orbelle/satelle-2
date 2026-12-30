@@ -32,7 +32,7 @@ func WriteText(v any, held *Elsewhere) ([]byte, error) {
 	return (&texts{held}).write(nil, from)
 }
 
-func ReadText(data []byte, into any, held *Elsewhere) error {
+func ReadText[T ~string | ~[]byte](data T, into any, held *Elsewhere) error {
 	r := &textReader{data: string(data), texts: texts{held}}
 	if err := r.read(reflect.ValueOf(into).Elem()); err != nil {
 		return err

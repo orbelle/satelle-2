@@ -200,16 +200,16 @@ func (v view) held() bool {
 }
 
 func (v view) early(step string) bool {
-	at := [3]string{v.it.Version, v.it.Workflow, step}
-	is, known := v.known.early[at]
+	at := [2]string{v.it.Version, v.it.Workflow}
+	early, known := v.known.early[at]
 	if !known {
 		if v.known.early == nil {
-			v.known.early = map[[3]string]bool{}
+			v.known.early = map[[2]string]map[string]bool{}
 		}
-		is = v.flow.Before(step)
-		v.known.early[at] = is
+		early = v.flow.before()
+		v.known.early[at] = early
 	}
-	return is
+	return early[step]
 }
 
 func (v view) letIn() bool {

@@ -109,8 +109,13 @@ func (e placed) about() string {
 	return e.it.ID
 }
 
-func (e placed) runs() []line {
-	return slices.DeleteFunc(slices.Clone(e.lines), func(l line) bool { return l.Worker == "" })
+func (e placed) runs() (runs []line) {
+	for i := range e.lines {
+		if e.lines[i].Worker != "" {
+			runs = append(runs, e.lines[i])
+		}
+	}
+	return runs
 }
 
 func (e placed) carries() []engine.Carried {

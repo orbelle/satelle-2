@@ -13,7 +13,6 @@ import (
 	"math"
 	"net/http"
 	"net/url"
-	"regexp"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -629,10 +628,22 @@ func tagOf(body []byte) string {
 	return `"` + digest(body) + `"`
 }
 
-var seconds = regexp.MustCompile(` ?[0-9]+s</time>`)
-
 func untimed(body []byte, mark string) string {
-	return tagOf(seconds.ReplaceAll(bytes.Replace(body, []byte(mark), nil, 1), []byte("</time>")))
+	const seconds = "s</time>"
+	left := bytes.Replace(body, []byte(mark), nil, 1)
+	same := make([]byte, 0, len(left))
+	for {
+		at := bytes.Index(left, []byte(seconds))
+		if at < 0 {
+			return tagOf(append(same, left...))
+		}
+		if said := bytes.TrimRight(left[:at], "0123456789"); len(said) != at {
+			same = append(append(same, bytes.TrimSuffix(said, []byte(" "))...), seconds[1:]...)
+		} else {
+			same = append(same, left[:at+len(seconds)]...)
+		}
+		left = left[at+len(seconds):]
+	}
 }
 
 func digest(data []byte) string {

@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"bytes"
 	"cmp"
 	"encoding/json"
 	"fmt"
@@ -53,7 +52,7 @@ type LiveItem struct {
 	Lands     bool
 	Homes     []string
 	Words     *string
-	State     json.RawMessage
+	State     string
 	Stopped   uint64
 	Fault     string
 	Revisions []LiveRevision
@@ -391,8 +390,10 @@ func (f *folder) plans(name string) {
 			t.Runs = map[string]*Runs{}
 		}
 		f.state.Schedules[name] = t
-		f.live.plans[name], err = whole.WriteText(*t, nil)
-		f.fails(err)
+		if !f.live.reads {
+			f.live.plans[name], err = whole.WriteText(*t, nil)
+			f.fails(err)
+		}
 	}
 }
 
@@ -506,7 +507,7 @@ func (f *folder) livens(rows []ShelfRow) error {
 			return err
 		}
 		var also struct{ Placed bool }
-		if bytes.Contains(of.State, []byte(`"Placed"`)) {
+		if strings.Contains(of.State, `"Placed"`) {
 			if err := whole.ReadText(of.State, &also, nil); err != nil {
 				return err
 			}
@@ -1018,10 +1019,11 @@ func (l *Live) Changes() (c LiveChange, err error) {
 		if err != nil {
 			return c, err
 		}
-		some := false
-		if now.State, some, err = changed(v.was[id], now.State); err != nil {
+		patch, some, err := changed(v.was[id], []byte(now.State))
+		if err != nil {
 			return c, err
 		}
+		now.State = string(patch)
 		if some || v.was[id] == nil || f.columns(now.Item) != v.columns[id] || v.again && now.Stopped != 0 {
 			c.Items = append(c.Items, now)
 		}
@@ -1060,7 +1062,8 @@ func (f *folder) liveRow(it *Item) (now LiveItem, err error) {
 	if at := f.live.revision(it.ID, it.Revision); at != nil {
 		now.Revised = at.Event
 	}
-	now.State, err = f.itemText(it)
+	state, err := f.itemText(it)
+	now.State = string(state)
 	return now, err
 }
 
