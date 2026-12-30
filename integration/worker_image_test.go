@@ -321,18 +321,30 @@ func (s *started) commandLines() string {
 	return string(out)
 }
 
-func (s *started) listening() (ports []string) {
-	t := s.w.t
-	t.Helper()
-	own := map[string]bool{}
-	for _, pid := range testutil.ProcessesUnder(s.root) {
-		open, _ := filepath.Glob(fmt.Sprintf("/proc/%d/fd/*", pid))
-		for _, fd := range open {
-			if to, err := os.Readlink(fd); err == nil {
-				own[to] = true
-			}
+func (s *started) heldByOthers(sockets map[string]bool) {
+	s.w.t.Helper()
+	own := testutil.ProcessesUnder(s.root)
+	open, err := filepath.Glob("/proc/[0-9]*/fd/*")
+	if err != nil {
+		s.w.t.Fatal(err)
+	}
+	for _, fd := range open {
+		pid, _ := strconv.Atoi(strings.Split(fd, "/")[2])
+		if slices.Contains(own, pid) {
+			continue
+		}
+		if to, err := os.Readlink(fd); err == nil {
+			sockets[to] = true
 		}
 	}
+}
+
+func (s *started) mayListenOn() (ports []string) {
+	t := s.w.t
+	t.Helper()
+	others := map[string]bool{}
+	s.heldByOthers(others)
+	var lines []string
 	for _, table := range []string{"/proc/net/tcp", "/proc/net/tcp6"} {
 		text, err := os.ReadFile(table)
 		if errors.Is(err, fs.ErrNotExist) {
@@ -341,19 +353,28 @@ func (s *started) listening() (ports []string) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, line := range strings.Split(string(text), "\n") {
-			at := strings.Fields(line)
-			if len(at) < 10 || at[3] != "0A" || !own["socket:["+at[9]+"]"] {
-				continue
-			}
-			port, err := strconv.ParseUint(at[1][strings.LastIndex(at[1], ":")+1:], 16, 16)
-			if err != nil {
-				t.Fatal(err)
-			}
-			ports = append(ports, strconv.FormatUint(port, 10))
+		lines = append(lines, strings.Split(string(text), "\n")...)
+	}
+	s.heldByOthers(others)
+	for _, line := range lines {
+		at := strings.Fields(line)
+		if len(at) < 10 || at[3] != "0A" || at[7] != strconv.Itoa(os.Getuid()) || others["socket:["+at[9]+"]"] {
+			continue
 		}
+		port, err := strconv.ParseUint(at[1][strings.LastIndex(at[1], ":")+1:], 16, 16)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ports = append(ports, strconv.FormatUint(port, 10))
 	}
 	return ports
+}
+
+func (s *started) listenedOn(before []string) []string {
+	s.w.t.Helper()
+	s.w.await("nothing of the worker runs", func() bool { return len(testutil.ProcessesUnder(s.root)) == 0 })
+	after := s.mayListenOn()
+	return slices.DeleteFunc(before, func(port string) bool { return slices.Contains(after, port) })
 }
 
 func (s *started) diskHolds(secret string) (files string) {
@@ -554,9 +575,7 @@ func TestAMachineWithNobodyPresentBecomesAWorkerDoesAStoryAndLeaves(t *testing.T
 		return machine != "" && w.pageShows(held, "second")
 	})
 
-	if ports := first.listening(); len(ports) != 0 {
-		t.Errorf("without a port for its health what the worker started listens on %v", ports)
-	}
+	ports := first.mayListenOn()
 	if said := first.satelle("log", "--json"); !strings.Contains(said, "signed in with [hidden]") {
 		t.Errorf("the log does not say that gh is signed in in a step:\n%s", said)
 	}
@@ -591,7 +610,9 @@ func TestAMachineWithNobodyPresentBecomesAWorkerDoesAStoryAndLeaves(t *testing.T
 	watch.mu.Unlock()
 
 	w.stop(first.Program)
-	w.await("nothing of the worker runs", func() bool { return len(testutil.ProcessesUnder(first.root)) == 0 })
+	if ports = first.listenedOn(ports); len(ports) != 0 {
+		t.Errorf("without a port for its health the worker listens on %v", ports)
+	}
 	w.await("the page says that the machine has left", func() bool { return strings.Contains(w.opened("status", machine), "its serve does not run") })
 
 	for _, g := range gates {
@@ -637,6 +658,7 @@ func TestAMachineWithNobodyPresentBecomesAWorkerDoesAStoryAndLeaves(t *testing.T
 		}
 	}
 
+	ports = second.mayListenOn()
 	server.close()
 	hub.close()
 	w.runs = slices.DeleteFunc(w.runs, func(p *testutil.Program) bool { return p == second.Program })
@@ -647,6 +669,9 @@ func TestAMachineWithNobodyPresentBecomesAWorkerDoesAStoryAndLeaves(t *testing.T
 	hub.open()
 	if err := <-left; err != nil {
 		t.Errorf("the worker that was asked for its health ended with %v", err)
+	}
+	if ports = second.listenedOn(ports); !slices.Equal(ports, []string{second.port}) {
+		t.Errorf("the worker listens on %v, and the port for its health is %s", ports, second.port)
 	}
 
 	third := w.startsWithAPort(image, given...)

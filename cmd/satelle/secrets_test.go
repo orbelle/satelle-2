@@ -9,8 +9,6 @@ import (
 	"strings"
 	"syscall"
 	"testing"
-
-	"github.com/orbelle/satelle/v2/cloud"
 )
 
 const (
@@ -242,7 +240,7 @@ func TestAGateWaitsForItsAnswerUntilItsSecretCanBeReadAgain(t *testing.T) {
 		said := w.ok("status")
 		return strings.Contains(said, "nobody looks for it: no machine can do it: it has not got secret IMAGES: secret IMAGES cannot be read: vault ended with exit status")
 	})
-	if lacks := w.status().Lacks; !slices.ContainsFunc(lacks, func(l cloud.Lack) bool { return l.What == "secret IMAGES" }) {
+	if lacks := w.lacksForWork(); len(lacks) != 1 || lacks[0].What != "secret IMAGES" {
 		t.Errorf("the machine lacks %+v", lacks)
 	}
 	looks := w.looks()

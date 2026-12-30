@@ -90,7 +90,7 @@ On Linux Satelle keeps what `satelle serve` and the scripts with a secret hold f
 |---|---|
 | Landlock: Linux 5.19 or later with Landlock switched on, and, in a container, a profile that lets a program call `landlock_create_ruleset`, `landlock_add_rule` and `landlock_restrict_self` | An agent can read the environment of a script, a step or a gate with a secret that runs beside it. |
 | The call `prctl(PR_SET_DUMPABLE)` | A script can read `satelle serve`. |
-| A program file `satelle` that belongs to the user of `satelle serve`, on a file system that lets its mode be changed | A script can read `satelle serve` in the moment in which it hands over to a new program. |
+| A program file `satelle` that belongs to the user of `satelle serve`, on a file system that lets its mode be changed, and a lock file in `~/.config/satelle/program`, or under `XDG_CONFIG_HOME`. Programs of one user that share the file `satelle` need the same such folder. | A script can read `satelle serve` in the moment in which it hands over to a new program. |
 
 Where Landlock and one of the other two are missing, an agent can read `satelle serve` like a script. Work goes on in any case. `satelle status` then lists
 the machine under "machines lack" with "agents kept from secrets" and the call or the file that was refused. It is looked at

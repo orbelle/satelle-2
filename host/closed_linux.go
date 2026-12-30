@@ -5,11 +5,14 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"runtime"
 	"syscall"
 	"unsafe"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/orbelle/satelle/v2/cloud/client"
 )
 
 const ownerReads = 0o400
@@ -34,37 +37,63 @@ func Closes() error {
 	return nil
 }
 
+func holdsMode() (*os.File, error) {
+	folder, err := client.Folder("program")
+	if err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(folder, 0o700); err != nil {
+		return nil, err
+	}
+	lock, err := os.OpenFile(filepath.Join(folder, "lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+		lock.Close()
+		return nil, fmt.Errorf("%s cannot be locked: %w", lock.Name(), err)
+	}
+	return lock, nil
+}
+
 func Readable() {
 	if program, err := os.Executable(); err == nil {
-		allows(program, ownerReads)
+		hides(program)
 	}
 }
 
 func allows(program string, reads os.FileMode) error {
 	about, err := os.Stat(program)
-	if err != nil || about.Mode()&ownerReads == reads {
+	if err != nil {
 		return err
 	}
 	return os.Chmod(program, about.Mode()&^ownerReads|reads)
 }
 
 func hides(program string) error {
-	syscall.ForkLock.RLock()
-	defer syscall.ForkLock.RUnlock()
-	about, err := os.Stat(program)
+	lock, err := holdsMode()
 	if err != nil {
 		return err
 	}
-	return os.Chmod(program, about.Mode())
+	defer lock.Close()
+	return allows(program, ownerReads)
+}
+
+func takesReading(program string) (shows func() error) {
+	lock, err := holdsMode()
+	if err != nil {
+		return func() error { return nil }
+	}
+	if allows(program, ownerReads) != nil || !isBinary(program) || allows(program, 0) != nil {
+		return lock.Close
+	}
+	return func() error { return errors.Join(allows(program, ownerReads), lock.Close()) }
 }
 
 func Become(program string, args, environment []string) error {
-	hidden := isBinary(program) && allows(program, 0) == nil
+	shows := takesReading(program)
 	err := syscall.Exec(program, args, environment)
-	if hidden {
-		err = errors.Join(err, allows(program, ownerReads))
-	}
-	return err
+	return errors.Join(err, shows())
 }
 
 func isBinary(program string) bool {

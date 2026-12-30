@@ -30,6 +30,9 @@ func TestAStoryGoesFromStoryNewToACommitOnMain(t *testing.T) {
 	if n := strings.Count(w.read("notes"), "published "); n != 1 {
 		t.Fatalf("published %d times", n)
 	}
+	if lacks := w.lacksForWork(); len(lacks) != 0 {
+		t.Errorf("the machine lacks %+v", lacks)
+	}
 	if now := w.ok("status"); strings.Contains(now, "tool ") {
 		t.Errorf("status of a factory without a list names a tool:\n%s", now)
 	}

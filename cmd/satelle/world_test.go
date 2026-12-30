@@ -312,6 +312,11 @@ func (w *world) status() host.Status {
 	return s
 }
 
+func (w *world) lacksForWork() []cloud.Lack {
+	w.t.Helper()
+	return slices.DeleteFunc(w.status().Lacks, func(l cloud.Lack) bool { return l.What == "agents kept from secrets" })
+}
+
 func (w *world) entries(id, did string) (list []entry) {
 	w.t.Helper()
 	args := []string{"log"}
