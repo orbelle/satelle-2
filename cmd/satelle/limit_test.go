@@ -50,7 +50,7 @@ const spare = `[agents.spare]
 program = "agy"
 model = "spare-model"
 family = "%s"
-limit = "50s"
+` + mayBeHeld + `
 
 [agents.coder]`
 

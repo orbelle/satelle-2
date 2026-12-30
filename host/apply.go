@@ -483,6 +483,13 @@ func missing(set *engine.Set, dir string, c Config, agents map[string]Agent, too
 		}
 	}
 	scripts(configFile+": machine.check", c.Machine.Check)
+	if c.Pool != nil {
+		scripts(configFile+": pool.command", c.Pool.Command)
+		secret(configFile+": pool.secret", c.Pool.Secret)
+		if set.CanRun == nil || set.CanRun.Workflows == nil {
+			faults = append(faults, configFile+": pool needs can_run.roles, which says what the machines of each role do")
+		}
+	}
 	for i, o := range owns {
 		at := fmt.Sprintf("%s: entry %d", ownsFile, i+1)
 		for _, name := range o.Repositories {

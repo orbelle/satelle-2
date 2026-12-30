@@ -83,6 +83,8 @@ type Status struct {
 	Schedules []engine.Scheduled `json:",omitempty"`
 
 	Session *Orchestrates `json:",omitempty"`
+
+	Pool *PoolStatus `json:",omitempty"`
 }
 
 type Stories struct {
@@ -310,6 +312,9 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		s.Items = 0
 	}
 	s.Unheard = slices.DeleteFunc(said.Kept, func(u Unheard) bool { return !u.Until.After(time.Now()) })
+	if c.Pool != nil {
+		s.Pool = f.poolNow()
+	}
 	if after := c.Session.GoneAfter; after != nil {
 		heard, err := f.lastSession(f.role.known())
 		if err != nil {
@@ -809,7 +814,7 @@ func (f *Factory) obstacle(ctx context.Context, a engine.Action) (why string, fu
 	if why := cmp.Or(f.lacksRole(a, cloud.Host{This: true}, true), f.secretHolds(c, a), f.leavesTo(a, cloud.Host{This: true})); why != "" {
 		return why, false
 	}
-	name, why := f.doneAlone(ctx, a)
+	name, why, _ := f.doneAlone(ctx, a)
 	if why != "" {
 		return why, false
 	}

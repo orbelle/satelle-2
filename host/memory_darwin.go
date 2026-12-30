@@ -1,10 +1,8 @@
 package host
 
-import (
-	"context"
-	"errors"
-)
+import "golang.org/x/sys/unix"
 
-func confine(context.Context, int64) (*confined, error) {
-	return nil, errors.New("a limit of memory for one run is held on Linux only")
+var liesInMemory = func(dir string) bool {
+	var s unix.Statfs_t
+	return unix.Statfs(dir, &s) == nil && unix.ByteSliceToString(s.Fstypename[:]) == "tmpfs"
 }

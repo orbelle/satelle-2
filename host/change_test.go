@@ -229,11 +229,13 @@ func (m *member) serveNext(next string) {
 	ended := make(chan struct{})
 	go func() {
 		defer close(ended)
-		over <- m.serveAs(ctx, program, "satelle 2.9.1", func(s string) {
-			m.said.Write([]byte(s + "\n"))
-			if m.hears != nil {
-				m.hears(s)
-			}
+		over <- whenFree(func() error {
+			return m.serveAs(ctx, program, "satelle 2.9.1", func(s string) {
+				m.said.Write([]byte(s + "\n"))
+				if m.hears != nil {
+					m.hears(s)
+				}
+			})
 		})
 	}()
 	m.stop = func() { cancel(); <-ended }
@@ -320,11 +322,8 @@ func TestAHostThatStandsByEndsTheWorkItWasGivenBeforeItChangesItsProgram(t *test
 func TestWhatAHostThatStandsByCutsOffLapsesAndIsStartedAgain(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
+	s.grace = "change_wait = \"1s\"\n"
 	fl := s.fleet(2, "", map[string]string{"small.toml": twoSteps, "rules.toml": seen}, map[string]string{"hold": hold, "look": "test -e made-$SATELLE_ITEM\n"})
-	a := fl.hosts[0]
-	a.edit(configFile, "[machine]\n", "[machine]\nchange_wait = \"1s\"\n")
-	git(t, a.Root, "commit", "--quiet", "--all", "-m", "Wait")
-	a.apply()
 	a, b, replace, over := fl.shares()
 	replace()
 	b.goesOn(over)

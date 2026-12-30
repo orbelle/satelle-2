@@ -1,6 +1,7 @@
 package host
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -20,6 +21,15 @@ const (
 
 var errNoState = errors.New("there is no state.db")
 
+var ErrEnded = errors.New("it was ended before it could finish")
+
+func Ended(ctx context.Context) error {
+	if ctx != nil && ctx.Err() != nil {
+		return ErrEnded
+	}
+	return nil
+}
+
 type otherForm struct{ has, wants string }
 
 func (o otherForm) Error() string {
@@ -29,6 +39,7 @@ func (o otherForm) Error() string {
 type Opener struct {
 	Command string
 	Form    string
+	Ends    context.Context
 	said    atomic.Bool
 }
 

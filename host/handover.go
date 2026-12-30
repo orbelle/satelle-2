@@ -456,6 +456,8 @@ type keptFinding struct {
 	At    time.Time `json:",omitzero"`
 	Again time.Time `json:",omitzero"`
 	None  bool      `json:",omitempty"`
+	Late  time.Time `json:",omitzero"`
+	Slow  string    `json:",omitempty"`
 }
 
 type handover struct {
@@ -511,7 +513,7 @@ func (f *Factory) fill(r *handover, l *loans) error {
 	f.able.mu.Lock()
 	r.Items, r.Unread, r.Found = f.able.items, f.able.unread, map[string]keptFinding{}
 	for need, found := range f.able.found {
-		r.Found[need] = keptFinding{found.until, found.fault, found.at, found.again, found.none}
+		r.Found[need] = keptFinding{found.until, found.fault, found.at, found.again, found.none, found.late, found.slow}
 	}
 	r.Source, r.Parts, r.Passed = f.able.listed, f.able.parts, f.able.passed
 	f.able.mu.Unlock()
@@ -666,7 +668,10 @@ func (f *Factory) takeKnown(ctx context.Context, r *handover, tell func(string))
 	defer f.able.mu.Unlock()
 	f.able.items, f.able.unread, f.able.parts, f.able.passed = r.Items, r.Unread, r.Parts, r.Passed
 	for need, found := range r.Found {
-		f.able.found[need] = finding{at: found.At, again: found.Again, until: found.Until, fault: found.Fault, none: found.None}
+		f.able.found[need] = finding{at: found.At, again: found.Again, until: found.Until, fault: found.Fault, none: found.None, late: found.Late, slow: found.Slow}
+		if name, is := strings.CutPrefix(need, cloud.OfAgent); is && !found.Late.IsZero() {
+			f.able.awaits(name, found.Late)
+		}
 	}
 }
 
@@ -674,8 +679,9 @@ func (f *Factory) takeWork(e entry, open []engine.Action, mine bool) (why string
 	p := e.Process
 	if !mine {
 		if p != nil {
-			end(p.File)
-			os.RemoveAll(p.Scratch)
+			if end(p.File) == 0 {
+				f.removes(p.File, p.Scratch)
+			}
 			os.RemoveAll(p.Attached)
 			os.RemoveAll(p.SignIn)
 		}
@@ -701,7 +707,7 @@ func (f *Factory) takeWork(e entry, open []engine.Action, mine bool) (why string
 	}
 	if why != "" {
 		if h.child != nil {
-			h.child.end()
+			f.endChild(h.child)
 		}
 		return why
 	}
@@ -774,7 +780,7 @@ func (f *Factory) dropClosed() {
 
 func (h *hand) drop() {
 	if h.child != nil {
-		h.child.end()
+		h.f.endChild(h.child)
 	}
 	h.release()
 }

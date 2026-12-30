@@ -49,6 +49,7 @@ type Config struct {
 	Permits      map[string]string
 	Session      Session
 	Machines     map[string]string
+	Pool         *Pool
 
 	source  string                 `toml:"-"`
 	written []engine.RunningChange `toml:"-"`
@@ -204,6 +205,7 @@ type Factory struct {
 	hearing  noticeLine
 	able     able
 	crowd    crowd
+	hiring   hiring
 	supplied supplied
 	fits     fits
 	program  program
@@ -224,6 +226,7 @@ type Factory struct {
 	overHanded map[string]bool
 
 	handedPrime bool
+	entryWait   time.Duration
 
 	at       sync.Map
 	pushed   sync.Map
@@ -484,6 +487,9 @@ func filesIn(dir string) (Config, error) {
 	if r := c.Machine.RoomAfter; r != nil && *r == 0 {
 		return c, fmt.Errorf("%s: machine.room_after is 0: it is how long work finds no place before the page Active says so", configFile)
 	}
+	if p := c.Pool; p != nil && (p.Command == "" || p.Secret == "" || p.Idle == 0 || p.Time != nil && *p.Time == 0) {
+		return c, fmt.Errorf("%s: pool needs command, secret and idle, and both idle and time are above 0", configFile)
+	}
 	if g := c.Session.GoneAfter; g != nil && time.Duration(*g) < leastGone {
 		return c, fmt.Errorf("%s: session.gone_after is %s, and it is at least 1m: machines tell each other every few seconds when a session was heard", configFile, g)
 	}
@@ -514,7 +520,7 @@ func filesIn(dir string) (Config, error) {
 			c.unheeded(configFile, k.name, k.use)
 		}
 	}
-	const replaced = " has no effect: whoever runs the factory starts its machines, and they join. Take it out, with the scripts and secrets that only it names"
+	const replaced = " has no effect: a pool of machines is named in the table pool. Take it out, with the scripts and secrets that only it names"
 	if exists(filepath.Join(dir, remotesFile)) {
 		c.idle = append(c.idle, remotesFile+replaced)
 	}

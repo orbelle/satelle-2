@@ -528,8 +528,16 @@ func (w Workflow) gates() (names []string) {
 func (w Workflow) Place() string { return cmp.Or(w.Waits, w.Start) }
 
 func (w Workflow) Before(step string) bool {
-	s, ok := w.Steps[step]
-	return ok && w.Place() != w.Start && step != w.Place() && !s.End && !s.Park && w.reach(w.Start, w.Place())[step]
+	return w.before()[step]
+}
+
+func (w Workflow) before() map[string]bool {
+	if w.Place() == w.Start {
+		return nil
+	}
+	before := w.reach(w.Start, w.Place())
+	maps.DeleteFunc(before, func(step string, _ bool) bool { return !w.has(step) || step == w.Place() })
+	return before
 }
 
 func (w Workflow) has(step string) bool {

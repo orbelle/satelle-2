@@ -5,10 +5,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/orbelle/satelle/v2/cloud/store"
 	"github.com/orbelle/satelle/v2/engine"
 )
 
@@ -88,12 +91,18 @@ func (h *Pages) factories(w http.ResponseWriter, r *http.Request) {
 		tiles = append(tiles, h.tile(r.Context(), f, of, now))
 	}
 	p := page{Layout: h.layout(r, "Factories"), Content: tiles, Ask: Root + "changes"}
-	faulty := slices.ContainsFunc(tiles, func(t tile) bool { return t.Fault })
-	if faulty {
-		p.Ask += "?again=1"
+	asks := url.Values{}
+	if slices.ContainsFunc(tiles, func(t tile) bool { return t.Fault }) {
+		asks.Set("again", "1")
+	}
+	if turn := turnOf(of); !turn.IsZero() {
+		asks.Set("turn", fmt.Sprint(turn.Unix()+1))
+	}
+	if len(asks) != 0 {
+		p.Ask += "?" + asks.Encode()
 	}
 	if unseen == nil {
-		p.Mark = markOfList(said, faulty, now)
+		p.Mark = markOfList(said, asks, now)
 	}
 	body, err := render("factories", p)
 	if err != nil {
@@ -101,6 +110,15 @@ func (h *Pages) factories(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	answer(w, r, body, untimed(body, p.Mark))
+}
+
+func turnOf(of map[string]counted) (turn time.Time) {
+	for _, c := range of {
+		if !c.Turn.IsZero() && (turn.IsZero() || c.Turn.Before(turn)) {
+			turn = c.Turn
+		}
+	}
+	return turn
 }
 
 func (h *Pages) tile(ctx context.Context, f Factory, of map[string]counted, now time.Time) tile {
@@ -167,12 +185,20 @@ func (k *kept) ended(now time.Time) (ends []time.Time, word string) {
 			ends = append(ends, at)
 		}
 	}
-	for id := range k.stock.held {
-		it := k.item(id)
-		add(aStory(it), it.Ended, it.Step, it.Entered)
-	}
-	for _, r := range k.recent(now) {
-		add(r.Work, r.Ended, r.Stands, r.Entered)
+	if k.live != nil {
+		all, err := k.live.Ends(now.Add(-day))
+		k.fails(err)
+		for _, e := range all {
+			add(true, true, e.Stands, e.Entered)
+		}
+	} else {
+		for id := range k.stock.held {
+			it := k.item(id)
+			add(aStory(it), it.Ended, it.Step, it.Entered)
+		}
+		for _, r := range k.recent(now) {
+			add(r.Work, r.Ended, r.Stands, r.Entered)
+		}
 	}
 	slices.SortFunc(ends, time.Time.Compare)
 	if len(met) == 0 {
@@ -186,23 +212,33 @@ func (h *Pages) glance(ctx context.Context) (said []any, err error) {
 	if err != nil {
 		return nil, err
 	}
-	of := h.counted(ctx, all.Numbers)
+	of, at := h.counted(ctx, all.Numbers), map[string]store.Stamp{}
+	for _, s := range all.Stamps {
+		at[s.Factory] = s
+	}
 	for _, f := range all.Factories {
 		access := h.source.Access(ctx, f.ID)
 		if len(access.Rights) == 0 {
 			continue
 		}
 		said = append(said, f.ID, f.Name)
-		if access.May(engine.RightSee) {
+		switch s := at[f.ID]; {
+		case !access.May(engine.RightSee):
+		case s.Ready:
+			said = append(said, s, access.Cleared)
+		default:
 			said = append(said, of[f.ID].mark())
 		}
 	}
 	return said, nil
 }
 
-func markOfList(said []any, again bool, now time.Time) string {
-	if again {
+func markOfList(said []any, asks url.Values, now time.Time) string {
+	if asks.Has("again") {
 		said = append(said, now.Truncate(time.Minute).Unix())
+	}
+	if turn, err := strconv.ParseInt(asks.Get("turn"), 10, 64); err == nil && now.Unix() >= turn {
+		said = append(said, turn)
 	}
 	data, _ := json.Marshal(said)
 	return digest(data)
@@ -215,5 +251,5 @@ func (h *Pages) changesOfList(w http.ResponseWriter, r *http.Request) {
 		h.site.Fault(w, r, errUnlisted)
 		return
 	}
-	tell(w, markOfList(said, r.URL.Query().Has("again"), time.Now()), map[string]time.Time{})
+	tell(w, markOfList(said, r.URL.Query(), time.Now()), map[string]time.Time{})
 }

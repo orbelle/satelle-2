@@ -451,21 +451,21 @@ func (f *Factory) script(ctx context.Context, a engine.Action) (_ *child, done f
 	if err != nil {
 		return nil, nil, false, err
 	}
-	scratch, err := os.MkdirTemp("", "satelle-")
+	scratch, err := f.folder(file)
 	if err != nil {
 		return nil, nil, false, err
 	}
-	commands := engine.Commands{Base: base, Env: s.env, Through: f.limited(through, s.config), Work: f.workDir, Hide: veil,
+	commands := engine.Commands{Base: base, Env: append(s.env, "TMPDIR="+filepath.Join(scratch, ownFiles)), Through: f.limited(through, s.config), Work: f.workDir, Hide: veil,
 		Scripts: func(string) string { return filepath.Dir(scriptIn(s.substrate, a.Command)) }}
 	if a.Raises != nil {
 		if err = os.Mkdir(filepath.Join(scratch, raiseFolder), 0o700); err != nil {
 			ended(file)
-			os.RemoveAll(scratch)
+			f.removes(file, scratch)
 			return nil, nil, false, err
 		}
 		if err = f.writeDrafts(s.item, filepath.Join(scratch, draftsHere)); err != nil {
 			ended(file)
-			os.RemoveAll(scratch)
+			f.removes(file, scratch)
 			return nil, nil, false, err
 		}
 		commands.Env = append(commands.Env, "SATELLE_DRAFTS="+filepath.Join(scratch, draftsHere), "SATELLE_RAISE="+filepath.Join(scratch, raiseFolder), "SATELLE_JOIN="+filepath.Join(scratch, joinFile),
@@ -483,7 +483,7 @@ func (f *Factory) script(ctx context.Context, a engine.Action) (_ *child, done f
 	}
 	if err != nil {
 		ended(file)
-		os.RemoveAll(scratch)
+		f.removes(file, scratch)
 		return nil, nil, false, err
 	}
 	h.works(c)
@@ -507,7 +507,7 @@ func (f *Factory) command(ctx context.Context, a engine.Action) (engine.Report, 
 	if err := c.wait(ctx); err != nil {
 		return engine.Report{}, err
 	}
-	defer c.clear()
+	defer f.clear(c)
 	code, err := c.outcome()
 	if code == noProgram {
 		f.able.forgetTools()

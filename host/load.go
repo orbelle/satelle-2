@@ -9,6 +9,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -274,10 +275,20 @@ type gauge struct {
 	at        time.Time
 	busy, all float64
 	governor  governor
+	strained  time.Time
 	last      *cloud.Load
 	start     *beginning
 	held      map[occupied]bool
 	before    map[occupied]bool
+}
+
+func (g *gauge) strainedSince(began time.Time) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.at.Before(began) {
+		began = g.at
+	}
+	return !g.strained.IsZero() && !g.strained.Before(began)
 }
 
 type occupied struct{ root, place string }
@@ -383,7 +394,7 @@ func (f *Factory) recall(now time.Time) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.at, g.busy, g.all, g.governor, g.last, g.start = time.Time{}, 0, 0, governor{}, nil, s
-	g.held, g.before = nil, nil
+	g.held, g.before, g.strained = nil, nil, time.Time{}
 }
 
 func (f *Factory) settle(c Config) error {
@@ -547,6 +558,9 @@ func (f *Factory) gauges(c Config, now time.Time) error {
 	first := g.at.IsZero()
 	g.at = now
 	measures := read()
+	if slices.ContainsFunc(measures, func(m cloud.Measure) bool { return c.Machine.Limits.past(m) != "" }) {
+		g.strained = now
+	}
 	g.notes(held)
 	if first {
 		return nil

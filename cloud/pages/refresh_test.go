@@ -673,7 +673,7 @@ const unread = 6500
 
 func unreadWorld(t *testing.T) (w *world, trouble uint64) {
 	t.Helper()
-	w = swept(t)
+	w = before(swept(t))
 	w.create("sto_1", engine.Created{Title: "Ode"})
 	trouble, err := w.book.Raise(engine.Raising{Kind: engine.KindBlocker, Item: "sto_1", Wrong: "The shop is closed", Mends: "another shop"}, 0, keeper)
 	w.must(err)
@@ -784,7 +784,7 @@ func TestAPageThatMetADamagedStateComesByItself(t *testing.T) {
 		{[]string{engine.RightFollow}, home, "document.querySelector('#main').innerText.includes('Ode to rain')"},
 		{[]string{engine.RightSee, engine.RightManage}, home + "github", "document.querySelector('#main').innerText.includes('Choose an installation at GitHub')"},
 	} {
-		w := filled(t)
+		w := before(filled(t))
 		w.page(home)
 		w.source.rights, w.source.github = o.rights, &cloud.GitHubLink{}
 		w.source.held.mu.Lock()

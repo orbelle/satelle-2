@@ -466,6 +466,9 @@ func (c call) print(s host.Status) {
 		c.say("\nschedules")
 		c.table(timetable(s.Schedules, time.Now()))
 	}
+	if s.Pool != nil {
+		c.pool(*s.Pool)
+	}
 	if len(s.Load) != 0 {
 		c.say("\nload")
 		var rows [][]string
@@ -474,6 +477,36 @@ func (c call) print(s host.Status) {
 		}
 		c.table(rows)
 	}
+}
+
+func (c call) pool(p host.PoolStatus) {
+	title := "pool"
+	if !p.At.IsZero() {
+		title += ", as of " + clock(p.At)
+	}
+	c.say("\n%s", title)
+	var rows [][]string
+	for _, r := range p.Roles {
+		rows = append(rows, []string{r.Role, fmt.Sprintf("%d waiting", r.Waiting), fmt.Sprintf("%d there, %d of them on their way", r.There, r.Coming), fmt.Sprintf("%d wanted", r.Wanted), fmt.Sprintf("fewest %d, most %d", r.Fewest, r.Most)})
+	}
+	c.table(rows)
+	var lines []string
+	if p.Used != "" {
+		lines = append(lines, "used today: "+p.Used)
+	}
+	if len(p.Lost) != 0 {
+		lines = append(lines, "not heard and perhaps at work, so neither counted on nor stopped: "+strings.Join(p.Lost, ", "))
+	}
+	if p.Call != "" {
+		lines = append(lines, "asked to "+p.Call+" since "+clock(*p.Since))
+	}
+	if f := p.Failure; f != nil {
+		lines = append(lines, fmt.Sprintf("%s failed, and the next try is at %s: %s", f.Call, clock(f.Next), f.Why))
+	}
+	if p.Why != "" {
+		lines = append(lines, "nothing is started or stopped: "+p.Why)
+	}
+	c.under(plainly(lines...)...)
 }
 
 func (c call) asks(all []engine.Asked) {
@@ -985,6 +1018,13 @@ func details(s host.Status, e engine.Entry) (lines []detail) {
 	if s.Next == nil {
 		return lines
 	}
+	switch place := slices.Index(s.Next.Order, e.ID) + 1; place {
+	case 0:
+	case 1:
+		lines = append(lines, plainly("place 1 in the order: it goes first")...)
+	default:
+		lines = append(lines, plainly(fmt.Sprintf("place %d in the order", place))...)
+	}
 	for _, b := range s.Next.Stories {
 		if b.ID == e.ID {
 			lines = append(lines, plainly(fmt.Sprintf("holds %d back", b.Holds))...)
@@ -1177,6 +1217,19 @@ func equipment(s host.Status) []section {
 			}
 			ill.rows = append(ill.rows, []string{a.Name, "", state, a.Reason, checked})
 			ill.does = append(ill.does, "satelle doctor")
+		}
+	}
+	for _, h := range machinesIn(s) {
+		c := h.Check()
+		if h.This || h.Gone || !h.Serves || c == nil {
+			continue
+		}
+		name := cloud.NameOf(machinesIn(s), h.ID)
+		for _, p := range c.Parts {
+			if agent, is := strings.CutPrefix(p.Name, cloud.OfAgent); is && p.Narrow {
+				ill.rows = append(ill.rows, []string{agent, "", cloud.Failing + " on " + name, p.Why, "checked " + clock(p.At)})
+				ill.does = append(ill.does, "satelle machine check "+name)
+			}
 		}
 	}
 	return []section{all, change, ill, old, unchecked(s), lacking(s), keptFrom(s)}
@@ -1761,6 +1814,14 @@ func wordsOf(e entry, o *others) words {
 		said.Reason = plain(said.Text)
 	case engine.OpWishDeclined:
 		said.Reason = plain(said.Text) + "; " + affected(plain(said.Affects))
+	case engine.OpPoolCalled, engine.OpPoolAnswered:
+		var a engine.PoolAnswer
+		json.Unmarshal(e.Evidence, &a)
+		what, said.Reason = []string{did, a.Act, plain(a.Object())}, plain(a.Reason)
+		if e.Did == engine.OpPoolAnswered {
+			what = append(what, string(a.Verdict))
+			said.Reason += "; the answer: " + plain(a.Answer)
+		}
 	case engine.OpQuestionAsked:
 		var q engine.AskedOther
 		json.Unmarshal(e.Evidence, &q)

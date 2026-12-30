@@ -13,7 +13,6 @@ import (
 	"math"
 	"net/http"
 	"net/url"
-	"regexp"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -36,6 +35,10 @@ type Source interface {
 	Factories(ctx context.Context) ([]Factory, error)
 	State(ctx context.Context, factory, form string) (*store.State, error)
 	CatchUp(ctx context.Context, factory string) error
+	Live(ctx context.Context, factory string, dated bool) (*store.Live, error)
+	Sent(l *store.Live, about ...string) ([]cloud.Act, error)
+	HostsIn(l *store.Live) ([]cloud.Host, error)
+	Stamps(ctx context.Context) ([]store.Stamp, error)
 	Around(o *store.State) Around
 	Numbers(ctx context.Context, form string) ([]store.Numbers, error)
 	Ledger(ctx context.Context, factory string, span ledger.Span, most int, each func(ledger.Event) bool) error
@@ -175,18 +178,20 @@ func (p page) Title(id string) string {
 func (p page) Unread() bool { return p.kept.reader.err != nil }
 
 func (p page) Behind() string {
-	own := p.lives().kept
-	if own == p.kept {
-		return p.kept.lags()
-	}
-	said := own.live.Lags()
-	if menu := p.kept.lags(); menu != "" {
-		if said != "" {
-			said = strings.TrimSuffix(said, ".") + ". "
+	content, menu := p.kept.lags(), ""
+	if l, ok := p.Content.(*list); ok && l.live != nil {
+		if content = l.lags(); l.live != p.kept && !l.live.live.Ready {
+			menu = strings.Replace(p.kept.lags(), "This page", "The menu", 1)
 		}
-		said += strings.Replace(menu, "This page", "The menu", 1)
+	} else if p.kept.live != nil {
+		content = p.kept.live.Lags("This page")
+	} else if l := p.kept.rows; l != nil {
+		menu = l.live.Lags("The menu")
 	}
-	return said
+	if content != "" && menu != "" {
+		content = strings.TrimSuffix(content, ".") + ". "
+	}
+	return content + menu
 }
 
 func (k *kept) lags() string {
@@ -372,16 +377,20 @@ func (h *Pages) page(template string, build build) http.HandlerFunc {
 			h.site.Fault(w, r, err)
 			return
 		}
-		seen, unseen := h.seen(r.Context(), f.ID)
+		k := h.begin(r.Context(), f)
+		k.lively = template == "stories"
+		seen, unseen, err := h.starts(r, k, template)
 		marks := func(all, less, late bool, now time.Time) string {
 			if unseen != nil {
 				return ""
 			}
 			return mark(seen, all, less, late, now)
 		}
-		k := h.begin(r.Context(), f)
-		k.lively = template == "stories"
-		body, tag, err := h.show(k, f, all, template, build, w, r, marks)
+		var body []byte
+		var tag string
+		if err == nil {
+			body, tag, err = h.show(k, f, all, template, build, w, r, marks)
+		}
 		err = k.mended(err)
 		k.closes()
 		if far := (underway{}); errors.As(err, &far) {
@@ -397,6 +406,28 @@ func (h *Pages) page(template string, build build) http.HandlerFunc {
 		}
 		answer(w, r, body, tag)
 	}
+}
+
+func (h *Pages) starts(r *http.Request, k *kept, template string) (seen Seen, unseen, err error) {
+	ctx, opens := r.Context(), r.URL.Query().Has("open")
+	now := template == "now" && !opens
+	late := now && !h.isWatched(ctx, k.id)
+	if !late {
+		seen, unseen = h.seen(ctx, k.id)
+	}
+	if now || k.lively && !opens {
+		var ready bool
+		if ready, err = h.lives(ctx, k, now, actsOf(sentBy(r))...); err != nil {
+			return seen, unseen, err
+		}
+		if late && ready {
+			h.watchesFrom(ctx, k.id, Seen{Head: k.live.Last, Hosts: k.hosts})
+		}
+	}
+	if late {
+		seen, unseen = h.seen(ctx, k.id)
+	}
+	return seen, unseen, nil
 }
 
 func (h *Pages) unread(w http.ResponseWriter, r *http.Request, template string, err error) {
@@ -438,7 +469,7 @@ func (h *Pages) framed(k *kept, f Factory, factories []Factory, r *http.Request)
 }
 
 func (p *page) marks(mark func(all, less, late bool, now time.Time) string, all, less bool) {
-	late := p.kept.behind != nil || p.waitsForLive()
+	late := p.kept.behind != nil || p.waitsForLive() || p.kept.rows != nil && p.kept.rows.live.Lags("") != ""
 	p.Mark, p.Ask = mark(all, less, late, p.now), p.Base+"changes"
 	asks := url.Values{}
 	for name, is := range map[string]bool{"all": all, "less": less, "late": late} {
@@ -455,14 +486,17 @@ func (h *Pages) show(k *kept, f Factory, factories []Factory, template string, b
 	if template == "now" && !r.URL.Query().Has("open") {
 		return h.now(k, f, factories, w, r, mark)
 	}
-	if err := h.refresh(r.Context(), k); err != nil {
-		return nil, "", err
+	if k.live == nil {
+		if err := h.refresh(r.Context(), k); err != nil {
+			return nil, "", err
+		}
+		hosts, err := h.source.Hosts(r.Context(), f.ID)
+		if err != nil {
+			return nil, "", err
+		}
+		k.meet(hosts)
 	}
-	hosts, err := h.source.Hosts(r.Context(), f.ID)
-	if err != nil {
-		return nil, "", err
-	}
-	k.meet(hosts)
+	hosts := k.hosts
 	var title string
 	var content any
 	var acts []cloud.Act
@@ -503,7 +537,7 @@ func (h *Pages) show(k *kept, f Factory, factories []Factory, template string, b
 	p := h.framed(k, f, factories, r)
 	p.Status, p.Hosts, p.Content, p.views, p.applied, p.state, p.settled, p.acts = k.status, hosts, content, k.views, k.applied, k.state, k.acts, acts
 	p.person, p.now, p.files = h.who(r.Context(), f.ID), time.Now(), h.site.Files
-	if err := h.menus(&p); err != nil {
+	if err := h.menus(r.Context(), &p); err != nil {
 		return nil, "", err
 	}
 	if p.away, err = h.away(r.Context(), f.ID); err != nil {
@@ -593,10 +627,22 @@ func tagOf(body []byte) string {
 	return `"` + digest(body) + `"`
 }
 
-var seconds = regexp.MustCompile(` ?[0-9]+s</time>`)
-
 func untimed(body []byte, mark string) string {
-	return tagOf(seconds.ReplaceAll(bytes.Replace(body, []byte(mark), nil, 1), []byte("</time>")))
+	const seconds = "s</time>"
+	left := bytes.Replace(body, []byte(mark), nil, 1)
+	same := make([]byte, 0, len(left))
+	for {
+		at := bytes.Index(left, []byte(seconds))
+		if at < 0 {
+			return tagOf(append(same, left...))
+		}
+		if said := bytes.TrimRight(left[:at], "0123456789"); len(said) != at {
+			same = append(append(same, bytes.TrimSuffix(said, []byte(" "))...), seconds[1:]...)
+		} else {
+			same = append(same, left[:at+len(seconds)]...)
+		}
+		left = left[at+len(seconds):]
+	}
 }
 
 func digest(data []byte) string {

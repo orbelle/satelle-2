@@ -82,6 +82,7 @@ func TestEachKindOfTroubleIsAnActionWithItsKindAndForWhomItIs(t *testing.T) {
 		"a limit that nothing waits for":                               {hosts: []cloud.Host{scribes(scribe("", cloud.AtLimit))}, want: "limit nobody scribe: at its limit []"},
 		"an agent that fails":                                          {hosts: []cloud.Host{scribes(scribe("", cloud.Failing))}, due: waiting("scribe", "sto_b", "sto_a"), want: "blocker orchestrator scribe: unreachable [sto_a sto_b]"},
 		"an agent that is signed out where its fallback works":         {hosts: []cloud.Host{scribes(signedOut, clerk)}, due: waiting("scribe", "sto_a"), want: "limit orchestrator scribe: unreachable []"},
+		"an agent that fails otherwise where its fallback works":       {hosts: []cloud.Host{scribes(scribe("clerk", cloud.Failing), clerk)}, due: waiting("scribe", "sto_a"), want: "limit orchestrator scribe: unreachable []"},
 		"an agent that is signed out where its fallback does not work": {hosts: []cloud.Host{scribes(signedOut), hostWith(2, "nut", has, clerk)}, due: waiting("scribe", "sto_a"), want: "blocker orchestrator scribe: unreachable [sto_a]"},
 		"an agent that fails unneeded":                                 {hosts: []cloud.Host{scribes(scribe("", cloud.Failing))}, want: "limit orchestrator scribe: unreachable []"},
 		"a shortage of room":                                           {hosts: []cloud.Host{hostWith(1, "desk", `{"items":2,"room":{"items":3,"since":"2026-12-24T11:00:00Z","full":[1]}}`)}, want: "limit nobody short of room []"},
