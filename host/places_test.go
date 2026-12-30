@@ -246,7 +246,7 @@ func TestTheSharedPlacesOfAMachineRiseOnlyWhenAllAreTaken(t *testing.T) {
 			t.Fatalf("%s the factories have %d and %d and the machine %d, and not %d, %d and %d", when, a, b, number, first, second, machine)
 		}
 	}
-	const up = 13
+	const up = 2
 	begins(map[*trial]int{one: 1, two: 3})
 	speak()
 	takes(one, "sto_1")
@@ -490,9 +490,12 @@ func TestAFactoryAloneOnItsMachineHasTheNumberOfItsOwn(t *testing.T) {
 			must(t, w.speaks(w.settings(), false, time.Now()))
 		}
 		if i == 1 {
-			for _, w := range []*trial{alone, before} {
-				w.begin("sto_1", worker)
+			began, err := p.begins(alone.Root, "sto_1", time.Now(), func() (bool, error) { alone.begin("sto_1", worker); return true, nil })
+			must(t, err)
+			if !began {
+				t.Fatal("a factory alone in the service gets no place")
 			}
+			before.begin("sto_1", worker)
 			must(t, alone.speaks(alone.settings(), false, time.Now()))
 		}
 		a, b := sees(alone), sees(before)

@@ -186,7 +186,8 @@ Change one thing, and watch it for a day before the next.
    | above this CPU pressure | 30 | 60 |
    | above this io pressure | 10 | 10 |
 
-   It takes one more after 1 minute within them all.
+   It takes one more after 1 minute within them all, or at its next measurement when it is idle and full, see
+   [How many items a machine takes](SUBSTRATE.md#how-many-items-a-machine-takes).
 
    ```sh
    satelle setting machine_type=dedicated --machine nut "It only does stories"

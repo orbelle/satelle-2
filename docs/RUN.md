@@ -936,6 +936,9 @@ See [How many items a machine takes](SUBSTRATE.md#how-many-items-a-machine-takes
 said, takes one story less after 1 minute above 85% use of the processors, below 10% free memory, above a CPU pressure
 of 30 or above an io pressure of 10. A `dedicated` one only processes stories: the use of its processors is no limit, and
 its CPU pressure may be up to 60. Both take one more after 1 minute within all their limits.
+A machine is idle when the use of its processors and each pressure are at most half of their limits, and its free memory
+is within its limit. When all its places are taken, it then takes one more at its next measurement before which no item
+began for 15 seconds, and does not wait that minute.
 `machines.toml` can say the type too, for all machines or for one, and a worker says its own with `SATELLE_MACHINE_TYPE`,
 see [A worker in a container](#a-worker-in-a-container). The running setting goes before both.
 
@@ -999,7 +1002,7 @@ values. Change over in this order:
 2. With the update the old values stop counting, those in the ledger and those in the files, and each machine is
    `balanced`. A machine with a number and without `parallel` in the factory had no limits before, and now has those of its
    type. So it begins with the places that it had within the last hour, or else with the items that it still has, at
-   least one, and rises by one a minute up to its number.
+   least one, and rises from there up to its number.
 3. Say which machines only do stories: `satelle setting machine_type=dedicated --machine NAME REASON`. A worker that a
    script starts says it itself, with `SATELLE_MACHINE_TYPE=dedicated`.
 4. Only when all machines and the server run this release, you may write `machine_type` in `machines.toml`, and apply. A
