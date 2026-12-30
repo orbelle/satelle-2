@@ -84,7 +84,7 @@ func raisedBy(c engine.LiveChange, events []ledger.Event) (names []string) {
 		if e.Subject != "" && nameable(e.Subject) {
 			names = append(names, SectionOf(e.Subject))
 		}
-		if strings.HasPrefix(e.Operation, "engine.") || strings.HasPrefix(e.Operation, "message.") {
+		if ofItems, _, _ := strings.Cut(engine.OpCreated, "."); strings.HasPrefix(e.Operation, ofItems+".") || strings.HasPrefix(e.Operation, "message.") {
 			continue
 		}
 		names = append(names, "agents", "machines", "members", "needs", "settings")

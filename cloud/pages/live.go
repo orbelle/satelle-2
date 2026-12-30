@@ -67,7 +67,7 @@ func (k *kept) starts(ctx context.Context, o *store.Live, shown string, named ..
 		return err
 	}
 	k.told = about
-	k.heed(only(k.sent, k.asks, about))
+	k.heed(only(k.sent, about, about))
 	return k.broke
 }
 
