@@ -102,13 +102,13 @@ func TestAnAgentRunsAnOwnedCommandOnlyForItsRepositoryAndAtItsStep(t *testing.T)
 			w.recorded("sto_1")
 			begun := w.begin("sto_1", w.me())
 			begun.Family = "one"
-			started := standIns(t, map[string]string{"claude": "line=$(sed -n 's/^{\"hooks\".*\"command\":\"\\([^\"]*\\)\".*/\\1/p' \"$0.told\")\n" +
+			started := standIns(t, map[string]string{"claude": "line=$(sed -n 's/^{\"hooks\".*\"command\":\"\\([^\"]* may-change [^\"]*\\)\".*/\\1/p' \"$0.told\")\n" +
 				"[ -z \"$line\" ] || echo '{\"tool_input\":{\"command\":\"cd x && press print\"}}' | CLAUDE_PROJECT_DIR=$PWD sh -c \"$line\" > '" + out + "/said' 2>&1\n" +
 				"echo $? > '" + out + "/code'\n" + saysPassed["claude"]})
 			if r := w.runner(w.perform).Run(t.Context(), begun); r.Verdict != engine.Passed {
 				t.Fatalf("%+v", r)
 			}
-			if given := strings.Contains(strings.Join(started("claude"), "\n"), "--settings"); given != c.asked {
+			if given := strings.Contains(strings.Join(started("claude"), "\n"), " may-change "); given != c.asked {
 				t.Fatalf("that the agent was given the hook is %v", given)
 			}
 			if code := read(t, out, "code"); code != "0\n" {

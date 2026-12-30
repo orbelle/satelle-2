@@ -1,10 +1,14 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/host"
@@ -152,7 +156,7 @@ func TestAStoryShowsANoteOfTheOrchestratorWithItsWriterAndTime(t *testing.T) {
 	}
 	out := w.ok("story", "show", id)
 	notes := between(out, "\nnotes of the orchestrator for the agent\n", "\n\n")
-	if want := "  " + note + "  " + clock(said.Wishes[1].At) + "  from claude\n      Mind the margin"; notes != want {
+	if want := "  " + note + "  " + clock(said.Wishes[1].At) + "  from claude, given to no session at work\n      Mind the margin"; notes != want {
 		t.Errorf("the notes are\n%s\nand not\n%s", notes, want)
 	}
 	asked := between(out, "\nmessages to the orchestrator\n", "\nledger\n")
@@ -160,6 +164,86 @@ func TestAStoryShowsANoteOfTheOrchestratorWithItsWriterAndTime(t *testing.T) {
 	if strings.Contains(asked, "Mind the margin") {
 		t.Errorf("the note is among the messages to the orchestrator:\n%s", asked)
 	}
+}
+
+func TestAnAgentAtWorkIsGivenANoteOfTheOrchestratorOnceAndTheNextSessionHasItToo(t *testing.T) {
+	t.Parallel()
+	w, session := newWishes(t)
+	person := w.env
+	note := func(id, text string) string {
+		t.Helper()
+		w.env = session
+		defer func() { w.env = person }()
+		return w.ok("message", "tell", id, text)
+	}
+	w.write(filepath.Join(w.stage, "does-code"), `
+hook=$(printf '%s\n' "$arguments" | sed -n 's/.*"PostToolBatch":.*"command":"\([^"]*\)".*/\1/p')
+for act in first second; do
+	echo '{"tool_calls":[{"tool_name":"Bash"}]}' | sh -c "$hook" > "$STAGE/$act.part" 2>&1
+	mv "$STAGE/$act.part" "$STAGE/$act"
+done
+`)
+	atStart, atEnd := filepath.Join(w.stage, "pause-code"), filepath.Join(w.stage, "pause-after")
+	w.write(atStart, "")
+	w.write(atEnd, "")
+	id, other := w.story("Part noted", part("noted", "1", "2")), w.story("Other", "a text", `category = "wish"`)
+	before := note(id, "Mind the margin")
+	w.serve()
+	sessions := func() (ids []string) {
+		for line := range strings.Lines(w.read("notes")) {
+			if of := strings.Fields(line); len(of) > 4 && of[0] == "session" && of[2] == id {
+				ids = append(ids, of[4])
+			}
+		}
+		return ids
+	}
+	w.until("the coder is at work", func() bool { return strings.Contains(w.read("notes"), "session claude "+id+" code/ ") })
+	begun := sessions()
+	during := note(id, "Use the\nold plates")
+	w.ok("message", "tell", id, "Hold it")
+	w.ok("message", "receive", id, "--way", "mail", "--id", "m-1", "--from", "eve@shop.example", "Is it done?")
+	note(other, "Leave it")
+	w.must(os.Remove(atStart))
+	w.until("two acts of the coder ended", func() bool { return exists(filepath.Join(w.stage, "second")) })
+	var said shown
+	of := func(message string) engine.Wish {
+		t.Helper()
+		said = shown{}
+		w.json(&said, "story", "show", id)
+		i := slices.IndexFunc(said.Wishes, func(x engine.Wish) bool { return fmt.Sprint(x.ID) == message })
+		if i < 0 {
+			t.Fatalf("there is no message %s in %+v", message, said.Wishes)
+		}
+		return said.Wishes[i]
+	}
+	words := func(x engine.Wish, quoted string) string {
+		return fmt.Sprintf("Note %d, from \"claude\", at %s:\n\n%s", x.ID, x.At.UTC().Format(time.RFC3339), quoted)
+	}
+	const heading = "# Notes of the orchestrator for the agent that works on this item\n\n"
+	var told struct {
+		HookSpecificOutput struct{ HookEventName, AdditionalContext string }
+	}
+	w.must(json.Unmarshal([]byte(w.read("first")), &told))
+	if got, want := told.HookSpecificOutput, heading+words(of(during), "> Use the\n> old plates"); got.HookEventName != "PostToolBatch" || got.AdditionalContext != want {
+		t.Errorf("after its act the agent is given %q\nand not\n%q", got, want)
+	}
+	if again := w.read("second"); again != "" {
+		t.Errorf("after its next act the agent is given %s", again)
+	}
+	w.until("the story says that the note was given", func() bool { return !of(during).Given.IsZero() })
+	notes := between(w.ok("story", "show", id), "\nnotes of the orchestrator for the agent\n", "\n\n")
+	w.inOrder(notes, before+" ", ", given to no session at work\n", "Mind the margin", during+" ", ", given to the session at work "+clock(of(during).Given)+"\n", "old plates")
+	w.inOrder(w.ok("log", id), "note.given "+during)
+
+	after := note(id, "Clean up")
+	w.must(os.Remove(atEnd))
+	w.until("the next session starts", func() bool { return len(sessions()) > len(begun) })
+	next := w.read("sessions/" + sessions()[len(begun)] + ".prompt")
+	w.inOrder(next, heading, words(of(before), "> Mind the margin"), words(of(during), "> Use the\n> old plates"), words(of(after), "> Clean up"))
+	if !of(after).Given.IsZero() {
+		t.Error("a note that came after the last act is called given")
+	}
+	w.stop()
 }
 
 func TestAStoryShowsWhatAReviewCouldNotCheckUntilItIsAnswered(t *testing.T) {

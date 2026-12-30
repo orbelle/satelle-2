@@ -817,6 +817,11 @@ func (f *folder) worksIn(e ledger.Event) error {
 			return fmt.Errorf("event %d (%s %s): %w", e.Sequence, e.Operation, e.Subject, err)
 		}
 	}
+	if e.Operation == OpNoteGiven {
+		if err := f.noteGiven(e); err != nil {
+			return fmt.Errorf("event %d (%s %s): %w", e.Sequence, e.Operation, e.Subject, err)
+		}
+	}
 	if strings.HasPrefix(e.Operation, "finding.") {
 		if err := f.findings(e); err != nil {
 			return fmt.Errorf("event %d (%s %s): %w", e.Sequence, e.Operation, e.Subject, err)

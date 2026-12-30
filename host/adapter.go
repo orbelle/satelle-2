@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -31,6 +32,13 @@ type adapter struct {
 	records  func(dir string) error
 	automode *automode
 	hooks    *hooks
+	atWork   *atWork
+}
+
+type atWork struct {
+	most  int
+	ends  func(io.Reader) (bool, error)
+	gives func(words string) any
 }
 
 type session struct {
@@ -49,6 +57,7 @@ type session struct {
 	reads    []string
 	notes    []string
 	asks     string
+	gives    string
 	config   Config
 	trusted  []string
 	answers  []string

@@ -117,11 +117,12 @@ func claudeAllow(data []byte, list []string) ([]byte, error) {
 const (
 	briefHook     = `{"type":"command","command":"satelle brief","timeout":30}`
 	beforeCommand = "PreToolUse"
+	afterActs     = "PostToolBatch"
 	runsCommands  = "Bash|Monitor"
 )
 
-func claudeOwns(asks string) string {
-	command, _ := json.Marshal(asks + " || exit 1")
+func claudeCalls(line string) string {
+	command, _ := json.Marshal(line + " || exit 1")
 	return `{"type":"command","command":` + string(command) + `,"timeout":30}`
 }
 
@@ -233,6 +234,42 @@ func claudeJudges(reads []string) string {
 	return string(settings)
 }
 
+func claudeAtWork(s session) string {
+	var events []jsonField
+	add := func(h hook) { events = append(events, jsonField{h.event, arrayOf([]json.RawMessage{h.group()})}) }
+	if s.asks != "" {
+		add(hook{event: beforeCommand, matcher: runsCommands, handler: claudeCalls(s.asks)})
+	}
+	if s.gives != "" {
+		add(hook{event: afterActs, handler: claudeCalls(s.gives)})
+	}
+	if len(events) == 0 {
+		return ""
+	}
+	return `{"hooks":` + string(objectOf(events)) + `}`
+}
+
+func claudeEnds(in io.Reader) (bool, error) {
+	var batch struct {
+		Calls []struct {
+			Tool string `json:"tool_name"`
+		} `json:"tool_calls"`
+	}
+	if err := json.NewDecoder(in).Decode(&batch); err != nil {
+		return false, fmt.Errorf("what the agent did cannot be read: %w", err)
+	}
+	for _, call := range batch.Calls {
+		if call.Tool == "StructuredOutput" {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func claudeGives(words string) any {
+	return map[string]any{"hookSpecificOutput": map[string]string{"hookEventName": afterActs, "additionalContext": words}}
+}
+
 var claude = adapter{
 	stdin:    func(s session) string { return s.prompt },
 	markers:  []string{"CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_PROJECT_DIR"},
@@ -251,9 +288,10 @@ var claude = adapter{
 		file:   ".claude/settings.json",
 		dir:    "CLAUDE_PROJECT_DIR",
 		brief:  hook{event: "SessionStart", handler: briefHook, calls: []string{"brief"}},
-		owns:   hook{event: beforeCommand, matcher: runsCommands, handler: claudeOwns("satelle " + ChangesCommand)},
+		owns:   hook{event: beforeCommand, matcher: runsCommands, handler: claudeCalls("satelle " + ChangesCommand)},
 		change: claudeHooks,
 	},
+	atWork: &atWork{most: 10000, ends: claudeEnds, gives: claudeGives},
 	args: func(s session) []string {
 		tools := []string{"Read", "Glob", "Grep"}
 		if len(s.writes) != 0 {
@@ -274,9 +312,8 @@ var claude = adapter{
 			for _, begins := range slices.Concat(s.reads, s.notes) {
 				rules = append(rules, "Bash("+begins+"*)")
 			}
-		} else if s.asks != "" {
-			before := hook{matcher: runsCommands, handler: claudeOwns(s.asks)}
-			args = append(args, "--settings", `{"hooks":{"`+beforeCommand+`":[`+string(before.group())+`]}}`)
+		} else if hooks := claudeAtWork(s); hooks != "" {
+			args = append(args, "--settings", hooks)
 		}
 		if len(rules) != 0 {
 			args = append(append(args, "--allowedTools"), rules...)

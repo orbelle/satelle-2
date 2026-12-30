@@ -210,6 +210,16 @@ satelle message decline 413 --affects "sto_2 and sto_3 wait for it" "It is neede
   under Actions nor in `satelle status`. The page of the item and `satelle story show` have it with its writer and
   time, and the agent of a step that starts later is given it. A message of a person, an AI client or any other agent
   waits for the orchestrator as above.
+- An agent that does the work of a step on `claude` is also given a note while it works: once, in the same session,
+  after the commands and other acts that it is in the middle of. A long command is not cut off for it. On another
+  machine than the one where the note was left, that is after the first act that ends once that machine has the note,
+  normally within 5 seconds. A note of more than 3,000 characters may come in parts, after several acts.
+- An agent on `grok` or `agy` is not given a note while it works, and neither is the reader of a gate on any program:
+  only the next session has it.
+- `satelle story show` says of each note `given to the session at work` with the time, or `given to no session at work`.
+  The next session of the item has every note at its start, also one that was given before, that could not be handed on,
+  or that came after the last act of the agent. While the prime runs a program from before this, a note that was given
+  is not shown as given.
 - What the orchestrator left before Satelle knew notes is a note too in a factory with
   [roles](SUBSTRATE.md#what-a-role-may-do). In one without, it waits until it is answered. A program from before notes
   shows each as a message that waits, until it is updated.

@@ -81,17 +81,26 @@ func (f *Factory) noteRefused(r refusedAct, place string) error {
 	return err
 }
 
-func (f *Factory) refusals() (found []refusedAct) {
-	files, _ := filepath.Glob(f.runtime("refused", "*.json"))
+func (f *Factory) refusals() []refusedAct {
+	return unnoted(f, "refused", func(refusedAct) bool { return true })
+}
+
+func unnoted[T any](f *Factory, kind string, stands func(T) bool) (found []T) {
+	files, _ := filepath.Glob(f.runtime(kind, "*.json"))
 	for _, file := range files {
 		if f.Book.Did(strings.TrimSuffix(filepath.Base(file), ".json")) {
 			os.Remove(file)
 			continue
 		}
-		var r refusedAct
-		if data, err := os.ReadFile(file); err == nil && json.Unmarshal(data, &r) == nil && len(found) < atATime {
-			found = append(found, r)
+		var one T
+		if data, err := os.ReadFile(file); err != nil || json.Unmarshal(data, &one) != nil || len(found) == atATime {
+			continue
 		}
+		if !stands(one) {
+			os.Remove(file)
+			continue
+		}
+		found = append(found, one)
 	}
 	return found
 }
