@@ -564,7 +564,7 @@ func (l *large) reached(sequence uint64) (reached bool) {
 		l.t.Fatal(err)
 	}
 	defer conn.Close(l.t.Context())
-	if err := conn.QueryRow(l.t.Context(), "SELECT EXISTS (SELECT FROM cloud.live WHERE factory = $1 AND sequence >= $2)", l.id, int64(sequence)).Scan(&reached); err != nil {
+	if err := conn.QueryRow(l.t.Context(), "SELECT EXISTS (SELECT FROM cloud.live WHERE factory = $1 AND filled IS NOT NULL AND sequence >= $2)", l.id, int64(sequence)).Scan(&reached); err != nil {
 		l.t.Fatal(err)
 	}
 	return reached

@@ -100,7 +100,7 @@ func (s *Server) inTurn(ctx context.Context, factory int64, do func(tx pgx.Tx) e
 		if err := do(tx); err != nil {
 			return err
 		}
-		return raises(ctx, tx, factory, 0, sections...)
+		return raisesAll(ctx, tx, factory)
 	})
 }
 
@@ -261,8 +261,12 @@ var live = "(c.expires IS NULL OR c.expires > clock_timestamp()) AND NOT EXISTS 
 func (s *Server) credit(ctx context.Context, tx pgx.Tx, token, replaces string, g signing) error {
 	same, err := tx.Exec(ctx, `UPDATE cloud.credentials SET hash = $1, machine = $3, signed = $4, key = $5, factory = $6, pass = NULL, expires = NULL, made = now(), makes = `+makes+`
 		WHERE hash = $7 AND account = $2`, hash(token), g.account, g.machine, g.signed, g.key, g.factory, hash(replaces), s.owner.Email)
-	if err != nil || same.RowsAffected() != 0 {
+	if err != nil {
 		return err
+	}
+	if same.RowsAffected() != 0 {
+		held, err := joinedBy(ctx, tx, "c.hash = $1", hash(token))
+		return cmp.Or(err, raisesMachines(ctx, tx, held))
 	}
 	if err := endSignIns(ctx, tx, "c.hash = $1", hash(replaces)); err != nil {
 		return err
@@ -270,6 +274,15 @@ func (s *Server) credit(ctx context.Context, tx pgx.Tx, token, replaces string, 
 	_, err = tx.Exec(ctx, "INSERT INTO cloud.credentials (hash, account, machine, signed, key, factory, makes) VALUES ($1, $2, $3, $4, $5, $6, "+strings.Replace(makes, "$8", "$7", 1)+")",
 		hash(token), g.account, g.machine, g.signed, g.key, g.factory, s.owner.Email)
 	return err
+}
+
+func raisesMachines(ctx context.Context, tx pgx.Tx, factories []int64) error {
+	for _, factory := range factories {
+		if err := raises(ctx, tx, factory, 0, ofMachines...); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *Server) Revoke(ctx context.Context, token string) error {
@@ -303,8 +316,10 @@ func endSignIns(ctx context.Context, tx pgx.Tx, which string, args ...any) error
 			if slices.ContainsFunc(now, func(factory int64) bool { return !slices.Contains(held, factory) }) {
 				return errJoined
 			}
-			_, err = tx.Exec(ctx, "DELETE FROM cloud.credentials WHERE id = ANY($1)", ids)
-			return err
+			if _, err = tx.Exec(ctx, "DELETE FROM cloud.credentials WHERE id = ANY($1)", ids); err != nil {
+				return err
+			}
+			return raisesMachines(ctx, tx, held)
 		})
 		if !busy(err) && !errors.Is(err, errJoined) {
 			return err

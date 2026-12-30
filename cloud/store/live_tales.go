@@ -47,7 +47,7 @@ var (
 	crewsOf = "SELECT e.event FROM (SELECT '' AS id UNION SELECT version FROM cloud.live_sets WHERE factory = $1) s CROSS JOIN LATERAL (SELECT e.sequence, e.event FROM cloud.events e WHERE " + fmt.Sprintf(ofSubject, "s.id") +
 		` AND (strpos(e.event, '"Operation":"` + engine.OpApplied + `"') <> 0 OR strpos(e.event, '"Operation":"member.') <> 0) OFFSET 0) e ORDER BY e.sequence`
 
-	sections = []string{"active", "agents", "epics", "inbox", "machines", "members", "menu", "needs", "performance", "process", "settings", "status", "stories", "tasks", "waits"}
+	sections = []string{"active", "agents", "epics", "flows", "inbox", "machines", "members", "menu", "needs", "performance", "settings", "status", "stories", "tasks", "waits"}
 )
 
 func SectionOf(item string) string {
@@ -77,7 +77,7 @@ func raisedBy(c engine.LiveChange, events []ledger.Event) (names []string) {
 	for _, it := range c.Items {
 		names = append(names, SectionOf(it.ID), "agents", "inbox", "machines", "needs", "stories")
 		if it.Moves {
-			names = append(names, "epics", "performance", "tasks", "process")
+			names = append(names, "epics", "performance", "tasks", "flows")
 		}
 	}
 	for _, e := range events {
@@ -472,6 +472,22 @@ func (l *Live) strays(states []string, since time.Time) (all []engine.Stray, err
 		}
 	}
 	return all, err
+}
+
+func raisesAll(ctx context.Context, tx pgx.Tx, factory int64) error {
+	rows, err := tx.Query(ctx, "SELECT subject FROM cloud.acts WHERE factory = $1 AND event IS NULL AND subject <> '' AND xmin::text = (txid_current() % 4294967296)::text", factory)
+	if err != nil {
+		return err
+	}
+	about, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return err
+	}
+	names := slices.Clone(sections)
+	for _, item := range about {
+		names = append(names, SectionOf(item))
+	}
+	return raises(ctx, tx, factory, 0, names...)
 }
 
 var ofMachines = []string{"active", "agents", "machines", "menu", "needs", "status", "waits"}

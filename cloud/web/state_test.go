@@ -41,6 +41,22 @@ type relay struct {
 	mu   sync.Mutex
 	sent int
 	saw  bool
+	said bytes.Buffer
+}
+
+type questions relay
+
+func (q *questions) Write(p []byte) (int, error) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return q.said.Write(p)
+}
+
+func (r *relay) asks() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	defer r.said.Reset()
+	return r.said.String()
 }
 
 func (r *relay) Write(p []byte) (int, error) {
@@ -94,7 +110,7 @@ func (l *large) relayed(word string) *relay {
 			}
 			unwatched := context.AfterFunc(ctx, ends)
 			held.Go(func() {
-				io.Copy(database, from)
+				io.Copy(io.MultiWriter(database, (*questions)(r)), from)
 				ends()
 			})
 			held.Go(func() {
@@ -573,14 +589,7 @@ func TestEveryPageAndEveryToolAnswersWithoutTheTablesOfTheOldState(t *testing.T)
 	t.Parallel()
 	l := largeOf(t, grown(t, 40, 10, 100, time.Now()))
 	staffs(t, l.Owner)
-	var tables []string
-	if err := l.sql().QueryRow(t.Context(), "SELECT array_agg('DROP TABLE cloud.' || quote_ident(relname) || ' CASCADE') FROM pg_class WHERE relnamespace = 'cloud'::regnamespace AND relkind = 'r' AND (relname IN ('states', 'forms') OR relname LIKE 'state\\_%')").Scan(&tables); err != nil {
-		t.Fatal(err)
-	}
-	if len(tables) < 3 {
-		t.Fatalf("the old state has the tables %q", tables)
-	}
-	cloudtest.Exec(t, l.Owner, tables...)
+	withoutOldState(t, l.Owner)
 	l.restart()
 	for path, at := range l.every("north") {
 		if got := l.fetch(at.path, ""); !itself(got) || strings.Contains(got.body, "behind") {
@@ -590,5 +599,54 @@ func TestEveryPageAndEveryToolAnswersWithoutTheTablesOfTheOldState(t *testing.T)
 	_, token, _ := granted(t, l.server, l.browser)
 	for tool := range callsOf {
 		l.call(token, tool)
+	}
+}
+
+func withoutOldState(t *testing.T, owner string) {
+	t.Helper()
+	var tables []string
+	if err := cloudtest.Connect(t, owner).QueryRow(t.Context(), "SELECT array_agg('DROP TABLE cloud.' || quote_ident(relname) || ' CASCADE') FROM pg_class WHERE relnamespace = 'cloud'::regnamespace AND relkind = 'r' AND (relname IN ('states', 'forms') OR relname LIKE 'state\\_%')").Scan(&tables); err != nil {
+		t.Fatal(err)
+	}
+	if len(tables) < 3 {
+		t.Fatalf("the old state has the tables %q", tables)
+	}
+	cloudtest.Exec(t, owner, tables...)
+}
+
+var (
+	ofTheLedger = regexp.MustCompile(`cloud\.events`)
+	writesRows  = regexp.MustCompile(`(?:INSERT INTO|UPDATE|DELETE FROM) cloud\.(?:live|state|form|replays)\w*`)
+)
+
+func TestAFilledFactoryThatNobodyOpensIsNotAskedForNewEvents(t *testing.T) {
+	t.Parallel()
+	l := largeOf(t, grown(t, 40, 10, 100, time.Now()))
+	l.beside("south", grown(t, 10, 10, 100, time.Now()))
+	staffs(t, l.Owner)
+	pages := l.every("north")
+	r := l.relayed(marker)
+	l.Still, l.Fills = false, time.Millisecond
+	l.restart()
+	const statements = "satelle_database_statements_total"
+	testutil.Until(t, 5*time.Millisecond, "the rounds of the server", func() bool { return l.metric(statements, "fill") >= 20 }, l.metrics)
+	said := r.asks()
+	if !strings.Contains(said, "cloud.live_items") {
+		t.Fatalf("the rounds are not seen in what the server asks:\n%s", said)
+	}
+	if found := ofTheLedger.FindString(said); found != "" {
+		t.Errorf("while nobody opens a page the server asks for %s:\n%s", found, said)
+	}
+	for path, at := range pages {
+		if got := l.fetch(at.path, ""); !itself(got) {
+			t.Errorf("%s answers %d:\n%s", path, got.status, got.body)
+		}
+	}
+	said = r.asks()
+	if !ofTheLedger.MatchString(said) {
+		t.Errorf("the pages are not seen in what the server asks:\n%s", said)
+	}
+	if found := writesRows.FindAllString(said, -1); len(found) != 0 {
+		t.Errorf("the loads of the pages write %q", found)
 	}
 }

@@ -30,7 +30,12 @@ func TestTheListStaysWhenAStoredTypeChanges(t *testing.T) {
 		f.story(fmt.Sprintf("sto_%d", i), fmt.Sprintf("Ode %d", i))
 	}
 	f.send()
+	cloudtest.Exec(t, c.Owner, "INSERT INTO cloud.factories (account, name) SELECT id, 'south' FROM cloud.accounts")
+	cloudtest.Hold(t, c.Owner, 2, grown(t, 40, 10, 100, time.Now()))
 	c.Settle()
+	staffs(t, c.Owner)
+	cloudtest.Exec(t, c.Owner, `UPDATE cloud.live_items SET state = state || '{"Rhyme": "of another program"}', tale = tale || '{"Rhyme": "of another program"}' WHERE factory = 2`,
+		`UPDATE cloud.live SET state = state || '{"Rhyme": "of another program"}' WHERE factory = 2`)
 	const rows = "SELECT string_agg(to_jsonb(i)::text, '' ORDER BY id) FROM cloud.live_items i"
 	before := l.one(rows)
 	if bytes := l.one("SELECT coalesce(string_agg(table_name || '.' || column_name, ' '), '') FROM information_schema.columns WHERE table_schema = 'cloud' AND table_name LIKE 'live%' AND (data_type = 'bytea' OR column_name = 'form')"); bytes != "" {
@@ -42,6 +47,14 @@ func TestTheListStaysWhenAStoredTypeChanges(t *testing.T) {
 	if after := l.one(rows); after != before {
 		t.Errorf("a program with other types leaves the rows\n%s\nand not\n%s", after, before)
 	}
+	if rounds, read := c.reports[1].metric("satelle_database_statements_total", "fill"), c.reports[1].metric("satelle_database_rows_total", "fill"); rounds == 0 || read != 0 {
+		t.Errorf("a program with other types reads %v events or rows again in %v statements", read, rounds)
+	}
+	c.opensAll(1, "south", "with rows of other types", func(path, body string) {
+		if strings.Contains(body, "is behind") {
+			t.Errorf("with rows of other types %s is behind:\n%s", path, body)
+		}
+	})
 	cloudtest.Exec(t, c.Owner, `UPDATE cloud.live_items SET state = state || '{"Rhyme": "of a later program"}' WHERE id = 'sto_1'`)
 	f.must(f.book.Describe("sto_1", "", []string{"mood:wet"}, patron))
 	f.send()

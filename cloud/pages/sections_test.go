@@ -1,0 +1,115 @@
+package pages_test
+
+import (
+	"fmt"
+	"maps"
+	"slices"
+	"sync"
+	"testing"
+	"testing/synctest"
+
+	"github.com/jackc/pgx/v5"
+
+	kept "github.com/orbelle/satelle/v2/cloud/store"
+)
+
+func (w *world) versions() map[string]int64 {
+	w.t.Helper()
+	h := &w.source.held
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	rows, err := h.conn.Query(w.t.Context(), "SELECT section, version FROM cloud.live_sections WHERE factory = $1", h.of["fac_1"])
+	w.must(err)
+	all, name, version := map[string]int64{}, "", int64(0)
+	_, err = pgx.ForEachRow(rows, []any{&name, &version}, func() error {
+		all[name] = version
+		return nil
+	})
+	w.must(err)
+	return all
+}
+
+func (w *world) sections(of map[string]string) map[string]string {
+	w.t.Helper()
+	w.page(home)
+	all := map[string]string{}
+	var mu sync.Mutex
+	var open sync.WaitGroup
+	for section, path := range of {
+		open.Go(func() {
+			rec := w.get(path)
+			body := rec.Body.String()
+			mu.Lock()
+			defer mu.Unlock()
+			if all[section] = fmt.Sprint(rec.Code, between(body, "<main", "</main>")); section == "active" {
+				all["menu"] = between(body, `<nav class="views"`, "</nav>")
+			}
+		})
+	}
+	open.Wait()
+	return all
+}
+
+func TestNoSectionChangesWithoutANewVersion(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := varied(t)
+		events := w.source.events["fac_1"]
+		shown := map[string]string{"active": home, "needs": needs, "stories": listed + "?ended=1", "inbox": home + "inbox", "epics": epics, "performance": performance, "flows": workflows, "settings": wanted,
+			"tasks": tasks, "machines": plants, "agents": home + "agents", "status": standing, "members": membersAt}
+		for _, id := range []string{"sto_1", "sto_4", "sto_song", "tsk_1", "ask_1"} {
+			shown[kept.SectionOf(id)] = listed + "/" + id
+		}
+		reaches := func(n int) {
+			w.source.mu.Lock()
+			w.source.events["fac_1"] = slices.Clone(events[:n])
+			w.source.mu.Unlock()
+		}
+		times, changed := map[string]int{}, map[string]int{}
+		var before map[string]string
+		at := 0
+		for n := 2; n <= len(events); n++ {
+			e := events[n-1]
+			if times[e.Operation]++; times[e.Operation] > 2 {
+				continue
+			}
+			if at != n-1 {
+				reaches(n - 1)
+				before = w.sections(shown)
+			}
+			versions := w.versions()
+			reaches(n)
+			after := w.sections(shown)
+			at = n
+			for section, version := range w.versions() {
+				if version < versions[section] {
+					t.Errorf("event %d (%s) sets the version of %s from %d back to %d", n, e.Operation, section, versions[section], version)
+				}
+			}
+			now := w.versions()
+			for section := range after {
+				if after[section] == before[section] {
+					continue
+				}
+				if changed[section]++; now[section] <= versions[section] {
+					t.Errorf("event %d (%s of %q) changes %s, whose version stays %d:\n%s", n, e.Operation, e.Subject, section, now[section], apart(before[section], after[section]))
+				}
+			}
+			before = after
+		}
+		for section := range maps.Keys(before) {
+			if changed[section] == 0 && section != "members" {
+				t.Errorf("no event of this test changes %s", section)
+			}
+		}
+		t.Logf("%d events of %d kinds change %v", len(events), len(times), changed)
+	})
+}
+
+func apart(a, b string) string {
+	from := 0
+	for from < min(len(a), len(b)) && a[from] == b[from] {
+		from++
+	}
+	part := func(s string) string { return s[max(0, from-80):min(len(s), from+160)] }
+	return part(a) + "\nand then\n" + part(b)
+}
