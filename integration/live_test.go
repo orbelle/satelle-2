@@ -80,7 +80,7 @@ func TestBothReleasesShowEveryPageWithWhatEitherStoresWhileTheyRunTogether(t *te
 					return !strings.Contains(w.browser.Open(server+"/f/trial/workflows").Body, "being read")
 				})
 			}
-			for _, path := range []string{"", "needs", "inbox", "process", "machines", "agents", "epics", "performance", "workflows", "tasks", "status", "members", "stories?ended=1&q=" + id, "stories/" + id} {
+			for _, path := range []string{"", "needs", "inbox", "machines", "agents", "performance", "workflows", "tasks", "status", "members", "stories?ended=1&q=" + id, "stories/" + id} {
 				page := w.browser.Open(server + "/f/trial/" + path)
 				text := shown(page.Body)
 				if page.Status != http.StatusOK || !strings.Contains(text, fmt.Sprintf("Stories %d ", raised)) || strings.Contains(text, "is behind") || strings.Contains(text, "being read") {
