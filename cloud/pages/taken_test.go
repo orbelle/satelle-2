@@ -235,10 +235,11 @@ func TestAFormIsSentOnceAndKeepsWhatWasTypedWhileTheServerIsSilent(t *testing.T)
 	m.Click(".reply textarea")
 	m.Type("it is for a poster")
 	const button = ".reply p button[type=submit]"
-	m.Run("window.were = [document.title, ...document.querySelectorAll('.entries > *')], true", nil)
+	const shown = "[document.title, ...document.querySelectorAll('#main *'), 'marked', ...document.querySelectorAll('.views [aria-current]')]"
+	m.Run("window.were = "+shown+", true", nil)
 	over := m.silence(true, func() { m.Click(button) })
 	same := false
-	if m.Run("(now => now.length === were.length && now.every((e, i) => e === were[i]))([document.title, ...document.querySelectorAll('.entries > *')])", &same); !same {
+	if m.Run("(now => now.length === were.length && now.every((e, i) => e === were[i]))("+shown+")", &same); !same {
 		t.Error("while the answer is awaited, the page is not the one with the form")
 	}
 	m.said("an answer", unknown+" See the page as it is now")

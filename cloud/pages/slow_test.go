@@ -32,7 +32,7 @@ const (
 				Usable: [...document.querySelectorAll('.entries :is(form, input, button, textarea, select)')].filter(e => !e.closest('[inert]')).length,
 				Typed: document.querySelector('.message textarea')?.value || '',
 				Pictures: [...document.querySelectorAll('.entries img')].map(e => e.alt + (e.hasAttribute('src') ? ' with its address' : '')),
-				Placed: h1 && h1.firstChild ? {head: (e => [e.offsetLeft, e.offsetTop, e.offsetWidth, e.offsetHeight].join())(document.querySelector('.site-header')), ...await (` + placed + `)} : {},
+				Placed: {head: (e => [e.offsetLeft, e.offsetTop, e.offsetWidth, e.offsetHeight].join())(document.querySelector('.site-header')), ...await (` + placed + `)},
 			});
 			sessionStorage.setItem('seen', JSON.stringify(seen));
 		};
@@ -248,6 +248,11 @@ func TestASlowStoryOfAListHasAPlaceholderForItsTitle(t *testing.T) {
 	act := withPicture(w)
 	w.beside("fac_2", "Bindery")
 	m := w.mute(1200)
+	places := func(l glance) map[string]string {
+		at := maps.Clone(l.Placed)
+		delete(at, "title")
+		return at
+	}
 	const other = "#factories a[href^='/f/fac_2/']"
 	for _, c := range []struct{ what, from, link, title string }{
 		{"a story", listed, "#s-sto_1 .title", ""},
@@ -262,9 +267,27 @@ func TestASlowStoryOfAListHasAPlaceholderForItsTitle(t *testing.T) {
 			m.Click(".site-header .factory")
 			m.Wait("document.querySelector('#factories').matches(':popover-open')")
 		}
-		m.clicks(c.link, hold, 1100)
-		m.Wait("window.ended")
-		switch seen := m.looks(1)[0]; {
+		last := release
+		if c.title == "as before" {
+			last = hold
+		}
+		m.clicks(c.link, last, 1100)
+		if last == hold {
+			m.Wait("window.ended")
+		} else {
+			m.lands("document.querySelector('#main h1') && document.querySelector('.taken').textContent === ''")
+		}
+		seen := m.looks(1)[0]
+		if last == release {
+			after := m.now()
+			if after.Bones || after.Blank || after.Over != "" || after.Title == "" || c.title != "" && seen.Placed["title"] != after.Placed["title"] || !slices.Equal(seen.Marked, after.Marked) {
+				t.Errorf("a slow link to %s shows %+v, and then the answer %+v", c.what, seen, after)
+			}
+			if was, slow, is := places(before), places(seen), places(after); len(slow) < 10 || !maps.Equal(was, slow) || !maps.Equal(slow, is) {
+				t.Errorf("a slow link to %s has the head, the search and the menu at %v, then at %v, and with the answer at %v", c.what, was, slow, is)
+			}
+		}
+		switch {
 		case c.title == "as before":
 			if seen.Bones || seen.Over != "" || seen.Title != before.Title || seen.Name != before.Name || seen.Line != waits {
 				t.Errorf("a slow link to %s changes the page to %+v", c.what, seen)
