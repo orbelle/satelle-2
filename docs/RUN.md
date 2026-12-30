@@ -47,6 +47,9 @@ log of serve names it with its story.
 
 `satelle help`, or `-h` or `--help`, says what each command does, and [The files of a factory](SUBSTRATE.md)
 names every key those files can hold. No hub, sign-in or network is needed.
+Each command takes `--help`: `satelle COMMAND --help` prints the help of that command alone, or of each command that
+begins with that word. An earlier release can take `--help` for a value, such as the name of a machine. The first one
+that does not is the first whose `satelle help` says that each command takes it.
 [Factories on machines of your own](MACHINES.md) says when a second machine is worth it, what loads a machine, and how a
 busy one shows.
 

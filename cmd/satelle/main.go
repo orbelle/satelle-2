@@ -250,9 +250,8 @@ var usage = `satelle COMMAND
   version [--takes]                 the version and the commit of this program; --takes says which work of a
                                     running serve it can take over
 
-story ls, story show, process ls, status, log and doctor take --json.
---for NUMBER is for the orchestrator: the message that this is done for, which the ledger then names as the cause.
-`
+satelle COMMAND --help prints the help of each command, or of all that begin with that word, and does nothing else.
+` + jsonUsage(takeJSON) + forMessage
 
 var (
 	Version = "dev"
@@ -293,7 +292,7 @@ func main() {
 	if len(os.Args) > 3 && os.Args[1] == host.Keeping {
 		os.Exit(host.Keep(os.Args[2:]))
 	}
-	if len(os.Args) > 1 {
+	if len(os.Args) > 1 && !slices.Contains(os.Args[2:], asksHelp) {
 		if name, _ := resolved(os.Args[1], os.Args[2:]); slices.Contains([]string{"serve", "service run", "worker"}, name) {
 			if err := host.Closes(); err != nil {
 				warned("other programs of this user can read this one: " + err.Error())
@@ -361,6 +360,9 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	if name == host.GivesGit {
 		return host.GitCredential(ctx, args, os.Stdin, out)
 	}
+	if slices.Contains(args, asksHelp) {
+		return helpOf(out, name, args)
+	}
 	name, args = resolved(name, args)
 	c.opener = opener(name, args)
 	c.opener.Ends = ctx
@@ -372,7 +374,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		c.args = args
 		return do(c)
 	}
-	if slices.Contains([]string{"story ls", "story show", "process ls", "status", "log", "doctor"}, name) {
+	if slices.Contains(takeJSON, name) {
 		c.json = slices.Contains(args, "--json")
 		args = slices.DeleteFunc(args, func(a string) bool { return a == "--json" })
 	}
