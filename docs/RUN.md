@@ -3618,6 +3618,62 @@ leaves the ledger entries about the reader waiting on the server, until it is up
   out" ends the reader. The page asks once more before it does either. The old key, and each
   browser that was signed in with it, is refused from the next request on.
 
+## Let a check sign in with a key pair
+
+A check that runs with nobody present, such as a test after a deployment, can open the pages of
+one factory with a private key. Nobody adds it as a member, and it uses no sign-in service. The
+public half is a setting of the server, and the private half stays with the check. A pair signs in
+at every server that has its public half in the settings.
+
+1. Make a pair. The second command prints the public half as the setting takes it:
+
+   ```sh
+   openssl genpkey -algorithm ed25519 -out check.pem
+   openssl pkey -in check.pem -pubout -outform DER | base64 -w0
+   ```
+
+   Keep `check.pem` where only the user of the check can read it, and never put it into a
+   repository.
+2. Give the server [both settings for checks](HOSTING.md#the-keys-of-checks), the public half and
+   the name of the one factory that it opens, and start it. When no factory of the server has that
+   name, or more than one, the sign-in is refused.
+
+The check signs in like this. It gets a value from the server, which is good once and for a minute,
+and signs it together with the address of the server and the fingerprint of its key:
+
+```sh
+SERVER=https://satelle.example
+KEY=SHA256:$(openssl pkey -in check.pem -pubout -outform DER | tail -c 32 | openssl dgst -sha256 -binary | base64 | tr -d =)
+VALUE=$(curl -sS -X POST "$SERVER/v1/challenge" | sed 's/.*"value": *"\([^"]*\)".*/\1/')
+STATEMENT='{"server":"'$SERVER'","key":"'$KEY'","value":"'$VALUE'"}'
+printf 'satelle check\n%s' "$STATEMENT" > proof
+SIGNATURE=$(openssl pkeyutl -sign -rawin -inkey check.pem -in proof | base64 -w0)
+rm proof
+curl -sS -c cookies --data-urlencode "statement=$STATEMENT" --data-urlencode "signature=$SIGNATURE" "$SERVER/auth/check"
+curl -sS -b cookies "$SERVER/f/NAME/now"
+```
+
+`SERVER` is written exactly as the setting of the server for its own address has it, without a
+slash at the end. A script that drives a browser sends the same two fields as a form to
+`/auth/check` from a page of the server, and the browser keeps the cookie.
+
+- The sign-in lasts an hour. It opens the pages of that factory as
+  [a reader](#let-a-check-read-the-pages) sees them, and changes nothing.
+- With the value of the cookie the check can also ask the hub for the head of the ledger, and for
+  nothing else: `GET /v1/head?factory=NAME` with the header `Authorization: Bearer VALUE`. The
+  cookie is `__Host-satelle-session` under https, and `satelle-session` without.
+- The log of the server has a line for each sign-in and for each one that is refused, with the
+  fingerprint of the key and the reason. The answer to the check does not say the reason.
+- To replace a key without a gap, set the old and the new public half and start every copy of the
+  server. Let the check use the new private half. Then set the new public half alone, and start
+  every copy again.
+- To take a key away, start the server without it. From then on the key, and each session that it
+  opened, is refused by every copy of the server and by the hub. To close the way in, empty both
+  settings and start the server.
+- The last start of a copy counts for all, so give every copy the same settings.
+- Before you go back to a release that does not know these settings, close the way in. That release
+  does not take the keys away.
+
 ## Install a release
 
 A machine joins a factory without a source checkout or a Go toolchain. On Linux
@@ -3822,6 +3878,7 @@ holds one test for each of these paths and no other:
 30. A person moves the lead while a step raises a trial, the machine that leads now does the step again, and the story goes on.
 31. A person and their agent session change the factory from a machine that stands by, the prime carries it out, the person applies one commit and tries another that the prime did not have, and moves the lead to their machine from there.
 32. An owner adds a reader to a factory without roles, a browser signs in with its key and opens the live pages, and none opens any more once the reader is taken out.
+33. A check signs in to the server with a private key and nobody present, opens a story of its factory and reads the head of its ledger at the hub, and is refused once the server has started without its key.
 
 Anything smaller is a unit test, beside the code.
 

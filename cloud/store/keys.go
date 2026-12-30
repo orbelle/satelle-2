@@ -274,19 +274,23 @@ func (s *Server) Challenge(ctx context.Context) (string, error) {
 	return value, err
 }
 
+func (s *Server) spend(ctx context.Context, value string) error {
+	spent, err := s.pool.Exec(ctx, "DELETE FROM cloud.challenges WHERE value = $1 AND expires > now()", hash(value))
+	if err == nil && spent.RowsAffected() == 0 {
+		return ErrSpent
+	}
+	return err
+}
+
 func (s *Server) SignInWithKey(ctx context.Context, said cloud.Statement, replaces string, signed func(public []byte) bool) (cloud.Credential, error) {
 	c := cloud.Credential{Token: Secret()}
-	spent, err := s.pool.Exec(ctx, "DELETE FROM cloud.challenges WHERE value = $1 AND expires > now()", hash(said.Value))
-	if err != nil {
+	if err := s.spend(ctx, said.Value); err != nil {
 		return c, err
-	}
-	if spent.RowsAffected() == 0 {
-		return c, ErrSpent
 	}
 	if err := s.endUnused(ctx); err != nil {
 		return c, err
 	}
-	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		var key, account int64
 		var factory string
 		var public []byte

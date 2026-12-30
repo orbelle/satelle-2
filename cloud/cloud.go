@@ -65,7 +65,10 @@ const (
 	GitHubConnectedPath = "/github/connected"
 	GitHubHookPath      = "/hooks/github"
 
-	signedFor = "satelle login --key\n"
+	signedFor      = "satelle login --key\n"
+	checkSignedFor = "satelle check\n"
+
+	CheckMark = "check."
 
 	LeaseLife = 20 * time.Second
 
@@ -1471,6 +1474,8 @@ type Signed struct {
 }
 
 func (s Signed) Message() []byte { return []byte(signedFor + s.Statement) }
+
+func CheckMessage(statement string) []byte { return []byte(checkSignedFor + statement) }
 
 func Fingerprint(public []byte) string {
 	sum := sha256.Sum256(public)

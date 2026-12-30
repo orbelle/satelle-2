@@ -233,6 +233,9 @@ type Stage struct {
 	Carriers []*slack.Carrier
 	GitHub   *githubtest.GitHub
 
+	Checks       []Check
+	CheckFactory string
+
 	t testing.TB
 }
 
@@ -271,7 +274,12 @@ func (s *Stage) StartServer(owner Person, hub string) *httptest.Server {
 	s.t.Helper()
 	at := s.service(cloud.ServerName)
 	s.Report = at.Report
-	held := opened(s.t, s.Setup(owner), at.Report, log.New(io.Discard, "", 0))
+	setup := s.Setup(owner)
+	setup.CheckFactory = s.CheckFactory
+	for _, c := range s.Checks {
+		setup.Checks = append(setup.Checks, c.public())
+	}
+	held := opened(s.t, setup, at.Report, log.New(io.Discard, "", 0))
 	hosts, err := store.OpenHub(at.Report.Under(s.t.Context(), service.KindMachine, "notices"), s.Server, at.Report)
 	must(s.t, err)
 	held.As(s.Version)

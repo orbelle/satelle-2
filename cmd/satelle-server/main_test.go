@@ -2,6 +2,10 @@ package main
 
 import (
 	"bytes"
+	"crypto/ecdh"
+	"crypto/rand"
+	"crypto/x509"
+	"encoding/base64"
 	"io"
 	"log"
 	"maps"
@@ -356,6 +360,53 @@ func TestAC3SatelleServerTakesTheDatabaseURLOnlyFromItsEnvironment(t *testing.T)
 		out, err := exec.Command(program, "serve", flag, "postgres://satelle:fixture-secret@127.0.0.1:1/satelle").CombinedOutput()
 		if err == nil || !strings.Contains(string(out), "usage") || strings.Contains(string(out), "fixture-secret") {
 			t.Errorf("AC3: satelle-server serve %s: %v\n%s", flag, err, out)
+		}
+	}
+}
+
+func TestTheServerTakesTheKeysOfChecksWithTheirFactoryOrNeither(t *testing.T) {
+	configured(t, cloudtest.Empty(t))
+	const keys, factory = "SATELLE_SERVER_CHECK_KEYS", "SATELLE_SERVER_CHECK_FACTORY"
+	for _, name := range []string{keys, factory} {
+		if !strings.Contains(usage, name+" ") {
+			t.Errorf("the usage does not name %s", name)
+		}
+	}
+	first, second := cloudtest.NewCheck(t), cloudtest.NewCheck(t)
+	private, err := x509.MarshalPKCS8PrivateKey(first.Private)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := ecdh.X25519().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kind, err := x509.MarshalPKIXPublicKey(other.PublicKey())
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := base64.StdEncoding.EncodeToString
+	for _, c := range []struct{ what, keys, factory, says string }{
+		{"neither", "", "", ""},
+		{"two keys with a comma", first.Public + "," + second.Public, "trial", ""},
+		{"two keys with a space", first.Public + " " + second.Public, "trial", ""},
+		{"no factory", first.Public, "", factory + " is not set"},
+		{"no keys", "", "trial", keys + " is not set"},
+		{"a list without a key", " , ", "trial", keys + " holds no key"},
+		{"junk", "no-key-at-all", "trial", keys + ": value 1 is not the public half of an Ed25519 key"},
+		{"a private key", text(private), "trial", keys + ": value 1 is not the public half of an Ed25519 key"},
+		{"a key of another kind", text(kind), "trial", keys + ": value 1 is not the public half of an Ed25519 key"},
+		{"32 bare bytes", first.Secret(), "trial", keys + ": value 1 is not the public half of an Ed25519 key"},
+		{"a bad second key", first.Public + "," + "no-key-at-all", "trial", keys + ": value 2 is not the public half of an Ed25519 key"},
+	} {
+		t.Setenv(keys, c.keys)
+		t.Setenv(factory, c.factory)
+		said := ""
+		if err := opened(t); err != nil {
+			said = err.Error()
+		}
+		if said != c.says {
+			t.Errorf("with %s the server says %q, and not %q", c.what, said, c.says)
 		}
 	}
 }

@@ -122,12 +122,10 @@ func TestAReadersKeyIsShownOnceAndWhatItOpensEndsWithIt(t *testing.T) {
 
 func TestAReaderSeesWhatTheRightSeeShowsAndNothingBeyond(t *testing.T) {
 	t.Parallel()
-	c := newClub(t, cloudtest.New(t))
-	c.founded("south")
+	c, pair := newChecked(t)
 	c.north.finds(missing("quill", engine.KindLimit))
 	seer := c.member("bo", "seer")
 	key := c.readerKey("looker")
-	reader := c.reader(key)
 	parts := regexp.MustCompile(`(?s)<header.*?</header>|<form.*?</form>|<script.*?</script>|<[^>]*>|\b\d+[smhd]\b`)
 	says := func(page *browsertest.Page) string {
 		return strings.Join(strings.Fields(parts.ReplaceAllString(page.Body, " ")), " ")
@@ -138,32 +136,8 @@ func TestAReaderSeesWhatTheRightSeeShowsAndNothingBeyond(t *testing.T) {
 			paths = append(paths, "/f/north/"+path)
 		}
 	}
-	for _, path := range paths {
-		got, want := reader.Follow(reader.Open(c.server+path)), seer.Follow(seer.Open(c.server+path))
-		if want.Status != http.StatusOK || got.Status != want.Status || got.URL.String() != want.URL.String() {
-			t.Errorf("%s answers a reader %d at %s, and a person with the right see %d at %s", path, got.Status, got.URL, want.Status, want.URL)
-		}
-		if strings.Contains(got.Body, `method="post"`) {
-			t.Errorf("%s offers a reader a form that changes something:\n%s", path, got.Body)
-		}
-		if says(got) != says(want) {
-			t.Errorf("%s says to a reader\n%s\nand to a person with the right see\n%s", path, says(got), says(want))
-		}
-	}
-	if story := reader.Open(c.server + "/f/north/stories/sto_1"); !strings.Contains(says(story), "Ode to rain") {
-		t.Errorf("the page of a story says to a reader\n%s", says(story))
-	}
-
-	for _, path := range []string{"/f/north/members", "/f/north/members/member-bo", "/f/north/slack", "/f/north/github", "/f/south/", "/f/south/now", "/f/south/stories/sto_1", "/events?factory=south"} {
-		c.sameAsNone(reader, "a reader", path)
-	}
-	if list := reader.Open(c.server + "/f/"); list.Status != http.StatusOK || !strings.Contains(list.Body, "north") || strings.Contains(list.Body, "south") {
-		t.Errorf("the list of the factories answers a reader %d\n%s", list.Status, list.Body)
-	}
-	for _, path := range []string{"/settings", "/keys", "/clients", "/clients/change", "/device", "/oauth/authorize", cloud.LogzPath, "/replay"} {
-		if page := reader.Open(c.server + path); page.Status != http.StatusForbidden || !strings.Contains(page.Body, onlyReads) {
-			t.Errorf("%s answers a reader %d\n%s", path, page.Status, page.Body)
-		}
+	for who, reader := range map[string]*browsertest.Browser{"a reader": c.reader(key), "a check": c.check(pair)} {
+		c.onlySees(who, reader, seer, paths, says)
 	}
 	c.opensNothingElse(key)
 	if s := c.posts(key, full); s.status != http.StatusUnauthorized {
@@ -171,15 +145,47 @@ func TestAReaderSeesWhatTheRightSeeShowsAndNothingBeyond(t *testing.T) {
 	}
 }
 
+func (c *club) onlySees(who string, reader, seer *browsertest.Browser, paths []string, says func(*browsertest.Page) string) {
+	t := c.t
+	t.Helper()
+	for _, path := range paths {
+		got, want := reader.Follow(reader.Open(c.server+path)), seer.Follow(seer.Open(c.server+path))
+		if want.Status != http.StatusOK || got.Status != want.Status || got.URL.String() != want.URL.String() {
+			t.Errorf("%s answers %s %d at %s, and a person with the right see %d at %s", path, who, got.Status, got.URL, want.Status, want.URL)
+		}
+		if strings.Contains(got.Body, `method="post"`) {
+			t.Errorf("%s offers %s a form that changes something:\n%s", path, who, got.Body)
+		}
+		if says(got) != says(want) {
+			t.Errorf("%s says to %s\n%s\nand to a person with the right see\n%s", path, who, says(got), says(want))
+		}
+	}
+	if story := reader.Open(c.server + "/f/north/stories/sto_1"); !strings.Contains(says(story), "Ode to rain") {
+		t.Errorf("the page of a story says to %s\n%s", who, says(story))
+	}
+
+	for _, path := range []string{"/f/north/members", "/f/north/members/member-bo", "/f/north/slack", "/f/north/github", "/f/south/", "/f/south/now", "/f/south/stories/sto_1", "/events?factory=south"} {
+		c.sameAsNone(reader, who, path)
+	}
+	if list := reader.Open(c.server + "/f/"); list.Status != http.StatusOK || !strings.Contains(list.Body, "north") || strings.Contains(list.Body, "south") {
+		t.Errorf("the list of the factories answers %s %d\n%s", who, list.Status, list.Body)
+	}
+	for _, path := range []string{"/settings", "/keys", "/clients", "/clients/change", "/device", "/oauth/authorize", cloud.LogzPath, "/replay"} {
+		if page := reader.Open(c.server + path); page.Status != http.StatusForbidden || !strings.Contains(page.Body, onlyReads) {
+			t.Errorf("%s answers %s %d\n%s", path, who, page.Status, page.Body)
+		}
+	}
+}
+
 func TestNothingThatAReaderSendsIsDoneOrRecorded(t *testing.T) {
 	t.Parallel()
-	c := newClub(t, cloudtest.New(t))
+	c, pair := newChecked(t)
 	number := c.north.finds(missing("quill", engine.KindLimit))[0]
 	var asked cloud.Device
 	if status := post(t, c.server+cloud.DevicePath, cloud.Asked{Machine: "nut"}, &asked); status != http.StatusOK {
 		t.Fatalf("a machine that asks is answered %d", status)
 	}
-	reader := c.reader(c.readerKey("looker"))
+	readers := map[string]*browsertest.Browser{"a reader": c.reader(c.readerKey("looker")), "a check": c.check(pair)}
 	conn, err := pgx.Connect(t.Context(), c.Owner)
 	if err != nil {
 		t.Fatal(err)
@@ -187,7 +193,7 @@ func TestNothingThatAReaderSendsIsDoneOrRecorded(t *testing.T) {
 	defer conn.Close(t.Context())
 	kept := func() (rows string) {
 		t.Helper()
-		for _, table := range []string{"acts", "events", "cleared", "members", "invitations", "devices", "clients", "readings"} {
+		for _, table := range []string{"acts", "events", "cleared", "members", "invitations", "devices", "clients", "readings", "checks", "check_sessions"} {
 			var text string
 			if err := conn.QueryRow(t.Context(), "SELECT coalesce(string_agg(r::text, chr(10) ORDER BY r::text), '') FROM cloud."+table+" r").Scan(&text); err != nil {
 				t.Fatal(err)
@@ -196,12 +202,23 @@ func TestNothingThatAReaderSendsIsDoneOrRecorded(t *testing.T) {
 		}
 		return rows
 	}
+	for who, reader := range readers {
+		c.changesNothing(who, reader, number, asked.Word, kept)
+	}
+	if n := c.number("SELECT count(*) FROM cloud.visits WHERE account NOT IN (SELECT id FROM cloud.accounts)"); n != 0 || strings.Contains(c.Log.String(), "a visit to") {
+		t.Errorf("%d visits of a check are recorded, and the log says\n%s", n, c.Log.String())
+	}
+}
+
+func (c *club) changesNothing(who string, reader *browsertest.Browser, number uint64, word string, kept func() string) {
+	t := c.t
+	t.Helper()
 	before := kept()
 	page := reader.Open(c.server + "/f/north/stories/sto_1")
 	refused := func(what string, got *browsertest.Page) {
 		t.Helper()
 		if got.Status != http.StatusForbidden || !strings.Contains(got.Body, onlyReads) {
-			t.Errorf("%s is answered %d\n%s", what, got.Status, got.Body)
+			t.Errorf("%s of %s is answered %d\n%s", what, who, got.Status, got.Body)
 		}
 	}
 	act := "/f/north/acts/act_" + strings.Repeat("1", 32)
@@ -216,7 +233,7 @@ func TestNothingThatAReaderSendsIsDoneOrRecorded(t *testing.T) {
 		"a clearing of a limit":  {fmt.Sprintf("/f/north/needs/%d/clear", number), url.Values{"event": {fmt.Sprint(number)}}},
 		"an invitation":          {"/f/north/members", url.Values{"do": {"invite"}, "address": {"x@example.com"}, "name": {"x"}, "role": {"user"}}},
 		"a removal of a machine": {"/f/north/machines/1/remove", url.Values{"sure": {"yes"}}},
-		"a yes to a machine":     {"/device", url.Values{"user_code": {asked.Word}, "decision": {"approve"}}},
+		"a yes to a machine":     {"/device", url.Values{"user_code": {word}, "decision": {"approve"}}},
 		"a yes to a client":      {"/oauth/authorize", url.Values{"decision": {"allow"}}},
 		"a sign-out":             {"/auth/logout", nil},
 	} {
@@ -225,9 +242,9 @@ func TestNothingThatAReaderSendsIsDoneOrRecorded(t *testing.T) {
 	uploads := &browsertest.Page{URL: page.URL, Body: `<form method="post" action="` + act + `"></form>`}
 	refused("an upload", reader.Upload(uploads, act, "files", url.Values{"what": {"tell"}, "about": {"sto_1"}}, browsertest.File{Name: "a.txt", Type: "text/plain", Content: strings.NewReader("a")}))
 	if after := kept(); after != before {
-		t.Errorf("what a reader sent changed\n%s\nto\n%s", before, after)
+		t.Errorf("what %s sent changed\n%s\nto\n%s", who, before, after)
 	}
 	if again := reader.Open(c.server + "/f/north/now"); again.Status != http.StatusOK {
-		t.Errorf("after that the pages answer the reader %d", again.Status)
+		t.Errorf("after that the pages answer %s %d", who, again.Status)
 	}
 }
