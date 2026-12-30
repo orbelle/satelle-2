@@ -22,6 +22,11 @@ func leaving(t *testing.T) (home string) {
 	t.Helper()
 	home = atHome(t)
 	write(t, filepath.Join(home, ".leaves"), "")
+	for _, use := range adapters {
+		if use.stores.variable != "" {
+			t.Setenv(use.stores.variable, "")
+		}
+	}
 	return home
 }
 
@@ -183,6 +188,31 @@ func TestWhatASessionLeftGoesAfterTheTimeThatTheFactorySets(t *testing.T) {
 	}
 }
 
+func TestWhatARunLeftInAHomeThatAPersonHasSetGoes(t *testing.T) {
+	for program, c := range map[string]struct{ variable, theirs string }{
+		"claude": {"CLAUDE_CONFIG_DIR", "file-history/theirs/a"},
+		"grok":   {"GROK_HOME", "agent-host/sessions/theirs/meta.json"},
+	} {
+		t.Run(program, func(t *testing.T) {
+			home, set := leaving(t), t.TempDir()
+			t.Setenv(c.variable, set)
+			write(t, filepath.Join(set, c.theirs), "x")
+			w := newSmall(t)
+			w.apply()
+			id := w.asksIn(program, w.Root)
+			if there, usual := namedIn(filesOf(t, set), id), namedIn(filesOf(t, home), id); len(there) < 4 || len(usual) != 0 {
+				t.Fatalf("it left %v in the home that is set, and %v in the usual one", there, usual)
+			}
+			if said := w.dropsLeft(week); len(said) != 0 {
+				t.Errorf("%q", said)
+			}
+			if after := filesOf(t, set); !maps.Equal(after, map[string]string{c.theirs: "x"}) {
+				t.Errorf("after the time there is %v", after)
+			}
+		})
+	}
+}
+
 func TestWhatACutOffRunLeftGoesAfterTheNextStart(t *testing.T) {
 	for _, program := range []string{"claude", "agy"} {
 		t.Run(program, func(t *testing.T) {
@@ -236,7 +266,7 @@ func TestOnlyWhatARunOfSatelleLeftIsRemoved(t *testing.T) {
 				}
 			}
 			for _, id := range []string{old, theirs} {
-				for _, path := range []string{".claude/file-history/ID/a", ".grok/agent-host/sessions/ID/meta.json", ".grok/agent-host/session-leases/ID.lock",
+				for _, path := range []string{".claude/file-history/ID/a", ".claude/session-env/ID/a.sh", ".grok/agent-host/sessions/ID/meta.json", ".grok/agent-host/session-leases/ID.lock",
 					".gemini/antigravity-cli/conversations/ID.db", ".gemini/antigravity-cli/brain/ID/a"} {
 					kept[strings.Replace(path, "ID", id, 1)] = "x"
 				}
