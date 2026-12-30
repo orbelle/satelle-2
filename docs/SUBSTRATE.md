@@ -787,6 +787,7 @@ the time without work anew.
 
 - The script runs once at a time: on the prime when that can read the secret, and else on another machine that serves and
   can. While there is none, nothing is started or stopped, and `satelle status` says so.
+  A new prime first waits until no call that the one before asked for can still begin or run.
 - When Satelle cannot tell what waits or which machine is idle, for example because the server does not answer or the list
   failed, it starts and stops nothing.
 - After a failure it tries again after 5 seconds, and then after a pause that grows to 5 minutes.

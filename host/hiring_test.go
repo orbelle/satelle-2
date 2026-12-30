@@ -140,6 +140,16 @@ func (h hirings) staysSo(want ...string) {
 	h.calls(want...)
 }
 
+func (h hirings) idleFor(worker string, long time.Duration) {
+	h.t.Helper()
+	h.a.until("the prime has looked at "+worker+" after it was idle for "+long.String(), func() bool {
+		h.a.hiring.mu.Lock()
+		since := h.a.hiring.idle[worker]
+		h.a.hiring.mu.Unlock()
+		return !since.IsZero() && h.pool(h.a).At.After(since.Add(long))
+	})
+}
+
 func (h hirings) entries(operation string) (all []engine.PoolAnswer) {
 	h.t.Helper()
 	for _, e := range h.a.events0() {
@@ -243,44 +253,21 @@ func TestNoMachineIsStartedForWorkThatWaitsForSomethingElse(t *testing.T) {
 }
 
 func TestWorkWhoseAgentIsAtItsLimitWaitsForNoMachine(t *testing.T) {
-	proc(t)
-	w := newSmall(t)
-	w.edit(configFile, "[machine]", "[secrets.ONE]\ncommand = \"small\"\n[pool]\ncommand = \"small\"\nsecret = \"ONE\"\nidle = \"1h\"\n[machine]")
-	w.put(map[string]string{"workflows/roles.toml": "[can_run.roles]\nbuilder = [\"small\"]\n"})
-	for _, id := range []string{"sto_1", "sto_2", "sto_3"} {
-		must(t, w.Book.Create(id, engine.Created{Title: id, Repository: "child"}, ann))
-	}
-	w.joinedBy(nil)
-	program, err := os.Executable()
-	must(t, err)
-	sh, err := w.shift(t.Context(), program, "satelle 2.9.1", func(string) {})
-	must(t, err)
-	w.count("sto_1", 1)
-	w.count("sto_2", 1)
-	idle := sh.loop
-	idle.Take = func(engine.Action) (string, []string) { return "", nil }
-	must(t, idle.Settle(t.Context()))
-	due, err := w.Book.Due()
-	must(t, err)
-	for _, a := range due {
-		w.pushed.Store(a.Item, a.Revision.ID)
-	}
-	a := due[slices.IndexFunc(due, func(a engine.Action) bool { return a.Item == "sto_3" && a.Works() })]
-	w.hiring.begins(true, 1)
-	none, one := 0, 1
-	list := poolList{Roles: map[string]span{"builder": {&none, &one}}}
-	waits := func(what string, want int) {
-		t.Helper()
-		if needs, why := w.machinelessNow(list, nil); len(needs) != want || why != "" {
-			t.Errorf("%s %+v wait for a machine, and not %d: %s", what, needs, want, why)
-		}
-	}
-	sh.loop.Take(a)
-	waits("with the only machine full", 1)
-	if _, err := sh.loop.Author(engine.Action{Item: "sto_3", Kind: engine.KindAgent, Agent: "nobody", Visit: a.Visit}); err == nil {
-		t.Fatal("an agent that is not there is an author")
-	}
-	waits("with its agent held back", 0)
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	h := s.hires(1, "1h", "", "", "orchestrator", "builder")
+	h.a.put(map[string]string{agentsFile: coder, "skills/do.md": "Do it.\n", "workflows/asks.toml": fmt.Sprintf(onlyFirst, "asks", "agent = \"coder\"\nskill = \"do\"\nwrites = [\"**\"]")})
+	h.a.keeps("a-value-of-one-4811")
+	h.busy("sto_1")
+	h.a.raiseAs("sto_2", "child", "asks")
+	h.shows(PoolRole{Role: "builder", Waiting: 1, There: 1, Coming: 1, Wanted: 1, Most: 2})
+	account := engine.AtMachine{Account: engine.Account{Agent: "coder", Program: "claude", Model: "coder"}}
+	must(t, h.a.Book.Note(engine.OpLimitSaid, "", engine.LimitSaid{AtMachine: account, Until: time.Now().Add(time.Hour), Named: true}, satelle))
+	h.shows(PoolRole{Role: "builder", There: 1, Coming: 1, Wanted: 1, Most: 2})
+	h.a.raise("sto_3")
+	h.shows(PoolRole{Role: "builder", Waiting: 1, There: 1, Coming: 1, Wanted: 1, Most: 2})
+	h.staysSo("start builder")
+	h.open("sto_1", "sto_3")
 }
 
 func TestAMachineWithoutWorkIsGivenNothingNewAndThenStoppedDownToTheFewest(t *testing.T) {
@@ -317,13 +304,8 @@ func TestAMachineWithoutWorkIsGivenNothingNewAndThenStoppedDownToTheFewest(t *te
 	if got := h.a.did("sto_2", engine.OpStarted); len(got) != 1 || got[0].Worker != other {
 		t.Errorf("the second story was given out as %+v", got)
 	}
-	h.a.until("the other machine is idle for longer than that", func() bool {
-		h.a.hiring.mu.Lock()
-		defer h.a.hiring.mu.Unlock()
-		since := h.a.hiring.idle[other]
-		return !since.IsZero() && time.Now().After(since.Add(8*time.Second))
-	})
-	h.calls("stop " + name)
+	h.idleFor(other, 4*time.Second)
+	h.staysSo("stop " + name)
 }
 
 func TestAMachineWithWorkThePrimeAndOneThatTheListLacksAreNotStopped(t *testing.T) {
@@ -334,11 +316,18 @@ func TestAMachineWithWorkThePrimeAndOneThatTheListLacksAreNotStopped(t *testing.
 	s.onlyWorks(h.a, 3, "of-a-person")
 	h.busy("sto_1")
 	h.busy("sto_2")
+	works, rests := "sto_1", "sto_2"
+	if h.a.runs("sto_1") != "host 2" {
+		works, rests = rests, works
+	}
+	h.open(rests)
 	h.has("machines", h.a.fullName()+" builder\nbuilder-1 builder\n")
 	h.a.keeps("a-value-of-one-4805")
 	h.shows(PoolRole{Role: "builder", There: 2, Wanted: 2, Most: 2})
+	h.idleFor("host 3", 2*time.Second)
+	h.idleFor("host 1", 2*time.Second)
 	h.staysSo()
-	h.open("sto_1", "sto_2")
+	h.open(works)
 
 	for what, does := range map[string]func(*trial, *offer){
 		"a result that is not sent": func(_ *trial, o *offer) { o.Drains = []string{"sto_7"} },
@@ -412,6 +401,66 @@ func TestTheCommandRunsOnceAtATimeWhereItsSecretCanBeRead(t *testing.T) {
 		}
 	}
 	h.open("sto_1", "sto_2", "sto_3")
+}
+
+func TestANewPrimeWaitsForWhatTheOneBeforeMayStillHaveAskedFor(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct{ says, ledger string }{
+		"it ran the stop":          {"said", "stopped builder-1"},
+		"it never had the stop":    {"follows", "not called: it is not heard"},
+		"it is not heard any more": {"nothing", "did not answer in"},
+	} {
+		w := newSmall(t)
+		w.edit(configFile, "[machine]", "[secrets.ONE]\ncommand = \"small\"\n[pool]\ncommand = \"small\"\nsecret = \"ONE\"\nidle = \"1h\"\n[machine]")
+		w.put(map[string]string{"workflows/roles.toml": "[can_run.roles]\nbuilder = [\"small\"]\n"})
+		w.hiring.begins(true, 2)
+		hears := func(o poolOffer) {
+			t.Helper()
+			w.joinedBy(map[string]offer{"a-runner": {Items: 1, Has: []string{secretOf("ONE")}, Pool: &o}, "builder-1": {Items: 1}})
+			hosts := w.role.known()
+			hosts[2].Serves = false
+			must(t, w.setJoined(func(*joined) *joined { return &joined{Server: "http://127.0.0.1:1", Name: "trial", Hosts: hosts} }))
+		}
+		config, err := w.Config(t.Context())
+		must(t, err)
+		now := time.Now()
+		asks := func(at time.Time, want string) {
+			t.Helper()
+			got := ""
+			if ask, _ := w.leadsPool(config, at); ask != nil {
+				got = ask.String()
+			}
+			if got != want {
+				t.Errorf("%s: the new prime asks to %q, and not to %q", name, got, want)
+			}
+		}
+		must(t, w.Book.CallsPool(engine.PoolCall{ID: "one", Act: engine.PoolStop, Role: "builder", Machine: "builder-1", Worker: "host 3", Host: "host 2"}, satelle))
+		hears(poolOffer{Led: "the one before"})
+		asks(now, "")
+		switch c.says {
+		case "said":
+			hears(poolOffer{Led: "the one before", Runs: "one"})
+			asks(now, "stop builder-1")
+			hears(poolOffer{Led: w.hiring.led, Said: &poolSaid{"one", engine.Passed, "stopped builder-1"}})
+			asks(now, "list")
+		case "follows":
+			hears(poolOffer{Led: w.hiring.led})
+			asks(now, "list")
+		default:
+			asks(now.Add(time.Hour), "")
+		}
+		events, err := w.store.Read(0)
+		must(t, err)
+		if last := events[len(events)-1]; last.Operation != engine.OpPoolAnswered || !strings.Contains(last.Evidence, c.ledger) {
+			t.Errorf("%s: the ledger ends with %+v, and not with %q", name, last, c.ledger)
+		}
+
+		w.hiring.begins(true, 3)
+		hears(poolOffer{Led: "the one before"})
+		asks(now, "")
+		hears(poolOffer{Led: w.hiring.led})
+		asks(now, "list")
+	}
 }
 
 func TestARefusedStartIsShownAndTriedAgainAfterAPauseThatGrows(t *testing.T) {
@@ -492,10 +541,6 @@ func TestNothingIsStartedOrStoppedWhenWhatWaitsOrIsIdleIsNotKnown(t *testing.T) 
 	lost.cut.Store(false)
 	a.until("it is heard again", func() bool { return len(h.pool(a).Lost) == 0 })
 
-	a.cutOff()
-	a.until("status says that the server does not answer", func() bool { return h.pool(a).Why == "the server does not answer" })
-	h.staysSo()
-	a.cut.Store(false)
 	h.open("sto_1", "sto_2", "sto_3")
 
 	for want, silent := range map[string]bool{"not called: the server does not answer": false, "not called: it is not heard": true} {
@@ -531,6 +576,26 @@ func TestNothingIsStartedOrStoppedWhenWhatWaitsOrIsIdleIsNotKnown(t *testing.T) 
 	if _, _, why := w.hiredIn(list, 1, time.Now()); why != "two machines that serve are called one" {
 		t.Errorf("with one name twice it says %q", why)
 	}
+}
+
+func TestNoMachineIsStartedWhileTheServerDoesNotAnswer(t *testing.T) {
+	t.Parallel()
+	h := newSite(t, cloudtest.Migrated(t)).hires(1, "1h", "", "", "orchestrator", "builder")
+	h.has("holds-list", "")
+	h.a.keeps("a-value-of-one-4812")
+	h.busy("sto_1")
+	h.a.raise("sto_2")
+	h.a.until("the list is asked for", func() bool { return len(h.lines("calls")) == 1 })
+	h.a.cutOff()
+	h.hasNot("holds-list")
+	h.a.until("a machine is due and status says that the server does not answer", func() bool {
+		row := h.row("builder")
+		return row.Wanted > row.There && h.pool(h.a).Why == "the server does not answer"
+	})
+	h.staysSo()
+	h.a.cut.Store(false)
+	h.calls("start builder")
+	h.open("sto_1", "sto_2")
 }
 
 func TestNothingIsAddedToTheLedgerWhileNothingIsDue(t *testing.T) {

@@ -125,6 +125,7 @@ type poolSaid struct {
 }
 
 type poolOffer struct {
+	Led   string      `json:"led,omitempty"`
 	Asks  *poolAsk    `json:"asks,omitempty"`
 	Runs  string      `json:"runs,omitempty"`
 	Said  *poolSaid   `json:"said,omitempty"`
@@ -232,6 +233,8 @@ type hiring struct {
 
 	leads   bool
 	term    uint64
+	led     string
+	began   time.Time
 	coming  map[string]time.Time
 	list    *poolList
 	listed  time.Time
@@ -249,7 +252,7 @@ func (h *hiring) begins(leads bool, term uint64) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.waits, h.idle, h.stopped = map[piece]machineless{}, map[string]time.Time{}, map[string]stopped{}
-	h.leads, h.term, h.coming, h.pause = leads, term, map[string]time.Time{}, map[string]time.Duration{}
+	h.leads, h.term, h.led, h.began, h.coming, h.pause = leads, term, newUUID(), time.Now(), map[string]time.Time{}, map[string]time.Duration{}
 	h.list, h.lists, h.stale, h.handed, h.next, h.failure = nil, nil, false, "", time.Time{}, nil
 }
 
@@ -537,6 +540,27 @@ func (f *Factory) poolRuns() bool {
 	})
 }
 
+func (f *Factory) heeds(h cloud.Host) (o *poolOffer, is bool) {
+	said, _ := offered(h)
+	return said.Pool, h.This || said.Pool != nil && said.Pool.Led == f.hiring.led
+}
+
+func (f *Factory) neverBegan(a poolAsk) bool {
+	return slices.ContainsFunc(f.role.known(), func(h cloud.Host) bool {
+		o, heeds := f.heeds(h)
+		return h.ID == a.Host && heeds && (h.This || o.Runs != a.ID)
+	})
+}
+
+func (f *Factory) stillRuns() string {
+	for _, h := range f.role.known() {
+		if o, heeds := f.heeds(h); !heeds && o != nil && serves(h) {
+			return h.Name() + " has not said yet that it follows this orchestrator, and may still run the command"
+		}
+	}
+	return ""
+}
+
 func (h *hiring) fails(a poolAsk, why string, now time.Time) {
 	kind := a.Act
 	if kind != engine.PoolList {
@@ -597,6 +621,9 @@ func (f *Factory) callOpen(c Config, open *engine.OpenPoolCall, cannot string, l
 		said = &poolSaid{Verdict: engine.Cannot, Text: fmt.Sprintf("%s did not answer in %s", f.role.name(ask.Host), limit)}
 	}
 	if said == nil && !runs && h.handed != open.ID && open.Worker != "" {
+		if !f.neverBegan(ask) {
+			return nil
+		}
 		has, held, hosts := f.has(c), f.held(), f.role.known()
 		i := slices.IndexFunc(hosts, func(h cloud.Host) bool { return h.Worker() == open.Worker && serves(h) })
 		if i < 0 {
@@ -657,6 +684,7 @@ func (f *Factory) leadsPool(c Config, now time.Time) (*poolAsk, *PoolStatus) {
 	limit := c.Pool.limit() + c.Machine.workGrace()
 	cannot := f.poolCannot()
 	ask := cmp.Or(f.callOpen(c, open, cannot, limit, now), f.listOpen(c, limit, now))
+	f.Book.View(func(_ engine.Applied, state engine.State) { open = state.Pool })
 	runner, can := f.poolRunner(c)
 	if cannot == "" && !can {
 		cannot = "no machine that serves can read secret " + c.Pool.Secret
@@ -673,9 +701,12 @@ func (f *Factory) leadsPool(c Config, now time.Time) (*poolAsk, *PoolStatus) {
 			}
 		}
 	}
+	if h.list == nil && now.Sub(h.began) < limit {
+		unknown = f.stillRuns()
+	}
 	since := now.Sub(h.listed)
 	switch {
-	case ask != nil || cannot != "" || now.Before(h.next) || f.poolRuns():
+	case ask != nil || open != nil || h.list == nil && unknown != "" || cannot != "" || now.Before(h.next) || f.poolRuns():
 	case h.list == nil || h.stale || since >= relisted || due != nil && since >= fresh:
 		ask = &poolAsk{newUUID(), engine.PoolList, "", runner}
 		h.lists, h.asked = ask, now
@@ -802,14 +833,16 @@ func (f *Factory) hires(ctx context.Context, now time.Time, beside func(func()))
 	}
 	var ask *poolAsk
 	var shows, tells *PoolStatus
+	led := ""
 	if may {
+		led = h.led
 		if ask, tells = f.leadsPool(c, now); tells != nil {
 			own := *tells
 			own.At, shows = now, &own
 		}
 	} else if prime, named := cloud.PrimeOf(f.role.known()); named && !prime.This {
 		if o, _ := offered(prime); o.Pool != nil {
-			ask = o.Pool.Asks
+			ask, led = o.Pool.Asks, o.Pool.Led
 			if o.Pool.Shows != nil {
 				theirs := *o.Pool.Shows
 				theirs.At, shows = prime.Seen, &theirs
@@ -819,11 +852,11 @@ func (f *Factory) hires(ctx context.Context, now time.Time, beside func(func()))
 	f.runsPool(ctx, c, ask, beside)
 	h.mu.Lock()
 	was := h.offers
-	h.offers = &poolOffer{Runs: h.runs, Said: h.said, Shows: tells}
+	h.offers = &poolOffer{Led: led, Runs: h.runs, Said: h.said, Shows: tells}
 	if may {
 		h.offers.Asks = ask
 	}
-	news := was == nil || was.Runs != h.offers.Runs || (was.Asks == nil) != (h.offers.Asks == nil) || was.Asks != nil && *was.Asks != *h.offers.Asks
+	news := was == nil || was.Led != led || was.Runs != h.offers.Runs || (was.Asks == nil) != (h.offers.Asks == nil) || was.Asks != nil && *was.Asks != *h.offers.Asks
 	h.mu.Unlock()
 	if news {
 		f.share.hurry.Store(true)

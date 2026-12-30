@@ -16,7 +16,7 @@ func TestAStoryGetsAMachineOfThePoolThatIsStoppedAfterIt(t *testing.T) {
 	w.serveThePages()
 	person := w.machine("laptop", w.newer)
 	person.makeFactory("trial", map[string]string{
-		"satelle.toml":         settings("trial", "items = 1\nwork_grace = \"0s\"") + "[secrets.KEY]\ncommand = \"key\"\n[pool]\ncommand = \"pool\"\nsecret = \"KEY\"\nidle = \"5s\"\n",
+		"satelle.toml":         settings("trial", "items = 1\nwork_grace = \"0s\"") + "[secrets.KEY]\ncommand = \"key\"\n[pool]\ncommand = \"pool\"\nsecret = \"KEY\"\nidle = \"2s\"\n",
 		"workflows/small.toml": "name = \"small\"\nstart = \"first\"\n[steps.first]\ncommand = \"add\"\nwrites = [\"**\"]\ngates = [\"neat\"]\npass = \"last\"\n[steps.last]\nend = true\n",
 		"workflows/roles.toml": "[can_run.roles]\norchestrator = []\nbuilder = [\"small\"]\n",
 		"scripts/key":          "#!/bin/sh\necho a-key-of-4911\n",
@@ -37,15 +37,19 @@ func TestAStoryGetsAMachineOfThePoolThatIsStoppedAfterIt(t *testing.T) {
 	builder := w.container("builder", key, "SATELLE_CAN_RUN=builder")
 	w.await("the machine is listed", func() bool { return strings.Contains(builder.ok("status"), "this machine: stands by") })
 	cloudtest.Exec(t, w.db.Owner, "UPDATE cloud.credentials SET machine = 'builder-1' WHERE id = "+strings.TrimPrefix(builder.shownAs(), "machine-"))
+	w.await("the container that leads knows the machine by its name", func() bool { return strings.Contains(leads.ok("status"), "builder-1") })
 	did := []string{"first on " + builder.worker(), "first neat on " + builder.worker()}
 	writeFile(t, filepath.Join(w.stage, "hired"), "")
 	w.await("the story ends", func() bool { return leads.ended(id) })
 	if got := leads.doers(id); !slices.Equal(got, did) {
 		t.Errorf("these were started: %q, and not %q", got, did)
 	}
+	spare := regexp.MustCompile(`\n +builder +0 waiting .* +0 wanted `)
+	w.await("status says that no machine is wanted any more", func() bool { return spare.MatchString(leads.ok("status")) })
+	w.await("the machine is asked to stop", func() bool { return strings.Contains(leads.ok("log"), "pool.called stop builder-1") })
 	w.await("the machine is stopped", func() bool { return strings.Contains(leads.ok("log"), "builder-1 is off") })
 	log := leads.ok("log")
-	for _, want := range []string{`pool\.answered start builder passed.*1 item waits for a machine that can run builder; the answer: builder-1 is on`, `pool\.answered stop builder-1 passed.*it had no work for 5s; the answer: builder-1 is off`} {
+	for _, want := range []string{`pool\.answered start builder passed.*1 item waits for a machine that can run builder; the answer: builder-1 is on`, `pool\.answered stop builder-1 passed.*it had no work for 2s; the answer: builder-1 is off`} {
 		if !regexp.MustCompile(want).MatchString(log) {
 			t.Errorf("the log does not say %q:\n%s", want, log)
 		}
