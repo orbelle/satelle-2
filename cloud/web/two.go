@@ -456,11 +456,17 @@ func (t *toolbox) view(o *old, part, factory string, q asked) pages.View {
 }
 
 func (t *toolbox) answers(ctx context.Context, readings []pages.Reading, q asked, wait time.Duration) ([]pages.ReadAnswer, error) {
-	read := func(ctx context.Context) []pages.ReadAnswer {
-		return t.pages.Read(ctx, readings, q.Detailed, func(part string, err error) error { return t.told(ctx, part, err) })
+	_, services := q.Parts["services"]
+	read := func(ctx context.Context) (all []pages.ReadAnswer, err error) {
+		if services && slices.ContainsFunc(readings, func(r pages.Reading) bool { return sessionOf(ctx).In(r.Factory).May(engine.RightSee) }) {
+			if ctx, err = t.withHub(ctx); err != nil {
+				return nil, err
+			}
+		}
+		return t.pages.Read(ctx, readings, q.Detailed, func(part string, err error) error { return t.told(ctx, part, err) }), nil
 	}
 	if wait == 0 {
-		return read(ctx), nil
+		return read(ctx)
 	}
 	client := sessionOf(ctx)
 	if err := t.holding.begin(client.client.ID); err != nil {
@@ -481,7 +487,10 @@ func (t *toolbox) answers(ctx context.Context, readings []pages.Reading, q asked
 	mine, _ := ctx.Value(turnKey{}).(*place)
 	for {
 		seen, _ := t.pages.Looks(ctx, names)
-		all := read(ctx)
+		all, err := read(ctx)
+		if err != nil {
+			return nil, err
+		}
 		changed, turn := false, time.Time{}
 		for i, a := range all {
 			if a.Err != nil || readings[i].After != nil && a.Changed {

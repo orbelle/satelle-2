@@ -1,6 +1,7 @@
 package web_test
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -140,6 +141,47 @@ func TestPagesAreAnsweredWhileAIClientsWaitForAHubThatHangs(t *testing.T) {
 		if got := (<-call); got.fault {
 			t.Errorf("a call that waited for the hub is answered %s", got.text)
 		}
+	}
+}
+
+func TestAReadThatGetsNoTurnAfterItAskedTheHubEndsAsBusy(t *testing.T) {
+	t.Parallel()
+	s := cloudtest.New(t)
+	came, answers := make(chan struct{}, 1), make(chan struct{})
+	hub := aHub(t, func(w http.ResponseWriter, r *http.Request) {
+		came <- struct{}{}
+		select {
+		case <-answers:
+			saysHealth(w, cloud.HubName)
+		case <-r.Context().Done():
+		}
+	})
+	c := counterAt(t, s, s.StartServer(cloudtest.Ann, hub).URL, s.StartHub().URL).caller()
+	ctx, leave := context.WithCancel(t.Context())
+	defer leave()
+	refused := make(chan int, 100)
+	call := c.waits(object{"factories": []string{"north"}, "parts": object{"services": object{}, "overview": object{}}})
+	<-came
+	for range cap(refused) {
+		body, _ := io.Pipe()
+		r, err := http.NewRequestWithContext(ctx, http.MethodPost, c.server+"/oauth/register", body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.ContentLength = 1 << 20
+		go func() {
+			if answer, err := http.DefaultClient.Do(r); err == nil {
+				answer.Body.Close()
+				refused <- answer.StatusCode
+			}
+		}()
+	}
+	if status := <-refused; status != http.StatusServiceUnavailable {
+		t.Fatalf("a request beyond all turns is answered %d", status)
+	}
+	close(answers)
+	if got := <-call; !got.fault || got.text != "The server is busy. Ask again in a few seconds." {
+		t.Errorf("a read without a turn is answered %s", got.text)
 	}
 }
 

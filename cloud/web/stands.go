@@ -20,6 +20,8 @@ const (
 	healthRead = 64 << 10
 )
 
+type hubKey struct{}
+
 var toHub = http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
 func (w *web) services(out http.ResponseWriter, r *http.Request) error {
@@ -62,22 +64,37 @@ func (w *web) stands(ctx context.Context, s session, factory string) (a cloud.Se
 	if a, err = w.store.Services(ctx, in); err != nil {
 		return a, err
 	}
+	a.Hub = w.hubStands(ctx)
+	return a, nil
+}
+
+func (w *web) hubStands(ctx context.Context) (said cloud.HubStands) {
+	if said, ok := ctx.Value(hubKey{}).(cloud.HubStands); ok {
+		return said
+	}
 	if w.Hub == w.Base {
-		a.Hub.Own = true
-		return a, nil
+		return cloud.HubStands{Own: true}
+	}
+	took, answers := w.hubTook(ctx)
+	if said.Answers = &answers; answers {
+		said.MS = &took
+	}
+	return said
+}
+
+func (w *web) withHub(ctx context.Context) (context.Context, error) {
+	if w.Hub == w.Base {
+		return ctx, nil
 	}
 	mine, _ := ctx.Value(turnKey{}).(*place)
 	if mine != nil {
 		mine.leave(false)
 	}
-	took, answers := w.hubTook(ctx)
-	if a.Hub.Answers = &answers; answers {
-		a.Hub.MS = &took
-	}
+	said := w.hubStands(ctx)
 	if mine != nil && !mine.take(ctx) {
-		return a, cloud.Refuse(http.StatusServiceUnavailable, "The server is busy. Ask again in a few seconds.")
+		return ctx, cloud.Refuse(http.StatusServiceUnavailable, "The server is busy. Ask again in a few seconds.")
 	}
-	return a, nil
+	return context.WithValue(ctx, hubKey{}, said), nil
 }
 
 func (w *web) hubTook(ctx context.Context) (ms float64, answers bool) {
