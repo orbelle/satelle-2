@@ -1,6 +1,7 @@
 package host
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"maps"
@@ -28,10 +29,16 @@ func filesOf(t *testing.T, home string) map[string]string {
 	t.Helper()
 	found := map[string]string{}
 	must(t, filepath.WalkDir(home, func(path string, d fs.DirEntry, err error) error {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
 		if err != nil || d.IsDir() || d.Name() == ".leaves" {
 			return err
 		}
 		data, err := os.ReadFile(path)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
 		found[strings.TrimPrefix(path, home+"/")] = string(data)
 		return err
 	}))
@@ -61,7 +68,13 @@ func (w *trial) recordsLeft() (all []*left) {
 	entries, err := os.ReadDir(filepath.Dir(w.leftFile("")))
 	must(w.t, err)
 	for _, e := range entries {
+		if filepath.Ext(e.Name()) != leftEnd {
+			continue
+		}
 		l, err := readLeft(filepath.Join(filepath.Dir(w.leftFile("")), e.Name()))
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
 		must(w.t, err)
 		all = append(all, l)
 	}
