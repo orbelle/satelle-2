@@ -443,7 +443,7 @@ func TestAnAgentIsAskedAtOnceWhenItsProgramWasInstalled(t *testing.T) {
 	m := s.lone(agentWork(), begun{})
 	m.remote("")
 	m.serve()
-	m.lacking("agent coder: ")
+	m.until("the agent fails", func() bool { return m.able.misses(agentOf("coder")) })
 	m.put(map[string]string{toolsFile: listAt("claude", "7.2", from+"claude", summed(program))})
 	m.raise("sto_1")
 	m.until("the agent fails under the new list", func() bool {
