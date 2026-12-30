@@ -1118,7 +1118,9 @@ func (f *folder) fold(e ledger.Event) error {
 				f.state.Ran[v.seq] = []Working{{v.Who(), v.Where(), at, v.seq, v.NoPlace}}
 				it.taken(v.Overdue)
 			}
-			it.Place = cmp.Or(v.Worker, it.Place)
+			if !v.NoPlace {
+				it.Place = cmp.Or(v.Worker, it.Place)
+			}
 			beside := v.Look != nil || v.Gate == ReviewGate
 			if beside {
 				it.Place = ""
@@ -1555,7 +1557,7 @@ func (f *folder) finished(it *Item, e ledger.Event, at time.Time, v Result) {
 	if v.Gate == "" {
 		it.Sessions = include(it.Sessions, v.Session)
 	}
-	if v.From != "" && !open.Asked {
+	if v.From != "" && !open.Asked && !open.NoPlace {
 		it.Place = open.place
 	}
 	if open.Kind == KindAsk && v.Verdict == Passed && !open.Asked {

@@ -1156,6 +1156,13 @@ func (f *Factory) roomAt(ctx context.Context, h cloud.Host, o offer, a engine.Ac
 		return crowdedOr(f.room(ctx, a))
 	}
 	why, full := f.crowded(ctx, a, held, f.held()[h.Worker()], "it", o.Items)
+	if why == "" && a.NoPlace {
+		c, err := f.Config(ctx)
+		if err != nil {
+			return err.Error(), perhaps
+		}
+		why = lean(a, limitsOf(f.typeAt(f.inForce(c), h)), o.Load)
+	}
 	if o.Full != "" && !placesIn(held)[placeFor(a, held[a.Item])] && !a.NoPlace && (why == "" || full) {
 		return o.Full, crowded
 	}

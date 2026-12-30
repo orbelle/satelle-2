@@ -218,12 +218,16 @@ func (it *Item) usesPlace() bool {
 	return false
 }
 
-func (v view) needsNoPlace() bool {
-	if !v.step.NoPlace || v.it.Place != "" {
+func (it *Item) needsNoPlace(due []Action) bool {
+	if it.Place != "" || slices.ContainsFunc(due, Action.advances) {
 		return false
 	}
-	needsNone := func(a Action) bool { return a.NoPlace }
-	return needsNone(v.it.Open[""].Action) || slices.ContainsFunc(v.item(v.it), needsNone)
+	for _, open := range it.Open {
+		if open.NoPlace {
+			return true
+		}
+	}
+	return slices.ContainsFunc(due, func(a Action) bool { return a.NoPlace })
 }
 
 func (a Applied) Flow(state State, now time.Time) (f Flow) {
@@ -232,12 +236,15 @@ func (a Applied) Flow(state State, now time.Time) (f Flow) {
 		it := state.Items[id]
 		v := d.view(it)
 		switch {
-		case v.needsNoPlace():
-		case it.AtWork():
+		case it.usesPlace():
 			f.Runs++
 		case !v.left():
 		default:
-			if len(it.Waiting) == 0 && slices.ContainsFunc(d.item(it), Action.advances) {
+			due := d.item(it)
+			if it.needsNoPlace(due) {
+				continue
+			}
+			if len(it.Waiting) == 0 && slices.ContainsFunc(due, Action.advances) {
 				f.Parked++
 			}
 			if !it.IsTask() && it.Place == "" && it.Task == "" && it.Stay == "" && it.Paused == nil && it.Call == nil && !v.step.Park {
@@ -280,7 +287,7 @@ func (f *folder) left(e ledger.Event) error {
 }
 
 func (f *folder) goesAt(it *Item, operation string) {
-	if it.Place != "" && !it.usesPlace() && (slices.Contains([]string{OpLapsed, OpWaited, OpLeft}, operation) || !f.goesOn(it)) {
+	if it.Place != "" && !it.usesPlace() && (it.AtWork() || slices.Contains([]string{OpLapsed, OpWaited, OpLeft}, operation) || !f.goesOn(it)) {
 		it.Place = ""
 	}
 	if it.Place == "" {

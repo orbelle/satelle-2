@@ -24,7 +24,9 @@ func workOf(id, workflow string) map[string]engine.Action {
 	step := engine.Action{Item: id, Workflow: workflow, Step: "first", Kind: engine.KindCommand}
 	gate, check := step, step
 	gate.Gate, check.Gate, check.Kind = "seen", "asked", engine.KindCheck
-	return map[string]engine.Action{"a step": step, "a gate": gate, "a look for an answer": check}
+	lightStep, lightGate := step, gate
+	lightStep.NoPlace, lightGate.NoPlace = true, true
+	return map[string]engine.Action{"a step": step, "a gate": gate, "a look for an answer": check, "a step without a place": lightStep, "a gate without a place": lightGate}
 }
 
 func TestAMachineGetsTheWorkOfTheWorkflowsOfItsRoles(t *testing.T) {

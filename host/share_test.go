@@ -1346,6 +1346,9 @@ func TestAMachineThatTakesNothingNewIsGivenNoStepAndNoGate(t *testing.T) {
 		"a command":                         step(engine.Action{Kind: engine.KindCommand, Command: "small"}),
 		"an agent":                          step(engine.Action{Kind: engine.KindAgent, Agent: "writer"}),
 		"a command without a place":         step(engine.Action{Kind: engine.KindCommand, Command: "small", NoPlace: true}),
+		"an agent without a place":          step(engine.Action{Kind: engine.KindAgent, Agent: "writer", NoPlace: true}),
+		"a light gate with a command":       step(engine.Action{Kind: engine.KindCommand, Command: "small", Gate: "seen", NoPlace: true}),
+		"a light gate with a review":        step(engine.Action{Kind: engine.KindCold, Agent: "writer", Gate: "seen", NoPlace: true}),
 		"a gate with a command":             step(engine.Action{Kind: engine.KindCommand, Command: "small", Gate: "seen"}),
 		"a gate with a review":              step(engine.Action{Kind: engine.KindCold, Agent: "writer", Gate: "seen"}),
 		"a gate that asks":                  step(engine.Action{Kind: engine.KindAsk, Command: "small", Gate: "seen"}),
@@ -1939,7 +1942,7 @@ func TestWhatAppliesTheSubstrateRunsOnThePrime(t *testing.T) {
 
 func (w *trial) two(other offer) {
 	w.t.Helper()
-	other.Has = []string{repositoryOf("child"), remoteOf("child")}
+	other.Has = append([]string{repositoryOf("child"), remoteOf("child")}, other.Has...)
 	for _, need := range other.Has {
 		w.holdsAll(need)
 	}
@@ -2031,6 +2034,10 @@ func TestAMachineIsGivenWorkOnlyWithAllThatTheWorkNeeds(t *testing.T) {
 		offers(c.lacks, c.because, c.more...)
 		if who, why, _ := w.assign(t.Context(), c.a); who != "" || !strings.Contains(why, "m2: "+c.says+c.lacks+": "+c.because) {
 			t.Errorf("without %s, as %s, it goes to %q: %s", c.lacks, c.because, who, why)
+		}
+		c.a.NoPlace = true
+		if why, _ := w.unfit(t.Context(), hosts[1], c.a, "child", nil); why != c.says+c.lacks+": "+c.because {
+			t.Errorf("work that needs no place, without %s, as %s: %q", c.lacks, c.because, why)
 		}
 	}
 	offers(secretOf("TWO"), "it is not there")

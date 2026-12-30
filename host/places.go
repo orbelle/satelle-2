@@ -570,9 +570,17 @@ func (f *Factory) placeless(c Config, place string) string {
 	return s.Waits[f.Root][place]
 }
 
+func (f *Factory) holdsBack(ctx context.Context, a engine.Action) bool {
+	if f.runsQuick(ctx, a) != "" {
+		return true
+	}
+	c, err := f.Config(ctx)
+	return err == nil && lean(a, c.Machine.Limits, f.loaded()) != ""
+}
+
 func (f *Factory) getsPlace(ctx context.Context, a engine.Action) bool {
 	if a.NoPlace {
-		for f.runsQuick() != "" && ctx.Err() == nil {
+		for f.holdsBack(ctx, a) && ctx.Err() == nil {
 			wait(ctx, every)
 		}
 		return ctx.Err() == nil

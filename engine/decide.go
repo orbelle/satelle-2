@@ -347,7 +347,7 @@ func (v view) mixed() string {
 
 func (v view) overstays() bool {
 	open := v.it.Open[""]
-	return open.NoPlace && v.spent(v.step.placeless(), open.Started)
+	return open.NoPlace && open.Kind == KindCommand && v.spent(v.step.placeless(), open.Started)
 }
 
 func (v view) expires() []Action {
@@ -439,7 +439,7 @@ func (v view) timed() bool {
 	}
 	timed := v.step.Limit != 0 || v.step.Queue != "" || v.step.NoPlace
 	for _, open := range v.it.Open {
-		timed = timed || v.set.Gates[open.Gate].Limit != 0
+		timed = timed || v.set.Gates[open.Gate].most() != 0
 	}
 	if len(v.it.Waiting) == 0 {
 		return timed
@@ -694,7 +694,7 @@ func (v view) stand(name string, yes Yes) Action {
 
 func (v view) ask(name string, part int, g Gate) Action {
 	a := v.base(KindCommand, "gate "+name+" has no result that stands for this revision")
-	a.Gate, a.Part, a.Secrets, a.Apart = name, part, g.Secrets, g.Apart
+	a.Gate, a.Part, a.Secrets, a.Apart, a.NoPlace = name, part, g.Secrets, g.Apart, g.NoPlace
 	switch {
 	case g.Review != "":
 		a.Kind = KindCold
@@ -728,8 +728,8 @@ func (v view) ask(name string, part int, g Gate) Action {
 
 func (v view) pending(name string, part int, g Gate, open Attempt) Action {
 	a := v.base(KindWait, fmt.Sprintf("%s is under way, attempt %d", WorkOf(name), open.Attempt))
-	if v.spent(g.Limit, open.Started) {
-		a = v.base(KindExpire, fmt.Sprintf("the limit of %s ran out", g.Limit))
+	if v.spent(g.most(), open.Started) {
+		a = v.base(KindExpire, fmt.Sprintf("the limit of %s ran out", g.most()))
 	} else if open.Asked {
 		a = v.base(KindCheck, "gate "+name+" has been asked and not answered")
 		a.seq = open.seq

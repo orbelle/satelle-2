@@ -39,7 +39,9 @@ func (f *Factory) occupy(a engine.Action) (free func()) {
 	}
 	count(a.Item, 1)
 	if a.NoPlace {
-		f.tally(f.quick, a.Item, 1)
+		f.mu.Lock()
+		f.quick[a.Item] = append(f.quick[a.Item], a)
+		f.mu.Unlock()
 	}
 	found, _ := f.turns.LoadOrStore(a.Item, &turn{})
 	t := found.(*turn)
@@ -57,7 +59,7 @@ func (f *Factory) occupy(a engine.Action) (free func()) {
 			t.work.RUnlock()
 		}
 		if a.NoPlace {
-			f.tally(f.quick, a.Item, -1)
+			f.quickEnds(a)
 		}
 		count(a.Item, -1)
 	}
@@ -187,16 +189,51 @@ func (f *Factory) tally(of map[string]int, id string, by int) {
 	}
 }
 
-func (f *Factory) runsQuick() string {
+func (f *Factory) quickEnds(a engine.Action) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	for id := range f.quick {
-		return alreadyQuick(id)
+	open := f.quick[a.Item]
+	i := slices.IndexFunc(open, func(o engine.Action) bool { return sameWork(o, a) })
+	if f.quick[a.Item] = slices.Delete(open, i, i+1); len(open) == 1 {
+		delete(f.quick, a.Item)
+	}
+}
+
+func inTurn(a, o engine.Action, agents map[string]Agent) bool {
+	if !a.NoPlace || !o.NoPlace || (a.Agent == "") != (o.Agent == "") {
+		return false
+	}
+	return agents[a.Agent].AtOnce == 0 && agents[o.Agent].AtOnce == 0
+}
+
+func waitsItsTurn(a engine.Action, open map[string][]engine.Action, agents map[string]Agent) string {
+	for _, id := range slices.Sorted(maps.Keys(open)) {
+		if slices.ContainsFunc(open[id], func(o engine.Action) bool { return inTurn(a, o, agents) }) {
+			return alreadyQuick(a, id)
+		}
 	}
 	return ""
 }
 
-func alreadyQuick(id string) string {
+func (f *Factory) runsQuick(ctx context.Context, a engine.Action) string {
+	agents, _ := f.agentsFor(ctx, a)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return waitsItsTurn(a, f.quick, agents)
+}
+
+func (f *Factory) agentsFor(ctx context.Context, a engine.Action) (map[string]Agent, error) {
+	if a.Agent == "" {
+		return nil, nil
+	}
+	source, _ := f.sourceOf(a.Item)
+	return f.agentsAt(ctx, source)
+}
+
+func alreadyQuick(a engine.Action, id string) string {
+	if a.Agent != "" {
+		return fmt.Sprintf("it already runs a session for %s, which needs no place, and does one of those at a time without at_once", id)
+	}
 	return fmt.Sprintf("it already runs %s, which needs no place, and does one of those at a time", id)
 }
 

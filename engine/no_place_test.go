@@ -1,18 +1,23 @@
 package engine
 
 import (
+	"cmp"
 	"context"
+	"maps"
 	"testing"
 	"time"
 )
 
-func withoutPlace(t *testing.T, change func(*Step)) *world {
+func withoutPlace(t *testing.T, change func(*Step), more ...map[string]Gate) *world {
 	t.Helper()
 	step := Step{Command: "it", NoPlace: true, Needs: []string{"ready"}, Gates: [][]string{{"look"}}, Pass: "last", Stuck: "held"}
 	change(&step)
 	flow := Workflow{Name: "small", Start: "first", Steps: map[string]Step{"first": {Command: "it", Pass: "second"}, "second": step, "last": {End: true}, "held": {Park: true}}}
-	return newWorld(t, &Set{Workflows: map[string]Workflow{"small": flow}, Rules: Rules{Default: "small"},
-		Gates: map[string]Gate{"ready": {Command: "it"}, "look": {Command: "it"}}})
+	gates := map[string]Gate{"ready": {Command: "it"}, "look": {Command: "it"}}
+	for _, m := range more {
+		maps.Copy(gates, m)
+	}
+	return newWorld(t, &Set{Workflows: map[string]Workflow{"small": flow}, Rules: Rules{Default: "small"}, Gates: gates})
 }
 
 func (w *world) beginsNext(id string) Action {
@@ -62,6 +67,51 @@ func TestAnItemHoldsNoPlaceAtAStepThatNeedsNone(t *testing.T) {
 	is("before the gate on the command", "", Flow{Parked: 1, Waiting: 1})
 	w.beginsNext("sto_1")
 	is("at the gate on the command", "host 1", Flow{Runs: 1})
+}
+
+func TestAnItemThatRunsOnlyLightWorkHoldsNoPlaceWhileAnotherGateIsDue(t *testing.T) {
+	t.Parallel()
+	is := func(w *world, when, place string, want Flow) {
+		t.Helper()
+		if it := w.item("sto_1"); it.Place != place {
+			t.Errorf("%s the place is %q and not %q", when, it.Place, place)
+		}
+		if applied, state := w.fold(); applied.Flow(state, w.now()) != want {
+			t.Errorf("%s the flow is %+v and not %+v", when, applied.Flow(state, w.now()), want)
+		}
+	}
+	w := withoutPlace(t, func(s *Step) { s.NoPlace, s.Needs, s.Gates = false, nil, [][]string{{"light", "look"}} },
+		map[string]Gate{"light": {Command: "it", NoPlace: true}})
+	w.atSecond("sto_1")
+	w.passed(w.beginsNextOf("sto_1", "", "host 1"))
+	is(w, "before the gates", "host 1", Flow{Parked: 1})
+	w.beginsNextOf("sto_1", "light", "host 1")
+	is(w, "at the light gate alone", "", Flow{Parked: 1, Waiting: 1})
+	look := w.beginsNextOf("sto_1", "look", "host 2")
+	is(w, "at both gates", "host 2", Flow{Runs: 1})
+	w.must(w.book.Lapse("sto_1", "host 1", "it stopped", satelle))
+	light := w.beginsNextOf("sto_1", "light", "host 3")
+	is(w, "when the light gate begins after the other", "host 2", Flow{Runs: 1})
+	w.passed(look)
+	is(w, "when only the light gate still runs", "", Flow{})
+	w.passed(light)
+
+	w = withoutPlace(t, func(s *Step) { s.Command, s.Agent, s.Needs = "", "coder", nil })
+	w.atSecond("sto_1")
+	w.must(w.book.Do(w.first(KindAgent, "sto_1"), satelle, "host 1"))
+	is(w, "at the work of an agent", "", Flow{})
+}
+
+func (w *world) beginsNextOf(id, gate, worker string) Action {
+	w.t.Helper()
+	for _, a := range w.due(KindCommand, id) {
+		if a.Gate == gate {
+			w.must(w.book.Do(a, satelle, worker))
+			return a
+		}
+	}
+	w.t.Fatalf("%s is not due for %s\n%s", WorkOf(gate), id, w.history(id))
+	return Action{}
 }
 
 func TestWorkWithoutAPlaceEndsAtItsTimeLimit(t *testing.T) {
@@ -121,4 +171,39 @@ func TestWorkWithoutAPlaceEndsAtItsTimeLimit(t *testing.T) {
 	ends(w, false, "after an hour without a prime")
 	w.pass(time.Minute)
 	ends(w, true, "after two minutes with a prime")
+
+	const hour = Duration(time.Hour)
+	for _, c := range []struct {
+		name string
+		step func(*Step)
+		gate Gate
+		kind Kind
+		at   Duration
+		why  string
+	}{
+		{"the command of a gate", nil, Gate{Command: "it", NoPlace: true}, KindCommand, briefly, "the limit of 2m0s ran out"},
+		{"the command of a gate with a limit", nil, Gate{Command: "it", NoPlace: true, Limit: 5 * briefly}, KindCommand, 5 * briefly, "the limit of 10m0s ran out"},
+		{"a review", nil, Gate{Review: "it", Agents: []string{"reader"}, NoPlace: true, Limit: hour}, KindCold, hour, "the limit of 1h0m0s ran out"},
+		{"the agent of a step", func(s *Step) { s.Command, s.Agent, s.Needs, s.Limit = "", "coder", nil, hour }, Gate{Command: "it"}, KindAgent, 0, ""},
+	} {
+		w := withoutPlace(t, func(s *Step) {
+			if s.NoPlace = c.step != nil; s.NoPlace {
+				c.step(s)
+			}
+		}, map[string]Gate{"ready": c.gate})
+		w.atSecond("sto_1")
+		w.must(w.book.Do(w.first(c.kind, "sto_1"), satelle, "host 1"))
+		w.pass(time.Duration(cmp.Or(c.at, hour)) - time.Second)
+		ends(w, false, c.name+" before its limit")
+		w.pass(time.Second)
+		if c.at == 0 {
+			if it := w.first(KindMove, "sto_1"); it.To != "held" {
+				t.Errorf("%s at its limit: %+v", c.name, it)
+			}
+			continue
+		}
+		if due := w.due(KindExpire, "sto_1"); len(due) != 1 || due[0].Reason != c.why {
+			t.Errorf("%s at its limit: %+v", c.name, due)
+		}
+	}
 }

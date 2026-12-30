@@ -658,7 +658,14 @@ func (s *session) places(ctx context.Context, works []Action) (changed bool, err
 }
 
 func (s *session) holds(id, worker string) bool {
-	return s.is(id, func(it *Item) bool { return it.held(worker) })
+	return s.is(id, func(it *Item) bool {
+		for _, open := range it.Open {
+			if worker != "" && open.Worker == worker && !open.NoPlace {
+				return true
+			}
+		}
+		return false
+	})
 }
 
 func (l *Loop) name(worker string) string {

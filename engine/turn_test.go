@@ -42,4 +42,11 @@ func TestWhatIsDueStaysTheSameUntilTheNextTurnAndNoLonger(t *testing.T) {
 	if due := w.due(KindExpire, "sto_1"); len(due) != 1 {
 		t.Errorf("at the turn the work does not end: %+v", due)
 	}
+
+	w = withoutPlace(t, func(s *Step) { s.NoPlace, s.Gates = false, nil }, map[string]Gate{"ready": {Command: "it", NoPlace: true}})
+	w.atSecond("sto_1")
+	w.beginsNext("sto_1")
+	if turn := w.steady(); !turn.Equal(w.now().Add(time.Duration(briefly))) {
+		t.Errorf("a gate that began at %s without a place turns at %s", w.now(), turn)
+	}
 }
