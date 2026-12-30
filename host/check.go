@@ -75,6 +75,12 @@ func (a *able) check(source string, now time.Time) *cloud.Check {
 			failed = failed || known && !p.Passed
 			p.Due = p.Due || !known
 		}
+		if !found.late.IsZero() {
+			p.Passed, p.Due = a.passed, !a.passed
+			if a.passed {
+				p.Why = "it did not answer in time while this machine was under load, and is asked once more: " + found.slow
+			}
+		}
 		waits = waits || p.Due
 		if p.At.After(c.At) {
 			c.At = p.At
@@ -140,7 +146,7 @@ func (a *able) answered() (ids []string) {
 	for _, id := range slices.Sorted(maps.Keys(a.asked)) {
 		if a.parts != nil && !slices.ContainsFunc(a.parts, func(need string) bool {
 			found, ok := a.found[need]
-			return !ok || found.at.Before(a.asked[id])
+			return !ok || !found.late.IsZero() || found.at.Before(a.asked[id])
 		}) {
 			ids = append(ids, id)
 		}
@@ -348,11 +354,7 @@ func (f *Factory) lookAtParts(ctx context.Context, l *learning, tools map[string
 	concealKeys(l.agents)
 	for _, name := range slices.Sorted(maps.Keys(l.agents)) {
 		since := f.able.asksSince(agentOf(name))
-		look(agentOf(name), agentGood, agentBad, func() error {
-			ctx, cancel := context.WithTimeout(ctx, trying)
-			defer cancel()
-			return f.answers(ctx, name, l.agents[name], c, since)
-		})
+		look(agentOf(name), agentGood, agentBad, func() error { return f.answers(ctx, name, l.agents[name], c, since) })
 	}
 	for _, name := range slices.Sorted(maps.Keys(c.Repositories)) {
 		r, begun := c.Repositories[name], f.begun.Repositories[name]

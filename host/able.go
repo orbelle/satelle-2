@@ -21,6 +21,7 @@ const (
 	looking    = 2 * time.Second
 	agentGood  = 6 * time.Hour
 	agentBad   = 15 * time.Minute
+	agentLate  = time.Minute
 	secretGood = 10 * time.Minute
 	accessGood = 10 * time.Minute
 	secretBad  = time.Minute
@@ -46,6 +47,8 @@ type finding struct {
 	fault string
 	none  bool
 	tool  bool
+	late  time.Time
+	slow  string
 }
 
 func (n finding) lacksSecret(need string) bool {
@@ -65,6 +68,7 @@ type able struct {
 	words  string
 	listed string
 	stuck  map[string]stuck
+	slow   map[string]time.Time
 
 	turn   sync.Mutex
 	parts  []string
@@ -222,10 +226,23 @@ func (a *able) rests(idle bool) bool {
 func (a *able) asksSince(need string) time.Time {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if _, found := a.found[need]; found || a.since.After(a.from) {
+	was, found := a.found[need]
+	switch {
+	case !was.late.IsZero() && was.late.After(a.since):
+		return was.late
+	case !was.late.IsZero():
+		return a.since
+	case found || a.since.After(a.from):
 		return time.Now()
 	}
 	return a.from
+}
+
+func (a *able) awaits(name string, since time.Time) {
+	if a.slow == nil {
+		a.slow = map[string]time.Time{}
+	}
+	a.slow[name] = since
 }
 
 func (a *able) askedAt() time.Time {
@@ -293,7 +310,12 @@ func (a *able) learn(need string, good, bad time.Duration, look func() error) {
 	}
 	ended := time.Now()
 	now := finding{at: began, again: ended.Add(good / 2), until: ended.Add(good)}
-	if err != nil {
+	var late slowly
+	switch {
+	case errors.As(err, &late):
+		now.late, now.slow = late.at, veil(late.why)
+		now.again, now.until = late.at.Add(agentLate), late.at.Add(agentLate)
+	case err != nil:
 		now.again, now.until = ended.Add(bad), ended.Add(bad)
 		now.fault, now.none = veil(err.Error()), errors.As(err, new(noRemote))
 		now.tool = lacksOnlyTool(err)

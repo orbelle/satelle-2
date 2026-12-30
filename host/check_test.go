@@ -566,3 +566,221 @@ func TestTheOfferHoldsTheLastCheck(t *testing.T) {
 		t.Errorf("after it passed the server is told %+v", c)
 	}
 }
+
+const (
+	slowLogin = "could not hand over the login: the update_daemon_auth request to Grok's background service timed out after 30s"
+	slowModel = "slow-at-times"
+)
+
+func slowAtTimes(t *testing.T, free int) *trial {
+	t.Helper()
+	proc(t)
+	w := newSmall(t)
+	w.put(map[string]string{"workflows/small.toml": works, "skills/do.md": "Do it.\n",
+		agentsFile: strings.Replace(coder, "\"coder\"", "\""+slowModel+"\"", 1) + "check = \"1h\"\n"})
+	must(t, w.Book.Create("sto_1", engine.Created{Title: "one", Repository: "child"}, ann))
+	w.hasFree(free)
+	return w
+}
+
+func (w *trial) hasFree(percent int) {
+	w.t.Helper()
+	write(w.t, filepath.Join(procDir, "meminfo"), fmt.Sprintf("MemTotal: 100 kB\nMemAvailable: %d kB\n", percent))
+	now := time.Now()
+	w.recall(now)
+	must(w.t, w.measure(w.t.Context(), now))
+}
+
+func (w *trial) later(name string, by time.Duration) {
+	w.t.Helper()
+	kept, err := w.results()
+	must(w.t, err)
+	n := kept[name]
+	n.Checked = n.Checked.Add(-by)
+	kept[name] = n
+	data, err := json.Marshal(kept)
+	must(w.t, err)
+	must(w.t, writeFile(w.runtime(checksFile), string(data)))
+	w.able.mu.Lock()
+	defer w.able.mu.Unlock()
+	if at, ok := w.able.slow[name]; ok {
+		w.able.slow[name] = at.Add(-by)
+	}
+	found := w.able.found[agentOf(name)]
+	found.at, found.again, found.until = found.at.Add(-by), found.again.Add(-by), found.until.Add(-by)
+	if !found.late.IsZero() {
+		found.late = found.late.Add(-by)
+	}
+	w.able.found[agentOf(name)] = found
+}
+
+func answersWell(t *testing.T) {
+	t.Helper()
+	must(t, os.Remove(filepath.Join(os.Getenv("STAGE"), "as", slowModel)))
+}
+
+func TestAnAgentThatDoesNotAnswerInTimeUnderLoadIsAskedOnceMoreBeforeItsPartFails(t *testing.T) {
+	step := engine.Action{Item: "sto_1", Workflow: "small", Step: "first", Kind: engine.KindAgent, Agent: "coder", Writes: []string{"**"}}
+	began := time.Now().Add(-24 * time.Hour)
+	const again = "the request timed out again"
+	for asker, by := range map[string]struct {
+		asks func(*trial)
+		next time.Duration
+	}{
+		"the machine check":   {func(w *trial) { must(w.t, w.learn(w.t.Context())) }, 15 * time.Minute},
+		"the check of agents": {func(w *trial) { w.round(began) }, time.Hour},
+	} {
+		for name, c := range map[string]struct {
+			answers bool
+			free    int
+		}{
+			"it answers then":                           {true, 6},
+			"it does not answer then":                   {false, 6},
+			"it does not answer then, without the load": {false, 50},
+		} {
+			t.Run(asker+" asks, and "+name, func(t *testing.T) {
+				w := slowAtTimes(t, 6)
+				asked := func(when string, want bool) {
+					t.Helper()
+					before := w.keptOf("coder").Checked
+					by.asks(w)
+					if is := !w.keptOf("coder").Checked.Equal(before); is != want {
+						t.Fatalf("that it is asked %s is %t", when, is)
+					}
+				}
+				goesOn := func(when string) {
+					t.Helper()
+					now := w.checkNow()
+					if p := partOf(t, now, "agent coder"); now.State != cloud.CheckPassed || !p.Passed || !strings.Contains(p.Why, "is asked once more") || !strings.Contains(p.Why, slowLogin) {
+						t.Errorf("%s its check is %+v", when, now)
+					}
+					w.goes(when+" the work", step, w.me(), "")
+				}
+				must(t, w.learn(t.Context()))
+				if now := w.checkNow(); now.State != cloud.CheckPassed {
+					t.Fatalf("while its agent answers its check is %+v", now)
+				}
+				runsAs(t, slowModel, fails(slowLogin))
+				w.later("coder", 7*time.Hour)
+				asked("once its answer is old", true)
+				slow := w.keptOf("coder").Checked
+				must(t, w.learn(t.Context()))
+				if !w.keptOf("coder").Checked.Equal(slow) {
+					t.Fatal("it is asked twice at once")
+				}
+				goesOn("after the slow answer")
+				w.later("coder", 30*time.Second)
+				asked("after half a minute", false)
+				w.later("coder", 30*time.Second)
+				goesOn("while the second answer is waited for")
+				if answersWell(t); !c.answers {
+					runsAs(t, slowModel, fails(again))
+				}
+				w.hasFree(c.free)
+				asked("after a minute", true)
+				second := w.keptOf("coder").Checked
+				must(t, w.learn(t.Context()))
+				if !w.keptOf("coder").Checked.Equal(second) {
+					t.Error("it is asked a third time")
+				}
+				now := w.checkNow()
+				p := partOf(t, now, "agent coder")
+				if c.answers {
+					if now.State != cloud.CheckPassed || !p.Passed || p.Why != "" {
+						t.Errorf("once it answered its check is %+v", now)
+					}
+					return
+				}
+				if now.State != cloud.CheckFailed || p.Passed || !strings.Contains(p.Why, again) {
+					t.Errorf("once it did not answer again its check is %+v", now)
+				}
+				w.goes("once it did not answer again the work", step, "", "its machine check has not passed: agent coder")
+				w.later("coder", by.next-time.Minute)
+				asked("before its next time", false)
+				w.later("coder", time.Minute)
+				asked("at its next time", true)
+			})
+		}
+	}
+	t.Run("a machine whose check had not passed", func(t *testing.T) {
+		w := slowAtTimes(t, 6)
+		runsAs(t, slowModel, fails(slowLogin))
+		must(t, os.MkdirAll(w.runtime(asksFolder), 0o700))
+		text, err := json.Marshal(ask{ID: "one", Host: w.role.this(), At: time.Now()})
+		must(t, err)
+		must(t, writeFile(w.runtime(asksFolder, "one.json"), string(text)))
+		waits := func(when string) {
+			t.Helper()
+			must(t, w.learn(t.Context()))
+			now := w.checkNow()
+			if p := partOf(t, now, "agent coder"); now.State != cloud.CheckRuns || p.Passed || p.Why != "" || len(now.Answered) != 0 {
+				t.Errorf("%s its check is %+v", when, now)
+			}
+			w.goes(when+" the work", step, "", "its machine check has not ended")
+		}
+		waits("after the slow answer")
+		w.later("coder", 30*time.Second)
+		waits("after half a minute")
+		answersWell(t)
+		w.later("coder", 30*time.Second)
+		must(t, w.learn(t.Context()))
+		if now := w.checkNow(); now.State != cloud.CheckPassed || !slices.Equal(now.Answered, []string{"one"}) {
+			t.Errorf("once it answered its check is %+v", now)
+		}
+		w.goes("once it answered the work", step, w.me(), "")
+	})
+	t.Run("another program takes over before the second answer", func(t *testing.T) {
+		w := slowAtTimes(t, 6)
+		runsAs(t, slowModel, fails(slowLogin))
+		must(t, w.learn(t.Context()))
+		var kept, taken handover
+		var lent loans
+		defer lent.close()
+		must(t, w.fill(&kept, &lent))
+		text, err := json.Marshal(kept)
+		must(t, err)
+		must(t, json.Unmarshal(text, &taken))
+		w.able.found, w.able.slow, w.able.parts = map[string]finding{}, nil, nil
+		w.takeKnown(t.Context(), &taken, func(what string) { t.Error(what) })
+		if now := w.checkNow(); now.State != cloud.CheckRuns {
+			t.Errorf("before the second answer its check is %+v", now)
+		}
+		w.later("coder", time.Minute)
+		must(t, w.learn(t.Context()))
+		if now := w.checkNow(); now.State != cloud.CheckFailed || !strings.Contains(partOf(t, now, "agent coder").Why, slowLogin) {
+			t.Errorf("after the second answer its check is %+v", now)
+		}
+	})
+}
+
+func TestAnAgentFailsAtOnceWhenItWasNotSlowOrTheMachineWasNotUnderLoad(t *testing.T) {
+	for name, c := range map[string]struct {
+		says  string
+		free  []int
+		fails bool
+	}{
+		"it is slow under load":                  {slowLogin, []int{50, 6}, false},
+		"it has another fault under load":        {"API Error: 500", []int{6}, true},
+		"it is slow without load":                {slowLogin, []int{50}, true},
+		"it is slow once the load has gone down": {slowLogin, []int{6, 50}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := slowAtTimes(t, 50)
+			must(t, w.learn(t.Context()))
+			runsAs(t, slowModel, fails(c.says))
+			at := time.Now().Add(-time.Hour)
+			w.recall(at)
+			for _, free := range c.free {
+				write(t, filepath.Join(procDir, "meminfo"), fmt.Sprintf("MemTotal: 100 kB\nMemAvailable: %d kB\n", free))
+				at = at.Add(measuring)
+				must(t, w.measure(t.Context(), at))
+			}
+			w.later("coder", 7*time.Hour)
+			must(t, w.learn(t.Context()))
+			now := w.checkNow()
+			if p := partOf(t, now, "agent coder"); (now.State == cloud.CheckFailed) != c.fails || p.Passed == c.fails || !strings.Contains(p.Why, c.says) {
+				t.Errorf("its check is %+v", now)
+			}
+		})
+	}
+}
