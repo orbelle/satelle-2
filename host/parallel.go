@@ -183,6 +183,9 @@ func (f *Factory) pacedBy(c Config, a engine.Action) (why string, short bool) {
 	if c.Parallel == nil || a.NoPlace {
 		return "", false
 	}
+	if of := f.machineOfTask(a.Item); of != "" && c.Parallel.Limit == 0 && f.takesNothing(f.inForce(c), f.hostOf(of, f.role.known())) {
+		return "", false
+	}
 	for _, items := range f.busy(c) {
 		if _, ok := items[a.Item]; ok {
 			return "", false
