@@ -29,6 +29,7 @@ const (
 
 const (
 	theHub    = "the hub"
+	setApart  = "agents kept from secrets"
 	ofTool    = "tool "
 	lacksFile = "lacks.json"
 )

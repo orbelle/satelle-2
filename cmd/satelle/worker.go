@@ -7,7 +7,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"syscall"
 
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/host"
@@ -98,7 +97,7 @@ func (c call) startWorker() error {
 	if c.ctx.Err() != nil {
 		return nil
 	}
-	return syscall.Exec(program, []string{program, "serve"}, os.Environ())
+	return host.Become(program, []string{program, "serve"}, os.Environ())
 }
 
 func (c call) starting(s host.Starting) error {

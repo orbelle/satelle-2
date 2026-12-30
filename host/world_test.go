@@ -104,6 +104,7 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	procDir = filepath.Join(home, "proc")
+	keepsApart = func() error { return nil }
 	config := filepath.Join(home, "gitconfig")
 	os.WriteFile(config, []byte("[user]\n\tname = Tester\n\temail = tester@example.com\n[init]\n\tdefaultBranch = main\n[gc]\n\tauto = 0\n"), 0o644)
 	os.Setenv("GIT_CONFIG_GLOBAL", config)
