@@ -18,6 +18,7 @@ const (
 	waits   = "Waiting for the server."
 	noReply = "The server does not answer."
 	unknown = noReply + " It is not known whether this was done."
+	refusal = "This page is not for you."
 
 	watched = `window.watch = again => {
 		const stop = window.stop.bind(window), frame = () => new Promise(requestAnimationFrame);
@@ -57,11 +58,15 @@ type mute struct {
 	came chan struct{}
 
 	mu     sync.Mutex
-	silent bool
+	silent chan struct{}
+	fault  int
 	asked  []string
+	each   []string
+
+	whileSilent []string
 }
 
-func (w *world) mute(width int) *mute {
+func (w *world) mute(width int, switches ...string) *mute {
 	w.t.Helper()
 	m := &mute{w: w, came: make(chan struct{}, 10)}
 	mux := http.NewServeMux()
@@ -72,15 +77,20 @@ func (w *world) mute(width int) *mute {
 		case <-r.Context().Done():
 		}
 	})
+	mux.HandleFunc("/release", func(http.ResponseWriter, *http.Request) {
+		m.whileSilent = m.every()
+		m.answers(true)
+	})
 	mux.HandleFunc("/f/", func(rw http.ResponseWriter, r *http.Request) {
 		clicked := r.Header.Get("Satelle-Refresh") == ""
 		m.mu.Lock()
 		if clicked {
 			m.asked = append(m.asked, r.Method+" "+r.URL.RequestURI())
 		}
-		silent := m.silent
+		m.each = append(m.each, r.Method+" "+r.URL.RequestURI())
+		silent, fault := m.silent, m.fault
 		m.mu.Unlock()
-		if !silent {
+		if silent == nil {
 			w.handler.ServeHTTP(rw, r)
 			return
 		}
@@ -88,11 +98,19 @@ func (w *world) mute(width int) *mute {
 			m.came <- struct{}{}
 		}
 		io.Copy(io.Discard, r.Body)
-		<-r.Context().Done()
+		select {
+		case <-r.Context().Done():
+		case <-silent:
+			if fault != 0 {
+				http.Error(rw, refusal, fault)
+				return
+			}
+			w.handler.ServeHTTP(rw, r)
+		}
 	})
 	ts := httptest.NewServer(mux)
 	w.t.Cleanup(ts.Close)
-	m.base, m.Chromium = ts.URL, browsertest.NewChromium(w.t)
+	m.base, m.Chromium = ts.URL, browsertest.NewChromium(w.t, switches...)
 	m.Before(clock)
 	m.Before(watched)
 	m.Look(width, 740, "light", "reduce")
@@ -111,7 +129,13 @@ func (m *mute) shows(path string) {
 func (m *mute) answers(on bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.silent = !on
+	if m.silent != nil {
+		close(m.silent)
+		m.silent = nil
+	}
+	if !on {
+		m.silent = make(chan struct{})
+	}
 }
 
 func (m *mute) requests() []string {
@@ -172,6 +196,12 @@ func TestALinkIsShownAsTakenAndCanBeTriedAgainWhileTheServerIsSilent(t *testing.
 			t.Errorf("%s: the page never stops waiting", what)
 		}
 		m.said(what, noReply+" Try again")
+		if what == "a link of the menu" {
+			stands := false
+			if m.Run("document.querySelector('#main h1').textContent === 'Actions' && Boolean("+bare+") && !document.querySelector('.item-title')", &stands); !stands {
+				t.Errorf("%s: once the page stopped waiting, the view that was clicked is not shown", what)
+			}
+		}
 		first := m.requests()
 		m.answers(true)
 		m.Click(".taken a")
@@ -205,7 +235,12 @@ func TestAFormIsSentOnceAndKeepsWhatWasTypedWhileTheServerIsSilent(t *testing.T)
 	m.Click(".reply textarea")
 	m.Type("it is for a poster")
 	const button = ".reply p button[type=submit]"
+	m.Run("window.were = [document.title, ...document.querySelectorAll('.entries > *')], true", nil)
 	over := m.silence(true, func() { m.Click(button) })
+	same := false
+	if m.Run("(now => now.length === were.length && now.every((e, i) => e === were[i]))([document.title, ...document.querySelectorAll('.entries > *')])", &same); !same {
+		t.Error("while the answer is awaited, the page is not the one with the form")
+	}
 	m.said("an answer", unknown+" See the page as it is now")
 	if sent := m.requests(); over == 0 || len(sent) != 1 || !strings.HasPrefix(sent[0], "POST ") {
 		t.Errorf("the clicks on the button sent %q before the page stopped waiting after %v seconds", sent, over)

@@ -8,7 +8,7 @@
 {{end}}<div class="mail">
 <nav class="views" aria-label="Views">{{range .Views}}{{with .Name}}<h2>{{.}}</h2>
 {{end}}<ul>
-{{range $place := .Places}}<li><a href="{{.Href}}"{{if .Active}} aria-current="page"{{end}}>{{.Label}}{{with .Counts}} <span class="count" role="img" aria-label="{{$place.Says}}">{{range $i, $count := .}}{{if $i}} / {{end}}<span{{with .Tone}} class="{{.}}"{{end}}>{{.Size}}</span>{{end}}</span>{{end}}{{with .Number}} <span class="count">{{.}}</span>{{end}}{{if .Awaits}} <span class="count bone" aria-hidden="true"></span>{{end}}</a></li>
+{{range $place := .Places}}<li{{with .Title}} data-title="{{.}}"{{end}}><a href="{{.Href}}"{{if .Active}} aria-current="page"{{end}}>{{.Label}}{{with .Counts}} <span class="count" role="img" aria-label="{{$place.Says}}">{{range $i, $count := .}}{{if $i}} / {{end}}<span{{with .Tone}} class="{{.}}"{{end}}>{{.Size}}</span>{{end}}</span>{{end}}{{with .Number}} <span class="count">{{.}}</span>{{end}}{{if .Awaits}} <span class="count bone" aria-hidden="true"></span>{{end}}</a></li>
 {{end}}</ul>{{end}}</nav>
 <div class="entries">{{template "renews" .}}{{template "behind" .}}{{end}}
 
