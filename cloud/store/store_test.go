@@ -66,14 +66,14 @@ func (s stage) ann(t *testing.T) (account int64, session string) {
 	t.Helper()
 	session, err := s.server.SignIn(t.Context(), cloudtest.Ann.Subject, cloudtest.Ann.Email)
 	must(t, err)
-	who, err := s.server.Session(t.Context(), session, "")
+	who, err := s.server.Session(t.Context(), session)
 	must(t, err)
 	return who.ID, session
 }
 
 func (s stage) access(t *testing.T, session string) store.Access {
 	t.Helper()
-	who, err := s.server.Session(t.Context(), session, "")
+	who, err := s.server.Session(t.Context(), session)
 	must(t, err)
 	return who.In("trial")
 }

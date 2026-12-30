@@ -67,7 +67,7 @@ func TestWhatAServiceAsksIsCountedApartFromWhatItAsksByTheClock(t *testing.T) {
 	session, err := server.SignIn(t.Context(), cloudtest.Ann.Subject, cloudtest.Ann.Email)
 	must(err)
 	cloudtest.Exec(t, d.Owner, "INSERT INTO cloud.factories (account, name) SELECT id, 'north' FROM cloud.accounts")
-	person, err := server.Session(t.Context(), session, "")
+	person, err := server.Session(t.Context(), session)
 	must(err)
 	hub, err := store.OpenHub(t.Context(), address, nil)
 	must(err)

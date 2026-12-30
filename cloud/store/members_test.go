@@ -50,7 +50,7 @@ func (d *desk) signedIn(name string) (store.Account, string) {
 	d.t.Helper()
 	session, err := d.server.SignIn(d.t.Context(), "sub-"+name, addressOf(name))
 	must(d.t, err)
-	who, err := d.server.Session(d.t.Context(), session, "")
+	who, err := d.server.Session(d.t.Context(), session)
 	must(d.t, err)
 	return who, session
 }
@@ -185,7 +185,7 @@ func TestAnInvitationIsGoodOnceForSevenDaysAndForItsAddress(t *testing.T) {
 	cy, session := d.signedIn("cy")
 	cloudtest.Exec(t, d.Owner, "UPDATE cloud.invitations SET expires = clock_timestamp() WHERE used IS NULL AND ended IS NULL")
 	no("it is too old", cy, late)
-	if _, err := d.server.Session(t.Context(), session, ""); !errors.Is(err, cloud.ErrNotFound) {
+	if _, err := d.server.Session(t.Context(), session); !errors.Is(err, cloud.ErrNotFound) {
 		t.Errorf("the sign-in of a guest outlives the invitation: %v", err)
 	}
 }
@@ -341,15 +341,15 @@ func TestAnotherOwnerSparesTheMembersOfAFactory(t *testing.T) {
 	must(t, d.server.SetRole(t.Context(), d.ann.ID, "trial", "ann", "admin"))
 	next := d.Open(t, cloudtest.Person{Subject: "sub-di", Email: "di@example.com", Principal: "di"}, silent)
 	defer next.Close()
-	if who, err := next.Session(t.Context(), bos, ""); err != nil || who.Principal != "bo" || !slices.Equal(who.In("trial").Rights, []string{"ask", "follow"}) {
+	if who, err := next.Session(t.Context(), bos); err != nil || who.Principal != "bo" || !slices.Equal(who.In("trial").Rights, []string{"ask", "follow"}) {
 		t.Errorf("the session of a member has %+v %v", who, err)
 	}
-	if who, err := next.Session(t.Context(), anns, ""); err != nil || who.Owner {
+	if who, err := next.Session(t.Context(), anns); err != nil || who.Owner {
 		t.Errorf("the earlier owner, who is a member, has %+v %v", who, err)
 	}
 	third := d.Open(t, cloudtest.Person{Subject: "sub-ed", Email: "ed@example.com", Principal: "ann"}, silent)
 	defer third.Close()
-	if _, err := third.Session(t.Context(), anns, ""); !errors.Is(err, cloud.ErrNotFound) {
+	if _, err := third.Session(t.Context(), anns); !errors.Is(err, cloud.ErrNotFound) {
 		t.Errorf("a session goes on in an account that went to another person: %v", err)
 	}
 }

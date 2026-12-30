@@ -246,7 +246,7 @@ func (s *source) Asked(ctx context.Context, factory string, q *query.Question, o
 	if err != nil {
 		return nil, err
 	}
-	person, err := s.held.server.Session(ctx, s.held.session, "")
+	person, err := s.held.server.Session(ctx, s.held.session)
 	if err != nil {
 		return nil, err
 	}

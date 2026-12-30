@@ -348,12 +348,12 @@ func TestAC5TheOwnerInTheSettingsIsSuperAdminWhateverTheDatabaseHolds(t *testing
 		}
 		session, err := s.server.SignIn(t.Context(), subject, email)
 		must(t, err)
-		if who, err := s.server.Session(t.Context(), session, ""); err != nil || who.ID != account || who.Principal != "ann" {
+		if who, err := s.server.Session(t.Context(), session); err != nil || who.ID != account || who.Principal != "ann" {
 			t.Errorf("AC5: %s: %+v %v", name, who, err)
 		}
 	}
 	again(cloudtest.Ann)
-	if _, err := s.server.Session(t.Context(), session, ""); err != nil {
+	if _, err := s.server.Session(t.Context(), session); err != nil {
 		t.Errorf("AC5: a restart ended the session of the owner: %v", err)
 	}
 	mayAs("a new subject", "sub-new")
@@ -382,7 +382,7 @@ func TestAC5TheOwnerInTheSettingsIsSuperAdminWhateverTheDatabaseHolds(t *testing
 	earlier := s.server
 	s.server = d.Open(t, bob, silent)
 	defer earlier.Close()
-	if _, err := s.server.Session(t.Context(), session, ""); err == nil {
+	if _, err := s.server.Session(t.Context(), session); err == nil {
 		t.Error("AC5: the session of the earlier owner goes on")
 	}
 	if _, err := hub.Who(t.Context(), token); err == nil {
@@ -396,7 +396,7 @@ func TestAC5TheOwnerInTheSettingsIsSuperAdminWhateverTheDatabaseHolds(t *testing
 	mayAs("the owner that the settings now name", bob.Subject)
 	late, err := earlier.SignIn(t.Context(), cloudtest.Ann.Subject, cloudtest.Ann.Email)
 	must(t, err)
-	if _, err := s.server.Session(t.Context(), late, ""); err == nil {
+	if _, err := s.server.Session(t.Context(), late); err == nil {
 		t.Error("AC5: a copy with the earlier settings signed the earlier owner in to the new one")
 	}
 	mayAs("the owner after that", bob.Subject)
@@ -405,7 +405,7 @@ func TestAC5TheOwnerInTheSettingsIsSuperAdminWhateverTheDatabaseHolds(t *testing
 	again(cloudtest.Ann)
 	session, err = s.server.SignIn(t.Context(), "sub-ann", cloudtest.Ann.Email)
 	must(t, err)
-	if who, err := s.server.Session(t.Context(), session, ""); err != nil || who.Principal != "ann" {
+	if who, err := s.server.Session(t.Context(), session); err != nil || who.Principal != "ann" {
 		t.Errorf("AC5: a row that was removed: %+v %v", who, err)
 	}
 }

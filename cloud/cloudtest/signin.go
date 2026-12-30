@@ -19,7 +19,7 @@ func AccountOf(t testing.TB, held *store.Server, who Person) store.Account {
 	t.Helper()
 	session, err := held.SignIn(t.Context(), who.Subject, who.Email)
 	must(t, err)
-	account, err := held.Session(t.Context(), session, "")
+	account, err := held.Session(t.Context(), session)
 	must(t, err)
 	return account
 }

@@ -172,13 +172,17 @@ func (a *Account) reach(all []reach) {
 	}
 }
 
-func (s *Server) Session(ctx context.Context, session, visits string) (Account, error) {
+func (s *Server) Session(ctx context.Context, session string) (Account, error) {
+	return s.Visits(ctx, session, "")
+}
+
+func (s *Server) Visits(ctx context.Context, session, factory string) (Account, error) {
 	var a Account
 	var all []reach
 	var cleared []clearedIn
 	args, seen := []any{hash(session), s.owner.Email}, ""
-	if visits != "" {
-		args, seen = append(args, visits), visiting
+	if factory != "" {
+		args, seen = append(args, factory), visiting
 	}
 	err := s.pool.QueryRow(ctx, seen+"SELECT a.id, "+called+", a.email, "+isOwner+", "+reaching("a.id", calledMaker)+", "+clears+` FROM cloud.sessions s JOIN cloud.accounts a ON a.id = s.account
 		WHERE s.hash = $1 AND s.expires > now() AND (`+isOwner+" OR "+isMember+" OR "+isGuest+")", args...).Scan(&a.ID, &a.Principal, &a.Email, &a.Owner, &all, &cleared)
