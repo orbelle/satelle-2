@@ -735,7 +735,7 @@ func (h *Pages) stamps(ctx context.Context) (stamps []store.Stamp, all []store.N
 func (h *Pages) countsNow(ctx context.Context, s store.Stamp) counted {
 	k, c := h.begin(ctx, Factory{ID: s.Factory, Name: s.Factory}), counted{Serving: s.Serving}
 	defer k.closes()
-	ready, err := h.lives(ctx, k)
+	ready, err := h.lives(ctx, k, false)
 	if c.Made = ready || err != nil; err != nil || !ready {
 		c.Fault = err != nil
 		return c

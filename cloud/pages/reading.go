@@ -54,7 +54,7 @@ func (h *Pages) reading(w http.ResponseWriter, r *http.Request, f Factory, facto
 	defer l.closes()
 	if p.Sees() {
 		var err error
-		if ready, err = h.lives(ctx, l); err != nil {
+		if ready, err = h.lives(ctx, l, false); err != nil {
 			return nil, "", err
 		}
 	}

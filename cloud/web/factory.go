@@ -57,8 +57,8 @@ func (o source) CatchUp(ctx context.Context, factory string) error {
 	return o.store.CatchUp(ctx, sessionOf(ctx).In(factory))
 }
 
-func (o source) Live(ctx context.Context, factory string) (*store.Live, error) {
-	return o.store.Live(ctx, sessionOf(ctx).In(factory))
+func (o source) Live(ctx context.Context, factory string, dated bool) (*store.Live, error) {
+	return o.store.Live(ctx, sessionOf(ctx).In(factory), dated)
 }
 
 func (source) Sent(l *store.Live, about ...string) ([]cloud.Act, error) { return l.Sent(about...) }

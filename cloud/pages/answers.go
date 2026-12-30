@@ -376,7 +376,7 @@ func (h *Pages) of(ctx context.Context, f Factory, do func(f Factory, k *kept) (
 func (h *Pages) on(ctx context.Context, f Factory, k *kept, do func(f Factory, k *kept) (Answer, error)) (Answer, error) {
 	defer k.closes()
 	if k.lively {
-		if _, err := h.lives(ctx, k); err != nil {
+		if _, err := h.lives(ctx, k, false); err != nil {
 			return Answer{}, err
 		}
 	}

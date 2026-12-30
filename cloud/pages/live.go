@@ -59,8 +59,8 @@ func (k *kept) opensLive(ctx context.Context) (*kept, error) {
 	return l, l.broke
 }
 
-func (h *Pages) lives(ctx context.Context, k *kept, named ...string) (ready bool, err error) {
-	o, err := h.source.Live(ctx, k.id)
+func (h *Pages) lives(ctx context.Context, k *kept, dated bool, named ...string) (ready bool, err error) {
+	o, err := h.source.Live(ctx, k.id, dated)
 	if err != nil || o == nil {
 		return false, err
 	}

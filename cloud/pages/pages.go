@@ -35,7 +35,7 @@ type Source interface {
 	Factories(ctx context.Context) ([]Factory, error)
 	State(ctx context.Context, factory, form string) (*store.State, error)
 	CatchUp(ctx context.Context, factory string) error
-	Live(ctx context.Context, factory string) (*store.Live, error)
+	Live(ctx context.Context, factory string, dated bool) (*store.Live, error)
 	Sent(l *store.Live, about ...string) ([]cloud.Act, error)
 	HostsIn(l *store.Live) ([]cloud.Host, error)
 	Stamps(ctx context.Context) ([]store.Stamp, error)
@@ -417,7 +417,7 @@ func (h *Pages) starts(r *http.Request, k *kept, template string) (seen Seen, un
 	}
 	if now || k.lively && !opens {
 		var ready bool
-		if ready, err = h.lives(ctx, k, actsOf(sentBy(r))...); err != nil {
+		if ready, err = h.lives(ctx, k, now, actsOf(sentBy(r))...); err != nil {
 			return seen, unseen, err
 		}
 		if late && ready {

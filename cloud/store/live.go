@@ -55,6 +55,8 @@ const (
 	liveAhead = `, (SELECT json_build_object('Sequence', sequence, 'At', coalesce(cloud.told(event)->>'At', '')) FROM cloud.events WHERE factory = $1 ORDER BY sequence DESC LIMIT 1),
 		(SELECT json_object_agg(name, state) FROM cloud.live_schedules WHERE factory = $1), (SELECT json_agg(json_build_object('Version', version, 'Event', event, 'Said', said)) FROM (` + liveSet + setsAhead + `) a (version, event, said))`
 
+	barePaths = "i.version || ' ' || i.flow = ANY($2) AND (SELECT version FROM cloud.live WHERE factory = $1) || ' ' || i.flow = ANY($2)"
+
 	readyLive = "coalesce(l.filled IS NOT NULL AND l.sequence - l.turned_to <= 500, false)"
 
 	putsLive = `INSERT INTO cloud.live AS l (factory, sequence, hash, at, version, places, placed, worked, crowd, state, written_by, stopped, fault, program, filled, turned, turned_to, named)
@@ -96,7 +98,8 @@ var (
 	headAsked = fmt.Sprintf(readsLive, ", filled IS NOT NULL AND named IS NOT DISTINCT FROM sequence, coalesce((SELECT sequence FROM cloud.events WHERE factory = $1 ORDER BY sequence DESC LIMIT 1), 0)")
 
 	inWhole  = fmt.Sprintf(liveItem, "i.state", "''", "false", "false")
-	inBare   = fmt.Sprintf(liveItem, "i.state", lastFor("i.id"), "false", "i.version || ' ' || i.flow = ANY($2) AND (SELECT version FROM cloud.live WHERE factory = $1) || ' ' || i.flow = ANY($2)")
+	inBare   = fmt.Sprintf(liveItem, "i.state", "''", "false", barePaths)
+	inDated  = fmt.Sprintf(liveItem, "i.state", lastFor("i.id"), "false", barePaths)
 	inNarrow = fmt.Sprintf(liveItem, narrowState, "''", liveSmall, "false")
 	inAhead  = fmt.Sprintf(liveItem, "CASE WHEN i.id = ANY($4) AND i.stands = ANY($6) AND ("+liveWithin+") IS NOT TRUE THEN '{}' ELSE "+narrowState+" END", "''", liveSmall, "false")
 
@@ -746,7 +749,7 @@ func (l *Live) Open() ([]engine.LiveItem, error) { return l.open, nil }
 
 func (l *Live) Schedules(string) (map[string]json.RawMessage, error) { return l.schedules, nil }
 
-func (s *Server) opensLive(ctx context.Context, tx pgx.Tx, factory int64) (*Live, error) {
+func (s *Server) opensLive(ctx context.Context, tx pgx.Tx, factory int64, dated bool) (*Live, error) {
 	l := &Live{Lasts: map[string]time.Time{}, liveRows: &liveRows{ctx: ctx, tx: tx, factory: factory, sets: &s.by.sets}, schedules: map[string]json.RawMessage{}, settled: map[string]ledger.Event{}, heard: map[string]bool{}}
 	all, held, sets, pathless := l.sets.known(factory)
 	var last lastEvent
@@ -754,7 +757,11 @@ func (s *Server) opensLive(ctx context.Context, tx pgx.Tx, factory int64) (*Live
 	b := &pgx.Batch{}
 	l.heads(b, headAhead, &l.LiveHead, &l.Filled, []any{&last, &l.schedules, &applied}, all, held)
 	var found []engine.LiveItem
-	l.asks(b, inBare+liveBegun, &found, nil, pathless)
+	items := inBare
+	if dated {
+		items = inDated
+	}
+	l.asks(b, items+liveBegun, &found, nil, pathless)
 	if err := l.sends(b); err != nil {
 		return l, err
 	}
@@ -787,22 +794,22 @@ func (s *Server) opensLive(ctx context.Context, tx pgx.Tx, factory int64) (*Live
 	return l, err
 }
 
-func (o *State) Live() (*Live, error) { return o.server.opensLive(o.ctx, o.tx, o.factory) }
+func (o *State) Live() (*Live, error) { return o.server.opensLive(o.ctx, o.tx, o.factory, false) }
 
-func (s *Server) Live(ctx context.Context, in Access) (*Live, error) {
+func (s *Server) Live(ctx context.Context, in Access, dated bool) (*Live, error) {
 	if in.id == 0 {
 		return nil, cloud.ErrNotFound
 	}
-	return s.LiveOf(ctx, in.id)
+	return s.LiveOf(ctx, in.id, dated)
 }
 
-func (s *Server) LiveOf(ctx context.Context, factory int64) (*Live, error) {
+func (s *Server) LiveOf(ctx context.Context, factory int64, dated bool) (*Live, error) {
 	for caught := false; ; caught = true {
 		tx, err := s.states.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 		if err != nil {
 			return nil, err
 		}
-		l, err := s.opensLive(ctx, tx, factory)
+		l, err := s.opensLive(ctx, tx, factory, dated)
 		late := err == nil && !caught && l.Filled && l.Turns != nil && l.Behind() && !halted(l.LiveHead, l.halter, s.by.program)
 		if err == nil && !late && l.Ready {
 			return l, nil

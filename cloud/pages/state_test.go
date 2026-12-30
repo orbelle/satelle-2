@@ -304,7 +304,7 @@ func (s *source) CatchUp(ctx context.Context, factory string) error {
 	return s.held.server.CatchUpOf(ctx, id)
 }
 
-func (s *source) Live(ctx context.Context, factory string) (*kept.Live, error) {
+func (s *source) Live(ctx context.Context, factory string, dated bool) (*kept.Live, error) {
 	s.mu.Lock()
 	s.states++
 	s.mu.Unlock()
@@ -318,7 +318,7 @@ func (s *source) Live(ctx context.Context, factory string) (*kept.Live, error) {
 	if err := s.fills(ctx, id); err != nil {
 		return nil, err
 	}
-	return s.held.server.LiveOf(ctx, id)
+	return s.held.server.LiveOf(ctx, id, dated)
 }
 
 func (s *source) fills(ctx context.Context, factory int64) (err error) {
