@@ -66,7 +66,7 @@ type ReadAnswer struct {
 }
 
 type viewAnswer struct {
-	Page string `json:"page"`
+	Page string `json:"page,omitempty"`
 	Data any    `json:"data"`
 }
 
@@ -349,6 +349,14 @@ func encoded(v any) (json.RawMessage, error) {
 }
 
 func still(data any) any {
+	if a, ok := data.(cloud.Services); ok {
+		a.Copies = slices.Clone(a.Copies)
+		for i := range a.Copies {
+			a.Copies[i].Heard, a.Copies[i].DatabaseMS = time.Time{}, nil
+		}
+		a.Hub.MS = nil
+		return a
+	}
 	a, ok := data.(MachinesAnswer)
 	if !ok {
 		return data

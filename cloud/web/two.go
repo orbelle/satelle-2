@@ -37,7 +37,7 @@ Parts with rows, each asked for as {"where":{FIELD:VALUE or [VALUES] or {"min","
 - events, the ledger, newest first: id at actor did item reason; step machine evidence
 - work, only with where on id: id text revision; base change files
 - messages, releases, machines
-Parts that are one view: overview {} with all that needs a person, also stories that stand still, and what runs and waits, story {"story":ID} with its text, gates, moves and asks, act {"act":ID}, form {}, find {"words":TEXT}, queues {}, load {}, text {"story":ID,"of":NAME,"from":BYTE} for the rest of a text that is named under more.
+Parts that are one view: overview {} with all that needs a person, also stories that stand still, and what runs and waits, story {"story":ID} with its text, gates, moves and asks, act {"act":ID}, form {}, find {"words":TEXT}, queues {}, load {}, services {} with how the server and the hub do, text {"story":ID,"of":NAME,"from":BYTE} for the rest of a text that is named under more.
 Ask help for all that a part or an act takes.`
 	doDoes = `Sends one act that changes a factory. Only on the word of the person. Its fields, ? marks one that may be left out:
 - raise: title text? category? tags? repository?
@@ -50,7 +50,7 @@ The number under for comes from read, part story, under asks, moves or change_fo
 )
 
 var views = []struct{ part, old string }{
-	{"overview", "overview"}, {"story", "story"}, {"text", "text"}, {"form", "form"}, {"act", "act"}, {"find", "stories"}, {"queues", "releases"}, {"load", "machines"},
+	{"overview", "overview"}, {"story", "story"}, {"text", "text"}, {"form", "form"}, {"act", "act"}, {"find", "stories"}, {"queues", "releases"}, {"load", "machines"}, {"services", "services"},
 }
 
 var keysOfPart = map[string]string{
@@ -151,9 +151,9 @@ func (t *toolbox) adds(name, does string, hints *mcp.ToolAnnotations, schema *js
 		}
 		a, err := do(ctx, args)
 		if err != nil {
-			return refusal(t.told(name, err)), nil
+			return refusal(t.told(ctx, name, err)), nil
 		}
-		return t.says(name, a), nil
+		return t.says(ctx, name, a), nil
 	})
 }
 
@@ -456,7 +456,9 @@ func (t *toolbox) view(o *old, part, factory string, q asked) pages.View {
 }
 
 func (t *toolbox) answers(ctx context.Context, readings []pages.Reading, q asked, wait time.Duration) ([]pages.ReadAnswer, error) {
-	read := func(ctx context.Context) []pages.ReadAnswer { return t.pages.Read(ctx, readings, q.Detailed, t.told) }
+	read := func(ctx context.Context) []pages.ReadAnswer {
+		return t.pages.Read(ctx, readings, q.Detailed, func(part string, err error) error { return t.told(ctx, part, err) })
+	}
 	if wait == 0 {
 		return read(ctx), nil
 	}

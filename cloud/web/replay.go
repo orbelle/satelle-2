@@ -57,6 +57,7 @@ func (w *web) replay(out http.ResponseWriter, r *http.Request, s session) error 
 		ctx := w.Report.Under(w.over, service.KindService, "replay")
 		if err := run(ctx, pages.Rests(ctx)); err != nil {
 			w.Log.Printf("the live rows of a factory were not written anew: %v", err)
+			service.Fail(ctx, err)
 		}
 	}()
 	http.Redirect(out, r, replayPath, http.StatusSeeOther)

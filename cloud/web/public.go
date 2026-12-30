@@ -115,6 +115,7 @@ func (w *web) public(path string) service.Do {
 		}
 		if !errors.Is(err, cloud.ErrNotFound) {
 			w.Log.Printf("%s is shown as to a visitor: %v", cloud.Own(path), err)
+			service.Fail(r.Context(), err)
 		}
 		return w.showPublic(out, r, path, nil)
 	}

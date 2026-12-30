@@ -771,6 +771,9 @@ func TestAC8EachCallIsCounted(t *testing.T) {
 	if said := s.Log.String(); !strings.Contains(said, "/mcp overview failed: ") {
 		t.Errorf("AC8: the log does not say why:\n%s", said)
 	}
+	if faults := s.Report.Faults(); !slices.Contains(faults, cloud.Errors{Route: "/mcp", Shows: "SQLSTATE 42P01", Count: 1}) {
+		t.Errorf("the failed call is not among the errors: %+v", faults)
+	}
 	cloudtest.Exec(t, s.Server, "ALTER TABLE cloud.gone RENAME TO events")
 	waited := 0
 	for asked := 0; waited == 0 && asked < 5000; asked++ {

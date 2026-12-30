@@ -117,6 +117,22 @@ func TestAClockOrAMeterIsNoChangeOfTheMachines(t *testing.T) {
 	if again, _ := w.asked(first.Last, false, "load", load); !again.Changed || again.Parts["load"] == nil {
 		t.Errorf("an agent that fails is no change: %+v", again)
 	}
+	took, later, answers := 1.5, 7.5, true
+	services := cloud.Services{Factory: "fac_1", Copies: []cloud.CopyStands{{Name: cloud.HubName, Heard: beaten, Database: true, Vitals: cloud.Vitals{Started: beaten, DatabaseMS: &took}}}, Hub: cloud.HubStands{Answers: &answers, MS: &took}}
+	stand := func(context.Context) (pages.Answer, error) { return pages.Answer{Data: services}, nil }
+	first, all = w.asked(nil, false, "services", stand)
+	if !first.Changed || !strings.Contains(string(all["copies"]), `"heard":"`) || !strings.Contains(string(all["copies"]), `"database_ms":1.5`) || !strings.Contains(string(all["hub"]), `"ms":1.5`) {
+		t.Fatalf("the services are %s", all)
+	}
+	services.Copies = []cloud.CopyStands{{Name: cloud.HubName, Heard: beaten.Add(time.Minute), Database: true, Vitals: cloud.Vitals{Started: beaten, DatabaseMS: &later}}}
+	services.Hub.MS = &later
+	if again, _ := w.asked(first.Last, false, "services", stand); again.Changed || !slices.Equal(again.Unchanged, []string{"services"}) {
+		t.Errorf("a later beat with other times is a change: %+v", again)
+	}
+	services.Copies[0].Silent = true
+	if again, _ := w.asked(first.Last, false, "services", stand); !again.Changed || again.Parts["services"] == nil {
+		t.Errorf("a copy that falls silent is no change: %+v", again)
+	}
 	failing := func(context.Context) (pages.Answer, error) { return pages.Answer{}, errors.New("no ink") }
 	if all := w.answers().Read(t.Context(), []pages.Reading{{Factory: "fac_1", Views: []pages.View{{Name: "load", Ask: failing}}}}, false, func(_ string, err error) error { return err }); all[0].Err == nil {
 		t.Errorf("a part that cannot be read is no fault: %+v", all)

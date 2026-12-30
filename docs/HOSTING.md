@@ -395,6 +395,43 @@ What stands behind it:
 - When `satelle-server` or the database does not answer, neither does the page, and the logs of the provider are the
   way. They also have the last words of a program that did not start or that crashed.
 
+### Ask by a call
+
+A program or an agent asks `satelle-server` the same without a page and without a token of the provider:
+
+```sh
+curl -sS -H "Authorization: Bearer $TOKEN" "https://satelle.example/v1/services?factory=NAME"
+```
+
+```json
+{"factory": "NAME",
+ "copies": [{"name": "satelle-hub", "version": "2.4.1", "commit": "4be1...", "machine": "148e...", "heard": "2026-12-30T09:17:21Z",
+   "silent": false, "database": true, "started": "2026-12-30T08:02:11Z", "database_ms": 1.8,
+   "errors": [{"route": "GET /v1/head", "shows": "SQLSTATE 57014", "count": 2}]}],
+ "hub": {"answers": true, "ms": 3.1},
+ "live_rows": {"events_behind": 3, "since": "2026-12-30T09:17:02Z"}}
+```
+
+| Field | What it says |
+|---|---|
+| `copies` | each copy of `satelle-server` and `satelle-hub` that was heard in the last 7 days |
+| `name`, `version`, `commit`, `machine` | what `/healthz` of the copy says. `machine` is there only at Fly |
+| `started`, `heard`, `silent` | since when it runs, when it was last heard, and whether that is a minute ago or more |
+| `database`, `database_ms` | whether its database answers, and how many milliseconds the last answer took |
+| `errors` | its errors since its start by kind, each with its number. A kind is the route or the task, and what the log at `/logz` shows of the error. A request that failed with nothing in the log is `status 503` or the like |
+| `hub` | whether `satelle-hub` answers `/healthz` at `SATELLE_SERVER_HUB_URL` now, and in how many milliseconds. One that takes longer than 3 seconds is given as `"answers": false`, and so is another program at that address. Where the server does the work of the hub, this is `"server_does_its_work": true` |
+| `live_rows` | by how many events the lists of the factory are behind its ledger, and the time in the first event that is missing |
+
+- **Who may ask:** a machine that is signed in, with its token; [a reader](RUN.md#let-a-check-read-the-pages) and
+  [a check](RUN.md#let-a-check-sign-in-with-a-key-pair), with the value of their cookie as `TOKEN` or with the cookie
+  itself; a person in the browser; and [an AI client](RUN.md#connect-an-ai-client) with the part `services` of `read`.
+  Each needs the right `see` in the factory. Without a sign-in the answer is `401`, and for a factory that the asker
+  may not see it is `404`.
+- The answer holds no secret, no address, no log line and no text of a story. The log lines stay on `/logz`.
+- A copy of a release that does not tell them has no `started`, `database_ms` and `errors`.
+- When `satelle-server` or its database does not answer, neither does this call. `/healthz` and the logs of the
+  provider remain.
+
 ## The public pages
 
 `satelle-server` shows `/`, `/install`, `/docs` and `/blog` to everybody, and `/about` leads
@@ -531,8 +568,9 @@ names the setting that is wrong.
 
 ## The two services
 
-Both services work on the same database, and neither calls the other. Each has connections to the
-database and [metrics](#the-network) of its own, so one goes on while the other is slow, restarts
+Both services work on the same database. `satelle-server` asks the hub for `/healthz` when somebody asks it
+[how the services do](#ask-by-a-call), and for nothing else, and the hub never calls the server. Each has connections to
+the database and [metrics](#the-network) of its own, so one goes on while the other is slow, restarts
 or is debugged. Run each on machines of its own.
 
 | | `satelle-server` | `satelle-hub` |
