@@ -123,7 +123,7 @@ func TestAPageOfTheListTakesAsManyStatementsHoweverManyStoriesThereAre(t *testin
 		}
 	}
 	t.Logf("%v", took)
-	const before = 8
+	const before = 7
 	w := laid(t, crowding)
 	w.crowds(0, 100)
 	w.create("sto_bare", engine.Created{Title: "Bare", Category: "single"})
