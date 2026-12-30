@@ -1,13 +1,16 @@
 package store_test
 
 import (
+	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
+	"github.com/orbelle/satelle/v2/cloud/store"
 )
 
 func (s stage) copies(t *testing.T) map[string]cloud.Copy {
@@ -31,9 +34,10 @@ func linesOf(start time.Time, from, to int) (lines []cloud.Line) {
 func TestTheNewestLinesOfEachCopyAreKeptAndNoneTwice(t *testing.T) {
 	t.Parallel()
 	s := open(t)
+	took := 1.5
 	tell := func(id string, lines []cloud.Line) {
 		t.Helper()
-		must(t, s.hub.Tell(t.Context(), cloud.Copy{Health: cloud.Health{Name: cloud.HubName, Version: "1.2.3", Database: true, Schema: 7}, ID: id, Figures: "figures of " + id, Lines: lines}))
+		must(t, s.hub.Tell(t.Context(), cloud.Copy{Vitals: cloud.Vitals{Started: lifeFrom, DatabaseMS: &took, Errors: []cloud.Errors{{Route: "tell", Shows: "status 500", Count: 2}}}, Health: cloud.Health{Name: cloud.HubName, Version: "1.2.3", Database: true, Schema: 7}, ID: id, Figures: "figures of " + id, Lines: lines}))
 	}
 	holds := func(id string, want []cloud.Line) {
 		t.Helper()
@@ -81,5 +85,54 @@ func TestACopyThatIsNotHeardForAMinuteIsSilentAndTheOthersAreNot(t *testing.T) {
 	}
 	if _, there := all["gone"]; there {
 		t.Error("a copy that was not heard for 8 days is still there")
+	}
+}
+
+func TestACopyOfTheReleaseBeforeIsGivenWithoutWhatItDoesNotTell(t *testing.T) {
+	t.Parallel()
+	s := open(t)
+	account, session := s.ann(t)
+	s.holds(t, s.hub, s.host(t, account), ledgerOf(t, 1, 0))
+	in := s.access(t, session)
+	given := func() map[string]cloud.CopyStands {
+		t.Helper()
+		a, err := s.server.Services(t.Context(), in)
+		must(t, err)
+		found := map[string]cloud.CopyStands{}
+		for _, c := range a.Copies {
+			found[c.Machine] = c
+		}
+		if len(found) != len(a.Copies) {
+			t.Errorf("a copy is given twice: %+v", a.Copies)
+		}
+		return found
+	}
+	const before = `INSERT INTO cloud.copies AS c (name, copy, heard, health, figures) VALUES ('satelle-hub', '%[1]s', clock_timestamp(), '{"name":"satelle-hub","version":"1.0.0","commit":"old","machine":"%[1]s","database":true,"schema":7}', '')
+		ON CONFLICT (name, copy) DO UPDATE SET heard = excluded.heard, health = excluded.health, figures = excluded.figures`
+	took := 1.5
+	now := cloud.Vitals{Started: lifeFrom, DatabaseMS: &took, Errors: []cloud.Errors{{Route: "GET /v1/head", Shows: "SQLSTATE 57014", Count: 3}}}
+	tells := func(id string) {
+		t.Helper()
+		must(t, s.hub.Tell(t.Context(), cloud.Copy{Health: cloud.Health{Name: cloud.HubName, Version: "2.0.0", Commit: "new", Machine: id, Database: true}, Vitals: now, ID: id}))
+	}
+	is := func(when string, c cloud.CopyStands, version, commit string, want cloud.Vitals) {
+		t.Helper()
+		if c.Name != cloud.HubName || c.Version != version || c.Commit != commit || !c.Database || c.Silent || c.Heard.IsZero() || !reflect.DeepEqual(c.Vitals, want) {
+			t.Errorf("%s the copy is given as %+v", when, c)
+		}
+	}
+	cloudtest.Exec(t, s.Owner, fmt.Sprintf(before, "one"))
+	tells("two")
+	all := given()
+	is("of the release before", all["one"], "1.0.0", "old", cloud.Vitals{})
+	is("of this release", all["two"], "2.0.0", "new", now)
+	cloudtest.Exec(t, s.Owner, fmt.Sprintf(before, "two"))
+	tells("one")
+	cloudtest.Exec(t, s.Owner, "UPDATE cloud.copies SET heard = heard - interval '10 seconds'")
+	all = given()
+	is("after it went back", all["two"], "1.0.0", "old", cloud.Vitals{})
+	is("after it was updated", all["one"], "2.0.0", "new", now)
+	if _, err := s.server.Services(t.Context(), store.Access{}); !errors.Is(err, cloud.ErrNotFound) {
+		t.Errorf("without a factory the answer is %v", err)
 	}
 }

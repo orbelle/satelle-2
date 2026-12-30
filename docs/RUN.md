@@ -3518,9 +3518,17 @@ question of `satelle query`, with more parts, for one factory or for up to 10:
 | `find` | the stories by the filters of the page Stories, also by words |
 | `queues` | the queues, what they carry, and the tasks that took it |
 | `load` | the machines, agents and schedules |
+| `services` | how the copies of `satelle-server` and `satelle-hub` do, whether the hub answers, and how far the lists of the factory are behind |
 | `form` | what a story of the factory takes, with one that passed its first gates |
 | `act` | what became of an act: it waits, was carried out, or was refused and why |
 | `text` | the rest of a text that another answer cut |
+
+An AI client asks how the services do like this. The answer is that of
+[the call of the server](HOSTING.md#ask-by-a-call), and names no page:
+
+```json
+{"factories": ["north"], "parts": {"services": {}}}
+```
 
 `{"help": []}` lists the parts and the acts, and `{"help": ["stories", "move"]}` says what those take. A question that
 is wrong is answered with what would be right.
@@ -3952,8 +3960,9 @@ slash at the end. A script that drives a browser sends the same two fields as a 
 
 - The sign-in lasts an hour. It opens the pages of that factory as
   [a reader](#let-a-check-read-the-pages) sees them, and changes nothing.
-- With the value of the cookie the check can also ask the hub for the head of the ledger, and for
-  nothing else: `GET /v1/head?factory=NAME` with the header `Authorization: Bearer VALUE`. The
+- With the value of the cookie, in the header `Authorization: Bearer VALUE`, the check can also ask the
+  hub for the head of the ledger, `GET /v1/head?factory=NAME`, and for nothing else there. It can ask
+  the server [how the services do](HOSTING.md#ask-by-a-call), `GET /v1/services?factory=NAME`. The
   cookie is `__Host-satelle-session` under https, and `satelle-session` without.
 - The log of the server has a line for each sign-in and for each one that is refused, with the
   fingerprint of the key and the reason. The answer to the check does not say the reason.
@@ -3985,22 +3994,33 @@ sh scripts/smoke.sh -server https://satelle.example -hub https://hub.satelle.exa
 - `-server` is the address of `satelle-server` exactly as its own setting has it, and `-hub` the
   address of `satelle-hub`. `-factory` is the factory that the server opens to checks.
 - `-limit` is the longest that a page may take from its opening until its data is shown, and the
-  longest for each question to a service. With `-limit 0` there is none.
+  longest for each question to a service. It is also how long the lists of the factory may take to catch
+  up with its ledger. With `-limit 0` there is no limit, and lists that are behind fail at once.
 
-It asks both services for `/healthz`, signs in, asks the hub for the head of the factory, and opens
+It asks both services for `/healthz`, signs in, asks the server [how the services do](HOSTING.md#ask-by-a-call),
+asks the hub for the head of the factory, and opens
 Active, Stories with the ended ones, Machines, and the first story of that list. Each page is opened
 once, and nothing is changed. A page passes when it shows the data of the factory. One that is
 behind or being read, or that shows a sign-in or an error, fails.
 
+From what the server says of the services it fails when:
+
+- no copy of a service is heard.
+- the hub does not answer the server.
+- a copy that is heard has no database that answers.
+- the lists of the factory are behind and do not catch up within the limit.
+
+Where the server does the work of the hub, no hub is missed. Give the address of the server as `-hub` there.
+
 Each thing that is well has a line, and that of a page says how long it took, such as
 `Stories 412ms`. Each fault has a line that begins with `smoke:`, names the service or the page, and
 says what it answered. The command goes on after a fault, so that one run names all of them. Without a sign-in
-the head and the pages are not tried, and it says so.
+how the services do, the head and the pages are not tried, and it says so.
 
 | It ends with | It means |
 | --- | --- |
-| 0 | Both services, the sign-in, the head and all pages are well. |
-| 1 | A service, the sign-in, the head or a page failed, or a page took longer than the limit. |
+| 0 | Both services with their copies, the sign-in, the lists, the head and all pages are well. |
+| 1 | A service or a copy of it, the sign-in, the head or a page failed, a page took longer than the limit, or the lists did not catch up within it. |
 | 2 | The call is wrong, or the variable holds no private key. No service was asked. |
 | 69 | The browser or Playwright cannot be had, and no service was asked. The line begins `smoke: this test needs a Chromium` or `smoke: this test needs Playwright`, and says why. It says nothing about the services. |
 | 70 | The command could not be built. No service was asked. |

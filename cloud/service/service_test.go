@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	stdlog "log"
 	"net"
@@ -299,6 +300,81 @@ func TestACopyTellsItsHealthItsFiguresAndItsLastLines(t *testing.T) {
 	}
 	if _, _, texts = fails.now(); len(texts) != 500 || texts[0] != "line 101" || texts[498] != "line 599" || texts[499] != last {
 		t.Errorf("after 600 lines %d are told: %q", len(texts), texts)
+	}
+}
+
+func TestACopyTellsSinceWhenItRunsHowFastItsDatabaseAnswersAndItsErrorsByKind(t *testing.T) {
+	t.Parallel()
+	var s Service
+	mux := http.NewServeMux()
+	mux.Handle("GET /things/{id}", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.Machine(func(http.ResponseWriter, *http.Request) error {
+			return fmt.Errorf("ann reads 7: %w", &pgconn.PgError{Code: "57014", Message: "a secret"})
+		}).ServeHTTP(w, r)
+	}))
+	mux.HandleFunc("GET /busy", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusServiceUnavailable) })
+	mux.HandleFunc("GET /told", func(_ http.ResponseWriter, r *http.Request) { Fail(r.Context(), cloud.Own("a word of our own")) })
+	mux.HandleFunc("GET /refused", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNotFound) })
+	mux.HandleFunc("POST /panic", func(http.ResponseWriter, *http.Request) { panic("a secret") })
+
+	works := &toldCopies{}
+	var mu sync.Mutex
+	var away error
+	known := func() (int, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if away == nil {
+			time.Sleep(3 * time.Millisecond)
+		}
+		return 1, away
+	}
+	before := time.Now()
+	r := telling(t, works.tell, known, mux, &s)
+	until := func(what string, done func(cloud.Copy) bool) (said cloud.Copy) {
+		t.Helper()
+		testutil.Until(t, 5*time.Millisecond, what, func() bool {
+			s.Log.Printf("tell now")
+			_, said, _ = works.now()
+			return done(said)
+		}, nil)
+		return said
+	}
+	first := until("the copy tells", func(said cloud.Copy) bool { return said.Name != "" })
+	if first.Started.Before(before) || first.Started.After(time.Now()) || first.DatabaseMS == nil || *first.DatabaseMS < 3 || first.Errors == nil || len(first.Errors) != 0 {
+		t.Errorf("at first the copy tells %+v", first.Vitals)
+	}
+	for _, path := range []string{"/things/1", "/things/2", "/busy", "/told", "/refused"} {
+		get(t, r.address+path)
+	}
+	if answer, err := http.Post(r.address+"/panic", "", nil); err == nil {
+		answer.Body.Close()
+		t.Errorf("a handler that broke off answers %d", answer.StatusCode)
+	}
+	s.Report.Task(t.Context(), KindService, "carry", func(context.Context) error { return context.DeadlineExceeded })
+	Fail(s.Report.Under(t.Context(), KindService, "state"), errors.New("a secret"))
+	Fail(t.Context(), errors.New("of nothing that is counted"))
+	mu.Lock()
+	away = errors.New("the database is away")
+	mu.Unlock()
+	get(t, r.address+cloud.HealthPath)
+	want := []cloud.Errors{
+		{Route: "GET /busy", Shows: "status 503", Count: 1},
+		{Route: "GET /healthz", Shows: "*errors.errorString", Count: 1},
+		{Route: "GET /things/{id}", Shows: "SQLSTATE 57014", Count: 2},
+		{Route: "GET /told", Shows: "a word of our own", Count: 1},
+		{Route: "POST /panic", Shows: httpFault, Count: 1},
+		{Route: "carry", Shows: "it took too long", Count: 1},
+		{Route: "state", Shows: "*errors.errorString", Count: 1},
+	}
+	last := until("the copy tells that its database is away", func(said cloud.Copy) bool { return !said.Database && len(said.Errors) == len(want) })
+	if !slices.Equal(last.Errors, want) {
+		t.Errorf("the copy tells the errors\n%+v\nand not\n%+v", last.Errors, want)
+	}
+	if !last.Started.Equal(first.Started) || last.DatabaseMS == nil || *last.DatabaseMS < 3 {
+		t.Errorf("without its database the copy tells %+v, and told %+v", last.Vitals, first.Vitals)
+	}
+	if err := r.stop(); err != nil {
+		t.Error(err)
 	}
 }
 
