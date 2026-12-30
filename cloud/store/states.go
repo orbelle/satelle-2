@@ -49,6 +49,7 @@ type State struct {
 	Layout  *whole.Layout
 	Filled  bool
 	Late    bool
+	Ready   bool
 
 	ctx     context.Context
 	server  *Server
@@ -121,9 +122,9 @@ func (o *State) stated() error {
 	h := &o.StateHead
 	return o.tx.QueryRow(o.ctx, `SELECT coalesce(s.sequence, 0), coalesce(s.hash, ''), coalesce(s.made, false), coalesce(s.remake, false), s.aside, coalesce(s.stopped, 0), coalesce(s.fault, ''), coalesce(s.program, ''), coalesce(s.changed, 'epoch'),
 		coalesce((SELECT sequence FROM cloud.events e WHERE e.factory = $1 ORDER BY sequence DESC LIMIT 1), 0), f.name, `+digested+`, coalesce(s.counted, 0), coalesce(s.digest, ''), coalesce(s.until, 'epoch'), s.menu, l.filled IS NOT NULL,
-		coalesce(l.filled IS NOT NULL AND NOT coalesce(l.stopped = l.sequence + 1 AND l.program = $3, false) AND l.sequence < (SELECT sequence FROM cloud.events e WHERE e.factory = $1 ORDER BY sequence DESC LIMIT 1), false)
+		coalesce(l.filled IS NOT NULL AND NOT coalesce(l.stopped = l.sequence + 1 AND l.program = $3, false) AND l.sequence < (SELECT sequence FROM cloud.events e WHERE e.factory = $1 ORDER BY sequence DESC LIMIT 1), false), `+readyLive+`
 		FROM cloud.factories f LEFT JOIN cloud.states s ON s.factory = f.id AND s.form = $2 LEFT JOIN cloud.live l ON l.factory = f.id WHERE f.id = $1`, o.factory, o.form, o.server.by.program).Scan(&h.Sequence, &h.Hash, &h.Made, &h.Remake, &h.Aside, &h.Stopped, &h.Fault, &h.Program, &o.Changed, &o.Head,
-		&o.Name, &o.Now, &o.Counted, &o.Digest, &o.Until, &o.Menu, &o.Filled, &o.Late)
+		&o.Name, &o.Now, &o.Counted, &o.Digest, &o.Until, &o.Menu, &o.Filled, &o.Late, &o.Ready)
 }
 
 func (s *Server) State(ctx context.Context, in Access, form string) (*State, error) {
@@ -874,13 +875,14 @@ type Behind struct {
 	Digest   string
 	Until    time.Time
 	Now      string
+	Ready    bool
 }
 
 func (s *Server) Behind(ctx context.Context, form, program string, factories ...int64) ([]Behind, error) {
 	rows, err := s.states.Query(ctx, `SELECT f.id, f.name, CASE WHEN s.remake THEN 0 WHEN s.stopped = s.sequence + 1 AND s.program = $2 THEN e.sequence ELSE coalesce(s.sequence, 0) END, e.sequence, coalesce(s.made AND NOT s.remake, false),
-			coalesce(s.counted = s.sequence, false), coalesce(s.digest, ''), coalesce(s.until, 'epoch'), `+digested+`
+			coalesce(s.counted = s.sequence, false), coalesce(s.digest, ''), coalesce(s.until, 'epoch'), `+digested+`, `+readyLive+`
 		FROM cloud.factories f CROSS JOIN LATERAL (SELECT sequence FROM cloud.events WHERE factory = f.id ORDER BY sequence DESC LIMIT 1) e
-		LEFT JOIN cloud.states s ON s.factory = f.id AND s.form = $1
+		LEFT JOIN cloud.states s ON s.factory = f.id AND s.form = $1 LEFT JOIN cloud.live l ON l.factory = f.id
 		WHERE cardinality($3::bigint[]) = 0 OR f.id = ANY($3) ORDER BY f.id`, form, program, append([]int64{}, factories...))
 	if err != nil {
 		return nil, err
@@ -890,7 +892,7 @@ func (s *Server) Behind(ctx context.Context, form, program string, factories ...
 
 func (s *Server) DropStates(ctx context.Context, form string, old time.Duration) error {
 	_, err := s.states.Exec(ctx, `DELETE FROM cloud.states o USING cloud.states s, cloud.forms f
-		WHERE o.form <> $1 AND o.changed < clock_timestamp() - $2::interval AND s.factory = o.factory AND s.form = $1 AND `+shown+` AND s.numbers IS NOT NULL
+		WHERE o.form <> $1 AND o.changed < clock_timestamp() - $2::interval AND s.factory = o.factory AND s.form = $1 AND `+shown+` AND (s.numbers IS NOT NULL OR (SELECT `+readyLive+` FROM cloud.live l WHERE l.factory = s.factory))
 		AND f.form = $1 AND f.since < clock_timestamp() - $2::interval`, form, old)
 	return err
 }
@@ -907,17 +909,45 @@ type Numbers struct {
 	Layout   *whole.Layout `db:"-"`
 }
 
-func (s *Server) Numbers(ctx context.Context, account int64, form string) ([]Numbers, error) {
+func (s *Server) reaches(ctx context.Context, account int64) (ids []int64, err error) {
 	var reached []reach
-	if err := s.pool.QueryRow(ctx, "SELECT "+reaching("$1", calledMaker), account).Scan(&reached); err != nil {
-		return nil, err
-	}
-	var ids []int64
+	err = s.pool.QueryRow(ctx, "SELECT "+reaching("$1", calledMaker), account).Scan(&reached)
 	for _, a := range accesses(reached, account) {
 		ids = append(ids, a.id)
 	}
+	return ids, err
+}
+
+const servingNow = "SELECT count(*) FROM cloud.hosts h WHERE h.factory = f.id AND h.removed IS NULL AND h.serves > clock_timestamp() AND h.seen >= clock_timestamp() - %s::interval"
+
+type Stamp struct {
+	Factory string
+	Ready   bool
+	Head    uint64
+	Now     string
+	Serving int
+}
+
+func (s *Server) Stamps(ctx context.Context, account int64) ([]Stamp, error) {
+	ids, err := s.reaches(ctx, account)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.pool.Query(ctx, "SELECT f.name, "+readyLive+", coalesce((SELECT sequence FROM cloud.events WHERE factory = f.id ORDER BY sequence DESC LIMIT 1), 0), "+digested+", ("+fmt.Sprintf(servingNow, "$2")+`)
+		FROM cloud.factories f LEFT JOIN cloud.live l ON l.factory = f.id WHERE f.id = ANY($1) ORDER BY f.id`, ids, Lease)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[Stamp])
+}
+
+func (s *Server) Numbers(ctx context.Context, account int64, form string) ([]Numbers, error) {
+	ids, err := s.reaches(ctx, account)
+	if err != nil {
+		return nil, err
+	}
 	rows, err := s.pool.Query(ctx, `SELECT f.name, s.made AND NOT s.remake, s.sequence, s.numbers,
-		(SELECT count(*) FROM cloud.hosts h WHERE h.factory = f.id AND h.removed IS NULL AND h.serves > clock_timestamp() AND h.seen >= clock_timestamp() - $3::interval),
+		(`+fmt.Sprintf(servingNow, "$3")+`),
 		s.form, s.counted, CASE WHEN s.form = $2 THEN 0 ELSE (SELECT sequence FROM cloud.events WHERE factory = f.id ORDER BY sequence DESC LIMIT 1) END
 		FROM cloud.factories f LEFT JOIN cloud.states own ON own.factory = f.id AND own.form = $2
 		JOIN cloud.states s ON s.factory = f.id AND s.form = CASE WHEN own.made AND NOT own.remake AND own.numbers IS NOT NULL THEN $2

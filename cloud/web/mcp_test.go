@@ -626,7 +626,7 @@ var pagesOf = map[string][]string{
 	"releases":  {"/f/north/stories"},
 	"machines":  {"/f/north/machines"},
 	"text":      {"/f/north/stories/sto_00000000"},
-	"form":      {"/f/north/stories"},
+	"form":      {"/f/north/machines"},
 }
 
 func largeCall(tool string) string {
@@ -656,6 +656,7 @@ func TestAC7AToolCostsNoMoreThanItsPage(t *testing.T) {
 	l := newLarge(t, 10_000, 200)
 	_, token, _ := granted(t, l.server, l.browser)
 	first := l.cost("/mcp", func() string { return l.call(token, "overview") })
+	l.fetch("/f/north/needs", "")
 	page := l.ask("/f/north/needs", routes["/f/north/needs"], "")
 	if !itself(page) {
 		t.Errorf("AC7: after a start the page answers %d:\n%s", page.status, page.body)

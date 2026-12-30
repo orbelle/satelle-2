@@ -170,7 +170,7 @@ func TestAPageThatDoesNotShowTheFactoryFailsWithWhatItSaid(t *testing.T) {
 			cloudtest.Hold(t, f.Server, 1, f.events[from:])
 			cloudtest.Exec(t, f.Owner, "DELETE FROM cloud.states")
 			f.starts()
-		}, all, "says: This factory is being read. "},
+		}, all, "being read."},
 		{"is behind", func() {
 			f.Settle()
 			bad := f.events[len(f.events)-1]

@@ -244,7 +244,7 @@ func TestTheKeyAddsItsFactsToAReviewAndNoSignInAnywhere(t *testing.T) {
 		"grok":   `{"type":"result","result":"{\"verdict\":\"passed\",\"reason\":\"ok\"}"}`,
 		"agy":    `{"event":"result","result":{"structured_output":{"verdict":"passed","reason":"ok"}}}`,
 	} {
-		ends[name] = "env | sort > '" + seen + "'\necho '" + answer + "'"
+		ends[name] = "env | grep -v '^TMPDIR=' | sort > '" + seen + "'\necho '" + answer + "'"
 	}
 	standIns(t, ends)
 	for name := range ends {

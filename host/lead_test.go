@@ -12,6 +12,7 @@ import (
 	"github.com/orbelle/satelle/v2/cloud/client"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/internal/testutil"
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
@@ -32,6 +33,7 @@ func (m *member) listed() (this, other cloud.Host, hosts []cloud.Host) {
 func (s *site) leading() (a, b *member) {
 	s.t.Helper()
 	a, b = s.pair()
+	a.entryWait = testutil.Patience
 	a.serve()
 	a.says("this machine is prime under number")
 	b.serve()
@@ -111,7 +113,11 @@ func TestANameThatFitsNoMachineOrSeveralIsRefusedWithThoseThatCanLead(t *testing
 
 func TestTheEntryOfAMoveReachesTheServerBeforeThePrimeGivesTheRoleUp(t *testing.T) {
 	t.Parallel()
-	a, b := newSite(t, cloudtest.Migrated(t)).leading()
+	s := newSite(t, cloudtest.Migrated(t))
+	a, b := s.leading()
+	lasts := func() {
+		cloudtest.Exec(t, s.Owner, "UPDATE cloud.primes SET until = until + interval '1 hour'")
+	}
 	held, err := a.locks(leadLock, answering)
 	must(t, err)
 	defer held.Close()
@@ -120,9 +126,11 @@ func TestTheEntryOfAMoveReachesTheServerBeforeThePrimeGivesTheRoleUp(t *testing.
 	at, err := client.SignedIn(a.server)
 	must(t, err)
 	_, other, _ := a.listed()
+	lasts()
 	_, err = at.Lead(t.Context(), "trial", cloud.Lead{Host: other.ID, Term: j.Term})
 	must(t, err)
 	a.says("it hands over to a machine that comes first")
+	lasts()
 	beats := make(chan struct{}, 100)
 	asked := func(r *http.Request) {
 		if r.URL.Path == cloud.PrimePath {

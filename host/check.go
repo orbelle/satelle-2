@@ -70,12 +70,16 @@ func (a *able) check(source string, now time.Time) *cloud.Check {
 		}
 		p := cloud.Part{Name: need, Passed: ok, Due: !ok || !now.Before(found.until), At: found.at}
 		if ok && found.fault != "" {
-			var known bool
-			p.Why, p.Passed, known = a.excuses(need, found.fault)
-			failed = failed || known && !p.Passed
-			p.Due = p.Due || !known
+			p.Passed, p.Narrow, p.Why = false, a.narrow(need, found.fault), found.fault+a.instead(need)
+			failed = failed || !p.Narrow
 		}
-		waits = waits || p.Due
+		if found.fault == "" && !found.late.IsZero() {
+			p.Passed, p.Due = a.passed, !a.passed
+			if a.passed {
+				p.Why = "it did not answer in time while this machine was under load, and is asked once more: " + found.slow
+			}
+		}
+		waits = waits || p.Due && !p.Narrow
 		if p.At.After(c.At) {
 			c.At = p.At
 		}
@@ -92,55 +96,36 @@ func (a *able) check(source string, now time.Time) *cloud.Check {
 	return c
 }
 
-func (a *able) excuses(need, fault string) (why string, passed, known bool) {
-	if name, is := strings.CutPrefix(need, cloud.OfAgent); is {
-		other := a.agents[name].Fallback
-		if other == "" || !cloud.Replaced(fault) {
-			return fault, false, true
-		}
-		found, there := a.found[agentOf(other)]
-		if !there {
-			return "", false, false
-		}
-		if found.fault != "" {
-			return fmt.Sprintf("%s; its fallback %s does not answer: %s", fault, other, found.fault), false, true
-		}
-		return fmt.Sprintf("%s; its fallback %s answers", cloud.Away(fault), other), true, true
+func (a *able) narrow(need, fault string) bool {
+	if strings.HasPrefix(need, cloud.OfAgent) {
+		return true
 	}
 	for name, t := range a.tools {
-		if toolOf(name, t.Version) != need || !strings.HasPrefix(fault, t.program(name)+offPath) {
-			continue
-		}
-		var notes []string
-		for _, user := range usersOf(name, a.agents) {
-			found, there := a.found[agentOf(user)]
-			if !there {
-				return "", false, false
-			}
-			if found.fault == "" {
-				continue
-			}
-			note, passed, known := a.excuses(agentOf(user), found.fault)
-			if !known {
-				return "", false, false
-			}
-			if !passed {
-				return fault, false, true
-			}
-			notes = append(notes, "agent "+user+": "+note)
-		}
-		if len(notes) != 0 {
-			return name + offPath + "; " + strings.Join(notes, "; "), true, true
+		if toolOf(name, t.Version) == need && t.gone(name, fault) {
+			return len(usersOf(t.program(name), a.agents)) != 0
 		}
 	}
-	return fault, false, true
+	return false
+}
+
+func (a *able) instead(need string) string {
+	name, is := strings.CutPrefix(need, cloud.OfAgent)
+	other := a.agents[name].Fallback
+	found, known := a.found[agentOf(other)]
+	switch {
+	case !is || other == "" || !known:
+		return ""
+	case found.fault != "":
+		return fmt.Sprintf("; its fallback %s does not answer: %s", other, found.fault)
+	}
+	return fmt.Sprintf("; its fallback %s answers", other)
 }
 
 func (a *able) answered() (ids []string) {
 	for _, id := range slices.Sorted(maps.Keys(a.asked)) {
 		if a.parts != nil && !slices.ContainsFunc(a.parts, func(need string) bool {
 			found, ok := a.found[need]
-			return !ok || found.at.Before(a.asked[id])
+			return !ok || !found.late.IsZero() || found.at.Before(a.asked[id])
 		}) {
 			ids = append(ids, id)
 		}
@@ -286,6 +271,10 @@ func (f *Factory) looks(ctx context.Context) (*learning, error) {
 	if err != nil {
 		return nil, err
 	}
+	all, err := f.agentsAt(ctx, source)
+	if err != nil {
+		return nil, err
+	}
 	agents, err := f.agentsHere(ctx, source)
 	if err != nil {
 		return nil, err
@@ -300,7 +289,7 @@ func (f *Factory) looks(ctx context.Context) (*learning, error) {
 	}
 	number, _ := f.allows(c)
 	f.able.may(number)
-	f.able.lists(source, many, agents, tools)
+	f.able.lists(source, many, all, tools)
 	l, began := &learning{config: c, agents: agents, known: map[string]bool{}}, time.Now()
 	idle := f.able.rests(self.TakesNone())
 	var later []func()
@@ -339,20 +328,22 @@ func (f *Factory) looks(ctx context.Context) (*learning, error) {
 }
 
 func (f *Factory) lookAtParts(ctx context.Context, l *learning, tools map[string]Tool, look learner) {
-	c := l.config
+	c, began := l.config, time.Now()
 	for _, name := range slices.Sorted(maps.Keys(tools)) {
 		if t := tools[name]; len(t.Secrets) == 0 {
-			look(toolOf(name, t.Version), accessGood, again, func() error { return f.lacksTool(ctx, name, t) })
+			look(toolOf(name, t.Version), accessGood, again, func() error {
+				err := f.lacksTool(ctx, name, t)
+				if err != nil && t.gone(name, err.Error()) {
+					f.able.losesProgram(name, t, began)
+				}
+				return err
+			})
 		}
 	}
 	concealKeys(l.agents)
 	for _, name := range slices.Sorted(maps.Keys(l.agents)) {
 		since := f.able.asksSince(agentOf(name))
-		look(agentOf(name), agentGood, agentBad, func() error {
-			ctx, cancel := context.WithTimeout(ctx, trying)
-			defer cancel()
-			return f.answers(ctx, name, l.agents[name], c, since)
-		})
+		look(agentOf(name), agentGood, agentBad, func() error { return f.answers(ctx, name, l.agents[name], c, since) })
 	}
 	for _, name := range slices.Sorted(maps.Keys(c.Repositories)) {
 		r, begun := c.Repositories[name], f.begun.Repositories[name]

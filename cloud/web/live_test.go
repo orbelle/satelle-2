@@ -46,6 +46,14 @@ func TestTheListStaysWhenAStoredTypeChanges(t *testing.T) {
 		t.Errorf("after an event the row that a later program wrote holds %q", kept)
 	}
 	for server := range c.servers {
+		for _, path := range []string{"/f/north/", "/f/north/stories"} {
+			if body := c.page(server, path); !strings.Contains(body, `>Stories <span class="count">3</span>`) || strings.Contains(body, isRead) || strings.Contains(body, "is behind") {
+				t.Errorf("copy %d does not show the menu on %s at once:\n%s", server, path, body)
+			}
+		}
+		if tile := tileFor("north", c.page(server, "/f/")); !strings.Contains(tile, `<dd>3</dd>`) || strings.Contains(tile, isRead) || strings.Contains(tile, "Behind") {
+			t.Errorf("copy %d does not show the numbers at once:\n%s", server, tile)
+		}
 		body := c.page(server, "/f/north/stories")
 		for i := range 3 {
 			if !strings.Contains(body, fmt.Sprintf("Ode %d</a>", i)) {

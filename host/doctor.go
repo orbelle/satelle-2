@@ -7,6 +7,7 @@ import (
 	"maps"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"time"
@@ -60,6 +61,7 @@ func Doctor(ctx context.Context, root, version string, released bool) []Finding 
 		d.release(ctx, version)
 	}
 	d.serve(ctx)
+	d.temporary()
 	if !d.git(ctx) {
 		return d.findings
 	}
@@ -130,6 +132,21 @@ func (d *doctor) serve(ctx context.Context) {
 		again = "satelle status"
 	}
 	d.found("serve", err, again)
+}
+
+func (d *doctor) temporary() {
+	places := temporaryIn()
+	if now, err := d.f.served(); d.f.Serving() && err == nil && len(now.Temporary) != 0 {
+		places = now.Temporary
+	}
+	dir, err := madeIn(places, func(string) error { return nil })
+	if !d.found("temporary folder", err, "make room in /var/tmp, or give satelle serve a folder on a disk with TMPDIR") {
+		return
+	}
+	os.Remove(dir)
+	if liesInMemory(filepath.Dir(dir)) {
+		d.findings[len(d.findings)-1].Note = fmt.Sprintf("the temporary folders of runs are in memory, in %s: make /var/tmp a folder on a disk, or give satelle serve one with TMPDIR", filepath.Dir(dir))
+	}
 }
 
 func (d *doctor) git(ctx context.Context) bool {

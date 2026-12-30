@@ -163,7 +163,10 @@ func (m *member) waits(id string, want ...string) {
 func (m *member) lists(id string, of func(Status) []Line, want ...string) {
 	m.t.Helper()
 	m.until(fmt.Sprintf("status says of %s %q", id, want), func() bool {
-		now, err := m.Status(m.t.Context())
+		f, err := Open(m.Root)
+		must(m.t, err)
+		defer f.Close()
+		now, err := f.Status(m.t.Context())
 		must(m.t, err)
 		return slices.ContainsFunc(of(now), func(l Line) bool {
 			return l.Item == id && !slices.ContainsFunc(want, func(w string) bool { return !strings.Contains(l.What, w) })
@@ -976,6 +979,63 @@ func TestAGateIsNotRunOnAHeadThatIsAheadOfItsRevision(t *testing.T) {
 			a.Revision = *p.Now
 			if p := h.carryOut(t.Context(), a); ran != 1 || p.Report.Verdict != engine.Passed {
 				t.Errorf("the gate ran %d times on the revision of the ledger: %+v", ran, p)
+			}
+		})
+	}
+}
+
+func TestGatesOfAStoryThatBeginWhileAnotherFetchHoldsTheRefAllGetItsCommitAndRun(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		held   string
+		landed bool
+	}{
+		"the commit is shared":  {"refs/satelle/got/sto_1", false},
+		"the commit has landed": {"refs/satelle/landed/sto_1", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			const gates = 4
+			h := newAhead(t)
+			bare := h.upstream("origin", "main")
+			main := git(t, bare, "rev-parse", "main")
+			commit := lands(t, bare, "main", "elsewhere")
+			if !c.landed {
+				git(t, bare, "update-ref", shared("sto_1", commit), commit)
+				git(t, bare, "update-ref", "refs/heads/main", main)
+			}
+			if h.place.commit(t.Context(), commit) != "" {
+				t.Fatal("the commit is there before it is fetched")
+			}
+			ran := make(chan string, gates)
+			h.runners = map[engine.Kind]engine.Runner{engine.KindCommand: h.runner(func(context.Context, engine.Action) (engine.Report, error) {
+				if !exists(filepath.Join(h.dir, "elsewhere")) {
+					t.Error("the file of the commit is not in the worktree")
+				}
+				ran <- h.place.commit(t.Context(), "HEAD")
+				return engine.Report{Verdict: engine.Passed}, nil
+			})}
+			holdsRefs(t, h.child, "update "+c.held+" "+main)
+			var all sync.WaitGroup
+			for range gates {
+				all.Go(func() {
+					p := h.carryOut(t.Context(), engine.Action{Item: "sto_1", Kind: engine.KindCommand, Gate: "seen", Revision: engine.Revision{ID: commit}})
+					if p.Lost != "" || p.Report.Verdict != engine.Passed {
+						t.Errorf("a gate came back with %+v", p)
+					}
+				})
+			}
+			all.Wait()
+			close(ran)
+			count := 0
+			for at := range ran {
+				count++
+				if at != commit {
+					t.Errorf("a gate ran at %s and not at %s", at, commit)
+				}
+			}
+			if count != gates {
+				t.Errorf("%d of %d gates ran", count, gates)
 			}
 		})
 	}
@@ -2000,7 +2060,7 @@ func TestAMachineIsGivenWorkOnlyWithAllThatTheWorkNeeds(t *testing.T) {
 		if lacks != "" {
 			o.Lacks[lacks] = because
 		}
-		if lacks != "" && !strings.HasPrefix(lacks, cloud.OfSecret) {
+		if lacks != "" && !strings.HasPrefix(lacks, cloud.OfSecret) && !strings.HasPrefix(lacks, cloud.OfAgent) {
 			o.Check = &cloud.Check{State: cloud.CheckFailed, Parts: []cloud.Part{{Name: lacks, Why: because}}}
 		}
 		for _, need := range needs {
@@ -2026,7 +2086,7 @@ func TestAMachineIsGivenWorkOnlyWithAllThatTheWorkNeeds(t *testing.T) {
 		more           []string
 		a              engine.Action
 	}{
-		{fails, needs[0], "it is not there", nil, agent},
+		{"it has not got ", needs[0], "it is not there", nil, agent},
 		{fails, needs[1], "it is not there", nil, command},
 		{"it has not got ", needs[2], "it is not there", nil, command},
 		{fails, needs[3], "it is not there", nil, command},
@@ -2337,6 +2397,48 @@ func TestAHostWhoseRemoteDoesNotAnswerGivesTheStepBack(t *testing.T) {
 	p := h.carryOut(t.Context(), h.begin("host 1"))
 	if ran != 0 || !p.Unfit || !strings.Contains(p.Lost, "the newest commit of branch main of repository child is not known") {
 		t.Fatalf("the step ran %d times, and %+v came back", ran, p)
+	}
+
+	const absent = "0123456789abcdef0123456789abcdef01234567"
+	for name, c := range map[string]struct {
+		breaks func(t *testing.T, h *ahead, bare string)
+		says   string
+	}{
+		"a gate, and the remote is gone": {func(t *testing.T, _ *ahead, bare string) {
+			must(t, os.RemoveAll(bare))
+		}, "does not appear to be a git repository"},
+		"a gate, and the remote lacks the commit": {func(*testing.T, *ahead, string) {}, "couldn't find remote ref " + shared("sto_1", absent)},
+		"a gate, and the remote stays silent": {func(t *testing.T, h *ahead, _ string) {
+			pack := filepath.Join(t.TempDir(), "pack")
+			write(t, pack, "#!/bin/sh\nexec sleep 60\n")
+			must(t, os.Chmod(pack, 0o755))
+			git(t, h.child, "config", "remote.origin.uploadpack", pack)
+		}, "git fetch in "},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := newAhead(t)
+			c.breaks(t, h, h.upstream("origin", "main"))
+			ran := 0
+			h.runners = map[engine.Kind]engine.Runner{engine.KindCommand: h.runner(func(context.Context, engine.Action) (engine.Report, error) {
+				ran++
+				return engine.Report{Verdict: engine.Passed}, nil
+			})}
+			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+			defer cancel()
+			back := make(chan parcel, 1)
+			go func() {
+				back <- h.carryOut(ctx, engine.Action{Item: "sto_1", Kind: engine.KindCommand, Gate: "seen", Revision: engine.Revision{ID: absent}})
+			}()
+			select {
+			case p := <-back:
+				if ran != 0 || !p.Unfit || !strings.Contains(p.Lost, c.says) {
+					t.Errorf("the gate ran %d times, and %+v came back", ran, p)
+				}
+			case <-time.After(20 * time.Second):
+				t.Fatal("the gate waits for the remote past its time limit")
+			}
+		})
 	}
 }
 

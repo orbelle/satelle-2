@@ -292,7 +292,7 @@ func TestTheNumbersAreReadWhenTheListOpensAndARefreshLeavesItOpen(t *testing.T) 
 		t.Errorf("a refresh with the list open asks for %q", got)
 	}
 	w.source.mu.Lock()
-	if n := w.source.read; n != 1 {
+	if n := w.source.read; n != 0 {
 		t.Errorf("a refresh reads %d events", n)
 	}
 	w.source.mu.Unlock()

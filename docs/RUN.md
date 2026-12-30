@@ -31,7 +31,9 @@ The line that begins with `orchestrator:` says
 [whether an orchestrator session is there](#whether-an-orchestrator-session-is-there),
 in a factory that sets `session.gone_after`.
 "machine check not passed" names each machine that gets no work, with every part
-that it lacks and why: see [Check a machine](#check-a-machine). "machines lack"
+that it lacks and why: see [Check a machine](#check-a-machine). "agents not working"
+names each agent that fails, on which machine and why. It keeps only its own work
+from that machine. "machines lack"
 names what else a machine cannot use, such as a secret, and why. "agents kept from
 secrets" there says what the machine does not allow for that, and stops no work: see
 [What keeps a secret from an agent](MACHINES.md#what-keeps-a-secret-from-an-agent).
@@ -857,7 +859,8 @@ that nobody else asks for, and gives way as soon as your programs want it.
 
 ## Check a machine
 
-A machine gets a step or a gate only while its machine check has passed. The check goes the same way on every machine,
+A machine gets a step or a gate only while its machine check has passed. An agent that fails is named by the check and does
+not fail it: it keeps only its own work away. The check goes the same way on every machine,
 whether it is alone, a person joined it or a script started it, and it has these parts:
 
 - each program of [`tools.toml`](SUBSTRATE.md#toolstoml) without `secrets`, in its version;
@@ -877,20 +880,34 @@ satelle machine check nut
 ```
 
 It takes any name by which `satelle status` calls the machine, needs a `satelle serve` here and there, and waits for the
-result. It prints a line for each part, with `passed`, or `failed` and why. It exits with 0 only when the check passed.
+result. It prints a line for each part, with `passed`, or `failed` and why. It exits with 0 only when the check passed, also
+when an agent failed.
 
 - **One part fails, and the machine gets nothing**, also no work that could do without that part. The other machines go on.
+  An agent, and a missing tool that is the program of agents, are the exceptions.
   What a secret of `satelle.toml` is needed for is no part: one that cannot be read keeps only the work away that names it.
-- **An agent** that is not signed in or not installed passes where its `fallback` answers, and one at its usage limit
-  passes too. When the roles of a machine, or what they list, change so that one has work of an agent, the agents become a
+- **An agent that fails**, for whatever reason, keeps away only its own steps and gates, and those only where its `fallback`
+  does not answer either. Where the `fallback` answers, it does the work of the agent there. A `fallback` that fails keeps
+  nothing away from an agent that answers. All other work goes on, and work of an agent that no machine can do waits, with
+  the agent named in `satelle status`. An agent at its usage limit passes.
+- **A tool that is the program of agents** and is not on the PATH keeps away what these agents keep away when they fail, and
+  nothing else. In another version than the list has it fails the check like any other tool.
+- **When the roles of a machine, or what they list, change** so that one has work of an agent, the agents become a
   part of its check, and it gets no work of an agent before they were asked.
 - **A result holds** for 6 hours for an agent, 10 minutes for a tool, a push and the script, and one minute for the rest.
   When it is older, the part is checked again and the work waits for that. Most are looked at again before, at half that
-  time. A part that failed is looked at again after 15 minutes for an agent, and after at most one minute for the others.
+  time. A part that failed is looked at again after 15 minutes for an agent, and after at most one minute for the others. No
+  other work waits while an agent that failed is asked again.
+- **An agent that did not answer in time under load is asked once more**, one minute later, also where
+  [`agents.NAME.check`](SUBSTRATE.md#agentstoml) is longer. It did not answer in time when 2 minutes ran out, or when its
+  program says that a request of its own timed out. The machine was under load when a measure of it was past its limit while
+  the agent was asked. Until the second answer the part does not fail: a machine whose check had passed goes on getting work,
+  also of that agent, and one whose check had not passed waits. An agent that had failed before keeps its own work away until
+  it answers. If the agent does not answer the second time either, the part fails, whatever the load is then.
 - **What runs goes on** to its end when a check fails. Once a later check passes the machine gets work again, without a
   restart.
 - `satelle status` lists each machine whose check has not passed under "machine check not passed", with every part that it
-  lacks and why, or says that the check has not ended.
+  lacks and why, or says that the check has not ended. An agent that fails is under "agents not working", with its machine.
 - The page Machines shows the result of each machine as the tag `check:` under its name, and its view lists every part.
 - A machine that runs an earlier release gets no work from a prime that has the check: run `satelle update` on it.
 - When no machine passes because the applied substrate is wrong, a person repairs it: see
@@ -962,7 +979,7 @@ satelle setting --machine nut                                 # those that hold 
 satelle setting max_stories=4 --machine nut "I work at it"    # for one machine
 satelle setting max_stories=8 "The others have room"          # for every machine that has none of its own
 satelle setting max_stories=-1 --machine nut "I am away"      # its load decides
-satelle setting max_stories=0 --machine nut "It leaves"       # nothing new, and what runs there goes on to its end
+satelle setting max_stories=0 --machine nut "It leaves"       # nothing new but its own scheduled tasks, and what runs goes on to its end
 satelle setting max_stories= --machine nut "As the others"    # take that of the machine back
 satelle setting machine_type=dedicated --machine nut "It only does stories"
 satelle setting machine_tags=machine:container,size:small --machine nut "To compare it"   # in place of the tags that it said
@@ -1023,8 +1040,11 @@ it.
   goes on: a machine with more than it may take gets nothing new until it has less.
 - `satelle status` lists each one that is not the usual one. For each machine it says `max_stories`, with `dynamic` for
   `-1`, beside the number in force: `max_stories dynamic up to 6, 3 in force`. Of a machine with `0` it says
-  `max_stories 0, takes nothing new`, and gives that as the reason at each item that waits for a machine. It also says
-  the `machine_type`, the measures of the load, and which limit holds the machine back, if any.
+  `max_stories 0, takes nothing new`, and gives that as the reason only at the items that it is kept from for it. It also
+  says the `machine_type`, the measures of the load, and which limit holds the machine back, if any.
+- A machine with `0` still does the tasks that a schedule with `on = "machine"` makes for it, such as a clear-up. One that
+  is to do none is given roles without the workflow of the schedule, or is signed out. See
+  [Running settings](SUBSTRATE.md#running-settings).
 - [Running settings](SUBSTRATE.md#running-settings) has every key and what holds without it.
   All other settings are in the files of the substrate and change with an apply.
 
@@ -1234,7 +1254,8 @@ The status tags are these, in this order:
 
 - `orchestrator:active`: the machine hands out the work now. No other machine has this tag.
 - `check:`, on every machine: how the last [machine check](#check-a-machine) ended, as the machine reports it.
-  - `check:passed`: it passed, also while parts of it are checked again.
+  - `check:passed`: it passed, also while parts of it are checked again, and also when an agent fails there. The view of
+    the machine names that agent and why.
   - `check:failed`: it did not pass, and the machine gets no work.
   - `check:unchecked`: there is no result. Its check has not ended, or its release is from before the machine
     check.
@@ -2313,7 +2334,7 @@ the machines, and the stories that it stops or slows.
 - It is for the orchestrator first. One that ends by itself, such as an agent at its limit whose fallback works, is for
   `nobody` and asks nothing.
 - An agent whose program is not installed on a machine raises nothing there while its fallback can do its work
-  there. One that is not signed in is still a `limit` there.
+  there. One that is not signed in or fails otherwise is still a `limit` there.
 - One cause is one action. A tool that three machines lack, and the steps that wait for it, are one action that names
   the machines and each story.
 - It ends by itself when its cause is gone, and is then in no list. The same trouble later is a new action with a new
@@ -2778,10 +2799,18 @@ the top say so with the reason of the gate, and name the stories that wait for r
 satelle order sto_3 sto_1
 ```
 
-- A person of the factory or the orchestrator puts the stories that are still
-  before the step where stories wait in an order. When there is room, the first of
-  them that is approved goes on. The others follow, the oldest first.
-- A new order takes the place of the last one.
+- A person of the factory or the orchestrator puts open stories in an order, at
+  whatever step they are, trials too. The next free place goes to the first of them
+  that is ready and that the machine may take, before all other work, urgent work too.
+- The first of them that is approved also gets the next room at the step where stories
+  wait. The others follow, the oldest first.
+- The order stops no work that has begun. It lifts no gate, hold, dependency, role or limit,
+  and a place that no story in it can use goes to other work at once.
+- A story keeps its place through its steps, until it ends or a new order takes the
+  place of the whole last one. `satelle status` says under each open story in the order
+  which place it has and what it waits for.
+- An order that was given before the update to a release with this rule counts by it
+  too, for its stories that are still open.
 - "Let in above the limit" stands under each open story that the gate let in
   although there was no room, with the reason.
 
@@ -3090,9 +3119,9 @@ satelle worker nut --tools    # also installs there what is missing of tools.tom
   it in as a device, joins it, checks each [tool](SUBSTRATE.md#toolstoml) of the
   factory, starts the service there and checks each agent as the service runs it.
   Each step is shown, and a fault with what mends it.
-- An agent that is not signed in or not installed there passes the check when its
-  fallback works there. The line of that agent says which of the two it is, and
-  that the fallback does its work.
+- An agent that fails there keeps only its own work from that machine. When its
+  fallback works there, the line of that agent says whether it is not installed,
+  not signed in or failing, and that the fallback does its work.
 - Where `machines.toml` gives that machine only roles without a step or gate that calls an
   agent, no agent is checked there and none is told to trust the folder.
 - It needs ssh without a password to that machine, and a git remote for the factory
@@ -3105,7 +3134,8 @@ satelle worker nut --tools    # also installs there what is missing of tools.tom
 - A tool that is missing there, or of another version, is installed after a `yes`,
   or with `--tools`: from the address in the list, after its sha256, and for
   Satelle alone. The programs that are there stay as they are. While one is
-  missing the machine gets no work, and it says so.
+  missing the machine gets no work, and it says so. A missing program of an agent
+  keeps only the work of its agents away.
 - Run it again at any time: it mends what is not right. Files that are not
   committed there, and a factory of another name, are left as they are.
 - The service ends with the ssh session until an administrator lets it linger, see
@@ -4476,7 +4506,10 @@ go test -tags perf -p 1 -count=1 -timeout 60m -v -run 'TestWhatTheCalls|TestWork
 - Without the address, `cmd/with-postgres` (and a plain `go test`, once per
   package) uses Docker to start a throwaway
   `postgres:17-alpine` container. The container keeps its data in memory, on
-  a tmpfs of at most 1 GB.
+  a tmpfs. Its limit is a quarter of the memory that is free when the container
+  starts (`MemAvailable` of `/proc/meminfo`), but at least 1 GB and at most
+  3 GB. Where that cannot be read, it is 1 GB. The tmpfs takes memory only for
+  what is written to it.
   A guard process in a session of its own removes the container when the run
   ends, also when the run is killed with SIGKILL. When the guard is killed too,
   the container ends by itself.

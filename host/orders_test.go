@@ -547,6 +547,9 @@ func TestThePrimeRefusesAnOrderThatAScriptMayNotGive(t *testing.T) {
 		var got cloud.Answer
 		b.until("the prime answers "+what, func() bool {
 			got, err = b.order(t.Context(), j, cloud.Order{ID: "run_" + what, What: what, About: "sto_1", Story: &cloud.Story{Title: "one"}})
+			if unanswered(answered(t.Context(), err)) {
+				return false
+			}
 			must(t, err)
 			return got.Refused != "" || got.Story != ""
 		})

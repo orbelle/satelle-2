@@ -2,6 +2,7 @@
 package testutil
 
 import (
+	"os"
 	"path/filepath"
 	"runtime"
 	"testing"
@@ -19,6 +20,17 @@ func TempDir(t *testing.T) string {
 	}
 	Reap(t, dir)
 	return dir
+}
+
+func DropLeftFolders(t testing.TB, dir string) {
+	t.Cleanup(func() {
+		links, _ := filepath.Glob(filepath.Join(dir, "*", ".satelle", "runtime", "temporary", "*"))
+		for _, link := range links {
+			if left, err := os.Readlink(link); err == nil {
+				os.RemoveAll(left)
+			}
+		}
+	})
 }
 
 func Executable(dir, name string) string {

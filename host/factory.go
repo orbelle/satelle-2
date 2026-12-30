@@ -223,6 +223,7 @@ type Factory struct {
 	overHanded map[string]bool
 
 	handedPrime bool
+	entryWait   time.Duration
 
 	at       sync.Map
 	pushed   sync.Map

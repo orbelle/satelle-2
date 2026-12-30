@@ -1,6 +1,7 @@
 package host
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -20,7 +21,7 @@ const (
 )
 
 func (f *Factory) handsOver(tell func(string)) *os.File {
-	held, err := f.locks(leadLock, answering)
+	held, err := f.locks(leadLock, cmp.Or(f.entryWait, answering))
 	if err != nil {
 		tell("the log may lack who moved the role of prime, for satelle lead has not ended here: " + err.Error())
 	}

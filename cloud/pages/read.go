@@ -210,7 +210,7 @@ func (h *Pages) asks(ctx context.Context, r *reading, f Factory, o *store.State,
 		return false, 0, nil
 	}
 	l, err := o.Asked(q, own)
-	if err != nil || !l.Ready() {
+	if err != nil || !l.Named {
 		return false, 0, err
 	}
 	hosts, err := h.source.Hosts(ctx, f.ID)
@@ -225,7 +225,7 @@ func (h *Pages) asks(ctx context.Context, r *reading, f Factory, o *store.State,
 		return false, 0, err
 	}
 	used, err = r.reply.Answers(q, facts, room)
-	r.Behind = l.Lags()
+	r.Behind = l.Lags("This list")
 	return true, used, err
 }
 

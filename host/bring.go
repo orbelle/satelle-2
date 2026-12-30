@@ -56,11 +56,6 @@ func (f *Factory) brings(ctx context.Context, p place, commit string) error {
 	}})
 }
 
-func (r Repository) landed(ctx context.Context, remote, id, commit string) bool {
-	branch := "refs/satelle/landed/" + id
-	return r.latest(ctx, remote, branch) == nil && r.tree().within(ctx, commit, branch)
-}
-
 func (r Repository) fetch(ctx context.Context, id, commit string) error {
 	if commit == "" || r.tree().commit(ctx, commit) != "" {
 		return nil
@@ -71,8 +66,11 @@ func (r Repository) fetch(ctx context.Context, id, commit string) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, bringing)
 	defer cancel()
-	_, err = r.tree().git(ctx, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", remote, "+"+shared(id, commit)+":refs/satelle/got/"+id)
-	if err != nil && r.landed(ctx, remote, id, commit) {
+	_, err = r.tree().git(ctx, "fetch", "--quiet", "--keep", "--no-tags", "--no-write-fetch-head", remote, "+"+shared(id, commit)+":refs/satelle/got/"+id)
+	if err != nil && r.tree().commit(ctx, commit) == "" {
+		r.latest(ctx, remote, "refs/satelle/landed/"+id)
+	}
+	if err != nil && r.tree().commit(ctx, commit) != "" {
 		return nil
 	}
 	return err
@@ -233,7 +231,7 @@ func (f *Factory) steady(id string) (free func()) {
 func (r Repository) latest(ctx context.Context, remote, to string) error {
 	asked, cancel := context.WithTimeout(ctx, trying)
 	defer cancel()
-	_, err := r.tree().git(asked, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", "--refmap=", remote,
+	_, err := r.tree().git(asked, "fetch", "--quiet", "--keep", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", "--refmap=", remote,
 		"+refs/heads/"+r.Branch+":"+to)
 	if err != nil && ctx.Err() == nil && asked.Err() != nil {
 		return gitFault(fmt.Sprintf("there was no answer within %s", trying))

@@ -1,7 +1,9 @@
 package host
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -301,5 +303,27 @@ func TestALimitOfThisMachineAnswersAndOneOfTheLedgerDoesNot(t *testing.T) {
 	w.round(time.Now())
 	if again := w.keptOf("coder"); !again.Checked.Equal(n.Checked) {
 		t.Error("it is asked twice for one file")
+	}
+}
+
+func TestAnAgentThatSaysNothingUntilItsTimeRunsOutIsAskedOnceMoreUnderLoad(t *testing.T) {
+	for name, c := range map[string]struct {
+		free int
+		more bool
+	}{"under load": {6, true}, "without load": {50, false}} {
+		t.Run(name, func(t *testing.T) {
+			w := slowAtTimes(t, c.free)
+			runsAs(t, slowModel, "exec sleep 300\n")
+			agent, err := w.agent(t.Context(), "", "coder")
+			must(t, err)
+			config, err := w.Config(t.Context())
+			must(t, err)
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			err = w.Factory.answers(ctx, "coder", agent, config, time.Now())
+			if err == nil || errors.As(err, new(slowly)) != c.more {
+				t.Errorf("that it is asked once more is not %t: %v", c.more, err)
+			}
+		})
 	}
 }
