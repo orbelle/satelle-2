@@ -270,7 +270,7 @@ func (w *watch) asks(ctx context.Context, name string, a Agent, c Config) error 
 		return err
 	}
 	r, err := w.f.question(ctx, name, a, c)
-	if _, reached := w.f.limit(name, a); reached && r.Limit == nil && r.Verdict != engine.Passed && cloud.Replaced(r.Reason) {
+	if _, reached := w.f.limit(name, a); ctx.Err() == nil && r.Limit == nil && r.Verdict != engine.Passed && (!reached || cloud.Replaced(r.Reason)) {
 		w.f.able.fails(agentOf(name), fault(r))
 	}
 	return err

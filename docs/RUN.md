@@ -31,7 +31,9 @@ The line that begins with `orchestrator:` says
 [whether an orchestrator session is there](#whether-an-orchestrator-session-is-there),
 in a factory that sets `session.gone_after`.
 "machine check not passed" names each machine that gets no work, with every part
-that it lacks and why: see [Check a machine](#check-a-machine). "machines lack"
+that it lacks and why: see [Check a machine](#check-a-machine). "agents not working"
+names each agent that fails, on which machine and why. It keeps only its own work
+from that machine. "machines lack"
 names what else a machine cannot use, such as a secret, and why. "agents kept from
 secrets" there says what the machine does not allow for that, and stops no work: see
 [What keeps a secret from an agent](MACHINES.md#what-keeps-a-secret-from-an-agent).
@@ -839,7 +841,8 @@ that nobody else asks for, and gives way as soon as your programs want it.
 
 ## Check a machine
 
-A machine gets a step or a gate only while its machine check has passed. The check goes the same way on every machine,
+A machine gets a step or a gate only while its machine check has passed. An agent that fails is named by the check and does
+not fail it: it keeps only its own work away. The check goes the same way on every machine,
 whether it is alone, a person joined it or a script started it, and it has these parts:
 
 - each program of [`tools.toml`](SUBSTRATE.md#toolstoml) without `secrets`, in its version;
@@ -859,20 +862,28 @@ satelle machine check nut
 ```
 
 It takes any name by which `satelle status` calls the machine, needs a `satelle serve` here and there, and waits for the
-result. It prints a line for each part, with `passed`, or `failed` and why. It exits with 0 only when the check passed.
+result. It prints a line for each part, with `passed`, or `failed` and why. It exits with 0 only when the check passed, also
+when an agent failed.
 
 - **One part fails, and the machine gets nothing**, also no work that could do without that part. The other machines go on.
+  An agent, and a missing tool that is the program of agents, are the exceptions.
   What a secret of `satelle.toml` is needed for is no part: one that cannot be read keeps only the work away that names it.
-- **An agent** that is not signed in or not installed passes where its `fallback` answers, and one at its usage limit
-  passes too. When the roles of a machine, or what they list, change so that one has work of an agent, the agents become a
+- **An agent that fails**, for whatever reason, keeps away only its own steps and gates, and those only where its `fallback`
+  does not answer either. Where the `fallback` answers, it does the work of the agent there. A `fallback` that fails keeps
+  nothing away from an agent that answers. All other work goes on, and work of an agent that no machine can do waits, with
+  the agent named in `satelle status`. An agent at its usage limit passes.
+- **A tool that is the program of agents** and is not on the PATH keeps away what these agents keep away when they fail, and
+  nothing else. In another version than the list has it fails the check like any other tool.
+- **When the roles of a machine, or what they list, change** so that one has work of an agent, the agents become a
   part of its check, and it gets no work of an agent before they were asked.
 - **A result holds** for 6 hours for an agent, 10 minutes for a tool, a push and the script, and one minute for the rest.
   When it is older, the part is checked again and the work waits for that. Most are looked at again before, at half that
-  time. A part that failed is looked at again after 15 minutes for an agent, and after at most one minute for the others.
+  time. A part that failed is looked at again after 15 minutes for an agent, and after at most one minute for the others. No
+  other work waits while an agent that failed is asked again.
 - **What runs goes on** to its end when a check fails. Once a later check passes the machine gets work again, without a
   restart.
 - `satelle status` lists each machine whose check has not passed under "machine check not passed", with every part that it
-  lacks and why, or says that the check has not ended.
+  lacks and why, or says that the check has not ended. An agent that fails is under "agents not working", with its machine.
 - The page Machines shows the result of each machine as the tag `check:` under its name, and its view lists every part.
 - A machine that runs an earlier release gets no work from a prime that has the check: run `satelle update` on it.
 - When no machine passes because the applied substrate is wrong, a person repairs it: see
@@ -1216,7 +1227,8 @@ The status tags are these, in this order:
 
 - `orchestrator:active`: the machine hands out the work now. No other machine has this tag.
 - `check:`, on every machine: how the last [machine check](#check-a-machine) ended, as the machine reports it.
-  - `check:passed`: it passed, also while parts of it are checked again.
+  - `check:passed`: it passed, also while parts of it are checked again, and also when an agent fails there. The view of
+    the machine names that agent and why.
   - `check:failed`: it did not pass, and the machine gets no work.
   - `check:unchecked`: there is no result. Its check has not ended, or its release is from before the machine
     check.
@@ -2295,7 +2307,7 @@ the machines, and the stories that it stops or slows.
 - It is for the orchestrator first. One that ends by itself, such as an agent at its limit whose fallback works, is for
   `nobody` and asks nothing.
 - An agent whose program is not installed on a machine raises nothing there while its fallback can do its work
-  there. One that is not signed in is still a `limit` there.
+  there. One that is not signed in or fails otherwise is still a `limit` there.
 - One cause is one action. A tool that three machines lack, and the steps that wait for it, are one action that names
   the machines and each story.
 - It ends by itself when its cause is gone, and is then in no list. The same trouble later is a new action with a new
@@ -3072,9 +3084,9 @@ satelle worker nut --tools    # also installs there what is missing of tools.tom
   it in as a device, joins it, checks each [tool](SUBSTRATE.md#toolstoml) of the
   factory, starts the service there and checks each agent as the service runs it.
   Each step is shown, and a fault with what mends it.
-- An agent that is not signed in or not installed there passes the check when its
-  fallback works there. The line of that agent says which of the two it is, and
-  that the fallback does its work.
+- An agent that fails there keeps only its own work from that machine. When its
+  fallback works there, the line of that agent says whether it is not installed,
+  not signed in or failing, and that the fallback does its work.
 - Where `machines.toml` gives that machine only roles without a step or gate that calls an
   agent, no agent is checked there and none is told to trust the folder.
 - It needs ssh without a password to that machine, and a git remote for the factory
@@ -3087,7 +3099,8 @@ satelle worker nut --tools    # also installs there what is missing of tools.tom
 - A tool that is missing there, or of another version, is installed after a `yes`,
   or with `--tools`: from the address in the list, after its sha256, and for
   Satelle alone. The programs that are there stay as they are. While one is
-  missing the machine gets no work, and it says so.
+  missing the machine gets no work, and it says so. A missing program of an agent
+  keeps only the work of its agents away.
 - Run it again at any time: it mends what is not right. Files that are not
   committed there, and a factory of another name, are left as they are.
 - The service ends with the ssh session until an administrator lets it linger, see

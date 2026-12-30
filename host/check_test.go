@@ -171,35 +171,35 @@ func barePath(t *testing.T, agents ...string) {
 	t.Setenv("PATH", bin)
 }
 
-func TestAnAgentPassesWhereItsFallbackAnswers(t *testing.T) {
+func agentLike(name, program, model, more string) string {
+	return "[agents." + name + "]\nprogram = \"" + program + "\"\nmodel = \"" + model + "\"\nfamily = \"" + name + "\"\nlimit = \"5m\"\n" + more
+}
+
+func TestAnAgentThatFailsDoesNotFailTheMachineCheck(t *testing.T) {
 	barePath(t)
 	runsAs(t, "signed-out", fails("Not logged in"))
 	runsAs(t, "at-its-end", fails("You've hit your 5-hour limit"))
 	runsAs(t, "broken", fails("API Error: 500"))
-	agent := func(name, program, model, more string) string {
-		return "[agents." + name + "]\nprogram = \"" + program + "\"\nmodel = \"" + model + "\"\nfamily = \"" + name + "\"\nlimit = \"5m\"\n" + more
-	}
-	const grokTool = "tool grok 1.2"
+	const answers, not = "; its fallback spare answers", "; its fallback spare does not answer: "
 	for name, c := range map[string]struct {
 		program, model, fallback string
-		passed                   bool
 		why                      []string
 	}{
-		"it answers":          {"claude", "well", "", true, nil},
-		"it is at its limit":  {"claude", "at-its-end", "", true, nil},
-		"it is not signed in": {"claude", "signed-out", "", false, []string{"Not logged in"}},
-		"it is not signed in, and its fallback answers":         {"claude", "signed-out", "well", true, []string{"not signed in; its fallback spare answers"}},
-		"it is not signed in, and its fallback is at its limit": {"claude", "signed-out", "at-its-end", true, []string{"not signed in; its fallback spare answers"}},
-		"it is not signed in, and its fallback fails":           {"claude", "signed-out", "broken", false, []string{"Not logged in", "its fallback spare does not answer", "API Error: 500"}},
-		"it is not installed":                                   {"grok", "well", "", false, []string{"grok is not installed on this machine"}},
-		"it is not installed, and its fallback answers":         {"grok", "well", "well", true, []string{"not installed; its fallback spare answers"}},
-		"it fails otherwise, and its fallback answers":          {"claude", "broken", "well", false, []string{"API Error: 500"}},
+		"it answers":          {"claude", "well", "", nil},
+		"it is at its limit":  {"claude", "at-its-end", "", nil},
+		"it is not signed in": {"claude", "signed-out", "", []string{"Not logged in"}},
+		"it is not signed in, and its fallback answers":         {"claude", "signed-out", "well", []string{"Not logged in", answers}},
+		"it is not signed in, and its fallback is at its limit": {"claude", "signed-out", "at-its-end", []string{"Not logged in", answers}},
+		"it is not signed in, and its fallback fails":           {"claude", "signed-out", "broken", []string{"Not logged in", not, "API Error: 500"}},
+		"it is not installed":                                   {"grok", "well", "", []string{"grok is not installed on this machine"}},
+		"it is not installed, and its fallback answers":         {"grok", "well", "well", []string{"grok is not installed on this machine", answers}},
+		"it fails otherwise, and its fallback answers":          {"claude", "broken", "well", []string{"API Error: 500", answers}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := newSmall(t)
-			agents := agent("coder", c.program, c.model, "")
+			agents := agentLike("coder", c.program, c.model, "")
 			if c.fallback != "" {
-				agents = agent("coder", c.program, c.model, "fallback = \"spare\"\n") + agent("spare", "claude", c.fallback, "")
+				agents = agentLike("coder", c.program, c.model, "fallback = \"spare\"\n") + agentLike("spare", "claude", c.fallback, "")
 			}
 			files := map[string]string{agentsFile: agents}
 			if c.program == "grok" {
@@ -209,7 +209,7 @@ func TestAnAgentPassesWhereItsFallbackAnswers(t *testing.T) {
 			must(t, w.learn(t.Context()))
 			now := w.checkNow()
 			p := partOf(t, now, "agent coder")
-			if p.Passed != c.passed || c.passed && (p.Why != "") != (c.why != nil) {
+			if p.Passed != (c.why == nil) || p.Narrow == p.Passed || (p.Why == "") != p.Passed {
 				t.Errorf("its part is %+v", p)
 			}
 			for _, want := range c.why {
@@ -217,27 +217,88 @@ func TestAnAgentPassesWhereItsFallbackAnswers(t *testing.T) {
 					t.Errorf("it does not say %q: %q", want, p.Why)
 				}
 			}
-			if (now.State == cloud.CheckPassed) != c.passed {
+			if now.State != cloud.CheckPassed || len(now.Lacks()) != 0 {
 				t.Errorf("the check is %+v", now)
 			}
 			if c.program != "grok" {
 				return
 			}
-			if p := partOf(t, now, grokTool); p.Passed != c.passed || !strings.Contains(p.Why, "grok is not on the PATH") {
+			if p := partOf(t, now, "tool grok 1.2"); p.Passed || !p.Narrow || !strings.HasPrefix(p.Why, "grok is not on the PATH") || strings.Contains(p.Why, "agent") {
 				t.Errorf("the part of its program is %+v", p)
 			}
 		})
 	}
-	t.Run("it is not installed, its fallback answers, and another agent of its program is at its limit", func(t *testing.T) {
+}
+
+func TestAnAgentThatFailsKeepsAwayOnlyItsOwnWork(t *testing.T) {
+	barePath(t)
+	runsAs(t, "broken", fails("API Error: 500"))
+	begin := func(t *testing.T, known []cloud.Host, files map[string]string) *trial {
 		w := newSmall(t)
-		w.put(map[string]string{toolsFile: listOf("grok", "1.2"),
-			agentsFile: agent("coder", "grok", "well", "fallback = \"spare\"\n") + agent("spare", "claude", "well", "") + agent("tired", "grok", "tired", "")})
-		limit := engine.Limit{Account: engine.Account{Agent: "tired", Program: "grok", Model: "tired"}, Until: time.Now().Add(time.Hour)}
-		w.Book.View(func(_ engine.Applied, state engine.State) { state.Limits[limit.Account] = limit })
+		w.put(files)
+		w.role.know(known)
+		must(t, w.Book.Create("sto_1", engine.Created{Title: "one", Repository: "child"}, ann))
 		must(t, w.learn(t.Context()))
-		now := w.checkNow()
-		if p := partOf(t, now, grokTool); now.State != cloud.CheckPassed || !p.Passed || !strings.Contains(p.Why, "agent coder: not installed; its fallback spare answers") || strings.Contains(p.Why, "tired") {
-			t.Errorf("the part of its program is %+v, and the check %+v", p, now)
+		return w
+	}
+	of := func(agent string) engine.Action {
+		return engine.Action{Item: "sto_1", Workflow: "small", Step: "first", Kind: engine.KindAgent, Agent: agent, Writes: []string{"**"}}
+	}
+	for name, known := range map[string][]cloud.Host{
+		"a machine that is alone": nil,
+		"a prime that has joined": {{ID: 1, This: true, Prime: true, Serves: true}, {ID: 2, Machine: "attic"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := begin(t, known, map[string]string{toolsFile: listOf("grok", "1.2"),
+				agentsFile: agentLike("coder", "claude", "broken", "") + agentLike("reader", "claude", "well", "fallback = \"coder\"\n") +
+					agentLike("writer", "claude", "broken", "fallback = \"spare\"\n") + agentLike("spare", "claude", "well", "") + agentLike("drawer", "grok", "well", "")})
+			does := func(agent, by string) {
+				t.Helper()
+				a := of(agent)
+				w.goes("the work of "+agent, a, w.me(), "")
+				who, err := w.author(t.Context(), a)
+				must(t, err)
+				if who, err = w.authorAt(t.Context(), a, w.me(), who); err != nil || who.Agent != by || (who.For != "") != (by != agent) {
+					t.Errorf("the work of %s is done by %+v: %v", agent, who, err)
+				}
+			}
+			all := func(when string) {
+				t.Helper()
+				for what, a := range workOf("sto_1", "small") {
+					w.goes(when+": "+what, a, w.me(), "")
+				}
+				does("reader", "reader")
+				does("writer", "spare")
+				for agent, why := range map[string]string{"coder": "API Error: 500", "drawer": "grok is not installed on this machine"} {
+					who, said, _ := w.assign(t.Context(), of(agent))
+					if who != "" || !strings.HasPrefix(said, nobody) || !strings.Contains(said, "it has not got agent "+agent+": ") || !strings.Contains(said, why) {
+						t.Errorf("%s: the work of %s goes to %q: %s", when, agent, who, said)
+					}
+				}
+			}
+			all("after the check")
+			w.able.ages(agentOf("coder"))
+			all("while the agent that failed is to be asked again")
+		})
+	}
+	t.Run("the program is removed after its agent answered", func(t *testing.T) {
+		real, err := filepath.Abs(filepath.Join(stage, "bin", "grok"))
+		must(t, err)
+		w := newSmall(t)
+		at := filepath.Join(w.toolsDir(), "bin", "grok")
+		write(t, at, "#!/bin/sh\ntest \"$1\" != --version || { echo grok 1.2; exit; }\nexec "+real+" \"$@\"\n")
+		must(t, os.Chmod(at, 0o755))
+		w.put(map[string]string{toolsFile: listOf("grok", "1.2"), agentsFile: agentLike("drawer", "grok", "well", "")})
+		must(t, w.Book.Create("sto_1", engine.Created{Title: "one", Repository: "child"}, ann))
+		must(t, w.learn(t.Context()))
+		w.goes("the work of the agent", of("drawer"), w.me(), "")
+		must(t, os.Remove(at))
+		w.able.ages(toolOf("grok", "1.2"))
+		must(t, w.learn(t.Context()))
+		must(t, w.learn(t.Context()))
+		w.goes("without its program the work of the agent", of("drawer"), "", nobody+"it has not got agent drawer: ")
+		for what, a := range workOf("sto_1", "small") {
+			w.goes("without it "+what, a, w.me(), "")
 		}
 	})
 }
@@ -288,7 +349,7 @@ func TestOnlyAMachineWithWorkOfAnAgentIsCheckedForAgents(t *testing.T) {
 			s, err := w.Status(t.Context())
 			must(t, err)
 			if c.calls {
-				if p := partOf(t, now, "agent coder"); now.State != cloud.CheckFailed || !strings.Contains(p.Why, "Not logged in") || len(s.Agents) != 1 {
+				if p := partOf(t, now, "agent coder"); now.State != cloud.CheckPassed || p.Passed || !strings.Contains(p.Why, "Not logged in") || len(s.Agents) != 1 {
 					t.Errorf("its check is %+v, and status shows the agents %+v", now, s.Agents)
 				}
 				return
@@ -324,11 +385,7 @@ func TestAMachineWithoutWorkOfAnAgentStillNeedsEveryOtherPart(t *testing.T) {
 		change    func(*testing.T, *trial)
 		part, why string
 	}{
-		"a tool": {func(_ *testing.T, w *trial) { w.put(map[string]string{toolsFile: listOf("quill", "1.2")}) }, "tool quill 1.2", "quill is not on the PATH"},
-		"a tool that is the program of an agent with a fallback": {func(t *testing.T, w *trial) {
-			barePath(t)
-			w.put(map[string]string{toolsFile: listOf("grok", "1.2"), agentsFile: strings.Replace(coder, "\"claude\"", "\"grok\"", 1) + "fallback = \"spare\"\n" + strings.Replace(coder, "agents.coder", "agents.spare", 1)})
-		}, "tool grok 1.2", "grok is not on the PATH"},
+		"a tool":     {func(_ *testing.T, w *trial) { w.put(map[string]string{toolsFile: listOf("quill", "1.2")}) }, "tool quill 1.2", "quill is not on the PATH"},
 		"a push":     {func(_ *testing.T, w *trial) { w.onlyReads(w.remote("")) }, remoteOf("child"), "the remote origin takes no push"},
 		"the script": {func(_ *testing.T, w *trial) { w.checksWith(noDatabase+"exit 1\n", "") }, "script fit", "no database here"},
 	} {
@@ -348,6 +405,21 @@ func TestAMachineWithoutWorkOfAnAgentStillNeedsEveryOtherPart(t *testing.T) {
 			}
 		})
 	}
+	t.Run("but not the program of an agent", func(t *testing.T) {
+		barePath(t)
+		w := newSmall(t)
+		w.put(someAgentWork("signed-out-of-all"))
+		w.put(map[string]string{toolsFile: listOf("grok", "1.2"), agentsFile: strings.Replace(coder, "\"claude\"", "\"grok\"", 1)})
+		w.begun.CanRun = []string{"tester", "checker"}
+		must(t, w.Book.Create("sto_1", engine.Created{Title: "one", Repository: "child"}, ann))
+		must(t, w.learn(t.Context()))
+		if p := partOf(t, w.checkNow(), "tool grok 1.2"); p.Passed || !strings.HasPrefix(p.Why, "grok is not on the PATH") {
+			t.Errorf("the part of the program is %+v", p)
+		}
+		for what, a := range workOf("sto_1", "small") {
+			w.goes(what, a, w.me(), "")
+		}
+	})
 }
 
 func TestAMachineWhoseRolesComeToNeedAnAgentWaitsForItsCheck(t *testing.T) {
@@ -387,7 +459,7 @@ func TestAMachineWhoseRolesComeToNeedAnAgentWaitsForItsCheck(t *testing.T) {
 				if answers {
 					w.goes("once its agent answered the work", a, w.me(), "")
 				} else {
-					w.goes("once its agent did not answer the work", a, "", "its machine check has not passed: agent coder")
+					w.goes("once its agent did not answer the work", a, "", nobody+"it has not got agent coder: ")
 				}
 			})
 		}
@@ -463,6 +535,21 @@ func TestWorkWaitsUntilAPartPastItsTimeIsCheckedAgain(t *testing.T) {
 		var p parcel
 		must(t, json.Unmarshal([]byte(w.share.tasks[7].result), &p))
 		if !p.Unfit || p.Lost != "its machine check has not passed: script fit: no database here" {
+			t.Errorf("it gives back %+v", p)
+		}
+	})
+	t.Run("a machine that was given work of an agent that fails there now", func(t *testing.T) {
+		t.Parallel()
+		runsAs(t, "broken-since", fails("API Error: 500"))
+		w := newSmall(t)
+		w.put(map[string]string{agentsFile: strings.Replace(coder, "model = \"coder\"", "model = \"broken-since\"", 1)})
+		must(t, w.learn(t.Context()))
+		must(t, w.Book.Create("sto_1", engine.Created{Title: "one", Repository: "child"}, ann))
+		w.Factory.carry(t.Context(), cloud.Lease{ID: 7}, engine.Action{Item: "sto_1", Step: "first", Kind: engine.KindAgent, Agent: "coder"})
+		w.share.all.Wait()
+		var p parcel
+		must(t, json.Unmarshal([]byte(w.share.tasks[7].result), &p))
+		if !p.Unfit || !strings.HasPrefix(p.Lost, "it has not got agent coder: ") || !strings.Contains(p.Lost, "API Error: 500") {
 			t.Errorf("it gives back %+v", p)
 		}
 	})
