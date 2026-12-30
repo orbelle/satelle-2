@@ -1075,7 +1075,7 @@ func TestTheSchedulesOfATaskStandInItsViewWithTheirForms(t *testing.T) {
 	w.equal("the menu", textsOf(linksOf(operations)), "Performance 1", "Workflows 1", "Tasks 2", "Machines 2", "Members")
 	w.equal("the marked entry", markedOf(body), tasks)
 	w.equal("the rows", entriesOf(body), "workflow-press", "workflow-sweeping")
-	if heads := words(between(body, "<thead>", "</thead>")); heads != "ID Title Updated" {
+	if heads := words(between(body, "<thead>", "</thead>")); heads != "ID Title Last run Updated" {
 		t.Errorf("the columns are %q", heads)
 	}
 	if rows := entriesOf(w.page(machines)); len(rows) != 2 || slices.ContainsFunc(rows, func(key string) bool { return strings.HasPrefix(key, "schedule-") }) {

@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+
+	"github.com/orbelle/satelle/v2/engine"
 )
 
 const (
@@ -31,6 +33,17 @@ func (k *kept) schedulesOf(name string) (all []string) {
 		}
 	}
 	return all
+}
+
+func (k *kept) lastRun(name string) (last *engine.Run) {
+	for _, schedule := range k.schedulesOf(name) {
+		for _, of := range k.state.Schedules[schedule].Runs {
+			if run := of.Last; run != nil && (last == nil || cmp.Or(run.Ended.Compare(last.Ended), cmp.Compare(run.Event, last.Event)) > 0) {
+				last = run
+			}
+		}
+	}
+	return last
 }
 
 func (k *kept) isTask(name string) bool {
@@ -108,10 +121,14 @@ func (p page) Flows() table {
 
 func (p page) Tasks() table {
 	t, all := p.table("Tasks", "No queue or schedule starts a workflow."), p.Schedules()
+	t.Measure = "Last run"
 	for _, name := range p.kept.flows(true) {
 		r := p.row(wordOf(kindTask), workflowKey(name), viewAt(atTasks, workflowKey(name)), name)
 		r.under(p.kept.startedBy(name))
 		r.together(startedIn(all, name))
+		if last := p.kept.lastRun(name); last != nil {
+			r.Measure = []cell{{Text: last.Result()}, {Text: age(last.Ended.Sub(last.Began))}}
+		}
 		t.Rows = append(t.Rows, r)
 	}
 	return t
