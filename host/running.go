@@ -126,6 +126,7 @@ func (c Config) with(r engine.Running, machine string, says said) (Config, error
 	c.Machine.Most, c.Machine.Dynamic = places.Most(machine, says.stories), most == engine.Dynamic
 	c.Machine.Type, _ = r.Type(machine, says.kind)
 	c.Machine.Limits = limitsOf(c.Machine.Type)
+	c.Machine.Memory = cmp.Or(c.memory[machine], c.memory[""])
 	paced, whole := c.Parallel != nil, engine.Parallel{}
 	if paced {
 		whole = *c.Parallel

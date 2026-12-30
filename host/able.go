@@ -31,6 +31,7 @@ const (
 const (
 	theHub    = "the hub"
 	setApart  = "agents kept from secrets"
+	holdsRun  = "limit of memory of a run"
 	ofTool    = "tool "
 	lacksFile = "lacks.json"
 )

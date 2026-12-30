@@ -57,6 +57,7 @@ type Status struct {
 	Views        []engine.View   `json:",omitempty"`
 	Joined       *Joined         `json:",omitempty"`
 	Shared       *Shared         `json:",omitempty"`
+	RunMemory    *RunMemory      `json:",omitempty"`
 	Service      *Service        `json:",omitempty"`
 	Unread       string          `json:",omitempty"`
 	Replaced     string          `json:",omitempty"`
@@ -329,6 +330,9 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 	}
 	if serving {
 		s.Lacks, s.Shared = cloud.WithoutParts(f.lacking(), f.keptCheck()), f.shared()
+	}
+	if memory := f.runMemory(c); memory != (RunMemory{}) {
+		s.RunMemory = &memory
 	}
 	var machines []cloud.Host
 	if joined != nil {

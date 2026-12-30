@@ -239,6 +239,7 @@ func (d *doctor) substrate(ctx context.Context, commit string) {
 	if !d.found(configFile, err, edit) {
 		return
 	}
+	d.memory(ctx, f, c)
 	if d.inForce {
 		d.automodes(c.Permits)
 	}
@@ -268,6 +269,24 @@ func (d *doctor) substrate(ctx context.Context, commit string) {
 			}
 		}
 	}
+}
+
+func (d *doctor) memory(ctx context.Context, f *Factory, c Config) {
+	limit := f.runMemory(c).Most
+	if limit == 0 {
+		return
+	}
+	n := Finding{What: "memory of a run", Works: true}
+	if d.f.Serving() {
+		for _, l := range d.f.lacking() {
+			if l.What == holdsRun {
+				n.Note = l.Why
+			}
+		}
+	} else if err := f.holdsMemory(ctx, c, limit); err != nil {
+		n.Note = veil(err.Error())
+	}
+	d.findings = append(d.findings, n)
 }
 
 func (d *doctor) tools(ctx context.Context, f *Factory, c Config, commit, edit string) {

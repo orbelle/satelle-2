@@ -455,7 +455,7 @@ func (f *Factory) script(ctx context.Context, a engine.Action) (_ *child, done f
 	if err != nil {
 		return nil, nil, false, err
 	}
-	commands := engine.Commands{Base: base, Env: append(s.env, "TMPDIR="+filepath.Join(scratch, ownFiles)), Through: through, Work: f.workDir, Hide: veil,
+	commands := engine.Commands{Base: base, Env: append(s.env, "TMPDIR="+filepath.Join(scratch, ownFiles)), Through: f.limited(through, s.config), Work: f.workDir, Hide: veil,
 		Scripts: func(string) string { return filepath.Dir(scriptIn(s.substrate, a.Command)) }}
 	if a.Raises != nil {
 		if err = os.Mkdir(filepath.Join(scratch, raiseFolder), 0o700); err != nil {
@@ -513,6 +513,9 @@ func (f *Factory) command(ctx context.Context, a engine.Action) (engine.Report, 
 		f.able.forgetTools()
 	}
 	a.Command = filepath.Base(a.Command)
+	if c.spent != 0 {
+		return engine.Report{Verdict: engine.Cannot, Reason: f.outOfMemory(a.Command, c.spent), Barred: a.Kind == engine.KindCheck}, nil
+	}
 	r := engine.Commands{Hide: veil}.Read(a, c.scratch, code, err)
 	if a.Raises != nil && r.Verdict == engine.Passed {
 		if r.Stories, err = f.writtenStories(c.scratch); err != nil {

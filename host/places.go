@@ -122,16 +122,23 @@ func readOwnLimits() (*ownLimits, error) {
 	if err != nil {
 		return nil, err
 	}
-	var l ownLimits
-	err = decode(filepath.Join(dir, ownFile), &l)
+	var file struct {
+		Items     *int
+		Load      *Limits
+		RunMemory any `toml:"run_memory"`
+	}
+	err = decode(filepath.Join(dir, ownFile), &file)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 		return nil, nil
 	case err != nil:
 		return nil, err
-	case l.Items < 1:
+	case file.Items == nil && file.Load == nil && file.RunMemory != nil:
+		return nil, nil
+	case file.Items == nil || *file.Items < 1:
 		return nil, fmt.Errorf("%s: items is missing: how many places this machine has, at least 1", ownFile)
 	}
+	l := ownLimits{Items: *file.Items, Load: file.Load}
 	if l.Load != nil {
 		if fault := l.Load.fault(); fault != "" {
 			return nil, fmt.Errorf("%s: load: %s", ownFile, fault)
