@@ -2772,10 +2772,18 @@ the top say so with the reason of the gate, and name the stories that wait for r
 satelle order sto_3 sto_1
 ```
 
-- A person of the factory or the orchestrator puts the stories that are still
-  before the step where stories wait in an order. When there is room, the first of
-  them that is approved goes on. The others follow, the oldest first.
-- A new order takes the place of the last one.
+- A person of the factory or the orchestrator puts open stories in an order, at
+  whatever step they are, trials too. The next free place goes to the first of them
+  that is ready and that the machine may take, before all other work, urgent work too.
+- The first of them that is approved also gets the next room at the step where stories
+  wait. The others follow, the oldest first.
+- The order stops no work that has begun. It lifts no gate, hold, dependency, role or limit,
+  and a place that no story in it can use goes to other work at once.
+- A story keeps its place through its steps, until it ends or a new order takes the
+  place of the whole last one. `satelle status` says under each open story in the order
+  which place it has and what it waits for.
+- An order that was given before the update to a release with this rule counts by it
+  too, for its stories that are still open.
 - "Let in above the limit" stands under each open story that the gate let in
   although there was no room, with the reason.
 

@@ -866,6 +866,7 @@ func (v view) met(id string) bool {
 
 type row struct {
 	it     *Item
+	order  int
 	urgent bool
 	rank   int
 	over   bool
@@ -880,7 +881,7 @@ func (d decider) rows() (rows []row) {
 		if len(next) == 0 {
 			continue
 		}
-		r := row{it: it, rank: d.view(it).rank(), next: next}
+		r := row{it: it, order: d.state.orders(it), rank: d.view(it).rank(), next: next}
 		if next[0].Look != nil {
 			r.rank = 3
 		} else if slices.ContainsFunc(next, Action.Works) {
@@ -904,7 +905,7 @@ func (a row) before(b row) int {
 		}
 		return 1
 	}
-	order := cmp.Or(yes(a.urgent, b.urgent), cmp.Compare(a.rank, b.rank), yes(a.over, b.over))
+	order := cmp.Or(earlier(a.order, b.order), yes(a.urgent, b.urgent), cmp.Compare(a.rank, b.rank), yes(a.over, b.over))
 	if order == 0 && !a.over {
 		order = cmp.Compare(b.holds, a.holds)
 	}
