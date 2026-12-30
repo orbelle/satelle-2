@@ -33,6 +33,7 @@ const (
 
 type table struct {
 	Name  string
+	Bare  bool
 	Over  []over
 	Tells []column
 	Rows  []row
@@ -120,8 +121,6 @@ func (p page) table(name, empty string) table {
 func (p page) row(id cell, key, path, name string) row {
 	return row{Key: key, Value: key, path: path, ID: id, Title: cell{Title: name, Href: p.link(path)}, Updated: cell{Text: none}}
 }
-
-func wordOf(kind string) cell { return cell{Text: capital(kind)} }
 
 func (r *row) under(texts ...string) {
 	for _, text := range texts {
@@ -272,12 +271,15 @@ func (p page) Machines() table { return p.plants(machines(p.Hosts, p.Status.Runs
 func (p page) plants(all []machine) table {
 	t := p.table("machines", noMachine)
 	for _, m := range all {
-		r := p.row(wordOf(kindMachine), m.key(), viewAt(atMachines, m.key()), m.Called)
+		r := p.row(cell{Text: m.Number()}, m.key(), viewAt(atMachines, m.key()), m.Called)
 		version := none
 		if runs := m.Host.Runs(); runs != nil {
 			version = strings.TrimPrefix(runs.Version, "v")
 		}
-		r.under(m.alias(), version)
+		if alias := m.alias(); alias != m.Number() {
+			r.under(alias)
+		}
+		r.under(version)
 		for _, tag := range p.tagsOf(m) {
 			r.Under = append(r.Under, cell{Chips: []chip{tag}})
 		}
@@ -449,8 +451,9 @@ func (p page) stuck(all []query.Agent) map[string]query.Issue {
 
 func (p page) crew(all []query.Agent, stuck map[string]query.Issue) table {
 	t := p.table("agents", "No agent is known yet.")
+	t.Bare = true
 	for _, a := range all {
-		r := p.row(wordOf(kindAgent), agentKey(a.Name), viewAt(atAgents, agentKey(a.Name)), a.Name)
+		r := p.row(cell{}, agentKey(a.Name), viewAt(atAgents, agentKey(a.Name)), a.Name)
 		r.Stands = []cell{p.over(a)}
 		if at := stuck[a.Name].Until; !at.IsZero() {
 			r.under(until(at))

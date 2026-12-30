@@ -168,8 +168,9 @@ func TestAnOperatorChangesHowMuchAMachineTakesAtATerminalAndReadsItOnTheWeb(t *t
 		return number
 	}
 	made := strings.Replace(row, "machine-", "m", 1)
-	if said := under(); !strings.HasPrefix(said, made+" ") {
-		t.Errorf("under its name the machine says %q, and not %q", said, made)
+	line := shown(regexp.MustCompile(`(?s)<tr class="row" id="` + row + `">.*?</tr>`).FindString(w.open("/f/trial/machines")))
+	if !strings.HasPrefix(line, made+" ") || strings.Count(line+" ", made+" ") != 1 {
+		t.Errorf("the row of the machine says %q, and does not begin with %q and have it once", line, made)
 	}
 	if said := shown(w.item(at).Body); !strings.Contains(said, name) {
 		t.Errorf("the opened machine does not say its full name %s:\n%s", name, said)

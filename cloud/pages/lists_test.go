@@ -45,23 +45,25 @@ const arranged = `(() => {
 	for (const table of tables) {
 		if (table.matches('.figures')) continue;
 		if (!table.matches('.listed')) bad.push('a list has the layout ' + table.className);
+		const bare = table.matches('.bare');
 		const heads = [...table.tHead.querySelectorAll('th')].map(e => e.textContent).join(' ');
-		if (heads !== 'ID Title Updated') bad.push('a list has the places ' + heads);
+		if (heads !== (bare ? 'Title Updated' : 'ID Title Updated')) bad.push('a list has the places ' + heads);
 		if (box(table.tHead).width > 1 || box(table.tHead).height > 1) bad.push('a list has a line of headings');
 		for (const row of table.querySelectorAll(':scope > tbody > tr')) {
 			const say = what => bad.push((row.id || row.cells[0].textContent) + ' ' + what), cells = [...row.cells], classes = cells.map(e => e.className).join(' ');
 			rows++;
-			if (classes !== 'id says updated') { say('has the places ' + classes); continue; }
-			const [id, says, updated] = cells, [titled, under] = says.children, first = e => { const by = ends(e)[0]; return by.top + by.height / 2; };
+			if (classes !== (bare ? 'says updated' : 'id says updated')) { say('has the places ' + classes); continue; }
+			const [says, updated] = cells.slice(-2), [titled, under] = says.children, first = e => { const by = ends(e)[0]; return by.top + by.height / 2; };
 			if (!titled?.matches('.titled') || says.children.length > 2 || under && !under.matches('.under')) say('has another layout: ' + [...says.children].map(e => e.className).join(' '));
 			const own = cells.map(e => box(e).left).concat([...ends(updated)].at(-1).right);
-			own.forEach((x, i) => { if (!near(x, edges[i] ??= x)) say('has the edge ' + i + ' at ' + x + ', and another row at ' + edges[i]); });
+			own.forEach((x, n) => { const i = bare && n ? n + 1 : n; if (!near(x, edges[i] ??= x)) say('has the edge ' + i + ' at ' + x + ', and another row at ' + edges[i]); });
 			if (box(row).right - own.at(-1) > 14) say('has its age ' + (box(row).right - own.at(-1)) + ' pixels before the right edge');
-			for (const e of [id, updated]) {
+			for (const e of cells.filter(e => e !== says)) {
 				if (Math.abs(first(e) - first(titled.querySelector('.title'))) > 8) say('has ' + e.className + ' on another line than its title');
 				if (e.scrollWidth > e.clientWidth) say('shows ' + e.className + ' cut: ' + e.textContent);
 			}
 			if (under && (box(under).height > 20.5 || box(under).top < box(titled).bottom - 1)) say('has more than one line under its title');
+			if (under && box(under).left < box(row).left - 0.5) say('has the line under its title over the left edge');
 			const word = row.querySelector('.standing .word');
 			if (word && (getComputedStyle(word).borderTopWidth !== '0px' || getComputedStyle(word).backgroundColor !== 'rgba(0, 0, 0, 0)' || getComputedStyle(word).textTransform !== 'none')) say('has its step in a frame');
 			const texts = [], walk = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
@@ -113,6 +115,7 @@ func TestEveryGroupOfEveryPageHasIDTitleAndUpdatedAtTheSameEdges(t *testing.T) {
 	}
 	whole := stocked(t, crowding)
 	whole.crowds(0, 2)
+	whole.source.slack.Channels = append(whole.source.slack.Channels, cloud.SlackChannel{ID: "C0WMWMWMWMW", Name: "wide"})
 	for _, on := range []string{"host 4", "host 5"} {
 		whole.ends(whole.starts("dust", on, "host 4", "host 5")[0], engine.Failed, "", "the broom broke")
 	}
@@ -120,7 +123,7 @@ func TestEveryGroupOfEveryPageHasIDTitleAndUpdatedAtTheSameEdges(t *testing.T) {
 	own.source.rights, own.source.person = []string{"follow"}, "ann"
 	type holds struct{ lists, rows int }
 	pages := map[string]holds{home: {3, 8}, needs: {1, 5}, home + "inbox": {1, 1}, wanted: {1, 1}, listed: {4, 11}, epics: {1, 2}, epics + "/epic-web": {1, 3}, workflows: {1, 3}, tasks: {1, 2},
-		tasks + "/workflow-sweeping": {1, 2}, plants: {1, 2}, home + "agents": {1, 2}, standing: {2, 4}, membersAt: {1, 5}, home + "slack": {1, 1}, performance: {}}
+		tasks + "/workflow-sweeping": {1, 2}, plants: {1, 2}, home + "agents": {1, 2}, standing: {2, 4}, membersAt: {1, 5}, home + "slack": {1, 2}, performance: {}}
 	for _, l := range viewsOf(whole.page(home)) {
 		path, _, _ := strings.Cut(l.href, "?")
 		if _, known := pages[path]; !known {
@@ -177,7 +180,7 @@ func TestEveryGroupOfEveryPageHasIDTitleAndUpdatedAtTheSameEdges(t *testing.T) {
 	}
 }
 
-const placesOfARow = `(?s)<td class="id">(.*?)</td><td class="says">(.*?</span></div>)(.*?)</td>\s*<td class="updated">(.*?)</td>`
+const placesOfARow = `(?s)(?:<td class="id">(.*?)</td>)?<td class="says">(.*?</span></div>)(.*?)</td>\s*<td class="updated">(.*?)</td>`
 
 var (
 	aPlace = regexp.MustCompile(placesOfARow)
@@ -190,8 +193,12 @@ func inPlaces(row string) string {
 	if m == nil {
 		return row
 	}
+	places := m[1:]
+	if !strings.Contains(row, `<td class="id">`) {
+		places = m[2:]
+	}
 	var all []string
-	for _, text := range m[1:] {
+	for _, text := range places {
 		all = append(all, aDate.ReplaceAllString(anAge.ReplaceAllString(words(text), "AGE"), "DATE"))
 	}
 	return strings.Join(all, " | ")
@@ -230,25 +237,25 @@ func TestTheLineUnderTheTitleSaysForEachKindWhatBelongsToIt(t *testing.T) {
 		home + "inbox": {"s-sto_90": "sto_90 | One gate less | unheard operator raised AGE ago | AGE"},
 		wanted:         {"s-sto_90": "sto_90 | One gate less | heard operator raised AGE ago | AGE"},
 		plants: {
-			"machine-4": "Machine | home | m4 2.3.32 orchestrator :active check :unchecked type :balanced max :dynamic role :all ░░░░░░░░░░░░ 0 / 12 | AGE",
-			"machine-5": "Machine | nut | m5 2.3.32 check :unchecked type :balanced max :dynamic role :all | AGE",
+			"machine-4": "m4 | home | 2.3.32 orchestrator :active check :unchecked type :balanced max :dynamic role :all ░░░░░░░░░░░░ 0 / 12 | AGE",
+			"machine-5": "m5 | nut | 2.3.32 check :unchecked type :balanced max :dynamic role :all | AGE",
 		},
 		standing: {
-			"machine-5":    "Machine | nut | not serving m5 2.3.32 check :unchecked type :balanced max :dynamic role :all | AGE",
-			"agent-scribe": "Agent | scribe | at its limit until DATE m4 quill goose | AGE",
+			"machine-5":    "m5 | nut | not serving 2.3.32 check :unchecked type :balanced max :dynamic role :all | AGE",
+			"agent-scribe": "scribe | at its limit until DATE m4 quill goose | AGE",
 		},
-		home + "agents": {"agent-scribe": "Agent | scribe | at its limit until DATE m4 quill goose | AGE", "agent-spare": "Agent | spare | works m4 quill goose | AGE"},
+		home + "agents": {"agent-scribe": "scribe | at its limit until DATE m4 quill goose | AGE", "agent-spare": "spare | works m4 quill goose | AGE"},
 		membersAt: {
-			"member-bo":      "Member | bo | reader raise requests, see everything of the factory bo@example.com | AGE",
-			"member-cy":      "Member | cy | mute nothing cy@example.com not recorded yet | —",
-			"member-monitor": "Member | monitor | reader raise requests, follow their own requests with a key kind :service not posted yet | —",
-			"invitation-7":   "Invitation | dee | invited reader raise requests, see everything of the factory by link, until DATE | —",
+			"member-bo":      "bo | reader raise requests, see everything of the factory bo@example.com | AGE",
+			"member-cy":      "cy | mute nothing cy@example.com not recorded yet | —",
+			"member-monitor": "monitor | reader raise requests, follow their own requests with a key kind :service not posted yet | —",
+			"invitation-7":   "dee | invited reader raise requests, see everything of the factory by link, until DATE | —",
 		},
-		epics:                        {"epic-web": "Epic | A web of words | 0% 0 done, 4 open | AGE"},
-		workflows:                    {"workflow-custom": "Workflow | custom | category custom | —"},
-		tasks:                        {"workflow-press": "Task | press | queue monday | —", "workflow-sweeping": "Task | sweeping | schedule dust waits every 6h0m0s the next at DATE | —"},
+		epics:                        {"epic-web": "A web of words | 0% 0 done, 4 open | AGE"},
+		workflows:                    {"workflow-custom": "custom | category custom | —"},
+		tasks:                        {"workflow-press": "press | queue monday | —", "workflow-sweeping": "sweeping | schedule dust waits every 6h0m0s the next at DATE | —"},
 		tasks + "/workflow-sweeping": {"s-" + run: run + " | dust | failed began DATE the broom broke home | AGE"},
-		home + "slack":               {"channel-C1": "Channel | #wishes |  | —"},
+		home + "slack":               {"channel-C1": "C1 | #wishes |  | —"},
 	} {
 		for key, want := range rows {
 			if got := inPlaces(w.line(path, key)); got != want {
@@ -402,6 +409,20 @@ func TestAScreenReaderHearsWhatEachPlaceOfAListIs(t *testing.T) {
 	c, _ := w.chromium(home)
 	base := originOf(c)
 	for _, width := range []int{360, 1440} {
+		w.chosen(c, base, home+"agents", "light", width)
+		var said []string
+		beside := 0
+		for _, n := range c.Heard() {
+			switch n.Role {
+			case "columnheader":
+				said = append(said, n.Name)
+			case "cell", "gridcell":
+				beside++
+			}
+		}
+		if rows := len(entriesOf(w.page(home + "agents"))); !slices.Equal(said, []string{"Title", "Updated"}) || rows == 0 || beside != 2*rows {
+			t.Errorf("at %d pixels a list of %d agents is heard with the headings %q and %d cells", width, rows, said, beside)
+		}
 		w.chosen(c, base, filter("running"), "light", width)
 		var heads []string
 		cells, works := 0, false

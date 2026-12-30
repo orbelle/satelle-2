@@ -86,8 +86,10 @@ func TestMachinesListsEachMachineWithItsAliasInARowThatOpens(t *testing.T) {
 		{"machine-7", "omarchy-ann-barn", "—", "2.3.32 check :unchecked role :all"}, {"machine-8", "omarchy-ann-loft", "omarchy-ann-loft", "2.3.32 check :unchecked role :all"},
 	} {
 		row := rowsOf(body)[c.key]
-		if got := words(row); !strings.HasPrefix(got, strings.Join(strings.Fields("Machine "+c.name+" "+strings.Trim(c.alias, "—")+" "+c.shows), " ")+" ") || strings.Contains(got, "takes") || strings.Contains(got, "of ann") || strings.Contains(got, "of bo") {
-			t.Errorf("the row of %s says %q, and not its name, the alias %s and %s, without whose it is", c.name, got, c.alias, c.shows)
+		number := strings.Replace(c.key, "machine-", "m", 1)
+		under := strings.TrimPrefix(strings.Trim(c.alias, "—"), number)
+		if got := words(row); !strings.HasPrefix(got, strings.Join(strings.Fields(number+" "+c.name+" "+under+" "+c.shows), " ")+" ") || strings.Contains(got, "takes") || strings.Contains(got, "of ann") || strings.Contains(got, "of bo") {
+			t.Errorf("the row of %s says %q, and not its number, its name, the alias %s and %s, without whose it is", c.name, got, c.alias, c.shows)
 		}
 		id := strings.TrimPrefix(c.key, "machine-")
 		at := c.alias

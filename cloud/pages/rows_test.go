@@ -267,8 +267,8 @@ func TestAMachineIsShortClosedAndWholeOpenAC2(t *testing.T) {
 		cloud.Host{ID: 13, Machine: "desk", Principal: "bo", Does: staff.Own, Chose: staff.Work, Serves: true, Offer: offers("2.3.32", "0123abcd", 2, 2, "")},
 		cloud.Host{ID: 14, Machine: "pad", Principal: "cy", Does: staff.Watch, Serves: true, Offer: offers("2.3.32", "0123abcd", 2, 2, "")})
 	for key, want := range map[string]string{
-		"machine-4": "Machine nut lacks something m4 2.3.32 orchestrator :active check :unchecked role :all █ ░░░░░ 1 / 6 2h 10m", "machine-7": "Machine attic m7 2.3.32 check :unchecked role :all ░░ 0 / 2 3h 4m", "machine-9": "Machine shed not serving m9 check :unchecked role :all —", "machine-12": "Machine loft m12 check :unchecked role :all —",
-		"machine-13": "Machine desk m13 2.3.32 check :unchecked does :own role :all ░░ 0 / 2 —", "machine-14": "Machine pad m14 2.3.32 check :unchecked does :watch role :all —",
+		"machine-4": "m4 nut lacks something 2.3.32 orchestrator :active check :unchecked role :all █ ░░░░░ 1 / 6 2h 10m", "machine-7": "m7 attic 2.3.32 check :unchecked role :all ░░ 0 / 2 3h 4m", "machine-9": "m9 shed not serving check :unchecked role :all —", "machine-12": "m12 loft check :unchecked role :all —",
+		"machine-13": "m13 desk 2.3.32 check :unchecked does :own role :all ░░ 0 / 2 —", "machine-14": "m14 pad 2.3.32 check :unchecked does :watch role :all —",
 	} {
 		if got := w.closed(key); got != want {
 			t.Errorf("AC2: the closed row says %q, and not %q", got, want)
@@ -338,12 +338,12 @@ func TestAMachineThatDoesNotServeShowsNoPlacesOfAnOldOfferAC2(t *testing.T) {
 		offer        json.RawMessage
 		closed, load string
 	}{
-		{true, false, throttled, "Machine attic m7 2.3.32 check :unchecked role :all ░░░░░░ 0 / 6 3h 4m", "Places takes 2 of 6 Load cpu use 93.5%"},
-		{false, false, throttled, "Machine attic not serving m7 2.3.32 check :unchecked role :all 3h 4m", "Load not reported"},
-		{true, true, throttled, "Machine attic no answer m7 2.3.32 check :gone role :all 3h 4m", "Load not reported"},
-		{false, true, throttled, "Machine attic no answer m7 2.3.32 check :gone role :all 3h 4m", "Load not reported"},
-		{false, false, json.RawMessage(`{"items":3}`), "Machine attic not serving m7 check :unchecked role :all 3h 4m", "Load not reported"},
-		{true, true, json.RawMessage(`{"items":3}`), "Machine attic no answer m7 check :gone role :all 3h 4m", "Load not reported"},
+		{true, false, throttled, "m7 attic 2.3.32 check :unchecked role :all ░░░░░░ 0 / 6 3h 4m", "Places takes 2 of 6 Load cpu use 93.5%"},
+		{false, false, throttled, "m7 attic not serving 2.3.32 check :unchecked role :all 3h 4m", "Load not reported"},
+		{true, true, throttled, "m7 attic no answer 2.3.32 check :gone role :all 3h 4m", "Load not reported"},
+		{false, true, throttled, "m7 attic no answer 2.3.32 check :gone role :all 3h 4m", "Load not reported"},
+		{false, false, json.RawMessage(`{"items":3}`), "m7 attic not serving check :unchecked role :all 3h 4m", "Load not reported"},
+		{true, true, json.RawMessage(`{"items":3}`), "m7 attic no answer check :gone role :all 3h 4m", "Load not reported"},
 	} {
 		h := &w.source.hosts[1]
 		h.Serves, h.Gone, h.Offer = c.serves, c.gone, c.offer
@@ -358,7 +358,7 @@ func TestAMachineThatCannotWorkSaysSoAndWhyAC2(t *testing.T) {
 	t.Parallel()
 	w := busy(t)
 	w.source.hosts[1].Serves, w.source.hosts[1].Offer = false, json.RawMessage(`{"items":0,"cannot":"the commit is away"}`)
-	if got, want := w.closed("machine-7"), "Machine attic cannot work m7 check :unchecked role :all 3h 4m"; got != want {
+	if got, want := w.closed("machine-7"), "m7 attic cannot work check :unchecked role :all 3h 4m"; got != want {
 		t.Errorf("AC2: the closed row says %q, and not %q", got, want)
 	}
 	open := w.opened("machine-7")
@@ -399,7 +399,7 @@ func TestAVersionIsShownOnlyWhereItDiffersAC3(t *testing.T) {
 		w.source.hosts[1].Offer = offers(c.version, c.commit, 2, 2, "")
 		body := w.page(home + "machines")
 		row := rowsOf(body)["machine-7"]
-		if !strings.Contains(row, `<span>m7</span> <span>`+c.closed+`</span>`) {
+		if !strings.Contains(row, `<div class="under"><div><span>`+c.closed+`</span>`) {
 			t.Errorf("AC3: with %+v the closed row is %s", c, row)
 		}
 		for _, unwanted := range []string{"fedc3210", "0123abcd", "differs"} {
@@ -450,7 +450,7 @@ func TestAnAgentHasOneStateOverAllMachinesAC4(t *testing.T) {
 		{true, []cloud.Agent{late, past}, "not checked yet"},
 	} {
 		set(c.serves, c.agents...)
-		if got := w.ageless("AC4", w.line(where("agent-scribe"), "agent-scribe")); got != "Agent scribe "+c.want+" m1 m2 quill goose" {
+		if got := w.ageless("AC4", w.line(where("agent-scribe"), "agent-scribe")); got != "scribe "+c.want+" m1 m2 quill goose" {
 			t.Errorf("AC4: %+v is told as %q, and not %s", c.agents, got, c.want)
 		}
 	}
@@ -464,7 +464,7 @@ func TestAnAgentHasOneStateOverAllMachinesAC4(t *testing.T) {
 	} {
 		set(true, c.able, c.unable)
 		w.source.hosts[1].Offer = json.RawMessage(`{"items":0,"cannot":"the commit is away"}`)
-		if got := w.ageless("AC4", w.line(where("agent-scribe"), "agent-scribe")); got != "Agent scribe "+c.want+" m1 m2 quill goose" {
+		if got := w.ageless("AC4", w.line(where("agent-scribe"), "agent-scribe")); got != "scribe "+c.want+" m1 m2 quill goose" {
 			t.Errorf("AC4: beside a serving machine that cannot work, %+v is told as %q, and not %s", c.able, got, c.want)
 		}
 		w.has("AC4: the open row", w.opened("agent-scribe"), c.open, "m2 the machine cannot work, checked 2h 0m ago")
@@ -514,7 +514,7 @@ func TestAnAgentSaysWhereItsFallbackDoesItsWork(t *testing.T) {
 			{ID: 1, Machine: "m1", Prime: true, Serves: true, Agents: []cloud.Agent{c.first, spare}},
 			{ID: 2, Machine: "m2", Serves: true, Agents: []cloud.Agent{c.second, c.other}},
 		}
-		if got := w.closed("agent-scribe"); got != "Agent scribe "+c.state+" m1 m2 quill goose 2h 0m" {
+		if got := w.closed("agent-scribe"); got != "scribe "+c.state+" m1 m2 quill goose 2h 0m" {
 			t.Errorf("%s: the row is %q, and does not say %s", name, got, c.state)
 		}
 		w.has(name, w.opened("agent-scribe"), "State "+c.state+" Program", "m1 "+c.one+", checked 2h 0m ago", "m2 "+c.two+", checked 2h 0m ago")
@@ -531,12 +531,12 @@ func TestAC6ThePageShowsTheLevelBesideTheModel(t *testing.T) {
 	}
 	w.source.hosts = []cloud.Host{at(4, "nut", "high", cloud.Working, time.Time{}), at(5, "attic", "", cloud.Working, time.Time{}),
 		at(6, "shed", "low", cloud.Working, time.Time{}), at(7, "barn", "low", cloud.AtLimit, now.Add(time.Hour))}
-	if got, want := w.closed("agent-scribe"), "Agent scribe works on some m4 m5 m6 m7 quill goose 2h 0m"; got != want {
+	if got, want := w.closed("agent-scribe"), "scribe works on some m4 m5 m6 m7 quill goose 2h 0m"; got != want {
 		t.Errorf("AC6: the closed row says %q, and not %q", got, want)
 	}
 	w.has("AC6: the open row", w.opened("agent-scribe"), "Effort high", "nut works, checked", "attic works, checked", "shed not checked lately, checked", "barn at its limit until")
 	w.source.hosts[0].Agents[0].Effort = ""
-	if got, want := w.closed("agent-scribe"), "Agent scribe works on some m4 m5 m6 m7 quill goose 2h 0m"; got != want {
+	if got, want := w.closed("agent-scribe"), "scribe works on some m4 m5 m6 m7 quill goose 2h 0m"; got != want {
 		t.Errorf("AC6: with no level the closed row says %q, and not %q", got, want)
 	}
 	open := w.opened("agent-scribe")
@@ -885,7 +885,7 @@ func TestAC6TheFullNameStandsBesideTheShortOne(t *testing.T) {
 	w := busy(t)
 	w.source.hosts[0].Machine, w.source.hosts[1].Machine = "ann-nut", "ann-attic"
 	w.has("AC6: a machine", w.opened("machine-4"), "Name ann-nut")
-	w.has("the closed machine", w.closed("machine-4"), "m4 2.3.32 orchestrator :active check :unchecked role :all")
+	w.has("the closed machine", w.closed("machine-4"), "m4 ann-nut 2.3.32 orchestrator :active check :unchecked role :all")
 	w.has("AC6: an opened run", w.opened("s-sto_6"), "Machine ann-nut")
 	if body := w.page(listed + "/sto_6"); !strings.Contains(body, `title="ann-nut"`) {
 		t.Errorf("AC6: the page of the story does not have the full name on hover:\n%s", body)

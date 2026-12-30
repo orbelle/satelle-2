@@ -98,8 +98,9 @@ func (k *kept) startedBy(name string) string {
 
 func (p page) Flows() table {
 	t := p.table("Workflows", "No workflow is applied.")
+	t.Bare = true
 	for _, name := range p.kept.flows(false) {
-		r := p.row(wordOf(kindWorkflow), workflowKey(name), viewAt(atWorkflows, workflowKey(name)), name)
+		r := p.row(cell{}, workflowKey(name), viewAt(atWorkflows, workflowKey(name)), name)
 		r.under(p.kept.startedBy(name))
 		t.Rows = append(t.Rows, r)
 	}
@@ -108,8 +109,9 @@ func (p page) Flows() table {
 
 func (p page) Tasks() table {
 	t, all := p.table("Tasks", "No queue or schedule starts a workflow."), p.Schedules()
+	t.Bare = true
 	for _, name := range p.kept.flows(true) {
-		r := p.row(wordOf(kindTask), workflowKey(name), viewAt(atTasks, workflowKey(name)), name)
+		r := p.row(cell{}, workflowKey(name), viewAt(atTasks, workflowKey(name)), name)
 		r.under(p.kept.startedBy(name))
 		r.together(startedIn(all, name))
 		t.Rows = append(t.Rows, r)

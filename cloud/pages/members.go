@@ -170,12 +170,10 @@ func kindOfService(who cloud.Person) string {
 
 func (p page) People() table {
 	t := p.table("members", "Nobody is a member.")
+	t.Bare = true
 	for _, s := range p.crewOf(p.Content.(people)) {
-		kind, state := kindMember, cell{Text: s.role}
-		if s.Invitation != 0 {
-			kind = kindInvitation
-		}
-		r := p.row(wordOf(kind), s.key, viewAt(atMembers, s.key), s.Name)
+		state := cell{Text: s.role}
+		r := p.row(cell{}, s.key, viewAt(atMembers, s.key), s.Name)
 		if r.Stands = []cell{state}; s.Invitation != 0 {
 			r.Title.Tone, r.Title.Text = toneSome, invited
 			r.Stands = []cell{badge(toneSome, invited), state}

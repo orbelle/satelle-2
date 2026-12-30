@@ -74,9 +74,9 @@
 
 {{define "field"}}<dt{{with .ID}} id="{{.}}"{{end}}{{with .Class}} class="{{.}}"{{end}}>{{.Label}}</dt><dd{{with .Class}} class="{{.}}"{{end}}>{{if .Text}}<span>{{.Text}}</span>{{end}}{{with .Bar}}, {{template "parts" .}}{{end}}{{with .Copy}}{{template "id" .}}{{end}}{{template "names" .Names}}{{range .Chips}}{{template "chip" .}} {{end}}{{if .Age}} {{.Age}} ago{{else if not .At.IsZero}}{{if .Seen}}<span data-seen="{{.Seen}}">{{template "time" .At}}</span>{{else}}{{template "time" .At}}{{end}}{{end}}{{if .List}}<ul class="plain">{{range .List}}<li>{{if .Href}}<a href="{{.Href}}">{{.Text}}</a>{{else}}{{.Text}}{{end}}{{with .Note}} <small>{{.}}</small>{{end}}{{range .Chips}} {{template "chip" .}}{{end}}</li>{{end}}</ul>{{template "cut" .}}{{end}}</dd>{{end}}
 
-{{define "rows"}}{{if .Rows}}<div class="table-scroll" tabindex="0" role="region" aria-label="{{.Name}}"><table class="rows listed">
-<colgroup><col class="ids"><col><col class="ages"></colgroup><thead><tr><th scope="col">ID</th><th scope="col">Title</th><th scope="col">Updated</th></tr></thead>
-{{range .Rows}}<tbody id="of-{{.Key}}"{{if .Quiet}} class="quiet"{{end}}><tr class="row" id="{{.Key}}"><td class="id">{{template "cell" .ID}}</td><td class="says">{{template "titled" .Title}}{{if or .Stands .Under}}<div class="under"><div>{{with .Stands}}<span class="standing">{{range .}}{{template "under" .}} {{end}}</span> {{end}}{{range .Under}}{{template "under" .}} {{end}}{{range .Tags}}{{template "chip" .}} {{end}}</div></div>{{end}}</td>
+{{define "rows"}}{{$bare := .Bare}}{{if .Rows}}<div class="table-scroll" tabindex="0" role="region" aria-label="{{.Name}}"><table class="rows listed{{if $bare}} bare{{end}}">
+<colgroup>{{if not $bare}}<col class="ids">{{end}}<col><col class="ages"></colgroup><thead><tr>{{if not $bare}}<th scope="col">ID</th>{{end}}<th scope="col">Title</th><th scope="col">Updated</th></tr></thead>
+{{range .Rows}}<tbody id="of-{{.Key}}"{{if .Quiet}} class="quiet"{{end}}><tr class="row" id="{{.Key}}">{{if not $bare}}<td class="id">{{template "cell" .ID}}</td>{{end}}<td class="says">{{template "titled" .Title}}{{if or .Stands .Under}}<div class="under"><div>{{with .Stands}}<span class="standing">{{range .}}{{template "under" .}} {{end}}</span> {{end}}{{range .Under}}{{template "under" .}} {{end}}{{range .Tags}}{{template "chip" .}} {{end}}</div></div>{{end}}</td>
 <td class="updated">{{template "cell" .Updated}}</td></tr>
 </tbody>
 {{end}}</table></div>

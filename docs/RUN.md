@@ -1222,7 +1222,9 @@ small upright mark is the average over that time. The numbers beside it stand un
 had items counts as 0. A group that held nothing in the last 24 hours has an empty bar without a mark, and three zeros. No
 number is a limit.
 
-The list of Machines has a row for each machine, with its alias, version, status tags and places under its name.
+The list of Machines has a row for each machine. It begins with `m` and the number of the machine in the factory, as in
+`m53`, also when the machine has an alias. Under the name stand the alias that the factory gives it, if any, its version,
+status tags and places.
 The status tags are these, in this order:
 
 - `orchestrator:active`: the machine hands out the work now. No other machine has this tag.
@@ -1250,15 +1252,14 @@ The tags that a machine was given all have one colour, whatever their text.
 
 `type:` and `max:` have the values in force, wherever they were changed. The alias is the word behind the @ in names such as
 `code@home`: the alias that the factory gives the machine, or else `m` and its number in the factory, as in `m53`. It
-is left out only where a machine is shown with its full name. A click on a row, or Enter on its name, opens the machine
-with its two [running settings](#change-how-much-runs), max stories and the type: the value in force, where it comes
-from, which is this machine, every machine, `machines.toml`, what the machine said when it joined or the usual value, and
-who set it, when and why. Where the load decides and `machines.toml` has a number, the view says `dynamic up to 6`. Where
-a value that was set differs from `machines.toml`, the view shows what the file says too, or what holds because the file
-says nothing. Nothing is changed there. All this works without scripts, by keyboard and on a narrow screen. Its view
-names the alias too. Which limit
-holds a machine back is in its view, at Load. How many stories wait to start and how many may, and why the
-backlog is full are in `satelle status`.
+is left out where a machine is shown with its full name, and `m` and the number are not repeated under the name. A click
+on a row, or Enter on its name, opens the machine with its two [running settings](#change-how-much-runs), max stories
+and the type: the value in force, where it comes from, which is this machine, every machine, `machines.toml`, what the
+machine said when it joined or the usual value, and who set it, when and why. Where the load decides and `machines.toml`
+has a number, the view says `dynamic up to 6`. Where a value that was set differs from `machines.toml`, the view shows
+what the file says too, or what holds because the file says nothing. Nothing is changed there. All this works without
+scripts, by keyboard and on a narrow screen. Its view names the alias too. Which limit holds a machine back is in its
+view, at Load. How many stories wait to start and how many may, and why the backlog is full are in `satelle status`.
 
 Tasks has a row for each workflow that a queue or a schedule names, also when several name it. Under
 its name stands what starts it, and then the state, when it runs and the next time of the schedules that start it. A task that only a queue
@@ -1321,22 +1322,25 @@ the menu, the search and the labels. Every other address still opens there, and 
 a link to Active. That includes the address of a repository, to which the label `repository` on the page of a
 story leads. Beside its heading Active has one entry there, Status, at
 `/f/FACTORY/status`: the machines and then the agents of the factory. An agent has the row of
-the page Agents. A machine has the row of the page Machines, with its full name as the title, its alias below it
-and all its status tags in the same colours, and a click opens it. Its view names the account in Signed in by, or the factory and the key for work when it signed in with one, and says at Places how many items it takes. A machine that is not seen or that is in trouble, and an
-agent that cannot work, stands first with its trouble as a mark, and an agent at
-its limit says until when. Status sets nothing.
+the page Agents. A machine has the row of the page Machines, with `m` and its number first, its full name as the title,
+the alias that the factory gives it below that and all its status tags in the same colours, and a click opens it. Its
+view names the account in Signed in by, or the factory and the key for work when it signed in with one, and says at
+Places how many items it takes. A machine that is not seen or that is in trouble, and an agent that cannot work, stands
+first with its trouble as a mark, and an agent at its limit says until when. Status sets nothing.
 
 Every list on the pages of a factory has the same row, and every list of a page has its columns at the same edges:
-actions, stories, tasks, requests, queues, machines, agents, members, epics, workflows, runs and channels.
+actions, stories, tasks, requests, queues, machines, agents, members, epics, workflows, runs and channels. The lists of
+workflows, of tasks on the page Tasks, of agents, of members with their invitations, and of epics have no column for an ID,
+and their title begins at the left edge.
 
 | Place | What it has |
 |---|---|
-| ID | the ID of the item or the number of an action. What has neither shows the word for its kind: `Queue`, `Machine`, `Agent`, `Member`, `Invitation`, `Epic`, `Workflow`, `Task` or `Channel` |
+| ID | the ID of a story, a task, a request or a run; the number of an action, a blocker, a limit or an answered question; `m` and its number for a machine, also for a silent one under Actions; the ID at Slack for a channel; the word `Queue` for a queue |
 | Title | the title, on at most two lines, and below it one line with what belongs to the row |
 | Updated | when something last happened to it, at the right edge, in one short form such as `3h 4m` or `2d 5h`. A dash stands where no such time is known |
 
-A screen reader hears these three names, and no line of headings is seen. Only Performance is a table with columns of its
-own, because its figures are read down their columns.
+A screen reader hears these three names, or the last two in a list without a column for an ID, and no line of headings
+is seen. Only Performance is a table with columns of its own, because its figures are read down their columns.
 
 The line under the title, and what Updated shows, by the kind of the row:
 
@@ -1350,7 +1354,7 @@ The line under the title, and what Updated shows, by the kind of the row:
 | A request in the inbox or on Process | its status or step, who has it, since when it was raised, its tags | its last event in the ledger |
 | A request on "Your requests" | its step, `ended` when it has ended, when it was asked, what became of it | when it came to its step |
 | A queue | `waits` or `empty`, and for whom it waits | since when its first story waits |
-| A machine | its trouble or state on the page Status, its alias, version, status tags and places | when it was last seen |
+| A machine | its trouble or state on the page Status, the alias that the factory gives it, its version, status tags and places | when it was last seen |
 | An agent | its state, until when, its machines, program and model | the newest check of it on a machine |
 | A member | the role, what the member may do, how the member comes in, and `not recorded yet` or `not posted yet` where no time is known | when the member was last here, or a service last posted |
 | An invitation | `invited`, the role, what the person may do, and until when the link is good | a dash |
@@ -1373,8 +1377,9 @@ category, the source of a request and how many of its stories are done, is in th
 
 A row is two lines high when its title fits in one, and otherwise three, on every screen. What finds no room under the title
 is left out from the end, so the tags go first, and the step and who has the item always show. All of it is in the view of the
-item. On a narrow screen, as at 360 pixels, the line under the title begins below the ID. All this is so in both
-themes and without scripts. With scripts the times count on, and without them they are those of the last time the page was loaded.
+item. On a narrow screen, as at 360 pixels, the line under the title begins below the ID, where there is one. All this
+is so in both themes and without scripts. With scripts the times count on, and without them they are those of the last
+time the page was loaded.
 
 A list that would be larger than 300 KB is shown in short, and says so. The line under the title is then plain words without
 buttons, a long title is shortened, and the tags stand one after another as far as the page has room. `…` says that more were left out.
