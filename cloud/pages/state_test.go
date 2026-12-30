@@ -264,7 +264,7 @@ func (s *source) opened(ctx context.Context, factory string, whole bool) (id int
 		return id, err
 	}
 	filled, late := false, false
-	if err := s.reads("SELECT coalesce(bool_or(filled IS NOT NULL), false), coalesce(bool_or(sequence + 500 < (SELECT max(sequence) FROM cloud.events WHERE factory = $1)), false) FROM cloud.live WHERE factory = $1", id, &filled, &late); err != nil || filled && !whole && !late {
+	if err := s.reads("SELECT coalesce(bool_or(filled IS NOT NULL), false), coalesce(bool_or(sequence + 100 < (SELECT max(sequence) FROM cloud.events WHERE factory = $1)), false) FROM cloud.live WHERE factory = $1", id, &filled, &late); err != nil || filled && !whole && !late {
 		return id, err
 	}
 	return id, s.fills(ctx, id, filled)
