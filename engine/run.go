@@ -44,6 +44,7 @@ func (w Waits) Error() string { return string(w) }
 type Commands struct {
 	Scripts func(source string) string
 	Work    func(item string) string
+	Args    []string
 	Base    []string
 	Env     []string
 	Through []string
@@ -85,7 +86,7 @@ func (c Commands) Command(ctx context.Context, a Action, scratch string) (*exec.
 	for _, item := range a.Carries {
 		carries = append(carries, item.Item)
 	}
-	argv := append(slices.Clone(c.Through), filepath.Join(c.Scripts(a.Source), a.Command))
+	argv := append(append(slices.Clone(c.Through), filepath.Join(c.Scripts(a.Source), a.Command)), c.Args...)
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.Dir = c.Work(a.Item)
 	cmd.Stdout, cmd.Stderr = out, out
@@ -257,6 +258,7 @@ type Loop struct {
 	Machines  func() (serving, kept []string, known bool)
 	Runs      func(schedule, machine string) bool
 	Names     func(worker string) string
+	Tags      func(worker string) []string
 	Overdue   func(a Action, worker string) bool
 	Presence  func() Presence
 	Seeks     time.Duration
@@ -551,7 +553,7 @@ func (s *session) had(ctx context.Context, a Action) (took, waits bool, err erro
 		return false, waits, nil
 	}
 	if a.Works() {
-		author := Author{Session: start.Session, Family: start.Family, Agent: start.Agent, Model: start.Model, For: start.For, Reason: start.Reason, Code: start.Code, Machine: s.name(start.Worker)}
+		author := Author{Session: start.Session, Family: start.Family, Agent: start.Agent, Model: start.Model, For: start.For, Reason: start.Reason, Code: start.Code, Machine: s.name(start.Worker), MachineTags: start.MachineTags}
 		if err := s.Book.begins(a, s.By, start.Worker, author, true); err != nil {
 			return false, true, s.told(err)
 		}
@@ -682,6 +684,9 @@ func (s *session) begin(ctx context.Context, a Action, worker string, author Aut
 		author.Shows = s.Shows(ctx, a)
 	}
 	author.Machine = s.name(worker)
+	if a.Works() && s.Tags != nil {
+		author.MachineTags = s.Tags(worker)
+	}
 	author.Overdue = a.Works() && s.Overdue != nil && s.Overdue(a, worker)
 	if err := s.Book.begin(a, s.By, worker, author); err != nil {
 		return false, s.told(err)
@@ -803,5 +808,5 @@ func (s *session) limited(ctx context.Context, a Action, report Report) error {
 
 func (a Action) Brief() Action {
 	return Action{Kind: a.Kind, Workflow: a.Workflow, Version: a.Version, Step: a.Step, Visit: a.Visit, Revision: a.Revision, Reason: a.Reason, Gate: a.Gate, Part: a.Part,
-		Attempt: a.Attempt, Agent: a.Agent, Model: a.Model, For: a.For, Worker: a.Worker, Session: a.Session, Family: a.Family, Carries: a.Carries, Code: a.Code, Backlog: a.Backlog}
+		Attempt: a.Attempt, Agent: a.Agent, Model: a.Model, For: a.For, Worker: a.Worker, MachineTags: a.MachineTags, Session: a.Session, Family: a.Family, Carries: a.Carries, Code: a.Code, Backlog: a.Backlog}
 }

@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -118,16 +119,26 @@ func (s *site) signsIn(m *member, pages string, asDevice bool) {
 	must(s.t, err)
 }
 
+func whenFree(serve func() error) error {
+	for end := time.Now().Add(testutil.Patience); ; time.Sleep(20 * time.Millisecond) {
+		if err := serve(); !errors.Is(err, errServing) || time.Now().After(end) {
+			return err
+		}
+	}
+}
+
 func (m *member) serve() {
 	m.t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	var all sync.WaitGroup
 	all.Go(func() {
-		if err := m.Serve(ctx, m.line, func(s string) {
-			m.said.Write([]byte(s + "\n"))
-			if m.hears != nil {
-				m.hears(s)
-			}
+		if err := whenFree(func() error {
+			return m.Serve(ctx, m.line, func(s string) {
+				m.said.Write([]byte(s + "\n"))
+				if m.hears != nil {
+					m.hears(s)
+				}
+			})
 		}); err != nil {
 			m.t.Errorf("serve: %v", err)
 		}
@@ -176,6 +187,7 @@ func (w *trial) clone() *trial {
 	w.t.Helper()
 	dir, err := filepath.EvalSymlinks(w.t.TempDir())
 	must(w.t, err)
+	testutil.DropLeftFolders(w.t, dir)
 	c := &trial{t: w.t, child: filepath.Join(dir, "child")}
 	git(w.t, dir, "clone", "--quiet", w.child, c.child)
 	git(w.t, dir, "clone", "--quiet", w.Root, filepath.Join(dir, "factory"))

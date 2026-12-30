@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/internal/testutil"
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
@@ -181,23 +183,32 @@ func TestEveryProgramThatAsksHangsOrSaysNothingCouldNotDoIt(t *testing.T) {
 		{"grok", "ask", "grok refused what the agent asked to do: run_terminal_cmd curl example.com (the step needs it)"},
 		{"agy", "ask", "agy refused what the agent asked to do: command curl example.com (the step needs it)"},
 		{"claude", "fail", "a test fails; claude refused what the agent asked to do: Bash curl example.com"},
-		{"claude", "hang", "claude was stopped: the limit of 3s for one session ran out"},
-		{"grok", "hang", "grok was stopped: the limit of 3s for one session ran out"},
-		{"agy", "hang", "agy refused what the agent asked to do: read_url example.com (agy was stopped: the limit of 3s for one session ran out)"},
+		{"claude", "hang", "claude was stopped: the limit of LIMIT for one session ran out"},
+		{"grok", "hang", "grok was stopped: the limit of LIMIT for one session ran out"},
+		{"agy", "hang", "agy refused what the agent asked to do: read_url example.com (agy was stopped: the limit of LIMIT for one session ran out)"},
 		{"claude", "silent", "claude ended with no verdict that can be read"},
 		{"grok", "silent", "grok ended with no verdict that can be read"},
 		{"agy", "silent", "agy refused what the agent asked to do: read_url example.com (agy ended with no verdict that can be read)"},
 	} {
 		t.Run(c.program+" "+c.how, func(t *testing.T) {
 			t.Parallel()
-			s := session{id: newUUID(), dir: t.TempDir(), prompt: "behave " + c.how + "\n- item: x\n- step: s\n- files that may be written: **\n"}
+			asked := session{prompt: "behave " + c.how + "\n- item: x\n- step: s\n- files that may be written: **\n"}
 			limit := 3 * time.Second
 			if c.how != "hang" {
 				limit = time.Minute
 			}
-			ctx, stop := context.WithTimeout(t.Context(), 20*time.Second)
+			ctx, stop := context.WithTimeout(t.Context(), testutil.Patience)
 			defer stop()
-			r := w.ask(ctx, Agent{Program: c.program, Family: "f", Limit: engine.Duration(limit)}, s, nil)
+			ask := func() engine.Report {
+				s := asked
+				s.id, s.dir = newUUID(), t.TempDir()
+				return w.ask(ctx, Agent{Program: c.program, Family: "f", Limit: engine.Duration(limit)}, s, nil)
+			}
+			r := ask()
+			for c.program == "agy" && c.how == "hang" && limit < 48*time.Second && r.Reason == fmt.Sprintf("agy was stopped: the limit of %s for one session ran out", limit) {
+				limit *= 2
+				r = ask()
+			}
 			if c.want == "" {
 				if r.Verdict != engine.Passed || r.Reason != "s is done" || r.Family != "f" || r.Session == "" || r.Unread {
 					t.Fatalf("%+v", r)
@@ -208,7 +219,7 @@ func TestEveryProgramThatAsksHangsOrSaysNothingCouldNotDoIt(t *testing.T) {
 			if c.how == "fail" {
 				verdict = engine.Failed
 			}
-			if r.Verdict != verdict || r.Reason != c.want || r.Unread != (c.how == "silent" && c.program != "agy") {
+			if r.Verdict != verdict || r.Reason != strings.Replace(c.want, "LIMIT", limit.String(), 1) || r.Unread != (c.how == "silent" && c.program != "agy") {
 				t.Fatalf("%+v", r)
 			}
 			if ctx.Err() != nil {
@@ -715,8 +726,8 @@ func TestOnlyAGroupThatSatelleStartedIsEnded(t *testing.T) {
 	for began, want := range map[string]bool{"Mon Jan  1 00:00:00 2001": false, "": true} {
 		stranger := startGroup(t)
 		must(t, writeFile(stranger.file, strconv.Itoa(stranger.Process.Pid)+"\n"+began+"\n"))
-		if left := end(stranger.file); !stranger.lives() || (left != 0) != want {
-			t.Errorf("a group that began at %q: %d is told to be left", began, left)
+		if left := end(stranger.file); !stranger.lives() || (left != 0) != want || exists(stranger.file) != want {
+			t.Errorf("a group that began at %q: %d is told to be left, and its file is kept: %v", began, left, exists(stranger.file))
 		}
 	}
 }

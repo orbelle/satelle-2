@@ -36,6 +36,8 @@ const nobody = "no machine can do it: "
 
 const nothingNew = "it takes nothing new: max_stories is 0"
 
+const nothingMore = "it takes nothing new: it is being stopped"
+
 type refusing int
 
 const (
@@ -407,6 +409,11 @@ func (f *Factory) carry(ctx context.Context, l cloud.Lease, a engine.Action) {
 		var why string
 		if h.at() == nil && h.parcel == nil {
 			why = f.awaitsCheck(ctx)
+			if why == "" && a.Agent != "" {
+				if lacks, surely := f.able.offer(nil).hasNot([]string{f.needOf(ctx, a.Item, a.Agent)}); surely {
+					why = lacks
+				}
+			}
 			if why == "" && l.Turn == attempted && !f.getsPlace(ctx, a) {
 				f.letGo(h)
 				return
@@ -438,7 +445,7 @@ func (f *Factory) carryOut(ctx context.Context, a engine.Action) parcel {
 	h := handOf(ctx)
 	if a.Prime && (h == nil || h.parcel == nil) {
 		if c := h.at(); c != nil {
-			c.end()
+			f.endChild(c)
 		}
 		return lost("%s, and this machine is not the orchestrator any more", onlyPrime)
 	}
@@ -778,6 +785,8 @@ type offer struct {
 	Short string `json:"short,omitempty"`
 	Type  string `json:"type,omitempty"`
 
+	Tags []string `json:"tags,omitempty"`
+
 	CanRun []string `json:"can_run,omitempty"`
 
 	MaxStories int `json:"max_stories,omitempty"`
@@ -794,6 +803,8 @@ type offer struct {
 
 	Heard  []lately `json:"heard,omitempty"`
 	Absent []string `json:"absent,omitempty"`
+
+	Pool *poolOffer `json:"pool,omitempty"`
 }
 
 type obstacle struct {
@@ -828,6 +839,8 @@ func (f *Factory) assign(ctx context.Context, a engine.Action) (who, why string,
 		if err := f.Book.LeavesToOthers(a, satelle); err != nil {
 			f.tell(err.Error())
 		}
+	} else {
+		f.hiring.gives(who)
 	}
 	return who, why, full
 }
@@ -919,9 +932,9 @@ func (f *Factory) seatOf(ctx context.Context, c Config, a engine.Action) (who, w
 			if why := f.passedOver(a, f.me()); why != "" {
 				return "", why, nil, nil
 			}
-			name, why := f.doneAlone(ctx, a)
+			name, why, missing := f.doneAlone(ctx, a)
 			if why != "" {
-				return "", why, nil, nil
+				return "", why, nil, missing
 			}
 			a.Agent = name
 			why, crowded := f.room(ctx, a)
@@ -964,12 +977,22 @@ func (f *Factory) typeAt(r engine.Running, h cloud.Host) string {
 	return is
 }
 
+func (f *Factory) tagsOn(r engine.Running, h cloud.Host) []string {
+	return r.Tags(f.machineOf(h), f.saidBy(h).tags)
+}
+
 func (f *Factory) takesNothing(r engine.Running, h cloud.Host) bool {
-	return r.TakesNothing(f.machineOf(h))
+	return r.TakesNothing(f.machineOf(h)) || f.isStopped(h)
 }
 
 func (f *Factory) rests(r engine.Running, h cloud.Host, a engine.Action) string {
 	if !f.takesNothing(r, h) || h.This && f.staysOnPrime(a) {
+		return ""
+	}
+	if f.isStopped(h) {
+		return nothingMore
+	}
+	if f.machineOfTask(a.Item) != "" {
 		return ""
 	}
 	return nothingNew
@@ -999,7 +1022,7 @@ func (f *Factory) pick(ctx context.Context, c Config, a engine.Action) (who, why
 	}
 	var whys []string
 	most, busy, has := 0, f.busy(c), f.has(c)
-	mayYet, lacks := false, false
+	mayYet, lacks, places := false, false, false
 	running, whoLevel, awaits := f.inForce(c), 0, 0
 	hosts := f.role.known()
 	for _, h := range hosts {
@@ -1031,6 +1054,7 @@ func (f *Factory) pick(ctx context.Context, c Config, a engine.Action) (who, why
 			whys = append(whys, cloud.Short(h.Worker(), hosts)+": "+left)
 			continue
 		}
+		places = places || is == sending
 		if is == sending && further {
 			awaits = max(awaits, own)
 		} else if is == sending {
@@ -1062,6 +1086,9 @@ func (f *Factory) pick(ctx context.Context, c Config, a engine.Action) (who, why
 		why := strings.Join(whys, "; ")
 		if lacks && !mayYet {
 			why = nobody + why
+		}
+		if places {
+			full = nil
 		}
 		return "", why, full, missing
 	}

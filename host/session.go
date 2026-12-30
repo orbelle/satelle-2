@@ -227,7 +227,11 @@ func (f *Factory) begin(ctx context.Context, agent Agent, s session, env []strin
 	defer stderr.Close()
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	c := &child{file: file, agent: agent, session: s.id, attached: s.attached, answer: answer{calls: map[string]string{}, commands: s.commands, dir: s.dir}, doing: activity{Heard: time.Now()}}
-	if err = c.hears(f, out, faults); err == nil {
+	if c.scratch, err = f.folder(file); err == nil {
+		cmd.Env = append(cmd.Env, "TMPDIR="+filepath.Join(c.scratch, ownFiles))
+		err = c.hears(f, out, faults)
+	}
+	if err == nil {
 		err = ctx.Err()
 	}
 	if agent.Limit != 0 {
@@ -241,6 +245,7 @@ func (f *Factory) begin(ctx context.Context, agent Agent, s session, env []strin
 		faults.Close()
 		c.log.Close()
 		ended(file)
+		f.removes(file, c.scratch)
 		return nil, fmt.Errorf("%s ended with %w", agent.Program, err)
 	}
 	h.works(c)
@@ -288,7 +293,7 @@ func (f *Factory) run(ctx context.Context, agent Agent, s session, env []string)
 	if err := c.wait(ctx); err != nil {
 		return answer{}, err
 	}
-	os.RemoveAll(c.attached)
+	f.clear(c)
 	_, err := c.outcome()
 	a := c.answer
 	reach := func(said string) string {

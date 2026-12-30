@@ -60,6 +60,7 @@ type Action struct {
 	Person      string     `json:",omitempty"`
 	Worker      string     `json:",omitempty"`
 	Machine     string     `json:",omitempty"`
+	MachineTags []string   `json:",omitempty"`
 	Overdue     bool       `json:",omitempty"`
 	Session     string     `json:",omitempty"`
 	Family      string     `json:",omitempty"`
@@ -196,7 +197,20 @@ func (v view) left() bool {
 }
 
 func (v view) held() bool {
-	return !v.it.Ended && !v.it.IsTask() && (v.flow.Before(v.it.Step) || v.step.Park && v.flow.Before(v.it.Prior))
+	return !v.it.Ended && !v.it.IsTask() && (v.early(v.it.Step) || v.step.Park && v.early(v.it.Prior))
+}
+
+func (v view) early(step string) bool {
+	at := [2]string{v.it.Version, v.it.Workflow}
+	early, known := v.known.early[at]
+	if !known {
+		if v.known.early == nil {
+			v.known.early = map[[2]string]map[string]bool{}
+		}
+		early = v.flow.before()
+		v.known.early[at] = early
+	}
+	return early[step]
 }
 
 func (v view) letIn() bool {
@@ -852,6 +866,7 @@ func (v view) met(id string) bool {
 
 type row struct {
 	it     *Item
+	order  int
 	urgent bool
 	rank   int
 	over   bool
@@ -866,7 +881,7 @@ func (d decider) rows() (rows []row) {
 		if len(next) == 0 {
 			continue
 		}
-		r := row{it: it, rank: d.view(it).rank(), next: next}
+		r := row{it: it, order: d.state.orders(it), rank: d.view(it).rank(), next: next}
 		if next[0].Look != nil {
 			r.rank = 3
 		} else if slices.ContainsFunc(next, Action.Works) {
@@ -890,7 +905,7 @@ func (a row) before(b row) int {
 		}
 		return 1
 	}
-	order := cmp.Or(yes(a.urgent, b.urgent), cmp.Compare(a.rank, b.rank), yes(a.over, b.over))
+	order := cmp.Or(earlier(a.order, b.order), yes(a.urgent, b.urgent), cmp.Compare(a.rank, b.rank), yes(a.over, b.over))
 	if order == 0 && !a.over {
 		order = cmp.Compare(b.holds, a.holds)
 	}

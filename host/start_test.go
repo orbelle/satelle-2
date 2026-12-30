@@ -443,7 +443,7 @@ func TestAnAgentIsAskedAtOnceWhenItsProgramWasInstalled(t *testing.T) {
 	m := s.lone(agentWork(), begun{})
 	m.remote("")
 	m.serve()
-	m.lacking("agent coder: ")
+	m.until("the agent fails", func() bool { return m.able.misses(agentOf("coder")) })
 	m.put(map[string]string{toolsFile: listAt("claude", "7.2", from+"claude", summed(program))})
 	m.raise("sto_1")
 	m.until("the agent fails under the new list", func() bool {
@@ -473,7 +473,7 @@ func TestAToolThatNoAgentUsesIsNamedAlsoWhenItIsAnAgentProgram(t *testing.T) {
 	}
 }
 
-func TestAWrongKeyOfAnAgentIsNamedAndAllWorkWaits(t *testing.T) {
+func TestAWrongKeyOfAnAgentIsNamedAndOnlyItsWorkWaits(t *testing.T) {
 	s := newSite(t, cloudtest.Migrated(t))
 	atHome(t)
 	broken := filepath.Join(os.Getenv("STAGE"), "broken", "with-a-wrong-key")
@@ -486,9 +486,8 @@ func TestAWrongKeyOfAnAgentIsNamedAndAllWorkWaits(t *testing.T) {
 	m.serve()
 	m.raise("sto_1")
 	must(t, m.Book.Create("sto_2", engine.Created{Title: "two", Repository: "child", Workflow: "read"}, ann))
-	for _, id := range []string{"sto_1", "sto_2"} {
-		m.waits(id, "its machine check has not passed: agent coder: ", "Invalid API key")
-	}
+	m.waits("sto_1", nobody, "it has not got agent coder: ", "Invalid API key")
+	m.until("the story of the other agent ends", func() bool { return m.ended("sto_2") })
 	named := func(agents []cloud.Agent) bool {
 		is := func(name, state, reason string) bool {
 			return slices.ContainsFunc(agents, func(a cloud.Agent) bool {
@@ -505,8 +504,8 @@ func TestAWrongKeyOfAnAgentIsNamedAndAllWorkWaits(t *testing.T) {
 	m.until("the hub knows the agent and what it said", func() bool {
 		return slices.ContainsFunc(m.role.known(), func(h cloud.Host) bool { return h.This && named(h.Agents) })
 	})
-	if len(m.did("sto_1", engine.OpStarted))+len(m.did("sto_2", engine.OpStarted)) != 0 {
-		t.Error("it took work while one of its agents cannot sign in")
+	if len(m.did("sto_1", engine.OpStarted)) != 0 {
+		t.Error("it took work of the agent that cannot sign in")
 	}
 }
 

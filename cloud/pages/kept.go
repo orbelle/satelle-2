@@ -80,6 +80,7 @@ type kept struct {
 	live   *store.Live
 	said   map[uint64]ledger.Event
 	broken []string
+	sent   []cloud.Act
 }
 
 type wrote struct {
@@ -140,6 +141,9 @@ func newKept(id, name string) *kept {
 }
 
 func (k *kept) closes() {
+	if k.rows != nil && k.rows == k {
+		k.live.Close()
+	}
 	k.rows = nil
 	if k.origin != nil {
 		k.origin.Close()
@@ -199,7 +203,7 @@ func (h *Pages) reach(ctx context.Context, k *kept, named ...string) error {
 		if err != nil {
 			return err
 		}
-		if k.lively && o.Late && !caught {
+		if (k.lively || o.Ready) && o.Late && !caught {
 			o.Close()
 			if err := h.source.CatchUp(ctx, k.id); err != nil {
 				return err
@@ -208,7 +212,7 @@ func (h *Pages) reach(ctx context.Context, k *kept, named ...string) error {
 			continue
 		}
 		behind, late := left(o), h.late(o)
-		if late && (behind >= far || most < int(min(begins, behind))) || !late && (shown || !o.Made || len(named) == 0 && h.fits(o)) || !time.Now().Before(until) {
+		if late && (behind >= far || most < int(min(begins, behind))) || !late && (shown || !o.Made || len(named) == 0 && (o.Ready || h.fits(o))) || !time.Now().Before(until) {
 			k.origin = o
 			break
 		}
@@ -285,14 +289,15 @@ func (k *kept) lists(due []engine.Action) {
 		k.answered = k.given
 	}
 	k.status = k.summary(due)
-	k.stops = k.stopped(due)
+	views := engine.Views(k.applied, k.state, due, time.Now(), k.away())
+	k.stops = query.ListedIn(views, k.state)
 	k.now = map[string][]line{}
 	for _, l := range slices.Concat(k.status.Runs, k.status.Person, k.status.Orchestrator, k.status.OnHold, k.status.Waits, k.status.waiting()) {
 		if l.Item != "" {
 			k.now[l.Item] = append(k.now[l.Item], l)
 		}
 	}
-	k.sort(due)
+	k.sort(views)
 }
 
 func (k *kept) questions(it *engine.Item) (all []uint64) {
@@ -349,6 +354,9 @@ func (k *kept) recallables() []cloud.Act {
 
 func (k *kept) heed(acts []cloud.Act) (changed bool) {
 	k.heard = acts
+	if k.live != nil {
+		k.fails(k.hearsOf(acts))
+	}
 	k.knows(acts)
 	for _, a := range acts {
 		k.item(a.About)
@@ -667,12 +675,16 @@ func (k *kept) sheet() page {
 }
 
 func (k *kept) meet(hosts []cloud.Host) {
-	prime, led := cloud.PrimeOf(hosts)
 	was := k.away()
-	k.hosts, k.gone, k.waits, k.led = hosts, query.GoneOf(hosts), prime.Waits(), led
+	k.met(hosts)
 	if !slices.Equal(k.away(), was) {
 		k.lists(k.due)
 	}
+}
+
+func (k *kept) met(hosts []cloud.Host) {
+	prime, led := cloud.PrimeOf(hosts)
+	k.hosts, k.gone, k.waits, k.led = hosts, query.GoneOf(hosts), prime.Waits(), led
 }
 
 func (k *kept) away() []string { return slices.Concat(k.gone, query.LeftOf(k.hosts, k.state)) }

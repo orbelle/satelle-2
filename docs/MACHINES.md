@@ -17,8 +17,9 @@ stories wait for an agent at its limit, for a person or for another story. See
 
 **Machines that are started when needed.** They are worth it when places are short only now and then, or when heavy steps
 should stay off the machines of people. Each start costs the time to clone the repositories and to install the tools, so
-they do not pay for a few short steps. Satelle uses the machines that join, and starts and stops none. A script of the
-operator does that. It gives the machine a key for work, with which it joins. See
+they do not pay for a few short steps. Satelle starts and stops them when the factory names a command for that: see
+[A pool of machines](SUBSTRATE.md#a-pool-of-machines). Without one, whoever runs the factory does it. Either way the machine
+is given a key for work, with which it joins. See
 [A worker in a container](RUN.md#a-worker-in-a-container).
 
 ## What a machine needs
@@ -37,8 +38,8 @@ one machine and joins no server needs neither the sign-in nor a git remote.
 | git | 2.39 or later. |
 | `/bin/sh` and `ps` | `ps` must know `-o lstart=`, which some small systems leave out. Linux must have `/proc`. Without these no step and no gate can be started. |
 | Certificates | The usual certificate authorities, for https to the server, to git and for downloads. |
-| A user | One with a home folder that it can write, and a temporary folder. Satelle keeps what belongs to the user in `~/.config/satelle`, or under `XDG_CONFIG_HOME`, and refuses a place inside a factory. |
-| A disk | A local one that takes file locks, and no network drive. It holds the factory, its repositories and a worktree for each item. |
+| A user | One with a home folder that it can write, and a temporary folder on a disk, see "Memory and disk" below. Satelle keeps what belongs to the user in `~/.config/satelle`, or under `XDG_CONFIG_HOME`, and refuses a place inside a factory. |
+| A disk | A local one that takes file locks, and no network drive. It holds the factory, its repositories and a worktree for each item. The temporary folders of the runs need room on a disk too, see "Memory and disk" below. |
 | Sign-in to the server | One of these: a person confirms it in the browser, for `satelle login URL` or `satelle login --device URL`; or a key. With a key the clock must be within one minute of the server's. See [Sign a machine in](RUN.md#sign-a-machine-in). |
 | Access to git | It clones and fetches the factory and each repository without a question. The address holds no sign-in: git asks its own credential helper, or uses an ssh key. A machine started with `satelle worker --start` needs neither for the git server of its factory when it is given `SATELLE_GIT_TOKEN`, or when the server gives it its git tokens, see [Without a git token](RUN.md#without-a-git-token). An address for ssh needs the ssh client, which the worker image does not have, and the server of git must be known to it. A repository without a git remote is worked on by the prime only. |
 | Addresses that it reaches | The server, over https unless it is on the machine itself; the address for machines, when the server names another one; and the git addresses of the factory and its repositories. Nothing has to come in. |
@@ -53,12 +54,21 @@ worker image, see [In a container service](RUN.md#in-a-container-service). The l
 machine needs were not measured. The clones, the tools, a worktree for each item at once, and what the agents and the
 commands use come on top of the image.
 
+Each run of a step or a gate has a [temporary folder](SUBSTRATE.md#what-a-script-is-given) of its own, which is removed
+when it ends. It is on the disk of the temporary folder of `satelle serve`. When that one is in memory, it is on that of
+`/var/tmp`, or else on that of the cache folder of the user. That disk needs room for the most that one run writes
+there, times the runs at once. As one sample, with an empty build cache and 4 processors: building `satelle` took up to
+227 MB there, and building and running one of its Go tests up to 262 MB. The build cache is not in these
+figures. Programs must be allowed to start from that disk, because build tools run what they built there. When no such
+disk is found, the folders are in memory and take from that of the machine: `satelle doctor` says so.
+
 ### What the machine check asks for
 
 Every machine that takes work needs all of this, but for the agents, which only some machines need. It is checked on each
 machine in the same way, whoever started it, before it gets its first step or gate and again while it works: see
 [Check a machine](RUN.md#check-a-machine). A machine that lacks a part of its check gets no step and no gate at all, also
-none that could do without it, until a later check passes.
+none that could do without it, until a later check passes. Only the agents and their programs are different: one that fails
+or is missing keeps away the steps and gates of that agent, where its `fallback` does not answer either, and nothing else.
 
 The agents are a part of the check on a machine without roles, and on one with a role that has a step or gate which calls an
 agent. A machine that has roles, none of which has such work, is asked for no agent: none has to be installed or signed in
@@ -67,8 +77,8 @@ what counts as such work. All other parts are the same for it.
 
 | Part of the check | What it has to be |
 |---|---|
-| Each program of [tools.toml](SUBSTRATE.md#toolstoml) without `secrets` | In the version that is named there, on every machine, also when it is the program of an agent that the machine is not asked for. |
-| Each agent of [agents.toml](SUBSTRATE.md#agentstoml), where a role of the machine has work of any agent, or the machine has no roles | Its program is installed and signed in, by a person or with the variables of `agents.NAME.sign_in`, reaches the addresses that it calls, and answers a short question. An agent at its usage limit passes. So does one that is not signed in or not installed, as long as its `agents.NAME.fallback` answers there: the fallback then does its work. |
+| Each program of [tools.toml](SUBSTRATE.md#toolstoml) without `secrets` | In the version that is named there, on every machine, also when it is the program of an agent. When such a program is missing, only the work of its agents is kept away. |
+| Each agent of [agents.toml](SUBSTRATE.md#agentstoml), where a role of the machine has work of any agent, or the machine has no roles | Its program is installed and signed in, by a person or with the variables of `agents.NAME.sign_in`, reaches the addresses that it calls, and answers a short question. An agent at its usage limit passes. One that fails for any reason keeps only its own work away: where its `agents.NAME.fallback` answers, the fallback does that work, and where it does not, the machine gets none of it. |
 | Each repository of the factory | It is there, and its git remote takes a push. That is tried with `git push --dry-run`, which changes nothing. A token that only reads is not enough. A repository without a git remote has no push to try, but on a machine that `satelle worker --start` started it fails. |
 | The script of `machine.check` | It exits with 0, where the factory names one. It is the place for what no file of the factory names, such as docker, a browser or a database: see [A check of the factory's own](SUBSTRATE.md#a-check-of-the-factorys-own). |
 
@@ -87,6 +97,28 @@ These are no part of the check. The table says what follows when one is missing.
 | The address of the releases: GitHub, or the one in `SATELLE_RELEASE_BASE` | Nothing, as long as its release can read the applied commit. Only the install, `satelle update` and `machine.follow_prime` need it. A machine whose release is too old for that commit gets no work until it has a newer one. |
 | A folder of the program `satelle` that the user can write, on a file system that takes hard links | The same as in the row above: `satelle update` and `machine.follow_prime` change nothing and say why. The install script needs no hard link. |
 | A port that can be reached from outside | Nothing. It is there only for whoever asks [whether a worker is well](RUN.md#whether-a-worker-is-well), where `SATELLE_HEALTH_PORT` is set. |
+
+### What keeps a secret from an agent
+
+On Linux Satelle keeps what `satelle serve` and the scripts with a secret hold from the agents: see
+[From whom a secret is kept](SUBSTRATE.md#what-a-script-is-given). A machine has to allow three things for it:
+
+| What it has to allow | What follows without it |
+|---|---|
+| Landlock: Linux 5.19 or later with Landlock switched on, and, in a container, a profile that lets a program call `landlock_create_ruleset`, `landlock_add_rule` and `landlock_restrict_self` | An agent can read the environment of a script, a step or a gate with a secret that runs beside it. |
+| The call `prctl(PR_SET_DUMPABLE)` | A script can read `satelle serve`. |
+| A program file `satelle` that belongs to the user of `satelle serve`, on a file system that lets its mode be changed, and a lock file in `~/.config/satelle/program`, or under `XDG_CONFIG_HOME`. Programs of one user that share the file `satelle` need the same such folder. | A script can read `satelle serve` in the moment in which it hands over to a new program. |
+
+Where Landlock and one of the other two are missing, an agent can read `satelle serve` like a script. Work goes on in any case. `satelle status` then lists
+the machine under "machines lack" with "agents kept from secrets" and the call or the file that was refused. It is looked at
+again within a minute.
+
+Two more things are not looked at, and open `satelle serve` to a script, but not to an agent: that `satelle serve` runs as
+root, and that `/proc/sys/fs/suid_dumpable` is 1.
+
+On a machine with Landlock an agent, and all that it starts, cannot gain rights through `sudo` or another program that runs
+as its owner, cannot mount, and cannot look into a process that it did not start itself, such as with a debugger. A script
+of a step or gate still can.
 
 ### What the factory itself names
 
@@ -120,14 +152,16 @@ up beforehand:
    otherwise, it asks the server for a token each time that git needs one, from this first clone on. See
    [Without a git token](RUN.md#without-a-git-token).
 2. It clones each repository that has `repositories.NAME.url`, and installs the programs of `tools.toml`, in up to three
-   attempts. What is still missing then fails the machine check, and `satelle serve` goes on trying to install the programs.
+   attempts. What is still missing then fails the machine check, or keeps only the work of its agents away when it is the program of
+   agents, and `satelle serve` goes on trying to install the programs.
    What Satelle installed there before is removed first. A program with `secrets` is not installed in this step.
 3. It goes on as `satelle serve`, so it needs no service. It records for the agent programs that they may trust the folders
    in which they work.
-4. It runs the machine check, and takes work only once that has passed.
+4. It runs the machine check, and takes work only once that has passed. An agent that fails keeps only its own work away.
 5. It installs a list of `tools.toml` that is applied later while it runs, without a restart. It stays joined, and what
-   runs on it goes on. It takes new work once the machine check has passed. A program with `secrets` it installs once it
-   has read one of them, also when that is later, and before it takes work that names that secret.
+   runs on it goes on. It takes new work once the machine check has passed, which a missing program
+   of agents does not hinder. A program with `secrets` it installs once it has read one of them, also when that is later,
+   and before it takes work that names that secret.
 
 It does not install `satelle` or git, and signs no agent program in. It gives git no access but the tokens of the server.
 It installs an agent program only when `tools.toml` lists it.
@@ -271,7 +305,9 @@ Change one thing, and watch it for a day before the next.
 | Work that is ready does not start | `satelle status`: the row of each machine says how many items it takes, of how many, and why. | the reason is a limit of the load. With `machine.room_after` set, the page Active says "short of room". |
 
 It is broken and not busy when it also fails with nothing beside it, when `satelle status` lists something under
-"machine check not passed" or "machines lack", or when `satelle doctor` names a fault. More room does not help then.
+"machine check not passed" or "machines lack", or when `satelle doctor` names a fault. More room does not help then. Only
+the line "agents kept from secrets" stops no work: see
+[What keeps a secret from an agent](#what-keeps-a-secret-from-an-agent).
 
 A longer limit hides a busy machine and does not mend it. First let fewer items run there, and then look at the limit.
 
@@ -282,7 +318,7 @@ all factories on it share:
 
 - the TCP ports. This is what they run into first.
 - the Docker daemon, with the names of its containers, networks and images.
-- the temporary folder, and the caches of the build tools.
+- `/tmp`, for a program that names it itself, and the caches of the build tools. `TMPDIR` is a folder of each run alone.
 - the programs, settings and sign-ins of the user that they run as.
 
 So tests have to keep out of each other's way:

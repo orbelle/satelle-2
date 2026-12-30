@@ -48,6 +48,7 @@ type Status struct {
 	Machine      *cloud.Load     `json:",omitempty"`
 	Stories      *Stories        `json:",omitempty"`
 	Type         string          `json:",omitempty"`
+	Tags         []string        `json:",omitempty"`
 	CanRun       *CanRun         `json:",omitempty"`
 	Offers       []string        `json:",omitempty"`
 	Intake       *engine.Intake  `json:",omitempty"`
@@ -81,6 +82,8 @@ type Status struct {
 	Schedules []engine.Scheduled `json:",omitempty"`
 
 	Session *Orchestrates `json:",omitempty"`
+
+	Pool *PoolStatus `json:",omitempty"`
 }
 
 type Stories struct {
@@ -308,6 +311,9 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		s.Items = 0
 	}
 	s.Unheard = slices.DeleteFunc(said.Kept, func(u Unheard) bool { return !u.Until.After(time.Now()) })
+	if c.Pool != nil {
+		s.Pool = f.poolNow()
+	}
 	if after := c.Session.GoneAfter; after != nil {
 		heard, err := f.lastSession(f.role.known())
 		if err != nil {
@@ -544,13 +550,16 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		joined.Shorts = cloud.Shorts(hosts)
 		delete(joined.Shorts, 0)
 		joined.CanRun, joined.Stories, joined.Types = map[int64]CanRun{}, map[int64]Stories{}, map[int64]string{}
-		joined.Offers = map[int64][]string{}
+		joined.Tags, joined.Offers = map[int64][]string{}, map[int64][]string{}
 		for _, h := range joined.Hosts {
 			if can, shown := f.showsRoles(h); shown {
 				joined.CanRun[h.ID] = can
 			}
 			joined.Stories[h.ID] = f.storiesOf(c, running, h)
 			joined.Types[h.ID] = f.typeAt(running, h)
+			if tags := f.tagsOn(running, h); len(tags) != 0 {
+				joined.Tags[h.ID] = tags
+			}
 			o, _ := offered(h)
 			serves := h.Serves && !h.Gone
 			if h.This {
@@ -567,6 +576,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		of := f.storiesOf(c, running, cloud.Host{This: true, Machine: f.fullName(), Serves: serving && lacks == nil})
 		s.Stories = &of
 		s.Type, _ = running.Type(f.fullName(), f.begun.Type)
+		s.Tags = running.Tags(f.fullName(), f.begun.Tags)
 		if serving {
 			s.Offers = words.words()
 		}
@@ -800,7 +810,7 @@ func (f *Factory) obstacle(ctx context.Context, a engine.Action) (why string, fu
 	if why := cmp.Or(f.lacksRole(a, cloud.Host{This: true}, true), f.secretHolds(c, a), f.leavesTo(a, cloud.Host{This: true})); why != "" {
 		return why, false
 	}
-	name, why := f.doneAlone(ctx, a)
+	name, why, _ := f.doneAlone(ctx, a)
 	if why != "" {
 		return why, false
 	}

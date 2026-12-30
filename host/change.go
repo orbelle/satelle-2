@@ -32,11 +32,12 @@ type Change struct {
 }
 
 type served struct {
-	Program string
-	Version string
-	Process int
-	Service bool `json:",omitempty"`
-	*Change `json:",omitempty"`
+	Program   string
+	Version   string
+	Process   int
+	Service   bool     `json:",omitempty"`
+	Temporary []string `json:",omitempty"`
+	*Change   `json:",omitempty"`
 }
 
 type change struct {
@@ -83,7 +84,7 @@ type Replaced struct{ Program string }
 func (r Replaced) Error() string { return "serve goes on as the program that is now at " + r.Program }
 
 func (f *Factory) watched(program, version string) (*change, error) {
-	c := &change{served: served{Program: program, Version: version, Process: os.Getpid(), Service: f.lent != nil}, file: f.runtime("serve.json")}
+	c := &change{served: served{Program: program, Version: version, Process: os.Getpid(), Service: f.lent != nil, Temporary: temporaryIn()}, file: f.runtime("serve.json")}
 	if f.lent != nil {
 		c.watch = f.lent.watch
 		return c, c.write()
@@ -157,7 +158,7 @@ func (o *Own) Next(ctx context.Context) (said string, fault error) {
 }
 
 func (o *Own) GoOn(args, environment []string) {
-	err := GoOn(Replaced{o.watch.program}, args, environment, nil)
+	err := fmt.Errorf("%s cannot be started: %w", o.watch.program, syscall.Exec(o.watch.program, args, environment))
 	o.watch.mu.Lock()
 	defer o.watch.mu.Unlock()
 	o.watch.good, o.watch.bad, o.watch.fault = nil, o.watch.good, err

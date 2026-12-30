@@ -67,23 +67,30 @@ func (w *world) answersWith(address string, status int, body string) {
 	}
 }
 
-func TestAWorkerAnswersThatItIsWellWhileItsSignInIsTriedAgain(t *testing.T) {
-	t.Parallel()
-	w := newWorld(t)
-	server := newCloud(t)
+const signingIn = `{"phase":"signing in"}`
+
+func (w *world) signingIn() (p *testutil.Program, address string) {
+	w.t.Helper()
+	server := newCloud(w.t)
 	from := w.factory
 	w.factory = w.stage
 	stranger := base64.StdEncoding.EncodeToString([]byte(rand.Text() + "012345"))
-	p, address := w.answering(func() *exec.Cmd {
+	p, address = w.answering(func() *exec.Cmd {
 		cmd := w.command("worker", "--start")
 		cmd.Env = append(slices.Clone(cmd.Env), "SATELLE_SERVER="+server.URL, "SATELLE_FACTORY="+filepath.Join(w.stage, "new"), "SATELLE_FACTORY_URL="+from, "SATELLE_AGENT_SIGNIN_KEY="+stranger)
 		return cmd
 	})
-	const signingIn = `{"phase":"signing in"}`
 	w.until("the sign-in is tried again", func() bool {
 		p.Alive()
 		return strings.Contains(p.Said(), "start: sign in failed, and is tried again in ")
 	})
+	return p, address
+}
+
+func TestAWorkerAnswersThatItIsWellWhileItsSignInIsTriedAgain(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	p, address := w.signingIn()
 	w.answersWith(address, http.StatusOK, signingIn)
 	if status, _ := answered(http.MethodPost, address+"/healthz"); status != http.StatusMethodNotAllowed {
 		t.Errorf("a POST is answered with %d", status)

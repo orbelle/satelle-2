@@ -31,8 +31,13 @@ The line that begins with `orchestrator:` says
 [whether an orchestrator session is there](#whether-an-orchestrator-session-is-there),
 in a factory that sets `session.gone_after`.
 "machine check not passed" names each machine that gets no work, with every part
-that it lacks and why: see [Check a machine](#check-a-machine). "machines lack"
-names what else a machine cannot use, such as a secret, and why. When git fails in
+that it lacks and why: see [Check a machine](#check-a-machine). "agents not working"
+names each agent that fails, on which machine and why. It keeps only its own work
+from that machine. "machines lack"
+names what else a machine cannot use, such as a secret, and why. "agents kept from
+secrets" there says what the machine does not allow for that, and stops no work: see
+[What keeps a secret from an agent](MACHINES.md#what-keeps-a-secret-from-an-agent).
+When git fails in
 a repository, the line has the name of the machine, the repository and the words
 of git. `repository NAME` says that git cannot work in it at all. A line about one worktree, or about the
 commits of one story, holds no other story back. Satelle looks again by itself,
@@ -799,6 +804,10 @@ the next serve; the newest 100 are kept.
 whole ledger each time, and never cause such a line. Nor does a command that
 uses the state, or that only writes it again after new entries.
 
+A command that gets Ctrl-C or TERM while it reads the ledger or makes the state
+ends within 5 seconds, and not with 0. If it had not made its change yet, it
+records nothing. `serve` and `service run` first bring what runs to an order.
+
 ### A machine that you also work at
 
 This is for Linux only. Everything that a serve starts, by the service or by
@@ -832,7 +841,8 @@ that nobody else asks for, and gives way as soon as your programs want it.
 
 ## Check a machine
 
-A machine gets a step or a gate only while its machine check has passed. The check goes the same way on every machine,
+A machine gets a step or a gate only while its machine check has passed. An agent that fails is named by the check and does
+not fail it: it keeps only its own work away. The check goes the same way on every machine,
 whether it is alone, a person joined it or a script started it, and it has these parts:
 
 - each program of [`tools.toml`](SUBSTRATE.md#toolstoml) without `secrets`, in its version;
@@ -852,20 +862,34 @@ satelle machine check nut
 ```
 
 It takes any name by which `satelle status` calls the machine, needs a `satelle serve` here and there, and waits for the
-result. It prints a line for each part, with `passed`, or `failed` and why. It exits with 0 only when the check passed.
+result. It prints a line for each part, with `passed`, or `failed` and why. It exits with 0 only when the check passed, also
+when an agent failed.
 
 - **One part fails, and the machine gets nothing**, also no work that could do without that part. The other machines go on.
+  An agent, and a missing tool that is the program of agents, are the exceptions.
   What a secret of `satelle.toml` is needed for is no part: one that cannot be read keeps only the work away that names it.
-- **An agent** that is not signed in or not installed passes where its `fallback` answers, and one at its usage limit
-  passes too. When the roles of a machine, or what they list, change so that one has work of an agent, the agents become a
+- **An agent that fails**, for whatever reason, keeps away only its own steps and gates, and those only where its `fallback`
+  does not answer either. Where the `fallback` answers, it does the work of the agent there. A `fallback` that fails keeps
+  nothing away from an agent that answers. All other work goes on, and work of an agent that no machine can do waits, with
+  the agent named in `satelle status`. An agent at its usage limit passes.
+- **A tool that is the program of agents** and is not on the PATH keeps away what these agents keep away when they fail, and
+  nothing else. In another version than the list has it fails the check like any other tool.
+- **When the roles of a machine, or what they list, change** so that one has work of an agent, the agents become a
   part of its check, and it gets no work of an agent before they were asked.
 - **A result holds** for 6 hours for an agent, 10 minutes for a tool, a push and the script, and one minute for the rest.
   When it is older, the part is checked again and the work waits for that. Most are looked at again before, at half that
-  time. A part that failed is looked at again after 15 minutes for an agent, and after at most one minute for the others.
+  time. A part that failed is looked at again after 15 minutes for an agent, and after at most one minute for the others. No
+  other work waits while an agent that failed is asked again.
+- **An agent that did not answer in time under load is asked once more**, one minute later, also where
+  [`agents.NAME.check`](SUBSTRATE.md#agentstoml) is longer. It did not answer in time when 2 minutes ran out, or when its
+  program says that a request of its own timed out. The machine was under load when a measure of it was past its limit while
+  the agent was asked. Until the second answer the part does not fail: a machine whose check had passed goes on getting work,
+  also of that agent, and one whose check had not passed waits. An agent that had failed before keeps its own work away until
+  it answers. If the agent does not answer the second time either, the part fails, whatever the load is then.
 - **What runs goes on** to its end when a check fails. Once a later check passes the machine gets work again, without a
   restart.
 - `satelle status` lists each machine whose check has not passed under "machine check not passed", with every part that it
-  lacks and why, or says that the check has not ended.
+  lacks and why, or says that the check has not ended. An agent that fails is under "agents not working", with its machine.
 - The page Machines shows the result of each machine as the tag `check:` under its name, and its view lists every part.
 - A machine that runs an earlier release gets no work from a prime that has the check: run `satelle update` on it.
 - When no machine passes because the applied substrate is wrong, a person repairs it: see
@@ -937,9 +961,11 @@ satelle setting --machine nut                                 # those that hold 
 satelle setting max_stories=4 --machine nut "I work at it"    # for one machine
 satelle setting max_stories=8 "The others have room"          # for every machine that has none of its own
 satelle setting max_stories=-1 --machine nut "I am away"      # its load decides
-satelle setting max_stories=0 --machine nut "It leaves"       # nothing new, and what runs there goes on to its end
+satelle setting max_stories=0 --machine nut "It leaves"       # nothing new but its own scheduled tasks, and what runs goes on to its end
 satelle setting max_stories= --machine nut "As the others"    # take that of the machine back
 satelle setting machine_type=server --machine nut "It only does stories"
+satelle setting machine_tags=machine:container,size:small --machine nut "To compare it"   # in place of the tags that it said
+satelle setting machine_tags= --machine nut "As it said"      # take them back
 ```
 
 With `-1`, which holds where nothing is set, written or said, the load of a machine decides: it takes one more while
@@ -968,6 +994,22 @@ values that ended as `running.set`, right after the apply. When the commit that 
 can tell whether the file changed, and the values end too. The program of the machine that applies decides: an apply by
 an earlier release ends no value.
 
+`machine_tags` gives a machine tags, with which you tell kinds of machine apart. A tag is one word without white space or
+a comma, and may hold a colon. Satelle attaches no meaning to a tag, and which work a machine is given does not depend on
+it.
+
+- A worker says its own with `SATELLE_MACHINE_TAGS`, see [A worker in a container](#a-worker-in-a-container). The running
+  setting goes before them. `machines.toml` has no key for tags.
+- They are set for one machine: without `--machine` the setting is refused, also when it is taken back.
+- They hold until they are taken back or set anew. An apply does not end them, also not one that changes `machines.toml`.
+- `satelle status` says `tags machine:container, size:small` of each machine that has some. The page Machines shows each
+  tag as a chip with its text.
+- The start and the end of a run are recorded with the tags that its machine had when the run started. [Ask for them with
+  `satelle query`](#ask-for-what-you-need-in-one-answer).
+- Releases up to 2.3.397 do not know them. The first one that does is the first whose `satelle query --parts` lists
+  `tags` in the part `machines`. A prime of an earlier release records no tags with a run, so update every machine that
+  can lead first.
+
 - Run it on [any joined machine](#give-a-command-on-any-machine) where a person is signed in,
   as a person with the right `answer` or as the orchestrator. The agent of a step may not do it. The reason is needed, and `satelle log`
   keeps it.
@@ -981,8 +1023,11 @@ an earlier release ends no value.
   goes on: a machine with more than it may take gets nothing new until it has less.
 - `satelle status` lists each one that is not the usual one. For each machine it says `max_stories`, with `dynamic` for
   `-1`, beside the number in force: `max_stories dynamic up to 6, 3 in force`. Of a machine with `0` it says
-  `max_stories 0, takes nothing new`, and gives that as the reason at each item that waits for a machine. It also says
-  the `machine_type`, the measures of the load, and which limit holds the machine back, if any.
+  `max_stories 0, takes nothing new`, and gives that as the reason only at the items that it is kept from for it. It also
+  says the `machine_type`, the measures of the load, and which limit holds the machine back, if any.
+- A machine with `0` still does the tasks that a schedule with `on = "machine"` makes for it, such as a clear-up. One that
+  is to do none is given roles without the workflow of the schedule, or is signed out. See
+  [Running settings](SUBSTRATE.md#running-settings).
 - [Running settings](SUBSTRATE.md#running-settings) has every key and what holds without it.
   All other settings are in the files of the substrate and change with an apply.
 
@@ -1204,7 +1249,8 @@ The status tags are these, in this order:
 
 - `orchestrator:active`: the machine hands out the work now. No other machine has this tag.
 - `check:`, on every machine: how the last [machine check](#check-a-machine) ended, as the machine reports it.
-  - `check:passed`: it passed, also while parts of it are checked again.
+  - `check:passed`: it passed, also while parts of it are checked again, and also when an agent fails there. The view of
+    the machine names that agent and why.
   - `check:failed`: it did not pass, and the machine gets no work.
   - `check:unchecked`: there is no result. Its check has not ended, or its release is from before the machine
     check.
@@ -1213,6 +1259,8 @@ The status tags are these, in this order:
   taken over the values of the files.
 - `max:NUMBER` or `max:dynamic`: how many stories the machine takes at most, or that its load decides. It is
   missing as long as `type:` is.
+- Each [tag that the machine was given](#change-how-much-runs), with its text as it was given, such as
+  `machine:container`. A machine without tags has none here.
 - `does:own`, `does:watch` or `does:nothing`: the machine takes less than all work, see
   [what a machine does](#sign-a-machine-in). One that takes all work, or that hands it out now, has no such tag.
 - `role:NAME`, one for each role of the machine, or `role:all` where it is given none. How to give a machine its
@@ -1220,6 +1268,7 @@ The status tags are these, in this order:
 
 The colour of a tag stands for its key, and is the same on every machine and with every value. Only `check:failed` differs:
 it stands out in the colour of what failed or is held.
+The tags that a machine was given all have one colour, whatever their text.
 
 `type:` and `max:` have the values in force, wherever they were changed. The alias is the word behind the @ in names such as
 `code@home`: the alias that the factory gives the machine, or else `m` and its number in the factory, as in `m53`. It
@@ -1474,6 +1523,9 @@ address that this browser has not shown has grey bars in place of the data. So h
 
 A screen reader is told once that the data shown is from before and that new data is being read.
 
+A page that you click on, and that is slow for whatever reason, is shown in the same way: see
+[When the server does not answer a click](#when-the-server-does-not-answer-a-click).
+
 #### When the server does not answer a click
 
 A click on a link, or on a button that sends a form, is shown at once: a line at the lower edge of the page says
@@ -1487,6 +1539,24 @@ A click on a link, or on a button that sends a form, is shown at once: a line at
 
 One click sends a form once, and the page never sends it again by itself. While the first waits, a further click on a
 button that sends a form sends nothing. What you typed or chose stays in the form, with its files.
+
+When you click a link to a page of the same factory, and no answer came after one second, that page is shown while you
+wait. The header, the search and the menu stay where they are, the entry of the menu is marked, and the title is that of
+the page. In the place of the data you see:
+
+- what this browser showed at that address last, under the overlay of
+  [While the factory is being read](#while-the-factory-is-being-read). The card says from when it is. You can read it and
+  follow its links. Its forms and buttons cannot be used, and a picture is shown by its name
+- grey bars, when the browser keeps nothing of that address. A title that is not known yet, as of a story, is a grey bar
+  too
+
+Nothing more is asked of the server for this. The answer takes the place of what is shown when it comes, also when the
+server refuses the page or says that it is not there. Back leads to the page before, with what you typed in it and at the
+place where you left it, and ends the wait. So does the arrow of a story that is shown this way, when you came from its
+list.
+
+A search, a filter that is sent as a form, a form that is posted, and a link to another factory or to a file leave the
+page as it is while they wait. So does every click without scripts. A page that comes within one second is shown at once.
 
 After 20 seconds the page stops waiting, and the line stays. For a form with files it waits 1 second longer for each
 64 KiB of them. From then on a click on the button sends the form again.
@@ -2259,7 +2329,7 @@ the machines, and the stories that it stops or slows.
 - It is for the orchestrator first. One that ends by itself, such as an agent at its limit whose fallback works, is for
   `nobody` and asks nothing.
 - An agent whose program is not installed on a machine raises nothing there while its fallback can do its work
-  there. One that is not signed in is still a `limit` there.
+  there. One that is not signed in or fails otherwise is still a `limit` there.
 - One cause is one action. A tool that three machines lack, and the steps that wait for it, are one action that names
   the machines and each story.
 - It ends by itself when its cause is gone, and is then in no list. The same trouble later is a new action with a new
@@ -2644,6 +2714,17 @@ The work that has run for more than two hours:
 satelle query '{"version":1,"parts":{"runs":{"where":{"since":{"older":"2h"}},"give":["item","step","gate","agent","machine","since"]}}}'
 ```
 
+The machines that have a tag now, and the start and the end of each run on a machine that had it when the run started:
+
+```sh
+satelle query '{"version":1,"parts":{"machines":{"where":{"tags":"machine:container"},"give":["name","tags"]}}}'
+satelle query '{"version":1,"parts":{"events":{"where":{"machine_tags":"machine:container"},"give":["at","did","item","step","machine_tags"]}}}'
+```
+
+The second gives the runs of a machine that is gone or has other tags by now too. An event that ends several runs at
+once has the tags of all of them. A run that was recorded by an earlier release, and a machine that runs one, have no
+tags. See [Change how much runs](#change-how-much-runs) for how a machine gets them and from which release on.
+
 In `where` a field has one value, a list of values of which one is enough, or for a number or a time `min` and `max`.
 A time also has `older` and `newer`, with a length such as `90s`, `15m` or `5d`.
 
@@ -2713,10 +2794,18 @@ the top say so with the reason of the gate, and name the stories that wait for r
 satelle order sto_3 sto_1
 ```
 
-- A person of the factory or the orchestrator puts the stories that are still
-  before the step where stories wait in an order. When there is room, the first of
-  them that is approved goes on. The others follow, the oldest first.
-- A new order takes the place of the last one.
+- A person of the factory or the orchestrator puts open stories in an order, at
+  whatever step they are, trials too. The next free place goes to the first of them
+  that is ready and that the machine may take, before all other work, urgent work too.
+- The first of them that is approved also gets the next room at the step where stories
+  wait. The others follow, the oldest first.
+- The order stops no work that has begun. It lifts no gate, hold, dependency, role or limit,
+  and a place that no story in it can use goes to other work at once.
+- A story keeps its place through its steps, until it ends or a new order takes the
+  place of the whole last one. `satelle status` says under each open story in the order
+  which place it has and what it waits for.
+- An order that was given before the update to a release with this rule counts by it
+  too, for its stories that are still open.
 - "Let in above the limit" stands under each open story that the gate let in
   although there was no room, with the reason.
 
@@ -2750,12 +2839,14 @@ package is private: sign in to `ghcr.io` with a GitHub token that has
 | `SATELLE_CAN_RUN` | Optional: the roles that the machine [can run](#what-a-worker-can-run), with commas between them, such as `tester,builder`. It then gets only the work of the workflows and gates that these roles list. With `orchestrator` among them it can [lead](#a-container-that-leads). Without it, or with an empty text, it can run every workflow, and hands the role of prime back, so that it leads only as the [last resort](#a-container-that-leads). A text that names no role, such as `,`, ends the start. What `machines.toml` says for the machine goes before it. Releases up to 2.3.272 do not know it. |
 | `SATELLE_GIT_TOKEN` | Optional: the token for git over https. It is [not needed](#without-a-git-token) for a factory that is connected to GitHub. Satelle gives it to git, in its own calls and in the commands of steps and gates, also when the factory names secrets. The machine needs no credential helper for it. Where it has one, the token goes before it. The worker signs `gh` in with it in the commands of steps and gates too. It goes only to the host of `SATELLE_FACTORY_URL`, and never over plain http. A secret of the step or gate that signs `gh` in goes before it. One that is given is used until it ends, and the server is not asked for another: then start the container again with a new one. It must be able to push to each repository: with one that may only read the [machine check](#check-a-machine) fails and the worker gets no work. |
 | `SATELLE_MACHINE_TYPE` | Optional: `server` when the machine only processes stories, so that it [may be loaded to the full](SUBSTRATE.md#how-many-items-a-machine-takes), or `balanced`. `off` and an empty text mean `balanced`, which it is without the variable too. `dedicated` is still read as `server`, and the worker says so at its start. Anything else ends the start. Write `server` only once every machine and the server of Satelle run a release that knows it. A running setting and `machines.toml` go before it. |
+| `SATELLE_MACHINE_TAGS` | Optional: one or more tags of the machine with commas between them, such as `machine:container,size:small`. Each is one word without white space or a comma, and may hold a colon. Without it, or with an empty text, the machine says none. Anything else ends the start. The running setting [`machine_tags`](#change-how-much-runs) goes before it. Satelle attaches no meaning to a tag. Releases up to 2.3.397 do not know it. |
 | `SATELLE_MAX_STORIES` | Optional: the most stories that the machine [takes at once](SUBSTRATE.md#how-many-items-a-machine-takes), a whole number of at least 1, or `-1`, which leaves it to its load. Without it, or with an empty text, the machine goes by `machines.toml`, and else by its load. Anything else ends the start. A running setting and `machines.toml` go before it, also when they are higher. A release from before this variable does not read it, and the load decides there. |
 | `SATELLE_HEALTH_PORT` | Optional: the port, from 1 to 65535, on which the worker answers [whether it is well](#whether-a-worker-is-well). Without it the worker listens on nothing. |
 | those of `agents.NAME.sign_in` | What each agent program signs in with. A worker whose [roles](#what-a-worker-can-run) have no step or gate that calls an agent needs none of them. |
 
-- Satelle uses the machines that join, and starts and stops none. Whoever runs the
-  factory starts such a worker, by hand or with a script, and gives it a key for work.
+- Satelle starts and stops such a worker when the factory names a command for that: see
+  [A pool of machines](SUBSTRATE.md#a-pool-of-machines). Without one, whoever runs the
+  factory starts it, by hand or with a script. Either way it is given a key for work.
 - It signs in, clones the factory, joins and hands the role of prime back, unless
   its [roles](#what-a-worker-can-run) name `orchestrator`, so that it can
   [lead](#a-container-that-leads). Until that works it tries again
@@ -3023,9 +3114,9 @@ satelle worker nut --tools    # also installs there what is missing of tools.tom
   it in as a device, joins it, checks each [tool](SUBSTRATE.md#toolstoml) of the
   factory, starts the service there and checks each agent as the service runs it.
   Each step is shown, and a fault with what mends it.
-- An agent that is not signed in or not installed there passes the check when its
-  fallback works there. The line of that agent says which of the two it is, and
-  that the fallback does its work.
+- An agent that fails there keeps only its own work from that machine. When its
+  fallback works there, the line of that agent says whether it is not installed,
+  not signed in or failing, and that the fallback does its work.
 - Where `machines.toml` gives that machine only roles without a step or gate that calls an
   agent, no agent is checked there and none is told to trust the folder.
 - It needs ssh without a password to that machine, and a git remote for the factory
@@ -3038,7 +3129,8 @@ satelle worker nut --tools    # also installs there what is missing of tools.tom
 - A tool that is missing there, or of another version, is installed after a `yes`,
   or with `--tools`: from the address in the list, after its sha256, and for
   Satelle alone. The programs that are there stay as they are. While one is
-  missing the machine gets no work, and it says so.
+  missing the machine gets no work, and it says so. A missing program of an agent
+  keeps only the work of its agents away.
 - Run it again at any time: it mends what is not right. Files that are not
   committed there, and a factory of another name, are left as they are.
 - The service ends with the ssh session until an administrator lets it linger, see
@@ -4409,7 +4501,10 @@ go test -tags perf -p 1 -count=1 -timeout 60m -v -run 'TestWhatTheCalls|TestWork
 - Without the address, `cmd/with-postgres` (and a plain `go test`, once per
   package) uses Docker to start a throwaway
   `postgres:17-alpine` container. The container keeps its data in memory, on
-  a tmpfs of at most 1 GB.
+  a tmpfs. Its limit is a quarter of the memory that is free when the container
+  starts (`MemAvailable` of `/proc/meminfo`), but at least 1 GB and at most
+  3 GB. Where that cannot be read, it is 1 GB. The tmpfs takes memory only for
+  what is written to it.
   A guard process in a session of its own removes the container when the run
   ends, also when the run is killed with SIGKILL. When the guard is killed too,
   the container ends by itself.

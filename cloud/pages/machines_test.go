@@ -310,6 +310,23 @@ func TestMachinesSaysOfEachMachineHowItsCheckEnded(t *testing.T) {
 	}
 }
 
+func TestMachinesNamesAnAgentThatFailsAndStillSaysThatTheCheckPassed(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	check, err := json.Marshal(cloud.Check{State: cloud.CheckPassed, Parts: []cloud.Part{{Name: "agent scribe", Narrow: true, Why: "no ink; its fallback spare answers"}, {Name: "tool quill 1.2", Narrow: true, Why: "quill is not on the PATH"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := checkedAs(string(check) + `,"lacks":{"agent scribe":"no ink","tool quill 1.2":"quill is not on the PATH"}`)
+	w.source.hosts = []cloud.Host{h}
+	if got := labelsIn(rowsOf(w.page(plants))["machine-4"]); got != "check :passed role :all" {
+		t.Errorf("its tags are %q", got)
+	}
+	fields := fieldsOf(w.viewed(plants, "machine-4"))
+	w.has("the check", fields["Check"], "agent scribe: failed", "no ink; its fallback spare answers")
+	w.has("what it takes less", fields["Takes less"], "it has not got tool quill 1.2: quill is not on the PATH")
+}
+
 func TestATagOfAMachineHasTheColourOfItsKeyAndAFailedCheckStandsOut(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
@@ -379,6 +396,29 @@ func TestATagOfAMachineHasTheColourOfItsKeyAndAFailedCheckStandsOut(t *testing.T
 				t.Errorf("%s: %s has a colour of %s: %v", scheme, key, other, is)
 			}
 			texts[is.Text], grounds[is.Ground] = key, key
+		}
+	}
+}
+
+func TestMachinesShowsEachTagOfAMachineAsAChipWithItsText(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	for i, name := range []string{"said", "set", "older", "back"} {
+		h := cloud.Host{ID: int64(i + 1), Machine: name, Prime: i == 0, Serves: true, Seen: beaten, Offer: offers("2.3.32", "0123abcd", 2, 6, `,"tags":["machine:container","a&b"]`)}
+		if name == "older" {
+			h.Offer = offers("2.3.32", "0123abcd", 2, 6, "")
+		}
+		w.source.hosts = append(w.source.hosts, h)
+	}
+	w.takesOver(engine.RunningChange{Key: engine.RunningTags, Machine: "set", To: "role:big,c"})
+	rows := rowsOf(w.page(plants))
+	for key, want := range map[string]string{"machine-1": "machine:container a&b", "machine-2": "role:big c", "machine-3": "", "machine-4": "machine:container a&b"} {
+		var plain []string
+		for _, found := range regexp.MustCompile(`<span class="chip ">([^<]*)</span>`).FindAllStringSubmatch(rows[key], -1) {
+			plain = append(plain, html.UnescapeString(found[1]))
+		}
+		if got := strings.Join(plain, " "); got != want {
+			t.Errorf("the tags of %s are shown as %q, and not %q:\n%s", key, got, want, rows[key])
 		}
 	}
 }

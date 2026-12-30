@@ -243,7 +243,17 @@ func (w *world) starts(image imagetest.Image, named ...string) *started {
 		cmd.Env = append(cmd.Env, strings.ReplaceAll(e, image.Config.WorkingDir, s.home))
 	}
 	cmd.Env = slices.Concat(cmd.Env, handedOn(), []string{"TMPDIR=" + tmp, "GIT_CONFIG_SYSTEM=" + filepath.Join(root, "etc", "gitconfig")}, named)
-	s.Program = testutil.Start(t, cmd)
+	if !w.leftOpen {
+		s.Program = testutil.Start(t, cmd)
+		return s
+	}
+	writeFile(t, filepath.Join(s.home, ".config", "satelle", "program"), "no folder, so the program stays readable at its exec")
+	if err := testutil.LeftOpen(func() { s.Program = testutil.Start(t, cmd) }); err != nil {
+		t.Fatalf("the ports of a worker cannot be read here: %v", err)
+	}
+	if t.Failed() {
+		t.FailNow()
+	}
 	return s
 }
 
@@ -326,7 +336,11 @@ func (s *started) listening() (ports []string) {
 	t.Helper()
 	own := map[string]bool{}
 	for _, pid := range testutil.ProcessesUnder(s.root) {
-		open, _ := filepath.Glob(fmt.Sprintf("/proc/%d/fd/*", pid))
+		folder := fmt.Sprintf("/proc/%d/fd", pid)
+		if _, err := os.ReadDir(folder); errors.Is(err, fs.ErrPermission) {
+			t.Fatalf("the ports of a process of the worker cannot be read: %v", err)
+		}
+		open, _ := filepath.Glob(folder + "/*")
 		for _, fd := range open {
 			if to, err := os.Readlink(fd); err == nil {
 				own[to] = true
@@ -453,6 +467,7 @@ func (m *machine) makeChild() {
 func TestAMachineWithNobodyPresentBecomesAWorkerDoesAStoryAndLeaves(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
+	w.leftOpen = true
 	w.serveThePages()
 	image := w.workerImage()
 	w.holdsWhatAWorkerNeeds(image)

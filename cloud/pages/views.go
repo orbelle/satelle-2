@@ -111,8 +111,13 @@ func (e placed) about() string {
 	return e.it.ID
 }
 
-func (e placed) runs() []line {
-	return slices.DeleteFunc(slices.Clone(e.lines), func(l line) bool { return l.Worker == "" })
+func (e placed) runs() (runs []line) {
+	for i := range e.lines {
+		if e.lines[i].Worker != "" {
+			runs = append(runs, e.lines[i])
+		}
+	}
+	return runs
 }
 
 func (e placed) carries() []engine.Carried {
@@ -212,7 +217,7 @@ func (k *kept) view(kind string) *folder {
 	return &k.views[slices.IndexFunc(k.views, func(f folder) bool { return f.kind == kind })]
 }
 
-func (k *kept) sort(due []engine.Action) {
+func (k *kept) sort(views []engine.View) {
 	held := map[string]*engine.Held{}
 	for i, h := range k.status.Held {
 		held[h.ID] = &k.status.Held[i]
@@ -223,7 +228,16 @@ func (k *kept) sort(due []engine.Action) {
 	}
 	back := engine.HoldsBack(k.applied, k.state)
 	k.views, k.placed = nil, map[string]placed{}
-	for _, v := range engine.Views(k.applied, k.state, due, time.Now(), k.away()) {
+	if k.live != nil {
+		var ids []string
+		for _, v := range views {
+			for _, e := range v.Entries {
+				ids = append(ids, e.ID)
+			}
+		}
+		k.items(ids...)
+	}
+	for _, v := range views {
 		if v.Kind == engine.InStopped {
 			v.Label = k.view(engine.InActions).Label
 		}
@@ -274,10 +288,7 @@ func (k *kept) sort(due []engine.Action) {
 			k.placed[e.key()] = e
 		}
 	}
-	k.next = k.coming(due)
-	if k.live != nil {
-		return
-	}
+	k.next = k.coming(k.due)
 	k.open, k.opened = 0, map[string]int{}
 	for _, it := range k.state.Items {
 		if !it.Ended && !it.IsTask() {
@@ -541,6 +552,7 @@ func health(k *kept, _ *http.Request) (string, any, bool) {
 
 type place struct {
 	Label  string
+	Title  string
 	Href   string
 	Number string
 	Counts []count
@@ -567,7 +579,11 @@ func (p page) Views() []section {
 		here = c.here()
 	}
 	add := func(all []place, label, at, number string) []place {
-		return append(all, place{Label: label, Href: p.Base + at, Number: number, Active: p.Base+at == here})
+		one := place{Label: label, Href: p.Base + at, Number: number, Active: p.Base+at == here}
+		if at == atProcess {
+			one.Title = headings["process"].title
+		}
+		return append(all, one)
 	}
 	if !p.Sees() {
 		var own []place
@@ -626,6 +642,7 @@ func (p page) Views() []section {
 	var repositories []place
 	for _, r := range m.Repositories {
 		repositories = of(repositories, r.Name, inRepository(r.Name), fmt.Sprint(r.Count))
+		repositories[len(repositories)-1].Title = storiesOf(r.Name)
 	}
 	return append(all, section{Name: "Repos", Places: repositories})
 }

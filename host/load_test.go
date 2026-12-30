@@ -775,3 +775,31 @@ func TestAChangedSettingIsOfferedWithoutAnotherLookAtTheMachine(t *testing.T) {
 	w.sets("", "max_stories=5")
 	offers(5)
 }
+
+func TestALoadCountsForAQuestionOnlyWhileItWasAsked(t *testing.T) {
+	proc(t)
+	w := newSmall(t)
+	w.apply()
+	start := time.Now()
+	for name, c := range map[string]struct {
+		free  []int
+		began time.Duration
+		want  bool
+	}{
+		"no reading":                                              {nil, 0, false},
+		"the first reading after a start":                         {[]int{6}, 5 * time.Second, true},
+		"past its limit before":                                   {[]int{6, 50, 50}, 20 * time.Second, false},
+		"past its limit while it was asked":                       {[]int{50, 6, 50}, 10 * time.Second, true},
+		"past its limit at the latest reading before a short one": {[]int{50, 6}, 20 * time.Second, true},
+		"within its limits at the latest reading":                 {[]int{6, 50}, 20 * time.Second, false},
+	} {
+		w.recall(start)
+		for i, free := range c.free {
+			write(t, filepath.Join(procDir, "meminfo"), fmt.Sprintf("MemTotal: 100 kB\nMemAvailable: %d kB\n", free))
+			must(t, w.measure(t.Context(), start.Add(time.Duration(i)*measuring)))
+		}
+		if got := w.gauge.strainedSince(start.Add(c.began)); got != c.want {
+			t.Errorf("%s: that it was under load is %t", name, got)
+		}
+	}
+}

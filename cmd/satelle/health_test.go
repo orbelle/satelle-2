@@ -359,29 +359,62 @@ func TestDoctorNamesAToolThatThisMachineLacksAndHowToMendIt(t *testing.T) {
 	}
 }
 
-func TestAMachineAloneGivesTheWorkOfAnAgentThatIsNotSignedInToItsFallback(t *testing.T) {
+func TestAMachineAloneGivesTheWorkOfAnAgentThatFailsToItsFallback(t *testing.T) {
 	t.Parallel()
-	w := newWorld(t, "agents.toml", "[agents.coder]", fmt.Sprintf(spare, "gemini")+"\nfallback = \"spare\"")
-	w.breaks("coder-model", "please sign in")
+	for fault, away := range map[string]string{"please sign in": "not signed in", "API Error: 500": cloud.Failing} {
+		t.Run(away, func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t, "agents.toml", "[agents.coder]", fmt.Sprintf(spare, "gemini")+"\nfallback = \"spare\"")
+			w.breaks("coder-model", fault)
+			w.serve()
+			w.until("both agents are checked", func() bool { return w.agent("coder").State == cloud.Failing && w.agent("spare").State == cloud.Working })
+			id := w.story("Part one", part("one", "2", "2"))
+			w.at("done", id)
+			if coder, stood := len(w.asked("coder-model")), len(w.asked("spare-model")); coder != 0 || stood == 0 {
+				t.Errorf("the agent was asked %d times for the work, and its fallback %d times", coder, stood)
+			}
+			found := false
+			for _, e := range w.entries(id, "started") {
+				var said struct{ Agent, For, Reason string }
+				w.must(json.Unmarshal(e.Evidence, &said))
+				found = found || said.Agent == "spare" && said.For == "coder" && strings.Contains(said.Reason, "agent coder is "+away+" on ") && strings.Contains(said.Reason, fault)
+			}
+			if !found {
+				t.Error("the ledger does not say who stood in for whom and why")
+			}
+			_, shown, _ := strings.Cut(w.ok("status"), "agents not working\n")
+			if line, _, _ := strings.Cut(shown, "\n"); !strings.Contains(line, "coder") || !strings.Contains(line, away+" here, its fallback spare does its work") {
+				t.Errorf("status says %q", line)
+			}
+			w.stop()
+		})
+	}
+}
+
+func TestAStoryGoesOnUntilItNeedsTheAgentThatFails(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.breaks("coder-model", "API Error: 500")
 	w.serve()
-	w.until("both agents are checked", func() bool { return w.agent("coder").State == cloud.Failing && w.agent("spare").State == cloud.Working })
 	id := w.story("Part one", part("one", "2", "2"))
+	w.until("status names the agent that the story waits for, and why", func() bool {
+		return slices.ContainsFunc(w.status().Waits, func(l host.Line) bool {
+			return l.Item == id && strings.HasPrefix(l.What, "no machine can do it: it has not got agent coder: ") && strings.Contains(l.What, "API Error: 500")
+		})
+	})
+	if n := len(w.asked("planner-model")); n == 0 {
+		t.Error("the steps before that of the agent were not done")
+	}
+	if n := len(w.asked("coder-model")); n != 0 {
+		t.Errorf("the agent that fails was given the work %d times", n)
+	}
+	machine, err := os.Hostname()
+	w.must(err)
+	if out := w.ok("machine", "check", machine); !strings.Contains(out, "agent coder: failed: ") || !strings.HasSuffix(out, "the machine check of "+machine+" has passed") {
+		t.Errorf("the machine check says\n%s", out)
+	}
+	w.repair("coder-model")
+	w.ok("machine", "check", machine)
 	w.at("done", id)
-	if coder, stood := len(w.asked("coder-model")), len(w.asked("spare-model")); coder != 0 || stood == 0 {
-		t.Errorf("the agent was asked %d times for the work, and its fallback %d times", coder, stood)
-	}
-	found := false
-	for _, e := range w.entries(id, "started") {
-		var said struct{ Agent, For, Reason string }
-		w.must(json.Unmarshal(e.Evidence, &said))
-		found = found || said.Agent == "spare" && said.For == "coder" && strings.Contains(said.Reason, "agent coder is not signed in on ") && strings.Contains(said.Reason, "please sign in")
-	}
-	if !found {
-		t.Error("the ledger does not say who stood in for whom and why")
-	}
-	_, shown, _ := strings.Cut(w.ok("status"), "agents not working\n")
-	if line, _, _ := strings.Cut(shown, "\n"); !strings.Contains(line, "coder") || !strings.Contains(line, "not signed in here, its fallback spare does its work") {
-		t.Errorf("status says %q", line)
-	}
 	w.stop()
 }

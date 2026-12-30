@@ -20,6 +20,8 @@ type liveTables struct {
 	revisions map[string][]LiveRevision
 	schedules map[string]json.RawMessage
 	sets      map[string]LiveSet
+	whole     bool
+	ahead     LiveAhead
 }
 
 func (s *liveTables) puts(c LiveChange) error {
@@ -30,9 +32,11 @@ func (s *liveTables) puts(c LiveChange) error {
 	s.head, s.head.State = c.LiveHead, state
 	for _, it := range c.Items {
 		was := s.items[it.ID]
-		if it.State, err = patched(was.State, it.State); err != nil {
+		state, err := patched(json.RawMessage(was.State), json.RawMessage(it.State))
+		if err != nil {
 			return err
 		}
+		it.State = string(state)
 		if it.Words == nil {
 			it.Words = was.Words
 		}
@@ -97,8 +101,71 @@ func (s *liveTables) Items(ids []string) ([]LiveItem, error) {
 	return s.which(func(it LiveItem) bool { return slices.Contains(ids, it.ID) })
 }
 
+func (s *liveTables) Ahead(ask LiveAhead) error {
+	s.ahead = ask
+	return nil
+}
+
+func narrowed(rows []LiveItem, err error) ([]LiveItem, error) {
+	for i, it := range rows {
+		if !it.Ended || it.Open || it.Asks {
+			continue
+		}
+		state := map[string]json.RawMessage{}
+		if err := json.Unmarshal([]byte(it.State), &state); err != nil {
+			return nil, err
+		}
+		maps.DeleteFunc(state, func(name string, _ json.RawMessage) bool { return !slices.Contains(LiveNarrow, name) })
+		var given []GivenAnswer
+		json.Unmarshal(state["Given"], &given)
+		if given != nil {
+			for n, g := range given {
+				given[n] = GivenAnswer{Event: g.Event}
+			}
+			state["Given"], _ = json.Marshal(given)
+		}
+		text, err := json.Marshal(state)
+		if err != nil {
+			return nil, err
+		}
+		rows[i].State = string(text)
+		rows[i].Narrow, rows[i].Revisions = true, nil
+	}
+	return rows, err
+}
+
+func (s *liveTables) Small(ids []string) ([]LiveItem, error) {
+	if s.whole {
+		return s.Items(ids)
+	}
+	rows, err := narrowed(s.Items(ids))
+	for i, it := range rows {
+		if it.Narrow && slices.Contains(s.ahead.Named, it.ID) && slices.Contains(s.ahead.Met, it.Step) {
+			rows[i].State = "{}"
+		}
+	}
+	return rows, err
+}
+
 func (s *liveTables) Open() ([]LiveItem, error) {
-	return s.which(func(it LiveItem) bool { return it.Open })
+	rows, err := s.which(func(it LiveItem) bool { return it.Open })
+	for i, it := range rows {
+		if s.whole || !s.pathless(it.Item) {
+			continue
+		}
+		rows[i].Revisions = slices.Clone(it.Revisions)
+		for n, r := range it.Revisions {
+			if len(r.Paths) != 0 {
+				rows[i].Revisions[n].Paths = []string{""}
+			}
+		}
+	}
+	return rows, err
+}
+
+func (s *liveTables) pathless(it *Item) bool {
+	sets, err := s.Sets([]string{it.Version, s.head.Version})
+	return err == nil && !sets[it.Version].ReadsPaths(it.Workflow) && !sets[s.head.Version].ReadsPaths(it.Workflow)
 }
 
 func (s *liveTables) Asking() ([]LiveItem, error) {
@@ -112,7 +179,11 @@ func (s *liveTables) Ended(since time.Time) ([]LiveItem, error) {
 			last, at = id, it.Closed
 		}
 	}
-	return s.which(func(it LiveItem) bool { return it.Ended && (it.ID == last || !it.Entered.Before(since)) })
+	rows, err := s.which(func(it LiveItem) bool { return it.Ended && (it.ID == last || !it.Entered.Before(since)) })
+	if s.whole {
+		return rows, err
+	}
+	return narrowed(rows, err)
 }
 
 func (s *liveTables) Sets(versions []string) (map[string]*Set, error) {
@@ -149,7 +220,7 @@ func (s *liveTables) Events(sequences []uint64) (events []ledger.Event, err erro
 }
 
 func livesFrom(events []ledger.Event, filled, batch int) (*liveTables, error) {
-	s := &liveTables{events: events, items: map[string]LiveItem{}, revisions: map[string][]LiveRevision{}, schedules: map[string]json.RawMessage{}, sets: map[string]LiveSet{}}
+	s := &liveTables{whole: true, events: events, head: LiveHead{Turns: &Turns{}}, items: map[string]LiveItem{}, revisions: map[string][]LiveRevision{}, schedules: map[string]json.RawMessage{}, sets: map[string]LiveSet{}}
 	if filled != 0 {
 		if err := s.fills(filled); err != nil {
 			return nil, err
@@ -173,6 +244,7 @@ func livesFrom(events []ledger.Event, filled, batch int) (*liveTables, error) {
 			return nil, err
 		}
 	}
+	s.whole = false
 	return s, nil
 }
 
@@ -219,7 +291,7 @@ func livesLike(t *testing.T, events []ledger.Event, all *Book, want map[string]a
 		t.Errorf("live rows filled at event %d and written %d events at a time: %v", filled, batch, err)
 		return
 	}
-	b, err := OpenLive(&memory{events: events}, s.head, s, func() time.Time { return now })
+	b, err := OpenLive(&memory{events: events}, s.head, s, func() time.Time { return now }, func(Applied, State) []uint64 { return nil })
 	if err != nil {
 		t.Errorf("the live rows cannot be opened: %v", err)
 		return
@@ -247,7 +319,22 @@ func livesLike(t *testing.T, events []ledger.Event, all *Book, want map[string]a
 			t.Errorf("%s by live rows filled at event %d and written %d events at a time is\n%.600s\nand by the whole ledger\n%.600s", what, filled, batch, x[from:], y[from:])
 		}
 	}
-	for _, what := range []string{"live", "unheard", "due", "views", "next", "holding", "intake", "waiting", "stuck", "current", "set", "line", "limits", "finished", "moved", "timetables", "troubles", "orchestrating", "asks", "exceptions", "schedules", "failures"} {
+	pathless := func(of any) []Action {
+		actions := slices.Clone(of.([]Action))
+		for i, a := range actions {
+			if it := b.f.state.Items[a.Item]; it != nil && s.pathless(it) {
+				actions[i].Revision.Paths = nil
+				if a.Request != nil {
+					asked := *a.Request
+					asked.Revision.Paths = nil
+					actions[i].Request = &asked
+				}
+			}
+		}
+		return actions
+	}
+	same("due", pathless(seen["due"]), pathless(want["due"]))
+	for _, what := range []string{"live", "unheard", "views", "next", "holding", "intake", "waiting", "stuck", "current", "set", "line", "limits", "finished", "moved", "timetables", "troubles", "orchestrating", "asks", "exceptions", "pool", "schedules", "failures"} {
 		same(what, seen[what], want[what])
 	}
 	same("the strays that nobody ruled on", append([]Stray{}, unsaid(b.f.state)...), append([]Stray{}, unsaid(all.f.state)...))
@@ -262,6 +349,9 @@ func livesLike(t *testing.T, events []ledger.Event, all *Book, want map[string]a
 	bare := func(it *Item) string {
 		text, err := whole.WriteText(it.untold(), &whole.Elsewhere{Of: reflect.TypeFor[Revision](), Name: func(of any) (string, bool) {
 			r := of.(Revision)
+			if s.pathless(it) && !it.Ended {
+				r.Paths = []string{fmt.Sprint(len(r.Paths) != 0)}
+			}
 			return fmt.Sprint(r.ID, r.Base, r.Change, r.Paths), true
 		}})
 		if err != nil {
@@ -276,7 +366,85 @@ func livesLike(t *testing.T, events []ledger.Event, all *Book, want map[string]a
 			same("item "+id, bare(b.f.state.Items[id]), bare(it))
 		}
 	}
+	var kept []string
+	for id := range b.f.live.narrow {
+		kept = append(kept, id)
+	}
 	for _, id := range b.f.state.Order {
+		if b.f.live.narrow[id] && slices.Contains(s.ahead.Named, id) && slices.Contains(s.ahead.Met, b.f.state.Items[id].Step) {
+			got, of := *b.f.state.Items[id], all.f.state.Items[id]
+			same("row "+id+", of which only the columns are read", []any{got.Title, got.Step, got.Workflow, got.Version, got.Ended, got.Tags, got.Repository}, []any{of.Title, of.Step, of.Workflow, of.Version, of.Ended, of.Tags, of.Repository})
+			continue
+		}
 		same("row "+id, seen["rows"].(map[string]any)[id], want["rows"].(map[string]any)[id])
 	}
+	if err := b.Meets(true, kept...); err != nil || len(b.f.live.narrow) != 0 {
+		t.Errorf("%d of %d rows that were read in part stay so: %v", len(b.f.live.narrow), len(kept), err)
+	}
+	for _, id := range kept {
+		same("item "+id+", read whole", bare(b.f.state.Items[id]), bare(all.f.state.Items[id]))
+	}
+}
+
+func TestALimitThatBecameABlockerKeepsTheEventOfItsChange(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, manned(startingAt(t, "code")))
+	w.create("sto_1", Created{})
+	w.create("sto_2", Created{})
+	keeps := func(when string, want map[uint64]uint64) {
+		t.Helper()
+		events, err := w.store.Read(0)
+		w.must(err)
+		last := uint64(len(events))
+		for _, batch := range []int{1, 3, len(events)} {
+			s, err := livesFrom(events, 0, batch)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := s.head.Turns; got == nil || got.To != last || !maps.Equal(got.Of, want) {
+				t.Errorf("%s, with %d events at a time, the live rows say at event %d that the kinds changed at %+v and not at %v", when, batch, last, got, want)
+			}
+			for cut := range len(events) {
+				before, err := livesFrom(events[:cut], 0, len(events))
+				if err != nil {
+					t.Fatal(err)
+				}
+				var changed []ledger.Event
+				for _, e := range events[cut:] {
+					if e.Operation == OpTroubleChanged {
+						changed = append(changed, e)
+					}
+				}
+				late := s.head
+				late.Turns = before.head.Turns
+				if got, err := late.Turned(changed, last); err != nil || got.To != last || !maps.Equal(got.Of, want) {
+					t.Errorf("%s, brought forward from event %d, the kinds changed at %+v and not at %v: %v", when, cut, got, want, err)
+				}
+			}
+		}
+	}
+	now := func() uint64 { return w.book.f.head.Sequence }
+
+	found := w.finds(quillLacks(KindLimit))[0].ID
+	other := quillLacks(KindLimit)
+	other.Title = "quill: gone"
+	w.finds(other)
+	keeps("while a limit is a limit", nil)
+	w.finds(quillLacks(KindBlocker, "sto_1"))
+	became := now()
+	keeps("once it is a blocker", map[uint64]uint64{found: became})
+	w.finds(quillLacks(KindBlocker, "sto_1", "sto_2"))
+	keeps("while it is a blocker of more", map[uint64]uint64{found: became})
+	w.finds(quillLacks(KindLimit))
+	became = now()
+	keeps("once it is a limit again", map[uint64]uint64{found: became})
+
+	raised := w.raisesAs(orchestrator, limitOn("sto_1"), 0)
+	w.raisesAs(orchestrator, blockerOn("sto_2"), raised)
+	joined := now()
+	keeps("once a blocker joined what was raised by hand", map[uint64]uint64{found: became, raised: joined})
+	w.must(w.book.Resolve(raised, "a faster disk", orchestrator))
+	keeps("once what was raised by hand is resolved", map[uint64]uint64{found: became})
+	w.finds()
+	keeps("once nothing is open", nil)
 }

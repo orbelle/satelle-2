@@ -32,6 +32,7 @@ type Machine struct {
 	cloud.Host
 	Called string
 	Short  string
+	Tagged []string
 }
 
 type Agent struct {

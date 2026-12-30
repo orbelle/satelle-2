@@ -41,6 +41,18 @@ type noWrites struct{ *Store }
 
 func (noWrites) Append([]ledger.Event) error { return errOnlyReads }
 
+type untilEnded struct {
+	*Store
+	ends context.Context
+}
+
+func (u untilEnded) Append(events []ledger.Event) error {
+	if err := Ended(u.ends); err != nil {
+		return err
+	}
+	return u.Store.Append(events)
+}
+
 type stateHead struct {
 	form     string
 	sequence uint64
@@ -54,7 +66,7 @@ type stateShelf struct {
 }
 
 type snapshot struct {
-	form  string
+	by    *Opener
 	found stateHead
 	shelf *stateShelf
 }
@@ -72,12 +84,12 @@ func Read(root string, by *Opener) (*Factory, error) {
 }
 
 func Record(root string, by *Opener) (*Factory, error) {
-	return fromKept(root, by, func(s *Store) engine.Store { return s })
+	return fromKept(root, by, func(s *Store) engine.Store { return untilEnded{s, by.Ends} })
 }
 
 func fromKept(root string, by *Opener, through func(*Store) engine.Store) (*Factory, error) {
 	return open(root, func(f *Factory, host string) error {
-		f.reads = &snapshot{form: by.Form}
+		f.reads = &snapshot{by: by}
 		s, why := openShelf(f.runtime(stateFile))
 		last, err := f.store.last()
 		if err != nil {
@@ -229,7 +241,7 @@ func (f *Factory) asidesFrom(s *stateShelf) error {
 
 func (f *Factory) keepState() error {
 	r := f.reads
-	if r == nil || r.shelf != nil && !f.Book.Anew() && f.Book.Later() < stateAfter {
+	if r == nil || Ended(r.by.Ends) != nil || r.shelf != nil && !f.Book.Anew() && f.Book.Later() < stateAfter {
 		return nil
 	}
 	if err := f.Book.Follow(); err != nil {
@@ -329,7 +341,7 @@ func (r *snapshot) write(path string, anew bool, kept *engine.Kept, aside []byte
 		}
 	}
 	put("DELETE FROM head")
-	put("INSERT INTO head VALUES (?, ?, ?, ?, ?)", r.form, int64(kept.Sequence), kept.Hash, kept.Rest, aside)
+	put("INSERT INTO head VALUES (?, ?, ?, ?, ?)", r.by.Form, int64(kept.Sequence), kept.Hash, kept.Rest, aside)
 	for _, it := range kept.Items {
 		put("INSERT OR REPLACE INTO items VALUES (?, ?, ?, ?)", it.Place, it.ID, it.Small, it.Row)
 		put("INSERT OR REPLACE INTO bodies VALUES (?, ?)", it.ID, it.Whole)

@@ -42,6 +42,7 @@ var paths = []string{
 	"TestAReaderOpensTheLivePagesOfAFactoryUntilItIsTakenOut",
 	"TestASignedInPersonOpensTheMainPagesOfALargeFactoryWithinTheirLimits",
 	"TestAStepWaitsForTheWordThatItsMachineHasChanged",
+	"TestAStoryGetsAMachineOfThePoolThatIsStoppedAfterIt",
 	"TestAStoryParkedForAPersonIsAnsweredOnTheWebAndGoesOnWithTheAnswer",
 	"TestAWorkerWhereAnAgentIsNotSignedInDoesItsWorkWithItsFallback",
 	"TestAWorkerWithoutAGitTokenWorksWithTokensOfTheServerAndGoesOnWhenTheyEnd",
