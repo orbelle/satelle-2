@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/orbelle/satelle/v2/ledger"
 )
 
 const (
@@ -534,8 +536,17 @@ func TestAC5AStoryThatComesBackCountsAsNotBegun(t *testing.T) {
 
 func TestAC6ALookComesAfterAllOtherWork(t *testing.T) {
 	t.Parallel()
+	for name, held := range map[string]bool{"a story that waits": false, "a story on hold": true} {
+		t.Run(name, func(t *testing.T) { looksLast(t, held) })
+	}
+}
+
+func looksLast(t *testing.T, held bool) {
 	w := newWorld(t, loaded(t, lookedAt(t)))
 	w.waiting("sto_old")
+	if held {
+		w.pause("sto_old")
+	}
 	w.pass(10*day - time.Second)
 	w.create("sto_begun", Created{})
 	w.create("sto_carried", Created{})
@@ -585,6 +596,8 @@ func TestAC6OneStoryIsLookedAtAtATime(t *testing.T) {
 	for _, id := range ids {
 		w.waiting(id)
 	}
+	w.pause("sto_5")
+	w.pause("sto_1")
 	w.pass(10 * day)
 	due := func() (found []Action) {
 		for _, id := range ids {
@@ -601,7 +614,7 @@ func TestAC6OneStoryIsLookedAtAtATime(t *testing.T) {
 	if all := due(); len(all) != 0 {
 		t.Fatalf("a second look is due while one is open: %+v", all)
 	}
-	if got := w.due(KindWait, "sto_1")[0].Reason; got != "is due to be looked at again, and sto_5 is first" {
+	if got := w.due(KindWait, "sto_2")[0].Reason; got != "is due to be looked at again, and sto_5 is first" {
 		t.Error(got)
 	}
 	for range ids {
@@ -641,5 +654,161 @@ func TestAC7TheWaitingStoriesAreListedWithTheirLastLook(t *testing.T) {
 	w.settle()
 	if got := list(); len(got) != 1 || got[0].Looked == nil || !got[0].Looked.Equal(w.now()) || got[0].Answer != "keep" {
 		t.Fatalf("%+v", got)
+	}
+}
+
+const notNow = "on hold until it is taken off: not now"
+
+func TestAStoryOnHoldIsLookedAtWhenItIsDue(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		keys         string
+		almost, then func(*world)
+	}{
+		"after a time": {"after = \"10d\"", func(w *world) { w.pass(10*day - time.Second) }, func(w *world) { w.pass(time.Second) }},
+		"after a number of finished stories": {"finished = 2", func(w *world) { w.finishes("q_1", "child") }, func(w *world) {
+			w.create("q_2", Created{Workflow: "quick", Repository: "child"})
+			for _, kind := range []Kind{KindCommand, KindMove} {
+				a := w.due(kind, "q_2")[0]
+				w.must(w.book.Do(a, satelle, "host-1"))
+				if kind == KindCommand {
+					w.must(w.book.Finish(a.Answer(Passed, ""), satelle))
+				}
+			}
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t, loaded(t, lookedAt(t, "delivery.toml", "after = \"10d\"", c.keys)))
+			w.waiting("sto_1")
+			w.pause("sto_1")
+			c.almost(w)
+			w.waits("sto_1", notNow)
+			c.then(w)
+			if w.dueLook("sto_1") == nil {
+				t.Fatalf("no look is due: %v", w.kinds("sto_1"))
+			}
+			if due := w.due(KindWait, "sto_1"); len(due) != 1 || due[0].Reason != notNow {
+				t.Errorf("beside the look the hold says %+v", due)
+			}
+		})
+	}
+}
+
+func TestAStoryOnHoldThatIsKeptStaysOnHoldAsItWas(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		after string
+		until time.Duration
+	}{"until a story ends": {"sto_2", 0}, "until a time": {"", 30 * day}} {
+		t.Run(name, func(t *testing.T) {
+			bothKinds(t, func(t *testing.T, w *world) {
+				w.waiting("sto_1")
+				w.waiting("sto_2")
+				until := time.Time{}
+				if c.until != 0 {
+					until = w.now().Add(c.until)
+				}
+				w.must(w.book.Pause("sto_1", c.after, until, "the same files", keeper))
+				before, text, moves := w.item("sto_1"), w.due(KindWait, "sto_1")[0].Reason, len(w.moves("sto_1"))
+				w.pass(10 * day)
+				w.says(Report{Answer: "keep"}, Report{Answer: "keep"})
+				w.settle()
+				it := w.item("sto_1")
+				if it.Look == nil || it.Look.Answer != "keep" {
+					t.Fatalf("it was not looked at\n%s", w.history("sto_1"))
+				}
+				if it.Paused == nil || *it.Paused != *before.Paused || !it.Began.IsZero() || len(w.moves("sto_1")) != moves {
+					t.Errorf("%+v\n%s", it.Paused, w.history("sto_1"))
+				}
+				w.waits("sto_1", text)
+			})
+		})
+	}
+}
+
+func TestAnAnswerThatLeadsElsewhereEndsTheHold(t *testing.T) {
+	t.Parallel()
+	for answer, to := range map[string]string{"rewrite": "returned", "stale": "cancelled"} {
+		t.Run(answer, func(t *testing.T) {
+			bothKinds(t, func(t *testing.T, w *world) {
+				w.waiting("sto_1")
+				w.pause("sto_1")
+				w.pass(10 * day)
+				w.says(Report{Answer: answer, Reason: "the page is gone"})
+				w.settle()
+				if it := w.item("sto_1"); it.Step != to || it.Paused != nil {
+					t.Fatalf("it is at %s with the hold %+v", it.Step, it.Paused)
+				}
+				events, _ := w.store.Read(0)
+				i := slices.IndexFunc(events, func(e ledger.Event) bool { return e.Subject == "sto_1" && e.Operation == OpUnpaused })
+				if i < 0 || events[i+1].Operation != OpMoved || events[i+1].Subject != "sto_1" {
+					t.Fatalf("the ledger has\n%s", w.history("sto_1"))
+				}
+				for _, e := range events[i : i+2] {
+					w.must(with(e, func(a Action) {
+						if a.Reason != "the page is gone" || e.Operation == OpMoved && a.Cause != CauseLook {
+							t.Errorf("%s says %+v", e.Operation, a)
+						}
+					}))
+				}
+			})
+		})
+	}
+}
+
+func TestAStoryOnHoldElsewhereOrBegunIsNotLookedAt(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, loaded(t, lookedAt(t)))
+	w.waiting("sto_parked")
+	w.must(w.book.Move("sto_parked", "blocked", "", "stop", owner))
+	w.exits("story-shape", 1)
+	w.create("sto_begun", Created{})
+	w.settle()
+	w.pause("sto_parked")
+	w.pause("sto_begun")
+	w.waiting("sto_waits")
+	if it := w.item("sto_begun"); it.Step != "backlog" || it.Began.IsZero() {
+		t.Fatalf("its work has not begun: %+v", it)
+	}
+	w.pass(10 * day)
+	w.says(Report{Answer: "keep"})
+	w.settle()
+	for id, want := range map[string]int{"sto_parked": 0, "sto_begun": 0, "sto_waits": 1} {
+		if n := len(w.looks(id)); n != want {
+			t.Errorf("%s was looked at %d times and not %d", id, n, want)
+		}
+	}
+}
+
+func TestTimeInWhichNothingCanRunDoesNotCountAgainstALookOnHold(t *testing.T) {
+	t.Parallel()
+	for name, hour := range map[string]func(*world){
+		"no machine is prime": func(w *world) {
+			from := w.now()
+			w.pass(time.Hour)
+			w.must(w.book.Away(from, satelle))
+		},
+		"no machine offers what it needs": func(w *world) {
+			w.finds(withoutWord("kiln", "sto_1"))
+			w.pass(time.Hour)
+			w.finds()
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t, loaded(t, lookedAt(t, "factory.toml", "[gates.still-wanted]", "[gates.still-wanted]\nlimit = \"30m\"")))
+			w.waiting("sto_1")
+			w.pause("sto_1")
+			w.pass(10 * day)
+			w.must(w.book.Do(w.due(KindCold, "sto_1")[0], satelle, "host-1"))
+			hour(w)
+			w.pass(29 * time.Minute)
+			if len(w.due(KindExpire, "sto_1")) != 0 {
+				t.Error("the hour counts")
+			}
+			w.pass(2 * time.Minute)
+			if len(w.due(KindExpire, "sto_1")) != 1 {
+				t.Error("the time after the hour does not count")
+			}
+		})
 	}
 }

@@ -2394,11 +2394,20 @@ A story is looked at while its work at that step has not begun, or while it stay
 story is one that `waiting` counts. The look comes after all other work, one story at a time, and the one that has waited
 longest for it is first. A story that is due starts no work before its look.
 
+A story on hold is looked at too, when it is due by the same time or number, as long as its work at that step has not
+begun. One that is on hold at another step, or whose work there has begun, is not. That includes one that stays there
+until it changes.
+
 The gate judges against the branch of the repository as it is then, and not against the story's own branch. It is told
 which stories finished since the last look, which wait beside this one, and which wait for it. It gives one of the
 answers in `look.to`, a reason, and the IDs of the stories that made it so. An answer that keeps the story where it is
 changes nothing else. A look that could not be done, or that gave another answer, keeps the story too, and says why.
-`satelle status` shows the age and the last look of each waiting story, and the page of a story shows the whole of it.
+`satelle status` shows the age and the last look of each waiting story, also of one on hold, and the page of a story
+shows the whole of it.
+
+An answer that keeps a story on hold leaves the hold with its reason, its time and the story it waits for, and starts no
+work. An answer that leads to another step ends the hold and moves the story there. The ledger has the reason of the look
+at both.
 
 In a workflow with `look`, a story that others wait for is not cancelled in silence. While a story waits for this one by
 the tag of `depends` and has not begun, no answer and no move brings this one to an end outside `met_by` unless the
