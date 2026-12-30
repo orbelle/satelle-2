@@ -278,9 +278,9 @@ func TestATaskHasThePlaceOfTheStoryItCarries(t *testing.T) {
 		t.Fatalf("without an order %v is due", got)
 	}
 	w.refused(w.book.Order(tasks[1:], orchestrator), tasks[1]+" is a task: name a story that it carries, and the task has the place of that story")
-	w.must(w.book.Order([]string{"sto_2"}, orchestrator))
+	w.must(w.book.Order([]string{"sto_2", "sto_1"}, orchestrator))
 	if got := due(); !slices.Equal(got, []string{tasks[1], tasks[0]}) {
-		t.Errorf("with the story of the second in the order %v is due", got)
+		t.Errorf("with the story of the second first in the order %v is due", got)
 	}
 	w.must(w.book.Move("sto_1", "blocked", "", "stop", owner))
 	w.refused(w.book.Order(tasks[:1], orchestrator), tasks[0]+" is a task that carries no story, and only stories are put in order: leave it out")
