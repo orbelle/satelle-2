@@ -17,7 +17,15 @@ var (
 
 const oldPost = "moving-satelle-server-under-satelle-" + "factory"
 
+var ofTheSwap = map[string]string{
+	".github/workflows/swap.yml": "FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}\n",
+	"scripts/release/swap.sh":    "REGISTRY=registry" + ".fly.io\n",
+}
+
 func ownerSetup(name, text string) (found []string) {
+	if own := ofTheSwap[name]; own != "" {
+		text = strings.ReplaceAll(text, own, "\n")
+	}
 	for _, named := range ownerName.FindAllString(strings.ReplaceAll(name+"\n"+text, oldPost, ""), -1) {
 		if !published.MatchString(named) {
 			found = append(found, named)
@@ -55,7 +63,12 @@ func TestNoFileNamesWhatIsTheOwnersAndNoWorkflowNeedsASecret(t *testing.T) {
 
 func TestTheCheckFindsANameOfTheOwnerAndASecretAndSparesOtherText(t *testing.T) {
 	t.Parallel()
-	const workflow = ".github/workflows/x.yml"
+	const (
+		workflow = ".github/workflows/x.yml"
+		swap     = ".github/workflows/swap.yml"
+		script   = "scripts/release/swap.sh"
+		token    = "FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}\n"
+	)
 	for _, c := range []struct{ name, text string }{
 		{"x.sh", "https://$APP.fl" + "y.dev/healthz"},
 		{"x.sh", "registry." + "fly.io/app"},
@@ -73,6 +86,14 @@ func TestTheCheckFindsANameOfTheOwnerAndASecretAndSparesOtherText(t *testing.T) 
 		{workflow, "TOKEN: ${{ secrets['TOKEN'] }}"},
 		{workflow, "    secrets: inherit"},
 		{workflow, "TOKEN: ${{ SECRETS.TOKEN }}"},
+		{workflow, token},
+		{swap, "TOKEN: ${{ secrets.TOKEN }}\n"},
+		{swap, "FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN_OF_ALL }}\n"},
+		{swap, "    secrets: inherit\n"},
+		{swap, "ADDRESS: https://app.fl" + "y.dev\n"},
+		{script, "ADDRESS=https://$FLY_APP.fl" + "y.dev\n"},
+		{script, "REGISTRY=registry" + ".fly.io/app\n"},
+		{"scripts/release/push.sh", "REGISTRY=registry" + ".fly.io\n"},
 		{workflow, "if: contains(github.ref, ' #') && secrets.TOKEN != ''"},
 	} {
 		if len(ownerSetup(c.name, c.text)) == 0 {
@@ -86,6 +107,8 @@ func TestTheCheckFindsANameOfTheOwnerAndASecretAndSparesOtherText(t *testing.T) 
 		{"x.md", "https://satelle.example and the secrets of the server"},
 		{"cloud/blog/posts/" + oldPost + ".md", "/blog/" + oldPost},
 		{workflow, "GH_TOKEN: ${{ github.token }}"},
+		{swap, token},
+		{script, "REGISTRY=registry" + ".fly.io\n"},
 	} {
 		if found := ownerSetup(c.name, c.text); len(found) != 0 {
 			t.Errorf("the check finds %q in %q", found, c.text)
