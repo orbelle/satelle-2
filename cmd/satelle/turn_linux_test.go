@@ -42,21 +42,33 @@ func (w *world) starts(args ...string) *testutil.Program {
 	return testutil.Start(w.t, w.command(args...))
 }
 
+func (w *world) comesToTurn(p *testutil.Program) {
+	w.t.Helper()
+	settings := filepath.Join(w.stage, ".config")
+	for _, e := range w.env {
+		if to, is := strings.CutPrefix(e, "XDG_CONFIG_HOME="); is {
+			settings = to
+		}
+	}
+	turn := filepath.Join(settings, "satelle/whole/turn")
+	w.until(strings.Join(p.Cmd.Args[1:], " ")+" takes its turn or waits for it", func() bool {
+		p.Alive()
+		return w.hasOpen(p, turn)
+	})
+}
+
 func (w *world) reading(args ...string) *testutil.Program {
 	w.t.Helper()
 	p := w.starts(args...)
+	w.comesToTurn(p)
 	w.worksOn(p, "ledger.db")
 	return p
 }
 
 func (w *world) wait(waiting ...*testutil.Program) {
 	w.t.Helper()
-	turn := filepath.Join(w.stage, ".config/satelle/whole/turn")
 	for _, p := range waiting {
-		w.until(strings.Join(p.Cmd.Args[1:], " ")+" waits for its turn", func() bool {
-			p.Alive()
-			return w.hasOpen(p, turn)
-		})
+		w.comesToTurn(p)
 	}
 	for range 10 {
 		time.Sleep(100 * time.Millisecond)
