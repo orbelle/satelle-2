@@ -992,6 +992,9 @@ func (f *Factory) rests(r engine.Running, h cloud.Host, a engine.Action) string 
 	if f.isStopped(h) {
 		return nothingMore
 	}
+	if f.machineOfTask(a.Item) != "" {
+		return ""
+	}
 	return nothingNew
 }
 
