@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/engine"
 )
 
@@ -32,9 +33,12 @@ const (
 
 const onlyPrime = "only the orchestrator does this step"
 
-const nobody = "no machine can do it: "
+type Unheard = query.Unheard
 
-const nothingNew = "it takes nothing new: max_stories is 0"
+const (
+	nobody     = query.Nobody
+	nothingNew = query.NothingNew
+)
 
 type refusing int
 
@@ -84,12 +88,6 @@ type share struct {
 	lively   time.Time
 	hurry    atomic.Bool
 	unheard  []Unheard
-}
-
-type Unheard struct {
-	Machine int64
-	Since   time.Time
-	Until   time.Time
 }
 
 func same(a, b cloud.Lease) bool { return a.Event == b.Event && a.Turn == b.Turn }
@@ -263,7 +261,7 @@ func (f *Factory) unheard(hosts []cloud.Host, leases []cloud.Lease) (kept []clou
 			}
 		}
 		if until.After(now) {
-			all = append(all, Unheard{h.ID, h.Seen, until})
+			all = append(all, Unheard{Machine: h.ID, Since: h.Seen, Until: until})
 		}
 	}
 	return kept, all
@@ -843,8 +841,8 @@ func (f *Factory) chooses(ctx context.Context, a engine.Action) (who, why string
 	if err == nil && f.replaced(ctx, c) != "" {
 		return "", heldBack, nil
 	}
-	if w := f.unoffered(a, f.able.offer(nil), true); w.why != "" {
-		return "", w.why, nil
+	if w := f.unoffered(a, f.able.offer(nil), true); w.Why != "" {
+		return "", w.Why, nil
 	}
 	if !check {
 		if err != nil {
@@ -970,22 +968,6 @@ func (f *Factory) rests(r engine.Running, h cloud.Host, a engine.Action) string 
 		return ""
 	}
 	return nothingNew
-}
-
-func (f *Factory) resting(r engine.Running, a engine.Action) (whys string) {
-	if !f.role.many() {
-		if why := f.rests(r, cloud.Host{This: true}, a); why != "" {
-			return "; " + why
-		}
-		return ""
-	}
-	hosts := f.role.known()
-	for _, h := range hosts {
-		if why := f.rests(r, h, a); why != "" && !h.Gone {
-			whys += "; " + cloud.Short(h.Worker(), hosts) + ": " + why
-		}
-	}
-	return whys
 }
 
 func (f *Factory) pick(ctx context.Context, c Config, a engine.Action) (who, why string, full, missing []string) {
@@ -1213,9 +1195,9 @@ func crowdedOr(why string, full bool) (string, refusing) {
 	return why, perhaps
 }
 
-func (f *Factory) applies(a engine.Action) bool {
-	rule, _, _ := f.rule()
-	return rule != nil && a.Workflow == rule.Workflow && a.Command != "" && a.Gate == ""
+func (f *Factory) applies(a engine.Action) (is bool) {
+	f.Book.View(func(applied engine.Applied, _ engine.State) { is = query.Applies(applied, a) })
+	return is
 }
 
 func (f *Factory) passedOver(a engine.Action, who string) string {

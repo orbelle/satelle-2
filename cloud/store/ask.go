@@ -1,9 +1,12 @@
 package store
 
 import (
+	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -24,6 +27,8 @@ const (
 	onlyWork = "i.factory = $1 AND "
 	lookedAt = "FROM (%s) l"
 	saidIn   = `FROM (%s) l CROSS JOIN LATERAL json_to_record(cloud.told(l.event)) AS x ("At" text, "Actor" text, "ActorKind" text, "Operation" text, "Subject" text, "Station" text, "Host" text, "Evidence" text)`
+	wordsOf  = `SELECT e.event FROM cloud.live_events v CROSS JOIN LATERAL (SELECT event FROM cloud.events WHERE factory = v.factory AND sequence = v.event OFFSET 0) e
+		WHERE v.factory = $1 AND v.item = $2 AND (v.event = ANY($3) OR cloud.told(e.event)->>'Operation' = ANY($4)) ORDER BY v.event`
 )
 
 var errNotReady = cloud.Refuse(http.StatusConflict, "the rows of this factory are still being filled, and its questions are not answered from them yet: ask again in a while, or ask satelle query without --server")
@@ -212,8 +217,12 @@ func (l *Live) finds(q query.Asked, own *string) (found query.Found, err error) 
 			return found, err
 		}
 	}
+	of := query.ItemColumns
+	if q.Part == "items" {
+		of = query.ListColumns
+	}
 	begins := func() *asker {
-		return &asker{asks: asks{from: 1}, of: query.ItemColumns, own: map[string]func(*asker) query.Column{"parked": func(a *asker) query.Column {
+		return &asker{asks: asks{from: 1}, of: of, own: map[string]func(*asker) query.Column{"parked": func(a *asker) query.Column {
 			return query.Column{Expr: "(NOT i.ended AND (i.version, i.flow, i.stands) IN (SELECT * FROM unnest(" + a.arg(append([]string{}, at.versions...)) + "::text[], " + a.arg(append([]string{}, at.flows...)) + "::text[], " + a.arg(append([]string{}, at.stands...)) + "::text[])))", Kind: query.OfTruth}
 		}}}
 	}
@@ -261,24 +270,28 @@ func (l *Live) finds(q query.Asked, own *string) (found query.Found, err error) 
 	a = begins()
 	still, moves = a.items(q, own)
 	given = nil
-	kinds := make([]string, len(q.Give))
+	fields := make([]query.Column, len(q.Give))
 	for i, name := range q.Give {
-		f := a.field(name)
-		given, kinds[i] = append(given, f.Expr), f.Kind
+		fields[i] = a.field(name)
+		given = append(given, fields[i].Expr)
 	}
 	text := "SELECT " + strings.Join(given, ", ") + " FROM cloud.live_items i WHERE " + still + " AND " + moves + a.order(q.Order, "i.place")
 	text += fmt.Sprintf(" LIMIT %d OFFSET %d", q.Most, q.Skip)
 	b.Queue(text, append([]any{l.factory}, a.args...)...).Query(func(rows pgx.Rows) error {
 		found.Rows, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (any, error) {
-			into := make([]any, len(kinds))
-			for i, kind := range kinds {
-				switch kind {
+			into := make([]any, len(fields))
+			for i, f := range fields {
+				switch f.Kind {
 				case query.OfTruth:
 					into[i] = new(bool)
 				case query.OfMoment:
 					into[i] = new(time.Time)
 				case query.OfList:
 					into[i] = new([]string)
+				case query.OfNumber:
+					into[i] = new(int64)
+				case query.OfNested:
+					into[i] = new([]byte)
 				default:
 					into[i] = new(string)
 				}
@@ -295,6 +308,12 @@ func (l *Live) finds(q query.Asked, own *string) (found query.Found, err error) 
 					values[name] = *v
 				case *[]string:
 					values[name] = *v
+				case *int64:
+					values[name] = *v
+				case *[]byte:
+					if values[name], err = fields[i].Read(*v); err != nil {
+						return nil, err
+					}
 				case *string:
 					values[name] = *v
 				}
@@ -380,6 +399,7 @@ func (l *Live) events(q query.Asked, state engine.State, hosts []cloud.Host) (fo
 
 func (l *Live) Facts(q *query.Question, hosts []cloud.Host, own *string, at time.Time) (*query.Facts, error) {
 	told, _ := q.Items("work", "messages")
+	whole, _ := q.Items("item")
 	runs, all := q.Items("runs")
 	if all {
 		rows, err := l.tx.Query(l.ctx, "SELECT id FROM cloud.live_items i WHERE factory = $1 AND open AND jsonb_typeof(state->'Open') = 'object' AND state->'Open' <> '{}'", l.factory)
@@ -394,7 +414,7 @@ func (l *Live) Facts(q *query.Question, hosts []cloud.Host, own *string, at time
 		return slices.DeleteFunc(ids, func(id string) bool { return text(id) != id })
 	}
 	told, runs = clean(told), clean(runs)
-	book, err := engine.OpenStories(l.LiveHead, l, slices.Concat(told, runs))
+	book, err := engine.OpenStories(l.LiveHead, l, slices.Concat(told, clean(whole), runs))
 	if err != nil {
 		return nil, err
 	}
@@ -420,7 +440,191 @@ func (l *Live) Facts(q *query.Question, hosts []cloud.Host, own *string, at time
 		}
 		return l.finds(asked, own)
 	}
+	f.Of = func(part string, named []any) ([]query.Values, error) {
+		switch part {
+		case "item":
+			return l.whole(book, ofType[string](named))
+		case "applied":
+			return []query.Values{query.InForce(f.Applied, f.State)}, nil
+		case query.Versions:
+			return l.versions(ofType[string](named))
+		case "status":
+			return l.status(hosts, at)
+		}
+		return l.records(ofType[int64](named))
+	}
 	return f, nil
+}
+
+func (l *Live) whole(book *engine.Book, ids []string) (all []query.Values, err error) {
+	for _, id := range ids {
+		if text(id) != id {
+			continue
+		}
+		var numbers []int64
+		for _, at := range book.TextsOf(id) {
+			numbers = append(numbers, int64(at))
+		}
+		events, err := l.eventsOf(wordsOf, l.factory, id, numbers, engine.WithWords())
+		if err != nil {
+			return nil, err
+		}
+		it, found, err := book.WholeItem(id, events)
+		if err != nil {
+			return nil, err
+		}
+		if !found {
+			continue
+		}
+		state, err := engine.WriteItem(it)
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, query.Values{"id": id, "state": json.RawMessage(state)})
+	}
+	return all, nil
+}
+
+func (l *Live) versions(named []string) (all []query.Values, err error) {
+	named = slices.DeleteFunc(named, func(version string) bool { return text(version) != version })
+	sets, err := l.Sets(named)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := l.tx.Query(l.ctx, "SELECT version, event FROM cloud.live_sets WHERE factory = $1 AND version = ANY($2) ORDER BY event", l.factory, named)
+	if err != nil {
+		return nil, err
+	}
+	var version string
+	var at int64
+	_, err = pgx.ForEachRow(rows, []any{&version, &at}, func() error {
+		if set := sets[version]; set != nil {
+			all = append(all, query.Values{"id": version, "event": at, "commit": query.CommitOf(set), "set": set})
+		}
+		return nil
+	})
+	return all, err
+}
+
+type unmoved struct{}
+
+func (unmoved) Read(uint64) ([]ledger.Event, error) { return nil, nil }
+
+func (unmoved) Append([]ledger.Event) error { return errors.New("a question writes nothing") }
+
+func (l *Live) status(hosts []cloud.Host, at time.Time) ([]query.Values, error) {
+	book, err := engine.OpenLive(unmoved{}, l.LiveHead, l, func() time.Time { return at })
+	if err != nil {
+		return nil, err
+	}
+	o := query.StatusOf{At: at, Crew: query.Crew{Hosts: hosts}}
+	if o.Due, err = book.Due(); err != nil {
+		return nil, err
+	}
+	book.View(func(applied engine.Applied, state engine.State) { o.Applied, o.State = applied, state })
+	if o.Applied.Sets[o.Applied.Current] == nil {
+		return nil, nil
+	}
+	if o.State.Items, err = l.worded(book, o.State); err != nil {
+		return nil, err
+	}
+	asides, err := l.asides()
+	if err != nil {
+		return nil, err
+	}
+	return []query.Values{o.Says(asides, book.Left)}, nil
+}
+
+func (l *Live) worded(book *engine.Book, state engine.State) (map[string]*engine.Item, error) {
+	var ids []string
+	var numbers []uint64
+	for _, id := range state.Order {
+		it, from := state.Items[id], len(numbers)
+		for _, w := range it.Wishes {
+			if w.State == engine.WishOpen {
+				numbers = append(numbers, w.ID)
+			}
+		}
+		for _, a := range it.Attached {
+			numbers = append(numbers, a.Event)
+		}
+		if len(numbers) != from {
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) == 0 {
+		return state.Items, nil
+	}
+	events, err := l.Events(numbers)
+	if err != nil {
+		return nil, err
+	}
+	items := maps.Clone(state.Items)
+	for _, id := range ids {
+		it, _, err := book.WholeItem(id, events)
+		if err != nil {
+			return nil, err
+		}
+		items[id] = &it
+	}
+	return items, nil
+}
+
+func (l *Live) asides() (asides query.Asides, err error) {
+	notes, err := l.eventsOf("SELECT event FROM cloud.events WHERE factory = $1 AND "+asideNote+" AND sequence <= $2 ORDER BY sequence", l.factory, int64(l.Sequence))
+	if err != nil {
+		return asides, err
+	}
+	for _, e := range notes {
+		if err := asides.Follow(e); err != nil {
+			return asides, err
+		}
+	}
+	if len(asides.List) == 0 {
+		return asides, nil
+	}
+	var items []string
+	for _, p := range asides.List {
+		items = append(items, p.Item)
+	}
+	since, err := l.eventsOf("SELECT e.event FROM (SELECT DISTINCT event FROM cloud.live_events WHERE factory = $1 AND item = ANY($2) AND event > $3 AND event <= $4) v JOIN cloud.events e ON e.factory = $1 AND e.sequence = v.event WHERE NOT "+strings.ReplaceAll(asideNote, "event,", "e.event,"),
+		l.factory, items, int64(notes[0].Sequence), int64(l.Sequence))
+	if err != nil {
+		return asides, err
+	}
+	all := append(notes, since...)
+	slices.SortFunc(all, func(a, b ledger.Event) int { return cmp.Compare(a.Sequence, b.Sequence) })
+	asides = query.Asides{}
+	for _, e := range all {
+		if err := asides.Follow(e); err != nil {
+			return asides, err
+		}
+	}
+	return asides, nil
+}
+
+func (l *Live) eventsOf(statement string, args ...any) ([]ledger.Event, error) {
+	rows, err := l.tx.Query(l.ctx, statement, args...)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, event)
+}
+
+func (l *Live) records(numbers []int64) ([]query.Values, error) {
+	rows, err := l.tx.Query(l.ctx, "SELECT hash, event FROM cloud.events WHERE factory = $1 AND sequence = ANY($2) AND sequence <= $3 ORDER BY sequence", l.factory, numbers, int64(l.Sequence))
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (query.Values, error) {
+		var hash, text string
+		var e ledger.Event
+		if err := row.Scan(&hash, &text); err != nil {
+			return nil, err
+		}
+		err := json.Unmarshal([]byte(text), &e)
+		return query.Values{"id": int64(e.Sequence), "hash": hash, "prev": e.Prev, "event": json.RawMessage(text)}, err
+	})
 }
 
 func (l *Live) HashOf(at uint64) (hash string, err error) {

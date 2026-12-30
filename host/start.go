@@ -180,7 +180,7 @@ func (s Start) takesUp(ctx context.Context, f *Factory) error {
 	}
 	f.role.know(j.Hosts)
 	f.begun.CanRun = s.CanRun
-	if can := f.canRun(cloud.Host{This: true}); len(can.Roles) != 0 && !can.handsBack() {
+	if can := f.canRun(cloud.Host{This: true}); len(can.Roles) != 0 && !handsBack(can) {
 		return nil
 	}
 	return f.HandBack(ctx)

@@ -4,16 +4,20 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/client"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
+	"github.com/orbelle/satelle/v2/staff"
 )
 
 const aStep = `"stories":{"where":{"id":"sto_1"}},"work":{"where":{"id":"sto_1"}},"messages":{"where":{"item":"sto_1"}},"runs":{"where":{"item":"sto_1"}},"events":{"where":{"item":"sto_1"}}`
@@ -93,6 +97,17 @@ func TestAQuestionReadsAsManyRowsWith200OpenStoriesAsWith2000(t *testing.T) {
 	read := map[string]cost{}
 	for _, open := range []int{200, 2000} {
 		a := newLarge(t, 14*open, open).asker()
+		version := a.told(`"applied":{"give":["version"]}`)["applied"].Rows[0]["version"]
+		for name, parts := range map[string]string{
+			"item": `"item":{"where":{"id":"sto_00000007"}}`, "applied": `"applied":{}`, "workflows": fmt.Sprintf(`"workflows":{"where":{"id":%q}}`, version), "record": `"record":{"where":{"id":9}}`,
+		} {
+			a.told(parts)
+			got := a.cost("POST /v1/query", func() string { return fmt.Sprint(len(a.told(parts)[name].Rows)) })
+			if was, there := read[name]; got.body != "1" || got.rows == 0 || there && (was.statements != got.statements || was.rows != got.rows) {
+				t.Errorf("for %s %+v is read with 200 open stories and %+v with %d", name, was, got, open)
+			}
+			read[name] = got
+		}
 		for name, parts := range map[string]string{"stories": stories, "events": events} {
 			for who, ask := range map[string]func(string) map[string]rowsSaid{"POST /v1/query": a.told, "/mcp": a.asClient} {
 				a.cost(who, func() string { return fmt.Sprint(ask(parts)) })
@@ -162,6 +177,12 @@ func TestAQuestionAboutOneStoryReadsNoOther(t *testing.T) {
 			sent.Take()
 			got := ask(aStep)
 			rows := sent.Take()
+			if who == "a machine" {
+				if whole := a.told(`"item":{"where":{"id":"sto_1"}}`)["item"].Rows; len(whole) != 1 {
+					t.Errorf("the whole story is %d rows", len(whole))
+				}
+				rows = slices.Concat(rows, sent.Take())
+			}
 			for part, want := range map[string]int{"stories": 1, "work": 1, "messages": 1, "runs": 1} {
 				if len(got[part].Rows) != want {
 					t.Errorf("%s gets for %s %v", who, part, got[part])
@@ -233,5 +254,225 @@ func TestAQuestionIsAnsweredAsBeforeUntilTheRowsAreThere(t *testing.T) {
 				t.Errorf("the same story is read from filled rows and from rows that were written with its events as %v", got)
 			}
 		})
+	}
+}
+
+func storied(t *testing.T) (events []ledger.Event, first string) {
+	t.Helper()
+	f := &factory{t: t}
+	set, err := engine.Load("../pages/testdata/factory")
+	f.must(err)
+	everyPage(set)
+	set.Commit = engine.Commit{Title: "The first ways", Date: time.Now().UTC().Truncate(time.Second)}
+	set.Source, set.Trial = "beef", &engine.Trials{Ends: []string{"inking"}}
+	f.book, err = engine.Open(&f.kept, "nut", time.Now)
+	f.must(err)
+	_, err = f.book.Bring(set, engine.Brought{As: engine.AsFirst, Reason: "a new factory"}, "", nil, patron)
+	f.must(err)
+	f.book.View(func(applied engine.Applied, _ engine.State) { first = applied.Current })
+	f.must(f.book.Member(staff.Joined, staff.Membership{Who: "di", Role: "patron", Maker: "ann"}, engine.Actor{Name: "di", Kind: ledger.KindPerson}))
+	f.must(f.book.TakeRunning(nil, "taken over", machine))
+	f.must(f.book.SetRunning([]engine.RunningChange{{Key: engine.RunningMax, Machine: "nut", To: "3"}}, "it is strong", func(engine.Running) error { return nil }, patron))
+	coder := engine.Account{Agent: "scribe", Program: "quill", Model: "goose"}
+	f.must(f.book.Note(engine.OpLimitSaid, "", engine.LimitSaid{AtMachine: engine.AtMachine{Account: coder, ID: 1, Host: "nut"}, Until: time.Now().Add(time.Hour), Named: true, Reason: "dry"}, machine))
+	life := func(id string, more ...string) {
+		f.must(f.book.Create(id, engine.Created{Title: "Ode of " + id, Text: "It pours.", Repository: "desk", Tags: append([]string{"mood:wet"}, more...),
+			Revision: engine.Revision{ID: "rev", Base: "base", Change: "change", Paths: []string{"ode"}, Files: []engine.FileChange{{To: "0f", Patch: "digest"}}}}, patron))
+	}
+	life("sto_1")
+	f.answer(engine.Passed, "it is worthy", machine)
+	f.next()
+	_, err = f.book.Tell("sto_1", "Hold it", patron)
+	f.must(err)
+	life("sto_2")
+	f.must(f.book.Move("sto_2", "binned", "", "it is over", patron))
+	for i, id := range []string{"sto_asks", "sto_declined", "sto_plain"} {
+		_, _, err = f.book.Request(id, engine.Created{Title: "Wish " + id, Text: "More rain.", Process: i < 2, Origin: engine.Origin{Source: "mail", Name: "zoe", Link: "https://mail.example/" + id}}, patron)
+		f.must(err)
+	}
+	f.must(f.book.Decline("sto_declined", "it is wet enough", patron))
+	f.must(f.book.Take([]string{"sto_asks"}, "sto_taken", engine.Created{Reason: "it is dry"}, patron))
+	_, err = f.book.WriteMessage("sto_plain", "How much rain?", engine.Actor{Name: "ann", Kind: ledger.KindPerson, Roles: []string{engine.Orchestrator}})
+	f.must(err)
+	for _, text := range []string{"A lot.", "And snow."} {
+		_, err = f.book.ReceiveMessage("sto_plain", engine.Message{From: "zoe", To: "ann", Way: "mail", WayID: text, Text: text}, machine)
+		f.must(err)
+	}
+	next := *set
+	next.Source = "c0ffee"
+	next.Commit = engine.Commit{Title: "More ways", Date: time.Now().UTC().Truncate(time.Second)}
+	next.Workflows = maps.Clone(set.Workflows)
+	next.Workflows["more"] = engine.Workflow{Name: "more", Start: "idea", Steps: set.Workflows["essay"].Steps, Routes: set.Workflows["essay"].Routes}
+	f.must(f.book.Try("tri_1", engine.Created{Title: "Trial", Revision: engine.Revision{ID: "rev"}, Reason: "it may fit"}, &next, patron))
+	_, err = f.book.Bring(&next, engine.Brought{As: engine.AsRepair, Reason: "more ways", Cannot: "it cannot be loaded"}, "", nil, patron)
+	f.must(err)
+	return f.kept, first
+}
+
+func TestAMachineGetsWhatAWholeLedgerWorksOut(t *testing.T) {
+	t.Parallel()
+	events, first := storied(t)
+	a := largeOf(t, events).asker()
+	whole := kept(events)
+	book, err := engine.Open(&whole, "nut", time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	is := func(what string, got, want any) {
+		t.Helper()
+		var plain any
+		text, err := json.Marshal(want)
+		if err != nil || json.Unmarshal(text, &plain) != nil {
+			t.Fatal(what, err)
+		}
+		if fmt.Sprint(got) != fmt.Sprint(plain) || plain == nil {
+			t.Errorf("a machine gets %s as\n%v\nand the ledger says\n%v", what, got, plain)
+		}
+	}
+	text, err := a.machine.Query(t.Context(), "north", json.RawMessage(`{"version":1,"parts":{"item":{"where":{"id":["sto_1","sto_2","sto_asks","sto_declined","sto_plain","sto_taken","tri_1","sto_nowhere"]}}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var said struct {
+		Parts struct {
+			Item struct {
+				Rows []struct {
+					ID    string
+					State json.RawMessage
+				}
+			}
+		}
+	}
+	if err := json.Unmarshal(text, &said); err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range said.Parts.Item.Rows {
+		got, err := engine.ReadItem(row.State)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want, _, err := book.Item(row.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("a machine gets %s as\n%+v\nand the ledger says\n%+v", row.ID, got, want)
+		}
+	}
+	applied := a.told(`"applied":{}`)["applied"].Rows[0]
+	book.View(func(now engine.Applied, state engine.State) {
+		if len(said.Parts.Item.Rows) != len(state.Order) || len(state.Order) != 7 {
+			t.Errorf("a machine gets %d whole stories of %d", len(said.Parts.Item.Rows), len(state.Order))
+		}
+		is("the version", applied["version"], now.Current)
+		is("the members", applied["members"], now.Members)
+		is("how it was brought", applied["brought"], now.Brought[now.Current])
+		is("the settings", applied["running"], map[string]any{"taken": true, "values": now.Running.All()})
+		is("the limits", applied["limits"], slices.Collect(maps.Values(state.Limits)))
+		if len(now.Members) == 0 || len(now.Running.All()) == 0 || len(state.Limits) != 1 {
+			t.Errorf("the ledger holds %v, %v and %v", now.Members, now.Running.All(), state.Limits)
+		}
+		for _, version := range []string{first, now.Current} {
+			row := a.told(fmt.Sprintf(`"workflows":{"where":{"id":%q}}`, version))["workflows"].Rows[0]
+			set := now.Sets[version]
+			is("the set", row["set"], set)
+			is("its commit", row["commit"], map[string]any{"Source": set.Source, "Title": set.Commit.Title, "Date": set.Commit.Date})
+			if version == now.Current {
+				is("the applied commit", applied["commit"], row["commit"])
+			}
+		}
+	})
+}
+
+func TestAMachineGetsEachFieldOfTheListOfStories(t *testing.T) {
+	t.Parallel()
+	events, _ := storied(t)
+	a := largeOf(t, events).asker()
+	whole := kept(events)
+	book, err := engine.Open(&whole, "nut", time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := a.told(`"items":{}`)["items"].Rows
+	book.View(func(applied engine.Applied, state engine.State) {
+		if len(rows) != len(state.Order) {
+			t.Fatalf("a machine gets %d of %d", len(rows), len(state.Order))
+		}
+		told := map[string]bool{}
+		for i, id := range state.Order {
+			it, row := state.Items[id], rows[i]
+			origin := it.Source(cloud.Means)
+			carries := []string{}
+			for _, carried := range it.Carries {
+				carries = append(carries, carried.Item)
+			}
+			want := map[string]any{"id": id, "title": it.Title, "workflow": it.Workflow, "step": it.Step, "ended": it.Ended, "category": it.Category, "tags": append([]string{}, it.Tags...), "repository": it.Repository,
+				"branch": it.Branch, "queue": it.Queue, "carries": carries, "commit": applied.Sets[it.Version].Source, "trial": it.Trial, "source": origin.Source, "source_name": origin.Name, "source_link": origin.Link,
+				"from": append([]string{}, it.From...), "stories": state.Linked(it.Stories), "new_messages": it.New(), "process": it.Process, "became": engine.Became(state, it)}
+			for name, value := range want {
+				text, _ := json.Marshal(value)
+				var plain any
+				json.Unmarshal(text, &plain)
+				if text := string(text); row[name] == nil && (text == `""` || text == "[]" || text == "null") {
+					continue
+				}
+				if fmt.Sprint(row[name]) != fmt.Sprint(plain) {
+					t.Errorf("a machine gets %s of %s as %v, and the ledger says %v", name, id, row[name], plain)
+				}
+				told[name] = told[name] || !reflect.ValueOf(value).IsZero()
+				delete(row, name)
+			}
+			if len(row) != 0 {
+				t.Errorf("a machine gets of %s also %v", id, row)
+			}
+		}
+		for _, name := range []string{"new_messages", "became", "stories", "from", "trial", "commit", "process", "ended", "tags", "source_link"} {
+			if !told[name] {
+				t.Errorf("no story has anything as %s", name)
+			}
+		}
+	})
+	if got := a.told(`"items":{"where":{"new_messages":{"min":1},"commit":["beef","c0ffee"]},"give":["id"],"order":["-new_messages"]}`)["items"].Rows; fmt.Sprint(got) != "[map[id:sto_plain]]" {
+		t.Errorf("the stories with new messages are %v", got)
+	}
+}
+
+func TestAnEventComesAsItWasRecordedWithItsHash(t *testing.T) {
+	t.Parallel()
+	events, _ := storied(t)
+	a := largeOf(t, events).asker()
+	text, err := a.machine.Query(t.Context(), "north", json.RawMessage(`{"version":1,"parts":{"record":{"where":{"id":[1,7,100000]}}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var said struct {
+		Parts struct {
+			Record struct {
+				Rows []struct {
+					ID         uint64
+					Hash, Prev string
+					Event      ledger.Event
+				}
+			}
+		}
+	}
+	if err := json.Unmarshal(text, &said); err != nil {
+		t.Fatal(err)
+	}
+	rows := said.Parts.Record.Rows
+	if len(rows) != 2 {
+		t.Fatalf("two events are %d rows: %s", len(rows), text)
+	}
+	for i, at := range []uint64{1, 7} {
+		want, before := events[at-1], ""
+		if at > 1 {
+			before = events[at-2].Hash
+		}
+		if got := rows[i]; got.ID != at || got.Hash != want.Hash || got.Event != want || got.Prev != before {
+			t.Errorf("event %d comes as %+v, and was recorded as %+v", at, got, want)
+		}
+		if err := ledger.Continue(at-1, before, []ledger.Event{rows[i].Event}); err != nil {
+			t.Errorf("event %d does not follow the one before: %v", at, err)
+		}
 	}
 }

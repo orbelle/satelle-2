@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/engine"
 )
 
@@ -251,15 +252,7 @@ func (a *able) hasLooked() bool {
 }
 
 func (o offer) hasNot(needs []string) (why string, surely bool) {
-	for _, need := range needs {
-		if why := o.Lacks[need]; why != "" {
-			return fmt.Sprintf("it has not got %s: %s", need, why), true
-		}
-		if !slices.Contains(o.Has, need) {
-			return "it has not said that it has " + need, false
-		}
-	}
-	return "", false
+	return query.HasNot(o.Has, o.Lacks, needs)
 }
 
 func (o offer) missing(needs []string) []string {

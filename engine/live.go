@@ -265,6 +265,158 @@ func (b *Book) Tells(ids []string, events []ledger.Event) {
 	}
 }
 
+func WithWords() []string {
+	return []string{OpCreated, OpTried, OpMessageSent, OpFindingSettled, OpAlertAdded, OpAlertResolved}
+}
+
+func WriteItem(it Item) ([]byte, error) { return whole.WriteText(it, nil) }
+
+func ReadItem(text []byte) (it Item, err error) { return it, whole.ReadText(text, &it, nil) }
+
+func (it *Item) judgedRevisions() (all []*Revision) {
+	all = append(all, &it.Revision)
+	for _, o := range []**Outcome{&it.Work, &it.Queued} {
+		if *o != nil {
+			own := **o
+			*o, all = &own, append(all, &own.Revision)
+		}
+	}
+	return all
+}
+
+func (b *Book) TextsOf(id string) (events []uint64) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	it := b.f.state.Items[id]
+	if it == nil {
+		return nil
+	}
+	events = append(events, b.f.live.rows[id].Text)
+	for _, r := range b.f.live.revisions[id] {
+		events = append(events, r.Event)
+	}
+	for _, m := range it.Messages {
+		events = append(events, m.ID)
+	}
+	for _, w := range it.Wishes {
+		events = append(events, w.ID, w.AnswerID)
+	}
+	for _, w := range it.Entries {
+		events = append(events, w.ID)
+	}
+	for _, a := range it.Attached {
+		events = append(events, a.Event)
+	}
+	for _, l := range it.Talk.Lines {
+		events = append(events, l.ID)
+	}
+	for _, d := range it.Talk.Drafts {
+		events = append(events, d.Worded)
+	}
+	slices.Sort(events)
+	return slices.Compact(slices.DeleteFunc(events, func(at uint64) bool { return at == 0 }))
+}
+
+func (b *Book) WholeItem(id string, events []ledger.Event) (it Item, found bool, err error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	at := b.f.state.Items[id]
+	if at == nil {
+		return it, false, nil
+	}
+	said := map[uint64]ledger.Event{}
+	for _, e := range events {
+		said[e.Sequence] = e
+	}
+	it = at.untold()
+	it.Text = textIn(said[b.f.live.rows[id].Text])
+	files := func(r *Revision) {
+		if of := b.f.live.revision(id, *r); of != nil {
+			r.Files = patchIn(said[of.Event], r.ID)
+		}
+	}
+	for _, r := range it.judgedRevisions() {
+		files(r)
+	}
+	it.Results, it.Yes = maps.Clone(it.Results), maps.Clone(it.Yes)
+	for k, r := range it.Results {
+		files(&r.Revision)
+		it.Results[k] = r
+	}
+	for k, yes := range it.Yes {
+		files(&yes.Revision)
+		it.Yes[k] = yes
+	}
+	for i, m := range it.Messages {
+		it.Messages[i].Text = textIn(said[m.ID])
+	}
+	for i, w := range it.Wishes {
+		it.Wishes[i].Text, it.Wishes[i].Answer = textIn(said[w.ID]), textIn(said[w.AnswerID])
+	}
+	for i, w := range it.Entries {
+		it.Entries[i].Text = textIn(said[w.ID])
+	}
+	for i, a := range it.Attached {
+		all, err := AttachedIn(said[a.Event])
+		if err != nil {
+			return it, true, err
+		}
+		if len(all) != 0 {
+			it.Attached[i].Words = all[0].Words
+		}
+	}
+	for i, l := range it.Talk.Lines {
+		if it.Talk.Lines[i].Text = textIn(said[l.ID]); l.Failed {
+			err = cmp.Or(err, with(said[l.ID], func(v talkEnded) { it.Talk.Lines[i].Text = v.Reason }))
+		}
+	}
+	for i, d := range it.Talk.Drafts {
+		err = cmp.Or(err, with(said[d.Worded], func(v struct {
+			Draft, Text string
+			Drafts      []NewStory
+		}) {
+			if v.Draft == d.ID {
+				it.Talk.Drafts[i].Text = v.Text
+			}
+			for _, of := range v.Drafts {
+				if of.ID == d.ID {
+					it.Talk.Drafts[i].Text = of.Text
+				}
+			}
+		}))
+	}
+	for _, e := range events {
+		switch e.Operation {
+		case OpMessageSent:
+			err = cmp.Or(err, with(e, func(v messageState) {
+				if m := it.message(v.Message); m != nil {
+					m.Sent = v.Text
+				}
+			}))
+		case OpFindingSettled:
+			err = cmp.Or(err, with(e, func(v Settling) {
+				if w := it.entry(v.Entry); w != nil {
+					w.Answer = v.Text
+				}
+			}))
+		case OpCreated, OpTried, OpAlertAdded, OpAlertResolved:
+			if it.Alerts == nil || e.Subject != id {
+				continue
+			}
+			text := textIn(e)
+			switch e.Operation {
+			case OpAlertAdded:
+				it.Alerts.Last.Text = text
+			case OpAlertResolved:
+				it.Alerts.Resolving.Text = text
+			default:
+				it.Alerts.Text, it.Alerts.Last.Text = text, text
+			}
+		}
+	}
+	return it, true, err
+}
+
 func WithText() []string { return []string{OpCreated, OpTried, OpReworded, OpAsked, OpFinished} }
 
 func TextsAt(events []ledger.Event) map[string]uint64 {

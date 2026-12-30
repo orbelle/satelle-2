@@ -311,6 +311,12 @@ counts the rows of the first two lines, and sends only those that the answer nee
 | `messages` with `where` on `item` | the same, with the events that hold the words |
 | `runs` | `cloud.live_items`, of the stories with work under way, or of those that `where` on `item` names |
 | `machines` | what the machines last told the server |
+| `item` | the row of the factory in `cloud.live`, the row of the item in `cloud.live_items`, its rows in `cloud.live_revisions` and `cloud.live_events`, from `cloud.events` the events with its texts and patches, and the `cloud.live_sets` that it names with their events |
+| `applied` | the row in `cloud.live`, the applied one in `cloud.live_sets`, and the event of that one |
+| `workflows` | the row in `cloud.live`, and for each version that is named its row in `cloud.live_sets` and the event of that |
+| `items` | `cloud.live_items` and `cloud.live_sets` |
+| `status` | `cloud.live`, the open items in `cloud.live_items` with their `cloud.live_revisions`, `cloud.live_schedules`, `cloud.live_sets`, what the machines last told the server, single events by their number, and the notes about results that were set aside |
+| `record` | the row in `cloud.live`, and one of `cloud.events` for each number |
 | `actions`, and `messages` without `where` on `item` | `cloud.states` and `cloud.state_*`, for an AI client only. A machine is refused with status 400, which names the part |
 
 - An answer to a machine has at most 500 rows of a part, 1 MiB of one text and about 4 MiB in all. A question has at most 1 MiB.
@@ -322,6 +328,9 @@ counts the rows of the first two lines, and sends only those that the answer nee
   release before has stored events that are not named yet.
 - For a story whose category or tags were changed after its text, the filling first puts the event of that change into `worded`.
   While `satelle-server` names the events, it puts the event with the text there. No question reads `worded` before that.
+- `item`, `applied`, `workflows`, `items`, `status` and `record` are for machines only. An AI client is told that it does not know them.
+- The notes about results that were set aside have an index of their own on `cloud.events`. `satelle-server` makes it once, when the
+  release that brings it first starts. New events wait while Postgres reads that table once.
 - When one story is stopped by an event, a question about another one does not mention it. `behind` in an answer says what is.
 
 **An event that cannot be worked in** is stored all the same. It stops the one story that it is about: `stopped` has the number

@@ -448,54 +448,6 @@ func (f *Factory) awaitsCheck(ctx context.Context) (why string) {
 	return ""
 }
 
-type Unpassed struct {
-	Machine string
-	State   string
-	Why     string       `json:",omitempty"`
-	Lacks   []cloud.Lack `json:",omitempty"`
-}
-
-func unpassed(name string, c *cloud.Check) (u Unpassed, is bool) {
-	switch {
-	case c == nil:
-		return Unpassed{Machine: name, State: cloud.CheckRuns, Why: noCheck}, true
-	case c.State == cloud.CheckPassed || c.State == cloud.CheckAgain:
-		return u, false
-	}
-	u = Unpassed{Machine: name, State: c.State}
-	for _, p := range c.Lacks() {
-		u.Lacks = append(u.Lacks, cloud.Lack{What: p.Name, Why: p.Why})
-	}
-	if len(u.Lacks) == 0 {
-		u.Why = c.Says()
-	}
-	return u, true
-}
-
-func (f *Factory) unpassed(hosts []cloud.Host) (all []Unpassed) {
-	add := func(name string, c *cloud.Check) {
-		if u, is := unpassed(name, c); is {
-			all = append(all, u)
-		}
-	}
-	if len(hosts) == 0 {
-		if f.Serving() {
-			add(f.fullName(), cmp.Or(f.keptCheck(), &cloud.Check{State: cloud.CheckRuns}))
-		}
-		return all
-	}
-	for _, h := range hosts {
-		switch {
-		case h.TakesNone():
-		case h.This && f.Serving():
-			add(cloud.NameOf(hosts, h.ID), cmp.Or(f.keptCheck(), &cloud.Check{State: cloud.CheckRuns}))
-		case !h.This && h.Serves && !h.Gone && h.Cannot() == "":
-			add(cloud.NameOf(hosts, h.ID), h.Check())
-		}
-	}
-	return all
-}
-
 func (c Config) called(hosts []cloud.Host, name string) (found []cloud.Host) {
 	shorts := cloud.Shorts(hosts)
 	for _, h := range hosts {
