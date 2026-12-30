@@ -291,9 +291,9 @@ func (k *kept) worded(ids ...string) {
 	events, err := k.live.Events(k.book.Untold(ids))
 	k.fails(err)
 	k.book.Tells(ids, events)
-	if talks := slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return !k.book.Talkative(id) }); len(talks) != 0 {
+	if talks := slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return !k.book.Talkative(id) }); len(talks) != 0 && !k.unread {
 		all, err := k.live.Histories(talks)
-		k.fails(err)
+		k.misses(err)
 		for id, h := range all {
 			k.fails(k.book.Restores(id, h.Events))
 		}
@@ -305,7 +305,7 @@ func (k *kept) worded(ids ...string) {
 }
 
 func (k *kept) follows(it *engine.Item, q url.Values) {
-	if k.sides[it.ID] != nil {
+	if k.sides[it.ID] != nil || k.unread {
 		return
 	}
 	t := store.Told{ID: it.ID, Texts: k.book.Untold([]string{it.ID}), Whole: len(it.Stories) == 0 && k.book.Talkative(it.ID), Rows: rows}
@@ -314,7 +314,7 @@ func (k *kept) follows(it *engine.Item, q url.Values) {
 	if !it.Ended {
 		t.Offers = offered
 	}
-	k.fails(k.live.Tells(t))
+	k.misses(k.live.Tells(t))
 }
 
 func (k *kept) item(id string) *engine.Item {

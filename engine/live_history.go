@@ -103,12 +103,9 @@ func (t *Tale) Visited() (steps []string) {
 	return steps
 }
 
-func (t *Tale) Stood(it *Item) (at time.Time) {
+func (t *Tale) Stood() (at time.Time) {
 	if n := len(t.Stays); n != 0 {
 		at = t.Stays[n-1].At
-	}
-	if it.Ended && it.Entered.After(at) {
-		at = it.Entered
 	}
 	return at
 }

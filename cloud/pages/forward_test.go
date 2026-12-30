@@ -121,6 +121,12 @@ func varied(t *testing.T) *world {
 	w.create("sto_back", engine.Created{Title: "A song that comes back", Repository: "mill"})
 	w.must(w.book.Move("sto_back", "binned", "", "it is dull", patron))
 	w.must(w.book.Move("sto_back", "inking", "", "it is not", patron))
+	w.create("sto_found", engine.Created{Title: "A song that ends twice", Repository: "mill"})
+	read.clock = time.Now()
+	read.jumps("sto_found", "binned", engine.CauseRequest)
+	time.Sleep(10 * time.Minute)
+	read.clock = time.Now()
+	read.jumps("sto_found", "printed", engine.CauseRequest)
 	time.Sleep(10 * time.Minute)
 	return w
 }

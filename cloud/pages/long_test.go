@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/orbelle/satelle/v2/engine"
 )
@@ -127,22 +128,38 @@ func TestAnAnswerNamesItsQuestionFromAnOlderPage(t *testing.T) {
 
 func TestAnItemWhoseHistoryCannotBeReadSaysSoAndTheOtherPagesWork(t *testing.T) {
 	t.Parallel()
+	const unread = "The history of this item cannot be read now."
 	w := newWorld(t)
+	w.apply(func(set *engine.Set) {
+		set.People, set.Depends = map[string][]string{"ann": {"patron"}}, engine.Depends{Tag: "after", MetBy: []string{"printed"}}
+	})
+	action := w.asks("sto_1", choosing)
+	w.must(w.book.Reply(action, "2", "", patron))
+	later, err := w.book.Ask("sto_1", choosing, keeper)
+	w.must(err)
+	w.must(w.book.Reply(later, "1", "", patron))
 	w.create("sto_2", engine.Created{Title: "Ode"})
 	w.finish(w.start("sto_2"), engine.Failed, "it does not scan", machine)
-	w.shows(listed+"/sto_2", "Ode", "worthy", "it does not scan")
-	w.source.held.items.refuses = "WITH i AS MATERIALIZED (SELECT CASE"
-	if got := w.get(listed + "/sto_2"); got.Code != http.StatusInternalServerError {
-		t.Errorf("the page of the item answers %d:\n%s", got.Code, got.Body)
-	}
+	w.create("sto_3", engine.Created{Title: "Lost ode"})
+	(&timed{world: w, clock: time.Now()}).jumps("sto_3", "printed", engine.CausePass)
+	w.hides(listed+"/sto_2", unread)
+	w.shows(listed+"/sto_3", "Compliance")
+	w.source.held.items.unread = []string{"sto_2", "sto_3", fmt.Sprint(action)}
+	w.shows(listed+"/sto_2", "Ode", "worthy", "it does not scan", unread)
+	w.shows(listed+"/sto_3", "Lost ode", "printed", unread)
+	w.hides(listed+"/sto_3", "Compliance")
 	for _, path := range []string{home, needs, listed, performance} {
-		w.page(path)
+		w.hides(path, unread)
 	}
-	if _, err := w.answers().Story(t.Context(), "fac_1", "sto_2", 1, 1, 1); err == nil {
-		t.Error("an AI client gets a story whose history cannot be read")
+	if got := w.get(fmt.Sprintf("%s/sto_1/%d", needs, action)); got.Code != http.StatusServiceUnavailable || !strings.Contains(got.Body.String(), unread) {
+		t.Errorf("the page of a closed question answers %d:\n%s", got.Code, got.Body)
 	}
-	w.source.held.items.refuses = ""
-	w.shows(listed+"/sto_2", "it does not scan")
+	if _, err := w.answers().Story(t.Context(), "fac_1", "sto_2", 1, 1, 1); err == nil || !strings.Contains(err.Error(), unread) {
+		t.Errorf("an AI client is told %v", err)
+	}
+	w.source.held.items.unread = nil
+	w.hides(listed+"/sto_2", unread)
+	w.shows(listed+"/sto_3", "Compliance")
 }
 
 func TestAMachineGetsEveryEventOfALongHistoryInOrder(t *testing.T) {

@@ -2,6 +2,7 @@ package pages
 
 import (
 	"encoding/json"
+	"net/http"
 	"reflect"
 	"slices"
 
@@ -9,6 +10,14 @@ import (
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
 )
+
+var errNoHistory = cloud.Refuse(http.StatusServiceUnavailable, "The history of this item cannot be read now. Ask again in a moment.")
+
+func (k *kept) misses(err error) {
+	if err != nil {
+		k.fails(errNoHistory)
+	}
+}
 
 type side struct {
 	*engine.Tale
@@ -34,9 +43,9 @@ func (k *kept) tellsAll(ids ...string) {
 
 func (k *kept) log(id string) []uint64 {
 	s := k.side(id)
-	if s.log == nil {
+	if s.log == nil && !k.unread {
 		log, err := k.live.Log(id, s.Took)
-		k.fails(err)
+		k.misses(err)
 		s.log = append([]uint64{}, log...)
 	}
 	return s.log
@@ -52,10 +61,12 @@ func (k *kept) talesOf(ids ...string) {
 	if len(ids) == 0 {
 		return
 	}
-	all, err := k.live.Tales(ids)
-	k.fails(err)
-	for _, one := range all {
-		k.tales[one.ID] = one.Tale
+	if !k.unread {
+		all, err := k.live.Tales(ids)
+		k.misses(err)
+		for _, one := range all {
+			k.tales[one.ID] = one.Tale
+		}
 	}
 	for _, id := range ids {
 		if k.tales[id] == nil {
@@ -70,7 +81,10 @@ func (k *kept) about(id string, sequence uint64) bool {
 }
 
 func (k *kept) events(id string, sequences ...uint64) (found []ledger.Event) {
-	k.fails(k.asksFor(sequences))
+	if k.unread {
+		return nil
+	}
+	k.misses(k.asksFor(sequences))
 	for _, sequence := range sequences {
 		if k.about(id, sequence) {
 			found = append(found, k.said[sequence])

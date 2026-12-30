@@ -76,6 +76,7 @@ type itemRows struct {
 	mu         sync.Mutex
 	events     int
 	refuses    string
+	unread     []string
 	statements []string
 }
 
@@ -84,12 +85,22 @@ type statementKey struct{}
 func (i *itemRows) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
 	i.mu.Lock()
 	defer i.mu.Unlock()
-	if i.refuses != "" && strings.HasPrefix(data.SQL, i.refuses) {
+	if i.refuses != "" && strings.HasPrefix(data.SQL, i.refuses) || strings.Contains(data.SQL, "cloud.events") && slices.ContainsFunc(data.Args, i.names) {
 		refused, cancel := context.WithCancel(ctx)
 		cancel()
 		ctx = refused
 	}
 	return context.WithValue(ctx, statementKey{}, data.SQL)
+}
+
+func (i *itemRows) names(arg any) bool {
+	switch arg := arg.(type) {
+	case string:
+		return slices.Contains(i.unread, arg)
+	case []uint64:
+		return slices.ContainsFunc(arg, func(n uint64) bool { return slices.Contains(i.unread, fmt.Sprint(n)) })
+	}
+	return false
 }
 
 func (i *itemRows) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryEndData) {

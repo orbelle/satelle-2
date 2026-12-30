@@ -25,6 +25,7 @@ type kept struct {
 	source  Source
 	live    *store.Live
 	broke   error
+	unread  bool
 	crewed  bool
 	passing map[uint64]*engine.OpenCall
 	head    uint64

@@ -352,7 +352,7 @@ func taleColumns(t *engine.Tale, it *engine.Item) []any {
 		return []any{nil, nil, nil, nil, nil, nil}
 	}
 	written, _ := t.Text()
-	return []any{string(written), texts(t.Visited()), instant(t.Stood(it)), instant(t.LastCheck()), len(t.Breaches) != 0, len(it.Messages)+len(it.Wishes) != 0}
+	return []any{string(written), texts(t.Visited()), instant(t.Stood()), instant(t.LastCheck()), len(t.Breaches) != 0, len(it.Messages)+len(it.Wishes) != 0}
 }
 
 func (s *Server) addsTales(ctx context.Context, factory int64) (more bool, err error) {

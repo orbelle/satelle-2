@@ -164,6 +164,8 @@ func (k *kept) behind() string {
 	return k.live.Lags("This page")
 }
 
+func (p page) Unread() bool { return p.kept.unread }
+
 func (p page) On(worker string) string {
 	return p.kept.called(worker)
 }
@@ -337,6 +339,13 @@ func (h *Pages) page(template string, build build) http.HandlerFunc {
 		if err == nil {
 			body, tag, err = h.show(k, f, all, template, build, w, r, marks)
 			k.closes()
+		}
+		if template == "story" && errors.Is(err, errNoHistory) && r.Context().Err() == nil {
+			if k, seen, unseen, err = h.starts(r, f, template); err == nil {
+				k.unread = true
+				body, tag, err = h.show(k, f, all, template, build, w, r, marks)
+				k.closes()
+			}
 		}
 		if far := (underway{}); errors.As(err, &far) {
 			last := ""
