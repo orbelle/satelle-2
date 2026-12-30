@@ -131,7 +131,7 @@ func TestAnItemWhoseHistoryCannotBeReadSaysSoAndTheOtherPagesWork(t *testing.T) 
 	w.create("sto_2", engine.Created{Title: "Ode"})
 	w.finish(w.start("sto_2"), engine.Failed, "it does not scan", machine)
 	w.shows(listed+"/sto_2", "Ode", "worthy", "it does not scan")
-	w.source.held.items.refuses = "SELECT ARRAY(SELECT e.sequence FROM cloud.events e"
+	w.source.held.items.refuses = "WITH i AS MATERIALIZED (SELECT CASE"
 	if got := w.get(listed + "/sto_2"); got.Code != http.StatusInternalServerError {
 		t.Errorf("the page of the item answers %d:\n%s", got.Code, got.Body)
 	}

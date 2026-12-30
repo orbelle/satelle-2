@@ -437,7 +437,7 @@ func TestAnAIClientIsAnsweredFromTheLiveRowsAsTheListIs(t *testing.T) {
 	if a, err = w.answers().Releases(t.Context(), "fac_1", 1, 1, 1); err != nil || !strings.Contains(a.Behind, "no ink") {
 		t.Errorf("the queues and their tasks from the live rows say that they are behind so: %q %v", a.Behind, err)
 	}
-	for _, statement := range []string{"SELECT v, count(*)", "SELECT count(*), count(*) FILTER", "SELECT v, n, id,"} {
+	for _, statement := range []string{"SELECT v, count(*)", "SELECT v, n, id,"} {
 		w.source.held.items.refuses = statement
 		if a, err := asks(); err == nil {
 			t.Errorf("without what %q reads the answer is %+v", statement, a)
