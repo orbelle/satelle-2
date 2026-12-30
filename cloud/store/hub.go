@@ -67,7 +67,7 @@ func (h *Hub) Known(ctx context.Context) (int, error) {
 	if err != nil {
 		return at, err
 	}
-	if _, err := h.pool.Exec(ctx, "SELECT c.id, c.hash, c.account, c.machine, c.signed, c.factory, c.expires, c.makes, c.key, k.id, k.unconfirmed, k.used, a.id, a.principal, h.does FROM cloud.credentials c, cloud.keys k, cloud.accounts a, cloud.hosts h, cloud.members, cloud.described, cloud.factories, cloud.events, cloud.primes, cloud.leases, cloud.acts, cloud.orders, cloud.mails, cloud.live, cloud.live_items, cloud.live_revisions, cloud.live_schedules, cloud.live_sets, (SELECT hash, factory, expires FROM cloud.check_sessions) s LIMIT 0"); err != nil {
+	if _, err := h.pool.Exec(ctx, "SELECT c.id, c.hash, c.account, c.machine, c.signed, c.factory, c.expires, c.makes, c.key, k.id, k.unconfirmed, k.used, a.id, a.principal, h.does FROM cloud.credentials c, cloud.keys k, cloud.accounts a, cloud.hosts h, cloud.members, cloud.described, cloud.factories, cloud.events, cloud.primes, cloud.leases, cloud.acts, cloud.orders, cloud.mails, cloud.live, cloud.live_items, cloud.live_revisions, cloud.live_schedules, cloud.live_sets, cloud.live_events, (SELECT hash, factory, expires FROM cloud.check_sessions) s LIMIT 0"); err != nil {
 		return at, cause(err)
 	}
 	return at, nil

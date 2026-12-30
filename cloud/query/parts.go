@@ -39,6 +39,42 @@ type Facts struct {
 	Events  func(span ledger.Span, each func(ledger.Event) bool) error
 	Fresh   []ledger.Event
 	Ended   func(talks bool) error
+	Find    func(Asked) (Found, error)
+	Stopped uint64
+}
+
+type Values map[string]any
+
+type Asked struct {
+	Part  string
+	Where []Condition
+	Give  []string
+	Order []Sorting
+	Span  ledger.Span
+	Skip  int
+	Most  int
+	At    time.Time
+}
+
+type Condition struct {
+	Field        string
+	Kind         string
+	One          []any
+	Min, Max     any
+	Older, Newer *time.Duration
+}
+
+type Sorting struct {
+	Field string
+	Down  bool
+}
+
+type Found struct {
+	Rows    []any
+	Total   int
+	Digest  string
+	Turn    time.Time
+	Stopped uint64
 }
 
 type part struct {
@@ -47,6 +83,7 @@ type part struct {
 	short  string
 	rest   bool
 	stream bool
+	needs  string
 	fields []column
 	each   func(f *Facts, look looking) error
 }
@@ -69,7 +106,12 @@ type row struct {
 	of   any
 }
 
-func (r row) value(field int) any { return r.part.fields[field].get(r.of) }
+func (r row) value(field int) any {
+	if values, read := r.of.(Values); read {
+		return values[r.part.fields[field].name]
+	}
+	return r.part.fields[field].get(r.of)
+}
 
 func field[T any](k kind, declared string, get func(T) any) column {
 	name, says, _ := strings.Cut(declared, ": ")
@@ -251,6 +293,14 @@ var parts = []part{
 			return ids
 		}),
 	}},
+	{name: "work", says: "what an item asks for, and its current revision, for the items that where names by id", short: "id text revision", needs: "id", each: eachWork, fields: []column{
+		field(text, "id: the ID of the item", func(it *engine.Item) any { return it.ID }),
+		field(text, "text: its text", func(it *engine.Item) any { return it.Text }),
+		field(text, "revision: its revision", func(it *engine.Item) any { return it.Revision.ID }),
+		field(text, "base: the commit that the revision rests on", func(it *engine.Item) any { return it.Revision.Base }),
+		field(text, "change: the change that the revision is of", func(it *engine.Item) any { return it.Revision.Change }),
+		field(nested, "files: what the revision changes: path, from and to as Git names the content, and patch, the digest of the patch, whose text is in Git", func(it *engine.Item) any { return filesOf(it.Revision) }),
+	}},
 	{name: "runs", says: "the work that is under way", short: "id item step gate agent machine since", each: eachRun, fields: []column{
 		field(number, "id: the event it began with", func(r run) any { return int64(r.Event()) }),
 		field(text, "item: the item", func(r run) any { return r.it.ID }),
@@ -401,6 +451,46 @@ func eachRun(f *Facts, look looking) error {
 		}
 		return true
 	})
+}
+
+func eachWork(f *Facts, look looking) error {
+	for _, c := range look.ask.where {
+		if look.ask.part.fields[c.field].name != look.ask.part.needs {
+			continue
+		}
+		for i, id := range c.one {
+			if slices.Contains(c.one[:i], id) {
+				continue
+			}
+			it, found, err := f.Item(id.(string))
+			if err != nil {
+				return err
+			}
+			if found && f.Reads(it.ID) == nil {
+				look.see(&it)
+			}
+		}
+	}
+	return nil
+}
+
+type fileSaid struct {
+	Path  string `json:"path,omitempty"`
+	From  string `json:"from,omitempty"`
+	To    string `json:"to,omitempty"`
+	Patch string `json:"patch"`
+}
+
+func filesOf(r engine.Revision) any {
+	all := []fileSaid{}
+	for i, f := range r.Files {
+		said := fileSaid{From: f.From, To: f.To, Patch: f.Patch}
+		if len(r.Paths) == len(r.Files) {
+			said.Path = r.Paths[i]
+		}
+		all = append(all, said)
+	}
+	return all
 }
 
 type action struct {

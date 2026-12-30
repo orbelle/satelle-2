@@ -207,6 +207,92 @@ func OpenLive(store Store, head LiveHead, rows LiveRows, now func() time.Time) (
 	return &Book{store: store, now: now, f: f}, f.fault
 }
 
+func OpenStories(head LiveHead, rows LiveRows, ids []string) (*Book, error) {
+	f, err := liven(head, rows)
+	if err != nil {
+		return nil, err
+	}
+	f.live.all = true
+	f.meets(ids...)
+	return &Book{now: time.Now, f: f}, f.fault
+}
+
+func (b *Book) Untold(ids []string) (events []uint64) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, id := range ids {
+		it := b.f.state.Items[id]
+		if it == nil {
+			continue
+		}
+		events = append(events, b.f.live.rows[id].Text)
+		if at := b.f.live.revision(id, it.Revision); at != nil {
+			events = append(events, at.Event)
+		}
+		for _, w := range it.Wishes {
+			events = append(events, w.ID, w.AnswerID)
+		}
+		for _, m := range it.Messages {
+			events = append(events, m.ID)
+		}
+	}
+	slices.Sort(events)
+	return slices.Compact(slices.DeleteFunc(events, func(at uint64) bool { return at == 0 }))
+}
+
+func (b *Book) Tells(ids []string, events []ledger.Event) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	said := map[uint64]ledger.Event{}
+	for _, e := range events {
+		said[e.Sequence] = e
+	}
+	for _, id := range ids {
+		it := b.f.state.Items[id]
+		if it == nil {
+			continue
+		}
+		it.Text = textIn(said[b.f.live.rows[id].Text])
+		if at := b.f.live.revision(id, it.Revision); at != nil {
+			it.Revision.Files = patchIn(said[at.Event], it.Revision.ID)
+		}
+		for i, w := range it.Wishes {
+			it.Wishes[i].Text, it.Wishes[i].Answer = textIn(said[w.ID]), textIn(said[w.AnswerID])
+		}
+		for i, m := range it.Messages {
+			it.Messages[i].Text = textIn(said[m.ID])
+		}
+	}
+}
+
+func WithText() []string { return []string{OpCreated, OpTried, OpReworded, OpAsked, OpFinished} }
+
+func TextsAt(events []ledger.Event) map[string]uint64 {
+	at := map[string]uint64{}
+	for _, e := range events {
+		has := slices.Contains(WithText(), e.Operation)
+		if e.Operation == OpAsked || e.Operation == OpFinished {
+			with(e, func(v Result) { has = v.Wording != nil })
+		}
+		if has {
+			at[e.Subject] = e.Sequence
+		}
+	}
+	return at
+}
+
+func textIn(e ledger.Event) (text string) {
+	with(e, func(v struct {
+		Text    string
+		Wording *Wording
+	}) {
+		if text = v.Text; v.Wording != nil {
+			text = v.Wording.Text
+		}
+	})
+	return text
+}
+
 func (f *folder) fails(err error) {
 	if err != nil {
 		f.fault = cmp.Or(f.fault, err)

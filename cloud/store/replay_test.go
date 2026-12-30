@@ -88,7 +88,7 @@ func allLive(t *testing.T, conn *pgx.Conn, factory int64) map[string][]liveRow {
 }
 
 func keyOf(row liveRow) string {
-	return fmt.Sprint(row["id"], " ", row["item"], " ", row["name"], " ", row["version"], " ", row["base"])
+	return fmt.Sprint(row["id"], " ", row["item"], " ", row["name"], " ", row["version"], " ", row["base"], " ", row["event"])
 }
 
 func same(t *testing.T, when string, got, want map[string][]liveRow, last uint64) {
@@ -96,17 +96,17 @@ func same(t *testing.T, when string, got, want map[string][]liveRow, last uint64
 	apart := func(table string, rows []liveRow) (texts map[string]string, events map[string]float64) {
 		texts, events = map[string]string{}, map[string]float64{}
 		for _, row := range rows {
-			row, key := maps.Clone(row), keyOf(row)
+			row, at := maps.Clone(row), row["event"]
 			for _, own := range []string{"filled", "filling", "written_by"} {
 				delete(row, own)
 			}
 			if table == "live_items" || table == "live_schedules" {
-				events[key] = row["event"].(float64)
 				delete(row, "event")
+				events[keyOf(row)] = at.(float64)
 			}
 			text, err := json.Marshal(row)
 			must(t, err)
-			texts[key] = string(text)
+			texts[keyOf(row)] = string(text)
 		}
 		return texts, events
 	}
@@ -134,13 +134,14 @@ func same(t *testing.T, when string, got, want map[string][]liveRow, last uint64
 func damages(t *testing.T, conn *pgx.Conn, factory int64) {
 	t.Helper()
 	for _, statement := range []string{
-		"UPDATE cloud.live SET state = '{}', places = places + 7, version = 'wrong', stopped = NULL, fault = NULL WHERE factory = $1",
+		"UPDATE cloud.live SET state = '{}', places = places + 7, version = 'wrong', named = 1, stopped = NULL, fault = NULL WHERE factory = $1",
 		"UPDATE cloud.live_items SET title = 'wrong', open = NOT open, state = '{}', closed = NULL, stopped = NULL WHERE factory = $1 AND place % 3 = 0",
 		"UPDATE cloud.live_revisions SET base = 'wrong', paths = '{}' WHERE factory = $1 AND id = 'one'",
 		"UPDATE cloud.live_schedules SET state = '{}' WHERE factory = $1 AND name = 'dust'",
 		"UPDATE cloud.live_sets SET source = 'wrong', looks = '{}' WHERE factory = $1",
 		`INSERT INTO cloud.live_items SELECT (jsonb_populate_record(i, '{"id": "sto_wrong", "place": 99999}')).* FROM cloud.live_items i WHERE factory = $1 LIMIT 1`,
 		`INSERT INTO cloud.live_revisions SELECT (jsonb_populate_record(r, '{"item": "sto_wrong"}')).* FROM cloud.live_revisions r WHERE factory = $1 LIMIT 1`,
+		`INSERT INTO cloud.live_events SELECT (jsonb_populate_record(e, '{"item": "sto_wrong"}')).* FROM cloud.live_events e WHERE factory = $1 LIMIT 1`,
 		`INSERT INTO cloud.live_schedules SELECT (jsonb_populate_record(s, '{"name": "wrong"}')).* FROM cloud.live_schedules s WHERE factory = $1 LIMIT 1`,
 		`INSERT INTO cloud.live_sets SELECT (jsonb_populate_record(s, '{"version": "wrong"}')).* FROM cloud.live_sets s WHERE factory = $1 LIMIT 1`,
 	} {

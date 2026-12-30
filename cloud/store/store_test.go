@@ -137,6 +137,7 @@ func TestAC2TheHubsLoginHasOnlyTheRightsTheHubNeeds(t *testing.T) {
 		"DELETE FROM cloud.mails",
 		"DELETE FROM cloud.primes",
 		"DELETE FROM cloud.hosts",
+		"DELETE FROM cloud.live_events",
 		"UPDATE cloud.version SET version = 9",
 		"CREATE TABLE cloud.more (id int)",
 	} {

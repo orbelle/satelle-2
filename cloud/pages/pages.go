@@ -179,7 +179,7 @@ func (p page) Behind() string {
 	if own == p.kept {
 		return p.kept.lags()
 	}
-	said := own.lagsLive()
+	said := own.live.Lags()
 	if menu := p.kept.lags(); menu != "" {
 		if said != "" {
 			said = strings.TrimSuffix(said, ".") + ". "

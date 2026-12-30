@@ -265,6 +265,11 @@ func (s SignIn) Events(ctx context.Context, factory string, after uint64) (event
 	return events, err
 }
 
+func (s SignIn) Query(ctx context.Context, factory string, question json.RawMessage) (answer json.RawMessage, err error) {
+	err = s.hub(ctx, http.MethodPost, cloud.QueryPath, of(factory), question, &answer)
+	return answer, err
+}
+
 func (s SignIn) Beat(ctx context.Context, factory string, b cloud.Beat) (n cloud.Naming, err error) {
 	err = s.hub(ctx, http.MethodPost, cloud.PrimePath, of(factory), b, &n)
 	return n, err

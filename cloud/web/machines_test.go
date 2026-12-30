@@ -90,7 +90,7 @@ func TestMachinesGetTheSameAnswersFromTheServerAsFromTheHub(t *testing.T) {
 	hub := s.StartHub().URL
 	server := s.StartServer(cloudtest.Ann, "").URL
 	b := s.SignIn(server, cloudtest.Ann)
-	first, second, bound := signedIn(t, server, hub, b).Token, signedIn(t, server, hub, b).Token, signedIn(t, server, hub, b).Token
+	stranger, first, second, bound := signedIn(t, server, hub, b).Token, signedIn(t, server, hub, b).Token, signedIn(t, server, hub, b).Token, signedIn(t, server, hub, b).Token
 	cloudtest.Exec(t, s.Owner, "UPDATE cloud.credentials SET factory = 'elsewhere' WHERE id = (SELECT max(id) FROM cloud.credentials)")
 	conn := cloudtest.Connect(t, s.Owner)
 	defer conn.Close(t.Context())
@@ -101,6 +101,10 @@ func TestMachinesGetTheSameAnswersFromTheServerAsFromTheHub(t *testing.T) {
 	events := cloudtest.Ledger(3, "{}")
 	large := `{"version":"` + strings.Repeat("x", 1<<20) + `"}`
 	changing := regexp.MustCompile(`"(id|seen|milliseconds)":("[^"]*"|\d+)`)
+
+	cloudtest.Exec(t, s.Owner, "INSERT INTO cloud.accounts (namespace, subject, email, principal) VALUES ('stand-in', 'sub-cy', 'cy@example.com', 'cy')",
+		"UPDATE cloud.credentials SET account = (SELECT id FROM cloud.accounts WHERE principal = 'cy') WHERE id = (SELECT min(id) FROM cloud.credentials)")
+	asks := func(part string) string { return `{"version":1,"parts":{"` + part + `":{}}}` }
 
 	type call struct {
 		method, path, token string
@@ -137,6 +141,14 @@ func TestMachinesGetTheSameAnswersFromTheServerAsFromTheHub(t *testing.T) {
 			{http.MethodGet, cloud.EventsPath + of + "&after=x", second, nil, http.StatusBadRequest},
 			{http.MethodGet, cloud.HeadPath + of, second, nil, http.StatusOK},
 			{http.MethodGet, cloud.HostsPath + of, second, nil, http.StatusOK},
+			{http.MethodPost, cloud.QueryPath + of, "", asks("stories"), http.StatusUnauthorized},
+			{http.MethodPost, cloud.QueryPath + "?factory=nowhere", first, asks("stories"), http.StatusNotFound},
+			{http.MethodPost, cloud.QueryPath + of, stranger, asks("stories"), http.StatusNotFound},
+			{http.MethodPost, cloud.QueryPath + of, bound, asks("stories"), http.StatusForbidden},
+			{http.MethodPost, cloud.QueryPath + of, second, asks("tales"), http.StatusBadRequest},
+			{http.MethodPost, cloud.QueryPath + of, second, asks("actions"), http.StatusBadRequest},
+			{http.MethodPost, cloud.QueryPath + of, second, asks("messages"), http.StatusBadRequest},
+			{http.MethodPost, cloud.QueryPath + of, second, asks("events"), http.StatusOK},
 			{http.MethodPost, cloud.OrdersPath + of, second, cloud.Order{ID: "ord_1", What: "status"}, http.StatusOK},
 			{http.MethodPost, cloud.OrdersPath + of, second, cloud.Order{}, http.StatusBadRequest},
 			{http.MethodPost, cloud.PrimePath + of, second, cloud.Beat{Version: "2", Leaves: true}, http.StatusOK},
@@ -188,7 +200,7 @@ func TestMachinesGetTheSameAnswersFromTheServerAsFromTheHub(t *testing.T) {
 			t.Errorf("the hub answers\n%s\nand the server\n%s", of[i], at[i])
 		}
 	}
-	for what, holds := range map[string]string{"no machine was named prime": `"prime":true`, "the prime was given no command": `"commands":[{`, "the asker was given no exit code": `"exit":0`} {
+	for what, holds := range map[string]string{"no event was found": `"did":"noted"`, "nothing says which part is not answered": "messages without where on item for a machine yet: ask satelle query without --server", "no machine was named prime": `"prime":true`, "the prime was given no command": `"commands":[{`, "the asker was given no exit code": `"exit":0`} {
 		if !slices.ContainsFunc(at, func(line string) bool { return strings.Contains(line, holds) }) {
 			t.Errorf("%s:\n%s", what, strings.Join(at, "\n"))
 		}

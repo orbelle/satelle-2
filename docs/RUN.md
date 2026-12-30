@@ -2603,6 +2603,37 @@ lead with a ledger of its own: that line has everything, so drop what you had.
 - You get what [your roles](SUBSTRATE.md#what-a-role-may-do) let you see. Other rows are left out, and machines, blockers and limits need
   the right `see`.
 
+### Ask the server
+
+`satelle query` answers from the ledger that this machine holds. On a machine that has joined a server,
+`satelle query --server` takes the same question there. The machine needs no copy that is up to date for that, and gets only the
+rows that it asks for. All that a step of a story needs comes with one question:
+
+```sh
+satelle query --server '{"version":1,"parts":{
+  "stories":{"where":{"id":"sto_1a2b3c4d"}},
+  "work":{"where":{"id":"sto_1a2b3c4d"}},
+  "messages":{"where":{"item":"sto_1a2b3c4d"}},
+  "events":{"where":{"item":"sto_1a2b3c4d"},"order":["id"]}}}'
+```
+
+| Part | What it has of the story |
+|---|---|
+| `stories` | its step, its tags and why it stands there |
+| `work` | its text, and its current revision with its files. `patch` of a file is the digest of the patch, `from` and `to` are its content before and after as Git names it. The ledger holds no more of it: the text of a patch is in the repository |
+| `messages` | what was written about it, and the answers |
+| `events` | all that was recorded about it. An event with `did` `finished` has the result of a gate in `evidence`, with its reason |
+
+- `work` always needs `where` on `id`. `messages` needs `where` on `item` here, and `actions` is not answered here yet: ask without
+  `--server` for these.
+- A part has at most 500 rows, a text 1 MiB, and an answer about 4 MiB. For more rows, give `next` of the part as `skip`. For
+  the rest of a text, ask for that row and field with the number under `cut` as `from`. After `stopped_at`, go on
+  with `where` on `id`.
+- `last` is given back as `after`, as [an AI client](#connect-an-ai-client) does it: only the parts that changed come. It is another mark than that of
+  `satelle query` without `--server`.
+- `--follow` and `--wait` are not taken with it.
+- It needs the right `see`. While the server still fills its rows after an update, it says so: ask again later.
+
 ## Finish what holds the most back
 
 There is no list of what to finish next. In the views 5 to 8 of the page Stories, and in
@@ -3219,7 +3250,7 @@ question of `satelle query`, with more parts, for one factory or for up to 10:
 
 | Part | What it reads |
 |---|---|
-| `stories`, `actions`, `messages`, `releases`, `runs`, `machines`, `events` | rows, chosen with `where`, `give`, `order`, `most`, `skip` and `from` |
+| `stories`, `actions`, `messages`, `releases`, `work`, `runs`, `machines`, `events` | rows, chosen with `where`, `give`, `order`, `most`, `skip` and `from` |
 | `overview` | what runs, waits, needs a person, is for the orchestrator, is on hold and is held, and which messages to the orchestrator nobody has answered |
 | `story` | one story with its text, gates, reasons and ledger |
 | `find` | the stories by the filters of the page Stories, also by words |

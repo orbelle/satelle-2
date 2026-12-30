@@ -211,11 +211,16 @@ boss = ["admin"]`, "satelle.toml", fmt.Sprintf("%q = [\"owner\", \"editor\"]\n",
 		}
 	}
 	all := []any{"", trouble, "sto_own", "sto_for", "sto_other"}
+	w.refused("needs the right see", "query", "--server", question(`"stories":{}`))
 	sees("a user", person, "sto_own", "sto_for")
 	sees("an agent session", append(slices.Clone(person), "CLAUDECODE=1"), all...)
 	sees("a script of a step", append(slices.Clone(person), "SATELLE_ITEM=sto_other"), all...)
 	member(staff.Changed, "admin")
 	sees("an admin", person, all...)
+	w.refused("has not joined a server", "query", "--server", question(`"stories":{}`))
+	for _, more := range [][]string{{"--follow"}, {"--wait", "1s"}} {
+		w.refused("satelle COMMAND", append(append([]string{"query", "--server"}, more...), question(`"stories":{}`))...)
+	}
 	member(staff.Left, "")
 	sees("somebody who left", person)
 }

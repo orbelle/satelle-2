@@ -1,7 +1,7 @@
 # Live rows: how the pages will read a factory
 
-This page is a plan, and its first two steps are done: the list of stories reads live rows, and the owner of the server can have
-those of a factory written anew from its ledger. [The steps](#the-steps) say what is there
+This page is a plan, and its first three steps are done: the list of stories reads live rows, the owner of the server can have
+those of a factory written anew from its ledger, and questions about a factory are answered from them. [The steps](#the-steps) say what is there
 and what is still to come. [HOSTING.md](HOSTING.md#the-live-rows) says what runs today, and each step changes that page when it
 lands.
 
@@ -73,7 +73,7 @@ One row for a story or task. Key: `(factory, id)`. Filled to 70 percent.
 | `repository` | text | born, `engine.reworded` |
 | `carrier` | text | carries: the task that has it |
 | `revision`, `revised` | text, bigint | revisions: its id, and the `event` of its row in `live_revisions` |
-| `worded` | bigint | worded, and `engine.finished` with a wording: the event that has the text |
+| `worded` | bigint | born, `engine.reworded`, and `engine.asked` and `engine.finished` with a wording: the event that has the text |
 | `first` | timestamptz | `engine.started`, and `engine.moved` out of an end |
 | `work`, `task`, `schedule`, `alert`, `people` | boolean, boolean, text, text, text[] | born; `schedule` also steps, when the run ends |
 | `nothing` | boolean | steps: a run that found nothing |
@@ -106,6 +106,10 @@ one; and two GIN indexes on `people` and on `tags`. Those of the place, of the o
 | `cloud.live_strays` `(factory, event)` | `reached` timestamptz; `said` boolean; `explained` text | `branch.past` the row; `branch.seen` `said`; `branch.explained` `explained` | `(factory, reached)` |
 | `cloud.live_sets` `(factory, version)` | `event` bigint; `source` text; `looks` jsonb, the chain of steps of each workflow, as a list draws it | `engine.applied`, `engine.tried`. The workflows are in the event | none |
 | `cloud.live_sections` `(factory, section)` | `version`, `event` bigint; `at` timestamptz | every event that changes what the section shows, see [How a change is seen](#how-a-change-is-seen) | none |
+
+Of `cloud.live_events` the key is there. `at`, `act`, `names` and the rows for the requests that are taken up come with the
+page that reads them. sto_53e32693, and sto_0d9bcf1a in its place, need not do again what a question reads. An item with an ID of more than 1000 bytes
+has no row there, because no index takes it.
 
 Three things came out of the measurement, and not out of the request:
 
@@ -428,7 +432,7 @@ server and without one:
 - with a server also `joined.json`, what the server said last, such as the other machines. `satelle serve` brings new
   events into `ledger.db`.
 
-No command reads live rows, and live rows do not come to a machine. So for sto_1f039227 the shared thing is the function
+`satelle query --server` has the server read live rows, and no other command does. Live rows do not come to a machine. So for sto_1f039227 the shared thing is the function
 that works out a section, and not the store. `state.db` keeps its bytes and its form, so `internal/whole` stays, with what
 the machines need of it.
 
@@ -438,6 +442,7 @@ the machines need of it.
 |---|---|
 | sto_b42a3b3a, which is done: the five tables that [the tables](#the-tables) names, writing them, filling them | the list of stories from live rows. All else from `cloud.states` and `cloud.state_*`, which the loop goes on writing |
 | sto_38b28b25, which is done: [the repair that a person starts](HOSTING.md#the-live-rows) | the same |
+| sto_3e1d610a, which is done: `cloud.live_events` with its key alone, and `named` in `cloud.live` | the answers to the questions of AI clients and machines from live rows, but for `actions` and for `messages` that name no item, as [Hosting](HOSTING.md#the-live-rows) lists them. The views of an AI client as before |
 | sto_63c8d65f | also Active, the menu and the numbers in the list of factories from live rows |
 | sto_53e32693 | every page and every answer to an AI client from live rows. The loop ends, and so does the making again |
 | sto_1de4097b | the same. The old tables are dropped |

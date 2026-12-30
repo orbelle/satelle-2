@@ -1,9 +1,7 @@
 package pages
 
 import (
-	"cmp"
 	"context"
-	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -149,14 +147,14 @@ func (p page) lives() page {
 
 func (p page) waitsForLive() bool {
 	l, ok := p.Content.(*list)
-	return ok && (l.live == nil || l.live.lagsLive() != "")
+	return ok && (l.live == nil || l.live.live.Lags() != "")
 }
 
 func (l *list) lags() string {
 	if l.live == nil {
 		return ""
 	}
-	return l.live.lagsLive()
+	return l.live.live.Lags()
 }
 
 func (l *list) entries(p page, views []folder) (open []store.LiveEntry, failed map[string]bool) {
@@ -217,26 +215,4 @@ func (l *list) shown(k *kept, views []folder, hits []store.LiveHit) (all []hit) 
 		}
 	}
 	return all
-}
-
-func (k *kept) lagsLive() string {
-	switch o := k.live; {
-	case o.Behind() && o.Stopped == o.Sequence+1:
-		return fmt.Sprintf("This list is behind: event %d cannot be worked in, and nothing after it is shown. %s", o.Stopped, o.Fault)
-	case o.Behind():
-		return fmt.Sprintf("This list is behind: the events from %d on are still being read.", o.Sequence+1)
-	case len(o.Broken) != 0 || o.Stopped != 0:
-		first, about, why := o.Stopped, "", o.Fault
-		for _, it := range o.Broken {
-			if first == 0 || it.Stopped < first {
-				first, about, why = it.Stopped, fmt.Sprintf(" %q is shown as it was before.", cmp.Or(it.Title, it.ID)), it.Fault
-			}
-		}
-		more := ""
-		if n := len(o.Broken); n > 1 {
-			more = fmt.Sprintf(" %d stories are behind.", n)
-		}
-		return fmt.Sprintf("This list is behind since event %d, which cannot be worked in.%s%s %s", first, about, more, why)
-	}
-	return ""
 }

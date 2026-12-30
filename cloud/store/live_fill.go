@@ -98,7 +98,7 @@ func putsPart(factory int64, p FillPart) *pgx.Batch {
 	if !p.Last {
 		p.LiveHead = engine.LiveHead{Sequence: p.Sequence, State: json.RawMessage("{}")}
 	}
-	b.QueuedQueries = append(b.QueuedQueries, putsChange(factory, p.LiveChange, "", func(engine.LiveItem) string { return "" }, false).QueuedQueries...)
+	b.QueuedQueries = append(b.QueuedQueries, putsChange(factory, p.LiveChange, nil, "", func(engine.LiveItem) string { return "" }, false).QueuedQueries...)
 	return b
 }
 
@@ -138,6 +138,11 @@ func (s *Server) Fill(ctx context.Context, factory int64, form string, part func
 	}
 	for more := true; more; rest() {
 		if more, err = t.catchesUp(ctx); err != nil {
+			return err
+		}
+	}
+	for more := true; more; rest() {
+		if more, err = s.names(ctx, factory); err != nil {
 			return err
 		}
 	}
