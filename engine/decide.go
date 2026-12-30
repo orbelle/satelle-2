@@ -251,7 +251,7 @@ func (v view) next() []Action {
 		return v.end(CauseOver, v.mixed())
 	case it.Process:
 		return v.wait("%s", forManage)
-	case it.Paused != nil:
+	case v.rests():
 		return v.paused()
 	case it.Call != nil:
 		return v.called()
@@ -389,6 +389,10 @@ func (v view) called() []Action {
 	return []Action{a}
 }
 
+func (v view) rests() bool {
+	return v.it.Paused != nil && (v.it.Request == nil || !v.it.Paused.Leaving)
+}
+
 func (v view) paused() []Action {
 	p := v.it.Paused
 	if other := v.state.Items[p.After]; other != nil && other.Ended {
@@ -408,7 +412,11 @@ func (v view) onHold() string {
 	} else if !p.Until.IsZero() {
 		until = p.Until.UTC().Format(time.RFC3339)
 	}
-	return fmt.Sprintf("on hold until %s: %s", until, p.Reason)
+	says := fmt.Sprintf("on hold until %s: %s", until, p.Reason)
+	if v.it.Declined != "" {
+		says += "; its last move was declined: " + v.it.Declined
+	}
+	return says
 }
 
 func (v view) patience(gate string, part int, asked bool) (left time.Duration, limit Duration, set bool) {

@@ -260,7 +260,7 @@ func TestOnlyAPersonWhoMayAnswerUnsticksAnItemAndARefusalNamesTheCommands(t *tes
 	}
 	for _, described := range []bool{true, false} {
 		w := newWorld(t, parking())
-		w.parks("sto_1", "sto_2")
+		w.parks("sto_1", "sto_2", "sto_3")
 		w.applies(withoutAdmin(func(set *Set) {
 			if !described {
 				set.Roles = nil
@@ -277,7 +277,12 @@ func TestOnlyAPersonWhoMayAnswerUnsticksAnItemAndARefusalNamesTheCommands(t *tes
 		}
 		w.refused(w.book.Move("sto_1", "ready", "", "go on", by), "is for admin, and "+by.Name+" is not one; no route from process is open to anybody, so a person with the right answer can use "+ends+", or "+takes)
 		w.must(w.book.Pause("sto_1", "", time.Time{}, "not now", w.person("bo")))
-		refuses(w, by, "take it off first", ends, takes)
+		for _, err := range []error{w.book.Move("sto_1", "ready", "", "go on", by), w.book.Adopt("sto_1", "intake", "go on", by)} {
+			w.refused(err, "take it off first; no route from process is open to anybody, so a person with the right answer can use "+ends+", or "+takes)
+		}
+		w.must(w.book.Pause("sto_3", "", time.Time{}, "not now", w.person("bo")))
+		w.must(w.book.Move("sto_3", "dropped", "", "no", by))
+		w.at("sto_3", "dropped")
 		w.must(w.book.Unpause("sto_1", "", w.person("bo")))
 		w.must(w.book.Move("sto_1", "closed", "", "no", by))
 		refuses(w, by, "is already being judged")

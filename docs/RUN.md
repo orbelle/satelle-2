@@ -985,9 +985,14 @@ satelle unhold sto_1
   Without either it waits until it is taken off. `unhold` ends any hold.
 - A hold is made and taken off at a terminal. On the web you
   [write to the orchestrator](#tell-the-orchestrator-what-you-want-of-a-story).
-- The time on hold does not use up the limit of a step. Nobody moves a story on
-  hold: take it off first. Only the answer of a look at a waiting story ends the
-  hold and moves it, see
+- The time on hold does not use up the limit of a step.
+- A story on hold can be moved to an end, by whoever a route of its workflow lets do it, as with
+  `satelle move sto_1 cancelled "it is not needed"`, and to no other step: for that, take it off first. The gates of the
+  route judge the move while the story is on hold. Nothing else of it starts, and its hold does not end by itself
+  meanwhile. When a gate says no, the story is on hold as before, and `satelle status` says why the move was declined.
+- A move that was asked for before the hold rests until the story is taken off. A new move to an end replaces it.
+- A request that waits for the end of an [exception](#open-an-exception-for-an-outage) is not moved to an end either.
+- The answer of a look at a waiting story ends the hold and moves the story too, see
   [Waiting stories are looked at again](SUBSTRATE.md#waiting-stories-are-looked-at-again).
 - `satelle status`, the filter On hold of the page Stories and the AI clients say what
   each one waits for and since when; the screen has their number. Stopped in
@@ -997,7 +1002,9 @@ satelle unhold sto_1
   its stories are, see [SUBSTRATE.md](SUBSTRATE.md).
 
 Update every machine of the factory and its server before the first hold. An
-earlier program refuses a ledger with a record that it does not know.
+earlier program refuses a ledger with a record that it does not know. Update them all again before
+the first move of a story on hold to an end: an earlier prime does not judge that move, and leaves it until the story is
+taken off hold.
 
 ## Change how much runs
 
@@ -2288,8 +2295,8 @@ For both ways:
 - Each answer closes the action, and the step runs again with the action, the answer and the note, unless it is taken
   back before. `back` does so too: the step answers the question, with a new action if it still needs one.
 - An answer that names a move makes it in place of running the step again, as `satelle move` would, in the name of who
-  gave it. `satelle status` and `satelle reply` say where it moves the item. When the move cannot be made, as while the
-  item is on hold, the answer is refused and the action stays open. When a gate of the route says no, or new words for
+  gave it. `satelle status` and `satelle reply` say where it moves the item. When the move cannot be made, as when the
+  item is on hold and the move leads to no end, the answer is refused and the action stays open. When a gate of the route says no, or new words for
   the item end the wish to move, the action opens again with its number. After a no it says why the move was declined.
 - An answer that moved the item, or asked for a move, is taken back only on the web, until a machine has it.
 - An answer without a move at a parked step moves nothing: the item stays there until it is moved.
@@ -3286,7 +3293,7 @@ satelle exception end "Set the memory of the shop to 1 GB"
   by it.
 - `exception begin` raises a request to bring the repository into line, by the workflow for requests. When no request can
   be raised, no exception is opened. The request waits until the exception has ended. Until then it is not taken off hold
-  and its words are not changed. Its text then names each command that ran, and what was changed.
+  or moved to an end, and its words are not changed. Its text then names each command that ran, and what was changed.
 - An exception ends by itself when its time is over. The next owned command is refused, and the request goes on. The
   orchestrator is shown that nobody has said what was changed, until `satelle exception end` says it. Those words are then
   added to the request.
