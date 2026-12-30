@@ -2595,6 +2595,7 @@ kept. These variables are set, and those that do not apply are empty or missing:
 | `SATELLE_WORKFLOW` | Its workflow. |
 | `SATELLE_VERSION` | The version of the workflows it is on. |
 | `SATELLE_STEP` | The step it is at. |
+| `TMPDIR` | An empty folder for the temporary files of this run alone. Only the user that Satelle runs as can read it. See "The temporary folder of a run". |
 | `SATELLE_GATE` | The gate, when the script is one of a gate. |
 | `SATELLE_ATTEMPT` | The number of the attempt. |
 | `SATELLE_REVISION` | The revision that is judged or worked on: a commit, or the hash of the files. |
@@ -2649,6 +2650,24 @@ minute, and once the secret has been read the machine gets such work again: nobo
 `satelle status` names the machine and the secret. The same holds at a look for the answer of a gate with `ask`: the
 gate stays open, and the question is not asked again. A step or gate that names a secret which its repository may not
 use does not wait: it goes to `stuck`.
+
+**The temporary folder of a run.** Each script of a step or a gate, and each agent, has a folder of its own in `TMPDIR`.
+Satelle makes it in the first of these places that it can use:
+
+1. the temporary folder of `satelle serve`: its own `TMPDIR`, or `/tmp`
+2. `/var/tmp`
+3. `satelle` in the cache folder of the user, as `~/.cache/satelle`
+4. `/tmp`
+
+A place on a disk comes before one in memory. A place in a checkout of a repository is passed over, and so is one whose
+path is too long for a Unix socket with a name of 30 letters. When every place is in memory the run starts all the same,
+and `satelle doctor` says so.
+
+Satelle removes the folder with all that is in it when the run has ended: passed, failed or out of time. What a killed
+`satelle serve` left is removed when it starts again, and a run that goes on under a new program keeps its folder. When
+a folder cannot be removed, the log of `satelle serve` names it with the reason, no verdict changes, and the next start
+tries again. So put nothing there that has to last. A script that sets `TMPDIR` itself goes on as before, and clears up
+what it makes there. A program that writes to `/tmp` by that name is not reached by this.
 
 **From whom a secret is kept.** On Linux, where
 [the machine allows it](MACHINES.md#what-keeps-a-secret-from-an-agent), the environment and the memory of a process that
