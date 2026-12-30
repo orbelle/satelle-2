@@ -30,7 +30,7 @@ const tied = `docker-entrypoint.sh "$@" & cat >/dev/null`
 
 const DataMount = "/var/lib/postgresql/data:size=1g"
 
-var Settings = []string{"-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off", "-c", "max_connections=400"}
+var Settings = []string{"-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off", "-c", "max_wal_size=128MB", "-c", "max_connections=1000"}
 
 var (
 	given     = strings.TrimSpace(os.Getenv(Env))

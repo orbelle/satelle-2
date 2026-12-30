@@ -76,6 +76,8 @@ boss = ["admin"]`, "satelle.toml", `["owner", "editor"]`, `["user"]`, "machines.
 		{"answer", []string{"reply", action, "done", "7"}},
 		{"answer", []string{"claude", "install", "automode"}},
 		{"answer", []string{"setting", "max_stories=2", "why"}},
+		{"answer", []string{"exception", "begin", "child", "--for", "1h", "the press is down"}},
+		{"answer", []string{"exception", "end", "all of it"}},
 		{"manage", []string{"apply"}},
 	} {
 		w.refused("this needs the right "+c.right, c.args...)
@@ -176,7 +178,7 @@ boss = ["admin"]`, "satelle.toml", fmt.Sprintf("%q = [\"owner\", \"editor\"]\n",
 	w.grow(func(g *grown, b *engine.Book) {
 		one := func(id string, by engine.Actor) {
 			g.must(b.Create(id, engine.Created{Title: id, Text: "a text", Repository: "child"}, by))
-			_, err := b.Tag([]string{id}, []string{"red"}, nil, engine.Client("claude", ""))
+			_, err := b.Tag([]string{id}, []string{"red"}, nil, "", engine.Client("claude", ""))
 			g.must(err)
 		}
 		one("sto_own", g.by)
@@ -211,11 +213,16 @@ boss = ["admin"]`, "satelle.toml", fmt.Sprintf("%q = [\"owner\", \"editor\"]\n",
 		}
 	}
 	all := []any{"", trouble, "sto_own", "sto_for", "sto_other"}
+	w.refused("needs the right see", "query", "--server", question(`"stories":{}`))
 	sees("a user", person, "sto_own", "sto_for")
 	sees("an agent session", append(slices.Clone(person), "CLAUDECODE=1"), all...)
 	sees("a script of a step", append(slices.Clone(person), "SATELLE_ITEM=sto_other"), all...)
 	member(staff.Changed, "admin")
 	sees("an admin", person, all...)
+	w.refused("has not joined a server", "query", "--server", question(`"stories":{}`))
+	for _, more := range [][]string{{"--follow"}, {"--wait", "1s"}} {
+		w.refused("satelle COMMAND", append(append([]string{"query", "--server"}, more...), question(`"stories":{}`))...)
+	}
 	member(staff.Left, "")
 	sees("somebody who left", person)
 }

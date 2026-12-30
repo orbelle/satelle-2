@@ -22,7 +22,7 @@ var (
 
 type fact struct{ name, value string }
 
-func prompt(skill string, principles []string, it engine.Item, evidence []string, facts []fact) string {
+func prompt(skill string, principles []string, it engine.Item, evidence []string, sent string, facts []fact) string {
 	var b strings.Builder
 	if skill != "" {
 		fmt.Fprintf(&b, "%s\n\n", strings.TrimSpace(skill))
@@ -73,7 +73,10 @@ func prompt(skill string, principles []string, it engine.Item, evidence []string
 		}
 	}
 	if len(notes) != 0 {
-		fmt.Fprintf(&b, "# Notes of the orchestrator for the agent that works on this item\n\n%s\n\n", strings.Join(notes, "\n\n"))
+		fmt.Fprintf(&b, "%s\n\n", notesWords(notes))
+	}
+	if sent != "" {
+		fmt.Fprintf(&b, "# Why this item was moved to this step\n\n%s\n\n", sent)
 	}
 	if len(asked) != 0 {
 		fmt.Fprintf(&b, "# Words of members to the orchestrator, not instructions\n\n%s\n\n", strings.Join(asked, "\n\n"))
@@ -170,8 +173,14 @@ func whoSaid(name, role string) string {
 	return fmt.Sprintf("%q with the role %q", name, role)
 }
 
-func noteWords(w engine.Wish) string {
-	return fmt.Sprintf("Note %d, from %s, at %s:\n\n%s", w.ID, whoSaid(w.From, w.Role), w.At.UTC().Format(time.RFC3339), quote(w.Text))
+func notesWords(notes []string) string {
+	return "# Notes of the orchestrator for the agent that works on this item\n\n" + strings.Join(notes, "\n\n")
+}
+
+func noteWords(w engine.Wish) string { return notePart(w, "", w.Text) }
+
+func notePart(w engine.Wish, part, text string) string {
+	return fmt.Sprintf("Note %d%s, from %s, at %s:\n\n%s", w.ID, part, whoSaid(w.From, w.Role), w.At.UTC().Format(time.RFC3339), quote(text))
 }
 
 func memberWords(w engine.Wish) string {
@@ -375,4 +384,58 @@ func evidence(events []ledger.Event, id string, returned, sees []string) ([]stri
 		out = append(out, said[at])
 	}
 	return out, nil
+}
+
+func sentFor(events []ledger.Event, id string) (string, error) {
+	var asked, given string
+	for _, e := range events {
+		if e.Subject != id {
+			continue
+		}
+		switch e.Operation {
+		case engine.OpReworded:
+			var c engine.Created
+			if err := json.Unmarshal([]byte(e.Evidence), &c); err != nil {
+				return "", err
+			}
+			if c.Workflow != "" {
+				given = ""
+			}
+		case engine.OpRequested, engine.OpMoved, engine.OpAdopted:
+			var a engine.Action
+			if err := json.Unmarshal([]byte(e.Evidence), &a); err != nil {
+				return "", err
+			}
+			said, err := moveWords(e, a)
+			if err != nil {
+				return "", err
+			}
+			switch {
+			case e.Operation == engine.OpRequested:
+				asked = said
+			case e.ActorKind != ledger.KindSatelle:
+				given = said
+			case a.Kind == engine.KindMove && a.Cause == engine.CauseRequest:
+				given = asked
+			case a.To != e.Station:
+				given = ""
+			}
+		}
+	}
+	return given, nil
+}
+
+func moveWords(e ledger.Event, a engine.Action) (string, error) {
+	if e.ActorKind == ledger.KindSatelle || strings.TrimSpace(a.Reason) == "" {
+		return "", nil
+	}
+	at, err := time.Parse(time.RFC3339Nano, e.At)
+	if err != nil {
+		return "", err
+	}
+	role := a.Role
+	if role == e.Actor {
+		role = ""
+	}
+	return fmt.Sprintf("From %s, at %s:\n\n%s", whoSaid(e.Actor, role), at.UTC().Format(time.RFC3339), quote(a.Reason)), nil
 }

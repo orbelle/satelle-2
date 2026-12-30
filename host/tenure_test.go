@@ -1,6 +1,9 @@
 package host
 
 import (
+	"bytes"
+	"encoding/json"
+	"io"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -152,5 +155,57 @@ func TestAMachineThatCannotTakeOverDoesNotKeepTheLeadByRenewing(t *testing.T) {
 				t.Errorf("the other machine leads under number %d after %d", now, term)
 			}
 		})
+	}
+}
+
+func TestWhatThePrimeSaidLastStandsWhenItKeepsTheLead(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	a, b := s.lacking()
+	var said, renewed atomic.Bool
+	renewing, late := make(chan struct{}), make(chan struct{})
+	asked := func(r *http.Request) {
+		if r.URL.Path != cloud.PrimePath {
+			return
+		}
+		data, _ := io.ReadAll(r.Body)
+		r.Body = io.NopCloser(bytes.NewReader(data))
+		var beat cloud.Beat
+		if json.Unmarshal(data, &beat) != nil {
+			return
+		}
+		var goesOn chan struct{}
+		switch {
+		case beat.Term != 0 && said.CompareAndSwap(false, true):
+			a.role.mu.Lock()
+			a.role.until = time.Now().Add(cloud.LeaseLife / 2)
+			a.role.mu.Unlock()
+			goesOn = renewing
+		case beat.Term == 0 && said.Load() && renewed.CompareAndSwap(false, true):
+			close(renewing)
+			goesOn = late
+		case beat.Term == 0:
+			return
+		}
+		select {
+		case <-goesOn:
+		case <-r.Context().Done():
+		}
+	}
+	a.asked.Store(&asked)
+	a.serve()
+	listed := func() bool {
+		_, _, lines := b.listedAs("sto_1")
+		return len(lines["orchestrator"]) == 1
+	}
+	a.until("the other machine lists what the prime lacks", listed)
+	close(late)
+	a.tenure.calls.Lock()
+	a.tenure.calls.Unlock()
+	if !renewed.Load() {
+		t.Fatal("the prime did not renew its lead by itself")
+	}
+	if !listed() {
+		t.Error("a renewal of the lead took back what the prime had said")
 	}
 }

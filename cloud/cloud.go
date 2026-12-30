@@ -42,6 +42,7 @@ const (
 	FactoriesPath = "/v1/factories"
 	HeadPath      = "/v1/head"
 	EventsPath    = "/v1/events"
+	QueryPath     = "/v1/query"
 	HostsPath     = "/v1/hosts"
 	PrimePath     = "/v1/prime"
 	NoticesPath   = "/v1/notices"
@@ -65,7 +66,10 @@ const (
 	GitHubConnectedPath = "/github/connected"
 	GitHubHookPath      = "/hooks/github"
 
-	signedFor = "satelle login --key\n"
+	signedFor      = "satelle login --key\n"
+	checkSignedFor = "satelle check\n"
+
+	CheckMark = "check."
 
 	LeaseLife = 20 * time.Second
 
@@ -566,6 +570,14 @@ func (h Host) Type() string {
 	return offer.Type
 }
 
+func (h Host) Tags() []string {
+	var offer struct{ Tags []string }
+	if json.Unmarshal(h.Offer, &offer) != nil {
+		return nil
+	}
+	return offer.Tags
+}
+
 func (h Host) MaxStories() int {
 	var offer struct {
 		MaxStories int `json:"max_stories"`
@@ -871,6 +883,7 @@ type Act struct {
 	Proposed string `json:"proposed,omitempty"`
 	Maker    string `json:"maker,omitempty"`
 	Service  bool   `json:"service,omitempty"`
+	Reader   bool   `json:"reader,omitempty"`
 
 	BackAt time.Time `json:"back_at,omitzero"`
 
@@ -1152,6 +1165,7 @@ type Beat struct {
 	Letters bool `json:"letters,omitempty"`
 
 	Services bool `json:"services,omitempty"`
+	Readers  bool `json:"readers,omitempty"`
 	Duties   bool `json:"duties,omitempty"`
 	Slack    bool `json:"slack,omitempty"`
 	GitHub   bool `json:"github,omitempty"`
@@ -1291,6 +1305,7 @@ type Person struct {
 	Stays   string
 	Roles   []string
 	Service bool
+	Reader  bool
 }
 
 type Invitation struct {
@@ -1468,6 +1483,8 @@ type Signed struct {
 }
 
 func (s Signed) Message() []byte { return []byte(signedFor + s.Statement) }
+
+func CheckMessage(statement string) []byte { return []byte(checkSignedFor + statement) }
 
 func Fingerprint(public []byte) string {
 	sum := sha256.Sum256(public)

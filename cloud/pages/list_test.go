@@ -13,6 +13,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/internal/browsertest"
 )
 
 const listed = "/f/fac_1/stories"
@@ -95,7 +96,7 @@ func TestAStoryIsOneRowWithItsChipsAC1(t *testing.T) {
 		t.Fatalf("AC1: the rows are %v", got)
 	}
 	row := w.rowOf(body, "sto_1")
-	if got := texts(chipped.FindAllStringSubmatch(row, -1)); len(got) != 0 {
+	if got := texts(chipped.FindAllStringSubmatch(row, -1)); !slices.Equal(got, []string{"priority:high", "tag:long"}) {
 		t.Errorf("AC1: the closed row has the chips %q", got)
 	}
 	began := ""
@@ -119,7 +120,7 @@ func TestAStoryIsOneRowWithItsChipsAC1(t *testing.T) {
 	w.finish(work, engine.Passed, "", machine)
 	critic := w.next("sto_1")
 	w.must(w.book.Do(critic, machine, "host 7"))
-	if row, view := words(w.row("", "sto_1")), words(w.unfolded("", "sto_1")); !strings.Contains(row, "grumbler @ m7 Ode to rain") || !strings.Contains(view, "Machine attic, since") {
+	if row, view := words(w.row("", "sto_1")), words(w.unfolded("", "sto_1")); !strings.Contains(row, "Ode to rain inking ● grumbler @ m7 for ") || !strings.Contains(view, "Machine attic, since") {
 		t.Errorf("AC1: the name of the host is not in the row %s, or not in the view %s", row, view)
 	}
 	tag := w.get(listed).Header().Get("ETag")
@@ -129,7 +130,7 @@ func TestAStoryIsOneRowWithItsChipsAC1(t *testing.T) {
 	}
 	w.finish(critic, engine.Passed, "", machine)
 	w.start("sto_1")
-	if row := w.row("", "sto_1"); !strings.Contains(words(row), "operator Ode to rain: patron is asked to pass it") {
+	if row := w.row("", "sto_1"); !strings.Contains(words(row), "Ode to rain: patron is asked to pass it inking operator for ") {
 		t.Errorf("AC1: with a person to answer the row says %s", words(row))
 	}
 }
@@ -408,7 +409,7 @@ func TestAnOpenedRowKeepsItsPageAC3(t *testing.T) {
 		t.Errorf("AC3: the opened row shows %s", detail)
 	}
 	b, page := w.browse(listed + query + "&page=2")
-	list := b.Click(b.Click(page, "tsk_100"), "←")
+	list := b.Click(b.Open(browsertest.Origin(page.URL)+w.itemOf(page.URL.RequestURI(), "tsk_100")), "←")
 	if got := ids(list.Body); !slices.Equal(got, []string{"tsk_100", "tsk_101"}) {
 		t.Fatalf("AC3: the page of the opened row holds %v", got)
 	}
@@ -579,6 +580,11 @@ func TestAFullPageStaysUnderItsLimitAC6(t *testing.T) {
 		if !strings.Contains(body, "shown in short") {
 			t.Error("AC6: the page does not say that it is shown in short")
 		}
+		for key, row := range rowsOf(body) {
+			if under := strings.Split(inPlaces(row), " | ")[2]; !strings.HasPrefix(under, "idea backlog for AGE tag-0:<") || !strings.HasSuffix(under, "…") {
+				t.Errorf("under the title %s says %q", key, under)
+			}
+		}
 	}
 }
 
@@ -603,7 +609,7 @@ func TestWhatWasShownIsAnsweredAnewWhenItChangesAC6(t *testing.T) {
 		tags[page] = w.get(page).Header().Get("ETag")
 		w.hides(page, "Untouched haiku epic", "workflow :essay epic :rain")
 	}
-	_, err := w.book.Tag([]string{"sto_5"}, []string{"epic:rain"}, nil, engine.Client("ann", "ann"))
+	_, err := w.book.Tag([]string{"sto_5"}, []string{"epic:rain"}, nil, "", engine.Client("ann", "ann"))
 	w.must(err)
 	for _, page := range pages {
 		rec := w.get(page, "If-None-Match", tags[page])
@@ -808,7 +814,7 @@ func TestTheSearchFindsARowByWhatItsOpenedPartSaysAndNamesThePart(t *testing.T) 
 			t.Fatalf("the search for %q finds %q, and not %s", asked, got, id)
 		}
 		row := rowsOf(body)["s-"+id]
-		if found := words(between(row, `<small class="found">`, "</small>")); found != strings.TrimSuffix("found in: "+part, "found in: ") {
+		if found := words(between(row, `<span class="found">`, "</span>")); found != strings.TrimSuffix("found in: "+part, "found in: ") {
 			t.Errorf("the search for %q says %q, and not that it is in %q", asked, found, part)
 		}
 		if part == "" {
@@ -837,7 +843,7 @@ func TestTheSearchFindsARowByWhatItsOpenedPartSaysAndNamesThePart(t *testing.T) 
 		w.must(w.book.Pause(id, "", time.Time{}, "the mill has burnt down", keeper))
 	}
 	body := w.page(listed + "?q=burnt")
-	if n := strings.Count(body, ">found in: Why it waits</small>"); !strings.Contains(body, "it is shown in short") || n != 100 {
+	if n := strings.Count(body, ">found in: Why it waits</span>"); !strings.Contains(body, "it is shown in short") || n != 100 {
 		t.Errorf("in a list that is shown in short %d of 100 rows name the part: %d bytes", n, len(body))
 	}
 }

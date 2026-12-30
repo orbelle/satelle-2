@@ -6,6 +6,8 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
@@ -42,6 +44,10 @@ func Keep(args []string) int {
 	cmd := exec.Command("/bin/sh", append([]string{"-c", `exec "$@"`, "sh"}, args[1:]...)...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if strings.HasPrefix(filepath.Base(args[0]), ofAgent+"-") {
+		runtime.LockOSThread()
+		Apart()
+	}
 	if err = cmd.Start(); err != nil {
 		fmt.Fprintln(os.Stderr, "it cannot be started:", err)
 		return unkept

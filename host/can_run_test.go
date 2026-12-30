@@ -24,7 +24,9 @@ func workOf(id, workflow string) map[string]engine.Action {
 	step := engine.Action{Item: id, Workflow: workflow, Step: "first", Kind: engine.KindCommand}
 	gate, check := step, step
 	gate.Gate, check.Gate, check.Kind = "seen", "asked", engine.KindCheck
-	return map[string]engine.Action{"a step": step, "a gate": gate, "a look for an answer": check}
+	lightStep, lightGate := step, gate
+	lightStep.NoPlace, lightGate.NoPlace = true, true
+	return map[string]engine.Action{"a step": step, "a gate": gate, "a look for an answer": check, "a step without a place": lightStep, "a gate without a place": lightGate}
 }
 
 func TestAMachineGetsTheWorkOfTheWorkflowsOfItsRoles(t *testing.T) {
@@ -94,6 +96,44 @@ func TestAMachineGetsTheWorkOfTheWorkflowsOfItsRoles(t *testing.T) {
 	w.goes("a step in a factory without a table", workOf("sto_1", "small")["a step"], "host 2", "")
 	w.joinedBy(map[string]offer{"box": {Items: 90, CanRun: []string{"smth"}}})
 	w.goes("a step beside a machine that names a role in a factory without a table", workOf("sto_1", "small")["a step"], "host 1", "")
+}
+
+const gatesOfSmall = "[gates.seen]\ncommand = \"small\"\n[gates.asked]\nask = \"small\"\nanswer = \"small\"\n" + onlyRule
+
+func TestAGateThatARoleListsGoesOnlyToAMachineWithThatRole(t *testing.T) {
+	t.Parallel()
+	w := newSmall(t)
+	lists := func(gates string) {
+		t.Helper()
+		w.put(map[string]string{"workflows/small.toml": strings.Replace(oneStep, "pass", "gates = [\"seen\", \"asked\"]\npass", 1),
+			"workflows/rules.toml": "[can_run.roles]\norchestrator = []\nworker = [\"small\"]\ntester = [" + gates + "]\n" + gatesOfSmall,
+			machinesFile:           "max_stories = 9\n[machines.nut]\ncan_run = [\"orchestrator\"]\n[machines.attic]\ncan_run = [\"worker\"]\n[machines.barn]\ncan_run = [\"tester\"]\n"})
+	}
+	lists("{ gate = \"seen\" }")
+	must(t, w.Book.Create("sto_1", engine.Created{Title: "one", Repository: "child"}, ann))
+	work := workOf("sto_1", "small")
+	free := offer{Items: 9}
+
+	w.joinedBy(map[string]offer{"attic": free, "barn": free})
+	w.goes("beside both the step", work["a step"], "host 2", "")
+	w.goes("beside both the gate that no role lists", work["a look for an answer"], "host 2", "")
+	w.goes("beside both the listed gate", work["a gate"], "host 3", "")
+	w.joinedBy(map[string]offer{"attic": free})
+	w.goes("beside a machine for the workflow the listed gate", work["a gate"], "", "m2: it can run worker, and gate seen is for tester")
+	w.joinedBy(map[string]offer{"barn": free})
+	w.goes("beside a machine for the gate that gate", work["a gate"], "host 2", "")
+	w.goes("beside a machine for the gate the step", work["a step"], "", "m2: it can run tester, and workflow small is for worker")
+	w.goes("beside a machine for the gate another gate", work["a look for an answer"], "", "m2: it can run tester, and workflow small is for worker")
+	w.joinedBy(map[string]offer{"box": free})
+	for what, a := range work {
+		w.goes("beside a machine without roles "+what, a, "host 2", "")
+	}
+
+	lists("{ gate = \"seen\" }, { gate = \"asked\" }")
+	w.joinedBy(map[string]offer{"attic": free})
+	w.goes("beside a machine for the workflow the look for an answer of a listed gate", work["a look for an answer"], "", "m2: it can run worker, and gate asked is for tester")
+	w.joinedBy(map[string]offer{"attic": free, "barn": free})
+	w.goes("beside both the look for an answer of a listed gate", work["a look for an answer"], "host 3", "")
 }
 
 func TestThePrimeDoesWhatOnlyItMayDoWhateverItsRolesAre(t *testing.T) {
@@ -172,6 +212,43 @@ func primeDoesItsOwn(t *testing.T, table, leaves string, roles map[string]string
 	}
 	for what, a := range ordinary {
 		w.goes(what+" beside another machine with nothing new", a, "host 2", "")
+	}
+}
+
+func TestAMachineWithoutWorkOfAnAgentIsGivenNone(t *testing.T) {
+	t.Parallel()
+	const none = "its roles have no work of an agent, so its agents are not checked"
+	w := newSmall(t)
+	w.put(someAgentWork("coder"))
+	must(t, w.Book.Create("sto_1", engine.Created{Title: "one", Repository: "child"}, ann))
+	source, err := w.source()
+	must(t, err)
+	agents, err := w.agentsAt(t.Context(), source)
+	must(t, err)
+	must(t, w.heard("coder", agents["coder"], engine.Report{Verdict: engine.Passed}))
+	work := workOf("sto_1", "small")
+	step, gate := work["a step"], work["a gate"]
+	step.Kind, step.Agent, gate.Kind, gate.Agent = engine.KindAgent, "coder", engine.KindCold, "coder"
+	only := step
+	only.Prime = true
+	ofAgents := map[string]engine.Action{"a step": step, "a gate": gate, "a step with prime": only}
+	tests := []string{"tester", "checker"}
+
+	w.begun.CanRun = tests
+	w.holdsAll(repositoryOf("child"), agentOf("coder"))
+	for what, a := range ofAgents {
+		w.goes("alone "+what+" of an agent", a, "", nobody+none)
+	}
+	for what, a := range work {
+		w.goes("alone "+what+" of a command", a, w.me(), "")
+	}
+	w.joinedBy(map[string]offer{"attic": {Items: 9, CanRun: tests, Has: []string{agentOf("coder")}}})
+	for what, a := range ofAgents {
+		w.goes("beside another machine "+what+" of an agent", a, "", "m1: "+none)
+	}
+	for _, what := range []string{"a step", "a gate"} {
+		w.goes("on another machine "+what+" of an agent", ofAgents[what], "", nobody+"m1: "+none+"; m2: "+none)
+		w.goes("on another machine "+what+" of a command", work[what], "host 2", "")
 	}
 }
 

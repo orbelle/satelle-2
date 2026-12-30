@@ -1,7 +1,6 @@
 package pages
 
 import (
-	"cmp"
 	"fmt"
 	"net/url"
 	"slices"
@@ -83,11 +82,11 @@ func (k *kept) ranAt(name, id string) int {
 
 func scheduleKey(name string) string { return kindSchedule + "-" + name }
 
-func together(all []timetable) []cell {
-	state, times, next, due := cell{Text: none}, []string(nil), time.Time{}, false
-	if len(all) != 0 {
-		state = stateOf(all...)
+func (r *row) together(all []timetable) {
+	if len(all) == 0 {
+		return
 	}
+	times, next, due := []string(nil), time.Time{}, false
 	for _, t := range all {
 		if !slices.Contains(times, t.When) {
 			times = append(times, t.When)
@@ -99,15 +98,14 @@ func together(all []timetable) []cell {
 			}
 		}
 	}
-	state.Class, state.Label = "stood", "state"
-	at := cell{Class: "next", Label: "next", Text: none}
+	r.Under = append(r.Under, stateOf(all...))
+	r.under(strings.Join(times, "; "))
 	switch {
 	case due:
-		at.Text = "is due"
+		r.under("the next is due")
 	case !next.IsZero():
-		at.Text = utc(next)
+		r.under("the next at " + utc(next))
 	}
-	return []cell{state, {Class: "when", Label: "when", Text: cmp.Or(strings.Join(times, "; "), none)}, at}
 }
 
 func stateOf(all ...timetable) cell {
@@ -160,8 +158,7 @@ func (p page) planned(workflow string) (all []planned) {
 }
 
 func (p page) ranBefore(name string, turned url.Values) table {
-	t := p.table("The runs of "+name, "No run has ended.", "Task", "Began", "Ended", "Result", "Reason", "Machine")
-	t.Class = "runs"
+	t := p.table("The runs of "+name, "No run has ended.")
 	count, err := p.kept.stock.CountRuns(name)
 	p.kept.fails(err)
 	from, to, part := cutAt(count, some, turned, runsOf(name))
@@ -170,12 +167,15 @@ func (p page) ranBefore(name string, turned url.Values) table {
 	t.part = part
 	t.part.at = "#" + url.PathEscape(scheduleKey(name))
 	for _, it := range p.kept.items(ids...) {
-		r, on := p.row("s-"+it.ID, cloud.StoryAt(it.ID), it.ID), none
-		if r.Value = it.ID; it.Run.Machine != "" {
-			on = p.On(it.Run.Machine)
+		r := p.row(cell{ID: it.ID}, it.ID, cloud.StoryAt(it.ID), nameOf(it))
+		r.Key, r.Stands, r.Updated = "s-"+it.ID, []cell{{Text: it.Run.Result()}}, p.age(it.Run.Ended)
+		r.under("began " + utc(it.Run.Began))
+		if why := p.Short(it.Run.Reason); why != "" {
+			r.Under = append(r.Under, cell{Class: "reason", Text: why})
 		}
-		r.Cells = append(r.Cells, cell{Class: "began", Label: "began", Text: utc(it.Run.Began)}, cell{Class: "ended", Label: "ended", Text: utc(it.Run.Ended)},
-			cell{Class: "result", Label: "result", Text: it.Run.Result()}, cell{Class: "reason", Label: "reason", Text: cmp.Or(p.Short(it.Run.Reason), none)}, cell{Class: "machine", Label: "machine", Text: on})
+		if it.Run.Machine != "" {
+			r.under(p.On(it.Run.Machine))
+		}
 		t.Rows = append(t.Rows, r)
 	}
 	return t

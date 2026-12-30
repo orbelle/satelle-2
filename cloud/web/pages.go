@@ -38,6 +38,7 @@ type view struct {
 	Writes    string
 	Open      string
 	Copies    []cloud.Copy
+	Replays   []store.Replay
 
 	Layout assets.Layout
 }
@@ -53,6 +54,8 @@ func (view) Device() string { return devicePath }
 func (view) KeysPage() string { return keysPath }
 
 func (view) Logz() string { return cloud.LogzPath }
+
+func (view) ReplayPage() string { return replayPath }
 
 func (view) ClientsPage() string { return clientsPath }
 
@@ -82,6 +85,11 @@ var templates = assets.Page("page", `{{define "turn"}}{{if .Open}}<a href="?#{{.
 {{if eq .Page "fault"}}<h1>That did not work</h1>
 <p>{{.Text}}</p>
 <p><a href="{{.Layout.Home}}">Home</a>{{if not .Session}} <a href="{{.SignIn}}">Sign in</a>{{end}}</p>
+{{else if eq .Page "key"}}<h1>Sign in with the key of a reader</h1>
+<p>A reader sees the pages of one factory for an hour, and changes nothing.</p>
+<form class="filters" method="post" action="{{.ReaderSignIn}}">
+<label>Key <input name="key" type="password" autocomplete="off" autofocus required></label>
+<button type="submit">Sign in</button></form>
 {{else if eq .Page "device"}}<h1>Confirm what a machine asks</h1>
 <form class="filters" method="post" action="{{.Device}}"><input type="hidden" name="form" value="{{.Form}}">
 <label>The code that the machine shows <input name="user_code" autocomplete="off" autofocus required></label>
@@ -108,6 +116,7 @@ var templates = assets.Page("page", `{{define "turn"}}{{if .Open}}<a href="?#{{.
 {{else}}<p>You have no key. On a machine that is signed in, run <code>satelle key new NAME --to COMMAND</code>.</p>
 {{end}}{{if .Session.Owner}}<h2>The server</h2>
 <p><a href="{{.Logz}}">How the services do</a></p>
+<p><a href="{{.ReplayPage}}">Write live rows anew</a></p>
 {{end}}{{else if eq .Page "logz"}}<h1>How the services do</h1>
 <p>Each copy of a service says how it does at least every 15 seconds. The log keeps the newest lines of each. The full text of what is (left out) is in the logs of the provider.</p>
 {{range $copy := .Copies}}<section class="panel"><h2>{{.Name}} {{.ID}}</h2>
@@ -118,6 +127,13 @@ var templates = assets.Page("page", `{{define "turn"}}{{if .Open}}<a href="?#{{.
 {{end}}</pre>{{else}}<p class="empty">It has written no line.</p>{{end}}
 <details><summary>Figures</summary><pre class="text">{{.Figures}}</pre></details></section>
 {{else}}<p class="empty">No copy has said anything yet.</p>
+{{end}}{{else if eq .Page "replay"}}<h1>Write live rows anew</h1>
+<p>The list of stories is read from live rows. When a fault has made those of a factory wrong, they can be written anew from its ledger. The factory goes on meanwhile, and shows the rows as they were until the end. Load this page again to see how far it is.</p>
+{{if .Replays}}<section class="panel"><table class="grid-table stack">
+<thead><tr><th scope="col">Factory</th><th scope="col">Made by</th><th scope="col">Last written anew</th><th scope="col"></th></tr></thead>
+<tbody>{{range .Replays}}<tr id="factory-{{.Factory}}"><td>{{.Name}}</td><td data-label="Made by">{{.Maker}}</td><td data-label="Last written anew">{{if not .Began}}never{{else if .Runs}}runs since {{$.Time .Began}}, event {{.Reached}} of {{.Last}}{{else if .CutOff}}cut off after event {{.Reached}} of {{.Last}}. The rows are as they were before.{{else if .Fault}}failed at {{$.Time .Ended}} after event {{.Reached}}: {{.Fault}}. The rows are as they were before.{{else}}ended at {{$.Time .Ended}} with event {{.Reached}}{{end}}</td><td>{{if not .Filled}}Its rows have not been filled for the first time yet.{{else if not .Runs}}<form method="post" action="{{$.ReplayPage}}"><input type="hidden" name="form" value="{{$.Form}}"><button type="submit" name="factory" value="{{.Factory}}" aria-label="Write {{.Name}} of {{.Maker}} anew">Write anew</button></form>{{end}}</td></tr>
+{{end}}</tbody></table></section>
+{{else}}<p class="empty">There is no factory yet.</p>
 {{end}}{{else if eq .Page "clients"}}<h1>Connected AI clients</h1>
 <p>A connected AI client is a program, such as Claude on the web, that you let read by MCP what you may see.</p>
 {{if .Clients}}<p>These AI clients read what {{.Session.Principal}} may see. One changes a factory only where you let it. Ending one takes all its access away at once.</p>
@@ -193,6 +209,8 @@ func (w *web) layout(s *session, path string) assets.Layout {
 		l.Last = assets.Link{Href: signInPath, Label: "Sign in"}
 	} else {
 		l.Nav = append([]assets.Link{{Href: pages.Root, Label: "Factories"}}, l.Nav...)
+	}
+	if s != nil && !s.reader {
 		l.Account = &assets.Account{Name: s.Principal, Email: s.Email, Settings: settingsPath, Clients: clientsPath, SignOut: signOutPath, Form: s.form()}
 	}
 	for i, link := range l.Nav {
@@ -210,6 +228,7 @@ func (w *web) strict(out http.ResponseWriter) {
 func (w *web) show(out http.ResponseWriter, status int, v view) error {
 	named, target := v.Layout, v.Asking.origin()
 	v.Layout = w.layout(v.Session, "")
+	v.Layout.Refused = v.Page == "fault" && slices.Contains([]int{http.StatusForbidden, http.StatusNotFound, http.StatusGone}, status)
 	if v.Layout.Factory, v.Layout.Switch = named.Factory, named.Switch; named.Switch != nil {
 		target += "; connect-src 'self'"
 	}

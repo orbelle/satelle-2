@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -154,9 +155,10 @@ func fails(result string) string {
 	return "cat > /dev/null\necho '{\"type\":\"result\",\"is_error\":true,\"result\":\"'\"" + result + "\"'\"}'\nexit 1\n"
 }
 
-func TestAnAgentPassesWhereItsFallbackAnswers(t *testing.T) {
+func barePath(t *testing.T, agents ...string) {
+	t.Helper()
 	bin := t.TempDir()
-	for _, name := range []string{"claude", "agent.sh"} {
+	for _, name := range append(agents, "claude", "agent.sh") {
 		at, err := filepath.Abs(filepath.Join(stage, "bin", name))
 		must(t, err)
 		must(t, os.Symlink(at, filepath.Join(bin, name)))
@@ -167,6 +169,10 @@ func TestAnAgentPassesWhereItsFallbackAnswers(t *testing.T) {
 		must(t, os.Symlink(at, filepath.Join(bin, name)))
 	}
 	t.Setenv("PATH", bin)
+}
+
+func TestAnAgentPassesWhereItsFallbackAnswers(t *testing.T) {
+	barePath(t)
 	runsAs(t, "signed-out", fails("Not logged in"))
 	runsAs(t, "at-its-end", fails("You've hit your 5-hour limit"))
 	runsAs(t, "broken", fails("API Error: 500"))
@@ -233,6 +239,170 @@ func TestAnAgentPassesWhereItsFallbackAnswers(t *testing.T) {
 		if p := partOf(t, now, grokTool); now.State != cloud.CheckPassed || !p.Passed || !strings.Contains(p.Why, "agent coder: not installed; its fallback spare answers") || strings.Contains(p.Why, "tired") {
 			t.Errorf("the part of its program is %+v, and the check %+v", p, now)
 		}
+	})
+}
+
+const someAgent = "[can_run.roles]\norchestrator = []\ntester = [\"small\"]\nchecker = [{ gate = \"seen\" }]\nwriter = [\"written\"]\n[gates.seen]\ncommand = \"small\"\n" + onlyRule
+
+func someAgentWork(model string) map[string]string {
+	return map[string]string{"workflows/rules.toml": someAgent, "workflows/written.toml": strings.Replace(works, "\"small\"", "\"written\"", 1), "skills/do.md": "Do it.\n",
+		agentsFile: strings.Replace(coder, "model = \"coder\"", "model = \""+model+"\"", 1)}
+}
+
+func (w *trial) canRunByFile(roles ...string) {
+	w.t.Helper()
+	list, err := json.Marshal(roles)
+	must(w.t, err)
+	w.put(map[string]string{machinesFile: fmt.Sprintf("max_stories = 2\n[machines.%q]\ncan_run = %s\n", w.fullName(), list)})
+}
+
+func TestOnlyAMachineWithWorkOfAnAgentIsCheckedForAgents(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		file, start []string
+		calls       bool
+	}{
+		"a role of the file":                        {file: []string{"tester"}},
+		"a role from its start":                     {start: []string{"tester"}},
+		"a role with only a gate":                   {start: []string{"checker"}},
+		"no role":                                   {calls: true},
+		"one of two roles has a step of an agent":   {start: []string{"tester", "writer"}, calls: true},
+		"a role that is not in the table":           {start: []string{"smth"}, calls: true},
+		"a role of the file before that from start": {file: []string{"writer"}, start: []string{"tester"}, calls: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			asked := filepath.Join(t.TempDir(), "asked")
+			model, tried := "out-"+strings.ReplaceAll(name, " ", "-"), "tried-"+strings.ReplaceAll(name, " ", "-")
+			for _, as := range []string{model, tried} {
+				runsAs(t, as, "echo "+as+" >> "+asked+"\n"+fails("Not logged in"))
+			}
+			w := newSmall(t)
+			w.put(someAgentWork(model))
+			if c.file != nil {
+				w.canRunByFile(c.file...)
+			}
+			w.begun.CanRun = c.start
+			must(t, w.learn(t.Context()))
+			now := w.checkNow()
+			s, err := w.Status(t.Context())
+			must(t, err)
+			if c.calls {
+				if p := partOf(t, now, "agent coder"); now.State != cloud.CheckFailed || !strings.Contains(p.Why, "Not logged in") || len(s.Agents) != 1 {
+					t.Errorf("its check is %+v, and status shows the agents %+v", now, s.Agents)
+				}
+				return
+			}
+			passes := func(when string) {
+				t.Helper()
+				now := w.checkNow()
+				if now.State != cloud.CheckPassed || slices.ContainsFunc(now.Parts, func(p cloud.Part) bool { return strings.HasPrefix(p.Name, cloud.OfAgent) }) {
+					t.Errorf("%s its check is %+v", when, now)
+				}
+				if exists(asked) {
+					t.Errorf("%s these were asked:\n%s", when, read(t, filepath.Dir(asked), "asked"))
+				}
+			}
+			passes("at first")
+			w.round(time.Now())
+			passes("after a round of questions")
+			if s, err = w.Status(t.Context()); err != nil || len(s.Agents) != 0 {
+				t.Errorf("status shows the agents %+v: %v", s.Agents, err)
+			}
+			w.allows("first", "")
+			w.tried(w.beside(func() { w.edit(agentsFile, model, tried) }))
+			w.role.know([]cloud.Host{{ID: 1, This: true}, {ID: 2}})
+			must(t, w.learn(t.Context()))
+			passes("beside a trial with another agent")
+		})
+	}
+}
+
+func TestAMachineWithoutWorkOfAnAgentStillNeedsEveryOtherPart(t *testing.T) {
+	runsAs(t, "signed-out-of-all", fails("Not logged in"))
+	for name, c := range map[string]struct {
+		change    func(*testing.T, *trial)
+		part, why string
+	}{
+		"a tool": {func(_ *testing.T, w *trial) { w.put(map[string]string{toolsFile: listOf("quill", "1.2")}) }, "tool quill 1.2", "quill is not on the PATH"},
+		"a tool that is the program of an agent with a fallback": {func(t *testing.T, w *trial) {
+			barePath(t)
+			w.put(map[string]string{toolsFile: listOf("grok", "1.2"), agentsFile: strings.Replace(coder, "\"claude\"", "\"grok\"", 1) + "fallback = \"spare\"\n" + strings.Replace(coder, "agents.coder", "agents.spare", 1)})
+		}, "tool grok 1.2", "grok is not on the PATH"},
+		"a push":     {func(_ *testing.T, w *trial) { w.onlyReads(w.remote("")) }, remoteOf("child"), "the remote origin takes no push"},
+		"the script": {func(_ *testing.T, w *trial) { w.checksWith(noDatabase+"exit 1\n", "") }, "script fit", "no database here"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newSmall(t)
+			w.put(someAgentWork("signed-out-of-all"))
+			w.begun.CanRun = []string{"tester"}
+			c.change(t, w)
+			must(t, w.Book.Create("sto_1", engine.Created{Title: "one", Repository: "child"}, ann))
+			must(t, w.learn(t.Context()))
+			now := w.checkNow()
+			if lacks := now.Lacks(); now.State != cloud.CheckFailed || len(lacks) != 1 || lacks[0].Name != c.part || !strings.Contains(lacks[0].Why, c.why) {
+				t.Errorf("its check is %+v", now)
+			}
+			for what, a := range workOf("sto_1", "small") {
+				w.goes(what, a, "", nobody+"its machine check has not passed: "+c.part)
+			}
+		})
+	}
+}
+
+func TestAMachineWhoseRolesComeToNeedAnAgentWaitsForItsCheck(t *testing.T) {
+	t.Parallel()
+	runsAs(t, "signed-out-later", fails("Not logged in"))
+	for name, c := range map[string]struct {
+		workflow string
+		change   func(*trial)
+	}{
+		"the machine gets another role": {"written", func(w *trial) { w.canRunByFile("tester", "writer") }},
+		"its role lists another workflow": {"written", func(w *trial) {
+			w.put(map[string]string{"workflows/rules.toml": strings.Replace(someAgent, "[\"small\"]", "[\"small\", \"written\"]", 1)})
+		}},
+		"a step of its workflow has an agent": {"small", func(w *trial) { w.put(map[string]string{"workflows/small.toml": works}) }},
+	} {
+		for model, answers := range map[string]bool{"well": true, "signed-out-later": false} {
+			t.Run(name+", and the agent is "+model, func(t *testing.T) {
+				t.Parallel()
+				w := newSmall(t)
+				w.put(someAgentWork(model))
+				w.canRunByFile("tester")
+				must(t, w.Book.Create("sto_1", engine.Created{Title: "one", Repository: "child"}, ann))
+				must(t, w.learn(t.Context()))
+				if now := w.checkNow(); now.State != cloud.CheckPassed {
+					t.Fatalf("before the change its check is %+v", now)
+				}
+				a := engine.Action{Item: "sto_1", Workflow: c.workflow, Step: "first", Kind: engine.KindAgent, Agent: "coder", Writes: []string{"**"}}
+				c.change(w)
+				w.goes("before its agent was asked the work", a, "", "its machine check")
+				if n := w.keptOf("coder"); !n.Checked.IsZero() {
+					t.Fatalf("the agent was asked before the next look: %+v", n)
+				}
+				must(t, w.learn(t.Context()))
+				if w.keptOf("coder").Checked.IsZero() {
+					t.Error("the agent was not asked")
+				}
+				if answers {
+					w.goes("once its agent answered the work", a, w.me(), "")
+				} else {
+					w.goes("once its agent did not answer the work", a, "", "its machine check has not passed: agent coder")
+				}
+			})
+		}
+	}
+	t.Run("another machine whose last check is older than its role", func(t *testing.T) {
+		t.Parallel()
+		w := newSmall(t)
+		w.put(someAgentWork("well"))
+		w.put(map[string]string{machinesFile: "max_stories = 2\n[machines.nut]\ncan_run = [\"orchestrator\"]\n[machines.attic]\ncan_run = [\"writer\"]\n"})
+		must(t, w.Book.Create("sto_1", engine.Created{Title: "one", Repository: "child"}, ann))
+		a := engine.Action{Item: "sto_1", Workflow: "written", Step: "first", Kind: engine.KindAgent, Agent: "coder", Writes: []string{"**"}}
+		w.joinedBy(map[string]offer{"attic": {Items: 9}})
+		w.goes("before its agent was asked the work", a, "", "m2: it has not said that it has agent coder")
+		w.joinedBy(map[string]offer{"attic": {Items: 9, Has: []string{agentOf("coder")}}})
+		w.goes("once its agent answered the work", a, "host 2", "")
 	})
 }
 

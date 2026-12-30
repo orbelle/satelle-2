@@ -1,6 +1,7 @@
 package host
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,12 +11,14 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/internal/testutil"
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
@@ -45,12 +48,37 @@ func (m *member) cutOff() {
 	m.until("no request of it is under way, and it knows that the server is away", func() bool { return m.under.Load() == 0 && !m.at().Away.IsZero() })
 }
 
+func (s *site) cutsOffPrime(prime *member) {
+	s.t.Helper()
+	lasts := func() {
+		cloudtest.Exec(s.t, s.Owner, "UPDATE cloud.primes SET until = until + interval '1 hour'")
+	}
+	prime.cut.Store(true)
+	lasts()
+	prime.until("no request of the prime is under way", func() bool { return prime.under.Load() == 0 })
+	lasts()
+	prime.cutOff()
+}
+
+func (s *site) endsCutOff(prime *member, id string) {
+	s.t.Helper()
+	lasts := func(d time.Duration) {
+		prime.role.mu.Lock()
+		defer prime.role.mu.Unlock()
+		prime.role.until = prime.role.until.Add(d)
+	}
+	lasts(time.Hour)
+	prime.until("the prime that is cut off ends it", func() bool { return prime.ended(id) })
+	lasts(-time.Hour)
+}
+
 func (s *site) passes(d time.Duration, members ...*member) {
 	s.t.Helper()
 	by := fmt.Sprintf("interval '%d milliseconds'", d.Milliseconds())
-	cloudtest.Exec(s.t, s.Owner, "ALTER TABLE cloud.primes DISABLE TRIGGER one_prime", "UPDATE cloud.primes SET until = until - "+by,
+	cloudtest.Exec(s.t, s.Owner, "BEGIN", "SELECT pg_advisory_xact_lock(id) FROM cloud.factories",
+		"ALTER TABLE cloud.primes DISABLE TRIGGER one_prime", "UPDATE cloud.primes SET until = until - "+by,
 		"UPDATE cloud.hosts SET seen = seen - "+by+", serves = serves - "+by+", grace = grace - "+by, "UPDATE cloud.leases SET until = until - "+by,
-		"ALTER TABLE cloud.primes ENABLE TRIGGER one_prime")
+		"ALTER TABLE cloud.primes ENABLE TRIGGER one_prime", "COMMIT")
 	for _, m := range members {
 		must(s.t, m.setJoined(func(j *joined) *joined {
 			for _, at := range []*time.Time{&j.Away, &j.Unled, &j.Until} {
@@ -106,10 +134,75 @@ func (fl *fleet) works(on *member, id string) {
 	})
 }
 
+func (s *site) decides(m *member, change string) {
+	s.t.Helper()
+	cloudtest.Exec(s.t, s.Owner, "BEGIN; SELECT pg_advisory_xact_lock(id) FROM cloud.factories; "+fmt.Sprintf(change, m.role.this())+"; COMMIT")
+}
+
+func (m *member) leadsForAnHour() {
+	m.role.mu.Lock()
+	defer m.role.mu.Unlock()
+	m.role.until = time.Now().Add(time.Hour)
+}
+
 func (s *site) namesAnother(m *member) {
 	s.t.Helper()
-	cloudtest.Exec(s.t, s.Owner, "UPDATE cloud.primes SET until = clock_timestamp()")
+	s.decides(m, "ALTER TABLE cloud.primes DISABLE TRIGGER one_prime; UPDATE cloud.primes SET until = least(until, clock_timestamp()) WHERE host <> %d; ALTER TABLE cloud.primes ENABLE TRIGGER one_prime")
 	m.says("this machine is prime under number")
+}
+
+func TestTimePassesForNoMachineWhileTheLockOfTheFactoryIsHeld(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	s.pair()
+	var passing sync.WaitGroup
+	defer passing.Wait()
+	holder := cloudtest.Connect(t, s.Owner)
+	defer holder.Close(context.Background())
+	hosts := func() (rows string, seen []time.Time) {
+		t.Helper()
+		must(t, holder.QueryRow(t.Context(), "SELECT string_agg(h::text, ' ' ORDER BY h.host), array_agg(h.seen ORDER BY h.host) FROM (SELECT * FROM cloud.hosts FOR UPDATE NOWAIT) h").Scan(&rows, &seen))
+		return rows, seen
+	}
+	_, err := holder.Exec(t.Context(), "SELECT pg_advisory_lock(id) FROM cloud.factories WHERE name = 'trial'")
+	must(t, err)
+	before, seen := hosts()
+	var passed atomic.Bool
+	passing.Go(func() {
+		defer passed.Store(true)
+		s.passes(time.Minute)
+	})
+	waits := func() {
+		t.Helper()
+		testutil.Until(t, 10*time.Millisecond, "the time passes or waits for the holder", func() bool {
+			_, err := holder.Exec(t.Context(), "SELECT pg_stat_clear_snapshot()")
+			must(t, err)
+			var waits bool
+			must(t, holder.QueryRow(t.Context(), "SELECT EXISTS (SELECT FROM pg_stat_activity WHERE usename = current_user AND pg_backend_pid() = ANY(pg_blocking_pids(pid)))").Scan(&waits))
+			return waits || passed.Load()
+		}, nil)
+	}
+	waits()
+	_, err = holder.Exec(t.Context(), "BEGIN")
+	must(t, err)
+	if now, _ := hosts(); passed.Load() || now != before {
+		t.Errorf("the time passed while the lock was held: %s\nbefore: %s", now, before)
+	}
+	_, err = holder.Exec(t.Context(), "SELECT pg_advisory_unlock_all()")
+	must(t, err)
+	waits()
+	var free bool
+	must(t, holder.QueryRow(t.Context(), "SELECT pg_try_advisory_lock(id) FROM cloud.factories WHERE name = 'trial'").Scan(&free))
+	if free || passed.Load() {
+		t.Error("the rows of the machines are changed without the lock")
+	}
+	_, err = holder.Exec(t.Context(), "COMMIT")
+	must(t, err)
+	passing.Wait()
+	_, after := hosts()
+	if len(seen) != 2 || !slices.EqualFunc(seen, after, func(was, is time.Time) bool { return was.Add(-time.Minute).Equal(is) }) {
+		t.Errorf("the machines were seen at %v, and after a minute at %v", seen, after)
+	}
 }
 
 func TestAPrimeThatIsCutOffStopsAlsoWhenTheOnlyOtherMachineHasLeftTheList(t *testing.T) {
@@ -198,11 +291,16 @@ func TestThePrimeOfBeforeEndsItsOwnWorkWhenAnotherIsPrime(t *testing.T) {
 				a.raise("sto_3")
 			}
 			a.sentAll()
+			if c.unsent {
+				s.decides(b, "UPDATE cloud.hosts SET does = 'work' WHERE host = %d")
+			}
 			a.cutOff()
 			if c.unsent {
+				a.leadsForAnHour()
 				a.opens(id)
 				id = "sto_3"
 				a.until("it begins the next", func() bool { return exists(filepath.Join(fl.stage, id)) })
+				s.decides(b, "UPDATE cloud.hosts SET does = 'lead' WHERE host = %d")
 			}
 			if c.away == 0 {
 				s.namesAnother(b)
@@ -372,8 +470,9 @@ func TestStatusKnowsSinceWhenTheServerIsAwayAndHowManyEventsWait(t *testing.T) {
 	if now, err := a.Status(t.Context()); err != nil || now.Joined.Away != nil || now.Joined.Until == nil {
 		t.Fatalf("AC5: a server that answers: %+v %v", now.Joined, err)
 	}
-	began := time.Now()
+	began := a.role.heard()
 	a.cutOff()
+	a.leadsForAnHour()
 	a.raise("sto_1")
 	a.until("it works while its time runs", func() bool { return a.ended("sto_1") })
 	now, err := a.Status(t.Context())
@@ -631,6 +730,12 @@ func TestWorkGoesOnWhenTheLeadComesBackBecauseNoOtherTookIt(t *testing.T) {
 		b.until("the other does new work", func() bool { return exists(filepath.Join(fl.stage, "sto_2")) && b.runs("sto_2") == "host 2" })
 		a.until("both hold one ledger", func() bool { return slices.Equal(a.events0(), b.events0()) })
 		b.cutOff()
+		a.hears = func(said string) {
+			if strings.Contains(said, "this machine is prime under number") {
+				a.pending.mu.Lock()
+				time.AfterFunc(3*time.Second, a.pending.mu.Unlock)
+			}
+		}
 		s.silent(2*time.Minute, 2)
 		s.namesAnother(a)
 		a.until("it is prime again", func() bool { return strings.Count(a.said.String(), "this machine is prime under number") == 2 })
@@ -641,6 +746,10 @@ func TestWorkGoesOnWhenTheLeadComesBackBecauseNoOtherTookIt(t *testing.T) {
 		}
 		a.opens("sto_1")
 		a.until("the old work ends", func() bool { return a.ended("sto_1") })
+		fl.begins("sto_1", 2)
+		if lapsed := a.did("sto_1", engine.OpLapsed); len(lapsed) != 0 {
+			t.Errorf("what lapsed is %+v", lapsed)
+		}
 	})
 }
 

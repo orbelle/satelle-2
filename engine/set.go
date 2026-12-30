@@ -190,6 +190,7 @@ type Step struct {
 
 	Orchestrates bool     `json:",omitempty"`
 	PrimeOffers  []string `toml:"prime_offers" json:",omitempty"`
+	AddsTags     []string `toml:"adds_tags" json:",omitempty"`
 }
 
 const briefly = Duration(2 * time.Minute)
@@ -234,6 +235,7 @@ type Gate struct {
 	LabelWait   Duration `toml:"-" json:",omitempty"`
 	Role        string   `toml:"-" json:",omitempty"`
 	Apart       bool     `json:",omitempty"`
+	NoPlace     bool     `toml:"no_place" json:",omitempty"`
 	Agents      []string
 	Evidence    []string `json:",omitzero"`
 	Combine     string
@@ -248,7 +250,15 @@ type Gate struct {
 	AgentWait   Duration `toml:"agent_wait" json:",omitempty"`
 	When        When
 
-	Orchestrator bool `json:",omitempty"`
+	Orchestrator bool     `json:",omitempty"`
+	AddsTags     []string `toml:"adds_tags" json:",omitempty"`
+}
+
+func (g Gate) most() Duration {
+	if g.NoPlace && g.Command != "" {
+		return cmp.Or(g.Limit, briefly)
+	}
+	return g.Limit
 }
 
 type Queue struct {
@@ -416,7 +426,7 @@ func (s *Set) bringsTo(workflow, repository string) (category string, tags []str
 	return "", nil
 }
 
-func (s *Set) actsOn(tag string) string {
+func (s *Set) fixes(tag string) string {
 	if s.Depends.Tag != "" && strings.HasPrefix(tag, s.Depends.Tag+":") {
 		return "depends"
 	}
@@ -427,15 +437,21 @@ func (s *Set) actsOn(tag string) string {
 		return "waiting.tags"
 	}
 	for _, name := range slices.Sorted(maps.Keys(s.Workflows)) {
-		flow := s.Workflows[name]
-		for _, step := range slices.Sorted(maps.Keys(flow.Steps)) {
-			if flow.Steps[step].When.Tag == tag {
-				return fmt.Sprintf("step %s of workflow %s", step, name)
-			}
-		}
-		for _, r := range flow.Routes {
+		for _, r := range s.Workflows[name].Routes {
 			if r.When.Tag == tag {
 				return fmt.Sprintf("the route to %s of workflow %s", r.To, name)
+			}
+		}
+	}
+	return ""
+}
+
+func (s *Set) brings(tag string) string {
+	for _, name := range slices.Sorted(maps.Keys(s.Workflows)) {
+		steps := s.Workflows[name].Steps
+		for _, step := range slices.Sorted(maps.Keys(steps)) {
+			if steps[step].When.Tag == tag {
+				return fmt.Sprintf("step %s of workflow %s", step, name)
 			}
 		}
 	}

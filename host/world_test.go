@@ -65,6 +65,20 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(0)
 	}
+	if len(os.Args) > 1 && os.Args[1] == ChangesCommand {
+		if err := MayChange(context.Background(), os.Stdin, os.Stdout, os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+	if len(os.Args) > 1 && os.Args[1] == GivesNotes {
+		if err := GiveNotes(os.Stdin, os.Stdout, os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
 	if len(os.Args) > 1 && os.Args[1] == GivesGit {
 		if err := GitCredential(context.Background(), os.Args[2:], os.Stdin, os.Stdout); err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -90,6 +104,7 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	procDir = filepath.Join(home, "proc")
+	keepsApart = func() error { return nil }
 	config := filepath.Join(home, "gitconfig")
 	os.WriteFile(config, []byte("[user]\n\tname = Tester\n\temail = tester@example.com\n[init]\n\tdefaultBranch = main\n[gc]\n\tauto = 0\n"), 0o644)
 	os.Setenv("GIT_CONFIG_GLOBAL", config)

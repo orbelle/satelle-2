@@ -100,7 +100,7 @@ func TestAResultThatIsTooOldIsRecordedOnceAsNotCheckedLately(t *testing.T) {
 	is(cloud.Unchecked, "", time.Time{})
 }
 
-func TestWhatAHostLearnsOfAnAgentIsACheckAndNoneIsMadeAtItsLimit(t *testing.T) {
+func TestWhatAHostLearnsOfAnAgentIsACheckAndItsOwnLookAsksNothingAtALimit(t *testing.T) {
 	w := newTrial(t)
 	w.apply()
 	coder, err := w.agent(t.Context(), "", "coder")

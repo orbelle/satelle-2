@@ -159,6 +159,30 @@ func (a Applied) Principles(of Action) (texts []string) {
 	return texts
 }
 
+func (a Applied) MayTag(of Action) []string {
+	set := a.set(of.Version)
+	if of.Gate != "" {
+		return set.Gates[of.Gate].AddsTags
+	}
+	return set.Workflows[of.Workflow].Steps[of.Step].AddsTags
+}
+
+func (a Applied) named(it *Item, by func(*Set) string) string {
+	name := by(a.set(a.Current))
+	if name == "" && !it.Ended {
+		name = by(a.set(it.Version))
+	}
+	return name
+}
+
+func (a Applied) fixes(it *Item, tag string) string {
+	return a.named(it, func(s *Set) string { return s.fixes(tag) })
+}
+
+func (a Applied) brings(it *Item, tag string) string {
+	return a.named(it, func(s *Set) string { return s.brings(tag) })
+}
+
 func (a *Applied) puts(v appliedEvent) {
 	a.Current = v.Version
 	a.add(v.Version, v.Set, v.Head)
@@ -179,6 +203,7 @@ type State struct {
 	Ends     []End
 	Unheard  []string
 	Limits   map[Account]Limit
+	Probes   map[Account]Probe
 	Finished map[string]int
 	Pace     Pace
 	Line     []string
@@ -190,6 +215,8 @@ type State struct {
 	Removed   map[string]string
 	Questions map[Posed]string
 	Asks      []Asked
+
+	Exceptions []Exception
 
 	Orchestrating []Begun
 	Orchestrated  time.Time
@@ -396,6 +423,8 @@ type Author struct {
 	Shows   string
 	Machine string
 	Overdue bool
+
+	MachineTags []string `json:",omitempty"`
 }
 
 type Attempt struct {
@@ -539,7 +568,14 @@ type Takes struct {
 type tagged struct {
 	Added   []string `json:",omitempty"`
 	Removed []string `json:",omitempty"`
+	Gate    string   `json:",omitempty"`
+	Agent   string   `json:",omitempty"`
 	Reason  string
+}
+
+type Tagging struct {
+	Tag    string
+	Reason string
 }
 
 type Wording struct {
@@ -566,6 +602,8 @@ type Report struct {
 	Wording *Wording `json:",omitempty"`
 	Stories *Given   `json:",omitempty"`
 	Draft   *Drafted `json:",omitempty"`
+
+	Tags []Tagging `json:",omitempty"`
 
 	BeforePush []Prejudged `json:",omitempty"`
 
@@ -625,6 +663,11 @@ func Fold(events []ledger.Event) (Applied, State, error) {
 	return Replay(events, func(ledger.Event, State) error { return nil })
 }
 
+func AppliedAt(e ledger.Event) (Applied, error) {
+	a := newFolder().applied
+	return a, with(e, a.puts)
+}
+
 func Replay(events []ledger.Event, each func(ledger.Event, State) error) (Applied, State, error) {
 	f := newFolder()
 	for _, e := range events {
@@ -659,13 +702,14 @@ type folder struct {
 	absent  map[string]bool
 	changed map[string]bool
 	had     map[string]bool
+	live    *live
 	places  int
 	fault   error
 }
 
 func newFolder() *folder {
 	return &folder{applied: Applied{Sets: map[string]*Set{}, Brought: map[string]Brought{}, Out: map[string]bool{}}, acts: map[string]made{}, placed: map[string]*Item{}, called: map[string]*Item{},
-		state: State{Items: map[string]*Item{}, Limits: map[Account]Limit{}, Finished: map[string]int{}, Ran: map[uint64][]Working{}, Moved: map[Spot]time.Time{}, Schedules: map[string]*Timetable{}, landings: map[string]*landings{}}}
+		state: State{Items: map[string]*Item{}, Limits: map[Account]Limit{}, Probes: map[Account]Probe{}, Finished: map[string]int{}, Ran: map[uint64][]Working{}, Moved: map[Spot]time.Time{}, Schedules: map[string]*Timetable{}, landings: map[string]*landings{}}}
 }
 
 func (s *State) ended(it *Item, seq uint64) {
@@ -722,18 +766,26 @@ func (f *folder) follow(e ledger.Event) error {
 	if err := follows(f.head, e); err != nil {
 		return err
 	}
+	return f.worksIn(e)
+}
+
+func (f *folder) worksIn(e ledger.Event) error {
 	if strings.HasPrefix(e.Operation, "engine.") {
 		was, worker := "", ""
+		asks := e.Operation == OpApplied
 		if it := f.item(e.Subject); it != nil {
 			was, worker = it.Revision.ID, it.Open[""].Where()
+			asks = asks || it.Call != nil
 		}
 		err := f.fold(e)
 		if it := f.item(e.Subject); it != nil && it.Call != nil {
-			f.called[it.ID] = it
+			f.called[it.ID], asks = it, true
 		} else {
 			delete(f.called, e.Subject)
 		}
-		f.opens(f.at)
+		if f.live == nil || asks {
+			f.opens(f.at)
+		}
 		if it := f.item(e.Subject); err == nil && it != nil {
 			if it.Revision.ID != was {
 				it.Saved = Saved{Host: e.Host}
@@ -744,7 +796,9 @@ func (f *folder) follow(e ledger.Event) error {
 			if _, ok := f.applied.set(it.Version).Workflows[it.Workflow].Steps[it.Step]; !ok {
 				err = fmt.Errorf("the ledger does not hold step %s of %s that it is at", it.Step, it.Workflow)
 			} else {
-				f.meets(it.refers()...)
+				if f.live == nil {
+					f.meets(it.refers()...)
+				}
 				f.goesAt(it, e.Operation)
 				f.lands(it, e.Operation)
 				if !slices.Contains([]string{OpTagged, OpDescribed, OpRevised, OpWaited, OpResumed, OpLimited}, e.Operation) {
@@ -764,6 +818,11 @@ func (f *folder) follow(e ledger.Event) error {
 	}
 	if strings.HasPrefix(e.Operation, "message.") {
 		if err := f.messages(e); err != nil {
+			return fmt.Errorf("event %d (%s %s): %w", e.Sequence, e.Operation, e.Subject, err)
+		}
+	}
+	if e.Operation == OpNoteGiven {
+		if err := f.noteGiven(e); err != nil {
 			return fmt.Errorf("event %d (%s %s): %w", e.Sequence, e.Operation, e.Subject, err)
 		}
 	}
@@ -792,6 +851,11 @@ func (f *folder) follow(e ledger.Event) error {
 			return fmt.Errorf("event %d (%s %s): %w", e.Sequence, e.Operation, e.Subject, err)
 		}
 	}
+	if strings.HasPrefix(e.Operation, "exception.") {
+		if err := f.excepts(e); err != nil {
+			return fmt.Errorf("event %d (%s %s): %w", e.Sequence, e.Operation, e.Subject, err)
+		}
+	}
 	if strings.HasPrefix(e.Operation, "branch.") {
 		if err := f.strayed(e); err != nil {
 			return fmt.Errorf("event %d (%s): %w", e.Sequence, e.Operation, err)
@@ -810,6 +874,11 @@ func (f *folder) follow(e ledger.Event) error {
 	if strings.HasPrefix(e.Operation, "schedule.") {
 		if err := f.scheduled(e); err != nil {
 			return fmt.Errorf("event %d (%s %s): %w", e.Sequence, e.Operation, e.Subject, err)
+		}
+	}
+	if strings.HasPrefix(e.Operation, "limit.") {
+		if err := f.limits(e); err != nil {
+			return fmt.Errorf("event %d (%s): %w", e.Sequence, e.Operation, err)
 		}
 	}
 	if strings.HasPrefix(e.Operation, "share.") {
@@ -838,7 +907,9 @@ func (f *folder) follow(e ledger.Event) error {
 	}
 	if e.Operation == OpOrdered {
 		if err := with(e, func(v ordered) {
-			f.meets(v.Items...)
+			if f.live == nil {
+				f.meets(v.Items...)
+			}
 			f.state.Line = v.Items
 		}); err != nil {
 			return fmt.Errorf("event %d (%s): %w", e.Sequence, e.Operation, err)
@@ -856,13 +927,13 @@ func (f *folder) follow(e ledger.Event) error {
 		}
 	}
 	if it := f.state.Items[e.Subject]; it != nil && !f.small[it.ID] {
-		f.state.Unheard = f.state.with(f.state.Unheard, it, it.Talk.Open != 0 || it.Code != nil && !it.Code.Read)
+		f.state.Unheard = f.state.with(f.state.Unheard, it, it.unheard())
 	}
 	if e.Session != "" {
 		f.acts[e.Session] = made{e.Subject, e.Sequence}
 	}
 	f.changes(e.Subject)
-	if e.Operation == OpApplied && f.stock != nil {
+	if e.Operation == OpApplied && f.stock != nil && (f.live == nil || f.live.all) {
 		if err := f.recent(); err != nil {
 			return err
 		}
@@ -900,6 +971,9 @@ func (f *folder) fold(e ledger.Event) error {
 		return with(e, func(v triedEvent) {
 			f.applied.add(v.Version, v.Set, v.Head)
 			commit := f.applied.set(v.Version).Source
+			if v.Raiser.Item == "" {
+				f.widens()
+			}
 			story := f.state.under(commit)
 			f.created(e, at, v.Created)
 			f.item(e.Subject).Trial = &Trial{Commit: commit, Story: cmp.Or(v.Raiser.Item, story), Step: v.Raiser.Step, By: e.Actor, Ends: v.Ends, Secrets: v.Secrets}
@@ -1058,7 +1132,9 @@ func (f *folder) fold(e ledger.Event) error {
 				f.state.Ran[v.seq] = []Working{{v.Who(), v.Where(), at, v.seq, v.NoPlace}}
 				it.taken(v.Overdue)
 			}
-			it.Place = cmp.Or(v.Worker, it.Place)
+			if !v.NoPlace {
+				it.Place = cmp.Or(v.Worker, it.Place)
+			}
 			beside := v.Look != nil || v.Gate == ReviewGate
 			if beside {
 				it.Place = ""
@@ -1395,9 +1471,11 @@ func (it *Item) away(from, at time.Time) {
 		}
 		return t.Add(at.Sub(since))
 	}
-	it.Entered, it.Since = moved(it.Entered), moved(it.Since)
-	if len(it.Waiting) == 0 {
-		it.Began = moved(it.Began)
+	if it.Paused == nil {
+		it.Entered, it.Since = moved(it.Entered), moved(it.Since)
+		if len(it.Waiting) == 0 {
+			it.Began = moved(it.Began)
+		}
 	}
 	for k, open := range it.Open {
 		open.Started = moved(open.Started)
@@ -1495,7 +1573,7 @@ func (f *folder) finished(it *Item, e ledger.Event, at time.Time, v Result) {
 	if v.Gate == "" {
 		it.Sessions = include(it.Sessions, v.Session)
 	}
-	if v.From != "" && !open.Asked {
+	if v.From != "" && !open.Asked && !open.NoPlace {
 		it.Place = open.place
 	}
 	if open.Kind == KindAsk && v.Verdict == Passed && !open.Asked {
@@ -1596,6 +1674,7 @@ func (f *folder) limited(it *Item, seq uint64, at time.Time, v Result) {
 	if !old.Named || !at.Before(old.Until) || limit.Named && limit.Until.After(old.Until) {
 		f.state.Limits[limit.Account] = limit
 	}
+	f.probed(limit.Account, func(p *Probe) { p.Said, p.SaidAt = seq, at })
 	k := key(v.Gate, v.Part)
 	open, ok := it.Open[k]
 	if !ok || v.Visit != it.Visit || v.Attempt != open.Attempt {

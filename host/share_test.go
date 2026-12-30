@@ -392,6 +392,7 @@ func TestWorkGoesOnlyToAMachineThatHasTheToolsOfTheList(t *testing.T) {
 func TestAStepWhoseLeaseEndsIsGivenOutAgainAndTheLateResultIsRefused(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
+	s.grace = "work_grace = \"30m\"\n"
 	fl := s.fleet(2, "", map[string]string{"small.toml": twoSteps, "rules.toml": seen}, map[string]string{"hold": hold, "look": "test -e made-$SATELLE_ITEM\n"})
 	a, b := fl.hosts[0], fl.hosts[1]
 	fl.ready()
@@ -420,7 +421,7 @@ func TestAStepWhoseLeaseEndsIsGivenOutAgainAndTheLateResultIsRefused(t *testing.
 	if lapsed := a.did("sto_2", engine.OpLapsed); len(lapsed) != 0 {
 		t.Errorf("AC3: the work was taken back before its time was over: %+v", lapsed)
 	}
-	s.silent(2*time.Minute, 2)
+	s.silent(30*time.Minute, 2)
 	a.until("the lease has ended", func() bool { return len(a.did("sto_2", engine.OpLapsed)) == 1 })
 	write(t, filepath.Join(fl.stage, "open-sto_2"), "")
 	b.until("the late result is there", func() bool {
@@ -445,6 +446,22 @@ func TestAStepWhoseLeaseEndsIsGivenOutAgainAndTheLateResultIsRefused(t *testing.
 	}
 	if ledger.Verify(a.events0()) != nil {
 		t.Error("AC3: the ledger does not hold together")
+	}
+}
+
+func TestAMachineBeginsNoWorkUnderALeaseThatHasRunOut(t *testing.T) {
+	t.Parallel()
+	h := newAhead(t)
+	h.begin("host 1")
+	begun := h.Book.Begun(func(engine.Action) bool { return true })
+	l := cloud.Lease{ID: 7, Event: begun[0].Event(), Host: 1}
+	t.Cleanup(h.share.stop)
+	for _, left := range []int64{-1, 0, 1000} {
+		l.Milliseconds = left
+		must(t, h.Factory.take(t.Context(), []cloud.Lease{l}))
+		if began := h.share.carries(l.Event); began != (left > 0) {
+			t.Errorf("with %d milliseconds left on its lease the work is begun: %v", left, began)
+		}
 	}
 }
 
@@ -1330,6 +1347,9 @@ func TestAMachineThatTakesNothingNewIsGivenNoStepAndNoGate(t *testing.T) {
 		"a command":                         step(engine.Action{Kind: engine.KindCommand, Command: "small"}),
 		"an agent":                          step(engine.Action{Kind: engine.KindAgent, Agent: "writer"}),
 		"a command without a place":         step(engine.Action{Kind: engine.KindCommand, Command: "small", NoPlace: true}),
+		"an agent without a place":          step(engine.Action{Kind: engine.KindAgent, Agent: "writer", NoPlace: true}),
+		"a light gate with a command":       step(engine.Action{Kind: engine.KindCommand, Command: "small", Gate: "seen", NoPlace: true}),
+		"a light gate with a review":        step(engine.Action{Kind: engine.KindCold, Agent: "writer", Gate: "seen", NoPlace: true}),
 		"a gate with a command":             step(engine.Action{Kind: engine.KindCommand, Command: "small", Gate: "seen"}),
 		"a gate with a review":              step(engine.Action{Kind: engine.KindCold, Agent: "writer", Gate: "seen"}),
 		"a gate that asks":                  step(engine.Action{Kind: engine.KindAsk, Command: "small", Gate: "seen"}),
@@ -1891,7 +1911,7 @@ func TestARefusalOnAnotherHostReachesTheLedgerOnce(t *testing.T) {
 		return n
 	}
 	b.until("the ledger holds it, and the file is gone", func() bool { return noted() == 1 && files() == 0 })
-	time.Sleep(brisk)
+	time.Sleep(again + every)
 	if noted() != 1 {
 		t.Errorf("it is noted %d times", noted())
 	}
@@ -1923,7 +1943,7 @@ func TestWhatAppliesTheSubstrateRunsOnThePrime(t *testing.T) {
 
 func (w *trial) two(other offer) {
 	w.t.Helper()
-	other.Has = []string{repositoryOf("child"), remoteOf("child")}
+	other.Has = append([]string{repositoryOf("child"), remoteOf("child")}, other.Has...)
 	for _, need := range other.Has {
 		w.holdsAll(need)
 	}
@@ -2015,6 +2035,10 @@ func TestAMachineIsGivenWorkOnlyWithAllThatTheWorkNeeds(t *testing.T) {
 		offers(c.lacks, c.because, c.more...)
 		if who, why, _ := w.assign(t.Context(), c.a); who != "" || !strings.Contains(why, "m2: "+c.says+c.lacks+": "+c.because) {
 			t.Errorf("without %s, as %s, it goes to %q: %s", c.lacks, c.because, who, why)
+		}
+		c.a.NoPlace = true
+		if why, _ := w.unfit(t.Context(), hosts[1], c.a, "child", nil); why != c.says+c.lacks+": "+c.because {
+			t.Errorf("work that needs no place, without %s, as %s: %q", c.lacks, c.because, why)
 		}
 	}
 	offers(secretOf("TWO"), "it is not there")
@@ -2627,19 +2651,48 @@ func TestNewWorkGoesToABalancedMachineOnlyWhenNoDedicatedOneHasAFreePlace(t *tes
 	for _, id := range []string{"sto_1", "sto_2", "sto_3", "sto_4"} {
 		must(t, w.Book.Create(id, engine.Created{Title: id, Repository: "child"}, ann))
 	}
+	must(t, w.takeSettings(t.Context()))
+	goes := func(what string, a engine.Action, want, because string) {
+		t.Helper()
+		w.goes(what, a, want, because)
+		plain := w.role.known()
+		tagged := slices.Clone(plain)
+		var set, back []engine.RunningChange
+		for i, h := range plain {
+			o, _ := offered(h)
+			o.Tags = []string{engine.Balanced, "machine:container"}
+			if o.Type != engine.Dedicated {
+				o.Tags[0] = engine.Dedicated
+			}
+			text, err := offerText(o)
+			must(t, err)
+			tagged[i].Offer = text
+			set = append(set, engine.RunningChange{Key: engine.RunningTags, Machine: h.Machine, To: o.Tags[0]})
+			back = append(back, engine.RunningChange{Key: engine.RunningTags, Machine: h.Machine})
+		}
+		w.role.know(tagged)
+		w.goes(what+", and tags that the machines say,", a, want, because)
+		change := func(changes []engine.RunningChange) {
+			must(t, w.Book.SetRunning(changes, "it is so", func(engine.Running) error { return nil }, ann))
+		}
+		change(set)
+		w.goes(what+", and tags that were set,", a, want, because)
+		change(back)
+		w.role.know(plain)
+	}
 	step := engine.Action{Item: "sto_1", Step: "first", Kind: engine.KindCommand}
 	gate, check := step, step
 	gate.Gate, check.Gate, check.Kind = "seen", "asked", engine.KindCheck
 	both := func(what, want string) {
 		t.Helper()
-		w.goes("a step "+what, step, want, "")
-		w.goes("a gate "+what, gate, want, "")
+		goes("a step "+what, step, want, "")
+		goes("a gate "+what, gate, want, "")
 	}
 	dedicated := func(items int) offer { return offer{Items: items, Type: engine.Dedicated} }
 
 	w.joinedBy(map[string]offer{"attic": dedicated(1), "barn": dedicated(2), "desk": {Items: 20}})
 	both("with a free place on two dedicated machines", "host 3")
-	w.goes("a look for an answer", check, "host 1", "")
+	goes("a look for an answer", check, "host 1", "")
 	w.begin("sto_2", "host 3")
 	w.begin("sto_3", "host 3")
 	both("with a free place on one dedicated machine", "host 2")
@@ -2654,7 +2707,7 @@ func TestNewWorkGoesToABalancedMachineOnlyWhenNoDedicatedOneHasAFreePlace(t *tes
 
 	w.begin("sto_1", "host 4")
 	w.joinedBy(map[string]offer{"attic": dedicated(2), "barn": dedicated(1), "desk": {Items: 20}})
-	w.goes("a gate of an item that a balanced machine works on", gate, "host 2", "")
+	goes("a gate of an item that a balanced machine works on", gate, "host 2", "")
 
 	step.Item, gate.Item = "sto_5", "sto_5"
 	must(t, w.Book.Create("sto_5", engine.Created{Title: "five", Repository: "child"}, ann))

@@ -23,9 +23,11 @@ type noted struct {
 
 type reads struct {
 	ctx    context.Context
-	source Source
-	held   map[uint64]ledger.Event
-	err    error
+	source interface {
+		Picked(ctx context.Context, factory string, sequences []uint64) ([]ledger.Event, error)
+	}
+	held map[uint64]ledger.Event
+	err  error
 }
 
 type facts struct {
@@ -66,7 +68,7 @@ func newFacts() facts {
 
 func (h *Pages) begin(ctx context.Context, f Factory) *kept {
 	k := newKept(f.ID, f.Name)
-	k.reader = &reads{ctx: ctx, source: h.source, held: map[uint64]ledger.Event{}}
+	k.source, k.reader = h.source, &reads{ctx: ctx, source: h.source, held: map[uint64]ledger.Event{}}
 	return k
 }
 
@@ -91,6 +93,10 @@ func (k *kept) fetch(sequences []uint64) {
 }
 
 func (k *kept) spot(id string, sequence uint64) (noted, bool) {
+	if k.live != nil {
+		e, there := k.hasSaid(sequence)
+		return noted{e.Sequence, moment(e)}, there
+	}
 	log := k.side(id).log
 	i, found := slices.BinarySearchFunc(log, sequence, func(s noted, at uint64) int { return cmp.Compare(s.sequence, at) })
 	if !found {
@@ -318,7 +324,7 @@ func (k *kept) goes(trail *engine.Trail, e ledger.Event, named bool) {
 }
 
 func (k *kept) replied(about string, action uint64) (r engine.Replied, at uint64) {
-	q := k.side(about).facts.questions[action]
+	q := k.exchanged(about, action)
 	if q == nil {
 		return r, 0
 	}

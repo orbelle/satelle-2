@@ -35,6 +35,7 @@ Parts with rows, each asked for as {"where":{FIELD:VALUE or [VALUES] or {"min","
 - actions, the questions to the operator (for=person) or the orchestrator (for=orchestrator), without stories that stand still: id item title kind for since; step gate reason options steps. With kind blocker or limit it is what holds the factory back, also for=nobody, and is answered only in a terminal, while for=person; follows until machines stops question answered resolved
 - runs, the work under way: id item step gate agent machine since; title attempt
 - events, the ledger, newest first: id at actor did item reason; step machine evidence
+- work, only with where on id: id text revision; base change files
 - messages, releases, machines
 Parts that are one view: overview {} with all that needs a person, also stories that stand still, and what runs and waits, story {"story":ID} with its text, gates, moves and asks, act {"act":ID}, form {}, find {"words":TEXT}, queues {}, load {}, text {"story":ID,"of":NAME,"from":BYTE} for the rest of a text that is named under more.
 Ask help for all that a part or an act takes.`

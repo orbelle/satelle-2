@@ -13,6 +13,8 @@ type pace struct {
 	awake bool
 }
 
+func Rests(ctx context.Context) func() { return (&pace{ctx: ctx, from: time.Now()}).rest }
+
 func (p *pace) rest() {
 	if p.awake {
 		return

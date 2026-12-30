@@ -352,8 +352,13 @@ func (c call) wishes(heading string, all []engine.Wish, notes bool) {
 
 func (c call) wish(w engine.Wish) {
 	line := fmt.Sprintf("  %d  %s  from %s", w.ID, clock(w.At), engine.As(w.From, w.Role))
-	if w.State != engine.WishNote {
+	switch {
+	case w.State != engine.WishNote:
 		line += ", " + w.State
+	case w.Given.IsZero():
+		line += ", given to no session at work"
+	default:
+		line += ", given to the session at work " + clock(w.Given)
 	}
 	c.say("%s", plain(line))
 	c.outside("      ", w.Text)
@@ -536,7 +541,7 @@ func head(s host.Status) []string {
 		most = ""
 	}
 	lines := append([]string{fmt.Sprintf("%s: %s, %s%s", s.Name, serve, most, applied(s))}, attended(s.Session)...)
-	lines = append(lines, outage(s)...)
+	lines = append(append(lines, exceptionLines(s.Exceptions, time.Now())...), outage(s)...)
 	if s.Replaced != "" {
 		lines = append(lines, "no work is given out: "+s.Replaced)
 	}
@@ -550,6 +555,9 @@ func head(s host.Status) []string {
 	}
 	if own := ownType(s); own != "" {
 		lines = append(lines, engine.RunningType+" "+own)
+	}
+	if own := tagsSaid(ownTags(s)); own != "" {
+		lines = append(lines, own)
 	}
 	switch {
 	case s.Machine != nil && known && own.Max == 0:
@@ -649,6 +657,24 @@ func ownType(s host.Status) string {
 		}
 	}
 	return s.Type
+}
+
+func ownTags(s host.Status) []string {
+	if s.Joined != nil {
+		for _, h := range s.Joined.Hosts {
+			if h.This {
+				return s.Joined.Tags[h.ID]
+			}
+		}
+	}
+	return s.Tags
+}
+
+func tagsSaid(tags []string) string {
+	if len(tags) == 0 {
+		return ""
+	}
+	return "tags " + strings.Join(tags, ", ")
 }
 
 func heldBack(l cloud.Load) string {
@@ -1329,7 +1355,7 @@ func (c call) hosts(joined host.Joined, runs []host.Line, unheard []host.Unheard
 		if !h.This && !h.Gone {
 			agents = agentsOf(h)
 		}
-		rows = append(rows, []string{name, short, role, dutyOf(h), runsRoles, offers, "signed in as a " + h.Signed, "seen " + clock(h.Seen), strings.Join(work, ", "), kept, this, stories, ofType, load, nothing,
+		rows = append(rows, []string{name, short, role, dutyOf(h), runsRoles, offers, "signed in as a " + h.Signed, "seen " + clock(h.Seen), strings.Join(work, ", "), kept, this, stories, ofType, tagsSaid(joined.Tags[h.ID]), load, nothing,
 			at.Program, differs, at.Unread, at.Stays, agents})
 	}
 	c.table(rows)
@@ -1629,6 +1655,9 @@ func wordsOf(e entry, o *others) words {
 	if said.State != "" {
 		what = append(what, "on", o.called(said.Host), said.State)
 	}
+	if strings.HasPrefix(e.Did, "limit.") {
+		what = append(what, "on", o.called(said.Host))
+	}
 	if e.Did == engine.OpRemoved || e.Did == engine.OpMachineChanged {
 		what = append(what, o.called(said.Host))
 	}
@@ -1756,6 +1785,25 @@ func wordsOf(e entry, o *others) words {
 		var v engine.Settling
 		json.Unmarshal(e.Evidence, &v)
 		what, said.Reason = []string{"answered entry", fmt.Sprint(v.Entry)}, plain(v.Text)
+	case engine.OpExceptionBegun:
+		var x engine.NewException
+		json.Unmarshal(e.Evidence, &x)
+		what, said.Reason = []string{"opened exception", x.ID, "for repository", plain(x.Repository), "from", clock(x.At), "until", clock(x.Until)}, plain(x.Reason)
+	case engine.OpExceptionRan:
+		var x struct {
+			ID string
+			engine.OwnedRun
+		}
+		json.Unmarshal(e.Evidence, &x)
+		what, said.Reason = []string{"ran", plain(x.Command), "under exception", x.ID, "at", clock(x.At), "on", plain(x.Machine)}, ""
+	case engine.OpExceptionEnded:
+		var x struct {
+			ID   string
+			What string
+			At   time.Time
+		}
+		json.Unmarshal(e.Evidence, &x)
+		what, said.Reason = []string{"ended exception", x.ID, "at", clock(x.At)}, plain(x.What)
 	case engine.OpTroubleRaised, engine.OpTroubleChanged, engine.OpTroubleEnded:
 		var t engine.Trouble
 		var was struct {

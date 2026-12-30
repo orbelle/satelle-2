@@ -48,6 +48,7 @@ type Status struct {
 	Machine      *cloud.Load     `json:",omitempty"`
 	Stories      *Stories        `json:",omitempty"`
 	Type         string          `json:",omitempty"`
+	Tags         []string        `json:",omitempty"`
 	CanRun       *CanRun         `json:",omitempty"`
 	Offers       []string        `json:",omitempty"`
 	Intake       *engine.Intake  `json:",omitempty"`
@@ -71,6 +72,8 @@ type Status struct {
 	Wishes []engine.Unanswered `json:",omitempty"`
 
 	Asks []engine.Asked `json:",omitempty"`
+
+	Exceptions []engine.Exception `json:",omitempty"`
 
 	KeptFrom []Line `json:",omitempty"`
 
@@ -533,17 +536,25 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 	if err := f.ofOutage(&s, titles); err != nil {
 		return Status{}, err
 	}
+	exceptions, err := f.exceptions()
+	if err != nil {
+		return Status{}, err
+	}
+	s.Exceptions = notEnded(exceptions)
 	if joined != nil {
 		joined.Shorts = cloud.Shorts(hosts)
 		delete(joined.Shorts, 0)
 		joined.CanRun, joined.Stories, joined.Types = map[int64]CanRun{}, map[int64]Stories{}, map[int64]string{}
-		joined.Offers = map[int64][]string{}
+		joined.Tags, joined.Offers = map[int64][]string{}, map[int64][]string{}
 		for _, h := range joined.Hosts {
 			if can, shown := f.showsRoles(h); shown {
 				joined.CanRun[h.ID] = can
 			}
 			joined.Stories[h.ID] = f.storiesOf(c, running, h)
 			joined.Types[h.ID] = f.typeAt(running, h)
+			if tags := f.tagsOn(running, h); len(tags) != 0 {
+				joined.Tags[h.ID] = tags
+			}
 			o, _ := offered(h)
 			serves := h.Serves && !h.Gone
 			if h.This {
@@ -560,6 +571,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		of := f.storiesOf(c, running, cloud.Host{This: true, Machine: f.fullName(), Serves: serving && lacks == nil})
 		s.Stories = &of
 		s.Type, _ = running.Type(f.fullName(), f.begun.Type)
+		s.Tags = running.Tags(f.fullName(), f.begun.Tags)
 		if serving {
 			s.Offers = words.words()
 		}

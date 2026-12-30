@@ -28,6 +28,12 @@ func TestEachProgramIsStartedWithThesePermissions(t *testing.T) {
 	judges := reads
 	judges.reads = []string{"/opt/satelle story show ", "/opt/satelle log "}
 	judges.notes = []string{"/opt/satelle finding new found ", "/opt/satelle finding new unchecked "}
+	asks := works
+	asks.asks = "/opt/satelle may-change press release print"
+	gives, both := works, asks
+	gives.gives = "/opt/satelle give-notes claude /factory sto_1 ID 7"
+	both.gives = gives.gives
+	const givesHook = `"PostToolBatch":[{"hooks":[{"type":"command","command":"/opt/satelle give-notes claude /factory sto_1 ID 7 || exit 1","timeout":30}]}]`
 	finding := func(allowed, denied, folders string) string {
 		program, err := os.Executable()
 		must(t, err)
@@ -61,6 +67,20 @@ func TestEachProgramIsStartedWithThesePermissions(t *testing.T) {
 			"--json-schema", verdictSchema, "--tools", "Read,Glob,Grep,Bash", "--add-dir", "/facts", "--add-dir", "/came/with",
 			"--settings", `{"hooks":{"PreToolUse":[{"hooks":[{"command":"/opt/satelle may-run /opt/satelle || exit 2","onFailure":"block","type":"command"}],"matcher":"Bash"}]}}`,
 			"--allowedTools", "Bash(/opt/satelle story show *)", "Bash(/opt/satelle log *)", "Bash(/opt/satelle finding new found *)", "Bash(/opt/satelle finding new unchecked *)"}},
+		{"claude", asks, []string{"--print", "--session-id", "ID", "--model", "MODEL", "--effort", "LEVEL", "--output-format", "stream-json", "--verbose",
+			"--permission-mode", "auto", "--permission-prompts", "none", "--setting-sources", "", "--strict-mcp-config", "--disable-slash-commands",
+			"--json-schema", verdictSchema, "--tools", "Read,Glob,Grep,Edit,Write,Bash",
+			"--settings", `{"hooks":{"PreToolUse":[{"matcher":"Bash|Monitor","hooks":[{"type":"command","command":"/opt/satelle may-change press release print || exit 1","timeout":30}]}]}}`,
+			"--allowedTools", "Edit(/src/**)", "Edit(/docs)", "Edit(/docs/**)", "Bash(step-build)", "Bash(step-build *)"}},
+		{"claude", gives, []string{"--print", "--session-id", "ID", "--model", "MODEL", "--effort", "LEVEL", "--output-format", "stream-json", "--verbose",
+			"--permission-mode", "auto", "--permission-prompts", "none", "--setting-sources", "", "--strict-mcp-config", "--disable-slash-commands",
+			"--json-schema", verdictSchema, "--tools", "Read,Glob,Grep,Edit,Write,Bash", "--settings", `{"hooks":{` + givesHook + `}}`,
+			"--allowedTools", "Edit(/src/**)", "Edit(/docs)", "Edit(/docs/**)", "Bash(step-build)", "Bash(step-build *)"}},
+		{"claude", both, []string{"--print", "--session-id", "ID", "--model", "MODEL", "--effort", "LEVEL", "--output-format", "stream-json", "--verbose",
+			"--permission-mode", "auto", "--permission-prompts", "none", "--setting-sources", "", "--strict-mcp-config", "--disable-slash-commands",
+			"--json-schema", verdictSchema, "--tools", "Read,Glob,Grep,Edit,Write,Bash",
+			"--settings", `{"hooks":{"PreToolUse":[{"matcher":"Bash|Monitor","hooks":[{"type":"command","command":"/opt/satelle may-change press release print || exit 1","timeout":30}]}],` + givesHook + `}}`,
+			"--allowedTools", "Edit(/src/**)", "Edit(/docs)", "Edit(/docs/**)", "Bash(step-build)", "Bash(step-build *)"}},
 		{"grok", works, []string{"--cwd", "/work", "--session-id", "ID", "--model", "MODEL", "--reasoning-effort", "LEVEL", "--output-format", "streaming-messages-json",
 			"--permission-mode", "auto", "--no-subagents", "--no-memory", "--no-plan", "--disable-web-search", "--verbatim",
 			"--tools", "read_file,grep,list_dir,search_replace,write,run_terminal_cmd", "--deny", "MCPTool",
@@ -743,6 +763,47 @@ func TestAgyIsGivenItsPromptOnOneLineOfItsInput(t *testing.T) {
 	}
 }
 
+func TestAReviewerOnAgyIsToldWhereItsWholePromptIsWhenTheEndIsCutOff(t *testing.T) {
+	const passes = 191985
+	w := newTrial(t)
+	started := standIns(t, nil)
+	reads, notes, err := ledgerHere()
+	must(t, err)
+	given := func(prompt string) (content, file string) {
+		t.Helper()
+		s := session{id: newUUID(), dir: w.child, prompt: prompt, reads: reads, notes: notes}
+		w.ask(t.Context(), Agent{Program: "agy", Limit: engine.Duration(time.Minute)}, s, nil)
+		var m struct{ Message struct{ Content string } }
+		must(t, json.Unmarshal([]byte(read(t, w.sessionDir(s.id), "stdin")), &m))
+		return m.Message.Content, filepath.Join(w.sessionDir(s.id), "prompt.md")
+	}
+	short, _ := given("é\n")
+	fits := "é" + strings.Repeat("x", passes-len(short)) + "\n"
+
+	whole, file := given(fits)
+	if len(whole) != passes || !strings.HasPrefix(whole, fits+"- how to list") || strings.Contains(whole, "cut off") || strings.Contains(whole, file) {
+		t.Errorf("a prompt of %d bytes that agy passes on whole is given as %.300q", len(whole), whole)
+	}
+
+	long := "x" + fits
+	content, file := given(long)
+	reaches := content[:min(passes, len(content))]
+	for _, told := range []string{"The end of this prompt is cut off", " " + file + ":", "- how to list a folder: ", "- how to search all files", "named in that file"} {
+		if !strings.Contains(reaches, told) {
+			t.Errorf("what reaches the reviewer does not say %q: %.1500q", told, reaches)
+		}
+	}
+	if held := read(t, filepath.Dir(file), filepath.Base(file)); held != long {
+		t.Errorf("the file holds %d bytes of the %d of the prompt", len(held), len(long))
+	}
+	args := started("agy")
+	var settings struct{ Permissions struct{ Allow []string } }
+	must(t, json.Unmarshal([]byte(args[slices.Index(args, "--settings")+1]), &settings))
+	if !slices.Contains(settings.Permissions.Allow, "read_file("+filepath.Dir(file)+")") {
+		t.Errorf("the reviewer may not read %s: %q", file, settings.Permissions.Allow)
+	}
+}
+
 func agyRules(t *testing.T, s session) (allows, denies func(action, line string) bool) {
 	t.Helper()
 	args := agy.args(s)
@@ -1043,12 +1104,12 @@ func TestASecretInAnAnswerIsHiddenWhenAnotherProgramTakesTheSessionOver(t *testi
 	const secret = "said-in-a-look-4711"
 	conceal(secret)
 	w := newTrial(t)
-	c := &child{session: newUUID(), agent: Agent{Program: "claude"}, exited: true, answer: answer{reason: secret, word: secret, because: []string{"sto_2", secret}, action: json.RawMessage(`{"title":"` + secret + `"}`), rulings: json.RawMessage(`{"AC1":{"shown_by":"` + secret + `"}}`), lacks: "a pen for " + secret}}
+	c := &child{session: newUUID(), agent: Agent{Program: "claude"}, exited: true, answer: answer{reason: secret, word: secret, because: []string{"sto_2", secret}, action: json.RawMessage(`{"title":"` + secret + `"}`), rulings: json.RawMessage(`{"AC1":{"shown_by":"` + secret + `"}}`), lacks: "a pen for " + secret, tags: json.RawMessage(`[{"reason":"` + secret + `"}]`)}}
 	p, err := c.recorded(w.Factory, &loans{})
 	must(t, err)
 	text, err := json.Marshal(p)
 	must(t, err)
-	if strings.Contains(string(text), secret) || !slices.Equal(p.Said.Because, []string{"sto_2", hidden}) || string(p.Said.Action) != `{"title":"`+hidden+`"}` || string(p.Said.Rulings) != `{"AC1":{"shown_by":"`+hidden+`"}}` || p.Said.Lacks != "a pen for "+hidden {
+	if strings.Contains(string(text), secret) || !slices.Equal(p.Said.Because, []string{"sto_2", hidden}) || string(p.Said.Action) != `{"title":"`+hidden+`"}` || string(p.Said.Rulings) != `{"AC1":{"shown_by":"`+hidden+`"}}` || p.Said.Lacks != "a pen for "+hidden || string(p.Said.Tags) != `[{"reason":"`+hidden+`"}]` {
 		t.Errorf("the record says %s", text)
 	}
 	if c.answer.because[1] != secret {
@@ -1058,7 +1119,7 @@ func TestASecretInAnAnswerIsHiddenWhenAnotherProgramTakesTheSessionOver(t *testi
 
 func TestWhatWasRefusedIsKeptWhenAnotherProgramTakesTheSessionOver(t *testing.T) {
 	w := newTrial(t)
-	c := &child{session: newUUID(), agent: Agent{Program: "agy"}, exited: true, answer: answer{refused: []string{"read_url example.com", "mcp x"}, word: "stale", because: []string{"sto_2"}, action: json.RawMessage(`{"title":"t"}`), rulings: json.RawMessage(`{"AC1":{}}`), lacks: "a pen"},
+	c := &child{session: newUUID(), agent: Agent{Program: "agy"}, exited: true, answer: answer{refused: []string{"read_url example.com", "mcp x"}, word: "stale", because: []string{"sto_2"}, action: json.RawMessage(`{"title":"t"}`), rulings: json.RawMessage(`{"AC1":{}}`), lacks: "a pen", tags: json.RawMessage(`[{"tag":"big"}]`)},
 		doing: activity{Did: "reads a.go", At: time.Unix(1, 0).UTC(), Heard: time.Unix(2, 0).UTC()}}
 	must(t, os.MkdirAll(w.sessionDir(c.session), 0o755))
 	p, err := c.recorded(w.Factory, &loans{})
@@ -1070,7 +1131,7 @@ func TestWhatWasRefusedIsKeptWhenAnotherProgramTakesTheSessionOver(t *testing.T)
 	again, err := read.child(w.Factory)
 	must(t, err)
 	defer again.log.Close()
-	if !slices.Equal(again.answer.refused, c.answer.refused) || again.answer.word != "stale" || !slices.Equal(again.answer.because, c.answer.because) || string(again.answer.action) != `{"title":"t"}` || string(again.answer.rulings) != `{"AC1":{}}` || again.answer.lacks != "a pen" || again.doing != c.doing {
+	if !slices.Equal(again.answer.refused, c.answer.refused) || again.answer.word != "stale" || !slices.Equal(again.answer.because, c.answer.because) || string(again.answer.action) != `{"title":"t"}` || string(again.answer.rulings) != `{"AC1":{}}` || again.answer.lacks != "a pen" || string(again.answer.tags) != `[{"tag":"big"}]` || again.doing != c.doing {
 		t.Errorf("%+v %+v", again.answer, again.doing)
 	}
 }

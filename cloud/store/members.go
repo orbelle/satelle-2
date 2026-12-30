@@ -32,7 +32,7 @@ const (
 const visited = `INSERT INTO cloud.visits AS v (factory, account, at) VALUES ($1, $2, clock_timestamp())
 	ON CONFLICT (factory, account) DO UPDATE SET at = excluded.at WHERE v.at < excluded.at - interval '1 minute'`
 
-const opens = "(f.account = $1 AND NOT EXISTS (SELECT FROM cloud.members m WHERE m.factory = f.id AND m.account = $1) OR EXISTS (SELECT FROM cloud.members m WHERE m.factory = f.id AND m.account = $1 AND m.ended IS NULL))"
+const opens = "(-f.id = $1 OR f.account = $1 AND NOT EXISTS (SELECT FROM cloud.members m WHERE m.factory = f.id AND m.account = $1) OR EXISTS (SELECT FROM cloud.members m WHERE m.factory = f.id AND m.account = $1 AND m.ended IS NULL))"
 
 type Access struct {
 	Factory string
@@ -57,6 +57,7 @@ type row struct {
 	Role    string
 	Out     bool
 	Service bool
+	Reader  bool
 }
 
 type reach struct {
@@ -72,12 +73,12 @@ type reach struct {
 func reaching(account, maker string) string {
 	return `(SELECT coalesce(json_agg(` + reachOf(maker) + ` ORDER BY f.account <> ` + account + `, f.id), '[]')
 		FROM cloud.factories f LEFT JOIN cloud.described d ON d.factory = f.id
-		WHERE f.account = ` + account + ` OR EXISTS (SELECT FROM cloud.members m WHERE m.factory = f.id AND m.account = ` + account + ` AND m.ended IS NULL))`
+		WHERE -f.id = ` + account + ` OR f.account = ` + account + ` OR EXISTS (SELECT FROM cloud.members m WHERE m.factory = f.id AND m.account = ` + account + ` AND m.ended IS NULL))`
 }
 
 func reachOf(maker string) string {
 	return `json_build_object('ID', f.id, 'Factory', f.name, 'Account', f.account, 'Maker', ` + maker + `, 'Roles', d.roles, 'People', d.people,
-		'Members', (SELECT json_agg(json_build_object('Account', m.account, 'Name', m.name, 'Role', m.role, 'Out', m.ended IS NOT NULL, 'Service', m.service) ORDER BY m.joined, m.name)
+		'Members', (SELECT json_agg(json_build_object('Account', m.account, 'Name', m.name, 'Role', m.role, 'Out', m.ended IS NOT NULL, 'Service', m.service, 'Reader', m.reader) ORDER BY m.joined, m.name)
 			FROM cloud.members m WHERE m.factory = f.id))`
 }
 
@@ -99,7 +100,7 @@ func (r reach) access(account int64) (a Access, ok bool) {
 			a.Out[m.Name] = true
 			continue
 		}
-		a.Members = append(a.Members, staff.Member{Name: m.Name, Role: m.Role, Service: m.Service})
+		a.Members = append(a.Members, staff.Member{Name: m.Name, Role: m.Role, Service: m.Service, Reader: m.Reader})
 		if m.Account == account {
 			a.Name, ok = m.Name, true
 		}
@@ -111,6 +112,10 @@ func (r reach) access(account int64) (a Access, ok bool) {
 		}
 	}
 	a.Rights = a.crew.Rights(a.Name)
+	if account == checkOf(r.ID) {
+		a.Name, a.Role, ok = aCheck, "", true
+		a.Rights = slices.DeleteFunc(staff.Rights(), func(right string) bool { return !staff.Gives([]string{staff.See}, right) })
+	}
 	return a, ok
 }
 
@@ -253,7 +258,7 @@ func (s *Server) Members(ctx context.Context, account int64, factory string) (c 
 	}
 	for i, m := range a.Members {
 		p := known[m.Name]
-		p.Name, p.Role, p.Rights, p.Service = m.Name, a.crew.RoleOf(m), a.crew.Rights(m.Name), m.Service
+		p.Name, p.Role, p.Rights, p.Service, p.Reader = m.Name, a.crew.RoleOf(m), a.crew.Rights(m.Name), m.Service, m.Reader
 		if len(c.Roles) == 0 {
 			p.Role = ""
 		}
@@ -261,7 +266,7 @@ func (s *Server) Members(ctx context.Context, account int64, factory string) (c 
 			p.Stays = err.Error()
 		}
 		p.Roles = slices.DeleteFunc(slices.Clone(c.Roles), func(role string) bool {
-			return a.without(m.Name, a.given(i, role)) != nil || m.Service && a.posts(role) != nil
+			return m.Reader || a.without(m.Name, a.given(i, role)) != nil || m.Service && a.posts(role) != nil
 		})
 		c.People = append(c.People, p)
 	}
@@ -310,7 +315,7 @@ func (a Access) maker() string {
 func (a Access) records(ctx context.Context, tx pgx.Tx, account int64, by, op string, who staff.Member, was string) error {
 	var id [16]byte
 	rand.Read(id[:])
-	act := cloud.Act{ID: "act_" + hex.EncodeToString(id[:]), What: cloud.ActMember, About: who.Name, To: op, At: who.Role, Reason: was, Maker: a.maker(), Service: who.Service}
+	act := cloud.Act{ID: "act_" + hex.EncodeToString(id[:]), What: cloud.ActMember, About: who.Name, To: op, At: who.Role, Reason: was, Maker: a.maker(), Service: who.Service, Reader: who.Reader}
 	text, err := json.Marshal(act)
 	if err != nil {
 		return err
@@ -516,6 +521,9 @@ func (s *Server) SetRole(ctx context.Context, account int64, factory, name, role
 		if err := by.takes(role); err != nil {
 			return err
 		}
+		if by.Members[i].Reader {
+			return refused("A reader has no role.")
+		}
 		if by.Members[i].Service {
 			if err := by.posts(role); err != nil {
 				return err
@@ -547,6 +555,6 @@ func (s *Server) TakeOut(ctx context.Context, account int64, factory, name strin
 			DELETE FROM cloud.client_factories WHERE factory = $1 AND client IN (SELECT c.id FROM cloud.clients c JOIN gone ON gone.account = c.account)`, by.id, name); err != nil {
 			return err
 		}
-		return by.records(ctx, tx, account, by.Name, staff.Left, staff.Member{Name: name, Service: by.Members[i].Service}, by.crew.RoleOf(by.Members[i]))
+		return by.records(ctx, tx, account, by.Name, staff.Left, staff.Member{Name: name, Service: by.Members[i].Service, Reader: by.Members[i].Reader}, by.crew.RoleOf(by.Members[i]))
 	})
 }

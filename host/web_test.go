@@ -242,10 +242,14 @@ func TestThePrimeRecordsEachChangeOfAMemberWithWhoDidIt(t *testing.T) {
 	must(t, err)
 	must(t, d.held.SetRole(t.Context(), d.account, "trial", "cy", "editor"))
 	must(t, d.held.TakeOut(t.Context(), d.account, "trial", "cy"))
+	_, err = d.held.AddReader(t.Context(), d.account, "trial", "looker")
+	must(t, err)
+	must(t, d.held.TakeOut(t.Context(), d.account, "trial", "looker"))
 	d.a.share.hurry.Store(true)
 	want := []string{
 		"ann member.invited dee user ", "ann member.withdrawn dee user ", "ann member.invited cy user ",
 		"cy member.joined cy user ", "ann member.changed cy editor user", "ann member.left cy  editor",
+		"ann member.joined looker   reader", "ann member.left looker   reader",
 	}
 	var got []string
 	d.a.until("each change is in the ledger", func() bool {
@@ -256,7 +260,11 @@ func TestThePrimeRecordsEachChangeOfAMemberWithWhoDidIt(t *testing.T) {
 			}
 			var m staff.Membership
 			must(t, json.Unmarshal([]byte(e.Evidence), &m))
-			got = append(got, strings.Join([]string{e.Actor, e.Operation, m.Who, m.Role, m.Was}, " "))
+			said := []string{e.Actor, e.Operation, m.Who, m.Role, m.Was}
+			if m.Service && m.Reader {
+				said = append(said, "reader")
+			}
+			got = append(got, strings.Join(said, " "))
 			if e.ActorKind != ledger.KindPerson || e.Host != cloud.Web || strings.Contains(e.Evidence, "@") {
 				t.Fatalf("the event is %+v", e)
 			}

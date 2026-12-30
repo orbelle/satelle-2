@@ -30,6 +30,8 @@ type doctor struct {
 	f        *Factory
 	findings []Finding
 	limits   map[engine.Account]engine.Limit
+	probes   map[engine.Account]engine.Probe
+	events   []ledger.Event
 	kept     map[string]cloud.Agent
 	rule     *engine.Applies
 	brought  engine.Brought
@@ -147,11 +149,11 @@ func (d *doctor) ledger() string {
 		return ""
 	}
 	fix := "cp BACKUP " + path
-	_, applied, state, err := recorded(path)
+	events, applied, state, err := recorded(path)
 	if !d.found("ledger", err, fix) || applied.Current == "" {
 		return ""
 	}
-	d.limits, d.running = state.Limits, applied.Running
+	d.limits, d.probes, d.events, d.running = state.Limits, state.Probes, events, applied.Running
 	set := applied.Sets[applied.Current]
 	d.rule, d.brought = set.Applies, applied.Brought[applied.Current]
 	return set.Source
@@ -225,10 +227,14 @@ func (d *doctor) substrate(ctx context.Context, commit string) {
 	}
 	agents, err := f.agentsAt(ctx, commit)
 	d.found(agentsFile, err, edit)
-	d.tools(ctx, f, commit, edit)
+	d.tools(ctx, f, c, commit, edit)
 	_, _, err = f.load(ctx, commit)
 	d.found("workflows", err, edit)
-	if d.kept, err = d.f.checked(); err != nil {
+	kept, err := d.f.results()
+	d.kept = stand(kept, d.probes, func(h cloud.Head) bool {
+		return h.Sequence != 0 && h.Sequence <= uint64(len(d.events)) && d.events[h.Sequence-1].Hash == h.Hash
+	})
+	if err != nil {
 		path := d.f.runtime(checksFile)
 		d.found("results of the agents", err, "mv "+path+" "+path+".old")
 	}
@@ -247,14 +253,18 @@ func (d *doctor) substrate(ctx context.Context, commit string) {
 	}
 }
 
-func (d *doctor) tools(ctx context.Context, f *Factory, commit, edit string) {
+func (d *doctor) tools(ctx context.Context, f *Factory, c Config, commit, edit string) {
 	tools, err := f.toolsAt(ctx, commit)
 	if err != nil {
 		d.found(toolsFile, err, edit)
 	}
 	for _, name := range slices.Sorted(maps.Keys(tools)) {
-		_, err := f.toolFault(ctx, name, tools[name])
-		d.found(toolOf(name, tools[name].Version), err, f.mendsTool(name, tools[name]))
+		t := tools[name]
+		if len(t.Secrets) != 0 && !f.readsAny(ctx, c, t.Secrets) {
+			continue
+		}
+		_, err := f.toolFault(ctx, name, t)
+		d.found(toolOf(name, t.Version), err, f.mendsTool(name, t))
 	}
 }
 

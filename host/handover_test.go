@@ -441,8 +441,11 @@ func TestAnExecThatFailsEndsWhatRuns(t *testing.T) {
 	pid := m.atWork("sto_exec")
 	m.handsOver()
 	nothing := filepath.Join(t.TempDir(), "nothing")
-	write(t, nothing, "this is no program")
+	write(t, nothing, "\x7fELF, and no program")
 	holds(t, GoOn(Replaced{nothing}, []string{nothing}, nil, []*Factory{m.Factory}), nothing+" cannot be started")
+	if about, err := os.Stat(nothing); err != nil || about.Mode() != 0o644 {
+		t.Errorf("the mode of the program is %v, %v", about.Mode(), err)
+	}
 	m.nothingIsLeft(pid)
 	if n := m.trial.counts("sto_exec"); n[engine.OpLapsed] != 1 || n[engine.OpStarted] != 1 {
 		t.Errorf("the record is %v", n)
@@ -520,7 +523,9 @@ func TestANewProgramKnowsAtOnceWhatItsHostHas(t *testing.T) {
 						a.atWork(id)
 					}
 				}
-				m.until("its check passes", func() bool { return m.checkNow().State == cloud.CheckPassed })
+				m.until("its check passes and it has the secret", func() bool {
+					return m.checkNow().State == cloud.CheckPassed && slices.Contains(m.able.offer(nil).Has, secretOf("ONE"))
+				})
 				before := m.able.offer(nil)
 				asked := read(t, filepath.Dir(m.Root), "asked")
 				load, err := json.Marshal(cloud.Load{Number: 1, Most: 1, Why: "it is so"})

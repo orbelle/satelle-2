@@ -387,7 +387,14 @@ func (k *kept) answer(it *engine.Item) []string {
 	if len(it.Given) == 0 {
 		return nil
 	}
-	act, sent := k.side(it.ID).facts.acts[it.Given[len(it.Given)-1].Event]
+	last := it.Given[len(it.Given)-1].Event
+	if k.live != nil {
+		if e, there := k.hasSaid(last); there && cloud.ActID(e.Session) {
+			return withBack(e.Session)
+		}
+		return nil
+	}
+	act, sent := k.side(it.ID).facts.acts[last]
 	if !sent {
 		return nil
 	}

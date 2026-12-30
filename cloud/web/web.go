@@ -34,12 +34,15 @@ const (
 	signInPath   = "/auth/login"
 	callbackPath = "/auth/callback"
 	signOutPath  = "/auth/logout"
+	readerPath   = "/auth/key"
+	checkPath    = "/auth/check"
 	devicePath   = "/device"
 	eventsPath   = "/events"
 	keysPath     = "/keys"
 	settingsPath = "/settings"
 	clientsPath  = "/clients"
 	changePath   = "/clients/change"
+	replayPath   = "/replay"
 
 	flowLife = 10 * time.Minute
 	every    = 1
@@ -81,6 +84,8 @@ type web struct {
 	over     context.Context
 	stop     context.CancelFunc
 	made     map[string]leaf
+	starting sync.Mutex
+	replays  sync.WaitGroup
 }
 
 type Site struct {
@@ -103,8 +108,11 @@ func (s Site) Run(ctx context.Context) {
 		})
 	}
 	<-ctx.Done()
+	s.web.starting.Lock()
 	s.web.stop()
+	s.web.starting.Unlock()
 	clearing.Wait()
+	s.web.replays.Wait()
 }
 
 func New(c Config, provider *oidc.RP, s *service.Service, held *store.Server, machines http.Handler) Site {
@@ -140,6 +148,9 @@ func New(c Config, provider *oidc.RP, s *service.Service, held *store.Server, ma
 	at(service.KindPublic, "GET "+feedPath, plain("application/atom+xml; charset=utf-8", w.feed()))
 	page("GET "+signInPath, w.signIn)
 	page("GET "+callbackPath, w.callback)
+	page("GET "+readerPath, w.askReaderKey)
+	page("POST "+readerPath, w.readerSignIn())
+	page("POST "+checkPath, w.checkSignIn())
 	page("POST "+signOutPath, w.signedIn(w.signOut))
 	page("GET "+devicePath, w.signedIn(w.device))
 	page("POST "+devicePath, w.signedIn(w.decide))
@@ -147,6 +158,8 @@ func New(c Config, provider *oidc.RP, s *service.Service, held *store.Server, ma
 	page("GET "+keysPath, w.signedIn(w.settings))
 	page("POST "+keysPath, w.signedIn(w.revokeKey))
 	page("GET "+cloud.LogzPath, w.signedIn(w.logz))
+	page("GET "+replayPath, w.signedIn(w.replayable))
+	page("POST "+replayPath, w.signedIn(w.replay))
 	page("GET "+clientsPath, w.signedIn(w.clients))
 	page("POST "+clientsPath, w.signedIn(w.endClient))
 	page("GET "+changePath, w.signedIn(w.askChange))
@@ -247,6 +260,8 @@ func local(to string) string {
 type session struct {
 	store.Account
 	secret  string
+	reader  bool
+	check   bool
 	client  store.Client
 	service store.Service
 	files   []received
@@ -269,6 +284,14 @@ func (w *web) session(r *http.Request) (session, error) {
 	secret := w.get(r, "session")
 	if secret == "" {
 		return session{}, cloud.ErrNotFound
+	}
+	if secret, reader := strings.CutPrefix(secret, readerMark); reader {
+		account, err := w.store.Reading(r.Context(), secret)
+		return session{Account: account, secret: secret, reader: true}, err
+	}
+	if secret, check := strings.CutPrefix(secret, cloud.CheckMark); check {
+		account, err := w.store.Checking(r.Context(), secret)
+		return session{Account: account, secret: secret, reader: true, check: true}, err
 	}
 	account, err := w.store.Session(r.Context(), secret)
 	return session{Account: account, secret: secret}, err
@@ -307,6 +330,9 @@ func (w *web) signedInBy(read func(http.ResponseWriter, *http.Request, *session)
 		}
 		if err != nil {
 			return err
+		}
+		if s.reader && !reads(r) {
+			return errOnlyReads
 		}
 		if r.Method == http.MethodPost {
 			done, err := read(out, r, &s)

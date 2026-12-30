@@ -98,20 +98,52 @@ func (l Limits) past(m cloud.Measure) string {
 	return ""
 }
 
+func (l Limits) idle(measures []cloud.Measure) bool {
+	all, some := l.all(), false
+	for _, m := range measures {
+		limit := all[m.Name]
+		switch {
+		case l.past(m) != "":
+			return false
+		case limit == 0 || m.Fault != "" || m.Name == freeMemory:
+		case m.Value > limit/2:
+			return false
+		default:
+			some = true
+		}
+	}
+	return some
+}
+
+func lean(a engine.Action, l Limits, now *cloud.Load) string {
+	if !a.NoPlace || a.Agent == "" || now == nil {
+		return ""
+	}
+	for _, m := range now.Measures {
+		if m.Name == freeMemory {
+			return l.past(m)
+		}
+	}
+	return ""
+}
+
 type bounds struct {
 	most    int
 	dynamic bool
 	holds   int
 	crowded bool
 	shared  int
+	idle    bool
+	settled bool
+	begun   int
 }
 
 func (b bounds) within(number int) int { return min(number, b.highest(number)) }
 
 func (b bounds) highest(number int) int { return cmp.Or(b.most, number) }
 
-func (b bounds) taken(number int) bool {
-	return (b.holds >= number || b.crowded) && (b.shared == 0 || number < b.shared)
+func (b bounds) taken(holds, number int) bool {
+	return (holds >= number || b.crowded) && (b.shared == 0 || number < b.shared)
 }
 
 type governor struct {
@@ -214,7 +246,7 @@ func (g *governor) calmed(now time.Time, up time.Duration, b bounds) string {
 	switch {
 	case g.number == b.most:
 		return why
-	case b.dynamic && !b.taken(g.number):
+	case b.dynamic && !b.taken(b.holds, g.number):
 		g.full = time.Time{}
 		return why + ", and one item more is taken only while all places are taken"
 	case b.dynamic && g.full.IsZero():
@@ -223,7 +255,13 @@ func (g *governor) calmed(now time.Time, up time.Duration, b bounds) string {
 	if b.dynamic {
 		long = min(long, now.Sub(g.full))
 	}
+	full := b.idle && b.taken(b.begun, g.number)
 	switch {
+	case full && !b.settled:
+		return fmt.Sprintf("this machine is idle, and one item more is taken at the next measurement before which no item began for %s", measuring)
+	case full:
+		g.change(1)
+		return "this machine is idle and all its places are taken, so one item more is taken"
 	case long < wait:
 		return fmt.Sprintf("%s for %s of the %s before one item more is taken", why, long.Round(time.Second), wait)
 	}
@@ -238,6 +276,21 @@ type gauge struct {
 	governor  governor
 	last      *cloud.Load
 	start     *beginning
+	held      map[occupied]bool
+	before    map[occupied]bool
+}
+
+type occupied struct{ root, place string }
+
+func (g *gauge) notes(held map[occupied]bool) { g.held, g.before = held, g.held }
+
+func (g *gauge) settled(held map[occupied]bool) bool {
+	for h := range held {
+		if !g.before[h] {
+			return false
+		}
+	}
+	return g.before != nil
 }
 
 type beginning struct {
@@ -330,6 +383,7 @@ func (f *Factory) recall(now time.Time) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.at, g.busy, g.all, g.governor, g.last, g.start = time.Time{}, 0, 0, governor{}, nil, s
+	g.held, g.before = nil, nil
 }
 
 func (f *Factory) settle(c Config) error {
@@ -470,18 +524,20 @@ func (f *Factory) gauges(c Config, now time.Time) error {
 	if err := errors.Join(f.settle(c), f.becomesDynamic(c)); err != nil {
 		return err
 	}
-	b := bounds{most: c.Machine.Most, dynamic: c.Machine.Dynamic}
-	if b.dynamic {
-		b.holds = len(placesIn(f.has(c)[f.me()]))
-		if p := f.pool(); p != nil {
-			b.crowded, b.shared = p.crowded(now)
-		}
+	held := map[occupied]bool{}
+	for place := range placesIn(f.has(c)[f.me()]) {
+		held[occupied{f.Root, place}] = true
 	}
-	g := &f.gauge
+	b := bounds{most: c.Machine.Most, dynamic: c.Machine.Dynamic, holds: len(held), begun: len(held)}
+	g, p, own := &f.gauge, f.pool(), &c.Machine.Limits
 	read := g.read
-	if p := f.pool(); p != nil {
+	if p != nil {
 		shared := p.read(now)
 		read = func() []cloud.Measure { return shared }
+		b.crowded, b.shared = p.crowded(now)
+		var load *Limits
+		b.begun, b.settled, load = p.stands(f.Root)
+		own = cmp.Or(load, own)
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -491,8 +547,12 @@ func (f *Factory) gauges(c Config, now time.Time) error {
 	first := g.at.IsZero()
 	g.at = now
 	measures := read()
+	g.notes(held)
 	if first {
 		return nil
+	}
+	if b.idle = own.idle(measures); p == nil {
+		b.settled = g.settled(held)
 	}
 	return f.keepLoad(g.governor.next(now, c.Machine.Limits, b, measures))
 }

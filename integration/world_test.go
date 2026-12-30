@@ -30,7 +30,7 @@ const buildThePrograms = `
 to=$1
 platform=$2
 mkdir -p "$to/source" "$to/releases/download" "$to/releases/latest"
-go build -o "$to/" ./cmd/satelle-hub ./cmd/satelle-server
+go build -o "$to/" ./cmd/satelle-hub ./cmd/satelle-server ./cmd/smoke
 git ls-files -z --cached --others --exclude-standard | tar --null --ignore-failed-read -T - -cf - | tar -xf - -C "$to/source"
 cd "$to/source"
 git init -q -b main
@@ -78,10 +78,12 @@ type world struct {
 	slack        *slacktest.Slack
 	github       *githubtest.GitHub
 	contents     *blobtest.Store
+	check        *cloudtest.Check
 	browser      *browsertest.Browser
 	services     []*service
 	runs         []*testutil.Program
 	machines     []*machine
+	leftOpen     bool
 }
 
 func newWorld(t *testing.T) *world {
@@ -198,6 +200,9 @@ func (w *world) pages(hub *service) *service {
 		s.env = append(s.env, "SATELLE_SERVER_ATTACHMENTS_BUCKET="+w.contents.Bucket, "SATELLE_SERVER_ATTACHMENTS_ENDPOINT="+w.contents.Endpoint,
 			"SATELLE_SERVER_ATTACHMENTS_ACCESS_KEY_ID="+w.contents.KeyID, "SATELLE_SERVER_ATTACHMENTS_SECRET_ACCESS_KEY="+w.contents.Secret)
 	}
+	if w.check != nil {
+		s.env = append(s.env, "SATELLE_SERVER_CHECK_KEYS="+w.check.Public, "SATELLE_SERVER_CHECK_FACTORY=trial")
+	}
 	return s
 }
 
@@ -209,7 +214,10 @@ func (w *world) signsInAt(s *service) {
 
 func (w *world) serveThePages() {
 	w.t.Helper()
-	w.db, w.issuer = cloudtest.Empty(w.t), oidctest.New(w.t, "satelle", "provider-secret-1")
+	w.issuer = oidctest.New(w.t, "satelle", "provider-secret-1")
+	if w.db.Server == "" {
+		w.db = cloudtest.Empty(w.t)
+	}
 	hub := &service{Address: testutil.Hold(w.t), w: w, name: "satelle-hub"}
 	hub.env = []string{"SATELLE_HUB_BASE_URL=" + hub.URL, "SATELLE_HUB_DATABASE_URL=" + w.db.Hub}
 	if w.contents != nil {

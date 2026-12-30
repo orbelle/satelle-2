@@ -218,12 +218,16 @@ func (it *Item) usesPlace() bool {
 	return false
 }
 
-func (v view) needsNoPlace() bool {
-	if !v.step.NoPlace || v.it.Place != "" {
+func (it *Item) needsNoPlace(due []Action) bool {
+	if it.Place != "" || slices.ContainsFunc(due, Action.advances) {
 		return false
 	}
-	needsNone := func(a Action) bool { return a.NoPlace }
-	return needsNone(v.it.Open[""].Action) || slices.ContainsFunc(v.item(v.it), needsNone)
+	for _, open := range it.Open {
+		if open.NoPlace {
+			return true
+		}
+	}
+	return slices.ContainsFunc(due, func(a Action) bool { return a.NoPlace })
 }
 
 func (a Applied) Flow(state State, now time.Time) (f Flow) {
@@ -232,12 +236,15 @@ func (a Applied) Flow(state State, now time.Time) (f Flow) {
 		it := state.Items[id]
 		v := d.view(it)
 		switch {
-		case v.needsNoPlace():
-		case it.AtWork():
+		case it.usesPlace():
 			f.Runs++
 		case !v.left():
 		default:
-			if len(it.Waiting) == 0 && slices.ContainsFunc(d.item(it), Action.advances) {
+			due := d.item(it)
+			if it.needsNoPlace(due) {
+				continue
+			}
+			if len(it.Waiting) == 0 && slices.ContainsFunc(due, Action.advances) {
 				f.Parked++
 			}
 			if !it.IsTask() && it.Place == "" && it.Task == "" && it.Stay == "" && it.Paused == nil && it.Call == nil && !v.step.Park {
@@ -249,10 +256,19 @@ func (a Applied) Flow(state State, now time.Time) (f Flow) {
 }
 
 func (f *folder) elapses(at time.Time) {
+	if f.live != nil && f.live.again && at.Before(f.at) {
+		return
+	}
 	if past := at.Sub(f.at); !f.at.IsZero() && past > 0 {
+		at := time.Duration(len(f.placed))
+		if f.live != nil {
+			at += time.Duration(f.live.others)
+			f.live.worked += past
+			f.live.crowd += past * at
+		}
 		for _, it := range f.placed {
 			it.worked += past
-			it.crowd += past * time.Duration(len(f.placed))
+			it.crowd += past * at
 		}
 	}
 	f.at = at
@@ -271,7 +287,7 @@ func (f *folder) left(e ledger.Event) error {
 }
 
 func (f *folder) goesAt(it *Item, operation string) {
-	if it.Place != "" && !it.usesPlace() && (slices.Contains([]string{OpLapsed, OpWaited, OpLeft}, operation) || !f.goesOn(it)) {
+	if it.Place != "" && !it.usesPlace() && (it.AtWork() || slices.Contains([]string{OpLapsed, OpWaited, OpLeft}, operation) || !f.goesOn(it)) {
 		it.Place = ""
 	}
 	if it.Place == "" {
@@ -286,7 +302,8 @@ func (a Action) advances() bool {
 }
 
 func (f *folder) goesOn(it *Item) bool {
-	return slices.ContainsFunc(deciding(f.applied, f.state, f.at).item(it), func(a Action) bool {
+	next := f.nextOf(it)
+	return slices.ContainsFunc(next, func(a Action) bool {
 		return a.advances() || a.Kind == KindMove || a.Kind == KindAdopt || a.Kind == KindSkip || a.Kind == KindStand || a.Kind == KindExpire
 	})
 }

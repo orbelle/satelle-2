@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"crypto/ed25519"
 	"crypto/hmac"
 	"crypto/pbkdf2"
 	"crypto/rand"
@@ -26,6 +27,9 @@ type Setup struct {
 	Owner       Owner
 	HubLogin    string
 	HubPassword string
+
+	Checks       []ed25519.PublicKey
+	CheckFactory string
 }
 
 type check struct{ what, repair string }

@@ -67,10 +67,17 @@ type known struct {
 	line    []string
 	lined   bool
 	urgent  map[string]bool
+
+	narrow, short bool
+}
+
+func (d decider) falls() bool {
+	d.known.short = d.known.short || d.known.narrow
+	return d.known.narrow
 }
 
 func (d decider) waiters() map[string][]string {
-	if d.known.waiters != nil {
+	if d.known.waiters != nil || d.falls() {
 		return d.known.waiters
 	}
 	of := map[string][]string{}
@@ -180,7 +187,7 @@ func (v view) marked() bool {
 }
 
 func (d decider) isUrgent(it *Item) bool {
-	if d.known.urgent == nil {
+	if d.known.urgent == nil && !d.falls() {
 		d.known.urgent = map[string]bool{}
 		most := d.applied.set(d.applied.Current).Rules.Urgent
 		for _, id := range d.state.Live {
@@ -206,6 +213,9 @@ func (d decider) backlog(within Duration) *Backlog {
 		return b
 	}
 	b := &Backlog{}
+	if d.falls() {
+		return b
+	}
 	since := d.now.Add(-time.Duration(within))
 	for _, it := range d.state.back(func(e End) bool { return e.since(since) }, func(it *Item) bool { return it.Finished() && it.Entered.After(since) }) {
 		b.Finished = append(b.Finished, it.ID)
@@ -292,7 +302,7 @@ func (v view) roomFor() string {
 }
 
 func (d decider) line() []string {
-	if d.known.lined {
+	if d.known.lined || d.falls() {
 		return d.known.line
 	}
 	for _, ids := range [][]string{d.state.Line, d.state.Live} {
@@ -307,6 +317,9 @@ func (d decider) line() []string {
 }
 
 func (v view) turn() (first string) {
+	if v.falls() {
+		return ""
+	}
 	for _, id := range v.state.Live {
 		other := v.view(v.state.Items[id])
 		for _, open := range other.it.Open {

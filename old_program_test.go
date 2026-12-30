@@ -53,12 +53,15 @@ func TestNoProgramIsBuiltFromAWayInThatIsOnlyForTests(t *testing.T) {
 				t.Errorf("AC2: %s is built from %s, which is only for tests", program, only)
 			}
 		}
+		if slices.Contains(used, "github.com/mxschmitt/playwright-go") {
+			t.Errorf("%s is built from Playwright, which is only for tests", program)
+		}
 	}
 }
 
 var (
 	programs = []string{"cmd/satelle", "cmd/satelle-server", "cmd/satelle-hub"}
-	tools    = []string{"cmd/dist", "cmd/images", "cmd/validate-release", "cmd/with-postgres", "cmd/behaviours", "cmd/overlap"}
+	tools    = []string{"cmd/dist", "cmd/images", "cmd/validate-release", "cmd/with-postgres", "cmd/behaviours", "cmd/overlap", "cmd/smoke"}
 )
 
 func unneeded(listed string) (found []string) {

@@ -157,7 +157,7 @@ func (o *Own) Next(ctx context.Context) (said string, fault error) {
 }
 
 func (o *Own) GoOn(args, environment []string) {
-	err := GoOn(Replaced{o.watch.program}, args, environment, nil)
+	err := fmt.Errorf("%s cannot be started: %w", o.watch.program, syscall.Exec(o.watch.program, args, environment))
 	o.watch.mu.Lock()
 	defer o.watch.mu.Unlock()
 	o.watch.good, o.watch.bad, o.watch.fault = nil, o.watch.good, err

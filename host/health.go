@@ -34,16 +34,33 @@ func short(text string) string {
 	return text
 }
 
-func (f *Factory) checked() (map[string]cloud.Agent, error) {
-	kept := map[string]cloud.Agent{}
+type lately struct {
+	cloud.Agent
+	Named    bool       `json:"named,omitempty"`
+	Head     cloud.Head `json:"head,omitzero"`
+	Answered bool       `json:"answered,omitempty"`
+}
+
+func (f *Factory) results() (map[string]lately, error) {
+	kept := map[string]lately{}
 	data, err := os.ReadFile(f.runtime(checksFile))
 	if errors.Is(err, os.ErrNotExist) {
 		return kept, nil
 	}
 	if err == nil && json.Unmarshal(data, &kept) != nil {
-		kept = map[string]cloud.Agent{}
+		kept = map[string]lately{}
 	}
 	return kept, err
+}
+
+func (f *Factory) checked() (map[string]cloud.Agent, error) {
+	kept, err := f.results()
+	if err != nil {
+		return nil, err
+	}
+	probes := map[engine.Account]engine.Probe{}
+	f.Book.View(func(_ engine.Applied, state engine.State) { maps.Copy(probes, state.Probes) })
+	return stand(kept, probes, f.knows), nil
 }
 
 func (f *Factory) asked() time.Time {
@@ -69,13 +86,23 @@ func resultOf(name string, a Agent, r engine.Report, now time.Time) cloud.Agent 
 }
 
 func (f *Factory) heard(name string, a Agent, r engine.Report) error {
+	return f.keepResult(name, a, r, nil)
+}
+
+func (f *Factory) keepResult(name string, a Agent, r engine.Report, asked *cloud.Head) error {
 	f.kept.Lock()
 	defer f.kept.Unlock()
-	kept, err := f.checked()
+	kept, err := f.results()
 	if err != nil {
 		return err
 	}
-	kept[name] = resultOf(name, a, r, time.Now())
+	n := lately{Agent: resultOf(name, a, r, time.Now()), Named: r.Limit != nil && r.Limit.Named}
+	if asked != nil {
+		n.Head, n.Answered = *asked, n.State == cloud.Working
+	} else if was := kept[name]; a.is(was.Agent) {
+		n.Head, n.Answered = was.Head, was.Answered
+	}
+	kept[name] = n
 	data, err := json.Marshal(kept)
 	if err != nil {
 		return err
@@ -108,8 +135,12 @@ func (a Agent) interval(state string) time.Duration {
 	return agentGood
 }
 
+func (a Agent) again() time.Duration { return time.Duration(cmp.Or(a.Again, a.Limit)) }
+
+func (a Agent) is(kept cloud.Agent) bool { return kept.Program == a.Program && kept.Model == a.Model }
+
 func (a Agent) counts(kept cloud.Agent) bool {
-	return kept.Program == a.Program && kept.Model == a.Model && (kept.Effort == a.Effort || kept.State == cloud.AtLimit)
+	return a.is(kept) && (kept.Effort == a.Effort || kept.State == cloud.AtLimit)
 }
 
 func stateOf(name string, a Agent, kept cloud.Agent, limit engine.Limit, now time.Time) cloud.Agent {
@@ -140,7 +171,7 @@ func (f *Factory) agentsNow(ctx context.Context) ([]cloud.Agent, error) {
 	if err != nil {
 		return nil, err
 	}
-	agents, err := f.agentsAt(ctx, source)
+	agents, err := f.agentsHere(ctx, source)
 	if err != nil {
 		return nil, err
 	}
@@ -157,7 +188,7 @@ func (f *Factory) agentsNow(ctx context.Context) ([]cloud.Agent, error) {
 
 func (f *Factory) due(name string, a Agent, kept cloud.Agent, began, now time.Time) bool {
 	n := f.agentNow(name, a, kept, now)
-	return n.State != cloud.AtLimit &&
+	return n.State != cloud.AtLimit && !f.limitedElsewhere(name, a, now) &&
 		(n.Checked.Before(began) || kept.State == cloud.AtLimit || now.Sub(n.Checked) >= a.interval(kept.State))
 }
 
@@ -197,7 +228,7 @@ func (w *watch) look(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	agents, err := w.f.agentsAt(ctx, source)
+	agents, err := w.f.agentsHere(ctx, source)
 	if err != nil {
 		return err
 	}
@@ -210,7 +241,7 @@ func (w *watch) look(ctx context.Context) error {
 	}
 	for name, a := range agents {
 		if w.asking[name] || a.AtOnce != 0 && sessions(held, name)+w.f.talks.with(name) >= a.AtOnce ||
-			!w.f.due(name, a, kept[name], w.began, time.Now()) && !w.f.wanted(name, a, kept[name], time.Now()) {
+			!w.isToAsk(name, a, kept[name]) {
 			continue
 		}
 		w.asking[name] = true
@@ -227,13 +258,21 @@ func (w *watch) look(ctx context.Context) error {
 	return nil
 }
 
+func (w *watch) isToAsk(name string, a Agent, kept cloud.Agent) bool {
+	now := time.Now()
+	return w.f.due(name, a, kept, w.began, now) || w.f.wanted(name, a, kept, now) || w.f.probes(name, a, now)
+}
+
 func (w *watch) asks(ctx context.Context, name string, a Agent, c Config) error {
 	defer w.f.onlyAsker(name)()
 	kept, err := w.f.checked()
-	if err != nil || !w.f.due(name, a, kept[name], w.began, time.Now()) && !w.f.wanted(name, a, kept[name], time.Now()) {
+	if err != nil || !w.isToAsk(name, a, kept[name]) {
 		return err
 	}
-	_, err = w.f.question(ctx, name, a, c)
+	r, err := w.f.question(ctx, name, a, c)
+	if _, reached := w.f.limit(name, a); reached && r.Limit == nil && r.Verdict != engine.Passed && cloud.Replaced(r.Reason) {
+		w.f.able.fails(agentOf(name), fault(r))
+	}
 	return err
 }
 
@@ -249,12 +288,18 @@ func (f *Factory) question(ctx context.Context, name string, a Agent, c Config) 
 		s.trusted = append(s.trusted, c.Repositories[name].Path)
 	}
 	defer os.RemoveAll(f.sessionDir(s.id))
+	var head cloud.Head
+	head.Sequence, head.Hash = f.Book.Head()
 	began := time.Now()
 	r := f.ask(ctx, a, s, nil)
 	if errors.Is(ctx.Err(), context.Canceled) || f.asked().After(began) {
 		return r, nil
 	}
-	return r, f.heard(name, a, r)
+	err := f.keepResult(name, a, r, &head)
+	if _, reached := f.limit(name, a); reached {
+		f.share.hurry.Store(true)
+	}
+	return r, err
 }
 
 func (f *Factory) answers(ctx context.Context, name string, a Agent, c Config, since time.Time) error {
@@ -263,9 +308,14 @@ func (f *Factory) answers(ctx context.Context, name string, a Agent, c Config, s
 	if err != nil {
 		return err
 	}
-	switch now := f.agentNow(name, a, kept[name], time.Now()); {
-	case now.State == cloud.AtLimit:
-		return nil
+	switch now, last := f.agentNow(name, a, kept[name], time.Now()), kept[name]; {
+	case now.State == cloud.AtLimit || f.limitedElsewhere(name, a, time.Now()):
+		if !a.counts(last) || last.State != cloud.Failing || !cloud.Replaced(last.Reason) {
+			return nil
+		}
+		if !last.Checked.Before(f.able.askedAt()) {
+			return errors.New(string(engine.Cannot) + ": " + last.Reason)
+		}
 	case now.State == cloud.Unchecked || now.Checked.Before(since):
 	case now.State == cloud.Failing:
 		return errors.New(string(engine.Cannot) + ": " + now.Reason)
@@ -298,11 +348,12 @@ type spot struct {
 type told struct {
 	last uint64
 	of   map[spot]health
+	at   map[spot]time.Time
 }
 
 func (t *told) read(events []ledger.Event) error {
 	if t.of == nil {
-		t.of = map[spot]health{}
+		t.of, t.at = map[spot]health{}, map[spot]time.Time{}
 	}
 	for _, e := range events {
 		if e.Operation == OpChecked {
@@ -310,11 +361,20 @@ func (t *told) read(events []ledger.Event) error {
 			if err := json.Unmarshal([]byte(e.Evidence), &said); err != nil {
 				return err
 			}
-			t.of[spot{said.ID, said.Agent}] = said
+			at := spot{said.ID, said.Agent}
+			t.of[at] = said
+			t.at[at], _ = time.Parse(time.RFC3339Nano, e.At)
 		}
 		t.last = e.Sequence
 	}
 	return nil
+}
+
+func recordedAs(h cloud.Host) string {
+	if h.ID == 0 {
+		return h.Machine
+	}
+	return h.Name()
 }
 
 func (f *Factory) noteAgents(ctx context.Context, hosts []cloud.Host, whole bool) error {
@@ -333,10 +393,7 @@ func (f *Factory) noteAgents(ctx context.Context, hosts []cloud.Host, whole bool
 	}
 	for _, h := range hosts {
 		delete(gone, h.ID)
-		name := h.Machine
-		if h.ID != 0 {
-			name = h.Name()
-		}
+		name := recordedAs(h)
 		if h.Gone && !h.This {
 			gone[h.ID] = name
 			continue
@@ -374,6 +431,6 @@ func (f *Factory) noteAgent(n health) error {
 	if err := f.Book.Note(OpChecked, "", n, satelle); err != nil {
 		return err
 	}
-	f.told.of[at] = n
+	f.told.of[at], f.told.at[at] = n, time.Now()
 	return nil
 }

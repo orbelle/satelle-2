@@ -2,6 +2,9 @@ package main
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/x509"
+	"encoding/base64"
 	"fmt"
 	"maps"
 	"os"
@@ -9,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/github"
@@ -39,6 +43,7 @@ const (
 	githubHook   = "SATELLE_SERVER_GITHUB_WEBHOOK_SECRET"
 	githubSite   = "SATELLE_SERVER_GITHUB_URL"
 	githubAPI    = "SATELLE_SERVER_GITHUB_API_URL"
+	checkSetting = "SATELLE_SERVER_CHECK_"
 )
 
 const usage = `usage: satelle-server serve [--addr HOST:PORT] [--behind-proxy] [--metrics-addr HOST:PORT] [--drain DURATION] | satelle-server version
@@ -95,6 +100,18 @@ All or none of these, to connect factories to the GitHub App:
 With this one as well, labelled issues become requests of the factories:
 
   SATELLE_SERVER_GITHUB_WEBHOOK_SECRET  the webhook secret of the App, whose webhook posts to ` + cloud.GitHubHookPath + `; without it the server hears nothing from GitHub
+
+Both or neither of these, for a check that signs in with a key pair and nobody present:
+
+  SATELLE_SERVER_CHECK_KEYS     the public halves of its pairs, with a space or a comma between them
+  SATELLE_SERVER_CHECK_FACTORY  the name of the one factory that they open
+
+  To make a pair:       openssl genpkey -algorithm ed25519 -out check.pem
+                        openssl pkey -in check.pem -pubout -outform DER | base64 -w0
+                        the second prints the public half, and check.pem stays with the check
+  What it opens:        the pages of that factory as a reader sees them, for an hour, and the head of its ledger at the hub; it changes nothing
+  To replace a key:     set the old and the new one and start the server, let the check use the new one, then set the new one alone and start again
+  To close the way in:  set neither and start the server, which ends every session of a check
 
 These have a default:
 
@@ -174,6 +191,9 @@ func open(ctx context.Context, s *service.Service) (service.Work, error) {
 	if c.GitHub, err = gitHub(); err != nil {
 		return none, err
 	}
+	if setup.Checks, setup.CheckFactory, err = checks(); err != nil {
+		return none, err
+	}
 	setup.Owner = store.Owner{Namespace: c.Namespace, Email: c.Email, Principal: c.Principal}
 	opening, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
@@ -193,6 +213,8 @@ func open(ctx context.Context, s *service.Service) (service.Work, error) {
 		held.Close()
 		return none, fmt.Errorf("SATELLE_SERVER_DATABASE_URL: %w", err)
 	}
+	held.As(Version)
+	hosts.As(Version)
 	provider := &oidc.RP{Issuer: issuer, ClientID: client, ClientSecret: secret, Log: s.Log}
 	running, stop := context.WithCancel(ctx)
 	var works sync.WaitGroup
@@ -228,6 +250,27 @@ func allOrNone(prefix string, keys map[string]*string) (set bool, err error) {
 		}
 	}
 	return true, nil
+}
+
+func checks() (keys []ed25519.PublicKey, factory string, err error) {
+	var values string
+	set, err := allOrNone(checkSetting, map[string]*string{"KEYS": &values, "FACTORY": &factory})
+	if err != nil || !set {
+		return nil, "", err
+	}
+	for i, value := range strings.FieldsFunc(values, func(r rune) bool { return r == ',' || unicode.IsSpace(r) }) {
+		der, _ := base64.StdEncoding.DecodeString(value)
+		parsed, _ := x509.ParsePKIXPublicKey(der)
+		key, ok := parsed.(ed25519.PublicKey)
+		if !ok {
+			return nil, "", fmt.Errorf("%sKEYS: value %d is not the public half of an Ed25519 key", checkSetting, i+1)
+		}
+		keys = append(keys, key)
+	}
+	if len(keys) == 0 {
+		return nil, "", fmt.Errorf("%sKEYS holds no key", checkSetting)
+	}
+	return keys, factory, nil
 }
 
 func elsewhere(setting string, into *string) (err error) {

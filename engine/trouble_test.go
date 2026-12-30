@@ -322,7 +322,7 @@ func TestNoLimitMovesAStoryWhileNoMachineOffersItsWord(t *testing.T) {
 		w.pass(20 * time.Minute)
 		w.finds(withoutWord("kiln", "sto_1"), withoutWord("scanner", "sto_1"))
 		w.pass(20 * time.Minute)
-		_, err := w.book.Tag([]string{"sto_1"}, []string{"area:web"}, nil, orchestrator)
+		_, err := w.book.Tag([]string{"sto_1"}, []string{"area:web"}, nil, "", orchestrator)
 		w.must(err)
 		w.pass(20 * time.Minute)
 		w.finds(withoutWord("scanner", "sto_1"))

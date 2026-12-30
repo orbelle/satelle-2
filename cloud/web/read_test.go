@@ -371,7 +371,7 @@ func TestWhatAPartOrAnActTakesIsAskedForAndAWrongQuestionIsToldIt(t *testing.T) 
 	c := newCaller(t)
 	list := reads(t, c.session, object{"help": []string{}}).Data.Help
 	parts, acts := slices.Sorted(maps.Keys(list.Parts)), slices.Sorted(maps.Keys(list.Acts))
-	if len(parts) != 15 || !slices.Equal(acts, slices.Sorted(maps.Keys(changesOf))) {
+	if len(parts) != 16 || !slices.Equal(acts, slices.Sorted(maps.Keys(changesOf))) {
 		t.Fatalf("help names the parts %q and the acts %q", parts, acts)
 	}
 	for name, says := range list.Parts {
@@ -402,6 +402,9 @@ func TestWhatAPartOrAnActTakesIsAskedForAndAWrongQuestionIsToldIt(t *testing.T) 
 		}
 		if says.Short != "" {
 			asks = object{"give": slices.Collect(maps.Keys(says.Fields)), "order": []string{"-id"}, "most": 1}
+			if name == "work" {
+				asks["where"] = object{"id": "sto_1"}
+			}
 			for _, field := range strings.Fields(says.Short) {
 				if says.Fields[field] == "" {
 					t.Errorf("%s gives %s in short, and does not say what it is", name, field)

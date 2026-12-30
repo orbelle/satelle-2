@@ -26,12 +26,15 @@ const (
 	SessionLife = 7 * 24 * time.Hour
 	DeviceLife  = 10 * time.Minute
 	page        = 500
+	pause       = 10 * time.Millisecond
 )
 
 var (
 	ErrWaiting = errors.New("nobody has confirmed the code yet")
 	ErrRefused = errors.New("the sign-in was refused")
 	ErrGone    = errors.New("the code is no longer good")
+
+	errJoined = errors.New("a machine joined another factory meanwhile")
 )
 
 func Secret() string {
@@ -51,6 +54,8 @@ type Server struct {
 	owner   Owner
 	turns   turns
 	layouts sync.Map
+	by      liveBy
+	held    heldRows
 }
 
 var _ cloud.Reader = (*Server)(nil)
@@ -60,6 +65,10 @@ func OpenServer(ctx context.Context, s Setup, tracer pgx.QueryTracer, log cloud.
 	if err != nil {
 		return nil, err
 	}
+	if err := s.checks(ctx, pool); err != nil {
+		pool.Close()
+		return nil, cause(err)
+	}
 	states, err := connect(ctx, s.Address, tracer, func(c *pgxpool.Config) {
 		c.MaxConns = statesAtOnce
 		c.ConnConfig.RuntimeParams["enable_seqscan"] = "off"
@@ -68,7 +77,12 @@ func OpenServer(ctx context.Context, s Setup, tracer pgx.QueryTracer, log cloud.
 		pool.Close()
 		return nil, err
 	}
-	return &Server{pool: pool, states: states, owner: s.Owner}, nil
+	return &Server{pool: pool, states: states, owner: s.Owner, held: heldRows{most: heldMost}}, nil
+}
+
+func (s *Server) As(program string) *Server {
+	s.by.program = program
+	return s
 }
 
 func (s *Server) Close() {
@@ -134,6 +148,14 @@ func (a Account) In(factory string) Access {
 		return Access{}
 	}
 	return a.Access[i]
+}
+
+func (a Account) Factories() (list []cloud.Factory) {
+	for _, in := range a.Access {
+		list = append(list, cloud.Factory{Name: in.Factory, Maker: in.Maker})
+	}
+	slices.SortFunc(list, func(a, b cloud.Factory) int { return byName(a.Name, b.Name) })
+	return list
 }
 
 const (
@@ -242,7 +264,7 @@ func (s *Server) credit(ctx context.Context, tx pgx.Tx, token, replaces string, 
 	if err != nil || same.RowsAffected() != 0 {
 		return err
 	}
-	if _, err := tx.Exec(ctx, "DELETE FROM cloud.credentials WHERE hash = $1", hash(replaces)); err != nil {
+	if err := endSignIns(ctx, tx, "c.hash = $1", hash(replaces)); err != nil {
 		return err
 	}
 	_, err = tx.Exec(ctx, "INSERT INTO cloud.credentials (hash, account, machine, signed, key, factory, makes) VALUES ($1, $2, $3, $4, $5, $6, "+strings.Replace(makes, "$8", "$7", 1)+")",
@@ -251,8 +273,56 @@ func (s *Server) credit(ctx context.Context, tx pgx.Tx, token, replaces string, 
 }
 
 func (s *Server) Revoke(ctx context.Context, token string) error {
-	_, err := s.pool.Exec(ctx, "DELETE FROM cloud.credentials WHERE hash = $1", hash(token))
-	return err
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error { return endSignIns(ctx, tx, "c.hash = $1", hash(token)) })
+}
+
+func endSignIns(ctx context.Context, tx pgx.Tx, which string, args ...any) error {
+	for {
+		err := pgx.BeginFunc(ctx, tx, func(tx pgx.Tx) error {
+			held, err := joinedBy(ctx, tx, which, args...)
+			if err != nil {
+				return err
+			}
+			for _, factory := range held {
+				if err := lock(ctx, tx, factory); err != nil {
+					return err
+				}
+			}
+			rows, err := tx.Query(ctx, "SELECT c.id FROM cloud.credentials c WHERE "+which+" ORDER BY c.id FOR UPDATE NOWAIT", args...)
+			if err != nil {
+				return err
+			}
+			ids, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+			if err != nil || len(ids) == 0 {
+				return err
+			}
+			now, err := joinedBy(ctx, tx, "c.id = ANY($1)", ids)
+			if err != nil {
+				return err
+			}
+			if slices.ContainsFunc(now, func(factory int64) bool { return !slices.Contains(held, factory) }) {
+				return errJoined
+			}
+			_, err = tx.Exec(ctx, "DELETE FROM cloud.credentials WHERE id = ANY($1)", ids)
+			return err
+		})
+		if !busy(err) && !errors.Is(err, errJoined) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(pause):
+		}
+	}
+}
+
+func joinedBy(ctx context.Context, tx pgx.Tx, which string, args ...any) ([]int64, error) {
+	rows, err := tx.Query(ctx, "SELECT DISTINCT h.factory FROM cloud.hosts h JOIN cloud.credentials c ON c.id = h.host WHERE "+which+" ORDER BY h.factory", args...)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[int64])
 }
 
 func (s *Server) Factories(ctx context.Context, account int64) (list []cloud.Factory, err error) {
@@ -367,6 +437,21 @@ func (s *Server) Picked(ctx context.Context, account int64, factory string, sequ
 		err = fmt.Errorf("%d events were asked for, and the ledger gave %d", len(sequences), len(found))
 	}
 	return found, err
+}
+
+func (s *Server) Settings(ctx context.Context, account int64, factory string) (e ledger.Event, found bool, err error) {
+	a, err := s.access(ctx, s.pool, account, factory)
+	if err != nil {
+		return e, false, err
+	}
+	rows, err := s.pool.Query(ctx, "SELECT e.event FROM cloud.described d JOIN cloud.events e ON e.factory = d.factory AND e.sequence = d.sequence WHERE d.factory = $1", a.id)
+	if err != nil {
+		return e, false, err
+	}
+	if e, err = pgx.CollectOneRow(rows, event); errors.Is(err, pgx.ErrNoRows) {
+		return e, false, nil
+	}
+	return e, err == nil, err
 }
 
 func (s *Server) Head(ctx context.Context, account int64, factory string) (cloud.Head, error) {

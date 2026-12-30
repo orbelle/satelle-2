@@ -39,7 +39,9 @@ func (f *Factory) occupy(a engine.Action) (free func()) {
 	}
 	count(a.Item, 1)
 	if a.NoPlace {
-		f.tally(f.quick, a.Item, 1)
+		f.mu.Lock()
+		f.quick[a.Item] = append(f.quick[a.Item], a)
+		f.mu.Unlock()
 	}
 	found, _ := f.turns.LoadOrStore(a.Item, &turn{})
 	t := found.(*turn)
@@ -57,7 +59,7 @@ func (f *Factory) occupy(a engine.Action) (free func()) {
 			t.work.RUnlock()
 		}
 		if a.NoPlace {
-			f.tally(f.quick, a.Item, -1)
+			f.quickEnds(a)
 		}
 		count(a.Item, -1)
 	}
@@ -134,7 +136,7 @@ func (c counted) Run(ctx context.Context, a engine.Action) engine.Report {
 		err = c.f.caughtUp(ctx, a)
 	}
 	if err != nil {
-		r = engine.Report{Verdict: engine.Cannot, Reason: err.Error(), Refused: r.Refused, Barred: r.Barred}
+		r = engine.Report{Verdict: engine.Cannot, Reason: err.Error(), Refused: r.Refused, Barred: r.Barred, Tags: r.Tags}
 	}
 	if a.Gate == "" && c.f.refusedIn(h, a, r) == "" {
 		r = c.f.judge(ctx, a, was, r)
@@ -162,6 +164,9 @@ func (c counted) Run(ctx context.Context, a engine.Action) engine.Report {
 	for i, c := range r.Criteria {
 		r.Criteria[i].Name, r.Criteria[i].Shown = veil(c.Name), veil(c.Shown)
 	}
+	for i, t := range r.Tags {
+		r.Tags[i] = engine.Tagging{Tag: veil(t.Tag), Reason: veil(t.Reason)}
+	}
 	for i := range r.Back {
 		r.Back[i].Reason = veil(r.Back[i].Reason)
 	}
@@ -184,16 +189,51 @@ func (f *Factory) tally(of map[string]int, id string, by int) {
 	}
 }
 
-func (f *Factory) runsQuick() string {
+func (f *Factory) quickEnds(a engine.Action) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	for id := range f.quick {
-		return alreadyQuick(id)
+	open := f.quick[a.Item]
+	i := slices.IndexFunc(open, func(o engine.Action) bool { return sameWork(o, a) })
+	if f.quick[a.Item] = slices.Delete(open, i, i+1); len(open) == 1 {
+		delete(f.quick, a.Item)
+	}
+}
+
+func inTurn(a, o engine.Action, agents map[string]Agent) bool {
+	if !a.NoPlace || !o.NoPlace || (a.Agent == "") != (o.Agent == "") {
+		return false
+	}
+	return agents[a.Agent].AtOnce == 0 && agents[o.Agent].AtOnce == 0
+}
+
+func waitsItsTurn(a engine.Action, open map[string][]engine.Action, agents map[string]Agent) string {
+	for _, id := range slices.Sorted(maps.Keys(open)) {
+		if slices.ContainsFunc(open[id], func(o engine.Action) bool { return inTurn(a, o, agents) }) {
+			return alreadyQuick(a, id)
+		}
 	}
 	return ""
 }
 
-func alreadyQuick(id string) string {
+func (f *Factory) runsQuick(ctx context.Context, a engine.Action) string {
+	agents, _ := f.agentsFor(ctx, a)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return waitsItsTurn(a, f.quick, agents)
+}
+
+func (f *Factory) agentsFor(ctx context.Context, a engine.Action) (map[string]Agent, error) {
+	if a.Agent == "" {
+		return nil, nil
+	}
+	source, _ := f.sourceOf(a.Item)
+	return f.agentsAt(ctx, source)
+}
+
+func alreadyQuick(a engine.Action, id string) string {
+	if a.Agent != "" {
+		return fmt.Sprintf("it already runs a session for %s, which needs no place, and does one of those at a time without at_once", id)
+	}
 	return fmt.Sprintf("it already runs %s, which needs no place, and does one of those at a time", id)
 }
 
@@ -388,7 +428,7 @@ func (f *Factory) script(ctx context.Context, a engine.Action) (_ *child, done f
 	}
 	s.env = append(s.env, signed...)
 	for _, name := range a.Secrets {
-		value, err := f.read(ctx, name, s.config.Secrets[name])
+		value, err := f.readWithTools(ctx, s.config, name)
 		if err != nil {
 			return nil, nil, !errors.As(err, new(unreadSecret)), err
 		}
@@ -566,6 +606,12 @@ func (f *Factory) session(ctx context.Context, a engine.Action) (_ setting, _ Ag
 	if err != nil {
 		return s, agent, made, err
 	}
+	sent := ""
+	if a.Kind == engine.KindAgent {
+		if sent, err = sentFor(events, a.Item); err != nil {
+			return s, agent, made, err
+		}
+	}
 	made.dir = s.dir
 	made.config = s.config
 	made.writes = a.Writes
@@ -576,11 +622,20 @@ func (f *Factory) session(ctx context.Context, a engine.Action) (_ setting, _ Ag
 	made.misses = a.Kind == engine.KindAgent && len(a.Commands) != 0
 	f.Book.View(func(applied engine.Applied, _ engine.State) {
 		made.proposes = applied.Sets[applied.Current].Actions.OrchestratorFirst()
+		made.tags = applied.MayTag(a)
 	})
 	var called []string
 	for _, name := range a.Commands {
 		made.commands = append(made.commands, scriptIn(s.substrate, name))
 		called = append(called, calledAs(name))
+	}
+	if made.asks, err = f.asksOwner(ctx, s, a); err != nil {
+		return s, agent, made, err
+	}
+	if a.Kind == engine.KindAgent && adapters[agent.Program].atWork != nil {
+		if made.gives, err = f.givesNotes(agent.Program, made.id, s.item); err != nil {
+			return s, agent, made, err
+		}
 	}
 	if a.Kind == engine.KindCold {
 		reads := false
@@ -732,7 +787,7 @@ func (f *Factory) session(ctx context.Context, a engine.Action) (_ setting, _ Ag
 	var principles []string
 	f.Book.View(func(applied engine.Applied, _ engine.State) { principles = applied.Principles(a) })
 	s.item.Talk.Drafts = f.openDrafts(s.item)
-	made.prompt = prompt(skill, principles, s.item, said, facts)
+	made.prompt = prompt(skill, principles, s.item, said, sent, facts)
 	return s, agent, made, nil
 }
 

@@ -342,6 +342,9 @@ type station struct {
 	leases []cloud.Lease
 	last   uint64
 	hash   string
+
+	hears   atomic.Bool
+	notices chan struct{}
 }
 
 func (c *crowd) call(what string, ask func(context.Context) error) error {
@@ -421,7 +424,7 @@ func (c *crowd) joins() {
 		}
 	}
 	for i := range machinesThatCall {
-		m := &station{SignIn: signedIn(c.t, c.large.server, "", c.browser), atWork: i != 0 && i <= machinesAtWork}
+		m := &station{SignIn: signedIn(c.t, c.large.server, "", c.browser), atWork: i != 0 && i <= machinesAtWork, notices: make(chan struct{}, 1)}
 		m.Server, m.Hub = c.server.address, c.server.address
 		m.last, m.hash = c.last.Sequence, c.last.Hash
 		if _, err := m.Join(c.t.Context(), "north", c.events[0], ""); err != nil {
@@ -460,11 +463,30 @@ func (c *crowd) callsOn() {
 	}
 	for i, m := range c.all {
 		c.running.Go(func() {
+			for ok, pause := true, 2*time.Second; ok; ok, pause = rest(pause), min(2*pause, time.Minute) {
+				m.Listen(ctx, "north", func() { m.hears.Store(true) }, func() {
+					select {
+					case m.notices <- struct{}{}:
+					default:
+					}
+				})
+				m.hears.Store(false)
+			}
+		})
+		waits := func(d time.Duration) bool {
+			select {
+			case <-time.After(d):
+			case <-m.notices:
+			case <-ctx.Done():
+			}
+			return ctx.Err() == nil
+		}
+		c.running.Go(func() {
 			for ok := rest(time.Duration(i) * time.Second / machinesThatCall); ok; {
 				asked := time.Now()
 				n, err := c.beat(m)
 				if err != nil {
-					ok = rest(time.Until(asked.Add(host.Rests(cloud.LeaseLife, false))))
+					ok = waits(time.Until(asked.Add(host.Rests(cloud.LeaseLife, false))))
 					continue
 				}
 				if !n.Prime && n.Head.Sequence > m.last {
@@ -476,7 +498,7 @@ func (c *crowd) callsOn() {
 						m.last, m.hash = ledger.Head(more)
 					}
 				}
-				ok = rest(time.Until(asked.Add(host.Rests(time.Duration(n.Milliseconds)*time.Millisecond, n.Prime || m.atWork))))
+				ok = waits(time.Until(asked.Add(host.Rests(time.Duration(n.Milliseconds)*time.Millisecond, !m.hears.Load() && (n.Prime || m.atWork)))))
 			}
 		})
 	}
@@ -573,6 +595,7 @@ type measured struct {
 	name, path, route      string
 	status, late           int
 	statements, rows, wait float64
+	beside                 float64
 	bytes                  []int
 	took                   []time.Duration
 	used                   used
@@ -658,7 +681,12 @@ func (c *crowd) measure(r *timed, m *measured) {
 	}
 	load()
 	m.late, m.bytes, m.took = 0, nil, nil
+	beside := func() float64 {
+		text := c.metrics()
+		return metricIn(c.t, text, "satelle_database_statements_total", "visit") + metricIn(c.t, text, "satelle_database_statements_total", "look")
+	}
 	count, statements, rows, seconds := figures(1)
+	others := beside()
 	before := c.used(r)
 	for len(m.took) < loadsOfAPage && m.late < loadsOfAPage {
 		load()
@@ -667,6 +695,7 @@ func (c *crowd) measure(r *timed, m *measured) {
 	loads := float64(len(m.took) + m.late)
 	_, statementsNow, rowsNow, secondsNow := figures(count + loads)
 	m.statements, m.rows = (statementsNow-statements)/loads, (rowsNow-rows)/loads
+	m.beside = (beside() - others) / loads
 	m.wait = 1000 * (secondsNow - seconds) / max(1, statementsNow-statements)
 	slices.Sort(m.bytes)
 	slices.Sort(m.took)
@@ -796,6 +825,11 @@ func TestThePagesOfAFactoryAreMeasuredUnderTheCallsOfItsMachines(t *testing.T) {
 		whole, ofDatabase, ofProcessor = whole+m.mean(), ofDatabase+database, ofProcessor+processor
 		fmt.Fprintf(&out, "| %s | %d | %d | %.0f | %.0f | %d | %.0f | %.0f | %.0f | %.0f | %.0f | %.0f | %.1f |\n", m.name, m.status, m.late, m.statements, m.rows, m.bytes[len(m.bytes)/2],
 			ms(m.took[len(m.took)/2]), ms(m.took[(len(m.took)*95+99)/100-1]), ms(m.mean()), ms(database), ms(processor), ms(m.mean()-database-processor), m.wait)
+	}
+	for _, m := range pages {
+		if all := m.statements + m.beside; m.path == home && (all == 0 || all > 10) {
+			t.Errorf("%s takes %.1f statements with the visit and the looks, and may take 10", m.name, all)
+		}
 	}
 	percent := func(d time.Duration) float64 { return 100 * d.Seconds() / whole.Seconds() }
 	fmt.Fprintf(&out, "\nOf the time of all pages together the database took %.0f%%, the processor %.0f%%, and waiting for either %.0f%%.\n", percent(ofDatabase), percent(ofProcessor), percent(whole-ofDatabase-ofProcessor))

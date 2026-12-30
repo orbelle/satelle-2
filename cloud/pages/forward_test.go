@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -39,6 +40,9 @@ func varied(t *testing.T) *world {
 		set.Epics = &engine.Epics{Tag: "mood"}
 		set.Trial = &engine.Trials{Ends: []string{"inking"}}
 		set.Workflows["sweeping"] = engine.Workflow{Name: "sweeping", Start: "sweep", Steps: map[string]engine.Step{"sweep": {Command: "sweep", Pass: "swept"}, "swept": {End: true}}}
+		essay := set.Workflows["essay"]
+		essay.Routes = append(essay.Routes, engine.Route{From: []string{"binned"}, To: "inking", By: []string{"patron"}})
+		set.Workflows["essay"] = essay
 		set.Schedules = map[string]engine.Schedule{"dust": {Workflow: "sweeping", Every: engine.Duration(6 * time.Hour), On: engine.OnMachine, Repository: "abbey"}}
 	})
 	w.pleads("ask_1", "Two wishes", "A song for the feast", engine.Origin{Source: "slack", Name: "#shop"})
@@ -117,6 +121,9 @@ func varied(t *testing.T) *world {
 	w.must(w.book.Describe("sto_map", "prose", []string{"mood:new"}, patron))
 	w.must(w.book.Move("sto_map", "binned", "", "it is lost", patron))
 	w.must(w.book.Move("sto_3", "binned", "", "no", patron))
+	w.create("sto_back", engine.Created{Title: "A song that comes back", Repository: "mill"})
+	w.must(w.book.Move("sto_back", "binned", "", "it is dull", patron))
+	w.must(w.book.Move("sto_back", "inking", "", "it is not", patron))
 	time.Sleep(10 * time.Minute)
 	return w
 }
@@ -180,6 +187,16 @@ func (w *world) everyAnswer() map[string]string {
 	return all
 }
 
+func (w *world) itemsWritten() map[string]string {
+	w.t.Helper()
+	rows, err := w.source.held.conn.Query(w.t.Context(), "SELECT id, (to_jsonb(i) - 'factory')::text FROM cloud.state_items i WHERE factory = $1", w.source.held.of["fac_1"])
+	w.must(err)
+	all, id, row := map[string]string{}, "", ""
+	_, err = pgx.ForEachRow(rows, []any{&id, &row}, func() error { all[id] = row; return nil })
+	w.must(err)
+	return all
+}
+
 func TestThePagesShowWhatTheWholeLedgerGives(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		w := varied(t)
@@ -187,15 +204,39 @@ func TestThePagesShowWhatTheWholeLedgerGives(t *testing.T) {
 		if len(events) > 400 {
 			t.Fatalf("%d events are not worked in at once", len(events))
 		}
+		for _, e := range events {
+			if e.Operation == engine.OpTroubleRaised && w.source.cleared == nil {
+				w.source.cleared = map[string][]uint64{"ann": {e.Sequence}}
+			}
+		}
+		w.source.acts = []cloud.Act{{ID: idOf(1), By: "ann", What: cloud.ActMove, About: "sto_1", To: "binned", Made: time.Now()},
+			{ID: idOf(2), By: "ann", What: cloud.ActHold, About: "sto_2", Made: time.Now()}}
+		opened := func(w *world) map[string]string {
+			all := w.pagesByPath()
+			all["what another sees"], all["what is cleared"] = w.as("bo", home), w.page(home+"?cleared=1")
+			all["what its sender sees"] = w.get(home, "Cookie", "satelle-sent="+idOf(2)).Body.String()
+			w.source.rights = []string{"see"}
+			all["what whoever only sees is shown"] = w.as("bo", home)
+			w.source.rights = nil
+			return all
+		}
 		w.must(w.source.settled(t.Context()))
-		shown, answered := w.pagesByPath(), w.everyAnswer()
+		shown, answered := opened(w), w.everyAnswer()
 		if len(shown) < 100 {
 			t.Fatalf("only %d pages were opened", len(shown))
 		}
-		for _, step := range []int{1, 7} {
+		written := w.itemsWritten()
+		for _, way := range []struct {
+			step int
+			anew bool
+		}{{1, false}, {7, false}, {7, true}} {
+			step := way.step
 			other := newWorld(t)
-			other.source.hosts = w.source.hosts
+			other.source.hosts, other.source.acts, other.source.cleared = w.source.hosts, w.source.acts, w.source.cleared
 			for n := step; ; n = min(n+step, len(events)) {
+				if way.anew {
+					other.source.reopens(t, database.Server)
+				}
 				other.source.events["fac_1"] = events[:n]
 				other.must(other.source.settled(t.Context()))
 				if n == len(events) {
@@ -204,6 +245,11 @@ func TestThePagesShowWhatTheWholeLedgerGives(t *testing.T) {
 			}
 			compares := func(what string, whole, got map[string]string) {
 				t.Helper()
+				for at := range got {
+					if _, there := whole[at]; !there {
+						t.Errorf("worked in %d by %d, there is a %s %s, and none from the whole ledger", step, step, what, at)
+					}
+				}
 				for at, want := range whole {
 					if got[at] != want {
 						i := 0
@@ -215,8 +261,82 @@ func TestThePagesShowWhatTheWholeLedgerGives(t *testing.T) {
 					}
 				}
 			}
-			compares("page", shown, other.pagesByPath())
+			compares("page", shown, opened(other))
 			compares("answer", answered, other.everyAnswer())
+			compares("row of", written, other.itemsWritten())
+		}
+		time.Sleep(time.Hour)
+	})
+}
+
+var ofTheFilling = regexp.MustCompile(`"[0-9a-f]{32}"|(\?|&amp;)late=1`)
+
+func TestTheListShowsTheSameBeforeAndAfterItsLiveRowsAreFilled(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := varied(t)
+		w.source.beat(working(4, "nut"))
+		w.source.acts = []cloud.Act{{ID: idOf(1), By: "ann", What: cloud.ActMove, About: "sto_5", To: "binned", Made: time.Now()}}
+		w.must(w.source.settled(t.Context()))
+		paths := []string{listed}
+		asks := func(name string, values ...string) {
+			for _, value := range values {
+				paths = append(paths, listed+"?"+url.Values{name: {value}}.Encode())
+			}
+		}
+		seen := map[string]bool{}
+		for _, l := range w.everyView() {
+			if at := reach(l); strings.HasPrefix(at, listed) && !seen[at] {
+				seen[at], paths = true, append(paths, at)
+			}
+		}
+		asks("ended", "1")
+		asks("mine", "1")
+		asks("kind", "story", "task")
+		asks("step", "inking", "printed", "binned", "pressed", "none")
+		asks("category", "verse", "prose", "poem")
+		asks("workflow", "essay", "poem", "sweeping")
+		asks("repository", "abbey", "mill", "Scriptorium")
+		asks("tag", "mood:old", "mood:new", "mood:lost")
+		asks("machine", "nut", "box")
+		asks("assignee", "quill", "goose", "ann")
+		asks("next", "patron", "decide", "run")
+		asks("item", "s-sto_4", "s-sto_song", "s-sto_leap", "sto_4", "sto_none")
+		asks("page", "1", "2", "9")
+		asks("q", "ode", "SONG", "sto_song", "mood:old", "tag:mood", "category:verse", "step:printed", "repository:mill", "assignee:", "machine:nut", "azure", "#shop", "wish", "slack", "rhymes", "rain pours", "it is lost", "the ink ran dry", "patron", "%", "_", `\`, "zebra")
+		for _, more := range []string{"&ended=1", "&mine=1", "&kind=story", "&ended=1&repository=mill", "&ended=1&tag=mood:old"} {
+			for _, q := range []string{"song", "a", "sto_", "step:binned"} {
+				paths = append(paths, listed+"?q="+url.QueryEscape(q)+more)
+			}
+		}
+		reads := func(unfilled bool) map[string]string {
+			w.source.unfilled = unfilled
+			all := map[string]string{}
+			for name, rights := range map[string][]string{"ann": nil, "bo": {"see"}, "cy": {"see", "change"}} {
+				w.source.person, w.source.rights = name, rights
+				for _, path := range paths {
+					rec := w.get(path)
+					all[name+" "+path] = strconv.Itoa(rec.Code) + ofTheFilling.ReplaceAllString(rec.Body.String(), "")
+				}
+			}
+			w.source.person, w.source.rights = "ann", nil
+			for name, f := range map[string]pages.Filter{"all": {}, "ended": {Ended: true}, "words": {Words: "song"}, "tags": {Tags: []string{"mood:old"}, Ended: true}, "step": {Step: "printed", Ended: true}, "repository": {Repository: "mill"}} {
+				a, err := w.answers().Stories(t.Context(), "fac_1", f, 1)
+				data, fault := json.Marshal(a)
+				w.must(fault)
+				all["answer "+name] = fmt.Sprint(string(data), err)
+			}
+			return all
+		}
+		before, after := reads(true), reads(false)
+		for at, want := range before {
+			if got := after[at]; got != want {
+				i := 0
+				for i < min(len(want), len(got)) && got[i] == want[i] {
+					i++
+				}
+				cut := func(s string) string { return s[max(0, min(i, len(s))-200):min(len(s), i+300)] }
+				t.Errorf("%s says from the live rows\n%s\nand said before\n%s", at, cut(got), cut(want))
+			}
 		}
 		time.Sleep(time.Hour)
 	})
@@ -289,8 +409,8 @@ func TestAStateWithADamagedRowIsMadeAgainByTheCountAndByAPage(t *testing.T) {
 	for range 2 {
 		w.must(w.source.settled(t.Context()))
 	}
-	if w.source.read != all+1 {
-		t.Errorf("after the count met a damaged row %d events were worked in, and not one and then all %d", w.source.read, all)
+	if w.source.read != all {
+		t.Errorf("after the count met a damaged row %d events were worked in, and not all %d", w.source.read, all)
 	}
 	damages()
 	all = whole()
@@ -356,8 +476,8 @@ func TestASlowMachineReadsTheOpenStoriesOnceForEach100NewEvents(t *testing.T) {
 						t.Errorf("page %d works %d events in with %d readings of the open stories, and may take %d", pages+1, worked, readings, most)
 					}
 					left -= worked
-					says := fmt.Sprintf("This page is behind: the events from %d on are still being read.", head-left+1)
-					if behind := strings.Contains(body, "This page is behind"); behind != (left != 0) || behind && !strings.Contains(body, says) {
+					says := fmt.Sprintf("The menu is behind: the events from %d on are still being read.", head-left+1)
+					if behind := strings.Contains(body, "The menu is behind"); behind != (left != 0) || behind && !strings.Contains(body, says) {
 						t.Errorf("with %d events left page %d does not say so:\n%s", left, pages+1, body)
 					}
 				}

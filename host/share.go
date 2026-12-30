@@ -376,7 +376,7 @@ func (f *Factory) take(ctx context.Context, leases []cloud.Lease) error {
 		if t := s.tasks[l.ID]; t != nil {
 			t.kept = l.Result != ""
 		}
-		if l.Host != host || l.Result != "" || s.tasks[l.ID] != nil {
+		if l.Host != host || l.Result != "" || l.Milliseconds <= 0 || s.tasks[l.ID] != nil {
 			continue
 		}
 		i := slices.IndexFunc(begun, func(a engine.Action) bool {
@@ -771,9 +771,14 @@ type offer struct {
 	Aside   *ofAside     `json:"aside,omitempty"`
 	Cut     []cut        `json:"cut,omitempty"`
 	Refused []refusedAct `json:"refused,omitempty"`
+	Notes   []givenNote  `json:"notes,omitempty"`
+
+	Exceptions []keptException `json:"exceptions,omitempty"`
 
 	Short string `json:"short,omitempty"`
 	Type  string `json:"type,omitempty"`
+
+	Tags []string `json:"tags,omitempty"`
 
 	CanRun []string `json:"can_run,omitempty"`
 
@@ -788,6 +793,9 @@ type offer struct {
 
 	Check *cloud.Check `json:"check,omitempty"`
 	Asks  []ask        `json:"asks,omitempty"`
+
+	Heard  []lately `json:"heard,omitempty"`
+	Absent []string `json:"absent,omitempty"`
 }
 
 type obstacle struct {
@@ -894,11 +902,17 @@ func (f *Factory) seatOf(ctx context.Context, c Config, a engine.Action) (who, w
 		if why := f.lacksRole(a, cloud.Host{This: true}, true); why != "" {
 			return "", why, nil, nil
 		}
+		if why := f.withoutAgents(a, cloud.Host{This: true}); why != "" {
+			return "", nobody + why, nil, nil
+		}
 		if why, _ := f.able.offer(nil).hasNot(f.wordsNeeded(a)); why != "" {
 			return "", why, nil, nil
 		}
 		if why, needs := f.withoutSecret(c, a, f.able.offer(nil)); why != "" {
 			return "", why, nil, needs
+		}
+		if why, _ := f.able.offer(nil).hasNot(f.able.ofTools(f.secretsFor(c, a))); why != "" {
+			return "", why, nil, nil
 		}
 		if why := f.leavesTo(a, cloud.Host{This: true}); why != "" {
 			return "", why, nil, nil
@@ -952,6 +966,10 @@ func (f *Factory) typeAt(r engine.Running, h cloud.Host) string {
 	return is
 }
 
+func (f *Factory) tagsOn(r engine.Running, h cloud.Host) []string {
+	return r.Tags(f.machineOf(h), f.saidBy(h).tags)
+}
+
 func (f *Factory) takesNothing(r engine.Running, h cloud.Host) bool {
 	return r.TakesNothing(f.machineOf(h))
 }
@@ -987,7 +1005,7 @@ func (f *Factory) pick(ctx context.Context, c Config, a engine.Action) (who, why
 	}
 	var whys []string
 	most, busy, has := 0, f.busy(c), f.has(c)
-	mayYet, lacks := false, false
+	mayYet, lacks, places := false, false, false
 	running, whoLevel, awaits := f.inForce(c), 0, 0
 	hosts := f.role.known()
 	for _, h := range hosts {
@@ -999,7 +1017,14 @@ func (f *Factory) pick(ctx context.Context, c Config, a engine.Action) (who, why
 			whys = append(whys, cloud.Short(h.Worker(), hosts)+": "+why)
 			continue
 		}
-		further, level := placeFor(a, held[a.Item]) != a.Item, 0
+		o, _ := f.offerOf(h)
+		further, own := placeFor(a, held[a.Item]) != a.Item, 0
+		if a.Agent != "" {
+			if name, _, _ := f.doneBy(ctx, o, a); name == a.Agent {
+				own = 4
+			}
+		}
+		level := own
 		if !check && f.typeAt(running, h) == engine.Dedicated {
 			level++
 		}
@@ -1012,7 +1037,10 @@ func (f *Factory) pick(ctx context.Context, c Config, a engine.Action) (who, why
 			whys = append(whys, cloud.Short(h.Worker(), hosts)+": "+left)
 			continue
 		}
-		if is == sending && !further {
+		places = places || is == sending
+		if is == sending && further {
+			awaits = max(awaits, own)
+		} else if is == sending {
 			awaits = max(awaits, level)
 		}
 		if is == crowded {
@@ -1026,7 +1054,6 @@ func (f *Factory) pick(ctx context.Context, c Config, a engine.Action) (who, why
 			}
 			continue
 		}
-		o, _ := f.offerOf(h)
 		rank := 2 * (o.Items - len(placesIn(held)))
 		if h.This {
 			rank++
@@ -1042,6 +1069,9 @@ func (f *Factory) pick(ctx context.Context, c Config, a engine.Action) (who, why
 		why := strings.Join(whys, "; ")
 		if lacks && !mayYet {
 			why = nobody + why
+		}
+		if places {
+			full = nil
 		}
 		return "", why, full, missing
 	}
@@ -1107,6 +1137,9 @@ func (f *Factory) unfit(ctx context.Context, h cloud.Host, a engine.Action, targ
 			return "the files of an item with no repository would be lost with this machine", never
 		}
 	}
+	if why := f.withoutAgents(a, h); why != "" {
+		return why, wanting
+	}
 	if a.Agent != "" {
 		name, why, is := f.doneBy(ctx, o, a)
 		if why != "" {
@@ -1142,6 +1175,13 @@ func (f *Factory) roomAt(ctx context.Context, h cloud.Host, o offer, a engine.Ac
 		return crowdedOr(f.room(ctx, a))
 	}
 	why, full := f.crowded(ctx, a, held, f.held()[h.Worker()], "it", o.Items)
+	if why == "" && a.NoPlace {
+		c, err := f.Config(ctx)
+		if err != nil {
+			return err.Error(), perhaps
+		}
+		why = lean(a, limitsOf(f.typeAt(f.inForce(c), h)), o.Load)
+	}
 	if o.Full != "" && !placesIn(held)[placeFor(a, held[a.Item])] && !a.NoPlace && (why == "" || full) {
 		return o.Full, crowded
 	}

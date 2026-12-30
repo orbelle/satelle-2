@@ -114,7 +114,34 @@ func claudeAllow(data []byte, list []string) ([]byte, error) {
 	return made.Bytes(), err
 }
 
-const briefHook = `{"type":"command","command":"satelle brief","timeout":30}`
+const (
+	briefHook     = `{"type":"command","command":"satelle brief","timeout":30}`
+	beforeCommand = "PreToolUse"
+	afterActs     = "PostToolBatch"
+	runsCommands  = "Bash|Monitor"
+)
+
+func claudeCalls(line string) string {
+	command, _ := json.Marshal(line + " || exit 1")
+	return `{"type":"command","command":` + string(command) + `,"timeout":30}`
+}
+
+func (h hook) group() json.RawMessage {
+	if h.matcher == "" {
+		return json.RawMessage(`{"hooks":[` + h.handler + `]}`)
+	}
+	matcher, _ := json.Marshal(h.matcher)
+	return json.RawMessage(`{"matcher":` + string(matcher) + `,"hooks":[` + h.handler + `]}`)
+}
+
+func (h hook) matches(group []jsonField) bool {
+	at := slices.IndexFunc(group, func(f jsonField) bool { return f.name == "matcher" })
+	if at < 0 || h.matcher == "" {
+		return at < 0 && h.matcher == ""
+	}
+	matcher, _ := json.Marshal(h.matcher)
+	return sameJSON(group[at].value, matcher)
+}
 
 var claudeOldCall = regexp.MustCompile(`"\$p" (hook(?:-v2)?) (claude) (\w+)`)
 
@@ -127,15 +154,14 @@ func claudeCall(command string) (words []string, ours bool) {
 	return callOf(command)
 }
 
-func claudeHooks(value []byte, brief string, known func([]string) bool) ([]byte, []Hook, error) {
+func claudeHooks(value []byte, wanted hook, known func([]string) bool) ([]byte, []Hook, error) {
 	events, err := fieldsOf(value)
 	if err != nil {
 		return nil, nil, err
 	}
 	var now []jsonField
 	var taken []Hook
-	adds := json.RawMessage(`{"hooks":[` + briefHook + `]}`)
-	briefed, added := brief == "", false
+	there, added := wanted.event == "", false
 	for _, event := range events {
 		var groups, kept []json.RawMessage
 		if err := json.Unmarshal(event.value, &groups); err != nil {
@@ -146,7 +172,7 @@ func claudeHooks(value []byte, brief string, known func([]string) bool) ([]byte,
 			if err != nil {
 				return nil, nil, fmt.Errorf("%s: %w", event.name, err)
 			}
-			always := !slices.ContainsFunc(parts, func(f jsonField) bool { return f.name == "matcher" })
+			fits := event.name == wanted.event && wanted.matches(parts)
 			at := slices.IndexFunc(parts, func(f jsonField) bool { return f.name == "hooks" })
 			var handlers, stay []json.RawMessage
 			if at < 0 || json.Unmarshal(parts[at].value, &handlers) != nil {
@@ -160,10 +186,11 @@ func claudeHooks(value []byte, brief string, known func([]string) bool) ([]byte,
 				words, ours := claudeCall(does.Command)
 				ours = ours && does.Type == "command"
 				replaced := ours && !known(words)
-				if ours && brief == event.name && slices.Equal(words, []string{"brief"}) {
-					replaced = briefed || !always || !sameJSON(handler, []byte(briefHook))
-					briefed = briefed || !replaced
+				is := fits && sameJSON(handler, []byte(wanted.handler))
+				if ours && event.name == wanted.event && len(wanted.calls) != 0 && slices.Equal(words, wanted.calls) {
+					replaced = there || !is
 				}
+				there = there || is && !replaced
 				if replaced {
 					taken = append(taken, Hook{event.name, strings.Join(append([]string{"satelle"}, words...), " ")})
 				} else {
@@ -178,16 +205,16 @@ func claudeHooks(value []byte, brief string, known func([]string) bool) ([]byte,
 				kept = append(kept, group)
 			}
 		}
-		if event.name == brief && !briefed {
-			kept = append(kept, adds)
-			briefed, added = true, true
+		if event.name == wanted.event && !there {
+			kept = append(kept, wanted.group())
+			there, added = true, true
 		}
 		if len(kept) != 0 || len(groups) == 0 {
 			now = append(now, jsonField{event.name, arrayOf(kept)})
 		}
 	}
-	if !briefed {
-		now = append(now, jsonField{brief, arrayOf([]json.RawMessage{adds})})
+	if !there {
+		now = append(now, jsonField{wanted.event, arrayOf([]json.RawMessage{wanted.group()})})
 		added = true
 	}
 	if !added && len(taken) == 0 {
@@ -207,6 +234,42 @@ func claudeJudges(reads []string) string {
 	return string(settings)
 }
 
+func claudeAtWork(s session) string {
+	var events []jsonField
+	add := func(h hook) { events = append(events, jsonField{h.event, arrayOf([]json.RawMessage{h.group()})}) }
+	if s.asks != "" {
+		add(hook{event: beforeCommand, matcher: runsCommands, handler: claudeCalls(s.asks)})
+	}
+	if s.gives != "" {
+		add(hook{event: afterActs, handler: claudeCalls(s.gives)})
+	}
+	if len(events) == 0 {
+		return ""
+	}
+	return `{"hooks":` + string(objectOf(events)) + `}`
+}
+
+func claudeEnds(in io.Reader) (bool, error) {
+	var batch struct {
+		Calls []struct {
+			Tool string `json:"tool_name"`
+		} `json:"tool_calls"`
+	}
+	if err := json.NewDecoder(in).Decode(&batch); err != nil {
+		return false, fmt.Errorf("what the agent did cannot be read: %w", err)
+	}
+	for _, call := range batch.Calls {
+		if call.Tool == "StructuredOutput" {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func claudeGives(words string) any {
+	return map[string]any{"hookSpecificOutput": map[string]string{"hookEventName": afterActs, "additionalContext": words}}
+}
+
 var claude = adapter{
 	stdin:    func(s session) string { return s.prompt },
 	markers:  []string{"CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_PROJECT_DIR"},
@@ -223,9 +286,12 @@ var claude = adapter{
 	},
 	hooks: &hooks{
 		file:   ".claude/settings.json",
-		event:  "SessionStart",
+		dir:    "CLAUDE_PROJECT_DIR",
+		brief:  hook{event: "SessionStart", handler: briefHook, calls: []string{"brief"}},
+		owns:   hook{event: beforeCommand, matcher: runsCommands, handler: claudeCalls("satelle " + ChangesCommand)},
 		change: claudeHooks,
 	},
+	atWork: &atWork{most: 10000, ends: claudeEnds, gives: claudeGives},
 	args: func(s session) []string {
 		tools := []string{"Read", "Glob", "Grep"}
 		if len(s.writes) != 0 {
@@ -246,6 +312,8 @@ var claude = adapter{
 			for _, begins := range slices.Concat(s.reads, s.notes) {
 				rules = append(rules, "Bash("+begins+"*)")
 			}
+		} else if hooks := claudeAtWork(s); hooks != "" {
+			args = append(args, "--settings", hooks)
 		}
 		if len(rules) != 0 {
 			args = append(append(args, "--allowedTools"), rules...)

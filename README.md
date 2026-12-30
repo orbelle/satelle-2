@@ -71,13 +71,17 @@ curl -fsSL https://github.com/orbelle/satelle-2/releases/latest/download/install
 
 `make build` and `make dist` produce only the CLI. `make build-server` builds
 `satelle-server` and `satelle-hub`, and `make dist-server` packages the hub.
-[Hosting](docs/HOSTING.md) describes the image contract. `images.toml` says what the
-images hold (versioned from `.version`). A release is built and published on a
+[Hosting](docs/HOSTING.md) describes the image contract. [Live rows](docs/LIVE.md)
+says how the list of stories reads a factory, and how the other pages will. `images.toml` says what the images hold
+(versioned from `.version`). A release is built and published on a
 machine of your own with `scripts/release/build.sh` and `scripts/release/publish.sh`
 ([Publish a release](docs/RUN.md#publish-a-release)). `publish.sh` has
-`.github/workflows/worker.yml`, the only GitHub workflow, copy the image of the worker to
+`.github/workflows/worker.yml` copy the image of the worker to
 `ghcr.io/orbelle/satelle-2-worker`. A release changes no server that runs:
-[Run the image](docs/HOSTING.md#run-the-image) says how to run and update one. Tests run
+[Run the image](docs/HOSTING.md#run-the-image) says how to run and update one. The only other
+GitHub workflow, `.github/workflows/swap.yml`, puts the images of a release on two apps at Fly.
+It is started by hand or by a program, never by a release, and waits for a confirmation
+([Put a release on Fly](docs/RUN.md#put-a-release-on-fly)). Tests run
 in the factory's stations; GitHub runs no tests.
 
 ## Local checks
@@ -90,6 +94,7 @@ make shots          # screenshots of the story list, in shots/
 make pictures       # makes the pictures anew that the pages are compared with
 make behaviours     # what Satelle does, as its tests say it
 make measure-pages  # what each page costs on a large ledger, under the calls of 120 machines
+make measure-live   # what the live rows of docs/LIVE.md cost, for an event and for a load
 go test -count=1 ./...
 ```
 

@@ -104,7 +104,7 @@ func mark(seen Seen, all, less, late bool, now time.Time) string {
 	said := []any{seen.Head}
 	for _, h := range seen.Hosts {
 		word, check := checked(h)
-		said = append(said, word, h.ID, h.Machine, h.Signed, h.ForWork, h.Principal, h.Does, h.Chose, h.Prime, h.HandedBack, h.Gone, h.Serves, h.Cannot(), h.Given(), h.CanRun(), h.Runs(), h.Places(), h.Lacks(), h.Agents)
+		said = append(said, word, h.ID, h.Machine, h.Signed, h.ForWork, h.Principal, h.Does, h.Chose, h.Prime, h.HandedBack, h.Gone, h.Serves, h.Cannot(), h.Given(), h.CanRun(), h.Tags(), h.Runs(), h.Places(), h.Lacks(), h.Agents)
 		for _, a := range h.Agents {
 			said = append(said, a.Until.After(now))
 		}
@@ -132,9 +132,17 @@ func mark(seen Seen, all, less, late bool, now time.Time) string {
 	return digest(data)
 }
 
+func progress(seen Seen) string {
+	if seen.Reached.Made {
+		return digest([]byte("made"))
+	}
+	return digest([]byte(strconv.FormatUint(seen.Reached.Sequence, 10)))
+}
+
 func (h *Pages) changes(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	if !h.source.Access(r.Context(), r.PathValue("factory")).May(engine.RightSee) {
+	access := h.source.Access(r.Context(), r.PathValue("factory"))
+	if !access.May(engine.RightSee) && !access.May(engine.RightFollow) && !access.May(engine.RightManage) {
 		h.site.Fault(w, r, ErrNotFound)
 		return
 	}
@@ -148,6 +156,10 @@ func (h *Pages) changes(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	at := map[string]time.Time{}
+	if !access.May(engine.RightSee) {
+		tell(w, progress(seen), at)
+		return
+	}
 	for _, host := range seen.Hosts {
 		at[strconv.FormatInt(host.ID, 10)] = host.Seen.UTC()
 	}

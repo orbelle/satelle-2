@@ -74,14 +74,14 @@ func TestAPersonSignsInJoinsRaisesAStoryAndSeesItReleasedOnTheWeb(t *testing.T) 
 	if held := w.browser.Follow(w.browser.Open(w.server + "/f/trial/hold")); held.URL.Path != "/f/trial/stories" || !regexp.MustCompile(`aria-current="page">On hold <span class="count">1<`).MatchString(held.Body) || !strings.Contains(held.Body, ">A letter</a>") {
 		t.Errorf("the older address of what is on hold leads to %s, which shows:\n%s", held.URL, shown(held.Body))
 	}
-	who := func(show string) string {
-		return shown(regexp.MustCompile(`(?s)<td class="who".*?</td>`).FindString(w.open("/f/trial/stories?ended=1&show=" + url.QueryEscape(show) + "&q=letter")))
+	under := func(show string) string {
+		return shown(regexp.MustCompile(`(?s)<div class="under">.*?</td>`).FindString(w.open("/f/trial/stories?ended=1&show=" + url.QueryEscape(show) + "&q=letter")))
 	}
-	if said := who("hold"); said != "on hold" {
-		t.Errorf("while it is held the row of the letter says %q under Who", said)
+	if said := under("hold"); !strings.Contains(said, " on hold for ") {
+		t.Errorf("while it is held the row of the letter says %q under its title", said)
 	}
 	m.ok("unhold", id)
-	w.await("the row of the letter names the operator", func() bool { return who("needs") == "operator" })
+	w.await("the row of the letter names the operator", func() bool { return strings.Contains(under("needs"), " operator") })
 	presses("needs?open="+id, "Yes", url.Values{"answer": {"yes"}})
 	presses("queues/post", "Start post", nil)
 	w.await("the page shows the letter as sent", func() bool { return w.pageShows(id, "sent") })
@@ -89,8 +89,8 @@ func TestAPersonSignsInJoinsRaisesAStoryAndSeesItReleasedOnTheWeb(t *testing.T) 
 	if said := shown(letter.Body); !regexp.MustCompile(`Way Step When draft \S+ \S+ UTC bag \S+ \S+ UTC sent \S+ \S+ UTC Gates`).MatchString(said) {
 		t.Errorf("the page does not tell the way of the letter:\n%s", said)
 	}
-	if said := who(""); said != "sent" {
-		t.Errorf("at its end the row of the letter says %q under Who", said)
+	if said := under(""); !strings.HasPrefix(said, "sent for ") {
+		t.Errorf("at its end the row of the letter says %q under its title", said)
 	}
 	if said := shown(letter.Body); !strings.Contains(said, "Compliance complied: it passed every step and check of its workflow") {
 		t.Errorf("the page does not say that the letter complied:\n%s", said)
@@ -159,17 +159,17 @@ func TestAnOperatorChangesHowMuchAMachineTakesAtATerminalAndReadsItOnTheWeb(t *t
 	w.await("this machine is prime", func() bool { return m.status().prime() })
 	row := m.shownAs()
 	at := "/f/trial/machines?open=" + row
-	cell := func(class string) string {
-		return shown(regexp.MustCompile(`(?s)<td class="` + class + `".*?</td>`).FindString(w.open("/f/trial/machines")))
+	under := func() string {
+		return shown(regexp.MustCompile(`(?s)<div class="under">.*?</td>`).FindString(w.open("/f/trial/machines")))
 	}
 	most := func() string {
-		_, after, _ := strings.Cut(cell("status"), "max :")
+		_, after, _ := strings.Cut(under(), "max :")
 		number, _, _ := strings.Cut(after, " ")
 		return number
 	}
 	made := strings.Replace(row, "machine-", "m", 1)
-	if said := cell("alias"); said != made {
-		t.Errorf("the machine has the alias %q, and not %q", said, made)
+	if said := under(); !strings.HasPrefix(said, made+" ") {
+		t.Errorf("under its name the machine says %q, and not %q", said, made)
 	}
 	if said := shown(w.item(at).Body); !strings.Contains(said, name) {
 		t.Errorf("the opened machine does not say its full name %s:\n%s", name, said)
@@ -199,7 +199,7 @@ func TestAnOperatorChangesHowMuchAMachineTakesAtATerminalAndReadsItOnTheWeb(t *t
 
 	m.ok("setting", "machine_type=dedicated", "--machine", name, "it only does stories")
 	reads("the type that was set", "Machine type dedicated of this machine, set by "+u.Username+" at", "it only does stories machines.toml says nothing, and the usual value is balanced")
-	if said := cell("status"); !strings.Contains(said, "type :dedicated") {
+	if said := under(); !strings.Contains(said, "type :dedicated") {
 		t.Errorf("after its type was changed the line of the machine says %q", said)
 	}
 	if said := set(); !regexp.MustCompile(`(?m)machine_type .*dedicated +by ` + regexp.QuoteMeta(u.Username) + ` at .*: it only does stories`).MatchString(said) {
@@ -274,9 +274,7 @@ func TestAnOperatorDecidesOnTheWebAndTheStoryGoesOn(t *testing.T) {
 	if body := w.open("/f/trial/needs"); strings.Contains(body, `id="s-`+id+`"`) {
 		t.Errorf("the first page after the answer still lists the decision:\n%s", shown(body))
 	}
-	if said := shown(w.open("/f/")); !strings.Contains(said, "Actions 0") {
-		t.Errorf("after the answer the tile of the factory says:\n%s", said)
-	}
+	w.await("after the answer the tile of the factory has no action", func() bool { return strings.Contains(shown(w.open("/f/")), "Actions 0") })
 	done := w.carriedOut(sent)
 	if !strings.Contains(shown(done.Body), "Which ink: 1: Black") {
 		t.Errorf("the page does not say what was chosen:\n%s", shown(done.Body))

@@ -40,6 +40,8 @@ type placed struct {
 	holds  int
 	told   bool
 
+	last time.Time
+
 	answer  *cloud.Act
 	trouble *trouble
 	silent  *query.Issue
@@ -273,6 +275,9 @@ func (k *kept) sort(due []engine.Action) {
 		}
 	}
 	k.next = k.coming(due)
+	if k.live != nil {
+		return
+	}
 	k.open, k.opened = 0, map[string]int{}
 	for _, it := range k.state.Items {
 		if !it.Ended && !it.IsTask() {
@@ -280,27 +285,38 @@ func (k *kept) sort(due []engine.Action) {
 			k.opened[k.home(it.Repository)]++
 		}
 	}
-	k.menu = k.labelled("")
 	k.epics, k.aimed = k.counted(false), nil
 }
 
-func (k *kept) labelled(repository string) labels {
-	categories, tags, carried := map[string]int{}, map[string]int{}, map[string]int{}
+func (k *kept) tagged() map[string]labels {
+	type counts struct{ categories, tags, carried map[string]int }
+	of := map[string]counts{"": {map[string]int{}, map[string]int{}, map[string]int{}}}
 	for _, it := range k.state.Items {
-		if it.Ended || repository != "" && !k.belongs(it, repository) {
+		if it.Ended {
 			continue
 		}
 		story := 1
 		if it.IsTask() {
 			story = 0
 		}
-		categories[it.Category]++
-		for _, tag := range slices.Compact(slices.Sorted(slices.Values(k.tags(it)))) {
-			tags[tag]++
-			carried[tag] += story
+		for _, home := range append([]string{""}, k.homesFor(it)...) {
+			c, there := of[home]
+			if !there {
+				c = counts{map[string]int{}, map[string]int{}, map[string]int{}}
+				of[home] = c
+			}
+			c.categories[it.Category]++
+			for _, tag := range slices.Compact(slices.Sorted(slices.Values(k.tags(it)))) {
+				c.tags[tag]++
+				c.carried[tag] += story
+			}
 		}
 	}
-	return k.labels(repository, categories, tags, func(tag string) bool { return carried[tag] < 2 })
+	all := map[string]labels{}
+	for home, c := range of {
+		all[home] = k.labels(c.categories, c.tags, func(tag string) bool { return c.carried[tag] < 2 })
+	}
+	return all
 }
 
 func (k *kept) coming(due []engine.Action) folder {
@@ -339,14 +355,6 @@ func (k *kept) backlog() folder {
 		}
 	}
 	return f
-}
-
-func (k *kept) active() []count {
-	needs := count{Label: "for the operator", Size: k.persons(k.demands().entries)}
-	if needs.Size != 0 {
-		needs.Tone = toneSome
-	}
-	return []count{needs, {Label: "running", Size: k.view(engine.InRunning).number()}, {Label: "next", Size: k.next.number()}}
 }
 
 func (k *kept) pull() {
@@ -451,14 +459,10 @@ func pointed[T any](q url.Values, list []T, key func(T) string) int {
 	return slices.IndexFunc(list, func(e T) bool { return key(e) == q.Get(atItem) })
 }
 
-func (k *kept) labels(repository string, categories, tags map[string]int, rare func(tag string) bool) (l labels) {
+func (k *kept) labels(categories, tags map[string]int, rare func(tag string) bool) (l labels) {
 	var seldom []label
 	of := func(f facet, value string, n int) label {
-		href := k.search(f, value)
-		if repository != "" {
-			href += "&" + url.Values{ofRepository.name(): {repository}}.Encode()
-		}
-		return label{f.chip(value).label(), href, n}
+		return label{f.chip(value).label(), k.search(f, value), n}
 	}
 	for value, n := range categories {
 		if value != "" {
@@ -514,27 +518,6 @@ func (k *kept) viewed(f folder, r *http.Request, param string) viewed {
 
 func (v viewed) here() string { return v.Href }
 
-type current struct {
-	base   string
-	sent   []string
-	Groups []viewed
-}
-
-func (c current) here() string { return c.base }
-
-func (c current) about() (names []string) {
-	for _, id := range c.sent {
-		names = append(names, withBack(strings.TrimPrefix(id, unseen))...)
-	}
-	return names
-}
-
-func now(k *kept, r *http.Request) (string, any, bool) {
-	return "Active", current{base: k.to(""), sent: sentBy(r), Groups: []viewed{
-		k.viewed(k.demanded(r.URL.Query(), false), r, "actions"), k.viewed(*k.view(engine.InRunning), r, "running"), k.viewed(k.next, r, "coming"),
-	}}, true
-}
-
 func actions(k *kept, r *http.Request) (string, any, bool) {
 	v := k.viewed(k.demanded(r.URL.Query(), true), r, "page")
 	return v.Label, v, true
@@ -558,10 +541,12 @@ func health(k *kept, _ *http.Request) (string, any, bool) {
 
 type place struct {
 	Label  string
+	Title  string
 	Href   string
 	Number string
 	Counts []count
 	Active bool
+	Awaits bool
 }
 
 func (p place) Says() string {
@@ -583,7 +568,11 @@ func (p page) Views() []section {
 		here = c.here()
 	}
 	add := func(all []place, label, at, number string) []place {
-		return append(all, place{Label: label, Href: p.Base + at, Number: number, Active: p.Base+at == here})
+		one := place{Label: label, Href: p.Base + at, Number: number, Active: p.Base+at == here}
+		if at == atProcess {
+			one.Title = headings["process"].title
+		}
+		return append(all, one)
 	}
 	if !p.Sees() {
 		var own []place
@@ -592,57 +581,66 @@ func (p page) Views() []section {
 		}
 		return []section{{Places: add(own, "Members", atMembers, "")}}
 	}
-	work := add(nil, "Active", "", "")
-	counts := p.kept.active()
-	work[0].Counts = counts
-	f := p.kept.view(engine.InActions)
-	work = add(work, f.Label, f.at, "")
-	work[1].Counts = counts[:1]
-	inbox, fresh := noInbox.Label(), "0"
-	if asked := engine.NewRequests(p.kept.applied, p.kept.state); asked != nil {
-		inbox = asked.Label
-		if n := len(asked.Entries); n != 0 {
-			fresh = fmt.Sprintf("%d new", n)
+	m, unmade := p.menu, p.unmade()
+	of := func(all []place, label, at, number string) []place {
+		if !unmade {
+			return add(all, label, at, number)
 		}
+		all = add(all, label, at, "")
+		all[len(all)-1].Awaits = true
+		return all
 	}
-	work = add(work, inbox, atInbox, fresh)
-	if open := engine.AboutProcess(p.state); len(open) != 0 || p.applied.TakesProcess() {
-		work = add(work, "Process", atProcess, fmt.Sprint(len(open)))
+	work := of(nil, headings["now"].title, "", "")
+	work = of(work, m.Lanes[0].Label, m.Lanes[0].At, "")
+	if !unmade {
+		counts := m.active()
+		work[0].Counts, work[1].Counts = counts, counts[:1]
 	}
-	work = add(work, "Stories", atStories, fmt.Sprint(p.kept.open))
-	if p.kept.aim() != nil {
-		work = add(work, "Epics", atEpics, fmt.Sprint(p.Aims()))
+	fresh := "0"
+	if m.New != 0 {
+		fresh = fmt.Sprintf("%d new", m.New)
+	}
+	work = of(work, m.Inbox, atInbox, fresh)
+	if m.Takes {
+		work = of(work, "Process", atProcess, fmt.Sprint(m.Process))
+	}
+	work = of(work, "Stories", atStories, fmt.Sprint(m.Open))
+	if m.Aimed {
+		work = of(work, "Epics", atEpics, fmt.Sprint(m.Aims))
 	}
 	var rest []place
-	rest = add(rest, "Performance", atPerformance, fmt.Sprint(len(p.kept.homes())))
-	rest = add(rest, "Workflows", atWorkflows, fmt.Sprint(len(p.kept.flows(false))))
-	rest = add(rest, "Tasks", atTasks, fmt.Sprint(len(p.kept.flows(true))))
-	if p.machines != 0 {
-		rest = add(rest, "Machines", atMachines, fmt.Sprint(p.machines))
+	rest = of(rest, "Performance", atPerformance, fmt.Sprint(len(m.Repositories)))
+	rest = of(rest, "Workflows", atWorkflows, fmt.Sprint(m.Workflows))
+	rest = of(rest, "Tasks", atTasks, fmt.Sprint(m.Tasks))
+	if m.Machines != 0 {
+		rest = add(rest, "Machines", atMachines, fmt.Sprint(m.Machines))
 	}
-	if p.agents != 0 {
-		rest = add(rest, "Agents", atAgents, fmt.Sprint(p.agents))
+	if m.Agents != 0 {
+		rest = add(rest, "Agents", atAgents, fmt.Sprint(m.Agents))
 	}
 	if p.Manages() {
 		rest = add(rest, "Members", atMembers, "")
 	}
+	if m.Process != 0 && !m.Takes {
+		rest = add(rest, "Process", atProcess, fmt.Sprint(m.Process))
+	}
+	all := []section{{Places: work}, {Name: "Operations", Places: rest}}
+	if unmade && !m.Takes {
+		return all
+	}
 	var repositories []place
-	for _, name := range p.kept.homes() {
-		repositories = add(repositories, name, inRepository(name), fmt.Sprint(p.kept.opened[name]))
+	for _, r := range m.Repositories {
+		repositories = of(repositories, r.Name, inRepository(r.Name), fmt.Sprint(r.Count))
+		repositories[len(repositories)-1].Title = storiesOf(r.Name)
 	}
-	return []section{{Places: work}, {Name: "Operations", Places: rest}, {Name: "Repos", Places: repositories}}
+	return append(all, section{Name: "Repos", Places: repositories})
 }
 
-func (p page) Labels() labels {
-	if l, ok := p.Content.(*list); ok && l.repository() != "" {
-		return p.kept.labelled(l.repository())
-	}
-	return p.menu
-}
+func (p page) Labels() labels { return p.tags }
 
-func (p page) Seen() int { return p.machines }
+func (p page) Seen() int { return p.menu.Machines }
 
-func (p page) Crew() int { return p.agents }
+func (p page) Crew() int { return p.menu.Agents }
 
 func (p page) Entries(v viewed) table {
 	t := p.table(v.Param, v.Empty)
@@ -652,9 +650,7 @@ func (p page) Entries(v viewed) table {
 		return t
 	}
 	for _, r := range t.Rows {
-		for i, c := range r.Cells[1].Chips {
-			r.Cells[1].Chips[i].Class = strings.TrimSuffix(c.Class, " "+toneBad)
-		}
+		r.calms()
 	}
 	return t
 }
@@ -667,7 +663,6 @@ func (p page) Called(it *engine.Item) *action {
 }
 
 func (p page) entries(t table, all []placed) table {
-	t.lists()
 	var named []uint64
 	for _, e := range all {
 		if e.answer == nil {
@@ -679,18 +674,14 @@ func (p page) entries(t table, all []placed) table {
 	}
 	p.kept.fetch(named)
 	for _, e := range all {
-		if e.trouble != nil || e.silent != nil {
+		switch {
+		case e.trouble != nil || e.silent != nil:
 			t.Rows = append(t.Rows, p.held(e))
-			continue
-		}
-		if e.answer != nil {
+		case e.answer != nil:
 			t.Rows = append(t.Rows, p.given(e))
-			continue
+		default:
+			t.Rows = append(t.Rows, p.itemRow(e))
 		}
-		r := p.row(e.key(), p.kept.viewAt(e), p.headline(e))
-		r.Key = rowKey(e)
-		r.Cells = p.closed(e, r.Cells[0])
-		t.Rows = append(t.Rows, r)
 	}
 	return t
 }
@@ -703,9 +694,8 @@ func (p page) given(e placed) row {
 		s.Chose = s.Asks + ": " + s.Answer
 	}
 	chose := strings.TrimPrefix(strings.TrimPrefix(s.Chose, s.Asks), ": ")
-	r := p.row(e.key(), p.kept.viewAt(e), p.questioned(e.it, s.For, s.Asks)+": "+chose)
-	r.Quiet = true
-	r.Cells = inPlaces(cell{ID: fmt.Sprint(s.For)}, plain(chip{Text: says}), cell{Names: [][]chip{{{Look: "name", Text: s.By}}}}, r.Cells[0], p.age(s.Made))
+	r := p.row(cell{ID: fmt.Sprint(s.For)}, e.key(), p.kept.viewAt(e), p.questioned(e.it, s.For, s.Asks)+": "+chose)
+	r.Quiet, r.Stands, r.Updated = true, stands(plain(chip{Text: says}), [][]chip{{{Look: "name", Text: s.By}}}), p.age(s.Made)
 	return r
 }
 
@@ -745,6 +735,7 @@ func (p page) workers(e placed) (all [][]chip) {
 		if l.Agent != "" {
 			who = p.called(ofAssignee, l.Agent, l.Agent)
 		}
+		who.Works = true
 		all = append(all, []chip{who, p.called(ofMachine, p.On(l.Where), p.kept.short(l.Where))})
 	}
 	return all
@@ -766,15 +757,18 @@ func (p page) awaited(e placed) [][]chip {
 	}
 	switch runs := p.workers(e); {
 	case turn == engine.Operator:
-		return append(who, named(operator))
-	case !e.listed() && len(runs) != 0:
+		if who = append(who, named(operator)); p.numbered(e) != nil {
+			return who
+		}
+		return append(who, runs...)
+	case p.numbered(e) == nil && len(runs) != 0:
 		return append(who, runs...)
 	case len(who) != 0:
 		return who
 	case e.listed():
 		return [][]chip{named(engine.StandsNext)}
-	case e.it != nil && e.it.Ended:
-		return [][]chip{named(e.it.Step)}
+	case e.it != nil && e.it.Ended || e.stands == "" || e.stands == none:
+		return nil
 	}
 	return [][]chip{named(e.stands)}
 }
@@ -902,23 +896,7 @@ func (p page) name(e placed) string {
 	if e.it == nil {
 		return e.queue
 	}
-	return cmp.Or(e.it.Title, e.it.ID)
-}
-
-func (p page) closed(e placed, title cell) []cell {
-	var id, state cell
-	title.Found = p.foundIn(e)
-	if it := e.it; it != nil {
-		id, state = cell{ID: it.ID}, plain(p.stopped(it, p.label(it, ofStep, it.Step)))
-	} else {
-		id, state = cell{Href: p.link(p.kept.viewAt(e)), Text: "Queue"}, queued(e.carries())
-	}
-	if e.listed() {
-		if call := p.kept.first(e.it); call != nil && (call == e.it.Call || call.Judges() || call.Station != "" && !engine.Faulted(p.applied, p.state, e.it.ID)) {
-			id.ID, state = fmt.Sprint(call.ID), plain(chip{Text: call.Kind})
-		}
-	}
-	return inPlaces(id, state, cell{Names: p.awaited(e), Cue: p.cue(e)}, title, p.age(p.kept.stood(e)))
+	return nameOf(e.it)
 }
 
 func (p page) Standing(it *engine.Item) (fields []field) {

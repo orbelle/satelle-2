@@ -59,11 +59,13 @@ func (k keptStory) what() string {
 
 func (f *Factory) keptFile(id string) string { return f.runtime("kept", filepath.Base(id)+".json") }
 
-func (f *Factory) keeping(do func() error) error {
-	if err := os.MkdirAll(f.runtime("kept"), 0o700); err != nil {
+func (f *Factory) keeping(do func() error) error { return f.locked("kept", do) }
+
+func (f *Factory) locked(dir string, do func() error) error {
+	if err := os.MkdirAll(f.runtime(dir), 0o700); err != nil {
 		return err
 	}
-	lock, err := os.OpenFile(f.runtime("kept", "lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	lock, err := os.OpenFile(f.runtime(dir, "lock"), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return err
 	}

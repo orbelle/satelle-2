@@ -1,6 +1,7 @@
 package host
 
 import (
+	"bufio"
 	"context"
 	"os"
 	"os/exec"
@@ -82,5 +83,25 @@ func TestANewWorkerJudgesAnAgentThatIsNotInstalledOnceItsFallbackHasAnswered(t *
 				t.Errorf("it names the agent %d times and ends with %v", lines, err)
 			}
 		})
+	}
+}
+
+func TestANewWorkerWithoutWorkOfAnAgentIsJudgedForNone(t *testing.T) {
+	barePath(t, "agy")
+	w := newSmall(t)
+	files := someAgentWork("coder")
+	for _, program := range []string{"agy", "grok"} {
+		files[agentsFile] += "[agents." + program + "]\nprogram = \"" + program + "\"\nmodel = \"other\"\nfamily = \"two\"\nlimit = \"5m\"\n"
+	}
+	w.put(files)
+	w.canRunByFile("tester")
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	var said []Step
+	n := &newWorker{handedTo: handedTo{Machine: "nut"}, steps: steps{say: func(s Step) { said = append(said, s) }}, in: bufio.NewReader(strings.NewReader("")), home: t.TempDir(), root: w.Root, f: w.Factory}
+	must(t, n.trusts(ctx))
+	must(t, n.agents(ctx))
+	if len(said) != 0 || n.wrong != 0 || ctx.Err() != nil {
+		t.Errorf("it says %+v, and ends with %v", said, ctx.Err())
 	}
 }

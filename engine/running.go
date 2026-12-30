@@ -19,6 +19,7 @@ const (
 	RunningMax   = "max_stories"
 	RunningType  = "machine_type"
 	RunningLimit = "parallel.limit"
+	RunningTags  = "machine_tags"
 
 	Balanced  = "balanced"
 	Dedicated = "dedicated"
@@ -67,6 +68,10 @@ var (
 		n, err := strconv.Atoi(value)
 		return strconv.Itoa(n), err == nil && n >= Dynamic
 	}}
+	RunningTagged = RunningKind{"one or more tags with commas between them, each one word without white space or a comma", func(value string) (string, bool) {
+		tags, ok := MachineTags(value)
+		return strings.Join(tags, ","), ok
+	}}
 	RunningTypes = RunningKind{Dedicated + " or " + Balanced, func(value string) (string, bool) { return value, value == Dedicated || value == Balanced }}
 )
 
@@ -79,10 +84,23 @@ var RunningKeys = []RunningKey{
 	{RunningMax, RunningStories},
 	{RunningType, RunningTypes},
 	{RunningLimit, RunningCount},
+	{RunningTags, RunningTagged},
 }
 
-func (k RunningKey) OfMachine() bool {
+func (k RunningKey) OfMachine() bool { return k.InMachinesFile() || k.Name == RunningTags }
+
+func (k RunningKey) InMachinesFile() bool {
 	return k.Name == RunningMax || k.Name == RunningType
+}
+
+func MachineTags(text string) (tags []string, ok bool) {
+	for tag := range strings.SplitSeq(text, ",") {
+		if !isTag(tag) {
+			return nil, false
+		}
+		tags = include(tags, tag)
+	}
+	return tags, true
 }
 
 func RunningNamed(name string) (RunningKey, error) {
@@ -108,6 +126,9 @@ func PlainRunning(changes []RunningChange, machine string) ([]RunningChange, err
 		}
 		if machine != "" && !k.OfMachine() {
 			return nil, refuse("%s is a setting of the factory, and no machine has one of its own", change.Key)
+		}
+		if machine == "" && k.Name == RunningTags {
+			return nil, refuse("%s is a setting of one machine: name it with --machine", change.Key)
 		}
 		changes[i].Machine = machine
 		if change.To == "" {
@@ -210,7 +231,7 @@ func (r Running) All() []RunningValue {
 
 func (r Running) takenBack() (changes []RunningChange) {
 	for _, v := range r.All() {
-		if (RunningKey{Name: v.Key}).OfMachine() {
+		if (RunningKey{Name: v.Key}).InMachinesFile() {
 			changes = append(changes, RunningChange{Key: v.Key, Machine: v.Machine, From: v.Value})
 		}
 	}
@@ -254,6 +275,14 @@ func (r Running) Type(machine, said string) (value, from string) {
 		return value, FromAMachine
 	}
 	return Balanced, ""
+}
+
+func (r Running) Tags(machine string, said []string) []string {
+	if v, set := r.Own(RunningTags, machine); set {
+		tags, _ := MachineTags(v.Value)
+		return tags
+	}
+	return said
 }
 
 func (r Running) InFile(machine string) (number int, of string) {

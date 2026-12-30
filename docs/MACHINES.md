@@ -55,14 +55,20 @@ commands use come on top of the image.
 
 ### What the machine check asks for
 
-Every machine that takes work needs all of this. It is checked on each machine in the same way, whoever started it, before
-it gets its first step or gate and again while it works: see [Check a machine](RUN.md#check-a-machine). A machine that
-lacks one of these gets no step and no gate at all, also none that could do without it, until a later check passes.
+Every machine that takes work needs all of this, but for the agents, which only some machines need. It is checked on each
+machine in the same way, whoever started it, before it gets its first step or gate and again while it works: see
+[Check a machine](RUN.md#check-a-machine). A machine that lacks a part of its check gets no step and no gate at all, also
+none that could do without it, until a later check passes.
+
+The agents are a part of the check on a machine without roles, and on one with a role that has a step or gate which calls an
+agent. A machine that has roles, none of which has such work, is asked for no agent: none has to be installed or signed in
+there, and it is given no work of an agent. [Which machine a step goes to](SUBSTRATE.md#which-machine-a-step-goes-to) says
+what counts as such work. All other parts are the same for it.
 
 | Part of the check | What it has to be |
 |---|---|
-| Each program of [tools.toml](SUBSTRATE.md#toolstoml) | In the version that is named there. |
-| Each agent of [agents.toml](SUBSTRATE.md#agentstoml) | Its program is installed and signed in, by a person or with the variables of `agents.NAME.sign_in`, reaches the addresses that it calls, and answers a short question. An agent at its usage limit passes. So does one that is not signed in or not installed, as long as its `agents.NAME.fallback` answers there: the fallback then does its work. |
+| Each program of [tools.toml](SUBSTRATE.md#toolstoml) without `secrets` | In the version that is named there, on every machine, also when it is the program of an agent that the machine is not asked for. |
+| Each agent of [agents.toml](SUBSTRATE.md#agentstoml), where a role of the machine has work of any agent, or the machine has no roles | Its program is installed and signed in, by a person or with the variables of `agents.NAME.sign_in`, reaches the addresses that it calls, and answers a short question. An agent at its usage limit passes. So does one that is not signed in or not installed, as long as its `agents.NAME.fallback` answers there: the fallback then does its work. |
 | Each repository of the factory | It is there, and its git remote takes a push. That is tried with `git push --dry-run`, which changes nothing. A token that only reads is not enough. A repository without a git remote has no push to try, but on a machine that `satelle worker --start` started it fails. |
 | The script of `machine.check` | It exits with 0, where the factory names one. It is the place for what no file of the factory names, such as docker, a browser or a database: see [A check of the factory's own](SUBSTRATE.md#a-check-of-the-factorys-own). |
 
@@ -73,6 +79,7 @@ These are no part of the check. The table says what follows when one is missing.
 | Need | What a machine without it does not get |
 |---|---|
 | The right of its person in the factory: `manage` to `lead`, `change` to `work`, `contribute` to `own` | Without `manage` it is never prime. With `contribute` alone it gets only the work of stories that its person contributes to, and no secret. With less it gets no work. See [Sign a machine in](RUN.md#sign-a-machine-in). |
+| A program of [tools.toml](SUBSTRATE.md#toolstoml) with `secrets` | Only a machine that can read one of these secrets needs it. Without it that machine gets no step and no gate that names that secret, and all other work. `satelle status` names the program and how to mend it. |
 | `user.name` and `user.email` of git | No work is kept away, but a script that commits or merges fails. `satelle doctor` names what is not set. The worker image has both. |
 | `tar`, and `xz` for an archive that is packed with it | Satelle cannot install a tool that comes as such an archive. Until the tool is there in another way the machine check fails. |
 | For [the service](RUN.md#the-service): systemd of the user or launchd, a login shell that says its PATH, and leave to start at boot | Without systemd or launchd the service cannot be set up, and `satelle serve` does all the work. Until the login shell says its PATH, the service works for no factory. Without the leave it starts only when the user signs in, and may end with the session. |
@@ -81,12 +88,34 @@ These are no part of the check. The table says what follows when one is missing.
 | A folder of the program `satelle` that the user can write, on a file system that takes hard links | The same as in the row above: `satelle update` and `machine.follow_prime` change nothing and say why. The install script needs no hard link. |
 | A port that can be reached from outside | Nothing. It is there only for whoever asks [whether a worker is well](RUN.md#whether-a-worker-is-well), where `SATELLE_HEALTH_PORT` is set. |
 
+### What keeps a secret from an agent
+
+On Linux Satelle keeps what `satelle serve` and the scripts with a secret hold from the agents: see
+[From whom a secret is kept](SUBSTRATE.md#what-a-script-is-given). A machine has to allow three things for it:
+
+| What it has to allow | What follows without it |
+|---|---|
+| Landlock: Linux 5.19 or later with Landlock switched on, and, in a container, a profile that lets a program call `landlock_create_ruleset`, `landlock_add_rule` and `landlock_restrict_self` | An agent can read the environment of a script, a step or a gate with a secret that runs beside it. |
+| The call `prctl(PR_SET_DUMPABLE)` | A script can read `satelle serve`. |
+| A program file `satelle` that belongs to the user of `satelle serve`, on a file system that lets its mode be changed, and a lock file in `~/.config/satelle/program`, or under `XDG_CONFIG_HOME`. Programs of one user that share the file `satelle` need the same such folder. | A script can read `satelle serve` in the moment in which it hands over to a new program. |
+
+Where Landlock and one of the other two are missing, an agent can read `satelle serve` like a script. Work goes on in any case. `satelle status` then lists
+the machine under "machines lack" with "agents kept from secrets" and the call or the file that was refused. It is looked at
+again within a minute.
+
+Two more things are not looked at, and open `satelle serve` to a script, but not to an agent: that `satelle serve` runs as
+root, and that `/proc/sys/fs/suid_dumpable` is 1.
+
+On a machine with Landlock an agent, and all that it starts, cannot gain rights through `sudo` or another program that runs
+as its owner, cannot mount, and cannot look into a process that it did not start itself, such as with a debugger. A script
+of a step or gate still can.
+
 ### What the factory itself names
 
 What one factory needs beyond this stays in that factory, and is not listed here:
 
 - **The programs of [tools.toml](SUBSTRATE.md#toolstoml)**, and the addresses that they come from. They are parts of the
-  machine check.
+  machine check, but for those with `secrets`: only a machine that can read one of these secrets needs them.
 - **The programs of `secrets.NAME.command`**, with a sign-in of their own where they need one. A machine on which one gives
   nothing gets no step and no gate that names this secret. That also holds when it gives nothing only as the command of a
   step or gate starts, and until the secret has been read there again. `satelle status` names the machine and the secret.
@@ -114,11 +143,13 @@ up beforehand:
    [Without a git token](RUN.md#without-a-git-token).
 2. It clones each repository that has `repositories.NAME.url`, and installs the programs of `tools.toml`, in up to three
    attempts. What is still missing then fails the machine check, and `satelle serve` goes on trying to install the programs.
+   What Satelle installed there before is removed first. A program with `secrets` is not installed in this step.
 3. It goes on as `satelle serve`, so it needs no service. It records for the agent programs that they may trust the folders
    in which they work.
 4. It runs the machine check, and takes work only once that has passed.
 5. It installs a list of `tools.toml` that is applied later while it runs, without a restart. It stays joined, and what
-   runs on it goes on. It takes new work once the machine check has passed.
+   runs on it goes on. It takes new work once the machine check has passed. A program with `secrets` it installs once it
+   has read one of them, also when that is later, and before it takes work that names that secret.
 
 It does not install `satelle` or git, and signs no agent program in. It gives git no access but the tokens of the server.
 It installs an agent program only when `tools.toml` lists it.
@@ -186,7 +217,8 @@ Change one thing, and watch it for a day before the next.
    | above this CPU pressure | 30 | 60 |
    | above this io pressure | 10 | 10 |
 
-   It takes one more after 1 minute within them all.
+   It takes one more after 1 minute within them all, or at its next measurement when it is idle and full, see
+   [How many items a machine takes](SUBSTRATE.md#how-many-items-a-machine-takes).
 
    ```sh
    satelle setting machine_type=dedicated --machine nut "It only does stories"
@@ -226,7 +258,9 @@ Change one thing, and watch it for a day before the next.
    ```
 
    `machines.NAME.can_run` in `machines.toml` gives a machine one or more of these roles. It then gets only the work of their
-   workflows, with all steps and gates. So a machine can be kept for one workflow:
+   workflows, with all steps and gates, but for a gate that a role lists by its name: that goes only to machines with such
+   a role, see [Which machine a step goes to](SUBSTRATE.md#which-machine-a-step-goes-to).
+   So a machine can be kept for one workflow:
 
    ```toml
    [machines.nut]
@@ -255,7 +289,9 @@ Change one thing, and watch it for a day before the next.
 | Work that is ready does not start | `satelle status`: the row of each machine says how many items it takes, of how many, and why. | the reason is a limit of the load. With `machine.room_after` set, the page Active says "short of room". |
 
 It is broken and not busy when it also fails with nothing beside it, when `satelle status` lists something under
-"machine check not passed" or "machines lack", or when `satelle doctor` names a fault. More room does not help then.
+"machine check not passed" or "machines lack", or when `satelle doctor` names a fault. More room does not help then. Only
+the line "agents kept from secrets" stops no work: see
+[What keeps a secret from an agent](#what-keeps-a-secret-from-an-agent).
 
 A longer limit hides a busy machine and does not mend it. First let fewer items run there, and then look at the limit.
 

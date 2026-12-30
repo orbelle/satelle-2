@@ -1,26 +1,44 @@
 package host
 
 import (
+	"cmp"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/engine"
 )
 
 const noPlace = "name = \"small\"\nstart = \"first\"\n[steps.first]\ncommand = \"small\"\nno_place = true\npass = \"last\"\n[steps.last]\nend = true\n"
 
+const readers = coder + "[agents.other]\nprogram = \"claude\"\nmodel = \"coder\"\nfamily = \"one\"\nlimit = \"5m\"\n" +
+	"[agents.pair]\nprogram = \"claude\"\nmodel = \"coder\"\nfamily = \"one\"\nlimit = \"5m\"\nat_once = 2\n"
+
+func lightWork(item string) map[string]engine.Action {
+	return map[string]engine.Action{
+		"the command of a step": {Item: item, Step: "first", Kind: engine.KindCommand},
+		"the command of a gate": {Item: item, Step: "first", Kind: engine.KindCommand, Gate: "seen"},
+		"the agent of a step":   {Item: item, Step: "first", Kind: engine.KindAgent, Agent: "coder"},
+		"a review":              {Item: item, Step: "first", Kind: engine.KindCold, Agent: "coder", Gate: "read"},
+	}
+}
+
 func TestAStepThatNeedsNoPlaceRunsOnAFullMachineAndItsItemThenWaitsForOne(t *testing.T) {
 	t.Parallel()
+	runsAs(t, "light-reader", "cat > /dev/null\necho '{\"type\":\"result\",\"is_error\":false,\"structured_output\":{\"verdict\":\"passed\",\"reason\":\"ok\"}}'\n")
 	s := newSite(t, cloudtest.Migrated(t))
 	fl := s.fleet(2, "", map[string]string{
-		"small.toml": "name = \"small\"\nstart = \"first\"\n[steps.first]\ncommand = \"hold\"\npass = \"last\"\n[steps.last]\nend = true\n",
-		"quick.toml": "name = \"quick\"\nstart = \"apply\"\n[steps.apply]\ncommand = \"apply\"\nprime = true\nno_place = true\npass = \"long\"\n[steps.long]\ncommand = \"hold\"\npass = \"last\"\n[steps.last]\nend = true\n",
-		"rules.toml": "[[workflows.rule]]\ncategory = \"quick\"\nworkflow = \"quick\"\n" + onlyRule,
-	}, map[string]string{"hold": hold, "apply": "echo $SATELLE_ITEM >> $stage/applied\n"})
+		"small.toml":      "name = \"small\"\nstart = \"first\"\n[steps.first]\ncommand = \"hold\"\npass = \"last\"\n[steps.last]\nend = true\n",
+		"quick.toml":      "name = \"quick\"\nstart = \"look\"\n[steps.look]\nagent = \"reader\"\nskill = \"do\"\nno_place = true\npass = \"apply\"\n[steps.apply]\ncommand = \"apply\"\nprime = true\nno_place = true\ngates = [[\"light\", \"glance\"]]\npass = \"long\"\n[steps.long]\ncommand = \"hold\"\npass = \"last\"\n[steps.last]\nend = true\n",
+		"rules.toml":      "[[workflows.rule]]\ncategory = \"quick\"\nworkflow = \"quick\"\n[gates.light]\ncommand = \"light\"\nno_place = true\n[gates.glance]\nreview = \"do\"\nagents = [\"reader\"]\nno_place = true\n" + onlyRule,
+		"../skills/do.md": "Do it.\n", "../agents.toml": "[agents.reader]\nprogram = \"claude\"\nmodel = \"light-reader\"\nfamily = \"one\"\nlimit = \"1m\"\n",
+	}, map[string]string{"hold": hold, "apply": "echo $SATELLE_ITEM >> $stage/applied\n", "light": "true\n"})
 	fl.bothWork()
 	a := fl.hosts[0]
 	a.raise("sto_3")
@@ -31,8 +49,15 @@ func TestAStepThatNeedsNoPlaceRunsOnAFullMachineAndItsItemThenWaitsForOne(t *tes
 	if one, two := a.runs("sto_1"), a.runs("sto_2"); one != "host 1" || two != "host 2" {
 		t.Errorf("the long stories run on %q and %q", one, two)
 	}
-	if begun := a.did("sto_4", engine.OpStarted); len(begun) != 1 || begun[0].Step != "apply" || begun[0].Worker != "host 1" {
-		t.Errorf("begun is %+v", begun)
+	var begun []string
+	for _, b := range a.did("sto_4", engine.OpStarted) {
+		if begun = append(begun, b.Step+" "+b.Gate); b.Step == "apply" && b.Gate == "" && b.Worker != "host 1" {
+			t.Errorf("the step for the prime runs on %s", b.Worker)
+		}
+	}
+	slices.Sort(begun)
+	if want := []string{"apply ", "apply glance", "apply light", "look "}; !slices.Equal(begun, want) {
+		t.Errorf("begun is %q and not %q", begun, want)
 	}
 	fl.open("sto_1")
 	a.until("the next step has the place", func() bool { return exists(filepath.Join(fl.stage, "sto_4")) })
@@ -64,41 +89,45 @@ func TestNothingThatFillsAMachineHoldsBackAStepThatNeedsNoPlace(t *testing.T) {
 		{"the load of another machine", "", offer{Items: 1, Full: "pressed"}, false, works, "pressed", "host 2"},
 	} {
 		w := newSmall(t)
+		w.put(map[string]string{agentsFile: readers})
 		if c.config != "" {
 			w.parallel("[machine]\n", "[machine]\n"+c.config)
-		} else {
-			w.apply()
 		}
 		must(t, w.Book.Create("sto_1", engine.Created{Title: "one", Repository: "child"}, ann))
+		c.other.Has = []string{agentOf("coder")}
 		w.two(c.other)
 		c.fills(w)
-		a := engine.Action{Item: "sto_1", Step: "first", Kind: engine.KindCommand, Prime: c.prime}
-		if who, why, _ := w.assign(t.Context(), a); who != "" || !strings.Contains(why, c.why) {
-			t.Errorf("%s: work that needs a place goes to %q: %s", c.name, who, why)
-		}
-		a.NoPlace = true
-		if who, why, full := w.assign(t.Context(), a); who != c.who || len(full) != 0 {
-			t.Errorf("%s: work that needs none goes to %q and not to %s, and %v are full: %s", c.name, who, c.who, full, why)
-		}
 		program, err := os.Executable()
 		must(t, err)
 		sh, err := w.shift(t.Context(), program, "satelle 2.9.1", func(string) {})
 		must(t, err)
-		if began, err := sh.loop.Starts(a, c.who, func() (bool, error) { return true, nil }); !began || err != nil {
-			t.Errorf("%s: work that needs no place is given out and not begun: %v", c.name, err)
+		for what, a := range lightWork("sto_1") {
+			a.Prime = c.prime
+			if who, why, _ := w.assign(t.Context(), a); who != "" || !strings.Contains(why, c.why) {
+				t.Errorf("%s: %s that needs a place goes to %q: %s", c.name, what, who, why)
+			}
+			a.NoPlace = true
+			if who, why, full := w.assign(t.Context(), a); who != c.who || len(full) != 0 {
+				t.Errorf("%s: %s that needs none goes to %q and not to %s, and %v are full: %s", c.name, what, who, c.who, full, why)
+			}
+			if began, err := sh.loop.Starts(a, c.who, func() (bool, error) { return true, nil }); !began || err != nil {
+				t.Errorf("%s: %s that needs no place is given out and not begun: %v", c.name, what, err)
+			}
 		}
 	}
 
 	w := newSmall(t)
-	w.put(map[string]string{"workflows/rules.toml": "[[groups]]\nname = \"heavy\"\nsteps = [\"first\"]\nat_once = 1\n" + onlyRule})
+	w.put(map[string]string{agentsFile: readers, "workflows/rules.toml": "[[groups]]\nname = \"heavy\"\nsteps = [\"first\"]\nat_once = 1\n" + onlyRule})
 	for _, id := range []string{"sto_1", "sto_2"} {
 		must(t, w.Book.Create(id, engine.Created{Title: id, Repository: "child"}, ann))
 	}
-	w.two(offer{Items: 9})
+	w.two(offer{Items: 9, Has: []string{agentOf("coder")}})
 	w.begin("sto_2", "host 1")
-	a := engine.Action{Item: "sto_1", Step: "first", Kind: engine.KindCommand, Prime: true, NoPlace: true}
-	if who, why, _ := w.assign(t.Context(), a); who != "" || !strings.Contains(why, "group heavy has 1 of 1 items on this machine") {
-		t.Errorf("past a full group it goes to %q: %s", who, why)
+	for what, a := range lightWork("sto_1") {
+		a.Prime, a.NoPlace = true, true
+		if who, why, _ := w.assign(t.Context(), a); who != "" || !strings.Contains(why, "group heavy has 1 of 1 items on this machine") {
+			t.Errorf("past a full group %s goes to %q: %s", what, who, why)
+		}
 	}
 }
 
@@ -109,7 +138,7 @@ func TestAMachineRunsOneStepWithoutAPlaceAtATime(t *testing.T) {
 	fl.bothWork()
 	a := fl.hosts[0]
 	a.raise("sto_3")
-	a.waits("sto_3", "m1: "+alreadyQuick("sto_1"), "m2: "+alreadyQuick("sto_2"))
+	a.waits("sto_3", "m1: "+alreadyQuick(engine.Action{}, "sto_1"), "m2: "+alreadyQuick(engine.Action{}, "sto_2"))
 	if begun := a.did("sto_3", engine.OpStarted); len(begun) != 0 {
 		t.Errorf("a third one is begun beside the others: %+v", begun)
 	}
@@ -124,26 +153,145 @@ func TestAMachineRunsOneStepWithoutAPlaceAtATime(t *testing.T) {
 	w.apply()
 	w.checkPasses()
 	must(t, w.Book.Create("sto_1", engine.Created{Title: "one", Repository: "child"}, ann))
-	next := engine.Action{Item: "sto_1", Step: "first", Kind: engine.KindCommand, NoPlace: true}
-	free := w.occupy(engine.Action{Item: "sto_2", Step: "first", Kind: engine.KindCommand, NoPlace: true})
-	if who, why, _ := w.assign(t.Context(), next); who != "" || why != alreadyQuick("sto_2") {
-		t.Errorf("beside one that no longer counts and still runs it goes to %q: %s", who, why)
+	step, gate := lightWork("sto_1")["the command of a step"], lightWork("sto_1")["the command of a gate"]
+	for _, c := range []struct{ next, runs engine.Action }{{step, step}, {gate, step}, {step, gate}} {
+		c.next.NoPlace, c.runs.NoPlace, c.runs.Item = true, true, "sto_2"
+		w.takesTurns(c.next, c.runs)
 	}
+}
+
+func (w *trial) takesTurns(next, runs engine.Action) {
+	w.t.Helper()
+	free := w.occupy(runs)
+	if who, why, _ := w.assign(w.t.Context(), next); who != "" || why != alreadyQuick(next, runs.Item) {
+		w.t.Errorf("beside one that no longer counts and still runs it goes to %q: %s", who, why)
+	}
+	w.waitsUnderLease(next, free)
+	if who, why, _ := w.assign(w.t.Context(), next); who == "" {
+		w.t.Errorf("after the other has ended it goes nowhere: %s", why)
+	}
+}
+
+func (w *trial) waitsUnderLease(next engine.Action, free func()) {
+	w.t.Helper()
 	got, began := make(chan struct{}), false
 	go func() {
 		defer close(got)
-		began = w.getsPlace(t.Context(), next)
+		began = w.getsPlace(w.t.Context(), next)
 	}()
 	select {
 	case <-got:
-		t.Error("under a lease it begins beside one that still runs")
+		w.t.Error("under a lease it begins although it has to wait")
 	case <-time.After(every / 2):
 	}
 	free()
 	if <-got; !began {
-		t.Error("under a lease it does not begin when the other has ended")
+		w.t.Error("under a lease it does not begin when nothing holds it back")
 	}
-	if who, why, _ := w.assign(t.Context(), next); who == "" {
-		t.Errorf("after the other has ended it goes nowhere: %s", why)
+}
+
+func TestSessionsWithoutAPlaceRunOneAtATimeUnlessTheirAgentSaysHowMany(t *testing.T) {
+	t.Parallel()
+	flow := func(name, does string) string {
+		return "name = \"" + name + "\"\nstart = \"first\"\n[steps.first]\n" + does + "\npass = \"last\"\n[steps.last]\nend = true\n"
+	}
+	const light, does = "\nno_place = true", "\"\nskill = \"do\""
+	files := map[string]string{agentsFile: readers, "skills/do.md": "Do it.\n",
+		"workflows/quick.toml": flow("quick", "command = \"small\""+light), "workflows/one.toml": flow("one", "agent = \"coder"+does+light),
+		"workflows/pair.toml": flow("pair", "agent = \"pair"+does+light), "workflows/heavy.toml": flow("heavy", "agent = \"pair"+does)}
+	session := func(item, agent string) engine.Action {
+		return engine.Action{Item: item, Step: "first", Kind: engine.KindAgent, Agent: agent, NoPlace: true}
+	}
+	command := engine.Action{Item: "next", Step: "first", Kind: engine.KindCommand, NoPlace: true}
+	for _, at := range []string{"host 1", "host 2"} {
+		w := newSmall(t)
+		w.put(files)
+		for _, name := range []string{"next", "quick", "one", "pair", "heavy"} {
+			must(t, w.Book.Create(name, engine.Created{Title: name, Repository: "child", Workflow: cmp.Or(map[string]string{"next": "small"}[name], name)}, ann))
+		}
+		w.two(offer{Items: 9, Has: []string{agentOf("coder"), agentOf("other"), agentOf("pair")}})
+		says := func(when string, a engine.Action, want string) {
+			t.Helper()
+			c := w.settings()
+			for _, h := range w.role.known() {
+				if h.Worker() != at {
+					continue
+				}
+				if why, _ := w.unfit(t.Context(), h, a, "child", w.has(c)[at]); why != want {
+					t.Errorf("%s, %s: %q and not %q", at, when, why, want)
+				}
+			}
+		}
+		other, review := session("next", "other"), session("next", "other")
+		review.Kind, review.Gate = engine.KindCold, "read"
+		w.begin("quick", at)
+		says("a session beside a command", other, "")
+		says("a command beside a command", command, alreadyQuick(command, "quick"))
+		must(t, w.Book.Lapse("quick", at, "it stopped", satelle))
+		w.begin("one", at)
+		says("a session beside a session", other, alreadyQuick(other, "one"))
+		says("a review beside a session", review, alreadyQuick(review, "one"))
+		says("a command beside a session", command, "")
+		pair := session("next", "pair")
+		says("the first of two", pair, "")
+		w.begin("pair", at)
+		says("the second of two", pair, "")
+		w.begin("heavy", at)
+		says("a third, with one of them at a place", pair, "agent pair has 2 of 2 sessions open")
+	}
+
+	w := newSmall(t)
+	w.put(files)
+	runs := session("one", "coder")
+	free := w.occupy(runs)
+	if !w.getsPlace(t.Context(), command) || !w.getsPlace(t.Context(), session("next", "pair")) {
+		t.Error("under a lease a command or a session with a number of its own waits for another session")
+	}
+	w.waitsUnderLease(session("next", "other"), free)
+}
+
+func TestAnAgentWithoutAPlaceWaitsWhileTheMemoryOfTheMachineIsShort(t *testing.T) {
+	ownFolder(t)
+	proc(t)
+	w := newSmall(t)
+	w.put(map[string]string{agentsFile: readers, "skills/do.md": "Do it.\n", "workflows/small.toml": strings.Replace(works, "agent = ", "no_place = true\nagent = ", 1)})
+	must(t, w.Book.Create("sto_1", engine.Created{Title: "one", Repository: "child"}, ann))
+	const short = "free memory is 6% and the least is 10%"
+	at := time.Now()
+	free := func(percent int) {
+		t.Helper()
+		write(t, filepath.Join(procDir, "meminfo"), fmt.Sprintf("MemTotal: 100 kB\nMemAvailable: %d kB\n", percent))
+		at = at.Add(measuring)
+		must(t, w.measure(t.Context(), at))
+	}
+	low := &cloud.Load{Number: 9, Most: 9, Measures: []cloud.Measure{{Name: freeMemory, Value: 6}}}
+	free(6)
+	free(6)
+	w.checkPasses()
+	must(t, w.noteCheck())
+	held, err := w.lock()
+	must(t, err)
+	defer held.Close()
+	due, err := w.Book.Due()
+	must(t, err)
+	s, err := w.Status(t.Context())
+	must(t, err)
+	if len(s.Waits) != 1 || s.Waits[0].Item != "sto_1" || s.Waits[0].What != short {
+		t.Errorf("status says %+v", s.Waits)
+	}
+	w.two(offer{Items: 9, Has: []string{agentOf("coder")}, Load: low})
+	for what, a := range lightWork("sto_1") {
+		a.NoPlace = true
+		who, why, full := w.assign(t.Context(), a)
+		if a.Agent == "" && who == "" || a.Agent != "" && (who != "" || why != "m1: "+short+"; m2: "+short) || len(full) != 0 {
+			t.Errorf("%s with too little memory goes to %q, and %v are full: %s", what, who, full, why)
+		}
+	}
+	w.waitsUnderLease(due[0], func() { free(10) })
+	for what, a := range lightWork("sto_1") {
+		a.NoPlace = true
+		if who, why, _ := w.assign(t.Context(), a); a.Agent != "" && who != "host 1" {
+			t.Errorf("%s with enough memory here alone goes to %q: %s", what, who, why)
+		}
 	}
 }

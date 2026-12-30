@@ -195,14 +195,15 @@ func TestStatusNamesTheRolesThatHaveTheWorkflowOfWaitingWork(t *testing.T) {
 	t.Parallel()
 	w := newSmall(t)
 	const last = "pass = \"last\"\n[steps.last]\nend = true\n"
-	const table = "[can_run.roles]\norchestrator = []\njudge = [\"tidy\"]\nscribe = [\"small\", \"asked\", \"gated\", \"tidy\"]\nsmith = [\"small\", \"asked\", \"gated\"%s]\n[gates.one]\ncommand = \"small\"\n[gates.asked]\nask = \"small\"\nanswer = \"small\"\n" + onlyRule
+	const table = "[can_run.roles]\norchestrator = []\njudge = [\"tidy\"]\nprover = [{ gate = \"proof\" }]\nscribe = [\"small\", \"asked\", \"gated\", \"proven\", \"tidy\"]\nsmith = [\"small\", \"asked\", \"gated\", \"proven\"%s]\ntester = [{ gate = \"proof\" }]\n[gates.proof]\ncommand = \"small\"\n[gates.one]\ncommand = \"small\"\n[gates.asked]\nask = \"small\"\nanswer = \"small\"\n" + onlyRule
 	w.put(map[string]string{
-		machinesFile:           "max_stories = 9\n",
-		"workflows/gated.toml": "name = \"gated\"\nstart = \"first\"\n[steps.first]\ngates = [\"one\"]\n" + last,
-		"workflows/asked.toml": "name = \"asked\"\nstart = \"first\"\n[steps.first]\ngates = [\"asked\"]\n" + last,
-		"workflows/left.toml":  "name = \"left\"\nstart = \"first\"\n[steps.first]\ncommand = \"small\"\n" + last,
-		"workflows/tidy.toml":  strings.Replace(tidy, "command = \"tidy\"", "command = \"small\"", 1) + "on = \"machine\"\n",
-		"workflows/rules.toml": fmt.Sprintf(table, ", \"left\"")})
+		machinesFile:            "max_stories = 9\n",
+		"workflows/gated.toml":  "name = \"gated\"\nstart = \"first\"\n[steps.first]\ngates = [\"one\"]\n" + last,
+		"workflows/proven.toml": "name = \"proven\"\nstart = \"first\"\n[steps.first]\ngates = [\"proof\"]\n" + last,
+		"workflows/asked.toml":  "name = \"asked\"\nstart = \"first\"\n[steps.first]\ngates = [\"asked\"]\n" + last,
+		"workflows/left.toml":   "name = \"left\"\nstart = \"first\"\n[steps.first]\ncommand = \"small\"\n" + last,
+		"workflows/tidy.toml":   strings.Replace(tidy, "command = \"tidy\"", "command = \"small\"", 1) + "on = \"machine\"\n",
+		"workflows/rules.toml":  fmt.Sprintf(table, ", \"left\"")})
 	raised := func(id, workflow string) {
 		t.Helper()
 		must(t, w.Book.Create(id, engine.Created{Title: id, Repository: "child", Workflow: workflow}, ann))
@@ -216,6 +217,7 @@ func TestStatusNamesTheRolesThatHaveTheWorkflowOfWaitingWork(t *testing.T) {
 	raised("sto_step", "small")
 	raised("sto_gate", "gated")
 	raised("sto_asked", "asked")
+	raised("sto_proof", "proven")
 	must(t, w.Book.Create("sto_bare", engine.Created{Title: "no repository", Workflow: "small"}, ann))
 	ask := w.begin("sto_asked", worker)
 	must(t, w.Book.Finish(ask.Answer(engine.Passed, ""), satelle))
@@ -226,6 +228,7 @@ func TestStatusNamesTheRolesThatHaveTheWorkflowOfWaitingWork(t *testing.T) {
 		must(t, err)
 		const both = "waits for a machine that can run scribe or smith: "
 		want := map[string]string{"sto_step": both + "the work of the step", "sto_gate": both + "gate one",
+			"sto_proof": "waits for a machine that can run prover or tester: gate proof",
 			"sto_asked": "gate asked waits for an answer from outside, and nobody looks for it: " + both + "gate asked",
 			"sto_left":  "waits for a machine without roles, because no role lists workflow left: the work of the step"}
 		for _, l := range s.Waits {
@@ -386,6 +389,36 @@ func TestStatusHasTheTypeOfEveryMachine(t *testing.T) {
 	must(t, err)
 	if want := map[int64]string{1: engine.Dedicated, 2: engine.Dedicated, 3: engine.Balanced, 4: engine.Dedicated, 5: engine.Balanced, 6: engine.Balanced}; !maps.Equal(s.Joined.Types, want) {
 		t.Errorf("the machines are %v, and not %v", s.Joined.Types, want)
+	}
+}
+
+func TestStatusHasTheTagsOfEveryMachineThatHasSome(t *testing.T) {
+	t.Parallel()
+	w := newSmall(t)
+	w.put(nil)
+	alone := func(want ...string) {
+		t.Helper()
+		s, err := w.Status(t.Context())
+		must(t, err)
+		if !slices.Equal(s.Tags, want) {
+			t.Errorf("a machine alone has the tags %q, and not %q", s.Tags, want)
+		}
+	}
+	alone()
+	w.begun.Tags = []string{"a", "b"}
+	alone("a", "b")
+	w.sets(hostname(), "machine_tags=c")
+	alone("c")
+	said := json.RawMessage(`{"items":2,"tags":["machine:container","a"]}`)
+	must(t, w.setJoined(func(*joined) *joined {
+		return &joined{Server: "http://127.0.0.1:1", Name: "trial", Hosts: []cloud.Host{{ID: 1, Machine: hostname(), This: true, Prime: true},
+			{ID: 2, Machine: "attic", Serves: true, Offer: said}, {ID: 3, Machine: "work", Serves: true, Offer: said}, {ID: 4, Machine: "old", Serves: true, Offer: json.RawMessage(`{"items":2}`)}}}
+	}))
+	w.sets("work", "machine_tags=d")
+	s, err := w.Status(t.Context())
+	must(t, err)
+	if want := map[int64][]string{1: {"c"}, 2: {"machine:container", "a"}, 3: {"d"}}; !maps.EqualFunc(s.Joined.Tags, want, slices.Equal) {
+		t.Errorf("the machines have the tags %v, and not %v", s.Joined.Tags, want)
 	}
 }
 

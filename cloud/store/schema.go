@@ -49,6 +49,12 @@ var copyRights = append([]string{"copies DELETE", "copies INSERT", "copies SELEC
 
 var contentRights = append([]string{"detached.act SELECT", "detached.factory SELECT", "detached.n SELECT", "detached.sha256 SELECT"}, copyRights...)
 
+var liveRights = append([]string{"live INSERT", "live SELECT", "live UPDATE", "live_items INSERT", "live_items SELECT", "live_items UPDATE", "live_revisions INSERT", "live_revisions SELECT", "live_revisions UPDATE",
+	"live_schedules INSERT", "live_schedules SELECT", "live_schedules UPDATE", "live_sets INSERT", "live_sets SELECT", "live_sets UPDATE"}, contentRights...)
+
+var checkRights = append([]string{"check_sessions.expires SELECT", "check_sessions.factory SELECT", "check_sessions.hash SELECT"}, liveRights...)
+var questionRights = append([]string{"live_events INSERT", "live_events SELECT"}, checkRights...)
+
 var Schema = Versions{{Lowest: 1, Rights: firstRights, Tables: `
 CREATE TABLE cloud.accounts (
 	id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -685,7 +691,171 @@ CREATE TABLE cloud.forms (
 	layout text NOT NULL,
 	since timestamptz NOT NULL DEFAULT clock_timestamp()
 );
-` + formsOf("1-8f9ac5e8370d7291", "1-07d280ffec38753e", "1-db212948e100c5cc", "1-682eebb1f98dd3bd")}}
+` + formsOf("1-8f9ac5e8370d7291", "1-07d280ffec38753e", "1-db212948e100c5cc", "1-682eebb1f98dd3bd")}, {Lowest: 2, Rights: contentRights, Tables: `
+ALTER TABLE cloud.states ADD COLUMN menu bytea, ADD COLUMN until timestamptz NOT NULL DEFAULT 'epoch';
+CREATE TABLE cloud.state_rows (
+	factory bigint NOT NULL,
+	form text NOT NULL,
+	list text NOT NULL,
+	at bigint NOT NULL,
+	key text NOT NULL,
+	body bytea NOT NULL,
+	PRIMARY KEY (factory, form, list, at),
+	FOREIGN KEY (factory, form) REFERENCES cloud.states ON DELETE CASCADE
+);
+CREATE INDEX ON cloud.state_rows (factory, form, key);
+CREATE TABLE cloud.state_lines (
+	factory bigint NOT NULL,
+	form text NOT NULL,
+	act text NOT NULL,
+	about text NOT NULL,
+	open boolean NOT NULL,
+	body bytea NOT NULL,
+	PRIMARY KEY (factory, form, act),
+	FOREIGN KEY (factory, form) REFERENCES cloud.states ON DELETE CASCADE
+);
+CREATE INDEX ON cloud.state_lines (factory, form) WHERE open;
+CREATE INDEX ON cloud.acts (factory, event);
+`}, {Lowest: 2, Rights: contentRights, Tables: `
+ALTER TABLE cloud.members ADD COLUMN reader boolean NOT NULL DEFAULT false;
+CREATE TABLE cloud.readings (
+	hash bytea PRIMARY KEY,
+	key bytea NOT NULL,
+	expires timestamptz NOT NULL
+);
+`}, {Lowest: 2, Rights: liveRights, Tables: `
+CREATE TABLE cloud.live (
+	factory bigint PRIMARY KEY REFERENCES cloud.factories,
+	sequence bigint NOT NULL,
+	hash text NOT NULL,
+	at timestamptz NOT NULL,
+	version text NOT NULL,
+	places bigint NOT NULL,
+	placed integer NOT NULL,
+	worked bigint NOT NULL,
+	crowd bigint NOT NULL,
+	state jsonb NOT NULL,
+	filled timestamptz,
+	filling timestamptz,
+	written_by integer NOT NULL,
+	stopped bigint,
+	fault text,
+	program text
+) WITH (fillfactor = 50);
+CREATE TABLE cloud.live_items (
+	factory bigint NOT NULL REFERENCES cloud.live,
+	id text NOT NULL,
+	place bigint NOT NULL,
+	raised timestamptz NOT NULL,
+	open boolean NOT NULL,
+	asks boolean NOT NULL,
+	ended boolean NOT NULL,
+	finished boolean NOT NULL,
+	closed bigint,
+	stands text NOT NULL,
+	entered timestamptz NOT NULL,
+	flow text NOT NULL,
+	version text NOT NULL,
+	category text NOT NULL,
+	tags text[] NOT NULL,
+	title text NOT NULL,
+	repository text NOT NULL,
+	carrier text NOT NULL,
+	revision text NOT NULL,
+	revised bigint,
+	worded bigint NOT NULL,
+	first timestamptz,
+	work boolean NOT NULL,
+	task boolean NOT NULL,
+	schedule text NOT NULL,
+	alert text NOT NULL,
+	people text[] NOT NULL,
+	nothing boolean NOT NULL,
+	source text NOT NULL,
+	lands boolean NOT NULL,
+	homes text[] NOT NULL,
+	writers text[] NOT NULL,
+	words text NOT NULL,
+	state jsonb NOT NULL,
+	event bigint NOT NULL,
+	written_by integer NOT NULL,
+	stopped bigint,
+	fault text,
+	program text,
+	PRIMARY KEY (factory, id)
+) WITH (fillfactor = 70);
+CREATE UNIQUE INDEX ON cloud.live_items (factory, place);
+CREATE INDEX ON cloud.live_items (factory) WHERE open;
+CREATE INDEX ON cloud.live_items (factory) WHERE asks;
+CREATE INDEX ON cloud.live_items (factory, entered) WHERE ended;
+CREATE INDEX ON cloud.live_items (factory) WHERE stopped IS NOT NULL;
+CREATE TABLE cloud.live_revisions (
+	factory bigint NOT NULL,
+	item text NOT NULL,
+	event bigint NOT NULL,
+	id text NOT NULL,
+	base text NOT NULL,
+	change text NOT NULL,
+	paths text[] NOT NULL,
+	PRIMARY KEY (factory, item, event, id)
+);
+CREATE TABLE cloud.live_schedules (
+	factory bigint NOT NULL,
+	name text NOT NULL,
+	state jsonb NOT NULL,
+	event bigint NOT NULL,
+	PRIMARY KEY (factory, name)
+) WITH (fillfactor = 70);
+CREATE TABLE cloud.live_sets (
+	factory bigint NOT NULL,
+	version text NOT NULL,
+	event bigint NOT NULL,
+	source text NOT NULL,
+	looks jsonb NOT NULL,
+	PRIMARY KEY (factory, version)
+);
+`}, {Lowest: 2, Rights: liveRights, Tables: `
+CREATE TABLE cloud.replays (
+	factory bigint PRIMARY KEY REFERENCES cloud.factories,
+	began timestamptz NOT NULL,
+	told timestamptz NOT NULL,
+	reached bigint NOT NULL,
+	ended timestamptz,
+	fault text NOT NULL DEFAULT ''
+);
+`}, {Lowest: 2, Rights: checkRights, Tables: `
+CREATE TABLE cloud.checks (
+	fingerprint text PRIMARY KEY,
+	public bytea NOT NULL,
+	factory text NOT NULL
+);
+CREATE TABLE cloud.check_sessions (
+	hash bytea PRIMARY KEY,
+	key text NOT NULL REFERENCES cloud.checks ON DELETE CASCADE,
+	factory bigint NOT NULL REFERENCES cloud.factories,
+	expires timestamptz NOT NULL
+);
+`}, {Lowest: 2, Rights: questionRights, Tables: `
+CREATE TABLE cloud.live_events (
+	factory bigint NOT NULL REFERENCES cloud.live,
+	item text NOT NULL,
+	event bigint NOT NULL,
+	PRIMARY KEY (factory, item, event)
+);
+ALTER TABLE cloud.live ADD COLUMN named bigint;
+CREATE FUNCTION cloud.told(text) RETURNS json LANGUAGE sql IMMUTABLE AS $$
+	SELECT CASE WHEN strpos($1, '\u0000') = 0 THEN $1 ELSE regexp_replace($1, '(?<!\\)((?:\\\\)*)\\u0000', '\1', 'g') END::json
+$$;
+CREATE FUNCTION cloud.said(evidence text) RETURNS text LANGUAGE plpgsql IMMUTABLE AS $$
+BEGIN
+	RETURN (SELECT coalesce(nullif(CASE json_typeof(v->'Reason') WHEN 'string' THEN v->>'Reason' END, ''), nullif(CASE json_typeof(v->'Note') WHEN 'string' THEN v->>'Note' END, ''),
+		CASE json_typeof(v->'Text') WHEN 'string' THEN v->>'Text' END, '') FROM cloud.told(evidence) v);
+EXCEPTION WHEN data_exception THEN
+	RETURN '';
+END $$;
+`}, {Lowest: 2, Rights: questionRights, Tables: `
+CREATE INDEX ON cloud.events (factory, left(split_part(split_part(event, '"Subject":"', 2), '"', 1), 100), sequence);
+`}}
 
 //go:embed forms/*.json
 var forms embed.FS

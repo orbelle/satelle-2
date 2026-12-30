@@ -99,6 +99,9 @@ func TestReadyWorkIsShortOfRoomOnlyWhenNoMachineHasAPlaceForItForLongEnough(t *t
 	asks("all are full", true, nil)
 	other(free)
 	asks("the other machine has a place", false, nil)
+	w.pushed.Delete("sto_4")
+	asks("its commit is on its way to a machine that has a place", false, nil)
+	settle()
 	other(busy)
 	asks("a look", false, func(a *engine.Action) { a.Look = &engine.Looking{} })
 

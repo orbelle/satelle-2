@@ -367,6 +367,25 @@ func TestTheMakerWhomTheSettingsDoNotNameTakesBackAnAnswerThatAMachineHas(t *tes
 	}
 }
 
+func TestTheSettingsInForceAreThoseOfTheLastApply(t *testing.T) {
+	t.Parallel()
+	d := newDesk(t)
+	if e, found, err := d.server.Settings(t.Context(), d.ann.ID, "trial"); found || err != nil {
+		t.Errorf("before the first apply the settings are those of event %d, %v", e.Sequence, err)
+	}
+	d.describes(table{"boss": {"manage"}}, table{"ann": {"boss"}})
+	d.describes(roles, table{"ann": {"admin"}})
+	last := d.events[len(d.events)-1]
+	if e, found, err := d.server.Settings(t.Context(), d.ann.ID, "trial"); !found || err != nil || e != last {
+		t.Errorf("the settings are those of event %d, %v, and not of %d", e.Sequence, err, last.Sequence)
+	}
+	bo, _ := d.joins("bo", "user")
+	must(t, d.server.TakeOut(t.Context(), d.ann.ID, "trial", "bo"))
+	if _, _, err := d.server.Settings(t.Context(), bo.ID, "trial"); !errors.Is(err, cloud.ErrNotFound) {
+		t.Errorf("who is no member and asks for the settings is told %v", err)
+	}
+}
+
 func TestTheRolesThatWereAppliedBeforeThisReleaseAreKnown(t *testing.T) {
 	t.Parallel()
 	d := cloudtest.Empty(t)

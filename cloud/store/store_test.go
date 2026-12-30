@@ -71,6 +71,13 @@ func (s stage) ann(t *testing.T) (account int64, session string) {
 	return who.ID, session
 }
 
+func (s stage) access(t *testing.T, session string) store.Access {
+	t.Helper()
+	who, err := s.server.Session(t.Context(), session)
+	must(t, err)
+	return who.In("trial")
+}
+
 func (s stage) token(t *testing.T, account int64, replaces string) string {
 	t.Helper()
 	return s.signIn(t, account, replaces, cloud.ByPerson)
@@ -112,6 +119,7 @@ func TestAC2TheHubsLoginHasOnlyTheRightsTheHubNeeds(t *testing.T) {
 		"SELECT * FROM cloud.accounts",
 		"SELECT email FROM cloud.accounts",
 		"SELECT * FROM cloud.sessions",
+		"SELECT * FROM cloud.readings",
 		"SELECT * FROM cloud.devices",
 		"SELECT made FROM cloud.credentials",
 		"SELECT * FROM cloud.passes",
@@ -129,6 +137,7 @@ func TestAC2TheHubsLoginHasOnlyTheRightsTheHubNeeds(t *testing.T) {
 		"DELETE FROM cloud.mails",
 		"DELETE FROM cloud.primes",
 		"DELETE FROM cloud.hosts",
+		"DELETE FROM cloud.live_events",
 		"UPDATE cloud.version SET version = 9",
 		"CREATE TABLE cloud.more (id int)",
 	} {

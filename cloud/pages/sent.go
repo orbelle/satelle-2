@@ -55,14 +55,14 @@ func (h *Pages) remember(w http.ResponseWriter, factory string, ids []string) {
 
 func (p page) mine(a cloud.Act) bool { return p.Account != nil && a.By == p.Account.Name }
 
-func (p page) lines(ids []string, refresh bool) (lines []notice, left []string) {
+func (p page) lines(ids []string, found map[string]shownLine, refresh bool) (lines []notice, left []string) {
 	for _, id := range ids {
 		act, fresh := strings.CutPrefix(id, unseen)
-		i := slices.IndexFunc(p.acts, func(a cloud.Act) bool { return a.ID == act })
-		if i < 0 {
+		l, there := found[act]
+		if !there {
 			continue
 		}
-		s := p.sent(p.acts[i])
+		s := l.Sent
 		if !p.mine(s.Act) && (p.Account == nil || s.BackBy != p.Account.Name) {
 			continue
 		}
@@ -75,19 +75,20 @@ func (p page) lines(ids []string, refresh bool) (lines []notice, left []string) 
 		if !fresh && !refresh && (s.State == stateMade || s.State == stateBack) {
 			continue
 		}
-		lines, left = append(lines, notice{s, p.subject(s.Act)}), append(left, act)
+		lines, left = append(lines, notice{s, l.subject()}), append(left, act)
 	}
 	return lines, left
 }
 
-func (p page) subject(a cloud.Act) string {
-	if a.What == cloud.ActStart {
-		return "queue " + a.About
+func (l shownLine) subject() string {
+	about := l.Sent.About
+	switch {
+	case l.Sent.What == cloud.ActStart:
+		return "queue " + about
+	case l.Title != about:
+		return l.Title + " (" + about + ")"
 	}
-	if title := p.Title(a.About); title != a.About {
-		return title + " (" + a.About + ")"
-	}
-	return a.About
+	return about
 }
 
 func (p page) replied(it *engine.Item, question uint64) bool {
@@ -113,37 +114,15 @@ func (p page) replying(e placed) (first sent, all bool) {
 	return first, all
 }
 
-func (p page) pending(e placed) (sent, bool) {
-	if s, ok := p.replying(e); ok {
-		return s, true
-	}
-	if _, ok := p.Content.(current); !ok {
-		return sent{}, false
-	}
-	for _, a := range p.of(e.about()) {
-		if !homeward(a.What) || replies(a) {
-			continue
-		}
-		if s := p.sent(a); s.State == stateWaits {
-			return s, true
-		}
-	}
-	return sent{}, false
-}
-
 func (p page) awaits(e placed) (says string, waits bool) {
-	s, ok := p.pending(e)
-	if !ok || !replies(s.Act) && !p.mine(s.Act) {
-		return "", false
-	}
-	state := "waits for a machine: "
+	s, ok := p.replying(e)
 	switch {
+	case !ok:
+		return "", false
 	case s.Back:
-		state = "is being taken back: "
-	case replies(s.Act):
-		state = "answered by " + s.By + ", " + state
+		return "is being taken back: " + s.Says(), true
 	}
-	return state + s.Says(), true
+	return "answered by " + s.By + ", waits for a machine: " + s.Says(), true
 }
 
 func (p page) refused(e placed) (sent, bool) {
@@ -168,16 +147,17 @@ func (p page) refused(e placed) (sent, bool) {
 }
 
 func (p page) cue(e placed) string {
-	if _, waits := p.awaits(e); waits {
-		switch s, _ := p.pending(e); {
-		case s.Back:
-			return "taking back"
-		case replies(s.Act):
-			return "answered"
-		}
-		return "sent"
+	if e.it != nil && slices.Contains(p.kept.broken, e.it.ID) {
+		return "behind"
 	}
-	if _, refused := p.refused(e); refused {
+	s, waits := p.replying(e)
+	_, refused := p.refused(e)
+	switch {
+	case waits && s.Back:
+		return "taking back"
+	case waits:
+		return "answered"
+	case refused:
 		return "refused"
 	}
 	return ""

@@ -34,6 +34,7 @@ type ShelfRow struct {
 	ID    string
 	Small bool
 	Data  []byte
+	Live  *LiveItem
 }
 
 type Kept struct {
@@ -225,27 +226,9 @@ func (f *folder) shelved() error {
 		return err
 	}
 	if f.stock != nil {
-		if err := f.recent(); err != nil {
+		if err := f.beside(); err != nil {
 			return err
 		}
-		f.meets(f.state.Line...)
-		for _, t := range f.state.Troubles {
-			f.meets(t.Stories()...)
-		}
-		for _, t := range f.state.Schedules {
-			for _, runs := range t.Runs {
-				if runs.Last != nil {
-					f.meets(runs.Last.Item)
-				}
-			}
-		}
-		var all []string
-		for id, it := range f.state.Items {
-			if !f.small[id] {
-				all = append(all, it.refers()...)
-			}
-		}
-		f.meets(all...)
 	}
 	f.state.endsAgain()
 	for _, of := range []map[string]*Item{f.called, f.placed} {
@@ -257,7 +240,34 @@ func (f *folder) shelved() error {
 	return f.fault
 }
 
+func (f *folder) beside() error {
+	if err := f.recent(); err != nil {
+		return err
+	}
+	all := slices.Clone(f.state.Line)
+	for _, t := range f.state.Troubles {
+		all = append(all, t.Stories()...)
+	}
+	for _, t := range f.state.Schedules {
+		for _, runs := range t.Runs {
+			if runs.Last != nil {
+				all = append(all, runs.Last.Item)
+			}
+		}
+	}
+	for id, it := range f.state.Items {
+		if !f.small[id] {
+			all = append(all, it.refers()...)
+		}
+	}
+	f.meets(all...)
+	return nil
+}
+
 func (f *folder) puts(rows []ShelfRow) error {
+	if f.live != nil {
+		return f.livens(rows)
+	}
 	for _, row := range rows {
 		if f.state.Items[row.ID] != nil {
 			continue
@@ -404,6 +414,10 @@ func (f *folder) fetch(version string) {
 	if _, ok := f.applied.Sets[version]; version == "" || ok && !f.shades[version] {
 		return
 	}
+	if f.live != nil {
+		f.fetches(version)
+		return
+	}
 	data, err := f.shelf.Set(version)
 	var set *Set
 	if err == nil {
@@ -435,6 +449,10 @@ func (f *folder) item(id string) *Item {
 	it := f.state.Items[id]
 	if it != nil && f.changed != nil {
 		f.changed[id] = true
+	}
+	if it != nil && f.live != nil {
+		f.touches(it)
+		return it
 	}
 	if !f.small[id] {
 		return it
@@ -505,6 +523,8 @@ func (f *folder) ruled(e ledger.Event) error {
 		return with(e, func(v appliedEvent) { f.applied.puts(v) })
 	case strings.HasPrefix(e.Operation, "member."):
 		return f.member(e)
+	case e.Operation == OpRunningTaken || e.Operation == OpRunningSet:
+		return f.running(e)
 	}
 	return nil
 }
@@ -585,6 +605,13 @@ func unsaid(s State) []Stray {
 
 func (it *Item) settled() bool { return it.Ended && len(it.Open) == 0 && it.Call == nil }
 
+func (it *Item) unheard() bool { return it.Talk.Open != 0 || it.Code != nil && !it.Code.Read }
+
+func (it *Item) stillOpen() bool {
+	return !it.settled() || it.New() != 0 || it.unheard() || slices.ContainsFunc(it.Wishes, func(w Wish) bool { return w.State == WishOpen }) ||
+		slices.ContainsFunc(it.Messages, func(m Message) bool { return m.State == MessageWaits })
+}
+
 func (b *Book) Keep() (*Kept, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -622,8 +649,7 @@ func (b *Book) Keep() (*Kept, error) {
 		_, called := f.called[id]
 		_, placed := f.placed[id]
 		kept := KeptItem{ID: id, Place: it.place, Small: it.settled() && !called && !placed, End: it.end.seq}
-		kept.Held = !kept.Small || it.New() != 0 || slices.Contains(f.state.Unheard, id) || slices.ContainsFunc(it.Wishes, func(w Wish) bool { return w.State == WishOpen }) ||
-			slices.ContainsFunc(it.Messages, func(m Message) bool { return m.State == MessageWaits })
+		kept.Held = !kept.Small || it.stillOpen()
 		if kept.Row, err = whole.Write(shade{it.row(), set.Source, set.Workflows[it.Workflow].Look}); err != nil {
 			return nil, err
 		}

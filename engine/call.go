@@ -783,6 +783,7 @@ func (it *Item) goesOn(seq uint64, at time.Time) {
 }
 
 func (f *folder) opens(at time.Time) {
+	f.asking()
 	for {
 		open, allows := 0, 0
 		for _, it := range f.called {
@@ -827,17 +828,23 @@ func (f *folder) reviewed(it *Item, e ledger.Event, at time.Time, v Result) {
 		it.goesOn(e.Sequence, at)
 		return
 	}
+	if f.sendsBack(it, v) {
+		it.Refusals++
+		it.refused(e, at, v.Reason)
+		return
+	}
 	if v.Verdict == Failed && !it.Call.Added {
-		if it.Refusals++; it.Refusals < f.applied.set(it.Version).Actions.Of(it.Call.Kind).Refusals {
-			it.refused(e, at, v.Reason)
-			return
-		}
+		it.Refusals++
 	}
 	to := ForOrchestrator
 	if it.Call.First && it.Call.Kind != CallAllow {
 		to = ForPerson
 	}
 	it.hands(to, at).Review = Outcome{Verdict: v.Verdict, Reason: v.Reason}
+}
+
+func (f *folder) sendsBack(it *Item, v Result) bool {
+	return v.Verdict == Failed && !it.Call.Added && it.Refusals+1 < f.applied.set(it.Version).Actions.Of(it.Call.Kind).Refusals
 }
 
 func (it *Item) refused(e ledger.Event, at time.Time, reason string) {

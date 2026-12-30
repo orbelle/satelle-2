@@ -206,7 +206,7 @@ const compared = `(looks => {
 })(%s)`
 
 const measured = `(() => {
-	const sizes = {row: '#s-sto_1', word: '.rows .word', ID: '.id', Step: '.stage', Who: '.who', Title: '.says', Age: '.updated'};
+	const sizes = {row: '#s-sto_1', word: '.rows .word', ID: '.id', Step: '.standing', Who: '.who', Title: '.says', Age: '.updated'};
 	return Object.entries(sizes).map(([name, selector]) => {
 		const r = document.querySelector(selector).getBoundingClientRect();
 		return name + ' ' + r.width.toFixed(1) + ' × ' + r.height.toFixed(1);
@@ -248,7 +248,7 @@ func TestTheListHasTheStylesOfSatelledAC8(t *testing.T) {
 			return look{selector, map[string]string{"padding": "2px 8px", "border": "1px " + style + " " + p.line, "border-radius": "0", "font-size": "12px", "background-color": back, "color": text}}
 		}
 		wide := []look{
-			{".rows tr.row td:not(.updated)", map[string]string{"padding": "9px 10px", "border-bottom": "1px solid " + p.line, "vertical-align": "middle", "text-align": "left"}},
+			{".rows tr.row td:not(.updated)", map[string]string{"padding": "7px 10px", "border-bottom": "1px solid " + p.line, "vertical-align": "top", "text-align": "left"}},
 			{".rows td.id", map[string]string{"font-size": "12.5px"}},
 			{".rows td.updated", map[string]string{"font-size": "12px"}},
 		}
@@ -486,7 +486,7 @@ func TestOnANarrowScreenAFactoryIsActiveAndEveryOtherPageLeadsToIt(t *testing.T)
 		story, agent string
 	}{
 		{full, "sto_runs", "agent-scribe"},
-		{wordy(t), "sto_41c29c84", "agent-scribe-of-the-northern-abbey-and-its-daughter-houses"},
+		{wordy(t, nil), "sto_41c29c84", "agent-scribe-of-the-northern-abbey-and-its-daughter-houses"},
 	} {
 		act := cloud.Act{ID: idOf(1), By: "ann", What: cloud.ActMove, About: s.story, To: "inking", For: 1, Made: time.Now()}
 		s.w.source.acts, s.w.source.crew = []cloud.Act{act}, staffed()
@@ -956,8 +956,8 @@ const whoseTurn = `(() => {
 		text.selectNodeContents(name);
 		if (box(text).right > box(cell).right + 0.005 || box(cell).right > innerWidth || cell.scrollWidth > cell.clientWidth) say('its who is cut');
 		if ((getComputedStyle(name).color === amber) !== (name.innerText === 'operator')) say(name.innerText + ' has the colour ' + getComputedStyle(name).color);
-		if (innerWidth === 360 && box(cell).bottom > box(row.querySelector('.says')).top + 1) say('its who is not in the first line');
-		if (box(row.querySelector('.updated')).left < box(cell).right) say('its who runs into the age');
+		if (box(cell).bottom > box(row.querySelector('.under')).bottom + 1) say('its who is not in the line under the title');
+		if (box(row.querySelector('.updated time')).bottom > box(cell).top + 1) say('its who lies beside the age');
 		names[row.id.slice(2)] = name.innerText;
 	}
 	for (const e of [document.documentElement, ...document.querySelectorAll('.table-scroll')]) if (e.scrollWidth > e.clientWidth) bad.push(e.localName + ' is wider than the screen');
@@ -1136,7 +1136,7 @@ func TestALimitIsClearedByKeyboardWithoutScriptsOnANarrowScreenInBothThemes(t *t
 		c.Wait("location.pathname === '" + atNow + "' && document.readyState === 'complete' && !document.querySelector('" + row + "') && document.querySelector('" + other + "')")
 		reach("the link to what was cleared", "a[href='?cleared=1']")
 		c.Press("Enter")
-		c.Wait("document.readyState === 'complete' && document.querySelector('" + row + " .stage .cue')?.textContent === 'cleared' && !document.querySelector('.rows form button') && document.documentElement.scrollWidth <= innerWidth")
+		c.Wait("document.readyState === 'complete' && document.querySelector('" + row + " .cue')?.textContent === 'cleared' && !document.querySelector('.rows form button') && document.documentElement.scrollWidth <= innerWidth")
 		c.Run("document.documentElement.setAttribute('data-theme', '"+scheme+"')", nil)
 		if c.Run(unreadable, &bad); len(bad) != 0 {
 			t.Errorf("%s, with what was cleared: these are below 4.5:1: %s", scheme, strings.Join(bad, ", "))
@@ -1303,50 +1303,6 @@ func TestTheFirstNumberOfActiveIsAmberOnlyWhileAnActionWaitsForTheOperator(t *te
 	w.apply(func(set *engine.Set) { set.People = map[string][]string{"ann": {"patron"}} })
 	w.asks("sto_2", errand)
 	looks("where the operator is asked first", "1 / 0 / 1", "state-waiting")
-}
-
-func TestALabelNamesItsTopicWhereTheHeadingsAreHidden(t *testing.T) {
-	t.Parallel()
-	w := newWorld(t)
-	w.looksFirst()
-	w.apply(func(set *engine.Set) {
-		wishing(set)
-		set.Actions = &engine.Actions{First: engine.ForOrchestrator}
-	})
-	w.must(w.book.Release(w.asks("sto_1", errand), itsKey, keeper))
-	w.create("sto_2", engine.Created{Title: "Ode"})
-	w.start("sto_2")
-	w.pleads("ask_1", "A wish", "", engine.Origin{})
-	w.source.crew = staffed()
-	scribe := cloud.Agent{Name: "scribe", Program: "quill", Model: "goose", State: cloud.Failing, Reason: "nobody is signed in", Checked: beaten}
-	w.source.hosts = []cloud.Host{{ID: 4, Machine: "nut", Prime: true, Serves: true, Seen: beaten, Agents: []cloud.Agent{scribe}, Offer: offers("2.3.32", "0123abcd", 6, 6, "")},
-		{ID: 5, Machine: "shed", Gone: true, Seen: beaten, Offer: offers("2.3.32", "0123abcd", 6, 6, "")}}
-	w.finds(away())
-	c, _ := w.chromium(home)
-	base := originOf(c)
-	for path, want := range map[string]map[string]string{
-		home:              {"s-sto_1": "", "s-sto_2": "", w.rowAt(noServe): ""},
-		home + "machines": {"machine-4": "status:"},
-		home + "agents":   {"agent-scribe": "state: machine:"},
-		home + "status":   {"machine-4": "status:", "machine-5": "state: status:", "agent-scribe": "state: machine:"},
-		membersAt:         {"member-bo": "role:", "invitation-7": "state: role:"},
-		asked:             {"s-ask_1": ""},
-	} {
-		for _, width := range []int{400, 1440} {
-			w.chosen(c, base, path, "light", width)
-			var got map[string]string
-			c.Run(`Object.fromEntries([...document.querySelectorAll('tr.row')].map(row => [row.id, [...row.querySelectorAll('[data-label]')].filter(e => e.checkVisibility())
-				.map(e => getComputedStyle(e, '::before').content).filter(shown => shown !== 'none').map(shown => shown.replaceAll('"', '')).join(' ')]))`, &got)
-			for id, topics := range want {
-				if width == 1440 {
-					topics = ""
-				}
-				if topic, there := got[id]; !there || topic != topics {
-					t.Errorf("at %d pixels %s of %s names the topics %q, and not %q", width, id, path, topic, topics)
-				}
-			}
-		}
-	}
 }
 
 const crowd = 30
@@ -1522,7 +1478,7 @@ func TestWhatAListOffersIsReachedInItsOpenedRowByKeyboardWithoutScripts(t *testi
 				then              string
 			}{
 				{tasks, "workflow-sweeping", "form:has(.why) button", true, "document.querySelector('.asked')?.textContent.includes('hold schedule dust')"},
-				{wanted, "s-sto_90", "form:has(.why) button", true, "document.querySelector('#s-sto_90 .who .cue')?.textContent === 'sent'"},
+				{wanted, "s-sto_90", "form:has(.why) button", true, "document.querySelector('#s-sto_90 .cue')?.textContent === 'sent'"},
 				{home + "slack", "channel-C1", "form button", false, "!document.querySelector('.item-title') && !document.querySelector('#channel-C1') && document.querySelector('[name=channel]')"},
 				{needs, answer, "form[action$='/back'] button", false, "location.pathname === '" + atNow + "' && document.querySelector('#s-sto_told')"},
 			} {
@@ -1654,5 +1610,123 @@ func TestASearchFromTheBarGoesThroughAllViewsAndKeepsItsWordsWhileItIsNarrowed(t
 	var bar string
 	if c.Run("document.querySelector('.find input').value", &bar); bar != "sto_" {
 		t.Errorf("over the opened item the bar holds %q", bar)
+	}
+}
+
+const placed = `(async () => {
+	document.body.getBoundingClientRect();
+	await document.fonts.ready;
+	const at = r => [r.left + scrollX, r.top + scrollY].map(Math.round).join(), text = document.createRange(), h1 = document.querySelector('#main h1'), bar = document.querySelector('.find .search');
+	const seen = {};
+	if (h1) {
+		text.selectNodeContents(h1.firstChild);
+		seen.title = h1.firstChild.data.trim() + ' ' + at(text.getBoundingClientRect());
+	}
+	if (bar?.checkVisibility()) seen.search = at(bar.getBoundingClientRect()) + ' ' + Math.round(bar.getBoundingClientRect().width);
+	document.querySelectorAll('.views a').forEach(a => { if (a.checkVisibility()) seen[a.getAttribute('href')] = at(a.getBoundingClientRect()) + ' ' + Math.round(a.getBoundingClientRect().height); });
+	return seen;
+})()`
+
+func TestNothingThatIsShownMovesWhenTheDataComes(t *testing.T) {
+	t.Parallel()
+	w := hub(t, nil)
+	c, _ := w.chromium(home)
+	base := originOf(c)
+	var paths []string
+	for _, l := range viewsOf(w.asItIs(home)) {
+		paths = append(paths, l.href)
+	}
+	measured := func(unmade bool) map[string]map[string]string {
+		all := map[string]map[string]string{}
+		for _, width := range []int{360, 1440} {
+			c.Look(width, 900, "light", "reduce")
+			for _, path := range append(paths, "") {
+				w.source.rights = []string{"see", "manage"}
+				if path == "" {
+					w.source.rights = []string{"follow"}
+				}
+				c.Open(base + cmp.Or(path, home))
+				c.Wait(fmt.Sprintf("document.readyState === 'complete' && document.querySelector('#main h1') && Boolean(document.querySelector('[data-reading]')) === %t", unmade))
+				at := map[string]string{}
+				c.Run(placed, &at)
+				all[fmt.Sprintf("%q at %d pixels", path, width)] = at
+			}
+		}
+		return all
+	}
+	before := measured(true)
+	w.source.rights = nil
+	desks := map[int]*desk{360: w.desk(plants), 1440: w.desk(plants)}
+	const nodes = "[...document.querySelectorAll('#main h1, .find input, .views a')]"
+	open := map[int]map[string]string{}
+	for width, d := range desks {
+		d.Look(width, 900, "light", "reduce")
+		at := map[string]string{}
+		d.Run(placed, &at)
+		d.Run("window.were = "+nodes+", true", nil)
+		d.is("the open page while it is read", "document.querySelector('[data-reading]')")
+		open[width] = at
+	}
+	w.makes()
+	w.restart()
+	for width, d := range desks {
+		d.tick(10 * time.Second)
+		at := map[string]string{}
+		d.Run(placed, &at)
+		if !maps.Equal(at, open[width]) {
+			t.Errorf("at %d pixels the open page has %v while it is read, and then %v", width, open[width], at)
+		}
+		d.is(fmt.Sprintf("the open page at %d pixels", width), "!document.querySelector('[data-reading]') && document.querySelector('tr.row') && were.length === "+nodes+".length && "+nodes+".every((e, i) => e === were[i])")
+	}
+	after := measured(false)
+	for what, was := range before {
+		if len(was) == 0 || strings.Contains(what, "1440") && !strings.HasPrefix(what, `""`) && len(was) < 12 || !maps.Equal(was, after[what]) {
+			t.Errorf("%s has %v while it is read, and then %v", what, was, after[what])
+		}
+	}
+}
+
+func TestAScreenReaderHearsThatThePageIsReadAndNoPlaceholder(t *testing.T) {
+	t.Parallel()
+	w := hub(t, nil)
+	c, _ := w.chromium(home)
+	base := originOf(c)
+	for path, bones := range map[string][]string{listed: {".views .count.bone", ".bones .bone"}, listed + "/sto_1": {".views .count.bone", ".bones .bone", ".to-items > .bone", ".unnamed"}} {
+		c.Open(base + path)
+		c.Wait("document.readyState === 'complete' && document.querySelector('[data-reading]')")
+		for _, bone := range bones {
+			stands := false
+			c.Run(fmt.Sprintf("(all => all.length > 0 && all.every(e => e.checkVisibility() && e.clientWidth > 0 && e.clientHeight > 0 && e.closest('[aria-hidden=true]')))([...document.querySelectorAll('%s')])", bone), &stands)
+			if !stands {
+				t.Errorf("%s: a placeholder %s is not there, takes no room or is not hidden from a screen reader", path, bone)
+			}
+		}
+		var links []string
+		told, headings := false, []string{}
+		for _, h := range c.Heard() {
+			told = told || strings.Contains(h.Name, "This factory is being read.") && strings.Contains(h.Name, fmt.Sprintf("So far 0 of the %d events", unread))
+			switch h.Role {
+			case "heading":
+				headings = append(headings, h.Name)
+			case "link":
+				links = append(links, h.Name)
+			}
+			if slices.Contains([]string{"heading", "link", "button", "image", "img"}, h.Role) && strings.TrimSpace(h.Name) == "" {
+				t.Errorf("%s: a screen reader hears a %s without a name", path, h.Role)
+			}
+		}
+		if !told {
+			t.Errorf("%s: a screen reader does not hear that the factory is being read", path)
+		}
+		for _, label := range []string{"Active", "Actions", "Stories", "Epics", "Workflows", "loft"} {
+			if !slices.Contains(links, label) {
+				t.Errorf("%s: a screen reader hears no link %q alone: %q", path, label, links)
+			}
+		}
+		want := []string{"OPERATIONS", "REPOS", "Stories"}
+		if path != listed {
+			want = want[:2]
+		}
+		w.equal("the headings that are heard at "+path, slices.Sorted(slices.Values(headings)), want...)
 	}
 }

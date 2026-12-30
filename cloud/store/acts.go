@@ -166,21 +166,17 @@ func (s *Server) SendFor(ctx context.Context, client int64, account Account, mak
 }
 
 func (s *Server) Acts(ctx context.Context, account int64, factory string, about ...string) ([]cloud.Act, error) {
-	return actsIn(ctx, s.pool, "SELECT id FROM cloud.factories f WHERE name = $2 AND "+opens+" ORDER BY account <> $1 LIMIT 1", account, factory, about)
+	return actsIn(ctx, s.pool, "SELECT id FROM cloud.factories f WHERE name = $2 AND "+opens+" ORDER BY account <> $1 LIMIT 1", "", account, factory, about)
 }
 
-func (s *Server) ActsOf(ctx context.Context, factory int64, about ...string) ([]cloud.Act, error) {
-	return actsIn(ctx, s.states, "SELECT $1::bigint AS id WHERE $2 = ''", factory, "", about)
-}
-
-func actsIn(ctx context.Context, q querier, of string, args ...any) ([]cloud.Act, error) {
+func actsIn(ctx context.Context, q querier, of, more string, args ...any) ([]cloud.Act, error) {
 	rows, err := q.Query(ctx, `WITH f AS (`+of+`),
 		newest AS (SELECT n.id FROM f, unnest($3::text[]) s, LATERAL (SELECT id FROM (
 			(SELECT id, made FROM cloud.acts WHERE factory = f.id AND subject = s AND `+unasked+` ORDER BY made DESC, id DESC LIMIT 1)
 			UNION ALL (SELECT id, made FROM cloud.proposals p WHERE factory = f.id AND subject = s AND `+notTaken+` ORDER BY made DESC, id DESC LIMIT 1)) both_of
 			ORDER BY made DESC, id DESC LIMIT 1) n)
 		SELECT `+actColumns+`, coalesce(p.principal, '') FROM cloud.acts a JOIN f ON a.factory = f.id LEFT JOIN cloud.proposals p ON p.factory = a.factory AND p.id = a.id
-		WHERE a.`+unasked+` AND (a.id = ANY($3) OR a.id IN (SELECT id FROM newest) OR a.subject = ANY($3) AND `+actOpen+`)
+		WHERE a.`+unasked+` AND (a.id = ANY($3) OR a.id IN (SELECT id FROM newest) OR a.subject = ANY($3) AND `+actOpen+more+`)
 		UNION ALL SELECT p.act, p.id, p.principal, p.subject, p.made, false, p.back IS NOT NULL, 0, p.person, p.back_by, p.back, p.principal FROM cloud.proposals p JOIN f ON p.factory = f.id
 		WHERE (p.id = ANY($3) OR p.id IN (SELECT id FROM newest) OR p.subject = ANY($3) AND p.back IS NULL) AND `+notTaken, args...)
 	found, err := collectActs(rows, err, func(a *cloud.Act) any { return &a.Proposed })
@@ -237,10 +233,10 @@ func (s *Server) TakeBackFor(ctx context.Context, client int64, account Account,
 	})
 }
 
-const handActs = "UPDATE cloud.acts a SET handed = true WHERE a.factory = $1 AND (a.person = '' OR $2) AND ($3 OR a.act->>'what' <> '" + cloud.ActMember + "') AND ($4 OR NOT " + ofService + ") AND ($5 OR a.act->>'what' <> '" + cloud.ActMail + "') AND ($6 OR a.act->>'what' <> '" + cloud.ActLetter + "') AND ($7 OR a.act->>'what' NOT IN ('" + ofSlack + "')) AND ($8 OR a.act->>'what' <> '" + cloud.ActGitHub + "') AND ($9 OR a.act->>'what' <> '" + cloud.ActMachine + "') AND ($10 OR a.act->>'what' <> '" + cloud.ActIssue + "') AND ($11 OR a.act->'attachments' IS NULL AND a.act->>'what' <> '" + cloud.ActDetach + "') AND ($12 OR a.act->>'what' <> '" + cloud.ActKey + "') AND ($13 OR coalesce(a.act->'alert'->>'kind', '') <> '" + cloud.KindQuestion + "') AND " + toHand + " RETURNING " + actColumns
+const handActs = "UPDATE cloud.acts a SET handed = true WHERE a.factory = $1 AND (a.person = '' OR $2) AND ($3 OR a.act->>'what' <> '" + cloud.ActMember + "') AND ($4 OR NOT " + ofService + ") AND ($5 OR a.act->>'what' <> '" + cloud.ActMail + "') AND ($6 OR a.act->>'what' <> '" + cloud.ActLetter + "') AND ($7 OR a.act->>'what' NOT IN ('" + ofSlack + "')) AND ($8 OR a.act->>'what' <> '" + cloud.ActGitHub + "') AND ($9 OR a.act->>'what' <> '" + cloud.ActMachine + "') AND ($10 OR a.act->>'what' <> '" + cloud.ActIssue + "') AND ($11 OR a.act->'attachments' IS NULL AND a.act->>'what' <> '" + cloud.ActDetach + "') AND ($12 OR a.act->>'what' <> '" + cloud.ActKey + "') AND ($13 OR coalesce(a.act->'alert'->>'kind', '') <> '" + cloud.KindQuestion + "') AND ($14 OR NOT coalesce((a.act->>'reader')::boolean, false)) AND " + toHand + " RETURNING " + actColumns
 
 func (f *factory) acts(b cloud.Beat, acts *[]cloud.Act) {
-	f.out.Queue(handActs, f.id, b.Clients, b.Members, b.Services, b.Mail, b.Letters, b.Slack, b.GitHub, b.Machines, b.Issues, b.AnswerAttachments, b.Keys, b.Questions).Query(func(rows pgx.Rows) (err error) {
+	f.out.Queue(handActs, f.id, b.Clients, b.Members, b.Services, b.Mail, b.Letters, b.Slack, b.GitHub, b.Machines, b.Issues, b.AnswerAttachments, b.Keys, b.Questions, b.Readers).Query(func(rows pgx.Rows) (err error) {
 		*acts, err = collectActs(rows, nil)
 		return err
 	})

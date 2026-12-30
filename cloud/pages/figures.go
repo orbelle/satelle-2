@@ -119,6 +119,10 @@ func (k *kept) homesOf(repository string, carries []engine.Carried) (homes []str
 }
 
 func (k *kept) belongs(it *engine.Item, repository string) bool {
+	return slices.Contains(k.homesFor(it), k.home(repository))
+}
+
+func (k *kept) homesFor(it *engine.Item) (all []string) {
 	homes := k.side(it.ID).runs
 	if len(homes) == 0 {
 		homes = k.homesOf(it.Repository, it.Carries)
@@ -126,7 +130,12 @@ func (k *kept) belongs(it *engine.Item, repository string) bool {
 	if len(homes) == 0 {
 		homes = []string{""}
 	}
-	return slices.ContainsFunc(homes, func(name string) bool { return k.home(name) == k.home(repository) })
+	for _, name := range homes {
+		if name = k.home(name); !slices.Contains(all, name) {
+			all = append(all, name)
+		}
+	}
+	return all
 }
 
 func (k *kept) rules() *engine.Set {
@@ -525,8 +534,7 @@ func many(n int, name string) string {
 func (p page) Performance() table {
 	b := p.Content.(board)
 	t := p.table(atPerformance, "")
-	t.Name, t.Class = "Performance", "figures"
-	t.Over, t.Tells, t.Heads = []over{{"Delivery", 4}, {"Flow", 4}, {"Process", 2}, {"Quality", 1}}, slices.Clone(columns), make([]string, len(columns)+1)
+	t.Name, t.Over, t.Tells = "Performance", []over{{"Delivery", 4}, {"Flow", 4}, {"Process", 2}, {"Quality", 1}}, slices.Clone(columns)
 	records, standings := p.kept.records(b.days), p.kept.standings()
 	if b.Ends && b.Checked {
 		var sum tally
@@ -538,7 +546,7 @@ func (p page) Performance() table {
 	}
 	for _, name := range p.kept.homes() {
 		key, of := kindRepository+"-"+name, records[name]
-		r := p.row(key, viewAt(atPerformance, key)+"?days="+fmt.Sprint(b.days), name)
+		r := p.row(cell{}, key, viewAt(atPerformance, key)+"?days="+fmt.Sprint(b.days), name)
 		for _, c := range columns {
 			made := cell{Class: "figure", Label: c.Name, Text: noneOf}
 			switch {

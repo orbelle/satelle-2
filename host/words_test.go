@@ -238,7 +238,7 @@ func TestAStoryWaitsWhereItIsUntilAMachineOffersItsWord(t *testing.T) {
 	fl.ready()
 	tag := func(add, remove []string) {
 		t.Helper()
-		_, err := a.Tag([]string{"sto_2"}, add, remove, engine.Client("ann", "ann"))
+		_, err := a.Tag([]string{"sto_2"}, add, remove, "", engine.Client("ann", "ann"))
 		must(t, err)
 	}
 	must(t, a.Book.Create("sto_1", engine.Created{Title: "one", Repository: "child", Tags: []string{"needs:kiln"}}, ann))
@@ -549,7 +549,7 @@ func TestAStepWaitsWhileAPrimeWithoutItsWordLeadsAndGoesOnWithTheNext(t *testing
 		prime, found := cloud.PrimeOf(b.role.known())
 		return found && prime.This
 	}
-	b.until("the second machine leads", leads)
+	b.says("this machine is prime under number")
 	b.raise("sto_1")
 	const lacks = nobody + "sto_1 needs the word kiln on the prime: m2: it has not got the word kiln: no kiln here"
 	b.waits("sto_1", lacks)

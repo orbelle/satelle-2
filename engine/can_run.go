@@ -10,6 +10,7 @@ import (
 type CanRun struct {
 	Roles     []string
 	Workflows map[string][]string `json:",omitempty"`
+	Gates     map[string][]string `json:",omitempty"`
 }
 
 func (c *CanRun) lists(role string) bool { return c != nil && slices.Contains(c.Roles, role) }
@@ -29,17 +30,54 @@ func (a Applied) CanRun(machine string, said []string) (roles, unknown []string)
 	return roles, unknown
 }
 
-func (a Applied) RolesWith(workflow string) (roles []string, byWorkflow bool) {
+func (a Applied) RolesWith(workflow, gate string) (roles []string, of string, byWorkflow bool) {
+	of = "workflow " + workflow
 	list := a.set(a.Current).CanRun
 	if list == nil || list.Workflows == nil {
-		return nil, false
+		return nil, of, false
 	}
-	return list.with(workflow), true
+	if roles = list.with(list.Gates, gate); len(roles) != 0 {
+		return roles, "gate " + gate, true
+	}
+	return list.with(list.Workflows, workflow), of, true
 }
 
-func (c *CanRun) with(workflow string) (roles []string) {
+func (a Applied) CallsAgents(roles []string) bool {
+	set := a.set(a.Current)
+	list := set.CanRun
+	if len(roles) == 0 || list == nil || list.Workflows == nil {
+		return true
+	}
+	reviews := func(gate string) bool { return set.Gates[gate].Review != "" }
+	for _, role := range roles {
+		if !list.lists(role) || slices.ContainsFunc(list.Gates[role], reviews) {
+			return true
+		}
+		if len(list.Workflows[role]) != 0 && slices.ContainsFunc(CallKinds, func(kind string) bool { return set.Actions.Of(kind) != nil }) {
+			return true
+		}
+		for _, name := range list.Workflows[role] {
+			w := set.Workflows[name]
+			gates := w.gates()
+			if w.Look != nil {
+				gates = append(gates, w.Look.Gate)
+			}
+			if slices.ContainsFunc(gates, func(gate string) bool { return reviews(gate) && len(list.with(list.Gates, gate)) == 0 }) {
+				return true
+			}
+			for _, step := range w.Steps {
+				if step.Agent != "" {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func (c *CanRun) with(lists map[string][]string, name string) (roles []string) {
 	for _, role := range c.Roles {
-		if slices.Contains(c.Workflows[role], workflow) {
+		if slices.Contains(lists[role], name) {
 			roles = append(roles, role)
 		}
 	}
@@ -74,10 +112,30 @@ func (c *checker) rolesOf(list *CanRun) {
 				c.faults.add("can_run: role %s lists workflow %q, which is not there", role, name)
 			}
 		}
+		for _, name := range list.Gates[role] {
+			c.listedGate(role, name)
+		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(c.set.Workflows)) {
-		if len(list.with(name)) == 0 {
+		if len(list.with(list.Workflows, name)) == 0 {
 			c.faults.add("workflow %s is in no role of can_run.roles", name)
+		}
+	}
+}
+
+func (c *checker) listedGate(role, name string) {
+	if _, there := c.set.Gates[name]; !there {
+		c.faults.add("can_run: role %s lists gate %q, which is not there", role, name)
+	}
+	for _, workflow := range slices.Sorted(maps.Keys(c.set.Workflows)) {
+		w := c.set.Workflows[workflow]
+		if w.looksBy(name) {
+			c.faults.add("can_run: role %s lists gate %s, which is the gate of look of workflow %s, and only the prime does that", role, name, workflow)
+		}
+		for _, step := range slices.Sorted(maps.Keys(w.Steps)) {
+			if slices.Contains(w.Steps[step].BeforePush, name) {
+				c.faults.add("can_run: role %s lists gate %s, which is in before_push of step %s of workflow %s, and that runs where the step runs", role, name, step, workflow)
+			}
 		}
 	}
 }

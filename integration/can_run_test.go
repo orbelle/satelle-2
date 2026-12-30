@@ -1,8 +1,11 @@
 package integration
 
 import (
+	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -34,14 +37,15 @@ func TestAFactoryKeepsAContainerForItsTests(t *testing.T) {
 		"machines.toml":          "",
 		"workflows/small.toml":   flow,
 		"workflows/measure.toml": strings.Replace(flow, "\"small\"", "\"measure\"", 1),
-		"workflows/rules.toml": strings.Replace(rules, "[[workflows.rule]]", "[[workflows.rule]]\ncategory = \"measure\"\nworkflow = \"measure\"\n[[workflows.rule]]", 1) +
-			"[can_run.roles]\norchestrator = []\nworker = [\"small\"]\ntester = [\"measure\"]\n",
+		"workflows/proven.toml":  strings.Replace(strings.Replace(flow, "\"small\"", "\"proven\"", 1), "[\"neat\"]", "[[\"neat\"], [\"tested\"]]", 1),
+		"workflows/rules.toml": strings.Replace(rules, "[[workflows.rule]]", "[[workflows.rule]]\ncategory = \"measure\"\nworkflow = \"measure\"\n[[workflows.rule]]\ncategory = \"proven\"\nworkflow = \"proven\"\n[[workflows.rule]]", 1) +
+			"[gates.tested]\ncommand = \"look\"\n[can_run.roles]\norchestrator = []\nworker = [\"small\", \"proven\"]\ntester = [\"measure\", { gate = \"tested\" }]\n",
 	})
 	person.login()
 	person.ok("join", "--as", "lead", "--no-service")
 	key := person.keyOf("containers")
 
-	leads := w.container("leads", key, "SATELLE_CAN_RUN=orchestrator,worker")
+	leads := w.container("leads", key, "SATELLE_CAN_RUN=orchestrator,worker", "SATELLE_MACHINE_TAGS=")
 	w.await("the container that can orchestrate is prime", func() bool { return leads.status().prime() })
 	if said := leads.ok("status"); !strings.Contains(said, "this machine: orchestrator, ") || !strings.Contains(said, "can run orchestrator, worker") {
 		t.Errorf("status does not say what the container is and can run:\n%s", said)
@@ -61,18 +65,66 @@ func TestAFactoryKeepsAContainerForItsTests(t *testing.T) {
 		t.Errorf("without a machine for tests these were started: %q", did)
 	}
 
-	tests := w.container("tests", key, "SATELLE_CAN_RUN=tester", "SATELLE_MAX_STORIES=1")
+	asked := filepath.Join(w.stage, "asked-on-tests")
+	writeFile(t, filepath.Join(commandRoot(t), "tests", "bin", "claude"), "#!/bin/sh\necho \"$@\" >> '"+asked+"'\necho Not logged in\nexit 1\n")
+	tests := w.container("tests", key, "SATELLE_CAN_RUN=tester", "SATELLE_MAX_STORIES=1", "SATELLE_MACHINE_TAGS=machine:container,size:small")
 	w.await("the story to measure ends", func() bool { return leads.ended(id) })
 	if did := leads.doers(id); !slices.Equal(did, both(tests)) {
 		t.Errorf("these were started: %q, and not %q", did, both(tests))
+	}
+	proven := client.raises(map[string]any{"key": "three", "title": "three", "text": "Prove it\nmake three made | changed", "category": "proven", "repository": "trial"})
+	w.await("the story with a gate for tests ends", func() bool { return leads.ended(proven) })
+	if did, want := leads.doers(proven), append(both(leads), "first tested on "+tests.worker()); !slices.Equal(did, want) {
+		t.Errorf("of the story with a gate for tests these were started: %q, and not %q", did, want)
 	}
 	w.await("the views of the machines say what each can run", func() bool {
 		return strings.Contains(w.opened("machines", leads.shownAs()), "Role orchestrator, worker, from its start") &&
 			strings.Contains(w.opened("machines", tests.shownAs()), "Role tester, from its start")
 	})
+	if said, err := os.ReadFile(asked); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("on the machine for tests an agent was called: %s %v", said, err)
+	}
+	for what, said := range map[string]string{"status": tests.ok("status"), "the view of the machine": w.opened("machines", tests.shownAs())} {
+		if strings.Contains(said, "coder") {
+			t.Errorf("%s names an agent of the machine for tests:\n%s", what, said)
+		}
+	}
 	for m, want := range map[*machine]string{leads: "Max stories dynamic the usual value", tests: "Max stories 1 said by the machine when it joined"} {
 		if said := w.opened("machines", m.shownAs()); !strings.Contains(said, want) {
 			t.Errorf("the view of the machine does not say %q:\n%s", want, said)
+		}
+	}
+	const tagged = "tags machine:container, size:small"
+	if said := leads.ok("status"); strings.Count(said, "  tags ") != 1 || !strings.Contains(said, tagged) {
+		t.Errorf("status does not say %q of the container for tests alone:\n%s", tagged, said)
+	}
+	runs := func(tag string) (all []string) {
+		var got struct {
+			Parts struct {
+				Events struct{ Rows []struct{ Did, Item string } }
+			}
+		}
+		if err := json.Unmarshal([]byte(leads.ok("query", fmt.Sprintf(`{"version":1,"parts":{"events":{"where":{"machine_tags":%q},"give":["did","item"]}}}`, tag))), &got); err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range got.Parts.Events.Rows {
+			all = append(all, r.Did+" "+r.Item)
+		}
+		return all
+	}
+	want := []string{"started " + id, "finished " + id, "started " + id, "finished " + id, "started " + proven, "finished " + proven}
+	name, err := os.Hostname()
+	if err != nil {
+		t.Fatal(err)
+	}
+	person.ok("setting", "machine_tags=machine:other", "--machine", name, "it is another kind now")
+	w.await("the container has the other tag", func() bool { return strings.Contains(leads.ok("status"), "  tags machine:other") })
+	if err := tests.serving.Stop(); err != nil {
+		t.Fatal(err)
+	}
+	for tag, want := range map[string][]string{"machine:container": want, "size:small": want, "machine:other": nil} {
+		if got := runs(tag); !slices.Equal(got, want) {
+			t.Errorf("with the tag %s these were recorded: %q, and not %q", tag, got, want)
 		}
 	}
 }

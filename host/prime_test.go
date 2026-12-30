@@ -35,7 +35,8 @@ type member struct {
 	*trial
 	server string
 	line   string
-	cut    atomic.Bool
+	cut    cutting
+	wire   wire
 	under  atomic.Int64
 	asked  atomic.Pointer[func(*http.Request)]
 	said   cloudtest.Log
@@ -71,11 +72,16 @@ func newSite(t *testing.T, d cloudtest.Database) *site {
 func (s *site) member(w *trial, asDevice bool) *member {
 	s.t.Helper()
 	m := &member{trial: w, line: s.line, stop: func() {}}
+	m.cut.wire = &m.wire
 	w.left(9, time.Now())
 	to, err := url.Parse(s.hub)
 	must(s.t, err)
 	forward := httputil.NewSingleHostReverseProxy(to)
 	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == cloud.NoticesPath {
+			m.wire.carry(w, r, &m.cut, forward)
+			return
+		}
 		m.under.Add(1)
 		defer m.under.Add(-1)
 		if m.cut.Load() {
@@ -117,7 +123,12 @@ func (m *member) serve() {
 	ctx, cancel := context.WithCancel(context.Background())
 	var all sync.WaitGroup
 	all.Go(func() {
-		if err := m.Serve(ctx, m.line, func(s string) { m.said.Write([]byte(s + "\n")) }); err != nil {
+		if err := m.Serve(ctx, m.line, func(s string) {
+			m.said.Write([]byte(s + "\n"))
+			if m.hears != nil {
+				m.hears(s)
+			}
+		}); err != nil {
 			m.t.Errorf("serve: %v", err)
 		}
 	})
@@ -243,23 +254,29 @@ func TestASecondHostJoinsWithTheLedgerOfTheHubAndAnotherLedgerIsRefusedUntouched
 	refused(altered, "hash does not match its content")
 }
 
+func (s *site) lacking() (a, b *member) {
+	s.t.Helper()
+	w := newSmall(s.t)
+	w.apply()
+	past, err := engine.Open(w.store, "nut", func() time.Time { return time.Now().Add(-11 * time.Minute) })
+	must(s.t, err)
+	must(s.t, past.Create("sto_1", engine.Created{Title: "a story"}, ann))
+	must(s.t, past.Revise("sto_1", engine.Revision{ID: strings.Repeat("a", 40)}, satelle))
+	must(s.t, w.Book.Follow())
+	a = s.member(w, false)
+	_, err = a.Join(s.t.Context(), a.server, "")
+	must(s.t, err)
+	must(s.t, a.send(s.t.Context()))
+	b = s.member(w.clone(), false)
+	_, err = b.Join(s.t.Context(), b.server, "")
+	must(s.t, err)
+	return a, b
+}
+
 func TestAMachineWithoutServeListsWhatThePrimeLacks(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
-	w := newSmall(t)
-	w.apply()
-	past, err := engine.Open(w.store, "nut", func() time.Time { return time.Now().Add(-11 * time.Minute) })
-	must(t, err)
-	must(t, past.Create("sto_1", engine.Created{Title: "a story"}, ann))
-	must(t, past.Revise("sto_1", engine.Revision{ID: strings.Repeat("a", 40)}, satelle))
-	must(t, w.Book.Follow())
-	a := s.member(w, false)
-	_, err = a.Join(t.Context(), a.server, "")
-	must(t, err)
-	must(t, a.send(t.Context()))
-	b := s.member(w.clone(), false)
-	_, err = b.Join(t.Context(), b.server, "")
-	must(t, err)
+	a, b := s.lacking()
 	a.serve()
 	a.says("this machine is prime under number")
 	const why = "waits for its files at revision aaaaaaaaaaaa, which the orchestrator does not hold: nut did the last work on them"
@@ -321,9 +338,14 @@ func TestTheOthersStandByFollowTheLedgerAndGoOnWhenThePrimeLeaves(t *testing.T) 
 func (s *site) movable(w *trial, named string) (m *member, deploy func(hub string) (pages string)) {
 	s.t.Helper()
 	m = &member{trial: w, line: s.line, stop: func() {}}
+	m.cut.wire = &m.wire
 	w.left(9, time.Now())
 	var next atomic.Pointer[httputil.ReverseProxy]
 	front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == cloud.NoticesPath {
+			m.wire.carry(w, r, &m.cut, next.Load())
+			return
+		}
 		if m.cut.Load() && strings.HasPrefix(r.URL.Path, "/v1/") && r.URL.Path != cloud.AddressPath {
 			w.WriteHeader(http.StatusBadGateway)
 			return
@@ -383,6 +405,12 @@ func TestTwoMachinesNeverLeadAtOnceWhileTheirServerMovesToOneAddress(t *testing.
 	b.serve()
 	b.says("(machine 1) is prime under number")
 	neverBothLead(t, a, b)
+	listens := func(m *member) {
+		t.Helper()
+		m.until("its connection for notices is open where it calls", m.listensWhereItCalls)
+	}
+	listens(a)
+	listens(b)
 	moves := func(m *member, deploy func(string) string) {
 		t.Helper()
 		deploy(m.server)
@@ -402,6 +430,8 @@ func TestTwoMachinesNeverLeadAtOnceWhileTheirServerMovesToOneAddress(t *testing.
 	b.says("this machine is prime under number")
 	ends("sto_2", b, a)
 	moves(b, deployB)
+	listens(a)
+	listens(b)
 	hub.Close()
 	ends("sto_3", b, a)
 }
@@ -442,6 +472,9 @@ func TestMachinesThatServeMoveToAHubAndBackWhileAStepRuns(t *testing.T) {
 			}
 			return true
 		}, func() string { return a.said.String() + b.said.String() })
+		for _, m := range fl.hosts {
+			m.until("its connection for notices is open where it calls", m.listensWhereItCalls)
+		}
 	}
 	end := func(ids ...string) {
 		t.Helper()
@@ -528,9 +561,9 @@ func TestAPrimeThatIsCutOffStartsNothingNewAndNothingItDidIsDroppedWithoutAWord(
 		j, _ := a.Joined()
 		return j.Unsent == 0 && slices.Contains(operations(a.events0(), ""), engine.OpRunningTaken) && slices.Equal(a.events0(), b.events0())
 	})
-	a.cut.Store(true)
+	s.cutsOffPrime(a)
 	a.raise("sto_1")
-	a.until("it works while its time runs", func() bool { return a.ended("sto_1") })
+	s.endsCutOff(a, "sto_1")
 	a.role.set(false, true, 1, time.Now())
 	a.raise("sto_2")
 	time.Sleep(4 * every)
@@ -813,6 +846,7 @@ func TestAnotherPrimeRecordsAnUnchangedAgentNoSecondTime(t *testing.T) {
 	a.counts(1, 4)
 	a.counts(2, 4)
 	a.stop()
+	cloudtest.Exec(t, s.Owner, "UPDATE cloud.hosts SET seen = clock_timestamp() + interval '1 hour' WHERE host = 1")
 	b.says("this machine is prime under number")
 	b.raise("sto_1")
 	b.until("the next prime works", func() bool { return b.ended("sto_1") })

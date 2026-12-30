@@ -2,6 +2,7 @@ package machine
 
 import (
 	"cmp"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/blob"
+	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/cloud/service"
 	"github.com/orbelle/satelle/v2/cloud/store"
 	"github.com/orbelle/satelle/v2/ledger"
@@ -34,10 +36,28 @@ func may(who store.Machine, factory string) error {
 	return nil
 }
 
+func check(w http.ResponseWriter, r *http.Request, held *store.Hub, pattern, secret string) error {
+	factory, head, err := held.Check(r.Context(), secret)
+	if errors.Is(err, cloud.ErrNotFound) {
+		return cloud.Refuse(http.StatusUnauthorized, "this check is not signed in")
+	}
+	if err != nil {
+		return err
+	}
+	if pattern != "GET "+cloud.HeadPath || r.URL.Query().Get("factory") != factory {
+		return cloud.Refuse(http.StatusForbidden, "a check may only ask for the head of its own factory")
+	}
+	service.Write(w, http.StatusOK, head)
+	return nil
+}
+
 func New(s *service.Service, held *store.Hub, contents *blob.Store) http.Handler {
 	mux := http.NewServeMux()
 	signed := func(pattern string, do func(w http.ResponseWriter, r *http.Request, who store.Machine) error) {
 		mux.Handle(pattern, s.Machine(func(w http.ResponseWriter, r *http.Request) error {
+			if secret, is := strings.CutPrefix(service.Bearer(r), cloud.CheckMark); is {
+				return check(w, r, held, pattern, secret)
+			}
 			who, err := held.Who(r.Context(), service.Bearer(r))
 			if errors.Is(err, cloud.ErrNotFound) {
 				return cloud.Refuse(http.StatusUnauthorized, "this machine is not signed in")
@@ -117,6 +137,29 @@ func New(s *service.Service, held *store.Hub, contents *blob.Store) http.Handler
 	})
 	of("GET "+cloud.HostsPath, func(_ http.ResponseWriter, r *http.Request, who store.Machine, factory string) (any, error) {
 		return held.Hosts(r.Context(), who, factory)
+	})
+	signed("POST "+cloud.QueryPath, func(w http.ResponseWriter, r *http.Request, who store.Machine) error {
+		factory := r.URL.Query().Get("factory")
+		if err := may(who, factory); err != nil {
+			return err
+		}
+		var asked json.RawMessage
+		if err := service.Read(w, r, small, &asked); err != nil {
+			return err
+		}
+		q, err := query.ReadAsked(asked)
+		if err != nil {
+			return cloud.Refuse(http.StatusBadRequest, "%v", err)
+		}
+		said, err := held.Ask(r.Context(), who, factory, q)
+		if err != nil {
+			return err
+		}
+		text, err := said.JSON()
+		if err == nil {
+			service.WriteText(w, http.StatusOK, text)
+		}
+		return err
 	})
 	texts := make(chan []byte, 4)
 	signed("POST "+cloud.PrimePath, func(w http.ResponseWriter, r *http.Request, who store.Machine) error {
