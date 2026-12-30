@@ -81,6 +81,7 @@ func TestAFactoryWhoseLiveRowsWereNeverFilledIsFilledFromItsEvents(t *testing.T)
 			c.Settle()
 		}
 	}
+	staffs(t, c.Owner)
 	so := regexp.MustCompile(fmt.Sprintf(`So far (\d+) of the %d events`, len(events["north"])))
 	c.Still = false
 	c.starts("")
