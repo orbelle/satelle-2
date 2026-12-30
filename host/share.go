@@ -36,6 +36,8 @@ const nobody = "no machine can do it: "
 
 const nothingNew = "it takes nothing new: max_stories is 0"
 
+const nothingMore = "it takes nothing new: it is being stopped"
+
 type refusing int
 
 const (
@@ -796,6 +798,8 @@ type offer struct {
 
 	Heard  []lately `json:"heard,omitempty"`
 	Absent []string `json:"absent,omitempty"`
+
+	Pool *poolOffer `json:"pool,omitempty"`
 }
 
 type obstacle struct {
@@ -830,6 +834,8 @@ func (f *Factory) assign(ctx context.Context, a engine.Action) (who, why string,
 		if err := f.Book.LeavesToOthers(a, satelle); err != nil {
 			f.tell(err.Error())
 		}
+	} else {
+		f.hiring.gives(who)
 	}
 	return who, why, full
 }
@@ -971,12 +977,15 @@ func (f *Factory) tagsOn(r engine.Running, h cloud.Host) []string {
 }
 
 func (f *Factory) takesNothing(r engine.Running, h cloud.Host) bool {
-	return r.TakesNothing(f.machineOf(h))
+	return r.TakesNothing(f.machineOf(h)) || f.isStopped(h)
 }
 
 func (f *Factory) rests(r engine.Running, h cloud.Host, a engine.Action) string {
 	if !f.takesNothing(r, h) || h.This && f.staysOnPrime(a) {
 		return ""
+	}
+	if f.isStopped(h) {
+		return nothingMore
 	}
 	return nothingNew
 }

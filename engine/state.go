@@ -221,6 +221,8 @@ type State struct {
 	Orchestrating []Begun
 	Orchestrated  time.Time
 
+	Pool *OpenPoolCall
+
 	strays   []Stray
 	landings map[string]*landings
 }
@@ -884,6 +886,11 @@ func (f *folder) worksIn(e ledger.Event) error {
 	if strings.HasPrefix(e.Operation, "share.") {
 		if err := f.shared(e); err != nil {
 			return fmt.Errorf("event %d (%s %s): %w", e.Sequence, e.Operation, e.Subject, err)
+		}
+	}
+	if strings.HasPrefix(e.Operation, "pool.") {
+		if err := f.pools(e); err != nil {
+			return fmt.Errorf("event %d (%s): %w", e.Sequence, e.Operation, err)
 		}
 	}
 	if e.Operation == OpRemoved {

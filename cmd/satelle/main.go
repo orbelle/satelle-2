@@ -28,7 +28,9 @@ var usage = `satelle COMMAND
                                     lose an agent or repository it still needs;
                                     where can_run gives roles, each workflow has to be in a role;
                                     a role can also list a gate, which has to be there;
-                                    a workflow that a machine leaves to others has to be there and needs a time
+                                    a workflow that a machine leaves to others has to be there and needs a time;
+                                    pool names the command that starts and stops machines, the secret it needs and
+                                    how long a machine may be idle
   apply                             apply the committed .satelle folder; where the factory names a workflow for that,
                                     only a step of a story in it does, and applies what the story landed
   apply --first REASON              for a person at a terminal: the first apply of such a factory
@@ -226,7 +228,7 @@ var usage = `satelle COMMAND
   service drop [DIR]                take that factory from the service
   service run                       be the service; systemd or launchd runs this
   status                            what needs a person, what is stopped, what runs and what waits, in the categories of
-                                    the web, with the detail
+                                    the web, with the detail; where the factory names a pool, also its machines
   log [ID]                          the ledger, or what it has of an item, or of a blocker or limit by its number
   attachment NUMBER NAME FILE       write what somebody added to an answer, a message or a request to the new file FILE;
                                     NUMBER is the one that the log shows for it, and NAME that of the attachment

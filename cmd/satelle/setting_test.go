@@ -172,7 +172,7 @@ func TestCheckNamesEachKeyOfTheFilesThatHasNoEffect(t *testing.T) {
 	const instead = " has no effect: take it out, and use max_stories in machines.toml or with satelle setting"
 	const typed = " has no effect: take it out, and use machine_type in machines.toml or with satelle setting"
 	want := []string{"note: machines.toml: machines.nut.dynamic" + instead,
-		"note: remotes.toml has no effect: whoever runs the factory starts its machines, and they join. Take it out, with the scripts and secrets that only it names",
+		"note: remotes.toml has no effect: a pool of machines is named in the table pool. Take it out, with the scripts and secrets that only it names",
 		"note: satelle.toml: machine.items" + instead,
 		"note: satelle.toml: machine.load" + typed, "note: satelle.toml: machine.pressure" + typed}
 	if got := notes(); !slices.Equal(got, want) {

@@ -98,6 +98,14 @@ func TestApplyRefusesWhatIsNotThereAndWhatItDoesNotKnow(t *testing.T) {
 		`satelle.toml: actions.allow names skill "gone", and skills/ does not hold gone.md`:  {"satelle.toml", "[machine]\n", "[machine]\n[actions.allow]\nagent = \"reviewer\"\nskill = \"gone\"\nrefusals = 1\n"},
 		"actions: allow_at_once is 0, which is below 1":                                      {"satelle.toml", "[machine]\n", "[machine]\n[actions]\nallow_at_once = 0\n"},
 		"actions: at_once is -1, which is below 1":                                           {"satelle.toml", "[machine]\n", "[machine]\n[actions]\nat_once = -1\n"},
+
+		`satelle.toml: pool needs command, secret and idle, and both idle and time are above 0`: {"satelle.toml", "[machine]\n", "[secrets.KEY]\ncommand = \"build\"\n[pool]\nsecret = \"KEY\"\nidle = \"15m\"\n[machine]\n"},
+		`satelle.toml: pool needs command, secret and idle, and both idle and time are above `:  {"satelle.toml", "[machine]\n", "[secrets.KEY]\ncommand = \"build\"\n[pool]\ncommand = \"build\"\nidle = \"15m\"\n[machine]\n"},
+		`satelle.toml: pool needs command, secret and idle, and both idle and time are above`:   {"satelle.toml", "[machine]\n", "[secrets.KEY]\ncommand = \"build\"\n[pool]\ncommand = \"build\"\nsecret = \"KEY\"\n[machine]\n"},
+		`satelle.toml: pool needs command, secret and idle, and both idle and time are abov`:    {"satelle.toml", "[machine]\n", "[secrets.KEY]\ncommand = \"build\"\n[pool]\ncommand = \"build\"\nsecret = \"KEY\"\nidle = \"0s\"\n[machine]\n"},
+		`satelle.toml: pool needs command, secret and idle, and both idle and time are abo`:     {"satelle.toml", "[machine]\n", "[secrets.KEY]\ncommand = \"build\"\n[pool]\ncommand = \"build\"\nsecret = \"KEY\"\nidle = \"15m\"\ntime = \"0s\"\n[machine]\n"},
+		`satelle.toml: pool.command names script "gone", and scripts/ does not hold it`:         {"satelle.toml", "[machine]\n", "[secrets.KEY]\ncommand = \"build\"\n[pool]\ncommand = \"gone\"\nsecret = \"KEY\"\nidle = \"15m\"\n[machine]\n"},
+		`satelle.toml: pool needs can_run.roles`:                                                {"satelle.toml", "[machine]\n", "[secrets.KEY]\ncommand = \"build\"\n[pool]\ncommand = \"build\"\nsecret = \"KEY\"\nidle = \"15m\"\n[machine]\n"},
 	} {
 		w := newTrial(t)
 		w.edit(change[0], change[1], change[2])
@@ -990,7 +998,7 @@ labels = ["heavy"]
 
 func TestAFactoryThatStillHasRemotesIsToldSoAndGoesOn(t *testing.T) {
 	t.Parallel()
-	const instead = " has no effect: whoever runs the factory starts its machines"
+	const instead = " has no effect: a pool of machines is named in the table pool"
 	for what, c := range map[string]struct {
 		file, table bool
 		want        []string
