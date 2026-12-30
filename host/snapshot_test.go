@@ -232,7 +232,7 @@ func TestAChangeIsRecordedAndTheStateKeptAgainWhenTheKeptOneCannotBeUsed(t *test
 			t.Errorf("when %s, the change recorded %+v", c.when, events)
 		}
 		if head, err := w.keptAt(); err != nil || head.form != "mine" || head.sequence < before {
-			t.Errorf("when %s, the state is kept at %+v, %v, and the ledger has %d events", c.when, head, err, before+1)
+			t.Errorf("when %s, the state is kept at %+v, %v, and before the change the ledger had %d events", c.when, head, err, before)
 		}
 		next, err := Record(w.Root, &Opener{Form: "mine"})
 		must(t, err)

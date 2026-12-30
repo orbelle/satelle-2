@@ -174,14 +174,17 @@ func TestWhenTheCommandThatMakesTheStateEndsAnotherOneMakesIt(t *testing.T) {
 	w := newLong(t)
 	for _, told := range []syscall.Signal{syscall.SIGKILL, syscall.SIGTERM} {
 		w.losesItsState()
+		w.must(os.RemoveAll(w.path("runtime/remade")))
 		w.readsForever(whileEarly)
 		first := w.reading("status")
 		all := []*testutil.Program{w.starts("story", "ls"), w.starts("status"), w.starts("query", question(`"stories":{}`))}
 		w.wait(all...)
+		w.madeOnce()
 		w.readsAsBefore()
 		first.Alive()
 		w.must(first.Cmd.Process.Signal(told))
 		w.succeed(all...)
+		w.madeOnce()
 		if err := first.Wait(); err == nil {
 			t.Errorf("the first command was ended by %s and succeeds", told)
 		}
