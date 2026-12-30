@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -54,6 +55,18 @@ func (o source) State(ctx context.Context, factory, form string) (*store.State, 
 
 func (o source) CatchUp(ctx context.Context, factory string) error {
 	return o.store.CatchUp(ctx, sessionOf(ctx).In(factory))
+}
+
+func (o source) Live(ctx context.Context, factory string) (*store.Live, error) {
+	return o.store.Live(ctx, sessionOf(ctx).In(factory))
+}
+
+func (source) Sent(l *store.Live, about ...string) ([]cloud.Act, error) { return l.Sent(about...) }
+
+func (source) HostsIn(l *store.Live) ([]cloud.Host, error) { return l.Hosts() }
+
+func (o source) Stamps(ctx context.Context) ([]store.Stamp, error) {
+	return o.store.Stamps(ctx, sessionOf(ctx).ID)
 }
 
 func (source) Around(o *store.State) pages.Around { return o }
@@ -114,7 +127,12 @@ func (o source) LookAll(ctx context.Context, form string) func(context.Context) 
 				return err
 			}
 			seen.Factories = listed(held)
-			seen.Numbers, err = o.store.Numbers(ctx, person.ID, form)
+			if seen.Stamps, err = o.store.Stamps(ctx, person.ID); err != nil {
+				return err
+			}
+			if slices.ContainsFunc(seen.Stamps, func(s store.Stamp) bool { return !s.Ready }) {
+				seen.Numbers, err = o.store.Numbers(ctx, person.ID, form)
+			}
 			return err
 		})
 		return seen, err

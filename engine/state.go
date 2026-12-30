@@ -130,7 +130,10 @@ type Applied struct {
 }
 
 func (a Applied) set(version string) *Set {
-	return cmp.Or(a.Sets[version], &Set{})
+	if set := a.Sets[version]; set != nil {
+		return set
+	}
+	return &Set{}
 }
 
 func (a Applied) BeforePush(of Action, now Revision, category string, tags []string, repository string) (gates []Action) {
@@ -730,6 +733,15 @@ func (s State) with(list []string, it *Item, in bool) []string {
 		return slices.Concat(list[:i], list[i+1:])
 	}
 	return list
+}
+
+func (s State) joined(list, more []string) []string {
+	if len(more) == 0 {
+		return list
+	}
+	all := slices.Concat(list, more)
+	slices.SortFunc(all, func(a, b string) int { return cmp.Compare(s.Items[a].place, s.Items[b].place) })
+	return all
 }
 
 func (e End) since(at time.Time) bool { return !e.until.Before(at) }

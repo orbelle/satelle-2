@@ -150,7 +150,11 @@ func (s *Server) Fill(ctx context.Context, factory int64, form string, part func
 }
 
 func (o *State) Named(from, to uint64, operations []string) ([]ledger.Event, error) {
-	rows, err := o.tx.Query(o.ctx, "SELECT event FROM cloud.events WHERE factory = $1 AND sequence > $2 AND sequence <= $3 AND event::json->>'Operation' = ANY($4) ORDER BY sequence", o.factory, int64(from), int64(to), operations)
+	return between(o.ctx, o.tx, o.factory, from, to, operations)
+}
+
+func between(ctx context.Context, q querier, factory int64, from, to uint64, operations []string) ([]ledger.Event, error) {
+	rows, err := q.Query(ctx, "SELECT event FROM cloud.events WHERE factory = $1 AND sequence > $2 AND sequence <= $3 AND cloud.told(event)->>'Operation' = ANY($4) ORDER BY sequence", factory, int64(from), int64(to), operations)
 	if err != nil {
 		return nil, err
 	}

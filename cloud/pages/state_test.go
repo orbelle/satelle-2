@@ -24,6 +24,7 @@ import (
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/cloud/pages"
 	kept "github.com/orbelle/satelle/v2/cloud/store"
+	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/internal/pgtest"
 	flat "github.com/orbelle/satelle/v2/internal/whole"
 	"github.com/orbelle/satelle/v2/ledger"
@@ -303,17 +304,95 @@ func (s *source) CatchUp(ctx context.Context, factory string) error {
 	return s.held.server.CatchUpOf(ctx, id)
 }
 
+func (s *source) Live(ctx context.Context, factory string) (*kept.Live, error) {
+	s.mu.Lock()
+	s.states++
+	s.mu.Unlock()
+	id, err := s.holds(factory)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.stores(id); err != nil || s.unfilled || s.old {
+		return nil, err
+	}
+	if err := s.fills(ctx, id); err != nil {
+		return nil, err
+	}
+	return s.held.server.LiveOf(ctx, id)
+}
+
+func (s *source) fills(ctx context.Context, factory int64) (err error) {
+	h, filled := &s.held, false
+	h.mu.Lock()
+	err = h.conn.QueryRow(context.Background(), "SELECT coalesce((SELECT filled IS NOT NULL FROM cloud.live WHERE factory = $1), false)", factory).Scan(&filled)
+	h.mu.Unlock()
+	if err != nil || filled {
+		return err
+	}
+	return s.settled(ctx)
+}
+
+func (s *source) Sent(_ *kept.Live, about ...string) ([]cloud.Act, error) {
+	s.about++
+	s.others++
+	return around{nil, s, ""}.Sent(about...)
+}
+
+func (s *source) HostsIn(*kept.Live) ([]cloud.Host, error) { return s.Hosts(context.Background(), "") }
+
+func (s *source) Stamps(ctx context.Context) (all []kept.Stamp, err error) {
+	s.mu.Lock()
+	factories, closed := slices.Clone(s.factories), s.closed
+	s.mu.Unlock()
+	if s.unfilled || s.old {
+		err = s.forwards(ctx)
+	}
+	for _, f := range factories {
+		s.mu.Lock()
+		empty := len(s.events[f.ID]) == 0
+		s.mu.Unlock()
+		if f.ID == closed || empty || s.unfilled || s.old {
+			continue
+		}
+		id, err := s.holds(f.ID)
+		if err == nil {
+			err = s.fills(ctx, id)
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	if err == nil {
+		all, err = s.held.server.Stamps(ctx, s.held.account)
+	}
+	for i := range all {
+		all[i].Now, all[i].Serving, all[i].Ready = s.stamp(), s.serving(), all[i].Ready && !s.unfilled && !s.old
+	}
+	return all, err
+}
+
+func (s *source) serving() (n int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, h := range s.hosts {
+		if h.Serves && !h.Gone {
+			n++
+		}
+	}
+	return n
+}
+
 func (s *source) lives(ctx context.Context, o *kept.State, factory int64, form string) (*kept.State, error) {
-	if !o.Made || o.Filled != s.unfilled {
+	if !o.Made || o.Filled != (s.unfilled || s.old) {
 		return o, nil
 	}
 	o.Close()
-	if s.unfilled {
+	if s.unfilled || s.old {
 		if _, err := s.held.conn.Exec(ctx, "UPDATE cloud.live SET filled = NULL WHERE factory = $1", factory); err != nil {
 			return nil, err
 		}
 	}
-	for more := !s.unfilled; more; {
+	for more := !s.unfilled && !s.old; more; {
 		var err error
 		if more, err = s.held.pages.Round(ctx, filler{s}, false); err != nil {
 			return nil, err
@@ -333,6 +412,9 @@ type onlyStates struct{ *source }
 func (onlyStates) Unfilled(context.Context) ([]kept.Unfilled, error) { return nil, nil }
 
 func (s *source) Unfilled(ctx context.Context) (all []kept.Unfilled, err error) {
+	if s.old {
+		return nil, nil
+	}
 	h := &s.held
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -360,6 +442,10 @@ func (s *source) Fill(ctx context.Context, factory int64, form string, part func
 
 func (s *source) Mend(ctx context.Context, factory int64) (bool, error) {
 	return s.held.server.Mend(ctx, factory)
+}
+
+func (s *source) Turn(ctx context.Context, factory int64, turns *engine.Turns) error {
+	return s.held.server.Turn(ctx, factory, turns)
 }
 
 func (s *source) stores(factory int64) error {
@@ -390,20 +476,21 @@ func (s *source) settled(ctx context.Context) error {
 	}
 }
 
+func (s *source) forwards(ctx context.Context) error {
+	for {
+		if more, err := s.held.pages.Round(ctx, onlyStates{s}, false); err != nil || !more {
+			return err
+		}
+	}
+}
+
 func (s *source) Numbers(ctx context.Context, form string) ([]kept.Numbers, error) {
-	if err := s.settled(ctx); err != nil {
+	if err := s.forwards(ctx); err != nil {
 		return nil, err
 	}
 	all, err := s.held.server.Numbers(ctx, s.held.account, form)
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	for i := range all {
-		all[i].Serving = 0
-		for _, h := range s.hosts {
-			if h.Serves && !h.Gone {
-				all[i].Serving++
-			}
-		}
+		all[i].Serving = s.serving()
 		if all[i].Factory == s.closed {
 			all[i].Numbers = []byte("damaged")
 		}
@@ -463,7 +550,11 @@ func (s *source) Around(o *kept.State) pages.Around {
 func (s *source) stamp() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return fmt.Sprintf("%+v %+v", s.hosts, s.acts)
+	var said []any
+	for _, h := range s.hosts {
+		said = append(said, h.ID, h.Machine, h.Principal, h.Does, h.Prime, h.Serves, h.Gone, h.Waits(), h.Cannot(), h.Lacks(), len(h.Agents))
+	}
+	return fmt.Sprintf("%+v %+v", said, s.acts)
 }
 
 func (a around) Called() (id, name string) { return a.State.Name, a.name }
@@ -527,7 +618,9 @@ func (s *source) LookAll(_ context.Context, form string) func(context.Context) (
 			return seen, unseen
 		}
 		var err error
-		seen.Numbers, err = s.Numbers(ctx, form)
+		if seen.Stamps, err = s.Stamps(ctx); err == nil && slices.ContainsFunc(seen.Stamps, func(s kept.Stamp) bool { return !s.Ready }) {
+			seen.Numbers, err = s.Numbers(ctx, form)
+		}
 		return seen, err
 	}
 }

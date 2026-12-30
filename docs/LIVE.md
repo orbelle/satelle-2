@@ -1,11 +1,12 @@
 # Live rows: how the pages will read a factory
 
-This page is a plan, and its first three steps are done: the list of stories reads live rows, the owner of the server can have
-those of a factory written anew from its ledger, and questions about a factory are answered from them. [The steps](#the-steps) say what is there
+This page is a plan, and four of its steps are done: the list of stories, Active, the menu of every page and the numbers in the
+list of factories read live rows, the owner of the server can have those of a factory written anew from its ledger, and questions
+about a factory are answered from them. [The steps](#the-steps) say what is there
 and what is still to come. [HOSTING.md](HOSTING.md#the-live-rows) says what runs today, and each step changes that page when it
 lands.
 
-For all other pages `satelle-server` still keeps a second picture of each factory in `cloud.states` and `cloud.state_*`, in bytes that only a
+For the other pages `satelle-server` still keeps a second picture of each factory in `cloud.states` and `cloud.state_*`, in bytes that only a
 program with the same Go types can read. A loop writes it after the event is stored, and a changed Go type makes it again
 from the first event. The plan replaces it:
 
@@ -54,6 +55,7 @@ One row for a factory. Key: `factory`. No other index. Its pages are filled to h
 | `state` | jsonb | by key: `Limits` `engine.limited`; `Pace` `parallel.changed`; `Line` `line.ordered`; `Moved` carries, and steps at a step where stories are set aside; `Finished` `engine.moved`; `Questions` born from a question of a service; `Asks` `question.*`; `Orchestrating`, `Orchestrated` `orchestrator.*` and the events of the agent that acts; `Removed` `host.removed`; `Running` `running.*`; `Members`, `Out` `member.*`; `Landings` `engine.moved`, `engine.ended`; `Until`, the latest time seen, every event that raises it |
 | `filled` | timestamptz | no event: the filler, once the factory has all its rows |
 | `filling` | timestamptz | no event: the filler, with each part, and empty once it is done |
+| `turned`, `turned_to` | jsonb, bigint | `trouble.*`: for an open limit or blocker that became the other, the event at which it last did, by its number; and the event up to which that holds. Both are null until the filler has written them |
 | `written_by` | integer | every event: the version of the schema that the program knows |
 | `stopped`, `fault`, `program` | bigint, text, text | an event about no item that cannot be worked in, and the event that mends it |
 
@@ -91,7 +93,7 @@ One row for a story or task. Key: `(factory, id)`. Filled to 70 percent.
 Indexes, all beginning with `factory`: `place` (unique); a partial one of the open items; a partial one of those with an open
 action; `closed` and `entered` of the ended ones; `(flow, place)`; `(schedule, place)` and `(alert, place)` where there is
 one; and two GIN indexes on `people` and on `tags`. Those of the place, of the open, of the asking and of the ended ones by
-`entered` are there, and one of the stopped ones. The columns `trail`, `breached` and `talks` are not there yet.
+`closed` and by `entered` are there, and one of the stopped ones. The columns `trail`, `breached` and `talks` are not there yet.
 
 ### The other tables
 
@@ -247,9 +249,20 @@ numbers of the menu and of the list of factories come from the same function.
 
 These are of the trial. A load depends on the number of open items and not on that of all stories: of 20,000 stories it read 106 rows.
 
-With the program, a load of the real ledger took 123 ms at the median and 129 ms at the 95th percentile, for 154 open items.
-Three quarters of what it read was the `state` of 138 ended stories to which open ones refer, and it needs only
-narrow columns of those. Reading them so is left to sto_63c8d65f, which has the menu of every page make this load.
+Of an ended story to which open ones refer, a load reads only the keys of `state` that the rules look at (`LiveNarrow` in
+`engine/live.go`), and the whole one only when a rule asks for it.
+
+With the program and its pages, measured on 2026-12-30 on the real ledger of 113,420 events with 154 open items, for one load
+in the mean, with the check of the sign-in:
+
+| | Active with the menu | the numbers in the list of factories |
+|---|---|---|
+| time, median and 95th percentile | 43.9 and 47.0 ms | 36.8 and 41.2 ms |
+| processor, program and Postgres | 40.6 and 21.5 ms | 32.8 and 21.2 ms |
+| **processor in all** | **62.1 ms** | **53.9 ms** |
+
+A load may take 75 ms of the processor in the mean, and the measurement fails above that. An event was locked 3.9 ms longer at the
+median and 10.3 ms at the 95th percentile, and took 5.2 ms more of the processor.
 
 Reasons for the load:
 
@@ -443,7 +456,7 @@ the machines need of it.
 | sto_b42a3b3a, which is done: the five tables that [the tables](#the-tables) names, writing them, filling them | the list of stories from live rows. All else from `cloud.states` and `cloud.state_*`, which the loop goes on writing |
 | sto_38b28b25, which is done: [the repair that a person starts](HOSTING.md#the-live-rows) | the same |
 | sto_3e1d610a, which is done: `cloud.live_events` with its key alone, and `named` in `cloud.live` | the answers to the questions of AI clients and machines from live rows, but for `actions` and for `messages` that name no item, as [Hosting](HOSTING.md#the-live-rows) lists them. The views of an AI client as before |
-| sto_63c8d65f | also Active, the menu and the numbers in the list of factories from live rows |
+| sto_1544a159, which is done: the columns `turned` and `turned_to` of `live`, and an index of the ended items by `closed` | also Active, the menu and the numbers in the list of factories from live rows |
 | sto_53e32693 | every page and every answer to an AI client from live rows. The loop ends, and so does the making again |
 | sto_1de4097b | the same. The old tables are dropped |
 

@@ -23,15 +23,15 @@ var (
 		sent         figure
 	}{
 		{"Active", "/f/trial/", []string{`>Stories <span class="count">200</span>`, "for the operator: 0, running: 20, next: 0", "The title of a story"},
-			opening{figure{6, 10}, figure{13_855, 22_000}}, opening{figure{6, 10}, figure{12_970, 20_000}}, figure{21_555, 32_000}},
+			opening{figure{9, 10}, figure{860_708, 1_300_000}}, opening{figure{9, 10}, figure{855_215, 1_300_000}}, figure{21_551, 32_000}},
 		{"Stories", "/f/trial/stories", []string{`<span class="count">200 / 2000</span>`, `>Running <span class="count">20</span>`, `>prose <span class="count">180</span>`},
-			opening{figure{24, 36}, figure{4_480_746, 6_700_000}}, opening{figure{23, 34}, figure{878_046, 1_300_000}}, figure{71_815, 105_000}},
+			opening{figure{12, 18}, figure{865_082, 1_300_000}}, opening{figure{12, 18}, figure{859_301, 1_300_000}}, figure{71_813, 105_000}},
 		{"Machines", "/f/trial/machines", []string{`<h1>Machines <span class="count">12</span></h1>`, "nut-11"},
-			opening{figure{13, 20}, figure{3_620_659, 5_400_000}}, opening{figure{13, 20}, figure{23_292, 40_000}}, figure{13_496, 20_000}},
+			opening{figure{15, 20}, figure{4_476_075, 5_400_000}}, opening{figure{15, 20}, figure{874_531, 1_300_000}}, figure{13_496, 20_000}},
 		{"an open story", "/f/trial/stories/" + changedStory, []string{"The title of a story", `<tr id="e`},
-			opening{figure{18, 27}, figure{3_691_763, 5_500_000}}, opening{figure{18, 27}, figure{93_889, 150_000}}, figure{60_687, 90_000}},
+			opening{figure{20, 27}, figure{4_547_178, 5_500_000}}, opening{figure{20, 27}, figure{945_127, 1_400_000}}, figure{60_687, 90_000}},
 	}
-	oneChange  = figure{546_843, 800_000}
+	oneChange  = figure{1_391_648, 2_100_000}
 	byTheClock = figure{3_928, 6_000}
 )
 

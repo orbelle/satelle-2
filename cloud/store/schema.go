@@ -853,6 +853,9 @@ BEGIN
 EXCEPTION WHEN data_exception THEN
 	RETURN '';
 END $$;
+`}, {Lowest: 2, Rights: questionRights, Tables: `
+ALTER TABLE cloud.live ADD COLUMN turned jsonb, ADD COLUMN turned_to bigint;
+CREATE INDEX ON cloud.live_items (factory, closed) WHERE ended;
 `}}
 
 //go:embed forms/*.json

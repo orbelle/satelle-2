@@ -232,9 +232,9 @@ func (k *kept) items(ids ...string) (all []*engine.Item) {
 	if k.stock != nil {
 		some := slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return id == "" || k.stock.sides[id] != nil })
 		if len(some) != 0 {
-			k.meets(some...)
-			some = slices.DeleteFunc(some, func(id string) bool { return k.state.Items[id] == nil || k.born[id] })
 			if k.live == nil {
+				k.meets(some...)
+				some = slices.DeleteFunc(some, func(id string) bool { return k.state.Items[id] == nil || k.born[id] })
 				k.fails(k.stock.wants(some))
 			}
 			k.fails(k.book.Meets(true, some...))
@@ -290,6 +290,17 @@ func (k *kept) troublesOf(ids ...uint64) {
 	if len(ids) == 0 {
 		return
 	}
+	if k.live != nil {
+		for _, t := range k.state.Troubles {
+			if slices.Contains(ids, t.ID) {
+				k.troubles[t.ID] = &trouble{Trouble: t, since: t.ID}
+				if turns := k.live.Turns; turns != nil {
+					k.troubles[t.ID].since = max(t.ID, turns.Of[t.ID])
+				}
+			}
+		}
+		return
+	}
 	bodies, err := k.stock.State.Troubles(ids)
 	k.fails(err)
 	for _, body := range bodies {
@@ -311,13 +322,18 @@ func (k *kept) troubleOf(id uint64) *trouble {
 	return k.troubles[id]
 }
 
-func (k *kept) knows(acts []cloud.Act, more ...string) {
+func settling(acts []cloud.Act) (all []string) {
 	for _, a := range acts {
-		more = append(more, a.ID, cloud.BackOf(a.ID), a.To)
+		all = append(all, a.ID, cloud.BackOf(a.ID), a.To)
 		for i := range a.Attachments {
-			more = append(more, cloud.DetachOf(a.ID, i+1))
+			all = append(all, cloud.DetachOf(a.ID, i+1))
 		}
 	}
+	return slices.DeleteFunc(all, func(id string) bool { return !cloud.ActID(id) })
+}
+
+func (k *kept) knows(acts []cloud.Act, more ...string) {
+	more = append(more, settling(acts)...)
 	more = slices.DeleteFunc(more, func(id string) bool { _, known := k.acts[id]; return known || !cloud.ActID(id) })
 	if len(more) == 0 {
 		return
@@ -436,7 +452,7 @@ func (h *Pages) forward(o *store.State, wait time.Duration, pace *pace, most int
 	why := ""
 	_, err = o.Forward(wait, func(o *store.State) error {
 		k, folded, err := h.forwards(o, pace, most)
-		if n = folded; err != nil || h.late(o) || !o.Made {
+		if n = folded; err != nil || h.late(o) || !o.Made || o.Ready {
 			return err
 		}
 		switch {
@@ -588,6 +604,7 @@ type Works interface {
 	Unfilled(ctx context.Context) ([]store.Unfilled, error)
 	Fill(ctx context.Context, factory int64, form string, part func(o *store.State) (store.FillPart, error), rest func()) error
 	Mend(ctx context.Context, factory int64) (more bool, err error)
+	Turn(ctx context.Context, factory int64, turns *engine.Turns) error
 }
 
 func (h *Pages) Run(ctx context.Context, of Works, fails func(error)) {
@@ -650,7 +667,7 @@ func (h *Pages) Round(ctx context.Context, of Works, rests bool) (more bool, err
 func (h *Pages) works(ctx context.Context, of Works, b store.Behind, rests bool) (more bool, err error) {
 	pace := &pace{ctx: ctx, from: time.Now(), awake: !rests}
 	defer pace.rest()
-	if b.Sequence >= b.Head && (!b.Made || b.Counted && b.Digest == h.digest(b.Now) && time.Now().Before(b.Until)) {
+	if b.Sequence >= b.Head && (!b.Made || b.Ready || b.Counted && b.Digest == h.digest(b.Now) && time.Now().Before(b.Until)) {
 		return false, nil
 	}
 	o, err := of.StateOf(ctx, b.Factory, h.form())
@@ -692,8 +709,45 @@ func (n numbers) of(cleared []uint64) numbers {
 }
 
 func (h *Pages) numbers(ctx context.Context) (map[string]counted, error) {
-	all, err := h.source.Numbers(ctx, h.form())
-	return h.counted(ctx, all), err
+	stamps, all, err := h.stamps(ctx)
+	if err != nil {
+		return nil, err
+	}
+	of := h.counted(ctx, all)
+	for _, s := range stamps {
+		if s.Ready && h.source.Access(ctx, s.Factory).May(engine.RightSee) {
+			of[s.Factory] = h.countsNow(ctx, s)
+		}
+	}
+	return of, ctx.Err()
+}
+
+func (h *Pages) stamps(ctx context.Context) (stamps []store.Stamp, all []store.Numbers, err error) {
+	if stamps, err = h.source.Stamps(ctx); err != nil {
+		return nil, nil, err
+	}
+	if slices.ContainsFunc(stamps, func(s store.Stamp) bool { return !s.Ready }) {
+		all, err = h.source.Numbers(ctx, h.form())
+	}
+	return stamps, all, err
+}
+
+func (h *Pages) countsNow(ctx context.Context, s store.Stamp) counted {
+	k, c := h.begin(ctx, Factory{ID: s.Factory, Name: s.Factory}), counted{Serving: s.Serving}
+	defer k.closes()
+	ready, err := h.lives(ctx, k)
+	if c.Made = ready || err != nil; err != nil || !ready {
+		c.Fault = err != nil
+		return c
+	}
+	cleared, now := k.cleared, time.Now()
+	k.cleared = nil
+	n := k.counts(now)
+	c.Turn, c.Fault, c.numbers = k.turns(n, now), k.broke != nil, n.of(cleared)
+	if k.live.Behind() {
+		c.Behind = k.live.Sequence + 1
+	}
+	return c
 }
 
 func (h *Pages) counted(ctx context.Context, all []store.Numbers) map[string]counted {
@@ -717,6 +771,7 @@ type counted struct {
 	Made, Fault bool
 	Serving     int
 	Behind      uint64
+	Turn        time.Time
 }
 
 func (c counted) mark() string {
