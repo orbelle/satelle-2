@@ -24,7 +24,7 @@ import (
 )
 
 func TestEachProgramIsStartedWithThesePermissions(t *testing.T) {
-	works := session{id: "ID", model: "MODEL", effort: "LEVEL", dir: "/work", git: "/owner/.git", prompt: "PROMPT", file: "/session/prompt.md", writes: []string{"src/**", "docs"}, commands: []string{"/s/build"}}
+	works := session{id: "ID", model: "MODEL", effort: "LEVEL", dir: "/work", git: "/owner/.git", prompt: "PROMPT", file: "/session/prompt.md", writes: []string{"src/**", "docs"}, commands: []string{"/commit/scripts/ci/build"}, applied: "/commit"}
 	reads := session{id: "ID", dir: "/checkout", git: "/owner/.git", facts: "/facts", attached: "/came/with", prompt: "PROMPT", file: "/session/prompt.md"}
 	writes := session{id: "ID", dir: "/work", prompt: "PROMPT", file: "/session/prompt.md", writes: []string{"src/**"}}
 	judges := reads
@@ -95,7 +95,7 @@ func TestEachProgramIsStartedWithThesePermissions(t *testing.T) {
 			"--permission-mode", "dontAsk", "--no-subagents", "--no-memory", "--no-plan", "--disable-web-search", "--verbatim",
 			"--tools", "read_file,grep,list_dir,run_terminal_cmd", "--deny", "MCPTool", "--allow", "Read(/facts/**)", "--allow", "Read(/came/with/**)", "--prompt-file", "/session/prompt.md"}},
 		{"agy", works, []string{"--input-format", "stream-json", "--output-format", "stream-json", "--json-schema", verdictSchema, "--model", "MODEL", "--effort", "LEVEL", "--mode", "auto",
-			"--settings", `{"permissions":{"allow":["read_file(/session)","read_file(/work)","read_file(/owner/.git)","write_file(/work/src)","write_file(/work/docs)","command(step-build)","command(step-build *)"],"deny":["read_url(*)","execute_url(*)","mcp(*)"]}}`,
+			"--settings", `{"permissions":{"allow":["read_file(/session)","read_file(/work)","read_file(/owner/.git)","read_file(/commit)","write_file(/work/src)","write_file(/work/docs)","command(step-build)","command(step-build *)"],"deny":["read_url(*)","execute_url(*)","mcp(*)"]}}`,
 			"--disable-slash-commands", "--no-server"}},
 		{"agy", writes, []string{"--input-format", "stream-json", "--output-format", "stream-json", "--json-schema", verdictSchema, "--mode", "accept-edits",
 			"--settings", finding("read_file(/session) read_file(/work) write_file(/work/src)", "read_url(*) execute_url(*) mcp(*)", "/session /work"), "--disable-slash-commands", "--no-server"}},

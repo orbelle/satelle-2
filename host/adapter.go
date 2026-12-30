@@ -54,6 +54,7 @@ type session struct {
 	file     string
 	writes   []string
 	commands []string
+	applied  string
 	reads    []string
 	notes    []string
 	asks     string
