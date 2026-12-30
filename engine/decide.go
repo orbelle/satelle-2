@@ -383,7 +383,8 @@ func (v view) paused() []Action {
 	if !p.Until.IsZero() && !v.now.Before(p.Until) {
 		return []Action{v.base(KindGoOn, "the time it was on hold for has come")}
 	}
-	return v.wait("%s", v.onHold())
+	next := slices.DeleteFunc(v.look(), func(a Action) bool { return a.Kind == KindWait })
+	return append(next, v.wait("%s", v.onHold())...)
 }
 
 func (v view) onHold() string {
@@ -431,7 +432,7 @@ func outwaited(agent string, limit Duration) string {
 }
 
 func (v view) timed() bool {
-	if v.it.Ended || v.it.Process || v.it.Paused != nil {
+	if v.it.Ended || v.it.Process || v.it.Paused != nil && len(v.it.Open) == 0 && len(v.it.Waiting) == 0 {
 		return false
 	}
 	if v.it.Call != nil {

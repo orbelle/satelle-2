@@ -902,7 +902,7 @@ satelle unhold sto_1
 
 - A person of the factory or the orchestrator puts a story on hold, at any step
   that is not an end, and always with a reason.
-- The story stays at its step. What runs for it ends, and it takes no place on a
+- The hold leaves the story at its step. What runs for it ends, and it takes no place on a
   machine. Work that was under way starts again after the hold. What has passed
   for its revision still stands.
 - With `--after` it goes on by itself when that story has ended, at whatever end.
@@ -910,8 +910,10 @@ satelle unhold sto_1
   Without either it waits until it is taken off. `unhold` ends any hold.
 - A hold is made and taken off at a terminal. On the web you
   [write to the orchestrator](#tell-the-orchestrator-what-you-want-of-a-story).
-- The time on hold does not use up the limit of a step. A story on hold is
-  not moved: take it off first.
+- The time on hold does not use up the limit of a step. Nobody moves a story on
+  hold: take it off first. Only the answer of a look at a waiting story ends the
+  hold and moves it, see
+  [Waiting stories are looked at again](SUBSTRATE.md#waiting-stories-are-looked-at-again).
 - `satelle status`, the filter On hold of the page Stories and the AI clients say what
   each one waits for and since when; the screen has their number. Stopped in
   `satelle status` is what a parked step or a queue leaves to the orchestrator. On the web and on the

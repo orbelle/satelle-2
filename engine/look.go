@@ -39,7 +39,7 @@ func (a Applied) LooksBy(it *Item, gate string) bool {
 
 func (v view) look() []Action {
 	l := v.flow.Look
-	if l == nil || !v.applied.waits(v.it) {
+	if l == nil || !v.applied.stays(v.it) {
 		return nil
 	}
 	if open, ok := v.it.Open[key(l.Gate, 0)]; ok {
@@ -73,10 +73,10 @@ func (v view) look() []Action {
 
 func (v view) stale() bool {
 	it, l := v.it, v.flow.Look
-	if l == nil || !v.applied.waits(it) || len(it.Open) != 0 || it.Call != nil || it.Task != "" || it.Request != nil || it.Revision.ID == "" {
+	if l == nil || !v.applied.stays(it) || len(it.Open) != 0 || it.Call != nil || it.Task != "" || it.Request != nil || it.Revision.ID == "" {
 		return false
 	}
-	if !it.Began.IsZero() && it.Stay == "" && v.step.Pass != "" {
+	if !it.Began.IsZero() && (it.Paused != nil || it.Stay == "" && v.step.Pass != "") {
 		return false
 	}
 	return v.unmet(v.set.Gates[l.Gate].When) == "" && (it.Leads != "" || v.over(l.After, it.Fresh.At) ||

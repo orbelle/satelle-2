@@ -35,8 +35,10 @@ func (a Applied) Intake(state State, now time.Time) *Intake {
 	return &i
 }
 
-func (a Applied) waits(it *Item) bool {
-	return !it.IsTask() && !it.Process && it.Trial == nil && !it.Ended && it.Paused == nil && it.Step == a.set(it.Version).Workflows[it.Workflow].Place()
+func (a Applied) waits(it *Item) bool { return it.Paused == nil && a.stays(it) }
+
+func (a Applied) stays(it *Item) bool {
+	return !it.IsTask() && !it.Process && it.Trial == nil && !it.Ended && it.Step == a.set(it.Version).Workflows[it.Workflow].Place()
 }
 
 type Waited struct {
@@ -52,7 +54,7 @@ type Waited struct {
 func WaitingStories(applied Applied, state State) (all []Waited) {
 	for _, id := range state.Order {
 		it := state.Items[id]
-		if !applied.waits(it) {
+		if !applied.stays(it) || it.Paused != nil && applied.set(it.Version).Workflows[it.Workflow].Look == nil {
 			continue
 		}
 		w := Waited{ID: id, Title: it.Title, Step: it.Step, Raised: it.Raised.At}
