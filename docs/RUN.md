@@ -116,6 +116,10 @@ satelle start release
   its gates said. `satelle log` without an ID is the ledger of the whole factory. With the number of a blocker or
   limit, as `satelle log 412`, it is what became of that one: see "What holds the factory back", which also says how one
   is resolved or passed on to the operator.
+- The agent that does the work of the step is given the reason of such a move in full, with who gave it and when, beside
+  the notes of the orchestrator. That holds for `--adopt` and for a route with gates too. Each further session of that
+  step is given it, until the story leaves the step. A gate is not given it in this way, and a move that Satelle makes by
+  itself after a pass or a failure adds none.
 - Where the factory has each criterion judged, `story show` and the page of the story list them with their newest
   verdicts. See "A verdict for each criterion" in [The files of a factory](SUBSTRATE.md).
 - For a program that reads them there are `satelle story show ID --json`,
