@@ -5,12 +5,15 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/ledger"
 )
 
 const changes = "/f/fac_1/changes"
@@ -174,5 +177,51 @@ func TestAnAskingThatCannotBeAnsweredSaysSoAC3(t *testing.T) {
 		if body := w.page("/f/"); !strings.Contains(body, `data-mark=""`) || !strings.Contains(body, "Scriptorium") {
 			t.Errorf("AC3: with %v the list is not shown, or has a mark", fault)
 		}
+	}
+}
+
+func TestWhoeverOnlyFollowsIsToldOnlyHowFarTheFactoryIsRead(t *testing.T) {
+	t.Parallel()
+	w, _ := unreadWorld(t)
+	w.source.beat(working(4, "nut"))
+	marks := func(when string) string {
+		t.Helper()
+		var all []string
+		for _, right := range []string{engine.RightFollow, engine.RightManage} {
+			w.source.rights = []string{right}
+			w.restart()
+			var said struct {
+				Mark string
+				Seen map[string]time.Time
+			}
+			body := w.page(changes)
+			w.must(json.Unmarshal([]byte(body), &said))
+			if said.Mark == "" || said.Seen == nil || len(said.Seen) != 0 {
+				t.Errorf("%s whoever has only the right %s is told %s", when, right, body)
+			}
+			all = append(all, said.Mark)
+		}
+		if all[0] != all[1] {
+			t.Errorf("%s the marks are %q", when, all)
+		}
+		return all[0]
+	}
+	first := marks("before anything is read")
+	w.round()
+	part := marks("after a part was read")
+	w.makes()
+	made := marks("once the state is made")
+	if all := []string{first, part, made}; len(slices.Compact(slices.Sorted(slices.Values(all)))) != 3 {
+		t.Errorf("the marks while the state is made are %q", all)
+	}
+	w.source.events["fac_1"] = ledger.Append(w.source.events["fac_1"], w.source.events["fac_1"][unread-1])
+	w.must(w.source.settled(t.Context()))
+	w.source.beat(working(4, "nut"), working(5, "attic"))
+	if later := marks("after an event and a machine"); later != made {
+		t.Error("the mark tells whoever only follows of an event or a machine")
+	}
+	w.source.rights = []string{engine.RightAsk}
+	if got, none := w.get(changes), w.get("/f/fac_9/changes"); got.Code != http.StatusNotFound || got.Body.String() != none.Body.String() {
+		t.Errorf("whoever may neither see, follow nor manage is answered %d: %s", got.Code, got.Body)
 	}
 }

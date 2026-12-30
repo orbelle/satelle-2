@@ -16,9 +16,14 @@ import (
 )
 
 type hooks struct {
-	file   string
-	event  string
-	change func(value []byte, event string, known func(words []string) bool) (made []byte, taken []Hook, err error)
+	file, dir   string
+	brief, owns hook
+	change      func(value []byte, wanted hook, known func(words []string) bool) (made []byte, taken []Hook, err error)
+}
+
+type hook struct {
+	event, matcher, handler string
+	calls                   []string
 }
 
 type Hook struct {
@@ -87,7 +92,7 @@ func (h *hooks) read(root string) (path string, data []byte, err error) {
 	return path, data, err
 }
 
-func (h *hooks) rewritten(path string, data []byte, event string, known func([]string) bool) (made string, taken []Hook, err error) {
+func (h *hooks) rewritten(path string, data []byte, wanted hook, known func([]string) bool) (made string, taken []Hook, err error) {
 	start, end, err := keyAt(path, data, "hooks")
 	if err != nil {
 		return "", nil, err
@@ -96,7 +101,7 @@ func (h *hooks) rewritten(path string, data []byte, event string, known func([]s
 	if start != 0 {
 		value = data[start:end]
 	}
-	changed, taken, err := h.change(value, event, known)
+	changed, taken, err := h.change(value, wanted, known)
 	switch {
 	case err != nil:
 		return "", nil, fmt.Errorf("hooks of %s cannot be read, and it is left as it is: %w", path, err)
@@ -108,7 +113,17 @@ func (h *hooks) rewritten(path string, data []byte, event string, known func([]s
 	return string(data[:start]) + string(changed) + string(data[end:]), taken, nil
 }
 
-func InstallBrief(dir, program string, known func(words []string) bool) (b Briefing, err error) {
+func InstallBrief(dir, program string, known func(words []string) bool) (Briefing, error) {
+	return installHook(dir, program, func(h *hooks) hook { return h.brief }, known)
+}
+
+func InstallOwns(dir, program string) (Briefing, error) {
+	return installHook(dir, program, func(h *hooks) hook { return h.owns }, anyCall)
+}
+
+func anyCall([]string) bool { return true }
+
+func installHook(dir, program string, wanted func(*hooks) hook, known func(words []string) bool) (b Briefing, err error) {
 	h := adapters[program].hooks
 	if h == nil {
 		return b, fmt.Errorf("%s has no hooks that Satelle knows", program)
@@ -127,7 +142,7 @@ func InstallBrief(dir, program string, known func(words []string) bool) (b Brief
 	if b.Path, data, err = h.read(root); err != nil {
 		return b, err
 	}
-	made, taken, err := h.rewritten(b.Path, data, h.event, known)
+	made, taken, err := h.rewritten(b.Path, data, wanted(h), known)
 	if err != nil || made == string(data) {
 		return b, err
 	}
@@ -140,7 +155,7 @@ func (h *hooks) lacksBrief(dir string) (path string, lacks bool) {
 	if err != nil {
 		return path, false
 	}
-	made, taken, err := h.rewritten(path, data, h.event, func([]string) bool { return true })
+	made, taken, err := h.rewritten(path, data, h.brief, anyCall)
 	return path, err == nil && made != string(data) && len(taken) == 0
 }
 
@@ -150,7 +165,7 @@ func DeadHooks(dir string, known func(words []string) bool) (notes []string) {
 		path, data, err := h.read(dir)
 		var dead []Hook
 		if err == nil {
-			_, dead, err = h.rewritten(path, data, "", known)
+			_, dead, err = h.rewritten(path, data, hook{}, known)
 		}
 		if err != nil {
 			notes = append(notes, fmt.Sprintf("it was not checked whether a hook calls a command that this program does not have, or gives a session the brief: %v", err))

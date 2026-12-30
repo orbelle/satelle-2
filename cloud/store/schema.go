@@ -812,6 +812,15 @@ CREATE TABLE cloud.live_sets (
 	PRIMARY KEY (factory, version)
 );
 `}, {Lowest: 2, Rights: liveRights, Tables: `
+CREATE TABLE cloud.replays (
+	factory bigint PRIMARY KEY REFERENCES cloud.factories,
+	began timestamptz NOT NULL,
+	told timestamptz NOT NULL,
+	reached bigint NOT NULL,
+	ended timestamptz,
+	fault text NOT NULL DEFAULT ''
+);
+`}, {Lowest: 2, Rights: liveRights, Tables: `
 ALTER TABLE cloud.live ADD COLUMN turned jsonb, ADD COLUMN turned_to bigint;
 CREATE INDEX ON cloud.live_items (factory, closed) WHERE ended;
 `}}

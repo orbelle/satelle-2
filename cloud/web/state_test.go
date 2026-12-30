@@ -668,14 +668,18 @@ func TestAStateThatIsMissingDamagedOrOfAnUnknownFormIsMadeAgainByOneCopy(t *test
 					if path == "/f/" {
 						continue
 					}
+					body := c.page(i, path)
+					if !strings.Contains(body, `>Stories <span class="count">60</span>`) || strings.Contains(body, "is behind") {
+						t.Errorf("copy %d does not answer %s with the menu from the live rows:\n%s", i, path, body)
+					}
 					if route == "GET /f/{factory}/{$}" || route == "GET /f/{factory}/now" || route == "GET /f/{factory}/stories" {
-						if body := c.page(i, path); !strings.Contains(body, `>Stories <span class="count">60</span>`) || strings.Contains(body, isRead) || strings.Contains(body, "is behind") {
+						if strings.Contains(body, isRead) {
 							t.Errorf("copy %d does not answer %s from the live rows:\n%s", i, path, body)
 						}
 						continue
 					}
-					if body := c.page(i, path); !strings.Contains(body, isRead) || !strings.Contains(body, none) {
-						t.Errorf("copy %d answers %s without the line that the factory is being read, and how far:\n%s", i, path, body)
+					if !strings.Contains(body, isRead) || !strings.Contains(body, none) || strings.Count(body, "<div data-reading>") != 1 {
+						t.Errorf("copy %d answers %s without one skeleton and the line that the factory is being read, and how far:\n%s", i, path, body)
 					}
 				}
 				if tile := tileOf(c.page(i, "/f/")); tile != before {

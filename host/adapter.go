@@ -48,6 +48,7 @@ type session struct {
 	commands []string
 	reads    []string
 	notes    []string
+	asks     string
 	config   Config
 	trusted  []string
 	answers  []string
@@ -58,6 +59,7 @@ type session struct {
 	criteria []string
 	lacks    bool
 	misses   bool
+	tags     []string
 }
 
 type answer struct {
@@ -79,6 +81,7 @@ type answer struct {
 	rulings json.RawMessage
 	did     string
 	lacks   string
+	tags    json.RawMessage
 
 	missed   *string
 	commands []string
@@ -103,16 +106,17 @@ func (a *answer) judged(raw json.RawMessage) {
 		Rulings json.RawMessage `json:"criteria"`
 		Lacks   string
 		Missed  *string
+		Tags    json.RawMessage
 	}
 	if json.Unmarshal(raw, &v) != nil {
 		return
 	}
 	if string(v.Action) != "null" {
-		a.action, a.reason = v.Action, v.Reason
+		a.action, a.reason, a.tags = v.Action, v.Reason, v.Tags
 	}
 	if v.Verdict == "" && v.Answer != "" || slices.Contains([]engine.Verdict{engine.Passed, engine.Failed, engine.Cannot}, v.Verdict) {
 		a.verdict = v.Verdict
-		a.reason, a.lacks, a.missed = v.Reason, v.Lacks, v.Missed
+		a.reason, a.lacks, a.missed, a.tags = v.Reason, v.Lacks, v.Missed, v.Tags
 		a.word, a.because = v.Answer, v.Because
 		a.stories, a.joins, a.rulings = v.Stories, v.Joins, v.Rulings
 		a.branch = engine.Chosen{Name: strings.TrimSpace(v.Branch), Reason: strings.TrimSpace(v.Why)}
@@ -124,6 +128,8 @@ const wordOf = "nothing when there was nothing to do, and the task then ends at 
 const lacksOf = "with the verdict cannot: what this machine lacks for the work, or left out; the work then goes to another machine"
 
 const missedOf = "with the verdict cannot, when the cause is that a command of the step was called by a wrong path or name, and was refused or not found: that call as it was written; otherwise empty. It is not something that the machine lacks"
+
+const tagsOf = "tags that the story then has, each with the reason for it, or left out; a step or gate that goes by such a tag comes when the story gets there"
 
 const becauseOf = "the ID of each story that made it so"
 
@@ -179,10 +185,29 @@ func (s session) criteriaSchema() string {
 	return `{"type":"object","description":"` + about + `","properties":{` + strings.Join(each, ",") + `},"required":` + string(names) + `,"additionalProperties":false}`
 }
 
+func (s session) tagsSchema() string {
+	tags, _ := json.Marshal(s.tags)
+	return `{"type":"array","description":"` + tagsOf + `","items":{"type":"object","properties":{"tag":{"type":"string","enum":` + string(tags) +
+		`},"reason":{"type":"string"}},"required":["tag","reason"],"additionalProperties":false}}`
+}
+
+func (a *answer) tagged() (tags []engine.Tagging, err error) {
+	if len(a.tags) == 0 {
+		return nil, nil
+	}
+	if err := json.Unmarshal(a.tags, &tags); err != nil {
+		return nil, fmt.Errorf("the tags of the answer cannot be read, and none is added: %w", err)
+	}
+	return tags, nil
+}
+
 func (s session) schema() string {
 	schema := s.answerSchema()
 	if s.lacks {
 		schema = strings.Replace(schema, `"properties":{`, `"properties":{"lacks":{"type":"string","description":"`+lacksOf+`"},`, 1)
+	}
+	if len(s.tags) != 0 {
+		schema = strings.Replace(schema, `"properties":{`, `"properties":{"tags":`+s.tagsSchema()+`,`, 1)
 	}
 	if s.misses {
 		schema = requiring(schema, "missed", `{"type":"string","description":"`+missedOf+`"}`)
@@ -234,6 +259,9 @@ func (s session) inWords() string {
 	words := s.answerWords()
 	if s.lacks {
 		words = strings.TrimSuffix(words, "\n") + `; the object can also hold "lacks", a string, ` + lacksOf + "\n"
+	}
+	if len(s.tags) != 0 {
+		words = strings.TrimSuffix(words, "\n") + `; the object can also hold "tags", which fits this JSON schema: ` + s.tagsSchema() + "\n"
 	}
 	if s.misses {
 		words = strings.TrimSuffix(words, "\n") + `; the object also holds "missed", a string, ` + missedOf + "\n"

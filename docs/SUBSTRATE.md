@@ -4,6 +4,7 @@ A factory's substrate is the `.satelle` folder of its repository:
 
     .satelle/satelle.toml      the machine, the repositories, the people and the secrets
     .satelle/machines.toml     the machines: how many stories each takes at most, what it is called, and what it can run
+    .satelle/owns.toml         which repository owns which command
     .satelle/agents.toml       the agents
     .satelle/tools.toml        the tools that every machine needs
     .satelle/workflows/*.toml  the workflows, gates, principles, queues and rules, in as many files as wanted
@@ -591,6 +592,43 @@ machine_type = "dedicated"
 - A program from before this file does not see it, and says nothing about it: it gives its machine
   no alias. So update every machine first, and add the file after that.
 
+## owns.toml
+
+Which repository owns which command. An agent on `claude` is refused a command that another repository owns, before it
+runs. The file may be left out, and then nothing is refused. Each table `[[owns]]` is an entry:
+
+| Key | What it says |
+|---|---|
+| `repositories` | One or more repositories of `satelle.toml` that own the commands. |
+| `commands` | One or more commands by which what they own is changed, each a program or script with its first words, as in `press print`. |
+| `reads` | The commands that only read, which everybody may run, written in the same way. |
+| `steps` | A table from a workflow to its steps, as in `{ release = ["print"] }`: only there may the agent of an item of these repositories run the commands. Without it, it may at each step. |
+
+```toml
+[[owns]]
+repositories = ["press"]
+commands = ["press", "plates.sh go"]
+reads = ["press show"]
+steps = { release = ["print"] }
+```
+
+- **Which agent may run them.** Only the agent of a step whose item is of a repository of the entry, at one of its `steps`.
+  A session that a person opened may not, where it has the hook: see
+  [Keep a session from what another repository owns](RUN.md#keep-a-session-from-what-another-repository-owns). The agent
+  of a step needs nothing installed.
+- **Which entry decides.** The longest command of the file whose words begin the call. In the example `press show` runs, and
+  every other call of `press` is refused. A command that no entry names runs.
+- **List a program whole**, with the commands of it that read. With only `press print` listed, `press --fast print` is
+  not seen, since an option stands between the words.
+- The folder of a program does not count, neither here nor in the call: `plates.sh go` is also `./tools/plates.sh go`.
+- `satelle check` and `satelle apply` refuse an unknown key, a repository, workflow or step that is not there, an entry
+  without a repository or a command, an empty text, `steps` without a workflow or a workflow without a step, and a command
+  that the file lists twice.
+- The applied file counts, and not the one in the checkout. An agent that was started before the first apply of the file
+  is not asked.
+- A program from before this file does not see it, and refuses nothing. So update every machine first, and add the file
+  after that.
+
 ## agents.toml
 
 | Key | What it says |
@@ -692,6 +730,7 @@ A file with `name` describes one workflow. Gates, principles, queues, groups and
 | `steps.NAME.agent` | The agent that does the step. A step has at most one of agent, command and person. |
 | `steps.NAME.skill` | The skill the agent is given. |
 | `steps.NAME.principles` | The principles that the agent is given, by name. See "Principles". Only for a step with `agent`. A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
+| `steps.NAME.adds_tags` | The tags that the agent of this step may add to the item, as in `["risk:high"]`. Without it the agent may add none. Only for a step with `agent`. See "Tags that an agent adds". Releases up to 2.3.378 cannot read this key and refuse the file. |
 | `steps.NAME.command` | The script that does the step. |
 | `steps.NAME.person` | The person or role that does the step. |
 | `steps.NAME.question` | What that person is asked, in one line. Only for a step with `person`, and only together with `yes` and `no`. See "The question of a step". A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
@@ -759,6 +798,7 @@ A gate is one of `command`, `review` with `agents`, `person`, or `ask` with `ans
 | `gates.NAME.command` | The script that judges. |
 | `gates.NAME.review` | The skill of a cold reader. |
 | `gates.NAME.principles` | The principles that the reader is given, by name. See "Principles". Only for a gate with `review`. A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
+| `gates.NAME.adds_tags` | The tags that each reader may add to the item. Without it a reader may add none. Only for a gate with `review`, also the one that `look.gate` names. See "Tags that an agent adds". Releases up to 2.3.378 cannot read this key and refuse the file. |
 | `gates.NAME.agents` | The agents that read. |
 | `gates.NAME.evidence` | The results that the reader is given, each as `steps.NAME` or `gates.NAME`. `steps.NAME` is the last result of the step's own work, without that of its gates. `gates.NAME` is the last result of that gate, at whichever step it ran, from each of its agents. The section Evidence of the prompt then holds these and no others, and with `[]` there is no such section. The reason of the last move is not told either. For the gate of a route, the reason given with the asked move still is. Without the key the reader is given the reason of the last move, and the last result of every step and gate. Every workflow that uses the gate must have the steps and gates named. Only for a gate with `review`. A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
 | `gates.NAME.criteria` | With `true`, each reader judges each criterion of the text. See "A verdict for each criterion". Only for a gate with `review`, and not for one with `room` nor for the one that `look.gate` names. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
@@ -1071,6 +1111,42 @@ heading Principles after its skill. It is given no other principle. Without a li
 `satelle check` and `satelle apply` refuse a name that is not defined, a principle without a text, a name that is
 defined twice, and a list on a step without `agent` or a gate without `review`. They note a principle that no step or
 gate lists, and do not refuse it.
+
+### Tags that an agent adds
+
+The `when.tag` of a step or a gate brings it only to the items with that tag. With `adds_tags` an agent can find on the
+way that an item needs such a step or gate, and give it the tag:
+
+```toml
+[steps.plan]
+agent = "planner"
+skill = "plan"
+adds_tags = ["risk:high"]
+
+[gates.security]
+review = "security-review"
+agents = ["reviewer"]
+when = { tag = "risk:high" }
+```
+
+- The agent is offered `tags` in its answer, beside its verdict or its action, as in
+  `"tags": [{"tag": "risk:high", "reason": "it opens a port"}]`. The skill says when to use one.
+- The item has the tags once the result is recorded, whatever the verdict is. Work that is given back, so that another
+  machine does it, has no result and brings no tag.
+- A tag that `adds_tags` does not list, or that has no reason, is not added. The reason of the result says so, and the rest
+  of the result counts.
+- An added tag moves nothing, and changes neither the revision nor what a gate has judged. It counts for every step and
+  gate that the item comes to afterwards. A gate that was skipped for want of it is judged when the item is looked at again
+  in the step that has the gate, or comes to a step that needs it, also on the same revision.
+- An agent adds and never takes away. While the item is open, only a person of the factory takes away a tag that the `when`
+  of a step or a gate names, see "Tag stories" in [Running a factory](RUN.md).
+- `satelle check` and `satelle apply` refuse `adds_tags` on a step without `agent` or a gate without `review`, a tag that
+  is not one word, the tags of `depends`, and those that a rule of `workflows`, `waiting.tags` or the `when` of a route
+  names.
+- The ledger holds each added tag as `engine.tagged`, with the agent, the gate where it was one, the step and the reason.
+  Every release that has `satelle story tag` reads this record.
+- Releases up to 2.3.378 cannot read the key and refuse the file. The first one that can is the first whose `satelle help`
+  names REASON at `story tag`. Set it only when every machine and the server run a release that knows it.
 
 ### Which machine a step goes to
 
@@ -2341,7 +2417,7 @@ has not begun, and goes on in the applied workflow.
 | `title` | One line that names the story. |
 | `text` | What it asks for, with its criteria. An agent and a cold reader are given all of it. |
 | `category` | One word, which the rules of `workflows` and every `when` can match. |
-| `tags` | A list of words, for the same use. The one of `depends` names a story to wait for. Others can be changed later, see "Tag stories" in [Running a factory](RUN.md). |
+| `tags` | A list of words, for the same use. The one of `depends` names a story to wait for. Others can be added and taken away later, and one that the `when` of a step or a gate names can be added, see "Tag stories" in [Running a factory](RUN.md). |
 | `repository` | The NAME under `repositories` that the work is done in. Without it the item has a folder of files. |
 | `source` | Where the story came from, in free words, such as `slack`. No rule reads it. Without `source` and `source_name` the lists show the way in which it was raised, and by whom. A revision without the two keys keeps what was said. |
 | `source_name` | The name there, such as the channel, the ticket or the person. With both `source` and `source_name` the item [can be answered](RUN.md#write-with-whoever-asked) before any message came in: `source` is then the way, and `source_name` whom it goes to. |

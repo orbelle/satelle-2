@@ -620,7 +620,7 @@ func (w *liveWriter) takes(fresh []ledger.Event, filling bool) (more bool, err e
 	if !filled && !joins && !filling || halted(head, w.halter, w.program) {
 		return false, nil
 	}
-	if w.filled = joins; joins {
+	if w.filled = joins; head.Hash == "" {
 		head.Turns = &engine.Turns{}
 	}
 	if len(fresh) == 0 || fresh[0].Sequence > head.Sequence+1 {

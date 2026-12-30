@@ -414,7 +414,7 @@ func TestABookThatGoesOnFromAKeptStateDecidesAndShowsWhatTheWholeLedgerDoes(t *t
 	}
 	w.must(w.book.Strayed([]Past{past("one"), past("two")}, satelle))
 	w.must(w.book.SawPast(w.book.f.state.strays[0].Event, ann))
-	_, err = w.book.Tag([]string{"let_2"}, []string{"blue"}, nil, ann)
+	_, err = w.book.Tag([]string{"let_2"}, []string{"blue"}, nil, "", ann)
 	w.must(err)
 	w.must(w.book.Detach("let_1", seen, "a.png", cy))
 	w.must(w.book.Move("let_1", "yard", "", "once more", ann))
@@ -632,7 +632,7 @@ func TestAChangeThatFindsAKeptItemDamagedAfterItRecordedSucceedsOnce(t *testing.
 		s.items["sto_1"] = it
 	})
 	before := len(w.store.events)
-	changed, err := b.Tag([]string{"sto_1"}, []string{"blue"}, nil, orchestrator)
+	changed, err := b.Tag([]string{"sto_1"}, []string{"blue"}, nil, "", orchestrator)
 	if err != nil || !slices.Equal(changed, []string{"sto_1"}) {
 		t.Errorf("the tag was recorded, and the change says %v, %v", changed, err)
 	}

@@ -209,7 +209,10 @@ func (w *world) signsInAt(s *service) {
 
 func (w *world) serveThePages() {
 	w.t.Helper()
-	w.db, w.issuer = cloudtest.Empty(w.t), oidctest.New(w.t, "satelle", "provider-secret-1")
+	w.issuer = oidctest.New(w.t, "satelle", "provider-secret-1")
+	if w.db.Server == "" {
+		w.db = cloudtest.Empty(w.t)
+	}
 	hub := &service{Address: testutil.Hold(w.t), w: w, name: "satelle-hub"}
 	hub.env = []string{"SATELLE_HUB_BASE_URL=" + hub.URL, "SATELLE_HUB_DATABASE_URL=" + w.db.Hub}
 	if w.contents != nil {

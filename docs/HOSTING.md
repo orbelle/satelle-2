@@ -182,10 +182,12 @@ with each release, after the server.
 - Of each machine that is there a copy keeps in memory what that machine last told of itself, so that it need not read and
   write it anew at each call. It compares this with the database at every call, and loses nothing at a restart.
 - A state that is missing, damaged or of a form that `cloud.forms` does not describe is made again from the ledger, by one
-  copy and with nothing to be done by hand. Until then the pages of that factory say how many events of its ledger have
-  been read, and the AI clients say that it is being read. Where its live rows are filled, the list of stories, Active, the
-  menu and the numbers in the list of factories are shown as always. The making goes on after a restart from where
-  it was. With a long ledger and the share of a processor that Fly gives, it can take hours.
+  copy and with nothing to be done by hand. Until then each page of that factory keeps its head, its search, its menu and
+  its title. Where the data goes stands a skeleton, which says how many events of the ledger have been read. The page fills
+  in by itself once the state is made, and the AI clients say that the factory is being read. Where its live rows are
+  filled, the list of stories, Active, the menu and the numbers in the list of factories are shown as always. Until they
+  are, the menu has no numbers, and the list says that the factory is being read. The making goes on after a restart from where it was. With a long ledger and the share of a
+  processor that Fly gives, it can take hours.
 - After a release that changes the form of the state, the new state of each factory is made in the same way, and the deploy
   does not wait for it. Until it is ready, the pages of the factory and the AI clients show the state before, apart from what
   comes from the live rows. When that state lacks events, the pages say that they are behind, and from which event on. During a deploy
@@ -222,7 +224,10 @@ with each release, after the server.
   then. A copy of `satelle-server` answers from memory: while somebody has a
   factory open, it looks once every 5 seconds at the number of the last event and
   at the machines, however many pages are open, and stops a minute after the last
-  one. An asking costs the database the check of the sign-in only. The metrics
+  one. An asking costs the database the check of the sign-in only. A person who may follow their own requests or
+  manage, but not see the factory, is answered too: while the state is made, with a mark that changes as more of the ledger
+  is read, and after that with one mark that stays the same. That answer names no machine and tells of no later event,
+  and of their pages only the skeleton asks. The metrics
   count these looks as the route `look`. A hidden tab asks nothing, and neither
   does a page that saw no mouse, key, click, scroll or touch for a minute. While the
   server does not answer the pauses grow to 5 minutes. The list of factories asks
@@ -262,6 +267,7 @@ with each release, after the server.
 - The account of `SATELLE_SERVER_OWNER_EMAIL` is super admin after every start.
   When the setting names another address, the sessions, machine sign-ins, keys
   and AI clients of the earlier one end, unless a factory has them as a member.
+- The same account can have [the live rows of a factory written anew](#the-live-rows), at `/replay`.
 - Whoever a factory has invited, and each of its members, signs in too. Everybody else is
   refused. The provider of the sign-in must let invited people sign up, and must say that
   their address is confirmed. Only the owner makes factories.
@@ -311,6 +317,26 @@ it is behind. All other stories go on. When the event is about no story, or its 
 SELECT factory, id, stopped, program, fault FROM cloud.live_items WHERE stopped IS NOT NULL
 UNION ALL SELECT factory, '', stopped, program, fault FROM cloud.live WHERE stopped IS NOT NULL;
 ```
+
+**Writing the live rows of a factory anew.** The owner of the server can have all live rows of one factory written anew from its
+ledger. Nothing else does that: no start of a program, no release and no page.
+
+- *When it is of use.* When rows are wrong by a fault that wrote them, and the running release no longer has that fault.
+  It is not for a story that is stopped at an event which the running program cannot work in: it stops there again. Nor is it for
+  a factory whose first filling has not ended, and the page offers none there. Let all copies of `satelle-server` and `satelle-hub`
+  be of one release first, because a program writes only the columns and keys that it knows.
+- *How it is started.* The account of `SATELLE_SERVER_OWNER_EMAIL` opens **Settings**, then **Write live rows anew**, which is `/replay` of
+  `satelle-server`, and presses **Write anew** at the factory. Everybody else is refused, also whoever has every right in that factory.
+- *How its end is seen.* The same page says at the factory which event of how many it has reached, and then when it ended, or when it
+  failed and why. Load the page again to see it go on. When the program ended meanwhile, it says that the writing was cut off:
+  at once, or after a minute when the program was killed. After a failure or a cut the rows are as they were before. Press the button again: it
+  begins at the first event.
+- *What goes on meanwhile.* Machines store events and the pages show the rows of before. The events that come are in the new rows too. Only while the
+  rows are exchanged, in one transaction at the end, does an event of that factory wait. No other factory is touched. After each part of
+  500 events the program rests twice as long as the part took.
+- *What it writes.* The new rows are made in tables of their own, `cloud.remade_NUMBER` and `cloud.remade_NUMBER_*`, with the number of the factory. They
+  are dropped at the end. Those of a program that was killed stay until the next start for that factory. `cloud.replays` has one row for
+  each factory for which it was ever started. The login of the hub has no right to any of these.
 
 **How a column is added.**
 

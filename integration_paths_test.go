@@ -37,6 +37,7 @@ var paths = []string{
 	"TestAPersonWritesToAFactoryByMailAndItsPageShowsTheExchange",
 	"TestAPictureThatIsPastedIntoAnAnswerReachesTheWorkThatGoesOn",
 	"TestAReaderOpensTheLivePagesOfAFactoryUntilItIsTakenOut",
+	"TestASignedInPersonOpensTheMainPagesOfALargeFactoryWithinTheirLimits",
 	"TestAStepWaitsForTheWordThatItsMachineHasChanged",
 	"TestAStoryParkedForAPersonIsAnsweredOnTheWebAndGoesOnWithTheAnswer",
 	"TestAWorkerWhereAnAgentIsNotSignedInDoesItsWorkWithItsFallback",
@@ -55,6 +56,7 @@ var paths = []string{
 	"TestSeveralMachinesShareTheStoriesAndOneIsKilled",
 	"TestTheAdminReadsHowEachServiceDoesAndSeesWhichOneIsGone",
 	"TestTheOrchestratorAsksAnotherFactoryAndReadsItsAnswerAtItsNextTurn",
+	"TestTheOwnerRepairsTheListOfAFactory",
 	"TestTheServerIsAwayAndComesBackAndNoWorkIsLost",
 	"TestTheServiceWorksForTheFactoriesOfAMachine",
 }

@@ -255,15 +255,33 @@ satelle story tag sto_1 sto_2 --add epic:web --remove epic:cli
 
 - It works on every story, also on one that has ended. No step, revision or result of a gate changes.
 - When one of the stories or tags is refused, none is changed.
-- Refused are the tags that the process acts on: the one of `depends`, those of `waiting.tags`, and each that a rule, or
-  the `when` of a gate, a step or a route names. An open story is also held to the version that it goes by. For these
+- Refused are the tag of `depends`, those of `waiting.tags`, and each that a rule or the `when` of a route names. For these
   `satelle story revise` stays the way.
+- A tag that the `when` of a step or a gate names brings that step or gate. It can be added to an open story, with a reason
+  as the last argument, and counts for what is still to come:
+
+  ```sh
+  satelle story tag sto_1 --add risk:high "it opens a port"
+  ```
+
+  Without a reason it is refused, and so it is on a story that has ended. With other tags the reason may be left out.
+- The reason stands behind the last `--add` or `--remove`, as one argument. An argument that begins with `sto_` or `tsk_`, or
+  that is the ID of an item, is always an ID.
+- While the story is open, only a person of the factory takes such a tag away, with `satelle story revise`. An agent, also
+  one that acts as the orchestrator, and a script are refused there too. A story that was let in then goes back to the start.
+- For all this both the version in force and the one that an open story goes by count.
+- The agent of a step or a gate can add the tags that `adds_tags` lists for it. See "Tags that an agent adds" in
+  [The files of a factory](SUBSTRATE.md).
+- `satelle log` and `satelle story show` say who added a tag, at which step and why. For a tag from an agent the record is of
+  `satelle` and names the agent, and its gate where it was one.
 - A tag that only a script reads is not refused, since Satelle cannot know what a script does with it.
 - It works on [any joined machine](#give-a-command-on-any-machine) where a person is signed in. It
   is not kept for later while the server is away.
 
 Update every machine of the factory and its server before the first `satelle story tag`. An earlier program refuses a
-ledger with a record that it does not know.
+ledger with a record that it does not know. Releases up to 2.3.378 take no reason and refuse every tag that a `when` names.
+The first one that takes it is the first whose `satelle help` names REASON at `story tag`. Any release that has
+`satelle story tag` reads the records of the later ones.
 
 ## Let somebody contribute to a story
 
@@ -2940,6 +2958,31 @@ satelle claude install brief
 For another agent program, have it run `satelle brief` when a session starts and again after its context was compacted,
 where it has a hook for that whose output the session reads. Where it has none, write in the file of instructions that it
 reads at the start, such as `AGENTS.md`, that it runs `satelle brief` first, and again after its context was compacted.
+
+## Keep a session from what another repository owns
+
+`owns.toml` says which repository owns which command: see [owns.toml](SUBSTRATE.md#ownstoml). The agents of steps that
+run on `claude` are asked before each command with nothing installed. For the sessions of Claude Code that a person
+opens, run this once in the checkout of the factory:
+
+```sh
+satelle claude install owns
+```
+
+- It writes a hook for `PreToolUse` into `.claude/settings.json` of that checkout. Every other hook and setting stays, and
+  run again it changes nothing. Commit the file.
+- Whoever opens the factory needs `satelle` on the `PATH`.
+- An owned command does not run in such a session. The agent reads which command it was, which repositories own it, and that
+  the change is raised there with `satelle request`. A command that the file lists as reading runs, and so does one that it
+  does not name.
+- The answer comes from the applied files on this machine. It needs no server.
+- When Satelle cannot judge a command, such as when the applied file cannot be read, the command runs and the session shows
+  why. So a fault of Satelle does not keep a session from mending it.
+
+It stops a slip and is no lock:
+
+- A command inside a script is not seen. Nor is one that another program starts, such as `env`, `timeout` or `xargs`.
+- A session that is opened in a checkout without the hook is not asked.
 
 ## Whether an orchestrator session is there
 

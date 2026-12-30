@@ -162,6 +162,30 @@ func (a Applied) Principles(of Action) (texts []string) {
 	return texts
 }
 
+func (a Applied) MayTag(of Action) []string {
+	set := a.set(of.Version)
+	if of.Gate != "" {
+		return set.Gates[of.Gate].AddsTags
+	}
+	return set.Workflows[of.Workflow].Steps[of.Step].AddsTags
+}
+
+func (a Applied) named(it *Item, by func(*Set) string) string {
+	name := by(a.set(a.Current))
+	if name == "" && !it.Ended {
+		name = by(a.set(it.Version))
+	}
+	return name
+}
+
+func (a Applied) fixes(it *Item, tag string) string {
+	return a.named(it, func(s *Set) string { return s.fixes(tag) })
+}
+
+func (a Applied) brings(it *Item, tag string) string {
+	return a.named(it, func(s *Set) string { return s.brings(tag) })
+}
+
 func (a *Applied) puts(v appliedEvent) {
 	a.Current = v.Version
 	a.add(v.Version, v.Set, v.Head)
@@ -543,7 +567,14 @@ type Takes struct {
 type tagged struct {
 	Added   []string `json:",omitempty"`
 	Removed []string `json:",omitempty"`
+	Gate    string   `json:",omitempty"`
+	Agent   string   `json:",omitempty"`
 	Reason  string
+}
+
+type Tagging struct {
+	Tag    string
+	Reason string
 }
 
 type Wording struct {
@@ -570,6 +601,8 @@ type Report struct {
 	Wording *Wording `json:",omitempty"`
 	Stories *Given   `json:",omitempty"`
 	Draft   *Drafted `json:",omitempty"`
+
+	Tags []Tagging `json:",omitempty"`
 
 	BeforePush []Prejudged `json:",omitempty"`
 
@@ -627,6 +660,11 @@ func (r Result) spot() string { return key(r.Gate, r.Part) + " " + r.Revision }
 
 func Fold(events []ledger.Event) (Applied, State, error) {
 	return Replay(events, func(ledger.Event, State) error { return nil })
+}
+
+func AppliedAt(e ledger.Event) (Applied, error) {
+	a := newFolder().applied
+	return a, with(e, a.puts)
 }
 
 func Replay(events []ledger.Event, each func(ledger.Event, State) error) (Applied, State, error) {

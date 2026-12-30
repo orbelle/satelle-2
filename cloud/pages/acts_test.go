@@ -355,7 +355,7 @@ func TestAPersonIsOfferedOnlyWhatTheirRolesAllow(t *testing.T) {
 		t.Errorf("the move that a client of bo sends is kept as %+v", a)
 	}
 	w.source.person = "cy"
-	for _, path := range []string{story, "/f/fac_1/needs", "/f/fac_1/changes"} {
+	for _, path := range []string{story, "/f/fac_1/needs"} {
 		if got := w.get(path); got.Code != http.StatusNotFound {
 			t.Errorf("%s answers cy with %d", path, got.Code)
 		}

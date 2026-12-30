@@ -220,7 +220,7 @@ func TestAChangeIsRecordedAndTheStateKeptAgainWhenTheKeptOneCannotBeUsed(t *test
 		by.Roles, by.Act = []string{engine.Orchestrator}, "act "+tag
 		f, err := Record(w.Root, &Opener{Form: "mine"})
 		must(t, err)
-		changed, err := f.Book.Tag([]string{"sto_over"}, []string{tag}, nil, by)
+		changed, err := f.Book.Tag([]string{"sto_over"}, []string{tag}, nil, "", by)
 		if err != nil || !slices.Equal(changed, []string{"sto_over"}) {
 			t.Errorf("when %s, the change says %v, %v", c.when, changed, err)
 		}
@@ -235,7 +235,7 @@ func TestAChangeIsRecordedAndTheStateKeptAgainWhenTheKeptOneCannotBeUsed(t *test
 		}
 		next, err := Record(w.Root, &Opener{Form: "mine"})
 		must(t, err)
-		if _, err := next.Book.Tag([]string{"sto_over"}, []string{"other"}, nil, by); !errors.Is(err, engine.ErrDone) {
+		if _, err := next.Book.Tag([]string{"sto_over"}, []string{"other"}, nil, "", by); !errors.Is(err, engine.ErrDone) {
 			t.Errorf("when %s, the next change does the same act again: %v", c.when, err)
 		}
 		if next.Book.Anew() {
