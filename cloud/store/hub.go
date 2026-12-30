@@ -205,7 +205,7 @@ func (h *Hub) Add(ctx context.Context, who Machine, name string, term uint64, ev
 			return ErrNotPrime
 		}
 		if term == 0 {
-			n, err := f.beat(ctx, cloud.Beat{})
+			n, err := f.beat(ctx, cloud.Beat{}, false)
 			if err != nil {
 				return err
 			}

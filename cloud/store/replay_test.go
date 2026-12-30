@@ -44,8 +44,29 @@ func eventful(t *testing.T, stories int) []ledger.Event {
 		"audit": {Workflow: "sweeping", Every: engine.Duration(6 * time.Hour), On: engine.OnFactory, Repository: "attic"},
 		"dust":  {Workflow: "sweeping", Every: engine.Duration(6 * time.Hour), On: engine.OnFactory, Repository: "attic"},
 	}
+	set.Criteria = &engine.Criteria{Match: `(?m)^- (V\d):`}
+	critic := set.Gates["critic"]
+	critic.Criteria = true
+	set.Gates["critic"] = critic
 	_, err = book.Apply(set, owner)
 	must(t, err)
+	must(t, book.Create(named(stories), engine.Created{Title: "An ode", Text: "- V1: It scans.", Revision: engine.Revision{ID: "ode"}}, owner))
+	for judged := false; !judged; {
+		due, err := book.Due()
+		must(t, err)
+		a := due[slices.IndexFunc(due, func(a engine.Action) bool { return a.Item == named(stories) && a.Kind != engine.KindWait })]
+		must(t, book.Do(a, satelle, "nut"))
+		if a.Kind == engine.KindMove {
+			continue
+		}
+		r := a.Answer(engine.Passed, "read")
+		r.Session = "ses-" + a.Gate
+		judged = len(a.Criteria) != 0
+		for _, name := range a.Criteria {
+			r.Criteria = append(r.Criteria, engine.Criterion{Name: name, Verdict: engine.Met, Shown: "each line"})
+		}
+		must(t, book.Finish(r, satelle))
+	}
 	must(t, book.HoldSchedule("dust", "The broom is broken.", engine.Actor{Name: "quill", Kind: ledger.KindAgent, Roles: []string{engine.Orchestrator}}))
 	last := stories - 1
 	must(t, book.Move(named(last), "binned", "", "It does not rhyme.", owner))

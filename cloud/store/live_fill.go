@@ -18,7 +18,7 @@ var (
 
 	unfilled = `SELECT f.id, l.filled IS NOT NULL FROM cloud.factories f LEFT JOIN cloud.live l ON l.factory = f.id LEFT JOIN cloud.replays r ON r.factory = f.id
 		WHERE l.filled IS NULL AND (r.told IS NULL OR r.told < clock_timestamp() - $2::interval)
-		OR l.filled IS NOT NULL AND (l.named IS DISTINCT FROM l.sequence OR l.added IS DISTINCT FROM l.sequence OR l.turned_to IS DISTINCT FROM l.sequence OR l.stopped IS NOT NULL AND l.program <> $1
+		OR l.filled IS NOT NULL AND (l.filling IS NOT NULL OR l.named IS DISTINCT FROM l.sequence OR l.added IS DISTINCT FROM l.sequence OR l.turned_to IS DISTINCT FROM l.sequence OR l.stopped IS NOT NULL AND l.program <> $1
 			OR EXISTS (SELECT FROM cloud.live_items i WHERE i.factory = f.id AND i.tale IS NULL) OR EXISTS (SELECT FROM cloud.live_items i WHERE i.factory = f.id AND i.written_by < ` + fmt.Sprint(taleSince) + `)
 			OR EXISTS (SELECT FROM cloud.live_items i WHERE i.factory = f.id AND i.stopped IS NOT NULL AND i.program <> $1)) ORDER BY f.id`
 )

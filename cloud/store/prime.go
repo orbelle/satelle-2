@@ -64,6 +64,7 @@ type factory struct {
 	by      *liveBy
 	raised  []string
 	event   uint64
+	anew    []string
 }
 
 const holds = "SELECT pg_advisory_xact_lock($1)"
@@ -180,8 +181,8 @@ const (
 	readLeases = "SELECT id, event, turn, host, until, result FROM cloud.leases WHERE factory = $1 AND (host = $2 OR $3) ORDER BY id"
 )
 
-var fixed = []string{giveGrace, loseLead, endPrime, endChoice, namePrime, keepLeases, renewLease, leaveLeases, endLeases, giveLease, readLeases, handActs, answerOrder, readOrders, handCommands,
-	headWhole, inWhole + liveNamed, inWhole + liveAsking, putsLive, putsNames, putsItem, putsRevision, putsSchedule, putsSet}
+var fixed = []string{giveGrace, loseLead, endPrime, endChoice, namePrime, keepLeases, renewLease, leaveLeases, endLeases, giveLease, readLeases, handActs, newActs, answerOrder, readOrders, handCommands,
+	headWhole, inWhole + liveNamed, inWhole + liveAsking, putsLive, putsNames, putsItem, putsRevision, putsSchedule, putsSet, raising}
 
 func (f *factory) spare(grace *int64) {
 	if grace == nil || *grace <= 0 || f.prime == 0 || f.prime == f.who.Host ||
@@ -344,6 +345,12 @@ func beats(b cloud.Beat) (func(f *factory, in *pgx.Batch), error) {
 		life = 0
 	}
 	return func(f *factory, in *pgx.Batch) {
+		if b.Acts {
+			in.Queue(newActs, handedTo(f.id, b)...).Query(func(rows pgx.Rows) (err error) {
+				f.anew, err = pgx.CollectRows(rows, pgx.RowTo[string])
+				return err
+			})
+		}
 		if b.Grace != nil {
 			in.Queue(lastSeen, f.id).QueryRow(func(row pgx.Row) error { return row.Scan(&f.seen) })
 		}
@@ -387,7 +394,7 @@ func beats(b cloud.Beat) (func(f *factory, in *pgx.Batch), error) {
 	}, nil
 }
 
-func (f *factory) beat(ctx context.Context, b cloud.Beat) (n cloud.Naming, err error) {
+func (f *factory) beat(ctx context.Context, b cloud.Beat, ends bool) (n cloud.Naming, err error) {
 	f.spare(b.Grace)
 	if f.prime != 0 && f.holder != 0 && !slices.Contains(f.rightsOf(f.holder), staff.Manage) {
 		f.release()
@@ -457,6 +464,10 @@ func (f *factory) beat(ctx context.Context, b cloud.Beat) (n cloud.Naming, err e
 	if leads && b.Commands {
 		f.commands(&n.Commands)
 	}
+	if ends && len(f.raised) != 0 {
+		f.out.Queue(raising, f.id, f.raised, int64(f.event))
+		f.raised = nil
+	}
 	if err := f.send(ctx); err != nil {
 		return n, err
 	}
@@ -478,7 +489,7 @@ func (h *Hub) Beat(ctx context.Context, who Machine, name string, b cloud.Beat) 
 		return n, err
 	}
 	err = h.inside(ctx, who, name, reads, func(f *factory) error {
-		n, err = f.beat(ctx, b)
+		n, err = f.beat(ctx, b, true)
 		return err
 	})
 	if err == nil {

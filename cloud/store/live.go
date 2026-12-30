@@ -691,7 +691,11 @@ func (w *liveWriter) takes(fresh []ledger.Event, filling bool) (more bool, err e
 	if len(fresh) == 0 {
 		return false, nil
 	}
-	return more, w.follows(head, fresh)
+	if err := w.follows(head, fresh); err != nil || !more || filling {
+		return more, err
+	}
+	_, err = w.tx.Exec(w.ctx, "UPDATE cloud.live SET filling = clock_timestamp() WHERE factory = $1", w.factory)
+	return more, err
 }
 
 type Live struct {
@@ -916,7 +920,10 @@ func (by *liveBy) underLock(ctx context.Context, turns *turns, pool *pgxpool.Poo
 
 func (s *Server) catchesUp(ctx context.Context, factory int64) (more bool, err error) {
 	err = s.underLock(ctx, factory, func(w *liveWriter) error {
-		more, err = w.takes(nil, false)
+		if more, err = w.takes(nil, false); err != nil || more {
+			return err
+		}
+		_, err = w.tx.Exec(ctx, "UPDATE cloud.live SET filling = NULL WHERE factory = $1 AND filling IS NOT NULL", factory)
 		return err
 	})
 	return more, err

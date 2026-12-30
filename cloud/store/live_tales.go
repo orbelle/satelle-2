@@ -47,7 +47,7 @@ var (
 	crewsOf = "SELECT e.event FROM (SELECT '' AS id UNION SELECT version FROM cloud.live_sets WHERE factory = $1) s CROSS JOIN LATERAL (SELECT e.sequence, e.event FROM cloud.events e WHERE " + fmt.Sprintf(ofSubject, "s.id") +
 		` AND (strpos(e.event, '"Operation":"` + engine.OpApplied + `"') <> 0 OR strpos(e.event, '"Operation":"member.') <> 0) OFFSET 0) e ORDER BY e.sequence`
 
-	sections = []string{"active", "agents", "epics", "inbox", "machines", "members", "menu", "needs", "performance", "settings", "status", "stories", "tasks", "waits", "workflows"}
+	sections = []string{"active", "agents", "epics", "inbox", "machines", "members", "menu", "needs", "performance", "process", "settings", "status", "stories", "tasks", "waits"}
 )
 
 func SectionOf(item string) string {
@@ -77,7 +77,7 @@ func raisedBy(c engine.LiveChange, events []ledger.Event) (names []string) {
 	for _, it := range c.Items {
 		names = append(names, SectionOf(it.ID), "agents", "inbox", "machines", "needs", "stories")
 		if it.Moves {
-			names = append(names, "epics", "performance", "tasks", "workflows")
+			names = append(names, "epics", "performance", "tasks", "process")
 		}
 	}
 	for _, e := range events {
@@ -304,6 +304,7 @@ func (w *liveWriter) adds(events []ledger.Event, last uint64) error {
 		}
 		b.Queue(putsStray, w.factory, int64(s.Event), s.Reached, string(state))
 	}
+	b.Queue(marksLive)
 	return w.tx.SendBatch(w.ctx, b).Close()
 }
 
