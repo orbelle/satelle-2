@@ -163,7 +163,10 @@ func (m *member) waits(id string, want ...string) {
 func (m *member) lists(id string, of func(Status) []Line, want ...string) {
 	m.t.Helper()
 	m.until(fmt.Sprintf("status says of %s %q", id, want), func() bool {
-		now, err := m.Status(m.t.Context())
+		f, err := Open(m.Root)
+		must(m.t, err)
+		defer f.Close()
+		now, err := f.Status(m.t.Context())
 		must(m.t, err)
 		return slices.ContainsFunc(of(now), func(l Line) bool {
 			return l.Item == id && !slices.ContainsFunc(want, func(w string) bool { return !strings.Contains(l.What, w) })
