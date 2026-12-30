@@ -876,6 +876,37 @@ result. It prints a line for each part, with `passed`, or `failed` and why. It e
 
 Releases up to 2.3.265 do not have this. The first one that has it is the first whose `satelle help` lists `machine check`.
 
+### Install the tools on this machine
+
+When this machine lacks a tool of [`tools.toml`](SUBSTRATE.md#toolstoml), or a program on it has updated itself to another
+version, run this in the factory on that machine:
+
+```sh
+satelle machine tools
+```
+
+It fetches what is not right from the address in the applied list, and puts it in `.satelle/runtime/tools` after its sha256
+and its check. No program outside that folder is changed. It prints one line for each tool:
+
+| The line says | What it means |
+|---|---|
+| `right already` | The version of the list is there, at the path that follows. Nothing was fetched. |
+| `installed` | It was missing or of another version, and is now at the path that follows. |
+| `not needed` | The tool has `secrets`, and this machine can read none of them. |
+| `failed` | It is not there, and why. The tools after it are still installed. |
+
+It exits with 0 only when none failed. Run it again once the cause is gone.
+
+- It looks for the tools with the PATH of your shell and with that of your login shell, which the service uses. A tool that
+  only one of them finds is installed. When the login shell does not say its PATH, the command says so and looks with yours.
+- A `satelle serve` that runs here takes work again without a restart, once its machine check has passed. It looks for a
+  missing tool again within seconds, and for the tool of a secret within a minute.
+- An agent that failed because its program was missing is asked again after at most 15 minutes, or at once with
+  `satelle machine check MACHINE`.
+- A person or a session of the orchestrator runs it. The agent of a step and a script that Satelle runs may not.
+
+The first release that has it is the first whose `satelle help` lists `machine tools`.
+
 ### Say that a machine has changed
 
 `satelle status` lists under "kept from machines" each step or gate that a machine does not get again for a story, because
@@ -3082,7 +3113,8 @@ satelle worker nut --tools    # also installs there what is missing of tools.tom
 - A tool that is missing there, or of another version, is installed after a `yes`,
   or with `--tools`: from the address in the list, after its sha256, and for
   Satelle alone. The programs that are there stay as they are. While one is
-  missing the machine gets no work, and it says so.
+  missing the machine gets no work, and it says so. On that machine itself
+  [`satelle machine tools`](#install-the-tools-on-this-machine) does this part.
 - Run it again at any time: it mends what is not right. Files that are not
   committed there, and a factory of another name, are left as they are.
 - The service ends with the ssh session until an administrator lets it linger, see

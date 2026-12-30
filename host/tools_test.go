@@ -263,7 +263,7 @@ func TestAMachineThatIsAloneRunsNoScriptWithoutItsTool(t *testing.T) {
 	m := alone(t, map[string]string{toolsFile: listAt("quill", "1.2", from+"quill", summed(right))})
 	m.serve()
 	m.raise("sto_1")
-	lack := "tool quill 1.2: quill is not on the PATH; install quill 1.2 from " + from + "quill on the PATH of its login shell, or run satelle worker MACHINE --tools"
+	lack := "tool quill 1.2: quill is not on the PATH; install quill 1.2 from " + from + "quill on the PATH of its login shell, or run satelle machine tools in the folder of this factory on that machine"
 	m.waits("sto_1", "no machine can do it: its machine check has not passed: "+lack)
 	m.lacking(lack)
 	if n := len(m.did("sto_1", engine.OpStarted)); n != 0 {
@@ -332,7 +332,7 @@ func TestAToolOfASecretIsAskedForOnlyWhereTheSecretCanBeRead(t *testing.T) {
 
 	write(t, m.vaultOne(), "a-value-of-one-4717\n")
 	m.able.ages(secretOf("ONE"))
-	held("secret ONE cannot be used here: tool quill 1.2: quill is not on the PATH; install quill 1.2 from https://tools.example/quill on the PATH of its login shell, or run satelle worker MACHINE --tools", "sto_plain2")
+	held("secret ONE cannot be used here: tool quill 1.2: quill is not on the PATH; install quill 1.2 from https://tools.example/quill on the PATH of its login shell, or run satelle machine tools in the folder of this factory on that machine", "sto_plain2")
 
 	m.gets("quill", "1.2")
 	m.able.ages(secretOf("ONE"))

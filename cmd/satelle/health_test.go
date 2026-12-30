@@ -330,9 +330,11 @@ func TestDoctorNamesAToolThatThisMachineLacksAndHowToMendIt(t *testing.T) {
 	bin := filepath.Join(w.stage, "bin")
 	w.script(filepath.Join(bin, "quill"), "echo quill 1.2")
 	w.script(filepath.Join(bin, "nib"), "echo nib 1.9")
+	ink := w.path("runtime/tools/bin/ink")
+	w.script(ink, "echo ink 3")
 	w.env = append(w.env, "PATH="+bin+":"+w.shellPath())
 	const from = "https://tools.example/"
-	w.write(w.path("tools.toml"), toolOf("quill", "1.2", from+"quill", "", "")+toolOf("nib", "2.0", from+"nib", "", "")+toolOf("pen", "3", from+"pen", "", "")+
+	w.write(w.path("tools.toml"), toolOf("quill", "1.2", from+"quill", "", "")+toolOf("nib", "2.0", from+"nib", "", "")+toolOf("pen", "3", from+"pen", "", "")+toolOf("ink", "4", from+"ink", "", "")+
 		toolOf("seal", "5", from+"seal", "", "secrets = [\"IMAGES\", \"PRINTS\"]")+toolOf("wax", "6", from+"wax", "", "secrets = [\"IMAGES\"]"))
 	w.namesSecrets("PRINTS")
 	w.commit(w.factory, "The tools")
@@ -341,11 +343,13 @@ func TestDoctorNamesAToolThatThisMachineLacksAndHowToMendIt(t *testing.T) {
 	if n := found["tool quill 1.2"]; !n.Works {
 		t.Errorf("of a tool that is right doctor says %+v", n)
 	}
-	const ssh = "on the PATH of its login shell, or run satelle worker MACHINE --tools on a machine that reaches it by ssh"
+	const run = "run satelle machine tools in the folder of this factory on that machine"
+	const either = "on the PATH of its login shell, or " + run
 	for what, want := range map[string][2]string{
-		"tool nib 2.0": {filepath.Join(bin, "nib") + " is not the right one: nib --version does not say 2.0: nib 1.9", "install nib 2.0 from " + from + "nib " + ssh},
-		"tool pen 3":   {"pen is not on the PATH", "install pen 3 from " + from + "pen " + ssh},
-		"tool seal 5":  {"seal is not on the PATH", "install seal 5 from " + from + "seal " + ssh},
+		"tool nib 2.0": {filepath.Join(bin, "nib") + " is not the right one: nib --version does not say 2.0: nib 1.9", "install nib 2.0 from " + from + "nib " + either},
+		"tool pen 3":   {"pen is not on the PATH", "install pen 3 from " + from + "pen " + either},
+		"tool ink 4":   {ink + " is not the right one: ink --version does not say 4: ink 3", run},
+		"tool seal 5":  {"seal is not on the PATH", "install seal 5 from " + from + "seal " + either},
 	} {
 		if n := found[what]; n.Works || n.Fault != want[0] || n.Fix != want[1] {
 			t.Errorf("of %s doctor says %+v", what, n)
