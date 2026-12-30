@@ -19,7 +19,8 @@ in force, and checks this again. Both refuse a key that is not on this page. A l
 How much a machine and the factory take now are running settings: see "Running settings". `max_stories` in
 `machines.toml` says how far that of a machine may go.
 
-Satelle uses the machines that join, and starts and stops none.
+Satelle uses the machines that join. It starts and stops only those of a pool, through the command that the factory names:
+see [A pool of machines](#a-pool-of-machines).
 
 ## Running settings
 
@@ -113,7 +114,11 @@ with what the file says where that differs, and changes none. What was set is ke
 | `actions.dealt` | How many of the newest actions that the operator has dealt with the reviewer is given. Without it none. |
 | `actions.at_once` | The most actions, `do`, `decide` and `allow` together, that are open to the operator at once, at least 1. Without it there is no limit. See "How many actions are open at once". A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `actions.allow_at_once` | The most actions of the kind `allow` that are open to the operator at once, at least 1. Without it only `actions.at_once` limits them. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
-| `remotes` | Without effect, like a file `remotes.toml`: whoever runs the factory starts its machines, for example with scripts of their own, and they join. `satelle check` names both as something to take out, with the scripts and secrets that only they name. |
+| `remotes` | Without effect, like a file `remotes.toml`: a pool of machines is named in the table `pool`, see "A pool of machines". `satelle check` names both as something to take out, with the scripts and secrets that only they name. |
+| `pool.command` | A script of `scripts/` that lists, starts and stops the machines of a pool. With this table Satelle starts a machine when work waits for one, and stops one that is idle. It needs `secret`, `idle` and `can_run.roles` too. See "A pool of machines". Without the table there is no pool, and Satelle starts and stops nothing. Releases up to 2.3.388 cannot read the table and refuse the file. |
+| `pool.secret` | The name of the secret under `secrets` that this script needs. The script runs only on a machine that serves and can read it. |
+| `pool.idle` | How long a machine of the pool may be without work before it is stopped, above 0. |
+| `pool.time` | How long one call of the script may take, above 0. Without it that is 2 minutes. |
 | `apply.workflow` | The workflow whose stories apply the substrate. Without the table `apply`, `satelle apply` is run by hand or by any step. See "Only a story applies the substrate". |
 | `apply.by` | The people and roles that may apply without a story, in person, in the two cases named there. |
 | `apply.manage` | With `true`, the stories of that workflow are for those with the right `manage`, and everybody else asks for a change. It needs the table `roles`, and `requests.workflow`, `requests.taken` and `requests.declined`. See "Who starts a change of the process". A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
@@ -727,6 +732,71 @@ check_time = "1m"
 Releases up to 2.3.265 do not have this. The first one that has it is the first whose `satelle help` lists
 `machine check`. An earlier one refuses the two keys, so set them only when every machine of the factory runs such a
 release.
+
+## A pool of machines
+
+Satelle can start a machine when work waits for one, and stop one that is idle. It does so through one script of the factory,
+and knows nothing of what the machines run on:
+
+```toml
+[secrets.POOL_KEY]
+command = "pool-key"
+
+[pool]
+command = "pool"
+secret = "POOL_KEY"
+idle = "15m"
+time = "5m"
+```
+
+`pool` is a file in `scripts/` that can be executed. It gets the secret in the environment under its own name, and one of
+three calls:
+
+| Call | What it does | What it prints last when it passes |
+|---|---|---|
+| `pool list` | It changes nothing. | One line with the JSON object below. |
+| `pool start ROLE` | It starts one machine with that role, which then joins by itself. | What it did, in words. |
+| `pool stop NAME` | It stops that machine. It also passes when the machine is gone. | What it did, in words. |
+
+```json
+{"roles":{"builder":{"fewest":0,"most":4}},"machines":[{"name":"builder-1","role":"builder"}],"used":"3 of 20 hours"}
+```
+
+- The line has at most 4000 bytes.
+- `roles` has the fewest and the most machines of each role that the script can start. Each is a role of `can_run.roles`.
+- `machines` has each machine from its start until its stop, also one that has not joined yet. `name` is the full name under
+  which it joins.
+- `used` is what is used of the limit of the day, in words. Satelle only shows it. The script keeps the limit: it refuses a
+  start that would go beyond it.
+- Exit code 0 passes. Any other is a refusal, and what it printed is the reason. A call that takes longer than `pool.time`
+  fails too.
+- A list that is not in this form, names a role that is not there or a machine twice counts as a failure. A field that is not
+  on this page is ignored.
+
+**When a machine is started.** An item waits for a machine when each one that may do its work is full, or when none that takes
+new work has a role for it. Satelle then starts one for a role that has its workflow, up to the most of that role. A machine
+that is on its way counts for one such item, and so does one that is there without work. Work that waits for something else,
+such as a person, another story, an agent at its limit or `parallel.limit`, starts none. A role with less than its fewest
+gets one too.
+
+**When a machine is stopped.** One that had no work for `pool.idle` is given nothing new and then stopped, while its role has
+more than its fewest. One that has not joined within `pool.idle` is stopped too, and another is started when work still waits.
+A machine that has work, that is the prime, that runs the script or that the list does not name is never stopped. One that is
+not heard may have work: Satelle does not count on it and does not stop it, and `satelle status` names it. A new prime counts
+the time without work anew.
+
+- The script runs once at a time: on the prime when that can read the secret, and else on another machine that serves and
+  can. While there is none, nothing is started or stopped, and `satelle status` says so.
+- When Satelle cannot tell what waits or which machine is idle, for example because the server does not answer or the list
+  failed, it starts and stops nothing.
+- After a failure it tries again after 5 seconds, and then after a pause that grows to 5 minutes.
+- `satelle log` has `pool.called` for each start and stop before it runs, with the role or the machine and the reason, and
+  `pool.answered` after it, with what the script answered. A list is not in the ledger.
+- `satelle status` shows for each role how many items wait and how many machines are there, on their way and wanted, the
+  fewest and the most. It also shows what is used of the day, and the last failure with the time of the next try.
+
+Releases up to 2.3.388 cannot read the table and refuse the file. The first one that can is the first whose `satelle help`
+names `pool` at `check`. Set it only when every machine and the server run a release that knows it.
 
 ## The workflow files
 

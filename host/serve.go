@@ -121,6 +121,7 @@ func (f *Factory) serveAs(ctx context.Context, program, version string, tell fun
 	os.Remove(f.runtime(lacksFile))
 	os.Remove(f.runtime(checkFile))
 	os.Remove(f.runtime(wordsFile))
+	os.Remove(f.runtime(poolFile))
 	f.able.from = time.Now()
 	f.program.starts(version)
 	s, err := f.shift(ctx, program, version, tell)
@@ -260,6 +261,11 @@ func (f *Factory) rounds(program string, tell func(string), beside func(func()))
 			}
 		}},
 		{looking, func(ctx context.Context) { f.noteRoom(ctx, time.Now()) }},
+		{looking, func(ctx context.Context) {
+			if err := f.hires(ctx, time.Now(), beside); err != nil && ctx.Err() == nil {
+				tell("no machine of the pool is started or stopped: " + err.Error())
+			}
+		}},
 		{every, func(ctx context.Context) {
 			if f.role.many() {
 				f.shareWork(ctx, tell, beside)
@@ -346,6 +352,7 @@ func (f *Factory) shift(ctx context.Context, program, version string, tell func(
 		Take: func(a engine.Action) (string, []string) {
 			who, why, full := f.assign(ctx, a)
 			f.waitsForPlace(ctx, a, who, full, time.Now())
+			f.notesMachineless(ctx, a, who, why, full)
 			if err := f.meets(a.Item, why, len(full) != 0); err != nil {
 				tell(err.Error())
 			}
@@ -386,6 +393,7 @@ func (f *Factory) shift(ctx context.Context, program, version string, tell func(
 			}
 			if err != nil {
 				f.crowd.leaves(pieceOf(a))
+				f.hiring.notes(pieceOf(a), machineless{visit: a.Visit})
 			}
 			if errors.As(err, &waits) || err != nil && a.Kind == engine.KindAgent && f.keeps(a.Item) {
 				if err := f.meets(a.Item, err.Error(), false); err != nil {

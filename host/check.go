@@ -209,13 +209,13 @@ func (f *Factory) takeAsks(now time.Time) {
 	}
 }
 
-func (f *Factory) runsScript(ctx context.Context, dir string, base, env []string, command string) (engine.Report, error) {
+func (f *Factory) runsScript(ctx context.Context, dir string, base, env []string, command string, args ...string) (engine.Report, error) {
 	file, through, err := f.registered(ofScript, "")
 	if err != nil {
 		return engine.Report{}, err
 	}
 	defer ended(file)
-	return engine.Commands{Base: base, Env: env, Through: through, End: syscall.SIGTERM, Hide: veil, Work: func(string) string { return f.Root },
+	return engine.Commands{Args: args, Base: base, Env: env, Through: through, End: syscall.SIGTERM, Hide: veil, Work: func(string) string { return f.Root },
 		Scripts: func(string) string { return filepath.Join(dir, "scripts") }}.Run(ctx, engine.Action{Command: command}), nil
 }
 
@@ -383,7 +383,7 @@ func (f *Factory) lookAtSecrets(ctx context.Context, c Config, many bool, look l
 	if !many {
 		unread := f.able.unreadSecrets()
 		names = slices.DeleteFunc(names, func(name string) bool {
-			return !slices.Contains(unread, name) && len(f.able.ofTools([]string{secretOf(name)})) == 0
+			return (c.Pool == nil || c.Pool.Secret != name) && !slices.Contains(unread, name) && len(f.able.ofTools([]string{secretOf(name)})) == 0
 		})
 	}
 	for _, name := range names {

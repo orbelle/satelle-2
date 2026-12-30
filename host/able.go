@@ -471,7 +471,7 @@ func (f *Factory) offerWith(ctx context.Context, aside *ofAside) json.RawMessage
 	}
 	o.Short, o.Type, o.MaxStories, o.CanRun, o.Missing, o.Does = short, f.begun.Type, f.begun.MaxStories, f.begun.CanRun, missing, does
 	o.Aside, o.Ends, o.Refused, o.Drains, o.Cut = aside, f.ends.Load(), refused, drains, f.cuts()
-	o.Stops, o.Kept = stops, kept
+	o.Stops, o.Kept, o.Pool = stops, kept, f.hiring.offer()
 	heard, _ := f.results()
 	for _, name := range slices.Sorted(maps.Keys(heard)) {
 		o.Heard = append(o.Heard, heard[name])

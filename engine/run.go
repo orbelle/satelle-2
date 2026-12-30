@@ -44,6 +44,7 @@ func (w Waits) Error() string { return string(w) }
 type Commands struct {
 	Scripts func(source string) string
 	Work    func(item string) string
+	Args    []string
 	Base    []string
 	Env     []string
 	Through []string
@@ -85,7 +86,7 @@ func (c Commands) Command(ctx context.Context, a Action, scratch string) (*exec.
 	for _, item := range a.Carries {
 		carries = append(carries, item.Item)
 	}
-	argv := append(slices.Clone(c.Through), filepath.Join(c.Scripts(a.Source), a.Command))
+	argv := append(append(slices.Clone(c.Through), filepath.Join(c.Scripts(a.Source), a.Command)), c.Args...)
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.Dir = c.Work(a.Item)
 	cmd.Stdout, cmd.Stderr = out, out

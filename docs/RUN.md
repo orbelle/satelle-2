@@ -2690,8 +2690,9 @@ package is private: sign in to `ghcr.io` with a GitHub token that has
 | `SATELLE_HEALTH_PORT` | Optional: the port, from 1 to 65535, on which the worker answers [whether it is well](#whether-a-worker-is-well). Without it the worker listens on nothing. |
 | those of `agents.NAME.sign_in` | What each agent program signs in with. A worker whose [roles](#what-a-worker-can-run) have no step or gate that calls an agent needs none of them. |
 
-- Satelle uses the machines that join, and starts and stops none. Whoever runs the
-  factory starts such a worker, by hand or with a script, and gives it a key for work.
+- Satelle starts and stops such a worker when the factory names a command for that: see
+  [A pool of machines](SUBSTRATE.md#a-pool-of-machines). Without one, whoever runs the
+  factory starts it, by hand or with a script. Either way it is given a key for work.
 - It signs in, clones the factory, joins and hands the role of prime back, unless
   its [roles](#what-a-worker-can-run) name `orchestrator`, so that it can
   [lead](#a-container-that-leads). Until that works it tries again

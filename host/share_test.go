@@ -2811,4 +2811,10 @@ func TestServeStartsAndStopsNoMachineHoweverLongWorkWaits(t *testing.T) {
 			t.Errorf("of %s the ledger has %q, and not %q", id, got, want)
 		}
 	}
+	if slices.ContainsFunc(a.events0(), func(e ledger.Event) bool { return strings.HasPrefix(e.Operation, "pool.") }) {
+		t.Error("without a pool the ledger has a call of one")
+	}
+	if now, err := a.Status(t.Context()); err != nil || now.Pool != nil {
+		t.Errorf("without a pool status shows %+v: %v", now.Pool, err)
+	}
 }
