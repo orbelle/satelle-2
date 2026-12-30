@@ -141,7 +141,7 @@ func TestTheListIsReadableAC5(t *testing.T) {
 		}
 	}
 	c.Run("document.querySelector('#main').focus()", nil)
-	missing := map[string]bool{"INPUT": true, "chip standard": true, "chip clear": true, "table-scroll": true, "copies": true, "title": true, "chip kv-category": true, "word at-step": true}
+	missing := map[string]bool{"INPUT": true, "chip standard": true, "chip clear": true, "table-scroll": true, "copies": true, "title": true, "chip kv-category": true, "word at-step step-1": true}
 	for range 80 {
 		c.Press("Tab")
 		var at struct {
@@ -214,7 +214,7 @@ const measured = `(() => {
 })()`
 
 type palette struct {
-	ink, muted, ours, line, chip, hover, fault string
+	ink, muted, ours, line, chip, hover, fault, step string
 }
 
 func mixed(colour, share, with string) string {
@@ -230,8 +230,8 @@ func TestTheListHasTheStylesOfSatelledAC8(t *testing.T) {
 	c.Run("location.origin", &base)
 	const mono = "ui-monospace, SFMono-Regular, Menlo, monospace"
 	palettes := map[string]palette{
-		"light": {ink: "#16181d", muted: "#6b7280", ours: "#626976", line: "#e5e7eb", chip: "#f0f1ef", hover: "#f6f7f6", fault: "#b42318"},
-		"dark":  {ink: "#e6e8eb", muted: "#9aa1ab", ours: "#9aa1ab", line: "#2a2d34", chip: "#1b1e23", hover: "#1a1d22", fault: "#f47067"},
+		"light": {ink: "#16181d", muted: "#6b7280", ours: "#626976", line: "#e5e7eb", chip: "#f0f1ef", hover: "#f6f7f6", fault: "#b42318", step: "oklch(0.45 0.13 140)"},
+		"dark":  {ink: "#e6e8eb", muted: "#9aa1ab", ours: "#9aa1ab", line: "#2a2d34", chip: "#1b1e23", hover: "#1a1d22", fault: "#f47067", step: "oklch(0.76 0.13 140)"},
 	}
 	for scheme, p := range palettes {
 		if p.ours != p.muted {
@@ -257,14 +257,14 @@ func TestTheListHasTheStylesOfSatelledAC8(t *testing.T) {
 			{".rows td.id", map[string]string{"font-family": mono, "color": p.ours, "white-space": "nowrap"}},
 			{".rows td.updated", map[string]string{"font-family": mono, "text-align": "right", "color": p.ours, "white-space": "nowrap"}},
 			{".rows .title", map[string]string{"font-size": "15px", "font-weight": "400", "padding": "0", "color": p.ink, "border-width": "0", "background-color": "transparent"}},
-			word("at-step:not(.tone-held)", p.ours),
+			word("step-1:not(.tone-held)", p.step),
 			word("at-step.tone-held", mixed(p.fault, "62%", p.ink)),
 			{".search input", map[string]string{"font-size": "13.5px"}},
 			{".search", map[string]string{"padding-right": "10px"}},
 			{".picked > .count", map[string]string{"font-family": mono, "font-size": "12px", "color": p.ours}},
 		}
 		item := []look{
-			chip(".where .chip.at-step", p.ours),
+			{".where .chip.at-step", map[string]string{"font-size": "10.5px", "line-height": "1.6", "padding": "0 6px", "border-radius": "0", "border-width": "0", "background-color": mixed(p.step, "16%", "transparent"), "color": p.step}},
 			{".fields .copies", map[string]string{"font-family": mono, "font-size": "12.5px", "color": p.ink, "padding": "1px 3px", "border-radius": "4px"}},
 			chip(".fields .chip.kv-category", "#b9863f"),
 			chip(`.fields a.chip[href*="tag=long"]`, "#6a9fb5"),
@@ -320,6 +320,78 @@ func TestTheListHasTheStylesOfSatelledAC8(t *testing.T) {
 			c.Run("document.documentElement.setAttribute('data-theme', '"+scheme+"')", nil)
 			c.Hover("#s-sto_3 .updated")
 			compare(look{"#s-sto_3", map[string]string{"background-color": p.hover, "cursor": "pointer"}})
+		}
+	}
+}
+
+func TestTheColoursOfStepsAreApartAndReadable(t *testing.T) {
+	w := newWorld(t)
+	names := []string{"code", "unit", "compare", "plan", "propose", "read", "backlog", "tidy", "tell-fly", "raised"}
+	w.apply(func(set *engine.Set) {
+		for _, name := range names {
+			set.Workflows[name] = engine.Workflow{Name: name, Start: name, Steps: map[string]engine.Step{name: {Command: "broom", Pass: "swept"}, "swept": {End: true}}}
+			set.Rules.Rule = append(set.Rules.Rule, engine.Rule{Category: name, Workflow: name})
+		}
+	})
+	for _, name := range names {
+		w.create("sto_"+name, engine.Created{Title: "One at its start", Category: name})
+	}
+	c, _ := w.chromium(listed)
+	base := originOf(c)
+	const drawn = `(names => {
+		const canvas = document.createElement('canvas'), ink = canvas.getContext('2d', {willReadFrequently: true});
+		canvas.width = canvas.height = 1;
+		const pixel = colour => { ink.fillStyle = colour; ink.fillRect(0, 0, 1, 1); return [...ink.getImageData(0, 0, 1, 1).data].slice(0, 3); };
+		const probe = document.createElement('i'), colours = {};
+		document.body.append(probe);
+		for (const [name, value] of Object.entries({held: 'var(--state-held)', stopped: 'color-mix(in srgb, var(--state-held) 62%%, var(--ink))', waiting: 'var(--state-waiting)'})) {
+			probe.style.color = value;
+			colours[name] = pixel(getComputedStyle(probe).color);
+		}
+		probe.remove();
+		for (const name of names) colours[name] = pixel(getComputedStyle(document.querySelector('[id="s-sto_' + name + '"] .at-step')).color);
+		return colours;
+	})(%s)`
+	list, err := json.Marshal(names)
+	w.must(err)
+	for _, scheme := range []string{"light", "dark"} {
+		readable := func(where string) {
+			t.Helper()
+			var bad []string
+			if c.Run(fmt.Sprintf(browsertest.Unreadable, ".at-step, .at-step *"), &bad); len(bad) != 0 {
+				t.Errorf("%s: %s: these are below 4.5:1: %s", scheme, where, strings.Join(bad, ", "))
+			}
+		}
+		w.chosen(c, base, listed, scheme, 1440)
+		colours := map[string][]float64{}
+		c.Run(fmt.Sprintf(drawn, list), &colours)
+		apart := func(one, other string, least float64) {
+			t.Helper()
+			a, b := colours[one], colours[other]
+			if d := math.Hypot(math.Hypot(a[0]-b[0], a[1]-b[1]), a[2]-b[2]); d < least {
+				t.Errorf("%s: %s %v and %s %v are %.0f apart, and not %.0f", scheme, one, a, other, b, d, least)
+			}
+		}
+		for i, name := range names {
+			for j, other := range names[:i] {
+				least := 1.0
+				if i < 6 && j < 6 {
+					least = 25
+				}
+				apart(name, other, least)
+			}
+			for _, other := range []string{"held", "stopped", "waiting"} {
+				apart(name, other, 40)
+			}
+		}
+		readable("the list")
+		for _, name := range names {
+			c.Hover("#s-sto_" + name + " .updated")
+			readable("the row of " + name + " with the pointer on it")
+		}
+		for _, name := range names {
+			w.chosen(c, base, listed+"/sto_"+name, scheme, 1440)
+			readable("the view of the item at " + name)
 		}
 	}
 }

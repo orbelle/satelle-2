@@ -301,7 +301,7 @@ func (w *world) carriedOut(sent *browsertest.Page) (last *browsertest.Page) {
 
 func (w *world) pageShows(id, step string) bool {
 	w.t.Helper()
-	return strings.Contains(w.open("/f/trial/stories/"+id), `<tr aria-current="step"><td>`+step+`</td>`)
+	return regexp.MustCompile(`<tr aria-current="step"><td><span class="[^"]*">` + regexp.QuoteMeta(step) + `</span></td>`).MatchString(w.open("/f/trial/stories/" + id))
 }
 
 type machine struct {

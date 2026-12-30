@@ -559,7 +559,7 @@
 {{end}}{{template "list" .Own}}
 {{template "bottom" .}}{{end}}
 
-{{define "own-times"}}<p class="meta">{{.ID}}, {{if .Ended}}ended at{{else}}at{{end}} {{.Step}} since {{template "time" .Moved}}, asked {{template "time" .Asked}}</p>{{end}}
+{{define "own-times"}}<p class="meta">{{.ID}}, {{if .Ended}}ended at{{else}}at{{end}} {{template "chip" .StepWord}} since {{template "time" .Moved}}, asked {{template "time" .Asked}}</p>{{end}}
 
 {{define "own-story"}}{{template "top" .}}{{template "behind" .}}
 <p><a href="{{.Base}}">Your requests</a></p>
@@ -667,7 +667,7 @@
 <table class="grid-table stack way">
 <thead><tr><th scope="col">Step</th><th scope="col">When</th></tr></thead>
 <tbody>
-{{range $i, $visit := .Way}}<tr{{if $content.Stands $i}} aria-current="step"{{end}}><td>{{.Step}}{{if .Skipped}} <small>left out</small>{{end}}</td><td data-label="When">{{template "time" .At}}</td></tr>
+{{range $i, $visit := .Way}}<tr{{if $content.Stands $i}} aria-current="step"{{end}}><td>{{template "chip" ($page.StepWord .Step)}}{{if .Skipped}} <small>left out</small>{{end}}</td><td data-label="When">{{template "time" .At}}</td></tr>
 {{end}}</tbody></table></section>
 {{if .Criteria}}<section class="panel"><h2>Criteria</h2>
 <table class="grid-table stack">
@@ -686,7 +686,7 @@
 {{end}}<table class="grid-table stack">
 <thead><tr><th scope="col">Event</th><th scope="col">When</th><th scope="col">By</th><th scope="col">Step</th><th scope="col">What</th><th scope="col">Reason</th></tr></thead>
 <tbody>
-{{range .Ledger}}<tr id="e{{.Sequence}}"><td>{{if .Detail}}<a href="{{$content.Closes .Sequence}}" aria-expanded="true" aria-label="Close event {{.Sequence}}">{{.Sequence}}</a>{{else}}<a href="{{$content.Opens .Sequence}}" aria-expanded="false" aria-label="Open event {{.Sequence}}">{{.Sequence}}</a>{{end}}</td><td>{{template "time" .At}}</td><td data-label="By">{{.Actor}}</td><td data-label="Step">{{.Station}}</td><td>{{.Did}}</td><td class="text" data-label="Reason">{{.Reason}}{{template "came" ($page.Came .)}}</td></tr>
+{{range .Ledger}}<tr id="e{{.Sequence}}"><td>{{if .Detail}}<a href="{{$content.Closes .Sequence}}" aria-expanded="true" aria-label="Close event {{.Sequence}}">{{.Sequence}}</a>{{else}}<a href="{{$content.Opens .Sequence}}" aria-expanded="false" aria-label="Open event {{.Sequence}}">{{.Sequence}}</a>{{end}}</td><td>{{template "time" .At}}</td><td data-label="By">{{.Actor}}</td><td data-label="Step">{{with .Station}}{{template "chip" ($page.StepWord .)}}{{end}}</td><td>{{.Did}}</td><td class="text" data-label="Reason">{{.Reason}}{{template "came" ($page.Came .)}}</td></tr>
 {{if .Detail}}<tr><td colspan="6"><dl class="fields"><dt>Kind</dt><dd>{{.ActorKind}}</dd>{{with .Host}}<dt>Machine</dt><dd>{{$page.On .}}</dd>{{end}}<dt>Hash</dt><dd>{{.Hash}}</dd></dl><pre class="text">{{.Detail}}</pre></td></tr>
 {{end}}{{end}}</tbody></table>
 {{template "cut" .}}</section>{{end}}

@@ -41,6 +41,8 @@ type request struct {
 
 func (r request) Brought() []field { return r.code.fields() }
 
+func (r request) StepWord() chip { return stepWord(r.Step) }
+
 type OwnAnswer struct {
 	Story string    `json:"story"`
 	Title string    `json:"title,omitempty"`
@@ -165,7 +167,7 @@ func (o *owned) Own() table {
 	t := o.table("Your requests", "You have raised no request here. An AI client that you connect can raise one for you.")
 	for _, of := range o.Requests {
 		r := o.row(cell{ID: of.ID}, of.ID, cloud.StoryAt(of.ID), of.Title)
-		r.Key, r.Stands, r.Updated = "s-"+of.ID, []cell{plain(chip{Text: of.Step})}, o.age(of.Moved)
+		r.Key, r.Stands, r.Updated = "s-"+of.ID, []cell{plain(ofStep.chip(of.Step))}, o.age(of.Moved)
 		if of.Ended {
 			r.Stands = append(r.Stands, cell{Text: "ended"})
 		}

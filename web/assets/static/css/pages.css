@@ -172,7 +172,18 @@ details .write { margin-top: var(--space-3); }
 .dash .chip :is(a, button) { margin: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
 .dash :is(button.chip, .chip button):hover { filter: brightness(1.12); }
 .dash button.chip:focus-visible { outline-offset: 1px; }
-.dash .at-step { --kv: var(--muted); }
+.dash .at-step { --kv: oklch(var(--step-light) 0.13 var(--hue)); }
+.dash .at-step:not(.tone-held) { color: var(--kv); }
+.dash .step-0 { --hue: 115; }
+.dash .step-1 { --hue: 140; }
+.dash .step-2 { --hue: 165; }
+.dash .step-3 { --hue: 190; }
+.dash .step-4 { --hue: 215; }
+.dash .step-5 { --hue: 240; }
+.dash .step-6 { --hue: 265; }
+.dash .step-7 { --hue: 290; }
+.dash .step-8 { --hue: 315; }
+.dash .step-9 { --hue: 340; }
 .dash :is(.at-step, .kv-check).tone-held { --kv: var(--state-held); }
 .where { margin: 0 0 10px; font-size: var(--text-meta); }
 .where span { color: var(--muted); }

@@ -1678,18 +1678,19 @@ No colour says anything that words do not say too.
 
 | Colour | On the pages | On the screen of `satelle` | The words beside it |
 | --- | --- | --- | --- |
-| quiet grey | the step of an item, whatever its place in the workflow and whichever version it goes by; the status of a request; an action that you cleared; an answer that can still be taken back; a machine that is idle or switched off | none: a step has no colour | the name of the step or the status, as a plain word under the title |
-| red | the step of an item where work has stopped by a fault, but not in the list Actions, where it is grey and keeps its `!`: work or a check failed or could not be judged, and the item stays where that put it. It is no fault to be on hold, to wait for an answer or for room, or to be moved by hand | the same step | `!` before the step, as in `! blocked`, and on the pages the title `stopped by a fault` |
+| a colour of its own | the step of an item, worked out from its name and the same on every page. It only tells the steps apart, and two steps may share one | none: a step has no colour | the name of the step |
+| quiet grey | the status of a request; an action that you cleared; an answer that can still be taken back; a machine that is idle or switched off | | the status, as a plain word under the title |
+| red | the step of an item where work has stopped by a fault, but not in the list Actions, where it has the colour of its step and keeps its `!`: work or a check failed or could not be judged, and the item stays where that put it. It is no fault to be on hold, to wait for an answer or for room, or to be moved by hand | the same step | `!` before the step, as in `! blocked`, and on the pages the title `stopped by a fault` |
 | red | a machine that cannot work, an agent that fails and whose fallback does not do its work everywhere it fails | | the trouble or the state, as a plain word |
 | red | a figure that is worse than before, and Compliance below 100% | | the figure and the words of its arrow |
-| amber | `operator` under a title, and the number of Actions in the menu, on the tile and in the list of factories in the header, while it is not 0. Nothing else in the list Actions has a colour, also no blocker. A step is never amber | | `operator` |
+| amber | `operator` under a title, and the number of Actions in the menu, on the tile and in the list of factories in the header, while it is not 0. Nothing else in the list Actions has a colour but the step, also no blocker. A step is never amber | | `operator` |
 | amber | a machine that is coming or being stopped, an agent at its limit, an agent whose fallback does its work | | the trouble or the state, as a plain word |
 | green | a machine or an agent that works, the places that are taken, a figure that is better than before | | the state or the number |
 | yellow | | `operator` under Actions, the number of Actions while one waits for the operator, and work that has been quiet for too long | `operator`, and `quiet for` |
 | magenta | | an action that only a person answers | `only you` |
 
 The dot of a machine, an agent or the tile of a factory has the colour of its state, and its words are in the title of the dot.
-A category, an assignee and a workflow have colours that only tell them apart.
+A category, an assignee, a workflow and a step have colours that only tell them apart.
 
 ### The inbox
 

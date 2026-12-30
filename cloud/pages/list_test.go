@@ -366,11 +366,64 @@ func TestTheLabelOfAStepIsTheSameWhateverItsPlaceAndVersion(t *testing.T) {
 		}
 	})
 	body := w.page(listed + "?ended=1")
+	hues := map[string]int{"idea": 6, "inking": 1, "binned": 1}
 	for id, step := range map[string]string{"sto_early": "idea", "sto_late": "idea", "sto_2": "inking", "sto_5": "idea", "sto_1": "binned"} {
-		if row, word := w.rowOf(body, id), `<button class="word at-step" name="step" value="`+step+`" form="finds">`+step+`</button>`; !strings.Contains(row, word) {
+		if row, word := w.rowOf(body, id), fmt.Sprintf(`<button class="word at-step step-%d" name="step" value="%s" form="finds">%[2]s</button>`, hues[step], step); !strings.Contains(row, word) {
 			t.Errorf("%s lacks %s: %s", id, word, row)
 		}
 	}
+}
+
+func TestEveryListGivesAStepTheSameColour(t *testing.T) {
+	t.Parallel()
+	aStep := regexp.MustCompile(`(?s)<(?:span|a|button) class="(?:word|chip) at-step( step-\d)?[^"]*"[^>]*>(.*?)</(?:span|a|button)>`)
+	colours, first := map[string]string{}, map[string]string{}
+	sees := func(what, body string, want ...string) {
+		t.Helper()
+		seen := map[string]bool{}
+		for _, m := range aStep.FindAllStringSubmatch(body, -1) {
+			name := words(m[2])
+			name = strings.TrimPrefix(name[strings.LastIndex(name, ":")+1:], "! ")
+			if seen[name] = true; first[name] == "" {
+				colours[name], first[name] = m[1], what
+			}
+			if m[1] == "" || m[1] != colours[name] {
+				t.Errorf("%s: the step %s has the colour %q, and in %s %q", what, name, m[1], first[name], colours[name])
+			}
+		}
+		for _, name := range want {
+			if !seen[name] {
+				t.Errorf("%s shows no step %s with a colour: %s", what, name, words(body))
+			}
+		}
+	}
+	row := func(w *world, path, id string) string { return w.rowOf(w.page(path), id) }
+
+	w := newWorld(t)
+	w.apply(func(set *engine.Set) {
+		ruled(set)
+		set.Epics = &engine.Epics{Tag: "epic"}
+	})
+	w.create("sto_new", engine.Created{Title: "New", Tags: []string{"epic:night"}})
+	w.create("sto_ink", engine.Created{Title: "Ink", Tags: []string{"epic:night"}})
+	w.toInking("sto_ink")
+	w.start("sto_ink")
+	w.wishes("sto_wish", "A softer pen", "", "cy")
+	sees("the list of stories", row(w, listed, "sto_new")+row(w, listed, "sto_ink")+row(w, listed, "sto_wish"), "idea", "inking", "heard")
+	sees("Active", row(w, home, "sto_ink"), "inking")
+	sees("the view of an epic", w.page(epics+"/epic-night"), "idea", "inking")
+	sees("the requests about the process", row(w, wanted, "sto_wish"), "heard")
+	w.source.rights, w.source.person = []string{engine.RightFollow}, "cy"
+	sees("Your requests", row(w, home, "sto_wish"), "heard")
+	sees("the view of one's own request", between(w.page(listed+"/sto_wish"), `<p class="meta">sto_wish`, "</p>"), "heard")
+
+	w = newWorld(t)
+	for i := range 101 {
+		w.create(fmt.Sprintf("sto_%03d", i), engine.Created{Title: strings.Repeat("\"long\" & ", 400), Category: strings.Repeat("<&>", 200)})
+	}
+	body := w.page(listed)
+	w.has("a long list", body, "shown in short")
+	sees("a list shown in short", w.rowOf(body, "sto_050"), "idea")
 }
 
 func TestAnEpicShowsItsChildrenAC3(t *testing.T) {
