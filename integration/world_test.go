@@ -82,6 +82,7 @@ type world struct {
 	services     []*service
 	runs         []*testutil.Program
 	machines     []*machine
+	leftOpen     bool
 }
 
 func newWorld(t *testing.T) *world {

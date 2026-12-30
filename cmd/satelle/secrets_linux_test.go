@@ -8,15 +8,15 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 	"syscall"
 	"testing"
-	"unsafe"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
 const neverBegan = "the program that peek starts did not begin within 30 seconds"
@@ -175,10 +175,6 @@ secrets = ["READY", "SLOW"]`)
 	}
 	w.serve()
 	of := []string{"serve", "secret", "step", "gateheld"}
-	lacks := landlockLacks()
-	if lacks != nil {
-		of = of[:1]
-	}
 	w.looksMore(of...)
 	w.ok("update")
 	w.runsAs(newer)
@@ -187,7 +183,7 @@ secrets = ["READY", "SLOW"]`)
 	letGo()
 	w.at("done", ids...)
 	w.stop()
-	if lacks != nil {
+	if lacks := landlockLacks(); lacks != nil {
 		w.nothingWasRead("secret", "step", "gateheld")
 		t.Skipf("this machine does not let an agent be set apart: %v", lacks)
 	}
@@ -243,43 +239,11 @@ func TestNoCommandReadsAWorkerThatSignsIn(t *testing.T) {
 	w.must(p.Stop())
 }
 
-func refusesToSetApart() error {
-	const refuses = unix.SECCOMP_RET_ERRNO | uint32(unix.EPERM)
-	load := func(at uint32) unix.SockFilter {
-		return unix.SockFilter{Code: unix.BPF_LD | unix.BPF_W | unix.BPF_ABS, K: at}
-	}
-	is := func(value uint32, yes, no uint8) unix.SockFilter {
-		return unix.SockFilter{Code: unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K, K: value, Jt: yes, Jf: no}
-	}
-	filter := []unix.SockFilter{
-		load(0),
-		is(unix.SYS_LANDLOCK_CREATE_RULESET, 3, 0),
-		is(unix.SYS_PRCTL, 0, 3),
-		load(16),
-		is(unix.PR_SET_DUMPABLE, 0, 1),
-		{Code: unix.BPF_RET | unix.BPF_K, K: refuses},
-		{Code: unix.BPF_RET | unix.BPF_K, K: unix.SECCOMP_RET_ALLOW},
-	}
-	program := unix.SockFprog{Len: uint16(len(filter)), Filter: &filter[0]}
-	return errors.Join(unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0),
-		unix.Prctl(unix.PR_SET_SECCOMP, unix.SECCOMP_MODE_FILTER, uintptr(unsafe.Pointer(&program)), 0, 0))
-}
-
 func TestAMachineThatCannotKeepAgentsApartDoesTheWorkAndStatusNamesIt(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	id := w.story("Part one", part("one", "2", "2"))
-	started := make(chan error, 1)
-	go func() {
-		runtime.LockOSThread()
-		defer close(started)
-		if err := refusesToSetApart(); err != nil {
-			started <- err
-			return
-		}
-		w.serve()
-	}()
-	if err := <-started; errors.Is(err, syscall.EINVAL) || errors.Is(err, syscall.EPERM) {
+	if err := testutil.LeftOpen(w.serve); errors.Is(err, syscall.EINVAL) || errors.Is(err, syscall.EPERM) {
 		t.Skipf("this machine lets a test refuse no call: %v", err)
 	} else if err != nil {
 		t.Fatal(err)
