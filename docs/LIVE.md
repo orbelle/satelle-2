@@ -290,9 +290,10 @@ Reasons for the load:
 ## How many statements a page takes
 
 At most 10 for each page that [`make measure-pages`](RUN.md#what-the-pages-cost-on-a-real-ledger) loads, with the check of the sign-in, which also
-notes the visit. Eight are the same for every page: the sign-in, the begin and the end of the snapshot, the row of `live`, the open items, what
-these name, the machines and the acts. So a page has two for its own content. Therefore the page of one item is told to the reading of the
-open items, which brings an ended one with it, and one statement returns the `tale`, the numbers of all events of the item, the at most 100
+notes the visit. The look at a factory that somebody has open, every 5 seconds, is not made by a load and is not among them. Eight are the
+same for every page: the sign-in, the begin and the end of the snapshot, the row of `live`, the open items, what these name, the machines
+and the acts. So a page has two for its own content. Therefore the page of one item is told to the reading of the open items, which brings
+an ended one with it, and one statement returns the `tale`, the numbers of all events of the item, the at most 100
 events that the page shows with those that these name, and the texts. The list counts all its groups in one statement and reads its rows in
 another.
 
