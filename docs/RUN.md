@@ -880,6 +880,12 @@ when an agent failed.
   When it is older, the part is checked again and the work waits for that. Most are looked at again before, at half that
   time. A part that failed is looked at again after 15 minutes for an agent, and after at most one minute for the others. No
   other work waits while an agent that failed is asked again.
+- **An agent that did not answer in time under load is asked once more**, one minute later, also where
+  [`agents.NAME.check`](SUBSTRATE.md#agentstoml) is longer. It did not answer in time when 2 minutes ran out, or when its
+  program says that a request of its own timed out. The machine was under load when a measure of it was past its limit while
+  the agent was asked. Until the second answer the part does not fail: a machine whose check had passed goes on getting work,
+  also of that agent, and one whose check had not passed waits. An agent that had failed before keeps its own work away until
+  it answers. If the agent does not answer the second time either, the part fails, whatever the load is then.
 - **What runs goes on** to its end when a check fails. Once a later check passes the machine gets work again, without a
   restart.
 - `satelle status` lists each machine whose check has not passed under "machine check not passed", with every part that it

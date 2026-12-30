@@ -47,10 +47,10 @@ func (f *Factory) aloneOffer(ctx context.Context) (o offer, err error) {
 	}
 	o.Lacks = map[string]string{}
 	for _, a := range agents {
-		switch a.State {
-		case cloud.Working, cloud.AtLimit:
+		switch {
+		case a.State == cloud.Working, a.State == cloud.AtLimit, f.able.isAwaited(a.Name, a.Checked):
 			o.Has = append(o.Has, agentOf(a.Name))
-		case cloud.Failing:
+		case a.State == cloud.Failing:
 			o.Lacks[agentOf(a.Name)] = a.Reason
 		}
 	}
