@@ -66,7 +66,7 @@ func raises(ctx context.Context, tx pgx.Tx, factory int64, event uint64, names .
 }
 
 func raisedBy(c engine.LiveChange, events []ledger.Event) (names []string) {
-	names = []string{"active", "menu", "status", "waits"}
+	names = []string{"active", "menu", "performance", "status", "waits"}
 	var state map[string]json.RawMessage
 	json.Unmarshal(c.State, &state)
 	delete(state, "At")
@@ -77,13 +77,10 @@ func raisedBy(c engine.LiveChange, events []ledger.Event) (names []string) {
 	for _, it := range c.Items {
 		names = append(names, SectionOf(it.ID), "agents", "inbox", "machines", "needs", "stories")
 		if it.Moves {
-			names = append(names, "epics", "performance", "tasks", "flows")
+			names = append(names, "epics", "tasks", "flows")
 		}
 	}
 	for _, e := range events {
-		if strings.HasPrefix(e.Operation, "branch.") {
-			names = append(names, "performance")
-		}
 		if e.Subject != "" && nameable(e.Subject) {
 			names = append(names, SectionOf(e.Subject))
 		}

@@ -202,7 +202,7 @@ func TestAQuestionIsAnsweredOnceTheRowsAreThere(t *testing.T) {
 			if _, err := a.asMachine(aStep); client.Status(err) != http.StatusConflict || !strings.Contains(fmt.Sprint(err), "still being filled") {
 				t.Errorf("a machine is answered with %v", err)
 			}
-			if early := l.call(a.token, "read"); !strings.Contains(early, "being read") && !strings.Contains(early, "still being filled") {
+			if _, _, early := rpc(t, l.server, a.token, "tools/call", `{"name":"read","arguments":{"factories":["north"],"parts":{`+aStep+`}}}`); !strings.Contains(early, "being read") && !strings.Contains(early, "still being filled") {
 				t.Errorf("a client is answered with\n%s", early)
 			}
 			l.Settle()

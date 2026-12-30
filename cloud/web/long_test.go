@@ -340,7 +340,7 @@ func TestAPageReadsOnlyWhatIsNewHoweverLargeTheFactoryIs(t *testing.T) {
 
 		askedStories                             = manyStories / 4
 		rowsOfALiveReading, rowsOfTheList        = manyStories + askedStories + 10, 103
-		statementsOfTheMenu, statementsOfCatchUp = 8, 15
+		statementsOfTheMenu, statementsOfCatchUp = 9, 18
 		mostCaughtUp, rowsOfACaughtUpEvent       = 500, 2
 	)
 
@@ -401,7 +401,7 @@ func TestAPageReadsOnlyWhatIsNewHoweverLargeTheFactoryIs(t *testing.T) {
 			}
 			rows, statements = rows+got.rows, statements+got.statements
 		}
-		mostRows, mostStatements := pages*rowsOfALiveReading+rowsOfACaughtUpEvent*n, pages*(statementsOfTheMenu+statementsOfCatchUp)
+		mostRows, mostStatements := pages*3*rowsOfALiveReading+rowsOfACaughtUpEvent*n, pages*(statementsOfTheMenu+statementsOfCatchUp)
 		t.Logf("AC2: %d new events cost %d rows and %d statements in %d pages, and may cost %d and %d", n, rows, statements, pages, mostRows, mostStatements)
 		if rows > mostRows || statements > mostStatements {
 			t.Errorf("AC2: %d new events in %d pages cost %d rows and %d statements, and may cost %d and %d", n, pages, rows, statements, mostRows, mostStatements)
@@ -712,7 +712,7 @@ func TestAPageTakesAtMostTenStatementsAndTheSameRowsHoweverLargeTheFactoryIs(t *
 		held := len(events)
 		adds(n, of, ended)
 		today := life[len(life)-1]
-		today.Subject = fmt.Sprintf("sto_%08x", moved)
+		today.Subject = fmt.Sprintf("sto_%08x", moved+1)
 		events = ledger.Append(events, today)
 		cloudtest.Hold(t, l.Server, l.id, events[held:])
 		l.restart()

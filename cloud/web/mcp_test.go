@@ -626,7 +626,7 @@ var pagesOf = map[string][]string{
 	"releases":  {"/f/north/stories"},
 	"machines":  {"/f/north/machines"},
 	"text":      {"/f/north/stories/sto_00000000"},
-	"form":      {"/f/north/machines"},
+	"form":      {"/f/north/machines", "/f/north/stories/sto_00000000"},
 }
 
 func largeCall(tool string) string {
@@ -670,11 +670,16 @@ func TestAC7AToolCostsNoMoreThanItsPage(t *testing.T) {
 	}
 	for _, tool := range slices.Sorted(maps.Keys(pagesOf)) {
 		got := l.cost("/mcp", func() string { return l.call(token, tool) })
-		least := cost{rows: 1 << 30, statements: 1 << 30}
+		least, both := cost{rows: 1 << 30, statements: 1 << 30}, cost{}
 		for _, path := range pagesOf[tool] {
 			page := l.ask(path, routes[path], "")
 			if !itself(page) {
 				t.Errorf("AC7: %s answers %d:\n%s", path, page.status, page.body)
+			}
+			if tool == "form" {
+				both.rows, both.statements = both.rows+page.rows, both.statements+page.statements
+				least = both
+				continue
 			}
 			least.rows, least.statements = min(least.rows, page.rows), min(least.statements, page.statements)
 		}
