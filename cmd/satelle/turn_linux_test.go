@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -247,4 +248,54 @@ func TestServeStartsWhileACommandMakesTheState(t *testing.T) {
 	other.wait(status)
 	w.kill()
 	other.succeed(status)
+}
+
+func TestAMachineBecomesAWorkerWhileACommandMakesTheState(t *testing.T) {
+	t.Parallel()
+	r, w := newReleaseWorld(t, steadyAgent), newLong(t)
+	w.readsForever(whileEarly)
+	var reading []*testutil.Program
+	for _, settings := range []string{filepath.Join(r.stage, ".config"), filepath.Join(r.home, "settings")} {
+		one := *w
+		one.env = append(slices.Clone(w.env), "XDG_CONFIG_HOME="+settings)
+		reading = append(reading, one.reading("doctor"))
+	}
+	r.whole(r.worker(""))
+	r.until("the machine has the ledger", func() bool { return exists(filepath.Join(r.root(), ".satelle", "runtime", "ledger.db")) })
+	program, other := filepath.Join(r.home, ".local", "bin", "satelle"), filepath.Join(r.home, "other")
+	r.must(os.WriteFile(other, []byte(r.holds(program)), 0o755))
+	unit := r.holds(r.unitThere())
+	r.write(r.unitThere(), strings.Replace(unit, `ExecStart="`+program+`"`, `ExecStart="`+other+`"`, 1))
+	if r.holds(r.unitThere()) == unit {
+		t.Fatalf("the unit does not start %s:\n%s", program, unit)
+	}
+	r.whole(r.worker(""))
+	for _, p := range reading {
+		p.Alive()
+	}
+}
+
+func TestAMachineStartsAsAWorkerWhileACommandMakesTheState(t *testing.T) {
+	t.Parallel()
+	w, c := newLong(t), newCloud(t)
+	other := w.other()
+	key := c.newKey(t, "worker")
+	other.ok("login", c.URL)
+	other.ok("join", "--as", "lead", "--no-service")
+	other.serve()
+	other.until("the ledger is sent", func() bool { s := other.status(); return s.Serving && s.Joined.Unsent == 0 })
+	other.stop()
+	w.readsForever(whileEarly)
+	first := w.reading("doctor")
+	root := filepath.Join(w.stage, "new")
+	cmd := other.command("worker", "--start")
+	cmd.Dir = w.stage
+	cmd.Env = append(slices.Clone(cmd.Env), "SATELLE_SERVER="+c.URL, "SATELLE_FACTORY="+root, "SATELLE_FACTORY_URL="+other.factory, "SATELLE_AGENT_SIGNIN_KEY="+key, "SATELLE_CAN_RUN=orchestrator")
+	p := testutil.Start(t, cmd)
+	defer p.Kill()
+	w.until("the worker serves", func() bool {
+		p.Alive()
+		return exists(filepath.Join(root, ".satelle/runtime/serve.json"))
+	})
+	first.Alive()
 }
