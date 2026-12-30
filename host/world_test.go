@@ -138,6 +138,7 @@ func newTrial(t *testing.T) *trial {
 	t.Helper()
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	must(t, err)
+	testutil.DropLeftFolders(t, dir)
 	root := filepath.Join(dir, "factory")
 	w := &trial{t: t, child: filepath.Join(dir, "child")}
 	must(t, os.CopyFS(w.child, os.DirFS(stage+"/child")))
