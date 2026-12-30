@@ -834,6 +834,8 @@ CREATE TABLE cloud.check_sessions (
 	factory bigint NOT NULL REFERENCES cloud.factories,
 	expires timestamptz NOT NULL
 );
+`}, {Lowest: 2, Rights: checkRights, Tables: `
+CREATE INDEX ON cloud.events (factory, left(split_part(split_part(event, '"Subject":"', 2), '"', 1), 100), sequence);
 `}}
 
 //go:embed forms/*.json

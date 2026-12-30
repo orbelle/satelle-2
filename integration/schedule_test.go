@@ -167,7 +167,7 @@ func TestAFactoryDoesItsRecurringWorkOnEachMachineAndAPersonHoldsIt(t *testing.T
 		return strings.HasPrefix(limit, "trouble-")
 	})
 	number := strings.TrimPrefix(limit, "trouble-")
-	if !strings.HasPrefix(row, number+" limit orchestrator ") {
+	if !strings.HasPrefix(row, number+" ") || !strings.Contains(row, " limit orchestrator ") {
 		t.Errorf("the row of the first machine says %q", row)
 	}
 	record := "/f/trial/needs/" + number

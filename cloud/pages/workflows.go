@@ -97,26 +97,21 @@ func (k *kept) startedBy(name string) string {
 }
 
 func (p page) Flows() table {
-	t := p.table("Workflows", "No workflow is applied.", "Workflow", "Started by")
-	t.Class = "flows"
+	t := p.table("Workflows", "No workflow is applied.")
 	for _, name := range p.kept.flows(false) {
-		key := workflowKey(name)
-		r := p.row(key, viewAt(atWorkflows, key), name)
-		r.Cells = append(r.Cells, cell{Class: "starts", Text: p.kept.startedBy(name)})
+		r := p.row(wordOf(kindWorkflow), workflowKey(name), viewAt(atWorkflows, workflowKey(name)), name)
+		r.under(p.kept.startedBy(name))
 		t.Rows = append(t.Rows, r)
 	}
 	return t
 }
 
 func (p page) Tasks() table {
-	t := p.table("Tasks", "No queue or schedule starts a workflow.", "Task", "Started by", "State", "When", "Next")
-	t.Class = "tasks"
-	all := p.Schedules()
+	t, all := p.table("Tasks", "No queue or schedule starts a workflow."), p.Schedules()
 	for _, name := range p.kept.flows(true) {
-		key := workflowKey(name)
-		r := p.row(key, viewAt(atTasks, key), name)
-		r.Cells = append(r.Cells, cell{Class: "starts", Label: "started by", Text: p.kept.startedBy(name)})
-		r.Cells = append(r.Cells, together(startedIn(all, name))...)
+		r := p.row(wordOf(kindTask), workflowKey(name), viewAt(atTasks, workflowKey(name)), name)
+		r.under(p.kept.startedBy(name))
+		r.together(startedIn(all, name))
 		t.Rows = append(t.Rows, r)
 	}
 	return t

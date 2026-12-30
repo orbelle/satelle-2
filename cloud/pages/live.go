@@ -211,9 +211,11 @@ func (l *list) shown(k *kept, views []folder, hits []store.LiveHit) (all []hit) 
 	k.items(ended...)
 	for _, h := range hits {
 		if h.View >= 0 {
-			all = append(all, hit{views[h.View].entries[h.At], h.View})
+			e := views[h.View].entries[h.At]
+			e.last = h.Last
+			all = append(all, hit{e, h.View})
 		} else if it := k.state.Items[h.ID]; it != nil {
-			all = append(all, hit{placed{it: it}, len(views)})
+			all = append(all, hit{placed{it: it, last: h.Last}, len(views)})
 		}
 	}
 	return all

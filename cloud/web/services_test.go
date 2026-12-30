@@ -227,7 +227,7 @@ func TestMembersSaysWhenAServiceLastPosted(t *testing.T) {
 		body := c.ann.Open(c.server + "/f/north/members").Body
 		_, row, _ := strings.Cut(body, `id="member-`+name+`"`)
 		row, _, _ = strings.Cut(row, "</tr>")
-		cell := regexp.MustCompile(`<td class="updated">(?:posted <time data-ago[^>]*>([^<]*)</time>|([^<]*))</td>`).FindStringSubmatch(row)
+		cell := regexp.MustCompile(`(?:<span>([^<]*)</span> </div></div></td>\s*<td class="updated">—|<td class="updated"><time data-ago[^>]*>([^<]*)</time>)</td>`).FindStringSubmatch(row)
 		if cell == nil {
 			t.Fatalf("%s is not listed with its last post:\n%s", name, body)
 		}
