@@ -1575,6 +1575,10 @@ refresh takes the row away. The answer stays in the ledger on the page of the it
 heading of the page, and the list Actions on Active, have the open actions alone. On a narrow screen
 the heading Actions on Active leads to the page Actions.
 
+In a browser without scripts the page of what was sent loads itself again while it waits, but not while it has
+the button Take back, so that the keyboard keeps its place. Refresh loads it then, or Look again on the page of
+an own request.
+
 The title of each row in Actions says what is asked and about what:
 
 | What is asked | The title of the row |
