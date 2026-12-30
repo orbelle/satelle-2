@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"html"
 	"io"
-	"log"
 	"maps"
 	"math"
 	"net"
@@ -16,7 +15,6 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -564,7 +562,6 @@ func tileFor(factory, body string) string {
 	return ""
 }
 
-
 func (l *large) empties() {
 	l.t.Helper()
 	for _, table := range []string{"live_troubles", "live_strays", "live_sections", "live_events", "live_revisions", "live_schedules", "live_sets", "live_items", "live", "replays"} {
@@ -591,5 +588,7 @@ func TestEveryPageAndEveryToolAnswersWithoutTheTablesOfTheOldState(t *testing.T)
 		}
 	}
 	_, token, _ := granted(t, l.server, l.browser)
-	l.tools(token)
+	for tool := range callsOf {
+		l.call(token, tool)
+	}
 }

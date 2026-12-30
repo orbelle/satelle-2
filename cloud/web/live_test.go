@@ -1,12 +1,15 @@
 package web_test
 
 import (
-	"encoding/json"
 	"fmt"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
+	"github.com/orbelle/satelle/v2/internal/testutil"
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
@@ -20,7 +23,7 @@ func (l *large) one(text string, args ...any) (value string) {
 
 func TestTheListStaysWhenAStoredTypeChanges(t *testing.T) {
 	t.Parallel()
-	c := copied(t, true, "")
+	c := copied(t, true, "v2.9.8")
 	l := &large{Stage: c.Stage, t: t}
 	f := joined(t, signedIn(t, c.servers[0], c.hub, c.browser), "north")
 	for i := range 3 {
@@ -34,7 +37,7 @@ func TestTheListStaysWhenAStoredTypeChanges(t *testing.T) {
 		t.Errorf("the live rows hold bytes that only a program reads, or a key made from its types: %s", bytes)
 	}
 
-	c.starts(" of a program with other types")
+	c.starts("v2.9.9")
 	c.Settle()
 	if after := l.one(rows); after != before {
 		t.Errorf("a program with other types leaves the rows\n%s\nand not\n%s", after, before)
@@ -66,39 +69,44 @@ func TestTheListStaysWhenAStoredTypeChanges(t *testing.T) {
 	}
 }
 
-func TestTheLiveRowsAreFilledFromTheStateThatAnEarlierReleaseWrote(t *testing.T) {
+func TestAFactoryWhoseLiveRowsWereNeverFilledIsFilledFromItsEvents(t *testing.T) {
 	t.Parallel()
-	for _, version := range []string{"v2.3.349", "v2.3.350", "v2.3.353", "v2.3.359"} {
-		t.Run(version, func(t *testing.T) {
-			t.Parallel()
-			c := copied(t, true, " of the next release")
-			l := &large{Stage: c.Stage, t: t}
-			cloudtest.Exec(t, c.Owner, "INSERT INTO cloud.factories (account, name) SELECT id, 'north' FROM cloud.accounts")
-			cloudtest.StateOf(t, c.Owner, version)
-			var last ledger.Event
-			if err := json.Unmarshal([]byte(l.one("SELECT event FROM cloud.events ORDER BY sequence DESC LIMIT 1")), &last); err != nil {
-				t.Fatal(err)
-			}
-			events := []ledger.Event{last}
-			for range 3000 {
-				events = ledger.Append(events, last)
-			}
-			cloudtest.Hold(t, c.Owner, 1, events[1:])
-			c.Round()
-			if made := l.one("SELECT count(*) || ' ' || count(*) FILTER (WHERE made) FROM cloud.states"); made != "2 1" {
-				t.Fatalf("the states and those that are made are %s, and not 2 and 1", made)
-			}
-			if reached := l.one("SELECT (filled IS NOT NULL) || ' ' || sequence FROM cloud.live"); reached != fmt.Sprintf("true %d", events[len(events)-1].Sequence) {
-				t.Errorf("the rows are filled and at %s, and the ledger is at %d", reached, events[len(events)-1].Sequence)
-			}
-			if held := l.one("SELECT (SELECT count(*) FROM cloud.live_items) || ' ' || (SELECT count(DISTINCT id) FROM cloud.state_items)"); strings.Fields(held)[0] != strings.Fields(held)[1] {
-				t.Errorf("the stories in the live rows and those of the ledger are %s", held)
-			}
-			for _, story := range []string{"sto_00000002", "sto_e0000001"} {
-				if body := c.page(0, "/f/north/stories?ended=1&q="+story); !strings.Contains(body, `data-id="`+story+`"`) || !strings.Contains(body, "The title of a story") || strings.Contains(body, "This list is behind") {
-					t.Errorf("the list does not show %s:\n%s", story, body)
-				}
-			}
-		})
+	c := copied(t, true, "", "")
+	l := &large{Stage: c.Stage, t: t}
+	events := map[string][]ledger.Event{"south": grown(t, 4, 10, 100, time.Now()), "north": grown(t, 600, 10, 100, time.Now())}
+	for i, name := range []string{"south", "north"} {
+		cloudtest.Exec(t, c.Owner, "INSERT INTO cloud.factories (account, name) SELECT id, '"+name+"' FROM cloud.accounts")
+		cloudtest.Hold(t, c.Owner, int64(i+1), events[name])
+		if name == "south" {
+			c.Settle()
+		}
 	}
+	so := regexp.MustCompile(fmt.Sprintf(`So far (\d+) of the %d events`, len(events["north"])))
+	c.Still = false
+	c.starts("")
+	c.starts("")
+	var seen []int
+	testutil.Until(t, 5*time.Millisecond, "the factory is filled", func() bool {
+		if body := c.page(0, "/f/south/stories"); strings.Contains(body, isRead) || !strings.Contains(body, "The title of a story") {
+			t.Errorf("while another factory is filled this one shows:\n%s", body)
+		}
+		body := c.page(1, "/f/north/workflows")
+		m := so.FindStringSubmatch(body)
+		if m == nil {
+			return !strings.Contains(body, isRead)
+		}
+		n, _ := strconv.Atoi(m[1])
+		if len(seen) != 0 && n < seen[len(seen)-1] {
+			t.Errorf("the factory is read up to %d after %v", n, seen)
+		}
+		seen = append(seen, n)
+		return false
+	}, func() string { return fmt.Sprint(seen) })
+	if len(seen) == 0 || seen[len(seen)-1] == 0 {
+		t.Errorf("the pages of the factory said that it is read up to %v", seen)
+	}
+	if held := l.one("SELECT string_agg(sequence::text, ' ' ORDER BY factory) || ' ' || (SELECT count(*) FROM cloud.replays) FROM cloud.live WHERE filled IS NOT NULL"); held != fmt.Sprintf("%d %d 2", len(events["south"]), len(events["north"])) {
+		t.Errorf("the rows are filled up to, and their fillings are, %s", held)
+	}
+	c.opensAll(0, "north", "after the filling", func(string, string) {})
 }

@@ -168,7 +168,7 @@ func TestAPageThatDoesNotShowTheFactoryFailsWithWhatItSaid(t *testing.T) {
 				}
 			}
 			cloudtest.Hold(t, f.Server, 1, f.events[from:])
-			cloudtest.Exec(t, f.Owner, "DELETE FROM cloud.states")
+			cloudtest.Exec(t, f.Owner, "DELETE FROM cloud.live_events", "DELETE FROM cloud.live_revisions", "DELETE FROM cloud.live_schedules", "DELETE FROM cloud.live_sets", "DELETE FROM cloud.live_items", "DELETE FROM cloud.live", "DELETE FROM cloud.replays")
 			f.starts()
 		}, all, "being read."},
 		{"is behind", func() {
