@@ -174,7 +174,7 @@ func (c *child) stop() (left bool) {
 	return c.left
 }
 
-func (c *child) end() {
+func (f *Factory) endChild(c *child) {
 	if c.stop() {
 		c.looks.Wait()
 		c.left = false
@@ -183,13 +183,13 @@ func (c *child) end() {
 		c.stop()
 	}
 	<-c.over
-	c.clear()
+	f.clear(c)
 }
 
-func (c *child) clear() {
-	for _, dir := range []string{c.scratch, c.attached, c.signIn} {
-		os.RemoveAll(dir)
-	}
+func (f *Factory) clear(c *child) {
+	f.removes(c.file, c.scratch)
+	os.RemoveAll(c.attached)
+	os.RemoveAll(c.signIn)
 }
 
 func (c *child) wait(ctx context.Context) error {

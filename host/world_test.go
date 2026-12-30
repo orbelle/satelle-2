@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -349,7 +348,8 @@ func TestARunThatIsToBeKilled(t *testing.T) {
 	m.paused("sto_killed")
 	m.serve()
 	m.raise("sto_killed")
-	testutil.Started(t, strconv.Itoa(m.atWork("sto_killed")))
+	agent := m.atWork("sto_killed")
+	testutil.Started(t, fmt.Sprintln(agent, filepath.Dir(temporaryOf(t, agent))))
 }
 
 func TestAKilledRunLeavesNoAgent(t *testing.T) {
@@ -360,8 +360,11 @@ func TestAKilledRunLeavesNoAgent(t *testing.T) {
 			dir := t.TempDir()
 			run := exec.Command(os.Args[0], "-test.run=^TestARunThatIsToBeKilled$", "-test.count=1", "-test.timeout=10m")
 			run.Env = append(os.Environ(), "TMPDIR="+dir)
-			agent, err := strconv.Atoi(testutil.Killed(t, run, sig))
+			var agent int
+			var temporary string
+			_, err := fmt.Sscan(testutil.Killed(t, run, sig), &agent, &temporary)
 			must(t, err)
+			t.Cleanup(func() { os.RemoveAll(temporary) })
 			testutil.Until(t, 100*time.Millisecond, "AC5: the agent ends with the run", func() bool { return dead(agent) && len(testutil.ProcessesUnder(dir)) == 0 },
 				func() string { return fmt.Sprintf("%d was started, and %v run", agent, testutil.ProcessesUnder(dir)) })
 		})

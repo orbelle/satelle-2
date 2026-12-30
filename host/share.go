@@ -438,7 +438,7 @@ func (f *Factory) carryOut(ctx context.Context, a engine.Action) parcel {
 	h := handOf(ctx)
 	if a.Prime && (h == nil || h.parcel == nil) {
 		if c := h.at(); c != nil {
-			c.end()
+			f.endChild(c)
 		}
 		return lost("%s, and this machine is not the orchestrator any more", onlyPrime)
 	}

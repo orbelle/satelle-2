@@ -672,8 +672,9 @@ func (f *Factory) takeWork(e entry, open []engine.Action, mine bool) (why string
 	p := e.Process
 	if !mine {
 		if p != nil {
-			end(p.File)
-			os.RemoveAll(p.Scratch)
+			if end(p.File) == 0 {
+				f.removes(p.File, p.Scratch)
+			}
 			os.RemoveAll(p.Attached)
 			os.RemoveAll(p.SignIn)
 		}
@@ -699,7 +700,7 @@ func (f *Factory) takeWork(e entry, open []engine.Action, mine bool) (why string
 	}
 	if why != "" {
 		if h.child != nil {
-			h.child.end()
+			f.endChild(h.child)
 		}
 		return why
 	}
@@ -772,7 +773,7 @@ func (f *Factory) dropClosed() {
 
 func (h *hand) drop() {
 	if h.child != nil {
-		h.child.end()
+		h.f.endChild(h.child)
 	}
 	h.release()
 }

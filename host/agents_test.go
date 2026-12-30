@@ -715,8 +715,8 @@ func TestOnlyAGroupThatSatelleStartedIsEnded(t *testing.T) {
 	for began, want := range map[string]bool{"Mon Jan  1 00:00:00 2001": false, "": true} {
 		stranger := startGroup(t)
 		must(t, writeFile(stranger.file, strconv.Itoa(stranger.Process.Pid)+"\n"+began+"\n"))
-		if left := end(stranger.file); !stranger.lives() || (left != 0) != want {
-			t.Errorf("a group that began at %q: %d is told to be left", began, left)
+		if left := end(stranger.file); !stranger.lives() || (left != 0) != want || exists(stranger.file) != want {
+			t.Errorf("a group that began at %q: %d is told to be left, and its file is kept: %v", began, left, exists(stranger.file))
 		}
 	}
 }
