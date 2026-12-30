@@ -816,6 +816,19 @@ func TestWhenAStandstillIsSaidIsASettingOfTheFactory(t *testing.T) {
 	}
 }
 
+func TestHowLongTheSessionsOfARunAreKeptIsASettingOfTheFactory(t *testing.T) {
+	t.Parallel()
+	for text, want := range map[string]time.Duration{"": 7 * 24 * time.Hour, "sessions_kept = \"2d\"\n": 48 * time.Hour, "sessions_kept = \"1h\"\n": time.Hour} {
+		if c, err := config(t, "[machine]\n"+text); err != nil || c.Machine.sessionsKept() != want {
+			t.Errorf("with %q what a session left is kept for %s: %v", text, c.Machine.sessionsKept(), err)
+		}
+	}
+	for text, want := range map[string]string{"59m": "machine.sessions_kept is 59m", "-1m": "is not a length of time"} {
+		_, err := config(t, "[machine]\nsessions_kept = \""+text+"\"\n")
+		holds(t, err, want)
+	}
+}
+
 func TestHowLongWorkMayBeWithoutAPlaceIsASettingOfTheFactory(t *testing.T) {
 	t.Parallel()
 	if c, err := config(t, "[machine]\n"); err != nil || c.Machine.RoomAfter != nil {

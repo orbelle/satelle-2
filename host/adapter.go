@@ -33,6 +33,7 @@ type adapter struct {
 	automode *automode
 	hooks    *hooks
 	atWork   *atWork
+	stores   stores
 }
 
 type atWork struct {

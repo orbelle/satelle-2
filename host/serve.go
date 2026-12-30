@@ -308,6 +308,7 @@ func (f *Factory) rounds(program string, tell func(string), beside func(func()))
 				f.followPrime(ctx, program, tell)
 			}
 		}},
+		{moves, func(ctx context.Context) { f.dropLeft(ctx, time.Now(), tell) }},
 		{moves, func(ctx context.Context) {
 			if j, _ := f.joined(); j != nil {
 				if _, err := client.Moved(ctx, j.Server); err != nil {

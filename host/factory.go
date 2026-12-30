@@ -92,6 +92,8 @@ type Machine struct {
 	QuietAfter *engine.Duration `toml:"quiet_after"`
 	RoomAfter  *engine.Duration `toml:"room_after"`
 
+	SessionsKept *engine.Duration `toml:"sessions_kept"`
+
 	Most    int    `toml:"-"`
 	Dynamic bool   `toml:"-"`
 	Type    string `toml:"-"`
@@ -120,6 +122,13 @@ func (m Machine) quietAfter() time.Duration {
 		return quiet
 	}
 	return time.Duration(*m.QuietAfter)
+}
+
+func (m Machine) sessionsKept() time.Duration {
+	if m.SessionsKept == nil {
+		return keptFor
+	}
+	return time.Duration(*m.SessionsKept)
 }
 
 type Limits struct {
@@ -480,6 +489,9 @@ func filesIn(dir string) (Config, error) {
 	}
 	if r := c.Machine.RoomAfter; r != nil && *r == 0 {
 		return c, fmt.Errorf("%s: machine.room_after is 0: it is how long work finds no place before the page Active says so", configFile)
+	}
+	if k := c.Machine.SessionsKept; k != nil && time.Duration(*k) < leastKept {
+		return c, fmt.Errorf("%s: machine.sessions_kept is %s, and it is at least 1h: it is counted from the start of a session", configFile, k)
 	}
 	if g := c.Session.GoneAfter; g != nil && time.Duration(*g) < leastGone {
 		return c, fmt.Errorf("%s: session.gone_after is %s, and it is at least 1m: machines tell each other every few seconds when a session was heard", configFile, g)

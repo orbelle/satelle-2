@@ -32,4 +32,12 @@ limit() {
 	printf '{"type":"result","subtype":"success","is_error":true,"session_id":"%s","result":"You'"'"'ve hit your 5-hour limit · resets 7:30pm (Australia/Sydney)"}\n' "$id"
 	exit 1
 }
+leaves() {
+	at=$HOME/.claude
+	project=$at/projects/$(pwd -P | sed 's/[^A-Za-z0-9]/-/g')
+	mkdir -p "$project/$id/tool-results" "$project/memory" "$at/file-history/$id" "$at/session-env/$id" "$at/sessions"
+	echo x | tee "$project/$id.jsonl" "$project/$id/tool-results/a.txt" > "$at/file-history/$id/a@v1"
+	printf '{"pid":%s,"sessionId":"%s"}' $$ "$id" > "$at/sessions/$$.json"
+	echo x > "$at/sessions/$$.some.key"
+}
 . "${0%/*}/agent.sh"

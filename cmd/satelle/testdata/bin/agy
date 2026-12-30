@@ -47,6 +47,13 @@ limit() {
 	printf '{"event":"result","result":{"conversation_id":"%s","status":"ERROR","error":"Individual quota reached for model x. Resets in %s"}}\n' "$id" "$1"
 	exit 1
 }
+leaves() {
+	at=$HOME/.gemini/antigravity-cli
+	mkdir -p "$at/conversations" "$at/brain/$id" "$at/presence"
+	echo x | tee "$at/conversations/$id.db" "$at/conversations/$id.db-wal" "$at/conversations/$id.db-shm" "$at/brain/$id/a" > "$at/presence/$id.lock"
+	echo x > "$(printf '%s\n' "$arguments" | sed -n '/^--log-file$/{n;p;}')"
+	printf '{"event":"init","conversation_id":"%s"}\n' "$id"
+}
 here=$(pwd -P)
 want read_file "$here/.git"
 want read_file "$here/.hidden"
