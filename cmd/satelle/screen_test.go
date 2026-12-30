@@ -103,6 +103,7 @@ func TestStatusSaysWhyAFallbackDoesTheWorkOfAnAgent(t *testing.T) {
 	for reason, want := range map[string]string{
 		cloud.NotInstalled("agy"): "not installed here, its fallback spare does its work",
 		"Not logged in":           "not signed in here, its fallback spare does its work",
+		"API Error: 500":          "failing here, its fallback spare does its work",
 	} {
 		s := busy()
 		s.Agents = []cloud.Agent{{Name: "reviewer", Program: "agy", Fallback: "spare", State: cloud.Failing, Reason: reason, Checked: *ago(time.Minute)},
@@ -110,6 +111,28 @@ func TestStatusSaysWhyAFallbackDoesTheWorkOfAnAgent(t *testing.T) {
 		if text := printed(s); !strings.Contains(text, want) {
 			t.Errorf("of %q status does not say %q:\n%s", reason, want, text)
 		}
+	}
+}
+
+func TestStatusNamesAnAgentThatFailsOnAnotherMachine(t *testing.T) {
+	t.Parallel()
+	s := busy()
+	parts := []cloud.Part{{Name: "agent planner", Passed: true}, {Name: "agent coder", Narrow: true, Why: "API Error: 500; its fallback spare answers", At: *ago(time.Minute)}}
+	at := func(id int64, machine, state string, parts ...cloud.Part) cloud.Host {
+		offer, err := json.Marshal(map[string]any{"check": cloud.Check{State: state, Parts: parts}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cloud.Host{ID: id, Machine: machine, Serves: true, Offer: offer}
+	}
+	gone := at(4, "pi", cloud.CheckPassed, parts...)
+	gone.Gone = true
+	s.Joined.Hosts = append(s.Joined.Hosts, at(2, "mac", cloud.CheckPassed, parts...), at(3, "old", cloud.CheckFailed, cloud.Part{Name: "agent coder", Why: "Not logged in"}), gone)
+	text := printed(s)
+	_, ill, _ := strings.Cut(text, "\nagents not working\n")
+	want := `^ +coder +failing on mac +API Error: 500; its fallback spare answers +checked ` + regexp.QuoteMeta(clock(parts[1].At)) + `\s+satelle machine check mac\n`
+	if !regexp.MustCompile(want).MatchString(ill) || strings.Count(text, "failing on") != 1 || strings.Contains(text, "gets no work") {
+		t.Errorf("status is\n%s", text)
 	}
 }
 

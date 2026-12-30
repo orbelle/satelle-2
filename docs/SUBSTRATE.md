@@ -660,7 +660,7 @@ steps = { release = ["print"] }
 | `agents.NAME.effort` | The thinking level: `low`, `medium`, `high`, `xhigh` or `max` for `claude` and `grok`, and also `none` for `agy`. Without it the level is `medium`, for every agent. It is always passed to the program, so a setting of the person or of the program does not count. A fallback has its own level. `satelle check` and `satelle apply` refuse a model whose name ends in a level of its program: instead of `model = "gemini-helium-high"` write `model = "gemini-helium"` with `effort = "high"`. A model that takes no level is shown as failing, with what its program said. A Satelle from before this key cannot read an `agents.toml` that has it, so set it once every machine runs a release that knows it. |
 | `agents.NAME.family` | The family of that model, which `other_family` compares. |
 | `agents.NAME.limit` | How long one session may take. |
-| `agents.NAME.fallback` | The agent that takes over while the account of this one is at a usage or token limit. It also takes over on a machine where this agent is not signed in or not installed and the fallback works, for the work of that machine alone: where this agent works, it does its work itself. Such a machine gets work of this agent only while no machine where the agent itself works may take it and has a free place, see "Which machine a step goes to". It passes its check. It has no fallback itself. A gate with `other_family` does not use one of a family that did the work. |
+| `agents.NAME.fallback` | The agent that takes over while the account of this one is at a usage or token limit. It also takes over on a machine where this agent fails for any reason, such as not signed in or not installed, and the fallback works, for the work of that machine alone: where this agent works, it does its work itself. Such a machine gets work of this agent only while no machine where the agent itself works may take it and has a free place, see "Which machine a step goes to". Where neither works, the machine gets no work of this agent and all other work. It has no fallback itself. A gate with `other_family` does not use one of a family that did the work. |
 | `agents.NAME.again` | How long after the agent last said that it is at its limit, or was last asked at it, it is asked the short question again, also when the program named an end. Without it, as long as `limit`. One machine of the factory asks each time, and it is one where the agent is installed and signed in. When the agent answers, its limit ends for all machines at once, and the next work for it goes to it and not to its fallback. What the fallback has begun by then goes on to its end, and its result counts. When the agent does not answer, the limit stands. A limit for which the program names no end is over after this time. |
 | `agents.NAME.check` | How long after its last check `serve` asks the agent a short question again. A session that did its work counts as a check. Without it the agent is asked again 6 hours after a result, and 15 minutes after a failure. Each agent is also asked when `serve` starts. While an agent is at its limit, `again` counts in place of `check`. A machine where it was then found not to be signed in is chosen for that question again after `satelle machine check`, or when the limit is over. A result counts as current for twice the time to the next question and one `limit`; after that the agent is shown as not checked lately. |
 | `agents.NAME.at_once` | How many of its sessions run at once. Without it there is no limit but the machine's. |
@@ -672,14 +672,14 @@ The programs that the work of the factory needs. Each without `secrets` is a par
 the check of the list. They are looked for again after a step that could not run or a script that ended with 127, for a program that is not there.
 [What a machine needs](MACHINES.md#what-a-machine-needs) has what a machine needs besides these.
 
-- A machine that lacks one of them or has another version gets no work. It goes to the machines that have them all. When there is none
-  it waits, and `satelle status` and the page Active say that no machine can do it.
+- A machine that lacks one of them or has another version gets no work, but for a missing program of agents, see below. The work
+  goes to the machines that have them all. When there is none it waits, and `satelle status` and the page Active say that no machine can do it.
 - A tool with `secrets` is needed only by a machine that can read one of them, and is no part of the machine check. Such a machine
   without the tool gets no step and no gate that names that secret, and all other work. `satelle status` names the secret, the tool
   and how to mend it. A machine that can read none of them is not asked for the tool.
-- A tool that is the program of agents may be missing where each agent that uses it has a `fallback` that answers there. On a
-  machine that is not asked for agents, see [Which machine a step goes to](#which-machine-a-step-goes-to), such a tool may not be
-  missing, unless it has `secrets`.
+- A tool that is the program of agents and is missing on a machine keeps only the work of these agents away, and that only where
+  their `fallback` does not answer. On a machine that is not asked for agents, see
+  [Which machine a step goes to](#which-machine-a-step-goes-to), it keeps nothing away. In another version it fails the check.
 - `satelle status`, `satelle doctor` and the page Status name each tool that is missing and how to mend it. On a machine that was not
   started with `satelle worker --start`, install that version on the PATH of its login shell, or run `satelle worker MACHINE --tools`,
   which installs it for the use of Satelle alone, in `.satelle/runtime/tools`. What Satelle starts for this factory finds the programs
@@ -711,9 +711,9 @@ bin = ["gh_2.83.1_linux_amd64/bin/gh"]
 
 ## A check of the factory's own
 
-Before a machine gets work it must pass its [machine check](RUN.md#check-a-machine): the tools, the agents unless it has
-roles and none of them has work of one, a push to each repository, and one script of the factory where it names one. The
-script is for what every machine needs and no file of the factory can name, such as a container engine or a database
+Before a machine gets work it must pass its [machine check](RUN.md#check-a-machine): the tools, a push to each repository,
+and one script of the factory where it names one. The check also asks the agents, but one that fails keeps only its own work
+away. The script is for what every machine needs and no file of the factory can name, such as a container engine or a database
 that answers:
 
 ```toml
@@ -1305,16 +1305,17 @@ Here `nut.lan` gets the work of the workflows `measure` and `infra`, the gate `u
     `satelle help` says at `check` that a workflow that a machine leaves needs a time. Set it only when every machine and
     the server run it.
 - No role replaces the machine check: a machine that lacks a tool without `secrets`, a repository or the right to push, or on
-  which the script of `machine.check` fails, gets no work at all. The same holds for an agent, with one exception: a machine that has roles,
-  none of which has work that calls an agent, is not asked for any. It passes the check without them and is given no work of
-  an agent. See [What a machine needs](MACHINES.md#what-a-machine-needs).
+  which the script of `machine.check` fails, gets no work at all. An agent that fails, or
+  whose program is missing, keeps away only its own steps and gates, and only where its `fallback` does not answer. A machine
+  that has roles, none of which has work that calls an agent, is not asked for any and is given no work of an agent. See
+  [What a machine needs](MACHINES.md#what-a-machine-needs).
   - A role has work that calls an agent when one of these holds:
     - One of its workflows has a step with `agent`, also a step with `prime`.
     - One of its workflows has a gate with `review`, also as the gate of `look`, and no role lists that gate by its name.
     - The role itself lists a gate with `review`.
     - The role lists a workflow, and a table `actions.do`, `actions.decide` or `actions.allow` in `satelle.toml` names an
       agent that reviews actions. Such a review goes where the workflow of its item goes.
-  - A machine without roles, or with a role that is not in the table, needs every agent.
+  - A machine without roles, or with a role that is not in the table, is asked for every agent.
   - This also holds for the prime: one whose roles have no work that calls an agent does none, also none that only the prime
     may do. To have it done there, give a role of the prime, such as `orchestrator`, a workflow with such work.
 - A secret that a machine cannot read keeps only the work away that names it, and a word of `offers.scripts` that it does
@@ -1671,7 +1672,7 @@ yields_after = "1h"
 | `workflows.rule.workflow` | The workflow of the stories it fits. |
 | `workflows.rule.urgent` | With `true`, a story that this rule fits, and that is on its workflow, is urgent. |
 | `requests.workflow` | The workflow of what `satelle request` and the act `request` of an AI client raise. No rule is asked. It is not one that a queue or a schedule starts. Without it the factory takes no requests. |
-| `requests.talk.agent` | The agent of `agents.toml` that a member talks a request through with, on its page. When it is at its limit, or is not signed in on the machine that answers, its `fallback` answers. Without the table `requests.talk` the page has no field for it. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
+| `requests.talk.agent` | The agent of `agents.toml` that a member talks a request through with, on its page. When it is at its limit, or fails on the machine that answers, its `fallback` answers. Without the table `requests.talk` the page has no field for it. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `requests.talk.skill` | The skill that says how it talks and what a draft looks like. The same holds for an older program. |
 | `requests.talk.turns` | How many words of members one request takes in 24 hours, at least 1. Each word gets one answer. The same holds for an older program. |
 | `requests.talk.talks` | About how many requests one person may write in 24 hours, at least 1. The same holds for an older program. |
@@ -2843,7 +2844,7 @@ refusals = 2
   the operator does not. Refusals of all kinds count together.
 - `failed` for an action that `satelle ask` made, and `cannot` for any, let it wait for the orchestrator at once. What
   the orchestrator does then is in "Actions for the operator" in [Running a factory](RUN.md).
-- When the agent is at its limit, or is not signed in on the machine that does the review, its `fallback` reviews. At a
+- When the agent is at its limit, or fails on the machine that does the review, its `fallback` reviews. At a
   limit without one the review waits, and that time counts in the `agent_wait` of the step. When it runs out, the review
   could not be done.
 - The review is shown and recorded as the gate `@action`. No gate of a factory can have that name.

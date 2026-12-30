@@ -30,7 +30,7 @@ func TestWorkOfAnAgentThatIsNotSignedInGoesOnlyWhereItsFallbackMayDoIt(t *testin
 	limit := engine.Limit{Account: engine.Account{Agent: "spent", Program: "claude", Model: "spent"}, Until: time.Now().Add(time.Hour)}
 	w.Book.View(func(_ engine.Applied, state engine.State) { state.Limits[limit.Account] = limit })
 
-	const out, absent = "cannot: Not logged in", "cannot: claude is not installed on this machine"
+	const out, absent, crashed = "cannot: Not logged in", "cannot: claude is not installed on this machine", "cannot: it crashed"
 	coder, spare, tired, spent := agentOf("coder"), agentOf("spare"), agentOf("tired"), agentOf("spent")
 	there := func(lacks map[string]string, has ...string) offer {
 		return offer{Items: 2, Has: append(has, repositoryOf("child"), remoteOf("child"), commitOf(commit)), Lacks: lacks}
@@ -41,8 +41,8 @@ func TestWorkOfAnAgentThatIsNotSignedInGoesOnlyWhereItsFallbackMayDoIt(t *testin
 		a.Gate, a.OtherFamily, a.Families = "review", true, families
 		return a
 	}
-	exhausted, trying := works, works
-	exhausted.Agent, trying.Item = "tired", tried
+	exhausted, trying, single := works, works, works
+	exhausted.Agent, trying.Item, single.Agent = "tired", tried, "spare"
 	for name, c := range map[string]struct {
 		work   engine.Action
 		second offer
@@ -61,7 +61,10 @@ func TestWorkOfAnAgentThatIsNotSignedInGoesOnlyWhereItsFallbackMayDoIt(t *testin
 		"another family did the work":       {judges("three"), there(map[string]string{coder: out}, spare), offer{}, "host 2", "spare", "", false},
 		"not installed, the same family":    {judges("two"), there(map[string]string{coder: absent}, spare), offer{}, "", "", "its fallback spare is of the family two, which did the work", true},
 		"not installed, another family":     {judges("three"), there(map[string]string{coder: absent}, spare), offer{}, "host 2", "spare", "", false},
-		"the agent fails otherwise":         {works, there(map[string]string{coder: "cannot: it crashed"}, spare), offer{}, "", "", "it has not got agent coder: cannot: it crashed", true},
+		"the agent fails otherwise":         {works, there(map[string]string{coder: crashed}, spare), offer{}, "host 2", "spare", "", false},
+		"it fails and has no fallback":      {single, there(map[string]string{spare: crashed}, coder), offer{}, "", "", "m2: it has not got agent spare: " + crashed, true},
+		"it fails, and its fallback too":    {works, there(map[string]string{coder: crashed, spare: crashed}), offer{}, "", "", "its fallback does not take over: it has not got agent spare: " + crashed, true},
+		"it fails, the same family":         {judges("two"), there(map[string]string{coder: crashed}, spare), offer{}, "", "", "its fallback spare is of the family two, which did the work", true},
 		"the agent is signed in there":      {works, there(nil, coder, spare), offer{}, "host 2", "coder", "", false},
 		"a third machine uses the fallback": {works, there(nil, coder, spare), there(map[string]string{coder: out}, spare), "host 2", "coder", "", false},
 		"a trial has a fallback of its own": {trying, there(map[string]string{agentAt("coder", commit): out}, agentAt("other", commit)), offer{}, "host 2", "other", "", false},
@@ -76,7 +79,7 @@ func TestWorkOfAnAgentThatIsNotSignedInGoesOnlyWhereItsFallbackMayDoIt(t *testin
 			hosts = append(hosts, cloud.Host{ID: int64(i + 2), Machine: fmt.Sprint("box-", i+2), Serves: true, Offer: text})
 		}
 		w.role.know(hosts)
-		for _, need := range []string{repositoryOf("child"), coder, tired, agentAt("coder", commit)} {
+		for _, need := range []string{repositoryOf("child"), coder, spare, tired, agentAt("coder", commit), agentAt("other", commit)} {
 			w.able.found[need] = finding{until: time.Now().Add(time.Hour), fault: "cannot: it crashed here"}
 		}
 		w.checkPasses()
@@ -95,9 +98,12 @@ func TestWorkOfAnAgentThatIsNotSignedInGoesOnlyWhereItsFallbackMayDoIt(t *testin
 		must(t, err)
 		author, err := w.authorAt(t.Context(), c.work, who, before)
 		must(t, err)
+		reason := map[string]string{absent: "agent coder is not installed on m2: " + absent, crashed: "agent coder is failing on m2: " + crashed}[c.second.Lacks[coder]]
+		if reason == "" {
+			reason = "agent coder is not signed in on m2: " + out
+		}
 		if stands := c.agent != c.work.Agent; author.Agent != c.agent || (author.For == c.work.Agent) != stands || author.Session != before.Session ||
-			strings.Contains(author.Reason, "agent coder is not signed in on m2: "+out) != (stands && c.second.Lacks[coder] != absent) ||
-			strings.Contains(author.Reason, "agent coder is not installed on m2: "+absent) != (stands && c.second.Lacks[coder] == absent) {
+			strings.Contains(author.Reason, reason) != stands {
 			t.Errorf("%s: it is done by %+v", name, author)
 		}
 		if c.third.Items == 0 {
@@ -146,6 +152,8 @@ func TestWorkOfAnAgentGoesFirstWhereTheAgentItselfWorks(t *testing.T) {
 	}{
 		"beside an equal machine":                  {instead(two), itself(two), "", "usual", none, "host 3"},
 		"beside one where it is not installed":     {without("cannot: claude is not installed on this machine", two), itself(two), "", "usual", none, "host 3"},
+		"beside one where it fails otherwise":      {without("cannot: it crashed", two), itself(two), "", "usual", none, "host 3"},
+		"that is full, beside one where it fails":  {itself(offer{Items: 2, Full: "the load is past its limit"}), without("cannot: it crashed", two), "", "usual", none, "host 3"},
 		"beside a dedicated machine":               {itself(two), instead(dedicated), "", "usual", none, "host 2"},
 		"beside a machine with more free places":   {itself(two), instead(offer{Items: 9}), "", "usual", none, "host 2"},
 		"beside the machine that holds the item":   {itself(two), instead(two), "", "usual", func(w *trial) { w.beginGate("sto_1", "left", "host 3") }, "host 2"},

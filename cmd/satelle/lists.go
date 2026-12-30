@@ -1155,6 +1155,19 @@ func equipment(s host.Status) []section {
 			ill.does = append(ill.does, "satelle doctor")
 		}
 	}
+	for _, h := range machinesIn(s) {
+		c := h.Check()
+		if h.This || h.Gone || !h.Serves || c == nil {
+			continue
+		}
+		name := cloud.NameOf(machinesIn(s), h.ID)
+		for _, p := range c.Parts {
+			if agent, is := strings.CutPrefix(p.Name, cloud.OfAgent); is && p.Narrow {
+				ill.rows = append(ill.rows, []string{agent, "", cloud.Failing + " on " + name, p.Why, "checked " + clock(p.At)})
+				ill.does = append(ill.does, "satelle machine check "+name)
+			}
+		}
+	}
 	return []section{all, change, ill, old, unchecked(s), lacking(s), keptFrom(s)}
 }
 

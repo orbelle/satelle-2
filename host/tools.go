@@ -113,6 +113,8 @@ func (t Tool) program(name string) string {
 	return name
 }
 
+func (t Tool) gone(name, fault string) bool { return strings.HasPrefix(fault, t.program(name)+offPath) }
+
 func (f *Factory) toolFault(ctx context.Context, name string, t Tool) (at string, err error) {
 	program := t.program(name)
 	if at, err = f.finds(program); err != nil {

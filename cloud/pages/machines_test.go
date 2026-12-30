@@ -310,6 +310,23 @@ func TestMachinesSaysOfEachMachineHowItsCheckEnded(t *testing.T) {
 	}
 }
 
+func TestMachinesNamesAnAgentThatFailsAndStillSaysThatTheCheckPassed(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	check, err := json.Marshal(cloud.Check{State: cloud.CheckPassed, Parts: []cloud.Part{{Name: "agent scribe", Narrow: true, Why: "no ink; its fallback spare answers"}, {Name: "tool quill 1.2", Narrow: true, Why: "quill is not on the PATH"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := checkedAs(string(check) + `,"lacks":{"agent scribe":"no ink","tool quill 1.2":"quill is not on the PATH"}`)
+	w.source.hosts = []cloud.Host{h}
+	if got := labelsIn(rowsOf(w.page(plants))["machine-4"]); got != "check :passed role :all" {
+		t.Errorf("its tags are %q", got)
+	}
+	fields := fieldsOf(w.viewed(plants, "machine-4"))
+	w.has("the check", fields["Check"], "agent scribe: failed", "no ink; its fallback spare answers")
+	w.has("what it takes less", fields["Takes less"], "it has not got tool quill 1.2: quill is not on the PATH")
+}
+
 func TestATagOfAMachineHasTheColourOfItsKeyAndAFailedCheckStandsOut(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)

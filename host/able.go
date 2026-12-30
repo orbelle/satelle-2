@@ -152,6 +152,22 @@ func (a *able) forget(need string) {
 	a.looked, a.from = false, time.Now()
 }
 
+func (a *able) losesProgram(name string, t Tool, before time.Time) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if t.gone(name, a.found[toolOf(name, t.Version)].fault) {
+		return
+	}
+	for _, user := range usersOf(t.program(name), a.agents) {
+		need := agentOf(user)
+		if was, ok := a.found[need]; ok && was.fault == "" && was.at.Before(before) {
+			delete(a.found, need)
+			delete(a.asking, need)
+			a.looked, a.from = false, time.Now()
+		}
+	}
+}
+
 func (a *able) misses(need string) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
