@@ -24,6 +24,7 @@ func lightWork(item string) map[string]engine.Action {
 	return map[string]engine.Action{
 		"the command of a step": {Item: item, Step: "first", Kind: engine.KindCommand},
 		"the command of a gate": {Item: item, Step: "first", Kind: engine.KindCommand, Gate: "seen"},
+		"the script ask":        {Item: item, Step: "first", Kind: engine.KindAsk, Gate: "asked"},
 		"the agent of a step":   {Item: item, Step: "first", Kind: engine.KindAgent, Agent: "coder"},
 		"a review":              {Item: item, Step: "first", Kind: engine.KindCold, Agent: "coder", Gate: "read"},
 	}
@@ -62,6 +63,56 @@ func TestAStepThatNeedsNoPlaceRunsOnAFullMachineAndItsItemThenWaitsForOne(t *tes
 	fl.open("sto_1")
 	a.until("the next step has the place", func() bool { return exists(filepath.Join(fl.stage, "sto_4")) })
 	fl.open("sto_2", "sto_3", "sto_4")
+}
+
+func TestAGatePutsItsQuestionOnAMachineThatIsFull(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	flow := func(name, first string) string {
+		return "name = \"" + name + "\"\nstart = \"first\"\n[steps.first]\n" + first + "[steps.last]\nend = true\n"
+	}
+	fl := s.fleet(1, "[parallel]\nlimit = 1\n", map[string]string{
+		"small.toml":  flow("small", "command = \"hold\"\npass = \"last\"\n"),
+		"needs.toml":  flow("needs", "needs = [\"asked\"]\ncommand = \"hold\"\npass = \"last\"\n"),
+		"gates.toml":  flow("gates", "gates = [\"asked\"]\npass = \"last\"\n"),
+		"routed.toml": flow("routed", "[[route]]\nfrom = [\"first\"]\nto = \"last\"\ngates = [\"asked\"]\n"),
+		"rules.toml":  "[gates.asked]\nask = \"send\"\nanswer = \"reply\"\napart = true\nlimit = \"1h\"\n" + onlyRule,
+	}, map[string]string{"hold": hold,
+		"send":  "echo start >> $stage/asked-$SATELLE_ITEM\nwhile [ ! -e $stage/sent-$SATELLE_ITEM ]; do sleep 0.1; done\n",
+		"reply": "[ -e $stage/answer ] || exit 75\n"})
+	fl.ready()
+	a := fl.hosts[0]
+	full := func(id string) {
+		t.Helper()
+		a.lists(id, func(s Status) []Line { return s.Places }, "works on 1 of 1 items")
+	}
+	a.raise("sto_1")
+	a.until("the first story works", func() bool { return exists(filepath.Join(fl.stage, "sto_1")) })
+	a.raise("sto_2")
+	full("sto_2")
+	for i, name := range []string{"needs", "gates", "routed"} {
+		must(t, a.Book.Create(name, engine.Created{Title: name, Repository: "child", Workflow: name}, ann))
+		if name == "routed" {
+			must(t, a.Book.Move(name, "last", "", "", ann))
+		}
+		a.until(name+" is asked", func() bool { return exists(filepath.Join(fl.stage, "asked-"+name)) })
+		full("sto_2")
+		if i == 0 {
+			must(t, a.Book.Create("next", engine.Created{Title: "next", Repository: "child", Workflow: "gates"}, ann))
+			a.waits("next", alreadyQuick(engine.Action{}, name))
+			write(t, filepath.Join(fl.stage, "sent-next"), "")
+		}
+		if a.ended("sto_1") || a.runs("sto_1") != "host 1" {
+			t.Errorf("the first story does not work while %s is asked", name)
+		}
+		write(t, filepath.Join(fl.stage, "sent-"+name), "")
+	}
+	write(t, filepath.Join(fl.stage, "answer"), "")
+	for _, name := range []string{"next", "gates", "routed"} {
+		a.until(name+" ends", func() bool { return a.ended(name) })
+	}
+	full("needs")
+	fl.open("sto_1", "sto_2", "needs")
 }
 
 func TestNothingThatFillsAMachineHoldsBackAStepThatNeedsNoPlace(t *testing.T) {

@@ -346,7 +346,7 @@ func TestAC4AnItemKeepsItsPlaceThroughItsStep(t *testing.T) {
 	}
 	finish(begin("sto_1"), satelle)
 	ask := begin("sto_1")
-	place("sto_1", "host 2", "while the question is sent")
+	place("sto_1", "", "while the question is sent")
 	finish(ask, satelle)
 	place("sto_1", "", "while an answer from outside is awaited")
 
