@@ -286,7 +286,7 @@ func (f *Factory) looks(ctx context.Context) (*learning, error) {
 	if err != nil {
 		return nil, err
 	}
-	agents, err := f.agentsAt(ctx, source)
+	agents, err := f.agentsHere(ctx, source)
 	if err != nil {
 		return nil, err
 	}

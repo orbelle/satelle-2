@@ -818,11 +818,12 @@ that nobody else asks for, and gives way as soon as your programs want it.
 
 ## Check a machine
 
-A machine gets a step or a gate only while its machine check has passed. The check is the same for every machine, whether it
-is alone, a person joined it or a script started it, and it has these parts:
+A machine gets a step or a gate only while its machine check has passed. The check goes the same way on every machine,
+whether it is alone, a person joined it or a script started it, and it has these parts:
 
 - each program of [`tools.toml`](SUBSTRATE.md#toolstoml) without `secrets`, in its version;
-- each agent of `agents.toml`, by a short question;
+- each agent of `agents.toml`, by a short question. A machine that has roles, none of which has a step or gate that calls an
+  agent, has no such part, and no agent is asked there;
 - each repository of the factory: that it is there, and that its git remote takes a push, tried with `--dry-run`;
 - the script that `machine.check` names, where there is one: see
   [A check of the factory's own](SUBSTRATE.md#a-check-of-the-factorys-own).
@@ -842,7 +843,8 @@ result. It prints a line for each part, with `passed`, or `failed` and why. It e
 - **One part fails, and the machine gets nothing**, also no work that could do without that part. The other machines go on.
   What a secret of `satelle.toml` is needed for is no part: one that cannot be read keeps only the work away that names it.
 - **An agent** that is not signed in or not installed passes where its `fallback` answers, and one at its usage limit
-  passes too.
+  passes too. When the roles of a machine, or what they list, change so that one has work of an agent, the agents become a
+  part of its check, and it gets no work of an agent before they were asked.
 - **A result holds** for 6 hours for an agent, 10 minutes for a tool, a push and the script, and one minute for the rest.
   When it is older, the part is checked again and the work waits for that. Most are looked at again before, at half that
   time. A part that failed is looked at again after 15 minutes for an agent, and after at most one minute for the others.
@@ -2686,7 +2688,7 @@ package is private: sign in to `ghcr.io` with a GitHub token that has
 | `SATELLE_MACHINE_TYPE` | Optional: `dedicated` when the machine only processes stories, so that it [may be loaded to the full](SUBSTRATE.md#how-many-items-a-machine-takes), or `balanced`. `off` and an empty text mean `balanced`, which it is without the variable too. Anything else ends the start. A running setting and `machines.toml` go before it. |
 | `SATELLE_MAX_STORIES` | Optional: the most stories that the machine [takes at once](SUBSTRATE.md#how-many-items-a-machine-takes), a whole number of at least 1, or `-1`, which leaves it to its load. Without it, or with an empty text, the machine goes by `machines.toml`, and else by its load. Anything else ends the start. A running setting and `machines.toml` go before it, also when they are higher. A release from before this variable does not read it, and the load decides there. |
 | `SATELLE_HEALTH_PORT` | Optional: the port, from 1 to 65535, on which the worker answers [whether it is well](#whether-a-worker-is-well). Without it the worker listens on nothing. |
-| those of `agents.NAME.sign_in` | What each agent program signs in with. |
+| those of `agents.NAME.sign_in` | What each agent program signs in with. A worker whose [roles](#what-a-worker-can-run) have no step or gate that calls an agent needs none of them. |
 
 - Satelle uses the machines that join, and starts and stops none. Whoever runs the
   factory starts such a worker, by hand or with a script, and gives it a key for work.
@@ -2721,6 +2723,9 @@ docker run --detach --stop-timeout 30 --env SATELLE_CAN_RUN=tester \
   such a role, see [Which machine a step goes to](SUBSTRATE.md#which-machine-a-step-goes-to).
   The lists are in the workflow files, and `machines.NAME.can_run` in
   `machines.toml` goes before the variable.
+- When none of its roles has a step or gate that calls an agent, it needs no agent program
+  and none of the variables of `agents.NAME.sign_in`: its [machine check](#check-a-machine)
+  asks for no agent.
 - Without `orchestrator` among its roles it hands the role of prime back, and leads only
   as the [last resort](#a-container-that-leads). With it, it can be prime when whoever made
   its key has the right `manage`.
@@ -2899,7 +2904,8 @@ properties:
 ```
 
 - The variables are those of the table above. `CODER_KEY` stands for the ones of
-  `agents.NAME.sign_in`.
+  `agents.NAME.sign_in`, which a worker without
+  [work of an agent](#what-a-worker-can-run) does not need.
 - Leave `git-token` and `SATELLE_GIT_TOKEN` out where the worker
   [needs no git token](#without-a-git-token).
 - While the package is private, give the service a sign-in for `ghcr.io` too. In
@@ -2956,6 +2962,8 @@ satelle worker nut --tools    # also installs there what is missing of tools.tom
 - An agent that is not signed in or not installed there passes the check when its
   fallback works there. The line of that agent says which of the two it is, and
   that the fallback does its work.
+- Where `machines.toml` gives that machine only roles without a step or gate that calls an
+  agent, no agent is checked there and none is told to trust the folder.
 - It needs ssh without a password to that machine, and a git remote for the factory
   and each repository. What that machine must have itself, such as access to those
   git remotes, is under [What a machine needs](MACHINES.md#what-a-machine-needs).

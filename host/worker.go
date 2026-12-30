@@ -654,7 +654,7 @@ func (w *newWorker) named(ctx context.Context) (map[string]Agent, error) {
 	if err != nil {
 		return nil, err
 	}
-	return w.f.agentsAt(ctx, source)
+	return w.f.agentsHere(ctx, source)
 }
 
 func (w *newWorker) says(what, question string) (yes bool) {

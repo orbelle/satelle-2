@@ -171,7 +171,7 @@ func (f *Factory) agentsNow(ctx context.Context) ([]cloud.Agent, error) {
 	if err != nil {
 		return nil, err
 	}
-	agents, err := f.agentsAt(ctx, source)
+	agents, err := f.agentsHere(ctx, source)
 	if err != nil {
 		return nil, err
 	}
@@ -228,7 +228,7 @@ func (w *watch) look(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	agents, err := w.f.agentsAt(ctx, source)
+	agents, err := w.f.agentsHere(ctx, source)
 	if err != nil {
 		return err
 	}

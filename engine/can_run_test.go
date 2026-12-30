@@ -103,6 +103,57 @@ func TestARoleCanListAGateBesideWorkflows(t *testing.T) {
 	}
 }
 
+func TestWhichRolesHaveWorkThatCallsAnAgent(t *testing.T) {
+	t.Parallel()
+	const (
+		table   = "[can_run.roles]\norchestrator = []\nsmith = [\"small\"]\ntester = [{ gate = \"own\" }]\n"
+		command = "command = \"look\""
+		review  = "review = \"judge\"\nagents = [\"coder\"]"
+	)
+	reviewed := func(gate string) [2]string {
+		return [2]string{"[gates." + gate + "]\n" + command, "[gates." + gate + "]\n" + review}
+	}
+	smith, tester, both, bare := []string{"smith"}, []string{"tester"}, []string{"smith", "tester"}, []string{Orchestrator}
+	for name, c := range map[string]struct {
+		change  [2]string
+		actions *Actions
+		look    string
+		calls   [][]string
+		not     [][]string
+	}{
+		"only commands":                      {calls: [][]string{nil, {"smth"}, {"tester", "smth"}}, not: [][]string{smith, tester, both, bare}},
+		"no table":                           {change: [2]string{table, ""}, calls: [][]string{nil, smith}},
+		"a step of an agent":                 {change: [2]string{"[steps.second]\ncommand = \"work\"", "[steps.second]\nagent = \"coder\"\nskill = \"do\""}, calls: [][]string{smith, both}, not: [][]string{tester, bare}},
+		"a review that a role lists":         {change: reviewed("own"), calls: [][]string{tester, both}, not: [][]string{smith, bare}},
+		"a review that no role lists":        {change: reviewed("other"), calls: [][]string{smith, both}, not: [][]string{tester, bare}},
+		"a review of a route":                {change: reviewed("routed"), calls: [][]string{smith}, not: [][]string{tester, bare}},
+		"a review before the push":           {change: [2]string{"needs = [\"plain\"]", "before_push = [\"judged\"]"}, calls: [][]string{smith}, not: [][]string{tester, bare}},
+		"a review when a story waits longer": {look: "judged", calls: [][]string{smith}, not: [][]string{tester, bare}},
+		"a review of actions":                {actions: &Actions{Decide: &ActionReview{Agent: "coder", Skill: "judge"}}, calls: [][]string{smith, both}, not: [][]string{tester, bare}},
+		"actions that nobody reviews":        {actions: &Actions{First: ForOrchestrator}, not: [][]string{smith, tester, both, bare}},
+	} {
+		text := roleFlow + "[gates.judged]\n" + review + "\n" + table
+		if c.change[0] != "" && !strings.Contains(text, c.change[0]) {
+			t.Fatalf("%s: the workflow does not hold %q", name, c.change[0])
+		}
+		set := withRoles(t, "", strings.Replace(text, c.change[0], c.change[1], 1))
+		set.Actions = c.actions
+		if c.look != "" {
+			w := set.Workflows["small"]
+			w.Look = &Look{Gate: c.look}
+			set.Workflows["small"] = w
+		}
+		applied := Applied{Current: "now", Sets: map[string]*Set{"now": set}}
+		for want, all := range map[bool][][]string{true: c.calls, false: c.not} {
+			for _, roles := range all {
+				if got := applied.CallsAgents(roles); got != want {
+					t.Errorf("%s: the roles %q have work that calls an agent: %v", name, roles, got)
+				}
+			}
+		}
+	}
+}
+
 func TestCheckRefusesRolesThatDoNotFitTheWorkflows(t *testing.T) {
 	t.Parallel()
 	const (

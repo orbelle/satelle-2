@@ -653,7 +653,7 @@ func (f *Factory) takeKnown(ctx context.Context, r *handover, tell func(string))
 		conceal(value)
 	}
 	if r.Source != "" {
-		agents, err := f.agentsAt(ctx, r.Source)
+		agents, err := f.agentsHere(ctx, r.Source)
 		tools, fault := f.toolsAt(ctx, r.Source)
 		if err := errors.Join(err, fault); err != nil {
 			tell("what the check of this machine was made of is not known: " + err.Error())

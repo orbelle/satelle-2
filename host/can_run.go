@@ -95,6 +95,28 @@ func (f *Factory) canRun(h cloud.Host) (c CanRun) {
 	return c
 }
 
+func (f *Factory) callsAgents(h cloud.Host) (calls bool) {
+	f.Book.View(func(applied engine.Applied, _ engine.State) {
+		calls = applied.CallsAgents(f.canRunIn(applied, h).Roles)
+	})
+	return calls
+}
+
+func (f *Factory) agentsHere(ctx context.Context, commit string) (map[string]Agent, error) {
+	agents, err := f.agentsAt(ctx, commit)
+	if err != nil || f.callsAgents(cloud.Host{This: true}) {
+		return agents, err
+	}
+	return map[string]Agent{}, nil
+}
+
+func (f *Factory) withoutAgents(a engine.Action, h cloud.Host) string {
+	if a.Agent == "" || f.callsAgents(h) {
+		return ""
+	}
+	return "its roles have no work of an agent, so its agents are not checked"
+}
+
 func (f *Factory) showsRoles(h cloud.Host) (c CanRun, shown bool) {
 	f.Book.View(func(applied engine.Applied, _ engine.State) {
 		c = f.canRunIn(applied, h)
