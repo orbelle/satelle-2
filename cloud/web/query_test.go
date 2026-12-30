@@ -97,11 +97,13 @@ func TestAQuestionReadsAsManyRowsWith200OpenStoriesAsWith2000(t *testing.T) {
 	read := map[string]cost{}
 	for _, open := range []int{200, 2000} {
 		a := newLarge(t, 14*open, open).asker()
-		version := a.told(`"applied":{"give":["version"]}`)["applied"].Rows[0]["version"]
+		version := a.cost("POST /v1/query", func() string {
+			return fmt.Sprint(a.told(`"applied":{"give":["version"]}`)["applied"].Rows[0]["version"])
+		}).body
 		for name, parts := range map[string]string{
 			"item": `"item":{"where":{"id":"sto_00000007"}}`, "applied": `"applied":{}`, "workflows": fmt.Sprintf(`"workflows":{"where":{"id":%q}}`, version), "record": `"record":{"where":{"id":9}}`,
 		} {
-			a.told(parts)
+			a.cost("POST /v1/query", func() string { return fmt.Sprint(a.told(parts)) })
 			got := a.cost("POST /v1/query", func() string { return fmt.Sprint(len(a.told(parts)[name].Rows)) })
 			if was, there := read[name]; got.body != "1" || got.rows == 0 || there && (was.statements != got.statements || was.rows != got.rows) {
 				t.Errorf("for %s %+v is read with 200 open stories and %+v with %d", name, was, got, open)
