@@ -710,8 +710,40 @@ func newFolder() *folder {
 		state: State{Items: map[string]*Item{}, Limits: map[Account]Limit{}, Probes: map[Account]Probe{}, Finished: map[string]int{}, Ran: map[uint64][]Working{}, Moved: map[Spot]time.Time{}, Schedules: map[string]*Timetable{}, landings: map[string]*landings{}}}
 }
 
+func (s State) orders(it *Item) int {
+	first := slices.Index(s.Line, it.ID) + 1
+	for _, c := range it.Carries {
+		if at := slices.Index(s.Line, c.Item) + 1; at != 0 && (first == 0 || at < first) {
+			first = at
+		}
+	}
+	return first
+}
+
+func (s State) InOrder(id string) bool {
+	it := s.Items[id]
+	return it != nil && s.orders(it) != 0
+}
+
+func earlier(a, b int) int {
+	switch {
+	case a == b:
+		return 0
+	case a == 0:
+		return 1
+	case b == 0:
+		return -1
+	}
+	return cmp.Compare(a, b)
+}
+
 func (s *State) ended(it *Item, seq uint64) {
 	s.Live = s.with(s.Live, it, false)
+	if i := slices.Index(s.Line, it.ID); i >= 0 {
+		if s.Line = slices.Concat(s.Line[:i], s.Line[i+1:]); len(s.Line) == 0 {
+			s.Line = nil
+		}
+	}
 	it.LeftSince = time.Time{}
 	last := End{it.ID, seq, it.Entered}
 	if n := len(s.Ends); n != 0 && s.Ends[n-1].until.After(last.until) {

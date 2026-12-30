@@ -29,7 +29,7 @@ with what the file says where that differs, and changes none. What was set is ke
 
 | Key | What it says | Without it |
 |---|---|---|
-| `max_stories` | How many stories a machine takes at once: a whole number of at least 1, or `-1`, which leaves it to the load of the machine. For one machine also `0`: it takes nothing new, see below. It is never more than the number in `machines.toml`, nor than `parallel.limit` where that is set. An item that only waits for a person or for an answer from outside takes no place, nor does the work of a step or gate with `no_place`. A free place goes first to a task that carries items, then to an item that has left the step at which it waits, then to a new one, and within each to the one that holds the most others back, when `depends.passes` is set. See "Which item is next" and "How many items a machine takes". | the number in `machines.toml`, then what the machine said when it joined, and else `-1` |
+| `max_stories` | How many stories a machine takes at once: a whole number of at least 1, or `-1`, which leaves it to the load of the machine. For one machine also `0`: it takes nothing new, see below. It is never more than the number in `machines.toml`, nor than `parallel.limit` where that is set. An item that only waits for a person or for an answer from outside takes no place, nor does the work of a step or gate with `no_place`. A free place goes first to a story in the order of `satelle order`, then to an urgent one, then to a task that carries items, then to an item that has left the step at which it waits, then to a new one, and within each to the one that holds the most others back, when `depends.passes` is set. See "Which item is next" and "How many items a machine takes". | the number in `machines.toml`, then what the machine said when it joined, and else `-1` |
 | `machine_type` | By which limits the load of a machine is judged: `dedicated` for a machine that only processes stories, or `balanced` for one that is used for other things too. See "How many items a machine takes". | what `machines.toml` says, then what the machine said when it joined, and else `balanced` |
 | `parallel.limit` | The hard limit of the factory: how many items it works on at once at most, over all its machines, at least 1. See "How many stories a factory runs". | none: with the table `parallel` the places of the machines make the number, and without it each machine goes by its own |
 
@@ -523,7 +523,7 @@ signs in with. `ends` and `secrets` are fixed when the trial is raised: a later 
 
 A trial is not looked at again while it waits, and what it finished does not count in the history of `parallel`. While
 it is at work it takes a place like any other story. It does not count as waiting or as held back, never stands before
-another story in the line for room, and is not urgent.
+another story in the line for room, and is not urgent. `satelle order` can put it in the order for a free place.
 
 A trial belongs to the open story whose revision is its commit when it is raised. When that story ends or gets another
 commit, the trial is over and ends by itself with the result `cannot`, without a route or step for it. While it is still
@@ -1856,16 +1856,26 @@ release that knows it.
 A free place on a machine goes to the first item in this order, and so does a free session of an agent with `at_once`,
 for a step and for a gate:
 
-1. An urgent story, or a task that carries one.
-2. A task that carries items.
-3. An item that has left the step at which it waits.
-4. A new one.
+1. A story in the order of `satelle order ID...`, or a task that carries one, by its place in that order.
+2. An urgent story, or a task that carries one.
+3. A task that carries items.
+4. An item that has left the step at which it waits.
+5. A new one.
 
-Within each, with `depends.passes`, the item goes first that holds the most others back. It holds back every story that
+Within each of the last four, with `depends.passes`, the item goes first that holds the most others back. It holds back every story that
 waits for it by the tag of `depends`, and every story that waits for one of those, through the whole chain. A task holds
 back what waits for the stories it carries. Of those that hold back as many, the one that has waited longest is first.
 An item that was passed over `depends.passes` times goes before those that hold more back, so none waits without end.
 The number is the factory's: without it, within each the item that has waited longest is first.
+
+A person of the factory or the orchestrator can put every open story in the order, at whatever step it is, also a trial.
+A story keeps its place through all its steps, until it ends or a new order takes the place of the last one. The order
+goes before `urgent`, because it is what somebody said last about just these stories. It says only who is next: nothing
+that runs is stopped for it, and it lifts no gate, hold, dependency, role or limit. A place that no story in it can use
+goes to other work at once. A new story in it starts also while many begun ones wait, when `parallel` lets fewer others start. Of
+several stories that are due to be looked at again, those in the order go first, by their places. When somebody without
+the right `manage` gives a new order, the stories that they may not lead keep the places that they have in the last one,
+and one that is not in it gets none.
 
 A story is marked urgent by `urgent` in its workflow or in its rule. The first `workflows.urgent` of the marked stories
 count, in the order in which they were raised. One that is on hold, set aside, before the step where stories wait, or
@@ -1933,7 +1943,8 @@ asked for. The gate is asked again when one of the facts has changed, for exampl
 A story that was let in is not judged again. An answer that was given in an outage of the server counts only when the
 facts are still the same.
 
-One story is judged at a time, in the order of `satelle order ID...`, and then the oldest first. A story is in that line
+One story is judged at a time, in the order of `satelle order ID...`, and then the oldest first. Stories in the order that
+are past this step, and trials, hold nobody up here. A story is in that line
 once all else has passed that its step or its route asks for. When the first is refused the next is asked on the same
 facts, so any story can be let in. A story in the line can still be moved elsewhere, and be revised, which takes away the
 move that was asked for.

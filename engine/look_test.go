@@ -617,6 +617,47 @@ func TestAC6OneStoryIsLookedAtAtATime(t *testing.T) {
 	if !slices.Equal(order, ids) {
 		t.Errorf("they were looked at in the order %v", order)
 	}
+
+	w = newWorld(t, loaded(t, lookedAt(t)))
+	for _, id := range ids {
+		w.waiting(id)
+		w.pass(time.Minute)
+	}
+	w.pass(10 * day)
+	w.loop.Take = w.takes(func(Action) (bool, bool) { return false, false })
+	w.create("sto_9", Created{Repository: "child"})
+	w.settle()
+	w.must(w.book.Order([]string{"sto_2", "sto_3"}, orchestrator))
+	all, err := w.book.Due()
+	w.must(err)
+	var works []string
+	for _, a := range all {
+		if a.Works() {
+			works = append(works, a.Item)
+		}
+	}
+	if len(works) < 2 || works[0] != "sto_2" || works[1] != "sto_9" {
+		t.Errorf("with an order this is due: %v", works)
+	}
+	for _, id := range []string{"sto_3", "sto_5"} {
+		if got := w.due(KindWait, id)[0].Reason; got != "is due to be looked at again, and sto_2 is first" {
+			t.Errorf("%s %s", id, got)
+		}
+	}
+	for range ids {
+		w.says(Report{Answer: "keep"})
+	}
+	w.loop.Take = w.takes(func(a Action) (bool, bool) { return a.Item != "sto_9", false })
+	w.settle()
+	order = nil
+	for _, a := range w.seen {
+		if a.Look != nil && !slices.Contains(order, a.Item) {
+			order = append(order, a.Item)
+		}
+	}
+	if want := []string{"sto_2", "sto_3", "sto_5", "sto_4", "sto_1"}; !slices.Equal(order, want) {
+		t.Errorf("with an order they were looked at in the order %v", order)
+	}
 }
 
 func TestAC7TheWaitingStoriesAreListedWithTheirLastLook(t *testing.T) {

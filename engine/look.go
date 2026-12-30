@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"regexp"
@@ -96,7 +97,8 @@ func (v view) before() string {
 				return id
 			}
 		}
-		if by := other.Fresh.At.Compare(first.Fresh.At); (by < 0 || by == 0 && i < at) && v.view(other).stale() {
+		by := cmp.Or(earlier(v.state.orders(other), v.state.orders(first)), other.Fresh.At.Compare(first.Fresh.At), cmp.Compare(i, at))
+		if by < 0 && v.view(other).stale() {
 			first, at = other, i
 		}
 	}

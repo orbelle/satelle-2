@@ -253,3 +253,35 @@ func TestATaskOfSeveralRepositoriesThatHasNotBegunEndsAndItsStoriesWaitAgain(t *
 		})
 	}
 }
+
+func TestATaskHasThePlaceOfTheStoryItCarries(t *testing.T) {
+	t.Parallel()
+	w := queueing(t, "at_once = 1", "at_once = 2")
+	w.approved("sto_1", "child")
+	w.approved("sto_2", "site")
+	w.loop.Take = w.takes(func(Action) (bool, bool) { return false, false })
+	w.pass(time.Hour)
+	w.settle()
+	w.began("sto_1", "sto_2")
+	tasks := w.tasks()
+	due := func() (ids []string) {
+		all, err := w.book.Due()
+		w.must(err)
+		for _, a := range all {
+			if a.Works() {
+				ids = append(ids, a.Item)
+			}
+		}
+		return slices.Compact(ids)
+	}
+	if got := due(); !slices.Equal(got, tasks) {
+		t.Fatalf("without an order %v is due", got)
+	}
+	w.refused(w.book.Order(tasks[1:], orchestrator), tasks[1]+" is a task: name a story that it carries, and the task has the place of that story")
+	w.must(w.book.Order([]string{"sto_2"}, orchestrator))
+	if got := due(); !slices.Equal(got, []string{tasks[1], tasks[0]}) {
+		t.Errorf("with the story of the second in the order %v is due", got)
+	}
+	w.must(w.book.Move("sto_1", "blocked", "", "stop", owner))
+	w.refused(w.book.Order(tasks[:1], orchestrator), tasks[0]+" is a task that carries no story, and only stories are put in order: leave it out")
+}

@@ -76,9 +76,11 @@ var usage = `satelle COMMAND
                                     TIME, such as 2026-12-24T15:00, and else when it is taken off
   unhold ID [--for NUMBER] [REASON]
                                     take a story off hold; it goes on at the same step
-  order ID... [--for NUMBER]        put stories that are still before the step where stories wait in an order: when
-                                    there is room, the first of them that lacks nothing else goes on; a new order takes
-                                    the place of the last one, and the stories that are not named come last
+  order ID... [--for NUMBER]        put open stories in an order, at whatever step they are: the next free place goes
+                                    to the first of them that is ready and that the machine may take, before all other
+                                    work, urgent work too, and so does room at the step where stories wait; what runs is
+                                    not stopped; a story keeps its place until it ends or a new order takes the place of
+                                    this one
   answer ID GATE yes|no REASON      answer what a person is asked; the orchestrator may too where the gate says so
   ask ITEM FILE [--for NUMBER]      ask the operator for the action in a TOML file, for an open item that has none; it
                                     prints the ID of the action, and the item waits at its step; the key only

@@ -201,7 +201,7 @@ func (f *Factory) pacedBy(c Config, a engine.Action) (why string, short bool) {
 		}
 		it := state.Items[a.Item]
 		now := time.Now()
-		if it == nil || !applied.New(it) || applied.Urgent(state, now, a.Item) {
+		if it == nil || !applied.New(it) || state.InOrder(a.Item) || applied.Urgent(state, now, a.Item) {
 			return
 		}
 		waiting := applied.Flow(state, now).Waiting
