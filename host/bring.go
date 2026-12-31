@@ -417,6 +417,13 @@ func (f *Factory) align(ctx context.Context, p place, to engine.Revision, given,
 			return err
 		}
 	}
+	if err := f.setsTo(ctx, p, to, at, now); err != nil || !crosses {
+		return err
+	}
+	return p.crosses(ctx)
+}
+
+func (f *Factory) setsTo(ctx context.Context, p place, to engine.Revision, at, now aligned) error {
 	if err := p.unlock(ctx); err != nil {
 		return err
 	}
@@ -429,10 +436,64 @@ func (f *Factory) align(ctx context.Context, p place, to engine.Revision, given,
 	if err := f.mark(ctx, p, at, now, true); err != nil {
 		return err
 	}
-	if err := p.rebase(ctx, to.Base); err != nil || !crosses {
+	return p.rebase(ctx, to.Base)
+}
+
+func (f *Factory) setsBack(ctx context.Context, a engine.Action) error {
+	p, err := f.place(ctx, a.Item)
+	if err != nil || a.Revision.ID == "" || !p.ready() || f.hasWork(ctx, p, a.Revision.ID) != nil {
+		return ctx.Err()
+	}
+	defer f.steady(p.id)()
+	f.seen.Delete(p.id)
+	return f.setsTo(ctx, p, a.Revision, f.lastAt(ctx, p), aligned{a.Revision.ID, f.settled(p.id)})
+}
+
+func gateAgain(a engine.Action) bool {
+	return a.Gate != "" && a.Second != nil && a.Kind == engine.KindCommand
+}
+
+func (f *Factory) headBack(ctx context.Context, a engine.Action, to engine.Revision) error {
+	if a.Kind == engine.KindCold || to.ID == "" {
+		return nil
+	}
+	p, err := f.place(ctx, a.Item)
+	if err != nil {
 		return err
 	}
-	return p.crosses(ctx)
+	if !p.hasCommits() {
+		defer f.filesAlone(a)()
+		defer f.steady(p.id)()
+		return f.laysOut(ctx, p, to.ID)
+	}
+	defer f.steady(p.id)()
+	f.seen.Delete(p.id)
+	if p.commit(ctx, "HEAD") == to.ID {
+		return nil
+	}
+	if err := f.leaves(ctx, p, to.ID); err != nil {
+		return err
+	}
+	for _, args := range [][]string{{"symbolic-ref", "HEAD", "refs/heads/" + p.branch()}, {"update-ref", "refs/heads/" + p.branch(), to.ID}} {
+		if _, err := p.git(ctx, args...); err != nil {
+			return err
+		}
+	}
+	if err := p.rebase(ctx, to.Base); err != nil {
+		return err
+	}
+	return f.cleans(ctx, p, a.Visit)
+}
+
+func (f *Factory) cleans(ctx context.Context, p place, visit int) error {
+	found, _ := f.turns.LoadOrStore(p.id, &turn{})
+	t := found.(*turn)
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.commands != 0 || p.ref(ctx, p.start(visit)) != "" {
+		return nil
+	}
+	return p.restore(ctx)
 }
 
 func (f *Factory) resets(ctx context.Context, p place, to string) error {

@@ -80,6 +80,8 @@ type answer struct {
 	fault   string
 	calls   map[string]string
 	limited bool
+	began   bool
+	unbegun bool
 	until   time.Time
 	word    string
 	because []string

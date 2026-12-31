@@ -487,6 +487,9 @@ func (f *Factory) carryOut(ctx context.Context, a engine.Action) parcel {
 		if err == nil {
 			err = f.bring(ctx, p, a)
 		}
+		if err == nil && gateAgain(a) {
+			err = f.headBack(ctx, a, a.Revision)
+		}
 	}
 	if err != nil {
 		p := lost("%v", err)
@@ -625,7 +628,9 @@ func (s spread) Run(ctx context.Context, a engine.Action) engine.Report {
 		if !f.role.many() {
 			return r
 		}
-		f.publishUnlessItEnds(ctx, a.Item)
+		if a.Second != nil || !r.Overran && !r.Unstarted {
+			f.publishUnlessItEnds(ctx, a.Item)
+		}
 		return r
 	}
 	if !away {
@@ -1038,7 +1043,13 @@ func (f *Factory) pick(ctx context.Context, c Config, a engine.Action) (who, why
 	mayYet, lacks, places := false, false, false
 	running, whoLevel, awaits := f.inForce(c), 0, 0
 	hosts := f.role.known()
+	first := f.keepsSecond(ctx, hosts, running, a, target, has)
 	for _, h := range hosts {
+		if first != "" && h.Worker() != first {
+			mayYet = true
+			whys = append(whys, cloud.Short(h.Worker(), hosts)+": the time of its first try ran out on "+cloud.Short(first, hosts)+", and it is tried once more there")
+			continue
+		}
 		held := has[h.Worker()]
 		if _, ok := busy[h.Worker()][a.Item]; !ok {
 			delete(held, a.Item)
@@ -1053,6 +1064,9 @@ func (f *Factory) pick(ctx context.Context, c Config, a engine.Action) (who, why
 			if name, _, _ := f.doneBy(ctx, o, a); name == a.Agent {
 				own = 4
 			}
+		}
+		if s := a.Second; s != nil && s.Unstarted && !firstAt(s, h) {
+			own += 8
 		}
 		level := own
 		if !check && f.typeAt(running, h) == engine.Dedicated {
@@ -1106,6 +1120,46 @@ func (f *Factory) pick(ctx context.Context, c Config, a engine.Action) (who, why
 		return "", why, full, missing
 	}
 	return who, "", nil, nil
+}
+
+func firstAt(s *engine.Spoiled, h cloud.Host) bool {
+	return isAt(engine.Lacking{Worker: s.Worker, Machine: s.Machine}, h)
+}
+
+func (f *Factory) keepsSecond(ctx context.Context, hosts []cloud.Host, running engine.Running, a engine.Action, target string, has map[string]map[string][]engine.Action) (first string) {
+	s := a.Second
+	if s == nil || !s.Overran {
+		return ""
+	}
+	i := slices.IndexFunc(hosts, func(h cloud.Host) bool { return firstAt(s, h) && (h.This || h.Serves) })
+	if i < 0 {
+		return ""
+	}
+	h := hosts[i]
+	barred := f.rests(running, h, a) != "" || f.lacksRole(a, h, h.This) != ""
+	if !barred {
+		_, is := f.unfit(ctx, h, a, target, has[h.Worker()])
+		barred = is == never || is == wanting
+	}
+	if barred && f.hasEnded(h, s) {
+		return ""
+	}
+	return h.Worker()
+}
+
+func (f *Factory) hasEnded(h cloud.Host, s *engine.Spoiled) bool {
+	if !h.This {
+		o, _ := offered(h)
+		return !slices.ContainsFunc(o.Does, func(d Doing) bool { return d.Event == s.Event }) && !h.Seen.Before(s.At.Add(cloud.LeaseLife))
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, open := range f.quick {
+		if slices.ContainsFunc(open, func(o engine.Action) bool { return o.Event() == s.Event }) {
+			return false
+		}
+	}
+	return true
 }
 
 func (f *Factory) unfit(ctx context.Context, h cloud.Host, a engine.Action, target string, held map[string][]engine.Action) (why string, is refusing) {

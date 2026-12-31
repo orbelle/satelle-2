@@ -120,7 +120,9 @@ if test -n "$writes"; then
 	case $(order behave) in
 	ask) refuse; say cannot "the step needs it" ;;
 	carry-on) refuse ;;
-	hang) sleep 300 ;;
+	hang)
+		test "$program" = agy || printf '{"type":"system","subtype":"init","session_id":"%s"}\n' "$id"
+		sleep 300 ;;
 	fail) refuse; say failed "a test fails" ;;
 	leave)
 		leave "$STAGE/left-$item"
