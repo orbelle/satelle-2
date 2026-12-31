@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/engine"
 )
 
@@ -61,13 +62,13 @@ func TestASessionIsGoneOnlyOnceItsWholeTimeIsOver(t *testing.T) {
 	const after = engine.Duration(time.Hour)
 	heard := time.Now()
 	end := heard.Add(time.Hour)
-	if o := orchestrates(heard, after, end); !o.There || !o.Heard.Equal(heard) || o.GoneAfter != after {
+	if o := query.Orchestrating(heard, after, end); !o.There || !o.Heard.Equal(heard) || o.GoneAfter != after {
 		t.Errorf("at the end of its time it is %+v", o)
 	}
-	if o := orchestrates(heard, after, end.Add(time.Nanosecond)); o.There || !o.Heard.Equal(heard) {
+	if o := query.Orchestrating(heard, after, end.Add(time.Nanosecond)); o.There || !o.Heard.Equal(heard) {
 		t.Errorf("after its time it is %+v", o)
 	}
-	if o := orchestrates(time.Time{}, after, end); o.There || o.Heard != nil {
+	if o := query.Orchestrating(time.Time{}, after, end); o.There || o.Heard != nil {
 		t.Errorf("when none was heard it is %+v", o)
 	}
 	f := &Factory{Root: t.TempDir()}

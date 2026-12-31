@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
 )
 
@@ -79,14 +78,4 @@ func (f *Factory) answeredStories(stories, joins json.RawMessage) (*engine.Given
 func (f *Factory) StoriesOf(it engine.Item) (all []engine.Linked) {
 	f.Book.View(func(_ engine.Applied, state engine.State) { all = state.Linked(it.Stories) })
 	return all
-}
-
-func linked(views []engine.View, state engine.State) {
-	for _, v := range views {
-		for i, e := range v.Entries {
-			if it := state.Items[e.ID]; it != nil {
-				v.Entries[i].Origin, v.Entries[i].From, v.Entries[i].Stories = it.Source(cloud.Means), it.From, state.Linked(it.Stories)
-			}
-		}
-	}
 }

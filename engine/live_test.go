@@ -338,6 +338,35 @@ func livesLike(t *testing.T, events []ledger.Event, all *Book, want map[string]a
 		same(what, seen[what], want[what])
 	}
 	same("the strays that nobody ruled on", append([]Stray{}, unsaid(b.f.state)...), append([]Stray{}, unsaid(all.f.state)...))
+	same("the members", b.f.applied.Members, all.f.applied.Members)
+	same("the running settings", b.f.applied.Running, all.f.applied.Running)
+	same("what brought the applied commit", b.f.applied.Brought[b.f.applied.Current], all.f.applied.Brought[all.f.applied.Current])
+	for _, id := range all.f.state.Order {
+		few, err := OpenStories(s.head, s, []string{id})
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		numbers := few.TextsOf(id)
+		var its []ledger.Event
+		for _, e := range events {
+			if e.Subject == id && (slices.Contains(numbers, e.Sequence) || slices.Contains(WithWords(), e.Operation)) {
+				its = append(its, e)
+			}
+		}
+		it, _, err := few.WholeItem(id, its)
+		if err != nil {
+			t.Errorf("%s cannot be told whole: %v", id, err)
+			return
+		}
+		got, err := WriteItem(it)
+		want, fault := WriteItem(*all.f.state.Items[id])
+		if err != nil || fault != nil {
+			t.Error(err, fault)
+			return
+		}
+		same("the whole state of "+id, string(got), string(want))
+	}
 	untold := func(of any) []Unanswered {
 		wishes := slices.Clone(of.([]Unanswered))
 		for i := range wishes {

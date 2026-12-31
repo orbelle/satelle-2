@@ -6,18 +6,14 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/engine"
 )
 
-type Judged struct {
-	Files  []Changed `json:",omitempty"`
-	Cannot string    `json:",omitempty"`
-}
-
-type Changed struct {
-	Path string
-	Text string
-}
+type (
+	Judged  = query.Judged
+	Changed = query.Changed
+)
 
 func (f *Factory) Judged(ctx context.Context, s *Status) {
 	for i, l := range s.Person {

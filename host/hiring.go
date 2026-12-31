@@ -93,48 +93,13 @@ func readList(text string, known []string) (l poolList, err error) {
 	return l, nil
 }
 
-type PoolRole struct {
-	Role    string
-	Waiting int
-	There   int
-	Coming  int
-	Wanted  int
-	Fewest  int
-	Most    int
-}
-
-type PoolFailure struct {
-	Call string
-	Why  string
-	Next time.Time
-}
-
-type PoolDue struct {
-	Machine string
-	Reason  string
-}
-
-type PoolTurn struct {
-	PoolDue
-	Since  time.Time
-	Holds  string `json:",omitempty"`
-	Called bool   `json:",omitempty"`
-	New    string `json:",omitempty"`
-}
-
-type PoolStatus struct {
-	At      time.Time    `json:",omitzero"`
-	Roles   []PoolRole   `json:",omitempty"`
-	Used    string       `json:",omitempty"`
-	Lost    []string     `json:",omitempty"`
-	Call    string       `json:",omitempty"`
-	Since   *time.Time   `json:",omitempty"`
-	Why     string       `json:",omitempty"`
-	Failure *PoolFailure `json:",omitempty"`
-
-	Replaces *PoolTurn `json:",omitempty"`
-	Due      []PoolDue `json:",omitempty"`
-}
+type (
+	PoolRole    = query.PoolRole
+	PoolFailure = query.PoolFailure
+	PoolDue     = query.PoolDue
+	PoolTurn    = query.PoolTurn
+	PoolStatus  = query.PoolStatus
+)
 
 type poolAsk struct {
 	ID     string `json:"id"`
@@ -310,22 +275,21 @@ func (h *hiring) begins(leads bool, term uint64) {
 	h.list, h.lists, h.stale, h.handed, h.next, h.failure = nil, nil, false, "", time.Time{}, nil
 }
 
-func (h *hiring) leaves(worker string) string {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if h.turn == worker {
-		return nothingLast
-	}
-	if s, ok := h.stopped[worker]; ok && !s.left {
-		return nothingMore
-	}
-	return ""
-}
-
 func (h *hiring) trouble() (late *engine.Trouble, sure bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.late, h.sure
+}
+
+func (h *hiring) stops() (workers []string, turn string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for worker, s := range h.stopped {
+		if !s.left {
+			workers = append(workers, worker)
+		}
+	}
+	return workers, h.turn
 }
 
 func (h *hiring) offer() *poolOffer {
@@ -348,19 +312,9 @@ func (h *hiring) notes(p piece, w machineless) {
 	}
 }
 
-func (f *Factory) isStopped(h cloud.Host) bool { return f.givesUp(h) != "" }
-
-func (f *Factory) givesUp(h cloud.Host) (why string) {
-	f.Book.View(func(_ engine.Applied, state engine.State) {
-		open, last := state.Pool, state.Roll.Renewal
-		switch {
-		case last != nil && !last.Failed && last.Worker == h.Worker(), open.Stops(h.Worker()) && open.Act == engine.PoolReplace:
-			why = nothingLast
-		case open.Stops(h.Worker()), open != nil && open.Act == engine.PoolStop && open.Worker == "" && open.Machine == h.Machine:
-			why = nothingMore
-		}
-	})
-	return cmp.Or(why, f.hiring.leaves(h.Worker()))
+func (f *Factory) isStopped(h cloud.Host) (is bool) {
+	f.crew(false, func(c query.Crew) { is = c.IsStopped(h) })
+	return is
 }
 
 func serves(h cloud.Host) bool { return h.This || h.Serves && !h.Gone }
@@ -386,7 +340,7 @@ func (f *Factory) notesMachineless(ctx context.Context, a engine.Action, who, wh
 	}
 	w := machineless{visit: a.Visit, waits: who == "" && f.waitsForMachine(ctx, c, a, why, full)}
 	if w.waits {
-		w.roles, _, _ = f.rolesWith(a)
+		f.crew(false, func(c query.Crew) { w.roles, _, _ = c.Applied.RolesWith(a.Workflow, a.Gate) })
 		w.may = f.mayAt(ctx, c, a)
 	}
 	f.hiring.notes(pieceOf(a), w)
@@ -416,7 +370,9 @@ func (f *Factory) waitsForMachine(ctx context.Context, c Config, a engine.Action
 func (f *Factory) noneWithRole(c Config, a engine.Action) bool {
 	r := f.inForce(c)
 	may := func(h cloud.Host) bool { return f.rests(r, h, a) == "" && f.lacksRole(a, h, false) == "" }
-	return !slices.ContainsFunc(f.there(true), func(h cloud.Host) bool { return h.Cannot() == "" && may(h) }) &&
+	var there []cloud.Host
+	f.crew(true, func(c query.Crew) { there = c.There() })
+	return !slices.ContainsFunc(there, func(h cloud.Host) bool { return h.Cannot() == "" && may(h) }) &&
 		!slices.ContainsFunc(f.role.known(), func(h cloud.Host) bool { return f.getsReady(c, h) && may(h) })
 }
 
@@ -671,11 +627,11 @@ func (h *hiring) fails(a poolAsk, why string, now time.Time) {
 	h.pause[kind] = longer(h.pause[kind])
 	if kind == engine.PoolReplace {
 		h.again = now.Add(h.pause[kind])
-		h.refused = &PoolFailure{a.String(), why, h.again}
+		h.refused = &PoolFailure{Call: a.String(), Why: why, Next: h.again}
 		return
 	}
 	h.next = now.Add(h.pause[kind])
-	h.failure = &PoolFailure{a.String(), why, h.next}
+	h.failure = &PoolFailure{Call: a.String(), Why: why, Next: h.next}
 }
 
 func (f *Factory) listOpen(c Config, limit time.Duration, now time.Time) *poolAsk {
@@ -833,7 +789,7 @@ func (f *Factory) rolls(c Config, l poolList, all []hired, now time.Time, s *Poo
 	}
 	turn := ""
 	if last := roll.Renewal; f.awaitsNew(last, l) {
-		s.Replaces = &PoolTurn{PoolDue: PoolDue{last.Machine, last.Reason}, Since: last.At, Called: true, New: last.New}
+		s.Replaces = &PoolTurn{PoolDue: PoolDue{Machine: last.Machine, Reason: last.Reason}, Since: last.At, Called: true, New: last.New}
 	} else if len(next) != 0 && !now.Before(h.again) {
 		rank := func(i int) int {
 			switch {
@@ -850,11 +806,11 @@ func (f *Factory) rolls(c Config, l poolList, all []hired, now time.Time, s *Poo
 		if turn, m.turn = m.worker, true; h.turn != turn {
 			h.turned = now
 		}
-		s.Replaces = &PoolTurn{PoolDue: PoolDue{m.name, m.due}, Since: h.turned, Holds: f.holdsStill(turn)}
+		s.Replaces = &PoolTurn{PoolDue: PoolDue{Machine: m.name, Reason: m.due}, Since: h.turned, Holds: f.holdsStill(turn)}
 	}
 	for _, m := range all {
 		if m.due != "" && !m.turn {
-			s.Due = append(s.Due, PoolDue{m.name, m.due})
+			s.Due = append(s.Due, PoolDue{Machine: m.name, Reason: m.due})
 		}
 	}
 	if s.Replaces == nil && len(s.Due) == 0 {

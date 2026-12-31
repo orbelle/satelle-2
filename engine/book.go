@@ -1014,8 +1014,33 @@ func (b *Book) finish(v view, r Result, by Actor) (n entry, raised []entry, err 
 		r.Missed = ""
 	}
 	r.Again = open.Kind == KindCold && r.Verdict == Cannot && r.Unread && !slices.Contains(it.Unread, r.spot())
+	it.triesOnceMore(&r, open)
 	added := v.tags(&r, open)
 	return entry{OpFinished, it.ID, it.Step, r}, append(added, raised...), nil
+}
+
+func (it *Item) triesOnceMore(r *Result, open Attempt) {
+	r.Overran = r.Overran && open.Kind == KindCommand && open.NoPlace
+	r.Unstarted = r.Unstarted && (open.Kind == KindAgent || open.Kind == KindCold)
+	first := it.spoiledAt(key(r.Gate, r.Part))
+	fresh := first == nil || first.Overran != r.Overran || first.Unstarted != r.Unstarted
+	if r.Verdict == Passed || fresh && r.Verdict != Cannot {
+		r.Overran, r.Unstarted = false, false
+	}
+	if !r.spoiled() {
+		return
+	}
+	r.Again = fresh
+	switch {
+	case r.Again:
+		if it.Revision.ID != "" {
+			r.After = nil
+		}
+	case r.Overran:
+		r.Reason = fmt.Sprintf("it was tried twice: first %s; then %s", first.Reason, r.Reason)
+	default:
+		r.Reason = fmt.Sprintf("the program did not start, and it was tried twice: on %s %s; on %s %s", first.where(), first.Reason, open.Where(), r.Reason)
+	}
 }
 
 func (v view) staysBehind(r Result, line int, id string) string {
