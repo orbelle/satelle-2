@@ -512,15 +512,9 @@ func (f *Factory) carryOut(ctx context.Context, a engine.Action) parcel {
 		p.Unfit = true
 		return p
 	}
-	var r engine.Report
-	if a.Gate != "" && h.at() == nil && p.commit(ctx, "HEAD") != a.Revision.ID {
-		h.goes(after)
-		r = engine.Report{Verdict: engine.Cannot, Barred: true, Reason: fmt.Sprintf("the work of %s goes on from %s here, and that is judged next", a.Item, a.Revision.ID)}
-	} else {
-		r = f.runners[a.Kind].Run(ctx, a)
-	}
-	if r = givesBack(r); r.Lost != "" {
-		return parcel{Report: engine.Report{Lacks: r.Lacks}, Lost: r.Lost, Unfit: r.Lacks != "" || f.lacksNoSecretOf(ctx, a)}
+	r := givesBack(f.runners[a.Kind].Run(ctx, a))
+	if r.Lost != "" {
+		return parcel{Report: engine.Report{Lacks: r.Lacks}, Lost: r.Lost, Unfit: r.Lacks != "" || !r.Barred && f.lacksNoSecretOf(ctx, a)}
 	}
 	now, err := f.after(ctx, a, r)
 	if err != nil {
@@ -624,7 +618,7 @@ func (s spread) Run(ctx context.Context, a engine.Action) engine.Report {
 				return r
 			}
 			cut := f.isCut(a)
-			if !cut && f.lacksNoSecretOf(ctx, a) {
+			if !cut && !r.Barred && f.lacksNoSecretOf(ctx, a) {
 				f.givenBack(refusal{a.Item, a.Step, who}, r)
 			}
 			if cut || r.Lacks != "" && a.Gate == "" {

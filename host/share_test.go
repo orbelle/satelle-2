@@ -985,6 +985,57 @@ func TestAGateIsNotRunOnAHeadThatIsAheadOfItsRevision(t *testing.T) {
 	}
 }
 
+func TestAGateDoesNotRunWhenItsWorktreeIsMovedAsItBegins(t *testing.T) {
+	t.Parallel()
+	for _, kind := range []engine.Kind{engine.KindCommand, engine.KindAsk, engine.KindCheck, engine.KindCold} {
+		for _, earlier := range []bool{false, true} {
+			name := "the ledger goes on"
+			if earlier {
+				name = "a gate of an earlier revision"
+			}
+			t.Run(string(kind)+", "+name, func(t *testing.T) {
+				t.Parallel()
+				h := newAhead(t)
+				h.upstream("origin", "main")
+				given := h.now
+				if earlier {
+					git(t, h.dir, "reset", "--quiet", "--hard", h.old.ID)
+					given = engine.Revision{ID: h.commit(h.place, "other"), Base: h.now.Base}
+					must(t, h.Book.Revise("sto_1", given, ann))
+				}
+				ran, moved := 0, ""
+				real := h.runner(func(context.Context, engine.Action) (engine.Report, error) {
+					ran++
+					return engine.Report{Verdict: engine.Passed}, nil
+				})
+				h.runners = map[engine.Kind]engine.Runner{kind: stoodIn(func(ctx context.Context, a engine.Action) engine.Report {
+					if earlier {
+						must(t, h.bring(ctx, h.place, engine.Action{Item: "sto_1", Revision: h.now}))
+					} else {
+						h.commit(h.place, "next")
+						must(t, h.Book.Revise("sto_1", h.revision("sto_1"), ann))
+					}
+					moved = h.head()
+					return real.Run(ctx, a)
+				})}
+				p := h.carryOut(t.Context(), engine.Action{Item: "sto_1", Kind: kind, Gate: "seen", Revision: given, Session: "none"})
+				if moved == given.ID || earlier && moved != h.now.ID {
+					t.Fatalf("the worktree was moved from %s to %s", given.ID, moved)
+				}
+				if ran != 0 {
+					t.Fatalf("the gate of %s ran at %s: %+v", given.ID, moved, p)
+				}
+				if earlier && (p.Lost == "" || p.Unfit) {
+					t.Errorf("the gate is not given back to be started again: %+v", p)
+				}
+				if !earlier && (p.Lost != "" || !p.Barred || p.Report.Verdict != engine.Cannot || p.Now == nil || p.Now.ID != moved) {
+					t.Errorf("the gate does not say that the work goes on at %s: %+v", moved, p)
+				}
+			})
+		}
+	}
+}
+
 func TestGatesOfAStoryThatBeginWhileAnotherFetchHoldsTheRefAllGetItsCommitAndRun(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
@@ -1008,6 +1059,7 @@ func TestGatesOfAStoryThatBeginWhileAnotherFetchHoldsTheRefAllGetItsCommitAndRun
 			if h.place.commit(t.Context(), commit) != "" {
 				t.Fatal("the commit is there before it is fetched")
 			}
+			must(t, h.Book.Revise("sto_1", engine.Revision{ID: commit, Base: main}, ann))
 			ran := make(chan string, gates)
 			h.runners = map[engine.Kind]engine.Runner{engine.KindCommand: h.runner(func(context.Context, engine.Action) (engine.Report, error) {
 				if !exists(filepath.Join(h.dir, "elsewhere")) {

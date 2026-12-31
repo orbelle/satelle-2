@@ -97,6 +97,26 @@ func (f *Factory) renew(ctx context.Context, a engine.Action) (engine.Action, er
 	return f.fromDraft(ctx, a, was)
 }
 
+func (f *Factory) strays(ctx context.Context, a engine.Action) engine.Report {
+	p, err := f.place(ctx, a.Item)
+	if err != nil || !p.hasCommits() {
+		return engine.Report{}
+	}
+	head := p.commit(ctx, "HEAD")
+	if head == "" || head == a.Revision.ID {
+		return engine.Report{}
+	}
+	goesOn := p.within(ctx, a.Revision.ID, head)
+	if ctx.Err() != nil {
+		return engine.Report{}
+	}
+	if goesOn {
+		return engine.Report{Verdict: engine.Cannot, Barred: true, Reason: fmt.Sprintf("the work of %s goes on from %s here, and that is judged next", a.Item, a.Revision.ID)}
+	}
+	why := fmt.Sprintf("the worktree of %s was moved from %s to %s before its gate %s began", a.Item, a.Revision.ID, head, a.Gate)
+	return engine.Report{Verdict: engine.Cannot, Barred: true, Reason: why, Lost: why}
+}
+
 func (c counted) Run(ctx context.Context, a engine.Action) engine.Report {
 	h := handOf(ctx)
 	if h == nil {
@@ -115,6 +135,14 @@ func (c counted) Run(ctx context.Context, a engine.Action) engine.Report {
 		a.Revision, err = c.f.Revision(ctx, a.Item)
 	}
 	was := a.Revision
+	if err == nil && a.Gate != "" && !gateAgain(a) && h.at() == nil {
+		if r := c.f.strays(ctx, a); r.Barred {
+			if !h.goes(after) {
+				return engine.Report{Verdict: engine.Cannot, Reason: errHanded.Error()}
+			}
+			return r
+		}
+	}
 	if err == nil && a.Gate != "" && h.at() == nil {
 		err = c.f.marksGate(ctx, a)
 	}
