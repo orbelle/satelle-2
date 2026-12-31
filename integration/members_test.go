@@ -73,28 +73,19 @@ func TestAnInvitedPersonRaisesARequestFollowsItAndIsTakenOut(t *testing.T) {
 	}
 
 	const words = "The bell is *silent*.\n\nCan somebody look at it?"
-	yours := cys.browser.Open(w.server + "/f/trial/")
-	form := regexp.MustCompile(`(?s)<h2>Raise a request</h2>\s*<form class="write" method="post" action="([^"]+)"`).FindStringSubmatch(yours.Body)
-	if form == nil {
-		t.Fatalf("cy has no form for a request:\n%s", yours.Body)
-	}
-	done := cys.carriedOut(cys.browser.Submit(yours, form[1], url.Values{"text": {strings.ReplaceAll(words, "\n", "\r\n")}}))
-	asked := regexp.MustCompile(`<a href="/f/trial/stories/([^"]+)">The bell is \*silent\*\.</a>`).FindStringSubmatch(done.Body)
-	if asked == nil {
-		t.Fatalf("the act of cy names no request:\n%s", done.Body)
-	}
+	client := cys.client()
+	asked := client.sends("request", map[string]any{"key": "bell", "text": words})
 	type raised struct{ Title, Text, Workflow string }
-	var onPage, atTerminal raised
-	m.reads(&onPage, "story", "show", asked[1])
+	var byClient, atTerminal raised
+	m.reads(&byClient, "story", "show", asked)
 	m.reads(&atTerminal, "story", "show", strings.Fields(m.ok("request", words))[0])
-	if onPage != atTerminal || onPage != (raised{"The bell is *silent*.", words, "wish"}) {
-		t.Errorf("the page raised %+v, and satelle request %+v", onPage, atTerminal)
+	if byClient != atTerminal || byClient != (raised{"The bell is *silent*.", words, "wish"}) {
+		t.Errorf("the client raised %+v, and satelle request %+v", byClient, atTerminal)
 	}
-	if page := cys.open("/f/trial/"); !strings.Contains(page, `href="/f/trial/stories/`+asked[1]+`"`) {
+	if page := cys.open("/f/trial/"); !strings.Contains(page, `href="/f/trial/stories/`+asked+`"`) {
 		t.Errorf("cy does not find their request:\n%s", page)
 	}
 
-	client := cys.client()
 	own := client.raises(map[string]any{"key": "one", "title": "A lamp for the hall", "text": "Do it\nmake two made | changed", "repository": "trial"})
 	if text, fault := client.calls("find", map[string]any{"ended": true}); fault || !strings.Contains(text, own) || strings.Contains(text, other) || strings.Contains(text, "Not for cy") {
 		t.Errorf("the client of cy lists %s", text)

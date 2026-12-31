@@ -4,7 +4,9 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -76,13 +78,110 @@ func TestActionsHoldsWhatWaitsForAPersonOrTheOrchestratorAlsoOnHoldWithAnOpenAct
 	w.toLimbo("sto_5")
 	_, err := w.book.Ask("sto_5", choosing, keeper)
 	w.must(err)
+	w.source.person = "ann"
+	w.shows("/f/", "Actions 2")
+	places := []string{needs, home, listed + "/sto_5"}
+	before := map[string]offered{}
+	for _, path := range places {
+		before[path] = w.replyAt(path, "sto_5", "Choose")
+	}
 	w.must(w.book.Pause("sto_5", "", time.Time{}, "no light", keeper))
 	w.shows(hold, "On hold 1"+heads+"sto_3 Haiku")
-	row := w.line(needs, "s-sto_5")
-	w.has("the row of a story on hold with an open action", words(row), "Sonnet", "on hold until it is taken off: no light", "operator")
-	if aReply.MatchString(w.as("ann", listed+"/sto_5")) {
-		t.Error("the page of a story on hold offers an answer")
+	w.shows("/f/", "Actions 2")
+	const until = "on hold until it is taken off: no light"
+	for _, path := range []string{needs, home} {
+		w.shows(path, "Actions 4")
+		w.has("the row of a story on hold with an open action on "+path, words(w.line(path, "s-sto_5")), "Which ink (Sonnet)", until, "decide operator")
+		w.has("the view of its action from "+path, w.openedAt(path, "s-sto_5"), "Which ink", "Both cost money.", "Why it waits "+until)
 	}
+	w.shows(listed+"/sto_5", "Which ink", "Now Why it waits "+until)
+	for _, path := range places {
+		if now := w.replyAt(path, "sto_5", "Choose"); !reflect.DeepEqual(now, before[path]) {
+			t.Errorf("on hold %s offers %+v, and before the hold %+v", path, now, before[path])
+		}
+	}
+}
+
+func asksOnHold(t *testing.T) *world {
+	t.Helper()
+	w := newWorld(t)
+	w.source.beat(working(4, "nut"))
+	w.asks("sto_1", choosing)
+	w.asks("sto_2", errand)
+	w.must(w.book.Pause("sto_1", "", time.Time{}, "no light", keeper))
+	return w
+}
+
+func (w *world) isHeld(when string) {
+	w.t.Helper()
+	w.lists(when, "sto_1", false)
+	w.counts(when, 1, 1)
+	w.has(when+" the filter On hold", w.openedAt(home+"hold", "s-sto_1"), "on hold until it is taken off: no light")
+	if whoIn(w.line(home+"hold", "s-sto_1")) != engine.StandsOnHold {
+		w.t.Errorf("%s it stands as %q", when, words(w.line(home+"hold", "s-sto_1")))
+	}
+	o := w.overview()
+	if len(o.Person.Items) != 1 || o.Person.Items[0].Story != "sto_2" || len(o.OnHold.Items) != 1 || o.OnHold.Items[0].Story != "sto_1" {
+		w.t.Errorf("%s the overview says %+v needs a person and %+v is on hold", when, o.Person.Items, o.OnHold.Items)
+	}
+}
+
+func TestAnAnswerToAnActionOfAStoryOnHoldIsRecordedAndTheStoryStaysOnHold(t *testing.T) {
+	t.Parallel()
+	w := asksOnHold(t)
+	w.lists("before the answer", "sto_1", true)
+	w.counts("before the answer", 2, 2)
+	reply := w.reader().answers("sto_1", "2")
+	w.isHeld("once it is sent")
+	w.has("the story once it is sent", w.openedAt(home+"hold", "s-sto_1"), "Answer answered by ann, waits for a machine: ")
+	w.carries(reply)
+	w.isHeld("once it is recorded")
+	w.shows(listed+"/sto_1", "answered action "+fmt.Sprint(reply.For)+", Which ink: 2: Blue", "Next is on hold until it is taken off: no light")
+}
+
+func TestAnAnswerTakenBackPutsTheActionOfAStoryOnHoldUnderActionsAtOnce(t *testing.T) {
+	t.Parallel()
+	for when, taken := range map[string]bool{"before a machine had the answer": false, "after a machine took the answer": true} {
+		t.Run(when, func(t *testing.T) {
+			t.Parallel()
+			w := asksOnHold(t)
+			r := w.reader()
+			reply := r.answers("sto_1", "2")
+			if taken {
+				w.carries(reply)
+			}
+			w.isHeld("once it is answered")
+			back := func(when string) {
+				t.Helper()
+				w.lists(when, "sto_1", true)
+				w.counts(when, 2, 2)
+				w.has(when+" the row", words(w.line(needs, "s-sto_1")), "Which ink", "on hold until it is taken off: no light", "operator")
+				o := w.overview()
+				if len(o.Person.Items) != 2 || !strings.Contains(o.Person.Items[0].What+o.Person.Items[1].What, "on hold until it is taken off: no light") || len(o.OnHold.Items) != 0 {
+					t.Errorf("%s the overview says %+v needs a person and %+v is on hold", when, o.Person.Items, o.OnHold.Items)
+				}
+			}
+			r.Follow(r.sends(opens(needs, reply.ID), "Take back", nil))
+			if back("once it was pressed"); taken {
+				w.carries(w.last())
+				back("once a machine took it back")
+			}
+			w.reply("sto_1", "Choose")
+		})
+	}
+}
+
+func TestAnAIClientReadsAStoryOnHoldWithAnOpenActionUnderWhatNeedsAPerson(t *testing.T) {
+	t.Parallel()
+	w := asksOnHold(t)
+	w.create("sto_3", engine.Created{Title: "Haiku"})
+	w.must(w.book.Pause("sto_3", "", time.Time{}, "no paper", keeper))
+	o := w.overview()
+	i := slices.IndexFunc(o.Person.Items, func(l pages.LineAnswer) bool { return l.Story == "sto_1" })
+	if o.Person.Total != 2 || i < 0 || o.OnHold.Total != 1 || o.OnHold.Items[0].Story != "sto_3" {
+		t.Fatalf("%+v needs a person and %+v is on hold", o.Person, o.OnHold)
+	}
+	w.has("what the action waits for", o.Person.Items[i].What, "on hold until it is taken off: no light", "Which ink")
 }
 
 func TestAReviewedActionStandsUnderActionsWithWhomItWaitsFor(t *testing.T) {

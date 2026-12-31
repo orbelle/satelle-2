@@ -2,7 +2,6 @@ package pages
 
 import (
 	"context"
-	"crypto/rand"
 	"fmt"
 	"net/http"
 	"slices"
@@ -53,16 +52,7 @@ func sized(bytes int64) string {
 }
 
 func takesFiles(a cloud.Act) bool {
-	return replies(a) || a.What == cloud.ActTell || a.What == cloud.ActRequest
-}
-
-func (p page) Raises() *form {
-	if p.Account == nil || !p.access.May(engine.RightAsk) || !p.applied.TakesRequests() {
-		return nil
-	}
-	f := p.form(cloud.Act{What: cloud.ActRequest})
-	f.Seed = rand.Text()
-	return &f
+	return replies(a) || a.What == cloud.ActTell
 }
 
 func (p page) attach(a cloud.Act) *attach {

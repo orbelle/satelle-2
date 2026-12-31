@@ -195,14 +195,16 @@ func TestTheNewDataComesByItselfAndLeavesWhatThePersonDid(t *testing.T) {
 		d.unmakes()
 		d.open(home)
 		d.is("after a reload", over+" && document.querySelector('h1').textContent === 'Your requests'")
-		d.Run("window.wish = document.querySelector('textarea[name=text]'); wish.focus(); wish.value = 'A shorter o', true", nil)
+		d.Run("window.way = document.querySelector('main p a'); way.focus()", nil)
 		d.comes()
 		if got := d.tick(10 * time.Second); got != "changes page" {
 			t.Errorf("the requests come with %q", got)
 		}
-		d.is("once the data has come", "!"+over+" && wish.isConnected && wish.value === 'A shorter o' && document.activeElement === wish")
-		if got := d.tick(10 * time.Minute); got != "" {
-			t.Errorf("once the requests have come the page asks for %q", got)
+		d.is("once the data has come", "!"+over+" && way.isConnected && document.activeElement === way")
+		for minute := range 10 {
+			if got := d.tick(time.Minute); got != "" {
+				t.Errorf("in minute %d after the requests have come the page asks for %q", minute+1, got)
+			}
 		}
 	})
 }
