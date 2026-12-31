@@ -131,6 +131,15 @@ func agySaid(line []byte) string {
 
 const agyLog = "agy.log"
 
+func init() {
+	hooked["agy"] = &hooks{
+		file:   ".agents/hooks.json",
+		key:    "satelle-owns",
+		owns:   hook{event: beforeCommand, matcher: "run_command", handler: claudeCalls("satelle " + ChangesCommand)},
+		change: claudeHooks,
+	}
+}
+
 var agy = adapter{
 	stores: stores{
 		folder: ".gemini/antigravity-cli",

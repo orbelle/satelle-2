@@ -25,13 +25,14 @@ see [A pool of machines](#a-pool-of-machines).
 ## Running settings
 
 `satelle setting` changes these while the factory runs, with no apply, no restart and no story. `machines.toml` holds
-`max_stories` and `machine_type` too, and changes them by an apply. The page Machines shows these two for each machine,
-with what the file says where that differs, and changes none. What was set is kept in the ledger, which is in the database of the factory and which every machine has a copy of.
+`max_stories`, `machine_type` and `heavy_gates` too, and changes them by an apply. The page Machines shows the first two for
+each machine, with what the file says where that differs, and changes none. What was set is kept in the ledger, which is in the database of the factory and which every machine has a copy of.
 
 | Key | What it says | Without it |
 |---|---|---|
 | `max_stories` | How many stories a machine takes at once: a whole number of at least 1, or `-1`, which leaves it to the load of the machine. For one machine also `0`: it takes nothing new but the tasks that a schedule with `on = "machine"` makes for it, see below. It is never more than the number in `machines.toml`, nor than `parallel.limit` where that is set. An item that only waits for a person or for an answer from outside takes no place, nor does the work of a step or gate with `no_place`. A free place goes first to a story in the order of `satelle order`, then to an urgent one, then to a task that carries items, then to an item that has left the step at which it waits, then to a new one, and within each to the one that holds the most others back, when `depends.passes` is set. See "Which item is next" and "How many items a machine takes". | the number in `machines.toml`, then what the machine said when it joined, and else `-1` |
 | `machine_type` | By which limits the load of a machine is judged: `server` for a machine that only processes stories, or `balanced` for one that is used for other things too. `dedicated`, the earlier name of `server`, is still read as it. See "How many items a machine takes". | what `machines.toml` says, then what the machine said when it joined, and else `balanced` |
+| `heavy_gates` | How many gates with `heavy` a machine runs at once: a whole number of at least 1. It may be above the number in `machines.toml`. See "Heavy gates". | the number in `machines.toml`, and else no limit |
 | `parallel.limit` | The hard limit of the factory: how many items it works on at once at most, over all its machines, at least 1. See "How many stories a factory runs". | none: with the table `parallel` the places of the machines make the number, and without it each machine goes by its own |
 | `machine_tags` | The tags of one machine: one or more with commas between them, each one word without white space or a comma, such as `machine:container,size:small`. They tell kinds of machine apart, see below. | what the machine said when it joined, and else none |
 
@@ -49,7 +50,7 @@ container" in RUN.md.
   - Releases up to 2.3.397 do not know them. The first one that does is the first whose `satelle query --parts` lists
     `tags` in the part `machines`. A prime of an earlier release records no tags with a run, so update every machine that
     can lead first.
-- Each but `machine_tags` can be set for the factory. `max_stories` and `machine_type` can be set for one machine
+- Each but `machine_tags` can be set for the factory. `max_stories`, `machine_type` and `heavy_gates` can be set for one machine
   too, by its short or its full name, and that goes before. So the order is: the machine, the factory, and then the last column.
 - A change holds on every machine within a minute. Work that runs is not stopped by it: a machine that has more than it
   may take gets nothing new until it has less.
@@ -71,7 +72,7 @@ container" in RUN.md.
     machine work. Set it only when every machine runs a later release that knows it.
 - A person with the right `answer` changes one, and so does the orchestrator with `satelle setting`: up and down, for the
   factory and for one machine. The agent of a step, a script and an AI client do not.
-- A value of `max_stories` or `machine_type`, for all machines or for one, holds until it is taken back or until the next
+- A value of `max_stories`, `machine_type` or `heavy_gates`, for all machines or for one, holds until it is taken back or until the next
   apply that changes `machines.toml` in any way. An apply that leaves the file as it was ends none. When the commit applied
   before cannot be read, the values end too. `parallel.limit` holds until it is changed or taken back.
 - A change needs a reason. A value that cannot be is refused, for the orchestrator as for a person.
@@ -414,6 +415,9 @@ satelle setting machine_type=server --machine nut "It only does stories"
 
 #### Several factories on one machine
 
+This is about the service of a person's machine. The factories of
+[one container](RUN.md#several-factories-in-one-container) are kept apart, and share no places.
+
 The service works for every factory that is given to it, and they share the places of the machine. All together never
 begin more than that number, and no factory gets more than its own `max_stories` and
 `machine_type` allow. All of them go by the same measurement.
@@ -459,8 +463,8 @@ up = "3m"
   than the number in force, so a machine under pressure keeps no factory waiting without end. It gets one such place, and
   several factories get theirs in the order above. No more places are held than before. A factory that gave up its last
   place gets a turn like any other that holds none. A turn that is not used for 30 seconds goes to the next factory.
-- Work that its own `max_stories`, roles, groups or `parallel` keep from this machine gets a factory no turn. With one
-  factory on the machine there are none, nor before each factory has said what still runs.
+- Work that its own `max_stories`, roles, groups, `heavy_gates` or `parallel` keep from this machine gets a factory no
+  turn. With one factory on the machine there are none, nor before each factory has said what still runs.
 - Work that runs is not stopped for another factory, nor when the number falls. The item that gave up its place goes on
   later from where it was, with the result of its ended run. Its wait is no attempt, and counts against no limit of its
   step, sessions or gates. After the service started, nothing new begins until each factory has said what still runs, for
@@ -658,6 +662,8 @@ The machines of the factory with their settings: what holds for all, and a table
 | `machines.NAME.max_stories` | The same for this machine, in place of the one for all. |
 | `machine_type` | What a machine is for: `server`, when it only processes stories, or `balanced`. `off` and an empty text mean `balanced`. `dedicated` is still read as `server`, and `satelle check` names each key that says it. Write `server` only once every machine and the server of Satelle run a release that knows it: an earlier one refuses the file. It says by which limits the load is judged, see "How many items a machine takes". It is for each machine without one of its own. Without it, what the machine said when it joined counts, and else `balanced`. The running setting `machine_type` goes before it. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `machines.NAME.machine_type` | The same for this machine, in place of the one for all. |
+| `heavy_gates` | How many gates with `heavy` a machine runs at once: a whole number of at least 1. It is for each machine without one of its own. Without it nothing limits them. The running setting `heavy_gates` goes before it, and may be above it. See "Heavy gates", also for the releases that refuse a file with this key. |
+| `machines.NAME.heavy_gates` | The same for this machine, in place of the one for all. |
 | `run_memory` | The most memory that one run may take: a whole number above 0 with `M`, `G` or `T`, as in `"8G"`. It is for each machine without one of its own. Without it there is no limit from the factory. See "How much memory a run takes". A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `machines.NAME.run_memory` | The same for this machine, in place of the one for all. |
 | `machines.NAME.alias` | The short name of the machine: one word without `@`. A name that is given twice is refused. Without it the machine is called `m` and its number, as in `m53`. See "What a machine is called". |
@@ -679,10 +685,10 @@ can_run = ["tester"]
 machine_type = "server"
 ```
 
-- An apply that changes this file ends the values of `max_stories` and `machine_type` that were set with
+- An apply that changes this file ends the values of `max_stories`, `machine_type` and `heavy_gates` that were set with
   `satelle setting`, see "Running settings".
 - NAME is the full name of the machine, in quotes when it holds a dot.
-- `max_stories`, `machine_type` and `run_memory` for all machines stand above the first table.
+- `max_stories`, `machine_type`, `heavy_gates` and `run_memory` for all machines stand above the first table.
 - A machine that the file does not name has no alias, and is called `m` and its number, as in `m53`. It can run what it said at its start or else every role, and has `max_stories` and `machine_type` for all. Where the file has none for all, what the machine said when it joined counts.
 - The file does not go together with the table `machines` of `satelle.toml`. `satelle check` and `satelle apply` refuse the
   two: keep the file, and take the table out.
@@ -691,8 +697,9 @@ machine_type = "server"
 
 ## owns.toml
 
-Which repository owns which command. An agent on `claude` is refused a command that another repository owns, before it
-runs. The file may be left out, and then nothing is refused. Each table `[[owns]]` is an entry:
+Which repository owns which command. An agent that is asked before a command is refused one that another repository owns.
+Which agents are asked, on `claude`, `grok`, `agy` and `pi`, is in
+[Keep a session from what another repository owns](RUN.md#keep-a-session-from-what-another-repository-owns). The file may be left out, and then nothing is refused. Each table `[[owns]]` is an entry:
 
 | Key | What it says |
 |---|---|
@@ -720,7 +727,8 @@ steps = { release = ["print"] }
 - **Which agent may run them.** Only the agent of a step whose item is of a repository of the entry, at one of its `steps`.
   A session that a person opened may not, where it has the hook, unless a person opened an exception: see
   [Keep a session from what another repository owns](RUN.md#keep-a-session-from-what-another-repository-owns). The agent
-  of a step needs nothing installed.
+  of a step on `claude` needs nothing installed. One on `grok` or `agy` is asked only where the hook is in the checkout of
+  its repository, and is held by the rules that Satelle passes at its start.
 - **Which entry decides.** The longest command of the file whose words begin the call. In the example `press show` runs, and
   every other call of `press` is refused. A command that no entry names runs.
 - **List a program whole**, with the commands of it that read. With only `press print` listed, `press --fast print` is
@@ -869,10 +877,11 @@ three calls:
   on this page is ignored.
 
 **When a machine is started.** An item waits for a machine when each one that may do its work is full, or when none that takes
-new work has a role for it. Satelle then starts one for a role that has its workflow, up to the most of that role. A machine
-that is on its way counts for one such item, and so does one that is there without work. Work that waits for something else,
-such as a person, another story, an agent at its limit or `parallel.limit`, starts none. A role with less than its fewest
-gets one too.
+new work has a role for it. One that has a role for it but says that it cannot work yet, for example until it has fetched the
+applied commit, counts as one that has it, for at most `pool.idle`. Satelle then starts one for a role that has its workflow,
+up to the most of that role. A machine that is on its way counts for one such item, and so does one that is there without
+work. Work that waits for something else, such as a person, another story, an agent at its limit or `parallel.limit`, starts
+none. A role with less than its fewest gets one too.
 
 **When a machine is stopped.** One that had no work for `pool.idle` is given nothing new and then stopped, while its role has
 more than its fewest. One that has not joined within `pool.idle` is stopped too, and another is started when work still waits.
@@ -936,7 +945,7 @@ A file with `name` describes one workflow. Gates, principles, queues, groups and
 | `steps.NAME.trials` | The script of this step may raise trials of the commit of its own item and let them in where stories wait. This is the most trials that scripts raise of one commit in all, at least 1: those that ended count, those of a person do not. Without it such a script is refused. Only for a step with `command` and `prime = true`, and only with the table `trial` in `satelle.toml`. See "A trial that a script raises". A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `steps.NAME.needs` | Gates that must have passed before the work starts. |
 | `steps.NAME.gates` | Gates on the work, in order. Those in an inner list run together. |
-| `steps.NAME.before_push` | Gates that are judged on the machine that did the work, in order, before its commit is pushed. See "Gates before the push". Only for a step with `agent` or `command`, and only gates with `command` and without `room` and `apart`. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
+| `steps.NAME.before_push` | Gates that are judged on the machine that did the work, in order, before its commit is pushed. See "Gates before the push". Only for a step with `agent` or `command`, and only gates with `command` and without `room`, `apart` and `heavy`. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `steps.NAME.queue` | The queue the item then waits in. |
 | `steps.NAME.pass` | The step that follows. |
 | `steps.NAME.fail` | The step to go to when the work or a gate fails. Without it the item stays until it changes. |
@@ -1007,6 +1016,7 @@ A gate is one of `command`, `review` with `agents`, `person`, or `ask` with `ans
 | `gates.NAME.agent_wait` | The same for each agent of the gate by itself: how long it may be waited for in all, in one stay at the step, while it is at its limit. After that it could not judge, which is no failure. The gate of a route counts anew for each move that is asked for. Where the step has `agent_wait` too, the one that ends first counts. Only for a gate with `agents`. |
 | `gates.NAME.secrets` | The secrets its scripts are given. |
 | `gates.NAME.apart` | With `true`, the gate is marked to run apart: it goes to a machine that runs no other marked gate of the same step and item, while one that may take it has a free place. For a gate with `review`, a machine where the agent itself works goes before that. `false` is the same as leaving it out. Not for a gate with `person` or `no_place`, nor for the one that `look.gate` names. Without effect at a gate with `ask`, which needs no place. See "Gates that run apart". A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
+| `gates.NAME.heavy` | With `true`, the gate counts as heavy: a machine starts no more of them at once than its `heavy_gates`. `false` is the same as leaving it out. Only for a gate with `command`, and not for one in `before_push`. See "Heavy gates", also for the releases that refuse a file with this key. |
 | `gates.NAME.no_place` | With `true`, the command or each reader of this gate needs no place, and starts also on a machine that is full. What still holds it back, what runs one at a time and the limit of free memory are as for `steps.NAME.no_place`. The script of the command may run for `gates.NAME.limit`, or for 2 minutes without one, and what ends the work before its script starts and after it has ended is as for `steps.NAME.no_place`. A reader keeps its own limit. Only for a gate with `command` or `review`, and not together with `apart`. Without effect in `before_push`, where the gate is part of the work of its step. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `gates.NAME.carry` | A pass stands for a later revision that makes the same change. |
 | `gates.NAME.carry_paths` | With `true`, a yes stands for a later revision of the same item in which the files that `when.paths` matches are changed in the same way, whatever else has changed. Only for a gate with `person` and `when.paths`. See "When a yes stands for a later revision". A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
@@ -1633,6 +1643,48 @@ apart = true
 - All of them judge the same revision, and the step goes on only when all have passed. When a machine goes away, only the
   gates that ran on it start anew.
 - Each agent of a marked gate with `review` counts as a gate of its own.
+
+#### Heavy gates
+
+Some gates slow each other down so much on one machine that they are done sooner one after another. `heavy = true` marks
+such a gate, and `heavy_gates` says how many marked gates a machine runs at once:
+
+```toml
+[gates.whole]
+command = "whole"
+heavy = true
+```
+
+```toml
+heavy_gates = 1
+
+[machines.nut]
+heavy_gates = 2
+```
+
+- The factory chooses which gates are marked, and the numbers. Without a number marked gates start as others do.
+- All marked gates that run on the machine count, whichever items, steps and gates they are. One that is ended counts until
+  its script is gone. Those of another factory on the same machine do not count.
+- The number of a machine comes from the first of these that is there:
+  1. The running setting `heavy_gates` of the machine, and then the one for all. It may be above the number of the file.
+  2. `machines.NAME.heavy_gates` in `machines.toml`, and then `heavy_gates` for all there.
+- When a machine has reached its number, the gate starts on another one that may take it, has a free place and is below its
+  own number. When there is none, it waits, and starts when a marked gate has ended on a machine that may take it. Among
+  several that wait the usual order holds, see "Which item is next".
+- The wait holds no place. The steps and the gates without the mark start there meanwhile, also those of the same item, and
+  with `parallel` the item gives its place up at once and does not count for `parallel.waiting`.
+- The wait does not count for `gates.NAME.limit`, which counts from the start of the gate. It does count for
+  `steps.NAME.limit`, as the wait for a place does.
+- A changed number holds within a minute. A lower one ends no gate that runs: the next one starts once fewer run than it
+  says.
+- `satelle status` says of the gate that it waits for its turn, and for each such machine its number and the items, as in
+  `it waits for its turn: 1 of 1 heavy gates run there, of sto_1`. It says `heavy_gates` of each machine that has a number.
+- The other limits stay as they are. `max_stories` says how many items a machine takes, `groups.at_once` how many of them
+  may be at the steps of a group, with all gates of these steps, and `apart` spreads the marked gates of one step of one
+  item over machines. A gate may have both `apart` and `heavy`.
+- Releases up to 2.3.445 do not know `heavy` and `heavy_gates`, and refuse a file that holds them. The first one that does is
+  the first whose `satelle setting` lists `heavy_gates`. Set them only when every machine and the server run it. A prime of
+  an earlier release does not keep to the number, and an apply by one does not end a value that was set.
 
 #### From labels to can_run
 
@@ -2656,7 +2708,11 @@ has not begun, and goes on in the applied workflow.
 A script runs in the worktree of the item, at the revision it is for. An item with no repository has a folder of
 files, in `.satelle/runtime/work/ITEM` of the prime. The git remote of the factory keeps these files until the item has
 ended, and the next prime gets the same ones. Without such a remote they are on that machine alone. Empty folders are not
-kept. These variables are set, and those that do not apply are empty or missing:
+kept. The folder is removed once the item has ended. Its files stay in `.satelle/runtime/files/ITEM.git`, and are back in
+the folder when the item goes on. A folder that holds something else than the revision at which the item ended stays, and
+`satelle serve` says so once.
+
+These variables are set, and those that do not apply are empty or missing:
 
 | Variable | What it holds |
 |---|---|
@@ -2767,7 +2823,14 @@ holds a secret are closed to others, although all run as the same user:
 An agent that can reach something else that starts programs for it, such as docker, is not held by this. Neither are files:
 what the user has on the disk, as a sign-in at a provider, an agent can read as far as its own rules let it.
 
-The commands an agent runs also find `SATELLE_SESSION`, the session they are in.
+Between the factories of [one container](RUN.md#several-factories-in-one-container) more is closed: no agent and no script of one
+reads the files or the processes of another.
+
+The commands an agent runs also find `SATELLE_SESSION`, the session they are in. Where the applied files have an
+[owns.toml](#ownstoml) and the agent may run commands, there is also `SATELLE_RUNS_FOR`, with the repository, the workflow and the
+step on a line each. An installed hook reads it, so that it lets the step run what `owns.toml` gives it. It was not tried
+whether `agy` passes it on to a hook. If it does not, the hook refuses the step those commands too.
+
 In a [machine check](RUN.md#check-a-machine) the command that Satelle brings finds `SATELLE_RAN`: the pipe by which Satelle
 sees that it started. No script of a factory gets it.
 

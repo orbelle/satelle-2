@@ -230,7 +230,23 @@ func (it *Item) needsNoPlace(due []Action) bool {
 	return slices.ContainsFunc(due, func(a Action) bool { return a.NoPlace })
 }
 
-func (a Applied) Flow(state State, now time.Time) (f Flow) {
+func (a Applied) Flow(state State, now time.Time) Flow {
+	return a.FlowWithout(state, now, func(Action) bool { return false })
+}
+
+func OnlyWaits(due []Action, waits func(Action) bool) (only bool) {
+	for _, a := range due {
+		if a.advances() {
+			if !waits(a) {
+				return false
+			}
+			only = true
+		}
+	}
+	return only
+}
+
+func (a Applied) FlowWithout(state State, now time.Time, waits func(Action) bool) (f Flow) {
 	d := deciding(a, state, now)
 	for _, id := range state.Live {
 		it := state.Items[id]
@@ -241,7 +257,7 @@ func (a Applied) Flow(state State, now time.Time) (f Flow) {
 		case !v.left():
 		default:
 			due := d.item(it)
-			if it.needsNoPlace(due) {
+			if it.needsNoPlace(due) || OnlyWaits(due, waits) {
 				continue
 			}
 			if len(it.Waiting) == 0 && slices.ContainsFunc(due, Action.advances) {

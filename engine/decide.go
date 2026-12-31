@@ -53,6 +53,7 @@ type Action struct {
 	Prime       bool       `json:",omitempty"`
 	NoPlace     bool       `json:",omitempty"`
 	Apart       bool       `json:",omitempty"`
+	Heavy       bool       `json:",omitempty"`
 	Model       string     `json:",omitempty"`
 	Effort      string     `json:",omitempty"`
 	For         string     `json:",omitempty"`
@@ -705,7 +706,7 @@ func (v view) stand(name string, yes Yes) Action {
 
 func (v view) ask(name string, part int, g Gate) Action {
 	a := v.base(KindCommand, "gate "+name+" has no result that stands for this revision")
-	a.Gate, a.Part, a.Secrets, a.Apart, a.NoPlace = name, part, g.Secrets, g.Apart, g.NoPlace
+	a.Gate, a.Part, a.Secrets, a.Apart, a.Heavy, a.NoPlace = name, part, g.Secrets, g.Apart, g.Heavy, g.NoPlace
 	switch {
 	case g.Review != "":
 		a.Kind = KindCold

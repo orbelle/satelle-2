@@ -367,7 +367,13 @@ func (f *Factory) shift(ctx context.Context, program, version string, tell func(
 					p.passes(f.Root, place)
 				}
 			}
-			if err := f.meets(a.Item, why, len(full) != 0, f.lackPlace(ctx, a, full)...); err != nil {
+			var err error
+			if f.turnOf(a) != "" {
+				err = f.leavesForTurn(a, why)
+			} else {
+				err = f.meets(a.Item, why, len(full) != 0, f.lackPlace(ctx, a, full)...)
+			}
+			if err != nil {
 				tell(err.Error())
 			}
 			return who, full

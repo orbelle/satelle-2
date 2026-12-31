@@ -211,7 +211,10 @@ var usage = `satelle COMMAND
   worker --start                    start as a worker of a factory with nobody present: bring the factory, its
                                     repositories and its tools, join, and serve; the image runs this, and
                                     RUN.md names the variables that it reads; it needs a key in
-                                    SATELLE_AGENT_SIGNIN_KEY
+                                    SATELLE_AGENT_SIGNIN_KEY; variables with FACTORY_1_, FACTORY_2_ and so on before
+                                    their names start it for several factories, which are kept apart, and satelle
+                                    status then says for each whether it is well
+  worker --in N COMMAND...          where such a worker runs: do that satelle command in the factory with the number N
   join [URL] [--as lead|work|own|watch] [--no-service]
                                     register this factory at the server, which then keeps its ledger, and set up the
                                     service that works for it; --no-service only registers it. --as says what this
@@ -258,8 +261,9 @@ var usage = `satelle COMMAND
   update                            put the newest release in the place of this program, and keep the one before
                                     beside it; a serve that runs goes on as the new one, and so does what it runs;
                                     an open screen goes on as the new one too
-  version [--takes]                 the version and the commit of this program; --takes says which work of a
-                                    running serve it can take over
+  version [--takes] [--state]       the version and the commit of this program; --takes says which work of a
+                                    running serve it can take over; --state says which form of the kept state it
+                                    can use
 
 satelle COMMAND --help prints the help of each command, or of all that begin with that word, and does nothing else.
 ` + jsonUsage(takeJSON) + forMessage
@@ -412,6 +416,13 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	if !ok || len(args) < do.least || do.most >= 0 && len(args) > do.most {
 		return errUsage
 	}
+	if name == "status" {
+		if s, err := host.GivenFactories(c.environment); err != nil {
+			return err
+		} else if s != nil {
+			return c.severalStatus(s)
+		}
+	}
 	if s, is := host.StillStarting(); is && name == "status" {
 		return c.starting(s)
 	}
@@ -495,7 +506,7 @@ func heard(ctx context.Context, name string, args []string) (done func()) {
 func resolved(name string, args []string) (string, []string) {
 	does := strings.Join(args, " ")
 	switch {
-	case does == installAutomode && slices.Contains(host.Automodes(), name), (does == installBrief || does == installOwns) && slices.Contains(host.Briefed(), name):
+	case does == installAutomode && slices.Contains(host.Automodes(), name), does == installBrief && slices.Contains(host.Briefed(), name), does == installOwns && slices.Contains(host.Asking(), name):
 		return does, []string{name}
 	case slices.Contains(groups, name) && len(args) != 0:
 		return name + " " + args[0], args[1:]
@@ -557,6 +568,9 @@ func (c call) version() error {
 		return err
 	case slices.Equal(c.args, []string{host.Takes}):
 		_, err := fmt.Fprintln(c.out, host.Before, host.Form)
+		return err
+	case slices.Equal(c.args, []string{"--state"}):
+		_, err := fmt.Fprintln(c.out, form())
 		return err
 	}
 	return errUsage

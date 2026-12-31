@@ -888,21 +888,31 @@ func TestTheTimeOfAPlaceIsThatOfTheLastOfItsRuns(t *testing.T) {
 
 func TestAFactoryThatMayNotBeginGetsNoTurn(t *testing.T) {
 	step := engine.Action{Item: "sto_1", Step: "first", Kind: engine.KindCommand, Command: "small"}
-	for name, stops := range map[string]func(w *trial){
-		"nothing stops it": func(*trial) {},
-		"max_stories":      func(w *trial) { w.sets(hostname(), "max_stories=0") },
-		"a role": func(w *trial) {
+	for name, stops := range map[string]func(w *trial, a *engine.Action){
+		"nothing stops it": func(*trial, *engine.Action) {},
+		"max_stories":      func(w *trial, _ *engine.Action) { w.sets(hostname(), "max_stories=0") },
+		"a role": func(w *trial, _ *engine.Action) {
 			w.put(map[string]string{"workflows/rules.toml": roleList + "[[workflows.rule]]\nworkflow = \"small\"\n",
 				machinesFile: fmt.Sprintf("max_stories = 3\n[machines.%q]\ncan_run = [\"orchestrator\"]\n", hostname())})
 		},
-		"a group": func(w *trial) {
+		"a group": func(w *trial, _ *engine.Action) {
 			write(w.t, filepath.Join(w.Root, folder, "workflows", "rules.toml"), "[[groups]]\nname = \"heavy\"\nsteps = [\"first\"]\nat_once = 1\n[[workflows.rule]]\nworkflow = \"small\"\n")
 			git(w.t, w.Root, "commit", "--quiet", "-am", "Limit a group")
 			w.apply()
 			must(w.t, w.Book.Create("sto_2", engine.Created{Title: "two", Repository: "child"}, ann))
 			w.begin("sto_2", worker)
 		},
-		"the pace of the factory": func(w *trial) {
+		"the number of its heavy gates": func(w *trial, a *engine.Action) {
+			w.put(withHeavy(`"whole"`, ""))
+			w.begin(a.Item, "")
+			must(w.t, w.Book.Revise(a.Item, engine.Revision{ID: "r1"}, ann))
+			w.sentStories("sto_2")
+			w.beginGate("sto_2", "whole", worker)
+			w.sets("", "heavy_gates=1")
+			*a = w.gate(a.Item, "whole")
+			w.pool().passes(w.Root, a.Item)
+		},
+		"the pace of the factory": func(w *trial, _ *engine.Action) {
 			must(w.t, w.Book.Create("sto_2", engine.Created{Title: "two", Repository: "child"}, ann))
 			w.begin("sto_2", "host 9")
 			w.parallel("[machine]\n", "[machine]\n[parallel]\nlimit = 1\n")
@@ -933,8 +943,9 @@ func TestAFactoryThatMayNotBeginGetsNoTurn(t *testing.T) {
 			if who, full := sh.loop.Take(step); who != "" || len(full) == 0 {
 				t.Fatalf("the item goes to %q, and %v are full", who, full)
 			}
-			stops(w)
-			who, _ := sh.loop.Take(step)
+			a := step
+			stops(w, &a)
+			who, _ := sh.loop.Take(a)
 			o, _ := w.waits.Load("sto_1")
 			free := name == "nothing stops it"
 			if named := slices.Contains(o.(obstacle).at, w.me()); who != "" || named != free {
