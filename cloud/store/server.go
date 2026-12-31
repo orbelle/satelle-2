@@ -228,6 +228,10 @@ func (s *Server) Decide(ctx context.Context, word string, account int64, yes boo
 
 func (s *Server) Redeem(ctx context.Context, code, replaces string) (token, principal string, err error) {
 	token = Secret()
+	joined, err := s.hasJoined(ctx, replaces)
+	if err != nil {
+		return "", "", err
+	}
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		var account *int64
 		var refused bool
@@ -246,7 +250,7 @@ func (s *Server) Redeem(ctx context.Context, code, replaces string) (token, prin
 		if _, err := tx.Exec(ctx, "DELETE FROM cloud.devices WHERE code = $1", hash(code)); err != nil {
 			return err
 		}
-		if err := s.credit(ctx, tx, token, replaces, signing{account: *account, machine: machine, signed: signed}); err != nil {
+		if err := s.credit(ctx, tx, token, replaces, signing{account: *account, machine: machine, signed: signed, joined: joined}); err != nil {
 			return err
 		}
 		return tx.QueryRow(ctx, "SELECT "+called+" FROM cloud.accounts a WHERE id = $1", *account).Scan(&principal)
@@ -260,6 +264,12 @@ type signing struct {
 	signed  string
 	factory string
 	key     *int64
+	joined  bool
+}
+
+func (s *Server) hasJoined(ctx context.Context, token string) (joined bool, err error) {
+	err = s.pool.QueryRow(ctx, "SELECT EXISTS (SELECT FROM cloud.hosts h JOIN cloud.credentials c ON c.id = h.host WHERE c.hash = $1)", hash(token)).Scan(&joined)
+	return joined, err
 }
 
 const makes = "(SELECT lower(btrim(a.email)) = lower(btrim($8)) FROM cloud.accounts a WHERE a.id = $2)"
@@ -273,6 +283,9 @@ func (s *Server) credit(ctx context.Context, tx pgx.Tx, token, replaces string, 
 		return err
 	}
 	if same.RowsAffected() != 0 {
+		if !g.joined {
+			return nil
+		}
 		held, err := joinedBy(ctx, tx, "c.hash = $1", hash(token))
 		return cmp.Or(err, raisesMachines(ctx, tx, held))
 	}

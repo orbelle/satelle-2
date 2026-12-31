@@ -501,6 +501,7 @@ func TestALongNameOrManyFactoriesScrollTheListAndMoveNothingElse(t *testing.T) {
 		w.source.factories = append(w.source.factories, pages.Factory{ID: id, Name: id})
 		w.source.events[id] = w.source.events["fac_1"]
 	}
+	w.must(w.source.settled(t.Context()))
 	c, _ := w.chromium(home)
 	base := ""
 	c.Run("location.origin", &base)

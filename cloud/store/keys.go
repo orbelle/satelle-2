@@ -290,7 +290,11 @@ func (s *Server) SignInWithKey(ctx context.Context, said cloud.Statement, replac
 	if err := s.endUnused(ctx); err != nil {
 		return c, err
 	}
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	joined, err := s.hasJoined(ctx, replaces)
+	if err != nil {
+		return c, err
+	}
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		var key, account int64
 		var factory string
 		var public []byte
@@ -311,7 +315,7 @@ func (s *Server) SignInWithKey(ctx context.Context, said cloud.Statement, replac
 		if c.Work {
 			as = cloud.ByDevice
 		}
-		if err := s.credit(ctx, tx, c.Token, replaces, signing{account: account, machine: said.Host, signed: as, factory: factory, key: &key}); err != nil {
+		if err := s.credit(ctx, tx, c.Token, replaces, signing{account: account, machine: said.Host, signed: as, factory: factory, key: &key, joined: joined}); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, "UPDATE cloud.keys SET used = clock_timestamp() WHERE id = $1 AND unconfirmed IS NOT NULL", key); err != nil {
