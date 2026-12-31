@@ -14,6 +14,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unicode"
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
@@ -26,12 +27,100 @@ const (
 	asksFolder     = "asks"
 	offPath        = " is not on the PATH"
 	takesNoPush    = " takes no push: "
+	ofScripts      = "script "
+	ofCheck        = "check "
+	ofShown        = "shown check "
 	noCheck        = "its satelle does not know the machine check: run satelle update on it"
 )
 
-func scriptOf(name string) string { return "script " + name }
+func scriptOf(name string) string { return ofScripts + name }
+
+type NamedCheck struct {
+	Script       string
+	Steps        map[string][]string
+	Gates        []string
+	Repositories []string
+}
+
+func (n NamedCheck) need(name string) string {
+	if len(n.Steps)+len(n.Gates) == 0 {
+		return ofShown + name
+	}
+	return ofCheck + name
+}
+
+func checkIn(need string) (name string, is bool) {
+	if name, is = strings.CutPrefix(need, ofCheck); is {
+		return name, true
+	}
+	return strings.CutPrefix(need, ofShown)
+}
+
+func (n NamedCheck) fault(name string) error {
+	if name != strings.TrimSpace(name) || name == "" || strings.ContainsFunc(name, unicode.IsControl) {
+		return errors.New(" has a name that is blank, begins or ends with white space, or holds a control character")
+	}
+	for _, own := range []string{cloud.OfAgent, ofTool, repositoryOf(""), cloud.OfRemote, ofScripts} {
+		if strings.HasPrefix(name, own) {
+			return fmt.Errorf(" has a name that begins with %q, as a part of satelle's own does", own)
+		}
+	}
+	lists := map[string][]string{"gates": n.Gates, "repositories": n.Repositories}
+	for flow, steps := range n.Steps {
+		lists["steps."+flow] = append([]string{}, steps...)
+	}
+	for _, key := range slices.Sorted(maps.Keys(lists)) {
+		switch list := lists[key]; {
+		case list != nil && len(list) == 0:
+			return fmt.Errorf(".%s is empty", key)
+		case slices.Contains(list, ""):
+			return fmt.Errorf(".%s holds an empty name", key)
+		}
+	}
+	switch {
+	case n.Script == "":
+		return errors.New(".script is missing")
+	case n.Steps != nil && len(n.Steps) == 0:
+		return errors.New(".steps is empty")
+	case len(n.Repositories) != 0 && len(n.Steps)+len(n.Gates) == 0:
+		return errors.New(".repositories limits the steps and gates that need the check, and it names none")
+	}
+	return nil
+}
+
+func (f *Factory) checksFor(c Config, a engine.Action) (needs []string) {
+	if len(c.Checks) == 0 {
+		return nil
+	}
+	where, err := f.target(a.Item)
+	if err != nil {
+		return nil
+	}
+	gates := []string{a.Gate}
+	if a.Gate == "" {
+		gates = f.gatesBeforePush(a)
+	}
+	for _, name := range slices.Sorted(maps.Keys(c.Checks)) {
+		n := c.Checks[name]
+		if len(n.Repositories) != 0 && !slices.Contains(n.Repositories, where) {
+			continue
+		}
+		if a.Gate == "" && slices.Contains(n.Steps[a.Workflow], a.Step) || slices.ContainsFunc(n.Gates, func(gate string) bool { return slices.Contains(gates, gate) }) {
+			needs = append(needs, n.need(name))
+		}
+	}
+	return needs
+}
+
+func (f *Factory) equipmentFor(ctx context.Context, c Config, a engine.Action) []string {
+	return append(f.toolsFor(ctx, c, a), f.checksFor(c, a)...)
+}
 
 func (m Machine) checkTime() time.Duration { return cmp.Or(time.Duration(m.CheckTime), trying) }
+
+type saysWell string
+
+func (s saysWell) Error() string { return string(s) }
 
 type noRemote string
 
@@ -75,7 +164,10 @@ func (a *able) check(source string, now time.Time) *cloud.Check {
 		if ok && found.none {
 			continue
 		}
-		p := cloud.Part{Name: need, Passed: ok, Due: !ok || !now.Before(found.until), At: found.at}
+		p := cloud.Part{Name: need, Passed: ok, Due: !ok || !now.Before(found.until), Why: found.said, At: found.at}
+		if name, is := checkIn(need); is {
+			p.Name, p.Narrow = name, true
+		}
 		if ok && found.fault != "" {
 			p.Passed, p.Narrow, p.Why = false, a.narrow(need, found.fault), found.fault+a.instead(need)
 			failed = failed || !p.Narrow
@@ -104,7 +196,7 @@ func (a *able) check(source string, now time.Time) *cloud.Check {
 }
 
 func (a *able) narrow(need, fault string) bool {
-	if strings.HasPrefix(need, cloud.OfAgent) {
+	if _, named := checkIn(need); named || strings.HasPrefix(need, cloud.OfAgent) {
 		return true
 	}
 	for name, t := range a.tools {
@@ -201,13 +293,13 @@ func (f *Factory) takeAsks(now time.Time) {
 	}
 }
 
-func (f *Factory) runsScript(ctx context.Context, dir string, base, env []string, command string, args ...string) (engine.Report, error) {
+func (f *Factory) runsScript(ctx context.Context, dir string, base, env []string, whole bool, command string, args ...string) (engine.Report, error) {
 	file, through, err := f.registered(ofScript, "")
 	if err != nil {
 		return engine.Report{}, err
 	}
 	defer ended(file)
-	return engine.Commands{Args: args, Base: base, Env: env, Through: through, End: syscall.SIGTERM, Hide: veil, Work: func(string) string { return f.Root },
+	return engine.Commands{Args: args, Base: base, Env: env, Through: through, End: syscall.SIGTERM, Hide: veil, Whole: whole, Work: func(string) string { return f.Root },
 		Scripts: func(string) string { return filepath.Join(dir, "scripts") }}.Run(ctx, engine.Action{Command: command}), nil
 }
 
@@ -229,17 +321,22 @@ func (f *Factory) checkScript(ctx context.Context, c Config) error {
 }
 
 func (f *Factory) scriptPasses(ctx context.Context, c Config, script string, base, env []string) error {
+	_, err := f.scriptSays(ctx, c, script, base, env)
+	return err
+}
+
+func (f *Factory) scriptSays(ctx context.Context, c Config, script string, base, env []string) (string, error) {
 	said := inTime(ctx, c.Machine.checkTime(), script, func(ctx context.Context) (engine.Report, error) {
 		dir, err := f.substrate(ctx, c.source)
 		if err != nil {
 			return engine.Report{}, err
 		}
-		return f.runsScript(ctx, dir, base, env, script)
+		return f.runsScript(ctx, dir, base, env, true, script)
 	})
 	if said.Verdict == engine.Passed {
-		return nil
+		return said.Reason, nil
 	}
-	return errors.New(cmp.Or(said.Reason, "it did not pass, and printed nothing"))
+	return "", errors.New(cmp.Or(said.Reason, "it did not pass, and printed nothing"))
 }
 
 type learning struct {
@@ -385,6 +482,16 @@ func (f *Factory) lookAtParts(ctx context.Context, l *learning, tools map[string
 	}
 	if c.Machine.Check != "" {
 		look(scriptOf(c.Machine.Check), accessGood, secretBad, func() error { return f.checkScript(ctx, c) })
+	}
+	for _, name := range slices.Sorted(maps.Keys(c.Checks)) {
+		n := c.Checks[name]
+		look(n.need(name), accessGood, secretBad, func() error {
+			said, err := f.scriptSays(ctx, c, n.Script, f.environ(c), nil)
+			if err != nil {
+				return err
+			}
+			return saysWell(said)
+		})
 	}
 }
 

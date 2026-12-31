@@ -67,8 +67,9 @@ disk is found, the folders are in memory and take from that of the machine: `sat
 Every machine that takes work needs all of this, but for the agents, which only some machines need. It is checked on each
 machine in the same way, whoever started it, before it gets its first step or gate and again while it works: see
 [Check a machine](RUN.md#check-a-machine). A machine that lacks a part of its check gets no step and no gate at all, also
-none that could do without it, until a later check passes. Only the agents and their programs are different: one that fails
-or is missing keeps away the steps and gates of that agent, where its `fallback` does not answer either, and nothing else.
+none that could do without it, until a later check passes. Two kinds of parts are different. An agent that fails, or whose
+program is missing, keeps away the steps and gates of that agent, where its `fallback` does not answer either, and nothing
+else. A check that the factory names in `checks` keeps away only the steps and gates that it names.
 A tool that is only for some work is no part of the check: see [What a machine can do without](#what-a-machine-can-do-without).
 
 The agents are a part of the check on a machine without roles, and on one with a role that has a step or gate which calls an
@@ -82,6 +83,7 @@ what counts as such work. All other parts are the same for it.
 | Each agent of [agents.toml](SUBSTRATE.md#agentstoml), where a role of the machine has work of any agent, or the machine has no roles | Its program is installed and signed in, by a person or with the variables of `agents.NAME.sign_in`, reaches the addresses that it calls, and answers a short question. An agent at its usage limit passes. One that fails for any reason keeps only its own work away: where its `agents.NAME.fallback` answers, the fallback does that work, and where it does not, the machine gets none of it. One that cannot run a command of a step passes too, and only steps with `commands` are kept from it there: see [Check a machine](RUN.md#check-a-machine). |
 | Each repository of the factory | It is there, and its git remote takes a push. That is tried with `git push --dry-run`, which changes nothing. A token that only reads is not enough. A repository without a git remote has no push to try, but on a machine that `satelle worker --start` started it fails. |
 | The script of `machine.check` | It exits with 0, where the factory names one. It is the place for what no file of the factory names, such as docker, a browser or a database: see [A check of the factory's own](SUBSTRATE.md#a-check-of-the-factorys-own). |
+| Each check of `checks` in `satelle.toml` | Its script exits with 0. Where it does not, only the steps and gates that the check names are kept away, and nothing when it names none: see [Checks that only some work needs](SUBSTRATE.md#checks-that-only-some-work-needs). |
 
 ### What a machine can do without
 
@@ -134,9 +136,11 @@ What one factory needs beyond this stays in that factory, and is not listed here
   nothing gets no step and no gate that names this secret. That also holds when it gives nothing only as the command of a
   step or gate starts, and until the secret has been read there again. `satelle status` names the machine and the secret.
 - **What the scripts call and no file of the factory names**, such as docker, a browser, a database or an address. Where
-  every machine must have it, the script of `machine.check` looks for it. Where only some have it, the workflow that calls
-  it stands only in a role that these have. Where only some stories need it, a tag of `offers.tag` names it at the story,
+  every machine must have it, the script of `machine.check` looks for it. Where only some steps or
+  gates need it, a check of `checks` names them and looks for it on each machine. A workflow that only some machines are to
+  do stands only in a role that these have. Where only some stories need it, a tag of `offers.tag` names it at the story,
   and a script of `offers.scripts` looks for it on each machine. See
+  [Checks that only some work needs](SUBSTRATE.md#checks-that-only-some-work-needs) and
   [Which machine a step goes to](SUBSTRATE.md#which-machine-a-step-goes-to).
 - **A load that can be read.** Satelle reads it in `/proc`, so on Linux alone. A measure that cannot be read does not
   count, so where none can, no limit holds the machine back. Give such a machine a number with `max_stories`, or it takes

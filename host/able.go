@@ -50,6 +50,7 @@ type finding struct {
 	tool  bool
 	late  time.Time
 	slow  string
+	said  string
 }
 
 func (n finding) lacksSecret(need string) bool {
@@ -93,7 +94,7 @@ func (a *able) offer(load *cloud.Load) offer {
 	}
 	for _, need := range slices.Sorted(maps.Keys(a.found)) {
 		switch found := a.found[need]; {
-		case found.none && !a.many:
+		case strings.HasPrefix(need, ofShown), found.none && !a.many:
 		case found.fault != "":
 			o.Lacks[need] = found.fault
 		default:
@@ -337,7 +338,10 @@ func (a *able) learn(need string, good, bad time.Duration, look func() error) {
 	ended := time.Now()
 	now := finding{at: began, again: ended.Add(good / 2), until: ended.Add(good)}
 	var late slowly
+	var well saysWell
 	switch {
+	case errors.As(err, &well):
+		now.said = veil(string(well))
 	case errors.As(err, &late):
 		now.late, now.slow, now.fault = late.at, veil(late.why), was.fault
 		now.again, now.until = late.at.Add(agentLate), late.at.Add(agentLate)

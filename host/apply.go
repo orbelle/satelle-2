@@ -488,7 +488,32 @@ func missing(set *engine.Set, dir string, c Config, agents map[string]Agent, too
 		}
 		return known
 	}
+	steps := func(at string, of map[string][]string) {
+		for _, flow := range slices.Sorted(maps.Keys(of)) {
+			if !workflow(at, flow) {
+				continue
+			}
+			for _, name := range of[flow] {
+				if _, ok := set.Workflows[flow].Steps[name]; !ok {
+					faults = append(faults, fmt.Sprintf("%s names step %q, and workflow %s does not hold it", at, name, flow))
+				}
+			}
+		}
+	}
 	scripts(configFile+": machine.check", c.Machine.Check)
+	for _, name := range slices.Sorted(maps.Keys(c.Checks)) {
+		at, n := fmt.Sprintf("%s: checks.%q", configFile, name), c.Checks[name]
+		scripts(at, n.Script)
+		steps(at, n.Steps)
+		for _, gate := range n.Gates {
+			if _, ok := set.Gates[gate]; !ok {
+				faults = append(faults, fmt.Sprintf("%s names gate %q, and the factory does not hold it", at, gate))
+			}
+		}
+		for _, where := range n.Repositories {
+			repository(at, where)
+		}
+	}
 	if c.Pool != nil {
 		scripts(configFile+": pool.command", c.Pool.Command)
 		secret(configFile+": pool.secret", c.Pool.Secret)
@@ -501,16 +526,7 @@ func missing(set *engine.Set, dir string, c Config, agents map[string]Agent, too
 		for _, name := range o.Repositories {
 			repository(at, name)
 		}
-		for _, flow := range slices.Sorted(maps.Keys(o.Steps)) {
-			if !workflow(at, flow) {
-				continue
-			}
-			for _, name := range o.Steps[flow] {
-				if _, ok := set.Workflows[flow].Steps[name]; !ok {
-					faults = append(faults, fmt.Sprintf("%s names step %q, and workflow %s does not hold it", at, name, flow))
-				}
-			}
-		}
+		steps(at, o.Steps)
 	}
 	if set.Offers != nil {
 		for _, word := range slices.Sorted(maps.Keys(set.Offers.Scripts)) {

@@ -19,6 +19,7 @@ var paths = []string{
 	"TestAFactoryDoesItsRecurringWorkOnEachMachineAndAPersonHoldsIt",
 	"TestAFactoryInContainersGoesOnWhenTheOneThatLeadsIsLost",
 	"TestAFactoryKeepsAContainerForItsTests",
+	"TestAFactorySeesWhatItsMachineHasAndOnlyTheWorkThatNeedsItWaits",
 	"TestAMachineAloneTakesTheWorkItLeavesToOthersAfterItsTime",
 	"TestAMachineAsksTheServerForWhatAStepOfAStoryNeeds",
 	"TestAMachineTakesANewReleaseWhileAnAgentWorks",

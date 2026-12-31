@@ -878,7 +878,7 @@ that nobody else asks for, and gives way as soon as your programs want it.
 ## Check a machine
 
 A machine gets a step or a gate only while its machine check has passed. An agent that fails is named by the check and does
-not fail it: it keeps only its own work away. The check goes the same way on every machine,
+not fail it: it keeps only its own work away. So does a check that the factory names in `checks`. The check goes the same way on every machine,
 whether it is alone, a person joined it or a script started it, and it has these parts:
 
 - each program of [`tools.toml`](SUBSTRATE.md#toolstoml) without `secrets`, `repositories` and `workflows`, in its version;
@@ -887,7 +887,9 @@ whether it is alone, a person joined it or a script started it, and it has these
   `fallback`, is asked to run one command, see below;
 - each repository of the factory: that it is there, and that its git remote takes a push, tried with `--dry-run`;
 - the script that `machine.check` names, where there is one: see
-  [A check of the factory's own](SUBSTRATE.md#a-check-of-the-factorys-own).
+  [A check of the factory's own](SUBSTRATE.md#a-check-of-the-factorys-own);
+- each check that `checks` in `satelle.toml` names, under its name: see
+  [Checks that only some work needs](SUBSTRATE.md#checks-that-only-some-work-needs).
 
 [What the machine check asks for](MACHINES.md#what-the-machine-check-asks-for) says what each part has to be.
 
@@ -899,17 +901,20 @@ satelle machine check nut
 ```
 
 It takes any name by which `satelle status` calls the machine, needs a `satelle serve` here and there, and waits for the
-result. It prints a line for each part, with `passed`, or `failed` and why. It exits with 0 only when the check passed, also
-when an agent failed.
+result. It prints a line for each part, with `passed`, or `failed` and why. For a check of `checks` it also prints what was
+found when it passed. It exits with 0 only when the check passed, also when an agent or a check of `checks` failed.
 
 - **One part fails, and the machine gets nothing**, also no work that could do without that part. The other machines go on.
-  An agent, and a missing tool that is the program of agents, are the exceptions.
+  An agent, a missing tool that is the program of agents, and a check of `checks` are the exceptions.
   A tool that names `repositories` or `workflows` is no part, see below.
   What a secret of `satelle.toml` is needed for is no part either: one that cannot be read keeps only the work away that names it.
 - **An agent that fails**, for whatever reason, keeps away only its own steps and gates, and those only where its `fallback`
   does not answer either. Where the `fallback` answers, it does the work of the agent there. A `fallback` that fails keeps
   nothing away from an agent that answers. All other work goes on, and work of an agent that no machine can do waits, with
   the agent named in `satelle status`. An agent at its usage limit passes.
+- **A check of `checks` that fails**, or has not passed yet, keeps away only the steps and gates that it names, in the
+  repositories that it names. `satelle status` lists it as `check NAME` under "machines lack", and at each story that waits
+  because no machine passes it. One that names no step and no gate keeps nothing away, and only its part shows the failure.
 - **A tool that is the program of agents** and is not on the PATH keeps away what these agents keep away when they fail, and
   nothing else. In another version than the list has it fails the check like any other tool.
 - **A tool with `repositories` or `workflows`** in `tools.toml` is looked for beside the check. Where it is missing or of
@@ -933,10 +938,11 @@ when an agent failed.
   `satelle machine check`. Once the command ran, the agent gets such steps there again, without a restart. After a command
   that ran it is tried again after 6 hours, or that same time. A machine that says nothing about commands, because it runs
   an earlier release, gets such steps as before, and it all counts once the prime runs a release that has it.
-- **A result holds** for 6 hours for an agent, 10 minutes for a tool, a push and the script, and one minute for the rest.
+- **A result holds** for 6 hours for an agent, 10 minutes for a tool, a push and the scripts, and one minute for the rest.
   When it is older, the part is checked again and the work waits for that. Most are looked at again before, at half that
   time. A part that failed is looked at again after 15 minutes for an agent, and after at most one minute for the others. No
-  other work waits while an agent that failed is asked again.
+  other work waits while an agent that failed is asked again. A check of `checks` that has a result keeps that one until its script
+  has ended again, and no work waits for that.
 - **An agent that did not answer in time under load is asked once more**, one minute later, also where
   [`agents.NAME.check`](SUBSTRATE.md#agentstoml) is longer. It did not answer in time when 2 minutes ran out, or when its
   program says that a request of its own timed out. The machine was under load when a measure of it was past its limit while
@@ -2237,7 +2243,7 @@ repositories at GitHub belong to the factory. Nobody makes an account, an App or
   - The scripts of steps and gates, and those of words under `offers.scripts`, get it from git in the same
     way, also when the factory [names secrets](SUBSTRATE.md#satelletoml). They can push with it as well as
     fetch. It is in no variable of the script. An agent gets none, and neither does the script of
-    `machine.check`, of `secrets.NAME.command` or of `pool.command`.
+    `machine.check`, of a check of `checks`, of `secrets.NAME.command` or of `pool.command`.
   - When the server gives none, the log of the worker and `satelle status` say why in its words.
 
 ### An issue becomes a request
