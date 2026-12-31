@@ -20,6 +20,7 @@ var paths = []string{
 	"TestAFactoryInContainersGoesOnWhenTheOneThatLeadsIsLost",
 	"TestAFactoryKeepsAContainerForItsTests",
 	"TestAFactorySeesWhatItsMachineHasAndOnlyTheWorkThatNeedsItWaits",
+	"TestALeadAndAWorkerOfAFactoryStartedFromTheSmallOneTakeARequestToItsEnd",
 	"TestAMachineAloneTakesTheWorkItLeavesToOthersAfterItsTime",
 	"TestAMachineAsksTheServerForWhatAStepOfAStoryNeeds",
 	"TestAMachineTakesANewReleaseWhileAnAgentWorks",
