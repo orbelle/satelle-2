@@ -25,7 +25,7 @@ import (
 
 const patience = testutil.Patience
 
-var program string
+var program, calm string
 
 type built struct{ m *testing.M }
 
@@ -35,7 +35,8 @@ func (b built) Run() int {
 		panic(err)
 	}
 	program = filepath.Join(dir, "satelle")
-	if out, err := exec.Command("go", "build", "-o", program, ".").CombinedOutput(); err != nil {
+	calm = "-X github.com/orbelle/satelle/v2/host.procDir=" + filepath.Join(dir, "proc")
+	if out, err := exec.Command("go", "build", "-ldflags", calm, "-o", program, ".").CombinedOutput(); err != nil {
 		fmt.Fprintf(os.Stderr, "%s", out)
 		return 1
 	}
