@@ -231,8 +231,9 @@ var agy = adapter{
 	},
 	out: func(line []byte, a *answer) {
 		var m struct {
-			Event string
-			Step  struct {
+			Event          string
+			ConversationID string `json:"conversation_id"`
+			Step           struct {
 				State string
 				Type  string `json:"step_type"`
 				Text  string `json:"text_delta"`
@@ -252,6 +253,7 @@ var agy = adapter{
 		if json.Unmarshal(line, &m) != nil {
 			return
 		}
+		a.began = a.began || m.ConversationID != "" || m.Result.ConversationID != "" || m.Event == "step_update"
 		if m.Step.Tool != "" {
 			a.calls[""] = target(m.Step.Info.Parameters)
 		}
@@ -278,6 +280,7 @@ var agy = adapter{
 			a.fault = fault
 			return
 		}
+		a.began = true
 		a.judged(m.Result.Output)
 	},
 	limit: func(said string, now time.Time) (until time.Time, reached bool) {

@@ -37,6 +37,7 @@ type Set struct {
 	CanRun        *CanRun                        `json:",omitempty"`
 	MachinesRun   map[string][]string            `json:",omitempty"`
 	MaxStories    map[string]int                 `json:",omitempty"`
+	HeavyGates    map[string]int                 `json:",omitempty"`
 	MachinesLeave map[string]map[string]Duration `json:",omitempty"`
 	MachineTypes  map[string]string              `json:",omitempty"`
 	Schedules     map[string]Schedule            `json:",omitempty"`
@@ -242,6 +243,7 @@ type Gate struct {
 	LabelWait   Duration `toml:"-" json:",omitempty"`
 	Role        string   `toml:"-" json:",omitempty"`
 	Apart       bool     `json:",omitempty"`
+	Heavy       bool     `json:",omitempty"`
 	NoPlace     bool     `toml:"no_place" json:",omitempty"`
 	Agents      []string
 	Evidence    []string `json:",omitzero"`

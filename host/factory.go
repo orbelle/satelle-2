@@ -58,6 +58,7 @@ type Config struct {
 	runs    map[string][]string                   `toml:"-"`
 	leaves  map[string]map[string]engine.Duration `toml:"-"`
 	stories map[string]int                        `toml:"-"`
+	heavy   map[string]int                        `toml:"-"`
 	types   map[string]string                     `toml:"-"`
 	memory  map[string]int64                      `toml:"-"`
 	idle    []string                              `toml:"-"`
@@ -79,6 +80,7 @@ type Named struct {
 	CanRun     []string `toml:"can_run"`
 	Leaves     any      `toml:"leaves"`
 	MaxStories any      `toml:"max_stories"`
+	HeavyGates any      `toml:"heavy_gates"`
 	Type       any      `toml:"machine_type"`
 	RunMemory  any      `toml:"run_memory"`
 }
@@ -583,6 +585,7 @@ func (c *Config) name(dir string) error {
 	}
 	var file struct {
 		MaxStories any `toml:"max_stories"`
+		HeavyGates any `toml:"heavy_gates"`
 		Type       any `toml:"machine_type"`
 		RunMemory  any `toml:"run_memory"`
 		Machines   map[string]struct {
@@ -595,14 +598,14 @@ func (c *Config) name(dir string) error {
 		return err
 	}
 	c.Machines, c.runs, c.leaves, c.stories, c.types = map[string]string{}, map[string][]string{}, map[string]map[string]engine.Duration{}, map[string]int{}, map[string]string{}
-	c.memory = map[string]int64{}
-	if err := errors.Join(c.takes("", engine.RunningMax, file.MaxStories), c.isOf("", engine.RunningType, file.Type), c.limitsMemory("", memoryKey, file.RunMemory)); err != nil {
+	c.memory, c.heavy = map[string]int64{}, map[string]int{}
+	if err := errors.Join(numberIn(c.stories, engine.RunningStories, "", engine.RunningMax, file.MaxStories), numberIn(c.heavy, engine.RunningCount, "", engine.RunningHeavy, file.HeavyGates), c.isOf("", engine.RunningType, file.Type), c.limitsMemory("", memoryKey, file.RunMemory)); err != nil {
 		return err
 	}
 	for _, name := range slices.Sorted(maps.Keys(file.Machines)) {
 		m := file.Machines[name]
 		of := "machines." + name + "."
-		if err := errors.Join(c.takes(name, of+engine.RunningMax, m.MaxStories), c.isOf(name, of+engine.RunningType, m.Type), c.limitsMemory(name, of+memoryKey, m.RunMemory), c.leavesFor(name, of+"leaves", m.Leaves)); err != nil {
+		if err := errors.Join(numberIn(c.stories, engine.RunningStories, name, of+engine.RunningMax, m.MaxStories), numberIn(c.heavy, engine.RunningCount, name, of+engine.RunningHeavy, m.HeavyGates), c.isOf(name, of+engine.RunningType, m.Type), c.limitsMemory(name, of+memoryKey, m.RunMemory), c.leavesFor(name, of+"leaves", m.Leaves)); err != nil {
 			return err
 		}
 		if m.Dynamic != nil {
@@ -629,15 +632,15 @@ func (c *Config) name(dir string) error {
 	return wrongNames(machinesFile, c.Machines)
 }
 
-func (c *Config) takes(machine, key string, value any) error {
+func numberIn(into map[string]int, kind engine.RunningKind, machine, key string, value any) error {
 	if value == nil {
 		return nil
 	}
 	n, whole := value.(int64)
-	if _, ok := engine.RunningStories.Plain(fmt.Sprint(n)); !whole || !ok {
-		return fmt.Errorf("%s: %s is %v, and it is %s", machinesFile, key, value, engine.RunningStories.Says)
+	if _, ok := kind.Plain(fmt.Sprint(n)); !whole || !ok {
+		return fmt.Errorf("%s: %s is %v, and it is %s", machinesFile, key, value, kind.Says)
 	}
-	c.stories[machine] = int(n)
+	into[machine] = int(n)
 	return nil
 }
 

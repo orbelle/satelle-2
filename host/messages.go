@@ -50,6 +50,7 @@ func readMessages(line []byte, a *answer, verbs map[string]string) (m message, b
 		}
 	}
 	a.session = cmp.Or(m.SessionID, a.session)
+	a.began = a.began || m.SessionID != "" || m.Type == "assistant" || m.Type == "result" && !m.IsError
 	if m.Type == "error" {
 		if json.Unmarshal(m.Message, &a.fault) != nil {
 			a.fault = string(m.Message)
