@@ -2900,6 +2900,56 @@ satelle query --server '{"version":1,"parts":{
 - `--follow` and `--wait` are not taken with it.
 - It needs the right `see`. While the server still fills its rows after an update, it says so: ask again later.
 
+### Ask how the services do
+
+On a machine that has joined a server, in the folder of the factory:
+
+```sh
+satelle services
+satelle services --json
+```
+
+```
+satelle-server 2.4.1 on 148e
+  commit      4be1c02
+  started     2026-12-30 08:02:11
+  last heard  2026-12-30 09:17:21
+  database    answers in 1.8 ms
+  errors      2 of GET /v1/head: SQLSTATE 57014
+satelle-hub 2.4.1 on 277a
+  commit      4be1c02
+  started     2026-12-30 08:02:14
+  last heard  2026-12-30 09:17:19
+  database    answers in 2.1 ms
+  errors      none
+satelle-hub answers in 3.1 ms
+live data of trial: 3 events behind since 2026-12-30 09:17:02
+```
+
+| Line | What it says |
+|---|---|
+| the first of a copy | its service and version, and its machine where the provider names one |
+| `commit` | the commit it was built from, or `not known` |
+| `started`, `last heard` | since when it runs and when it last said how it does, in the time of this machine. `silent` stands beside a copy that has said nothing for a minute or more: the other lines are then its last word |
+| `database` | whether its database answered it, and how long that took |
+| `errors` | a line for each kind of error since its start, with the number of them |
+| `satelle-hub` | whether the server reaches it now, and how long the answer took; or that `satelle-server` does its work |
+| `live data` | whether the lists of the factory hold every event of its ledger, or how many are missing and since when |
+
+`not told` stands where a copy is of a release that does not say it. With `--json` come the fields of
+[the call](HOSTING.md#ask-by-a-call) as they are.
+
+| It ends with | It means | What to do |
+|---|---|---|
+| 0 | All is well. | Nothing. |
+| 3 | A service, its database or the hub is not well. The answer is printed, and the causes are in one line on standard error. | Look at [the log of that service](HOSTING.md#how-the-services-do). |
+| 1 | There is no answer to judge: the factory has not joined, the sign-in is no longer good or lacks the right `see`, the server is not reached, or it is of a release without this call. One line on standard error says which. | Do what the line says. An earlier server needs its new release first. |
+| 2 | The command was written wrongly. | Read the help that it prints. |
+
+- A copy that was replaced stays in the list as `silent` for up to 7 days, and is no fault. Neither is live data that is behind.
+- Where `satelle-server` does the work of the hub, no hub is missed.
+- It uses the sign-in of the machine and no other, and does not print it. `satelle serve` need not run.
+
 ## Finish what holds the most back
 
 There is no list of what to finish next. In the views 5 to 8 of the page Stories, and in
