@@ -475,7 +475,7 @@ the machines need of it.
 | sto_38b28b25, which is done: [the repair that a person starts](HOSTING.md#the-live-rows) | the same |
 | sto_3e1d610a, which is done: `cloud.live_events` with its key alone, and `named` in `cloud.live` | the answers to the questions of AI clients and machines from live rows, but for `actions` and for `messages` that name no item, as [Hosting](HOSTING.md#the-live-rows) lists them. The views of an AI client as before |
 | sto_1544a159, which is done: the columns `turned` and `turned_to` of `live`, an index of the ended items by `closed`, and `lz4` for `live_items.state` | also Active, the menu and the numbers in the list of factories from live rows |
-| sto_0d9bcf1a, which is done, in place of sto_53e32693: the columns `tale`, `visited`, `stood`, `checked`, `breached` and `talks` of `live_items` and `added` of `live`, the tables `live_troubles`, `live_strays` and `live_sections`, and the filler that fills a column from the item | every page and every answer to an AI client or a service from live rows. The loop has ended, and so has the making again |
+| sto_0d9bcf1a, which is done, in place of sto_53e32693: the columns `tale`, `visited`, `stood`, `checked`, `breached` and `talks` of `live_items` and `added` of `live`, the tables `live_troubles`, `live_strays`, `live_values` and `live_sections`, and the filler that fills a column from the item | every page and every answer to an AI client or a service from live rows. The loop has ended, and so has the making again |
 | sto_1de4097b | the same. The old tables are dropped |
 
 **Since sto_0d9bcf1a the program reads and writes none of `cloud.states`, `cloud.state_*` and `cloud.forms`.** The one
