@@ -201,6 +201,7 @@ type Factory struct {
 	Book    *engine.Book
 	store   *Store
 	reads   *snapshot
+	start   startState
 	making  sync.Mutex
 	seen    sync.Map
 	targets sync.Map
@@ -371,6 +372,11 @@ func (f *Factory) opened(store *Store, read func(f *Factory, host string) error)
 	f.store = store
 	f.tell = func(string) {}
 	host, _ := os.Hostname()
+	defer func() {
+		if err != nil {
+			f.start.letGo(false)
+		}
+	}()
 	if err = read(f, host); err != nil {
 		f.store.Close()
 		return nil, err

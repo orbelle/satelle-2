@@ -677,6 +677,12 @@ func head(s host.Status) []string {
 		if at.Stays != "" {
 			lines = append(lines, "this machine: "+at.Stays)
 		}
+		if at.Waits {
+			lines = append(lines, "this machine: "+waitsForTurn(at))
+		}
+		if j.Hosts[i].Making() {
+			lines = append(lines, "this machine: "+makes(j.Hosts[i]))
+		}
 	}
 	if j.Removed {
 		role, takes = "removed from the factory, and satelle join brings it back", nil
@@ -875,6 +881,20 @@ func renamed(can host.CanRun) string {
 		return ""
 	}
 	return host.CanRunAtStart + " said orchestrator at its start, which is now called lead"
+}
+
+func makes(h cloud.Host) string {
+	if h.Prime {
+		return "it makes its state"
+	}
+	return "it makes its state and does not lead yet"
+}
+
+func waitsForTurn(at cloud.Compared) string {
+	if !at.Waits {
+		return ""
+	}
+	return "it waits for its turn to take the release of the lead"
 }
 
 func dutyOf(h cloud.Host) string {
@@ -1453,7 +1473,10 @@ func (c call) hosts(joined host.Joined, runs []host.Line, unheard []host.Unheard
 		}
 		nothing := ""
 		switch {
-		case h.Gone || h.TakesNone() || h.Cannot() != "":
+		case h.Gone:
+		case h.Making():
+			nothing = makes(h)
+		case h.TakesNone() || h.Cannot() != "":
 		case h.Serves:
 			nothing = h.Full()
 		case !h.This:
@@ -1473,7 +1496,7 @@ func (c call) hosts(joined host.Joined, runs []host.Line, unheard []host.Unheard
 			agents = agentsOf(h)
 		}
 		rows = append(rows, []string{name, short, roleOf(h, can), dutyOf(h), runsRoles, takesOf(can), renamed(can), offers, "signed in as a " + h.Signed, "seen " + clock(h.Seen), strings.Join(work, ", "), kept, this, stories, heavyGates(joined.HeavyGates[h.ID]), ofType, tagsSaid(joined.Tags[h.ID]), load, nothing,
-			at.Program, differs, at.Unread, at.Stays, agents})
+			at.Program, differs, at.Unread, at.Stays, waitsForTurn(at), agents})
 	}
 	c.table(rows)
 	if len(hosts) > 1 {

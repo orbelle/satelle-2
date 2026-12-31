@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"sync"
 	"syscall"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 
 const (
 	stateFile  = "state.db"
+	stateLock  = "state.lock"
 	stateAfter = 256
 )
 
@@ -72,6 +74,15 @@ type snapshot struct {
 	shelf *stateShelf
 }
 
+type startState struct {
+	mu     sync.Mutex
+	by     *Opener
+	found  stateHead
+	making bool
+	failed bool
+	ahead  func()
+}
+
 type keptAside struct {
 	Last  uint64
 	Sides query.Asides
@@ -83,6 +94,101 @@ func Read(root string, by *Opener) (*Factory, error) {
 
 func Record(root string, by *Opener) (*Factory, error) {
 	return fromKept(root, by, func(s *Store) engine.Store { return untilEnded{s, by.Ends} })
+}
+
+func ToServe(root string, by *Opener) (*Factory, error) {
+	return open(root, func(f *Factory, host string) error {
+		defer f.goesAhead()()
+		f.start.by = by
+		if !f.looksAtStart() {
+			return readsAll(f, host)
+		}
+		return f.callsWhile(by, func() error { return readsAll(f, host) })
+	})
+}
+
+func (f *Factory) looksAtStart() (making bool) {
+	s := &f.start
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.by == nil {
+		return false
+	}
+	last, err := f.store.last()
+	if err != nil {
+		return s.making
+	}
+	shelf, why := openShelf(f.runtime(stateFile))
+	s.found = stateHead{}
+	if why == nil {
+		s.found = shelf.stateHead
+		shelf.close()
+		why = f.store.fits(s.found, s.by.Form, last)
+	}
+	if s.making = why != nil && last != 0; s.making && s.ahead == nil && !s.failed {
+		s.ahead = f.goesAhead()
+	}
+	return s.making
+}
+
+func (s *startState) now() (making, failed bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.making, s.failed
+}
+
+func (s *startState) letGo(failed bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.failed = failed
+	if s.ahead != nil {
+		s.ahead()
+		s.ahead = nil
+	}
+}
+
+func (f *Factory) makesState() bool {
+	making, _ := f.start.now()
+	return making
+}
+
+func (f *Factory) keepsStart(ctx context.Context) error {
+	if !f.makesState() {
+		return nil
+	}
+	if err := f.writesStart(ctx); err != nil {
+		f.start.letGo(true)
+		return err
+	}
+	if !f.looksAtStart() {
+		f.start.letGo(false)
+		f.share.hurry.Store(true)
+	}
+	return nil
+}
+
+func (f *Factory) writesStart(ctx context.Context) error {
+	lock, err := os.OpenFile(f.runtime(stateLock), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	for errors.Is(syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB), syscall.EWOULDBLOCK) {
+		if wait(ctx, between); ctx.Err() != nil {
+			return ctx.Err()
+		}
+	}
+	if !f.looksAtStart() {
+		return nil
+	}
+	kept, aside, err := f.toKeep()
+	if err != nil || kept == nil {
+		return err
+	}
+	f.start.mu.Lock()
+	r := &snapshot{by: f.start.by, found: f.start.found}
+	f.start.mu.Unlock()
+	return r.replaces(f.runtime(stateFile), true, kept, aside)
 }
 
 func fromKept(root string, by *Opener, through func(*Store) engine.Store) (*Factory, error) {
@@ -251,23 +357,16 @@ func (f *Factory) keepState() error {
 	if r == nil || Ended(r.by.Ends) != nil || r.shelf != nil && !f.Book.Anew() && f.Book.Later() < stateAfter {
 		return nil
 	}
-	if err := f.Book.Follow(); err != nil {
-		return err
-	}
-	kept, err := f.Book.Keep()
-	if err != nil {
+	kept, aside, err := f.toKeep()
+	if err != nil || kept == nil {
 		return err
 	}
 	anew := f.Book.Anew()
-	aside, err := f.asidesAt(kept.Sequence)
-	if err != nil || !f.store.holds(kept.Sequence, kept.Hash) {
-		return err
-	}
 	if r.shelf != nil {
 		r.shelf.close()
 		r.shelf = nil
 	}
-	lock, err := os.OpenFile(f.runtime("state.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	lock, err := os.OpenFile(f.runtime(stateLock), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return err
 	}
@@ -275,7 +374,10 @@ func (f *Factory) keepState() error {
 	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
 		return err
 	}
-	path := f.runtime(stateFile)
+	return r.replaces(f.runtime(stateFile), anew, kept, aside)
+}
+
+func (r *snapshot) replaces(path string, anew bool, kept *engine.Kept, aside []byte) error {
 	failed := r.write(path, anew, kept, aside)
 	if failed == nil {
 		return nil
@@ -299,16 +401,30 @@ func (f *Factory) keepState() error {
 	return r.write(path, true, kept, aside)
 }
 
-func (f *Factory) asidesAt(sequence uint64) ([]byte, error) {
+func (f *Factory) toKeep() (kept *engine.Kept, aside []byte, err error) {
+	restarts := f.restarts.Load()
+	if aside, err = f.asidesNow(); err != nil {
+		return nil, nil, err
+	}
+	if err := f.Book.Follow(); err != nil {
+		return nil, nil, err
+	}
+	if kept, err = f.Book.Keep(); err != nil {
+		return nil, nil, err
+	}
+	if f.restarts.Load() != restarts || !f.store.holds(kept.Sequence, kept.Hash) {
+		return nil, nil, nil
+	}
+	return kept, aside, nil
+}
+
+func (f *Factory) asidesNow() ([]byte, error) {
 	if _, err := f.pended(); err != nil {
 		return nil, err
 	}
 	p := &f.pending
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.last > sequence {
-		return nil, engine.ErrMoved
-	}
 	return whole.Write(keptAside{p.last, p.sides})
 }
 
@@ -366,6 +482,7 @@ func (r *snapshot) write(path string, anew bool, kept *engine.Kept, aside []byte
 }
 
 func (f *Factory) Close() error {
+	f.start.letGo(false)
 	if f.reads != nil {
 		f.keepState()
 		if s := f.reads.shelf; s != nil {

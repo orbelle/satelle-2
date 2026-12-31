@@ -315,7 +315,7 @@ func (s *shift) take(ctx context.Context) error {
 	lacks := f.lacks(ctx)
 	drains := s.done != nil && f.role.draining()
 	b := Says()
-	b.Leaves = lacks != nil && s.done == nil || drains && f.role.leaves()
+	b.Leaves = lacks != nil && s.done == nil || drains && f.role.leaves() || f.standsBack(j, j.Hosts)
 	b.Commands = f.Carry != nil
 	if s.done != nil && !drains {
 		if b.Term, _ = f.role.may(); b.Term != 0 {
@@ -468,7 +468,7 @@ func (s *shift) take(ctx context.Context) error {
 		limited, cancel := context.WithTimeout(ctx, bringing)
 		err := f.follow(limited, at, j, n.Head, true, s.halt)
 		cancel()
-		behind := err == nil && s.done == nil && f.lacks(ctx) != nil
+		behind := err == nil && s.done == nil && (f.lacks(ctx) != nil || f.standsBack(j, n.Hosts))
 		if err == nil && !behind {
 			err = f.amend(j, func(now *joined) { now.Until = f.role.good(n.Term, until) })
 		}
@@ -532,6 +532,12 @@ func (s *shift) take(ctx context.Context) error {
 		return errors.Join(err, left)
 	}
 	return err
+}
+
+func (f *Factory) standsBack(j *joined, hosts []cloud.Host) bool {
+	making, failed := f.start.now()
+	return making && !before(j.Until) && thisOf(hosts).Leads() &&
+		slices.ContainsFunc(hosts, func(h cloud.Host) bool { return !h.This && h.Leads() && (!failed || h.Serves && !h.Making()) })
 }
 
 func (f *Factory) leaving() cloud.Beat {
@@ -670,6 +676,7 @@ func (f *Factory) follow(ctx context.Context, s client.SignIn, j *joined, head c
 			f.restarts.Add(1)
 			return nil
 		})
+		f.looksAtStart()
 	} else {
 		err = errors.Join(f.store.Append(theirs), f.Book.Follow())
 	}

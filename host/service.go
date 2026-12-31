@@ -28,6 +28,7 @@ type service struct {
 	number  string
 	version string
 	places  places
+	opener  *Opener
 }
 
 type work struct {
@@ -60,20 +61,20 @@ func (s *service) say(about, what string) {
 	}
 }
 
-func newService(number, version string, tell func(string)) (*service, error) {
+func newService(number, version string, by *Opener, tell func(string)) (*service, error) {
 	program, err := os.Executable()
 	if err != nil {
 		return nil, err
 	}
 	w, err := watching(program)
 	s := &service{tell: tell, said: map[string]string{}, works: map[string]*work{}, handed: map[string]*Factory{}, later: map[string]time.Time{},
-		path: programs{first: os.Getenv("PATH")}, watch: w, number: number, version: version}
+		path: programs{first: os.Getenv("PATH")}, watch: w, number: number, version: version, opener: by}
 	s.places.tell = func(what string) { s.say("the places of the machine", what) }
 	return s, err
 }
 
-func Work(ctx context.Context, number, version string, tell func(string)) (handed []*Factory, err error) {
-	s, err := newService(number, version, tell)
+func Work(ctx context.Context, number, version string, by *Opener, tell func(string)) (handed []*Factory, err error) {
+	s, err := newService(number, version, by, tell)
 	if err != nil {
 		return nil, err
 	}
@@ -291,7 +292,7 @@ func (s *service) begin(ctx context.Context, root, id string) {
 }
 
 func (s *service) carry(ctx context.Context, root string, w *work) error {
-	f, err := Open(root)
+	f, err := ToServe(root, s.opener)
 	if err != nil {
 		w.left = w.before
 		return err

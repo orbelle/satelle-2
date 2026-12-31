@@ -1,11 +1,13 @@
 package host
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -21,12 +23,15 @@ const (
 )
 
 type program struct {
-	mu    sync.Mutex
-	runs  *cloud.Program
-	stays string
-	put   string
-	file  os.FileInfo
-	tried map[string]error
+	mu     sync.Mutex
+	runs   *cloud.Program
+	stays  string
+	put    string
+	file   os.FileInfo
+	tried  map[string]error
+	waits  bool
+	turn   *cloud.Turn
+	passed map[int64]int
 }
 
 func programOf(line string) *cloud.Program {
@@ -48,6 +53,7 @@ func (p *program) starts(line string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.runs, p.stays, p.put, p.file, p.tried = programOf(line), "", "", nil, map[string]error{}
+	p.waits, p.turn, p.passed = false, nil, map[int64]int{}
 }
 
 func (p *program) refuse(file os.FileInfo, fault error) {
@@ -93,7 +99,7 @@ func (f *Factory) running() *cloud.Program {
 		return nil
 	}
 	p := *f.program.runs
-	p.Unread, p.Stays = unread, f.program.stays
+	p.Unread, p.Stays, p.Waits = unread, f.program.stays, f.program.waits
 	return &p
 }
 
@@ -138,9 +144,12 @@ func (f *Factory) followPrime(ctx context.Context, path string, tell func(string
 	if !found {
 		return
 	}
-	stays := ""
-	if !prime.This {
-		if err := f.comesTo(ctx, path, prime.Runs(), tell); err != nil {
+	stays, waits := "", false
+	if prime.This {
+		f.givesTurn(ctx)
+	} else {
+		var err error
+		if waits, err = f.comesTo(ctx, path, prime, tell); err != nil {
 			stays = veil(err.Error())
 		}
 	}
@@ -152,50 +161,122 @@ func (f *Factory) followPrime(ctx context.Context, path string, tell func(string
 	}
 	f.program.mu.Lock()
 	defer f.program.mu.Unlock()
-	f.program.stays = stays
+	f.program.stays, f.program.waits = stays, waits
+	if !prime.This {
+		f.program.turn = nil
+	}
 }
 
-func (f *Factory) comesTo(ctx context.Context, path string, to *cloud.Program, tell func(string)) error {
-	runs := f.running()
+func (p *program) given() *cloud.Turn {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.turn
+}
+
+func (f *Factory) givesTurn(ctx context.Context) {
+	follows, err := f.follows(ctx)
+	runs, hosts := f.running(), f.role.known()
+	if err != nil || runs == nil || f.makesState() {
+		return
+	}
+	p := &f.program
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !follows {
+		p.turn = nil
+		return
+	}
+	if p.turn != nil {
+		h := cloud.Host{Gone: true}
+		if i := slices.IndexFunc(hosts, func(h cloud.Host) bool { return h.ID == p.turn.Host }); i >= 0 {
+			h = hosts[i]
+		}
+		at := h.Runs()
+		done := at != nil && at.Same(*runs) && h.Serves && !h.Making()
+		if !done && at != nil && at.Stays == "" && !h.Stopped() && (!h.Gone || h.Making()) && time.Since(p.turn.Since) < fetching {
+			return
+		}
+		if !done {
+			p.passed[p.turn.Host]++
+		}
+		p.turn = nil
+	}
+	line := runs.String()
+	began := map[int64]int{}
+	for _, h := range hosts {
+		if t := h.Turn(); !h.This && t.Release == line {
+			began[t.Host] = 1
+		}
+	}
+	var next []cloud.Host
+	for _, h := range hosts {
+		if at := h.Runs(); !h.This && !h.Gone && !h.Stopped() && at != nil && laterRelease(*runs, *at) && at.Stays == "" && at.Unread == "" {
+			next = append(next, h)
+		}
+	}
+	if len(next) == 0 {
+		return
+	}
+	first := slices.MinFunc(next, func(a, b cloud.Host) int {
+		return cmp.Or(cmp.Compare(p.passed[a.ID], p.passed[b.ID]), cmp.Compare(began[b.ID], began[a.ID]), cmp.Compare(a.ID, b.ID))
+	})
+	p.turn = &cloud.Turn{Host: first.ID, Release: line, Since: time.Now()}
+	f.share.hurry.Store(true)
+}
+
+func isRelease(p cloud.Program) bool {
+	parts := order(p.Version)
+	return p.Build == release && parts != nil && parts[3] != 0
+}
+
+func laterRelease(to, at cloud.Program) bool {
+	return isRelease(to) && order(at.Version) != nil && newerThan(to.Version, at.Version)
+}
+
+func (f *Factory) comesTo(ctx context.Context, path string, prime cloud.Host, tell func(string)) (waits bool, err error) {
+	runs, to := f.running(), prime.Runs()
 	if runs == nil || to != nil && to.Same(*runs) {
-		return nil
+		return false, nil
 	}
 	follows, err := f.follows(ctx)
 	if err != nil {
-		return fmt.Errorf("whether it follows cannot be read: %w", err)
+		return false, fmt.Errorf("whether it follows cannot be read: %w", err)
 	}
 	if !follows {
-		return nil
+		return false, nil
 	}
 	if to == nil {
-		return errors.New("the lead does not say which satelle it runs")
+		return false, errors.New("the lead does not say which satelle it runs")
 	}
 	line := to.String()
 	if to.Build == "" {
-		return fmt.Errorf("the lead runs %s, and says no more than that number", line)
+		return false, fmt.Errorf("the lead runs %s, and says no more than that number", line)
 	}
 	f.program.mu.Lock()
 	fault, tried := f.program.tried[line]
 	f.program.mu.Unlock()
 	if tried {
-		return fault
+		return false, fault
+	}
+	if turn := prime.Turn(); runs.Unread == "" && laterRelease(*to, *runs) && (turn.Host != f.role.this() || turn.Release != line) {
+		return true, nil
 	}
 	err = f.install(ctx, path, *to, tell)
 	if errors.Is(err, errChanging) || ctx.Err() != nil {
-		return nil
+		return false, nil
 	}
 	f.program.mu.Lock()
 	defer f.program.mu.Unlock()
 	if at, tried := f.program.tried[line]; tried {
-		return at
+		return false, at
 	}
 	f.program.tried[line] = err
-	return err
+	return false, err
 }
 
 func (f *Factory) install(ctx context.Context, path string, to cloud.Program, tell func(string)) error {
 	line := to.String()
-	if parts := order(to.Version); to.Build != release || parts == nil || parts[3] == 0 {
+	if !isRelease(to) {
 		return fmt.Errorf("the lead runs %s, which is no release", line)
 	}
 	if err := hasRelease(); err != nil {

@@ -105,7 +105,7 @@ func TestOfTwoCheckoutsThatBecomeOneFactoryOnlyTheFirstIsWorkedFor(t *testing.T)
 		must(t, err)
 	}
 	log := &cloudtest.Log{}
-	s, err := newService("2.9.1", "satelle 2.9.1", func(what string) { log.Write([]byte(what + "\n")) })
+	s, err := newService("2.9.1", "satelle 2.9.1", &Opener{Form: "satelle 2.9.1", Runs: "satelle 2.9.1"}, func(what string) { log.Write([]byte(what + "\n")) })
 	must(t, err)
 	t.Cleanup(s.end)
 	s.serve(t.Context(), []string{a.Root, b.Root})
@@ -163,7 +163,7 @@ func TestWhileTheProgramChangesNoFactoryIsStarted(t *testing.T) {
 		_, err := Give(w.Root)
 		must(t, err)
 	}
-	s, err := newService("2.9.1", "satelle 2.9.1", func(string) {})
+	s, err := newService("2.9.1", "satelle 2.9.1", &Opener{Form: "satelle 2.9.1", Runs: "satelle 2.9.1"}, func(string) {})
 	must(t, err)
 	t.Cleanup(s.end)
 	must(t, s.path.learn(t.Context()))
@@ -319,7 +319,7 @@ func TestWhatAFactoryOfTheServiceHandedOverIsNeverLeftAlone(t *testing.T) {
 			must(t, err)
 			t.Cleanup(func() { setFactories(func([]string) ([]string, error) { return nil, nil }) })
 			m := &member{trial: w, stop: func() {}}
-			s, err := newService("2.9.1", "satelle 2.9.1", func(what string) { m.said.Write([]byte(what + "\n")) })
+			s, err := newService("2.9.1", "satelle 2.9.1", &Opener{Form: "satelle 2.9.1", Runs: "satelle 2.9.1"}, func(what string) { m.said.Write([]byte(what + "\n")) })
 			must(t, err)
 			t.Cleanup(s.end)
 			program := filepath.Join(t.TempDir(), "satelle")

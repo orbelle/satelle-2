@@ -706,6 +706,26 @@ satelle lead MACHINE
   the one that is prime need a release that has it: those up to 2.3.322 do not, and `satelle help` lists `lead` where
   it is there. The serve of the prime has to run that release too. The machine that is named needs no newer one.
 
+#### When a machine makes its state
+
+After a start, and after an update, a machine takes the lead only when its state is in place: `state.db` is there, has
+the form of the program that runs, and fits the ledger. Until then:
+
+- `satelle status` says of it that it makes its state and does not lead yet.
+- It is not named prime while another machine that can lead is joined. This holds also for a machine that led before.
+  The first one that has its state in place leads, without a command.
+- A prime whose lease still runs keeps the lead while it makes its state. When reading the ledger takes longer than
+  the lease, another machine can lead from then on, and hands the role back only as it would to any other.
+- The only machine that can lead does so at once, as soon as it has read its ledger.
+- When a machine cannot write its state, its log says why and it tries again. It then leaves the lead only to a machine
+  that serves with its state in place.
+- Work that runs on it goes on, and its result counts.
+- `satelle lead` that names it moves nothing yet. The present prime goes on, and hands over when that state is in
+  place, also after the command has ended. The log of its serve says so when that is dropped: because the lead has
+  moved meanwhile, or the server refused. The last machine that was named counts.
+
+A machine of a release from before this one does not say that it makes its state, and counts as ready.
+
 A step with `prime = true` may run while the lead moves:
 
 - It goes on to its end on the earlier prime, and its result counts.
@@ -861,8 +881,11 @@ factory.
 
 ### When a command made the state again
 
-A command such as `satelle query` goes on from the state that the one before
-kept in `.satelle/runtime/state.db`. When it cannot use that, it reads the
+A command such as `satelle query` goes on from the state that `serve` or the
+command before kept in `.satelle/runtime/state.db`. `serve` and `service run`
+keep it there at their start, also as a new program after an update, when it is
+missing, of another form or does not fit the ledger. It is the state that they
+made for themselves, so the ledger is not read again for it. When it cannot use that, it reads the
 whole ledger, which takes more memory and time. The log of the service then
 gets one line for that command, with its time, its name without arguments, and
 the reason:
@@ -878,9 +901,9 @@ the next serve; the newest 100 are kept.
 
 | Reason | What it means |
 |---|---|
-| `there is no state.db` | No command has kept a state here yet, or the file was removed. |
+| `there is no state.db` | Nothing has kept a state here yet, or the file was removed. |
 | `state.db cannot be opened or read: ...` | It is damaged, your user may not read it, or another program held it locked for too long. |
-| `state.db is of another form: it has "...", and this program has "..."` | Another version of satelle wrote it. Once after an update is usual, see [Take a new release](#take-a-new-release). When it comes again and again, two copies of satelle take turns in this factory. |
+| `state.db is of another form: it has "...", and this program has "..."` | Another version of satelle wrote it. Once after an update is usual where no serve runs, see [Take a new release](#take-a-new-release). When it comes again and again, two copies of satelle take turns in this factory. |
 | `state.db does not fit the ledger: ...` | The ledger was replaced by that of another machine, or a question with `after` goes on from an entry older than the state. |
 
 `serve`, `service run`, `join`, `worker`, `brief` and `query --follow` read the
@@ -895,7 +918,8 @@ itself, so a line comes only for the command that made it.
 - `doctor`, `brief`, `query --follow`, `check` and the screen wait too, for they
   read the whole ledger each time.
 - All of these also wait while a `serve`, `service run`, `join` or `worker` that
-  has just started reads its ledger.
+  has just started reads its ledger, and until `serve` or `service run` has kept
+  the state. When it ends before that, or cannot write it, one of them makes it.
 - `serve`, `service run`, `join` and `worker` wait for no command, and neither
   does a command that can use the kept state.
 - `status` waits even with a kept state when the service runs another copy of
@@ -4502,11 +4526,10 @@ satelle update
   program that runs it, and keeps the one before as `<name>.prev` beside it.
   When nothing is newer it says so. When a check fails, nothing is changed.
 - The [notes of a release](https://github.com/orbelle/satelle-2/releases) say when each
-  machine makes its state anew once after it. In each factory the first command that
-  uses the kept state then reads the whole ledger, and so does each command that
-  runs at the same moment. With a large ledger each of them can take minutes and more
-  than 1 GB of memory, so let the first one end before you give the next. Later
-  commands are as fast as before.
+  machine makes its state anew once after it. Where `serve` runs, it does that as it goes
+  on as the new program, and keeps the state for the commands. Elsewhere the first
+  command does. With a large ledger that can take minutes and more than 1 GB of memory.
+  A command that you give meanwhile waits for it, and later ones are as fast as before.
   [When a command made the state again](#when-a-command-made-the-state-again)
   says how the log shows it. The notes compare a release only with the one just before
   it: when you skip releases, read the notes of those between too. They also say it
@@ -4549,6 +4572,19 @@ satelle update
   command. Each other machine installs exactly the release that the prime runs,
   with the same checks, and goes on as it in the same way. It never goes to an
   older one, nor to a build that is no release.
+- They do that one after the other. The first begins when the prime has its state in
+  place under the new release, and the next when the one before serves with that
+  release and has its state in place. The prime gives the turns, from the lowest number of a
+  machine to the highest. A machine that waits works on, and `satelle status` says
+  that it waits for its turn.
+- A machine that cannot take the release, is not heard any more, or has not come so far
+  within 10 minutes is passed over, and has its turn again after the others.
+- A machine whose program cannot read the applied commit waits for no turn, because it gets
+  no work until it has the release. Nor does one where a person runs `satelle update`.
+- The order needs a release that has it, on the prime and on the others. So the update that
+  brings it still goes to all at once.
+- [When a machine makes its state](#when-a-machine-makes-its-state) says when a machine
+  leads again after its update.
 - Set that key only when every machine runs a release that knows it. A program
   from before cannot read the applied commit then, and gets no work.
   The same goes for the table `parallel`.

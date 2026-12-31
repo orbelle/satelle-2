@@ -46,6 +46,7 @@ type member struct {
 	cancel context.CancelFunc
 	over   chan error
 	next   string
+	form   string
 
 	contents sync.Map
 }
@@ -125,6 +126,48 @@ func whenFree(serve func() error) error {
 		if err := serve(); !errors.Is(err, errServing) || time.Now().After(end) {
 			return err
 		}
+	}
+}
+
+func (m *member) reopens() {
+	m.t.Helper()
+	m.stop()
+	must(m.t, m.Close())
+	var err error
+	if m.form == "" {
+		m.Factory, err = Open(m.Root)
+	} else if m.Factory, err = ToServe(m.Root, &Opener{Form: m.form, Runs: m.form}); err == nil {
+		m.start.letGo(false)
+	}
+	must(m.t, err)
+}
+
+func (m *member) holdsState(form string) (letGo func()) {
+	m.t.Helper()
+	for _, end := range []string{"", "-wal", "-shm"} {
+		must(m.t, os.RemoveAll(m.runtime(stateFile+end)))
+	}
+	lock, err := m.locks(stateLock, answering)
+	must(m.t, err)
+	m.form = form
+	letGo = sync.OnceFunc(func() { lock.Close() })
+	m.t.Cleanup(letGo)
+	return letGo
+}
+
+func (m *member) comesBack(line string) (letGo func()) {
+	m.t.Helper()
+	m.handsOver()
+	letGo = m.holdsState(line)
+	m.serveNext(takes)
+	return letGo
+}
+
+func (m *member) keepsItsState() {
+	m.t.Helper()
+	m.until("its state is in place", func() bool { return !m.makesState() })
+	if head, err := m.keptAt(); err != nil || head.form != m.form {
+		m.t.Errorf("what is kept is %+v, %v", head, err)
 	}
 }
 
@@ -1383,4 +1426,182 @@ func TestARemovedMachineStopsItsWorkAndWorksAgainOnceItJoins(t *testing.T) {
 		holds(t, refused, "apply is refused here: ")
 		holds(t, refused, removed)
 	})
+}
+
+func (m *member) leadsNotFor(d time.Duration) {
+	m.t.Helper()
+	for over := time.Now().Add(d); time.Now().Before(over); time.Sleep(20 * time.Millisecond) {
+		if at := m.at(); m.mayAct() || at.led() {
+			m.t.Fatalf("it leads while its state is not in place\n%s", m.said.String())
+		}
+	}
+}
+
+func (s *site) termNow() string {
+	s.t.Helper()
+	return strings.Join(column(s.t, s.Owner, "SELECT term::text FROM cloud.primes"), " ")
+}
+
+func TestAMachineWithoutItsStateDoesNotTakeTheLead(t *testing.T) {
+	t.Parallel()
+	t.Run("after a start", func(t *testing.T) {
+		t.Parallel()
+		s := newSite(t, cloudtest.Migrated(t))
+		a, b := s.pair()
+		a.serve()
+		a.says("this machine is prime under number")
+		must(t, a.HandBack(t.Context()))
+		lead := s.lead()
+		letGo := b.holdsState("satelle 2.9.2")
+		b.reopens()
+		b.serve()
+		b.says("(machine 1) is prime under number")
+		b.leadsNotFor(2*again + 2*time.Second)
+		s.stillLeads(lead, a)
+		letGo()
+		b.says("this machine is prime under number")
+		b.keepsItsState()
+	})
+	t.Run("after an update, when it led before", func(t *testing.T) {
+		t.Parallel()
+		s := newSite(t, cloudtest.Migrated(t))
+		a, b := s.pair()
+		b.serveNext(takes)
+		b.says("this machine is prime under number")
+		a.serve()
+		a.says("(machine 2) is prime under number")
+		must(t, a.HandBack(t.Context()))
+		b.sentAll()
+		b.handsOver()
+		letGo := b.holdsState("satelle 2.9.2")
+		s.passes(cloud.LeaseLife, b)
+		must(t, b.callsWhile(&Opener{Runs: "satelle 2.9.2"}, func() error {
+			a.says("this machine is prime under number")
+			a.until("the prime knows that the other one makes its state", func() bool {
+				h, _ := hostIn(a.role.known(), 2)
+				return h.Making() && !h.Serves && h.Runs().Version == "2.9.2"
+			})
+			return nil
+		}))
+		lead := s.lead()
+		b.serveNext(takes)
+		b.says("(machine 1) is prime under number")
+		b.leadsNotFor(2*again + 2*time.Second)
+		s.stillLeads(lead, a)
+		letGo()
+		b.keepsItsState()
+		a.until("the other one can be given work again", func() bool {
+			h, _ := hostIn(a.role.known(), 2)
+			return !h.Making() && h.Serves
+		})
+	})
+}
+
+func TestTheFirstMachineWithItsStateLeads(t *testing.T) {
+	t.Parallel()
+	t.Run("of two", func(t *testing.T) {
+		t.Parallel()
+		s := newSite(t, cloudtest.Migrated(t))
+		a, b := s.pair()
+		first, second := a.holdsState("satelle 2.9.2"), b.holdsState("satelle 2.9.2")
+		for _, m := range []*member{a, b} {
+			m.reopens()
+			m.serve()
+			m.says("no machine is prime now")
+		}
+		a.leadsNotFor(again + 2*time.Second)
+		b.leadsNotFor(again + 2*time.Second)
+		second()
+		b.says("this machine is prime under number")
+		b.raise("sto_1")
+		b.until("it leads the work", func() bool { return b.ended("sto_1") })
+		first()
+		a.keepsItsState()
+		a.says("(machine 2) is prime under number")
+	})
+	t.Run("alone", func(t *testing.T) {
+		t.Parallel()
+		s := newSite(t, cloudtest.Migrated(t))
+		w := newSmall(t)
+		w.apply()
+		m := s.member(w, false)
+		_, err := m.Join(t.Context(), m.server, "")
+		must(t, err)
+		m.holdsState("satelle 2.9.2")
+		m.reopens()
+		m.serve()
+		m.says("this machine is prime under number")
+		m.raise("sto_1")
+		m.until("it works", func() bool { return m.ended("sto_1") })
+		if !m.makesState() {
+			t.Error("its state is in place already, so this shows nothing")
+		}
+	})
+	t.Run("when no state can be kept", func(t *testing.T) {
+		t.Parallel()
+		s := newSite(t, cloudtest.Migrated(t))
+		a, b := s.pair()
+		must(t, errors.Join(a.setJoined(func(j *joined) *joined {
+			j.Hosts = b.at().Hosts
+			j.Hosts[0].This, j.Hosts[1].This = true, false
+			return j
+		})))
+		a.holdsState("satelle 2.9.2")()
+		write(t, filepath.Join(a.runtime(stateFile), "in the way"), "x")
+		a.reopens()
+		a.serve()
+		a.says("the state is not kept, so each command makes it, and that is tried again: ")
+		a.says("this machine is prime under number")
+	})
+}
+
+func TestTheLeadMovesOnceWhileThePrimeMakesItsState(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	a, b := s.pair()
+	c := s.member(a.clone(), false)
+	_, err := c.Join(t.Context(), c.server, "")
+	must(t, err)
+	a.serveNext(takes)
+	a.says("this machine is prime under number")
+	for _, m := range []*member{b, c} {
+		m.serve()
+		m.says("(machine 1) is prime under number")
+	}
+	a.sentAll()
+	a.handsOver()
+	letGo := a.holdsState("satelle 2.9.2")
+	leads := func() *member {
+		for _, m := range []*member{b, c} {
+			if m.mayAct() {
+				return m
+			}
+		}
+		return nil
+	}
+	first := s.termNow()
+	must(t, a.callsWhile(&Opener{Runs: "satelle 2.9.2"}, func() error {
+		a.until("the others know that the prime makes its state", func() bool {
+			h, _ := hostIn(b.role.known(), 1)
+			return h.Making()
+		})
+		s.passes(cloud.LeaseLife, a)
+		a.until("another machine leads", func() bool { return leads() != nil })
+		return nil
+	}))
+	lead, next := s.lead(), leads()
+	if now := s.termNow(); first != "2" || now != "3" {
+		t.Fatalf("the lead was under number %s and is under %s", first, now)
+	}
+	a.serveNext(takes)
+	next.raise("sto_1")
+	next.until("work is handed out meanwhile", func() bool { return next.ended("sto_1") })
+	a.leadsNotFor(cloud.LeaseLife)
+	s.stillLeads(lead, next)
+	letGo()
+	a.keepsItsState()
+	next.until("all three can lead", func() bool {
+		return !slices.ContainsFunc(next.role.known(), func(h cloud.Host) bool { return !h.Serves || h.Making() })
+	})
+	s.stillLeads(lead, next)
 }
