@@ -11,31 +11,52 @@ func TestOneCommandInstallsEveryHookAndASecondRunChangesNothing(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	file := filepath.Join(w.factory, ".claude/settings.json")
-	w.contains(w.ok("install", "hooks"), "wrote "+file+": it has the hooks of claude: brief, owns\n", "commit that file")
-	made, err := os.ReadFile(file)
-	w.must(err)
-	for _, own := range []string{w.factory, w.stage, filepath.Dir(w.program)} {
-		if strings.Contains(string(made), own) {
-			t.Errorf("the file holds %s of this machine:\n%s", own, made)
+	files := map[string]string{
+		"claude": file,
+		"grok":   filepath.Join(w.factory, ".grok/hooks/satelle.json"),
+		"agy":    filepath.Join(w.factory, ".agents/hooks.json"),
+		"pi":     filepath.Join(w.factory, ".pi/extensions/satelle-owns.ts"),
+	}
+	said := w.ok("install", "hooks")
+	made, before := map[string]string{}, map[string]os.FileInfo{}
+	for program, path := range files {
+		hooks := "owns"
+		if program == "claude" {
+			hooks = "brief, owns"
+		}
+		w.contains(said, "wrote "+path+": it has the hooks of "+program+": "+hooks+"\n", "commit that file")
+		data, err := os.ReadFile(path)
+		w.must(err)
+		made[path] = string(data)
+		before[path], err = os.Stat(path)
+		w.must(err)
+		for _, own := range []string{w.factory, w.stage, filepath.Dir(w.program)} {
+			if strings.Contains(made[path], own) {
+				t.Errorf("%s holds %s of this machine:\n%s", path, own, data)
+			}
 		}
 	}
-	before, err := os.Stat(file)
-	w.must(err)
 	unchanged := func(args ...string) string {
 		t.Helper()
 		said := w.ok(args...)
-		w.contains(said, "nothing to change: "+file)
-		after, err := os.Stat(file)
-		w.must(err)
-		now, err := os.ReadFile(file)
-		w.must(err)
-		if !os.SameFile(before, after) || string(now) != string(made) || strings.Contains(said, "wrote") {
-			t.Errorf("%v changed the file:\n%s\n%s", args, said, now)
+		for program, path := range files {
+			if args[0] == "install" || args[0] == program {
+				w.contains(said, "nothing to change: "+path)
+			}
+			after, err := os.Stat(path)
+			w.must(err)
+			now, err := os.ReadFile(path)
+			w.must(err)
+			if !os.SameFile(before[path], after) || string(now) != made[path] || strings.Contains(said, "wrote") {
+				t.Errorf("%v changed %s:\n%s\n%s", args, path, said, now)
+			}
 		}
 		return said
 	}
 	unchanged("claude", "install", "brief")
-	unchanged("claude", "install", "owns")
+	for program := range files {
+		unchanged(program, "install", "owns")
+	}
 	if said := unchanged("install", "hooks"); strings.Contains(said, "git ignores") {
 		t.Errorf("of a file that git does not ignore it says\n%s", said)
 	}

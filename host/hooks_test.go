@@ -116,10 +116,19 @@ func TestHarnessSettingsThatCannotBeReadAreLeft(t *testing.T) {
 	must(t, os.Symlink(elsewhere, file))
 	refused(dir, file, "{}")
 
+	outside := t.TempDir()
+	dir, _ = checkout(t, "{}")
+	must(t, os.Symlink(outside, filepath.Join(dir, ".grok")))
+	_, err := InstallOwns(dir, "grok")
+	holds(t, err, "left as it is")
+	if exists(filepath.Join(outside, "hooks")) {
+		t.Error("it wrote through a link to a place outside of the checkout")
+	}
+
 	dir, _ = checkout(t, "{}")
 	work := filepath.Join(dir, folder, "runtime/work/sto_1")
 	must(t, os.MkdirAll(work, 0o755))
-	_, err := InstallBrief(work, "claude", hasStatus)
+	_, err = InstallBrief(work, "claude", hasStatus)
 	holds(t, err, "is a work folder of the factory")
 	if now := read(t, dir, claudeFile); now != "{}" {
 		t.Errorf("from the work folder of another repository it wrote %q", now)
@@ -232,15 +241,15 @@ func TestAnEarlierFormOfEachHookIsReplacedAndWhatOthersWroteStays(t *testing.T) 
 
 func TestEveryHookOfEveryProgramIsInstalledAndAFileThatCannotBeReadStopsNoOther(t *testing.T) {
 	const third = `{"type":"command","command":"satelle status","timeout":9}`
-	made := func(file string, more ...hook) adapter {
-		return adapter{hooks: &hooks{file: file, each: slices.Concat(claude.hooks.each, more), change: claudeHooks}}
+	made := func(file string, more ...hook) *hooks {
+		return &hooks{file: file, key: "hooks", each: slices.Concat(hooked["claude"].each, more), change: claudeHooks}
 	}
-	for name, use := range map[string]adapter{
+	for name, use := range map[string]*hooks{
 		"aaa-broken": made(".broken/settings.json"),
 		"zzz-later":  made(".later/settings.json", hook{name: "third", event: "Stop", handler: third, calls: []string{"status"}}),
 	} {
-		adapters[name] = use
-		t.Cleanup(func() { delete(adapters, name) })
+		hooked[name] = use
+		t.Cleanup(func() { delete(hooked, name) })
 	}
 	dir, _ := checkout(t, "{}")
 	git(t, dir, "init", "--quiet")

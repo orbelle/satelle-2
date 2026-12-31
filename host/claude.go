@@ -130,6 +130,10 @@ func claudeCalls(line string) string {
 	return `{"type":"command","command":` + string(command) + `,"timeout":30}`
 }
 
+func asksOwner(matcher string) hook {
+	return hook{name: ownsName, event: beforeCommand, matcher: matcher, handler: claudeCalls("satelle " + ChangesCommand), calls: []string{ChangesCommand}}
+}
+
 func (h hook) group() json.RawMessage {
 	if h.matcher == "" {
 		return json.RawMessage(`{"hooks":[` + h.handler + `]}`)
@@ -321,6 +325,16 @@ func claudeEmpties(home, dir string) error {
 	return removeEmpty(filepath.Join(project, "memory"), project)
 }
 
+func init() {
+	hooked["claude"] = &hooks{
+		file:   ".claude/settings.json",
+		dir:    "CLAUDE_PROJECT_DIR",
+		key:    "hooks",
+		each:   []hook{{name: briefName, event: "SessionStart", handler: briefHook, calls: []string{"brief"}}, asksOwner(runsCommands)},
+		change: claudeHooks,
+	}
+}
+
 var claude = adapter{
 	stores: stores{
 		variable: "CLAUDE_CONFIG_DIR",
@@ -341,15 +355,6 @@ var claude = adapter{
 		builtIn: "$defaults",
 		read:    claudeAllows,
 		write:   claudeAllow,
-	},
-	hooks: &hooks{
-		file: ".claude/settings.json",
-		dir:  "CLAUDE_PROJECT_DIR",
-		each: []hook{
-			{name: briefName, event: "SessionStart", handler: briefHook, calls: []string{"brief"}},
-			{name: ownsName, event: beforeCommand, matcher: runsCommands, handler: claudeCalls("satelle " + ChangesCommand), calls: []string{ChangesCommand}},
-		},
-		change: claudeHooks,
 	},
 	atWork: &atWork{most: 10000, ends: claudeEnds, gives: claudeGives},
 	args: func(s session) []string {

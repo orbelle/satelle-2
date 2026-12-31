@@ -670,8 +670,9 @@ machine_type = "server"
 
 ## owns.toml
 
-Which repository owns which command. An agent on `claude` is refused a command that another repository owns, before it
-runs. The file may be left out, and then nothing is refused. Each table `[[owns]]` is an entry:
+Which repository owns which command. An agent that is asked before a command is refused one that another repository owns.
+Which agents are asked, on `claude`, `grok`, `agy` and `pi`, is in
+[Keep a session from what another repository owns](RUN.md#keep-a-session-from-what-another-repository-owns). The file may be left out, and then nothing is refused. Each table `[[owns]]` is an entry:
 
 | Key | What it says |
 |---|---|
@@ -699,7 +700,8 @@ steps = { release = ["print"] }
 - **Which agent may run them.** Only the agent of a step whose item is of a repository of the entry, at one of its `steps`.
   A session that a person opened may not, where it has the hook, unless a person opened an exception: see
   [Keep a session from what another repository owns](RUN.md#keep-a-session-from-what-another-repository-owns). The agent
-  of a step needs nothing installed.
+  of a step on `claude` needs nothing installed. One on `grok` or `agy` is asked only where the hook is in the checkout of
+  its repository, and is held by the rules that Satelle passes at its start.
 - **Which entry decides.** The longest command of the file whose words begin the call. In the example `press show` runs, and
   every other call of `press` is refused. A command that no entry names runs.
 - **List a program whole**, with the commands of it that read. With only `press print` listed, `press --fast print` is
@@ -848,10 +850,11 @@ three calls:
   on this page is ignored.
 
 **When a machine is started.** An item waits for a machine when each one that may do its work is full, or when none that takes
-new work has a role for it. Satelle then starts one for a role that has its workflow, up to the most of that role. A machine
-that is on its way counts for one such item, and so does one that is there without work. Work that waits for something else,
-such as a person, another story, an agent at its limit or `parallel.limit`, starts none. A role with less than its fewest
-gets one too.
+new work has a role for it. One that has a role for it but says that it cannot work yet, for example until it has fetched the
+applied commit, counts as one that has it, for at most `pool.idle`. Satelle then starts one for a role that has its workflow,
+up to the most of that role. A machine that is on its way counts for one such item, and so does one that is there without
+work. Work that waits for something else, such as a person, another story, an agent at its limit or `parallel.limit`, starts
+none. A role with less than its fewest gets one too.
 
 **When a machine is stopped.** One that had no work for `pool.idle` is given nothing new and then stopped, while its role has
 more than its fewest. One that has not joined within `pool.idle` is stopped too, and another is started when work still waits.
@@ -2635,7 +2638,11 @@ has not begun, and goes on in the applied workflow.
 A script runs in the worktree of the item, at the revision it is for. An item with no repository has a folder of
 files, in `.satelle/runtime/work/ITEM` of the prime. The git remote of the factory keeps these files until the item has
 ended, and the next prime gets the same ones. Without such a remote they are on that machine alone. Empty folders are not
-kept. These variables are set, and those that do not apply are empty or missing:
+kept. The folder is removed once the item has ended. Its files stay in `.satelle/runtime/files/ITEM.git`, and are back in
+the folder when the item goes on. A folder that holds something else than the revision at which the item ended stays, and
+`satelle serve` says so once.
+
+These variables are set, and those that do not apply are empty or missing:
 
 | Variable | What it holds |
 |---|---|
@@ -2697,6 +2704,11 @@ Each secret that the step or gate lists is a variable of its own name. When the 
 whose name looks like one (token, secret, key, password, credential) is taken out of the environment.
 `GIT_CONFIG_KEY_` with a number stays, because it names a setting of git.
 
+On a machine that was started with `satelle worker --start` and without `SATELLE_GIT_TOKEN`, git in the script of a
+step, a gate or a word of `offers.scripts` gets the token of the server, whether or not the factory names secrets or
+the step lists one. It is no secret of the factory and is in no variable. What git on that machine is signed in with
+otherwise is used first. See [Without a git token](RUN.md#without-a-git-token).
+
 The script of a secret runs in the root of the factory with `SATELLE_SECRET`, the name of the secret, and prints the
 value.
 
@@ -2741,7 +2753,11 @@ holds a secret are closed to others, although all run as the same user:
 An agent that can reach something else that starts programs for it, such as docker, is not held by this. Neither are files:
 what the user has on the disk, as a sign-in at a provider, an agent can read as far as its own rules let it.
 
-The commands an agent runs also find `SATELLE_SESSION`, the session they are in.
+The commands an agent runs also find `SATELLE_SESSION`, the session they are in. Where the applied files have an
+[owns.toml](#ownstoml) and the agent may run commands, there is also `SATELLE_RUNS_FOR`, with the repository, the workflow and the
+step on a line each. An installed hook reads it, so that it lets the step run what `owns.toml` gives it. It was not tried
+whether `agy` passes it on to a hook. If it does not, the hook refuses the step those commands too.
+
 In a [machine check](RUN.md#check-a-machine) the command that Satelle brings finds `SATELLE_RAN`: the pipe by which Satelle
 sees that it started. No script of a factory gets it.
 

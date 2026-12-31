@@ -18,9 +18,13 @@ import (
 
 type hooks struct {
 	file, dir string
+	key       string
 	each      []hook
+	whole     string
 	change    func(value []byte, wanted hook, known func(words []string) bool) (made []byte, taken []Hook, err error)
 }
+
+var hooked = map[string]*hooks{}
 
 type hook struct {
 	name, event, matcher, handler string
@@ -76,21 +80,25 @@ func callOf(command string) (words []string, ours bool) {
 	return words, true
 }
 
-func Briefed() (programs []string) {
-	for _, name := range slices.Sorted(maps.Keys(adapters)) {
-		if adapters[name].hooks != nil {
-			programs = append(programs, name)
-		}
-	}
-	return programs
+func Briefed() []string { return having(briefName) }
+
+func Asking() []string { return having(ownsName) }
+
+func having(name string) []string {
+	return slices.DeleteFunc(slices.Sorted(maps.Keys(hooked)), func(program string) bool {
+		_, has := hooked[program].named(name)
+		return !has
+	})
 }
 
 func (h *hooks) read(root string) (path string, data []byte, err error) {
 	path = filepath.Join(root, h.file)
+	at := root
 	if root, err = filepath.EvalSymlinks(root); err != nil {
 		return path, nil, err
 	}
-	for _, at := range []string{filepath.Dir(path), path} {
+	for _, name := range strings.Split(h.file, "/") {
+		at = filepath.Join(at, name)
 		if _, err := os.Lstat(at); errors.Is(err, os.ErrNotExist) {
 			return path, []byte("{}\n"), nil
 		}
@@ -107,7 +115,7 @@ func (h *hooks) read(root string) (path string, data []byte, err error) {
 }
 
 func (h *hooks) rewritten(path string, data []byte, wanted hook, known func([]string) bool) (made string, taken []Hook, err error) {
-	start, end, err := keyAt(path, data, "hooks")
+	start, end, err := keyAt(path, data, h.key)
 	if err != nil {
 		return "", nil, err
 	}
@@ -118,11 +126,11 @@ func (h *hooks) rewritten(path string, data []byte, wanted hook, known func([]st
 	changed, taken, err := h.change(value, wanted, known)
 	switch {
 	case err != nil:
-		return "", nil, fmt.Errorf("hooks of %s cannot be read, and it is left as it is: %w", path, err)
+		return "", nil, fmt.Errorf("%s of %s cannot be read, and it is left as it is: %w", h.key, path, err)
 	case bytes.Equal(changed, value):
 		return string(data), nil, nil
 	case start == 0:
-		return withMember(data, "hooks", string(changed)), taken, nil
+		return withMember(data, h.key, string(changed)), taken, nil
 	}
 	return string(data[:start]) + string(changed) + string(data[end:]), taken, nil
 }
@@ -138,14 +146,11 @@ func InstallOwns(dir, program string) (Briefing, error) {
 func anyCall([]string) bool { return true }
 
 func installHook(dir, program, name string, known func(words []string) bool) (b Briefing, err error) {
-	h := adapters[program].hooks
-	if h == nil {
-		return b, fmt.Errorf("%s has no hooks that Satelle knows", program)
+	h := hooked[program]
+	if !slices.Contains(having(name), program) {
+		return b, fmt.Errorf("%s has no hook %s that Satelle knows, and nothing was written", program, name)
 	}
-	wanted, has := h.named(name)
-	if !has {
-		return b, fmt.Errorf("%s has no hook %s that Satelle knows", program, name)
-	}
+	wanted, _ := h.named(name)
 	root, err := toChange(dir)
 	if err != nil {
 		return b, err
@@ -158,8 +163,8 @@ func InstallHooks(ctx context.Context, dir string, known func(words []string) bo
 	if err != nil {
 		return nil, err
 	}
-	for _, program := range Briefed() {
-		h, made := adapters[program].hooks, Installed{Program: program}
+	for _, program := range slices.Sorted(maps.Keys(hooked)) {
+		h, made := hooked[program], Installed{Program: program}
 		for _, one := range h.each {
 			made.Hooks = append(made.Hooks, one.name)
 		}
@@ -200,6 +205,19 @@ func (h *hooks) install(root string, wanted []hook, known func(words []string) b
 	if err != nil {
 		return b, err
 	}
+	if h.whole != "" {
+		if string(data) == h.whole {
+			return b, nil
+		}
+		if exists(path) {
+			return b, fmt.Errorf("%s holds another text than Satelle writes there, and it is left as it is: move it away, and run this again", path)
+		}
+		if err := replaceKept(path, h.whole); err != nil {
+			return b, err
+		}
+		b.Changed = true
+		return b, nil
+	}
 	made, all := string(data), []Hook(nil)
 	for _, one := range wanted {
 		var taken []Hook
@@ -230,7 +248,7 @@ func (h *hooks) lacksBrief(dir string) (path string, lacks bool) {
 
 func DeadHooks(dir string, known func(words []string) bool) (notes []string) {
 	for _, program := range Briefed() {
-		h := adapters[program].hooks
+		h := hooked[program]
 		path, data, err := h.read(dir)
 		var dead []Hook
 		if err == nil {

@@ -815,7 +815,7 @@ the next serve; the newest 100 are kept.
 |---|---|
 | `there is no state.db` | No command has kept a state here yet, or the file was removed. |
 | `state.db cannot be opened or read: ...` | It is damaged, your user may not read it, or another program held it locked for too long. |
-| `state.db is of another form: it has "...", and this program has "..."` | Another version of satelle wrote it. Once after an update is usual. When it comes again and again, two copies of satelle take turns in this factory. |
+| `state.db is of another form: it has "...", and this program has "..."` | Another version of satelle wrote it. Once after an update is usual, see [Take a new release](#take-a-new-release). When it comes again and again, two copies of satelle take turns in this factory. |
 | `state.db does not fit the ledger: ...` | The ledger was replaced by that of another machine, or a question with `after` goes on from an entry older than the state. |
 
 `serve`, `service run`, `join`, `worker`, `brief` and `query --follow` read the
@@ -2234,8 +2234,10 @@ repositories at GitHub belong to the factory. Nobody makes an account, an App or
     token only for that address, and never over plain http.
   - What git on that machine is signed in with otherwise is used first, and the server is asked only when
     there is nothing.
-  - The scripts of steps and gates get it from git in the same way, unless the factory
-    [names secrets](SUBSTRATE.md#satelletoml). An agent gets none.
+  - The scripts of steps and gates, and those of words under `offers.scripts`, get it from git in the same
+    way, also when the factory [names secrets](SUBSTRATE.md#satelletoml). They can push with it as well as
+    fetch. It is in no variable of the script. An agent gets none, and neither does the script of
+    `machine.check`, of `secrets.NAME.command` or of `pool.command`.
   - When the server gives none, the log of the worker and `satelle status` say why in its words.
 
 ### An issue becomes a request
@@ -3117,9 +3119,11 @@ gets a new one when one ends:
 - Their addresses are https.
 - The key was made with `--factory`.
 
-A token of its own is still needed for a repository at another provider, for a push that changes files under
-`.github/workflows`, and for a script that calls git in a factory that names secrets: such a script takes the
-token as a secret. A token from the server does not sign `gh` in: a script that calls `gh` needs
+The scripts of steps, gates and words of `offers.scripts` get the token of the server from git too, also when
+the factory names secrets.
+
+A token of its own is still needed for a repository at another provider, and for a push that changes files
+under `.github/workflows`. A token from the server does not sign `gh` in: a script that calls `gh` needs
 `SATELLE_GIT_TOKEN` on the worker, or a secret that signs `gh` in.
 
 ### A container that leads
@@ -3364,7 +3368,8 @@ satelle install hooks
 
 - It brings the hook that [tells a session what waits](#tell-a-session-what-waits) and the one that
   [keeps it from what another repository owns](#keep-a-session-from-what-another-repository-owns), for each agent program
-  that Satelle has hooks for. Today that is Claude Code, with `.claude/settings.json`.
+  that Satelle has such a hook for. Today `claude` has both, and `grok`, `agy` and `pi` have the second. The files are in
+  the table there.
 - Commit each file that it names. A clone and another machine then have the hooks too. Nothing in them is of the machine
   on which you ran it.
 - Run it again after an update of Satelle. A hook in an earlier form is replaced, and so is one that calls a command which
@@ -3372,8 +3377,9 @@ satelle install hooks
 - When git ignores such a file and does not track it, the command prints the ignore file, the number of the line and its
   text, also when that is your own ignore file outside of the repository. Take the line out, or add the file with
   `git add --force`.
-- A file that cannot be read as settings, or that is a link to a place outside of the checkout, is left as it is. The
-  command goes on with the other programs, names that file with the reason, and ends with an error.
+- A file that cannot be read as settings, that is a link to a place outside of the checkout, or that holds another text
+  where the whole file is Satelle's, is left as it is. The command goes on with the other programs, names that file with
+  the reason, and ends with an error.
 
 A hook is a help and no wall. Whoever has the files can take it out, and a session that is opened elsewhere does not have
 it. A rule that has to hold is held by a gate of the workflow: see
@@ -3431,24 +3437,45 @@ reads at the start, such as `AGENTS.md`, that it runs `satelle brief` first, and
 
 ## Keep a session from what another repository owns
 
-`owns.toml` says which repository owns which command: see [owns.toml](SUBSTRATE.md#ownstoml). The agents of steps that
-run on `claude` are asked before each command with nothing installed. For the sessions of Claude Code that a person
-opens, [`satelle install hooks`](#install-the-hooks-of-satelle) brings the hook with all others. For this one alone, run
-this once in the checkout of the factory:
+`owns.toml` says which repository owns which command: see [owns.toml](SUBSTRATE.md#ownstoml). For the sessions that a
+person opens, [`satelle install hooks`](#install-the-hooks-of-satelle) brings the hook of each program with all others. For
+this one alone, run the line of each program that is used, once, in the checkout of the factory:
 
 ```sh
 satelle claude install owns
+satelle grok install owns
+satelle agy install owns
+satelle pi install owns
 ```
 
-- It writes a hook for `PreToolUse` into `.claude/settings.json` of that checkout. An earlier form of this hook is
-  replaced. Every other hook and setting stays, and run again it changes nothing. Commit the file.
+| Program | The file that it writes |
+|---|---|
+| `claude` | `.claude/settings.json` |
+| `grok` | `.grok/hooks/satelle.json` |
+| `agy` | `.agents/hooks.json`, under the key `satelle-owns` |
+| `pi` | `.pi/extensions/satelle-owns.ts` |
+
+- An earlier form of this hook is replaced. Every other hook and setting in the file stays, and run again it changes
+  nothing. Commit the file. The file for `pi` is Satelle's alone: when it holds another text it is left as it is, and the
+  command says so.
 - Whoever opens the factory needs `satelle` on the `PATH`.
+- `grok`, `agy` and `pi` read the file only once the person trusts the folder.
+- `grok` also reads the hook of `claude`. Where both are there, it asks once for each command.
 - An owned command does not run in such a session. The agent reads which command it was, which repositories own it, and that
   the change is raised there with `satelle request`. A command that the file lists as reading runs, and so does one that it
   does not name.
 - The answer comes from the applied files on this machine. It needs no server.
 - When Satelle cannot judge a command, such as when the applied file cannot be read, the command runs and the session shows
-  why. So a fault of Satelle does not keep a session from mending it.
+  why. `agy` writes it to its log instead. So a fault of Satelle does not keep a session from mending it.
+
+A session of any other program cannot ask: Satelle has no hook for it.
+
+The agent of a step:
+
+- On `claude` it is asked before each command with nothing installed.
+- `grok` and `agy` take no such hook at their start. There the agent is held by the rules that Satelle passes, which name
+  the commands it may run. It is asked only where the file above is in the checkout of its repository.
+- `pi` does no step.
 
 It stops a slip and is no lock, as [every hook](#install-the-hooks-of-satelle):
 
@@ -4265,6 +4292,16 @@ satelle update
   checks it as the install script does. Then it puts it in the place of the
   program that runs it, and keeps the one before as `<name>.prev` beside it.
   When nothing is newer it says so. When a check fails, nothing is changed.
+- The [notes of a release](https://github.com/orbelle/satelle-2/releases) say when each
+  machine makes its state anew once after it. In each factory the first command that
+  uses the kept state then reads the whole ledger, and so does each command that
+  runs at the same moment. With a large ledger each of them can take minutes and more
+  than 1 GB of memory, so let the first one end before you give the next. Later
+  commands are as fast as before.
+  [When a command made the state again](#when-a-command-made-the-state-again)
+  says how the log shows it. The notes compare a release only with the one just before
+  it: when you skip releases, read the notes of those between too. They also say it
+  when it could not be found out.
 - You must be able to write the folder of the program, and its file system must take
   hard links, see [What a machine can do without](MACHINES.md#what-a-machine-can-do-without).
 - It touches no sign-in, factory or role, and does not ask the hub.
@@ -4346,7 +4383,8 @@ Each command takes the full commit. `RELEASE_BRANCH` names the released branch
 1. `scripts/release/build.sh COMMIT` builds the program for Linux and macOS
    with `install.sh` and `SHA256SUMS`, an image archive for each of
    satelle-server, satelle-hub and the worker, and `release.json`: the
-   commit, the version and each image's kind, archive, the sha256 of that archive
+   commit, the version, the form of the kept state as `satelle version --state` prints
+   it, and each image's kind, archive, the sha256 of that archive
    and the digest by which a registry knows the image. It needs go,
    git, jq, tar, xz and gpgv, and neither docker nor the rights of root. It reads
    Debian's base image from Docker Hub and packages from `deb.debian.org`, and keeps
@@ -4359,7 +4397,10 @@ Each command takes the full commit. `RELEASE_BRANCH` names the released branch
    worker's archive from the draft to `ghcr.io/orbelle/satelle-2-worker`, under the
    commit and the version and with the digest of `release.json`. When the image does
    not get there, `publish.sh` fails with the address of the run and the release
-   stays a draft. Run again, it finishes what is missing. It needs `gh` with the
+   stays a draft. Run again, it finishes what is missing. Last it compares the form of
+   the kept state with that in `release.json` of the latest release. Unless both are
+   the same, the notes say that each machine makes its state anew. When it cannot find
+   that out, they say so too, and the release is published all the same. It needs `gh` with the
    scope `repo`, `curl` and `jq`; the right to push is the workflow's own. When the
    image cannot be pulled without a sign-in it says where an admin makes the package
    public, and publishes the release all the same.

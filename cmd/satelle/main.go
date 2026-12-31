@@ -248,7 +248,7 @@ var usage = `satelle COMMAND
   query --server QUESTION           put a question to the server that this factory has joined, which answers it from its
                                     own rows, with at most 500 rows of a part, and print the answer in one line
   query --parts                     the parts that a question can name, and the fields of each
-  install hooks                     put every hook that satelle has for each agent program into the settings of this
+  install hooks                     put every hook that satelle has for each agent program into its files in this
                                     repository, or renew it; it names the line by which git ignores such a file
   services                          ask the server that this factory has joined how each copy of its services does, whether
                                     satelle-hub answers and how far the live data of the factory is behind; it changes
@@ -260,8 +260,9 @@ var usage = `satelle COMMAND
   update                            put the newest release in the place of this program, and keep the one before
                                     beside it; a serve that runs goes on as the new one, and so does what it runs;
                                     an open screen goes on as the new one too
-  version [--takes]                 the version and the commit of this program; --takes says which work of a
-                                    running serve it can take over
+  version [--takes] [--state]       the version and the commit of this program; --takes says which work of a
+                                    running serve it can take over; --state says which form of the kept state it
+                                    can use
 
 satelle COMMAND --help prints the help of each command, or of all that begin with that word, and does nothing else.
 ` + jsonUsage(takeJSON) + forMessage
@@ -497,7 +498,7 @@ func heard(ctx context.Context, name string, args []string) (done func()) {
 func resolved(name string, args []string) (string, []string) {
 	does := strings.Join(args, " ")
 	switch {
-	case does == installAutomode && slices.Contains(host.Automodes(), name), (does == installBrief || does == installOwns) && slices.Contains(host.Briefed(), name):
+	case does == installAutomode && slices.Contains(host.Automodes(), name), does == installBrief && slices.Contains(host.Briefed(), name), does == installOwns && slices.Contains(host.Asking(), name):
 		return does, []string{name}
 	case slices.Contains(groups, name) && len(args) != 0:
 		return name + " " + args[0], args[1:]
@@ -559,6 +560,9 @@ func (c call) version() error {
 		return err
 	case slices.Equal(c.args, []string{host.Takes}):
 		_, err := fmt.Fprintln(c.out, host.Before, host.Form)
+		return err
+	case slices.Equal(c.args, []string{"--state"}):
+		_, err := fmt.Fprintln(c.out, form())
 		return err
 	}
 	return errUsage
