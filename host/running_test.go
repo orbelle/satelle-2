@@ -71,6 +71,11 @@ func TestASettingThatCannotBeIsRefusedWithTheReason(t *testing.T) {
 			refused(`machine_type cannot be "`+value+`": it is server or balanced`, machine, "machine_type="+value)
 		}
 	}
+	for _, machine := range []string{"", "nut"} {
+		for _, value := range []string{"0", "-1", "1.5"} {
+			refused(`heavy_gates cannot be "`+value+`": it is a whole number of at least 1`, machine, "heavy_gates="+value)
+		}
+	}
 	refused(`"moon" is no machine of this factory`, "moon", "max_stories=1")
 	refused("parallel.limit is a setting of the factory", "nut", "parallel.limit=2")
 	for _, value := range []string{"a", ""} {
@@ -271,10 +276,10 @@ func TestAnApplyThatChangesMachinesTomlEndsWhatWasSetForTheMachines(t *testing.T
 	}
 	w.put(file("nut", 6))
 	must(t, w.takeSettings(t.Context()))
-	w.sets("", "max_stories=4", "machine_type=dedicated", "parallel.limit=9")
+	w.sets("", "max_stories=4", "machine_type=dedicated", "heavy_gates=2", "parallel.limit=9")
 	const tags = "nut-one machine_tags=machine:container,b"
-	w.sets("nut", "max_stories=4", "machine_type=dedicated", "machine_tags=machine:container,b")
-	all := []string{"machine_type=dedicated", "max_stories=4", "parallel.limit=9", tags, "nut-one machine_type=dedicated", "nut-one max_stories=4"}
+	w.sets("nut", "max_stories=4", "machine_type=dedicated", "heavy_gates=3", "machine_tags=machine:container,b")
+	all := []string{"heavy_gates=2", "machine_type=dedicated", "max_stories=4", "parallel.limit=9", "nut-one heavy_gates=3", tags, "nut-one machine_type=dedicated", "nut-one max_stories=4"}
 	w.put(map[string]string{"skills/other.md": "Do it.\n"})
 	remain("after an apply of another file", all...)
 	inForce("after an apply of another file", 4, engine.Server)
@@ -283,8 +288,8 @@ func TestAnApplyThatChangesMachinesTomlEndsWhatWasSetForTheMachines(t *testing.T
 	remain("after an apply of another alias", "parallel.limit=9", tags)
 	inForce("after an apply of another alias", 6, engine.Balanced)
 
-	w.sets("", "max_stories=4", "machine_type=dedicated")
-	w.sets("box", "max_stories=4", "machine_type=dedicated")
+	w.sets("", "max_stories=4", "machine_type=dedicated", "heavy_gates=2")
+	w.sets("box", "max_stories=4", "machine_type=dedicated", "heavy_gates=3")
 	w.put(map[string]string{"skills/other.md": "Do it well.\n"})
 	remain("set again, and after an apply of another file", all...)
 	w.put(file("box", 5))

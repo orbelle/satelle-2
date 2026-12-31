@@ -552,6 +552,19 @@ func TestCheckTakesOnlyMinusOneOrAWholeNumberAsMaxStories(t *testing.T) {
 	}
 }
 
+func TestCheckTakesOnlyAWholeNumberOfAtLeastOneForHeavyGates(t *testing.T) {
+	w := newTrial(t)
+	for key, at := range map[string]string{"heavy_gates": "", "machines.nut.heavy_gates": "[machines.nut]\n"} {
+		for value, good := range map[string]bool{"1": true, "7": true, "0": false, "-1": false, "1.5": false, "\"4\"": false} {
+			write(t, filepath.Join(w.Root, folder, machinesFile), at+"heavy_gates = "+value+"\n")
+			_, err := Check(w.Root)
+			if want := "machines.toml: " + key + " is " + strings.Trim(value, "\"") + ", and it is a whole number of at least 1"; good != (err == nil) || err != nil && err.Error() != want {
+				t.Errorf("%s = %s: %v", key, value, err)
+			}
+		}
+	}
+}
+
 func TestCheckTakesOnlyAnAmountOfMemoryForARun(t *testing.T) {
 	w := newTrial(t)
 	for key, at := range map[string]string{"run_memory": "", "machines.nut.run_memory": "[machines.nut]\n"} {
