@@ -150,7 +150,7 @@ func (w *web) gitToken(out http.ResponseWriter, r *http.Request) error {
 	if len(ids) == 0 {
 		return cloud.Refuse(http.StatusConflict, "the factory %s is connected to GitHub, but to no repository that the App reaches: see its page GitHub", asked.Factory)
 	}
-	given, err := w.GitHub.Token(r.Context(), l.Installation, ids)
+	given, err := w.GitHub.Token(r.Context(), l.Installation, ids, now.Permissions)
 	if err != nil {
 		w.Log.Printf("a machine got no token for git: %v", err)
 		service.Fail(r.Context(), err)
