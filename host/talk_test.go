@@ -312,6 +312,7 @@ func TestARequestIsAnsweredOnlyByAMachineWhoseRolesHaveItsWorkflow(t *testing.T)
 	plain.serve()
 	a.knowsOf(2)
 	a.waits("sto_bell", waits)
+	a.agreesWithTheServer("while a request waits for a role", "waits")
 	forger.serve()
 	last := a.answered("sto_bell", 2).Lines[1]
 	if who := a.answerers("sto_bell"); last.Text != "It is done." || last.Failed || !slices.Equal(who, []string{"host 3"}) {

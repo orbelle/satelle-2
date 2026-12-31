@@ -2965,6 +2965,38 @@ satelle query --server '{"version":1,"parts":{
 - `--follow` and `--wait` are not taken with it.
 - It needs the right `see`. While the server still fills its rows after an update, it says so: ask again later.
 
+**What only a machine can ask for.** These six parts are answered with `--server` alone. Without it, and for an AI client, they are
+unknown.
+
+| Part | What it has |
+|---|---|
+| `item` | `state`: all that is known of the stories, tasks and trials that `where` names by `id`, open or ended, as a machine works it out from the whole ledger |
+| `applied` | what is in force: the version, the applied commit, how it came, the running settings, the members with their roles, and the limits of the agents. When `taken` under `running` is `false`, the settings still come from `satelle.toml` |
+| `workflows` | in `set`, the workflows and all that was applied with them, for the versions that `where` names by `id`, also for one that is no longer applied |
+| `items` | each field of `satelle story ls --json`, for open and ended stories, tasks and trials. The names are in small letters, with `_` between words |
+| `status` | what `satelle status --json` says of the factory. The names of the fields are in small letters, with `_` between words |
+| `record` | an event as it was recorded, with its `hash` and with `prev`, the hash of the event before it, for the numbers that `where` names by `id` |
+
+One whole story, and what is in force:
+
+```sh
+satelle query --server '{"version":1,"parts":{"item":{"where":{"id":"sto_1a2b3c4d"}}}}'
+satelle query --server '{"version":1,"parts":{"applied":{}}}'
+```
+
+- A field that is empty is left out.
+- A `state` or a `set` above 1 MiB comes in pieces. The first piece is a text, and `cut` has the number to go on with. Ask
+  again with it, `"item":{"where":{"id":"sto_1a2b3c4d"},"give":["state"],"from":NUMBER}`, until there is no `cut`. The pieces in
+  their order are the JSON.
+- `branch`, `trial`, `stories` and `became` of `items` can be given, and not be used in `where` or `order`.
+- `status` leaves out what a machine says of itself, such as its load, its service and its programs. It also lacks what only the
+  repository of the factory has:
+  - whether an orchestrator is there, when no `gone_after` was applied. `session` then has only when one was last heard.
+  - which factories `satelle.toml` names. A question to one that it does not name stands there without that reason.
+  - the text of a judged change. Its revision and its files are in `item`.
+  - the title and the date of an applied commit that was recorded without them.
+- `pool` under `status` is what the orchestrator last told the server. While no machine is the orchestrator, it is left out.
+
 ### Ask how the services do
 
 On a machine that has joined a server, in the folder of the factory:

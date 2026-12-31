@@ -153,7 +153,9 @@ func TestADraftIsChangedInWordsAndRaisedOnceByWhoeverMayChange(t *testing.T) {
 	if it := w.item("sto_1"); it.Title != "A loud bell" || it.Text != "AC1: it rings" || it.Repository != "child" || !slices.Equal(it.From, []string{"req_1"}) || it.Raised.By != "ann" {
 		t.Errorf("the story is not the draft as it was changed: %+v", it)
 	}
-	drafted(aChore("sto_3", "child"))
+	unworded := aChore("sto_3", "child")
+	unworded.Text = "It rusts."
+	drafted(unworded)
 	_, state := w.fold()
 	it := w.item("req_1")
 	if open := state.Drafts(&it); len(open) != 1 || open[0].ID != "sto_3" || len(it.Talk.Drafts) != 2 {

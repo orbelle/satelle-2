@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/engine"
 )
 
@@ -158,7 +159,8 @@ func together(has map[string]map[string][]engine.Action) map[string]bool {
 func (f *Factory) paced(c Config, a engine.Action) string {
 	why, _ := f.pacedBy(c, a)
 	if why != "" && c.Parallel.Limit == 0 {
-		why += f.resting(f.inForce(c), a)
+		r, stays := f.inForce(c), f.staysOnPrime(a)
+		f.crew(false, func(c query.Crew) { why += c.Resting(r, a, stays) })
 	}
 	return why
 }

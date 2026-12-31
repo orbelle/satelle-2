@@ -15,6 +15,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/client"
+	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
 )
@@ -153,10 +154,6 @@ func (f *Factory) exceptions() ([]engine.Exception, error) {
 		}
 	}
 	return all, err
-}
-
-func notEnded(all []engine.Exception) (left []engine.Exception) {
-	return slices.DeleteFunc(slices.Clone(all), func(x engine.Exception) bool { return x.Ended != nil })
 }
 
 func (f *Factory) ranUnder(id, command string) error {
@@ -318,7 +315,7 @@ func (f *Factory) KeepExceptionEnd(what string, by engine.Actor) (ended []string
 	if err != nil {
 		return nil, err
 	}
-	left := notEnded(all)
+	left := query.NotEnded(all)
 	if len(left) == 0 {
 		return nil, engine.NoException
 	}

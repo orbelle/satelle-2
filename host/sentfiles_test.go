@@ -235,8 +235,10 @@ func TestAnAgentElsewhereWorksOnTheFilesOfTheCommandBeforeAndTheNextOneHasItsFil
 	a, b := all[0], all[1]
 	a.serve()
 	a.says("this machine is prime under number")
-	b.serve()
 	must(t, a.Book.Create("sto_1", engine.Created{Title: "one"}, ann))
+	a.waits("sto_1", "waits for a machine that can run forger: the work of the step")
+	a.agreesWithTheServer("while a session waits for a role", "waits")
+	b.serve()
 	a.until("the item ends", func() bool { return a.ended("sto_1") })
 	for step, want := range map[string]string{"first": "host 1", "second": "host 2", "third": "host 1"} {
 		if done := a.finished("sto_1", step); len(done) == 0 || slices.ContainsFunc(done, func(r engine.Result) bool { return r.Verdict != engine.Passed }) {

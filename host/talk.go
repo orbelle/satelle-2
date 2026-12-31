@@ -14,15 +14,16 @@ import (
 	"github.com/pelletier/go-toml/v2"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
 const (
-	here       = "this machine"
+	here       = query.Here
 	draftsHere = "drafts"
 
-	ofTalk engine.Kind = "talk"
+	ofTalk = query.OfTalk
 )
 
 type talks struct {
@@ -93,26 +94,9 @@ func (f *Factory) openTalks() (requests engine.Requests, open []engine.Item) {
 	return requests, open
 }
 
-func (f *Factory) talksWaiting(serving bool) (lines []Line) {
-	requests, open := f.openTalks()
-	if requests.Talk == nil {
-		return nil
-	}
-	for _, it := range open {
-		if why := f.noneFor(theAnswer(it, requests.Talk.Agent), serving); why != "" && it.Talk.Turn == nil {
-			lines = append(lines, Line{Item: it.ID, Step: it.Step, What: why + ": the answer to the request"})
-		}
-	}
-	return lines
-}
-
 func (f *Factory) talkTurns() (turns []engine.Item) {
 	_, open := f.openTalks()
 	return slices.DeleteFunc(open, func(it engine.Item) bool { return it.Talk.Turn == nil })
-}
-
-func theAnswer(it engine.Item, agent string) engine.Action {
-	return engine.Action{Item: it.ID, Workflow: it.Workflow, Kind: ofTalk, Agent: agent}
 }
 
 func (f *Factory) answerNext(ctx context.Context, it engine.Item, requests engine.Requests, run func(func())) error {
@@ -135,7 +119,7 @@ func (f *Factory) answerNext(ctx context.Context, it engine.Item, requests engin
 	}
 	who := f.me()
 	var name string
-	if f.byRole(theAnswer(it, talk.Agent)) {
+	if f.byRole(query.TheAnswer(it, talk.Agent)) {
 		if who, name, err = f.talkerElsewhere(ctx, c, it, talk.Agent); err != nil || who == "" {
 			return err
 		}
@@ -184,7 +168,7 @@ func (f *Factory) talkerElsewhere(ctx context.Context, c Config, it engine.Item,
 		if _, reached := f.limit(name, of); !ok || reached {
 			continue
 		}
-		a := theAnswer(it, name)
+		a := query.TheAnswer(it, name)
 		if who, _, _, _, _ = f.pick(ctx, c, a); who == "" {
 			continue
 		}

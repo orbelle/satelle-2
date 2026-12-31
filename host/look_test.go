@@ -165,6 +165,7 @@ func TestALookByAnAgentIsDoneOnlyByAMachineWithARoleForItsGate(t *testing.T) {
 	must(t, a.Book.Create("sto_done", engine.Created{Title: "the done one", Repository: "child"}, ann))
 	a.until("the other story ends", func() bool { return a.ended("sto_done") })
 	a.waits("sto_look", "waits for a machine that can run judge: gate wanted")
+	a.agreesWithTheServer("while a look waits for a role", "waits")
 	judge.serve()
 	a.until("the look has ended", func() bool { it, _ := a.item("sto_look"); return it.Look != nil })
 	it, err := a.item("sto_look")
