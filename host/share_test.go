@@ -76,6 +76,7 @@ func (s *site) fleet(n int, config string, flows map[string]string, scripts map[
 		if s.unswept {
 			m.swept = time.Now().Add(24 * time.Hour)
 		}
+		m.aroundWork = s.around
 		if s.hands {
 			m.serveNext(takes)
 		} else {

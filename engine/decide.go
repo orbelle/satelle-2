@@ -255,8 +255,6 @@ func (v view) next() []Action {
 		return v.paused()
 	case it.Call != nil:
 		return v.called()
-	case v.overstays():
-		return v.expires()
 	case it.Request != nil:
 		return v.request()
 	case v.step.Park:
@@ -290,7 +288,7 @@ func (v view) next() []Action {
 	if began.IsZero() && !v.step.works() && len(v.step.Gates) == 0 {
 		began = it.Entered.Add(it.Rested)
 	}
-	if v.step.Queue == "" && !began.IsZero() && len(it.Waiting) == 0 && v.spent(v.step.Limit, began) {
+	if v.step.Queue == "" && !began.IsZero() && len(it.Waiting) == 0 && v.spent(v.step.stay(), began) {
 		return v.ranOut()
 	}
 	if v.step.Stories != nil {
@@ -357,17 +355,6 @@ func (v view) mixed() string {
 		return ""
 	}
 	return fmt.Sprintf("it carries stories of %d repositories (%s), and a task works in one", len(of), strings.Join(of, ", "))
-}
-
-func (v view) overstays() bool {
-	open := v.it.Open[""]
-	return open.NoPlace && open.Kind == KindCommand && v.spent(v.step.placeless(), open.Started)
-}
-
-func (v view) expires() []Action {
-	a := v.base(KindExpire, fmt.Sprintf("the limit of %s for work without a place ran out", v.step.placeless()))
-	a.Attempt = v.it.Open[""].Attempt
-	return []Action{a}
 }
 
 func (v view) called() []Action {
@@ -462,7 +449,8 @@ func (v view) timed() bool {
 	}
 	timed := v.step.Limit != 0 || v.step.Queue != "" || v.step.NoPlace
 	for _, open := range v.it.Open {
-		timed = timed || v.set.Gates[open.Gate].most(open.Asked) != 0
+		g := v.set.Gates[open.Gate]
+		timed = timed || g.light() || g.most(open.Asked) != 0
 	}
 	if len(v.it.Waiting) == 0 {
 		return timed

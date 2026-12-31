@@ -738,6 +738,7 @@ func (f *Factory) takeTasks(ctx context.Context, r *handover, open []engine.Acti
 	s.expected = r.Expected
 	for _, l := range r.Results {
 		s.tasks[l.ID] = &task{lease: l, cancel: func() {}, result: l.Result}
+		f.scripts.notes(l.Event, true)
 	}
 	for _, h := range s.hands {
 		if h.lease.ID != 0 {
@@ -760,6 +761,7 @@ func (f *Factory) taken() (files, sessions, attached, signIns []string) {
 
 func (f *Factory) dropClosed() {
 	open := f.Book.Begun(func(engine.Action) bool { return true })
+	f.scripts.keepOnly(open)
 	s := &f.share
 	var closed []*hand
 	s.mu.Lock()
