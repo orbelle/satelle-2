@@ -380,7 +380,7 @@ func TestWhileNoMachineIsPrimeTheListSaysWhichMachinesDoNotAnswer(t *testing.T) 
 	for _, path := range []string{home, needs} {
 		body := w.page(path)
 		w.equal("the rows on "+path, entriesOf(body), "machine-4", "machine-5", w.rowAt(atLimit))
-		if got, want := words(rowsOf(body)["machine-5"]), "Machine m5: No machine takes work no answer operator 3h 4m"; got != want {
+		if got, want := words(rowsOf(body)["machine-5"]), "m5 m5: No machine takes work no answer operator 3h 4m"; got != want {
 			t.Errorf("on %s the machine says %q, and not %q", path, got, want)
 		}
 		w.equal("the number", textsOf(viewsOf(body))[1:2], "Actions 2")

@@ -22,6 +22,7 @@ func TestABlockerOfAnAgentIsAskedAboutAnsweredAndResolvedAndEnds(t *testing.T) {
 	m := w.machine("laptop", w.newer)
 	m.makeFactory("trial", map[string]string{"satelle.toml": settings("trial", "") + fmt.Sprintf("%q = [\"reader\"]\n", u.Username)})
 	m.works()
+	lack := m.lackIsListed()
 	orchestrator := *m
 	orchestrator.env = append(slices.Clone(m.env), "CLAUDECODE=1")
 	const wrong = "The account of the shop is closed"
@@ -30,19 +31,24 @@ func TestABlockerOfAnAgentIsAskedAboutAnsweredAndResolvedAndEnds(t *testing.T) {
 	id := m.raise("A letter", "Dear reader\nmake letter kind | kinder")
 
 	number := ""
-	waitsFor := func(whom string) bool {
+	actions := func() (f found) {
 		t.Helper()
-		var f found
 		said := orchestrator.ok("query", `{"version":1,"parts":{"actions":{"give":["id","title","for"]}}}`)
 		if err := json.Unmarshal([]byte(said), &f); err != nil {
 			t.Fatalf("%v\n%s", err, said)
 		}
-		rows := f.Parts.Actions.Rows
-		if len(rows) != 1 || rows[0].Title != wrong || rows[0].For != whom {
-			return false
+		return f
+	}
+	waitsFor := func(whom string) bool {
+		t.Helper()
+		rows := actions().Parts.Actions.Rows
+		for _, row := range rows {
+			if len(rows) == 1+lack && row.Title == wrong && row.For == whom {
+				number = fmt.Sprint(row.ID)
+				return true
+			}
 		}
-		number = fmt.Sprint(rows[0].ID)
-		return true
+		return false
 	}
 	w.await("the orchestrator finds the blocker among the actions", func() bool { return waitsFor("orchestrator") })
 	if said := orchestrator.ok("brief"); !strings.Contains(said, "- action "+number+", blocker: "+wrong) {
@@ -68,8 +74,8 @@ func TestABlockerOfAnAgentIsAskedAboutAnsweredAndResolvedAndEnds(t *testing.T) {
 		t.Errorf("the orchestrator does not read the answer:\n%s", said)
 	}
 	orchestrator.ok("action", "resolve", number, "the shop sells again")
-	if said := orchestrator.ok("query", `{"version":1,"parts":{"actions":{"give":["id"]}}}`); !strings.Contains(said, `"rows":[]`) {
-		t.Errorf("after the end the query still finds an action:\n%s", said)
+	if rows := actions().Parts.Actions.Rows; len(rows) != lack {
+		t.Errorf("after the end the query finds %+v", rows)
 	}
 	for _, list := range []string{"status", "brief"} {
 		if said := orchestrator.ok(list); strings.Contains(said, wrong) {

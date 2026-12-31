@@ -171,6 +171,7 @@ func TestOneQuestionGetsAllItsPartsAsOfOneMoment(t *testing.T) {
 	w := newWorld(t)
 	done := w.story("Part one", part("one", "2", "2"))
 	w.serve()
+	lack := w.lackIsListed()
 	w.at("done", done)
 	w.until("the release ends", func() bool {
 		return len(w.query(question(`"releases":{"where":{"ended":true}}`)).Parts["releases"].Rows) == 1
@@ -207,8 +208,8 @@ func TestOneQuestionGetsAllItsPartsAsOfOneMoment(t *testing.T) {
 			t.Errorf("no row of %s says %v: %+v", part, want, got.Parts[part])
 		}
 	}
-	if row := got.Parts["actions"].Rows[0]; fmt.Sprint(row["id"]) != action || len(row["options"].([]any)) != 2 {
-		t.Errorf("action %s is given as %v", action, row)
+	if row := got.row("actions", "item", blocked); len(got.Parts["actions"].Rows) != 1+lack || fmt.Sprint(row["id"]) != action || len(row["options"].([]any)) != 2 {
+		t.Errorf("action %s is given as %v among %v", action, row, got.Parts["actions"].Rows)
 	}
 	if row := got.Parts["messages"].Rows[0]; fmt.Sprint(row["id"]) != message {
 		t.Errorf("message %s is given as %v", message, row)
@@ -233,6 +234,7 @@ func TestAnOrchestratorLearnsOfABlockedStoryAWaitingActionOrMessageAnEndedReleas
 	w := newWorld(t)
 	done := w.story("Part one", part("one", "2", "2"))
 	w.serve()
+	lack := w.lackIsListed()
 	w.at("done", done)
 	blocked, slow, fresh := `"stories":{"where":{"parked":true},"give":["title","step","reason","since"],"order":["since"]}`,
 		`"runs":{"where":{"since":{"older":"2h"}},"give":["item","step","gate","agent","machine","since"]}`,
@@ -245,7 +247,7 @@ func TestAnOrchestratorLearnsOfABlockedStoryAWaitingActionOrMessageAnEndedReleas
 		t.Errorf("the ended release is given as %v", released)
 	}
 	first, second, long, short := w.story("First", "a text"), w.story("Second", "a text"), w.story("Long", "a text"), w.story("Short", "a text")
-	if a := w.query(question(blocked + "," + waits)); len(a.Parts["stories"].Rows)+len(a.Parts["actions"].Rows)+len(a.Parts["messages"].Rows) != 0 {
+	if a := w.query(question(blocked + "," + waits)); len(a.Parts["stories"].Rows)+len(a.Parts["actions"].Rows)+len(a.Parts["messages"].Rows) != lack {
 		t.Fatalf("nothing is blocked or waits, and it says %+v", a.Parts)
 	}
 	w.ok("move", first, "blocked", "no", "word")
@@ -261,7 +263,7 @@ func TestAnOrchestratorLearnsOfABlockedStoryAWaitingActionOrMessageAnEndedReleas
 	if got := a.of("stories", "reason"); !reflect.DeepEqual(got, []any{"no word", "no money"}) {
 		t.Errorf("the blocked stories say %v", got)
 	}
-	if row := a.row("actions", "item", second); len(a.Parts["actions"].Rows) != 1 || row["for"] != "person" {
+	if row := a.row("actions", "item", second); len(a.Parts["actions"].Rows) != 1+lack || row["for"] != "person" {
 		t.Errorf("the actions are %+v", a.Parts["actions"].Rows)
 	}
 	if rows := a.Parts["messages"].Rows; len(rows) != 1 || fmt.Sprint(rows[0]["id"]) != open || rows[0]["text"] != "Hold it" {

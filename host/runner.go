@@ -387,7 +387,7 @@ func (f *Factory) signs(c Config) (base, env []string, signIn string, err error)
 	case signIn != "":
 		base = ownHelper(without(base, ghTokens))
 		env = []string{"GH_CONFIG_DIR=" + signIn, gitSignIn + "=" + signIn}
-	case len(c.Secrets) == 0:
+	default:
 		base = asksServer(base)
 	}
 	return base, env, signIn, nil
@@ -647,6 +647,9 @@ func (f *Factory) session(ctx context.Context, a engine.Action) (_ setting, _ Ag
 	}
 	if made.asks, err = f.asksOwner(ctx, s, a); err != nil {
 		return s, agent, made, err
+	}
+	if made.asks != "" {
+		s.env = append(s.env, runsFor+"="+strings.Join([]string{s.place.name, a.Workflow, a.Step}, "\n"))
 	}
 	if a.Kind == engine.KindAgent && adapters[agent.Program].atWork != nil {
 		if made.gives, err = f.givesNotes(agent.Program, made.id, s.item); err != nil {

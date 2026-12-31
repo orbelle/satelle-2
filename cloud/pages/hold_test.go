@@ -39,7 +39,7 @@ func (w *world) toLimbo(id string) {
 	w.must(w.book.Do(w.next(id), machine, ""))
 }
 
-func TestActionsHoldsWhatWaitsForAPersonOrTheOrchestratorAndNotWhatIsOnHold(t *testing.T) {
+func TestActionsHoldsWhatWaitsForAPersonOrTheOrchestratorAlsoOnHoldWithAnOpenAction(t *testing.T) {
 	t.Parallel()
 	const needs, hold = home + "needs", home + "hold"
 	w := threefold(t)
@@ -71,6 +71,18 @@ func TestActionsHoldsWhatWaitsForAPersonOrTheOrchestratorAndNotWhatIsOnHold(t *t
 	w.book.View(func(_ engine.Applied, state engine.State) { entered = state.Items["sto_2"].EnteredBy })
 	w.ask(cloud.Act{ID: idOf(1), What: cloud.ActMove, About: "sto_2", To: "inking", For: entered, Reason: "there is ink"})
 	w.shows(needs+"?open=sto_2", "Claude for ann asked: move to inking waits")
+
+	w.create("sto_5", engine.Created{Title: "Sonnet"})
+	w.toLimbo("sto_5")
+	_, err := w.book.Ask("sto_5", choosing, keeper)
+	w.must(err)
+	w.must(w.book.Pause("sto_5", "", time.Time{}, "no light", keeper))
+	w.shows(hold, "On hold 1"+heads+"sto_3 Haiku")
+	row := w.line(needs, "s-sto_5")
+	w.has("the row of a story on hold with an open action", words(row), "Sonnet", "on hold until it is taken off: no light", "operator")
+	if aReply.MatchString(w.as("ann", listed+"/sto_5")) {
+		t.Error("the page of a story on hold offers an answer")
+	}
 }
 
 func TestAReviewedActionStandsUnderActionsWithWhomItWaitsFor(t *testing.T) {

@@ -184,7 +184,10 @@ details .write { margin-top: var(--space-3); }
 .dash .step-7 { --hue: 290; }
 .dash .step-8 { --hue: 315; }
 .dash .step-9 { --hue: 340; }
-.dash :is(.at-step, .kv-check).tone-held { --kv: var(--state-held); }
+.dash :is(.at-step, .kv-check, .kv-state).tone-held { --kv: var(--state-held); }
+.dash .kv-state.tone-running { --kv: var(--state-running); }
+.dash .kv-state.tone-waiting { --kv: var(--state-waiting); }
+.dash .kv-state.tone-parked { --kv: var(--state-parked); }
 .where { margin: 0 0 10px; font-size: var(--text-meta); }
 .where span { color: var(--muted); }
 .picked .chip { padding: 2px 8px; border: 1px solid var(--line); background: var(--chip); color: var(--ink); font-size: 12px; line-height: 1.5; }
@@ -200,6 +203,20 @@ details .write { margin-top: var(--space-3); }
 .dash .kv-type { --kv: var(--kv-type); }
 .dash .kv-role { --kv: var(--kv-role); }
 .dash .kv-does { --kv: var(--kv-does); }
+.dash .kv-alias { --kv: var(--kv-alias); }
+.dash .kv-version { --kv: var(--kv-version); }
+.dash .kv-program { --kv: var(--kv-program); }
+.dash .kv-model { --kv: var(--kv-model); }
+.dash .kv-until { --kv: var(--kv-until); }
+.dash .kv-start { --kv: var(--kv-start); }
+.dash .kv-when { --kv: var(--kv-when); }
+.dash .kv-due { --kv: var(--kv-due); }
+.dash .kv-result { --kv: var(--kv-result); }
+.dash .kv-began { --kv: var(--kv-began); }
+.dash .kv-reason { --kv: var(--kv-reason); }
+.dash .kv-may { --kv: var(--kv-may); }
+.dash .kv-access { --kv: var(--kv-access); }
+.dash .kv-last { --kv: var(--kv-last); }
 .dash .hue-170 { --kv: hsl(170 45% 45%); }
 .dash .hue-180 { --kv: hsl(180 45% 45%); }
 .dash .hue-190 { --kv: hsl(190 45% 45%); }
@@ -240,14 +257,13 @@ details .write { margin-top: var(--space-3); }
 .under { height: 20px; overflow: clip; color: var(--muted); font-size: var(--text-meta); line-height: 20px; }
 .under > div { display: flex; flex-wrap: wrap; gap: 0 8px; }
 .under > div > * { box-sizing: border-box; max-width: 100%; height: 20px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.under > div > span:not(:has(*)) { flex: 1 1 6rem; max-width: max-content; }
+.under > div > :is(span:not(:has(*)), .kv) { flex: 1 1 6rem; max-width: max-content; }
 .under:has(:focus-visible) { overflow: visible; }
 .under:has(:focus-visible) > div { position: relative; z-index: 1; background: var(--bg); }
-.rows .row .under :is(.badge, .chip) { vertical-align: top; }
+.rows .row .under .chip { vertical-align: top; }
 .rows .row .under .chip { margin-top: 2px; }
 .under > div > .chip { align-self: start; height: auto; }
 .rows .row:hover .under .chip:not([class*="kv-"]) { color: color-mix(in srgb, var(--kv) 50%, var(--ink)); }
-.rows .row .under .badge { height: 20px; line-height: 18px; }
 .standing { display: flex; gap: 8px; min-width: 0; }
 .standing > * { flex: none; max-width: 12rem; overflow: hidden; text-overflow: ellipsis; }
 .standing > .who { display: flex; white-space: pre; flex: 0 1 auto; min-width: 0; max-width: none; }
@@ -278,6 +294,7 @@ details .write { margin-top: var(--space-3); }
   .measure .progress { flex-basis: 3rem; }
   .measure .meter { font-size: 7.5px; }
 }
+.listed.bare { --id-wide: 0rem; }
 .list .word { --badge-c: var(--muted); max-width: 100%; padding: 0; color: inherit; }
 .list .word:is(.tone-running, .tone-waiting, .tone-held, .tone-parked) { color: color-mix(in srgb, var(--badge-c) 62%, var(--ink)); }
 .list :is(a, button).word:hover { color: var(--accent); text-decoration: underline; filter: none; }
@@ -332,7 +349,7 @@ details .write { margin-top: var(--space-3); }
 .list .name { padding: 0; color: inherit; }
 .list .name.tone-waiting { color: var(--state-waiting); }
 .list a.name:hover, .list button.name:hover { color: var(--accent); text-decoration: underline; filter: none; }
-.rows .row .chip, .rows .row .badge { max-width: 100%; box-sizing: border-box; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; vertical-align: middle; }
+.rows .row .chip { max-width: 100%; box-sizing: border-box; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; vertical-align: middle; }
 .rows small { color: var(--muted); }
 .rows tbody tr:hover { background: var(--row-hover); }
 .rows .row { scroll-margin-top: 33vh; }
@@ -342,8 +359,8 @@ details .write { margin-top: var(--space-3); }
 .copies[data-copied]::after { content: "Copied"; position: absolute; z-index: 1; inset: 0 0 0 auto; display: flex; align-items: center; box-sizing: border-box; min-width: 100%; padding: 0 3px; border-radius: inherit; background: var(--chip); color: var(--ink); line-height: 1; }
 .id > .copies[data-copied]::after { inset: 0 auto 0 0; }
 .rows .says a, .rows .id a { color: inherit; }
+.rows .says .on > .chip { color: color-mix(in srgb, var(--kv) 60%, var(--ink)); }
 .rows .quiet .title { color: var(--muted); }
-.rows .badge { --badge-c: var(--muted); display: inline-block; padding: 0 8px; border: 1px solid color-mix(in srgb, var(--badge-c) 42%, transparent); border-radius: 0; background: color-mix(in srgb, var(--badge-c) 11%, transparent); color: color-mix(in srgb, var(--badge-c) 62%, var(--ink)); font-family: var(--font-body); font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
 .rows .tone-running { --badge-c: var(--state-running); }
 .rows .tone-waiting { --badge-c: var(--state-waiting); }
 .rows .tone-held { --badge-c: var(--state-held); }
