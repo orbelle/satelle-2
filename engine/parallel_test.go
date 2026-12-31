@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"strings"
@@ -427,5 +428,123 @@ func TestTheHistoryIsJudgedPastThePlacesOfTheMachines(t *testing.T) {
 	_, state = f.fold()
 	if now := hard.Now(state.Pace); now.By != ByLimit || now.Number != 4 {
 		t.Errorf("as soon as a hard limit is set it is %+v", now)
+	}
+}
+
+func (w *world) passesPlace(a Action) {
+	w.t.Helper()
+	w.passed(a)
+	w.must(w.book.Note(OpLeft, a.Item, Action{Cause: CauseTurn, Reason: "another factory has it"}, satelle))
+}
+
+func TestTheWaitAfterAPlacePassedOnCountsAgainstNoLimit(t *testing.T) {
+	t.Parallel()
+	yields := func(t *testing.T, gates ...[]string) *world {
+		w := withoutPlace(t, func(s *Step) { s.NoPlace, s.Needs, s.Gates, s.Limit = false, nil, gates, Duration(time.Hour) },
+			map[string]Gate{"boss": {Person: "ann"}, "legal": {Ask: "it", Answer: "it", Limit: Duration(30 * time.Minute)}})
+		w.atSecond("sto_1")
+		a := w.beginsNext("sto_1")
+		w.pass(10 * time.Minute)
+		w.passesPlace(a)
+		return w
+	}
+	over := func(w *world) bool { return len(w.due(KindMove, "sto_1")) != 0 }
+	look := func(w *world) Action {
+		w.t.Helper()
+		return w.first(KindCommand, "sto_1")
+	}
+	for name, waits := range map[string]func(*world){
+		"a wait": func(w *world) { w.pass(5 * time.Hour) },
+		"a time without a prime": func(w *world) {
+			from := w.now()
+			w.pass(time.Hour)
+			w.must(w.book.Away(from, satelle))
+			w.must(w.book.Away(from, satelle))
+		},
+		"a hold": func(w *world) {
+			w.must(w.book.Pause("sto_1", "", time.Time{}, "later", orchestrator))
+			w.pass(time.Hour)
+			w.must(w.book.Unpause("sto_1", "now", orchestrator))
+		},
+		"an agent at its limit": func(w *world) {
+			w.must(w.book.await(look(w), "its agent is at its limit", satelle))
+			w.pass(time.Hour)
+			w.must(w.book.resume("sto_1", satelle))
+		},
+		"a machine that nobody can work on": func(w *world) {
+			stays := func(Trouble) bool { return false }
+			w.must(w.book.Troubled([]Trouble{{Key: "away", Kind: KindLimit, For: ForNobody, Title: "it is away", Items: []string{"sto_1"}, Rests: true}}, stays, satelle))
+			w.pass(time.Hour)
+			w.must(w.book.Troubled(nil, stays, satelle))
+		},
+	} {
+		w := yields(t, []string{"look"})
+		w.pass(time.Hour)
+		waits(w)
+		w.pass(time.Hour)
+		if over(w) {
+			t.Errorf("%s counts against the limit of the step\n%s", name, w.history("sto_1"))
+			continue
+		}
+		a := look(w)
+		if a.Attempt != 1 || w.item("sto_1").Work == nil {
+			t.Errorf("%s: the gate is due as attempt %d, after the work %+v", name, a.Attempt, w.item("sto_1").Work)
+		}
+		w.must(w.book.Do(a, satelle, "host 2"))
+		if w.pass(49 * time.Minute); over(w) {
+			t.Errorf("%s: the step has less than its own time\n%s", name, w.history("sto_1"))
+		}
+		if w.pass(2 * time.Minute); !over(w) {
+			t.Errorf("%s: the step has no limit any more\n%s", name, w.history("sto_1"))
+		}
+	}
+
+	w := yields(t, []string{"legal", "look"})
+	ask := w.first(KindAsk, "sto_1")
+	w.must(w.book.Do(ask, satelle, "host 1"))
+	w.passed(ask)
+	if w.pass(31 * time.Minute); len(w.due(KindExpire, "sto_1")) != 1 {
+		t.Errorf("a gate that was asked has no limit while its item waits for a place\n%s", w.history("sto_1"))
+	}
+
+	w = yields(t, []string{"boss"})
+	if w.pass(51 * time.Minute); !over(w) {
+		t.Errorf("the wait for a person alone stops the limit of the step\n%s", w.history("sto_1"))
+	}
+}
+
+func TestTheResultOfARunIsRecordedBeforeItsPlaceIsGivenUp(t *testing.T) {
+	t.Parallel()
+	flow := Workflow{Name: "small", Start: "first", Steps: map[string]Step{"first": {Command: "it", Gates: [][]string{{"look"}}, Limit: Duration(time.Hour), Pass: "last"}, "last": {End: true}}}
+	for name, aside := range map[string]bool{"a run that ends": false, "a result that was set aside": true} {
+		w := newWorld(t, &Set{Workflows: map[string]Workflow{"small": flow}, Rules: Rules{Default: "small"}, Gates: map[string]Gate{"look": {Command: "it"}}})
+		w.create("sto_1", Created{})
+		full := aside
+		w.loop.Take = func(Action) (string, []string) {
+			if full {
+				return "", []string{"host-1"}
+			}
+			return "host-1", nil
+		}
+		w.loop.Runners[KindCommand] = fake(func(_ context.Context, a Action) Report {
+			full = true
+			return Report{Verdict: Passed, Left: a.Gate == ""}
+		})
+		if aside {
+			w.loop.Had = func(a Action) (*Report, Action, bool) {
+				if a.Gate != "" {
+					return nil, Action{}, false
+				}
+				return &Report{Verdict: Passed, Left: true, From: "event"}, Action{Worker: "host-2"}, false
+			}
+		}
+		w.settle()
+		it := w.item("sto_1")
+		if it.Step != "first" || it.Work == nil || it.Work.Verdict != Passed || it.Place != "" || it.Yielded.IsZero() || len(it.Open) != 0 {
+			t.Fatalf("%s: the item is %+v\n%s", name, it, w.history("sto_1"))
+		}
+		w.pass(5 * time.Hour)
+		full = false
+		w.until("sto_1", "last")
 	}
 }

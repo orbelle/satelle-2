@@ -56,6 +56,8 @@ type sharer struct {
 	last   uint64
 	could  time.Time
 	back   time.Time
+	turn   time.Time
+	ends   map[string]time.Time
 }
 
 type wish struct {
@@ -68,6 +70,7 @@ type atHand struct {
 	own    int
 	most   int
 	unread bool
+	ends   map[string]time.Time
 }
 
 type ownLimits struct {
@@ -168,7 +171,9 @@ func (p *places) member(root string) *sharer {
 
 func (p *places) taken() (n int) {
 	for _, m := range p.members {
-		n += m.count()
+		if n += m.count(); !m.turn.IsZero() {
+			n++
+		}
 	}
 	return n
 }
@@ -277,7 +282,7 @@ func (p *places) says(root string, look func() atHand, now time.Time) error {
 	if m == nil {
 		return nil
 	}
-	w := look()
+	w, was := look(), p.taken()
 	if m.adopts {
 		for _, item := range w.busy {
 			m.held[item] = true
@@ -288,7 +293,10 @@ func (p *places) says(root string, look func() atHand, now time.Time) error {
 	if !w.unread {
 		m.own, m.most = w.own, w.most
 	}
-	m.spoke, m.adopts = true, false
+	m.spoke, m.adopts, m.ends = true, false, w.ends
+	for range was - p.taken() {
+		p.gives(m, now)
+	}
 	if g := &p.gauge.governor; g.counted && p.file != nil {
 		g.count(bounds{most: p.file.Items, holds: p.taken()})
 		g.counted = p.unheard(now)
@@ -302,7 +310,7 @@ func (m *sharer) before(o *sharer, now time.Time) int {
 		switch {
 		case now.Before(m.back):
 			return 2
-		case m.count() != 0:
+		case m.count() != 0 || !m.turn.IsZero():
 			return 1
 		}
 		return 0
@@ -313,12 +321,82 @@ func (m *sharer) before(o *sharer, now time.Time) int {
 	return cmp.Compare(m.last, o.last)
 }
 
-func (p *places) line(now time.Time) (line []*sharer, free int) {
+func (m *sharer) wants(now time.Time) bool {
+	maps.DeleteFunc(m.wishes, func(_ string, w wish) bool { return now.Sub(w.at) > wishLasts })
+	return len(m.wishes) != 0
+}
+
+func (p *places) halts(now time.Time) string {
+	if p.unheard(now) {
+		return "it is not known yet what still runs on this machine"
+	}
+	return ""
+}
+
+func (p *places) free() int {
 	number, _ := p.number()
-	free = number - p.taken()
+	return number - p.taken()
+}
+
+func (p *places) next(but *sharer, now time.Time) (first *sharer) {
 	for _, m := range p.members {
-		maps.DeleteFunc(m.wishes, func(_ string, w wish) bool { return now.Sub(w.at) > wishLasts })
-		if len(m.wishes) != 0 {
+		if m == but || m.count() != 0 || !m.turn.IsZero() || !m.wants(now) || now.Before(m.back) {
+			continue
+		}
+		if first == nil || m.before(first, now) < 0 {
+			first = m
+		}
+	}
+	return first
+}
+
+func (p *places) gives(but *sharer, now time.Time) {
+	if p.halts(now) != "" || p.free() > 0 {
+		return
+	}
+	if m := p.next(but, now); m != nil {
+		m.turn = now
+	}
+}
+
+func (p *places) passesOn(root, item string, now time.Time, runs func() bool) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	m := p.member(root)
+	if m == nil || !m.held[item] || m.begins[item] != 0 || p.halts(now) != "" || runs() {
+		return false
+	}
+	if _, free := p.line(now); free > 0 {
+		return false
+	}
+	to := p.next(m, now)
+	if to == nil {
+		return false
+	}
+	delete(m.held, item)
+	to.turn = now
+	p.keep(now)
+	return true
+}
+
+func (p *places) line(now time.Time) (line []*sharer, free int) {
+	halts := p.halts(now) != ""
+	for _, m := range p.members {
+		if halts && !m.turn.IsZero() {
+			m.turn = now
+		}
+		unused := now.Sub(m.turn) >= untaken
+		if m.turn.IsZero() || m.wants(now) && !unused {
+			continue
+		}
+		if m.turn = (time.Time{}); unused {
+			m.back = now.Add(standsBack)
+		}
+		p.gives(m, now)
+	}
+	free = p.free()
+	for _, m := range p.members {
+		if m.wants(now) {
 			line = append(line, m)
 		} else {
 			m.could = time.Time{}
@@ -327,7 +405,7 @@ func (p *places) line(now time.Time) (line []*sharer, free int) {
 	inOrder(line, now)
 	for i, m := range line {
 		switch {
-		case i >= free || p.unheard(now):
+		case i >= free || halts:
 			m.could = time.Time{}
 		case m.could.IsZero():
 			m.could = now
@@ -359,17 +437,75 @@ func (p *places) left(m *sharer, now time.Time) (more int, why string) {
 		line = append(line, m)
 		inOrder(line, now)
 	}
-	more = max(0, free-slices.Index(line, m))
+	if more = max(0, free-slices.Index(line, m)); !m.turn.IsZero() {
+		more++
+	}
+	halts := p.halts(now)
 	switch {
-	case p.unheard(now):
-		return 0, "it is not known yet what still runs on this machine"
-	case free <= 0:
+	case halts != "":
+		return 0, halts
+	case more == 0 && free <= 0:
 		number, _ := p.number()
-		return 0, fmt.Sprintf("the places of this machine are taken: it has %d, this factory holds %d and others hold %d", number, m.count(), p.taken()-m.count())
+		others := len(p.held()) - m.count()
+		why = fmt.Sprintf("the places of this machine are taken: it has %d, this factory holds %d and others hold %d", number, m.count(), others)
+		if m.count() == 0 && others != 0 {
+			why += "; " + p.passing(m, line, now)
+		}
+		return 0, why
 	case more == 0:
 		return 0, "the next free place of this machine goes to another factory"
 	}
 	return more, ""
+}
+
+func (p *places) passing(m *sharer, line []*sharer, now time.Time) string {
+	var first time.Time
+	endless := false
+	for _, o := range p.members {
+		for place, end := range o.ends {
+			switch {
+			case o == m || !o.held[place]:
+			case end.IsZero():
+				endless = true
+			case first.IsZero() || end.Before(first):
+				first = end
+			}
+		}
+	}
+	says := "another factory holds the place, and "
+	switch {
+	case first.IsZero() && endless:
+		says += "no time can be told, because each place has a run without a limit"
+	case first.IsZero():
+		says += "the time is told when its next run has begun"
+	case !now.Before(first):
+		says += "the next one passes on now: its run is at its limit, and the result is being taken"
+	default:
+		says += "the next one passes on by " + first.Add(time.Second-1).UTC().Format(time.RFC3339) + " at the latest"
+	}
+	before := 0
+	for _, o := range line[:slices.Index(line, m)] {
+		if o.count() == 0 && o.turn.IsZero() {
+			before++
+		}
+	}
+	if before == 1 {
+		return says + "; 1 other factory gets one before"
+	}
+	return says + fmt.Sprintf("; %d other factories get theirs before", before)
+}
+
+func (p *places) wished(root, item string, since time.Time) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	m := p.member(root)
+	return m != nil && !m.wishes[item].at.Before(since)
+}
+
+func (p *places) shares() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return len(p.members) > 1
 }
 
 func (p *places) may(root, item string, now time.Time) string {
@@ -401,7 +537,10 @@ func (p *places) begins(root, item string, now time.Time, begin func() (bool, er
 		p.mu.Unlock()
 		return false, nil
 	}
-	had := m.holds(item)
+	had, turn := m.holds(item), m.turn
+	if !had {
+		m.turn = time.Time{}
+	}
 	m.begins[item]++
 	p.mu.Unlock()
 	began, err := begin()
@@ -411,6 +550,9 @@ func (p *places) begins(root, item string, now time.Time, begin func() (bool, er
 		delete(m.begins, item)
 	}
 	if !began {
+		if !had {
+			m.turn = turn
+		}
 		return false, err
 	}
 	m.held[item] = true
@@ -553,7 +695,7 @@ func (f *Factory) speaks(c Config, unread bool, now time.Time) error {
 	if p == nil {
 		return nil
 	}
-	w := atHand{unread: unread}
+	w := atHand{unread: unread, ends: f.runsEnd()}
 	if !unread {
 		w.own, w.most = f.allows(c)
 	}
@@ -561,6 +703,54 @@ func (f *Factory) speaks(c Config, unread bool, now time.Time) error {
 		w.busy = slices.Collect(maps.Keys(placesIn(f.busyHere(c))))
 		return w
 	}, now)
+}
+
+func (f *Factory) runsEnd() map[string]time.Time {
+	if !f.pool().shares() {
+		return nil
+	}
+	ends := map[string]time.Time{}
+	for _, open := range f.held()[f.me()] {
+		open = slices.DeleteFunc(open, needsNoPlace)
+		for _, a := range open {
+			place, end := placeFor(a, open), f.runEnds(a)
+			if was, more := ends[place]; !more || !was.IsZero() && (end.IsZero() || end.After(was)) {
+				ends[place] = end
+			}
+		}
+	}
+	return ends
+}
+
+func (f *Factory) runEnds(a engine.Action) time.Time {
+	end := f.Book.RunsUntil(a)
+	own, started := f.share.deadline(a)
+	if !started && a.Agent != "" {
+		if agents, err := f.agentsFor(context.Background(), a); err == nil && agents[a.Agent].Limit != 0 {
+			own = time.Now().Add(time.Duration(agents[a.Agent].Limit) + time.Minute).Truncate(time.Minute)
+		}
+	}
+	if end.IsZero() || !own.IsZero() && own.Before(end) {
+		end = own
+	}
+	return end
+}
+
+func (f *Factory) passesOn(a engine.Action) bool {
+	p := f.pool()
+	if p == nil || a.NoPlace || a.Kind == engine.KindCheck || f.share.over() {
+		return false
+	}
+	open := f.held()[f.me()][a.Item]
+	return p.passesOn(f.Root, placeFor(a, open), time.Now(), func() bool {
+		return slices.ContainsFunc(f.held()[f.me()][a.Item], func(o engine.Action) bool { return !o.NoPlace && !sameWork(o, a) }) || f.runsPlaced(a.Item)
+	})
+}
+
+func (f *Factory) runsPlaced(id string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.live[id] > len(f.quick[id])
 }
 
 func (f *Factory) placeless(c Config, place string) string {
@@ -619,7 +809,10 @@ func (f *Factory) keepPlaces(ctx context.Context, now time.Time) error {
 	}
 	busy := f.busyHere(c)
 	said, _ := waits(f.role.known())
-	i := slices.IndexFunc(said.Places, func(id string) bool { _, ok := busy[id]; return !ok })
+	i := slices.IndexFunc(said.Places, func(id string) bool {
+		_, ok := busy[id]
+		return !ok && (said.PlacesAt == nil || slices.Contains(said.PlacesAt[id], f.me()))
+	})
 	number, _ := f.allows(c)
 	called := i >= 0 && len(placesIn(busy)) < number && p.may(f.Root, said.Places[i], now) == ""
 	if called && !f.called {

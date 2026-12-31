@@ -310,6 +310,30 @@ func (b *Book) Left(a Action) (time.Duration, bool) {
 	return max(0, left), set
 }
 
+func (b *Book) RunsUntil(a Action) (until time.Time) {
+	b.View(func(applied Applied, state State) {
+		it := state.Items[a.Item]
+		if it == nil || it.Rests {
+			return
+		}
+		open, is := it.Open[key(a.Gate, a.Part)]
+		if !is || open.seq != a.seq {
+			return
+		}
+		v := deciding(applied, state, b.now()).view(it)
+		ends := func(limit Duration, since time.Time) {
+			if at := since.Add(time.Duration(limit)); limit != 0 && !since.IsZero() && (until.IsZero() || at.Before(until)) {
+				until = at
+			}
+		}
+		ends(v.set.Gates[a.Gate].most(open.Asked), open.Started)
+		if it.Request == nil && it.Call == nil && it.Paused == nil && len(it.Waiting) == 0 && v.step.Queue == "" {
+			ends(v.step.stay(), it.Began)
+		}
+	})
+	return until
+}
+
 type Standing struct {
 	Gate    string
 	Verdict Verdict

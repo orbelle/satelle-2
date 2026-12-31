@@ -454,9 +454,28 @@ up = "3m"
 - A free place goes first to a factory that has work ready and holds none, then to the one that was given a place the
   longest ago. A place that nobody else has work for is free for any of them. A factory that could begin work for 30
   seconds and did not lets the others go first for 5 minutes.
-- Work that runs is not stopped for another factory, nor when the number falls. Its place goes to another when it is
-  free. After the service started, nothing new begins until each factory has said what still runs, for at most 30
-  seconds.
+- The factories take turns. When none is free, a factory that has work ready and holds no place gets that of the first item
+  of another factory of which a run ends and nothing else runs on the machine. That is so too when more places are held
+  than the number in force, so a machine under pressure keeps no factory waiting without end. It gets one such place, and
+  several factories get theirs in the order above. No more places are held than before. A factory that gave up its last
+  place gets a turn like any other that holds none. A turn that is not used for 30 seconds goes to the next factory.
+- Work that its own `max_stories`, roles, groups or `parallel` keep from this machine gets a factory no turn. With one
+  factory on the machine there are none, nor before each factory has said what still runs.
+- Work that runs is not stopped for another factory, nor when the number falls. The item that gave up its place goes on
+  later from where it was, with the result of its ended run. Its wait is no attempt, and counts against no limit of its
+  step, sessions or gates. After the service started, nothing new begins until each factory has said what still runs, for
+  at most 30 seconds.
+- The longest wait lasts until the limits of the runs of one item have ended them all, for the item where that comes
+  first, and one such place more for each factory before it. These are the `limit` of the step, of the gate and of the
+  agent, whichever comes first. The time for bringing back the result comes on top. When each place has a run without a
+  limit, there is no longest wait: set `limit` on steps and gates.
+- `satelle status` of a factory that waits and holds no place says so at the item, without the name of another:
+
+  ```
+  the places of this machine are taken: it has 1, this factory holds 0 and others hold 4; another factory holds the place, and the next one passes on by 2026-12-31T14:32:10Z at the latest; 0 other factories get theirs before
+  ```
+
+  When each place has a run without a limit, it says that no time can be told, and that this is why.
 - The work of a step or gate with `no_place` takes none of these places and waits for none.
 - A `satelle serve` started by hand, and the service of another user, do not share these places and are not counted.
 
@@ -540,7 +559,9 @@ The number is the smallest of three:
 An item is at work from the start of a step to the end of it, with its gates. It is not while it waits for a person, an
 answer from outside or an agent, nor when its worker has stopped. One that cannot go on in the middle of its step, for
 example because a secret is missing, keeps its place for a minute, also when another machine becomes prime, and then gives
-it up: `satelle log` has that as `parallel.left`, with what is in the way. A task counts as one item.
+it up: `satelle log` has that as `parallel.left`, with what is in the way. It also gives its place up when that goes to
+another factory of the machine, see "Several factories on one machine": `parallel.left` then has the cause `turn`. A task
+counts as one item.
 The work of a step or gate with `no_place` is not at work in this sense: it is not counted, and no number holds it back. An
 item that runs only such work holds no place, and waits for one before its next work that needs it.
 When the number falls, or the limit is lowered, what is at work goes on to the end of its step and is parked there.

@@ -65,6 +65,7 @@ const (
 	CauseLook    = "look"
 	CauseNone    = "none"
 	CauseMessage = "message"
+	CauseTurn    = "turn"
 )
 
 type Actor struct {
@@ -321,6 +322,7 @@ type Item struct {
 	Tallied  time.Time
 	Away     time.Time
 	Rests    bool
+	Yielded  time.Time `json:",omitzero"`
 
 	LeftSince time.Time
 	Overdue   bool
@@ -625,6 +627,7 @@ type Report struct {
 
 	Now  *Revision `json:"-"`
 	Lost string    `json:"-"`
+	Left bool      `json:"-"`
 	From string    `json:",omitempty"`
 }
 
@@ -1036,6 +1039,7 @@ func (f *folder) fold(e ledger.Event) error {
 	if it == nil {
 		return fmt.Errorf("there is no item %s", e.Subject)
 	}
+	it.standsStill(at)
 	if it.Rests {
 		f.passesBy(it, at)
 	}
@@ -1185,10 +1189,13 @@ func (f *folder) fold(e ledger.Event) error {
 				f.state.Ran[v.seq] = []Working{{v.Who(), v.Where(), at, v.seq, v.NoPlace}}
 				it.taken(v.Overdue)
 			}
+			beside := v.Look != nil || v.Gate == ReviewGate
 			if !v.NoPlace {
 				it.Place = cmp.Or(v.Worker, it.Place)
+				if v.Worker != "" && !beside {
+					it.Yielded = time.Time{}
+				}
 			}
-			beside := v.Look != nil || v.Gate == ReviewGate
 			if beside {
 				it.Place = ""
 			} else {
@@ -1435,6 +1442,7 @@ func (it *Item) enter(step string, seq uint64, at time.Time) {
 	it.Stayed = false
 	it.Counted = false
 	it.Place = ""
+	it.Yielded = time.Time{}
 	it.Rested = 0
 	it.Refusals = 0
 	it.PassedOver = 0
@@ -1471,6 +1479,9 @@ func (it *Item) resume(at time.Time) {
 		}
 		it.Began = it.Began.Add(at.Sub(from))
 	}
+	if len(it.Waiting) != 0 {
+		it.yieldsFrom(at)
+	}
 	it.Waiting = nil
 }
 
@@ -1491,6 +1502,7 @@ func (it *Item) unpause(at time.Time) {
 			*since = at
 		}
 	}
+	it.yieldsFrom(at)
 	it.Rested += away
 	it.Paused = nil
 }
@@ -1531,7 +1543,7 @@ func (it *Item) away(from, at time.Time) {
 	}
 	if it.Paused == nil {
 		it.Entered, it.Since = moved(it.Entered), moved(it.Since)
-		if len(it.Waiting) == 0 {
+		if len(it.Waiting) == 0 && !it.yields() {
 			it.Began = moved(it.Began)
 		}
 	}

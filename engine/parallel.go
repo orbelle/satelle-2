@@ -280,15 +280,51 @@ func (f *folder) left(e ledger.Event) error {
 		return err
 	}
 	f.elapses(at)
-	if it := f.item(e.Subject); it != nil {
-		f.goesAt(it, e.Operation)
+	it := f.item(e.Subject)
+	if it == nil {
+		return nil
 	}
-	return nil
+	f.goesAt(it, e.Operation)
+	return with(e, func(v Action) {
+		if v.Cause == CauseTurn && it.Yielded.IsZero() && !it.usesPlace() && f.goesOn(it) {
+			it.Yielded = at
+		}
+	})
+}
+
+func (it *Item) yields() bool {
+	return !it.Yielded.IsZero() && len(it.Waiting) == 0 && it.Paused == nil
+}
+
+func (it *Item) yieldsFrom(at time.Time) {
+	if !it.Yielded.IsZero() {
+		it.Yielded = at
+	}
+}
+
+func (it *Item) began(now time.Time) time.Time {
+	from := it.Yielded
+	if it.Began.After(from) {
+		from = it.Began
+	}
+	if it.Began.IsZero() || !it.yields() || !now.After(from) {
+		return it.Began
+	}
+	return it.Began.Add(now.Sub(from))
+}
+
+func (it *Item) standsStill(at time.Time) {
+	if it.yields() && at.After(it.Yielded) {
+		it.Began, it.Yielded = it.began(at), at
+	}
 }
 
 func (f *folder) goesAt(it *Item, operation string) {
 	if it.Place != "" && !it.usesPlace() && (it.AtWork() || slices.Contains([]string{OpLapsed, OpWaited, OpLeft}, operation) || !f.goesOn(it)) {
 		it.Place = ""
+	}
+	if !it.Yielded.IsZero() && it.Paused == nil && !f.goesOn(it) {
+		it.Yielded = time.Time{}
 	}
 	if it.Place == "" {
 		delete(f.placed, it.ID)

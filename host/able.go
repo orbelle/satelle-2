@@ -539,13 +539,14 @@ func (f *Factory) offerWith(ctx context.Context, aside *ofAside) json.RawMessage
 	agents := f.able.agents
 	f.able.mu.Unlock()
 	o.Absent = f.absentOf(agents)
-	o.Waits = map[string]string{}
+	o.Waits, o.PlacesAt = map[string]string{}, map[string][]string{}
 	f.Book.View(func(_ engine.Applied, state engine.State) {
 		f.waits.Range(func(id, why any) bool {
 			if it := state.Items[id.(string)]; it != nil && !it.Ended {
 				o.Waits[it.ID] = veil(why.(obstacle).why)
 				if why.(obstacle).full {
 					o.Places = append(o.Places, it.ID)
+					o.PlacesAt[it.ID] = why.(obstacle).at
 				}
 				if strings.HasPrefix(why.(obstacle).why, nobody) {
 					o.Nowhere = append(o.Nowhere, it.ID)
