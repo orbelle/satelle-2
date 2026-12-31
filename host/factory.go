@@ -185,6 +185,7 @@ type Factory struct {
 	gitSaid gitSaid
 	configs readings[Config]
 	staffed readings[map[string]Agent]
+	tooled  readings[map[string]Tool]
 	mu      sync.Mutex
 	live    map[string]int
 	quick   map[string][]engine.Action

@@ -335,7 +335,8 @@ func TestDoctorNamesAToolThatThisMachineLacksAndHowToMendIt(t *testing.T) {
 	w.env = append(w.env, "PATH="+bin+":"+w.shellPath())
 	const from = "https://tools.example/"
 	w.write(w.path("tools.toml"), toolOf("quill", "1.2", from+"quill", "", "")+toolOf("nib", "2.0", from+"nib", "", "")+toolOf("pen", "3", from+"pen", "", "")+toolOf("ink", "4", from+"ink", "", "")+
-		toolOf("seal", "5", from+"seal", "", "secrets = [\"IMAGES\", \"PRINTS\"]")+toolOf("wax", "6", from+"wax", "", "secrets = [\"IMAGES\"]"))
+		toolOf("seal", "5", from+"seal", "", "secrets = [\"IMAGES\", \"PRINTS\"]")+toolOf("wax", "6", from+"wax", "", "secrets = [\"IMAGES\"]")+
+		toolOf("chalk", "7", from+"chalk", "", "repositories = [\"child\"]")+toolOf("slate", "8", from+"slate", "", "workflows = [\"article\", \"delivery\"]"))
 	w.namesSecrets("PRINTS")
 	w.commit(w.factory, "The tools")
 	w.ok("apply")
@@ -350,6 +351,8 @@ func TestDoctorNamesAToolThatThisMachineLacksAndHowToMendIt(t *testing.T) {
 		"tool pen 3":   {"pen is not on the PATH", "install pen 3 from " + from + "pen " + either},
 		"tool ink 4":   {ink + " is not the right one: ink --version does not say 4: ink 3", run},
 		"tool seal 5":  {"seal is not on the PATH", "install seal 5 from " + from + "seal " + either},
+		"tool chalk 7": {"chalk is not on the PATH; it is for repository child", "install chalk 7 from " + from + "chalk " + either},
+		"tool slate 8": {"slate is not on the PATH; it is for workflow article and workflow delivery", "install slate 8 from " + from + "slate " + either},
 	} {
 		if n := found[what]; n.Works || n.Fault != want[0] || n.Fix != want[1] {
 			t.Errorf("of %s doctor says %+v", what, n)

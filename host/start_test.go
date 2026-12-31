@@ -422,6 +422,42 @@ func TestAStartedMachineRemovesAToolThatItHasNoUseFor(t *testing.T) {
 	}
 }
 
+func TestAnInstallThatFailsKeepsAwayOnlyTheWorkOfItsTool(t *testing.T) {
+	const wrong, right = "#!/bin/sh\necho another\n", "#!/bin/sh\necho quill 1.2\n"
+	var mended atomic.Bool
+	from := shelfThat(t, func(w http.ResponseWriter, r *http.Request) {
+		if mended.Load() {
+			w.Write([]byte(right))
+			return
+		}
+		w.Write([]byte(wrong))
+	})
+	t.Setenv("PATH", os.Getenv("PATH"))
+	m := newSite(t, cloudtest.Migrated(t)).lone(map[string]string{
+		"workflows/plain.toml": plainWork,
+		toolsFile:              listAt("quill", "1.2", from+"quill", summed(right)) + "workflows = [\"plain\"]\n",
+	}, begun{})
+	m.remote("")
+	must(t, Start{Server: m.server, Root: m.Root}.equip(t.Context(), func(string) {}))
+	must(t, m.Close())
+	var err error
+	m.Factory, err = Open(m.Root)
+	must(t, err)
+	m.serve()
+	m.raiseAs("sto_needs", "child", "plain")
+	m.raise("sto_other")
+	m.waits("sto_needs", "it has not got tool quill 1.2: quill is not on the PATH; it is for workflow plain; the last attempt to install it failed: the sha256 of "+from+"quill is "+summed(wrong))
+	m.until("the story of the other workflow ends", func() bool { return m.ended("sto_other") })
+	if n := len(m.did("sto_needs", engine.OpStarted)); n != 0 {
+		t.Errorf("the step was started %d times without its tool", n)
+	}
+	mended.Store(true)
+	m.until("the story ends once the tool can be had", func() bool { return m.ended("sto_needs") })
+	if !exists(filepath.Join(m.toolsDir(), "bin", "quill")) {
+		t.Error("the tool is not installed")
+	}
+}
+
 func TestAnAgentIsAskedAtOnceWhenItsProgramWasInstalled(t *testing.T) {
 	s := newSite(t, cloudtest.Migrated(t))
 	atHome(t)

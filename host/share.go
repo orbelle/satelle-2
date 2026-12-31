@@ -409,10 +409,8 @@ func (f *Factory) carry(ctx context.Context, l cloud.Lease, a engine.Action) {
 		var why string
 		if h.at() == nil && h.parcel == nil {
 			why = f.awaitsCheck(ctx)
-			if why == "" && a.Agent != "" {
-				if lacks, surely := f.able.offer(nil).hasNot([]string{f.needOf(ctx, a.Item, a.Agent)}); surely {
-					why = lacks
-				}
+			if why == "" {
+				why = f.lostSince(ctx, a)
 			}
 			if why == "" && l.Turn == attempted && !f.getsPlace(ctx, a) {
 				f.letGo(h)
@@ -439,6 +437,16 @@ func (f *Factory) carry(ctx context.Context, l cloud.Lease, a engine.Action) {
 		t.result = string(text)
 		s.hurry.Store(true)
 	})
+}
+
+func (f *Factory) lostSince(ctx context.Context, a engine.Action) (why string) {
+	c, _ := f.Config(ctx)
+	needs, o := f.toolsFor(ctx, c, a), f.able.offer(nil)
+	if a.Agent != "" {
+		needs = append(needs, f.needOf(ctx, a.Item, a.Agent))
+	}
+	why, _ = o.hasNot(o.missing(needs))
+	return why
 }
 
 func (f *Factory) carryOut(ctx context.Context, a engine.Action) parcel {
@@ -919,10 +927,10 @@ func (f *Factory) seatOf(ctx context.Context, c Config, a engine.Action) (who, w
 		if why, _ := f.able.offer(nil).hasNot(f.wordsNeeded(a)); why != "" {
 			return "", why, nil, nil
 		}
-		if why, needs := f.withoutSecret(c, a, f.able.offer(nil)); why != "" {
+		if why, needs := f.withoutSecretOrTool(ctx, c, a, f.able.offer(nil)); why != "" {
 			return "", why, nil, needs
 		}
-		if why, _ := f.able.offer(nil).hasNot(f.able.ofTools(f.secretsFor(c, a))); why != "" {
+		if why, _ := f.able.offer(nil).hasNot(append(f.able.ofTools(f.secretsFor(c, a)), f.toolsFor(ctx, c, a)...)); why != "" {
 			return "", why, nil, nil
 		}
 		if why := f.leavesTo(a, cloud.Host{This: true}); why != "" {
@@ -1219,13 +1227,12 @@ func (f *Factory) needsAt(ctx context.Context, h cloud.Host, a engine.Action, ta
 		needs = append(needs, f.needOf(ctx, a.Item, a.Agent))
 	}
 	c, _ := f.Config(ctx)
-	return append(append(needs, f.secretsFor(c, a)...), f.wordsNeeded(a)...)
+	return slices.Concat(needs, f.secretsFor(c, a), f.toolsFor(ctx, c, a), f.wordsNeeded(a))
 }
 
 func (f *Factory) lacksNoSecretOf(ctx context.Context, a engine.Action) bool {
 	c, _ := f.Config(ctx)
-	_, lacks := f.withoutSecret(c, a, f.able.offer(nil))
-	return len(lacks) == 0
+	return len(f.able.offer(nil).missing(f.secretsFor(c, a))) == 0
 }
 
 func (f *Factory) missingAt(ctx context.Context, h cloud.Host, a engine.Action, target string) []string {
