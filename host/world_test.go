@@ -39,6 +39,17 @@ func asksToAct() error {
 	return f.ActsHere(context.Background(), by, "trial")
 }
 
+const fetches = "fetch"
+
+func asksToFetch(factory bool) error {
+	f, err := Open(os.Getenv("SATELLE_FACTORY"))
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	return f.Fetch(context.Background(), factory)
+}
+
 func TestMain(m *testing.M) {
 	if len(os.Args) == 2 && os.Args[1] == actsHere {
 		if err := asksToAct(); err != nil {
@@ -80,6 +91,13 @@ func TestMain(m *testing.M) {
 	}
 	if len(os.Args) > 1 && os.Args[1] == GivesGit {
 		if err := GitCredential(context.Background(), os.Args[2:], os.Stdin, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+	if len(os.Args) > 1 && os.Args[1] == fetches {
+		if err := asksToFetch(len(os.Args) == 3); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}

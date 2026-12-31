@@ -91,8 +91,61 @@ that leads out of the source is refused, and so is a link.
   are applied, so read `.satelle/scripts` and `.satelle/skills` before
   `satelle apply`.
 - The first line of `satelle.toml` names the source, the FOLDER where one was given,
-  and the commit, to compare the two later.
+  and the commit. `satelle newer` compares the two by it, see
+  [Take over what is newer in the source](#take-over-what-is-newer-in-the-source). The table `from` goes before it.
 - A `.satelle` folder that is already there is never overwritten.
+
+### Take over what is newer in the source
+
+```sh
+satelle newer                                           # what the source has changed
+satelle newer --revision v2                             # up to a commit, branch or tag of it
+satelle newer .satelle/skills/plan.md                   # the change of one file
+```
+
+The first line names the source, the commit that was compared and the one that your factory names. Then each file has a row:
+
+- `changed`, `added` or `removed` is what the source did with it since the commit that your factory names.
+- `changed here too` says that the file here is no longer what the source had at that commit. Look at both changes before
+  you take it over.
+- A file that is already the same here is left out, and so is what `init --from` does not take, such as `satelle.toml` and
+  `machines.toml`.
+
+The files here are read as they are in the checkout where you give the command, committed or not. Nothing of the source is
+run, and nothing is taken over by itself.
+
+A story takes over a single file:
+
+1. Read the change. A script that you take over will run on your machines.
+2. Raise a story that names the file and says why your factory wants it.
+3. In the worktree of the story, at the top of the repository, apply the change and commit it. The gates of your factory
+   judge it as any other change.
+
+```sh
+satelle newer .satelle/skills/plan.md | git apply
+```
+
+Where the file was changed here too, `git apply` can refuse. Then `git apply --reject` applies the parts that fit and
+leaves the others in a file beside it, or you make the change by hand.
+
+Once everything up to a commit is taken over or declined, a story raises the commit that your factory names to that one,
+which the first line of the list gives in full. What the source had changed up to there is then no longer listed, also
+what you did not take:
+
+```toml
+[from]
+source = "git@git.example.com:team/factory.git"
+folder = "factories/small"
+commit = "0123456789abcdef0123456789abcdef01234567"
+```
+
+A factory that was not started from another one takes up a source later with the same table, in `.satelle/satelle.toml`
+and by a story. Leave `folder` out when `.satelle` is at the top of the source. The commit decides what you see:
+
+- With an older commit the list has all that the source changed since then and that is not the same here.
+- With the newest commit it has only what comes later. Where the two differed at that commit already is not listed.
+
+[The files of a factory](SUBSTRATE.md) has the three keys.
 
 ### When only a story applies the substrate
 
@@ -782,12 +835,22 @@ factory.
   take over, each waits until what runs has ended, or `machine.change_wait` is
   over, in all of them.
 - Its factories share the places of the machine: one with ready work and no
-  place comes before the second place of another. You set how many places there
+  place comes before the second place of another. When all are taken, it gets
+  the place of the first item of another factory of which a run ends, also
+  while the machine is under pressure, but not while it is short of memory.
+  Nothing that runs is stopped, and the
+  item that gave up its place goes on later. The longest wait is until the
+  limits of the runs of one item have ended them, and one such place more for
+  each factory before it. You set how many places there
   are, and the limits of the load, in `~/.config/satelle/machine.toml`, see
   [How many items a machine takes](SUBSTRATE.md#how-many-items-a-machine-takes).
 - `satelle status` says how many places the machine has, how many this factory
   holds, and how many the others hold together. It names no other factory. A
-  story that waits for a place says so.
+  story that waits for a place says so. When the factory holds none, the story
+  also says by when the next place passes on and how many factories get theirs
+  before, such as `another factory holds the place, and the next one passes on
+  by 2026-12-31T14:32:10Z at the latest; 0 other factories get theirs before`,
+  or that no time can be told, as each place has a run without a limit.
 - On Linux, what a serve starts gives way to your other programs, see
   [A machine that you also work at](#a-machine-that-you-also-work-at).
 - `satelle status` and `satelle doctor` name what is wrong with the service,
@@ -878,7 +941,7 @@ that nobody else asks for, and gives way as soon as your programs want it.
 ## Check a machine
 
 A machine gets a step or a gate only while its machine check has passed. An agent that fails is named by the check and does
-not fail it: it keeps only its own work away. The check goes the same way on every machine,
+not fail it: it keeps only its own work away. So does a check that the factory names in `checks`. The check goes the same way on every machine,
 whether it is alone, a person joined it or a script started it, and it has these parts:
 
 - each program of [`tools.toml`](SUBSTRATE.md#toolstoml) without `secrets`, `repositories` and `workflows`, in its version;
@@ -887,7 +950,9 @@ whether it is alone, a person joined it or a script started it, and it has these
   `fallback`, is asked to run one command, see below;
 - each repository of the factory: that it is there, and that its git remote takes a push, tried with `--dry-run`;
 - the script that `machine.check` names, where there is one: see
-  [A check of the factory's own](SUBSTRATE.md#a-check-of-the-factorys-own).
+  [A check of the factory's own](SUBSTRATE.md#a-check-of-the-factorys-own);
+- each check that `checks` in `satelle.toml` names, under its name: see
+  [Checks that only some work needs](SUBSTRATE.md#checks-that-only-some-work-needs).
 
 [What the machine check asks for](MACHINES.md#what-the-machine-check-asks-for) says what each part has to be.
 
@@ -899,17 +964,20 @@ satelle machine check nut
 ```
 
 It takes any name by which `satelle status` calls the machine, needs a `satelle serve` here and there, and waits for the
-result. It prints a line for each part, with `passed`, or `failed` and why. It exits with 0 only when the check passed, also
-when an agent failed.
+result. It prints a line for each part, with `passed`, or `failed` and why. For a check of `checks` it also prints what was
+found when it passed. It exits with 0 only when the check passed, also when an agent or a check of `checks` failed.
 
 - **One part fails, and the machine gets nothing**, also no work that could do without that part. The other machines go on.
-  An agent, and a missing tool that is the program of agents, are the exceptions.
+  An agent, a missing tool that is the program of agents, and a check of `checks` are the exceptions.
   A tool that names `repositories` or `workflows` is no part, see below.
   What a secret of `satelle.toml` is needed for is no part either: one that cannot be read keeps only the work away that names it.
 - **An agent that fails**, for whatever reason, keeps away only its own steps and gates, and those only where its `fallback`
   does not answer either. Where the `fallback` answers, it does the work of the agent there. A `fallback` that fails keeps
   nothing away from an agent that answers. All other work goes on, and work of an agent that no machine can do waits, with
   the agent named in `satelle status`. An agent at its usage limit passes.
+- **A check of `checks` that fails**, or has not passed yet, keeps away only the steps and gates that it names, in the
+  repositories that it names. `satelle status` lists it as `check NAME` under "machines lack", and at each story that waits
+  because no machine passes it. One that names no step and no gate keeps nothing away, and only its part shows the failure.
 - **A tool that is the program of agents** and is not on the PATH keeps away what these agents keep away when they fail, and
   nothing else. In another version than the list has it fails the check like any other tool.
 - **A tool with `repositories` or `workflows`** in `tools.toml` is looked for beside the check. Where it is missing or of
@@ -933,10 +1001,11 @@ when an agent failed.
   `satelle machine check`. Once the command ran, the agent gets such steps there again, without a restart. After a command
   that ran it is tried again after 6 hours, or that same time. A machine that says nothing about commands, because it runs
   an earlier release, gets such steps as before, and it all counts once the prime runs a release that has it.
-- **A result holds** for 6 hours for an agent, 10 minutes for a tool, a push and the script, and one minute for the rest.
+- **A result holds** for 6 hours for an agent, 10 minutes for a tool, a push and the scripts, and one minute for the rest.
   When it is older, the part is checked again and the work waits for that. Most are looked at again before, at half that
   time. A part that failed is looked at again after 15 minutes for an agent, and after at most one minute for the others. No
-  other work waits while an agent that failed is asked again.
+  other work waits while an agent that failed is asked again. A check of `checks` that has a result keeps that one until its script
+  has ended again, and no work waits for that.
 - **An agent that did not answer in time under load is asked once more**, one minute later, also where
   [`agents.NAME.check`](SUBSTRATE.md#agentstoml) is longer. It did not answer in time when 2 minutes ran out, or when its
   program says that a request of its own timed out. The machine was under load when a measure of it was past its limit while
@@ -2267,7 +2336,8 @@ repositories at GitHub belong to the factory. Nobody makes an account, an App or
   - The scripts of steps and gates, and those of words under `offers.scripts`, get it from git in the same
     way, also when the factory [names secrets](SUBSTRATE.md#satelletoml). They can push with it as well as
     fetch. It is in no variable of the script. An agent gets none, and neither does the script of
-    `machine.check`, of `secrets.NAME.command` or of `pool.command`.
+    `machine.check`, of a check of `checks`, of `secrets.NAME.command` or of `pool.command`. A command of an
+    agent can still [fetch without it](SUBSTRATE.md#how-a-command-of-an-agent-fetches).
   - When the server gives none, the log of the worker and `satelle status` say why in its words.
 
 ### An issue becomes a request
@@ -3187,7 +3257,8 @@ gets a new one when one ends:
 - The key was made with `--factory`.
 
 The scripts of steps, gates and words of `offers.scripts` get the token of the server from git too, also when
-the factory names secrets.
+the factory names secrets. An agent gets none, and its commands fetch with
+[`satelle fetch`](SUBSTRATE.md#how-a-command-of-an-agent-fetches).
 
 A token of its own is still needed for a repository at another provider, and for a push that changes files
 under `.github/workflows`. A token from the server does not sign `gh` in: a script that calls `gh` needs
@@ -3623,7 +3694,8 @@ With `session.gone_after` in `satelle.toml`, Satelle keeps when an orchestrator 
 gone_after = "15m"
 ```
 
-- A session is heard by each `satelle` command that it runs, from the start of the command to its end. So a session that
+- A session is heard by each `satelle` command that it runs, but for `satelle newer`, which writes nothing, from the start
+  of the command to its end. So a session that
   waits with `satelle query --wait` is there for as long as it waits, and for `session.gone_after` after its last
   command. A command that it left running, such as `satelle query --follow`, counts until it ends.
 - `satelle serve`, `satelle service run` and `satelle worker --start` count only when they are started, because they go on
@@ -4729,6 +4801,59 @@ A turn of the service does not go through ended items or read the ledger again:
 The whole ledger is still read once at a start and at a join, for a file of
 events that was set aside, and for a session that judges a request to move a
 story or an action.
+
+### What serve takes around the script of a step
+
+`TestServeTakesAtMostFiveSecondsAroundTheScriptOfAStepWithALongLedger`
+(`cmd/satelle/around_perf_linux_test.go`) runs `satelle serve` for two factories, one
+with a ledger of 120,000 events and one with 240,000, both made by the test. Each
+has 150 open items with files, and 100 of them have a commit in a worktree. It then
+runs steps with `command` and `no_place`, and compares the times from started to
+finished in the ledger with those that the script notes. It fails when, at the median,
+
+- the time around the script is above 5 seconds, for an item with or without a
+  repository,
+- it is more than 1.2 times as long with twice as many events, or
+- it is more than 1.2 times as long after 500 steps of one serve as in its first 20.
+
+It takes about 5 minutes. The last two compare times of some hundredths of a second,
+so the machine should have no other heavy work:
+
+```sh
+taskset -c 0,1 go test -tags perf -count=1 -timeout 20m -v -run TestServeTakesAtMostFiveSecondsAroundTheScriptOfAStepWithALongLedger ./cmd/satelle
+```
+
+`MEASURED_SATELLE=/path/to/satelle` measures that program instead of the one
+that the test builds.
+
+Measured on 2026-12-31 on a machine with 4 processors (Intel Xeon Platinum 8370C,
+Linux 6.12), held to 2 of them. "Before" is revision 777b46a2, which still started git
+processes for the folders of items without commits, and "after" is revision 409abc56.
+The machine had more other work during "before". The parts are means in
+milliseconds, because means add up and medians do not. With 120,151 events:
+
+| Part | Before, with a repository | After, with a repository | Before, without | After, without |
+|---|---|---|---|---|
+| from started until the files are in place: other work on the item, fetch, files | 50.3 | 35.3 | 2.8 | 0.8 |
+| until the script begins: secrets, attachments, the start of the process | 28.9 | 20.9 | 18.7 | 17.2 |
+| the script | 2.7 | 2.1 | 3.1 | 1.9 |
+| until finished: judging, bringing in, the round of the loop, the record | 275.8 | 15.3 | 287.1 | 13.5 |
+| **from started to finished** | 357.7 | 73.5 | 311.7 | 33.5 |
+| steps | 120 | 120 | 20 | 20 |
+
+The time around the script at the median, in milliseconds:
+
+| | Before | After |
+|---|---|---|
+| 120,151 events, with a repository | 316.0 | 68.3 |
+| 120,151 events, without a repository | 217.2 | 31.1 |
+| 240,151 events, with a repository | 252.1 | 66.9 |
+| the first 20 steps of one serve | 387.2 | 70.5 |
+| 20 steps after 500 in the same serve | 203.1 | 65.3 |
+
+In another run of "after", the median of each group of 20 steps stayed between 62 and
+69 ms from the first step to the last of 520. The repositories of the test are small
+and its remotes are folders, so a real fetch takes longer than this.
 
 ### What a machine does when it becomes prime
 

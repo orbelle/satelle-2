@@ -516,9 +516,9 @@ func TestANewProgramKnowsAtOnceWhatItsHostHas(t *testing.T) {
 				t.Parallel()
 				s := newSite(t, cloudtest.Migrated(t))
 				s.hands = true
-				fl := s.fleet(2, "secrets = [\"ONE\"]\n[secrets.ONE]\ncommand = \"one\"\n",
+				fl := s.fleet(2, "secrets = [\"ONE\"]\n[secrets.ONE]\ncommand = \"one\"\n[checks.\"a database\"]\nscript = \"fit\"\nsteps = { small = [\"first\"] }\n",
 					map[string]string{"small.toml": works, "../skills/do.md": "Do it.\n", "../agents.toml": coder},
-					map[string]string{"one": "echo asked >> $PWD/../asked\necho a-value-of-one-4712\n"})
+					map[string]string{"one": "echo asked >> $PWD/../asked\necho a-value-of-one-4712\n", "fit": "echo a database of version 17\n"})
 				fl.able("coder")
 				a, m := fl.hosts[0], fl.hosts[1]
 				if prime {
@@ -533,7 +533,7 @@ func TestANewProgramKnowsAtOnceWhatItsHostHas(t *testing.T) {
 					}
 				}
 				m.until("its check passes and it has the secret", func() bool {
-					return m.checkNow().State == cloud.CheckPassed && slices.Contains(m.able.offer(nil).Has, secretOf("ONE"))
+					return m.checkNow().State == cloud.CheckPassed && slices.Contains(m.able.offer(nil).Has, secretOf("ONE")) && slices.Contains(m.able.offer(nil).Has, "check a database")
 				})
 				before := m.able.offer(nil)
 				asked := read(t, filepath.Dir(m.Root), "asked")
@@ -564,6 +564,9 @@ func TestANewProgramKnowsAtOnceWhatItsHostHas(t *testing.T) {
 				o, ok := offered(cloud.Host{Offer: f.offer(t.Context())})
 				if o.Check.State != cloud.CheckPassed || len(o.Check.Parts) == 0 {
 					t.Errorf("after the change of its program its check is %+v", o.Check)
+				}
+				if p := partOf(t, o.Check, "a database"); !p.Passed || p.Why != "a database of version 17" {
+					t.Errorf("after the change of its program the named check is %+v", p)
 				}
 				if !ok || o.Items != before.Items || o.Load == nil || o.Load.Why != "it is so" || !slices.Equal(o.Has, before.Has) || !maps.Equal(o.Lacks, before.Lacks) ||
 					!slices.Contains(o.Has, agentOf("coder")) || !slices.Contains(o.Has, secretOf("ONE")) {

@@ -220,6 +220,9 @@ func outcomes(common, lost []ledger.Event, me string) (found []outcome, unsent [
 	open := map[string]*under{}
 	size := 0
 	_, _, err = engine.Replay(slices.Concat(common, lost), func(e ledger.Event, state engine.State) error {
+		if e.Operation == engine.OpLeft && e.Sequence >= lost[0].Sequence {
+			return marksLeft(found, e)
+		}
 		op, ours := strings.CutPrefix(e.Operation, "engine.")
 		if !ours || e.Operation == engine.OpApplied && e.Sequence < lost[0].Sequence {
 			return nil
@@ -301,6 +304,20 @@ func outcomes(common, lost []ledger.Event, me string) (found []outcome, unsent [
 		return nil
 	})
 	return found, unsent, err
+}
+
+func marksLeft(found []outcome, e ledger.Event) error {
+	var a engine.Action
+	if err := json.Unmarshal([]byte(e.Evidence), &a); err != nil {
+		return err
+	}
+	for i, o := range slices.Backward(found) {
+		if o.Item == e.Subject {
+			found[i].Left = a.Cause == engine.CauseTurn && o.Result != nil
+			break
+		}
+	}
+	return nil
 }
 
 func placeOf(item, gate string, part int) string { return fmt.Sprintf("%s %s %d", item, gate, part) }
@@ -445,7 +462,7 @@ func (f *Factory) had(ctx context.Context, a engine.Action) (*engine.Report, eng
 				continue
 			}
 		}
-		r.Now = &now
+		r.Now, r.Left = &now, p.Left
 		f.waits.Store(a.Item, obstacle{})
 		return &r, *p.Start, false
 	}
