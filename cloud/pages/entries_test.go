@@ -782,6 +782,7 @@ func TestALabelAMachineAndAnAgentOpenTheSearch(t *testing.T) {
 		{home, ".labels a[href*='category=verse']", "category=verse", "sto_elegy sto_ode sto_plain"},
 		{listed + "/sto_ode", ".fields a[href*='mood']", "tag=mood:wet", "sto_ode sto_tale"},
 		{home + "agents", "#agent-scribe .on a", "machine=ann-nut", "sto_elegy sto_ode"},
+		{standing, "#agent-scribe .on a", "machine=ann-nut", "sto_elegy sto_ode"},
 		{home + "agents/agent-scribe", ".open-story", "assignee=scribe", "sto_ode sto_tale"},
 		{home + "machines/machine-7", ".open-story", "machine=ann-attic", "sto_tale"},
 		{listed + "?category=verse", "#s-sto_ode .who [name=machine]", "category=verse machine=ann-nut", "sto_elegy sto_ode"},

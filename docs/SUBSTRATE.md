@@ -42,7 +42,7 @@ container" in RUN.md.
 - **Satelle attaches no meaning to a tag.** Which work a machine is given does not depend on it.
   - `machine_tags` is set for one machine, and refused without `--machine`. `machines.toml` has no key for it.
   - It holds until it is taken back or set anew, also after an apply that changes `machines.toml`.
-  - `satelle status` names the tags, and the page Machines shows each as a chip with its text.
+  - `satelle status` names the tags, and the page Machines shows each as `tag:` with its text.
   - In `satelle query` the part `machines` has them in the field `tags`. The part `events` has the field `machine_tags`:
     at the start and the end of a run, the tags that its machine had when the run started. `where` on either finds the
     rows that have a tag.

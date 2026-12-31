@@ -183,8 +183,8 @@ func TestAC4EachAnswerHoldsWhatItsPageShows(t *testing.T) {
 	if !strings.HasPrefix(whole.Text, "attic\nshort name m7\nstands by, does lead\n") {
 		t.Errorf("AC1: the text of a machine: %q", whole.Text)
 	}
-	w.shows(page, "m4 nut 2.4.0 orchestrator :active check :unchecked role :all", "m7 attic check :unchecked role :all")
-	w.shows(home+"agents", "scribe works m4 m7 quill goose")
+	w.shows(page, "m4 nut version :2.4.0 orchestrator :active check :unchecked role :all", "m7 attic check :unchecked role :all")
+	w.shows(home+"agents", "scribe state :works machine :m4 machine :m7 program :quill model :goose")
 	w.source.hosts = slices.Clone(w.source.hosts)
 	w.source.hosts[1].Serves = true
 	if whole, _ = told[pages.TextAnswer](w)(p.Text(ctx, "fac_1", "sto_3", "machine 7", 0)); !strings.HasPrefix(whole.Text, "attic\nshort name m7\ndoes lead\n") {

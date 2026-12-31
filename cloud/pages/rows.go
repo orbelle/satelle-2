@@ -66,7 +66,6 @@ type cell struct {
 	Alert  string
 	Tone   string
 	Title  string
-	Badge  *chip
 	Chips  []chip
 	Names  [][]chip
 	Lights []lit
@@ -142,7 +141,21 @@ func (r *row) cues(text string) {
 	}
 }
 
-func badge(tone, text string) cell { return cell{Badge: &chip{Class: tone, Text: text}} }
+func keyed(key, text string) chip { return chip{Key: key, Text: text, Class: "kv-" + key} }
+
+func (r *row) tag(key string, values ...string) {
+	for _, value := range values {
+		if value != "" && value != none {
+			r.Under = append(r.Under, cell{Class: "kv", Chips: []chip{keyed(key, value)}})
+		}
+	}
+}
+
+func badge(tone, text string) chip { return chip{Class: tone, Text: text} }
+
+func stateTag(c chip) cell {
+	return cell{Chips: []chip{{Key: "state", Text: c.Text, Class: "kv-state " + c.Class}}}
+}
 
 func (p page) Held(lines []line) table {
 	p = p.lives()
@@ -182,7 +195,7 @@ func (p page) machineOf(m query.Machine) machine {
 	return machine{Machine: m, Program: m.Compared(p.Hosts)}
 }
 
-func (m machine) state() cell {
+func (m machine) state() chip {
 	switch {
 	case m.Gone:
 		return badge(toneBad, "gone")
@@ -275,14 +288,6 @@ func (p page) plants(all []machine) table {
 	t.Measure = "Load"
 	for _, m := range all {
 		r := p.row(cell{Text: m.Number()}, m.key(), viewAt(atMachines, m.key()), m.Called)
-		version := none
-		if runs := m.Host.Runs(); runs != nil {
-			version = strings.TrimPrefix(runs.Version, "v")
-		}
-		if alias := m.alias(); alias != m.Number() {
-			r.under(alias)
-		}
-		r.under(version)
 		for _, tag := range p.tagsOf(m) {
 			r.Under = append(r.Under, cell{Chips: []chip{tag}})
 		}
@@ -303,6 +308,12 @@ func (p page) showMachine(v *item, m machine) {
 }
 
 func (p page) tagsOf(m machine) (all []chip) {
+	if alias := m.alias(); alias != none && alias != m.Number() {
+		all = append(all, chip{Key: "alias", Text: alias})
+	}
+	if runs := m.Host.Runs(); runs != nil && runs.Version != "" {
+		all = append(all, chip{Key: "version", Text: strings.TrimPrefix(runs.Version, "v")})
+	}
 	if m.Prime {
 		all = append(all, chip{Key: "orchestrator", Text: "active"})
 	}
@@ -315,7 +326,7 @@ func (p page) tagsOf(m machine) (all []chip) {
 		all = append(all, chip{Key: "max", Text: most})
 	}
 	for _, tag := range p.applied.Running.Tags(m.Host.Machine, m.Host.Tags()) {
-		all = append(all, chip{Text: tag})
+		all = append(all, chip{Key: ofTag.name(), Text: tag})
 	}
 	if !m.Prime && !m.TakesAny() {
 		all = append(all, chip{Key: "does", Text: m.Duty()})
@@ -328,7 +339,7 @@ func (p page) tagsOf(m machine) (all []chip) {
 		all = append(all, chip{Key: "role", Text: role})
 	}
 	for i, tag := range all {
-		if tag.Key == "" {
+		if tag.Key == ofTag.name() {
 			continue
 		}
 		all[i].Class = "kv-" + tag.Key
@@ -362,7 +373,7 @@ func (p page) runs(m machine) string {
 }
 
 func (p page) machine(h machine) []field {
-	fields := []field{{Label: "State", Text: h.state().Badge.Text}}
+	fields := []field{{Label: "State", Text: h.state().Text}}
 	if h.Short != h.Called {
 		fields = append(fields, field{Label: "Name", Text: h.Called})
 	}
@@ -457,16 +468,19 @@ func (p page) crew(all []query.Agent, stuck map[string]query.Issue) table {
 	t.Bare = true
 	for _, a := range all {
 		r := p.row(cell{}, agentKey(a.Name), viewAt(atAgents, agentKey(a.Name)), a.Name)
-		r.Stands = []cell{p.over(a)}
+		r.Stands = []cell{stateTag(p.over(a))}
 		if at := stuck[a.Name].Until; !at.IsZero() {
-			r.under(until(at))
+			r.tag("until", until(at))
 		}
 		for _, h := range p.Hosts {
 			if !h.Gone && slices.ContainsFunc(h.Agents, func(n cloud.Agent) bool { return n.Name == a.Name }) {
-				r.Under = append(r.Under, cell{Class: "on", Chips: []chip{p.called(ofMachine, cloud.NameOf(p.Hosts, h.ID), cloud.Shorts(p.Hosts)[h.ID])}})
+				on := p.label(&engine.Item{}, ofMachine, cloud.NameOf(p.Hosts, h.ID))
+				on.Text, on.Whole = cloud.Shorts(p.Hosts)[h.ID], on.Value
+				r.Under = append(r.Under, cell{Class: "on", Chips: []chip{on}})
 			}
 		}
-		r.under(a.Program, a.Model)
+		r.tag("program", a.Program)
+		r.tag("model", a.Model)
 		var checked time.Time
 		for _, on := range a.On {
 			if on.Checked.After(checked) {
@@ -481,7 +495,7 @@ func (p page) crew(all []query.Agent, stuck map[string]query.Issue) table {
 
 func agentKey(name string) string { return kindAgent + "-" + name }
 
-func (p page) over(a query.Agent) cell {
+func (p page) over(a query.Agent) chip {
 	found, serving, stood := map[string]int{}, 0, 0
 	for i, h := range p.Hosts {
 		if h.Serves && !h.Gone && h.Cannot() == "" {
@@ -509,7 +523,7 @@ func (p page) over(a query.Agent) cell {
 
 func (p page) showAgent(v *item, a query.Agent) {
 	v.Title, v.Leads = a.Name, point{Href: p.search(ofAssignee, a.Name), Text: "Its stories"}
-	v.Fields = filledIn(field{Label: "State", Text: p.over(a).Badge.Text}, field{Label: "Program", Text: a.Program}, field{Label: "Model", Text: a.Model},
+	v.Fields = filledIn(field{Label: "State", Text: p.over(a).Text}, field{Label: "Program", Text: a.Program}, field{Label: "Model", Text: a.Model},
 		field{Label: "Effort", Text: a.Effort}, field{Label: "Fallback", Text: a.Fallback})
 	for i, h := range p.Hosts {
 		v.Fields = append(v.Fields, p.agent(h, a.On[i], a.StandIns[i]))
