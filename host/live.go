@@ -228,11 +228,11 @@ func (f *Factory) liveNow(ctx context.Context, h *heard, latest int) (Live, erro
 		away := slices.Concat(gone, joined.left(state))
 		l.Views = unstopped(engine.Views(applied, state, due, time.Now(), away), state)
 		l.Next = nextOf(applied, state, due, l.Views, l.Hosts, left)
-		l.Views = troubled(l.Views, query.Listed(applied, state, due, time.Now(), away))
+		l.Views = query.Troubled(l.Views, query.Listed(applied, state, due, time.Now(), away))
 		for _, id := range state.Order {
 			open := state.Items[id].Open
 			for _, key := range slices.Sorted(maps.Keys(open)) {
-				if q := wordless(applied, state, id, open[key]); q != nil {
+				if q := query.Wordless(applied, state, time.Now(), id, open[key]); q != nil {
 					l.Questions[id] = append(l.Questions[id], *q)
 				}
 			}
@@ -250,7 +250,7 @@ func (f *Factory) liveNow(ctx context.Context, h *heard, latest int) (Live, erro
 			ran[i] = slices.Clone(state.Ran[e.Sequence])
 		}
 	})
-	f.nameWho(l.Views, hosts, here)
+	f.crew(false, func(c query.Crew) { c.NameWho(l.Views, hosts, here) })
 	for i := range l.Latest {
 		l.Latest[i].Who = f.whoDid(l.Latest[i].Event, ran[i], hosts, here)
 	}
@@ -387,11 +387,13 @@ func (f *Factory) whoDid(e ledger.Event, ran []engine.Working, hosts []cloud.Hos
 		return e.Actor
 	}
 	var who []string
-	for _, w := range ran {
-		if name := f.whoAt(w.Who, w.Worker, hosts, here); !slices.Contains(who, name) {
-			who = append(who, name)
+	f.crew(false, func(c query.Crew) {
+		for _, w := range ran {
+			if name := c.WhoAt(w.Who, w.Worker, hosts, here); !slices.Contains(who, name) {
+				who = append(who, name)
+			}
 		}
-	}
+	})
 	return strings.Join(who, ", ")
 }
 
