@@ -1086,7 +1086,8 @@ It counts everywhere once each machine of the factory runs a release that has it
 A finished step whose push the git server refuses is first listed under "work that waits to be brought over", with the
 story, the machine, its commit, what is waited for and until when. Mend the token of that machine before that time, and
 the story goes on from that commit without any command. The same list has work of a machine that cannot fetch the applied
-commit. The time is `machine.push_wait`, or 30 minutes.
+commit, and of one that [gets no git token from the server](#without-a-git-token). The time is `machine.push_wait`, or
+30 minutes.
 
 ## Put a story on hold
 
@@ -3281,6 +3282,17 @@ the factory names secrets. An agent gets none, and its commands fetch with
 A token of its own is still needed for a repository at another provider, and for a push that changes files
 under `.github/workflows`. A token from the server does not sign `gh` in: a script that calls `gh` needs
 `SATELLE_GIT_TOKEN` on the worker, or a secret that signs `gh` in.
+
+While the server gives no token, the work of a step that has ended stays on its machine:
+
+- The machine keeps the commit and asks for a token again by itself, at most 30 seconds after the last try ended.
+- `satelle status` lists it under "work that waits to be brought over", with the story, the machine, the commit, the
+  reason that the server gave and until when.
+- Once the server gives a token, the machine pushes the commit. The story goes on from it without any command, and
+  nobody does the work again.
+- The machine waits for `machine.push_wait`, or 30 minutes, from the end of the work. After that the step begins again
+  without that work, and `satelle log` of the story names the machine and the commit that stayed there.
+- The machine is not recorded as one that lacks something, so the step can go to it again.
 
 ### A container that leads
 
