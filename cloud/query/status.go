@@ -236,6 +236,7 @@ type Outcome struct {
 	Start  *engine.Action `json:",omitempty"`
 	Result *engine.Result `json:",omitempty"`
 	Why    string         `json:",omitempty"`
+	Left   bool           `json:",omitempty"`
 }
 
 func (o Outcome) What() string {

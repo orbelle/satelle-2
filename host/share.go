@@ -59,6 +59,7 @@ type parcel struct {
 	Now    *engine.Revision `json:",omitempty"`
 	Lost   string           `json:",omitempty"`
 	Unfit  bool             `json:",omitempty"`
+	Left   bool             `json:",omitempty"`
 	ended  bool
 }
 
@@ -427,6 +428,9 @@ func (f *Factory) carry(ctx context.Context, l cloud.Lease, a engine.Action) {
 		} else {
 			p = f.carryOut(context.WithValue(ctx, inHand{}, h), a)
 		}
+		if ctx.Err() == nil {
+			p.Left = f.passesOn(a)
+		}
 		text, err := json.Marshal(p)
 		if err != nil {
 			text = []byte(`{"Lost":"the result cannot be written"}`)
@@ -641,7 +645,7 @@ func (s spread) Run(ctx context.Context, a engine.Action) engine.Report {
 	}
 	p := f.share.await(ctx, cloud.Lease{Event: a.Event(), Turn: turn, Host: host})
 	r := p.Report
-	r.Barred, r.Now, r.Lost = p.Barred, p.Now, p.Lost
+	r.Barred, r.Now, r.Lost, r.Left = p.Barred, p.Now, p.Lost, p.Left
 	if r.Lost != "" {
 		r.Verdict, r.Reason = engine.Cannot, r.Lost
 		if p.Unfit {
@@ -785,7 +789,9 @@ type offer struct {
 	Waits  map[string]string `json:"waits,omitempty"`
 	Load   *cloud.Load       `json:"load,omitempty"`
 
-	Places  []string `json:"places,omitempty"`
+	Places   []string            `json:"places,omitempty"`
+	PlacesAt map[string][]string `json:"places_at,omitzero"`
+
 	Drains  []string `json:"drains,omitempty"`
 	Nowhere []string `json:"nowhere,omitempty"`
 
@@ -834,6 +840,7 @@ type offer struct {
 type obstacle struct {
 	why   string
 	full  bool
+	at    []string
 	since time.Time
 }
 

@@ -286,7 +286,7 @@ func (v view) next() []Action {
 	if it.Work != nil && it.Work.Answer == FoundNothing {
 		return v.end(CauseNothing, it.Work.Reason)
 	}
-	began := it.Began
+	began := it.began(v.counts)
 	if began.IsZero() && !v.step.works() && len(v.step.Gates) == 0 {
 		began = it.Entered.Add(it.Rested)
 	}

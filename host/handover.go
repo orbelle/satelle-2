@@ -101,6 +101,17 @@ func (h *hand) at() *child {
 	return h.child
 }
 
+func (s *share) deadline(a engine.Action) (at time.Time, started bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, h := range s.hands {
+		if h.child != nil && sameWork(h.action, a) {
+			return h.child.deadline, true
+		}
+	}
+	return at, false
+}
+
 func (h *hand) release() {
 	for _, let := range []*func(){&h.done, &h.free} {
 		if *let != nil {

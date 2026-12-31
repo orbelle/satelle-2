@@ -29,8 +29,8 @@ func assume(p *engine.Parallel) string {
 	return ""
 }
 
-func (f *Factory) meets(id, why string, full bool) error {
-	o := obstacle{why: why, full: full}
+func (f *Factory) meets(id, why string, full bool, at ...string) error {
+	o := obstacle{why: why, full: full, at: at}
 	if why != "" {
 		o.since = time.Now()
 		if last, ok := f.waits.Load(id); ok && last.(obstacle).why != "" && !last.(obstacle).since.IsZero() {

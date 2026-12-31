@@ -22,7 +22,9 @@ type pooled struct {
 	now  time.Time
 	busy map[string][]string
 	own  map[string]int
+	low  map[string]bool
 	said []string
+	ends map[string]map[string]time.Time
 }
 
 func ownFolder(t *testing.T) (folder string) {
@@ -50,7 +52,9 @@ func (p *pooled) joined(roots ...string) *pooled {
 
 func (p *pooled) speak(root string) {
 	p.t.Helper()
-	must(p.t, p.says(root, func() atHand { return atHand{busy: p.busy[root], own: p.own[root], most: p.own[root]} }, p.now))
+	must(p.t, p.says(root, func() atHand {
+		return atHand{busy: p.busy[root], own: p.own[root], most: p.own[root], ends: p.ends[root], short: p.low[root]}
+	}, p.now))
 }
 
 func (p *pooled) takes(root, item string) bool {
@@ -60,10 +64,36 @@ func (p *pooled) takes(root, item string) bool {
 	return began
 }
 
-func (p *pooled) ends(root, item string) {
+func (p *pooled) finishes(root, item string) {
 	p.t.Helper()
 	p.busy[root] = slices.DeleteFunc(p.busy[root], func(id string) bool { return id == item })
 	p.speak(root)
+}
+
+func (p *pooled) runEnds(root, item string) bool {
+	p.t.Helper()
+	passed := p.passesOn(root, item, p.now, func() bool { return false })
+	if passed {
+		p.busy[root] = slices.DeleteFunc(p.busy[root], func(id string) bool { return id == item })
+	}
+	p.speak(root)
+	return passed
+}
+
+func (p *pooled) holds(root string, want ...string) {
+	p.t.Helper()
+	s, err := readSharing()
+	must(p.t, err)
+	if !slices.Equal(s.Held[root], want) {
+		p.t.Errorf("%s holds %v, and not %v", root, s.Held[root], want)
+	}
+}
+
+func (p *pooled) count() (n int) {
+	for _, items := range p.busy {
+		n += len(items)
+	}
+	return n
 }
 
 func (p *pooled) has() (number, most int) {
@@ -134,10 +164,43 @@ func TestTheFactoriesOfAMachineNeverHoldMoreThanItsPlaces(t *testing.T) {
 		t.Errorf("%d items were at work, and the machine has %d places", peak, most)
 	}
 
+	for _, root := range []string{"a", "c"} {
+		for i := range 2 {
+			if item := fmt.Sprintf("fall-%d", i); p.count() < most && !p.takes(root, item) {
+				t.Fatalf("%s gets no place for %s", root, item)
+			}
+		}
+	}
 	p.own = map[string]int{"a": 1, "b": 1, "c": 1, "d": 1}
 	for root := range p.own {
 		p.speak(root)
 	}
+	highest := most
+	for i := range 40 {
+		roots := []string{"a", "b", "c", "d"}
+		root := roots[i%4]
+		p.may(root, "next", p.now)
+		if at := slices.Clone(p.busy[root]); len(at) != 0 && i%3 != 0 {
+			p.runEnds(root, at[0])
+		} else if len(at) != 0 {
+			p.finishes(root, at[0])
+		}
+		for _, other := range roots {
+			if len(p.busy[other]) == 0 {
+				p.takes(other, fmt.Sprintf("round-%d", i))
+			}
+		}
+		if n := p.count(); n > highest {
+			t.Fatalf("after %d runs %d places are held, and before there were %d", i+1, n, highest)
+		} else {
+			highest = max(n, 1)
+		}
+	}
+	for root := range p.own {
+		p.busy[root] = nil
+		p.speak(root)
+	}
+	p.now = p.now.Add(wishLasts + time.Second)
 	if began, err := p.begins("a", "refused", p.now, func() (bool, error) { return false, nil }); began || err != nil {
 		t.Errorf("what did not begin holds a place: %v", err)
 	}
@@ -291,12 +354,12 @@ func TestAFactoryWithNoPlaceComesFirstAndTheRestGoRoundByTurn(t *testing.T) {
 	p.refused("busy", "5", "this factory holds 4 and others hold 0")
 	p.refused("other", "1", "it has 4, this factory holds 0 and others hold 4")
 	p.refused("small", "1", "others hold 4")
-	p.ends("busy", "1")
+	p.finishes("busy", "1")
 	p.refused("busy", "5", "goes to another factory")
 	if !p.takes("other", "1") {
 		t.Fatal("a factory with no place does not get the first that is free")
 	}
-	p.ends("busy", "2")
+	p.finishes("busy", "2")
 	p.refused("busy", "5", "goes to another factory")
 	p.refused("other", "2", "goes to another factory")
 	if !p.takes("small", "1") {
@@ -307,7 +370,7 @@ func TestAFactoryWithNoPlaceComesFirstAndTheRestGoRoundByTurn(t *testing.T) {
 		item := fmt.Sprint(10 + i)
 		p.may(root, item, p.now)
 		p.may(waits, item, p.now)
-		p.ends("busy", []string{"3", "4", "10"}[i])
+		p.finishes("busy", []string{"3", "4", "10"}[i])
 		if p.takes(waits, item) || !p.takes(root, item) {
 			t.Fatalf("place %d does not go to %s", i, root)
 		}
@@ -457,15 +520,13 @@ func TestWorkThatRunsKeepsItsPlaceWhenTheNumberFallsOrAnotherWaits(t *testing.T)
 		t.Error("an item that has its place does not go on")
 	}
 	p.busy["busy"] = []string{"1", "2", "3"}
-	p.ends("busy", "1")
-	p.refused("small", "1", "are taken")
+	p.finishes("busy", "1")
 	holds("2", "3")
-	p.ends("busy", "2")
-	p.refused("busy", "4", "goes to another factory")
+	p.refused("busy", "4", "are taken")
 	if !p.takes("small", "1") {
-		t.Error("the place that is free does not go to the factory that waits")
+		t.Error("the place that was given up does not go to the factory that waits")
 	}
-	holds("3")
+	holds("2", "3")
 }
 
 func TestAFactoryAloneOnItsMachineHasTheNumberOfItsOwn(t *testing.T) {
@@ -514,6 +575,14 @@ func TestAFactoryAloneOnItsMachineHasTheNumberOfItsOwn(t *testing.T) {
 			}
 			before.begin("sto_1", worker)
 			must(t, alone.speaks(alone.settings(), false, time.Now()))
+		}
+		if i == 2 {
+			must(t, alone.Book.Create("sto_3", engine.Created{Title: "Three", Repository: "child"}, ann))
+			must(t, before.Book.Create("sto_3", engine.Created{Title: "Three", Repository: "child"}, ann))
+			alone.room(t.Context(), engine.Action{Item: "sto_3", Step: "first"})
+			if run := alone.held()[alone.me()]["sto_1"][0]; alone.passesOn(run) {
+				t.Error("a factory alone in the service gives up the place of an item whose run ends")
+			}
 		}
 		a, b := sees(alone), sees(before)
 		if a != b {
@@ -587,4 +656,373 @@ func TestAFurtherMarkedGateTakesAPlaceThatFactoriesShare(t *testing.T) {
 	if !takes() {
 		t.Error("the place of a gate that ended is not free")
 	}
+}
+
+func TestTheFirstRunThatEndsGivesItsPlaceToAFactoryThatHoldsNone(t *testing.T) {
+	write(t, filepath.Join(ownFolder(t), ownFile), "items = 4\n")
+	p := newPool(t, map[string]int{"busy": 4, "one": 1, "two": 1}).joined("busy", "one", "two")
+	p.looks()
+	for _, item := range []string{"1", "2", "3", "4"} {
+		if !p.takes("busy", item) {
+			t.Fatalf("there is no place for %s", item)
+		}
+	}
+	p.file.Items = 1
+	if p.runEnds("busy", "1") {
+		t.Fatal("a place passes on, and nobody waits for one")
+	}
+	p.refused("one", "a", "it has 1, this factory holds 0 and others hold 4")
+	p.refused("two", "a", "it has 1, this factory holds 0 and others hold 4")
+	if p.passesOn("busy", "1", p.now, func() bool { return true }) {
+		t.Error("an item gives up its place while another run of it goes on")
+	}
+	if !p.runEnds("busy", "2") {
+		t.Fatal("the first run that ends does not give up its place")
+	}
+	p.holds("busy", "1", "3", "4")
+	p.refused("two", "a", "it has 1, this factory holds 0 and others hold 3")
+	p.refused("busy", "2", "it has 1, this factory holds 3 and others hold 0")
+	if !p.takes("one", "a") || p.takes("one", "b") {
+		t.Fatal("the factory that waited the longest gets no place, or more than one")
+	}
+	if !p.runEnds("busy", "3") || !p.takes("two", "a") {
+		t.Fatal("the next factory does not get the next place")
+	}
+	p.holds("busy", "1", "4")
+
+	p.may("one", "b", p.now)
+	if p.runEnds("busy", "1") {
+		t.Error("a factory that holds a place gets another one by a turn")
+	}
+	p.finishes("one", "a")
+	p.refused("one", "b", "others hold 3")
+	p.finishes("busy", "1")
+	p.may("busy", "2", p.now)
+	if !p.takes("one", "b") {
+		t.Error("a factory that gave up its last place gets no turn")
+	}
+
+	p.finishes("one", "b")
+	p.finishes("two", "a")
+	p.may("two", "b", p.now)
+	p.finishes("busy", "4")
+	p.holds("busy")
+	p.busy["busy"] = nil
+	if !p.takes("busy", "5") {
+		t.Fatal("a machine with a free place gives none")
+	}
+}
+
+func TestATurnThatIsNotUsedGoesToTheNextFactory(t *testing.T) {
+	write(t, filepath.Join(ownFolder(t), ownFile), "items = 2\n")
+	p := newPool(t, map[string]int{"busy": 2, "one": 1, "two": 1}).joined("busy", "one", "two")
+	p.looks()
+	if !p.takes("busy", "1") || !p.takes("busy", "2") {
+		t.Fatal("the busy factory does not get both places")
+	}
+	p.file.Items = 1
+	asks := func() (gets []string) {
+		for _, root := range []string{"one", "two"} {
+			if p.may(root, "a", p.now) == "" {
+				gets = append(gets, root)
+			}
+		}
+		return gets
+	}
+	asks()
+	if !p.runEnds("busy", "1") {
+		t.Fatal("no turn is given")
+	}
+	first := asks()
+	for range 4 {
+		p.now = p.now.Add(untaken / 4)
+		asks()
+	}
+	next := asks()
+	if len(first) != 1 || len(next) != 1 || first[0] == next[0] {
+		t.Fatalf("the turn was that of %v, was not used, and is now that of %v", first, next)
+	}
+	p.now = p.now.Add(wishLasts)
+	asks()
+	must(t, p.joins([]string{"new"}, p.now))
+	for range 3 {
+		p.now = p.now.Add(untaken / 4)
+		if got := asks(); len(got) != 0 {
+			t.Fatalf("%v may begin before it is known what still runs", got)
+		}
+	}
+	p.speak("new")
+	if got := asks(); !slices.Equal(got, next) {
+		t.Errorf("%v lost its turn while nothing could begin, and now it is that of %v", next, got)
+	}
+	if !p.takes(next[0], "a") || p.count() != 2 {
+		t.Errorf("%v cannot use its turn, and %d places are held", next, p.count())
+	}
+}
+
+func TestATurnIsGivenWhicheverLimitHoldsTheMachineBack(t *testing.T) {
+	load := map[string]string{"cpu": "cpu = 50", "memory": "memory = 50", "cpu pressure": "pressure.cpu = 50", "memory pressure": "pressure.memory = 50", "io pressure": "pressure.io = 50"}
+	for name, limit := range load {
+		t.Run(name, func(t *testing.T) {
+			write(t, filepath.Join(ownFolder(t), ownFile), "items = 2\n[load]\n"+limit+"\ndown = \"15s\"\nup = \"1h\"\n")
+			proc(t)
+			p := newPool(t, map[string]int{"busy": 2, "small": 1}).joined("busy", "small")
+			for i := range 9 {
+				stat(t, 100*i, 0)
+				write(t, filepath.Join(procDir, "meminfo"), "MemTotal: 2000 kB\nMemFree: 1 kB\nMemAvailable: 20 kB\n")
+				for _, of := range []string{"cpu", "memory", "io"} {
+					write(t, filepath.Join(procDir, "pressure", of), "some avg10=90.00 avg60=90.00 avg300=0.00 total=1\n")
+				}
+				if i == 0 {
+					for _, item := range []string{"1", "2"} {
+						for range 9 {
+							p.now = p.now.Add(measuring)
+							must(t, p.measure(p.now))
+							p.gauge.governor.number = 2
+							if p.takes("busy", item) {
+								break
+							}
+						}
+					}
+				}
+				p.now = p.now.Add(measuring)
+				must(t, p.measure(p.now))
+			}
+			short, want := strings.HasPrefix(name, "memory"), 1
+			if short {
+				want = 2
+			}
+			if n, _ := p.has(); n != want || p.count() != 2 {
+				t.Fatalf("the machine has %d places in force, and %d are held", n, p.count())
+			}
+			p.refused("small", "a", fmt.Sprintf("it has %d", want))
+			must(t, p.joins([]string{"new"}, p.now))
+			if p.runEnds("busy", "1") {
+				t.Error("a place passes on while it is not known what still runs")
+			}
+			p.speak("new")
+			if short {
+				p.refused("small", "a", "none passes on to this factory while the machine is short of memory")
+				if p.runEnds("busy", "1") {
+					t.Error("a place passes on while the machine is short of memory")
+				}
+				write(t, filepath.Join(procDir, "meminfo"), "MemTotal: 2000 kB\nMemFree: 1900 kB\nMemAvailable: 1900 kB\n")
+				write(t, filepath.Join(procDir, "pressure", "memory"), "some avg10=0.00 avg60=0.00 avg300=0.00 total=1\n")
+				for range 1 + easing/measuring {
+					p.now = p.now.Add(measuring)
+					must(t, p.measure(p.now))
+				}
+				p.refused("small", "a", "it has 2")
+			}
+			if !p.runEnds("busy", "1") || !p.takes("small", "a") {
+				t.Error("no place passes on")
+			}
+		})
+	}
+	t.Run("the memory of one factory's own limits", func(t *testing.T) {
+		ownFolder(t)
+		p := newPool(t, map[string]int{"busy": 2, "small": 1, "other": 1})
+		p.low = map[string]bool{"small": true}
+		p.joined("busy", "small", "other")
+		p.takes("busy", "1")
+		p.takes("busy", "2")
+		p.own["busy"] = 1
+		p.speak("busy")
+		p.refused("small", "a", "short of memory")
+		if p.runEnds("busy", "1") {
+			t.Error("a place passes on to a factory for which the machine is short of memory")
+		}
+		p.low = nil
+		p.speak("small")
+		if !p.runEnds("busy", "1") {
+			t.Fatal("no place passes on after the shortage")
+		}
+		p.low = map[string]bool{"small": true}
+		p.speak("small")
+		p.refused("other", "b", "are taken")
+		if p.takes("small", "a") {
+			t.Error("a turn from before the shortage is used in it")
+		}
+	})
+}
+
+func TestAFactoryWithoutAPlaceIsToldByWhenTheNextOnePasses(t *testing.T) {
+	ownFolder(t)
+	at := time.Date(2026, 12, 31, 14, 0, 0, 0, time.UTC)
+	const taken = "the places of this machine are taken: it has 2, this factory holds 0 and others hold 2; another factory holds the place, and "
+	for name, c := range map[string]struct {
+		first, second time.Time
+		want          string
+	}{
+		"both have a limit":   {at.Add(time.Hour), at.Add(32*time.Minute + time.Millisecond), "the next one passes on by 2026-12-31T14:32:01Z at the latest"},
+		"one has no limit":    {at.Add(time.Hour), time.Time{}, "the next one passes on by 2026-12-31T15:00:00Z at the latest"},
+		"none has a limit":    {time.Time{}, time.Time{}, "no time can be told, because each place has a run without a limit"},
+		"one is at its limit": {at.Add(time.Hour), at, "the next one passes on now: its run is at its limit, and the result is being taken"},
+		"no run is under way": {},
+	} {
+		p := newPool(t, map[string]int{"secret-name": 2, "small": 1, "late": 1})
+		p.now = at
+		p.joined("secret-name", "small", "late")
+		p.takes("secret-name", "1")
+		p.takes("secret-name", "2")
+		p.ends = map[string]map[string]time.Time{"secret-name": {"1": c.first, "2": c.second}}
+		if c.want == "" {
+			p.ends, c.want = nil, "the time is told when its next run has begun"
+		}
+		p.speak("secret-name")
+		p.may("small", "a", p.now)
+		p.may("late", "a", p.now)
+		s, err := readSharing()
+		must(t, err)
+		small, late := p.may("small", "a", p.now), p.may("late", "a", p.now)
+		if small != taken+c.want+"; 0 other factories get theirs before" || late != taken+c.want+"; 1 other factory gets one before" {
+			t.Errorf("%s: the first in line is told %q, and the next %q", name, small, late)
+		}
+		if s.Waits["small"]["a"] == "" && s.Waits["late"]["a"] == "" {
+			must(t, p.keep(p.now))
+			s, err = readSharing()
+			must(t, err)
+		}
+		if s.Waits["small"]["a"] != small {
+			t.Errorf("%s: what status reads is %q", name, s.Waits["small"]["a"])
+		}
+	}
+}
+
+func TestTheTimeOfAPlaceIsThatOfTheLastOfItsRuns(t *testing.T) {
+	ownFolder(t)
+	w := newSmall(t)
+	flow := "name = \"small\"\nstart = \"first\"\n[steps.first]\ncommand = \"small\"\nlimit = \"3h\"\ngates = [[\"left\", \"right\"]]\npass = \"free\"\n" +
+		"[steps.free]\ncommand = \"small\"\npass = \"drawn\"\n[steps.drawn]\nagent = \"coder\"\nskill = \"do\"\nlimit = \"9h\"\npass = \"last\"\n[steps.last]\nend = true\n"
+	files := agentWork("workflows/small.toml", flow, "workflows/rules.toml", "[gates.left]\ncommand = \"small\"\nlimit = \"1h\"\n[gates.right]\ncommand = \"small\"\nlimit = \"2h\"\n[[workflows.rule]]\nworkflow = \"small\"\n")
+	w.put(files)
+	w.lentBy(&places{})
+	must(t, w.pool().joins([]string{w.Root, "other"}, time.Now()))
+	w.story("sto_1", "child")
+	must(t, w.Book.Revise("sto_1", w.revision("sto_1"), ann))
+	ends := func(want time.Duration) {
+		t.Helper()
+		got := w.runsEnd()
+		end, is := got["sto_1"]
+		if left := time.Until(end); !is || len(got) != 1 || want == 0 && !end.IsZero() || want != 0 && (left > want+time.Minute || left < want-time.Minute) {
+			t.Errorf("its runs end at the latest at %v, in %s, and not in %s", got, left, want)
+		}
+	}
+	passes := func(a engine.Action) {
+		t.Helper()
+		must(t, w.Book.Finish(a.Answer(engine.Passed, ""), satelle))
+	}
+	step := w.begin("sto_1", worker)
+	ends(3 * time.Hour)
+	passes(step)
+	left, right := w.beginGate("sto_1", "left", worker), w.beginGate("sto_1", "right", worker)
+	ends(2 * time.Hour)
+	passes(right)
+	ends(time.Hour)
+	passes(left)
+	w.begin("sto_1", "")
+	passes(w.begin("sto_1", worker))
+	w.begin("sto_1", "")
+	c, err := w.agentsFor(t.Context(), engine.Action{Item: "sto_1", Agent: "coder"})
+	must(t, err)
+	w.begin("sto_1", worker)
+	ends(time.Duration(c["coder"].Limit))
+}
+
+func TestAFactoryThatMayNotBeginGetsNoTurn(t *testing.T) {
+	step := engine.Action{Item: "sto_1", Step: "first", Kind: engine.KindCommand, Command: "small"}
+	for name, stops := range map[string]func(w *trial, a *engine.Action){
+		"nothing stops it": func(*trial, *engine.Action) {},
+		"max_stories":      func(w *trial, _ *engine.Action) { w.sets(hostname(), "max_stories=0") },
+		"a role": func(w *trial, _ *engine.Action) {
+			w.put(map[string]string{"workflows/rules.toml": roleList + "[[workflows.rule]]\nworkflow = \"small\"\n",
+				machinesFile: fmt.Sprintf("max_stories = 3\n[machines.%q]\ncan_run = [\"orchestrator\"]\n", hostname())})
+		},
+		"a group": func(w *trial, _ *engine.Action) {
+			write(w.t, filepath.Join(w.Root, folder, "workflows", "rules.toml"), "[[groups]]\nname = \"heavy\"\nsteps = [\"first\"]\nat_once = 1\n[[workflows.rule]]\nworkflow = \"small\"\n")
+			git(w.t, w.Root, "commit", "--quiet", "-am", "Limit a group")
+			w.apply()
+			must(w.t, w.Book.Create("sto_2", engine.Created{Title: "two", Repository: "child"}, ann))
+			w.begin("sto_2", worker)
+		},
+		"the number of its heavy gates": func(w *trial, a *engine.Action) {
+			w.put(withHeavy(`"whole"`, ""))
+			w.begin(a.Item, "")
+			must(w.t, w.Book.Revise(a.Item, engine.Revision{ID: "r1"}, ann))
+			w.sentStories("sto_2")
+			w.beginGate("sto_2", "whole", worker)
+			w.sets("", "heavy_gates=1")
+			*a = w.gate(a.Item, "whole")
+			w.pool().passes(w.Root, a.Item)
+		},
+		"the pace of the factory": func(w *trial, _ *engine.Action) {
+			must(w.t, w.Book.Create("sto_2", engine.Created{Title: "two", Repository: "child"}, ann))
+			w.begin("sto_2", "host 9")
+			w.parallel("[machine]\n", "[machine]\n[parallel]\nlimit = 1\n")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			write(t, filepath.Join(ownFolder(t), ownFile), "items = 1\n")
+			w := newSmall(t)
+			w.stories(3)
+			git(t, w.Root, "commit", "--quiet", "-am", "Three")
+			w.apply()
+			w.checkPasses()
+			must(t, w.Book.Create("sto_1", engine.Created{Title: "one", Repository: "child"}, ann))
+			p := &places{}
+			must(t, p.joins([]string{w.Root, "busy"}, time.Now()))
+			for _, root := range []string{w.Root, "busy"} {
+				must(t, p.says(root, func() atHand { return atHand{own: 1, most: 1} }, time.Now()))
+			}
+			if began, err := p.begins("busy", "1", time.Now(), func() (bool, error) { return true, nil }); !began || err != nil {
+				t.Fatal("the busy factory gets no place", err)
+			}
+			program, err := os.Executable()
+			must(t, err)
+			sh, err := w.shift(t.Context(), program, "satelle 2.9.1", func(string) {})
+			must(t, err)
+			w.lentBy(p)
+			must(t, w.speaks(w.settings(), false, time.Now()))
+			if who, full := sh.loop.Take(step); who != "" || len(full) == 0 {
+				t.Fatalf("the item goes to %q, and %v are full", who, full)
+			}
+			a := step
+			stops(w, &a)
+			who, _ := sh.loop.Take(a)
+			o, _ := w.waits.Load("sto_1")
+			free := name == "nothing stops it"
+			if named := slices.Contains(o.(obstacle).at, w.me()); who != "" || named != free {
+				t.Errorf("the item goes to %q, and that this machine lacks only a place is %t: %+v", who, named, o)
+			}
+			if passed := p.passesOn("busy", "1", time.Now(), func() bool { return false }); passed != free {
+				t.Errorf("the place passes on: %t", passed)
+			}
+		})
+	}
+	t.Run("a worker that the prime does not name", func(t *testing.T) {
+		write(t, filepath.Join(ownFolder(t), ownFile), "items = 1\n")
+		w := newSmall(t)
+		w.apply()
+		p := &places{}
+		must(t, p.joins([]string{w.Root, "busy"}, time.Now()))
+		for _, root := range []string{w.Root, "busy"} {
+			must(t, p.says(root, func() atHand { return atHand{own: 1, most: 1} }, time.Now()))
+		}
+		_, err := p.begins("busy", "1", time.Now(), func() (bool, error) { return true, nil })
+		must(t, err)
+		w.lentBy(p)
+		for _, c := range []struct {
+			at     map[string][]string
+			passes bool
+		}{{map[string][]string{}, false}, {map[string][]string{"sto_1": {"host 3"}}, false}, {map[string][]string{"sto_1": {"host 2"}}, true}} {
+			text, err := offerText(offer{Items: 1, Places: []string{"sto_1"}, PlacesAt: c.at})
+			must(t, err)
+			w.role.set(false, true, 0, time.Time{})
+			w.role.know([]cloud.Host{{ID: 1, Prime: true, Serves: true, Offer: text}, {ID: 2, This: true, Serves: true}})
+			must(t, w.keepPlaces(t.Context(), time.Now()))
+			if passed := p.passesOn("busy", "1", time.Now(), func() bool { return false }); passed != c.passes {
+				t.Errorf("of a prime that names %v a place passes on: %t", c.at, passed)
+			}
+		}
+	})
 }

@@ -340,6 +340,7 @@ func (f *Factory) shift(ctx context.Context, program, version string, tell func(
 		spreads[kind] = spread{f, local}
 	}
 	s := &shift{f: f, ctx: ctx, tell: tell, change: c}
+	asks := map[string]piece{}
 	s.loop = engine.Loop{Book: f.Book, By: satelle, Worker: worker, Revisions: f, Every: every,
 		NewID: func() (string, error) { return f.NewID("tsk") }, Machines: f.scheduling(), Runs: f.runsSchedule, Names: f.named, Tags: f.tagsAt, Seeks: seeks, Overdue: f.overdue, Overstays: f.overstays,
 		Presence: func() engine.Presence {
@@ -352,14 +353,25 @@ func (f *Factory) shift(ctx context.Context, program, version string, tell func(
 		May:  func() bool { _, may := f.role.may(); return may },
 		Ends: func() bool { return f.ends.Load() || f.role.draining() },
 		Take: func(a engine.Action) (string, []string) {
+			began := time.Now()
 			who, why, full := f.assign(ctx, a)
+			p, place := f.pool(), placeFor(a, f.held()[f.me()][a.Item])
+			wished := p != nil && p.wished(f.Root, place, began)
 			f.waitsForPlace(ctx, a, who, full, time.Now())
 			f.notesMachineless(ctx, a, who, why, full)
+			if p != nil && !a.NoPlace {
+				if of, is := asks[place]; wished {
+					asks[place] = pieceOf(a)
+				} else if !is || of == pieceOf(a) {
+					delete(asks, place)
+					p.passes(f.Root, place)
+				}
+			}
 			var err error
 			if f.turnOf(a) != "" {
 				err = f.leavesForTurn(a, why)
 			} else {
-				err = f.meets(a.Item, why, len(full) != 0)
+				err = f.meets(a.Item, why, len(full) != 0, f.lackPlace(ctx, a, full)...)
 			}
 			if err != nil {
 				tell(err.Error())
@@ -376,7 +388,14 @@ func (f *Factory) shift(ctx context.Context, program, version string, tell func(
 				p.passes(f.Root, place)
 				return begin()
 			}
+			delete(asks, place)
 			return p.begins(f.Root, place, time.Now(), begin)
+		},
+		Passes: func(a engine.Action, r engine.Report) bool {
+			if _, away := f.away(a.Worker); away || r.Left {
+				return r.Left
+			}
+			return f.passesOn(a)
 		},
 		Keeps: f.keeps,
 		Code:  func(a engine.Action) (string, error) { return f.code(ctx, a) },
@@ -411,6 +430,20 @@ func (f *Factory) shift(ctx context.Context, program, version string, tell func(
 			return who, err
 		}, Runners: spreads}
 	return s, nil
+}
+
+func (f *Factory) lackPlace(ctx context.Context, a engine.Action, full []string) []string {
+	if len(full) == 0 {
+		return nil
+	}
+	c, err := f.Config(ctx)
+	if err != nil {
+		return nil
+	}
+	if why, _ := f.pacedBy(c, a); why != "" {
+		return nil
+	}
+	return full
 }
 
 func (f *Factory) does(a engine.Action) bool {
