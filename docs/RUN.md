@@ -1070,7 +1070,7 @@ it.
 - They are set for one machine: without `--machine` the setting is refused, also when it is taken back.
 - They hold until they are taken back or set anew. An apply does not end them, also not one that changes `machines.toml`.
 - `satelle status` says `tags machine:container, size:small` of each machine that has some. The page Machines shows each
-  tag as a chip with its text.
+  as `tag:` with its text, such as `tag:machine:container`.
 - The start and the end of a run are recorded with the tags that its machine had when the run started. [Ask for them with
   `satelle query`](#ask-for-what-you-need-in-one-answer).
 - Releases up to 2.3.397 do not know them. The first one that does is the first whose `satelle query --parts` lists
@@ -1299,10 +1299,13 @@ small upright mark is the average over that time. The numbers beside it stand un
 had items counts as 0. A group that held nothing in the last 24 hours has an empty bar without a mark, and three zeros. No
 number is a limit.
 
-The list of Machines has a row for each machine, with its alias, version and status tags under its name. The
+The list of Machines has a row for each machine, with tags under its name. The
 column Load before Updated shows its places, as a bar and the number in use, such as `3 / 4`.
-The status tags are these, in this order:
+The tags are these, in this order:
 
+- `alias:`, such as `alias:home`: the short name of the machine. It is left out where a machine is shown with its full
+  name.
+- `version:`, such as `version:2.3.401`: the release that the machine runs. It is missing until the machine reports it.
 - `orchestrator:active`: the machine hands out the work now. No other machine has this tag.
 - `check:`, on every machine: how the last [machine check](#check-a-machine) ended, as the machine reports it.
   - `check:passed`: it passed, also while parts of it are checked again, and also when an agent fails there. The view of
@@ -1315,16 +1318,15 @@ The status tags are these, in this order:
   taken over the values of the files.
 - `max:NUMBER` or `max:dynamic`: how many stories the machine takes at most, or that its load decides. It is
   missing as long as `type:` is.
-- Each [tag that the machine was given](#change-how-much-runs), with its text as it was given, such as
-  `machine:container`. A machine without tags has none here.
+- `tag:`, one for each [tag that the machine was given](#change-how-much-runs), with its text as it was given, such as
+  `tag:machine:container`. A machine without tags has none here.
 - `does:own`, `does:watch` or `does:nothing`: the machine takes less than all work, see
   [what a machine does](#sign-a-machine-in). One that takes all work, or that hands it out now, has no such tag.
 - `role:NAME`, one for each role of the machine, or `role:all` where it is given none. How to give a machine its
   roles is in [What to set, in this order](MACHINES.md#what-to-set-in-this-order).
 
 The colour of a tag stands for its key, and is the same on every machine and with every value. Only `check:failed` differs:
-it stands out in the colour of what failed or is held.
-The tags that a machine was given all have one colour, whatever their text.
+it stands out in the colour of what failed or is held. The page Status also has `state:`, in the colour of what it says.
 
 `type:` and `max:` have the values in force, wherever they were changed. The alias is the word behind the @ in names such as
 `code@home`: the alias that the factory gives the machine, or else `m` and its number in the factory, as in `m53`. It
@@ -1339,17 +1341,17 @@ holds a machine back is in its view, at Load. How many stories wait to start and
 backlog is full are in `satelle status`.
 
 Tasks has a row for each workflow that a queue or a schedule names, also when several name it. Under
-its name stands what starts it, and then the state, when it runs and the next time of the schedules that start it. A task that only a queue
+its name stands `start:` with what starts it, and then `state:`, `when:` and `due:` of the schedules that start it. A task that only a queue
 starts has none of these three. The state is `on hold` when all of its schedules are on hold, otherwise `runs` when a run of one of them
-goes, and otherwise `waits`. Then comes how often or at what time each one runs, in the order of their names and the same
-only once, and at last that one of them is due, or else the earliest next time. When a
+goes, and otherwise `waits`. `when:` says how often or at what time each one runs, in the order of their names and the same
+only once, and `due:` has `now` when one of them is due, or else the earliest next time. When a
 schedule runs, and what, is set in the files of the factory, and no page changes that.
 
 The view of a task draws its steps, as that of a workflow does. Below them each schedule that starts it has a part under
 its name: its state, the run that goes and the next time, for each machine or for the factory, and the forms to start it,
 put it on hold and take it off. After one of them you are in that view again, with what was sent. Then comes the list of
-its runs that ended, the newest first, also those that found nothing to do. Each has a link to its task, when it began and
-ended, how it ended, the reason, and the machine. A reason that was not given is left out, and so is the machine where
+its runs that ended, the newest first, also those that found nothing to do. Each has a link to its task, the tags `result:`, `began:`, `reason:` and `machine:`, and when it
+ended. A reason that was not given is left out, and so is the machine where
 the run was one for the factory. The list has 25 runs at once, and Older and Newer lead to the others. An address from
 before, of the page Schedules, of a schedule there or under Machines, or of a task under Workflows, leads to the page Tasks
 or to the view of the task. A task that found nothing to do is in no view of the page Stories, and only a search for its
@@ -1399,10 +1401,10 @@ the menu, the search and the labels. Every other address still opens there, and 
 a link to Active. That includes the address of a repository, to which the label `repository` on the page of a
 story leads. Beside its heading Active has one entry there, Status, at
 `/f/FACTORY/status`: the machines and then the agents of the factory. An agent has the row of
-the page Agents. A machine has the row of the page Machines, with its full name as the title, its alias below it
-and all its status tags in the same colours, and a click opens it. Its view names the account in Signed in by, or the factory and the key for work when it signed in with one, and says at Places how many items it takes. A machine that is not seen or that is in trouble, and an
-agent that cannot work, stands first with its trouble as a mark, and an agent at
-its limit says until when. Status sets nothing.
+the page Agents. A machine has the row of the page Machines, with its full name as the title and all its tags
+in the same colours, and a click opens it. Its view names the account in Signed in by, or the factory and the key for work when it signed in with one, and says at Places how many items it takes. A machine that is not seen or that is in trouble, and an
+agent that cannot work, stands first with its trouble as `state:`, and an agent at
+its limit says until when in `until:`. Status sets nothing.
 
 Every list on the pages of a factory has the same row, and every list of a page has its columns at the same edges:
 actions, stories, tasks, requests, queues, machines, agents, members, epics, workflows, runs and channels.
@@ -1438,15 +1440,57 @@ The line under the title, and what Updated shows, by the kind of the row:
 | A request in the inbox or on Process | its status or step, who has it, since when it was raised, its tags | its last event in the ledger |
 | A request on "Your requests" | its step, `ended` when it has ended, when it was asked, what became of it | when it came to its step |
 | A queue | `waits` or `empty`, and for whom it waits | since when its first story waits |
-| A machine | its trouble or state on the page Status, its alias, version and status tags | when it was last seen |
-| An agent | its state, until when, its machines, program and model | the newest check of it on a machine |
-| A member | the role, what the member may do, how the member comes in, and `not recorded yet` or `not posted yet` where no time is known | when the member was last here, or a service last posted |
-| An invitation | `invited`, the role, what the person may do, and until when the link is good | a dash |
+| A machine | `state:` on the page Status where there is a trouble, `alias:`, `version:`, `orchestrator:`, `check:`, `type:`, `max:`, `tag:`, `does:`, `role:` | when it was last seen |
+| An agent | `state:`, `until:`, `machine:`, `program:`, `model:` | the newest check of it on a machine |
+| A member | `role:`, `may:`, `access:`, `kind:` of a service or a reader, and `last:` where no time is known | when the member was last here, or a service last posted |
+| An invitation | `state:invited`, `role:`, `may:`, `access:` | a dash |
 | An epic | nothing | the newest of its open stories |
-| A workflow | what starts it | a dash |
-| A task on the page Tasks | what starts it, its state, when it runs and the next time | a dash. How its last run ended is in the column Last run |
-| A run that ended | its result, when it began, the reason and the machine | when it ended |
+| A workflow | `start:` | a dash |
+| A task on the page Tasks | `start:`, `state:`, `when:`, `due:` | a dash. How its last run ended is in the column Last run |
+| A run that ended | `result:`, `began:`, `reason:`, `machine:` | when it ended |
 | A channel of Slack | nothing | a dash |
+
+Every text under the title of a machine, an agent, a workflow, a task on the page Tasks, a run that ended, a member and an
+invitation is a tag with a key and a value, such as `version:2.3.401`. What each key means:
+
+| Row | Key | What its value says |
+|---|---|---|
+| Machine | `state:` | only on the page Status: its trouble, or that it was switched off. One that is seen and has no trouble has none |
+| | `alias:` | its short name, the word behind the @ |
+| | `version:` | the release that it runs |
+| | `orchestrator:` | `active` on the machine that hands out the work now |
+| | `check:` | how its last machine check ended |
+| | `type:` | its type, `balanced` or `dedicated` |
+| | `max:` | how many stories it takes at most, or `dynamic` |
+| | `tag:` | a tag that it was given, one for each, with the whole text |
+| | `does:` | what it does, when that is less than all work |
+| | `role:` | a role that it can run, one for each, or `all` |
+| Agent | `state:` | how it stands over all machines, and on the page Status its trouble |
+| | `until:` | when its limit ends |
+| | `machine:` | a machine that has it, one for each |
+| | `program:` | the program that it runs with |
+| | `model:` | its model |
+| Workflow | `start:` | the rules, requests, inbox, queues and schedules that start it |
+| Task | `start:` | the queues and schedules that start it |
+| | `state:` | how its schedules stand: `on hold`, `runs` or `waits` |
+| | `when:` | how often or at what time its schedules run |
+| | `due:` | the next time, or `now` |
+| Run that ended | `result:` | how it ended |
+| | `began:` | when it began |
+| | `reason:` | why it ended so |
+| | `machine:` | the machine that it was for |
+| Member | `role:` | the role that the factory gives the member |
+| | `may:` | what the member may do |
+| | `access:` | how the member comes in: the address, `with a key` or `by mail from` an address |
+| | `kind:` | `service` or `reader`, for what is no person |
+| | `last:` | `not recorded yet` or `not posted yet`, where no time is known |
+| Invitation | `state:` | `invited` |
+| | `role:` | the role that the person gets |
+| | `may:` | what the person may do then |
+| | `access:` | that the person comes in by link, and until when it is good |
+
+An epic has no tag there. A key means the same and has the same colour on all these pages. Only `state:` and `check:failed`
+have the colour of what they say. A press on `machine:` of an agent opens the stories of that machine.
 
 After who has an item stands a word for what was sent about it, or `cleared`, and after its times in which part the search
 found a word, as in `found in: Why it waits`.

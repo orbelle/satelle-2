@@ -113,7 +113,7 @@ func (p page) Flows() table {
 	t := p.table("Workflows", "No workflow is applied.")
 	for _, name := range p.kept.flows(false) {
 		r := p.row(wordOf(kindWorkflow), workflowKey(name), viewAt(atWorkflows, workflowKey(name)), name)
-		r.under(p.kept.startedBy(name))
+		r.tag("start", p.kept.startedBy(name))
 		t.Rows = append(t.Rows, r)
 	}
 	return t
@@ -124,7 +124,7 @@ func (p page) Tasks() table {
 	t.Measure = "Last run"
 	for _, name := range p.kept.flows(true) {
 		r := p.row(wordOf(kindTask), workflowKey(name), viewAt(atTasks, workflowKey(name)), name)
-		r.under(p.kept.startedBy(name))
+		r.tag("start", p.kept.startedBy(name))
 		r.together(startedIn(all, name))
 		if last := p.kept.lastRun(name); last != nil {
 			r.Measure = []cell{{Text: last.Result()}, {Text: age(last.Ended.Sub(last.Began))}}

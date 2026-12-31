@@ -10,7 +10,7 @@ import (
 
 var levels = []string{query.Harmless: toneOff, query.Slows: toneSome, query.Stops: toneBad}
 
-func until(at time.Time) string { return "until " + at.UTC().Format("2 Jan 15:04") + " UTC" }
+func until(at time.Time) string { return at.UTC().Format("2 Jan 15:04") + " UTC" }
 
 func (p page) MachineStatus() table {
 	all := machines(p.Hosts, p.Status.Runs)
@@ -29,7 +29,7 @@ func (p page) MachineStatus() table {
 	for i, m := range all {
 		r, stands := &t.Rows[i], p.stood(m, works)
 		if r.Title.Tone, r.Title.Text = stands.Class, stands.Text; stands.Class != toneGood {
-			r.Stands = []cell{{Badge: &stands}}
+			r.Stands = []cell{stateTag(stands)}
 		}
 	}
 	return t
@@ -63,11 +63,11 @@ func (p page) AgentStatus() table {
 	})
 	t := p.crew(first, stuck)
 	for i, a := range first {
-		r := &t.Rows[i]
+		r, mark := &t.Rows[i], p.over(a)
 		if found, is := stuck[a.Name]; is {
-			r.Stands[0].Badge = &chip{Class: levels[found.Level], Text: found.Trouble}
+			mark = chip{Class: levels[found.Level], Text: found.Trouble}
 		}
-		r.Title.Tone, r.Title.Text = r.Stands[0].Badge.Class, r.Stands[0].Badge.Text
+		r.Stands, r.Title.Tone, r.Title.Text = []cell{stateTag(mark)}, mark.Class, mark.Text
 	}
 	return t
 }

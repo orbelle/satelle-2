@@ -168,8 +168,8 @@ func TestAnOperatorChangesHowMuchAMachineTakesAtATerminalAndReadsItOnTheWeb(t *t
 		return number
 	}
 	made := strings.Replace(row, "machine-", "m", 1)
-	if said := under(); !strings.HasPrefix(said, made+" ") {
-		t.Errorf("under its name the machine says %q, and not %q", said, made)
+	if said := under(); !strings.HasPrefix(said, "alias :"+made+" ") {
+		t.Errorf("under its name the machine says %q, and not the alias %q", said, made)
 	}
 	if said := shown(w.item(at).Body); !strings.Contains(said, name) {
 		t.Errorf("the opened machine does not say its full name %s:\n%s", name, said)

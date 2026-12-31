@@ -59,10 +59,10 @@ func TestAScheduleListsEachRunThatEndedTheNewestFirst(t *testing.T) {
 			w.equal("the runs of "+name, got, want...)
 		}
 		lists("dust",
-			done+" dust passed began 2000-01-01 02:00 UTC the step passed nut 1h 50m",
-			fails+" dust failed began 2000-01-01 01:00 UTC the broom broke box 2h 50m",
-			idle+" dust found nothing to do began 2000-01-01 00:00 UTC no dust nut 3h 50m")
-		lists("audit", audits+" audit found nothing to do began 2000-01-01 03:00 UTC 50m 0s")
+			done+" dust result :passed began :2000-01-01 02:00 UTC reason :the step passed machine :nut 1h 50m",
+			fails+" dust result :failed began :2000-01-01 01:00 UTC reason :the broom broke machine :box 2h 50m",
+			idle+" dust result :found nothing to do began :2000-01-01 00:00 UTC reason :no dust machine :nut 3h 50m")
+		lists("audit", audits+" audit result :found nothing to do began :2000-01-01 03:00 UTC 50m 0s")
 		w.has("the part of dust", words(partOf(w.page(tasks+"/workflow-sweeping"), "dust")), "box "+goes+" goes since 2000-01-01 04:00 UTC")
 		for _, id := range []string{done, fails, idle} {
 			w.has("the link of a run", w.viewed(tasks+"/workflow-sweeping", "s-"+id), id)
@@ -167,30 +167,30 @@ func TestTheRowOfATaskSaysHowItsSchedulesStandTogether(t *testing.T) {
 			}
 		})
 		ann := engine.Client("ann", "ann")
-		const times = " every 6h0m0s; every 4h0m0s "
+		const times = " when :every 6h0m0s; every 4h0m0s "
 		says := func(when, key, want string) {
 			t.Helper()
 			if got := words(w.line(tasks, key)); got != want {
 				t.Errorf("%s the row says %q, and not %q", when, got, want)
 			}
 		}
-		const by = "Task sweeping schedule audit; schedule dust; schedule wax"
-		says("at first", "workflow-sweeping", by+" waits"+times+"the next at 2000-01-01 04:00 UTC — —")
-		says("with only a queue", "workflow-press", "Task press queue monday — —")
+		const by = "Task sweeping start :schedule audit; schedule dust; schedule wax"
+		says("at first", "workflow-sweeping", by+" state :waits"+times+"due :2000-01-01 04:00 UTC — —")
+		says("with only a queue", "workflow-press", "Task press start :queue monday — —")
 		w.must(w.book.HoldSchedule("dust", "the broom is away", ann))
-		says("with one on hold", "workflow-sweeping", by+" waits"+times+"the next at 2000-01-01 06:00 UTC — —")
+		says("with one on hold", "workflow-sweeping", by+" state :waits"+times+"due :2000-01-01 06:00 UTC — —")
 		goes := w.starts("audit", "", "host 4")[0]
-		says("with one on hold and one that runs", "workflow-sweeping", by+" runs"+times+"the next at 2000-01-01 06:00 UTC — —")
+		says("with one on hold and one that runs", "workflow-sweeping", by+" state :runs"+times+"due :2000-01-01 06:00 UTC — —")
 		for _, name := range []string{"audit", "wax"} {
 			w.must(w.book.HoldSchedule(name, "the broom is away", ann))
 		}
-		says("with all on hold while a run goes", "workflow-sweeping", by+" on hold"+times+"— —")
+		says("with all on hold while a run goes", "workflow-sweeping", by+" state :on hold"+times+"— —")
 		w.ends(goes, engine.Passed, "", "")
 		for _, name := range []string{"audit", "dust", "wax"} {
 			w.must(w.book.UnholdSchedule(name, ann))
 		}
 		time.Sleep(5 * time.Hour)
-		says("past the time of one", "workflow-sweeping", by+" waits"+times+"the next is due passed 0s —")
+		says("past the time of one", "workflow-sweeping", by+" state :waits"+times+"due :now passed 0s —")
 		time.Sleep(time.Hour)
 	})
 }
@@ -256,8 +256,8 @@ func TestTheRunsOfAScheduleAreReadOnEveryScreen(t *testing.T) {
 					const whole = e => e.checkVisibility() && e.scrollWidth <= e.clientWidth && e.scrollHeight <= e.clientHeight + 1 && e.getBoundingClientRect().right <= innerWidth;
 					return {Rows: document.querySelectorAll('tr.row').length,
 						Wide: [document.documentElement, ...document.querySelectorAll('.table-scroll, .panel')].filter(e => e.scrollWidth > e.clientWidth).map(e => e.localName + '.' + e.className),
-						Reasons: [...document.querySelectorAll('tr.row .reason')].filter(e => e.getBoundingClientRect().width > 90 && e.getBoundingClientRect().top < e.closest('.under').getBoundingClientRect().bottom && getComputedStyle(e).textOverflow === 'ellipsis').length,
-						Cut: [...document.querySelectorAll('tr.row .id, tr.row .updated, tr.row .title, tr.row .badge, tr.row .standing')].filter(e => !whole(e)).map(e => e.className + ' ' + e.innerText)};
+						Reasons: [...document.querySelectorAll('tr.row .kv-reason')].filter(e => e.getBoundingClientRect().width > 90 && e.getBoundingClientRect().top < e.closest('.under').getBoundingClientRect().bottom && getComputedStyle(e).textOverflow === 'ellipsis').length,
+						Cut: [...document.querySelectorAll('tr.row .id, tr.row .updated, tr.row .title, tr.row .kv-state, tr.row .standing')].filter(e => !whole(e)).map(e => e.className + ' ' + e.innerText)};
 				})()`, &seen)
 				if seen.Rows != 2 || len(seen.Wide)+len(seen.Cut) != 0 || path != tasks && width != 360 && seen.Reasons != 1 {
 					t.Errorf("%s the page shows %+v", at, seen)

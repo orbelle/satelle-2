@@ -287,24 +287,24 @@ func TestTheLineUnderTheTitleSaysForEachKindWhatBelongsToIt(t *testing.T) {
 		home + "inbox": {"s-sto_90": "sto_90 | One gate less | unheard operator raised AGE ago | AGE"},
 		wanted:         {"s-sto_90": "sto_90 | One gate less | heard operator raised AGE ago | AGE"},
 		plants: {
-			"machine-4": "Machine | home | m4 2.3.32 orchestrator :active check :unchecked type :balanced max :dynamic role :all | ░░░░░░░░░░░░ 0 / 12 | AGE",
-			"machine-5": "Machine | nut | m5 2.3.32 check :unchecked type :balanced max :dynamic role :all | — | AGE",
+			"machine-4": "Machine | home | alias :m4 version :2.3.32 orchestrator :active check :unchecked type :balanced max :dynamic role :all | ░░░░░░░░░░░░ 0 / 12 | AGE",
+			"machine-5": "Machine | nut | alias :m5 version :2.3.32 check :unchecked type :balanced max :dynamic role :all | — | AGE",
 		},
 		standing: {
-			"machine-5":    "Machine | nut | not serving m5 2.3.32 check :unchecked type :balanced max :dynamic role :all | — | AGE",
-			"agent-scribe": "Agent | scribe | at its limit until DATE m4 quill goose | AGE",
+			"machine-5":    "Machine | nut | state :not serving alias :m5 version :2.3.32 check :unchecked type :balanced max :dynamic role :all | — | AGE",
+			"agent-scribe": "Agent | scribe | state :at its limit until :DATE machine :m4 program :quill model :goose | AGE",
 		},
-		home + "agents": {"agent-scribe": "Agent | scribe | at its limit until DATE m4 quill goose | AGE", "agent-spare": "Agent | spare | works m4 quill goose | AGE"},
+		home + "agents": {"agent-scribe": "Agent | scribe | state :at its limit until :DATE machine :m4 program :quill model :goose | AGE", "agent-spare": "Agent | spare | state :works machine :m4 program :quill model :goose | AGE"},
 		membersAt: {
-			"member-bo":      "Member | bo | reader raise requests, see everything of the factory bo@example.com | AGE",
-			"member-cy":      "Member | cy | mute nothing cy@example.com not recorded yet | —",
-			"member-monitor": "Member | monitor | reader raise requests, follow their own requests with a key kind :service not posted yet | —",
-			"invitation-7":   "Invitation | dee | invited reader raise requests, see everything of the factory by link, until DATE | —",
+			"member-bo":      "Member | bo | role :reader may :raise requests, see everything of the factory access :bo@example.com | AGE",
+			"member-cy":      "Member | cy | role :mute may :nothing access :cy@example.com last :not recorded yet | —",
+			"member-monitor": "Member | monitor | role :reader may :raise requests, follow their own requests access :with a key kind :service last :not posted yet | —",
+			"invitation-7":   "Invitation | dee | state :invited role :reader may :raise requests, see everything of the factory access :by link, until DATE | —",
 		},
 		epics:                        {"epic-web": "Epic | A web of words |  | 0% 0 done, 4 open | AGE"},
-		workflows:                    {"workflow-custom": "Workflow | custom | category custom | —"},
-		tasks:                        {"workflow-press": "Task | press | queue monday | — | —", "workflow-sweeping": "Task | sweeping | schedule dust waits every 6h0m0s the next at DATE | failed AGE | —"},
-		tasks + "/workflow-sweeping": {"s-" + run: run + " | dust | failed began DATE the broom broke home | AGE"},
+		workflows:                    {"workflow-custom": "Workflow | custom | start :category custom | —"},
+		tasks:                        {"workflow-press": "Task | press | start :queue monday | — | —", "workflow-sweeping": "Task | sweeping | start :schedule dust state :waits when :every 6h0m0s due :DATE | failed AGE | —"},
+		tasks + "/workflow-sweeping": {"s-" + run: run + " | dust | result :failed began :DATE reason :the broom broke machine :home | AGE"},
 		home + "slack":               {"channel-C1": "Channel | #wishes |  | —"},
 	} {
 		for key, want := range rows {
@@ -321,6 +321,78 @@ func TestTheLineUnderTheTitleSaysForEachKindWhatBelongsToIt(t *testing.T) {
 	own.source.rights, own.source.person = []string{"follow"}, "ann"
 	own.equal("a request on Your requests", []string{inPlaces(own.line(home, "s-ask_2")), inPlaces(own.line(home, "s-ask_3"))},
 		"ask_2 | A wish refused | spurned ended asked AGE ago | AGE", "ask_3 | One more verse | heard asked AGE ago | AGE")
+}
+
+var operations = map[string][]string{plants: {"machine"}, workflows: {"workflow"}, tasks: {"workflow"}, tasks + "/workflow-sweeping": {"s"}, home + "agents": {"agent"},
+	membersAt: {"invitation", "member"}, epics: {"epic", "no"}, standing: {"agent", "machine"}}
+
+func operated(t *testing.T) *world {
+	t.Helper()
+	w := stocked(t)
+	w.source.hosts[0].Offer = offers("2.3.32", "0123abcd", 12, 12, `,"tags":["loud","place:mill"]`)
+	w.ends(w.starts("dust", "host 4", "host 4", "host 5")[0], engine.Failed, "", "the broom broke")
+	return w
+}
+
+func TestEveryTextUnderATitleOfOperationsIsATagWithAKeyAndAValue(t *testing.T) {
+	t.Parallel()
+	w := operated(t)
+	whole := regexp.MustCompile(`<(?:span|a) class="chip [^>]*><b>[^<]+</b>:[^<]+</(?:span|a)>`)
+	for path, want := range operations {
+		var kinds []string
+		for key, row := range rowsOf(w.page(path)) {
+			kind, _, _ := strings.Cut(key, "-")
+			kinds = append(kinds, kind)
+			_, under, has := strings.Cut(row, `<div class="under">`)
+			if under, _, _ = strings.Cut(under, "</td>"); has == (path == epics) {
+				t.Errorf("on %s the row %s has a line under its title: %t", path, key, has)
+			}
+			if bare := words(whole.ReplaceAllString(under, "")); has && !whole.MatchString(under) || bare != "" {
+				t.Errorf("on %s under the title of %s stands %q without a key: %s", path, key, bare, words(under))
+			}
+		}
+		slices.Sort(kinds)
+		w.equal("the kinds of rows on "+path, slices.Compact(kinds), want...)
+	}
+}
+
+func TestAKeyHasOneColourOnEveryPageOfOperations(t *testing.T) {
+	t.Parallel()
+	w := operated(t)
+	c, _ := w.chromium(home)
+	base := originOf(c)
+	type colours struct{ Text, Ground string }
+	for _, scheme := range []string{"light", "dark"} {
+		of, on := map[string]colours{}, map[string][]string{}
+		for path := range operations {
+			w.chosen(c, base, path, scheme, 1440)
+			var tags []struct {
+				Key string
+				colours
+			}
+			c.Run(`[...document.querySelectorAll('tr.row .under .chip')].map(e => ({Key: e.matches('[class*=tone-]') ? e.className : e.querySelector('b').innerText, Text: getComputedStyle(e).color, Ground: getComputedStyle(e).backgroundColor}))`, &tags)
+			for _, tag := range tags {
+				if known, ok := of[tag.Key]; ok && known != tag.colours {
+					t.Errorf("%s, %s: %s has the colours %v, and elsewhere %v", path, scheme, tag.Key, tag.colours, known)
+				}
+				of[tag.Key] = tag.colours
+				if !slices.Contains(on[tag.Key], path) {
+					on[tag.Key] = append(on[tag.Key], path)
+				}
+			}
+			c.Hover("tr.row .says")
+			c.Wait("document.querySelector('tr.row').matches(':hover')")
+			var bad []string
+			if c.Run(fmt.Sprintf(browsertest.Unreadable, ".rows *"), &bad); len(bad) != 0 {
+				t.Errorf("%s, %s, with the pointer on a row: these are below 4.5:1: %s", path, scheme, strings.Join(bad, ", "))
+			}
+		}
+		for _, key := range []string{"machine", "role", "start"} {
+			if len(on[key]) < 2 {
+				t.Errorf("%s: the key %s is only on %q", scheme, key, on[key])
+			}
+		}
+	}
 }
 
 func TestUpdatedShowsTheLastEventAlsoWhenTheStoryDoesNotMove(t *testing.T) {
@@ -388,7 +460,7 @@ func TestUpdatedShowsTheLastEventAlsoWhenTheStoryDoesNotMove(t *testing.T) {
 		time.Sleep(5 * time.Minute)
 		says("after the answer", needs, w.last().ID, "answered ann", "5m 0s")
 		for _, path := range []string{home + "agents", standing} {
-			says("with three machines", path, "agent-scribe", "m4 m5 m6", "1h 5m")
+			says("with three machines", path, "agent-scribe", "machine :m4 machine :m5 machine :m6", "1h 5m")
 		}
 		time.Sleep(time.Hour)
 	})

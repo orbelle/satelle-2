@@ -35,7 +35,7 @@ func TestAnAgentThatAnswersEarlyWorksAgainOnEveryMachine(t *testing.T) {
 	one.works()
 	w.await("the first machine is prime", func() bool { return one.status().prime() })
 	w.joins("two", w.newer)
-	limited := func() bool { return strings.Contains(shown(w.open("/f/trial/status")), "coder at its limit") }
+	limited := func() bool { return strings.Contains(shown(w.open("/f/trial/status")), "coder state :at its limit") }
 
 	before := one.raise("before", "Do it\nmake before made | changed")
 	w.await("the story ends", func() bool { return one.ended(before) })

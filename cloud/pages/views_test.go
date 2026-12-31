@@ -732,7 +732,7 @@ func TestAC10MachinesStartsWithTheCommitAndTheLoad(t *testing.T) {
 	w := layout(t)
 	text := words(between(w.page(home+"machines"), `<div class="entries">`, `<nav class="labels"`))
 	last := -1
-	for _, part := range []string{"applied ", "Atelier", "Machine nut m4 orchestrator :active check :unchecked role :all"} {
+	for _, part := range []string{"applied ", "Atelier", "Machine nut alias :m4 orchestrator :active check :unchecked role :all"} {
 		at := strings.Index(text, part)
 		if at <= last {
 			t.Errorf("AC10: %q stands at %d, after %d: %s", part, at, last, text)
@@ -1082,7 +1082,7 @@ func TestTheSchedulesOfATaskStandInItsViewWithTheirForms(t *testing.T) {
 		t.Errorf("the page Machines has the rows %q", rows)
 	}
 	w.hides(machines, "every 6h0m0s")
-	w.has("the task", words(w.line(tasks, "workflow-sweeping")), "Task sweeping schedule audit; schedule dust waits at 02:30 Europe/Berlin; every 6h0m0s the next at 20")
+	w.has("the task", words(w.line(tasks, "workflow-sweeping")), "Task sweeping start :schedule audit; schedule dust state :waits when :at 02:30 Europe/Berlin; every 6h0m0s due :20")
 	shows := func(name string, want ...string) {
 		t.Helper()
 		w.has("the part of "+name, words(partOf(w.page(view), name)), want...)
@@ -1096,9 +1096,9 @@ func TestTheSchedulesOfATaskStandInItsViewWithTheirForms(t *testing.T) {
 	w.ends(fails, engine.Failed, "", "the broom broke")
 	goes := w.starts("audit", "", "host 4", "host 7")[0]
 
-	w.has("a task that goes on", words(w.line(tasks, "workflow-sweeping")), "schedule dust runs")
+	w.has("a task that goes on", words(w.line(tasks, "workflow-sweeping")), "schedule dust state :runs")
 	shows(audit, "State runs", goes+" goes since")
-	shows(dust, "State waits", "nut the next at", "box the next at", "found nothing to do began ", " no dust nut ", "failed began ", " the broom broke box ")
+	shows(dust, "State waits", "nut the next at", "box the next at", "result :found nothing to do began :", " reason :no dust machine :nut ", "result :failed began :", " reason :the broom broke machine :box ")
 	for _, id := range []string{idle, fails} {
 		if !strings.Contains(partOf(w.page(view), dust), `href="`+listed+"/"+id+"?in=") {
 			t.Errorf("the opened schedule does not lead to its run %s", id)

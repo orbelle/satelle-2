@@ -98,17 +98,17 @@ func (r *row) together(all []timetable) {
 			}
 		}
 	}
-	r.Under = append(r.Under, stateOf(all...))
-	r.under(strings.Join(times, "; "))
+	r.Under = append(r.Under, stateTag(stateOf(all...)))
+	r.tag("when", strings.Join(times, "; "))
 	switch {
 	case due:
-		r.under("the next is due")
+		r.tag("due", "now")
 	case !next.IsZero():
-		r.under("the next at " + utc(next))
+		r.tag("due", utc(next))
 	}
 }
 
-func stateOf(all ...timetable) cell {
+func stateOf(all ...timetable) chip {
 	switch {
 	case !slices.ContainsFunc(all, func(t timetable) bool { return t.Held == nil }):
 		return badge(toneSome, "on hold")
@@ -147,7 +147,7 @@ func (p page) planned(workflow string) (all []planned) {
 	}
 	for _, t := range schedules {
 		s := planned{Key: scheduleKey(t.Name), Name: t.Name, Sent: t.Sent, Runs: p.ranBefore(t.Name, turned)}
-		s.Fields = append([]field{{Label: "State", Text: stateOf(t).Badge.Text}, {Label: "When", Text: t.When}}, p.scheduled(t)...)
+		s.Fields = append([]field{{Label: "State", Text: stateOf(t).Text}, {Label: "When", Text: t.When}}, p.scheduled(t)...)
 		for _, row := range t.Rows {
 			s.Do = append(s.Do, row.Do...)
 		}
@@ -168,13 +168,11 @@ func (p page) ranBefore(name string, turned url.Values) table {
 	t.part.at = "#" + url.PathEscape(scheduleKey(name))
 	for _, it := range p.kept.items(ids...) {
 		r := p.row(cell{ID: it.ID}, it.ID, cloud.StoryAt(it.ID), nameOf(it))
-		r.Key, r.Stands, r.Updated = "s-"+it.ID, []cell{{Text: it.Run.Result()}}, p.age(it.Run.Ended)
-		r.under("began " + utc(it.Run.Began))
-		if why := p.Short(it.Run.Reason); why != "" {
-			r.Under = append(r.Under, cell{Class: "reason", Text: why})
-		}
+		r.Key, r.Stands, r.Updated = "s-"+it.ID, []cell{{Chips: []chip{keyed("result", it.Run.Result())}}}, p.age(it.Run.Ended)
+		r.tag("began", utc(it.Run.Began))
+		r.tag("reason", p.Short(it.Run.Reason))
 		if it.Run.Machine != "" {
-			r.under(p.On(it.Run.Machine))
+			r.tag(ofMachine.name(), p.On(it.Run.Machine))
 		}
 		t.Rows = append(t.Rows, r)
 	}
