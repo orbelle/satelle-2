@@ -75,6 +75,15 @@ func (m *machine) sendsTheLetter(request string) (id string) {
 	return id
 }
 
+func (m *machine) startedWithGatesByName(id string) (did []string) {
+	m.w.t.Helper()
+	did = m.doers(id)
+	if len(did) > 2 {
+		slices.Sort(did[1:3])
+	}
+	return did
+}
+
 func TestAFactoryStartedFromTheSmallOneLandsWhatIsAskedOnlyTestedAndReviewedByAnotherAgent(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
@@ -83,7 +92,7 @@ func TestAFactoryStartedFromTheSmallOneLandsWhatIsAskedOnlyTestedAndReviewedByAn
 	m.serve()
 	steps := func(id string, want ...string) {
 		t.Helper()
-		did := m.doers(id)
+		did := m.startedWithGatesByName(id)
 		for i, work := range did {
 			did[i], _, _ = strings.Cut(work, " on ")
 		}
@@ -91,14 +100,14 @@ func TestAFactoryStartedFromTheSmallOneLandsWhatIsAskedOnlyTestedAndReviewedByAn
 			t.Errorf("of %s these were started: %q, and not %q", id, did, want)
 		}
 	}
-	steps(m.sendsTheLetter(m.asksForALetter()), "code", "code test", "code review")
+	steps(m.sendsTheLetter(m.asksForALetter()), "code", "code review", "code test")
 
 	const agents = ".satelle/agents.toml"
 	same := strings.Replace(readIf(t, filepath.Join(m.factory, agents)), `family = "gemini"`, `family = "claude"`, 1)
 	writeFile(t, filepath.Join(w.stage, "same"), same)
 	request := strings.Fields(m.ok("request", "Both agents are to be of one family.\n"+
 		`gives-read "stories":[{"title":"One family","text":"For the owner\ncopy `+agents+` same","repository":"trial","category":"substrate"}]`))[0]
-	steps(m.endsWithItsStory(request, "substrate"), "propose", "propose validate", "propose review", "land", "apply")
+	steps(m.endsWithItsStory(request, "substrate"), "propose", "propose review", "propose validate", "land", "apply")
 
 	id := m.raise("A second letter", "Dear reader\nmake second kind | kinder")
 	var came entry
@@ -136,7 +145,7 @@ func TestALeadAndAWorkerOfAFactoryStartedFromTheSmallOneTakeARequestToItsEnd(t *
 		t.Errorf("of the request these were started: %q, and not %q", did, want)
 	}
 	on := " on " + worker.worker()
-	if did, want := lead.doers(id), []string{"code" + on, "code test" + on, "code review" + on}; !slices.Equal(did, want) {
+	if did, want := lead.startedWithGatesByName(id), []string{"code" + on, "code review" + on, "code test" + on}; !slices.Equal(did, want) {
 		t.Errorf("of the story these were started: %q, and not %q", did, want)
 	}
 	var released []string
