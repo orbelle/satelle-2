@@ -40,6 +40,7 @@ func TestAPersonReadsAndChangesTheFactoryFromAMachineWithoutTheWholeLedger(t *te
 	open := lead.raise("A song", "Do it\nmake song made | changed", `tags = ["after:sto_none"]`)
 	lead.ok("message", "tell", open, "Wait for the ink")
 	lead.lackIsListed()
+	w.await("the server knows both stories", func() bool { return lead.status().Joined.Unsent == 0 })
 	w.stop(whole.serving)
 
 	var parts struct {
