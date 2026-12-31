@@ -248,7 +248,7 @@ func TestAnAgentGetsNoGitTokenOfTheServerAndAScriptDoes(t *testing.T) {
 		t.Setenv("SATELLE_FACTORY", w.Root)
 		w.edit("scripts/vet", "set -eu", "set -eu\n"+asks+"exit 0\n")
 		if names {
-			w.vault("echo x")
+			w.vault("echo the-secret-of-the-pool-2718")
 		} else {
 			git(t, w.Root, "commit", "--quiet", "-am", "Ask")
 		}
