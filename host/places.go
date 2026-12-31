@@ -488,9 +488,10 @@ func (p *places) measure(now time.Time) error {
 		if !p.unheard(now) {
 			b.begun = p.taken()
 		}
+		b.short = p.gauge.shortage(now, measures, *p.file.Load)
 		p.last = p.file.Load.explained(p.gauge.governor.next(now, *p.file.Load, b, measures), p.gauge.quota)
 	} else {
-		p.gauge.governor = governor{}
+		p.gauge.governor, p.gauge.short = governor{}, nil
 		p.last = cloud.Load{At: now, Measures: measures, Why: p.basis()}
 	}
 	return p.keep(now)
@@ -578,29 +579,25 @@ func (f *Factory) placeless(c Config, place string) string {
 	return s.Waits[f.Root][place]
 }
 
-func (f *Factory) holdsBack(ctx context.Context, a engine.Action) bool {
-	if f.runsQuick(ctx, a) != "" {
-		return true
-	}
-	c, err := f.Config(ctx)
-	return err == nil && lean(a, c.Machine.Limits, f.loaded()) != ""
-}
-
-func (f *Factory) getsPlace(ctx context.Context, a engine.Action) bool {
-	if a.NoPlace {
-		for f.holdsBack(ctx, a) && ctx.Err() == nil {
-			wait(ctx, every)
+func (f *Factory) getsPlace(ctx context.Context, a engine.Action) (why string, got bool) {
+	begin := func() (bool, error) { return ctx.Err() == nil, nil }
+	for p := f.pool(); ctx.Err() == nil; wait(ctx, every) {
+		if why := f.shortHere(a); why != "" {
+			return why, false
 		}
-		return ctx.Err() == nil
-	}
-	p := f.pool()
-	for p != nil && ctx.Err() == nil {
-		if began, _ := p.begins(f.Root, placeFor(a, f.held()[f.me()][a.Item]), time.Now(), func() (bool, error) { return ctx.Err() == nil, nil }); began {
-			return true
+		switch {
+		case a.NoPlace:
+			got = f.runsQuick(ctx, a) == ""
+		case p == nil || f.mayClear(a):
+			got = true
+		default:
+			got, _ = p.begins(f.Root, placeFor(a, f.held()[f.me()][a.Item]), time.Now(), begin)
 		}
-		wait(ctx, every)
+		if got {
+			return "", true
+		}
 	}
-	return ctx.Err() == nil
+	return "", false
 }
 
 func (f *Factory) keepPlaces(ctx context.Context, now time.Time) error {

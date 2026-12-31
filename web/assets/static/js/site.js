@@ -274,16 +274,19 @@
 
   function ages() {
     var young = false;
+    var due = [];
     document.querySelectorAll('time[data-ago][datetime]').forEach(function (time) {
       var seconds = Math.max(0, Math.floor((Date.now() - Date.parse(time.dateTime)) / 1000));
       time.title = time.title || time.textContent;
-      write(time, age(seconds));
+      due.push([time, age(seconds)]);
       young = young || seconds < 3600;
     });
     // What ended a day ago leaves the count, though nothing new came.
     document.querySelectorAll('[data-ends]').forEach(function (e) {
-      write(e, String((e.getAttribute('data-ends').match(/\d+/g) || []).filter(function (at) { return Date.now() / 1000 - at < 86400; }).length));
+      due.push([e, String((e.getAttribute('data-ends').match(/\d+/g) || []).filter(function (at) { return Date.now() / 1000 - at < 86400; }).length)]);
     });
+    // To read the selection after a write lays the page out again, so all is read first.
+    due.filter(function (d) { return free(d[0], d[1]); }).forEach(function (d) { d[0].textContent = d[1]; });
     return young;
   }
 
@@ -295,9 +298,13 @@
   }
 
   // Text that is selected is left, and written the next time.
-  function write(node, text) {
+  function free(node, text) {
     var s = getSelection();
-    if (node.textContent !== text && (s.isCollapsed || !s.containsNode(node, true))) {
+    return node.textContent !== text && (s.isCollapsed || !s.containsNode(node, true));
+  }
+
+  function write(node, text) {
+    if (free(node, text)) {
       node.textContent = text;
     }
   }

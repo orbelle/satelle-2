@@ -1051,10 +1051,10 @@ taken off hold.
 
 ## Change how much runs
 
-How many stories a machine takes, by which limits its load is judged, and the
-hard limit of the factory are running settings. Max stories and the type of a machine are changed in two ways: in
+How many stories a machine takes, by which limits its load is judged, how many heavy gates it runs at once, and the
+hard limit of the factory are running settings. The first three are changed in two ways: in
 `machines.toml`, by a commit and its apply, and with `satelle setting`, while the factory works. The page Machines shows
-both and changes none. The hard limit, `parallel.limit`, is changed with the command alone. These are the commands:
+max stories and the type, and changes none. The hard limit, `parallel.limit`, is changed with the command alone. These are the commands:
 
 ```sh
 satelle setting                                               # all of them, who set each and when
@@ -1065,6 +1065,9 @@ satelle setting max_stories=-1 --machine nut "I am away"      # its load decides
 satelle setting max_stories=0 --machine nut "It leaves"       # nothing new but its own scheduled tasks, and what runs goes on to its end
 satelle setting max_stories= --machine nut "As the others"    # take that of the machine back
 satelle setting machine_type=server --machine nut "It only does stories"
+satelle setting heavy_gates=1 "One whole test at a time"      # for every machine that has none of its own
+satelle setting heavy_gates=2 --machine nut "Two are worth it there"
+satelle setting heavy_gates= --machine nut "As the others"    # take that of the machine back
 satelle setting machine_tags=machine:container,size:small --machine nut "To compare it"   # in place of the tags that it said
 satelle setting machine_tags= --machine nut "As it said"      # take them back
 ```
@@ -1078,9 +1081,20 @@ container](#a-worker-in-a-container). The running setting and `machines.toml` go
 See [How many items a machine takes](SUBSTRATE.md#how-many-items-a-machine-takes).
 
 `machine_type` says by which limits the load is judged. A `balanced` machine, which each one is of which nothing else is
-said, takes one story less after 1 minute above 85% use of the processors, below 10% free memory, above a CPU pressure
+said, takes one story less after 1 minute above 85% use of the processors, above a CPU pressure
 of 30 or above an io pressure of 10. One of type `server` only processes stories: the use of its processors is no
 limit, and its CPU pressure may be up to 60. Both take one more after 1 minute within all their limits.
+
+Memory holds a machine back at once and altogether. Below 10% free memory, or above a memory pressure of 10, and 20 for
+`server`, it is short of memory and begins no step and no gate, also when it works on nothing. What runs there goes on to
+its end, other machines take the work that waits, and the machine still does what only the prime may do and the tasks that
+a schedule with `on = "machine"` makes for it, also when it is full. It takes work again by itself once its memory has been
+within the limits for 1 minute. The orchestrator gets the limit [`short of memory`](#what-holds-the-factory-back) in the
+list Actions, and `satelle status` gives the shortage at the machine and at each item that waits for it. See
+[When a machine is short of memory](SUBSTRATE.md#when-a-machine-is-short-of-memory).
+When you change to the first release that does this, update the prime first: an earlier prime does not read that a machine
+is short of memory, and may go on handing it work, which the machine gives back.
+
 A machine is idle when the use of its processors and each pressure are at most half of their limits, and its free memory
 is within its limit. When all its places are taken, it then takes one more at its next measurement before which no item
 began for 15 seconds, and does not wait that minute.
@@ -1088,7 +1102,23 @@ began for 15 seconds, and does not wait that minute.
 see [A worker in a container](#a-worker-in-a-container). The running setting goes before both.
 `server` was called `dedicated` before, and `dedicated` is still read as `server`, see "From `dedicated` to `server`" below.
 
-A value of `max_stories` or `machine_type` that was set, for one machine or for all, ends when it is taken back, or with
+`heavy_gates` says how many of the gates that the factory marked with `heavy = true` a machine runs at once, whichever
+stories they belong to. The rest of its work goes on beside them.
+
+- The setting of the machine goes first, then the one for all, then `machines.NAME.heavy_gates` in `machines.toml`, and then
+  `heavy_gates` for all there. Unlike `max_stories`, a value that was set may be above the number of the file. Where none
+  is given, nothing limits these gates.
+- Raise it, and a gate that waits starts within a minute. Lower it, and what runs goes on to its end.
+- A gate that finds the number reached goes to another machine that may take it, or waits. It holds no place, and the time
+  does not count for its limit. `satelle status` says so with the number and the stories of each such machine, as in
+  `m1: it waits for its turn: 1 of 1 heavy gates run there, of sto_1`.
+- Releases up to 2.3.445 do not know `heavy` and `heavy_gates`, and refuse a file that holds them. The first one that does is
+  the first whose `satelle setting` lists `heavy_gates`. Set them only when every machine and the server run it. A prime of
+  an earlier release does not keep to the number, so update every machine that can lead first.
+
+See [Heavy gates](SUBSTRATE.md#heavy-gates).
+
+A value of `max_stories`, `machine_type` or `heavy_gates` that was set, for one machine or for all, ends when it is taken back, or with
 the next apply that changes `machines.toml` in any way. Then the file holds again, or else the load and what the machine
 said. An apply that leaves the file as it was ends none, and `parallel.limit` stays as it was set. `satelle log` shows the
 values that ended as `running.set`, right after the apply. When the commit that was applied before cannot be read, nobody
@@ -1125,7 +1155,7 @@ it.
 - `satelle status` lists each one that is not the usual one. For each machine it says `max_stories`, with `dynamic` for
   `-1`, beside the number in force: `max_stories dynamic up to 6, 3 in force`. Of a machine with `0` it says
   `max_stories 0, takes nothing new`, and gives that as the reason only at the items that it is kept from for it. It also
-  says the `machine_type`, the measures of the load, and which limit holds the machine back, if any.
+  says `heavy_gates` of a machine that has a number, the `machine_type`, the measures of the load, and which limit holds the machine back, if any.
 - A machine with `0` still does the tasks that a schedule with `on = "machine"` makes for it, such as a clear-up. One that
   is to do none is given roles without the workflow of the schedule, or is signed out. See
   [Running settings](SUBSTRATE.md#running-settings).
@@ -2602,6 +2632,11 @@ Some are for the whole factory or for a place in it:
 - `short of room`: an item that is ready has had no machine with a free place for longer than `machine.room_after`, or a
   machine has taken nothing at all for its load for that long while items wait. Nothing has to be done. Another machine
   would let more run at once. A machine that takes fewer items than its most is no limit.
+- `short of memory`: the machine that it names is short of memory and begins no new step and no new gate. The reason has the
+  measure, its value and its limit. It is for the orchestrator, comes within a minute, and needs neither
+  `machine.room_after` nor work that waits. It ends by itself when the machine takes work again. When it stays or comes
+  again and again, see what runs there, and lower `max_stories` of that machine. See
+  [When a machine is short of memory](SUBSTRATE.md#when-a-machine-is-short-of-memory).
 - `full`: stories wait to get in at a step that is full.
 - `nothing moves`: nothing has left a queue or a parked step for longer than its `issue_after`.
 - `not sent`: the server holds back a message to whoever asked [by mail](#ask-by-mail), and the view says why.
@@ -2948,6 +2983,38 @@ satelle query --server '{"version":1,"parts":{
 - `--follow` and `--wait` are not taken with it.
 - It needs the right `see`. While the server still fills its rows after an update, it says so: ask again later.
 
+**What only a machine can ask for.** These six parts are answered with `--server` alone. Without it, and for an AI client, they are
+unknown.
+
+| Part | What it has |
+|---|---|
+| `item` | `state`: all that is known of the stories, tasks and trials that `where` names by `id`, open or ended, as a machine works it out from the whole ledger |
+| `applied` | what is in force: the version, the applied commit, how it came, the running settings, the members with their roles, and the limits of the agents. When `taken` under `running` is `false`, the settings still come from `satelle.toml` |
+| `workflows` | in `set`, the workflows and all that was applied with them, for the versions that `where` names by `id`, also for one that is no longer applied |
+| `items` | each field of `satelle story ls --json`, for open and ended stories, tasks and trials. The names are in small letters, with `_` between words |
+| `status` | what `satelle status --json` says of the factory. The names of the fields are in small letters, with `_` between words |
+| `record` | an event as it was recorded, with its `hash` and with `prev`, the hash of the event before it, for the numbers that `where` names by `id` |
+
+One whole story, and what is in force:
+
+```sh
+satelle query --server '{"version":1,"parts":{"item":{"where":{"id":"sto_1a2b3c4d"}}}}'
+satelle query --server '{"version":1,"parts":{"applied":{}}}'
+```
+
+- A field that is empty is left out.
+- A `state` or a `set` above 1 MiB comes in pieces. The first piece is a text, and `cut` has the number to go on with. Ask
+  again with it, `"item":{"where":{"id":"sto_1a2b3c4d"},"give":["state"],"from":NUMBER}`, until there is no `cut`. The pieces in
+  their order are the JSON.
+- `branch`, `trial`, `stories` and `became` of `items` can be given, and not be used in `where` or `order`.
+- `status` leaves out what a machine says of itself, such as its load, its service and its programs. It also lacks what only the
+  repository of the factory has:
+  - whether an orchestrator is there, when no `gone_after` was applied. `session` then has only when one was last heard.
+  - which factories `satelle.toml` names. A question to one that it does not name stands there without that reason.
+  - the text of a judged change. Its revision and its files are in `item`.
+  - the title and the date of an applied commit that was recorded without them.
+- `pool` under `status` is what the orchestrator last told the server. While no machine is the orchestrator, it is left out.
+
 ### Ask how the services do
 
 On a machine that has joined a server, in the folder of the factory:
@@ -3190,6 +3257,66 @@ docker run --detach --stop-timeout 30 --env SATELLE_CAN_RUN=orchestrator,builder
 - An item with no repository is worked on here while the container is prime. Its files
   are at the git remote of the factory, so the next prime goes on with them.
 
+### Several factories in one container
+
+One container can work for two or more factories, and lead them. A variable with `FACTORY_1_` before its name goes to the
+first factory alone, one with `FACTORY_2_` to the second, and so on:
+
+```sh
+docker run --detach --stop-timeout 30 --env SATELLE_SERVER=https://satelle.example \
+  --env SATELLE_CAN_RUN=orchestrator,builder \
+  --env FACTORY_1_SATELLE_FACTORY_URL=https://git.example.com/team/one.git \
+  --env FACTORY_1_SATELLE_AGENT_SIGNIN_KEY --env FACTORY_1_SATELLE_GIT_TOKEN --env FACTORY_1_CODER_KEY \
+  --env FACTORY_2_SATELLE_FACTORY_URL=https://git.example.com/team/two.git \
+  --env FACTORY_2_SATELLE_AGENT_SIGNIN_KEY --env FACTORY_2_SATELLE_GIT_TOKEN --env FACTORY_2_CODER_KEY \
+  ghcr.io/orbelle/satelle-2-worker:COMMIT
+```
+
+- Any variable can have a number, also one of `agents.NAME.sign_in`. The order of the factories is that of their numbers.
+  The container is started in this way once one variable that begins with `SATELLE_` has a number.
+- **A variable without a number goes to every factory**, such as `SATELLE_SERVER` above. One with a number goes before it.
+  `SATELLE_FACTORY_URL`, `SATELLE_AGENT_SIGNIN_KEY` and `SATELLE_GIT_TOKEN` without a number end the start, because every
+  factory would get them. `SATELLE_HEALTH_PORT` has no number: the container answers once for all.
+- Each factory needs its own key, made with `--factory`. Where it has no `SATELLE_GIT_TOKEN`, git gets
+  [the token that the server gives](#without-a-git-token) for that factory.
+- Each has the folder `~/factories/N` as its home folder, with its sign-in, its clone in `work/factory`, its tools, its
+  temporary folder and its own copy of `satelle`. What is in it before the start stays, such as a `.gitconfig`.
+- Satelle sets `SATELLE_APART` for each of them itself. With it the sign-in of `gh` for a command is in that temporary folder,
+  so on the disk of the container while the command runs, and not in `/dev/shm`, which all of them share.
+- Each starts, works and leads as a container of its own would. One that cannot start is tried again every 30 seconds.
+  One that is `signed out`, that stands still or that has ended is started anew after 30 seconds. What runs for the others goes on.
+- `SATELLE_MAX_STORIES` and the other limits count for each factory. They share no places: each goes by the load of the
+  machine.
+- `docker exec CONTAINER satelle status` says for each factory, by its number and name, whether it is well, and if not, why.
+  The log says it whenever it changes, and names the factory before each line.
+- `satelle worker --in N COMMAND` does a command in the factory with that number, such as
+  `docker exec CONTAINER satelle worker --in 2 status`, or `story new FILE` with the full path of the file. The command
+  runs in the clone of that factory, and can read and write only what that factory can.
+- To add a factory or take one away, start the container anew with other variables.
+
+The container must [allow what keeps them apart](MACHINES.md#a-container-with-several-factories). Where it does not, it does not
+start, and says what is not allowed.
+
+**What is kept apart.** Nothing that runs for one factory, be it an agent, a step, a gate or the script of a secret, can
+read the key, the sign-in at the server or the git token of another. It can read and change no file in the folder of
+another, nor read the environment, the memory or the open files of its processes. So it cannot act on the other
+factory with `satelle` either.
+
+**What is not kept apart:**
+
+- A variable without a number, and each file outside `~/factories`: every factory can read them.
+- `/tmp`, `/var/tmp` and `/dev/shm`. Each factory has a temporary folder of its own, but a script that writes to one of these
+  by its name writes where the others read.
+- The names of files, and the command lines of processes.
+- Signals, and the mode of a file: a script of one factory can end a process of another, or shut it out of its files, and so disturb its work.
+- A socket in a folder of another factory, such as that of a helper that keeps passwords for git: what listens there
+  answers.
+- Docker, where the container can reach it: whoever can start containers can read everything.
+- The processors, the memory, the disk and the ports.
+
+Divide the factories over several containers, on several boxes, when somebody asks for a separation that goes further than
+this, or when a machine that leads is overloaded. Satelle does not choose which factories share a box: whoever sets up the boxes does.
+
 ### Whether a worker is well
 
 With `SATELLE_HEALTH_PORT` the worker answers `GET /healthz` on that port, on
@@ -3221,6 +3348,11 @@ secret, and nothing can be changed through the port.
   waited for: both are 200. So is a [machine check](#check-a-machine) that fails: the
   worker gets no work, but it checks itself again and needs no new start.
   `satelle status` and the page name what is missing.
+
+With [several factories](#several-factories-in-one-container) the answer has the phase of each, in the order of their numbers
+and without a name, such as `{"phases":["working","signing in"]}`. It is 503 only when each of them has a phase that is 503
+in the table. The worker then does not end: it starts each of them anew after 30 seconds. `satelle status` in the container
+calls a factory not well also while a step of its start fails and is tried again, which is 200 here.
 
 ### In a container service
 
@@ -4485,6 +4617,7 @@ holds one test for each of these paths and no other:
 33. A check signs in to the server with a private key and nobody present, opens a story of its factory and reads the head of its ledger at the hub, and is refused once the server has started without its key.
 34. A person opens an exception while the server is away, their session runs what another repository owns, the person ends it, and once the server is back its request goes on with what ran and what was changed.
 35. An operator tests the services with one command, which signs in with a private key and opens the main pages in a browser, and reads how long each page took.
+36. An operator starts one container for two factories, it leads both and does a story of each, and one whose key is revoked leaves the other at work.
 
 Anything smaller is a unit test, beside the code.
 

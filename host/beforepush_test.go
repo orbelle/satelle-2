@@ -412,6 +412,35 @@ func TestAGateThatCannotJudgeHoldsTheCommitBackAndTheItemSaysWhy(t *testing.T) {
 	}
 }
 
+func TestASecondTryThatRanOutTellsOfBothAlsoWhenItsCommitIsHeldBack(t *testing.T) {
+	t.Parallel()
+	w := newStepped(t, strings.Replace(guarded, "command = \"make\"\n", "command = \"make\"\nno_place = true\n", 1), "workflows/rules.toml", cleanly,
+		"scripts/make", "#!/bin/sh\n", "scripts/clean", "#!/bin/sh\necho a secret was found\nexit 1\n")
+	p := w.story("sto_1", "child")
+	old := w.recorded("sto_1").ID
+	var made string
+	runsOut := func(context.Context, engine.Action) (engine.Report, error) {
+		made = w.commit(p, "made")
+		return engine.Report{Verdict: engine.Cannot, Reason: "slow", Overran: true}, nil
+	}
+	first, half := w.works(t.Context(), "sto_1", runsOut), made
+	if len(first.BeforePush) != 0 || git(t, p.dir, "rev-parse", "HEAD") != old {
+		t.Errorf("the commit of the first try is judged, or the branch is not back: %+v", first)
+	}
+	w.works(t.Context(), "sto_1", runsOut)
+	due, err := w.Book.Due()
+	must(t, err)
+	if len(due) != 1 || due[0].To != "mend" || due[0].Reason != "it was tried twice: first slow; then slow; clean failed: a secret was found" {
+		t.Errorf("after both this is due: %+v", due)
+	}
+	if got := w.prejudged("sto_1"); !slices.Equal(got, []string{"clean failed: a secret was found"}) {
+		t.Errorf("the ledger holds %q", got)
+	}
+	if got := w.refsOf("stopped"); !strings.HasSuffix(got, "/"+made) || strings.Contains(got, half) && half != made {
+		t.Errorf("these commits are stopped: %q", got)
+	}
+}
+
 func TestALaterCommitWithAStoppedOneInItsHistoryIsHeldBack(t *testing.T) {
 	t.Parallel()
 	const held = "in its history was held back before a push"

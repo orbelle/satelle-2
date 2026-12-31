@@ -1,6 +1,7 @@
 package query
 
 import (
+	"encoding/json"
 	"strings"
 
 	"github.com/orbelle/satelle/v2/cloud"
@@ -11,6 +12,7 @@ import (
 type Column struct {
 	Expr string
 	Kind string
+	Read func(text []byte) (any, error)
 }
 
 const (
@@ -20,6 +22,7 @@ const (
 	OfMoment = "moment"
 	OfList   = "list"
 	OfAt     = "at"
+	OfNested = "nested"
 )
 
 func Key(path ...string) string {
@@ -31,7 +34,7 @@ func Key(path ...string) string {
 }
 
 func listed(name, each string) string {
-	return "ARRAY(SELECT " + each + " FROM jsonb_array_elements(CASE jsonb_typeof(i.state->'" + name + "') WHEN 'array' THEN i.state->'" + name + "' ELSE '[]' END) WITH ORDINALITY e (v, n) ORDER BY n)"
+	return "ARRAY(SELECT " + each + " FROM " + rowsOf(name) + " e (v, n) ORDER BY n)"
 }
 
 func cameFrom() (source, name string) {
@@ -80,6 +83,55 @@ var ItemColumns = func() map[string]Column {
 	})
 }()
 
+func rowsOf(name string) string {
+	return "jsonb_array_elements(CASE jsonb_typeof(i.state->'" + name + "') WHEN 'array' THEN i.state->'" + name + "' ELSE '[]' END) WITH ORDINALITY"
+}
+
+func readAs[T any](text []byte) (any, error) {
+	if len(text) == 0 {
+		return nil, nil
+	}
+	var v *T
+	if err := json.Unmarshal(text, &v); err != nil || v == nil {
+		return nil, err
+	}
+	return v, nil
+}
+
+type becomes struct {
+	Item  *engine.Item
+	Story *engine.Item
+}
+
+func becameOf(text []byte) (any, error) {
+	of, err := readAs[becomes](text)
+	if of == nil || err != nil {
+		return "", err
+	}
+	it, state := of.(*becomes).Item, engine.State{}
+	if story := of.(*becomes).Story; story != nil {
+		it.Stories, state.Items = []string{story.ID}, map[string]*engine.Item{story.ID: story}
+	}
+	return engine.Became(state, it), nil
+}
+
+var ListColumns = func() map[string]Column {
+	newest := "coalesce((SELECT max(o.n) FROM " + rowsOf("Messages") + " o (v, n) WHERE o.v->>'Direction' = '" + engine.MessageOut + "'), 0)"
+	all := columns(map[string][]string{
+		OfWords:  {"commit: coalesce((SELECT s.source FROM cloud.live_sets s WHERE s.factory = i.factory AND s.version = i.version), '')"},
+		OfNumber: {"new_messages: (SELECT count(*) FROM " + rowsOf("Messages") + " e (v, n) WHERE e.n > " + newest + " AND (e.v->>'ID')::bigint > coalesce((i.state->>'EnteredBy')::bigint, 0))"},
+	})
+	for _, name := range strings.Fields("id title workflow step ended category tags repository queue carries source source_name source_link from process") {
+		all[name] = ItemColumns[name]
+	}
+	all["branch"] = Column{Expr: "(i.state->'Branch')", Kind: OfNested, Read: readAs[engine.Chosen]}
+	all["trial"] = Column{Expr: "(i.state->'Trial')", Kind: OfNested, Read: readAs[engine.Trial]}
+	all["stories"] = Column{Expr: "(SELECT jsonb_agg(jsonb_build_object('ID', s.id, 'Step', s.stands) ORDER BY e.n) FROM " + rowsOf("Stories") + " e (v, n) JOIN cloud.live_items s ON s.factory = i.factory AND s.id = e.v#>>'{}')", Kind: OfNested, Read: readAs[[]engine.Linked]}
+	all["became"] = Column{Expr: "CASE WHEN " + ItemColumns["process"].Expr + " THEN jsonb_build_object('Item', jsonb_build_object('Process', true, 'Ended', i.ended, 'Last', jsonb_build_object('Reason', " + Key("Last", "Reason") + ")), " +
+		"'Story', (SELECT jsonb_build_object('ID', s.id, 'Step', s.stands, 'Ended', s.ended, 'Last', jsonb_build_object('Reason', coalesce(s.state->'Last'->>'Reason', ''))) FROM cloud.live_items s WHERE s.factory = i.factory AND s.id = i.state->'Stories'->>0)) END", Kind: OfNested, Read: becameOf}
+	return all
+}()
+
 var EventColumns = columns(map[string][]string{
 	OfNumber: {"id: l.sequence"},
 	OfAt:     {`at: rtrim(x."At", 'Z')`},
@@ -87,4 +139,4 @@ var EventColumns = columns(map[string][]string{
 		`did: CASE WHEN starts_with(x."Operation", 'engine.') THEN substr(x."Operation", 8) ELSE coalesce(x."Operation", '') END`},
 })
 
-var RowsOf = map[string]string{"stories": "NOT i.task", "releases": "i.task AND " + Key("Queue") + " <> ''"}
+var RowsOf = map[string]string{"stories": "NOT i.task", "releases": "i.task AND " + Key("Queue") + " <> ''", "items": "NOT i.nothing"}

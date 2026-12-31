@@ -123,6 +123,22 @@ On a machine with Landlock an agent, and all that it starts, cannot gain rights 
 as its owner, cannot mount, and cannot look into a process that it did not start itself, such as with a debugger. A script
 of a step or gate still can.
 
+### A container with several factories
+
+A container that is given [several factories](RUN.md#several-factories-in-one-container) keeps them apart with the same means,
+and starts only where all of this is allowed. Otherwise it ends, and names the call that was refused:
+
+- **Landlock**: Linux 5.19 or later with Landlock switched on, and a profile that lets a program call `landlock_create_ruleset`,
+  `landlock_add_rule` and `landlock_restrict_self`.
+- **The calls `prctl(PR_SET_NO_NEW_PRIVS)` and `prctl(PR_SET_DUMPABLE)`.**
+- **A home folder that the user can write**, in which the folder `factories` is made.
+
+It needs no root and no added rights. Do not start it as root or as a privileged container: that is not looked at, and such
+a container has other ways to its disk and its processes.
+
+From Linux 6.2 on, a factory also cannot empty a file of another. Before that it can do so by the path of the file, but it cannot
+read it. No script in such a container, also none of a step or gate, can mount, or gain rights through `sudo`.
+
 ### What the factory itself names
 
 What one factory needs beyond this stays in that factory, and is not listed here:
@@ -271,9 +287,12 @@ Change one thing, and watch it for a day before the next.
    | It takes one story less after 1 minute | `balanced` | `server` |
    |---|---|---|
    | above this use of the processors | 85 % | no limit |
-   | below this free memory | 10 % | 10 % |
    | above this CPU pressure | 30 | 60 |
    | above this io pressure | 10 | 10 |
+
+   Below 10 % free memory, or above a memory pressure of 10, and 20 for `server`, it takes no new work at all until its
+   memory has been within these limits for 1 minute, see
+   [When a machine is short of memory](SUBSTRATE.md#when-a-machine-is-short-of-memory).
 
    It takes one more after 1 minute within them all, or at its next measurement when it is idle and full, see
    [How many items a machine takes](SUBSTRATE.md#how-many-items-a-machine-takes).
@@ -351,7 +370,7 @@ Change one thing, and watch it for a day before the next.
 |---|---|---|
 | Tests that fail only now and then | `satelle log ID`: did the check pass and fail for the same revision? `satelle log ID --json` names the revision of each run. | other checks ran at that time, and it passes when nothing runs beside it. Of 532 tested revisions in the factory above, 15 had both results. |
 | Checks that run out of time | `satelle log ID`: the reason says `the limit of 20m ran out`. Compare it with `gates.NAME.limit` or `steps.NAME.limit`, and with how long the check took before. | the same check is well within its limit when it runs alone. |
-| Memory moved to disk, and everything slow | `satelle status` on that machine: `free memory`, `memory pressure` and `io pressure` under `load`. For another machine, open its row on the page Status, at Load. | the pressure falls when fewer items run. Lower `max_stories` there. |
+| Memory moved to disk, and everything slow | `satelle status` on that machine: `free memory`, `memory pressure` and `io pressure` under `load`. For another machine, open its row on the page Status, at Load. | the machine says `short of memory`, takes no new work, and takes it again when what runs has ended. When that comes again and again, lower `max_stories` there. |
 | `address already in use` | `satelle log ID`: the reason of the check names the port. Then see what else ran on that machine. | it passes when it runs again. The test asks for a fixed port, or lost a race for one: see the next part. Of 99 test checks that did not pass in the factory above, 4 said this. |
 | Work that is ready does not start | `satelle status`: the row of each machine says how many items it takes, of how many, and why. | the reason is a limit of the load. With `machine.room_after` set, the page Active says "short of room". |
 | The load is held back by `cpu pressure`, although the processors are not all in use | `satelle status` on that machine: the reason under `load`. | the reason names no processor quota. When it does, the quota is used up and not the machine: see below. |

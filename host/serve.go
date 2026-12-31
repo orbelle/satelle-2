@@ -1,7 +1,6 @@
 package host
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -14,12 +13,13 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud/client"
+	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
 const (
-	worker  = "serve"
+	worker  = query.Alone
 	every   = 500 * time.Millisecond
 	seeks   = 2 * time.Second
 	tidied  = 10 * time.Second
@@ -355,10 +355,16 @@ func (f *Factory) shift(ctx context.Context, program, version string, tell func(
 			who, why, full := f.assign(ctx, a)
 			f.waitsForPlace(ctx, a, who, full, time.Now())
 			f.notesMachineless(ctx, a, who, why, full)
-			if err := f.meets(a.Item, why, len(full) != 0); err != nil {
+			var err error
+			if f.turnOf(a) != "" {
+				err = f.leavesForTurn(a, why)
+			} else {
+				err = f.meets(a.Item, why, len(full) != 0)
+			}
+			if err != nil {
 				tell(err.Error())
 			}
-			return who, full
+			return who, f.withoutShort(full)
 		},
 		Starts: func(a engine.Action, who string, begin func() (bool, error)) (bool, error) {
 			p := f.pool()
@@ -366,7 +372,7 @@ func (f *Factory) shift(ctx context.Context, program, version string, tell func(
 				return begin()
 			}
 			place := placeFor(a, f.held()[f.me()][a.Item])
-			if _, away := f.away(who); away || a.NoPlace {
+			if _, away := f.away(who); away || a.NoPlace || f.mayClear(a) {
 				p.passes(f.Root, place)
 				return begin()
 			}
@@ -390,7 +396,7 @@ func (f *Factory) shift(ctx context.Context, program, version string, tell func(
 		Author: func(a engine.Action) (engine.Author, error) {
 			who, err := f.author(ctx, a)
 			var waits engine.Waits
-			if errors.As(err, &waits) && f.unoffered(a, f.able.offer(nil), true).why != "" {
+			if errors.As(err, &waits) && f.unoffered(a, f.able.offer(nil), true).Why != "" {
 				return who, nil
 			}
 			if err != nil {
@@ -449,14 +455,17 @@ func (f *Factory) room(ctx context.Context, a engine.Action) (why string, full b
 	if err != nil {
 		return err.Error(), false
 	}
-	busy := f.busyHere(c)
+	busy, needsPlace := f.busyHere(c), !a.NoPlace && !f.mayClear(a)
 	why, full = f.crowded(ctx, a, busy, f.held()[f.me()], here, f.number(c))
+	if full && !needsPlace {
+		why, full = "", false
+	}
 	if why == "" && a.NoPlace {
-		why = cmp.Or(f.runsQuick(ctx, a), lean(a, c.Machine.Limits, f.loaded()))
+		why = f.runsQuick(ctx, a)
 	}
 	place := placeFor(a, busy[a.Item])
 	if placesIn(busy)[place] || why != "" && !full {
-		if why == "" && !a.NoPlace {
+		if why == "" && needsPlace {
 			why = f.placeless(c, place)
 			return why, why != ""
 		}
@@ -467,7 +476,7 @@ func (f *Factory) room(ctx context.Context, a engine.Action) (why string, full b
 			return err.Error(), false
 		}
 	}
-	if !full && !a.NoPlace {
+	if !full && needsPlace {
 		why = f.placeless(c, place)
 	}
 	return why, why != ""

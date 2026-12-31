@@ -15,6 +15,7 @@ import (
 	"github.com/pelletier/go-toml/v2"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/engine"
 )
 
@@ -64,7 +65,7 @@ func runningOf(all []engine.RunningChange) engine.Running {
 }
 
 func (c Config) fills(r engine.Running) engine.Running {
-	r.Written, r.Types = c.stories, c.types
+	r.Written, r.Types, r.Heavy = c.stories, c.types, c.heavy
 	return r
 }
 
@@ -236,35 +237,14 @@ func (f *Factory) Set(ctx context.Context, changes []engine.RunningChange, machi
 	}, by)
 }
 
-type Setting struct {
-	Key     string
-	Machine string     `json:",omitempty"`
-	Value   string     `json:",omitempty"`
-	Usual   bool       `json:",omitempty"`
-	From    string     `json:",omitempty"`
-	By      string     `json:",omitempty"`
-	At      *time.Time `json:",omitempty"`
-	Reason  string     `json:",omitempty"`
-	Note    string     `json:",omitempty"`
-}
-
-func settingOf(v engine.RunningValue) Setting {
-	s := Setting{Key: v.Key, Machine: v.Machine, Value: v.Read(), By: v.By, Reason: v.Reason}
-	if v.Key == engine.RunningType && v.Value == engine.Dedicated {
-		s.Note = engine.NowServer
-	}
-	if !v.At.IsZero() {
-		s.At = &v.At
-	}
-	return s
-}
+type Setting = query.Setting
 
 const saidAtJoin = "said by the machine when it joined"
 
 func storiesOf(r engine.Running, machine string, stories int) Setting {
 	v, set := r.Of(engine.RunningMax, machine)
 	if set && r.Counts(v, machine) {
-		return settingOf(v)
+		return query.SettingOf(v)
 	}
 	most, from := r.UsualStories(machine, stories)
 	s := Setting{Key: engine.RunningMax, Value: strconv.Itoa(most), From: from}
@@ -290,7 +270,7 @@ func typeOf(r engine.Running, machine, said string) Setting {
 	switch from {
 	case engine.FromARunning:
 		v, _ := r.Of(engine.RunningType, machine)
-		return settingOf(v)
+		return query.SettingOf(v)
 	case machinesFile:
 		s.From, s.Reason = machinesFile, "written in "+machinesFile
 		if _, own := r.Types[machine]; own {
@@ -306,7 +286,7 @@ func typeOf(r engine.Running, machine, said string) Setting {
 
 func tagSetting(r engine.Running, machine string, said []string) Setting {
 	if v, set := r.Own(engine.RunningTags, machine); set {
-		return settingOf(v)
+		return query.SettingOf(v)
 	}
 	if len(said) == 0 {
 		return Setting{Key: engine.RunningTags, Machine: machine, Usual: true}
@@ -332,6 +312,29 @@ func ownStories(r engine.Running, says map[string]said) (all []Setting) {
 	for _, name := range slices.Compact(names) {
 		if s := storiesOf(r, name, says[name].stories); slices.Contains(with, name) || name != "" && s.From == engine.FromAMachine {
 			s.Machine = name
+			all = append(all, s)
+		}
+	}
+	return all
+}
+
+func heavySetting(r engine.Running, machine string) Setting {
+	most, from, of := r.HeavyGates(machine)
+	switch from {
+	case engine.FromARunning:
+		v, _ := r.Of(engine.RunningHeavy, machine)
+		return query.SettingOf(v)
+	case machinesFile:
+		return Setting{Key: engine.RunningHeavy, Machine: of, Value: strconv.Itoa(most), From: from, Reason: "written in " + from}
+	}
+	return Setting{Key: engine.RunningHeavy, Usual: true}
+}
+
+func ownHeavy(r engine.Running) (all []Setting) {
+	names := slices.Concat(r.Machines(), slices.Collect(maps.Keys(r.Heavy)))
+	slices.Sort(names)
+	for _, name := range slices.Compact(names) {
+		if s := heavySetting(r, name); name != "" && s.Machine == name {
 			all = append(all, s)
 		}
 	}
@@ -383,8 +386,10 @@ func (f *Factory) Settings(ctx context.Context, machine string) (all []Setting, 
 			all = append(all, storiesOf(r, machine, says[machine].stories))
 		} else if key == engine.RunningType {
 			all = append(all, typeOf(r, machine, says[machine].kind))
+		} else if key == engine.RunningHeavy {
+			all = append(all, heavySetting(r, machine))
 		} else if v, set := r.Of(key, machine); set {
-			all = append(all, settingOf(v))
+			all = append(all, query.SettingOf(v))
 		} else {
 			all = append(all, Setting{Key: key, Value: r.Usual(key, machine), Usual: true})
 		}
@@ -395,27 +400,11 @@ func (f *Factory) Settings(ctx context.Context, machine string) (all []Setting, 
 			all = append(all, ownStories(r, says)...)
 		} else if key == engine.RunningType {
 			all = append(all, ownTypes(r, says)...)
+		} else if key == engine.RunningHeavy {
+			all = append(all, ownHeavy(r)...)
 		}
 	}
 	return all, nil
-}
-
-func unusual(r engine.Running, says map[string]said) (all []Setting) {
-	for _, v := range r.All() {
-		without := r.Usual(v.Key, v.Machine)
-		if v.Key == engine.RunningMax && v.Machine != "" {
-			most, _ := r.UsualStories(v.Machine, says[v.Machine].stories)
-			without = strconv.Itoa(most)
-		}
-		if of, set := r.Own(v.Key, ""); set && v.Machine != "" {
-			without = of.Read()
-		}
-		s := settingOf(v)
-		if _, err := engine.RunningNamed(v.Key); err == nil && (s.Value != without || s.Note != "") && r.Counts(v, v.Machine) {
-			all = append(all, s)
-		}
-	}
-	return all
 }
 
 func noEffect(all []engine.RunningChange) (notes []string) {

@@ -376,14 +376,16 @@ func TestTheOverlayAsksForNoMoreThanTheSkeleton(t *testing.T) {
 			}
 		}
 		each(10*time.Second, "")
-		each(2*time.Minute, "")
+		for range 12 {
+			each(10*time.Second, "")
+		}
 		w.round()
 		w.restart()
 		each(10*time.Second, readSoFar(500))
 		w.makes()
 		w.restart()
 		each(10*time.Second, "!document.querySelector('[data-reading]')")
-		if !slices.Equal(asked[0], asked[1]) || asked[0][4] != "changes page" {
+		if !slices.Equal(asked[0], asked[1]) || asked[0][len(asked[0])-1] != "changes page" {
 			t.Errorf("%s asks for %q under the overlay, and for %q without it", path, asked[0], asked[1])
 		}
 	}

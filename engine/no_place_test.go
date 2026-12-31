@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"maps"
+	"strings"
 	"testing"
 	"time"
 )
@@ -12,7 +13,8 @@ func withoutPlace(t *testing.T, change func(*Step), more ...map[string]Gate) *wo
 	t.Helper()
 	step := Step{Command: "it", NoPlace: true, Needs: []string{"ready"}, Gates: [][]string{{"look"}}, Pass: "last", Stuck: "held"}
 	change(&step)
-	flow := Workflow{Name: "small", Start: "first", Steps: map[string]Step{"first": {Command: "it", Pass: "second"}, "second": step, "last": {End: true}, "held": {Park: true}}}
+	flow := Workflow{Name: "small", Start: "first", Steps: map[string]Step{"first": {Command: "it", Pass: "second"}, "second": step, "last": {End: true}, "held": {Park: true}},
+		Routes: []Route{{From: []string{"held"}, To: "second"}}}
 	gates := map[string]Gate{"ready": {Command: "it"}, "look": {Command: "it"}}
 	for _, m := range more {
 		maps.Copy(gates, m)
@@ -134,9 +136,10 @@ func TestWorkWithoutAPlaceEndsWhenItsScriptDoesNotStartOrItsResultDoesNotCome(t 
 				if gate != "" {
 					w.passed(w.beginsNext("sto_1"))
 				}
-				began, cancelled := w.now(), false
+				cancelled := false
 				w.loop.Overstays = func(a Action) string {
 					if over == unreported {
+						began := w.item("sto_1").Open[key(gate, 0)].Started
 						return w.overstays(a, Script{began, began.Add(time.Minute)})
 					}
 					return w.overstays(a, Script{})
@@ -150,12 +153,12 @@ func TestWorkWithoutAPlaceEndsWhenItsScriptDoesNotStartOrItsResultDoesNotCome(t 
 				ctx, stop := context.WithTimeout(t.Context(), time.Minute)
 				w.must(w.loop.Settle(ctx))
 				stop()
-				it, why := w.item("sto_1"), over
+				it, why := w.item("sto_1"), "it was tried twice: first "+over+"; then "+over
 				if gate != "" {
-					why = gate + " cannot: " + over
+					why = gate + " cannot: " + why
 				}
-				if !cancelled || len(it.Open) != 0 {
-					t.Errorf("%s: the command is not ended\n%s", name, w.history("sto_1"))
+				if begun, _ := w.tries("sto_1", gate); !cancelled || len(it.Open) != 0 || gate != "" && len(begun) != 2 {
+					t.Errorf("%s: the command is not ended twice\n%s", name, w.history("sto_1"))
 				}
 				if stuck != "" && (it.Step != stuck || it.Last.Reason != why) || stuck == "" && (it.Step != "second" || it.Stay != why) {
 					t.Errorf("%s: it is at %s, last because %q, and stays because %q", name, it.Step, it.Last.Reason, it.Stay)
@@ -328,5 +331,135 @@ func TestTheTimeOfTheScriptAskEndsWithItAndNotWithTheWaitForTheAnswer(t *testing
 	w.first(KindCheck, "sto_1")
 	if due := w.due(KindExpire, "sto_1"); len(due) != 0 {
 		t.Errorf("the wait for the answer has an end: %+v", due)
+	}
+}
+
+func (w *world) runsOut(a Action, reason string) {
+	w.t.Helper()
+	w.must(w.book.Finish(a.result(Report{Verdict: Cannot, Reason: reason, Overran: true}), satelle))
+}
+
+func TestWorkWithoutAPlaceIsTriedOnceMoreWhenItsTimeRanOut(t *testing.T) {
+	t.Parallel()
+	at := func(gate, stuck string) *world {
+		w := withoutPlace(t, func(s *Step) {
+			if s.Stuck, s.Needs = stuck, nil; gate == "" {
+				s.Gates = nil
+			}
+		}, map[string]Gate{"look": {Command: "it", NoPlace: true}})
+		w.atSecond("sto_1")
+		if gate != "" {
+			w.passed(w.beginsNext("sto_1"))
+		}
+		return w
+	}
+	moves := func(w *world) int {
+		return len(w.due(KindMove, "sto_1")) + len(w.due(KindStay, "sto_1"))
+	}
+	again := func(w *world, gate string) Action {
+		t.Helper()
+		first := w.beginsNext("sto_1")
+		event := w.book.Begun(func(Action) bool { return true })[0].Event()
+		w.runsOut(first, "slow")
+		begun, ended := w.tries("sto_1", gate)
+		last, open := ended[len(ended)-1], begun[len(begun)-1]
+		if !last.Again || !last.Overran || last.After != nil || last.Reason != "slow" || open.Second != nil {
+			t.Errorf("%s: the first start is %+v, and its end %+v", WorkOf(gate), open, last)
+		}
+		it := w.item("sto_1")
+		if it.Step != "second" || it.Stay != "" || it.Call != nil || len(it.Open) != 0 || moves(w) != 0 {
+			t.Fatalf("%s: after the first end it is %+v\n%s", WorkOf(gate), it, w.history("sto_1"))
+		}
+		second := w.beginsNext("sto_1")
+		if s := second.Second; second.Gate != gate || second.Revision.ID != first.Revision.ID || s == nil || s.Reason != "slow" || s.Worker != "host 1" || s.Event != event {
+			t.Errorf("%s: the second start is %+v", WorkOf(gate), second)
+		}
+		if begun, _ = w.tries("sto_1", gate); begun[len(begun)-1].Second == nil {
+			t.Errorf("%s: the ledger does not tell the second start from the first: %+v", WorkOf(gate), begun)
+		}
+		return second
+	}
+	const twice = "it was tried twice: first slow; then slower"
+	for _, gate := range []string{"", "look"} {
+		says := func(reason string) string {
+			if gate != "" {
+				return gate + " cannot: " + reason
+			}
+			return reason
+		}
+		w := at(gate, "held")
+		w.passed(again(w, gate))
+		if move := w.first(KindMove, "sto_1"); move.To != "last" {
+			t.Errorf("%s: passed in its second try it goes to %s", WorkOf(gate), move.To)
+		}
+
+		w = at(gate, "held")
+		w.must(w.book.Finish(again(w, gate).Answer(Failed, "no"), satelle))
+		if stay := w.first(KindStay, "sto_1"); !strings.Contains(stay.Reason, "no") || strings.Contains(stay.Reason, "twice") {
+			t.Errorf("%s: failed in its second try it stays: %s", WorkOf(gate), stay.Reason)
+		}
+
+		w = at(gate, "")
+		w.runsOut(again(w, gate), "slower")
+		if stay := w.first(KindStay, "sto_1"); stay.Reason != says(twice) {
+			t.Errorf("%s: without stuck it stays because %q", WorkOf(gate), stay.Reason)
+		}
+
+		w = at(gate, "held")
+		w.runsOut(again(w, gate), "slower")
+		move := w.first(KindMove, "sto_1")
+		if move.To != "held" || move.Reason != says(twice) {
+			t.Errorf("%s: after two such ends it goes to %s: %s", WorkOf(gate), move.To, move.Reason)
+		}
+		w.must(w.book.Do(move, satelle, ""))
+		w.must(w.book.Move("sto_1", "second", "", "go on", owner))
+		if due := w.due(KindMove, "sto_1"); len(due) == 1 {
+			w.must(w.book.Do(due[0], satelle, ""))
+		}
+		if gate != "" {
+			w.passed(w.beginsNext("sto_1"))
+		}
+		again(w, gate)
+
+		for _, verdict := range []Verdict{Passed, Failed, Cannot} {
+			w = at(gate, "held")
+			w.must(w.book.Finish(w.beginsNext("sto_1").Answer(verdict, "by itself"), satelle))
+			if _, ended := w.tries("sto_1", gate); ended[len(ended)-1].Again || moves(w) != 1 {
+				t.Errorf("%s: a command that ended by itself with %s is tried again\n%s", WorkOf(gate), verdict, w.history("sto_1"))
+			}
+		}
+
+		w = at(gate, "held")
+		look := func() string {
+			s := &session{Loop: w.loop, unread: map[string]bool{}}
+			w.must(s.observe(t.Context()))
+			return w.item("sto_1").Revision.ID
+		}
+		w.runsOut(w.beginsNext("sto_1"), "slow")
+		if id := look(); id != "one" {
+			t.Errorf("%s: before the second try the item is revised to %s", WorkOf(gate), id)
+		}
+		w.passed(w.beginsNext("sto_1"))
+		if id := look(); id == "one" {
+			t.Errorf("%s: after the second try the item is not looked at", WorkOf(gate))
+		}
+	}
+
+	w := withoutPlace(t, func(s *Step) { s.NoPlace, s.Needs = false, nil })
+	w.atSecond("sto_1")
+	w.runsOut(w.beginsNext("sto_1"), "slow")
+	if move := w.first(KindMove, "sto_1"); move.To != "held" || move.Reason != "slow" {
+		t.Errorf("a command that takes a place goes to %s: %s", move.To, move.Reason)
+	}
+
+	w = withoutPlace(t, func(s *Step) { s.Needs = nil })
+	w.create("sto_1", Created{})
+	w.passed(w.beginsNext("sto_1"))
+	w.must(w.book.Do(w.first(KindMove, "sto_1"), satelle, ""))
+	r := w.beginsNext("sto_1").result(Report{Verdict: Cannot, Reason: "slow", Overran: true})
+	r.After = &Revision{ID: "base", Base: "base"}
+	w.must(w.book.Finish(r, satelle))
+	if second := w.first(KindCommand, "sto_1"); second.Revision.ID != "base" || second.Second == nil {
+		t.Errorf("an item that had no revision is tried again at %+v", second)
 	}
 }
