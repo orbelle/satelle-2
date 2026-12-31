@@ -10,6 +10,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/internal/whole"
 	"github.com/orbelle/satelle/v2/ledger"
@@ -83,11 +84,8 @@ type startState struct {
 }
 
 type keptAside struct {
-	Last   uint64
-	List   []*pended
-	Missed []missed
-	Gone   map[string]bool
-	Files  map[string]bool
+	Last  uint64
+	Sides query.Asides
 }
 
 func Read(root string, by *Opener) (*Factory, error) {
@@ -350,8 +348,8 @@ func (f *Factory) asidesFrom(s *stateShelf) error {
 		return err
 	}
 	p := &f.pending
-	p.read, p.last, p.list, p.missed, p.gone, p.files = true, kept.Last, kept.List, kept.Missed, kept.Gone, kept.Files
-	return nil
+	p.read, p.last, p.sides = true, kept.Last, kept.Sides
+	return p.follow(nil)
 }
 
 func (f *Factory) keepState() error {
@@ -427,7 +425,7 @@ func (f *Factory) asidesNow() ([]byte, error) {
 	p := &f.pending
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return whole.Write(keptAside{p.last, p.list, p.missed, p.gone, p.files})
+	return whole.Write(keptAside{p.last, p.sides})
 }
 
 func (r *snapshot) write(path string, anew bool, kept *engine.Kept, aside []byte) error {

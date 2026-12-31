@@ -659,3 +659,31 @@ func TestWorkGoesOnWhileItsMachineMakesItsState(t *testing.T) {
 		})
 	}
 }
+
+func TestWhetherASessionHadStartedIsKnownAfterAChangeOfTheProgram(t *testing.T) {
+	t.Parallel()
+	w := newTrial(t)
+	for name, c := range map[string]struct{ began, older, want bool }{
+		"it had started":                        {true, false, true},
+		"it had not started":                    {false, false, false},
+		"the earlier program did not record it": {false, true, true},
+	} {
+		c0 := &child{session: newUUID(), agent: Agent{Program: "claude"}, exited: true, answer: answer{began: c.began}}
+		must(t, os.MkdirAll(w.sessionDir(c0.session), 0o755))
+		p, err := c0.recorded(w.Factory, &loans{})
+		must(t, err)
+		text, err := json.Marshal(p)
+		must(t, err)
+		if c.older {
+			text = []byte(strings.Replace(string(text), `"Unbegun":true`, `"Unheard":true`, 1))
+		}
+		var kept process
+		must(t, json.Unmarshal(text, &kept))
+		again, err := kept.child(w.Factory)
+		must(t, err)
+		again.log.Close()
+		if again.answer.began != c.want {
+			t.Errorf("%s: after the change the session had started: %t", name, again.answer.began)
+		}
+	}
+}

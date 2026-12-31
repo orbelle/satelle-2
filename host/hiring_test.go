@@ -6,6 +6,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -194,6 +195,15 @@ func TestAMachineIsStartedForWorkThatNoMachineHasRoomForUpToTheMost(t *testing.T
 	if p := h.pool(h.a); p.Used != "3 of 20 hours" || p.Why != "" || p.Failure != nil || p.Call != "" {
 		t.Errorf("status shows %+v", p)
 	}
+	h.a.until("the server says of the pool what status says", func() bool {
+		text, err := json.Marshal(h.a.statusOfServer()["pool"])
+		must(t, err)
+		var told PoolStatus
+		must(t, json.Unmarshal(text, &told))
+		now := h.pool(h.a)
+		told.At = now.At
+		return len(told.Roles) != 0 && reflect.DeepEqual(told, now)
+	})
 	called, answered := h.entries(engine.OpPoolCalled), h.entries(engine.OpPoolAnswered)
 	if len(called) != 3 || len(answered) != 3 {
 		t.Fatalf("the ledger has %+v and %+v", called, answered)

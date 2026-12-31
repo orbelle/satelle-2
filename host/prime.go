@@ -17,13 +17,14 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/client"
+	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
 	"github.com/orbelle/satelle/v2/staff"
 )
 
 const (
-	OpAside   = "host.set-aside"
+	OpAside   = query.OpAside
 	asideFile = "ledger-aside-"
 )
 
@@ -710,20 +711,11 @@ func (f *Factory) setAside(events []ledger.Event) error {
 	return os.Rename(part.Name(), f.runtime(name))
 }
 
-type setAside struct {
-	Host   string
-	File   string
-	Events int
-	Reason string
-
-	Results []outcome `json:",omitempty"`
-}
-
 func (f *Factory) recorded(file string) (bool, error) {
 	_, err := f.pended()
 	f.pending.mu.Lock()
 	defer f.pending.mu.Unlock()
-	return f.pending.files[file], err
+	return f.pending.sides.Files[file], err
 }
 
 func (f *Factory) record(hosts []cloud.Host) error {
@@ -741,7 +733,7 @@ func (f *Factory) record(hosts []cloud.Host) error {
 				results = resultsOf(h, a.File)
 			}
 			why := fmt.Sprintf("%d events of %s never reached the hub before another machine was prime, and they are kept there in %s", a.Events, cloud.Short(h.Worker(), hosts), a.File)
-			if err := f.Book.Note(OpAside, "", setAside{cloud.NameOf(hosts, h.ID), a.File, a.Events, why, results}, satelle); err != nil {
+			if err := f.Book.Note(OpAside, "", setAside{Host: cloud.NameOf(hosts, h.ID), File: a.File, Events: a.Events, Reason: why, Results: results}, satelle); err != nil {
 				return err
 			}
 		}
