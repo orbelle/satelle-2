@@ -1083,6 +1083,11 @@ name by which `satelle status` calls the machine. When it lacks the same still, 
 It counts everywhere once each machine of the factory runs a release that has it: the first one is the first whose
 `satelle help` lists `machine changed`.
 
+A finished step whose push the git server refuses is first listed under "work that waits to be brought over", with the
+story, the machine, its commit, what is waited for and until when. Mend the token of that machine before that time, and
+the story goes on from that commit without any command. The same list has work of a machine that cannot fetch the applied
+commit. The time is `machine.push_wait`, or 30 minutes.
+
 ## Put a story on hold
 
 ```sh

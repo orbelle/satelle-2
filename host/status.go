@@ -75,6 +75,7 @@ type Status struct {
 	Unpassed     []Unpassed      `json:",omitempty"`
 	Settings     []Setting       `json:",omitempty"`
 	Unheard      []Unheard       `json:",omitempty"`
+	Unbrought    []Unbrought     `json:",omitempty"`
 	Messages     []Line          `json:",omitempty"`
 	Past         *Strayed        `json:",omitempty"`
 
@@ -162,8 +163,10 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		}
 	}
 	var said query.Told
+	var unbrought []Unbrought
 	prime := true
 	if joined != nil {
+		unbrought = f.unbrought(joined.Hosts)
 		for i, h := range joined.Hosts {
 			switch {
 			case !h.This:
@@ -181,7 +184,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 			said = query.ToldBy(at)
 		}
 	}
-	s := Status{Name: c.Name, Newer: f.newer(ctx, source), Serving: serving, Items: c.Machine.Most, Agents: agents, Machine: load, Joined: joined, Unread: unread}
+	s := Status{Name: c.Name, Newer: f.newer(ctx, source), Serving: serving, Items: c.Machine.Most, Agents: agents, Machine: load, Joined: joined, Unread: unread, Unbrought: unbrought}
 	running := f.inForce(c)
 	if f.takesNothing(running, cloud.Host{This: true}) {
 		s.Items = 0

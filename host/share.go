@@ -92,6 +92,8 @@ type share struct {
 	lively   time.Time
 	hurry    atomic.Bool
 	unheard  []Unheard
+
+	unbrought map[uint64]Unbrought
 }
 
 func same(a, b cloud.Lease) bool { return a.Event == b.Event && a.Turn == b.Turn }
@@ -477,13 +479,23 @@ func (f *Factory) carryOut(ctx context.Context, a engine.Action) parcel {
 		}
 		return lost("%s, and this machine is not the orchestrator any more", onlyPrime)
 	}
-	source, err := f.source()
-	if err == nil {
-		err = f.hold(ctx, source)
+	if a.Gate == "" && h != nil && h.parcel != nil {
+		if why := f.awaitsApplied(ctx, a, h.parcel.Now.ID); why != "" {
+			return leftHere(why)
+		}
 	}
 	var p place
-	if err == nil {
-		p, err = f.place(ctx, a.Item)
+	var err error
+	if a.Gate == "" && h.at() != nil {
+		p, err = f.placeHere(ctx, a)
+	} else {
+		var source string
+		if source, err = f.source(); err == nil {
+			err = f.hold(ctx, source)
+		}
+		if err == nil {
+			p, err = f.place(ctx, a.Item)
+		}
 	}
 	if h != nil && h.parcel != nil {
 		f.scripts.notes(a.Event(), true)
@@ -526,11 +538,16 @@ func (f *Factory) carryOut(ctx context.Context, a engine.Action) parcel {
 	if r = givesBack(r); r.Lost != "" {
 		return parcel{Report: engine.Report{Lacks: r.Lacks}, Lost: r.Lost, Unfit: r.Lacks != "" || f.lacksNoSecretOf(ctx, a)}
 	}
+	if a.Gate == "" && r.Now == nil {
+		if why := f.endsWithoutApplied(ctx, a); why != "" {
+			return leftHere(why)
+		}
+	}
 	now, err := f.after(ctx, a, r)
 	if err != nil {
 		return stays(err)
 	}
-	return f.bringBack(ctx, p, a, r, now, time.Now())
+	return f.bringBack(ctx, p, a, r, now, h.began())
 }
 
 func (f *Factory) after(ctx context.Context, a engine.Action, r engine.Report) (engine.Revision, error) {
@@ -539,6 +556,8 @@ func (f *Factory) after(ctx context.Context, a engine.Action, r engine.Report) (
 	}
 	return f.Revision(ctx, a.Item)
 }
+
+func leftHere(why string) parcel { return parcel{Lost: why, Unfit: true} }
 
 func stays(err error) parcel {
 	p := lost("the result cannot be brought back: %v", err)
@@ -555,21 +574,43 @@ func (p parcel) report() engine.Report {
 func (f *Factory) bringBack(ctx context.Context, p place, a engine.Action, r engine.Report, now engine.Revision, began time.Time) parcel {
 	var err error
 	made := parcel{Report: r, Barred: r.Barred, Now: &now}
+	h, step := handOf(ctx), a.Kind != engine.KindCheck
 	if now.ID != a.Revision.ID {
-		handOf(ctx).sends(&made, began)
+		h.sends(&made, began)
 	}
-	for now.ID != a.Revision.ID {
+	long := step && h.isLong()
+	defer f.share.dropsUnbrought(a.Event())
+	for gap := again; now.ID != a.Revision.ID; {
 		if err = f.brings(ctx, p, now.ID); err == nil {
 			break
 		}
-		if time.Since(began) >= stubborn || ctx.Err() != nil {
+		refused := step && refusedPush(err)
+		if refused {
+			h.waitsLong()
+			long = true
+		}
+		until := began.Add(stubborn)
+		if long {
+			until = began.Add(f.pushWaitOf(ctx, a))
+		}
+		left := time.Until(until)
+		if left <= 0 || ctx.Err() != nil {
 			p := stays(err)
-			if a.Kind != engine.KindCheck && refusedPush(err) {
+			if long {
+				p.Lost = f.staysOn(a, now.ID, until, err)
+			}
+			if refused {
 				p.Report.Lacks = "the git server refused the push: " + veil(err.Error())
 			}
 			return p
 		}
-		wait(ctx, again)
+		if long {
+			f.share.keepsUnbrought(Unbrought{Event: a.Event(), Item: a.Item, Step: a.Step, Commit: now.ID, For: veil(err.Error()), Until: until})
+		}
+		wait(ctx, min(gap, left))
+		if long {
+			gap = min(2*gap, pause)
+		}
 	}
 	return made
 }
@@ -810,6 +851,8 @@ type offer struct {
 
 	Stops bool      `json:"stops,omitempty"`
 	Kept  []Unheard `json:"kept,omitempty"`
+
+	Unbrought []Unbrought `json:"unbrought,omitempty"`
 
 	Runs *cloud.Program `json:"runs,omitempty"`
 
