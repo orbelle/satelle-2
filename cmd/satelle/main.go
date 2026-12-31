@@ -248,6 +248,11 @@ var usage = `satelle COMMAND
   query --server QUESTION           put a question to the server that this factory has joined, which answers it from its
                                     own rows, with at most 500 rows of a part, and print the answer in one line
   query --parts                     the parts that a question can name, and the fields of each
+  services                          ask the server that this factory has joined how each copy of its services does, whether
+                                    satelle-hub answers and how far the live data of the factory is behind; it changes
+                                    nothing; it ends with 0 when all is well, with 3 when a service has no copy that is
+                                    heard, a copy that is heard has no database that answers, or satelle-hub does not
+                                    answer, and with 1 when the server could not be asked
 ` + briefUsage() + ownsUsage() + automodeUsage() + `  doctor                            check everything, and change nothing
   help, -h, --help                  list the commands
   update                            put the newest release in the place of this program, and keep the one before
@@ -256,7 +261,7 @@ var usage = `satelle COMMAND
   version [--takes]                 the version and the commit of this program; --takes says which work of a
                                     running serve it can take over
 
-story ls, story show, process ls, status, log and doctor take --json.
+story ls, story show, process ls, status, services, log and doctor take --json.
 --for NUMBER is for the orchestrator: the message that this is done for, which the ledger then names as the cause.
 `
 
@@ -337,6 +342,8 @@ func exitCode(err error) int {
 		return worker.code
 	case errors.As(err, &there):
 		return int(there)
+	case errors.As(err, new(notWell)):
+		return 3
 	}
 	return 1
 }
@@ -378,7 +385,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		c.args = args
 		return do(c)
 	}
-	if slices.Contains([]string{"story ls", "story show", "process ls", "status", "log", "doctor"}, name) {
+	if slices.Contains([]string{"story ls", "story show", "process ls", "status", "services", "log", "doctor"}, name) {
 		c.json = slices.Contains(args, "--json")
 		args = slices.DeleteFunc(args, func(a string) bool { return a == "--json" })
 	}
@@ -568,6 +575,7 @@ var outside = map[string]func(call, string) error{
 	"logout":          call.logout,
 	"update":          call.update,
 	"query":           call.query,
+	"services":        call.services,
 	"key new":         call.keyNew,
 	"key ls":          call.keyList,
 	"key revoke":      call.keyRevoke,
