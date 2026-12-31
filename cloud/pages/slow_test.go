@@ -498,3 +498,17 @@ func (m *mute) standing() glance {
 	m.Run(slowly, nil)
 	return m.now()
 }
+
+func TestBackLeadsToTheListWhenAnItemComesJustAsItsLayoutIsDue(t *testing.T) {
+	t.Parallel()
+	d := busy(t).desk(home)
+	for _, what := range []string{"an item that this browser has not seen", "an item that it has seen"} {
+		d.open(home)
+		d.Run("addEventListener('pagehide', () => { window.left = true; tick(1000); })", nil)
+		d.Click("#s-sto_3 .title")
+		d.Wait("location.pathname !== '" + home + "' && document.querySelector('h1.item-title')")
+		d.Run("history.back()", nil)
+		d.Wait("window.left && location.pathname === '" + home + "'")
+		d.is(what, "document.querySelector('#s-sto_3 .title') && !"+bare+" && !"+over+" && !document.querySelector('h1.item-title')")
+	}
+}

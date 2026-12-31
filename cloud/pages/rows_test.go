@@ -809,10 +809,10 @@ func TestEachListOpensInABrowserAC8(t *testing.T) {
 	c, _ := w.chromium(home)
 	base := ""
 	c.Run("location.origin", &base)
-	const opened = "document.querySelector('h1.item-title') && document.readyState === 'complete'"
 	var items []string
 	for path, keys := range everyList {
 		at := fmt.Sprintf("location.pathname + location.search === '%s' && !document.querySelector('h1.item-title')", path)
+		opened := fmt.Sprintf("location.pathname + location.search !== '%s' && document.querySelector('h1.item-title') && document.readyState === 'complete'", path)
 		for _, key := range keys {
 			c.Open(base + path)
 			c.Wait(at)
