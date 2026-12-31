@@ -75,7 +75,7 @@ func TestAPageWorksOutOnlyTheUnfilledRowThatItShowsAndTheFillingReadsOnlyTheEven
 		menu[path] = about()
 	}
 	factory := w.source.held.of["fac_1"]
-	_, err := w.source.held.conn.Exec(t.Context(), "UPDATE cloud.live_items SET (tale, visited, stood, checked, breached, talks, written_by) = (NULL, NULL, NULL, NULL, NULL, NULL, 44) WHERE factory = $1 AND id IN ('sto_1', 'sto_2')", factory)
+	_, err := w.source.held.conn.Exec(t.Context(), "UPDATE cloud.live_items SET (tale, visited, stood, checked, breached, talks, written_by) = (NULL, NULL, NULL, NULL, NULL, NULL, 45) WHERE factory = $1 AND id IN ('sto_1', 'sto_2')", factory)
 	w.must(err)
 	replayed := func() (at string) {
 		t.Helper()
@@ -112,7 +112,7 @@ func TestAPageWorksOutOnlyTheUnfilledRowThatItShowsAndTheFillingReadsOnlyTheEven
 		t.Errorf("the filling was a replay: %s and before %s", now, before)
 	}
 	var lacking int
-	if w.must(w.source.held.conn.QueryRow(t.Context(), "SELECT count(*) FROM cloud.live_items WHERE factory = $1 AND (tale IS NULL OR written_by < 45)", factory).Scan(&lacking)); lacking != 0 {
+	if w.must(w.source.held.conn.QueryRow(t.Context(), "SELECT count(*) FROM cloud.live_items WHERE factory = $1 AND (tale IS NULL OR written_by < 46)", factory).Scan(&lacking)); lacking != 0 {
 		t.Errorf("%d rows are not filled", lacking)
 	}
 }

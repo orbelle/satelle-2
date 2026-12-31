@@ -29,7 +29,7 @@ func TestARunAboveItsMemoryEndsAloneAndGoesWhereATimeLimitLeads(t *testing.T) {
 	f.commit(f.factory, "Do what each story says")
 	f.ok("apply")
 	bin := filepath.Join(f.stage, "bin")
-	f.script(filepath.Join(bin, "claude"), works+does+passes)
+	f.script(filepath.Join(bin, "claude"), works+`echo '{"type":"system","subtype":"init","session_id":"one"}'`+"\n"+does+passes)
 	path := bin + ":" + f.shellPath()
 	f.shell(path)
 	f.env = append(slices.Clone(f.env), "PATH="+path)

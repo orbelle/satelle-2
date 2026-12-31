@@ -53,6 +53,17 @@ var liveRights = append([]string{"live INSERT", "live SELECT", "live UPDATE", "l
 	"live_schedules INSERT", "live_schedules SELECT", "live_schedules UPDATE", "live_sets INSERT", "live_sets SELECT", "live_sets UPDATE"}, contentRights...)
 
 var checkRights = append([]string{"check_sessions.expires SELECT", "check_sessions.factory SELECT", "check_sessions.hash SELECT"}, liveRights...)
+
+var asideNote = isOneOf("host.set-aside", "host.not-taken", "host.seen")
+
+func isOneOf(operations ...string) string {
+	var each []string
+	for _, name := range operations {
+		each = append(each, `strpos(event, '"Operation":"`+name+`"') > 0`)
+	}
+	return "(" + strings.Join(each, " OR ") + ")"
+}
+
 var questionRights = append([]string{"live_events INSERT", "live_events SELECT"}, checkRights...)
 var sectionRights = append([]string{"live_sections INSERT", "live_sections SELECT", "live_sections UPDATE", "live_strays INSERT", "live_strays SELECT", "live_strays UPDATE",
 	"live_troubles INSERT", "live_troubles SELECT", "live_troubles UPDATE", "live_values DELETE", "live_values INSERT", "live_values SELECT", "live_values UPDATE"}, questionRights...)
@@ -866,10 +877,10 @@ BEGIN
 EXCEPTION WHEN syntax_error OR feature_not_supported THEN
 	NULL;
 END $$;
-`}, {Lowest: 2, Rights: sectionRights, Tables: `
+`}, {Lowest: 2, Rights: questionRights, Tables: "CREATE INDEX ON cloud.events (factory, sequence) WHERE " + asideNote + ";"}, {Lowest: 2, Rights: sectionRights, Tables: `
 ALTER TABLE cloud.live_items ADD COLUMN tale jsonb, ADD COLUMN visited text[], ADD COLUMN stood timestamptz, ADD COLUMN checked timestamptz, ADD COLUMN breached boolean, ADD COLUMN talks boolean;
 ALTER TABLE cloud.live ADD COLUMN added bigint;
-CREATE INDEX ON cloud.live_items (factory) WHERE written_by < 45;
+CREATE INDEX ON cloud.live_items (factory) WHERE written_by < 46;
 CREATE INDEX ON cloud.live_items (factory, stood);
 CREATE INDEX ON cloud.live_items (factory, checked) WHERE checked IS NOT NULL;
 CREATE INDEX ON cloud.live_items (factory) WHERE talks AND ended;

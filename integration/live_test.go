@@ -12,7 +12,7 @@ import (
 const (
 	withoutLiveRows = "70b1cc6c4e21b3a23b87dff3669e84cfa141a319"
 	withoutTurns    = "f0ed3c3d2f7c7d70e5474fa0cb708b5977e44143"
-	withTheOldState = "cbbee4ddf288d3aa28158c153b32226f29f59196"
+	withTheOldState = "2f5bdaefcefe09685fb9697018f3f51381d3bfd3"
 
 	buildTheReleaseBefore = `
 git cat-file -e "$1^{commit}" || { echo "the commit $1, which has an earlier hub, is not in this clone" >&2; exit 1; }

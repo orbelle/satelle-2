@@ -59,6 +59,7 @@ var paths = []string{
 	"TestAnOrchestratorsSessionHearsWhatWaitsAndAnswersItAtTheTerminal",
 	"TestAnOwnerConnectsAFactoryToGitHubAndTheLedgerSaysWhatIsConnected",
 	"TestBothReleasesShowEveryPageWithWhatEitherStoresWhileTheyRunTogether",
+	"TestOneContainerLeadsTwoFactoriesAndOneThatFailsLeavesTheOtherAtWork",
 	"TestSeveralMachinesShareTheStoriesAndOneIsKilled",
 	"TestTheAdminReadsHowEachServiceDoesAndSeesWhichOneIsGone",
 	"TestTheOrchestratorAsksAnotherFactoryAndReadsItsAnswerAtItsNextTurn",
