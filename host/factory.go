@@ -50,6 +50,7 @@ type Config struct {
 	Session      Session
 	Machines     map[string]string
 	Pool         *Pool
+	From         *Origin
 
 	source  string                 `toml:"-"`
 	written []engine.RunningChange `toml:"-"`
@@ -529,6 +530,11 @@ func filesIn(dir string) (Config, error) {
 		whole.Limit = max(1, p.Limit)
 		if fault := assume(&whole); fault != "" {
 			return c, fmt.Errorf("%s: %s", configFile, fault)
+		}
+	}
+	if c.From != nil {
+		if err := c.From.fault(); err != nil {
+			return c, fmt.Errorf("%s: from: %w", configFile, err)
 		}
 	}
 	for name, r := range c.Repositories {

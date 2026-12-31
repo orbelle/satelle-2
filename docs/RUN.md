@@ -91,8 +91,61 @@ that leads out of the source is refused, and so is a link.
   are applied, so read `.satelle/scripts` and `.satelle/skills` before
   `satelle apply`.
 - The first line of `satelle.toml` names the source, the FOLDER where one was given,
-  and the commit, to compare the two later.
+  and the commit. `satelle newer` compares the two by it, see
+  [Take over what is newer in the source](#take-over-what-is-newer-in-the-source). The table `from` goes before it.
 - A `.satelle` folder that is already there is never overwritten.
+
+### Take over what is newer in the source
+
+```sh
+satelle newer                                           # what the source has changed
+satelle newer --revision v2                             # up to a commit, branch or tag of it
+satelle newer .satelle/skills/plan.md                   # the change of one file
+```
+
+The first line names the source, the commit that was compared and the one that your factory names. Then each file has a row:
+
+- `changed`, `added` or `removed` is what the source did with it since the commit that your factory names.
+- `changed here too` says that the file here is no longer what the source had at that commit. Look at both changes before
+  you take it over.
+- A file that is already the same here is left out, and so is what `init --from` does not take, such as `satelle.toml` and
+  `machines.toml`.
+
+The files here are read as they are in the checkout where you give the command, committed or not. Nothing of the source is
+run, and nothing is taken over by itself.
+
+A story takes over a single file:
+
+1. Read the change. A script that you take over will run on your machines.
+2. Raise a story that names the file and says why your factory wants it.
+3. In the worktree of the story, at the top of the repository, apply the change and commit it. The gates of your factory
+   judge it as any other change.
+
+```sh
+satelle newer .satelle/skills/plan.md | git apply
+```
+
+Where the file was changed here too, `git apply` can refuse. Then `git apply --reject` applies the parts that fit and
+leaves the others in a file beside it, or you make the change by hand.
+
+Once everything up to a commit is taken over or declined, a story raises the commit that your factory names to that one,
+which the first line of the list gives in full. What the source had changed up to there is then no longer listed, also
+what you did not take:
+
+```toml
+[from]
+source = "git@git.example.com:team/factory.git"
+folder = "factories/small"
+commit = "0123456789abcdef0123456789abcdef01234567"
+```
+
+A factory that was not started from another one takes up a source later with the same table, in `.satelle/satelle.toml`
+and by a story. Leave `folder` out when `.satelle` is at the top of the source. The commit decides what you see:
+
+- With an older commit the list has all that the source changed since then and that is not the same here.
+- With the newest commit it has only what comes later. Where the two differed at that commit already is not listed.
+
+[The files of a factory](SUBSTRATE.md) has the three keys.
 
 ### When only a story applies the substrate
 
@@ -3623,7 +3676,8 @@ With `session.gone_after` in `satelle.toml`, Satelle keeps when an orchestrator 
 gone_after = "15m"
 ```
 
-- A session is heard by each `satelle` command that it runs, from the start of the command to its end. So a session that
+- A session is heard by each `satelle` command that it runs, but for `satelle newer`, which writes nothing, from the start
+  of the command to its end. So a session that
   waits with `satelle query --wait` is there for as long as it waits, and for `session.gone_after` after its last
   command. A command that it left running, such as `satelle query --follow`, counts until it ends.
 - `satelle serve`, `satelle service run` and `satelle worker --start` count only when they are started, because they go on
