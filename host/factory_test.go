@@ -1117,3 +1117,29 @@ func TestAConfigReadAgainIsNotChangedByItsReader(t *testing.T) {
 		t.Errorf("after the file was written again it is read as %+v", c.Repositories["child"])
 	}
 }
+
+func TestTheSourceOfAFactoryIsNamedWhole(t *testing.T) {
+	t.Parallel()
+	commit := strings.Repeat("0123456789", 4)
+	whole := "[from]\nsource = \"../shop\"\nfolder = \"factories/small\"\ncommit = \"" + commit + "\"\n"
+	c, err := config(t, whole)
+	must(t, err)
+	if want := (Origin{Source: "../shop", Folder: "factories/small", Commit: commit}); c.From == nil || *c.From != want {
+		t.Errorf("it is %+v and not %+v", c.From, want)
+	}
+	for _, x := range []struct{ from, to, reason string }{
+		{"source = \"../shop\"\n", "", "it needs both source and commit"},
+		{"commit = \"" + commit + "\"\n", "", "it needs both source and commit"},
+		{commit, "main", `commit is "main"`},
+		{commit, commit[:12], "the whole ID of a commit"},
+		{"factories/small", "../small", "leads out of the source"},
+		{"../shop", "https://ann:hush@git.example.com/a.git", "the address of the source holds a sign-in"},
+	} {
+		_, err := config(t, strings.Replace(whole, x.from, x.to, 1))
+		holds(t, err, "satelle.toml: from: ")
+		holds(t, err, x.reason)
+		if strings.Contains(err.Error(), "hush") {
+			t.Errorf("the sign-in is printed: %v", err)
+		}
+	}
+}

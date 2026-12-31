@@ -618,7 +618,7 @@ func head(s host.Status) []string {
 		lines = append(lines, own)
 	}
 	switch {
-	case s.Machine != nil && known && own.Max == 0:
+	case s.Machine != nil && known && own.Max == 0 && s.Machine.Short == nil:
 		lines = append(lines, "load: "+s.Machine.Measured())
 	case s.Machine != nil:
 		lines = append(lines, "load: "+heldBack(*s.Machine), s.Machine.Measured())
@@ -757,7 +757,7 @@ func tagsSaid(tags []string) string {
 }
 
 func heldBack(l cloud.Load) string {
-	if l.By == "" || strings.HasPrefix(l.Why, l.By) {
+	if l.Short != nil || l.By == "" || strings.HasPrefix(l.Why, l.By) {
 		return l.Takes()
 	}
 	return l.Takes() + ", held back by " + l.By
@@ -1425,7 +1425,7 @@ func (c call) hosts(joined host.Joined, runs []host.Line, unheard []host.Unheard
 		load := ""
 		if l := h.Load(); l != nil && !h.This {
 			load = l.Measured()
-			if !known || of.Max != 0 {
+			if !known || of.Max != 0 || l.Short != nil {
 				load = heldBack(*l) + "; " + load
 			}
 		}

@@ -78,9 +78,9 @@ func TestACheckKnowsByTheCommandWhetherAnAgentCanRunOne(t *testing.T) {
 
 func TestAnAgentThatIsSlowAtTheCommandUnderLoadKeepsItsStepsUntilItIsAskedOnceMore(t *testing.T) {
 	const once = "if grep -q step-" + ownName + "; then\n"
-	for name, free := range map[string]int{"under load": 6, "without load": 50} {
+	for name, io := range map[string]int{"under load": 90, "without load": 0} {
 		t.Run(name, func(t *testing.T) {
-			w := slowAtTimes(t, free)
+			w := slowAtTimes(t, io)
 			w.put(map[string]string{"workflows/small.toml": strings.Replace(works, "skill = \"do\"", "skill = \"do\"\ncommands = [\"small\"]", 1), "scripts/small": "#!/bin/sh\n"})
 			lacks := func(when string, want bool) {
 				t.Helper()
@@ -94,7 +94,7 @@ func TestAnAgentThatIsSlowAtTheCommandUnderLoadKeepsItsStepsUntilItIsAskedOnceMo
 			lacks("at first", false)
 			runsAs(t, slowModel, once+fails(slowLogin)+"fi\n"+saysPassed["claude"])
 			w.later("coder", 7*time.Hour)
-			lacks("after the slow answer", free == 50)
+			lacks("after the slow answer", io == 0)
 			w.later("coder", time.Minute)
 			lacks("after a minute", true)
 		})

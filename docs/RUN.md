@@ -91,8 +91,61 @@ that leads out of the source is refused, and so is a link.
   are applied, so read `.satelle/scripts` and `.satelle/skills` before
   `satelle apply`.
 - The first line of `satelle.toml` names the source, the FOLDER where one was given,
-  and the commit, to compare the two later.
+  and the commit. `satelle newer` compares the two by it, see
+  [Take over what is newer in the source](#take-over-what-is-newer-in-the-source). The table `from` goes before it.
 - A `.satelle` folder that is already there is never overwritten.
+
+### Take over what is newer in the source
+
+```sh
+satelle newer                                           # what the source has changed
+satelle newer --revision v2                             # up to a commit, branch or tag of it
+satelle newer .satelle/skills/plan.md                   # the change of one file
+```
+
+The first line names the source, the commit that was compared and the one that your factory names. Then each file has a row:
+
+- `changed`, `added` or `removed` is what the source did with it since the commit that your factory names.
+- `changed here too` says that the file here is no longer what the source had at that commit. Look at both changes before
+  you take it over.
+- A file that is already the same here is left out, and so is what `init --from` does not take, such as `satelle.toml` and
+  `machines.toml`.
+
+The files here are read as they are in the checkout where you give the command, committed or not. Nothing of the source is
+run, and nothing is taken over by itself.
+
+A story takes over a single file:
+
+1. Read the change. A script that you take over will run on your machines.
+2. Raise a story that names the file and says why your factory wants it.
+3. In the worktree of the story, at the top of the repository, apply the change and commit it. The gates of your factory
+   judge it as any other change.
+
+```sh
+satelle newer .satelle/skills/plan.md | git apply
+```
+
+Where the file was changed here too, `git apply` can refuse. Then `git apply --reject` applies the parts that fit and
+leaves the others in a file beside it, or you make the change by hand.
+
+Once everything up to a commit is taken over or declined, a story raises the commit that your factory names to that one,
+which the first line of the list gives in full. What the source had changed up to there is then no longer listed, also
+what you did not take:
+
+```toml
+[from]
+source = "git@git.example.com:team/factory.git"
+folder = "factories/small"
+commit = "0123456789abcdef0123456789abcdef01234567"
+```
+
+A factory that was not started from another one takes up a source later with the same table, in `.satelle/satelle.toml`
+and by a story. Leave `folder` out when `.satelle` is at the top of the source. The commit decides what you see:
+
+- With an older commit the list has all that the source changed since then and that is not the same here.
+- With the newest commit it has only what comes later. Where the two differed at that commit already is not listed.
+
+[The files of a factory](SUBSTRATE.md) has the three keys.
 
 ### When only a story applies the substrate
 
@@ -1078,9 +1131,20 @@ container](#a-worker-in-a-container). The running setting and `machines.toml` go
 See [How many items a machine takes](SUBSTRATE.md#how-many-items-a-machine-takes).
 
 `machine_type` says by which limits the load is judged. A `balanced` machine, which each one is of which nothing else is
-said, takes one story less after 1 minute above 85% use of the processors, below 10% free memory, above a CPU pressure
+said, takes one story less after 1 minute above 85% use of the processors, above a CPU pressure
 of 30 or above an io pressure of 10. One of type `server` only processes stories: the use of its processors is no
 limit, and its CPU pressure may be up to 60. Both take one more after 1 minute within all their limits.
+
+Memory holds a machine back at once and altogether. Below 10% free memory, or above a memory pressure of 10, and 20 for
+`server`, it is short of memory and begins no step and no gate, also when it works on nothing. What runs there goes on to
+its end, other machines take the work that waits, and the machine still does what only the prime may do and the tasks that
+a schedule with `on = "machine"` makes for it, also when it is full. It takes work again by itself once its memory has been
+within the limits for 1 minute. The orchestrator gets the limit [`short of memory`](#what-holds-the-factory-back) in the
+list Actions, and `satelle status` gives the shortage at the machine and at each item that waits for it. See
+[When a machine is short of memory](SUBSTRATE.md#when-a-machine-is-short-of-memory).
+When you change to the first release that does this, update the prime first: an earlier prime does not read that a machine
+is short of memory, and may go on handing it work, which the machine gives back.
+
 A machine is idle when the use of its processors and each pressure are at most half of their limits, and its free memory
 is within its limit. When all its places are taken, it then takes one more at its next measurement before which no item
 began for 15 seconds, and does not wait that minute.
@@ -2620,6 +2684,11 @@ Some are for the whole factory or for a place in it:
 - `short of room`: an item that is ready has had no machine with a free place for longer than `machine.room_after`, or a
   machine has taken nothing at all for its load for that long while items wait. Nothing has to be done. Another machine
   would let more run at once. A machine that takes fewer items than its most is no limit.
+- `short of memory`: the machine that it names is short of memory and begins no new step and no new gate. The reason has the
+  measure, its value and its limit. It is for the orchestrator, comes within a minute, and needs neither
+  `machine.room_after` nor work that waits. It ends by itself when the machine takes work again. When it stays or comes
+  again and again, see what runs there, and lower `max_stories` of that machine. See
+  [When a machine is short of memory](SUBSTRATE.md#when-a-machine-is-short-of-memory).
 - `full`: stories wait to get in at a step that is full.
 - `pool`: a machine that takes the place of another in [the pool](SUBSTRATE.md#a-pool-of-machines) has not joined and passed
   its machine check within `pool.idle`. No further machine of the pool is replaced until it has.
@@ -3609,7 +3678,8 @@ With `session.gone_after` in `satelle.toml`, Satelle keeps when an orchestrator 
 gone_after = "15m"
 ```
 
-- A session is heard by each `satelle` command that it runs, from the start of the command to its end. So a session that
+- A session is heard by each `satelle` command that it runs, but for `satelle newer`, which writes nothing, from the start
+  of the command to its end. So a session that
   waits with `satelle query --wait` is there for as long as it waits, and for `session.gone_after` after its last
   command. A command that it left running, such as `satelle query --follow`, counts until it ends.
 - `satelle serve`, `satelle service run` and `satelle worker --start` count only when they are started, because they go on
