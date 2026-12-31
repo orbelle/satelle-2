@@ -404,6 +404,7 @@ func TestBackFromASlowViewLeadsToThePageBefore(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			w := filled(t)
+			w.makes()
 			m := w.mute(1200, switches...)
 			m.Look(1200, 300, "light", "reduce")
 			m.goes(known)
@@ -444,8 +445,8 @@ func TestBackFromASlowViewLeadsToThePageBefore(t *testing.T) {
 			m.Click(entry(known))
 			for _, press := range []struct{ way, path string }{{"", known}, {"back", last}, {"back", story}, {"back", listed}, {"forward", story}, {"forward", last}, {"forward", known}} {
 				if press.way != "" {
-					m.Run("void setTimeout(() => history."+press.way+"())", nil)
-					m.Run("void tick(0)", nil)
+					m.Run("void fetch('/arrived').then(() => history."+press.way+"())", nil)
+					m.came <- struct{}{}
 				}
 				m.Wait("location.pathname === " + quoted(press.path) + " && document.querySelector('#main h1') && document.querySelector('.taken').textContent === ''")
 				if at := m.standing(); at.Bones || at.Over != "" || press.path == story && press.way == "back" && (at.Typed != words || at.Top == 0) {
