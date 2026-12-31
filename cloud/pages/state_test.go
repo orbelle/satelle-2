@@ -553,7 +553,7 @@ func (e *ending) ends() {
 
 func rowsOfFactories(t *testing.T, conn *pgx.Conn, h *held) map[string]string {
 	t.Helper()
-	found, err := conn.Query(t.Context(), "SELECT table_name::text FROM information_schema.columns WHERE table_schema = 'cloud' AND column_name = 'factory' AND data_type = 'bigint'")
+	found, err := conn.Query(t.Context(), "SELECT c.relname::text FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid WHERE c.relnamespace = 'cloud'::regnamespace AND c.relkind = 'r' AND c.relpersistence = 'p' AND a.attname = 'factory' AND a.atttypid = 'bigint'::regtype")
 	if err != nil {
 		t.Fatal(err)
 	}
