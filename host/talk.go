@@ -14,12 +14,13 @@ import (
 	"github.com/pelletier/go-toml/v2"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
 const (
-	here       = "this machine"
+	here       = query.Here
 	draftsHere = "drafts"
 )
 

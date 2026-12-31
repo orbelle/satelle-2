@@ -107,6 +107,7 @@ type Action struct {
 	Unlike      string     `json:",omitempty"`
 	Lacks       string     `json:",omitempty"`
 	Unstuck     bool       `json:",omitempty"`
+	Second      *Spoiled   `json:",omitempty"`
 	Last        *LastYes   `json:"-"`
 	seq         uint64
 	crowded     string
@@ -727,6 +728,7 @@ func (v view) ask(name string, part int, g Gate) Action {
 		a.Command = g.Command
 	}
 	a.Attempt = v.it.Tries[key(name, part)] + 1
+	a.Second = v.it.spoiledAt(key(name, part))
 	if g.Criteria {
 		a.Criteria = v.set.Criteria.names(v.it.Text)
 	}

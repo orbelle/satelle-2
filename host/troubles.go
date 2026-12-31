@@ -68,7 +68,7 @@ func (f *Factory) withThis(ctx context.Context, hosts []cloud.Host) ([]cloud.Hos
 	return hosts, err
 }
 
-func (f *Factory) nowhere(open []engine.Trouble, due []engine.Action, words []wordsWait) map[string]query.Nowhere {
+func (f *Factory) nowhere(open []engine.Trouble, due []engine.Action, words []query.WordsWait) map[string]query.Nowhere {
 	all := map[string]query.Nowhere{}
 	add := func(item, why string, missing ...string) {
 		n := all[item]
@@ -82,7 +82,7 @@ func (f *Factory) nowhere(open []engine.Trouble, due []engine.Action, words []wo
 		if a.Item == "" || !a.Works() && a.Kind != engine.KindCheck {
 			continue
 		}
-		if words[i].missing(open, a.Item, add) {
+		if wordsMissing(words[i], open, a.Item, add) {
 			continue
 		}
 		if t, ok := f.tried.Load(pieceOf(a)); ok && t.(tried).of == nowOf(a) {

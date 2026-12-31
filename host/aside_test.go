@@ -287,16 +287,10 @@ func TestAResultThatWasSetAsideSaysThatItsPlaceWentToAnotherFactory(t *testing.T
 	must(t, err)
 	found, _, err := outcomes(all[:common], all[common:], "host 1")
 	must(t, err)
-	text, err := json.Marshal(found)
-	must(t, err)
-	var sent []outcome
-	must(t, json.Unmarshal(text, &sent))
-	if len(sent) != 1 || sent[0].Result == nil {
-		t.Fatalf("the results are offered as %s", text)
+	if len(found) != 1 || found[0].Result == nil {
+		t.Fatalf("the results are offered as %+v", found)
 	}
-	last, err := next.store.last()
-	must(t, err)
-	next.pending.read, next.pending.last, next.pending.list = true, last, []*pended{{outcome: sent[0]}}
+	must(t, next.Book.Note(OpAside, "", setAside{Host: "host 1", File: "aside", Results: found}, satelle))
 	due, err := next.Book.Due()
 	must(t, err)
 	if got, _, _ := next.had(t.Context(), due[0]); got == nil || !got.Left {

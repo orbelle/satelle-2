@@ -16,39 +16,22 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
 const (
-	OpNotTaken = "host.not-taken"
-	OpSeen     = "host.seen"
+	OpNotTaken = query.OpNotTaken
+	OpSeen     = query.OpSeen
 	offerSize  = 256 << 10
 )
 
-type outcome struct {
-	Item   string
-	Step   string
-	Gate   string `json:",omitempty"`
-	Event  string
-	Act    string         `json:",omitempty"`
-	Asks   bool           `json:",omitempty"`
-	For    uint64         `json:",omitempty"`
-	Start  *engine.Action `json:",omitempty"`
-	Result *engine.Result `json:",omitempty"`
-	Why    string         `json:",omitempty"`
-	Left   bool           `json:",omitempty"`
-}
-
-func (o outcome) what() string {
-	switch {
-	case o.Act != "":
-		return o.Act
-	case o.Gate != "":
-		return "the result of " + engine.WorkOf(o.Gate)
-	}
-	return "the result of the step"
-}
+type (
+	outcome  = query.Outcome
+	setAside = query.SetAside
+	notTaken = query.NotTaken
+)
 
 type ofAside struct {
 	File    string
@@ -349,86 +332,39 @@ type pended struct {
 	fault    string
 }
 
-type notTaken struct {
-	Item   string `json:",omitempty"`
-	Step   string `json:",omitempty"`
-	Gate   string `json:",omitempty"`
-	Host   string
-	Event  string
-	Reason string
-}
-
-type sawIt struct{ Event uint64 }
-
 type missed struct {
-	notTaken
+	query.NotTaken
 	at uint64
 }
 
 type pendings struct {
-	mu     sync.Mutex
-	read   bool
-	last   uint64
-	list   []*pended
-	missed []missed
-	gone   map[string]bool
-	files  map[string]bool
+	mu    sync.Mutex
+	read  bool
+	last  uint64
+	list  []*pended
+	sides query.Asides
 }
 
 func (p *pendings) forget() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.read, p.last, p.list, p.missed, p.gone, p.files = false, 0, nil, nil, nil, nil
-}
-
-func (p *pendings) leaves(event string) {
-	p.gone[event] = true
-	p.list = slices.DeleteFunc(p.list, func(o *pended) bool { return o.Event == event })
+	p.read, p.last, p.list, p.sides = false, 0, nil, query.Asides{}
 }
 
 func (p *pendings) follow(events []ledger.Event) error {
-	if p.gone == nil {
-		p.gone, p.files = map[string]bool{}, map[string]bool{}
-	}
 	for _, e := range events {
 		p.last = e.Sequence
-		does := e.Operation
-		if engine.EndsWork(e) {
-			does = engine.OpFinished
+		if err := p.sides.Follow(e); err != nil {
+			return err
 		}
-		switch does {
-		case OpAside:
-			var said setAside
-			if err := json.Unmarshal([]byte(e.Evidence), &said); err != nil {
-				return err
-			}
-			p.files[said.File] = true
-			for _, o := range said.Results {
-				if !p.gone[o.Event] && !slices.ContainsFunc(p.list, func(had *pended) bool { return had.Event == o.Event }) {
-					p.list = append(p.list, &pended{outcome: o, host: said.Host})
-				}
-			}
-		case engine.OpFinished:
-			var r engine.Report
-			if err := json.Unmarshal([]byte(e.Evidence), &r); err != nil {
-				return err
-			}
-			if r.From != "" {
-				p.leaves(r.From)
-			}
-		case OpNotTaken:
-			var said notTaken
-			if err := json.Unmarshal([]byte(e.Evidence), &said); err != nil {
-				return err
-			}
-			p.leaves(said.Event)
-			p.missed = append(p.missed, missed{said, e.Sequence})
-		case OpSeen:
-			var said sawIt
-			if err := json.Unmarshal([]byte(e.Evidence), &said); err != nil {
-				return err
-			}
-			p.missed = slices.DeleteFunc(p.missed, func(m missed) bool { return m.at == said.Event })
+	}
+	was := p.list
+	p.list = nil
+	for _, o := range p.sides.List {
+		if i := slices.IndexFunc(was, func(had *pended) bool { return had.Event == o.Event }); i >= 0 {
+			p.list = append(p.list, was[i])
+		} else {
+			p.list = append(p.list, &pended{outcome: o.Outcome, host: o.Host})
 		}
 	}
 	return nil
@@ -459,11 +395,19 @@ func (f *Factory) pended() ([]*pended, error) {
 	return slices.Clone(p.list), err
 }
 
-func (f *Factory) missed() ([]missed, error) {
+func (f *Factory) setAsides() (query.Asides, error) {
 	_, err := f.pended()
 	f.pending.mu.Lock()
 	defer f.pending.mu.Unlock()
-	return slices.Clone(f.pending.missed), err
+	return query.Asides{List: slices.Clone(f.pending.sides.List), Missed: slices.Clone(f.pending.sides.Missed)}, err
+}
+
+func (f *Factory) missed() (list []missed, err error) {
+	sides, err := f.setAsides()
+	for _, m := range sides.Missed {
+		list = append(list, missed{m.NotTaken, m.At})
+	}
+	return list, err
 }
 
 func (f *Factory) turn(a engine.Action) (turn uint64) {
@@ -654,8 +598,8 @@ func (f *Factory) settleAsides() error {
 		if !there[about] {
 			about = ""
 		}
-		reason := fmt.Sprintf("%s was set aside on %s and is not taken: %s", p.what(), cloud.Short(p.host, f.role.known()), why[p.Event])
-		if err := f.Book.Note(OpNotTaken, about, notTaken{p.Item, p.Step, p.Gate, p.host, p.Event, reason}, satelle); err != nil {
+		reason := fmt.Sprintf("%s was set aside on %s and is not taken: %s", p.What(), cloud.Short(p.host, f.role.known()), why[p.Event])
+		if err := f.Book.Note(OpNotTaken, about, notTaken{Item: p.Item, Step: p.Step, Gate: p.Gate, Host: p.host, Event: p.Event, Reason: reason}, satelle); err != nil {
 			return err
 		}
 	}
@@ -670,5 +614,5 @@ func (f *Factory) Saw(event uint64, by engine.Actor) error {
 	if !slices.ContainsFunc(list, func(m missed) bool { return m.at == event }) {
 		return f.Book.SawPast(event, by)
 	}
-	return f.Book.Act(engine.RightChange, OpSeen, "", sawIt{event}, by)
+	return f.Book.Act(engine.RightChange, OpSeen, "", query.SawIt{Event: event}, by)
 }
