@@ -1,6 +1,9 @@
 package host
 
-import "syscall"
+import (
+	"errors"
+	"syscall"
+)
 
 var keepsApart func() error
 
@@ -13,3 +16,5 @@ func Become(program string, args, environment []string) error {
 }
 
 func Apart() error { return nil }
+
+func confined(all, own string, do func() error) error { return errors.New("only Linux can do it") }
