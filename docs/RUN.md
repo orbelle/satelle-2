@@ -3108,6 +3108,32 @@ satelle worker nut --tools    # also installs there what is missing of tools.tom
   The command is printed: `sudo loginctl enable-linger NAME`.
 - `satelle worker --here` is the half that ssh runs there, and not for you.
 
+## Install the hooks of Satelle
+
+A hook is a command that an agent program runs by itself at a set moment of a session. Run this in the checkout of the
+factory, so that the sessions that people open there use Satelle:
+
+```sh
+satelle install hooks
+```
+
+- It brings the hook that [tells a session what waits](#tell-a-session-what-waits) and the one that
+  [keeps it from what another repository owns](#keep-a-session-from-what-another-repository-owns), for each agent program
+  that Satelle has hooks for. Today that is Claude Code, with `.claude/settings.json`.
+- Commit each file that it names. A clone and another machine then have the hooks too. Nothing in them is of the machine
+  on which you ran it.
+- Run it again after an update of Satelle. A hook in an earlier form is replaced, and so is one that calls a command which
+  this program does not have. What others wrote in the file stays. When all is there, no file is changed.
+- When git ignores such a file and does not track it, the command prints the ignore file, the number of the line and its
+  text, also when that is your own ignore file outside of the repository. Take the line out, or add the file with
+  `git add --force`.
+- A file that cannot be read as settings, or that is a link to a place outside of the checkout, is left as it is. The
+  command goes on with the other programs, names that file with the reason, and ends with an error.
+
+A hook is a help and no wall. Whoever has the files can take it out, and a session that is opened elsewhere does not have
+it. A rule that has to hold is held by a gate of the workflow: see
+[The workflow files](SUBSTRATE.md#the-workflow-files).
+
 ## Tell a session what waits
 
 An agent session that a person opens in the factory knows nothing of Satelle by itself, and may ask its questions only
@@ -3128,7 +3154,8 @@ them.
 
 It prints nothing in a folder that is no factory, and nothing to an agent, a script or a gate that Satelle started.
 
-Run this once in the checkout of the factory, so that each session of Claude Code gets the brief:
+[`satelle install hooks`](#install-the-hooks-of-satelle) brings the hook for this with all others. For this one alone, run
+this once in the checkout of the factory, so that each session of Claude Code gets the brief:
 
 ```sh
 satelle claude install brief
@@ -3160,14 +3187,15 @@ reads at the start, such as `AGENTS.md`, that it runs `satelle brief` first, and
 
 `owns.toml` says which repository owns which command: see [owns.toml](SUBSTRATE.md#ownstoml). The agents of steps that
 run on `claude` are asked before each command with nothing installed. For the sessions of Claude Code that a person
-opens, run this once in the checkout of the factory:
+opens, [`satelle install hooks`](#install-the-hooks-of-satelle) brings the hook with all others. For this one alone, run
+this once in the checkout of the factory:
 
 ```sh
 satelle claude install owns
 ```
 
-- It writes a hook for `PreToolUse` into `.claude/settings.json` of that checkout. Every other hook and setting stays, and
-  run again it changes nothing. Commit the file.
+- It writes a hook for `PreToolUse` into `.claude/settings.json` of that checkout. An earlier form of this hook is
+  replaced. Every other hook and setting stays, and run again it changes nothing. Commit the file.
 - Whoever opens the factory needs `satelle` on the `PATH`.
 - An owned command does not run in such a session. The agent reads which command it was, which repositories own it, and that
   the change is raised there with `satelle request`. A command that the file lists as reading runs, and so does one that it
@@ -3176,7 +3204,7 @@ satelle claude install owns
 - When Satelle cannot judge a command, such as when the applied file cannot be read, the command runs and the session shows
   why. So a fault of Satelle does not keep a session from mending it.
 
-It stops a slip and is no lock:
+It stops a slip and is no lock, as [every hook](#install-the-hooks-of-satelle):
 
 - A command inside a script is not seen. Nor is one that another program starts, such as `env`, `timeout` or `xargs`.
 - A session that is opened in a checkout without the hook is not asked.

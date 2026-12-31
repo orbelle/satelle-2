@@ -184,3 +184,146 @@ func TestABriefIsLackingOnlyForAProgramThatIsUsedOrFound(t *testing.T) {
 		})
 	}
 }
+
+func theirs(t *testing.T, all []Installed, err error, program string) Installed {
+	t.Helper()
+	must(t, err)
+	at := slices.IndexFunc(all, func(i Installed) bool { return i.Program == program })
+	if at < 0 {
+		t.Fatalf("nothing is said of %s: %+v", program, all)
+	}
+	return all[at]
+}
+
+func TestAnEarlierFormOfEachHookIsReplacedAndWhatOthersWroteStays(t *testing.T) {
+	t.Parallel()
+	const (
+		lint    = `{"type":"command","command":"./lint.sh","timeout":7.50}`
+		among   = `{"type":"command","command":"satelle may-change || ./tell.sh"}`
+		greets  = `{"type":"command","command":"./greet.sh && satelle brief"}`
+		prompts = `{"type":"prompt","prompt":"satelle may-change || exit 1"}`
+		local   = `{"hooks":{"PreToolUse":[{"hooks":[` + ownsHook + `]}]}}`
+	)
+	dir, _ := checkout(t, opening+`{
+		"SessionStart": [{"hooks":[`+oldHook("hook-v2", "SessionStart")+`,`+greets+`]}, {"matcher":"startup","hooks":[{"type":"command","command":"satelle brief"}]}, {"hooks":[{"type":"command","command":"/opt/bin/satelle brief","timeout":30}]}],
+		"PreToolUse": [{"matcher":"Bash","hooks":[`+ownsHook+`,`+lint+`]}, {"matcher":"Bash|Monitor","hooks":[{"type":"command","command":"satelle may-change"},`+among+`]}, {"hooks":[{"type":"command","command":"/opt/bin/satelle may-change || exit 1","timeout":5},`+prompts+`]}]
+	}`+closing)
+	write(t, filepath.Join(dir, ".claude/settings.local.json"), local)
+	git(t, dir, "init", "--quiet")
+	all, err := InstallHooks(t.Context(), dir, hasStatus)
+	did := theirs(t, all, err, "claude")
+	must(t, did.Err)
+	brief, owns := Hook{"SessionStart", "satelle brief"}, Hook{"PreToolUse", "satelle may-change"}
+	if want := []Hook{{"SessionStart", "satelle hook-v2 claude SessionStart"}, brief, brief, owns, owns, owns}; !did.Changed || !slices.Equal(did.Taken, want) {
+		t.Errorf("it took away %+v", did.Taken)
+	}
+	made := read(t, dir, claudeFile)
+	inside, starts := strings.CutPrefix(made, opening)
+	inside, ends := strings.CutSuffix(inside, closing)
+	want := `{"SessionStart":[{"hooks":[` + greets + `]},{"hooks":[` + briefHook + `]}],` +
+		`"PreToolUse":[{"matcher":"Bash","hooks":[` + lint + `]},{"matcher":"Bash|Monitor","hooks":[` + among + `]},{"hooks":[` + prompts + `]},{"matcher":"Bash|Monitor","hooks":[` + ownsHook + `]}]}`
+	if !starts || !ends || !sameJSON([]byte(inside), []byte(want)) || !strings.Contains(inside, "7.50") {
+		t.Errorf("the settings are now\n%s", made)
+	}
+	if now := read(t, dir, ".claude/settings.local.json"); now != local {
+		t.Errorf("the settings of this machine became\n%s", now)
+	}
+}
+
+func TestEveryHookOfEveryProgramIsInstalledAndAFileThatCannotBeReadStopsNoOther(t *testing.T) {
+	const third = `{"type":"command","command":"satelle status","timeout":9}`
+	made := func(file string, more ...hook) adapter {
+		return adapter{hooks: &hooks{file: file, each: slices.Concat(claude.hooks.each, more), change: claudeHooks}}
+	}
+	for name, use := range map[string]adapter{
+		"aaa-broken": made(".broken/settings.json"),
+		"zzz-later":  made(".later/settings.json", hook{name: "third", event: "Stop", handler: third, calls: []string{"status"}}),
+	} {
+		adapters[name] = use
+		t.Cleanup(func() { delete(adapters, name) })
+	}
+	dir, _ := checkout(t, "{}")
+	git(t, dir, "init", "--quiet")
+	broken := filepath.Join(dir, ".broken/settings.json")
+	write(t, broken, "{half")
+	all, err := InstallHooks(t.Context(), dir, hasStatus)
+	bad := theirs(t, all, err, "aaa-broken")
+	holds(t, bad.Err, broken)
+	holds(t, bad.Err, "left as it is")
+	if bad.Changed || read(t, dir, ".broken/settings.json") != "{half" {
+		t.Errorf("the file that cannot be read became %q", read(t, dir, ".broken/settings.json"))
+	}
+	both := `"SessionStart":[{"hooks":[` + briefHook + `]}],"PreToolUse":[{"matcher":"Bash|Monitor","hooks":[` + ownsHook + `]}]`
+	for program, want := range map[string]struct {
+		file, hooks string
+		names       []string
+	}{
+		"claude":    {claudeFile, both, []string{"brief", "owns"}},
+		"zzz-later": {".later/settings.json", both + `,"Stop":[{"hooks":[` + third + `]}]`, []string{"brief", "owns", "third"}},
+	} {
+		did := theirs(t, all, err, program)
+		must(t, did.Err)
+		if !did.Changed || !slices.Equal(did.Hooks, want.names) || did.Path != filepath.Join(dir, want.file) {
+			t.Errorf("of %s it says %+v", program, did)
+		}
+		if now := read(t, dir, want.file); !sameJSON([]byte(now), []byte(`{"hooks":{`+want.hooks+`}}`)) {
+			t.Errorf("the hooks of %s are\n%s", program, now)
+		}
+	}
+}
+
+func TestTheLineByWhichGitIgnoresTheHooksIsNamed(t *testing.T) {
+	for _, c := range []struct {
+		name, below, file, text string
+		line, says              string
+		tracked                 bool
+	}{
+		{name: "the ignore file of the repository", file: ".gitignore", text: "/bin/\n\n.claude/\n", line: "3", says: ".claude/"},
+		{name: "one in the folder", file: ".claude/.gitignore", text: "*.json\n", line: "1", says: "*.json"},
+		{name: "one of this clone", file: ".git/info/exclude", text: "# mine\n/.claude\n", line: "2", says: "/.claude"},
+		{name: "one of the person", file: "OUTSIDE", text: "*.log\n**/.claude/settings.json\n", line: "2", says: "**/.claude/settings.json"},
+		{name: "a factory in a folder of the repository", below: "tools/[factory]", file: ".gitignore", text: ".claude/\n", line: "1", says: ".claude/"},
+		{name: "a later line that has no effect", file: ".gitignore", text: ".claude/\n!.claude/settings.json\n", line: "1", says: ".claude/"},
+		{name: "a later line that lets it in", file: ".gitignore", text: ".claude/*\n!.claude/settings.json\n"},
+		{name: "a file that git tracks", file: ".gitignore", text: ".claude/\n", tracked: true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			home := atHome(t)
+			t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "config"))
+			outside, config := filepath.Join(home, "ignored"), filepath.Join(home, ".gitconfig")
+			t.Setenv("GIT_CONFIG_GLOBAL", config)
+			write(t, config, "[user]\n\tname = Tester\n\temail = tester@example.com\n[core]\n\texcludesFile = "+outside+"\n")
+			top, err := filepath.EvalSymlinks(t.TempDir())
+			must(t, err)
+			git(t, top, "init", "--quiet")
+			dir := filepath.Join(top, c.below)
+			write(t, filepath.Join(dir, folder, configFile), "")
+			if c.tracked {
+				write(t, filepath.Join(dir, claudeFile), "{}")
+				git(t, top, "add", "--all")
+			}
+			file := filepath.Join(top, c.file)
+			if c.file == "OUTSIDE" {
+				file = outside
+			}
+			write(t, file, c.text)
+			for _, changes := range []bool{true, false} {
+				all, err := InstallHooks(t.Context(), dir, hasStatus)
+				did := theirs(t, all, err, "claude")
+				must(t, did.Err)
+				if did.Changed != changes {
+					t.Fatalf("that it changed the file is %v", did.Changed)
+				}
+				if c.line == "" {
+					if did.Ignored != nil {
+						t.Errorf("it names %+v", *did.Ignored)
+					}
+					continue
+				}
+				if want := (Ignoring{file, c.line, c.says}); did.Ignored == nil || *did.Ignored != want {
+					t.Errorf("it names %+v, and not %+v", did.Ignored, want)
+				}
+			}
+		})
+	}
+}

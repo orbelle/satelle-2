@@ -119,10 +119,11 @@ const (
 	beforeCommand = "PreToolUse"
 	afterActs     = "PostToolBatch"
 	runsCommands  = "Bash|Monitor"
+	orGoesOn      = " || exit 1"
 )
 
 func claudeCalls(line string) string {
-	command, _ := json.Marshal(line + " || exit 1")
+	command, _ := json.Marshal(line + orGoesOn)
 	return `{"type":"command","command":` + string(command) + `,"timeout":30}`
 }
 
@@ -152,6 +153,14 @@ func claudeCall(command string) (words []string, ours bool) {
 		}
 	}
 	return callOf(command)
+}
+
+func (h hook) isCalledBy(command string) bool {
+	if strings.Contains(h.handler, orGoesOn) {
+		command = strings.TrimSuffix(command, orGoesOn)
+	}
+	words, ours := callOf(command)
+	return ours && len(h.calls) != 0 && slices.Equal(words, h.calls)
 }
 
 func claudeHooks(value []byte, wanted hook, known func([]string) bool) ([]byte, []Hook, error) {
@@ -187,8 +196,8 @@ func claudeHooks(value []byte, wanted hook, known func([]string) bool) ([]byte, 
 				ours = ours && does.Type == "command"
 				replaced := ours && !known(words)
 				is := fits && sameJSON(handler, []byte(wanted.handler))
-				if ours && event.name == wanted.event && len(wanted.calls) != 0 && slices.Equal(words, wanted.calls) {
-					replaced = there || !is
+				if does.Type == "command" && event.name == wanted.event && wanted.isCalledBy(does.Command) {
+					words, replaced = wanted.calls, there || !is
 				}
 				there = there || is && !replaced
 				if replaced {
@@ -285,10 +294,12 @@ var claude = adapter{
 		write:   claudeAllow,
 	},
 	hooks: &hooks{
-		file:   ".claude/settings.json",
-		dir:    "CLAUDE_PROJECT_DIR",
-		brief:  hook{event: "SessionStart", handler: briefHook, calls: []string{"brief"}},
-		owns:   hook{event: beforeCommand, matcher: runsCommands, handler: claudeCalls("satelle " + ChangesCommand)},
+		file: ".claude/settings.json",
+		dir:  "CLAUDE_PROJECT_DIR",
+		each: []hook{
+			{name: briefName, event: "SessionStart", handler: briefHook, calls: []string{"brief"}},
+			{name: ownsName, event: beforeCommand, matcher: runsCommands, handler: claudeCalls("satelle " + ChangesCommand), calls: []string{ChangesCommand}},
+		},
 		change: claudeHooks,
 	},
 	atWork: &atWork{most: 10000, ends: claudeEnds, gives: claudeGives},

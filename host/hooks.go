@@ -2,6 +2,7 @@ package host
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,14 +17,14 @@ import (
 )
 
 type hooks struct {
-	file, dir   string
-	brief, owns hook
-	change      func(value []byte, wanted hook, known func(words []string) bool) (made []byte, taken []Hook, err error)
+	file, dir string
+	each      []hook
+	change    func(value []byte, wanted hook, known func(words []string) bool) (made []byte, taken []Hook, err error)
 }
 
 type hook struct {
-	event, matcher, handler string
-	calls                   []string
+	name, event, matcher, handler string
+	calls                         []string
 }
 
 type Hook struct {
@@ -36,6 +37,19 @@ type Briefing struct {
 	Taken   []Hook
 	Changed bool
 }
+
+type Installed struct {
+	Briefing
+	Program string
+	Hooks   []string
+	Ignored *Ignoring
+	Err     error
+}
+
+const (
+	briefName = "brief"
+	ownsName  = "owns"
+)
 
 const (
 	inProgram = `\$\w+|\$\{\w+\}`
@@ -114,48 +128,103 @@ func (h *hooks) rewritten(path string, data []byte, wanted hook, known func([]st
 }
 
 func InstallBrief(dir, program string, known func(words []string) bool) (Briefing, error) {
-	return installHook(dir, program, func(h *hooks) hook { return h.brief }, known)
+	return installHook(dir, program, briefName, known)
 }
 
 func InstallOwns(dir, program string) (Briefing, error) {
-	return installHook(dir, program, func(h *hooks) hook { return h.owns }, anyCall)
+	return installHook(dir, program, ownsName, anyCall)
 }
 
 func anyCall([]string) bool { return true }
 
-func installHook(dir, program string, wanted func(*hooks) hook, known func(words []string) bool) (b Briefing, err error) {
+func installHook(dir, program, name string, known func(words []string) bool) (b Briefing, err error) {
 	h := adapters[program].hooks
 	if h == nil {
 		return b, fmt.Errorf("%s has no hooks that Satelle knows", program)
 	}
-	root, err := checkoutOf(dir)
+	wanted, has := h.named(name)
+	if !has {
+		return b, fmt.Errorf("%s has no hook %s that Satelle knows", program, name)
+	}
+	root, err := toChange(dir)
 	if err != nil {
 		return b, err
 	}
+	return h.install(root, []hook{wanted}, known)
+}
+
+func InstallHooks(ctx context.Context, dir string, known func(words []string) bool) (all []Installed, err error) {
+	root, err := toChange(dir)
+	if err != nil {
+		return nil, err
+	}
+	for _, program := range Briefed() {
+		h, made := adapters[program].hooks, Installed{Program: program}
+		for _, one := range h.each {
+			made.Hooks = append(made.Hooks, one.name)
+		}
+		if made.Briefing, err = h.install(root, h.each, known); err != nil {
+			made.Err = fmt.Errorf("the hooks of %s are not installed in %s: %w", program, made.Path, err)
+		} else if made.Ignored, err = ignoredBy(ctx, made.Path); err != nil {
+			made.Err = fmt.Errorf("it is not known whether git ignores %s: %w", made.Path, err)
+		}
+		all = append(all, made)
+	}
+	return all, nil
+}
+
+func toChange(dir string) (root string, err error) {
+	if root, err = checkoutOf(dir); err != nil {
+		return "", err
+	}
 	if dir, err = filepath.EvalSymlinks(dir); err != nil {
-		return b, err
+		return "", err
 	}
 	if within, err := filepath.Rel(filepath.Join(root, folder, "runtime"), dir); err == nil && filepath.IsLocal(within) {
-		return b, fmt.Errorf("%s is a work folder of the factory %s and not its checkout: run this in the checkout that is to be changed", dir, root)
+		return "", fmt.Errorf("%s is a work folder of the factory %s and not its checkout: run this in the checkout that is to be changed", dir, root)
 	}
-	var data []byte
-	if b.Path, data, err = h.read(root); err != nil {
+	return root, nil
+}
+
+func (h *hooks) named(name string) (hook, bool) {
+	at := slices.IndexFunc(h.each, func(one hook) bool { return one.name == name })
+	if at < 0 {
+		return hook{}, false
+	}
+	return h.each[at], true
+}
+
+func (h *hooks) install(root string, wanted []hook, known func(words []string) bool) (b Briefing, err error) {
+	path, data, err := h.read(root)
+	b.Path = path
+	if err != nil {
 		return b, err
 	}
-	made, taken, err := h.rewritten(b.Path, data, wanted(h), known)
-	if err != nil || made == string(data) {
+	made, all := string(data), []Hook(nil)
+	for _, one := range wanted {
+		var taken []Hook
+		if made, taken, err = h.rewritten(path, []byte(made), one, known); err != nil {
+			return b, err
+		}
+		all = append(all, taken...)
+	}
+	if made == string(data) {
+		return b, nil
+	}
+	if err := replaceKept(path, made); err != nil {
 		return b, err
 	}
-	b.Taken, b.Changed = taken, true
-	return b, replaceKept(b.Path, made)
+	b.Taken, b.Changed = all, true
+	return b, nil
 }
 
 func (h *hooks) lacksBrief(dir string) (path string, lacks bool) {
 	path, data, err := h.read(dir)
-	if err != nil {
+	brief, has := h.named(briefName)
+	if err != nil || !has {
 		return path, false
 	}
-	made, taken, err := h.rewritten(path, data, h.brief, anyCall)
+	made, taken, err := h.rewritten(path, data, brief, anyCall)
 	return path, err == nil && made != string(data) && len(taken) == 0
 }
 
