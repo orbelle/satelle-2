@@ -2,6 +2,7 @@ package host
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -29,6 +30,8 @@ const agyTold = `- how to list a folder: %[1]s list FOLDER
 - which commands run: only these two%[2]s, each written as it is here, alone and on one line, with nothing joined to it; put a FOLDER with a space in its name in single quotes
 `
 
+const agyRuns = "- how to run %s: outside the terminal sandbox, which hides what they need. Where run_command takes BypassSandbox, set it to true for them. Write each alone on one line, with nothing joined to it\n"
+
 const agyPasses = 191985
 
 const agyCut = `The end of this prompt is cut off, because the prompt is longer than what reaches you. The whole prompt is in the file %s: read there what is missing here.
@@ -42,6 +45,9 @@ func agyFolders(s session) []string {
 	}
 	if s.attached != "" {
 		folders = append(folders, s.attached)
+	}
+	if s.applied != "" {
+		folders = append(folders, s.applied)
 	}
 	return folders
 }
@@ -109,7 +115,29 @@ func agyCommands(expressions ...string) (rules []string) {
 var agyVerbs = map[string]string{"read_file": reading, "view_file": reading, "write_file": editing, "edit_file": editing, "write_to_file": editing,
 	"replace_file_content": editing, "multi_replace_file_content": editing, "run_command": running}
 
+func agySaid(line []byte) string {
+	var m struct {
+		Event          string
+		ConversationID string `json:"conversation_id"`
+		Result         struct {
+			ConversationID string `json:"conversation_id"`
+		}
+	}
+	if json.Unmarshal(line, &m) != nil || m.Event != "init" && m.Event != "result" {
+		return ""
+	}
+	return cmp.Or(m.ConversationID, m.Result.ConversationID)
+}
+
+const agyLog = "agy.log"
+
 var agy = adapter{
+	stores: stores{
+		folder: ".gemini/antigravity-cli",
+		files:  []string{"conversations/ID.db", "conversations/ID.db-wal", "conversations/ID.db-shm", "brain/ID", "presence/ID.lock"},
+		said:   agySaid,
+		log:    agyLog,
+	},
 	markers: []string{"GEMINI_CLI", "GEMINI_SESSION_ID"},
 	levels:  []string{"none", "low", "medium", "high", "xhigh", "max"},
 	install: "curl -fsSL https://antigravity.google/cli/install.sh | bash",
@@ -118,6 +146,13 @@ var agy = adapter{
 	records: agyTrust.record,
 	stdin: func(s session) string {
 		told := func(named string) string {
+			if len(s.commands) != 0 {
+				var called []string
+				for _, script := range s.commands {
+					called = append(called, calledAs(script))
+				}
+				return fmt.Sprintf(agyRuns, strings.Join(called, ", "))
+			}
 			finds, also := agyFinds(s), ""
 			if finds == "" {
 				return ""
@@ -181,7 +216,8 @@ var agy = adapter{
 		settings, _ := json.Marshal(set)
 		return slices.Concat([]string{"--input-format", "stream-json", "--output-format", "stream-json", "--json-schema", s.schema()},
 			s.option("--model", s.model), s.option("--effort", s.effort),
-			[]string{"--mode", s.mode("accept-edits", "accept-edits", "auto"), "--settings", string(settings), "--disable-slash-commands", "--no-server"},
+			[]string{"--mode", s.mode("accept-edits", "accept-edits", "auto"), "--settings", string(settings), "--disable-slash-commands", "--no-server",
+				"--log-file", filepath.Join(filepath.Dir(s.file), agyLog)},
 			s.option("--add-dir", s.facts), s.option("--add-dir", s.attached))
 	},
 	out: func(line []byte, a *answer) {

@@ -28,4 +28,17 @@ limit() {
 	printf '{"type":"error","message":"You’ve hit the rate limit for your plan. Upgrade your account or try again later."}\n'
 	exit 1
 }
+leaves() {
+	at=${GROK_HOME:-$HOME/.grok}
+	host=$at/agent-host
+	history=$at/sessions/$(pwd -P | sed 's|/|%2F|g')
+	project=$host/projects/$(pwd -P | sed 's/[^A-Za-z0-9][^A-Za-z0-9]*/-/g; s/^-//')
+	mkdir -p "$history/$id" "$project/agent-tools" "$host/sessions/$id" "$host/session-leases" "$host/session-writers" "$host/last-heads" "$host/daemon-logs" "$at/memtrace"
+	echo x > "$at/memtrace/$(date +%s)-$$.jsonl"
+	echo x | tee "$history/$id/a" "$host/sessions/$id/meta.json" "$host/session-leases/$id.lock" "$host/session-writers/$id.lock" > "$host/last-heads/$id.json"
+	test -z "$item" || echo x > "$project/agent-tools/$$.txt"
+	printf '{"session_id":"%s","prompt":"x"}\n' "$id" >> "$history/prompt_history.jsonl"
+	echo x > "$host/daemon-$$-abc-$$.remote-settings.json"
+	printf 'begun\n[hostStorage] seeded host-native storage for session %s (0 piece(s) copied)\n' "$id" > "$host/daemon-logs/daemon-$$-abc.log"
+}
 . "${0%/*}/agent.sh"

@@ -451,21 +451,21 @@ func (f *Factory) script(ctx context.Context, a engine.Action) (_ *child, done f
 	if err != nil {
 		return nil, nil, false, err
 	}
-	scratch, err := os.MkdirTemp("", "satelle-")
+	scratch, err := f.folder(file)
 	if err != nil {
 		return nil, nil, false, err
 	}
-	commands := engine.Commands{Base: base, Env: s.env, Through: through, Work: f.workDir, Hide: veil,
+	commands := engine.Commands{Base: base, Env: append(s.env, "TMPDIR="+filepath.Join(scratch, ownFiles)), Through: f.limited(through, s.config), Work: f.workDir, Hide: veil,
 		Scripts: func(string) string { return filepath.Dir(scriptIn(s.substrate, a.Command)) }}
 	if a.Raises != nil {
 		if err = os.Mkdir(filepath.Join(scratch, raiseFolder), 0o700); err != nil {
 			ended(file)
-			os.RemoveAll(scratch)
+			f.removes(file, scratch)
 			return nil, nil, false, err
 		}
 		if err = f.writeDrafts(s.item, filepath.Join(scratch, draftsHere)); err != nil {
 			ended(file)
-			os.RemoveAll(scratch)
+			f.removes(file, scratch)
 			return nil, nil, false, err
 		}
 		commands.Env = append(commands.Env, "SATELLE_DRAFTS="+filepath.Join(scratch, draftsHere), "SATELLE_RAISE="+filepath.Join(scratch, raiseFolder), "SATELLE_JOIN="+filepath.Join(scratch, joinFile),
@@ -478,15 +478,19 @@ func (f *Factory) script(ctx context.Context, a engine.Action) (_ *child, done f
 	if err == nil {
 		defer out.Close()
 		if err = ctx.Err(); err == nil {
+			if limit, _ := f.Book.ScriptLimit(a); limit != 0 {
+				c.deadline = time.Now().Add(time.Duration(limit))
+			}
 			err = c.start(cmd)
 		}
 	}
 	if err != nil {
 		ended(file)
-		os.RemoveAll(scratch)
+		f.removes(file, scratch)
 		return nil, nil, false, err
 	}
 	h.works(c)
+	f.scripts.notes(a.Event(), false)
 	return c, done, false, nil
 }
 
@@ -496,6 +500,7 @@ func (f *Factory) command(ctx context.Context, a engine.Action) (engine.Report, 
 	if c != nil {
 		h := handOf(ctx)
 		done, h.done = h.done, nil
+		f.scripts.notes(a.Event(), false)
 	} else {
 		var barred bool
 		var err error
@@ -507,12 +512,20 @@ func (f *Factory) command(ctx context.Context, a engine.Action) (engine.Report, 
 	if err := c.wait(ctx); err != nil {
 		return engine.Report{}, err
 	}
-	defer c.clear()
+	defer f.clear(c)
+	f.scripts.notes(a.Event(), true)
+	if c.late {
+		_, over := f.Book.ScriptLimit(a)
+		return engine.Report{Verdict: engine.Cannot, Reason: over}, nil
+	}
 	code, err := c.outcome()
 	if code == noProgram {
 		f.able.forgetTools()
 	}
 	a.Command = filepath.Base(a.Command)
+	if c.spent != 0 {
+		return engine.Report{Verdict: engine.Cannot, Reason: f.outOfMemory(a.Command, c.spent), Barred: a.Kind == engine.KindCheck}, nil
+	}
 	r := engine.Commands{Hide: veil}.Read(a, c.scratch, code, err)
 	if a.Raises != nil && r.Verdict == engine.Passed {
 		if r.Stories, err = f.writtenStories(c.scratch); err != nil {
@@ -625,6 +638,9 @@ func (f *Factory) session(ctx context.Context, a engine.Action) (_ setting, _ Ag
 		made.tags = applied.MayTag(a)
 	})
 	var called []string
+	if len(a.Commands) != 0 {
+		made.applied = s.substrate
+	}
 	for _, name := range a.Commands {
 		made.commands = append(made.commands, scriptIn(s.substrate, name))
 		called = append(called, calledAs(name))

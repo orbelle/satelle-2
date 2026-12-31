@@ -10,10 +10,18 @@ import (
 	"github.com/orbelle/satelle/v2/cloud"
 )
 
-const ofCopy = " WHERE name = $1 AND copy = $2"
+type saysOfItself struct {
+	cloud.Health
+	cloud.Vitals
+}
+
+const (
+	ofCopy = " WHERE name = $1 AND copy = $2"
+	silent = "heard <= clock_timestamp() - interval '1 minute'"
+)
 
 func (h *Hub) Tell(ctx context.Context, c cloud.Copy) error {
-	health, err := json.Marshal(c.Health)
+	health, err := json.Marshal(saysOfItself{c.Health, c.Vitals})
 	if err != nil {
 		return err
 	}
@@ -39,7 +47,7 @@ func (h *Hub) Tell(ctx context.Context, c cloud.Copy) error {
 }
 
 func (s *Server) Copies(ctx context.Context) ([]cloud.Copy, error) {
-	rows, err := s.pool.Query(ctx, `SELECT copy, heard, heard <= clock_timestamp() - interval '1 minute', health, figures,
+	rows, err := s.pool.Query(ctx, `SELECT copy, heard, `+silent+`, health, figures,
 		ARRAY(SELECT at FROM cloud.copy_lines l WHERE l.name = c.name AND l.copy = c.copy ORDER BY at, n),
 		ARRAY(SELECT n FROM cloud.copy_lines l WHERE l.name = c.name AND l.copy = c.copy ORDER BY at, n),
 		ARRAY(SELECT text FROM cloud.copy_lines l WHERE l.name = c.name AND l.copy = c.copy ORDER BY at, n)
@@ -57,4 +65,29 @@ func (s *Server) Copies(ctx context.Context) ([]cloud.Copy, error) {
 		}
 		return c, err
 	})
+}
+
+func (s *Server) Services(ctx context.Context, in Access) (a cloud.Services, err error) {
+	if in.id == 0 {
+		return a, cloud.ErrNotFound
+	}
+	rows, err := s.pool.Query(ctx, "SELECT heard, "+silent+", health FROM cloud.copies ORDER BY name, copy")
+	if err != nil {
+		return a, err
+	}
+	if a.Copies, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (c cloud.CopyStands, err error) {
+		var said saysOfItself
+		err = row.Scan(&c.Heard, &c.Silent, &said)
+		c.Name, c.Version, c.Commit, c.Machine, c.Database, c.Vitals = said.Name, said.Version, said.Commit, said.Machine, said.Database, said.Vitals
+		return c, err
+	}); err != nil {
+		return a, err
+	}
+	var since string
+	err = s.pool.QueryRow(ctx, `SELECT e.last - l.at, coalesce((SELECT cloud.told(event)->>'At' FROM cloud.events WHERE factory = $1 AND sequence > l.at ORDER BY sequence LIMIT 1), '')
+		FROM (SELECT coalesce((SELECT sequence FROM cloud.events WHERE factory = $1 ORDER BY sequence DESC LIMIT 1), 0) AS last) e,
+		(SELECT coalesce((SELECT sequence FROM cloud.live WHERE factory = $1 AND filled IS NOT NULL), 0) AS at) l`, in.id).Scan(&a.LiveRows.Behind, &since)
+	a.Factory = in.Factory
+	a.LiveRows.Since, _ = time.Parse(time.RFC3339Nano, since)
+	return a, err
 }

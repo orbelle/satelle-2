@@ -217,8 +217,9 @@ func TestAC3WhoMayHoldAndWhatIsRefused(t *testing.T) {
 	w.refused(w.book.Unpause("sto_1", "", another), "by a person of the factory or the orchestrator, and agent is neither")
 	w.refused(w.book.Move("sto_1", "blocked", "", "", keeper), "sto_1 is on hold: take it off first")
 	w.refused(w.book.Adopt("sto_1", "plan", "", keeper), "sto_1 is on hold: take it off first")
-	if applied, state := w.fold(); len(Routes(applied, state, "sto_1", keeper)) != 0 {
-		t.Error("a move is offered for a story on hold")
+	applied, state := w.fold()
+	if ways := Routes(applied, state, "sto_1", keeper); len(ways) != 1 || ways[0].To != "cancelled" {
+		t.Errorf("for a story on hold these moves are offered: %+v", ways)
 	}
 	w.must(w.book.Unpause("sto_1", "", keeper))
 	task := w.due(KindTask, "")[0]
@@ -392,5 +393,173 @@ func TestAC6WhatRunsEndsWhenTheStoryIsPutOnHold(t *testing.T) {
 	w.settle()
 	if now := w.item("sto_1").Open; len(now) != 2 || now["editor#0"].Attempt != 2 || now["legal#0"].Attempt != 2 {
 		t.Fatalf("%+v", now)
+	}
+}
+
+func (w *world) endsHold(id string) (lifted, moved Action) {
+	w.t.Helper()
+	events := w.of(id)
+	i := slices.IndexFunc(events, func(e ledger.Event) bool { return e.Operation == OpUnpaused })
+	if i < 0 || i+1 == len(events) || events[i+1].Operation != OpMoved || events[i+1].Sequence != events[i].Sequence+1 {
+		w.t.Fatalf("the hold does not end with the move\n%s", w.history(id))
+	}
+	w.must(with(events[i], func(a Action) { lifted = a }))
+	w.must(with(events[i+1], func(a Action) { moved = a }))
+	return lifted, moved
+}
+
+func (w *world) onlyRan(id, gate string) {
+	w.t.Helper()
+	events := w.of(id)
+	held := slices.IndexFunc(events, func(e ledger.Event) bool { return e.Operation == OpPaused })
+	for _, e := range events[held:] {
+		if e.Operation == OpStarted {
+			w.must(with(e, func(a Action) {
+				if a.Gate != gate || gate == "" {
+					w.t.Errorf("work of the story started: %s", e.Evidence)
+				}
+			}))
+		}
+	}
+}
+
+func TestAStoryOnHoldIsMovedToAnEndAtOnceWhereTheRouteHasNoGate(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, loaded(t, factoryDir))
+	w.create("sto_1", Created{Workflow: "article"})
+	w.pause("sto_1")
+	w.must(w.book.Move("sto_1", "dropped", "", "nobody reads it", owner))
+	if it := w.item("sto_1"); !it.Ended || it.Step != "dropped" || it.Paused != nil {
+		t.Fatalf("%+v", it)
+	}
+	if lifted, moved := w.endsHold("sto_1"); lifted.Reason != "nobody reads it" || moved.Reason != lifted.Reason || lifted.By != owner.Name || moved.By != owner.Name {
+		t.Errorf("the hold ends with %+v and the move is %+v", lifted, moved)
+	}
+	w.settle()
+	w.onlyRan("sto_1", "")
+
+	w.create("sto_2", Created{})
+	w.pause("sto_2")
+	w.refused(w.book.Move("sto_2", "cancelled", "", "not needed", bystander), "is for owner or orchestrator, and bo is not one")
+	w.waits("sto_2", "on hold until it is taken off: not now")
+}
+
+func TestOnlyTheGatesOfAMoveToAnEndRunForAStoryOnHold(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		gate  string
+		after string
+		until time.Duration
+	}{
+		"until a time":             {gate: "cancel-review", until: time.Hour},
+		"until another story ends": {gate: "cancel-review", after: "sto_2"},
+		"a person is asked":        {gate: "editor", until: time.Hour},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t, startingAt(t, "plan", "delivery.toml", `gates = ["cancel-review"]`, `gates = ["`+c.gate+`"]`))
+			w.create("sto_1", Created{})
+			w.read("sto_1")
+			if kinds := w.kinds("sto_1"); !slices.Equal(kinds, []Kind{KindAgent}) {
+				t.Fatalf("before the hold %v is due", kinds)
+			}
+			var until time.Time
+			if c.until != 0 {
+				until = w.now().Add(c.until)
+			} else {
+				w.create(c.after, Created{Workflow: "article"})
+			}
+			w.must(w.book.Pause("sto_1", c.after, until, "not now", keeper))
+			w.must(w.book.Move("sto_1", "cancelled", "", "not needed", owner))
+			only := func(when string) {
+				t.Helper()
+				due, err := w.book.Due()
+				w.must(err)
+				for _, a := range due {
+					if a.Item == "sto_1" && a.Gate != c.gate {
+						t.Errorf("%s %s is due: %+v", when, a.Kind, a)
+					}
+				}
+			}
+			only("after the request")
+			a := w.startsGate("sto_1", c.gate)
+			if c.after != "" {
+				w.must(w.book.Move(c.after, "dropped", "", "", owner))
+			}
+			w.pass(2 * c.until)
+			only("once the hold could end")
+			if it := w.item("sto_1"); it.Paused == nil {
+				t.Error("the hold ended before its gate had passed")
+			}
+			if a.Kind == KindPerson {
+				w.must(w.book.Finish(a.Answer(Passed, "agreed"), owner))
+			} else {
+				w.end(a, Passed)
+			}
+			w.settle()
+			w.at("sto_1", "cancelled")
+			w.endsHold("sto_1")
+			w.onlyRan("sto_1", c.gate)
+		})
+	}
+}
+
+func TestAMoveToAnEndReplacesTheOneThatAHoldStopped(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, startingAt(t, "plan"))
+	w.create("sto_1", Created{})
+	w.must(w.book.Move("sto_1", "cancelled", "", "not needed", owner))
+	w.pause("sto_1")
+	w.settle()
+	w.waits("sto_1", "on hold until it is taken off: not now")
+	w.must(w.book.Move("sto_1", "cancelled", "", "still not needed", owner))
+	w.refused(w.book.Move("sto_1", "cancelled", "", "again", owner), "is already being judged")
+	w.settle()
+	w.at("sto_1", "cancelled")
+	if _, moved := w.endsHold("sto_1"); moved.Reason != "still not needed" {
+		t.Errorf("it was moved because of %q", moved.Reason)
+	}
+}
+
+func TestAStoryStaysOnHoldAsItWasWhenAGateRefusesItsEnd(t *testing.T) {
+	t.Parallel()
+	for _, after := range []string{"", "sto_2"} {
+		w := newWorld(t, startingAt(t, "plan"))
+		w.create("sto_1", Created{})
+		w.read("sto_1")
+		until, says := time.Time{}, "sto_2 ends, which is at draft"
+		if after == "" {
+			until = w.now().Add(time.Hour)
+			says = until.Format(time.RFC3339)
+		} else {
+			w.create(after, Created{Workflow: "article"})
+		}
+		w.must(w.book.Pause("sto_1", after, until, "not now", keeper))
+		before := *w.item("sto_1").Paused
+		w.pass(time.Minute)
+		w.must(w.book.Move("sto_1", "cancelled", "", "not needed", owner))
+		w.end(w.startsGate("sto_1", "cancel-review"), Failed)
+		w.does(KindDecline, "sto_1")
+		it := w.item("sto_1")
+		if it.Paused == nil || it.Step != "plan" || it.Request != nil {
+			t.Fatalf("after the no it is %+v", it)
+		}
+		now := *it.Paused
+		now.Leaving = before.Leaving
+		if now != before {
+			t.Errorf("the hold was %+v and is %+v", before, now)
+		}
+		w.waits("sto_1", "on hold until "+says+": not now; its last move was declined: "+it.Declined)
+		if !strings.Contains(it.Declined, "cancel-review failed") {
+			t.Errorf("it was declined because of %q", it.Declined)
+		}
+		w.onlyRan("sto_1", "cancel-review")
+		if after != "" {
+			w.must(w.book.Move(after, "dropped", "", "", owner))
+		}
+		w.pass(time.Hour)
+		if kinds := w.kinds("sto_1"); !slices.Equal(kinds, []Kind{KindGoOn}) {
+			t.Errorf("at the end of its hold %v is due", kinds)
+		}
 	}
 }

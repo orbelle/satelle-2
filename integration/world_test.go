@@ -301,7 +301,7 @@ func (w *world) carriedOut(sent *browsertest.Page) (last *browsertest.Page) {
 
 func (w *world) pageShows(id, step string) bool {
 	w.t.Helper()
-	return strings.Contains(w.open("/f/trial/stories/"+id), `<tr aria-current="step"><td>`+step+`</td>`)
+	return regexp.MustCompile(`<tr aria-current="step"><td><span class="[^"]*">` + regexp.QuoteMeta(step) + `</span></td>`).MatchString(w.open("/f/trial/stories/" + id))
 }
 
 type machine struct {
@@ -373,10 +373,12 @@ type standing struct {
 	Runs    []struct{ Item, Step, Worker string }
 	Joined  struct {
 		Unsent int
+		Types  map[int]string
 		Hosts  []struct {
 			ID                  int
 			Version             string
 			Prime, This, Serves bool
+			Offer               struct{ Type string }
 		}
 	}
 	Session struct {
@@ -389,6 +391,15 @@ func (s standing) prime() bool {
 	for _, h := range s.Joined.Hosts {
 		if h.This {
 			return h.Prime
+		}
+	}
+	return false
+}
+
+func (s standing) otherIs(kind, said string) bool {
+	for _, h := range s.Joined.Hosts {
+		if !h.This && s.Joined.Types[h.ID] == kind && h.Offer.Type == said {
+			return true
 		}
 	}
 	return false

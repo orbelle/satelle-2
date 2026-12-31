@@ -40,6 +40,7 @@ const (
 	ChallengePath = "/v1/challenge"
 	KeyTokenPath  = "/v1/keys/token"
 	FactoriesPath = "/v1/factories"
+	ServicesPath  = "/v1/services"
 	HeadPath      = "/v1/head"
 	EventsPath    = "/v1/events"
 	QueryPath     = "/v1/query"
@@ -382,6 +383,8 @@ func (h Host) Nowhere() []string {
 	return said.Nowhere
 }
 
+func (h Host) Number() string { return fmt.Sprintf("m%d", h.ID) }
+
 func Shorts(hosts []Host) map[int64]string {
 	var names [][]string
 	for _, h := range hosts {
@@ -403,7 +406,7 @@ func Shorts(hosts []Host) map[int64]string {
 	for _, h := range hosts {
 		made := ""
 		if h.ID != 0 {
-			made = fmt.Sprintf("m%d", h.ID)
+			made = h.Number()
 		} else if h.Machine != "" {
 			made = strings.Join(strings.Split(h.Machine, "-")[shared:], "-")
 		}
@@ -444,11 +447,12 @@ type Measure struct {
 }
 
 const (
-	OfAgent  = "agent "
-	OfSecret = "secret "
-	OfRemote = "a git remote of repository "
-	OfWord   = "the word "
-	OnPrime  = " on the prime"
+	OfAgent    = "agent "
+	OfCommands = "commands of agent "
+	OfSecret   = "secret "
+	OfRemote   = "a git remote of repository "
+	OfWord     = "the word "
+	OnPrime    = " on the prime"
 )
 
 type Lack struct {
@@ -1283,6 +1287,49 @@ type Health struct {
 	Schema   int    `json:"schema"`
 }
 
+type Errors struct {
+	Route string `json:"route"`
+	Shows string `json:"shows"`
+	Count uint64 `json:"count"`
+}
+
+type Vitals struct {
+	Started    time.Time `json:"started,omitzero"`
+	DatabaseMS *float64  `json:"database_ms,omitempty"`
+	Errors     []Errors  `json:"errors,omitzero"`
+}
+
+func Milliseconds(took time.Duration) float64 { return float64(took.Microseconds()) / 1000 }
+
+type CopyStands struct {
+	Name     string    `json:"name"`
+	Version  string    `json:"version"`
+	Commit   string    `json:"commit"`
+	Machine  string    `json:"machine,omitempty"`
+	Heard    time.Time `json:"heard"`
+	Silent   bool      `json:"silent"`
+	Database bool      `json:"database"`
+	Vitals
+}
+
+type HubStands struct {
+	Answers *bool    `json:"answers,omitempty"`
+	MS      *float64 `json:"ms,omitempty"`
+	Own     bool     `json:"server_does_its_work,omitempty"`
+}
+
+type LiveRows struct {
+	Behind uint64    `json:"events_behind"`
+	Since  time.Time `json:"since,omitzero"`
+}
+
+type Services struct {
+	Factory  string       `json:"factory"`
+	Copies   []CopyStands `json:"copies"`
+	Hub      HubStands    `json:"hub"`
+	LiveRows LiveRows     `json:"live_rows"`
+}
+
 const LinesKept = 500
 
 type Line struct {
@@ -1293,6 +1340,7 @@ type Line struct {
 
 type Copy struct {
 	Health
+	Vitals
 	ID      string
 	Heard   time.Time
 	Silent  bool

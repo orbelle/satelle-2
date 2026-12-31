@@ -231,7 +231,7 @@ func (v viewing) place(it *Item) (kind, name string) {
 		return InRunning, ""
 	case stuck && it.Paused == nil:
 		return InStopped, ""
-	case is(person), v.held[it.ID], set && listed(aside.For) == InActions:
+	case is(person), v.held[it.ID], it.asksOnHold(), set && listed(aside.For) == InActions:
 		return InActions, ""
 	case set && listed(aside.For) == InStopped:
 		return InStopped, ""
@@ -249,6 +249,10 @@ func (v viewing) place(it *Item) (kind, name string) {
 	return InWaiting, ""
 }
 
+func (it *Item) asksOnHold() bool {
+	return it.Paused != nil && it.Trial == nil && it.Call != nil && it.Call.For != ForReview && it.Call.Waits == 0
+}
+
 func worked(open Attempt) bool { return open.Worker != "" }
 
 func person(open Attempt) bool { return open.Kind == KindPerson }
@@ -257,6 +261,9 @@ func (v viewing) entry(it *Item, kind string) Entry {
 	e := Entry{ID: it.ID, Title: it.Title, Step: it.Step, Since: it.Entered, Fault: v.view(it).faulted()}
 	if aside, ok := SetAside(v.applied, v.state, it.ID); ok && !aside.Since.IsZero() {
 		e.Since = aside.Since
+	}
+	if it.asksOnHold() {
+		e.Since = it.Call.At
 	}
 	if it.Call != nil && (it.Call.First || it.Call.Mark != "") && it.Call.For != ForReview && (kind == InActions || kind == InStopped) {
 		e.Call = it.Call
@@ -292,8 +299,11 @@ func (v viewing) entry(it *Item, kind string) Entry {
 }
 
 func (v viewing) asks(it *Item) string {
+	if it.asksOnHold() && it.Call.For == ForOrchestrator {
+		return Orchestrator
+	}
 	var calls []*OpenCall
-	if it.Call != nil && it.Call.For == ForPerson && it.Paused == nil {
+	if it.Call != nil && it.Call.For == ForPerson {
 		calls = append(calls, it.Call)
 	}
 	for _, open := range it.Open {

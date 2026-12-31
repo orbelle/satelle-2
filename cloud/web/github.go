@@ -36,6 +36,7 @@ func (w *web) githubConnected(out http.ResponseWriter, r *http.Request, s sessio
 	reached, err := w.GitHub.Reached(r.Context(), q.Get("code"), w.Base+cloud.GitHubConnectedPath)
 	if err != nil {
 		w.Log.Printf("no installation was offered: %v", err)
+		service.Fail(r.Context(), err)
 		return cloud.Refuse(http.StatusBadGateway, "GitHub did not say which installations you reach. Choose the installation again.")
 	}
 	if err := w.store.GitHub().Offer(r.Context(), s.ID, factory, s.secret, reached); err != nil {
@@ -85,6 +86,7 @@ func (w *web) labelled(ctx context.Context, act string, i github.Issue) error {
 	may, err := w.GitHub.Writes(ctx, i.Installation, i.Repository.Name, i.Sender)
 	if err != nil {
 		w.Log.Printf("a labelled issue was not taken over: %v", err)
+		service.Fail(ctx, err)
 		return cloud.Refuse(http.StatusBadGateway, "GitHub did not say what the account that put the label on may do, and nothing was kept")
 	}
 	if !may {
@@ -130,6 +132,7 @@ func (w *web) gitToken(out http.ResponseWriter, r *http.Request) error {
 	now, err := w.GitHub.Look(r.Context(), l.Installation)
 	if err != nil {
 		w.Log.Printf("an installation was not read: %v", err)
+		service.Fail(r.Context(), err)
 		return cloud.Refuse(http.StatusBadGateway, "GitHub does not answer now, and gave no token")
 	}
 	if now.Gone {
@@ -150,6 +153,7 @@ func (w *web) gitToken(out http.ResponseWriter, r *http.Request) error {
 	given, err := w.GitHub.Token(r.Context(), l.Installation, ids)
 	if err != nil {
 		w.Log.Printf("a machine got no token for git: %v", err)
+		service.Fail(r.Context(), err)
 		return cloud.Refuse(http.StatusBadGateway, "GitHub gave no token, and the log of the server names the status")
 	}
 	service.Write(out, http.StatusOK, given)
@@ -172,6 +176,7 @@ func (o source) GitHub(ctx context.Context, factory string) (l cloud.GitHubLink,
 	now, err := o.github.Look(ctx, l.Installation)
 	if err != nil {
 		o.log.Printf("an installation was not read: %v", err)
+		service.Fail(ctx, err)
 		l.Fault = true
 		return l, nil
 	}
@@ -240,6 +245,7 @@ func (o source) chooses(ctx context.Context, s *session, factory string, ids []i
 	now, err := o.github.Look(ctx, l.Installation)
 	if err != nil {
 		o.log.Printf("an installation was not read: %v", err)
+		service.Fail(ctx, err)
 		return cloud.Refuse(http.StatusBadGateway, "GitHub does not answer now, and nothing was saved. Try it again in a minute.")
 	}
 	if now.Gone || now.Suspended {
