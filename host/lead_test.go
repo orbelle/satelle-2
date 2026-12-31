@@ -1,10 +1,13 @@
 package host
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
+	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -205,4 +208,77 @@ func TestTheLeadGoesToAMachineOnceItsStateIsInPlace(t *testing.T) {
 		t.Errorf("the entries of the move are %+v", led)
 	}
 	b.keepsItsState()
+}
+
+func TestAnEarlierWishToMoveTheLeadNeverTakesALaterOneAway(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	a, b := s.leading()
+	c := s.member(a.clone(), false)
+	_, err := c.Join(t.Context(), c.server, "")
+	must(t, err)
+	c.serve()
+	c.says("(machine 1) is prime under number")
+	b.stop()
+	b.holdsState("satelle 2.9.2")
+	b.reopens()
+	b.serve()
+	a.until("one machine makes its state and one can lead", func() bool {
+		hosts, err := a.askHosts(t.Context(), a.server, "trial")
+		must(t, err)
+		second, _ := hostIn(hosts, 2)
+		third, _ := hostIn(hosts, 3)
+		return second.Making() && third.Serves && !third.Making()
+	})
+	a.until("serve knows that the machine makes its state", func() bool { h, _ := hostIn(a.role.known(), 2); return h.Making() })
+	j, err := a.joined()
+	must(t, err)
+	earlier := func(machine int64, term uint64) {
+		t.Helper()
+		text, err := json.Marshal(nextLead{Machine: machine, Term: term, By: ann})
+		must(t, err)
+		must(t, replaceFile(a.runtime(leadNext), string(text)))
+	}
+	laterStays := func(when string) {
+		t.Helper()
+		var next nextLead
+		if path := a.runtime(leadNext); !exists(path) {
+			t.Errorf("%s, the later wish is gone", when)
+		} else if must(t, json.Unmarshal([]byte(read(t, filepath.Dir(path), leadNext)), &next)); next.Machine != 2 {
+			t.Errorf("%s, the wish is for machine %d", when, next.Machine)
+		}
+	}
+	for when, machine := range map[string]int64{"when the server would refuse the earlier one": 99, "when the server would take the earlier one": 3} {
+		wished := make(chan error, 1)
+		var once sync.Once
+		asked := func(r *http.Request) {
+			if r.URL.Path == cloud.HostsPath {
+				once.Do(func() { wished <- a.leadsLater(2, ann) })
+			}
+		}
+		a.asked.Store(&asked)
+		earlier(machine, j.Term)
+		must(t, a.movesLater(t.Context(), func(string) {}))
+		must(t, <-wished)
+		laterStays(when)
+		a.keepsTheRole()
+	}
+
+	a.stop()
+	earlier(3, j.Term+1)
+	told, wished := false, false
+	must(t, a.movesLater(t.Context(), func(string) {
+		told = true
+		if held, err := a.locks(leadLock, 0); err == nil {
+			must(t, held.Close())
+			must(t, a.leadsLater(2, ann))
+			wished = true
+		}
+	}))
+	if !told {
+		t.Error("the earlier wish is not dropped, so this shows nothing")
+	}
+	if wished {
+		laterStays("when the earlier one is dropped")
+	}
 }

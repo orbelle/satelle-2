@@ -1,6 +1,7 @@
 package host
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -120,6 +121,10 @@ func (f *Factory) moveRole(ctx context.Context, j *joined, hosts []cloud.Host, i
 		return nil, fmt.Errorf("the role is being moved here already: %w", err)
 	}
 	defer held.Close()
+	return f.moveHeld(ctx, j, hosts, id, by)
+}
+
+func (f *Factory) moveHeld(ctx context.Context, j *joined, hosts []cloud.Host, id int64, by engine.Actor) ([]cloud.Host, error) {
 	now, err := f.joined()
 	if err != nil {
 		return nil, err
@@ -197,6 +202,22 @@ func (f *Factory) leadsLater(id int64, by engine.Actor) error {
 	return replaceFile(f.runtime(leadNext), string(text))
 }
 
+func (f *Factory) whileAsked(asked []byte, does func() error) error {
+	held, err := f.locks(leadLock, answering)
+	if err != nil {
+		return fmt.Errorf("the role is being moved here already: %w", err)
+	}
+	defer held.Close()
+	now, err := os.ReadFile(f.runtime(leadNext))
+	if errors.Is(err, os.ErrNotExist) || err == nil && !bytes.Equal(now, asked) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return does()
+}
+
 func (f *Factory) movesLater(ctx context.Context, tell func(string)) error {
 	data, err := os.ReadFile(f.runtime(leadNext))
 	if errors.Is(err, os.ErrNotExist) {
@@ -216,10 +237,10 @@ func (f *Factory) movesLater(ctx context.Context, tell func(string)) error {
 		return os.Remove(f.runtime(leadNext))
 	}
 	if err := json.Unmarshal(data, &next); err != nil {
-		return drops(err.Error())
+		return f.whileAsked(data, func() error { return drops(err.Error()) })
 	}
 	if j == nil || j.Term != next.Term {
-		return drops("the lead has moved since that was asked")
+		return f.whileAsked(data, func() error { return drops("the lead has moved since that was asked") })
 	}
 	h, _ := hostIn(hosts, next.Machine)
 	if _, may := f.role.may(); !may || h.Making() {
@@ -231,11 +252,13 @@ func (f *Factory) movesLater(ctx context.Context, tell func(string)) error {
 	if h, _ = hostIn(hosts, next.Machine); h.Making() || !h.Serves && !h.Gone && h.ID != 0 {
 		return nil
 	}
-	_, err = f.moveRole(ctx, j, hosts, next.Machine, next.by())
-	if err != nil && !unanswered(err) && !errors.Is(err, errHeld) {
-		return drops(err.Error())
-	}
-	return err
+	return f.whileAsked(data, func() error {
+		_, err := f.moveHeld(ctx, j, hosts, next.Machine, next.by())
+		if err != nil && !unanswered(err) {
+			return drops(err.Error())
+		}
+		return err
+	})
 }
 
 func (f *Factory) awaitsPrime(whole context.Context, m move, within time.Duration) error {
