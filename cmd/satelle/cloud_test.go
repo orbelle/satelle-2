@@ -43,6 +43,7 @@ type cloudStandIn struct {
 	commands []cloud.Command
 	carries  func(c cloud.Command) cloud.Answer
 	back     []string
+	leads    map[string]*ledStandIn
 
 	contents map[string]string
 	items    map[string]cloud.FoundItem
@@ -55,9 +56,15 @@ type cloudStandIn struct {
 	reached map[string]int
 }
 
+type ledStandIn struct {
+	commands bool
+	handed   []cloud.Command
+	answers  map[string]cloud.Answer
+}
+
 func newCloud(t *testing.T) *cloudStandIn {
 	t.Helper()
-	s := &cloudStandIn{keys: map[string]ed25519.PublicKey{}, hosts: map[string]*cloud.Host{}, events: map[string][]ledger.Event{}, rights: staff.Rights(), contents: map[string]string{}, items: map[string]cloud.FoundItem{}, reached: map[string]int{}}
+	s := &cloudStandIn{keys: map[string]ed25519.PublicKey{}, hosts: map[string]*cloud.Host{}, events: map[string][]ledger.Event{}, rights: staff.Rights(), contents: map[string]string{}, items: map[string]cloud.FoundItem{}, reached: map[string]int{}, leads: map[string]*ledStandIn{}}
 	mux := http.NewServeMux()
 	handle := func(pattern string, answer func(r *http.Request) (any, error)) {
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
@@ -176,7 +183,11 @@ func newCloud(t *testing.T) *cloudStandIn {
 			s.prime = this.ID
 		}
 		this.Seen, this.Serves, this.Version, this.Agents, this.Offer, this.Aside = time.Now().UTC(), !beat.Leaves, beat.Version, beat.Agents, beat.Offer, beat.Aside
-		return cloud.Naming{Term: 1, Prime: s.prime == this.ID, Milliseconds: cloud.LeaseLife.Milliseconds(), Head: s.head(factory), Hosts: s.seenBy(this)}, nil
+		n := cloud.Naming{Term: 1, Prime: s.prime == this.ID, Milliseconds: cloud.LeaseLife.Milliseconds(), Head: s.head(factory), Hosts: s.seenBy(this)}
+		if n.Prime && beat.Term == n.Term {
+			n.Commands = s.led(factory).hands(beat)
+		}
+		return n, nil
 	})
 	commanded := func(id string) (any, error) {
 		for _, c := range s.commands {
@@ -238,6 +249,26 @@ func newCloud(t *testing.T) *cloudStandIn {
 	s.Server = httptest.NewServer(s.answers)
 	t.Cleanup(s.Close)
 	return s
+}
+
+func (s *cloudStandIn) led(factory string) *ledStandIn {
+	if s.leads[factory] == nil {
+		s.leads[factory] = &ledStandIn{answers: map[string]cloud.Answer{}}
+	}
+	return s.leads[factory]
+}
+
+func (l *ledStandIn) hands(beat cloud.Beat) (open []cloud.Command) {
+	l.commands = beat.Commands
+	for _, a := range beat.Answers {
+		l.answers[a.ID] = a
+	}
+	for _, c := range l.handed {
+		if _, answered := l.answers[c.ID]; !answered && l.commands {
+			open = append(open, c)
+		}
+	}
+	return open
 }
 
 func (s *cloudStandIn) names(address string) {

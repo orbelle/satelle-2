@@ -184,7 +184,7 @@ type Agent struct {
 type Factory struct {
 	Root    string
 	Version string
-	Carry   func(context.Context, Carried) (cloud.Answer, error)
+	Carry   Carries
 	scratch string
 	exports string
 	Book    *engine.Book
