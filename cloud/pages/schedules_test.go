@@ -174,9 +174,9 @@ func TestTheRowOfATaskSaysHowItsSchedulesStandTogether(t *testing.T) {
 				t.Errorf("%s the row says %q, and not %q", when, got, want)
 			}
 		}
-		const by = "Task sweeping schedule audit; schedule dust; schedule wax"
+		const by = "sweeping schedule audit; schedule dust; schedule wax"
 		says("at first", "workflow-sweeping", by+" waits"+times+"the next at 2000-01-01 04:00 UTC — —")
-		says("with only a queue", "workflow-press", "Task press queue monday — —")
+		says("with only a queue", "workflow-press", "press queue monday — —")
 		w.must(w.book.HoldSchedule("dust", "the broom is away", ann))
 		says("with one on hold", "workflow-sweeping", by+" waits"+times+"the next at 2000-01-01 06:00 UTC — —")
 		goes := w.starts("audit", "", "host 4")[0]

@@ -732,7 +732,7 @@ func TestAC10MachinesStartsWithTheCommitAndTheLoad(t *testing.T) {
 	w := layout(t)
 	text := words(between(w.page(home+"machines"), `<div class="entries">`, `<nav class="labels"`))
 	last := -1
-	for _, part := range []string{"applied ", "Atelier", "Machine nut m4 orchestrator :active check :unchecked role :all"} {
+	for _, part := range []string{"applied ", "Atelier", "m4 nut orchestrator :active check :unchecked role :all"} {
 		at := strings.Index(text, part)
 		if at <= last {
 			t.Errorf("AC10: %q stands at %d, after %d: %s", part, at, last, text)
@@ -1075,14 +1075,14 @@ func TestTheSchedulesOfATaskStandInItsViewWithTheirForms(t *testing.T) {
 	w.equal("the menu", textsOf(linksOf(operations)), "Performance 1", "Workflows 1", "Tasks 2", "Machines 2", "Members")
 	w.equal("the marked entry", markedOf(body), tasks)
 	w.equal("the rows", entriesOf(body), "workflow-press", "workflow-sweeping")
-	if heads := words(between(body, "<thead>", "</thead>")); heads != "ID Title Last run Updated" {
+	if heads := words(between(body, "<thead>", "</thead>")); heads != "Title Last run Updated" {
 		t.Errorf("the columns are %q", heads)
 	}
 	if rows := entriesOf(w.page(machines)); len(rows) != 2 || slices.ContainsFunc(rows, func(key string) bool { return strings.HasPrefix(key, "schedule-") }) {
 		t.Errorf("the page Machines has the rows %q", rows)
 	}
 	w.hides(machines, "every 6h0m0s")
-	w.has("the task", words(w.line(tasks, "workflow-sweeping")), "Task sweeping schedule audit; schedule dust waits at 02:30 Europe/Berlin; every 6h0m0s the next at 20")
+	w.has("the task", words(w.line(tasks, "workflow-sweeping")), "sweeping schedule audit; schedule dust waits at 02:30 Europe/Berlin; every 6h0m0s the next at 20")
 	shows := func(name string, want ...string) {
 		t.Helper()
 		w.has("the part of "+name, words(partOf(w.page(view), name)), want...)

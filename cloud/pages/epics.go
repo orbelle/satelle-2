@@ -218,9 +218,9 @@ func (p page) Legend() []string { return parts[:] }
 
 func (p page) Epics() table {
 	t := p.table("epics", "No story is counted yet.")
-	t.Measure, t.query = "Progress", url.Values{}
+	t.Measure, t.Bare, t.query = "Progress", true, url.Values{}
 	for _, e := range p.kept.allEpics() {
-		r := p.row(wordOf(kindEpic), e.key(), viewAt(atEpics, e.key()), e.title)
+		r := p.row(cell{}, e.key(), viewAt(atEpics, e.key()), e.title)
 		if deep := min(strings.Count(e.value, "/"), deepest); deep != 0 {
 			r.Title.Class = fmt.Sprintf("deep-%d", deep)
 		}
