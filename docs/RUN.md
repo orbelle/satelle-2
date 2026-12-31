@@ -2142,8 +2142,10 @@ repositories at GitHub belong to the factory. Nobody makes an account, an App or
     token only for that address, and never over plain http.
   - What git on that machine is signed in with otherwise is used first, and the server is asked only when
     there is nothing.
-  - The scripts of steps and gates get it from git in the same way, unless the factory
-    [names secrets](SUBSTRATE.md#satelletoml). An agent gets none.
+  - The scripts of steps and gates, and those of words under `offers.scripts`, get it from git in the same
+    way, also when the factory [names secrets](SUBSTRATE.md#satelletoml). They can push with it as well as
+    fetch. It is in no variable of the script. An agent gets none, and neither does the script of
+    `machine.check`, of `secrets.NAME.command` or of `pool.command`.
   - When the server gives none, the log of the worker and `satelle status` say why in its words.
 
 ### An issue becomes a request
@@ -2975,9 +2977,11 @@ gets a new one when one ends:
 - Their addresses are https.
 - The key was made with `--factory`.
 
-A token of its own is still needed for a repository at another provider, for a push that changes files under
-`.github/workflows`, and for a script that calls git in a factory that names secrets: such a script takes the
-token as a secret. A token from the server does not sign `gh` in: a script that calls `gh` needs
+The scripts of steps, gates and words of `offers.scripts` get the token of the server from git too, also when
+the factory names secrets.
+
+A token of its own is still needed for a repository at another provider, and for a push that changes files
+under `.github/workflows`. A token from the server does not sign `gh` in: a script that calls `gh` needs
 `SATELLE_GIT_TOKEN` on the worker, or a secret that signs `gh` in.
 
 ### A container that leads

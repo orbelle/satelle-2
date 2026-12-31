@@ -387,7 +387,7 @@ func (f *Factory) signs(c Config) (base, env []string, signIn string, err error)
 	case signIn != "":
 		base = ownHelper(without(base, ghTokens))
 		env = []string{"GH_CONFIG_DIR=" + signIn, gitSignIn + "=" + signIn}
-	case len(c.Secrets) == 0:
+	default:
 		base = asksServer(base)
 	}
 	return base, env, signIn, nil
