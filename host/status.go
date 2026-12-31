@@ -48,6 +48,7 @@ type Status struct {
 	Machine      *cloud.Load     `json:",omitempty"`
 	Stories      *Stories        `json:",omitempty"`
 	Type         string          `json:",omitempty"`
+	HeavyGates   int             `json:",omitempty"`
 	Tags         []string        `json:",omitempty"`
 	CanRun       *CanRun         `json:",omitempty"`
 	Offers       []string        `json:",omitempty"`
@@ -504,8 +505,9 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		case s.Replaced != "" && (a.Works() || a.Kind == engine.KindCheck):
 			room, answers[pieceOf(a)] = heldBack, heldBack
 		case f.role.many():
-			room = cmp.Or(said.Waits[a.Item], a.Reason)
-			full = a.Works() && slices.Contains(said.Places, a.Item)
+			turn := said.Turns[gateAt(a)]
+			room = cmp.Or(turn, said.Waits[a.Item], a.Reason)
+			full = turn == "" && a.Works() && slices.Contains(said.Places, a.Item)
 		default:
 			room, full = f.obstacle(ctx, a)
 			if a.Kind == engine.KindCheck {
@@ -557,13 +559,16 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		joined.Shorts = cloud.Shorts(hosts)
 		delete(joined.Shorts, 0)
 		joined.CanRun, joined.Stories, joined.Types = map[int64]CanRun{}, map[int64]Stories{}, map[int64]string{}
-		joined.Tags, joined.Offers = map[int64][]string{}, map[int64][]string{}
+		joined.Tags, joined.Offers, joined.HeavyGates = map[int64][]string{}, map[int64][]string{}, map[int64]int{}
 		for _, h := range joined.Hosts {
 			if can, shown := f.showsRoles(h); shown {
 				joined.CanRun[h.ID] = can
 			}
 			joined.Stories[h.ID] = f.storiesOf(c, running, h)
 			joined.Types[h.ID] = f.typeAt(running, h)
+			if most, _, _ := running.HeavyGates(f.machineOf(h)); most != 0 {
+				joined.HeavyGates[h.ID] = most
+			}
 			if tags := f.tagsOn(running, h); len(tags) != 0 {
 				joined.Tags[h.ID] = tags
 			}
@@ -584,6 +589,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		s.Stories = &of
 		s.Type, _ = running.Type(f.fullName(), f.begun.Type)
 		s.Tags = running.Tags(f.fullName(), f.begun.Tags)
+		s.HeavyGates, _, _ = running.HeavyGates(f.fullName())
 		if serving {
 			s.Offers = words.words()
 		}
@@ -811,11 +817,17 @@ func (f *Factory) obstacle(ctx context.Context, a engine.Action) (why string, fu
 	if why := f.keptAway(a, f.here()); why != "" {
 		return nobody + why, false
 	}
+	held := cmp.Or(f.lacksRole(a, cloud.Host{This: true}, true), f.secretOrToolHolds(ctx, c, a), f.leavesTo(a, cloud.Host{This: true}))
+	if held == "" {
+		if why := f.turnAt(f.inForce(c), cloud.Host{This: true}, a); why != "" {
+			return why, false
+		}
+	}
 	if why := f.paced(c, a); why != "" {
 		return why, true
 	}
-	if why := cmp.Or(f.lacksRole(a, cloud.Host{This: true}, true), f.secretOrToolHolds(ctx, c, a), f.leavesTo(a, cloud.Host{This: true})); why != "" {
-		return why, false
+	if held != "" {
+		return held, false
 	}
 	name, why, _ := f.doneAlone(ctx, a)
 	if why != "" {

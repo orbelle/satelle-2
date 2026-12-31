@@ -428,20 +428,24 @@ func TestStatusSaysMaxStoriesBesideTheNumberInForce(t *testing.T) {
 	s := busy()
 	s.Joined.Hosts = []cloud.Host{{ID: 1, Machine: "nut", Prime: true, This: true}, {ID: 2, Machine: "box"}, {ID: 3, Machine: "attic"}}
 	s.Joined.Stories = map[int64]host.Stories{1: {Max: -1, Now: 3}, 2: {Max: -1, UpTo: 4, Now: 2}, 3: {Max: 4}}
+	s.Joined.HeavyGates = map[int64]int{1: 2, 2: 1}
 	text := printed(s)
-	for _, want := range []string{`\nmax_stories dynamic, 3 in force\n`, `\n  nut .*  max_stories dynamic, 3 in force`, `\n  box .*  max_stories dynamic up to 4, 2 in force`, `\n  attic .*  max_stories 4(  .*)?\n`} {
+	for _, want := range []string{`\nmax_stories dynamic, 3 in force\nheavy_gates 2\n`, `\n  nut .*  max_stories dynamic, 3 in force +heavy_gates 2`, `\n  box .*  max_stories dynamic up to 4, 2 in force +heavy_gates 1`, `\n  attic .*  max_stories 4(  .*)?\n`} {
 		if !regexp.MustCompile(want).MatchString(text) {
 			t.Errorf("status of the machines does not say %q:\n%s", want, text)
 		}
 	}
-	s.Joined, s.Stories = nil, &host.Stories{Max: 4, Now: 3}
+	if n := strings.Count(text, "heavy_gates"); n != 3 {
+		t.Errorf("status says heavy_gates %d times, and not only of the machines that have a number:\n%s", n, text)
+	}
+	s.Joined, s.Stories, s.HeavyGates = nil, &host.Stories{Max: 4, Now: 3}, 1
 	s.Machine = &cloud.Load{Number: 3, Most: 3, Why: "all is within the limits", Dynamic: true}
-	for _, want := range []string{"\nmax_stories 4, 3 in force\n", "\nload: takes 3 items at once, dynamic: all is within the limits\n"} {
+	for _, want := range []string{"\nmax_stories 4, 3 in force\nheavy_gates 1\n", "\nload: takes 3 items at once, dynamic: all is within the limits\n"} {
 		if text := printed(s); !strings.Contains(text, want) {
 			t.Errorf("status of a machine alone does not say %q:\n%s", want, text)
 		}
 	}
-	s.Items, s.Stories = 0, &host.Stories{}
+	s.Items, s.Stories, s.HeavyGates = 0, &host.Stories{}, 0
 	s.Machine.Measures = []cloud.Measure{{Name: "cpu use", Value: 20}}
 	rests := busy()
 	rests.Items = 0
