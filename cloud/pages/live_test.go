@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud/pages"
@@ -366,42 +367,44 @@ func TestEachPageAndAWholeFillingEndWithOneConnection(t *testing.T) {
 }
 
 func TestAFactorySaysThatItIsReadUntilItsLiveRowsAreFilledAndThenShowsWhatItDid(t *testing.T) {
-	t.Parallel()
-	w := storiesOf(t, 150, 150)
-	paths := []string{listed, listed + "?ended=1", listed + "?ended=1&page=3", listed + "?ended=1&q=n7", listed + "?tag=mood:wet", listed + "/sto_9", home, home + "status", home + "workflows", home + "performance"}
-	reads := func() (all []string) {
-		for _, path := range paths {
-			all = append(all, ofTheFilling.ReplaceAllString(w.page(path), ""))
+	synctest.Test(t, func(t *testing.T) {
+		w := storiesOf(t, 150, 150)
+		paths := []string{listed, listed + "?ended=1", listed + "?ended=1&page=3", listed + "?ended=1&q=n7", listed + "?tag=mood:wet", listed + "/sto_9", home, home + "status", home + "workflows", home + "performance"}
+		reads := func() (all []string) {
+			for _, path := range paths {
+				all = append(all, ofTheFilling.ReplaceAllString(w.page(path), ""))
+			}
+			return all
 		}
-		return all
-	}
-	filled := reads()
-	w.empties()
-	unread := func(when string) {
-		t.Helper()
-		for i, body := range reads() {
-			if text := words(body); !strings.Contains(text, "This factory is being read.") || !strings.Contains(text, "of the ") {
-				t.Errorf("%s %s does not say that the factory is being read, and how far:\n%s", when, paths[i], text)
+		filled := reads()
+		w.empties()
+		unread := func(when string) {
+			t.Helper()
+			for i, body := range reads() {
+				if text := words(body); !strings.Contains(text, "This factory is being read.") || !strings.Contains(text, "of the ") {
+					t.Errorf("%s %s does not say that the factory is being read, and how far:\n%s", when, paths[i], text)
+				}
+			}
+			if _, err := w.answers().Stories(t.Context(), "fac_1", pages.Filter{}, 1); err == nil || !strings.Contains(err.Error(), "being read") {
+				t.Errorf("%s an AI client is told %v", when, err)
 			}
 		}
-		if _, err := w.answers().Stories(t.Context(), "fac_1", pages.Filter{}, 1); err == nil || !strings.Contains(err.Error(), "being read") {
-			t.Errorf("%s an AI client is told %v", when, err)
+		unread("with nothing filled")
+		ctx, ends := context.WithCancel(t.Context())
+		w.source.filling = ends
+		if err := w.source.fills(ctx, w.source.held.of["fac_1"], false); !errors.Is(err, context.Canceled) {
+			t.Fatalf("the filling whose program ended says %v", err)
 		}
-	}
-	unread("with nothing filled")
-	ctx, ends := context.WithCancel(t.Context())
-	w.source.filling = ends
-	if err := w.source.fills(ctx, w.source.held.of["fac_1"], false); !errors.Is(err, context.Canceled) {
-		t.Fatalf("the filling whose program ended says %v", err)
-	}
-	unread("after a filling whose program ended")
-	w.source.filling = nil
-	w.refills()
-	for i, got := range reads() {
-		if got != filled[i] {
-			t.Errorf("%s is not the same once it is filled again:\n%s\n%s", paths[i], got, filled[i])
+		unread("after a filling whose program ended")
+		w.source.filling = nil
+		w.refills()
+		for i, got := range reads() {
+			if got != filled[i] {
+				t.Errorf("%s is not the same once it is filled again:\n%s\n%s", paths[i], got, filled[i])
+			}
 		}
-	}
+		time.Sleep(time.Hour)
+	})
 }
 
 func TestAnAIClientIsAnsweredFromTheLiveRowsAsTheListIs(t *testing.T) {
