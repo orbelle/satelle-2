@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -23,6 +24,7 @@ const (
 	untaken    = 30 * time.Second
 	standsBack = 5 * time.Minute
 	unspoken   = 30 * time.Second
+	startsIn   = 10 * time.Second
 	placesFile = "places.json"
 	ownFile    = "machine.toml"
 )
@@ -56,6 +58,9 @@ type sharer struct {
 	last   uint64
 	could  time.Time
 	back   time.Time
+	hold   string
+	runs   bool
+	began  time.Time
 }
 
 type wish struct {
@@ -68,6 +73,8 @@ type atHand struct {
 	own    int
 	most   int
 	unread bool
+	hold   string
+	runs   bool
 }
 
 type ownLimits struct {
@@ -80,6 +87,7 @@ type sharing struct {
 	Fault string `json:",omitempty"`
 	Held  map[string][]string
 	Waits map[string]map[string]string
+	Runs  []string `json:",omitempty"`
 }
 
 type Shared struct {
@@ -158,6 +166,57 @@ func (m *sharer) places() map[string]bool {
 }
 
 func (m *sharer) count() int { return len(m.places()) }
+
+func (m *sharer) seats(item string) bool {
+	id, _, _ := strings.Cut(item, " ")
+	for place := range m.places() {
+		if of, _, _ := strings.Cut(place, " "); of == id {
+			return true
+		}
+	}
+	return false
+}
+
+func (m *sharer) works(now time.Time) bool { return m.runs || now.Sub(m.began) < startsIn }
+
+func (p *places) besides(root string, now time.Time) (others besides) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.beside(root, now)
+}
+
+func (p *places) beside(root string, now time.Time) (others besides) {
+	for _, m := range p.members {
+		if m.root != root {
+			others.Places += m.count()
+			others.Runs = others.Runs || m.works(now)
+		}
+	}
+	return others
+}
+
+func (p *places) alone(root string, now time.Time, begin func() (bool, error)) (bool, error) {
+	p.mu.Lock()
+	m := p.member(root)
+	if m == nil {
+		p.mu.Unlock()
+		return begin()
+	}
+	if p.beside(root, now).Runs {
+		p.mu.Unlock()
+		return false, nil
+	}
+	was := m.began
+	m.began = now
+	p.mu.Unlock()
+	began, err := begin()
+	if !began {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		m.began = was
+	}
+	return began, err
+}
 
 func (p *places) member(root string) *sharer {
 	if i := slices.IndexFunc(p.members, func(m *sharer) bool { return m.root == root }); i >= 0 {
@@ -278,6 +337,10 @@ func (p *places) says(root string, look func() atHand, now time.Time) error {
 		return nil
 	}
 	w := look()
+	m.hold, m.runs = w.hold, w.runs
+	if m.runs {
+		m.began = time.Time{}
+	}
 	if m.adopts {
 		for _, item := range w.busy {
 			m.held[item] = true
@@ -347,10 +410,32 @@ func (p *places) refuses(m *sharer, item string, now time.Time) (why string) {
 	if m.holds(item) {
 		return ""
 	}
+	if why := p.holdsBack(m, item); why != "" {
+		delete(m.wishes, item)
+		return why
+	}
 	m.wishes[item] = wish{now, m.wishes[item].why}
 	defer func() { m.wishes[item] = wish{now, why} }()
 	_, why = p.left(m, now)
 	return why
+}
+
+func (p *places) holdsBack(m *sharer, item string) string {
+	if m.seats(item) || p.taken() == 0 {
+		return ""
+	}
+	return m.hold
+}
+
+func (p *places) heldFrom(root, item, hold string) string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	m := p.member(root)
+	if m == nil {
+		return ""
+	}
+	m.hold = hold
+	return p.holdsBack(m, item)
 }
 
 func (p *places) left(m *sharer, now time.Time) (more int, why string) {
@@ -413,7 +498,7 @@ func (p *places) begins(root, item string, now time.Time, begin func() (bool, er
 	if !began {
 		return false, err
 	}
-	m.held[item] = true
+	m.held[item], m.began = true, now
 	delete(m.wishes, item)
 	if !had {
 		p.given++
@@ -507,6 +592,9 @@ func (p *places) keep(now time.Time) error {
 		if n := slices.Sorted(maps.Keys(m.held)); len(n) != 0 {
 			s.Held[m.root] = n
 		}
+		if m.works(now) {
+			s.Runs = append(s.Runs, m.root)
+		}
 		for item, w := range m.wishes {
 			if w.why == "" {
 				continue
@@ -554,7 +642,7 @@ func (f *Factory) speaks(c Config, unread bool, now time.Time) error {
 	if p == nil {
 		return nil
 	}
-	w := atHand{unread: unread}
+	w := atHand{unread: unread, hold: saidBack(f.loadAt(cloud.Host{This: true}).Held), runs: f.runsHere()}
 	if !unread {
 		w.own, w.most = f.allows(c)
 	}
@@ -585,16 +673,25 @@ func (f *Factory) getsPlace(ctx context.Context, a engine.Action) (why string, g
 		if why := f.shortHere(a); why != "" {
 			return why, false
 		}
-		switch {
+		switch place := placeFor(a, f.held()[f.me()][a.Item]); {
 		case a.NoPlace:
-			got = f.runsQuick(ctx, a) == ""
-		case p == nil || f.mayClear(a):
+			if why = f.heldHere(a); why == "" {
+				got = f.runsQuick(ctx, a) == ""
+			}
+			if got && p != nil && f.startsAlone(a) {
+				got, _ = p.alone(f.Root, time.Now(), begin)
+			}
+		case f.mayClear(a):
 			got = true
+		case p == nil:
+			why, got = f.getsSeat(a)
 		default:
-			got, _ = p.begins(f.Root, placeFor(a, f.held()[f.me()][a.Item]), time.Now(), begin)
+			if why = p.heldFrom(f.Root, place, saidBack(f.loadAt(cloud.Host{This: true}).Held)); why == "" {
+				got, _ = p.begins(f.Root, place, time.Now(), begin)
+			}
 		}
-		if got {
-			return "", true
+		if got || why != "" {
+			return why, got
 		}
 	}
 	return "", false
@@ -602,11 +699,14 @@ func (f *Factory) getsPlace(ctx context.Context, a engine.Action) (why string, g
 
 func (f *Factory) keepPlaces(ctx context.Context, now time.Time) error {
 	p := f.pool()
-	if p == nil {
-		return nil
-	}
 	c, unread := f.Config(ctx)
 	if ctx.Err() != nil {
+		return nil
+	}
+	if p == nil {
+		if unread == nil {
+			f.keepSeats(c)
+		}
 		return nil
 	}
 	err := errors.Join(f.speaks(c, unread != nil, now), p.measure(now))
@@ -634,7 +734,13 @@ func (f *Factory) ownOffer() offer {
 		o.Items = 0
 	}
 	p := f.pool()
-	if p == nil || o.Items == 0 {
+	if p == nil {
+		return o
+	}
+	if others := p.besides(f.Root, time.Now()); others != (besides{}) {
+		o.Others = &others
+	}
+	if o.Items == 0 {
 		return o
 	}
 	more, holds, why, joined := p.could(f.Root, time.Now())

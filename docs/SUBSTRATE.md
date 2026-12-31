@@ -62,9 +62,10 @@ container" in RUN.md.
   - A prime with `0` still does what only the prime may do.
   - A task that a schedule with `on = "machine"` made for that machine still starts there, when it is due and after
     `satelle schedule start`, and all its steps and gates are done there. It waits for a place on the machine like other
-    work, and `parallel.limit` still holds, but not while that machine is short of memory, see "When a machine is short
-    of memory". A machine that is to do no such task is given roles without the workflow of
-    the schedule, or is signed out. The prime decides this: with a prime of an earlier release such a task waits.
+    work, and `parallel.limit` still holds, but not while that machine is short of memory or held back by swap or a
+    memory disk, see "When a machine is short of memory" and "When a machine is held back". A machine that is to do no
+    such task is given roles without the workflow of the schedule, or is signed out. The prime decides this: with a
+    prime of an earlier release such a task waits.
   - `satelle status` says `max_stories 0, takes nothing new` of the machine, and gives that as the reason only at the items
     that it is kept from for it.
   - `satelle setting max_stories= --machine NAME REASON` takes the value back, and the machine is given work again. An apply
@@ -339,9 +340,11 @@ Each further gate of an item with `apart` on the same machine takes a place like
 - The machine takes one more when all its places have been taken, and all measures within their limits, for the whole of
   1 minute. An idle machine does not wait that long, see below. While a place is free it takes no more. So a machine
   without work offers at most one place above what it last worked on.
-- It takes one less when a measure of the processors or of input and output is past its limit for 1 minute, down to one.
-  Memory does not change the number: a machine that is short of it takes no new work at all, see "When a machine is short
-  of memory".
+- It takes one less when a measure of the processors or of input and output, or the load, is past its limit for 1
+  minute, down to one. Memory does not change the number: a machine that is short of it takes no new work at all, see
+  "When a machine is short of memory". Nor do swap and memory disks.
+- While its load is past its limit it takes no further item, from the next measurement on, see "When a machine is held
+  back".
 - A machine that is changed from a number to `-1` goes on with at most one place more than it works on.
 
 **With a number of at least 1** the machine takes no more than that. While its load is past a limit it takes fewer, by one
@@ -350,17 +353,24 @@ all its places are taken, it does not wait for that, see below. This holds with 
 
 **The limits follow from the type of the machine**, and nobody sets them one by one:
 
-| Measure | `balanced` | `server` |
-|---|---|---|
-| CPU use, at most | 85 % | no limit |
-| Free memory, at least | 10 % | 10 % |
-| CPU pressure, at most | 30 | 60 |
-| Memory pressure, at most | 10 | 20 |
-| Input and output pressure, at most | 10 | 10 |
-| One item less, after it was past a limit other than those of memory for | 1 minute | 1 minute |
-| One item more when it is not idle, after it was within all for | 1 minute | 1 minute |
+| Measure | `balanced` | `server` | Past its limit |
+|---|---|---|---|
+| CPU use, at most | 85 % | no limit | one item less after 1 minute |
+| CPU pressure, at most | 30 | 60 | one item less after 1 minute |
+| Input and output pressure, at most | 10 | 10 | one item less after 1 minute |
+| Free memory, at least | 30 % | 10 % | at once: no new work |
+| Memory pressure, at most | 10 | 20 | at once: no new work |
+| Swap in use, at most | 50 % | 80 % | at once: no further item |
+| The fullest memory disk, at most | 80 % | 80 % | at once: no further item |
+| Load for each processor, at most, only with `-1` in force | 2 | 4 | at once: no further item, and one item less after 1 minute |
 
-A pressure is `avg10` in percent. A measure that the machine cannot read does not count.
+At once is from the measurement that finds it. The number rises again by one after 1 minute within all limits, when the
+machine is not idle. A lack of memory, of swap or of a memory disk ends after 1 minute within its limits, and that of
+the load with the first measurement within its limit.
+
+A pressure is `avg10` in percent. A memory disk is a file system in memory that holds `/tmp`, `/dev/shm` or the
+temporary folder of the service. The load is the mean of 1 minute in `/proc/loadavg`, divided by the processors that the
+same machine shows in `/proc/stat`. A measure that the machine does not have or cannot read does not count.
 
 - `balanced` is a machine that somebody also works at, or that does other things. It is the type of each machine of which
   nothing else is said.
@@ -374,9 +384,9 @@ in RUN.md.
 
 **A machine is idle** when its CPU use and each pressure are at most half of their limits, and its free memory is within
 its limit. For `balanced` that is a CPU use of 42.5 %, a CPU pressure of 15, a memory pressure of 5 and an input and
-output pressure of 5, and for `server` a CPU pressure of 30, a memory pressure of 10 and an input and output pressure of
-5. A measure without a limit, or one that cannot be read, does not count. A machine is not called idle when neither its
-CPU use nor any pressure counts.
+output pressure of 5, and for `server` a CPU pressure of 30, a memory pressure of 10 and an input and output pressure of 5.
+Swap, memory disks and the load have to be within their limits. A measure without a limit, or one that cannot be
+read, does not count. A machine is not called idle when neither its CPU use nor any pressure counts.
 
 An idle machine whose places are all taken takes one more at its next measurement, up to its most, however often its
 number fell before. It takes at most one more at each measurement, and only at one that covers 15 seconds in which no item
@@ -406,8 +416,9 @@ number began, until it moves. The page Status shows the measures, the number and
 A machine that takes fewer items than its most is no limit. `machine.room_after` says how long work that is ready may
 find no place before Active says that the factory is short of room.
 
-The work of a step or gate with `no_place` is not counted here, and starts also on a machine that is full, but not on one
-that is short of memory.
+The work of a step or gate with `no_place` is not counted here, and starts also on a machine that is full, but not on
+one that is short of memory. An agent of such a step or gate also waits while swap or a memory disk holds the machine
+back and other work runs there.
 
 ```sh
 satelle setting max_stories=4 "The machines have room for more"
@@ -445,6 +456,40 @@ value and its limit, as they were when the shortage began. It comes within a min
 nor work that waits, and ends when the machine takes work again. `satelle status` says
 `takes no new work, short of memory` and the reason at each such machine, also at one with `max_stories` 0, and gives it
 at each item that waits for the machine.
+
+#### When a machine is held back
+
+Swap can stay in use long after memory is free again, another program can fill a memory disk, and a load falls by
+itself. So these three hold back less than a lack of memory: the machine takes no further item. A further item is one
+that has no place there yet.
+
+| | Swap or a memory disk | The load |
+|---|---|---|
+| On which machines | all | those with `-1` in force for `max_stories` |
+| It begins | with the measurement that finds it | with the measurement that finds it |
+| It ends | when both have been within their limits for 1 minute | with the first measurement within the limit |
+| The number of places | stays, and does not rise | falls by one after each minute past the limit, down to one |
+
+This still goes on there:
+
+- What runs goes on to its end, and an item that has a place there goes on with its next step and its gates.
+- When no item of any factory of the service has a place there, one item begins.
+- A command of a step or gate with `no_place` starts. An agent of one starts too, but where swap or a memory disk holds
+  the machine back only when no other work of the service runs there.
+- While swap or a memory disk holds it back, a task that a schedule with `on = "machine"` made for that machine starts,
+  also when all its places are taken, as with a shortage of memory.
+
+A machine that is also short of memory goes by "When a machine is short of memory". Work that was handed to the machine
+just before and may not begin there goes back, and is given out anew. A restart of `serve` does not end what swap or a
+memory disk holds back, and starts its minute anew. Nobody has to do anything for the machine to take further items
+again.
+
+`satelle status` says `takes no further item, held back` and the reason at each such machine, and gives the reason at
+each item that waits for it, as in `it is held back: swap is 60% and the most is 50%`, `it is held back: memory disk
+/tmp is 85% and the most is 80%` or `it is held back: load is 13 for each of 4 processors and the most is 2`. The page
+Status shows it in the row of the machine. For swap and memory disks the orchestrator is told by the limit `held back by
+swap` or `held back by memory disk PATH` in the list Actions. It comes within a minute, also when no work waits, and
+ends when they hold the machine back no more. The load gives no such limit.
 
 #### Several factories on one machine
 
@@ -497,7 +542,9 @@ up = "3m"
   free. After the service started, nothing new begins until each factory has said what still runs, for at most 30
   seconds.
 - The work of a step or gate with `no_place` takes none of these places and waits for none, and nor does a task that a
-  schedule made for this machine while it is short of memory.
+  schedule made for this machine while it is short of memory, or held back by swap or a memory disk.
+- While swap, a memory disk or the load holds the machine back, one item of all factories together begins when none has
+  a place. The file has no keys for these three: the limits of the `machine_type` hold in each factory.
 - A `satelle serve` started by hand, and the service of another user, do not share these places and are not counted.
 
 ### How much memory a run takes
@@ -955,7 +1002,7 @@ A file with `name` describes one workflow. Gates, principles, queues, groups and
 | `steps.NAME.secrets` | The secrets the command is given. |
 | `steps.NAME.prime` | With `true`, only the prime does the work of this step. It waits for a place there like any other work, unless the step has `no_place`, also when the item has its place on another machine, and that place goes with it. When another machine becomes prime, that one does it, after the one before has ended what it still runs of it or `machine.work_grace` is over. An attempt that was refused a command because the lead had moved is [started again](RUN.md#choose-which-machine-leads). Its gates are judged on any machine. Only for a step with `agent` or `command`, and not for a gate. A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
 | `steps.NAME.prime_offers` | A list of words of `offers.scripts`, as in `["signed-in"]`. The work of this step and the gates of its `needs` start only while the prime offers all of these words, and until then the item waits at the step. Only for a step with `prime = true`, with `agent` or `command`. See "Which machine a step goes to", and "What one story needs of a machine" for the words. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
-| `steps.NAME.no_place` | With `true`, the command or the agent of this step needs no place. Which work is light enough for that is for the factory to say. It starts on a machine that may do it although that machine is full: the number of its items, its load and pressure, `parallel.limit` and the places it shares with other factories do not hold it back, and it is not counted among them. `prime`, the roles of the machine, tools, secrets, `max_stories = 0` (but for a task that a schedule made for that one machine), `groups.at_once` and `agents.NAME.at_once` still hold. For each factory a machine runs one command without a place at a time, those of gates among them, and the next one waits for its turn. Sessions without a place whose agent has no `at_once` also run one at a time there, beside the commands. While a machine is short of memory, no work without a place starts there either, see "When a machine is short of memory". The script of the command may run for `steps.NAME.limit`, or for 2 minutes without one, from its start to its end. After that it is ended, and the step could not be done, with the limit as the reason. The time before the script and after it does not count against that limit. Two fixed times end the work there, and the step then could not be done: when the script has not started 10 minutes after the work was given out, and when no result is there 10 minutes after the script ended. The gates of `before_push` run in the last of these. The reason says which of the two it was. After the first end at any of these three times the command is tried once more by itself, on the same machine and the same revision, once all that it started there has ended. After a second such end the step could not be done, and the reason tells of both: see [Gates](#gates). An agent keeps its own limit. The `needs` and `gates` of the step go by their own `gates.NAME.no_place`, and without it they take a place like any other work, but for the scripts of a gate with `ask`, which need none. The next step takes a place too. Only for a step with `agent` or `command`. A program from before this key cannot read the file, and one from before it was allowed for an agent refuses such a step: set it only when every machine and the server run a release that knows it. |
+| `steps.NAME.no_place` | With `true`, the command or the agent of this step needs no place. Which work is light enough for that is for the factory to say. It starts on a machine that may do it although that machine is full: the number of its items, its load and pressure, `parallel.limit` and the places it shares with other factories do not hold it back, and it is not counted among them. `prime`, the roles of the machine, tools, secrets, `max_stories = 0` (but for a task that a schedule made for that one machine), `groups.at_once` and `agents.NAME.at_once` still hold. For each factory a machine runs one command without a place at a time, those of gates among them, and the next one waits for its turn. Sessions without a place whose agent has no `at_once` also run one at a time there, beside the commands. While a machine is short of memory, no work without a place starts there either, see "When a machine is short of memory". While swap or a memory disk holds it back, no agent without a place starts there beside other work, see "When a machine is held back". The script of the command may run for `steps.NAME.limit`, or for 2 minutes without one, from its start to its end. After that it is ended, and the step could not be done, with the limit as the reason. The time before the script and after it does not count against that limit. Two fixed times end the work there, and the step then could not be done: when the script has not started 10 minutes after the work was given out, and when no result is there 10 minutes after the script ended. The gates of `before_push` run in the last of these. The reason says which of the two it was. After the first end at any of these three times the command is tried once more by itself, on the same machine and the same revision, once all that it started there has ended. After a second such end the step could not be done, and the reason tells of both: see [Gates](#gates). An agent keeps its own limit. The `needs` and `gates` of the step go by their own `gates.NAME.no_place`, and without it they take a place like any other work, but for the scripts of a gate with `ask`, which need none. The next step takes a place too. Only for a step with `agent` or `command`. A program from before this key cannot read the file, and one from before it was allowed for an agent refuses such a step: set it only when every machine and the server run a release that knows it. |
 | `steps.NAME.orchestrates` | With `true`, the agent of this step may act as the orchestrator. Only for a step with `agent` and `prime = true`, in a factory that sets `session.gone_after` and `session.yields_after`. See "An agent that acts as the orchestrator". A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `steps.NAME.trials` | The script of this step may raise trials of the commit of its own item and let them in where stories wait. This is the most trials that scripts raise of one commit in all, at least 1: those that ended count, those of a person do not. Without it such a script is refused. Only for a step with `command` and `prime = true`, and only with the table `trial` in `satelle.toml`. See "A trial that a script raises". A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `steps.NAME.needs` | Gates that must have passed before the work starts. |

@@ -440,7 +440,7 @@ func (f *Factory) obstacle(ctx context.Context, a engine.Action) (why string, fu
 			return why, false
 		}
 	}
-	if why := cmp.Or(f.shortHere(a), f.paced(c, a)); why != "" {
+	if why := cmp.Or(f.keptBack(cloud.Host{This: true}, a), f.paced(c, a)); why != "" {
 		return why, true
 	}
 	if held != "" {

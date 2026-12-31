@@ -439,6 +439,8 @@ type Load struct {
 	By       string    `json:"by,omitempty"`
 	Dynamic  bool      `json:"dynamic,omitempty"`
 	Short    *Shortage `json:"short,omitempty"`
+
+	Held []Shortage `json:"held,omitempty"`
 }
 
 type Shortage struct {
@@ -449,10 +451,50 @@ type Shortage struct {
 
 func (s Shortage) String() string { return "short of memory: " + s.Why }
 
+const (
+	MeasureSwap = "swap"
+	MeasureDisk = "memory disk"
+	MeasureLoad = "load"
+)
+
+func (s Shortage) OfRoom() bool { return s.Measure != MeasureLoad }
+
+func (l Load) HeldBy() string {
+	var whys []string
+	for _, s := range l.Held {
+		whys = append(whys, s.Why)
+	}
+	return strings.Join(whys, "; ")
+}
+
+func (l Load) OutOfRoom() (held []Shortage) {
+	for _, s := range l.Held {
+		if s.OfRoom() {
+			held = append(held, s)
+		}
+	}
+	return held
+}
+
 type Measure struct {
 	Name  string  `json:"name"`
 	Value float64 `json:"value"`
 	Fault string  `json:"fault,omitempty"`
+	Of    string  `json:"of,omitempty"`
+}
+
+func (m Measure) Called() string {
+	if m.Name == MeasureDisk && m.Of != "" {
+		return m.Name + " " + m.Of
+	}
+	return m.Name
+}
+
+func (m Measure) Amount() string {
+	if m.Name == MeasureLoad {
+		return fmt.Sprintf("%v for each of %s processors", m.Value, m.Of)
+	}
+	return fmt.Sprintf("%v%%", m.Value)
 }
 
 const (
@@ -695,6 +737,9 @@ func (h Host) HeldBack() string {
 	if l.Short != nil {
 		return "held back: " + l.Short.String()
 	}
+	if len(l.Held) != 0 {
+		return "held back: " + l.HeldBy()
+	}
 	var by []string
 	switch {
 	case l.By != "":
@@ -713,6 +758,9 @@ func (h Host) HeldBack() string {
 func (l Load) Takes() string {
 	if l.Short != nil {
 		return "takes no new work, " + l.Short.String()
+	}
+	if len(l.Held) != 0 {
+		return "takes no further item, held back: " + l.HeldBy()
 	}
 	if l.Dynamic && l.Number == l.Most {
 		items := "items"
@@ -733,7 +781,7 @@ func (l Load) Measured() string {
 		if m.Fault != "" {
 			said = append(said, m.Name+" cannot be read")
 		} else {
-			said = append(said, fmt.Sprintf("%s %v%%", m.Name, m.Value))
+			said = append(said, m.Called()+" "+m.Amount())
 		}
 	}
 	return strings.Join(said, ", ")

@@ -143,6 +143,10 @@ type Limits struct {
 	Pressure Pressure
 	Down     engine.Duration
 	Up       engine.Duration
+
+	Swap float64 `toml:"-"`
+	Disk float64 `toml:"-"`
+	Load float64 `toml:"-"`
 }
 
 type Pressure struct {
@@ -255,6 +259,7 @@ type Factory struct {
 	compared time.Time
 	stood    map[string]*stood
 	lent     *lent
+	seats    map[string]bool
 	called   bool
 	folded   engine.Running
 	took     bool

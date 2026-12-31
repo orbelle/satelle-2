@@ -142,7 +142,7 @@ func TestAMachineAloneTakesTheWorkItLeavesToOthersAfterItsTime(t *testing.T) {
 	)
 	m := w.machine("laptop", w.newer)
 	m.makeFactory("trial", map[string]string{
-		"machines.toml":        fmt.Sprintf("max_stories = 2\n[machines.%q]\nleaves = { small = %q }\n", name, long),
+		"machines.toml":        fmt.Sprintf("max_stories = 2\nmachine_type = \"server\"\n[machines.%q]\nleaves = { small = %q }\n", name, long),
 		"workflows/small.toml": flow,
 		"workflows/plain.toml": strings.Replace(flow, "\"small\"", "\"plain\"", 1),
 		"workflows/rules.toml": strings.Replace(rules, "[[workflows.rule]]", "[[workflows.rule]]\ncategory = \"plain\"\nworkflow = \"plain\"\n[[workflows.rule]]", 1),
