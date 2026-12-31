@@ -55,7 +55,8 @@ func TestASessionIsToldWhatWaitsAndAsksTheOperatorAsTheBriefSays(t *testing.T) {
 
 	said := w.brief(w.factory)
 	w.contains(said, "Satelle factory trial, in "+w.factory, "satelle ask ITEM FILE", "stands under Actions",
-		`kind = "do"`, "done, cannot, back", `kind = "decide"`, "none, back", `kind = "allow"`, "once, always, no, back")
+		`kind = "do"`, "done, cannot, back", `kind = "decide"`, "none, back", `kind = "allow"`, "once, always, no, back",
+		"\nsatelle role says what the roles of machines are for, and why; this machine: lead, leads now\n")
 	w.inOrder(said, fmt.Sprintf("Waits for the orchestrator: %d\n", 1+lack), "- "+asks+" plan: Part asked: action ", "decide: Which part\n",
 		"Messages to the orchestrator without an answer", ": 1\n", "- "+told+" about "+asks+" from ", ": Take the red one\n",
 		"from outside without an answer", ": 1\n", "- "+other+": Part other: 1 new, the last from eve@shop.example by mail\n")
@@ -104,12 +105,20 @@ func TestABriefThatIsTooLongCountsTheRestAndNamesTheCommand(t *testing.T) {
 		}
 		return s
 	}
-	said := briefOf(status(200, 50), "/factory", words)
+	many := status(200, 50)
+	many.CanRun = &host.CanRun{Takes: &engine.RoleWork{}}
+	for i := range 200 {
+		many.CanRun.Roles = append(many.CanRun.Roles, fmt.Sprintf("role-%d", i))
+	}
+	said := briefOf(many, "/factory", words)
 	if n := utf8.RuneCountInString(said); n > 8000 {
 		t.Errorf("the brief has %d characters", n)
 	}
 	if !strings.Contains(said, words) || !strings.Contains(said, "once, always, no, back") {
 		t.Errorf("the words of the factory or how to ask are cut:\n%s", said)
+	}
+	if line := regexp.MustCompile(`(?m)^satelle role says .*this machine: lead, leads now, can run role-0, .*…$`).FindString(said); line == "" || utf8.RuneCountInString(line) > 300 {
+		t.Errorf("the line on the role of a machine with many is %q:\n%s", line, said)
 	}
 	lists := regexp.MustCompile(`(?m)^.*: (\d+)\n((?:- .*\n)+)and (\d+) more: satelle status$`).FindAllStringSubmatch(said, -1)
 	if len(lists) != 3 {

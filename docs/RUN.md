@@ -706,6 +706,49 @@ satelle lead MACHINE
   the one that is prime need a release that has it: those up to 2.3.322 do not, and `satelle help` lists `lead` where
   it is there. The serve of the prime has to run that release too. The machine that is named needs no newer one.
 
+### Ask what the roles are
+
+```sh
+satelle role
+satelle role NAME
+satelle role --machine MACHINE
+```
+
+- `satelle role` lists `lead`, `worker` and each other role of `can_run.roles`, with one line on what it is for, and says
+  which of them hold for this machine.
+- `satelle role lead` and `satelle role worker` say what such a machine does, what it does not do and why. `worker` is the
+  name of every machine that is not the lead. A factory can have a role with that name too, which is then shown beside it.
+- `satelle role NAME` says which workflows and listed gates the role takes, and gives the line that the factory wrote for it
+  in [`can_run.about`](SUBSTRATE.md#which-machine-a-step-goes-to), or says that it gave none.
+- `satelle role --machine MACHINE` says which roles that machine has, whether they come from `machines.toml`, from its start
+  or from neither, and what it takes and leaves for that reason. Apart from that it says what the machine joined for, and
+  what it leaves for that. Without `MACHINE` it is about the machine where it is run.
+- `satelle role orchestrator` answers as `satelle role lead`, and says that the role is now called lead.
+- `satelle role --json`, also with a name or a machine, gives the same answer as JSON.
+- It reads neither the state nor the whole ledger, and starts no agent. Where `serve` does not run it asks the server for
+  the machines. When that does not answer, it says so and shows what was last heard of them.
+
+A role and what a machine joined for are two things, and `lead` is a word of both:
+
+| | Role | Joined for |
+|---|---|---|
+| Set with | `machines.NAME.can_run` in `machines.toml`, or `SATELLE_CAN_RUN` | `satelle join --as` |
+| Values | `lead`, and the names that the factory chose | `lead`, `work`, `own`, `watch` |
+| Says | which workflows and gates the machine is given | what it may do for its person |
+
+So a machine with the role `lead` that joined with `work` never leads, and one that joined with `watch` takes no work
+whatever its roles are.
+
+It also answers in a checkout of a repository that a factory names under `repositories`, when that factory was
+[given to the service](#the-service) of this machine:
+
+- The checkout is the one at `path` or a worktree of it, or its git remote has the address of `url` or of the remote at
+  `path`. A `/` or `.git` at the end makes no difference. An address with ssh and one with https count as two: set
+  `SATELLE_FACTORY` to the folder of the factory there.
+- Where several factories name the repository it lists them. Run it in the folder of one of them, or set
+  `SATELLE_FACTORY` to it.
+- Where no factory is found, it still says what lead and worker are, and that no factory was found.
+
 #### When a machine makes its state
 
 After a start, and after an update, a machine takes the lead only when its state is in place: `state.db` is there, has
@@ -908,7 +951,8 @@ the next serve; the newest 100 are kept.
 
 `serve`, `service run`, `join`, `worker`, `brief` and `query --follow` read the
 whole ledger each time, and never cause such a line. Nor does a command that
-uses the state, or that only writes it again after new entries.
+uses the state, or that only writes it again after new entries. `role` reads
+neither the state nor the whole ledger.
 
 Only one command of a user makes the state on a machine at a time, for all
 factories together. Another one that cannot use the kept state waits for its
@@ -3629,6 +3673,7 @@ in its chat. `satelle brief` prints what it needs to know:
 - that work that happens outside of Satelle is not recorded in it,
 - how a question is put to the operator with `satelle ask`, with the three kinds of an action, their keys and their
   answers,
+- which role this machine has, and that [`satelle role`](#ask-what-the-roles-are) says what the roles are for,
 - the words of the factory, when it has some: `session.skill` in [The files of a factory](SUBSTRATE.md),
 - what waits for the orchestrator, and which messages, to the orchestrator and from outside, have no answer,
 - which [exception](#open-an-exception-for-an-outage) is open, or has ended without words on what was changed,

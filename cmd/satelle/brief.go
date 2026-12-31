@@ -114,6 +114,7 @@ func followsOf(t engine.Trouble) string {
 func briefOf(s host.Status, root, words string) string {
 	replies := func(kind string) string { return strings.Join(engine.Call{Kind: kind}.Answers(), ", ") }
 	text := briefLine("This is the Satelle factory %s, in %s", s.Name, root) + notRecorded + fmt.Sprintf(howToAsk, replies(engine.CallDo), replies(engine.CallDecide), replies(engine.CallAllow))
+	text += "\n" + briefLine("satelle role says what the roles of machines are for, and why; this machine: %s", briefRole(s))
 	if words = strings.TrimSpace(words); words != "" {
 		text += "\n" + words + "\n"
 	}
@@ -171,6 +172,19 @@ func briefOf(s host.Status, root, words string) string {
 		text += l.head() + strings.Join(l.rows[:l.shown], "") + l.rest()
 	}
 	return text
+}
+
+func briefRole(s host.Status) string {
+	h, can, known := ownRole(s)
+	switch {
+	case s.Joined != nil && s.Joined.Removed:
+		return wasRemoved
+	case !known:
+		return roleUnknown
+	case can.Takes == nil:
+		return roleOf(h, can)
+	}
+	return roleOf(h, can) + ", " + can.String()
 }
 
 func briefLine(format string, args ...any) string {

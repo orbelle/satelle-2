@@ -599,6 +599,10 @@ func (f *Factory) hostNamed(ctx context.Context, name string) (h cloud.Host, cal
 	if j != nil && len(j.Hosts) != 0 {
 		hosts = j.Hosts
 	}
+	return c.oneCalled(hosts, name)
+}
+
+func (c Config) oneCalled(hosts []cloud.Host, name string) (h cloud.Host, called string, err error) {
 	found := c.called(hosts, name)
 	var known []string
 	for _, h := range hosts {

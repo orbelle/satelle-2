@@ -642,7 +642,7 @@ func (h Host) Kind(roles []string) string {
 	if h.Prime || slices.Equal(roles, []string{staff.Lead}) {
 		return staff.Lead
 	}
-	return "worker"
+	return staff.Worker
 }
 
 func (h Host) Full() string { return h.can().Full }
