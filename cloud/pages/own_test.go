@@ -232,6 +232,9 @@ func TestWhoTakesBackAnAnswerIsJudgedByTheirRights(t *testing.T) {
 	if !offersBack(w.page(at), first) {
 		t.Errorf("the answer of di has no button:\n%s", words(w.page(at)))
 	}
+	if body := w.page(at); strings.Contains(body, "http-equiv") || !strings.Contains(body, `<a href="">Look again</a>`) {
+		t.Errorf("the page with the button loads itself again, or has no link that does:\n%s", body)
+	}
 	w.source.person = "cy"
 	if got := w.post(backOf(first)); got.Code != http.StatusNotFound || w.last().Back {
 		t.Errorf("whoever may only see takes back an answer with %d", got.Code)

@@ -135,7 +135,7 @@ func Resume(store Store, stock Stock, host string, now func() time.Time) (*Book,
 	return &Book{store: store, now: now, host: host, f: f}, nil
 }
 
-func (b *Book) Loses(tell func(why error)) {
+func (b *Book) Loses(tell func(why error) (done func(), err error)) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.lost = tell
@@ -171,7 +171,11 @@ func (b *Book) load() error {
 
 func (b *Book) anew(why error) error {
 	if b.shelf != nil && why != nil && b.lost != nil {
-		b.lost(why)
+		done, err := b.lost(why)
+		if err != nil {
+			return err
+		}
+		defer done()
 	}
 	b.shelf, b.f = nil, newFolder()
 	return b.sync()

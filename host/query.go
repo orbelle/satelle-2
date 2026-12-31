@@ -15,6 +15,11 @@ import (
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
+var (
+	errFollows   = errors.New("a question that follows reads the whole ledger")
+	errNotJoined = errors.New("this factory has not joined a server, so there is none to ask")
+)
+
 type Going struct {
 	Follow bool
 	Wait   *time.Duration
@@ -211,7 +216,7 @@ func QueryServer(ctx context.Context, root string, question []byte, tell func([]
 		return err
 	}
 	if j == nil {
-		return errors.New("this factory has not joined a server, so there is none to ask")
+		return errNotJoined
 	}
 	s, err := client.SignedIn(j.Server)
 	if err != nil {
@@ -234,33 +239,43 @@ func (f *Factory) readTo() (uint64, error) {
 }
 
 func (q *inquiry) opens(after *query.Mark, goes Going) (shelf *stateShelf, err error) {
-	last, err := q.store.last()
-	if err != nil {
-		return nil, err
-	}
-	q.at, q.store.to = time.Now(), last
-	if after != nil {
-		if err := q.after(after, last); err != nil {
-			return nil, err
-		}
-	}
 	host, _ := os.Hostname()
 	clock := func() time.Time { return q.at }
-	if !goes.Follow {
-		s, why := openShelf(q.f.runtime(stateFile))
-		if why == nil {
-			if why = q.store.fits(s.stateHead, q.by.Form, q.store.to); why == nil {
-				q.book, err = q.f.restored(q.store, s, q.by, q.store.to, host, clock)
-				q.f.Book = q.book
-				return s, err
-			}
-			s.close()
+	uses := func() (why, err error) {
+		last, err := q.store.last()
+		if err != nil {
+			return nil, err
 		}
-		q.f.madeAgain(q.by, q.store.to, why)
+		q.at, q.store.to = time.Now(), last
+		if after != nil {
+			if err := q.after(after, last); err != nil {
+				return nil, err
+			}
+		}
+		if goes.Follow {
+			return errFollows, nil
+		}
+		s, why := openShelf(q.f.runtime(stateFile))
+		if why != nil {
+			return why, nil
+		}
+		if why = q.store.fits(s.stateHead, q.by.Form, q.store.to); why != nil {
+			s.close()
+			return why, nil
+		}
+		shelf = s
+		q.book, err = q.f.restored(q.store, s, q.by, q.store.to, host, clock)
+		return nil, err
 	}
-	q.book, err = engine.Open(q.store, host, clock)
+	err = q.f.usesOrMakes(q.ctx, uses, func(why error) (err error) {
+		if !goes.Follow {
+			q.f.madeAgain(q.by, q.store.to, why)
+		}
+		q.book, err = engine.Open(q.store, host, clock)
+		return err
+	})
 	q.f.Book = q.book
-	return nil, err
+	return shelf, err
 }
 
 func (q *inquiry) after(after *query.Mark, last uint64) error {
@@ -454,7 +469,13 @@ func (q *inquiry) anew(why error) (err error) {
 	q.f.madeAgain(q.by, q.store.to, why)
 	q.store.fresh, q.ruled = nil, 0
 	q.now(time.Now())
-	if err := q.book.Restart(); err != nil {
+	done, err := q.f.takesTurn(q.ctx)
+	if err != nil {
+		return err
+	}
+	err = q.book.Restart()
+	done()
+	if err != nil {
 		return err
 	}
 	if err := q.sees(); err != nil {

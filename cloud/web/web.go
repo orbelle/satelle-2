@@ -104,7 +104,11 @@ func (s Site) Run(ctx context.Context) {
 	}
 	if !s.web.Still {
 		clearing.Go(func() {
-			s.web.pages.Run(s.web.Report.Under(ctx, service.KindService, "state"), s.web.store, func(err error) { s.web.Log.Printf("the state of a factory cannot be brought forward: %v", err) })
+			ctx := s.web.Report.Under(ctx, service.KindService, "state")
+			s.web.pages.Run(ctx, s.web.store, func(err error) {
+				s.web.Log.Printf("the state of a factory cannot be brought forward: %v", err)
+				service.Fail(ctx, err)
+			})
 		})
 	}
 	<-ctx.Done()
@@ -185,6 +189,7 @@ func New(c Config, provider *oidc.RP, s *service.Service, held *store.Server, ma
 		service.Write(out, http.StatusOK, cloud.Address{Hub: w.Hub})
 		return nil
 	})
+	machine("GET "+cloud.ServicesPath, w.services)
 	machine("POST "+cloud.DevicePath, w.ask)
 	machine("POST "+cloud.TokenPath, w.redeem)
 	machine("POST "+cloud.RevokePath, w.revoke)
@@ -281,19 +286,22 @@ func (s session) maker(factory string) string {
 func (s session) form() string { return derived(s.secret, "form") }
 
 func (w *web) session(r *http.Request) (session, error) {
-	secret := w.get(r, "session")
+	return w.opened(r.Context(), w.get(r, "session"))
+}
+
+func (w *web) opened(ctx context.Context, secret string) (session, error) {
 	if secret == "" {
 		return session{}, cloud.ErrNotFound
 	}
 	if secret, reader := strings.CutPrefix(secret, readerMark); reader {
-		account, err := w.store.Reading(r.Context(), secret)
+		account, err := w.store.Reading(ctx, secret)
 		return session{Account: account, secret: secret, reader: true}, err
 	}
 	if secret, check := strings.CutPrefix(secret, cloud.CheckMark); check {
-		account, err := w.store.Checking(r.Context(), secret)
+		account, err := w.store.Checking(ctx, secret)
 		return session{Account: account, secret: secret, reader: true, check: true}, err
 	}
-	account, err := w.store.Session(r.Context(), secret)
+	account, err := w.store.Session(ctx, secret)
 	return session{Account: account, secret: secret}, err
 }
 
@@ -387,6 +395,7 @@ func (w *web) callback(out http.ResponseWriter, r *http.Request) error {
 	to, _ := base64.RawURLEncoding.DecodeString(held[2])
 	failed := func(err error) error {
 		w.Log.Printf("a sign-in failed: %v", err)
+		service.Fail(r.Context(), err)
 		return cloud.Refuse(http.StatusBadGateway, "The sign-in service did not confirm who you are. Sign in again.")
 	}
 	p, err := w.provider.Discover(r.Context())

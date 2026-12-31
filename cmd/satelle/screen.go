@@ -57,7 +57,11 @@ type readers struct {
 }
 
 func (c call) screen(root string) error {
-	if f, err := host.Look(root, ""); err == nil {
+	f, err := host.Look(c.ctx, root, "")
+	if errors.Is(err, host.ErrEnded) {
+		return err
+	}
+	if err == nil {
 		err = errors.Join(mayRead(f, ""), f.Close())
 		if err != nil {
 			return err

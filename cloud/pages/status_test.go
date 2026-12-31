@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
@@ -14,7 +15,7 @@ const standing = home + "status"
 
 var (
 	aDot   = regexp.MustCompile(`<span class="dot (tone-[a-z]+)" role="img" aria-label="([^"]*)"`)
-	aBadge = regexp.MustCompile(`<span class="(?:badge|word) (tone-[a-z]+)">([^<]*)</span>`)
+	aBadge = regexp.MustCompile(`<span class="chip kv-state (tone-[a-z]+)"><b>state</b>:([^<]*)</span>`)
 )
 
 func markOf(row string) (dot, badge string) {
@@ -59,12 +60,13 @@ func TestStatusShowsEachMachineAndThenEachAgentWithWhatItCanDo(t *testing.T) {
 	body := w.page(standing)
 	w.equal("the lists", headsOf(body), "Machines 2", "Agents 4")
 	w.equal("the rows", entriesOf(body), "machine-4", "machine-7", "agent-grumbler", "agent-scribe", "agent-critic", "agent-spare")
-	w.dotted("machine-4", "tone-running seen", "Machine ann-nut m4 2.3.32 orchestrator :active check :unchecked role :all █ ░░░░░ 1 / 6 2h 10m")
-	w.dotted("machine-7", "tone-running seen", "Machine ann-attic m7 2.3.32 check :unchecked role :all ░░ 0 / 2 3h 4m")
-	w.dotted("agent-scribe", "tone-running works", "Agent scribe works m4 m7 quill goose "+checked)
-	w.dotted("agent-critic", "tone-waiting works on some", "Agent critic works on some m4 m7 quill goose "+checked)
-	w.dotted("agent-spare", "tone-parked not checked yet", "Agent spare not checked yet m4 m7 quill goose "+checked)
-	if got, want := words(w.line(standing, "agent-grumbler")), "Agent grumbler at its limit until "+until.UTC().Format("2 Jan 15:04")+" UTC m4 m7 quill goose "+checked; got != want {
+	w.dotted("machine-4", "tone-running seen", "m4 ann-nut version :2.3.32 orchestrator :active check :unchecked role :all █ ░░░░░ 1 / 6 2h 10m")
+	w.equal("the places in the column", []string{placesIn(rowsOf(body)["machine-4"]), placesIn(rowsOf(body)["machine-7"])}, "█ ░░░░░ 1 / 6", "░░ 0 / 2")
+	w.dotted("machine-7", "tone-running seen", "m7 ann-attic version :2.3.32 check :unchecked role :all ░░ 0 / 2 3h 4m")
+	w.dotted("agent-scribe", "tone-running works", "scribe state :works machine :m4 machine :m7 program :quill model :goose "+checked)
+	w.dotted("agent-critic", "tone-waiting works on some", "critic state :works on some machine :m4 machine :m7 program :quill model :goose "+checked)
+	w.dotted("agent-spare", "tone-parked not checked yet", "spare state :not checked yet machine :m4 machine :m7 program :quill model :goose "+checked)
+	if got, want := words(w.line(standing, "agent-grumbler")), "grumbler state :at its limit until :"+until.UTC().Format("2 Jan 15:04")+" UTC machine :m4 machine :m7 program :quill model :goose "+checked; got != want {
 		t.Errorf("an agent at its limit says %q, and not %q", got, want)
 	}
 	if strings.Contains(between(body, `<div class="entries">`, `<nav class="labels"`), `method="post"`) {
@@ -142,23 +144,26 @@ func TestWhatIsNotSeenOrCannotWorkStandsFirstOnStatusWithItsMark(t *testing.T) {
 		w.source.hosts = []cloud.Host{first}
 		w.equal(c.when, entriesOf(w.page(standing)), "machine-4", "agent-scribe", "agent-spare")
 		marked(c.when, "agent-scribe", c.want)
-		if shown := strings.Contains(words(w.line(standing, "agent-scribe")), " until "); shown != (c.scribe.State == cloud.AtLimit) {
+		if shown := strings.Contains(words(w.line(standing, "agent-scribe")), " until :"); shown != (c.scribe.State == cloud.AtLimit) {
 			t.Errorf("%s: it says until when: %t", c.when, shown)
 		}
 		second.Agents = []cloud.Agent{spare, agent("scribe", "", cloud.Working)}
 		w.source.hosts = []cloud.Host{first, second}
 		w.equal(c.when+" on one of two machines", entriesOf(w.page(standing)), "machine-4", "machine-5", "agent-spare", "agent-scribe")
-		w.has(c.when+" on one of two machines", words(w.line(standing, "agent-scribe")), "scribe works on some m4 m5")
+		w.has(c.when+" on one of two machines", words(w.line(standing, "agent-scribe")), "scribe state :works on some machine :m4 machine :m5")
 	}
 }
 
 func TestARowOfStatusOpensAsOnThePageOfItsKind(t *testing.T) {
 	t.Parallel()
-	w := busy(t)
-	if got, want := w.openedAt(standing, "agent-scribe"), w.openedAt(home+"agents", "agent-scribe"); got != want || got == "" {
-		t.Errorf("an agent opens on Status as %q, and on its page as %q", got, want)
-	}
-	w.source.hosts[0].Machine, w.source.hosts[1].Machine = "ann-nut", "ann-attic"
-	detail := w.viewed(standing, "machine-4")
-	w.showsField("under its short name", detail, "Name", "ann-nut")
+	synctest.Test(t, func(t *testing.T) {
+		w := busy(t)
+		if got, want := w.openedAt(standing, "agent-scribe"), w.openedAt(home+"agents", "agent-scribe"); got != want || got == "" {
+			t.Errorf("an agent opens on Status as %q, and on its page as %q", got, want)
+		}
+		w.source.hosts[0].Machine, w.source.hosts[1].Machine = "ann-nut", "ann-attic"
+		detail := w.viewed(standing, "machine-4")
+		w.showsField("under its short name", detail, "Name", "ann-nut")
+		time.Sleep(time.Hour)
+	})
 }

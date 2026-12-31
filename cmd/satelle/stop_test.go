@@ -24,7 +24,8 @@ func TestServeStoppedWhileGitReadsWhatTheWorkLeftFailsNoWork(t *testing.T) {
 	} {
 		t.Run(c.kind, func(t *testing.T) {
 			t.Parallel()
-			w := newWorld(t)
+			w := newWorld(t, "scripts/legal-ask", "echo ", "touch attachments/article.txt\necho ",
+				"scripts/legal-answer", "test -e ", "touch attachments/article.txt\ntest -e ")
 			w.git(w.child, "branch", "-m", "main", "trunk")
 			w.git(w.child, "symbolic-ref", "refs/heads/main", "refs/heads/trunk")
 			w.wrapGit(`case "$*" in

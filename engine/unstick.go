@@ -61,7 +61,7 @@ func (b *Book) unsticks(id string, by Actor, build func() (entry, error)) error 
 			return v.unsticker(by)
 		}
 		return b.f.applied.works(by, b.f.item(id))
-	}, one(build))
+	}, b.lifts(build))
 	var refusal Refusal
 	if help == "" || !errors.As(err, &refusal) {
 		return err

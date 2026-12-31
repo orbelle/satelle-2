@@ -562,15 +562,15 @@ func filled(t *testing.T) *world {
 
 func TestTheOverviewShowsWhatStatusPrintsAC1(t *testing.T) {
 	w := filled(t)
-	w.shows(home, "Scriptorium", "sto_2 Sonnet of dust inking ● scribe @ desk for ", "Actions 3")
+	w.shows(home, "Scriptorium", "sto_2 Sonnet of dust inking ● scribe @ desk ", "Actions 3")
 	w.shows(home+"machines", "Atelier 2 0 3")
-	w.shows(home+"start/idea", "sto_5 Untouched haiku idea backlog for ")
+	w.shows(home+"start/idea", "sto_5 Untouched haiku idea backlog ")
 	w.has("what sto_5 waits for", w.openedAt(home+"start/idea", "s-sto_5"), "Why it waits gate worthy has no result that stands for this revision")
-	w.shows(filter("queues/monday"), "queue monday holds 1 and waits to be started by person", "sto_4 Ballad shelf next for ")
+	w.shows(filter("queues/monday"), "queue monday holds 1 and waits to be started by person", "sto_4 Ballad shelf next ")
 	w.has("what sto_4 waits for", w.openedAt(filter("queues/monday"), "s-sto_4"), "Why it waits waits in queue monday")
 	w.shows(home+"needs",
-		"sto_1 Ode to rain: patron is asked to pass it inking operator for ",
-		"sto_3 Lost limerick: the ink ran dry ! limbo orchestrator for ",
+		"sto_1 Ode to rain: patron is asked to pass it inking operator ",
+		"sto_3 Lost limerick: the ink ran dry ! limbo orchestrator ",
 		"Queue queue monday holds 1 and waits to be started by person waits operator")
 	w.shows("/f/", "Scriptorium no machine last event", "Actions 2")
 	w.shows(listed+"/sto_3", "Last move the ink ran dry")

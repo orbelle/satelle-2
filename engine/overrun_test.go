@@ -48,12 +48,12 @@ func TestALimitNamesTheMachinesThatWereAtWorkWhenItRanOut(t *testing.T) {
 			w.must(w.book.Do(a, satelle, "host 1"))
 			w.passed(a)
 		}, KindExpire, OpFinished, nil},
-		"a gate without a place": {works("look"), map[string]Gate{"look": {Command: "it", NoPlace: true, Limit: hour}}, func(w *world) {
-			w.beginsNext("sto_1")
+		"a gate without a place": {works("look"), map[string]Gate{"look": {Review: "it", Agents: []string{"reader"}, NoPlace: true, Limit: hour}}, func(w *world) {
+			w.must(w.book.Do(w.first(KindCold, "sto_1"), satelle, "host 1"))
 		}, KindExpire, OpFinished, nil},
-		"a step without a place": {func(s *Step) { s.Needs, s.Limit = nil, hour }, nil, func(w *world) {
-			w.beginsNext("sto_1")
-		}, KindExpire, OpFinished, nil},
+		"a step without a place": {func(s *Step) { s.Command, s.Agent, s.Needs, s.Limit = "", "coder", nil, hour }, nil, func(w *world) {
+			w.must(w.book.Do(w.first(KindAgent, "sto_1"), satelle, "host 1"))
+		}, KindMove, OpMoved, nil},
 	} {
 		w := withoutPlace(t, c.step, c.gates)
 		w.atSecond("sto_1")

@@ -662,8 +662,8 @@ func TestTheTitleOfAnActionSaysWhatIsAskedAndAboutWhichStory(t *testing.T) {
 			"s-sto_6":      fmt.Sprintf("%d Fetch the paper (Title of sto_6) do operator", doing),
 			"s-sto_7":      fmt.Sprintf("%d Does Title of sto_7 please? decide operator", question),
 			"s-sto_8":      fmt.Sprintf("%d Is it good? (Title of sto_8) decide operator", plain),
-			"s-sto_1":      "sto_1 Ode to rain: patron is asked to pass it inking operator for mood :wet tag :long",
-			"s-sto_3":      "sto_3 Lost limerick: the ink ran dry ! limbo orchestrator for",
+			"s-sto_1":      "sto_1 Ode to rain: patron is asked to pass it inking operator mood :wet tag :long",
+			"s-sto_3":      "sto_3 Lost limerick: the ink ran dry ! limbo orchestrator",
 			"queue-monday": "Queue queue monday holds 1 and waits to be started by person waits operator",
 		} {
 			if got := w.ageless(path, w.line(path, key)); got != want {

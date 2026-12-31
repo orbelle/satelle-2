@@ -81,7 +81,6 @@ func (p page) itemRow(e placed) row {
 		r.Updated = p.age(p.kept.stood(e))
 		return r
 	}
-	r.Under = append(r.Under, p.since("for ", it.Entered, ""))
 	r.finding(p.foundIn(e))
 	r.Tags = p.tagging(it)
 	r.Updated = p.age(p.kept.lastOf(e))
@@ -147,7 +146,6 @@ func (p page) shortRow(l *list, e placed) row {
 	r := p.row(cell{ID: it.ID}, e.key(), p.kept.viewAt(e), title)
 	r.Key, r.Stands = rowKey(e), stands(p.shortly(it), worded(p.awaited(e)))
 	r.cues(p.cue(e))
-	r.Under = append(r.Under, cell{Class: "since", Text: "for ", Age: age(p.now.Sub(it.Entered))})
 	r.finding(p.foundIn(e))
 	if tags := tagsIn(it.Tags, l.room); tags != "" {
 		r.Under = append(r.Under, cell{Class: "tags", Text: tags})
