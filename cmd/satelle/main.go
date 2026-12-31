@@ -29,6 +29,7 @@ var usage = `satelle COMMAND
                                     in a factory or the worktree of a story it also names each open item that would
                                     lose an agent or repository it still needs;
                                     where can_run gives roles, each workflow has to be in a role;
+                                    the role lead hands out the work, and orchestrator is still read for it;
                                     a role can also list a gate, which has to be there;
                                     a workflow that a machine leaves to others has to be there and needs a time;
                                     pool names the command that starts and stops machines, the secret it needs and

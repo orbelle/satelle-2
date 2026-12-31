@@ -47,7 +47,7 @@ func TestAMachineGetsTheWorkOfTheWorkflowsOfItsRoles(t *testing.T) {
 	goes("roles from the file", "small", "host 2", "")
 	goes("roles from the file", "tidy", "host 3", "")
 	w.joinedBy(map[string]offer{"attic": says("smith")})
-	goes("the file before what the machine said", "tidy", "", "m1: it can run orchestrator, and workflow tidy is for smith; m2: it can run scribe, and workflow tidy is for smith")
+	goes("the file before what the machine said", "tidy", "", "m1: it can run lead, and workflow tidy is for smith; m2: it can run scribe, and workflow tidy is for smith")
 	w.joinedBy(map[string]offer{"box": says("smith")})
 	goes("a role from the start", "tidy", "host 2", "")
 	goes("a role from the start", "small", "", "m2: it can run smith, and workflow small is for scribe")
@@ -118,6 +118,21 @@ func TestAMachineGetsTheWorkOfTheWorkflowsOfItsRoles(t *testing.T) {
 	w.goes("a step in a factory without a table", workOf("sto_1", "small")["a step"], "host 2", "")
 	w.joinedBy(map[string]offer{"box": {Items: 90, CanRun: []string{"smth"}}})
 	w.goes("a step beside a machine that names a role in a factory without a table", workOf("sto_1", "small")["a step"], "host 1", "")
+
+	for table, others := range map[string][]string{"lead": {"lead", "orchestrator"}, "orchestrator": {"lead"}} {
+		w.put(map[string]string{"workflows/rules.toml": "[can_run.roles]\n" + table + " = [\"small\"]\nscribe = []\nsmith = [\"tidy\"]\n" + onlyRule,
+			machinesFile: "max_stories = 9\n[machines.nut]\ncan_run = [\"scribe\"]\n[machines.attic]\ncan_run = [\"lead\"]\n"})
+		leads := map[string]offer{"attic from the file": says()}
+		for _, word := range others {
+			leads["box that said "+word] = says(word)
+		}
+		for name, said := range leads {
+			machine, _, _ := strings.Cut(name, " ")
+			w.joinedBy(map[string]offer{machine: said})
+			goes(table+" in the table, "+name, "small", "host 2", "")
+			goes(table+" in the table, "+name, "tidy", "", "m2: it can run lead, and workflow tidy is for smith")
+		}
+	}
 }
 
 const gatesOfSmall = "[gates.seen]\ncommand = \"small\"\n[gates.asked]\nask = \"small\"\nanswer = \"small\"\n" + onlyRule

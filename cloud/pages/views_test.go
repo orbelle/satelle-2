@@ -731,7 +731,7 @@ func TestAC10MachinesStartsWithTheCommitAndTheLoad(t *testing.T) {
 	w := layout(t)
 	text := words(between(w.page(home+"machines"), `<div class="entries">`, `<nav class="labels"`))
 	last := -1
-	for _, part := range []string{"applied ", "Atelier", "m4 nut orchestrator :active check :unchecked role :all"} {
+	for _, part := range []string{"applied ", "Atelier", "m4 nut lead :active check :unchecked role :lead workflow :all"} {
 		at := strings.Index(text, part)
 		if at <= last {
 			t.Errorf("AC10: %q stands at %d, after %d: %s", part, at, last, text)

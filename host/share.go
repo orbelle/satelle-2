@@ -31,7 +31,7 @@ const (
 	silence   = 20 * time.Second
 )
 
-const onlyPrime = "only the orchestrator does this step"
+const onlyPrime = "only the lead does this step"
 
 type Unheard = query.Unheard
 
@@ -477,7 +477,7 @@ func (f *Factory) carryOut(ctx context.Context, a engine.Action) parcel {
 		if c := h.at(); c != nil {
 			f.endChild(c)
 		}
-		return lost("%s, and this machine is not the orchestrator any more", onlyPrime)
+		return lost("%s, and this machine is not the lead any more", onlyPrime)
 	}
 	if a.Gate == "" && h != nil && h.parcel != nil {
 		if why := f.awaitsApplied(ctx, a, h.parcel.Now.ID); why != "" {
@@ -511,7 +511,7 @@ func (f *Factory) carryOut(ctx context.Context, a engine.Action) parcel {
 			a.Session = ""
 		}
 		if err == nil && !p.hasCommits() {
-			err = errors.New("the files of an item with no repository stay on the orchestrator")
+			err = errors.New("the files of an item with no repository stay on the lead")
 		}
 		if err == nil {
 			err = f.hold(ctx, a.Source)
@@ -1346,10 +1346,10 @@ func (f *Factory) unfit(ctx context.Context, h cloud.Host, a engine.Action, targ
 	}
 	if !h.This {
 		if f.applies(a) {
-			return "what applies commits of the factory runs on the orchestrator", never
+			return "what applies commits of the factory runs on the lead", never
 		}
 		if a.Look != nil {
-			return "a waiting story is looked at on the orchestrator", never
+			return "a waiting story is looked at on the lead", never
 		}
 		if !ok && h.Runs() == nil {
 			return "it does not say what it can do, nor which satelle it runs, and " + cloud.PrimeRuns(hosts), perhaps
@@ -1361,7 +1361,7 @@ func (f *Factory) unfit(ctx context.Context, h cloud.Host, a engine.Action, targ
 			return "it starts nothing new until it has changed its program", perhaps
 		}
 		if target == "" {
-			return "the files of an item with no repository stay on the orchestrator", never
+			return "the files of an item with no repository stay on the lead", never
 		}
 	} else if f.role.started && target == "" {
 		if remote, err := f.filesRemote(ctx); err == nil && remote == "" {

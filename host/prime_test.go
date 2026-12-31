@@ -292,7 +292,7 @@ func TestAMachineWithoutServeListsWhatThePrimeLacks(t *testing.T) {
 	a, b := s.lacking()
 	a.serve()
 	a.says("this machine is prime under number")
-	const why = "waits for its files at revision aaaaaaaaaaaa, which the orchestrator does not hold: nut did the last work on them"
+	const why = "waits for its files at revision aaaaaaaaaaaa, which the lead does not hold: nut did the last work on them"
 	a.until("status lists it on the other machine", func() bool {
 		_, _, lines := b.listedAs("sto_1")
 		return len(lines["orchestrator"]) == 1 && lines["orchestrator"][0].What == why && len(lines["waits"]) == 0

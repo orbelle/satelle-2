@@ -51,7 +51,7 @@ func (s stage) lapse(t *testing.T) {
 
 func TestAC2AHostOfAPersonOrAKeyComesBeforeADeviceAndOneThatHandedBackComesLast(t *testing.T) {
 	t.Parallel()
-	for _, c := range []struct{ first, offer string }{{"person", ""}, {"key", ""}, {"person", `{"can_run":["orchestrator","tester"]}`}, {"key", `{"can_run":["orchestrator","tester"]}`}} {
+	for _, c := range []struct{ first, offer string }{{"person", ""}, {"key", ""}, {"person", `{"can_run":["orchestrator","tester"]}`}, {"key", `{"can_run":["orchestrator","tester"]}`}, {"person", `{"can_run":["lead","tester"]}`}, {"key", `{"can_run":["lead"]}`}} {
 		first := c.first
 		s := open(t)
 		beat := func(who store.Machine, leaves bool) cloud.Naming {

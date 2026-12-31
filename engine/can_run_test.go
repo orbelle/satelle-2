@@ -71,7 +71,7 @@ func withRoles(t *testing.T, source, text string) *Set {
 	return set
 }
 
-const roleTable = "[can_run.roles]\norchestrator = []\nsmith = [\"small\"]\nscribe = [\"small\"]\n"
+const roleTable = "[can_run.roles]\nlead = []\nsmith = [\"small\"]\nscribe = [\"small\"]\n"
 
 func TestAWorkflowCanStandInSeveralRoles(t *testing.T) {
 	t.Parallel()
@@ -99,6 +99,62 @@ func TestARoleCanListAGateBesideWorkflows(t *testing.T) {
 	for gate, want := range map[string][2]string{"": {"smith", "workflow small"}, "plain": {"smith", "workflow small"}, "small": {"tester", "gate small"}, "own": {"tester", "gate own"}} {
 		if roles, of, _ := applied.RolesWith("small", gate); !slices.Equal(roles, want[:1]) || of != want[1] {
 			t.Errorf("gate %q goes to the roles %q for %s, and not to %q", gate, roles, of, want)
+		}
+	}
+}
+
+func TestLeadAndOrchestratorAreTheSameRoleOfAMachine(t *testing.T) {
+	t.Parallel()
+	names, want := []string{"lead", Orchestrator}, []string{"lead"}
+	for _, table := range names {
+		for _, file := range names {
+			for _, start := range names {
+				set := withRoles(t, "", roleFlow+"[can_run.roles]\n"+table+" = [\"small\", { gate = \"own\" }]\nsmith = []\n")
+				set.MachinesRun = map[string][]string{"nut": {file}}
+				what := fmt.Sprintf("%s in the table, %s in the file and %s at the start", table, file, start)
+				if _, err := Check(set); err != nil {
+					t.Errorf("%s: check says %v", what, err)
+				}
+				applied := Applied{Current: "now", Sets: map[string]*Set{"now": set}}
+				for machine, said := range map[string][]string{"nut": nil, "box": {start}, "both": names} {
+					if roles, unknown := applied.CanRun(machine, said); !slices.Equal(roles, want) || len(unknown) != 0 {
+						t.Errorf("%s: %s can run %q, and %q are not known", what, machine, roles, unknown)
+					}
+				}
+				for _, gate := range []string{"", "own"} {
+					if roles, _, _ := applied.RolesWith("small", gate); !slices.Equal(roles, want) {
+						t.Errorf("%s: gate %q of the workflow goes to %q", what, gate, roles)
+					}
+				}
+				if applied.CallsAgents([]string{start}) {
+					t.Errorf("%s: a role with only commands calls an agent", what)
+				}
+			}
+		}
+	}
+}
+
+func TestAMachineTakesTheWorkflowsAndTheListedGatesOfItsRoles(t *testing.T) {
+	t.Parallel()
+	applied := func(set *Set) Applied { return Applied{Current: "now", Sets: map[string]*Set{"now": set}} }
+	listed := applied(withRoles(t, "", roleFlow+"[can_run.roles]\nlead = []\nsmith = [\"small\"]\nscribe = [\"small\", { gate = \"own\" }]\ntester = [{ gate = \"own\" }, { gate = \"other\" }]\n"))
+	for name, c := range map[string]struct {
+		applied Applied
+		roles   []string
+		want    string
+	}{
+		"no roles":                  {listed, nil, "every workflow"},
+		"a role with nothing":       {listed, []string{"lead"}, "no workflow"},
+		"a workflow":                {listed, []string{"lead", "smith"}, "workflow small"},
+		"gates":                     {listed, []string{"tester"}, "gates other, own"},
+		"several roles":             {listed, []string{"smith", "scribe", "tester"}, "workflow small; gates other, own"},
+		"a role that is not listed": {listed, []string{"smith", "smth"}, "no workflow"},
+		"no table and no roles":     {applied(withRoles(t, "", roleFlow)), nil, "every workflow"},
+		"no table and a role":       {applied(withRoles(t, "", roleFlow)), []string{"smith"}, "no workflow"},
+	} {
+		roles, unknown := c.applied.CanRun("box", c.roles)
+		if got := c.applied.Takes(roles, unknown).String(); got != c.want {
+			t.Errorf("%s: the machine takes %s, and not %s", name, got, c.want)
 		}
 	}
 }
@@ -173,7 +229,8 @@ func TestCheckRefusesRolesThatDoNotFitTheWorkflows(t *testing.T) {
 			"can_run: role judge lists gate plain, which is in before_push of step first of workflow small, and that runs where the step runs"},
 		"a machine":                   {roleFlow + roleTable, map[string][]string{"nut": {"smith", "smth"}}, "machines.nut.can_run names \"smth\"" + unlisted},
 		"a machine and no table":      {roleFlow, map[string][]string{"nut": {"smith"}}, "machines.nut.can_run names \"smith\"" + unlisted},
-		"the one that hands work out": {roleFlow, map[string][]string{"nut": {Orchestrator}}, "machines.nut.can_run names \"orchestrator\"" + unlisted},
+		"the one that hands work out": {roleFlow, map[string][]string{"nut": {Orchestrator}}, "machines.nut.can_run names \"lead\"" + unlisted},
+		"both names of the lead":      {roleFlow + roleTable + "orchestrator = []\n", nil, "can_run: roles lists both lead and orchestrator, and they are the same role: keep lead"},
 		"no roles":                    {roleFlow + "[can_run]\n", nil, "can_run: roles names no role\nworkflow small is in no role of can_run.roles"},
 		"a role without a name":       {roleFlow + roleTable + "\"\" = []\n", nil, "can_run: roles names \"\", and a role is one word without a comma"},
 		"a role with a comma":         {roleFlow + roleTable + "\"a,b\" = []\n", nil, "can_run: roles names \"a,b\", and a role is one word without a comma"},

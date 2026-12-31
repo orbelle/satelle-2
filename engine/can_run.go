@@ -5,12 +5,66 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+
+	"github.com/orbelle/satelle/v2/staff"
 )
 
 type CanRun struct {
 	Roles     []string
 	Workflows map[string][]string `json:",omitempty"`
 	Gates     map[string][]string `json:",omitempty"`
+}
+
+const (
+	OfWorkflow = "workflow"
+	OfGate     = "gate"
+)
+
+type RoleWork struct {
+	All       bool     `json:",omitempty"`
+	Workflows []string `json:",omitempty"`
+	Gates     []string `json:",omitempty"`
+}
+
+func (w RoleWork) String() string {
+	if w.All {
+		return "every workflow"
+	}
+	var said []string
+	for _, of := range []struct {
+		kind  string
+		names []string
+	}{{OfWorkflow, w.Workflows}, {OfGate, w.Gates}} {
+		if len(of.names) > 1 {
+			of.kind += "s"
+		}
+		if len(of.names) != 0 {
+			said = append(said, of.kind+" "+strings.Join(of.names, ", "))
+		}
+	}
+	if len(said) == 0 {
+		return "no workflow"
+	}
+	return strings.Join(said, "; ")
+}
+
+func (c *CanRun) read() *CanRun {
+	if c == nil || !slices.Contains(c.Roles, staff.Orchestrator) {
+		return c
+	}
+	return &CanRun{Roles: staff.MachineRoles(c.Roles), Workflows: byRole(c.Workflows), Gates: byRole(c.Gates)}
+}
+
+func byRole(lists map[string][]string) map[string][]string {
+	if lists == nil {
+		return nil
+	}
+	read := map[string][]string{}
+	for name, list := range lists {
+		role := staff.MachineRole(name)
+		read[role] = append(slices.Clone(list), read[role]...)
+	}
+	return read
 }
 
 func (c *CanRun) lists(role string) bool { return c != nil && slices.Contains(c.Roles, role) }
@@ -22,17 +76,36 @@ func (a Applied) CanRun(machine string, said []string) (roles, unknown []string)
 	if roles = set.MachinesRun[machine]; len(roles) == 0 {
 		roles = said
 	}
+	roles = staff.MachineRoles(roles)
+	list := set.CanRun.read()
 	for _, role := range roles {
-		if !set.CanRun.lists(role) {
+		if !list.lists(role) {
 			unknown = append(unknown, role)
 		}
 	}
 	return roles, unknown
 }
 
+func (a Applied) Takes(roles, unknown []string) (w RoleWork) {
+	list := a.set(a.Current).CanRun.read()
+	switch {
+	case len(roles) == 0:
+		return RoleWork{All: true}
+	case len(unknown) != 0 || list == nil:
+		return w
+	}
+	for _, role := range roles {
+		w.Workflows, w.Gates = append(w.Workflows, list.Workflows[role]...), append(w.Gates, list.Gates[role]...)
+	}
+	slices.Sort(w.Workflows)
+	slices.Sort(w.Gates)
+	w.Workflows, w.Gates = slices.Compact(w.Workflows), slices.Compact(w.Gates)
+	return w
+}
+
 func (a Applied) RolesWith(workflow, gate string) (roles []string, of string, byWorkflow bool) {
 	of = "workflow " + workflow
-	list := a.set(a.Current).CanRun
+	list := a.set(a.Current).CanRun.read()
 	if list == nil || list.Workflows == nil {
 		return nil, of, false
 	}
@@ -44,12 +117,12 @@ func (a Applied) RolesWith(workflow, gate string) (roles []string, of string, by
 
 func (a Applied) CallsAgents(roles []string) bool {
 	set := a.set(a.Current)
-	list := set.CanRun
+	list := set.CanRun.read()
 	if len(roles) == 0 || list == nil || list.Workflows == nil {
 		return true
 	}
 	reviews := func(gate string) bool { return set.Gates[gate].Review != "" }
-	for _, role := range roles {
+	for _, role := range staff.MachineRoles(roles) {
 		if !list.lists(role) || slices.ContainsFunc(list.Gates[role], reviews) {
 			return true
 		}
@@ -99,16 +172,31 @@ func (c *CanRun) with(lists map[string][]string, name string) (roles []string) {
 func (c *checker) canRun() {
 	s := c.set
 	if s.CanRun != nil {
-		c.rolesOf(s.CanRun)
+		c.namesLead(s.CanRun)
+		c.rolesOf(s.CanRun.read())
 	}
 	for _, name := range slices.Sorted(maps.Keys(s.MachinesRun)) {
 		for _, role := range s.MachinesRun[name] {
 			if role == "" {
 				c.faults.add("machines.%s.can_run names a role without a name", name)
 			}
-			c.listsRole("machines."+name+".can_run", role)
+			c.listsRole("machines."+name+".can_run", staff.MachineRole(role))
 		}
 	}
+}
+
+func (c *checker) namesLead(list *CanRun) {
+	if !list.lists(staff.Orchestrator) {
+		return
+	}
+	if list.lists(staff.Lead) {
+		c.faults.add("can_run: roles lists both lead and orchestrator, and they are the same role: keep lead")
+	}
+	at := "can_run.roles.orchestrator: " + staff.LeadNow
+	if file := c.set.From["table can_run"]; file != "" {
+		at = file + ": " + at
+	}
+	c.notes.add("%s", at)
 }
 
 func (c *checker) rolesOf(list *CanRun) {
@@ -153,7 +241,7 @@ func (c *checker) listedGate(role, name string) {
 }
 
 func (c *checker) listsRole(at, role string) {
-	if role != "" && !c.set.CanRun.lists(role) {
+	if role != "" && !c.set.CanRun.read().lists(role) {
 		c.faults.add("%s names %q, which is not in the list can_run.roles of the workflows", at, role)
 	}
 }

@@ -332,7 +332,7 @@ func TestAnOlderReleaseABuildThatIsNoneAndAnotherCommitAreNotTaken(t *testing.T)
 	path := installed(t, shelf.older)
 	w.program.starts(shelf.older)
 	w.besides(shelf.newer)
-	if why := w.looks(path); !strings.Contains(why, "says that it is "+shelf.line("9.2 commit 89ab0000 release")+", and the orchestrator runs "+shelf.newer) {
+	if why := w.looks(path); !strings.Contains(why, "says that it is "+shelf.line("9.2 commit 89ab0000 release")+", and the lead runs "+shelf.newer) {
 		t.Errorf("a release of another commit: it says %q", why)
 	}
 	holding(t, path, shelf.older, "")
@@ -501,7 +501,7 @@ func TestAHostThatCannotFollowGoesOnWithItsWork(t *testing.T) {
 	for _, m := range []*member{a, b} {
 		m.until("status says why it does not follow", func() bool {
 			at := m.ofHost(2)
-			return at.Differs && strings.Contains(at.Stays, "it does not follow the orchestrator: "+shelf.line("9.2 is not taken, and nothing is changed: ")) && strings.Contains(at.Stays, "404")
+			return at.Differs && strings.Contains(at.Stays, "it does not follow the lead: "+shelf.line("9.2 is not taken, and nothing is changed: ")) && strings.Contains(at.Stays, "404")
 		})
 	}
 	fl.bothWork()
@@ -528,7 +528,7 @@ func TestStatusNamesBothVersionsWhenAHostCannotReadTheAppliedCommit(t *testing.T
 	must(t, err)
 	write(t, filepath.Join(dir, configFile), "of_a_later_release = 1\n"+read(t, dir, configFile))
 	fault := fmt.Sprintf("the applied commit %.12s: satelle.toml: unknown key of_a_later_release", source)
-	want := "it runs " + shelf.older + ", which cannot read " + fault + ", and the orchestrator runs " + shelf.newer
+	want := "it runs " + shelf.older + ", which cannot read " + fault + ", and the lead runs " + shelf.newer
 	a.until("the prime knows", func() bool { return a.ofHost(2).Unread == want })
 	a.raise("sto_1")
 	a.until("the prime works", a.started("sto_1"))
@@ -555,7 +555,7 @@ func TestAHostThatSaysNothingIsNamedWithTheProgramOfThePrime(t *testing.T) {
 	w := newTrial(t)
 	w.apply()
 	w.role.know([]cloud.Host{{ID: 1, Machine: "nut", Prime: true, This: true, Offer: json.RawMessage(fmt.Sprintf(`{"runs":{"version":"%d.9.2","commit":"4567cdef","build":"release"}}`, shelf.major))}, {ID: 2, Machine: "attic", Serves: true}})
-	want := "it does not say what it can do, nor which satelle it runs, and the orchestrator runs " + shelf.newer
+	want := "it does not say what it can do, nor which satelle it runs, and the lead runs " + shelf.newer
 	if why, _ := w.unfit(t.Context(), w.role.known()[1], engine.Action{}, "child", nil); why != want {
 		t.Errorf("it says %q", why)
 	}
@@ -583,7 +583,7 @@ func TestAHostOfTheReleaseBeforeIsGivenWorkAndIsNotFollowed(t *testing.T) {
 			}
 			if before == 1 {
 				b.until("the other says why it does not follow", func() bool {
-					return b.ofHost(2).Stays == "it does not follow the orchestrator: the orchestrator does not say which satelle it runs"
+					return b.ofHost(2).Stays == "it does not follow the lead: the lead does not say which satelle it runs"
 				})
 			}
 			holding(t, path, shelf.older, "")

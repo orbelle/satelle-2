@@ -29,7 +29,7 @@ func (w *world) signedInFor(factory string) bool {
 	w.t.Helper()
 	for _, row := range regexp.MustCompile(`<tr class="row" id="(machine-\d+)"`).FindAllStringSubmatch(w.open("/f/"+factory+"/machines"), -1) {
 		view := shown(w.item("/f/" + factory + "/machines?open=" + row[1]).Body)
-		if strings.Contains(view, "Signed in by the factory "+factory+" (key for work)") && strings.Contains(view, "it is the orchestrator now") {
+		if strings.Contains(view, "Signed in by the factory "+factory+" (key for work)") && strings.Contains(view, "it leads now") {
 			return true
 		}
 	}

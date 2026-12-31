@@ -500,7 +500,7 @@ func (h *Hub) Lead(ctx context.Context, who Machine, name string, l cloud.Lead) 
 		case i < 0:
 			return cloud.Refuse(http.StatusConflict, "%s is not in this factory", called)
 		case found[i].LastResort():
-			return cloud.Refuse(http.StatusConflict, "%s cannot lead: it was started with the roles %s, and %s is not among them", called, strings.Join(found[i].CanRun(), ", "), staff.Orchestrator)
+			return cloud.Refuse(http.StatusConflict, "%s cannot lead: it was started with the roles %s, and %s is not among them", called, strings.Join(staff.MachineRoles(found[i].CanRun()), ", "), staff.Lead)
 		case found[i].HandedBack:
 			return cloud.Refuse(http.StatusConflict, "%s handed the role back, and satelle join --as lead, run there, ends that", called)
 		case !found[i].Leads():

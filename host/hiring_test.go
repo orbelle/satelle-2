@@ -220,6 +220,18 @@ func TestAMachineIsStartedForWorkThatNoMachineHasRoomForUpToTheMost(t *testing.T
 		}
 	}
 	h.open("sto_1", "sto_2", "sto_3", "sto_4")
+
+	h = newSite(t, cloudtest.Migrated(t)).hires(1, "1h", "", "", "lead", "builder")
+	h.has("roles", `{"orchestrator":{"fewest":0,"most":1}}`)
+	h.a.put(map[string]string{"workflows/rules.toml": strings.NewReplacer("orchestrator = []", "lead = [\"heavy\"]", "\ntester = [\"heavy\"]", "").Replace(roleTables) + "[[workflows.rule]]\nworkflow = \"small\"\n"})
+	h.a.keeps("a-value-of-one-4801")
+	h.busy("sto_1")
+	h.a.raiseAs("sto_heavy", "child", "heavy")
+	h.shows(PoolRole{Role: "orchestrator", Waiting: 1, There: 1, Coming: 1, Wanted: 1, Most: 1})
+	h.calls("start orchestrator")
+	if called := h.entries(engine.OpPoolCalled); len(called) != 1 || called[0].Reason != "1 item waits for a machine that can run lead" {
+		t.Errorf("for a pool that says orchestrator the ledger has %+v", called)
+	}
 }
 
 func TestAMachineOnItsWayCountsForOneWaitingItem(t *testing.T) {
@@ -575,10 +587,11 @@ func TestARefusedStartIsShownAndTriedAgainAfterAPauseThatGrows(t *testing.T) {
 
 func TestNothingIsStartedOrStoppedWhenWhatWaitsOrIsIdleIsNotKnown(t *testing.T) {
 	t.Parallel()
-	known := []string{"builder", "tester"}
+	known := []string{"builder", "lead", "tester"}
 	for text, want := range map[string]string{
-		"started":                    "is not the JSON object",
-		`{"roles":{},"machines":[]}`: "lacks roles, machines or used",
+		"started": "is not the JSON object",
+		`{"roles":{"lead":{"fewest":0,"most":1},"orchestrator":{"fewest":0,"most":1}},"machines":[],"used":""}`: "names role lead twice, as lead and as orchestrator",
+		`{"roles":{},"machines":[]}`:                                                                                                         "lacks roles, machines or used",
 		`{"roles":{"cook":{"fewest":0,"most":1}},"machines":[],"used":""}`:                                                                   `role "cook"`,
 		`{"roles":{"builder":{"most":1}},"machines":[],"used":""}`:                                                                           "does not say the fewest",
 		`{"roles":{"builder":{"fewest":2,"most":1}},"machines":[],"used":""}`:                                                                "not above the most",

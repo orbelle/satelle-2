@@ -9,6 +9,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/staff"
 )
 
 const (
@@ -24,6 +25,9 @@ const (
 type CanRun struct {
 	Roles   []string `json:",omitempty"`
 	Unknown []string `json:",omitempty"`
+
+	Takes   *engine.RoleWork `json:",omitempty"`
+	Renamed bool             `json:",omitempty"`
 }
 
 func (c CanRun) String() string {
@@ -98,16 +102,21 @@ func (c Crew) equipment(h cloud.Host) equipped {
 }
 
 func (c Crew) CanRun(h cloud.Host) (can CanRun) {
-	said := h.CanRun()
-	if h.This {
-		said = c.Own.CanRun
-	}
-	can.Roles, can.Unknown = c.Applied.CanRun(c.machineOf(h), said)
+	can.Roles, can.Unknown = c.Applied.CanRun(c.machineOf(h), c.saidAtStart(h))
 	return can
+}
+
+func (c Crew) saidAtStart(h cloud.Host) []string {
+	if h.This {
+		return c.Own.CanRun
+	}
+	return h.CanRun()
 }
 
 func (c Crew) ShowsRoles(h cloud.Host) (can CanRun, shown bool) {
 	can = c.CanRun(h)
+	takes := c.Applied.Takes(can.Roles, can.Unknown)
+	can.Takes, can.Renamed = &takes, slices.Contains(c.saidAtStart(h), staff.Orchestrator)
 	return can, c.Applied.ListsRoles() || len(can.Roles) != 0
 }
 
@@ -343,7 +352,7 @@ func (c Crew) primeOffers(n *WordNeed) (why string) {
 	if c.Many {
 		var found bool
 		if prime, found = cloud.PrimeOf(c.Hosts); !found {
-			return "no machine is the orchestrator now"
+			return "no machine leads now"
 		}
 		name = cloud.Short(prime.Worker(), c.Hosts)
 	}
