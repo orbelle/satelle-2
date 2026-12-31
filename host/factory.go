@@ -242,6 +242,7 @@ type Factory struct {
 	scripts     scripts
 
 	at       sync.Map
+	stays    sync.Map
 	pushed   sync.Map
 	got      sync.Map
 	absent   sync.Map

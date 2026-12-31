@@ -385,6 +385,7 @@ type standing struct {
 		There bool
 		Heard *time.Time
 	}
+	Troubles []struct{ Title string }
 }
 
 func (s standing) prime() bool {
@@ -417,6 +418,17 @@ func (m *machine) status() (s standing) {
 	m.w.t.Helper()
 	m.reads(&s, "status")
 	return s
+}
+
+func (m *machine) lackIsListed() (actions int) {
+	m.w.t.Helper()
+	if testutil.LandlockLacks() == nil {
+		return 0
+	}
+	m.w.await("status lists that agents are not kept from secrets", func() bool {
+		return slices.ContainsFunc(m.status().Troubles, func(t struct{ Title string }) bool { return t.Title == "agents kept from secrets: missing" })
+	})
+	return 1
 }
 
 type entry struct {

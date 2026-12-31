@@ -305,6 +305,7 @@ func TestASatelleThatServesStartsARunForWhatWaitsAndSaysWhy(t *testing.T) {
 	w.ok("apply")
 	w.ok("schedule", "hold", "steer", "wait")
 	w.serve()
+	w.lackIsListed()
 	ended := func(id string) func() bool {
 		return func() bool { last := w.status().Schedules[0].Last; return last != nil && last.Item == id }
 	}
