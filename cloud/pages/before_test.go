@@ -161,6 +161,7 @@ func TestTheNewDataComesByItselfAndLeavesWhatThePersonDid(t *testing.T) {
 	t.Run("on a story", func(t *testing.T) {
 		t.Parallel()
 		w := filled(t)
+		w.makes()
 		d := w.desk(listed + "/sto_5")
 		d.Look(1200, 400, "light", "reduce")
 		d.change(d.renames)
@@ -189,6 +190,7 @@ func TestTheNewDataComesByItselfAndLeavesWhatThePersonDid(t *testing.T) {
 		w := filled(t)
 		w.apply(full)
 		w.source.rights = []string{engine.RightFollow, engine.RightAsk}
+		w.makes()
 		d := w.desk(home)
 		d.unmakes()
 		d.open(home)
@@ -263,6 +265,7 @@ func TestARefusedPageLeavesTheScreenAndTheBrowser(t *testing.T) {
 				t.Parallel()
 				w := before(filled(t))
 				w.source.rights = rights
+				w.makes()
 				d := w.desk(path)
 				d.unmakes()
 				d.open(path)
