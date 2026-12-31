@@ -44,7 +44,7 @@ func (f *Factory) noteTroubles(ctx context.Context, hosts []cloud.Host) error {
 	words := f.wordsDue(due)
 	f.Book.View(func(applied engine.Applied, state engine.State) {
 		find.Applied, find.State = applied, state
-		find.Full, find.Stalls = engine.WhatNext(applied, state, now).Full, engine.Stalls(applied, state, due)
+		find.Full, find.Progress = engine.WhatNext(applied, state, now).Full, engine.ProgressOf(applied, state, now)
 		found = find.Troubles(state.Troubles, f.nowhere(state.Troubles, due, words), due)
 	})
 	for i := range found {

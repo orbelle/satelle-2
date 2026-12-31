@@ -500,20 +500,29 @@ func TestAC1AgentWaitIsRefusedWhereNoAgentIsAwaited(t *testing.T) {
 	}
 }
 
-func TestIssueAfterIsRefusedOnAStepThatIsNotParked(t *testing.T) {
+func TestIssueAfterIsTakenOnEveryStepButAnEnd(t *testing.T) {
 	t.Parallel()
-	for step, want := range map[string]string{
-		"blocked":  "",
-		"done":     "workflow delivery, step done: it has issue_after, and only a parked step has items set aside",
-		"approved": "workflow delivery, step approved: it has issue_after, and only a parked step has items set aside",
+	for _, c := range []struct{ file, at, want string }{
+		{"delivery.toml", "[steps.blocked]", ""},
+		{"delivery.toml", "[steps.approved]", ""},
+		{"delivery.toml", "[steps.done]", "workflow delivery, step done: it has issue_after, and nothing waits at an end"},
+		{"factory.toml", "[queues.release]", ""},
 	} {
-		at, got := "[steps."+step+"]", ""
-		if _, err := Check(loaded(t, edited(t, "delivery.toml", at, at+"\nissue_after = \"1d\""))); err != nil {
+		got := ""
+		if _, err := Check(loaded(t, edited(t, c.file, c.at, c.at+"\nissue_after = \"1d\""))); err != nil {
 			got = err.Error()
 		}
-		if got != want {
-			t.Errorf("%s: %q, want %q", step, got, want)
+		if got != c.want {
+			t.Errorf("%s: %q, want %q", c.at, got, c.want)
 		}
+	}
+	const all = "[items]\nissue_after = \"2d\"\n\n"
+	set := loaded(t, edited(t, "factory.toml", "[depends]", all+"[depends]"))
+	if _, err := Check(set); err != nil || set.forAll() != Duration(48*time.Hour) {
+		t.Errorf("the time for all items is %s: %v", set.forAll(), err)
+	}
+	if _, err := Load(edited(t, "factory.toml", "[depends]", all+"[depends]", "release.toml", "[steps.merge]", all+"[steps.merge]")); err == nil || !strings.Contains(err.Error(), "table items is already written in factory.toml") {
+		t.Errorf("a second time for all items gives %v", err)
 	}
 }
 

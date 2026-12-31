@@ -192,3 +192,30 @@ func (m *member) name() string {
 	}
 	return ""
 }
+
+func TestAHoldWithoutAnEndIsAnActionWithinAMinuteAndGoesWithTheHold(t *testing.T) {
+	t.Parallel()
+	m := alone(t, nil)
+	lead := engine.Actor{Name: "conductor", Kind: ledger.KindAgent, Roles: []string{engine.Orchestrator}}
+	m.raise("sto_1")
+	must(t, m.Book.Pause("sto_1", "", time.Time{}, "no paper", lead))
+	m.serve()
+	still := func() (found engine.Trouble) {
+		for _, t := range m.openTroubles() {
+			if slices.Equal(t.Items, []string{"sto_1"}) {
+				found = t
+			}
+		}
+		return found
+	}
+	m.until("the hold is an action", func() bool { return still().ID != 0 })
+	found := still()
+	if found.For != engine.ForOrchestrator || found.Kind != engine.KindLimit || found.Title != "sto_1: nothing moves it" || !strings.Contains(found.Follows, "its hold has neither a time nor an item") {
+		t.Errorf("it is %+v", found)
+	}
+	if after := found.Since.Sub(m.itemNow("sto_1").Paused.At); after > time.Minute {
+		t.Errorf("it came %s after the hold", after)
+	}
+	must(t, m.Book.Unpause("sto_1", "there is paper", lead))
+	m.until("the action goes with the hold", func() bool { return still().ID == 0 })
+}

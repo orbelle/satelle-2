@@ -153,7 +153,7 @@ func seenIn(applied Applied, state State, due []Action, now time.Time) map[strin
 	for _, it := range state.back(func(End) bool { return true }, func(*Item) bool { return true }) {
 		ended = append(ended, it.ID)
 	}
-	seen := map[string]any{"order": state.Order, "live": state.Live, "ended": ended, "unheard": state.Unheard, "rows": rows, "due": due, "views": Views(applied, state, due, now, nil), "next": WhatNext(applied, state, now),
+	seen := map[string]any{"order": state.Order, "live": state.Live, "ended": ended, "unheard": state.Unheard, "rows": rows, "due": due, "views": Views(applied, state, due, now, nil), "next": WhatNext(applied, state, now), "progress": ProgressOf(applied, state, now),
 		"holding": Holding(applied, state, now), "intake": applied.Intake(state, now), "flow": applied.Flow(state, now), "waiting": WaitingStories(applied, state),
 		"wishes": UnansweredWishes(state), "stuck": StuckTrials(applied, state, now),
 		"strays": append([]Stray{}, state.Strays()...), "current": applied.Current, "brought": applied.Brought, "set": applied.Sets[applied.Current], "running": applied.Running,
@@ -210,7 +210,7 @@ func goesOnFrom(t *testing.T, events []ledger.Event, now time.Time, cuts ...int)
 			t.Fatal(err)
 		}
 		seen, here := seenIn(few.f.applied, few.f.state, fewDue, now), fmt.Sprintf(" of the items by name from event %d of %d", cut, len(events))
-		for _, what := range []string{"live", "unheard", "due", "views", "next", "holding", "intake", "waiting", "wishes", "stuck", "current", "set", "line", "limits", "probes", "finished", "moved", "timetables", "troubles", "orchestrating", "asks", "pool", "schedules", "failures"} {
+		for _, what := range []string{"live", "unheard", "due", "views", "next", "progress", "holding", "intake", "waiting", "wishes", "stuck", "current", "set", "line", "limits", "probes", "finished", "moved", "timetables", "troubles", "orchestrating", "asks", "pool", "schedules", "failures"} {
 			same(what+here, seen[what], want[what])
 		}
 		same("the strays that nobody ruled on"+here, append([]Stray{}, unsaid(few.f.state)...), append([]Stray{}, unsaid(all.f.state)...))

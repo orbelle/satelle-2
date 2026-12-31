@@ -368,6 +368,7 @@ type Status struct {
 	KeptFrom     []StatusLine
 	Attached     []Attachments
 	Schedules    []engine.Scheduled
+	Progress     engine.Progress
 
 	Titles map[string]string
 	Named  []string
@@ -431,6 +432,7 @@ func (o StatusOf) Begin() *Status {
 	s.Intake = applied.Intake(state, o.At)
 	s.Waiting = engine.WaitingStories(applied, state)
 	s.Next = engine.WhatNext(applied, state, o.At)
+	s.Progress = engine.ProgressOf(applied, state, o.At)
 	s.Held = engine.Holding(applied, state, o.At)
 	s.Wishes = engine.UnansweredWishes(state)
 	s.Asks = engine.Unread(state)
