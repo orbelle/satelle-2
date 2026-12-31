@@ -342,7 +342,7 @@ func TestStatusFollowsItsMachinesAndAgentsWithoutAReload(t *testing.T) {
 	d.open(home + "status")
 	follows("once a machine is gone", func() { third.Gone = true }, top+".startsWith('machine-7 machine-4 machine-5 ') && "+says("machine-7", "no answer"))
 	follows("once an agent is at its limit", func() { scribe.State, scribe.Until = cloud.AtLimit, time.Now().Add(time.Hour) },
-		top+".endsWith(' agent-scribe agent-critic') && "+says("agent-scribe", "until "))
+		top+".endsWith(' agent-scribe agent-critic') && "+says("agent-scribe", "until:"))
 	d.open(home + "status")
 	follows("once another is switched off", func() { second.Offer = offers("2.3.32", "0123abcd", 5, 12, `,"stops":true`) },
 		says("machine-5", "switched off"))
@@ -673,7 +673,7 @@ const unread = 6500
 
 func unreadWorld(t *testing.T) (w *world, trouble uint64) {
 	t.Helper()
-	w = swept(t)
+	w = before(swept(t))
 	w.create("sto_1", engine.Created{Title: "Ode"})
 	trouble, err := w.book.Raise(engine.Raising{Kind: engine.KindBlocker, Item: "sto_1", Wrong: "The shop is closed", Mends: "another shop"}, 0, keeper)
 	w.must(err)
@@ -784,7 +784,7 @@ func TestAPageThatMetADamagedStateComesByItself(t *testing.T) {
 		{[]string{engine.RightFollow}, home, "document.querySelector('#main').innerText.includes('Ode to rain')"},
 		{[]string{engine.RightSee, engine.RightManage}, home + "github", "document.querySelector('#main').innerText.includes('Choose an installation at GitHub')"},
 	} {
-		w := filled(t)
+		w := before(filled(t))
 		w.page(home)
 		w.source.rights, w.source.github = o.rights, &cloud.GitHubLink{}
 		w.source.held.mu.Lock()

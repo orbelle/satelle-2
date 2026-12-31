@@ -686,7 +686,10 @@ func TestABookSaysOnceWhyItGaveUpItsKeptState(t *testing.T) {
 	} {
 		b := w.restored(c.kept, c.change)
 		var said []error
-		b.Loses(func(why error) { said = append(said, why) })
+		b.Loses(func(why error) (done func(), err error) {
+			said = append(said, why)
+			return func() {}, nil
+		})
 		for range 2 {
 			it, found, err := b.Item("sto_1")
 			if err != nil || !found || !it.Ended {

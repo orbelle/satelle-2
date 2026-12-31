@@ -28,7 +28,7 @@ func TestInitWritesTwoFilesAndLeavesNoWorkflow(t *testing.T) {
 	w.refused("run git init first", "init")
 	w.git(dir, "init", "--quiet")
 	w.ok("init")
-	if got := w.git(dir, "status", "--porcelain", "--untracked-files=all"); got != "?? .satelle/.gitignore\n?? .satelle/satelle.toml" {
+	if got := w.git(dir, "status", "--porcelain", "--untracked-files=all", "--", ".satelle"); got != "?? .satelle/.gitignore\n?? .satelle/satelle.toml" {
 		t.Fatalf("init wrote:\n%s", got)
 	}
 	w.refused("is already here", "init")
@@ -175,7 +175,7 @@ func TestDoctorNamesEachFaultWithItsRepairAndChangesNothing(t *testing.T) {
 func (w *world) snapshot() string {
 	w.t.Helper()
 	files := w.git(w.stage, "hash-object", w.path("runtime/ledger.db"))
-	out, err := exec.Command("sh", "-c", `cd "$1" && find factory child -type f ! -name 'ledger.db-*' ! -name 'state.db*' ! -name state.lock ! -path '*/runtime/remade/*' -exec cksum {} + | sort -k3`, "sh", filepath.Dir(w.stage)).Output()
+	out, err := exec.Command("sh", "-c", `cd "$1" && find factory child -type f ! -name 'ledger.db-*' ! -name 'state.db*' ! -name state.lock ! -path '*/runtime/remade/*' ! -path '*/runtime/left/*' -exec cksum {} + | sort -k3`, "sh", filepath.Dir(w.stage)).Output()
 	w.must(err)
 	return files + string(out)
 }
@@ -362,8 +362,16 @@ func TestAReleaseSaysItsVersionCommitAndKindAnywhere(t *testing.T) {
 	if out, err := exec.Command(released, "version", "--takes").Output(); err != nil || string(out) != "1 2\n" {
 		t.Errorf("version --takes says %q, %v", out, err)
 	}
-	if err := exec.Command(released, "version", "more").Run(); err == nil {
-		t.Error("version takes an argument")
+	for _, args := range [][]string{{"version", "more"}, {"version", "--state", "more"}} {
+		if err := exec.Command(released, args...).Run(); err == nil {
+			t.Errorf("%q is not refused", args)
+		}
+	}
+	w := newWorld(t)
+	w.program = released
+	w.ok("status")
+	if kept, says := w.keptForm(), w.ok("version", "--state"); kept == "" || kept != says {
+		t.Errorf("state.db has the form %q, and version --state says %q", kept, says)
 	}
 }
 

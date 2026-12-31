@@ -87,11 +87,11 @@ func TestAC4EachAnswerHoldsWhatItsPageShows(t *testing.T) {
 	w.shows(page, "Active", "Sonnet of dust")
 	w.shows(home+"machines", "Atelier 2 0 3")
 	for _, l := range o.Runs.Items {
-		w.shows(home, l.Story+" "+l.Title+" "+l.Step+" ● "+strings.Replace(l.Who, "@", " @ ", 1)+" for ")
+		w.shows(home, l.Story+" "+l.Title+" "+l.Step+" ● "+strings.Replace(l.Who, "@", " @ ", 1)+" ")
 	}
 	for _, l := range o.Waits.Items {
 		at := map[string][2]string{"sto_4": {filter("queues/monday"), "next"}, "sto_5": {home + "start/idea", "backlog"}}[l.Story]
-		w.shows(at[0], l.Story+" "+l.Title+" "+l.Step+" "+at[1]+" for ")
+		w.shows(at[0], l.Story+" "+l.Title+" "+l.Step+" "+at[1]+" ")
 		w.has("what "+l.Story+" waits for", w.openedAt(at[0], "s-"+l.Story), "Why it waits "+strings.TrimPrefix(l.What, "waits for a machine: "))
 	}
 	same("what runs", keys(o.Runs, lineOf), "sto_2 inking: the work of the step", "sto_6 "+o.Runs.Items[1].Step+": "+o.Runs.Items[1].What)
@@ -183,8 +183,8 @@ func TestAC4EachAnswerHoldsWhatItsPageShows(t *testing.T) {
 	if !strings.HasPrefix(whole.Text, "attic\nshort name m7\nstands by, does lead\n") {
 		t.Errorf("AC1: the text of a machine: %q", whole.Text)
 	}
-	w.shows(page, "nut m4 2.4.0 orchestrator :active check :unchecked role :all", "attic m7 check :unchecked role :all")
-	w.shows(home+"agents", "scribe works m4 m7 quill goose")
+	w.shows(page, "m4 nut version :2.4.0 orchestrator :active check :unchecked role :all", "m7 attic check :unchecked role :all")
+	w.shows(home+"agents", "scribe state :works machine :m4 machine :m7 program :quill model :goose")
 	w.source.hosts = slices.Clone(w.source.hosts)
 	w.source.hosts[1].Serves = true
 	if whole, _ = told[pages.TextAnswer](w)(p.Text(ctx, "fac_1", "sto_3", "machine 7", 0)); !strings.HasPrefix(whole.Text, "attic\nshort name m7\ndoes lead\n") {

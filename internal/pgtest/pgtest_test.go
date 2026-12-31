@@ -14,7 +14,12 @@ import (
 	"time"
 )
 
-func TestMain(m *testing.M) { os.Exit(Main(m)) }
+func TestMain(m *testing.M) {
+	if os.Getenv(filling) != "" {
+		limit = func() int { return 128 << 10 }
+	}
+	os.Exit(Main(m))
+}
 
 func TestResolveWithoutPostgresSaysHow(t *testing.T) {
 	noDocker := func(string) (string, error) { return "", errors.New("not found") }
@@ -155,6 +160,48 @@ func TestAC1AnAllocatedPortIsRetriedWithAnother(t *testing.T) {
 	}
 }
 
+func TestTheDataOfTheContainerMayTakeAQuarterOfTheFreeMemoryFromOneToThreeGB(t *testing.T) {
+	const others = "MemTotal:       98765432 kB\nMemFree:         6543210 kB\n"
+	free := func(gb int) string { return fmt.Sprintf("%sMemAvailable:   %d kB\nBuffers: 5 kB\n", others, gb<<20) }
+	path := os.Getenv("PATH")
+	t.Setenv("DOCKER_HOST", "")
+	oldFile, oldGrace := memoryFile, readyGrace
+	readyGrace = 0
+	t.Cleanup(func() { memoryFile, readyGrace = oldFile, oldGrace })
+	for name, c := range map[string]struct {
+		meminfo string
+		want    string
+	}{
+		"2 GB free":             {free(2), "1048576k"},
+		"8 GB free":             {free(8), "2097152k"},
+		"64 GB free":            {free(64), "3145728k"},
+		"no file":               {"", "1048576k"},
+		"no line about it":      {others, "1048576k"},
+		"a line with no number": {others + "MemAvailable:   much kB\n", "1048576k"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := fakeDocker(t, 0)
+			t.Setenv("PATH", dir+string(os.PathListSeparator)+path)
+			memoryFile = filepath.Join(dir, "meminfo")
+			if c.meminfo != "" {
+				if err := os.WriteFile(memoryFile, []byte(c.meminfo), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, _, err := Start(t.Context()); err == nil || !strings.Contains(err.Error(), "published port not reachable from the host") {
+				t.Fatal(err)
+			}
+			calls, err := os.ReadFile(filepath.Join(dir, "calls"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := " --tmpfs /var/lib/postgresql/data:size=" + c.want + " "; !strings.Contains(string(calls), want) {
+				t.Errorf("the container was not made with%s: %s", want, calls)
+			}
+		})
+	}
+}
+
 func TestAC3ServerReadyIsTheFinalServer(t *testing.T) {
 	const ready = "LOG:  database system is ready to accept connections\n"
 	for logs, want := range map[string]bool{
@@ -196,11 +243,11 @@ esac
 
 func TestAC3TheDataFolderOfARunningContainerIsATmpfs(t *testing.T) {
 	NeedsContainer(t)
-	server, stop, err := Start(context.Background())
+	server, end, err := Start(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer stop()
+	defer end(0, nil)
 	u, err := url.Parse(server)
 	if err != nil {
 		t.Fatal(err)

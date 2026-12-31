@@ -16,6 +16,7 @@ import (
 	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
+	"github.com/orbelle/satelle/v2/staff"
 )
 
 const hire = `mkdir $stage/lock || echo "$*" >> $stage/overlaps
@@ -256,6 +257,75 @@ func TestNoMachineIsStartedForWorkThatWaitsForSomethingElse(t *testing.T) {
 	h.a.lists("sto_4", func(s Status) []Line { return s.Places }, "the factory works on 2 of 2 items")
 	h.nothingWaits()
 	h.open("sto_1", "sto_2", "sto_3", "sto_4")
+}
+
+func TestNoMachineIsStartedWhileOneWithTheRoleIsNotReadyYet(t *testing.T) {
+	t.Parallel()
+	const fetches = "the applied commit is not here yet"
+	builds := offer{Items: 1, Cannot: fetches, CanRun: []string{"builder"}}
+	with := func(change func(*offer)) offer {
+		o := builds
+		change(&o)
+		return o
+	}
+	for what, c := range map[string]struct {
+		says   offer
+		since  time.Duration
+		host   func(*cloud.Host)
+		beside map[string]offer
+		want   string
+	}{
+		"it has just said that it cannot work": {says: builds},
+		"it has said so for longer than idle":  {says: builds, since: 2 * time.Hour, want: "start builder"},
+		"it has another role":                  {says: with(func(o *offer) { o.CanRun = []string{"tester"} }), want: "start builder"},
+		"it is gone":                           {says: builds, host: func(h *cloud.Host) { h.Gone = true }, want: "start builder"},
+		"it only watches":                      {says: builds, host: func(h *cloud.Host) { h.Does = staff.Watch }, want: "start builder"},
+		"its serve has ended":                  {says: with(func(o *offer) { o.Stops = true }), want: "start builder"},
+		"another with the role is full":        {says: builds, beside: map[string]offer{"builder-2": {Items: 1, Full: "pressed", CanRun: []string{"builder"}}}, want: "start builder"},
+	} {
+		w := newSmall(t)
+		w.edit(configFile, "[machine]", "[secrets.ONE]\ncommand = \"small\"\n[pool]\ncommand = \"small\"\nsecret = \"ONE\"\nidle = \"1h\"\n[machine]")
+		w.put(map[string]string{
+			machinesFile:           "max_stories = 2\n[machines.nut]\ncan_run = [\"orchestrator\"]\n",
+			"workflows/rules.toml": "[can_run.roles]\norchestrator = []\nbuilder = [\"small\"]\ntester = []\n[[workflows.rule]]\nworkflow = \"small\"\n",
+		})
+		w.begun.CanRun = []string{"orchestrator"}
+		w.readyItems(1)
+		machines := map[string]offer{"a-runner": {Items: 1, Has: []string{secretOf("ONE")}, CanRun: []string{"tester"}}, "builder-1": c.says}
+		maps.Copy(machines, c.beside)
+		w.joinedBy(machines)
+		hosts := w.role.known()
+		hosts[2].Serves = false
+		if c.host != nil {
+			c.host(&hosts[2])
+		}
+		w.role.know(hosts)
+		must(t, w.setJoined(func(*joined) *joined { return &joined{Server: "http://127.0.0.1:1", Name: "trial", Hosts: hosts} }))
+		config, err := w.Config(t.Context())
+		must(t, err)
+
+		now, none, most, used := time.Now(), 0, 2, ""
+		w.hiring.begins(true, 1)
+		w.hiring.list, w.hiring.listed = &poolList{Roles: map[string]span{"builder": {&none, &most}}, Used: &used}, now
+		if !c.says.Stops {
+			w.hiring.list.Machines = []poolMachine{{Name: "builder-1", Role: "builder"}}
+		}
+		w.seesIdle(config, now.Add(-c.since))
+		due, err := w.Book.Due()
+		must(t, err)
+		for _, a := range due {
+			who, why, full := w.assign(t.Context(), a)
+			w.notesMachineless(t.Context(), a, who, why, full)
+		}
+		got := ""
+		ask, status := w.leadsPool(config, now)
+		if ask != nil {
+			got = ask.String()
+		}
+		if got != c.want || status.Why != "" {
+			t.Errorf("%s: the command is asked to %q, and not to %q: %+v", what, got, c.want, status)
+		}
+	}
 }
 
 func TestWorkWhoseAgentIsAtItsLimitWaitsForNoMachine(t *testing.T) {
@@ -723,12 +793,16 @@ func TestMachinesOfAPoolAreReplacedOneAfterAnotherWhenThePrimeTakesANewerRelease
 	on, all := map[string][]string{}, []string{"sto_1", "sto_2", "sto_3", "sto_4", "sto_5", "sto_6"}
 	for _, id := range all {
 		h.busy(id)
-		on[h.a.runs(id)] = append(on[h.a.runs(id)], id)
 	}
+	h.a.until("each machine works on two stories", func() bool {
+		clear(on)
+		for _, id := range all {
+			who := h.a.runs(id)
+			on[who] = append(on[who], id)
+		}
+		return len(on["host 2"]) == 2 && len(on["host 3"]) == 2
+	})
 	first, second := on["host 2"], on["host 3"]
-	if len(first) != 2 || len(second) != 2 {
-		t.Fatalf("the stories run as %v", on)
-	}
 	h.a.keeps("a-value-of-one-4813")
 	h.joinedAs(prime, "builder-1", "builder-2")
 	h.runsRelease("2.3.2")

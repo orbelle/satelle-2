@@ -260,6 +260,7 @@ type Loop struct {
 	Names     func(worker string) string
 	Tags      func(worker string) []string
 	Overdue   func(a Action, worker string) bool
+	Overstays func(Action) string
 	Presence  func() Presence
 	Seeks     time.Duration
 	looked    map[string]time.Time
@@ -515,6 +516,11 @@ func (s *session) round(ctx context.Context) (bool, error) {
 		} else if there {
 			changed = true
 		}
+		if ended, err := s.overstays(r.action); err != nil {
+			return changed, err
+		} else if ended {
+			changed = true
+		}
 		if !s.current(r.action) {
 			r.cancel()
 		}
@@ -570,6 +576,18 @@ func (s *session) supersede(a Action) (bool, error) {
 		return false, nil
 	}
 	return true, s.told(s.Book.lose(a, "the result of "+start.Worker+" for it is there", s.By))
+}
+
+func (s *session) overstays(a Action) (bool, error) {
+	if s.Overstays == nil || !s.may() {
+		return false, nil
+	}
+	why := s.Overstays(a)
+	if why == "" {
+		return false, nil
+	}
+	err := s.Book.Finish(a.Answer(Cannot, why), s.By)
+	return err == nil, s.told(err)
 }
 
 func (s *session) places(ctx context.Context, works []Action) (changed bool, err error) {

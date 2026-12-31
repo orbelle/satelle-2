@@ -272,6 +272,7 @@ type hiring struct {
 	waits   map[piece]machineless
 	idle    map[string]time.Time
 	seen    map[string]time.Time
+	unready map[string]time.Time
 	stopped map[string]stopped
 	turn    string
 	sure    bool
@@ -303,7 +304,7 @@ type hiring struct {
 func (h *hiring) begins(leads bool, term uint64) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.waits, h.idle, h.seen, h.stopped = map[piece]machineless{}, map[string]time.Time{}, map[string]time.Time{}, map[string]stopped{}
+	h.waits, h.idle, h.seen, h.unready, h.stopped = map[piece]machineless{}, map[string]time.Time{}, map[string]time.Time{}, map[string]time.Time{}, map[string]stopped{}
 	h.turn, h.sure, h.late, h.again, h.refused = "", false, nil, time.Time{}, nil
 	h.leads, h.term, h.led, h.began, h.coming, h.pause = leads, term, newUUID(), time.Now(), map[string]time.Time{}, map[string]time.Duration{}
 	h.list, h.lists, h.stale, h.handed, h.next, h.failure = nil, nil, false, "", time.Time{}, nil
@@ -364,6 +365,20 @@ func (f *Factory) givesUp(h cloud.Host) (why string) {
 
 func serves(h cloud.Host) bool { return h.This || h.Serves && !h.Gone }
 
+func unready(h cloud.Host) bool {
+	return !h.This && !h.Gone && !h.Stopped() && !h.TakesNone() && h.Cannot() != ""
+}
+
+func (f *Factory) getsReady(c Config, h cloud.Host) bool {
+	if !unready(h) {
+		return false
+	}
+	f.hiring.mu.Lock()
+	defer f.hiring.mu.Unlock()
+	since, noted := f.hiring.unready[h.Worker()]
+	return !noted || time.Since(since) < time.Duration(c.Pool.Idle)
+}
+
 func (f *Factory) notesMachineless(ctx context.Context, a engine.Action, who, why string, full []string) {
 	c, err := f.Config(ctx)
 	if err != nil || c.Pool == nil || !a.Works() {
@@ -400,9 +415,9 @@ func (f *Factory) waitsForMachine(ctx context.Context, c Config, a engine.Action
 
 func (f *Factory) noneWithRole(c Config, a engine.Action) bool {
 	r := f.inForce(c)
-	return !slices.ContainsFunc(f.there(true), func(h cloud.Host) bool {
-		return h.Cannot() == "" && f.rests(r, h, a) == "" && f.lacksRole(a, h, false) == ""
-	})
+	may := func(h cloud.Host) bool { return f.rests(r, h, a) == "" && f.lacksRole(a, h, false) == "" }
+	return !slices.ContainsFunc(f.there(true), func(h cloud.Host) bool { return h.Cannot() == "" && may(h) }) &&
+		!slices.ContainsFunc(f.role.known(), func(h cloud.Host) bool { return f.getsReady(c, h) && may(h) })
 }
 
 func (f *Factory) mayAt(ctx context.Context, c Config, a engine.Action) map[string]refusing {
@@ -491,15 +506,24 @@ func (f *Factory) worksHere(h cloud.Host, has, held map[string]map[string][]engi
 
 func (f *Factory) seesIdle(c Config, now time.Time) {
 	has, held, hosts := f.has(c), f.held(), f.role.known()
-	works, there, seen := map[string]bool{}, map[string]bool{}, map[string]time.Time{}
+	works, there, seen, waiting := map[string]bool{}, map[string]bool{}, map[string]time.Time{}, map[string]time.Time{}
 	for _, h := range hosts {
 		seen[h.Worker()] = h.Seen
+		if unready(h) {
+			waiting[h.Worker()] = now
+		}
 		there[h.Worker()] = serves(h)
 		works[h.Worker()] = serves(h) && f.worksHere(h, has, held)
 	}
 	m := &f.hiring
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	for who := range waiting {
+		if since, ok := m.unready[who]; ok {
+			waiting[who] = since
+		}
+	}
+	m.unready = waiting
 	for who, at := range there {
 		if _, since := m.idle[who]; !at || works[who] {
 			delete(m.idle, who)
@@ -808,7 +832,7 @@ func (f *Factory) rolls(c Config, l poolList, all []hired, now time.Time, s *Poo
 		}
 	}
 	turn := ""
-	if last := roll.Renewal; f.awaits(last, l) {
+	if last := roll.Renewal; f.awaitsNew(last, l) {
 		s.Replaces = &PoolTurn{PoolDue: PoolDue{last.Machine, last.Reason}, Since: last.At, Called: true, New: last.New}
 	} else if len(next) != 0 && !now.Before(h.again) {
 		rank := func(i int) int {
@@ -856,14 +880,14 @@ func (f *Factory) rollNow() (roll engine.Roll) {
 	return roll
 }
 
-func (f *Factory) awaits(last *engine.Renewal, l poolList) bool {
+func (f *Factory) awaitsNew(last *engine.Renewal, l poolList) bool {
 	return last != nil && !(last.Failed && l.names(last.Machine) && !slices.ContainsFunc(f.role.known(), func(o cloud.Host) bool {
 		return serves(o) && o.Machine == last.Machine && o.Worker() != last.Worker
 	}))
 }
 
 func (f *Factory) takesOver(last *engine.Renewal, l poolList, joined map[string]engine.JoinedPool) string {
-	if !f.awaits(last, l) {
+	if !f.awaitsNew(last, l) {
 		return ""
 	}
 	for _, o := range f.role.known() {
@@ -882,7 +906,7 @@ func (f *Factory) takesOver(last *engine.Renewal, l poolList, joined map[string]
 func (f *Factory) isLate(c Config, sure bool, now time.Time) {
 	h := &f.hiring
 	var late *engine.Trouble
-	if last := f.rollNow().Renewal; sure && f.awaits(last, *h.list) && now.Sub(last.At) >= time.Duration(c.Pool.Idle) {
+	if last := f.rollNow().Renewal; sure && f.awaitsNew(last, *h.list) && now.Sub(last.At) >= time.Duration(c.Pool.Idle) {
 		late = &engine.Trouble{Key: query.TroublePool, Kind: engine.KindLimit, For: engine.ForOrchestrator, Since: last.At, Title: "pool: no machine has joined for " + last.Machine,
 			Follows: "No further machine of the pool is replaced", Reason: fmt.Sprintf("%s was replaced, and none has joined in its place and passed its machine check in %s", last.Machine, c.Pool.Idle)}
 		if last.New != "" {

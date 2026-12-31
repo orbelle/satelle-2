@@ -10,6 +10,7 @@ import (
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/pages"
 	"github.com/orbelle/satelle/v2/cloud/post"
+	"github.com/orbelle/satelle/v2/cloud/service"
 	"github.com/orbelle/satelle/v2/engine"
 )
 
@@ -84,6 +85,7 @@ func (w *web) hook(out http.ResponseWriter, r *http.Request) error {
 	}
 	if err != nil {
 		w.Log.Printf("a mail was not taken over, and Resend is asked to try again: %v", err)
+		service.Fail(r.Context(), err)
 		return cloud.Refuse(http.StatusServiceUnavailable, "the mail cannot be taken over now")
 	}
 	out.WriteHeader(http.StatusNoContent)

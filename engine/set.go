@@ -195,7 +195,14 @@ type Step struct {
 
 const briefly = Duration(2 * time.Minute)
 
-func (s Step) placeless() Duration { return cmp.Or(s.Limit, briefly) }
+func (s Step) light() bool { return s.NoPlace && s.Command != "" }
+
+func (s Step) stay() Duration {
+	if s.light() {
+		return 0
+	}
+	return s.Limit
+}
 
 type Raises struct {
 	Workflows []string
@@ -254,8 +261,13 @@ type Gate struct {
 	AddsTags     []string `toml:"adds_tags" json:",omitempty"`
 }
 
-func (g Gate) most() Duration {
-	if g.NoPlace && g.Command != "" {
+func (g Gate) light() bool { return g.NoPlace && g.Command != "" }
+
+func (g Gate) most(asked bool) Duration {
+	switch {
+	case g.light():
+		return 0
+	case g.Ask != "" && !asked:
 		return cmp.Or(g.Limit, briefly)
 	}
 	return g.Limit
@@ -528,8 +540,16 @@ func (w Workflow) gates() (names []string) {
 func (w Workflow) Place() string { return cmp.Or(w.Waits, w.Start) }
 
 func (w Workflow) Before(step string) bool {
-	s, ok := w.Steps[step]
-	return ok && w.Place() != w.Start && step != w.Place() && !s.End && !s.Park && w.reach(w.Start, w.Place())[step]
+	return w.before()[step]
+}
+
+func (w Workflow) before() map[string]bool {
+	if w.Place() == w.Start {
+		return nil
+	}
+	before := w.reach(w.Start, w.Place())
+	maps.DeleteFunc(before, func(step string, _ bool) bool { return !w.has(step) || step == w.Place() })
+	return before
 }
 
 func (w Workflow) has(step string) bool {

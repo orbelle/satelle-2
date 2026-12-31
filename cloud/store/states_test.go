@@ -281,4 +281,16 @@ func TestAStateOfAnotherFormGoesOnlyAfterTheNewOneOfItsFactoryIsReady(t *testing
 	if n := count(t, conn, "SELECT count(*) FROM cloud.states s JOIN cloud.factories f ON f.id = s.factory WHERE s.form = 'before' AND f.name = 'south'"); n != 1 {
 		t.Error("the factory whose new state is not ready lost its state before")
 	}
+	south := func(when string, left int64) {
+		t.Helper()
+		must(t, s.server.DropStates(t.Context(), "new", 24*time.Hour))
+		if n := count(t, conn, "SELECT count(*) FROM cloud.states WHERE form = 'before'"); n != left {
+			t.Errorf("%s %d states of the form before are left, and not %d", when, n, left)
+		}
+	}
+	cloudtest.Exec(t, s.Owner, "INSERT INTO cloud.states (factory, form, made) SELECT id, 'new', true FROM cloud.factories WHERE name = 'south'",
+		"INSERT INTO cloud.live (factory, sequence, hash, at, version, places, placed, worked, crowd, state, written_by, turned, turned_to) SELECT id, 0, '', clock_timestamp(), '', 0, 0, 0, 0, '{}', 40, '{}', 0 FROM cloud.factories WHERE name = 'south'")
+	south("with a new state without numbers, and live rows that are being filled,", 1)
+	cloudtest.Exec(t, s.Owner, "UPDATE cloud.live SET filled = clock_timestamp()")
+	south("with a new state without numbers, and live rows that are filled,", 0)
 }

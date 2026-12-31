@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"bytes"
 	"cmp"
 	"encoding/json"
 	"fmt"
@@ -29,6 +28,12 @@ type LiveHead struct {
 	State    json.RawMessage
 	Stopped  uint64
 	Fault    string
+	Turns    *Turns
+}
+
+type Turns struct {
+	Of map[uint64]uint64
+	To uint64
 }
 
 type LiveStop struct {
@@ -47,12 +52,14 @@ type LiveItem struct {
 	Lands     bool
 	Homes     []string
 	Words     *string
-	State     json.RawMessage
+	State     string
 	Stopped   uint64
 	Fault     string
 	Revisions []LiveRevision
 	Source    string
 	Look      json.RawMessage
+	Narrow    bool
+	Last      time.Time
 }
 
 type LiveRevision struct {
@@ -70,6 +77,7 @@ type LiveSet struct {
 
 type LiveRows interface {
 	Items(ids []string) ([]LiveItem, error)
+	Small(ids []string) ([]LiveItem, error)
 	Open() ([]LiveItem, error)
 	Asking() ([]LiveItem, error)
 	Ended(since time.Time) ([]LiveItem, error)
@@ -77,6 +85,22 @@ type LiveRows interface {
 	Schedules(name string) (map[string]json.RawMessage, error)
 	Events(sequences []uint64) ([]ledger.Event, error)
 }
+
+type LiveAhead struct {
+	Small  []string
+	Named  []string
+	Met    []string
+	Ended  time.Time
+	Events []uint64
+}
+
+type LiveReader interface {
+	LiveRows
+	Ahead(LiveAhead) error
+}
+
+var LiveNarrow = []string{"Placed", "Branch", "Queue", "Carries", "Trial", "Run", "Origin", "Raised", "From", "Stories", "Process", "Last", "Entered", "EnteredBy", "Fresh", "end",
+	"Messages", "Wishes", "Given", "Closed", "Entries"}
 
 type LiveChange struct {
 	LiveHead
@@ -116,6 +140,7 @@ type live struct {
 	LiveRows
 	worked, crowd time.Duration
 	others        int
+	reads         bool
 	all, asked    bool
 	again         bool
 	event         uint64
@@ -128,6 +153,10 @@ type live struct {
 	plans         map[string][]byte
 	sets          []LiveSet
 	stops         map[string]LiveStop
+	narrow        map[string]bool
+	ahead         func() error
+	turns         *Turns
+	turned        bool
 }
 
 type liveStock struct{ *live }
@@ -147,7 +176,7 @@ func (s liveStock) Row(string) ([]byte, bool, error)       { return nil, false, 
 func (s liveStock) Item(string) ([]byte, error)            { return nil, nil }
 func (s liveStock) Set(string) ([]byte, error)             { return nil, nil }
 func (s liveStock) Read([]byte, any) error                 { return nil }
-func (s liveStock) Small(ids []string) ([]ShelfRow, error) { return s.given(s.Items(ids)) }
+func (s liveStock) Small(ids []string) ([]ShelfRow, error) { return s.given(s.LiveRows.Small(ids)) }
 func (s liveStock) Ended(since time.Time) ([]ShelfRow, error) {
 	return s.given(s.LiveRows.Ended(since))
 }
@@ -156,7 +185,10 @@ func (s liveStock) Act(string) (string, uint64, bool, error) { return "", 0, fal
 func liven(head LiveHead, rows LiveRows) (*folder, error) {
 	f := newFolder()
 	v := &live{LiveRows: rows, worked: head.Worked, crowd: head.Crowd, others: head.Placed, was: map[string][]byte{}, columns: map[string]string{}, rows: map[string]LiveItem{},
-		revisions: map[string][]LiveRevision{}, plans: map[string][]byte{}}
+		revisions: map[string][]LiveRevision{}, plans: map[string][]byte{}, narrow: map[string]bool{}}
+	if t := head.Turns; t != nil {
+		v.turns, v.turned = &Turns{maps.Clone(t.Of), t.To}, t.To == head.Sequence
+	}
 	f.live, f.stock, f.shelf = v, liveStock{v}, liveStock{v}
 	f.small, f.shades, f.absent, f.had = map[string]bool{}, map[string]bool{}, map[string]bool{}, map[string]bool{}
 	f.head.Sequence, f.head.Hash, f.places = head.Sequence, head.Hash, head.Places
@@ -175,13 +207,7 @@ func liven(head LiveHead, rows LiveRows) (*folder, error) {
 	if r.Brought != (Brought{}) {
 		a.Brought[a.Current] = r.Brought
 	}
-	f.fetches(a.Current)
-	if f.fault != nil {
-		return nil, f.fault
-	}
-	var err error
-	v.rest, err = f.restText()
-	return f, err
+	return f, nil
 }
 
 func (f *folder) restText() ([]byte, error) {
@@ -194,10 +220,31 @@ func (f *folder) restText() ([]byte, error) {
 	return whole.WriteText(r, nil)
 }
 
-func OpenLive(store Store, head LiveHead, rows LiveRows, now func() time.Time) (*Book, error) {
+func OpenLive(store Store, head LiveHead, rows LiveReader, now func() time.Time, also func(Applied, State) []uint64) (*Book, error) {
 	f, err := liven(head, rows)
 	if err != nil {
 		return nil, err
+	}
+	f.live.reads = true
+	f.live.ahead = func() error {
+		ask := LiveAhead{Ended: f.since(), Events: also(f.applied, f.state)}
+		held := func(id string) bool { return id == "" || f.state.Items[id] != nil }
+		needs, names := f.near()
+		ask.Small = slices.DeleteFunc(needs, held)
+		ask.Named = slices.DeleteFunc(names, func(id string) bool { return held(id) || slices.Contains(ask.Small, id) })
+		d, first := deciding(f.applied, f.state, f.at), true
+		for _, it := range f.state.Items {
+			if it.Ended {
+				continue
+			}
+			ask.Events = append(ask.Events, f.patched(it, f.carried(it, true))...)
+			met := d.view(it).depending().MetBy
+			if first {
+				ask.Met, first = slices.Clone(met), false
+			}
+			ask.Met = slices.DeleteFunc(ask.Met, func(step string) bool { return !slices.Contains(met, step) })
+		}
+		return rows.Ahead(ask)
 	}
 	f.plans("")
 	if f.widens(); f.fault != nil {
@@ -217,7 +264,7 @@ func OpenStories(head LiveHead, rows LiveRows, ids []string) (*Book, error) {
 		return nil, err
 	}
 	f.live.all = true
-	f.meets(ids...)
+	f.wholes(ids...)
 	return &Book{now: time.Now, f: f}, f.fault
 }
 
@@ -297,6 +344,17 @@ func textIn(e ledger.Event) (text string) {
 	return text
 }
 
+func (s *Set) ReadsPaths(workflow string) bool {
+	flow := s.Workflows[workflow]
+	gates := flow.gates()
+	if flow.Look != nil {
+		gates = append(gates, flow.Look.Gate)
+	}
+	return slices.ContainsFunc(gates, func(name string) bool { return s.Gates[name].CarryPaths || len(s.Gates[name].When.Paths) != 0 }) ||
+		slices.ContainsFunc(flow.Routes, func(r Route) bool { return len(r.When.Paths) != 0 }) ||
+		slices.ContainsFunc(slices.Collect(maps.Values(flow.Steps)), func(s Step) bool { return len(s.When.Paths) != 0 })
+}
+
 func (f *folder) fails(err error) {
 	if err != nil {
 		f.fault = cmp.Or(f.fault, err)
@@ -336,8 +394,10 @@ func (f *folder) plans(name string) {
 			t.Runs = map[string]*Runs{}
 		}
 		f.state.Schedules[name] = t
-		f.live.plans[name], err = whole.WriteText(*t, nil)
-		f.fails(err)
+		if !f.live.reads {
+			f.live.plans[name], err = whole.WriteText(*t, nil)
+			f.fails(err)
+		}
 	}
 }
 
@@ -349,6 +409,9 @@ func (f *folder) widens() {
 	rows, err := f.shelf.Rows()
 	if err == nil {
 		err = f.puts(rows)
+	}
+	if err == nil && f.live.ahead != nil {
+		err = f.live.ahead()
 	}
 	if err == nil {
 		err = f.beside()
@@ -405,6 +468,11 @@ func (v *live) elsewhere(id string) *whole.Elsewhere {
 				return nil
 			}
 		}
+		_, of, _ := strings.Cut(name, ":")
+		if v.narrow[id] {
+			*into.(*Revision) = Revision{ID: of}
+			return nil
+		}
 		return fmt.Errorf("the revision %s of %s is not held", name, id)
 	}}
 }
@@ -431,21 +499,19 @@ func (f *folder) keepsRevision(it *Item) {
 }
 
 func (f *folder) livens(rows []ShelfRow) error {
-	var fresh []*Item
-	var versions []string
+	versions := []string{f.applied.Current}
+	var fresh, open, unheard []string
 	for _, row := range rows {
 		if f.state.Items[row.ID] != nil {
 			continue
 		}
 		of := *row.Live
 		it := of.Item
-		f.live.rows[it.ID], f.live.revisions[it.ID] = of, of.Revisions
-		if err := whole.ReadText(of.State, it, f.live.elsewhere(it.ID)); err != nil {
-			return fmt.Errorf("the row of %s cannot be read: %w", it.ID, err)
+		if err := f.live.holds(of); err != nil {
+			return err
 		}
-		it.place = of.Place
 		var also struct{ Placed bool }
-		if bytes.Contains(of.State, []byte(`"Placed"`)) {
+		if strings.Contains(of.State, `"Placed"`) {
 			if err := whole.ReadText(of.State, &also, nil); err != nil {
 				return err
 			}
@@ -457,14 +523,18 @@ func (f *folder) livens(rows []ShelfRow) error {
 			f.live.others--
 		}
 		f.state.Items[it.ID] = it
-		f.state.Order = f.state.with(f.state.Order, it, true)
-		f.state.Live = f.state.with(f.state.Live, it, !it.Ended)
-		f.state.Unheard = f.state.with(f.state.Unheard, it, it.unheard())
+		fresh = append(fresh, it.ID)
+		if !it.Ended {
+			open = append(open, it.ID)
+		}
+		if it.unheard() {
+			unheard = append(unheard, it.ID)
+		}
 		if it.Call != nil {
 			f.called[it.ID] = it
 		}
 		if !it.settled() {
-			fresh, versions = append(fresh, it), append(versions, it.versions()...)
+			versions = append(versions, it.versions()...)
 			continue
 		}
 		f.small[it.ID] = true
@@ -481,8 +551,49 @@ func (f *folder) livens(rows []ShelfRow) error {
 			f.applied.Sets[it.Version].Workflows[it.Workflow] = Workflow{Look: look}
 		}
 	}
+	s := &f.state
+	s.Order, s.Live, s.Unheard = s.joined(s.Order, fresh), s.joined(s.Live, open), s.joined(s.Unheard, unheard)
 	f.fetches(versions...)
 	return f.fault
+}
+
+func (v *live) holds(of LiveItem) error {
+	it := of.Item
+	v.rows[it.ID], v.revisions[it.ID] = of, of.Revisions
+	if delete(v.narrow, it.ID); of.Narrow {
+		v.narrow[it.ID] = true
+	}
+	if err := whole.ReadText(of.State, it, v.elsewhere(it.ID)); err != nil {
+		return fmt.Errorf("the row of %s cannot be read: %w", it.ID, err)
+	}
+	it.place = of.Place
+	return nil
+}
+
+func (f *folder) wholes(ids ...string) {
+	var ask []string
+	for _, id := range ids {
+		if id != "" && (f.live.narrow[id] || f.state.Items[id] == nil && !f.absent[id]) && !slices.Contains(ask, id) {
+			f.absent[id] = f.state.Items[id] == nil
+			ask = append(ask, id)
+		}
+	}
+	if len(ask) == 0 {
+		return
+	}
+	rows, err := f.live.Items(ask)
+	for _, of := range rows {
+		if !f.live.narrow[of.ID] {
+			continue
+		}
+		f.fails(f.live.holds(of))
+		*f.state.Items[of.ID] = *of.Item
+	}
+	given, err := liveStock{f.live}.given(rows, err)
+	if err == nil {
+		err = f.puts(given)
+	}
+	f.fails(err)
 }
 
 func (it *Item) versions() (all []string) {
@@ -500,6 +611,9 @@ func (f *folder) touches(it *Item) {
 	if f.small[it.ID] {
 		delete(f.small, it.ID)
 		f.fetches(it.versions()...)
+	}
+	if f.live.reads {
+		return
 	}
 	if _, touched := f.live.was[it.ID]; touched {
 		return
@@ -591,7 +705,7 @@ func patchIn(e ledger.Event, id string) []FileChange {
 	return nil
 }
 
-func (f *folder) patches(it *Item, onlyCarried bool) {
+func (f *folder) carried(it *Item, onlyCarried bool) map[string]*Revision {
 	want, now := map[string]*Revision{}, it.Revision
 	for k, yes := range it.Yes {
 		gate, _, _ := strings.Cut(k, "#")
@@ -600,16 +714,24 @@ func (f *folder) patches(it *Item, onlyCarried bool) {
 		}
 		want[k] = &yes.Revision
 	}
-	if len(want) == 0 {
-		return
+	if len(want) != 0 {
+		want[""] = &now
 	}
-	want[""] = &now
-	var ask []uint64
+	return want
+}
+
+func (f *folder) patched(it *Item, want map[string]*Revision) (ask []uint64) {
 	for _, r := range want {
 		if at := f.live.revision(it.ID, *r); at != nil && r.Files == nil {
 			ask = append(ask, at.Event)
 		}
 	}
+	return ask
+}
+
+func (f *folder) patches(it *Item, onlyCarried bool) {
+	want := f.carried(it, onlyCarried)
+	ask := f.patched(it, want)
 	if len(ask) == 0 {
 		return
 	}
@@ -622,7 +744,7 @@ func (f *folder) patches(it *Item, onlyCarried bool) {
 			}
 		}
 	}
-	it.Revision, it.Yes = now, maps.Clone(it.Yes)
+	it.Revision, it.Yes = *want[""], maps.Clone(it.Yes)
 	for k, r := range want {
 		if yes, is := it.Yes[k]; is {
 			yes.Revision = *r
@@ -635,6 +757,13 @@ type Live struct{ f *folder }
 
 func ResumeLive(head LiveHead, rows LiveRows) (*Live, error) {
 	f, err := liven(head, rows)
+	if err != nil {
+		return nil, err
+	}
+	if f.fetches(f.applied.Current); f.fault != nil {
+		return nil, f.fault
+	}
+	f.live.rest, err = f.restText()
 	return &Live{f}, err
 }
 
@@ -733,6 +862,11 @@ func (l *Live) Follow(e ledger.Event) error {
 	if v.again {
 		f.head = head
 	}
+	if v.turns != nil && (v.again || v.turned) {
+		if err := v.turns.follow(e, f.state.Troubles); err != nil {
+			return err
+		}
+	}
 	switch e.Operation {
 	case OpApplied, OpTried:
 		set, err := LiveSetIn(e)
@@ -759,6 +893,47 @@ func (l *Live) Follow(e ledger.Event) error {
 	}
 	v.rows[it.ID] = row
 	return f.fault
+}
+
+func (t *Turns) follow(e ledger.Event, open []Trouble) (err error) {
+	if !strings.HasPrefix(e.Operation, "trouble.") {
+		return nil
+	}
+	if t.Of == nil {
+		t.Of = map[uint64]uint64{}
+	}
+	if id, _ := strconv.ParseUint(e.Subject, 10, 64); e.Operation == OpTroubleChanged && t.Of[id] < e.Sequence {
+		err = with(e, func(v troubleEvent) {
+			if v.Was != "" && v.Was != v.Kind {
+				t.Of[id] = e.Sequence
+			}
+		})
+	}
+	t.drops(open)
+	return err
+}
+
+func (t *Turns) drops(open []Trouble) {
+	maps.DeleteFunc(t.Of, func(id, _ uint64) bool {
+		return !slices.ContainsFunc(open, func(o Trouble) bool { return o.ID == id })
+	})
+}
+
+func (h LiveHead) Turned(changed []ledger.Event, to uint64) (*Turns, error) {
+	var of struct{ Troubles []Trouble }
+	if len(h.State) != 0 {
+		if err := whole.ReadText(h.State, &of, nil); err != nil {
+			return nil, err
+		}
+	}
+	t := &Turns{maps.Clone(h.Turns.Of), to}
+	for _, e := range changed {
+		if err := t.follow(e, of.Troubles); err != nil {
+			return nil, err
+		}
+	}
+	t.drops(of.Troubles)
+	return t, nil
 }
 
 func (f *folder) homes(it *Item, carries []Carried) (homes []string) {
@@ -830,6 +1005,12 @@ func (l *Live) Changes() (c LiveChange, err error) {
 			c.Stopped, c.Fault = s.Event, s.Fault
 		}
 	}
+	if v.turns != nil && (v.again || v.turned) {
+		c.Turns = &Turns{v.turns.Of, v.turns.To}
+		if !v.again {
+			c.Turns.To = f.head.Sequence
+		}
+	}
 	text, err := f.restText()
 	if err != nil {
 		return c, err
@@ -842,10 +1023,11 @@ func (l *Live) Changes() (c LiveChange, err error) {
 		if err != nil {
 			return c, err
 		}
-		some := false
-		if now.State, some, err = changed(v.was[id], now.State); err != nil {
+		patch, some, err := changed(v.was[id], []byte(now.State))
+		if err != nil {
 			return c, err
 		}
+		now.State = string(patch)
 		if some || v.was[id] == nil || f.columns(now.Item) != v.columns[id] || v.again && now.Stopped != 0 {
 			c.Items = append(c.Items, now)
 		}
@@ -884,7 +1066,8 @@ func (f *folder) liveRow(it *Item) (now LiveItem, err error) {
 	if at := f.live.revision(it.ID, it.Revision); at != nil {
 		now.Revised = at.Event
 	}
-	now.State, err = f.itemText(it)
+	state, err := f.itemText(it)
+	now.State = string(state)
 	return now, err
 }
 

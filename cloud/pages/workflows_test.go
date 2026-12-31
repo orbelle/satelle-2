@@ -20,7 +20,7 @@ func startsOf(body string) (all []string) {
 	part := contentOf(body)
 	for _, key := range entriesOf(part) {
 		row := rowsOf(part)[key]
-		all = append(all, words("<a"+between(row, "<a", "</a>"))+": "+words(between(row, `<div class="under"><div><span>`, "</span>")))
+		all = append(all, words("<a"+between(row, "<a", "</a>"))+": "+words(between(row, "<b>start</b>:", "</span>")))
 	}
 	return all
 }

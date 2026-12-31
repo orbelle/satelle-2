@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -269,15 +270,29 @@ func TestThePagesShowWhatTheWholeLedgerGives(t *testing.T) {
 	})
 }
 
-var ofTheFilling = regexp.MustCompile(`"[0-9a-f]{32}"|(\?|&amp;)late=1`)
+var ofTheFilling = regexp.MustCompile(`"[0-9a-f]{32}"|(\?|&amp;)(late=1|turn=[0-9]+)`)
 
 func TestTheListShowsTheSameBeforeAndAfterItsLiveRowsAreFilled(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		w := varied(t)
 		w.source.beat(working(4, "nut"))
 		w.source.acts = []cloud.Act{{ID: idOf(1), By: "ann", What: cloud.ActMove, About: "sto_5", To: "binned", Made: time.Now()}}
+		worse := away()
+		worse.Kind = engine.KindBlocker
+		w.finds(worse)
+		w.finds(away())
+		turned := w.source.events["fac_1"][len(w.source.events["fac_1"])-1]
+		if turned.Operation != engine.OpTroubleChanged {
+			t.Fatalf("a blocker that becomes a limit is stored as %s", turned.Operation)
+		}
+		w.source.cleared = map[string][]uint64{"ann": {turned.Sequence}}
 		w.must(w.source.settled(t.Context()))
-		paths := []string{listed}
+		paths := []string{home, home + "?cleared=1", "/f/", "/f/switch?of=fac_1&at=", home + "status", home + "epics", home + "workflows", home + "agents", listed + "/sto_1", listed + "/sto_song", listed}
+		for _, l := range w.everyView() {
+			if at := reach(l); !strings.HasPrefix(at, listed) && !slices.Contains(paths, at) {
+				paths = append(paths, at)
+			}
+		}
 		asks := func(name string, values ...string) {
 			for _, value := range values {
 				paths = append(paths, listed+"?"+url.Values{name: {value}}.Encode())
@@ -317,6 +332,12 @@ func TestTheListShowsTheSameBeforeAndAfterItsLiveRowsAreFilled(t *testing.T) {
 					rec := w.get(path)
 					all[name+" "+path] = strconv.Itoa(rec.Code) + ofTheFilling.ReplaceAllString(rec.Body.String(), "")
 				}
+				all[name+", who sent an act,"] = ofTheFilling.ReplaceAllString(w.get(home, "Cookie", "satelle-sent="+idOf(1)).Body.String(), "")
+				a, err := w.answers().Factories(t.Context(), 1)
+				w.must(err)
+				data, err := json.Marshal(a)
+				w.must(err)
+				all["the factories for "+name] = string(data)
 			}
 			w.source.person, w.source.rights = "ann", nil
 			for name, f := range map[string]pages.Filter{"all": {}, "ended": {Ended: true}, "words": {Words: "song"}, "tags": {Tags: []string{"mood:old"}, Ended: true}, "step": {Step: "printed", Ended: true}, "repository": {Repository: "mill"}} {
@@ -355,7 +376,7 @@ func TestAnEventCountsAsWorkedInOnceItIsKept(t *testing.T) {
 	_, err = holds.Exec(t.Context(), "SELECT FROM cloud.states WHERE factory = $1 FOR UPDATE", w.source.held.of["fac_1"])
 	w.must(err)
 	w.must(w.book.Describe("sto_1", "prose", nil, patron))
-	if rec := w.get(listed); rec.Code != http.StatusInternalServerError || !strings.Contains(rec.Body.String(), "lock timeout") {
+	if rec := w.get(listed + "/sto_1"); rec.Code != http.StatusInternalServerError || !strings.Contains(rec.Body.String(), "lock timeout") {
 		t.Errorf("while the state is locked the page answers %d:\n%s", rec.Code, rec.Body)
 	}
 	if w.source.read != read {
@@ -384,7 +405,7 @@ func TestAnAnswerWhoseEventIsNotWorkedInYetStaysOnThePage(t *testing.T) {
 
 func TestAStateWithADamagedRowIsMadeAgainByTheCountAndByAPage(t *testing.T) {
 	t.Parallel()
-	w := filled(t)
+	w := before(filled(t))
 	w.must(w.book.Move("sto_5", "binned", "", "no", patron))
 	w.must(w.source.settled(t.Context()))
 	conn, err := pgx.Connect(t.Context(), database.Server)
@@ -412,6 +433,8 @@ func TestAStateWithADamagedRowIsMadeAgainByTheCountAndByAPage(t *testing.T) {
 	if w.source.read != all {
 		t.Errorf("after the count met a damaged row %d events were worked in, and not all %d", w.source.read, all)
 	}
+	w.source.old = false
+	w.must(w.source.settled(t.Context()))
 	damages()
 	all = whole()
 	w.shows(listed+"/sto_5", "Untouched haiku", "step :binned")
@@ -452,6 +475,7 @@ func (w *world) once(path string) (body string, worked, readings int) {
 }
 
 func TestASlowMachineReadsTheOpenStoriesOnceForEach100NewEvents(t *testing.T) {
+	const flows = home + "workflows"
 	for _, c := range []struct {
 		events, pages int
 		takes         time.Duration
@@ -459,16 +483,19 @@ func TestASlowMachineReadsTheOpenStoriesOnceForEach100NewEvents(t *testing.T) {
 		t.Run(fmt.Sprintf("%d events of %s", c.events, c.takes), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				w := manyOpen(t)
-				if _, worked, readings := w.once(listed); worked != 0 || readings != 0 {
+				if _, worked, readings := w.once(flows); worked != 0 || readings != 0 {
 					t.Fatalf("a page with nothing new works %d events in and reads the open stories %d times more than once", worked, readings)
 				}
 				w.news(c.events)
 				w.source.takes = c.takes
 				head := len(w.source.events["fac_1"])
 				left, pages := c.events, 0
+				if body := words(w.page(listed)); strings.Contains(body, "The menu is behind") {
+					t.Errorf("the list says that its menu is behind:\n%s", body)
+				}
 				for ; left > 0 && pages < c.events; pages++ {
 					began := time.Now()
-					body, worked, readings := w.once(listed)
+					body, worked, readings := w.once(flows)
 					if ended := time.Now(); ended.After(began.Add(time.Second)) {
 						t.Errorf("page %d began at %s and ended at %s", pages+1, began, ended)
 					}
@@ -476,8 +503,8 @@ func TestASlowMachineReadsTheOpenStoriesOnceForEach100NewEvents(t *testing.T) {
 						t.Errorf("page %d works %d events in with %d readings of the open stories, and may take %d", pages+1, worked, readings, most)
 					}
 					left -= worked
-					says := fmt.Sprintf("The menu is behind: the events from %d on are still being read.", head-left+1)
-					if behind := strings.Contains(body, "The menu is behind"); behind != (left != 0) || behind && !strings.Contains(body, says) {
+					says := fmt.Sprintf("This page is behind: the events from %d on are still being read.", head-left+1)
+					if behind := strings.Contains(body, "This page is behind"); behind != (left != 0) || behind && !strings.Contains(body, says) {
 						t.Errorf("with %d events left page %d does not say so:\n%s", left, pages+1, body)
 					}
 				}

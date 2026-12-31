@@ -134,7 +134,7 @@ func TestLaunchdNamesTheAutomaticLogin(t *testing.T) {
 	if fix != want {
 		t.Errorf("the fix is %s", fix)
 	}
-	parts := lookAtService(t.Context(), launchd{}, dir).Parts
+	parts := lookAtService(t.Context(), launchd{}, dir, true).Parts
 	if parts[2].Works || parts[2].Fix != "satelle service install && "+want {
 		t.Errorf("status says %+v", parts[2])
 	}

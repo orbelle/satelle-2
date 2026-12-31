@@ -45,6 +45,8 @@ type cloudStandIn struct {
 	items    map[string]cloud.FoundItem
 	asked    []string
 
+	services *cloud.Services
+
 	answers http.Handler
 	named   string
 	reached map[string]int
@@ -190,6 +192,12 @@ func newCloud(t *testing.T) *cloudStandIn {
 		id := r.PathValue("item")
 		s.asked = append(s.asked, id)
 		return s.items[id], nil
+	})
+	of("GET "+cloud.ServicesPath, func(*http.Request, *cloud.Host, string) (any, error) {
+		if s.services == nil {
+			return nil, cloud.Refuse(http.StatusNotFound, "the hub has nothing here")
+		}
+		return s.services, nil
 	})
 	mux.HandleFunc("GET "+cloud.AttachmentsPath+"{sum}", func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()

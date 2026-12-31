@@ -130,7 +130,10 @@ type Applied struct {
 }
 
 func (a Applied) set(version string) *Set {
-	return cmp.Or(a.Sets[version], &Set{})
+	if set := a.Sets[version]; set != nil {
+		return set
+	}
+	return &Set{}
 }
 
 func (a Applied) BeforePush(of Action, now Revision, category string, tags []string, repository string) (gates []Action) {
@@ -382,6 +385,8 @@ type Pause struct {
 	Reason string
 	After  string
 	Until  time.Time
+
+	Leaving bool
 }
 
 type Raised struct {
@@ -715,8 +720,40 @@ func newFolder() *folder {
 		state: State{Items: map[string]*Item{}, Limits: map[Account]Limit{}, Probes: map[Account]Probe{}, Finished: map[string]int{}, Ran: map[uint64][]Working{}, Moved: map[Spot]time.Time{}, Schedules: map[string]*Timetable{}, landings: map[string]*landings{}}}
 }
 
+func (s State) orders(it *Item) int {
+	first := slices.Index(s.Line, it.ID) + 1
+	for _, c := range it.Carries {
+		if at := slices.Index(s.Line, c.Item) + 1; at != 0 && (first == 0 || at < first) {
+			first = at
+		}
+	}
+	return first
+}
+
+func (s State) InOrder(id string) bool {
+	it := s.Items[id]
+	return it != nil && s.orders(it) != 0
+}
+
+func earlier(a, b int) int {
+	switch {
+	case a == b:
+		return 0
+	case a == 0:
+		return 1
+	case b == 0:
+		return -1
+	}
+	return cmp.Compare(a, b)
+}
+
 func (s *State) ended(it *Item, seq uint64) {
 	s.Live = s.with(s.Live, it, false)
+	if i := slices.Index(s.Line, it.ID); i >= 0 {
+		if s.Line = slices.Concat(s.Line[:i], s.Line[i+1:]); len(s.Line) == 0 {
+			s.Line = nil
+		}
+	}
 	it.LeftSince = time.Time{}
 	last := End{it.ID, seq, it.Entered}
 	if n := len(s.Ends); n != 0 && s.Ends[n-1].until.After(last.until) {
@@ -735,6 +772,15 @@ func (s State) with(list []string, it *Item, in bool) []string {
 		return slices.Concat(list[:i], list[i+1:])
 	}
 	return list
+}
+
+func (s State) joined(list, more []string) []string {
+	if len(more) == 0 {
+		return list
+	}
+	all := slices.Concat(list, more)
+	slices.SortFunc(all, func(a, b string) int { return cmp.Compare(s.Items[a].place, s.Items[b].place) })
+	return all
 }
 
 func (e End) since(at time.Time) bool { return !e.until.Before(at) }
@@ -1181,6 +1227,11 @@ func (f *folder) fold(e ledger.Event) error {
 			it.resume(at)
 			it.hears(e, at, v)
 			it.Request, it.Requested, it.Declined, it.Call = &v, at, "", nil
+			if it.Paused != nil {
+				p := *it.Paused
+				p.Leaving = true
+				it.Paused = &p
+			}
 			maps.DeleteFunc(it.Asked, func(of string, _ time.Duration) bool { return flow.Look == nil || of != key(flow.Look.Gate, 0) })
 		case OpDeclined:
 			it.resume(at)

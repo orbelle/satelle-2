@@ -9,7 +9,7 @@ test ! -e "$at/broken" || { echo "Failed to connect to bus" >&2; exit 1; }
 shift
 test ! -e "$at/fails-$1" || { echo "$1 fails" >&2; exit 1; }
 case $1 in
-daemon-reload) ;;
+daemon-reload | set-property) ;;
 show)
 	case "$2 $3" in
 	"--property=UnitPath --value") echo "$units /etc/systemd/user" ;;

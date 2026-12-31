@@ -135,7 +135,7 @@ func Resume(store Store, stock Stock, host string, now func() time.Time) (*Book,
 	return &Book{store: store, now: now, host: host, f: f}, nil
 }
 
-func (b *Book) Loses(tell func(why error)) {
+func (b *Book) Loses(tell func(why error) (done func(), err error)) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.lost = tell
@@ -171,7 +171,11 @@ func (b *Book) load() error {
 
 func (b *Book) anew(why error) error {
 	if b.shelf != nil && why != nil && b.lost != nil {
-		b.lost(why)
+		done, err := b.lost(why)
+		if err != nil {
+			return err
+		}
+		defer done()
 	}
 	b.shelf, b.f = nil, newFolder()
 	return b.sync()
@@ -244,30 +248,36 @@ func (f *folder) beside() error {
 	if err := f.recent(); err != nil {
 		return err
 	}
-	all := slices.Clone(f.state.Line)
+	needs, names := f.near()
+	f.meets(append(needs, names...)...)
+	return nil
+}
+
+func (f *folder) near() (needs, names []string) {
+	needs = slices.Clone(f.state.Line)
 	for _, t := range f.state.Troubles {
-		all = append(all, t.Stories()...)
+		needs = append(needs, t.Stories()...)
 	}
 	for _, t := range f.state.Schedules {
 		for _, runs := range t.Runs {
 			if runs.Last != nil {
-				all = append(all, runs.Last.Item)
+				needs = append(needs, runs.Last.Item)
 			}
 		}
 	}
 	for id, it := range f.state.Items {
 		if !f.small[id] {
-			all = append(all, it.refers()...)
+			needs, names = append(needs, it.needs()...), append(names, it.names()...)
 		}
 	}
-	f.meets(all...)
-	return nil
+	return needs, names
 }
 
 func (f *folder) puts(rows []ShelfRow) error {
 	if f.live != nil {
 		return f.livens(rows)
 	}
+	var fresh []string
 	for _, row := range rows {
 		if f.state.Items[row.ID] != nil {
 			continue
@@ -283,7 +293,7 @@ func (f *folder) puts(rows []ShelfRow) error {
 		}
 		f.state.Items[row.ID] = it
 		if f.stock != nil {
-			f.state.Order = f.state.with(f.state.Order, it, true)
+			fresh = append(fresh, it.ID)
 		} else {
 			f.state.Order = append(f.state.Order, row.ID)
 		}
@@ -298,10 +308,11 @@ func (f *folder) puts(rows []ShelfRow) error {
 			f.applied.Sets[it.Version].Workflows[it.Workflow] = Workflow{Look: stub.Look}
 		}
 	}
+	f.state.Order = f.state.joined(f.state.Order, fresh)
 	return nil
 }
 
-func (f *folder) recent() error {
+func (f *folder) since() time.Time {
 	set, back := f.applied.set(f.applied.Current), Duration(0)
 	if w := set.Waiting; w != nil {
 		back = w.Window
@@ -309,7 +320,11 @@ func (f *folder) recent() error {
 	for _, g := range set.Gates {
 		back = max(back, g.Room)
 	}
-	rows, err := f.stock.Ended(f.at.Add(-time.Duration(back)))
+	return f.at.Add(-time.Duration(back))
+}
+
+func (f *folder) recent() error {
+	rows, err := f.stock.Ended(f.since())
 	if err != nil {
 		return err
 	}
@@ -339,15 +354,22 @@ func (f *folder) meets(ids ...string) {
 	}
 }
 
-func (it *Item) refers() []string {
-	all := slices.Concat([]string{it.Task, it.Raised.Item}, it.Stories, it.From)
-	for _, c := range it.Carries {
-		all = append(all, c.Item)
-	}
+func (it *Item) refers() []string { return append(it.needs(), it.names()...) }
+
+func (it *Item) names() []string {
+	all := slices.Clone(it.Stories)
 	for _, tag := range it.Tags {
 		if _, id, ok := strings.Cut(tag, ":"); ok {
 			all = append(all, id)
 		}
+	}
+	return all
+}
+
+func (it *Item) needs() []string {
+	all := append([]string{it.Task, it.Raised.Item}, it.From...)
+	for _, c := range it.Carries {
+		all = append(all, c.Item)
 	}
 	if it.Paused != nil {
 		all = append(all, it.Paused.After)
@@ -364,6 +386,9 @@ func (it *Item) refers() []string {
 func (b *Book) Meets(whole bool, ids ...string) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if whole && b.f.live != nil {
+		b.f.wholes(ids...)
+	}
 	b.f.meets(ids...)
 	for _, id := range ids {
 		if whole {
@@ -403,7 +428,7 @@ func (b *Book) Refers(ids ...string) error {
 
 func (s *State) endsAgain() {
 	for _, id := range s.Order {
-		if it := s.Items[id]; it.Ended {
+		if it := s.Items[id]; it.Ended && it.end.ID != "" {
 			s.Ends = append(s.Ends, it.end)
 		}
 	}
@@ -445,6 +470,9 @@ func (f *folder) needs(it *Item) {
 }
 
 func (f *folder) item(id string) *Item {
+	if f.live != nil {
+		f.wholes(id)
+	}
 	f.meets(id)
 	it := f.state.Items[id]
 	if it != nil && f.changed != nil {

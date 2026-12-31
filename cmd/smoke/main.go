@@ -75,11 +75,21 @@ func (c command) run(ctx context.Context, args []string) int {
 		return true
 	}
 	tell(cloud.ServerName, "answers well", at.healthy(ctx, at.server, cloud.ServerName))
-	tell(cloud.HubName, "answers well", at.healthy(ctx, at.hub, cloud.HubName))
 	session, err := at.signIn(ctx)
+	var said cloud.Services
+	var unsaid error
+	if err == nil {
+		said, unsaid = at.services(ctx, session.Value)
+	}
+	if !said.Hub.Own || at.hub != at.server {
+		tell(cloud.HubName, "answers well", at.healthy(ctx, at.hub, cloud.HubName))
+	}
 	if !tell("the sign-in at "+cloud.ServerName, "is done", err) {
-		fmt.Fprintln(c.err, "smoke: the head and the pages were not tried, because nobody is signed in")
+		fmt.Fprintln(c.err, "smoke: how the services do, the head and the pages were not tried, because nobody is signed in")
 		return code
+	}
+	if tell("how the services do", "is told by "+cloud.ServerName, unsaid) {
+		at.stand(ctx, session.Value, said, tell)
 	}
 	tell("the head of "+at.factory+" at "+cloud.HubName, "is there", at.head(ctx, session.Value))
 	if err := at.pages(b, session, func(name string, took time.Duration, err error) bool {

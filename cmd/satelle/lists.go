@@ -398,7 +398,7 @@ func (c call) status(f *host.Factory) error {
 	if err := mayRead(f, ""); err != nil {
 		return err
 	}
-	service := host.LookAtService(c.ctx, f.Root)
+	service := host.LookAtService(c.ctx, f.Root, true)
 	s, err := f.Status(c.ctx)
 	if err != nil {
 		if !c.json {
@@ -624,6 +624,9 @@ func head(s host.Status) []string {
 	}
 	if s.Shared != nil {
 		lines = append(lines, s.Shared.String())
+	}
+	if s.RunMemory != nil {
+		lines = append(lines, s.RunMemory.String())
 	}
 	if s.Change != nil {
 		lines = append(lines, changes(s))
@@ -1037,6 +1040,13 @@ func details(s host.Status, e engine.Entry) (lines []detail) {
 	if s.Next == nil {
 		return lines
 	}
+	switch place := slices.Index(s.Next.Order, e.ID) + 1; place {
+	case 0:
+	case 1:
+		lines = append(lines, plainly("place 1 in the order: it goes first")...)
+	default:
+		lines = append(lines, plainly(fmt.Sprintf("place %d in the order", place))...)
+	}
 	for _, b := range s.Next.Stories {
 		if b.ID == e.ID {
 			lines = append(lines, plainly(fmt.Sprintf("holds %d back", b.Holds))...)
@@ -1229,6 +1239,19 @@ func equipment(s host.Status) []section {
 			}
 			ill.rows = append(ill.rows, []string{a.Name, "", state, a.Reason, checked})
 			ill.does = append(ill.does, "satelle doctor")
+		}
+	}
+	for _, h := range machinesIn(s) {
+		c := h.Check()
+		if h.This || h.Gone || !h.Serves || c == nil {
+			continue
+		}
+		name := cloud.NameOf(machinesIn(s), h.ID)
+		for _, p := range c.Parts {
+			if agent, is := strings.CutPrefix(p.Name, cloud.OfAgent); is && p.Narrow {
+				ill.rows = append(ill.rows, []string{agent, "", cloud.Failing + " on " + name, p.Why, "checked " + clock(p.At)})
+				ill.does = append(ill.does, "satelle machine check "+name)
+			}
 		}
 	}
 	return []section{all, change, ill, old, unchecked(s), lacking(s), keptFrom(s)}
@@ -1430,6 +1453,9 @@ func settings(all []host.Setting) (rows [][]string) {
 		}
 		if s.At != nil {
 			by = "by " + s.By + " at " + clock(*s.At) + ": " + s.Reason
+		}
+		if s.Note != "" {
+			by += "; " + s.Note
 		}
 		rows = append(rows, []string{s.Key, on, cmp.Or(s.Value, "not set"), by})
 	}

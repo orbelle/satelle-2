@@ -12,6 +12,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/pages"
+	"github.com/orbelle/satelle/v2/cloud/service"
 	"github.com/orbelle/satelle/v2/cloud/slack"
 	"github.com/orbelle/satelle/v2/cloud/store"
 	"github.com/orbelle/satelle/v2/staff"
@@ -77,6 +78,7 @@ func (w *web) slackConnected(out http.ResponseWriter, r *http.Request, s session
 	at, err := w.Slack.App.Exchange(r.Context(), q.Get("code"), w.Base+cloud.SlackConnectedPath)
 	if err != nil {
 		w.Log.Printf("a workspace was not connected: %v", err)
+		service.Fail(r.Context(), err)
 		return cloud.Refuse(http.StatusBadGateway, "Slack did not confirm the workspace. Connect it again.")
 	}
 	if err := w.Slack.Store.Connect(r.Context(), s.ID, factory, at.Team, at.Name, at.Bot, at.Key); err != nil {

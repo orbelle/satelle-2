@@ -171,35 +171,35 @@ func barePath(t *testing.T, agents ...string) {
 	t.Setenv("PATH", bin)
 }
 
-func TestAnAgentPassesWhereItsFallbackAnswers(t *testing.T) {
+func agentLike(name, program, model, more string) string {
+	return "[agents." + name + "]\nprogram = \"" + program + "\"\nmodel = \"" + model + "\"\nfamily = \"" + name + "\"\nlimit = \"5m\"\n" + more
+}
+
+func TestAnAgentThatFailsDoesNotFailTheMachineCheck(t *testing.T) {
 	barePath(t)
 	runsAs(t, "signed-out", fails("Not logged in"))
 	runsAs(t, "at-its-end", fails("You've hit your 5-hour limit"))
 	runsAs(t, "broken", fails("API Error: 500"))
-	agent := func(name, program, model, more string) string {
-		return "[agents." + name + "]\nprogram = \"" + program + "\"\nmodel = \"" + model + "\"\nfamily = \"" + name + "\"\nlimit = \"5m\"\n" + more
-	}
-	const grokTool = "tool grok 1.2"
+	const answers, not = "; its fallback spare answers", "; its fallback spare does not answer: "
 	for name, c := range map[string]struct {
 		program, model, fallback string
-		passed                   bool
 		why                      []string
 	}{
-		"it answers":          {"claude", "well", "", true, nil},
-		"it is at its limit":  {"claude", "at-its-end", "", true, nil},
-		"it is not signed in": {"claude", "signed-out", "", false, []string{"Not logged in"}},
-		"it is not signed in, and its fallback answers":         {"claude", "signed-out", "well", true, []string{"not signed in; its fallback spare answers"}},
-		"it is not signed in, and its fallback is at its limit": {"claude", "signed-out", "at-its-end", true, []string{"not signed in; its fallback spare answers"}},
-		"it is not signed in, and its fallback fails":           {"claude", "signed-out", "broken", false, []string{"Not logged in", "its fallback spare does not answer", "API Error: 500"}},
-		"it is not installed":                                   {"grok", "well", "", false, []string{"grok is not installed on this machine"}},
-		"it is not installed, and its fallback answers":         {"grok", "well", "well", true, []string{"not installed; its fallback spare answers"}},
-		"it fails otherwise, and its fallback answers":          {"claude", "broken", "well", false, []string{"API Error: 500"}},
+		"it answers":          {"claude", "well", "", nil},
+		"it is at its limit":  {"claude", "at-its-end", "", nil},
+		"it is not signed in": {"claude", "signed-out", "", []string{"Not logged in"}},
+		"it is not signed in, and its fallback answers":         {"claude", "signed-out", "well", []string{"Not logged in", answers}},
+		"it is not signed in, and its fallback is at its limit": {"claude", "signed-out", "at-its-end", []string{"Not logged in", answers}},
+		"it is not signed in, and its fallback fails":           {"claude", "signed-out", "broken", []string{"Not logged in", not, "API Error: 500"}},
+		"it is not installed":                                   {"grok", "well", "", []string{"grok is not installed on this machine"}},
+		"it is not installed, and its fallback answers":         {"grok", "well", "well", []string{"grok is not installed on this machine", answers}},
+		"it fails otherwise, and its fallback answers":          {"claude", "broken", "well", []string{"API Error: 500", answers}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := newSmall(t)
-			agents := agent("coder", c.program, c.model, "")
+			agents := agentLike("coder", c.program, c.model, "")
 			if c.fallback != "" {
-				agents = agent("coder", c.program, c.model, "fallback = \"spare\"\n") + agent("spare", "claude", c.fallback, "")
+				agents = agentLike("coder", c.program, c.model, "fallback = \"spare\"\n") + agentLike("spare", "claude", c.fallback, "")
 			}
 			files := map[string]string{agentsFile: agents}
 			if c.program == "grok" {
@@ -209,7 +209,7 @@ func TestAnAgentPassesWhereItsFallbackAnswers(t *testing.T) {
 			must(t, w.learn(t.Context()))
 			now := w.checkNow()
 			p := partOf(t, now, "agent coder")
-			if p.Passed != c.passed || c.passed && (p.Why != "") != (c.why != nil) {
+			if p.Passed != (c.why == nil) || p.Narrow == p.Passed || (p.Why == "") != p.Passed {
 				t.Errorf("its part is %+v", p)
 			}
 			for _, want := range c.why {
@@ -217,29 +217,153 @@ func TestAnAgentPassesWhereItsFallbackAnswers(t *testing.T) {
 					t.Errorf("it does not say %q: %q", want, p.Why)
 				}
 			}
-			if (now.State == cloud.CheckPassed) != c.passed {
+			if now.State != cloud.CheckPassed || len(now.Lacks()) != 0 {
 				t.Errorf("the check is %+v", now)
 			}
 			if c.program != "grok" {
 				return
 			}
-			if p := partOf(t, now, grokTool); p.Passed != c.passed || !strings.Contains(p.Why, "grok is not on the PATH") {
+			if p := partOf(t, now, "tool grok 1.2"); p.Passed || !p.Narrow || !strings.HasPrefix(p.Why, "grok is not on the PATH") || strings.Contains(p.Why, "agent") {
 				t.Errorf("the part of its program is %+v", p)
 			}
 		})
 	}
-	t.Run("it is not installed, its fallback answers, and another agent of its program is at its limit", func(t *testing.T) {
+}
+
+func TestAnAgentThatFailsKeepsAwayOnlyItsOwnWork(t *testing.T) {
+	barePath(t)
+	runsAs(t, "broken", fails("API Error: 500"))
+	begin := func(t *testing.T, known []cloud.Host, files map[string]string) *trial {
 		w := newSmall(t)
-		w.put(map[string]string{toolsFile: listOf("grok", "1.2"),
-			agentsFile: agent("coder", "grok", "well", "fallback = \"spare\"\n") + agent("spare", "claude", "well", "") + agent("tired", "grok", "tired", "")})
-		limit := engine.Limit{Account: engine.Account{Agent: "tired", Program: "grok", Model: "tired"}, Until: time.Now().Add(time.Hour)}
-		w.Book.View(func(_ engine.Applied, state engine.State) { state.Limits[limit.Account] = limit })
+		w.put(files)
+		w.role.know(known)
+		must(t, w.Book.Create("sto_1", engine.Created{Title: "one", Repository: "child"}, ann))
 		must(t, w.learn(t.Context()))
-		now := w.checkNow()
-		if p := partOf(t, now, grokTool); now.State != cloud.CheckPassed || !p.Passed || !strings.Contains(p.Why, "agent coder: not installed; its fallback spare answers") || strings.Contains(p.Why, "tired") {
-			t.Errorf("the part of its program is %+v, and the check %+v", p, now)
+		return w
+	}
+	of := func(agent string) engine.Action {
+		return engine.Action{Item: "sto_1", Workflow: "small", Step: "first", Kind: engine.KindAgent, Agent: agent, Writes: []string{"**"}}
+	}
+	for name, known := range map[string][]cloud.Host{
+		"a machine that is alone": nil,
+		"a prime that has joined": {{ID: 1, This: true, Prime: true, Serves: true}, {ID: 2, Machine: "attic"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := begin(t, known, map[string]string{toolsFile: listOf("grok", "1.2"),
+				agentsFile: agentLike("coder", "claude", "broken", "") + agentLike("reader", "claude", "well", "fallback = \"coder\"\n") +
+					agentLike("writer", "claude", "broken", "fallback = \"spare\"\n") + agentLike("spare", "claude", "well", "") + agentLike("drawer", "grok", "well", "")})
+			does := func(agent, by string) {
+				t.Helper()
+				a := of(agent)
+				w.goes("the work of "+agent, a, w.me(), "")
+				who, err := w.author(t.Context(), a)
+				must(t, err)
+				if who, err = w.authorAt(t.Context(), a, w.me(), who); err != nil || who.Agent != by || (who.For != "") != (by != agent) {
+					t.Errorf("the work of %s is done by %+v: %v", agent, who, err)
+				}
+			}
+			all := func(when string) {
+				t.Helper()
+				for what, a := range workOf("sto_1", "small") {
+					w.goes(when+": "+what, a, w.me(), "")
+				}
+				does("reader", "reader")
+				does("writer", "spare")
+				for agent, why := range map[string]string{"coder": "API Error: 500", "drawer": "grok is not installed on this machine"} {
+					who, said, _ := w.assign(t.Context(), of(agent))
+					if who != "" || !strings.HasPrefix(said, nobody) || !strings.Contains(said, "it has not got agent "+agent+": ") || !strings.Contains(said, why) {
+						t.Errorf("%s: the work of %s goes to %q: %s", when, agent, who, said)
+					}
+				}
+			}
+			all("after the check")
+			w.able.ages(agentOf("coder"))
+			all("while the agent that failed is to be asked again")
+		})
+	}
+	for name, slow := range map[string]bool{"the program is removed after its agent answered": false, "the program is removed while its agent is to be asked once more": true} {
+		t.Run(name, func(t *testing.T) {
+			real, err := filepath.Abs(filepath.Join(stage, "bin", "grok"))
+			must(t, err)
+			w := newSmall(t)
+			at := filepath.Join(w.toolsDir(), "bin", "grok")
+			write(t, at, "#!/bin/sh\ntest \"$1\" != --version || { echo grok 1.2; exit; }\nexec "+real+" \"$@\"\n")
+			must(t, os.Chmod(at, 0o755))
+			w.put(map[string]string{toolsFile: listOf("grok", "1.2"), agentsFile: agentLike("drawer", "grok", "well", "")})
+			must(t, w.Book.Create("sto_1", engine.Created{Title: "one", Repository: "child"}, ann))
+			must(t, w.learn(t.Context()))
+			w.goes("the work of the agent", of("drawer"), w.me(), "")
+			if slow {
+				w.able.awaits("drawer", w.keptOf("drawer").Checked)
+			}
+			must(t, os.Remove(at))
+			w.able.ages(toolOf("grok", "1.2"))
+			must(t, w.learn(t.Context()))
+			must(t, w.learn(t.Context()))
+			w.goes("without its program the work of the agent", of("drawer"), "", nobody+"it has not got agent drawer: ")
+			for what, a := range workOf("sto_1", "small") {
+				w.goes("without it "+what, a, w.me(), "")
+			}
+		})
+	}
+}
+
+func TestAToolOfARepositoryOrAWorkflowKeepsAwayOnlyTheirWork(t *testing.T) {
+	t.Parallel()
+	tool := toolOf("quill", "1.2")
+	for key, of := range map[string]struct{ repository, workflow, scope string }{
+		"repositories = [\"child\"]\n": {"child", "small", "repository child"},
+		"workflows = [\"plain\"]\n":    {"factory", "plain", "workflow plain"},
+	} {
+		for state, version := range map[string]string{"missing": "", "of another version": "1.1"} {
+			for name, joined := range map[string]bool{"a machine that is alone": false, "a prime that has joined": true} {
+				t.Run(of.scope+", "+state+", "+name, func(t *testing.T) {
+					t.Parallel()
+					w := newSmall(t)
+					w.put(map[string]string{"workflows/plain.toml": plainWork, toolsFile: listOf("quill", "1.2") + key})
+					if version != "" {
+						w.gets("quill", version)
+					}
+					must(t, w.Book.Create("sto_1", engine.Created{Title: "one", Repository: of.repository, Workflow: of.workflow}, ann))
+					must(t, w.Book.Create("sto_2", engine.Created{Title: "two", Repository: "factory", Workflow: "small"}, ann))
+					other := func(has bool) {
+						o := offer{Items: 1, Has: []string{repositoryOf("child"), remoteOf("child"), repositoryOf("factory"), remoteOf("factory")}}
+						if has {
+							o.Has = append(o.Has, tool)
+						} else {
+							o.Lacks = map[string]string{tool: "it is gone there"}
+						}
+						text, err := offerText(o)
+						must(t, err)
+						w.role.know([]cloud.Host{{ID: 1, This: true, Prime: true, Serves: true}, {ID: 2, Machine: "attic", Serves: true, Offer: text}})
+					}
+					if joined {
+						other(false)
+					}
+					must(t, w.learn(t.Context()))
+					c := w.checkNow()
+					if c.State != cloud.CheckPassed || slices.ContainsFunc(c.Parts, func(p cloud.Part) bool { return p.Name == tool }) {
+						t.Errorf("its check is %+v", c)
+					}
+					for what, a := range workOf("sto_1", of.workflow) {
+						who, why, _ := w.assign(t.Context(), a)
+						if who != "" || !strings.HasPrefix(why, nobody) || !strings.Contains(why, "it has not got "+tool+": ") || !strings.Contains(why, "it is for "+of.scope) || strings.Contains(why, "it is gone there") != joined {
+							t.Errorf("%s that needs the tool goes to %q: %s", what, who, why)
+						}
+					}
+					for what, a := range workOf("sto_2", "small") {
+						w.goes(what+" that does not need the tool", a, w.me(), "")
+					}
+					if joined {
+						other(true)
+						for what, a := range workOf("sto_1", of.workflow) {
+							w.goes(what+" with the tool on another machine", a, "host 2", "")
+						}
+					}
+				})
+			}
 		}
-	})
+	}
 }
 
 const someAgent = "[can_run.roles]\norchestrator = []\ntester = [\"small\"]\nchecker = [{ gate = \"seen\" }]\nwriter = [\"written\"]\n[gates.seen]\ncommand = \"small\"\n" + onlyRule
@@ -288,7 +412,7 @@ func TestOnlyAMachineWithWorkOfAnAgentIsCheckedForAgents(t *testing.T) {
 			s, err := w.Status(t.Context())
 			must(t, err)
 			if c.calls {
-				if p := partOf(t, now, "agent coder"); now.State != cloud.CheckFailed || !strings.Contains(p.Why, "Not logged in") || len(s.Agents) != 1 {
+				if p := partOf(t, now, "agent coder"); now.State != cloud.CheckPassed || p.Passed || !strings.Contains(p.Why, "Not logged in") || len(s.Agents) != 1 {
 					t.Errorf("its check is %+v, and status shows the agents %+v", now, s.Agents)
 				}
 				return
@@ -324,11 +448,7 @@ func TestAMachineWithoutWorkOfAnAgentStillNeedsEveryOtherPart(t *testing.T) {
 		change    func(*testing.T, *trial)
 		part, why string
 	}{
-		"a tool": {func(_ *testing.T, w *trial) { w.put(map[string]string{toolsFile: listOf("quill", "1.2")}) }, "tool quill 1.2", "quill is not on the PATH"},
-		"a tool that is the program of an agent with a fallback": {func(t *testing.T, w *trial) {
-			barePath(t)
-			w.put(map[string]string{toolsFile: listOf("grok", "1.2"), agentsFile: strings.Replace(coder, "\"claude\"", "\"grok\"", 1) + "fallback = \"spare\"\n" + strings.Replace(coder, "agents.coder", "agents.spare", 1)})
-		}, "tool grok 1.2", "grok is not on the PATH"},
+		"a tool":     {func(_ *testing.T, w *trial) { w.put(map[string]string{toolsFile: listOf("quill", "1.2")}) }, "tool quill 1.2", "quill is not on the PATH"},
 		"a push":     {func(_ *testing.T, w *trial) { w.onlyReads(w.remote("")) }, remoteOf("child"), "the remote origin takes no push"},
 		"the script": {func(_ *testing.T, w *trial) { w.checksWith(noDatabase+"exit 1\n", "") }, "script fit", "no database here"},
 	} {
@@ -348,6 +468,21 @@ func TestAMachineWithoutWorkOfAnAgentStillNeedsEveryOtherPart(t *testing.T) {
 			}
 		})
 	}
+	t.Run("but not the program of an agent", func(t *testing.T) {
+		barePath(t)
+		w := newSmall(t)
+		w.put(someAgentWork("signed-out-of-all"))
+		w.put(map[string]string{toolsFile: listOf("grok", "1.2"), agentsFile: strings.Replace(coder, "\"claude\"", "\"grok\"", 1)})
+		w.begun.CanRun = []string{"tester", "checker"}
+		must(t, w.Book.Create("sto_1", engine.Created{Title: "one", Repository: "child"}, ann))
+		must(t, w.learn(t.Context()))
+		if p := partOf(t, w.checkNow(), "tool grok 1.2"); p.Passed || !strings.HasPrefix(p.Why, "grok is not on the PATH") {
+			t.Errorf("the part of the program is %+v", p)
+		}
+		for what, a := range workOf("sto_1", "small") {
+			w.goes(what, a, w.me(), "")
+		}
+	})
 }
 
 func TestAMachineWhoseRolesComeToNeedAnAgentWaitsForItsCheck(t *testing.T) {
@@ -387,7 +522,7 @@ func TestAMachineWhoseRolesComeToNeedAnAgentWaitsForItsCheck(t *testing.T) {
 				if answers {
 					w.goes("once its agent answered the work", a, w.me(), "")
 				} else {
-					w.goes("once its agent did not answer the work", a, "", "its machine check has not passed: agent coder")
+					w.goes("once its agent did not answer the work", a, "", nobody+"it has not got agent coder: ")
 				}
 			})
 		}
@@ -464,6 +599,40 @@ func TestWorkWaitsUntilAPartPastItsTimeIsCheckedAgain(t *testing.T) {
 		must(t, json.Unmarshal([]byte(w.share.tasks[7].result), &p))
 		if !p.Unfit || p.Lost != "its machine check has not passed: script fit: no database here" {
 			t.Errorf("it gives back %+v", p)
+		}
+	})
+	t.Run("a machine that was given work of an agent that fails there now", func(t *testing.T) {
+		t.Parallel()
+		runsAs(t, "broken-since", fails("API Error: 500"))
+		w := newSmall(t)
+		w.put(map[string]string{agentsFile: strings.Replace(coder, "model = \"coder\"", "model = \"broken-since\"", 1)})
+		must(t, w.learn(t.Context()))
+		must(t, w.Book.Create("sto_1", engine.Created{Title: "one", Repository: "child"}, ann))
+		w.Factory.carry(t.Context(), cloud.Lease{ID: 7}, engine.Action{Item: "sto_1", Step: "first", Kind: engine.KindAgent, Agent: "coder"})
+		w.share.all.Wait()
+		var p parcel
+		must(t, json.Unmarshal([]byte(w.share.tasks[7].result), &p))
+		if !p.Unfit || !strings.HasPrefix(p.Lost, "it has not got agent coder: ") || !strings.Contains(p.Lost, "API Error: 500") {
+			t.Errorf("it gives back %+v", p)
+		}
+	})
+	t.Run("a machine that was given work whose tool is gone there now", func(t *testing.T) {
+		t.Parallel()
+		ran := false
+		w := newSmall(t)
+		w.put(map[string]string{toolsFile: listOf("quill", "1.2") + "workflows = [\"small\"]\n"})
+		w.runners = map[engine.Kind]engine.Runner{engine.KindCommand: w.runner(func(context.Context, engine.Action) (engine.Report, error) {
+			ran = true
+			return engine.Report{Verdict: engine.Passed}, nil
+		})}
+		must(t, w.learn(t.Context()))
+		must(t, w.Book.Create("sto_1", engine.Created{Title: "one", Repository: "child"}, ann))
+		w.Factory.carry(t.Context(), cloud.Lease{ID: 7}, engine.Action{Item: "sto_1", Workflow: "small", Step: "first", Kind: engine.KindCommand, Command: "small"})
+		w.share.all.Wait()
+		var p parcel
+		must(t, json.Unmarshal([]byte(w.share.tasks[7].result), &p))
+		if !p.Unfit || !strings.HasPrefix(p.Lost, "it has not got tool quill 1.2: quill is not on the PATH") || ran {
+			t.Errorf("it gives back %+v, and the script ran: %v", p, ran)
 		}
 	})
 }
@@ -564,5 +733,228 @@ func TestTheOfferHoldsTheLastCheck(t *testing.T) {
 	must(t, w.learn(t.Context()))
 	if c = (cloud.Host{Offer: w.offer(t.Context())}).Check(); c.State != cloud.CheckPassed || len(c.Lacks()) != 0 {
 		t.Errorf("after it passed the server is told %+v", c)
+	}
+}
+
+const (
+	slowLogin = "could not hand over the login: the update_daemon_auth request to Grok's background service timed out after 30s"
+	slowModel = "slow-at-times"
+)
+
+func slowAtTimes(t *testing.T, free int) *trial {
+	t.Helper()
+	proc(t)
+	w := newSmall(t)
+	w.put(map[string]string{"workflows/small.toml": works, "skills/do.md": "Do it.\n",
+		agentsFile: strings.Replace(coder, "\"coder\"", "\""+slowModel+"\"", 1) + "check = \"1h\"\n"})
+	must(t, w.Book.Create("sto_1", engine.Created{Title: "one", Repository: "child"}, ann))
+	w.hasFree(free)
+	return w
+}
+
+func (w *trial) hasFree(percent int) {
+	w.t.Helper()
+	write(w.t, filepath.Join(procDir, "meminfo"), fmt.Sprintf("MemTotal: 100 kB\nMemAvailable: %d kB\n", percent))
+	now := time.Now()
+	w.recall(now)
+	must(w.t, w.measure(w.t.Context(), now))
+}
+
+func (w *trial) later(name string, by time.Duration) {
+	w.t.Helper()
+	kept, err := w.results()
+	must(w.t, err)
+	n := kept[name]
+	n.Checked = n.Checked.Add(-by)
+	kept[name] = n
+	data, err := json.Marshal(kept)
+	must(w.t, err)
+	must(w.t, writeFile(w.runtime(checksFile), string(data)))
+	w.able.mu.Lock()
+	defer w.able.mu.Unlock()
+	if at, ok := w.able.slow[name]; ok {
+		w.able.slow[name] = at.Add(-by)
+	}
+	found := w.able.found[agentOf(name)]
+	found.at, found.again, found.until = found.at.Add(-by), found.again.Add(-by), found.until.Add(-by)
+	if !found.late.IsZero() {
+		found.late = found.late.Add(-by)
+	}
+	w.able.found[agentOf(name)] = found
+}
+
+func answersWell(t *testing.T) {
+	t.Helper()
+	must(t, os.Remove(filepath.Join(os.Getenv("STAGE"), "as", slowModel)))
+}
+
+func TestAnAgentThatDoesNotAnswerInTimeUnderLoadIsAskedOnceMoreBeforeItsPartFails(t *testing.T) {
+	step := engine.Action{Item: "sto_1", Workflow: "small", Step: "first", Kind: engine.KindAgent, Agent: "coder", Writes: []string{"**"}}
+	began := time.Now().Add(-24 * time.Hour)
+	const again = "the request timed out again"
+	for asker, by := range map[string]struct {
+		asks func(*trial)
+		next time.Duration
+	}{
+		"the machine check":   {func(w *trial) { must(w.t, w.learn(w.t.Context())) }, 15 * time.Minute},
+		"the check of agents": {func(w *trial) { w.round(began) }, time.Hour},
+	} {
+		for name, c := range map[string]struct {
+			answers bool
+			free    int
+		}{
+			"it answers then":                           {true, 6},
+			"it does not answer then":                   {false, 6},
+			"it does not answer then, without the load": {false, 50},
+		} {
+			t.Run(asker+" asks, and "+name, func(t *testing.T) {
+				w := slowAtTimes(t, 6)
+				asked := func(when string, want bool) {
+					t.Helper()
+					before := w.keptOf("coder").Checked
+					by.asks(w)
+					if is := !w.keptOf("coder").Checked.Equal(before); is != want {
+						t.Fatalf("that it is asked %s is %t", when, is)
+					}
+				}
+				goesOn := func(when string) {
+					t.Helper()
+					now := w.checkNow()
+					if p := partOf(t, now, "agent coder"); now.State != cloud.CheckPassed || !p.Passed || !strings.Contains(p.Why, "is asked once more") || !strings.Contains(p.Why, slowLogin) {
+						t.Errorf("%s its check is %+v", when, now)
+					}
+					w.goes(when+" the work", step, w.me(), "")
+				}
+				must(t, w.learn(t.Context()))
+				if now := w.checkNow(); now.State != cloud.CheckPassed {
+					t.Fatalf("while its agent answers its check is %+v", now)
+				}
+				runsAs(t, slowModel, fails(slowLogin))
+				w.later("coder", 7*time.Hour)
+				asked("once its answer is old", true)
+				slow := w.keptOf("coder").Checked
+				must(t, w.learn(t.Context()))
+				if !w.keptOf("coder").Checked.Equal(slow) {
+					t.Fatal("it is asked twice at once")
+				}
+				goesOn("after the slow answer")
+				w.later("coder", 30*time.Second)
+				asked("after half a minute", false)
+				w.later("coder", 30*time.Second)
+				goesOn("while the second answer is waited for")
+				if answersWell(t); !c.answers {
+					runsAs(t, slowModel, fails(again))
+				}
+				w.hasFree(c.free)
+				asked("after a minute", true)
+				second := w.keptOf("coder").Checked
+				must(t, w.learn(t.Context()))
+				if !w.keptOf("coder").Checked.Equal(second) {
+					t.Error("it is asked a third time")
+				}
+				now := w.checkNow()
+				p := partOf(t, now, "agent coder")
+				if c.answers {
+					if now.State != cloud.CheckPassed || !p.Passed || p.Why != "" {
+						t.Errorf("once it answered its check is %+v", now)
+					}
+					return
+				}
+				if now.State != cloud.CheckPassed || p.Passed || !p.Narrow || !strings.Contains(p.Why, again) {
+					t.Errorf("once it did not answer again its check is %+v", now)
+				}
+				w.goes("once it did not answer again the work", step, "", nobody+"it has not got agent coder: ")
+				w.later("coder", by.next-time.Minute)
+				asked("before its next time", false)
+				w.later("coder", time.Minute)
+				asked("at its next time", true)
+				must(t, w.learn(t.Context()))
+				if p := partOf(t, w.checkNow(), "agent coder"); p.Passed || !strings.Contains(p.Why, again) {
+					t.Errorf("after it failed and did not answer at its next time its part is %+v", p)
+				}
+				w.goes("after it failed and did not answer at its next time the work", step, "", nobody+"it has not got agent coder: ")
+			})
+		}
+	}
+	t.Run("a machine whose check had not passed", func(t *testing.T) {
+		w := slowAtTimes(t, 6)
+		runsAs(t, slowModel, fails(slowLogin))
+		must(t, os.MkdirAll(w.runtime(asksFolder), 0o700))
+		text, err := json.Marshal(ask{ID: "one", Host: w.role.this(), At: time.Now()})
+		must(t, err)
+		must(t, writeFile(w.runtime(asksFolder, "one.json"), string(text)))
+		waits := func(when string) {
+			t.Helper()
+			must(t, w.learn(t.Context()))
+			now := w.checkNow()
+			if p := partOf(t, now, "agent coder"); now.State != cloud.CheckRuns || p.Passed || p.Why != "" || len(now.Answered) != 0 {
+				t.Errorf("%s its check is %+v", when, now)
+			}
+			w.goes(when+" the work", step, "", "its machine check has not ended")
+		}
+		waits("after the slow answer")
+		w.later("coder", 30*time.Second)
+		waits("after half a minute")
+		answersWell(t)
+		w.later("coder", 30*time.Second)
+		must(t, w.learn(t.Context()))
+		if now := w.checkNow(); now.State != cloud.CheckPassed || !slices.Equal(now.Answered, []string{"one"}) {
+			t.Errorf("once it answered its check is %+v", now)
+		}
+		w.goes("once it answered the work", step, w.me(), "")
+	})
+	t.Run("another program takes over before the second answer", func(t *testing.T) {
+		w := slowAtTimes(t, 6)
+		runsAs(t, slowModel, fails(slowLogin))
+		must(t, w.learn(t.Context()))
+		var kept, taken handover
+		var lent loans
+		defer lent.close()
+		must(t, w.fill(&kept, &lent))
+		text, err := json.Marshal(kept)
+		must(t, err)
+		must(t, json.Unmarshal(text, &taken))
+		w.able.found, w.able.slow, w.able.parts = map[string]finding{}, nil, nil
+		w.takeKnown(t.Context(), &taken, func(what string) { t.Error(what) })
+		if now := w.checkNow(); now.State != cloud.CheckRuns {
+			t.Errorf("before the second answer its check is %+v", now)
+		}
+		w.later("coder", time.Minute)
+		must(t, w.learn(t.Context()))
+		if now := w.checkNow(); now.State != cloud.CheckPassed || partOf(t, now, "agent coder").Passed || !strings.Contains(partOf(t, now, "agent coder").Why, slowLogin) {
+			t.Errorf("after the second answer its check is %+v", now)
+		}
+	})
+}
+
+func TestAnAgentFailsAtOnceWhenItWasNotSlowOrTheMachineWasNotUnderLoad(t *testing.T) {
+	for name, c := range map[string]struct {
+		says  string
+		free  []int
+		fails bool
+	}{
+		"it is slow under load":                  {slowLogin, []int{50, 6}, false},
+		"it has another fault under load":        {"API Error: 500", []int{6}, true},
+		"it is slow without load":                {slowLogin, []int{50}, true},
+		"it is slow once the load has gone down": {slowLogin, []int{6, 50}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := slowAtTimes(t, 50)
+			must(t, w.learn(t.Context()))
+			runsAs(t, slowModel, fails(c.says))
+			at := time.Now().Add(-time.Hour)
+			w.recall(at)
+			for _, free := range c.free {
+				write(t, filepath.Join(procDir, "meminfo"), fmt.Sprintf("MemTotal: 100 kB\nMemAvailable: %d kB\n", free))
+				at = at.Add(measuring)
+				must(t, w.measure(t.Context(), at))
+			}
+			w.later("coder", 7*time.Hour)
+			must(t, w.learn(t.Context()))
+			now := w.checkNow()
+			if p := partOf(t, now, "agent coder"); now.State != cloud.CheckPassed || p.Passed == c.fails || p.Narrow != c.fails || !strings.Contains(p.Why, c.says) {
+				t.Errorf("its check is %+v", now)
+			}
+		})
 	}
 }

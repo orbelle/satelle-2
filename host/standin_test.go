@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -17,7 +18,7 @@ func TestWorkOfAnAgentThatIsNotSignedInGoesOnlyWhereItsFallbackMayDoIt(t *testin
 	agent := func(name, family, more string) string {
 		return fmt.Sprintf("[agents.%s]\nprogram = \"claude\"\nmodel = \"%s\"\nfamily = \"%s\"\nlimit = \"1m\"\n%s", name, name, family, more)
 	}
-	agents := agent("coder", "one", "fallback = \"spare\"\n") + agent("spare", "two", "") + agent("tired", "one", "fallback = \"spent\"\n") + agent("spent", "two", "")
+	agents := agent("coder", "one", "fallback = \"spare\"\n") + agent("spare", "two", "") + agent("tired", "one", "fallback = \"spent\"\n") + agent("spent", "two", "") + agent("single", "one", "")
 	w := newSmall(t)
 	w.allows("first", "")
 	w.put(map[string]string{agentsFile: agents})
@@ -30,7 +31,7 @@ func TestWorkOfAnAgentThatIsNotSignedInGoesOnlyWhereItsFallbackMayDoIt(t *testin
 	limit := engine.Limit{Account: engine.Account{Agent: "spent", Program: "claude", Model: "spent"}, Until: time.Now().Add(time.Hour)}
 	w.Book.View(func(_ engine.Applied, state engine.State) { state.Limits[limit.Account] = limit })
 
-	const out, absent = "cannot: Not logged in", "cannot: claude is not installed on this machine"
+	const out, absent, crashed, unrun = "cannot: Not logged in", "cannot: claude is not installed on this machine", "cannot: it crashed", runsNone + "it was denied"
 	coder, spare, tired, spent := agentOf("coder"), agentOf("spare"), agentOf("tired"), agentOf("spent")
 	there := func(lacks map[string]string, has ...string) offer {
 		return offer{Items: 2, Has: append(has, repositoryOf("child"), remoteOf("child"), commitOf(commit)), Lacks: lacks}
@@ -41,8 +42,18 @@ func TestWorkOfAnAgentThatIsNotSignedInGoesOnlyWhereItsFallbackMayDoIt(t *testin
 		a.Gate, a.OtherFamily, a.Families = "review", true, families
 		return a
 	}
-	exhausted, trying := works, works
-	exhausted.Agent, trying.Item = "tired", tried
+	exhausted, trying, single := works, works, works
+	exhausted.Agent, trying.Item, single.Agent = "tired", tried, "spare"
+	runs, reruns, runsAlone := works, judges("two"), works
+	runs.Commands, reruns.Commands, runsAlone.Commands = []string{"small"}, []string{"small"}, []string{"small"}
+	runsAlone.Agent = "single"
+	noCommands := func(names ...string) map[string]string {
+		lacks := map[string]string{}
+		for _, name := range names {
+			lacks[commandsOf(name)] = unrun
+		}
+		return lacks
+	}
 	for name, c := range map[string]struct {
 		work   engine.Action
 		second offer
@@ -61,10 +72,19 @@ func TestWorkOfAnAgentThatIsNotSignedInGoesOnlyWhereItsFallbackMayDoIt(t *testin
 		"another family did the work":       {judges("three"), there(map[string]string{coder: out}, spare), offer{}, "host 2", "spare", "", false},
 		"not installed, the same family":    {judges("two"), there(map[string]string{coder: absent}, spare), offer{}, "", "", "its fallback spare is of the family two, which did the work", true},
 		"not installed, another family":     {judges("three"), there(map[string]string{coder: absent}, spare), offer{}, "host 2", "spare", "", false},
-		"the agent fails otherwise":         {works, there(map[string]string{coder: "cannot: it crashed"}, spare), offer{}, "", "", "it has not got agent coder: cannot: it crashed", true},
+		"the agent fails otherwise":         {works, there(map[string]string{coder: crashed}, spare), offer{}, "host 2", "spare", "", false},
+		"it fails and has no fallback":      {single, there(map[string]string{spare: crashed}, coder), offer{}, "", "", "m2: it has not got agent spare: " + crashed, true},
+		"it fails, and its fallback too":    {works, there(map[string]string{coder: crashed, spare: crashed}), offer{}, "", "", "its fallback does not take over: it has not got agent spare: " + crashed, true},
+		"it fails, the same family":         {judges("two"), there(map[string]string{coder: crashed}, spare), offer{}, "", "", "its fallback spare is of the family two, which did the work", true},
 		"the agent is signed in there":      {works, there(nil, coder, spare), offer{}, "host 2", "coder", "", false},
 		"a third machine uses the fallback": {works, there(nil, coder, spare), there(map[string]string{coder: out}, spare), "host 2", "coder", "", false},
 		"a trial has a fallback of its own": {trying, there(map[string]string{agentAt("coder", commit): out}, agentAt("other", commit)), offer{}, "host 2", "other", "", false},
+		"it cannot run commands":            {runs, there(noCommands("coder"), coder, spare), offer{}, "host 2", "spare", "", false},
+		"nor can its fallback":              {runs, there(noCommands("coder", "spare"), coder, spare), offer{}, "", "", "its fallback does not take over: it has not got commands of agent spare: " + unrun, true},
+		"it can on a third machine":         {runsAlone, there(noCommands("single"), agentOf("single")), there(nil, agentOf("single")), "host 3", "single", "", false},
+		"signed out, its fallback cannot":   {runs, there(map[string]string{coder: absent, commandsOf("spare"): unrun}, spare), offer{}, "", "", "it has not got commands of agent spare: " + unrun, true},
+		"it cannot, the same family":        {reruns, there(noCommands("coder"), coder, spare), offer{}, "", "", "its fallback spare is of the family two, which did the work", true},
+		"it cannot, and needs none":         {works, there(noCommands("coder"), coder, spare), offer{}, "host 2", "coder", "", false},
 	} {
 		hosts := []cloud.Host{{ID: 1, This: true, Prime: true, Serves: true}}
 		for i, o := range []offer{c.second, c.third} {
@@ -76,7 +96,7 @@ func TestWorkOfAnAgentThatIsNotSignedInGoesOnlyWhereItsFallbackMayDoIt(t *testin
 			hosts = append(hosts, cloud.Host{ID: int64(i + 2), Machine: fmt.Sprint("box-", i+2), Serves: true, Offer: text})
 		}
 		w.role.know(hosts)
-		for _, need := range []string{repositoryOf("child"), coder, tired, agentAt("coder", commit)} {
+		for _, need := range []string{repositoryOf("child"), coder, spare, tired, agentAt("coder", commit), agentAt("other", commit)} {
 			w.able.found[need] = finding{until: time.Now().Add(time.Hour), fault: "cannot: it crashed here"}
 		}
 		w.checkPasses()
@@ -95,17 +115,94 @@ func TestWorkOfAnAgentThatIsNotSignedInGoesOnlyWhereItsFallbackMayDoIt(t *testin
 		must(t, err)
 		author, err := w.authorAt(t.Context(), c.work, who, before)
 		must(t, err)
-		if stands := c.agent != c.work.Agent; author.Agent != c.agent || (author.For == c.work.Agent) != stands || author.Session != before.Session ||
-			strings.Contains(author.Reason, "agent coder is not signed in on m2: "+out) != (stands && c.second.Lacks[coder] != absent) ||
-			strings.Contains(author.Reason, "agent coder is not installed on m2: "+absent) != (stands && c.second.Lacks[coder] == absent) {
+		because := "agent coder is not signed in on m2: " + out
+		switch {
+		case c.agent == c.work.Agent:
+			because = ""
+		case c.second.Lacks[coder] == absent:
+			because = "agent coder is not installed on m2: " + absent
+		case c.second.Lacks[coder] == crashed:
+			because = "agent coder is failing on m2: " + crashed
+		case c.second.Lacks[commandsOf("coder")] != "":
+			because = "agent coder cannot run a command of a step on m2: it was denied"
+		}
+		if stands := c.agent != c.work.Agent; author.Agent != c.agent || (author.For == c.work.Agent) != stands || author.Session != before.Session || author.Reason != because {
 			t.Errorf("%s: it is done by %+v", name, author)
 		}
-		if c.third.Items == 0 {
+		if c.third.Items == 0 || who == "host 3" {
 			continue
 		}
 		if author, err = w.authorAt(t.Context(), c.work, "host 3", before); err != nil || author.Agent != "spare" || author.Family != "two" || author.For != "coder" {
 			t.Errorf("%s: on the third machine it is done by %+v, %v", name, author, err)
 		}
+	}
+}
+
+func TestAMachineAloneKeepsAStepWithCommandsFromAnAgentThatCannotRunThem(t *testing.T) {
+	t.Parallel()
+	const unrun = runsNone + "it was denied"
+	well, cannot := engine.Report{Verdict: engine.Passed}, engine.Report{Verdict: engine.Cannot, Reason: "Not logged in"}
+	for name, c := range map[string]struct {
+		fallback bool
+		coder    engine.Report
+		cannot   []string
+		agent    string
+		missing  []string
+	}{
+		"without a fallback":                    {false, well, []string{"coder"}, "", []string{commandsOf("coder")}},
+		"its fallback can":                      {true, well, []string{"coder"}, "spare", nil},
+		"its fallback cannot either":            {true, well, []string{"coder", "spare"}, "", []string{commandsOf("coder"), commandsOf("spare")}},
+		"it is signed out, its fallback cannot": {true, cannot, []string{"spare"}, "", []string{agentOf("coder"), commandsOf("spare")}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newSmall(t)
+			agents := coder
+			if c.fallback {
+				agents += "fallback = \"spare\"\n" + strings.NewReplacer("coder", "spare", "\"one\"", "\"two\"").Replace(coder)
+			}
+			w.put(agentWork(agentsFile, agents, "workflows/small.toml", strings.Replace(works, "skill = \"do\"", "skill = \"do\"\ncommands = [\"small\"]", 1)))
+			w.story("sto_1", "child")
+			w.recorded("sto_1")
+			for name, r := range map[string]engine.Report{"coder": c.coder, "spare": well} {
+				if name == "spare" && !c.fallback {
+					continue
+				}
+				a, err := w.agent(t.Context(), "", name)
+				must(t, err)
+				ran := &ranCommand{At: time.Now()}
+				if slices.Contains(c.cannot, name) {
+					ran.Why = unrun
+				}
+				must(t, w.keepResult(name, a, r, nil, ran, time.Now()))
+			}
+			w.able.items = 2
+			w.checkPasses()
+			due, err := w.Book.Due()
+			must(t, err)
+			runs := due[0]
+			if len(runs.Commands) == 0 {
+				t.Fatalf("this step has no commands: %+v", runs)
+			}
+			who, before := w.me(), engine.Author{Agent: "coder"}
+			if c.agent != "" {
+				w.goes("the step", runs, who, "")
+				if author, err := w.authorAt(t.Context(), runs, who, before); err != nil || author.Agent != c.agent || author.For != "coder" {
+					t.Errorf("it is done by %+v, %v", author, err)
+				}
+				return
+			}
+			w.goes("the step", runs, "", nobody)
+			if at, _ := w.Factory.tried.Load(pieceOf(runs)); !slices.Equal(at.(tried).missing, c.missing) || !strings.Contains(at.(tried).why, unrun) {
+				t.Errorf("it waits for %+v", at)
+			}
+			if author, err := w.authorAt(t.Context(), runs, who, before); err == nil {
+				t.Errorf("it is done by %+v", author)
+			}
+			plain := runs
+			plain.Commands = nil
+			w.goes("a step without commands", plain, who, "")
+		})
 	}
 }
 
@@ -146,6 +243,8 @@ func TestWorkOfAnAgentGoesFirstWhereTheAgentItselfWorks(t *testing.T) {
 	}{
 		"beside an equal machine":                  {instead(two), itself(two), "", "usual", none, "host 3"},
 		"beside one where it is not installed":     {without("cannot: claude is not installed on this machine", two), itself(two), "", "usual", none, "host 3"},
+		"beside one where it fails otherwise":      {without("cannot: it crashed", two), itself(two), "", "usual", none, "host 3"},
+		"that is full, beside one where it fails":  {itself(offer{Items: 2, Full: "the load is past its limit"}), without("cannot: it crashed", two), "", "usual", none, "host 3"},
 		"beside a dedicated machine":               {itself(two), instead(dedicated), "", "usual", none, "host 2"},
 		"beside a machine with more free places":   {itself(two), instead(offer{Items: 9}), "", "usual", none, "host 2"},
 		"beside the machine that holds the item":   {itself(two), instead(two), "", "usual", func(w *trial) { w.beginGate("sto_1", "left", "host 3") }, "host 2"},

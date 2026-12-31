@@ -72,10 +72,6 @@ func (k *kept) troubled(e ledger.Event) {
 	}
 }
 
-func (k *kept) stopped(due []engine.Action) []engine.Trouble {
-	return query.Listed(k.applied, k.state, due, time.Now(), k.away())
-}
-
 func (k *kept) clears(t *trouble) bool {
 	return t.Kind == engine.KindLimit && !t.Asked() && slices.Contains(k.cleared, t.since)
 }
@@ -151,7 +147,7 @@ func mender(who string) string {
 func (p page) held(e placed) row {
 	id, state, who, title, since := cell{}, "", "", "", time.Time{}
 	if i := e.silent; i != nil {
-		id, state = cell{Href: p.link(p.kept.viewAt(e)), Text: capital(kindMachine)}, i.Trouble
+		id, state = cell{Href: p.link(p.kept.viewAt(e)), Text: i.On[0].Number()}, i.Trouble
 		who, title, since = i.For, i.Name+": "+i.Follows, i.Since
 	} else {
 		t := e.trouble

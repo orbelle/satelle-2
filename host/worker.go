@@ -669,6 +669,10 @@ func (w *newWorker) tools(ctx context.Context) error {
 	if err == nil {
 		tools, err = w.f.toolsAt(ctx, source)
 	}
+	var agents map[string]Agent
+	if err == nil {
+		agents, err = w.f.agentsAt(ctx, source)
+	}
 	var c Config
 	if err == nil {
 		c, err = w.f.configAt(ctx, source)
@@ -682,36 +686,36 @@ func (w *newWorker) tools(ctx context.Context) error {
 			w.ok(toolOf(name, t.Version), "not needed: this machine reads none of its secrets")
 			continue
 		}
-		if !w.tool(ctx, name, t) && len(t.Secrets) == 0 {
+		narrow := func(err error) bool { return t.gone(name, err.Error()) && len(usersOf(t.program(name), agents)) != 0 }
+		if err := w.tool(ctx, name, t); err != nil && t.everywhere() && !narrow(err) {
 			w.missing = append(w.missing, name)
 		}
 	}
 	return nil
 }
 
-func (w *newWorker) tool(ctx context.Context, name string, t Tool) (is bool) {
+func (w *newWorker) tool(ctx context.Context, name string, t Tool) error {
 	what := toolOf(name, t.Version)
 	at, err := w.f.toolFault(ctx, name, t)
 	if err == nil {
 		w.ok(what, at)
-		return true
+		return nil
 	}
 	if w.Tools || w.says(what, fmt.Sprintf("%v; may Satelle install %s %s from %s on %s, for its own use", err, name, t.Version, t.URL, w.Machine)) {
-		if err = t.install(ctx, name, w.f.toolsDir()); err == nil {
+		failed := t.install(ctx, name, w.f.toolsDir())
+		if failed == nil {
 			w.did(what, "installed for the use of Satelle alone: "+filepath.Join(w.f.toolsDir(), "bin", t.program(name)))
-			return true
+			return nil
 		}
+		w.fault(what, failed, w.again()+" --tools")
+		return err
 	}
 	w.fault(what, err, w.again()+" --tools")
-	return false
+	return err
 }
 
-func (w *newWorker) without(agents map[string]Agent) error {
-	why := "it gets no work until it has " + strings.Join(w.missing, ", ") + " as the list has it"
-	if slices.ContainsFunc(w.missing, func(name string) bool { return usersOf(name, agents) != nil }) {
-		why += "; a program of an agent may be missing where the fallback of that agent answers"
-	}
-	return errors.New(why)
+func (w *newWorker) without() error {
+	return errors.New("it gets no work until it has " + strings.Join(w.missing, ", ") + " as the list has it")
 }
 
 func (w *newWorker) trusts(ctx context.Context) error {
@@ -770,7 +774,7 @@ func (w *newWorker) service(ctx context.Context) error {
 	const what = "service"
 	did, err := Install(ctx, false, "")
 	if errors.As(err, new(Another)) {
-		for _, part := range LookAtService(ctx, w.root).Parts[:2] {
+		for _, part := range LookAtService(ctx, w.root, false).Parts[:2] {
 			if !part.Works {
 				return w.stops(what, errors.New(part.What+": "+part.Fault+": "+part.Fix), w.over(false, "cd "+word(w.root)+" && "+word(w.program)+" status"))
 			}
@@ -845,7 +849,7 @@ func (w *newWorker) agents(ctx context.Context) error {
 		left = slices.DeleteFunc(slices.Clone(left), func(name string) bool {
 			a, n := agents[name], kept[name]
 			answered := !waits(name)
-			done := answered && !(n.State == cloud.Failing && cloud.Replaced(n.Reason) && waits(a.Fallback))
+			done := answered && !(n.State == cloud.Failing && waits(a.Fallback))
 			if done || over {
 				w.judge(name, a, n, answered, cloud.StandIn(states, name))
 			}
@@ -904,7 +908,7 @@ func (w *newWorker) seen(ctx context.Context) error {
 		if i := slices.IndexFunc(hosts, func(h cloud.Host) bool { return h.This && h.Serves && len(h.Agents) == len(agents) }); i >= 0 {
 			name, page := cloud.NameOf(hosts, hosts[i].ID), w.Server+cloud.PageOf(w.Name)
 			if len(w.missing) != 0 {
-				w.fault(what, fmt.Errorf("%s has joined %s, and lacks tools: %w: %s", name, w.Name, w.without(agents), page), w.again()+" --tools")
+				w.fault(what, fmt.Errorf("%s has joined %s, and lacks tools: %w: %s", name, w.Name, w.without(), page), w.again()+" --tools")
 				return nil
 			}
 			w.ok(what, name+" works for "+w.Name+": "+page)

@@ -38,7 +38,8 @@ func TestAnOperatorTestsTheServicesWithOneCommandAndReadsWhatEachPageTook(t *tes
 	ran := w.run(smoke)
 	w.endsWell(ran)
 	said := ran.Said()
-	for _, want := range []string{`satelle-server answers well`, `satelle-hub answers well`, `the head of trial at satelle-hub is there`,
+	for _, want := range []string{`satelle-server answers well`, `satelle-hub answers well`, `how the services do is told by satelle-server`, `satelle-hub for satelle-server answers`,
+		`every copy of satelle-server that is heard has a database that answers`, `every copy of satelle-hub that is heard has a database that answers`, `the live rows of trial hold every event`, `the head of trial at satelle-hub is there`,
 		`Active \S+s`, `Stories \S+s`, `Machines \S+s`, `the page of a story \S+s`} {
 		if !regexp.MustCompile(`(?m)^` + want + `$`).MatchString(said) {
 			t.Errorf("the command does not say %q:\n%s", want, said)
