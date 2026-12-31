@@ -106,11 +106,31 @@ type Action struct {
 	Unlike      string     `json:",omitempty"`
 	Lacks       string     `json:",omitempty"`
 	Unstuck     bool       `json:",omitempty"`
+	Overrun     *Overrun   `json:",omitempty"`
 	Last        *LastYes   `json:"-"`
 	seq         uint64
 	crowded     string
 
 	orchestrates bool
+}
+
+type Overrun struct {
+	Limit Duration
+	At    []string
+}
+
+func overrun(limit Duration, open ...Attempt) *Overrun {
+	var at []string
+	for _, o := range open {
+		if !o.Asked && !o.NoPlace && o.Worker != "" {
+			at = include(at, o.Worker)
+		}
+	}
+	if len(at) == 0 {
+		return nil
+	}
+	slices.Sort(at)
+	return &Overrun{limit, at}
 }
 
 func (a Action) Event() uint64 { return a.seq }
@@ -469,7 +489,11 @@ func (v view) timed() bool {
 }
 
 func (v view) ranOut() []Action {
-	return v.settle(Cannot, []string{fmt.Sprintf("the limit of %s at this step ran out", v.step.Limit)}, nil)
+	due := v.settle(Cannot, []string{fmt.Sprintf("the limit of %s at this step ran out", v.step.Limit)}, nil)
+	if due[0].Kind != KindWait {
+		due[0].Overrun = overrun(v.step.Limit, slices.Collect(maps.Values(v.it.Open))...)
+	}
+	return due
 }
 
 func (v view) unmet(w When) string {
@@ -745,6 +769,7 @@ func (v view) pending(name string, part int, g Gate, open Attempt) Action {
 	a := v.base(KindWait, fmt.Sprintf("%s is under way, attempt %d", WorkOf(name), open.Attempt))
 	if v.spent(g.most(), open.Started) {
 		a = v.base(KindExpire, fmt.Sprintf("the limit of %s ran out", g.most()))
+		a.Overrun = overrun(g.most(), open)
 	} else if open.Asked {
 		a = v.base(KindCheck, "gate "+name+" has been asked and not answered")
 		a.seq = open.seq

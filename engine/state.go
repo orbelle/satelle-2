@@ -650,6 +650,7 @@ type Result struct {
 	Worded   uint64    `json:",omitempty"`
 	ByRole   string    `json:",omitempty"`
 	Again    bool      `json:",omitempty"`
+	Overrun  *Overrun  `json:",omitempty"`
 	Report
 
 	Attachments []ledger.Attachment `json:",omitempty"`

@@ -805,6 +805,8 @@ type offer struct {
 	Absent []string `json:"absent,omitempty"`
 
 	Pool *poolOffer `json:"pool,omitempty"`
+
+	Overrun uint64 `json:"overrun,omitempty"`
 }
 
 type obstacle struct {
@@ -847,6 +849,9 @@ func (f *Factory) assign(ctx context.Context, a engine.Action) (who, why string,
 
 func (f *Factory) chooses(ctx context.Context, a engine.Action) (who, why string, full []string) {
 	if err := f.lacks(ctx); err != nil {
+		return "", err.Error(), nil
+	}
+	if err := f.overran(ctx); err != nil {
 		return "", err.Error(), nil
 	}
 	check := a.Kind == engine.KindCheck
@@ -1187,6 +1192,15 @@ func (f *Factory) roomAt(ctx context.Context, h cloud.Host, o offer, a engine.Ac
 	}
 	if h.This {
 		return crowdedOr(f.room(ctx, a))
+	}
+	if !a.NoPlace && !placesIn(held)[placeFor(a, held[a.Item])] && f.awaitsWord(h, o) {
+		c, err := f.Config(ctx)
+		if err != nil {
+			return err.Error(), perhaps
+		}
+		if most, _ := f.inForce(c).Stories(f.machineOf(h), f.saidBy(h).stories); most == engine.Dynamic {
+			return unworded, perhaps
+		}
 	}
 	why, full := f.crowded(ctx, a, held, f.held()[h.Worker()], "it", o.Items)
 	if why == "" && a.NoPlace {

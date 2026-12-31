@@ -3,6 +3,7 @@ package host
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -449,6 +450,88 @@ func TestWorkThatRunsKeepsItsPlaceWhenTheNumberFallsOrAnotherWaits(t *testing.T)
 		t.Error("the place that is free does not go to the factory that waits")
 	}
 	holds("3")
+}
+
+func TestWorkThatRanOutOfItsLimitBesideAnotherFactoryLowersTheWholeMachine(t *testing.T) {
+	ownFolder(t)
+	one, two := newSmall(t), newSmall(t)
+	now := time.Now()
+	for _, w := range []*trial{one, two} {
+		w.stories(-1)
+		w.parallel("", "")
+		w.leftDynamic(4, nil, now)
+		w.recall(now)
+	}
+	roots := []string{one.Root, two.Root, "fixed"}
+	fixed := map[string]bool{}
+	begins := func() *places {
+		t.Helper()
+		p := &places{}
+		must(t, p.joins(roots, now))
+		for _, w := range []*trial{one, two} {
+			w.lentBy(p)
+			must(t, w.speaks(w.settings(), false, now))
+		}
+		must(t, p.says("fixed", func() atHand { return atHand{busy: slices.Collect(maps.Keys(fixed)), own: 2, most: 2} }, now))
+		return p
+	}
+	p := begins()
+	takes := func(root, item string) bool {
+		t.Helper()
+		began, err := p.begins(root, item, now, func() (bool, error) { return true, nil })
+		must(t, err)
+		return began
+	}
+	if !takes(one.Root, "sto_1") {
+		t.Fatal("the first item gets no place")
+	}
+	one.count("sto_1", 1)
+	a := engine.Action{Item: "sto_1", Kind: engine.KindCommand, Step: "verify", Gate: "check"}
+	h := one.enter(a, cloud.Lease{})
+	ends := one.countsBeside(t.Context(), h, a)
+	if !takes(two.Root, "sto_2") {
+		t.Fatal("the other factory gets no place")
+	}
+	two.count("sto_2", 1)
+	must(t, one.ranOver(t.Context(), overAt{h, workAt(a), engine.Duration(45 * time.Minute), now}))
+	ends()
+
+	const own, others = "sto_1 ran out of the limit of 45m0s of gate check at step verify", "an item of another factory ran out of a limit of 45m0s"
+	lowered := func(when string) {
+		t.Helper()
+		for w, want := range map[*trial]string{one: own, two: others} {
+			if n := w.number(w.settings()); n != 1 {
+				t.Errorf("%s a factory has the number %d", when, n)
+			}
+			why, load := p.may(w.Root, "sto_new", now), w.kept().Why
+			if !strings.Contains(why, want) || !strings.Contains(load, want) {
+				t.Errorf("%s it says %q and %q, and not %q", when, why, load, want)
+			}
+			if text := why + load; w == two && (strings.Contains(text, "sto_1") || strings.Contains(text, "check") || strings.Contains(text, "verify")) {
+				t.Errorf("%s the other factory reads what it was: %s", when, text)
+			}
+		}
+	}
+	lowered("after the limit")
+	if why := p.may(two.Root, "sto_2", now); why != "" {
+		t.Errorf("an item that has its place does not go on: %s", why)
+	}
+	for _, item := range []string{"sto_3", "sto_4"} {
+		if fixed[item] = takes("fixed", item); !fixed[item] {
+			t.Errorf("a factory with a number does not get its place for %s", item)
+		}
+	}
+	for _, w := range []*trial{one, two} {
+		w.recall(now)
+	}
+	p = begins()
+	lowered("after a restart")
+
+	now = now.Add(45 * time.Minute)
+	must(t, p.says("fixed", func() atHand { return atHand{own: 2, most: 2} }, now))
+	if why := p.may(two.Root, "sto_new", now); strings.Contains(why, "takes at most") {
+		t.Errorf("after the time of the limit it says %q", why)
+	}
 }
 
 func TestAFactoryAloneOnItsMachineHasTheNumberOfItsOwn(t *testing.T) {

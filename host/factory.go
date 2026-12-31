@@ -207,6 +207,7 @@ type Factory struct {
 	fits     fits
 	program  program
 	gauge    gauge
+	overruns overruns
 	runners  map[engine.Kind]engine.Runner
 	waits    sync.Map
 	gaveBack sync.Map

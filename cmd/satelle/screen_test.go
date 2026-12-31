@@ -469,6 +469,9 @@ func TestStatusSaysTheTypeTheLoadAndTheLimitThatHoldsAMachineBack(t *testing.T) 
 		`  attic .*  machine_type dedicated +takes 4 of 4 items at once: all is within the limits; cpu use 97%.*`)
 	s.Machine = &cloud.Load{Number: 3, Most: 4, Why: "cpu use is 90% and the most is 85%, for 1m0s", By: "cpu use"}
 	says("past its limit,", "load: takes 3 of 4 items at once: cpu use is 90% and the most is 85%, for 1m0s")
+	s.Machine = &cloud.Load{Number: 1, Most: 1, Dynamic: true, By: "a limit that ran out",
+		Why: "all is within the limits; it takes at most 1 until 2026-12-30T22:45:00Z, because sto_1 ran out of the limit of 45m0s of gate check at step verify while other work ran here"}
+	says("after a limit ran out,", "load: takes 1 item at once, dynamic: .* at most 1 until 2026-12-30T22:45:00Z, because sto_1 ran out of the limit of 45m0s of gate check at step verify while other work ran here, held back by a limit that ran out")
 	s.Joined, s.Type, s.Tags, s.Machine = nil, "dedicated", []string{"a", "b"}, back
 	says("alone,", "machine_type dedicated", "tags a, b", "load: .*, held back by cpu use")
 	s.Tags = nil

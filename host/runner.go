@@ -105,6 +105,7 @@ func (c counted) Run(ctx context.Context, a engine.Action) engine.Report {
 		free = c.f.occupy(a)
 	}
 	defer free()
+	defer c.f.countsBeside(ctx, h, a)()
 	var err error
 	if a.Revision.ID == "" && h.at() == nil {
 		a.Revision, err = c.f.Revision(ctx, a.Item)

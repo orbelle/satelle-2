@@ -297,6 +297,7 @@ func TestTheViewOfAMachineSaysItsLoadInOneLineAndWhichLimitHoldsItBack(t *testin
 	t.Parallel()
 	w := busy(t)
 	const past, within = "cpu use is 90% and the most is 85%, for 1m0s, so one item less is taken", "all is within the limits"
+	const over = within + "; it takes at most 1 until 2026-12-30T22:45:00Z, because sto_1 ran out of the limit of 45m0s of gate check at step verify while other work ran here"
 	const full = "every place is taken by another factory of this machine"
 	measures := []cloud.Measure{{Name: "cpu use", Value: 90}, {Name: "io pressure", Value: 3}}
 	const measured = "cpu use 90%, io pressure 3%; "
@@ -309,6 +310,7 @@ func TestTheViewOfAMachineSaysItsLoadInOneLineAndWhichLimitHoldsItBack(t *testin
 		"coming back":                 {&cloud.Load{Number: 2, Most: 4, By: "io pressure", Why: within + " for 15s", Measures: measures}, "", measured + "held back by io pressure: " + within + " for 15s"},
 		"dynamic, past a limit":       {&cloud.Load{Number: 3, Most: 3, Dynamic: true, Why: past, Measures: measures}, "", measured + "dynamic: " + past},
 		"dynamic, within them":        {&cloud.Load{Number: 3, Most: 3, Dynamic: true, Why: within, Measures: measures}, "", measured + "dynamic: " + within},
+		"after a limit ran out":       {&cloud.Load{Number: 1, Most: 1, Dynamic: true, By: "a limit that ran out", Why: over, Measures: measures}, "", measured + "held back by a limit that ran out: " + over},
 		"at its most":                 {&cloud.Load{Number: 4, Most: 4, Why: within, Measures: measures}, "", measured + "no limit holds it back: " + within},
 		"just started":                {&cloud.Load{Number: 2, Most: 2, Dynamic: true, Why: "it has just started"}, "", "not measured yet; no limit holds it back: it has just started"},
 		"full":                        {&cloud.Load{Number: 4, Most: 4, Why: within, Measures: measures}, full, measured + "held back: " + full},

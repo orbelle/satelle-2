@@ -368,6 +368,29 @@ number fell before. It takes at most one more at each measurement, and only at o
 began there, so the load of an item is measured before the next one gets a place. With a place free, or when it is not
 idle, a machine goes by the wait of the table.
 
+**With `-1` a limit that ran out beside other work counts too.** The load says how busy the machine is now, and this says
+that its work did not get done. When a session, a gate or a step runs out of its limit while its session or command runs
+there, and another place of that machine was taken during that run, the machine takes fewer items for a while:
+
+- It takes at most one place fewer than were taken there at once during that run, and at least one. A place that another
+  factory of the same service held counts as taken.
+- This holds for as long as the limit that ran out: 45 minutes after a limit of 45 minutes. Until then the number does not
+  rise above it, also when the machine is idle and all its places are taken. The load can still lower it further. After
+  that it rises by the rules above, and nobody has to do anything.
+- When a second limit runs out so before that time is over, the lower of the two numbers holds until the later of the two
+  ends.
+- Work that runs goes on, and an item that has a place there goes on with its next step. A restart of `serve` does not
+  shorten the time.
+- It holds for each factory of the service whose machine is at `-1`. A factory with a number of at least 1 takes as many
+  items as before.
+
+This does not count: work that ran out of its limit with no other place taken, a step or a gate that only waited, as for a
+person, for an answer from elsewhere or for an agent at its limit, and work with `no_place`.
+
+`satelle status` and the row of the machine on the page Status then say `held back by a limit that ran out`, with the
+item, the step or gate, its limit and until when. Of an item of another factory they say only that there was one, and its
+limit.
+
 The type of a machine is the first of these that is there:
 
 1. The running setting `machine_type` of the machine, and then the one for all.

@@ -41,6 +41,8 @@ type places struct {
 	last     cloud.Load
 	given    uint64
 	written  string
+	crests   crests
+	fewer    *cloud.Fewer
 }
 
 type sharer struct {
@@ -50,6 +52,8 @@ type sharer struct {
 	adopts bool
 	own    int
 	most   int
+	full   int
+	less   bool
 	held   map[string]bool
 	begins map[string]int
 	wishes map[string]wish
@@ -67,6 +71,8 @@ type atHand struct {
 	busy   []string
 	own    int
 	most   int
+	full   int
+	less   bool
 	unread bool
 }
 
@@ -80,6 +86,7 @@ type sharing struct {
 	Fault string `json:",omitempty"`
 	Held  map[string][]string
 	Waits map[string]map[string]string
+	Fewer *cloud.Fewer `json:",omitempty"`
 }
 
 type Shared struct {
@@ -227,7 +234,7 @@ func (p *places) joins(roots []string, now time.Time) error {
 		if err != nil {
 			left, adopts = sharing{}, true
 		}
-		p.known, p.before = true, left
+		p.known, p.before, p.fewer = true, left, left.Fewer.At(now)
 	}
 	for _, root := range roots {
 		m := p.member(root)
@@ -279,7 +286,7 @@ func (p *places) says(root string, look func() atHand, now time.Time) error {
 		maps.DeleteFunc(m.held, func(item string, _ bool) bool { return !slices.Contains(w.busy, item) })
 	}
 	if !w.unread {
-		m.own, m.most = w.own, w.most
+		m.own, m.most, m.full, m.less = w.own, w.most, w.full, w.less
 	}
 	m.spoke, m.adopts = true, false
 	if g := &p.gauge.governor; g.counted && p.file != nil {
@@ -306,9 +313,68 @@ func (m *sharer) before(o *sharer, now time.Time) int {
 	return cmp.Compare(m.last, o.last)
 }
 
+func (p *places) unlowered() (number int) {
+	number, _ = p.number()
+	if p.file == nil {
+		for _, m := range p.members {
+			number = max(number, m.full)
+		}
+	}
+	return number
+}
+
+func (p *places) lowers(root string, less cloud.Fewer, now time.Time) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	less.For = slices.Clone(less.For)
+	for i := range less.For {
+		less.For[i].Factory = root
+	}
+	p.fewer = p.fewer.With(&less, now)
+	return p.keep(now)
+}
+
+func (p *places) fewerFor(root string, now time.Time) *cloud.Fewer {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.seenFrom(root, now)
+}
+
+func (p *places) seenFrom(root string, now time.Time) *cloud.Fewer {
+	if p.fewer.At(now) == nil {
+		return nil
+	}
+	less := *p.fewer
+	less.For = nil
+	for _, one := range p.fewer.For {
+		if one.Factory != root {
+			one = cloud.Overran{Limit: one.Limit}
+		}
+		if one.Factory = ""; !slices.Contains(less.For, one) {
+			less.For = append(less.For, one)
+		}
+	}
+	return &less
+}
+
+func (p *places) room(line []*sharer, m *sharer, now time.Time) (room int, held bool) {
+	if !m.less || p.fewer.At(now) == nil {
+		return 0, false
+	}
+	room = p.fewer.Most - p.taken()
+	for _, o := range line {
+		if o == m {
+			break
+		}
+		if o.less {
+			room--
+		}
+	}
+	return max(0, room), true
+}
+
 func (p *places) line(now time.Time) (line []*sharer, free int) {
-	number, _ := p.number()
-	free = number - p.taken()
+	free = p.unlowered() - p.taken()
 	for _, m := range p.members {
 		maps.DeleteFunc(m.wishes, func(_ string, w wish) bool { return now.Sub(w.at) > wishLasts })
 		if len(m.wishes) != 0 {
@@ -318,6 +384,15 @@ func (p *places) line(now time.Time) (line []*sharer, free int) {
 		}
 	}
 	inOrder(line, now)
+	all := line
+	line = slices.DeleteFunc(slices.Clone(all), func(m *sharer) bool {
+		room, held := p.room(all, m, now)
+		if held && room == 0 {
+			m.could = time.Time{}
+			return true
+		}
+		return false
+	})
 	for i, m := range line {
 		switch {
 		case i >= free || p.unheard(now):
@@ -353,12 +428,16 @@ func (p *places) left(m *sharer, now time.Time) (more int, why string) {
 		inOrder(line, now)
 	}
 	more = max(0, free-slices.Index(line, m))
+	if room, held := p.room(line, m, now); held {
+		more = min(more, room)
+	}
 	switch {
 	case p.unheard(now):
 		return 0, "it is not known yet what still runs on this machine"
+	case m.less && p.fewer.At(now) != nil && p.taken() >= p.fewer.Most:
+		return 0, p.seenFrom(m.root, now).String()
 	case free <= 0:
-		number, _ := p.number()
-		return 0, fmt.Sprintf("the places of this machine are taken: it has %d, this factory holds %d and others hold %d", number, m.count(), p.taken()-m.count())
+		return 0, fmt.Sprintf("the places of this machine are taken: it has %d, this factory holds %d and others hold %d", p.unlowered(), m.count(), p.taken()-m.count())
 	case more == 0:
 		return 0, "the next free place of this machine goes to another factory"
 	}
@@ -493,8 +572,11 @@ func (p *places) keep(now time.Time) error {
 		p.line(now)
 		p.last.Number, p.last.Most = p.number()
 	}
-	s := sharing{Load: p.last, Fault: p.fault, Held: map[string][]string{}, Waits: map[string]map[string]string{}}
+	p.fewer = p.fewer.At(now)
+	s := sharing{Load: p.last, Fault: p.fault, Held: map[string][]string{}, Waits: map[string]map[string]string{}, Fewer: p.fewer}
+	taken := 0
 	for _, m := range p.members {
+		taken += len(m.held)
 		if n := slices.Sorted(maps.Keys(m.held)); len(n) != 0 {
 			s.Held[m.root] = n
 		}
@@ -508,6 +590,7 @@ func (p *places) keep(now time.Time) error {
 			s.Waits[m.root][item] = w.why
 		}
 	}
+	p.crests.rises(taken)
 	text, err := json.Marshal(s)
 	if err != nil || string(text) == p.written {
 		return err
@@ -540,6 +623,15 @@ func (f *Factory) allows(c Config) (number, most int) {
 	return number, cmp.Or(c.Machine.Most, number)
 }
 
+func (f *Factory) withoutFewer(number int) int {
+	f.gauge.mu.Lock()
+	defer f.gauge.mu.Unlock()
+	if less := f.gauge.governor.fewer; less != nil && number != 0 {
+		return max(number, less.Was)
+	}
+	return number
+}
+
 func (f *Factory) speaks(c Config, unread bool, now time.Time) error {
 	p := f.pool()
 	if p == nil {
@@ -548,6 +640,9 @@ func (f *Factory) speaks(c Config, unread bool, now time.Time) error {
 	w := atHand{unread: unread}
 	if !unread {
 		w.own, w.most = f.allows(c)
+		if w.less = c.Machine.Dynamic; w.less {
+			w.full = f.withoutFewer(w.own)
+		}
 	}
 	return p.says(f.Root, func() atHand {
 		w.busy = slices.Collect(maps.Keys(placesIn(f.busyHere(c))))

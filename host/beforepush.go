@@ -191,7 +191,7 @@ func (f *Factory) marksGate(ctx context.Context, a engine.Action) error {
 }
 
 func (f *Factory) runsGate(ctx context.Context, a engine.Action, limit engine.Duration) engine.Report {
-	h := &hand{f: f, action: a}
+	h := &hand{f: f, action: a, within: handOf(ctx)}
 	within, cancel := context.WithCancel(context.WithValue(ctx, inHand{}, h))
 	if limit != 0 {
 		within, cancel = context.WithTimeout(within, time.Duration(limit))
@@ -200,6 +200,11 @@ func (f *Factory) runsGate(ctx context.Context, a engine.Action, limit engine.Du
 	r, err := f.command(within, a)
 	switch {
 	case ctx.Err() == nil && within.Err() != nil:
+		if h.child != nil && h.within != nil {
+			if err := f.ranOver(ctx, overAt{h.within, workAt(a), limit, time.Now()}); err != nil {
+				f.tell("whether a limit ran out beside other work is not known: " + err.Error())
+			}
+		}
 		return engine.Report{Verdict: engine.Cannot, Reason: fmt.Sprintf("the limit of %s ran out", limit)}
 	case err != nil:
 		return engine.Report{Verdict: engine.Cannot, Reason: err.Error(), Lost: f.marksUnread(err)}
