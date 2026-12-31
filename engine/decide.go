@@ -53,6 +53,7 @@ type Action struct {
 	Prime       bool       `json:",omitempty"`
 	NoPlace     bool       `json:",omitempty"`
 	Apart       bool       `json:",omitempty"`
+	Heavy       bool       `json:",omitempty"`
 	Model       string     `json:",omitempty"`
 	Effort      string     `json:",omitempty"`
 	For         string     `json:",omitempty"`
@@ -106,6 +107,7 @@ type Action struct {
 	Unlike      string     `json:",omitempty"`
 	Lacks       string     `json:",omitempty"`
 	Unstuck     bool       `json:",omitempty"`
+	Second      *Spoiled   `json:",omitempty"`
 	Last        *LastYes   `json:"-"`
 	seq         uint64
 	crowded     string
@@ -284,7 +286,7 @@ func (v view) next() []Action {
 	if it.Work != nil && it.Work.Answer == FoundNothing {
 		return v.end(CauseNothing, it.Work.Reason)
 	}
-	began := it.Began
+	began := it.began(v.counts)
 	if began.IsZero() && !v.step.works() && len(v.step.Gates) == 0 {
 		began = it.Entered.Add(it.Rested)
 	}
@@ -390,6 +392,14 @@ func (v view) paused() []Action {
 	}
 	next := slices.DeleteFunc(v.look(), func(a Action) bool { return a.Kind == KindWait })
 	return append(next, v.wait("%s", v.onHold())...)
+}
+
+func OnHold(applied Applied, state State, id string) string {
+	it := state.Items[id]
+	if it == nil || it.Paused == nil {
+		return ""
+	}
+	return deciding(applied, state, time.Time{}).view(it).onHold()
 }
 
 func (v view) onHold() string {
@@ -705,7 +715,7 @@ func (v view) stand(name string, yes Yes) Action {
 
 func (v view) ask(name string, part int, g Gate) Action {
 	a := v.base(KindCommand, "gate "+name+" has no result that stands for this revision")
-	a.Gate, a.Part, a.Secrets, a.Apart, a.NoPlace = name, part, g.Secrets, g.Apart, g.NoPlace
+	a.Gate, a.Part, a.Secrets, a.Apart, a.Heavy, a.NoPlace = name, part, g.Secrets, g.Apart, g.Heavy, g.NoPlace
 	switch {
 	case g.Review != "":
 		a.Kind = KindCold
@@ -726,6 +736,7 @@ func (v view) ask(name string, part int, g Gate) Action {
 		a.Command = g.Command
 	}
 	a.Attempt = v.it.Tries[key(name, part)] + 1
+	a.Second = v.it.spoiledAt(key(name, part))
 	if g.Criteria {
 		a.Criteria = v.set.Criteria.names(v.it.Text)
 	}

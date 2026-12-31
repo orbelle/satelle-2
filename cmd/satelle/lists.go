@@ -444,6 +444,14 @@ func (c call) print(s host.Status) {
 		c.table(rows)
 	}
 	c.asks(s.Asks)
+	if len(s.Unbrought) != 0 {
+		c.say("\nwork that waits to be brought over")
+		var rows [][]string
+		for _, u := range s.Unbrought {
+			rows = append(rows, []string{u.Item, u.Step, plain(cloud.NameOf(machinesIn(s), u.Machine)), "commit " + u.Commit, "waits until " + clock(u.Until) + " for: " + plain(u.For)})
+		}
+		c.table(rows)
+	}
 	for _, part := range equipment(s) {
 		if len(part.rows) == 0 {
 			continue
@@ -586,6 +594,9 @@ func head(s host.Status) []string {
 	if known {
 		lines = append(lines, own.String())
 	}
+	if own := heavyGates(ownHeavy(s)); own != "" {
+		lines = append(lines, own)
+	}
 	if own := ownType(s); own != "" {
 		lines = append(lines, engine.RunningType+" "+own)
 	}
@@ -593,7 +604,7 @@ func head(s host.Status) []string {
 		lines = append(lines, own)
 	}
 	switch {
-	case s.Machine != nil && known && own.Max == 0:
+	case s.Machine != nil && known && own.Max == 0 && s.Machine.Short == nil:
 		lines = append(lines, "load: "+s.Machine.Measured())
 	case s.Machine != nil:
 		lines = append(lines, "load: "+heldBack(*s.Machine), s.Machine.Measured())
@@ -672,6 +683,24 @@ func ownStories(s host.Status) (of host.Stories, known bool) {
 	return of, false
 }
 
+func ownHeavy(s host.Status) int {
+	if s.Joined != nil {
+		for _, h := range s.Joined.Hosts {
+			if h.This {
+				return s.Joined.HeavyGates[h.ID]
+			}
+		}
+	}
+	return s.HeavyGates
+}
+
+func heavyGates(most int) string {
+	if most == 0 {
+		return ""
+	}
+	return fmt.Sprintf("%s %d", engine.RunningHeavy, most)
+}
+
 func attended(o *host.Orchestrates) []string {
 	switch {
 	case o == nil:
@@ -714,7 +743,7 @@ func tagsSaid(tags []string) string {
 }
 
 func heldBack(l cloud.Load) string {
-	if l.By == "" || strings.HasPrefix(l.Why, l.By) {
+	if l.Short != nil || l.By == "" || strings.HasPrefix(l.Why, l.By) {
 		return l.Takes()
 	}
 	return l.Takes() + ", held back by " + l.By
@@ -1382,7 +1411,7 @@ func (c call) hosts(joined host.Joined, runs []host.Line, unheard []host.Unheard
 		load := ""
 		if l := h.Load(); l != nil && !h.This {
 			load = l.Measured()
-			if !known || of.Max != 0 {
+			if !known || of.Max != 0 || l.Short != nil {
 				load = heldBack(*l) + "; " + load
 			}
 		}
@@ -1411,7 +1440,7 @@ func (c call) hosts(joined host.Joined, runs []host.Line, unheard []host.Unheard
 		if !h.This && !h.Gone {
 			agents = agentsOf(h)
 		}
-		rows = append(rows, []string{name, short, role, dutyOf(h), runsRoles, offers, "signed in as a " + h.Signed, "seen " + clock(h.Seen), strings.Join(work, ", "), kept, this, stories, ofType, tagsSaid(joined.Tags[h.ID]), load, nothing,
+		rows = append(rows, []string{name, short, role, dutyOf(h), runsRoles, offers, "signed in as a " + h.Signed, "seen " + clock(h.Seen), strings.Join(work, ", "), kept, this, stories, heavyGates(joined.HeavyGates[h.ID]), ofType, tagsSaid(joined.Tags[h.ID]), load, nothing,
 			at.Program, differs, at.Unread, at.Stays, agents})
 	}
 	c.table(rows)

@@ -159,13 +159,12 @@ while kill -0 "$binary" 2>/dev/null; do sleep 0.5; done
 found=1
 while [ -n "$found" ]; do
 	found=
-	for p in /proc/[0-9]*; do
+	for f in $(grep -slzxF -- "$mark" /proc/[0-9]*/environ; grep -slzF -- "$folder" /proc/[0-9]*/cmdline); do
+		p=${f%/*}
 		n=${p#/proc/}
 		[ "$n" = "$$" ] && continue
-		if [ -r "$p/environ" ]; then
-			tr '\0' '\n' <"$p/environ" 2>/dev/null | grep -qxF "$mark" || continue
-		else
-			tr '\0' ' ' <"$p/cmdline" 2>/dev/null | grep -qF "$folder" || continue
+		if [ "$f" = "$p/cmdline" ]; then
+			[ -e "$p/environ" ] && [ ! -r "$p/environ" ] || continue
 		fi
 		found=1
 		s=$(cat "$p/stat" 2>/dev/null) || continue

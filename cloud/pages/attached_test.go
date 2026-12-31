@@ -96,18 +96,6 @@ func TestAFormOffersFilesOnlyWhenTheyCanArrive(t *testing.T) {
 		if message == "" || strings.Contains(message, `type="file"`) != want || strings.Contains(message, `enctype="multipart/form-data"`) != want {
 			t.Errorf("%s the form of a message offers files: %t:\n%s", when, !want, message)
 		}
-		for person, at := range raisers {
-			w.source.person = person
-			o, there := w.raising(at)
-			body := w.page(at)
-			if !there || strings.Contains(body, `type="file"`) != want || strings.Contains(body, `enctype="multipart/form-data"`) != want {
-				t.Errorf("%s the form of a request offers files to %s: %t:\n%s", when, person, !want, body)
-			}
-			if got := w.post(o, "text", "A lamp"); got.Code != http.StatusSeeOther || len(w.source.acts) != 1 {
-				t.Errorf("%s a request of words is met with %d, and %d are stored", when, got.Code, len(w.source.acts))
-			}
-			w.source.person, w.source.acts = "", nil
-		}
 		if want {
 			return
 		}
@@ -138,10 +126,6 @@ func TestAFormOffersFilesOnlyWhenTheyCanArrive(t *testing.T) {
 	}
 	if got := w.post(w.field(story), "reason", "See it"); got.Code == http.StatusSeeOther || len(w.source.acts) != 0 {
 		t.Errorf("with a file that is not kept the message is met with %d, and %d are stored", got.Code, len(w.source.acts))
-	}
-	o, _ = w.raising(asked)
-	if got := w.post(o, "text", "A lamp"); got.Code == http.StatusSeeOther || len(w.source.acts) != 0 {
-		t.Errorf("with a file that is not kept the request is met with %d, and %d are stored", got.Code, len(w.source.acts))
 	}
 }
 

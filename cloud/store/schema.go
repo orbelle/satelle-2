@@ -53,6 +53,17 @@ var liveRights = append([]string{"live INSERT", "live SELECT", "live UPDATE", "l
 	"live_schedules INSERT", "live_schedules SELECT", "live_schedules UPDATE", "live_sets INSERT", "live_sets SELECT", "live_sets UPDATE"}, contentRights...)
 
 var checkRights = append([]string{"check_sessions.expires SELECT", "check_sessions.factory SELECT", "check_sessions.hash SELECT"}, liveRights...)
+
+var asideNote = isOneOf("host.set-aside", "host.not-taken", "host.seen")
+
+func isOneOf(operations ...string) string {
+	var each []string
+	for _, name := range operations {
+		each = append(each, `strpos(event, '"Operation":"`+name+`"') > 0`)
+	}
+	return "(" + strings.Join(each, " OR ") + ")"
+}
+
 var questionRights = append([]string{"live_events INSERT", "live_events SELECT"}, checkRights...)
 
 var Schema = Versions{{Lowest: 1, Rights: firstRights, Tables: `
@@ -864,7 +875,7 @@ BEGIN
 EXCEPTION WHEN syntax_error OR feature_not_supported THEN
 	NULL;
 END $$;
-`}}
+`}, {Lowest: 2, Rights: questionRights, Tables: "CREATE INDEX ON cloud.events (factory, sequence) WHERE " + asideNote + ";"}}
 
 //go:embed forms/*.json
 var forms embed.FS

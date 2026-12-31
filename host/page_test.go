@@ -19,6 +19,7 @@ func TestThePageNamesEveryKeyAndEveryVariable(t *testing.T) {
 	page := testutil.SubstratePage(t)
 	var machines struct {
 		MaxStories any `toml:"max_stories"`
+		HeavyGates any `toml:"heavy_gates"`
 		Type       any `toml:"machine_type"`
 		RunMemory  any `toml:"run_memory"`
 		Machines   map[string]Named

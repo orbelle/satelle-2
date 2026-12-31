@@ -43,7 +43,7 @@ func TestAFactoryKeepsAContainerForItsTests(t *testing.T) {
 	})
 	person.login()
 	person.ok("join", "--as", "lead", "--no-service")
-	key := person.keyOf("containers")
+	key := person.keyOf("trial", "containers")
 
 	leads := w.container("leads", key, "SATELLE_CAN_RUN=orchestrator,worker", "SATELLE_MACHINE_TAGS=")
 	w.await("the container that can orchestrate is prime", func() bool { return leads.status().prime() })

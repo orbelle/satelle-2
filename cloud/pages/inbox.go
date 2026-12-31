@@ -168,6 +168,8 @@ func inbox(k *kept, r *http.Request) (string, any, bool) {
 	return w.Label, w, true
 }
 
+func (p page) MayAsk() bool { return p.access.May(engine.RightAsk) && p.applied.TakesRequests() }
+
 func (p page) Requests(g requests) table {
 	t := p.table("inbox", "")
 	t.Name = g.Label

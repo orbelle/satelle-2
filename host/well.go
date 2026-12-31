@@ -42,7 +42,7 @@ func (p pulse) keep(path string) error {
 func (s Start) pulseFile() string { return filepath.Join(s.Root, folder, "runtime", pulseFile) }
 
 func (s Start) Well() (phase string, well bool) {
-	if now, is := StillStarting(); is {
+	if now, is := s.starting(); is {
 		return phases[now.Step], true
 	}
 	info, err := os.Stat(s.pulseFile())
@@ -64,7 +64,7 @@ func (s Start) Well() (phase string, well bool) {
 }
 
 func (s Start) Forget() error {
-	starting, err := startingFile()
+	starting, err := s.startingFile()
 	if err != nil {
 		return err
 	}

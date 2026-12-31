@@ -65,6 +65,7 @@ const (
 	CauseLook    = "look"
 	CauseNone    = "none"
 	CauseMessage = "message"
+	CauseTurn    = "turn"
 )
 
 type Actor struct {
@@ -305,6 +306,7 @@ type Item struct {
 	Open     map[string]Attempt
 	Results  map[string]Outcome
 	Unread   []string
+	Spoiled  map[string]Spoiled
 	Yes      map[string]Yes
 	Criteria map[string]Judged
 	Work     *Outcome
@@ -321,6 +323,7 @@ type Item struct {
 	Tallied  time.Time
 	Away     time.Time
 	Rests    bool
+	Yielded  time.Time `json:",omitzero"`
 
 	LeftSince time.Time
 	Overdue   bool
@@ -441,6 +444,20 @@ type Attempt struct {
 	Call    *OpenCall
 	place   string
 }
+
+type Spoiled struct {
+	Revision  string
+	Event     uint64
+	At        time.Time
+	Attempt   int
+	Worker    string `json:",omitempty"`
+	Machine   string `json:",omitempty"`
+	Reason    string `json:",omitempty"`
+	Overran   bool   `json:",omitempty"`
+	Unstarted bool   `json:",omitempty"`
+}
+
+func (s Spoiled) where() string { return cmp.Or(s.Machine, s.Worker) }
 
 type Outcome struct {
 	Verdict  Verdict
@@ -618,6 +635,9 @@ type Report struct {
 	Asked    bool        `json:",omitempty"`
 	Unread   bool        `json:",omitempty"`
 
+	Overran   bool `json:",omitempty"`
+	Unstarted bool `json:",omitempty"`
+
 	Barred bool `json:"-"`
 
 	Lacks  string `json:",omitempty"`
@@ -625,6 +645,7 @@ type Report struct {
 
 	Now  *Revision `json:"-"`
 	Lost string    `json:"-"`
+	Left bool      `json:"-"`
 	From string    `json:",omitempty"`
 }
 
@@ -1036,6 +1057,7 @@ func (f *folder) fold(e ledger.Event) error {
 	if it == nil {
 		return fmt.Errorf("there is no item %s", e.Subject)
 	}
+	it.standsStill(at)
 	if it.Rests {
 		f.passesBy(it, at)
 	}
@@ -1085,6 +1107,10 @@ func (f *folder) fold(e ledger.Event) error {
 		return with(e, func(v Revision) { it.revise(v, e.Sequence, at) })
 	case OpFinished:
 		return with(e, func(v Result) {
+			if v.Again && v.spoiled() {
+				f.spoiled(it, e.Sequence, at, v)
+				return
+			}
 			if v.Again {
 				f.unread(it, e.Sequence, v)
 				return
@@ -1093,6 +1119,7 @@ func (f *folder) fold(e ledger.Event) error {
 				k := key(v.Gate, v.Part)
 				f.state.ends(e.Sequence, it.Open[k])
 				delete(it.Open, k)
+				delete(it.Spoiled, k)
 				f.reviewed(it, e, at, v)
 				return
 			}
@@ -1185,10 +1212,13 @@ func (f *folder) fold(e ledger.Event) error {
 				f.state.Ran[v.seq] = []Working{{v.Who(), v.Where(), at, v.seq, v.NoPlace}}
 				it.taken(v.Overdue)
 			}
+			beside := v.Look != nil || v.Gate == ReviewGate
 			if !v.NoPlace {
 				it.Place = cmp.Or(v.Worker, it.Place)
+				if v.Worker != "" && !beside {
+					it.Yielded = time.Time{}
+				}
 			}
-			beside := v.Look != nil || v.Gate == ReviewGate
 			if beside {
 				it.Place = ""
 			} else {
@@ -1421,6 +1451,7 @@ func (it *Item) enter(step string, seq uint64, at time.Time) {
 	it.Since = at
 	it.Began = time.Time{}
 	it.Open = map[string]Attempt{}
+	it.Spoiled = nil
 	it.Waiting = nil
 	it.Spent = nil
 	it.Asked = nil
@@ -1435,6 +1466,7 @@ func (it *Item) enter(step string, seq uint64, at time.Time) {
 	it.Stayed = false
 	it.Counted = false
 	it.Place = ""
+	it.Yielded = time.Time{}
 	it.Rested = 0
 	it.Refusals = 0
 	it.PassedOver = 0
@@ -1471,6 +1503,9 @@ func (it *Item) resume(at time.Time) {
 		}
 		it.Began = it.Began.Add(at.Sub(from))
 	}
+	if len(it.Waiting) != 0 {
+		it.yieldsFrom(at)
+	}
 	it.Waiting = nil
 }
 
@@ -1491,6 +1526,7 @@ func (it *Item) unpause(at time.Time) {
 			*since = at
 		}
 	}
+	it.yieldsFrom(at)
 	it.Rested += away
 	it.Paused = nil
 }
@@ -1531,7 +1567,7 @@ func (it *Item) away(from, at time.Time) {
 	}
 	if it.Paused == nil {
 		it.Entered, it.Since = moved(it.Entered), moved(it.Since)
-		if len(it.Waiting) == 0 {
+		if len(it.Waiting) == 0 && !it.yields() {
 			it.Began = moved(it.Began)
 		}
 	}
@@ -1640,6 +1676,7 @@ func (f *folder) finished(it *Item, e ledger.Event, at time.Time, v Result) {
 		return
 	}
 	delete(it.Open, k)
+	delete(it.Spoiled, k)
 	it.rules(v, at)
 	if flow := f.applied.set(it.Version).Workflows[it.Workflow]; open.Look != nil || flow.looksBy(v.Gate) {
 		if open.Look == nil {
@@ -1723,6 +1760,42 @@ func (f *folder) unread(it *Item, seq uint64, v Result) {
 	f.state.ends(seq, it.Open[k])
 	delete(it.Open, k)
 	it.Unread = include(it.Unread, v.spot())
+}
+
+func (r Report) spoiled() bool { return r.Overran || r.Unstarted }
+
+func (it *Item) spoiledAt(k string) *Spoiled {
+	if s, ok := it.Spoiled[k]; ok && s.Revision == it.Revision.ID {
+		return &s
+	}
+	return nil
+}
+
+func (it *Item) waitsForSecond() bool {
+	for k := range it.Spoiled {
+		if it.Revision.ID != "" && it.spoiledAt(k) != nil {
+			return true
+		}
+	}
+	return false
+}
+
+func (f *folder) spoiled(it *Item, seq uint64, at time.Time, v Result) {
+	k := key(v.Gate, v.Part)
+	open := it.Open[k]
+	f.state.ends(seq, open)
+	delete(it.Open, k)
+	if open.Session != "" {
+		it.Authors = slices.DeleteFunc(it.Authors, func(a Author) bool { return a.Session == open.Session })
+	}
+	if v.After != nil {
+		it.revise(*v.After, seq, at)
+	}
+	if it.Spoiled == nil {
+		it.Spoiled = map[string]Spoiled{}
+	}
+	it.Spoiled[k] = Spoiled{Revision: it.Revision.ID, Event: open.seq, At: at, Attempt: open.Attempt, Worker: open.Worker, Machine: open.Machine,
+		Reason: v.Reason, Overran: v.Overran, Unstarted: v.Unstarted}
 }
 
 func (f *folder) limited(it *Item, seq uint64, at time.Time, v Result) {

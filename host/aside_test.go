@@ -269,6 +269,35 @@ func TestAResultThatIsTooLongOrCannotBeWrittenIsSentByNameOnly(t *testing.T) {
 	}
 }
 
+func TestAResultThatWasSetAsideSaysThatItsPlaceWentToAnotherFactory(t *testing.T) {
+	t.Parallel()
+	w := newSmall(t)
+	next := w.clone()
+	for _, f := range []*trial{w, next} {
+		f.apply()
+		must(t, f.Book.Create("sto_1", engine.Created{Title: "one", Repository: "child", Revision: engine.Revision{ID: "r1"}}, ann))
+	}
+	common, err := w.store.last()
+	must(t, err)
+	r := w.begin("sto_1", worker).Answer(engine.Passed, "")
+	r.After = &engine.Revision{ID: "r1"}
+	must(t, w.Book.Finish(r, satelle))
+	must(t, w.Book.Note(engine.OpLeft, "sto_1", engine.Action{Cause: engine.CauseTurn, Reason: "another has it"}, satelle))
+	all, err := w.store.Read(0)
+	must(t, err)
+	found, _, err := outcomes(all[:common], all[common:], "host 1")
+	must(t, err)
+	if len(found) != 1 || found[0].Result == nil {
+		t.Fatalf("the results are offered as %+v", found)
+	}
+	must(t, next.Book.Note(OpAside, "", setAside{Host: "host 1", File: "aside", Results: found}, satelle))
+	due, err := next.Book.Due()
+	must(t, err)
+	if got, _, _ := next.had(t.Context(), due[0]); got == nil || !got.Left {
+		t.Errorf("the next prime takes %+v", got)
+	}
+}
+
 func (fl *fleet) endsAside(keeps bool) (a, b *member) {
 	fl.t.Helper()
 	a, b = fl.hosts[0], fl.hosts[1]

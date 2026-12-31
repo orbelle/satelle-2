@@ -323,6 +323,12 @@ counts the rows of the first two lines, and sends only those that the answer nee
 | `messages` with `where` on `item` | the same, with the events that hold the words |
 | `runs` | `cloud.live_items`, of the stories with work under way, or of those that `where` on `item` names |
 | `machines` | what the machines last told the server |
+| `item` | the row of the factory in `cloud.live`, the row of the item in `cloud.live_items`, its rows in `cloud.live_revisions` and `cloud.live_events`, from `cloud.events` the events with its texts and patches, and the `cloud.live_sets` that it names with their events |
+| `applied` | the row in `cloud.live`, the applied one in `cloud.live_sets`, and the event of that one |
+| `workflows` | the row in `cloud.live`, and for each version that is named its row in `cloud.live_sets` and the event of that |
+| `items` | `cloud.live_items` and `cloud.live_sets` |
+| `status` | `cloud.live`, the open items in `cloud.live_items`, and the ended ones that they name or that ended lately or have an open message, with their `cloud.live_revisions`, `cloud.live_schedules`, `cloud.live_sets`, what the machines last told the server, single events by their number, and the notes about results that were set aside |
+| `record` | the row in `cloud.live`, and one of `cloud.events` for each number |
 | `actions`, and `messages` without `where` on `item` | `cloud.states` and `cloud.state_*`, for an AI client only. A machine is refused with status 400, which names the part |
 
 - An answer to a machine has at most 500 rows of a part, 1 MiB of one text and about 4 MiB in all. A question has at most 1 MiB.
@@ -334,6 +340,9 @@ counts the rows of the first two lines, and sends only those that the answer nee
   release before has stored events that are not named yet.
 - For a story whose category or tags were changed after its text, the filling first puts the event of that change into `worded`.
   While `satelle-server` names the events, it puts the event with the text there. No question reads `worded` before that.
+- `item`, `applied`, `workflows`, `items`, `status` and `record` are for machines only. An AI client is told that it does not know them.
+- The notes about results that were set aside have an index of their own on `cloud.events`. `satelle-server` makes it once, when the
+  release that brings it first starts. New events wait while Postgres reads that table once.
 - When one story is stopped by an event, a question about another one does not mention it. `behind` in an answer says what is.
 
 **An event that cannot be worked in** is stored all the same. It stops the one story that it is about: `stopped` has the number
@@ -526,11 +535,11 @@ database. Mail to other domains of the account is not fetched, stored or named i
 
 ## Files with an answer
 
-People can add pictures and files to an answer, to a message to the orchestrator or to a request
+People can add pictures and files to an answer or to a message to the orchestrator
 ([how](RUN.md#what-comes-with-an-answer-a-message-or-a-request)).
 Their content is kept in a private bucket at a store that speaks the protocol of S3, such as Tigris, and never in the
 database, in the ledger or on the machine of the server. The server offers this only with all four of these settings.
-Without any, the forms have no way to add a file, and answers, messages and requests of words work as before. With some
+Without any, the forms have no way to add a file, and answers and messages of words work as before. With some
 of them it is the same, and the log of the server names those that are missing.
 
 | Setting | What it is |
@@ -555,7 +564,7 @@ this hub. With some of them it is the same, and the log of the hub names those t
 - Keep the bucket private, and give it no public address. Only the two services ask the store. People get a file
   from the server, which checks each time that they may see the story, or that the file came with a request of their own.
   Machines get it from the service that they use, which checks each time that the machine belongs to the factory.
-- One answer, message or request takes at most 10 files of 10 MiB each. A file waits under `/tmp` until the whole form has
+- One answer or message takes at most 10 files of 10 MiB each. A file waits under `/tmp` until the whole form has
   arrived, and is never held in memory as a whole. At most 4 forms with files arrive at once in a copy of the server, so
   `/tmp` needs up to 400 MiB. One more is answered `503`. When `/tmp` is in memory, these files are too.
 - At most 16 people get a file at once, and 32 more wait up to 10 seconds. The pages keep their own turns.

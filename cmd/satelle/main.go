@@ -33,6 +33,10 @@ var usage = `satelle COMMAND
                                     a workflow that a machine leaves to others has to be there and needs a time;
                                     pool names the command that starts and stops machines, the secret it needs and
                                     how long a machine may be idle
+  newer [--revision REVISION] [FILE]
+                                    list what changed in the source of this factory since the commit that
+                                    satelle.toml names, and whether each file was changed here too; with FILE print
+                                    the change of that file for git apply; it changes nothing
   apply                             apply the committed .satelle folder; where the factory names a workflow for that,
                                     only a step of a story in it does, and applies what the story landed
   apply --first REASON              for a person at a terminal: the first apply of such a factory
@@ -201,7 +205,8 @@ var usage = `satelle COMMAND
                                     tool and agent; --trust lets an agent program there trust the folder of the
                                     factory; --tools installs there what is missing of tools.toml, for Satelle alone
   machine check MACHINE             have the whole machine check run on that machine of the factory now, and print each part
-                                    with passed, or failed and why; only a machine whose check has passed gets work
+                                    with passed or failed, and what was found; only a machine whose check has passed gets
+                                    work, and a check that satelle.toml names keeps away only the work that it names
   machine tools                     install on this machine each tool of the applied tools.toml that is missing or of another
                                     version, for Satelle alone, and print a line for each; it needs no ssh and no server
   machine changed MACHINE ID [--for NUMBER] REASON
@@ -211,7 +216,10 @@ var usage = `satelle COMMAND
   worker --start                    start as a worker of a factory with nobody present: bring the factory, its
                                     repositories and its tools, join, and serve; the image runs this, and
                                     RUN.md names the variables that it reads; it needs a key in
-                                    SATELLE_AGENT_SIGNIN_KEY
+                                    SATELLE_AGENT_SIGNIN_KEY; variables with FACTORY_1_, FACTORY_2_ and so on before
+                                    their names start it for several factories, which are kept apart, and satelle
+                                    status then says for each whether it is well
+  worker --in N COMMAND...          where such a worker runs: do that satelle command in the factory with the number N
   join [URL] [--as lead|work|own|watch] [--no-service]
                                     register this factory at the server, which then keeps its ledger, and set up the
                                     service that works for it; --no-service only registers it. --as says what this
@@ -238,6 +246,10 @@ var usage = `satelle COMMAND
   log [ID]                          the ledger, or what it has of an item, or of a blocker or limit by its number
   attachment NUMBER NAME FILE       write what somebody added to an answer, a message or a request to the new file FILE;
                                     NUMBER is the one that the log shows for it, and NAME that of the attachment
+  fetch [factory]                   for the command of a step or its agent: bring the newest branches of the repository of
+                                    the story, or of the factory, from its git remote into the checkout, as origin/main;
+                                    it pushes nothing, and takes no address; on a machine started with worker --start
+                                    satelle serve fetches, and the command gets no sign-in
   brief                             for an agent session that opens here: which factory this is, what waits for the
                                     orchestrator, which messages have no answer, and how a question is put to the
                                     operator; it prints nothing where no factory is, and nothing to what Satelle starts
@@ -386,7 +398,9 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	if endsSoon(name) {
 		defer c.endedByForce()()
 	}
-	defer heard(ctx, name, args)()
+	if name != "newer" {
+		defer heard(ctx, name, args)()
+	}
 	if do, ok := anywhere[name]; ok {
 		c.args = args
 		return do(c)
@@ -414,6 +428,13 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	do, ok := commands[name]
 	if !ok || len(args) < do.least || do.most >= 0 && len(args) > do.most {
 		return errUsage
+	}
+	if name == "status" {
+		if s, err := host.GivenFactories(c.environment); err != nil {
+			return err
+		} else if s != nil {
+			return c.severalStatus(s)
+		}
 	}
 	if s, is := host.StillStarting(); is && name == "status" {
 		return c.starting(s)
@@ -580,6 +601,7 @@ var anywhere = map[string]func(call) error{
 var outside = map[string]func(call, string) error{
 	"init":            call.init,
 	"check":           call.check,
+	"newer":           call.newer,
 	"login":           call.login,
 	"logout":          call.logout,
 	"update":          call.update,
@@ -600,7 +622,7 @@ var outside = map[string]func(call, string) error{
 	installOwns:       call.installOwns,
 }
 
-var onlyRead = []string{"story ls", "story show", "status", "log", "attachment", "machine tools"}
+var onlyRead = []string{"story ls", "story show", "status", "log", "attachment", "machine tools", "fetch"}
 
 var wholeLedger = []string{"serve", "join"}
 
@@ -657,6 +679,7 @@ var commands = map[string]command{
 	"machine check":     {1, 1, call.machineCheck},
 	"machine tools":     {0, 0, call.machineTools},
 	"machine changed":   {3, -1, call.machineChanged},
+	"fetch":             {0, 1, call.fetch},
 	"join":              {0, 4, call.join},
 	"hand-back":         {0, 0, call.handBack},
 	"lead":              {1, 1, call.lead},

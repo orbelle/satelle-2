@@ -50,6 +50,7 @@ type Commands struct {
 	Through []string
 	End     syscall.Signal
 	Hide    func(string) string
+	Whole   bool
 }
 
 func (c Commands) Run(ctx context.Context, a Action) Report {
@@ -137,7 +138,10 @@ func (c Commands) Read(a Action, scratch string, code int, err error) Report {
 	r := Report{Verdict: Failed, Reason: tail(lines)}
 	switch code {
 	case 0:
-		r.Verdict, r.Reason = Passed, last
+		r.Verdict = Passed
+		if !c.Whole {
+			r.Reason = last
+		}
 	case cannotExit:
 		r.Verdict = Cannot
 	}
@@ -248,6 +252,7 @@ type Loop struct {
 	Starts    func(a Action, worker string, begin func() (bool, error)) (bool, error)
 	Goes      func(Action) bool
 	Leave     func([]Action) bool
+	Passes    func(Action, Report) bool
 	Keeps     func(id string) bool
 	Tell      func(string)
 	Author    func(Action) (Author, error)
@@ -410,7 +415,7 @@ func (s *session) observe(ctx context.Context) error {
 	}
 	for _, id := range s.live(func(it *Item) bool {
 		_, working := it.Open[""]
-		return !working && !it.Process
+		return !working && !it.Process && !it.waitsForSecond()
 	}) {
 		unmoved := s.mark(id)
 		r, err := s.Revisions.Revision(ctx, id)
@@ -564,7 +569,15 @@ func (s *session) had(ctx context.Context, a Action) (took, waits bool, err erro
 			return false, true, s.told(err)
 		}
 	}
-	return true, false, s.count(ctx, a, *r)
+	err = s.count(ctx, a, *r)
+	if err == nil && r.Left {
+		err = s.passed(a)
+	}
+	return true, false, err
+}
+
+func (s *session) passed(a Action) error {
+	return s.told(s.Book.Note(OpLeft, a.Item, Action{Cause: CauseTurn, Reason: "its place went to another factory that held none on that machine"}, s.By))
 }
 
 func (s *session) supersede(a Action) (bool, error) {
@@ -586,7 +599,7 @@ func (s *session) overstays(a Action) (bool, error) {
 	if why == "" {
 		return false, nil
 	}
-	err := s.Book.Finish(a.Answer(Cannot, why), s.By)
+	err := s.Book.Finish(a.result(Report{Verdict: Cannot, Reason: why, Overran: true}), s.By)
 	return err == nil, s.told(err)
 }
 
@@ -765,22 +778,33 @@ func (s *session) finish(ctx context.Context, d job) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if d.report.Limit != nil {
-		return s.limited(ctx, a, d.report)
+	left := d.report.Left
+	if s.Passes != nil {
+		left = s.Passes(a, d.report)
+	}
+	if err := s.records(ctx, a, d.report); err != nil || !left {
+		return err
+	}
+	return s.passed(a)
+}
+
+func (s *session) records(ctx context.Context, a Action, report Report) error {
+	if report.Limit != nil {
+		return s.limited(ctx, a, report)
 	}
 	if !s.current(a) {
 		return s.told(refuse("the result of attempt %d for %s came too late to count", a.Attempt, a.Item))
 	}
-	if a.Kind == KindCheck && d.report.Verdict == Cannot && !d.report.Barred {
+	if a.Kind == KindCheck && report.Verdict == Cannot && !report.Barred {
 		return nil
 	}
-	if d.report.Lost != "" {
+	if report.Lost != "" {
 		if a.Kind != KindCheck {
-			a.Lacks = d.report.Lacks
+			a.Lacks = report.Lacks
 		}
-		return s.told(s.Book.lose(a, d.report.Lost, s.By))
+		return s.told(s.Book.lose(a, report.Lost, s.By))
 	}
-	return s.count(ctx, a, d.report)
+	return s.count(ctx, a, report)
 }
 
 func (s *session) count(ctx context.Context, a Action, report Report) error {
@@ -790,7 +814,7 @@ func (s *session) count(ctx context.Context, a Action, report Report) error {
 		return ctx.Err()
 	}
 	if err != nil {
-		report.Verdict, report.Call, report.Criteria, report.Unread = Cannot, nil, nil, false
+		report.Verdict, report.Call, report.Criteria, report.Unread, report.Overran, report.Unstarted = Cannot, nil, nil, false, false, false
 		report.Reason = "the revision cannot be read: " + err.Error()
 	}
 	r := a.result(report)

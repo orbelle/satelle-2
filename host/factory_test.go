@@ -552,6 +552,19 @@ func TestCheckTakesOnlyMinusOneOrAWholeNumberAsMaxStories(t *testing.T) {
 	}
 }
 
+func TestCheckTakesOnlyAWholeNumberOfAtLeastOneForHeavyGates(t *testing.T) {
+	w := newTrial(t)
+	for key, at := range map[string]string{"heavy_gates": "", "machines.nut.heavy_gates": "[machines.nut]\n"} {
+		for value, good := range map[string]bool{"1": true, "7": true, "0": false, "-1": false, "1.5": false, "\"4\"": false} {
+			write(t, filepath.Join(w.Root, folder, machinesFile), at+"heavy_gates = "+value+"\n")
+			_, err := Check(w.Root)
+			if want := "machines.toml: " + key + " is " + strings.Trim(value, "\"") + ", and it is a whole number of at least 1"; good != (err == nil) || err != nil && err.Error() != want {
+				t.Errorf("%s = %s: %v", key, value, err)
+			}
+		}
+	}
+}
+
 func TestCheckTakesOnlyAnAmountOfMemoryForARun(t *testing.T) {
 	w := newTrial(t)
 	for key, at := range map[string]string{"run_memory": "", "machines.nut.run_memory": "[machines.nut]\n"} {
@@ -834,6 +847,17 @@ func TestHowLongWorkIsKeptIsASettingOfTheFactory(t *testing.T) {
 	holds(t, err, "is not a length of time")
 }
 
+func TestHowLongWorkWaitsToBeBroughtOverIsASettingOfTheFactory(t *testing.T) {
+	t.Parallel()
+	for text, want := range map[string]time.Duration{"": 30 * time.Minute, "push_wait = \"3h\"\n": 3 * time.Hour, "push_wait = \"0s\"\n": 2 * time.Minute} {
+		if c, err := config(t, "[machine]\n"+text); err != nil || c.Machine.pushWait() != want {
+			t.Errorf("with %q work waits for %s: %v", text, c.Machine.pushWait(), err)
+		}
+	}
+	_, err := config(t, "[machine]\npush_wait = \"-1m\"\n")
+	holds(t, err, "is not a length of time")
+}
+
 func TestWhenAStandstillIsSaidIsASettingOfTheFactory(t *testing.T) {
 	t.Parallel()
 	for text, want := range map[string]time.Duration{"": 5 * time.Minute, "quiet_after = \"10m\"\n": 10 * time.Minute} {
@@ -1102,5 +1126,31 @@ func TestAConfigReadAgainIsNotChangedByItsReader(t *testing.T) {
 	write(t, file, strings.Replace(string(text), "branch = \"main\"", "branch = \"another\"", 1))
 	if _, c, _ := read(); c.Repositories["child"].Branch != "another" {
 		t.Errorf("after the file was written again it is read as %+v", c.Repositories["child"])
+	}
+}
+
+func TestTheSourceOfAFactoryIsNamedWhole(t *testing.T) {
+	t.Parallel()
+	commit := strings.Repeat("0123456789", 4)
+	whole := "[from]\nsource = \"../shop\"\nfolder = \"factories/small\"\ncommit = \"" + commit + "\"\n"
+	c, err := config(t, whole)
+	must(t, err)
+	if want := (Origin{Source: "../shop", Folder: "factories/small", Commit: commit}); c.From == nil || *c.From != want {
+		t.Errorf("it is %+v and not %+v", c.From, want)
+	}
+	for _, x := range []struct{ from, to, reason string }{
+		{"source = \"../shop\"\n", "", "it needs both source and commit"},
+		{"commit = \"" + commit + "\"\n", "", "it needs both source and commit"},
+		{commit, "main", `commit is "main"`},
+		{commit, commit[:12], "the whole ID of a commit"},
+		{"factories/small", "../small", "leads out of the source"},
+		{"../shop", "https://ann:hush@git.example.com/a.git", "the address of the source holds a sign-in"},
+	} {
+		_, err := config(t, strings.Replace(whole, x.from, x.to, 1))
+		holds(t, err, "satelle.toml: from: ")
+		holds(t, err, x.reason)
+		if strings.Contains(err.Error(), "hush") {
+			t.Errorf("the sign-in is printed: %v", err)
+		}
 	}
 }

@@ -60,14 +60,18 @@ func (e placed) listed() bool {
 }
 
 func (e placed) action() bool {
-	return e.kind == engine.InActions && e.it != nil && e.it.Paused == nil && e.it.Call != nil && e.it.Call.For == engine.ForPerson
+	return e.kind == engine.InActions && e.it != nil && asksPerson(e.it)
+}
+
+func asksPerson(it *engine.Item) bool {
+	return it.Call != nil && it.Call.For == engine.ForPerson && (it.Paused == nil || it.AsksOnHold())
 }
 
 func (k *kept) calls(it *engine.Item) (all []*engine.OpenCall) {
 	if it == nil || it.Ended {
 		return nil
 	}
-	if it.Call != nil && it.Call.For == engine.ForPerson && it.Paused == nil {
+	if asksPerson(it) {
 		all = append(all, it.Call)
 	}
 	if question := k.station(it); question != nil {

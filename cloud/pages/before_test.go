@@ -161,6 +161,7 @@ func TestTheNewDataComesByItselfAndLeavesWhatThePersonDid(t *testing.T) {
 	t.Run("on a story", func(t *testing.T) {
 		t.Parallel()
 		w := filled(t)
+		w.makes()
 		d := w.desk(listed + "/sto_5")
 		d.Look(1200, 400, "light", "reduce")
 		d.change(d.renames)
@@ -189,18 +190,21 @@ func TestTheNewDataComesByItselfAndLeavesWhatThePersonDid(t *testing.T) {
 		w := filled(t)
 		w.apply(full)
 		w.source.rights = []string{engine.RightFollow, engine.RightAsk}
+		w.makes()
 		d := w.desk(home)
 		d.unmakes()
 		d.open(home)
 		d.is("after a reload", over+" && document.querySelector('h1').textContent === 'Your requests'")
-		d.Run("window.wish = document.querySelector('textarea[name=text]'); wish.focus(); wish.value = 'A shorter o', true", nil)
+		d.Run("window.way = document.querySelector('main p a'); way.focus()", nil)
 		d.comes()
 		if got := d.tick(10 * time.Second); got != "changes page" {
 			t.Errorf("the requests come with %q", got)
 		}
-		d.is("once the data has come", "!"+over+" && wish.isConnected && wish.value === 'A shorter o' && document.activeElement === wish")
-		if got := d.tick(10 * time.Minute); got != "" {
-			t.Errorf("once the requests have come the page asks for %q", got)
+		d.is("once the data has come", "!"+over+" && way.isConnected && document.activeElement === way")
+		for minute := range 10 {
+			if got := d.tick(time.Minute); got != "" {
+				t.Errorf("in minute %d after the requests have come the page asks for %q", minute+1, got)
+			}
 		}
 	})
 }
@@ -263,6 +267,7 @@ func TestARefusedPageLeavesTheScreenAndTheBrowser(t *testing.T) {
 				t.Parallel()
 				w := before(filled(t))
 				w.source.rights = rights
+				w.makes()
 				d := w.desk(path)
 				d.unmakes()
 				d.open(path)
@@ -374,14 +379,16 @@ func TestTheOverlayAsksForNoMoreThanTheSkeleton(t *testing.T) {
 			}
 		}
 		each(10*time.Second, "")
-		each(2*time.Minute, "")
+		for range 12 {
+			each(10*time.Second, "")
+		}
 		w.round()
 		w.restart()
 		each(10*time.Second, readSoFar(500))
 		w.makes()
 		w.restart()
 		each(10*time.Second, "!document.querySelector('[data-reading]')")
-		if !slices.Equal(asked[0], asked[1]) || asked[0][4] != "changes page" {
+		if !slices.Equal(asked[0], asked[1]) || asked[0][len(asked[0])-1] != "changes page" {
 			t.Errorf("%s asks for %q under the overlay, and for %q without it", path, asked[0], asked[1])
 		}
 	}

@@ -74,31 +74,39 @@ func TestServeAsksEachAgentWhenItStartsAndThenAtItsInterval(t *testing.T) {
 
 func TestACheckTakesNoPlaceFromAStory(t *testing.T) {
 	t.Parallel()
-	w := newWorld(t, "machines.toml", "max_stories = 4", "max_stories = 1", "agents.toml", "[agents.coder]", "[agents.coder]\nat_once = 1\ncheck = \"1s\"")
+	w := newWorld(t, "machines.toml", "max_stories = 4", "max_stories = 1",
+		"agents.toml", "limit = \"60s\"", mayBeHeld+"\nat_once = 1\ncheck = \"1s\"",
+		"agents.toml", "[agents.writer]", "[agents.writer]\ncheck = \"1s\"")
 	hold := filepath.Join(w.stage, "hold", "coder-model")
+	planning, coding := filepath.Join(w.stage, "pause-plan"), filepath.Join(w.stage, "pause-code")
+	w.write(planning, "")
+	w.write(coding, "")
 	w.serve()
 	w.until("the machine has passed its check", func() bool { return w.checks("coder-model") != 0 && len(w.status().Unpassed) == 0 })
-	w.write(hold, "")
-	held := w.checks("coder-model") + 1
-	w.until("a later check is held open", func() bool { return w.checks("coder-model") == held })
-	one := w.story("Part one", part("one", "2", "2"))
-	w.at("done", one)
-	if n := w.checks("coder-model"); n != held {
-		t.Fatalf("the agent was asked %d times and not %d, so the check did not run beside the story", n, held)
+	var id string
+	beside := func(what, session string, starts func()) {
+		t.Helper()
+		w.write(hold, "")
+		w.checkedAgain("coder-model", 1)
+		last := w.agent("coder").Checked
+		starts()
+		w.until(what, func() bool { return strings.Contains(w.read("notes"), "begin "+id+" "+session+" ") })
+		if !w.agent("coder").Checked.Equal(last) {
+			t.Fatalf("it came to this only after the open check had ended: %s", what)
+		}
+		w.must(os.Remove(hold))
+		w.until("the open check has ended", func() bool { return !w.agent("coder").Checked.Equal(last) })
 	}
-	w.must(os.Remove(hold))
-	two := w.story("Part two", part("two", "2", "2")+"\npause 5")
-	w.until("the agent works on the other story", func() bool { return strings.Contains(w.read("notes"), "begin "+two+" claude") })
-	time.Sleep(time.Second)
+	beside("the story gets the one place", "agy", func() { id = w.story("Part one", part("one", "2", "2")) })
+	beside("the agent works on the story", "claude", func() { w.must(os.Remove(planning)) })
 	before := w.checks("coder-model")
-	time.Sleep(2 * time.Second)
-	if strings.Contains(w.read("notes"), "end "+two+" claude") {
-		t.Fatal("the session ended too early to tell")
-	}
+	w.checkedAgain("writer-model", 3)
 	if n := w.checks("coder-model"); n != before {
 		t.Errorf("the agent was asked %d times while all the sessions that it may have were open", n-before)
 	}
-	w.at("done", two)
+	w.must(os.Remove(coding))
+	w.at("done", id)
+	w.checkedAgain("coder-model", 1)
 	w.stop()
 }
 

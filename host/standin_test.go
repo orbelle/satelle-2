@@ -340,3 +340,74 @@ func TestWorkOfAnAgentWaitsForItsCommitBeforeAFallbackDoesIt(t *testing.T) {
 		w.goes("with the other machine full it", w.gate("sto_1", "usual"), "host 1", "")
 	})
 }
+
+func TestWhereTheSecondTryGoes(t *testing.T) {
+	t.Parallel()
+	itself := func(items int) offer { return offer{Items: items, Has: []string{agentOf("coder"), agentOf("spare")}} }
+	instead := offer{Items: 2, Has: []string{agentOf("spare")}, Lacks: map[string]string{agentOf("coder"): signedOut}}
+	unable := offer{Items: 2, Lacks: map[string]string{agentOf("coder"): signedOut, agentOf("spare"): signedOut}}
+	full, runsIt := itself(9), itself(9)
+	full.Full, runsIt.Does = "the load is past its limit", []Doing{{Event: 7}}
+	short, shortRunsIt := itself(9), runsIt
+	short.Load, shortRunsIt.Load = shortOf("it is so"), shortOf("it is so")
+	all := func(*cloud.Host) {}
+	leftAt := func(h *cloud.Host) { h.Serves = false }
+	const once = "the time of its first try ran out on "
+	for name, c := range map[string]struct {
+		attic, barn offer
+		overran     bool
+		rests       bool
+		attics      func(*cloud.Host)
+		want, why   string
+	}{
+		"not started, another has a place":               {itself(9), itself(1), false, false, all, "host 3", ""},
+		"not started, another has only the fallback":     {itself(9), instead, false, false, all, "host 3", ""},
+		"not started, the other is full":                 {itself(2), full, false, false, all, "host 2", ""},
+		"not started, the other cannot do it":            {itself(2), unable, false, false, all, "host 2", ""},
+		"ran out, another has more room":                 {itself(1), itself(9), true, false, all, "host 2", ""},
+		"ran out, the first is full":                     {full, itself(9), true, false, all, "", once},
+		"ran out, the first does not serve":              {itself(2), itself(2), true, false, leftAt, "host 3", ""},
+		"ran out, the first may never do it":             {unable, itself(2), true, false, all, "host 3", ""},
+		"ran out, the first takes nothing new":           {itself(2), itself(2), true, true, all, "host 3", ""},
+		"ran out, the first runs it and takes no other":  {runsIt, itself(2), true, true, all, "", once},
+		"ran out, the first is short of memory":          {short, itself(2), true, false, all, "host 3", ""},
+		"ran out, the first is short and still runs it":  {shortRunsIt, itself(2), true, false, all, "", once},
+		"ran out, the first was not heard since the end": {unable, itself(2), true, false, func(h *cloud.Host) { h.Seen = h.Seen.Add(-time.Hour) }, "", once},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newSmall(t)
+			w.reviewedByCoder("[machines.attic]\nalias = \"a\"\n")
+			w.able.found[agentOf("coder")] = finding{until: time.Now().Add(time.Hour), fault: "cannot: it crashed here"}
+			w.able.found[agentOf("spare")] = finding{until: time.Now().Add(time.Hour), fault: "cannot: it crashed here"}
+			w.withRevision("sto_1")
+			w.joinedBy(map[string]offer{"attic": c.attic, "barn": c.barn})
+			hosts := slices.Clone(w.role.known())
+			for i := range hosts {
+				hosts[i].Seen = time.Now()
+				if hosts[i].Machine == "attic" {
+					c.attics(&hosts[i])
+				}
+			}
+			w.role.know(hosts)
+			if c.rests {
+				w.sets("attic", "max_stories=0")
+			}
+			a := w.gate("sto_1", "usual")
+			a.Second = &engine.Spoiled{Event: 7, At: time.Now().Add(-time.Minute), Worker: "host 2", Machine: "attic", Overran: c.overran, Unstarted: !c.overran}
+			w.goes("the second try", a, c.want, c.why)
+		})
+	}
+	t.Run("not started, one machine only", func(t *testing.T) {
+		t.Parallel()
+		w := newSmall(t)
+		w.reviewedByCoder("")
+		w.story("sto_1", "child")
+		must(t, w.Book.Revise("sto_1", w.revision("sto_1"), ann))
+		w.joinedBy(map[string]offer{"attic": unable})
+		w.holdsAll(repositoryOf("child"), remoteOf("child"), agentOf("coder"), agentOf("spare"))
+		a := w.gate("sto_1", "usual")
+		a.Second = &engine.Spoiled{Worker: w.me(), Machine: "nut", Unstarted: true}
+		w.goes("the second try", a, w.me(), "")
+	})
+}

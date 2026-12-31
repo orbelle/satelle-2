@@ -315,6 +315,7 @@ func TestTheViewOfAMachineSaysItsLoadInOneLineAndWhichLimitHoldsItBack(t *testin
 		"just started":                {&cloud.Load{Number: 2, Most: 2, Dynamic: true, Why: "it has just started"}, "", "not measured yet; no limit holds it back: it has just started"},
 		"full":                        {&cloud.Load{Number: 4, Most: 4, Why: within, Measures: measures}, full, measured + "held back: " + full},
 		"full and below its most":     {&cloud.Load{Number: 2, Most: 4, By: "cpu use", Why: past, Measures: measures}, full, measured + "held back by cpu use: " + past + "; held back: " + full},
+		"short of memory":             {&cloud.Load{Number: 2, Most: 4, By: "cpu use", Why: past, Measures: measures, Short: &cloud.Shortage{Why: "free memory is 7% and the least is 10%"}}, full, measured + "held back: short of memory: free memory is 7% and the least is 10%"},
 		"without a load that it says": {nil, "", "not reported"},
 	} {
 		offer, err := json.Marshal(map[string]any{"items": 4, "load": c.load, "full": c.full})

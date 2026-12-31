@@ -16,6 +16,7 @@ import (
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
 const noDatabase = "#!/bin/sh\necho no database here\n"
@@ -95,7 +96,7 @@ func TestEveryMachineChecksTheSameParts(t *testing.T) {
 			m.able.forget(remoteOf("child"))
 			must(t, m.learn(t.Context()))
 			c = m.checkNow()
-			if p := partOf(t, c, remoteOf("child")); c.State != cloud.CheckFailed || p.Passed || !strings.Contains(p.Why, "the remote origin takes no push") {
+			if p := partOf(t, c, remoteOf("child")); c.State != cloud.CheckPassed || p.Passed || !p.Narrow || !strings.Contains(p.Why, "the remote origin takes no push") {
 				t.Errorf("where git takes no push its check is %+v", c)
 			}
 		})
@@ -122,6 +123,23 @@ func TestTheScriptOfTheFactoryDecidesItsPart(t *testing.T) {
 			must(t, w.learn(t.Context()))
 			now := w.checkNow()
 			p := partOf(t, now, "script fit")
+			named := newSmall(t)
+			named.namesChecks("[checks.\"a database\"]\nscript = \"fit\"\nsteps = { small = [\"first\"] }\n", c.more, map[string]string{"scripts/fit": strings.Replace(c.script, "#!/bin/sh\n", "#!/bin/sh\necho it was looked for\n", 1)})
+			must(t, named.learn(t.Context()))
+			of := named.checkNow()
+			n := partOf(t, of, "a database")
+			if n.Passed != c.passed || of.State != cloud.CheckPassed || !strings.HasPrefix(n.Why, "it was looked for") && !strings.HasPrefix(n.Why, "fit took longer than 1s. it was looked for") {
+				t.Errorf("as a named check its part is %+v, and the check %s", n, of.State)
+			}
+			if c.passed && n.Why != "it was looked for\nno database here" {
+				t.Errorf("a named check that passed says %q", n.Why)
+			}
+			one, other := w.able.found["script fit"], named.able.found["check a database"]
+			if lasts := func(f finding) [2]time.Duration {
+				return [2]time.Duration{f.until.Sub(f.at).Round(time.Minute), f.until.Sub(f.again).Round(time.Second)}
+			}; lasts(one) != lasts(other) {
+				t.Errorf("the script of the factory is run again after %v, and as a named check after %v", lasts(one), lasts(other))
+			}
 			if p.Passed != c.passed || (now.State == cloud.CheckPassed) != c.passed || c.passed && p.Why != "" {
 				t.Errorf("its part is %+v, and the check %s", p, now.State)
 			}
@@ -131,6 +149,166 @@ func TestTheScriptOfTheFactoryDecidesItsPart(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func (w *trial) namesChecks(checks, more string, files map[string]string) {
+	w.t.Helper()
+	w.edit(configFile, "[machine]\n", checks+"[machine]\n"+more)
+	w.put(files)
+}
+
+func TestANamedCheckThatCannotWorkIsRefused(t *testing.T) {
+	t.Parallel()
+	const table, runs = "[checks.\"a database\"]\n", "[checks.\"a database\"]\nscript = \"small\"\n"
+	const at = "satelle.toml: checks.\"a database\""
+	for name, c := range map[string]struct {
+		checks, want string
+		applied      bool
+	}{
+		"no script":                      {table + "gates = [\"seen\"]\n", at + ".script is missing", false},
+		"a script that is not there":     {table + "script = \"gone\"\n", at + ` names script "gone", and scripts/ does not hold it`, true},
+		"a script that cannot run":       {table + "script = \"plain\"\n", at + ` names script "plain", which is not executable`, true},
+		"an unknown workflow":            {runs + "steps = { big = [\"first\"] }\n", at + ` names workflow "big", and workflows/ does not hold it`, false},
+		"an unknown step":                {runs + "steps = { small = [\"frist\"] }\n", at + ` names step "frist", and workflow small does not hold it`, true},
+		"an unknown gate":                {runs + "gates = [\"sene\"]\n", at + ` names gate "sene", and the factory does not hold it`, true},
+		"an unknown repository":          {runs + "gates = [\"seen\"]\nrepositories = [\"shop\"]\n", at + ` names repository "shop", and satelle.toml does not hold it`, true},
+		"no workflow in steps":           {runs + "steps = {}\n", at + ".steps is empty", false},
+		"no step of a workflow":          {runs + "steps = { small = [] }\n", at + ".steps.small is empty", false},
+		"no gate in gates":               {runs + "gates = []\n", at + ".gates is empty", false},
+		"an empty name":                  {runs + "gates = [\"\"]\n", at + ".gates holds an empty name", false},
+		"no repository in repositories":  {runs + "gates = [\"seen\"]\nrepositories = []\n", at + ".repositories is empty", false},
+		"repositories of no work":        {runs + "repositories = [\"child\"]\n", at + ".repositories limits the steps and gates that need the check, and it names none", false},
+		"a name like that of an agent":   {"[checks.\"agent coder\"]\nscript = \"small\"\n", `satelle.toml: checks."agent coder" has a name that begins with "agent "`, false},
+		"a blank name":                   {"[checks.\" \"]\nscript = \"small\"\n", `satelle.toml: checks." " has a name that is blank`, false},
+		"a time without a script for it": {"", "satelle.toml: machine.check_time is 1m", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newSmall(t)
+			w.edit(configFile, "[machine]\n", c.checks+"[machine]\ncheck_time = \"1m\"\n")
+			write(t, filepath.Join(w.Root, folder, "workflows", "rules.toml"), "[gates.seen]\ncommand = \"small\"\n"+onlyRule)
+			write(t, filepath.Join(w.Root, folder, "scripts", "plain"), "#!/bin/sh\n")
+			_, err := Check(w.Root)
+			holds(t, err, c.want)
+			if !c.applied {
+				return
+			}
+			git(t, w.Root, "add", "--all")
+			git(t, w.Root, "commit", "--quiet", "-m", "Name a check")
+			_, err = w.Apply(t.Context(), Caller{Actor: ann}, Exception{})
+			holds(t, err, c.want)
+		})
+	}
+	w := newSmall(t)
+	w.namesChecks(runs+"[checks.\"a scanner of ours\"]\nscript = \"small\"\nsteps = { small = [\"first\"] }\nrepositories = [\"child\"]\n", "check_time = \"1m\"\n", nil)
+}
+
+const fourSteps = "name = \"small\"\nstart = \"first\"\n[steps.first]\ncommand = \"small\"\npass = \"pushes\"\n" +
+	"[steps.pushes]\ncommand = \"small\"\nbefore_push = [\"clean\"]\npass = \"writes\"\nfail = \"first\"\n" +
+	"[steps.writes]\nagent = \"coder\"\nskill = \"do\"\nwrites = [\"**\"]\ncommands = [\"small\"]\npass = \"last\"\n[steps.last]\nend = true\n"
+
+func TestANamedCheckKeepsAwayOnlyTheWorkThatItNames(t *testing.T) {
+	t.Parallel()
+	const need = "check a database"
+	for named, kept := range map[string][]string{
+		"steps = { small = [\"first\"] }\n":                      {"a step"},
+		"gates = [\"seen\"]\n":                                   {"a gate"},
+		"gates = [\"clean\"]\n":                                  {"a step with a gate before its push"},
+		"steps = { small = [\"writes\"] }\n":                     {"a step of an agent with commands"},
+		"steps = { small = [\"writes\"] }\ngates = [\"seen\"]\n": {"a gate", "a step of an agent with commands"},
+	} {
+		for _, limit := range []string{"", "repositories = [\"child\"]\n"} {
+			for name, joined := range map[string]bool{"a machine that is alone": false, "a prime that has joined": true} {
+				t.Run(name+", "+named+limit, func(t *testing.T) {
+					t.Parallel()
+					w := newSmall(t)
+					w.namesChecks("[checks.\"a database\"]\nscript = \"has-database\"\n"+named+limit, "", map[string]string{
+						"scripts/has-database": noDatabase + "exit 1\n", "workflows/small.toml": fourSteps, "skills/do.md": "Do it.\n", agentsFile: coder,
+						"workflows/rules.toml": cleanly + "[gates.seen]\ncommand = \"small\"\n", "scripts/clean": "#!/bin/sh\n"})
+					must(t, w.Book.Create("sto_1", engine.Created{Title: "one", Repository: "child"}, ann))
+					must(t, w.Book.Create("sto_2", engine.Created{Title: "two", Repository: "factory"}, ann))
+					applied, err := w.Book.Applied()
+					must(t, err)
+					works := func(id string) map[string]engine.Action {
+						at := engine.Action{Item: id, Workflow: "small", Version: applied.Current, Step: "first", Kind: engine.KindCommand}
+						gate, pushes, writes := at, at, at
+						gate.Gate, pushes.Step = "seen", "pushes"
+						writes.Step, writes.Kind, writes.Agent, writes.Writes, writes.Commands = "writes", engine.KindAgent, "coder", []string{"**"}, []string{"small"}
+						return map[string]engine.Action{"a step": at, "a gate": gate, "a step with a gate before its push": pushes, "a step of an agent with commands": writes}
+					}
+					other := func(has []string, lacks map[string]string) {
+						if !joined {
+							return
+						}
+						text, err := offerText(offer{Items: 1, Lacks: lacks, Has: append(has, repositoryOf("child"), remoteOf("child"), repositoryOf("factory"), remoteOf("factory"), agentOf("coder"))})
+						must(t, err)
+						w.role.know([]cloud.Host{{ID: 1, This: true, Prime: true, Serves: true}, {ID: 2, Machine: "attic", Serves: true, Offer: text}})
+					}
+					all := func(when, to string, because ...string) {
+						t.Helper()
+						for id, limited := range map[string]bool{"sto_1": true, "sto_2": limit == ""} {
+							for what, a := range works(id) {
+								if !limited || !slices.Contains(kept, what) {
+									w.goes(when+": "+what+" of "+id, a, w.me(), "")
+									continue
+								}
+								for _, why := range because {
+									w.goes(when+": "+what+" of "+id, a, to, why)
+								}
+							}
+						}
+					}
+					other(nil, nil)
+					must(t, w.learn(t.Context()))
+					w.able.forget(need)
+					all("before its first result", "", "it has not said that it has "+need)
+					other(nil, map[string]string{need: "it is gone there"})
+					must(t, w.learn(t.Context()))
+					if c := w.checkNow(); c.State != cloud.CheckPassed || partOf(t, c, "a database").Passed {
+						t.Errorf("its check is %+v", c)
+					}
+					because := []string{nobody, "it has not got " + need + ": no database here"}
+					if joined {
+						because = append(because, "it has not got "+need+": it is gone there")
+					}
+					all("after it failed", "", because...)
+					if joined {
+						other([]string{need}, nil)
+						all("with the check passed on the other machine", "host 2", "")
+					}
+					w.put(map[string]string{"scripts/has-database": noDatabase})
+					must(t, w.learn(t.Context()))
+					other(nil, map[string]string{need: "it is gone there"})
+					all("after it passed", w.me(), "")
+				})
+			}
+		}
+	}
+}
+
+func TestACheckThatNamesNoWorkOnlyShowsWhatItFound(t *testing.T) {
+	t.Parallel()
+	w := newSmall(t)
+	w.namesChecks("[checks.\"a database\"]\nscript = \"fit\"\n[checks.\"a scanner\"]\nscript = \"fit\"\ngates = [\"asked\"]\n", "", map[string]string{
+		"scripts/fit": noDatabase + "exit 1\n", "workflows/rules.toml": "[gates.asked]\ncommand = \"small\"\n" + onlyRule})
+	must(t, w.Book.Create("sto_1", engine.Created{Title: "one", Repository: "child"}, ann))
+	must(t, w.learn(t.Context()))
+	c := w.checkNow()
+	if p := partOf(t, c, "a database"); c.State != cloud.CheckPassed || p.Passed || p.Why != "no database here" {
+		t.Errorf("its check is %+v", c)
+	}
+	for what, a := range workOf("sto_1", "small") {
+		if a.Gate != "asked" {
+			w.goes(what, a, w.me(), "")
+		}
+	}
+	if lacks := w.lacking(); len(lacks) != 1 || lacks[0].What != "check a scanner" {
+		t.Errorf("as missing these are listed: %+v", lacks)
+	}
+	must(t, w.noteTroubles(t.Context(), []cloud.Host{{ID: 1, Machine: "nut", This: true}}))
+	if open := w.openTroubles(); len(open) != 1 || !strings.HasPrefix(open[0].Title, "check a scanner") {
+		t.Errorf("these are raised: %+v", open)
 	}
 }
 
@@ -366,6 +544,123 @@ func TestAToolOfARepositoryOrAWorkflowKeepsAwayOnlyTheirWork(t *testing.T) {
 	}
 }
 
+func aloneAndJoined() map[string][]cloud.Host {
+	return map[string][]cloud.Host{
+		"a machine that is alone": nil,
+		"a prime that has joined": {{ID: 1, This: true, Prime: true, Serves: true}, {ID: 2, Machine: "attic"}},
+	}
+}
+
+func (w *trial) raisesInEach() {
+	w.t.Helper()
+	for id, repository := range map[string]string{"sto_child": "child", "sto_factory": "factory", "sto_none": ""} {
+		must(w.t, w.Book.Create(id, engine.Created{Title: id, Repository: repository}, ann))
+	}
+}
+
+func (w *trial) goesNowhere(when, id, because string) {
+	w.t.Helper()
+	for what, a := range workOf(id, "small") {
+		w.goes(when+": "+what+" of "+id, a, "", because)
+		if _, why, _ := w.assign(w.t.Context(), a); !strings.HasPrefix(why, nobody) {
+			w.t.Errorf("%s: %s of %s waits because %q", when, what, id, why)
+		}
+	}
+}
+
+func (w *trial) goesHere(when string, ids ...string) {
+	w.t.Helper()
+	for _, id := range ids {
+		for what, a := range workOf(id, "small") {
+			w.goes(when+": "+what+" of "+id, a, w.me(), "")
+		}
+	}
+}
+
+func TestARepositoryThatAMachineCannotUseKeepsAwayOnlyItsOwnWork(t *testing.T) {
+	t.Parallel()
+	address := func(w *trial, to string) { git(w.t, w.child, "remote", "set-url", "origin", to) }
+	for state, c := range map[string]struct {
+		breaks, mends func(w *trial, bare string)
+		part, why     string
+	}{
+		"it is not there": {func(w *trial, _ string) { must(w.t, os.Rename(w.child, w.child+".away")) },
+			func(w *trial, _ string) { must(w.t, os.Rename(w.child+".away", w.child)) }, repositoryOf("child"), "child"},
+		"its remote cannot be read": {func(w *trial, bare string) { address(w, bare+".gone") }, address, remoteOf("child"), "branch main of the remote origin cannot be read"},
+		"its remote takes no push":  {(*trial).onlyReads, address, remoteOf("child"), "the remote origin takes no push"},
+	} {
+		for name, known := range aloneAndJoined() {
+			t.Run(state+", "+name, func(t *testing.T) {
+				t.Parallel()
+				w := newSmall(t)
+				w.apply()
+				w.role.know(known)
+				w.raisesInEach()
+				bare := w.remote("")
+				c.breaks(w, bare)
+				must(t, w.learn(t.Context()))
+				now := w.checkNow()
+				if p := partOf(t, now, c.part); now.State != cloud.CheckPassed || p.Passed || !strings.Contains(p.Why, c.why) {
+					t.Errorf("its check is %+v", now)
+				}
+				w.goesNowhere("while it fails", "sto_child", "it has not got "+c.part+": ")
+				w.goesHere("while it fails", "sto_factory", "sto_none")
+				c.mends(w, bare)
+				w.able.ages(repositoryOf("child"))
+				w.able.ages(remoteOf("child"))
+				must(t, w.learn(t.Context()))
+				w.goesHere("once it works", "sto_child", "sto_factory", "sto_none")
+			})
+		}
+	}
+}
+
+func TestTheRepositoryOfTheFactoryIsNeededForAllWork(t *testing.T) {
+	t.Parallel()
+	for name, known := range aloneAndJoined() {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newSmall(t)
+			w.apply()
+			w.role.know(known)
+			w.raisesInEach()
+			w.factoryOnlyReads()
+			must(t, os.Rename(w.child, w.child+".away"))
+			must(t, w.learn(t.Context()))
+			now := w.checkNow()
+			if lacks := now.Lacks(); now.State != cloud.CheckFailed || len(lacks) != 1 || lacks[0].Name != remoteOf("factory") {
+				t.Errorf("its check is %+v", now)
+			}
+			for _, id := range []string{"sto_child", "sto_factory", "sto_none"} {
+				w.goesNowhere("while it fails", id, "its machine check has not passed: "+remoteOf("factory")+": the remote origin takes no push")
+			}
+		})
+	}
+}
+
+func TestARepositoryThatIsAddedGetsNoWorkBeforeItWasLookedAt(t *testing.T) {
+	t.Parallel()
+	for name, known := range aloneAndJoined() {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newSmall(t)
+			w.apply()
+			w.role.know(known)
+			must(t, w.learn(t.Context()))
+			w.edit(configFile, "[machine]\n", "[repositories.moon]\npath = \"../moon\"\nbranch = \"main\"\n[machine]\n")
+			w.put(nil)
+			must(t, w.Book.Create("sto_moon", engine.Created{Title: "moon", Repository: "moon"}, ann))
+			must(t, w.Book.Create("sto_child", engine.Created{Title: "child", Repository: "child"}, ann))
+			for what, a := range workOf("sto_moon", "small") {
+				w.goes("before the look "+what, a, "", "its machine check waits for what is checked again")
+			}
+			must(t, w.learn(t.Context()))
+			w.goesNowhere("after the look", "sto_moon", "it has not got repository moon: ")
+			w.goesHere("after the look", "sto_child")
+		})
+	}
+}
+
 const someAgent = "[can_run.roles]\norchestrator = []\ntester = [\"small\"]\nchecker = [{ gate = \"seen\" }]\nwriter = [\"written\"]\n[gates.seen]\ncommand = \"small\"\n" + onlyRule
 
 func someAgentWork(model string) map[string]string {
@@ -449,7 +744,7 @@ func TestAMachineWithoutWorkOfAnAgentStillNeedsEveryOtherPart(t *testing.T) {
 		part, why string
 	}{
 		"a tool":     {func(_ *testing.T, w *trial) { w.put(map[string]string{toolsFile: listOf("quill", "1.2")}) }, "tool quill 1.2", "quill is not on the PATH"},
-		"a push":     {func(_ *testing.T, w *trial) { w.onlyReads(w.remote("")) }, remoteOf("child"), "the remote origin takes no push"},
+		"a push":     {func(_ *testing.T, w *trial) { w.factoryOnlyReads() }, remoteOf("factory"), "the remote origin takes no push"},
 		"the script": {func(_ *testing.T, w *trial) { w.checksWith(noDatabase+"exit 1\n", "") }, "script fit", "no database here"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -601,6 +896,37 @@ func TestWorkWaitsUntilAPartPastItsTimeIsCheckedAgain(t *testing.T) {
 			t.Errorf("it gives back %+v", p)
 		}
 	})
+	t.Run("a machine that was given work before a check that the work needs has ended", func(t *testing.T) {
+		t.Parallel()
+		ran, stage := false, t.TempDir()
+		write(t, filepath.Join(stage, "held"), "")
+		write(t, filepath.Join(stage, "bad"), "")
+		w := newSmall(t)
+		w.runners = map[engine.Kind]engine.Runner{engine.KindCommand: w.runner(func(context.Context, engine.Action) (engine.Report, error) {
+			ran = true
+			return engine.Report{Verdict: engine.Passed}, nil
+		})}
+		w.namesChecks("[checks.\"a database\"]\nscript = \"fit\"\nsteps = { small = [\"first\"] }\n", "", map[string]string{"scripts/fit": strings.Replace(script, "STAGE", stage, 1)})
+		must(t, w.Book.Create("sto_1", engine.Created{Title: "one", Repository: "child"}, ann))
+		looked := make(chan error, 1)
+		go func() { looked <- w.learn(t.Context()) }()
+		testutil.Until(t, 20*time.Millisecond, "all but the named check has passed", func() bool { return w.checkNow().State == cloud.CheckPassed }, func() string { return "" })
+		a := engine.Action{Item: "sto_1", Workflow: "small", Step: "first", Kind: engine.KindCommand, Command: "small"}
+		held, cancel := context.WithTimeout(t.Context(), every)
+		defer cancel()
+		if why := w.lostSince(held, a); why != "" || held.Err() == nil {
+			t.Errorf("the work does not wait for the check: %q", why)
+		}
+		w.Factory.carry(t.Context(), cloud.Lease{ID: 7}, a)
+		must(t, os.Remove(filepath.Join(stage, "held")))
+		must(t, <-looked)
+		w.share.all.Wait()
+		var p parcel
+		must(t, json.Unmarshal([]byte(w.share.tasks[7].result), &p))
+		if !p.Unfit || p.Lost != "it has not got check a database: no database here" || ran {
+			t.Errorf("it gives back %+v, and the script ran: %v", p, ran)
+		}
+	})
 	t.Run("a machine that was given work of an agent that fails there now", func(t *testing.T) {
 		t.Parallel()
 		runsAs(t, "broken-since", fails("API Error: 500"))
@@ -613,6 +939,21 @@ func TestWorkWaitsUntilAPartPastItsTimeIsCheckedAgain(t *testing.T) {
 		var p parcel
 		must(t, json.Unmarshal([]byte(w.share.tasks[7].result), &p))
 		if !p.Unfit || !strings.HasPrefix(p.Lost, "it has not got agent coder: ") || !strings.Contains(p.Lost, "API Error: 500") {
+			t.Errorf("it gives back %+v", p)
+		}
+	})
+	t.Run("a machine that was given work of a repository that fails there now", func(t *testing.T) {
+		t.Parallel()
+		w := newSmall(t)
+		w.apply()
+		must(t, w.Book.Create("sto_1", engine.Created{Title: "one", Repository: "child"}, ann))
+		must(t, os.Rename(w.child, w.child+".away"))
+		must(t, w.learn(t.Context()))
+		w.Factory.carry(t.Context(), cloud.Lease{ID: 7}, engine.Action{Item: "sto_1", Step: "first", Kind: engine.KindCommand, Command: "small"})
+		w.share.all.Wait()
+		var p parcel
+		must(t, json.Unmarshal([]byte(w.share.tasks[7].result), &p))
+		if !p.Unfit || !strings.HasPrefix(p.Lost, "it has not got repository child: ") {
 			t.Errorf("it gives back %+v", p)
 		}
 	})
@@ -666,7 +1007,7 @@ func TestWorkEndsWhileTheCheckFailsAndComesAgainOnceItPasses(t *testing.T) {
 func TestAMachineIsCheckedWholeWhenAnotherAsks(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
-	fl := s.fleet(2, "", map[string]string{"../agents.toml": coder, "../tools.toml": listOf("quill", "1.2")}, nil)
+	fl := s.fleet(2, "[checks.\"a database\"]\nscript = \"fit\"\n", map[string]string{"../agents.toml": coder, "../tools.toml": listOf("quill", "1.2")}, map[string]string{"fit": "echo a database\n"})
 	a, b := fl.hosts[0], fl.hosts[1]
 	a.gets("quill", "1.2")
 	b.gets("quill", "1.2")
@@ -679,6 +1020,9 @@ func TestAMachineIsCheckedWholeWhenAnotherAsks(t *testing.T) {
 		must(t, err)
 		if !strings.Contains(called, "("+name+")") || c.State != cloud.CheckPassed || len(c.Parts) < 4 {
 			t.Errorf("%s has the check %+v", called, c)
+		}
+		if p := partOf(t, &c, "a database"); !p.Passed || p.Why != "a database" {
+			t.Errorf("%s says of the named check %+v", called, p)
 		}
 		for _, p := range c.Parts {
 			if p.At.Before(began) || !p.At.Equal(partOf(t, asked.checkNow(), p.Name).At) {
@@ -741,20 +1085,20 @@ const (
 	slowModel = "slow-at-times"
 )
 
-func slowAtTimes(t *testing.T, free int) *trial {
+func slowAtTimes(t *testing.T, io int) *trial {
 	t.Helper()
 	proc(t)
 	w := newSmall(t)
 	w.put(map[string]string{"workflows/small.toml": works, "skills/do.md": "Do it.\n",
 		agentsFile: strings.Replace(coder, "\"coder\"", "\""+slowModel+"\"", 1) + "check = \"1h\"\n"})
 	must(t, w.Book.Create("sto_1", engine.Created{Title: "one", Repository: "child"}, ann))
-	w.hasFree(free)
+	w.pressedBy(io)
 	return w
 }
 
-func (w *trial) hasFree(percent int) {
+func (w *trial) pressedBy(io int) {
 	w.t.Helper()
-	write(w.t, filepath.Join(procDir, "meminfo"), fmt.Sprintf("MemTotal: 100 kB\nMemAvailable: %d kB\n", percent))
+	write(w.t, filepath.Join(procDir, "pressure", "io"), fmt.Sprintf("some avg10=%d avg60=0.00 avg300=0.00 total=1\n", io))
 	now := time.Now()
 	w.recall(now)
 	must(w.t, w.measure(w.t.Context(), now))
@@ -801,14 +1145,14 @@ func TestAnAgentThatDoesNotAnswerInTimeUnderLoadIsAskedOnceMoreBeforeItsPartFail
 	} {
 		for name, c := range map[string]struct {
 			answers bool
-			free    int
+			io      int
 		}{
-			"it answers then":                           {true, 6},
-			"it does not answer then":                   {false, 6},
-			"it does not answer then, without the load": {false, 50},
+			"it answers then":                           {true, 90},
+			"it does not answer then":                   {false, 90},
+			"it does not answer then, without the load": {false, 0},
 		} {
 			t.Run(asker+" asks, and "+name, func(t *testing.T) {
-				w := slowAtTimes(t, 6)
+				w := slowAtTimes(t, 90)
 				asked := func(when string, want bool) {
 					t.Helper()
 					before := w.keptOf("coder").Checked
@@ -845,7 +1189,7 @@ func TestAnAgentThatDoesNotAnswerInTimeUnderLoadIsAskedOnceMoreBeforeItsPartFail
 				if answersWell(t); !c.answers {
 					runsAs(t, slowModel, fails(again))
 				}
-				w.hasFree(c.free)
+				w.pressedBy(c.io)
 				asked("after a minute", true)
 				second := w.keptOf("coder").Checked
 				must(t, w.learn(t.Context()))
@@ -877,7 +1221,7 @@ func TestAnAgentThatDoesNotAnswerInTimeUnderLoadIsAskedOnceMoreBeforeItsPartFail
 		}
 	}
 	t.Run("a machine whose check had not passed", func(t *testing.T) {
-		w := slowAtTimes(t, 6)
+		w := slowAtTimes(t, 90)
 		runsAs(t, slowModel, fails(slowLogin))
 		must(t, os.MkdirAll(w.runtime(asksFolder), 0o700))
 		text, err := json.Marshal(ask{ID: "one", Host: w.role.this(), At: time.Now()})
@@ -904,7 +1248,7 @@ func TestAnAgentThatDoesNotAnswerInTimeUnderLoadIsAskedOnceMoreBeforeItsPartFail
 		w.goes("once it answered the work", step, w.me(), "")
 	})
 	t.Run("another program takes over before the second answer", func(t *testing.T) {
-		w := slowAtTimes(t, 6)
+		w := slowAtTimes(t, 90)
 		runsAs(t, slowModel, fails(slowLogin))
 		must(t, w.learn(t.Context()))
 		var kept, taken handover
@@ -939,7 +1283,7 @@ func TestAnAgentFailsAtOnceWhenItWasNotSlowOrTheMachineWasNotUnderLoad(t *testin
 		"it is slow once the load has gone down": {slowLogin, []int{6, 50}, true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			w := slowAtTimes(t, 50)
+			w := slowAtTimes(t, 0)
 			must(t, w.learn(t.Context()))
 			runsAs(t, slowModel, fails(c.says))
 			at := time.Now().Add(-time.Hour)

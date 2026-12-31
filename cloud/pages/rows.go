@@ -35,6 +35,7 @@ type table struct {
 	Name    string
 	Measure string
 	Bare    bool
+	Wide    bool
 	Over    []over
 	Tells   []column
 	Rows    []row

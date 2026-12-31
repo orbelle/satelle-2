@@ -67,8 +67,15 @@ disk is found, the folders are in memory and take from that of the machine: `sat
 Every machine that takes work needs all of this, but for the agents, which only some machines need. It is checked on each
 machine in the same way, whoever started it, before it gets its first step or gate and again while it works: see
 [Check a machine](RUN.md#check-a-machine). A machine that lacks a part of its check gets no step and no gate at all, also
-none that could do without it, until a later check passes. Only the agents and their programs are different: one that fails
-or is missing keeps away the steps and gates of that agent, where its `fallback` does not answer either, and nothing else.
+none that could do without it, until a later check passes. Three kinds of parts are different:
+
+- An agent that fails, or whose program is missing, keeps away the steps and gates of that agent, where its `fallback` does
+  not answer either, and nothing else.
+- A repository other than that of the factory that is not there, or whose git remote cannot be read or takes no push, keeps
+  away the steps and gates of its items, and nothing else. The repository of the factory, the one whose path is the root of
+  the factory, is needed for all work.
+- A check that the factory names in `checks` keeps away only the steps and gates that it names.
+
 A tool that is only for some work is no part of the check: see [What a machine can do without](#what-a-machine-can-do-without).
 
 The agents are a part of the check on a machine without roles, and on one with a role that has a step or gate which calls an
@@ -80,8 +87,9 @@ what counts as such work. All other parts are the same for it.
 |---|---|
 | Each program of [tools.toml](SUBSTRATE.md#toolstoml) without `secrets`, `repositories` and `workflows` | In the version that is named there, on every machine, also when it is the program of an agent. When such a program is missing, only the work of its agents is kept away. |
 | Each agent of [agents.toml](SUBSTRATE.md#agentstoml), where a role of the machine has work of any agent, or the machine has no roles | Its program is installed and signed in, by a person or with the variables of `agents.NAME.sign_in`, reaches the addresses that it calls, and answers a short question. An agent at its usage limit passes. One that fails for any reason keeps only its own work away: where its `agents.NAME.fallback` answers, the fallback does that work, and where it does not, the machine gets none of it. One that cannot run a command of a step passes too, and only steps with `commands` are kept from it there: see [Check a machine](RUN.md#check-a-machine). |
-| Each repository of the factory | It is there, and its git remote takes a push. That is tried with `git push --dry-run`, which changes nothing. A token that only reads is not enough. A repository without a git remote has no push to try, but on a machine that `satelle worker --start` started it fails. |
+| Each repository of the factory | It is there, and its git remote takes a push. That is tried with `git push --dry-run`, which changes nothing. A token that only reads is not enough. A repository without a git remote has no push to try, but on a machine that `satelle worker --start` started it fails. The repository of the factory is needed for all work. Any other one that fails keeps away only the steps and gates of its items. |
 | The script of `machine.check` | It exits with 0, where the factory names one. It is the place for what no file of the factory names, such as docker, a browser or a database: see [A check of the factory's own](SUBSTRATE.md#a-check-of-the-factorys-own). |
+| Each check of `checks` in `satelle.toml` | Its script exits with 0. Where it does not, only the steps and gates that the check names are kept away, and nothing when it names none: see [Checks that only some work needs](SUBSTRATE.md#checks-that-only-some-work-needs). |
 
 ### What a machine can do without
 
@@ -123,6 +131,22 @@ On a machine with Landlock an agent, and all that it starts, cannot gain rights 
 as its owner, cannot mount, and cannot look into a process that it did not start itself, such as with a debugger. A script
 of a step or gate still can.
 
+### A container with several factories
+
+A container that is given [several factories](RUN.md#several-factories-in-one-container) keeps them apart with the same means,
+and starts only where all of this is allowed. Otherwise it ends, and names the call that was refused:
+
+- **Landlock**: Linux 5.19 or later with Landlock switched on, and a profile that lets a program call `landlock_create_ruleset`,
+  `landlock_add_rule` and `landlock_restrict_self`.
+- **The calls `prctl(PR_SET_NO_NEW_PRIVS)` and `prctl(PR_SET_DUMPABLE)`.**
+- **A home folder that the user can write**, in which the folder `factories` is made.
+
+It needs no root and no added rights. Do not start it as root or as a privileged container: that is not looked at, and such
+a container has other ways to its disk and its processes.
+
+From Linux 6.2 on, a factory also cannot empty a file of another. Before that it can do so by the path of the file, but it cannot
+read it. No script in such a container, also none of a step or gate, can mount, or gain rights through `sudo`.
+
 ### What the factory itself names
 
 What one factory needs beyond this stays in that factory, and is not listed here:
@@ -134,9 +158,11 @@ What one factory needs beyond this stays in that factory, and is not listed here
   nothing gets no step and no gate that names this secret. That also holds when it gives nothing only as the command of a
   step or gate starts, and until the secret has been read there again. `satelle status` names the machine and the secret.
 - **What the scripts call and no file of the factory names**, such as docker, a browser, a database or an address. Where
-  every machine must have it, the script of `machine.check` looks for it. Where only some have it, the workflow that calls
-  it stands only in a role that these have. Where only some stories need it, a tag of `offers.tag` names it at the story,
+  every machine must have it, the script of `machine.check` looks for it. Where only some steps or
+  gates need it, a check of `checks` names them and looks for it on each machine. A workflow that only some machines are to
+  do stands only in a role that these have. Where only some stories need it, a tag of `offers.tag` names it at the story,
   and a script of `offers.scripts` looks for it on each machine. See
+  [Checks that only some work needs](SUBSTRATE.md#checks-that-only-some-work-needs) and
   [Which machine a step goes to](SUBSTRATE.md#which-machine-a-step-goes-to).
 - **A load that can be read.** Satelle reads it in `/proc`, so on Linux alone. A measure that cannot be read does not
   count, so where none can, no limit holds the machine back. Give such a machine a number with `max_stories`, or it takes
@@ -157,12 +183,14 @@ up beforehand:
    [Without a git token](RUN.md#without-a-git-token).
 2. It clones each repository that has `repositories.NAME.url`, and installs the programs of `tools.toml`, in up to three
    attempts. What is still missing then fails the machine check, or keeps only the work of its agents away when it is the program of
-   agents, or only the work of its `repositories` and `workflows` when it names some,
-   and `satelle serve` goes on trying to install the programs.
+   agents, or only the work of its `repositories` and `workflows` when it names some. A repository other than that of the
+   factory that is still missing keeps only the work of its items away, and is cloned at the next start.
+   `satelle serve` goes on trying to install the programs.
    What Satelle installed there before is removed first. A program with `secrets` is not installed in this step.
 3. It goes on as `satelle serve`, so it needs no service. It records for the agent programs that they may trust the folders
    in which they work.
-4. It runs the machine check, and takes work only once that has passed. An agent that fails keeps only its own work away.
+4. It runs the machine check, and takes work only once that has passed. An agent that fails keeps only its own work
+   away, and so does a repository other than that of the factory.
 5. It installs a list of `tools.toml` that is applied later while it runs, without a restart. It stays joined, and what
    runs on it goes on. It takes new work once the machine check has passed, which a missing program
    of agents, or one with `repositories` or `workflows`, does not hinder.
@@ -271,9 +299,12 @@ Change one thing, and watch it for a day before the next.
    | It takes one story less after 1 minute | `balanced` | `server` |
    |---|---|---|
    | above this use of the processors | 85 % | no limit |
-   | below this free memory | 10 % | 10 % |
    | above this CPU pressure | 30 | 60 |
    | above this io pressure | 10 | 10 |
+
+   Below 10 % free memory, or above a memory pressure of 10, and 20 for `server`, it takes no new work at all until its
+   memory has been within these limits for 1 minute, see
+   [When a machine is short of memory](SUBSTRATE.md#when-a-machine-is-short-of-memory).
 
    It takes one more after 1 minute within them all, or at its next measurement when it is idle and full, see
    [How many items a machine takes](SUBSTRATE.md#how-many-items-a-machine-takes).
@@ -351,7 +382,7 @@ Change one thing, and watch it for a day before the next.
 |---|---|---|
 | Tests that fail only now and then | `satelle log ID`: did the check pass and fail for the same revision? `satelle log ID --json` names the revision of each run. | other checks ran at that time, and it passes when nothing runs beside it. Of 532 tested revisions in the factory above, 15 had both results. |
 | Checks that run out of time | `satelle log ID`: the reason says `the limit of 20m ran out`. Compare it with `gates.NAME.limit` or `steps.NAME.limit`, and with how long the check took before. | the same check is well within its limit when it runs alone. |
-| Memory moved to disk, and everything slow | `satelle status` on that machine: `free memory`, `memory pressure` and `io pressure` under `load`. For another machine, open its row on the page Status, at Load. | the pressure falls when fewer items run. Lower `max_stories` there. |
+| Memory moved to disk, and everything slow | `satelle status` on that machine: `free memory`, `memory pressure` and `io pressure` under `load`. For another machine, open its row on the page Status, at Load. | the machine says `short of memory`, takes no new work, and takes it again when what runs has ended. When that comes again and again, lower `max_stories` there. |
 | `address already in use` | `satelle log ID`: the reason of the check names the port. Then see what else ran on that machine. | it passes when it runs again. The test asks for a fixed port, or lost a race for one: see the next part. Of 99 test checks that did not pass in the factory above, 4 said this. |
 | Work that is ready does not start | `satelle status`: the row of each machine says how many items it takes, of how many, and why. | the reason is a limit of the load. With `machine.room_after` set, the page Active says "short of room". |
 | The load is held back by `cpu pressure`, although the processors are not all in use | `satelle status` on that machine: the reason under `load`. | the reason names no processor quota. When it does, the quota is used up and not the machine: see below. |

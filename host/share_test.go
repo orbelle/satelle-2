@@ -204,12 +204,13 @@ func TestAStepGoesOnlyWhereItsSecretAndItsRepositoryAreAndTheCommitComesBackByTh
 		m.able.forget(repositoryOf("moon"))
 		m.able.forget(remoteOf("moon"))
 	}
+	must(t, a.Book.Create("sto_2", engine.Created{Title: "two", Repository: "moon"}, ann))
+	a.waits("sto_2", nobody, "m1: it has not got repository moon: ", "m2: it has not got a git remote of repository moon: ")
 	getsMoon(a)
 	a.raise("sto_1")
-	const lacks = "m2: its machine check has not passed: repository moon: "
+	const lacks = "m2: it has not got secret ONE: "
 	a.waits("sto_1", "m1: it has not got secret ONE: ", lacks)
 	b.waits("sto_1", "m1: it has not got secret ONE: ", lacks)
-	must(t, a.Book.Create("sto_2", engine.Created{Title: "two", Repository: "moon"}, ann))
 	a.until("the story without the secret ends", func() bool { return a.ended("sto_2") })
 	for _, step := range a.did("sto_2", engine.OpStarted) {
 		if step.Worker != "host 1" {
@@ -222,7 +223,6 @@ func TestAStepGoesOnlyWhereItsSecretAndItsRepositoryAreAndTheCommitComesBackByTh
 
 	write(t, filepath.Join(filepath.Dir(b.Root), "one"), value+"\n")
 	b.able.forget(secretOf("ONE"))
-	getsMoon(b)
 	a.until("the other story ends", func() bool { return a.ended("sto_1") })
 	if first := a.did("sto_1", engine.OpStarted)[0]; first.Worker != "host 2" || first.Step != "first" {
 		t.Errorf("AC5: the first step of sto_1 was given to %q", first.Worker)
@@ -1365,9 +1365,9 @@ func TestAMachineWhoseCheckHasFailedIsGivenNoStepAndNoGate(t *testing.T) {
 	w := newSmall(t)
 	w.apply()
 	must(t, w.Book.Create("sto_1", engine.Created{Title: "one", Repository: "child"}, ann))
-	w.able.parts = []string{remoteOf("child")}
-	w.able.found[remoteOf("child")] = finding{fault: "the remote origin takes no push"}
-	failed := &cloud.Check{State: cloud.CheckFailed, Parts: []cloud.Part{{Name: remoteOf("child"), Why: "the remote origin takes no push"}}}
+	w.able.parts = []string{remoteOf("factory")}
+	w.able.found[remoteOf("factory")] = finding{fault: "the remote origin takes no push"}
+	failed := &cloud.Check{State: cloud.CheckFailed, Parts: []cloud.Part{{Name: remoteOf("factory"), Why: "the remote origin takes no push"}}}
 	text, err := offerText(offer{Items: 9, Has: []string{repositoryOf("child"), remoteOf("child"), agentOf("writer")}, Check: failed})
 	must(t, err)
 	w.role.know([]cloud.Host{{ID: 1, This: true, Prime: true, Serves: true}, {ID: 2, Serves: true, Offer: text}})
@@ -1382,7 +1382,7 @@ func TestAMachineWhoseCheckHasFailedIsGivenNoStepAndNoGate(t *testing.T) {
 		"a look for an answer":  {Kind: engine.KindCheck, Command: "small", Gate: "seen"},
 	} {
 		a.Item, a.Step = "sto_1", "first"
-		if who, why, _ := w.assign(t.Context(), a); who != "" || !strings.HasPrefix(why, nobody) || strings.Count(why, "its machine check has not passed: "+remoteOf("child")+": the remote origin takes no push") != 2 {
+		if who, why, _ := w.assign(t.Context(), a); who != "" || !strings.HasPrefix(why, nobody) || strings.Count(why, "its machine check has not passed: "+remoteOf("factory")+": the remote origin takes no push") != 2 {
 			t.Errorf("%s is given to %q: %s", name, who, why)
 		}
 	}
@@ -1583,7 +1583,9 @@ func TestWorkFromAnotherPrimeWaitsForAPlaceOfTheMachine(t *testing.T) {
 	b.serve()
 	const taken = "the places of this machine are taken: it has 2, this factory holds 0 and others hold 2"
 	offers := func() offer { o, _ := offered(a.role.known()[1]); return o }
-	a.until("the offer says that the machine is full", func() bool { return a.role.known()[1].Serves && offers().Full == taken })
+	a.until("the offer says that the machine is full", func() bool {
+		return a.role.known()[1].Serves && strings.HasPrefix(offers().Full, taken+"; another factory holds the place")
+	})
 	a.raise("sto_1")
 	a.until("the prime has its own work", func() bool { return exists(filepath.Join(fl.stage, "sto_1")) })
 	a.raise("sto_2")
@@ -1630,6 +1632,49 @@ func TestWorkFromAnotherPrimeWaitsForAPlaceOfTheMachine(t *testing.T) {
 	if n := a.trial.counts("sto_2"); n[engine.OpLapsed] != 0 {
 		t.Errorf("the record of the item that waited is %v", n)
 	}
+}
+
+func TestAnItemThatGaveItsPlaceToAnotherFactoryGoesOnWhereItWas(t *testing.T) {
+	write(t, filepath.Join(ownFolder(t), ownFile), "items = 1\n")
+	s := newSite(t, cloudtest.Migrated(t))
+	flow := "name = \"small\"\nstart = \"first\"\n[steps.first]\ncommand = \"hold\"\ngates = [\"seen\"]\npass = \"last\"\n[steps.last]\nend = true\n"
+	fl := s.fleet(2, "[parallel]\nlimit = 4\n", map[string]string{"small.toml": flow, "rules.toml": seen}, map[string]string{"hold": hold, "look": "test -e made-$SATELLE_ITEM\necho look >> $stage/looks-$SATELLE_ITEM\n"})
+	fl.ready()
+	a, b := fl.hosts[0], fl.hosts[1]
+	b.stop()
+	p := &places{}
+	must(t, p.joins([]string{b.Root, "other"}, time.Now()))
+	other := func(items ...string) {
+		t.Helper()
+		must(t, p.says("other", func() atHand { return atHand{busy: items, own: 1, most: 1} }, time.Now()))
+	}
+	other()
+	b.lentBy(p)
+	b.serve()
+	a.until("the other machine serves", func() bool { return a.role.known()[1].Serves })
+	a.raise("sto_1")
+	a.until("the prime has its own work", func() bool { return exists(filepath.Join(fl.stage, "sto_1")) })
+	a.raise("sto_2")
+	a.until("the item runs on the other machine", func() bool { return exists(filepath.Join(fl.stage, "sto_2")) })
+	b.until("the other factory waits for a place", func() bool { return strings.Contains(p.may("other", "x", time.Now()), "others hold 1") })
+	write(t, filepath.Join(fl.stage, "open-sto_2"), "")
+	a.until("the place went to the other factory", func() bool { return p.may("other", "x", time.Now()) == "" && len(a.did("sto_2", engine.OpLeft)) == 1 })
+	if began, err := p.begins("other", "x", time.Now(), func() (bool, error) { return true, nil }); !began || err != nil {
+		t.Fatalf("the other factory gets no place: %v", err)
+	}
+	a.lists("sto_2", func(s Status) []Line { return s.Places }, "it has 1, this factory holds 0 and others hold 1")
+	it, err := a.item("sto_2")
+	must(t, err)
+	if left := a.did("sto_2", engine.OpLeft); left[0].Cause != engine.CauseTurn || it.Work == nil || it.Work.Verdict != engine.Passed || len(it.Open) != 0 || exists(filepath.Join(fl.stage, "looks-sto_2")) {
+		t.Errorf("the item that waits is %+v, after %+v", it, left)
+	}
+	other()
+	a.until("the item ends", func() bool { return a.ended("sto_2") })
+	fl.begins("sto_2", 1)
+	if looks := strings.Count(read(t, fl.stage, "looks-sto_2"), "look"); looks != 1 || a.trial.counts("sto_2")[engine.OpLapsed] != 0 {
+		t.Errorf("its gate ran %d times, and its record is %v", looks, a.trial.counts("sto_2"))
+	}
+	fl.open("sto_1")
 }
 
 func TestAnItemWaitsForAPlaceOnlyOnTheHostsThatCouldTakeIt(t *testing.T) {
@@ -2061,7 +2106,7 @@ func TestAMachineIsGivenWorkOnlyWithAllThatTheWorkNeeds(t *testing.T) {
 		if lacks != "" {
 			o.Lacks[lacks] = because
 		}
-		if lacks != "" && !strings.HasPrefix(lacks, cloud.OfSecret) && !strings.HasPrefix(lacks, cloud.OfAgent) {
+		if strings.HasPrefix(lacks, ofTool) {
 			o.Check = &cloud.Check{State: cloud.CheckFailed, Parts: []cloud.Part{{Name: lacks, Why: because}}}
 		}
 		for _, need := range needs {
@@ -2090,8 +2135,8 @@ func TestAMachineIsGivenWorkOnlyWithAllThatTheWorkNeeds(t *testing.T) {
 		{"it has not got ", needs[0], "it is not there", nil, agent},
 		{fails, needs[1], "it is not there", nil, command},
 		{"it has not got ", needs[2], "it is not there", nil, command},
-		{fails, needs[3], "it is not there", nil, command},
-		{fails, needs[4], "it is not there", nil, command},
+		{"it has not got ", needs[3], "it is not there", nil, command},
+		{"it has not got ", needs[4], "it is not there", nil, command},
 	} {
 		offers(c.lacks, c.because, c.more...)
 		if who, why, _ := w.assign(t.Context(), c.a); who != "" || !strings.Contains(why, "m2: "+c.says+c.lacks+": "+c.because) {

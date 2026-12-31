@@ -215,6 +215,18 @@ func TestStatusSaysUntilWhenTheWorkOfAMachineIsKept(t *testing.T) {
 	}
 }
 
+func TestStatusNamesWorkThatWaitsToBeBroughtOver(t *testing.T) {
+	t.Parallel()
+	s := busy()
+	s.Joined.Hosts = append(s.Joined.Hosts, cloud.Host{ID: 2, Machine: "mac"})
+	const commit = "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567"
+	s.Unbrought = []host.Unbrought{{Event: 7, Machine: 2, Item: "sto_1", Step: "code", Commit: commit, For: "the token\nmay not write", Until: time.Date(2026, 12, 30, 22, 56, 0, 0, time.Local)}}
+	said := printed(s)
+	if !regexp.MustCompile(`\nwork that waits to be brought over\n +sto_1 +code +mac +commit ` + commit + ` +waits until 2026-12-30 22:56:00 for: the token may not write\n`).MatchString(said) {
+		t.Errorf("status does not say where the work is, what it waits for and until when:\n%s", said)
+	}
+}
+
 func TestTheLogNamesMachines(t *testing.T) {
 	t.Parallel()
 	checked := func(sequence uint64, name string) ledger.Event {
@@ -409,6 +421,16 @@ func TestStatusShowsTheLoadAndWhy(t *testing.T) {
 	said("where it began", "load: takes 2 of 4 items at once: it began with the 2 places that it had when it stopped", "not measured yet")
 	s.Machine = &cloud.Load{Number: 3, Most: 4, Why: "cpu use is 93% and the most is 80%", Measures: []cloud.Measure{{Name: "cpu use", Value: 93}, {Name: "io pressure", Fault: "gone"}}}
 	said("measured", "load: takes 3 of 4 items at once: cpu use is 93% and the most is 80%", "cpu use 93%, io pressure cannot be read")
+
+	const short = "free memory is 7% and the least is 10%"
+	s.Machine = &cloud.Load{Number: 3, Most: 4, By: "cpu use", Why: "all is within the limits", Measures: []cloud.Measure{{Name: "free memory", Value: 6}}, Short: &cloud.Shortage{Why: short}}
+	s.Joined.Hosts[1].Offer = json.RawMessage(`{"load":{"number":1,"most":4,"why":"all is within the limits","by":"cpu use","measures":[{"name":"free memory","value":5}],"short":{"why":"` + short + `"}}}`)
+	text := printed(s)
+	for _, want := range []string{"\nload: takes no new work, short of memory: " + short + "\nfree memory 6%\n", "  takes no new work, short of memory: " + short + "; free memory 5%"} {
+		if !strings.Contains(text, want) || strings.Contains(text, "at once: ") || strings.Contains(text, "held back by cpu use") {
+			t.Errorf("status of machines short of memory does not say %q, or says how many they take:\n%s", want, text)
+		}
+	}
 }
 
 func TestStatusSaysMaxStoriesBesideTheNumberInForce(t *testing.T) {
@@ -416,20 +438,24 @@ func TestStatusSaysMaxStoriesBesideTheNumberInForce(t *testing.T) {
 	s := busy()
 	s.Joined.Hosts = []cloud.Host{{ID: 1, Machine: "nut", Prime: true, This: true}, {ID: 2, Machine: "box"}, {ID: 3, Machine: "attic"}}
 	s.Joined.Stories = map[int64]host.Stories{1: {Max: -1, Now: 3}, 2: {Max: -1, UpTo: 4, Now: 2}, 3: {Max: 4}}
+	s.Joined.HeavyGates = map[int64]int{1: 2, 2: 1}
 	text := printed(s)
-	for _, want := range []string{`\nmax_stories dynamic, 3 in force\n`, `\n  nut .*  max_stories dynamic, 3 in force`, `\n  box .*  max_stories dynamic up to 4, 2 in force`, `\n  attic .*  max_stories 4(  .*)?\n`} {
+	for _, want := range []string{`\nmax_stories dynamic, 3 in force\nheavy_gates 2\n`, `\n  nut .*  max_stories dynamic, 3 in force +heavy_gates 2`, `\n  box .*  max_stories dynamic up to 4, 2 in force +heavy_gates 1`, `\n  attic .*  max_stories 4(  .*)?\n`} {
 		if !regexp.MustCompile(want).MatchString(text) {
 			t.Errorf("status of the machines does not say %q:\n%s", want, text)
 		}
 	}
-	s.Joined, s.Stories = nil, &host.Stories{Max: 4, Now: 3}
+	if n := strings.Count(text, "heavy_gates"); n != 3 {
+		t.Errorf("status says heavy_gates %d times, and not only of the machines that have a number:\n%s", n, text)
+	}
+	s.Joined, s.Stories, s.HeavyGates = nil, &host.Stories{Max: 4, Now: 3}, 1
 	s.Machine = &cloud.Load{Number: 3, Most: 3, Why: "all is within the limits", Dynamic: true}
-	for _, want := range []string{"\nmax_stories 4, 3 in force\n", "\nload: takes 3 items at once, dynamic: all is within the limits\n"} {
+	for _, want := range []string{"\nmax_stories 4, 3 in force\nheavy_gates 1\n", "\nload: takes 3 items at once, dynamic: all is within the limits\n"} {
 		if text := printed(s); !strings.Contains(text, want) {
 			t.Errorf("status of a machine alone does not say %q:\n%s", want, text)
 		}
 	}
-	s.Items, s.Stories = 0, &host.Stories{}
+	s.Items, s.Stories, s.HeavyGates = 0, &host.Stories{}, 0
 	s.Machine.Measures = []cloud.Measure{{Name: "cpu use", Value: 20}}
 	rests := busy()
 	rests.Items = 0
@@ -439,6 +465,15 @@ func TestStatusSaysMaxStoriesBesideTheNumberInForce(t *testing.T) {
 	for want, text := range map[string]string{`\nmax_stories 0, takes nothing new\n(.*\n)?load: cpu use 20%\n`: printed(s), `\n  box .*  max_stories 0, takes nothing new +cpu use 3%`: printed(rests)} {
 		if !regexp.MustCompile(want).MatchString(text) || strings.Contains(text, "at once") {
 			t.Errorf("status of a machine that takes nothing new does not say %q, or says how many it takes:\n%s", want, text)
+		}
+	}
+	const short = "free memory is 7% and the least is 10%"
+	s.Machine.Short = &cloud.Shortage{Why: short}
+	rests.Joined.Hosts[1].Offer = json.RawMessage(`{"load":{"number":2,"most":4,"why":"all is within the limits","measures":[{"name":"cpu use","value":3}],"short":{"why":"` + short + `"}}}`)
+	const says = `takes no new work, short of memory: ` + short
+	for want, text := range map[string]string{`\nmax_stories 0, takes nothing new\n(.*\n)?load: ` + says + `\ncpu use 20%\n`: printed(s), `\n  box .*  max_stories 0, takes nothing new +` + says + `; cpu use 3%`: printed(rests)} {
+		if !regexp.MustCompile(want).MatchString(text) || strings.Contains(text, "at once") {
+			t.Errorf("status of a machine that takes nothing new and is short of memory does not say %q, or says how many it takes:\n%s", want, text)
 		}
 	}
 }

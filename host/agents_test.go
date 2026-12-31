@@ -25,7 +25,7 @@ import (
 
 func TestEachProgramIsStartedWithThesePermissions(t *testing.T) {
 	works := session{id: "ID", model: "MODEL", effort: "LEVEL", dir: "/work", git: "/owner/.git", prompt: "PROMPT", file: "/session/prompt.md", writes: []string{"src/**", "docs"}, commands: []string{"/commit/scripts/ci/build"}, applied: "/commit"}
-	reads := session{id: "ID", dir: "/checkout", git: "/owner/.git", facts: "/facts", attached: "/came/with", prompt: "PROMPT", file: "/session/prompt.md"}
+	reads := session{id: "ID", dir: "/checkout", git: "/owner/.git", facts: "/facts", repositories: "/repositories", attached: "/came/with", prompt: "PROMPT", file: "/session/prompt.md"}
 	writes := session{id: "ID", dir: "/work", prompt: "PROMPT", file: "/session/prompt.md", writes: []string{"src/**"}}
 	judges := reads
 	judges.reads = []string{"/opt/satelle story show ", "/opt/satelle log "}
@@ -63,10 +63,10 @@ func TestEachProgramIsStartedWithThesePermissions(t *testing.T) {
 			"--allowedTools", "Edit(/src/**)", "Edit(/docs)", "Edit(/docs/**)", "Bash(step-build)", "Bash(step-build *)"}},
 		{"claude", reads, []string{"--print", "--session-id", "ID", "--output-format", "stream-json", "--verbose",
 			"--permission-mode", "dontAsk", "--permission-prompts", "none", "--setting-sources", "", "--strict-mcp-config", "--disable-slash-commands",
-			"--json-schema", verdictSchema, "--tools", "Read,Glob,Grep", "--add-dir", "/facts", "--add-dir", "/came/with"}},
+			"--json-schema", verdictSchema, "--tools", "Read,Glob,Grep", "--add-dir", "/facts", "--add-dir", "/repositories", "--add-dir", "/came/with"}},
 		{"claude", judges, []string{"--print", "--session-id", "ID", "--output-format", "stream-json", "--verbose",
 			"--permission-mode", "dontAsk", "--permission-prompts", "none", "--setting-sources", "", "--strict-mcp-config", "--disable-slash-commands",
-			"--json-schema", verdictSchema, "--tools", "Read,Glob,Grep,Bash", "--add-dir", "/facts", "--add-dir", "/came/with",
+			"--json-schema", verdictSchema, "--tools", "Read,Glob,Grep,Bash", "--add-dir", "/facts", "--add-dir", "/repositories", "--add-dir", "/came/with",
 			"--settings", `{"hooks":{"PreToolUse":[{"hooks":[{"command":"/opt/satelle may-run /opt/satelle || exit 2","onFailure":"block","type":"command"}],"matcher":"Bash"}]}}`,
 			"--allowedTools", "Bash(/opt/satelle story show *)", "Bash(/opt/satelle log *)", "Bash(/opt/satelle finding new found *)", "Bash(/opt/satelle finding new unchecked *)"}},
 		{"claude", asks, []string{"--print", "--session-id", "ID", "--model", "MODEL", "--effort", "LEVEL", "--output-format", "stream-json", "--verbose",
@@ -90,19 +90,19 @@ func TestEachProgramIsStartedWithThesePermissions(t *testing.T) {
 			"--allow", "Write(./docs)", "--allow", "Write(./docs/**)", "--allow", "Bash(step-build)", "--allow", "Bash(step-build *)", "--prompt-file", "/session/prompt.md"}},
 		{"grok", reads, []string{"--cwd", "/checkout", "--session-id", "ID", "--output-format", "streaming-messages-json",
 			"--permission-mode", "dontAsk", "--no-subagents", "--no-memory", "--no-plan", "--disable-web-search", "--verbatim",
-			"--tools", "read_file,grep,list_dir", "--deny", "MCPTool", "--allow", "Read(/facts/**)", "--allow", "Read(/came/with/**)", "--prompt-file", "/session/prompt.md"}},
+			"--tools", "read_file,grep,list_dir", "--deny", "MCPTool", "--allow", "Read(/facts/**)", "--allow", "Read(/repositories/**)", "--allow", "Read(/came/with/**)", "--prompt-file", "/session/prompt.md"}},
 		{"grok", judges, []string{"--cwd", "/checkout", "--session-id", "ID", "--output-format", "streaming-messages-json",
 			"--permission-mode", "dontAsk", "--no-subagents", "--no-memory", "--no-plan", "--disable-web-search", "--verbatim",
-			"--tools", "read_file,grep,list_dir,run_terminal_cmd", "--deny", "MCPTool", "--allow", "Read(/facts/**)", "--allow", "Read(/came/with/**)", "--prompt-file", "/session/prompt.md"}},
+			"--tools", "read_file,grep,list_dir,run_terminal_cmd", "--deny", "MCPTool", "--allow", "Read(/facts/**)", "--allow", "Read(/repositories/**)", "--allow", "Read(/came/with/**)", "--prompt-file", "/session/prompt.md"}},
 		{"agy", works, []string{"--input-format", "stream-json", "--output-format", "stream-json", "--json-schema", verdictSchema, "--model", "MODEL", "--effort", "LEVEL", "--mode", "auto",
 			"--settings", `{"permissions":{"allow":["read_file(/session)","read_file(/work)","read_file(/owner/.git)","read_file(/commit)","write_file(/work/src)","write_file(/work/docs)","command(step-build)","command(step-build *)"],"deny":["read_url(*)","execute_url(*)","mcp(*)"]}}`,
 			"--disable-slash-commands", "--no-server", "--log-file", "/session/agy.log"}},
 		{"agy", writes, []string{"--input-format", "stream-json", "--output-format", "stream-json", "--json-schema", verdictSchema, "--mode", "accept-edits",
 			"--settings", finding("read_file(/session) read_file(/work) write_file(/work/src)", "read_url(*) execute_url(*) mcp(*)", "/session /work"), "--disable-slash-commands", "--no-server", "--log-file", "/session/agy.log"}},
 		{"agy", reads, []string{"--input-format", "stream-json", "--output-format", "stream-json", "--json-schema", verdictSchema, "--mode", "accept-edits",
-			"--settings", finding("read_file(/session) read_file(/checkout) read_file(/owner/.git) read_file(/came/with)", "read_url(*) execute_url(*) mcp(*) write_file(*)", "/session /checkout /owner/.git /came/with"), "--disable-slash-commands", "--no-server", "--log-file", "/session/agy.log", "--add-dir", "/facts", "--add-dir", "/came/with"}},
+			"--settings", finding("read_file(/session) read_file(/checkout) read_file(/owner/.git) read_file(/came/with)", "read_url(*) execute_url(*) mcp(*) write_file(*)", "/session /checkout /owner/.git /came/with"), "--disable-slash-commands", "--no-server", "--log-file", "/session/agy.log", "--add-dir", "/facts", "--add-dir", "/repositories", "--add-dir", "/came/with"}},
 		{"agy", judges, []string{"--input-format", "stream-json", "--output-format", "stream-json", "--json-schema", verdictSchema, "--mode", "accept-edits",
-			"--settings", `{"permissions":{"allow":["read_file(/session)","read_file(/checkout)","read_file(/owner/.git)","read_file(/came/with)"],"deny":["read_url(*)","execute_url(*)","mcp(*)","write_file(*)"]},"toolPermission":"request-review"}`, "--disable-slash-commands", "--no-server", "--log-file", "/session/agy.log", "--add-dir", "/facts", "--add-dir", "/came/with"}},
+			"--settings", `{"permissions":{"allow":["read_file(/session)","read_file(/checkout)","read_file(/owner/.git)","read_file(/came/with)"],"deny":["read_url(*)","execute_url(*)","mcp(*)","write_file(*)"]},"toolPermission":"request-review"}`, "--disable-slash-commands", "--no-server", "--log-file", "/session/agy.log", "--add-dir", "/facts", "--add-dir", "/repositories", "--add-dir", "/came/with"}},
 	} {
 		got := adapters[c.program].args(c.session)
 		if len(c.session.reads) != 0 {
@@ -226,6 +226,88 @@ func TestEveryProgramThatAsksHangsOrSaysNothingCouldNotDoIt(t *testing.T) {
 				t.Fatal("the session was not ended")
 			}
 		})
+	}
+}
+
+const notHandedOver = "Couldn't create session: could not hand over the login: the update_daemon_auth request to Grok's background service timed out after 30s"
+
+func TestEachProgramTellsWhetherItsSessionStarted(t *testing.T) {
+	w := newTrial(t)
+	const init = `{"type":"system","subtype":"init","session_id":"%s"}`
+	const opened = `{"event":"start","conversation_id":"%s"}`
+	says := func(lines ...string) string {
+		return "cat <<'END'\n" + strings.Join(lines, "\n") + "\nEND\n"
+	}
+	failed := func(fault string) string {
+		text, err := json.Marshal(map[string]any{"type": "result", "is_error": true, "session_id": "", "errors": []string{fault}})
+		must(t, err)
+		return string(text)
+	}
+	quoted, err := json.Marshal(map[string]any{"type": "result", "session_id": "S", "result": "It ended with: " + notHandedOver})
+	must(t, err)
+	for name, c := range map[string]struct {
+		program, does string
+		unstarted     bool
+	}{
+		"grok names no session and its fault":    {"grok", says(fmt.Sprintf(init, ""), failed(notHandedOver)) + "exit 1", true},
+		"grok says its fault in plain text":      {"grok", "echo \"" + notHandedOver + "\" >&2\nexit 1", true},
+		"claude says nothing and ends well":      {"claude", "exit 0", true},
+		"grok says nothing and ends well":        {"grok", "exit 0", true},
+		"agy says nothing and ends well":         {"agy", "exit 0", true},
+		"claude says nothing and fails":          {"claude", "exit 1", true},
+		"agy says nothing and fails":             {"agy", "exit 1", true},
+		"agy names no conversation and an error": {"agy", says(`{"event":"result","result":{"status":"ERROR","error":"no connection"}}`), true},
+		"claude hangs before its session":        {"claude", "exec sleep 300", true},
+		"grok fails in its session":              {"grok", says(fmt.Sprintf(init, "S"), failed(notHandedOver)) + "exit 1", false},
+		"claude ends in its session":             {"claude", says(fmt.Sprintf(init, "S")) + "exit 1", false},
+		"agy ends in its conversation":           {"agy", says(fmt.Sprintf(opened, "C")) + "exit 1", false},
+		"claude hangs in its session":            {"claude", says(fmt.Sprintf(init, "S")) + "exec sleep 300", false},
+		"an agent writes the words of the fault": {"grok", says(string(quoted)), false},
+		"claude is at its limit":                 {"claude", says(failed("You've hit your 5-hour limit")) + "exit 1", false},
+		"claude is not signed in":                {"claude", says(failed("Not logged in")) + "exit 1", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			standIns(t, map[string]string{c.program: c.does})
+			limit := time.Minute
+			if strings.Contains(c.does, "sleep") {
+				limit = 2 * time.Second
+			}
+			r := w.ask(t.Context(), Agent{Program: c.program, Model: "m", Effort: "low", Limit: engine.Duration(limit)}, session{id: newUUID(), dir: w.Root, prompt: question}, nil)
+			if r.Verdict != engine.Cannot || r.Unstarted != c.unstarted || r.Unstarted && r.Unread {
+				t.Errorf("%+v", r)
+			}
+		})
+	}
+	t.Run("a program that is not installed", func(t *testing.T) {
+		t.Setenv("PATH", t.TempDir())
+		r := w.ask(t.Context(), Agent{Program: "claude", Model: "m", Effort: "low", Limit: engine.Duration(time.Minute)}, session{id: newUUID(), dir: w.Root, prompt: question}, nil)
+		if r.Verdict != engine.Cannot || r.Unstarted {
+			t.Errorf("%+v", r)
+		}
+	})
+}
+
+func TestAGatePassesInItsSecondTryWhenGrokDidNotStart(t *testing.T) {
+	standIns(t, map[string]string{"grok": "if grep -q '^- item: ' \"$0.asked\" && [ ! -e \"$0.failed\" ]; then\n\ttouch \"$0.failed\"\n\techo \"" + notHandedOver + "\" >&2\n\texit 1\nfi\n" + saysPassed["grok"]})
+	grok, err := exec.LookPath("grok")
+	must(t, err)
+	write(t, grok, strings.Replace(read(t, filepath.Dir(grok), "grok"), "cat > /dev/null", "while [ $# != 0 ]; do [ \"$1\" != --prompt-file ] || cat \"$2\" > \"$0.asked\"; shift; done", 1))
+	m := alone(t, map[string]string{
+		"workflows/small.toml": "name = \"small\"\nstart = \"first\"\n[steps.first]\ncommand = \"small\"\ngates = [\"seen\"]\npass = \"last\"\nstuck = \"held\"\n[steps.held]\npark = true\n[steps.last]\nend = true\n",
+		"workflows/rules.toml": "[gates.seen]\nreview = \"do\"\nagents = [\"judge\"]\n" + onlyRule,
+		"skills/do.md":         "Do it.\n",
+		agentsFile:             agentText("judge", "grok", "m", ""),
+	})
+	m.serve()
+	m.raise("sto_1")
+	m.until("the item leaves its step", func() bool { return m.itemNow("sto_1").Step != "first" })
+	it := m.itemNow("sto_1")
+	ends := slices.DeleteFunc(resultsIn(t, m.events0(), "sto_1"), func(r engine.Result) bool { return r.Gate != "seen" })
+	if it.Step != "last" || len(ends) != 2 || !ends[0].Again || !ends[0].Unstarted || !strings.Contains(ends[0].Reason, notHandedOver) || ends[1].Verdict != engine.Passed || ends[0].Revision != ends[1].Revision {
+		t.Errorf("it is at %s: %s; its gate ended with %+v", it.Step, it.Last.Reason, ends)
+	}
+	if len(it.Lacks) != 0 {
+		t.Errorf("it is kept from %+v", it.Lacks)
 	}
 }
 
@@ -588,7 +670,11 @@ func TestAgyMayReadTheGitDataOfTheRepositoryAndNotWhatTheOwnerKeepsOutOfIt(t *te
 			})
 		}
 		pointed := git(t, p.dir, "rev-parse", "--absolute-git-dir")
-		for _, path := range []string{s.dir + "/.git", s.dir + "/.hidden", pointed + "/HEAD", w.child + "/.git/refs/heads/main"} {
+		readable := []string{s.dir + "/.git", s.dir + "/.hidden", pointed + "/HEAD", w.child + "/.git/refs/heads/main"}
+		if kind == engine.KindCold {
+			readable = append(readable, filepath.Join(w.sessionDir(s.id), "repositories", "child", "file"))
+		}
+		for _, path := range readable {
 			if !may(path) {
 				t.Errorf("%s may not read %s: %q", kind, path, settings.Permissions.Allow)
 			}

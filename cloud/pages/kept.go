@@ -50,6 +50,8 @@ type kept struct {
 	placed  map[string]placed
 	open    int
 	opened  map[string]int
+	awaits  int
+	awaited map[string]int
 	epics   []epic
 	aimed   []epic
 	hosts   []cloud.Host
@@ -334,7 +336,7 @@ func (k *kept) waiting() (given map[uint64]cloud.Act, again map[string]*engine.O
 		}
 		if a.What == cloud.ActTakeBack {
 			g, found := givenAt(it, cmp.Or(a.For, k.acts[a.To].Sequence))
-			if found && it.Trial == nil && g.Over == "" && !it.Ended && it.Paused == nil && g.Asked().For == engine.ForPerson {
+			if found && it.Trial == nil && g.Over == "" && !it.Ended && g.Asked().For == engine.ForPerson {
 				again[it.ID] = g.Asked()
 			}
 			continue
@@ -385,6 +387,13 @@ func (k *kept) replying(it *engine.Item) (says string, all bool) {
 
 func reopened(c *engine.OpenCall) string {
 	return fmt.Sprintf("action %d is open again: %s", c.ID, c.Title)
+}
+
+func (k *kept) onHold(it *engine.Item, says string) string {
+	if hold := engine.OnHold(k.applied, k.state, it.ID); hold != "" {
+		return hold + "; " + says
+	}
+	return says
 }
 
 func (k *kept) take(e ledger.Event) error {
@@ -776,12 +785,16 @@ func (k *kept) summary(due []engine.Action) status {
 		}
 		l := line{Item: id, Title: it.Title, Step: it.Step}
 		if call := k.again[id]; call != nil && !held[id] {
-			l.What, l.Since, l.Aside = reopened(call), call.At, true
+			l.What, l.Since, l.Aside = k.onHold(it, reopened(call)), call.At, true
 			s.Person = append(s.Person, l)
 		}
 		if says, all := k.replying(it); all && !held[id] && !busy(it) {
-			l.What = says
-			s.Waits = append(s.Waits, l)
+			if l.What = k.onHold(it, says); it.Paused != nil {
+				l.Since, l.Aside = it.Paused.At, true
+				s.OnHold = append(s.OnHold, l)
+			} else {
+				s.Waits = append(s.Waits, l)
+			}
 		}
 	}
 	for _, a := range due {
@@ -812,6 +825,9 @@ func (k *kept) summary(due []engine.Action) status {
 			l.Aside, l.Since = true, aside.Since
 			if question := k.station(it); question != nil {
 				l.Ask = question.ID
+			}
+			if it.AsksOnHold() {
+				l.What, l.Since, aside.For = k.onHold(it, fmt.Sprintf("action %d is open: %s", it.Call.ID, it.Call.Title)), it.Call.At, it.Call.For
 			}
 			s.list(aside.For, l)
 			shown[a.Item] = true

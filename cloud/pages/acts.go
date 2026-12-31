@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"maps"
 	"net/http"
@@ -33,11 +32,12 @@ var errNoPage = cloud.Refuse(http.StatusForbidden, "No page moves, cancels or ho
 
 var errNoSetting = cloud.Refuse(http.StatusForbidden, "No page changes a running setting. Change machines.toml, or run satelle setting at a terminal.")
 
+var errNoRequest = cloud.Refuse(http.StatusForbidden, "No page raises a request. Raise it in plain words with an AI client, in a chat channel, by mail, or with satelle request at a terminal.")
+
 var errNotWhole = cloud.Refuse(http.StatusBadRequest, "This form does not say what is asked, or what it was made for. Open the page again.")
 
 type form struct {
 	cloud.Act
-	Seed   string
 	Action string
 	Token  string
 	Attach *attach
@@ -427,11 +427,6 @@ func posted(r *http.Request) (cloud.Act, error) {
 		if len(a.Items) == 0 {
 			return a, cloud.Refuse(http.StatusBadRequest, "No request is chosen. Go back and choose at least one.")
 		}
-	case a.What == cloud.ActRequest:
-		a.Story = &cloud.Story{Text: plainLines(r.PostFormValue("text"))}
-		if strings.TrimSpace(a.Story.Text) == "" {
-			return a, cloud.Refuse(http.StatusBadRequest, "A request needs words. Go back and write what you want.")
-		}
 	case a.What == cloud.ActDecline && a.Reason == "":
 		return a, cloud.Refuse(http.StatusBadRequest, "A request is declined with a reason, which whoever asked reads. Go back and say why.")
 	}
@@ -489,18 +484,15 @@ func (h *Pages) send(ctx context.Context, factory string, r *http.Request) (home
 	if r.PostFormValue("what") == cloud.ActSetting {
 		return false, errNoSetting
 	}
+	if r.PostFormValue("what") == cloud.ActRequest {
+		return false, errNoRequest
+	}
 	a, err := posted(r)
 	if err != nil {
 		return false, err
 	}
 	if a.Attachments = h.source.Files(ctx); len(a.Attachments) != 0 && (!takesFiles(a) || !a.Whole()) {
 		return false, errNotWhole
-	}
-	if a.What == cloud.ActRequest {
-		if a.ID, err = seeded(r.PostFormValue("seed"), a); err != nil {
-			return false, err
-		}
-		r.SetPathValue("act", a.ID)
 	}
 	if err := h.judge(ctx, factory, a); err != nil {
 		return false, err
@@ -523,15 +515,6 @@ func (h *Pages) send(ctx context.Context, factory string, r *http.Request) (home
 		}
 	}
 	return homeward(a.What), h.source.Send(ctx, factory, a)
-}
-
-func seeded(seed string, a cloud.Act) (string, error) {
-	if seed == "" {
-		return "", errNotWhole
-	}
-	data, err := json.Marshal([]any{seed, a})
-	sum := sha256.Sum256(data)
-	return "act_" + hex.EncodeToString(sum[:16]), err
 }
 
 func notNamed(by actors) error {

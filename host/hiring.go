@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/engine"
 )
 
@@ -82,32 +83,11 @@ func readList(text string, known []string) (l poolList, err error) {
 	return l, nil
 }
 
-type PoolRole struct {
-	Role    string
-	Waiting int
-	There   int
-	Coming  int
-	Wanted  int
-	Fewest  int
-	Most    int
-}
-
-type PoolFailure struct {
-	Call string
-	Why  string
-	Next time.Time
-}
-
-type PoolStatus struct {
-	At      time.Time    `json:",omitzero"`
-	Roles   []PoolRole   `json:",omitempty"`
-	Used    string       `json:",omitempty"`
-	Lost    []string     `json:",omitempty"`
-	Call    string       `json:",omitempty"`
-	Since   *time.Time   `json:",omitempty"`
-	Why     string       `json:",omitempty"`
-	Failure *PoolFailure `json:",omitempty"`
-}
+type (
+	PoolRole    = query.PoolRole
+	PoolFailure = query.PoolFailure
+	PoolStatus  = query.PoolStatus
+)
 
 type poolAsk struct {
 	ID     string `json:"id"`
@@ -257,11 +237,15 @@ func (h *hiring) begins(leads bool, term uint64) {
 	h.list, h.lists, h.stale, h.handed, h.next, h.failure = nil, nil, false, "", time.Time{}, nil
 }
 
-func (h *hiring) stops(worker string) bool {
+func (h *hiring) stops() (workers []string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	s, ok := h.stopped[worker]
-	return ok && !s.left
+	for worker, s := range h.stopped {
+		if !s.left {
+			workers = append(workers, worker)
+		}
+	}
+	return workers
 }
 
 func (h *hiring) offer() *poolOffer {
@@ -285,11 +269,8 @@ func (h *hiring) notes(p piece, w machineless) {
 }
 
 func (f *Factory) isStopped(h cloud.Host) (is bool) {
-	f.Book.View(func(_ engine.Applied, state engine.State) {
-		open := state.Pool
-		is = open.Stops(h.Worker()) || open != nil && open.Act == engine.PoolStop && open.Worker == "" && open.Machine == h.Machine
-	})
-	return is || f.hiring.stops(h.Worker())
+	f.crew(false, func(c query.Crew) { is = c.IsStopped(h) })
+	return is
 }
 
 func serves(h cloud.Host) bool { return h.This || h.Serves && !h.Gone }
@@ -315,7 +296,7 @@ func (f *Factory) notesMachineless(ctx context.Context, a engine.Action, who, wh
 	}
 	w := machineless{visit: a.Visit, waits: who == "" && f.waitsForMachine(ctx, c, a, why, full)}
 	if w.waits {
-		w.roles, _, _ = f.rolesWith(a)
+		f.crew(false, func(c query.Crew) { w.roles, _, _ = c.Applied.RolesWith(a.Workflow, a.Gate) })
 		w.may = f.mayAt(ctx, c, a)
 	}
 	f.hiring.notes(pieceOf(a), w)
@@ -345,7 +326,9 @@ func (f *Factory) waitsForMachine(ctx context.Context, c Config, a engine.Action
 func (f *Factory) noneWithRole(c Config, a engine.Action) bool {
 	r := f.inForce(c)
 	may := func(h cloud.Host) bool { return f.rests(r, h, a) == "" && f.lacksRole(a, h, false) == "" }
-	return !slices.ContainsFunc(f.there(true), func(h cloud.Host) bool { return h.Cannot() == "" && may(h) }) &&
+	var there []cloud.Host
+	f.crew(true, func(c query.Crew) { there = c.There() })
+	return !slices.ContainsFunc(there, func(h cloud.Host) bool { return h.Cannot() == "" && may(h) }) &&
 		!slices.ContainsFunc(f.role.known(), func(h cloud.Host) bool { return f.getsReady(c, h) && may(h) })
 }
 
@@ -592,7 +575,7 @@ func (h *hiring) fails(a poolAsk, why string, now time.Time) {
 	}
 	h.pause[kind] = longer(h.pause[kind])
 	h.next = now.Add(h.pause[kind])
-	h.failure = &PoolFailure{a.String(), why, h.next}
+	h.failure = &PoolFailure{Call: a.String(), Why: why, Next: h.next}
 }
 
 func (f *Factory) listOpen(c Config, limit time.Duration, now time.Time) *poolAsk {
@@ -807,7 +790,7 @@ func (f *Factory) callsPool(ctx context.Context, c Config, a poolAsk) engine.Rep
 		if a.Object != "" {
 			args = append(args, a.Object)
 		}
-		return f.runsScript(ctx, dir, f.environ(c), []string{c.Pool.Secret + "=" + value}, c.Pool.Command, args...)
+		return f.runsScript(ctx, dir, f.environ(c), []string{c.Pool.Secret + "=" + value}, false, c.Pool.Command, args...)
 	})
 }
 

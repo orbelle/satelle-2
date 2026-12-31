@@ -115,8 +115,12 @@ func (f *Factory) secretsFor(c Config, a engine.Action) (needs []string) {
 	return needs
 }
 
-func (f *Factory) withoutSecretOrTool(ctx context.Context, c Config, a engine.Action, o offer) (why string, needs []string) {
-	if needs = o.missing(append(f.secretsFor(c, a), f.toolsFor(ctx, c, a)...)); len(needs) != 0 {
+func (f *Factory) withoutNeed(ctx context.Context, c Config, a engine.Action, o offer) (why string, needs []string) {
+	target, err := f.target(a.Item)
+	if err != nil {
+		return err.Error(), nil
+	}
+	if needs = o.missing(slices.Concat(repositoryParts(target), f.secretsFor(c, a), f.equipmentFor(ctx, c, a))); len(needs) != 0 {
 		why, _ = o.hasNot(needs)
 		why = nobody + why
 	}

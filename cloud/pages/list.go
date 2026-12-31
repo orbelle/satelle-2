@@ -246,6 +246,7 @@ type list struct {
 	Own     string
 	Clear   string
 	Short   bool
+	Awaits  int
 	clip    int
 	room    int
 	Groups  []found
@@ -475,8 +476,9 @@ func stories(k *kept, r *http.Request, who string) (string, any, bool) {
 	views, backlog := slices.Clone(k.views), k.backlog()
 	p := k.sheet()
 	l.read(k, q, append(views, backlog))
+	l.Awaits = k.awaits
 	if name := l.repository(); name != "" {
-		l.at = k.to(inRepository(name))
+		l.at, l.Awaits = k.to(inRepository(name)), k.awaited[name]
 	}
 	whole := l.Show == backlog.show
 	if whole {

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/engine"
 )
 
@@ -28,8 +29,8 @@ func assume(p *engine.Parallel) string {
 	return ""
 }
 
-func (f *Factory) meets(id, why string, full bool) error {
-	o := obstacle{why: why, full: full}
+func (f *Factory) meets(id, why string, full bool, at ...string) error {
+	o := obstacle{why: why, full: full, at: at}
 	if why != "" {
 		o.since = time.Now()
 		if last, ok := f.waits.Load(id); ok && last.(obstacle).why != "" && !last.(obstacle).since.IsZero() {
@@ -41,6 +42,29 @@ func (f *Factory) meets(id, why string, full bool) error {
 		return nil
 	}
 	return f.Book.Note(engine.OpLeft, id, engine.Action{Reason: veil(why)}, satelle)
+}
+
+func (f *Factory) leavesForTurn(a engine.Action, why string) error {
+	due, err := f.Book.Due()
+	if err != nil {
+		return err
+	}
+	due = slices.DeleteFunc(due, func(o engine.Action) bool { return o.Item != a.Item })
+	if !engine.OnlyWaits(due, func(o engine.Action) bool { return f.turnOf(o) != "" }) {
+		return nil
+	}
+	if err := f.meets(a.Item, why, false); err != nil || !f.keeps(a.Item) {
+		return err
+	}
+	return f.Book.Note(engine.OpLeft, a.Item, engine.Action{Reason: veil(why)}, satelle)
+}
+
+func (f *Factory) waitsForTurn(c Config) func(engine.Action) bool {
+	if f.role.many() {
+		return func(a engine.Action) bool { return f.turnOf(a) != "" }
+	}
+	full := f.meetsNumber(c, engine.Action{Heavy: true})
+	return func(a engine.Action) bool { return a.Heavy && full }
 }
 
 func (f *Factory) placed() map[string]string {
@@ -134,10 +158,15 @@ func together(has map[string]map[string][]engine.Action) map[string]bool {
 
 func (f *Factory) paced(c Config, a engine.Action) string {
 	why, _ := f.pacedBy(c, a)
-	if why != "" && c.Parallel.Limit == 0 {
-		why += f.resting(f.inForce(c), a)
+	if why == "" {
+		return ""
 	}
-	return why
+	r := f.inForce(c)
+	if c.Parallel.Limit == 0 {
+		stays := f.staysOnPrime(a)
+		f.crew(false, func(c query.Crew) { why += c.Resting(r, a, stays) })
+	}
+	return why + f.shortages(r, a)
 }
 
 func (f *Factory) parallel(c Config) engine.Parallel {
@@ -180,7 +209,7 @@ func (f *Factory) parallel(c Config) engine.Parallel {
 }
 
 func (f *Factory) pacedBy(c Config, a engine.Action) (why string, short bool) {
-	if c.Parallel == nil || a.NoPlace {
+	if c.Parallel == nil || a.NoPlace || f.mayClear(a) {
 		return "", false
 	}
 	if of := f.machineOfTask(a.Item); of != "" && c.Parallel.Limit == 0 && f.takesNothing(f.inForce(c), f.hostOf(of, f.role.known())) {
@@ -193,7 +222,7 @@ func (f *Factory) pacedBy(c Config, a engine.Action) (why string, short bool) {
 	}
 	working := f.atWork(c)
 	delete(working, a.Item)
-	p := f.parallel(c)
+	p, turn := f.parallel(c), f.waitsForTurn(c)
 	f.Book.View(func(applied engine.Applied, state engine.State) {
 		pace := p.Now(state.Pace)
 		most := pace.Number
@@ -207,7 +236,7 @@ func (f *Factory) pacedBy(c Config, a engine.Action) (why string, short bool) {
 		if it == nil || !applied.New(it) || state.InOrder(a.Item) || applied.Urgent(state, now, a.Item) {
 			return
 		}
-		waiting := applied.Flow(state, now).Waiting
+		waiting := applied.FlowWithout(state, now, turn).Waiting
 		if fewer := max(1, most-max(0, waiting-p.Waiting)); len(working) >= fewer {
 			why = fmt.Sprintf("the factory works on %d items, and starts a new one below %d while %d begun ones wait", len(working), fewer, waiting)
 		}

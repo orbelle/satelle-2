@@ -33,9 +33,11 @@ func TestGhInACommandSignsInWithTheGitTokenOnlyForTheHostOfTheFactory(t *testing
 		from, box, secret string
 		plain, noToken    bool
 		notStarted, gate  bool
+		apart             bool
 		want              map[string]string
 	}{
 		"a step, and the factory names secrets":           {from: atGitHub, want: map[string]string{"github.com": token, "tenant.ghe.com": "", "git.example.com": ""}},
+		"a step of one factory among several":             {from: atGitHub, apart: true, want: map[string]string{"github.com": token, "tenant.ghe.com": ""}},
 		"a gate, and the factory names secrets":           {from: atGitHub, gate: true, want: map[string]string{"github.com": token, "tenant.ghe.com": "", "git.example.com": ""}},
 		"a step, and the machine has a token of its own":  {from: atGitHub, plain: true, box: "GH_TOKEN", want: map[string]string{"github.com": token, "tenant.ghe.com": ""}},
 		"a gate, and the machine has a token of its own":  {from: atGitHub, plain: true, box: "GITHUB_TOKEN", gate: true, want: map[string]string{"github.com": token, "tenant.ghe.com": ""}},
@@ -58,6 +60,11 @@ func TestGhInACommandSignsInWithTheGitTokenOnlyForTheHostOfTheFactory(t *testing
 				t.Setenv(c.box, "the-token-of-the-machine")
 			}
 			settings, at := t.TempDir(), t.TempDir()
+			in := t.TempDir()
+			if c.apart {
+				t.Setenv("TMPDIR", in)
+				t.Setenv(isApart, "1")
+			}
 			as := c.noToken || c.notStarted
 			if as {
 				write(t, filepath.Join(settings, "hosts.yml"), `{"github.com":{"oauth_token":"`+before+`"}}`)
@@ -104,6 +111,9 @@ func TestGhInACommandSignsInWithTheGitTokenOnlyForTheHostOfTheFactory(t *testing
 					t.Errorf("gh of %s has the settings %q and not those from before", who, folder)
 				} else if !as && folder != "" && exists(folder) {
 					t.Errorf("%s is left by %s", folder, who)
+				}
+				if folder := read(t, at, "folder"); c.apart && filepath.Dir(folder) != in {
+					t.Errorf("gh of %s has its sign-in in %s and not in %s", who, folder, in)
 				}
 				must(t, os.Remove(filepath.Join(at, "folder")))
 			}

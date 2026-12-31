@@ -82,6 +82,11 @@ func (f *Factory) filesAlone(a engine.Action) (free func()) {
 func (f *Factory) renew(ctx context.Context, a engine.Action) (engine.Action, error) {
 	defer f.filesAlone(a)()
 	was := a.Revision.ID
+	if a.Second != nil {
+		if err := f.setsBack(ctx, a); err != nil {
+			return a, err
+		}
+	}
 	a, err := f.newest(ctx, a)
 	if err == nil {
 		err = f.marksStart(ctx, a)
@@ -113,8 +118,13 @@ func (c counted) Run(ctx context.Context, a engine.Action) engine.Report {
 	if err == nil && a.Gate != "" && h.at() == nil {
 		err = c.f.marksGate(ctx, a)
 	}
-	if err == nil && a.Gate == "" && h.at() == nil {
-		if a, err = c.f.renew(ctx, a); err != nil {
+	if err == nil && (a.Gate == "" || gateAgain(a)) && h.at() == nil {
+		if a.Gate == "" {
+			a, err = c.f.renew(ctx, a)
+		} else {
+			err = c.f.headBack(ctx, a, was)
+		}
+		if err != nil {
 			if !h.goes(after) {
 				return engine.Report{Verdict: engine.Cannot, Reason: errHanded.Error()}
 			}
@@ -132,14 +142,32 @@ func (c counted) Run(ctx context.Context, a engine.Action) engine.Report {
 	if why := c.f.marksUnread(err); why != "" {
 		return engine.Report{Verdict: engine.Cannot, Reason: why, Lost: why}
 	}
-	if err == nil && a.Gate == "" {
+	ran, spoiled := r, err == nil && (r.Overran || r.Unstarted)
+	unjudged := spoiled && (a.Second == nil || a.Gate != "")
+	if err == nil && a.Gate == "" && r.Lost == "" && !unjudged {
+		if why := c.f.endsWithoutApplied(ctx, a); why != "" {
+			return engine.Report{Verdict: engine.Cannot, Reason: why, Lost: why}
+		}
+	}
+	if err == nil && a.Gate == "" && !unjudged {
 		err = c.f.caughtUp(ctx, a)
 	}
 	if err != nil {
 		r = engine.Report{Verdict: engine.Cannot, Reason: err.Error(), Refused: r.Refused, Barred: r.Barred, Tags: r.Tags}
 	}
-	if a.Gate == "" && c.f.refusedIn(h, a, r) == "" {
+	if unjudged {
+		r.Now = &was
+		if err := c.f.headBack(ctx, a, was); err != nil {
+			c.f.tell(fmt.Sprintf("the worktree of %s is not put back to %s before its next try: %v", a.Item, was.ID, err))
+		}
+	} else if a.Gate == "" && c.f.refusedIn(h, a, r) == "" {
 		r = c.f.judge(ctx, a, was, r)
+	}
+	if spoiled {
+		r.Overran, r.Unstarted = ran.Overran, ran.Unstarted
+		if r.Reason != ran.Reason {
+			r.Reason = ran.Reason + "; " + r.Reason
+		}
 	}
 	if r, is := c.f.cutOff(h, a, r); is {
 		return r
@@ -516,7 +544,7 @@ func (f *Factory) command(ctx context.Context, a engine.Action) (engine.Report, 
 	f.scripts.notes(a.Event(), true)
 	if c.late {
 		_, over := f.Book.ScriptLimit(a)
-		return engine.Report{Verdict: engine.Cannot, Reason: over}, nil
+		return engine.Report{Verdict: engine.Cannot, Reason: over, Overran: true}, nil
 	}
 	code, err := c.outcome()
 	if code == noProgram {
@@ -816,7 +844,7 @@ func (f *Factory) clean(ctx context.Context, a engine.Action, s setting, made *s
 		return nil, err
 	}
 	if !s.hasCommits() || a.Look != nil || a.Backlog != nil || a.Gate == engine.ReviewGate {
-		return facts, nil
+		return f.others(ctx, s.config, made, facts)
 	}
 	diff, err := s.diff(ctx, s.base(), a.Revision.ID)
 	if err != nil {
@@ -827,7 +855,10 @@ func (f *Factory) clean(ctx context.Context, a engine.Action, s setting, made *s
 		return nil, err
 	}
 	file := filepath.Join(made.facts, "change.diff")
-	return append(facts, fact{"the change", file}), writeFile(file, veil(diff))
+	if err := writeFile(file, veil(diff)); err != nil {
+		return nil, err
+	}
+	return f.others(ctx, s.config, made, append(facts, fact{"the change", file}))
 }
 
 func (f *Factory) cold(ctx context.Context, a engine.Action) (engine.Report, error) {
@@ -840,7 +871,7 @@ func (f *Factory) cold(ctx context.Context, a engine.Action) (engine.Report, err
 	} else {
 		s, of, asked, err := f.session(ctx, a)
 		if err != nil {
-			os.RemoveAll(filepath.Join(f.sessionDir(asked.id), "checkout"))
+			f.dropRead(asked.id)
 			return engine.Report{}, err
 		}
 		agent, made, env = of, asked, s.env
@@ -849,7 +880,7 @@ func (f *Factory) cold(ctx context.Context, a engine.Action) (engine.Report, err
 	if !handOf(ctx).goes(after) {
 		return engine.Report{}, errHanded
 	}
-	os.RemoveAll(filepath.Join(f.sessionDir(made.id), "checkout"))
+	f.dropRead(made.id)
 	if f.trialOf(a.Item) == "" {
 		f.worked(a.Agent, agent, r)
 	}
@@ -874,7 +905,7 @@ func (f *Factory) perform(ctx context.Context, a engine.Action) (engine.Report, 
 	if c := handOf(ctx).at(); c != nil {
 		agent, made.id = c.agent, c.session
 		if s.item, err = f.item(a.Item); err == nil {
-			s.place, err = f.place(ctx, a.Item)
+			s.place, err = f.placeHere(ctx, a)
 		}
 		if err != nil {
 			return engine.Report{}, err

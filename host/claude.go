@@ -370,7 +370,7 @@ var claude = adapter{
 			"--permission-mode", s.mode("dontAsk", "dontAsk", "auto"), "--permission-prompts", "none",
 			"--setting-sources", "", "--strict-mcp-config", "--disable-slash-commands",
 			"--json-schema", s.schema(), "--tools", strings.Join(tools, ","),
-		}, s.option("--add-dir", s.facts), s.option("--add-dir", s.attached))
+		}, s.option("--add-dir", s.facts), s.option("--add-dir", s.repositories), s.option("--add-dir", s.attached))
 		rules := s.rules([]string{"Edit"}, "/", "Bash")
 		if len(s.reads) != 0 {
 			args = append(args, "--settings", claudeJudges(s.reads))

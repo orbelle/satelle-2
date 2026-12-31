@@ -591,15 +591,23 @@ func TestAMachineThatIsAloneTakesNoWorkOfARepositoryItCannotRead(t *testing.T) {
 	newSite(t, cloudtest.Migrated(t)).refused("git-upload-pack", "branch main of the remote origin cannot be read")
 }
 
-func (w *trial) onlyReads(bare string) {
+func (w *trial) onlyReads(bare string) { w.takesNoPush(w.child, bare) }
+
+func (w *trial) factoryOnlyReads() {
+	w.t.Helper()
+	w.published()
+	w.takesNoPush(w.Root, git(w.t, w.Root, "remote", "get-url", "origin"))
+}
+
+func (w *trial) takesNoPush(dir, bare string) {
 	w.t.Helper()
 	address, refuse := gitHost(w.t, filepath.Dir(bare))
-	git(w.t, w.child, "remote", "set-url", "origin", address+"/"+filepath.Base(bare))
+	git(w.t, dir, "remote", "set-url", "origin", address+"/"+filepath.Base(bare))
 	push := "git-receive-pack"
 	refuse.Store(&push)
 }
 
-func TestAMachineThatOnlyReadsGetsNoWorkAndSaysWhy(t *testing.T) {
+func TestAMachineThatOnlyReadsARepositoryGetsNoWorkOfItAndSaysWhy(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
 	m := s.lone(nil, begun{})
@@ -607,7 +615,7 @@ func TestAMachineThatOnlyReadsGetsNoWorkAndSaysWhy(t *testing.T) {
 	m.serve()
 	m.raise("sto_1")
 	const reads = "the remote origin takes no push"
-	m.waits("sto_1", "its machine check has not passed: ", reads)
+	m.waits("sto_1", "it has not got a git remote of repository child: "+reads)
 	m.lacking("a git remote of repository child: " + reads)
 	m.until("the hub tells the others", func() bool {
 		return slices.ContainsFunc(m.role.known(), func(h cloud.Host) bool {
@@ -842,7 +850,7 @@ func TestAResultWhoseCommitCannotBePushedDoesNotCount(t *testing.T) {
 	git(t, w.child, "remote", "set-url", "origin", bare)
 	git(t, p.dir, "reset", "--quiet", "--hard", made)
 	refusesPushes(t, bare, "the token may not write a workflow")
-	if r = w.safe(t.Context(), a, done, time.Now().Add(-stubborn)); r.Lost == "" || !strings.Contains(r.Lacks, "the token may not write a workflow") {
+	if r = w.safe(t.Context(), a, done, time.Now().Add(-pushesOn)); r.Lost == "" || !strings.Contains(r.Lacks, "the token may not write a workflow") {
 		t.Errorf("a refusal of the git server is not told apart: %+v", r)
 	}
 	if _, kept := w.gaveBack.Load(refusal{"sto_1", "first", "host 1"}); kept {
