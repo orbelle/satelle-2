@@ -110,6 +110,42 @@ func (c call) initFrom(here, from, within, revision string) error {
 	return nil
 }
 
+func (c call) newer(here string) error {
+	revision, args, err := option(c.args, "--revision")
+	if err != nil {
+		return err
+	}
+	if len(args) > 1 {
+		return errUsage
+	}
+	if len(args) == 1 {
+		change, err := host.NewerIn(c.ctx, here, revision, args[0])
+		if err == nil {
+			_, err = fmt.Fprint(c.out, change)
+		}
+		return err
+	}
+	news, err := host.Newer(c.ctx, here, revision)
+	if err != nil {
+		return err
+	}
+	c.say("%s at %s, compared with %s:", news.Source, news.Commit, news.Since)
+	if len(news.Files) == 0 {
+		c.say("nothing is newer there that is not here already")
+		return nil
+	}
+	var rows [][]string
+	for _, file := range news.Files {
+		here := "not changed here"
+		if file.ChangedHere {
+			here = "changed here too"
+		}
+		rows = append(rows, []string{file.Change, file.Name, here})
+	}
+	c.table(rows)
+	return nil
+}
+
 func (c call) check(dir string) error {
 	switch len(c.args) {
 	case 0:

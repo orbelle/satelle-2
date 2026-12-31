@@ -62,7 +62,8 @@ container" in RUN.md.
   - A prime with `0` still does what only the prime may do.
   - A task that a schedule with `on = "machine"` made for that machine still starts there, when it is due and after
     `satelle schedule start`, and all its steps and gates are done there. It waits for a place on the machine like other
-    work, and `parallel.limit` still holds. A machine that is to do no such task is given roles without the workflow of
+    work, and `parallel.limit` still holds, but not while that machine is short of memory, see "When a machine is short
+    of memory". A machine that is to do no such task is given roles without the workflow of
     the schedule, or is signed out. The prime decides this: with a prime of an earlier release such a task waits.
   - `satelle status` says `max_stories 0, takes nothing new` of the machine, and gives that as the reason only at the items
     that it is kept from for it.
@@ -115,6 +116,9 @@ container" in RUN.md.
 | `repositories.NAME.branch` | The branch its stories start from and land on, unless a step lets its agent choose another: see "The branch of a story". They start at the newest commit of it at the git remote, which is the remote that git names for this branch, or else `origin`. While the remote does not answer, the step waits. Without a remote they start from the local branch. |
 | `repositories.NAME.url` | The git address that a machine started with `satelle worker --start` clones it from when `path` is not there. It holds no sign-in. A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
 | `repositories.NAME.secrets` | The secrets that the work of this repository may use. |
+| `from.source` | The factory whose changes `satelle newer` shows: a folder, counted from the root of the factory, or a git address. An address that holds a sign-in is refused. With the table `from`, `source` and `commit` are both needed. Without the table, the first line that `satelle init --from` wrote into this file is read. See "Take over what is newer in the source" in RUN.md. A program from before the table `from` cannot read the file: set it only when every machine runs a release that knows it. |
+| `from.folder` | The folder of the source that holds its `.satelle`. Without it that is the top. |
+| `from.commit` | The commit of the source up to which this factory has dealt with its changes, as a whole ID. A branch, a tag and a short ID are refused. |
 | `people.NAME` | The roles of the person with that name: the user name on the machine, or the name in the factory on the web. A person who is neither named here nor a member has no right once `roles` describes any role; before that they only look. See "Members". Once `roles` describes any role, each role here is one of those. |
 | `roles.NAME` | The rights of the role with that name: a list of `ask`, `follow`, `see`, `contribute`, `change`, `answer` and `manage`. Without the table `roles` only what a service does is judged by rights. See "What a role may do". A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `secrets.NAME.command` | The script that prints the secret. NAME is the variable that a script finds it in. |
@@ -338,7 +342,9 @@ Each further gate of an item with `apart` on the same machine takes a place like
 - The machine takes one more when all its places have been taken, and all measures within their limits, for the whole of
   1 minute. An idle machine does not wait that long, see below. While a place is free it takes no more. So a machine
   without work offers at most one place above what it last worked on.
-- It takes one less when a measure is past its limit for 1 minute, down to one.
+- It takes one less when a measure of the processors or of input and output is past its limit for 1 minute, down to one.
+  Memory does not change the number: a machine that is short of it takes no new work at all, see "When a machine is short
+  of memory".
 - A machine that is changed from a number to `-1` goes on with at most one place more than it works on.
 
 **With a number of at least 1** the machine takes no more than that. While its load is past a limit it takes fewer, by one
@@ -352,9 +358,9 @@ all its places are taken, it does not wait for that, see below. This holds with 
 | CPU use, at most | 85 % | no limit |
 | Free memory, at least | 10 % | 10 % |
 | CPU pressure, at most | 30 | 60 |
-| Memory pressure | no limit | no limit |
+| Memory pressure, at most | 10 | 20 |
 | Input and output pressure, at most | 10 | 10 |
-| One item less, after it was past a limit for | 1 minute | 1 minute |
+| One item less, after it was past a limit other than those of memory for | 1 minute | 1 minute |
 | One item more when it is not idle, after it was within all for | 1 minute | 1 minute |
 
 A pressure is `avg10` in percent. A measure that the machine cannot read does not count.
@@ -370,9 +376,10 @@ of Satelle run a release that knows it: an earlier one refuses it or takes it fo
 in RUN.md.
 
 **A machine is idle** when its CPU use and each pressure are at most half of their limits, and its free memory is within
-its limit. For `balanced` that is a CPU use of 42.5 %, a CPU pressure of 15 and an input and output pressure of 5, and for
-`server` a CPU pressure of 30 and an input and output pressure of 5. A measure without a limit, or one that cannot be
-read, does not count. A machine is not called idle when neither its CPU use nor any pressure counts.
+its limit. For `balanced` that is a CPU use of 42.5 %, a CPU pressure of 15, a memory pressure of 5 and an input and
+output pressure of 5, and for `server` a CPU pressure of 30, a memory pressure of 10 and an input and output pressure of
+5. A measure without a limit, or one that cannot be read, does not count. A machine is not called idle when neither its
+CPU use nor any pressure counts.
 
 An idle machine whose places are all taken takes one more at its next measurement, up to its most, however often its
 number fell before. It takes at most one more at each measurement, and only at one that covers 15 seconds in which no item
@@ -394,17 +401,16 @@ It also begins with the items that it still has when it stopped with a number an
 `serve` measures every 15 seconds, and the number changes only then, or when a setting does. When the number falls soon
 after it rose, the wait for the next rise is doubled, up to 8 minutes; a rise that holds for its whole wait sets it back
 to 1 minute. An idle machine whose places are all taken goes by neither. Work that runs is not stopped when the number
-falls, and one item can always run. `satelle status` shows `max_stories` of each machine beside the number in force, as
-in `max_stories dynamic, 3 in force`, then its `machine_type`, its measures, the number and why. That names the limit
-that holds the machine back, as in `held back by io pressure`, and where the number began, until it moves. The page
-Status shows the measures, the number and why too.
+falls, and one item can always run, but while the machine is short of memory. `satelle status` shows `max_stories` of
+each machine beside the number in force, as in `max_stories dynamic, 3 in force`, then its `machine_type`, its measures,
+the number and why. That names the limit that holds the machine back, as in `held back by io pressure`, and where the
+number began, until it moves. The page Status shows the measures, the number and why too.
 
 A machine that takes fewer items than its most is no limit. `machine.room_after` says how long work that is ready may
 find no place before Active says that the factory is short of room.
 
-The work of a step or gate with `no_place` is not counted here, and starts also on a machine that is full. Only the limit
-of free memory still holds for its agents: while a machine has less than that, it starts no agent with `no_place`, at once
-and without the wait of a minute.
+The work of a step or gate with `no_place` is not counted here, and starts also on a machine that is full, but not on one
+that is short of memory.
 
 ```sh
 satelle setting max_stories=4 "The machines have room for more"
@@ -412,6 +418,36 @@ satelle setting max_stories=-1 --machine nut "The load of nut decides"
 satelle setting max_stories=0 --machine nut "It is to be removed"
 satelle setting machine_type=server --machine nut "It only does stories"
 ```
+
+#### When a machine is short of memory
+
+A machine is short of memory while its free memory is below its limit or its memory pressure is above its limit. These are
+the limits of its `machine_type` in the table above, and those that its user set in `machine.toml` hold beside them, see
+"Several factories on one machine". A measure that cannot be read does not count.
+
+It holds from the measurement that finds it, without the wait of a minute, and also on a machine that works on nothing.
+From then on the machine begins no step and no gate, also none with `no_place`, and does not look for the answer of a gate
+with `ask`. Other machines take the work that waits. Work that was handed to it just before and has not begun goes back,
+and is given out anew.
+
+This still goes on there:
+
+- What runs goes on to its end.
+- The prime does what only the prime may do. That waits for a place as always.
+- A task that a schedule with `on = "machine"` made for that machine starts, with all its steps and gates, for it may be
+  what clears the memory. It starts also when all places of the machine are taken, and past `parallel.limit`. Roles,
+  tools, secrets, `groups.at_once`, `agents.NAME.at_once`, `heavy_gates` and the turns of work with `no_place` still hold
+  for it.
+
+It ends by itself: once all measures of memory have been within their limits for 1 minute, the machine takes work again.
+A measure that goes past its limit in between starts that minute anew, and so does a restart of `serve`, which does not end
+the shortage. The number of places does not change through it, and does not rise meanwhile.
+
+The orchestrator is told by the limit `short of memory` in the list Actions, which names the machine, the measure, its
+value and its limit, as they were when the shortage began. It comes within a minute, needs neither `machine.room_after`
+nor work that waits, and ends when the machine takes work again. `satelle status` says
+`takes no new work, short of memory` and the reason at each such machine, also at one with `max_stories` 0, and gives it
+at each item that waits for the machine.
 
 #### Several factories on one machine
 
@@ -441,7 +477,9 @@ up = "3m"
 - `load` holds limits for all factories together. `cpu` is the most CPU use and `memory` the least free memory, and
   `pressure.cpu`, `pressure.memory` and `pressure.io` are the most pressure, all in percent from 0 to 100. A limit that is
   0 or left out does not count, nor does a measure that cannot be read. `down` is how long a measure is past its limit
-  before there is one place less, and `up` how long all are within theirs before there is one more. `load`
+  before there is one place less, and `up` how long all are within theirs before there is one more. The limits of
+  memory, `memory` and `pressure.memory`, change no number: past one of them the machine is short of memory at once, for
+  each of its factories, and `down` and `up` do not count for that. `load`
   needs these two and at least one limit. The machine is idle by these limits, for each of its factories too, and `up` is
   the wait when it is not idle. With `load` the number moves between 1 and `items`, and begins after a restart as that of a
   factory does. Without it the number is `items`.
@@ -461,7 +499,8 @@ up = "3m"
 - Work that runs is not stopped for another factory, nor when the number falls. Its place goes to another when it is
   free. After the service started, nothing new begins until each factory has said what still runs, for at most 30
   seconds.
-- The work of a step or gate with `no_place` takes none of these places and waits for none.
+- The work of a step or gate with `no_place` takes none of these places and waits for none, and nor does a task that a
+  schedule made for this machine while it is short of memory.
 - A `satelle serve` started by hand, and the service of another user, do not share these places and are not counted.
 
 ### How much memory a run takes
@@ -919,7 +958,7 @@ A file with `name` describes one workflow. Gates, principles, queues, groups and
 | `steps.NAME.secrets` | The secrets the command is given. |
 | `steps.NAME.prime` | With `true`, only the prime does the work of this step. It waits for a place there like any other work, unless the step has `no_place`, also when the item has its place on another machine, and that place goes with it. When another machine becomes prime, that one does it, after the one before has ended what it still runs of it or `machine.work_grace` is over. An attempt that was refused a command because the lead had moved is [started again](RUN.md#choose-which-machine-leads). Its gates are judged on any machine. Only for a step with `agent` or `command`, and not for a gate. A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
 | `steps.NAME.prime_offers` | A list of words of `offers.scripts`, as in `["signed-in"]`. The work of this step and the gates of its `needs` start only while the prime offers all of these words, and until then the item waits at the step. Only for a step with `prime = true`, with `agent` or `command`. See "Which machine a step goes to", and "What one story needs of a machine" for the words. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
-| `steps.NAME.no_place` | With `true`, the command or the agent of this step needs no place. Which work is light enough for that is for the factory to say. It starts on a machine that may do it although that machine is full: the number of its items, its load and pressure, `parallel.limit` and the places it shares with other factories do not hold it back, and it is not counted among them. `prime`, the roles of the machine, tools, secrets, `max_stories = 0` (but for a task that a schedule made for that one machine), `groups.at_once` and `agents.NAME.at_once` still hold. For each factory a machine runs one command without a place at a time, those of gates among them, and the next one waits for its turn. Sessions without a place whose agent has no `at_once` also run one at a time there, beside the commands. While the free memory of a machine is below the limit of its `machine_type`, no agent without a place starts there, and `satelle status` says so. The script of the command may run for `steps.NAME.limit`, or for 2 minutes without one, from its start to its end. After that it is ended, and the step could not be done, with the limit as the reason. The time before the script and after it does not count against that limit. Two fixed times end the work there, and the step then could not be done: when the script has not started 10 minutes after the work was given out, and when no result is there 10 minutes after the script ended. The gates of `before_push` run in the last of these. The reason says which of the two it was. After the first end at any of these three times the command is tried once more by itself, on the same machine and the same revision, once all that it started there has ended. After a second such end the step could not be done, and the reason tells of both: see [Gates](#gates). An agent keeps its own limit. The `needs` and `gates` of the step go by their own `gates.NAME.no_place`, and without it they take a place like any other work, but for the scripts of a gate with `ask`, which need none. The next step takes a place too. Only for a step with `agent` or `command`. A program from before this key cannot read the file, and one from before it was allowed for an agent refuses such a step: set it only when every machine and the server run a release that knows it. |
+| `steps.NAME.no_place` | With `true`, the command or the agent of this step needs no place. Which work is light enough for that is for the factory to say. It starts on a machine that may do it although that machine is full: the number of its items, its load and pressure, `parallel.limit` and the places it shares with other factories do not hold it back, and it is not counted among them. `prime`, the roles of the machine, tools, secrets, `max_stories = 0` (but for a task that a schedule made for that one machine), `groups.at_once` and `agents.NAME.at_once` still hold. For each factory a machine runs one command without a place at a time, those of gates among them, and the next one waits for its turn. Sessions without a place whose agent has no `at_once` also run one at a time there, beside the commands. While a machine is short of memory, no work without a place starts there either, see "When a machine is short of memory". The script of the command may run for `steps.NAME.limit`, or for 2 minutes without one, from its start to its end. After that it is ended, and the step could not be done, with the limit as the reason. The time before the script and after it does not count against that limit. Two fixed times end the work there, and the step then could not be done: when the script has not started 10 minutes after the work was given out, and when no result is there 10 minutes after the script ended. The gates of `before_push` run in the last of these. The reason says which of the two it was. After the first end at any of these three times the command is tried once more by itself, on the same machine and the same revision, once all that it started there has ended. After a second such end the step could not be done, and the reason tells of both: see [Gates](#gates). An agent keeps its own limit. The `needs` and `gates` of the step go by their own `gates.NAME.no_place`, and without it they take a place like any other work, but for the scripts of a gate with `ask`, which need none. The next step takes a place too. Only for a step with `agent` or `command`. A program from before this key cannot read the file, and one from before it was allowed for an agent refuses such a step: set it only when every machine and the server run a release that knows it. |
 | `steps.NAME.orchestrates` | With `true`, the agent of this step may act as the orchestrator. Only for a step with `agent`, in a factory that sets `session.gone_after` and `session.yields_after`. See "An agent that acts as the orchestrator". A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. The step can stand without `prime = true`. Releases up to 2.3.463, and any later one that does not know this, refuse the file without `prime = true`. The first one that can read it is the first whose `satelle help` says at `check` that `orchestrates` can stand without `prime`. Leave `prime` out only when every machine and the server run it. |
 | `steps.NAME.trials` | The script of this step may raise trials of the commit of its own item and let them in where stories wait. This is the most trials that scripts raise of one commit in all, at least 1: those that ended count, those of a person do not. Without it such a script is refused. Only for a step with `command` and `prime = true`, and only with the table `trial` in `satelle.toml`. See "A trial that a script raises". A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `steps.NAME.needs` | Gates that must have passed before the work starts. |
@@ -996,7 +1035,7 @@ A gate is one of `command`, `review` with `agents`, `person`, or `ask` with `ans
 | `gates.NAME.secrets` | The secrets its scripts are given. |
 | `gates.NAME.apart` | With `true`, the gate is marked to run apart: it goes to a machine that runs no other marked gate of the same step and item, while one that may take it has a free place. For a gate with `review`, a machine where the agent itself works goes before that. `false` is the same as leaving it out. Not for a gate with `person` or `no_place`, nor for the one that `look.gate` names. Without effect at a gate with `ask`, which needs no place. See "Gates that run apart". A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `gates.NAME.heavy` | With `true`, the gate counts as heavy: a machine starts no more of them at once than its `heavy_gates`. `false` is the same as leaving it out. Only for a gate with `command`, and not for one in `before_push`. See "Heavy gates", also for the releases that refuse a file with this key. |
-| `gates.NAME.no_place` | With `true`, the command or each reader of this gate needs no place, and starts also on a machine that is full. What still holds it back, what runs one at a time and the limit of free memory are as for `steps.NAME.no_place`. The script of the command may run for `gates.NAME.limit`, or for 2 minutes without one, and what ends the work before its script starts and after it has ended is as for `steps.NAME.no_place`. So is the one more try on the same machine and the same revision after the first such end, and after a second one the gate could not be done. A reader keeps its own limit. Only for a gate with `command` or `review`, and not together with `apart`. Without effect in `before_push`, where the gate is part of the work of its step. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
+| `gates.NAME.no_place` | With `true`, the command or each reader of this gate needs no place, and starts also on a machine that is full. What still holds it back, what runs one at a time and what a shortage of memory does are as for `steps.NAME.no_place`. The script of the command may run for `gates.NAME.limit`, or for 2 minutes without one, and what ends the work before its script starts and after it has ended is as for `steps.NAME.no_place`. So is the one more try on the same machine and the same revision after the first such end, and after a second one the gate could not be done. A reader keeps its own limit. Only for a gate with `command` or `review`, and not together with `apart`. Without effect in `before_push`, where the gate is part of the work of its step. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `gates.NAME.carry` | A pass stands for a later revision that makes the same change. |
 | `gates.NAME.carry_paths` | With `true`, a yes stands for a later revision of the same item in which the files that `when.paths` matches are changed in the same way, whatever else has changed. Only for a gate with `person` and `when.paths`. See "When a yes stands for a later revision". A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `gates.NAME.when.category` | The gate is skipped, on the record, unless the item has this category. |
@@ -1014,8 +1053,8 @@ tried once more by itself, on the same revision. The item stays at its step mean
 
 - **The time ran out for a command with `no_place`**, of a step or of a gate. This is any of the three times that
   `steps.NAME.no_place` names. The second try is made on the same machine, and only when all that the first one started
-  there has ended. Another machine gets it only when the first one no longer serves, or can no longer do the work and has
-  ended what it ran. A command that ended by itself is not tried again in this way, whatever its result.
+  there has ended. Another machine gets it only when the first one no longer serves, or when it has ended what it ran and
+  can no longer do the work or is short of memory. A command that ended by itself is not tried again in this way, whatever its result.
 - **The program of an agent ended before its session had started**, at a step or for a reader of a gate. Satelle tells
   this from the messages of the program, and never from words that an agent wrote. The second try goes to another machine
   when one that may do the work has a free place, and otherwise to the same one. A session that had started and then failed
@@ -1703,7 +1742,8 @@ heavy_gates = 2
 - A changed number holds within a minute. A lower one ends no gate that runs: the next one starts once fewer run than it
   says.
 - `satelle status` says of the gate that it waits for its turn, and for each such machine its number and the items, as in
-  `it waits for its turn: 1 of 1 heavy gates run there, of sto_1`. It says `heavy_gates` of each machine that has a number.
+  `it waits for its turn: 1 of 1 heavy gates run there, of sto_1`. When that machine is also short of memory, the reason
+  names that too. It says `heavy_gates` of each machine that has a number.
 - The other limits stay as they are. `max_stories` says how many items a machine takes, `groups.at_once` how many of them
   may be at the steps of a group, with all gates of these steps, and `apart` spreads the marked gates of one step of one
   item over machines. A gate may have both `apart` and `heavy`.

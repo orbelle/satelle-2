@@ -741,20 +741,20 @@ const (
 	slowModel = "slow-at-times"
 )
 
-func slowAtTimes(t *testing.T, free int) *trial {
+func slowAtTimes(t *testing.T, io int) *trial {
 	t.Helper()
 	proc(t)
 	w := newSmall(t)
 	w.put(map[string]string{"workflows/small.toml": works, "skills/do.md": "Do it.\n",
 		agentsFile: strings.Replace(coder, "\"coder\"", "\""+slowModel+"\"", 1) + "check = \"1h\"\n"})
 	must(t, w.Book.Create("sto_1", engine.Created{Title: "one", Repository: "child"}, ann))
-	w.hasFree(free)
+	w.pressedBy(io)
 	return w
 }
 
-func (w *trial) hasFree(percent int) {
+func (w *trial) pressedBy(io int) {
 	w.t.Helper()
-	write(w.t, filepath.Join(procDir, "meminfo"), fmt.Sprintf("MemTotal: 100 kB\nMemAvailable: %d kB\n", percent))
+	write(w.t, filepath.Join(procDir, "pressure", "io"), fmt.Sprintf("some avg10=%d avg60=0.00 avg300=0.00 total=1\n", io))
 	now := time.Now()
 	w.recall(now)
 	must(w.t, w.measure(w.t.Context(), now))
@@ -801,14 +801,14 @@ func TestAnAgentThatDoesNotAnswerInTimeUnderLoadIsAskedOnceMoreBeforeItsPartFail
 	} {
 		for name, c := range map[string]struct {
 			answers bool
-			free    int
+			io      int
 		}{
-			"it answers then":                           {true, 6},
-			"it does not answer then":                   {false, 6},
-			"it does not answer then, without the load": {false, 50},
+			"it answers then":                           {true, 90},
+			"it does not answer then":                   {false, 90},
+			"it does not answer then, without the load": {false, 0},
 		} {
 			t.Run(asker+" asks, and "+name, func(t *testing.T) {
-				w := slowAtTimes(t, 6)
+				w := slowAtTimes(t, 90)
 				asked := func(when string, want bool) {
 					t.Helper()
 					before := w.keptOf("coder").Checked
@@ -845,7 +845,7 @@ func TestAnAgentThatDoesNotAnswerInTimeUnderLoadIsAskedOnceMoreBeforeItsPartFail
 				if answersWell(t); !c.answers {
 					runsAs(t, slowModel, fails(again))
 				}
-				w.hasFree(c.free)
+				w.pressedBy(c.io)
 				asked("after a minute", true)
 				second := w.keptOf("coder").Checked
 				must(t, w.learn(t.Context()))
@@ -877,7 +877,7 @@ func TestAnAgentThatDoesNotAnswerInTimeUnderLoadIsAskedOnceMoreBeforeItsPartFail
 		}
 	}
 	t.Run("a machine whose check had not passed", func(t *testing.T) {
-		w := slowAtTimes(t, 6)
+		w := slowAtTimes(t, 90)
 		runsAs(t, slowModel, fails(slowLogin))
 		must(t, os.MkdirAll(w.runtime(asksFolder), 0o700))
 		text, err := json.Marshal(ask{ID: "one", Host: w.role.this(), At: time.Now()})
@@ -904,7 +904,7 @@ func TestAnAgentThatDoesNotAnswerInTimeUnderLoadIsAskedOnceMoreBeforeItsPartFail
 		w.goes("once it answered the work", step, w.me(), "")
 	})
 	t.Run("another program takes over before the second answer", func(t *testing.T) {
-		w := slowAtTimes(t, 6)
+		w := slowAtTimes(t, 90)
 		runsAs(t, slowModel, fails(slowLogin))
 		must(t, w.learn(t.Context()))
 		var kept, taken handover
@@ -939,7 +939,7 @@ func TestAnAgentFailsAtOnceWhenItWasNotSlowOrTheMachineWasNotUnderLoad(t *testin
 		"it is slow once the load has gone down": {slowLogin, []int{6, 50}, true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			w := slowAtTimes(t, 50)
+			w := slowAtTimes(t, 0)
 			must(t, w.learn(t.Context()))
 			runsAs(t, slowModel, fails(c.says))
 			at := time.Now().Add(-time.Hour)

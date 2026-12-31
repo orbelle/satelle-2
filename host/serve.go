@@ -1,7 +1,6 @@
 package host
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -365,7 +364,7 @@ func (f *Factory) shift(ctx context.Context, program, version string, tell func(
 			if err != nil {
 				tell(err.Error())
 			}
-			return who, full
+			return who, f.withoutShort(full)
 		},
 		Starts: func(a engine.Action, who string, begin func() (bool, error)) (bool, error) {
 			p := f.pool()
@@ -373,7 +372,7 @@ func (f *Factory) shift(ctx context.Context, program, version string, tell func(
 				return begin()
 			}
 			place := placeFor(a, f.held()[f.me()][a.Item])
-			if _, away := f.away(who); away || a.NoPlace {
+			if _, away := f.away(who); away || a.NoPlace || f.mayClear(a) {
 				p.passes(f.Root, place)
 				return begin()
 			}
@@ -456,14 +455,17 @@ func (f *Factory) room(ctx context.Context, a engine.Action) (why string, full b
 	if err != nil {
 		return err.Error(), false
 	}
-	busy := f.busyHere(c)
+	busy, needsPlace := f.busyHere(c), !a.NoPlace && !f.mayClear(a)
 	why, full = f.crowded(ctx, a, busy, f.held()[f.me()], here, f.number(c))
+	if full && !needsPlace {
+		why, full = "", false
+	}
 	if why == "" && a.NoPlace {
-		why = cmp.Or(f.runsQuick(ctx, a), lean(a, c.Machine.Limits, f.loaded()))
+		why = f.runsQuick(ctx, a)
 	}
 	place := placeFor(a, busy[a.Item])
 	if placesIn(busy)[place] || why != "" && !full {
-		if why == "" && !a.NoPlace {
+		if why == "" && needsPlace {
 			why = f.placeless(c, place)
 			return why, why != ""
 		}
@@ -474,7 +476,7 @@ func (f *Factory) room(ctx context.Context, a engine.Action) (why string, full b
 			return err.Error(), false
 		}
 	}
-	if !full && !a.NoPlace {
+	if !full && needsPlace {
 		why = f.placeless(c, place)
 	}
 	return why, why != ""

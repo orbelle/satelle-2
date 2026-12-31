@@ -54,6 +54,8 @@ var repositoryChecks = []string{
 	"TestAC5NoTextForPeopleUsesAnOldWord",
 	"TestAC5TheCheckFindsAnOldWordAndSparesWhatProgramsRead",
 	"TestAC1MakeCheckRunsNoRaceDetectorAndFinishesWithinFifteenMinutes",
+	"TestNoNameOfAFactoryAndNoCommentIsInTheCode",
+	"TestOnlyTheAdaptersNameAnAgentProgram",
 }
 
 func testFiles(t *testing.T, dir string) map[string]*ast.File {
@@ -99,10 +101,35 @@ func TestTheChecksOfTheRepositoryAreAtTheRootOfTheModule(t *testing.T) {
 
 func allowedImport(path string) bool {
 	if own, ok := strings.CutPrefix(path, modulePath); ok {
-		return own == "internal/testutil" || own == "internal/release"
+		return own == "internal/testutil" || own == "internal/release" || own == "engine"
+	}
+	if path == "github.com/pelletier/go-toml/v2" {
+		return true
 	}
 	first, _, _ := strings.Cut(path, "/")
 	return !strings.Contains(first, ".") && path != "net" && path != "database/sql" && !strings.HasPrefix(path, "net/http")
+}
+
+func TestACheckOfTheRepositoryMayImportNothingThatBringsADatabaseDockerOrTheNetwork(t *testing.T) {
+	t.Parallel()
+	for path, want := range map[string]bool{
+		"strings":                                  true,
+		modulePath + "engine":                      true,
+		modulePath + "internal/testutil":           true,
+		"github.com/pelletier/go-toml/v2":          true,
+		"net":                                      false,
+		"net/http":                                 false,
+		"database/sql":                             false,
+		modulePath + "host":                        false,
+		modulePath + "ledger":                      false,
+		modulePath + "internal/pgtest":             false,
+		"github.com/jackc/pgx/v5":                  false,
+		"github.com/pelletier/go-toml/v2/unstable": false,
+	} {
+		if got := allowedImport(path); got != want {
+			t.Errorf("the import of %s is allowed: %v, want %v", path, got, want)
+		}
+	}
 }
 
 func onlyReads(args []ast.Expr) bool {

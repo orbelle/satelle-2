@@ -344,7 +344,7 @@ func (f *Factory) standing(ctx context.Context, a engine.Action, s *query.Status
 		this := cloud.Host{This: true}
 		t.Why, t.Full = f.obstacle(ctx, a)
 		if a.Kind == engine.KindCheck {
-			t.Looks = cmp.Or(f.rests(at.running, this, a), f.lacksRole(a, this, true), f.checkHolds(), f.secretOrToolHolds(ctx, at.config, a), f.leavesTo(a, this))
+			t.Looks = cmp.Or(f.rests(at.running, this, a), f.lacksRole(a, this, true), f.checkHolds(), f.secretOrToolHolds(ctx, at.config, a), f.leavesTo(a, this), f.shortHere(a))
 		}
 		if t.Why == "" && at.serving && a.Works() && a.Gate == "" {
 			if t.Why, err = f.lapsed(a.Item); err != nil {
@@ -439,7 +439,7 @@ func (f *Factory) obstacle(ctx context.Context, a engine.Action) (why string, fu
 			return why, false
 		}
 	}
-	if why := f.paced(c, a); why != "" {
+	if why := cmp.Or(f.shortHere(a), f.paced(c, a)); why != "" {
 		return why, true
 	}
 	if held != "" {
