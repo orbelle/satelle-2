@@ -1008,6 +1008,7 @@ func TestGatesOfAStoryThatBeginWhileAnotherFetchHoldsTheRefAllGetItsCommitAndRun
 			if h.place.commit(t.Context(), commit) != "" {
 				t.Fatal("the commit is there before it is fetched")
 			}
+			must(t, h.Book.Revise("sto_1", engine.Revision{ID: commit, Base: commit}, ann))
 			ran := make(chan string, gates)
 			h.runners = map[engine.Kind]engine.Runner{engine.KindCommand: h.runner(func(context.Context, engine.Action) (engine.Report, error) {
 				if !exists(filepath.Join(h.dir, "elsewhere")) {
