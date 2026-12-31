@@ -2302,9 +2302,12 @@ repositories at GitHub belong to the factory. Nobody makes an account, an App or
   machine of the factory first: the entries wait until a machine with this release is prime.
 - A machine that may [lead or work](#sign-a-machine-in) in the factory can ask the server for a git token,
   with `POST /v1/git-token`, its sign-in and `{"factory": "NAME"}`. It need not have joined. The token
-  reads and writes the contents of the repositories that belong to the factory and that the
-  installation still reaches, and has no other right but to read their metadata. The answer holds
-  `token`, `ends`, which is one hour later, and `host`, the only address that the token is for.
+  writes the contents, the pull requests and the commit statuses of the repositories that belong to
+  the factory and that the installation still reaches, reads their metadata, and has no other right.
+  Where the installation has not accepted write on pull requests or on commit statuses, the token
+  lacks that right, and git works with it all the same. Without write on contents there is no token.
+  The answer holds `token`, `ends`, which is one hour later, and `host`, the only address that the
+  token is for.
   - Without a token the answer says why: the factory is not connected, the App was uninstalled or
     suspended, no repository is left, or GitHub does not answer or gives none.
   - The server keeps no token. One that was given stays good until its end, also after the sign-in
@@ -3245,6 +3248,10 @@ the factory names secrets.
 A token of its own is still needed for a repository at another provider, and for a push that changes files
 under `.github/workflows`. A token from the server does not sign `gh` in: a script that calls `gh` needs
 `SATELLE_GIT_TOKEN` on the worker, or a secret that signs `gh` in.
+
+The token of the server can also approve a pull request that somebody else pushed. Where a person is meant to
+approve, the rule of the branch has to require a review from code owners, with a `CODEOWNERS` file on that
+branch that names people for every file, and to dismiss approvals when new commits are pushed.
 
 ### A container that leads
 

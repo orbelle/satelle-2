@@ -86,7 +86,9 @@ Install (Linux or macOS; verifies the download against SHA256SUMS; a Satelle 1.x
 
 \`\`\`
 curl -fsSL https://github.com/$GH_REPO/releases/latest/download/install.sh | sh
-\`\`\`"
+\`\`\`
+
+The token that the server gives a machine for git can also approve a pull request that somebody else pushed. Where a person is meant to approve, the rule of the branch has to require a review from code owners, with a CODEOWNERS file on that branch that names people for every file, and to dismiss approvals when new commits are pushed."
 
 try "reading the tag $TAG" gh api "repos/$GH_REPO/git/matching-refs/tags/$TAG" --jq ".[] | select(.ref == \"refs/tags/$TAG\") | .object.type + \" \" + .object.sha"
 tagged=$(cat "$SCRATCH/out")
