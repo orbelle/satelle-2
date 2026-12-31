@@ -4,9 +4,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/cloud/store"
 )
 
@@ -16,6 +15,20 @@ const (
 	quietEnds  = 30
 )
 
+func withStoppedClock(t *testing.T) stage {
+	t.Helper()
+	s := open(t)
+	cloudtest.Exec(t, s.Owner, "CREATE SCHEMA stopped", "GRANT USAGE ON SCHEMA stopped TO PUBLIC", `DO $do$ BEGIN
+		EXECUTE format('CREATE FUNCTION stopped.clock_timestamp() RETURNS timestamptz LANGUAGE sql IMMUTABLE AS $$ SELECT %L::timestamptz $$', clock_timestamp());
+		EXECUTE format('ALTER DATABASE %I SET search_path = stopped, pg_catalog', current_database());
+	END $do$`)
+	hub, err := store.OpenHub(t.Context(), s.Hub, nil)
+	must(t, err)
+	t.Cleanup(hub.Close)
+	s.hub = hub
+	return s
+}
+
 func (s stage) steps(t *testing.T, n int, serving ...store.Machine) {
 	t.Helper()
 	for range n {
@@ -24,12 +37,6 @@ func (s stage) steps(t *testing.T, n int, serving ...store.Machine) {
 			s.beat(t, who, false)
 		}
 	}
-}
-
-func (s stage) silentFor(t *testing.T, conn *pgx.Conn, d time.Duration) {
-	t.Helper()
-	ms := count(t, conn, "SELECT (extract(epoch FROM clock_timestamp() - max(lost)) * 1000)::bigint FROM cloud.hosts")
-	s.away(t, d-time.Duration(ms)*time.Millisecond)
 }
 
 func (s stage) fallsSilent(t *testing.T, prime, next store.Machine) uint64 {
@@ -67,22 +74,17 @@ func TestOnlyAMachineThatLostTheLeadBySilenceWaitsFiveMinutesToGetItBack(t *test
 	} {
 		t.Run("silent beside "+name, func(t *testing.T) {
 			t.Parallel()
-			s := open(t)
+			s := withStoppedClock(t)
 			account, _ := s.ann(t)
 			first, other := s.joined(t, account, cloud.ByPerson), other(t, s, account)
-			conn := connect(t, s.Owner)
 			for range 2 {
 				term := s.fallsSilent(t, first, other)
 				s.stays(t, "when the silent one is back", other, term)
-				for n := range quietEnds {
-					s.silentFor(t, conn, time.Duration(n+1)*step)
-					s.beat(t, first, false)
-					if n < stillQuiet {
-						s.stays(t, "within the 5 minutes", other, term)
-					} else {
-						s.beat(t, other, false)
-					}
+				for range stillQuiet {
+					s.steps(t, 1, first)
+					s.stays(t, "within the 5 minutes", other, term)
 				}
+				s.steps(t, quietEnds-stillQuiet, first, other)
 				if n := s.beat(t, other, false); !n.Prime || !n.Yield {
 					t.Fatalf("after the 5 minutes the prime is told %+v", n)
 				}
@@ -107,7 +109,7 @@ func TestOnlyAMachineThatLostTheLeadBySilenceWaitsFiveMinutesToGetItBack(t *test
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			s := open(t)
+			s := withStoppedClock(t)
 			account, _ := s.ann(t)
 			first, other := s.joined(t, account, cloud.ByPerson), s.joined(t, account, cloud.ByDevice)
 			s.beat(t, first, false)
