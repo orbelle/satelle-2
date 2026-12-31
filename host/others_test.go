@@ -1,6 +1,7 @@
 package host
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -266,7 +267,7 @@ func startsTogether(t *testing.T, pack string) *joint {
 	return w
 }
 
-func (w *joint) starts(turn string, all ...engine.Action) (told map[string]other, took time.Duration) {
+func (w *joint) starts(within time.Duration, turn string, all ...engine.Action) (told map[string]other) {
 	w.t.Helper()
 	for i := range all {
 		a := &all[i]
@@ -279,16 +280,16 @@ func (w *joint) starts(turn string, all ...engine.Action) (told map[string]other
 	told = map[string]other{}
 	var mu sync.Mutex
 	var work sync.WaitGroup
-	began := time.Now()
+	ctx, cancel := context.WithTimeout(w.t.Context(), within)
+	defer cancel()
 	for _, a := range all {
 		work.Go(func() {
 			do := map[engine.Kind]runner{engine.KindCommand: w.command, engine.KindAgent: w.perform, engine.KindCold: w.cold}[a.Kind]
-			r := w.runner(do).Run(w.t.Context(), a)
+			r := w.runner(do).Run(ctx, a)
 			mu.Lock()
 			defer mu.Unlock()
-			took = max(took, time.Since(began))
 			if r.Verdict != engine.Passed {
-				w.t.Errorf("%s of %s: %+v", a.Kind, a.Item, r)
+				w.t.Errorf("%s of %s did not pass within %s: %+v", a.Kind, a.Item, within, r)
 				return
 			}
 			name := fmt.Sprintf("%s %s", a.Kind, a.Gate)
@@ -300,7 +301,7 @@ func (w *joint) starts(turn string, all ...engine.Action) (told map[string]other
 		})
 	}
 	work.Wait()
-	return told, took
+	return told
 }
 
 var (
@@ -315,7 +316,7 @@ func TestWorkThatStartsTogetherFetchesAnotherRepositoryOnce(t *testing.T) {
 	w := startsTogether(t, "echo x >> SEEN/asked")
 	for turn, all := range [][]engine.Action{{stepScript, gateScript, stepAgent, coldReader}, {stepScript}} {
 		want := lands(t, w.bare, "main", fmt.Sprintf("news%d", turn))
-		told, _ := w.starts(fmt.Sprintf("once%d", turn), all...)
+		told := w.starts(5*time.Minute, fmt.Sprintf("once%d", turn), all...)
 		if len(told) != len(all) {
 			t.Errorf("only these ran: %+v", told)
 		}
@@ -336,9 +337,9 @@ func TestARemoteThatDoesNotAnswerHoldsWorkUpForAtMostHalfAMinute(t *testing.T) {
 	open := func() { write(t, filepath.Join(w.seen, "open"), "") }
 	t.Cleanup(open)
 	held, before := git(t, w.moon, "rev-parse", "origin/main"), untouched(t, w.moon)
-	told, took := w.starts("silent", stepScript, gateScript, coldReader)
-	if took > 30*time.Second || len(told) != 3 {
-		t.Errorf("%d of 3 ran, within %s", len(told), took)
+	told := w.starts(30*time.Second, "silent", stepScript, gateScript, coldReader)
+	if len(told) != 3 {
+		t.Errorf("only these ran: %+v", told)
 	}
 	for who, got := range told {
 		if got.Commit != held || got.Folder == "" || got.Fault != "it could not be fetched: there was no answer within 15s" {

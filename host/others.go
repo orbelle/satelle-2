@@ -52,13 +52,14 @@ func (s *gathering) of(r Repository) *fetch {
 	s.open[key] = o
 	s.all.Go(func() {
 		defer close(o.done)
-		if _, alone := r.remote(s.ctx); alone == nil {
+		remote, _ := r.remote(s.ctx)
+		if remote != "" {
 			wait(s.ctx, gathers)
 		}
 		s.mu.Lock()
 		delete(s.open, key)
 		s.mu.Unlock()
-		o.commit, o.err = r.newestCommit(s.ctx, "refs/satelle/read/"+newUUID())
+		o.commit, o.err = r.newestCommit(s.ctx, remote, "refs/satelle/read/"+newUUID())
 	})
 	return o
 }
