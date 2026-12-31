@@ -701,7 +701,10 @@ func (f *Factory) session(ctx context.Context, a engine.Action) (_ setting, _ Ag
 	for _, c := range a.Carries {
 		carries = append(carries, c.Item+" at "+c.Revision.ID)
 	}
-	paths := s.item.Revision.Paths
+	paths, err := s.changed(ctx, s.item.Revision)
+	if err != nil {
+		return s, agent, made, err
+	}
 	if a.Look != nil {
 		paths = nil
 		made.answers = slices.Sorted(maps.Keys(a.Look.To))

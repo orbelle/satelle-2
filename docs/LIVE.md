@@ -101,7 +101,7 @@ its place yet: it is complete only up to `named`, and has no row for an item wit
 
 | Table, key | Columns | Written by | Indexes beside the key |
 |---|---|---|---|
-| `cloud.live_revisions` `(factory, item, event, id)` | `base`, `change` text; `paths` text[] | revisions, only when the content is new. A row never changes. The patch is in the event | none |
+| `cloud.live_revisions` `(factory, item, event, id)` | `base`, `change` text; `paths` text[] | revisions, only when the content is new. A row never changes, but for one thing: `satelle-server` empties `paths` for an item without a repository whose workflow reads no paths, where the release before still wrote them. New revisions of such an item have no row. The patch is in the event | none |
 | `cloud.live_steps` `(factory, item, event)` | `step` text; `stands` boolean, false while it is paused or ended; `visit` integer; `by_hand`, `skipped` boolean; `at`, `until` timestamptz | steps, `engine.paused`, `engine.unpaused`: a new row, and `until` and `skipped` of the row before | `(factory, until)` |
 | `cloud.live_events` `(factory, item, event)` | `at` timestamptz; `act` text; `names` bigint[] | of an item: a row for the subject and one for each request that is taken up. `act` when an act of a person made it, `names` the events that it answers or ends | `(factory, act)` where there is one |
 | `cloud.live_checks` `(factory, item, event)` | `gate`, `step` text; `at` timestamptz; `worded` bigint | `engine.finished` with criteria. The criteria are in the event | `(factory, at)` |

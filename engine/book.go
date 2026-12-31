@@ -590,6 +590,7 @@ func (b *Book) raise(id string, c Created, by Actor, person string, ahead int) (
 	n := Created{Workflow: cmp.Or(c.Workflow, set.Choose(c.Category, c.Tags, c.Repository)), Version: b.f.applied.Current,
 		Category: c.Category, Tags: c.Tags, Revision: c.Revision, Reason: c.Reason,
 		Title: c.Title, Text: c.Text, Repository: c.Repository, Origin: c.Origin, From: c.From, For: person, Alert: c.Alert, Code: c.Code, Process: c.Process, Takes: c.Takes, Attachments: c.Attachments}
+	n.Revision = b.f.applied.kept(n.Revision, n.Repository, n.Version, n.Workflow)
 	flow, ok := set.Workflows[n.Workflow]
 	if !ok {
 		return entry{}, refuse("%s has no workflow: %q is not an applied one", id, n.Workflow)
@@ -824,6 +825,7 @@ func (b *Book) revise(id string, r Revision, by Actor, unmoved func(*Item) bool)
 		if !unmoved(v.it) {
 			return entry{}, refuse("%s was worked on since revision %s was read", id, r.ID)
 		}
+		r = v.applied.keptOf(v.it, r)
 		if v.it.Revision.equal(r) {
 			return entry{}, refuse("%s is already at revision %s", id, r.ID)
 		}
@@ -936,6 +938,10 @@ func (b *Book) Finish(r Result, by Actor) error {
 
 func (b *Book) finish(v view, r Result, by Actor) (n entry, raised []entry, err error) {
 	it, what := v.it, "the step's work"
+	if r.After != nil {
+		after := v.applied.keptOf(it, *r.After)
+		r.After = &after
+	}
 	if r.Gate != "" {
 		what = WorkOf(r.Gate)
 	}
@@ -1100,6 +1106,10 @@ func (b *Book) limited(r Result, by Actor) error {
 		it := b.f.state.Items[r.Item]
 		if it == nil {
 			return entry{}, refuse("there is no item %s", r.Item)
+		}
+		if r.After != nil {
+			after := b.f.applied.keptOf(it, *r.After)
+			r.After = &after
 		}
 		return entry{OpLimited, it.ID, it.Step, r}, nil
 	})

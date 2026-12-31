@@ -3109,7 +3109,7 @@ satelle query --server '{"version":1,"parts":{
 | Part | What it has of the story |
 |---|---|
 | `stories` | its step, its tags and why it stands there |
-| `work` | its text, and its current revision with its files. `patch` of a file is the digest of the patch, `from` and `to` are its content before and after as Git names it. The ledger holds no more of it: the text of a patch is in the repository |
+| `work` | its text, and its current revision with its files. An item without a repository has only the ID of its revision, unless its workflow reads paths. `patch` of a file is the digest of the patch, `from` and `to` are its content before and after as Git names it. The ledger holds no more of it: the text of a patch is in the repository |
 | `messages` | what was written about it, and the answers |
 | `events` | all that was recorded about it. An event with `did` `finished` has the result of a gate in `evidence`, with its reason |
 
