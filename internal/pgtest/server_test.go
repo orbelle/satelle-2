@@ -190,7 +190,7 @@ func TestWhatNoTestMadeStaysOnTheServer(t *testing.T) {
 	NeedsContainer(t)
 	address, stop, err := Start(t.Context())
 	must(t, err)
-	t.Cleanup(stop)
+	t.Cleanup(func() { stop(0, nil) })
 	watch := opened(t, address)
 	const rows = `SELECT 'database ' || datname || ' ' || xmin FROM pg_database UNION ALL SELECT 'role ' || rolname || ' ' || xmin FROM pg_authid ORDER BY 1`
 	for _, name := range []string{"satelle_test_notes", "cloud_0123", "satelle_test_0123456789abcdef", "satelle_test_0123456789abcdef_01234567_", "my_satelle_test_0123456789abcdef_01234567"} {

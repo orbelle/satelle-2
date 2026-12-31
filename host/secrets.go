@@ -115,8 +115,8 @@ func (f *Factory) secretsFor(c Config, a engine.Action) (needs []string) {
 	return needs
 }
 
-func (f *Factory) withoutSecret(c Config, a engine.Action, o offer) (why string, needs []string) {
-	if needs = o.missing(f.secretsFor(c, a)); len(needs) != 0 {
+func (f *Factory) withoutSecretOrTool(ctx context.Context, c Config, a engine.Action, o offer) (why string, needs []string) {
+	if needs = o.missing(append(f.secretsFor(c, a), f.toolsFor(ctx, c, a)...)); len(needs) != 0 {
 		why, _ = o.hasNot(needs)
 		why = nobody + why
 	}

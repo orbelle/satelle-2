@@ -7,6 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -270,7 +273,53 @@ func claudeGives(words string) any {
 	return map[string]any{"hookSpecificOutput": map[string]string{"hookEventName": afterActs, "additionalContext": words}}
 }
 
+func claudeRunning(home string, due map[string]*left) (map[string][]string, error) {
+	dir := filepath.Join(home, "sessions")
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	naming := map[string][]string{}
+	for _, e := range entries {
+		pid, is := strings.CutSuffix(e.Name(), ".json")
+		if !is {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return nil, err
+		}
+		var said struct{ SessionID string }
+		if json.Unmarshal(data, &said) != nil || due[said.SessionID] == nil {
+			continue
+		}
+		for _, o := range entries {
+			if o == e || strings.HasPrefix(o.Name(), pid+".") && strings.HasSuffix(o.Name(), ".key") {
+				naming[said.SessionID] = append(naming[said.SessionID], filepath.Join(dir, o.Name()))
+			}
+		}
+	}
+	return naming, nil
+}
+
+var claudeNames = regexp.MustCompile(`[^A-Za-z0-9]`)
+
+func claudeEmpties(home, dir string) error {
+	project := filepath.Join(home, "projects", claudeNames.ReplaceAllString(dir, "-"))
+	return removeEmpty(filepath.Join(project, "memory"), project)
+}
+
 var claude = adapter{
+	stores: stores{
+		variable: "CLAUDE_CONFIG_DIR",
+		folder:   ".claude",
+		files:    []string{"projects/*/ID.jsonl", "projects/*/ID", "file-history/ID", "session-env/ID"},
+		naming:   claudeRunning,
+		empties:  claudeEmpties,
+	},
 	stdin:    func(s session) string { return s.prompt },
 	markers:  []string{"CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_PROJECT_DIR"},
 	levels:   []string{"low", "medium", "high", "xhigh", "max"},

@@ -76,7 +76,7 @@ func TestMachinesListsEachMachineWithItsAliasInARowThatOpens(t *testing.T) {
 		t.Errorf("beside a run without a place the places taken are %q", got)
 	}
 	w.has("the machine with a run without a place", words(w.opened("machine-4")), "sto_4", "a quick one")
-	if got, want := words(between(body, "<thead>", "</thead>")), "ID Title Updated"; got != want {
+	if got, want := words(between(body, "<thead>", "</thead>")), "ID Title Load Updated"; got != want {
 		t.Errorf("the columns are %q, and not %q", got, want)
 	}
 	w.has("the opened machine without an alias", words(w.opened("machine-5")), "omarchy-ann-agents")
@@ -345,7 +345,7 @@ func TestATagOfAMachineHasTheColourOfItsKeyAndAFailedCheckStandsOut(t *testing.T
 	base := originOf(c)
 	type colours struct{ Text, Ground string }
 	all := []string{"check:failed", "check:gone", "check:passed", "check:unchecked", "does:nothing", "does:own", "does:watch", "max:3", "max:dynamic", "orchestrator:active",
-		"role:all", "role:orchestrator", "role:tester", "role:worker", "type:balanced", "type:dedicated"}
+		"role:all", "role:orchestrator", "role:tester", "role:worker", "type:balanced", "type:server"}
 	for scheme, p := range map[string]struct{ ink, fault string }{"light": {"#16181d", "#b42318"}, "dark": {"#e6e8eb", "#f47067"}} {
 		of := map[string]colours{}
 		for _, path := range []string{plants, standing} {

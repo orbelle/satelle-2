@@ -1,12 +1,14 @@
 package main
 
 import (
+	"encoding/json"
 	"regexp"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/host"
 )
 
@@ -63,6 +65,36 @@ func TestHoldAndUnholdFromTheCommandLine(t *testing.T) {
 			t.Errorf("the ledger does not say %s: %+v", did, list)
 		}
 	}
+}
+
+func TestAStoryOnHoldIsCancelledAtTheTerminalOnceItsGateAgrees(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	id := w.story("One", "a text")
+	w.ok("hold", id, "no", "money")
+	w.write(w.stage+"/verdicts-cancel-review", "failed the cargo is aboard\n")
+	cancel := func() {
+		t.Helper()
+		if out := w.ok("move", id, "cancelled", "not", "needed"); !strings.Contains(out, id+" asks to go to cancelled") {
+			t.Error(out)
+		}
+	}
+	cancel()
+	w.serve()
+	w.until("the move is declined", func() bool { return len(w.entries(id, "declined")) == 1 })
+	if s := w.status(); !only(s.OnHold, id) || !regexp.MustCompile(`on hold until it is taken off: no money; its last move was declined: .*the cargo is aboard`).MatchString(s.OnHold[0].What) {
+		t.Errorf("%+v", s.OnHold)
+	}
+	cancel()
+	w.at("cancelled", id)
+	for _, e := range w.entries(id, "started") {
+		var a engine.Action
+		w.must(json.Unmarshal(e.Evidence, &a))
+		if a.Gate != "cancel-review" {
+			t.Errorf("work of the story started: %s", e.Evidence)
+		}
+	}
+	w.stop()
 }
 
 func TestStatusSaysWhatAHoldWaitsForAndSinceWhen(t *testing.T) {

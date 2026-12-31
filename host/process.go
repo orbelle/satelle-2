@@ -49,9 +49,18 @@ type group struct {
 
 func groupIn(file string) group {
 	data, _ := os.ReadFile(file)
-	id, began, _ := strings.Cut(string(data), "\n")
+	id, rest, _ := strings.Cut(string(data), "\n")
+	began, _, _ := strings.Cut(rest, "\n")
 	n, _ := strconv.Atoi(id)
 	return group{n, strings.TrimSpace(began), isKept(file)}
+}
+
+func spentIn(file string) (limit int64) {
+	data, _ := os.ReadFile(file)
+	if said := strings.Split(string(data), "\n"); len(said) > 2 {
+		limit, _ = strconv.ParseInt(said[2], 10, 64)
+	}
+	return limit
 }
 
 func (g group) ours() (same, known bool) {

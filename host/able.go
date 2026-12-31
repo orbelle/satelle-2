@@ -31,6 +31,7 @@ const (
 const (
 	theHub    = "the hub"
 	setApart  = "agents kept from secrets"
+	holdsRun  = "limit of memory of a run"
 	ofTool    = "tool "
 	lacksFile = "lacks.json"
 )
@@ -124,6 +125,7 @@ func (f *Factory) noteLacks() error {
 	f.able.noting.Lock()
 	defer f.able.noting.Unlock()
 	lacks := f.able.offer(nil).Lacks
+	maps.Copy(lacks, f.commandLacksHere())
 	f.able.mu.Lock()
 	hub := f.able.hub
 	f.able.mu.Unlock()
@@ -519,6 +521,7 @@ func (f *Factory) offerWith(ctx context.Context, aside *ofAside) json.RawMessage
 	o.Short, o.Type, o.Tags, o.MaxStories, o.CanRun, o.Missing, o.Does = short, f.begun.Type, f.begun.Tags, f.begun.MaxStories, f.begun.CanRun, missing, does
 	o.Aside, o.Ends, o.Refused, o.Drains, o.Cut = aside, f.ends.Load(), refused, drains, f.cuts()
 	o.Stops, o.Kept, o.Notes, o.Exceptions, o.Pool = stops, kept, notes, exceptions, f.hiring.offer()
+	o.Scripts = f.scripts.list()
 	heard, _ := f.results()
 	for _, name := range slices.Sorted(maps.Keys(heard)) {
 		o.Heard = append(o.Heard, heard[name])

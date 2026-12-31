@@ -21,7 +21,7 @@ func TestTheSignInKeyIsNotHandedToAnyProgramThatSatelleStarts(t *testing.T) {
 	for _, name := range []string{"claude", "grok", "git", "ps"} {
 		w.script(filepath.Join(bin, name), `env > "$STAGE/`+name+`.$$.part"
 mv "$STAGE/`+name+`.$$.part" "$STAGE/`+name+`.$$.env"
-PATH="`+path+`"
+PATH="${PATH%%`+bin+`:*}`+path+`"
 exec `+name+` "$@"`)
 	}
 	w.script(w.path("scripts/vet"), `env > "$STAGE/script.$$.part"

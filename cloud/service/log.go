@@ -127,9 +127,12 @@ type teller struct {
 	report *Report
 	work   Work
 	id     string
+
+	started time.Time
+	took    *float64
 }
 
-func (t teller) run(ctx context.Context) {
+func (t *teller) run(ctx context.Context) {
 	look := time.NewTicker(soon)
 	defer look.Stop()
 	var due time.Time
@@ -153,15 +156,20 @@ func (t teller) run(ctx context.Context) {
 	}
 }
 
-func (t teller) tell(ctx context.Context, each time.Duration) error {
+func (t *teller) tell(ctx context.Context, each time.Duration) error {
 	return t.report.Task(ctx, KindService, "tell", func(ctx context.Context) error {
 		asking, asked := context.WithTimeout(ctx, each)
-		health, _ := t.stands(asking, t.work.Known)
+		began := time.Now()
+		health, err := t.stands(asking, t.work.Known)
+		if err == nil {
+			took := cloud.Milliseconds(time.Since(began))
+			t.took = &took
+		}
 		asked()
 		telling, cancel := context.WithTimeout(ctx, each)
 		defer cancel()
 		lines := t.waiting()
-		if err := t.work.Tell(telling, cloud.Copy{Health: health, ID: t.id, Figures: t.report.figures(), Lines: lines}); err != nil {
+		if err := t.work.Tell(telling, cloud.Copy{Health: health, Vitals: cloud.Vitals{Started: t.started, DatabaseMS: t.took, Errors: t.report.Faults()}, ID: t.id, Figures: t.report.figures(), Lines: lines}); err != nil {
 			return err
 		}
 		t.told(lines)

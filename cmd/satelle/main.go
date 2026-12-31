@@ -20,9 +20,11 @@ var usage = `satelle COMMAND
 
   satelle without a command shows this factory on one screen, in a terminal; q ends it
 
-  init [--from SOURCE [--revision REVISION]]
+  init [--from SOURCE [--folder FOLDER] [--revision REVISION]]
                                     make this git repository a factory; --from starts it with the committed
-                                    .satelle folder of another one, a folder or a git address
+                                    .satelle folder of another one, a folder or a git address;
+                                    --folder names the folder of the source in which that .satelle stands;
+                                    it also does "install brief" for each agent program that has it
   check [DIR]                       check the .satelle folder of DIR, and change nothing;
                                     in a factory or the worktree of a story it also names each open item that would
                                     lose an agent or repository it still needs;
@@ -200,6 +202,8 @@ var usage = `satelle COMMAND
                                     factory; --tools installs there what is missing of tools.toml, for Satelle alone
   machine check MACHINE             have the whole machine check run on that machine of the factory now, and print each part
                                     with passed, or failed and why; only a machine whose check has passed gets work
+  machine tools                     install on this machine each tool of the applied tools.toml that is missing or of another
+                                    version, for Satelle alone, and print a line for each; it needs no ssh and no server
   machine changed MACHINE ID [--for NUMBER] REASON
                                     say that what MACHINE lacked for the story has changed; the steps and gates of the
                                     story that status shows as kept from it can go there again
@@ -578,7 +582,7 @@ var outside = map[string]func(call, string) error{
 	installOwns:       call.installOwns,
 }
 
-var onlyRead = []string{"story ls", "story show", "status", "log", "attachment"}
+var onlyRead = []string{"story ls", "story show", "status", "log", "attachment", "machine tools"}
 
 var wholeLedger = []string{"serve", "join"}
 
@@ -633,6 +637,7 @@ var commands = map[string]command{
 	"schedule hold":     {2, -1, call.scheduleHold},
 	"schedule unhold":   {1, 1, call.scheduleUnhold},
 	"machine check":     {1, 1, call.machineCheck},
+	"machine tools":     {0, 0, call.machineTools},
 	"machine changed":   {3, -1, call.machineChanged},
 	"join":              {0, 4, call.join},
 	"hand-back":         {0, 0, call.handBack},

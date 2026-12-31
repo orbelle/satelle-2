@@ -279,7 +279,7 @@ func TestATitleHasTheWholeWidthAndShowsWholeToThePointerAndTheKeyboard(t *testin
 	}
 }
 
-func TestAStepIsQuietAndRedOnlyWhereAFaultStoppedIt(t *testing.T) {
+func TestAStepHasTheColourOfItsNameAndIsRedOnlyWhereAFaultStoppedIt(t *testing.T) {
 	w := layout(t)
 	w.source.hosts[0].Offer = offers("2.3.32", "0123abcd", 6, 6, "")
 	w.create("sto_ends", engine.Created{Title: "Ends"})
@@ -289,30 +289,38 @@ func TestAStepIsQuietAndRedOnlyWhereAFaultStoppedIt(t *testing.T) {
 	w.toInking("sto_fault")
 	w.finish(w.start("sto_fault"), engine.Failed, "the ink ran dry", machine)
 	w.start("sto_fault")
+	w.raise("sto_there")
+	w.must(w.book.Do(w.next("sto_there"), machine, "host 4"))
 	c, _ := w.chromium(home)
 	base := originOf(c)
-	type label struct{ ID, Colour, Text, Title string }
+	type label struct {
+		In, ID, Name, Colour, Text, Title string
+		Red, Framed, Grey                 bool
+	}
 	const looked = `(() => {
-		const main = document.querySelector('main'), look = e => { const s = getComputedStyle(e); return s.color + s.backgroundColor; };
-		const all = [];
-		for (const e of document.querySelectorAll('tr.row[id^=s-] .standing .word.at-step, .where .at-step')) {
-			const word = e.classList.contains('word'), plain = word && getComputedStyle(e).borderTopWidth === '0px' && getComputedStyle(e).textTransform === 'none';
-			const as = (value, share) => { const probe = document.createElement('span'); probe.className = word ? '' : 'chip'; probe.style.setProperty('--kv', value); if (word) { probe.style.color = share ? 'color-mix(in srgb, ' + value + ' ' + share + ', var(--ink))' : value; probe.style.backgroundColor = 'transparent'; } e.after(probe); const found = look(probe); probe.remove(); return found; };
-			const own = look(e), row = e.closest('tr.row');
-			all.push({ID: row ? row.id.slice(2) : location.pathname.split('/').pop(), Colour: word && !plain ? 'in a frame' : own === as('var(--muted)') ? 'quiet' : own === as('var(--state-held)', '62%') ? 'red' : own, Text: e.textContent, Title: e.title});
-		}
-		return all; })()`
-	fault := "sto_fault"
+		const as = (e, chip, colour) => { const probe = document.createElement('span'); probe.style.color = colour; if (chip) probe.style.setProperty('--kv', 'var(--state-held)'); probe.className = chip ? 'chip' : ''; e.after(probe); const found = getComputedStyle(probe).color; probe.remove(); return found; };
+		return [...document.querySelectorAll('main .at-step')].map(e => {
+			const s = getComputedStyle(e), word = e.classList.contains('word'), row = e.closest('tr.row'), text = e.textContent, since = row && row.querySelector('.since');
+			const red = word ? as(e, false, 'color-mix(in srgb, var(--state-held) 62%, var(--ink))') : as(e, true, '');
+			const grey = [as(e, false, 'var(--muted)'), since && getComputedStyle(since).color];
+			return {In: row ? 'list' : e.closest('.where') ? (text.startsWith('next:') ? 'next' : 'where') : e.closest('.way') ? 'way' : e.closest('td[data-label=Step]') ? 'ledger' : 'other',
+				ID: row ? row.id.slice(2) : location.pathname.split('/').pop(), Name: text.replace(/^(step|next):/, '').replace(/^! /, ''), Colour: s.color, Text: text, Title: e.title,
+				Red: s.color === red, Framed: word && (s.borderTopWidth !== '0px' || s.textTransform !== 'none' || s.backgroundColor !== 'rgba(0, 0, 0, 0)'), Grey: grey.includes(s.color)};
+		}); })()`
+	fault, nut := "sto_fault", w.itemOf(home+"machines", "machine-4")
 	for _, scheme := range []string{"light", "dark"} {
+		colours, places := map[string]string{}, map[string]bool{}
 		for path, holds := range map[string][]string{
-			home:                         {fault, "sto_stopped", "sto_runs", "sto_waits"},
-			home + "needs":               {fault, "sto_stopped"},
-			listed + "?ended=1":          {fault, "sto_before", "sto_start", "sto_runs", "sto_stopped", "sto_hold", "sto_queue", "sto_waits", "sto_ends"},
-			listed + "?step=limbo":       {fault},
-			listed + "?step=inking":      {"sto_runs", "sto_waits"},
-			listed + "/" + fault:         {fault},
-			listed + "/sto_stopped":      {"sto_stopped"},
-			w.itemOf(listed, "sto_runs"): {"sto_runs"},
+			home:                          {fault, "sto_stopped", "sto_runs", "sto_waits"},
+			home + "needs":                {fault, "sto_stopped"},
+			listed + "?ended=1":           {fault, "sto_before", "sto_start", "sto_runs", "sto_stopped", "sto_hold", "sto_queue", "sto_waits", "sto_ends"},
+			listed + "?step=limbo":        {fault},
+			listed + "?step=inking":       {"sto_runs", "sto_waits"},
+			listed + "/" + fault:          {fault},
+			listed + "/sto_stopped":       {"sto_stopped"},
+			w.itemOf(listed, "sto_runs"):  {"sto_runs"},
+			w.itemOf(listed, "sto_start"): {"sto_start"},
+			nut:                           {"machine-4"},
 		} {
 			c.Look(1440, 900, scheme, "reduce")
 			c.Open(base + path)
@@ -321,26 +329,41 @@ func TestAStepIsQuietAndRedOnlyWhereAFaultStoppedIt(t *testing.T) {
 			var got []label
 			c.Run(looked, &got)
 			for _, id := range holds {
-				if !slices.ContainsFunc(got, func(l label) bool { return l.ID == id }) {
+				if path != nut && !slices.ContainsFunc(got, func(l label) bool { return l.ID == id }) {
 					t.Errorf("%s: %s shows no step of %s", scheme, path, id)
 				}
 			}
 			for _, l := range got {
-				colour, title := "quiet", ""
-				if strings.HasSuffix(l.Text, "limbo") {
-					if title = "stopped by a fault"; path != home && path != needs {
-						colour = "red"
-					}
+				if path == nut {
+					l.In = "machine"
 				}
-				if l.Colour != colour || l.Title != title || strings.Contains(l.Text, "! ") != (title != "") {
-					t.Errorf("%s: on %s the step %q of %s is %s and says %q, and not %s and %q", scheme, path, l.Text, l.ID, l.Colour, l.Title, colour, title)
+				places[l.In] = true
+				stopped := l.Name == "limbo" && (l.In == "list" || l.In == "where")
+				red, title := stopped && path != home && path != needs, ""
+				if stopped {
+					title = "stopped by a fault"
 				}
+				if l.Red != red || l.Framed || l.Grey || l.Title != title || strings.Contains(l.Text, "! ") != stopped {
+					t.Errorf("%s: on %s the step %q of %s is wrong, and red has to be %t and its title %q: %+v", scheme, path, l.Text, l.ID, red, title, l)
+				}
+				if red {
+					continue
+				}
+				if was := colours[l.Name]; was != "" && was != l.Colour {
+					t.Errorf("%s: on %s the step %s of %s has the colour %s, and elsewhere %s", scheme, path, l.Name, l.ID, l.Colour, was)
+				}
+				colours[l.Name] = l.Colour
+			}
+		}
+		for _, place := range []string{"list", "where", "next", "way", "ledger", "machine"} {
+			if !places[place] {
+				t.Errorf("%s: no step was seen in the %s", scheme, place)
 			}
 		}
 		w.chosen(c, base, home+"machines", scheme, 1440)
 		var one bool
 		c.Run(`(() => { const lights = [...document.querySelectorAll('.row .meter span')], probe = document.createElement('i'); document.body.append(probe); probe.style.color = 'var(--state-running)';
-			return lights.length === 1 && lights.every(e => getComputedStyle(e).color === getComputedStyle(probe).color); })()`, &one)
+			return lights.length === 2 && lights.every(e => getComputedStyle(e).color === getComputedStyle(probe).color); })()`, &one)
 		if !one {
 			t.Errorf("%s: the lights of a machine have more than one colour", scheme)
 		}
@@ -486,7 +509,7 @@ func TestAnOpenedRowNamesWhatRunsAndWhyItWaitsInFull(t *testing.T) {
 	w.start("sto_agent")
 	check("with a gate of an agent", "sto_agent", runs, "gate critic")
 	w.must(w.book.Move("sto_aside", "attic", "", "the ink v2.1 ran dry. Buy more.\nThen go on.", patron))
-	if row := words(w.rowOf(w.page(listed), "sto_aside")); !strings.Contains(row, "Title of sto_aside: the ink v2.1 ran dry. attic orchestrator for ") {
+	if row := words(w.rowOf(w.page(listed), "sto_aside")); !strings.Contains(row, "Title of sto_aside: the ink v2.1 ran dry. attic orchestrator ") {
 		t.Errorf("with a reason of three sentences the row of sto_aside is %q", row)
 	}
 	check("set aside", "sto_aside", waits, "set aside from idea: the ink v2.1 ran dry. Buy more. Then go on.")

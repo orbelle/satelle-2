@@ -28,6 +28,7 @@ func (w *web) item(out http.ResponseWriter, r *http.Request) error {
 	ctx := context.WithValue(r.Context(), sessionKey{}, &session{Account: account})
 	a.Factories, err = w.pages.Item(ctx, id, func(factory string, err error) {
 		w.Log.Printf("the ledger of %s was not read for an item: %v", factory, err)
+		service.Fail(r.Context(), err)
 		a.Unread = append(a.Unread, factory)
 	})
 	if err != nil {

@@ -285,6 +285,7 @@ func New(s *service.Service, held *store.Hub, contents *blob.Store) http.Handler
 			w.Header().Set("Cache-Control", "no-store")
 			if _, err := io.Copy(w, content); err != nil {
 				s.Log.Printf("content for a machine broke off: %v", err)
+				service.Fail(r.Context(), err)
 			}
 			return nil
 		})

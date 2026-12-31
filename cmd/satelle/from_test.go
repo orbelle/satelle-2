@@ -56,6 +56,24 @@ func (w *world) holdsOnly(count int) {
 	}
 }
 
+func (w *world) listed(dir, tree string) string {
+	w.t.Helper()
+	var lines []string
+	for line := range strings.Lines(w.git(dir, "ls-tree", "-r", tree)) {
+		if line = strings.TrimSpace(line); !strings.HasSuffix(line, "\tsatelle.toml") && !strings.HasSuffix(line, "\tmachines.toml") {
+			lines = append(lines, line)
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+func (w *world) moveTo(source, folder string) {
+	w.t.Helper()
+	w.must(os.MkdirAll(filepath.Join(source, folder), 0o755))
+	w.git(source, "mv", ".satelle", folder+"/.satelle")
+	w.git(source, "commit", "--quiet", "--message", "Move")
+}
+
 func missingOf(out string) (lines []string) {
 	for line := range strings.Lines(out) {
 		if line, ok := strings.CutPrefix(line, "  "); ok {
@@ -78,15 +96,6 @@ func TestInitTakesTheCommittedFolderOfAnotherFactory(t *testing.T) {
 	w.edit("skills/plan.md", "", "Not committed. ")
 	w.write(w.path("skills/new.md"), "not committed")
 
-	listed := func(dir, commit string) string {
-		var lines []string
-		for line := range strings.Lines(w.git(dir, "ls-tree", "-r", commit+":.satelle")) {
-			if line = strings.TrimSpace(line); !strings.HasSuffix(line, "\tsatelle.toml") && !strings.HasSuffix(line, "\tmachines.toml") {
-				lines = append(lines, line)
-			}
-		}
-		return strings.Join(lines, "\n")
-	}
 	for name, x := range map[string]struct {
 		from, revision, commit string
 	}{
@@ -105,7 +114,7 @@ func TestInitTakesTheCommittedFolderOfAnotherFactory(t *testing.T) {
 		}
 		w.ok(args...)
 		w.commit(w.factory, "Start")
-		if got, want := listed(w.factory, "HEAD"), listed(source, x.commit); got != want {
+		if got, want := w.listed(w.factory, "HEAD:.satelle"), w.listed(source, x.commit+":.satelle"); got != want {
 			t.Errorf("%s: it holds\n%s\nand not\n%s", name, got, want)
 		}
 		for _, line := range []string{"change_wait = '7m'"} {
@@ -120,52 +129,131 @@ func TestInitTakesTheCommittedFolderOfAnotherFactory(t *testing.T) {
 	w.refused("holds no .satelle/satelle.toml", "init", "--from", w.child)
 	w.refused("git clone", "init", "--from", "../gone")
 	w.refused("satelle COMMAND", "init", "--revision", "v1")
+	w.refused("satelle COMMAND", "init", "--folder", "small")
 	w.refused("satelle COMMAND", "init", "--from", source, "more")
 	w.holdsOnly(1)
 }
 
-func TestWhatBelongsToTheSourceStaysThereAndTheRestIsNamed(t *testing.T) {
+func TestInitTakesAFactoryFromAFolderOfTheSource(t *testing.T) {
 	t.Parallel()
 	w, source, _ := newSource(t)
-	w.write(w.path(".gitignore"), "/runtime/\n/local\n")
-	w.write(w.path("local"), "of this machine")
-	w.write(w.path("machines.toml"), "[machines.desk]\nalias = \"home\"\n")
-	w.write(w.path("remotes.toml"), "[remotes.far]\nsecrets = [\"IMAGES\"]\n")
-	w.write(w.path("runtime/left"), "committed by mistake")
-	w.git(source, "add", "--force", ".satelle/runtime/left")
-	w.commit(source, "Ignore more")
-	w.fresh("new")
-	out := w.ok("init", "--from", source)
-	config := w.file("satelle.toml")
-	_, config, _ = strings.Cut(config, "\n")
-	for _, gone := range []string{"trial", "child", "IMAGES", "vault", "owner", "editor", "[secrets"} {
-		if strings.Contains(config, gone) {
-			t.Errorf("satelle.toml holds %q of the source:\n%s", gone, config)
+	const folder = "factories/small"
+	w.moveTo(source, folder)
+	w.write(filepath.Join(source, "factories/beside"), "of something else")
+	w.git(source, "add", "factories/beside")
+	w.git(source, "commit", "--quiet", "--message", "Beside")
+	w.git(source, "tag", "v1")
+	skill := filepath.Join(source, folder, ".satelle/skills/plan.md")
+	w.write(skill, "Second.")
+	w.git(source, "commit", "--quiet", "--all", "--message", "Second")
+	w.must(os.RemoveAll(filepath.Join(filepath.Dir(source), "bare.git")))
+	bare := w.bare(source)
+	w.write(skill, "Not committed.")
+	w.fresh("alone")
+	w.ok("init")
+	alone, err := os.ReadDir(w.factory)
+	w.must(err)
+	for name, x := range map[string]struct {
+		from, folder, revision, commit string
+	}{
+		"folder":  {source, folder, "", "HEAD"},
+		"address": {"file://" + bare, folder, "", "HEAD"},
+		"tag":     {source, folder, "v1", "v1"},
+		"written": {source, "./factories/small/", "", "HEAD"},
+	} {
+		w.fresh("from-" + name)
+		args := []string{"init", "--from", x.from, "--folder", x.folder}
+		if x.revision != "" {
+			args = append(args, "--revision", x.revision)
+		}
+		w.ok(args...)
+		w.holdsOnly(len(alone))
+		w.commit(w.factory, "Start")
+		if got, want := w.listed(w.factory, "HEAD:.satelle"), w.listed(source, x.commit+":"+folder+"/.satelle"); got != want {
+			t.Errorf("%s: it holds\n%s\nand not\n%s", name, got, want)
 		}
 	}
-	if !strings.Contains(config, `name = "new"`) || !strings.Contains(config, `[repositories."new"]`) {
-		t.Errorf("satelle.toml is not of this repository:\n%s", config)
+}
+
+func TestAFolderThatCannotBeTakenIsRefusedAndNothingIsLeftBehind(t *testing.T) {
+	t.Parallel()
+	w, source, _ := newSource(t)
+	other := filepath.Join(filepath.Dir(source), "other")
+	w.git(w.stage, "clone", "--quiet", source, other)
+	w.git(source, "tag", "before")
+	w.moveTo(source, "small")
+	w.write(filepath.Join(source, "docs/page"), "no factory")
+	w.must(os.Symlink(other, filepath.Join(source, "linked")))
+	w.git(source, "add", "docs/page", "linked")
+	w.git(source, "commit", "--quiet", "--message", "Beside")
+	w.fresh("refused")
+	for _, x := range []struct{ folder, revision, reason string }{
+		{"gone", "HEAD", `has no folder "gone"`},
+		{"small", "before", `has no folder "small"`},
+		{"docs/page", "HEAD", `has no folder "docs/page"`},
+		{"linked", "HEAD", `has no folder "linked"`},
+		{"docs", "HEAD", "holds no docs/.satelle/satelle.toml"},
+		{"../other", "HEAD", `"../other" leads out of the source`},
+		{"a/../../other", "HEAD", `"a/../../other" leads out of the source`},
+		{other, "HEAD", "leads out of the source"},
+	} {
+		w.refused(x.reason, "init", "--from", source, "--folder", x.folder, "--revision", x.revision)
+		w.holdsOnly(1)
 	}
-	for _, name := range []string{"local", "runtime", "machines.toml", "remotes.toml"} {
-		if _, err := os.Lstat(w.path(name)); err == nil {
-			t.Errorf("%s of the source is taken", name)
-		}
-	}
-	lines := missingOf(out)
-	all := strings.Join(lines, "\n")
-	for _, want := range []string{`names secret "IMAGES"`, "uses secret IMAGES", `names repository "child"`, "gate owner is for owner", "gate editor is for editor"} {
-		if !strings.Contains(all, want) {
-			t.Errorf("init does not say %q:\n%s", want, out)
-		}
-	}
-	check, err := w.run("check")
-	if err == nil {
-		t.Error("check finds nothing missing")
-	}
-	for _, line := range lines {
-		if !strings.Contains(check, line) {
-			t.Errorf("check does not say %q:\n%s", line, check)
-		}
+}
+
+func TestWhatBelongsToTheSourceStaysThereAndTheRestIsNamed(t *testing.T) {
+	t.Parallel()
+	for name, folder := range map[string]string{"top": "", "folder": "factories/small"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w, source, _ := newSource(t)
+			w.write(w.path(".gitignore"), "/runtime/\n/local\n")
+			w.write(w.path("local"), "of this machine")
+			w.write(w.path("machines.toml"), "[machines.desk]\nalias = \"home\"\n")
+			w.write(w.path("remotes.toml"), "[remotes.far]\nsecrets = [\"IMAGES\"]\n")
+			w.write(w.path("runtime/left"), "committed by mistake")
+			w.git(source, "add", "--force", ".satelle/runtime/left")
+			w.commit(source, "Ignore more")
+			args := []string{"init", "--from", source}
+			if folder != "" {
+				w.moveTo(source, folder)
+				args = append(args, "--folder", folder)
+			}
+			w.fresh("new")
+			out := w.ok(args...)
+			config := w.file("satelle.toml")
+			_, config, _ = strings.Cut(config, "\n")
+			for _, gone := range []string{"trial", "child", "IMAGES", "vault", "owner", "editor", "[secrets"} {
+				if strings.Contains(config, gone) {
+					t.Errorf("satelle.toml holds %q of the source:\n%s", gone, config)
+				}
+			}
+			if !strings.Contains(config, `name = "new"`) || !strings.Contains(config, `[repositories."new"]`) {
+				t.Errorf("satelle.toml is not of this repository:\n%s", config)
+			}
+			for _, name := range []string{"local", "runtime", "machines.toml", "remotes.toml"} {
+				if _, err := os.Lstat(w.path(name)); err == nil {
+					t.Errorf("%s of the source is taken", name)
+				}
+			}
+			lines := missingOf(out)
+			all := strings.Join(lines, "\n")
+			for _, want := range []string{`names secret "IMAGES"`, "uses secret IMAGES", `names repository "child"`, "gate owner is for owner", "gate editor is for editor"} {
+				if !strings.Contains(all, want) {
+					t.Errorf("init does not say %q:\n%s", want, out)
+				}
+			}
+			check, err := w.run("check")
+			if err == nil {
+				t.Error("check finds nothing missing")
+			}
+			for _, line := range lines {
+				if !strings.Contains(check, line) {
+					t.Errorf("check does not say %q:\n%s", line, check)
+				}
+			}
+		})
 	}
 }
 
@@ -208,6 +296,14 @@ func TestTheNewFactoryNamesItsSourceAndRevision(t *testing.T) {
 		if want := `# started from "` + from + `" at ` + commit; first != want {
 			t.Errorf("the first line is %s and not %s", first, want)
 		}
+	}
+	w.moveTo(source, "factories/small")
+	commit = w.git(source, "rev-parse", "HEAD")
+	w.fresh("from-within")
+	w.ok("init", "--from", source, "--folder", "factories/small")
+	first, _, _ := strings.Cut(w.file("satelle.toml"), "\n")
+	if want := `# started from "` + source + `" in "factories/small" at ` + commit; first != want {
+		t.Errorf("the first line is %s and not %s", first, want)
 	}
 	w.fresh("refused")
 	for _, address := range []string{"https://hush@git.example.com/a.git", "https://ann:hush@git.example.com/a.git", "ssh://ann:hush@git.example.com/a.git",
@@ -305,7 +401,7 @@ func TestTheProgramNamesNoFactoryToStartFrom(t *testing.T) {
 	}
 	cmd := exec.Command(program, "init", "--from")
 	cmd.Dir = dir
-	if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), "init [--from SOURCE [--revision REVISION]]") {
+	if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), "init [--from SOURCE [--folder FOLDER] [--revision REVISION]]") {
 		t.Errorf("init --from without a source: %v\n%s", err, out)
 	}
 }

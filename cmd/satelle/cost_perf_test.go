@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/internal/testutil"
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
@@ -283,4 +284,41 @@ func TestAQuestionThatNeedsNoStateTakesLessThan200MBForALedgerOf100000EventsWith
 		w.keepsAnotherForm()
 		asks(t, "another")
 	})
+}
+
+func TestThreeCommandsThatWaitTakeLessThan200MBTogetherForALedgerOf100000Events(t *testing.T) {
+	const events, size, most = 100_000, 285 << 20, 200_000_000 / 1024
+	w := newNoted(t)
+	w.grow(func(g *grown, _ *engine.Book) {
+		g.adds(events-len(g.events), "host.checked", "", "", strings.Repeat("x", 3000))
+	})
+	info, err := os.Stat(w.path("runtime/ledger.db"))
+	w.must(err)
+	if info.Size() < size {
+		t.Fatalf("the ledger has only %d bytes", info.Size())
+	}
+	w.losesItsState()
+	w.must(os.RemoveAll(w.path("runtime/remade")))
+	first := w.reading("status")
+	waiting := []*testutil.Program{w.starts("story", "ls"), w.starts("status"), w.starts("query", question(`"stories":{}`))}
+	peaks := make([]int, len(waiting))
+	w.until("all have ended", func() bool {
+		over := first.Ended()
+		for i, p := range waiting {
+			data, _ := os.ReadFile(fmt.Sprintf("/proc/%d/status", p.Cmd.Process.Pid))
+			if found := peakMemory.FindSubmatch(data); found != nil {
+				n, err := strconv.Atoi(string(found[1]))
+				w.must(err)
+				peaks[i] = max(peaks[i], n)
+			}
+			over = over && p.Ended()
+		}
+		return over
+	})
+	w.succeed(append(waiting, first)...)
+	w.madeOnce()
+	t.Logf("those that waited had peaks of %d kB", peaks)
+	if slices.Min(peaks) == 0 || peaks[0]+peaks[1]+peaks[2] >= most {
+		t.Errorf("those that waited take %d kB of memory", peaks)
+	}
 }

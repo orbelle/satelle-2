@@ -125,11 +125,11 @@ func TestAnActionWhoseMoveCannotBeMadeStaysOpenAndSaysWhy(t *testing.T) {
 	w := newWorld(t, firstly(startingAt(t, "code")))
 	w.create("sto_1", Created{})
 	w.must(w.book.Move("sto_1", "blocked", "", "wait", owner))
-	w.asks("sto_1", moving(toDecide(), "1", "cancelled"))
+	w.asks("sto_1", moving(toDecide(), "1", "cancelled", "2", "code"))
 	w.must(w.book.Release(w.called("sto_1").ID, "the key", keeper))
 	before := w.called("sto_1")
 	w.pause("sto_1")
-	w.refused(w.book.Reply(before.ID, "1", "", owner), "is on hold")
+	w.refused(w.book.Reply(before.ID, "2", "", owner), "is on hold: take it off first")
 	w.unpause("sto_1")
 	w.reports["cancel-review"] = []Report{{Verdict: Failed, Reason: "the cargo is aboard"}, {Verdict: Passed}}
 	w.must(w.book.Reply(before.ID, "1", "she leaks", owner))
@@ -178,5 +178,37 @@ func TestAnActionWhoseMoveCannotBeMadeStaysOpenAndSaysWhy(t *testing.T) {
 	full.refused(full.book.Reply(action, "done", "", owner), "no place at backlog")
 	if open := full.called("sto_2"); open.ID != action {
 		t.Errorf("without room the action is %+v", open)
+	}
+}
+
+func TestAnAnswerThatMovesToAnEndIsTakenOnHold(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, firstly(startingAt(t, "code")))
+	w.create("sto_1", Created{})
+	w.asks("sto_1", moving(toDecide(), "1", "cancelled"))
+	w.must(w.book.Release(w.called("sto_1").ID, "the key", keeper))
+	action := w.called("sto_1").ID
+	w.pause("sto_1")
+	w.reports["cancel-review"] = []Report{{Verdict: Failed, Reason: "the cargo is aboard"}, {Verdict: Passed}}
+	w.must(w.book.Reply(action, "1", "she leaks", owner))
+	w.settle()
+	if it := w.item("sto_1"); w.called("sto_1").ID != action || it.Paused == nil || it.Step != "code" || !strings.Contains(it.Declined, "the cargo is aboard") {
+		t.Fatalf("after the no it is %+v", it)
+	}
+	w.must(w.book.Reply(action, "1", "she sinks", owner))
+	w.settle()
+	w.at("sto_1", "cancelled")
+	w.endsHold("sto_1")
+	w.onlyRan("sto_1", "cancel-review")
+
+	w.create("sto_2", Created{Workflow: "article"})
+	w.asks("sto_2", moving(toDo(), "done", "dropped"))
+	w.must(w.book.Release(w.called("sto_2").ID, "the key", keeper))
+	action = w.called("sto_2").ID
+	w.pause("sto_2")
+	w.must(w.book.Reply(action, "done", "nobody reads it", owner))
+	w.at("sto_2", "dropped")
+	if _, moved := w.endsHold("sto_2"); moved.Answered == nil || moved.Answered.ID != action {
+		t.Errorf("the move does not name its action: %+v", moved)
 	}
 }

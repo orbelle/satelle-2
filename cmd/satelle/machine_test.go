@@ -2,8 +2,13 @@ package main
 
 import (
 	"encoding/json"
+	"encoding/pem"
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -101,5 +106,131 @@ func TestStatusNamesTheMachineThatDoesNotGetAStepAgainAndTheCommandThatFreesIt(t
 	}
 	if out := w.ok("log", id); !regexp.MustCompile(`machine-changed nut.*it may now`).MatchString(out) {
 		t.Errorf("the log does not say what changed:\n%s", out)
+	}
+}
+
+func (w *world) shelf() (dir, address string) {
+	w.t.Helper()
+	dir = filepath.Join(w.stage, "shelf")
+	w.must(os.Mkdir(dir, 0o755))
+	server := httptest.NewTLSServer(http.FileServer(http.Dir(dir)))
+	w.t.Cleanup(server.Close)
+	ca := filepath.Join(w.stage, "ca.pem")
+	w.write(ca, string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw})))
+	w.env = append(w.env, "SSL_CERT_FILE="+ca)
+	return dir, server.URL + "/"
+}
+
+func echoes(words string) string { return "#!/bin/sh\necho " + words + "\n" }
+
+func TestMachineToolsMendsAMachineAndItsServeTakesWorkAgain(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	shelf, from := w.shelf()
+	bin := filepath.Join(w.stage, "bin")
+	own := filepath.Join(bin, "quill")
+	w.script(own, "echo quill 1.1")
+	w.script(filepath.Join(bin, "ssh"), "touch \"$STAGE/ssh-ran\"\nexit 255")
+	path := bin + ":" + w.shellPath()
+	w.env = append(w.env, "PATH="+path)
+	w.shell(path)
+	before, err := os.ReadFile(own)
+	w.must(err)
+	w.write(filepath.Join(shelf, "quill"), echoes("quill 1.2"))
+	w.write(filepath.Join(shelf, "pen"), echoes("pen 3"))
+	w.write(w.path("tools.toml"), toolOf("quill", "1.2", from+"quill", echoes("quill 1.2"), "")+toolOf("pen", "3", from+"pen", echoes("pen 3"), ""))
+	w.commit(w.factory, "The tools")
+	w.ok("apply")
+	id := w.story("Part one", part("one", "2", "2"))
+	w.serve()
+	var text string
+	w.until("status names both tools", func() bool {
+		text = w.ok("status")
+		return strings.Contains(text, "tool quill 1.2") && strings.Contains(text, "tool pen 3")
+	})
+	if !strings.Contains(text, "run satelle machine tools in the folder of this factory") || strings.Contains(text, "satelle worker") {
+		t.Errorf("status does not advise what this machine can do:\n%s", text)
+	}
+	tools := w.path("runtime/tools/bin")
+	if out, want := w.ok("machine", "tools"), "tool pen 3: installed: "+tools+"/pen\ntool quill 1.2: installed: "+tools+"/quill"; out != want {
+		t.Errorf("it says\n%s\nand not\n%s", out, want)
+	}
+	w.at("done", id)
+	w.stop()
+	w.must(os.RemoveAll(shelf))
+	if out, want := w.ok("machine", "tools"), "tool pen 3: right already: "+tools+"/pen\ntool quill 1.2: right already: "+tools+"/quill"; out != want {
+		t.Errorf("run again it says\n%s\nand not\n%s", out, want)
+	}
+	if after, err := os.ReadFile(own); err != nil || string(after) != string(before) {
+		t.Errorf("the program of the owner is now %q, %v", after, err)
+	}
+	if exists(filepath.Join(w.stage, "ssh-ran")) {
+		t.Error("ssh was run")
+	}
+}
+
+func TestMachineToolsSaysWhatBecameOfEachToolAndFailsWhenOneFailed(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	shelf, from := w.shelf()
+	bin, session := filepath.Join(w.stage, "bin"), filepath.Join(w.stage, "session")
+	w.script(filepath.Join(bin, "ink"), "echo ink 4")
+	w.script(filepath.Join(bin, "nib"), "echo nib 1.9")
+	w.script(filepath.Join(session, "kit"), "echo kit 1")
+	login := bin + ":" + w.shellPath()
+	w.shell(login)
+	w.env = append(w.env, "PATH="+session+":"+login)
+	list := ""
+	for _, tool := range [][3]string{{"ink", "4"}, {"kit", "1"}, {"nib", "2.0"}, {"pen", "3"}, {"quill", "1.2"}, {"seal", "5", `secrets = ["IMAGES", "PRINTS"]`}, {"wax", "6", `secrets = ["IMAGES"]`}} {
+		program := echoes(tool[0] + " " + tool[1])
+		w.write(filepath.Join(shelf, tool[0]), program)
+		list += toolOf(tool[0], tool[1], from+tool[0], program, tool[2])
+	}
+	w.write(filepath.Join(shelf, "pen"), echoes("pen 3 of another"))
+	w.write(w.path("tools.toml"), list)
+	w.namesSecrets("PRINTS")
+	w.commit(w.factory, "The tools")
+	w.ok("apply")
+	tools := w.path("runtime/tools/bin")
+
+	person := w.env
+	w.env = append(slices.Clone(person), "SATELLE_ITEM=sto_1", "SATELLE_SESSION=s")
+	w.refused("machine tools is refused: this is an agent's session", "machine", "tools")
+	w.env = person
+	w.refused("satelle COMMAND", "machine", "tools", "quill")
+	if exists(tools) {
+		t.Fatal("a call that is refused installs something")
+	}
+
+	cmd := w.command("machine", "tools")
+	out, _ := cmd.Output()
+	if code := cmd.ProcessState.ExitCode(); code != 1 {
+		t.Errorf("with a tool that failed it exits with %d", code)
+	}
+	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	want := []string{
+		"tool ink 4: right already: " + filepath.Join(bin, "ink"),
+		"tool kit 1: installed: " + tools + "/kit",
+		"tool nib 2.0: installed: " + tools + "/nib",
+		"tool pen 3: failed: the sha256 of " + from + "pen is ",
+		"tool quill 1.2: installed: " + tools + "/quill",
+		"tool seal 5: installed: " + tools + "/seal",
+		"tool wax 6: not needed: this machine reads none of its secrets",
+	}
+	if !slices.EqualFunc(lines, want, func(line, want string) bool {
+		return line == want || strings.HasSuffix(want, " is ") && strings.HasPrefix(line, want)
+	}) {
+		t.Errorf("it says\n%s\nand not\n%s", out, strings.Join(want, "\n"))
+	}
+	for name, there := range map[string]bool{"ink": false, "kit": true, "nib": true, "pen": false, "quill": true, "seal": true, "wax": false} {
+		if exists(filepath.Join(tools, name)) != there {
+			t.Errorf("that %s is in the folder of the tools is not %v", name, there)
+		}
+	}
+
+	w.write(filepath.Join(shelf, "pen"), echoes("pen 3"))
+	w.script(filepath.Join(w.stage, "shell"), "exit 3")
+	if said := w.ok("machine", "tools"); !strings.Contains(said, "tool pen 3: installed: "+tools+"/pen") || !strings.Contains(said, "did not say its PATH") {
+		t.Errorf("with the right file and a login shell that fails it says\n%s", said)
 	}
 }

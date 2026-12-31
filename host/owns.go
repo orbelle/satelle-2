@@ -300,7 +300,11 @@ func (f *Factory) asksOwner(ctx context.Context, s setting, a engine.Action) (st
 	if len(a.Commands) == 0 {
 		return "", nil
 	}
-	dir, err := f.substrate(ctx, s.config.source)
+	return f.judgesOwned(ctx, s.config.source, s.place.name, a.Workflow, a.Step)
+}
+
+func (f *Factory) judgesOwned(ctx context.Context, source, repository, workflow, step string) (string, error) {
+	dir, err := f.substrate(ctx, source)
 	if err != nil || !exists(filepath.Join(dir, ownsFile)) {
 		return "", err
 	}
@@ -308,7 +312,7 @@ func (f *Factory) asksOwner(ctx context.Context, s setting, a engine.Action) (st
 	if err != nil {
 		return "", err
 	}
-	return strings.Join([]string{word(program), ChangesCommand, word(s.place.name), word(a.Workflow), word(a.Step)}, " "), nil
+	return strings.Join([]string{word(program), ChangesCommand, word(repository), word(workflow), word(step)}, " "), nil
 }
 
 func ownsApplied(ctx context.Context) (_ *Factory, all []owned, err error) {

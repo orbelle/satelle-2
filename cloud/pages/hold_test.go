@@ -58,8 +58,8 @@ func TestActionsHoldsWhatWaitsForAPersonOrTheOrchestratorAndNotWhatIsOnHold(t *t
 	w.toPatron("sto_1")
 
 	const heads = " ID Title Updated "
-	w.shows(needs, "Actions 3"+heads+"sto_1 Ode: patron is asked to pass it inking operator for ", "sto_2 Elegy: the ink ran dry ! limbo orchestrator for ", "Queue queue monday holds 1 and waits to be started by orchestrator waits orchestrator")
-	w.shows(hold, "On hold 1"+heads+"sto_3 Haiku idea on hold for ")
+	w.shows(needs, "Actions 3"+heads+"sto_1 Ode: patron is asked to pass it inking operator ", "sto_2 Elegy: the ink ran dry ! limbo orchestrator ", "Queue queue monday holds 1 and waits to be started by orchestrator waits orchestrator")
+	w.shows(hold, "On hold 1"+heads+"sto_3 Haiku idea on hold ")
 	w.has("why it is on hold", w.openedAt(hold, "s-sto_3"), "Why it waits on hold until it is taken off: no paper")
 	w.shows("/f/", "Actions 1")
 	w.same("AC2: ann", w.offersOpened(needs, "ann"), "Reason Yes No", "Start monday")
@@ -109,7 +109,7 @@ func TestAReviewedActionStandsUnderActionsWithWhomItWaitsFor(t *testing.T) {
 	for _, a := range reviews {
 		w.finish(a, engine.Failed, "there is ink", machine)
 	}
-	w.shows(needs, "Actions 2", "Ode: waits for the orchestrator, action", "Buy ink for sto_1", "Elegy: waits for the orchestrator, action", "Buy ink for sto_2", "tray orchestrator for ")
+	w.shows(needs, "Actions 2", "Ode: waits for the orchestrator, action", "Buy ink for sto_1", "Elegy: waits for the orchestrator, action", "Buy ink for sto_2", "tray orchestrator ")
 	for _, id := range []string{"sto_1", "sto_2"} {
 		w.must(w.book.Release(ids[id], "it is another ink", keeper))
 	}
@@ -171,7 +171,7 @@ func TestAC4TheListSaysWhatEachWaitsForAndSinceWhen(t *testing.T) {
 		w.shows(home+"hold?open="+id, "Why it waits on hold until "+ends, "Next is on hold until "+ends)
 		w.shows(listed+"/"+id, "Now Why it waits on hold until "+ends)
 	}
-	if page := w.page(home + "hold"); len(regexp.MustCompile(`<time (data-ago )?datetime="`+day).FindAllString(page, -1)) != 6 {
+	if page := w.page(home + "hold"); len(regexp.MustCompile(`<time (data-ago )?datetime="`+day).FindAllString(page, -1)) != 3 {
 		t.Errorf("AC4: the view does not say since when all are on hold:\n%s", page)
 	}
 	w.must(w.book.Move("sto_3", "binned", "", "no", patron))

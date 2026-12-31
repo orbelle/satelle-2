@@ -223,7 +223,7 @@ func (it *Item) needsNoPlace(due []Action) bool {
 		return false
 	}
 	for _, open := range it.Open {
-		if open.NoPlace {
+		if open.NoPlace && !open.Asked {
 			return true
 		}
 	}
