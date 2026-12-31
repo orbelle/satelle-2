@@ -42,34 +42,35 @@ type atWork struct {
 }
 
 type session struct {
-	id       string
-	item     string
-	model    string
-	effort   string
-	dir      string
-	facts    string
-	attached string
-	git      string
-	prompt   string
-	file     string
-	writes   []string
-	commands []string
-	applied  string
-	reads    []string
-	notes    []string
-	asks     string
-	gives    string
-	config   Config
-	trusted  []string
-	answers  []string
-	branches bool
-	actions  bool
-	raises   *engine.Raises
-	proposes bool
-	criteria []string
-	lacks    bool
-	misses   bool
-	tags     []string
+	id           string
+	item         string
+	model        string
+	effort       string
+	dir          string
+	facts        string
+	attached     string
+	repositories string
+	git          string
+	prompt       string
+	file         string
+	writes       []string
+	commands     []string
+	applied      string
+	reads        []string
+	notes        []string
+	asks         string
+	gives        string
+	config       Config
+	trusted      []string
+	answers      []string
+	branches     bool
+	actions      bool
+	raises       *engine.Raises
+	proposes     bool
+	criteria     []string
+	lacks        bool
+	misses       bool
+	tags         []string
 }
 
 type answer struct {
