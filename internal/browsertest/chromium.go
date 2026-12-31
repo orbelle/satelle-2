@@ -385,6 +385,25 @@ func (c *Chromium) Heard() (all []Heard) {
 	return all
 }
 
+func (c *Chromium) Layouts() int {
+	c.t.Helper()
+	var got struct {
+		Metrics []struct {
+			Name  string
+			Value float64
+		}
+	}
+	c.call("Performance.enable", map[string]any{}, nil)
+	c.call("Performance.getMetrics", map[string]any{}, &got)
+	for _, m := range got.Metrics {
+		if m.Name == "LayoutCount" {
+			return int(m.Value)
+		}
+	}
+	c.t.Fatal("chromium: this browser does not count its layouts")
+	return 0
+}
+
 func (c *Chromium) Scripts(on bool) {
 	c.t.Helper()
 	c.call("Emulation.setScriptExecutionDisabled", map[string]any{"value": !on}, nil)
