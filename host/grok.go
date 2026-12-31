@@ -241,7 +241,7 @@ var grok = adapter{
 		for _, rule := range s.rules([]string{"Edit", "Write"}, "./", "Bash") {
 			args = append(args, "--allow", rule)
 		}
-		for _, folder := range []string{s.facts, s.attached} {
+		for _, folder := range []string{s.facts, s.repositories, s.attached} {
 			if folder != "" {
 				args = append(args, "--allow", "Read("+folder+"/**)")
 			}

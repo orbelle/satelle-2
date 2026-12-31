@@ -1155,6 +1155,29 @@ Of the reply of an agent, at a step or a gate, the next step gets the reason. Te
 answer is not given on. The reason of a failed one therefore holds each finding in full, with the file and the line
 where it has one. Satelle says this to each agent where it asks for the verdict.
 
+### What a reader is given of the repositories
+
+Beside the checkout of what is judged, every cold reader is given the files of each repository of `satelle.toml`. That
+holds for the reader of a gate, of a look, of the room of a backlog and of the review of an action. The files are at the
+newest commit of the branch that `satelle.toml` names, which is fetched from the git remote for this run. Without a git
+remote it is the commit of the local branch. What landed while `satelle serve` runs is found by the next reader.
+
+The facts of the reader name each repository, the folder of its files and their commit:
+
+    - repository NAME: FOLDER at COMMIT
+
+The reader may read these folders and not write to them, and they are removed when it has ended. The checkouts of the
+repositories and of the factory stay as they are, with their local branches and their remote-tracking branches.
+
+When a repository cannot be fetched, the gate runs all the same, and the fact says why and what the reader finds:
+
+    - repository NAME: FOLDER at COMMIT, the last one that this machine holds: it could not be fetched: WHY
+    - repository NAME: no files, because this machine holds no commit of branch BRANCH: it could not be fetched: WHY
+
+The last one held is that of the remote-tracking branch, or else of the local branch. When the files of a commit cannot
+be written, the fact says that there are none, and why. All repositories are fetched at the same time, and a remote
+that does not answer holds the reader up for at most 2 minutes.
+
 ### Gates before the push
 
 Satelle pushes the commit of a step to the git remote, and the `gates` of the step are judged after that. A gate in
@@ -3283,7 +3306,7 @@ refusals = 2
 - The reviewer is a cold reader, with a clean checkout of the revision that the item is at. It is given the skill, the
   text of the item, the action, who asked for it, the result of the step that asked, and the newest actions that the
   operator has dealt with, each with its title, options, answer and note, and for an `allow` with its act, target and command. What was sent back is among them. No other
-  agent is given what it said.
+  agent is given what it said. "What a reader is given of the repositories" says what it finds of the others.
 - The settings of the review, the agent and the skill are those of the commit that the item is on.
 - `passed` hands the action to the operator, when there is room under `actions.at_once`. Until then `satelle status`
   and the pages do not count it.

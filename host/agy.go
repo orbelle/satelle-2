@@ -227,7 +227,7 @@ var agy = adapter{
 			s.option("--model", s.model), s.option("--effort", s.effort),
 			[]string{"--mode", s.mode("accept-edits", "accept-edits", "auto"), "--settings", string(settings), "--disable-slash-commands", "--no-server",
 				"--log-file", filepath.Join(filepath.Dir(s.file), agyLog)},
-			s.option("--add-dir", s.facts), s.option("--add-dir", s.attached))
+			s.option("--add-dir", s.facts), s.option("--add-dir", s.repositories), s.option("--add-dir", s.attached))
 	},
 	out: func(line []byte, a *answer) {
 		var m struct {

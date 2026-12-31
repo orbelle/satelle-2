@@ -67,6 +67,9 @@ func TestALookReadsTheCodeOfThatMoment(t *testing.T) {
 	if got := read(t, filepath.Join(dir, "checkout"), "since"); got != "made since\n" {
 		t.Errorf("the checkout holds %q", got)
 	}
+	if got := read(t, filepath.Join(dir, "repositories", "child"), "since"); got != "made since\n" {
+		t.Errorf("the folder of the repository holds %q", got)
+	}
 	if exists(filepath.Join(dir, "change")) || exists(filepath.Join(m.workDir("sto_look"), "since")) {
 		t.Error("the look is given the change of the story, or its worktree has moved")
 	}

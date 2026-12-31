@@ -844,7 +844,7 @@ func (f *Factory) clean(ctx context.Context, a engine.Action, s setting, made *s
 		return nil, err
 	}
 	if !s.hasCommits() || a.Look != nil || a.Backlog != nil || a.Gate == engine.ReviewGate {
-		return facts, nil
+		return f.others(ctx, s.config, made, facts)
 	}
 	diff, err := s.diff(ctx, s.base(), a.Revision.ID)
 	if err != nil {
@@ -855,7 +855,10 @@ func (f *Factory) clean(ctx context.Context, a engine.Action, s setting, made *s
 		return nil, err
 	}
 	file := filepath.Join(made.facts, "change.diff")
-	return append(facts, fact{"the change", file}), writeFile(file, veil(diff))
+	if err := writeFile(file, veil(diff)); err != nil {
+		return nil, err
+	}
+	return f.others(ctx, s.config, made, append(facts, fact{"the change", file}))
 }
 
 func (f *Factory) cold(ctx context.Context, a engine.Action) (engine.Report, error) {
@@ -868,7 +871,7 @@ func (f *Factory) cold(ctx context.Context, a engine.Action) (engine.Report, err
 	} else {
 		s, of, asked, err := f.session(ctx, a)
 		if err != nil {
-			os.RemoveAll(filepath.Join(f.sessionDir(asked.id), "checkout"))
+			f.dropRead(asked.id)
 			return engine.Report{}, err
 		}
 		agent, made, env = of, asked, s.env
@@ -877,7 +880,7 @@ func (f *Factory) cold(ctx context.Context, a engine.Action) (engine.Report, err
 	if !handOf(ctx).goes(after) {
 		return engine.Report{}, errHanded
 	}
-	os.RemoveAll(filepath.Join(f.sessionDir(made.id), "checkout"))
+	f.dropRead(made.id)
 	if f.trialOf(a.Item) == "" {
 		f.worked(a.Agent, agent, r)
 	}
