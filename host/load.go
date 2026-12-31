@@ -24,6 +24,7 @@ const (
 	measuring  = 15 * time.Second
 	longest    = 8
 	remembered = time.Hour
+	easing     = time.Minute
 	loadFile   = "load.json"
 
 	cpuUse     = "cpu use"
@@ -33,9 +34,9 @@ const (
 var procDir = "/proc"
 
 func limitsOf(machineType string) Limits {
-	l := Limits{CPU: 85, Memory: 10, Pressure: Pressure{CPU: 30, IO: 10}, Down: engine.Duration(time.Minute), Up: engine.Duration(time.Minute)}
+	l := Limits{CPU: 85, Memory: 10, Pressure: Pressure{CPU: 30, Memory: 10, IO: 10}, Down: engine.Duration(time.Minute), Up: engine.Duration(time.Minute)}
 	if machineType == engine.Server {
-		l.CPU, l.Pressure.CPU = 0, 60
+		l.CPU, l.Pressure.CPU, l.Pressure.Memory = 0, 60, 20
 	}
 	return l
 }
@@ -117,16 +118,8 @@ func (l Limits) idle(measures []cloud.Measure) bool {
 	return some
 }
 
-func lean(a engine.Action, l Limits, now *cloud.Load) string {
-	if !a.NoPlace || a.Agent == "" || now == nil {
-		return ""
-	}
-	for _, m := range now.Measures {
-		if m.Name == freeMemory {
-			return l.past(m)
-		}
-	}
-	return ""
+func isMemory(m cloud.Measure) bool {
+	return m.Name == freeMemory || m.Name == pressureOf("memory")
 }
 
 type bounds struct {
@@ -138,6 +131,7 @@ type bounds struct {
 	idle    bool
 	settled bool
 	begun   int
+	short   *cloud.Shortage
 }
 
 func (b bounds) within(number int) int { return min(number, b.highest(number)) }
@@ -178,7 +172,7 @@ func (g *governor) turn(b bounds, had int) {
 }
 
 func (g *governor) next(now time.Time, limits Limits, b bounds, measures []cloud.Measure) cloud.Load {
-	l := cloud.Load{At: now, Measures: measures, Number: b.most, Most: b.most, Dynamic: b.dynamic}
+	l := cloud.Load{At: now, Measures: measures, Number: b.most, Most: b.most, Dynamic: b.dynamic, Short: b.short}
 	if b.dynamic && !g.dynamic {
 		g.turn(b, 0)
 	}
@@ -191,7 +185,7 @@ func (g *governor) next(now time.Time, limits Limits, b bounds, measures []cloud
 	worst, by, since := "", "", now
 	for _, m := range measures {
 		why := limits.past(m)
-		if why == "" {
+		if why == "" || isMemory(m) {
 			delete(g.past, m.Name)
 			continue
 		}
@@ -202,9 +196,13 @@ func (g *governor) next(now time.Time, limits Limits, b bounds, measures []cloud
 			worst, by, since = why, m.Name, g.past[m.Name]
 		}
 	}
-	if worst != "" {
+	switch {
+	case worst != "":
 		l.Why = g.pressed(worst, by, now.Sub(since), time.Duration(limits.Down))
-	} else {
+	case b.short != nil:
+		g.calm, g.full = time.Time{}, time.Time{}
+		l.Why = b.short.String()
+	default:
 		l.Why = g.calmed(now, time.Duration(limits.Up), b)
 	}
 	if g.number == b.highest(g.number) {
@@ -283,6 +281,31 @@ type gauge struct {
 	start     *beginning
 	held      map[occupied]bool
 	before    map[occupied]bool
+	short     *cloud.Shortage
+	eased     time.Time
+}
+
+func (g *gauge) shortage(now time.Time, measures []cloud.Measure, limits ...Limits) *cloud.Shortage {
+	for _, m := range measures {
+		for _, l := range limits {
+			why := l.past(m)
+			if why == "" || !isMemory(m) {
+				continue
+			}
+			if g.eased = (time.Time{}); g.short == nil {
+				g.short = &cloud.Shortage{Measure: m.Name, Why: why, Since: now}
+			}
+			return g.short
+		}
+	}
+	switch {
+	case g.short == nil:
+	case g.eased.IsZero():
+		g.eased = now
+	case now.Sub(g.eased) >= easing:
+		g.short = nil
+	}
+	return g.short
 }
 
 func (g *gauge) strainedSince(began time.Time) bool {
@@ -455,6 +478,7 @@ func (f *Factory) recall(now time.Time) {
 	g.at, g.busy, g.all, g.governor, g.last, g.start = time.Time{}, 0, 0, governor{}, nil, s
 	g.held, g.before, g.strained = nil, nil, time.Time{}
 	g.throttled, g.quota = nil, 0
+	g.short, g.eased = nil, time.Time{}
 }
 
 func (f *Factory) settle(c Config) error {
@@ -476,7 +500,10 @@ func (f *Factory) settle(c Config) error {
 	b := bounds{most: c.Machine.Most, dynamic: c.Machine.Dynamic, holds: had}
 	now := resumed(s.left, s.at, b)
 	g.governor = now
-	return f.keepLoad(cloud.Load{At: s.at, Number: now.number, Most: b.highest(now.number), Why: now.began, By: now.by, Dynamic: b.dynamic})
+	if s.at.Sub(s.left.At) < remembered {
+		g.short = s.left.Short
+	}
+	return f.keepLoad(cloud.Load{At: s.at, Number: now.number, Most: b.highest(now.number), Why: now.began, By: now.by, Dynamic: b.dynamic, Short: g.short})
 }
 
 func resumed(left cloud.Load, at time.Time, b bounds) governor {
@@ -625,7 +652,11 @@ func (f *Factory) gauges(c Config, now time.Time) error {
 		g.strained = now
 	}
 	g.notes(held)
-	if first {
+	was := g.short
+	if b.short = g.shortage(now, measures, c.Machine.Limits, *own); (was == nil) != (b.short == nil) {
+		f.share.hurry.Store(true)
+	}
+	if first && b.short == nil {
 		return nil
 	}
 	if b.idle = own.idle(measures); p == nil {

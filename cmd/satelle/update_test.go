@@ -32,7 +32,7 @@ var stamped = sync.OnceValues(func() (map[string]string, error) {
 	built := map[string]string{}
 	for _, version := range []string{older, newer} {
 		built[version] = program + "-" + version
-		if out, err := exec.Command("go", "build", "-ldflags", release.LDFlags(version, "0123abcd"), "-o", built[version], ".").CombinedOutput(); err != nil {
+		if out, err := exec.Command("go", "build", "-ldflags", release.LDFlags(version, "0123abcd")+" "+calm, "-o", built[version], ".").CombinedOutput(); err != nil {
 			return nil, fmt.Errorf("%w\n%s", err, out)
 		}
 	}

@@ -1078,9 +1078,20 @@ container](#a-worker-in-a-container). The running setting and `machines.toml` go
 See [How many items a machine takes](SUBSTRATE.md#how-many-items-a-machine-takes).
 
 `machine_type` says by which limits the load is judged. A `balanced` machine, which each one is of which nothing else is
-said, takes one story less after 1 minute above 85% use of the processors, below 10% free memory, above a CPU pressure
+said, takes one story less after 1 minute above 85% use of the processors, above a CPU pressure
 of 30 or above an io pressure of 10. One of type `server` only processes stories: the use of its processors is no
 limit, and its CPU pressure may be up to 60. Both take one more after 1 minute within all their limits.
+
+Memory holds a machine back at once and altogether. Below 10% free memory, or above a memory pressure of 10, and 20 for
+`server`, it is short of memory and begins no step and no gate, also when it works on nothing. What runs there goes on to
+its end, other machines take the work that waits, and the machine still does what only the prime may do and the tasks that
+a schedule with `on = "machine"` makes for it, also when it is full. It takes work again by itself once its memory has been
+within the limits for 1 minute. The orchestrator gets the limit [`short of memory`](#what-holds-the-factory-back) in the
+list Actions, and `satelle status` gives the shortage at the machine and at each item that waits for it. See
+[When a machine is short of memory](SUBSTRATE.md#when-a-machine-is-short-of-memory).
+When you change to the first release that does this, update the prime first: an earlier prime does not read that a machine
+is short of memory, and may go on handing it work, which the machine gives back.
+
 A machine is idle when the use of its processors and each pressure are at most half of their limits, and its free memory
 is within its limit. When all its places are taken, it then takes one more at its next measurement before which no item
 began for 15 seconds, and does not wait that minute.
@@ -2620,6 +2631,11 @@ Some are for the whole factory or for a place in it:
 - `short of room`: an item that is ready has had no machine with a free place for longer than `machine.room_after`, or a
   machine has taken nothing at all for its load for that long while items wait. Nothing has to be done. Another machine
   would let more run at once. A machine that takes fewer items than its most is no limit.
+- `short of memory`: the machine that it names is short of memory and begins no new step and no new gate. The reason has the
+  measure, its value and its limit. It is for the orchestrator, comes within a minute, and needs neither
+  `machine.room_after` nor work that waits. It ends by itself when the machine takes work again. When it stays or comes
+  again and again, see what runs there, and lower `max_stories` of that machine. See
+  [When a machine is short of memory](SUBSTRATE.md#when-a-machine-is-short-of-memory).
 - `full`: stories wait to get in at a step that is full.
 - `nothing moves`: nothing has left a queue or a parked step for longer than its `issue_after`.
 - `not sent`: the server holds back a message to whoever asked [by mail](#ask-by-mail), and the view says why.
