@@ -439,6 +439,42 @@ type Load struct {
 	By       string    `json:"by,omitempty"`
 	Dynamic  bool      `json:"dynamic,omitempty"`
 	Short    *Shortage `json:"short,omitempty"`
+	Quota    *Quota    `json:"quota,omitempty"`
+	Uses     *Division `json:"uses,omitempty"`
+}
+
+type Quota struct {
+	Processors float64  `json:"processors,omitempty"`
+	Share      *float64 `json:"share,omitempty"`
+	Fault      string   `json:"fault,omitempty"`
+}
+
+type Use struct {
+	Memory     *int64   `json:"memory,omitempty"`
+	Processors *float64 `json:"processors,omitempty"`
+}
+
+func (u Use) String() string {
+	memory, processors := "memory not known", "processors not known"
+	if u.Memory != nil {
+		memory = fmt.Sprintf("%d MB of memory", *u.Memory>>20)
+		if *u.Memory >= 1<<30 {
+			memory = fmt.Sprintf("%.1f GB of memory", float64(*u.Memory)/(1<<30))
+		}
+	}
+	if u.Processors != nil {
+		processors = fmt.Sprintf("%.1f processors", *u.Processors)
+	}
+	return memory + " and " + processors
+}
+
+type Division struct {
+	Here   Use `json:"here"`
+	Others Use `json:"others"`
+}
+
+func (d Division) String() string {
+	return fmt.Sprintf("this factory uses %s, and the others together %s", d.Here, d.Others)
 }
 
 type Shortage struct {
@@ -692,22 +728,42 @@ func (h Host) HeldBack() string {
 	if l == nil {
 		return ""
 	}
-	if l.Short != nil {
-		return "held back: " + l.Short.String()
+	quota := ""
+	if h.Prime {
+		quota = l.HeldByQuota()
 	}
 	var by []string
 	switch {
+	case l.Short != nil:
+		by, full = append(by, "held back: "+l.Short.String()), ""
 	case l.By != "":
 		by = append(by, "held back by "+l.By+": "+l.Why)
 	case l.Dynamic && l.Number == l.Most && len(l.Measures) != 0:
 		by = append(by, "dynamic: "+l.Why)
-	case full == "":
-		return "no limit holds it back: " + l.Why
+	case full == "" && (quota == "" || l.Quota.Fault != ""):
+		by = append(by, "no limit holds it back: "+l.Why)
 	}
 	if full != "" {
 		by = append(by, "held back: "+full)
 	}
+	if quota != "" {
+		by = append(by, quota)
+	}
 	return strings.Join(by, "; ")
+}
+
+func (l Load) HeldByQuota() string {
+	switch {
+	case l.Quota == nil:
+		return ""
+	case l.Quota.Fault != "":
+		return "whether its processor quota holds it back is not known: " + l.Quota.Fault
+	}
+	share := "a share of the periods that is not known,"
+	if l.Quota.Share != nil {
+		share = fmt.Sprintf("%v%% of the periods", *l.Quota.Share)
+	}
+	return fmt.Sprintf("its processor quota held it back in %s since the measurement before (processors: %v)", share, l.Quota.Processors)
 }
 
 func (l Load) Takes() string {

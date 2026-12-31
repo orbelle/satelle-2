@@ -169,6 +169,7 @@ func (f *Factory) read(ctx context.Context, name string, s Secret) (string, erro
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return group{id: cmd.Process.Pid, kept: true}.signal() }
 	out, err := cmd.Output()
+	f.counts(file)(timeOf(cmd.ProcessState))
 	value := strings.TrimRight(string(out), "\r\n")
 	if err != nil {
 		err = fmt.Errorf("%s ended with %w", filepath.Base(s.Command), err)

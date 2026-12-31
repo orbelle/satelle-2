@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -25,15 +26,19 @@ func (s *started) readsIn(number int, into any, args ...string) {
 	}
 }
 
-func (w *world) signedInFor(factory string) bool {
+func (w *world) machinesOf(factory string) (views []string) {
 	w.t.Helper()
 	for _, row := range regexp.MustCompile(`<tr class="row" id="(machine-\d+)"`).FindAllStringSubmatch(w.open("/f/"+factory+"/machines"), -1) {
-		view := shown(w.item("/f/" + factory + "/machines?open=" + row[1]).Body)
-		if strings.Contains(view, "Signed in by the factory "+factory+" (key for work)") && strings.Contains(view, "it is the orchestrator now") {
-			return true
-		}
+		views = append(views, shown(w.item("/f/"+factory+"/machines?open="+row[1]).Body))
 	}
-	return false
+	return views
+}
+
+func (w *world) signedInFor(factory string) bool {
+	w.t.Helper()
+	return slices.ContainsFunc(w.machinesOf(factory), func(view string) bool {
+		return strings.Contains(view, "Signed in by the factory "+factory+" (key for work)") && strings.Contains(view, "it is the orchestrator now")
+	})
 }
 
 func TestOneContainerLeadsTwoFactoriesAndOneThatFailsLeavesTheOtherAtWork(t *testing.T) {
@@ -96,6 +101,23 @@ func TestOneContainerLeadsTwoFactoriesAndOneThatFailsLeavesTheOtherAtWork(t *tes
 			return now.prime() && len(now.Runs) == 1 && now.Runs[0].Item == ids[name]
 		})
 		w.await("the page of "+name+" shows the container as the one that leads, with the key of "+name, func() bool { return w.signedInFor(name) })
+	}
+	const uses = `uses \d+(\.\d)? [MG]B of memory and \d+\.\d processors`
+	divided := regexp.MustCompile(`(?m)^factory 1, trial ` + uses + `\nfactory 2, second ` + uses + `\nsatelle itself and what cannot be told apart: \d+(\.\d)? [MG]B of memory and \d+\.\d processors$`)
+	w.await("status says what each factory uses, and what cannot be told apart", func() bool { return divided.MatchString(box.satelle("status")) })
+	for i, name := range names {
+		w.await("the page of "+name+" says what it uses, and what the others use together", func() bool {
+			for _, view := range w.machinesOf(name) {
+				_, use, _ := strings.Cut(view, " Use this factory uses ")
+				if use, _, _ = strings.Cut(use, " Works on "); strings.Contains(use, names[1-i]) {
+					t.Errorf("the page of %s names the other factory at Use: %s", name, use)
+				}
+				if regexp.MustCompile(`^\d.* processors, and the others together \d.* processors$`).MatchString(use) {
+					return true
+				}
+			}
+			return false
+		})
 	}
 	ends := func(number int, name string) {
 		t.Helper()

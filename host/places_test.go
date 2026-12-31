@@ -520,6 +520,11 @@ func TestAFactoryAloneOnItsMachineHasTheNumberOfItsOwn(t *testing.T) {
 			t.Errorf("after %d readings a factory alone in the service sees %+v, and one without it %+v", i, a, b)
 		}
 		numbers = append(numbers, a.Number)
+		s, err := readSharing()
+		must(t, err)
+		if l := alone.loaded(); l != nil && l.Uses != nil || s.Uses != nil || s.Rest != nil {
+			t.Fatalf("after %d readings the use of a machine with one factory is divided: %+v, %+v", i, l, s)
+		}
 	}
 	if slices.Max(numbers) != 3 || slices.Min(numbers) != 1 {
 		t.Errorf("the number did not move: %v", numbers)

@@ -50,6 +50,7 @@ type Commands struct {
 	Through []string
 	End     syscall.Signal
 	Hide    func(string) string
+	Over    func(*os.ProcessState)
 }
 
 func (c Commands) Run(ctx context.Context, a Action) Report {
@@ -66,6 +67,9 @@ func (c Commands) Run(ctx context.Context, a Action) Report {
 	err = cmd.Run()
 	if cmd.ProcessState == nil {
 		return Report{Verdict: Cannot, Reason: err.Error()}
+	}
+	if c.Over != nil {
+		c.Over(cmd.ProcessState)
 	}
 	return c.Read(a, scratch, cmd.ProcessState.ExitCode(), err)
 }

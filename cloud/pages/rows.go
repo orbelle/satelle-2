@@ -407,7 +407,11 @@ func (p page) machine(h machine) []field {
 	if takes := h.takes(); takes != "" {
 		fields = append(fields, field{Label: "Places", Text: takes})
 	}
-	fields = append(fields, field{Label: "Load", Text: h.measured()}, field{Label: "Works on", List: works})
+	fields = append(fields, field{Label: "Load", Text: h.measured()})
+	if l := h.Load(); l != nil && l.Uses != nil {
+		fields = append(fields, field{Label: "Use", Text: l.Uses.String()})
+	}
+	fields = append(fields, field{Label: "Works on", List: works})
 	if less := h.less(); len(less) != 0 {
 		fields = append(fields, field{Label: "Takes less", List: less})
 	}

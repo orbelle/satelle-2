@@ -392,6 +392,9 @@ factory 2, wrong: not well, signing in: .*the sign-in was refused.*
 factory 3, gone: not well, cloning: .*nothing\.git.*
 (?s:.*)factory 4, shut: not well, joining: .*the factory is shut.*
 factory 5, bare: not well, ended: .*it needs a key in SATELLE_AGENT_SIGNIN_KEY.*
+factory 1, good uses memory not known and processors not known
+(factory [2-5], (wrong|gone|shut|bare) uses memory not known and processors not known
+){4}satelle itself and what cannot be told apart: memory not known and processors not known
 $`)
 	if said := b.says(); !want.MatchString(said) {
 		t.Errorf("status says\n%s", said)

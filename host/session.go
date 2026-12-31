@@ -227,7 +227,7 @@ func (f *Factory) begin(ctx context.Context, agent Agent, s session, env []strin
 	}
 	defer stderr.Close()
 	cmd.Stdout, cmd.Stderr = stdout, stderr
-	c := &child{file: file, agent: agent, session: s.id, attached: s.attached, answer: answer{calls: map[string]string{}, commands: s.commands, dir: s.dir}, doing: activity{Heard: time.Now()}}
+	c := &child{file: file, uses: f.counts(file), agent: agent, session: s.id, attached: s.attached, answer: answer{calls: map[string]string{}, commands: s.commands, dir: s.dir}, doing: activity{Heard: time.Now()}}
 	if c.scratch, err = f.folder(file); err == nil {
 		cmd.Env = append(cmd.Env, "TMPDIR="+filepath.Join(c.scratch, ownFiles))
 		err = c.hears(f, out, faults)

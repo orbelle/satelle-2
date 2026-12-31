@@ -3,6 +3,8 @@ package integration
 import (
 	"os"
 	"path/filepath"
+	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -38,6 +40,12 @@ func TestTheServiceWorksForTheFactoriesOfAMachine(t *testing.T) {
 		id := m.raise("a story", "Do it\nmake file made | changed")
 		w.await("the story of "+factory+" ends", func() bool { return m.ended(id) })
 		w.endedOnce(m.log(), id)
+	}
+
+	if runtime.GOOS == "linux" {
+		const uses = ` uses \d+(\.\d)? [MG]B of memory and \d+\.\d processors\n`
+		divided := regexp.MustCompile(`\nsecond` + uses + `trial` + uses + `satelle itself and what cannot be told apart: \d+(\.\d)? [MG]B of memory and \d+\.\d processors\n`)
+		w.await("status of one factory says what each of them uses", func() bool { return divided.MatchString(m.ok("status")) })
 	}
 
 	m.factory = factories[0]

@@ -793,7 +793,14 @@ func (m machine) fault() string {
 
 func (m machine) load() string {
 	if l := m.Load(); l != nil {
-		return lines(l.Takes(), l.Measured())
+		quota, uses := "", ""
+		if m.Prime {
+			quota = l.HeldByQuota()
+		}
+		if l.Uses != nil {
+			uses = l.Uses.String()
+		}
+		return lines(l.Takes(), l.Measured(), quota, uses)
 	}
 	return ""
 }

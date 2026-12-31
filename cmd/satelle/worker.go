@@ -168,6 +168,16 @@ func (c call) severalStatus(s *host.Several) error {
 	for _, state := range all {
 		c.say("%s", state)
 	}
+	rest := s.Rest()
+	if rest == nil {
+		return nil
+	}
+	for _, state := range all {
+		if state.Uses != nil {
+			c.say("%s uses %s", state.Title(), state.Uses)
+		}
+	}
+	c.say("%s", restUses(*rest))
 	return nil
 }
 

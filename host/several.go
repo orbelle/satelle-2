@@ -19,6 +19,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/orbelle/satelle/v2/cloud"
 )
 
 const (
@@ -50,10 +52,11 @@ type FactoryState struct {
 	Name   string
 	Phase  string
 	Well   bool
-	Fault  string `json:",omitempty"`
+	Fault  string     `json:",omitempty"`
+	Uses   *cloud.Use `json:",omitempty"`
 }
 
-func (s FactoryState) title() string {
+func (s FactoryState) Title() string {
 	title := fmt.Sprintf("factory %d", s.Number)
 	if s.Name != "" {
 		title += ", " + s.Name
@@ -63,9 +66,9 @@ func (s FactoryState) title() string {
 
 func (s FactoryState) String() string {
 	if s.Well {
-		return s.title() + ": well, " + s.Phase
+		return s.Title() + ": well, " + s.Phase
 	}
-	return s.title() + ": not well, " + s.Phase + ": " + s.Fault
+	return s.Title() + ": not well, " + s.Phase + ": " + s.Fault
 }
 
 type Several struct {
@@ -74,6 +77,7 @@ type Several struct {
 	all    []*oneOf
 	tell   func(string)
 	out    io.Writer
+	meter  meter
 	mu     sync.Mutex
 }
 
@@ -82,6 +86,12 @@ type oneOf struct {
 	home  string
 	now   FactoryState
 	mends bool
+	pid   int
+}
+
+type usage struct {
+	Factories map[string]cloud.Use
+	Rest      cloud.Use
 }
 
 func GivenFactories(environment []string) (*Several, error) {
@@ -181,9 +191,12 @@ func (s *Several) Prepare() error {
 				return err
 			}
 		}
-		if err := copies(program, o.program()); err != nil {
+		if err := errors.Join(copies(program, o.program()), os.RemoveAll(filepath.Join(o.home, useFile))); err != nil {
 			return err
 		}
+	}
+	if err := os.RemoveAll(s.useFile()); err != nil {
+		return err
 	}
 	return s.keep()
 }
@@ -231,7 +244,77 @@ func (s *Several) States() (all []FactoryState, err error) {
 	if err == nil {
 		err = json.Unmarshal(data, &all)
 	}
+	if now, is := s.usage(); is {
+		for i := range all {
+			use := now.Factories[strconv.Itoa(all[i].Number)]
+			all[i].Uses = &use
+		}
+	}
 	return all, err
+}
+
+func (s *Several) useFile() string { return filepath.Join(s.folder, useFile) }
+
+func (s *Several) usage() (now usage, is bool) {
+	data, err := os.ReadFile(s.useFile())
+	if errors.Is(err, os.ErrNotExist) {
+		return now, false
+	}
+	if json.Unmarshal(data, &now) != nil {
+		now = usage{}
+	}
+	return now, true
+}
+
+func (s *Several) Rest() *cloud.Use {
+	now, is := s.usage()
+	if !is {
+		return nil
+	}
+	return &now.Rest
+}
+
+func (s *Several) divides(now time.Time) error {
+	runs := map[string]map[string]int{}
+	s.mu.Lock()
+	for _, o := range s.all {
+		runs[strconv.Itoa(o.now.Number)] = map[string]int{strconv.Itoa(o.pid): o.pid}
+	}
+	s.mu.Unlock()
+	uses, rest := s.meter.read(now, os.Getpid(), runs)
+	puts := func(value any, to string) error {
+		data, err := json.Marshal(value)
+		if err != nil {
+			return err
+		}
+		part := s.useFile() + ".part"
+		return errors.Join(writeFile(part, string(data)), os.Rename(part, to))
+	}
+	err := puts(usage{uses, rest}, s.useFile())
+	for _, o := range s.all {
+		err = errors.Join(err, puts(divided(uses, strconv.Itoa(o.now.Number)), filepath.Join(o.home, useFile)))
+	}
+	return err
+}
+
+func (s *Several) measures(ctx context.Context) {
+	said := ""
+	for ; ctx.Err() == nil; wait(ctx, measuring) {
+		fault := ""
+		if err := s.divides(time.Now()); err != nil {
+			fault = "what each factory uses cannot be written: " + err.Error()
+		}
+		if fault != "" && fault != said {
+			s.tell(fault)
+		}
+		said = fault
+	}
+}
+
+func (s *Several) runs(o *oneOf, pid int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	o.pid = pid
 }
 
 func (s *Several) Phases() (phases []string, well bool) {
@@ -272,6 +355,9 @@ func (s *Several) Work(ctx context.Context, tell func(string), out io.Writer) {
 			}
 		})
 	}
+	if len(s.all) > 1 {
+		all.Go(func() { s.measures(ctx) })
+	}
 	all.Wait()
 }
 
@@ -282,7 +368,7 @@ type titled struct {
 
 func (n titled) Write(line []byte) (int, error) {
 	n.s.mu.Lock()
-	title := n.o.now.title()
+	title := n.o.now.Title()
 	n.s.mu.Unlock()
 	_, err := fmt.Fprintf(n.s.out, "%s: %s\n", title, strings.TrimSuffix(string(line), "\n"))
 	return len(line), err
@@ -300,10 +386,15 @@ func (s *Several) turn(ctx context.Context, o *oneOf) (why string) {
 	if err := inDomain(s.folder, o.home, cmd.Start); err != nil {
 		return err.Error()
 	}
+	s.runs(o, cmd.Process.Pid)
 	over := make(chan struct{})
 	go func() {
 		defer close(over)
 		cmd.Wait()
+		if len(s.all) > 1 {
+			s.meter.spent.notes(strconv.Itoa(o.now.Number), strconv.Itoa(cmd.Process.Pid), timeOf(cmd.ProcessState))
+		}
+		s.runs(o, 0)
 		says.end()
 	}()
 	looks := time.NewTicker(everyLook)

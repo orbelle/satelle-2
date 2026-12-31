@@ -425,6 +425,11 @@ A machine is short of memory while its free memory is below its limit or its mem
 the limits of its `machine_type` in the table above, and those that its user set in `machine.toml` hold beside them, see
 "Several factories on one machine". A measure that cannot be read does not count.
 
+The free memory is that of the machine. Where the control group of `satelle serve`, or one above it, has a limit of memory
+below the memory of the machine, as in a container with a limit, it is what is left of that limit, in percent of it. What
+the kernel can drop, such as cached files, counts as free. Of several limits the one that leaves the least counts. This
+is read with cgroup v2 only.
+
 It holds from the measurement that finds it, without the wait of a minute, and also on a machine that works on nothing.
 From then on the machine begins no step and no gate, also none with `no_place`, and does not look for the answer of a gate
 with `ask`. Other machines take the work that waits. Work that was handed to it just before and has not begun goes back,
@@ -502,6 +507,8 @@ up = "3m"
 - The work of a step or gate with `no_place` takes none of these places and waits for none, and nor does a task that a
   schedule made for this machine while it is short of memory.
 - A `satelle serve` started by hand, and the service of another user, do not share these places and are not counted.
+- `satelle status` says how much memory and how many processors each factory here uses, by its name: see
+  [When a machine that leads is overloaded](MACHINES.md#when-a-machine-that-leads-is-overloaded).
 
 ### How much memory a run takes
 

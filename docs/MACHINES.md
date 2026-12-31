@@ -394,6 +394,34 @@ the line "agents kept from secrets" stops no work: see
 
 A longer limit hides a busy machine and does not mend it. First let fewer items run there, and then look at the limit.
 
+### When a machine that leads is overloaded
+
+A machine that leads works for its factories also when it has no item. Two signs show that this alone is too much for it.
+`satelle status` on that machine says them, and so does the page Machines in the opened row, at Load:
+
+- **Its memory holds it back**: "short of memory", with the free memory and its limit.
+- **Its processor quota held it back**: the share of the periods since the measurement before in which the quota was used
+  up, and how many processors it gives.
+
+One such line is only a busy moment. The lead is overloaded when one of them comes again and again, also while few items
+run there. Then divide its factories over more boxes, or make the box larger.
+
+Which factory to move is said by what each of them uses. On a machine that works for more than one, `satelle status` has a
+line for each factory, by its name, with the memory and the processors that it uses. In a
+[container with several factories](RUN.md#several-factories-in-one-container) that is `satelle status` of the container,
+and `satelle worker --in N status` has the two signs. The page of a factory says at Use how much of the machine this factory uses, and how much the others use together, and names
+none of them.
+
+- The memory is that of the measurement, and the processors are the average since the measurement before. So they are
+  not known at the first one.
+- To a factory counts all that its steps, gates, agents, checks and scripts of a secret started, also what left their group
+  of processes. In a container with several factories its own `satelle serve` counts too.
+- "satelle itself and what cannot be told apart" is the rest. In [the service](RUN.md#the-service) one `satelle serve` works
+  for all factories, so it stands there, with the git commands that it calls itself.
+- What another service starts for a run, such as a container of Docker, is in none of these lines.
+- What cannot be read is said to be not known. The use is read on Linux only, and the limit of memory and the processor
+  quota only with cgroup v2.
+
 ## What factories and stories share
 
 The files of each story are in a worktree of their own. The machine is not divided. Apart from the load, all stories of

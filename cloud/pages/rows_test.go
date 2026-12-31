@@ -302,25 +302,38 @@ func TestTheViewOfAMachineSaysItsLoadInOneLineAndWhichLimitHoldsItBack(t *testin
 	const full = "every place is taken by another factory of this machine"
 	measures := []cloud.Measure{{Name: "cpu use", Value: 90}, {Name: "io pressure", Value: 3}}
 	const measured = "cpu use 90%, io pressure 3%; "
+	const short = "held back: short of memory: free memory is 7% and the least is 10%"
+	const holds = "its processor quota held it back in 19% of the periods since the measurement before (processors: 2)"
+	share, memory, processors := 19.0, int64(1331)<<20, 0.72
+	quota := &cloud.Quota{Processors: 2, Share: &share}
+	division := &cloud.Division{Here: cloud.Use{Memory: &memory, Processors: &processors}, Others: cloud.Use{Processors: &processors}}
+	const uses = "this factory uses 1.3 GB of memory and 0.7 processors, and the others together memory not known and 0.7 processors"
+	prime := map[string]bool{"a lead with a quota": true, "a lead with a quota and short of memory": true, "a lead with a quota below its most": true, "a lead with a quota that is not known": true}
 	for name, c := range map[string]struct {
 		load *cloud.Load
 		full string
 		want string
 	}{
-		"below its most":              {&cloud.Load{Number: 2, Most: 4, By: "cpu use", Why: past, Measures: measures}, "", measured + "held back by cpu use: " + past},
-		"coming back":                 {&cloud.Load{Number: 2, Most: 4, By: "io pressure", Why: within + " for 15s", Measures: measures}, "", measured + "held back by io pressure: " + within + " for 15s"},
-		"dynamic, past a limit":       {&cloud.Load{Number: 3, Most: 3, Dynamic: true, Why: past, Measures: measures}, "", measured + "dynamic: " + past},
-		"dynamic, within them":        {&cloud.Load{Number: 3, Most: 3, Dynamic: true, Why: within, Measures: measures}, "", measured + "dynamic: " + within},
-		"at its most":                 {&cloud.Load{Number: 4, Most: 4, Why: within, Measures: measures}, "", measured + "no limit holds it back: " + within},
-		"just started":                {&cloud.Load{Number: 2, Most: 2, Dynamic: true, Why: "it has just started"}, "", "not measured yet; no limit holds it back: it has just started"},
-		"full":                        {&cloud.Load{Number: 4, Most: 4, Why: within, Measures: measures}, full, measured + "held back: " + full},
-		"full and below its most":     {&cloud.Load{Number: 2, Most: 4, By: "cpu use", Why: past, Measures: measures}, full, measured + "held back by cpu use: " + past + "; held back: " + full},
-		"short of memory":             {&cloud.Load{Number: 2, Most: 4, By: "cpu use", Why: past, Measures: measures, Short: &cloud.Shortage{Why: "free memory is 7% and the least is 10%"}}, full, measured + "held back: short of memory: free memory is 7% and the least is 10%"},
-		"without a load that it says": {nil, "", "not reported"},
+		"a lead with a quota":                     {&cloud.Load{Number: 4, Most: 4, Why: within, Measures: measures, Quota: quota}, "", measured + holds},
+		"a lead with a quota and short of memory": {&cloud.Load{Number: 4, Most: 4, Why: within, Measures: measures, Quota: quota, Short: &cloud.Shortage{Why: "free memory is 7% and the least is 10%"}}, "", measured + short + "; " + holds},
+		"a lead with a quota below its most":      {&cloud.Load{Number: 2, Most: 4, By: "cpu use", Why: past, Measures: measures, Quota: quota}, "", measured + "held back by cpu use: " + past + "; " + holds},
+		"a lead with a quota that is not known":   {&cloud.Load{Number: 4, Most: 4, Why: within, Measures: measures, Quota: &cloud.Quota{Fault: "it is torn"}}, "", measured + "no limit holds it back: " + within + "; whether its processor quota holds it back is not known: it is torn"},
+		"a quota where another machine leads":     {&cloud.Load{Number: 4, Most: 4, Why: within, Measures: measures, Quota: quota}, "", measured + "no limit holds it back: " + within},
+		"with other factories":                    {&cloud.Load{Number: 4, Most: 4, Why: within, Measures: measures, Uses: division}, "", measured + "no limit holds it back: " + within + " Use " + uses},
+		"below its most":                          {&cloud.Load{Number: 2, Most: 4, By: "cpu use", Why: past, Measures: measures}, "", measured + "held back by cpu use: " + past},
+		"coming back":                             {&cloud.Load{Number: 2, Most: 4, By: "io pressure", Why: within + " for 15s", Measures: measures}, "", measured + "held back by io pressure: " + within + " for 15s"},
+		"dynamic, past a limit":                   {&cloud.Load{Number: 3, Most: 3, Dynamic: true, Why: past, Measures: measures}, "", measured + "dynamic: " + past},
+		"dynamic, within them":                    {&cloud.Load{Number: 3, Most: 3, Dynamic: true, Why: within, Measures: measures}, "", measured + "dynamic: " + within},
+		"at its most":                             {&cloud.Load{Number: 4, Most: 4, Why: within, Measures: measures}, "", measured + "no limit holds it back: " + within},
+		"just started":                            {&cloud.Load{Number: 2, Most: 2, Dynamic: true, Why: "it has just started"}, "", "not measured yet; no limit holds it back: it has just started"},
+		"full":                                    {&cloud.Load{Number: 4, Most: 4, Why: within, Measures: measures}, full, measured + "held back: " + full},
+		"full and below its most":                 {&cloud.Load{Number: 2, Most: 4, By: "cpu use", Why: past, Measures: measures}, full, measured + "held back by cpu use: " + past + "; held back: " + full},
+		"short of memory":                         {&cloud.Load{Number: 2, Most: 4, By: "cpu use", Why: past, Measures: measures, Short: &cloud.Shortage{Why: "free memory is 7% and the least is 10%"}}, full, measured + "held back: short of memory: free memory is 7% and the least is 10%"},
+		"without a load that it says":             {nil, "", "not reported"},
 	} {
 		offer, err := json.Marshal(map[string]any{"items": 4, "load": c.load, "full": c.full})
 		w.must(err)
-		w.source.hosts[1].Offer = offer
+		w.source.hosts[1].Offer, w.source.hosts[1].Prime = offer, prime[name]
 		open := w.opened("machine-7")
 		if got := strings.TrimSpace(between(open, " Load ", " Works on ")); got != c.want {
 			t.Errorf("%s: the line Load says %q, and not %q", name, got, c.want)
