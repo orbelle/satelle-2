@@ -961,6 +961,28 @@ func TestTheListOfFactoriesIsFetchedOnlyWhenATileChanged(t *testing.T) {
 	}
 }
 
+func TestThePageIsLaidOutOnceASecondHoweverManyAgesItCounts(t *testing.T) {
+	t.Parallel()
+	d := filled(t).desk(listed)
+	var before, after []string
+	const ages = "[...document.querySelectorAll('time[data-ago][datetime]')].map(e => e.textContent)"
+	d.tick(time.Second)
+	d.Run(ages, &before)
+	laid := d.Layouts()
+	d.tick(time.Second)
+	laid = d.Layouts() - laid
+	d.Run(ages, &after)
+	gone := 0
+	for i := range before {
+		if before[i] != after[i] {
+			gone++
+		}
+	}
+	if gone < 10 || laid >= gone/2 {
+		t.Errorf("in a second %d ages go on, and the page is laid out %d times", gone, laid)
+	}
+}
+
 func TestTheCountOfTheLastDayGoesDownWithoutAnAnswerOfTheServer(t *testing.T) {
 	t.Parallel()
 	w := filled(t)
