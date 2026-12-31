@@ -16,6 +16,7 @@ import (
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/internal/testutil"
 	"github.com/orbelle/satelle/v2/ledger"
 	"github.com/orbelle/satelle/v2/staff"
 )
@@ -765,15 +766,31 @@ func (h hirings) joinedAs(machines ...string) {
 	})
 }
 
+func (h hirings) hearsAnew(machines ...string) {
+	h.t.Helper()
+	before := h.a.role.heard()
+	h.a.until(fmt.Sprintf("the prime hears %q again", machines), func() bool {
+		known := h.a.role.known()
+		return !slices.ContainsFunc(machines, func(name string) bool {
+			return !slices.ContainsFunc(known, func(o cloud.Host) bool { return o.Machine == name && serves(o) && o.Seen.After(before) })
+		})
+	})
+}
+
 func (h hirings) isAtItsTurn(name string, called bool, due ...string) {
 	h.t.Helper()
-	h.a.until(fmt.Sprintf("status says that %s is replaced and %q are still due", name, due), func() bool {
-		p := h.pool(h.a)
+	var p PoolStatus
+	testutil.Until(h.t, 20*time.Millisecond, fmt.Sprintf("status says that %s is replaced and %q are still due", name, due), func() bool {
+		p = h.pool(h.a)
 		var others []string
 		for _, d := range p.Due {
 			others = append(others, d.Machine)
 		}
 		return p.Replaces != nil && p.Replaces.Machine == name && p.Replaces.Called == called && slices.Equal(others, due)
+	}, func() string {
+		text, err := json.Marshal(p)
+		must(h.t, err)
+		return fmt.Sprintf("status says of the pool %s\n%s", text, h.a.said.String())
 	})
 }
 
@@ -815,6 +832,7 @@ func TestMachinesOfAPoolAreReplacedOneAfterAnotherWhenThePrimeTakesANewerRelease
 	first, second := on["host 2"], on["host 3"]
 	h.a.keeps("a-value-of-one-4813")
 	h.joinedAs(prime, "builder-1", "builder-2")
+	h.hearsAnew("builder-1", "builder-2")
 	h.runsRelease("2.3.2")
 	h.isAtItsTurn("builder-1", false, prime, "builder-2")
 	h.open(first[0])
