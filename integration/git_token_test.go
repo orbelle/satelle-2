@@ -126,7 +126,7 @@ func TestAWorkerWithoutAGitTokenWorksWithTokensOfTheServerAndGoesOnWhenTheyEnd(t
 	w := newWorld(t)
 	w.github = githubtest.New(t)
 	f := &forge{GitHub: w.github}
-	host, api := gitHost(t, w.remotes, f.good, nil), w.github.Listener.Addr().String()
+	host, api := gitHost(t, w.remotes, func(_, token string) bool { return f.good(token) }, nil), w.github.Listener.Addr().String()
 	f.address = oneAddress(t, func() string { return host.Listener.Addr().String() }, func() string { return api })
 	w.github.URL = "http://" + f.address
 	w.github.Installs(7, "acme", []string{"ann-at-github"}, githubtest.Repository{ID: 71, Name: "acme/trial"}, githubtest.Repository{ID: 72, Name: "acme/child"})
@@ -151,7 +151,7 @@ func TestAWorkerWithoutAGitTokenWorksWithTokensOfTheServerAndGoesOnWhenTheyEnd(t
 	})
 	m.login()
 	m.ok("join", "--as", "lead", "--no-service")
-	workKey := m.keyOf("worker", "--work")
+	workKey := m.keyOf("trial", "worker", "--work")
 	ca := filepath.Join(m.home, "ca.pem")
 	writeFile(t, ca, string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: tools.Certificate().Raw})))
 	given := []string{"SSL_CERT_FILE=" + ca, "GIT_SSL_CAINFO=" + ca, "SATELLE_SERVER=" + w.server, "SATELLE_FACTORY_URL=https://" + f.address + "/trial.git",
