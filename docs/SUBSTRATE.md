@@ -797,10 +797,11 @@ three calls:
   on this page is ignored.
 
 **When a machine is started.** An item waits for a machine when each one that may do its work is full, or when none that takes
-new work has a role for it. Satelle then starts one for a role that has its workflow, up to the most of that role. A machine
-that is on its way counts for one such item, and so does one that is there without work. Work that waits for something else,
-such as a person, another story, an agent at its limit or `parallel.limit`, starts none. A role with less than its fewest
-gets one too.
+new work has a role for it. One that has a role for it but says that it cannot work yet, for example until it has fetched the
+applied commit, counts as one that has it, for at most `pool.idle`. Satelle then starts one for a role that has its workflow,
+up to the most of that role. A machine that is on its way counts for one such item, and so does one that is there without
+work. Work that waits for something else, such as a person, another story, an agent at its limit or `parallel.limit`, starts
+none. A role with less than its fewest gets one too.
 
 **When a machine is stopped.** One that had no work for `pool.idle` is given nothing new and then stopped, while its role has
 more than its fewest. One that has not joined within `pool.idle` is stopped too, and another is started when work still waits.
