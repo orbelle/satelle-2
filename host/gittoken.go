@@ -128,12 +128,28 @@ func handsToken(out io.Writer, token string) error {
 	return err
 }
 
+func refusesAgent() error {
+	inside := ""
+	if root := os.Getenv("SATELLE_FACTORY"); os.Getenv("SATELLE_SESSION") != "" {
+		inside = ofAgent
+	} else if root != "" {
+		var err error
+		if inside, _, _, err = (&Factory{Root: root}).inside(); err != nil {
+			return untold(err)
+		}
+	}
+	if inside == ofAgent {
+		return errors.New("an agent gets no git token of the server")
+	}
+	return nil
+}
+
 func GitCredential(ctx context.Context, args []string, in io.Reader, out io.Writer) error {
 	if len(args) != 1 {
 		return errors.New("it takes: get, store or erase")
 	}
-	if os.Getenv("SATELLE_SESSION") != "" {
-		return errors.New("an agent gets no git token of the server")
+	if err := refusesAgent(); err != nil {
+		return err
 	}
 	asked, said := "", map[string]string{}
 	lines := bufio.NewScanner(in)
@@ -166,7 +182,7 @@ func GitCredential(ctx context.Context, args []string, in io.Reader, out io.Writ
 		_, err := io.WriteString(out, signed)
 		return err
 	}
-	if said["protocol"] != "https" || !fromServer() {
+	if said["protocol"] != "https" || !fromServer() || !startedHere() {
 		return nil
 	}
 	at, err := client.Which(os.Getenv("SATELLE_SERVER"))

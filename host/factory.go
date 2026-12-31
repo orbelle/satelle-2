@@ -263,6 +263,7 @@ type Factory struct {
 	tell     func(string)
 	notices  func(string)
 	moved    sync.Map
+	fetching sync.Map
 
 	begun     begun
 	trusting  sync.Mutex

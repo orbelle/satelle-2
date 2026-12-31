@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -82,7 +83,53 @@ type forge struct {
 	*githubtest.GitHub
 	lineWatch
 	address string
+	holds   atomic.Pointer[holding]
 }
+
+type holding struct {
+	begins, ends chan struct{}
+	seen         sync.Once
+}
+
+const (
+	asksForTokens = `asks() {
+	for as in env "env -u SATELLE_SESSION" "env -u SATELLE_SESSION -u SATELLE_FACTORY"; do
+		printf 'protocol=https\nhost=ADDRESS\n\n' | $as git credential fill || true
+		printf 'protocol=https\nhost=ADDRESS\n\n' | $as "$SATELLE" git-credential get || true
+	done
+}
+export GIT_TERMINAL_PROMPT=0
+`
+	agentTakes = asksForTokens + `took="$HOME/took-$SATELLE_ITEM"
+mkdir "$took"
+asks > "$took/agent" 2>&1
+step-take > "$took/said" 2>&1 || { touch "$took/failed"; say failed "the script take failed"; }
+`
+	takes = "#!/bin/sh\nset -eux\n" + asksForTokens + `took="$HOME/took-$SATELLE_ITEM"
+newest=refs/remotes/origin/newest-$SATELLE_ITEM
+awaits() { while test ! -e "$took/$1"; do sleep 0.1; done; }
+refused() { if "$@"; then exit 1; fi; }
+asks > "$took/script" 2>&1
+touch "$took/ready"
+awaits landed
+refused git rev-parse --verify "$newest"
+refused git -C "$SATELLE_FACTORY" rev-parse --verify "$newest"
+"$SATELLE" fetch &
+awaits held
+for process in /proc/[0-9]*; do
+	cat "$process/environ" "$process/cmdline" 2> /dev/null || true
+done > "$took/processes"
+touch "$took/looked"
+wait $!
+"$SATELLE" fetch factory
+git cat-file -e "$newest:newest"
+git -C "$SATELLE_FACTORY" cat-file -e "$newest:newest"
+refused git push origin "HEAD:refs/heads/pushed-$SATELLE_ITEM"
+refused git -C "$SATELLE_FACTORY" push origin "HEAD:refs/heads/pushed-$SATELLE_ITEM"
+refused git fetch https://ADDRESS/other.git
+refused "$SATELLE" fetch https://ADDRESS/other.git
+`
+)
 
 func (f *forge) good(token string) bool {
 	_, permissions, ends := f.Given(token)
@@ -90,6 +137,10 @@ func (f *forge) good(token string) bool {
 		return false
 	}
 	f.looks(f.address, token)
+	if h := f.holds.Load(); h != nil {
+		h.seen.Do(func() { close(h.begins) })
+		<-h.ends
+	}
 	return true
 }
 
@@ -100,6 +151,18 @@ func (f *forge) tokens() (all []string) {
 		}
 	}
 	return all
+}
+
+func (w *world) landsNewest(id string) {
+	w.t.Helper()
+	for _, name := range []string{"child.git", "trial.git"} {
+		at := filepath.Join(w.t.TempDir(), "at")
+		git(w.t, w.remotes, "clone", "-q", name, at)
+		writeFile(w.t, filepath.Join(at, "newest"), "x\n")
+		git(w.t, at, "add", "newest")
+		git(w.t, at, "commit", "-q", "-m", "Newest")
+		git(w.t, at, "push", "-q", "origin", "HEAD:refs/heads/newest-"+id)
+	}
 }
 
 func (w *world) startsPlain(named ...string) *started {
@@ -134,7 +197,9 @@ func TestAWorkerWithoutAGitTokenWorksWithTokensOfTheServerAndGoesOnWhenTheyEnd(t
 	w.serveThePages()
 	image := w.workerImage()
 
-	program := agentProgram("claude", "CODER_KEY", coderKey, "READER_KEY")
+	const checked, works = "test -n \"${SATELLE_ITEM-}\"", "test claude != claude"
+	program := strings.NewReplacer(checked, "! command -v step-satelle-runs > /dev/null || step-satelle-runs\n"+checked, works, strings.ReplaceAll(agentTakes, "ADDRESS", f.address)+works).
+		Replace(agentProgram("claude", "CODER_KEY", coderKey, "READER_KEY"))
 	tools := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, program) }))
 	t.Cleanup(tools.Close)
 	m := w.machine("laptop", w.newer)
@@ -143,12 +208,14 @@ func TestAWorkerWithoutAGitTokenWorksWithTokensOfTheServerAndGoesOnWhenTheyEnd(t
 		"satelle.toml":         "name = \"trial\"\n[machine]\nitems = 1\n[repositories.child]\npath = \"../child\"\nbranch = \"main\"\nurl = \"https://" + f.address + "/child.git\"\n[secrets.OTHER]\ncommand = \"other\"\n[people]\nann = [\"owner\"]\n",
 		"agents.toml":          "[agents.coder]\nprogram = \"claude\"\nmodel = \"one\"\nfamily = \"one\"\nlimit = \"2h\"\nsign_in = [\"CODER_KEY\"]\n",
 		"tools.toml":           fmt.Sprintf("[tools.claude]\nurl = \"%s/claude\"\nsha256 = \"%x\"\nversion = \"7.1\"\n", tools.URL, sha256.Sum256([]byte(program))),
-		"workflows/small.toml": "name = \"small\"\nstart = \"first\"\n[steps.first]\nagent = \"coder\"\nskill = \"do\"\nwrites = [\"**\"]\npass = \"second\"\n[steps.second]\ncommand = \"push\"\npass = \"last\"\n[steps.last]\nend = true\n",
+		"workflows/small.toml": "name = \"small\"\nstart = \"first\"\n[steps.first]\nagent = \"coder\"\nskill = \"do\"\nwrites = [\"**\"]\ncommands = [\"take\"]\npass = \"second\"\n[steps.second]\ncommand = \"push\"\npass = \"last\"\n[steps.last]\nend = true\n",
 		"workflows/rules.toml": "[[workflows.rule]]\nworkflow = \"small\"\n",
 		"scripts/push": "#!/bin/sh\nset -e\ntest -e \"made-$SATELLE_ITEM\"\ngit fetch --quiet origin main\ngit push --quiet origin \"HEAD:refs/heads/before-$SATELLE_ITEM\"\nwhile test ! -e \"$HOME/open-$SATELLE_ITEM\"; do sleep 0.1; done\n" +
 			"echo late > late\ngit add late\ngit commit --quiet -m late\ngit fetch --quiet origin main\ngit push --quiet origin \"HEAD:refs/heads/after-$SATELLE_ITEM\"\n",
+		"scripts/take":  strings.ReplaceAll(takes, "ADDRESS", f.address),
 		"scripts/other": "#!/bin/sh\necho a-secret-of-the-factory\n",
 	})
+	git(t, w.remotes, "clone", "-q", "--bare", "child.git", "other.git")
 	m.login()
 	m.ok("join", "--as", "lead", "--no-service")
 	workKey := m.keyOf("trial", "worker", "--work")
@@ -198,7 +265,47 @@ func TestAWorkerWithoutAGitTokenWorksWithTokensOfTheServerAndGoesOnWhenTheyEnd(t
 		pushed := func(branch string) bool {
 			return git(t, bare, "for-each-ref", "refs/heads/"+branch+"-"+id) != ""
 		}
-		w.await("the script "+c.where+" has pushed", func() bool { return pushed("before") })
+		took := filepath.Join(last.home, "took-"+id)
+		has := func(name string) bool {
+			_, err := os.Stat(filepath.Join(took, name))
+			return err == nil
+		}
+		w.await("the command of the agent "+c.where+" is ready to fetch", func() bool { return has("ready") || has("failed") })
+		w.landsNewest(id)
+		held := &holding{begins: make(chan struct{}), ends: make(chan struct{})}
+		letsGo := sync.OnceFunc(func() { f.holds.Store(nil); close(held.ends) })
+		t.Cleanup(letsGo)
+		f.holds.Store(held)
+		writeFile(t, filepath.Join(took, "landed"), "")
+		w.await("git "+c.where+" fetches for the agent", func() bool {
+			select {
+			case <-held.begins:
+				return true
+			default:
+				return has("failed")
+			}
+		})
+		writeFile(t, filepath.Join(took, "held"), "")
+		w.await("the command of the agent "+c.where+" has looked at the processes", func() bool { return has("looked") || has("failed") })
+		letsGo()
+		w.await("the script "+c.where+" has pushed", func() bool { return pushed("before") || has("failed") })
+		if has("failed") {
+			t.Fatalf("%s the command of the agent says\n%s", c.where, readIf(t, filepath.Join(took, "said")))
+		}
+		for _, name := range []string{"child.git", "trial.git"} {
+			if refs := git(t, filepath.Join(w.remotes, name), "for-each-ref", "refs/heads/pushed-"+id); refs != "" {
+				t.Errorf("%s an agent pushed to %s: %s", c.where, name, refs)
+			}
+		}
+		for _, who := range []string{"agent", "script"} {
+			if said := readIf(t, filepath.Join(took, who)); strings.Contains(said, "password=") || strings.Count(said, "an agent gets no git token of the server") != 2 {
+				t.Errorf("%s the %s that asks for a token gets\n%s", c.where, who, said)
+			}
+		}
+		processes := readIf(t, filepath.Join(took, "processes"))
+		if !strings.Contains(processes, "SATELLE_ITEM="+id) {
+			t.Errorf("%s the script did not even read its own environment", c.where)
+		}
 		w.github.EndsTokens()
 		writeFile(t, filepath.Join(last.home, "open-"+id), "")
 		w.await("the story "+c.where+" is done", func() bool { return w.pageShows(id, "last") })
@@ -208,6 +315,7 @@ func TestAWorkerWithoutAGitTokenWorksWithTokensOfTheServerAndGoesOnWhenTheyEnd(t
 
 		tokens := f.tokens()
 		places := map[string]string{"what the worker printed": last.Said(), "satelle log": last.satelle("log", "--json"), "satelle status": last.satelle("status"),
+			"what the script read of the processes during the fetch": processes,
 			"the page": w.open("/f/trial/"), "the story": w.open("/f/trial/stories/" + id), "the machines": w.open("/f/trial/machines"), "the page GitHub": w.open(page)}
 		for where, text := range places {
 			for _, token := range tokens {
