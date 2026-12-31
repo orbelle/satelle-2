@@ -860,7 +860,8 @@ bin = ["gh_2.83.1_linux_amd64/bin/gh"]
 
 Before a machine gets work it must pass its [machine check](RUN.md#check-a-machine): the tools, a push to each repository,
 and one script of the factory where it names one. The check also asks the agents, but one that fails keeps only its own work
-away. The script is for what every machine needs and no file of the factory can name, such as a container engine or a database
+away. A repository that fails keeps away only the work of its items, unless it is that of the factory, which is needed for all
+work. The script is for what every machine needs and no file of the factory can name, such as a container engine or a database
 that answers:
 
 ```toml
@@ -1600,9 +1601,11 @@ Here `nut.lan` gets the work of the workflows `measure` and `infra`, the gate `u
   - Releases up to 2.3.326 cannot read this key and refuse the file. The first one that can is the first whose
     `satelle help` says at `check` that a workflow that a machine leaves needs a time. Set it only when every machine and
     the server run it.
-- No role replaces the machine check: a machine that lacks a tool without `secrets`, `repositories` and `workflows`, a repository or the right to push, or on
-  which the script of `machine.check` fails, gets no work at all. One on which a check of `checks` fails gets none of the
-  steps and gates that this check names. An agent that fails, or
+- No role replaces the machine check: a machine that lacks a tool without `secrets`, `repositories` and `workflows`, or the
+  repository of the factory or the right to push to it, or on which the script of `machine.check` fails, gets no work at all.
+  Any other repository that is not there, or whose git remote cannot be read or takes no push, keeps away only the steps and
+  gates of its items. A machine on which a check of `checks` fails gets none of the steps and gates that this check names.
+  An agent that fails, or
   whose program is missing, keeps away only its own steps and gates, and only where its `fallback` does not answer. A machine
   that has roles, none of which has work that calls an agent, is not asked for any and is given no work of an agent. See
   [What a machine needs](MACHINES.md#what-a-machine-needs).
@@ -1624,9 +1627,9 @@ Here `nut.lan` gets the work of the workflows `measure` and `infra`, the gate `u
   one does, at each look. A person can take days to answer, so list such a workflow or gate in a role that a machine which is
   always there has.
 - **A token that only reads** is not enough. The machine check tries a push to the git remote of each repository, and a
-  machine that may not push gets no step and no gate. A new token is noticed within 10 minutes, and within one while the
-  check fails. A push that is refused only for what a commit holds, such as a file under `.github/workflows`, does not
-  show in that check. See the refusal of a push below.
+  machine that may not push to one gets no step and no gate of its items, and none at all when it is the repository of the
+  factory. A new token is noticed within 10 minutes, and within one while the push fails. A push that is refused only for
+  what a commit holds, such as a file under `.github/workflows`, does not show in that check. See the refusal of a push below.
 
 A step or gate that a machine could not do because of something it lacks is not given to that machine again for that story.
 There are two causes:

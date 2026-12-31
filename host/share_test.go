@@ -204,12 +204,13 @@ func TestAStepGoesOnlyWhereItsSecretAndItsRepositoryAreAndTheCommitComesBackByTh
 		m.able.forget(repositoryOf("moon"))
 		m.able.forget(remoteOf("moon"))
 	}
+	must(t, a.Book.Create("sto_2", engine.Created{Title: "two", Repository: "moon"}, ann))
+	a.waits("sto_2", nobody, "m1: it has not got repository moon: ", "m2: it has not got a git remote of repository moon: ")
 	getsMoon(a)
 	a.raise("sto_1")
-	const lacks = "m2: its machine check has not passed: repository moon: "
+	const lacks = "m2: it has not got secret ONE: "
 	a.waits("sto_1", "m1: it has not got secret ONE: ", lacks)
 	b.waits("sto_1", "m1: it has not got secret ONE: ", lacks)
-	must(t, a.Book.Create("sto_2", engine.Created{Title: "two", Repository: "moon"}, ann))
 	a.until("the story without the secret ends", func() bool { return a.ended("sto_2") })
 	for _, step := range a.did("sto_2", engine.OpStarted) {
 		if step.Worker != "host 1" {
@@ -222,7 +223,6 @@ func TestAStepGoesOnlyWhereItsSecretAndItsRepositoryAreAndTheCommitComesBackByTh
 
 	write(t, filepath.Join(filepath.Dir(b.Root), "one"), value+"\n")
 	b.able.forget(secretOf("ONE"))
-	getsMoon(b)
 	a.until("the other story ends", func() bool { return a.ended("sto_1") })
 	if first := a.did("sto_1", engine.OpStarted)[0]; first.Worker != "host 2" || first.Step != "first" {
 		t.Errorf("AC5: the first step of sto_1 was given to %q", first.Worker)
@@ -1365,9 +1365,9 @@ func TestAMachineWhoseCheckHasFailedIsGivenNoStepAndNoGate(t *testing.T) {
 	w := newSmall(t)
 	w.apply()
 	must(t, w.Book.Create("sto_1", engine.Created{Title: "one", Repository: "child"}, ann))
-	w.able.parts = []string{remoteOf("child")}
-	w.able.found[remoteOf("child")] = finding{fault: "the remote origin takes no push"}
-	failed := &cloud.Check{State: cloud.CheckFailed, Parts: []cloud.Part{{Name: remoteOf("child"), Why: "the remote origin takes no push"}}}
+	w.able.parts = []string{remoteOf("factory")}
+	w.able.found[remoteOf("factory")] = finding{fault: "the remote origin takes no push"}
+	failed := &cloud.Check{State: cloud.CheckFailed, Parts: []cloud.Part{{Name: remoteOf("factory"), Why: "the remote origin takes no push"}}}
 	text, err := offerText(offer{Items: 9, Has: []string{repositoryOf("child"), remoteOf("child"), agentOf("writer")}, Check: failed})
 	must(t, err)
 	w.role.know([]cloud.Host{{ID: 1, This: true, Prime: true, Serves: true}, {ID: 2, Serves: true, Offer: text}})
@@ -1382,7 +1382,7 @@ func TestAMachineWhoseCheckHasFailedIsGivenNoStepAndNoGate(t *testing.T) {
 		"a look for an answer":  {Kind: engine.KindCheck, Command: "small", Gate: "seen"},
 	} {
 		a.Item, a.Step = "sto_1", "first"
-		if who, why, _ := w.assign(t.Context(), a); who != "" || !strings.HasPrefix(why, nobody) || strings.Count(why, "its machine check has not passed: "+remoteOf("child")+": the remote origin takes no push") != 2 {
+		if who, why, _ := w.assign(t.Context(), a); who != "" || !strings.HasPrefix(why, nobody) || strings.Count(why, "its machine check has not passed: "+remoteOf("factory")+": the remote origin takes no push") != 2 {
 			t.Errorf("%s is given to %q: %s", name, who, why)
 		}
 	}
@@ -2106,7 +2106,7 @@ func TestAMachineIsGivenWorkOnlyWithAllThatTheWorkNeeds(t *testing.T) {
 		if lacks != "" {
 			o.Lacks[lacks] = because
 		}
-		if lacks != "" && !strings.HasPrefix(lacks, cloud.OfSecret) && !strings.HasPrefix(lacks, cloud.OfAgent) {
+		if strings.HasPrefix(lacks, ofTool) {
 			o.Check = &cloud.Check{State: cloud.CheckFailed, Parts: []cloud.Part{{Name: lacks, Why: because}}}
 		}
 		for _, need := range needs {
@@ -2135,8 +2135,8 @@ func TestAMachineIsGivenWorkOnlyWithAllThatTheWorkNeeds(t *testing.T) {
 		{"it has not got ", needs[0], "it is not there", nil, agent},
 		{fails, needs[1], "it is not there", nil, command},
 		{"it has not got ", needs[2], "it is not there", nil, command},
-		{fails, needs[3], "it is not there", nil, command},
-		{fails, needs[4], "it is not there", nil, command},
+		{"it has not got ", needs[3], "it is not there", nil, command},
+		{"it has not got ", needs[4], "it is not there", nil, command},
 	} {
 		offers(c.lacks, c.because, c.more...)
 		if who, why, _ := w.assign(t.Context(), c.a); who != "" || !strings.Contains(why, "m2: "+c.says+c.lacks+": "+c.because) {

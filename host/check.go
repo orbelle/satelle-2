@@ -199,6 +199,9 @@ func (a *able) narrow(need, fault string) bool {
 	if _, named := checkIn(need); named || strings.HasPrefix(need, cloud.OfAgent) {
 		return true
 	}
+	if slices.ContainsFunc(a.others, func(name string) bool { return slices.Contains(repositoryParts(name), need) }) {
+		return true
+	}
 	for name, t := range a.tools {
 		if toolOf(name, t.Version) == need && t.gone(name, fault) {
 			return len(usersOf(t.program(name), a.agents)) != 0
@@ -375,6 +378,14 @@ func (f *Factory) looks(ctx context.Context) (*learning, error) {
 	if err != nil {
 		return nil, err
 	}
+	own, err := f.itself(ctx, source)
+	if err != nil {
+		return nil, err
+	}
+	others := slices.DeleteFunc(slices.Collect(maps.Keys(c.Repositories)), func(name string) bool { return slices.Contains(own, name) })
+	f.able.mu.Lock()
+	f.able.others = others
+	f.able.mu.Unlock()
 	all, err := f.agentsAt(ctx, source)
 	if err != nil {
 		return nil, err

@@ -77,6 +77,7 @@ type able struct {
 	parts  []string
 	agents map[string]Agent
 	tools  map[string]Tool
+	others []string
 	passed bool
 	many   bool
 	asking map[string]time.Time
@@ -182,6 +183,13 @@ func (a *able) misses(need string) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.found[need].fault != ""
+}
+
+func (a *able) cannotReach(name string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	found := a.found[remoteOf(name)]
+	return found.fault != "" && !found.none
 }
 
 func (a *able) reads(names []string) bool {

@@ -344,7 +344,7 @@ func (f *Factory) standing(ctx context.Context, a engine.Action, s *query.Status
 		this := cloud.Host{This: true}
 		t.Why, t.Full = f.obstacle(ctx, a)
 		if a.Kind == engine.KindCheck {
-			t.Looks = cmp.Or(f.rests(at.running, this, a), f.lacksRole(a, this, true), f.checkHolds(), f.secretOrToolHolds(ctx, at.config, a), f.leavesTo(a, this), f.shortHere(a))
+			t.Looks = cmp.Or(f.rests(at.running, this, a), f.lacksRole(a, this, true), f.checkHolds(), f.needHolds(ctx, at.config, a), f.leavesTo(a, this), f.shortHere(a))
 		}
 		if t.Why == "" && at.serving && a.Works() && a.Gate == "" {
 			if t.Why, err = f.lapsed(a.Item); err != nil {
@@ -434,7 +434,7 @@ func (f *Factory) obstacle(ctx context.Context, a engine.Action) (why string, fu
 	if why := f.keptAway(a, f.here()); why != "" {
 		return nobody + why, false
 	}
-	held := cmp.Or(f.lacksRole(a, cloud.Host{This: true}, true), f.secretOrToolHolds(ctx, c, a), f.leavesTo(a, cloud.Host{This: true}))
+	held := cmp.Or(f.lacksRole(a, cloud.Host{This: true}, true), f.needHolds(ctx, c, a), f.leavesTo(a, cloud.Host{This: true}))
 	if held == "" {
 		if why := f.turnAt(f.inForce(c), cloud.Host{This: true}, a); why != "" {
 			return why, false
@@ -454,7 +454,7 @@ func (f *Factory) obstacle(ctx context.Context, a engine.Action) (why string, fu
 	return f.room(ctx, a)
 }
 
-func (f *Factory) secretOrToolHolds(ctx context.Context, c Config, a engine.Action) string {
+func (f *Factory) needHolds(ctx context.Context, c Config, a engine.Action) string {
 	if !f.Serving() {
 		return ""
 	}
@@ -462,7 +462,7 @@ func (f *Factory) secretOrToolHolds(ctx context.Context, c Config, a engine.Acti
 	for _, l := range f.lacking() {
 		o.Lacks[l.What] = l.Why
 	}
-	why, _ := f.withoutSecretOrTool(ctx, c, a, o)
+	why, _ := f.withoutNeed(ctx, c, a, o)
 	return why
 }
 

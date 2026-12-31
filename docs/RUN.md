@@ -41,7 +41,8 @@ in a factory that sets `session.gone_after`.
 that it lacks and why: see [Check a machine](#check-a-machine). "agents not working"
 names each agent that fails, on which machine and why. It keeps only its own work
 from that machine. "machines lack"
-names what else a machine cannot use, such as a secret, and why. "agents kept from
+names what else a machine cannot use, such as a secret or a repository other than
+that of the factory, and why. "agents kept from
 secrets" there says what the machine does not allow for that, and stops no work: see
 [What keeps a secret from an agent](MACHINES.md#what-keeps-a-secret-from-an-agent).
 When git fails in
@@ -941,7 +942,8 @@ that nobody else asks for, and gives way as soon as your programs want it.
 ## Check a machine
 
 A machine gets a step or a gate only while its machine check has passed. An agent that fails is named by the check and does
-not fail it: it keeps only its own work away. So does a check that the factory names in `checks`. The check goes the same way on every machine,
+not fail it: it keeps only its own work away. So does a check that the factory names in `checks`, and a repository that
+fails, unless it is that of the factory, which is needed for all work. The check goes the same way on every machine,
 whether it is alone, a person joined it or a script started it, and it has these parts:
 
 - each program of [`tools.toml`](SUBSTRATE.md#toolstoml) without `secrets`, `repositories` and `workflows`, in its version;
@@ -965,10 +967,12 @@ satelle machine check nut
 
 It takes any name by which `satelle status` calls the machine, needs a `satelle serve` here and there, and waits for the
 result. It prints a line for each part, with `passed`, or `failed` and why. For a check of `checks` it also prints what was
-found when it passed. It exits with 0 only when the check passed, also when an agent or a check of `checks` failed.
+found when it passed. It exits with 0 only when the check passed, also when an agent, a check of `checks`, or a repository
+other than that of the factory failed.
 
 - **One part fails, and the machine gets nothing**, also no work that could do without that part. The other machines go on.
-  An agent, a missing tool that is the program of agents, and a check of `checks` are the exceptions.
+  An agent, a missing tool that is the program of agents, a check of `checks`, and a repository other than that of the
+  factory are the exceptions.
   A tool that names `repositories` or `workflows` is no part, see below.
   What a secret of `satelle.toml` is needed for is no part either: one that cannot be read keeps only the work away that names it.
 - **An agent that fails**, for whatever reason, keeps away only its own steps and gates, and those only where its `fallback`
@@ -978,6 +982,12 @@ found when it passed. It exits with 0 only when the check passed, also when an a
 - **A check of `checks` that fails**, or has not passed yet, keeps away only the steps and gates that it names, in the
   repositories that it names. `satelle status` lists it as `check NAME` under "machines lack", and at each story that waits
   because no machine passes it. One that names no step and no gate keeps nothing away, and only its part shows the failure.
+- **A repository that fails**, because it is not there or its git remote cannot be read or takes no push, keeps away only the
+  steps and gates of its items. The machine gets the work of the other repositories. `satelle status` lists the repository
+  under "machines lack" with the machine and the reason, and says at each story that waits what each machine lacks. Once a
+  later look finds that the repository can be used, its work comes again without a restart. A machine that was started before
+  it could clone the repository gets the clone at its next start. The repository of the factory, the one whose path is the
+  root of the factory, is needed for all work: while it fails, the machine gets nothing.
 - **A tool that is the program of agents** and is not on the PATH keeps away what these agents keep away when they fail, and
   nothing else. In another version than the list has it fails the check like any other tool.
 - **A tool with `repositories` or `workflows`** in `tools.toml` is looked for beside the check. Where it is missing or of
@@ -1015,7 +1025,8 @@ found when it passed. It exits with 0 only when the check passed, also when an a
 - **What runs goes on** to its end when a check fails. Once a later check passes the machine gets work again, without a
   restart.
 - `satelle status` lists each machine whose check has not passed under "machine check not passed", with every part that it
-  lacks and why, or says that the check has not ended. An agent that fails is under "agents not working", with its machine.
+  lacks and why, or says that the check has not ended. An agent that fails is under "agents not working", with its machine,
+  and a repository other than that of the factory is under "machines lack", also while the check has passed.
 - The page Machines shows the result of each machine as the tag `check:` under its name, and its view lists every part.
 - A machine that runs an earlier release gets no work from a prime that has the check: run `satelle update` on it.
 - When no machine passes because the applied substrate is wrong, a person repairs it: see
@@ -1451,8 +1462,8 @@ The tags are these, in this order:
 - `version:`, such as `version:2.3.401`: the release that the machine runs. It is missing until the machine reports it.
 - `orchestrator:active`: the machine hands out the work now. No other machine has this tag.
 - `check:`, on every machine: how the last [machine check](#check-a-machine) ended, as the machine reports it.
-  - `check:passed`: it passed, also while parts of it are checked again, and also when an agent fails there. The view of
-    the machine names that agent and why.
+  - `check:passed`: it passed, also while parts of it are checked again, and also when an agent, or a
+    repository other than that of the factory, fails there. The view of the machine names it and why.
   - `check:failed`: it did not pass, and the machine gets no work.
   - `check:unchecked`: there is no result. Its check has not ended, or its release is from before the machine
     check.
@@ -3189,7 +3200,7 @@ package is private: sign in to `ghcr.io` with a GitHub token that has
 | `SATELLE_FACTORY_URL` | The git address of the factory. It holds no sign-in. |
 | `SATELLE_AGENT_SIGNIN_KEY` | The private half of a key of `satelle key new NAME --work --factory FACTORY --to COMMAND`, which signs machines in only to work for that factory. All machines of a pool start with the same one, also those that can [lead](#a-container-that-leads). Without it the worker does not start. |
 | `SATELLE_CAN_RUN` | Optional: the roles that the machine [can run](#what-a-worker-can-run), with commas between them, such as `tester,builder`. It then gets only the work of the workflows and gates that these roles list. With `orchestrator` among them it can [lead](#a-container-that-leads). Without it, or with an empty text, it can run every workflow, and hands the role of prime back, so that it leads only as the [last resort](#a-container-that-leads). A text that names no role, such as `,`, ends the start. What `machines.toml` says for the machine goes before it. Releases up to 2.3.272 do not know it. |
-| `SATELLE_GIT_TOKEN` | Optional: the token for git over https. It is [not needed](#without-a-git-token) for a factory that is connected to GitHub. Satelle gives it to git, in its own calls and in the commands of steps and gates, also when the factory names secrets. The machine needs no credential helper for it. Where it has one, the token goes before it. The worker signs `gh` in with it in the commands of steps and gates too. It goes only to the host of `SATELLE_FACTORY_URL`, and never over plain http. A secret of the step or gate that signs `gh` in goes before it. One that is given is used until it ends, and the server is not asked for another: then start the container again with a new one. It must be able to push to each repository: with one that may only read the [machine check](#check-a-machine) fails and the worker gets no work. |
+| `SATELLE_GIT_TOKEN` | Optional: the token for git over https. It is [not needed](#without-a-git-token) for a factory that is connected to GitHub. Satelle gives it to git, in its own calls and in the commands of steps and gates, also when the factory names secrets. The machine needs no credential helper for it. Where it has one, the token goes before it. The worker signs `gh` in with it in the commands of steps and gates too. It goes only to the host of `SATELLE_FACTORY_URL`, and never over plain http. A secret of the step or gate that signs `gh` in goes before it. One that is given is used until it ends, and the server is not asked for another: then start the container again with a new one. It must be able to push to each repository: one that may only read a repository keeps the work of that repository from the worker, and all work when it is the repository of the factory. See [Check a machine](#check-a-machine). |
 | `SATELLE_MACHINE_TYPE` | Optional: `server` when the machine only processes stories, so that it [may be loaded to the full](SUBSTRATE.md#how-many-items-a-machine-takes), or `balanced`. `off` and an empty text mean `balanced`, which it is without the variable too. `dedicated` is still read as `server`, and the worker says so at its start. Anything else ends the start. Write `server` only once every machine and the server of Satelle run a release that knows it. A running setting and `machines.toml` go before it. |
 | `SATELLE_MACHINE_TAGS` | Optional: one or more tags of the machine with commas between them, such as `machine:container,size:small`. Each is one word without white space or a comma, and may hold a colon. Without it, or with an empty text, the machine says none. Anything else ends the start. The running setting [`machine_tags`](#change-how-much-runs) goes before it. Satelle attaches no meaning to a tag. Releases up to 2.3.397 do not know it. |
 | `SATELLE_MAX_STORIES` | Optional: the most stories that the machine [takes at once](SUBSTRATE.md#how-many-items-a-machine-takes), a whole number of at least 1, or `-1`, which leaves it to its load. Without it, or with an empty text, the machine goes by `machines.toml`, and else by its load. Anything else ends the start. A running setting and `machines.toml` go before it, also when they are higher. A release from before this variable does not read it, and the load decides there. |

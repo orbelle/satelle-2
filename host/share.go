@@ -447,10 +447,14 @@ func (f *Factory) carry(ctx context.Context, l cloud.Lease, a engine.Action) {
 }
 
 func (f *Factory) lostSince(ctx context.Context, a engine.Action) (why string) {
+	target, err := f.target(a.Item)
+	if err != nil {
+		return err.Error()
+	}
 	for ctx.Err() == nil {
 		c, _ := f.Config(ctx)
 		checks, o := f.checksFor(c, a), f.able.offer(nil)
-		needs := append(f.toolsFor(ctx, c, a), checks...)
+		needs := slices.Concat(repositoryParts(target), f.toolsFor(ctx, c, a), checks)
 		if a.Agent != "" {
 			needs = append(needs, f.needOf(ctx, a.Item, a.Agent))
 		}
@@ -970,7 +974,7 @@ func (f *Factory) seatOf(ctx context.Context, c Config, a engine.Action) (who, w
 		if why, _ := f.able.offer(nil).hasNot(f.wordsNeeded(a)); why != "" {
 			return "", why, nil, nil, false
 		}
-		if why, needs := f.withoutSecretOrTool(ctx, c, a, f.able.offer(nil)); why != "" {
+		if why, needs := f.withoutNeed(ctx, c, a, f.able.offer(nil)); why != "" {
 			return "", why, nil, needs, false
 		}
 		if why, _ := f.able.offer(nil).hasNot(append(f.able.ofTools(f.secretsFor(c, a)), f.equipmentFor(ctx, c, a)...)); why != "" {
@@ -1377,8 +1381,15 @@ func (f *Factory) roomAt(ctx context.Context, h cloud.Host, o offer, a engine.Ac
 	return crowdedOr(why, full)
 }
 
+func repositoryParts(repository string) []string {
+	if repository == "" {
+		return nil
+	}
+	return []string{remoteOf(repository), repositoryOf(repository)}
+}
+
 func (f *Factory) needsAt(ctx context.Context, h cloud.Host, a engine.Action, target string) (needs []string) {
-	if (!h.This || f.role.started) && target != "" {
+	if target != "" && (!h.This || f.role.started || f.able.cannotReach(target)) {
 		needs = append(needs, remoteOf(target))
 	}
 	if target != "" {
