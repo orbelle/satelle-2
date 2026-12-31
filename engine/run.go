@@ -410,7 +410,7 @@ func (s *session) observe(ctx context.Context) error {
 	}
 	for _, id := range s.live(func(it *Item) bool {
 		_, working := it.Open[""]
-		return !working && !it.Process
+		return !working && !it.Process && !it.waitsForSecond()
 	}) {
 		unmoved := s.mark(id)
 		r, err := s.Revisions.Revision(ctx, id)
@@ -586,7 +586,7 @@ func (s *session) overstays(a Action) (bool, error) {
 	if why == "" {
 		return false, nil
 	}
-	err := s.Book.Finish(a.Answer(Cannot, why), s.By)
+	err := s.Book.Finish(a.result(Report{Verdict: Cannot, Reason: why, Overran: true}), s.By)
 	return err == nil, s.told(err)
 }
 
@@ -790,7 +790,7 @@ func (s *session) count(ctx context.Context, a Action, report Report) error {
 		return ctx.Err()
 	}
 	if err != nil {
-		report.Verdict, report.Call, report.Criteria, report.Unread = Cannot, nil, nil, false
+		report.Verdict, report.Call, report.Criteria, report.Unread, report.Overran, report.Unstarted = Cannot, nil, nil, false, false, false
 		report.Reason = "the revision cannot be read: " + err.Error()
 	}
 	r := a.result(report)

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/engine"
 )
 
@@ -32,11 +33,14 @@ const (
 
 const onlyPrime = "only the orchestrator does this step"
 
-const nobody = "no machine can do it: "
+type Unheard = query.Unheard
 
-const nothingNew = "it takes nothing new: max_stories is 0"
+const (
+	nobody     = query.Nobody
+	nothingNew = query.NothingNew
+)
 
-const nothingMore = "it takes nothing new: it is being stopped"
+const nothingMore = query.NothingMore
 
 type refusing int
 
@@ -46,6 +50,7 @@ const (
 	never
 	wanting
 	sending
+	atNumber
 )
 
 type parcel struct {
@@ -86,12 +91,6 @@ type share struct {
 	lively   time.Time
 	hurry    atomic.Bool
 	unheard  []Unheard
-}
-
-type Unheard struct {
-	Machine int64
-	Since   time.Time
-	Until   time.Time
 }
 
 func same(a, b cloud.Lease) bool { return a.Event == b.Event && a.Turn == b.Turn }
@@ -265,7 +264,7 @@ func (f *Factory) unheard(hosts []cloud.Host, leases []cloud.Lease) (kept []clou
 			}
 		}
 		if until.After(now) {
-			all = append(all, Unheard{h.ID, h.Seen, until})
+			all = append(all, Unheard{Machine: h.ID, Since: h.Seen, Until: until})
 		}
 	}
 	return kept, all
@@ -491,6 +490,9 @@ func (f *Factory) carryOut(ctx context.Context, a engine.Action) parcel {
 		if err == nil {
 			err = f.bring(ctx, p, a)
 		}
+		if err == nil && gateAgain(a) {
+			err = f.headBack(ctx, a, a.Revision)
+		}
 	}
 	if err != nil {
 		p := lost("%v", err)
@@ -629,7 +631,9 @@ func (s spread) Run(ctx context.Context, a engine.Action) engine.Report {
 		if !f.role.many() {
 			return r
 		}
-		f.publishUnlessItEnds(ctx, a.Item)
+		if a.Second != nil || !r.Overran && !r.Unstarted {
+			f.publishUnlessItEnds(ctx, a.Item)
+		}
 		return r
 	}
 	if !away {
@@ -806,6 +810,9 @@ type offer struct {
 
 	MaxStories int `json:"max_stories,omitempty"`
 
+	Heavy []string          `json:"heavy,omitempty"`
+	Turns map[string]string `json:"turns,omitempty"`
+
 	Missing []string `json:"missing,omitempty"`
 	Files   []string `json:"files,omitempty"`
 
@@ -856,6 +863,9 @@ func (f *Factory) assign(ctx context.Context, a engine.Action) (who, why string,
 		if err := f.Book.LeavesToOthers(a, satelle); err != nil {
 			f.tell(err.Error())
 		}
+		if waits := f.turnOf(a); waits != "" && waits != why {
+			f.tried.Delete(pieceOf(a))
+		}
 	} else {
 		f.hiring.gives(who)
 	}
@@ -876,8 +886,8 @@ func (f *Factory) chooses(ctx context.Context, a engine.Action) (who, why string
 	if err == nil && f.replaced(ctx, c) != "" {
 		return "", heldBack, nil
 	}
-	if w := f.unoffered(a, f.able.offer(nil), true); w.why != "" {
-		return "", w.why, nil
+	if w := f.unoffered(a, f.able.offer(nil), true); w.Why != "" {
+		return "", w.Why, nil
 	}
 	if !check {
 		if err != nil {
@@ -885,6 +895,11 @@ func (f *Factory) chooses(ctx context.Context, a engine.Action) (who, why string
 		}
 		if why := f.unknownRun(a.Item); why != "" {
 			return "", why, nil
+		}
+		if f.meetsNumber(c, a) {
+			if who, why, full := f.seat(ctx, c, a); f.turnOf(a) != "" {
+				return who, why, full
+			}
 		}
 		if why := f.paced(c, a); why != "" {
 			full = []string{f.me()}
@@ -901,8 +916,11 @@ func (f *Factory) chooses(ctx context.Context, a engine.Action) (who, why string
 }
 
 func (f *Factory) seat(ctx context.Context, c Config, a engine.Action) (who, why string, full []string) {
-	who, why, full, missing := f.seatOf(ctx, c, a)
+	who, why, full, missing, turn := f.seatOf(ctx, c, a)
 	t := tried{of: nowOf(a)}
+	if turn {
+		t.turn = why
+	}
 	if strings.HasPrefix(why, nobody) {
 		t.nowhere, t.why, t.missing = true, why, missing
 	}
@@ -910,48 +928,51 @@ func (f *Factory) seat(ctx context.Context, c Config, a engine.Action) (who, why
 	return who, why, full
 }
 
-func (f *Factory) seatOf(ctx context.Context, c Config, a engine.Action) (who, why string, full, missing []string) {
+func (f *Factory) seatOf(ctx context.Context, c Config, a engine.Action) (who, why string, full, missing []string, turn bool) {
 	check := a.Kind == engine.KindCheck
 	if !f.role.many() {
 		if why := f.rests(f.inForce(c), cloud.Host{This: true}, a); why != "" {
-			return "", why, nil, nil
+			return "", why, nil, nil, false
 		}
 		if why, is, parts := withheld(f.checkNow()); is == wanting {
-			return "", nobody + why, nil, parts
+			return "", nobody + why, nil, parts, false
 		} else if why != "" {
-			return "", why, nil, nil
+			return "", why, nil, nil, false
 		}
 		if why := f.keptAway(a, f.here()); why != "" {
-			return "", nobody + why, nil, nil
+			return "", nobody + why, nil, nil, false
 		}
 		if why := f.bound(a.Item, f.me()); why != "" {
-			return "", why, nil, nil
+			return "", why, nil, nil, false
 		}
 		if why := f.lacksRole(a, cloud.Host{This: true}, true); why != "" {
-			return "", why, nil, nil
+			return "", why, nil, nil, false
 		}
 		if why := f.withoutAgents(a, cloud.Host{This: true}); why != "" {
-			return "", nobody + why, nil, nil
+			return "", nobody + why, nil, nil, false
 		}
 		if why, _ := f.able.offer(nil).hasNot(f.wordsNeeded(a)); why != "" {
-			return "", why, nil, nil
+			return "", why, nil, nil, false
 		}
 		if why, needs := f.withoutNeed(ctx, c, a, f.able.offer(nil)); why != "" {
-			return "", why, nil, needs
+			return "", why, nil, needs, false
 		}
 		if why, _ := f.able.offer(nil).hasNot(append(f.able.ofTools(f.secretsFor(c, a)), f.toolsFor(ctx, c, a)...)); why != "" {
-			return "", why, nil, nil
+			return "", why, nil, nil, false
 		}
 		if why := f.leavesTo(a, cloud.Host{This: true}); why != "" {
-			return "", why, nil, nil
+			return "", why, nil, nil, false
+		}
+		if why := f.turnAt(f.inForce(c), cloud.Host{This: true}, a); why != "" {
+			return "", why, nil, nil, true
 		}
 		if !check {
 			if why := f.passedOver(a, f.me()); why != "" {
-				return "", why, nil, nil
+				return "", why, nil, nil, false
 			}
 			name, why, missing := f.doneAlone(ctx, a)
 			if why != "" {
-				return "", why, nil, missing
+				return "", why, nil, missing, false
 			}
 			a.Agent = name
 			why, crowded := f.room(ctx, a)
@@ -959,10 +980,10 @@ func (f *Factory) seatOf(ctx context.Context, c Config, a engine.Action) (who, w
 				full = []string{f.me()}
 			}
 			if why != "" {
-				return "", why, full, nil
+				return "", why, full, nil, false
 			}
 		}
-		return f.me(), "", nil, nil
+		return f.me(), "", nil, nil, false
 	}
 	return f.pick(ctx, c, a)
 }
@@ -987,6 +1008,84 @@ type tried struct {
 	nowhere bool
 	why     string
 	missing []string
+	turn    string
+}
+
+func (f *Factory) turnOf(a engine.Action) string {
+	if t, ok := f.tried.Load(pieceOf(a)); ok && t.(tried).of == nowOf(a) {
+		return t.(tried).turn
+	}
+	return ""
+}
+
+func (s *share) heavy() (gates []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, h := range s.hands {
+		if h.action.Heavy {
+			gates = append(gates, query.GateAt(h.action))
+		}
+	}
+	return gates
+}
+
+func (f *Factory) heavyAt(h cloud.Host) (gates []string) {
+	who := h.Worker()
+	if h.This {
+		who, gates = f.me(), f.share.heavy()
+	} else {
+		o, _ := offered(h)
+		gates = o.Heavy
+	}
+	for _, open := range f.held()[who] {
+		for _, o := range open {
+			if o.Heavy {
+				gates = append(gates, query.GateAt(o))
+			}
+		}
+	}
+	slices.Sort(gates)
+	return slices.Compact(gates)
+}
+
+func (f *Factory) turnAt(r engine.Running, h cloud.Host, a engine.Action) string {
+	if !a.Heavy {
+		return ""
+	}
+	most, _, _ := r.HeavyGates(f.machineOf(h))
+	if most == 0 {
+		return ""
+	}
+	run := f.heavyAt(h)
+	if len(run) < most {
+		return ""
+	}
+	var items []string
+	for _, gate := range run {
+		item, _, _ := strings.Cut(gate, " ")
+		items = append(items, item)
+	}
+	return fmt.Sprintf("it waits for its turn: %d of %d heavy gates run there, of %s", len(run), most, strings.Join(slices.Compact(items), ", "))
+}
+
+func (f *Factory) meetsNumber(c Config, a engine.Action) bool {
+	r := f.inForce(c)
+	meets := func(h cloud.Host) bool { return f.turnAt(r, h, a) != "" }
+	if !f.role.many() {
+		return meets(cloud.Host{This: true})
+	}
+	return slices.ContainsFunc(f.role.known(), meets)
+}
+
+func (f *Factory) turnsOffered() map[string]string {
+	turns := map[string]string{}
+	f.tried.Range(func(of, t any) bool {
+		if p := of.(piece); t.(tried).turn != "" {
+			turns[query.GateAt(engine.Action{Item: p.item, Gate: p.gate})] = veil(t.(tried).turn)
+		}
+		return true
+	})
+	return turns
 }
 
 func (f *Factory) typeAt(r engine.Running, h cloud.Host) string {
@@ -1002,47 +1101,32 @@ func (f *Factory) takesNothing(r engine.Running, h cloud.Host) bool {
 	return r.TakesNothing(f.machineOf(h)) || f.isStopped(h)
 }
 
-func (f *Factory) rests(r engine.Running, h cloud.Host, a engine.Action) string {
-	if !f.takesNothing(r, h) || h.This && f.staysOnPrime(a) {
+func (f *Factory) rests(r engine.Running, h cloud.Host, a engine.Action) (why string) {
+	f.crew(false, func(c query.Crew) { why = c.Rests(r, h, a) })
+	if why != "" && h.This && f.staysOnPrime(a) {
 		return ""
 	}
-	if f.isStopped(h) {
-		return nothingMore
-	}
-	if f.machineOfTask(a.Item) != "" {
-		return ""
-	}
-	return nothingNew
+	return why
 }
 
-func (f *Factory) resting(r engine.Running, a engine.Action) (whys string) {
-	if !f.role.many() {
-		if why := f.rests(r, cloud.Host{This: true}, a); why != "" {
-			return "; " + why
-		}
-		return ""
-	}
-	hosts := f.role.known()
-	for _, h := range hosts {
-		if why := f.rests(r, h, a); why != "" && !h.Gone {
-			whys += "; " + cloud.Short(h.Worker(), hosts) + ": " + why
-		}
-	}
-	return whys
-}
-
-func (f *Factory) pick(ctx context.Context, c Config, a engine.Action) (who, why string, full, missing []string) {
+func (f *Factory) pick(ctx context.Context, c Config, a engine.Action) (who, why string, full, missing []string, turn bool) {
 	check := a.Kind == engine.KindCheck
 	target, err := f.target(a.Item)
 	if err != nil {
-		return "", err.Error(), nil, nil
+		return "", err.Error(), nil, nil, false
 	}
 	var whys []string
 	most, busy, has := 0, f.busy(c), f.has(c)
 	mayYet, lacks, places := false, false, false
 	running, whoLevel, awaits := f.inForce(c), 0, 0
 	hosts := f.role.known()
+	first := f.keepsSecond(ctx, hosts, running, a, target, has)
 	for _, h := range hosts {
+		if first != "" && h.Worker() != first {
+			mayYet = true
+			whys = append(whys, cloud.Short(h.Worker(), hosts)+": the time of its first try ran out on "+cloud.Short(first, hosts)+", and it is tried once more there")
+			continue
+		}
 		held := has[h.Worker()]
 		if _, ok := busy[h.Worker()][a.Item]; !ok {
 			delete(held, a.Item)
@@ -1058,6 +1142,9 @@ func (f *Factory) pick(ctx context.Context, c Config, a engine.Action) (who, why
 				own = 4
 			}
 		}
+		if s := a.Second; s != nil && s.Unstarted && !firstAt(s, h) {
+			own += 8
+		}
 		level := own
 		if !check && f.typeAt(running, h) == engine.Server {
 			level++
@@ -1071,7 +1158,7 @@ func (f *Factory) pick(ctx context.Context, c Config, a engine.Action) (who, why
 			whys = append(whys, cloud.Short(h.Worker(), hosts)+": "+left)
 			continue
 		}
-		places = places || is == sending
+		places, turn = places || is == sending, turn || is == atNumber
 		if is == sending && further {
 			awaits = max(awaits, own)
 		} else if is == sending {
@@ -1081,7 +1168,7 @@ func (f *Factory) pick(ctx context.Context, c Config, a engine.Action) (who, why
 			full = append(full, h.Worker())
 		}
 		if why != "" {
-			mayYet, lacks = mayYet || is == perhaps || is == crowded || is == sending, lacks || is == wanting
+			mayYet, lacks = mayYet || is == perhaps || is == crowded || is == sending || is == atNumber, lacks || is == wanting
 			whys = append(whys, cloud.Short(h.Worker(), hosts)+": "+why)
 			if is == wanting {
 				missing = append(missing, f.missingAt(ctx, h, a, target)...)
@@ -1107,9 +1194,49 @@ func (f *Factory) pick(ctx context.Context, c Config, a engine.Action) (who, why
 		if places {
 			full = nil
 		}
-		return "", why, full, missing
+		return "", why, full, missing, turn && who == "" && !places
 	}
-	return who, "", nil, nil
+	return who, "", nil, nil, false
+}
+
+func firstAt(s *engine.Spoiled, h cloud.Host) bool {
+	return query.IsAt(engine.Lacking{Worker: s.Worker, Machine: s.Machine}, h, hostname())
+}
+
+func (f *Factory) keepsSecond(ctx context.Context, hosts []cloud.Host, running engine.Running, a engine.Action, target string, has map[string]map[string][]engine.Action) (first string) {
+	s := a.Second
+	if s == nil || !s.Overran {
+		return ""
+	}
+	i := slices.IndexFunc(hosts, func(h cloud.Host) bool { return firstAt(s, h) && (h.This || h.Serves) })
+	if i < 0 {
+		return ""
+	}
+	h := hosts[i]
+	barred := f.rests(running, h, a) != "" || f.lacksRole(a, h, h.This) != ""
+	if !barred {
+		_, is := f.unfit(ctx, h, a, target, has[h.Worker()])
+		barred = is == never || is == wanting
+	}
+	if barred && f.hasEnded(h, s) {
+		return ""
+	}
+	return h.Worker()
+}
+
+func (f *Factory) hasEnded(h cloud.Host, s *engine.Spoiled) bool {
+	if !h.This {
+		o, _ := offered(h)
+		return !slices.ContainsFunc(o.Does, func(d Doing) bool { return d.Event == s.Event }) && !h.Seen.Before(s.At.Add(cloud.LeaseLife))
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, open := range f.quick {
+		if slices.ContainsFunc(open, func(o engine.Action) bool { return o.Event() == s.Event }) {
+			return false
+		}
+	}
+	return true
 }
 
 func (f *Factory) unfit(ctx context.Context, h cloud.Host, a engine.Action, target string, held map[string][]engine.Action) (why string, is refusing) {
@@ -1190,6 +1317,11 @@ func (f *Factory) unfit(ctx context.Context, h cloud.Host, a engine.Action, targ
 	if why := f.passedOver(a, h.Worker()); why != "" {
 		return "it is passed over for now: " + why, perhaps
 	}
+	if c, err := f.Config(ctx); err == nil {
+		if why := f.turnAt(f.inForce(c), h, a); why != "" {
+			return why, atNumber
+		}
+	}
 	if !h.This {
 		if why := f.unsent(a, target); why != "" {
 			if full, _ := f.roomAt(ctx, h, o, a, held); full == "" && f.onItsWay(a) {
@@ -1266,9 +1398,9 @@ func crowdedOr(why string, full bool) (string, refusing) {
 	return why, perhaps
 }
 
-func (f *Factory) applies(a engine.Action) bool {
-	rule, _, _ := f.rule()
-	return rule != nil && a.Workflow == rule.Workflow && a.Command != "" && a.Gate == ""
+func (f *Factory) applies(a engine.Action) (is bool) {
+	f.Book.View(func(applied engine.Applied, _ engine.State) { is = query.Applies(applied, a) })
+	return is
 }
 
 func (f *Factory) passedOver(a engine.Action, who string) string {

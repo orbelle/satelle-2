@@ -1057,10 +1057,10 @@ taken off hold.
 
 ## Change how much runs
 
-How many stories a machine takes, by which limits its load is judged, and the
-hard limit of the factory are running settings. Max stories and the type of a machine are changed in two ways: in
+How many stories a machine takes, by which limits its load is judged, how many heavy gates it runs at once, and the
+hard limit of the factory are running settings. The first three are changed in two ways: in
 `machines.toml`, by a commit and its apply, and with `satelle setting`, while the factory works. The page Machines shows
-both and changes none. The hard limit, `parallel.limit`, is changed with the command alone. These are the commands:
+max stories and the type, and changes none. The hard limit, `parallel.limit`, is changed with the command alone. These are the commands:
 
 ```sh
 satelle setting                                               # all of them, who set each and when
@@ -1071,6 +1071,9 @@ satelle setting max_stories=-1 --machine nut "I am away"      # its load decides
 satelle setting max_stories=0 --machine nut "It leaves"       # nothing new but its own scheduled tasks, and what runs goes on to its end
 satelle setting max_stories= --machine nut "As the others"    # take that of the machine back
 satelle setting machine_type=server --machine nut "It only does stories"
+satelle setting heavy_gates=1 "One whole test at a time"      # for every machine that has none of its own
+satelle setting heavy_gates=2 --machine nut "Two are worth it there"
+satelle setting heavy_gates= --machine nut "As the others"    # take that of the machine back
 satelle setting machine_tags=machine:container,size:small --machine nut "To compare it"   # in place of the tags that it said
 satelle setting machine_tags= --machine nut "As it said"      # take them back
 ```
@@ -1094,7 +1097,23 @@ began for 15 seconds, and does not wait that minute.
 see [A worker in a container](#a-worker-in-a-container). The running setting goes before both.
 `server` was called `dedicated` before, and `dedicated` is still read as `server`, see "From `dedicated` to `server`" below.
 
-A value of `max_stories` or `machine_type` that was set, for one machine or for all, ends when it is taken back, or with
+`heavy_gates` says how many of the gates that the factory marked with `heavy = true` a machine runs at once, whichever
+stories they belong to. The rest of its work goes on beside them.
+
+- The setting of the machine goes first, then the one for all, then `machines.NAME.heavy_gates` in `machines.toml`, and then
+  `heavy_gates` for all there. Unlike `max_stories`, a value that was set may be above the number of the file. Where none
+  is given, nothing limits these gates.
+- Raise it, and a gate that waits starts within a minute. Lower it, and what runs goes on to its end.
+- A gate that finds the number reached goes to another machine that may take it, or waits. It holds no place, and the time
+  does not count for its limit. `satelle status` says so with the number and the stories of each such machine, as in
+  `m1: it waits for its turn: 1 of 1 heavy gates run there, of sto_1`.
+- Releases up to 2.3.445 do not know `heavy` and `heavy_gates`, and refuse a file that holds them. The first one that does is
+  the first whose `satelle setting` lists `heavy_gates`. Set them only when every machine and the server run it. A prime of
+  an earlier release does not keep to the number, so update every machine that can lead first.
+
+See [Heavy gates](SUBSTRATE.md#heavy-gates).
+
+A value of `max_stories`, `machine_type` or `heavy_gates` that was set, for one machine or for all, ends when it is taken back, or with
 the next apply that changes `machines.toml` in any way. Then the file holds again, or else the load and what the machine
 said. An apply that leaves the file as it was ends none, and `parallel.limit` stays as it was set. `satelle log` shows the
 values that ended as `running.set`, right after the apply. When the commit that was applied before cannot be read, nobody
@@ -1131,7 +1150,7 @@ it.
 - `satelle status` lists each one that is not the usual one. For each machine it says `max_stories`, with `dynamic` for
   `-1`, beside the number in force: `max_stories dynamic up to 6, 3 in force`. Of a machine with `0` it says
   `max_stories 0, takes nothing new`, and gives that as the reason only at the items that it is kept from for it. It also
-  says the `machine_type`, the measures of the load, and which limit holds the machine back, if any.
+  says `heavy_gates` of a machine that has a number, the `machine_type`, the measures of the load, and which limit holds the machine back, if any.
 - A machine with `0` still does the tasks that a schedule with `on = "machine"` makes for it, such as a clear-up. One that
   is to do none is given roles without the workflow of the schedule, or is signed out. See
   [Running settings](SUBSTRATE.md#running-settings).
@@ -2954,6 +2973,38 @@ satelle query --server '{"version":1,"parts":{
   `satelle query` without `--server`.
 - `--follow` and `--wait` are not taken with it.
 - It needs the right `see`. While the server still fills its rows after an update, it says so: ask again later.
+
+**What only a machine can ask for.** These six parts are answered with `--server` alone. Without it, and for an AI client, they are
+unknown.
+
+| Part | What it has |
+|---|---|
+| `item` | `state`: all that is known of the stories, tasks and trials that `where` names by `id`, open or ended, as a machine works it out from the whole ledger |
+| `applied` | what is in force: the version, the applied commit, how it came, the running settings, the members with their roles, and the limits of the agents. When `taken` under `running` is `false`, the settings still come from `satelle.toml` |
+| `workflows` | in `set`, the workflows and all that was applied with them, for the versions that `where` names by `id`, also for one that is no longer applied |
+| `items` | each field of `satelle story ls --json`, for open and ended stories, tasks and trials. The names are in small letters, with `_` between words |
+| `status` | what `satelle status --json` says of the factory. The names of the fields are in small letters, with `_` between words |
+| `record` | an event as it was recorded, with its `hash` and with `prev`, the hash of the event before it, for the numbers that `where` names by `id` |
+
+One whole story, and what is in force:
+
+```sh
+satelle query --server '{"version":1,"parts":{"item":{"where":{"id":"sto_1a2b3c4d"}}}}'
+satelle query --server '{"version":1,"parts":{"applied":{}}}'
+```
+
+- A field that is empty is left out.
+- A `state` or a `set` above 1 MiB comes in pieces. The first piece is a text, and `cut` has the number to go on with. Ask
+  again with it, `"item":{"where":{"id":"sto_1a2b3c4d"},"give":["state"],"from":NUMBER}`, until there is no `cut`. The pieces in
+  their order are the JSON.
+- `branch`, `trial`, `stories` and `became` of `items` can be given, and not be used in `where` or `order`.
+- `status` leaves out what a machine says of itself, such as its load, its service and its programs. It also lacks what only the
+  repository of the factory has:
+  - whether an orchestrator is there, when no `gone_after` was applied. `session` then has only when one was last heard.
+  - which factories `satelle.toml` names. A question to one that it does not name stands there without that reason.
+  - the text of a judged change. Its revision and its files are in `item`.
+  - the title and the date of an applied commit that was recorded without them.
+- `pool` under `status` is what the orchestrator last told the server. While no machine is the orchestrator, it is left out.
 
 ### Ask how the services do
 
