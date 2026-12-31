@@ -383,6 +383,8 @@ func (h Host) Nowhere() []string {
 	return said.Nowhere
 }
 
+func (h Host) Number() string { return fmt.Sprintf("m%d", h.ID) }
+
 func Shorts(hosts []Host) map[int64]string {
 	var names [][]string
 	for _, h := range hosts {
@@ -404,7 +406,7 @@ func Shorts(hosts []Host) map[int64]string {
 	for _, h := range hosts {
 		made := ""
 		if h.ID != 0 {
-			made = fmt.Sprintf("m%d", h.ID)
+			made = h.Number()
 		} else if h.Machine != "" {
 			made = strings.Join(strings.Split(h.Machine, "-")[shared:], "-")
 		}

@@ -2746,7 +2746,7 @@ func (w *trial) goes(what string, a engine.Action, want, because string) {
 	}
 }
 
-func TestNewWorkGoesToABalancedMachineOnlyWhenNoDedicatedOneHasAFreePlace(t *testing.T) {
+func TestNewWorkGoesToABalancedMachineOnlyWhenNoServerHasAFreePlace(t *testing.T) {
 	t.Parallel()
 	w := newSmall(t)
 	w.put(map[string]string{machinesFile: "max_stories = 9\n"})
@@ -2764,8 +2764,8 @@ func TestNewWorkGoesToABalancedMachineOnlyWhenNoDedicatedOneHasAFreePlace(t *tes
 		for i, h := range plain {
 			o, _ := offered(h)
 			o.Tags = []string{engine.Balanced, "machine:container"}
-			if o.Type != engine.Dedicated {
-				o.Tags[0] = engine.Dedicated
+			if of, _ := engine.MachineType(o.Type); of != engine.Server {
+				o.Tags[0] = engine.Server
 			}
 			text, err := offerText(o)
 			must(t, err)
@@ -2792,24 +2792,25 @@ func TestNewWorkGoesToABalancedMachineOnlyWhenNoDedicatedOneHasAFreePlace(t *tes
 		goes("a gate "+what, gate, want, "")
 	}
 	dedicated := func(items int) offer { return offer{Items: items, Type: engine.Dedicated} }
+	server := func(items int) offer { return offer{Items: items, Type: engine.Server} }
 
-	w.joinedBy(map[string]offer{"attic": dedicated(1), "barn": dedicated(2), "desk": {Items: 20}})
-	both("with a free place on two dedicated machines", "host 3")
+	w.joinedBy(map[string]offer{"attic": dedicated(1), "barn": server(2), "desk": {Items: 20}})
+	both("with a free place on two servers", "host 3")
 	goes("a look for an answer", check, "host 1", "")
 	w.begin("sto_2", "host 3")
 	w.begin("sto_3", "host 3")
-	both("with a free place on one dedicated machine", "host 2")
+	both("with a free place on one server", "host 2")
 	w.begin("sto_4", "host 2")
-	both("with every dedicated machine at its number", "host 4")
+	both("with every server at its number", "host 4")
 	full := dedicated(5)
 	full.Full = "the machine has no place"
-	w.joinedBy(map[string]offer{"attic": full, "barn": dedicated(1), "desk": {Items: 20}})
-	both("with no place left on any dedicated machine", "host 4")
+	w.joinedBy(map[string]offer{"attic": full, "barn": server(1), "desk": {Items: 20}})
+	both("with no place left on any server", "host 4")
 	w.joinedBy(map[string]offer{"attic": {Items: 9, Type: engine.Dedicated, Ends: true}, "desk": {Items: 20}})
-	both("with a dedicated machine that may not take it", "host 3")
+	both("with a server that may not take it", "host 3")
 
 	w.begin("sto_1", "host 4")
-	w.joinedBy(map[string]offer{"attic": dedicated(2), "barn": dedicated(1), "desk": {Items: 20}})
+	w.joinedBy(map[string]offer{"attic": dedicated(2), "barn": server(1), "desk": {Items: 20}})
 	goes("a gate of an item that a balanced machine works on", gate, "host 2", "")
 
 	step.Item, gate.Item = "sto_5", "sto_5"
@@ -2818,9 +2819,9 @@ func TestNewWorkGoesToABalancedMachineOnlyWhenNoDedicatedOneHasAFreePlace(t *tes
 	w.put(map[string]string{machinesFile: "max_stories = 9\n[machines.attic]\nmachine_type = \"dedicated\"\n"})
 	both("with a machine that machines.toml calls dedicated", "host 2")
 	w.put(map[string]string{machinesFile: "max_stories = 9\nmachine_type = \"dedicated\"\n"})
-	both("with dedicated machines only", "host 3")
+	both("with servers only", "host 3")
 	w.joinedBy(map[string]offer{"attic": {Items: 3}, "desk": {Items: 4}})
-	both("with dedicated machines only, and the most room on the prime", "host 1")
+	both("with servers only, and the most room on the prime", "host 1")
 }
 
 func TestABalancedPrimeLeavesWorkWhoseCommitIsOnItsWayToADedicatedMachine(t *testing.T) {

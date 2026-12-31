@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -292,6 +293,24 @@ func TestAMarkedActionIsColouredInATerminal(t *testing.T) {
 	s.ends()
 }
 
+func TestScreenShowsAStoryOnHoldWithAnOpenActionUnderActions(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	id := w.story("Part one", part("one", "2", "2"))
+	file := filepath.Join(w.stage, "action.toml")
+	w.write(file, toCopy)
+	w.ok("ask", id, file)
+	w.ok("hold", id, "no money")
+	s := w.screen()
+	s.shows("Actions 1", id, "Part one")
+	text := s.text()
+	if !regexp.MustCompile(id+` +backlog.*operator`).MatchString(text) || strings.Contains(text, "On hold 1") {
+		t.Errorf("a story on hold with an open action is not under Actions alone:\n%s", text)
+	}
+	s.press("q")
+	s.ends()
+}
+
 func TestAQuestionWithoutWordsSaysInStatusAndOnTheScreenWhereEachAnswerLeads(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t, "workflows/article.toml", `gates = ["editor", "legal"]`, `gates = [["editor", "legal"]]`)
@@ -356,14 +375,16 @@ func TestAStoryIsUnderNextUntilAMachineWorksOnIt(t *testing.T) {
 	id := w.story("Part one", part("one", "2", "2"))
 	s := w.screen()
 	w.serve()
-	s.shows("Actions 0", "Running 1\n  "+id+"  code", "Next 0")
+	lack := w.lackIsListed()
+	others, withIt := fmt.Sprintf("Actions %d\n", lack), fmt.Sprintf("Actions %d\n", 1+lack)
+	s.shows(others, "Running 1\n  "+id+"  code", "Next 0")
 	w.stop()
 	w.ok("move", id, "blocked", "which", "one")
-	s.shows("Actions 1\n  "+id+"  blocked", "Running 0", "Next 0")
+	s.shows(withIt+"  "+id+"  blocked", "Running 0", "Next 0")
 	w.ok("move", id, "code", "this", "one")
-	s.shows("Actions 0", "Running 0", "Next 1\n  "+id+"  code  Part one", "waits for a machine: step code")
+	s.shows(others, "Running 0", "Next 1\n  "+id+"  code  Part one", "waits for a machine: step code")
 	w.serve()
-	s.shows("Actions 0", "Running 1\n  "+id+"  code", "Next 0")
+	s.shows(others, "Running 1\n  "+id+"  code", "Next 0")
 	s.press("q")
 	s.ends()
 	w.must(os.Remove(pause))

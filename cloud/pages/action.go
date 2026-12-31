@@ -60,7 +60,7 @@ func (e placed) listed() bool {
 }
 
 func (e placed) action() bool {
-	return e.kind == engine.InActions && e.it != nil && e.it.Call != nil && e.it.Call.For == engine.ForPerson
+	return e.kind == engine.InActions && e.it != nil && e.it.Paused == nil && e.it.Call != nil && e.it.Call.For == engine.ForPerson
 }
 
 func (k *kept) calls(it *engine.Item) (all []*engine.OpenCall) {

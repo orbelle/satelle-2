@@ -31,8 +31,8 @@ type adapter struct {
 	trust    *trust
 	records  func(dir string) error
 	automode *automode
-	hooks    *hooks
 	atWork   *atWork
+	stores   stores
 }
 
 type atWork struct {

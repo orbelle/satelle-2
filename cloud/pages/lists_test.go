@@ -46,31 +46,33 @@ const arranged = `(() => {
 	for (const table of tables) {
 		if (table.matches('.figures')) continue;
 		if (!table.matches('.listed')) bad.push('a list has the layout ' + table.className);
+		const bare = table.matches('.bare');
 		const heads = [...table.tHead.querySelectorAll('th')].map(e => e.textContent).join(' ');
 		places.push(heads);
-		const measured = table.tHead.querySelectorAll('th').length === 4;
+		const measured = table.tHead.querySelectorAll('th').length === (bare ? 3 : 4);
 		let start;
 		if (box(table.tHead).width > 1 || box(table.tHead).height > 1) bad.push('a list has a line of headings');
 		for (const row of table.querySelectorAll(':scope > tbody > tr')) {
 			const say = what => bad.push((row.id || row.cells[0].textContent) + ' ' + what), cells = [...row.cells], classes = cells.map(e => e.className).join(' ');
 			rows++;
-			if (classes !== (measured ? 'id says measure updated' : 'id says updated')) { say('has the places ' + classes); continue; }
-			const [id, says] = cells, updated = cells.at(-1), [titled, under] = says.children, first = e => { const by = ends(e)[0]; return by.top + by.height / 2; };
+			if (classes !== (bare ? '' : 'id ') + (measured ? 'says measure updated' : 'says updated')) { say('has the places ' + classes); continue; }
+			const says = cells[bare ? 0 : 1], updated = cells.at(-1), others = cells.filter(e => e.className !== 'measure'), [titled, under] = says.children, first = e => { const by = ends(e)[0]; return by.top + by.height / 2; };
 			if (!titled?.matches('.titled') || says.children.length > 2 || under && !under.matches('.under')) say('has another layout: ' + [...says.children].map(e => e.className).join(' '));
-			const own = [id, says, updated].map(e => box(e).left).concat([...ends(updated)].at(-1).right);
-			own.forEach((x, i) => { if (!near(x, edges[i] ??= x)) say('has the edge ' + i + ' at ' + x + ', and another row at ' + edges[i]); });
+			const own = others.map(e => box(e).left).concat([...ends(updated)].at(-1).right);
+			own.forEach((x, n) => { const i = bare && n ? n + 1 : n; if (!near(x, edges[i] ??= x)) say('has the edge ' + i + ' at ' + x + ', and another row at ' + edges[i]); });
 			if (box(row).right - own.at(-1) > 14) say('has its age ' + (box(row).right - own.at(-1)) + ' pixels before the right edge');
 			if (measured) {
-				const measure = cells[2], within = box(measure), parts = [...measure.querySelectorAll('span, svg')], left = Math.min(...[...ends(measure.firstElementChild)].map(e => e.left));
+				const measure = cells.at(-2), within = box(measure), parts = [...measure.querySelectorAll('span, svg')], left = Math.min(...[...ends(measure.firstElementChild)].map(e => e.left));
 				if (!near(left, start ??= left)) say('begins its measure at ' + left + ', and another row at ' + start);
 				if (!measure.innerText.trim() || !measure.checkVisibility()) say('shows no measure');
 				if (measure.scrollWidth > measure.clientWidth || parts.some(e => { const by = box(e); return by.width < 1 || by.left < within.left - 0.5 || by.right > within.right + 0.5 || by.bottom > within.bottom + 0.5 || e.localName === 'span' && e.scrollWidth > e.clientWidth && getComputedStyle(e).display !== 'inline'; })) say('shows its measure cut: ' + measure.innerText);
 			}
-			for (const e of [id, updated]) {
+			for (const e of others.filter(e => e !== says)) {
 				if (Math.abs(first(e) - first(titled.querySelector('.title'))) > 8) say('has ' + e.className + ' on another line than its title');
 				if (e.scrollWidth > e.clientWidth) say('shows ' + e.className + ' cut: ' + e.textContent);
 			}
 			if (under && (box(under).height > 20.5 || box(under).top < box(titled).bottom - 1)) say('has more than one line under its title');
+			if (under && box(under).left < box(row).left - 0.5) say('has the line under its title over the left edge');
 			const word = row.querySelector('.standing .word');
 			if (word && (getComputedStyle(word).borderTopWidth !== '0px' || getComputedStyle(word).backgroundColor !== 'rgba(0, 0, 0, 0)' || getComputedStyle(word).textTransform !== 'none')) say('has its step in a frame');
 			const texts = [], walk = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
@@ -108,6 +110,17 @@ func listing(t *testing.T) *world {
 
 var measures = map[string]string{plants: "Load", standing: "Load", epics: "Progress", tasks: "Last run"}
 
+func headed(path string, list int) string {
+	heads := "Title Updated"
+	if measure := measures[path]; list == 0 && measure != "" {
+		heads = "Title " + measure + " Updated"
+	}
+	if path == standing && list == 1 || slices.Contains([]string{workflows, tasks, home + "agents", membersAt, epics}, path) {
+		return heads
+	}
+	return "ID " + heads
+}
+
 func TestEveryGroupOfEveryPageHasIDTitleAndUpdatedAtTheSameEdges(t *testing.T) {
 	t.Parallel()
 	answers := newWorld(t)
@@ -124,6 +137,7 @@ func TestEveryGroupOfEveryPageHasIDTitleAndUpdatedAtTheSameEdges(t *testing.T) {
 	}
 	whole := stocked(t, crowding)
 	whole.crowds(0, 2)
+	whole.source.slack.Channels = append(whole.source.slack.Channels, cloud.SlackChannel{ID: "C0WMWMWMWMW", Name: "wide"})
 	for _, on := range []string{"host 4", "host 5"} {
 		whole.ends(whole.starts("dust", on, "host 4", "host 5")[0], engine.Failed, "", "the broom broke")
 	}
@@ -131,7 +145,7 @@ func TestEveryGroupOfEveryPageHasIDTitleAndUpdatedAtTheSameEdges(t *testing.T) {
 	own.source.rights, own.source.person = []string{"follow"}, "ann"
 	type holds struct{ lists, rows int }
 	pages := map[string]holds{home: {3, 8}, needs: {1, 5}, home + "inbox": {1, 1}, wanted: {1, 1}, listed: {4, 11}, epics: {1, 2}, epics + "/epic-web": {1, 3}, workflows: {1, 3}, tasks: {1, 2},
-		tasks + "/workflow-sweeping": {1, 2}, plants: {1, 2}, home + "agents": {1, 2}, standing: {2, 4}, membersAt: {1, 5}, home + "slack": {1, 1}, performance: {}}
+		tasks + "/workflow-sweeping": {1, 2}, plants: {1, 2}, home + "agents": {1, 2}, standing: {2, 4}, membersAt: {1, 5}, home + "slack": {1, 2}, performance: {}}
 	for _, l := range viewsOf(whole.page(home)) {
 		path, _, _ := strings.Cut(l.href, "?")
 		if _, known := pages[path]; !known {
@@ -167,11 +181,7 @@ func TestEveryGroupOfEveryPageHasIDTitleAndUpdatedAtTheSameEdges(t *testing.T) {
 							t.Errorf("%s has %d rows in %d lists, and %+v are expected, and %s", at, seen.Rows, seen.Lists, least, strings.Join(seen.Bad, "; "))
 						}
 						for i, places := range seen.Places {
-							want := "ID Title Updated"
-							if measure := measures[path]; i == 0 && measure != "" {
-								want = "ID Title " + measure + " Updated"
-							}
-							if places != want {
+							if want := headed(path, i); places != want {
 								t.Errorf("%s: list %d has the places %q, and not %q", at, i, places, want)
 							}
 						}
@@ -219,7 +229,7 @@ func TestLoadProgressAndTheLastRunAreSeenWholeInOneColumn(t *testing.T) {
 				w.chosen(c, base, path, scheme, width)
 				at := fmt.Sprintf("%s at %d pixels, %s", path, width, scheme)
 				var seen struct{ Places, Bad []string }
-				if c.Run(arranged, &seen); len(seen.Places) == 0 || seen.Places[0] != "ID Title "+measures[path]+" Updated" || len(seen.Bad) != 0 {
+				if c.Run(arranged, &seen); len(seen.Places) == 0 || seen.Places[0] != headed(path, 0) || len(seen.Bad) != 0 {
 					t.Errorf("%s has the places %q, and %s", at, seen.Places, strings.Join(seen.Bad, "; "))
 				}
 				var bad []string
@@ -231,7 +241,7 @@ func TestLoadProgressAndTheLastRunAreSeenWholeInOneColumn(t *testing.T) {
 	}
 }
 
-const placesOfARow = `(?s)<td class="id">(.*?)</td><td class="says">(.*?</span></div>)(.*?)</td>\s*(?:<td class="measure">(.*?)</td>\s*)?<td class="updated">(.*?)</td>`
+const placesOfARow = `(?s)(?:<td class="id">(.*?)</td>)?<td class="says">(.*?</span></div>)(.*?)</td>\s*(?:<td class="measure">(.*?)</td>\s*)?<td class="updated">(.*?)</td>`
 
 var (
 	aPlace = regexp.MustCompile(placesOfARow)
@@ -246,7 +256,7 @@ func inPlaces(row string) string {
 	}
 	var all []string
 	for i, text := range m[1:] {
-		if i == 3 && text == "" {
+		if i == 0 && !strings.Contains(row, `<td class="id">`) || i == 3 && text == "" {
 			continue
 		}
 		all = append(all, aDate.ReplaceAllString(anAge.ReplaceAllString(words(text), "AGE"), "DATE"))
@@ -287,25 +297,25 @@ func TestTheLineUnderTheTitleSaysForEachKindWhatBelongsToIt(t *testing.T) {
 		home + "inbox": {"s-sto_90": "sto_90 | One gate less | unheard operator raised AGE ago | AGE"},
 		wanted:         {"s-sto_90": "sto_90 | One gate less | heard operator raised AGE ago | AGE"},
 		plants: {
-			"machine-4": "Machine | home | m4 2.3.32 orchestrator :active check :unchecked type :balanced max :dynamic role :all | ░░░░░░░░░░░░ 0 / 12 | AGE",
-			"machine-5": "Machine | nut | m5 2.3.32 check :unchecked type :balanced max :dynamic role :all | — | AGE",
+			"machine-4": "m4 | home | version :2.3.32 orchestrator :active check :unchecked type :balanced max :dynamic role :all | ░░░░░░░░░░░░ 0 / 12 | AGE",
+			"machine-5": "m5 | nut | version :2.3.32 check :unchecked type :balanced max :dynamic role :all | — | AGE",
 		},
 		standing: {
-			"machine-5":    "Machine | nut | not serving m5 2.3.32 check :unchecked type :balanced max :dynamic role :all | — | AGE",
-			"agent-scribe": "Agent | scribe | at its limit until DATE m4 quill goose | AGE",
+			"machine-5":    "m5 | nut | state :not serving version :2.3.32 check :unchecked type :balanced max :dynamic role :all | — | AGE",
+			"agent-scribe": "scribe | state :at its limit until :DATE machine :m4 program :quill model :goose | AGE",
 		},
-		home + "agents": {"agent-scribe": "Agent | scribe | at its limit until DATE m4 quill goose | AGE", "agent-spare": "Agent | spare | works m4 quill goose | AGE"},
+		home + "agents": {"agent-scribe": "scribe | state :at its limit until :DATE machine :m4 program :quill model :goose | AGE", "agent-spare": "spare | state :works machine :m4 program :quill model :goose | AGE"},
 		membersAt: {
-			"member-bo":      "Member | bo | reader raise requests, see everything of the factory bo@example.com | AGE",
-			"member-cy":      "Member | cy | mute nothing cy@example.com not recorded yet | —",
-			"member-monitor": "Member | monitor | reader raise requests, follow their own requests with a key kind :service not posted yet | —",
-			"invitation-7":   "Invitation | dee | invited reader raise requests, see everything of the factory by link, until DATE | —",
+			"member-bo":      "bo | role :reader may :raise requests, see everything of the factory access :bo@example.com | AGE",
+			"member-cy":      "cy | role :mute may :nothing access :cy@example.com last :not recorded yet | —",
+			"member-monitor": "monitor | role :reader may :raise requests, follow their own requests access :with a key kind :service last :not posted yet | —",
+			"invitation-7":   "dee | state :invited role :reader may :raise requests, see everything of the factory access :by link, until DATE | —",
 		},
-		epics:                        {"epic-web": "Epic | A web of words |  | 0% 0 done, 4 open | AGE"},
-		workflows:                    {"workflow-custom": "Workflow | custom | category custom | —"},
-		tasks:                        {"workflow-press": "Task | press | queue monday | — | —", "workflow-sweeping": "Task | sweeping | schedule dust waits every 6h0m0s the next at DATE | failed AGE | —"},
-		tasks + "/workflow-sweeping": {"s-" + run: run + " | dust | failed began DATE the broom broke home | AGE"},
-		home + "slack":               {"channel-C1": "Channel | #wishes |  | —"},
+		epics:                        {"epic-web": "A web of words |  | 0% 0 done, 4 open | AGE"},
+		workflows:                    {"workflow-custom": "custom | start :category custom | —"},
+		tasks:                        {"workflow-press": "press | start :queue monday | — | —", "workflow-sweeping": "sweeping | start :schedule dust state :waits when :every 6h0m0s due :DATE | failed AGE | —"},
+		tasks + "/workflow-sweeping": {"s-" + run: run + " | dust | result :failed began :DATE reason :the broom broke machine :home | AGE"},
+		home + "slack":               {"channel-C1": "C1 | #wishes |  | —"},
 	} {
 		for key, want := range rows {
 			if got := inPlaces(w.line(path, key)); got != want {
@@ -321,6 +331,78 @@ func TestTheLineUnderTheTitleSaysForEachKindWhatBelongsToIt(t *testing.T) {
 	own.source.rights, own.source.person = []string{"follow"}, "ann"
 	own.equal("a request on Your requests", []string{inPlaces(own.line(home, "s-ask_2")), inPlaces(own.line(home, "s-ask_3"))},
 		"ask_2 | A wish refused | spurned ended asked AGE ago | AGE", "ask_3 | One more verse | heard asked AGE ago | AGE")
+}
+
+var operations = map[string][]string{plants: {"machine"}, workflows: {"workflow"}, tasks: {"workflow"}, tasks + "/workflow-sweeping": {"s"}, home + "agents": {"agent"},
+	membersAt: {"invitation", "member"}, epics: {"epic", "no"}, standing: {"agent", "machine"}}
+
+func operated(t *testing.T) *world {
+	t.Helper()
+	w := stocked(t)
+	w.source.hosts[0].Offer = offers("2.3.32", "0123abcd", 12, 12, `,"tags":["loud","place:mill"]`)
+	w.ends(w.starts("dust", "host 4", "host 4", "host 5")[0], engine.Failed, "", "the broom broke")
+	return w
+}
+
+func TestEveryTextUnderATitleOfOperationsIsATagWithAKeyAndAValue(t *testing.T) {
+	t.Parallel()
+	w := operated(t)
+	whole := regexp.MustCompile(`<(?:span|a) class="chip [^>]*><b>[^<]+</b>:[^<]+</(?:span|a)>`)
+	for path, want := range operations {
+		var kinds []string
+		for key, row := range rowsOf(w.page(path)) {
+			kind, _, _ := strings.Cut(key, "-")
+			kinds = append(kinds, kind)
+			_, under, has := strings.Cut(row, `<div class="under">`)
+			if under, _, _ = strings.Cut(under, "</td>"); has == (path == epics) {
+				t.Errorf("on %s the row %s has a line under its title: %t", path, key, has)
+			}
+			if bare := words(whole.ReplaceAllString(under, "")); has && !whole.MatchString(under) || bare != "" {
+				t.Errorf("on %s under the title of %s stands %q without a key: %s", path, key, bare, words(under))
+			}
+		}
+		slices.Sort(kinds)
+		w.equal("the kinds of rows on "+path, slices.Compact(kinds), want...)
+	}
+}
+
+func TestAKeyHasOneColourOnEveryPageOfOperations(t *testing.T) {
+	t.Parallel()
+	w := operated(t)
+	c, _ := w.chromium(home)
+	base := originOf(c)
+	type colours struct{ Text, Ground string }
+	for _, scheme := range []string{"light", "dark"} {
+		of, on := map[string]colours{}, map[string][]string{}
+		for path := range operations {
+			w.chosen(c, base, path, scheme, 1440)
+			var tags []struct {
+				Key string
+				colours
+			}
+			c.Run(`[...document.querySelectorAll('tr.row .under .chip')].map(e => ({Key: e.matches('[class*=tone-]') ? e.className : e.querySelector('b').innerText, Text: getComputedStyle(e).color, Ground: getComputedStyle(e).backgroundColor}))`, &tags)
+			for _, tag := range tags {
+				if known, ok := of[tag.Key]; ok && known != tag.colours {
+					t.Errorf("%s, %s: %s has the colours %v, and elsewhere %v", path, scheme, tag.Key, tag.colours, known)
+				}
+				of[tag.Key] = tag.colours
+				if !slices.Contains(on[tag.Key], path) {
+					on[tag.Key] = append(on[tag.Key], path)
+				}
+			}
+			c.Hover("tr.row .says")
+			c.Wait("document.querySelector('tr.row').matches(':hover')")
+			var bad []string
+			if c.Run(fmt.Sprintf(browsertest.Unreadable, ".rows *"), &bad); len(bad) != 0 {
+				t.Errorf("%s, %s, with the pointer on a row: these are below 4.5:1: %s", path, scheme, strings.Join(bad, ", "))
+			}
+		}
+		for _, key := range []string{"machine", "role", "start"} {
+			if len(on[key]) < 2 {
+				t.Errorf("%s: the key %s is only on %q", scheme, key, on[key])
+			}
+		}
+	}
 }
 
 func TestUpdatedShowsTheLastEventAlsoWhenTheStoryDoesNotMove(t *testing.T) {
@@ -388,7 +470,7 @@ func TestUpdatedShowsTheLastEventAlsoWhenTheStoryDoesNotMove(t *testing.T) {
 		time.Sleep(5 * time.Minute)
 		says("after the answer", needs, w.last().ID, "answered ann", "5m 0s")
 		for _, path := range []string{home + "agents", standing} {
-			says("with three machines", path, "agent-scribe", "m4 m5 m6", "1h 5m")
+			says("with three machines", path, "agent-scribe", "machine :m4 machine :m5 machine :m6", "1h 5m")
 		}
 		time.Sleep(time.Hour)
 	})
@@ -470,8 +552,9 @@ func TestAScreenReaderHearsWhatEachPlaceOfAListIs(t *testing.T) {
 	}{
 		filter("running"): {[]string{"ID", "Title", "Updated"}, 3, true},
 		plants:            {[]string{"ID", "Title", "Load", "Updated"}, 8, false},
-		epics:             {[]string{"ID", "Title", "Progress", "Updated"}, 8, false},
-		tasks:             {[]string{"ID", "Title", "Last run", "Updated"}, 8, false},
+		epics:             {[]string{"Title", "Progress", "Updated"}, 6, false},
+		tasks:             {[]string{"Title", "Last run", "Updated"}, 6, false},
+		home + "agents":   {[]string{"Title", "Updated"}, 4, false},
 	} {
 		for _, width := range []int{360, 1440} {
 			w.chosen(c, base, path, "light", width)

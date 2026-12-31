@@ -1,6 +1,7 @@
 package integration
 
 import (
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -32,9 +33,10 @@ func TestAPersonStartsAFactoryFromOneThatWorksAndItsFirstStoryEnds(t *testing.T)
 	git(t, trial, "commit", "-q", "-m", "Start")
 	m.ok("apply")
 	m.serve()
+	lack := m.lackIsListed()
 	id := m.raise("A letter", "Dear reader\nmake letter kind | kinder")
 	w.await("the person is asked", func() bool {
-		_, actions, _ := strings.Cut(m.ok("status"), "\nActions 1\n")
+		_, actions, _ := strings.Cut(m.ok("status"), fmt.Sprintf("\nActions %d\n", 1+lack))
 		return strings.HasPrefix(actions, "  "+id+" ")
 	})
 	m.ok("answer", id, "liked", "yes", "it reads well")

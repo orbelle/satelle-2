@@ -22,7 +22,9 @@ const (
 	RunningTags  = "machine_tags"
 
 	Balanced  = "balanced"
+	Server    = "server"
 	Dedicated = "dedicated"
+	NowServer = Dedicated + " is now called " + Server
 
 	MachinesFile = "machines.toml"
 	FromARunning = "a running setting"
@@ -72,7 +74,9 @@ var (
 		tags, ok := MachineTags(value)
 		return strings.Join(tags, ","), ok
 	}}
-	RunningTypes = RunningKind{Dedicated + " or " + Balanced, func(value string) (string, bool) { return value, value == Dedicated || value == Balanced }}
+	RunningTypes = RunningKind{Server + " or " + Balanced, func(value string) (string, bool) {
+		return value, value == Server || value == Balanced || value == Dedicated
+	}}
 )
 
 type RunningKey struct {
@@ -181,6 +185,13 @@ type RunningValue struct {
 	Switched
 }
 
+func (v RunningValue) Read() string {
+	if v.Key == RunningType && v.Value == Dedicated {
+		return Server
+	}
+	return v.Value
+}
+
 type runningPlace struct{ key, machine string }
 
 type Running struct {
@@ -251,8 +262,8 @@ func MachineType(text string) (string, bool) {
 	switch text {
 	case "", "off", Balanced:
 		return Balanced, true
-	case Dedicated:
-		return Dedicated, true
+	case Server, Dedicated:
+		return Server, true
 	}
 	return "", false
 }
@@ -261,12 +272,16 @@ func (r Running) typeInFile(machine string) (value string, written bool) {
 	if value, written = r.Types[machine]; !written {
 		value, written = r.Types[""]
 	}
-	return value, written
+	if !written {
+		return "", false
+	}
+	value, _ = MachineType(value)
+	return value, true
 }
 
 func (r Running) Type(machine, said string) (value, from string) {
 	if v, set := r.Of(RunningType, machine); set {
-		return v.Value, FromARunning
+		return v.Read(), FromARunning
 	}
 	if value, written := r.typeInFile(machine); written {
 		return value, MachinesFile
@@ -363,7 +378,7 @@ func (r Running) Usual(key, machine string) string {
 
 func (r Running) Value(key, machine string) string {
 	if v, set := r.Of(key, machine); set {
-		return v.Value
+		return v.Read()
 	}
 	return r.Usual(key, machine)
 }

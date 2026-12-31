@@ -156,7 +156,7 @@ func mender(who string) string {
 func (p page) held(e placed) row {
 	id, state, who, title, since := cell{}, "", "", "", time.Time{}
 	if i := e.silent; i != nil {
-		id, state = cell{Href: p.link(p.kept.viewAt(e)), Text: capital(kindMachine)}, i.Trouble
+		id, state = cell{Href: p.link(p.kept.viewAt(e)), Text: i.On[0].Number()}, i.Trouble
 		who, title, since = i.For, i.Name+": "+i.Follows, i.Since
 	} else {
 		t := e.trouble

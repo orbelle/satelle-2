@@ -2,6 +2,7 @@ package host
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -114,7 +115,38 @@ func agyCommands(expressions ...string) (rules []string) {
 var agyVerbs = map[string]string{"read_file": reading, "view_file": reading, "write_file": editing, "edit_file": editing, "write_to_file": editing,
 	"replace_file_content": editing, "multi_replace_file_content": editing, "run_command": running}
 
+func agySaid(line []byte) string {
+	var m struct {
+		Event          string
+		ConversationID string `json:"conversation_id"`
+		Result         struct {
+			ConversationID string `json:"conversation_id"`
+		}
+	}
+	if json.Unmarshal(line, &m) != nil || m.Event != "init" && m.Event != "result" {
+		return ""
+	}
+	return cmp.Or(m.ConversationID, m.Result.ConversationID)
+}
+
+const agyLog = "agy.log"
+
+func init() {
+	hooked["agy"] = &hooks{
+		file:   ".agents/hooks.json",
+		key:    "satelle-owns",
+		owns:   hook{event: beforeCommand, matcher: "run_command", handler: claudeCalls("satelle " + ChangesCommand)},
+		change: claudeHooks,
+	}
+}
+
 var agy = adapter{
+	stores: stores{
+		folder: ".gemini/antigravity-cli",
+		files:  []string{"conversations/ID.db", "conversations/ID.db-wal", "conversations/ID.db-shm", "brain/ID", "presence/ID.lock"},
+		said:   agySaid,
+		log:    agyLog,
+	},
 	markers: []string{"GEMINI_CLI", "GEMINI_SESSION_ID"},
 	levels:  []string{"none", "low", "medium", "high", "xhigh", "max"},
 	install: "curl -fsSL https://antigravity.google/cli/install.sh | bash",
@@ -193,7 +225,8 @@ var agy = adapter{
 		settings, _ := json.Marshal(set)
 		return slices.Concat([]string{"--input-format", "stream-json", "--output-format", "stream-json", "--json-schema", s.schema()},
 			s.option("--model", s.model), s.option("--effort", s.effort),
-			[]string{"--mode", s.mode("accept-edits", "accept-edits", "auto"), "--settings", string(settings), "--disable-slash-commands", "--no-server"},
+			[]string{"--mode", s.mode("accept-edits", "accept-edits", "auto"), "--settings", string(settings), "--disable-slash-commands", "--no-server",
+				"--log-file", filepath.Join(filepath.Dir(s.file), agyLog)},
 			s.option("--add-dir", s.facts), s.option("--add-dir", s.attached))
 	},
 	out: func(line []byte, a *answer) {

@@ -15,7 +15,10 @@ import (
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
-var errFollows = errors.New("a question that follows reads the whole ledger")
+var (
+	errFollows   = errors.New("a question that follows reads the whole ledger")
+	errNotJoined = errors.New("this factory has not joined a server, so there is none to ask")
+)
 
 type Going struct {
 	Follow bool
@@ -213,7 +216,7 @@ func QueryServer(ctx context.Context, root string, question []byte, tell func([]
 		return err
 	}
 	if j == nil {
-		return errors.New("this factory has not joined a server, so there is none to ask")
+		return errNotJoined
 	}
 	s, err := client.SignedIn(j.Server)
 	if err != nil {

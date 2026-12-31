@@ -14,8 +14,6 @@ import (
 	"syscall"
 	"testing"
 
-	"golang.org/x/sys/unix"
-
 	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
@@ -128,17 +126,6 @@ func (w *world) readsWithoutAPause(pid int) (stop func() (times int)) {
 	return func() int { close(over); return <-read }
 }
 
-func landlockLacks() error {
-	version, _, refused := unix.Syscall(unix.SYS_LANDLOCK_CREATE_RULESET, 0, 0, unix.LANDLOCK_CREATE_RULESET_VERSION)
-	if refused != 0 {
-		return fmt.Errorf("landlock_create_ruleset: %w", refused)
-	}
-	if version < 2 {
-		return fmt.Errorf("landlock_create_ruleset: version %d cannot be used", version)
-	}
-	return nil
-}
-
 func TestAnAgentReadsNoSecretOfServeOrOfWhatRunsBesideIt(t *testing.T) {
 	t.Parallel()
 	w := newOlderWorld(t)
@@ -183,7 +170,7 @@ secrets = ["READY", "SLOW"]`)
 	letGo()
 	w.at("done", ids...)
 	w.stop()
-	if lacks := landlockLacks(); lacks != nil {
+	if lacks := testutil.LandlockLacks(); lacks != nil {
 		w.nothingWasRead("secret", "step", "gateheld")
 		t.Skipf("this machine does not let an agent be set apart: %v", lacks)
 	}

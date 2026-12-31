@@ -59,11 +59,12 @@ func TestAFactoryInContainersGoesOnWhenTheOneThatLeadsIsLost(t *testing.T) {
 	person.login()
 	person.ok("join", "--as", "lead", "--no-service")
 	key := person.keyOf("containers", "--work")
-	const leads = "SATELLE_CAN_RUN=orchestrator,worker"
+	const leads, serves = "SATELLE_CAN_RUN=orchestrator,worker", "SATELLE_MACHINE_TYPE=server"
 
-	lost := w.container("lost", key, leads)
+	lost := w.container("lost", key, leads, serves)
 	w.await("the container that leads is prime", func() bool { return lost.status().prime() })
-	other := w.container("other", key, leads)
+	other := w.container("other", key, leads, serves)
+	w.await("the one that leads knows the other as a server", func() bool { return lost.status().otherIs("server", "server") })
 	client := w.client()
 	raises := func(name string) string {
 		return client.raises(map[string]any{"key": name, "title": name, "text": "Do it\nmake " + name + " made | changed", "repository": "trial"})
@@ -137,7 +138,7 @@ func TestAPersonMovesTheLeadToAContainerAndItMovesItBack(t *testing.T) {
 	person.makeFactory("trial", map[string]string{"workflows/roles.toml": "[can_run.roles]\norchestrator = []\nworker = [\"small\"]\n"})
 	person.works()
 	w.await("the machine of the person is prime", func() bool { return person.status().prime() })
-	box := w.container("box", person.keyOf("containers", "--work"), "SATELLE_CAN_RUN=orchestrator,worker")
+	box := w.container("box", person.keyOf("containers", "--work"), "SATELLE_CAN_RUN=orchestrator,worker", "SATELLE_MACHINE_TYPE=dedicated")
 	var desk, there string
 	w.await("both machines serve", func() bool {
 		hosts := box.status().Joined.Hosts
@@ -150,6 +151,10 @@ func TestAPersonMovesTheLeadToAContainerAndItMovesItBack(t *testing.T) {
 		}
 		return len(hosts) == 2 && hosts[0].Serves && hosts[1].Serves
 	})
+	w.await("the machine of the person knows the container, which says dedicated, as a server", func() bool { return person.status().otherIs("server", "dedicated") })
+	if n := strings.Count(box.serving.Said(), "dedicated is now called server"); n != 1 {
+		t.Errorf("the container says %d times that its type has a new name:\n%s", n, box.serving.Said())
+	}
 	if said, err := box.satelle("lead", there); err == nil || !strings.Contains(said, "lead is refused here: ") || !strings.Contains(said, "("+desk+") is prime for this factory, so run it there") {
 		t.Errorf("the container that stands by takes the role: %v\n%s", err, said)
 	}

@@ -3,9 +3,12 @@ package integration
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
+	"os/exec"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -114,12 +117,33 @@ func TestTheAdminReadsHowEachServiceDoesAndSeesWhichOneIsGone(t *testing.T) {
 			t.Errorf("%s runs, and the call says\n%s", s.name, body)
 		}
 	}
+	if out := m.ok("services"); !strings.Contains(out, "satelle-server "+said[server].Version) || !strings.Contains(out, "satelle-hub "+said[hub].Version) || !strings.Contains(out, "satelle-hub answers in ") {
+		t.Errorf("both services run, and satelle services prints\n%s", out)
+	}
+	var told servicesDo
+	m.reads(&told, "services")
+	if len(told.Copies) != 2 || told.Hub.Answers == nil || !*told.Hub.Answers || told.Hub.MS == nil {
+		t.Errorf("both services run, and satelle services --json gives %+v", told)
+	}
+	for _, s := range w.services {
+		h := said[s]
+		if !slices.ContainsFunc(told.Copies, func(c copyStands) bool {
+			return c.Name == s.name && !c.Silent && c.Database && c.Version == h.Version && c.Commit == h.Commit
+		}) {
+			t.Errorf("/healthz says %+v, and satelle services --json %+v", h, told.Copies)
+		}
+	}
 
 	hub.kill()
 	cloudtest.Exec(t, w.db.Owner, "UPDATE cloud.copies SET heard = heard - interval '61 seconds' WHERE name = 'satelle-hub'")
 	now, body, copies = stand()
 	if now.Hub.Answers == nil || *now.Hub.Answers || now.Hub.MS != nil || !copies["satelle-hub"].Silent || copies["satelle-server"].Silent {
 		t.Errorf("the hub is gone, and the call says\n%s", body)
+	}
+	out, err := m.satelle("services")
+	var ended *exec.ExitError
+	if !errors.As(err, &ended) || ended.ExitCode() != 3 || !strings.Contains(out, "satelle-server "+said[server].Version) || !strings.Contains(out, "satelle: no copy of satelle-hub is heard; satelle-hub does not answer") {
+		t.Errorf("the hub is gone, and satelle services ends with %v and prints\n%s", err, out)
 	}
 	conn := cloudtest.Connect(t, w.db.Owner)
 	defer conn.Close(context.Background())

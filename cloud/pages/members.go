@@ -170,23 +170,22 @@ func kindOfService(who cloud.Person) string {
 
 func (p page) People() table {
 	t := p.table("members", "Nobody is a member.")
+	t.Bare = true
 	for _, s := range p.crewOf(p.Content.(people)) {
-		kind, state := kindMember, cell{Text: s.role}
-		if s.Invitation != 0 {
-			kind = kindInvitation
-		}
-		r := p.row(wordOf(kind), s.key, viewAt(atMembers, s.key), s.Name)
-		if r.Stands = []cell{state}; s.Invitation != 0 {
+		role := cell{Chips: []chip{keyed("role", s.role)}}
+		r := p.row(cell{}, s.key, viewAt(atMembers, s.key), s.Name)
+		if r.Stands = []cell{role}; s.Invitation != 0 {
 			r.Title.Tone, r.Title.Text = toneSome, invited
-			r.Stands = []cell{badge(toneSome, invited), state}
+			r.Stands = []cell{stateTag(badge(toneSome, invited)), role}
 		}
-		if r.under(s.may, s.in); s.Person.Service {
+		r.tag("may", s.may)
+		if r.tag("access", s.in); s.Person.Service {
 			r.Under = append(r.Under, cell{Chips: []chip{ofKind.chip(kindOfService(s.Person))}})
 		}
 		if r.Updated = (cell{Text: none}); !s.last.Ago.IsZero() {
 			r.Updated = s.last
 		} else if s.Invitation == 0 {
-			r.under(s.last.Text)
+			r.tag("last", s.last.Text)
 		}
 		t.Rows = append(t.Rows, r)
 	}

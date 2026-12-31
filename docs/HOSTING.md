@@ -419,6 +419,8 @@ curl -sS -H "Authorization: Bearer $TOKEN" "https://satelle.example/v1/services?
 - A copy of a release that does not tell them has no `started`, `database_ms` and `errors`.
 - When `satelle-server` or its database does not answer, neither does this call. `/healthz` and the logs of the
   provider remain.
+- On a machine that has joined, [`satelle services`](RUN.md#ask-how-the-services-do) makes this call with the sign-in of
+  the machine.
 
 ## The public pages
 

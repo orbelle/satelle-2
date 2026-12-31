@@ -1055,7 +1055,7 @@ func (f *Factory) pick(ctx context.Context, c Config, a engine.Action) (who, why
 			}
 		}
 		level := own
-		if !check && f.typeAt(running, h) == engine.Dedicated {
+		if !check && f.typeAt(running, h) == engine.Server {
 			level++
 		}
 		if a.Apart && !further {

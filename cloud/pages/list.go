@@ -26,11 +26,11 @@ const (
 	hues     = 9
 	firstHue = 170
 	hueStep  = 10
+	stepHues = 10
 
 	finds = "finds"
 
-	quietStep = "at-step"
-	byFault   = "stopped by a fault"
+	byFault = "stopped by a fault"
 
 	kindStory = "story"
 	kindTask  = "task"
@@ -43,14 +43,14 @@ type facet struct {
 }
 
 var (
-	ofStep       = facet{"Step", func(_ *kept, it *engine.Item) []string { return []string{it.Step} }, func(c *chip) { c.Class = quietStep }}
+	ofStep       = facet{"Step", func(_ *kept, it *engine.Item) []string { return []string{it.Step} }, stepped}
 	ofCategory   = facet{"Category", func(_ *kept, it *engine.Item) []string { return []string{it.Category} }, func(c *chip) { c.Class = "kv-category" }}
 	ofWorkflow   = facet{"Workflow", func(_ *kept, it *engine.Item) []string { return []string{it.Workflow} }, hue}
 	ofAssignee   = facet{"Assignee", assignees, func(c *chip) { c.Class = "kv-assignee" }}
 	ofRepository = facet{"Repository", func(_ *kept, it *engine.Item) []string { return []string{it.Repository} }, func(*chip) {}}
 	ofTag        = facet{"Tag", func(_ *kept, it *engine.Item) []string { return it.Tags }, split}
 	ofMachine    = facet{"Machine", workers, func(*chip) {}}
-	ofNext       = facet{"Next", func(k *kept, it *engine.Item) []string { return []string{k.where(it).next} }, func(c *chip) { c.Class = quietStep }}
+	ofNext       = facet{"Next", func(k *kept, it *engine.Item) []string { return []string{k.where(it).next} }, stepped}
 	ofQueue      = facet{label: "Queue"}
 	ofKind       = facet{"Kind", func(_ *kept, it *engine.Item) []string { return []string{kindOf(it)} }, func(*chip) {}}
 
@@ -72,11 +72,19 @@ type chip struct {
 	Aged  *cell
 }
 
-func hue(c *chip) {
+func shade(name string, of uint32) uint32 {
 	h := fnv.New32a()
-	h.Write([]byte(c.Value))
-	c.Class = fmt.Sprintf("hue-%d", firstHue+hueStep*(h.Sum32()%hues))
+	h.Write([]byte(name))
+	return h.Sum32() % of
 }
+
+func hue(c *chip) { c.Class = fmt.Sprintf("hue-%d", firstHue+hueStep*shade(c.Value, hues)) }
+
+func stepped(c *chip) { c.Class = fmt.Sprintf("at-step step-%d", shade(c.Value, stepHues)) }
+
+func stepWord(name string) chip { return plain(ofStep.chip(name)).Chips[0] }
+
+func (p page) StepWord(name string) chip { return stepWord(name) }
 
 func split(c *chip) {
 	if key, rest, ok := strings.Cut(c.Value, ":"); ok && key != "" {
@@ -631,10 +639,7 @@ func (l *list) shortened(draw func() ([]byte, error)) (body []byte, err error) {
 }
 
 func (p page) shortly(it *engine.Item) cell {
-	if s := p.stopped(it, ofStep.chip(it.Step)); s.Whole != "" {
-		return plain(s)
-	}
-	return cell{Text: it.Step}
+	return plain(p.stopped(it, ofStep.chip(it.Step)))
 }
 
 func worded(who [][]chip) (all [][]chip) {

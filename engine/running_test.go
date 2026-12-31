@@ -209,13 +209,13 @@ func TestZeroStoriesAreForOneMachineAndNotForAll(t *testing.T) {
 	}
 }
 
-func TestAMachineTypeIsDedicatedOrBalancedAndNothingElse(t *testing.T) {
+func TestAMachineTypeIsServerOrBalancedAndNothingElse(t *testing.T) {
 	t.Parallel()
 	for _, machine := range []string{"", "nut"} {
-		for value, good := range map[string]bool{"dedicated": true, "balanced": true, "": true, "off": false, "Dedicated": false, "dedicate": false, "1": false} {
+		for value, good := range map[string]bool{"server": true, "dedicated": true, "balanced": true, "": true, "off": false, "Server": false, "Dedicated": false, "dedicate": false, "1": false} {
 			got, err := PlainRunning([]RunningChange{{Key: "machine_type", To: value}}, machine)
 			if !good {
-				if want := `machine_type cannot be "` + value + `": it is dedicated or balanced`; err == nil || err.Error() != want {
+				if want := `machine_type cannot be "` + value + `": it is server or balanced`; err == nil || err.Error() != want {
 					t.Errorf("%q on %q: %v", value, machine, err)
 				}
 			} else if err != nil || got[0] != (RunningChange{Key: "machine_type", Machine: machine, To: value}) {
@@ -235,14 +235,17 @@ func TestTheTypeOfAMachineComesFromTheSettingThenTheFileThenWhatItSaid(t *testin
 		want     string
 		from     string
 	}{
-		{"dedicated", "balanced", file{"nut": "balanced"}, "balanced", "dedicated", FromARunning},
+		{"dedicated", "balanced", file{"nut": "balanced"}, "balanced", "server", FromARunning},
+		{"server", "balanced", file{"nut": "balanced"}, "balanced", "server", FromARunning},
 		{"balanced", "dedicated", file{"nut": "dedicated"}, "dedicated", "balanced", FromARunning},
-		{"", "dedicated", file{"nut": "balanced"}, "balanced", "dedicated", FromARunning},
-		{"", "", file{"nut": "dedicated", "": "balanced"}, "balanced", "dedicated", MachinesFile},
+		{"", "dedicated", file{"nut": "balanced"}, "balanced", "server", FromARunning},
+		{"", "", file{"nut": "dedicated", "": "balanced"}, "balanced", "server", MachinesFile},
+		{"", "", file{"nut": "server", "": "balanced"}, "balanced", "server", MachinesFile},
 		{"", "", file{"nut": "balanced", "": "dedicated"}, "dedicated", "balanced", MachinesFile},
-		{"", "", file{"home": "balanced", "": "dedicated"}, "balanced", "dedicated", MachinesFile},
+		{"", "", file{"home": "balanced", "": "dedicated"}, "balanced", "server", MachinesFile},
 		{"", "", file{"": "balanced"}, "dedicated", "balanced", MachinesFile},
-		{"", "", file{"home": "balanced"}, "dedicated", "dedicated", FromAMachine},
+		{"", "", file{"home": "balanced"}, "dedicated", "server", FromAMachine},
+		{"", "", nil, "server", "server", FromAMachine},
 		{"", "", nil, "off", "balanced", FromAMachine},
 		{"", "", nil, "fast", "balanced", ""},
 		{"", "", nil, "", "balanced", ""},
