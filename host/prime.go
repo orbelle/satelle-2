@@ -752,6 +752,14 @@ func (e Elsewhere) Error() string {
 }
 
 func (f *Factory) MayChange(ctx context.Context, act string) error {
+	err := f.mayChange(ctx, act)
+	if f.pull != nil && (err == nil || errors.As(err, new(Away))) {
+		return f.Whole(act)
+	}
+	return err
+}
+
+func (f *Factory) mayChange(ctx context.Context, act string) error {
 	j, err := f.joined()
 	if j == nil || err != nil {
 		return err

@@ -58,6 +58,10 @@ type readers struct {
 
 func (c call) screen(root string) error {
 	f, err := host.Look(c.ctx, root, "")
+	if lacks := (host.NotWhole{}); errors.As(err, &lacks) {
+		lacks.What = "the screen"
+		return lacks
+	}
 	if errors.Is(err, host.ErrEnded) {
 		return err
 	}

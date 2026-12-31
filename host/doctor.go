@@ -166,6 +166,9 @@ func (d *doctor) git(ctx context.Context) bool {
 func (d *doctor) ledger(ctx context.Context) string {
 	path := d.f.runtime("ledger.db")
 	if !exists(path) {
+		if err := d.f.lacksLedger(); err != nil {
+			d.found("ledger", err, "satelle join")
+		}
 		return ""
 	}
 	done, err := d.f.takesTurn(ctx)
@@ -175,6 +178,9 @@ func (d *doctor) ledger(ctx context.Context) string {
 	fix := "cp BACKUP " + path
 	events, applied, state, err := recorded(path)
 	done()
+	if lacks := d.f.lacksLedger(); err == nil && len(events) == 0 && lacks != nil {
+		err, fix = lacks, "satelle join"
+	}
 	if !d.found("ledger", err, fix) || applied.Current == "" {
 		return ""
 	}

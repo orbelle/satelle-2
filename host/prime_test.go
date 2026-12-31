@@ -40,12 +40,14 @@ type member struct {
 	wire   wire
 	under  atomic.Int64
 	asked  atomic.Pointer[func(*http.Request)]
-	said   cloudtest.Log
-	stop   func()
-	hears  func(string)
-	cancel context.CancelFunc
-	over   chan error
-	next   string
+
+	changes atomic.Pointer[changing]
+	said    cloudtest.Log
+	stop    func()
+	hears   func(string)
+	cancel  context.CancelFunc
+	over    chan error
+	next    string
 
 	contents sync.Map
 }
@@ -95,6 +97,12 @@ func (s *site) member(w *trial, asDevice bool) *member {
 		}
 		if sum, content := strings.CutPrefix(r.URL.Path, cloud.AttachmentsPath); content {
 			m.answersContent(w, r, sum)
+			return
+		}
+		if c := m.changes.Load(); c != nil {
+			one := httputil.NewSingleHostReverseProxy(to)
+			one.Transport, c.then = c, http.DefaultTransport
+			one.ServeHTTP(w, r)
 			return
 		}
 		forward.ServeHTTP(w, r)

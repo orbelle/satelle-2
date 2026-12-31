@@ -123,6 +123,11 @@ func (f *Factory) keepsException(id string, change func(k *keptException)) error
 }
 
 func (f *Factory) recordedExceptions(to uint64) ([]engine.Exception, error) {
+	if f.pull != nil {
+		if err := f.pullExceptions(); err != nil {
+			return nil, err
+		}
+	}
 	events, err := f.store.exceptions(to)
 	if err != nil {
 		return nil, err
@@ -338,7 +343,7 @@ func (f *Factory) exceptionsLeft() ([]keptException, error) {
 		return nil, err
 	}
 	sent := uint64(math.MaxInt64)
-	if j != nil {
+	if j != nil && f.pull == nil {
 		sent = j.Sent
 	}
 	all, err := f.recordedExceptions(sent)
@@ -352,7 +357,7 @@ func (f *Factory) exceptionsLeft() ([]keptException, error) {
 	var left []keptException
 	for _, k := range kept {
 		now := k.without(all, refused)
-		if len(now.Ran) != len(k.Ran) || (now.Begun == nil) != (k.Begun == nil) || (now.Ended == nil) != (k.Ended == nil) {
+		if f.pull == nil && (len(now.Ran) != len(k.Ran) || (now.Begun == nil) != (k.Begun == nil) || (now.Ended == nil) != (k.Ended == nil)) {
 			if err := f.keepsException(k.ID, func(k *keptException) { *k = k.without(all, refused); now = *k }); err != nil {
 				return nil, err
 			}

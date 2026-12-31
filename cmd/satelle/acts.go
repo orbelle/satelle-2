@@ -775,6 +775,9 @@ func (c call) begin(f *host.Factory) error {
 		}
 		return f.BeginOn(c.args[0], by.Actor)
 	}
+	if err := f.Whole("satelle begin without a name"); err != nil {
+		return err
+	}
 	by, err := f.Caller(c.ctx, "begin")
 	if err != nil {
 		return err
@@ -922,6 +925,9 @@ func (c call) setting(f *host.Factory) error {
 	if len(changes) == 0 {
 		if len(reason) != 0 {
 			return errUsage
+		}
+		if err := f.Whole("satelle setting without a change"); err != nil {
+			return err
 		}
 		if err := mayRead(f, ""); err != nil {
 			return err

@@ -2997,6 +2997,27 @@ satelle query --server '{"version":1,"parts":{"applied":{}}}'
   - the title and the date of an applied commit that was recorded without them.
 - `pool` under `status` is what the orchestrator last told the server. While no machine is the orchestrator, it is left out.
 
+### On a machine without the whole ledger
+
+A machine that has joined a factory may hold no ledger of it, or an empty one. Its commands then ask the server for what they lack,
+each time they run, and keep nothing of it. A machine that holds the ledger asks for none of this.
+
+| Command | Without the whole ledger |
+|---|---|
+| `story show`, `story ls`, `log`, `log ID` | print the same as with it |
+| `status` | says the same of the factory. What it says of the machine itself comes from the machine |
+| `query` without `after`, `--follow` and `--wait` | gives the same answer. `query --server` works too |
+| a command that changes the factory, such as `story tag`, `hold`, `request` or `apply`, and `finding new` | goes to the machine that leads, as from any other machine |
+| `query` with `after`, `--follow` or `--wait`, `serve`, the screen, `brief`, `attachment`, `begin` and `setting` without arguments, `process ls`, `machine check`, `machine tools`, `hand-back`, and a command that changes the factory on the machine that leads | is refused, changes nothing, and names the whole ledger as what is missing. `satelle join` fetches it, and `satelle doctor` says so |
+
+- A command prints nothing until it has everything. When an answer breaks off, lacks a row or cannot be read, the command fails and
+  names what it did not get, such as `the events 501 to 1000 of trial`.
+- When the server does not answer, a command waits as long as for any other call, at most a minute, and then fails in the same way. While the server
+  is behind with its rows, it is asked again each second, for at most a minute.
+- `log` without an ID gets the whole ledger, so it takes long in a factory with many events.
+- The answer to one command is made of several questions. What changes in between can be in one part and not yet in another.
+- It needs the sign-in of the machine, and [your roles](SUBSTRATE.md#what-a-role-may-do) let you see what they let you see with the ledger.
+
 ### Ask how the services do
 
 On a machine that has joined a server, in the folder of the factory:
@@ -4600,6 +4621,7 @@ holds one test for each of these paths and no other:
 34. A person opens an exception while the server is away, their session runs what another repository owns, the person ends it, and once the server is back its request goes on with what ran and what was changed.
 35. An operator tests the services with one command, which signs in with a private key and opens the main pages in a browser, and reads how long each page took.
 36. An operator starts one container for two factories, it leads both and does a story of each, and one whose key is revoked leaves the other at work.
+37. A person reads a factory and changes it from a machine that does not hold its ledger.
 
 Anything smaller is a unit test, beside the code.
 

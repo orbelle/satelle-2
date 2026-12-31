@@ -129,7 +129,13 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 	if lacks != nil || unknown != nil {
 		c = Config{Name: joined.Name}
 	}
-	due, err := f.Book.Due()
+	var served servedStatus
+	var due []engine.Action
+	if f.pull != nil {
+		served, err = f.pullStatus()
+	} else {
+		due, err = f.Book.Due()
+	}
 	if err != nil {
 		return Status{}, err
 	}
@@ -233,7 +239,11 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		})
 	}
 	var now *query.Status
-	sees(func() { now = of.Begin() })
+	if f.pull != nil {
+		now, s.Attached = &served.Status, served.Attached
+	} else {
+		sees(func() { now = of.Begin() })
+	}
 	turns := make([]query.Turn, len(due))
 	for i, a := range due {
 		if turns[i], err = f.standing(ctx, a, now, position{c, running, lacks, said, serving, prime, s.Replaced != ""}); err != nil {
@@ -251,7 +261,11 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		}
 	}
 	sees(func() {
-		now.Turns(of, turns, asides, kept...)
+		if f.pull != nil {
+			now.Waits = append(now.Waits, kept...)
+		} else {
+			now.Turns(of, turns, asides, kept...)
+		}
 		if joined != nil {
 			at := of.Joined()
 			joined.Shorts, joined.CanRun, joined.Stories, joined.Types, joined.Tags, joined.Offers, joined.HeavyGates = at.Shorts, at.CanRun, at.Stories, at.Types, at.Tags, at.Offers, at.HeavyGates
@@ -275,6 +289,9 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		return Status{}, err
 	}
 	s.Exceptions = query.NotEnded(exceptions)
+	if kept, err := f.keptExceptions(); f.pull != nil && err == nil && len(kept) == 0 {
+		s.Exceptions = served.Exceptions
+	}
 	if lacks != nil {
 		s.Unpassed = nil
 	}
@@ -534,6 +551,11 @@ func (f *Factory) Items() []engine.Item {
 }
 
 func (f *Factory) EachEvent(see func(ledger.Event) error) (err error) {
+	if f.pull != nil {
+		if err := f.pullLedger(); err != nil {
+			return err
+		}
+	}
 	failed := f.store.each(func(e ledger.Event) bool {
 		err = see(e)
 		return err == nil
@@ -543,7 +565,17 @@ func (f *Factory) EachEvent(see func(ledger.Event) error) (err error) {
 
 func (f *Factory) Log(id string) ([]ledger.Event, error) {
 	if id == "" {
+		if f.pull != nil {
+			if err := f.pullLedger(); err != nil {
+				return nil, err
+			}
+		}
 		return f.store.Read(0)
+	}
+	if f.pull != nil {
+		if err := f.pullLog(id); err != nil {
+			return nil, err
+		}
 	}
 	of, err := f.store.about(id)
 	if err == nil && f.reads == nil {

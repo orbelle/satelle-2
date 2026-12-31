@@ -72,6 +72,8 @@ var usage = `satelle COMMAND
   story ls [--commit COMMIT]        list the stories and tasks; --commit lists the trials of that commit and
                                     their results
   story show ID                     show one of them
+                                    a machine that does not hold the whole ledger asks the server for this, and so do
+                                    story ls, status and log
   move ID STEP [--at STEP] [--adopt] [--for NUMBER] [REASON]
                                     take a route; --at names the step to go on at,
                                     --adopt goes on at STEP under the applied workflow
@@ -248,6 +250,8 @@ var usage = `satelle COMMAND
                                     answer a question in JSON, given as one argument or on standard input, with one
                                     line of JSON; --follow goes on with a line for each change, until it is ended;
                                     --wait ends with the first change, or once TIME is over, such as 90s or 15m
+                                    a machine that does not hold the whole ledger asks the server, but not with
+                                    --follow or --wait, or to go on from an earlier answer
   query --server QUESTION           put a question to the server that this factory has joined, which answers it from its
                                     own rows, with at most 500 rows of a part, and print the answer in one line
   query --parts                     the parts that a question can name, and the fields of each
@@ -469,10 +473,20 @@ func (c call) does(root, name string, do command) (err error) {
 	switch {
 	case slices.Contains(onlyRead, name):
 		f, err = host.Read(root, c.opener)
+	case name == "join":
+		f, err = host.OpenToJoin(root)
 	case slices.Contains(wholeLedger, name):
 		f, err = host.Open(root)
 	default:
 		f, err = host.Record(root, c.opener)
+	}
+	if lacks := (host.NotWhole{}); errors.As(err, &lacks) {
+		if f, err = nil, lacks; slices.Contains(asksServer, name) || forPrime(name) {
+			f, err = host.Pull(c.ctx, root, c.args)
+		} else {
+			lacks.What = "satelle " + name
+			err = lacks
+		}
 	}
 	if err != nil {
 		return err
@@ -610,6 +624,8 @@ var outside = map[string]func(call, string) error{
 var onlyRead = []string{"story ls", "story show", "status", "log", "attachment", "machine tools"}
 
 var wholeLedger = []string{"serve", "join"}
+
+var asksServer = []string{"story ls", "story show", "status", "log", "finding new"}
 
 type command struct {
 	least, most int

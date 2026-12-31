@@ -26,10 +26,12 @@ const (
 	asking = 5 * time.Second
 	mute   = 45 * time.Second
 
+	Longest = time.Minute
+
 	noFactory = " says: no such factory"
 )
 
-var web = &http.Client{Transport: transport(), Timeout: time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+var web = &http.Client{Transport: transport(), Timeout: Longest, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
 func transport() *http.Transport {
 	t := http.DefaultTransport.(*http.Transport).Clone()

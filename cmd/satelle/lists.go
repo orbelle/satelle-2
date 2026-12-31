@@ -158,13 +158,25 @@ func (c call) storyList(f *host.Factory) error {
 	if err := f.Book.Follow(); err != nil {
 		return err
 	}
+	listed, pulled, err := f.Listed()
+	if err != nil {
+		return err
+	}
+	var all []row
+	for _, l := range listed {
+		all = append(all, row(l))
+	}
+	for _, it := range f.Items() {
+		if !pulled && !it.Run.Nothing() {
+			all = append(all, rowOf(f, it))
+		}
+	}
 	rows := []row{}
 	var lines [][]string
-	for _, it := range f.Items() {
-		if it.Run.Nothing() || reads(it.ID) != nil {
+	for _, r := range all {
+		if reads(r.ID) != nil {
 			continue
 		}
-		r := rowOf(f, it)
 		if commit != "" && (r.Trial == nil || !strings.HasPrefix(r.Trial.Commit, commit)) {
 			continue
 		}

@@ -299,9 +299,11 @@ func (f *Factory) Joined() (*Joined, error) {
 	if at == nil || err != nil {
 		return nil, err
 	}
-	last, err := f.store.last()
-	if err != nil {
-		return nil, err
+	last := at.Sent
+	if f.pull == nil {
+		if last, err = f.store.last(); err != nil {
+			return nil, err
+		}
 	}
 	j := &Joined{Server: at.Server, Name: at.Name, Page: at.Server + cloud.PageOf(at.Name), Unsent: last - min(at.Sent, last), Hosts: at.Hosts, Others: at.Others, Started: f.role.started, Removed: at.Removed, sent: at.Sent}
 	if !at.Away.IsZero() {

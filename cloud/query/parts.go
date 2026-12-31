@@ -43,6 +43,7 @@ type Facts struct {
 	Find    func(Asked) (Found, error)
 	Of      func(part string, named []any) ([]Values, error)
 	Stopped uint64
+	Listed  []engine.Trouble
 }
 
 type Values map[string]any
@@ -460,6 +461,12 @@ var forMachines = []part{
 
 var everyPart = slices.Concat(parts, forMachines)
 
+func Nested(name, field string) bool {
+	return slices.ContainsFunc(everyPart, func(p part) bool {
+		return p.name == name && slices.ContainsFunc(p.fields, func(f column) bool { return f.name == field && (f.kind == nested || f.kind == texts) })
+	})
+}
+
 func eachValues(f *Facts, look looking) error {
 	rows, err := f.Of(look.ask.part.name, look.ask.namesOf(look.ask.part.needs))
 	for _, r := range rows {
@@ -689,14 +696,18 @@ func eachAction(f *Facts, look looking) error {
 }
 
 func (f *Facts) eachTrouble(look looking) error {
-	if len(f.State.Troubles) == 0 || f.Reads("") != nil {
+	if len(f.State.Troubles) == 0 && len(f.Listed) == 0 || f.Reads("") != nil {
 		return nil
 	}
-	due, err := f.Due()
-	if err != nil {
-		return err
+	all := f.Listed
+	if f.Due != nil {
+		due, err := f.Due()
+		if err != nil {
+			return err
+		}
+		all = Listed(f.Applied, f.State, due, f.At, slices.Concat(GoneOf(f.Hosts), LeftOf(f.Hosts, f.State)))
 	}
-	for _, t := range Listed(f.Applied, f.State, due, f.At, slices.Concat(GoneOf(f.Hosts), LeftOf(f.Hosts, f.State))) {
+	for _, t := range all {
 		a := action{it: &engine.Item{}, trouble: t}
 		if t.Call != nil {
 			a.OpenCall = *t.Call
