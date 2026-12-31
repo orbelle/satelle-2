@@ -215,6 +215,7 @@ type Factory struct {
 	role    role
 	tenure  tenure
 	checks  map[string]int
+	readers map[string]int
 	kept    sync.Mutex
 	told    told
 	talks   talks
@@ -326,7 +327,7 @@ func mainCheckout(root string) string {
 }
 
 func Look(ctx context.Context, root, exports string) (*Factory, error) {
-	f := &Factory{Root: root, exports: exports, live: map[string]int{}, quick: map[string][]engine.Action{}, checks: map[string]int{}}
+	f := &Factory{Root: root, exports: exports, live: map[string]int{}, quick: map[string][]engine.Action{}, checks: map[string]int{}, readers: map[string]int{}}
 	path := f.runtime("ledger.db")
 	if !exists(path) {
 		return nil, errNothingApplied
@@ -355,7 +356,7 @@ func OpenInTurn(ctx context.Context, root string) (*Factory, error) {
 }
 
 func open(root string, read func(f *Factory, host string) error) (*Factory, error) {
-	f := &Factory{Root: root, live: map[string]int{}, quick: map[string][]engine.Action{}, checks: map[string]int{}, share: share{tasks: map[int64]*task{}}, hearing: noticeLine{woken: make(chan struct{}, 1)}, able: able{found: map[string]finding{}}}
+	f := &Factory{Root: root, live: map[string]int{}, quick: map[string][]engine.Action{}, checks: map[string]int{}, readers: map[string]int{}, share: share{tasks: map[int64]*task{}}, hearing: noticeLine{woken: make(chan struct{}, 1)}, able: able{found: map[string]finding{}}}
 	if err := errors.Join(os.MkdirAll(f.runtime(), 0o700), os.Chmod(f.runtime(), 0o700)); err != nil {
 		return nil, err
 	}

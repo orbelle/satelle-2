@@ -61,7 +61,7 @@ func (a *able) ages(need string) {
 	a.found[need] = found
 }
 
-func TestEveryMachineChecksTheSameParts(t *testing.T) {
+func TestEveryMachineThatMayLeadChecksTheSameParts(t *testing.T) {
 	t.Parallel()
 	want := []string{"a git remote of repository child", "a git remote of repository factory", "agent coder", "repository child", "repository factory", "script fit", "tool quill 1.2"}
 	for name, is := range map[string]func(*member){
@@ -833,6 +833,234 @@ func TestAMachineWhoseRolesComeToNeedAnAgentWaitsForItsCheck(t *testing.T) {
 		w.goes("before its agent was asked the work", a, "", "m2: it has not said that it has agent coder")
 		w.joinedBy(map[string]offer{"attic": {Items: 9, Has: []string{agentOf("coder")}}})
 		w.goes("once its agent answered the work", a, "host 2", "")
+	})
+}
+
+const onlyLooks = "[can_run.roles]\norchestrator = []\ntester = [\"small\"]\nwriter = [\"written\"]\n[gates.seen]\ncommand = \"small\"\nonly_reads = true\n[gates.asked]\nask = \"small\"\nanswer = \"small\"\nonly_reads = true\n" + onlyRule
+
+const looksOnce = "name = \"small\"\nstart = \"first\"\n[steps.first]\ncommand = \"small\"\nonly_reads = true\ngates = [\"seen\", \"asked\"]\npass = \"last\"\n[steps.last]\nend = true\n"
+
+const inWritten = "name = \"written\"\nstart = \"first\"\n[steps.first]\ncommand = \"small\"\npass = \"last\"\n[steps.last]\nend = true\n"
+
+func rolesOf(attic string) string {
+	return "max_stories = 9\n[machines.nut]\ncan_run = [\"orchestrator\"]\n[machines.attic]\ncan_run = [" + attic + "]\n"
+}
+
+func newAttic(t *testing.T, roles string) *trial {
+	t.Helper()
+	w := newSmall(t)
+	w.put(map[string]string{"workflows/rules.toml": onlyLooks, "workflows/small.toml": looksOnce, "workflows/written.toml": inWritten, machinesFile: rolesOf(roles)})
+	must(t, w.Book.Create("sto_1", engine.Created{Title: "one", Repository: "child"}, ann))
+	w.isAttic()
+	return w
+}
+
+func (w *trial) isAttic() {
+	w.role.know([]cloud.Host{{ID: 1, Machine: "nut", Prime: true, Serves: true}, {ID: 2, Machine: "attic", This: true, Serves: true}})
+}
+
+func (w *trial) goesToAttic(what string, a engine.Action, want, because string) {
+	w.t.Helper()
+	w.offersIt(what, a, w.offer(w.t.Context()), want, because)
+	w.isAttic()
+}
+
+func (w *trial) offersIt(what string, a engine.Action, text json.RawMessage, want, because string) {
+	w.t.Helper()
+	w.role.know([]cloud.Host{{ID: 1, Machine: "nut", This: true, Prime: true, Serves: true}, {ID: 2, Machine: "attic", Serves: true, Offer: text}})
+	applied, err := w.Book.Applied()
+	must(w.t, err)
+	a.Version = applied.Current
+	w.goes(what, a, want, because)
+}
+
+func TestAMachineWithoutWorkThatPushesPassesWithATokenThatOnlyReads(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		roles  string
+		prime  bool
+		pushes bool
+	}{
+		"a role that only reads":           {roles: `"tester"`},
+		"a role with a script that pushes": {roles: `"tester", "writer"`, pushes: true},
+		"the role that leads":              {roles: `"orchestrator", "tester"`, pushes: true},
+		"a machine that leads":             {roles: `"tester"`, prime: true, pushes: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newAttic(t, c.roles)
+			w.onlyReads(w.remote(""))
+			w.factoryOnlyReads()
+			if c.prime {
+				w.role.know([]cloud.Host{{ID: 1, Machine: "nut"}, {ID: 2, Machine: "attic", This: true, Prime: true, Serves: true}})
+			}
+			must(t, w.learn(t.Context()))
+			now := w.checkNow()
+			if c.pushes {
+				if lacks := now.Lacks(); now.State != cloud.CheckFailed || len(lacks) != 1 || lacks[0].Name != remoteOf("factory") {
+					t.Errorf("its check is %+v", now)
+				}
+				return
+			}
+			var names []string
+			for _, p := range now.Parts {
+				names = append(names, p.Name)
+			}
+			if want := []string{readOf("child"), readOf("factory"), repositoryOf("child"), repositoryOf("factory")}; now.State != cloud.CheckPassed || !slices.Equal(names, want) {
+				t.Errorf("its check is %+v", now)
+			}
+			if lacks := w.lacking(); len(lacks) != 0 {
+				t.Errorf("it lacks %+v", lacks)
+			}
+			for what, a := range workOf("sto_1", "small") {
+				w.goesToAttic(what, a, "host 2", "")
+			}
+		})
+	}
+	t.Run("a machine that is alone", func(t *testing.T) {
+		t.Parallel()
+		w := newAttic(t, `"tester"`)
+		w.role.know(nil)
+		w.factoryOnlyReads()
+		must(t, w.learn(t.Context()))
+		if now := w.checkNow(); now.State != cloud.CheckFailed || partOf(t, now, remoteOf("factory")).Passed {
+			t.Errorf("its check is %+v", now)
+		}
+	})
+}
+
+func TestAMachineThatCanOnlyReadARepositoryGetsItsReadingWorkAlone(t *testing.T) {
+	t.Parallel()
+	const reads = "the remote origin takes no push, and it can be read: only work that pushes is kept away: "
+	for name, joined := range map[string]bool{"a machine that is alone": false, "a machine that stands by": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newAttic(t, `"tester", "writer"`)
+			goes, to := w.goesToAttic, "host 2"
+			if !joined {
+				w.put(map[string]string{machinesFile: "max_stories = 9\n"})
+				w.role.know(nil)
+				applied, err := w.Book.Applied()
+				must(t, err)
+				goes, to = func(what string, a engine.Action, want, because string) {
+					t.Helper()
+					a.Version = applied.Current
+					w.goes(what, a, want, because)
+				}, w.me()
+			}
+			w.published()
+			w.onlyReads(w.remote(""))
+			must(t, w.learn(t.Context()))
+			now := w.checkNow()
+			if p := partOf(t, now, remoteOf("child")); now.State != cloud.CheckPassed || p.Passed || !p.Narrow || !strings.HasPrefix(p.Why, reads) {
+				t.Errorf("its check is %+v", now)
+			}
+			if lacks := w.lacking(); len(lacks) != 1 || lacks[0].What != remoteOf("child") || !strings.HasPrefix(lacks[0].Why, reads) {
+				t.Errorf("it lacks %+v", lacks)
+			}
+			for what, a := range workOf("sto_1", "small") {
+				goes(what+" that only reads", a, to, "")
+			}
+			writes := engine.Action{Item: "sto_1", Workflow: "written", Step: "first", Kind: engine.KindCommand}
+			goes("a step that pushes", writes, "", "it has not got "+remoteOf("child")+": "+reads)
+		})
+	}
+}
+
+func TestAMachineWhoseWorkComesToPushWaitsUntilThePushWasTried(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		workflow string
+		change   func(*trial)
+	}{
+		"the machine gets another role": {"written", func(w *trial) { w.put(map[string]string{machinesFile: rolesOf(`"tester", "writer"`)}) }},
+		"its role lists another workflow": {"written", func(w *trial) {
+			w.put(map[string]string{"workflows/rules.toml": strings.Replace(onlyLooks, "[\"small\"]", "[\"small\", \"written\"]", 1)})
+		}},
+		"a script does not only read any more": {"small", func(w *trial) {
+			w.put(map[string]string{"workflows/small.toml": strings.Replace(looksOnce, "only_reads = true\n", "", 1)})
+		}},
+	} {
+		for push, takes := range map[string]bool{"the push is taken": true, "the push is refused": false} {
+			t.Run(name+", and "+push, func(t *testing.T) {
+				t.Parallel()
+				w := newAttic(t, `"tester"`)
+				bare := w.remote("")
+				w.published()
+				if !takes {
+					w.onlyReads(bare)
+				}
+				must(t, w.learn(t.Context()))
+				if now := w.checkNow(); now.State != cloud.CheckPassed {
+					t.Fatalf("before the change its check is %+v", now)
+				}
+				a := engine.Action{Item: "sto_1", Workflow: c.workflow, Step: "first", Kind: engine.KindCommand}
+				c.change(w)
+				w.goesToAttic("before the push was tried the step", a, "", "its machine check")
+				must(t, w.learn(t.Context()))
+				if takes {
+					w.goesToAttic("once the push was taken the step", a, "host 2", "")
+				} else {
+					w.goesToAttic("once the push was refused the step", a, "", "it has not got "+remoteOf("child")+": the remote origin takes no push")
+				}
+			})
+		}
+	}
+	t.Run("the machine comes to lead", func(t *testing.T) {
+		t.Parallel()
+		w := newAttic(t, `"tester"`)
+		w.remote("")
+		w.factoryOnlyReads()
+		must(t, w.learn(t.Context()))
+		w.role.know([]cloud.Host{{ID: 1, Machine: "nut"}, {ID: 2, Machine: "attic", This: true, Prime: true, Serves: true}})
+		if now := w.checkNow(); now.State != cloud.CheckAgain || !partOf(t, now, readOf("factory")).Due {
+			t.Errorf("before the push was tried its check is %+v", now)
+		}
+		must(t, w.learn(t.Context()))
+		if now := w.checkNow(); now.State != cloud.CheckFailed || partOf(t, now, remoteOf("factory")).Passed {
+			t.Errorf("after the push was refused its check is %+v", now)
+		}
+	})
+	t.Run("a story began before its script was said to only read", func(t *testing.T) {
+		t.Parallel()
+		w := newAttic(t, `"tester"`)
+		w.onlyReads(w.remote(""))
+		w.factoryOnlyReads()
+		w.put(map[string]string{"workflows/small.toml": strings.Replace(looksOnce, "only_reads = true\n", "", 1)})
+		w.withRevision("sto_2")
+		must(t, w.Book.Create("sto_3", engine.Created{Title: "three", Repository: "factory", Revision: engine.Revision{ID: "r1"}}, ann))
+		w.begin("sto_2", "host 2")
+		w.begin("sto_3", "host 2")
+		w.put(map[string]string{"workflows/small.toml": looksOnce})
+		must(t, w.learn(t.Context()))
+		now := w.checkNow()
+		if p := partOf(t, now, remoteOf("child")); now.State != cloud.CheckPassed || p.Passed || !p.Narrow || partOf(t, now, remoteOf("factory")).Passed {
+			t.Errorf("its check is %+v", now)
+		}
+		w.goesToAttic("a step of the new version", workOf("sto_1", "small")["a step"], "host 2", "")
+	})
+	t.Run("another machine", func(t *testing.T) {
+		t.Parallel()
+		w := newAttic(t, `"tester", "writer"`)
+		reads, writes := workOf("sto_1", "small")["a step"], engine.Action{Item: "sto_1", Workflow: "written", Step: "first", Kind: engine.KindCommand}
+		const refused = "it takes no push"
+		for said, c := range map[string]struct {
+			o           offer
+			reads       string
+			why, writes string
+		}{
+			"it can be read": {offer{Has: []string{readOf("child")}}, "host 2", "it has not said that it has " + remoteOf("child"), ""},
+			"it takes a push, from an earlier release":  {offer{Has: []string{remoteOf("child")}}, "host 2", "", "host 2"},
+			"it takes no push, from an earlier release": {offer{Lacks: map[string]string{remoteOf("child"): refused}}, "", refused, ""},
+			"it can be read, and takes no push":         {offer{Has: []string{readOf("child")}, Lacks: map[string]string{remoteOf("child"): refused}}, "host 2", refused, ""},
+			"it cannot be read":                         {offer{Lacks: map[string]string{readOf("child"): "it is gone"}}, "", "it has not said that it has " + remoteOf("child"), ""},
+		} {
+			c.o.Items, c.o.Has = 9, append(c.o.Has, repositoryOf("child"))
+			text, err := offerText(c.o)
+			must(t, err)
+			w.offersIt(said+": a step that only reads", reads, text, c.reads, "")
+			w.offersIt(said+": a step that pushes", writes, text, c.writes, c.why)
+		}
 	})
 }
 

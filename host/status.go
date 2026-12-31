@@ -465,6 +465,13 @@ func (f *Factory) needHolds(ctx context.Context, c Config, a engine.Action) stri
 	for _, l := range f.lacking() {
 		o.Lacks[l.What] = l.Why
 	}
+	if c := f.keptCheck(); c != nil {
+		for _, p := range c.Parts {
+			if p.Reads {
+				o.Has = append(o.Has, p.Name+toRead)
+			}
+		}
+	}
 	why, _ := f.withoutNeed(ctx, c, a, o)
 	return why
 }

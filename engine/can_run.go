@@ -75,6 +75,66 @@ func (a Applied) CallsAgents(roles []string) bool {
 	return false
 }
 
+func (g Gate) pushes() bool { return (g.Command != "" || g.Ask != "") && !g.OnlyReads }
+
+func (s *Set) gatePushes(name string) bool {
+	g, there := s.Gates[name]
+	return !there || g.pushes()
+}
+
+func (s *Set) stepPushes(step Step) bool {
+	return step.Agent != "" && len(step.Writes) != 0 || step.Command != "" && !step.OnlyReads || slices.ContainsFunc(step.BeforePush, s.gatePushes)
+}
+
+func (a Applied) OnlyReads(of Action) bool {
+	set := a.set(of.Version)
+	if of.Gate != "" {
+		return set.Gates[of.Gate].OnlyReads
+	}
+	return set.Workflows[of.Workflow].Steps[of.Step].OnlyReads
+}
+
+func (a Applied) WorkPushes(of Action) bool {
+	set := a.set(of.Version)
+	switch {
+	case of.Gate == ReviewGate:
+		return false
+	case of.Gate != "":
+		return set.gatePushes(of.Gate)
+	}
+	step, there := set.Workflows[of.Workflow].Steps[of.Step]
+	return !there || set.stepPushes(step)
+}
+
+func (a Applied) Pushes(version string, roles []string, repository string) bool {
+	set, list := a.Sets[version], a.set(a.Current).CanRun
+	if set == nil {
+		return true
+	}
+	here := func(when When) bool { return when.Repository == "" || when.Repository == repository }
+	gate := func(name string) bool {
+		g, there := set.Gates[name]
+		return there && g.pushes() && here(g.When)
+	}
+	works := func(name string, own func(gate string) bool) bool {
+		w := set.Workflows[name]
+		for _, step := range w.Steps {
+			if here(step.When) && (set.stepPushes(step) || slices.ContainsFunc(slices.Concat(slices.Concat(step.Gates...), step.Needs), own)) {
+				return true
+			}
+		}
+		return slices.ContainsFunc(w.Routes, func(r Route) bool { return here(r.When) && slices.ContainsFunc(slices.Concat(r.Gates...), own) })
+	}
+	if len(roles) == 0 || list == nil || list.Workflows == nil || slices.ContainsFunc(roles, func(role string) bool { return !list.lists(role) }) {
+		return slices.ContainsFunc(slices.Collect(maps.Keys(set.Workflows)), func(name string) bool { return works(name, gate) })
+	}
+	unlisted := func(name string) bool { return gate(name) && len(list.with(list.Gates, name)) == 0 }
+	return slices.ContainsFunc(roles, func(role string) bool {
+		return slices.ContainsFunc(list.Gates[role], gate) ||
+			slices.ContainsFunc(list.Workflows[role], func(name string) bool { return works(name, unlisted) })
+	})
+}
+
 func (a Applied) RunsCommands() map[string]bool {
 	agents := map[string]bool{}
 	for _, w := range a.set(a.Current).Workflows {

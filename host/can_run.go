@@ -1,6 +1,7 @@
 package host
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"path/filepath"
@@ -52,6 +53,52 @@ func (f *Factory) canRun(h cloud.Host) (can query.CanRun) {
 func (f *Factory) callsAgents(h cloud.Host) (calls bool) {
 	f.crew(false, func(c query.Crew) { calls = c.Applied.CallsAgents(c.CanRun(h).Roles) })
 	return calls
+}
+
+func (f *Factory) mayLeadHere() bool {
+	hosts := f.hosts()
+	if prime, _ := cloud.PrimeOf(hosts); prime.This || !f.role.many() && len(hosts) < 2 {
+		return true
+	}
+	return thisOf(hosts).Leads() && !handsBack(f.canRun(cloud.Host{This: true}))
+}
+
+func (f *Factory) pushesAt(repository, version string) (pushes bool) {
+	f.crew(false, func(c query.Crew) {
+		pushes = c.Applied.Pushes(cmp.Or(version, c.Applied.Current), c.CanRun(cloud.Host{This: true}).Roles, repository)
+	})
+	return pushes
+}
+
+func (f *Factory) needsPush(repository string) bool {
+	return f.mayLeadHere() || f.pushesAt(repository, "")
+}
+
+func (f *Factory) pushedBefore(repository string) bool {
+	older := map[string]string{}
+	f.Book.View(func(applied engine.Applied, state engine.State) {
+		for _, id := range state.Live {
+			if it := state.Items[id]; it.Begun() && it.Version != applied.Current {
+				older[id] = it.Version
+			}
+		}
+	})
+	for id, version := range older {
+		if name, err := f.target(id); err == nil && name == repository && f.pushesAt(repository, version) {
+			return true
+		}
+	}
+	return false
+}
+
+func (f *Factory) pushes(a engine.Action) (is bool) {
+	f.Book.View(func(applied engine.Applied, _ engine.State) { is = applied.WorkPushes(a) })
+	return is
+}
+
+func (f *Factory) onlyReads(a engine.Action) (is bool) {
+	f.Book.View(func(applied engine.Applied, _ engine.State) { is = applied.OnlyReads(a) })
+	return is
 }
 
 func (f *Factory) agentsHere(ctx context.Context, commit string) (map[string]Agent, error) {

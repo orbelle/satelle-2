@@ -71,8 +71,9 @@ none that could do without it, until a later check passes. Three kinds of parts 
 
 - An agent that fails, or whose program is missing, keeps away the steps and gates of that agent, where its `fallback` does
   not answer either, and nothing else.
-- A repository other than that of the factory that is not there, or whose git remote cannot be read or takes no push, keeps
-  away the steps and gates of its items, and nothing else. The repository of the factory, the one whose path is the root of
+- A repository other than that of the factory that is not there, or whose git remote cannot be read, keeps away the steps
+  and gates of its items, and nothing else. When the remote can be read and takes no push, only those that push are kept
+  away. The repository of the factory, the one whose path is the root of
   the factory, is needed for all work.
 - A check that the factory names in `checks` keeps away only the steps and gates that it names.
 
@@ -81,13 +82,22 @@ A tool that is only for some work is no part of the check: see [What a machine c
 The agents are a part of the check on a machine without roles, and on one with a role that has a step or gate which calls an
 agent. A machine that has roles, none of which has such work, is asked for no agent: none has to be installed or signed in
 there, and it is given no work of an agent. [Which machine a step goes to](SUBSTRATE.md#which-machine-a-step-goes-to) says
-what counts as such work. All other parts are the same for it.
+what counts as such work.
+
+Only some machines need the right to push. All other parts are the same for every machine.
+
+- **A machine needs the right to push** when it may lead, or when it has a role with a step or gate that pushes. A machine
+  without roles can lead and may be given all work, so it needs that right too.
+- **A token that only reads is enough** for a machine that has roles, without `orchestrator`, none of which has work that
+  pushes, as long as another machine leads. A script counts as work that pushes until the factory says that it only reads.
+
+[Work that pushes](SUBSTRATE.md#work-that-pushes) says what counts, and how a factory says it of a script.
 
 | Part of the check | What it has to be |
 |---|---|
 | Each program of [tools.toml](SUBSTRATE.md#toolstoml) without `secrets`, `repositories` and `workflows` | In the version that is named there, on every machine, also when it is the program of an agent. When such a program is missing, only the work of its agents is kept away. |
 | Each agent of [agents.toml](SUBSTRATE.md#agentstoml), where a role of the machine has work of any agent, or the machine has no roles | Its program is installed and signed in, by a person or with the variables of `agents.NAME.sign_in`, reaches the addresses that it calls, and answers a short question. An agent at its usage limit passes. One that fails for any reason keeps only its own work away: where its `agents.NAME.fallback` answers, the fallback does that work, and where it does not, the machine gets none of it. One that cannot run a command of a step passes too, and only steps with `commands` are kept from it there: see [Check a machine](RUN.md#check-a-machine). |
-| Each repository of the factory | It is there, and its git remote takes a push. That is tried with `git push --dry-run`, which changes nothing. A token that only reads is not enough. A repository without a git remote has no push to try, but on a machine that `satelle worker --start` started it fails. The repository of the factory is needed for all work. Any other one that fails keeps away only the steps and gates of its items. |
+| Each repository of the factory | It is there, and the branch at its git remote can be read. On a machine that may lead, or that has a role with work that pushes to it, the remote also takes a push. That is tried with `git push --dry-run`, which changes nothing. On every other machine a token that only reads is enough, and the part is called `a git remote of repository NAME, to read`. A repository without a git remote has nothing to try, but on a machine that `satelle worker --start` started it fails. The repository of the factory is needed for all work. Any other one that fails keeps away only the steps and gates of its items, and only those that push when the remote can be read. |
 | The script of `machine.check` | It exits with 0, where the factory names one. It is the place for what no file of the factory names, such as docker, a browser or a database: see [A check of the factory's own](SUBSTRATE.md#a-check-of-the-factorys-own). |
 | Each check of `checks` in `satelle.toml` | Its script exits with 0. Where it does not, only the steps and gates that the check names are kept away, and nothing when it names none: see [Checks that only some work needs](SUBSTRATE.md#checks-that-only-some-work-needs). |
 

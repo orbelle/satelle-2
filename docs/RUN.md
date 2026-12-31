@@ -619,7 +619,8 @@ says it without the question, as a script has to:
   - Bring every machine that can be prime to a release that does this. One from before
     neither sends nor fetches these files.
 - A machine that holds the commit which the ledger names for an open item pushes
-  it, prime or not, and tries again at least once a minute until the git remote
+  it, prime or not, unless its machine check found that it [may not or need not
+  push there](SUBSTRATE.md#work-that-pushes), and tries again at least once a minute until the git remote
   has it. An item that has waited ten minutes for such a commit is listed by
   `satelle status` under Actions, with the machine that did the work.
 - An item without a repository whose files the orchestrator has lacked for ten
@@ -950,7 +951,9 @@ whether it is alone, a person joined it or a script started it, and it has these
 - each agent of `agents.toml`, by a short question. A machine that has roles, none of which has a step or gate that calls an
   agent, has no such part, and no agent is asked there. In the same session an agent of a step with `commands`, and its
   `fallback`, is asked to run one command, see below;
-- each repository of the factory: that it is there, and that its git remote takes a push, tried with `--dry-run`;
+- each repository of the factory: that it is there, that the branch at its git remote can be read, and, on a machine that may
+  lead or that has a role with work that pushes there, that the remote takes a push, tried with `--dry-run`. On every other
+  machine a token that only reads is enough: see [Work that pushes](SUBSTRATE.md#work-that-pushes);
 - the script that `machine.check` names, where there is one: see
   [A check of the factory's own](SUBSTRATE.md#a-check-of-the-factorys-own);
 - each check that `checks` in `satelle.toml` names, under its name: see
@@ -982,8 +985,9 @@ other than that of the factory failed.
 - **A check of `checks` that fails**, or has not passed yet, keeps away only the steps and gates that it names, in the
   repositories that it names. `satelle status` lists it as `check NAME` under "machines lack", and at each story that waits
   because no machine passes it. One that names no step and no gate keeps nothing away, and only its part shows the failure.
-- **A repository that fails**, because it is not there or its git remote cannot be read or takes no push, keeps away only the
-  steps and gates of its items. The machine gets the work of the other repositories. `satelle status` lists the repository
+- **A repository that fails**, because it is not there or its git remote cannot be read, keeps away only the steps and gates
+  of its items. When the remote can be read and takes no push, it keeps away only those of them that push, and the reason
+  says so: `the remote origin takes no push, and it can be read: only work that pushes is kept away`. The machine gets the work of the other repositories. `satelle status` lists the repository
   under "machines lack" with the machine and the reason, and says at each story that waits what each machine lacks. Once a
   later look finds that the repository can be used, its work comes again without a restart. A machine that was started before
   it could clone the repository gets the clone at its next start. The repository of the factory, the one whose path is the
@@ -996,7 +1000,9 @@ other than that of the factory failed.
   each story that waits because no machine has the tool. `satelle doctor` names it too. Set these keys only once every machine
   runs a release that knows them: an earlier one cannot read a `tools.toml` that has them.
 - **When the roles of a machine, or what they list, change** so that one has work of an agent, the agents become a
-  part of its check, and it gets no work of an agent before they were asked.
+  part of its check, and it gets no work of an agent before they were asked. In the same way it gets no work that pushes to a
+  repository before a push was tried there. That holds also when a script loses its `only_reads`, and when the machine
+  becomes prime.
 - **A command is tried** for each agent of a step with `commands`, and for the `fallback` of such an agent. It is one that
   Satelle brings, and no script of the factory. The session gets it by the same wrapper and with the same rules as a command
   of a step, and Satelle sees by the command itself that it started, not by what the agent says. When it did not start and
@@ -3207,7 +3213,7 @@ package is private: sign in to `ghcr.io` with a GitHub token that has
 | `SATELLE_FACTORY_URL` | The git address of the factory. It holds no sign-in. |
 | `SATELLE_AGENT_SIGNIN_KEY` | The private half of a key of `satelle key new NAME --work --factory FACTORY --to COMMAND`, which signs machines in only to work for that factory. All machines of a pool start with the same one, also those that can [lead](#a-container-that-leads). Without it the worker does not start. |
 | `SATELLE_CAN_RUN` | Optional: the roles that the machine [can run](#what-a-worker-can-run), with commas between them, such as `tester,builder`. It then gets only the work of the workflows and gates that these roles list. With `orchestrator` among them it can [lead](#a-container-that-leads). Without it, or with an empty text, it can run every workflow, and hands the role of prime back, so that it leads only as the [last resort](#a-container-that-leads). A text that names no role, such as `,`, ends the start. What `machines.toml` says for the machine goes before it. Releases up to 2.3.272 do not know it. |
-| `SATELLE_GIT_TOKEN` | Optional: the token for git over https. It is [not needed](#without-a-git-token) for a factory that is connected to GitHub. Satelle gives it to git, in its own calls and in the commands of steps and gates, also when the factory names secrets. The machine needs no credential helper for it. Where it has one, the token goes before it. The worker signs `gh` in with it in the commands of steps and gates too. It goes only to the host of `SATELLE_FACTORY_URL`, and never over plain http. A secret of the step or gate that signs `gh` in goes before it. One that is given is used until it ends, and the server is not asked for another: then start the container again with a new one. It must be able to push to each repository: one that may only read a repository keeps the work of that repository from the worker, and all work when it is the repository of the factory. See [Check a machine](#check-a-machine). |
+| `SATELLE_GIT_TOKEN` | Optional: the token for git over https. It is [not needed](#without-a-git-token) for a factory that is connected to GitHub. Satelle gives it to git, in its own calls and in the commands of steps and gates, also when the factory names secrets. The machine needs no credential helper for it. Where it has one, the token goes before it. The worker signs `gh` in with it in the commands of steps and gates too. It goes only to the host of `SATELLE_FACTORY_URL`, and never over plain http. A secret of the step or gate that signs `gh` in goes before it. One that is given is used until it ends, and the server is not asked for another: then start the container again with a new one. On a worker that may lead, or whose roles have [work that pushes](SUBSTRATE.md#work-that-pushes), it must be able to push: one that may only read a repository keeps the work that pushes there from the worker, and all work when it is the repository of the factory. For a worker whose roles only read, and that is not to lead, a token that only reads is enough. See [Check a machine](#check-a-machine). |
 | `SATELLE_MACHINE_TYPE` | Optional: `server` when the machine only processes stories, so that it [may be loaded to the full](SUBSTRATE.md#how-many-items-a-machine-takes), or `balanced`. `off` and an empty text mean `balanced`, which it is without the variable too. `dedicated` is still read as `server`, and the worker says so at its start. Anything else ends the start. Write `server` only once every machine and the server of Satelle run a release that knows it. A running setting and `machines.toml` go before it. |
 | `SATELLE_MACHINE_TAGS` | Optional: one or more tags of the machine with commas between them, such as `machine:container,size:small`. Each is one word without white space or a comma, and may hold a colon. Without it, or with an empty text, the machine says none. Anything else ends the start. The running setting [`machine_tags`](#change-how-much-runs) goes before it. Satelle attaches no meaning to a tag. Releases up to 2.3.397 do not know it. |
 | `SATELLE_MAX_STORIES` | Optional: the most stories that the machine [takes at once](SUBSTRATE.md#how-many-items-a-machine-takes), a whole number of at least 1, or `-1`, which leaves it to its load. Without it, or with an empty text, the machine goes by `machines.toml`, and else by its load. Anything else ends the start. A running setting and `machines.toml` go before it, also when they are higher. A release from before this variable does not read it, and the load decides there. |

@@ -241,6 +241,12 @@ func (c *checker) step(at string, w Workflow, name string, s Step) {
 	if s.NoPlace && s.Agent == "" && s.Command == "" {
 		c.faults.add("%s: it has no_place, and only a step with an agent or a command can go without a place", at)
 	}
+	if s.OnlyReads && s.Command == "" {
+		c.faults.add("%s: it has only_reads, and only of a command is that said: an agent without writes only reads", at)
+	}
+	if s.OnlyReads && len(s.Writes) != 0 {
+		c.faults.add("%s: it has only_reads and writes, and a command that only reads leaves no commit", at)
+	}
 	c.orchestrates(at, s)
 	if s.Trials < 0 {
 		c.faults.add("%s: trials is %d, and it is the most trials of one commit, at least 1", at, s.Trials)
@@ -465,6 +471,9 @@ func (c *checker) gate(name string, g Gate) {
 	}
 	if g.NoPlace && g.Command == "" && g.Review == "" {
 		c.faults.add("%s: it has no_place, and only a gate with a command or a cold reader can go without a place", at)
+	}
+	if g.OnlyReads && g.Command == "" && g.Ask == "" {
+		c.faults.add("%s: it has only_reads, and only of a gate with a command or an ask is that said: every other gate only reads", at)
 	}
 	if g.NoPlace && g.Apart {
 		c.faults.add("%s: it has no_place and apart, and a gate that needs no place is not marked to run apart", at)

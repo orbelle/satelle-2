@@ -1232,6 +1232,47 @@ echo '{"type":"result","is_error":false,"structured_output":{"verdict":"passed",
 	}
 }
 
+func TestAStepThatOnlyReadsEndsOnAMachineThatCannotPush(t *testing.T) {
+	t.Parallel()
+	s, stage := newSite(t, cloudtest.Migrated(t)), t.TempDir()
+	w := newSmall(t)
+	const roles = "[can_run.roles]\norchestrator = []\nsmith = [{ gate = \"seen\" }]\ntester = [\"small\"]\n"
+	w.put(map[string]string{
+		"workflows/small.toml": "name = \"small\"\nstart = \"first\"\n[steps.first]\ncommand = \"small\"\nonly_reads = true\ngates = [\"seen\"]\npass = \"last\"\n[steps.last]\nend = true\n",
+		"workflows/rules.toml": seen + roles,
+		"scripts/look":         "#!/bin/sh\ntest -e landed || exit 1\nwhile [ ! -e " + stage + "/open ]; do sleep 0.05; done\n",
+	})
+	bare := w.remote("")
+	w.published()
+	factory := git(t, w.Root, "remote", "get-url", "origin")
+	a, b := s.pairOf(w)
+	a.begun.CanRun, b.begun.CanRun = []string{engine.Orchestrator, "smith"}, []string{"tester"}
+	b.onlyReads(bare)
+	b.takesNoPush(b.Root, factory)
+	a.serve()
+	a.says("this machine is prime under number")
+	b.serve()
+	tip := lands(t, bare, "main", "landed")
+	a.raise("sto_1")
+	a.until("the gate looks at the work of the step", func() bool { return len(a.did("sto_1", engine.OpStarted)) == 2 })
+	b.until("the second machine follows the commit", func() bool {
+		at, _ := b.got.Load("sto_1")
+		return at == tip
+	})
+	write(t, filepath.Join(stage, "open"), "")
+	a.until("the story ends", func() bool { return a.ended("sto_1") })
+	started := a.did("sto_1", engine.OpStarted)
+	if len(started) != 2 || started[0].Worker != b.me() || started[1].Worker != a.me() || len(a.did("sto_1", engine.OpLapsed)) != 0 {
+		t.Errorf("this was started: %+v", started)
+	}
+	if it := a.itemNow("sto_1"); it.Revision.ID != tip {
+		t.Errorf("the story ended at %s and not at the commit %s of the branch", it.Revision.ID, tip)
+	}
+	if said := b.said.String(); strings.Contains(said, "is not shared with the git remote") || strings.Contains(said, "takes no push") {
+		t.Errorf("the second machine says:\n%s", said)
+	}
+}
+
 func TestASavedCommitIsPushedAgainUntilTheRemoteHasItOrTheLedgerNamesAnother(t *testing.T) {
 	t.Parallel()
 	inPlace := func(do func()) { do() }
@@ -1291,6 +1332,22 @@ func TestASavedCommitIsPushedAgainUntilTheRemoteHasItOrTheLedgerNamesAnother(t *
 		first.Wait()
 		if len(missing(h)) != 0 || said.String() != "" {
 			t.Errorf("after the commit was pushed %v is missing, and it says %q", missing(h), said.String())
+		}
+	})
+	t.Run("this machine only reads", func(t *testing.T) {
+		t.Parallel()
+		h, bare, said, tell := begin(t)
+		h.able.tries = map[string]bool{"child": false}
+		h.shareWork(t.Context(), tell, inPlace)
+		if got := at(h, bare); got != "" || !strings.Contains(said.String(), "this machine may not push to it") {
+			t.Errorf("the git remote has %q, and it says %q", got, said.String())
+		}
+		h, bare, said, tell = begin(t)
+		h.able.tries = map[string]bool{"child": false}
+		git(t, h.child, "update-ref", h.place.remoteTip(), h.now.ID)
+		h.shareWork(t.Context(), tell, inPlace)
+		if got := at(h, bare); got != "" || said.String() != "" || len(missing(h)) != 0 {
+			t.Errorf("of a commit of the branch the git remote has %q, %v is missing, and it says %q", got, missing(h), said.String())
 		}
 	})
 	t.Run("the ledger names another", func(t *testing.T) {

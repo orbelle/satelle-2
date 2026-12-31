@@ -120,7 +120,7 @@ func (f *Factory) withoutNeed(ctx context.Context, c Config, a engine.Action, o 
 	if err != nil {
 		return err.Error(), nil
 	}
-	if needs = o.missing(slices.Concat(repositoryParts(target), f.secretsFor(c, a), f.equipmentFor(ctx, c, a))); len(needs) != 0 {
+	if needs = o.missing(slices.Concat(f.repositoryNeeds(o, a, target), f.secretsFor(c, a), f.equipmentFor(ctx, c, a))); len(needs) != 0 {
 		why, _ = o.hasNot(needs)
 		why = nobody + why
 	}

@@ -10,14 +10,16 @@ import (
 	"github.com/orbelle/satelle/v2/staff"
 )
 
-func (f *Factory) self() (h cloud.Host) {
+func (f *Factory) self() cloud.Host { return thisOf(f.hosts()) }
+
+func (f *Factory) hosts() []cloud.Host {
 	hosts := f.role.known()
 	if len(hosts) == 0 {
 		if j, err := f.joined(); err == nil && j != nil {
 			hosts = j.Hosts
 		}
 	}
-	return thisOf(hosts)
+	return hosts
 }
 
 func thisOf(hosts []cloud.Host) (h cloud.Host) {

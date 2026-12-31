@@ -154,6 +154,79 @@ func TestWhichRolesHaveWorkThatCallsAnAgent(t *testing.T) {
 	}
 }
 
+func TestWhichRolesHaveWorkThatPushes(t *testing.T) {
+	t.Parallel()
+	const (
+		reads = "\nonly_reads = true"
+		table = "[can_run.roles]\norchestrator = []\nsmith = [\"small\"]\ntester = [{ gate = \"own\" }]\n"
+		child = "\nwhen = { repository = \"child\" }"
+	)
+	text := strings.NewReplacer("command = \"look\"", "command = \"look\""+reads, "command = \"work\"", "command = \"work\""+reads, "answer = \"reply\"", "answer = \"reply\""+reads).Replace(roleFlow) +
+		"[gates.judged]\nreview = \"judge\"\nagents = [\"coder\"]\n[gates.scan]\ncommand = \"look\"\n" + table
+	second := "[steps.second]\ncommand = \"work\"" + reads
+	gate := func(name string) string { return "[gates." + name + "]\ncommand = \"look\"" }
+	asked := "[gates.asked]\nask = \"send\"\nanswer = \"reply\""
+	smith, tester, both, bare, unknown := []string{"smith"}, []string{"tester"}, []string{"smith", "tester"}, []string{Orchestrator}, []string{"smth"}
+	all := [][]string{nil, smith, tester, both, bare, unknown}
+	for name, c := range map[string]struct {
+		change [2]string
+		of     Action
+		only   string
+		pushes [][]string
+	}{
+		"scripts that only read":            {of: Action{Step: "second"}},
+		"a review":                          {change: [2]string{"needs = [\"plain\"]", "needs = [\"judged\"]"}, of: Action{Step: "first", Gate: "judged"}},
+		"the review of an action":           {of: Action{Step: "first", Gate: ReviewGate}},
+		"an agent that writes nothing":      {change: [2]string{second, "[steps.second]\nagent = \"coder\"\nskill = \"do\""}, of: Action{Step: "second"}},
+		"an agent that writes":              {change: [2]string{second, "[steps.second]\nagent = \"coder\"\nskill = \"do\"\nwrites = [\"**\"]"}, of: Action{Step: "second"}, pushes: [][]string{nil, smith, both, unknown}},
+		"a script without the key":          {change: [2]string{second, "[steps.second]\ncommand = \"work\""}, of: Action{Step: "second"}, pushes: [][]string{nil, smith, both, unknown}},
+		"a gate without the key":            {change: [2]string{gate("other") + reads, gate("other")}, of: Action{Step: "first", Gate: "other"}, pushes: [][]string{nil, smith, both, unknown}},
+		"a gate of a route without the key": {change: [2]string{gate("routed") + reads, gate("routed")}, of: Action{Step: "first", Gate: "routed"}, pushes: [][]string{nil, smith, both, unknown}},
+		"an ask without the key":            {change: [2]string{asked + reads, asked}, of: Action{Step: "first", Gate: "asked"}, pushes: [][]string{nil, smith, both, unknown}},
+		"a gate that another role lists":    {change: [2]string{gate("own") + reads, gate("own")}, of: Action{Step: "first", Gate: "own"}, pushes: [][]string{nil, tester, both, unknown}},
+		"a gate before the push":            {change: [2]string{second, second + "\nbefore_push = [\"scan\"]"}, of: Action{Step: "second"}, pushes: [][]string{nil, smith, both, unknown}},
+		"a step of one repository":          {change: [2]string{second, "[steps.second]\ncommand = \"work\"" + child}, of: Action{Step: "second"}, only: "child", pushes: [][]string{nil, smith, both, unknown}},
+		"a gate of one repository":          {change: [2]string{gate("plain") + reads, gate("plain") + child}, of: Action{Step: "second", Gate: "plain"}, only: "child", pushes: [][]string{nil, smith, both, unknown}},
+	} {
+		if c.change[0] != "" && !strings.Contains(text, c.change[0]) {
+			t.Fatalf("%s: the workflow does not hold %q", name, c.change[0])
+		}
+		set, before := withRoles(t, "", strings.Replace(text, c.change[0], c.change[1], 1)), withRoles(t, "", text)
+		if _, err := Check(set); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		applied := Applied{Current: "now", Sets: map[string]*Set{"now": set, "before": before}}
+		c.of.Workflow, c.of.Version = "small", "now"
+		if got := applied.WorkPushes(c.of); got != (c.pushes != nil) {
+			t.Errorf("%s pushes: %v", name, got)
+		}
+		for _, roles := range all {
+			want := slices.ContainsFunc(c.pushes, func(is []string) bool { return slices.Equal(is, roles) })
+			for repository, want := range map[string]bool{"child": want, "moon": want && c.only == ""} {
+				if got := applied.Pushes("now", roles, repository); got != want {
+					t.Errorf("%s: the roles %q have work that pushes to %s: %v", name, roles, repository, got)
+				}
+			}
+			if applied.Pushes("before", roles, "child") {
+				t.Errorf("%s: the roles %q have work that pushes in the version before", name, roles)
+			}
+		}
+	}
+	set := withRoles(t, "", strings.Replace(text, table, "", 1))
+	delete(set.Gates, "scan")
+	applied := Applied{Current: "now", Sets: map[string]*Set{"now": set}}
+	if applied.Pushes("now", smith, "child") {
+		t.Error("without a table and without a script that pushes a role has work that pushes")
+	}
+	set.Workflows["small"].Steps["first"] = Step{Command: "work"}
+	if !applied.Pushes("now", tester, "child") {
+		t.Error("without a table a role has not all work")
+	}
+	if !applied.WorkPushes(Action{Workflow: "small", Version: "gone", Step: "second"}) || !applied.Pushes("gone", bare, "child") {
+		t.Error("work of a version that is not known does not count as work that pushes")
+	}
+}
+
 func TestCheckRefusesRolesThatDoNotFitTheWorkflows(t *testing.T) {
 	t.Parallel()
 	const (
@@ -275,7 +348,7 @@ func TestAFactoryWithoutRolesKeepsItsVersion(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, name := range []string{"CanRun", "MachinesRun", "Role"} {
+		for _, name := range []string{"CanRun", "MachinesRun", "Role", "OnlyReads"} {
 			if strings.Contains(string(text), "\""+name+"\":") {
 				names = append(names, name)
 			}
@@ -283,7 +356,7 @@ func TestAFactoryWithoutRolesKeepsItsVersion(t *testing.T) {
 		return names
 	}
 	if got := holds(); len(got) != 0 {
-		t.Errorf("without roles the version is made of %v too", got)
+		t.Errorf("without roles and scripts that only read the version is made of %v too", got)
 	}
 	was := set.Version()
 	set.CanRun, set.MachinesRun = &CanRun{Roles: []string{"worker"}, Workflows: map[string][]string{"worker": {"small"}}}, map[string][]string{"nut": {"worker"}}
@@ -291,10 +364,10 @@ func TestAFactoryWithoutRolesKeepsItsVersion(t *testing.T) {
 		t.Errorf("a table of roles makes the version of %s: %v", text, err)
 	}
 	for name, g := range set.Gates {
-		g.Role = "worker"
+		g.Role, g.OnlyReads = "worker", true
 		set.Gates[name] = g
 	}
-	if got := holds(); len(got) != 3 || set.Version() == was {
+	if got := holds(); len(got) != 4 || set.Version() == was {
 		t.Errorf("with roles the version is made of %v, and is another: %v", got, set.Version() != was)
 	}
 }

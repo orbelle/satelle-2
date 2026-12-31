@@ -859,8 +859,8 @@ bin = ["gh_2.83.1_linux_amd64/bin/gh"]
 
 ## A check of the factory's own
 
-Before a machine gets work it must pass its [machine check](RUN.md#check-a-machine): the tools, a push to each repository,
-and one script of the factory where it names one. The check also asks the agents, but one that fails keeps only its own work
+Before a machine gets work it must pass its [machine check](RUN.md#check-a-machine): the tools, each repository with
+its git remote, and one script of the factory where it names one. The check also asks the agents, but one that fails keeps only its own work
 away. A repository that fails keeps away only the work of its items, unless it is that of the factory, which is needed for all
 work. The script is for what every machine needs and no file of the factory can name, such as a container engine or a database
 that answers:
@@ -1032,13 +1032,14 @@ A file with `name` describes one workflow. Gates, principles, queues, groups and
 | `steps.NAME.question` | What that person is asked, in one line. Only for a step with `person`, and only together with `yes` and `no`. See "The question of a step". A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `steps.NAME.yes` | What follows from the answer yes, in one line. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `steps.NAME.no` | What follows from the answer no, in one line. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
-| `steps.NAME.writes` | For a command: that it leaves a commit or pushes, which says so to whoever reads the workflow. The patterns are not enforced on a command. For an agent: the files it may write, as patterns. What it writes elsewhere is undone, and the step fails. What came with commits of the target branch during the step stays as git merged it. When git cannot merge a file by itself that the agent may not write, the step fails, the branch goes back to where the step started, and all that was written in the step is gone. |
+| `steps.NAME.writes` | For a command: that it leaves a commit or pushes, which says so to whoever reads the workflow. The patterns are not enforced on a command, and one without them counts as work that pushes all the same: only `steps.NAME.only_reads` says that it does not. For an agent: the files it may write, as patterns. What it writes elsewhere is undone, and the step fails. What came with commits of the target branch during the step stays as git merged it. When git cannot merge a file by itself that the agent may not write, the step fails, the branch goes back to where the step started, and all that was written in the step is gone. |
 | `steps.NAME.commands` | The scripts the agent may run. It calls each by `step-` and the name of its file, without a folder, as in `step-build 'one argument'` for the script `build`, and the facts of its session give these names. The prefix keeps a name apart from shell builtins and other programs. The script runs from the commit that the item is on, and is started by its whole path, so `${0%/*}` is its folder. `satelle check` and `satelle apply` refuse a step that lists two scripts with the same file name. A session on `agy` is told to run these scripts outside the sandbox that agy has for its commands, so they have the rights of the user, as on `claude` and `grok`. It may also read the commit that the scripts are from. Such a script fetches with `"$SATELLE" fetch`: see [How a command of an agent fetches](#how-a-command-of-an-agent-fetches). |
 | `steps.NAME.branches` | The branches that the agent of this step may choose for the story, by name or as patterns, besides the one of the repository. See "The branch of a story". A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
 | `steps.NAME.secrets` | The secrets the command is given. |
 | `steps.NAME.prime` | With `true`, only the prime does the work of this step. It waits for a place there like any other work, unless the step has `no_place`, also when the item has its place on another machine, and that place goes with it. When another machine becomes prime, that one does it, after the one before has ended what it still runs of it or `machine.work_grace` is over. An attempt that was refused a command because the lead had moved is [started again](RUN.md#choose-which-machine-leads). Its gates are judged on any machine. Only for a step with `agent` or `command`, and not for a gate. A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
 | `steps.NAME.prime_offers` | A list of words of `offers.scripts`, as in `["signed-in"]`. The work of this step and the gates of its `needs` start only while the prime offers all of these words, and until then the item waits at the step. Only for a step with `prime = true`, with `agent` or `command`. See "Which machine a step goes to", and "What one story needs of a machine" for the words. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `steps.NAME.no_place` | With `true`, the command or the agent of this step needs no place. Which work is light enough for that is for the factory to say. It starts on a machine that may do it although that machine is full: the number of its items, its load and pressure, `parallel.limit` and the places it shares with other factories do not hold it back, and it is not counted among them. `prime`, the roles of the machine, tools, secrets, `max_stories = 0` (but for a task that a schedule made for that one machine), `groups.at_once` and `agents.NAME.at_once` still hold. For each factory a machine runs one command without a place at a time, those of gates among them, and the next one waits for its turn. Sessions without a place whose agent has no `at_once` also run one at a time there, beside the commands. While a machine is short of memory, no work without a place starts there either, see "When a machine is short of memory". The script of the command may run for `steps.NAME.limit`, or for 2 minutes without one, from its start to its end. After that it is ended, and the step could not be done, with the limit as the reason. The time before the script and after it does not count against that limit. Two fixed times end the work there, and the step then could not be done: when the script has not started 10 minutes after the work was given out, and when no result is there 10 minutes after the script ended. The gates of `before_push` run in the last of these. While its machine waits to bring the work over, as `machine.push_wait` says, that last time does not run. The reason says which of the two it was. After the first end at any of these three times the command is tried once more by itself, on the same machine and the same revision, once all that it started there has ended. After a second such end the step could not be done, and the reason tells of both: see [Gates](#gates). An agent keeps its own limit. The `needs` and `gates` of the step go by their own `gates.NAME.no_place`, and without it they take a place like any other work, but for the scripts of a gate with `ask`, which need none. The next step takes a place too. Only for a step with `agent` or `command`. A program from before this key cannot read the file, and one from before it was allowed for an agent refuses such a step: set it only when every machine and the server run a release that knows it. |
+| `steps.NAME.only_reads` | With `true`, the factory says that the script of this step only reads: it leaves no commit and pushes nothing. So the step can go to a machine whose git token only reads. `false` is the same as leaving it out. Only for a step with `command`, and not beside `writes`. When the script leaves a commit all the same, its work does not count. See "Work that pushes". A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `steps.NAME.orchestrates` | With `true`, the agent of this step may act as the orchestrator. Only for a step with `agent` and `prime = true`, in a factory that sets `session.gone_after` and `session.yields_after`. See "An agent that acts as the orchestrator". A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `steps.NAME.trials` | The script of this step may raise trials of the commit of its own item and let them in where stories wait. This is the most trials that scripts raise of one commit in all, at least 1: those that ended count, those of a person do not. Without it such a script is refused. Only for a step with `command` and `prime = true`, and only with the table `trial` in `satelle.toml`. See "A trial that a script raises". A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `steps.NAME.needs` | Gates that must have passed before the work starts. |
@@ -1115,6 +1116,7 @@ A gate is one of `command`, `review` with `agents`, `person`, or `ask` with `ans
 | `gates.NAME.secrets` | The secrets its scripts are given. |
 | `gates.NAME.apart` | With `true`, the gate is marked to run apart: it goes to a machine that runs no other marked gate of the same step and item, while one that may take it has a free place. For a gate with `review`, a machine where the agent itself works goes before that. `false` is the same as leaving it out. Not for a gate with `person` or `no_place`, nor for the one that `look.gate` names. Without effect at a gate with `ask`, which needs no place. See "Gates that run apart". A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `gates.NAME.heavy` | With `true`, the gate counts as heavy: a machine starts no more of them at once than its `heavy_gates`. `false` is the same as leaving it out. Only for a gate with `command`, and not for one in `before_push`. See "Heavy gates", also for the releases that refuse a file with this key. |
+| `gates.NAME.only_reads` | With `true`, the factory says that the script of this gate only reads, or both scripts of a gate with `ask`: they leave no commit and push nothing. What `steps.NAME.only_reads` says holds for it too. Only for a gate with `command` or `ask`. See "Work that pushes". A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `gates.NAME.no_place` | With `true`, the command or each reader of this gate needs no place, and starts also on a machine that is full. What still holds it back, what runs one at a time and what a shortage of memory does are as for `steps.NAME.no_place`. The script of the command may run for `gates.NAME.limit`, or for 2 minutes without one, and what ends the work before its script starts and after it has ended is as for `steps.NAME.no_place`. So is the one more try on the same machine and the same revision after the first such end, and after a second one the gate could not be done. A reader keeps its own limit. Only for a gate with `command` or `review`, and not together with `apart`. Without effect in `before_push`, where the gate is part of the work of its step. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `gates.NAME.carry` | A pass stands for a later revision that makes the same change. |
 | `gates.NAME.carry_paths` | With `true`, a yes stands for a later revision of the same item in which the files that `when.paths` matches are changed in the same way, whatever else has changed. Only for a gate with `person` and `when.paths`. See "When a yes stands for a later revision". A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
@@ -1626,9 +1628,11 @@ Here `nut.lan` gets the work of the workflows `measure` and `infra`, the gate `u
     `satelle help` says at `check` that a workflow that a machine leaves needs a time. Set it only when every machine and
     the server run it.
 - No role replaces the machine check: a machine that lacks a tool without `secrets`, `repositories` and `workflows`, or the
-  repository of the factory or the right to push to it, or on which the script of `machine.check` fails, gets no work at all.
-  Any other repository that is not there, or whose git remote cannot be read or takes no push, keeps away only the steps and
-  gates of its items. A machine on which a check of `checks` fails gets none of the steps and gates that this check names.
+  repository of the factory, or the right to push to it where the machine needs that right, or on which the script of
+  `machine.check` fails, gets no work at all.
+  Any other repository that is not there, or whose git remote cannot be read, keeps away only the steps and gates of its
+  items. One whose git remote can be read and takes no push keeps away only those of them that push, see "Work that pushes"
+  below. A machine on which a check of `checks` fails gets none of the steps and gates that this check names.
   An agent that fails, or
   whose program is missing, keeps away only its own steps and gates, and only where its `fallback` does not answer. A machine
   that has roles, none of which has work that calls an agent, is not asked for any and is given no work of an agent. See
@@ -1650,10 +1654,54 @@ Here `nut.lan` gets the work of the workflows `measure` and `infra`, the gate `u
 - The `answer` of a gate with `ask` needs a machine that can run its workflow, or that has a role which lists the gate where
   one does, at each look. A person can take days to answer, so list such a workflow or gate in a role that a machine which is
   always there has.
-- **A token that only reads** is not enough. The machine check tries a push to the git remote of each repository, and a
-  machine that may not push to one gets no step and no gate of its items, and none at all when it is the repository of the
-  factory. A new token is noticed within 10 minutes, and within one while the push fails. A push that is refused only for
-  what a commit holds, such as a file under `.github/workflows`, does not show in that check. See the refusal of a push below.
+- **A token that only reads** is enough for a machine that cannot lead and whose roles have no work that pushes. The machine
+  check tries a push to a git remote only on a machine that needs it, and on every other one it only reads the branch. A
+  machine that needs to push to the repository of the factory and may not gets no work. One that may not push to another
+  repository gets only the work of its items that does not push. A new token is noticed within 10 minutes, and within one
+  while the push fails. A push that is refused only for what a commit holds, such as a file under `.github/workflows`, does
+  not show in that check. See the refusal of a push below.
+
+#### Work that pushes
+
+This counts as work that pushes:
+
+- a step with `agent` that has `writes`;
+- a step with `command`, and a gate with `command` or `ask`, unless it has `only_reads = true`;
+- a step with a gate in `before_push` that counts, because that gate runs inside the step;
+- what the machine that leads does, which shares commits and files with the others.
+
+A step whose agent has no `writes`, a gate with `review` or `person`, and the review of an action only read. Satelle does not
+guess: a script that does not say that it only reads counts as work that pushes, also when its step has no `writes`.
+
+```toml
+[steps.measure]
+command = "measure"
+only_reads = true
+
+[gates.fits]
+command = "fits"
+only_reads = true
+```
+
+- **A machine needs the right to push** to a repository when it may lead, or when one of its roles has a step or gate that
+  pushes and that items of that repository can come to. Steps with `prime` count too. A gate that a role lists by its name
+  counts for that role alone. A step or gate whose `when.repository` names another repository does not count. A machine
+  without roles, or with a role that is not in the table, may be given all work, so there the push is tried when any work of
+  the factory pushes. A machine may lead when it is alone, when it is prime, and when it has the right to lead and either no
+  roles or `orchestrator` among them.
+- **A story that began before the key was set** keeps its version of the workflow, and its script counts as work that pushes
+  until it takes the new one. While there is such a story, a machine that can run its workflow tries the push too. When that
+  fails, only work that pushes is kept away.
+- **When the roles of a machine, or what they list, change** so that it has work that pushes, or when it becomes prime, it gets
+  none of that work before the push was tried there.
+- **A script that is said to only read and leaves a commit** ends with `cannot`, whatever it said itself, and the reason names
+  the key `steps.NAME.only_reads` or `gates.NAME.only_reads`. Its result and the stories that it raised do not count. The
+  branch of the item goes back to where it was, and git keeps the commit on that machine under a name that `satelle serve`
+  says. For an item without a repository the same holds for a changed file. Satelle cannot tell who made a commit that comes
+  to the worktree while the script runs, so nobody else should commit there meanwhile. The step may still end at a newer commit of the
+  branch, when the item moved to it before the step.
+- Satelle cannot see that a script pushes by itself. On a machine whose token only reads, git refuses that.
+- Set the key only once every machine and the server run a release that knows it: an earlier one cannot read the file.
 
 A step or gate that a machine could not do because of something it lacks is not given to that machine again for that story.
 There are two causes:

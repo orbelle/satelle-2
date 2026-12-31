@@ -724,11 +724,11 @@ func (f *Factory) shareWork(ctx context.Context, tell func(string), beside func(
 		rounds[p.name] = append(rounds[p.name], s)
 	}
 	for _, round := range rounds {
-		beside(func() { f.shareRound(ctx, round, tell, beside) })
+		beside(func() { f.shareRound(ctx, round, prime, tell, beside) })
 	}
 }
 
-func (f *Factory) shareRound(ctx context.Context, round []saved, tell func(string), beside func(func())) {
+func (f *Factory) shareRound(ctx context.Context, round []saved, prime bool, tell func(string), beside func(func())) {
 	r := round[0].repository
 	remote, err := r.remote(ctx)
 	var there map[string]string
@@ -747,6 +747,10 @@ func (f *Factory) shareRound(ctx context.Context, round []saved, tell func(strin
 			at := there[s.ref()] == s.revision
 			var err error
 			switch {
+			case s.held && !at && !prime && f.able.neverPushes(s.name):
+				if !s.within(ctx, s.revision, s.remoteTip()) {
+					err = errors.New("this machine may not push to it")
+				}
 			case s.held && !at:
 				err = f.brings(ctx, s.place, s.revision)
 			case !s.held:

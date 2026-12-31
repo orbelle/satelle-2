@@ -494,6 +494,7 @@ type Part struct {
 	Passed bool      `json:"passed"`
 	Narrow bool      `json:"narrow,omitempty"`
 	Due    bool      `json:"due,omitempty"`
+	Reads  bool      `json:"reads,omitempty"`
 	Why    string    `json:"why,omitempty"`
 	At     time.Time `json:"at,omitzero"`
 }

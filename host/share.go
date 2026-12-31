@@ -456,7 +456,7 @@ func (f *Factory) lostSince(ctx context.Context, a engine.Action) (why string) {
 	for ctx.Err() == nil {
 		c, _ := f.Config(ctx)
 		checks, o := f.checksFor(c, a), f.able.offer(nil)
-		needs := slices.Concat(repositoryParts(target), f.toolsFor(ctx, c, a), checks)
+		needs := slices.Concat(f.repositoryNeeds(o, a, target), f.toolsFor(ctx, c, a), checks)
 		if a.Agent != "" {
 			needs = append(needs, f.needOf(ctx, a.Item, a.Agent))
 		}
@@ -575,12 +575,13 @@ func (f *Factory) bringBack(ctx context.Context, p place, a engine.Action, r eng
 	var err error
 	made := parcel{Report: r, Barred: r.Barred, Now: &now}
 	h, step := handOf(ctx), a.Kind != engine.KindCheck
-	if now.ID != a.Revision.ID {
+	brings := now.ID != a.Revision.ID && !f.hadFromRemote(ctx, p, a, now.ID)
+	if brings {
 		h.sends(&made, began)
 	}
 	long := step && h.isLong()
 	defer f.share.dropsUnbrought(a.Event())
-	for gap := again; now.ID != a.Revision.ID; {
+	for gap := again; brings; {
 		if err = f.brings(ctx, p, now.ID); err == nil {
 			break
 		}
@@ -613,6 +614,10 @@ func (f *Factory) bringBack(ctx context.Context, p place, a engine.Action, r eng
 		}
 	}
 	return made
+}
+
+func (f *Factory) hadFromRemote(ctx context.Context, p place, a engine.Action, commit string) bool {
+	return p.hasCommits() && !f.pushes(a) && (p.within(ctx, commit, p.remoteTip()) || p.within(ctx, commit, "refs/satelle/new/"+p.id))
 }
 
 func (f *Factory) goesBack(ctx context.Context, p place, a engine.Action) {
@@ -1378,7 +1383,7 @@ func (f *Factory) unfit(ctx context.Context, h cloud.Host, a engine.Action, targ
 		}
 		a.Agent = name
 	}
-	needs := f.needsAt(ctx, h, a, target)
+	needs := f.needsAt(ctx, h, o, a, target)
 	if why, surely := o.hasNot(needs); surely {
 		return why, wanting
 	} else if why != "" {
@@ -1428,12 +1433,26 @@ func repositoryParts(repository string) []string {
 	if repository == "" {
 		return nil
 	}
-	return []string{remoteOf(repository), repositoryOf(repository)}
+	return []string{remoteOf(repository), readOf(repository), repositoryOf(repository)}
 }
 
-func (f *Factory) needsAt(ctx context.Context, h cloud.Host, a engine.Action, target string) (needs []string) {
+func (f *Factory) remoteNeed(o offer, a engine.Action, repository string) string {
+	if read := readOf(repository); (o.Lacks[read] != "" || slices.Contains(o.Has, read)) && !f.pushes(a) {
+		return read
+	}
+	return remoteOf(repository)
+}
+
+func (f *Factory) repositoryNeeds(o offer, a engine.Action, repository string) []string {
+	if repository == "" {
+		return nil
+	}
+	return []string{f.remoteNeed(o, a, repository), repositoryOf(repository)}
+}
+
+func (f *Factory) needsAt(ctx context.Context, h cloud.Host, o offer, a engine.Action, target string) (needs []string) {
 	if target != "" && (!h.This || f.role.started || f.able.cannotReach(target)) {
-		needs = append(needs, remoteOf(target))
+		needs = append(needs, f.remoteNeed(o, a, target))
 	}
 	if target != "" {
 		needs = append(needs, repositoryOf(target))
@@ -1458,7 +1477,7 @@ func (f *Factory) missingAt(ctx context.Context, h cloud.Host, a engine.Action, 
 	if _, is, parts := withheld(o.Check); is == wanting {
 		return parts
 	}
-	return append(slices.DeleteFunc(o.missing(f.needsAt(ctx, h, a, target)), isWord), f.missingCommands(ctx, o, a)...)
+	return append(slices.DeleteFunc(o.missing(f.needsAt(ctx, h, o, a, target)), isWord), f.missingCommands(ctx, o, a)...)
 }
 
 func crowdedOr(why string, full bool) (string, refusing) {
