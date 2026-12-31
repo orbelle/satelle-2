@@ -30,7 +30,7 @@ const buildThePrograms = `
 to=$1
 platform=$2
 mkdir -p "$to/source" "$to/releases/download" "$to/releases/latest"
-go build -o "$to/" ./cmd/satelle-hub ./cmd/satelle-server
+go build -o "$to/" ./cmd/satelle-hub ./cmd/satelle-server ./cmd/smoke
 git ls-files -z --cached --others --exclude-standard | tar --null --ignore-failed-read -T - -cf - | tar -xf - -C "$to/source"
 cd "$to/source"
 git init -q -b main
@@ -83,6 +83,7 @@ type world struct {
 	services     []*service
 	runs         []*testutil.Program
 	machines     []*machine
+	leftOpen     bool
 }
 
 func newWorld(t *testing.T) *world {
@@ -300,7 +301,7 @@ func (w *world) carriedOut(sent *browsertest.Page) (last *browsertest.Page) {
 
 func (w *world) pageShows(id, step string) bool {
 	w.t.Helper()
-	return strings.Contains(w.open("/f/trial/stories/"+id), `<tr aria-current="step"><td>`+step+`</td>`)
+	return regexp.MustCompile(`<tr aria-current="step"><td><span class="[^"]*">` + regexp.QuoteMeta(step) + `</span></td>`).MatchString(w.open("/f/trial/stories/" + id))
 }
 
 type machine struct {
@@ -372,22 +373,34 @@ type standing struct {
 	Runs    []struct{ Item, Step, Worker string }
 	Joined  struct {
 		Unsent int
+		Types  map[int]string
 		Hosts  []struct {
 			ID                  int
 			Version             string
 			Prime, This, Serves bool
+			Offer               struct{ Type string }
 		}
 	}
 	Session struct {
 		There bool
 		Heard *time.Time
 	}
+	Troubles []struct{ Title string }
 }
 
 func (s standing) prime() bool {
 	for _, h := range s.Joined.Hosts {
 		if h.This {
 			return h.Prime
+		}
+	}
+	return false
+}
+
+func (s standing) otherIs(kind, said string) bool {
+	for _, h := range s.Joined.Hosts {
+		if !h.This && s.Joined.Types[h.ID] == kind && h.Offer.Type == said {
+			return true
 		}
 	}
 	return false
@@ -405,6 +418,17 @@ func (m *machine) status() (s standing) {
 	m.w.t.Helper()
 	m.reads(&s, "status")
 	return s
+}
+
+func (m *machine) lackIsListed() (actions int) {
+	m.w.t.Helper()
+	if testutil.LandlockLacks() == nil {
+		return 0
+	}
+	m.w.await("status lists that agents are not kept from secrets", func() bool {
+		return slices.ContainsFunc(m.status().Troubles, func(t struct{ Title string }) bool { return t.Title == "agents kept from secrets: missing" })
+	})
+	return 1
 }
 
 type entry struct {

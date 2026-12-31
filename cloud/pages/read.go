@@ -66,7 +66,7 @@ type ReadAnswer struct {
 }
 
 type viewAnswer struct {
-	Page string `json:"page"`
+	Page string `json:"page,omitempty"`
 	Data any    `json:"data"`
 }
 
@@ -210,7 +210,7 @@ func (h *Pages) asks(ctx context.Context, r *reading, f Factory, o *store.State,
 		return false, 0, nil
 	}
 	l, err := o.Asked(q, own)
-	if err != nil || !l.Ready() {
+	if err != nil || !l.Named {
 		return false, 0, err
 	}
 	hosts, err := h.source.Hosts(ctx, f.ID)
@@ -225,7 +225,7 @@ func (h *Pages) asks(ctx context.Context, r *reading, f Factory, o *store.State,
 		return false, 0, err
 	}
 	used, err = r.reply.Answers(q, facts, room)
-	r.Behind = l.Lags()
+	r.Behind = l.Lags("This list")
 	return true, used, err
 }
 
@@ -349,6 +349,14 @@ func encoded(v any) (json.RawMessage, error) {
 }
 
 func still(data any) any {
+	if a, ok := data.(cloud.Services); ok {
+		a.Copies = slices.Clone(a.Copies)
+		for i := range a.Copies {
+			a.Copies[i].Heard, a.Copies[i].DatabaseMS = time.Time{}, nil
+		}
+		a.Hub.MS = nil
+		return a
+	}
 	a, ok := data.(MachinesAnswer)
 	if !ok {
 		return data

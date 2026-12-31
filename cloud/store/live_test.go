@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/cloud/store"
 	"github.com/orbelle/satelle/v2/engine"
@@ -436,11 +438,24 @@ func TestAStoppedStoryIsTriedAgainAlthoughANewerProgramWroteItsRowBefore(t *test
 func TestEventsStoredWithoutLiveRowsAreWorkedInByWhoComesNext(t *testing.T) {
 	t.Parallel()
 	s := open(t)
-	account, _ := s.ann(t)
+	account, session := s.ann(t)
 	who := s.host(t, account)
 	events := ledgerOf(t, 3, 1)
 	s.holds(t, s.hub, who, events)
 	conn := connect(t, s.Owner)
+	misses := func(when string, from int) {
+		t.Helper()
+		a, err := s.server.Services(t.Context(), s.access(t, session))
+		must(t, err)
+		want := cloud.LiveRows{Behind: uint64(len(events) - from)}
+		if from < len(events) {
+			want.Since, err = time.Parse(time.RFC3339Nano, events[from].At)
+			must(t, err)
+		}
+		if a.LiveRows.Behind != want.Behind || !a.LiveRows.Since.Equal(want.Since) {
+			t.Errorf("%s the rows are said to miss %+v, and not %+v", when, a.LiveRows, want)
+		}
+	}
 	stores := func(n int) {
 		t.Helper()
 		from := len(events)
@@ -461,6 +476,7 @@ func TestEventsStoredWithoutLiveRowsAreWorkedInByWhoComesNext(t *testing.T) {
 		if sequence, _, _, _, _ := s.stands(t, conn); sequence != int64(want) {
 			t.Errorf("%s the rows are at %d, and not at %d", when, sequence, want)
 		}
+		misses(when, want)
 	}
 	caught := 0
 	loads := func() *store.Live {
@@ -506,6 +522,12 @@ func TestEventsStoredWithoutLiveRowsAreWorkedInByWhoComesNext(t *testing.T) {
 	if all, err := s.server.Unfilled(t.Context()); err != nil || len(all) != 0 {
 		t.Errorf("the rounds go on with %v %v", all, err)
 	}
+	stores(2)
+	misses("before anybody works two events in", len(events)-2)
+	cloudtest.Exec(t, s.Owner, "UPDATE cloud.live SET filled = NULL")
+	misses("while the rows are not filled", 0)
+	cloudtest.Exec(t, s.Owner, "SET session_replication_role = replica", "DELETE FROM cloud.live")
+	misses("without rows", 0)
 }
 
 func TestAFillingThatAnotherProgramHasEndedIsNotBegunAgain(t *testing.T) {
@@ -544,5 +566,52 @@ func TestAVersionThatComesWithoutItsWorkflowsStopsNothing(t *testing.T) {
 	}
 	if sets := column(t, conn, "SELECT version FROM cloud.live_sets WHERE looks IS NULL OR version IN ('', 'later')"); len(sets) != 0 {
 		t.Errorf("a version without its workflows is kept: %q", sets)
+	}
+}
+
+func TestTheNewestEventOfAStoryIsFoundForEachRowOfAPage(t *testing.T) {
+	t.Parallel()
+	s := open(t)
+	account, _ := s.ann(t)
+	who := s.host(t, account)
+	events := ledgerOf(t, 3, 0)
+	s.holds(t, s.hub, who, events)
+	begun := strings.Repeat("sto_", 25)
+	at := time.Date(2026, 12, 30, 1, 2, 3, 0, time.UTC)
+	adds := func(subject, evidence string) time.Time {
+		t.Helper()
+		at = at.Add(time.Hour)
+		e := events[1]
+		e.Operation, e.Subject, e.At, e.Evidence = engine.OpTagged, subject, at.Format(time.RFC3339Nano), evidence
+		events = ledger.Append(events, e)
+		_, err := s.hub.Add(t.Context(), who, "trial", 0, events[len(events)-1:])
+		must(t, err)
+		return at
+	}
+	want := map[string]time.Time{}
+	want[named(0)] = adds(named(0), `{"Added": ["one"]}`)
+	want[named(1)] = adds(named(1), `{"Added": ["one"]}`)
+	want[begun+"a"] = adds(begun+"a", `{"Added": ["\"Subject\":\"`+named(0)+`\""]}`)
+	want[begun+"b"] = adds(begun+"b", `{"Added": ["one"]}`)
+	adds(strings.Repeat("s", 9000), `{"Added": ["one"]}`)
+	want[begun+"c"] = time.Time{}
+	var open []store.LiveEntry
+	for _, id := range slices.Sorted(maps.Keys(want)) {
+		open = append(open, store.LiveEntry{At: len(open), Key: "row of " + id, ID: id})
+	}
+	o, err := s.server.StateOf(t.Context(), 1, "")
+	must(t, err)
+	defer o.Close()
+	live, err := o.Live()
+	must(t, err)
+	hits, err := live.Page(store.Stories{}, store.Stories{}, open, []int{0}, false, 0, 100)
+	must(t, err)
+	if len(hits) != len(open) {
+		t.Fatalf("the page has %d rows, and not %d", len(hits), len(open))
+	}
+	for i, hit := range hits {
+		if id := open[i].ID; hit.ID != open[i].Key || !hit.Last.Equal(want[id]) {
+			t.Errorf("row %d is %s, last at %s, and not %s, last at %s", i, hit.ID, hit.Last, open[i].Key, want[id])
+		}
 	}
 }

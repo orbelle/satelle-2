@@ -1,6 +1,7 @@
 package host
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -354,6 +355,7 @@ type process struct {
 	Over     bool      `json:",omitempty"`
 	Lost     bool      `json:",omitempty"`
 	Status   uint32    `json:",omitempty"`
+	Memory   int64     `json:",omitempty"`
 	Pipes    []int     `json:",omitempty"`
 	Rests    [][]int   `json:",omitempty"`
 	Activity *activity `json:",omitempty"`
@@ -361,7 +363,7 @@ type process struct {
 
 func (c *child) recorded(f *Factory, l *loans) (p *process, err error) {
 	p = &process{ID: c.pid, File: c.file, Scratch: c.scratch, Attached: c.attached, SignIn: c.signIn, Output: filepath.Join(c.scratch, "out"), Session: c.session, Deadline: c.deadline,
-		Late: c.late, Over: c.exited, Lost: c.lost, Status: uint32(c.status)}
+		Late: c.late, Over: c.exited, Lost: c.lost, Status: uint32(c.status), Memory: cmp.Or(c.spent, spentIn(c.file))}
 	if c.session == "" {
 		return p, nil
 	}
@@ -398,7 +400,7 @@ func (c *child) recorded(f *Factory, l *loans) (p *process, err error) {
 
 func (p *process) child(f *Factory) (*child, error) {
 	c := &child{pid: p.ID, file: p.File, scratch: p.Scratch, attached: p.Attached, signIn: p.SignIn, session: p.Session, deadline: p.Deadline,
-		late: p.Late, exited: p.Over, lost: p.Lost, status: syscall.WaitStatus(p.Status)}
+		late: p.Late, exited: p.Over, lost: p.Lost, status: syscall.WaitStatus(p.Status), spent: p.Memory}
 	if p.Agent == nil {
 		return c, nil
 	}
@@ -454,6 +456,8 @@ type keptFinding struct {
 	At    time.Time `json:",omitzero"`
 	Again time.Time `json:",omitzero"`
 	None  bool      `json:",omitempty"`
+	Late  time.Time `json:",omitzero"`
+	Slow  string    `json:",omitempty"`
 }
 
 type handover struct {
@@ -509,7 +513,7 @@ func (f *Factory) fill(r *handover, l *loans) error {
 	f.able.mu.Lock()
 	r.Items, r.Unread, r.Found = f.able.items, f.able.unread, map[string]keptFinding{}
 	for need, found := range f.able.found {
-		r.Found[need] = keptFinding{found.until, found.fault, found.at, found.again, found.none}
+		r.Found[need] = keptFinding{found.until, found.fault, found.at, found.again, found.none, found.late, found.slow}
 	}
 	r.Source, r.Parts, r.Passed = f.able.listed, f.able.parts, f.able.passed
 	f.able.mu.Unlock()
@@ -664,7 +668,10 @@ func (f *Factory) takeKnown(ctx context.Context, r *handover, tell func(string))
 	defer f.able.mu.Unlock()
 	f.able.items, f.able.unread, f.able.parts, f.able.passed = r.Items, r.Unread, r.Parts, r.Passed
 	for need, found := range r.Found {
-		f.able.found[need] = finding{at: found.At, again: found.Again, until: found.Until, fault: found.Fault, none: found.None}
+		f.able.found[need] = finding{at: found.At, again: found.Again, until: found.Until, fault: found.Fault, none: found.None, late: found.Late, slow: found.Slow}
+		if name, is := strings.CutPrefix(need, cloud.OfAgent); is && !found.Late.IsZero() {
+			f.able.awaits(name, found.Late)
+		}
 	}
 }
 
@@ -672,8 +679,9 @@ func (f *Factory) takeWork(e entry, open []engine.Action, mine bool) (why string
 	p := e.Process
 	if !mine {
 		if p != nil {
-			end(p.File)
-			os.RemoveAll(p.Scratch)
+			if end(p.File) == 0 {
+				f.removes(p.File, p.Scratch)
+			}
 			os.RemoveAll(p.Attached)
 			os.RemoveAll(p.SignIn)
 		}
@@ -699,7 +707,7 @@ func (f *Factory) takeWork(e entry, open []engine.Action, mine bool) (why string
 	}
 	if why != "" {
 		if h.child != nil {
-			h.child.end()
+			f.endChild(h.child)
 		}
 		return why
 	}
@@ -730,6 +738,7 @@ func (f *Factory) takeTasks(ctx context.Context, r *handover, open []engine.Acti
 	s.expected = r.Expected
 	for _, l := range r.Results {
 		s.tasks[l.ID] = &task{lease: l, cancel: func() {}, result: l.Result}
+		f.scripts.notes(l.Event, true)
 	}
 	for _, h := range s.hands {
 		if h.lease.ID != 0 {
@@ -752,6 +761,7 @@ func (f *Factory) taken() (files, sessions, attached, signIns []string) {
 
 func (f *Factory) dropClosed() {
 	open := f.Book.Begun(func(engine.Action) bool { return true })
+	f.scripts.keepOnly(open)
 	s := &f.share
 	var closed []*hand
 	s.mu.Lock()
@@ -772,7 +782,7 @@ func (f *Factory) dropClosed() {
 
 func (h *hand) drop() {
 	if h.child != nil {
-		h.child.end()
+		h.f.endChild(h.child)
 	}
 	h.release()
 }
@@ -834,7 +844,7 @@ func GoOn(next Replaced, args, environment []string, handed []*Factory) error {
 	for _, fd := range lending {
 		unix.FcntlInt(uintptr(fd), unix.F_SETFD, 0)
 	}
-	err := syscall.Exec(next.Program, args, environment)
+	err := Become(next.Program, args, environment)
 	for _, fd := range lending {
 		unix.FcntlInt(uintptr(fd), unix.F_SETFD, unix.FD_CLOEXEC)
 	}

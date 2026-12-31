@@ -325,6 +325,7 @@ var parts = []part{
 		field(truth, "serves: whether its serve runs", func(m Machine) any { return m.Serves }),
 		field(truth, "gone: whether it has stopped answering", func(m Machine) any { return m.Gone }),
 		field(text, "does: what it is there for", func(m Machine) any { return m.Duty() }),
+		field(texts, "tags: the tags that it has now", func(m Machine) any { return m.Tagged }),
 		field(text, "principal: who it is signed in as", func(m Machine) any { return m.Principal }),
 		field(text, "program: the program it runs", func(m Machine) any {
 			if p := m.Runs(); p != nil {
@@ -352,6 +353,7 @@ var parts = []part{
 		field(text, "step: the step it was done at", func(e event) any { return e.Station }),
 		field(text, "machine: the machine that recorded it", func(e event) any { return cloud.Called(e.f.State.Named(e.Host), e.f.Hosts) }),
 		field(text, "reason: the reason or the words that were given", func(e event) any { return e.reason() }),
+		field(texts, "machine_tags: the tags that the machine of a run had when the run started, at the start and the end of the run", func(e event) any { return e.machineTags() }),
 		field(nested, "evidence: all that was recorded with it", func(e event) any {
 			if !json.Valid([]byte(e.Evidence)) {
 				return nil
@@ -445,6 +447,8 @@ var forMachines = []part{
 		valued(nested, "attached: the attachments of the open stories"),
 		valued(nested, "schedules: the schedules, with their next runs"),
 		valued(nested, "session: when a session of the orchestrator was last heard"),
+		valued(nested, "exceptions: the exceptions that have not ended"),
+		valued(nested, "pool: the machines that the orchestrator starts and stops by the work that waits"),
 	}},
 	{name: "record", says: "an event as it was recorded, for the numbers that where names by id", needs: "id", each: eachValues, fields: []column{
 		valued(number, "id: its number in the ledger"),
@@ -842,6 +846,7 @@ func (l looking) onlyWaiting() bool {
 
 func eachMachine(f *Facts, look looking) error {
 	for _, m := range Machines(f.Hosts) {
+		m.Tagged = f.Applied.Running.Tags(m.Host.Machine, m.Host.Tags())
 		look.see(m)
 	}
 	return nil
@@ -869,9 +874,9 @@ func agentsOf(agents []cloud.Agent) any {
 	return all
 }
 
-func actedOn(applied engine.Applied, state engine.State, due []engine.Action, now time.Time, gone []string) map[string]bool {
+func actedOn(views []engine.View, state engine.State) map[string]bool {
 	acted := map[string]bool{}
-	for _, v := range engine.Views(applied, state, due, now, gone) {
+	for _, v := range views {
 		if v.Kind != engine.InActions && v.Kind != engine.InStopped {
 			continue
 		}
@@ -905,6 +910,12 @@ func (e event) reason() string {
 	var said struct{ Reason, Note, Text string }
 	json.Unmarshal([]byte(e.Evidence), &said)
 	return cmp.Or(said.Reason, said.Note, said.Text)
+}
+
+func (e event) machineTags() []string {
+	var said struct{ MachineTags []string }
+	json.Unmarshal([]byte(e.Evidence), &said)
+	return said.MachineTags
 }
 
 func eachEvent(f *Facts, look looking) error {

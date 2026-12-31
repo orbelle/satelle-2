@@ -76,6 +76,8 @@ boss = ["admin"]`, "satelle.toml", `["owner", "editor"]`, `["user"]`, "machines.
 		{"answer", []string{"reply", action, "done", "7"}},
 		{"answer", []string{"claude", "install", "automode"}},
 		{"answer", []string{"setting", "max_stories=2", "why"}},
+		{"answer", []string{"exception", "begin", "child", "--for", "1h", "the press is down"}},
+		{"answer", []string{"exception", "end", "all of it"}},
 		{"manage", []string{"apply"}},
 	} {
 		w.refused("this needs the right "+c.right, c.args...)

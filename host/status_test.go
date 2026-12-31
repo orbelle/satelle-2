@@ -337,6 +337,7 @@ func TestAMachineAloneThatTakesNothingNewSaysSoOfEachItemThatWaits(t *testing.T)
 	w.put(map[string]string{
 		"workflows/written.toml": "name = \"written\"\nstart = \"first\"\n[steps.first]\nagent = \"writer\"\nskill = \"write-article\"\n" + last,
 		"workflows/asked.toml":   "name = \"asked\"\nstart = \"first\"\n[steps.first]\ngates = [\"asked\"]\n" + last,
+		"workflows/tidy.toml":    strings.Replace(tidy, "command = \"tidy\"", "command = \"small\"", 1) + "on = \"machine\"\n",
 		"workflows/rules.toml":   "[gates.asked]\nask = \"small\"\nanswer = \"small\"\n" + onlyRule})
 	for id, workflow := range map[string]string{"sto_command": "small", "sto_agent": "written", "sto_asked": "asked"} {
 		must(t, w.Book.Create(id, engine.Created{Title: id, Repository: "child", Workflow: workflow}, ann))
@@ -358,8 +359,13 @@ func TestAMachineAloneThatTakesNothingNewSaysSoOfEachItemThatWaits(t *testing.T)
 			}
 		}
 	}
+	tasks, err := w.StartSchedule("tidy", "", engine.Actor{Name: "session", Kind: ledger.KindAgent, Roles: []string{engine.Orchestrator}})
+	must(t, err)
+	_, err = w.made(t.Context(), tasks[0])
+	must(t, err)
+	w.recorded(tasks[0])
 	w.sets(hostname(), "max_stories=0")
-	says("with nothing new", map[string]string{"sto_command": nothingNew, "sto_agent": nothingNew, "sto_asked": "gate asked waits for an answer from outside, and nobody looks for it: " + nothingNew})
+	says("with nothing new", map[string]string{tasks[0]: "is due, and serve is not running", "sto_command": nothingNew, "sto_agent": nothingNew, "sto_asked": "gate asked waits for an answer from outside, and nobody looks for it: " + nothingNew})
 	w.sets(hostname(), "max_stories=")
 	says("given work again", map[string]string{"sto_command": "is due, and serve is not running", "sto_agent": "agent writer is at its limit until "})
 }
@@ -378,7 +384,7 @@ func TestStatusHasTheTypeOfEveryMachine(t *testing.T) {
 	}
 	alone(engine.Balanced)
 	w.begun.Type = engine.Dedicated
-	alone(engine.Dedicated)
+	alone(engine.Server)
 	w.sets("", "machine_type=balanced")
 	alone(engine.Balanced)
 	w.sets("", "machine_type=")
@@ -391,8 +397,38 @@ func TestStatusHasTheTypeOfEveryMachine(t *testing.T) {
 	w.sets("desk", "machine_type=balanced")
 	s, err := w.Status(t.Context())
 	must(t, err)
-	if want := map[int64]string{1: engine.Dedicated, 2: engine.Dedicated, 3: engine.Balanced, 4: engine.Dedicated, 5: engine.Balanced, 6: engine.Balanced}; !maps.Equal(s.Joined.Types, want) {
+	if want := map[int64]string{1: engine.Server, 2: engine.Server, 3: engine.Balanced, 4: engine.Server, 5: engine.Balanced, 6: engine.Balanced}; !maps.Equal(s.Joined.Types, want) {
 		t.Errorf("the machines are %v, and not %v", s.Joined.Types, want)
+	}
+}
+
+func TestStatusHasTheTagsOfEveryMachineThatHasSome(t *testing.T) {
+	t.Parallel()
+	w := newSmall(t)
+	w.put(nil)
+	alone := func(want ...string) {
+		t.Helper()
+		s, err := w.Status(t.Context())
+		must(t, err)
+		if !slices.Equal(s.Tags, want) {
+			t.Errorf("a machine alone has the tags %q, and not %q", s.Tags, want)
+		}
+	}
+	alone()
+	w.begun.Tags = []string{"a", "b"}
+	alone("a", "b")
+	w.sets(hostname(), "machine_tags=c")
+	alone("c")
+	said := json.RawMessage(`{"items":2,"tags":["machine:container","a"]}`)
+	must(t, w.setJoined(func(*joined) *joined {
+		return &joined{Server: "http://127.0.0.1:1", Name: "trial", Hosts: []cloud.Host{{ID: 1, Machine: hostname(), This: true, Prime: true},
+			{ID: 2, Machine: "attic", Serves: true, Offer: said}, {ID: 3, Machine: "work", Serves: true, Offer: said}, {ID: 4, Machine: "old", Serves: true, Offer: json.RawMessage(`{"items":2}`)}}}
+	}))
+	w.sets("work", "machine_tags=d")
+	s, err := w.Status(t.Context())
+	must(t, err)
+	if want := map[int64][]string{1: {"c"}, 2: {"machine:container", "a"}, 3: {"d"}}; !maps.EqualFunc(s.Joined.Tags, want, slices.Equal) {
+		t.Errorf("the machines have the tags %v, and not %v", s.Joined.Tags, want)
 	}
 }
 
@@ -439,7 +475,7 @@ func TestStatusReadsTheLoadThatServeLeft(t *testing.T) {
 	}
 	look := func() Status {
 		t.Helper()
-		f, err := Look(w.Root, t.TempDir())
+		f, err := Look(t.Context(), w.Root, t.TempDir())
 		must(t, err)
 		defer f.Close()
 		s, err := f.Status(t.Context())
@@ -985,7 +1021,7 @@ func (m *member) statusOfMachine() map[string]any {
 	must(m.t, err)
 	fields, found := map[string]any{}, map[string]any{}
 	must(m.t, json.Unmarshal(data, &fields))
-	for _, itself := range []string{"Name", "Version", "Serves", "Newer", "Serving", "Change", "Items", "Agents", "Machine", "Stories", "Type", "CanRun", "Offers", "Shared", "Service", "Unread", "Replaced", "Lacks"} {
+	for _, itself := range []string{"Name", "Version", "Serves", "Newer", "Serving", "Change", "Items", "Agents", "Machine", "Stories", "Type", "Tags", "RunMemory", "CanRun", "Offers", "Shared", "Service", "Unread", "Replaced", "Lacks"} {
 		delete(fields, itself)
 	}
 	joined := fields["Joined"].(map[string]any)
@@ -1054,8 +1090,8 @@ func TestTheServerSaysOfTheFactoryWhatStatusSays(t *testing.T) {
 			git(t, w.child, "remote", "add", "origin", bare)
 			at := filepath.Join(w.Root, folder)
 			write(t, filepath.Join(at, configFile), "name = \"trial\"\n[machine]\n[repositories.child]\npath = \"../child\"\nbranch = \"main\"\n[people]\nann = []\n[parallel]\n"+parallel)
-			write(t, filepath.Join(at, "workflows", "small.toml"), twoSteps)
-			write(t, filepath.Join(at, "workflows", "rules.toml"), seen)
+			write(t, filepath.Join(at, "workflows", "small.toml"), twoSteps+"[[route]]\nfrom = [\"first\"]\nto = \"last\"\n")
+			write(t, filepath.Join(at, "workflows", "rules.toml"), seen+"[requests]\nworkflow = \"small\"\n")
 			write(t, filepath.Join(at, "workflows", "tidy.toml"), tidy+"on = \"factory\"\n")
 			for script, does := range map[string]string{"hold": hold, "look": "true\n", "tidy": tidies} {
 				write(t, filepath.Join(at, "scripts", script), "#!/bin/sh\nset -eu\nstage="+stage+"\n"+does)
@@ -1064,7 +1100,7 @@ func TestTheServerSaysOfTheFactoryWhatStatusSays(t *testing.T) {
 			git(t, w.Root, "add", "--all")
 			git(t, w.Root, "commit", "--quiet", "-m", "Shared")
 			w.apply()
-			for _, id := range []string{"sto_held", "sto_asks", "sto_aside", "sto_1", "sto_2", "sto_3", "sto_4", "sto_5"} {
+			for _, id := range []string{"sto_held", "sto_asks", "sto_over", "sto_aside", "sto_1", "sto_2", "sto_3", "sto_4", "sto_5"} {
 				must(t, w.Book.Create(id, engine.Created{Title: "Title of " + id, Repository: "child"}, ann))
 			}
 			must(t, w.Hold("sto_held", "", time.Time{}, "it has to wait", conductor))
@@ -1079,17 +1115,24 @@ func TestTheServerSaysOfTheFactoryWhatStatusSays(t *testing.T) {
 				{Item: "sto_aside", Step: "first", Event: "evt_waits"}, {Item: "sto_1", Step: "first", Event: "evt_lost"}}}, satelle))
 			must(t, w.Book.Note(OpNotTaken, "sto_1", notTaken{Item: "sto_1", Step: "first", Host: "nut (host 9)", Event: "evt_lost", Reason: "it was finished before"}, satelle))
 
+			_, err = w.Book.TellWith("sto_over", "Was it worth it?", []ledger.Attachment{attachmentOf("bill.png", "a bill")}, ann)
+			must(t, err)
+			must(t, w.Book.Move("sto_over", "last", "", "it is not needed", ann))
+			must(t, w.Book.CarryException(engine.NewException{ID: "exc_1", Request: "sto_exempt", Repository: "child", Reason: "it is down", At: time.Now(), Until: time.Now().Add(time.Hour)}, ann))
+
 			must(t, w.takeSettings(t.Context()))
 			must(t, w.notePace(t.Context()))
+			w.sets(hostname(), "machine_type=dedicated", "machine_tags=b")
 
 			a, b := s.member(w, false), s.member(w.clone(), false)
+			a.begun.Tags = []string{"machine:container"}
 			git(t, b.child, "remote", "set-url", "origin", bare)
 			_, err = a.Join(t.Context(), a.server, "")
 			must(t, err)
 			must(t, a.send(t.Context()))
 			_, err = b.Join(t.Context(), b.server, "")
 			must(t, err)
-			everywhere := []string{"applied", "commit", "on_hold", "actions", "schedules", "joined", "person", "wishes", "attached", "messages"}
+			everywhere := []string{"applied", "commit", "on_hold", "actions", "schedules", "joined", "person", "wishes", "attached", "messages", "exceptions", "settings"}
 			b.agreesWithTheServer("while no machine serves", append(everywhere, "waits")...)
 
 			a.serve()

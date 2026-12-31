@@ -12,10 +12,11 @@ import (
 )
 
 const (
-	Alone      = "serve"
-	Here       = "this machine"
-	Nobody     = "no machine can do it: "
-	NothingNew = "it takes nothing new: max_stories is 0"
+	Alone       = "serve"
+	Here        = "this machine"
+	Nobody      = "no machine can do it: "
+	NothingNew  = "it takes nothing new: max_stories is 0"
+	NothingMore = "it takes nothing new: it is being stopped"
 
 	CanRunAtStart = "SATELLE_CAN_RUN"
 )
@@ -63,6 +64,7 @@ type Own struct {
 	Worker  string
 	Host    string
 	Type    string
+	Tags    []string
 	Stories int
 	Now     int
 	CanRun  []string
@@ -78,6 +80,7 @@ type Crew struct {
 	Many    bool
 	Serving bool
 	Own     Own
+	Stopped []string
 }
 
 func (c Crew) machineOf(h cloud.Host) string {
@@ -174,17 +177,37 @@ func (c Crew) withoutRole(a engine.Action, stays bool) string {
 	return waitsFor(a.Workflow, roles) + ": " + engine.WorkOf(a.Gate)
 }
 
-func (c Crew) Resting(r engine.Running, stays bool) (whys string) {
-	rests := func(h cloud.Host) bool { return r.TakesNothing(c.machineOf(h)) && !(h.This && stays) }
+func (c Crew) IsStopped(h cloud.Host) bool {
+	open := c.State.Pool
+	return open.Stops(h.Worker()) || open != nil && open.Act == engine.PoolStop && open.Worker == "" && open.Machine == h.Machine || slices.Contains(c.Stopped, h.Worker())
+}
+
+func (c Crew) Rests(r engine.Running, h cloud.Host, a engine.Action) string {
+	if c.IsStopped(h) {
+		return NothingMore
+	}
+	if it := c.State.Items[a.Item]; !r.TakesNothing(c.machineOf(h)) || it != nil && it.Run != nil && it.Run.Machine != "" {
+		return ""
+	}
+	return NothingNew
+}
+
+func (c Crew) Resting(r engine.Running, a engine.Action, stays bool) (whys string) {
+	rests := func(h cloud.Host) string {
+		if h.This && stays {
+			return ""
+		}
+		return c.Rests(r, h, a)
+	}
 	if !c.Many {
-		if rests(cloud.Host{This: true}) {
-			return "; " + NothingNew
+		if why := rests(cloud.Host{This: true}); why != "" {
+			return "; " + why
 		}
 		return ""
 	}
 	for _, h := range c.Hosts {
-		if rests(h) && !h.Gone {
-			whys += "; " + cloud.Short(h.Worker(), c.Hosts) + ": " + NothingNew
+		if why := rests(h); why != "" && !h.Gone {
+			whys += "; " + cloud.Short(h.Worker(), c.Hosts) + ": " + why
 		}
 	}
 	return whys

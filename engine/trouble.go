@@ -505,9 +505,6 @@ func (f *folder) passesBy(it *Item, at time.Time) {
 	}
 	from := it.Away
 	it.tally(from, f.applied.set(it.Version).Workflows[it.Workflow].asks(it))
-	if it.Paused != nil {
-		from = at
-	}
 	it.away(from, at)
 }
 

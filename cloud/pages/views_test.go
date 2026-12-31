@@ -193,10 +193,10 @@ func TestTheNumberOfActionsInTheMenuIsWhatNeedsTheOperatorAlone(t *testing.T) {
 		w := newWorld(t)
 		w.source.beat(working(4, "nut"))
 		w.asks("sto_1", choosing)
-		form, open := w.reply("sto_1", "Choose"), 1
+		form, left := w.reply("sto_1", "Choose"), 0
 		if held {
 			w.must(w.book.Pause("sto_1", "", time.Time{}, "no ink", keeper))
-			open = 0
+			left = 1
 		}
 		tag, body := "", ""
 		menu := func(when, says, label string) {
@@ -212,10 +212,10 @@ func TestTheNumberOfActionsInTheMenuIsWhatNeedsTheOperatorAlone(t *testing.T) {
 			w.equal(fmt.Sprintf("on hold %t, %s", held, when), textsOf(viewsOf(body))[1:2], says)
 			w.has(when, between(body, `/needs"`, "</a>"), `role="img" aria-label="`+label+`"`)
 		}
-		before, label := fmt.Sprintf("Actions %d", open), fmt.Sprintf("for the operator: %d", open)
+		const before, label = "Actions 1", "for the operator: 1"
 		menu("before the answer", before, label)
 		w.post(form, "option", "2")
-		menu("once it was answered", "Actions 0", "for the operator: 0")
+		menu("once it was answered", fmt.Sprintf("Actions %d", left), fmt.Sprintf("for the operator: %d", left))
 		w.post(backOf(w.last()))
 		menu("once it was taken back", before, label)
 		w.finds(away(), spent(), lacking("sto_1"))
@@ -526,7 +526,7 @@ func TestActiveShowsActionsRunningAndNextInThisOrder(t *testing.T) {
 	body := w.page(home)
 	w.equal("the groups of Active", headsOf(body), "Actions 5", "Running 1", "Next 2")
 	w.equal("the entries of Active", entriesOf(body), "sto_asks", "queue-monday", w.rowAt(noQuill), "sto_stopped", w.rowAt(noServe), "sto_runs", "sto_waits", "sto_queue")
-	w.equal("what waits for the orchestrator", []string{w.ageless("what waits for the orchestrator", w.line(home, "s-sto_stopped"))}, "sto_stopped attic orchestrator Title of sto_stopped: no ink")
+	w.equal("what waits for the orchestrator", []string{w.ageless("what waits for the orchestrator", w.line(home, "s-sto_stopped"))}, "sto_stopped Title of sto_stopped: no ink attic orchestrator")
 }
 
 func TestARowOfNextSaysWhatItWaitsForAndSinceWhen(t *testing.T) {
@@ -615,7 +615,7 @@ func TestAC7TheSearchGroupsByView(t *testing.T) {
 		w.equal("AC7: "+query, headsOf(w.page(listed+"?"+query)), want...)
 	}
 	w.shows(listed+"?q=nothing", "Nothing fits.")
-	w.shows(listed+"?show=queues%2Fmonday", "Queue empty — monday —")
+	w.shows(listed+"?show=queues%2Fmonday", "Queue monday empty —")
 	w.shows(listed+"?show=queues%2Fmonday&open=queue-monday", "Why it waits queue monday holds nothing")
 	w.equal("AC7: the entries of a group", ids(w.page(listed+"?q=verse")), "sto_1", "sto_3", "sto_5", "sto_4")
 	if body := w.page(listed + "?q=verse"); !strings.Contains(body, `<h2><a href="?q=verse&amp;show=queues%2Fmonday">monday `) {
@@ -732,7 +732,7 @@ func TestAC10MachinesStartsWithTheCommitAndTheLoad(t *testing.T) {
 	w := layout(t)
 	text := words(between(w.page(home+"machines"), `<div class="entries">`, `<nav class="labels"`))
 	last := -1
-	for _, part := range []string{"applied ", "Atelier", "nut m4 — orchestrator :active check :unchecked role :all"} {
+	for _, part := range []string{"applied ", "Atelier", "m4 nut orchestrator :active check :unchecked role :all"} {
 		at := strings.Index(text, part)
 		if at <= last {
 			t.Errorf("AC10: %q stands at %d, after %d: %s", part, at, last, text)
@@ -850,16 +850,13 @@ func TestAC15AViewAsksTheStoreOnce(t *testing.T) {
 		}
 		w.post(w.form(home+"needs", "Yes No"), "answer", "yes")
 		w.source.acts[0].Event = uint64(len(w.source.events["fac_1"]) + 1)
+		w.must(w.source.settled(t.Context()))
 		asks := func(path string) int {
 			t.Helper()
 			s := w.source
 			s.listed, s.states, s.asked, s.about, s.read = 0, 0, 0, 0, 0
 			w.page(path)
-			asked := 1
-			if path == home {
-				asked = 0
-			}
-			if s.listed != 1 || s.states != 1 || s.asked != asked || s.about > asked || s.read != 0 {
+			if s.listed != 1 || s.states != 1 || s.asked != 1 || s.about > 1 || s.read != 0 {
 				t.Errorf("AC15: with %d more, %s asks %d times for the factories, %d for the state, %d for the hosts and %d for the acts, and reads %d events", n, path, s.listed, s.states, s.asked, s.about, s.read)
 			}
 			return s.about
@@ -869,7 +866,7 @@ func TestAC15AViewAsksTheStoreOnce(t *testing.T) {
 		}
 		calm := asks(home + "needs")
 		w.finds(away(), spent(), lacking("sto_waits"))
-		w.page(home)
+		w.must(w.source.settled(t.Context()))
 		for _, path := range []string{home + "needs", fmt.Sprintf("%s/%d", needs, w.numberOf(noQuill))} {
 			if got := asks(path); got != calm {
 				t.Errorf("with a blocker %s asks %d times for the acts, and without %d", path, got, calm)
@@ -1078,14 +1075,14 @@ func TestTheSchedulesOfATaskStandInItsViewWithTheirForms(t *testing.T) {
 	w.equal("the menu", textsOf(linksOf(operations)), "Performance 1", "Workflows 1", "Tasks 2", "Machines 2", "Members")
 	w.equal("the marked entry", markedOf(body), tasks)
 	w.equal("the rows", entriesOf(body), "workflow-press", "workflow-sweeping")
-	if heads := words(between(body, "<thead>", "</thead>")); heads != "Task Started by State When Next" {
+	if heads := words(between(body, "<thead>", "</thead>")); heads != "Title Last run Updated" {
 		t.Errorf("the columns are %q", heads)
 	}
 	if rows := entriesOf(w.page(machines)); len(rows) != 2 || slices.ContainsFunc(rows, func(key string) bool { return strings.HasPrefix(key, "schedule-") }) {
 		t.Errorf("the page Machines has the rows %q", rows)
 	}
 	w.hides(machines, "every 6h0m0s")
-	w.has("the task", words(w.line(tasks, "workflow-sweeping")), "sweeping schedule audit; schedule dust waits at 02:30 Europe/Berlin; every 6h0m0s 20")
+	w.has("the task", words(w.line(tasks, "workflow-sweeping")), "sweeping start :schedule audit; schedule dust state :waits when :at 02:30 Europe/Berlin; every 6h0m0s due :20")
 	shows := func(name string, want ...string) {
 		t.Helper()
 		w.has("the part of "+name, words(partOf(w.page(view), name)), want...)
@@ -1099,9 +1096,9 @@ func TestTheSchedulesOfATaskStandInItsViewWithTheirForms(t *testing.T) {
 	w.ends(fails, engine.Failed, "", "the broom broke")
 	goes := w.starts("audit", "", "host 4", "host 7")[0]
 
-	w.has("a task that goes on", words(w.line(tasks, "workflow-sweeping")), "schedule dust runs")
+	w.has("a task that goes on", words(w.line(tasks, "workflow-sweeping")), "schedule dust state :runs")
 	shows(audit, "State runs", goes+" goes since")
-	shows(dust, "State waits", "nut the next at", "box the next at", "found nothing to do no dust nut", "failed the broom broke box")
+	shows(dust, "State waits", "nut the next at", "box the next at", "result :found nothing to do began :", " reason :no dust machine :nut ", "result :failed began :", " reason :the broom broke machine :box ")
 	for _, id := range []string{idle, fails} {
 		if !strings.Contains(partOf(w.page(view), dust), `href="`+listed+"/"+id+"?in=") {
 			t.Errorf("the opened schedule does not lead to its run %s", id)
@@ -1172,7 +1169,7 @@ func TestAStuckTrialStandsWithItsStoryAndInNoNumberOfActions(t *testing.T) {
 		t.Errorf("the tile counts a trial under Actions: %s", tile)
 	}
 	for _, id := range []string{"try_asks", "try_gate"} {
-		w.has("a trial under Waiting", words(w.line(filter(engine.InWaiting), "s-"+id)), "orchestrator Sonnet of dust")
+		w.has("a trial under Waiting", words(w.line(filter(engine.InWaiting), "s-"+id)), "Sonnet of dust "+map[string]string{"try_asks": "idea", "try_gate": "inking"}[id]+" orchestrator ")
 	}
 	if got := w.openedAt(filter(engine.InWaiting), "s-try_gate"); !strings.Contains(got, "Who orchestrator") {
 		t.Errorf("the question of a trial is not for the orchestrator: %s", got)
@@ -1294,7 +1291,7 @@ func TestAStoryThatTheOrchestratorMayMoveIsNotInAmber(t *testing.T) {
 
 func hub(t *testing.T, then func(w *world, set *engine.Set)) *world {
 	t.Helper()
-	w := newWorld(t)
+	w := before(newWorld(t))
 	of := func(set *engine.Set) {
 		full(set)
 		set.Repositories, set.Inbox.Name = []string{"desk", "loft", "abbey-by-the-river-end"}, "Letters to the scribes of the abbey"

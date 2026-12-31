@@ -27,7 +27,9 @@ const patience = testutil.Patience
 
 var program string
 
-func TestMain(m *testing.M) {
+type built struct{ m *testing.M }
+
+func (b built) Run() int {
 	dir, err := os.MkdirTemp("", "satelle-")
 	if err != nil {
 		panic(err)
@@ -35,12 +37,12 @@ func TestMain(m *testing.M) {
 	program = filepath.Join(dir, "satelle")
 	if out, err := exec.Command("go", "build", "-o", program, ".").CombinedOutput(); err != nil {
 		fmt.Fprintf(os.Stderr, "%s", out)
-		os.Exit(1)
+		return 1
 	}
-	code := testutil.Main(testutil.Apart{M: m})
-	os.RemoveAll(dir)
-	os.Exit(code)
+	return testutil.Apart{M: b.m}.Run()
 }
+
+func TestMain(m *testing.M) { os.Exit(testutil.Main(built{m})) }
 
 type world struct {
 	t       *testing.T
@@ -60,12 +62,15 @@ func (w *world) hadPlaces() {
 	w.write(w.path("runtime/load.json"), string(left))
 }
 
+const mayBeHeld = `limit = "1h"`
+
 func newWorld(t *testing.T, changes ...string) *world {
 	t.Helper()
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
+	testutil.DropLeftFolders(t, dir)
 	w := &world{t: t, program: program, stage: filepath.Join(dir, "stage"), factory: filepath.Join(dir, "factory"), child: filepath.Join(dir, "child")}
 	bin, err := filepath.Abs("testdata/bin")
 	w.must(err)
@@ -103,6 +108,7 @@ branch = "main"
 	w.hadPlaces()
 	w.edit("workflows/factory.toml", `wait = "15m"`, "")
 	w.edit("workflows/factory.toml", "[depends]", "[[workflows.rule]]\ncategory = \"article\"\nworkflow = \"article\"\n\n[depends]")
+	w.edit("agents.toml", `limit = "50s"`, mayBeHeld)
 	for i := 0; i < len(changes); i += 3 {
 		w.edit(changes[i], changes[i+1], changes[i+2])
 	}
@@ -284,6 +290,17 @@ func (w *world) until(what string, done func() bool) {
 	testutil.Until(w.t, 100*time.Millisecond, what, done, nil)
 }
 
+func (w *world) goesOn(what string, state func() string, done func() bool) {
+	w.t.Helper()
+	for ended := false; !ended; {
+		began := state()
+		w.until(what, func() bool {
+			ended = done()
+			return ended || state() != began
+		})
+	}
+}
+
 func (w *world) items() map[string]row {
 	w.t.Helper()
 	var rows []row
@@ -308,6 +325,29 @@ func (w *world) status() host.Status {
 	var s host.Status
 	w.json(&s, "status")
 	return s
+}
+
+func (w *world) lacksForWork() []cloud.Lack {
+	w.t.Helper()
+	return slices.DeleteFunc(w.status().Lacks, func(l cloud.Lack) bool { return l.What == "agents kept from secrets" })
+}
+
+func (w *world) lackIsListed() (actions int) {
+	w.t.Helper()
+	if testutil.LandlockLacks() == nil {
+		return 0
+	}
+	w.until("status lists that agents are not kept from secrets", func() bool {
+		return slices.ContainsFunc(w.status().Troubles, func(t engine.Trouble) bool { return t.Title == "agents kept from secrets: missing" })
+	})
+	return 1
+}
+
+func countIn(text, heading string) (n int) {
+	if found := regexp.MustCompile(`(?m)^` + heading + ` (\d+)$`).FindStringSubmatch(text); found != nil {
+		n, _ = strconv.Atoi(found[1])
+	}
+	return n
 }
 
 func (w *world) entries(id, did string) (list []entry) {

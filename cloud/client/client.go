@@ -25,6 +25,8 @@ import (
 const (
 	asking = 5 * time.Second
 	mute   = 45 * time.Second
+
+	noFactory = " says: no such factory"
 )
 
 var web = &http.Client{Transport: transport(), Timeout: time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
@@ -268,6 +270,14 @@ func (s SignIn) Events(ctx context.Context, factory string, after uint64) (event
 func (s SignIn) Query(ctx context.Context, factory string, question json.RawMessage) (answer json.RawMessage, err error) {
 	err = s.hub(ctx, http.MethodPost, cloud.QueryPath, of(factory), question, &answer)
 	return answer, err
+}
+
+func (s SignIn) Services(ctx context.Context, factory string) (said cloud.Services, err error) {
+	err = s.server(ctx, http.MethodGet, cloud.ServicesPath+"?"+of(factory).Encode(), nil, &said)
+	if Status(err) == http.StatusNotFound && !strings.HasSuffix(err.Error(), noFactory) {
+		err = fmt.Errorf("%s is of an earlier release, which cannot say how its services do", s.Server)
+	}
+	return said, err
 }
 
 func (s SignIn) Beat(ctx context.Context, factory string, b cloud.Beat) (n cloud.Naming, err error) {

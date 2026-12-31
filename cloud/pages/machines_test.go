@@ -72,29 +72,34 @@ func TestMachinesListsEachMachineWithItsAliasInARowThatOpens(t *testing.T) {
 	w.must(w.book.Do(w.next("sto_quick"), machine, "host 4"))
 
 	body := w.page(plants)
-	if got := words(between(rowsOf(body)["machine-4"], `<td class="places">`, "</td>")); got != "█ ░░░░░ 1 / 6" {
+	if got := placesIn(rowsOf(body)["machine-4"]); got != "█ ░░░░░ 1 / 6" {
 		t.Errorf("beside a run without a place the places taken are %q", got)
 	}
 	w.has("the machine with a run without a place", words(w.opened("machine-4")), "sto_4", "a quick one")
-	if got, want := words(between(body, "<thead>", "</thead>")), "Machine Alias Version Status Places Last seen"; got != want {
+	if got, want := words(between(body, "<thead>", "</thead>")), "ID Title Load Updated"; got != want {
 		t.Errorf("the columns are %q, and not %q", got, want)
 	}
 	w.has("the opened machine without an alias", words(w.opened("machine-5")), "omarchy-ann-agents")
 	active := w.page(home)
 	for _, c := range []struct{ key, name, alias, shows string }{
-		{"machine-4", "omarchy-ann-nut", "home", "2.3.32 orchestrator :active check :unchecked role :all"}, {"machine-5", "omarchy-ann-agents", "m5", "2.3.32 check :unchecked does :own role :all"}, {"machine-6", "omarchy-ann-shed", "—", "2.3.32 check :unchecked role :all"},
-		{"machine-7", "omarchy-ann-barn", "—", "2.3.32 check :unchecked role :all"}, {"machine-8", "omarchy-ann-loft", "omarchy-ann-loft", "2.3.32 check :unchecked role :all"},
+		{"machine-4", "omarchy-ann-nut", "home", "version :2.3.32 orchestrator :active check :unchecked role :all"}, {"machine-5", "omarchy-ann-agents", "m5", "version :2.3.32 check :unchecked does :own role :all"}, {"machine-6", "omarchy-ann-shed", "—", "version :2.3.32 check :unchecked role :all"},
+		{"machine-7", "omarchy-ann-barn", "—", "version :2.3.32 check :unchecked role :all"}, {"machine-8", "omarchy-ann-loft", "omarchy-ann-loft", "version :2.3.32 check :unchecked role :all"},
 	} {
 		row := rowsOf(body)[c.key]
-		if got := words(row); !strings.HasPrefix(got, strings.Join([]string{c.name, c.alias, c.shows, ""}, " ")) || strings.Contains(got, "takes") || strings.Contains(got, "of ann") || strings.Contains(got, "of bo") {
-			t.Errorf("the row of %s says %q, and not its name, the alias %s and %s, without whose it is", c.name, got, c.alias, c.shows)
+		number := strings.Replace(c.key, "machine-", "m", 1)
+		alias := "alias :" + c.alias + " "
+		if c.alias == "—" || c.alias == number {
+			alias = ""
+		}
+		if got := words(row); !strings.HasPrefix(got, number+" "+c.name+" "+alias+c.shows+" ") || strings.Contains(got, "takes") || strings.Contains(got, "of ann") || strings.Contains(got, "of bo") {
+			t.Errorf("the row of %s says %q, and not its number, its name, the alias %s and %s, without whose it is", c.name, got, c.alias, c.shows)
 		}
 		id := strings.TrimPrefix(c.key, "machine-")
 		at := c.alias
 		if at == "—" {
 			at = c.name
 		}
-		if who := words(between(rowsOf(active)["s-sto_"+id], `<td class="who"`, "</td>")); !strings.HasSuffix(who, "@ "+at) {
+		if who := whoIn(rowsOf(active)["s-sto_"+id]); !strings.HasSuffix(who, "@"+at) {
 			t.Errorf("Active says %q of the work on %s, and not @ %s", who, c.name, at)
 		}
 	}
@@ -113,6 +118,8 @@ func listsRoles(set *engine.Set) {
 func running(roles string) json.RawMessage {
 	return json.RawMessage(`{"items":1,"can_run":[` + roles + `]}`)
 }
+
+var aState = regexp.MustCompile(`<span class="chip kv-state [^>]*>.*?</span>`)
 
 func TestStatusSaysInTagsWhichMachineIsTheOrchestratorAndTheRolesOfEach(t *testing.T) {
 	t.Parallel()
@@ -146,18 +153,12 @@ func TestStatusSaysInTagsWhichMachineIsTheOrchestratorAndTheRolesOfEach(t *testi
 			w.source.hosts = append(w.source.hosts, cloud.Host{ID: id, Machine: c.name, Does: c.does, Prime: i == 0, Serves: true, Seen: beaten, Offer: c.offer})
 			want[fmt.Sprintf("machine-%d", id)] = c.shown
 		}
-		for _, page := range []struct{ path, heads, check string }{
-			{plants, "Machine Alias Version Status Places Last seen", "check :unchecked"}, {standing, "Machine Version Status Places Last seen", ""},
-		} {
-			body := w.page(page.path)
-			if heads := words(between(body, "<thead>", "</thead>")); heads != page.heads {
-				t.Errorf("on %s the columns are %q, and not %q", page.path, heads, page.heads)
-			}
-			rows := rowsOf(body)
+		for _, path := range []string{plants, standing} {
+			rows := rowsOf(w.page(path))
 			for key, is := range want {
-				status := strings.Join(strings.Fields(is.active+" "+page.check+" "+is.does+" "+is.roles), " ")
-				if got := words(between(rows[key], `<td class="status" data-label="status">`, "</td>")); got != status {
-					t.Errorf("on %s the status of %s is %q, and not %q", page.path, key, got, status)
+				status := strings.Join(strings.Fields(is.active+" check :unchecked "+is.does+" "+is.roles), " ")
+				if got := labelsIn(aState.ReplaceAllString(rows[key], "")); got != status {
+					t.Errorf("on %s the status of %s is %q, and not %q", path, key, got, status)
 				}
 			}
 		}
@@ -239,18 +240,13 @@ func TestMachinesIsReadInOneLookOnEveryScreen(t *testing.T) {
 	w.takesOver(engine.RunningChange{Key: engine.RunningLimit, To: "5"}, engine.RunningChange{Key: engine.RunningMax, Machine: long, To: "3"})
 	c, _ := w.chromium(home)
 	base := originOf(c)
-	pages := []struct {
-		path, aliases string
-		tags          []string
-	}{
-		{plants, "agents home", []string{"orchestrator:active check:failed type:balanced max:3 role:orchestrator role:worker role:tester role:" + role, "check:unchecked type:balanced max:dynamic does:watch role:all"}},
-		{standing, "", []string{"orchestrator:active role:orchestrator role:worker role:tester role:" + role, "does:watch role:all"}},
-	}
+	const aliases = "agents home"
+	tags := []string{"alias:agents version:2.13.132 orchestrator:active check:failed type:balanced max:3 role:orchestrator role:worker role:tester role:" + role, "alias:home version:2.3.32 check:unchecked type:balanced max:dynamic does:watch role:all"}
 	for _, width := range []int{360, 819, 820, 1440} {
 		for _, scheme := range []string{"light", "dark"} {
-			for _, page := range pages {
-				w.chosen(c, base, page.path, scheme, width)
-				at := fmt.Sprintf("%s at %d pixels, %s,", page.path, width, scheme)
+			for _, path := range []string{plants, standing} {
+				w.chosen(c, base, path, scheme, width)
+				at := fmt.Sprintf("%s at %d pixels, %s,", path, width, scheme)
 				var bad []string
 				if c.Run(unreadable, &bad); len(bad) != 0 {
 					t.Errorf("%s these are below 4.5:1: %q", at, bad)
@@ -263,13 +259,13 @@ func TestMachinesIsReadInOneLookOnEveryScreen(t *testing.T) {
 					Pointer   string
 				}
 				c.Run(`(() => {
-					const whole = e => e.checkVisibility() && e.scrollWidth <= e.clientWidth && e.getBoundingClientRect().right <= innerWidth;
+					const seen = e => e.closest('.under') === null || e.getBoundingClientRect().top < e.closest('.under').getBoundingClientRect().bottom, whole = e => e.checkVisibility() && e.scrollWidth <= e.clientWidth && e.getBoundingClientRect().right <= innerWidth;
 					return {Wide: [document.documentElement, ...document.querySelectorAll('.table-scroll, .panel')].filter(e => e.scrollWidth > e.clientWidth).map(e => e.localName + '.' + e.className),
-						Cut: [...document.querySelectorAll('tr.row td:not(.says), tr.row .chip')].filter(e => !whole(e)).map(e => e.className + ' ' + e.innerText),
-						Name: whole(document.querySelector('#machine-4 .says .title')), Aliases: [...document.querySelectorAll('tr.row .alias')].map(e => e.innerText).join(' '),
-						Tags: [...document.querySelectorAll('tr.row .status')].map(e => [...e.querySelectorAll('.chip')].map(tag => tag.innerText).join(' ')), Pointer: getComputedStyle(document.querySelector('#machine-4')).cursor};
+						Cut: [...document.querySelectorAll('tr.row td:not(.says), tr.row .chip')].filter(e => seen(e) && !whole(e)).map(e => e.className + ' ' + e.innerText),
+						Name: whole(document.querySelector('#machine-4 .says .title')), Aliases: [...document.querySelectorAll('tr.row .kv-alias')].map(e => e.innerText.replace('alias:', '')).join(' '),
+						Tags: ['#machine-4', '#machine-5'].map(row => [...document.querySelectorAll(row + ' .chip:not(.kv-state)')].map(tag => tag.innerText).join(' ')), Pointer: getComputedStyle(document.querySelector('#machine-4')).cursor};
 				})()`, &seen)
-				if len(seen.Wide)+len(seen.Cut) != 0 || seen.Aliases != page.aliases || !slices.Equal(seen.Tags, page.tags) || seen.Pointer != "pointer" {
+				if len(seen.Wide)+len(seen.Cut) != 0 || seen.Aliases != aliases || !slices.Equal(seen.Tags, tags) || seen.Pointer != "pointer" {
 					t.Errorf("%s the page shows %+v", at, seen)
 				}
 				if width == 1440 && !seen.Name {
@@ -311,7 +307,11 @@ func TestMachinesSaysOfEachMachineHowItsCheckEnded(t *testing.T) {
 	}
 	rows := rowsOf(w.page(plants))
 	for key, word := range want {
-		if got := words(between(rows[key], `<td class="status" data-label="status">`, "</td>")); got != "check :"+word+" role :all" {
+		version := "version :2.3.32 "
+		if key == "machine-6" {
+			version = ""
+		}
+		if got := labelsIn(rows[key]); got != version+"check :"+word+" role :all" {
 			t.Errorf("the check of %s is %q, and not %q", key, got, word)
 		}
 		field := words(fieldsOf(w.viewed(plants, key))["Check"])
@@ -319,6 +319,23 @@ func TestMachinesSaysOfEachMachineHowItsCheckEnded(t *testing.T) {
 			t.Errorf("the view of %s says of its check %q, and not %q", key, field, word)
 		}
 	}
+}
+
+func TestMachinesNamesAnAgentThatFailsAndStillSaysThatTheCheckPassed(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	check, err := json.Marshal(cloud.Check{State: cloud.CheckPassed, Parts: []cloud.Part{{Name: "agent scribe", Narrow: true, Why: "no ink; its fallback spare answers"}, {Name: "tool quill 1.2", Narrow: true, Why: "quill is not on the PATH"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := checkedAs(string(check) + `,"lacks":{"agent scribe":"no ink","tool quill 1.2":"quill is not on the PATH"}`)
+	w.source.hosts = []cloud.Host{h}
+	if got := labelsIn(rowsOf(w.page(plants))["machine-4"]); got != "version :2.3.32 check :passed role :all" {
+		t.Errorf("its tags are %q", got)
+	}
+	fields := fieldsOf(w.viewed(plants, "machine-4"))
+	w.has("the check", fields["Check"], "agent scribe: failed", "no ink; its fallback spare answers")
+	w.has("what it takes less", fields["Takes less"], "it has not got tool quill 1.2: quill is not on the PATH")
 }
 
 func TestATagOfAMachineHasTheColourOfItsKeyAndAFailedCheckStandsOut(t *testing.T) {
@@ -331,30 +348,29 @@ func TestATagOfAMachineHasTheColourOfItsKeyAndAFailedCheckStandsOut(t *testing.T
 	for i, m := range []struct{ name, does, check string }{
 		{"home", staff.Lead, cloud.CheckPassed}, {"nut", staff.Watch, cloud.CheckFailed}, {"attic", staff.Own, cloud.CheckRuns}, {"cellar", staff.Nothing, cloud.CheckPassed},
 	} {
+		short := ""
+		if m.name == "home" {
+			short = "den"
+		}
 		w.source.hosts = append(w.source.hosts, cloud.Host{ID: int64(i + 1), Machine: m.name, Does: m.does, Prime: i == 0, Gone: m.name == "cellar", Serves: true, Seen: beaten,
-			Offer: offers("2.3.32", "0123abcd", 2, 6, `,"check":{"state":"`+m.check+`"}`)})
+			Offer: offers("2.3.32", "0123abcd", 2, 6, `,"short":"`+short+`","check":{"state":"`+m.check+`"}`)})
 	}
 	w.takesOver(engine.RunningChange{Key: engine.RunningType, Machine: "nut", To: engine.Dedicated}, engine.RunningChange{Key: engine.RunningMax, Machine: "nut", To: "3"})
 	c, _ := w.chromium(home)
 	base := originOf(c)
 	type colours struct{ Text, Ground string }
+	all := []string{"alias:den", "check:failed", "check:gone", "check:passed", "check:unchecked", "does:nothing", "does:own", "does:watch", "max:3", "max:dynamic", "orchestrator:active",
+		"role:all", "role:orchestrator", "role:tester", "role:worker", "type:balanced", "type:server", "version:2.3.32"}
 	for scheme, p := range map[string]struct{ ink, fault string }{"light": {"#16181d", "#b42318"}, "dark": {"#e6e8eb", "#f47067"}} {
 		of := map[string]colours{}
-		for _, page := range []struct {
-			path string
-			tags []string
-		}{
-			{plants, []string{"check:failed", "check:gone", "check:passed", "check:unchecked", "does:nothing", "does:own", "does:watch", "max:3", "max:dynamic", "orchestrator:active",
-				"role:all", "role:orchestrator", "role:tester", "role:worker", "type:balanced", "type:dedicated"}},
-			{standing, []string{"does:nothing", "does:own", "does:watch", "orchestrator:active", "role:all", "role:orchestrator", "role:tester", "role:worker"}},
-		} {
-			w.chosen(c, base, page.path, scheme, 1440)
-			at := page.path + ", " + scheme + ","
+		for _, path := range []string{plants, standing} {
+			w.chosen(c, base, path, scheme, 1440)
+			at := path + ", " + scheme + ","
 			var tags []struct {
 				Tag string
 				colours
 			}
-			c.Run(`[...document.querySelectorAll('tr.row .status .chip')].map(e => ({Tag: e.innerText, Text: getComputedStyle(e).color, Ground: getComputedStyle(e).backgroundColor}))`, &tags)
+			c.Run(`[...document.querySelectorAll('tr.row .chip:not(.kv-state)')].map(e => ({Tag: e.innerText, Text: getComputedStyle(e).color, Ground: getComputedStyle(e).backgroundColor}))`, &tags)
 			var shown []string
 			for _, tag := range tags {
 				shown = append(shown, tag.Tag)
@@ -368,21 +384,21 @@ func TestATagOfAMachineHasTheColourOfItsKeyAndAFailedCheckStandsOut(t *testing.T
 				of[key] = tag.colours
 			}
 			slices.Sort(shown)
-			if shown = slices.Compact(shown); !slices.Equal(shown, page.tags) {
-				t.Errorf("%s the tags are %q, and not %q", at, shown, page.tags)
+			if shown = slices.Compact(shown); !slices.Equal(shown, all) {
+				t.Errorf("%s the tags are %q, and not %q", at, shown, all)
 			}
 			for _, row := range []string{"#machine-1", "#machine-2"} {
-				c.Hover(row + " .status")
+				c.Hover(row + " .chip")
 				c.Wait("document.querySelector('" + row + "').matches(':hover')")
 				var bad []string
 				if c.Run(unreadable, &bad); len(bad) != 0 {
 					t.Errorf("%s with the pointer on %s these are below 4.5:1: %q", at, row, bad)
 				}
 			}
-			if page.path != plants {
+			if path != plants {
 				continue
 			}
-			failed, err := json.Marshal([]look{{"#machine-2 .status .chip:first-child", map[string]string{"color": mixed(p.fault, "60%", p.ink), "background-color": mixed(p.fault, "16%", "transparent")}}})
+			failed, err := json.Marshal([]look{{"#machine-2 .kv-check", map[string]string{"color": mixed(p.fault, "60%", p.ink), "background-color": mixed(p.fault, "16%", "transparent")}}})
 			w.must(err)
 			var bad []string
 			if c.Run(fmt.Sprintf(compared, failed), &bad); len(bad) != 0 {
@@ -395,6 +411,29 @@ func TestATagOfAMachineHasTheColourOfItsKeyAndAFailedCheckStandsOut(t *testing.T
 				t.Errorf("%s: %s has a colour of %s: %v", scheme, key, other, is)
 			}
 			texts[is.Text], grounds[is.Ground] = key, key
+		}
+	}
+}
+
+func TestMachinesShowsEachTagOfAMachineAsAChipWithItsText(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	for i, name := range []string{"said", "set", "older", "back"} {
+		h := cloud.Host{ID: int64(i + 1), Machine: name, Prime: i == 0, Serves: true, Seen: beaten, Offer: offers("2.3.32", "0123abcd", 2, 6, `,"tags":["machine:container","a&b"]`)}
+		if name == "older" {
+			h.Offer = offers("2.3.32", "0123abcd", 2, 6, "")
+		}
+		w.source.hosts = append(w.source.hosts, h)
+	}
+	w.takesOver(engine.RunningChange{Key: engine.RunningTags, Machine: "set", To: "role:big,c"})
+	rows := rowsOf(w.page(plants))
+	for key, want := range map[string]string{"machine-1": "tag:machine:container tag:a&b", "machine-2": "tag:role:big tag:c", "machine-3": "", "machine-4": "tag:machine:container tag:a&b"} {
+		var plain []string
+		for _, found := range regexp.MustCompile(`<span class="chip "><b>([^<]*)</b>:([^<]*)</span>`).FindAllStringSubmatch(rows[key], -1) {
+			plain = append(plain, found[1]+":"+html.UnescapeString(found[2]))
+		}
+		if got := strings.Join(plain, " "); got != want {
+			t.Errorf("the tags of %s are shown as %q, and not %q:\n%s", key, got, want, rows[key])
 		}
 	}
 }
@@ -445,7 +484,7 @@ func TestTheMachineCheckIsReadOnAPhoneWithoutScriptsAndByTheKeyboard(t *testing.
 			t.Errorf("%s does not fit on the screen", selector)
 		}
 	}
-	reads("#machine-4 .status", "check:failed")
+	reads("#machine-4 .kv-check", "check:failed")
 	reached := false
 	for i := 0; i < 60 && !reached; i++ {
 		c.Press("Tab")
@@ -596,7 +635,7 @@ func TestAMachineThatAScriptStartedIsListedAsAnyOther(t *testing.T) {
 		story, key := fmt.Sprintf("sto_%d", id), fmt.Sprintf("machine-%d", id)
 		w.create(story, engine.Created{Title: "Ode of " + key})
 		w.must(w.book.Do(w.next(story), machine, fmt.Sprintf("host %d", id)))
-		if got := words(between(w.line(plants, key), `<td class="places">`, "</td>")); !strings.HasSuffix(got, "1 / 6") {
+		if got := placesIn(w.line(plants, key)); !strings.HasSuffix(got, "1 / 6") {
 			t.Errorf("signed in by %s: the places in its row are %q", signed, got)
 		}
 		view := w.viewed(plants, key)

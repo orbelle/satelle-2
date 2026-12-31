@@ -99,6 +99,9 @@ func TestReadyWorkIsShortOfRoomOnlyWhenNoMachineHasAPlaceForItForLongEnough(t *t
 	asks("all are full", true, nil)
 	other(free)
 	asks("the other machine has a place", false, nil)
+	w.pushed.Delete("sto_4")
+	asks("its commit is on its way to a machine that has a place", false, nil)
+	settle()
 	other(busy)
 	asks("a look", false, func(a *engine.Action) { a.Look = &engine.Looking{} })
 
@@ -161,9 +164,7 @@ func TestThePrimeTellsTheOtherMachinesThatWorkWaitsForAPlaceUntilItHasOne(t *tes
 		a.raise(id)
 		a.until(id+" is at work", func() bool { return exists(filepath.Join(fl.stage, id)) })
 	}
-	if room := told(); room != nil {
-		t.Errorf("with nothing that waits the room is %+v", room)
-	}
+	b.until("the other machine hears of no work that waits", func() bool { return told() == nil })
 	a.raise("sto_3")
 	b.until("the other machine hears that work waits and that both are full", func() bool {
 		room := told()

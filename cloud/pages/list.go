@@ -20,14 +20,17 @@ const (
 	most     = 10
 	why      = 160
 	clipped  = 400
+	shorter  = 300
+	roomy    = 200
+	markup   = 30
 	hues     = 9
 	firstHue = 170
 	hueStep  = 10
+	stepHues = 10
 
 	finds = "finds"
 
-	quietStep = "at-step"
-	byFault   = "stopped by a fault"
+	byFault = "stopped by a fault"
 
 	kindStory = "story"
 	kindTask  = "task"
@@ -40,14 +43,14 @@ type facet struct {
 }
 
 var (
-	ofStep       = facet{"Step", func(_ *kept, it *engine.Item) []string { return []string{it.Step} }, func(c *chip) { c.Class = quietStep }}
+	ofStep       = facet{"Step", func(_ *kept, it *engine.Item) []string { return []string{it.Step} }, stepped}
 	ofCategory   = facet{"Category", func(_ *kept, it *engine.Item) []string { return []string{it.Category} }, func(c *chip) { c.Class = "kv-category" }}
 	ofWorkflow   = facet{"Workflow", func(_ *kept, it *engine.Item) []string { return []string{it.Workflow} }, hue}
 	ofAssignee   = facet{"Assignee", assignees, func(c *chip) { c.Class = "kv-assignee" }}
 	ofRepository = facet{"Repository", func(_ *kept, it *engine.Item) []string { return []string{it.Repository} }, func(*chip) {}}
 	ofTag        = facet{"Tag", func(_ *kept, it *engine.Item) []string { return it.Tags }, split}
 	ofMachine    = facet{"Machine", workers, func(*chip) {}}
-	ofNext       = facet{"Next", func(k *kept, it *engine.Item) []string { return []string{k.where(it).next} }, func(c *chip) { c.Class = quietStep }}
+	ofNext       = facet{"Next", func(k *kept, it *engine.Item) []string { return []string{k.where(it).next} }, stepped}
 	ofQueue      = facet{label: "Queue"}
 	ofKind       = facet{"Kind", func(_ *kept, it *engine.Item) []string { return []string{kindOf(it)} }, func(*chip) {}}
 
@@ -65,14 +68,23 @@ type chip struct {
 	Href  string
 	Form  string
 	Whole string
+	Works bool
 	Aged  *cell
 }
 
-func hue(c *chip) {
+func shade(name string, of uint32) uint32 {
 	h := fnv.New32a()
-	h.Write([]byte(c.Value))
-	c.Class = fmt.Sprintf("hue-%d", firstHue+hueStep*(h.Sum32()%hues))
+	h.Write([]byte(name))
+	return h.Sum32() % of
 }
+
+func hue(c *chip) { c.Class = fmt.Sprintf("hue-%d", firstHue+hueStep*shade(c.Value, hues)) }
+
+func stepped(c *chip) { c.Class = fmt.Sprintf("at-step step-%d", shade(c.Value, stepHues)) }
+
+func stepWord(name string) chip { return plain(ofStep.chip(name)).Chips[0] }
+
+func (p page) StepWord(name string) chip { return stepWord(name) }
 
 func split(c *chip) {
 	if key, rest, ok := strings.Cut(c.Value, ":"); ok && key != "" {
@@ -234,6 +246,8 @@ type list struct {
 	Own     string
 	Clear   string
 	Short   bool
+	clip    int
+	room    int
 	Groups  []found
 	Queues  []line
 	part
@@ -254,10 +268,12 @@ func (l *list) repository() string {
 
 func (l *list) Heading() string {
 	if name := l.repository(); name != "" {
-		return "Stories of " + name
+		return storiesOf(name)
 	}
 	return "Stories"
 }
+
+func storiesOf(repository string) string { return "Stories of " + repository }
 
 func (l *list) covers(k *kept, e placed) bool {
 	return !slices.ContainsFunc(l.query[ofRepository.name()], func(name string) bool { return e.it == nil || !k.belongs(e.it, name) })
@@ -679,28 +695,47 @@ func (p page) Found(g found) table {
 	if !l.Short {
 		return p.entries(t, g.holds)
 	}
-	t.lists()
 	for _, e := range g.holds {
-		if e.it == nil || unanswered(e.it) {
+		if e.it == nil {
 			t.Rows = append(t.Rows, p.entries(table{query: l.query}, []placed{e}).Rows...)
 			continue
 		}
-		title, _ := shorten(cmp.Or(e.it.Title, e.it.ID), clipped)
-		t.Rows = append(t.Rows, row{Key: rowKey(e), Cells: inPlaces(cell{ID: e.it.ID}, p.shortly(e.it), cell{Names: worded(p.awaited(e)), Cue: p.cue(e)}, cell{Href: p.link(p.kept.viewAt(e)), Title: title, Found: p.foundIn(e)}, p.age(p.kept.stood(e)))})
+		t.Rows = append(t.Rows, p.shortRow(l, e))
 	}
 	return t
 }
 
-func (p page) shortly(it *engine.Item) cell {
-	if s := p.stopped(it, ofStep.chip(it.Step)); s.Whole != "" {
-		return plain(s)
+func (l *list) shortened(draw func() ([]byte, error)) (body []byte, err error) {
+	count, tagged := 0, false
+	for _, g := range l.Groups {
+		count += len(g.holds)
+		tagged = tagged || slices.ContainsFunc(g.holds, func(e placed) bool { return e.it != nil && len(e.it.Tags) != 0 })
 	}
-	return cell{Text: it.Step}
+	l.Short = true
+	for _, l.clip = range []int{clipped, shorter} {
+		if body, err = draw(); err != nil || !tagged {
+			return body, err
+		}
+		if l.room = (limit-len(body))/count - markup; l.room >= roomy {
+			break
+		}
+		if l.clip != shorter {
+			l.room = 0
+		}
+	}
+	if l.room <= 0 {
+		return body, nil
+	}
+	return draw()
+}
+
+func (p page) shortly(it *engine.Item) cell {
+	return plain(p.stopped(it, ofStep.chip(it.Step)))
 }
 
 func worded(who [][]chip) (all [][]chip) {
 	for _, name := range who {
-		words := chip{Look: "name", Class: name[0].Class, Text: name[0].Text}
+		words := chip{Look: "name", Class: name[0].Class, Text: name[0].Text, Works: name[0].Works}
 		for _, part := range name[1:] {
 			words.Class, words.Text = "", words.Text+"@"+part.Text
 		}

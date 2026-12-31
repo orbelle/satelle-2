@@ -48,6 +48,30 @@ func (m *member) cutOff() {
 	m.until("no request of it is under way, and it knows that the server is away", func() bool { return m.under.Load() == 0 && !m.at().Away.IsZero() })
 }
 
+func (s *site) cutsOffPrime(prime *member) {
+	s.t.Helper()
+	lasts := func() {
+		cloudtest.Exec(s.t, s.Owner, "UPDATE cloud.primes SET until = until + interval '1 hour'")
+	}
+	prime.cut.Store(true)
+	lasts()
+	prime.until("no request of the prime is under way", func() bool { return prime.under.Load() == 0 })
+	lasts()
+	prime.cutOff()
+}
+
+func (s *site) endsCutOff(prime *member, id string) {
+	s.t.Helper()
+	lasts := func(d time.Duration) {
+		prime.role.mu.Lock()
+		defer prime.role.mu.Unlock()
+		prime.role.until = prime.role.until.Add(d)
+	}
+	lasts(time.Hour)
+	prime.until("the prime that is cut off ends it", func() bool { return prime.ended(id) })
+	lasts(-time.Hour)
+}
+
 func (s *site) passes(d time.Duration, members ...*member) {
 	s.t.Helper()
 	by := fmt.Sprintf("interval '%d milliseconds'", d.Milliseconds())
@@ -419,16 +443,17 @@ func TestTheEventsOfAnOutageAreSentAndNotSetAside(t *testing.T) {
 	a.says("this machine is prime under number")
 	b.serve()
 	b.says("and this machine stands by")
+	b.cutOff()
 	a.sentAll()
 	a.cutOff()
-	b.cutOff()
 	a.raise("sto_1")
-	a.until("it works while its time runs", func() bool { return a.ended("sto_1") })
+	s.endsCutOff(a, "sto_1")
 	did := a.events0()
 	s.passes(time.Hour, a, b)
 	b.cut.Store(false)
 	b.says("no machine is prime now")
 	time.Sleep(again + every)
+	s.decides(a, "UPDATE cloud.hosts SET grace = grace + interval '1 hour' WHERE host = %d")
 	a.cut.Store(false)
 	b.until("the other machine has all of it", func() bool { return len(b.events0()) >= len(did) && b.ended("sto_1") })
 	if !slices.Equal(b.events0()[:len(did)], did) || a.asideCount() != 0 || strings.Contains(b.said.String(), "this machine is prime under number") {

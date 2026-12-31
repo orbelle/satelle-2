@@ -61,7 +61,7 @@ func TestMachinesShowsTheValuesInForce(t *testing.T) {
 	is := func(when, nut, attic string) {
 		t.Helper()
 		for key, want := range map[string]string{"machine-4": nut, "machine-5": attic} {
-			status := words(between(w.line(plants, key), `<td class="status" data-label="status">`, "</td>"))
+			status := labelsIn(w.line(plants, key))
 			_, after, _ := strings.Cut(status, "max :")
 			if got, _, _ := strings.Cut(after, " "); got != want {
 				t.Errorf("%s the row of %s says at most %q stories, and not %q", when, key, got, want)
@@ -116,19 +116,19 @@ func TestAnOpenedMachineShowsItsTypeAndWhereItComesFrom(t *testing.T) {
 		w.has("the second machine "+when, words(w.openedAt(plants, "machine-5")), "Machine type "+attic)
 		for key, says := range map[string]string{"machine-4": nut, "machine-5": attic} {
 			want, _, _ := strings.Cut(says, " ")
-			if got := words(between(w.line(plants, key), `<td class="status" data-label="status">`, "</td>")); !strings.Contains(got+" ", " type :"+want+" ") {
+			if got := labelsIn(w.line(plants, key)); !strings.Contains(got+" ", " type :"+want+" ") {
 				t.Errorf("%s the row of %s says the type %q, and not %q", when, key, got, want)
 			}
 		}
 	}
-	is("with nothing set", "balanced the usual value", "dedicated said by the machine when it joined")
+	is("with nothing set", "balanced the usual value", "server said by the machine when it joined")
 	w.apply(func(set *engine.Set) {
 		staffedRoles(set)
 		set.MachineTypes = map[string]string{"": "balanced", "nut": "dedicated"}
 	})
-	is("with a file", "dedicated from machines.toml", "balanced from machines.toml")
+	is("with a file", "server from machines.toml", "balanced from machines.toml")
 	w.sets(patron, "it is ours alone", "attic", "machine_type=dedicated")
-	is("with a setting", "dedicated from machines.toml", "dedicated of this machine, set by ann at")
+	is("with a setting", "server from machines.toml", "server of this machine, set by ann at")
 }
 
 func TestAnOpenedMachineShowsItsSettingsAndNobodyCanChangeThemThere(t *testing.T) {
@@ -140,7 +140,7 @@ func TestAnOpenedMachineShowsItsSettingsAndNobodyCanChangeThemThere(t *testing.T
 	for _, person := range []string{"ann", "bo", "eve"} {
 		text := w.viewAs(person, plants, "machine-4")
 		w.has("the machine opened by "+person, words(text), "Max stories 4 of this machine, set by ann at 20", ": I work at it",
-			"Machine type dedicated of every machine, set by ann")
+			"Machine type server of every machine, set by ann")
 		if n := strings.Count(text, `<section class="settings">`); n != 1 {
 			t.Errorf("%s reads %d blocks of settings, and not that of the machine alone", person, n)
 		}
@@ -200,18 +200,19 @@ func TestTheViewOfAMachineShowsWhatTheFileSaysBesideASettingThatDiffers(t *testi
 		later    map[string]int
 		in, says string
 	}{
-		"a number of its own in the file":     {most: map[string]int{"": 4, "nut": 6}, at: "nut", set: "max_stories=2", in: "Max stories 2 of this machine", says: "machines.toml says 6"},
-		"the number for all in the file":      {most: map[string]int{"": 4}, set: "max_stories=3", in: "Max stories 3 of every machine", says: "machines.toml says 4"},
-		"dynamic below the number":            {most: map[string]int{"": 4}, at: "nut", set: "max_stories=-1", in: "Max stories dynamic up to 4 not more than the number in machines.toml, of this machine", says: "machines.toml says 4"},
-		"dynamic in the file":                 {most: map[string]int{"": -1}, at: "nut", set: "max_stories=3", in: "Max stories 3 of this machine", says: "machines.toml says dynamic"},
-		"held down by a later file":           {at: "nut", set: "max_stories=8", later: map[string]int{"": 4}, in: "Max stories 4 instead of 8, held down by machines.toml, of this machine", says: "machines.toml says 4"},
-		"no number in the file":               {at: "nut", set: "max_stories=2", in: "Max stories 2 of this machine", says: "machines.toml says nothing, and the usual value is dynamic"},
-		"a number that only the machine said": {stories: 2, at: "nut", set: "max_stories=3", in: "Max stories 3 of this machine", says: "machines.toml says nothing, and the machine said 2 when it joined"},
-		"a type in the file":                  {types: map[string]string{"": "dedicated"}, at: "nut", set: "machine_type=balanced", in: "Machine type balanced of this machine", says: "machines.toml says dedicated"},
-		"a type that only the machine said":   {said: "dedicated", at: "nut", set: "machine_type=balanced", in: "Machine type balanced of this machine", says: "machines.toml says nothing, and the machine said dedicated when it joined"},
-		"a type that nothing says":            {at: "nut", set: "machine_type=dedicated", in: "Machine type dedicated of this machine", says: "machines.toml says nothing, and the usual value is balanced"},
-		"the number that is in the file":      {most: map[string]int{"": 4}, at: "nut", set: "max_stories=4", in: "Max stories 4 of this machine"},
-		"the type that the machine has said":  {said: "dedicated", at: "nut", set: "machine_type=dedicated", in: "Machine type dedicated of this machine"},
+		"a number of its own in the file":       {most: map[string]int{"": 4, "nut": 6}, at: "nut", set: "max_stories=2", in: "Max stories 2 of this machine", says: "machines.toml says 6"},
+		"the number for all in the file":        {most: map[string]int{"": 4}, set: "max_stories=3", in: "Max stories 3 of every machine", says: "machines.toml says 4"},
+		"dynamic below the number":              {most: map[string]int{"": 4}, at: "nut", set: "max_stories=-1", in: "Max stories dynamic up to 4 not more than the number in machines.toml, of this machine", says: "machines.toml says 4"},
+		"dynamic in the file":                   {most: map[string]int{"": -1}, at: "nut", set: "max_stories=3", in: "Max stories 3 of this machine", says: "machines.toml says dynamic"},
+		"held down by a later file":             {at: "nut", set: "max_stories=8", later: map[string]int{"": 4}, in: "Max stories 4 instead of 8, held down by machines.toml, of this machine", says: "machines.toml says 4"},
+		"no number in the file":                 {at: "nut", set: "max_stories=2", in: "Max stories 2 of this machine", says: "machines.toml says nothing, and the usual value is dynamic"},
+		"a number that only the machine said":   {stories: 2, at: "nut", set: "max_stories=3", in: "Max stories 3 of this machine", says: "machines.toml says nothing, and the machine said 2 when it joined"},
+		"a type in the file":                    {types: map[string]string{"": "dedicated"}, at: "nut", set: "machine_type=balanced", in: "Machine type balanced of this machine", says: "machines.toml says server"},
+		"the type in the file, by its old name": {types: map[string]string{"": "dedicated"}, at: "nut", set: "machine_type=server", in: "Machine type server of this machine"},
+		"a type that only the machine said":     {said: "dedicated", at: "nut", set: "machine_type=balanced", in: "Machine type balanced of this machine", says: "machines.toml says nothing, and the machine said server when it joined"},
+		"a type that nothing says":              {at: "nut", set: "machine_type=dedicated", in: "Machine type server of this machine", says: "machines.toml says nothing, and the usual value is balanced"},
+		"the number that is in the file":        {most: map[string]int{"": 4}, at: "nut", set: "max_stories=4", in: "Max stories 4 of this machine"},
+		"the type that the machine has said":    {said: "dedicated", at: "nut", set: "machine_type=dedicated", in: "Machine type server of this machine"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

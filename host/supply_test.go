@@ -26,6 +26,12 @@ func (m *member) hasten() {
 	m.supplied.next = m.supplied.next.Add(-rarest)
 }
 
+func (m *member) pause() time.Duration {
+	m.supplied.mu.Lock()
+	defer m.supplied.mu.Unlock()
+	return m.supplied.pause
+}
+
 func (w *trial) again() string {
 	w.t.Helper()
 	write(w.t, filepath.Join(w.Root, folder, "scripts", "small"), "#!/bin/sh\necho it is still so\n")
@@ -114,6 +120,31 @@ func TestAnAppliedCommitIsFetchedAtAStartAfterASignInAndWhileItRuns(t *testing.T
 	}
 }
 
+func holdsRefs(t *testing.T, dir string, changes ...string) (free func()) {
+	t.Helper()
+	other := exec.Command("git", "-C", dir, "update-ref", "--stdin")
+	tell, err := other.StdinPipe()
+	must(t, err)
+	heard, err := other.StdoutPipe()
+	must(t, err)
+	must(t, other.Start())
+	end := sync.OnceValue(func() error {
+		tell.Close()
+		return other.Wait()
+	})
+	t.Cleanup(func() { end() })
+	fmt.Fprintf(tell, "start\n%s\nprepare\n", strings.Join(changes, "\n"))
+	for answers := bufio.NewScanner(heard); answers.Text() != "prepare: ok"; {
+		if !answers.Scan() {
+			t.Fatal("the other git does not hold the refs")
+		}
+	}
+	return func() {
+		t.Helper()
+		must(t, end())
+	}
+}
+
 func TestAFetchThatLosesTheRefsToAnotherFetchStillBringsTheCommit(t *testing.T) {
 	t.Parallel()
 	w := newSmall(t)
@@ -128,20 +159,7 @@ func TestAFetchThatLosesTheRefsToAnotherFetchStillBringsTheCommit(t *testing.T) 
 	commit := next()
 	git(t, w.Root, "branch", "-D", "stale")
 
-	other := exec.Command("git", "-C", c.Root, "update-ref", "--stdin")
-	tell, err := other.StdinPipe()
-	must(t, err)
-	heard, err := other.StdoutPipe()
-	must(t, err)
-	must(t, other.Start())
-	defer other.Wait()
-	defer tell.Close()
-	fmt.Fprintf(tell, "start\nupdate refs/satelle/remote/main %s\ndelete refs/satelle/remote/stale\nprepare\n", held)
-	for answers := bufio.NewScanner(heard); answers.Text() != "prepare: ok"; {
-		if !answers.Scan() {
-			t.Fatal("the other git does not hold the refs")
-		}
-	}
+	free := holdsRefs(t, c.Root, "update refs/satelle/remote/main "+held, "delete refs/satelle/remote/stale")
 
 	if c.tree().commit(t.Context(), commit) != "" {
 		t.Fatal("the commit is there before it is fetched")
@@ -155,8 +173,7 @@ func TestAFetchThatLosesTheRefsToAnotherFetchStillBringsTheCommit(t *testing.T) 
 			t.Errorf("the other git did not hold %s", name)
 		}
 	}
-	must(t, tell.Close())
-	must(t, other.Wait())
+	free()
 
 	commit = next()
 	var all sync.WaitGroup
@@ -208,7 +225,7 @@ func TestACommitThatCannotBeHadIsTriedWithGrowingPausesAndSaidOnce(t *testing.T)
 	fl.ready()
 	bare := fl.frozen(b)
 	tries, pack := filepath.Join(fl.stage, "tries"), filepath.Join(fl.stage, "pack")
-	write(t, pack, "#!/bin/sh\ndate +%s >> "+tries+"\nexec git upload-pack \"$@\"\n")
+	write(t, pack, fmt.Sprintf("#!/bin/sh\ndate +%%s >> %[1]s\nn=$(($(wc -l < %[1]s)))\ncase $n in 2 | 3) while [ ! -e %[2]s-$n ]; do sleep 0.1; done ;; esac\nexec git upload-pack \"$@\"\n", tries, pack))
 	must(t, os.Chmod(pack, 0o755))
 	git(t, b.Root, "config", "remote.origin.uploadpack", pack)
 	commit := a.again()
@@ -219,18 +236,28 @@ func TestACommitThatCannotBeHadIsTriedWithGrowingPausesAndSaidOnce(t *testing.T)
 	a.raise("sto_2")
 	a.lists("sto_2", func(s Status) []Line { return s.Places }, "m2: the applied commit "+commit+" is not in "+b.Root)
 	var at []int
-	b.until("it tried three times", func() bool {
-		at = nil
-		data, _ := os.ReadFile(tries)
-		for _, one := range strings.Fields(string(data)) {
-			n, err := strconv.Atoi(one)
-			must(t, err)
-			at = append(at, n)
+	var pauses []time.Duration
+	for n := 2; n <= 3; n++ {
+		b.until(fmt.Sprintf("it tried %d times", n), func() bool {
+			at = nil
+			data, _ := os.ReadFile(tries)
+			for _, one := range strings.Fields(string(data)) {
+				n, err := strconv.Atoi(one)
+				must(t, err)
+				at = append(at, n)
+			}
+			return len(at) == n
+		})
+		pauses = append(pauses, b.pause())
+		write(t, fmt.Sprintf("%s-%d", pack, n), "")
+	}
+	if want := []time.Duration{5 * time.Second, 10 * time.Second}; !slices.Equal(pauses, want) {
+		t.Errorf("AC3: the pauses do not grow as %v: %v, with tries at %v", want, pauses, at)
+	}
+	for i, pause := range pauses {
+		if waited := time.Duration(at[i+1]-at[i]) * time.Second; waited < pause {
+			t.Errorf("AC3: it tried again after %s, and not after its pause: %v, with tries at %v", waited, pauses, at)
 		}
-		return len(at) == 3
-	})
-	if at[2]-at[1] <= at[1]-at[0] {
-		t.Errorf("AC3: the pauses do not grow: %v", at)
 	}
 	lines := slices.DeleteFunc(strings.Split(b.said.String(), "\n"), func(l string) bool { return !strings.Contains(l, commit) })
 	if len(lines) != 1 || !strings.HasSuffix(lines[0], "this mends it: git -C "+b.Root+" fetch --no-tags --refmap= origin '+refs/heads/*:refs/satelle/remote/*'") {

@@ -90,7 +90,7 @@ func TestAScriptAndAReviewReadTheFacts(t *testing.T) {
 	}
 }
 
-func prompted(facts []fact) string { return prompt("", nil, engine.Item{}, nil, facts) }
+func prompted(facts []fact) string { return prompt("", nil, engine.Item{}, nil, "", facts) }
 
 func ordered(t *testing.T, flow string, bring func(m *member)) []string {
 	t.Helper()
@@ -128,18 +128,23 @@ func TestASessionOfAnAgentGoesToTheUrgentStoryAndThenToWhatHoldsTheMostBack(t *t
 	for _, c := range []struct {
 		name   string
 		brings [][]string
+		order  []string
 		first  []string
 	}{
-		{"what holds the most back", [][]string{{"sto_free"}, {"sto_root"}, {"sto_mid", "after:sto_root"}}, []string{"sto_root"}},
-		{"an urgent story", [][]string{{"sto_root"}, {"sto_mid", "after:sto_root"}, {"sto_hot", "now"}}, []string{"sto_hot", "sto_root", "sto_mid"}},
+		{"what holds the most back", [][]string{{"sto_free"}, {"sto_root"}, {"sto_mid", "after:sto_root"}}, nil, []string{"sto_root"}},
+		{"an urgent story", [][]string{{"sto_root"}, {"sto_mid", "after:sto_root"}, {"sto_hot", "now"}}, nil, []string{"sto_hot", "sto_root", "sto_mid"}},
+		{"a story in the order", [][]string{{"sto_root"}, {"sto_mid", "after:sto_root"}, {"sto_hot", "now"}, {"sto_free"}}, []string{"sto_free"}, []string{"sto_free", "sto_hot", "sto_root"}},
 	} {
 		for name, gate := range map[string]bool{"a step": false, "a gate": true} {
 			got := ordered(t, onlyWork(gate), func(m *member) {
 				for _, story := range c.brings {
 					m.brings(story[0], story[1:]...)
 				}
+				if c.order != nil {
+					must(t, m.Book.Order(c.order, writer))
+				}
 			})
-			if len(got) != 3 || !slices.Equal(got[:len(c.first)], c.first) {
+			if len(got) != len(c.brings) || !slices.Equal(got[:len(c.first)], c.first) {
 				t.Errorf("%s, %s: the sessions went to %v", c.name, name, got)
 			}
 		}
@@ -153,7 +158,7 @@ func TestAnUrgentStoryStartsWhileManyWaitButNotAboveTheHardLimit(t *testing.T) {
 		"workflows/seen.toml": strings.Split(seen, "[[workflows.rule]]")[0], "workflows/rules.toml": rushed, "scripts/look": "#!/bin/sh\n"})
 	w.stories(3)
 	w.parallel("[machine]\n", "[machine]\n[parallel]\nlimit = 3\nwaiting = 1\n")
-	for _, id := range []string{"sto_1", "sto_2", "sto_3", "sto_4", "sto_new", "sto_hot"} {
+	for _, id := range []string{"sto_1", "sto_2", "sto_3", "sto_4", "sto_new", "sto_hot", "sto_put"} {
 		c := engine.Created{Title: id, Repository: "child"}
 		if id == "sto_hot" {
 			c.Tags = []string{"now"}
@@ -175,6 +180,7 @@ func TestAnUrgentStoryStartsWhileManyWaitButNotAboveTheHardLimit(t *testing.T) {
 		}
 		must(t, w.Book.Note(engine.OpLeft, id, engine.Action{Reason: "no place"}, satelle))
 	}
+	must(t, w.Book.Order([]string{"sto_put"}, writer))
 	w.begin("sto_1", worker)
 	told := func(id string) string { return w.paced(c, engine.Action{Item: id}) }
 	if why := told("sto_new"); !strings.Contains(why, "starts a new one below") {
@@ -183,10 +189,16 @@ func TestAnUrgentStoryStartsWhileManyWaitButNotAboveTheHardLimit(t *testing.T) {
 	if why := told("sto_hot"); why != "" {
 		t.Errorf("AC10: the urgent one is told %q", why)
 	}
+	if why := told("sto_put"); why != "" {
+		t.Errorf("a new one in the order is told %q", why)
+	}
 	w.begin("sto_2", worker)
 	w.begin("sto_3", worker)
 	if why := told("sto_hot"); why != "the factory works on 3 of 3 items" {
 		t.Errorf("AC10: above the hard limit it is told %q", why)
+	}
+	if why := told("sto_put"); why != "the factory works on 3 of 3 items" {
+		t.Errorf("above the hard limit the one in the order is told %q", why)
 	}
 }
 

@@ -6,7 +6,10 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
+	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -23,9 +26,16 @@ import (
 
 func TestNoSecretAndNoTextOfACustomerIsShownOfAnError(t *testing.T) {
 	secrets := []string{"re_a-key-of-the-mail", "postgres://satelle:a-login-word@db.example/satelle", "cy@customer.example", "The lamp in the hall flickers", "Take the green one instead"}
-	all := strings.Join(secrets, " | ")
 	issuer, at := oidctest.New(t, "satelle", "provider-secret-1"), testutil.Hold(t)
-	configured(t, cloudtest.Empty(t))
+	hub := httptest.NewServer(http.NotFoundHandler())
+	hub.Close()
+	addresses := []string{strings.TrimPrefix(hub.URL, "http://"), strings.TrimPrefix(at.URL, "http://")}
+	all := strings.Join(append(secrets, addresses...), " | ")
+	_, away := http.Get(hub.URL)
+	d := cloudtest.Empty(t)
+	configured(t, d)
+	t.Setenv("FLY_MACHINE_ID", "")
+	t.Setenv("SATELLE_SERVER_HUB_URL", hub.URL)
 	for name, value := range map[string]string{"BASE_URL": at.URL, "OIDC_ISSUER": issuer.URL, "OIDC_CLIENT_ID": issuer.ClientID, "OIDC_CLIENT_SECRET": issuer.ClientSecret} {
 		t.Setenv("SATELLE_SERVER_"+name, value)
 	}
@@ -33,6 +43,7 @@ func TestNoSecretAndNoTextOfACustomerIsShownOfAnError(t *testing.T) {
 		"plain":    errors.New(all),
 		"wrapped":  fmt.Errorf("%s: %w", all, errors.New(all)),
 		"joined":   errors.Join(errors.New(all), errors.New(all)),
+		"address":  fmt.Errorf("%s: %w", all, away),
 		"database": fmt.Errorf("%s: %w", all, &pgconn.PgError{Code: "23505", Message: all, Detail: all}),
 	}
 	trial := func(ctx context.Context, s *service.Service) (service.Work, error) {
@@ -71,7 +82,7 @@ func TestNoSecretAndNoTextOfACustomerIsShownOfAnError(t *testing.T) {
 		return found != nil
 	}, logs.String)
 
-	for _, name := range []string{"plain", "wrapped", "joined", "database", "argument", "panic"} {
+	for _, name := range []string{"plain", "wrapped", "joined", "address", "database", "argument", "panic"} {
 		before := logs.String()
 		if resp, err := http.Get(at.URL + "/trial/" + name); err == nil {
 			resp.Body.Close()
@@ -96,6 +107,27 @@ func TestNoSecretAndNoTextOfACustomerIsShownOfAnError(t *testing.T) {
 	for _, secret := range append(secrets, "a-login-word") {
 		if strings.Contains(page.Body, secret) {
 			t.Errorf("the page holds %q:\n%s", secret, page.Body)
+		}
+	}
+
+	cloudtest.Exec(t, d.Owner, "INSERT INTO cloud.factories (account, name) SELECT id, 'north' FROM cloud.accounts")
+	kinds := []string{`{"route":"GET /trial/plain","shows":"*errors.errorString","count":1}`, `{"route":"GET /trial/wrapped","shows":"*errors.errorString","count":1}`, `{"route":"GET /trial/joined","shows":"*errors.errorString","count":1}`,
+		`{"route":"GET /trial/address","shows":"connection refused","count":1}`, `{"route":"GET /trial/database","shows":"SQLSTATE 23505","count":1}`, `{"route":"GET /trial/panic","shows":"the HTTP server reported a fault`}
+	testutil.Until(t, 100*time.Millisecond, "the call gives each kind of error", func() bool {
+		page = b.Open(at.URL + cloud.ServicesPath + "?factory=north")
+		return !slices.ContainsFunc(kinds, func(kind string) bool { return !strings.Contains(page.Body, kind) })
+	}, func() string { return page.Body })
+	if !strings.Contains(page.Body, `"hub":{"answers":false}`) || !strings.Contains(page.Body, `"name":"satelle-server"`) || strings.Contains(page.Body, `"machine"`) {
+		t.Errorf("of a hub that is away and a copy with no machine the call says\n%s", page.Body)
+	}
+	name, err := os.Hostname()
+	if err != nil {
+		t.Fatal(err)
+	}
+	inside := regexp.MustCompile(`requests listening on (\S+)`).FindStringSubmatch(logs.String())[1]
+	for _, held := range slices.Concat(secrets, addresses, []string{"a-login-word", name + " ", inside, "127.0.0.1", "listening on", "a story was read", "failed: "}) {
+		if strings.Contains(page.Body, held) {
+			t.Errorf("the call gives %q:\n%s", held, page.Body)
 		}
 	}
 }

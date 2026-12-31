@@ -91,6 +91,7 @@ func newChanged(t *testing.T) *penned {
 	w.write(w.path("workflows/pen.toml"), penFlow)
 	w.write(w.path("workflows/asked.toml"), askFlow)
 	w.write(w.path("workflows/steering.toml"), strings.Replace(steering, "KEY", "orchestrates = true", 1))
+	w.write(w.path("owns.toml"), "longest_exception = \"4h\"\n"+pressOwns)
 	w.commit(w.factory, "Pens")
 	w.ok("apply")
 	c := &penned{world: w}
@@ -319,6 +320,11 @@ mal = ["admin"]`)
 	do("process", "decline", declined, "we need it")
 	not("ended at denied", "process", "decline", declined, "we need it")
 
+	do("exception", "begin", "child", "--for", "1h", "the press is down")
+	not("satelle exception end WHAT comes first", "exception", "begin", "child", "--for", "1h", "again")
+	do("exception", "end", "new plates")
+	not("no exception is open", "exception", "end", "again")
+
 	do("explain", n(c.explained), "--story", penEnded, "it was the ink")
 	do("explain", n(c.explained), "--meant", "it was a slip")
 	do("seen", n(c.seen))
@@ -398,7 +404,7 @@ var (
 	times   = regexp.MustCompile(`\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:\d\d)?`)
 	uuids   = regexp.MustCompile(`\b[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\b`)
 	commits = regexp.MustCompile(`\b[0-9a-f]{12,64}\b`)
-	madeIDs = regexp.MustCompile(`\b(sto|tsk|que)_[0-9a-z]+\b`)
+	madeIDs = regexp.MustCompile(`\b(sto|tsk|que|exc)_[0-9a-z]+\b`)
 )
 
 func (c *penned) plainly() func(string) string {

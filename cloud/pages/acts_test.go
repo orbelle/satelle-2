@@ -174,9 +174,14 @@ func TestAC2ThePageShowsTheResultOrTheReasonOfTheRefusal(t *testing.T) {
 	}
 	w.shows(at, "answer yes", "ann asked this", "It waits , since", "Reason: it rains", "Take back")
 	w.shows(story, "ann asked: answer yes waits")
-	if !strings.Contains(w.page(at), again) || strings.Contains(w.page(story), "http-equiv") {
-		t.Error("AC2: only the page of an act that waits asks again by itself")
+	if strings.Contains(w.page(at), "http-equiv") || strings.Contains(w.page(story), "http-equiv") {
+		t.Error("a page with the button Take back loads itself again")
 	}
+	w.source.acts[0].Handed, w.source.acts[0].Back = true, true
+	if body := w.page(at); !strings.Contains(body, again) || strings.Contains(words(body), "Take back") {
+		t.Errorf("the page of an act that waits without the button Take back does not load itself again:\n%s", words(body))
+	}
+	w.source.acts[0].Handed, w.source.acts[0].Back = false, false
 
 	w.source.settles = func() { w.judges(a) }
 	w.shows(at, "It was carried out", "Ode to rain")

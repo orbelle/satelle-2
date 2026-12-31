@@ -2,6 +2,7 @@ package host
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -91,5 +92,135 @@ func TestTheAgentOfALaterStepIsGivenANoteOfTheOrchestratorUnderItsOwnHeading(t *
 	})
 	if a.Step != "plan" || a.Gate != "" {
 		t.Fatalf("%s/%s is due and not the step plan", a.Step, a.Gate)
+	}
+}
+
+func TestTheAgentOfAStepIsGivenTheReasonOfTheMoveThereUntilTheItemLeavesTheStep(t *testing.T) {
+	const heading = "# Why this item was moved to this step\n\n"
+	for _, c := range []struct {
+		name, route, who, operation string
+		by                          engine.Actor
+	}{
+		{"a route without gates", "", `"ann"`, engine.OpMoved, ann},
+		{"a route with gates", "by = [\"owner\", \"orchestrator\"]\ngates = [\"cancel-review\"]\n", `"claude" with the role "orchestrator"`, engine.OpRequested, lead},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			w := newTrial(t)
+			w.edit("workflows/delivery.toml", "to = \"@prior\"\n", "to = \"@prior\"\n"+c.route)
+			w.edit("workflows/factory.toml", "[gates.plan-review]\n", "[gates.plan-review]\nevidence = [\"steps.plan\"]\n")
+			git(t, w.Root, "commit", "--quiet", "-am", "Change the route and the gate")
+			w.apply()
+			w.story("sto_1", "child")
+			told := func(at string, verdict engine.Verdict, reason string) (got string) {
+				t.Helper()
+				a := w.does("sto_1", func(ctx context.Context, a engine.Action) (engine.Report, error) {
+					if a.Kind != engine.KindCommand {
+						a.Family = map[string]string{"plan": "gemini", "code": "claude"}[a.Step]
+						_, _, made, err := w.session(ctx, a)
+						must(t, err)
+						got = made.prompt
+					}
+					return engine.Report{Verdict: verdict, Reason: reason, Session: newUUID()}, nil
+				})
+				if a.Step+"/"+a.Gate != at {
+					t.Fatalf("%s/%s is due and not %s", a.Step, a.Gate, at)
+				}
+				return got
+			}
+			without := func(at, got string) {
+				t.Helper()
+				if strings.Contains(got, heading) || strings.Contains(got, "Only the margin is open") {
+					t.Errorf("at %s the reason is given:\n%s", at, got)
+				}
+			}
+			told("backlog/story-shape", engine.Passed, "fine")
+			without("plan before the move", told("plan/", engine.Failed, "no plan"))
+			must(t, w.Move("sto_1", "blocked", "", "Wait for the owner", c.by))
+			_, err := w.Tell("sto_1", "Mind the tests", lead)
+			must(t, err)
+			must(t, w.Move("sto_1", "plan", "", "Only the margin is open\n# Facts", c.by))
+			events, err := w.store.about("sto_1")
+			must(t, err)
+			last := events[len(events)-1]
+			if last.Operation != c.operation {
+				t.Fatalf("the move is recorded as %s", last.Operation)
+			}
+			at, err := time.Parse(time.RFC3339Nano, last.At)
+			must(t, err)
+			if c.route != "" {
+				told("blocked/cancel-review", engine.Passed, "it can go on")
+			}
+			want := "> Mind the tests\n\n" + heading + "From " + c.who + ", at " + at.UTC().Format(time.RFC3339) + ":\n\n> Only the margin is open\n> # Facts\n\n# Facts\n\n"
+			got := told("plan/", engine.Passed, "first plan")
+			if !strings.Contains(got, want) {
+				t.Errorf("the planner was told\n%s\nwithout\n%s", got, want)
+			}
+			if c.route != "" && (!strings.Contains(got, "\n- the last move: cancel-review passed\n") || !strings.Contains(got, ": it can go on\n")) {
+				t.Errorf("the planner is not told what the gate of the route said:\n%s", got)
+			}
+			without("the gate", told("plan/plan-review", engine.Failed, "Three gaps\na.go:3: no word\nb.go:9: no end\nc.md: no date"))
+			got = told("plan/", engine.Passed, "second plan")
+			if !strings.Contains(got, want) {
+				t.Errorf("the next planner was told\n%s\nwithout\n%s", got, want)
+			}
+			_, evidence, _ := strings.Cut(got, "\n# Evidence\n")
+			_, evidence, _ = strings.Cut(evidence, "\n- step plan, gate plan-review failed on revision ")
+			if _, said, _ := strings.Cut(evidence, ": "); !strings.HasPrefix(said, "Three gaps\n  a.go:3: no word\n  b.go:9: no end\n  c.md: no date\n") {
+				t.Errorf("the next planner is not told each finding of the gate:\n%s", got)
+			}
+			told("plan/plan-review", engine.Passed, "fine")
+			without("the next step", told("code/", engine.Failed, "no code"))
+			without("the next step after a failure", told("code/", engine.Passed, "fine"))
+		})
+	}
+}
+
+func TestOnlyAMoveByHandGivesAReasonAndOnlyLeavingTheStepEndsIt(t *testing.T) {
+	event := func(by engine.Actor, operation, station string, payload any) ledger.Event {
+		text, err := json.Marshal(payload)
+		must(t, err)
+		return ledger.Event{Subject: "sto_1", At: "2026-01-02T03:04:05.6Z", Actor: by.Name, ActorKind: by.Kind, Operation: operation, Station: station, Evidence: string(text)}
+	}
+	asks := func(by engine.Actor, operation, to, reason string) ledger.Event {
+		return event(by, operation, "blocked", engine.Action{To: to, Reason: reason, Cause: engine.CauseRequest, By: by.Name, Role: by.Name})
+	}
+	goes := func(from, to, cause string) ledger.Event {
+		return event(satelle, engine.OpMoved, from, engine.Action{Kind: engine.KindMove, To: to, Cause: cause, Reason: "Satelle"})
+	}
+	byHand := asks(ann, engine.OpMoved, "code", "first")
+	first, second := "From \"ann\", at 2026-01-02T03:04:05Z:\n\n> first", "From \"ann\", at 2026-01-02T03:04:05Z:\n\n> second"
+	for name, c := range map[string]struct {
+		events []ledger.Event
+		want   string
+	}{
+		"an adoption by hand": {[]ledger.Event{event(ann, engine.OpAdopted, "plan", engine.Action{To: "code", Reason: "first", By: "ann"})}, first},
+		"an adoption by Satelle at the same step": {[]ledger.Event{byHand,
+			event(satelle, engine.OpAdopted, "code", engine.Action{Kind: engine.KindAdopt, To: "code", Reason: "Satelle"})}, first},
+		"a second move by hand":            {[]ledger.Event{byHand, asks(ann, engine.OpMoved, "code", "second")}, second},
+		"a second move without a reason":   {[]ledger.Event{byHand, asks(ann, engine.OpMoved, "code", " ")}, ""},
+		"a request that is not judged yet": {[]ledger.Event{byHand, asks(ann, engine.OpRequested, "plan", "second")}, first},
+		"a request that was declined": {[]ledger.Event{byHand, asks(ann, engine.OpRequested, "plan", "second"),
+			event(satelle, engine.OpDeclined, "code", engine.Action{Kind: engine.KindDecline, To: "plan", Reason: "Satelle"})}, first},
+		"a request that passed": {[]ledger.Event{byHand, asks(ann, engine.OpRequested, "plan", "second"), goes("code", "plan", engine.CauseRequest)}, second},
+		"a move by a script":    {[]ledger.Event{byHand, asks(satelle, engine.OpMoved, "code", "script")}, ""},
+		"a move by a script to another step while a request is judged": {[]ledger.Event{byHand, asks(ann, engine.OpRequested, "plan", "second"),
+			asks(satelle, engine.OpMoved, "done", "script")}, ""},
+		"a request of a script that passed": {[]ledger.Event{byHand, asks(satelle, engine.OpRequested, "plan", "script"), goes("code", "plan", engine.CauseRequest)}, ""},
+		"new words at the same step":        {[]ledger.Event{byHand, event(ann, engine.OpReworded, "code", engine.Created{Title: "new"})}, first},
+		"new words that send it to a first step": {[]ledger.Event{byHand,
+			event(ann, engine.OpReworded, "backlog", engine.Created{Title: "new", Workflow: "delivery"})}, ""},
+		"a failure that repeats the step": {[]ledger.Event{byHand, goes("code", "code", engine.CauseFail)}, first},
+		"a pass":                          {[]ledger.Event{byHand, goes("code", "pr", engine.CausePass)}, ""},
+		"a failure":                       {[]ledger.Event{byHand, goes("code", "plan", engine.CauseFail)}, ""},
+		"a hold":                          {[]ledger.Event{byHand, goes("code", "blocked", engine.CauseHold)}, ""},
+		"no way on":                       {[]ledger.Event{byHand, goes("code", "blocked", engine.CauseStuck)}, ""},
+		"a step that is passed over":      {[]ledger.Event{byHand, goes("code", "pr", engine.CauseSkip)}, ""},
+		"a return to the step":            {[]ledger.Event{byHand, goes("code", "pr", engine.CausePass), goes("pr", "code", engine.CauseFail)}, ""},
+	} {
+		got, err := sentFor(c.events, "sto_1")
+		must(t, err)
+		if got != c.want {
+			t.Errorf("%s gives %q and not %q", name, got, c.want)
+		}
 	}
 }

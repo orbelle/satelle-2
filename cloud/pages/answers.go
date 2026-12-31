@@ -375,8 +375,15 @@ func (h *Pages) of(ctx context.Context, f Factory, do func(f Factory, k *kept) (
 
 func (h *Pages) on(ctx context.Context, f Factory, k *kept, do func(f Factory, k *kept) (Answer, error)) (Answer, error) {
 	defer k.closes()
-	if err := h.refresh(ctx, k); err != nil {
-		return Answer{}, k.mended(err)
+	if k.lively {
+		if _, err := h.lives(ctx, k, false); err != nil {
+			return Answer{}, err
+		}
+	}
+	if k.live == nil {
+		if err := h.refresh(ctx, k); err != nil {
+			return Answer{}, k.mended(err)
+		}
 	}
 	a, err := do(f, k)
 	err = k.mended(cmp.Or(err, k.faults()))
@@ -406,8 +413,10 @@ func (h *Pages) listing(ctx context.Context, factory string, do func(f Factory, 
 	k := h.begin(ctx, f)
 	k.lively = true
 	return h.on(ctx, f, k, func(f Factory, k *kept) (Answer, error) {
-		if err := h.meets(ctx, k); err != nil {
-			return Answer{}, err
+		if k.live == nil {
+			if err := h.meets(ctx, k); err != nil {
+				return Answer{}, err
+			}
 		}
 		a, err := do(f, k)
 		return a, cmp.Or(err, k.reader.err)

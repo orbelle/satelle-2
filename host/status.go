@@ -55,6 +55,7 @@ type Status struct {
 	Machine      *cloud.Load     `json:",omitempty"`
 	Stories      *Stories        `json:",omitempty"`
 	Type         string          `json:",omitempty"`
+	Tags         []string        `json:",omitempty"`
 	CanRun       *CanRun         `json:",omitempty"`
 	Offers       []string        `json:",omitempty"`
 	Intake       *engine.Intake  `json:",omitempty"`
@@ -63,6 +64,7 @@ type Status struct {
 	Views        []engine.View   `json:",omitempty"`
 	Joined       *Joined         `json:",omitempty"`
 	Shared       *Shared         `json:",omitempty"`
+	RunMemory    *RunMemory      `json:",omitempty"`
 	Service      *Service        `json:",omitempty"`
 	Unread       string          `json:",omitempty"`
 	Replaced     string          `json:",omitempty"`
@@ -79,6 +81,8 @@ type Status struct {
 
 	Asks []engine.Asked `json:",omitempty"`
 
+	Exceptions []engine.Exception `json:",omitempty"`
+
 	KeptFrom []Line `json:",omitempty"`
 
 	Attached []Attachments `json:",omitempty"`
@@ -86,6 +90,8 @@ type Status struct {
 	Schedules []engine.Scheduled `json:",omitempty"`
 
 	Session *Orchestrates `json:",omitempty"`
+
+	Pool *PoolStatus `json:",omitempty"`
 }
 
 func Serves(root string) string {
@@ -179,6 +185,9 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 	if f.takesNothing(running, cloud.Host{This: true}) {
 		s.Items = 0
 	}
+	if c.Pool != nil {
+		s.Pool = f.poolNow()
+	}
 	if after := c.Session.GoneAfter; after != nil {
 		heard, err := f.lastSession(f.role.known())
 		if err != nil {
@@ -194,6 +203,9 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 	}
 	if serving {
 		s.Lacks, s.Shared = cloud.WithoutParts(f.lacking(), f.keptCheck()), f.shared()
+	}
+	if memory := f.runMemory(c); memory != (RunMemory{}) {
+		s.RunMemory = &memory
 	}
 	var machines []cloud.Host
 	if joined != nil {
@@ -241,7 +253,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		now.Turns(of, turns, asides, kept...)
 		if joined != nil {
 			at := of.Joined()
-			joined.Shorts, joined.CanRun, joined.Stories, joined.Types, joined.Offers = at.Shorts, at.CanRun, at.Stories, at.Types, at.Offers
+			joined.Shorts, joined.CanRun, joined.Stories, joined.Types, joined.Tags, joined.Offers = at.Shorts, at.CanRun, at.Stories, at.Types, at.Tags, at.Offers
 			return
 		}
 		if can, shown := of.ShowsRoles(cloud.Host{This: true}); shown {
@@ -250,11 +262,17 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		alone := of.StoriesAt(cloud.Host{This: true, Machine: f.fullName(), Serves: serving && lacks == nil})
 		s.Stories = &alone
 		s.Type, _ = running.Type(f.fullName(), f.begun.Type)
+		s.Tags = running.Tags(f.fullName(), f.begun.Tags)
 		if serving {
 			s.Offers = words.words()
 		}
 	})
 	s.takes(now)
+	exceptions, err := f.exceptions()
+	if err != nil {
+		return Status{}, err
+	}
+	s.Exceptions = query.NotEnded(exceptions)
 	if lacks != nil {
 		s.Unpassed = nil
 	}
@@ -324,7 +342,7 @@ func (f *Factory) turnOf(ctx context.Context, a engine.Action, s *query.Status, 
 		this := cloud.Host{This: true}
 		t.Why, t.Full = f.obstacle(ctx, a)
 		if a.Kind == engine.KindCheck {
-			t.Looks = cmp.Or(f.rests(at.running, this, a), f.lacksRole(a, this, true), f.checkHolds(), f.secretHolds(at.config, a), f.leavesTo(a, this))
+			t.Looks = cmp.Or(f.rests(at.running, this, a), f.lacksRole(a, this, true), f.checkHolds(), f.secretOrToolHolds(ctx, at.config, a), f.leavesTo(a, this))
 		}
 		if t.Why == "" && at.serving && a.Works() && a.Gate == "" {
 			if t.Why, err = f.lapsed(a.Item); err != nil {
@@ -343,7 +361,7 @@ func (f *Factory) turnOf(ctx context.Context, a engine.Action, s *query.Status, 
 
 func (f *Factory) crew(serving bool, see func(query.Crew)) {
 	hosts := f.role.known()
-	c := query.Crew{Hosts: hosts, Many: f.role.many(), Serving: serving, Own: query.Own{Machine: f.fullName(), Worker: f.me(), Host: hostname(), Type: f.begun.Type, Stories: f.begun.MaxStories, CanRun: f.begun.CanRun}}
+	c := query.Crew{Hosts: hosts, Many: f.role.many(), Serving: serving, Own: query.Own{Machine: f.fullName(), Worker: f.me(), Host: hostname(), Type: f.begun.Type, Tags: f.begun.Tags, Stories: f.begun.MaxStories, CanRun: f.begun.CanRun}, Stopped: f.hiring.stops()}
 	f.Book.View(func(applied engine.Applied, state engine.State) {
 		c.Applied, c.State = applied, state
 		see(c)
@@ -417,10 +435,10 @@ func (f *Factory) obstacle(ctx context.Context, a engine.Action) (why string, fu
 	if why := f.paced(c, a); why != "" {
 		return why, true
 	}
-	if why := cmp.Or(f.lacksRole(a, cloud.Host{This: true}, true), f.secretHolds(c, a), f.leavesTo(a, cloud.Host{This: true})); why != "" {
+	if why := cmp.Or(f.lacksRole(a, cloud.Host{This: true}, true), f.secretOrToolHolds(ctx, c, a), f.leavesTo(a, cloud.Host{This: true})); why != "" {
 		return why, false
 	}
-	name, why := f.doneAlone(ctx, a)
+	name, why, _ := f.doneAlone(ctx, a)
 	if why != "" {
 		return why, false
 	}
@@ -428,7 +446,7 @@ func (f *Factory) obstacle(ctx context.Context, a engine.Action) (why string, fu
 	return f.room(ctx, a)
 }
 
-func (f *Factory) secretHolds(c Config, a engine.Action) string {
+func (f *Factory) secretOrToolHolds(ctx context.Context, c Config, a engine.Action) string {
 	if !f.Serving() {
 		return ""
 	}
@@ -436,7 +454,7 @@ func (f *Factory) secretHolds(c Config, a engine.Action) string {
 	for _, l := range f.lacking() {
 		o.Lacks[l.What] = l.Why
 	}
-	why, _ := f.withoutSecret(c, a, o)
+	why, _ := f.withoutSecretOrTool(ctx, c, a, o)
 	return why
 }
 

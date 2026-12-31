@@ -247,6 +247,7 @@ func TestCheckRefusesASecretThatIsNotNamedOrCannotBeUsed(t *testing.T) {
 		"script":     {"satelle.toml", `command = "vault"`, `command = "missing"`, `satelle.toml: secrets.BUILDER names script "missing", and scripts/ does not hold it`},
 		"no command": {"satelle.toml", `command = "vault"`, ``, `satelle.toml: secrets.BUILDER has no command that reads it`},
 		"agent step": {"workflows/delivery.toml", `skill = "coder"`, "skill = \"coder\"\nsecrets = [\"BUILDER\"]", `workflow delivery, step code: it lists secrets, and only a command gets them`},
+		"pool":       {"satelle.toml", "[secrets.BUILDER]", "[pool]\ncommand = \"vault\"\nsecret = \"NOBODY\"\nidle = \"15m\"\n[secrets.BUILDER]", `satelle.toml: pool.secret names secret "NOBODY", and satelle.toml does not hold it` + "\nsatelle.toml: pool needs can_run.roles, which says what the machines of each role do"},
 		"review":     {"workflows/factory.toml", `review = "plan-review"`, "review = \"plan-review\"\nsecrets = [\"BUILDER\"]", `gate plan-review: it lists secrets, and only a command gets them`},
 		"sign-in":    {"agents.toml", `[agents.coder]`, "[agents.coder]\nsign_in = [\"BUILDER\"]", `agents.toml: agents.coder.sign_in names BUILDER, which is a secret of satelle.toml, and no agent gets one`},
 	} {
@@ -375,7 +376,7 @@ func TestAnAgentOfAStartedMachineGetsOnlyItsOwnSignIn(t *testing.T) {
 		must(t, err)
 		c, err := w.Config(t.Context())
 		must(t, err)
-		if r, err := w.question(t.Context(), "coder", agent, c); err != nil || r.Verdict != engine.Passed {
+		if r, err := w.question(t.Context(), "coder", agent, c, false); err != nil || r.Verdict != engine.Passed {
 			t.Fatalf("%+v %v", r, err)
 		}
 		env := read(t, filepath.Dir(seen), "seen")

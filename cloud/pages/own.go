@@ -41,6 +41,8 @@ type request struct {
 
 func (r request) Brought() []field { return r.code.fields() }
 
+func (r request) StepWord() chip { return stepWord(r.Step) }
+
 type OwnAnswer struct {
 	Story string    `json:"story"`
 	Title string    `json:"title,omitempty"`
@@ -151,14 +153,30 @@ func (h *Pages) own(template, right string, fill func(o *owned, r *http.Request,
 			h.fault(w, r, err)
 			return
 		}
-		answer(w, r, body, tagOf(body))
+		answer(w, r, body, untimed(body, ""))
 	}
 }
 
 func (h *Pages) ownList(o *owned, r *http.Request, k *kept, name string) (_ string, err error) {
-	o.Requests = k.requests(name)
+	o.Requests, o.now = k.requests(name), time.Now()
 	o.Hosts, err = h.source.Hosts(r.Context(), k.id)
 	return "Your requests", err
+}
+
+func (o *owned) Own() table {
+	t := o.table("Your requests", "You have raised no request here. An AI client that you connect can raise one for you.")
+	for _, of := range o.Requests {
+		r := o.row(cell{ID: of.ID}, of.ID, cloud.StoryAt(of.ID), of.Title)
+		r.Key, r.Stands, r.Updated = "s-"+of.ID, []cell{plain(ofStep.chip(of.Step))}, o.age(of.Moved)
+		if of.Ended {
+			r.Stands = append(r.Stands, cell{Text: "ended"})
+		}
+		if r.Under = []cell{o.since("asked ", of.Asked, " ago")}; of.Became != "" {
+			r.under("About the process: " + of.Became)
+		}
+		t.Rows = append(t.Rows, r)
+	}
+	return t
 }
 
 func (h *Pages) ownStory(o *owned, r *http.Request, k *kept, name string) (string, error) {
@@ -210,7 +228,7 @@ func (h *Pages) ownAct(o *owned, r *http.Request, k *kept, name string) (string,
 	}
 	o.Content = asked{id}
 	o.Act = o.Asked().plain(k, name)
-	if o.Act.State == stateWaits {
+	if o.Act.State == stateWaits && o.Act.Takes == nil {
 		o.Layout.Again = again
 	}
 	return "An act", nil

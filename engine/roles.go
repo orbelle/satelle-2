@@ -144,7 +144,7 @@ func (a Applied) mayRecord(by Actor, it *Item, n entry) error {
 	}
 	to := ""
 	switch v := n.payload.(type) {
-	case declining:
+	case declining, lifting:
 		return nil
 	case Created:
 		to = v.Workflow

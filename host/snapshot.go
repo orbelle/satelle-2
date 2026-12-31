@@ -42,6 +42,18 @@ type noWrites struct{ *Store }
 
 func (noWrites) Append([]ledger.Event) error { return errOnlyReads }
 
+type untilEnded struct {
+	*Store
+	ends context.Context
+}
+
+func (u untilEnded) Append(events []ledger.Event) error {
+	if err := Ended(u.ends); err != nil {
+		return err
+	}
+	return u.Store.Append(events)
+}
+
 type stateHead struct {
 	form     string
 	sequence uint64
@@ -55,7 +67,7 @@ type stateShelf struct {
 }
 
 type snapshot struct {
-	form  string
+	by    *Opener
 	found stateHead
 	shelf *stateShelf
 }
@@ -70,42 +82,51 @@ func Read(root string, by *Opener) (*Factory, error) {
 }
 
 func Record(root string, by *Opener) (*Factory, error) {
-	return fromKept(root, by, func(s *Store) engine.Store { return s })
+	return fromKept(root, by, func(s *Store) engine.Store { return untilEnded{s, by.Ends} })
 }
 
 func fromKept(root string, by *Opener, through func(*Store) engine.Store) (*Factory, error) {
 	return open(root, func(f *Factory, host string) error {
-		f.reads = &snapshot{form: by.Form}
-		s, why := openShelf(f.runtime(stateFile))
-		last, err := f.store.last()
-		if err != nil {
-			if s != nil {
-				s.close()
+		f.reads = &snapshot{by: by}
+		var last uint64
+		uses := func() (why, err error) {
+			if last, err = f.store.last(); err != nil {
+				return nil, err
 			}
-			return err
-		}
-		if why == nil {
+			s, why := openShelf(f.runtime(stateFile))
+			if why != nil {
+				return why, nil
+			}
 			f.reads.found = s.stateHead
 			if why = f.store.fits(s.stateHead, by.Form, last); why == nil {
 				why = f.asidesFrom(s)
 			}
-			if why == nil {
-				f.reads.shelf = s
-				f.Book, err = f.restored(through(f.store), s, by, last, host, time.Now)
+			if why != nil {
+				s.close()
+				return why, nil
+			}
+			f.reads.shelf = s
+			f.Book, err = f.restored(through(f.store), s, by, last, host, time.Now)
+			return nil, err
+		}
+		return f.usesOrMakes(by.Ends, uses, func(why error) (err error) {
+			f.madeAgain(by, last, why)
+			if f.Book, err = engine.Open(through(f.store), host, time.Now); err != nil || f.keepState() != nil {
 				return err
 			}
-			s.close()
-		}
-		f.madeAgain(by, last, why)
-		f.Book, err = engine.Open(through(f.store), host, time.Now)
-		return err
+			_, err = uses()
+			return err
+		})
 	})
 }
 
 func (f *Factory) restored(store engine.Store, s *stateShelf, by *Opener, to uint64, host string, now func() time.Time) (*engine.Book, error) {
 	b, err := engine.Restore(store, s, host, now)
 	if err == nil {
-		b.Loses(func(why error) { f.madeAgain(by, to, why) })
+		b.Loses(func(why error) (done func(), err error) {
+			f.madeAgain(by, to, why)
+			return f.takesTurn(by.Ends)
+		})
 	}
 	return b, err
 }
@@ -227,7 +248,7 @@ func (f *Factory) asidesFrom(s *stateShelf) error {
 
 func (f *Factory) keepState() error {
 	r := f.reads
-	if r == nil || r.shelf != nil && !f.Book.Anew() && f.Book.Later() < stateAfter {
+	if r == nil || Ended(r.by.Ends) != nil || r.shelf != nil && !f.Book.Anew() && f.Book.Later() < stateAfter {
 		return nil
 	}
 	if err := f.Book.Follow(); err != nil {
@@ -327,7 +348,7 @@ func (r *snapshot) write(path string, anew bool, kept *engine.Kept, aside []byte
 		}
 	}
 	put("DELETE FROM head")
-	put("INSERT INTO head VALUES (?, ?, ?, ?, ?)", r.form, int64(kept.Sequence), kept.Hash, kept.Rest, aside)
+	put("INSERT INTO head VALUES (?, ?, ?, ?, ?)", r.by.Form, int64(kept.Sequence), kept.Hash, kept.Rest, aside)
 	for _, it := range kept.Items {
 		put("INSERT OR REPLACE INTO items VALUES (?, ?, ?, ?)", it.Place, it.ID, it.Small, it.Row)
 		put("INSERT OR REPLACE INTO bodies VALUES (?, ?)", it.ID, it.Whole)

@@ -34,7 +34,7 @@ func (k *kept) lives(ctx context.Context) *kept {
 	return k.rows
 }
 
-func (k *kept) opensLive(ctx context.Context) (l *kept, err error) {
+func (k *kept) opensLive(ctx context.Context) (*kept, error) {
 	if !k.origin.Filled {
 		return nil, nil
 	}
@@ -42,26 +42,89 @@ func (k *kept) opensLive(ctx context.Context) (l *kept, err error) {
 	if err != nil {
 		return nil, err
 	}
-	defer func() {
-		if err != nil {
-			l = nil
-		}
-	}()
-	l = newKept(k.id, k.name)
-	l.live, l.source, l.reader, l.hosts, l.gone, l.waits, l.led, l.head = o, k.source, k.reader, k.hosts, k.gone, k.waits, k.led, o.Sequence
-	l.stock, l.said = &stock{sides: map[string]*side{}}, map[uint64]ledger.Event{}
+	l := newKept(k.id, k.name)
+	l.source, l.reader = k.source, k.reader
+	if err := l.reads(ctx, o); err != nil {
+		return nil, err
+	}
+	l.met(k.hosts)
+	if err := l.decides(); err != nil {
+		return nil, err
+	}
+	acts, _, err := k.hears(ctx, l.asks...)
+	if err != nil {
+		return nil, err
+	}
+	l.heed(acts)
+	return l, l.broke
+}
+
+func (h *Pages) lives(ctx context.Context, k *kept, dated bool, named ...string) (ready bool, err error) {
+	o, err := h.source.Live(ctx, k.id, dated)
+	if err != nil || o == nil {
+		return false, err
+	}
+	k.rows, k.looked = k, true
+	if err := k.reads(ctx, o); err != nil {
+		return true, err
+	}
+	hosts, err := h.source.HostsIn(o)
+	if err != nil {
+		return true, err
+	}
+	k.met(hosts)
+	if err := k.decides(); err != nil {
+		return true, err
+	}
+	about := slices.Clone(k.asks)
+	for _, id := range named {
+		about = append(about, withBack(id)...)
+	}
+	if k.sent, err = h.source.Sent(o, about...); err != nil {
+		return true, err
+	}
+	k.told = about
+	k.heed(only(k.sent, k.asks, about))
+	return true, k.broke
+}
+
+func only(acts []cloud.Act, items, ids []string) []cloud.Act {
+	return slices.DeleteFunc(slices.Clone(acts), func(a cloud.Act) bool { return !slices.Contains(items, a.About) && !slices.Contains(ids, a.ID) })
+}
+
+func (k *kept) reads(ctx context.Context, o *store.Live) (err error) {
+	k.live, k.head, k.last, k.stock, k.said = o, o.Sequence, o.Heard, &stock{sides: map[string]*side{}}, map[uint64]ledger.Event{}
 	for _, it := range o.Broken {
-		l.broken = append(l.broken, it.ID)
+		k.broken = append(k.broken, it.ID)
 	}
-	if l.book, err = engine.OpenLive(l, o.LiveHead, o, time.Now); err != nil {
-		return l, err
-	}
-	l.sees()
-	l.peopled(k.source.Access(ctx, k.id))
 	var about []uint64
-	for _, id := range l.state.Order {
-		it := l.state.Items[id]
-		about = append(about, l.questions(it)...)
+	k.book, err = engine.OpenLive(k, o.LiveHead, o, time.Now, func(applied engine.Applied, state engine.State) []uint64 {
+		k.applied, k.state = applied, state
+		about, k.passing = k.exchanges(), map[uint64]*engine.OpenCall{}
+		return about
+	})
+	if err != nil {
+		return err
+	}
+	k.sees()
+	k.troubling()
+	k.peopled(k.source.Access(ctx, k.id))
+	return k.asksFor(about)
+}
+
+func (k *kept) hearsOf(acts []cloud.Act) error {
+	var about []string
+	for _, a := range acts {
+		if it := k.state.Items[a.About]; (it == nil || it.Ended) && !slices.Contains(about, a.About) {
+			about = append(about, a.About)
+		}
+	}
+	return k.live.Hears(settling(acts), about)
+}
+
+func (k *kept) exchanges() (about []uint64) {
+	for _, it := range k.state.Items {
+		about = append(about, k.questions(it)...)
 		if n := len(it.Given); n != 0 && !it.Ended {
 			about = append(about, it.Given[n-1].Event)
 			if call := it.Given[n-1].Asked(); call != nil {
@@ -69,17 +132,7 @@ func (k *kept) opensLive(ctx context.Context) (l *kept, err error) {
 			}
 		}
 	}
-	if err := l.reads(about); err != nil {
-		return l, err
-	}
-	if err := l.decides(); err != nil {
-		return l, err
-	}
-	acts, _, err := k.hears(ctx, l.asks...)
-	if err == nil {
-		l.heed(acts)
-	}
-	return l, err
+	return about
 }
 
 func (k *kept) hears(ctx context.Context, about ...string) (acts []cloud.Act, changed bool, err error) {
@@ -95,7 +148,7 @@ func (k *kept) hears(ctx context.Context, about ...string) (acts []cloud.Act, ch
 	return acts, k.heed(acts), nil
 }
 
-func (k *kept) reads(events []uint64) error {
+func (k *kept) asksFor(events []uint64) error {
 	events = slices.DeleteFunc(events, func(at uint64) bool { _, there := k.said[at]; return at == 0 || there })
 	if len(events) == 0 {
 		return nil
@@ -108,7 +161,7 @@ func (k *kept) reads(events []uint64) error {
 }
 
 func (k *kept) hasSaid(at uint64) (ledger.Event, bool) {
-	k.fails(k.reads([]uint64{at}))
+	k.fails(k.asksFor([]uint64{at}))
 	e, there := k.said[at]
 	return e, there
 }
@@ -134,7 +187,7 @@ func (k *kept) exchanged(about string, question uint64) *exchange {
 
 func (p page) lives() page {
 	l, ok := p.Content.(*list)
-	if !ok || l.live == nil {
+	if !ok || l.live == nil || l.live == p.kept {
 		return p
 	}
 	k := l.live
@@ -147,14 +200,14 @@ func (p page) lives() page {
 
 func (p page) waitsForLive() bool {
 	l, ok := p.Content.(*list)
-	return ok && (l.live == nil || l.live.live.Lags() != "")
+	return ok && (l.live == nil || l.live.live.Lags("") != "")
 }
 
 func (l *list) lags() string {
 	if l.live == nil {
 		return ""
 	}
-	return l.live.live.Lags()
+	return l.live.live.Lags("This list")
 }
 
 func (l *list) entries(p page, views []folder) (open []store.LiveEntry, failed map[string]bool) {
@@ -209,9 +262,11 @@ func (l *list) shown(k *kept, views []folder, hits []store.LiveHit) (all []hit) 
 	k.items(ended...)
 	for _, h := range hits {
 		if h.View >= 0 {
-			all = append(all, hit{views[h.View].entries[h.At], h.View})
+			e := views[h.View].entries[h.At]
+			e.last = h.Last
+			all = append(all, hit{e, h.View})
 		} else if it := k.state.Items[h.ID]; it != nil {
-			all = append(all, hit{placed{it: it}, len(views)})
+			all = append(all, hit{placed{it: it, last: h.Last}, len(views)})
 		}
 	}
 	return all

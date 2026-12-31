@@ -32,6 +32,7 @@ type Seen struct {
 	Cleared   []uint64
 	Reached   store.Reached
 	Numbers   []store.Numbers
+	Stamps    []store.Stamp
 }
 
 type watched struct{ account, factory string }
@@ -52,6 +53,27 @@ func (h *Pages) seen(ctx context.Context, factory string) (Seen, error) {
 	seen, err := h.look(ctx, factory, h.source.Look(ctx, factory, h.form()))
 	seen.Cleared = h.source.Access(ctx, factory).Cleared
 	return seen, err
+}
+
+func (h *Pages) isWatched(ctx context.Context, factory string) bool {
+	h.watches.mu.Lock()
+	defer h.watches.mu.Unlock()
+	return h.watches.of[watched{h.source.Account(ctx), factory}] != nil
+}
+
+func (h *Pages) watchesFrom(ctx context.Context, factory string, seen Seen) {
+	key, w := watched{h.source.Account(ctx), factory}, &watch{first: make(chan struct{}), seen: seen, used: time.Now()}
+	close(w.first)
+	h.watches.mu.Lock()
+	defer h.watches.mu.Unlock()
+	if h.watches.of[key] == nil {
+		h.watches.of[key] = w
+		look := h.source.Look(ctx, factory, h.form())
+		go func() {
+			time.Sleep(pause)
+			h.watches.keep(key, w, look)
+		}()
+	}
 }
 
 func (h *Pages) look(ctx context.Context, factory string, look func(context.Context) (Seen, error)) (Seen, error) {
@@ -104,7 +126,7 @@ func mark(seen Seen, all, less, late bool, now time.Time) string {
 	said := []any{seen.Head}
 	for _, h := range seen.Hosts {
 		word, check := checked(h)
-		said = append(said, word, h.ID, h.Machine, h.Signed, h.ForWork, h.Principal, h.Does, h.Chose, h.Prime, h.HandedBack, h.Gone, h.Serves, h.Cannot(), h.Given(), h.CanRun(), h.Runs(), h.Places(), h.Lacks(), h.Agents)
+		said = append(said, word, h.ID, h.Machine, h.Signed, h.ForWork, h.Principal, h.Does, h.Chose, h.Prime, h.HandedBack, h.Gone, h.Serves, h.Cannot(), h.Given(), h.CanRun(), h.Tags(), h.Runs(), h.Places(), h.Lacks(), h.Agents)
 		for _, a := range h.Agents {
 			said = append(said, a.Until.After(now))
 		}

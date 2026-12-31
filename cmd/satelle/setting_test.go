@@ -91,6 +91,43 @@ func TestAnOperatorSetsShowsAndTakesBackASettingWithOneCommand(t *testing.T) {
 	w.orchestrates(machine)
 }
 
+func TestAnOperatorWhoSaysDedicatedIsToldThatItIsCalledServer(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	machine, err := os.Hostname()
+	w.must(err)
+	const renamed = "dedicated is now called server"
+	sets := func(value string, told bool, more ...string) {
+		t.Helper()
+		if said := w.ok(append([]string{"setting", "machine_type=" + value}, more...)...); strings.Contains(said, renamed) != told {
+			t.Errorf("machine_type=%s %q is answered:\n%s", value, more, said)
+		}
+	}
+	names := func(when string, want ...string) {
+		t.Helper()
+		text := w.ok("status")
+		if !strings.Contains(text, "\nmachine_type server\n") {
+			t.Errorf("%s status does not show the type server:\n%s", when, text)
+		}
+		var got []string
+		for _, line := range strings.Split(text, "\n") {
+			if strings.Contains(line, renamed) {
+				got = append(got, strings.Join(strings.Fields(line), " "))
+			}
+		}
+		if !slices.EqualFunc(got, want, strings.HasPrefix) {
+			t.Errorf("%s status names %q, and not %q", when, got, want)
+		}
+	}
+	sets("dedicated", true, "they only do stories")
+	sets("dedicated", true, "--machine", machine, "it only does stories")
+	names("with the old name in both,", "machine_type server by ", "machine_type on "+machine+" server by ")
+	sets("server", false, "the new name")
+	names("with the old name in that of the machine,", "machine_type on "+machine+" server by ")
+	sets("server", false, "--machine", machine, "the new name")
+	names("with the new name in both,")
+}
+
 func TestTheLogShowsWhichSettingsAnApplyEnded(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t, "machines.toml", "max_stories = 4", "max_stories = 9")
@@ -172,7 +209,7 @@ func TestCheckNamesEachKeyOfTheFilesThatHasNoEffect(t *testing.T) {
 	const instead = " has no effect: take it out, and use max_stories in machines.toml or with satelle setting"
 	const typed = " has no effect: take it out, and use machine_type in machines.toml or with satelle setting"
 	want := []string{"note: machines.toml: machines.nut.dynamic" + instead,
-		"note: remotes.toml has no effect: whoever runs the factory starts its machines, and they join. Take it out, with the scripts and secrets that only it names",
+		"note: remotes.toml has no effect: a pool of machines is named in the table pool. Take it out, with the scripts and secrets that only it names",
 		"note: satelle.toml: machine.items" + instead,
 		"note: satelle.toml: machine.load" + typed, "note: satelle.toml: machine.pressure" + typed}
 	if got := notes(); !slices.Equal(got, want) {

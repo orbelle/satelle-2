@@ -89,6 +89,12 @@ func TestTheMarkChangesWithTheLedgerAndTheMachinesAC3(t *testing.T) {
 	if w.mark("") != narrow || w.mark("?all=1") == wide {
 		t.Error("a new reason of the load changes the mark of a page that does not show it, or not of one that does")
 	}
+	tagged := attic
+	tagged.Offer = offers("2.3.32", "0123abcd", 2, 2, `,"tags":["a"]`)
+	w.source.beat(nut, tagged)
+	if w.mark("") == narrow {
+		t.Error("other tags of a machine do not change the mark")
+	}
 	held := attic
 	held.Offer = offers("2.3.32", "0123abcd", 1, 2, "")
 	w.source.beat(nut, held)
@@ -165,8 +171,8 @@ func TestAnAskingThatCannotBeAnsweredSaysSoAC3(t *testing.T) {
 		if rec := w.get(changes); rec.Code != status {
 			t.Errorf("AC3: with %v an asking answers %d and not %d", fault, rec.Code, status)
 		}
-		if body := w.page("/f/fac_1/"); !strings.Contains(body, `data-mark=""`) {
-			t.Errorf("AC3: with %v the page has a mark", fault)
+		if body := w.page(home + "status"); !strings.Contains(body, `data-mark=""`) {
+			t.Errorf("AC3: with %v a page that asks for the mark first has one", fault)
 		}
 		if rec := w.get("/f/changes"); rec.Code != http.StatusServiceUnavailable {
 			t.Errorf("AC3: with %v an asking for the list answers %d", fault, rec.Code)

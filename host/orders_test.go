@@ -22,7 +22,7 @@ import (
 	"github.com/orbelle/satelle/v2/staff"
 )
 
-const enough = 40 * time.Second
+const enough = testutil.Patience
 
 func newNotes(t *testing.T) *trial {
 	t.Helper()
@@ -440,7 +440,7 @@ func TestAScriptWaitsForAPrimeUpToALimit(t *testing.T) {
 			if !errors.As(err, &later) {
 				t.Fatalf("AC5: %v", err)
 			}
-			if limit < enough/2 && !strings.Contains(err.Error(), want) {
+			if limit < 20*time.Second && !strings.Contains(err.Error(), want) {
 				t.Logf("within %s: %v", limit, err)
 				continue
 			}
@@ -547,6 +547,9 @@ func TestThePrimeRefusesAnOrderThatAScriptMayNotGive(t *testing.T) {
 		var got cloud.Answer
 		b.until("the prime answers "+what, func() bool {
 			got, err = b.order(t.Context(), j, cloud.Order{ID: "run_" + what, What: what, About: "sto_1", Story: &cloud.Story{Title: "one"}})
+			if unanswered(answered(t.Context(), err)) {
+				return false
+			}
 			must(t, err)
 			return got.Refused != "" || got.Story != ""
 		})

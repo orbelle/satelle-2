@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -72,6 +71,13 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(0)
 	}
+	if len(os.Args) > 1 && os.Args[1] == GivesNotes {
+		if err := GiveNotes(os.Stdin, os.Stdout, os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
 	if len(os.Args) > 1 && os.Args[1] == GivesGit {
 		if err := GitCredential(context.Background(), os.Args[2:], os.Stdin, os.Stdout); err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -97,6 +103,7 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	procDir = filepath.Join(home, "proc")
+	keepsApart = func() error { return nil }
 	config := filepath.Join(home, "gitconfig")
 	os.WriteFile(config, []byte("[user]\n\tname = Tester\n\temail = tester@example.com\n[init]\n\tdefaultBranch = main\n[gc]\n\tauto = 0\n"), 0o644)
 	os.Setenv("GIT_CONFIG_GLOBAL", config)
@@ -131,6 +138,7 @@ func newTrial(t *testing.T) *trial {
 	t.Helper()
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	must(t, err)
+	testutil.DropLeftFolders(t, dir)
 	root := filepath.Join(dir, "factory")
 	w := &trial{t: t, child: filepath.Join(dir, "child")}
 	must(t, os.CopyFS(w.child, os.DirFS(stage+"/child")))
@@ -341,7 +349,8 @@ func TestARunThatIsToBeKilled(t *testing.T) {
 	m.paused("sto_killed")
 	m.serve()
 	m.raise("sto_killed")
-	testutil.Started(t, strconv.Itoa(m.atWork("sto_killed")))
+	agent := m.atWork("sto_killed")
+	testutil.Started(t, fmt.Sprintln(agent, filepath.Dir(temporaryOf(t, agent))))
 }
 
 func TestAKilledRunLeavesNoAgent(t *testing.T) {
@@ -352,8 +361,11 @@ func TestAKilledRunLeavesNoAgent(t *testing.T) {
 			dir := t.TempDir()
 			run := exec.Command(os.Args[0], "-test.run=^TestARunThatIsToBeKilled$", "-test.count=1", "-test.timeout=10m")
 			run.Env = append(os.Environ(), "TMPDIR="+dir)
-			agent, err := strconv.Atoi(testutil.Killed(t, run, sig))
+			var agent int
+			var temporary string
+			_, err := fmt.Sscan(testutil.Killed(t, run, sig), &agent, &temporary)
 			must(t, err)
+			t.Cleanup(func() { os.RemoveAll(temporary) })
 			testutil.Until(t, 100*time.Millisecond, "AC5: the agent ends with the run", func() bool { return dead(agent) && len(testutil.ProcessesUnder(dir)) == 0 },
 				func() string { return fmt.Sprintf("%d was started, and %v run", agent, testutil.ProcessesUnder(dir)) })
 		})

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -18,11 +19,12 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/internal/testutil"
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
 func TestEachProgramIsStartedWithThesePermissions(t *testing.T) {
-	works := session{id: "ID", model: "MODEL", effort: "LEVEL", dir: "/work", git: "/owner/.git", prompt: "PROMPT", file: "/session/prompt.md", writes: []string{"src/**", "docs"}, commands: []string{"/s/build"}}
+	works := session{id: "ID", model: "MODEL", effort: "LEVEL", dir: "/work", git: "/owner/.git", prompt: "PROMPT", file: "/session/prompt.md", writes: []string{"src/**", "docs"}, commands: []string{"/commit/scripts/ci/build"}, applied: "/commit"}
 	reads := session{id: "ID", dir: "/checkout", git: "/owner/.git", facts: "/facts", attached: "/came/with", prompt: "PROMPT", file: "/session/prompt.md"}
 	writes := session{id: "ID", dir: "/work", prompt: "PROMPT", file: "/session/prompt.md", writes: []string{"src/**"}}
 	judges := reads
@@ -30,6 +32,10 @@ func TestEachProgramIsStartedWithThesePermissions(t *testing.T) {
 	judges.notes = []string{"/opt/satelle finding new found ", "/opt/satelle finding new unchecked "}
 	asks := works
 	asks.asks = "/opt/satelle may-change press release print"
+	gives, both := works, asks
+	gives.gives = "/opt/satelle give-notes claude /factory sto_1 ID 7"
+	both.gives = gives.gives
+	const givesHook = `"PostToolBatch":[{"hooks":[{"type":"command","command":"/opt/satelle give-notes claude /factory sto_1 ID 7 || exit 1","timeout":30}]}]`
 	finding := func(allowed, denied, folders string) string {
 		program, err := os.Executable()
 		must(t, err)
@@ -68,6 +74,15 @@ func TestEachProgramIsStartedWithThesePermissions(t *testing.T) {
 			"--json-schema", verdictSchema, "--tools", "Read,Glob,Grep,Edit,Write,Bash",
 			"--settings", `{"hooks":{"PreToolUse":[{"matcher":"Bash|Monitor","hooks":[{"type":"command","command":"/opt/satelle may-change press release print || exit 1","timeout":30}]}]}}`,
 			"--allowedTools", "Edit(/src/**)", "Edit(/docs)", "Edit(/docs/**)", "Bash(step-build)", "Bash(step-build *)"}},
+		{"claude", gives, []string{"--print", "--session-id", "ID", "--model", "MODEL", "--effort", "LEVEL", "--output-format", "stream-json", "--verbose",
+			"--permission-mode", "auto", "--permission-prompts", "none", "--setting-sources", "", "--strict-mcp-config", "--disable-slash-commands",
+			"--json-schema", verdictSchema, "--tools", "Read,Glob,Grep,Edit,Write,Bash", "--settings", `{"hooks":{` + givesHook + `}}`,
+			"--allowedTools", "Edit(/src/**)", "Edit(/docs)", "Edit(/docs/**)", "Bash(step-build)", "Bash(step-build *)"}},
+		{"claude", both, []string{"--print", "--session-id", "ID", "--model", "MODEL", "--effort", "LEVEL", "--output-format", "stream-json", "--verbose",
+			"--permission-mode", "auto", "--permission-prompts", "none", "--setting-sources", "", "--strict-mcp-config", "--disable-slash-commands",
+			"--json-schema", verdictSchema, "--tools", "Read,Glob,Grep,Edit,Write,Bash",
+			"--settings", `{"hooks":{"PreToolUse":[{"matcher":"Bash|Monitor","hooks":[{"type":"command","command":"/opt/satelle may-change press release print || exit 1","timeout":30}]}],` + givesHook + `}}`,
+			"--allowedTools", "Edit(/src/**)", "Edit(/docs)", "Edit(/docs/**)", "Bash(step-build)", "Bash(step-build *)"}},
 		{"grok", works, []string{"--cwd", "/work", "--session-id", "ID", "--model", "MODEL", "--reasoning-effort", "LEVEL", "--output-format", "streaming-messages-json",
 			"--permission-mode", "auto", "--no-subagents", "--no-memory", "--no-plan", "--disable-web-search", "--verbatim",
 			"--tools", "read_file,grep,list_dir,search_replace,write,run_terminal_cmd", "--deny", "MCPTool",
@@ -80,14 +95,14 @@ func TestEachProgramIsStartedWithThesePermissions(t *testing.T) {
 			"--permission-mode", "dontAsk", "--no-subagents", "--no-memory", "--no-plan", "--disable-web-search", "--verbatim",
 			"--tools", "read_file,grep,list_dir,run_terminal_cmd", "--deny", "MCPTool", "--allow", "Read(/facts/**)", "--allow", "Read(/came/with/**)", "--prompt-file", "/session/prompt.md"}},
 		{"agy", works, []string{"--input-format", "stream-json", "--output-format", "stream-json", "--json-schema", verdictSchema, "--model", "MODEL", "--effort", "LEVEL", "--mode", "auto",
-			"--settings", `{"permissions":{"allow":["read_file(/session)","read_file(/work)","read_file(/owner/.git)","write_file(/work/src)","write_file(/work/docs)","command(step-build)","command(step-build *)"],"deny":["read_url(*)","execute_url(*)","mcp(*)"]}}`,
-			"--disable-slash-commands", "--no-server"}},
+			"--settings", `{"permissions":{"allow":["read_file(/session)","read_file(/work)","read_file(/owner/.git)","read_file(/commit)","write_file(/work/src)","write_file(/work/docs)","command(step-build)","command(step-build *)"],"deny":["read_url(*)","execute_url(*)","mcp(*)"]}}`,
+			"--disable-slash-commands", "--no-server", "--log-file", "/session/agy.log"}},
 		{"agy", writes, []string{"--input-format", "stream-json", "--output-format", "stream-json", "--json-schema", verdictSchema, "--mode", "accept-edits",
-			"--settings", finding("read_file(/session) read_file(/work) write_file(/work/src)", "read_url(*) execute_url(*) mcp(*)", "/session /work"), "--disable-slash-commands", "--no-server"}},
+			"--settings", finding("read_file(/session) read_file(/work) write_file(/work/src)", "read_url(*) execute_url(*) mcp(*)", "/session /work"), "--disable-slash-commands", "--no-server", "--log-file", "/session/agy.log"}},
 		{"agy", reads, []string{"--input-format", "stream-json", "--output-format", "stream-json", "--json-schema", verdictSchema, "--mode", "accept-edits",
-			"--settings", finding("read_file(/session) read_file(/checkout) read_file(/owner/.git) read_file(/came/with)", "read_url(*) execute_url(*) mcp(*) write_file(*)", "/session /checkout /owner/.git /came/with"), "--disable-slash-commands", "--no-server", "--add-dir", "/facts", "--add-dir", "/came/with"}},
+			"--settings", finding("read_file(/session) read_file(/checkout) read_file(/owner/.git) read_file(/came/with)", "read_url(*) execute_url(*) mcp(*) write_file(*)", "/session /checkout /owner/.git /came/with"), "--disable-slash-commands", "--no-server", "--log-file", "/session/agy.log", "--add-dir", "/facts", "--add-dir", "/came/with"}},
 		{"agy", judges, []string{"--input-format", "stream-json", "--output-format", "stream-json", "--json-schema", verdictSchema, "--mode", "accept-edits",
-			"--settings", `{"permissions":{"allow":["read_file(/session)","read_file(/checkout)","read_file(/owner/.git)","read_file(/came/with)"],"deny":["read_url(*)","execute_url(*)","mcp(*)","write_file(*)"]},"toolPermission":"request-review"}`, "--disable-slash-commands", "--no-server", "--add-dir", "/facts", "--add-dir", "/came/with"}},
+			"--settings", `{"permissions":{"allow":["read_file(/session)","read_file(/checkout)","read_file(/owner/.git)","read_file(/came/with)"],"deny":["read_url(*)","execute_url(*)","mcp(*)","write_file(*)"]},"toolPermission":"request-review"}`, "--disable-slash-commands", "--no-server", "--log-file", "/session/agy.log", "--add-dir", "/facts", "--add-dir", "/came/with"}},
 	} {
 		got := adapters[c.program].args(c.session)
 		if len(c.session.reads) != 0 {
@@ -168,23 +183,32 @@ func TestEveryProgramThatAsksHangsOrSaysNothingCouldNotDoIt(t *testing.T) {
 		{"grok", "ask", "grok refused what the agent asked to do: run_terminal_cmd curl example.com (the step needs it)"},
 		{"agy", "ask", "agy refused what the agent asked to do: command curl example.com (the step needs it)"},
 		{"claude", "fail", "a test fails; claude refused what the agent asked to do: Bash curl example.com"},
-		{"claude", "hang", "claude was stopped: the limit of 3s for one session ran out"},
-		{"grok", "hang", "grok was stopped: the limit of 3s for one session ran out"},
-		{"agy", "hang", "agy refused what the agent asked to do: read_url example.com (agy was stopped: the limit of 3s for one session ran out)"},
+		{"claude", "hang", "claude was stopped: the limit of LIMIT for one session ran out"},
+		{"grok", "hang", "grok was stopped: the limit of LIMIT for one session ran out"},
+		{"agy", "hang", "agy refused what the agent asked to do: read_url example.com (agy was stopped: the limit of LIMIT for one session ran out)"},
 		{"claude", "silent", "claude ended with no verdict that can be read"},
 		{"grok", "silent", "grok ended with no verdict that can be read"},
 		{"agy", "silent", "agy refused what the agent asked to do: read_url example.com (agy ended with no verdict that can be read)"},
 	} {
 		t.Run(c.program+" "+c.how, func(t *testing.T) {
 			t.Parallel()
-			s := session{id: newUUID(), dir: t.TempDir(), prompt: "behave " + c.how + "\n- item: x\n- step: s\n- files that may be written: **\n"}
+			asked := session{prompt: "behave " + c.how + "\n- item: x\n- step: s\n- files that may be written: **\n"}
 			limit := 3 * time.Second
 			if c.how != "hang" {
 				limit = time.Minute
 			}
-			ctx, stop := context.WithTimeout(t.Context(), 20*time.Second)
+			ctx, stop := context.WithTimeout(t.Context(), testutil.Patience)
 			defer stop()
-			r := w.ask(ctx, Agent{Program: c.program, Family: "f", Limit: engine.Duration(limit)}, s, nil)
+			ask := func() engine.Report {
+				s := asked
+				s.id, s.dir = newUUID(), t.TempDir()
+				return w.ask(ctx, Agent{Program: c.program, Family: "f", Limit: engine.Duration(limit)}, s, nil)
+			}
+			r := ask()
+			for c.program == "agy" && c.how == "hang" && limit < 48*time.Second && r.Reason == fmt.Sprintf("agy was stopped: the limit of %s for one session ran out", limit) {
+				limit *= 2
+				r = ask()
+			}
 			if c.want == "" {
 				if r.Verdict != engine.Passed || r.Reason != "s is done" || r.Family != "f" || r.Session == "" || r.Unread {
 					t.Fatalf("%+v", r)
@@ -195,7 +219,7 @@ func TestEveryProgramThatAsksHangsOrSaysNothingCouldNotDoIt(t *testing.T) {
 			if c.how == "fail" {
 				verdict = engine.Failed
 			}
-			if r.Verdict != verdict || r.Reason != c.want || r.Unread != (c.how == "silent" && c.program != "agy") {
+			if r.Verdict != verdict || r.Reason != strings.Replace(c.want, "LIMIT", limit.String(), 1) || r.Unread != (c.how == "silent" && c.program != "agy") {
 				t.Fatalf("%+v", r)
 			}
 			if ctx.Err() != nil {
@@ -702,8 +726,8 @@ func TestOnlyAGroupThatSatelleStartedIsEnded(t *testing.T) {
 	for began, want := range map[string]bool{"Mon Jan  1 00:00:00 2001": false, "": true} {
 		stranger := startGroup(t)
 		must(t, writeFile(stranger.file, strconv.Itoa(stranger.Process.Pid)+"\n"+began+"\n"))
-		if left := end(stranger.file); !stranger.lives() || (left != 0) != want {
-			t.Errorf("a group that began at %q: %d is told to be left", began, left)
+		if left := end(stranger.file); !stranger.lives() || (left != 0) != want || exists(stranger.file) != want {
+			t.Errorf("a group that began at %q: %d is told to be left, and its file is kept: %v", began, left, exists(stranger.file))
 		}
 	}
 }

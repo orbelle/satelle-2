@@ -206,7 +206,7 @@ func Strands(ctx context.Context, dir string) (notes []string, err error) {
 		return nil, err
 	}
 	defer os.RemoveAll(exports)
-	f, err := Look(root, exports)
+	f, err := Look(ctx, root, exports)
 	if errors.Is(err, errNothingApplied) {
 		return []string{"no ledger is here, so it was not checked whether an open item still uses what this change takes away"}, nil
 	}
@@ -344,7 +344,7 @@ func loadIn(dir string) (*engine.Set, []string, error) {
 	if err != nil {
 		return nil, notes, err
 	}
-	return set, slices.Concat(notes, unfilled(set, c), c.idle), missing(set, dir, c, agents, tools, owns)
+	return set, slices.Concat(notes, unfilled(set, c), c.idle), missing(set, dir, c, agents, tools, owns.Owns)
 }
 
 func goneIn(c Config, loaded error) string {
@@ -482,20 +482,31 @@ func missing(set *engine.Set, dir string, c Config, agents map[string]Agent, too
 			faults = append(faults, fmt.Sprintf("%s names repository %q, and %s does not hold it", at, name, configFile))
 		}
 	}
+	workflow := func(at, name string) (known bool) {
+		if _, known = set.Workflows[name]; !known {
+			faults = append(faults, fmt.Sprintf("%s names workflow %q, and workflows/ does not hold it", at, name))
+		}
+		return known
+	}
 	scripts(configFile+": machine.check", c.Machine.Check)
+	if c.Pool != nil {
+		scripts(configFile+": pool.command", c.Pool.Command)
+		secret(configFile+": pool.secret", c.Pool.Secret)
+		if set.CanRun == nil || set.CanRun.Workflows == nil {
+			faults = append(faults, configFile+": pool needs can_run.roles, which says what the machines of each role do")
+		}
+	}
 	for i, o := range owns {
 		at := fmt.Sprintf("%s: entry %d", ownsFile, i+1)
 		for _, name := range o.Repositories {
 			repository(at, name)
 		}
 		for _, flow := range slices.Sorted(maps.Keys(o.Steps)) {
-			w, ok := set.Workflows[flow]
-			if !ok {
-				faults = append(faults, fmt.Sprintf("%s names workflow %q, and workflows/ does not hold it", at, flow))
+			if !workflow(at, flow) {
 				continue
 			}
 			for _, name := range o.Steps[flow] {
-				if _, ok := w.Steps[name]; !ok {
+				if _, ok := set.Workflows[flow].Steps[name]; !ok {
 					faults = append(faults, fmt.Sprintf("%s names step %q, and workflow %s does not hold it", at, name, flow))
 				}
 			}
@@ -562,7 +573,14 @@ func missing(set *engine.Set, dir string, c Config, agents map[string]Agent, too
 		secret(fmt.Sprintf("%s: repositories.%s", configFile, name), c.Repositories[name].Secrets...)
 	}
 	for _, name := range slices.Sorted(maps.Keys(tools)) {
-		secret(toolsFile+": tools."+name+".secrets", tools[name].Secrets...)
+		at := toolsFile + ": tools." + name
+		secret(at+".secrets", tools[name].Secrets...)
+		for _, where := range tools[name].Repositories {
+			repository(at+".repositories", where)
+		}
+		for _, flow := range tools[name].Workflows {
+			workflow(at+".workflows", flow)
+		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(agents)) {
 		for _, variable := range agents[name].SignIn {

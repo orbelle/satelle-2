@@ -8,9 +8,17 @@ import (
 	"testing"
 )
 
+const notes = `#!/bin/sh
+if test "$1" = serve; then
+	cat /proc/$$/environ > "$STAGE/environ"
+	readlink /proc/$$/cwd /proc/$$/fd/2 > "$STAGE/places"
+fi
+exec NEXT "$@"
+`
+
 func TestServeGoesOnAsTheNewProgramInTheSameProcessTerminalAndEnvironment(t *testing.T) {
 	t.Parallel()
-	w := newOlderWorld(t)
+	w := newWorldWith(t, notes)
 	w.env = append(w.env, "SATELLE_AGENT_SIGNIN_KEY=a key that serve withholds")
 	s := w.terminal()
 	s.cmd = w.command("serve")
@@ -31,25 +39,23 @@ func TestServeGoesOnAsTheNewProgramInTheSameProcessTerminalAndEnvironment(t *tes
 		dir := fmt.Sprintf("/proc/%d/", s.cmd.Process.Pid)
 		stat, err := os.ReadFile(dir + "stat")
 		w.must(err)
-		environ, err := os.ReadFile(dir + "environ")
-		w.must(err)
 		arguments, err := os.ReadFile(dir + "cmdline")
 		w.must(err)
-		folder, err := os.Readlink(dir + "cwd")
-		w.must(err)
-		terminal, err := os.Readlink(dir + "fd/2")
-		w.must(err)
 		_, state, _ := strings.Cut(string(stat), ") ")
-		return strings.Join(append(strings.Fields(state)[2:5], string(environ), string(arguments), folder, terminal), "\n")
+		_, given, _ := strings.Cut(string(arguments), "\x00")
+		return strings.Join(append(strings.Fields(state)[2:5], given), "\n")
 	}
 	before := about()
-	if !strings.Contains(before, "SATELLE_AGENT_SIGNIN_KEY=a key") {
-		t.Fatalf("serve began with\n%s", before)
-	}
 	w.ok("update")
 	w.runsAs(newer)
 	if after := about(); after != before {
 		t.Errorf("serve went on with\n%q\nand not with\n%q", after, before)
+	}
+	if got, want := w.read("environ"), strings.Join(s.cmd.Environ(), "\x00")+"\x00"; got != want {
+		t.Errorf("serve went on with the environment\n%q\nand not with\n%q", got, want)
+	}
+	if got, want := w.read("places"), w.factory+"\n"+s.pts.Name()+"\n"; got != want {
+		t.Errorf("serve went on in\n%s\nand not in\n%s", got, want)
 	}
 	s.press("\x03")
 	s.ends()

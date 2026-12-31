@@ -1,7 +1,6 @@
 package pages
 
 import (
-	"cmp"
 	"fmt"
 	"net/url"
 	"slices"
@@ -83,11 +82,11 @@ func (k *kept) ranAt(name, id string) int {
 
 func scheduleKey(name string) string { return kindSchedule + "-" + name }
 
-func together(all []timetable) []cell {
-	state, times, next, due := cell{Text: none}, []string(nil), time.Time{}, false
-	if len(all) != 0 {
-		state = stateOf(all...)
+func (r *row) together(all []timetable) {
+	if len(all) == 0 {
+		return
 	}
+	times, next, due := []string(nil), time.Time{}, false
 	for _, t := range all {
 		if !slices.Contains(times, t.When) {
 			times = append(times, t.When)
@@ -99,18 +98,17 @@ func together(all []timetable) []cell {
 			}
 		}
 	}
-	state.Class, state.Label = "stood", "state"
-	at := cell{Class: "next", Label: "next", Text: none}
+	r.Under = append(r.Under, stateTag(stateOf(all...)))
+	r.tag("when", strings.Join(times, "; "))
 	switch {
 	case due:
-		at.Text = "is due"
+		r.tag("due", "now")
 	case !next.IsZero():
-		at.Text = utc(next)
+		r.tag("due", utc(next))
 	}
-	return []cell{state, {Class: "when", Label: "when", Text: cmp.Or(strings.Join(times, "; "), none)}, at}
 }
 
-func stateOf(all ...timetable) cell {
+func stateOf(all ...timetable) chip {
 	switch {
 	case !slices.ContainsFunc(all, func(t timetable) bool { return t.Held == nil }):
 		return badge(toneSome, "on hold")
@@ -149,7 +147,7 @@ func (p page) planned(workflow string) (all []planned) {
 	}
 	for _, t := range schedules {
 		s := planned{Key: scheduleKey(t.Name), Name: t.Name, Sent: t.Sent, Runs: p.ranBefore(t.Name, turned)}
-		s.Fields = append([]field{{Label: "State", Text: stateOf(t).Badge.Text}, {Label: "When", Text: t.When}}, p.scheduled(t)...)
+		s.Fields = append([]field{{Label: "State", Text: stateOf(t).Text}, {Label: "When", Text: t.When}}, p.scheduled(t)...)
 		for _, row := range t.Rows {
 			s.Do = append(s.Do, row.Do...)
 		}
@@ -160,8 +158,7 @@ func (p page) planned(workflow string) (all []planned) {
 }
 
 func (p page) ranBefore(name string, turned url.Values) table {
-	t := p.table("The runs of "+name, "No run has ended.", "Task", "Began", "Ended", "Result", "Reason", "Machine")
-	t.Class = "runs"
+	t := p.table("The runs of "+name, "No run has ended.")
 	count, err := p.kept.stock.CountRuns(name)
 	p.kept.fails(err)
 	from, to, part := cutAt(count, some, turned, runsOf(name))
@@ -170,12 +167,13 @@ func (p page) ranBefore(name string, turned url.Values) table {
 	t.part = part
 	t.part.at = "#" + url.PathEscape(scheduleKey(name))
 	for _, it := range p.kept.items(ids...) {
-		r, on := p.row("s-"+it.ID, cloud.StoryAt(it.ID), it.ID), none
-		if r.Value = it.ID; it.Run.Machine != "" {
-			on = p.On(it.Run.Machine)
+		r := p.row(cell{ID: it.ID}, it.ID, cloud.StoryAt(it.ID), nameOf(it))
+		r.Key, r.Stands, r.Updated = "s-"+it.ID, []cell{{Chips: []chip{keyed("result", it.Run.Result())}}}, p.age(it.Run.Ended)
+		r.tag("began", utc(it.Run.Began))
+		r.tag("reason", p.Short(it.Run.Reason))
+		if it.Run.Machine != "" {
+			r.tag(ofMachine.name(), p.On(it.Run.Machine))
 		}
-		r.Cells = append(r.Cells, cell{Class: "began", Label: "began", Text: utc(it.Run.Began)}, cell{Class: "ended", Label: "ended", Text: utc(it.Run.Ended)},
-			cell{Class: "result", Label: "result", Text: it.Run.Result()}, cell{Class: "reason", Label: "reason", Text: cmp.Or(p.Short(it.Run.Reason), none)}, cell{Class: "machine", Label: "machine", Text: on})
 		t.Rows = append(t.Rows, r)
 	}
 	return t

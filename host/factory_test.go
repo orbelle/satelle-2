@@ -98,6 +98,14 @@ func TestApplyRefusesWhatIsNotThereAndWhatItDoesNotKnow(t *testing.T) {
 		`satelle.toml: actions.allow names skill "gone", and skills/ does not hold gone.md`:  {"satelle.toml", "[machine]\n", "[machine]\n[actions.allow]\nagent = \"reviewer\"\nskill = \"gone\"\nrefusals = 1\n"},
 		"actions: allow_at_once is 0, which is below 1":                                      {"satelle.toml", "[machine]\n", "[machine]\n[actions]\nallow_at_once = 0\n"},
 		"actions: at_once is -1, which is below 1":                                           {"satelle.toml", "[machine]\n", "[machine]\n[actions]\nat_once = -1\n"},
+
+		`satelle.toml: pool needs command, secret and idle, and both idle and time are above 0`: {"satelle.toml", "[machine]\n", "[secrets.KEY]\ncommand = \"build\"\n[pool]\nsecret = \"KEY\"\nidle = \"15m\"\n[machine]\n"},
+		`satelle.toml: pool needs command, secret and idle, and both idle and time are above `:  {"satelle.toml", "[machine]\n", "[secrets.KEY]\ncommand = \"build\"\n[pool]\ncommand = \"build\"\nidle = \"15m\"\n[machine]\n"},
+		`satelle.toml: pool needs command, secret and idle, and both idle and time are above`:   {"satelle.toml", "[machine]\n", "[secrets.KEY]\ncommand = \"build\"\n[pool]\ncommand = \"build\"\nsecret = \"KEY\"\n[machine]\n"},
+		`satelle.toml: pool needs command, secret and idle, and both idle and time are abov`:    {"satelle.toml", "[machine]\n", "[secrets.KEY]\ncommand = \"build\"\n[pool]\ncommand = \"build\"\nsecret = \"KEY\"\nidle = \"0s\"\n[machine]\n"},
+		`satelle.toml: pool needs command, secret and idle, and both idle and time are abo`:     {"satelle.toml", "[machine]\n", "[secrets.KEY]\ncommand = \"build\"\n[pool]\ncommand = \"build\"\nsecret = \"KEY\"\nidle = \"15m\"\ntime = \"0s\"\n[machine]\n"},
+		`satelle.toml: pool.command names script "gone", and scripts/ does not hold it`:         {"satelle.toml", "[machine]\n", "[secrets.KEY]\ncommand = \"build\"\n[pool]\ncommand = \"gone\"\nsecret = \"KEY\"\nidle = \"15m\"\n[machine]\n"},
+		`satelle.toml: pool needs can_run.roles`:                                                {"satelle.toml", "[machine]\n", "[secrets.KEY]\ncommand = \"build\"\n[pool]\ncommand = \"build\"\nsecret = \"KEY\"\nidle = \"15m\"\n[machine]\n"},
 	} {
 		w := newTrial(t)
 		w.edit(change[0], change[1], change[2])
@@ -544,13 +552,27 @@ func TestCheckTakesOnlyMinusOneOrAWholeNumberAsMaxStories(t *testing.T) {
 	}
 }
 
+func TestCheckTakesOnlyAnAmountOfMemoryForARun(t *testing.T) {
+	w := newTrial(t)
+	for key, at := range map[string]string{"run_memory": "", "machines.nut.run_memory": "[machines.nut]\n"} {
+		for value, good := range map[string]bool{`"512M"`: true, `"8G"`: true, `"1T"`: true, `"0G"`: false, `"-1G"`: false, `"1.5G"`: false, `"8"`: false, `"8g"`: false, `"8GB"`: false,
+			`"G"`: false, `""`: false, `"9999999999T"`: false, "8": false, "true": false} {
+			write(t, filepath.Join(w.Root, folder, machinesFile), at+"run_memory = "+value+"\n")
+			_, err := Check(w.Root)
+			if want := "machines.toml: " + key + " is " + value + `, and it is a whole number above 0 with M, G or T, such as "8G"`; good != (err == nil) || err != nil && err.Error() != want {
+				t.Errorf("%s = %s: %v", key, value, err)
+			}
+		}
+	}
+}
+
 func TestCheckTakesOnlyTheTypesOfAMachineAndOffOrNothingMeansBalanced(t *testing.T) {
 	w := newTrial(t)
-	const says = ", and it is dedicated, balanced, off or an empty text"
+	const says = ", and it is server, balanced, off or an empty text"
 	for key, c := range map[string]struct{ at, machine string }{"machine_type": {"", "another"}, "machines.nut.machine_type": {"[machines.nut]\n", "nut"}} {
-		for value, want := range map[string]string{`"dedicated"`: engine.Dedicated, `"balanced"`: engine.Balanced, `"off"`: engine.Balanced, `""`: engine.Balanced, `"fast"`: "", `"Dedicated"`: "", "true": "", "1": ""} {
+		for value, want := range map[string]string{`"server"`: engine.Server, `"dedicated"`: engine.Server, `"balanced"`: engine.Balanced, `"off"`: engine.Balanced, `""`: engine.Balanced, `"fast"`: "", `"Dedicated"`: "", "true": "", "1": ""} {
 			write(t, filepath.Join(w.Root, folder, machinesFile), c.at+"machine_type = "+value+"\n")
-			_, err := Check(w.Root)
+			said, err := Check(w.Root)
 			if want == "" {
 				if err == nil || err.Error() != "machines.toml: "+key+" is "+value+says {
 					t.Errorf("%s = %s: %v", key, value, err)
@@ -558,6 +580,15 @@ func TestCheckTakesOnlyTheTypesOfAMachineAndOffOrNothingMeansBalanced(t *testing
 				continue
 			}
 			must(t, err)
+			var old []string
+			for _, note := range said {
+				if strings.Contains(note, "write server") {
+					old = append(old, note)
+				}
+			}
+			if is := value == `"dedicated"`; is != (len(old) == 1) || len(old) > 1 || is && !strings.HasPrefix(old[0], "machines.toml: "+key+" says dedicated, ") {
+				t.Errorf("of %s = %s check notes %q", key, value, old)
+			}
 			git(t, w.Root, "commit", "--quiet", "--all", "--allow-empty", "-m", "Set a type")
 			w.apply()
 			if got := w.on(c.machine).Machine; got.Type != want || got.Limits != limitsOf(want) {
@@ -816,6 +847,19 @@ func TestWhenAStandstillIsSaidIsASettingOfTheFactory(t *testing.T) {
 	}
 }
 
+func TestHowLongTheSessionsOfARunAreKeptIsASettingOfTheFactory(t *testing.T) {
+	t.Parallel()
+	for text, want := range map[string]time.Duration{"": 7 * 24 * time.Hour, "sessions_kept = \"2d\"\n": 48 * time.Hour, "sessions_kept = \"1h\"\n": time.Hour} {
+		if c, err := config(t, "[machine]\n"+text); err != nil || c.Machine.sessionsKept() != want {
+			t.Errorf("with %q what a session left is kept for %s: %v", text, c.Machine.sessionsKept(), err)
+		}
+	}
+	for text, want := range map[string]string{"59m": "machine.sessions_kept is 59m", "-1m": "is not a length of time"} {
+		_, err := config(t, "[machine]\nsessions_kept = \""+text+"\"\n")
+		holds(t, err, want)
+	}
+}
+
 func TestHowLongWorkMayBeWithoutAPlaceIsASettingOfTheFactory(t *testing.T) {
 	t.Parallel()
 	if c, err := config(t, "[machine]\n"); err != nil || c.Machine.RoomAfter != nil {
@@ -990,7 +1034,7 @@ labels = ["heavy"]
 
 func TestAFactoryThatStillHasRemotesIsToldSoAndGoesOn(t *testing.T) {
 	t.Parallel()
-	const instead = " has no effect: whoever runs the factory starts its machines"
+	const instead = " has no effect: a pool of machines is named in the table pool"
 	for what, c := range map[string]struct {
 		file, table bool
 		want        []string

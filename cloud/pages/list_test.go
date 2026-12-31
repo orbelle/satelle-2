@@ -13,6 +13,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/internal/browsertest"
 )
 
 const listed = "/f/fac_1/stories"
@@ -95,7 +96,7 @@ func TestAStoryIsOneRowWithItsChipsAC1(t *testing.T) {
 		t.Fatalf("AC1: the rows are %v", got)
 	}
 	row := w.rowOf(body, "sto_1")
-	if got := texts(chipped.FindAllStringSubmatch(row, -1)); len(got) != 0 {
+	if got := texts(chipped.FindAllStringSubmatch(row, -1)); !slices.Equal(got, []string{"priority:high", "tag:long"}) {
 		t.Errorf("AC1: the closed row has the chips %q", got)
 	}
 	began := ""
@@ -119,7 +120,7 @@ func TestAStoryIsOneRowWithItsChipsAC1(t *testing.T) {
 	w.finish(work, engine.Passed, "", machine)
 	critic := w.next("sto_1")
 	w.must(w.book.Do(critic, machine, "host 7"))
-	if row, view := words(w.row("", "sto_1")), words(w.unfolded("", "sto_1")); !strings.Contains(row, "grumbler @ m7 Ode to rain") || !strings.Contains(view, "Machine attic, since") {
+	if row, view := words(w.row("", "sto_1")), words(w.unfolded("", "sto_1")); !strings.Contains(row, "Ode to rain inking ● grumbler @ m7 priority :high tag :long ") || !strings.Contains(view, "Machine attic, since") {
 		t.Errorf("AC1: the name of the host is not in the row %s, or not in the view %s", row, view)
 	}
 	tag := w.get(listed).Header().Get("ETag")
@@ -129,7 +130,7 @@ func TestAStoryIsOneRowWithItsChipsAC1(t *testing.T) {
 	}
 	w.finish(critic, engine.Passed, "", machine)
 	w.start("sto_1")
-	if row := w.row("", "sto_1"); !strings.Contains(words(row), "operator Ode to rain: patron is asked to pass it") {
+	if row := w.row("", "sto_1"); !strings.Contains(words(row), "Ode to rain: patron is asked to pass it inking operator priority :high tag :long ") {
 		t.Errorf("AC1: with a person to answer the row says %s", words(row))
 	}
 }
@@ -365,11 +366,81 @@ func TestTheLabelOfAStepIsTheSameWhateverItsPlaceAndVersion(t *testing.T) {
 		}
 	})
 	body := w.page(listed + "?ended=1")
+	colours := map[string]string{}
 	for id, step := range map[string]string{"sto_early": "idea", "sto_late": "idea", "sto_2": "inking", "sto_5": "idea", "sto_1": "binned"} {
-		if row, word := w.rowOf(body, id), `<button class="word at-step" name="step" value="`+step+`" form="finds">`+step+`</button>`; !strings.Contains(row, word) {
-			t.Errorf("%s lacks %s: %s", id, word, row)
+		row := w.rowOf(body, id)
+		word := regexp.MustCompile(`<button class="word at-step (step-\d+)" name="step" value="` + step + `" form="finds">` + step + `</button>`).FindStringSubmatch(row)
+		if word == nil {
+			t.Errorf("%s lacks the word %s: %s", id, step, row)
+			continue
+		}
+		if was := colours[step]; was != "" && was != word[1] {
+			t.Errorf("%s has %s for %s, and another item has %s", id, word[1], step, was)
+		}
+		colours[step] = word[1]
+	}
+}
+
+func TestEveryListGivesAStepTheSameColour(t *testing.T) {
+	t.Parallel()
+	aStep := regexp.MustCompile(`(?s)<(?:span|a|button) class="(word|chip) at-step( step-\d+)?[^"]*"[^>]*>(.*?)</(?:span|a|button)>`)
+	colours, first := map[string]string{}, map[string]string{}
+	sees := func(what, look, body string, want ...string) {
+		t.Helper()
+		seen := map[string]bool{}
+		for _, m := range aStep.FindAllStringSubmatch(body, -1) {
+			name := words(m[3])
+			name = strings.TrimPrefix(name[strings.LastIndex(name, ":")+1:], "! ")
+			if seen[name] = true; first[name] == "" {
+				colours[name], first[name] = m[2], what
+			}
+			if m[1] != look {
+				t.Errorf("%s: the step %s is a %s, and not a %s", what, name, m[1], look)
+			}
+			if m[2] == "" || m[2] != colours[name] {
+				t.Errorf("%s: the step %s has the colour %q, and in %s %q", what, name, m[2], first[name], colours[name])
+			}
+		}
+		for _, name := range want {
+			if !seen[name] {
+				t.Errorf("%s shows no step %s with a colour: %s", what, name, words(body))
+			}
 		}
 	}
+	row := func(w *world, path, id string) string { return w.rowOf(w.page(path), id) }
+
+	w := newWorld(t)
+	w.apply(func(set *engine.Set) {
+		ruled(set)
+		set.Epics = &engine.Epics{Tag: "epic"}
+		set.Depends = engine.Depends{Tag: "after", MetBy: []string{"printed"}}
+	})
+	w.create("sto_new", engine.Created{Title: "New", Tags: []string{"epic:night"}})
+	w.create("sto_ink", engine.Created{Title: "Ink", Tags: []string{"epic:night"}})
+	w.toInking("sto_ink")
+	w.start("sto_ink")
+	w.create("sto_later", engine.Created{Title: "Later", Tags: []string{"after:sto_new", "after:sto_ink"}})
+	w.wishes("sto_wish", "A softer pen", "", "cy")
+	sees("the list of stories", "word", row(w, listed, "sto_new")+row(w, listed, "sto_ink")+row(w, listed, "sto_wish"), "idea", "inking", "heard")
+	sees("Active", "word", row(w, home, "sto_ink"), "inking")
+	sees("the view of an epic", "word", w.page(epics+"/epic-night"), "idea", "inking")
+	sees("what an item waits for", "chip", fieldsOf(w.unfoldedAt(listed, "sto_later"))["Next"], "idea", "inking")
+	sees("the requests about the process", "word", row(w, wanted, "sto_wish"), "heard")
+	w.source.rights, w.source.person = []string{engine.RightFollow}, "cy"
+	sees("Your requests", "word", row(w, home, "sto_wish"), "heard")
+	sees("the view of one's own request", "word", between(w.page(listed+"/sto_wish"), `<p class="meta">sto_wish`, "</p>"), "heard")
+
+	w = wished(t)
+	w.toInking("sto_song")
+	sees("the stories of a request of the inbox", "chip", fieldsOf(w.unfoldedAt(asked, "ask_1"))["Stories"], "idea", "inking")
+
+	w = newWorld(t)
+	for i := range 101 {
+		w.create(fmt.Sprintf("sto_%03d", i), engine.Created{Title: strings.Repeat("\"long\" & ", 400), Category: strings.Repeat("<&>", 200)})
+	}
+	body := w.page(listed)
+	w.has("a long list", body, "shown in short")
+	sees("a list shown in short", "word", w.rowOf(body, "sto_050"), "idea")
 }
 
 func TestAnEpicShowsItsChildrenAC3(t *testing.T) {
@@ -408,7 +479,7 @@ func TestAnOpenedRowKeepsItsPageAC3(t *testing.T) {
 		t.Errorf("AC3: the opened row shows %s", detail)
 	}
 	b, page := w.browse(listed + query + "&page=2")
-	list := b.Click(b.Click(page, "tsk_100"), "←")
+	list := b.Click(b.Open(browsertest.Origin(page.URL)+w.itemOf(page.URL.RequestURI(), "tsk_100")), "←")
 	if got := ids(list.Body); !slices.Equal(got, []string{"tsk_100", "tsk_101"}) {
 		t.Fatalf("AC3: the page of the opened row holds %v", got)
 	}
@@ -578,6 +649,11 @@ func TestAFullPageStaysUnderItsLimitAC6(t *testing.T) {
 		}
 		if !strings.Contains(body, "shown in short") {
 			t.Error("AC6: the page does not say that it is shown in short")
+		}
+		for key, row := range rowsOf(body) {
+			if under := strings.Split(inPlaces(row), " | ")[2]; !strings.HasPrefix(under, "idea backlog tag-0:<") || !strings.HasSuffix(under, "…") {
+				t.Errorf("under the title %s says %q", key, under)
+			}
 		}
 	}
 }
@@ -808,7 +884,7 @@ func TestTheSearchFindsARowByWhatItsOpenedPartSaysAndNamesThePart(t *testing.T) 
 			t.Fatalf("the search for %q finds %q, and not %s", asked, got, id)
 		}
 		row := rowsOf(body)["s-"+id]
-		if found := words(between(row, `<small class="found">`, "</small>")); found != strings.TrimSuffix("found in: "+part, "found in: ") {
+		if found := words(between(row, `<span class="found">`, "</span>")); found != strings.TrimSuffix("found in: "+part, "found in: ") {
 			t.Errorf("the search for %q says %q, and not that it is in %q", asked, found, part)
 		}
 		if part == "" {
@@ -837,7 +913,7 @@ func TestTheSearchFindsARowByWhatItsOpenedPartSaysAndNamesThePart(t *testing.T) 
 		w.must(w.book.Pause(id, "", time.Time{}, "the mill has burnt down", keeper))
 	}
 	body := w.page(listed + "?q=burnt")
-	if n := strings.Count(body, ">found in: Why it waits</small>"); !strings.Contains(body, "it is shown in short") || n != 100 {
+	if n := strings.Count(body, ">found in: Why it waits</span>"); !strings.Contains(body, "it is shown in short") || n != 100 {
 		t.Errorf("in a list that is shown in short %d of 100 rows name the part: %d bytes", n, len(body))
 	}
 }

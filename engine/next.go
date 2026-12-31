@@ -35,6 +35,7 @@ type Next struct {
 	Full      *Full     `json:",omitempty"`
 	Stories   []Blocker `json:",omitempty"`
 	Above     []Above   `json:",omitempty"`
+	Order     []string  `json:",omitempty"`
 }
 
 type Full struct {
@@ -67,6 +68,7 @@ type known struct {
 	line    []string
 	lined   bool
 	urgent  map[string]bool
+	early   map[[2]string]map[string]bool
 
 	narrow, short bool
 }
@@ -165,13 +167,13 @@ func (d decider) passes() *int {
 
 func (v view) passesOver(a Action) (ids []string) {
 	most := v.passes()
-	if most == nil || !a.advances() || v.holds(v.it) == 0 || v.it.PassedOver >= *most || v.isUrgent(v.it) {
+	if most == nil || !a.advances() || v.holds(v.it) == 0 || v.it.PassedOver >= *most || v.isUrgent(v.it) || v.state.orders(v.it) != 0 {
 		return nil
 	}
 	rows := v.rows()
 	mine := rows[slices.IndexFunc(rows, func(r row) bool { return r.it == v.it })]
 	for _, r := range rows {
-		if r.rank == mine.rank && !r.urgent && len(r.it.Waiting) == 0 && slices.ContainsFunc(r.next, Action.Works) && r.holds < mine.holds && r.it.waited().Before(v.it.waited()) {
+		if r.rank == mine.rank && r.order == 0 && !r.urgent && len(r.it.Waiting) == 0 && slices.ContainsFunc(r.next, Action.Works) && r.holds < mine.holds && r.it.waited().Before(v.it.waited()) {
 			ids = append(ids, r.it.ID)
 		}
 	}
@@ -257,7 +259,7 @@ func (d decider) backlog(within Duration) *Backlog {
 
 func (v view) roomGate() string {
 	it, groups, since := v.it, v.step.Gates, v.it.EnteredBy
-	if it.Process || it.Paused != nil || it.Call != nil || it.Ended || it.Revision.ID == "" {
+	if it.Process || v.rests() || it.Call != nil || it.Ended || it.Revision.ID == "" {
 		return ""
 	}
 	if it.Request != nil {
@@ -370,6 +372,11 @@ func (v view) roomed(name string, g Gate, since uint64, fresh bool) (Verdict, st
 func WhatNext(applied Applied, state State, now time.Time) *Next {
 	d := deciding(applied, state, now)
 	n := &Next{}
+	for _, id := range state.Line {
+		if it := state.Items[id]; it != nil && !it.Ended {
+			n.Order = append(n.Order, id)
+		}
+	}
 	for _, id := range state.Order {
 		v := d.view(state.Items[id])
 		it := v.it

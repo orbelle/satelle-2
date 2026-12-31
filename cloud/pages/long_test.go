@@ -113,8 +113,7 @@ func TestARequestThatEndsEarlyLeavesWhatItReadAC3(t *testing.T) {
 	w.long(3000)
 	ctx, stop := context.WithCancel(t.Context())
 	w.source.stopAt, w.source.stop = 100, stop
-	rec := httptest.NewRecorder()
-	w.handler.ServeHTTP(rec, httptest.NewRequestWithContext(ctx, http.MethodGet, "/f/fac_1/", nil))
+	rec := w.answered(httptest.NewRequestWithContext(ctx, http.MethodGet, "/f/fac_1/", nil))
 	if !strings.Contains(rec.Body.String(), context.Canceled.Error()) {
 		t.Errorf("AC3: the request that ended answers %d:\n%s", rec.Code, rec.Body)
 	}

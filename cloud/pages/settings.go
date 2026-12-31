@@ -143,7 +143,7 @@ func (p page) settingsOf(m machine) []settings {
 		return []settings{own}
 	}
 	for _, k := range engine.RunningKeys {
-		if k.OfMachine() {
+		if k.InMachinesFile() {
 			own.Lines = append(own.Lines, p.setting(k, m.Host))
 		}
 	}

@@ -425,6 +425,11 @@ func (l *Live) Facts(q *query.Question, hosts []cloud.Host, own *string, at time
 		}
 		book.Tells(told, events)
 	}
+	if slices.Contains(q.Asks(), "applied") {
+		if err := book.Needs(l.Version); err != nil {
+			return nil, err
+		}
+	}
 	f := &query.Facts{Event: l.Sequence, Hash: l.Hash, At: at, Hosts: hosts, Reads: func(string) error { return nil }}
 	book.View(func(applied engine.Applied, state engine.State) { f.Applied, f.State = applied, state })
 	f.Item = func(id string) (it engine.Item, found bool, err error) {
@@ -513,7 +518,7 @@ func (unmoved) Read(uint64) ([]ledger.Event, error) { return nil, nil }
 func (unmoved) Append([]ledger.Event) error { return errors.New("a question writes nothing") }
 
 func (l *Live) status(hosts []cloud.Host, at time.Time) ([]query.Values, error) {
-	book, err := engine.OpenLive(unmoved{}, l.LiveHead, l, func() time.Time { return at })
+	book, err := engine.OpenLive(unmoved{}, l.LiveHead, &liveRows{ctx: l.ctx, tx: l.tx, factory: l.factory, sets: l.sets}, func() time.Time { return at }, func(engine.Applied, engine.State) []uint64 { return nil })
 	if err != nil {
 		return nil, err
 	}
@@ -536,8 +541,16 @@ func (l *Live) status(hosts []cloud.Host, at time.Time) ([]query.Values, error) 
 }
 
 func (l *Live) worded(book *engine.Book, state engine.State) (map[string]*engine.Item, error) {
-	var ids []string
+	var ids, ended []string
 	var numbers []uint64
+	for _, id := range state.Order {
+		if it := state.Items[id]; it.Ended && slices.ContainsFunc(it.Wishes, func(w engine.Wish) bool { return w.State == engine.WishOpen }) {
+			ended = append(ended, id)
+		}
+	}
+	if err := book.Meets(true, ended...); err != nil {
+		return nil, err
+	}
 	for _, id := range state.Order {
 		it, from := state.Items[id], len(numbers)
 		for _, w := range it.Wishes {
@@ -636,7 +649,9 @@ func (l *Live) HashOf(at uint64) (hash string, err error) {
 }
 
 func (l *Live) asked(q *query.Question, own *string) error {
-	if err := l.scan(l.tx.QueryRow(l.ctx, asksLive, l.factory), &l.named, &l.Last); err != nil || !l.named {
+	head := &pgx.Batch{}
+	l.heads(head, headAsked, &l.LiveHead, &l.Filled, []any{&l.Named, &l.Last})
+	if err := l.sends(head); err != nil || !l.Named {
 		return err
 	}
 	ids, all := q.Items()
@@ -661,7 +676,7 @@ func (l *Live) asked(q *query.Question, own *string) error {
 }
 
 func (o *State) Asked(q *query.Question, own *string) (*Live, error) {
-	l := o.lives()
+	l := &Live{liveRows: &liveRows{ctx: o.ctx, tx: o.tx, factory: o.factory, sets: &o.server.by.sets}}
 	return l, l.asked(q, own)
 }
 
@@ -683,7 +698,7 @@ func (h *Hub) Ask(ctx context.Context, who Machine, name string, q *query.Questi
 			if late = l.Filled && l.Behind() && !caught && !halted(l.LiveHead, l.halter, h.by.program); late {
 				return nil
 			}
-			if !l.Ready() {
+			if !l.Named {
 				return errNotReady
 			}
 			said, err = l.says(q, name, who.Host)
@@ -714,5 +729,5 @@ func (l *Live) says(q *query.Question, name string, this int64) (said query.Said
 	if _, err := r.Answers(q, f, q.Room()); err != nil {
 		return said, err
 	}
-	return r.Says(l.Lags()), nil
+	return r.Says(l.Lags("This list")), nil
 }

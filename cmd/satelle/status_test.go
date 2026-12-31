@@ -202,6 +202,49 @@ func TestStatusSaysHowManyPlacesTheMachineHasAndWhoHoldsThem(t *testing.T) {
 	}
 }
 
+func TestStatusNamesTheMemoryOfARunAndTheFaultOfItsFile(t *testing.T) {
+	t.Parallel()
+	s := busy()
+	if text := printed(s); strings.Contains(text, "memory of one run") {
+		t.Errorf("status speaks of a limit that nobody set:\n%s", text)
+	}
+	const fault = `machine.toml: run_memory is "8", and it is a whole number above 0`
+	for want, m := range map[string]host.RunMemory{
+		"at most 8G, from machines.toml":                                       {Most: 8 << 30, From: "machines.toml"},
+		"at most 1536M, from machine.toml":                                     {Most: 1536 << 20, From: "machine.toml"},
+		"at most 8G, from machines.toml; " + fault + ", and it does not count": {Most: 8 << 30, From: "machines.toml", Fault: fault},
+		"no limit; " + fault + ", and it does not count":                       {Fault: fault},
+	} {
+		s.RunMemory = &m
+		if text := printed(s); !strings.Contains(text, "\nmemory of one run: "+want+"\n") {
+			t.Errorf("status does not say %q:\n%s", want, text)
+		}
+	}
+}
+
+func TestStatusShowsThePoolWithItsNumbersAndWhyItStandsStill(t *testing.T) {
+	t.Parallel()
+	s := busy()
+	if text := printed(s); strings.Contains(text, "\npool") {
+		t.Errorf("without a pool status says:\n%s", text)
+	}
+	at := time.Now()
+	s.Pool = &host.PoolStatus{At: at, Roles: []host.PoolRole{{Role: "builder", Waiting: 5, There: 2, Coming: 1, Wanted: 4, Fewest: 1, Most: 4}}, Used: "3 of 20 hours",
+		Lost: []string{"builder-7"}, Call: "start builder", Since: &at, Failure: &host.PoolFailure{Call: "stop builder-1", Why: "it cannot be reached", Next: at}}
+	text := printed(s)
+	for _, want := range []string{`\npool, as of ` + clock(at) + `\n +builder +5 waiting +2 there, 1 of them on their way +4 wanted +fewest 1, most 4\n`, `\n +used today: 3 of 20 hours\n`,
+		`\n +not heard and perhaps at work, so neither counted on nor stopped: builder-7\n`, `\n +asked to start builder since ` + clock(at) + `\n`,
+		`\n +stop builder-1 failed, and the next try is at ` + clock(at) + `: it cannot be reached\n`} {
+		if !regexp.MustCompile(want).MatchString(text) {
+			t.Errorf("status does not say %q:\n%s", want, text)
+		}
+	}
+	s.Pool = &host.PoolStatus{Why: "no machine that serves can read secret KEY"}
+	if text := printed(s); !strings.Contains(text, "\npool\n    nothing is started or stopped: no machine that serves can read secret KEY\n") {
+		t.Errorf("status does not say why the pool stands still:\n%s", text)
+	}
+}
+
 func TestAFactoryWithLabelsIsToldToUseCanRunAndItsMachineThenDoesTheStep(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)

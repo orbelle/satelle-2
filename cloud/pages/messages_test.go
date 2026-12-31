@@ -249,7 +249,7 @@ func TestAStoryWithAnUnansweredMessageIsUnderActionsWithTheOrchestratorUntilItIs
 		return in
 	}
 	before := where()
-	told := map[string]string{"sto_2": "orchestrator , scribe @ desk", "sto_1": "orchestrator , operator", "sto_4": "orchestrator", "sto_5": "orchestrator", "sto_held": "orchestrator", "sto_gone": "orchestrator", "sto_asks": "orchestrator , operator"}
+	told := map[string]string{"sto_2": "orchestrator , ● scribe @ desk", "sto_1": "orchestrator , operator", "sto_4": "orchestrator", "sto_5": "orchestrator", "sto_held": "orchestrator", "sto_gone": "orchestrator", "sto_asks": "orchestrator , operator"}
 	messages := map[string]uint64{}
 	for id := range told {
 		n, err := w.book.Tell(id, "Look at "+id, keeper)
@@ -262,7 +262,7 @@ func TestAStoryWithAnUnansweredMessageIsUnderActionsWithTheOrchestratorUntilItIs
 			t.Errorf("with an open message %s is in %q", id, got)
 		}
 		line := w.line(home+"needs", "s-"+id)
-		if got := words(between(line, `<td class="who">`, "</td>")); strings.ReplaceAll(got, " ", "") != strings.ReplaceAll(who, " ", "") {
+		if got := whoIn(line); strings.ReplaceAll(got, " ", "") != strings.ReplaceAll(who, " ", "") {
 			t.Errorf("WHO of %s is %q, and not %q", id, got, who)
 		}
 		w.showsField("the opened "+id, w.viewed(home+"needs", id), "Message", inLine)
@@ -300,7 +300,11 @@ func TestAListInShortStillSaysThatAMessageWaits(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	for i := range 100 {
-		w.create(fmt.Sprintf("sto_%03d", i), engine.Created{Title: strings.Repeat("語", 1200), Tags: []string{strings.Repeat("t", 900), strings.Repeat("u", 900)}})
+		tags := []string{strings.Repeat("t", 900), strings.Repeat("u", 900)}
+		if i > 50 {
+			tags = tenTags
+		}
+		w.create(fmt.Sprintf("sto_%03d", i), engine.Created{Title: strings.Repeat("語", 1200), Tags: tags})
 	}
 	_, err := w.book.Tell("sto_050", "Hold it", keeper)
 	w.must(err)
@@ -312,7 +316,19 @@ func TestAListInShortStillSaysThatAMessageWaits(t *testing.T) {
 		t.Errorf("the line of the message is %q", line)
 	}
 	if row := between(body, `<td class="id"><span data-id="sto_051">`, "</tr>"); whoIn(row) != "backlog" || strings.Contains(row, `class="dot`) {
-		t.Errorf("a line in short says %q under Who: %s", whoIn(row), row)
+		t.Errorf("a line in short names %q: %s", whoIn(row), row)
+	}
+	for id, want := range map[string]string{
+		"sto_049": "idea backlog " + strings.Repeat("t", 900) + " …",
+		"sto_051": "idea backlog " + strings.Join(tenTags, ", "),
+	} {
+		row := rowsOf(body)["s-"+id]
+		if got := strings.Split(inPlaces(row), " | ")[2]; got != want {
+			t.Errorf("under the title %s says in short %q, and not %q", id, got, want)
+		}
+		if strings.Contains(row, "<button") || strings.Count(row, "<a ") != 1 {
+			t.Errorf("a row in short holds more than the link of its title: %s", row)
+		}
 	}
 }
 

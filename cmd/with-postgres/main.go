@@ -47,12 +47,13 @@ func run(args []string, getenv func(string) string, lookPath func(string) (strin
 	if _, err := lookPath("docker"); err != nil {
 		return missing(fmt.Errorf("%s is unset and docker is not on PATH", pgtest.Env))
 	}
-	address, stop, err := start(context.Background())
+	address, end, err := start(context.Background())
 	if err != nil {
 		return missing(fmt.Errorf("%s is unset and the container did not start: %w", pgtest.Env, err))
 	}
-	defer stop()
-	return command(args, append(os.Environ(), pgtest.Env+"="+address, pgtest.Container+"=1"), stderr)
+	code := command(args, append(os.Environ(), pgtest.Env+"="+address, pgtest.Container+"=1"), stderr)
+	end(code, stderr)
+	return code
 }
 
 func command(args, env []string, stderr io.Writer) int {

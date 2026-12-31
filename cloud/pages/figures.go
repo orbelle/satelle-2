@@ -534,8 +534,7 @@ func many(n int, name string) string {
 func (p page) Performance() table {
 	b := p.Content.(board)
 	t := p.table(atPerformance, "")
-	t.Name, t.Class = "Performance", "figures"
-	t.Over, t.Tells, t.Heads = []over{{"Delivery", 4}, {"Flow", 4}, {"Process", 2}, {"Quality", 1}}, slices.Clone(columns), make([]string, len(columns)+1)
+	t.Name, t.Over, t.Tells = "Performance", []over{{"Delivery", 4}, {"Flow", 4}, {"Process", 2}, {"Quality", 1}}, slices.Clone(columns)
 	records, standings := p.kept.records(b.days), p.kept.standings()
 	if b.Ends && b.Checked {
 		var sum tally
@@ -547,7 +546,7 @@ func (p page) Performance() table {
 	}
 	for _, name := range p.kept.homes() {
 		key, of := kindRepository+"-"+name, records[name]
-		r := p.row(key, viewAt(atPerformance, key)+"?days="+fmt.Sprint(b.days), name)
+		r := p.row(cell{}, key, viewAt(atPerformance, key)+"?days="+fmt.Sprint(b.days), name)
 		for _, c := range columns {
 			made := cell{Class: "figure", Label: c.Name, Text: noneOf}
 			switch {

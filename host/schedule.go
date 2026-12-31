@@ -63,12 +63,19 @@ func (f *Factory) unknownRun(id string) string {
 	return ""
 }
 
+func (f *Factory) machineOfTask(id string) string {
+	if run := f.runOf(id); run != nil {
+		return run.Machine
+	}
+	return ""
+}
+
 func (f *Factory) bound(id, who string) string {
-	run := f.runOf(id)
-	if run == nil || run.Machine == "" || run.Machine == who {
+	of := f.machineOfTask(id)
+	if of == "" || of == who {
 		return ""
 	}
-	return "it is the task of " + f.nameOf(run.Machine)
+	return "it is the task of " + f.nameOf(of)
 }
 
 func (f *Factory) recalled(worker string) string {

@@ -48,7 +48,7 @@ type Book struct {
 	shelf Shelf
 	later []ledger.Event
 	short *folder
-	lost  func(why error)
+	lost  func(why error) (done func(), err error)
 }
 
 func Open(store Store, host string, now func() time.Time) (*Book, error) {
@@ -165,6 +165,19 @@ func one(build func() (entry, error)) func() ([]entry, error) {
 	}
 }
 
+func (b *Book) lifts(build func() (entry, error)) func() ([]entry, error) {
+	return func() ([]entry, error) {
+		n, err := build()
+		if err != nil || n.op != OpMoved || b.f.item(n.item).Paused == nil {
+			return []entry{n}, err
+		}
+		moved := n.payload.(Action)
+		a := b.deciding().view(b.f.item(n.item)).base("", moved.Reason)
+		a.By = moved.By
+		return []entry{{OpUnpaused, n.item, n.step, a}, n}, nil
+	}
+}
+
 func (b *Book) recordAll(by Actor, right string, build func() ([]entry, error)) error {
 	return b.judged(by, func() (string, error) { return b.f.applied.role(by, right) }, build)
 }
@@ -234,6 +247,7 @@ func (b *Book) judge(by Actor, may func() (string, error), build func() ([]entry
 		return nil, err
 	}
 	events, at := []ledger.Event{b.f.head}, b.now().UTC().Format(time.RFC3339Nano)
+	ended := map[uint64]bool{}
 	for i, n := range all {
 		evidence, err := json.Marshal(n.payload)
 		if err == nil && role != "" {
@@ -247,6 +261,9 @@ func (b *Book) judge(by Actor, may func() (string, error), build func() ([]entry
 		}
 		if err == nil && len(orchestrates) != 0 {
 			evidence, err = withField(evidence, orchestratesField, orchestrates[i])
+		}
+		if tags := b.f.tagsOfEnded(n, ended); err == nil && len(tags) != 0 {
+			evidence, err = withField(evidence, "MachineTags", tags)
 		}
 		if err != nil {
 			return nil, err
@@ -693,6 +710,9 @@ func (v view) keeps(tags []string, by Actor) error {
 
 func (v view) rewordable() error {
 	it, id := v.it, v.it.ID
+	if err := v.excepted(); err != nil {
+		return err
+	}
 	for _, open := range it.Open {
 		what := "the work of step " + it.Step
 		if open.Gate != "" {
@@ -800,27 +820,30 @@ func (b *Book) begin(a Action, by Actor, worker string, author Author) error {
 }
 
 func (b *Book) begins(a Action, by Actor, worker string, author Author, done bool) error {
-	return b.record(by, RightChange, func() (entry, error) {
+	return b.recordAll(by, RightChange, func() ([]entry, error) {
 		if a.Kind != KindOffer && by.Kind != ledger.KindSatelle {
-			return entry{}, refuse("only Satelle carries out what is due, and %s is not Satelle", by.Name)
+			return nil, refuse("only Satelle carries out what is due, and %s is not Satelle", by.Name)
 		}
 		if a.Kind == KindTask || a.Kind == KindOffer {
-			return b.start(a, by, false)
+			return one(func() (entry, error) { return b.start(a, by, false) })()
 		}
 		v, err := b.view(a.Item)
 		if err != nil {
-			return entry{}, err
+			return nil, err
 		}
 		if !slices.ContainsFunc(v.item(v.it), func(due Action) bool { return reflect.DeepEqual(due, a) }) {
-			return entry{}, refuse("%s for %s is no longer due: it has moved on since", a.Kind, a.Item)
+			return nil, refuse("%s for %s is no longer due: it has moved on since", a.Kind, a.Item)
 		}
 		op := map[Kind]string{KindMove: OpMoved, KindSkip: OpSkipped, KindStand: OpStood, KindStay: OpStayed, KindDecline: OpDeclined, KindGoOn: OpUnpaused, KindEnd: OpEnded, KindAdopt: OpAdopted}[a.Kind]
 		n := a
 		n.Revision.Paths = nil
 		switch {
 		case a.Kind == KindExpire:
-			return entry{OpFinished, a.Item, a.Step, a.Answer(Cannot, a.Reason)}, nil
+			return []entry{{OpFinished, a.Item, a.Step, a.Answer(Cannot, a.Reason)}}, nil
 		case a.begins():
+			if a.Kind != KindPerson && !done && b.f.state.Pool.Stops(worker) {
+				return nil, refuse("the work of %s at %s is not started: %s is being stopped", a.Item, a.Step, b.f.state.Pool.Machine)
+			}
 			op = OpStarted
 			n.Passes = v.passesOver(a)
 			n.Session = author.Session
@@ -832,7 +855,7 @@ func (b *Book) begins(a Action, by Actor, worker string, author Author, done boo
 			n.For = author.For
 			n.Reason = cmp.Or(author.Reason, a.Reason)
 			if a.Kind != KindPerson {
-				n.Worker, n.Machine, n.Overdue = worker, author.Machine, author.Overdue
+				n.Worker, n.Machine, n.MachineTags, n.Overdue = worker, author.Machine, author.MachineTags, author.Overdue
 			} else {
 				unlike := ""
 				if a.Last != nil {
@@ -845,9 +868,9 @@ func (b *Book) begins(a Action, by Actor, worker string, author Author, done boo
 				}
 			}
 		case op == "":
-			return entry{}, refuse("there is nothing to record for %s", a.Kind)
+			return nil, refuse("there is nothing to record for %s", a.Kind)
 		}
-		return entry{op, a.Item, a.Step, n}, nil
+		return b.lifts(func() (entry, error) { return entry{op, a.Item, a.Step, n}, nil })()
 	})
 }
 
@@ -1104,8 +1127,14 @@ func (it *Item) Left() error {
 
 func (v view) take(to, step, reason string, by Actor) (entry, error) {
 	it, id := v.it, v.it.ID
-	if err := v.resting(); err != nil {
-		return entry{}, err
+	if it.Paused != nil {
+		err := v.excepted()
+		if !v.flow.Steps[to].End {
+			err = v.resting()
+		}
+		if err != nil {
+			return entry{}, err
+		}
 	}
 	if it.Ended && it.Run != nil {
 		return entry{}, refuse("%s is a run of schedule %s that ended, and goes no further", id, it.Run.Schedule)
@@ -1113,7 +1142,7 @@ func (v view) take(to, step, reason string, by Actor) (entry, error) {
 	if it.Ended && !v.step.End {
 		return entry{}, refuse("%s is a trial that ended at %s, and goes no further", id, it.Step)
 	}
-	if it.Request != nil && (it.Request.To == to || !v.queues()) {
+	if it.Request != nil && !v.rests() && (it.Request.To == to || !v.queues()) {
 		return entry{}, refuse("a move of %s to %s is already being judged", id, it.Request.To)
 	}
 	denied := refuse("the workflow has no route for %s from %s to %s", id, it.Step, to)
@@ -1248,7 +1277,7 @@ func (v view) unpausable(by Actor) error {
 	if v.it.Paused == nil {
 		return refuse("%s is not on hold", v.it.ID)
 	}
-	return nil
+	return v.excepted()
 }
 
 func (b *Book) Pause(id, after string, until time.Time, reason string, by Actor) error {
@@ -1280,17 +1309,23 @@ func (b *Book) Pause(id, after string, until time.Time, reason string, by Actor)
 func (b *Book) Order(ids []string, by Actor) error {
 	return b.record(by, RightChange, func() (entry, error) {
 		if !by.is(Orchestrator) {
-			return entry{}, refuse("the stories before the step where stories wait are put in order by a person of the factory or the orchestrator, and %s is neither", by.Name)
+			return entry{}, refuse("stories are put in order by a person of the factory or the orchestrator, and %s is neither: ask one of them for it", by.Name)
 		}
 		for i, id := range ids {
 			v, err := b.view(id)
 			switch {
+			case v.it == nil:
+				return entry{}, refuse("there is no item %s: satelle story ls lists the stories", id)
+			case v.it.Ended:
+				return entry{}, refuse("%s ended at %s, and only an open story is put in order: leave it out", id, v.it.Step)
 			case err != nil:
 				return entry{}, err
-			case !v.held():
-				return entry{}, refuse("%s is at %s, and only a story before %s is put in order", id, v.it.Step, v.flow.Place())
+			case len(v.it.Carries) != 0:
+				return entry{}, refuse("%s is a task: name a story that it carries, and the task has the place of that story", id)
+			case v.it.IsTask():
+				return entry{}, refuse("%s is a task that carries no story, and only stories are put in order: leave it out", id)
 			case slices.Contains(ids[:i], id):
-				return entry{}, refuse("%s is named twice", id)
+				return entry{}, refuse("%s is named twice: name it once, at the place that it should have", id)
 			}
 			if err := b.f.applied.MayLead(by, v.it); err != nil {
 				return entry{}, err
@@ -1301,34 +1336,16 @@ func (b *Book) Order(ids []string, by Actor) error {
 }
 
 func (b *Book) keepsPlaces(ids []string, by Actor) []string {
-	d := deciding(b.f.applied, b.f.state, b.now())
-	var before, line []string
-	stays := map[int]string{}
-	for _, id := range slices.Concat(b.f.state.Line, b.f.state.Live) {
-		it := b.f.state.Items[id]
-		if it.Trial != nil || slices.Contains(before, id) || !d.view(it).held() {
+	line, at := slices.Clone(ids), 0
+	for _, id := range b.f.state.Line {
+		it := b.f.item(id)
+		if it == nil || it.Ended {
 			continue
 		}
-		if !it.Process && !slices.Contains(ids, id) && b.f.applied.MayLead(by, it) != nil {
-			stays[len(before)] = id
+		if !slices.Contains(ids, id) && b.f.applied.MayLead(by, it) != nil {
+			line = slices.Insert(line, min(at, len(line)), id)
 		}
-		before = append(before, id)
-	}
-	if len(stays) == 0 {
-		return ids
-	}
-	others := slices.Clone(ids)
-	for _, id := range b.f.state.Live {
-		if slices.Contains(before, id) && !slices.Contains(ids, id) && !slices.Contains(slices.Collect(maps.Values(stays)), id) {
-			others = append(others, id)
-		}
-	}
-	for i := 0; len(others) != 0 || stays[i] != ""; i++ {
-		if id := stays[i]; id != "" {
-			line = append(line, id)
-			continue
-		}
-		line, others = append(line, others[0]), others[1:]
+		at++
 	}
 	return line
 }

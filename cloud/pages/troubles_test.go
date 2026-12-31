@@ -115,7 +115,7 @@ func TestBlockersAndLimitsStandAmongTheActionsWithTheirNumberAndForWhomTheyAre(t
 	w := layout(t)
 	w.source.beat(working(4, "home"), working(5, "nut"))
 	w.finds(away(), spent(), lacking("sto_waits"))
-	want := map[string]string{noServe: "limit orchestrator nut: not serving", atLimit: "limit nobody scribe: at its limit", noQuill: "blocker orchestrator tool quill: missing"}
+	want := map[string]string{noServe: "nut: not serving limit orchestrator", atLimit: "scribe: at its limit limit nobody", noQuill: "tool quill: missing blocker orchestrator"}
 	for _, path := range []string{home, needs} {
 		body := w.page(path)
 		for key, says := range want {
@@ -155,7 +155,7 @@ func TestWhatNeedsTheOperatorStandsFirstAndAloneHasTheColourOfAnAlert(t *testing
 			}
 			who, kind := whoIn(row), "another"
 			for _, of := range []string{"blocker", "limit"} {
-				if strings.Contains(between(row, `<td class="stage">`, "</td>"), of) {
+				if strings.Contains(between(row, `<span class="standing">`, "</span> "), of) {
 					kind = of
 				}
 			}
@@ -380,7 +380,7 @@ func TestWhileNoMachineIsPrimeTheListSaysWhichMachinesDoNotAnswer(t *testing.T) 
 	for _, path := range []string{home, needs} {
 		body := w.page(path)
 		w.equal("the rows on "+path, entriesOf(body), "machine-4", "machine-5", w.rowAt(atLimit))
-		if got, want := words(rowsOf(body)["machine-5"]), "Machine no answer operator m5: No machine takes work 3h 4m"; got != want {
+		if got, want := words(rowsOf(body)["machine-5"]), "m5 m5: No machine takes work no answer operator 3h 4m"; got != want {
 			t.Errorf("on %s the machine says %q, and not %q", path, got, want)
 		}
 		w.equal("the number", textsOf(viewsOf(body))[1:2], "Actions 2")

@@ -136,8 +136,8 @@ func TestAClosedActionSaysWhatIsAskedByWhomAndSinceWhen(t *testing.T) {
 		time.Sleep(time.Hour)
 		for _, path := range []string{home, needs} {
 			for key, want := range map[string]string{
-				"s-sto_1": fmt.Sprintf("%d do operator Fetch the paper (Ode) 2h 0m", first),
-				"s-sto_2": fmt.Sprintf("%d decide operator Which ink (Sonnet) 1h 0m", second),
+				"s-sto_1": fmt.Sprintf("%d Fetch the paper (Ode) do operator 2h 0m", first),
+				"s-sto_2": fmt.Sprintf("%d Which ink (Sonnet) decide operator 1h 0m", second),
 			} {
 				if got := words(w.line(path, key)); got != want {
 					t.Errorf("%s of %s is %q, and not %q", key, path, got, want)
@@ -184,7 +184,7 @@ func TestAnOpenedRequestForPermissionShowsWhatWillBeDoneToWhatAndWhatARefusalMea
 	t.Parallel()
 	w := newWorld(t)
 	n := w.endsWith("sto_1", permit)
-	w.has("the row of the request", words(w.line(needs, "s-sto_1")), "allow operator Empty the attic (Title of sto_1)")
+	w.has("the row of the request", words(w.line(needs, "s-sto_1")), "Empty the attic (Title of sto_1) allow operator")
 	detail := w.detail("sto_1")
 	w.has("the opened request", words(detail), fmt.Sprintf("%s Asked by scribe @ desk , as action %d What exactly will happen %s To what %s Command, as scribe wrote it", permit.Reason, n, permit.Act, permit.Target), "Refuse "+permit.Refused)
 	if want := fmt.Sprintf("<pre class=\"text\" id=\"command-%d\">\n%s</pre>", n, permit.Command); !strings.Contains(html.UnescapeString(detail), want) || !strings.Contains(detail, fmt.Sprintf(`data-copy="command-%d" hidden>Copy</button>`, n)) {
@@ -509,9 +509,9 @@ func TestAnActionNamesTheOperatorOrTheOrchestratorRightAfterItsKind(t *testing.T
 	marked, open, allow := w.asks("sto_1", errand), w.asks("sto_2", choosing), w.asks("sto_3", permit)
 	w.must(w.book.Release(marked, itsKey, keeper))
 	for id, want := range map[string]string{
-		"sto_1": fmt.Sprintf("%d do operator Fetch the paper (Title of sto_1)", marked),
-		"sto_2": fmt.Sprintf("%d decide orchestrator Which ink (Title of sto_2)", open),
-		"sto_3": fmt.Sprintf("%d allow operator Empty the attic (Title of sto_3)", allow),
+		"sto_1": fmt.Sprintf("%d Fetch the paper (Title of sto_1) do operator", marked),
+		"sto_2": fmt.Sprintf("%d Which ink (Title of sto_2) decide orchestrator", open),
+		"sto_3": fmt.Sprintf("%d Empty the attic (Title of sto_3) allow operator", allow),
 	} {
 		story := listed + "/" + id
 		for _, path := range []string{home, needs} {
@@ -659,12 +659,12 @@ func TestTheTitleOfAnActionSaysWhatIsAskedAndAboutWhichStory(t *testing.T) {
 	plain := w.wonders("sto_8")
 	for _, path := range []string{home, needs, filter(engine.InActions)} {
 		for key, want := range map[string]string{
-			"s-sto_6":      fmt.Sprintf("%d do operator Fetch the paper (Title of sto_6)", doing),
-			"s-sto_7":      fmt.Sprintf("%d decide operator Does Title of sto_7 please?", question),
-			"s-sto_8":      fmt.Sprintf("%d decide operator Is it good? (Title of sto_8)", plain),
-			"s-sto_1":      "sto_1 inking operator Ode to rain: patron is asked to pass it",
-			"s-sto_3":      "sto_3 ! limbo orchestrator Lost limerick: the ink ran dry",
-			"queue-monday": "Queue waits operator queue monday holds 1 and waits to be started by person",
+			"s-sto_6":      fmt.Sprintf("%d Fetch the paper (Title of sto_6) do operator", doing),
+			"s-sto_7":      fmt.Sprintf("%d Does Title of sto_7 please? decide operator", question),
+			"s-sto_8":      fmt.Sprintf("%d Is it good? (Title of sto_8) decide operator", plain),
+			"s-sto_1":      "sto_1 Ode to rain: patron is asked to pass it inking operator mood :wet tag :long",
+			"s-sto_3":      "sto_3 Lost limerick: the ink ran dry ! limbo orchestrator",
+			"queue-monday": "Queue queue monday holds 1 and waits to be started by person waits operator",
 		} {
 			if got := w.ageless(path, w.line(path, key)); got != want {
 				t.Errorf("%s of %s is %q, and not %q", key, path, got, want)
@@ -870,7 +870,7 @@ func TestTheQuestionOfAStepIsReadAndAnsweredOnItsPage(t *testing.T) {
 		return uint64(len(w.source.events["fac_1"]))
 	}
 	one, two, three := asks("sto_1"), asks("sto_2"), asks("sto_3")
-	if got, want := w.ageless(needs, w.line(needs, "s-sto_1")), fmt.Sprintf("%d decide operator Is Title of sto_1 worth the ink?", one); got != want {
+	if got, want := w.ageless(needs, w.line(needs, "s-sto_1")), fmt.Sprintf("%d Is Title of sto_1 worth the ink? decide operator", one); got != want {
 		t.Errorf("the row is %q, and not %q", got, want)
 	}
 	w.inOrder("the opened question", w.openedAt(needs, "s-sto_1"), "Is Title of sto_1 worth the ink?", "step idea asks about revision rev-sto_1", "Yes It is shelved.", "No It is inked again.", "Yes No", "Open the story that waits")

@@ -145,6 +145,38 @@ type Setting struct {
 	By      string     `json:",omitempty"`
 	At      *time.Time `json:",omitempty"`
 	Reason  string     `json:",omitempty"`
+	Note    string     `json:",omitempty"`
+}
+
+type PoolRole struct {
+	Role    string
+	Waiting int
+	There   int
+	Coming  int
+	Wanted  int
+	Fewest  int
+	Most    int
+}
+
+type PoolFailure struct {
+	Call string
+	Why  string
+	Next time.Time
+}
+
+type PoolStatus struct {
+	At      time.Time    `json:",omitzero"`
+	Roles   []PoolRole   `json:",omitempty"`
+	Used    string       `json:",omitempty"`
+	Lost    []string     `json:",omitempty"`
+	Call    string       `json:",omitempty"`
+	Since   *time.Time   `json:",omitempty"`
+	Why     string       `json:",omitempty"`
+	Failure *PoolFailure `json:",omitempty"`
+}
+
+func NotEnded(all []engine.Exception) (left []engine.Exception) {
+	return slices.DeleteFunc(slices.Clone(all), func(x engine.Exception) bool { return x.Ended != nil })
 }
 
 type Orchestrates struct {
@@ -159,6 +191,7 @@ type Joined struct {
 	CanRun  map[int64]CanRun   `json:",omitempty"`
 	Stories map[int64]Stories  `json:",omitempty"`
 	Types   map[int64]string   `json:",omitempty"`
+	Tags    map[int64][]string `json:",omitempty"`
 	Offers  map[int64][]string `json:",omitempty"`
 }
 
@@ -169,6 +202,9 @@ type Told struct {
 	Kept    []Unheard         `json:"kept"`
 	Missing []string          `json:"missing"`
 	Files   []string          `json:"files"`
+	Pool    struct {
+		Shows *PoolStatus `json:"shows"`
+	} `json:"pool"`
 }
 
 func (t Told) Of(a engine.Action) (why string, full bool) {
@@ -177,6 +213,9 @@ func (t Told) Of(a engine.Action) (why string, full bool) {
 
 func ToldBy(h cloud.Host) (t Told) {
 	json.Unmarshal(h.Offer, &t)
+	if t.Pool.Shows != nil {
+		t.Pool.Shows.At = h.Seen
+	}
 	return t
 }
 
@@ -658,7 +697,10 @@ func (c Crew) unpassed() (all []Unpassed) {
 }
 
 func SettingOf(v engine.RunningValue) Setting {
-	s := Setting{Key: v.Key, Machine: v.Machine, Value: v.Value, By: v.By, Reason: v.Reason}
+	s := Setting{Key: v.Key, Machine: v.Machine, Value: v.Read(), By: v.By, Reason: v.Reason}
+	if v.Key == engine.RunningType && v.Value == engine.Dedicated {
+		s.Note = engine.NowServer
+	}
 	if !v.At.IsZero() {
 		s.At = &v.At
 	}
@@ -680,10 +722,11 @@ func (o StatusOf) unusual() (all []Setting) {
 			without = strconv.Itoa(most)
 		}
 		if of, set := r.Own(v.Key, ""); set && v.Machine != "" {
-			without = of.Value
+			without = of.Read()
 		}
-		if _, err := engine.RunningNamed(v.Key); err == nil && v.Value != without && r.Counts(v, v.Machine) {
-			all = append(all, SettingOf(v))
+		s := SettingOf(v)
+		if _, err := engine.RunningNamed(v.Key); err == nil && (s.Value != without || s.Note != "") && r.Counts(v, v.Machine) {
+			all = append(all, s)
 		}
 	}
 	return all
@@ -739,7 +782,7 @@ func (s *Status) Turns(o StatusOf, turns []Turn, asides Asides, more ...StatusLi
 		}
 		if t.Rules {
 			if role := o.withoutRole(a, t.Stays); role != "" {
-				says(role + o.Resting(o.Running, t.Stays))
+				says(role + o.Resting(o.Running, a, t.Stays))
 			}
 		}
 		if t.Words && (a.Works() || a.Kind == engine.KindCheck) {
@@ -930,18 +973,21 @@ func (o StatusOf) StoriesAt(h cloud.Host) (s Stories) {
 }
 
 func (o StatusOf) Joined() *Joined {
-	j := &Joined{Hosts: o.Hosts, Shorts: cloud.Shorts(o.Names), CanRun: map[int64]CanRun{}, Stories: map[int64]Stories{}, Types: map[int64]string{}, Offers: map[int64][]string{}}
+	j := &Joined{Hosts: o.Hosts, Shorts: cloud.Shorts(o.Names), CanRun: map[int64]CanRun{}, Stories: map[int64]Stories{}, Types: map[int64]string{}, Tags: map[int64][]string{}, Offers: map[int64][]string{}}
 	delete(j.Shorts, 0)
 	for _, h := range o.Hosts {
 		if can, shown := o.ShowsRoles(h); shown {
 			j.CanRun[h.ID] = can
 		}
-		said, serves := h.Type(), h.Serves && !h.Gone
+		said, tags, serves := h.Type(), h.Tags(), h.Serves && !h.Gone
 		if h.This {
-			said, serves = o.Own.Type, o.Serving
+			said, tags, serves = o.Own.Type, o.Own.Tags, o.Serving
 		}
 		j.Stories[h.ID] = o.StoriesAt(h)
 		j.Types[h.ID], _ = o.Running.Type(o.machineOf(h), said)
+		if tags = o.Running.Tags(o.machineOf(h), tags); len(tags) != 0 {
+			j.Tags[h.ID] = tags
+		}
 		if words := WordsIn(o.equipment(h).Has); serves && len(words) != 0 {
 			j.Offers[h.ID] = words
 		}
@@ -991,7 +1037,7 @@ func (o StatusOf) Says(asides Asides, left func(engine.Action) (time.Duration, b
 		"actions": s.Actions, "troubles": s.Troubles, "person": s.Person, "orchestrator": s.Orchestrator, "on_hold": s.OnHold, "queues": s.Queues, "load": s.Load, "intake": s.Intake,
 		"waiting": s.Waiting, "next": s.Next, "views": s.Views, "joined": joined, "others": s.Others, "parallel": s.Parallel, "unpassed": s.Unpassed, "settings": s.Settings,
 		"unheard": s.Unheard, "messages": s.Messages, "past": s.Past, "wishes": s.Wishes, "asks": s.Asks, "kept_from": s.KeptFrom, "attached": s.Attached, "schedules": s.Schedules,
-		"session": o.session()}
+		"session": o.session(), "exceptions": NotEnded(o.State.Exceptions), "pool": o.Told.Pool.Shows}
 }
 
 func (o StatusOf) session() any {

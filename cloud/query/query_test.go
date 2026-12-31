@@ -33,9 +33,10 @@ func facts(items ...*engine.Item) *query.Facts {
 		f.State.Items[it.ID], f.State.Order = it, append(f.State.Order, it.ID)
 	}
 	var events []ledger.Event
+	tags := map[int]string{2: `,"MachineTags":["machine:container","a"]`, 4: `,"MachineTags":["machine:container"]`}
 	for i := range 6 {
 		subject := []string{"sto_a", "sto_b"}[i%2]
-		events = append(events, ledger.Event{Sequence: uint64(i + 1), At: noon.Add(time.Duration(i-6) * time.Hour).Format(time.RFC3339Nano), Operation: "engine.moved", Subject: subject, Evidence: fmt.Sprintf(`{"Reason":"reason %d"}`, i+1)})
+		events = append(events, ledger.Event{Sequence: uint64(i + 1), At: noon.Add(time.Duration(i-6) * time.Hour).Format(time.RFC3339Nano), Operation: "engine.moved", Subject: subject, Evidence: fmt.Sprintf(`{"Reason":"reason %d"%s}`, i+1, tags[i])})
 	}
 	f.Events = func(span ledger.Span, each func(ledger.Event) bool) error {
 		all := slices.Clone(events)
@@ -67,7 +68,9 @@ func TestAQuestionChoosesRowsFieldsOrderAndNumber(t *testing.T) {
 	held.Paused = &engine.Pause{Reason: "no money"}
 	ended.Ended = true
 	f := facts(story("sto_a", "open", time.Hour, "x", "y"), story("sto_b", "shut", 2*time.Hour, "y"), story("sto_c", "shut", 3*time.Hour), held, ended)
-	f.Hosts = []cloud.Host{{ID: 7, Machine: "desk", Serves: true}, {ID: 2, Machine: "attic", Serves: true}, {ID: 5, Machine: "nut", Gone: true}}
+	said := json.RawMessage(`{"tags":["machine:container","a"]}`)
+	f.Hosts = []cloud.Host{{ID: 7, Machine: "desk", Serves: true, Offer: said}, {ID: 2, Machine: "attic", Serves: true, Offer: json.RawMessage(`{"items":2}`)}, {ID: 5, Machine: "nut", Gone: true, Offer: said}}
+	f.Applied.Running = f.Applied.Running.With([]engine.RunningChange{{Key: engine.RunningTags, Machine: "nut", To: "b,c"}}, "ann", noon, "")
 	for _, c := range []struct{ part, asks, want string }{
 		{"stories", `{"give":[]}`, `[{"id":"sto_a"},{"id":"sto_b"},{"id":"sto_c"},{"id":"sto_d"},{"id":"sto_e"}]`},
 		{"stories", `{"where":{"parked":true},"give":["step","ended"]}`, `[{"id":"sto_b","step":"shut","ended":false},{"id":"sto_c","step":"shut","ended":false}]`},
@@ -79,6 +82,11 @@ func TestAQuestionChoosesRowsFieldsOrderAndNumber(t *testing.T) {
 		{"stories", `{"where":{"since":{"min":"2026-12-24T08:00:00Z","max":"2026-12-24T09:00:00Z"}},"give":[]}`, `[{"id":"sto_c"},{"id":"sto_d"}]`},
 		{"stories", `{"give":[],"order":["step","-since"],"most":3}`, `[{"id":"sto_a"},{"id":"sto_d"},{"id":"sto_b"}]`},
 		{"machines", `{"where":{"id":{"min":3}},"give":["name"],"order":["id"]}`, `[{"id":5,"name":"nut"},{"id":7,"name":"desk"}]`},
+		{"machines", `{"give":["tags"],"order":["id"]}`, `[{"id":2,"tags":[]},{"id":5,"tags":["b","c"]},{"id":7,"tags":["machine:container","a"]}]`},
+		{"machines", `{"where":{"tags":"machine:container"},"give":[]}`, `[{"id":7}]`},
+		{"machines", `{"where":{"tags":["c","none"]},"give":[]}`, `[{"id":5}]`},
+		{"events", `{"where":{"machine_tags":"machine:container"},"give":["machine_tags"]}`, `[{"id":3,"machine_tags":["machine:container","a"]},{"id":5,"machine_tags":["machine:container"]}]`},
+		{"events", `{"where":{"id":[1]},"give":["machine_tags"]}`, `[{"id":1,"machine_tags":[]}]`},
 		{"events", `{"give":["reason"],"order":["-id"],"most":2}`, `[{"id":6,"reason":"reason 6"},{"id":5,"reason":"reason 5"}]`},
 		{"events", `{"where":{"item":"sto_b"},"give":["did"],"most":2}`, `[{"id":2,"did":"moved"},{"id":4,"did":"moved"}]`},
 		{"events", `{"where":{"at":{"newer":"2h"}},"give":[]}`, `[{"id":6}]`},
