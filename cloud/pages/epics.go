@@ -218,13 +218,13 @@ func (p page) Legend() []string { return parts[:] }
 
 func (p page) Epics() table {
 	t := p.table("epics", "No story is counted yet.")
-	t.query = url.Values{}
+	t.Measure, t.query = "Progress", url.Values{}
 	for _, e := range p.kept.allEpics() {
 		r := p.row(wordOf(kindEpic), e.key(), viewAt(atEpics, e.key()), e.title)
 		if deep := min(strings.Count(e.value, "/"), deepest); deep != 0 {
 			r.Title.Class = fmt.Sprintf("deep-%d", deep)
 		}
-		r.Under = []cell{{Class: "progress", Bar: e.bar()}, {Class: "share", Text: fmt.Sprintf("%d%%", e.share())}, {Class: "numbers", Text: e.numbers()}}
+		r.Measure = []cell{{Class: "progress", Bar: e.bar()}, {Class: "share", Text: fmt.Sprintf("%d%%", e.share())}, {Class: "numbers", Text: e.numbers()}}
 		var last time.Time
 		for _, of := range e.open {
 			if at := p.kept.lastOf(of); at.After(last) {

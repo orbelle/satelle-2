@@ -85,11 +85,11 @@ func TestAC4EachAnswerHoldsWhatItsPageShows(t *testing.T) {
 	w.shows(page, "Active", "Sonnet of dust")
 	w.shows(home+"machines", "Atelier 2 0 3")
 	for _, l := range o.Runs.Items {
-		w.shows(home, l.Story+" "+l.Title+" "+l.Step+" ● "+strings.Replace(l.Who, "@", " @ ", 1)+" for ")
+		w.shows(home, l.Story+" "+l.Title+" "+l.Step+" ● "+strings.Replace(l.Who, "@", " @ ", 1)+" ")
 	}
 	for _, l := range o.Waits.Items {
 		at := map[string][2]string{"sto_4": {filter("queues/monday"), "next"}, "sto_5": {home + "start/idea", "backlog"}}[l.Story]
-		w.shows(at[0], l.Story+" "+l.Title+" "+l.Step+" "+at[1]+" for ")
+		w.shows(at[0], l.Story+" "+l.Title+" "+l.Step+" "+at[1]+" ")
 		w.has("what "+l.Story+" waits for", w.openedAt(at[0], "s-"+l.Story), "Why it waits "+strings.TrimPrefix(l.What, "waits for a machine: "))
 	}
 	same("what runs", keys(o.Runs, lineOf), "sto_2 inking: the work of the step", "sto_6 "+o.Runs.Items[1].Step+": "+o.Runs.Items[1].What)

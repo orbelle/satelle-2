@@ -208,9 +208,11 @@ details .write { margin-top: var(--space-3); }
 .listed th { text-transform: none; }
 .listed > thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .listed .row td { padding-block: 7px; vertical-align: top; }
-.listed { --id-wide: 7.2rem; --beside: clamp(4px, 0.9cqi, 10px); }
+.listed { --id-wide: 7.2rem; --ages-wide: clamp(3.9rem, 9cqi, 5.6rem); --beside: clamp(4px, 0.9cqi, 10px); }
 .listed .ids { width: var(--id-wide); }
-.listed .ages { width: clamp(3.9rem, 9cqi, 5.6rem); }
+.listed .ages { width: var(--ages-wide); }
+.measured { --measure-wide: calc(12rem + 2 * var(--beside)); }
+.measured .measures { width: var(--measure-wide); }
 .listed .id { font-family: var(--mono); font-size: 12.5px; line-height: 22px; color: var(--muted); }
 .listed .updated { font-family: var(--mono); font-size: 12px; line-height: 22px; color: var(--muted); text-align: right; }
 .rows .row .says { overflow: visible; white-space: normal; }
@@ -243,13 +245,27 @@ details .write { margin-top: var(--space-3); }
 .standing .one > .name { flex: 0 1 auto; min-width: 2ch; overflow: hidden; text-overflow: ellipsis; }
 .standing .one > .name ~ .name { flex-shrink: 1000; min-width: 0; }
 .works { margin-right: 3px; color: color-mix(in srgb, var(--kv-assignee) 60%, var(--ink)); }
-.under .bar { display: block; width: clamp(6rem, 24cqi, 18rem); height: 12px; margin-top: 4px; }
+.rows .row .measure { overflow: visible; white-space: normal; color: var(--muted); font-size: var(--text-meta); line-height: 20px; }
+.measure > div { display: flex; flex-wrap: wrap; gap: 0 8px; }
+.measure .places { display: flex; flex-wrap: wrap; gap: 0 4px; white-space: nowrap; }
+.measure .progress { flex: 0 1 7rem; }
+.measure .bar { display: block; width: 100%; height: 12px; margin-top: 4px; }
 .bar rect { fill: currentColor; }
-.under .meter { font-size: 12px; }
+.measure .meter { font-size: 12px; }
 @container (max-width: 44rem) {
   .listed { --id-wide: 5.7rem; }
   .listed :is(.id, .updated) { font-size: 11px; }
   .listed .under { width: calc(100cqi - 2 * var(--beside)); margin-left: calc(-1 * var(--id-wide)); font-size: 11.5px; }
+  .measured { --measure-wide: calc(8rem + 2 * var(--beside)); }
+  .measured .under { width: calc(100cqi - var(--measure-wide) - var(--ages-wide) - 2 * var(--beside)); }
+  .rows .row .measure { font-size: 11.5px; }
+  .measure .progress { flex-basis: 4.5rem; }
+}
+@container (max-width: 28rem) {
+  .measured { --measure-wide: 5.9rem; }
+  .measure > div { column-gap: 4px; }
+  .measure .progress { flex-basis: 3rem; }
+  .measure .meter { font-size: 7.5px; }
 }
 .list .word { --badge-c: var(--muted); max-width: 100%; padding: 0; color: inherit; }
 .list .word:is(.tone-running, .tone-waiting, .tone-held, .tone-parked) { color: color-mix(in srgb, var(--badge-c) 62%, var(--ink)); }

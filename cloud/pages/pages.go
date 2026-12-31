@@ -509,8 +509,10 @@ func (h *Pages) show(k *kept, f Factory, factories []Factory, template string, b
 		}
 	}
 	p.Layout.Title, p.Layout.Keep = title+" · "+f.Name, keptAs(w, r, template)
-	if template == "act" && p.Asked().State == stateWaits {
-		p.Layout.Again = again
+	if template == "act" {
+		if s := p.Asked(); s.State == stateWaits && s.Takes == nil {
+			p.Layout.Again = again
+		}
 	}
 	ids := sentBy(r)
 	left := ids

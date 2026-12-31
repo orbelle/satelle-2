@@ -12,6 +12,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/cloud/store"
 	"github.com/orbelle/satelle/v2/engine"
@@ -432,11 +433,24 @@ func TestAStoppedStoryIsTriedAgainAlthoughANewerProgramWroteItsRowBefore(t *test
 func TestEventsStoredWithoutLiveRowsAreWorkedInByWhoComesNext(t *testing.T) {
 	t.Parallel()
 	s := open(t)
-	account, _ := s.ann(t)
+	account, session := s.ann(t)
 	who := s.host(t, account)
 	events := ledgerOf(t, 3, 1)
 	s.holds(t, s.hub, who, events)
 	conn := connect(t, s.Owner)
+	misses := func(when string, from int) {
+		t.Helper()
+		a, err := s.server.Services(t.Context(), s.access(t, session))
+		must(t, err)
+		want := cloud.LiveRows{Behind: uint64(len(events) - from)}
+		if from < len(events) {
+			want.Since, err = time.Parse(time.RFC3339Nano, events[from].At)
+			must(t, err)
+		}
+		if a.LiveRows.Behind != want.Behind || !a.LiveRows.Since.Equal(want.Since) {
+			t.Errorf("%s the rows are said to miss %+v, and not %+v", when, a.LiveRows, want)
+		}
+	}
 	stores := func(n int) {
 		t.Helper()
 		from := len(events)
@@ -457,6 +471,7 @@ func TestEventsStoredWithoutLiveRowsAreWorkedInByWhoComesNext(t *testing.T) {
 		if sequence, _, _, _, _ := s.stands(t, conn); sequence != int64(want) {
 			t.Errorf("%s the rows are at %d, and not at %d", when, sequence, want)
 		}
+		misses(when, want)
 	}
 	loads := func() *store.Live {
 		t.Helper()
@@ -488,6 +503,12 @@ func TestEventsStoredWithoutLiveRowsAreWorkedInByWhoComesNext(t *testing.T) {
 	if all, err := s.server.Unfilled(t.Context()); err != nil || len(all) != 0 {
 		t.Errorf("the rounds go on with %v %v", all, err)
 	}
+	stores(2)
+	misses("before anybody works two events in", len(events)-2)
+	cloudtest.Exec(t, s.Owner, "UPDATE cloud.live SET filled = NULL")
+	misses("while the rows are not filled", 0)
+	cloudtest.Exec(t, s.Owner, "SET session_replication_role = replica", "DELETE FROM cloud.live")
+	misses("without rows", 0)
 }
 
 func TestAFillingThatAnotherProgramHasEndedIsNotBegunAgain(t *testing.T) {

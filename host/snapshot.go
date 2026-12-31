@@ -90,36 +90,45 @@ func Record(root string, by *Opener) (*Factory, error) {
 func fromKept(root string, by *Opener, through func(*Store) engine.Store) (*Factory, error) {
 	return open(root, func(f *Factory, host string) error {
 		f.reads = &snapshot{by: by}
-		s, why := openShelf(f.runtime(stateFile))
-		last, err := f.store.last()
-		if err != nil {
-			if s != nil {
-				s.close()
+		var last uint64
+		uses := func() (why, err error) {
+			if last, err = f.store.last(); err != nil {
+				return nil, err
 			}
-			return err
-		}
-		if why == nil {
+			s, why := openShelf(f.runtime(stateFile))
+			if why != nil {
+				return why, nil
+			}
 			f.reads.found = s.stateHead
 			if why = f.store.fits(s.stateHead, by.Form, last); why == nil {
 				why = f.asidesFrom(s)
 			}
-			if why == nil {
-				f.reads.shelf = s
-				f.Book, err = f.restored(through(f.store), s, by, last, host, time.Now)
+			if why != nil {
+				s.close()
+				return why, nil
+			}
+			f.reads.shelf = s
+			f.Book, err = f.restored(through(f.store), s, by, last, host, time.Now)
+			return nil, err
+		}
+		return f.usesOrMakes(by.Ends, uses, func(why error) (err error) {
+			f.madeAgain(by, last, why)
+			if f.Book, err = engine.Open(through(f.store), host, time.Now); err != nil || f.keepState() != nil {
 				return err
 			}
-			s.close()
-		}
-		f.madeAgain(by, last, why)
-		f.Book, err = engine.Open(through(f.store), host, time.Now)
-		return err
+			_, err = uses()
+			return err
+		})
 	})
 }
 
 func (f *Factory) restored(store engine.Store, s *stateShelf, by *Opener, to uint64, host string, now func() time.Time) (*engine.Book, error) {
 	b, err := engine.Restore(store, s, host, now)
 	if err == nil {
-		b.Loses(func(why error) { f.madeAgain(by, to, why) })
+		b.Loses(func(why error) (done func(), err error) {
+			f.madeAgain(by, to, why)
+			return f.takesTurn(by.Ends)
+		})
 	}
 	return b, err
 }

@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
 )
@@ -99,6 +100,72 @@ func (at target) head(ctx context.Context, session string) error {
 	}
 	if head.Sequence == 0 || head.Hash == "" {
 		return errors.New(cloud.HeadPath + " names no event")
+	}
+	return nil
+}
+
+func (at target) services(ctx context.Context, session string) (said cloud.Services, err error) {
+	answer, body, err := at.ask(ctx, http.MethodGet, at.server+cloud.ServicesPath+"?"+url.Values{"factory": {at.factory}}.Encode(), session, nil)
+	if err != nil {
+		return said, err
+	}
+	if answer.StatusCode != http.StatusOK || json.Unmarshal(body, &said) != nil {
+		return cloud.Services{}, fmt.Errorf("%s answers %d: %s", cloud.ServicesPath, answer.StatusCode, short(string(body)))
+	}
+	return said, nil
+}
+
+func (at target) stand(ctx context.Context, session string, said cloud.Services, tell func(what, good string, err error) bool) {
+	names := []string{cloud.ServerName}
+	if !said.Hub.Own {
+		names = append(names, cloud.HubName)
+		var err error
+		if said.Hub.Answers == nil || !*said.Hub.Answers {
+			err = errors.New("it does not answer at the address that the server has for it")
+		}
+		tell(cloud.HubName+" for "+cloud.ServerName, "answers", err)
+	}
+	for _, name := range names {
+		heard, blind := 0, 0
+		for _, c := range said.Copies {
+			if c.Name != name || c.Silent {
+				continue
+			}
+			if heard++; c.Database {
+				continue
+			}
+			blind++
+			where := ""
+			if c.Machine != "" {
+				where = " on " + c.Machine
+			}
+			tell("a copy of "+name+where, "", errors.New("its database does not answer"))
+		}
+		if heard == 0 {
+			tell(name, "", errors.New("no copy of it is heard"))
+		} else if blind == 0 {
+			tell("every copy of "+name, "that is heard has a database that answers", nil)
+		}
+	}
+	tell("the live rows of "+at.factory, "hold every event", at.catchesUp(ctx, session, said.LiveRows))
+}
+
+func (at target) catchesUp(ctx context.Context, session string, rows cloud.LiveRows) error {
+	for end := time.Now().Add(at.limit); rows.Behind != 0; {
+		left := time.Until(end)
+		if left <= 0 {
+			since := ""
+			if !rows.Since.IsZero() {
+				since = " since " + rows.Since.UTC().Format(time.RFC3339)
+			}
+			return fmt.Errorf("they are %d events behind%s", rows.Behind, since)
+		}
+		time.Sleep(min(left, time.Second))
+		said, err := at.services(ctx, session)
+		if err != nil {
+			return err
+		}
+		rows = said.LiveRows
 	}
 	return nil
 }

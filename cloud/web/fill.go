@@ -19,6 +19,9 @@ func (w *web) fills(ctx context.Context) error {
 	for _, u := range all {
 		err = cmp.Or(err, w.store.Fill(ctx, u, rests(ctx, w.Still)))
 	}
+	if err != nil && ctx.Err() == nil {
+		service.Fail(ctx, err)
+	}
 	return err
 }
 

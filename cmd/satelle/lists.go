@@ -398,7 +398,7 @@ func (c call) status(f *host.Factory) error {
 	if err := mayRead(f, ""); err != nil {
 		return err
 	}
-	service := host.LookAtService(c.ctx, f.Root)
+	service := host.LookAtService(c.ctx, f.Root, true)
 	s, err := f.Status(c.ctx)
 	if err != nil {
 		if !c.json {
@@ -602,6 +602,9 @@ func head(s host.Status) []string {
 	}
 	if s.Shared != nil {
 		lines = append(lines, s.Shared.String())
+	}
+	if s.RunMemory != nil {
+		lines = append(lines, s.RunMemory.String())
 	}
 	if s.Change != nil {
 		lines = append(lines, changes(s))

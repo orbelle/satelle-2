@@ -190,7 +190,7 @@ func (f *Factory) begin(ctx context.Context, agent Agent, s session, env []strin
 	if err != nil {
 		return nil, err
 	}
-	argv := append(append(through, program), use.args(s)...)
+	argv := append(append(f.limited(through, s.config), program), use.args(s)...)
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Dir = s.dir
 	cmd.Env = slices.Concat(without(withoutMarkers(append(around, env...)), use.outranks), use.sets, []string{"SATELLE_SESSION=" + s.id})
@@ -310,6 +310,8 @@ func (f *Factory) run(ctx context.Context, agent Agent, s session, env []string)
 	switch {
 	case c.late || errors.Is(ctx.Err(), context.DeadlineExceeded):
 		return a, fmt.Errorf("%s was stopped: the limit of %s for one session ran out", agent.Program, agent.Limit)
+	case c.spent != 0:
+		return a, errors.New(f.outOfMemory(agent.Program, c.spent))
 	case a.fault != "":
 		said := reach(a.fault)
 		return a, fmt.Errorf("%s: %s", agent.Program, said)

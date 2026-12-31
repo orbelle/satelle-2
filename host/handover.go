@@ -1,6 +1,7 @@
 package host
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -354,6 +355,7 @@ type process struct {
 	Over     bool      `json:",omitempty"`
 	Lost     bool      `json:",omitempty"`
 	Status   uint32    `json:",omitempty"`
+	Memory   int64     `json:",omitempty"`
 	Pipes    []int     `json:",omitempty"`
 	Rests    [][]int   `json:",omitempty"`
 	Activity *activity `json:",omitempty"`
@@ -361,7 +363,7 @@ type process struct {
 
 func (c *child) recorded(f *Factory, l *loans) (p *process, err error) {
 	p = &process{ID: c.pid, File: c.file, Scratch: c.scratch, Attached: c.attached, SignIn: c.signIn, Output: filepath.Join(c.scratch, "out"), Session: c.session, Deadline: c.deadline,
-		Late: c.late, Over: c.exited, Lost: c.lost, Status: uint32(c.status)}
+		Late: c.late, Over: c.exited, Lost: c.lost, Status: uint32(c.status), Memory: cmp.Or(c.spent, spentIn(c.file))}
 	if c.session == "" {
 		return p, nil
 	}
@@ -398,7 +400,7 @@ func (c *child) recorded(f *Factory, l *loans) (p *process, err error) {
 
 func (p *process) child(f *Factory) (*child, error) {
 	c := &child{pid: p.ID, file: p.File, scratch: p.Scratch, attached: p.Attached, signIn: p.SignIn, session: p.Session, deadline: p.Deadline,
-		late: p.Late, exited: p.Over, lost: p.Lost, status: syscall.WaitStatus(p.Status)}
+		late: p.Late, exited: p.Over, lost: p.Lost, status: syscall.WaitStatus(p.Status), spent: p.Memory}
 	if p.Agent == nil {
 		return c, nil
 	}
@@ -736,6 +738,7 @@ func (f *Factory) takeTasks(ctx context.Context, r *handover, open []engine.Acti
 	s.expected = r.Expected
 	for _, l := range r.Results {
 		s.tasks[l.ID] = &task{lease: l, cancel: func() {}, result: l.Result}
+		f.scripts.notes(l.Event, true)
 	}
 	for _, h := range s.hands {
 		if h.lease.ID != 0 {
@@ -758,6 +761,7 @@ func (f *Factory) taken() (files, sessions, attached, signIns []string) {
 
 func (f *Factory) dropClosed() {
 	open := f.Book.Begun(func(engine.Action) bool { return true })
+	f.scripts.keepOnly(open)
 	s := &f.share
 	var closed []*hand
 	s.mu.Lock()

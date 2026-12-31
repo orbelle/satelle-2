@@ -526,7 +526,7 @@ func TestActiveShowsActionsRunningAndNextInThisOrder(t *testing.T) {
 	body := w.page(home)
 	w.equal("the groups of Active", headsOf(body), "Actions 5", "Running 1", "Next 2")
 	w.equal("the entries of Active", entriesOf(body), "sto_asks", "queue-monday", w.rowAt(noQuill), "sto_stopped", w.rowAt(noServe), "sto_runs", "sto_waits", "sto_queue")
-	w.equal("what waits for the orchestrator", []string{w.ageless("what waits for the orchestrator", w.line(home, "s-sto_stopped"))}, "sto_stopped Title of sto_stopped: no ink attic orchestrator for")
+	w.equal("what waits for the orchestrator", []string{w.ageless("what waits for the orchestrator", w.line(home, "s-sto_stopped"))}, "sto_stopped Title of sto_stopped: no ink attic orchestrator")
 }
 
 func TestARowOfNextSaysWhatItWaitsForAndSinceWhen(t *testing.T) {
@@ -1075,7 +1075,7 @@ func TestTheSchedulesOfATaskStandInItsViewWithTheirForms(t *testing.T) {
 	w.equal("the menu", textsOf(linksOf(operations)), "Performance 1", "Workflows 1", "Tasks 2", "Machines 2", "Members")
 	w.equal("the marked entry", markedOf(body), tasks)
 	w.equal("the rows", entriesOf(body), "workflow-press", "workflow-sweeping")
-	if heads := words(between(body, "<thead>", "</thead>")); heads != "ID Title Updated" {
+	if heads := words(between(body, "<thead>", "</thead>")); heads != "ID Title Last run Updated" {
 		t.Errorf("the columns are %q", heads)
 	}
 	if rows := entriesOf(w.page(machines)); len(rows) != 2 || slices.ContainsFunc(rows, func(key string) bool { return strings.HasPrefix(key, "schedule-") }) {
@@ -1169,7 +1169,7 @@ func TestAStuckTrialStandsWithItsStoryAndInNoNumberOfActions(t *testing.T) {
 		t.Errorf("the tile counts a trial under Actions: %s", tile)
 	}
 	for _, id := range []string{"try_asks", "try_gate"} {
-		w.has("a trial under Waiting", words(w.line(filter(engine.InWaiting), "s-"+id)), "Sonnet of dust "+map[string]string{"try_asks": "idea", "try_gate": "inking"}[id]+" orchestrator for ")
+		w.has("a trial under Waiting", words(w.line(filter(engine.InWaiting), "s-"+id)), "Sonnet of dust "+map[string]string{"try_asks": "idea", "try_gate": "inking"}[id]+" orchestrator ")
 	}
 	if got := w.openedAt(filter(engine.InWaiting), "s-try_gate"); !strings.Contains(got, "Who orchestrator") {
 		t.Errorf("the question of a trial is not for the orchestrator: %s", got)

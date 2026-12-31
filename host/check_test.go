@@ -308,6 +308,64 @@ func TestAnAgentThatFailsKeepsAwayOnlyItsOwnWork(t *testing.T) {
 	}
 }
 
+func TestAToolOfARepositoryOrAWorkflowKeepsAwayOnlyTheirWork(t *testing.T) {
+	t.Parallel()
+	tool := toolOf("quill", "1.2")
+	for key, of := range map[string]struct{ repository, workflow, scope string }{
+		"repositories = [\"child\"]\n": {"child", "small", "repository child"},
+		"workflows = [\"plain\"]\n":    {"factory", "plain", "workflow plain"},
+	} {
+		for state, version := range map[string]string{"missing": "", "of another version": "1.1"} {
+			for name, joined := range map[string]bool{"a machine that is alone": false, "a prime that has joined": true} {
+				t.Run(of.scope+", "+state+", "+name, func(t *testing.T) {
+					t.Parallel()
+					w := newSmall(t)
+					w.put(map[string]string{"workflows/plain.toml": plainWork, toolsFile: listOf("quill", "1.2") + key})
+					if version != "" {
+						w.gets("quill", version)
+					}
+					must(t, w.Book.Create("sto_1", engine.Created{Title: "one", Repository: of.repository, Workflow: of.workflow}, ann))
+					must(t, w.Book.Create("sto_2", engine.Created{Title: "two", Repository: "factory", Workflow: "small"}, ann))
+					other := func(has bool) {
+						o := offer{Items: 1, Has: []string{repositoryOf("child"), remoteOf("child"), repositoryOf("factory"), remoteOf("factory")}}
+						if has {
+							o.Has = append(o.Has, tool)
+						} else {
+							o.Lacks = map[string]string{tool: "it is gone there"}
+						}
+						text, err := offerText(o)
+						must(t, err)
+						w.role.know([]cloud.Host{{ID: 1, This: true, Prime: true, Serves: true}, {ID: 2, Machine: "attic", Serves: true, Offer: text}})
+					}
+					if joined {
+						other(false)
+					}
+					must(t, w.learn(t.Context()))
+					c := w.checkNow()
+					if c.State != cloud.CheckPassed || slices.ContainsFunc(c.Parts, func(p cloud.Part) bool { return p.Name == tool }) {
+						t.Errorf("its check is %+v", c)
+					}
+					for what, a := range workOf("sto_1", of.workflow) {
+						who, why, _ := w.assign(t.Context(), a)
+						if who != "" || !strings.HasPrefix(why, nobody) || !strings.Contains(why, "it has not got "+tool+": ") || !strings.Contains(why, "it is for "+of.scope) || strings.Contains(why, "it is gone there") != joined {
+							t.Errorf("%s that needs the tool goes to %q: %s", what, who, why)
+						}
+					}
+					for what, a := range workOf("sto_2", "small") {
+						w.goes(what+" that does not need the tool", a, w.me(), "")
+					}
+					if joined {
+						other(true)
+						for what, a := range workOf("sto_1", of.workflow) {
+							w.goes(what+" with the tool on another machine", a, "host 2", "")
+						}
+					}
+				})
+			}
+		}
+	}
+}
+
 const someAgent = "[can_run.roles]\norchestrator = []\ntester = [\"small\"]\nchecker = [{ gate = \"seen\" }]\nwriter = [\"written\"]\n[gates.seen]\ncommand = \"small\"\n" + onlyRule
 
 func someAgentWork(model string) map[string]string {
@@ -556,6 +614,25 @@ func TestWorkWaitsUntilAPartPastItsTimeIsCheckedAgain(t *testing.T) {
 		must(t, json.Unmarshal([]byte(w.share.tasks[7].result), &p))
 		if !p.Unfit || !strings.HasPrefix(p.Lost, "it has not got agent coder: ") || !strings.Contains(p.Lost, "API Error: 500") {
 			t.Errorf("it gives back %+v", p)
+		}
+	})
+	t.Run("a machine that was given work whose tool is gone there now", func(t *testing.T) {
+		t.Parallel()
+		ran := false
+		w := newSmall(t)
+		w.put(map[string]string{toolsFile: listOf("quill", "1.2") + "workflows = [\"small\"]\n"})
+		w.runners = map[engine.Kind]engine.Runner{engine.KindCommand: w.runner(func(context.Context, engine.Action) (engine.Report, error) {
+			ran = true
+			return engine.Report{Verdict: engine.Passed}, nil
+		})}
+		must(t, w.learn(t.Context()))
+		must(t, w.Book.Create("sto_1", engine.Created{Title: "one", Repository: "child"}, ann))
+		w.Factory.carry(t.Context(), cloud.Lease{ID: 7}, engine.Action{Item: "sto_1", Workflow: "small", Step: "first", Kind: engine.KindCommand, Command: "small"})
+		w.share.all.Wait()
+		var p parcel
+		must(t, json.Unmarshal([]byte(w.share.tasks[7].result), &p))
+		if !p.Unfit || !strings.HasPrefix(p.Lost, "it has not got tool quill 1.2: quill is not on the PATH") || ran {
+			t.Errorf("it gives back %+v, and the script ran: %v", p, ran)
 		}
 	})
 }

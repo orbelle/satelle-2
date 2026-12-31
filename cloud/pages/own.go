@@ -227,7 +227,7 @@ func (h *Pages) ownAct(o *owned, r *http.Request, k *kept, name string) (string,
 	}
 	o.Content = asked{id}
 	o.Act = o.Asked().plain(k, name)
-	if o.Act.State == stateWaits {
+	if o.Act.State == stateWaits && o.Act.Takes == nil {
 		o.Layout.Again = again
 	}
 	return "An act", nil

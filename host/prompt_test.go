@@ -158,9 +158,15 @@ func TestTheAgentOfAStepIsGivenTheReasonOfTheMoveThereUntilTheItemLeavesTheStep(
 			if c.route != "" && (!strings.Contains(got, "\n- the last move: cancel-review passed\n") || !strings.Contains(got, ": it can go on\n")) {
 				t.Errorf("the planner is not told what the gate of the route said:\n%s", got)
 			}
-			without("the gate", told("plan/plan-review", engine.Failed, "too thin"))
-			if got := told("plan/", engine.Passed, "second plan"); !strings.Contains(got, want) {
+			without("the gate", told("plan/plan-review", engine.Failed, "Three gaps\na.go:3: no word\nb.go:9: no end\nc.md: no date"))
+			got = told("plan/", engine.Passed, "second plan")
+			if !strings.Contains(got, want) {
 				t.Errorf("the next planner was told\n%s\nwithout\n%s", got, want)
+			}
+			_, evidence, _ := strings.Cut(got, "\n# Evidence\n")
+			_, evidence, _ = strings.Cut(evidence, "\n- step plan, gate plan-review failed on revision ")
+			if _, said, _ := strings.Cut(evidence, ": "); !strings.HasPrefix(said, "Three gaps\n  a.go:3: no word\n  b.go:9: no end\n  c.md: no date\n") {
+				t.Errorf("the next planner is not told each finding of the gate:\n%s", got)
 			}
 			told("plan/plan-review", engine.Passed, "fine")
 			without("the next step", told("code/", engine.Failed, "no code"))

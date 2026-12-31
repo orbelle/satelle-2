@@ -133,7 +133,7 @@ func followsNoEvent(t *testing.T) {
 	load("when one leads again", "Which ink", false)
 	load("within the limit of a step", "queue monday holds 2", true)
 	w.shows(listed+"/sto_8", "gate critic, and 30m0s is left of its agent_wait")
-	load("while the reviewer of a move is at its limit", "sto_8 Dirge limbo next for ", true)
+	load("while the reviewer of a move is at its limit", "sto_8 Dirge limbo next ", true)
 	ask := between(w.page("/f/"), `data-ask="`, `"`)
 	marked := w.get(ask).Body.String()
 	load("with a wait that goes on", "agent_wait", false)

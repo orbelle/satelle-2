@@ -259,7 +259,7 @@ func (d decider) backlog(within Duration) *Backlog {
 
 func (v view) roomGate() string {
 	it, groups, since := v.it, v.step.Gates, v.it.EnteredBy
-	if it.Process || it.Paused != nil || it.Call != nil || it.Ended || it.Revision.ID == "" {
+	if it.Process || v.rests() || it.Call != nil || it.Ended || it.Revision.ID == "" {
 		return ""
 	}
 	if it.Request != nil {

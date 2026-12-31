@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
@@ -60,6 +61,7 @@ func TestStatusShowsEachMachineAndThenEachAgentWithWhatItCanDo(t *testing.T) {
 	w.equal("the lists", headsOf(body), "Machines 2", "Agents 4")
 	w.equal("the rows", entriesOf(body), "machine-4", "machine-7", "agent-grumbler", "agent-scribe", "agent-critic", "agent-spare")
 	w.dotted("machine-4", "tone-running seen", "Machine ann-nut m4 2.3.32 orchestrator :active check :unchecked role :all █ ░░░░░ 1 / 6 2h 10m")
+	w.equal("the places in the column", []string{placesIn(rowsOf(body)["machine-4"]), placesIn(rowsOf(body)["machine-7"])}, "█ ░░░░░ 1 / 6", "░░ 0 / 2")
 	w.dotted("machine-7", "tone-running seen", "Machine ann-attic m7 2.3.32 check :unchecked role :all ░░ 0 / 2 3h 4m")
 	w.dotted("agent-scribe", "tone-running works", "Agent scribe works m4 m7 quill goose "+checked)
 	w.dotted("agent-critic", "tone-waiting works on some", "Agent critic works on some m4 m7 quill goose "+checked)
@@ -154,11 +156,14 @@ func TestWhatIsNotSeenOrCannotWorkStandsFirstOnStatusWithItsMark(t *testing.T) {
 
 func TestARowOfStatusOpensAsOnThePageOfItsKind(t *testing.T) {
 	t.Parallel()
-	w := busy(t)
-	if got, want := w.openedAt(standing, "agent-scribe"), w.openedAt(home+"agents", "agent-scribe"); got != want || got == "" {
-		t.Errorf("an agent opens on Status as %q, and on its page as %q", got, want)
-	}
-	w.source.hosts[0].Machine, w.source.hosts[1].Machine = "ann-nut", "ann-attic"
-	detail := w.viewed(standing, "machine-4")
-	w.showsField("under its short name", detail, "Name", "ann-nut")
+	synctest.Test(t, func(t *testing.T) {
+		w := busy(t)
+		if got, want := w.openedAt(standing, "agent-scribe"), w.openedAt(home+"agents", "agent-scribe"); got != want || got == "" {
+			t.Errorf("an agent opens on Status as %q, and on its page as %q", got, want)
+		}
+		w.source.hosts[0].Machine, w.source.hosts[1].Machine = "ann-nut", "ann-attic"
+		detail := w.viewed(standing, "machine-4")
+		w.showsField("under its short name", detail, "Name", "ann-nut")
+		time.Sleep(time.Hour)
+	})
 }

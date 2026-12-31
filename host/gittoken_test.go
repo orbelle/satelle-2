@@ -190,7 +190,7 @@ func TestAnAgentGetsNoGitTokenOfTheServerAndAScriptDoes(t *testing.T) {
 		must(t, err)
 		c, err := w.Config(t.Context())
 		must(t, err)
-		if r, err := w.question(t.Context(), "coder", agent, c); err != nil || r.Verdict != engine.Passed {
+		if r, err := w.question(t.Context(), "coder", agent, c, false); err != nil || r.Verdict != engine.Passed {
 			t.Fatalf("%+v %v", r, err)
 		}
 		got("an agent", false)

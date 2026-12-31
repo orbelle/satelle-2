@@ -67,31 +67,40 @@ func (c call) init(here string) error {
 	if err != nil {
 		return err
 	}
+	within, args, err := option(args, "--folder")
+	if err != nil {
+		return err
+	}
 	revision, args, err := option(args, "--revision")
 	if err != nil {
 		return err
 	}
-	if len(args) != 0 || revision != "" && from == "" {
+	if len(args) != 0 || from == "" && (within != "" || revision != "") {
 		return errUsage
 	}
 	if from != "" {
-		return c.initFrom(here, from, revision)
+		return c.initFrom(here, from, within, revision)
 	}
-	wrote, err := host.Init(c.ctx, here)
+	top, wrote, err := host.Init(c.ctx, here)
 	for _, name := range wrote {
 		c.say("wrote %s", name)
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	c.briefs(top)
+	return nil
 }
 
-func (c call) initFrom(here, from, revision string) error {
-	s, err := host.InitFrom(c.ctx, here, from, revision)
+func (c call) initFrom(here, from, within, revision string) error {
+	s, err := host.InitFrom(c.ctx, here, from, within, revision)
 	if err != nil {
 		return err
 	}
 	c.say("wrote .satelle from %s at %s", s.Source, s.Commit)
 	c.say("nothing of it was run. Its scripts will run on this machine once they are applied:")
 	c.say("read .satelle/scripts and .satelle/skills first, also for names and addresses of the source")
+	c.briefs(s.Top)
 	if len(s.Missing) != 0 {
 		c.say("this is still to be filled in or looked at, and satelle check names it too:")
 	}
@@ -1045,7 +1054,7 @@ func (c call) joinService(root string) {
 	if !c.give(root) {
 		return
 	}
-	service := host.LookAtService(c.ctx, root)
+	service := host.LookAtService(c.ctx, root, false)
 	for _, line := range ofService(service) {
 		c.say("%s", line)
 	}

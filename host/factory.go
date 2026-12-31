@@ -58,6 +58,7 @@ type Config struct {
 	leaves  map[string]map[string]engine.Duration `toml:"-"`
 	stories map[string]int                        `toml:"-"`
 	types   map[string]string                     `toml:"-"`
+	memory  map[string]int64                      `toml:"-"`
 	idle    []string                              `toml:"-"`
 	gone    []string                              `toml:"-"`
 }
@@ -78,6 +79,7 @@ type Named struct {
 	Leaves     any      `toml:"leaves"`
 	MaxStories any      `toml:"max_stories"`
 	Type       any      `toml:"machine_type"`
+	RunMemory  any      `toml:"run_memory"`
 }
 
 type Machine struct {
@@ -97,6 +99,7 @@ type Machine struct {
 	Dynamic bool   `toml:"-"`
 	Type    string `toml:"-"`
 	Limits  Limits `toml:"-"`
+	Memory  int64  `toml:"-"`
 
 	Check     string
 	CheckTime engine.Duration `toml:"check_time"`
@@ -182,6 +185,7 @@ type Factory struct {
 	gitSaid gitSaid
 	configs readings[Config]
 	staffed readings[map[string]Agent]
+	tooled  readings[map[string]Tool]
 	mu      sync.Mutex
 	live    map[string]int
 	quick   map[string][]engine.Action
@@ -224,6 +228,8 @@ type Factory struct {
 
 	handedPrime bool
 	entryWait   time.Duration
+	aroundWork  time.Duration
+	scripts     scripts
 
 	at       sync.Map
 	pushed   sync.Map
@@ -295,7 +301,7 @@ func mainCheckout(root string) string {
 	return main
 }
 
-func Look(root, exports string) (*Factory, error) {
+func Look(ctx context.Context, root, exports string) (*Factory, error) {
 	f := &Factory{Root: root, exports: exports, live: map[string]int{}, quick: map[string][]engine.Action{}, checks: map[string]int{}}
 	path := f.runtime("ledger.db")
 	if !exists(path) {
@@ -305,7 +311,7 @@ func Look(root, exports string) (*Factory, error) {
 	if err != nil {
 		return nil, err
 	}
-	return f.opened(store, readsAll)
+	return f.opened(store, readsInTurn(ctx))
 }
 
 func readsAll(f *Factory, host string) (err error) {
@@ -313,7 +319,16 @@ func readsAll(f *Factory, host string) (err error) {
 	return err
 }
 
-func Open(root string) (*Factory, error) { return open(root, readsAll) }
+func Open(root string) (*Factory, error) {
+	return open(root, func(f *Factory, host string) error {
+		defer f.goesAhead()()
+		return readsAll(f, host)
+	})
+}
+
+func OpenInTurn(ctx context.Context, root string) (*Factory, error) {
+	return open(root, readsInTurn(ctx))
+}
 
 func open(root string, read func(f *Factory, host string) error) (*Factory, error) {
 	f := &Factory{Root: root, live: map[string]int{}, quick: map[string][]engine.Action{}, checks: map[string]int{}, share: share{tasks: map[int64]*task{}}, hearing: noticeLine{woken: make(chan struct{}, 1)}, able: able{found: map[string]finding{}}}
@@ -550,6 +565,7 @@ func (c *Config) name(dir string) error {
 	var file struct {
 		MaxStories any `toml:"max_stories"`
 		Type       any `toml:"machine_type"`
+		RunMemory  any `toml:"run_memory"`
 		Machines   map[string]struct {
 			Named
 			Labels    any
@@ -560,13 +576,14 @@ func (c *Config) name(dir string) error {
 		return err
 	}
 	c.Machines, c.runs, c.leaves, c.stories, c.types = map[string]string{}, map[string][]string{}, map[string]map[string]engine.Duration{}, map[string]int{}, map[string]string{}
-	if err := errors.Join(c.takes("", engine.RunningMax, file.MaxStories), c.isOf("", engine.RunningType, file.Type)); err != nil {
+	c.memory = map[string]int64{}
+	if err := errors.Join(c.takes("", engine.RunningMax, file.MaxStories), c.isOf("", engine.RunningType, file.Type), c.limitsMemory("", memoryKey, file.RunMemory)); err != nil {
 		return err
 	}
 	for _, name := range slices.Sorted(maps.Keys(file.Machines)) {
 		m := file.Machines[name]
 		of := "machines." + name + "."
-		if err := errors.Join(c.takes(name, of+engine.RunningMax, m.MaxStories), c.isOf(name, of+engine.RunningType, m.Type), c.leavesFor(name, of+"leaves", m.Leaves)); err != nil {
+		if err := errors.Join(c.takes(name, of+engine.RunningMax, m.MaxStories), c.isOf(name, of+engine.RunningType, m.Type), c.limitsMemory(name, of+memoryKey, m.RunMemory), c.leavesFor(name, of+"leaves", m.Leaves)); err != nil {
 			return err
 		}
 		if m.Dynamic != nil {
@@ -615,6 +632,18 @@ func (c *Config) isOf(machine, key string, value any) error {
 		return fmt.Errorf("%s: %s is %#v, and it is dedicated, balanced, off or an empty text", machinesFile, key, value)
 	}
 	c.types[machine] = of
+	return nil
+}
+
+func (c *Config) limitsMemory(machine, key string, value any) error {
+	if value == nil {
+		return nil
+	}
+	n, err := memoryOf(value)
+	if err != nil {
+		return fmt.Errorf("%s: %s is %w", machinesFile, key, err)
+	}
+	c.memory[machine] = n
 	return nil
 }
 

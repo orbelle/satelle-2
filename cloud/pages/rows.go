@@ -32,12 +32,13 @@ const (
 )
 
 type table struct {
-	Name  string
-	Over  []over
-	Tells []column
-	Rows  []row
-	Empty string
-	query url.Values
+	Name    string
+	Measure string
+	Over    []over
+	Tells   []column
+	Rows    []row
+	Empty   string
+	query   url.Values
 	part
 }
 
@@ -49,6 +50,7 @@ type row struct {
 	Stands  []cell
 	Under   []cell
 	Tags    []chip
+	Measure []cell
 	Updated cell
 	Cells   []cell
 	Quiet   bool
@@ -270,6 +272,7 @@ func (p page) Machines() table { return p.plants(machines(p.Hosts, p.Status.Runs
 
 func (p page) plants(all []machine) table {
 	t := p.table("machines", noMachine)
+	t.Measure = "Load"
 	for _, m := range all {
 		r := p.row(wordOf(kindMachine), m.key(), viewAt(atMachines, m.key()), m.Called)
 		version := none
@@ -281,7 +284,7 @@ func (p page) plants(all []machine) table {
 			r.Under = append(r.Under, cell{Chips: []chip{tag}})
 		}
 		if places := m.places(); places.Text != none {
-			r.Under = append(r.Under, places)
+			r.Measure = []cell{places}
 		}
 		r.Updated = p.age(m.Seen)
 		r.Updated.Seen = m.ID

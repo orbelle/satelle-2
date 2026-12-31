@@ -77,7 +77,7 @@ func TestAPersonSignsInJoinsRaisesAStoryAndSeesItReleasedOnTheWeb(t *testing.T) 
 	under := func(show string) string {
 		return shown(regexp.MustCompile(`(?s)<div class="under">.*?</td>`).FindString(w.open("/f/trial/stories?ended=1&show=" + url.QueryEscape(show) + "&q=letter")))
 	}
-	if said := under("hold"); !strings.Contains(said, " on hold for ") {
+	if said := under("hold"); !strings.Contains(said, " on hold") || strings.Contains(said, " for ") {
 		t.Errorf("while it is held the row of the letter says %q under its title", said)
 	}
 	m.ok("unhold", id)
@@ -89,7 +89,7 @@ func TestAPersonSignsInJoinsRaisesAStoryAndSeesItReleasedOnTheWeb(t *testing.T) 
 	if said := shown(letter.Body); !regexp.MustCompile(`Way Step When draft \S+ \S+ UTC bag \S+ \S+ UTC sent \S+ \S+ UTC Gates`).MatchString(said) {
 		t.Errorf("the page does not tell the way of the letter:\n%s", said)
 	}
-	if said := under(""); !strings.HasPrefix(said, "sent for ") {
+	if said := under(""); !strings.HasPrefix(said, "sent") || strings.Contains(said, " for ") {
 		t.Errorf("at its end the row of the letter says %q under its title", said)
 	}
 	if said := shown(letter.Body); !strings.Contains(said, "Compliance complied: it passed every step and check of its workflow") {

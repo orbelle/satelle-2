@@ -76,6 +76,7 @@ func (s *site) fleet(n int, config string, flows map[string]string, scripts map[
 		if s.unswept {
 			m.swept = time.Now().Add(24 * time.Hour)
 		}
+		m.aroundWork = s.around
 		if s.hands {
 			m.serveNext(takes)
 		} else {
@@ -1377,7 +1378,7 @@ func TestAMachineWhoseCheckHasFailedIsGivenNoStepAndNoGate(t *testing.T) {
 		"an agent":              {Kind: engine.KindAgent, Agent: "writer", Writes: all},
 		"a gate with a command": {Kind: engine.KindCommand, Command: "small", Gate: "seen"},
 		"a gate with a review":  {Kind: engine.KindCold, Agent: "writer", Gate: "seen"},
-		"a gate that asks":      {Kind: engine.KindAsk, Command: "small", Gate: "seen"},
+		"a gate that asks":      {Kind: engine.KindAsk, Command: "small", Gate: "seen", NoPlace: true},
 		"a look for an answer":  {Kind: engine.KindCheck, Command: "small", Gate: "seen"},
 	} {
 		a.Item, a.Step = "sto_1", "first"
@@ -1412,7 +1413,7 @@ func TestAMachineThatTakesNothingNewIsGivenNoStepAndNoGate(t *testing.T) {
 		"a light gate with a review":        step(engine.Action{Kind: engine.KindCold, Agent: "writer", Gate: "seen", NoPlace: true}),
 		"a gate with a command":             step(engine.Action{Kind: engine.KindCommand, Command: "small", Gate: "seen"}),
 		"a gate with a review":              step(engine.Action{Kind: engine.KindCold, Agent: "writer", Gate: "seen"}),
-		"a gate that asks":                  step(engine.Action{Kind: engine.KindAsk, Command: "small", Gate: "seen"}),
+		"a gate that asks":                  step(engine.Action{Kind: engine.KindAsk, Command: "small", Gate: "seen", NoPlace: true}),
 		"a step of an item that it does":    step(engine.Action{Kind: engine.KindCommand, Command: "small", Item: "sto_2"}),
 		"a gate of an item that it does":    step(engine.Action{Kind: engine.KindCommand, Command: "small", Item: "sto_2", Gate: "seen"}),
 		"a quick step of an item it had":    step(engine.Action{Kind: engine.KindCommand, Command: "small", Item: "sto_2", NoPlace: true}),
@@ -2361,7 +2362,7 @@ func TestAStepWaitsWhileTheRemoteDoesNotAnswer(t *testing.T) {
 	must(t, os.Rename(bare, bare+".away"))
 	m.raise("sto_1")
 	m.until("the attempt lapses", func() bool { return len(m.did("sto_1", engine.OpLapsed)) == 1 })
-	other, err := Look(m.Root, t.TempDir())
+	other, err := Look(t.Context(), m.Root, t.TempDir())
 	must(t, err)
 	defer other.Close()
 	s, err := other.Status(t.Context())

@@ -30,6 +30,24 @@ under() {
 step() {
 	printf '{"event":"step_update","step_update":{"state":"%s","step_type":"tool","tool_name":"%s","tool_info":{"name":"%s","parameters":{"Path":"%s"},"error":{"message":"%s"}}}}\n' "$1" "$2" "$2" "$3" "${4:-}"
 }
+inside() {
+	script=$(sed -n 's/^exec \(.*\) "$@"$/\1/p' "$(command -v "$1")")
+	eval "script=$script"
+	if test -z "$(under read_file "$script")$(under write_file "$script")"; then
+		echo "$1: $script: No such file or directory"
+		return 127
+	fi
+	printf '#!/bin/sh\necho "satelle: chmod .satelle/runtime: read-only file system" >&2\nexit 1\n' > "$STAGE/sessions/$id.satelle"
+	chmod +x "$STAGE/sessions/$id.satelle"
+	SATELLE=$STAGE/sessions/$id.satelle "$@"
+}
+as_told() {
+	told=$(printf '%s\n' "$prompt" | sed -n 's/^- how to run \([^:]*\): .*BypassSandbox.*/\1/p')
+	case ", $told, " in
+	*", $1, "*) rules allow command | grep -qxF "$1" && "$@" ;;
+	*) inside "$@" ;;
+	esac
+}
 want() {
 	if rules deny "$1" | grep -qxF '*'; then
 		step ERROR "$1" "$2" "permission check failed for $1: Permission denied for $1($2). Matches user-configured deny rule."

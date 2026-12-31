@@ -14,6 +14,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/orbelle/satelle/v2/cloud"
 )
 
 const (
@@ -33,7 +35,10 @@ type Report struct {
 	requests map[answered]uint64
 	routes   map[place]*route
 	calls    map[call]*route
+	faults   map[fault]uint64
 }
+
+type fault struct{ route, shows string }
 
 type call struct{ tool, outcome string }
 
@@ -68,7 +73,7 @@ type use struct {
 }
 
 func NewReport(name string) *Report {
-	return &Report{name: name, requests: map[answered]uint64{}, routes: map[place]*route{}, calls: map[call]*route{}}
+	return &Report{name: name, requests: map[answered]uint64{}, routes: map[place]*route{}, calls: map[call]*route{}, faults: map[fault]uint64{}}
 }
 
 type request struct {
@@ -76,7 +81,10 @@ type request struct {
 	kind string
 	use  use
 
-	under *place
+	faults []string
+
+	under  *place
+	report *Report
 }
 
 type requestKey struct{}
@@ -89,6 +97,42 @@ func Mark(ctx context.Context, kind string) {
 		defer held.mu.Unlock()
 		held.kind = kind
 	}
+}
+
+func Fail(ctx context.Context, why any) {
+	held, ok := ctx.Value(requestKey{}).(*request)
+	if !ok {
+		return
+	}
+	shows := fmt.Sprint(shown(why))
+	if held.under != nil {
+		held.report.failed(held.under.route, shows)
+		return
+	}
+	held.mu.Lock()
+	defer held.mu.Unlock()
+	held.faults = append(held.faults, shows)
+}
+
+func (r *Report) failed(route string, shows ...string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, one := range shows {
+		r.faults[fault{route, one}]++
+	}
+}
+
+func (r *Report) Faults() []cloud.Errors {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	all := make([]cloud.Errors, 0, len(r.faults))
+	for f, count := range r.faults {
+		all = append(all, cloud.Errors{Route: f.route, Shows: f.shows, Count: count})
+	}
+	slices.SortFunc(all, func(a, b cloud.Errors) int {
+		return cmp.Or(strings.Compare(a.Route, b.Route), strings.Compare(a.Shows, b.Shows))
+	})
+	return all
 }
 
 type statusWriter struct {
@@ -108,13 +152,22 @@ func (r *Report) Watch(next http.Handler) http.Handler {
 		began := time.Now()
 		held := &request{kind: KindService}
 		req = req.WithContext(context.WithValue(req.Context(), requestKey{}, held))
-		out := &statusWriter{ResponseWriter: w}
+		out, ended := &statusWriter{ResponseWriter: w}, false
 		defer func() {
 			held.mu.Lock()
 			defer held.mu.Unlock()
-			r.add(place{cmp.Or(req.Pattern, "other"), held.kind}, cmp.Or(out.status, http.StatusOK), time.Since(began).Seconds(), held.use)
+			route, status := cmp.Or(req.Pattern, "other"), cmp.Or(out.status, http.StatusOK)
+			switch {
+			case !ended:
+				held.faults = append(held.faults, httpFault)
+			case status >= http.StatusInternalServerError && len(held.faults) == 0:
+				held.faults = []string{fmt.Sprintf("status %d", status)}
+			}
+			r.failed(route, held.faults...)
+			r.add(place{route, held.kind}, status, time.Since(began).Seconds(), held.use)
 		}()
 		next.ServeHTTP(out, req)
+		ended = true
 	})
 }
 
@@ -129,6 +182,9 @@ func (r *Report) Task(ctx context.Context, kind, name string, do func(context.Co
 	began := time.Now()
 	held := &request{}
 	err := do(context.WithValue(ctx, requestKey{}, held))
+	if err != nil {
+		r.failed(name, fmt.Sprint(shown(err)))
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.at(place{name, kind}).done(err != nil, time.Since(began).Seconds(), held.use)
@@ -154,7 +210,7 @@ func (at *route) took(seconds float64) {
 }
 
 func (r *Report) Under(ctx context.Context, kind, name string) context.Context {
-	return context.WithValue(ctx, requestKey{}, &request{under: &place{name, kind}})
+	return context.WithValue(ctx, requestKey{}, &request{under: &place{name, kind}, report: r})
 }
 
 func (r *Report) Called(tool, outcome string, seconds float64) {
