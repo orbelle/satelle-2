@@ -23,6 +23,7 @@ const (
 	ofQueue   = "queue-"
 	ofParked  = "parked-"
 	ofFull    = "full-"
+	ofMemory  = "memory-"
 )
 
 type Nowhere struct {
@@ -111,6 +112,10 @@ func (f Finder) Troubles(open []engine.Trouble, nowhere map[string]Nowhere, due 
 				}
 				add(t, i.Level == Stops, i)
 			}
+		}
+		if l := m.Load(); l != nil && l.Short != nil {
+			add(engine.Trouble{Key: fmt.Sprintf("%s%d", ofMemory, m.ID)}, false, Issue{Name: m.Short, Trouble: "short of memory", For: engine.ForOrchestrator, Since: l.Short.Since, Reason: l.Short.Why, On: []Machine{m},
+				Follows: "It starts no new step and no new gate until its memory has been within its limits for 1 minute"})
 		}
 	}
 	f.lacking(all, works, open, nowhere, add)
@@ -369,7 +374,7 @@ func Says(t engine.Trouble, hosts []cloud.Host) (wrong, mends string) {
 	switch {
 	case t.Whose() == engine.ForNobody:
 		mends = itself + ", and nothing is to be done."
-	case t.Key == TroubleRoom, strings.HasPrefix(t.Key, ofLimit):
+	case t.Key == TroubleRoom, strings.HasPrefix(t.Key, ofLimit), strings.HasPrefix(t.Key, ofMemory):
 		mends = itself + ", and the orchestrator sees whether more is needed."
 	}
 	return wrong, mends
@@ -424,6 +429,8 @@ func saysOf(t engine.Trouble, hosts []cloud.Host) (wrong, mends string) {
 		return about + " cannot be reached" + on + ".", "It is mended once " + cause + " and the agent answers there again."
 	case ofLimit:
 		return about + " is at its limit" + on + ".", ""
+	case ofMemory:
+		return about + " is short of memory.", ""
 	case TroubleRoom:
 		return "Items that are ready wait, for no machine has a free place.", ""
 	case ofStep:
