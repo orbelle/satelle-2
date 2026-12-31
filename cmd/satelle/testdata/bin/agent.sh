@@ -36,6 +36,13 @@ change=$(fact 'the change')
 writes=$(fact 'files that may be written')
 model=$(printf '%s\n' "$arguments" | sed -n '/^--model$/{n;p;}')
 talk=$(fact talk)
+if test -e "$HOME/.leaves"; then
+	leaves
+	kind=${gate:+gate}
+	test -n "$item" || kind=question
+	test -z "$talk" || kind=talk
+	echo "$id ${kind:-step}" >> "$HOME/.leaves"
+fi
 if test -n "$talk"; then
 	step=talk
 	printf '%s\n' "$prompt" > "$STAGE/sessions/$id.prompt"

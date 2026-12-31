@@ -172,6 +172,46 @@ up beforehand:
 It does not install `satelle` or git, and signs no agent program in. It gives git no access but the tokens of the server.
 It installs an agent program only when `tools.toml` lists it.
 
+## What a session leaves in the home of an agent program
+
+An agent program writes files of each session below the home of its user. Satelle removes those of its own sessions 7 days
+after the session started, or after the time in [`machine.sessions_kept`](SUBSTRATE.md#satelletoml): of steps, gates and
+talks, and of the questions that check an agent. A session that still runs keeps its files until it has ended. `satelle serve`
+looks for them every minute, and so finds also what a session left that was cut off, or that ended while it did not run.
+
+**How a session of Satelle is told from one of a person.** Not by its folder, its title or its age. Before Satelle starts a
+session, it writes a record of it in `.satelle/runtime/left`, with the ID of the session and the home that the program uses.
+Only what bears the ID of such a record is removed. Everything else stays as it is: each session of a person, also one that
+was opened in the folder of the factory, and each session from before the first start of a release that writes these records.
+
+These are the places, looked at with claude 2.1.358, grok 2.0.25 and agy 1.6.4. `ID` is the ID of the session.
+
+| Program | Home | What goes |
+|---|---|---|
+| `claude` | `~/.claude`, or `CLAUDE_CONFIG_DIR` | `projects/FOLDER/ID.jsonl`, `projects/FOLDER/ID`, `file-history/ID` and `session-env/ID`. Of a session that was cut off also `sessions/PID.json`, which names the ID, and `sessions/PID.*.key`. |
+| `grok` | `~/.grok`, or `GROK_HOME` | `sessions/FOLDER/ID`, and in `agent-host` the entries `sessions/ID`, `session-leases/ID.lock`, `session-writers/ID.lock` and `last-heads/ID.json`. The log `agent-host/daemon-logs/daemon-PID-*.log` when it names this session and no other, with the `daemon-PID-*.remote-settings.json` and the `memtrace/SECONDS-PID.jsonl` of the same daemon. The lines with this ID in `sessions/FOLDER/prompt_history.jsonl`; every other line stays. |
+| `agy` | `~/.gemini/antigravity-cli` | `conversations/ID.db` with its `-wal` and `-shm`, `brain/ID` and `presence/ID.lock`. The log is not written there: Satelle has it written into `.satelle/runtime/sessions`, and removes it at the same time. |
+
+`claude` and `grok` are given the ID by Satelle. `agy` makes its own, and says it in the first line of its output.
+
+A checkout or a worktree of Satelle has a folder of its own in `projects` of claude, and in `sessions` and
+`agent-host/projects` of grok. It goes when the checkout or worktree is gone and the last session in it is removed, and only
+when nobody else has a session or a prompt there. The files in `agent-host/projects` of grok name no session, so they stay
+for as long as the worktree does. In the folder of the factory and in a repository they always stay.
+
+**What stays because it cannot be told whose it is:**
+
+- `agy`: the files `implicit/*.pb`, about 230 bytes each, whose name is not that of a session. And what a session left that
+  was cut off before its first line of output, because its ID is not known.
+- `claude`: a file of `shell-snapshots` that a session left which was cut off. It names no session.
+- `grok`: a daemon log that names several sessions.
+- What the sessions of a program share: its databases, common logs and lists of folders.
+
+What cannot be removed stops no work. The log of `satelle serve` names it once, with the reason, and it is tried again every
+minute.
+
+To go on with a session of Satelle by hand, fork it, as with `claude --resume ID --fork-session`: the original goes.
+
 ## What loads a machine
 
 Tests, builds, browsers, databases and containers load a machine, and several of each run at once when several stories

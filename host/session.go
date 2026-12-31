@@ -238,9 +238,15 @@ func (f *Factory) begin(ctx context.Context, agent Agent, s session, env []strin
 		c.deadline = time.Now().Add(time.Duration(agent.Limit))
 	}
 	if err == nil {
+		if err = f.keepsLeft(agent.Program, s, file, cmd.Env); err != nil {
+			err = fmt.Errorf("what it leaves cannot be recorded: %w", err)
+		}
+	}
+	if err == nil {
 		err = c.start(cmd)
 	}
 	if err != nil {
+		os.Remove(f.leftFile(s.id))
 		out.Close()
 		faults.Close()
 		c.log.Close()
