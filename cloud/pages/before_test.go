@@ -199,8 +199,10 @@ func TestTheNewDataComesByItselfAndLeavesWhatThePersonDid(t *testing.T) {
 			t.Errorf("the requests come with %q", got)
 		}
 		d.is("once the data has come", "!"+over+" && way.isConnected && document.activeElement === way")
-		if got := d.tick(2 * time.Minute); got != "" {
-			t.Errorf("once the requests have come the page asks for %q", got)
+		for minute := range 10 {
+			if got := d.tick(time.Minute); got != "" {
+				t.Errorf("in minute %d after the requests have come the page asks for %q", minute+1, got)
+			}
 		}
 	})
 }
