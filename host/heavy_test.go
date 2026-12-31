@@ -236,5 +236,13 @@ func TestStatusNamesTheMachinesAndStoriesThatAHeavyGateWaitsFor(t *testing.T) {
 		if !slices.ContainsFunc(s.Waits, func(l Line) bool { return l.Item == "sto_2" && l.What == turn("sto_1") }) || len(s.Places) != 0 {
 			t.Errorf("sto_2 waits as %+v, and for a place %+v", s.Waits, s.Places)
 		}
+		must(t, (&member{trial: w}).turnsShort(&cloud.Shortage{Measure: freeMemory, Why: "it is so", Since: time.Now()}))
+		s, err = w.Status(t.Context())
+		must(t, err)
+		if !slices.ContainsFunc(s.Waits, func(l Line) bool {
+			return l.Item == "sto_2" && l.What == turn("sto_1")+", and it is short of memory: it is so"
+		}) {
+			t.Errorf("short of memory, sto_2 waits as %+v, and for a place %+v", s.Waits, s.Places)
+		}
 	})
 }
