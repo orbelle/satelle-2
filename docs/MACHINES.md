@@ -409,8 +409,8 @@ run there. Then divide its factories over more boxes, or make the box larger.
 Which factory to move is said by what each of them uses. On a machine that works for more than one, `satelle status` has a
 line for each factory, by its name, with the memory and the processors that it uses. In a
 [container with several factories](RUN.md#several-factories-in-one-container) that is `satelle status` of the container,
-and `satelle worker --in N status` has the two signs. The page of a factory says at Use how much of the machine this factory uses, and how much the others use together, and names
-none of them.
+and `satelle worker --in N status` has the two signs. The page of a factory says at Use how much of the machine this
+factory uses, and how much the others use together, and names none of them.
 
 - The memory is that of the measurement, and the processors are the average since the measurement before. So they are
   not known at the first one.
