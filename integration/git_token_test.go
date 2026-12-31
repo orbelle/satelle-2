@@ -140,13 +140,14 @@ func TestAWorkerWithoutAGitTokenWorksWithTokensOfTheServerAndGoesOnWhenTheyEnd(t
 	m := w.machine("laptop", w.newer)
 	m.makeChild()
 	m.makeFactory("trial", map[string]string{
-		"satelle.toml":         "name = \"trial\"\n[machine]\nitems = 1\n[repositories.child]\npath = \"../child\"\nbranch = \"main\"\nurl = \"https://" + f.address + "/child.git\"\n[people]\nann = [\"owner\"]\n",
+		"satelle.toml":         "name = \"trial\"\n[machine]\nitems = 1\n[repositories.child]\npath = \"../child\"\nbranch = \"main\"\nurl = \"https://" + f.address + "/child.git\"\n[secrets.OTHER]\ncommand = \"other\"\n[people]\nann = [\"owner\"]\n",
 		"agents.toml":          "[agents.coder]\nprogram = \"claude\"\nmodel = \"one\"\nfamily = \"one\"\nlimit = \"2h\"\nsign_in = [\"CODER_KEY\"]\n",
 		"tools.toml":           fmt.Sprintf("[tools.claude]\nurl = \"%s/claude\"\nsha256 = \"%x\"\nversion = \"7.1\"\n", tools.URL, sha256.Sum256([]byte(program))),
 		"workflows/small.toml": "name = \"small\"\nstart = \"first\"\n[steps.first]\nagent = \"coder\"\nskill = \"do\"\nwrites = [\"**\"]\npass = \"second\"\n[steps.second]\ncommand = \"push\"\npass = \"last\"\n[steps.last]\nend = true\n",
 		"workflows/rules.toml": "[[workflows.rule]]\nworkflow = \"small\"\n",
-		"scripts/push": "#!/bin/sh\nset -e\ntest -e \"made-$SATELLE_ITEM\"\ngit push --quiet origin \"HEAD:refs/heads/before-$SATELLE_ITEM\"\nwhile test ! -e \"$HOME/open-$SATELLE_ITEM\"; do sleep 0.1; done\n" +
-			"echo late > late\ngit add late\ngit commit --quiet -m late\ngit push --quiet origin \"HEAD:refs/heads/after-$SATELLE_ITEM\"\n",
+		"scripts/push": "#!/bin/sh\nset -e\ntest -e \"made-$SATELLE_ITEM\"\ngit fetch --quiet origin main\ngit push --quiet origin \"HEAD:refs/heads/before-$SATELLE_ITEM\"\nwhile test ! -e \"$HOME/open-$SATELLE_ITEM\"; do sleep 0.1; done\n" +
+			"echo late > late\ngit add late\ngit commit --quiet -m late\ngit fetch --quiet origin main\ngit push --quiet origin \"HEAD:refs/heads/after-$SATELLE_ITEM\"\n",
+		"scripts/other": "#!/bin/sh\necho a-secret-of-the-factory\n",
 	})
 	m.login()
 	m.ok("join", "--as", "lead", "--no-service")

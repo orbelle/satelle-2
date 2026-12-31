@@ -24,9 +24,9 @@ func workOf(id, workflow string) map[string]engine.Action {
 	step := engine.Action{Item: id, Workflow: workflow, Step: "first", Kind: engine.KindCommand}
 	gate, check := step, step
 	gate.Gate, check.Gate, check.Kind = "seen", "asked", engine.KindCheck
-	lightStep, lightGate := step, gate
-	lightStep.NoPlace, lightGate.NoPlace = true, true
-	return map[string]engine.Action{"a step": step, "a gate": gate, "a look for an answer": check, "a step without a place": lightStep, "a gate without a place": lightGate}
+	lightStep, lightGate, ask := step, gate, check
+	lightStep.NoPlace, lightGate.NoPlace, ask.NoPlace, ask.Kind = true, true, true, engine.KindAsk
+	return map[string]engine.Action{"a step": step, "a gate": gate, "a look for an answer": check, "the script ask": ask, "a step without a place": lightStep, "a gate without a place": lightGate}
 }
 
 func TestAMachineGetsTheWorkOfTheWorkflowsOfItsRoles(t *testing.T) {
@@ -91,6 +91,28 @@ func TestAMachineGetsTheWorkOfTheWorkflowsOfItsRoles(t *testing.T) {
 		t.Errorf("status lists the schedule for %q", on)
 	}
 
+	empties := func() {
+		t.Helper()
+		w.sets("attic", "max_stories=0")
+		w.sets("barn", "max_stories=0")
+	}
+	w.allSent()
+	empties()
+	_, err = w.StartSchedule("tidy", "attic", by)
+	holds(t, err, "no run of schedule tidy starts: attic: it can run scribe, and workflow tidy is for smith")
+	if w.runsSchedule("tidy", "host 2") {
+		t.Error("a machine that takes nothing new has a run of a workflow that its role lacks")
+	}
+	for what, a := range workOf(ids[0], "tidy") {
+		w.goes("with nothing new: "+what+" of its own task", a, "host 3", "")
+	}
+	w.edit(machinesFile, "can_run = [\"smith\"]", "can_run = [\"scribe\"]")
+	w.put(nil)
+	empties()
+	for what, a := range workOf(ids[0], "tidy") {
+		w.goes("with nothing new and without the role: "+what+" of its own task", a, "", "it can run scribe, and workflow tidy is for smith")
+	}
+
 	w.put(map[string]string{"workflows/rules.toml": onlyRule, machinesFile: "max_stories = 9\n"})
 	w.joinedBy(map[string]offer{"box": {Items: 90}})
 	w.goes("a step in a factory without a table", workOf("sto_1", "small")["a step"], "host 2", "")
@@ -132,6 +154,7 @@ func TestAGateThatARoleListsGoesOnlyToAMachineWithThatRole(t *testing.T) {
 	w.joinedBy(map[string]offer{"attic": free, "barn": free})
 	w.goes("beside both the step", work["a step"], "host 2", "")
 	w.goes("beside both the gate that no role lists", work["a look for an answer"], "host 2", "")
+	w.goes("beside both the script ask of that gate", work["the script ask"], "host 2", "")
 	w.goes("beside both the listed gate", work["a gate"], "host 3", "")
 	w.joinedBy(map[string]offer{"attic": free})
 	w.goes("beside a machine for the workflow the listed gate", work["a gate"], "", "m2: it can run worker, and gate seen is for tester")
@@ -149,6 +172,7 @@ func TestAGateThatARoleListsGoesOnlyToAMachineWithThatRole(t *testing.T) {
 	w.goes("beside a machine for the workflow the look for an answer of a listed gate", work["a look for an answer"], "", "m2: it can run worker, and gate asked is for tester")
 	w.joinedBy(map[string]offer{"attic": free, "barn": free})
 	w.goes("beside both the look for an answer of a listed gate", work["a look for an answer"], "host 3", "")
+	w.goes("beside both the script ask of a listed gate", work["the script ask"], "host 3", "")
 }
 
 func TestThePrimeDoesWhatOnlyItMayDoWhateverItsRolesAre(t *testing.T) {

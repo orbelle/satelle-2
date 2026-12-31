@@ -31,8 +31,8 @@ type adapter struct {
 	trust    *trust
 	records  func(dir string) error
 	automode *automode
-	hooks    *hooks
 	atWork   *atWork
+	stores   stores
 }
 
 type atWork struct {
@@ -54,6 +54,7 @@ type session struct {
 	file     string
 	writes   []string
 	commands []string
+	applied  string
 	reads    []string
 	notes    []string
 	asks     string
@@ -99,7 +100,11 @@ type answer struct {
 
 var adapters = map[string]adapter{"claude": claude, "grok": grok, "agy": agy}
 
-const verdictSchema = `{"type":"object","properties":{"verdict":{"type":"string","enum":["passed","failed","cannot"]},"reason":{"type":"string"}},"required":["verdict","reason"],"additionalProperties":false}`
+const reasonOf = "all of the reply that the next step gets; with the verdict failed it holds each finding in full, with the file and the line where it has one, and does not point to text elsewhere in the reply"
+
+const reasonSchema = `"reason":{"type":"string","description":"` + reasonOf + `"}`
+
+const verdictSchema = `{"type":"object","properties":{"verdict":{"type":"string","enum":["passed","failed","cannot"]},` + reasonSchema + `},"required":["verdict","reason"],"additionalProperties":false}`
 
 func (a *answer) judged(raw json.RawMessage) {
 	var v struct {
@@ -147,7 +152,7 @@ const (
 	branchReasonOf = "why it is not the default, or empty"
 )
 
-const verdictInWords = "- how to answer: end the reply with one JSON object and nothing more: {\"verdict\": \"passed\", \"failed\" or \"cannot\", \"reason\": \"why\"}\n"
+const verdictInWords = "- how to answer: end the reply with one JSON object and nothing more: {\"verdict\": \"passed\", \"failed\" or \"cannot\", \"reason\": \"why\"}; \"reason\" is " + reasonOf + "\n"
 
 const actionSchema = `{"type":"object","description":"takes the place of the verdict: what the operator is asked to do, to decide or to allow, before the step runs again with the answer",` +
 	`"properties":{"kind":{"type":"string","enum":["do","decide","allow"]},"title":{"type":"string"},"reason":{"type":"string","description":"why no agent can do it; for allow: why you may not do it by yourself"},` +
@@ -237,17 +242,17 @@ func requiring(schema, name, of string) string {
 func (s session) answerSchema() string {
 	schema := s.verdictSchema()
 	if s.raises != nil {
-		schema = strings.Replace(schema, `"reason":{"type":"string"}`, `"reason":{"type":"string"},"stories":`+storiesSchema+`,"joins":`+joinsSchema, 1)
+		schema = strings.Replace(schema, reasonSchema, reasonSchema+`,"stories":`+storiesSchema+`,"joins":`+joinsSchema, 1)
 	}
 	if !s.actions {
 		return schema
 	}
-	return strings.NewReplacer(`"reason":{"type":"string"}`, `"reason":{"type":"string"},"action":`+s.actionSchema(), `"required":["verdict",`, `"required":[`).Replace(schema)
+	return strings.NewReplacer(reasonSchema, reasonSchema+`,"action":`+s.actionSchema(), `"required":["verdict",`, `"required":[`).Replace(schema)
 }
 
 func (s session) verdictSchema() string {
 	if s.branches {
-		return strings.NewReplacer(`"reason":{"type":"string"}}`, `"reason":{"type":"string"},"branch":{"type":"string","description":"`+branchOf+
+		return strings.NewReplacer(reasonSchema+`}`, reasonSchema+`,"branch":{"type":"string","description":"`+branchOf+
 			`"},"branch_reason":{"type":"string","description":"`+branchReasonOf+`"}}`,
 			`"required":["verdict","reason"]`, `"required":["verdict","reason","branch","branch_reason"]`).Replace(verdictSchema)
 	}
@@ -256,10 +261,10 @@ func (s session) verdictSchema() string {
 	}
 	words, _ := json.Marshal(s.answers)
 	if s.actions {
-		return strings.Replace(verdictSchema, `"reason":{"type":"string"}}`, `"reason":{"type":"string"},"answer":{"type":"string","enum":`+string(words)+
+		return strings.Replace(verdictSchema, reasonSchema+`}`, reasonSchema+`,"answer":{"type":"string","enum":`+string(words)+
 			`,"description":"`+wordOf+`"}}`, 1)
 	}
-	return strings.NewReplacer(`"reason":{"type":"string"}}`, `"reason":{"type":"string"},"answer":{"type":"string","enum":`+string(words)+
+	return strings.NewReplacer(reasonSchema+`}`, reasonSchema+`,"answer":{"type":"string","enum":`+string(words)+
 		`},"because":{"type":"array","items":{"type":"string"},"description":"`+becauseOf+`"}}`,
 		`"required":["verdict","reason"]`, `"required":["verdict","reason","answer","because"]`).Replace(verdictSchema)
 }

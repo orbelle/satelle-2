@@ -10,6 +10,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/pages"
+	"github.com/orbelle/satelle/v2/cloud/service"
 	"github.com/orbelle/satelle/v2/cloud/store"
 	"github.com/orbelle/satelle/v2/web/assets"
 )
@@ -266,5 +267,6 @@ func (w *web) fault(out http.ResponseWriter, r *http.Request, f cloud.Fault) {
 	}
 	if err := w.show(out, f.Status, view{Page: "fault", Session: who, Text: f.Text}); err != nil {
 		w.Log.Printf("a page cannot be made: %v", err)
+		service.Fail(r.Context(), err)
 	}
 }

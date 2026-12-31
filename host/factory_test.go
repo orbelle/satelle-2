@@ -552,13 +552,27 @@ func TestCheckTakesOnlyMinusOneOrAWholeNumberAsMaxStories(t *testing.T) {
 	}
 }
 
+func TestCheckTakesOnlyAnAmountOfMemoryForARun(t *testing.T) {
+	w := newTrial(t)
+	for key, at := range map[string]string{"run_memory": "", "machines.nut.run_memory": "[machines.nut]\n"} {
+		for value, good := range map[string]bool{`"512M"`: true, `"8G"`: true, `"1T"`: true, `"0G"`: false, `"-1G"`: false, `"1.5G"`: false, `"8"`: false, `"8g"`: false, `"8GB"`: false,
+			`"G"`: false, `""`: false, `"9999999999T"`: false, "8": false, "true": false} {
+			write(t, filepath.Join(w.Root, folder, machinesFile), at+"run_memory = "+value+"\n")
+			_, err := Check(w.Root)
+			if want := "machines.toml: " + key + " is " + value + `, and it is a whole number above 0 with M, G or T, such as "8G"`; good != (err == nil) || err != nil && err.Error() != want {
+				t.Errorf("%s = %s: %v", key, value, err)
+			}
+		}
+	}
+}
+
 func TestCheckTakesOnlyTheTypesOfAMachineAndOffOrNothingMeansBalanced(t *testing.T) {
 	w := newTrial(t)
-	const says = ", and it is dedicated, balanced, off or an empty text"
+	const says = ", and it is server, balanced, off or an empty text"
 	for key, c := range map[string]struct{ at, machine string }{"machine_type": {"", "another"}, "machines.nut.machine_type": {"[machines.nut]\n", "nut"}} {
-		for value, want := range map[string]string{`"dedicated"`: engine.Dedicated, `"balanced"`: engine.Balanced, `"off"`: engine.Balanced, `""`: engine.Balanced, `"fast"`: "", `"Dedicated"`: "", "true": "", "1": ""} {
+		for value, want := range map[string]string{`"server"`: engine.Server, `"dedicated"`: engine.Server, `"balanced"`: engine.Balanced, `"off"`: engine.Balanced, `""`: engine.Balanced, `"fast"`: "", `"Dedicated"`: "", "true": "", "1": ""} {
 			write(t, filepath.Join(w.Root, folder, machinesFile), c.at+"machine_type = "+value+"\n")
-			_, err := Check(w.Root)
+			said, err := Check(w.Root)
 			if want == "" {
 				if err == nil || err.Error() != "machines.toml: "+key+" is "+value+says {
 					t.Errorf("%s = %s: %v", key, value, err)
@@ -566,6 +580,15 @@ func TestCheckTakesOnlyTheTypesOfAMachineAndOffOrNothingMeansBalanced(t *testing
 				continue
 			}
 			must(t, err)
+			var old []string
+			for _, note := range said {
+				if strings.Contains(note, "write server") {
+					old = append(old, note)
+				}
+			}
+			if is := value == `"dedicated"`; is != (len(old) == 1) || len(old) > 1 || is && !strings.HasPrefix(old[0], "machines.toml: "+key+" says dedicated, ") {
+				t.Errorf("of %s = %s check notes %q", key, value, old)
+			}
 			git(t, w.Root, "commit", "--quiet", "--all", "--allow-empty", "-m", "Set a type")
 			w.apply()
 			if got := w.on(c.machine).Machine; got.Type != want || got.Limits != limitsOf(want) {
@@ -820,6 +843,19 @@ func TestWhenAStandstillIsSaidIsASettingOfTheFactory(t *testing.T) {
 	}
 	for text, want := range map[string]string{"0s": "machine.quiet_after is 0", "-1m": "is not a length of time"} {
 		_, err := config(t, "[machine]\nquiet_after = \""+text+"\"\n")
+		holds(t, err, want)
+	}
+}
+
+func TestHowLongTheSessionsOfARunAreKeptIsASettingOfTheFactory(t *testing.T) {
+	t.Parallel()
+	for text, want := range map[string]time.Duration{"": 7 * 24 * time.Hour, "sessions_kept = \"2d\"\n": 48 * time.Hour, "sessions_kept = \"1h\"\n": time.Hour} {
+		if c, err := config(t, "[machine]\n"+text); err != nil || c.Machine.sessionsKept() != want {
+			t.Errorf("with %q what a session left is kept for %s: %v", text, c.Machine.sessionsKept(), err)
+		}
+	}
+	for text, want := range map[string]string{"59m": "machine.sessions_kept is 59m", "-1m": "is not a length of time"} {
+		_, err := config(t, "[machine]\nsessions_kept = \""+text+"\"\n")
 		holds(t, err, want)
 	}
 }

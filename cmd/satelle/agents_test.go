@@ -151,6 +151,42 @@ func TestWorkAndReviewsByAgyEndWithAVerdictAndTheLedgerNamesWhatWasRefused(t *te
 	w.stop()
 }
 
+func TestAnAgentOnAgyRunsTheCommandsOfItsStepAndRaisesABlockerWhereItsSandboxHidesTheFactory(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, "agents.toml", "program = \"claude\"\nmodel = \"coder-model\"", "program = \"agy\"\nmodel = \"coder-model\"")
+	w.script(w.path("scripts/tells"), "echo \"was given $1\"\ncat \"${0%/*}/beside\"\nexit 7")
+	w.write(w.path("scripts/beside"), "lies beside it\n")
+	w.script(w.path("scripts/stops"), `"$SATELLE" raise blocker "No quill"`)
+	w.edit("workflows/delivery.toml", `commands = ["build", "vet", "test"]`, `commands = ["build", "vet", "test", "tells", "stops"]`)
+	w.commit(w.factory, "Two commands")
+	w.ok("apply")
+	pause := filepath.Join(w.stage, "pause-raised")
+	w.write(pause, "")
+	w.write(filepath.Join(w.stage, "does-code"), `
+for way in as_told inside; do
+	{ $way step-tells 'two words'; echo "ended with $?"; } > "$STAGE/$way" 2>&1
+done
+as_told step-stops > "$STAGE/raised.part" 2>&1
+mv "$STAGE/raised.part" "$STAGE/raised"
+while test -e "$STAGE/pause-raised"; do sleep 0.1; done
+`)
+	id := w.story("Part stopped", part("stopped", "2", "2"))
+	w.serve()
+	w.until("the agent was told", func() bool { _, err := os.Stat(filepath.Join(w.stage, "raised")); return err == nil })
+	for _, way := range []string{"as_told", "inside"} {
+		if said := w.read(way); said != "was given two words\nlies beside it\nended with 7\n" {
+			t.Errorf("a command that was run %s gave\n%s", way, said)
+		}
+	}
+	action := strings.TrimSpace(w.read("raised"))
+	if !regexp.MustCompile(`^\d+$`).MatchString(action) {
+		t.Fatalf("the agent was told %q", action)
+	}
+	w.says(w.ok("status"), action+` +orchestrator +blocker: No quill +\d+[sm]\n`, `    stops `+id+`\n    raised by coder at step code of `+id+`, `)
+	w.must(os.Remove(pause))
+	w.stop()
+}
+
 func TestAReviewerReadsTheItemItJudgesAndAnotherOneWithTheCommandsItIsTold(t *testing.T) {
 	t.Parallel()
 	const variable, private = "SATELLE_AGENT_SIGNIN_KEY", "a-key-that-serve-withholds"

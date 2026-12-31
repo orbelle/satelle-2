@@ -100,7 +100,7 @@ func TestAStartedMachineHandsTheRoleOfPrimeBack(t *testing.T) {
 	a, b := s.member(w, false), s.member(w.clone(), false)
 	_, err := a.Join(t.Context(), a.server, "")
 	must(t, err)
-	start := Start{Server: b.server, Root: b.Root, Type: engine.Dedicated, MaxStories: 1}
+	start := Start{Server: b.server, Root: b.Root, Type: engine.Server, MaxStories: 1}
 	must(t, start.join(t.Context()))
 	must(t, os.RemoveAll(b.child))
 	must(t, start.equip(t.Context(), func(string) {}))
@@ -110,8 +110,8 @@ func TestAStartedMachineHandsTheRoleOfPrimeBack(t *testing.T) {
 	if why := b.begun.Repositories["child"]; !b.role.started || !strings.Contains(why, "repositories.child.url") {
 		t.Errorf("AC2: a repository with no address is not named: %+v", b.begun)
 	}
-	if o := b.offers(); o.Type != engine.Dedicated || b.settings().Machine.Type != engine.Dedicated {
-		t.Errorf("a machine that began as a dedicated one says %q and is %s", o.Type, b.settings().Machine.Type)
+	if o := b.offers(); o.Type != engine.Server || b.settings().Machine.Type != engine.Server {
+		t.Errorf("a machine that began as a server says %q and is %s", o.Type, b.settings().Machine.Type)
 	}
 	if o := b.offers(); o.MaxStories != 1 {
 		t.Errorf("a machine that said 1 at its start offers %d as its most", o.MaxStories)
@@ -423,6 +423,42 @@ func TestAStartedMachineRemovesAToolThatItHasNoUseFor(t *testing.T) {
 	}
 }
 
+func TestAnInstallThatFailsKeepsAwayOnlyTheWorkOfItsTool(t *testing.T) {
+	const wrong, right = "#!/bin/sh\necho another\n", "#!/bin/sh\necho quill 1.2\n"
+	var mended atomic.Bool
+	from := shelfThat(t, func(w http.ResponseWriter, r *http.Request) {
+		if mended.Load() {
+			w.Write([]byte(right))
+			return
+		}
+		w.Write([]byte(wrong))
+	})
+	t.Setenv("PATH", os.Getenv("PATH"))
+	m := newSite(t, cloudtest.Migrated(t)).lone(map[string]string{
+		"workflows/plain.toml": plainWork,
+		toolsFile:              listAt("quill", "1.2", from+"quill", summed(right)) + "workflows = [\"plain\"]\n",
+	}, begun{})
+	m.remote("")
+	must(t, Start{Server: m.server, Root: m.Root}.equip(t.Context(), func(string) {}))
+	must(t, m.Close())
+	var err error
+	m.Factory, err = Open(m.Root)
+	must(t, err)
+	m.serve()
+	m.raiseAs("sto_needs", "child", "plain")
+	m.raise("sto_other")
+	m.waits("sto_needs", "it has not got tool quill 1.2: quill is not on the PATH; it is for workflow plain; the last attempt to install it failed: the sha256 of "+from+"quill is "+summed(wrong))
+	m.until("the story of the other workflow ends", func() bool { return m.ended("sto_other") })
+	if n := len(m.did("sto_needs", engine.OpStarted)); n != 0 {
+		t.Errorf("the step was started %d times without its tool", n)
+	}
+	mended.Store(true)
+	m.until("the story ends once the tool can be had", func() bool { return m.ended("sto_needs") })
+	if !exists(filepath.Join(m.toolsDir(), "bin", "quill")) {
+		t.Error("the tool is not installed")
+	}
+}
+
 func TestAnAgentIsAskedAtOnceWhenItsProgramWasInstalled(t *testing.T) {
 	s := newSite(t, cloudtest.Migrated(t))
 	atHome(t)
@@ -510,12 +546,17 @@ func TestAWrongKeyOfAnAgentIsNamedAndOnlyItsWorkWaits(t *testing.T) {
 	}
 }
 
-func gitHost(t *testing.T, dir string) (address string, refuse *atomic.Pointer[string]) {
+func gitBackend(t *testing.T, dir string) http.Handler {
 	t.Helper()
 	at, err := exec.Command("git", "--exec-path").Output()
 	must(t, err)
+	return &cgi.Handler{Path: filepath.Join(strings.TrimSpace(string(at)), "git-http-backend"), Env: []string{"GIT_PROJECT_ROOT=" + dir, "GIT_HTTP_EXPORT_ALL=1"}}
+}
+
+func gitHost(t *testing.T, dir string) (address string, refuse *atomic.Pointer[string]) {
+	t.Helper()
 	refuse = &atomic.Pointer[string]{}
-	serve := &cgi.Handler{Path: filepath.Join(strings.TrimSpace(string(at)), "git-http-backend"), Env: []string{"GIT_PROJECT_ROOT=" + dir, "GIT_HTTP_EXPORT_ALL=1"}}
+	serve := gitBackend(t, dir)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if service := refuse.Load(); service != nil && strings.Contains(r.URL.String(), *service) {
 			http.Error(w, "no", http.StatusForbidden)

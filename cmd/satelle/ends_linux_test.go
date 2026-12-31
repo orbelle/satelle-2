@@ -48,17 +48,21 @@ func (w *world) usedBy(pid int) (used time.Duration) {
 	return used
 }
 
+func (w *world) hasOpen(p *testutil.Program, path string) bool {
+	open, _ := filepath.Glob(fmt.Sprintf("/proc/%d/fd/*", p.Cmd.Process.Pid))
+	return slices.ContainsFunc(open, func(fd string) bool {
+		to, _ := os.Readlink(fd)
+		return to == path
+	})
+}
+
 func (w *world) worksOn(p *testutil.Program, file string) {
 	w.t.Helper()
 	pid := p.Cmd.Process.Pid
 	path := w.path("runtime/" + file)
 	w.until(file+" is open", func() bool {
 		p.Alive()
-		open, _ := filepath.Glob(fmt.Sprintf("/proc/%d/fd/*", pid))
-		return slices.ContainsFunc(open, func(fd string) bool {
-			to, _ := os.Readlink(fd)
-			return to == path
-		})
+		return w.hasOpen(p, path)
 	})
 	before := w.usedBy(pid)
 	w.until("the command works on "+file, func() bool {
@@ -71,6 +75,13 @@ func (w *world) toldToEnd(cmd *exec.Cmd, file string, told syscall.Signal) (said
 	w.t.Helper()
 	p := testutil.Start(w.t, cmd)
 	w.worksOn(p, file)
+	w.endsWhenTold(p, told)
+	return p.Said()
+}
+
+func (w *world) endsWhenTold(p *testutil.Program, told syscall.Signal) {
+	w.t.Helper()
+	cmd := p.Cmd
 	w.must(cmd.Process.Signal(told))
 	late := time.AfterFunc(soon, func() { cmd.Process.Kill() })
 	defer late.Stop()
@@ -81,7 +92,24 @@ func (w *world) toldToEnd(cmd *exec.Cmd, file string, told syscall.Signal) (said
 	case s.ExitCode() == 0:
 		w.t.Errorf("%q was ended by %s and exits with 0", cmd.Args[1:], told)
 	}
-	return p.Said()
+}
+
+func (w *world) readsForever(which string) {
+	w.t.Helper()
+	w.t.Cleanup(func() {
+		if w.t.Failed() {
+			w.readsAsBefore()
+		}
+	})
+	w.onLedger("ALTER TABLE events RENAME TO kept; CREATE TABLE events (sequence INTEGER PRIMARY KEY, held TEXT, event TEXT AS (held)); " +
+		"INSERT INTO events (sequence, held) SELECT sequence, event FROM kept; DROP INDEX IF EXISTS events_subject; DROP INDEX IF EXISTS events_operation; " +
+		"CREATE INDEX events_subject ON events(json_extract(event, '$.Subject')); CREATE INDEX events_operation ON events(json_extract(event, '$.Operation')); PRAGMA writable_schema = ON; " +
+		"UPDATE sqlite_schema SET sql = replace(sql, 'AS (held)', 'AS (CASE WHEN " + which + " AND " + strings.ReplaceAll(fmt.Sprintf(turns, "sequence"), "'", "''") + " THEN NULL ELSE held END)') WHERE name = 'events'")
+}
+
+func (w *world) readsAsBefore() {
+	w.t.Helper()
+	w.onLedger("CREATE TABLE IF NOT EXISTS kept AS SELECT * FROM events; DROP TABLE events; ALTER TABLE kept RENAME TO events")
 }
 
 func TestACommandThatIsToldToEndWhileItReadsTheLedgerEndsSoonAndRecordsNothing(t *testing.T) {
@@ -90,9 +118,7 @@ func TestACommandThatIsToldToEndWhileItReadsTheLedgerEndsSoonAndRecordsNothing(t
 	id := w.story("A story", "a text")
 	before := w.entries("", "")
 	w.losesItsState()
-	w.onLedger("ALTER TABLE events RENAME TO kept; CREATE TABLE events (sequence INTEGER PRIMARY KEY, held TEXT, event TEXT AS (held)); " +
-		"INSERT INTO events (sequence, held) SELECT sequence, event FROM kept; PRAGMA writable_schema = ON; " +
-		"UPDATE sqlite_schema SET sql = replace(sql, 'AS (held)', 'AS (CASE WHEN " + strings.ReplaceAll(fmt.Sprintf(turns, "sequence"), "'", "''") + " THEN NULL ELSE held END)') WHERE name = 'events'")
+	w.readsForever("1")
 	stories := question(`"stories":{}`)
 	t.Run("while it reads", func(t *testing.T) {
 		for name, told := range toldToEnd {
@@ -105,12 +131,13 @@ func TestACommandThatIsToldToEndWhileItReadsTheLedgerEndsSoonAndRecordsNothing(t
 					t.Parallel()
 					one := *w
 					one.t = t
+					one.env = append(slices.Clone(w.env), "XDG_CONFIG_HOME="+t.TempDir())
 					one.toldToEnd(one.command(args...), "ledger.db", told)
 				})
 			}
 		}
 	})
-	w.onLedger("DROP TABLE events; ALTER TABLE kept RENAME TO events")
+	w.readsAsBefore()
 	if after := w.entries("", ""); !reflect.DeepEqual(after, before) {
 		t.Errorf("the ledger held\n%+v\nand holds\n%+v", before, after)
 	}

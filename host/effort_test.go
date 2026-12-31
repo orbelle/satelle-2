@@ -208,7 +208,7 @@ func TestAModelThatTakesNoLevelIsToldApart(t *testing.T) {
 			w.apply()
 			a, err := w.agent(t.Context(), "", "planner")
 			must(t, err)
-			_, err = w.question(t.Context(), "planner", a, Config{})
+			_, err = w.question(t.Context(), "planner", a, Config{}, false)
 			must(t, err)
 			reason := w.keptOf("planner").Reason
 			if !strings.Contains(reason, c.said) || strings.Contains(reason, prefix+c.said) != c.told || strings.Contains(reason, "does not take the level") != c.told {

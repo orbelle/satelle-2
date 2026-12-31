@@ -46,6 +46,7 @@ type factory struct {
 	events      book
 	kept        *engine.Book
 	hub, server *httptest.Server
+	real        http.Handler
 
 	mu     sync.Mutex
 	asked  []string
@@ -63,7 +64,9 @@ func newFactory(t *testing.T) *factory {
 	f.SignIn(f.server.URL, cloudtest.Ann)
 	cloudtest.Exec(t, f.Owner, "INSERT INTO cloud.factories (account, name) SELECT id, 'north' FROM cloud.accounts",
 		"INSERT INTO cloud.credentials (hash, account, machine, signed) SELECT 'nut', id, 'nut', 'person' FROM cloud.accounts",
-		`INSERT INTO cloud.hosts (factory, host, seen, serves, offer) SELECT f.id, c.id, clock_timestamp() + interval '1 hour', clock_timestamp() + interval '1 hour', '{"items":1}' FROM cloud.factories f, cloud.credentials c`)
+		`INSERT INTO cloud.hosts (factory, host, seen, serves, offer) SELECT f.id, c.id, clock_timestamp() + interval '1 hour', clock_timestamp() + interval '1 hour', '{"items":1}' FROM cloud.factories f, cloud.credentials c`,
+		`INSERT INTO cloud.copies (name, copy, heard, health, figures) SELECT name, name, clock_timestamp() + interval '1 hour', json_build_object('name', name, 'machine', 'box-' || right(name, 3), 'database', true), ''
+			FROM unnest(ARRAY['satelle-server', 'satelle-hub']) name`)
 	set, err := engine.Load("../../cloud/pages/testdata/factory")
 	if err != nil {
 		t.Fatal(err)
@@ -91,6 +94,7 @@ func (f *factory) starts() {
 
 func (f *factory) watch(s *httptest.Server, name string) {
 	real := s.Config.Handler
+	f.real = real
 	well := at(cloud.HealthPath, func(w http.ResponseWriter, _ *http.Request) {
 		json.NewEncoder(w).Encode(cloud.Health{Name: name, Database: true})
 	})
@@ -301,8 +305,71 @@ func TestTheServicesAreOnlyReadAndEachPageIsOpenedOnce(t *testing.T) {
 	asked := slices.DeleteFunc(slices.Clone(f.asked), func(one string) bool {
 		return strings.HasPrefix(one, "GET ") && !strings.HasPrefix(one, "GET /f/") && !strings.HasPrefix(one, "GET /v1/")
 	})
-	if want := []string{"POST " + cloud.ChallengePath, "POST " + checkPath, "GET " + cloud.HeadPath,
+	if want := []string{"POST " + cloud.ChallengePath, "POST " + checkPath, "GET " + cloud.ServicesPath, "GET " + cloud.HeadPath,
 		"GET /f/north/", "GET /f/north/stories", "GET /f/north/machines", "GET /f/north/stories/sto_00000001"}; !slices.Equal(asked, want) {
 		t.Errorf("the services were asked %q, and not %q", asked, want)
+	}
+}
+
+func TestAServiceThatDoesNotDoWellIsNamed(t *testing.T) {
+	t.Parallel()
+	f := newFactory(t)
+	hub := f.hub
+	const well = "UPDATE cloud.copies SET heard = clock_timestamp() + interval '1 hour', health = health || '{\"database\": true}'"
+	last := f.events[len(f.events)-1]
+	rows := func(behind int) string {
+		return fmt.Sprintf("UPDATE cloud.live SET sequence = %d, named = %[1]d", int(last.Sequence)-behind)
+	}
+	services := func(faults string) string {
+		all := slices.DeleteFunc(strings.SplitAfter(faults, "\n"), func(line string) bool {
+			return regexp.MustCompile(`^smoke: (Active|Stories|Machines|the page of a story|satelle-hub: Get |the head of )`).MatchString(line)
+		})
+		return strings.Join(all, "")
+	}
+	for _, c := range []struct {
+		what, limit string
+		harm        func()
+		faults      string
+	}{
+		{"no copy of the hub is heard", "0", func() {
+			cloudtest.Exec(t, f.Owner, "UPDATE cloud.copies SET heard = clock_timestamp() - interval '2 minutes' WHERE name = 'satelle-hub'")
+		},
+			"smoke: satelle-hub: no copy of it is heard\n"},
+		{"a copy has no database", "0", func() {
+			cloudtest.Exec(t, f.Owner, "UPDATE cloud.copies SET health = health || '{\"database\": false}' WHERE name = 'satelle-server'")
+		},
+			"smoke: a copy of satelle-server on box-ver: its database does not answer\n"},
+		{"the rows stay behind", "2s", func() { cloudtest.Exec(t, f.Owner, rows(1)) },
+			"smoke: the live rows of north: they are 1 events behind since " + last.At[:len("2026-12-30T09:17:00")] + "Z\n"},
+		{"the rows catch up", "30s", func() {
+			cloudtest.Exec(t, f.Owner, rows(1))
+			asked := 0
+			f.answer = at(cloud.ServicesPath, func(w http.ResponseWriter, r *http.Request) {
+				if asked++; asked == 2 {
+					cloudtest.Exec(t, f.Owner, rows(0))
+				}
+				f.real.ServeHTTP(w, r)
+			})
+		}, ""},
+		{"the hub does not answer", "0", func() { hub.Close() },
+			"smoke: satelle-hub for satelle-server: it does not answer at the address that the server has for it\n"},
+		{"the server does the work of the hub", "0", func() {
+			cloudtest.Exec(t, f.Owner, "DELETE FROM cloud.copies WHERE name = 'satelle-hub'")
+			f.server = f.StartServer(cloudtest.Ann, "")
+			f.watch(f.server, cloud.ServerName)
+			f.hub = f.server
+		}, ""},
+	} {
+		f.answer = nil
+		cloudtest.Exec(t, f.Owner, well, rows(0))
+		c.harm()
+		code, out, faults := f.smoke(c.limit)
+		want := failed
+		if c.faults == "" {
+			want = passed
+		}
+		if got := services(faults); code != want || got != c.faults || want == passed && faults != "" {
+			t.Errorf("when %s the command ends with %d:\n%s\n%s", c.what, code, out, faults)
+		}
 	}
 }

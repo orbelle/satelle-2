@@ -62,7 +62,7 @@
 
 {{define "id"}}<span data-id="{{.}}">{{.}}</span>{{end}}
 
-{{define "cell"}}{{with .Tone}}<span class="dot {{.}}" role="img" aria-label="{{$.Text}}" title="{{$.Text}}"></span>{{else}}{{with .Lights}}<span class="meter" aria-hidden="true">{{range .}}<span class="seg-{{.Level}}">{{.Blocks}}</span>{{end}}</span> {{end}}{{if .ID}}{{template "id" .ID}}{{else if .Href}}<a href="{{.Href}}">{{.Text}}</a>{{else if .Alert}}<span class="{{.Alert}}">{{.Text}}</span>{{else}}{{.Text}}{{end}}{{end}}{{with .Bar}}{{template "bar" .}}{{end}}{{template "names" .Names}}{{range $i, $chip := .Chips}}{{if $i}} {{end}}{{template "chip" $chip}}{{end}}{{with .Badge}}{{if .Form}}<button class="badge {{.Class}}" name="{{.Name}}" value="{{.Value}}" form="{{.Form}}"{{with .Whole}} title="{{.}}"{{end}}>{{.Text}}</button>{{else if .Href}}<a class="badge {{.Class}}" href="{{.Href}}"{{with .Whole}} title="{{.}}"{{end}}>{{.Text}}</a>{{else}}<span class="badge {{.Class}}"{{with .Whole}} title="{{.}}"{{end}}>{{.Text}}</span>{{end}}{{end}}{{if not .Ago.IsZero}}{{template "aged" .}}{{else if .Age}}<time>{{.Age}}</time>{{end}}{{.After}}{{end}}
+{{define "cell"}}{{with .Tone}}<span class="dot {{.}}" role="img" aria-label="{{$.Text}}" title="{{$.Text}}"></span>{{else}}{{with .Lights}}<span class="meter" aria-hidden="true">{{range .}}<span class="seg-{{.Level}}">{{.Blocks}}</span>{{end}}</span> {{end}}{{if .ID}}{{template "id" .ID}}{{else if .Href}}<a href="{{.Href}}">{{.Text}}</a>{{else if .Alert}}<span class="{{.Alert}}">{{.Text}}</span>{{else}}{{.Text}}{{end}}{{end}}{{with .Bar}}{{template "bar" .}}{{end}}{{template "names" .Names}}{{range $i, $chip := .Chips}}{{if $i}} {{end}}{{template "chip" $chip}}{{end}}{{if not .Ago.IsZero}}{{template "aged" .}}{{else if .Age}}<time>{{.Age}}</time>{{end}}{{.After}}{{end}}
 
 {{define "names"}}{{range $i, $name := .}}{{if $i}}, {{end}}<span class="one">{{range $j, $part := $name}}{{if $j}}@{{end}}{{if .Works}}<span class="works" role="img" aria-label="works on it now" title="works on it now">●</span>{{end}}{{template "chip" $part}}{{end}}</span>{{end}}{{end}}
 
@@ -74,10 +74,11 @@
 
 {{define "field"}}<dt{{with .ID}} id="{{.}}"{{end}}{{with .Class}} class="{{.}}"{{end}}>{{.Label}}</dt><dd{{with .Class}} class="{{.}}"{{end}}>{{if .Text}}<span>{{.Text}}</span>{{end}}{{with .Bar}}, {{template "parts" .}}{{end}}{{with .Copy}}{{template "id" .}}{{end}}{{template "names" .Names}}{{range .Chips}}{{template "chip" .}} {{end}}{{if .Age}} {{.Age}} ago{{else if not .At.IsZero}}{{if .Seen}}<span data-seen="{{.Seen}}">{{template "time" .At}}</span>{{else}}{{template "time" .At}}{{end}}{{end}}{{if .List}}<ul class="plain">{{range .List}}<li>{{if .Href}}<a href="{{.Href}}">{{.Text}}</a>{{else}}{{.Text}}{{end}}{{with .Note}} <small>{{.}}</small>{{end}}{{range .Chips}} {{template "chip" .}}{{end}}</li>{{end}}</ul>{{template "cut" .}}{{end}}</dd>{{end}}
 
-{{define "rows"}}{{if .Rows}}<div class="table-scroll" tabindex="0" role="region" aria-label="{{.Name}}"><table class="rows listed">
-<colgroup><col class="ids"><col><col class="ages"></colgroup><thead><tr><th scope="col">ID</th><th scope="col">Title</th><th scope="col">Updated</th></tr></thead>
-{{range .Rows}}<tbody id="of-{{.Key}}"{{if .Quiet}} class="quiet"{{end}}><tr class="row" id="{{.Key}}"><td class="id">{{template "cell" .ID}}</td><td class="says">{{template "titled" .Title}}{{if or .Stands .Under}}<div class="under"><div>{{with .Stands}}<span class="standing">{{range .}}{{template "under" .}} {{end}}</span> {{end}}{{range .Under}}{{template "under" .}} {{end}}{{range .Tags}}{{template "chip" .}} {{end}}</div></div>{{end}}</td>
-<td class="updated">{{template "cell" .Updated}}</td></tr>
+{{define "rows"}}{{$measure := .Measure}}{{$bare := .Bare}}{{if .Rows}}<div class="table-scroll" tabindex="0" role="region" aria-label="{{.Name}}"><table class="rows listed{{if $measure}} measured{{end}}{{if $bare}} bare{{end}}">
+<colgroup>{{if not $bare}}<col class="ids">{{end}}<col>{{if $measure}}<col class="measures">{{end}}<col class="ages"></colgroup><thead><tr>{{if not $bare}}<th scope="col">ID</th>{{end}}<th scope="col">Title</th>{{with $measure}}<th scope="col">{{.}}</th>{{end}}<th scope="col">Updated</th></tr></thead>
+{{range .Rows}}<tbody id="of-{{.Key}}"{{if .Quiet}} class="quiet"{{end}}><tr class="row" id="{{.Key}}">{{if not $bare}}<td class="id">{{template "cell" .ID}}</td>{{end}}<td class="says">{{template "titled" .Title}}{{if or .Stands .Under}}<div class="under"><div>{{with .Stands}}<span class="standing">{{range .}}{{template "under" .}} {{end}}</span> {{end}}{{range .Under}}{{template "under" .}} {{end}}{{range .Tags}}{{template "chip" .}} {{end}}</div></div>{{end}}</td>
+{{if $measure}}<td class="measure"><div>{{range .Measure}}{{template "under" .}} {{else}}—{{end}}</div></td>
+{{end}}<td class="updated">{{template "cell" .Updated}}</td></tr>
 </tbody>
 {{end}}</table></div>
 {{else}}<p class="empty">{{.Empty}}</p>{{end}}{{end}}
@@ -559,7 +560,7 @@
 {{end}}{{template "list" .Own}}
 {{template "bottom" .}}{{end}}
 
-{{define "own-times"}}<p class="meta">{{.ID}}, {{if .Ended}}ended at{{else}}at{{end}} {{.Step}} since {{template "time" .Moved}}, asked {{template "time" .Asked}}</p>{{end}}
+{{define "own-times"}}<p class="meta">{{.ID}}, {{if .Ended}}ended at{{else}}at{{end}} {{template "chip" .StepWord}} since {{template "time" .Moved}}, asked {{template "time" .Asked}}</p>{{end}}
 
 {{define "own-story"}}{{template "top" .}}{{template "behind" .}}
 <p><a href="{{.Base}}">Your requests</a></p>
@@ -585,7 +586,8 @@
 <section class="panel"><p>{{.By}} asked this at {{template "time" .Made}}. It {{template "state" .}}.</p>
 {{if .Item}}<p><a href="{{$.Story .Item}}">{{$.Title .Item}}</a></p>{{end}}
 {{template "back" .}}</section>
-{{end}}{{template "bottom" .}}{{end}}
+{{if .Takes}}<p><a href="">Look again</a></p>
+{{end}}{{end}}{{template "bottom" .}}{{end}}
 
 {{define "cut"}}{{if or .Newer .Older}}<nav class="cut" aria-label="More">{{if .Newer}}<a href="{{.To .Newer}}">Newer</a>{{end}} {{if .Older}}<a href="{{.To .Older}}">Older</a>{{end}}</nav>{{end}}{{end}}
 
@@ -667,7 +669,7 @@
 <table class="grid-table stack way">
 <thead><tr><th scope="col">Step</th><th scope="col">When</th></tr></thead>
 <tbody>
-{{range $i, $visit := .Way}}<tr{{if $content.Stands $i}} aria-current="step"{{end}}><td>{{.Step}}{{if .Skipped}} <small>left out</small>{{end}}</td><td data-label="When">{{template "time" .At}}</td></tr>
+{{range $i, $visit := .Way}}<tr{{if $content.Stands $i}} aria-current="step"{{end}}><td>{{template "chip" ($page.StepWord .Step)}}{{if .Skipped}} <small>left out</small>{{end}}</td><td data-label="When">{{template "time" .At}}</td></tr>
 {{end}}</tbody></table></section>
 {{if .Criteria}}<section class="panel"><h2>Criteria</h2>
 <table class="grid-table stack">
@@ -686,7 +688,7 @@
 {{end}}<table class="grid-table stack">
 <thead><tr><th scope="col">Event</th><th scope="col">When</th><th scope="col">By</th><th scope="col">Step</th><th scope="col">What</th><th scope="col">Reason</th></tr></thead>
 <tbody>
-{{range .Ledger}}<tr id="e{{.Sequence}}"><td>{{if .Detail}}<a href="{{$content.Closes .Sequence}}" aria-expanded="true" aria-label="Close event {{.Sequence}}">{{.Sequence}}</a>{{else}}<a href="{{$content.Opens .Sequence}}" aria-expanded="false" aria-label="Open event {{.Sequence}}">{{.Sequence}}</a>{{end}}</td><td>{{template "time" .At}}</td><td data-label="By">{{.Actor}}</td><td data-label="Step">{{.Station}}</td><td>{{.Did}}</td><td class="text" data-label="Reason">{{.Reason}}{{template "came" ($page.Came .)}}</td></tr>
+{{range .Ledger}}<tr id="e{{.Sequence}}"><td>{{if .Detail}}<a href="{{$content.Closes .Sequence}}" aria-expanded="true" aria-label="Close event {{.Sequence}}">{{.Sequence}}</a>{{else}}<a href="{{$content.Opens .Sequence}}" aria-expanded="false" aria-label="Open event {{.Sequence}}">{{.Sequence}}</a>{{end}}</td><td>{{template "time" .At}}</td><td data-label="By">{{.Actor}}</td><td data-label="Step">{{with .Station}}{{template "chip" ($page.StepWord .)}}{{end}}</td><td>{{.Did}}</td><td class="text" data-label="Reason">{{.Reason}}{{template "came" ($page.Came .)}}</td></tr>
 {{if .Detail}}<tr><td colspan="6"><dl class="fields"><dt>Kind</dt><dd>{{.ActorKind}}</dd>{{with .Host}}<dt>Machine</dt><dd>{{$page.On .}}</dd>{{end}}<dt>Hash</dt><dd>{{.Hash}}</dd></dl><pre class="text">{{.Detail}}</pre></td></tr>
 {{end}}{{end}}</tbody></table>
 {{template "cut" .}}</section>{{end}}

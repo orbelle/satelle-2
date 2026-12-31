@@ -148,6 +148,18 @@ func (a Applied) CallsAgents(roles []string) bool {
 	return false
 }
 
+func (a Applied) RunsCommands() map[string]bool {
+	agents := map[string]bool{}
+	for _, w := range a.set(a.Current).Workflows {
+		for _, step := range w.Steps {
+			if step.Agent != "" && len(step.Commands) != 0 {
+				agents[step.Agent] = true
+			}
+		}
+	}
+	return agents
+}
+
 func (c *CanRun) with(lists map[string][]string, name string) (roles []string) {
 	for _, role := range c.Roles {
 		if slices.Contains(lists[role], name) {

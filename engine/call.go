@@ -424,7 +424,7 @@ func (b *Book) ReplyWith(action uint64, answer, note string, with []ledger.Attac
 		it, first, err = b.asking(action)
 		return b.f.applied.role(by, b.f.applied.toAnswer(by, first && (it == nil || it.Call.orchestrators())))
 	}
-	return b.judged(by, may, one(attaching(with, func() (entry, error) {
+	return b.judged(by, may, b.lifts(attaching(with, func() (entry, error) {
 		if question != nil {
 			return b.judges(it, question, answer, note, by)
 		}

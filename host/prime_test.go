@@ -61,6 +61,7 @@ type site struct {
 
 	moves   bool
 	unswept bool
+	around  time.Duration
 	deploys []func(hub string) (pages string)
 }
 
@@ -187,6 +188,7 @@ func (w *trial) clone() *trial {
 	w.t.Helper()
 	dir, err := filepath.EvalSymlinks(w.t.TempDir())
 	must(w.t, err)
+	testutil.DropLeftFolders(w.t, dir)
 	c := &trial{t: w.t, child: filepath.Join(dir, "child")}
 	git(w.t, dir, "clone", "--quiet", w.child, c.child)
 	git(w.t, dir, "clone", "--quiet", w.Root, filepath.Join(dir, "factory"))

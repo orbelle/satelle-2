@@ -113,7 +113,7 @@ func (p Program) serve(ctx context.Context, args []string, logs io.Writer) error
 			return fmt.Errorf("--metrics-addr %s: %w", *metrics, err)
 		}
 	}
-	kept := newDiary(p.Name, logs)
+	started, kept := time.Now(), newDiary(p.Name, logs)
 	s := &Service{Report: NewReport(p.Name), Log: kept}
 	work, err := p.Open(ctx, s)
 	if err != nil {
@@ -142,7 +142,7 @@ func (p Program) serve(ctx context.Context, args []string, logs io.Writer) error
 		}
 	}
 	if work.Tell != nil {
-		t := teller{p, kept, s.Report, work, copyID(at)}
+		t := &teller{Program: p, diary: kept, report: s.Report, work: work, id: copyID(at), started: started}
 		running, stop := context.WithCancel(ctx)
 		var telling sync.WaitGroup
 		telling.Go(func() { t.run(running) })
@@ -212,6 +212,7 @@ func (p Program) health(known func(context.Context) (int, error), log cloud.Log)
 			return
 		}
 		if err != nil {
+			Fail(r.Context(), err)
 			now = err.Error()
 		}
 		if was := fault.Swap(now); was != now && now != "" {
@@ -280,6 +281,7 @@ func (s *Service) Handle(do Do, show func(w http.ResponseWriter, r *http.Request
 		var f cloud.Fault
 		if !errors.As(err, &f) {
 			s.Log.Printf("%s failed: %v", cloud.Own(r.Pattern), err)
+			Fail(r.Context(), err)
 			f = cloud.Fault{Status: http.StatusInternalServerError, Text: "the service failed, and its log says why"}
 		}
 		show(w, r, f)

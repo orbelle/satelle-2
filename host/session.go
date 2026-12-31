@@ -190,7 +190,7 @@ func (f *Factory) begin(ctx context.Context, agent Agent, s session, env []strin
 	if err != nil {
 		return nil, err
 	}
-	argv := append(append(through, program), use.args(s)...)
+	argv := append(append(f.limited(through, s.config), program), use.args(s)...)
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Dir = s.dir
 	cmd.Env = slices.Concat(without(withoutMarkers(append(around, env...)), use.outranks), use.sets, []string{"SATELLE_SESSION=" + s.id})
@@ -227,20 +227,31 @@ func (f *Factory) begin(ctx context.Context, agent Agent, s session, env []strin
 	defer stderr.Close()
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	c := &child{file: file, agent: agent, session: s.id, attached: s.attached, answer: answer{calls: map[string]string{}, commands: s.commands, dir: s.dir}, doing: activity{Heard: time.Now()}}
-	if err = c.hears(f, out, faults); err == nil {
+	if c.scratch, err = f.folder(file); err == nil {
+		cmd.Env = append(cmd.Env, "TMPDIR="+filepath.Join(c.scratch, ownFiles))
+		err = c.hears(f, out, faults)
+	}
+	if err == nil {
 		err = ctx.Err()
 	}
 	if agent.Limit != 0 {
 		c.deadline = time.Now().Add(time.Duration(agent.Limit))
 	}
 	if err == nil {
+		if err = f.keepsLeft(agent.Program, s, file, cmd.Env); err != nil {
+			err = fmt.Errorf("what it leaves cannot be recorded: %w", err)
+		}
+	}
+	if err == nil {
 		err = c.start(cmd)
 	}
 	if err != nil {
+		os.Remove(f.leftFile(s.id))
 		out.Close()
 		faults.Close()
 		c.log.Close()
 		ended(file)
+		f.removes(file, c.scratch)
 		return nil, fmt.Errorf("%s ended with %w", agent.Program, err)
 	}
 	h.works(c)
@@ -288,7 +299,7 @@ func (f *Factory) run(ctx context.Context, agent Agent, s session, env []string)
 	if err := c.wait(ctx); err != nil {
 		return answer{}, err
 	}
-	os.RemoveAll(c.attached)
+	f.clear(c)
 	_, err := c.outcome()
 	a := c.answer
 	reach := func(said string) string {
@@ -305,6 +316,8 @@ func (f *Factory) run(ctx context.Context, agent Agent, s session, env []string)
 	switch {
 	case c.late || errors.Is(ctx.Err(), context.DeadlineExceeded):
 		return a, fmt.Errorf("%s was stopped: the limit of %s for one session ran out", agent.Program, agent.Limit)
+	case c.spent != 0:
+		return a, errors.New(f.outOfMemory(agent.Program, c.spent))
 	case a.fault != "":
 		said := reach(a.fault)
 		return a, fmt.Errorf("%s: %s", agent.Program, said)

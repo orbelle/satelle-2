@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -24,6 +25,7 @@ func lightWork(item string) map[string]engine.Action {
 	return map[string]engine.Action{
 		"the command of a step": {Item: item, Step: "first", Kind: engine.KindCommand},
 		"the command of a gate": {Item: item, Step: "first", Kind: engine.KindCommand, Gate: "seen"},
+		"the script ask":        {Item: item, Step: "first", Kind: engine.KindAsk, Gate: "asked"},
 		"the agent of a step":   {Item: item, Step: "first", Kind: engine.KindAgent, Agent: "coder"},
 		"a review":              {Item: item, Step: "first", Kind: engine.KindCold, Agent: "coder", Gate: "read"},
 	}
@@ -62,6 +64,56 @@ func TestAStepThatNeedsNoPlaceRunsOnAFullMachineAndItsItemThenWaitsForOne(t *tes
 	fl.open("sto_1")
 	a.until("the next step has the place", func() bool { return exists(filepath.Join(fl.stage, "sto_4")) })
 	fl.open("sto_2", "sto_3", "sto_4")
+}
+
+func TestAGatePutsItsQuestionOnAMachineThatIsFull(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	flow := func(name, first string) string {
+		return "name = \"" + name + "\"\nstart = \"first\"\n[steps.first]\n" + first + "[steps.last]\nend = true\n"
+	}
+	fl := s.fleet(1, "[parallel]\nlimit = 1\n", map[string]string{
+		"small.toml":  flow("small", "command = \"hold\"\npass = \"last\"\n"),
+		"needs.toml":  flow("needs", "needs = [\"asked\"]\ncommand = \"hold\"\npass = \"last\"\n"),
+		"gates.toml":  flow("gates", "gates = [\"asked\"]\npass = \"last\"\n"),
+		"routed.toml": flow("routed", "[[route]]\nfrom = [\"first\"]\nto = \"last\"\ngates = [\"asked\"]\n"),
+		"rules.toml":  "[gates.asked]\nask = \"send\"\nanswer = \"reply\"\napart = true\nlimit = \"1h\"\n" + onlyRule,
+	}, map[string]string{"hold": hold,
+		"send":  "echo start >> $stage/asked-$SATELLE_ITEM\nwhile [ ! -e $stage/sent-$SATELLE_ITEM ]; do sleep 0.1; done\n",
+		"reply": "[ -e $stage/answer ] || exit 75\n"})
+	fl.ready()
+	a := fl.hosts[0]
+	full := func(id string) {
+		t.Helper()
+		a.lists(id, func(s Status) []Line { return s.Places }, "works on 1 of 1 items")
+	}
+	a.raise("sto_1")
+	a.until("the first story works", func() bool { return exists(filepath.Join(fl.stage, "sto_1")) })
+	a.raise("sto_2")
+	full("sto_2")
+	for i, name := range []string{"needs", "gates", "routed"} {
+		must(t, a.Book.Create(name, engine.Created{Title: name, Repository: "child", Workflow: name}, ann))
+		if name == "routed" {
+			must(t, a.Book.Move(name, "last", "", "", ann))
+		}
+		a.until(name+" is asked", func() bool { return exists(filepath.Join(fl.stage, "asked-"+name)) })
+		full("sto_2")
+		if i == 0 {
+			must(t, a.Book.Create("next", engine.Created{Title: "next", Repository: "child", Workflow: "gates"}, ann))
+			a.waits("next", alreadyQuick(engine.Action{}, name))
+			write(t, filepath.Join(fl.stage, "sent-next"), "")
+		}
+		if a.ended("sto_1") || a.runs("sto_1") != "host 1" {
+			t.Errorf("the first story does not work while %s is asked", name)
+		}
+		write(t, filepath.Join(fl.stage, "sent-"+name), "")
+	}
+	write(t, filepath.Join(fl.stage, "answer"), "")
+	for _, name := range []string{"next", "gates", "routed"} {
+		a.until(name+" ends", func() bool { return a.ended(name) })
+	}
+	full("needs")
+	fl.open("sto_1", "sto_2", "needs")
 }
 
 func TestNothingThatFillsAMachineHoldsBackAStepThatNeedsNoPlace(t *testing.T) {
@@ -292,6 +344,203 @@ func TestAnAgentWithoutAPlaceWaitsWhileTheMemoryOfTheMachineIsShort(t *testing.T
 		a.NoPlace = true
 		if who, why, _ := w.assign(t.Context(), a); a.Agent != "" && who != "host 1" {
 			t.Errorf("%s with enough memory here alone goes to %q: %s", what, who, why)
+		}
+	}
+}
+
+const theSecret = "secrets = [\"ONE\"]\n[secrets.ONE]\ncommand = \"one\"\n"
+
+func (s *site) holdsUp(limit string) *fleet {
+	s.t.Helper()
+	flow := func(name, first string) string {
+		return "name = \"" + name + "\"\nstart = \"first\"\n[steps.first]\n" + first + "pass = \"last\"\nstuck = \"held\"\n[steps.held]\npark = true\n[steps.last]\nend = true\n"
+	}
+	light := "no_place = true\nlimit = \"" + limit + "\"\n"
+	return s.fleet(2, theSecret, map[string]string{
+		"small.toml":  flow("small", "command = \"slow\"\nsecrets = [\"ONE\"]\n"+light),
+		"judged.toml": flow("judged", "command = \"small\"\ngates = [\"slow\"]\n"),
+		"pushed.toml": flow("pushed", "command = \"make\"\nbefore_push = [\"clean\"]\n"+light),
+		"rules.toml":  "[gates.slow]\ncommand = \"slow\"\nsecrets = [\"ONE\"]\n" + light + "[gates.clean]\ncommand = \"clean\"\n" + onlyRule,
+	}, map[string]string{
+		"one":   "while [ -e $stage/shut ]; do sleep 0.1; done\n" + readsOne,
+		"slow":  "echo $$ > $stage/ran-$SATELLE_ITEM\n[ ! -e $stage/hangs ] || sleep 300\nwhile [ -e $stage/waits ]; do sleep 0.1; done\n",
+		"make":  "echo made > made\ngit add made\ngit commit --quiet -m made\n",
+		"clean": "echo judged > $stage/ran-$SATELLE_ITEM\nwhile [ -e $stage/waits ]; do sleep 0.1; done\n",
+	})
+}
+
+func (fl *fleet) file(name string) string { return filepath.Join(fl.stage, name) }
+
+func (fl *fleet) onBoth(workflow, gate string) (ids []string) {
+	fl.t.Helper()
+	a := fl.hosts[0]
+	var who []string
+	for _, id := range []string{"sto_" + workflow + "1", "sto_" + workflow + "2"} {
+		a.raiseAs(id, "child", workflow)
+		a.until(id+" is begun", func() bool {
+			begun := a.Book.Begun(func(o engine.Action) bool { return o.Item == id && o.Gate == gate })
+			if len(begun) != 0 {
+				who = append(who, begun[0].Worker)
+			}
+			return len(begun) != 0
+		})
+		ids = append(ids, id)
+	}
+	if slices.Sort(who); !slices.Equal(who, []string{"host 1", "host 2"}) {
+		fl.t.Fatalf("%s runs on %q", workflow, who)
+	}
+	return ids
+}
+
+func (fl *fleet) pass(ids ...string) {
+	fl.t.Helper()
+	a := fl.hosts[0]
+	for _, id := range ids {
+		a.until(id+" leaves its step", func() bool { return a.itemNow(id).Step != "first" })
+		if it := a.itemNow(id); it.Step != "last" {
+			fl.t.Errorf("%s is at %s: %s", id, it.Step, it.Last.Reason)
+		}
+	}
+}
+
+func TestTheLimitOfWorkWithoutAPlaceLeavesOutWhatComesBeforeAndAfterItsScript(t *testing.T) {
+	t.Parallel()
+	const longer = 11 * time.Second
+	s := newSite(t, cloudtest.Migrated(t))
+	fl := s.holdsUp("10s")
+	a, b := fl.hosts[0], fl.hosts[1]
+	fl.ready()
+	fl.allKeepOne("a-value-of-one-4721")
+
+	for workflow, gate := range map[string]string{"small": "", "judged": "slow"} {
+		write(t, fl.file("shut"), "")
+		ids := fl.onBoth(workflow, gate)
+		time.Sleep(longer)
+		for _, id := range ids {
+			if exists(fl.file("ran-" + id)) {
+				t.Fatalf("the script of %s ran before it was let go", id)
+			}
+		}
+		must(t, os.Remove(fl.file("shut")))
+		fl.pass(ids...)
+	}
+
+	write(t, fl.file("waits"), "")
+	ids := fl.onBoth("pushed", "")
+	for _, id := range ids {
+		a.until("the commit of "+id+" is judged", func() bool { return exists(fl.file("ran-" + id)) })
+	}
+	time.Sleep(longer)
+	must(t, os.Remove(fl.file("waits")))
+	fl.pass(ids...)
+
+	must(t, os.Remove(a.vaultOne()))
+	a.able.forget(secretOf("ONE"))
+	a.until("the prime has no secret", func() bool { return a.able.misses(secretOf("ONE")) })
+	fl.reportsLate("sto_late", b, func() { time.Sleep(longer) })
+	fl.pass("sto_late")
+}
+
+func (fl *fleet) reportsLate(id string, on *member, meanwhile func()) {
+	fl.t.Helper()
+	write(fl.t, fl.file("waits"), "")
+	fl.hosts[0].raiseAs(id, "child", "judged")
+	on.until("the gate of "+id+" runs", func() bool { return exists(fl.file("ran-" + id)) })
+	free := on.steady(id)
+	defer free()
+	must(fl.t, os.Remove(fl.file("waits")))
+	on.until("its script has ended", func() bool {
+		return slices.ContainsFunc(on.scripts.list(), func(at scriptAt) bool { return at.Ended && at.Event == fl.lastStart(id) })
+	})
+	meanwhile()
+}
+
+func (fl *fleet) lastStart(id string) (event uint64) {
+	for _, e := range fl.hosts[0].events0() {
+		if e.Subject == id && e.Operation == engine.OpStarted {
+			event = e.Sequence
+		}
+	}
+	return event
+}
+
+func TestAScriptWithoutAPlaceEndsAtItsLimitCountedFromItsStart(t *testing.T) {
+	t.Parallel()
+	const limit = 5 * time.Second
+	s := newSite(t, cloudtest.Migrated(t))
+	fl := s.holdsUp("5s")
+	a := fl.hosts[0]
+	fl.ready()
+	fl.allKeepOne("a-value-of-one-4722")
+	write(t, fl.file("hangs"), "")
+	for _, c := range []struct{ workflow, gate, why string }{
+		{"small", "", "the limit of 5s for work without a place ran out"},
+		{"judged", "slow", "slow cannot: the limit of 5s ran out"},
+	} {
+		write(t, fl.file("shut"), "")
+		ids := fl.onBoth(c.workflow, c.gate)
+		time.Sleep(limit + time.Second)
+		opened := time.Now()
+		must(t, os.Remove(fl.file("shut")))
+		for _, id := range ids {
+			a.until(id+" leaves its step", func() bool { return a.itemNow(id).Step != "first" })
+			if it := a.itemNow(id); it.Step != "held" || it.Last.Reason != c.why {
+				t.Errorf("%s is at %s: %s", id, it.Step, it.Last.Reason)
+			}
+			pid, err := strconv.Atoi(strings.TrimSpace(read(t, fl.stage, "ran-"+id)))
+			must(t, err)
+			if !dead(pid) {
+				t.Errorf("the script of %s still runs", id)
+			}
+			for _, e := range a.events0() {
+				if e.Subject != id || e.Operation != engine.OpFinished || !strings.Contains(e.Evidence, "ran out") {
+					continue
+				}
+				at, err := time.Parse(time.RFC3339Nano, e.At)
+				must(t, err)
+				if at.Before(opened.Add(limit)) {
+					t.Errorf("the script of %s could start at %s and was ended at %s", id, opened, at)
+				}
+			}
+		}
+	}
+}
+
+func TestWorkOnAnotherMachineEndsWhenItsScriptDoesNotStartOrItsResultDoesNotCome(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	s.around = 20 * time.Second
+	fl := s.holdsUp("1m")
+	a, b := fl.hosts[0], fl.hosts[1]
+	fl.ready()
+	b.keeps("a-value-of-one-4723")
+	stuck := func(id, why string) {
+		t.Helper()
+		a.until(id+" is stuck", func() bool { return a.itemNow(id).Step == "held" })
+		if it := a.itemNow(id); it.Last.Reason != why {
+			t.Errorf("%s is stuck: %s", id, it.Last.Reason)
+		}
+	}
+	write(t, fl.file("shut"), "")
+	a.raiseAs("sto_first", "child", "small")
+	stuck("sto_first", "its script did not start within 20s")
+	must(t, os.Remove(fl.file("shut")))
+	if exists(fl.file("ran-sto_first")) {
+		t.Error("the script ran")
+	}
+	fl.reportsLate("sto_late", b, func() {
+		a.until("the prime hears that the script has ended", func() bool {
+			b.share.hurry.Store(true)
+			a.share.hurry.Store(true)
+			return slices.Contains(a.scriptsOf("host 2"), scriptAt{fl.lastStart("sto_late"), true})
+		})
+		stuck("sto_late", "slow cannot: its script ended, and its result did not come within 20s")
+	})
+	for _, id := range []string{"sto_first", "sto_late"} {
+		for _, begun := range a.did(id, engine.OpStarted) {
+			if begun.NoPlace && begun.Worker != "host 2" {
+				t.Errorf("%s ran on %s", id, begun.Worker)
+			}
 		}
 	}
 }
