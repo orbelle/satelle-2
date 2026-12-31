@@ -393,7 +393,7 @@ func (s *started) diskHolds(secret string) (files string) {
 	return files
 }
 
-func gitHost(t *testing.T, repositories string, good func(token string) bool, statuses chan<- string) *httptest.Server {
+func gitHost(t *testing.T, repositories string, good func(path, token string) bool, statuses chan<- string) *httptest.Server {
 	t.Helper()
 	at, err := fixtureCommand(t, "git", "--exec-path").Output()
 	if err != nil {
@@ -402,7 +402,7 @@ func gitHost(t *testing.T, repositories string, good func(token string) bool, st
 	backend := &cgi.Handler{Path: filepath.Join(strings.TrimSpace(string(at)), "git-http-backend"), Env: []string{"GIT_PROJECT_ROOT=" + repositories, "GIT_HTTP_EXPORT_ALL=1"}}
 	host := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if at, ok := strings.CutPrefix(r.URL.Path, "/api/v3/repos/team/child/statuses/"); ok {
-			if word, signed := strings.CutPrefix(r.Header.Get("Authorization"), "token "); r.Method != http.MethodPost || !signed || !good(word) {
+			if word, signed := strings.CutPrefix(r.Header.Get("Authorization"), "token "); r.Method != http.MethodPost || !signed || !good(r.URL.Path, word) {
 				w.WriteHeader(http.StatusUnauthorized)
 				return
 			}
@@ -410,7 +410,7 @@ func gitHost(t *testing.T, repositories string, good func(token string) bool, st
 			w.WriteHeader(http.StatusCreated)
 			return
 		}
-		if _, word, _ := r.BasicAuth(); !good(word) {
+		if _, word, _ := r.BasicAuth(); !good(r.URL.Path, word) {
 			w.Header().Set("WWW-Authenticate", `Basic realm="git"`)
 			w.WriteHeader(http.StatusUnauthorized)
 			return
@@ -480,7 +480,7 @@ func TestAMachineWithNobodyPresentBecomesAWorkerDoesAStoryAndLeaves(t *testing.T
 	t.Cleanup(tools.Close)
 	statuses := make(chan string, 8)
 	watch := &lineWatch{}
-	host := gitHost(t, w.remotes, func(token string) bool {
+	host := gitHost(t, w.remotes, func(_, token string) bool {
 		if token != gitToken {
 			return false
 		}

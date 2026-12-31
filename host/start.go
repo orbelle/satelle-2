@@ -25,6 +25,7 @@ const (
 )
 
 type Start struct {
+	Home   string
 	Server string
 	Key    string
 	From   string
@@ -52,8 +53,17 @@ type begun struct {
 
 func startingFile() (string, error) { return client.Folder("start.json") }
 
-func StillStarting() (s Starting, is bool) {
-	path, err := startingFile()
+func (s Start) startingFile() (string, error) {
+	if s.Home != "" {
+		return filepath.Join(s.Home, ".config", "satelle", "start.json"), nil
+	}
+	return startingFile()
+}
+
+func StillStarting() (Starting, bool) { return Start{}.starting() }
+
+func (at Start) starting() (s Starting, is bool) {
+	path, err := at.startingFile()
 	if err != nil {
 		return s, false
 	}
