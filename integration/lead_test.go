@@ -13,10 +13,10 @@ import (
 	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
-func (m *machine) keyOf(name string, more ...string) (private string) {
+func (m *machine) keyOf(factory, name string, more ...string) (private string) {
 	m.w.t.Helper()
 	vault := filepath.Join(m.home, "vault")
-	made := m.command(append([]string{"key", "new", name, "--factory", "trial", "--to", `umask 077; cat > "$VAULT"`}, more...)...)
+	made := m.command(append([]string{"key", "new", name, "--factory", factory, "--to", `umask 077; cat > "$VAULT"`}, more...)...)
 	made.Env = append(slices.Clone(made.Env), "VAULT="+vault)
 	m.w.confirmed(made)
 	return strings.TrimSpace(readIf(m.w.t, vault))
@@ -58,7 +58,7 @@ func TestAFactoryInContainersGoesOnWhenTheOneThatLeadsIsLost(t *testing.T) {
 		"scripts/read":          "#!/bin/sh\ntest \"$(cat paper)\" = \"of $SATELLE_ITEM\"\n"})
 	person.login()
 	person.ok("join", "--as", "lead", "--no-service")
-	key := person.keyOf("containers", "--work")
+	key := person.keyOf("trial", "containers", "--work")
 	const serves = "SATELLE_MACHINE_TYPE=server"
 
 	lost := w.container("lost", key, "SATELLE_CAN_RUN=lead,worker", serves)
@@ -138,7 +138,7 @@ func TestAPersonMovesTheLeadToAContainerAndItMovesItBack(t *testing.T) {
 	person.makeFactory("trial", map[string]string{"workflows/roles.toml": "[can_run.roles]\norchestrator = []\nworker = [\"small\"]\n"})
 	person.works()
 	w.await("the machine of the person is prime", func() bool { return person.status().prime() })
-	box := w.container("box", person.keyOf("containers", "--work"), "SATELLE_CAN_RUN=orchestrator,worker", "SATELLE_MACHINE_TYPE=dedicated")
+	box := w.container("box", person.keyOf("trial", "containers", "--work"), "SATELLE_CAN_RUN=orchestrator,worker", "SATELLE_MACHINE_TYPE=dedicated")
 	var desk, there string
 	w.await("both machines serve", func() bool {
 		hosts := box.status().Joined.Hosts
