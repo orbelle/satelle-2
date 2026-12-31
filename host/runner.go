@@ -414,9 +414,15 @@ func (f *Factory) signs(c Config) (base, env []string, signIn string, err error)
 	switch {
 	case signIn != "":
 		base = ownHelper(without(base, ghTokens))
-		env = []string{"GH_CONFIG_DIR=" + signIn, gitSignIn + "=" + signIn}
+		env = []string{ghConfig + "=" + signIn, gitSignIn + "=" + signIn}
 	default:
 		base = asksServer(base)
+		if signIn, err = f.ghThroughServer(); err != nil {
+			return nil, nil, "", err
+		}
+		if signIn != "" {
+			env = []string{ghSignIn + "=" + signIn, "PATH=" + filepath.Join(signIn, "bin") + string(os.PathListSeparator) + valueIn(base, "PATH")}
+		}
 	}
 	return base, env, signIn, nil
 }
@@ -554,8 +560,14 @@ func (f *Factory) command(ctx context.Context, a engine.Action) (engine.Report, 
 	if c.spent != 0 {
 		return engine.Report{Verdict: engine.Cannot, Reason: f.outOfMemory(a.Command, c.spent), Barred: a.Kind == engine.KindCheck}, nil
 	}
-	r := engine.Commands{Hide: veil}.Read(a, c.scratch, code, err)
+	hide := hidesIn(c.signIn)
+	r := engine.Commands{Hide: hide}.Read(a, c.scratch, code, err)
 	if a.Raises != nil && r.Verdict == engine.Passed {
+		files, _ := filepath.Glob(filepath.Join(c.scratch, raiseFolder, "*"))
+		for _, file := range append(files, filepath.Join(c.scratch, joinFile)) {
+			text, _ := os.ReadFile(file)
+			hide(string(text))
+		}
 		if r.Stories, err = f.writtenStories(c.scratch); err != nil {
 			r.Verdict, r.Reason = engine.Failed, err.Error()
 		}

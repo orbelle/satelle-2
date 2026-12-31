@@ -2380,11 +2380,11 @@ repositories at GitHub belong to the factory. Nobody makes an account, an App or
   - It cannot change files under `.github/workflows`: GitHub has a permission of its own for them.
   - GitHub gives a token for at most 500 repositories. A factory with more gets none.
   - A [worker](#a-worker-in-a-container) that is started without `SATELLE_GIT_TOKEN` asks for it by itself,
-    each time that git needs a sign-in, so it goes on when a token ends. It keeps none. Git gets the
+    each time that git or gh needs a sign-in, so it goes on when a token ends. It keeps none. They get the
     token only for that address, and never over plain http.
-  - What git on that machine is signed in with otherwise is used first, and the server is asked only when
-    there is nothing.
-  - The scripts of steps and gates, and those of words under `offers.scripts`, get it from git in the same
+  - What git or gh on that machine is signed in with otherwise is used first, and for gh also a secret of the
+    step or gate that signs it in. The server is asked only when there is nothing.
+  - The scripts of steps and gates, and those of words under `offers.scripts`, get it from git and gh in the same
     way, also when the factory [names secrets](SUBSTRATE.md#satelletoml). They can push with it as well as
     fetch. It is in no variable of the script. An agent gets none, and neither does the script of
     `machine.check`, of a check of `checks`, of `secrets.NAME.command` or of `pool.command`. A command of an
@@ -3308,13 +3308,15 @@ gets a new one when one ends:
 - Their addresses are https.
 - The key was made with `--factory`.
 
-The scripts of steps, gates and words of `offers.scripts` get the token of the server from git too, also when
+The scripts of steps, gates and words of `offers.scripts` get the token of the server from git and gh too, also when
 the factory names secrets. An agent gets none, and its commands fetch with
 [`satelle fetch`](SUBSTRATE.md#how-a-command-of-an-agent-fetches).
 
 A token of its own is still needed for a repository at another provider, and for a push that changes files
-under `.github/workflows`. A token from the server does not sign `gh` in: a script that calls `gh` needs
-`SATELLE_GIT_TOKEN` on the worker, or a secret that signs `gh` in.
+under `.github/workflows`. A token from the server signs `gh` in too, anew at each call of a script
+and only for its own address. A secret of the step or gate that signs `gh` in and a sign-in that `gh` has on
+the machine go before it, and with `SATELLE_GIT_TOKEN` on the worker that token is used. One call of `gh` that
+itself runs past the end of its token does not get another.
 
 The token of the server can also approve a pull request that somebody else pushed. Where a person is meant to
 approve, the rule of the branch has to require a review from code owners, with a `CODEOWNERS` file on that

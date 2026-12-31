@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/client"
 )
 
@@ -144,6 +145,20 @@ func refusesAgent() error {
 	return nil
 }
 
+func tokenOfServer(ctx context.Context) (given cloud.GitToken, err error) {
+	at, err := client.Which(os.Getenv("SATELLE_SERVER"))
+	if err != nil {
+		return given, err
+	}
+	if at.Factory == "" {
+		return given, errors.New("the server gives a git token only for one factory, and this sign-in is for every one: make the key with satelle key new NAME --factory FACTORY")
+	}
+	if given, err = at.GitToken(ctx, at.Factory); err == nil && given.Host == "" {
+		err = errors.New("the server does not say which address its git token is for, so it is not used: it needs a newer satelle-server")
+	}
+	return given, err
+}
+
 func GitCredential(ctx context.Context, args []string, in io.Reader, out io.Writer) error {
 	if len(args) != 1 {
 		return errors.New("it takes: get, store or erase")
@@ -185,21 +200,11 @@ func GitCredential(ctx context.Context, args []string, in io.Reader, out io.Writ
 	if said["protocol"] != "https" || !fromServer() || !startedHere() {
 		return nil
 	}
-	at, err := client.Which(os.Getenv("SATELLE_SERVER"))
+	given, err := tokenOfServer(ctx)
 	if err != nil {
 		return err
 	}
-	if at.Factory == "" {
-		return errors.New("the server gives a git token only for one factory, and this sign-in is for every one: make the key with satelle key new NAME --factory FACTORY")
-	}
-	given, err := at.GitToken(ctx, at.Factory)
-	if err != nil {
-		return err
-	}
-	switch given.Host {
-	case "":
-		return errors.New("the server does not say which address its git token is for, so it is not used: it needs a newer satelle-server")
-	case said["host"]:
+	if given.Host == said["host"] {
 		return handsToken(out, given.Token)
 	}
 	return fmt.Errorf("the server gives a git token for %s, and none for %s", given.Host, said["host"])

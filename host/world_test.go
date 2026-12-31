@@ -51,6 +51,9 @@ func asksToFetch(factory bool) error {
 }
 
 func TestMain(m *testing.M) {
+	if IsGh(os.Args[0]) {
+		os.Exit(Gh(os.Args[1:]))
+	}
 	if len(os.Args) == 2 && os.Args[1] == actsHere {
 		if err := asksToAct(); err != nil {
 			fmt.Fprintln(os.Stderr, err)

@@ -2948,15 +2948,15 @@ These variables are set, and those that do not apply are empty or missing:
 | `SATELLE_MOVE_BY` | For a gate on a route: who asked for the move. |
 | `SATELLE_MOVE_TO` | The step the move goes to. |
 | `SATELLE_MOVE_REASON` | The reason given for it. |
-| `SATELLE_GIT_SIGNIN` | On a machine that was started with `satelle worker --start` and `SATELLE_GIT_TOKEN`: a folder, removed when the command ends, from which Satelle signs git in for the command. It is for Satelle itself: a script calls git as usual, and neither reads nor prints what is in it. |
+| `SATELLE_GIT_SIGNIN` | On a machine that was started with `satelle worker --start` and `SATELLE_GIT_TOKEN`: a folder, removed when the command ends, from which Satelle signs git in for the command. It is for Satelle itself: a script calls git as usual, and neither reads nor prints what is in it. Without `SATELLE_GIT_TOKEN`, `SATELLE_GH_SIGNIN` is such a folder for gh, and as much for Satelle itself. |
 
 Each secret that the step or gate lists is a variable of its own name. When the factory names any secret, a variable
 whose name looks like one (token, secret, key, password, credential) is taken out of the environment.
 `GIT_CONFIG_KEY_` with a number stays, because it names a setting of git.
 
-On a machine that was started with `satelle worker --start` and without `SATELLE_GIT_TOKEN`, git in the script of a
-step, a gate or a word of `offers.scripts` gets the token of the server, whether or not the factory names secrets or
-the step lists one. It is no secret of the factory and is in no variable. What git on that machine is signed in with
+On a machine that was started with `satelle worker --start` and without `SATELLE_GIT_TOKEN`, git and gh in the script of a
+step, a gate or a word of `offers.scripts` get the token of the server, whether or not the factory names secrets or
+the step lists one. It is no secret of the factory and is in no variable. What git or gh on that machine is signed in with
 otherwise is used first. See [Without a git token](RUN.md#without-a-git-token). An agent gets none: see
 [How a command of an agent fetches](#how-a-command-of-an-agent-fetches).
 
