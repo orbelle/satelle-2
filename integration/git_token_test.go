@@ -302,7 +302,8 @@ func TestAWorkerWithoutAGitTokenWorksWithTokensOfTheServerAndGoesOnWhenTheyEnd(t
 				t.Errorf("%s the %s that asks for a token gets\n%s", c.where, who, said)
 			}
 		}
-		if seen := readIf(t, filepath.Join(took, "processes")); !strings.Contains(seen, "SATELLE_ITEM="+id) {
+		processes := readIf(t, filepath.Join(took, "processes"))
+		if !strings.Contains(processes, "SATELLE_ITEM="+id) {
 			t.Errorf("%s the script did not even read its own environment", c.where)
 		}
 		w.github.EndsTokens()
@@ -314,6 +315,7 @@ func TestAWorkerWithoutAGitTokenWorksWithTokensOfTheServerAndGoesOnWhenTheyEnd(t
 
 		tokens := f.tokens()
 		places := map[string]string{"what the worker printed": last.Said(), "satelle log": last.satelle("log", "--json"), "satelle status": last.satelle("status"),
+			"what the script read of the processes during the fetch": processes,
 			"the page": w.open("/f/trial/"), "the story": w.open("/f/trial/stories/" + id), "the machines": w.open("/f/trial/machines"), "the page GitHub": w.open(page)}
 		for where, text := range places {
 			for _, token := range tokens {
