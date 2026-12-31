@@ -453,6 +453,7 @@ const (
 	OfRemote   = "a git remote of repository "
 	OfWord     = "the word "
 	OnPrime    = " on the prime"
+	KeptApart  = "agents kept from secrets"
 )
 
 type Lack struct {

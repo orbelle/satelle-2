@@ -453,8 +453,15 @@ func TestTheCommandRunsOnceAtATimeWhereItsSecretCanBeRead(t *testing.T) {
 	if got := h.lines("calls"); len(got) != 0 {
 		t.Errorf("without the secret the command was asked to %q", got)
 	}
+	if found := a.withoutONE(); found.ID == 0 || len(found.Machines) != 0 {
+		t.Errorf("while no machine reads the secret of the pool the action is %+v", found)
+	}
 	h.has("holds-start", "")
 	b.keeps("a-value-of-one-4806")
+	a.until("the action ends once one machine reads it", func() bool { return a.withoutONE().ID == 0 })
+	if !a.able.misses(secretOf("ONE")) {
+		t.Error("the prime reads the secret too, so nothing shows that one machine is enough")
+	}
 	h.calls("start builder")
 	b.until("the other machine shows the call too", func() bool { return h.pool(b).Call == "start builder" })
 	must(t, a.moves(cloud.NameOf(a.role.known(), 2), time.Minute))

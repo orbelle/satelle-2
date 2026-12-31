@@ -45,7 +45,6 @@ func TestASessionIsToldWhatWaitsAndAsksTheOperatorAsTheBriefSays(t *testing.T) {
 	w := newWorld(t, "machines.toml", "max_stories = 4", "max_stories = 1", "satelle.toml", "[machine]\n", orchestrated)
 	asks := w.story("Part asked", part("asked", "2", "2")+"\n"+asking)
 	w.serve()
-	lack := w.lackIsListed()
 	w.action(asks)
 	w.stop()
 	other := w.story("Part other", part("other", "2", "2"), `repository = "child"`, `source = "shop"`)
@@ -56,7 +55,7 @@ func TestASessionIsToldWhatWaitsAndAsksTheOperatorAsTheBriefSays(t *testing.T) {
 	said := w.brief(w.factory)
 	w.contains(said, "Satelle factory trial, in "+w.factory, "satelle ask ITEM FILE", "stands under Actions",
 		`kind = "do"`, "done, cannot, back", `kind = "decide"`, "none, back", `kind = "allow"`, "once, always, no, back")
-	w.inOrder(said, fmt.Sprintf("Waits for the orchestrator: %d\n", 1+lack), "- "+asks+" plan: Part asked: action ", "decide: Which part\n",
+	w.inOrder(said, "Waits for the orchestrator: 1\n", "- "+asks+" plan: Part asked: action ", "decide: Which part\n",
 		"Messages to the orchestrator without an answer", ": 1\n", "- "+told+" about "+asks+" from ", ": Take the red one\n",
 		"from outside without an answer", ": 1\n", "- "+other+": Part other: 1 new, the last from eve@shop.example by mail\n")
 	linked := filepath.Join(filepath.Dir(w.factory), "linked")

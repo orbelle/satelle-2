@@ -22,7 +22,6 @@ func TestABlockerOfAnAgentIsAskedAboutAnsweredAndResolvedAndEnds(t *testing.T) {
 	m := w.machine("laptop", w.newer)
 	m.makeFactory("trial", map[string]string{"satelle.toml": settings("trial", "") + fmt.Sprintf("%q = [\"reader\"]\n", u.Username)})
 	m.works()
-	lack := m.lackIsListed()
 	orchestrator := *m
 	orchestrator.env = append(slices.Clone(m.env), "CLAUDECODE=1")
 	const wrong = "The account of the shop is closed"
@@ -43,7 +42,7 @@ func TestABlockerOfAnAgentIsAskedAboutAnsweredAndResolvedAndEnds(t *testing.T) {
 		t.Helper()
 		rows := actions().Parts.Actions.Rows
 		for _, row := range rows {
-			if len(rows) == 1+lack && row.Title == wrong && row.For == whom {
+			if len(rows) == 1 && row.Title == wrong && row.For == whom {
 				number = fmt.Sprint(row.ID)
 				return true
 			}
@@ -74,7 +73,7 @@ func TestABlockerOfAnAgentIsAskedAboutAnsweredAndResolvedAndEnds(t *testing.T) {
 		t.Errorf("the orchestrator does not read the answer:\n%s", said)
 	}
 	orchestrator.ok("action", "resolve", number, "the shop sells again")
-	if rows := actions().Parts.Actions.Rows; len(rows) != lack {
+	if rows := actions().Parts.Actions.Rows; len(rows) != 0 {
 		t.Errorf("after the end the query finds %+v", rows)
 	}
 	for _, list := range []string{"status", "brief"} {

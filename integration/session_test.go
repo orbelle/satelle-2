@@ -38,15 +38,13 @@ func TestAnOrchestratorsSessionHearsWhatWaitsAndAnswersItAtTheTerminal(t *testin
 		"scripts/choice.toml": whichInk,
 	})
 	m.serve()
-	lack := m.lackIsListed()
 	goOn := w.pauses("first")
 	session := *m
 	session.env = append(slices.Clone(m.env), "CLAUDECODE=1")
 	hearsNothing := func(when string) {
 		t.Helper()
 		said := session.ok("brief")
-		_, waiting, waits := strings.Cut(said, "Waits for the orchestrator")
-		if !strings.Contains(said, "Satelle factory trial") || waits != (lack != 0) || waits && !strings.HasPrefix(waiting, fmt.Sprintf(": %d\n", lack)) {
+		if !strings.Contains(said, "Satelle factory trial") || strings.Contains(said, "Waits for the orchestrator") {
 			t.Errorf("%s the brief says:\n%s", when, said)
 		}
 	}
@@ -81,7 +79,7 @@ func TestAnOrchestratorsSessionHearsWhatWaitsAndAnswersItAtTheTerminal(t *testin
 		t.Fatalf("the wait ended with:\n%s", waits.Said())
 	}
 	number := fmt.Sprint(rows[0].ID)
-	if said := session.ok("brief"); !strings.Contains(said, fmt.Sprintf("Waits for the orchestrator: %d\n- ", 1+lack)+id+" second: A letter: action "+number+", decide: Which ink") {
+	if said := session.ok("brief"); !strings.Contains(said, "Waits for the orchestrator: 1\n- "+id+" second: A letter: action "+number+", decide: Which ink") {
 		t.Errorf("the brief does not name the action:\n%s", said)
 	}
 	session.ok("reply", number, "2", "it is cheap")

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"fmt"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -40,12 +39,11 @@ func listsAndMoves(t *testing.T, w *world, who, by string) {
 	title := strings.TrimSpace(strings.Repeat("a long title ", 12))
 	id, other := w.story(title, "a text"), w.story("Another", "a text", `repository = "child"`, `tags = ["after:sto_none"]`)
 	w.serve()
-	lack := w.lackIsListed()
 	w.until("both are judged", func() bool {
 		return !slices.ContainsFunc(w.status().Held, func(h engine.Held) bool { return !strings.HasPrefix(h.Said, "story-shape passed") })
 	})
 	out := w.ok("status")
-	want := `(?m)^Actions ` + fmt.Sprint(2+lack) + `\n  ` + id + `  inbox +` + who + ` +` + title + ` +\d+[sm]\n    raised \d+[sm] ago by ` + regexp.QuoteMeta(u.Username) + ` through the terminal; waits for a move to backlog by ` + by + `\n` +
+	want := `(?m)^Actions 2\n  ` + id + `  inbox +` + who + ` +` + title + ` +\d+[sm]\n    raised \d+[sm] ago by ` + regexp.QuoteMeta(u.Username) + ` through the terminal; waits for a move to backlog by ` + by + `\n` +
 		`    story-shape passed.*\n    move ` + id + ` backlog\|blocked\|cancelled REASON$`
 	if !regexp.MustCompile(want).MatchString(out) {
 		t.Fatalf("status is\n%s", out)
