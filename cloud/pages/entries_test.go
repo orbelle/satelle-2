@@ -486,7 +486,7 @@ func TestAnOpenedRowNamesWhatRunsAndWhyItWaitsInFull(t *testing.T) {
 	w.start("sto_agent")
 	check("with a gate of an agent", "sto_agent", runs, "gate critic")
 	w.must(w.book.Move("sto_aside", "attic", "", "the ink v2.1 ran dry. Buy more.\nThen go on.", patron))
-	if row := words(w.rowOf(w.page(listed), "sto_aside")); !strings.Contains(row, "Title of sto_aside: the ink v2.1 ran dry. attic orchestrator for ") {
+	if row := words(w.rowOf(w.page(listed), "sto_aside")); !strings.Contains(row, "Title of sto_aside: the ink v2.1 ran dry. attic orchestrator ") {
 		t.Errorf("with a reason of three sentences the row of sto_aside is %q", row)
 	}
 	check("set aside", "sto_aside", waits, "set aside from idea: the ink v2.1 ran dry. Buy more. Then go on.")

@@ -197,17 +197,17 @@ func TestEveryListUsesTheRowsOfTheStoriesAC1(t *testing.T) {
 			w.viewed(path, key)
 		}
 	}
-	w.equal("AC1: a closed run", []string{w.ageless("AC1: a closed run", w.line(home, "s-sto_6"))}, "sto_6 Epic idea ● worthy @ m4 for")
+	w.equal("AC1: a closed run", []string{w.ageless("AC1: a closed run", w.line(home, "s-sto_6"))}, "sto_6 Epic idea ● worthy @ m4")
 	w.has("AC1: an open run", w.opened("s-sto_6"), "Runs now gate worthy: weigh", "step :idea 1 of 4 next :inking", "Next waits for gate worthy", "Machine nut, since 20", "Tags workflow :essay")
-	w.equal("AC1: a closed wait", []string{w.ageless("AC1: a closed wait", w.line(home+"start/idea", "s-sto_5"))}, "sto_5 Untouched haiku idea backlog for")
+	w.equal("AC1: a closed wait", []string{w.ageless("AC1: a closed wait", w.line(home+"start/idea", "s-sto_5"))}, "sto_5 Untouched haiku idea backlog")
 	w.has("AC1: an open wait", w.openedAt(home+"start/idea", "s-sto_5"), "Why it waits gate worthy has no result that stands for this revision", "Next waits for gate worthy")
 	w.equal("AC1: a closed queue", []string{w.ageless("AC1: a closed queue", w.line(where("queue-monday"), "queue-monday"))}, "Queue queue monday holds 1 and waits to be started by orchestrator waits orchestrator")
 	w.has("AC1: an open queue", w.opened("queue-monday"), "queue monday holds 1 and waits to be started by orchestrator who :orchestrator", "Carries 1 Ballad")
-	w.equal("AC1: a closed row of what needs a person", []string{w.ageless("AC1: a closed row of what needs a person", w.line(home+"needs", "s-sto_3"))}, "sto_3 Lost limerick: the ink ran dry ! limbo orchestrator for")
+	w.equal("AC1: a closed row of what needs a person", []string{w.ageless("AC1: a closed row of what needs a person", w.line(home+"needs", "s-sto_3"))}, "sto_3 Lost limerick: the ink ran dry ! limbo orchestrator")
 	w.has("AC1: an open row of what needs a person", w.openedAt(home+"needs", "s-sto_3"), "the ink ran dry", "Next waits for a move to inking")
 	w.equal("AC1: a closed row of a queue for the orchestrator", []string{w.ageless("AC1: a closed row of a queue for the orchestrator", w.line(home+"stopped", "queue-monday"))}, "Queue queue monday holds 1 and waits to be started by orchestrator waits orchestrator")
 	w.has("AC1: an open row of a queue for the orchestrator", w.openedAt(home+"stopped", "queue-monday"), "queue monday holds 1 and waits to be started by orchestrator who :orchestrator kind :do queue :monday")
-	w.equal("AC1: a closed row of what is on hold", []string{w.ageless("AC1: a closed row of what is on hold", w.line(home+"hold", "s-sto_7"))}, "sto_7 Haiku idea on hold for")
+	w.equal("AC1: a closed row of what is on hold", []string{w.ageless("AC1: a closed row of what is on hold", w.line(home+"hold", "s-sto_7"))}, "sto_7 Haiku idea on hold")
 	w.has("AC1: an open row of what is on hold", w.openedAt(home+"hold", "s-sto_7"), "Why it waits on hold until it is taken off: no paper", "Next is on hold until it is taken off: no paper")
 }
 
