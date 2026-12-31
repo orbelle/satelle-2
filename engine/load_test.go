@@ -688,6 +688,33 @@ func TestOnlyAGateThatIsGivenToAMachineCanBeMarkedToRunApart(t *testing.T) {
 	}
 }
 
+func TestOnlyAGateWithACommandIsMarkedHeavy(t *testing.T) {
+	const only = ": it has heavy = true, and only a gate with command is counted as heavy"
+	for _, c := range []struct{ gate, before, want string }{
+		{"vet", "", ""},
+		{"review", "", "gate review" + only},
+		{"owner", "", "gate owner" + only},
+		{"unit", "command = \"pr\"\nbefore_push = [\"unit\"]", "before_push names gate unit, and only a gate with command, and without room, apart and heavy, is judged before the push"},
+	} {
+		at := "[gates." + c.gate + "]"
+		files := []string{"factory.toml", at, at + "\nheavy = true"}
+		if c.before != "" {
+			files = append(files, "delivery.toml", `command = "pr"`, c.before)
+		}
+		set := loaded(t, edited(t, files...))
+		if !set.Gates[c.gate].Heavy {
+			t.Errorf("%s: the key is not read", c.gate)
+		}
+		got := ""
+		if _, err := Check(set); err != nil {
+			got = err.Error()
+		}
+		if got != c.want && (c.before == "" || !strings.Contains(got, c.want)) {
+			t.Errorf("%s: %q, want %q", c.gate, got, c.want)
+		}
+	}
+}
+
 func TestCheckRefusesEvidenceThatAReviewCannotBeGiven(t *testing.T) {
 	const (
 		form   = "gate plan-review: evidence holds %q, which is not steps.NAME or gates.NAME"

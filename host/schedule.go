@@ -91,14 +91,7 @@ func (f *Factory) fleet(j *Joined) (there, gone []string) {
 	if j == nil {
 		return []string{f.me()}, nil
 	}
-	for _, h := range j.Hosts {
-		if h.Gone && !h.This {
-			gone = append(gone, h.Worker())
-		} else if h.TakesAny() {
-			there = append(there, h.Worker())
-		}
-	}
-	return there, gone
+	return query.Fleet(j.Hosts)
 }
 
 func (j *Joined) left(state engine.State) []string {
@@ -111,46 +104,6 @@ func (j *Joined) left(state engine.State) []string {
 func hostname() string {
 	name, _ := os.Hostname()
 	return name
-}
-
-func (f *Factory) onMachines(rows []engine.Scheduled, applied engine.Applied, state engine.State, hosts, there []cloud.Host) []engine.Scheduled {
-	rows = f.whereItRuns(rows, applied, hosts, there)
-	for i, r := range rows {
-		if r.Machine == "" {
-			continue
-		}
-		if r.Machine == worker {
-			rows[i].Machine = hostname()
-		} else {
-			rows[i].Machine = cloud.Called(state.Named(r.Machine), hosts)
-		}
-	}
-	return rows
-}
-
-func (f *Factory) whereItRuns(rows []engine.Scheduled, applied engine.Applied, hosts, there []cloud.Host) (kept []engine.Scheduled) {
-	for i, r := range rows {
-		if r.Machine == "" || r.Running != nil || f.lacksRoleOf(applied, r.Name, f.hostOf(r.Machine, hosts)) == "" {
-			kept = append(kept, r)
-			continue
-		}
-		last := i == len(rows)-1 || rows[i+1].Name != r.Name
-		if last && !slices.ContainsFunc(kept, func(k engine.Scheduled) bool { return k.Name == r.Name }) {
-			kept = append(kept, engine.Scheduled{Name: r.Name, Workflow: r.Workflow, When: r.When, On: r.On, Held: r.Held})
-		}
-	}
-	for i, r := range kept {
-		roles, _, byWorkflow := applied.RolesWith(r.Workflow, "")
-		if !byWorkflow || r.On != engine.OnMachine || r.Running != nil {
-			continue
-		}
-		if r.Machine == "" || !slices.ContainsFunc(there, func(h cloud.Host) bool {
-			return (h.TakesAny() || !f.role.many()) && f.lacksRoleOf(applied, r.Name, h) == ""
-		}) {
-			kept[i].Waits = waitsFor(r.Workflow, roles)
-		}
-	}
-	return kept
 }
 
 func (f *Factory) StartSchedule(name, machine string, by engine.Actor) ([]string, error) {
@@ -176,12 +129,12 @@ func (f *Factory) StartSchedule(name, machine string, by engine.Actor) ([]string
 	}
 	var able, lacks []string
 	finds := false
-	f.Book.View(func(applied engine.Applied, _ engine.State) {
-		if set := applied.Sets[applied.Current]; set != nil {
+	f.crew(false, func(c query.Crew) {
+		if set := c.Applied.Sets[c.Applied.Current]; set != nil {
 			finds = set.Schedules[name].WhenWaiting
 		}
 		for _, who := range serving {
-			if why := f.lacksRoleOf(applied, name, f.hostOf(who, hosts)); why == "" {
+			if why := c.LacksRoleOf(name, query.HostOf(who, c.Own.Worker, hosts)); why == "" {
 				able = append(able, who)
 			} else if machine == "" || machine == who {
 				name := hostname()

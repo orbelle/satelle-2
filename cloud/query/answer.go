@@ -37,12 +37,12 @@ type Said struct {
 func (s Said) JSON() ([]byte, error) { return encoded(s) }
 
 func ReadAsked(data []byte) (*Question, error) {
-	q, asked, err := opened(data)
+	q, asked, err := opened(data, everyPart)
 	if err != nil {
 		return nil, err
 	}
 	q.size = machine
-	if err := q.pieces(asked, wholeRows); err != nil {
+	if err := q.pieces(asked, everyPart, wholeRows); err != nil {
 		return nil, err
 	}
 	if _, rest := q.Splits(); rest != nil {
@@ -67,9 +67,11 @@ func (q *Question) Splits() (some, rest *Question) {
 	return some, rest
 }
 
+var ofNoItem = []string{"machines", "applied", Versions, "record"}
+
 func (q *Question) Items(parts ...string) (ids []string, all bool) {
 	for _, a := range q.asks {
-		if len(parts) != 0 && !slices.Contains(parts, a.part.name) || a.part.name == "machines" {
+		if len(parts) != 0 && !slices.Contains(parts, a.part.name) || slices.Contains(ofNoItem, a.part.name) {
 			continue
 		}
 		about := "item"

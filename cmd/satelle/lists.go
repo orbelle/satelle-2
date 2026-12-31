@@ -586,6 +586,9 @@ func head(s host.Status) []string {
 	if known {
 		lines = append(lines, own.String())
 	}
+	if own := heavyGates(ownHeavy(s)); own != "" {
+		lines = append(lines, own)
+	}
 	if own := ownType(s); own != "" {
 		lines = append(lines, engine.RunningType+" "+own)
 	}
@@ -670,6 +673,24 @@ func ownStories(s host.Status) (of host.Stories, known bool) {
 		}
 	}
 	return of, false
+}
+
+func ownHeavy(s host.Status) int {
+	if s.Joined != nil {
+		for _, h := range s.Joined.Hosts {
+			if h.This {
+				return s.Joined.HeavyGates[h.ID]
+			}
+		}
+	}
+	return s.HeavyGates
+}
+
+func heavyGates(most int) string {
+	if most == 0 {
+		return ""
+	}
+	return fmt.Sprintf("%s %d", engine.RunningHeavy, most)
 }
 
 func attended(o *host.Orchestrates) []string {
@@ -1411,7 +1432,7 @@ func (c call) hosts(joined host.Joined, runs []host.Line, unheard []host.Unheard
 		if !h.This && !h.Gone {
 			agents = agentsOf(h)
 		}
-		rows = append(rows, []string{name, short, role, dutyOf(h), runsRoles, offers, "signed in as a " + h.Signed, "seen " + clock(h.Seen), strings.Join(work, ", "), kept, this, stories, ofType, tagsSaid(joined.Tags[h.ID]), load, nothing,
+		rows = append(rows, []string{name, short, role, dutyOf(h), runsRoles, offers, "signed in as a " + h.Signed, "seen " + clock(h.Seen), strings.Join(work, ", "), kept, this, stories, heavyGates(joined.HeavyGates[h.ID]), ofType, tagsSaid(joined.Tags[h.ID]), load, nothing,
 			at.Program, differs, at.Unread, at.Stays, agents})
 	}
 	c.table(rows)

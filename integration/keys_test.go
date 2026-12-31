@@ -33,7 +33,7 @@ func TestAnOrchestratorReplacesTheKeyOfItsMachinesWithNobodyPresent(t *testing.T
 		"workflows/roles.toml": "[can_run.roles]\norchestrator = []\nworker = [\"small\"]\n"})
 	person.login()
 	person.ok("join", "--as", "lead", "--no-service")
-	prime := w.container("prime", person.keyOf("leads"), "SATELLE_CAN_RUN=orchestrator")
+	prime := w.container("prime", person.keyOf("trial", "leads"), "SATELLE_CAN_RUN=orchestrator")
 	w.await("the container that leads is prime", func() bool { return prime.status().prime() })
 	client := w.client()
 	const members = "/f/trial/members"

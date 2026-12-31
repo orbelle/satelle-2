@@ -187,6 +187,37 @@ func TestMaxStoriesAboveTheNumberOfTheFileIsRefused(t *testing.T) {
 	w.must(to("", "6"))
 }
 
+func TestTheNumberOfHeavyGatesComesFromTheSettingThenTheFileAndMayBeAboveIt(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		file     map[string]int
+		own, all string
+		most     int
+	}{
+		{nil, "", "", 0},
+		{map[string]int{"home": 2}, "", "", 0},
+		{map[string]int{"": 2}, "", "", 2},
+		{map[string]int{"": 2, "nut": 1}, "", "", 1},
+		{map[string]int{"": 2, "nut": 1}, "", "3", 3},
+		{map[string]int{"": 2, "nut": 1}, "4", "3", 4},
+		{nil, "", "3", 3},
+	} {
+		set := far()
+		set.HeavyGates = c.file
+		w := newWorld(t, set)
+		w.must(w.book.TakeRunning(nil, "no file has such a value", satelle))
+		for machine, value := range map[string]string{"nut": c.own, "": c.all} {
+			if value != "" {
+				w.must(w.book.SetRunning([]RunningChange{{Key: RunningHeavy, Machine: machine, To: value}}, "why", fits, owner))
+			}
+		}
+		applied, _ := w.fold()
+		if most, _, _ := applied.Runs().HeavyGates("nut"); most != c.most {
+			t.Errorf("%+v gives %d", c, most)
+		}
+	}
+}
+
 func TestZeroStoriesAreForOneMachineAndNotForAll(t *testing.T) {
 	t.Parallel()
 	for machine, says := range map[string]string{"": "-1 or a whole number of at least 1", "nut": "-1, 0 for nothing new, or a whole number of at least 1"} {

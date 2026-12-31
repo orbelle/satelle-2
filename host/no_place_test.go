@@ -2,6 +2,7 @@ package host
 
 import (
 	"cmp"
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -363,7 +364,7 @@ func (s *site) holdsUp(limit string) *fleet {
 		"rules.toml":  "[gates.slow]\ncommand = \"slow\"\nsecrets = [\"ONE\"]\n" + light + "[gates.clean]\ncommand = \"clean\"\n" + onlyRule,
 	}, map[string]string{
 		"one":   "while [ -e $stage/shut ]; do sleep 0.1; done\n" + readsOne,
-		"slow":  "echo $$ > $stage/ran-$SATELLE_ITEM\n[ ! -e $stage/hangs ] || sleep 300\nwhile [ -e $stage/waits ]; do sleep 0.1; done\n",
+		"slow":  "[ ! -s $stage/ran-$SATELLE_ITEM ] || ! kill -0 $(cat $stage/ran-$SATELLE_ITEM) 2>/dev/null || echo $SATELLE_ITEM >> $stage/together\necho $$ >> $stage/ran-$SATELLE_ITEM\n[ ! -e $stage/hangs ] || sleep 300\nwhile [ -e $stage/waits ]; do sleep 0.1; done\n",
 		"make":  "echo made > made\ngit add made\ngit commit --quiet -m made\n",
 		"clean": "echo judged > $stage/ran-$SATELLE_ITEM\nwhile [ -e $stage/waits ]; do sleep 0.1; done\n",
 	})
@@ -474,8 +475,8 @@ func TestAScriptWithoutAPlaceEndsAtItsLimitCountedFromItsStart(t *testing.T) {
 	fl.allKeepOne("a-value-of-one-4722")
 	write(t, fl.file("hangs"), "")
 	for _, c := range []struct{ workflow, gate, why string }{
-		{"small", "", "the limit of 5s for work without a place ran out"},
-		{"judged", "slow", "slow cannot: the limit of 5s ran out"},
+		{"small", "", "it was tried twice: first the limit of 5s for work without a place ran out; then the limit of 5s for work without a place ran out"},
+		{"judged", "slow", "slow cannot: it was tried twice: first the limit of 5s ran out; then the limit of 5s ran out"},
 	} {
 		write(t, fl.file("shut"), "")
 		ids := fl.onBoth(c.workflow, c.gate)
@@ -487,10 +488,25 @@ func TestAScriptWithoutAPlaceEndsAtItsLimitCountedFromItsStart(t *testing.T) {
 			if it := a.itemNow(id); it.Step != "held" || it.Last.Reason != c.why {
 				t.Errorf("%s is at %s: %s", id, it.Step, it.Last.Reason)
 			}
-			pid, err := strconv.Atoi(strings.TrimSpace(read(t, fl.stage, "ran-"+id)))
-			must(t, err)
-			if !dead(pid) {
-				t.Errorf("the script of %s still runs", id)
+			pids := strings.Fields(read(t, fl.stage, "ran-"+id))
+			if len(pids) != 2 {
+				t.Errorf("the script of %s ran as %q", id, pids)
+			}
+			for _, said := range pids {
+				pid, err := strconv.Atoi(said)
+				must(t, err)
+				if !dead(pid) {
+					t.Errorf("the script of %s still runs as %d", id, pid)
+				}
+			}
+			var who []string
+			for _, begun := range a.did(id, engine.OpStarted) {
+				if begun.NoPlace {
+					who = append(who, begun.Worker)
+				}
+			}
+			if len(who) != 2 || who[0] != who[1] {
+				t.Errorf("%s was tried on %q", id, who)
 			}
 			for _, e := range a.events0() {
 				if e.Subject != id || e.Operation != engine.OpFinished || !strings.Contains(e.Evidence, "ran out") {
@@ -503,6 +519,9 @@ func TestAScriptWithoutAPlaceEndsAtItsLimitCountedFromItsStart(t *testing.T) {
 				}
 			}
 		}
+	}
+	if exists(fl.file("together")) {
+		t.Errorf("a second try began before the first had ended: %s", read(t, fl.stage, "together"))
 	}
 }
 
@@ -523,7 +542,7 @@ func TestWorkOnAnotherMachineEndsWhenItsScriptDoesNotStartOrItsResultDoesNotCome
 	}
 	write(t, fl.file("shut"), "")
 	a.raiseAs("sto_first", "child", "small")
-	stuck("sto_first", "its script did not start within 20s")
+	stuck("sto_first", "it was tried twice: first its script did not start within 20s; then its script did not start within 20s")
 	must(t, os.Remove(fl.file("shut")))
 	if exists(fl.file("ran-sto_first")) {
 		t.Error("the script ran")
@@ -534,7 +553,7 @@ func TestWorkOnAnotherMachineEndsWhenItsScriptDoesNotStartOrItsResultDoesNotCome
 			a.share.hurry.Store(true)
 			return slices.Contains(a.scriptsOf("host 2"), scriptAt{fl.lastStart("sto_late"), true})
 		})
-		stuck("sto_late", "slow cannot: its script ended, and its result did not come within 20s")
+		stuck("sto_late", "slow cannot: it was tried twice: first its script ended, and its result did not come within 20s; then its script did not start within 20s")
 	})
 	for _, id := range []string{"sto_first", "sto_late"} {
 		for _, begun := range a.did(id, engine.OpStarted) {
@@ -542,5 +561,165 @@ func TestWorkOnAnotherMachineEndsWhenItsScriptDoesNotStartOrItsResultDoesNotCome
 				t.Errorf("%s ran on %s", id, begun.Worker)
 			}
 		}
+	}
+}
+
+func (m *member) endsOf(id, gate string) (ends []engine.Result) {
+	m.t.Helper()
+	return slices.DeleteFunc(resultsIn(m.t, m.events0(), id), func(r engine.Result) bool { return r.Gate != gate || r.Reason == "it is so" })
+}
+
+func TestTheSecondTryStartsFromTheSameRevisionWhateverTheFirstLeft(t *testing.T) {
+	t.Parallel()
+	const light = "no_place = true\nlimit = \"4s\"\nsecrets = [\"ONE\"]\n"
+	const starts = "echo \"$(git rev-parse HEAD) $(git status --porcelain | wc -l) $(ls half loose 2>/dev/null | wc -l)\" >> $stage/began-$SATELLE_ITEM\n" +
+		"if [ $(wc -l < $stage/began-$SATELLE_ITEM) = 1 ]; then\n\techo half > half\n\tgit add half\n\tgit commit --quiet -m half\n\tgit rev-parse HEAD > $stage/half-$SATELLE_ITEM\n\techo loose > loose\n\tsleep 300\nfi\n"
+	flow := func(name, first string) string {
+		return "name = \"" + name + "\"\nstart = \"first\"\n[steps.first]\n" + first + "pass = \"last\"\nstuck = \"held\"\n[steps.held]\npark = true\n[steps.last]\nend = true\n"
+	}
+	for at, where := range []string{"the prime", "another machine"} {
+		t.Run("on "+where, func(t *testing.T) {
+			t.Parallel()
+			s := newSite(t, cloudtest.Migrated(t))
+			fl := s.fleet(2, theSecret, map[string]string{
+				"small.toml":  flow("small", "command = \"make\"\n"+light),
+				"pushed.toml": flow("pushed", "command = \"make\"\nbefore_push = [\"clean\"]\n"+light),
+				"judged.toml": flow("judged", "command = \"small\"\ngates = [\"messy\"]\n"),
+				"rules.toml":  "[gates.messy]\ncommand = \"messy\"\n" + light + "[gates.clean]\ncommand = \"clean\"\n" + onlyRule,
+			}, map[string]string{
+				"one": readsOne, "messy": starts, "make": starts + "echo whole > whole\ngit add whole\ngit commit --quiet -m whole\n",
+				"clean": "git rev-parse HEAD >> $stage/judged-$SATELLE_ITEM\n",
+			})
+			a, on := fl.hosts[0], fl.hosts[at]
+			fl.ready()
+			on.keeps("a-value-of-one-4724")
+			for _, c := range []struct{ workflow, gate string }{{"small", ""}, {"pushed", ""}, {"judged", "messy"}} {
+				if c.gate != "" && on == a {
+					continue
+				}
+				id := "sto_" + c.workflow
+				a.raiseAs(id, "child", c.workflow)
+				a.until(id+" leaves its step", func() bool { return a.itemNow(id).Step != "first" })
+				it, half := a.itemNow(id), strings.TrimSpace(read(t, fl.stage, "half-"+id))
+				if it.Step != "last" {
+					t.Errorf("%s is at %s: %s", id, it.Step, it.Last.Reason)
+				}
+				began := strings.Split(strings.TrimSpace(read(t, fl.stage, "began-"+id)), "\n")
+				if len(began) != 2 || began[0] != began[1] || !strings.HasSuffix(began[1], " 0 0") {
+					t.Errorf("the tries of %s began at %q", id, began)
+				}
+				ends := a.endsOf(id, c.gate)
+				if len(ends) != 2 || !ends[0].Again || !ends[0].Overran || ends[0].After != nil || len(ends[0].BeforePush) != 0 || ends[1].Verdict != engine.Passed {
+					t.Errorf("the tries of %s ended with %+v", id, ends)
+				}
+				for _, begun := range a.did(id, engine.OpStarted) {
+					if begun.NoPlace && begun.Worker != on.me() {
+						t.Errorf("%s ran on %s", id, begun.Worker)
+					}
+				}
+				for _, e := range a.events0() {
+					if strings.Contains(e.Evidence, half) {
+						t.Errorf("the ledger names what the first try of %s committed: %s", id, e.Evidence)
+					}
+				}
+				if has(t, fl.bare, half) {
+					t.Errorf("what the first try of %s committed is at the remote", id)
+				}
+				if c.gate == "" && (!has(t, fl.bare, it.Revision.ID) || git(t, fl.bare, "ls-tree", "--name-only", it.Revision.ID, "half", "whole") != "whole") {
+					t.Errorf("the remote does not hold the work of the second try of %s at %s", id, it.Revision.ID)
+				}
+				if c.workflow == "pushed" && strings.TrimSpace(read(t, fl.stage, "judged-"+id)) != it.Revision.ID {
+					t.Errorf("the gate before the push judged %q and not %s alone", read(t, fl.stage, "judged-"+id), it.Revision.ID)
+				}
+			}
+		})
+	}
+
+	w := newStepped(t, flow("small", "command = \"small\"\ngates = [[\"messy\", \"beside\"]]\n"), "workflows/rules.toml",
+		"[gates.messy]\ncommand = \"small\"\nno_place = true\n[gates.beside]\ncommand = \"small\"\n"+onlyRule)
+	p := w.story("sto_1", "child")
+	old := w.recorded("sto_1").ID
+	w.works(t.Context(), "sto_1", verdictOf(engine.Passed))
+	ends := func(a engine.Action, r engine.Report) {
+		t.Helper()
+		if r.Now != nil && r.Now.ID != old {
+			t.Errorf("gate %s ends at %s and not at %s", a.Gate, r.Now.ID, old)
+		}
+		must(t, w.Book.Finish(engine.Result{Item: "sto_1", Visit: a.Visit, Gate: a.Gate, Attempt: a.Attempt, Revision: old, Report: r}, satelle))
+	}
+	messy := func() engine.Report {
+		w.commit(p, "half")
+		write(t, filepath.Join(p.dir, "loose"), "loose\n")
+		return engine.Report{Verdict: engine.Cannot, Reason: "slow", Overran: true}
+	}
+	beside, first := w.beginGate("sto_1", "beside", w.me()), w.beginGate("sto_1", "messy", w.me())
+	stands := func(context.Context, engine.Action) (engine.Report, error) {
+		found, _ := w.turns.LoadOrStore("sto_1", &turn{})
+		done, err := found.(*turn).command(func() error { return nil })
+		must(t, err)
+		defer done()
+		write(t, filepath.Join(p.dir, "mine"), "mine\n")
+		ends(first, w.runner(func(context.Context, engine.Action) (engine.Report, error) { return messy(), nil }).Run(t.Context(), first))
+		if !exists(filepath.Join(p.dir, "mine")) || git(t, p.dir, "rev-parse", "HEAD") != old {
+			t.Error("the files of a gate that runs beside it are gone, or the branch is not back")
+		}
+		return engine.Report{Verdict: engine.Passed}, nil
+	}
+	ends(beside, w.runner(stands).Run(t.Context(), beside))
+	if r := w.itemNow("sto_1").Results["beside#0"]; r.Verdict != engine.Passed || r.Revision.ID != old {
+		t.Errorf("the gate beside it has the result %+v", r)
+	}
+
+	w.commit(p, "later")
+	second := w.beginGate("sto_1", "messy", w.me())
+	lock := filepath.Join(w.child, ".git", "refs", "heads", "satelle", "sto_1.lock")
+	write(t, lock, "")
+	ran := false
+	runs := func(context.Context, engine.Action) (engine.Report, error) {
+		ran = true
+		return messy(), nil
+	}
+	if r := w.runner(runs).Run(t.Context(), second); ran || r.Lost == "" {
+		t.Errorf("with a worktree that cannot be put back the script ran: %t, %+v", ran, r)
+	}
+	must(t, os.Remove(lock))
+	must(t, w.Book.Lapse("sto_1", w.me(), "given back", satelle))
+	second = w.beginGate("sto_1", "messy", w.me())
+	r := w.runner(runs).Run(t.Context(), second)
+	if second.Second == nil || !ran || git(t, p.dir, "rev-parse", "HEAD") != old || exists(filepath.Join(p.dir, "half")) || exists(filepath.Join(p.dir, "loose")) {
+		t.Errorf("after the second try ran out the worktree is at %s and holds what it left", git(t, p.dir, "rev-parse", "HEAD"))
+	}
+	ends(second, r)
+	if it := w.itemNow("sto_1"); it.Revision.ID != old || it.Results["messy#0"].Reason != "it was tried twice: first slow; then slow" {
+		t.Errorf("the item is at %s with %+v", it.Revision.ID, it.Results["messy#0"])
+	}
+}
+
+func TestAGateThatCommitsAndRunsOutTwiceEndsOnTheRevisionItWasAskedFor(t *testing.T) {
+	t.Parallel()
+	w := newStepped(t, "name = \"small\"\nstart = \"first\"\n[steps.first]\ncommand = \"small\"\ngates = [\"messy\"]\npass = \"last\"\nstuck = \"held\"\n[steps.held]\npark = true\n[steps.last]\nend = true\n",
+		"workflows/rules.toml", "[gates.messy]\ncommand = \"messy\"\nno_place = true\nlimit = \"2s\"\n"+onlyRule,
+		"scripts/messy", "#!/bin/sh\ngit log --format=%s >> ../asked\necho $$ > half\ngit add half\ngit commit --quiet -m half\nsleep 300\n")
+	p := w.story("sto_1", "child")
+	old := w.recorded("sto_1")
+	w.works(t.Context(), "sto_1", verdictOf(engine.Passed))
+	for range 2 {
+		w.beginGate("sto_1", "messy", w.me())
+		a := w.Book.Begun(func(engine.Action) bool { return true })[0]
+		r := w.runner(w.command).Run(t.Context(), a)
+		now, err := w.after(t.Context(), a, r)
+		must(t, err)
+		if at := git(t, p.dir, "rev-parse", "HEAD"); now.ID != old.ID || at != old.ID {
+			t.Errorf("after the gate the item is at %s and its branch at %s, and not at %s", now.ID, at, old.ID)
+		}
+		must(t, w.Book.Finish(engine.Result{Item: "sto_1", Visit: a.Visit, Gate: a.Gate, Attempt: a.Attempt, Revision: a.Revision.ID, After: &now, Report: r}, satelle))
+	}
+	due, err := w.Book.Due()
+	must(t, err)
+	if len(due) != 1 || due[0].To != "held" || due[0].Reason != "messy cannot: it was tried twice: first the limit of 2s ran out; then the limit of 2s ran out" {
+		t.Errorf("after both this is due: %+v", due)
+	}
+	if asked := read(t, filepath.Dir(p.dir), "asked"); strings.Contains(asked, "half") {
+		t.Errorf("the second try began with what the first had committed: %q", asked)
 	}
 }

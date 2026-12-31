@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/engine"
 )
 
@@ -295,15 +296,7 @@ func (a *able) hasLooked() bool {
 }
 
 func (o offer) hasNot(needs []string) (why string, surely bool) {
-	for _, need := range needs {
-		if why := o.Lacks[need]; why != "" {
-			return fmt.Sprintf("it has not got %s: %s", need, why), true
-		}
-		if !slices.Contains(o.Has, need) {
-			return "it has not said that it has " + need, false
-		}
-	}
-	return "", false
+	return query.HasNot(o.Has, o.Lacks, needs)
 }
 
 func (o offer) missing(needs []string) []string {
@@ -523,7 +516,7 @@ func (f *Factory) offerWith(ctx context.Context, aside *ofAside) json.RawMessage
 	o.Short, o.Type, o.Tags, o.MaxStories, o.CanRun, o.Missing, o.Does = short, f.begun.Type, f.begun.Tags, f.begun.MaxStories, f.begun.CanRun, missing, does
 	o.Aside, o.Ends, o.Refused, o.Drains, o.Cut = aside, f.ends.Load(), refused, drains, f.cuts()
 	o.Stops, o.Kept, o.Notes, o.Exceptions, o.Pool = stops, kept, notes, exceptions, f.hiring.offer()
-	o.Scripts = f.scripts.list()
+	o.Scripts, o.Heavy, o.Turns = f.scripts.list(), f.share.heavy(), f.turnsOffered()
 	heard, _ := f.results()
 	for _, name := range slices.Sorted(maps.Keys(heard)) {
 		o.Heard = append(o.Heard, heard[name])

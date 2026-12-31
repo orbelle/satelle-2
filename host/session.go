@@ -88,6 +88,7 @@ func (f *Factory) ask(ctx context.Context, agent Agent, s session, env []string)
 	a, err := f.run(ctx, agent, s, env)
 	r.Session = cmp.Or(a.session, s.id)
 	r.Ran = veil(a.ran)
+	r.Unstarted = a.unbegun && !a.limited
 	if err == nil && s.actions && a.action == nil && a.verdict == "" && slices.Contains(s.answers, a.word) {
 		a.verdict = engine.Passed
 	}
@@ -102,7 +103,7 @@ func (f *Factory) ask(ctx context.Context, agent Agent, s session, env []string)
 		r.Asked = len(s.criteria) != 0
 	case a.verdict == "":
 		r.Reason = fmt.Sprintf("%s ended with no verdict that can be read", agent.Program)
-		r.Unread = !a.limited && len(a.refused) == 0
+		r.Unread = !a.limited && len(a.refused) == 0 && !r.Unstarted
 	default:
 		r.Verdict = a.verdict
 		r.Reason = a.reason
@@ -302,6 +303,7 @@ func (f *Factory) run(ctx context.Context, agent Agent, s session, env []string)
 	f.clear(c)
 	_, err := c.outcome()
 	a := c.answer
+	a.unbegun = !a.began && !errors.Is(ctx.Err(), context.Canceled) && !cloud.SignedOut(a.fault+"\n"+c.last)
 	reach := func(said string) string {
 		until, reached := adapters[agent.Program].limit(said, time.Now())
 		a.limited = reached
