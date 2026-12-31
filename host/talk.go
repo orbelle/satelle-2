@@ -185,7 +185,7 @@ func (f *Factory) talkerElsewhere(ctx context.Context, c Config, it engine.Item,
 			continue
 		}
 		a := theAnswer(it, name)
-		if who, _, _, _ = f.pick(ctx, c, a); who == "" {
+		if who, _, _, _, _ = f.pick(ctx, c, a); who == "" {
 			continue
 		}
 		o, _, err := f.offerAt(ctx, who)
