@@ -2638,7 +2638,11 @@ has not begun, and goes on in the applied workflow.
 A script runs in the worktree of the item, at the revision it is for. An item with no repository has a folder of
 files, in `.satelle/runtime/work/ITEM` of the prime. The git remote of the factory keeps these files until the item has
 ended, and the next prime gets the same ones. Without such a remote they are on that machine alone. Empty folders are not
-kept. These variables are set, and those that do not apply are empty or missing:
+kept. The folder is removed once the item has ended. Its files stay in `.satelle/runtime/files/ITEM.git`, and are back in
+the folder when the item goes on. A folder that holds something else than the revision at which the item ended stays, and
+`satelle serve` says so once.
+
+These variables are set, and those that do not apply are empty or missing:
 
 | Variable | What it holds |
 |---|---|
