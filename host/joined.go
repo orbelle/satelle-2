@@ -46,6 +46,8 @@ type Joined struct {
 	Started  bool               `json:",omitempty"`
 	Removed  bool               `json:",omitempty"`
 	sent     uint64
+
+	HeavyGates map[int64]int `json:",omitempty"`
 }
 
 type joined struct {
