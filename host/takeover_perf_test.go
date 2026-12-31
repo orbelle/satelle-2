@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
+	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/engine"
 )
 
@@ -44,7 +45,7 @@ func (m *member) gitWaits(wait time.Duration) {
 func (m *member) raisedLongAgo(n int) (revisions map[string]string) {
 	m.t.Helper()
 	revisions = map[string]string{}
-	book, err := engine.Open(m.store, "local", func() time.Time { return time.Now().Add(-overdue - time.Minute) })
+	book, err := engine.Open(m.store, "local", func() time.Time { return time.Now().Add(-query.Overdue - time.Minute) })
 	must(m.t, err)
 	for i := range n {
 		id := fmt.Sprintf("sto_%d", i)
