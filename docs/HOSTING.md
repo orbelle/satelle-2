@@ -161,6 +161,11 @@ with each release, after the server.
   database compares their versions and sends only the stories that changed. A story goes from memory when it is no longer
   held, and all of a form go when the state of the new form is made. What is kept takes at most 128 MiB in a process. Above
   that the factory that was used longest ago goes first, and is read in full the next time. Nothing is lost at a restart.
+- `satelle-server` keeps the memory of Go within three quarters of the memory of its machine, or of its container (cgroup v2)
+  when that has less. A value in `GOMEMLIMIT` goes first, and `off` means no limit, which the log gives as 9223372036854775807
+  bytes. The limit is a soft one: Go cleans up earlier, and the program is not ended by it. At each start the log names the
+  limit and where it comes from. When the memory of the machine cannot be read there is no limit, and the log says so.
+  `satelle-hub` sets none.
 - Active with the lines of the acts that somebody sent, the menu with its tags, and the numbers in the list of factories are
   worked out at each load, with the rules of the engine, from the live rows of the open items, the ledger, and the tables of
   machines, acts and members. Nothing of it is stored or kept in memory between two loads. So a load shows the last event that
