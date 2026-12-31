@@ -98,7 +98,7 @@ container" in RUN.md.
 | `machine.pressure` | The same. |
 | `machine.check` | A script of `scripts/` that is a part of the machine check, for what this factory needs of every machine and no other file names. See "A check of the factory's own". Without it the check has no such part. Releases up to 2.3.265 do not know this key. |
 | `machine.check_time` | How long that script may take, and each script of `checks` and of `offers.scripts`. Without it that is 2 minutes. It needs `machine.check` or a table of `checks` beside it. Releases up to 2.3.265 do not know this key. |
-| `checks.NAME.script` | A script of `scripts/` that looks for one thing on each machine. NAME is the name that is shown, and can have spaces when it is in quotes. See "Checks that only some work needs", also for when to set the keys of `checks`: releases up to 2.3.451 refuse a file with them. |
+| `checks.NAME.script` | A script of `scripts/` that looks for one thing on each machine. NAME is the name that is shown, and can have spaces when it is in quotes. See "Checks that only some work needs", also for when to set the keys of `checks`: releases up to 2.3.453 refuse a file with them. |
 | `checks.NAME.steps.NAME` | The steps of the workflow with the second NAME that need it. It can be written as `steps = { delivery = ["build"] }`. |
 | `checks.NAME.gates` | The gates that need it, as in `["tests"]`. |
 | `checks.NAME.repositories` | Limits `steps` and `gates` to the items of these repositories. Without it they count for every item. |
@@ -859,7 +859,7 @@ Which way to take:
 | A program with a version, an address and a sha256 that Satelle can install | [`tools.toml`](#toolstoml) |
 
 Set the keys only once every machine of the factory and the server run a release that knows them: an earlier one refuses the
-file. Releases up to 2.3.451 do not know them. The first one that does is the first whose `satelle help` says at
+file. Releases up to 2.3.453 do not know them. The first one that does is the first whose `satelle help` says at
 `machine check` that a check which `satelle.toml` names keeps away only the work that it names.
 
 ## A pool of machines
