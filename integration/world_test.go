@@ -373,10 +373,12 @@ type standing struct {
 	Runs    []struct{ Item, Step, Worker string }
 	Joined  struct {
 		Unsent int
+		Types  map[int]string
 		Hosts  []struct {
 			ID                  int
 			Version             string
 			Prime, This, Serves bool
+			Offer               struct{ Type string }
 		}
 	}
 	Session struct {
@@ -389,6 +391,15 @@ func (s standing) prime() bool {
 	for _, h := range s.Joined.Hosts {
 		if h.This {
 			return h.Prime
+		}
+	}
+	return false
+}
+
+func (s standing) otherIs(kind, said string) bool {
+	for _, h := range s.Joined.Hosts {
+		if !h.This && s.Joined.Types[h.ID] == kind && h.Offer.Type == said {
+			return true
 		}
 	}
 	return false

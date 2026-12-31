@@ -31,7 +31,7 @@ with what the file says where that differs, and changes none. What was set is ke
 | Key | What it says | Without it |
 |---|---|---|
 | `max_stories` | How many stories a machine takes at once: a whole number of at least 1, or `-1`, which leaves it to the load of the machine. For one machine also `0`: it takes nothing new but the tasks that a schedule with `on = "machine"` makes for it, see below. It is never more than the number in `machines.toml`, nor than `parallel.limit` where that is set. An item that only waits for a person or for an answer from outside takes no place, nor does the work of a step or gate with `no_place`. A free place goes first to a story in the order of `satelle order`, then to an urgent one, then to a task that carries items, then to an item that has left the step at which it waits, then to a new one, and within each to the one that holds the most others back, when `depends.passes` is set. See "Which item is next" and "How many items a machine takes". | the number in `machines.toml`, then what the machine said when it joined, and else `-1` |
-| `machine_type` | By which limits the load of a machine is judged: `dedicated` for a machine that only processes stories, or `balanced` for one that is used for other things too. See "How many items a machine takes". | what `machines.toml` says, then what the machine said when it joined, and else `balanced` |
+| `machine_type` | By which limits the load of a machine is judged: `server` for a machine that only processes stories, or `balanced` for one that is used for other things too. `dedicated`, the earlier name of `server`, is still read as it. See "How many items a machine takes". | what `machines.toml` says, then what the machine said when it joined, and else `balanced` |
 | `parallel.limit` | The hard limit of the factory: how many items it works on at once at most, over all its machines, at least 1. See "How many stories a factory runs". | none: with the table `parallel` the places of the machines make the number, and without it each machine goes by its own |
 | `machine_tags` | The tags of one machine: one or more with commas between them, each one word without white space or a comma, such as `machine:container,size:small`. They tell kinds of machine apart, see below. | what the machine said when it joined, and else none |
 
@@ -346,7 +346,7 @@ all its places are taken, it does not wait for that, see below. This holds with 
 
 **The limits follow from the type of the machine**, and nobody sets them one by one:
 
-| Measure | `balanced` | `dedicated` |
+| Measure | `balanced` | `server` |
 |---|---|---|
 | CPU use, at most | 85 % | no limit |
 | Free memory, at least | 10 % | 10 % |
@@ -360,12 +360,17 @@ A pressure is `avg10` in percent. A measure that the machine cannot read does no
 
 - `balanced` is a machine that somebody also works at, or that does other things. It is the type of each machine of which
   nothing else is said.
-- `dedicated` is a machine that only processes stories, such as one that a script starts. It may be loaded to the full:
+- `server` is a machine that only processes stories, such as one that a script starts. It may be loaded to the full:
   only what makes the work itself fail holds it back. New work goes to it first, see "Which machine a step goes to".
+
+`server` was called `dedicated` before. `dedicated` is still read as `server`, in `machines.toml`, in a running setting and
+in what a machine says when it joins, and it is shown as `server`. Write `server` only once every machine and the server
+of Satelle run a release that knows it: an earlier one refuses it or takes it for `balanced`. See "Change how much runs"
+in RUN.md.
 
 **A machine is idle** when its CPU use and each pressure are at most half of their limits, and its free memory is within
 its limit. For `balanced` that is a CPU use of 42.5 %, a CPU pressure of 15 and an input and output pressure of 5, and for
-`dedicated` a CPU pressure of 30 and an input and output pressure of 5. A measure without a limit, or one that cannot be
+`server` a CPU pressure of 30 and an input and output pressure of 5. A measure without a limit, or one that cannot be
 read, does not count. A machine is not called idle when neither its CPU use nor any pressure counts.
 
 An idle machine whose places are all taken takes one more at its next measurement, up to its most, however often its
@@ -377,8 +382,8 @@ The type of a machine is the first of these that is there:
 
 1. The running setting `machine_type` of the machine, and then the one for all.
 2. `machines.NAME.machine_type` in `machines.toml`, and then `machine_type` for all there.
-3. What the machine said when it joined: a worker that is started with `SATELLE_MACHINE_TYPE=dedicated` says that it is
-   dedicated. See "A worker in a container" in RUN.md.
+3. What the machine said when it joined: a worker that is started with `SATELLE_MACHINE_TYPE=server` says that it is
+   one. See "A worker in a container" in RUN.md.
 4. `balanced`.
 
 When satelle starts, a machine begins with the number of places that it had when it stopped, if that was less
@@ -404,7 +409,7 @@ and without the wait of a minute.
 satelle setting max_stories=4 "The machines have room for more"
 satelle setting max_stories=-1 --machine nut "The load of nut decides"
 satelle setting max_stories=0 --machine nut "It is to be removed"
-satelle setting machine_type=dedicated --machine nut "It only does stories"
+satelle setting machine_type=server --machine nut "It only does stories"
 ```
 
 #### Several factories on one machine
@@ -630,7 +635,7 @@ The machines of the factory with their settings: what holds for all, and a table
 |---|---|
 | `max_stories` | The most stories that a machine takes at once: a whole number of at least 1, or `-1`, which leaves it to its load. It is for each machine without one of its own. Without it, what the machine said when it joined counts, and else `-1`. The running setting `max_stories` moves within it, see "How many items a machine takes". It counts from its apply. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `machines.NAME.max_stories` | The same for this machine, in place of the one for all. |
-| `machine_type` | What a machine is for: `dedicated`, when it only processes stories, or `balanced`. `off` and an empty text mean `balanced`. It says by which limits the load is judged, see "How many items a machine takes". It is for each machine without one of its own. Without it, what the machine said when it joined counts, and else `balanced`. The running setting `machine_type` goes before it. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
+| `machine_type` | What a machine is for: `server`, when it only processes stories, or `balanced`. `off` and an empty text mean `balanced`. `dedicated` is still read as `server`, and `satelle check` names each key that says it. Write `server` only once every machine and the server of Satelle run a release that knows it: an earlier one refuses the file. It says by which limits the load is judged, see "How many items a machine takes". It is for each machine without one of its own. Without it, what the machine said when it joined counts, and else `balanced`. The running setting `machine_type` goes before it. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `machines.NAME.machine_type` | The same for this machine, in place of the one for all. |
 | `run_memory` | The most memory that one run may take: a whole number above 0 with `M`, `G` or `T`, as in `"8G"`. It is for each machine without one of its own. Without it there is no limit from the factory. See "How much memory a run takes". A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `machines.NAME.run_memory` | The same for this machine, in place of the one for all. |
@@ -650,7 +655,7 @@ leaves = { release = "20m" }
 [machines."nut.lan"]
 alias = "nut"
 can_run = ["tester"]
-machine_type = "dedicated"
+machine_type = "server"
 ```
 
 - An apply that changes this file ends the values of `max_stories` and `machine_type` that were set with
@@ -1320,7 +1325,7 @@ when = { tag = "risk:high" }
 
 A step or gate of an agent goes first to a machine where that agent itself works, while one that may take it has a free
 place. This comes before the whole order below: it holds also when a machine where only the `fallback` of the agent would do
-the work is `dedicated`, holds the item or has more free places. When no machine where the agent itself works may take the
+the work is of type `server`, holds the item or has more free places. When no machine where the agent itself works may take the
 work and has a free place, one where the fallback works gets it at once. A machine that still leaves the workflow to others
 may not take the work until its time has passed, so the fallback does not wait for it. While the agent is at its limit,
 this question is not asked. For a step with `commands`, a machine where the agent cannot run a command counts as one where
@@ -1328,7 +1333,7 @@ the agent does not work, see [Check a machine](RUN.md#check-a-machine).
 
 Among the machines where the agent itself works, among those where only its fallback does, and for work without an agent,
 the `machine_type` gives the order, see "How many items a machine takes". A new step or gate goes to a
-`dedicated` machine while one that may take it has a free place, by its `max_stories` and its load. When none has, a
+machine of type `server` while one that may take it has a free place, by its `max_stories` and its load. When none has, a
 `balanced` machine gets it at once. Among machines of one type, the one with the most free places gets it. So the machines
 that are there for stories are filled before the one that you sit at.
 
@@ -1337,14 +1342,15 @@ that are there for stories are filled before the one that you sit at.
 - Nothing waits for a machine that is not there, with three exceptions: work that needs a role which only that one can run,
   work that needs a word which no machine there offers, or which the prime does not offer for a step with `prime_offers`,
   and work of a workflow that the machines there leave to others, which waits no longer than their time. A worker that a
-  script starts is `balanced`, unless the script gives it `SATELLE_MACHINE_TYPE=dedicated`.
-- A new commit has to be at the git remote before another machine can work on it. While it is being sent and a dedicated
-  machine has a free place for the work, the work waits for that. If it cannot be sent, a balanced machine that has the
+  script starts is `balanced`, unless the script gives it `SATELLE_MACHINE_TYPE=server`.
+- A new commit has to be at the git remote before another machine can work on it. While it is being sent and a
+  machine of type `server` has a free place for the work, the work waits for that. If it cannot be sent, a balanced machine that has the
   commit gets the work. In the same way work of an agent waits, and does not go to a fallback, while only its commit keeps
   it from a machine of any type where the agent itself works. If the commit cannot be sent, the fallback gets the work.
-- Work that runs stays where it is. The next step or gate of an item that a balanced machine had goes to a dedicated one
-  with a free place.
-- The work of a step or gate with `no_place` needs no free place, so it goes to a dedicated machine also when that is full.
+- Work that runs stays where it is. The next step or gate of an item that a balanced machine had goes to one of
+  type `server` with a free place.
+- The work of a step or gate with `no_place` needs no free place, so it goes to a machine of type `server` also when
+  that is full.
 - The `answer` of a gate with `ask` is looked for on the prime where it can be, whatever its type.
 
 What a machine can run comes before all of this. A role is a list of workflows, and a machine that has the role gets the
@@ -1592,8 +1598,8 @@ apart = true
 
 - It is worth it for long gates, such as the parts of a large test. Another machine first has to fetch the revision, so
   short gates are done sooner where the item is.
-- A machine that runs no other marked gate of the item goes before one that does, also when that one is `dedicated` or holds
-  the item. Among several such machines the usual order holds.
+- A machine that runs no other marked gate of the item goes before one that does, also when that one is of type `server` or
+  holds the item. Among several such machines the usual order holds.
 - For a gate with `review`, a machine where its agent itself works goes before all of this, see
   [Which machine a step goes to](#which-machine-a-step-goes-to). So two marked gates can run on one machine where the agent
   works, while a machine where only its `fallback` works is free.

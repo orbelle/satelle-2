@@ -33,7 +33,7 @@ var procDir = "/proc"
 
 func limitsOf(machineType string) Limits {
 	l := Limits{CPU: 85, Memory: 10, Pressure: Pressure{CPU: 30, IO: 10}, Down: engine.Duration(time.Minute), Up: engine.Duration(time.Minute)}
-	if machineType == engine.Dedicated {
+	if machineType == engine.Server {
 		l.CPU, l.Pressure.CPU = 0, 60
 	}
 	return l

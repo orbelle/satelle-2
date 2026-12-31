@@ -197,15 +197,15 @@ func TestAnOperatorChangesHowMuchAMachineTakesAtATerminalAndReadsItOnTheWeb(t *t
 	w.await("the page shows what was changed at the terminal", func() bool { return most() == "5" })
 	reads("why it was changed", "I work at it")
 
-	m.ok("setting", "machine_type=dedicated", "--machine", name, "it only does stories")
-	reads("the type that was set", "Machine type dedicated of this machine, set by "+u.Username+" at", "it only does stories machines.toml says nothing, and the usual value is balanced")
-	if said := under(); !strings.Contains(said, "type :dedicated") {
+	m.ok("setting", "machine_type=server", "--machine", name, "it only does stories")
+	reads("the type that was set", "Machine type server of this machine, set by "+u.Username+" at", "it only does stories machines.toml says nothing, and the usual value is balanced")
+	if said := under(); !strings.Contains(said, "type :server") {
 		t.Errorf("after its type was changed the line of the machine says %q", said)
 	}
-	if said := set(); !regexp.MustCompile(`(?m)machine_type .*dedicated +by ` + regexp.QuoteMeta(u.Username) + ` at .*: it only does stories`).MatchString(said) {
+	if said := set(); !regexp.MustCompile(`(?m)machine_type .*server +by ` + regexp.QuoteMeta(u.Username) + ` at .*: it only does stories`).MatchString(said) {
 		t.Errorf("satelle setting says of the type:\n%s", said)
 	}
-	if said := m.ok("status"); !strings.Contains(said, "\nmachine_type dedicated\n") {
+	if said := m.ok("status"); !strings.Contains(said, "\nmachine_type server\n") {
 		t.Errorf("satelle status says of the type:\n%s", said)
 	}
 
