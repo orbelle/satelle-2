@@ -908,7 +908,7 @@ A file with `name` describes one workflow. Gates, principles, queues, groups and
 | `steps.NAME.yes` | What follows from the answer yes, in one line. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `steps.NAME.no` | What follows from the answer no, in one line. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `steps.NAME.writes` | For a command: that it leaves a commit or pushes, which says so to whoever reads the workflow. The patterns are not enforced on a command. For an agent: the files it may write, as patterns. What it writes elsewhere is undone, and the step fails. What came with commits of the target branch during the step stays as git merged it. When git cannot merge a file by itself that the agent may not write, the step fails, the branch goes back to where the step started, and all that was written in the step is gone. |
-| `steps.NAME.commands` | The scripts the agent may run. It calls each by `step-` and the name of its file, without a folder, as in `step-build 'one argument'` for the script `build`, and the facts of its session give these names. The prefix keeps a name apart from shell builtins and other programs. The script runs from the commit that the item is on, and is started by its whole path, so `${0%/*}` is its folder. `satelle check` and `satelle apply` refuse a step that lists two scripts with the same file name. A session on `agy` is told to run these scripts outside the sandbox that agy has for its commands, so they have the rights of the user, as on `claude` and `grok`. It may also read the commit that the scripts are from. |
+| `steps.NAME.commands` | The scripts the agent may run. It calls each by `step-` and the name of its file, without a folder, as in `step-build 'one argument'` for the script `build`, and the facts of its session give these names. The prefix keeps a name apart from shell builtins and other programs. The script runs from the commit that the item is on, and is started by its whole path, so `${0%/*}` is its folder. `satelle check` and `satelle apply` refuse a step that lists two scripts with the same file name. A session on `agy` is told to run these scripts outside the sandbox that agy has for its commands, so they have the rights of the user, as on `claude` and `grok`. It may also read the commit that the scripts are from. Such a script fetches with `"$SATELLE" fetch`: see [How a command of an agent fetches](#how-a-command-of-an-agent-fetches). |
 | `steps.NAME.branches` | The branches that the agent of this step may choose for the story, by name or as patterns, besides the one of the repository. See "The branch of a story". A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
 | `steps.NAME.secrets` | The secrets the command is given. |
 | `steps.NAME.prime` | With `true`, only the prime does the work of this step. It waits for a place there like any other work, unless the step has `no_place`, also when the item has its place on another machine, and that place goes with it. When another machine becomes prime, that one does it, after the one before has ended what it still runs of it or `machine.work_grace` is over. An attempt that was refused a command because the lead had moved is [started again](RUN.md#choose-which-machine-leads). Its gates are judged on any machine. Only for a step with `agent` or `command`, and not for a gate. A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
@@ -2707,7 +2707,8 @@ whose name looks like one (token, secret, key, password, credential) is taken ou
 On a machine that was started with `satelle worker --start` and without `SATELLE_GIT_TOKEN`, git in the script of a
 step, a gate or a word of `offers.scripts` gets the token of the server, whether or not the factory names secrets or
 the step lists one. It is no secret of the factory and is in no variable. What git on that machine is signed in with
-otherwise is used first. See [Without a git token](RUN.md#without-a-git-token).
+otherwise is used first. See [Without a git token](RUN.md#without-a-git-token). An agent gets none: see
+[How a command of an agent fetches](#how-a-command-of-an-agent-fetches).
 
 The script of a secret runs in the root of the factory with `SATELLE_SECRET`, the name of the secret, and prints the
 value.
@@ -2825,6 +2826,31 @@ The script of a step with `trials` may also raise a trial of the commit of its i
 
 A story that is raised in this way belongs to no item. To raise stories of an item, a script writes them to
 `SATELLE_RAISE`.
+
+### How a command of an agent fetches
+
+An agent gets no git token, and neither does a script that it starts. Such a script fetches with `satelle fetch`:
+
+```sh
+"$SATELLE" fetch
+git merge origin/main
+```
+
+- `"$SATELLE" fetch` brings the branches of the repository of the story, and `"$SATELLE" fetch factory` those of the
+  factory. They are then at `refs/remotes/REMOTE/BRANCH` of that repository, as after `git fetch`, where REMOTE is its git
+  remote, mostly `origin`. Tags are not brought.
+- On a machine that was started with `satelle worker --start`, `satelle serve` fetches and hands over only commits and
+  branches. It takes the address from `repositories.NAME.url` of the applied files, and for the factory from
+  `SATELLE_FACTORY_URL`, never from the settings of the checkout. A repository without `url` is refused, unless it is the
+  factory itself. So is an address that `url.NAME.insteadOf` of git on that machine changes.
+- It cannot push, takes no address, and fetches from no other repository. `git fetch` and `git push` of an agent on such a
+  worker have no sign-in from Satelle.
+- When it fails, it prints why, and what could not be fetched changes no branch. When the server gives no token, that is the reason of the server. It
+  ends with 75 when `satelle serve` does not run or does not get it done in time.
+- On any other machine it fetches with what git is signed in with there, so one script serves every machine. The command
+  of a step may call it too. Outside a step it is refused.
+- What the agent merges beyond `SATELLE_BASE_COMMIT` can count as written in the step, so `steps.NAME.writes` has to cover it.
+- Every machine that runs the script needs a release that knows the command.
 
 ## A title for a task
 

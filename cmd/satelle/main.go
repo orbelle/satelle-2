@@ -238,6 +238,10 @@ var usage = `satelle COMMAND
   log [ID]                          the ledger, or what it has of an item, or of a blocker or limit by its number
   attachment NUMBER NAME FILE       write what somebody added to an answer, a message or a request to the new file FILE;
                                     NUMBER is the one that the log shows for it, and NAME that of the attachment
+  fetch [factory]                   for the command of a step or its agent: bring the newest branches of the repository of
+                                    the story, or of the factory, from its git remote into the checkout, as origin/main;
+                                    it pushes nothing, and takes no address; on a machine started with worker --start
+                                    satelle serve fetches, and the command gets no sign-in
   brief                             for an agent session that opens here: which factory this is, what waits for the
                                     orchestrator, which messages have no answer, and how a question is put to the
                                     operator; it prints nothing where no factory is, and nothing to what Satelle starts
@@ -597,7 +601,7 @@ var outside = map[string]func(call, string) error{
 	installOwns:       call.installOwns,
 }
 
-var onlyRead = []string{"story ls", "story show", "status", "log", "attachment", "machine tools"}
+var onlyRead = []string{"story ls", "story show", "status", "log", "attachment", "machine tools", "fetch"}
 
 var wholeLedger = []string{"serve", "join"}
 
@@ -654,6 +658,7 @@ var commands = map[string]command{
 	"machine check":     {1, 1, call.machineCheck},
 	"machine tools":     {0, 0, call.machineTools},
 	"machine changed":   {3, -1, call.machineChanged},
+	"fetch":             {0, 1, call.fetch},
 	"join":              {0, 4, call.join},
 	"hand-back":         {0, 0, call.handBack},
 	"lead":              {1, 1, call.lead},

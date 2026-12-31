@@ -2237,7 +2237,8 @@ repositories at GitHub belong to the factory. Nobody makes an account, an App or
   - The scripts of steps and gates, and those of words under `offers.scripts`, get it from git in the same
     way, also when the factory [names secrets](SUBSTRATE.md#satelletoml). They can push with it as well as
     fetch. It is in no variable of the script. An agent gets none, and neither does the script of
-    `machine.check`, of `secrets.NAME.command` or of `pool.command`.
+    `machine.check`, of `secrets.NAME.command` or of `pool.command`. A command of an agent can still
+    [fetch without it](SUBSTRATE.md#how-a-command-of-an-agent-fetches).
   - When the server gives none, the log of the worker and `satelle status` say why in its words.
 
 ### An issue becomes a request
@@ -3120,7 +3121,8 @@ gets a new one when one ends:
 - The key was made with `--factory`.
 
 The scripts of steps, gates and words of `offers.scripts` get the token of the server from git too, also when
-the factory names secrets.
+the factory names secrets. An agent gets none, and its commands fetch with
+[`satelle fetch`](SUBSTRATE.md#how-a-command-of-an-agent-fetches).
 
 A token of its own is still needed for a repository at another provider, and for a push that changes files
 under `.github/workflows`. A token from the server does not sign `gh` in: a script that calls `gh` needs
