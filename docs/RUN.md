@@ -2904,6 +2904,8 @@ docker run --detach --stop-timeout 30 --env SATELLE_CAN_RUN=lead,builder \
   only the work of the workflows that `lead` lists, and what only the prime may do.
 - A release that does not know `lead` takes it for a role that the factory chose, so a container with it alone hands the
   lead back. Write it only once every machine and the server run a release that knows it, and `orchestrator` until then.
+- The machine with the role `lead` hands out the work, and every other machine is a worker. `orchestrator` still means the
+  agent or the person that decides for the factory. Only as the role of a machine is it read as `lead`.
 - Before the first one, apply the factory on the machine of a person, join it there
   with `satelle join --as lead`, and let it serve until `satelle status` says
   `0 events still to be sent`. Then end it there, or that machine stays prime. Or leave it
@@ -3258,7 +3260,7 @@ A step of a workflow can let its agent act as the orchestrator, see
 what they have begun on:
 
 - `satelle begin` lists what waits for the orchestrator: since when, who has begun on it, and why the caller may not. An
-  item whose files the orchestrator lacks is among it.
+  item whose files the lead lacks is among it.
 - `satelle begin WHAT` says that the caller has begun on an item, an action, a blocker or limit, a message, each by its
   number, or a queue. Any act on it says so too.
 - `satelle leave WHAT` says that the caller has ended with it.
