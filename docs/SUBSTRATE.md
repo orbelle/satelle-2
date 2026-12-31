@@ -811,7 +811,7 @@ line break or a tab, is taken as that character. An object inside another one do
 
 The answer counts as unreadable, and never as passed:
 
-- when no whole object has a verdict, or what may stand in its place;
+- when no whole object has a verdict, an action or a named answer;
 - when two whole objects have different verdicts. An action, or a named answer without a verdict, differs from every
   verdict;
 - when an object that names a verdict and is not whole follows the last whole one, or the reply ends just after an object
