@@ -1160,9 +1160,10 @@ satelle setting machine_tags= --machine nut "As it said"      # take them back
 With `-1`, which holds where nothing is set, written or said, the load of a machine decides: it takes one more while
 all its places are taken and it is within its limits, and one less while it is not. The most stories of a machine is
 `max_stories` in `machines.toml`, for all machines or for one: a commit changes it, and it counts from its apply. The
-running setting moves within that number. One above it is refused, and one that an apply of an earlier program left
-above it does not count. A worker says its own number with `SATELLE_MAX_STORIES`, see [A worker in a
-container](#a-worker-in-a-container). The running setting and `machines.toml` go before it, also when they are higher.
+running setting moves within that number. One above it is refused, and one that is above it later does not count, as
+when the number for all is lowered and the setting of a machine stays. A worker says its own number with
+`SATELLE_MAX_STORIES`, see [A worker in a container](#a-worker-in-a-container). The running setting and `machines.toml`
+go before it, also when they are higher.
 See [How many items a machine takes](SUBSTRATE.md#how-many-items-a-machine-takes).
 
 `machine_type` says by which limits the load is judged. A `balanced` machine, which each one is of which nothing else is
@@ -1203,12 +1204,14 @@ stories they belong to. The rest of its work goes on beside them.
 
 See [Heavy gates](SUBSTRATE.md#heavy-gates).
 
-A value of `max_stories`, `machine_type` or `heavy_gates` that was set, for one machine or for all, ends when it is taken back, or with
-the next apply that changes `machines.toml` in any way. Then the file holds again, or else the load and what the machine
-said. An apply that leaves the file as it was ends none, and `parallel.limit` stays as it was set. `satelle log` shows the
-values that ended as `running.set`, right after the apply. When the commit that was applied before cannot be read, nobody
-can tell whether the file changed, and the values end too. The program of the machine that applies decides: an apply by
-an earlier release ends no value.
+A value of `max_stories`, `machine_type` or `heavy_gates` that was set ends when it is taken back, or with an apply whose
+commit adds, changes or takes out the same key at the same place in `machines.toml`: in the table of that machine for a
+value of one machine, and at the top for one of the factory. Then the file holds again, or else the load and what the
+machine said. Every other value stays, so a machine that is held back with `max_stories=0` stays so when a commit changes
+its `can_run`, an alias or the number for all. This holds also when the commit that was applied before cannot be read. No
+apply ends `parallel.limit`. `satelle log` shows the values that ended as `running.set`, right after the apply, and shows
+none when none ended. The program of the machine that applies decides: with an earlier release any change of the file may
+still end all values of the three keys, so update the machines that apply first.
 
 `machine_tags` gives a machine tags, with which you tell kinds of machine apart. A tag is one word without white space or
 a comma, and may hold a colon. Satelle attaches no meaning to a tag, and which work a machine is given does not depend on
@@ -1299,8 +1302,8 @@ for `balanced`. Change over in this order:
 1. Update every machine, and then the server of Satelle. Nothing else changes by that.
 2. See where `dedicated` is still found. `satelle check` names each key of `machines.toml`, `satelle status` each running
    setting, and a worker says at its start that its `SATELLE_MACHINE_TYPE` has the old name. None of them stops anything.
-3. Write `server` there. In `machines.toml` that is a change of the file, so its apply ends the values of `max_stories` and
-   `machine_type` that were set with `satelle setting`.
+3. Write `server` there. In `machines.toml` that is another value, so its apply ends the `machine_type` that was set with
+   `satelle setting` at the same place, for that machine or for all. It ends no `max_stories`.
 
 **Without one number for the whole factory.** `parallel.limit` holds the whole factory down, also when a machine joins. To
 let each machine add its own places instead, change over in this order:

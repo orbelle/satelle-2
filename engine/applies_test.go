@@ -19,13 +19,13 @@ func ruled(t *testing.T, source string, changes ...string) *Set {
 
 func (w *world) appliedFirst(set *Set) {
 	w.t.Helper()
-	_, err := w.book.Bring(set, Brought{As: AsFirst, Reason: "a new factory"}, "", nil, owner)
+	_, err := w.book.Bring(set, Brought{As: AsFirst, Reason: "a new factory"}, "", owner)
 	w.must(err)
 }
 
 func (w *world) brings(set *Set, how Brought, by Actor) error {
 	w.t.Helper()
-	_, err := w.book.Bring(set, how, w.book.f.applied.Current, nil, by)
+	_, err := w.book.Bring(set, how, w.book.f.applied.Current, by)
 	return err
 }
 
@@ -100,7 +100,7 @@ func TestAC2ATaskATrialAnEndedStoryAndAnOvertakenOneDoNotApply(t *testing.T) {
 	}))
 	w.refused(w.brings(next, Brought{Item: "tsk_1"}, satelle), "tsk_1 is a task")
 
-	_, err := w.book.Bring(next, how, "sha256:another", nil, satelle)
+	_, err := w.book.Bring(next, how, "sha256:another", satelle)
 	if !errors.Is(err, ErrOvertaken) {
 		t.Errorf("AC2: another commit was applied since, and it says %v", err)
 	}

@@ -269,7 +269,7 @@ func storied(t *testing.T) (events []ledger.Event, first string) {
 	set.Source, set.Trial = "beef", &engine.Trials{Ends: []string{"inking"}}
 	f.book, err = engine.Open(&f.kept, "nut", time.Now)
 	f.must(err)
-	_, err = f.book.Bring(set, engine.Brought{As: engine.AsFirst, Reason: "a new factory"}, "", nil, patron)
+	_, err = f.book.Bring(set, engine.Brought{As: engine.AsFirst, Reason: "a new factory"}, "", patron)
 	f.must(err)
 	f.book.View(func(applied engine.Applied, _ engine.State) { first = applied.Current })
 	f.must(f.book.Member(staff.Joined, staff.Membership{Who: "di", Role: "patron", Maker: "ann"}, engine.Actor{Name: "di", Kind: ledger.KindPerson}))
@@ -306,7 +306,7 @@ func storied(t *testing.T) (events []ledger.Event, first string) {
 	next.Workflows = maps.Clone(set.Workflows)
 	next.Workflows["more"] = engine.Workflow{Name: "more", Start: "idea", Steps: set.Workflows["essay"].Steps, Routes: set.Workflows["essay"].Routes}
 	f.must(f.book.Try("tri_1", engine.Created{Title: "Trial", Revision: engine.Revision{ID: "rev"}, Reason: "it may fit"}, &next, patron))
-	_, err = f.book.Bring(&next, engine.Brought{As: engine.AsRepair, Reason: "more ways", Cannot: "it cannot be loaded"}, "", nil, patron)
+	_, err = f.book.Bring(&next, engine.Brought{As: engine.AsRepair, Reason: "more ways", Cannot: "it cannot be loaded"}, "", patron)
 	f.must(err)
 	return f.kept, first
 }

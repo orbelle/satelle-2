@@ -72,7 +72,7 @@ func lived(t *testing.T, events, reason, end int, with ...func(*engine.Set)) []l
 	if set.Applies != nil {
 		how = engine.Brought{As: engine.AsFirst, Reason: "a new factory"}
 	}
-	_, err = f.book.Bring(set, how, "", nil, patron)
+	_, err = f.book.Bring(set, how, "", patron)
 	f.must(err)
 	f.must(f.book.Create("sto_1", engine.Created{Title: "The title of a story, which is as long as titles are", Text: strings.Repeat("The text of a story. ", 70), Revision: engine.Revision{ID: "rev"}}, patron))
 	said := strings.Repeat("What a gate said, <b>&</b>. ", reason/28)
