@@ -10,6 +10,8 @@ import (
 	"sync"
 )
 
+const startFolder = "start"
+
 func (f *Factory) others(ctx context.Context, c Config, made *session, facts []fact) ([]fact, error) {
 	made.repositories = filepath.Join(f.sessionDir(made.id), "repositories")
 	if err := os.MkdirAll(made.repositories, 0o700); err != nil {
@@ -25,7 +27,7 @@ func (f *Factory) others(ctx context.Context, c Config, made *session, facts []f
 		})
 	}
 	all.Wait()
-	return append(facts, found...), ctx.Err()
+	return append(append(facts, fact{"checkout", made.dir}), found...), ctx.Err()
 }
 
 func (r Repository) laidOut(ctx context.Context, ref, to string) string {
@@ -54,7 +56,7 @@ func (r Repository) lastHeld(ctx context.Context) string {
 }
 
 func (f *Factory) dropRead(id string) {
-	for _, made := range []string{"checkout", "repositories"} {
+	for _, made := range []string{"checkout", "repositories", startFolder} {
 		os.RemoveAll(filepath.Join(f.sessionDir(id), made))
 	}
 }

@@ -72,12 +72,13 @@ leaves() {
 	echo x > "$(printf '%s\n' "$arguments" | sed -n '/^--log-file$/{n;p;}')"
 	printf '{"event":"init","conversation_id":"%s"}\n' "$id"
 }
-here=$(pwd -P)
+here=$(printf '%s\n' "$prompt" | sed -n 's/^- checkout: //p')
+here=${here:-$(pwd -P)}
 want read_file "$here/.git"
 want read_file "$here/.hidden"
 want read_file "$here/missing"
-test ! -f .git || want read_file "$(sed -n 's/^gitdir: //p' .git)/HEAD"
+test ! -f "$here/.git" || want read_file "$(sed -n 's/^gitdir: //p' "$here/.git")/HEAD"
 want read_url example.com
-listing=$(printf '%s\n' "$prompt" | sed -n 's/^- how to list a folder: \(.*\) FOLDER$/\1 ./p')
-test -z "$listing" || test ! -d "$STAGE/sessions" || (eval "$listing") > "$STAGE/sessions/$id.listing"
+listing=$(printf '%s\n' "$prompt" | sed -n 's/^- how to list a folder: \(.*\) FOLDER$/\1/p')
+test -z "$listing" || test ! -d "$STAGE/sessions" || (eval "$listing \"\$here\"") > "$STAGE/sessions/$id.listing"
 . "${0%/*}/agent.sh"

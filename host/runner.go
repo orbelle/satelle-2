@@ -812,10 +812,12 @@ func (f *Factory) session(ctx context.Context, a engine.Action) (_ setting, _ Ag
 		})
 	}
 	if s.hasCommits() {
-		if made.git, err = s.shared(ctx); err != nil {
+		shared, err := s.shared(ctx)
+		if err != nil {
 			return s, agent, made, err
 		}
 		if a.Kind == engine.KindAgent {
+			made.git = shared
 			kept, err := s.keptHere(ctx)
 			if err != nil {
 				return s, agent, made, err
@@ -839,6 +841,7 @@ func (f *Factory) session(ctx context.Context, a engine.Action) (_ setting, _ Ag
 }
 
 func (f *Factory) clean(ctx context.Context, a engine.Action, s setting, made *session, facts []fact) ([]fact, error) {
+	made.reader = true
 	made.dir = filepath.Join(f.sessionDir(made.id), "checkout")
 	if err := s.export(ctx, cmp.Or(a.Code, a.Revision.ID), made.dir); err != nil {
 		return nil, err

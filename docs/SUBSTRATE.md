@@ -794,7 +794,7 @@ steps = { release = ["print"] }
 
 | Key | What it says |
 |---|---|
-| `agents.NAME.program` | The agent program: `claude`, `grok` or `agy`. A session on `grok` also reads files that git ignores, whatever the person has set in grok: Satelle sets this for its own sessions only, and leaves the settings of the person as they are. In the same way the commands of a session on `grok` get the `PATH` that Satelle gives, and grok does not read the login profile for them. An agent gets no MCP server on any of the three programs, whether the settings of the person or the repository name it: a session on `claude` or `agy` cannot use one, and on `grok` every call of a tool of one is refused, also when the settings of the person allow it. The settings of the person stay as they are, and a program that the person starts has its servers as before. |
+| `agents.NAME.program` | The agent program: `claude`, `grok` or `agy`. What a reader can open on each is under "What a reader can open". A session on `grok` also reads files that git ignores, whatever the person has set in grok: Satelle sets this for its own sessions only, and leaves the settings of the person as they are. In the same way the commands of a session on `grok` get the `PATH` that Satelle gives, and grok does not read the login profile for them. An agent gets no MCP server on any of the three programs, whether the settings of the person or the repository name it: a session on `claude` or `agy` cannot use one, and on `grok` every call of a tool of one is refused, also when the settings of the person allow it. The settings of the person stay as they are, and a program that the person starts has its servers as before. |
 | `agents.NAME.model` | The model it is started with. |
 | `agents.NAME.effort` | The thinking level: `low`, `medium`, `high`, `xhigh` or `max` for `claude` and `grok`, and also `none` for `agy`. Without it the level is `medium`, for every agent. It is always passed to the program, so a setting of the person or of the program does not count. A fallback has its own level. `satelle check` and `satelle apply` refuse a model whose name ends in a level of its program: instead of `model = "gemini-helium-high"` write `model = "gemini-helium"` with `effort = "high"`. A model that takes no level is shown as failing, with what its program said. A Satelle from before this key cannot read an `agents.toml` that has it, so set it once every machine runs a release that knows it. |
 | `agents.NAME.family` | The family of that model, which `other_family` compares. |
@@ -1099,7 +1099,7 @@ A gate is one of `command`, `review` with `agents`, `person`, or `ask` with `ans
 | `gates.NAME.agents` | The agents that read. |
 | `gates.NAME.evidence` | The results that the reader is given, each as `steps.NAME` or `gates.NAME`. `steps.NAME` is the last result of the step's own work, without that of its gates. `gates.NAME` is the last result of that gate, at whichever step it ran, from each of its agents. The section Evidence of the prompt then holds these and no others, and with `[]` there is no such section. The reason of the last move is not told either. For the gate of a route, the reason given with the asked move still is. Without the key the reader is given the reason of the last move, and the last result of every step and gate. Every workflow that uses the gate must have the steps and gates named. Only for a gate with `review`. A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
 | `gates.NAME.criteria` | With `true`, each reader judges each criterion of the text. See "A verdict for each criterion". Only for a gate with `review`, and not for one with `room` nor for the one that `look.gate` names. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
-| `gates.NAME.satelle` | With `true`, each reader may run `satelle story show ID` and `satelle log ID` for any item of the factory, or of another one that the person of the machine may read, and `satelle finding new found TEXT` and `satelle finding new unchecked TEXT` for the item that it judges. It may run no other command, apart from the two of `agy` that find files. The facts of its session name all four. The reader can then see results that `evidence` leaves out. Only for a gate with `review`, and without the key the reader gets no such command. With `claude` it needs version 2.1.295 of that program or later. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
+| `gates.NAME.satelle` | With `true`, each reader may run `satelle story show ID` and `satelle log ID` for any item of the factory, or of another one that the person of the machine may read, and `satelle finding new found TEXT` and `satelle finding new unchecked TEXT` for the item that it judges. It may run no other command, apart from those of `agy` and `grok` that find files. The facts of its session name all four. The reader can then see results that `evidence` leaves out. Only for a gate with `review`, and without the key the reader gets no such command. With `claude` it needs version 2.1.295 of that program or later. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `gates.NAME.combine` | With more than one agent, how many must pass: `all`, `any` or `majority`. |
 | `gates.NAME.other_family` | The reader's model must be of another family than those that did the work. |
 | `gates.NAME.person` | The person or role that answers. |
@@ -1178,6 +1178,44 @@ When a repository cannot be fetched, the gate runs all the same, and the fact sa
 The last one held is that of the remote-tracking branch, or else of the local branch. When the files of a commit cannot
 be written, the fact says that there are none, and why. All repositories are fetched at the same time, and a remote
 that does not answer holds the reader up for at most 2 minutes.
+
+### What a reader can open
+
+What a reader reads can be written by somebody else. So a reader of any gate, of a look, of the room of a backlog and of the
+review of an action can read, list and search only these folders:
+
+- the folder of its run in `.satelle/runtime/sessions`, with its prompt, the checkout of what is judged, the change and the
+  files of the repositories. The fact `checkout` names the folder of the checkout.
+- the folder with the attachments of its item.
+
+Every other path of the machine is refused, also by a link in one of these folders that leads out of them, and by a path
+with `..`. Among them are the checkouts and git folders of the machine, the runs of other sessions, and the home of the user
+with the sign-in of the agent program. Who refuses depends on the program:
+
+| Program | What it is given | Who refuses |
+|---|---|---|
+| `claude` | `Read`, `Glob` and `Grep`, and the folders with `--add-dir`. | The program itself. |
+| `agy` | A rule that allows a read in each folder, and one command of Satelle that lists and searches. | The program for a read, Satelle for a listing and a search. |
+| `grok` | No tool for files. One command of Satelle lists, searches and reads. | Satelle. The rules given to the program refuse every other command. |
+
+A reader on `agy` or `grok` starts in an empty folder of its run and not in the checkout, so that no hook that a change
+brings runs in the reader that judges it. A gate with `satelle = true` keeps its commands for the ledger. They read the
+ledger and no files.
+
+What cannot be done:
+
+- **Every program**: the program itself reads its own sign-in and settings, or it could not start. Its reader cannot open them.
+- **`agy`**: the program ends the session at a read that it refuses. The gate then could not be done, and the reason names
+  the path.
+- **`grok`**: an expression to search for, and the name of a file or folder, cannot hold any of `' ; & | < > $ " = { } !`, a
+  backtick or a word that begins with `-`. The reader is told to write `.` for such a sign in an expression.
+- **A machine where the path of the program `satelle` holds more than letters, digits and `_ . / -`**: no reader on `agy` or
+  `grok` starts there. The gate could not be done, and the reason names the path. A reader on `claude` starts.
+
+The limit needs no Landlock, so it is the same on a Linux machine without it. It was tried on Linux with claude 2.1.358,
+agy 1.6.7 and grok 2.0.31. It was not tried on macOS, nor with another version of these programs.
+
+An agent of a step and an agent to talk with are no readers, and this limit does not hold for them.
 
 ### Gates before the push
 
