@@ -138,7 +138,7 @@ func TestTheNotesSayThatEachMachineMakesItsStateAnewUnlessTheReleaseBeforeKeepsT
 				t.Errorf("the notes lack %q:\n%s", want, r.Notes)
 			}
 		}
-		for _, part := range []string{"each machine makes its state anew", "whole ledger", "time and memory"} {
+		for _, part := range []string{"Once after the update each machine makes its state anew", "whole ledger", "time and memory"} {
 			if strings.Contains(r.Notes, part) != anew {
 				t.Errorf("that the notes hold %q is not %v:\n%s", part, anew, r.Notes)
 			}
