@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -288,6 +289,24 @@ func TestAMarkedActionIsColouredInATerminal(t *testing.T) {
 	}
 	s := w.screen()
 	s.shows("Actions 1", id, "do, only you: Part one")
+	s.press("q")
+	s.ends()
+}
+
+func TestScreenShowsAStoryOnHoldWithAnOpenActionUnderActions(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	id := w.story("Part one", part("one", "2", "2"))
+	file := filepath.Join(w.stage, "action.toml")
+	w.write(file, toCopy)
+	w.ok("ask", id, file)
+	w.ok("hold", id, "no money")
+	s := w.screen()
+	s.shows("Actions 1", id, "Part one")
+	text := s.text()
+	if !regexp.MustCompile(id+` +backlog.*operator`).MatchString(text) || strings.Contains(text, "On hold 1") {
+		t.Errorf("a story on hold with an open action is not under Actions alone:\n%s", text)
+	}
 	s.press("q")
 	s.ends()
 }

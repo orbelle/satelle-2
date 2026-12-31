@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -33,6 +34,42 @@ func TestStatusShowsThreeLists(t *testing.T) {
 	if out := w.ok("status"); !regexp.MustCompile(want).MatchString(out) {
 		t.Fatal(out)
 	}
+}
+
+func TestAnOpenActionStandsUnderActionsWhileItsStoryIsOnHold(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, "satelle.toml", "[machine]\n", orchestrated)
+	file := filepath.Join(w.stage, "action.toml")
+	w.write(file, toCopy)
+	passed, unmarked := w.story("One", "a text"), w.story("Two", "a text")
+	action := w.ok("ask", passed, file)
+	w.ok("ask", unmarked, file)
+	w.ok("action", "pass", action, "the account at the printer")
+	until := time.Now().Add(48 * time.Hour).UTC().Truncate(time.Second).Format(time.RFC3339)
+	w.ok("hold", passed, "--until", until, "the shop is closed")
+	w.ok("hold", unmarked, "no money")
+	const more = `(?:    .*\n)*`
+	says := func(want string) {
+		t.Helper()
+		if out := w.ok("status"); !regexp.MustCompile(want).MatchString(out) {
+			t.Errorf("status does not say %q:\n%s", want, out)
+		}
+	}
+	says(`\nActions 2\n  ` + passed + ` +backlog +operator +One .*\n` + more + `    on hold until ` + until + `: the shop is closed\n` + more +
+		`  ` + unmarked + ` +backlog +orchestrator +Two .*\n` + more + `    on hold until it is taken off: no money\n`)
+	if out := w.ok("status"); strings.Contains(out, "\nOn hold ") {
+		t.Errorf("a story with an open action is under On hold:\n%s", out)
+	}
+	w.serve()
+	w.ok("reply", action, "done", "7")
+	other := w.story("Part other", part("other", "2", "2"))
+	w.at("done", other)
+	says(`\nActions 1\n  ` + unmarked + ` `)
+	says(`\nOn hold 1\n  ` + passed + ` +backlog .*One .*\n    on hold until ` + until + `: the shop is closed\n`)
+	if n := len(w.entries(passed, "started")); n != 0 {
+		t.Errorf("%d works were started for a story on hold", n)
+	}
+	w.stop()
 }
 
 func TestHoldAndUnholdFromTheCommandLine(t *testing.T) {
