@@ -277,6 +277,7 @@ type Factory struct {
 	begun     begun
 	trusting  sync.Mutex
 	untrusted map[string]string
+	gathering gathering
 }
 
 var errNothingApplied = errors.New("nothing is applied yet: commit " + folder + " and run apply")

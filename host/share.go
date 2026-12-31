@@ -517,6 +517,7 @@ func (f *Factory) carryOut(ctx context.Context, a engine.Action) parcel {
 			err = f.hold(ctx, a.Source)
 		}
 		if err == nil {
+			ctx = f.asksOthers(ctx, a)
 			err = f.bring(ctx, p, a)
 		}
 		if err == nil && gateAgain(a) {

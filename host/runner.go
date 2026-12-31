@@ -110,6 +110,9 @@ func (c counted) Run(ctx context.Context, a engine.Action) engine.Report {
 		free = c.f.occupy(a)
 	}
 	defer free()
+	if h.at() == nil {
+		ctx = c.f.asksOthers(ctx, a)
+	}
 	var err error
 	if a.Revision.ID == "" && h.at() == nil {
 		a.Revision, err = c.f.Revision(ctx, a.Item)
@@ -467,6 +470,13 @@ func (f *Factory) script(ctx context.Context, a engine.Action) (_ *child, done f
 		return nil, nil, false, err
 	}
 	s.env = append(s.env, "SATELLE_ATTACHMENTS="+list)
+	others, err := f.asks(ctx, a)
+	if err == nil {
+		err = others.waits(ctx)
+	}
+	if err != nil {
+		return nil, nil, false, err
+	}
 	h := handOf(ctx)
 	if !h.goes(beingStarted) {
 		return nil, nil, false, errHanded
@@ -483,6 +493,13 @@ func (f *Factory) script(ctx context.Context, a engine.Action) (_ *child, done f
 	if err != nil {
 		return nil, nil, false, err
 	}
+	repositories, err := others.listed(ctx, scratch)
+	if err != nil {
+		ended(file)
+		f.removes(file, scratch)
+		return nil, nil, false, err
+	}
+	s.env = append(s.env, "SATELLE_REPOSITORIES="+repositories)
 	commands := engine.Commands{Base: base, Env: append(s.env, "TMPDIR="+filepath.Join(scratch, ownFiles)), Through: f.limited(through, s.config), Work: f.workDir, Hide: veil,
 		Scripts: func(string) string { return filepath.Dir(scriptIn(s.substrate, a.Command)) }}
 	if a.Raises != nil {
@@ -828,6 +845,9 @@ func (f *Factory) session(ctx context.Context, a engine.Action) (_ setting, _ Ag
 			return s, agent, made, err
 		}
 	}
+	if facts, err = f.tellsOthers(ctx, a, &made, facts); err != nil {
+		return s, agent, made, err
+	}
 	if facts, err = f.tellsDraft(a, s, &made, facts); err != nil {
 		return s, agent, made, err
 	}
@@ -844,7 +864,7 @@ func (f *Factory) clean(ctx context.Context, a engine.Action, s setting, made *s
 		return nil, err
 	}
 	if !s.hasCommits() || a.Look != nil || a.Backlog != nil || a.Gate == engine.ReviewGate {
-		return f.others(ctx, s.config, made, facts)
+		return facts, nil
 	}
 	diff, err := s.diff(ctx, s.base(), a.Revision.ID)
 	if err != nil {
@@ -858,7 +878,7 @@ func (f *Factory) clean(ctx context.Context, a engine.Action, s setting, made *s
 	if err := writeFile(file, veil(diff)); err != nil {
 		return nil, err
 	}
-	return f.others(ctx, s.config, made, append(facts, fact{"the change", file}))
+	return append(facts, fact{"the change", file}), nil
 }
 
 func (f *Factory) cold(ctx context.Context, a engine.Action) (engine.Report, error) {
@@ -911,15 +931,15 @@ func (f *Factory) perform(ctx context.Context, a engine.Action) (engine.Report, 
 			return engine.Report{}, err
 		}
 	} else {
-		if s, agent, made, err = f.session(ctx, a); err != nil {
-			return engine.Report{}, err
+		if s, agent, made, err = f.session(ctx, a); err == nil {
+			err = s.unlock(ctx)
 		}
-		if err := s.unlock(ctx); err != nil {
-			os.RemoveAll(made.attached)
-			return engine.Report{}, err
+		if err == nil {
+			err = s.begin(ctx, s.start(a.Visit), a.Revision.ID)
 		}
-		if err := s.begin(ctx, s.start(a.Visit), a.Revision.ID); err != nil {
+		if err != nil {
 			os.RemoveAll(made.attached)
+			f.dropRead(made.id)
 			return engine.Report{}, err
 		}
 		env = s.env
@@ -928,6 +948,7 @@ func (f *Factory) perform(ctx context.Context, a engine.Action) (engine.Report, 
 	if !handOf(ctx).goes(after) {
 		return engine.Report{}, errHanded
 	}
+	f.dropRead(made.id)
 	if f.trialOf(a.Item) == "" {
 		f.worked(a.Agent, agent, r)
 	}

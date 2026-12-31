@@ -366,6 +366,7 @@ func (r *snapshot) write(path string, anew bool, kept *engine.Kept, aside []byte
 }
 
 func (f *Factory) Close() error {
+	f.gathering.end()
 	if f.reads != nil {
 		f.keepState()
 		if s := f.reads.shelf; s != nil {

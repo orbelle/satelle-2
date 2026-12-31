@@ -306,13 +306,13 @@ func TestAnAgentIsGivenThePrinciplesOfItsStepOrGateAndNoOther(t *testing.T) {
 				}
 				return got, a, session
 			}
-			got, a, _ := told("plan/")
+			got, a, session := told("plan/")
 			want := "Say how the story will be built.\n\n" + c.planner + "# a story\n\na text\n\n# Evidence\n\n- step backlog, gate story-shape passed on revision " + a.Revision.ID +
-				": fine\n\n# Facts\n\n- item: sto_1\n- workflow: delivery\n- step: plan\n- attempt: 1\n- revision: " + a.Revision.ID + "\n"
+				": fine\n\n# Facts\n\n- item: sto_1\n- workflow: delivery\n- step: plan\n- attempt: 1\n- revision: " + a.Revision.ID + "\n" + w.toldOthers(session, "child")
 			if got != want {
 				t.Errorf("the agent of the step was told\n%s\nand not\n%s", got, want)
 			}
-			got, a, session := told("plan/plan-review")
+			got, a, session = told("plan/plan-review")
 			want = "Judge whether the plan answers the story.\n\n" + c.reviewer + "# a story\n\na text\n\n# Evidence\n\n- step backlog, gate story-shape passed on revision " + a.Revision.ID +
 				": fine\n- step plan passed on revision " + a.Revision.ID + ": fine\n\n# Facts\n\n- item: sto_1\n- workflow: delivery\n- step: plan\n- gate: plan-review\n- attempt: 1\n- revision: " + a.Revision.ID +
 				"\n- the change: " + filepath.Join(w.sessionDir(session), "change", "change.diff") + "\n" + w.toldOthers(session)

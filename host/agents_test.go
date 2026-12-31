@@ -661,6 +661,9 @@ func TestAgyMayReadTheGitDataOfTheRepositoryAndNotWhatTheOwnerKeepsOutOfIt(t *te
 		}
 		s.file = filepath.Join(w.sessionDir(s.id), "prompt.md")
 		args := agy.args(s)
+		if opened := filepath.Join(w.sessionDir(s.id), "repositories"); !slices.Contains(args, opened) || !exists(filepath.Join(opened, "factory")) {
+			t.Errorf("%s is not given the folder of the other repositories: %q", kind, args)
+		}
 		var settings struct{ Permissions struct{ Allow []string } }
 		must(t, json.Unmarshal([]byte(args[slices.Index(args, "--settings")+1]), &settings))
 		may := func(path string) bool {

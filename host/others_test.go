@@ -1,15 +1,25 @@
 package host
 
 import (
+	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
+
+	"github.com/orbelle/satelle/v2/engine"
 )
 
-func (w *trial) toldOthers(session string) (facts string) {
+func (w *trial) toldOthers(session string, but ...string) (facts string) {
 	w.t.Helper()
 	for _, r := range [][2]string{{"child", w.child}, {"factory", w.Root}} {
+		if slices.Contains(but, r[0]) {
+			continue
+		}
 		facts += "- repository " + r[0] + ": " + filepath.Join(w.sessionDir(session), "repositories", r[0]) + " at " + git(w.t, r[1], "rev-parse", "refs/heads/main") + "\n"
 	}
 	return facts
@@ -116,6 +126,8 @@ func TestAGateRunsWhenARepositoryCannotBeFetchedAndItsReaderIsToldWhatItFinds(t 
 	git(t, lone, "remote", "remove", "origin")
 	newest := commits(t, lone, "local")
 	gone := w.neighbour("gone")
+	listed := filepath.Join(t.TempDir(), "listed")
+	w.edit("scripts/vet", "set -eu", "set -eu\ncp \"$SATELLE_REPOSITORIES\" '"+listed+"'")
 	git(t, w.Root, "commit", "--quiet", "-am", "Know the others")
 	w.apply()
 	w.story("sto_1", "child")
@@ -142,5 +154,203 @@ func TestAGateRunsWhenARepositoryCannotBeFetchedAndItsReaderIsToldWhatItFinds(t 
 		if exists(filepath.Join(made.repositories, name)) != want {
 			t.Errorf("the reader finds %s: %v", name, !want)
 		}
+	}
+	r := w.runner(w.command).Run(t.Context(), engine.Action{Item: "sto_1", Kind: engine.KindCommand, Command: "vet", Gate: "vet", Revision: w.revision("sto_1"), Source: git(t, w.Root, "rev-parse", "HEAD")})
+	if r.Verdict != engine.Passed {
+		t.Fatalf("the gate did not run: %+v", r)
+	}
+	found := othersIn(t, listed)
+	for name, want := range map[string]other{
+		"far":  {Commit: held, Fault: "it could not be fetched: git fetch in " + far + ": "},
+		"lone": {Commit: newest},
+		"gone": {Fault: "this machine holds no commit of branch main: it could not be fetched: git rev-parse in " + gone + ": "},
+	} {
+		got := found[name]
+		if got.Commit != want.Commit || (got.Folder == "") != (name == "gone") || !strings.HasPrefix(got.Fault, want.Fault) || (got.Fault == "") != (want.Fault == "") {
+			t.Errorf("the script is told %+v of %s, and not %+v", got, name, want)
+		}
+	}
+}
+
+func othersIn(t *testing.T, path string) map[string]other {
+	t.Helper()
+	var list []other
+	must(t, json.Unmarshal([]byte(read(t, filepath.Dir(path), filepath.Base(path))), &list))
+	found := map[string]other{}
+	for _, o := range list {
+		found[o.Name] = o
+	}
+	return found
+}
+
+func toldIn(prompt, name string) (o other) {
+	_, said, found := strings.Cut(prompt, "\n- repository "+name+": ")
+	if !found {
+		return o
+	}
+	said, _, _ = strings.Cut(said, "\n")
+	o.Name = name
+	o.Folder, said, _ = strings.Cut(said, " at ")
+	o.Commit, o.Fault, _ = strings.Cut(said, ", the last one that this machine holds: ")
+	return o
+}
+
+func TestAStepAndTheScriptOfAGateFindWhatLandedInAnotherRepositoryWhileServeRuns(t *testing.T) {
+	t.Parallel()
+	seen := t.TempDir()
+	m := alone(t, map[string]string{
+		"workflows/small.toml": "name = \"small\"\nstart = \"first\"\n[steps.first]\ncommand = \"small\"\ngates = [\"beside\"]\npass = \"finding\"\n" +
+			"[steps.finding]\nagent = \"coder\"\nskill = \"do\"\nwrites = [\"**\"]\npass = \"last\"\n[steps.last]\nend = true\n[gates.beside]\ncommand = \"small\"\n",
+		"skills/do.md": "Do it.\n", agentsFile: coder,
+		"scripts/small": "#!/bin/sh\nat=" + seen + "/$SATELLE_ITEM.first$SATELLE_GATE\ncp \"$SATELLE_REPOSITORIES\" \"$at\"\n" +
+			"cat \"$(sed -n 's/.*\"Folder\": \"\\(.*\\/moon\\)\".*/\\1/p' \"$at\")/news\" > \"$at.news\" || true\n"})
+	moon, bare := m.cloned("moon")
+	git(t, moon, "checkout", "--quiet", "-b", "desk")
+	commits(t, moon, "draft")
+	write(t, filepath.Join(moon, "draft"), "not committed\n")
+	m.put(nil)
+	write(t, filepath.Join(os.Getenv("STAGE"), "does-finding"), "printf '%s\\n' \"$prompt\" > "+seen+"/$item.finding\n"+
+		"moon=$(fact 'repository moon')\ncat \"${moon%% at *}/news\" > "+seen+"/$item.finding.news 2> /dev/null || true\n")
+	state := func() string {
+		return untouched(t, moon, "draft") + untouched(t, m.child) + untouched(t, m.Root)
+	}
+	before, started, own := state(), git(t, moon, "rev-parse", "origin/main"), git(t, m.Root, "rev-parse", "HEAD")
+	m.serveNext(takes)
+	finds := func(id, commit, news, fault string) {
+		t.Helper()
+		m.raise(id)
+		m.until(id+" ends", func() bool { return m.ended(id) })
+		prompt := read(t, seen, id+".finding")
+		for who, found := range map[string]map[string]other{
+			"first":       othersIn(t, filepath.Join(seen, id+".first")),
+			"firstbeside": othersIn(t, filepath.Join(seen, id+".firstbeside")),
+			"finding":     {"moon": toldIn(prompt, "moon"), "factory": toldIn(prompt, "factory")},
+		} {
+			if got := found["moon"]; got.Commit != commit || !strings.HasPrefix(got.Fault, fault) || (got.Fault == "") != (fault == "") || !filepath.IsAbs(got.Folder) || exists(got.Folder) {
+				t.Errorf("%s of %s is told %+v of moon, and not %s %s, or its files are still there", who, id, got, commit, fault)
+			}
+			if got := found["factory"]; got.Commit != own || got.Fault != "" {
+				t.Errorf("%s of %s is told %+v of the factory, and not %s", who, id, got, own)
+			}
+			if len(found) != 2 || strings.Contains(prompt, "\n- repository child: ") {
+				t.Errorf("%s of %s is told of its own repository: %+v\n%s", who, id, found, prompt)
+			}
+			if got := read(t, seen, id+"."+who+".news"); got != news {
+				t.Errorf("%s of %s reads %q and not %q", who, id, got, news)
+			}
+		}
+	}
+	finds("sto_find1", started, "", "")
+	finds("sto_find2", lands(t, bare, "main", "news"), "x\n", "")
+	must(t, os.Rename(bare, bare+".away"))
+	finds("sto_find3", started, "", "it could not be fetched: git fetch in "+moon+": ")
+	if after := state(); after != before {
+		t.Errorf("the checkouts were\n%q\nand are\n%q", before, after)
+	}
+}
+
+type joint struct {
+	*trial
+	moon, bare, seen string
+}
+
+func startsTogether(t *testing.T, pack string) *joint {
+	t.Helper()
+	w := &joint{trial: newSmall(t), seen: t.TempDir()}
+	w.moon, w.bare = w.cloned("moon")
+	w.put(agentWork(agentsFile, coder+reader, "scripts/small", "#!/bin/sh\ncp \"$SATELLE_REPOSITORIES\" "+w.seen+"/$SATELLE_ITEM\n"))
+	script := filepath.Join(w.seen, "pack")
+	write(t, script, "#!/bin/sh\n"+strings.ReplaceAll(pack, "SEEN", w.seen)+"\nexec git-upload-pack \"$@\"\n")
+	must(t, os.Chmod(script, 0o755))
+	git(t, w.moon, "config", "remote.origin.uploadpack", script)
+	return w
+}
+
+func (w *joint) starts(turn string, all ...engine.Action) (told map[string]other, took time.Duration) {
+	w.t.Helper()
+	for i := range all {
+		a := &all[i]
+		a.Item = fmt.Sprintf("sto_%s%d", turn, i)
+		w.story(a.Item, "child")
+		a.Revision, a.Source, a.Session = w.revision(a.Item), git(w.t, w.Root, "rev-parse", "HEAD"), newUUID()
+		a.Step, a.Visit, a.Attempt = "first", 1, 1
+		must(w.t, w.Book.Revise(a.Item, a.Revision, satelle))
+	}
+	told = map[string]other{}
+	var mu sync.Mutex
+	var work sync.WaitGroup
+	began := time.Now()
+	for _, a := range all {
+		work.Go(func() {
+			do := map[engine.Kind]runner{engine.KindCommand: w.command, engine.KindAgent: w.perform, engine.KindCold: w.cold}[a.Kind]
+			r := w.runner(do).Run(w.t.Context(), a)
+			mu.Lock()
+			defer mu.Unlock()
+			took = max(took, time.Since(began))
+			if r.Verdict != engine.Passed {
+				w.t.Errorf("%s of %s: %+v", a.Kind, a.Item, r)
+				return
+			}
+			name := fmt.Sprintf("%s %s", a.Kind, a.Gate)
+			if a.Kind == engine.KindCommand {
+				told[name] = othersIn(w.t, filepath.Join(w.seen, a.Item))["moon"]
+			} else {
+				told[name] = toldIn(read(w.t, w.sessionDir(a.Session), "prompt.md"), "moon")
+			}
+		})
+	}
+	work.Wait()
+	return told, took
+}
+
+var (
+	stepScript = engine.Action{Kind: engine.KindCommand, Command: "small"}
+	gateScript = engine.Action{Kind: engine.KindCommand, Command: "small", Gate: "seen"}
+	stepAgent  = engine.Action{Kind: engine.KindAgent, Agent: "coder", Family: "one", Skill: "do", Writes: []string{"**"}}
+	coldReader = engine.Action{Kind: engine.KindCold, Agent: "reader", Family: "one", Skill: "do", Gate: "seen"}
+)
+
+func TestWorkThatStartsTogetherFetchesAnotherRepositoryOnce(t *testing.T) {
+	t.Parallel()
+	w := startsTogether(t, "echo x >> SEEN/asked")
+	for turn, all := range [][]engine.Action{{stepScript, gateScript, stepAgent, coldReader}, {stepScript}} {
+		want := lands(t, w.bare, "main", fmt.Sprintf("news%d", turn))
+		told, _ := w.starts(fmt.Sprintf("once%d", turn), all...)
+		if len(told) != len(all) {
+			t.Errorf("only these ran: %+v", told)
+		}
+		for who, got := range told {
+			if got.Commit != want || got.Fault != "" {
+				t.Errorf("%s is told %+v and not %s", who, got, want)
+			}
+		}
+		if n := strings.Count(read(t, w.seen, "asked"), "x"); n != turn+1 {
+			t.Errorf("the remote was asked %d times and not %d", n, turn+1)
+		}
+	}
+}
+
+func TestARemoteThatDoesNotAnswerHoldsWorkUpForAtMostHalfAMinute(t *testing.T) {
+	t.Parallel()
+	w := startsTogether(t, "while [ ! -e SEEN/open ]; do sleep 0.1; done")
+	open := func() { write(t, filepath.Join(w.seen, "open"), "") }
+	t.Cleanup(open)
+	held, before := git(t, w.moon, "rev-parse", "origin/main"), untouched(t, w.moon)
+	told, took := w.starts("silent", stepScript, gateScript, coldReader)
+	if took > 30*time.Second || len(told) != 3 {
+		t.Errorf("%d of 3 ran, within %s", len(told), took)
+	}
+	for who, got := range told {
+		if got.Commit != held || got.Folder == "" || got.Fault != "it could not be fetched: there was no answer within 15s" {
+			t.Errorf("%s is told %+v and not %s", who, got, held)
+		}
+	}
+	open()
+	w.gathering.end()
+	if after := untouched(t, w.moon); after != before {
+		t.Errorf("the checkout was\n%q\nand is\n%q", before, after)
+	}
+	if left := git(t, w.moon, "for-each-ref", "refs/satelle/read"); left != "" {
+		t.Errorf("these refs are left: %s", left)
 	}
 }
