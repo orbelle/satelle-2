@@ -77,7 +77,9 @@ func (p page) itemRow(e placed) row {
 		r.ID, r.Stands = cell{ID: it.ID}, stands(plain(p.stopped(it, p.label(it, ofStep, it.Step))), p.awaited(e))
 	}
 	if r.cues(p.cue(e)); it == nil || call != nil {
-		r.finding(p.foundIn(e))
+		if r.finding(p.foundIn(e)); it != nil {
+			r.under(engine.OnHold(p.applied, p.state, it.ID))
+		}
 		r.Updated = p.age(p.kept.stood(e))
 		return r
 	}

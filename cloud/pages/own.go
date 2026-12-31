@@ -157,14 +157,13 @@ func (h *Pages) own(template, right string, fill func(o *owned, r *http.Request,
 	}
 }
 
-func (h *Pages) ownList(o *owned, r *http.Request, k *kept, name string) (_ string, err error) {
+func (h *Pages) ownList(o *owned, _ *http.Request, k *kept, name string) (string, error) {
 	o.Requests, o.now = k.requests(name), time.Now()
-	o.Hosts, err = h.source.Hosts(r.Context(), k.id)
-	return "Your requests", err
+	return "Your requests", nil
 }
 
 func (o *owned) Own() table {
-	t := o.table("Your requests", "You have raised no request here. An AI client that you connect can raise one for you.")
+	t := o.table("Your requests", "You have raised no request here.")
 	for _, of := range o.Requests {
 		r := o.row(cell{ID: of.ID}, of.ID, cloud.StoryAt(of.ID), of.Title)
 		r.Key, r.Stands, r.Updated = "s-"+of.ID, []cell{plain(ofStep.chip(of.Step))}, o.age(of.Moved)

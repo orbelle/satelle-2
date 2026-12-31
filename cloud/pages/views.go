@@ -76,7 +76,7 @@ func (k *kept) turn(e placed) string {
 	}
 	left := k.left(e.it)
 	switch {
-	case e.it != nil && e.it.Paused != nil && e.it.Call != nil:
+	case e.it != nil && e.it.Paused != nil && e.it.Call != nil && !asksPerson(e.it):
 		return e.stands
 	case e.it != nil && len(k.calls(e.it)) == 0:
 		return engine.Mover(k.applied, k.state, e.it.ID)
@@ -291,9 +291,14 @@ func (k *kept) sort(views []engine.View) {
 		}
 	}
 	k.next = k.coming(k.due)
-	k.open, k.opened = 0, map[string]int{}
-	for _, it := range k.state.Items {
-		if !it.Ended && !it.IsTask() {
+	k.open, k.opened, k.awaits, k.awaited = 0, map[string]int{}, 0, map[string]int{}
+	for id, it := range k.state.Items {
+		switch {
+		case it.Ended, it.IsTask():
+		case engine.AwaitsStories(k.applied, k.state, id):
+			k.awaits++
+			k.awaited[k.home(it.Repository)]++
+		default:
 			k.open++
 			k.opened[k.home(it.Repository)]++
 		}
@@ -394,7 +399,7 @@ func (k *kept) shift() {
 	if len(k.answered)+len(k.again) == 0 {
 		return
 	}
-	var opened, answered []placed
+	var opened, answered, held []placed
 	for i := range k.views {
 		f := &k.views[i]
 		f.entries = slices.DeleteFunc(f.entries, func(e placed) bool {
@@ -408,7 +413,10 @@ func (k *kept) shift() {
 				return true
 			}
 			_, all := k.replying(e.it)
-			if all = all && f.kind == engine.InActions; all {
+			switch all = all && f.kind == engine.InActions; {
+			case all && e.it.Paused != nil:
+				held = append(held, e)
+			case all:
 				answered = append(answered, e)
 			}
 			return all
@@ -438,6 +446,7 @@ func (k *kept) shift() {
 		}
 		return len(order) + order[e.it.ID]
 	})
+	move(k.view(engine.InHold), held, engine.StandsOnHold, func(e placed) int { return order[e.it.ID] })
 	move(&k.views[len(k.views)-1], answered, engine.StandsNext, func(e placed) int { return -e.holds })
 }
 
@@ -889,6 +898,9 @@ func (p page) parts(e placed) (fields []field) {
 	}
 	if e.kind == engine.InNext && e.it.Task != "" {
 		waits = append(waits, p.reason(e))
+	}
+	if asked && e.it != nil && e.it.Paused != nil {
+		waits = append(waits, engine.OnHold(p.applied, p.state, e.it.ID))
 	}
 	add("Runs now", runs...)
 	if why := strings.Join(waits, "; "); !e.listed() || asked || why != p.asks(e) {

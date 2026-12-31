@@ -1038,7 +1038,10 @@ satelle unhold sto_1
   can wait for the orchestrator too: the row says `operator` or `orchestrator`. A parked step says with `for` in which list
   its stories are, see [SUBSTRATE.md](SUBSTRATE.md).
 - An open action for the operator or the orchestrator puts its story under Actions also while the story is on hold, and
-  the row says until when and why it is on hold. After an answer that moves nothing the story is under On hold again. An
+  the row says until when and why it is on hold. The pages show an action for the operator with its question and its
+  buttons, as without the hold, and it is answered there. After an answer that moves nothing the story stays on hold and is
+  under On hold again. When that answer is taken back, the action is under Actions again at once. The AI clients list such a
+  story under what needs a person or the orchestrator, and not under what is on hold. An
   action that is still in review, or over the limit of open actions, leaves it under On hold.
 
 Update every machine of the factory and its server before the first hold. An
@@ -1264,14 +1267,16 @@ A factory opens on Active. On a wide screen the menu stands on the left:
   inbox yet has a 0 too. See "The inbox"
 - Process, with the number of open requests about the process, in a factory that keeps them
   apart. See "Ask for a change of the process"
-- Stories, with how many are open. Tasks are not counted
+- Stories, with how many are still to be done: those that are open, without tasks. An item at a step
+  with the key `stories` that waits for an open story of its own is not counted, such as a request
+  whose stories are not all done. It is counted again once they have all ended, until it has ended itself
 - Epics, in a factory that names them, with how many have an open story
 - under the heading Operations: Performance, with the number of its repositories, Workflows and
   Tasks, each with how many its page lists, which is 0 for Tasks when there are none, Machines
   and Agents once one is known, and Members for those who may manage the factory
 - under the heading Repos: each repository that the applied substrate names, in its order, and
-  the one of the factory itself last. The number is that of its open stories, without tasks, and
-  one with none has a 0. A story without a repository belongs to the one of the factory. That
+  the one of the factory itself last. The number counts its open stories as the one at Stories does,
+  and one with none has a 0. A story without a repository belongs to the one of the factory. That
   one stands there once, under the name that the factory has in the header, also when
   `satelle.toml` gives it another name. The page knows which one it is from the next commit that
   is applied with this release. When another repository has the name of the header, the one of
@@ -1320,6 +1325,9 @@ which it is taken. The rest follows, with what has waited longest first, so the 
 stands before the others of that queue. The page of the item says for what it waits, such as
 `waits for a machine: step code`. An item in Next is also in one of the views of the page Stories.
 
+The page Stories lists the items that only wait for their stories too, and says how many there are, as in
+`Of the open stories, 2 only wait for their stories.` With one repository chosen, it says how many of that one.
+
 The page Stories has a filter for each step, queue and state. Every open story and
 task, and each queue that waits for a person or the orchestrator, is in exactly one of
 these views, by the first that holds:
@@ -1327,7 +1335,7 @@ these views, by the first that holds:
 1. Actions, when a message to the orchestrator about it has no answer, whatever else holds. Its row then names
    `orchestrator`, before whoever works on it or has to answer. A story that has ended is here too until then.
 2. Running: a machine works on it.
-3. Actions: it waits for a person or for the orchestrator. Its row says which, `operator` or `orchestrator`, and those for the operator come first. It says `operator` only where the workflow lets nobody but a person act, or where the orchestrator passed the item on. What waits for a move is for the orchestrator when a route onward names it in `by` or has no `by`, and so is what waits for a change of its text. A person can still do it. `satelle status` and the screen say the same. A schedule whose last task failed waits for the orchestrator. A story with an open action for the operator or the orchestrator is here also while it is on hold, and its row says that it is on hold.
+3. Actions: it waits for a person or for the orchestrator. Its row says which, `operator` or `orchestrator`, and those for the operator come first. It says `operator` only where the workflow lets nobody but a person act, or where the orchestrator passed the item on. What waits for a move is for the orchestrator when a route onward names it in `by` or has no `by`, and so is what waits for a change of its text. A person can still do it. `satelle status` and the screen say the same. A schedule whose last task failed waits for the orchestrator. A story with an open action for the operator or the orchestrator is here also while it is on hold. Its row says that it is on hold and why, and the action is answered as any other.
 4. On hold, without such an action.
 5. A view for each step before the place where stories wait to start.
 6. A view for each step at that place.
@@ -1433,7 +1441,8 @@ repository alone. All this works without scripts.
 
 Epics is there when the table `epics` of the substrate names the tag of the
 epics. Each epic is one row. Its column Progress has a bar of its stories (done, waits for a
-release, in work and not started), the share that is done and the numbers. A screen reader hears the number of each part, and
+release, in work and not started), which begins at the same edge and is of the same length for each epic, and under it the
+share that is done and the numbers. On a wide screen the bar takes more than half of the list. A screen reader hears the number of each part, and
 the view of the epic has them in words, at Progress. The menu counts the epics that have an open
 story, and those come first. A click opens an epic with its open
 stories, and the tag on the page of a story leads there. See "Epics" in
@@ -1468,7 +1477,7 @@ No other list has this column:
 | List | Name of the column | What it shows | A dash stands for |
 |---|---|---|---|
 | Machines, also on the page Status | Load | a bar with a light for each place, at most 15, and the number of the places in use, such as `3 / 4` | a machine that reports no places |
-| Epics | Progress | the bar of its stories, the share that is done and the numbers, such as `40%` and `4 done, 6 open` | |
+| Epics | Progress | a wide bar of its stories, and under it the share that is done and the numbers, such as `40%` and `4 done, 6 open` | |
 | Tasks | Last run | the result of the run that ended last, of all its schedules and machines, and how long it took, such as `passed` and `10m 0s` | a task without a run that ended, or that only a queue starts |
 
 A screen reader hears the names ID, Title and Updated, without ID in a list that has no column for it, and Load, Progress
@@ -1692,8 +1701,7 @@ A click on a link, or on a button that sends a form, is shown at once: a line at
 - For a link, a search or a filter it says `The server does not answer.` and has the link Try again, which asks for the
   same address.
 - For a form that is posted it says `The server does not answer. It is not known whether this was done.` The link
-  See the page as it is now opens the page in another tab. Look there before you send the form again. A new request is
-  in the inbox only once a machine took it.
+  See the page as it is now opens the page in another tab. Look there before you send the form again.
 
 One click sends a form once, and the page never sends it again by itself. While the first waits, a further click on a
 button that sends a form sends nothing. What you typed or chose stays in the form, with its files.
@@ -1888,8 +1896,9 @@ what an inbox is for and which part of SUBSTRATE.md describes it. It has no butt
 changes the substrate. The page works without scripts, on a screen of 360 pixels and in both
 themes. Whoever may see only their own requests has neither the entry nor the page.
 
-In a factory that takes requests the page has a form that [raises one](#ask-on-the-page), for whoever has the right `ask`.
-Whoever may see only their own requests has the same form on the page "Your requests".
+No page raises a request. In a factory that takes requests, a page Inbox that lists none says in one line how one is raised,
+to whoever has the right `ask`, with a link to [Ask for something in plain words](#ask-for-something-in-plain-words).
+The page "Your requests" of whoever may see only their own requests says it always.
 
 In a factory with an inbox the requests are grouped by status, the newest first. A row has under its
 title the status, who has the request, how long ago it was raised and its tags.
@@ -1909,16 +1918,24 @@ A page raises one only from a [draft of a talk](#talk-a-request-through-with-the
 or, on the page Process, from the
 [requests about the process](#ask-for-a-change-of-the-process) that are taken up.
 A story is changed on its own page. Who does not know the form of a
-story [asks in plain words](#ask-for-something-in-plain-words), with
-`satelle request` or [on the page](#ask-on-the-page).
+story [asks in plain words](#ask-for-something-in-plain-words).
 
 ## Ask for something in plain words
 
 A request is a text and needs nothing more: no repository, no category and no
-criteria. On the page, pictures and files can be added to it. It becomes a story in the
+criteria. It becomes a story in the
 workflow that the factory names for requests,
 by `requests.workflow` in its [workflow files](SUBSTRATE.md#which-workflow-which-order-which-load).
 A factory that names none says so and raises nothing.
+
+A request is raised in one of these ways. No page of a factory has a form for it.
+
+- With [an AI client](#connect-an-ai-client), as described below.
+- In a channel of Slack that the factory listens to, see [Ask a factory in Slack](#ask-a-factory-in-slack).
+- By mail to the factory, see [Ask by mail](#ask-by-mail).
+- With an issue on GitHub that gets the label of the factory, see [An issue becomes a request](#an-issue-becomes-a-request).
+- By a monitoring service that posts an alert, see [Connect a monitoring service](#connect-a-monitoring-service).
+- With `satelle request` at a terminal:
 
 ```sh
 satelle request "The lamp in the hall flickers. Can somebody look at it?"
@@ -1942,8 +1959,8 @@ Anything else that it says is on standard error.
   with the same source and the same link is there, also one that ended, its ID is
   printed and nothing is raised. Without a link each call is a request of its own.
 - It works where `satelle story new` does: on [any joined machine](#give-a-command-on-any-machine) where a person is signed in.
-- A request that reaches the factory through the server can come with
-  [attachments](#what-comes-with-an-answer-a-message-or-a-request).
+- A request takes words only. The pictures and files of a request that has some are
+  [still shown](#what-comes-with-an-answer-a-message-or-a-request).
 
 An AI client that may [change the factory](#connect-an-ai-client) does the same from
 anywhere, with the act `request`. Say it to the client in these or other words:
@@ -1952,22 +1969,6 @@ anywhere, with the act `request`. Say it to the client in these or other words:
 
 The client passes your words on unchanged. The part `act` then tells it the ID of the
 story and the address of its page.
-
-### Ask on the page
-
-Whoever has the right `ask` finds "Raise a request" on the page Inbox, or on "Your requests" if they may see only their
-own. A factory that names no workflow for requests has no such form.
-
-1. Write what you want in the field, in your own words. The text is kept as you wrote it, and its first line that is not
-   blank becomes the title, as with `satelle request`.
-2. Add pictures and files if they help: paste a picture into the field, drop files on the form, or choose them under
-   "Pictures and files". The form lists them, and "Take out" removes one. The ways and the limits are
-   [those of an answer](#what-comes-with-an-answer-a-message-or-a-request).
-3. Press Send. Nothing is sent before that.
-
-The page then says whether the request waits for a machine, was refused and why, or was carried out, and links to the
-request. The page of the request shows the pictures and files after its text. A form that is sent twice raises
-one request. The form also works without scripts, but then files can only be chosen.
 
 ### Talk a request through with the agent
 
@@ -2383,7 +2384,7 @@ Or answer it on the page of the factory, in the view Actions, where a click open
   followed. Read a command before you run it.
 - The answer goes to the machine that is prime. You are back at Active at once, and from that page on the action is
   in no list and no number, for everybody. Until the machine took the answer, the item is under Waiting on the page
-  Stories, and on Active under Next when it is past the backlog. When the answer is refused, the next refresh brings the action back, and the line at the top says why.
+  Stories, and on Active under Next when it is past the backlog. A story on hold is under On hold instead. When the answer is refused, the next refresh brings the action back, and the line at the top says why.
   When somebody else was first, the page says who and what they answered, and nothing is changed.
 - While no machine is prime, the action stays in the list and is counted. It says who answered it and with what, in
   place of the buttons, and leaves the list as soon as a machine is prime again. It waits for nobody then: its row says
@@ -2690,27 +2691,28 @@ An earlier program refuses the setting and the key. The same holds for the quest
 
 ## What comes with an answer, a message or a request
 
-An answer to an action, a message to the orchestrator and a request can come with attachments, such as a picture of a
-screen. The server holds the content. The ledger holds the name, the type, the size and the SHA-256 of each, and never
+An answer to an action and a message to the orchestrator can come with attachments, such as a picture of a
+screen. A new request takes words only, and what came with an earlier one is still shown, downloaded and taken away as
+described here. The server holds the content. The ledger holds the name, the type, the size and the SHA-256 of each, and never
 the content. A terminal adds none: `satelle reply`, `satelle message tell` and `satelle request` take words only.
 
-On the pages of the factory, these forms take pictures and files: the one that answers an action, the one for a message to
-the orchestrator on the page of a story, and the one that [raises a request](#ask-on-the-page).
+On the pages of the factory, these forms take pictures and files: the one that answers an action, and the one for a message
+to the orchestrator on the page of a story.
 
 - Paste a picture from the clipboard into the field for the words. Words are pasted as before, also when the clipboard
   holds a picture of them too.
-- Or choose files under "Pictures and files", or drop them on the open action or on the form of the message or request.
+- Or choose files under "Pictures and files", or drop them on the open action or on the form of the message.
   Each time adds to those that are there.
 - The form lists each with its name and size, and a picture as a small picture. "Take out" removes one. Nothing is sent
   before the form is, and the words and the files are taken together or not at all.
-- One answer, message or request takes at most 10 files of 10 MiB each.
+- One answer or message takes at most 10 files of 10 MiB each.
 - The story shows them beside the words of the answer or message, and so does the opened answer. The page of a request
   shows its own beside its text. A picture opens larger, and any other file is downloaded.
 - Only who may see the story gets them. Whoever may see only their own requests gets the files that came with those
   requests, and no others.
 - The form offers no files when the server [has no store for them](HOSTING.md#files-with-an-answer), or while the prime of
   the factory uses a hub that has none, or is of a release that does not know them. Update every machine first: an older one that becomes prime
-  is not given such an answer, message or request, which then waits for one that knows them. Words alone can still be sent.
+  is not given such an answer or message, which then waits for one that knows them. Words alone can still be sent.
 - Without scripts files can be chosen, but not pasted, dropped or taken out one by one.
 
 A picture can show an address, a name or a key. Whoever sent an attachment can take it away again on the page of the
@@ -4425,7 +4427,7 @@ holds one test for each of these paths and no other:
 9. A person pastes a picture into an answer, and the work that goes on has it.
 10. A step asks for a decision, a person takes it on the web, and the story goes on with it.
 11. A factory does its recurring work on each machine, and a person sees it, starts it and puts it on hold.
-12. A person who is invited to a factory joins it, raises a request on the page and one with an AI client, follows only their own, and is taken out.
+12. A person who is invited to a factory joins it, raises a request and a story with an AI client, follows only their own, and is taken out.
 13. A monitoring service that is added to a factory puts its alert into the inbox, a repeat is counted there, also after the factory gave up its roles, it asks a question and reads the answer, and it is taken out.
 14. A member talks a request through with the agent, changes the draft, and somebody else raises the story, which gets done.
 15. A developer hands in a commit of a fork, and sees on its request what became of it.

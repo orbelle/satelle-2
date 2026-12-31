@@ -277,7 +277,7 @@ func TestTheMenuHasTheInboxRightAfterActionsWithTheNumberOfNewRequests(t *testin
 	}
 	at(home, "Active", "Active 0 / 0 / 1")
 	at(asked, "Inbox", "Inbox 2 new")
-	w.equal("with no action", textsOf(viewsOf(w.page(home))[:4]), "Active 0 / 0 / 1", "Actions 0", "Inbox 2 new", "Stories 6")
+	w.equal("with no action", textsOf(viewsOf(w.page(home))[:4]), "Active 0 / 0 / 1", "Actions 0", "Inbox 2 new", "Stories 5")
 	w.sows("ask_3", nil, seed("sto_verse", "The verse", ""))
 	at(asked, "Inbox", "Inbox 1 new")
 	w.create("sto_judged", engine.Created{Title: "Judged"})
@@ -298,6 +298,46 @@ func TestTheMenuHasTheInboxRightAfterActionsWithTheNumberOfNewRequests(t *testin
 	})
 	w.equal("with no inbox named", textsOf(viewsOf(w.page(home))[:3]), "Active 1 / 0 / 2", "Actions 1", "Inbox 0")
 	at(asked, "Inbox", "Inbox 0")
+}
+
+func TestTheMenuCountsNoItemThatOnlyWaitsForItsStories(t *testing.T) {
+	t.Parallel()
+	w := wished(t)
+	counts := func(when, stories, own, line string, listing ...string) {
+		t.Helper()
+		var numbers []string
+		for _, l := range viewsOf(w.page(home)) {
+			if strings.HasPrefix(l.href, listed) {
+				numbers = append(numbers, l.text)
+			}
+		}
+		w.equal(when+" the menu", numbers, "Stories "+stories, "abbey 1", "mill 1", "Scriptorium "+own)
+		body := w.page(listed)
+		if got := words(between(body[strings.Index(body, `id="finds"`):], `</div></form>`, `<div class="list">`)); got != line {
+			t.Errorf("%s the page Stories says %q, and not %q", when, got, line)
+		}
+		for _, id := range listing {
+			if !slices.Contains(entriesOf(body), id) {
+				t.Errorf("%s the page Stories does not list %s", when, id)
+			}
+		}
+	}
+	const one = "Of the open stories, 1 only waits for its stories. The menu does not count it."
+	counts("while its stories are open", "5", "3", one, "ask_1", "ask_3", "ask_4", "sto_open", "sto_song", "sto_map")
+	w.shows(listed+"?repository=Scriptorium", one)
+	w.hides(listed+"?repository=abbey", "only wait")
+	w.sows("ask_3", []string{"sto_open"})
+	counts("with two that wait", "4", "2", "Of the open stories, 2 only wait for their stories. The menu does not count them.", "ask_1", "ask_3")
+	w.must(w.book.Move("ask_3", "spurned", "", "no", patron))
+	for _, id := range []string{"sto_open", "sto_song", "sto_map"} {
+		w.must(w.book.Move(id, "printed", "", "sung", patron))
+	}
+	for repository, id := range map[string]string{"abbey": "sto_psalm", "mill": "sto_wheel"} {
+		w.create(id, engine.Created{Title: "Another", Repository: repository})
+	}
+	counts("once its stories ended", "4", "2", "", "ask_1", "ask_4")
+	w.must(w.book.Move("ask_1", "spurned", "", "no", patron))
+	counts("once it ended itself", "3", "1", "", "ask_4")
 }
 
 func TestAFactoryWithoutAnInboxSaysWhatOneIsForAndWhereItIsDescribed(t *testing.T) {
