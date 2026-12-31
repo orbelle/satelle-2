@@ -116,6 +116,30 @@ func TestTheStoryGoesOnFromTheCommitOfAMachineWhosePushWasRefused(t *testing.T) 
 	a.once("sto_busy")
 }
 
+func TestWorkWithoutAPlaceWaitsForItsPushLongerThanForItsResult(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	s.around = 10 * time.Second
+	light := strings.Replace(twoSteps, "command = \"hold\"\n", "command = \"hold\"\nno_place = true\n", 1)
+	fl := s.fleet(2, "", map[string]string{"small.toml": light, "rules.toml": seen}, map[string]string{"hold": perHost, "look": judges})
+	fl.ready()
+	a, b := fl.hosts[0], fl.hosts[1]
+	fl.works(a, "sto_busy")
+	fl.works(b, "sto_1")
+	mended := b.isRefused()
+	b.opens("sto_1")
+	made := a.names("sto_1", isFor("the token was replaced")).Commit
+	time.Sleep(s.around + 2*time.Second)
+	if over := a.finished("sto_1", "first"); len(over) != 0 {
+		t.Fatalf("the step ended while its work waited: %s", over[0].Reason)
+	}
+	mended()
+	a.goesOnFrom("sto_1", made)
+	fl.begins("sto_1", 1)
+	a.opens("sto_busy")
+	a.once("sto_busy")
+}
+
 func TestWorkThatEndsWithoutTheAppliedCommitCountsOnceItIsFetched(t *testing.T) {
 	t.Parallel()
 	t.Run("a command", func(t *testing.T) {
