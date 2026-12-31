@@ -43,6 +43,7 @@ func TestAMachineTakesFewerAfterWorkRanOutOfItsLimitBesideOtherWork(t *testing.T
 		id, flow, gates, of string
 		most                int
 		parallel, alone     bool
+		third               bool
 		fewer               bool
 	}{
 		"a gate": {id: "sto_gate", flow: first + "command = \"small\"\ngates = [\"check\"]\n" + ends, gates: "[gates.check]\ncommand = \"hangs\"\n" + limit,
@@ -52,6 +53,7 @@ func TestAMachineTakesFewerAfterWorkRanOutOfItsLimitBesideOtherWork(t *testing.T
 		"a gate before the push": {id: "sto_push", flow: guarded, gates: "[gates.clean]\ncommand = \"hangs\"\n" + limit,
 			of: "gate clean at step first", most: -1, fewer: true},
 		"a step of a factory that keeps places": {id: "sto_kept", flow: step, of: "step first", most: -1, parallel: true, fewer: true},
+		"a step beside two others":              {id: "sto_third", flow: step, of: "step first", most: -1, third: true, fewer: true},
 		"a step alone":                          {id: "sto_alone", flow: step, most: -1, alone: true},
 		"a step on a machine with a number":     {id: "sto_number", flow: step, most: 2},
 	} {
@@ -67,7 +69,11 @@ func TestAMachineTakesFewerAfterWorkRanOutOfItsLimitBesideOtherWork(t *testing.T
 				m.edit(configFile, "[machine]\n", "[machine]\n[parallel]\nlimit = 4\n")
 			}
 			m.put(nil)
-			m.leftDynamic(2, nil, time.Now())
+			taken := 2
+			if c.third {
+				taken = 3
+			}
+			m.leftDynamic(taken, nil, time.Now())
 			beside := "beside_" + c.id
 			runs := func(step string) func() bool {
 				return func() bool { return exists(filepath.Join(stage, beside+"-"+step)) }
@@ -78,6 +84,11 @@ func TestAMachineTakesFewerAfterWorkRanOutOfItsLimitBesideOtherWork(t *testing.T
 			if !c.alone {
 				m.raiseIn(beside, "beside")
 				m.until("work runs beside it", runs("one"))
+			}
+			if c.third {
+				third := "third_" + c.id
+				m.raiseIn(third, "beside")
+				m.until("a third item runs", func() bool { return exists(filepath.Join(stage, third+"-one")) })
 			}
 			m.raise(c.id)
 			if !c.fewer {
@@ -90,7 +101,7 @@ func TestAMachineTakesFewerAfterWorkRanOutOfItsLimitBesideOtherWork(t *testing.T
 			var l cloud.Load
 			m.until("the machine takes fewer", func() bool { l = m.kept(); return l.Fewer != nil })
 			ran := cloud.Overran{Item: c.id, Of: c.of, Limit: "10s"}
-			if l.Number != 1 || l.Fewer.Most != 1 || l.By != byOverrun || len(l.Fewer.For) != 1 || l.Fewer.For[0] != ran || !strings.Contains(l.Why, ran.String()) {
+			if l.Number != taken-1 || l.Fewer.Most != taken-1 || l.By != byOverrun || len(l.Fewer.For) != 1 || l.Fewer.For[0] != ran || !strings.Contains(l.Why, ran.String()) {
 				t.Errorf("of the limit that ran out it says %+v with %+v", l, l.Fewer)
 			}
 			if left := time.Until(l.Fewer.Until); left > 10*time.Second {
