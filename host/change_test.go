@@ -2,6 +2,7 @@ package host
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -213,11 +214,7 @@ func (m *member) replace() { must(m.t, os.Rename(m.next, strings.TrimSuffix(m.ne
 
 func (m *member) serveNext(next string) {
 	m.t.Helper()
-	m.stop()
-	must(m.t, m.Close())
-	var err error
-	m.Factory, err = Open(m.Root)
-	must(m.t, err)
+	m.reopens()
 	program := filepath.Join(m.t.TempDir(), "satelle")
 	write(m.t, program, "the program that runs")
 	m.next = program + ".next"
@@ -230,7 +227,7 @@ func (m *member) serveNext(next string) {
 	go func() {
 		defer close(ended)
 		over <- whenFree(func() error {
-			return m.serveAs(ctx, program, "satelle 2.9.1", func(s string) {
+			return m.serveAs(ctx, program, cmp.Or(m.form, "satelle 2.9.1"), func(s string) {
 				m.said.Write([]byte(s + "\n"))
 				if m.hears != nil {
 					m.hears(s)

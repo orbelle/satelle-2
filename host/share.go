@@ -378,14 +378,19 @@ func (f *Factory) take(ctx context.Context, leases []cloud.Lease) error {
 		if t := s.tasks[l.ID]; t != nil {
 			t.kept = l.Result != ""
 		}
-		if l.Host != host || l.Result != "" || l.Milliseconds <= 0 || s.tasks[l.ID] != nil {
+		if l.Host != host || l.Result != "" || s.tasks[l.ID] != nil {
 			continue
 		}
 		i := slices.IndexFunc(begun, func(a engine.Action) bool {
 			return carriedBy(a, l) && (l.Turn == checked || a.Worker == me)
 		})
 		if i < 0 {
-			s.hurry.Store(true)
+			if l.Milliseconds > 0 {
+				s.hurry.Store(true)
+			}
+			continue
+		}
+		if l.Milliseconds <= 0 && !slices.ContainsFunc(s.hands, func(h *hand) bool { return h.taken && h.lease.ID == 0 && sameWork(h.action, begun[i]) }) {
 			continue
 		}
 		if slices.ContainsFunc(own, func(a engine.Action) bool { return sameWork(a, begun[i]) }) {
@@ -784,7 +789,9 @@ type offer struct {
 	Stops bool      `json:"stops,omitempty"`
 	Kept  []Unheard `json:"kept,omitempty"`
 
-	Runs *cloud.Program `json:"runs,omitempty"`
+	Runs   *cloud.Program `json:"runs,omitempty"`
+	Making bool           `json:"making,omitempty"`
+	Turn   *cloud.Turn    `json:"turn,omitempty"`
 
 	Aside   *ofAside     `json:"aside,omitempty"`
 	Cut     []cut        `json:"cut,omitempty"`
@@ -1128,6 +1135,9 @@ func (f *Factory) unfit(ctx context.Context, h cloud.Host, a engine.Action, targ
 	if !h.This && !h.Serves {
 		if o.Full != "" {
 			return o.Full, perhaps
+		}
+		if h.Making() {
+			return "it makes its state", never
 		}
 		return "its serve does not run", never
 	}

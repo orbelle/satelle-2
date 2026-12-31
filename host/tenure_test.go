@@ -209,3 +209,30 @@ func TestWhatThePrimeSaidLastStandsWhenItKeepsTheLead(t *testing.T) {
 		t.Error("a renewal of the lead took back what the prime had said")
 	}
 }
+
+func TestThePrimeKeepsTheLeadWhileItWritesItsState(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	a, b := s.pair()
+	a.serveNext(takes)
+	a.says("this machine is prime under number")
+	b.serve()
+	b.says("(machine 1) is prime under number")
+	a.sentAll()
+	lead := s.lead()
+	letGo := a.comesBack("satelle 2.9.2")
+	b.until("the other machine knows that the prime makes its state", func() bool {
+		prime, _ := cloud.PrimeOf(b.role.known())
+		return prime.ID == 1 && prime.Making()
+	})
+	time.Sleep(pastTheLease)
+	s.stillLeads(lead, a)
+	a.raise("sto_1")
+	a.until("it leads the work", func() bool { return a.ended("sto_1") })
+	if !a.makesState() {
+		t.Fatal("its state is in place already, so this shows nothing")
+	}
+	letGo()
+	a.keepsItsState()
+	s.stillLeads(lead, a)
+}

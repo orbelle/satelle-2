@@ -365,6 +365,24 @@ func (h Host) Stopped() bool {
 	return said.Stops
 }
 
+func (h Host) Making() bool {
+	var said struct{ Making bool }
+	json.Unmarshal(h.Offer, &said)
+	return said.Making
+}
+
+type Turn struct {
+	Host    int64     `json:"host"`
+	Release string    `json:"release"`
+	Since   time.Time `json:"since"`
+}
+
+func (h Host) Turn() (t Turn) {
+	var said struct{ Turn Turn }
+	json.Unmarshal(h.Offer, &said)
+	return said.Turn
+}
+
 func (h Host) Given() string {
 	var said struct{ Short string }
 	json.Unmarshal(h.Offer, &said)
@@ -728,6 +746,7 @@ type Program struct {
 	Build   string `json:"build"`
 	Unread  string `json:"unread,omitempty"`
 	Stays   string `json:"stays,omitempty"`
+	Waits   bool   `json:"waits,omitempty"`
 }
 
 const unsaid = "does not say which satelle it runs"
@@ -790,6 +809,7 @@ type Compared struct {
 	Differs bool
 	Unread  string
 	Stays   string
+	Waits   bool
 }
 
 func (h Host) Compared(hosts []Host) Compared {
@@ -807,6 +827,7 @@ func (h Host) Compared(hosts []Host) Compared {
 	}
 	of := prime.Runs()
 	c.Differs = of != nil && !p.Same(*of)
+	c.Waits = c.Differs && p.Waits
 	if p.Stays != "" && (of == nil || c.Differs) {
 		c.Stays = "it does not follow the orchestrator: " + p.Stays
 	}

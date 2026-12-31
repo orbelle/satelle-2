@@ -621,3 +621,41 @@ func TestWorkThatTheNextProgramTakesOverGoesOnWhenItYieldsAtOnce(t *testing.T) {
 	b.once("sto_1")
 	fl.begins("sto_1", 1)
 }
+
+func TestWorkGoesOnWhileItsMachineMakesItsState(t *testing.T) {
+	t.Parallel()
+	for name, prime := range map[string]bool{"on a machine that stands by": false, "on the prime, after the lead has moved": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := newSite(t, cloudtest.Migrated(t))
+			fl, a, b := s.handing("", map[string]string{"small.toml": twoSteps, "rules.toml": seen}, map[string]string{"hold": perHost, "look": "test -e made-$SATELLE_ITEM\n"})
+			on, leads, id := b, a, "sto_2"
+			fl.works(a, "sto_1")
+			if prime {
+				on, leads, id = a, b, "sto_1"
+			} else {
+				fl.works(b, "sto_2")
+			}
+			a.sentAll()
+			if r := on.handsOver(); len(r.Work) != 1 {
+				t.Fatalf("%+v was handed over", r.Work)
+			}
+			letGo := on.holdsState("satelle 2.9.2")
+			if prime {
+				s.passes(cloud.LeaseLife, a)
+				b.says("this machine is prime under number")
+			}
+			on.serveNext(takes)
+			time.Sleep(pastTheLease)
+			on.opens(id)
+			leads.until("the result of the step counts", func() bool { return len(leads.finished(id, "first")) == 1 })
+			if !on.makesState() {
+				t.Error("its state is in place already, so this shows nothing")
+			}
+			letGo()
+			leads.once(id)
+			fl.begins(id, 1)
+			a.opens("sto_1")
+		})
+	}
+}

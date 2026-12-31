@@ -469,6 +469,8 @@ func (c call) does(root, name string, do command) (err error) {
 	switch {
 	case slices.Contains(onlyRead, name):
 		f, err = host.Read(root, c.opener)
+	case name == "serve":
+		f, err = host.ToServe(root, c.opener)
 	case slices.Contains(wholeLedger, name):
 		f, err = host.Open(root)
 	default:
@@ -529,7 +531,7 @@ func opener(name string, args []string) *host.Opener {
 	if name == "query" && slices.Contains(args, "--follow") {
 		name = ""
 	}
-	return &host.Opener{Command: name, Form: form()}
+	return &host.Opener{Command: name, Form: form(), Runs: version()}
 }
 
 func here() (string, error) {

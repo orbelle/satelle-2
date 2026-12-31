@@ -168,3 +168,41 @@ func TestAServerThatDoesNotKnowTheMoveIsNamedAndNothingChanges(t *testing.T) {
 	holds(t, a.moves(fmt.Sprintf("machine %d", other.ID), time.Minute), "the server does not know how to move the role to a machine; it needs a newer release")
 	a.keepsTheRole()
 }
+
+func TestTheLeadGoesToAMachineOnceItsStateIsInPlace(t *testing.T) {
+	t.Parallel()
+	a, b := newSite(t, cloudtest.Migrated(t)).leading()
+	earlier := a.role.known()
+	b.stop()
+	letGo := b.holdsState("satelle 2.9.2")
+	b.reopens()
+	b.serve()
+	making := func() bool { _, other, _ := a.listed(); return other.Making() }
+	a.until("the other machine makes its state", making)
+	asks := func() {
+		t.Helper()
+		holds(t, a.moves("machine 2", 2*time.Second), "that machine makes its state and leads as soon as it is in place")
+		a.keepsTheRole()
+	}
+	asks()
+	a.role.know(earlier)
+	must(t, a.movesLater(t.Context(), func(s string) { t.Errorf("with an earlier list of the machines serve says %s", s) }))
+	if !exists(a.runtime(leadNext)) {
+		t.Error("what was asked is forgotten")
+	}
+	a.stop()
+	a.reopens()
+	a.serve()
+	a.says("the lead is not moved to")
+	a.says("the lead has moved since that was asked")
+	a.keepsTheRole()
+	a.until("the first machine leads again", a.mayAct)
+	asks()
+	letGo()
+	b.says("this machine is prime under number")
+	b.until("the log says who moved it", func() bool { return len(b.ledTo()) != 0 })
+	if led := b.ledTo(); len(led) != 1 || led[0].Actor != ann.Name || exists(a.runtime(leadNext)) {
+		t.Errorf("the entries of the move are %+v", led)
+	}
+	b.keepsItsState()
+}

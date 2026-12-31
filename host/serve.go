@@ -115,6 +115,7 @@ func (f *Factory) serveAs(ctx context.Context, program, version string, tell fun
 		return err
 	}
 	defer held.Close()
+	defer f.start.letGo(false)
 	before, mine, unread := f.handedOver()
 	f.recall(time.Now())
 	f.able.recalls(f.lacking())
@@ -218,6 +219,16 @@ func (f *Factory) keepingPlaces(tell func(string)) func(context.Context) {
 
 func (f *Factory) rounds(program string, tell func(string), beside func(func())) []round {
 	return []round{
+		{again, func(ctx context.Context) {
+			if err := f.keepsStart(ctx); err != nil && ctx.Err() == nil {
+				tell("the state is not kept, so each command makes it, and that is tried again: " + err.Error())
+			}
+		}},
+		{looking, func(ctx context.Context) {
+			if err := f.movesLater(ctx, tell); err != nil && ctx.Err() == nil {
+				tell("the lead is not moved yet: " + err.Error())
+			}
+		}},
 		{tidied, func(ctx context.Context) {
 			f.dropClosed()
 			if f.lacks(ctx) == nil {

@@ -552,6 +552,42 @@ func TestStatusMarksTheHostThatDiffersFromThePrime(t *testing.T) {
 	}
 }
 
+func TestStatusSaysThatAMachineMakesItsStateOrWaitsForItsTurn(t *testing.T) {
+	t.Parallel()
+	const makes, noLead, off, waits = "it makes its state", " and does not lead yet", "its serve does not run", "it waits for its turn to take the release of the orchestrator"
+	runs := func(version, more string) json.RawMessage {
+		return json.RawMessage(fmt.Sprintf(`{"runs":{"version":%q,"commit":"4567cdef","build":"release"%s`, version, more))
+	}
+	s := busy()
+	s.Joined.Hosts = []cloud.Host{
+		{ID: 1, Machine: "nut", Prime: true, Serves: true, Offer: runs("2.9.2", `},"making":true}`)},
+		{ID: 2, Machine: "mac", Offer: runs("2.9.2", `},"making":true}`)},
+		{ID: 3, Machine: "pi", This: true, Serves: true, Offer: runs("2.9.1", `,"waits":true}}`)},
+	}
+	lines := map[string]string{}
+	for line := range strings.Lines(printed(s)) {
+		if words := strings.Fields(line); len(words) != 0 {
+			lines[words[0]] = line
+		}
+	}
+	for name, want := range map[string][4]bool{"nut": {true, false, false, false}, "mac": {true, true, false, false}, "pi": {false, false, false, true}} {
+		var got [4]bool
+		for i, text := range []string{makes, noLead, off, waits} {
+			got[i] = strings.Contains(lines[name], text)
+		}
+		if got != want {
+			t.Errorf("of %s status says %q", name, lines[name])
+		}
+	}
+	if said := printed(s); !strings.Contains(said, "this machine: "+waits) {
+		t.Errorf("the head of status does not say that this machine waits:\n%s", said)
+	}
+	s.Joined.Hosts[1].This, s.Joined.Hosts[2].This = true, false
+	if said := printed(s); !strings.Contains(said, "this machine: "+makes+noLead) {
+		t.Errorf("the head of status does not say that this machine makes its state:\n%s", said)
+	}
+}
+
 func TestStatusSaysThatThisProgramCannotReadTheAppliedCommit(t *testing.T) {
 	t.Parallel()
 	s := busy()
