@@ -75,6 +75,9 @@ func TestASectionSaysThatItChangedByAnEventAndByAMachineThatGoes(t *testing.T) {
 	must(t, s.server.Send(t.Context(), ann, "trial", cloud.Act{ID: "act_a", What: cloud.ActMove, About: named(2), To: "binned"}))
 	is("an act that is sent", 0, []string{"active", "stories", two}, []string{"members", "machines", one})
 
+	token = s.token(t, account, token)
+	is("a machine that signs in again", 0, []string{"machines"}, []string{"stories", "epics", one, two})
+
 	must(t, s.server.Revoke(t.Context(), token))
 	is("a machine that signs out", 0, []string{"machines", "active", "menu"}, []string{"stories", "members", "epics", one, two})
 
