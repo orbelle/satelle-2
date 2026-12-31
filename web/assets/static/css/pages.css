@@ -107,6 +107,11 @@ pre.text { margin: var(--space-3) 0 0; font-size: var(--text-meta); }
 .write .ticks label { flex-direction: row; align-items: baseline; gap: var(--space-2); }
 .write .ticks label > span { min-width: 0; overflow-wrap: anywhere; color: var(--ink); }
 .write .ticks input { flex: none; width: auto; height: auto; }
+.write .lined { grid-template-columns: minmax(0, 1fr); gap: 0; }
+.write .lined label { padding: 9px 0; }
+.write .lined label + label { border-top: 1px solid var(--line); }
+.write .lined label > span { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-3); }
+.write .lined small { color: var(--muted); }
 .write p { margin: 0; }
 .write #preview { min-width: 0; padding-top: var(--space-3); border-top: 1px solid var(--line); scroll-margin-top: 6rem; }
 summary { cursor: pointer; }

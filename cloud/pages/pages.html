@@ -308,7 +308,7 @@
 <section class="panel"><h2>Repositories</h2>
 {{if .Stands}}{{if not .Confirmed}}<p>None belongs to the factory yet. Those that it names are ticked. Check them, and save.</p>
 {{end}}{{$rows := $page.Repositories}}{{if $rows}}<form class="write" method="post" action="{{.At}}"><input type="hidden" name="form" value="{{$page.Account.Form}}">
-<fieldset class="ticks"><legend>Those that are ticked when you save belong to the factory</legend>{{range $rows}}<label><input type="checkbox" name="repository" value="{{.ID}}"{{if .Ticked}} checked{{end}}{{if .Elsewhere}} disabled{{end}}> <span>{{.Name}}{{if .Named}} <small>named by this factory</small>{{end}}{{if .Elsewhere}} <small>belongs to another factory</small>{{end}}</span></label>
+<fieldset class="ticks lined"><legend>Those that are ticked when you save belong to the factory</legend>{{range $rows}}<label><input type="checkbox" name="repository" value="{{.ID}}"{{if .Ticked}} checked{{end}}{{if .Elsewhere}} disabled{{end}}> <span><span>{{.Name}}</span>{{if .Named}} <small>named by this factory</small>{{end}}{{if .Elsewhere}} <small>belongs to another factory</small>{{end}}</span></label>
 {{end}}</fieldset>
 <p><button type="submit" name="do" value="save">Save</button></p></form>
 {{else}}<p>The installation reaches no repository. Give it some at GitHub, and open the page again.</p>
