@@ -64,7 +64,7 @@ func runningOf(all []engine.RunningChange) engine.Running {
 }
 
 func (c Config) fills(r engine.Running) engine.Running {
-	r.Written, r.Types = c.stories, c.types
+	r.Written, r.Types, r.Heavy = c.stories, c.types, c.heavy
 	return r
 }
 
@@ -338,6 +338,29 @@ func ownStories(r engine.Running, says map[string]said) (all []Setting) {
 	return all
 }
 
+func heavySetting(r engine.Running, machine string) Setting {
+	most, from, of := r.HeavyGates(machine)
+	switch from {
+	case engine.FromARunning:
+		v, _ := r.Of(engine.RunningHeavy, machine)
+		return settingOf(v)
+	case machinesFile:
+		return Setting{Key: engine.RunningHeavy, Machine: of, Value: strconv.Itoa(most), From: from, Reason: "written in " + from}
+	}
+	return Setting{Key: engine.RunningHeavy, Usual: true}
+}
+
+func ownHeavy(r engine.Running) (all []Setting) {
+	names := slices.Concat(r.Machines(), slices.Collect(maps.Keys(r.Heavy)))
+	slices.Sort(names)
+	for _, name := range slices.Compact(names) {
+		if s := heavySetting(r, name); name != "" && s.Machine == name {
+			all = append(all, s)
+		}
+	}
+	return all
+}
+
 func ownTypes(r engine.Running, says map[string]said) (all []Setting) {
 	names := slices.Concat(r.Machines(), slices.Collect(maps.Keys(r.Types)), slices.Collect(maps.Keys(says)))
 	slices.Sort(names)
@@ -383,6 +406,8 @@ func (f *Factory) Settings(ctx context.Context, machine string) (all []Setting, 
 			all = append(all, storiesOf(r, machine, says[machine].stories))
 		} else if key == engine.RunningType {
 			all = append(all, typeOf(r, machine, says[machine].kind))
+		} else if key == engine.RunningHeavy {
+			all = append(all, heavySetting(r, machine))
 		} else if v, set := r.Of(key, machine); set {
 			all = append(all, settingOf(v))
 		} else {
@@ -395,6 +420,8 @@ func (f *Factory) Settings(ctx context.Context, machine string) (all []Setting, 
 			all = append(all, ownStories(r, says)...)
 		} else if key == engine.RunningType {
 			all = append(all, ownTypes(r, says)...)
+		} else if key == engine.RunningHeavy {
+			all = append(all, ownHeavy(r)...)
 		}
 	}
 	return all, nil
