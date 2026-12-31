@@ -1412,9 +1412,10 @@ func (c call) hosts(joined host.Joined, runs []host.Line, unheard []host.Unheard
 		}
 		nothing := ""
 		switch {
-		case h.Gone || h.TakesNone() || h.Cannot() != "":
+		case h.Gone:
 		case h.Making():
 			nothing = makes(h)
+		case h.TakesNone() || h.Cannot() != "":
 		case h.Serves:
 			nothing = h.Full()
 		case !h.This:

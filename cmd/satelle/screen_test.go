@@ -563,6 +563,8 @@ func TestStatusSaysThatAMachineMakesItsStateOrWaitsForItsTurn(t *testing.T) {
 		{ID: 1, Machine: "nut", Prime: true, Serves: true, Offer: runs("2.9.2", `},"making":true}`)},
 		{ID: 2, Machine: "mac", Offer: runs("2.9.2", `},"making":true}`)},
 		{ID: 3, Machine: "pi", This: true, Serves: true, Offer: runs("2.9.1", `,"waits":true}}`)},
+		{ID: 4, Machine: "lacking", Offer: runs("2.9.2", `},"making":true,"cannot":"it has no git"}`)},
+		{ID: 5, Machine: "stopped", Offer: runs("2.9.2", `},"making":true,"stops":true}`)},
 	}
 	lines := map[string]string{}
 	for line := range strings.Lines(printed(s)) {
@@ -570,7 +572,7 @@ func TestStatusSaysThatAMachineMakesItsStateOrWaitsForItsTurn(t *testing.T) {
 			lines[words[0]] = line
 		}
 	}
-	for name, want := range map[string][4]bool{"nut": {true, false, false, false}, "mac": {true, true, false, false}, "pi": {false, false, false, true}} {
+	for name, want := range map[string][4]bool{"nut": {true, false, false, false}, "mac": {true, true, false, false}, "lacking": {true, true, false, false}, "stopped": {false, false, true, false}, "pi": {false, false, false, true}} {
 		var got [4]bool
 		for i, text := range []string{makes, noLead, off, waits} {
 			got[i] = strings.Contains(lines[name], text)

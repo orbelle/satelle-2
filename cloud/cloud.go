@@ -366,9 +366,9 @@ func (h Host) Stopped() bool {
 }
 
 func (h Host) Making() bool {
-	var said struct{ Making bool }
+	var said struct{ Making, Stops bool }
 	json.Unmarshal(h.Offer, &said)
-	return said.Making
+	return said.Making && !said.Stops
 }
 
 type Turn struct {
