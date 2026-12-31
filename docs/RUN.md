@@ -3408,23 +3408,43 @@ reads at the start, such as `AGENTS.md`, that it runs `satelle brief` first, and
 
 ## Keep a session from what another repository owns
 
-`owns.toml` says which repository owns which command: see [owns.toml](SUBSTRATE.md#ownstoml). The agents of steps that
-run on `claude` are asked before each command with nothing installed. For the sessions of Claude Code that a person
-opens, run this once in the checkout of the factory:
+`owns.toml` says which repository owns which command: see [owns.toml](SUBSTRATE.md#ownstoml). For the sessions that a
+person opens, run the line of each program that is used, once, in the checkout of the factory:
 
 ```sh
 satelle claude install owns
+satelle grok install owns
+satelle agy install owns
+satelle pi install owns
 ```
 
-- It writes a hook for `PreToolUse` into `.claude/settings.json` of that checkout. Every other hook and setting stays, and
-  run again it changes nothing. Commit the file.
+| Program | The file that it writes |
+|---|---|
+| `claude` | `.claude/settings.json` |
+| `grok` | `.grok/hooks/satelle.json` |
+| `agy` | `.agents/hooks.json`, under the key `satelle-owns` |
+| `pi` | `.pi/extensions/satelle-owns.ts` |
+
+- Every other hook and setting in the file stays, and run again it changes nothing. Commit the file. The file for `pi` is
+  Satelle's alone: when it holds another text it is left as it is, and the command says so.
 - Whoever opens the factory needs `satelle` on the `PATH`.
+- `grok`, `agy` and `pi` read the file only once the person trusts the folder.
+- `grok` also reads the hook of `claude`. Where both are there, it asks once for each command.
 - An owned command does not run in such a session. The agent reads which command it was, which repositories own it, and that
   the change is raised there with `satelle request`. A command that the file lists as reading runs, and so does one that it
   does not name.
 - The answer comes from the applied files on this machine. It needs no server.
 - When Satelle cannot judge a command, such as when the applied file cannot be read, the command runs and the session shows
-  why. So a fault of Satelle does not keep a session from mending it.
+  why. `agy` writes it to its log instead. So a fault of Satelle does not keep a session from mending it.
+
+A session of any other program cannot ask: Satelle has no hook for it.
+
+The agent of a step:
+
+- On `claude` it is asked before each command with nothing installed.
+- `grok` and `agy` take no such hook at their start. There the agent is held by the rules that Satelle passes, which name
+  the commands it may run. It is asked only where the file above is in the checkout of its repository.
+- `pi` does no step.
 
 It stops a slip and is no lock:
 
