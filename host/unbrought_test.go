@@ -119,7 +119,6 @@ func TestTheStoryGoesOnFromTheCommitOfAMachineWhosePushWasRefused(t *testing.T) 
 func TestWorkWithoutAPlaceWaitsForItsPushLongerThanForItsResult(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
-	s.around = 10 * time.Second
 	light := strings.Replace(twoSteps, "command = \"hold\"\n", "command = \"hold\"\nno_place = true\n", 1)
 	fl := s.fleet(2, "", map[string]string{"small.toml": light, "rules.toml": seen}, map[string]string{"hold": perHost, "look": judges})
 	fl.ready()
@@ -129,7 +128,10 @@ func TestWorkWithoutAPlaceWaitsForItsPushLongerThanForItsResult(t *testing.T) {
 	mended := b.isRefused()
 	b.opens("sto_1")
 	made := a.names("sto_1", isFor("the token was replaced")).Commit
-	time.Sleep(s.around + 2*time.Second)
+	ended := func() time.Time { return a.scripts.sees(fl.lastStart("sto_1"), nil, time.Now()).Ended }
+	a.until("the prime counts from the end of the script", func() bool { return !ended().IsZero() })
+	first := ended()
+	a.until("that time does not run while the work waits", func() bool { return ended().After(first) })
 	if over := a.finished("sto_1", "first"); len(over) != 0 {
 		t.Fatalf("the step ended while its work waited: %s", over[0].Reason)
 	}

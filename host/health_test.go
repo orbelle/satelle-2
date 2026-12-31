@@ -308,11 +308,11 @@ func TestALimitOfThisMachineAnswersAndOneOfTheLedgerDoesNot(t *testing.T) {
 
 func TestAnAgentThatSaysNothingUntilItsTimeRunsOutIsAskedOnceMoreUnderLoad(t *testing.T) {
 	for name, c := range map[string]struct {
-		free int
+		io   int
 		more bool
-	}{"under load": {6, true}, "without load": {50, false}} {
+	}{"under load": {90, true}, "without load": {0, false}} {
 		t.Run(name, func(t *testing.T) {
-			w := slowAtTimes(t, c.free)
+			w := slowAtTimes(t, c.io)
 			runsAs(t, slowModel, "exec sleep 300\n")
 			agent, err := w.agent(t.Context(), "", "coder")
 			must(t, err)

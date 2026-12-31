@@ -348,6 +348,8 @@ func TestWhereTheSecondTryGoes(t *testing.T) {
 	unable := offer{Items: 2, Lacks: map[string]string{agentOf("coder"): signedOut, agentOf("spare"): signedOut}}
 	full, runsIt := itself(9), itself(9)
 	full.Full, runsIt.Does = "the load is past its limit", []Doing{{Event: 7}}
+	short, shortRunsIt := itself(9), runsIt
+	short.Load, shortRunsIt.Load = shortOf("it is so"), shortOf("it is so")
 	all := func(*cloud.Host) {}
 	leftAt := func(h *cloud.Host) { h.Serves = false }
 	const once = "the time of its first try ran out on "
@@ -368,6 +370,8 @@ func TestWhereTheSecondTryGoes(t *testing.T) {
 		"ran out, the first may never do it":             {unable, itself(2), true, false, all, "host 3", ""},
 		"ran out, the first takes nothing new":           {itself(2), itself(2), true, true, all, "host 3", ""},
 		"ran out, the first runs it and takes no other":  {runsIt, itself(2), true, true, all, "", once},
+		"ran out, the first is short of memory":          {short, itself(2), true, false, all, "host 3", ""},
+		"ran out, the first is short and still runs it":  {shortRunsIt, itself(2), true, false, all, "", once},
 		"ran out, the first was not heard since the end": {unable, itself(2), true, false, func(h *cloud.Host) { h.Seen = h.Seen.Add(-time.Hour) }, "", once},
 	} {
 		t.Run(name, func(t *testing.T) {
