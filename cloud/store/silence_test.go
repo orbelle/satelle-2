@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/cloud/store"
 )
 
@@ -13,6 +14,20 @@ const (
 	stillQuiet = 28
 	quietEnds  = 30
 )
+
+func withStoppedClock(t *testing.T) stage {
+	t.Helper()
+	s := open(t)
+	cloudtest.Exec(t, s.Owner, "CREATE SCHEMA stopped", "GRANT USAGE ON SCHEMA stopped TO PUBLIC", `DO $do$ BEGIN
+		EXECUTE format('CREATE FUNCTION stopped.clock_timestamp() RETURNS timestamptz LANGUAGE sql IMMUTABLE AS $$ SELECT %L::timestamptz $$', clock_timestamp());
+		EXECUTE format('ALTER DATABASE %I SET search_path = stopped, pg_catalog', current_database());
+	END $do$`)
+	hub, err := store.OpenHub(t.Context(), s.Hub, nil)
+	must(t, err)
+	t.Cleanup(hub.Close)
+	s.hub = hub
+	return s
+}
 
 func (s stage) steps(t *testing.T, n int, serving ...store.Machine) {
 	t.Helper()
@@ -59,7 +74,7 @@ func TestOnlyAMachineThatLostTheLeadBySilenceWaitsFiveMinutesToGetItBack(t *test
 	} {
 		t.Run("silent beside "+name, func(t *testing.T) {
 			t.Parallel()
-			s := open(t)
+			s := withStoppedClock(t)
 			account, _ := s.ann(t)
 			first, other := s.joined(t, account, cloud.ByPerson), other(t, s, account)
 			for range 2 {
@@ -94,7 +109,7 @@ func TestOnlyAMachineThatLostTheLeadBySilenceWaitsFiveMinutesToGetItBack(t *test
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			s := open(t)
+			s := withStoppedClock(t)
 			account, _ := s.ann(t)
 			first, other := s.joined(t, account, cloud.ByPerson), s.joined(t, account, cloud.ByDevice)
 			s.beat(t, first, false)

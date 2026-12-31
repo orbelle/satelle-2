@@ -104,16 +104,29 @@ func TestMachinesGetTheSameAnswersFromTheServerAsFromTheHub(t *testing.T) {
 
 	cloudtest.Exec(t, s.Owner, "INSERT INTO cloud.accounts (namespace, subject, email, principal) VALUES ('stand-in', 'sub-cy', 'cy@example.com', 'cy')",
 		"UPDATE cloud.credentials SET account = (SELECT id FROM cloud.accounts WHERE principal = 'cy') WHERE id = (SELECT min(id) FROM cloud.credentials)")
-	asks := func(part string) string { return `{"version":1,"parts":{"` + part + `":{}}}` }
+	asks := func(part string) string {
+		where := map[string]string{"item": `"where":{"id":"sto_1"}`, "workflows": `"where":{"id":"v"}`, "record": `"where":{"id":1}`}[part]
+		return `{"version":1,"parts":{"` + part + `":{` + where + `}}}`
+	}
 
 	type call struct {
 		method, path, token string
 		body                any
 		status              int
 	}
+	refusals := func(of string) (all []call) {
+		for _, part := range []string{"stories", "item", "applied", "workflows", "items", "status", "record"} {
+			all = append(all, call{http.MethodPost, cloud.QueryPath + of, "", asks(part), http.StatusUnauthorized},
+				call{http.MethodPost, cloud.QueryPath + "?factory=nowhere", first, asks(part), http.StatusNotFound},
+				call{http.MethodPost, cloud.QueryPath + of, stranger, asks(part), http.StatusNotFound},
+				call{http.MethodPost, cloud.QueryPath + of, bound, asks(part), http.StatusForbidden},
+				call{http.MethodPost, cloud.QueryPath + of, second, asks(part), http.StatusOK})
+		}
+		return all
+	}
 	answers := func(address, factory string) (got []string) {
 		of := "?factory=" + factory
-		for _, c := range []call{
+		for _, c := range slices.Concat([]call{
 			{http.MethodGet, cloud.HeadPath + of, "", nil, http.StatusUnauthorized},
 			{http.MethodPost, cloud.PrimePath + of, "wrong", cloud.Beat{}, http.StatusUnauthorized},
 			{http.MethodGet, cloud.HeadPath + of, first, nil, http.StatusNotFound},
@@ -141,10 +154,7 @@ func TestMachinesGetTheSameAnswersFromTheServerAsFromTheHub(t *testing.T) {
 			{http.MethodGet, cloud.EventsPath + of + "&after=x", second, nil, http.StatusBadRequest},
 			{http.MethodGet, cloud.HeadPath + of, second, nil, http.StatusOK},
 			{http.MethodGet, cloud.HostsPath + of, second, nil, http.StatusOK},
-			{http.MethodPost, cloud.QueryPath + of, "", asks("stories"), http.StatusUnauthorized},
-			{http.MethodPost, cloud.QueryPath + "?factory=nowhere", first, asks("stories"), http.StatusNotFound},
-			{http.MethodPost, cloud.QueryPath + of, stranger, asks("stories"), http.StatusNotFound},
-			{http.MethodPost, cloud.QueryPath + of, bound, asks("stories"), http.StatusForbidden},
+		}, refusals(of), []call{
 			{http.MethodPost, cloud.QueryPath + of, second, asks("tales"), http.StatusBadRequest},
 			{http.MethodPost, cloud.QueryPath + of, second, asks("actions"), http.StatusBadRequest},
 			{http.MethodPost, cloud.QueryPath + of, second, asks("messages"), http.StatusBadRequest},
@@ -165,7 +175,7 @@ func TestMachinesGetTheSameAnswersFromTheServerAsFromTheHub(t *testing.T) {
 			{http.MethodPost, cloud.HandBackPath + of, first, nil, http.StatusOK},
 			{http.MethodPost, cloud.HeadPath + of, first, nil, http.StatusNotFound},
 			{http.MethodGet, "/v1/nothing", first, nil, http.StatusNotFound},
-		} {
+		}) {
 			raw, isText := c.body.(string)
 			if !isText {
 				raw = encoded(t, c.body)
