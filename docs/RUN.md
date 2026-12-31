@@ -4663,6 +4663,59 @@ The whole ledger is still read once at a start and at a join, for a file of
 events that was set aside, and for a session that judges a request to move a
 story or an action.
 
+### What serve takes around the script of a step
+
+`TestServeTakesAtMostFiveSecondsAroundTheScriptOfAStepWithALongLedger`
+(`cmd/satelle/around_perf_linux_test.go`) runs `satelle serve` for two factories, one
+with a ledger of 120,000 events and one with 240,000, both made by the test. Each
+has 150 open items with files, and 100 of them have a commit in a worktree. It then
+runs steps with `command` and `no_place`, and compares the times from started to
+finished in the ledger with those that the script notes. It fails when, at the median,
+
+- the time around the script is above 5 seconds, for an item with or without a
+  repository,
+- it is more than 1.2 times as long with twice as many events, or
+- it is more than 1.2 times as long after 500 steps of one serve as in its first 20.
+
+It takes about 4 minutes. The last two compare times of some hundredths of a second,
+so the machine should have no other heavy work:
+
+```sh
+taskset -c 0,1 go test -tags perf -count=1 -timeout 20m -v -run TestServeTakesAtMostFiveSecondsAroundTheScriptOfAStepWithALongLedger ./cmd/satelle
+```
+
+`MEASURED_SATELLE=/path/to/satelle` measures that program instead of the one
+that the test builds.
+
+Measured on 2026-12-31 on a machine with 4 processors (Intel Xeon Platinum 8370C,
+Linux 6.12), held to 2 of them. "Before" is revision 777b46a2, which still started git
+processes for the folders of items without commits, and "after" is revision 409abc56.
+The machine had more other work during "before". The parts are means in
+milliseconds, because means add up and medians do not. With 120,151 events:
+
+| Part | Before, with a repository | After, with a repository | Before, without | After, without |
+|---|---|---|---|---|
+| from started until the files are in place: other work on the item, fetch, files | 50.3 | 35.3 | 2.8 | 0.8 |
+| until the script begins: secrets, attachments, the start of the process | 28.9 | 20.9 | 18.7 | 17.2 |
+| the script | 2.7 | 2.1 | 3.1 | 1.9 |
+| until finished: judging, bringing in, the round of the loop, the record | 275.8 | 15.3 | 287.1 | 13.5 |
+| **from started to finished** | 357.7 | 73.5 | 311.7 | 33.5 |
+| steps | 120 | 120 | 20 | 20 |
+
+The time around the script at the median, in milliseconds:
+
+| | Before | After |
+|---|---|---|
+| 120,151 events, with a repository | 316.0 | 68.3 |
+| 120,151 events, without a repository | 217.2 | 31.1 |
+| 240,151 events, with a repository | 252.1 | 66.9 |
+| the first 20 steps of one serve | 387.2 | 70.5 |
+| 20 steps after 500 in the same serve | 203.1 | 65.3 |
+
+In another run of "after", the median of each group of 20 steps stayed between 62 and
+69 ms from the first step to the last of 520. The repositories of the test are small
+and its remotes are folders, so a real fetch takes longer than this.
+
 ### What a machine does when it becomes prime
 
 `TestAMachineThatBecomesPrimeWithFullProcessorsKeepsTheLead`
