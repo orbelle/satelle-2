@@ -67,8 +67,14 @@ disk is found, the folders are in memory and take from that of the machine: `sat
 Every machine that takes work needs all of this, but for the agents, which only some machines need. It is checked on each
 machine in the same way, whoever started it, before it gets its first step or gate and again while it works: see
 [Check a machine](RUN.md#check-a-machine). A machine that lacks a part of its check gets no step and no gate at all, also
-none that could do without it, until a later check passes. Only the agents and their programs are different: one that fails
-or is missing keeps away the steps and gates of that agent, where its `fallback` does not answer either, and nothing else.
+none that could do without it, until a later check passes. Two kinds of parts are different:
+
+- An agent that fails, or whose program is missing, keeps away the steps and gates of that agent, where its `fallback` does
+  not answer either, and nothing else.
+- A repository other than that of the factory that is not there, or whose git remote cannot be read or takes no push, keeps
+  away the steps and gates of its items, and nothing else. The repository of the factory, the one whose path is the root of
+  the factory, is needed for all work.
+
 A tool that is only for some work is no part of the check: see [What a machine can do without](#what-a-machine-can-do-without).
 
 The agents are a part of the check on a machine without roles, and on one with a role that has a step or gate which calls an
@@ -80,7 +86,7 @@ what counts as such work. All other parts are the same for it.
 |---|---|
 | Each program of [tools.toml](SUBSTRATE.md#toolstoml) without `secrets`, `repositories` and `workflows` | In the version that is named there, on every machine, also when it is the program of an agent. When such a program is missing, only the work of its agents is kept away. |
 | Each agent of [agents.toml](SUBSTRATE.md#agentstoml), where a role of the machine has work of any agent, or the machine has no roles | Its program is installed and signed in, by a person or with the variables of `agents.NAME.sign_in`, reaches the addresses that it calls, and answers a short question. An agent at its usage limit passes. One that fails for any reason keeps only its own work away: where its `agents.NAME.fallback` answers, the fallback does that work, and where it does not, the machine gets none of it. One that cannot run a command of a step passes too, and only steps with `commands` are kept from it there: see [Check a machine](RUN.md#check-a-machine). |
-| Each repository of the factory | It is there, and its git remote takes a push. That is tried with `git push --dry-run`, which changes nothing. A token that only reads is not enough. A repository without a git remote has no push to try, but on a machine that `satelle worker --start` started it fails. |
+| Each repository of the factory | It is there, and its git remote takes a push. That is tried with `git push --dry-run`, which changes nothing. A token that only reads is not enough. A repository without a git remote has no push to try, but on a machine that `satelle worker --start` started it fails. The repository of the factory is needed for all work. Any other one that fails keeps away only the steps and gates of its items. |
 | The script of `machine.check` | It exits with 0, where the factory names one. It is the place for what no file of the factory names, such as docker, a browser or a database: see [A check of the factory's own](SUBSTRATE.md#a-check-of-the-factorys-own). |
 
 ### What a machine can do without
@@ -173,12 +179,14 @@ up beforehand:
    [Without a git token](RUN.md#without-a-git-token).
 2. It clones each repository that has `repositories.NAME.url`, and installs the programs of `tools.toml`, in up to three
    attempts. What is still missing then fails the machine check, or keeps only the work of its agents away when it is the program of
-   agents, or only the work of its `repositories` and `workflows` when it names some,
-   and `satelle serve` goes on trying to install the programs.
+   agents, or only the work of its `repositories` and `workflows` when it names some. A repository other than that of the
+   factory that is still missing keeps only the work of its items away, and is cloned at the next start.
+   `satelle serve` goes on trying to install the programs.
    What Satelle installed there before is removed first. A program with `secrets` is not installed in this step.
 3. It goes on as `satelle serve`, so it needs no service. It records for the agent programs that they may trust the folders
    in which they work.
-4. It runs the machine check, and takes work only once that has passed. An agent that fails keeps only its own work away.
+4. It runs the machine check, and takes work only once that has passed. An agent that fails keeps only its own work
+   away, and so does a repository other than that of the factory.
 5. It installs a list of `tools.toml` that is applied later while it runs, without a restart. It stays joined, and what
    runs on it goes on. It takes new work once the machine check has passed, which a missing program
    of agents, or one with `repositories` or `workflows`, does not hinder.

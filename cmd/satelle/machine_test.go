@@ -47,6 +47,36 @@ func TestMachineCheckPrintsEachPart(t *testing.T) {
 	if !strings.HasSuffix(out, "the machine check of "+machine+" has passed") {
 		t.Errorf("it does not say how the check ended:\n%s", out)
 	}
+	const remote = "a git remote of repository moon"
+	moon, bare := filepath.Join(filepath.Dir(w.factory), "moon"), filepath.Join(w.stage, "moon.git")
+	w.must(os.CopyFS(moon, os.DirFS("testdata/child")))
+	w.commit(moon, "The moon")
+	w.git(moon, "remote", "add", "origin", bare)
+	w.edit("satelle.toml", "[people]", "[repositories.moon]\npath = \"../moon\"\nbranch = \"main\"\n\n[people]")
+	w.commit(w.factory, "The moon")
+	w.ok("apply")
+	id := w.story("A moon", "It shines.", "repository = \"moon\"")
+	names := func() bool {
+		return slices.ContainsFunc(w.lacksForWork(), func(l cloud.Lack) bool { return l.What == remote })
+	}
+	w.until("status names the remote that cannot be read", names)
+	const unread = "branch main of the remote origin cannot be read"
+	out = w.ok("machine", "check", machine)
+	if !strings.Contains(lines(out), "\n"+remote+": failed: "+unread) || !strings.Contains(lines(out), "\nrepository moon: passed\n") || !strings.HasSuffix(out, "the machine check of "+machine+" has passed") {
+		t.Errorf("of a repository that fails it says:\n%s", out)
+	}
+	waits := func() bool {
+		return slices.ContainsFunc(w.status().Waits, func(l host.Line) bool {
+			return l.Item == id && strings.Contains(l.What, "no machine can do it: it has not got "+remote+": "+unread)
+		})
+	}
+	w.until("status says at the story why it waits", waits)
+	if text := w.ok("status"); !regexp.MustCompile(`(?m)machines lack\n(  .*\n)* +this machine +` + remote + ` +` + unread).MatchString(text) {
+		t.Errorf("status does not name the machine, the repository and the reason:\n%s", text)
+	}
+	w.git(moon, "clone", "--quiet", "--bare", moon, bare)
+	w.ok("machine", "check", machine)
+	w.until("status names the remote no longer", func() bool { return !names() && !waits() })
 	w.script(w.stage+"/bad", "")
 	out, err = w.run("machine", "check", machine)
 	if err == nil || !strings.Contains(lines(out), "\nscript fit: failed: no database here\n") || !strings.Contains(lines(out), "\nrepository child: passed\n") ||
