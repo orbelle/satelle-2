@@ -803,3 +803,136 @@ func TestALoadCountsForAQuestionOnlyWhileItWasAsked(t *testing.T) {
 		}
 	}
 }
+
+func groups(t *testing.T) {
+	t.Helper()
+	was := cgroupDir
+	cgroupDir = t.TempDir()
+	t.Cleanup(func() { cgroupDir = was })
+}
+
+func quota(t *testing.T, most string) (throttled func(count int)) {
+	t.Helper()
+	groups(t)
+	write(t, filepath.Join(procDir, "pressure", "cpu"), "some avg10=90.00 avg60=1.00 avg300=0.00 total=1\n")
+	write(t, filepath.Join(procDir, "self", "cgroup"), "0::/user.slice/satelle.service\n")
+	own := filepath.Join(cgroupDir, "user.slice", "satelle.service")
+	write(t, filepath.Join(own, "cpu.max"), most+"\n")
+	return func(count int) {
+		t.Helper()
+		write(t, filepath.Join(own, "cpu.stat"), throttles(count))
+	}
+}
+
+func throttles(count int) string {
+	return fmt.Sprintf("usage_usec 5\nnr_periods 100\nnr_throttled %d\nthrottled_usec 7\n", count)
+}
+
+func holdsBack(processors float64) string {
+	return fmt.Sprintf("; the processor quota of its service holds it back (processors: %v)", processors)
+}
+
+func TestStatusNamesTheProcessorQuotaThatHoldsItsServiceBack(t *testing.T) {
+	const rounds = 7
+	const own, above = "user.slice/satelle.service/", "user.slice/"
+	type files map[string]string
+	proc(t)
+	start := time.Now()
+	measures := func(t *testing.T, busy, hot int, group string, at func(round int) files) (seen []cloud.Load) {
+		t.Helper()
+		w := newTrial(t)
+		groups(t)
+		w.apply()
+		held, err := w.lock()
+		must(t, err)
+		defer held.Close()
+		write(t, filepath.Join(procDir, "self", "cgroup"), group)
+		for i := range rounds {
+			stat(t, busy*i, (100-busy)*i)
+			pressure := 5
+			if i >= hot {
+				pressure = 90
+			}
+			write(t, filepath.Join(procDir, "pressure", "cpu"), fmt.Sprintf("some avg10=%d.00 avg60=1.00 avg300=0.00 total=1\n", pressure))
+			for name, text := range at(i) {
+				write(t, filepath.Join(cgroupDir, name), text)
+			}
+			must(t, w.measure(t.Context(), start.Add(time.Duration(i)*measuring)))
+			if i == 0 {
+				continue
+			}
+			f, err := Look(t.Context(), w.Root, t.TempDir())
+			must(t, err)
+			s, err := f.Status(t.Context())
+			f.Close()
+			must(t, err)
+			if s.Machine == nil {
+				t.Fatalf("status shows no load after %d measurements", i+1)
+			}
+			seen = append(seen, *s.Machine)
+		}
+		return seen
+	}
+	type shape struct{ busy, hot int }
+	without := map[shape][]cloud.Load{}
+	const group = "4:cpu:/old\n0::/user.slice/satelle.service\n"
+	for name, c := range map[string]struct {
+		busy, hot int
+		group     string
+		at        func(round int) files
+		until     int
+		gives     float64
+	}{
+		"its own quota": {10, 0, group, func(i int) files {
+			return files{own + "cpu.max": "300000 100000\n", own + "cpu.stat": throttles(4 + i)}
+		}, rounds, 3},
+		"a quota above it": {10, 0, group, func(i int) files {
+			return files{own + "cpu.max": "max 100000\n", own + "cpu.stat": throttles(0), above + "cpu.max": "150000 100000\n", above + "cpu.stat": throttles(i)}
+		}, rounds, 1.5},
+		"the smaller of two": {10, 0, group, func(i int) files {
+			return files{own + "cpu.max": "300000 100000\n", own + "cpu.stat": throttles(i), above + "cpu.max": "200000 100000\n", above + "cpu.stat": throttles(i)}
+		}, rounds, 2},
+		"beside a use of the cpu that is above its limit for longer": {100, 3, group, func(i int) files {
+			return files{own + "cpu.max": "300000 100000\n", own + "cpu.stat": throttles(i)}
+		}, rounds, 3},
+		"a quota that throttles no more": {10, 0, group, func(i int) files {
+			return files{own + "cpu.max": "300000 100000\n", own + "cpu.stat": throttles(4 + min(i, 3))}
+		}, 3, 3},
+		"a quota that throttled long ago": {10, 0, group, func(int) files {
+			return files{own + "cpu.max": "300000 100000\n", own + "cpu.stat": throttles(9)}
+		}, 0, 0},
+		"no quota": {10, 0, group, func(i int) files {
+			return files{own + "cpu.max": "max 100000\n", own + "cpu.stat": throttles(i)}
+		}, 0, 0},
+		"files that are missing": {10, 0, group, func(int) files { return nil }, 0, 0},
+		"a quota that is not understood": {10, 0, group, func(i int) files {
+			return files{own + "cpu.max": "many\n", own + "cpu.stat": throttles(i)}
+		}, 0, 0},
+		"a count that is not understood": {10, 0, group, func(int) files {
+			return files{own + "cpu.max": "300000 100000\n", own + "cpu.stat": "nr_throttled often\n"}
+		}, 0, 0},
+		"only groups of the first version": {10, 0, "4:cpu:/user.slice/satelle.service\n", func(i int) files {
+			return files{own + "cpu.max": "300000 100000\n", own + "cpu.stat": throttles(i)}
+		}, 0, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := shape{c.busy, c.hot}
+			if without[s] == nil {
+				without[s] = measures(t, c.busy, c.hot, "", func(int) files { return nil })
+			}
+			want := slices.Clone(without[s])
+			got := measures(t, c.busy, c.hot, c.group, c.at)
+			if first, last := want[0].Number, want[len(want)-1].Number; first != 2 || last != 1 {
+				t.Fatalf("the number goes from %d to %d, and not from 2 to 1", first, last)
+			}
+			for i := range want {
+				if round := i + 1; round >= c.hot && round <= c.until {
+					want[i].Why += holdsBack(c.gives)
+				}
+				if !reflect.DeepEqual(got[i], want[i]) {
+					t.Errorf("at measurement %d status has\n%+v and not\n%+v", i+2, got[i], want[i])
+				}
+			}
+		})
+	}
+}

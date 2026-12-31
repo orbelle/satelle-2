@@ -181,11 +181,14 @@ func TestOneReadingOfTheMachineMovesTheNumberOfEveryFactory(t *testing.T) {
 	start := time.Now()
 	must(t, p.joins([]string{one.Root, two.Root}, start))
 	stat(t, 0, 0)
+	throttled := quota(t, "300000 100000")
+	throttled(1)
 	must(t, one.measure(t.Context(), start))
 	must(t, two.measure(t.Context(), start.Add(5*time.Second)))
 	for i := 1; i <= 6; i++ {
 		at := start.Add(time.Duration(i) * measuring)
 		stat(t, 100*i, 0)
+		throttled(1 + i)
 		must(t, one.measure(t.Context(), at))
 		stat(t, 100*i, 100*i)
 		must(t, two.measure(t.Context(), at.Add(5*time.Second)))
@@ -193,7 +196,21 @@ func TestOneReadingOfTheMachineMovesTheNumberOfEveryFactory(t *testing.T) {
 		if !reflect.DeepEqual(a.Measures, b.Measures) || a.Number != b.Number || a.Number != []int{3, 3, 3, 3, 2, 2}[i-1] {
 			t.Errorf("after %d readings one factory has %d by %+v, and the other %d by %+v", i, a.Number, a.Measures[0], b.Number, b.Measures[0])
 		}
+		if !strings.HasSuffix(a.Why, holdsBack(3)) || !strings.HasSuffix(b.Why, holdsBack(3)) {
+			t.Errorf("after %d readings a quota is used up, and one factory says %q and the other %q", i, a.Why, b.Why)
+		}
 	}
+	t.Run("and the reason of the machine", func(t *testing.T) {
+		write(t, filepath.Join(ownFolder(t), ownFile), "items = 3\n[load]\npressure.cpu = 30\ndown = \"1m\"\nup = \"1m\"\n")
+		p := newPool(t, map[string]int{"a": 3}).joined("a")
+		for i := range 2 {
+			throttled(10 + i)
+			must(t, p.measure(p.now.Add(time.Duration(i)*measuring)))
+		}
+		if !strings.HasPrefix(p.last.Why, "cpu pressure is 90%") || !strings.HasSuffix(p.last.Why, holdsBack(3)) {
+			t.Errorf("a quota is used up, and the machine says %q", p.last.Why)
+		}
+	})
 }
 
 func TestTheSharedPlacesOfAMachineRiseOnlyWhenAllAreTaken(t *testing.T) {
