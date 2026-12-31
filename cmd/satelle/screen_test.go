@@ -409,6 +409,16 @@ func TestStatusShowsTheLoadAndWhy(t *testing.T) {
 	said("where it began", "load: takes 2 of 4 items at once: it began with the 2 places that it had when it stopped", "not measured yet")
 	s.Machine = &cloud.Load{Number: 3, Most: 4, Why: "cpu use is 93% and the most is 80%", Measures: []cloud.Measure{{Name: "cpu use", Value: 93}, {Name: "io pressure", Fault: "gone"}}}
 	said("measured", "load: takes 3 of 4 items at once: cpu use is 93% and the most is 80%", "cpu use 93%, io pressure cannot be read")
+
+	const short = "free memory is 7% and the least is 10%"
+	s.Machine = &cloud.Load{Number: 3, Most: 4, By: "cpu use", Why: "all is within the limits", Measures: []cloud.Measure{{Name: "free memory", Value: 6}}, Short: &cloud.Shortage{Why: short}}
+	s.Joined.Hosts[1].Offer = json.RawMessage(`{"load":{"number":1,"most":4,"why":"all is within the limits","by":"cpu use","measures":[{"name":"free memory","value":5}],"short":{"why":"` + short + `"}}}`)
+	text := printed(s)
+	for _, want := range []string{"\nload: takes no new work, short of memory: " + short + "\nfree memory 6%\n", "  takes no new work, short of memory: " + short + "; free memory 5%"} {
+		if !strings.Contains(text, want) || strings.Contains(text, "at once: ") || strings.Contains(text, "held back by cpu use") {
+			t.Errorf("status of machines short of memory does not say %q, or says how many they take:\n%s", want, text)
+		}
+	}
 }
 
 func TestStatusSaysMaxStoriesBesideTheNumberInForce(t *testing.T) {
@@ -439,6 +449,15 @@ func TestStatusSaysMaxStoriesBesideTheNumberInForce(t *testing.T) {
 	for want, text := range map[string]string{`\nmax_stories 0, takes nothing new\n(.*\n)?load: cpu use 20%\n`: printed(s), `\n  box .*  max_stories 0, takes nothing new +cpu use 3%`: printed(rests)} {
 		if !regexp.MustCompile(want).MatchString(text) || strings.Contains(text, "at once") {
 			t.Errorf("status of a machine that takes nothing new does not say %q, or says how many it takes:\n%s", want, text)
+		}
+	}
+	const short = "free memory is 7% and the least is 10%"
+	s.Machine.Short = &cloud.Shortage{Why: short}
+	rests.Joined.Hosts[1].Offer = json.RawMessage(`{"load":{"number":2,"most":4,"why":"all is within the limits","measures":[{"name":"cpu use","value":3}],"short":{"why":"` + short + `"}}}`)
+	const says = `takes no new work, short of memory: ` + short
+	for want, text := range map[string]string{`\nmax_stories 0, takes nothing new\n(.*\n)?load: ` + says + `\ncpu use 20%\n`: printed(s), `\n  box .*  max_stories 0, takes nothing new +` + says + `; cpu use 3%`: printed(rests)} {
+		if !regexp.MustCompile(want).MatchString(text) || strings.Contains(text, "at once") {
+			t.Errorf("status of a machine that takes nothing new and is short of memory does not say %q, or says how many it takes:\n%s", want, text)
 		}
 	}
 }

@@ -134,10 +134,14 @@ func together(has map[string]map[string][]engine.Action) map[string]bool {
 
 func (f *Factory) paced(c Config, a engine.Action) string {
 	why, _ := f.pacedBy(c, a)
-	if why != "" && c.Parallel.Limit == 0 {
-		why += f.resting(f.inForce(c), a)
+	if why == "" {
+		return ""
 	}
-	return why
+	r := f.inForce(c)
+	if c.Parallel.Limit == 0 {
+		why += f.resting(r, a)
+	}
+	return why + f.shortages(r, a)
 }
 
 func (f *Factory) parallel(c Config) engine.Parallel {
@@ -180,7 +184,7 @@ func (f *Factory) parallel(c Config) engine.Parallel {
 }
 
 func (f *Factory) pacedBy(c Config, a engine.Action) (why string, short bool) {
-	if c.Parallel == nil || a.NoPlace {
+	if c.Parallel == nil || a.NoPlace || f.mayClear(a) {
 		return "", false
 	}
 	if of := f.machineOfTask(a.Item); of != "" && c.Parallel.Limit == 0 && f.takesNothing(f.inForce(c), f.hostOf(of, f.role.known())) {

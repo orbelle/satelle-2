@@ -2,12 +2,13 @@ package host
 
 import (
 	"cmp"
-	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -229,7 +230,7 @@ func (w *trial) waitsUnderLease(next engine.Action, free func()) {
 	got, began := make(chan struct{}), false
 	go func() {
 		defer close(got)
-		began = w.getsPlace(w.t.Context(), next)
+		_, began = w.getsPlace(w.t.Context(), next)
 	}()
 	select {
 	case <-got:
@@ -296,54 +297,195 @@ func TestSessionsWithoutAPlaceRunOneAtATimeUnlessTheirAgentSaysHowMany(t *testin
 	w.put(files)
 	runs := session("one", "coder")
 	free := w.occupy(runs)
-	if !w.getsPlace(t.Context(), command) || !w.getsPlace(t.Context(), session("next", "pair")) {
+	_, first := w.getsPlace(t.Context(), command)
+	_, second := w.getsPlace(t.Context(), session("next", "pair"))
+	if !first || !second {
 		t.Error("under a lease a command or a session with a number of its own waits for another session")
 	}
 	w.waitsUnderLease(session("next", "other"), free)
 }
 
-func TestAnAgentWithoutAPlaceWaitsWhileTheMemoryOfTheMachineIsShort(t *testing.T) {
+func shortOf(why string) *cloud.Load {
+	return &cloud.Load{Number: 9, Most: 9, Short: &cloud.Shortage{Measure: freeMemory, Why: why, Since: time.Now()}}
+}
+
+func (m *member) turnsShort(l *cloud.Shortage) error {
+	g := &m.gauge
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	now := cloud.Load{Number: 1, Most: 1}
+	if g.last != nil {
+		now = *g.last
+	}
+	g.short, g.eased, now.Short = l, time.Time{}, l
+	m.share.hurry.Store(true)
+	return m.keepLoad(now)
+}
+
+func TestAMachineShortOfMemoryBeginsNothingNewAndTheOthersTakeItsWork(t *testing.T) {
 	ownFolder(t)
 	proc(t)
+	const here, there = "it is short of memory: free memory is 6% and the least is 10%", "it is short of memory: free memory is 7% and the least is 10%"
 	w := newSmall(t)
-	w.put(map[string]string{agentsFile: readers, "skills/do.md": "Do it.\n", "workflows/small.toml": strings.Replace(works, "agent = ", "no_place = true\nagent = ", 1)})
-	must(t, w.Book.Create("sto_1", engine.Created{Title: "one", Repository: "child"}, ann))
-	const short = "free memory is 6% and the least is 10%"
-	at := time.Now()
-	free := func(percent int) {
-		t.Helper()
-		write(t, filepath.Join(procDir, "meminfo"), fmt.Sprintf("MemTotal: 100 kB\nMemAvailable: %d kB\n", percent))
-		at = at.Add(measuring)
-		must(t, w.measure(t.Context(), at))
+	m := &member{trial: w}
+	w.put(map[string]string{agentsFile: readers, machinesFile: "max_stories = 9\n"})
+	w.able.items = 9
+	for _, id := range []string{"sto_1", "sto_2"} {
+		must(t, w.Book.Create(id, engine.Created{Title: id, Repository: "child"}, ann))
 	}
-	low := &cloud.Load{Number: 9, Most: 9, Measures: []cloud.Measure{{Name: freeMemory, Value: 6}}}
-	free(6)
-	free(6)
-	w.checkPasses()
-	must(t, w.noteCheck())
-	held, err := w.lock()
-	must(t, err)
-	defer held.Close()
-	due, err := w.Book.Due()
-	must(t, err)
-	s, err := w.Status(t.Context())
-	must(t, err)
-	if len(s.Waits) != 1 || s.Waits[0].Item != "sto_1" || s.Waits[0].What != short {
-		t.Errorf("status says %+v", s.Waits)
-	}
-	w.two(offer{Items: 9, Has: []string{agentOf("coder")}, Load: low})
+	works := workOf("sto_1", "small")
 	for what, a := range lightWork("sto_1") {
+		works[what] = a
 		a.NoPlace = true
-		who, why, full := w.assign(t.Context(), a)
-		if a.Agent == "" && who == "" || a.Agent != "" && (who != "" || why != "m1: "+short+"; m2: "+short) || len(full) != 0 {
-			t.Errorf("%s with too little memory goes to %q, and %v are full: %s", what, who, full, why)
+		works[what+" without a place"] = a
+	}
+	all := func(when, want, because string) {
+		t.Helper()
+		for what, a := range works {
+			w.goes(when+" "+what, a, want, because)
 		}
 	}
-	w.waitsUnderLease(due[0], func() { free(10) })
-	for what, a := range lightWork("sto_1") {
-		a.NoPlace = true
-		if who, why, _ := w.assign(t.Context(), a); a.Agent != "" && who != "host 1" {
-			t.Errorf("%s with enough memory here alone goes to %q: %s", what, who, why)
+	free := offer{Items: 1, Has: []string{agentOf("coder")}}
+	pressed := free
+	pressed.Load = shortOf("free memory is 7% and the least is 10%")
+	now := time.Now()
+	w.left(9, now)
+	w.recall(now)
+	m.memory(now, 6, 0)
+	w.two(free)
+	all("on a machine that works on nothing", "host 2", "")
+	w.begin("sto_2", "host 1")
+	all("on a machine with an item", "host 2", "")
+	w.two(pressed)
+	all("with both short", "", "m1: "+here+"; m2: "+there)
+
+	program, err := os.Executable()
+	must(t, err)
+	sh, err := w.shift(t.Context(), program, "satelle 2.9.1", func(string) {})
+	must(t, err)
+	if who, full := sh.loop.Take(works["a step"]); who != "" || len(full) != 0 {
+		t.Errorf("a refused story goes to %q and leaves %v to nothing behind it", who, full)
+	}
+	prime := works["a step"]
+	prime.Prime = true
+	w.goes("a step for the prime", prime, "host 1", "")
+	if open := w.held()["host 1"]["sto_2"]; len(open) != 1 {
+		t.Errorf("what ran there is now %+v", open)
+	}
+	for range 5 {
+		now = now.Add(measuring)
+		m.memory(now, 50, 0)
+	}
+	all("a minute later", "host 1", "")
+}
+
+func TestStatusGivesTheShortageOfMemoryAtEachItemThatWaits(t *testing.T) {
+	ownFolder(t)
+	for name, config := range map[string]string{"with places": "", "at the pace": "[parallel]\nlimit = 1\n"} {
+		t.Run(name, func(t *testing.T) {
+			proc(t)
+			w := newSmall(t)
+			w.apply()
+			if config != "" {
+				w.parallel("[machine]\n", "[machine]\n"+config)
+			}
+			for _, id := range []string{"sto_1", "sto_2", "sto_3"} {
+				must(t, w.Book.Create(id, engine.Created{Title: id, Repository: "child"}, ann))
+			}
+			w.begin("sto_1", worker)
+			now := time.Now()
+			w.recall(now)
+			(&member{trial: w}).memory(now, 6, 0)
+			w.checkPasses()
+			must(t, w.noteCheck())
+			held, err := w.lock()
+			must(t, err)
+			defer held.Close()
+			s, err := w.Status(t.Context())
+			must(t, err)
+			for _, id := range []string{"sto_2", "sto_3"} {
+				if !slices.ContainsFunc(s.Places, func(l Line) bool {
+					return l.Item == id && l.What == "it is short of memory: free memory is 6% and the least is 10%"
+				}) {
+					t.Errorf("%s waits for %+v and %+v", id, s.Places, s.Waits)
+				}
+			}
+		})
+	}
+
+	w := newSmall(t)
+	w.put(map[string]string{machinesFile: "max_stories = 1\n"})
+	w.parallel("[machine]\n", "[machine]\n[parallel]\nlimit = 1\n")
+	w.readyItems(2)
+	w.two(offer{Items: 1, Load: shortOf("it is so")})
+	w.begin("sto_1", "host 1")
+	w.goes("at the pace, beside another machine,", workOf("sto_2", "small")["a step"], "", "the factory works on 1 of 1 items; m2: it is short of memory: it is so")
+}
+
+func TestWorkHandedToAMachineThatThenRanShortOfMemoryIsGivenBack(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	fl := s.fleet(2, "", map[string]string{"small.toml": twoSteps, "rules.toml": seen}, map[string]string{"hold": hold, "look": "true\n"})
+	fl.ready()
+	a, b := fl.hosts[0], fl.hosts[1]
+	a.raise("sto_1")
+	a.until("the prime is full", func() bool { return exists(filepath.Join(fl.stage, "sto_1")) })
+	b.until("the other machine knows its load", func() bool { return b.loaded() != nil })
+	short := &cloud.Shortage{Measure: freeMemory, Why: "free memory is 6% and the least is 10%", Since: time.Now()}
+	var once sync.Once
+	asked := func(*http.Request) {
+		if a.runs("sto_2") == "host 2" {
+			once.Do(func() {
+				if err := b.turnsShort(short); err != nil {
+					t.Error(err)
+				}
+			})
+		}
+	}
+	a.asked.Store(&asked)
+	a.raise("sto_2")
+	a.lists("sto_2", func(s Status) []Line { return s.Places }, "it is short of memory: "+short.Why)
+	if lapsed := a.did("sto_2", engine.OpLapsed); len(lapsed) != 1 || !strings.Contains(lapsed[0].Reason, short.Why) || exists(filepath.Join(fl.stage, "sto_2")) {
+		t.Errorf("the work that was handed over ended as %+v", lapsed)
+	}
+	must(t, b.turnsShort(nil))
+	a.until("it is given to the same machine again", func() bool { return exists(filepath.Join(fl.stage, "sto_2")) })
+	if who := a.runs("sto_2"); who != "host 2" {
+		t.Errorf("it runs on %s", who)
+	}
+	fl.open("sto_1", "sto_2")
+
+	w := newSmall(t)
+	w.stories(1)
+	w.parallel("", "")
+	must(t, w.Book.Create("sto_1", engine.Created{Title: "one", Repository: "child"}, ann))
+	p := &places{}
+	must(t, p.joins([]string{w.Root, "other"}, time.Now()))
+	must(t, p.says("other", func() atHand { return atHand{busy: []string{"one"}, own: 1, most: 1} }, time.Now()))
+	_, err := p.begins("other", "one", time.Now(), func() (bool, error) { return true, nil })
+	must(t, err)
+	w.lentBy(p)
+	step := engine.Action{Item: "sto_1", Step: "first", Kind: engine.KindCommand}
+	light := step
+	light.NoPlace = true
+	free := w.occupy(engine.Action{Item: "sto_2", Step: "first", Kind: engine.KindCommand, NoPlace: true})
+	defer free()
+	for what, next := range map[string]engine.Action{"a step": step, "a step without a place": light} {
+		must(t, (&member{trial: w}).turnsShort(nil))
+		gave := make(chan string, 1)
+		go func() {
+			why, _ := w.getsPlace(t.Context(), next)
+			gave <- why
+		}()
+		select {
+		case why := <-gave:
+			t.Errorf("%s does not wait for its turn: %q", what, why)
+			continue
+		case <-time.After(every / 2):
+		}
+		must(t, (&member{trial: w}).turnsShort(short))
+		if why := <-gave; why != "it is short of memory: "+short.Why {
+			t.Errorf("%s that waits is given back with %q", what, why)
 		}
 	}
 }

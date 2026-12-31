@@ -506,7 +506,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		default:
 			room, full = f.obstacle(ctx, a)
 			if a.Kind == engine.KindCheck {
-				answers[pieceOf(a)] = cmp.Or(f.rests(running, cloud.Host{This: true}, a), f.lacksRole(a, cloud.Host{This: true}, true), f.checkHolds(), f.secretOrToolHolds(ctx, c, a), f.leavesTo(a, cloud.Host{This: true}))
+				answers[pieceOf(a)] = cmp.Or(f.rests(running, cloud.Host{This: true}, a), f.lacksRole(a, cloud.Host{This: true}, true), f.checkHolds(), f.secretOrToolHolds(ctx, c, a), f.leavesTo(a, cloud.Host{This: true}), f.shortHere(a))
 			}
 			if room == "" && serving && a.Works() && a.Gate == "" {
 				if room, err = f.lapsed(a.Item); err != nil {
@@ -808,7 +808,7 @@ func (f *Factory) obstacle(ctx context.Context, a engine.Action) (why string, fu
 	if why := f.keptAway(a, f.here()); why != "" {
 		return nobody + why, false
 	}
-	if why := f.paced(c, a); why != "" {
+	if why := cmp.Or(f.shortHere(a), f.paced(c, a)); why != "" {
 		return why, true
 	}
 	if why := cmp.Or(f.lacksRole(a, cloud.Host{This: true}, true), f.secretOrToolHolds(ctx, c, a), f.leavesTo(a, cloud.Host{This: true})); why != "" {

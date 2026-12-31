@@ -407,20 +407,24 @@ func (f *Factory) carry(ctx context.Context, l cloud.Lease, a engine.Action) {
 		defer cancel()
 		h := f.enter(a, l)
 		var why string
+		var unfit bool
 		if h.at() == nil && h.parcel == nil {
 			why = f.awaitsCheck(ctx)
 			if why == "" {
 				why = f.lostSince(ctx, a)
 			}
-			if why == "" && l.Turn == attempted && !f.getsPlace(ctx, a) {
-				f.letGo(h)
-				return
+			if unfit = why != ""; !unfit && l.Turn == attempted {
+				var got bool
+				if why, got = f.getsPlace(ctx, a); !got && why == "" {
+					f.letGo(h)
+					return
+				}
 			}
 		}
 		var p parcel
 		if why != "" {
 			p = lost("%s", why)
-			p.Unfit = true
+			p.Unfit = unfit
 		} else {
 			p = f.carryOut(context.WithValue(ctx, inHand{}, h), a)
 		}
@@ -941,6 +945,9 @@ func (f *Factory) seatOf(ctx context.Context, c Config, a engine.Action) (who, w
 		if why := f.leavesTo(a, cloud.Host{This: true}); why != "" {
 			return "", why, nil, nil
 		}
+		if why := f.shortHere(a); why != "" {
+			return "", why, []string{f.me()}, nil
+		}
 		if !check {
 			if why := f.passedOver(a, f.me()); why != "" {
 				return "", why, nil, nil
@@ -1198,6 +1205,9 @@ func (f *Factory) unfit(ctx context.Context, h cloud.Host, a engine.Action, targ
 }
 
 func (f *Factory) roomAt(ctx context.Context, h cloud.Host, o offer, a engine.Action, held map[string][]engine.Action) (why string, is refusing) {
+	if why := f.shortFor(h, a); why != "" {
+		return why, crowded
+	}
 	if a.Kind == engine.KindCheck {
 		return "", perhaps
 	}
@@ -1205,14 +1215,11 @@ func (f *Factory) roomAt(ctx context.Context, h cloud.Host, o offer, a engine.Ac
 		return crowdedOr(f.room(ctx, a))
 	}
 	why, full := f.crowded(ctx, a, held, f.held()[h.Worker()], "it", o.Items)
-	if why == "" && a.NoPlace {
-		c, err := f.Config(ctx)
-		if err != nil {
-			return err.Error(), perhaps
-		}
-		why = lean(a, limitsOf(f.typeAt(f.inForce(c), h)), o.Load)
+	needsPlace := !a.NoPlace && !f.mayClear(a)
+	if full && !needsPlace {
+		why, full = "", false
 	}
-	if o.Full != "" && !placesIn(held)[placeFor(a, held[a.Item])] && !a.NoPlace && (why == "" || full) {
+	if o.Full != "" && !placesIn(held)[placeFor(a, held[a.Item])] && needsPlace && (why == "" || full) {
 		return o.Full, crowded
 	}
 	return crowdedOr(why, full)
