@@ -45,6 +45,9 @@ item comes nearer to its end when it gets to a step that is new to it and not pa
 With `--json`, `Progress` of `satelle status` has the three as `Open`, `Longest` and `Nothing`, and each item in `Items`.
 `Next` of `satelle story show` has the item. `By` says what moves it: `runs`, `place`, `time`, `item`, `person` or
 `agent`, and is not there when nothing does. `Name`, `Items` and `Until` say which, and `Says` says it in words.
+The server says the same as `progress` of [the part `status`](#ask-the-server). For a factory whose rows an earlier
+release wrote, it is right only after they are
+[written anew](HOSTING.md#the-live-rows) once: those rows do not hold when an item last came nearer to its end.
 The line that begins with `orchestrator:` says
 [whether an orchestrator session is there](#whether-an-orchestrator-session-is-there),
 in a factory that sets `session.gone_after`.
