@@ -30,6 +30,7 @@ func TestEachProgramIsStartedWithThesePermissions(t *testing.T) {
 	judges := reads
 	judges.reads = []string{"/opt/satelle story show ", "/opt/satelle log "}
 	judges.notes = []string{"/opt/satelle finding new found ", "/opt/satelle finding new unchecked "}
+	closed := session{id: "ID", dir: "/empty", prompt: "PROMPT", file: "/session/prompt.md", noTools: true}
 	asks := works
 	asks.asks = "/opt/satelle may-change press release print"
 	gives, both := works, asks
@@ -64,6 +65,9 @@ func TestEachProgramIsStartedWithThesePermissions(t *testing.T) {
 		{"claude", reads, []string{"--print", "--session-id", "ID", "--output-format", "stream-json", "--verbose",
 			"--permission-mode", "dontAsk", "--permission-prompts", "none", "--setting-sources", "", "--strict-mcp-config", "--disable-slash-commands",
 			"--json-schema", verdictSchema, "--tools", "Read,Glob,Grep", "--add-dir", "/facts", "--add-dir", "/came/with"}},
+		{"claude", closed, []string{"--print", "--session-id", "ID", "--output-format", "stream-json", "--verbose",
+			"--permission-mode", "dontAsk", "--permission-prompts", "none", "--setting-sources", "", "--strict-mcp-config", "--disable-slash-commands",
+			"--json-schema", verdictSchema, "--tools", "", "--disallowedTools", "mcp__*"}},
 		{"claude", judges, []string{"--print", "--session-id", "ID", "--output-format", "stream-json", "--verbose",
 			"--permission-mode", "dontAsk", "--permission-prompts", "none", "--setting-sources", "", "--strict-mcp-config", "--disable-slash-commands",
 			"--json-schema", verdictSchema, "--tools", "Read,Glob,Grep,Bash", "--add-dir", "/facts", "--add-dir", "/came/with",

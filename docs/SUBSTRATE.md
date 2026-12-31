@@ -735,6 +735,7 @@ steps = { release = ["print"] }
 | `agents.NAME.check` | How long after its last check `serve` asks the agent a short question again. A session that did its work counts as a check. Without it the agent is asked again 6 hours after a result, and 15 minutes after a failure. An agent that did not answer in time on a machine under load is asked once more after one minute, whatever this says: see [Check a machine](RUN.md#check-a-machine). Each agent is also asked when `serve` starts. While an agent is at its limit, `again` counts in place of `check`. A machine where it was then found not to be signed in is chosen for that question again after `satelle machine check`, or when the limit is over. A result counts as current for twice the time to the next question and one `limit`; after that the agent is shown as not checked lately. |
 | `agents.NAME.at_once` | How many of its sessions run at once. Without it there is no limit but the machine's. |
 | `agents.NAME.sign_in` | The variables the program signs in with, which are kept in its environment. On a machine started with `satelle worker --start` the program gets no other variable that looks like a secret, and none that only another agent names. None of them can also be the name of a secret. |
+| `agents.NAME.no_tools` | With `true`, this agent gets no tool as the reader of any gate, nor as the reviewer of an action. Without it the tools stay. What such a reader sees, which programs cannot have the key and how long a prompt may be is in "A reader without tools". Refused for an agent on `grok` or `agy`, for one whose `fallback` has no `no_tools`, and for one that does the work of a step or answers in `requests.talk`, also as a fallback. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 
 ## tools.toml
 
@@ -979,7 +980,8 @@ A gate is one of `command`, `review` with `agents`, `person`, or `ask` with `ans
 | `gates.NAME.agents` | The agents that read. |
 | `gates.NAME.evidence` | The results that the reader is given, each as `steps.NAME` or `gates.NAME`. `steps.NAME` is the last result of the step's own work, without that of its gates. `gates.NAME` is the last result of that gate, at whichever step it ran, from each of its agents. The section Evidence of the prompt then holds these and no others, and with `[]` there is no such section. The reason of the last move is not told either. For the gate of a route, the reason given with the asked move still is. Without the key the reader is given the reason of the last move, and the last result of every step and gate. Every workflow that uses the gate must have the steps and gates named. Only for a gate with `review`. A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
 | `gates.NAME.criteria` | With `true`, each reader judges each criterion of the text. See "A verdict for each criterion". Only for a gate with `review`, and not for one with `room` nor for the one that `look.gate` names. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
-| `gates.NAME.satelle` | With `true`, each reader may run `satelle story show ID` and `satelle log ID` for any item of the factory, or of another one that the person of the machine may read, and `satelle finding new found TEXT` and `satelle finding new unchecked TEXT` for the item that it judges. It may run no other command, apart from the two of `agy` that find files. The facts of its session name all four. The reader can then see results that `evidence` leaves out. Only for a gate with `review`, and without the key the reader gets no such command. With `claude` it needs version 2.1.295 of that program or later. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
+| `gates.NAME.satelle` | With `true`, each reader may run `satelle story show ID` and `satelle log ID` for any item of the factory, or of another one that the person of the machine may read, and `satelle finding new found TEXT` and `satelle finding new unchecked TEXT` for the item that it judges. It may run no other command, apart from the two of `agy` that find files. The facts of its session name all four. The reader can then see results that `evidence` leaves out. An agent with `no_tools` gets none of these commands. Only for a gate with `review`, and without the key the reader gets no such command. With `claude` it needs version 2.1.295 of that program or later. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
+| `gates.NAME.no_tools` | With `true`, the readers of this gate get no tool, whichever agents read. Without it the tools stay. See "A reader without tools". Only for a gate with `review`, not together with `satelle`, and not when one of its agents, or the fallback of one, is on `grok` or `agy`. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `gates.NAME.combine` | With more than one agent, how many must pass: `all`, `any` or `majority`. |
 | `gates.NAME.other_family` | The reader's model must be of another family than those that did the work. |
 | `gates.NAME.person` | The person or role that answers. |
@@ -1012,6 +1014,23 @@ holds both tries, and the result of the first says `Again`.
 Of the reply of an agent, at a step or a gate, the next step gets the reason. Text that the agent wrote beside its
 answer is not given on. The reason of a failed one therefore holds each finding in full, with the file and the line
 where it has one. Satelle says this to each agent where it asks for the verdict.
+
+### A reader without tools
+
+A reader for which `gates.NAME.no_tools` or `agents.NAME.no_tools` is set can read, list or search no file, run no command
+and open no page. A text that somebody else wrote can then lead it to nothing but its answer. Most gates have to read the
+code that they judge, so the tools stay for every reader without either key.
+
+- It judges by its prompt alone: the skill, the principles, the text of the item, the results under Evidence, the messages
+  and the facts. The prompt says that it has no tool, and tells it to open no file and to run no command.
+- It sees neither the change nor the attachments. An output that it has to judge must be the result of an earlier step or
+  gate, which is in the prompt.
+- Only `claude` can have the keys. `grok` and `agy` cannot: no way is known to take every tool of theirs away.
+  `satelle check` and `satelle apply` refuse them there.
+- A prompt of more than 400000 bytes is not given to it, and one that is too long for its model is not judged either. The
+  gate then could not be done, with that as the reason. No part of a prompt is judged.
+- Both keys are set only when every machine and the server run a release that knows them. An earlier one cannot read the
+  file.
 
 ### Gates before the push
 
@@ -3092,7 +3111,7 @@ refusals = 2
 - The reviewer is a cold reader, with a clean checkout of the revision that the item is at. It is given the skill, the
   text of the item, the action, who asked for it, the result of the step that asked, and the newest actions that the
   operator has dealt with, each with its title, options, answer and note, and for an `allow` with its act, target and command. What was sent back is among them. No other
-  agent is given what it said.
+  agent is given what it said. A reviewer whose agent has `no_tools` gets no checkout.
 - The settings of the review, the agent and the skill are those of the commit that the item is on.
 - `passed` hands the action to the operator, when there is room under `actions.at_once`. Until then `satelle status`
   and the pages do not count it.

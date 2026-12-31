@@ -470,6 +470,14 @@ func missing(set *engine.Set, dir string, c Config, agents map[string]Agent, too
 			}
 		}
 	}
+	worker := func(at, name string) {
+		agent(at, name)
+		for _, who := range withFallback(agents, name) {
+			if agents[who].NoTools {
+				faults = append(faults, fmt.Sprintf("%s: agent %s has no_tools, and only a cold reader can go without tools", at, who))
+			}
+		}
+	}
 	secret := func(at string, list ...string) {
 		for _, name := range list {
 			if _, ok := c.Secrets[name]; !ok {
@@ -544,7 +552,7 @@ func missing(set *engine.Set, dir string, c Config, agents map[string]Agent, too
 	if r := set.Requests; r != nil && r.Talk != nil {
 		at := set.From["table requests"] + ": requests.talk"
 		skill(at, r.Talk.Skill)
-		agent(at, r.Talk.Agent)
+		worker(at, r.Talk.Agent)
 	}
 	for i, r := range set.Rules.Rule {
 		repository(fmt.Sprintf("%s: workflows, rule %d", set.From["table workflows"], i+1), r.Repository)
@@ -583,6 +591,15 @@ func missing(set *engine.Set, dir string, c Config, agents map[string]Agent, too
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(agents)) {
+		if a := agents[name]; a.NoTools {
+			at := fmt.Sprintf("%s: agents.%s has no_tools, and ", agentsFile, name)
+			if adapters[a.Program].toolless == nil {
+				faults = append(faults, at+keepsTools(a.Program))
+			}
+			if a.Fallback != "" && !agents[a.Fallback].NoTools {
+				faults = append(faults, at+"its fallback "+a.Fallback+" has not")
+			}
+		}
 		for _, variable := range agents[name].SignIn {
 			if _, ok := c.Secrets[variable]; ok {
 				faults = append(faults, fmt.Sprintf("%s: agents.%s.sign_in names %s, which is a secret of %s, and no agent gets one", agentsFile, name, variable, configFile))
@@ -609,7 +626,7 @@ func missing(set *engine.Set, dir string, c Config, agents map[string]Agent, too
 			secret(set.From["workflow "+flow]+": "+at, s.Secrets...)
 			repository(set.From["workflow "+flow]+": "+at+", when", s.When.Repository)
 			skill(at, s.Skill)
-			agent(at, s.Agent)
+			worker(at, s.Agent)
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(set.Gates)) {
@@ -620,11 +637,31 @@ func missing(set *engine.Set, dir string, c Config, agents map[string]Agent, too
 		repository(set.From[at]+": "+at+", when", g.When.Repository)
 		skill(at, g.Review)
 		agent(at, g.Agents...)
+		for _, name := range g.Agents {
+			for _, who := range withFallback(agents, name) {
+				if program := agents[who].Program; g.NoTools && adapters[program].toolless == nil {
+					faults = append(faults, fmt.Sprintf("%s: it has no_tools, and %s, which agent %s runs on", at, keepsTools(program), who))
+				}
+			}
+		}
 	}
 	if len(faults) != 0 {
 		return errors.New(strings.Join(faults, "\n"))
 	}
 	return nil
+}
+
+func withFallback(agents map[string]Agent, name string) (list []string) {
+	for _, who := range []string{name, agents[name].Fallback} {
+		if _, ok := agents[who]; ok {
+			list = append(list, who)
+		}
+	}
+	return list
+}
+
+func keepsTools(program string) string {
+	return "Satelle cannot take all tools away from " + program
 }
 
 func scriptIn(dir, name string) string { return filepath.Join(dir, "scripts", name) }

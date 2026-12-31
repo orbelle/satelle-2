@@ -344,7 +344,8 @@ var claude = adapter{
 		read:    claudeAllows,
 		write:   claudeAllow,
 	},
-	atWork: &atWork{most: 10000, ends: claudeEnds, gives: claudeGives},
+	toolless: &toolless{sets: []string{"CLAUDE_CODE_DISABLE_ATTACHMENTS=1", "DISABLE_COMPACT=1"}, most: 400000},
+	atWork:   &atWork{most: 10000, ends: claudeEnds, gives: claudeGives},
 	args: func(s session) []string {
 		tools := []string{"Read", "Glob", "Grep"}
 		if len(s.writes) != 0 {
@@ -352,6 +353,9 @@ var claude = adapter{
 		}
 		if len(s.commands)+len(s.reads) != 0 {
 			tools = append(tools, "Bash")
+		}
+		if s.noTools {
+			tools = nil
 		}
 		args := slices.Concat([]string{"--print", "--session-id", s.id}, s.option("--model", s.model), s.option("--effort", s.effort), []string{
 			"--output-format", "stream-json", "--verbose",
@@ -370,6 +374,9 @@ var claude = adapter{
 		}
 		if len(rules) != 0 {
 			args = append(append(args, "--allowedTools"), rules...)
+		}
+		if s.noTools {
+			args = append(args, "--disallowedTools", "mcp__*")
 		}
 		return args
 	},
