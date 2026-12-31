@@ -72,6 +72,18 @@ func (f *Factory) target(id string) (string, error) {
 }
 
 func (f *Factory) place(ctx context.Context, id string) (place, error) {
+	p, err := f.placeOf(id)
+	if err != nil || p.name == "" {
+		return p, err
+	}
+	c, err := f.Config(ctx)
+	if err != nil {
+		return p, err
+	}
+	return f.placeBy(id, c)
+}
+
+func (f *Factory) placeOf(id string) (place, error) {
 	name, err := f.target(id)
 	if err != nil {
 		return place{}, err
@@ -79,15 +91,18 @@ func (f *Factory) place(ctx context.Context, id string) (place, error) {
 	p := place{id: id, name: name, tree: tree{dir: f.workDir(id), ceiling: f.runtime("work")}}
 	if name == "" {
 		p.gitDir = f.runtime("files", id+".git")
-		return p, nil
 	}
-	c, err := f.Config(ctx)
-	if err != nil {
+	return p, nil
+}
+
+func (f *Factory) placeBy(id string, c Config) (place, error) {
+	p, err := f.placeOf(id)
+	if err != nil || p.name == "" {
 		return p, err
 	}
 	var ok bool
-	if p.repository, ok = c.Repositories[name]; !ok {
-		return p, fmt.Errorf("%s targets repository %s, and %s does not hold it", id, name, configFile)
+	if p.repository, ok = c.Repositories[p.name]; !ok {
+		return p, fmt.Errorf("%s targets repository %s, and %s does not hold it", id, p.name, configFile)
 	}
 	it, err := f.item(id)
 	if err != nil {

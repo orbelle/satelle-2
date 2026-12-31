@@ -66,6 +66,7 @@ type Status struct {
 	Unpassed     []Unpassed      `json:",omitempty"`
 	Settings     []Setting       `json:",omitempty"`
 	Unheard      []Unheard       `json:",omitempty"`
+	Unbrought    []Unbrought     `json:",omitempty"`
 	Messages     []Line          `json:",omitempty"`
 	Past         *Strayed        `json:",omitempty"`
 
@@ -287,8 +288,10 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		}
 	}
 	var said offer
+	var unbrought []Unbrought
 	prime := true
 	if joined != nil {
+		unbrought = f.unbrought(joined.Hosts)
 		for i, h := range joined.Hosts {
 			switch {
 			case !h.This:
@@ -305,7 +308,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		}
 	}
 	s := Status{Name: c.Name, Applied: source, Newer: f.newer(ctx, source), Serving: serving, Items: c.Machine.Most,
-		Runs: []Line{}, Places: []Line{}, Waits: []Line{}, Person: []Line{}, Orchestrator: []Line{}, OnHold: []Line{}, Queues: []Line{}, Load: []Load{}, Agents: agents, Machine: load, Joined: joined, Unread: unread}
+		Runs: []Line{}, Places: []Line{}, Waits: []Line{}, Person: []Line{}, Orchestrator: []Line{}, OnHold: []Line{}, Queues: []Line{}, Load: []Load{}, Agents: agents, Machine: load, Joined: joined, Unread: unread, Unbrought: unbrought}
 	running := f.inForce(c)
 	if f.takesNothing(running, cloud.Host{This: true}) {
 		s.Items = 0

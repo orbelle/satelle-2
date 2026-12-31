@@ -98,6 +98,7 @@ container" in RUN.md.
 | `machine.follow_prime` | With `true`, a machine that is not prime installs the release that the prime runs, when that one is newer, and goes on as it. Without it nothing is installed by itself. A program from before this key cannot read it: see "Take a new release" in RUN.md. |
 | `machine.prime_grace` | How long the machine that was prime is waited for after an outage of the server, from the moment the server answers again. Without it that is 1 minute; with `0s` the first machine to ask is prime. A program from before this key cannot read it, as with `machine.follow_prime`. |
 | `machine.work_grace` | How long the work of a machine that the server does not hear is kept, from when it was last heard, before the prime starts it again. Without it that is 5 minutes; with `0s` it is started again when the lease of 20 seconds ends. See "When the server does not answer" in RUN.md. A program from before this key cannot read it, as with `machine.follow_prime`. |
+| `machine.push_wait` | How long a machine keeps trying to bring over the work of a step that has ended, when the git server refuses its push or when it cannot fetch the applied commit of the factory, counted from the end of the work. Without it that is 30 minutes. It is never less than 2 minutes, also with `0s`. See "Which machine a step goes to". A program from before this key cannot read it, as with `machine.follow_prime`. |
 | `machine.quiet_after` | How long nothing comes from what runs before the screen of `satelle` says that it is quiet, and for how long. Without it that is 5 minutes; `0s` is refused. A program from before this key cannot read it, as with `machine.follow_prime`. |
 | `machine.room_after` | How long an item that is ready may find no machine with a free place before the list Actions has the limit `short of room`. Without the key there is no such limit; `0s` is refused. The prime counts the time in memory, so with a new prime, or when `serve` is started again, it begins anew. See "What holds the factory back" in RUN.md. A program from before this key cannot read it, as with `machine.follow_prime`. |
 | `parallel.limit` | Taken over once as a running setting, and then without effect: see "Running settings". The other keys of `parallel` stay here. They count with that setting, and without it too: the table alone, also an empty one, lets the machines make the number. See "How many stories a factory runs". |
@@ -1421,8 +1422,8 @@ A step or gate that a machine could not do because of something it lacks is not 
 There are two causes:
 
 - **The git server refuses the push of the result.** It answered, and did not take the commit, for example because the
-  token of the machine may not push a file under `.github/workflows`. Satelle tries for 2 minutes before it counts as a
-  refusal.
+  token of the machine may not push a file under `.github/workflows`. The work is not lost at once: see "Work that waits
+  to be brought over" below. It counts as a refusal when `machine.push_wait` is over.
 - **The step or gate ends with `cannot` and says what the machine lacks.** An agent writes it in `lacks`, beside the
   verdict `cannot`. A script writes it to the file that `SATELLE_LACKS` names, and ends with 75:
 
@@ -1432,8 +1433,9 @@ command -v scanner > /dev/null || { echo "the program scanner" > "$SATELLE_LACKS
 
 What follows from it:
 
-- The attempt does not count, and neither does a commit that it made. The step begins again on another machine that may take
-  it and has a free place, at once. The first machine gets all other work as before.
+- The attempt does not count, and neither does a commit that it made: after a refused push once `machine.push_wait` is over,
+  and after `cannot` with `lacks` at once. The step then begins again on another machine that may take it and has a free
+  place. The first machine gets all other work as before.
 - A gate of `before_push` runs inside its step, so then the step is kept from the machine.
 - It holds for that step or gate of that story, also after the story was sent back to it, after another machine has become
   prime, and after `satelle serve` was started again.
@@ -1445,6 +1447,21 @@ What follows from it:
   After a secret that could not be read it can go there as soon as the secret has been read there again.
 - `cannot` without `lacks`, and 75 without a text in the file, say nothing about the machine. The story then goes where
   `stuck` says.
+
+**Work that waits to be brought over.** When the git server refuses the push of a finished step, its machine keeps the
+commit and the step, and tries again until `machine.push_wait` is over, which is 30 minutes from the end of the work when
+nothing is set:
+
+- Once the git server takes the commit, the story goes on from it, and nobody does the work again. Its gates judge it like
+  any other commit.
+- The same holds when the machine cannot fetch a commit of the factory that was applied while the step ran. It brings the
+  work over once it has that commit.
+- A commit that a gate of `before_push` stopped is not pushed, and one that it has not judged yet is judged first.
+- Until then `satelle status` lists it under "work that waits to be brought over", with the story, the machine, the commit,
+  what is waited for and until when.
+- After that time the step begins again without that work. `satelle log` of the story names the machine and the commit that
+  stayed there.
+- A git server that does not answer at all is tried for 2 minutes.
 
 An agent at a step with `commands` also says in `missed` when its cause for `cannot` is that it called a command of the step
 by a wrong path or name: it gives that call as it was written. When a session ends without this field after a refusal,

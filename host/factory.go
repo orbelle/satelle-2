@@ -31,6 +31,7 @@ const (
 	agentsFile   = "agents.toml"
 	graced       = time.Minute
 	worksOn      = 5 * time.Minute
+	pushesOn     = 30 * time.Minute
 )
 
 type Config struct {
@@ -90,6 +91,7 @@ type Machine struct {
 
 	PrimeGrace *engine.Duration `toml:"prime_grace"`
 	WorkGrace  *engine.Duration `toml:"work_grace"`
+	PushWait   *engine.Duration `toml:"push_wait"`
 	QuietAfter *engine.Duration `toml:"quiet_after"`
 	RoomAfter  *engine.Duration `toml:"room_after"`
 
@@ -114,6 +116,13 @@ func (m Machine) workGrace() time.Duration {
 		return worksOn
 	}
 	return time.Duration(*m.WorkGrace)
+}
+
+func (m Machine) pushWait() time.Duration {
+	if m.PushWait == nil {
+		return pushesOn
+	}
+	return max(time.Duration(*m.PushWait), stubborn)
 }
 
 func (m Machine) quietAfter() time.Duration {

@@ -801,7 +801,7 @@ func TestAResultWhoseCommitCannotBePushedDoesNotCount(t *testing.T) {
 	git(t, w.child, "remote", "set-url", "origin", bare)
 	git(t, p.dir, "reset", "--quiet", "--hard", made)
 	refusesPushes(t, bare, "the token may not write a workflow")
-	if r = w.safe(t.Context(), a, done, time.Now().Add(-stubborn)); r.Lost == "" || !strings.Contains(r.Lacks, "the token may not write a workflow") {
+	if r = w.safe(t.Context(), a, done, time.Now().Add(-pushesOn)); r.Lost == "" || !strings.Contains(r.Lacks, "the token may not write a workflow") {
 		t.Errorf("a refusal of the git server is not told apart: %+v", r)
 	}
 	if _, kept := w.gaveBack.Load(refusal{"sto_1", "first", "host 1"}); kept {

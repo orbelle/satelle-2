@@ -215,6 +215,18 @@ func TestStatusSaysUntilWhenTheWorkOfAMachineIsKept(t *testing.T) {
 	}
 }
 
+func TestStatusNamesWorkThatWaitsToBeBroughtOver(t *testing.T) {
+	t.Parallel()
+	s := busy()
+	s.Joined.Hosts = append(s.Joined.Hosts, cloud.Host{ID: 2, Machine: "mac"})
+	const commit = "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567"
+	s.Unbrought = []host.Unbrought{{Event: 7, Machine: 2, Item: "sto_1", Step: "code", Commit: commit, For: "the token\nmay not write", Until: time.Date(2026, 12, 30, 22, 56, 0, 0, time.Local)}}
+	said := printed(s)
+	if !regexp.MustCompile(`\nwork that waits to be brought over\n +sto_1 +code +mac +commit ` + commit + ` +waits until 2026-12-30 22:56:00 for: the token may not write\n`).MatchString(said) {
+		t.Errorf("status does not say where the work is, what it waits for and until when:\n%s", said)
+	}
+}
+
 func TestTheLogNamesMachines(t *testing.T) {
 	t.Parallel()
 	checked := func(sequence uint64, name string) ledger.Event {

@@ -444,6 +444,14 @@ func (c call) print(s host.Status) {
 		c.table(rows)
 	}
 	c.asks(s.Asks)
+	if len(s.Unbrought) != 0 {
+		c.say("\nwork that waits to be brought over")
+		var rows [][]string
+		for _, u := range s.Unbrought {
+			rows = append(rows, []string{u.Item, u.Step, plain(cloud.NameOf(machinesIn(s), u.Machine)), "commit " + u.Commit, "waits until " + clock(u.Until) + " for: " + plain(u.For)})
+		}
+		c.table(rows)
+	}
 	for _, part := range equipment(s) {
 		if len(part.rows) == 0 {
 			continue

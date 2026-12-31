@@ -132,6 +132,11 @@ func (c counted) Run(ctx context.Context, a engine.Action) engine.Report {
 	if why := c.f.marksUnread(err); why != "" {
 		return engine.Report{Verdict: engine.Cannot, Reason: why, Lost: why}
 	}
+	if err == nil && a.Gate == "" && r.Lost == "" {
+		if why := c.f.endsWithoutApplied(ctx, a); why != "" {
+			return engine.Report{Verdict: engine.Cannot, Reason: why, Lost: why}
+		}
+	}
 	if err == nil && a.Gate == "" {
 		err = c.f.caughtUp(ctx, a)
 	}
@@ -855,7 +860,7 @@ func (f *Factory) perform(ctx context.Context, a engine.Action) (engine.Report, 
 	if c := handOf(ctx).at(); c != nil {
 		agent, made.id = c.agent, c.session
 		if s.item, err = f.item(a.Item); err == nil {
-			s.place, err = f.place(ctx, a.Item)
+			s.place, err = f.placeHere(ctx, a)
 		}
 		if err != nil {
 			return engine.Report{}, err

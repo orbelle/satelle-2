@@ -811,6 +811,17 @@ func TestHowLongWorkIsKeptIsASettingOfTheFactory(t *testing.T) {
 	holds(t, err, "is not a length of time")
 }
 
+func TestHowLongWorkWaitsToBeBroughtOverIsASettingOfTheFactory(t *testing.T) {
+	t.Parallel()
+	for text, want := range map[string]time.Duration{"": 30 * time.Minute, "push_wait = \"3h\"\n": 3 * time.Hour, "push_wait = \"0s\"\n": 2 * time.Minute} {
+		if c, err := config(t, "[machine]\n"+text); err != nil || c.Machine.pushWait() != want {
+			t.Errorf("with %q work waits for %s: %v", text, c.Machine.pushWait(), err)
+		}
+	}
+	_, err := config(t, "[machine]\npush_wait = \"-1m\"\n")
+	holds(t, err, "is not a length of time")
+}
+
 func TestWhenAStandstillIsSaidIsASettingOfTheFactory(t *testing.T) {
 	t.Parallel()
 	for text, want := range map[string]time.Duration{"": 5 * time.Minute, "quiet_after = \"10m\"\n": 10 * time.Minute} {
