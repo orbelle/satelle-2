@@ -251,12 +251,10 @@ func (v view) next() []Action {
 		return v.end(CauseOver, v.mixed())
 	case it.Process:
 		return v.wait("%s", forManage)
-	case it.Paused != nil:
+	case v.rests():
 		return v.paused()
 	case it.Call != nil:
 		return v.called()
-	case v.overstays():
-		return v.expires()
 	case it.Request != nil:
 		return v.request()
 	case v.step.Park:
@@ -290,7 +288,7 @@ func (v view) next() []Action {
 	if began.IsZero() && !v.step.works() && len(v.step.Gates) == 0 {
 		began = it.Entered.Add(it.Rested)
 	}
-	if v.step.Queue == "" && !began.IsZero() && len(it.Waiting) == 0 && v.spent(v.step.Limit, began) {
+	if v.step.Queue == "" && !began.IsZero() && len(it.Waiting) == 0 && v.spent(v.step.stay(), began) {
 		return v.ranOut()
 	}
 	if v.step.Stories != nil {
@@ -359,17 +357,6 @@ func (v view) mixed() string {
 	return fmt.Sprintf("it carries stories of %d repositories (%s), and a task works in one", len(of), strings.Join(of, ", "))
 }
 
-func (v view) overstays() bool {
-	open := v.it.Open[""]
-	return open.NoPlace && open.Kind == KindCommand && v.spent(v.step.placeless(), open.Started)
-}
-
-func (v view) expires() []Action {
-	a := v.base(KindExpire, fmt.Sprintf("the limit of %s for work without a place ran out", v.step.placeless()))
-	a.Attempt = v.it.Open[""].Attempt
-	return []Action{a}
-}
-
 func (v view) called() []Action {
 	open := v.it.Call
 	if open.For != ForReview || v.it.Revision.ID == "" {
@@ -387,6 +374,10 @@ func (v view) called() []Action {
 	}
 	a.Reason = fmt.Sprintf("action %d is reviewed before the operator sees it", open.ID)
 	return []Action{a}
+}
+
+func (v view) rests() bool {
+	return v.it.Paused != nil && (v.it.Request == nil || !v.it.Paused.Leaving)
 }
 
 func (v view) paused() []Action {
@@ -408,7 +399,11 @@ func (v view) onHold() string {
 	} else if !p.Until.IsZero() {
 		until = p.Until.UTC().Format(time.RFC3339)
 	}
-	return fmt.Sprintf("on hold until %s: %s", until, p.Reason)
+	says := fmt.Sprintf("on hold until %s: %s", until, p.Reason)
+	if v.it.Declined != "" {
+		says += "; its last move was declined: " + v.it.Declined
+	}
+	return says
 }
 
 func (v view) patience(gate string, part int, asked bool) (left time.Duration, limit Duration, set bool) {
@@ -454,7 +449,8 @@ func (v view) timed() bool {
 	}
 	timed := v.step.Limit != 0 || v.step.Queue != "" || v.step.NoPlace
 	for _, open := range v.it.Open {
-		timed = timed || v.set.Gates[open.Gate].most() != 0
+		g := v.set.Gates[open.Gate]
+		timed = timed || g.light() || g.most(open.Asked) != 0
 	}
 	if len(v.it.Waiting) == 0 {
 		return timed
@@ -725,7 +721,7 @@ func (v view) ask(name string, part int, g Gate) Action {
 			a.Last = g.last(v.it.Yes[key(name, part)], v.it.Revision)
 		}
 	case g.Ask != "":
-		a.Kind, a.Command = KindAsk, g.Ask
+		a.Kind, a.Command, a.NoPlace, a.Apart = KindAsk, g.Ask, true, false
 	default:
 		a.Command = g.Command
 	}
@@ -743,8 +739,8 @@ func (v view) ask(name string, part int, g Gate) Action {
 
 func (v view) pending(name string, part int, g Gate, open Attempt) Action {
 	a := v.base(KindWait, fmt.Sprintf("%s is under way, attempt %d", WorkOf(name), open.Attempt))
-	if v.spent(g.most(), open.Started) {
-		a = v.base(KindExpire, fmt.Sprintf("the limit of %s ran out", g.most()))
+	if most := g.most(open.Asked); v.spent(most, open.Started) {
+		a = v.base(KindExpire, fmt.Sprintf("the limit of %s ran out", most))
 	} else if open.Asked {
 		a = v.base(KindCheck, "gate "+name+" has been asked and not answered")
 		a.seq = open.seq
@@ -866,6 +862,7 @@ func (v view) met(id string) bool {
 
 type row struct {
 	it     *Item
+	order  int
 	urgent bool
 	rank   int
 	over   bool
@@ -880,7 +877,7 @@ func (d decider) rows() (rows []row) {
 		if len(next) == 0 {
 			continue
 		}
-		r := row{it: it, rank: d.view(it).rank(), next: next}
+		r := row{it: it, order: d.state.orders(it), rank: d.view(it).rank(), next: next}
 		if next[0].Look != nil {
 			r.rank = 3
 		} else if slices.ContainsFunc(next, Action.Works) {
@@ -904,7 +901,7 @@ func (a row) before(b row) int {
 		}
 		return 1
 	}
-	order := cmp.Or(yes(a.urgent, b.urgent), cmp.Compare(a.rank, b.rank), yes(a.over, b.over))
+	order := cmp.Or(earlier(a.order, b.order), yes(a.urgent, b.urgent), cmp.Compare(a.rank, b.rank), yes(a.over, b.over))
 	if order == 0 && !a.over {
 		order = cmp.Compare(b.holds, a.holds)
 	}

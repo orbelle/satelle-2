@@ -333,6 +333,7 @@ func TestAMachineAloneThatTakesNothingNewSaysSoOfEachItemThatWaits(t *testing.T)
 	w.put(map[string]string{
 		"workflows/written.toml": "name = \"written\"\nstart = \"first\"\n[steps.first]\nagent = \"writer\"\nskill = \"write-article\"\n" + last,
 		"workflows/asked.toml":   "name = \"asked\"\nstart = \"first\"\n[steps.first]\ngates = [\"asked\"]\n" + last,
+		"workflows/tidy.toml":    strings.Replace(tidy, "command = \"tidy\"", "command = \"small\"", 1) + "on = \"machine\"\n",
 		"workflows/rules.toml":   "[gates.asked]\nask = \"small\"\nanswer = \"small\"\n" + onlyRule})
 	for id, workflow := range map[string]string{"sto_command": "small", "sto_agent": "written", "sto_asked": "asked"} {
 		must(t, w.Book.Create(id, engine.Created{Title: id, Repository: "child", Workflow: workflow}, ann))
@@ -354,8 +355,13 @@ func TestAMachineAloneThatTakesNothingNewSaysSoOfEachItemThatWaits(t *testing.T)
 			}
 		}
 	}
+	tasks, err := w.StartSchedule("tidy", "", engine.Actor{Name: "session", Kind: ledger.KindAgent, Roles: []string{engine.Orchestrator}})
+	must(t, err)
+	_, err = w.made(t.Context(), tasks[0])
+	must(t, err)
+	w.recorded(tasks[0])
 	w.sets(hostname(), "max_stories=0")
-	says("with nothing new", map[string]string{"sto_command": nothingNew, "sto_agent": nothingNew, "sto_asked": "gate asked waits for an answer from outside, and nobody looks for it: " + nothingNew})
+	says("with nothing new", map[string]string{tasks[0]: "is due, and serve is not running", "sto_command": nothingNew, "sto_agent": nothingNew, "sto_asked": "gate asked waits for an answer from outside, and nobody looks for it: " + nothingNew})
 	w.sets(hostname(), "max_stories=")
 	says("given work again", map[string]string{"sto_command": "is due, and serve is not running", "sto_agent": "agent writer is at its limit until "})
 }
@@ -374,7 +380,7 @@ func TestStatusHasTheTypeOfEveryMachine(t *testing.T) {
 	}
 	alone(engine.Balanced)
 	w.begun.Type = engine.Dedicated
-	alone(engine.Dedicated)
+	alone(engine.Server)
 	w.sets("", "machine_type=balanced")
 	alone(engine.Balanced)
 	w.sets("", "machine_type=")
@@ -387,7 +393,7 @@ func TestStatusHasTheTypeOfEveryMachine(t *testing.T) {
 	w.sets("desk", "machine_type=balanced")
 	s, err := w.Status(t.Context())
 	must(t, err)
-	if want := map[int64]string{1: engine.Dedicated, 2: engine.Dedicated, 3: engine.Balanced, 4: engine.Dedicated, 5: engine.Balanced, 6: engine.Balanced}; !maps.Equal(s.Joined.Types, want) {
+	if want := map[int64]string{1: engine.Server, 2: engine.Server, 3: engine.Balanced, 4: engine.Server, 5: engine.Balanced, 6: engine.Balanced}; !maps.Equal(s.Joined.Types, want) {
 		t.Errorf("the machines are %v, and not %v", s.Joined.Types, want)
 	}
 }
@@ -465,7 +471,7 @@ func TestStatusReadsTheLoadThatServeLeft(t *testing.T) {
 	}
 	look := func() Status {
 		t.Helper()
-		f, err := Look(w.Root, t.TempDir())
+		f, err := Look(t.Context(), w.Root, t.TempDir())
 		must(t, err)
 		defer f.Close()
 		s, err := f.Status(t.Context())

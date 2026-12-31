@@ -24,6 +24,7 @@ import (
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/blob"
 	"github.com/orbelle/satelle/v2/cloud/pages"
+	"github.com/orbelle/satelle/v2/cloud/service"
 	"github.com/orbelle/satelle/v2/cloud/store"
 	"github.com/orbelle/satelle/v2/ledger"
 )
@@ -241,6 +242,7 @@ func (o source) Keep(ctx context.Context, factory string) error {
 		for _, f := range s.files {
 			if err := o.web.Contents.Put(sending, s.In(factory).Content(f.SHA256), f.Size, f.SHA256, io.NewSectionReader(f.content, 0, f.Size)); err != nil {
 				o.web.Log.Printf("a file was not kept: %v", err)
+				service.Fail(ctx, err)
 				return errStore
 			}
 		}
@@ -272,6 +274,7 @@ func (w *web) drop(ctx context.Context, c store.Content) {
 	defer func() { <-w.drops }()
 	if err := w.store.DropContent(ctx, c, w.Contents.Delete); err != nil {
 		w.Log.Printf("content that was taken away is not deleted yet, and is tried again: %v", err)
+		service.Fail(ctx, err)
 	}
 }
 
@@ -336,6 +339,7 @@ func (w *web) attachment(out http.ResponseWriter, r *http.Request) error {
 			return errNoPage
 		}
 		w.Log.Printf("a file cannot be shown: %v", err)
+		service.Fail(ctx, err)
 		return cloud.Refuse(http.StatusServiceUnavailable, "The place that keeps the files does not answer. Ask again in a few seconds.")
 	}
 	h := out.Header()

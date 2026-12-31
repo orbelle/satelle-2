@@ -411,10 +411,8 @@ func (f *Factory) carry(ctx context.Context, l cloud.Lease, a engine.Action) {
 		var why string
 		if h.at() == nil && h.parcel == nil {
 			why = f.awaitsCheck(ctx)
-			if why == "" && a.Agent != "" {
-				if lacks, surely := f.able.offer(nil).hasNot([]string{f.needOf(ctx, a.Item, a.Agent)}); surely {
-					why = lacks
-				}
+			if why == "" {
+				why = f.lostSince(ctx, a)
 			}
 			if why == "" && l.Turn == attempted && !f.getsPlace(ctx, a) {
 				f.letGo(h)
@@ -443,11 +441,21 @@ func (f *Factory) carry(ctx context.Context, l cloud.Lease, a engine.Action) {
 	})
 }
 
+func (f *Factory) lostSince(ctx context.Context, a engine.Action) (why string) {
+	c, _ := f.Config(ctx)
+	needs, o := f.toolsFor(ctx, c, a), f.able.offer(nil)
+	if a.Agent != "" {
+		needs = append(needs, f.needOf(ctx, a.Item, a.Agent))
+	}
+	why, _ = o.hasNot(o.missing(needs))
+	return why
+}
+
 func (f *Factory) carryOut(ctx context.Context, a engine.Action) parcel {
 	h := handOf(ctx)
 	if a.Prime && (h == nil || h.parcel == nil) {
 		if c := h.at(); c != nil {
-			c.end()
+			f.endChild(c)
 		}
 		return lost("%s, and this machine is not the orchestrator any more", onlyPrime)
 	}
@@ -468,6 +476,9 @@ func (f *Factory) carryOut(ctx context.Context, a engine.Action) parcel {
 		if err == nil {
 			p, err = f.place(ctx, a.Item)
 		}
+	}
+	if h != nil && h.parcel != nil {
+		f.scripts.notes(a.Event(), true)
 	}
 	if h != nil && h.parcel != nil && err == nil {
 		return f.bringBack(ctx, p, a, h.parcel.report(), *h.parcel.Now, h.since)
@@ -839,6 +850,8 @@ type offer struct {
 
 	Does []Doing `json:"does,omitempty"`
 
+	Scripts []scriptAt `json:"scripts,omitempty"`
+
 	Session *time.Time `json:"session,omitempty"`
 
 	Check *cloud.Check `json:"check,omitempty"`
@@ -962,10 +975,10 @@ func (f *Factory) seatOf(ctx context.Context, c Config, a engine.Action) (who, w
 		if why, _ := f.able.offer(nil).hasNot(f.wordsNeeded(a)); why != "" {
 			return "", why, nil, nil
 		}
-		if why, needs := f.withoutSecret(c, a, f.able.offer(nil)); why != "" {
+		if why, needs := f.withoutSecretOrTool(ctx, c, a, f.able.offer(nil)); why != "" {
 			return "", why, nil, needs
 		}
-		if why, _ := f.able.offer(nil).hasNot(f.able.ofTools(f.secretsFor(c, a))); why != "" {
+		if why, _ := f.able.offer(nil).hasNot(append(f.able.ofTools(f.secretsFor(c, a)), f.toolsFor(ctx, c, a)...)); why != "" {
 			return "", why, nil, nil
 		}
 		if why := f.leavesTo(a, cloud.Host{This: true}); why != "" {
@@ -1035,6 +1048,9 @@ func (f *Factory) rests(r engine.Running, h cloud.Host, a engine.Action) string 
 	if f.isStopped(h) {
 		return nothingMore
 	}
+	if f.machineOfTask(a.Item) != "" {
+		return ""
+	}
 	return nothingNew
 }
 
@@ -1082,7 +1098,7 @@ func (f *Factory) pick(ctx context.Context, c Config, a engine.Action) (who, why
 			}
 		}
 		level := own
-		if !check && f.typeAt(running, h) == engine.Dedicated {
+		if !check && f.typeAt(running, h) == engine.Server {
 			level++
 		}
 		if a.Apart && !further {
@@ -1259,13 +1275,12 @@ func (f *Factory) needsAt(ctx context.Context, h cloud.Host, a engine.Action, ta
 		needs = append(needs, f.needOf(ctx, a.Item, a.Agent))
 	}
 	c, _ := f.Config(ctx)
-	return append(append(needs, f.secretsFor(c, a)...), f.wordsNeeded(a)...)
+	return slices.Concat(needs, f.secretsFor(c, a), f.toolsFor(ctx, c, a), f.wordsNeeded(a))
 }
 
 func (f *Factory) lacksNoSecretOf(ctx context.Context, a engine.Action) bool {
 	c, _ := f.Config(ctx)
-	_, lacks := f.withoutSecret(c, a, f.able.offer(nil))
-	return len(lacks) == 0
+	return len(f.able.offer(nil).missing(f.secretsFor(c, a))) == 0
 }
 
 func (f *Factory) missingAt(ctx context.Context, h cloud.Host, a engine.Action, target string) []string {
@@ -1273,7 +1288,7 @@ func (f *Factory) missingAt(ctx context.Context, h cloud.Host, a engine.Action, 
 	if _, is, parts := withheld(o.Check); is == wanting {
 		return parts
 	}
-	return slices.DeleteFunc(o.missing(f.needsAt(ctx, h, a, target)), isWord)
+	return append(slices.DeleteFunc(o.missing(f.needsAt(ctx, h, a, target)), isWord), f.missingCommands(ctx, o, a)...)
 }
 
 func crowdedOr(why string, full bool) (string, refusing) {

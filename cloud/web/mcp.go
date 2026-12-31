@@ -174,6 +174,7 @@ func (t *toolbox) counted(next mcp.MethodHandler) mcp.MethodHandler {
 		defer func() {
 			if fault := recover(); fault != nil {
 				t.Log.Printf("%s failed: %v", cloud.Own(mcpPath), fault)
+				service.Fail(ctx, fault)
 				result, err, outcome = refusal(errFailed), nil, outcomeFailed
 			}
 			name := "other"
@@ -224,40 +225,45 @@ func change[In any](t *toolbox, name, title, does string, do func(context.Contex
 	offer(t, name, does, &mcp.ToolAnnotations{Title: title, IdempotentHint: true}, do)
 }
 
-func offer[In any](t *toolbox, name, does string, hints *mcp.ToolAnnotations, do func(context.Context, In) (pages.Answer, error)) {
+func made[In any](t *toolbox, name, does string, reads bool, do func(context.Context, In) (pages.Answer, error)) *old {
 	schema, err := jsonschema.For[In](nil)
 	if err != nil {
 		panic(fmt.Sprintf("the arguments of %s: %v", name, err))
 	}
-	t.names[name] = true
-	t.olds[name] = &old{name, does, hints.ReadOnlyHint, schema, func(ctx context.Context, args json.RawMessage) (pages.Answer, error) {
+	t.olds[name] = &old{name, does, reads, schema, func(ctx context.Context, args json.RawMessage) (pages.Answer, error) {
 		var in In
 		if err := json.Unmarshal(args, &in); err != nil {
 			return pages.Answer{}, cloud.Refuse(http.StatusBadRequest, "What was given to %s cannot be read: %v.", name, err)
 		}
 		return do(ctx, in)
 	}}
-	tool := &mcp.Tool{Name: name, Title: hints.Title, Description: does, Annotations: hints, InputSchema: schema}
+	return t.olds[name]
+}
+
+func offer[In any](t *toolbox, name, does string, hints *mcp.ToolAnnotations, do func(context.Context, In) (pages.Answer, error)) {
+	o := made(t, name, does, hints.ReadOnlyHint, do)
+	t.names[name] = true
+	tool := &mcp.Tool{Name: name, Title: hints.Title, Description: does, Annotations: hints, InputSchema: o.schema}
 	mcp.AddTool(t.server, tool, func(ctx context.Context, _ *mcp.CallToolRequest, in In) (*mcp.CallToolResult, any, error) {
 		a, err := do(ctx, in)
 		if err != nil {
-			return nil, nil, t.told(name, err)
+			return nil, nil, t.told(ctx, name, err)
 		}
-		return t.says(name, answer{noticed(a) + t.olds[name].ends(), a.Page, a.Data}), nil, nil
+		return t.says(ctx, name, answer{noticed(a) + o.ends(), a.Page, a.Data}), nil, nil
 	})
 }
 
-func (t *toolbox) says(name string, a answer) *mcp.CallToolResult {
+func (t *toolbox) says(ctx context.Context, name string, a answer) *mcp.CallToolResult {
 	var text bytes.Buffer
 	encoder := json.NewEncoder(&text)
 	encoder.SetEscapeHTML(false)
 	if err := encoder.Encode(a); err != nil {
-		return refusal(t.told(name, err))
+		return refusal(t.told(ctx, name, err))
 	}
 	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text.String()}}}
 }
 
-func (t *toolbox) told(name string, err error) error {
+func (t *toolbox) told(ctx context.Context, name string, err error) error {
 	if errors.Is(err, pages.ErrNotFound) || errors.Is(err, cloud.ErrNotFound) {
 		return cloud.Refuse(http.StatusNotFound, "There is no such factory.")
 	}
@@ -269,6 +275,7 @@ func (t *toolbox) told(name string, err error) error {
 		return f
 	}
 	t.Log.Printf("%s %s failed: %v", cloud.Own(mcpPath), cloud.Own(name), err)
+	service.Fail(ctx, err)
 	return errFailed
 }
 
@@ -397,6 +404,12 @@ func (t *toolbox) acts() {
 	type oneFactory struct{ inFactory }
 	add(t, "form", "The form of a story", "Gives the repositories, categories and tags that a story of a factory takes, the first gates it meets, and one story that passed them where the person may see it. Read it before you raise a story.",
 		func(ctx context.Context, in oneFactory) (pages.Answer, error) { return t.pages.Form(ctx, in.Factory) })
+
+	made(t, "services", "Says how the copies of the server and of the hub do: their versions, since when each runs, when it was last heard, whether its database answers and how fast, and its errors by kind. It says too whether the hub answers now, and how many events the live rows of the factory are behind.", true,
+		func(ctx context.Context, in oneFactory) (pages.Answer, error) {
+			a, err := t.stands(ctx, *sessionOf(ctx), in.Factory)
+			return pages.Answer{Data: a}, err
+		})
 
 	type inAct struct {
 		inFactory

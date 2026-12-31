@@ -2,6 +2,7 @@ package testutil
 
 import (
 	"errors"
+	"fmt"
 	"runtime"
 	"unsafe"
 
@@ -42,4 +43,15 @@ func refusesToClose() error {
 	program := unix.SockFprog{Len: uint16(len(filter)), Filter: &filter[0]}
 	return errors.Join(unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0),
 		unix.Prctl(unix.PR_SET_SECCOMP, unix.SECCOMP_MODE_FILTER, uintptr(unsafe.Pointer(&program)), 0, 0))
+}
+
+func LandlockLacks() error {
+	version, _, refused := unix.Syscall(unix.SYS_LANDLOCK_CREATE_RULESET, 0, 0, unix.LANDLOCK_CREATE_RULESET_VERSION)
+	if refused != 0 {
+		return fmt.Errorf("landlock_create_ruleset: %w", refused)
+	}
+	if version < 2 {
+		return fmt.Errorf("landlock_create_ruleset: version %d cannot be used", version)
+	}
+	return nil
 }

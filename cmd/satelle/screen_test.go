@@ -462,7 +462,7 @@ func TestStatusSaysTheTypeTheLoadAndTheLimitThatHoldsAMachineBack(t *testing.T) 
 	s.Joined.Hosts = []cloud.Host{{ID: 1, Machine: "nut", Prime: true, This: true},
 		{ID: 2, Machine: "box", Serves: true, Offer: offer(`{"number":2,"most":4,"why":"all is within the limits for 15s","by":"io pressure","measures":[{"name":"io pressure","value":3}]}`)},
 		{ID: 3, Machine: "attic", Serves: true, Offer: offer(`{"number":4,"most":4,"why":"all is within the limits","measures":[{"name":"cpu use","value":97}]}`)}}
-	s.Joined.Types = map[int64]string{1: "balanced", 2: "dedicated", 3: "dedicated"}
+	s.Joined.Types = map[int64]string{1: "balanced", 2: "server", 3: "server"}
 	s.Joined.Tags = map[int64][]string{1: {"home"}, 2: {"machine:container", "small"}}
 	says := func(when string, want ...string) {
 		t.Helper()
@@ -477,12 +477,12 @@ func TestStatusSaysTheTypeTheLoadAndTheLimitThatHoldsAMachineBack(t *testing.T) 
 	s.Machine = back
 	says("while it comes back,", "machine_type balanced", "tags home", "load: takes 3 of 4 items at once: all is within the limits for 30s, held back by cpu use", "cpu use 20%",
 		`  nut .*  machine_type balanced +tags home.*`,
-		`  box .*  machine_type dedicated  tags machine:container, small  takes 2 of 4 items at once: all is within the limits for 15s, held back by io pressure; io pressure 3%.*`,
-		`  attic .*  machine_type dedicated +takes 4 of 4 items at once: all is within the limits; cpu use 97%.*`)
+		`  box .*  machine_type server +tags machine:container, small  takes 2 of 4 items at once: all is within the limits for 15s, held back by io pressure; io pressure 3%.*`,
+		`  attic .*  machine_type server +takes 4 of 4 items at once: all is within the limits; cpu use 97%.*`)
 	s.Machine = &cloud.Load{Number: 3, Most: 4, Why: "cpu use is 90% and the most is 85%, for 1m0s", By: "cpu use"}
 	says("past its limit,", "load: takes 3 of 4 items at once: cpu use is 90% and the most is 85%, for 1m0s")
-	s.Joined, s.Type, s.Tags, s.Machine = nil, "dedicated", []string{"a", "b"}, back
-	says("alone,", "machine_type dedicated", "tags a, b", "load: .*, held back by cpu use")
+	s.Joined, s.Type, s.Tags, s.Machine = nil, "server", []string{"a", "b"}, back
+	says("alone,", "machine_type server", "tags a, b", "load: .*, held back by cpu use")
 	s.Tags = nil
 	if text := printed(s); strings.Contains(text, "tags") {
 		t.Errorf("status of a machine without tags speaks of them:\n%s", text)

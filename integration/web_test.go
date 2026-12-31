@@ -77,7 +77,7 @@ func TestAPersonSignsInJoinsRaisesAStoryAndSeesItReleasedOnTheWeb(t *testing.T) 
 	under := func(show string) string {
 		return shown(regexp.MustCompile(`(?s)<div class="under">.*?</td>`).FindString(w.open("/f/trial/stories?ended=1&show=" + url.QueryEscape(show) + "&q=letter")))
 	}
-	if said := under("hold"); !strings.Contains(said, " on hold for ") {
+	if said := under("hold"); !strings.Contains(said, " on hold") || strings.Contains(said, " for ") {
 		t.Errorf("while it is held the row of the letter says %q under its title", said)
 	}
 	m.ok("unhold", id)
@@ -89,7 +89,7 @@ func TestAPersonSignsInJoinsRaisesAStoryAndSeesItReleasedOnTheWeb(t *testing.T) 
 	if said := shown(letter.Body); !regexp.MustCompile(`Way Step When draft \S+ \S+ UTC bag \S+ \S+ UTC sent \S+ \S+ UTC Gates`).MatchString(said) {
 		t.Errorf("the page does not tell the way of the letter:\n%s", said)
 	}
-	if said := under(""); !strings.HasPrefix(said, "sent for ") {
+	if said := under(""); !strings.HasPrefix(said, "sent") || strings.Contains(said, " for ") {
 		t.Errorf("at its end the row of the letter says %q under its title", said)
 	}
 	if said := shown(letter.Body); !strings.Contains(said, "Compliance complied: it passed every step and check of its workflow") {
@@ -168,8 +168,9 @@ func TestAnOperatorChangesHowMuchAMachineTakesAtATerminalAndReadsItOnTheWeb(t *t
 		return number
 	}
 	made := strings.Replace(row, "machine-", "m", 1)
-	if said := under(); !strings.HasPrefix(said, made+" ") {
-		t.Errorf("under its name the machine says %q, and not %q", said, made)
+	line := shown(regexp.MustCompile(`(?s)<tr class="row" id="` + row + `">.*?</tr>`).FindString(w.open("/f/trial/machines")))
+	if !strings.HasPrefix(line, made+" ") || strings.Count(line+" ", made+" ") != 1 {
+		t.Errorf("the row of the machine says %q, and does not begin with %q and have it once", line, made)
 	}
 	if said := shown(w.item(at).Body); !strings.Contains(said, name) {
 		t.Errorf("the opened machine does not say its full name %s:\n%s", name, said)
@@ -197,15 +198,15 @@ func TestAnOperatorChangesHowMuchAMachineTakesAtATerminalAndReadsItOnTheWeb(t *t
 	w.await("the page shows what was changed at the terminal", func() bool { return most() == "5" })
 	reads("why it was changed", "I work at it")
 
-	m.ok("setting", "machine_type=dedicated", "--machine", name, "it only does stories")
-	reads("the type that was set", "Machine type dedicated of this machine, set by "+u.Username+" at", "it only does stories machines.toml says nothing, and the usual value is balanced")
-	if said := under(); !strings.Contains(said, "type :dedicated") {
+	m.ok("setting", "machine_type=server", "--machine", name, "it only does stories")
+	reads("the type that was set", "Machine type server of this machine, set by "+u.Username+" at", "it only does stories machines.toml says nothing, and the usual value is balanced")
+	if said := under(); !strings.Contains(said, "type :server") {
 		t.Errorf("after its type was changed the line of the machine says %q", said)
 	}
-	if said := set(); !regexp.MustCompile(`(?m)machine_type .*dedicated +by ` + regexp.QuoteMeta(u.Username) + ` at .*: it only does stories`).MatchString(said) {
+	if said := set(); !regexp.MustCompile(`(?m)machine_type .*server +by ` + regexp.QuoteMeta(u.Username) + ` at .*: it only does stories`).MatchString(said) {
 		t.Errorf("satelle setting says of the type:\n%s", said)
 	}
-	if said := m.ok("status"); !strings.Contains(said, "\nmachine_type dedicated\n") {
+	if said := m.ok("status"); !strings.Contains(said, "\nmachine_type server\n") {
 		t.Errorf("satelle status says of the type:\n%s", said)
 	}
 

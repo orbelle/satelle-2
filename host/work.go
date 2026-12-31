@@ -31,6 +31,11 @@ func (p place) base() string { return "refs/satelle/base/" + p.id }
 
 func (p place) start(visit int) string { return fmt.Sprintf("refs/satelle/start/%s/%d", p.id, visit) }
 
+func (p place) stored() tree {
+	p.dir = p.gitDir
+	return p.tree
+}
+
 func (p place) hasCommits() bool { return p.repository.Path != "" }
 
 func (f *Factory) target(id string) (string, error) {
@@ -118,7 +123,7 @@ func (f *Factory) placeBy(id string, c Config) (place, error) {
 func (f *Factory) workDir(id string) string { return f.runtime("work", id) }
 
 func (f *Factory) hasWork(ctx context.Context, p place, revision string) error {
-	at := p.tree
+	at := p.stored()
 	if p.hasCommits() {
 		at = p.repository.tree()
 	}
@@ -183,6 +188,9 @@ func (f *Factory) makes(ctx context.Context, p place) error {
 			return err
 		}
 		if _, err := p.git(ctx, "init", "--quiet"); err != nil {
+			return err
+		}
+		if err := f.refills(ctx, p); err != nil {
 			return err
 		}
 		return writeFile(ready, p.name+"\n")
@@ -305,17 +313,13 @@ func (f *Factory) look(ctx context.Context, id string, own bool) (engine.Revisio
 	if err != nil {
 		return engine.Revision{}, err
 	}
-	if err := f.hasWork(ctx, p, it.Revision.ID); err != nil && p.hasCommits() {
-		return engine.Revision{}, err
+	missing := f.hasWork(ctx, p, it.Revision.ID)
+	if missing != nil && p.hasCommits() {
+		return engine.Revision{}, missing
 	}
-	var on basis
-	known := false
-	if p.hasCommits() {
-		if on, known = f.basis(p, it.Revision); known {
-			if last, ok := f.seen.Load(id); ok && last.(look).on == on {
-				return last.(look).revision, nil
-			}
-		}
+	on, known := f.basis(p, it.Revision)
+	if last, ok := f.seen.Load(id); ok && known && missing == nil && last.(look).on == on {
+		return last.(look).revision, nil
 	}
 	if err := f.align(ctx, p, it.Revision, false, false, own); err != nil {
 		return engine.Revision{}, err
@@ -332,6 +336,9 @@ func (f *Factory) look(ctx context.Context, id string, own bool) (engine.Revisio
 			of := strings.Fields(about)
 			r.Paths = append(r.Paths, path)
 			r.Files = append(r.Files, engine.FileChange{To: of[2], Patch: of[0] + " " + of[2]})
+		}
+		if at, _ := f.at.Load(id); err == nil && known && files == it.Revision.ID && at == (aligned{files, on.settled}) {
+			f.seen.Store(id, look{revision: r, on: on})
 		}
 		return r, err
 	}
@@ -575,6 +582,12 @@ func (f *Factory) tidy(ctx context.Context, tell func(string)) {
 	found, _ := os.ReadDir(f.runtime("work"))
 	for _, dir := range found {
 		id := dir.Name()
+		if of, left := strings.CutSuffix(id, removed); left {
+			if err := os.RemoveAll(f.workDir(id)); err != nil {
+				tell(fmt.Sprintf("the folder of %s stays: %v", of, err))
+			}
+			continue
+		}
 		if _, over := f.ended(id); !over || f.working(id) {
 			continue
 		}
@@ -584,6 +597,9 @@ func (f *Factory) tidy(ctx context.Context, tell func(string)) {
 			continue
 		}
 		if !p.hasCommits() {
+			if err := f.tidyFiles(ctx, p); err != nil {
+				tell(fmt.Sprintf("the folder of %s stays: %v", id, err))
+			}
 			continue
 		}
 		f.making.Lock()

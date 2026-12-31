@@ -52,7 +52,7 @@ func TestNoVariableThatACommandOfAStartedWorkerGetsReachesATest(t *testing.T) {
 		}
 	}
 	run := exec.Command(os.Args[0], "-test.run=^TestARunThatListsItsEnvironment$", "-test.count=1", "-test.timeout=5m")
-	run.Env = append(env, listsEnv+"="+filepath.Join(at, "found"))
+	run.Env = append(env, listsEnv+"="+filepath.Join(at, "found"), "TMPDIR="+at)
 	if out, err := run.CombinedOutput(); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
