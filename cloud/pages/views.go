@@ -76,6 +76,8 @@ func (k *kept) turn(e placed) string {
 	}
 	left := k.left(e.it)
 	switch {
+	case e.it != nil && e.it.Paused != nil && e.it.Call != nil:
+		return e.stands
 	case e.it != nil && len(k.calls(e.it)) == 0:
 		return engine.Mover(k.applied, k.state, e.it.ID)
 	case e.it != nil && len(left) == 0:
@@ -839,7 +841,7 @@ func (p page) headline(e placed) string {
 		return p.asks(e)
 	case call != nil:
 		return p.questioned(e.it, call.ID, call.Title)
-	case aside && e.it.Request == nil && p.kept.workflow(e.it).Steps[e.it.Step].Park:
+	case aside && e.it.Paused == nil && e.it.Request == nil && p.kept.workflow(e.it).Steps[e.it.Step].Park:
 		says = cmp.Or(engine.Opening(e.it.Last.Reason), "is set aside")
 	}
 	return strings.TrimSuffix(p.name(e)+": "+says, ": ")

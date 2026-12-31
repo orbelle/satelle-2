@@ -63,7 +63,8 @@ HOST may be the word private: each private address of this machine.
 
 With satelle-hub, which does the work of the machines:
 
-  SATELLE_SERVER_HUB_URL             the address of the hub, which machines are told; when it is not set they are told SATELLE_SERVER_BASE_URL
+  SATELLE_SERVER_HUB_URL             the address of the hub, which machines are told; when it is not set they are told SATELLE_SERVER_BASE_URL.
+                                     The server asks it for /healthz when somebody asks at /v1/services how the services do
 
 Both or neither of these:
 
@@ -109,7 +110,7 @@ Both or neither of these, for a check that signs in with a key pair and nobody p
   To make a pair:       openssl genpkey -algorithm ed25519 -out check.pem
                         openssl pkey -in check.pem -pubout -outform DER | base64 -w0
                         the second prints the public half, and check.pem stays with the check
-  What it opens:        the pages of that factory as a reader sees them, for an hour, and the head of its ledger at the hub; it changes nothing
+  What it opens:        the pages of that factory as a reader sees them, for an hour, the head of its ledger at the hub, and how the services do at /v1/services; it changes nothing
   To replace a key:     set the old and the new one and start the server, let the check use the new one, then set the new one alone and start again
   To close the way in:  set neither and start the server, which ends every session of a check
 

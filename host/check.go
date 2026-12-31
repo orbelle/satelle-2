@@ -51,10 +51,17 @@ func (f *Factory) sourceNow() string {
 }
 
 func (f *Factory) checkNow() *cloud.Check {
-	source := f.sourceNow()
+	source, lacks := f.sourceNow(), f.commandLacksHere()
 	f.able.mu.Lock()
 	defer f.able.mu.Unlock()
-	return f.able.check(source, time.Now())
+	c := f.able.check(source, time.Now())
+	for i, p := range c.Parts {
+		name, _ := strings.CutPrefix(p.Name, cloud.OfAgent)
+		if why := lacks[commandsOf(name)]; why != "" && p.Passed && p.Name == agentOf(name) {
+			c.Parts[i].Why = strings.TrimPrefix(p.Why+"; "+why, "; ")
+		}
+	}
+	return c
 }
 
 func (a *able) check(source string, now time.Time) *cloud.Check {
@@ -313,6 +320,10 @@ func (f *Factory) looks(ctx context.Context) (*learning, error) {
 	if keepsApart != nil {
 		look(setApart, accessGood, again, keepsApart)
 	}
+	if limit := f.runMemory(c).Most; limit != 0 {
+		look(holdsRun, accessGood, secretBad, func() error { return f.holdsMemory(ctx, c, limit) })
+	}
+	f.lookAtTools(ctx, tools, Tool.scoped, look)
 	f.lookAtWords(ctx, c, look)
 	if self.TakesAny() {
 		f.lookAtSecrets(ctx, c, many, look)
@@ -327,10 +338,10 @@ func (f *Factory) looks(ctx context.Context) (*learning, error) {
 	return l, nil
 }
 
-func (f *Factory) lookAtParts(ctx context.Context, l *learning, tools map[string]Tool, look learner) {
-	c, began := l.config, time.Now()
+func (f *Factory) lookAtTools(ctx context.Context, tools map[string]Tool, which func(Tool) bool, look learner) {
+	began := time.Now()
 	for _, name := range slices.Sorted(maps.Keys(tools)) {
-		if t := tools[name]; len(t.Secrets) == 0 {
+		if t := tools[name]; which(t) {
 			look(toolOf(name, t.Version), accessGood, again, func() error {
 				err := f.lacksTool(ctx, name, t)
 				if err != nil && t.gone(name, err.Error()) {
@@ -340,10 +351,15 @@ func (f *Factory) lookAtParts(ctx context.Context, l *learning, tools map[string
 			})
 		}
 	}
+}
+
+func (f *Factory) lookAtParts(ctx context.Context, l *learning, tools map[string]Tool, look learner) {
+	c := l.config
+	f.lookAtTools(ctx, tools, Tool.everywhere, look)
 	concealKeys(l.agents)
 	for _, name := range slices.Sorted(maps.Keys(l.agents)) {
 		since := f.able.asksSince(agentOf(name))
-		look(agentOf(name), agentGood, agentBad, func() error { return f.answers(ctx, name, l.agents[name], c, since) })
+		look(agentOf(name), agentGood, agentBad, func() error { return f.answers(ctx, name, l.agents[name], c, l.agents, since) })
 	}
 	for _, name := range slices.Sorted(maps.Keys(c.Repositories)) {
 		r, begun := c.Repositories[name], f.begun.Repositories[name]

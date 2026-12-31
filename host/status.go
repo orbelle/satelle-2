@@ -57,6 +57,7 @@ type Status struct {
 	Views        []engine.View   `json:",omitempty"`
 	Joined       *Joined         `json:",omitempty"`
 	Shared       *Shared         `json:",omitempty"`
+	RunMemory    *RunMemory      `json:",omitempty"`
 	Service      *Service        `json:",omitempty"`
 	Unread       string          `json:",omitempty"`
 	Replaced     string          `json:",omitempty"`
@@ -330,6 +331,9 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 	if serving {
 		s.Lacks, s.Shared = cloud.WithoutParts(f.lacking(), f.keptCheck()), f.shared()
 	}
+	if memory := f.runMemory(c); memory != (RunMemory{}) {
+		s.RunMemory = &memory
+	}
 	var machines []cloud.Host
 	if joined != nil {
 		machines = joined.Hosts
@@ -502,7 +506,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		default:
 			room, full = f.obstacle(ctx, a)
 			if a.Kind == engine.KindCheck {
-				answers[pieceOf(a)] = cmp.Or(f.rests(running, cloud.Host{This: true}, a), f.lacksRole(a, cloud.Host{This: true}, true), f.checkHolds(), f.secretHolds(c, a), f.leavesTo(a, cloud.Host{This: true}))
+				answers[pieceOf(a)] = cmp.Or(f.rests(running, cloud.Host{This: true}, a), f.lacksRole(a, cloud.Host{This: true}, true), f.checkHolds(), f.secretOrToolHolds(ctx, c, a), f.leavesTo(a, cloud.Host{This: true}))
 			}
 			if room == "" && serving && a.Works() && a.Gate == "" {
 				if room, err = f.lapsed(a.Item); err != nil {
@@ -810,7 +814,7 @@ func (f *Factory) obstacle(ctx context.Context, a engine.Action) (why string, fu
 	if why := f.paced(c, a); why != "" {
 		return why, true
 	}
-	if why := cmp.Or(f.lacksRole(a, cloud.Host{This: true}, true), f.secretHolds(c, a), f.leavesTo(a, cloud.Host{This: true})); why != "" {
+	if why := cmp.Or(f.lacksRole(a, cloud.Host{This: true}, true), f.secretOrToolHolds(ctx, c, a), f.leavesTo(a, cloud.Host{This: true})); why != "" {
 		return why, false
 	}
 	name, why, _ := f.doneAlone(ctx, a)
@@ -821,7 +825,7 @@ func (f *Factory) obstacle(ctx context.Context, a engine.Action) (why string, fu
 	return f.room(ctx, a)
 }
 
-func (f *Factory) secretHolds(c Config, a engine.Action) string {
+func (f *Factory) secretOrToolHolds(ctx context.Context, c Config, a engine.Action) string {
 	if !f.Serving() {
 		return ""
 	}
@@ -829,7 +833,7 @@ func (f *Factory) secretHolds(c Config, a engine.Action) string {
 	for _, l := range f.lacking() {
 		o.Lacks[l.What] = l.Why
 	}
-	why, _ := f.withoutSecret(c, a, o)
+	why, _ := f.withoutSecretOrTool(ctx, c, a, o)
 	return why
 }
 

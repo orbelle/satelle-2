@@ -226,6 +226,7 @@ type hiring struct {
 	mu      sync.Mutex
 	waits   map[piece]machineless
 	idle    map[string]time.Time
+	unready map[string]time.Time
 	stopped map[string]stopped
 	offers  *poolOffer
 	runs    string
@@ -251,7 +252,7 @@ type hiring struct {
 func (h *hiring) begins(leads bool, term uint64) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.waits, h.idle, h.stopped = map[piece]machineless{}, map[string]time.Time{}, map[string]stopped{}
+	h.waits, h.idle, h.unready, h.stopped = map[piece]machineless{}, map[string]time.Time{}, map[string]time.Time{}, map[string]stopped{}
 	h.leads, h.term, h.led, h.began, h.coming, h.pause = leads, term, newUUID(), time.Now(), map[string]time.Time{}, map[string]time.Duration{}
 	h.list, h.lists, h.stale, h.handed, h.next, h.failure = nil, nil, false, "", time.Time{}, nil
 }
@@ -293,6 +294,20 @@ func (f *Factory) isStopped(h cloud.Host) (is bool) {
 
 func serves(h cloud.Host) bool { return h.This || h.Serves && !h.Gone }
 
+func unready(h cloud.Host) bool {
+	return !h.This && !h.Gone && !h.Stopped() && !h.TakesNone() && h.Cannot() != ""
+}
+
+func (f *Factory) getsReady(c Config, h cloud.Host) bool {
+	if !unready(h) {
+		return false
+	}
+	f.hiring.mu.Lock()
+	defer f.hiring.mu.Unlock()
+	since, noted := f.hiring.unready[h.Worker()]
+	return !noted || time.Since(since) < time.Duration(c.Pool.Idle)
+}
+
 func (f *Factory) notesMachineless(ctx context.Context, a engine.Action, who, why string, full []string) {
 	c, err := f.Config(ctx)
 	if err != nil || c.Pool == nil || !a.Works() {
@@ -329,9 +344,9 @@ func (f *Factory) waitsForMachine(ctx context.Context, c Config, a engine.Action
 
 func (f *Factory) noneWithRole(c Config, a engine.Action) bool {
 	r := f.inForce(c)
-	return !slices.ContainsFunc(f.there(true), func(h cloud.Host) bool {
-		return h.Cannot() == "" && f.rests(r, h, a) == "" && f.lacksRole(a, h, false) == ""
-	})
+	may := func(h cloud.Host) bool { return f.rests(r, h, a) == "" && f.lacksRole(a, h, false) == "" }
+	return !slices.ContainsFunc(f.there(true), func(h cloud.Host) bool { return h.Cannot() == "" && may(h) }) &&
+		!slices.ContainsFunc(f.role.known(), func(h cloud.Host) bool { return f.getsReady(c, h) && may(h) })
 }
 
 func (f *Factory) mayAt(ctx context.Context, c Config, a engine.Action) map[string]refusing {
@@ -420,14 +435,23 @@ func (f *Factory) worksHere(h cloud.Host, has, held map[string]map[string][]engi
 
 func (f *Factory) seesIdle(c Config, now time.Time) {
 	has, held, hosts := f.has(c), f.held(), f.role.known()
-	works, there := map[string]bool{}, map[string]bool{}
+	works, there, waiting := map[string]bool{}, map[string]bool{}, map[string]time.Time{}
 	for _, h := range hosts {
+		if unready(h) {
+			waiting[h.Worker()] = now
+		}
 		there[h.Worker()] = serves(h)
 		works[h.Worker()] = serves(h) && f.worksHere(h, has, held)
 	}
 	m := &f.hiring
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	for who := range waiting {
+		if since, ok := m.unready[who]; ok {
+			waiting[who] = since
+		}
+	}
+	m.unready = waiting
 	for who, at := range there {
 		if _, since := m.idle[who]; !at || works[who] {
 			delete(m.idle, who)

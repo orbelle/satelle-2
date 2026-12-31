@@ -20,9 +20,11 @@ var usage = `satelle COMMAND
 
   satelle without a command shows this factory on one screen, in a terminal; q ends it
 
-  init [--from SOURCE [--revision REVISION]]
+  init [--from SOURCE [--folder FOLDER] [--revision REVISION]]
                                     make this git repository a factory; --from starts it with the committed
-                                    .satelle folder of another one, a folder or a git address
+                                    .satelle folder of another one, a folder or a git address;
+                                    --folder names the folder of the source in which that .satelle stands;
+                                    it also does "install brief" for each agent program that has it
   check [DIR]                       check the .satelle folder of DIR, and change nothing;
                                     in a factory or the worktree of a story it also names each open item that would
                                     lose an agent or repository it still needs;
@@ -201,6 +203,8 @@ var usage = `satelle COMMAND
                                     factory; --tools installs there what is missing of tools.toml, for Satelle alone
   machine check MACHINE             have the whole machine check run on that machine of the factory now, and print each part
                                     with passed, or failed and why; only a machine whose check has passed gets work
+  machine tools                     install on this machine each tool of the applied tools.toml that is missing or of another
+                                    version, for Satelle alone, and print a line for each; it needs no ssh and no server
   machine changed MACHINE ID [--for NUMBER] REASON
                                     say that what MACHINE lacked for the story has changed; the steps and gates of the
                                     story that status shows as kept from it can go there again
@@ -208,7 +212,10 @@ var usage = `satelle COMMAND
   worker --start                    start as a worker of a factory with nobody present: bring the factory, its
                                     repositories and its tools, join, and serve; the image runs this, and
                                     RUN.md names the variables that it reads; it needs a key in
-                                    SATELLE_AGENT_SIGNIN_KEY
+                                    SATELLE_AGENT_SIGNIN_KEY; variables with FACTORY_1_, FACTORY_2_ and so on before
+                                    their names start it for several factories, which are kept apart, and satelle
+                                    status then says for each whether it is well
+  worker --in N COMMAND...          where such a worker runs: do that satelle command in the factory with the number N
   join [URL] [--as lead|work|own|watch] [--no-service]
                                     register this factory at the server, which then keeps its ledger, and set up the
                                     service that works for it; --no-service only registers it. --as says what this
@@ -245,17 +252,22 @@ var usage = `satelle COMMAND
   query --server QUESTION           put a question to the server that this factory has joined, which answers it from its
                                     own rows, with at most 500 rows of a part, and print the answer in one line
   query --parts                     the parts that a question can name, and the fields of each
+  services                          ask the server that this factory has joined how each copy of its services does, whether
+                                    satelle-hub answers and how far the live data of the factory is behind; it changes
+                                    nothing; it ends with 0 when all is well, with 3 when a service has no copy that is
+                                    heard, a copy that is heard has no database that answers, or satelle-hub does not
+                                    answer, and with 1 when the server could not be asked
 ` + briefUsage() + ownsUsage() + automodeUsage() + `  doctor                            check everything, and change nothing
   help, -h, --help                  list the commands
   update                            put the newest release in the place of this program, and keep the one before
                                     beside it; a serve that runs goes on as the new one, and so does what it runs;
                                     an open screen goes on as the new one too
-  version [--takes]                 the version and the commit of this program; --takes says which work of a
-                                    running serve it can take over
+  version [--takes] [--state]       the version and the commit of this program; --takes says which work of a
+                                    running serve it can take over; --state says which form of the kept state it
+                                    can use
 
-story ls, story show, process ls, status, log and doctor take --json.
---for NUMBER is for the orchestrator: the message that this is done for, which the ledger then names as the cause.
-`
+satelle COMMAND --help prints the help of each command, or of all that begin with that word, and does nothing else.
+` + jsonUsage(takeJSON) + forMessage
 
 var (
 	Version = "dev"
@@ -264,8 +276,9 @@ var (
 )
 
 const (
-	released = "release"
-	notNow   = 75
+	released   = "release"
+	notNow     = 75
+	forMessage = "--for NUMBER is for the orchestrator: the message that this is done for, which the ledger then names as the cause.\n"
 )
 
 var errUsage = errors.New("usage")
@@ -296,7 +309,7 @@ func main() {
 	if len(os.Args) > 3 && os.Args[1] == host.Keeping {
 		os.Exit(host.Keep(os.Args[2:]))
 	}
-	if len(os.Args) > 1 {
+	if len(os.Args) > 1 && !slices.Contains(os.Args[2:], asksHelp) {
 		if name, _ := resolved(os.Args[1], os.Args[2:]); slices.Contains([]string{"serve", "service run", "worker"}, name) {
 			if err := host.Closes(); err != nil {
 				warned("other programs of this user can read this one: " + err.Error())
@@ -334,6 +347,8 @@ func exitCode(err error) int {
 		return worker.code
 	case errors.As(err, &there):
 		return int(there)
+	case errors.As(err, new(notWell)):
+		return 3
 	}
 	return 1
 }
@@ -364,6 +379,9 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	if name == host.GivesGit {
 		return host.GitCredential(ctx, args, os.Stdin, out)
 	}
+	if slices.Contains(args, asksHelp) {
+		return helpOf(out, name, args)
+	}
 	name, args = resolved(name, args)
 	c.opener = opener(name, args)
 	c.opener.Ends = ctx
@@ -375,7 +393,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		c.args = args
 		return do(c)
 	}
-	if slices.Contains([]string{"story ls", "story show", "process ls", "status", "log", "doctor"}, name) {
+	if slices.Contains(takeJSON, name) {
 		c.json = slices.Contains(args, "--json")
 		args = slices.DeleteFunc(args, func(a string) bool { return a == "--json" })
 	}
@@ -398,6 +416,13 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	do, ok := commands[name]
 	if !ok || len(args) < do.least || do.most >= 0 && len(args) > do.most {
 		return errUsage
+	}
+	if name == "status" {
+		if s, err := host.GivenFactories(c.environment); err != nil {
+			return err
+		} else if s != nil {
+			return c.severalStatus(s)
+		}
 	}
 	if s, is := host.StillStarting(); is && name == "status" {
 		return c.starting(s)
@@ -482,7 +507,7 @@ func heard(ctx context.Context, name string, args []string) (done func()) {
 func resolved(name string, args []string) (string, []string) {
 	does := strings.Join(args, " ")
 	switch {
-	case does == installAutomode && slices.Contains(host.Automodes(), name), (does == installBrief || does == installOwns) && slices.Contains(host.Briefed(), name):
+	case does == installAutomode && slices.Contains(host.Automodes(), name), does == installBrief && slices.Contains(host.Briefed(), name), does == installOwns && slices.Contains(host.Asking(), name):
 		return does, []string{name}
 	case slices.Contains(groups, name) && len(args) != 0:
 		return name + " " + args[0], args[1:]
@@ -545,6 +570,9 @@ func (c call) version() error {
 	case slices.Equal(c.args, []string{host.Takes}):
 		_, err := fmt.Fprintln(c.out, host.Before, host.Form)
 		return err
+	case slices.Equal(c.args, []string{"--state"}):
+		_, err := fmt.Fprintln(c.out, form())
+		return err
 	}
 	return errUsage
 }
@@ -565,6 +593,7 @@ var outside = map[string]func(call, string) error{
 	"logout":          call.logout,
 	"update":          call.update,
 	"query":           call.query,
+	"services":        call.services,
 	"key new":         call.keyNew,
 	"key ls":          call.keyList,
 	"key revoke":      call.keyRevoke,
@@ -579,7 +608,7 @@ var outside = map[string]func(call, string) error{
 	installOwns:       call.installOwns,
 }
 
-var onlyRead = []string{"story ls", "story show", "status", "log", "attachment"}
+var onlyRead = []string{"story ls", "story show", "status", "log", "attachment", "machine tools"}
 
 var wholeLedger = []string{"serve", "join"}
 
@@ -634,6 +663,7 @@ var commands = map[string]command{
 	"schedule hold":     {2, -1, call.scheduleHold},
 	"schedule unhold":   {1, 1, call.scheduleUnhold},
 	"machine check":     {1, 1, call.machineCheck},
+	"machine tools":     {0, 0, call.machineTools},
 	"machine changed":   {3, -1, call.machineChanged},
 	"join":              {0, 4, call.join},
 	"hand-back":         {0, 0, call.handBack},

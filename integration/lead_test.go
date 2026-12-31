@@ -17,10 +17,10 @@ import (
 	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
-func (m *machine) keyOf(name string, more ...string) (private string) {
+func (m *machine) keyOf(factory, name string, more ...string) (private string) {
 	m.w.t.Helper()
 	vault := filepath.Join(m.home, "vault")
-	made := m.command(append([]string{"key", "new", name, "--factory", "trial", "--to", `umask 077; cat > "$VAULT"`}, more...)...)
+	made := m.command(append([]string{"key", "new", name, "--factory", factory, "--to", `umask 077; cat > "$VAULT"`}, more...)...)
 	made.Env = append(slices.Clone(made.Env), "VAULT="+vault)
 	m.w.confirmed(made)
 	return strings.TrimSpace(readIf(m.w.t, vault))
@@ -62,12 +62,13 @@ func TestAFactoryInContainersGoesOnWhenTheOneThatLeadsIsLost(t *testing.T) {
 		"scripts/read":          "#!/bin/sh\ntest \"$(cat paper)\" = \"of $SATELLE_ITEM\"\n"})
 	person.login()
 	person.ok("join", "--as", "lead", "--no-service")
-	key := person.keyOf("containers", "--work")
-	const leads = "SATELLE_CAN_RUN=orchestrator,worker"
+	key := person.keyOf("trial", "containers", "--work")
+	const leads, serves = "SATELLE_CAN_RUN=orchestrator,worker", "SATELLE_MACHINE_TYPE=server"
 
-	lost := w.container("lost", key, leads)
+	lost := w.container("lost", key, leads, serves)
 	w.await("the container that leads is prime", func() bool { return lost.status().prime() })
-	other := w.container("other", key, leads)
+	other := w.container("other", key, leads, serves)
+	w.await("the one that leads knows the other as a server", func() bool { return lost.status().otherIs("server", "server") })
 	client := w.client()
 	raises := func(name string) string {
 		return client.raises(map[string]any{"key": name, "title": name, "text": "Do it\nmake " + name + " made | changed", "repository": "trial"})
@@ -141,7 +142,7 @@ func TestAPersonMovesTheLeadToAContainerAndItMovesItBack(t *testing.T) {
 	person.makeFactory("trial", map[string]string{"workflows/roles.toml": "[can_run.roles]\norchestrator = []\nworker = [\"small\"]\n"})
 	person.works()
 	w.await("the machine of the person is prime", func() bool { return person.status().prime() })
-	box := w.container("box", person.keyOf("containers", "--work"), "SATELLE_CAN_RUN=orchestrator,worker")
+	box := w.container("box", person.keyOf("trial", "containers", "--work"), "SATELLE_CAN_RUN=orchestrator,worker", "SATELLE_MACHINE_TYPE=dedicated")
 	var desk, there string
 	w.await("both machines serve", func() bool {
 		hosts := box.status().Joined.Hosts
@@ -154,6 +155,10 @@ func TestAPersonMovesTheLeadToAContainerAndItMovesItBack(t *testing.T) {
 		}
 		return len(hosts) == 2 && hosts[0].Serves && hosts[1].Serves
 	})
+	w.await("the machine of the person knows the container, which says dedicated, as a server", func() bool { return person.status().otherIs("server", "dedicated") })
+	if n := strings.Count(box.serving.Said(), "dedicated is now called server"); n != 1 {
+		t.Errorf("the container says %d times that its type has a new name:\n%s", n, box.serving.Said())
+	}
 	if said, err := box.satelle("lead", there); err == nil || !strings.Contains(said, "lead is refused here: ") || !strings.Contains(said, "("+desk+") is prime for this factory, so run it there") {
 		t.Errorf("the container that stands by takes the role: %v\n%s", err, said)
 	}
@@ -286,7 +291,7 @@ func TestAContainerThatLeadsOnlyDispatchesWhileAnotherRunsEveryAgent(t *testing.
 		"scripts/read": "#!/bin/sh\ntest \"$(cat paper)\" = \"$(printf 'noted\\nweighed')\"\n"})
 	person.login()
 	person.ok("join", "--as", "lead", "--no-service")
-	key := person.keyOf("containers", "--work")
+	key := person.keyOf("trial", "containers", "--work")
 
 	own, called := t.TempDir(), filepath.Join(t.TempDir(), "called")
 	writeFile(t, filepath.Join(own, "claude"), "#!/bin/sh\necho \"$@\" >> "+called+"\nexit 1\n")

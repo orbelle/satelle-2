@@ -687,7 +687,7 @@ func (w *newWorker) tools(ctx context.Context) error {
 			continue
 		}
 		narrow := func(err error) bool { return t.gone(name, err.Error()) && len(usersOf(t.program(name), agents)) != 0 }
-		if err := w.tool(ctx, name, t); err != nil && len(t.Secrets) == 0 && !narrow(err) {
+		if err := w.tool(ctx, name, t); err != nil && t.everywhere() && !narrow(err) {
 			w.missing = append(w.missing, name)
 		}
 	}
@@ -774,7 +774,7 @@ func (w *newWorker) service(ctx context.Context) error {
 	const what = "service"
 	did, err := Install(ctx, false, "")
 	if errors.As(err, new(Another)) {
-		for _, part := range LookAtService(ctx, w.root).Parts[:2] {
+		for _, part := range LookAtService(ctx, w.root, false).Parts[:2] {
 			if !part.Works {
 				return w.stops(what, errors.New(part.What+": "+part.Fault+": "+part.Fix), w.over(false, "cd "+word(w.root)+" && "+word(w.program)+" status"))
 			}

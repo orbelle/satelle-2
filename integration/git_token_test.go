@@ -126,7 +126,7 @@ func TestAWorkerWithoutAGitTokenWorksWithTokensOfTheServerAndGoesOnWhenTheyEnd(t
 	w := newWorld(t)
 	w.github = githubtest.New(t)
 	f := &forge{GitHub: w.github}
-	host, api := gitHost(t, w.remotes, f.good, nil), w.github.Listener.Addr().String()
+	host, api := gitHost(t, w.remotes, func(_, token string) bool { return f.good(token) }, nil), w.github.Listener.Addr().String()
 	f.address = oneAddress(t, func() string { return host.Listener.Addr().String() }, func() string { return api })
 	w.github.URL = "http://" + f.address
 	w.github.Installs(7, "acme", []string{"ann-at-github"}, githubtest.Repository{ID: 71, Name: "acme/trial"}, githubtest.Repository{ID: 72, Name: "acme/child"})
@@ -140,17 +140,18 @@ func TestAWorkerWithoutAGitTokenWorksWithTokensOfTheServerAndGoesOnWhenTheyEnd(t
 	m := w.machine("laptop", w.newer)
 	m.makeChild()
 	m.makeFactory("trial", map[string]string{
-		"satelle.toml":         "name = \"trial\"\n[machine]\nitems = 1\n[repositories.child]\npath = \"../child\"\nbranch = \"main\"\nurl = \"https://" + f.address + "/child.git\"\n[people]\nann = [\"owner\"]\n",
+		"satelle.toml":         "name = \"trial\"\n[machine]\nitems = 1\n[repositories.child]\npath = \"../child\"\nbranch = \"main\"\nurl = \"https://" + f.address + "/child.git\"\n[secrets.OTHER]\ncommand = \"other\"\n[people]\nann = [\"owner\"]\n",
 		"agents.toml":          "[agents.coder]\nprogram = \"claude\"\nmodel = \"one\"\nfamily = \"one\"\nlimit = \"2h\"\nsign_in = [\"CODER_KEY\"]\n",
 		"tools.toml":           fmt.Sprintf("[tools.claude]\nurl = \"%s/claude\"\nsha256 = \"%x\"\nversion = \"7.1\"\n", tools.URL, sha256.Sum256([]byte(program))),
 		"workflows/small.toml": "name = \"small\"\nstart = \"first\"\n[steps.first]\nagent = \"coder\"\nskill = \"do\"\nwrites = [\"**\"]\npass = \"second\"\n[steps.second]\ncommand = \"push\"\npass = \"last\"\n[steps.last]\nend = true\n",
 		"workflows/rules.toml": "[[workflows.rule]]\nworkflow = \"small\"\n",
-		"scripts/push": "#!/bin/sh\nset -e\ntest -e \"made-$SATELLE_ITEM\"\ngit push --quiet origin \"HEAD:refs/heads/before-$SATELLE_ITEM\"\nwhile test ! -e \"$HOME/open-$SATELLE_ITEM\"; do sleep 0.1; done\n" +
-			"echo late > late\ngit add late\ngit commit --quiet -m late\ngit push --quiet origin \"HEAD:refs/heads/after-$SATELLE_ITEM\"\n",
+		"scripts/push": "#!/bin/sh\nset -e\ntest -e \"made-$SATELLE_ITEM\"\ngit fetch --quiet origin main\ngit push --quiet origin \"HEAD:refs/heads/before-$SATELLE_ITEM\"\nwhile test ! -e \"$HOME/open-$SATELLE_ITEM\"; do sleep 0.1; done\n" +
+			"echo late > late\ngit add late\ngit commit --quiet -m late\ngit fetch --quiet origin main\ngit push --quiet origin \"HEAD:refs/heads/after-$SATELLE_ITEM\"\n",
+		"scripts/other": "#!/bin/sh\necho a-secret-of-the-factory\n",
 	})
 	m.login()
 	m.ok("join", "--as", "lead", "--no-service")
-	workKey := m.keyOf("worker", "--work")
+	workKey := m.keyOf("trial", "worker", "--work")
 	ca := filepath.Join(m.home, "ca.pem")
 	writeFile(t, ca, string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: tools.Certificate().Raw})))
 	given := []string{"SSL_CERT_FILE=" + ca, "GIT_SSL_CAINFO=" + ca, "SATELLE_SERVER=" + w.server, "SATELLE_FACTORY_URL=https://" + f.address + "/trial.git",

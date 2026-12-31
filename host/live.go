@@ -119,7 +119,7 @@ func (v *LiveView) Read(ctx context.Context, latest int) (Live, error) {
 	if err := v.Close(); err != nil {
 		return Live{}, err
 	}
-	f, err := Look(v.root, v.exports)
+	f, err := Look(ctx, v.root, v.exports)
 	if err != nil {
 		return Live{}, err
 	}

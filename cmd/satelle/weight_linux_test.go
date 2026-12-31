@@ -21,10 +21,10 @@ func managed(args ...string) (string, error) {
 	return strings.TrimSpace(string(out)), err
 }
 
-func managerGroup() string {
+func managerGroup(controller string) string {
 	group, err := managed("show", "--property=ControlGroup", "--value")
 	may, unread := os.ReadFile(filepath.Join(cgroups, group, "cgroup.controllers"))
-	if err != nil || unread != nil || !slices.Contains(strings.Fields(string(may)), "cpu") {
+	if err != nil || unread != nil || !slices.Contains(strings.Fields(string(may)), controller) {
 		return ""
 	}
 	return group
@@ -73,13 +73,17 @@ func (w *world) startAsService(name string) {
 	}
 }
 
-func (w *world) startByHand(name string) {
+func (w *world) startByHand(name string) { w.startWith(name, "busctl") }
+
+func (w *world) startWith(name string, programs ...string) {
 	w.t.Helper()
 	bin := filepath.Join(w.stage, "bus")
 	w.must(os.Mkdir(bin, 0o755))
-	real, err := exec.LookPath("busctl")
-	w.must(err)
-	w.must(os.Symlink(real, filepath.Join(bin, "busctl")))
+	for _, program := range programs {
+		real, err := exec.LookPath(program)
+		w.must(err)
+		w.must(os.Symlink(real, filepath.Join(bin, program)))
+	}
 	env := append(slices.Clone(w.env), "PATH="+bin+":"+w.read("path"))
 	for _, name := range []string{"XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"} {
 		if value, is := os.LookupEnv(name); is {
@@ -87,12 +91,13 @@ func (w *world) startByHand(name string) {
 		}
 	}
 	w.startedBy(w.ofManager(name, []string{"--scope", "--property=CPUWeight=100"}, env, "serve"))
-	w.t.Cleanup(func() { managed("stop", fmt.Sprintf("satelle-serve-%d.scope", w.serving.Process.Pid)) })
+	own := fmt.Sprintf("satelle-serve-%d.scope", w.serving.Process.Pid)
+	w.t.Cleanup(func() { managed("stop", own) })
 }
 
 func TestWhatAnAgentStartsHasALowerWeightThanTheOtherProgramsOfTheUser(t *testing.T) {
 	t.Parallel()
-	manager := managerGroup()
+	manager := managerGroup("cpu")
 	if manager == "" {
 		t.Skip("no systemd of the user shares the processor by weight here")
 	}
@@ -164,7 +169,7 @@ func TestAServeByHandWorksWhereItCannotGiveWay(t *testing.T) {
 	f := w.small("small", oneCommand)
 	f.ok("apply")
 	cmd := f.command("serve")
-	if managerGroup() != "" {
+	if managerGroup("cpu") != "" {
 		cmd = f.ofManager(ofTest("alone")+".scope", []string{"--scope"}, f.env, "serve")
 	}
 	f.startedBy(cmd)

@@ -105,6 +105,7 @@ func TestTheRequestWaitsForTheEndAndThenNamesTheCommandsAndTheChange(t *testing.
 	const waits = "sto_1 waits for the end of exception exc_1"
 	w.refused(w.book.Unpause("sto_1", "now", keeper), waits)
 	w.refused(w.book.Reword("sto_1", Created{Title: "other words"}, keeper), waits)
+	w.refused(w.book.Move("sto_1", "cancelled", "", "not needed", keeper), waits)
 
 	ran := []OwnedRun{{Mark: "a", Command: "press print", At: w.now(), Machine: "nut"}, {Mark: "b", Command: "press print", At: w.now(), Machine: "nut"}}
 	for range 2 {
@@ -202,4 +203,25 @@ func TestAnExceptionEndsAtItsTimeAndTheOrchestratorIsAskedWhatWasChanged(t *test
 	if len(matters()) != 0 {
 		t.Error("it is asked for words that were given")
 	}
+}
+
+func TestARequestWhoseExceptionRanOutIsEndedFromALaterHold(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, takingRequests(t, "chore.toml", "from = [\"todo\"]\nto = \"cancelled\"", "from = [\"*\"]\nto = \"cancelled\""))
+	w.excepted("1")
+	offered := func() bool {
+		applied, state := w.fold()
+		return slices.ContainsFunc(Routes(applied, state, "sto_1", keeper), func(way Way) bool { return way.To == "cancelled" })
+	}
+	if offered() {
+		t.Error("an end is offered while the exception is open")
+	}
+	w.pass(time.Hour)
+	w.does(KindGoOn, "sto_1")
+	w.pause("sto_1")
+	if !offered() {
+		t.Error("no end is offered once the exception ran out")
+	}
+	w.must(w.book.Move("sto_1", "cancelled", "", "not needed", keeper))
+	w.at("sto_1", "cancelled")
 }

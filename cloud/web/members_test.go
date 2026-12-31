@@ -428,7 +428,7 @@ func TestTakingOutAndGivingManageHappenOnlyAfterASecondQuestionWithTheName(t *te
 	const members = "/f/north/members"
 	rows := func() string {
 		body := c.ann.Open(c.server + members).Body
-		return strings.Join(regexp.MustCompile(`href="[^"]*/(?:member|invitation)-[^"]*"[^>]*>[^<]*<|<span class="standing"><span[^>]*>[^<]*<`).FindAllString(body, -1), "")
+		return strings.Join(regexp.MustCompile(`href="[^"]*/(?:member|invitation)-[^"]*"[^>]*>[^<]*<|<b>role</b>:[^<]*<`).FindAllString(body, -1), "")
 	}
 	for _, act := range []struct {
 		asks   string
@@ -436,8 +436,8 @@ func TestTakingOutAndGivingManageHappenOnlyAfterASecondQuestionWithTheName(t *te
 		after  string
 	}{
 		{"Invite cy to manage north?", url.Values{"do": {"invite"}, "address": {personOf("cy").Email}, "name": {"cy"}, "role": {"admin"}}, ">cy<"},
-		{"Let bo manage north?", url.Values{"do": {"role"}, "name": {"bo"}, "role": {"manager"}}, `>bo<<span class="standing"><span>manager<`},
-		{"", url.Values{"do": {"role"}, "name": {"bo"}, "role": {"seer"}}, `>bo<<span class="standing"><span>seer<`},
+		{"Let bo manage north?", url.Values{"do": {"role"}, "name": {"bo"}, "role": {"manager"}}, `>bo<<b>role</b>:manager<`},
+		{"", url.Values{"do": {"role"}, "name": {"bo"}, "role": {"seer"}}, `>bo<<b>role</b>:seer<`},
 		{"", url.Values{"do": {"invite"}, "address": {personOf("dee").Email}, "name": {"dee"}, "role": {"user"}}, ">dee<"},
 		{"Take bo out of north?", url.Values{"do": {"out"}, "name": {"bo"}}, ""},
 	} {
@@ -543,7 +543,7 @@ func TestMembersSaysWhenAPersonOrTheirAIClientWasLastInThisFactory(t *testing.T)
 		if at := regexp.MustCompile(`<time data-ago[^>]*>([^<]*)</time>`).FindStringSubmatch(row); at != nil {
 			return at[1]
 		}
-		return regexp.MustCompile(`<span>([^<]*)</span> </div></div></td>\s*<td class="updated">—</td>`).FindStringSubmatch(row)[1]
+		return regexp.MustCompile(`<b>last</b>:([^<]*)<`).FindStringSubmatch(row)[1]
 	}
 	open := func(path string, header ...string) {
 		t.Helper()

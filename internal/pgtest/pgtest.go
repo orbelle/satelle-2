@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -38,7 +39,7 @@ var (
 
 	once    sync.Once
 	shared  *Server
-	stopFn  func()
+	stopFn  func(code int, out io.Writer)
 	openErr error
 )
 
@@ -48,7 +49,7 @@ func Main(m *testing.M, after ...func()) int {
 		do()
 	}
 	if stopFn != nil {
-		stopFn()
+		stopFn(code, os.Stderr)
 	} else if shared != nil {
 		if err := shared.Close(context.Background()); err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -58,7 +59,7 @@ func Main(m *testing.M, after ...func()) int {
 	return code
 }
 
-func resolve(address string, lookPath func(string) (string, error)) (*Server, func(), error) {
+func resolve(address string, lookPath func(string) (string, error)) (*Server, func(code int, out io.Writer), error) {
 	if address != "" {
 		s, err := Open(context.Background(), address)
 		return s, nil, err
@@ -66,16 +67,16 @@ func resolve(address string, lookPath func(string) (string, error)) (*Server, fu
 	if _, err := lookPath("docker"); err != nil {
 		return nil, nil, missing(errors.New("docker is not on PATH"))
 	}
-	address, stop, err := Start(context.Background())
+	address, end, err := Start(context.Background())
 	if err != nil {
 		return nil, nil, missing(err)
 	}
 	s, err := Open(context.Background(), address)
 	if err != nil {
-		stop()
+		end(0, nil)
 		return nil, nil, missing(err)
 	}
-	return s, stop, nil
+	return s, end, nil
 }
 
 func missing(cause error) error {
@@ -122,9 +123,9 @@ func CheckDataInMemory(t testing.TB, container string) {
 	}
 }
 
-func dataMount() string {
-	return fmt.Sprintf("/var/lib/postgresql/data:size=%dk", min(max(freeMemory()/4, 1<<20), 3<<20))
-}
+var limit = func() int { return min(max(freeMemory()/4, 1<<20), 3<<20) }
+
+func dataMount(kb int) string { return fmt.Sprintf("/var/lib/postgresql/data:size=%dk", kb) }
 
 func freeMemory() int {
 	b, _ := os.ReadFile(memoryFile)
@@ -136,31 +137,23 @@ func freeMemory() int {
 	return kb
 }
 
-func Start(ctx context.Context) (string, func(), error) {
-	var b [16]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		return "", nil, err
-	}
-	password := hex.EncodeToString(b[:])
-	id, port, stop, err := publish(ctx, "satelle-test-postgres-", 5432, append([]string{"--rm", "--label", "satelle-test-postgres=1",
-		"--tmpfs", dataMount(), "-e", "POSTGRES_PASSWORD=" + password,
-		"--entrypoint", "sh", Image, "-c", tied, "sh", "postgres"}, Settings...)...)
-	if err != nil {
-		return "", nil, err
-	}
-	u := fmt.Sprintf("postgres://postgres:%s@127.0.0.1:%d/postgres?sslmode=disable", password, port)
+func Start(ctx context.Context) (address string, end func(code int, out io.Writer), err error) {
+	return StartWithin(ctx, limit())
+}
+
+func answers(ctx context.Context, address, id string, port int) error {
 	deadline := time.Now().Add(90 * time.Second)
 	var readyAt time.Time
 	for {
 		c, cancel := context.WithTimeout(ctx, 3*time.Second)
-		conn, err := pgx.Connect(c, u)
+		conn, err := pgx.Connect(c, address)
 		if err == nil {
 			err = conn.Ping(c)
 			conn.Close(c)
 		}
 		cancel()
 		if err == nil {
-			return u, stop, nil
+			return nil
 		}
 		if readyAt.IsZero() {
 			if logs, lerr := exec.CommandContext(ctx, "docker", "logs", id).CombinedOutput(); lerr == nil && serverReady(string(logs)) {
@@ -168,13 +161,11 @@ func Start(ctx context.Context) (string, func(), error) {
 			}
 		}
 		if !readyAt.IsZero() && time.Since(readyAt) >= readyGrace {
-			stop()
-			return "", nil, fmt.Errorf("postgres in container %.12s logged it is ready, but 127.0.0.1:%d still refuses connections after %s (docker context %s): "+
+			return fmt.Errorf("postgres in container %.12s logged it is ready, but 127.0.0.1:%d still refuses connections after %s (docker context %s): "+
 				"published port not reachable from the host: %v", id, port, readyGrace, dockerContext(), err)
 		}
 		if time.Now().After(deadline) || ctx.Err() != nil {
-			stop()
-			return "", nil, fmt.Errorf("postgres in container %.12s did not accept connections on 127.0.0.1:%d: %v", id, port, err)
+			return fmt.Errorf("postgres in container %.12s did not accept connections on 127.0.0.1:%d: %v", id, port, err)
 		}
 		time.Sleep(250 * time.Millisecond)
 	}

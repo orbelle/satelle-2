@@ -36,6 +36,9 @@ type cloudStandIn struct {
 	old    bool
 	rights []string
 	work   bool
+	only   string
+	gives  cloud.GitToken
+	shut   bool
 
 	commands []cloud.Command
 	carries  func(c cloud.Command) cloud.Answer
@@ -44,6 +47,8 @@ type cloudStandIn struct {
 	contents map[string]string
 	items    map[string]cloud.FoundItem
 	asked    []string
+
+	services *cloud.Services
 
 	answers http.Handler
 	named   string
@@ -110,7 +115,7 @@ func newCloud(t *testing.T) *cloudStandIn {
 		}
 		for name, public := range s.keys {
 			if cloud.Fingerprint(public) == said.Key && said.Value == "a-challenge" && ed25519.Verify(public, signed.Message(), signed.Signature) {
-				return cloud.Credential{Token: s.signs(said.Host, cloud.ByKey), Principal: "ann", Hub: s.URL, Key: name, Work: s.work}, nil
+				return cloud.Credential{Token: s.signs(said.Host, cloud.ByKey), Principal: "ann", Hub: s.URL, Key: name, Work: s.work, Factory: s.only}, nil
 			}
 		}
 		return nil, cloud.Refuse(http.StatusForbidden, "the sign-in was refused")
@@ -119,6 +124,9 @@ func newCloud(t *testing.T) *cloudStandIn {
 		var join cloud.Join
 		if err := json.NewDecoder(r.Body).Decode(&join); err != nil {
 			return nil, err
+		}
+		if s.shut {
+			return nil, cloud.Refuse(http.StatusForbidden, "the factory is shut")
 		}
 		if join.Does != "" && staff.Fits(join.Does, s.rights) != join.Does {
 			return nil, cloud.Refuse(http.StatusForbidden, "%s needs the right %s", join.Does, staff.Needs(join.Does))
@@ -130,6 +138,12 @@ func newCloud(t *testing.T) *cloudStandIn {
 			s.events[join.Name] = []ledger.Event{join.First}
 		}
 		return s.head(join.Name), nil
+	})
+	of("POST "+cloud.GitTokenPath, func(*http.Request, *cloud.Host, string) (any, error) {
+		if s.gives.Token == "" {
+			return nil, cloud.Refuse(http.StatusNotFound, "there is no git token")
+		}
+		return s.gives, nil
 	})
 	of("GET "+cloud.HeadPath, func(_ *http.Request, _ *cloud.Host, factory string) (any, error) { return s.head(factory), nil })
 	of("GET "+cloud.EventsPath, func(r *http.Request, _ *cloud.Host, factory string) (any, error) {
@@ -149,6 +163,10 @@ func newCloud(t *testing.T) *cloudStandIn {
 		return s.head(factory), nil
 	})
 	of("GET "+cloud.HostsPath, func(_ *http.Request, this *cloud.Host, _ string) (any, error) { return s.seenBy(this), nil })
+	of("POST "+cloud.HandBackPath, func(_ *http.Request, this *cloud.Host, _ string) (any, error) {
+		this.HandedBack = true
+		return s.seenBy(this), nil
+	})
 	of("POST "+cloud.PrimePath, func(r *http.Request, this *cloud.Host, factory string) (any, error) {
 		var beat cloud.Beat
 		if err := json.NewDecoder(r.Body).Decode(&beat); err != nil {
@@ -190,6 +208,12 @@ func newCloud(t *testing.T) *cloudStandIn {
 		id := r.PathValue("item")
 		s.asked = append(s.asked, id)
 		return s.items[id], nil
+	})
+	of("GET "+cloud.ServicesPath, func(*http.Request, *cloud.Host, string) (any, error) {
+		if s.services == nil {
+			return nil, cloud.Refuse(http.StatusNotFound, "the hub has nothing here")
+		}
+		return s.services, nil
 	})
 	mux.HandleFunc("GET "+cloud.AttachmentsPath+"{sum}", func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()

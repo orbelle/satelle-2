@@ -48,7 +48,7 @@ type Book struct {
 	shelf Shelf
 	later []ledger.Event
 	short *folder
-	lost  func(why error)
+	lost  func(why error) (done func(), err error)
 }
 
 func Open(store Store, host string, now func() time.Time) (*Book, error) {
@@ -162,6 +162,19 @@ func one(build func() (entry, error)) func() ([]entry, error) {
 	return func() ([]entry, error) {
 		n, err := build()
 		return []entry{n}, err
+	}
+}
+
+func (b *Book) lifts(build func() (entry, error)) func() ([]entry, error) {
+	return func() ([]entry, error) {
+		n, err := build()
+		if err != nil || n.op != OpMoved || b.f.item(n.item).Paused == nil {
+			return []entry{n}, err
+		}
+		moved := n.payload.(Action)
+		a := b.deciding().view(b.f.item(n.item)).base("", moved.Reason)
+		a.By = moved.By
+		return []entry{{OpUnpaused, n.item, n.step, a}, n}, nil
 	}
 }
 
@@ -857,11 +870,7 @@ func (b *Book) begins(a Action, by Actor, worker string, author Author, done boo
 		case op == "":
 			return nil, refuse("there is nothing to record for %s", a.Kind)
 		}
-		due := entry{op, a.Item, a.Step, n}
-		if op == OpMoved && v.it.Paused != nil {
-			return []entry{{OpUnpaused, a.Item, a.Step, v.base("", a.Reason)}, due}, nil
-		}
-		return []entry{due}, nil
+		return b.lifts(func() (entry, error) { return entry{op, a.Item, a.Step, n}, nil })()
 	})
 }
 
@@ -1118,8 +1127,14 @@ func (it *Item) Left() error {
 
 func (v view) take(to, step, reason string, by Actor) (entry, error) {
 	it, id := v.it, v.it.ID
-	if err := v.resting(); err != nil {
-		return entry{}, err
+	if it.Paused != nil {
+		err := v.excepted()
+		if !v.flow.Steps[to].End {
+			err = v.resting()
+		}
+		if err != nil {
+			return entry{}, err
+		}
 	}
 	if it.Ended && it.Run != nil {
 		return entry{}, refuse("%s is a run of schedule %s that ended, and goes no further", id, it.Run.Schedule)
@@ -1127,7 +1142,7 @@ func (v view) take(to, step, reason string, by Actor) (entry, error) {
 	if it.Ended && !v.step.End {
 		return entry{}, refuse("%s is a trial that ended at %s, and goes no further", id, it.Step)
 	}
-	if it.Request != nil && (it.Request.To == to || !v.queues()) {
+	if it.Request != nil && !v.rests() && (it.Request.To == to || !v.queues()) {
 		return entry{}, refuse("a move of %s to %s is already being judged", id, it.Request.To)
 	}
 	denied := refuse("the workflow has no route for %s from %s to %s", id, it.Step, to)

@@ -53,11 +53,14 @@ func TestWorkerRefusesWhatItCannotDo(t *testing.T) {
 	}
 	for _, more := range []string{"", "SATELLE_HEALTH_PORT=1", "SATELLE_AGENT_SIGNIN_KEY=a-key"} {
 		w.env = append(slices.Clone(plain), "SATELLE_MACHINE_TYPE=fast", more)
-		w.refused(`a worker cannot start: SATELLE_MACHINE_TYPE is "fast", and it can only be dedicated, balanced, off or empty`, "worker", "--start")
+		w.refused(`a worker cannot start: SATELLE_MACHINE_TYPE is "fast", and it can only be server, balanced, off or empty`, "worker", "--start")
 	}
-	for _, known := range []string{"dedicated", "balanced", "off", ""} {
+	for _, known := range []string{"server", "dedicated", "balanced", "off", ""} {
 		w.env = append(slices.Clone(plain), "SATELLE_MACHINE_TYPE="+known)
-		w.refused(needs, "worker", "--start")
+		said, err := w.command("worker", "--start").CombinedOutput()
+		if err == nil || !strings.Contains(string(said), needs) || strings.Contains(string(said), "dedicated is now called server") != (known == "dedicated") {
+			t.Errorf("a start as %q says %v:\n%s", known, err, said)
+		}
 	}
 	for _, wrong := range []string{"0", "-2", "1.5", "many", " "} {
 		for _, more := range []string{"", "SATELLE_HEALTH_PORT=1"} {
@@ -97,7 +100,19 @@ func TestWorkerRefusesWhatItCannotDo(t *testing.T) {
 			w.refused("a worker cannot start: SATELLE_DOES is not read any more, and SATELLE_CAN_RUN takes its place: name orchestrator among its roles", "worker", "--start")
 		}
 	}
+	numbered := append(slices.Clone(plain), "FACTORY_1_SATELLE_FACTORY_URL=https://git.example/one.git", "FACTORY_2_CODER_KEY=a-key-of-the-coder")
+	for _, name := range []string{"SATELLE_FACTORY_URL", "SATELLE_AGENT_SIGNIN_KEY", "SATELLE_GIT_TOKEN"} {
+		w.env = append(slices.Clone(numbered), name+"=for-everyone")
+		w.refused("a worker cannot start: "+name+" is given beside variables with FACTORY_N_, and every factory would get it: give it to one, as in FACTORY_1_"+name, "worker", "--start")
+	}
+	w.env = append(slices.Clone(numbered), "SATELLE_HEALTH_PORT=x")
+	w.refused(`a worker cannot start: SATELLE_HEALTH_PORT is "x", which is not a port`, "worker", "--start")
+	w.env = numbered
+	w.refused("no factory 3 is given here", "worker", "--in", "3", "status")
+	w.refused("the worker for these factories has not started here", "status")
 	w.env = plain
+	w.refused("no factory 1 is given here", "worker", "--in", "1", "status")
+	w.refused("satelle COMMAND", "worker", "--in", "1")
 	out, err := w.run("worker", "nut")
 	if err == nil {
 		t.Error("a build that is no release makes a worker")
@@ -119,6 +134,7 @@ func TestWorkerRefusesWhatItCannotDo(t *testing.T) {
 	w.refused("worker is refused: this is an agent's session", "worker", "nut")
 	w.refused("worker is refused: this is an agent's session", "worker", "--here")
 	w.refused("worker is refused: this is an agent's session", "worker", "--start")
+	w.refused("worker is refused: this is an agent's session", "worker", "--in", "1", "status")
 	if _, err := os.Stat(filepath.Join(w.stage, "ssh-ran")); err == nil {
 		t.Error("ssh was run before all of this was right")
 	}
@@ -401,7 +417,8 @@ func TestAWorkerIsToldEachToolThatIsMissingOrOfAnotherVersion(t *testing.T) {
 	r.script(filepath.Join(at, "ink"), "test \"$*\" = \"say version\" && echo ink 4")
 	const from = "https://tools.example/"
 	r.namesSecrets("PRINTS")
-	r.lists(toolOf("seal", "5", from+"seal", "", "secrets = [\"IMAGES\", \"PRINTS\"]") + toolOf("wax", "6", from+"wax", "", "secrets = [\"IMAGES\"]") + toolOf("quill", "1.2", from+"quill", "", "") + toolOf("nib", "2.0", from+"nib", "", "") + toolOf("pen", "3", from+"pen", "", "") + toolOf("ink", "4", from+"ink", "", "check = [\"say\", \"version\"]"))
+	r.lists(toolOf("seal", "5", from+"seal", "", "secrets = [\"IMAGES\", \"PRINTS\"]") + toolOf("wax", "6", from+"wax", "", "secrets = [\"IMAGES\"]") + toolOf("quill", "1.2", from+"quill", "", "") + toolOf("nib", "2.0", from+"nib", "", "") + toolOf("pen", "3", from+"pen", "", "") + toolOf("ink", "4", from+"ink", "", "check = [\"say\", \"version\"]") +
+		toolOf("chalk", "7", from+"chalk", "", "repositories = [\"child\"]"))
 	out, err := r.worker("")
 	if err == nil {
 		t.Errorf("without two of its tools it ends well:\n%s", out)
@@ -409,6 +426,7 @@ func TestAWorkerIsToldEachToolThatIsMissingOrOfAnotherVersion(t *testing.T) {
 	r.tells(out, "ok     tool quill 1.2: "+filepath.Join(at, "quill")+"\n", "ok     tool ink 4: "+filepath.Join(at, "ink")+"\n",
 		"fault  tool nib 2.0: "+filepath.Join(at, "nib")+" is not the right one: nib --version does not say 2.0: nib 1.9\n       fix: satelle worker nut --tools\n",
 		"fault  tool pen 3: pen is not on the PATH\n       fix: satelle worker nut --tools\n",
+		"fault  tool chalk 7: chalk is not on the PATH; it is for repository child\n       fix: satelle worker nut --tools\n",
 		"fault  tool seal 5: seal is not on the PATH\n       fix: satelle worker nut --tools\n",
 		"ok     tool wax 6: not needed: this machine reads none of its secrets\n",
 		"ok     agent steady: works\n",

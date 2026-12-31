@@ -57,11 +57,12 @@ var aimRow = regexp.MustCompile(`(?s)<tr class="row" id="(epic-[^"]*|no-epic)">(
 func (w *world) aims() (all []aim) {
 	w.t.Helper()
 	for _, m := range aimRow.FindAllStringSubmatch(w.page(epics), -1) {
-		if bar, share, numbers := strings.Index(m[2], `class="progress"`), strings.Index(m[2], `class="share"`), strings.Index(m[2], `class="numbers"`); bar < 0 || bar > share || share > numbers {
+		measure := between(m[2], `<td class="measure">`, "</td>")
+		if bar, share, numbers := strings.Index(measure, `class="progress"`), strings.Index(measure, `class="share"`), strings.Index(measure, `class="numbers"`); bar < 0 || bar > share || share > numbers {
 			w.t.Errorf("%s does not show its bar, its share and its numbers in this order: %s", m[1], m[2])
 		}
-		cellOf := func(class string) string { return words(between(m[2], `<span class="`+class+`">`, "</span>")) }
-		all = append(all, aim{m[1], words("<a" + between(m[2], `<a class="title"`, "</a>")), cellOf("share"), cellOf("numbers"), between(m[2], `aria-label="Progress: `, `"`)})
+		cellOf := func(class string) string { return words(between(measure, `<span class="`+class+`">`, "</span>")) }
+		all = append(all, aim{m[1], words("<a" + between(m[2], `<a class="title"`, "</a>")), cellOf("share"), cellOf("numbers"), between(measure, `aria-label="Progress: `, `"`)})
 	}
 	return all
 }
@@ -242,7 +243,7 @@ func TestAnEpicOpensWithItsOpenStories(t *testing.T) {
 	address := ""
 	c.Run("location.pathname + location.search", &address)
 	w.equal("the open stories", inner(w.page(address)), ids[1:26]...)
-	w.has("a line", words(w.line(address, "s-sto_01")), "sto_01 Title of sto_01 idea backlog for ")
+	w.has("a line", words(w.line(address, "s-sto_01")), "sto_01 Title of sto_01 idea backlog aim :platform/vault ")
 	c.Click(".entries .cut a")
 	c.Wait(shows(5))
 	c.Click("#s-sto_27 .title")

@@ -117,7 +117,7 @@ func TestTheRequestsAboutTheProcessAreOneListThatThoseWithManageTakeFrom(t *test
 	w.shows(home+"stories/sto_93", "A lighter desk", "Both at once.", "sto_90, asked by cy", "sto_91, asked by bo", "created sto_93, which takes up sto_90, sto_91")
 	w.shows(home+"stories/sto_90", "sto_93 takes it up: good ideas; sto_93 is at said", "created sto_93, which takes up sto_90, sto_91")
 
-	if way := regexp.MustCompile(`aria-current="step"><td>[a-z]+<`).FindString(w.page(home + "stories/sto_90")); !strings.HasSuffix(way, ">granted<") {
+	if way := regexp.MustCompile(`aria-current="step"><td><[^>]+>[a-z]+<`).FindString(w.page(home + "stories/sto_90")); !strings.HasSuffix(way, ">granted<") {
 		t.Errorf("the way of a request that was taken up ends at %q", way)
 	}
 

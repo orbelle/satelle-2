@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -268,5 +269,43 @@ func TestAnIdleTurnDoesTheSameWorkWithALongLedger(t *testing.T) {
 	}
 	if !slices.Equal(cost[few], cost[more]) {
 		t.Errorf("the parts of an idle turn read these events and start git so often: %v after %d old stories, and %v after %d", cost[few], few, cost[more], more)
+	}
+}
+
+func TestALookAtFiveHundredOpenItemsWithoutCommitsStartsNoGit(t *testing.T) {
+	started := countsGit(t)
+	w := newSmall(t)
+	w.put(map[string]string{"workflows/small.toml": "name = \"small\"\nstart = \"wait\"\n[steps.wait]\n[steps.last]\nend = true\n[[route]]\nfrom = [\"wait\"]\nto = \"last\"\n"})
+	const items = 500
+	ids := make(chan string, items)
+	for i := range items {
+		id := fmt.Sprintf("sto_%d", i)
+		must(t, w.Book.Create(id, engine.Created{Title: id}, ann))
+		write(t, filepath.Join(w.workDir(id), "paper"), id+"\n")
+		ids <- id
+	}
+	close(ids)
+	var all sync.WaitGroup
+	for range 8 {
+		all.Go(func() {
+			for id := range ids {
+				r, err := w.Revision(t.Context(), id)
+				if err == nil {
+					err = w.Book.Revise(id, r, satelle)
+				}
+				if err != nil {
+					t.Errorf("%s: %v", id, err)
+				}
+			}
+		})
+	}
+	all.Wait()
+	turn, err := w.shift(t.Context(), os.Args[0], "2.0.0", func(s string) { t.Log(s) })
+	must(t, err)
+	startsNone(t, started, func() { must(t, turn.loop.Settle(t.Context())) })
+	for i := range items {
+		if it, err := w.item(fmt.Sprintf("sto_%d", i)); err != nil || it.Ended || len(it.Revision.Paths) != 1 {
+			t.Fatalf("it is not open with its file: %+v %v", it, err)
+		}
 	}
 }

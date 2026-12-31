@@ -49,6 +49,8 @@ type lately struct {
 	Named    bool       `json:"named,omitempty"`
 	Head     cloud.Head `json:"head,omitzero"`
 	Answered bool       `json:"answered,omitempty"`
+
+	Ran *ranCommand `json:"ran,omitempty"`
 }
 
 func (f *Factory) results() (map[string]lately, error) {
@@ -96,21 +98,25 @@ func resultOf(name string, a Agent, r engine.Report, now time.Time) cloud.Agent 
 }
 
 func (f *Factory) heard(name string, a Agent, r engine.Report) error {
-	return f.keepResult(name, a, r, nil, time.Now())
+	return f.keepResult(name, a, r, nil, nil, time.Now())
 }
 
-func (f *Factory) keepResult(name string, a Agent, r engine.Report, asked *cloud.Head, at time.Time) error {
+func (f *Factory) keepResult(name string, a Agent, r engine.Report, asked *cloud.Head, ran *ranCommand, at time.Time) error {
 	f.kept.Lock()
 	defer f.kept.Unlock()
 	kept, err := f.results()
 	if err != nil {
 		return err
 	}
-	n := lately{Agent: resultOf(name, a, r, at), Named: r.Limit != nil && r.Limit.Named}
+	n := lately{Agent: resultOf(name, a, r, at), Named: r.Limit != nil && r.Limit.Named, Ran: ran}
+	was := kept[name]
 	if asked != nil {
 		n.Head, n.Answered = *asked, n.State == cloud.Working
-	} else if was := kept[name]; a.is(was.Agent) {
+	} else if a.is(was.Agent) {
 		n.Head, n.Answered = was.Head, was.Answered
+	}
+	if ran == nil && a.is(was.Agent) {
+		n.Ran = was.Ran
 	}
 	kept[name] = n
 	data, err := json.Marshal(kept)
@@ -263,12 +269,12 @@ func (w *watch) look(ctx context.Context) error {
 	}
 	for name, a := range agents {
 		if w.asking[name] || a.AtOnce != 0 && sessions(held, name) >= a.AtOnce ||
-			!w.isToAsk(name, a, kept[name]) {
+			!w.isToAsk(name, a, kept[name], agents) {
 			continue
 		}
 		w.asking[name] = true
 		w.all.Go(func() {
-			err := w.asks(ctx, name, a, c)
+			err := w.asks(ctx, name, a, c, agents)
 			w.mu.Lock()
 			defer w.mu.Unlock()
 			delete(w.asking, name)
@@ -280,21 +286,22 @@ func (w *watch) look(ctx context.Context) error {
 	return nil
 }
 
-func (w *watch) isToAsk(name string, a Agent, kept cloud.Agent) bool {
+func (w *watch) isToAsk(name string, a Agent, kept cloud.Agent, agents map[string]Agent) bool {
 	now := time.Now()
 	if again, is := w.f.awaits(name, a); is {
 		return !now.Before(again) && w.f.agentNow(name, a, kept, now).State != cloud.AtLimit && !w.f.limitedElsewhere(name, a, now)
 	}
-	return w.f.due(name, a, kept, w.began, now) || w.f.wanted(name, a, kept, now) || w.f.probes(name, a, now)
+	return w.f.due(name, a, kept, w.began, now) || w.f.wanted(name, a, kept, now) || w.f.probes(name, a, now) ||
+		w.f.agentNow(name, a, kept, now).State != cloud.AtLimit && !w.f.limitedElsewhere(name, a, now) && w.f.triesCommand(name, a, agents, now)
 }
 
-func (w *watch) asks(ctx context.Context, name string, a Agent, c Config) error {
+func (w *watch) asks(ctx context.Context, name string, a Agent, c Config, agents map[string]Agent) error {
 	defer w.f.onlyAsker(name)()
 	kept, err := w.f.checked()
-	if err != nil || !w.isToAsk(name, a, kept[name]) {
+	if err != nil || !w.isToAsk(name, a, kept[name], agents) {
 		return err
 	}
-	r, err := w.f.question(ctx, name, a, c)
+	r, err := w.f.question(ctx, name, a, c, w.f.needsCommands(agents)[name])
 	if errors.As(err, new(slowly)) {
 		return nil
 	}
@@ -310,7 +317,14 @@ func (f *Factory) onlyAsker(name string) (done func()) {
 	return found.(*sync.Mutex).Unlock
 }
 
-func (f *Factory) question(ctx context.Context, name string, a Agent, c Config) (engine.Report, error) {
+func (f *Factory) asksInTime(ctx context.Context, a Agent, s session, env []string) (r engine.Report, late bool) {
+	within, cancel := context.WithTimeout(ctx, trying)
+	defer cancel()
+	r = f.ask(within, a, s, env)
+	return r, errors.Is(within.Err(), context.DeadlineExceeded) || timedOut.MatchString(r.Reason)
+}
+
+func (f *Factory) question(ctx context.Context, name string, a Agent, c Config, commands bool) (engine.Report, error) {
 	s := session{id: newUUID(), dir: f.Root, config: c, prompt: question}
 	for _, name := range slices.Sorted(maps.Keys(c.Repositories)) {
 		s.trusted = append(s.trusted, c.Repositories[name].Path)
@@ -320,13 +334,20 @@ func (f *Factory) question(ctx context.Context, name string, a Agent, c Config) 
 	head.Sequence, head.Hash = f.Book.Head()
 	_, second := f.awaits(name, a)
 	began := time.Now()
-	within, cancel := context.WithTimeout(ctx, trying)
-	defer cancel()
-	r := f.ask(within, a, s, nil)
+	slowNow := func(r engine.Report, late bool) bool {
+		return late && !second && r.Limit == nil && r.Verdict != engine.Passed && f.gauge.strainedSince(began)
+	}
+	var r engine.Report
+	var ran *ranCommand
+	var late bool
+	if commands {
+		r, ran, late = f.asksWithCommand(ctx, a, s, slowNow)
+	} else {
+		r, late = f.asksInTime(ctx, a, s, nil)
+	}
 	at := time.Now()
-	late := errors.Is(within.Err(), context.DeadlineExceeded) || timedOut.MatchString(r.Reason)
 	var slow error
-	if late && !second && r.Limit == nil && r.Verdict != engine.Passed && f.gauge.strainedSince(began) {
+	if slowNow(r, late) {
 		slow = slowly{at, r.Reason}
 	}
 	if errors.Is(ctx.Err(), context.Canceled) || f.asked().After(began) {
@@ -337,14 +358,14 @@ func (f *Factory) question(ctx context.Context, name string, a Agent, c Config) 
 		f.able.awaits(name, at)
 		f.able.mu.Unlock()
 	}
-	err := cmp.Or(f.keepResult(name, a, r, &head, at), slow)
+	err := cmp.Or(f.keepResult(name, a, r, &head, ran, at), slow)
 	if _, reached := f.limit(name, a); reached {
 		f.share.hurry.Store(true)
 	}
 	return r, err
 }
 
-func (f *Factory) answers(ctx context.Context, name string, a Agent, c Config, since time.Time) error {
+func (f *Factory) answers(ctx context.Context, name string, a Agent, c Config, agents map[string]Agent, since time.Time) error {
 	defer f.onlyAsker(name)()
 	again, awaited := f.awaits(name, a)
 	kept, err := f.checked()
@@ -364,10 +385,11 @@ func (f *Factory) answers(ctx context.Context, name string, a Agent, c Config, s
 	case awaited || now.State == cloud.Unchecked || now.Checked.Before(since):
 	case now.State == cloud.Failing:
 		return errors.New(string(engine.Cannot) + ": " + now.Reason)
+	case f.triesCommand(name, a, agents, time.Now()):
 	default:
 		return nil
 	}
-	r, err := f.question(ctx, name, a, c)
+	r, err := f.question(ctx, name, a, c, f.needsCommands(agents)[name])
 	if r.Limit != nil || errors.As(err, new(slowly)) {
 		return err
 	}
