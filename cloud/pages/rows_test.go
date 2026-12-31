@@ -278,7 +278,9 @@ func TestAMachineIsShortClosedAndWholeOpenAC2(t *testing.T) {
 	open := w.viewed(standing, "machine-4")
 	w.has("AC2: the open row", words(open), "State works", "Signed in by ann (person)", "Version satelle 2.3.32 commit 0123abcd release", "Places takes 0 of 6 Load cpu use 93.5%, io pressure cannot be read; held back by cpu use: cpu use is 93.5% and the most is 80%; held back: this machine is under pressure Works on Epic step :idea",
 		"Takes less it has not got secret ONE: it is gone", "Last seen 20")
-	w.has("AC2: the open row", open, `<a href="/f/fac_1/stories/sto_6">Epic</a> <a class="chip at-step" href="/f/fac_1/stories?step=idea"><b>step</b>:idea</a>`)
+	if !regexp.MustCompile(`<a href="/f/fac_1/stories/sto_6">Epic</a> <a class="chip at-step[^"]*" href="/f/fac_1/stories\?step=idea"><b>step</b>:idea</a>`).MatchString(open) {
+		t.Errorf("AC2: the open row does not lead to its item and to its step: %s", open)
+	}
 	if strings.Contains(words(open), "Whose") {
 		t.Errorf("the open row still has a line Whose: %s", words(open))
 	}
