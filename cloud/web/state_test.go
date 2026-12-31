@@ -602,6 +602,7 @@ func TestEveryPageAndEveryToolAnswersWithoutTheTablesOfTheOldState(t *testing.T)
 	for tool := range callsOf {
 		l.call(a.token, tool)
 	}
+	a.asClient(`"services":{}`)
 	for _, name := range query.Names() {
 		parts := `"` + name + `":{}`
 		if name == "work" {
