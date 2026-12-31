@@ -99,7 +99,11 @@ container" in RUN.md.
 | `machine.load` | Without effect, with any keys and values: `machine_type` has taken its place, see "machines.toml". `satelle check` names it as a table to take out. |
 | `machine.pressure` | The same. |
 | `machine.check` | A script of `scripts/` that is a part of the machine check, for what this factory needs of every machine and no other file names. See "A check of the factory's own". Without it the check has no such part. Releases up to 2.3.265 do not know this key. |
-| `machine.check_time` | How long that script may take. Without it that is 2 minutes. Releases up to 2.3.265 do not know this key. |
+| `machine.check_time` | How long that script may take, and each script of `checks` and of `offers.scripts`. Without it that is 2 minutes. It needs `machine.check` or a table of `checks` beside it. Releases up to 2.3.265 do not know this key. |
+| `checks.NAME.script` | A script of `scripts/` that looks for one thing on each machine. NAME is the name that is shown, and can have spaces when it is in quotes. See "Checks that only some work needs", also for when to set the keys of `checks`: releases up to 2.3.459 refuse a file with them. |
+| `checks.NAME.steps.NAME` | The steps of the workflow with the second NAME that need it. It can be written as `steps = { delivery = ["build"] }`. |
+| `checks.NAME.gates` | The gates that need it, as in `["tests"]`. |
+| `checks.NAME.repositories` | Limits `steps` and `gates` to the items of these repositories. Without it they count for every item. |
 | `machine.change_wait` | How long `satelle serve` waits for what runs to end before it goes on as a new program that cannot take it over. What still runs then is stopped, and the new program starts it again. Without it, or with `0s`, it waits until all has ended. It does not count for a program that takes over what runs. |
 | `machine.follow_prime` | With `true`, a machine that is not prime installs the release that the prime runs, when that one is newer, and goes on as it. Without it nothing is installed by itself. A program from before this key cannot read it: see "Take a new release" in RUN.md. |
 | `machine.prime_grace` | How long the machine that was prime is waited for after an outage of the server, from the moment the server answers again. Without it that is 1 minute; with `0s` the first machine to ask is prime. A program from before this key cannot read it, as with `machine.follow_prime`. |
@@ -548,7 +552,7 @@ of time ends such a run.
 - A run with a limit gets no swap. Its files in a file system in memory, such as `/tmp` on many machines, count too.
 - What a run asks another service to start is outside the run and its limit: a container of Docker, a unit of `systemd-run`,
   or a `satelle serve` that moves to a scope of its own.
-- The script of `machine.check`, the commands of `secrets.NAME.command` and the install of a tool have no such limit.
+- The scripts of `machine.check` and of `checks`, the commands of `secrets.NAME.command` and the install of a tool have no such limit.
 - A machine that cannot hold the limit starts the run without it. `satelle status` then lists the machine under
   "machines lack" with "limit of memory of a run" and the reason, and `satelle doctor` gives the reason at "memory of a run".
   See [What a machine can do without](MACHINES.md#what-a-machine-can-do-without).
@@ -871,13 +875,62 @@ check_time = "1m"
 - Exit code 0 passes. Any other, 75 too, fails, and so does a script that has not ended after `check_time`. What it printed
   is the reason that `satelle status` shows, so let it name what is missing and how to mend it.
 - A pass holds for 10 minutes. After a failure it runs again each minute.
-- It is one part of the one check. A machine on which it fails gets no work at all. What only some work needs is said
-  with a role instead, and what only some stories need with a tag: see
-  [Which machine a step goes to](#which-machine-a-step-goes-to).
+- It is one part of the one check. A machine on which it fails gets no work at all. What only some work needs has a check
+  with a name instead: see [Checks that only some work needs](#checks-that-only-some-work-needs).
 
 Releases up to 2.3.265 do not have this. The first one that has it is the first whose `satelle help` lists
 `machine check`. An earlier one refuses the two keys, so set them only when every machine of the factory runs such a
 release.
+
+## Checks that only some work needs
+
+A factory can name any number of further checks. Each has a name, a script, and the steps and gates that need what it looks
+for:
+
+```toml
+[checks."a database that answers"]
+script = "has-database"
+steps = { delivery = ["build"] }
+gates = ["tests"]
+repositories = ["shop"]
+
+[checks."the free space"]
+script = "free-space"
+```
+
+- Each is a part of the [machine check](RUN.md#check-a-machine) under its name. `satelle machine check` and the page of the
+  machine show it with `passed` or `failed` and what its script printed, also when it passed: the last 40 lines, and at most
+  4000 bytes. So let the script print what it found.
+- While it has not passed on a machine, that machine gets none of the steps and gates that the check names, and all other
+  work. With `repositories` only the items of these are kept away. It does not fail the machine check.
+- A step is kept away whether it runs a script or an agent, with or without `commands`. A gate that a step lists in
+  `before_push` runs inside that step, so a check that names the gate keeps the step away too.
+- A machine gets such work only after the check has passed there, also when a new commit of the factory names the check.
+- When no machine passes it, the work waits where it is. `satelle status` says `no machine can do it`, with `check NAME` and
+  what each machine said, and the orchestrator has a blocker. On a machine that fails it `check NAME` is under "machines lack".
+- A check without `steps` and `gates`, as the second one here, only shows what it found. When it fails it keeps nothing away,
+  is not under "machines lack" and raises no action.
+- The script runs like that of `machine.check`: in the folder of the factory, on every machine that serves, with the
+  environment of the factory, no secret and no token for git from the server. Exit code 0 passes and any other fails. It has
+  the time of `machine.check_time`, or 2 minutes. A pass holds for 10 minutes, and after a failure it runs again each minute.
+  `satelle machine check` and a new apply run it at once. It runs beside other work, so let it only look and change nothing.
+- The checks are those that are in force, also for a story that began under an earlier version.
+- `satelle check` and `satelle apply` refuse a check whose script is not in `scripts/` or cannot be executed, and one that
+  names a workflow, step, gate or repository that is not there. They also refuse a name that begins like a part of Satelle's
+  own, such as `agent ` or `tool `.
+
+Which way to take:
+
+| What needs it | Where to name it |
+|---|---|
+| All work | `machine.check` |
+| Some steps or gates, or nothing, when it is only to be seen | A table of `checks` |
+| Single stories, which say so with a tag | [`offers.scripts`](#what-one-story-needs-of-a-machine) |
+| A program with a version, an address and a sha256 that Satelle can install | [`tools.toml`](#toolstoml) |
+
+Set the keys only once every machine of the factory and the server run a release that knows them: an earlier one refuses the
+file. Releases up to 2.3.459 do not know them. The first one that does is the first whose `satelle help` says at
+`machine check` that a check which `satelle.toml` names keeps away only the work that it names.
 
 ## A pool of machines
 
@@ -1548,7 +1601,8 @@ Here `nut.lan` gets the work of the workflows `measure` and `infra`, the gate `u
     `satelle help` says at `check` that a workflow that a machine leaves needs a time. Set it only when every machine and
     the server run it.
 - No role replaces the machine check: a machine that lacks a tool without `secrets`, `repositories` and `workflows`, a repository or the right to push, or on
-  which the script of `machine.check` fails, gets no work at all. An agent that fails, or
+  which the script of `machine.check` fails, gets no work at all. One on which a check of `checks` fails gets none of the
+  steps and gates that this check names. An agent that fails, or
   whose program is missing, keeps away only its own steps and gates, and only where its `fallback` does not answer. A machine
   that has roles, none of which has work that calls an agent, is not asked for any and is given no work of an agent. See
   [What a machine needs](MACHINES.md#what-a-machine-needs).

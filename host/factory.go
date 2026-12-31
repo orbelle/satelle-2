@@ -36,6 +36,7 @@ const (
 type Config struct {
 	Name         string
 	Machine      Machine
+	Checks       map[string]NamedCheck
 	Parallel     *engine.Parallel
 	Repositories map[string]Repository
 	Roles        map[string][]string
@@ -503,8 +504,13 @@ func filesIn(dir string) (Config, error) {
 	case c.Parallel != nil && c.Parallel.Limit < 0:
 		return c, fmt.Errorf("%s: parallel.limit is %d, and it is %s", configFile, c.Parallel.Limit, engine.RunningCount.Says)
 	}
-	if c.Machine.CheckTime < 0 || c.Machine.CheckTime != 0 && c.Machine.Check == "" {
-		return c, fmt.Errorf("%s: machine.check_time is %s: it is how long the script of machine.check may take, so it is more than nothing and stands beside that key", configFile, c.Machine.CheckTime)
+	if c.Machine.CheckTime < 0 || c.Machine.CheckTime != 0 && c.Machine.Check == "" && len(c.Checks) == 0 {
+		return c, fmt.Errorf("%s: machine.check_time is %s: it is how long the script of machine.check and of each named check may take, so it is more than nothing and stands beside that key or a table of checks", configFile, c.Machine.CheckTime)
+	}
+	for _, name := range slices.Sorted(maps.Keys(c.Checks)) {
+		if err := c.Checks[name].fault(name); err != nil {
+			return c, fmt.Errorf("%s: checks.%q%w", configFile, name, err)
+		}
 	}
 	if q := c.Machine.QuietAfter; q != nil && *q == 0 {
 		return c, fmt.Errorf("%s: machine.quiet_after is 0: it is how long nothing comes before the screen says so", configFile)

@@ -50,6 +50,7 @@ type Commands struct {
 	Through []string
 	End     syscall.Signal
 	Hide    func(string) string
+	Whole   bool
 }
 
 func (c Commands) Run(ctx context.Context, a Action) Report {
@@ -137,7 +138,10 @@ func (c Commands) Read(a Action, scratch string, code int, err error) Report {
 	r := Report{Verdict: Failed, Reason: tail(lines)}
 	switch code {
 	case 0:
-		r.Verdict, r.Reason = Passed, last
+		r.Verdict = Passed
+		if !c.Whole {
+			r.Reason = last
+		}
 	case cannotExit:
 		r.Verdict = Cannot
 	}

@@ -205,7 +205,8 @@ var usage = `satelle COMMAND
                                     tool and agent; --trust lets an agent program there trust the folder of the
                                     factory; --tools installs there what is missing of tools.toml, for Satelle alone
   machine check MACHINE             have the whole machine check run on that machine of the factory now, and print each part
-                                    with passed, or failed and why; only a machine whose check has passed gets work
+                                    with passed or failed, and what was found; only a machine whose check has passed gets
+                                    work, and a check that satelle.toml names keeps away only the work that it names
   machine tools                     install on this machine each tool of the applied tools.toml that is missing or of another
                                     version, for Satelle alone, and print a line for each; it needs no ssh and no server
   machine changed MACHINE ID [--for NUMBER] REASON
