@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 	"time"
@@ -34,18 +35,30 @@ type Holder struct {
 	Account
 	Factory string
 	Host    int64
+	Works   bool
+}
+
+func (h Holder) reaches(factory string) error {
+	if h.Factory != "" && h.Factory != factory {
+		return cloud.Refuse(http.StatusForbidden, "this machine is signed in with a key for the factory %s only", h.Factory)
+	}
+	return nil
 }
 
 func (s *Server) Holder(ctx context.Context, token string) (h Holder, err error) {
-	err = s.pool.QueryRow(ctx, `SELECT a.id, `+called+`, c.factory, c.id FROM cloud.credentials c JOIN cloud.accounts a ON a.id = c.account
-		WHERE c.hash = $1 AND `+live, hash(token)).Scan(&h.ID, &h.Principal, &h.Factory, &h.Host)
+	err = s.pool.QueryRow(ctx, `SELECT a.id, `+called+`, c.factory, c.id, c.signed = '`+cloud.ByDevice+`' FROM cloud.credentials c JOIN cloud.accounts a ON a.id = c.account
+		WHERE c.hash = $1 AND `+live, hash(token)).Scan(&h.ID, &h.Principal, &h.Factory, &h.Host, &h.Works)
 	return h, missing(err)
 }
 
 func (s *Server) Reads(ctx context.Context, who Holder) (Account, error) {
+	return reads(ctx, s.pool, who)
+}
+
+func reads(ctx context.Context, q querier, who Holder) (Account, error) {
 	a := who.Account
 	var all []reach
-	if err := s.pool.QueryRow(ctx, "SELECT "+reaching("$1", calledMaker), a.ID).Scan(&all); err != nil {
+	if err := q.QueryRow(ctx, "SELECT "+reaching("$1", calledMaker), a.ID).Scan(&all); err != nil {
 		return a, err
 	}
 	a.Access = accesses(all, a.ID)
