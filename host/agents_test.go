@@ -229,6 +229,88 @@ func TestEveryProgramThatAsksHangsOrSaysNothingCouldNotDoIt(t *testing.T) {
 	}
 }
 
+const notHandedOver = "Couldn't create session: could not hand over the login: the update_daemon_auth request to Grok's background service timed out after 30s"
+
+func TestEachProgramTellsWhetherItsSessionStarted(t *testing.T) {
+	w := newTrial(t)
+	const init = `{"type":"system","subtype":"init","session_id":"%s"}`
+	const opened = `{"event":"start","conversation_id":"%s"}`
+	says := func(lines ...string) string {
+		return "cat <<'END'\n" + strings.Join(lines, "\n") + "\nEND\n"
+	}
+	failed := func(fault string) string {
+		text, err := json.Marshal(map[string]any{"type": "result", "is_error": true, "session_id": "", "errors": []string{fault}})
+		must(t, err)
+		return string(text)
+	}
+	quoted, err := json.Marshal(map[string]any{"type": "result", "session_id": "S", "result": "It ended with: " + notHandedOver})
+	must(t, err)
+	for name, c := range map[string]struct {
+		program, does string
+		unstarted     bool
+	}{
+		"grok names no session and its fault":    {"grok", says(fmt.Sprintf(init, ""), failed(notHandedOver)) + "exit 1", true},
+		"grok says its fault in plain text":      {"grok", "echo \"" + notHandedOver + "\" >&2\nexit 1", true},
+		"claude says nothing and ends well":      {"claude", "exit 0", true},
+		"grok says nothing and ends well":        {"grok", "exit 0", true},
+		"agy says nothing and ends well":         {"agy", "exit 0", true},
+		"claude says nothing and fails":          {"claude", "exit 1", true},
+		"agy says nothing and fails":             {"agy", "exit 1", true},
+		"agy names no conversation and an error": {"agy", says(`{"event":"result","result":{"status":"ERROR","error":"no connection"}}`), true},
+		"claude hangs before its session":        {"claude", "exec sleep 300", true},
+		"grok fails in its session":              {"grok", says(fmt.Sprintf(init, "S"), failed(notHandedOver)) + "exit 1", false},
+		"claude ends in its session":             {"claude", says(fmt.Sprintf(init, "S")) + "exit 1", false},
+		"agy ends in its conversation":           {"agy", says(fmt.Sprintf(opened, "C")) + "exit 1", false},
+		"claude hangs in its session":            {"claude", says(fmt.Sprintf(init, "S")) + "exec sleep 300", false},
+		"an agent writes the words of the fault": {"grok", says(string(quoted)), false},
+		"claude is at its limit":                 {"claude", says(failed("You've hit your 5-hour limit")) + "exit 1", false},
+		"claude is not signed in":                {"claude", says(failed("Not logged in")) + "exit 1", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			standIns(t, map[string]string{c.program: c.does})
+			limit := time.Minute
+			if strings.Contains(c.does, "sleep") {
+				limit = 2 * time.Second
+			}
+			r := w.ask(t.Context(), Agent{Program: c.program, Model: "m", Effort: "low", Limit: engine.Duration(limit)}, session{id: newUUID(), dir: w.Root, prompt: question}, nil)
+			if r.Verdict != engine.Cannot || r.Unstarted != c.unstarted || r.Unstarted && r.Unread {
+				t.Errorf("%+v", r)
+			}
+		})
+	}
+	t.Run("a program that is not installed", func(t *testing.T) {
+		t.Setenv("PATH", t.TempDir())
+		r := w.ask(t.Context(), Agent{Program: "claude", Model: "m", Effort: "low", Limit: engine.Duration(time.Minute)}, session{id: newUUID(), dir: w.Root, prompt: question}, nil)
+		if r.Verdict != engine.Cannot || r.Unstarted {
+			t.Errorf("%+v", r)
+		}
+	})
+}
+
+func TestAGatePassesInItsSecondTryWhenGrokDidNotStart(t *testing.T) {
+	standIns(t, map[string]string{"grok": "if grep -q '^- item: ' \"$0.asked\" && [ ! -e \"$0.failed\" ]; then\n\ttouch \"$0.failed\"\n\techo \"" + notHandedOver + "\" >&2\n\texit 1\nfi\n" + saysPassed["grok"]})
+	grok, err := exec.LookPath("grok")
+	must(t, err)
+	write(t, grok, strings.Replace(read(t, filepath.Dir(grok), "grok"), "cat > /dev/null", "while [ $# != 0 ]; do [ \"$1\" != --prompt-file ] || cat \"$2\" > \"$0.asked\"; shift; done", 1))
+	m := alone(t, map[string]string{
+		"workflows/small.toml": "name = \"small\"\nstart = \"first\"\n[steps.first]\ncommand = \"small\"\ngates = [\"seen\"]\npass = \"last\"\nstuck = \"held\"\n[steps.held]\npark = true\n[steps.last]\nend = true\n",
+		"workflows/rules.toml": "[gates.seen]\nreview = \"do\"\nagents = [\"judge\"]\n" + onlyRule,
+		"skills/do.md":         "Do it.\n",
+		agentsFile:             agentText("judge", "grok", "m", ""),
+	})
+	m.serve()
+	m.raise("sto_1")
+	m.until("the item leaves its step", func() bool { return m.itemNow("sto_1").Step != "first" })
+	it := m.itemNow("sto_1")
+	ends := slices.DeleteFunc(resultsIn(t, m.events0(), "sto_1"), func(r engine.Result) bool { return r.Gate != "seen" })
+	if it.Step != "last" || len(ends) != 2 || !ends[0].Again || !ends[0].Unstarted || !strings.Contains(ends[0].Reason, notHandedOver) || ends[1].Verdict != engine.Passed || ends[0].Revision != ends[1].Revision {
+		t.Errorf("it is at %s: %s; its gate ended with %+v", it.Step, it.Last.Reason, ends)
+	}
+	if len(it.Lacks) != 0 {
+		t.Errorf("it is kept from %+v", it.Lacks)
+	}
+}
+
 func TestEachProgramGivesANamedAnswerAndCanNameABranch(t *testing.T) {
 	w := newTrial(t)
 	for _, c := range []struct {

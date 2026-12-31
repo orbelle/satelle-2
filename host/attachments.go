@@ -14,6 +14,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/client"
+	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
 )
@@ -23,6 +24,8 @@ var (
 
 	extension = regexp.MustCompile(`^\.[A-Za-z0-9]+$`)
 )
+
+type Attachments = query.Attachments
 
 type attachmentCopy struct {
 	Event   uint64
@@ -35,11 +38,6 @@ type attachmentCopy struct {
 	File    string `json:",omitempty"`
 	Missing string `json:",omitempty"`
 	words   string
-}
-
-type Attachments struct {
-	Item     string
-	Attached []engine.Attached
 }
 
 func veiledAttachments(all []ledger.Attachment) []ledger.Attachment {
