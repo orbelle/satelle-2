@@ -941,6 +941,9 @@ func (c call) setting(f *host.Factory) error {
 		return err
 	}
 	c.say("it holds on every machine within a minute, and what runs goes on")
+	if slices.ContainsFunc(changes, func(s engine.RunningChange) bool { return s.Key == engine.RunningType && s.To == engine.Dedicated }) {
+		c.say("%s: %s", engine.RunningType, engine.NowServer)
+	}
 	return nil
 }
 

@@ -85,8 +85,17 @@ func (c *child) hears(f *Factory, outs ...*os.File) (err error) {
 		return err
 	}
 	use := adapters[c.agent.Program]
+	named := use.stores.said == nil
 	for i, each := range []func([]byte){
 		func(line []byte) {
+			if !named {
+				if session := use.stores.said(line); session != "" {
+					err := f.namesLeft(c.session, session)
+					if named = err == nil; !named {
+						f.tell("what a session of an agent leaves cannot be recorded: " + err.Error())
+					}
+				}
+			}
 			use.out(line, &c.answer)
 			c.doing.hears(f.shown(c.answer.did))
 			c.answer.did = ""

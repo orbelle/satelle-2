@@ -122,6 +122,10 @@ func TestServeTakesTheFilesOfAnEndedItemFromTheRemoteAndLeavesThoseOfAnOpenOne(t
 	if !there("sto_2") {
 		t.Error("the files of the open item left the remote too")
 	}
+	m.until("the folder of the ended item is removed", func() bool { return !exists(w.workDir("sto_1")) })
+	if !exists(w.workDir("sto_2")) {
+		t.Error("the folder of the open item is gone too")
+	}
 }
 
 func TestFilesThatAreSentAndFetchedSeveralTimesAtOnceArrive(t *testing.T) {

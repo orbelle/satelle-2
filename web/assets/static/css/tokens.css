@@ -80,12 +80,27 @@
   --kv-type: #3b82f6;
   --kv-role: #c2558f;
   --kv-does: #7a9a2e;
+  --kv-alias: #c2683a;
+  --kv-version: #64748b;
+  --kv-program: #4f7d8c;
+  --kv-model: #a855a8;
+  --kv-until: #a8781f;
+  --kv-start: #5b6ee1;
+  --kv-when: #2f8f6b;
+  --kv-due: #9a7b2f;
+  --kv-result: #4f8a4f;
+  --kv-began: #7a6fb0;
+  --kv-reason: #a8604f;
+  --kv-may: #4a86a8;
+  --kv-access: #a0668f;
+  --kv-last: #7d7f6a;
 
   --state-running: #187a34;
   --state-waiting: #845c00;
   --state-held: #b42318;
   --state-parked: #646b77;
   --state-done: #3d6b50;
+  --step-light: 0.45;
   --warn: #9a6b00;
   --ok: #16a34a;
 }
@@ -108,6 +123,7 @@
   --state-held: #f47067;
   --state-parked: #9aa1ab;
   --state-done: #7fbf96;
+  --step-light: 0.76;
   --warn: #e0a622;
   --ok: #2ecc71;
 }
@@ -131,6 +147,7 @@
     --state-held: #f47067;
     --state-parked: #9aa1ab;
     --state-done: #7fbf96;
+    --step-light: 0.76;
     --warn: #e0a622;
     --ok: #2ecc71;
   }

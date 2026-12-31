@@ -248,17 +248,22 @@ var usage = `satelle COMMAND
   query --server QUESTION           put a question to the server that this factory has joined, which answers it from its
                                     own rows, with at most 500 rows of a part, and print the answer in one line
   query --parts                     the parts that a question can name, and the fields of each
+  services                          ask the server that this factory has joined how each copy of its services does, whether
+                                    satelle-hub answers and how far the live data of the factory is behind; it changes
+                                    nothing; it ends with 0 when all is well, with 3 when a service has no copy that is
+                                    heard, a copy that is heard has no database that answers, or satelle-hub does not
+                                    answer, and with 1 when the server could not be asked
 ` + briefUsage() + ownsUsage() + automodeUsage() + `  doctor                            check everything, and change nothing
   help, -h, --help                  list the commands
   update                            put the newest release in the place of this program, and keep the one before
                                     beside it; a serve that runs goes on as the new one, and so does what it runs;
                                     an open screen goes on as the new one too
-  version [--takes]                 the version and the commit of this program; --takes says which work of a
-                                    running serve it can take over
+  version [--takes] [--state]       the version and the commit of this program; --takes says which work of a
+                                    running serve it can take over; --state says which form of the kept state it
+                                    can use
 
-story ls, story show, process ls, status, log and doctor take --json.
---for NUMBER is for the orchestrator: the message that this is done for, which the ledger then names as the cause.
-`
+satelle COMMAND --help prints the help of each command, or of all that begin with that word, and does nothing else.
+` + jsonUsage(takeJSON) + forMessage
 
 var (
 	Version = "dev"
@@ -267,8 +272,9 @@ var (
 )
 
 const (
-	released = "release"
-	notNow   = 75
+	released   = "release"
+	notNow     = 75
+	forMessage = "--for NUMBER is for the orchestrator: the message that this is done for, which the ledger then names as the cause.\n"
 )
 
 var errUsage = errors.New("usage")
@@ -299,7 +305,7 @@ func main() {
 	if len(os.Args) > 3 && os.Args[1] == host.Keeping {
 		os.Exit(host.Keep(os.Args[2:]))
 	}
-	if len(os.Args) > 1 {
+	if len(os.Args) > 1 && !slices.Contains(os.Args[2:], asksHelp) {
 		if name, _ := resolved(os.Args[1], os.Args[2:]); slices.Contains([]string{"serve", "service run", "worker"}, name) {
 			if err := host.Closes(); err != nil {
 				warned("other programs of this user can read this one: " + err.Error())
@@ -337,6 +343,8 @@ func exitCode(err error) int {
 		return worker.code
 	case errors.As(err, &there):
 		return int(there)
+	case errors.As(err, new(notWell)):
+		return 3
 	}
 	return 1
 }
@@ -367,6 +375,9 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	if name == host.GivesGit {
 		return host.GitCredential(ctx, args, os.Stdin, out)
 	}
+	if slices.Contains(args, asksHelp) {
+		return helpOf(out, name, args)
+	}
 	name, args = resolved(name, args)
 	c.opener = opener(name, args)
 	c.opener.Ends = ctx
@@ -378,7 +389,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		c.args = args
 		return do(c)
 	}
-	if slices.Contains([]string{"story ls", "story show", "process ls", "status", "log", "doctor"}, name) {
+	if slices.Contains(takeJSON, name) {
 		c.json = slices.Contains(args, "--json")
 		args = slices.DeleteFunc(args, func(a string) bool { return a == "--json" })
 	}
@@ -485,7 +496,7 @@ func heard(ctx context.Context, name string, args []string) (done func()) {
 func resolved(name string, args []string) (string, []string) {
 	does := strings.Join(args, " ")
 	switch {
-	case does == installAutomode && slices.Contains(host.Automodes(), name), (does == installBrief || does == installOwns) && slices.Contains(host.Briefed(), name):
+	case does == installAutomode && slices.Contains(host.Automodes(), name), does == installBrief && slices.Contains(host.Briefed(), name), does == installOwns && slices.Contains(host.Asking(), name):
 		return does, []string{name}
 	case slices.Contains(groups, name) && len(args) != 0:
 		return name + " " + args[0], args[1:]
@@ -548,6 +559,9 @@ func (c call) version() error {
 	case slices.Equal(c.args, []string{host.Takes}):
 		_, err := fmt.Fprintln(c.out, host.Before, host.Form)
 		return err
+	case slices.Equal(c.args, []string{"--state"}):
+		_, err := fmt.Fprintln(c.out, form())
+		return err
 	}
 	return errUsage
 }
@@ -568,6 +582,7 @@ var outside = map[string]func(call, string) error{
 	"logout":          call.logout,
 	"update":          call.update,
 	"query":           call.query,
+	"services":        call.services,
 	"key new":         call.keyNew,
 	"key ls":          call.keyList,
 	"key revoke":      call.keyRevoke,

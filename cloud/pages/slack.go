@@ -30,7 +30,7 @@ func (p page) Channels() table {
 	t := p.table("channels", "It listens in no channel yet.")
 	for _, on := range c.Channels {
 		key := kindChannel + "-" + on.ID
-		t.Rows = append(t.Rows, p.row(wordOf(kindChannel), key, viewAt(atSlack, key), "#"+on.Name))
+		t.Rows = append(t.Rows, p.row(cell{Text: on.ID}, key, viewAt(atSlack, key), "#"+on.Name))
 	}
 	return t
 }

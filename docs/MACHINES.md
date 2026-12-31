@@ -172,6 +172,46 @@ up beforehand:
 It does not install `satelle` or git, and signs no agent program in. It gives git no access but the tokens of the server.
 It installs an agent program only when `tools.toml` lists it.
 
+## What a session leaves in the home of an agent program
+
+An agent program writes files of each session below the home of its user. Satelle removes those of its own sessions 7 days
+after the session started, or after the time in [`machine.sessions_kept`](SUBSTRATE.md#satelletoml): of steps, gates and
+talks, and of the questions that check an agent. A session that still runs keeps its files until it has ended. `satelle serve`
+looks for them every minute, and so finds also what a session left that was cut off, or that ended while it did not run.
+
+**How a session of Satelle is told from one of a person.** Not by its folder, its title or its age. Before Satelle starts a
+session, it writes a record of it in `.satelle/runtime/left`, with the ID of the session and the home that the program uses.
+Only what bears the ID of such a record is removed. Everything else stays as it is: each session of a person, also one that
+was opened in the folder of the factory, and each session from before the first start of a release that writes these records.
+
+These are the places, looked at with claude 2.1.358, grok 2.0.25 and agy 1.6.4. `ID` is the ID of the session.
+
+| Program | Home | What goes |
+|---|---|---|
+| `claude` | `~/.claude`, or `CLAUDE_CONFIG_DIR` | `projects/FOLDER/ID.jsonl`, `projects/FOLDER/ID`, `file-history/ID` and `session-env/ID`. Of a session that was cut off also `sessions/PID.json`, which names the ID, and `sessions/PID.*.key`. |
+| `grok` | `~/.grok`, or `GROK_HOME` | `sessions/FOLDER/ID`, and in `agent-host` the entries `sessions/ID`, `session-leases/ID.lock`, `session-writers/ID.lock` and `last-heads/ID.json`. The log `agent-host/daemon-logs/daemon-PID-*.log` when it names this session and no other, with the `daemon-PID-*.remote-settings.json` and the `memtrace/SECONDS-PID.jsonl` of the same daemon. The lines with this ID in `sessions/FOLDER/prompt_history.jsonl`; every other line stays. |
+| `agy` | `~/.gemini/antigravity-cli` | `conversations/ID.db` with its `-wal` and `-shm`, `brain/ID` and `presence/ID.lock`. The log is not written there: Satelle has it written into `.satelle/runtime/sessions`, and removes it at the same time. |
+
+`claude` and `grok` are given the ID by Satelle. `agy` makes its own, and says it in the first line of its output.
+
+A checkout or a worktree of Satelle has a folder of its own in `projects` of claude, and in `sessions` and
+`agent-host/projects` of grok. It goes when the checkout or worktree is gone and the last session in it is removed, and only
+when nobody else has a session or a prompt there. The files in `agent-host/projects` of grok name no session, so they stay
+for as long as the worktree does. In the folder of the factory and in a repository they always stay.
+
+**What stays because it cannot be told whose it is:**
+
+- `agy`: the files `implicit/*.pb`, about 230 bytes each, whose name is not that of a session. And what a session left that
+  was cut off before its first line of output, because its ID is not known.
+- `claude`: a file of `shell-snapshots` that a session left which was cut off. It names no session.
+- `grok`: a daemon log that names several sessions.
+- What the sessions of a program share: its databases, common logs and lists of folders.
+
+What cannot be removed stops no work. The log of `satelle serve` names it once, with the reason, and it is tried again every
+minute.
+
+To go on with a session of Satelle by hand, fork it, as with `claude --resume ID --fork-session`: the original goes.
+
 ## What loads a machine
 
 Tests, builds, browsers, databases and containers load a machine, and several of each run at once when several stories
@@ -225,10 +265,10 @@ Change one thing, and watch it for a day before the next.
    you may leave it out: then each machine that joins adds its own places. See [Change how much
    runs](RUN.md#change-how-much-runs).
 2. **The type of a machine.** A machine takes fewer items while it is busy, with a number as with `-1`. `machine_type` says
-   by which limits: `dedicated` for a machine that only processes stories, and `balanced`, which holds where nothing is
+   by which limits: `server` for a machine that only processes stories, and `balanced`, which holds where nothing is
    said, for one that you also use.
 
-   | It takes one story less after 1 minute | `balanced` | `dedicated` |
+   | It takes one story less after 1 minute | `balanced` | `server` |
    |---|---|---|
    | above this use of the processors | 85 % | no limit |
    | below this free memory | 10 % | 10 % |
@@ -239,13 +279,17 @@ Change one thing, and watch it for a day before the next.
    [How many items a machine takes](SUBSTRATE.md#how-many-items-a-machine-takes).
 
    ```sh
-   satelle setting machine_type=dedicated --machine nut "It only does stories"
+   satelle setting machine_type=server --machine nut "It only does stories"
    ```
 
    `machine_type` in `machines.toml` says it for all machines, and `machines.NAME.machine_type` for one. A machine that a
    script starts has no name beforehand, so it says its type itself: start its worker with
-   `SATELLE_MACHINE_TYPE=dedicated`. See [How many items a machine
+   `SATELLE_MACHINE_TYPE=server`. See [How many items a machine
    takes](SUBSTRATE.md#how-many-items-a-machine-takes).
+
+   `server` was called `dedicated` before, and `dedicated` is still read as `server`. Write `server` only once every
+   machine and the server of Satelle run a release that knows it, see [Change how much
+   runs](RUN.md#change-how-much-runs).
 3. **Give way where somebody works.** On Linux what a factory starts gives way to your other programs from the start, and
    `satelle service install --give-way on` turns that on again where it was turned off. It does not reach containers
    that Docker starts: only the limits above keep those down. See
@@ -310,6 +354,19 @@ Change one thing, and watch it for a day before the next.
 | Memory moved to disk, and everything slow | `satelle status` on that machine: `free memory`, `memory pressure` and `io pressure` under `load`. For another machine, open its row on the page Status, at Load. | the pressure falls when fewer items run. Lower `max_stories` there. |
 | `address already in use` | `satelle log ID`: the reason of the check names the port. Then see what else ran on that machine. | it passes when it runs again. The test asks for a fixed port, or lost a race for one: see the next part. Of 99 test checks that did not pass in the factory above, 4 said this. |
 | Work that is ready does not start | `satelle status`: the row of each machine says how many items it takes, of how many, and why. | the reason is a limit of the load. With `machine.room_after` set, the page Active says "short of room". |
+| The load is held back by `cpu pressure`, although the processors are not all in use | `satelle status` on that machine: the reason under `load`. | the reason names no processor quota. When it does, the quota is used up and not the machine: see below. |
+
+A processor quota that is used up looks like a machine that is full, because the kernel counts the wait for the quota as
+cpu pressure. The reason under `load` tells them apart when `cpu pressure` is above its limit:
+
+- **It says "the processor quota of its service holds it back (processors: 3)".** The quota was used up since the
+  measurement before. It gives 3 processors, and other programs may still find free ones.
+- **It names only the pressure and its limit.** No quota that Satelle can read held the service back since then, so the
+  processors themselves are short.
+
+Fewer items run in both cases, because the quota is a true limit of the work. A higher quota or less work gives more
+places, and a higher `max_stories` does not. `systemctl --user cat satelle` shows a `CPUQuota` that was set on the service.
+Satelle reads the quota on Linux with cgroup v2. Elsewhere the reason never names one.
 
 It is broken and not busy when it also fails with nothing beside it, when `satelle status` lists something under
 "machine check not passed" or "machines lack", or when `satelle doctor` names a fault. More room does not help then. Only

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -1337,6 +1338,176 @@ func TestAChangeInAWorktreeIsSeenAtTheNextLook(t *testing.T) {
 			must(t, w.Book.Revise("sto_1", engine.Revision{ID: third, Base: start, Paths: []string{"third"}}, ann))
 			if at, now := w.revision("sto_1"), git(t, p.dir, "rev-parse", "HEAD"); at.ID != now || now != third {
 				t.Errorf("after the ledger names %s it is seen at %s, and its worktree is at %s", third, at.ID, now)
+			}
+		})
+	}
+}
+
+func startsNone(t *testing.T, started func() []string, look func()) {
+	t.Helper()
+	var asks []string
+	testutil.Until(t, fileTick, "a look at which nothing changed starts no git", func() bool {
+		started()
+		look()
+		asks = started()
+		return len(asks) == 0
+	}, func() string { return fmt.Sprintf("it starts %q", asks) })
+}
+
+func plainly(t *testing.T, dir string) (r engine.Revision) {
+	t.Helper()
+	at := []string{"--git-dir=" + filepath.Join(t.TempDir(), "plain.git"), "--work-tree=" + dir}
+	plain := func(args ...string) string { return git(t, dir, append(slices.Clone(at), args...)...) }
+	plain("init", "--quiet")
+	plain("add", "--all", "--force", ".")
+	r = engine.Revision{ID: plain("write-tree"), Paths: []string{}}
+	for line := range strings.Lines(plain("ls-tree", "-r", r.ID)) {
+		about, path, _ := strings.Cut(strings.TrimSpace(line), "\t")
+		of := strings.Fields(about)
+		r.Paths = append(r.Paths, path)
+		r.Files = append(r.Files, engine.FileChange{To: of[2], Patch: of[0] + " " + of[2]})
+	}
+	return r
+}
+
+func TestAChangeInAFolderWithoutCommitsIsSeenAtTheNextLook(t *testing.T) {
+	started := countsGit(t)
+	w := newTrial(t)
+	w.apply()
+	p := w.story("sto_1", "")
+	at := func(name string) string { return filepath.Join(p.dir, name) }
+	write(t, at("paper"), "one\n")
+	write(t, at("parts/deep/list"), "a\n")
+	w.recorded("sto_1")
+	for _, c := range []struct {
+		what   string
+		change func()
+	}{
+		{"a file was rewritten with the same size and time", func() {
+			was, err := os.Stat(at("paper"))
+			must(t, err)
+			write(t, at("paper"), "two\n")
+			must(t, os.Chtimes(at("paper"), was.ModTime(), was.ModTime()))
+		}},
+		{"a file was added", func() { write(t, at("more"), "x\n") }},
+		{"a file was renamed", func() { must(t, os.Rename(at("more"), at("other"))) }},
+		{"a file was made executable", func() { must(t, os.Chmod(at("other"), 0o755)) }},
+		{"a file was removed", func() { must(t, os.Remove(at("other"))) }},
+		{"a file in a subfolder was changed", func() { write(t, at("parts/deep/list"), "b\n") }},
+	} {
+		before := w.revision("sto_1").ID
+		startsNone(t, started, func() { w.revision("sto_1") })
+		c.change()
+		got, want := w.revision("sto_1"), plainly(t, p.dir)
+		if got.ID == before || !reflect.DeepEqual(got, want) {
+			t.Errorf("after %s it is seen at %+v, and git gives %+v", c.what, got, want)
+		}
+		w.recorded("sto_1")
+		startsNone(t, started, func() { got = w.revision("sto_1") })
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("after %s the kept answer is %+v, and git gives %+v", c.what, got, want)
+		}
+	}
+}
+
+func TestWhatAStepAGateOrTheLedgerChangesInAFolderIsSeenAtTheNextLook(t *testing.T) {
+	started := countsGit(t)
+	w := newSmall(t)
+	w.apply()
+	w.published()
+	p := w.story("sto_1", "")
+	paper := filepath.Join(p.dir, "paper")
+	write(t, paper, "first\n")
+	first := w.recorded("sto_1")
+	for _, gate := range []string{"", "seen"} {
+		startsNone(t, started, func() { w.revision("sto_1") })
+		text := "written at gate " + gate + "\n"
+		a := engine.Action{Item: "sto_1", Step: "first", Gate: gate, Kind: engine.KindCommand, Worker: worker, Revision: w.revision("sto_1")}
+		if r := w.runner(func(context.Context, engine.Action) (engine.Report, error) {
+			return engine.Report{Verdict: engine.Passed}, os.WriteFile(paper, []byte(text), 0o644)
+		}).Run(t.Context(), a); r.Verdict != engine.Passed {
+			t.Fatalf("%+v", r)
+		}
+		if got, want := w.revision("sto_1"), plainly(t, p.dir); got.ID != want.ID || read(t, p.dir, "paper") != text {
+			t.Errorf("after the work at gate %q it is seen at %s, and git gives %s", gate, got.ID, want.ID)
+		}
+		w.recorded("sto_1")
+	}
+	startsNone(t, started, func() { w.revision("sto_1") })
+	must(t, w.Book.Revise("sto_1", first, satelle))
+	if got := w.revision("sto_1"); got.ID != first.ID || read(t, p.dir, "paper") != "first\n" {
+		t.Errorf("after revision %s in the ledger it is seen at %s", first.ID, got.ID)
+	}
+}
+
+func TestTheFolderOfAnEndedItemWithoutCommitsIsRemoved(t *testing.T) {
+	t.Parallel()
+	w := newSmall(t)
+	w.put(map[string]string{"workflows/small.toml": looks + "command = \"small\"\n"})
+	done, bare, open := w.story("sto_done", ""), w.story("sto_bare", ""), w.story("sto_open", "")
+	for _, p := range []place{done, open} {
+		write(t, filepath.Join(p.dir, "parts/paper"), "x\n")
+	}
+	for _, p := range []place{done, bare, open} {
+		w.recorded(p.id)
+		w.revision(p.id)
+		if !exists(p.known()) {
+			t.Fatalf("nothing lies beside the folder of %s", p.id)
+		}
+	}
+	for _, p := range []place{done, bare} {
+		must(t, w.Book.Move(p.id, "dropped", "", "not wanted", ann))
+	}
+	half := w.workDir("sto_cut.gone")
+	write(t, filepath.Join(half, "paper"), "x\n")
+	w.Close()
+	var err error
+	w.Factory, err = Open(w.Root)
+	must(t, err)
+	w.tidy(t.Context(), func(s string) { t.Error(s) })
+	for _, path := range []string{done.dir, done.dir + ".ready", done.known(), bare.dir, bare.dir + ".ready", bare.known(), half} {
+		if exists(path) {
+			t.Errorf("%s stays", path)
+		}
+	}
+	if !exists(done.gitDir) || !exists(filepath.Join(open.dir, "parts/paper")) || !open.ready() {
+		t.Error("the files that the ledger names, or those of the open item, are gone")
+	}
+}
+
+func TestAFolderOfAnEndedItemThatHoldsSomethingElseStaysAndIsToldOnce(t *testing.T) {
+	started := countsGit(t)
+	w := newSmall(t)
+	w.put(map[string]string{"workflows/small.toml": looks + "command = \"small\"\n"})
+	for id, c := range map[string]struct {
+		says        string
+		change, end func(dir string)
+	}{
+		"sto_changed": {"it holds something else than revision ", func(dir string) { write(t, filepath.Join(dir, "paper"), "y\n") },
+			func(dir string) { write(t, filepath.Join(dir, "paper"), "x\n") }},
+		"sto_more": {"it holds something else than revision ", func(dir string) { write(t, filepath.Join(dir, "more"), "x\n") },
+			func(dir string) { must(t, os.Remove(filepath.Join(dir, "more"))) }},
+		"sto_git": {"it holds a git repository", func(dir string) { git(t, dir, "init", "--quiet") },
+			func(dir string) { must(t, os.RemoveAll(filepath.Join(dir, ".git"))) }},
+	} {
+		t.Run(id, func(t *testing.T) {
+			p := w.story(id, "")
+			write(t, filepath.Join(p.dir, "paper"), "x\n")
+			w.recorded(id)
+			must(t, w.Book.Move(id, "dropped", "", "not wanted", ann))
+			c.change(p.dir)
+			var said []string
+			tell := once(func(s string) { said = append(said, s) })
+			w.tidy(t.Context(), tell)
+			w.tidy(t.Context(), tell)
+			startsNone(t, started, func() { w.tidy(t.Context(), tell) })
+			if len(said) != 1 || !strings.HasPrefix(said[0], "the folder of "+id+" stays: "+c.says) || !exists(filepath.Join(p.dir, "paper")) {
+				t.Fatalf("%q", said)
+			}
+			c.end(p.dir)
+			w.tidy(t.Context(), tell)
+			if exists(p.dir) || len(said) != 1 {
+				t.Fatalf("it stays with the files of the ledger: %q", said)
 			}
 		})
 	}
