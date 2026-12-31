@@ -324,7 +324,7 @@ func known(all []string) List[string] {
 func (k *kept) newest() iter.Seq[*engine.Item] {
 	return func(yield func(*engine.Item) bool) {
 		for last := math.MaxInt32; ; {
-			ids, at, err := k.live.Before(last, 10*some)
+			ids, at, err := k.live.LeftStart(last, 10*some)
 			k.fails(err)
 			for part := range slices.Chunk(ids, some) {
 				k.talesOf(part...)

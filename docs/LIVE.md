@@ -91,7 +91,7 @@ One row for a story or task. Key: `(factory, id)`. Filled to 70 percent.
 Indexes, all beginning with `factory`: `place` (unique); a partial one of the open items; a partial one of those with an open
 action; `closed` and `entered` of the ended ones; `(flow, place)`; `(schedule, place)` and `(alert, place)` where there is
 one; `stood`, `checked`, and partial ones of the rows that a release without `tale` wrote, of the ended ones with an open message, of the
-stopped ones, of the finished ones, of the releases that ended, and `(repository, stands)` of the work that ended; and two GIN indexes on `people` and on `tags`. An index of `cloud.events` on the item of each event finds the events of an
+stopped ones, of the finished ones, of the runs that found nothing, `(category, raised)` of the work, of the releases that ended, and `(repository, stands)` of the work that ended; and two GIN indexes on `people` and on `tags`. An index of `cloud.events` on the item of each event finds the events of an
 item. `cloud.live_events` does not take its place: it is complete only up to `named`, and has no row for an item with an ID of more
 than 1000 bytes.
 
@@ -308,9 +308,10 @@ an ended one with it, and one statement returns the `tale`, the numbers of all e
 events that the page shows with those that these name, and the texts. The list counts all its groups in one statement and reads its rows in
 another.
 
-A page that shows the same reads the same rows, however many stories have ended. A number of ended stories that a page shows is counted in
-Postgres from their rows, so there it goes through as many rows as it counts: the ended stories that the list hides, those of an epic, and
-those that fall into the days of the figures. A search goes through all stories that it may find. The rows that Postgres sends stay the same.
+A page that shows the same reads the same rows, however many stories have ended. How many ended stories the list hides is `places` less
+the open items and the runs that found nothing, so no ended row is read for it. A number under a filter or a repository, of an epic, or of the days of the figures
+is counted in Postgres from their rows, so there it goes through as many rows as it counts. A search goes through all stories that it may find.
+The rows that Postgres sends stay the same.
 
 ## How a column is added
 

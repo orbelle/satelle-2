@@ -626,10 +626,8 @@ var pagesOf = map[string][]string{
 	"releases":  {"/f/north/stories"},
 	"machines":  {"/f/north/machines"},
 	"text":      {"/f/north/stories/sto_00000000"},
-	"form":      {"/f/north/machines"},
+	"form":      {"/f/north/stories"},
 }
-
-var ofTheExample = cost{rows: 2, statements: 9}
 
 func largeCall(tool string) string {
 	args := maps.Clone(callsOf[tool])
@@ -680,9 +678,7 @@ func TestAC7AToolCostsNoMoreThanItsPage(t *testing.T) {
 			}
 			least.rows, least.statements = min(least.rows, page.rows), min(least.statements, page.statements)
 		}
-		if tool == "form" {
-			least.rows, least.statements = least.rows+ofTheExample.rows, least.statements+ofTheExample.statements
-		}
+		t.Logf("%s reads %d rows in %d statements, and its page %d in %d", tool, got.rows, got.statements, least.rows, least.statements)
 		if got.statements == 0 || got.rows > least.rows || got.statements > least.statements {
 			t.Errorf("AC7: %s reads %d rows in %d statements, and its page %d in %d", tool, got.rows, got.statements, least.rows, least.statements)
 		}

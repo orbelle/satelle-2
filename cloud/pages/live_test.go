@@ -67,6 +67,7 @@ func TestTheListOfStoriesIsReadFromTheLiveRowsAlone(t *testing.T) {
 	w.page(listed)
 	for _, change := range []string{
 		"DELETE FROM cloud.live_items WHERE factory = $1 AND id BETWEEN 'sto_260' AND 'sto_269'",
+		"UPDATE cloud.live SET places = places - 10 WHERE factory = $1",
 		"UPDATE cloud.live_items SET category = 'prose', title = 'Tale of ' || id, words = 'tale of ' || id WHERE factory = $1 AND id BETWEEN 'sto_300' AND 'sto_319'",
 	} {
 		_, err := w.source.held.conn.Exec(t.Context(), change, w.source.held.of["fac_1"])

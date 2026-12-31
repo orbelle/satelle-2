@@ -360,6 +360,7 @@ func TestWhoeverSeesOnlyTheirOwnRequestsGetsTheFilesOfThoseAndNoOthers(t *testin
 	s := cloudtest.New(t)
 	s.Store = blobtest.New(t)
 	c := newClub(t, s)
+	withoutOldState(t, c.Owner)
 	cy, bo := c.member("cy", "user"), c.member("bo", "user")
 	c.carriesOut()
 	c.north.keepsFiles(s, c.hub)
@@ -413,6 +414,9 @@ func TestWhoeverSeesOnlyTheirOwnRequestsGetsTheFilesOfThoseAndNoOthers(t *testin
 	first := at(path.Base(own))
 	if story := cy.Open(c.server + "/f/north/stories/sto_cy"); !strings.Contains(story.Body, `<img src="`+first+`"`) {
 		t.Errorf("the request of cy does not show the picture:\n%s", story.Body)
+	}
+	if act := cy.Open(c.server + own); act.Status != http.StatusOK || !strings.Contains(act.Body, "The lamp flickers") {
+		t.Errorf("cy reads what they sent with %d:\n%s", act.Status, act.Body)
 	}
 	gets("cy", cy, first, true)
 	gets("bo, who did not ask,", bo, first, false)

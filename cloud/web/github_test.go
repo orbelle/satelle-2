@@ -104,6 +104,7 @@ func TestWhoeverManagesConnectsAnInstallationAndConfirmsItsRepositories(t *testi
 	}
 
 	c := newForge(t)
+	withoutOldState(t, c.Owner)
 	seen := ""
 	reads := func(page *browsertest.Page) *browsertest.Page {
 		seen += page.Body

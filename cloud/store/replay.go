@@ -20,7 +20,7 @@ const (
 	liveName  = "cloud.live"
 	lastWords = 5 * time.Second
 
-	beginsReplay = `INSERT INTO cloud.replays AS r (factory, began, told, reached) SELECT id, clock_timestamp(), clock_timestamp(), 0 FROM cloud.factories WHERE id = $1 AND $3 = NOT EXISTS (SELECT FROM cloud.live WHERE factory = $1 AND filled IS NOT NULL)
+	beginsReplay = `INSERT INTO cloud.replays AS r (factory, began, told, reached) SELECT id, clock_timestamp(), clock_timestamp(), 0 FROM cloud.factories WHERE id = $1 AND $3 = NOT EXISTS (SELECT FROM cloud.live WHERE factory = $1 AND filled IS NOT NULL) AND EXISTS (SELECT FROM cloud.events WHERE factory = $1)
 		ON CONFLICT (factory) DO UPDATE SET (began, told, reached, ended, fault) = (clock_timestamp(), clock_timestamp(), 0, NULL, '') WHERE r.ended IS NOT NULL OR r.told < clock_timestamp() - $2::interval RETURNING began`
 	goesOnReplay  = "UPDATE cloud.replays SET told = clock_timestamp() WHERE factory = $1 AND began = $2 AND ended IS NULL"
 	reachesReplay = "UPDATE cloud.replays SET reached = coalesce((SELECT sequence FROM cloud.live WHERE factory = $1), 0) WHERE factory = $1"

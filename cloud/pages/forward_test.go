@@ -352,9 +352,21 @@ func TestEveryPageShowsTheSameBeforeAndAfterItsLiveRowsAreFilled(t *testing.T) {
 			return all
 		}
 		after, written := reads(), added()
+		if n := len(entriesOf(w.page(listed+"?ended=1"))) - len(entriesOf(w.page(listed))); n == 0 || !strings.Contains(w.page(listed), fmt.Sprintf("(%d ended)", n)) {
+			t.Errorf("the list hides %d stories that ended, and does not say so", n)
+		}
 		w.lacks()
 		before := reads()
+		began := func() (at string) {
+			t.Helper()
+			w.must(w.source.held.conn.QueryRow(t.Context(), "SELECT filled::text || coalesce((SELECT began::text FROM cloud.replays WHERE factory = $1), '') FROM cloud.live WHERE factory = $1", w.source.held.of["fac_1"]).Scan(&at))
+			return at
+		}
+		first := began()
 		w.must(w.source.settled(t.Context()))
+		if now := began(); now != first {
+			t.Errorf("what the rows lacked was filled by a replay: %s and before %s", now, first)
+		}
 		if filled := added(); filled != written {
 			t.Errorf("the filling gives rows that differ from those written with their events:\n%s", apart(written, filled))
 		}

@@ -612,7 +612,7 @@ func countedIn(text, name string) (n int) {
 func TestAPageTakesAtMostTenStatementsAndTheSameRowsHoweverLargeTheFactoryIs(t *testing.T) {
 	t.Parallel()
 	const most = 10
-	life := lived(t, 10, 100, 0, everyPage)
+	life := lived(t, 10, 100, 0, everyPage, func(set *engine.Set) { set.Rules.Faults = []string{"verse"} })
 	f := &factory{t: t, kept: slices.Clone(life)}
 	var err error
 	f.book, err = engine.Open(&f.kept, "nut", time.Now)
@@ -696,23 +696,17 @@ func TestAPageTakesAtMostTenStatementsAndTheSameRowsHoweverLargeTheFactoryIs(t *
 				route += "/{item}"
 			}
 			var one load
-			body := ""
 			one.touched = l.touches(func(*relay) {
 				l.fetch("/f/north/"+path, "")
 				before := made()
 				got := l.ask("/f/north/"+path, "GET /f/{factory}/"+route, "")
-				body = got.body
 				if one.statements, one.rows = made()-before, got.rows; !itself(got) || one.statements == 0 || one.statements > most {
 					t.Errorf("among %d stories %s answers %d after %d statements, and may take %d:\n%s", stories, path, got.status, one.statements, most, got.body)
 				}
-			})
-			if path == "stories" {
-				if !strings.Contains(body, fmt.Sprintf("%d ended", hidden)) {
-					t.Errorf("among %d stories the list does not say that it hides %d:\n%s", stories, hidden, body)
+				if path == "stories" && !strings.Contains(got.body, fmt.Sprintf("%d ended", hidden)) {
+					t.Errorf("among %d stories the list does not say that it hides %d:\n%s", stories, hidden, got.body)
 				}
-				const loads = 2
-				one.touched["live_items"] -= int64(loads * hidden)
-			}
+			})
 			last.pages[path] = one
 		}
 		return last

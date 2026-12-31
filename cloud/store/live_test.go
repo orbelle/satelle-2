@@ -624,3 +624,21 @@ func TestTheValuesOfStoriesAreThoseTheyHaveAndTheNewestComeFirst(t *testing.T) {
 		}
 	}
 }
+
+func TestAFactoryWithoutAnEventIsLeftAloneAndFilledOnceItHasSome(t *testing.T) {
+	t.Parallel()
+	s := open(t)
+	s.ann(t)
+	conn := connect(t, s.Owner)
+	cloudtest.Exec(t, s.Owner, "INSERT INTO cloud.factories (account, name) SELECT id, 'trial' FROM cloud.accounts")
+	u := store.Unfilled{Factory: numberOf(t, conn, "trial")}
+	must(t, s.server.Fill(t.Context(), u, func() {}))
+	if n := count(t, conn, "SELECT count(*) FROM cloud.replays"); n != 0 {
+		t.Errorf("a factory without an event is replayed %d times", n)
+	}
+	cloudtest.Hold(t, s.Owner, u.Factory, ledgerOf(t, 3, 0))
+	must(t, s.server.Fill(t.Context(), u, func() {}))
+	if n := count(t, conn, "SELECT count(*) FROM cloud.live l WHERE filled IS NOT NULL AND 3 = (SELECT count(*) FROM cloud.live_items i WHERE i.factory = l.factory)"); n != 1 {
+		t.Errorf("once it has events %d factories are filled", n)
+	}
+}

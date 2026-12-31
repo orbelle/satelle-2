@@ -198,8 +198,8 @@ func (l *Live) AlertOf(alert string) ([]string, error) {
 	return l.ids("SELECT id FROM cloud.live_items WHERE "+ofLive+" AND alert = $2 AND ended ORDER BY place DESC LIMIT 1", text(alert))
 }
 
-func (l *Live) Before(place, most int) (ids []string, last int, err error) {
-	err = l.tx.QueryRow(l.ctx, "SELECT coalesce(array_agg(id ORDER BY place DESC), '{}'), coalesce(min(place), 0) FROM (SELECT id, place FROM cloud.live_items WHERE "+ofLive+" AND place < $2 AND NOT task ORDER BY place DESC LIMIT $3) newest",
+func (l *Live) LeftStart(place, most int) (ids []string, last int, err error) {
+	err = l.tx.QueryRow(l.ctx, "SELECT coalesce(array_agg(id ORDER BY place DESC), '{}'), coalesce(min(place), 0) FROM (SELECT id, place FROM cloud.live_items i WHERE "+ofLive+" AND place < $2 AND NOT task AND ("+lacksTale+" OR jsonb_path_exists(tale, '$.Start.Left[*] ? (@.Passed == true || @.All == true)')) ORDER BY place DESC LIMIT $3) newest",
 		l.factory, place, most).Scan(&ids, &last)
 	return ids, last, err
 }

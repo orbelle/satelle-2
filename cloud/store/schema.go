@@ -879,6 +879,8 @@ CREATE INDEX ON cloud.live_items (factory, alert, place) WHERE alert <> '';
 CREATE INDEX ON cloud.live_items USING gin (people);
 CREATE INDEX ON cloud.live_items USING gin (tags);
 CREATE INDEX ON cloud.live_items (factory) WHERE finished;
+CREATE INDEX ON cloud.live_items (factory, category, raised) WHERE work;
+CREATE INDEX ON cloud.live_items (factory) WHERE nothing AND ended;
 CREATE INDEX ON cloud.live_items (factory) WHERE task AND lands AND ended;
 CREATE INDEX ON cloud.live_items (factory, repository, stands) WHERE work AND lands AND ended;
 CREATE TABLE cloud.live_values (
