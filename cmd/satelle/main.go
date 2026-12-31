@@ -266,8 +266,9 @@ var (
 )
 
 const (
-	released = "release"
-	notNow   = 75
+	released   = "release"
+	notNow     = 75
+	forMessage = "--for NUMBER is for the orchestrator: the message that this is done for, which the ledger then names as the cause.\n"
 )
 
 var errUsage = errors.New("usage")

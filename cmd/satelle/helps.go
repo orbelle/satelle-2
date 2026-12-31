@@ -7,10 +7,7 @@ import (
 	"strings"
 )
 
-const (
-	asksHelp   = "--help"
-	forMessage = "--for NUMBER is for the orchestrator: the message that this is done for, which the ledger then names as the cause.\n"
-)
+const asksHelp = "--help"
 
 var takeJSON = []string{"story ls", "story show", "process ls", "status", "log", "doctor"}
 
