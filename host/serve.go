@@ -355,7 +355,13 @@ func (f *Factory) shift(ctx context.Context, program, version string, tell func(
 			who, why, full := f.assign(ctx, a)
 			f.waitsForPlace(ctx, a, who, full, time.Now())
 			f.notesMachineless(ctx, a, who, why, full)
-			if err := f.meets(a.Item, why, len(full) != 0); err != nil {
+			var err error
+			if f.turnOf(a) != "" {
+				err = f.leavesForTurn(a, why)
+			} else {
+				err = f.meets(a.Item, why, len(full) != 0)
+			}
+			if err != nil {
 				tell(err.Error())
 			}
 			return who, full

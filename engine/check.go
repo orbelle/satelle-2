@@ -293,8 +293,8 @@ func (c *checker) beforePush(at string, s Step) {
 		c.faults.add("%s: it has before_push, and only the work of an agent or a command makes a commit", at)
 	}
 	for _, name := range s.BeforePush {
-		if g, ok := c.set.Gates[name]; ok && (g.Command == "" || g.Room != 0 || g.Apart) {
-			c.faults.add("%s: before_push names gate %s, and only a gate with command, and without room and apart, is judged before the push", at, name)
+		if g, ok := c.set.Gates[name]; ok && (g.Command == "" || g.Room != 0 || g.Apart || g.Heavy) {
+			c.faults.add("%s: before_push names gate %s, and only a gate with command, and without room, apart and heavy, is judged before the push", at, name)
 		}
 	}
 }
@@ -459,6 +459,9 @@ func (c *checker) gate(name string, g Gate) {
 	c.addsTags(at, g.AddsTags, g.Review != "")
 	if g.Apart && g.Person != "" {
 		c.faults.add("%s: it has apart = true, and a person is no machine", at)
+	}
+	if g.Heavy && g.Command == "" {
+		c.faults.add("%s: it has heavy = true, and only a gate with command is counted as heavy", at)
 	}
 	if g.NoPlace && g.Command == "" && g.Review == "" {
 		c.faults.add("%s: it has no_place, and only a gate with a command or a cold reader can go without a place", at)

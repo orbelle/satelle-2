@@ -20,6 +20,7 @@ const (
 	RunningType  = "machine_type"
 	RunningLimit = "parallel.limit"
 	RunningTags  = "machine_tags"
+	RunningHeavy = "heavy_gates"
 
 	Balanced  = "balanced"
 	Server    = "server"
@@ -87,6 +88,7 @@ type RunningKey struct {
 var RunningKeys = []RunningKey{
 	{RunningMax, RunningStories},
 	{RunningType, RunningTypes},
+	{RunningHeavy, RunningCount},
 	{RunningLimit, RunningCount},
 	{RunningTags, RunningTagged},
 }
@@ -94,7 +96,7 @@ var RunningKeys = []RunningKey{
 func (k RunningKey) OfMachine() bool { return k.InMachinesFile() || k.Name == RunningTags }
 
 func (k RunningKey) InMachinesFile() bool {
-	return k.Name == RunningMax || k.Name == RunningType
+	return k.Name == RunningMax || k.Name == RunningType || k.Name == RunningHeavy
 }
 
 func MachineTags(text string) (tags []string, ok bool) {
@@ -198,6 +200,7 @@ type Running struct {
 	Taken   bool
 	Written map[string]int
 	Types   map[string]string
+	Heavy   map[string]int
 	values  map[runningPlace]RunningValue
 }
 
@@ -310,6 +313,24 @@ func (r Running) InFile(machine string) (number int, of string) {
 	return Dynamic, ""
 }
 
+func (r Running) heavyInFile(machine string) (number int, of string) {
+	if n, own := r.Heavy[machine]; own {
+		return n, machine
+	}
+	return r.Heavy[""], ""
+}
+
+func (r Running) HeavyGates(machine string) (most int, from, of string) {
+	if v, set := r.Of(RunningHeavy, machine); set {
+		most, _ = strconv.Atoi(v.Value)
+		return most, FromARunning, v.Machine
+	}
+	if most, of = r.heavyInFile(machine); most != 0 {
+		from = MachinesFile
+	}
+	return most, from, of
+}
+
 func (r Running) UsualStories(machine string, said int) (most int, from string) {
 	file, of := r.InFile(machine)
 	if _, written := r.Written[of]; written {
@@ -372,6 +393,10 @@ func (r Running) Usual(key, machine string) string {
 	case key == RunningType:
 		value, _ := r.typeInFile(machine)
 		return value
+	case key == RunningHeavy:
+		if file, _ := r.heavyInFile(machine); file != 0 {
+			return strconv.Itoa(file)
+		}
 	}
 	return ""
 }
@@ -400,7 +425,8 @@ func (r Running) Most(machine string, said int) int {
 
 func (a Applied) Runs() Running {
 	r := a.Running
-	r.Written, r.Types = a.set(a.Current).MaxStories, a.set(a.Current).MachineTypes
+	set := a.set(a.Current)
+	r.Written, r.Types, r.Heavy = set.MaxStories, set.MachineTypes, set.HeavyGates
 	return r
 }
 

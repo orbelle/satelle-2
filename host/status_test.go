@@ -289,12 +289,22 @@ func TestStatusHasTheMaxStoriesOfEveryMachineAndTheNumberInForce(t *testing.T) {
 	w := newSmall(t)
 	name, err := os.Hostname()
 	must(t, err)
-	w.put(map[string]string{machinesFile: "[machines.attic]\nmax_stories = 4\n[machines.work]\nmax_stories = 6\n"})
+	w.put(map[string]string{machinesFile: "[machines.attic]\nheavy_gates = 2\nmax_stories = 4\n[machines.work]\nmax_stories = 6\n"})
 	s, err := w.Status(t.Context())
 	must(t, err)
 	if s.Stories == nil || *s.Stories != (Stories{Max: -1}) {
 		t.Errorf("a machine alone that does not serve has %+v", s.Stories)
 	}
+	if s.HeavyGates != 0 {
+		t.Errorf("a machine alone without a number runs %d heavy gates at once", s.HeavyGates)
+	}
+	w.sets("", "heavy_gates=3")
+	s, err = w.Status(t.Context())
+	must(t, err)
+	if s.HeavyGates != 3 {
+		t.Errorf("a machine alone runs %d heavy gates at once, and not 3", s.HeavyGates)
+	}
+	w.sets("", "heavy_gates=")
 	offers := func(n int) json.RawMessage {
 		text, err := json.Marshal(offer{Items: n, Load: &cloud.Load{Number: n, Most: n}})
 		must(t, err)
@@ -311,6 +321,9 @@ func TestStatusHasTheMaxStoriesOfEveryMachineAndTheNumberInForce(t *testing.T) {
 	must(t, err)
 	if want := map[int64]Stories{1: {Max: -1}, 2: {Max: 4, Now: 3}, 3: {Max: -1, UpTo: 6, Now: 5}, 4: {Max: -1}, 5: {Max: 2, Now: 2}, 6: {Max: 3, Now: 2}}; !maps.Equal(s.Joined.Stories, want) {
 		t.Errorf("the machines take %v, and not %v", s.Joined.Stories, want)
+	}
+	if want := map[int64]int{2: 2}; !maps.Equal(s.Joined.HeavyGates, want) {
+		t.Errorf("the machines run %v heavy gates at once, and not %v", s.Joined.HeavyGates, want)
 	}
 	w.sets("box", "max_stories=-1")
 	s, err = w.Status(t.Context())
