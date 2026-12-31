@@ -6,12 +6,16 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/client"
+	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
 	"github.com/orbelle/satelle/v2/staff"
@@ -289,12 +293,22 @@ func TestStatusHasTheMaxStoriesOfEveryMachineAndTheNumberInForce(t *testing.T) {
 	w := newSmall(t)
 	name, err := os.Hostname()
 	must(t, err)
-	w.put(map[string]string{machinesFile: "[machines.attic]\nmax_stories = 4\n[machines.work]\nmax_stories = 6\n"})
+	w.put(map[string]string{machinesFile: "[machines.attic]\nheavy_gates = 2\nmax_stories = 4\n[machines.work]\nmax_stories = 6\n"})
 	s, err := w.Status(t.Context())
 	must(t, err)
 	if s.Stories == nil || *s.Stories != (Stories{Max: -1}) {
 		t.Errorf("a machine alone that does not serve has %+v", s.Stories)
 	}
+	if s.HeavyGates != 0 {
+		t.Errorf("a machine alone without a number runs %d heavy gates at once", s.HeavyGates)
+	}
+	w.sets("", "heavy_gates=3")
+	s, err = w.Status(t.Context())
+	must(t, err)
+	if s.HeavyGates != 3 {
+		t.Errorf("a machine alone runs %d heavy gates at once, and not 3", s.HeavyGates)
+	}
+	w.sets("", "heavy_gates=")
 	offers := func(n int) json.RawMessage {
 		text, err := json.Marshal(offer{Items: n, Load: &cloud.Load{Number: n, Most: n}})
 		must(t, err)
@@ -311,6 +325,9 @@ func TestStatusHasTheMaxStoriesOfEveryMachineAndTheNumberInForce(t *testing.T) {
 	must(t, err)
 	if want := map[int64]Stories{1: {Max: -1}, 2: {Max: 4, Now: 3}, 3: {Max: -1, UpTo: 6, Now: 5}, 4: {Max: -1}, 5: {Max: 2, Now: 2}, 6: {Max: 3, Now: 2}}; !maps.Equal(s.Joined.Stories, want) {
 		t.Errorf("the machines take %v, and not %v", s.Joined.Stories, want)
+	}
+	if want := map[int64]int{2: 2}; !maps.Equal(s.Joined.HeavyGates, want) {
+		t.Errorf("the machines run %v heavy gates at once, and not %v", s.Joined.HeavyGates, want)
 	}
 	w.sets("box", "max_stories=-1")
 	s, err = w.Status(t.Context())
@@ -991,4 +1008,154 @@ func TestStatusSaysUntilWhenAMachineLeavesWorkToOthers(t *testing.T) {
 		until[id] = "until " + it.LeftSince.Add(long).UTC().Format(time.RFC3339)
 	}
 	says(until)
+}
+
+func (m *member) statusOfServer() map[string]any {
+	m.t.Helper()
+	s, err := client.SignedIn(m.server)
+	must(m.t, err)
+	answer, err := s.Query(m.t.Context(), "trial", json.RawMessage(`{"version":1,"parts":{"status":{}}}`))
+	must(m.t, err)
+	var said struct {
+		Parts map[string]struct{ Rows []map[string]any }
+	}
+	must(m.t, json.Unmarshal(answer, &said))
+	if len(said.Parts["status"].Rows) != 1 {
+		m.t.Fatalf("the server answers %s", answer)
+	}
+	return said.Parts["status"].Rows[0]
+}
+
+func (m *member) statusOfMachine() map[string]any {
+	m.t.Helper()
+	now, err := m.Status(m.t.Context())
+	must(m.t, err)
+	data, err := json.Marshal(now)
+	must(m.t, err)
+	fields, found := map[string]any{}, map[string]any{}
+	must(m.t, json.Unmarshal(data, &fields))
+	for _, itself := range []string{"Name", "Version", "Serves", "Newer", "Serving", "Change", "Items", "Agents", "Machine", "Stories", "Type", "Tags", "RunMemory", "CanRun", "Offers", "Shared", "Service", "Unread", "Replaced", "Lacks"} {
+		delete(fields, itself)
+	}
+	joined := fields["Joined"].(map[string]any)
+	for _, itself := range []string{"Server", "Name", "Page", "SignedIn", "Key", "Unsent", "Fault", "Others", "Away", "Until", "Started", "Removed"} {
+		delete(joined, itself)
+	}
+	for name, value := range fields {
+		if list, is := value.([]any); value != nil && (!is || len(list) != 0) {
+			found[strings.ToLower(regexp.MustCompile(`([a-z])([A-Z])`).ReplaceAllString(name, "${1}_$2"))] = value
+		}
+	}
+	return found
+}
+
+func withoutBeats(status map[string]any) map[string]any {
+	joined, _ := status["joined"].(map[string]any)
+	hosts, _ := joined["Hosts"].([]any)
+	for _, h := range hosts {
+		host := h.(map[string]any)
+		delete(host, "seen")
+		if offer, is := host["offer"].(map[string]any); is {
+			delete(offer, "does")
+		}
+	}
+	return status
+}
+
+func (m *member) agreesWithTheServer(when string, want ...string) {
+	m.t.Helper()
+	var differs string
+	defer func() {
+		if differs != "" {
+			m.t.Logf("%s:%s", when, differs)
+		}
+	}()
+	m.until("the server says of the factory what status says, "+when, func() bool {
+		differs = ""
+		machine, server := withoutBeats(m.statusOfMachine()), withoutBeats(m.statusOfServer())
+		for _, name := range want {
+			if server[name] == nil {
+				differs += "\nthe server says nothing of " + name
+			}
+		}
+		names := maps.Clone(machine)
+		maps.Copy(names, server)
+		for _, name := range slices.Sorted(maps.Keys(names)) {
+			if !reflect.DeepEqual(machine[name], server[name]) {
+				one, _ := json.Marshal(machine[name])
+				other, _ := json.Marshal(server[name])
+				differs += fmt.Sprintf("\n%s\n  machine %s\n  server  %s", name, one, other)
+			}
+		}
+		return differs == ""
+	})
+}
+
+func TestTheServerSaysOfTheFactoryWhatStatusSays(t *testing.T) {
+	t.Parallel()
+	for name, parallel := range map[string]string{"with a hard limit": "limit = 1\n", "without one": "history = \"2d\"\n"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := newSite(t, cloudtest.Migrated(t))
+			w, stage := newSmall(t), t.TempDir()
+			bare := filepath.Join(t.TempDir(), "child.git")
+			git(t, w.child, "clone", "--quiet", "--bare", w.child, bare)
+			git(t, w.child, "remote", "add", "origin", bare)
+			at := filepath.Join(w.Root, folder)
+			write(t, filepath.Join(at, configFile), "name = \"trial\"\n[machine]\n[repositories.child]\npath = \"../child\"\nbranch = \"main\"\n[people]\nann = []\n[parallel]\n"+parallel)
+			write(t, filepath.Join(at, "workflows", "small.toml"), twoSteps+"[[route]]\nfrom = [\"first\"]\nto = \"last\"\n")
+			write(t, filepath.Join(at, "workflows", "rules.toml"), seen+"[requests]\nworkflow = \"small\"\n")
+			write(t, filepath.Join(at, "workflows", "tidy.toml"), tidy+"on = \"factory\"\n")
+			for script, does := range map[string]string{"hold": hold, "look": "true\n", "tidy": tidies} {
+				write(t, filepath.Join(at, "scripts", script), "#!/bin/sh\nset -eu\nstage="+stage+"\n"+does)
+				must(t, os.Chmod(filepath.Join(at, "scripts", script), 0o755))
+			}
+			git(t, w.Root, "add", "--all")
+			git(t, w.Root, "commit", "--quiet", "-m", "Shared")
+			w.apply()
+			for _, id := range []string{"sto_held", "sto_asks", "sto_over", "sto_aside", "sto_1", "sto_2", "sto_3", "sto_4", "sto_5"} {
+				must(t, w.Book.Create(id, engine.Created{Title: "Title of " + id, Repository: "child"}, ann))
+			}
+			must(t, w.Hold("sto_held", "", time.Time{}, "it has to wait", conductor))
+			_, err := w.Book.TellWith("sto_held", "How long does it wait?", []ledger.Attachment{attachmentOf("clock.png", "a clock")}, ann)
+			must(t, err)
+			_, err = w.Book.ReceiveMessage("sto_held", engine.Message{From: "eve", To: "ann", Way: "mail", WayID: "1", Text: "Hello"}, satelle)
+			must(t, err)
+			_, err = w.Book.Ask("sto_asks", engine.Call{Kind: "decide", Title: "Which", Reason: "it costs money",
+				Options: []engine.Option{{Title: "red", Follows: "it is dear"}, {Title: "blue", Follows: "it is slow", Recommended: true}}}, conductor)
+			must(t, err)
+			must(t, w.Book.Note(OpAside, "", setAside{Host: "nut (host 9)", File: "one", Events: 2, Results: []outcome{
+				{Item: "sto_aside", Step: "first", Event: "evt_waits"}, {Item: "sto_1", Step: "first", Event: "evt_lost"}}}, satelle))
+			must(t, w.Book.Note(OpNotTaken, "sto_1", notTaken{Item: "sto_1", Step: "first", Host: "nut (host 9)", Event: "evt_lost", Reason: "it was finished before"}, satelle))
+
+			_, err = w.Book.TellWith("sto_over", "Was it worth it?", []ledger.Attachment{attachmentOf("bill.png", "a bill")}, ann)
+			must(t, err)
+			must(t, w.Book.Move("sto_over", "last", "", "it is not needed", ann))
+			must(t, w.Book.CarryException(engine.NewException{ID: "exc_1", Request: "sto_exempt", Repository: "child", Reason: "it is down", At: time.Now(), Until: time.Now().Add(time.Hour)}, ann))
+
+			must(t, w.takeSettings(t.Context()))
+			must(t, w.notePace(t.Context()))
+			w.sets(hostname(), "machine_type=dedicated", "machine_tags=b")
+
+			a, b := s.member(w, false), s.member(w.clone(), false)
+			a.begun.Tags = []string{"machine:container"}
+			git(t, b.child, "remote", "set-url", "origin", bare)
+			_, err = a.Join(t.Context(), a.server, "")
+			must(t, err)
+			must(t, a.send(t.Context()))
+			_, err = b.Join(t.Context(), b.server, "")
+			must(t, err)
+			everywhere := []string{"applied", "commit", "on_hold", "actions", "schedules", "joined", "person", "wishes", "attached", "messages", "exceptions", "settings"}
+			b.agreesWithTheServer("while no machine serves", append(everywhere, "waits")...)
+
+			a.serve()
+			a.says("this machine is prime under number")
+			b.serve()
+			b.says("this machine stands by for work")
+			b.agreesWithTheServer("while both serve", append(everywhere, "runs", "places", "parallel")...)
+			for _, id := range []string{"sto_aside", "sto_1", "sto_2", "sto_3", "sto_4", "sto_5"} {
+				write(t, filepath.Join(stage, "open-"+id), "")
+			}
+		})
+	}
 }

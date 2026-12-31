@@ -669,6 +669,92 @@ func TestAnAgentThatGaveNoReadableVerdictIsAskedOnceMoreOnTheSameRevision(t *tes
 	}
 }
 
+func TestWorkWhoseProgramDidNotStartIsTriedOnceMore(t *testing.T) {
+	t.Parallel()
+	fails := func(reason string) Report { return Report{Verdict: Cannot, Reason: reason, Unstarted: true} }
+	at := func(machines ...string) *world {
+		w := withoutPlace(t, func(s *Step) { s.Command, s.Agent, s.Skill, s.NoPlace, s.Needs = "", "coder", "code", false, nil },
+			map[string]Gate{"look": {Review: "read", Agents: []string{"reader", "other"}, Combine: "all"}})
+		w.loop.Runners[KindCommand] = fake(func(context.Context, Action) Report { return Report{Verdict: Passed} })
+		w.loop.Names = func(string) string {
+			begun, _ := w.tries("sto_1", "")
+			read, _ := w.tries("sto_1", "look")
+			return machines[(len(begun)+len(read))%len(machines)]
+		}
+		return w
+	}
+	const both = "the program did not start, and it was tried twice: on south no login; on north no login, again"
+	for name, c := range map[string]struct {
+		skill   string
+		reports []Report
+		step    string
+		reason  string
+		starts  map[string]int
+	}{
+		"the step, then it starts":       {"code", []Report{fails("no login")}, "last", "", map[string]int{"0": 2, "look 0": 1, "look 1": 1}},
+		"the step, twice":                {"code", []Report{fails("no login"), fails("no login, again")}, "held", both, map[string]int{"0": 2}},
+		"a session that had started":     {"code", []Report{{Verdict: Cannot, Reason: "API Error"}}, "held", "API Error", map[string]int{"0": 1}},
+		"one reader, then it starts":     {"read 0", []Report{fails("no login")}, "last", "", map[string]int{"0": 1, "look 0": 2, "look 1": 1}},
+		"each reader, then both start":   {"read", []Report{fails("no login"), fails("no login")}, "last", "", map[string]int{"0": 1, "look 0": 2, "look 1": 2}},
+		"one reader, and its next fails": {"read 0", []Report{fails("no login"), {Verdict: Cannot, Reason: "API Error"}}, "held", "look cannot: API Error", map[string]int{"0": 1, "look 0": 2, "look 1": 1}},
+	} {
+		w := at("north", "south")
+		if skill, part, one := strings.Cut(c.skill, " "); one || skill == "read" {
+			reports := map[int][]Report{0: c.reports}
+			if part == "" {
+				reports = map[int][]Report{0: c.reports[:1], 1: c.reports[1:]}
+			}
+			w.loop.Runners[KindCold] = fake(func(ctx context.Context, a Action) Report {
+				r := w.cold(ctx, a)
+				if n := a.Attempt - 1; n < len(reports[a.Part]) {
+					told := reports[a.Part][n]
+					told.Session, told.Family = r.Session, r.Family
+					return told
+				}
+				return r
+			})
+		} else {
+			w.reports[skill] = c.reports
+		}
+		w.create("sto_1", Created{})
+		w.settle()
+		it := w.item("sto_1")
+		if it.Step != c.step || c.reason != "" && it.Last.Reason != c.reason || len(it.Lacks) != 0 {
+			t.Errorf("%s: it is at %s because %q, and is kept away by %+v\n%s", name, it.Step, it.Last.Reason, it.Lacks, w.history("sto_1"))
+		}
+		starts := map[string]int{}
+		for _, gate := range []string{"", "look"} {
+			begun, ended := w.tries("sto_1", gate)
+			for i, a := range begun {
+				if a.Step != "second" {
+					continue
+				}
+				starts[strings.TrimSpace(fmt.Sprint(gate, " ", a.Part))]++
+				if second := a.Second; second != nil && (!second.Unstarted || second.Reason != "no login" || second.Machine == "") || (second != nil) != (a.Attempt > 1 && (gate != "" || i > 1)) {
+					t.Errorf("%s: start %d is %+v", name, i, a)
+				}
+			}
+			for _, r := range ended {
+				if r.Again != (r.Unstarted && r.Reason == "no login") || r.Again && r.After != nil {
+					t.Errorf("%s: the ledger holds the end %+v", name, r)
+				}
+			}
+		}
+		if !maps.Equal(starts, c.starts) {
+			t.Errorf("%s: it was started %v and not %v\n%s", name, starts, c.starts, w.history("sto_1"))
+		}
+	}
+
+	w := at("north", "south")
+	w.reports["code"] = []Report{fails("no login"), fails("no login, again"), fails("no login"), {Verdict: Passed}}
+	w.create("sto_1", Created{})
+	w.settle()
+	w.at("sto_1", "held")
+	w.must(w.book.Move("sto_1", "second", "", "go on", owner))
+	w.settle()
+	w.at("sto_1", "last")
+}
+
 type losing struct {
 	*world
 	lost *atomic.Bool
