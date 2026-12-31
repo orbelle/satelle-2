@@ -41,6 +41,7 @@ for kind in $IMAGES; do
 		'{kind: $kind, archive: $archive, sha256: $sha256, digest: $digest}' >>"$SCRATCH/images"
 done
 
-jq -s --arg commit "$COMMIT" --arg version "$TAG" '{commit: $commit, version: $version, images: .}' "$SCRATCH/images" >"$PART/$RECORD"
+state=$("$PART/satelle-$(go env GOOS)-$(go env GOARCH)" version --state 2>"$SCRATCH/log") || state=''
+jq -s --arg commit "$COMMIT" --arg version "$TAG" --arg state "$state" '{commit: $commit, version: $version, state: $state, images: .}' "$SCRATCH/images" >"$PART/$RECORD"
 mv "$PART" "$DIR"
 say "built $TAG at $COMMIT: $DIR"

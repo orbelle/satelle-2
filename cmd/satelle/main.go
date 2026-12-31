@@ -258,8 +258,9 @@ var usage = `satelle COMMAND
   update                            put the newest release in the place of this program, and keep the one before
                                     beside it; a serve that runs goes on as the new one, and so does what it runs;
                                     an open screen goes on as the new one too
-  version [--takes]                 the version and the commit of this program; --takes says which work of a
-                                    running serve it can take over
+  version [--takes] [--state]       the version and the commit of this program; --takes says which work of a
+                                    running serve it can take over; --state says which form of the kept state it
+                                    can use
 
 satelle COMMAND --help prints the help of each command, or of all that begin with that word, and does nothing else.
 ` + jsonUsage(takeJSON) + forMessage
@@ -557,6 +558,9 @@ func (c call) version() error {
 		return err
 	case slices.Equal(c.args, []string{host.Takes}):
 		_, err := fmt.Fprintln(c.out, host.Before, host.Form)
+		return err
+	case slices.Equal(c.args, []string{"--state"}):
+		_, err := fmt.Fprintln(c.out, form())
 		return err
 	}
 	return errUsage
