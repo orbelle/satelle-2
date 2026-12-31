@@ -2697,6 +2697,11 @@ Each secret that the step or gate lists is a variable of its own name. When the 
 whose name looks like one (token, secret, key, password, credential) is taken out of the environment.
 `GIT_CONFIG_KEY_` with a number stays, because it names a setting of git.
 
+On a machine that was started with `satelle worker --start` and without `SATELLE_GIT_TOKEN`, git in the script of a
+step, a gate or a word of `offers.scripts` gets the token of the server, whether or not the factory names secrets or
+the step lists one. It is no secret of the factory and is in no variable. What git on that machine is signed in with
+otherwise is used first. See [Without a git token](RUN.md#without-a-git-token).
+
 The script of a secret runs in the root of the factory with `SATELLE_SECRET`, the name of the secret, and prints the
 value.
 
