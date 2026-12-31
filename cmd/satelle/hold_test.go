@@ -64,7 +64,7 @@ func TestAnOpenActionStandsUnderActionsWhileItsStoryIsOnHold(t *testing.T) {
 	w.ok("reply", action, "done", "7")
 	other := w.story("Part other", part("other", "2", "2"))
 	w.at("done", other)
-	says(`\nActions 1\n  ` + unmarked + ` `)
+	says(`\nActions ` + strconv.Itoa(1+w.lackIsListed()) + `\n(?:  .*\n)*?  ` + unmarked + ` `)
 	says(`\nOn hold 1\n  ` + passed + ` +backlog .*One .*\n    on hold until ` + until + `: the shop is closed\n`)
 	if n := len(w.entries(passed, "started")); n != 0 {
 		t.Errorf("%d works were started for a story on hold", n)
