@@ -51,6 +51,7 @@ type finding struct {
 	tool  bool
 	late  time.Time
 	slow  string
+	said  string
 }
 
 func (n finding) lacksSecret(need string) bool {
@@ -94,7 +95,7 @@ func (a *able) offer(load *cloud.Load) offer {
 	}
 	for _, need := range slices.Sorted(maps.Keys(a.found)) {
 		switch found := a.found[need]; {
-		case found.none && !a.many:
+		case strings.HasPrefix(need, ofShown), found.none && !a.many:
 		case found.fault != "":
 			o.Lacks[need] = found.fault
 		default:
@@ -330,7 +331,10 @@ func (a *able) learn(need string, good, bad time.Duration, look func() error) {
 	ended := time.Now()
 	now := finding{at: began, again: ended.Add(good / 2), until: ended.Add(good)}
 	var late slowly
+	var well saysWell
 	switch {
+	case errors.As(err, &well):
+		now.said = veil(string(well))
 	case errors.As(err, &late):
 		now.late, now.slow, now.fault = late.at, veil(late.why), was.fault
 		now.again, now.until = late.at.Add(agentLate), late.at.Add(agentLate)
@@ -532,13 +536,14 @@ func (f *Factory) offerWith(ctx context.Context, aside *ofAside) json.RawMessage
 	agents := f.able.agents
 	f.able.mu.Unlock()
 	o.Absent = f.absentOf(agents)
-	o.Waits = map[string]string{}
+	o.Waits, o.PlacesAt = map[string]string{}, map[string][]string{}
 	f.Book.View(func(_ engine.Applied, state engine.State) {
 		f.waits.Range(func(id, why any) bool {
 			if it := state.Items[id.(string)]; it != nil && !it.Ended {
 				o.Waits[it.ID] = veil(why.(obstacle).why)
 				if why.(obstacle).full {
 					o.Places = append(o.Places, it.ID)
+					o.PlacesAt[it.ID] = why.(obstacle).at
 				}
 				if strings.HasPrefix(why.(obstacle).why, nobody) {
 					o.Nowhere = append(o.Nowhere, it.ID)

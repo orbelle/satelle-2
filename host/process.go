@@ -1,6 +1,7 @@
 package host
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -25,6 +26,8 @@ const (
 )
 
 const uuidLength = 36
+
+var rank = []string{"", ofScript, ofGate, ofAgent}
 
 func (f *Factory) registered(kind, item string) (file string, through []string, err error) {
 	if err := os.MkdirAll(f.runtime("running"), 0o700); err != nil {
@@ -209,7 +212,6 @@ func (f *Factory) ForWork() (bool, error) {
 }
 
 func (f *Factory) inside() (inside, item, run string, err error) {
-	rank := []string{"", ofScript, ofGate, ofAgent}
 	kind := 0
 	item = os.Getenv("SATELLE_ITEM")
 	if item != "" {
@@ -221,10 +223,15 @@ func (f *Factory) inside() (inside, item, run string, err error) {
 	if os.Getenv("SATELLE_SESSION") != "" {
 		kind = 3
 	}
-	above, err := ancestors()
+	above, err := ancestors(os.Getpid())
 	if err != nil && kind != 3 {
 		return "", "", "", err
 	}
+	most, of, run := f.runAmong(above)
+	return rank[max(kind, most)], cmp.Or(of, item), run, nil
+}
+
+func (f *Factory) runAmong(above []int) (kind int, item, run string) {
 	for _, file := range f.runningFiles() {
 		of, rest, _ := strings.Cut(filepath.Base(file), "-")
 		g := groupIn(file)
@@ -241,10 +248,10 @@ func (f *Factory) inside() (inside, item, run string, err error) {
 			}
 		}
 	}
-	return rank[kind], item, run, nil
+	return kind, item, run
 }
 
-func ancestors() ([]int, error) {
+func ancestors(of int) ([]int, error) {
 	out, err := exec.Command("ps", "-A", "-o", "pid=,ppid=,pgid=").Output()
 	if err != nil {
 		return nil, fmt.Errorf("the processes of this machine cannot be read: %w", err)
@@ -259,11 +266,11 @@ func ancestors() ([]int, error) {
 			table[pid] = entry{parent, group}
 		}
 	}
-	if _, ok := table[os.Getpid()]; !ok {
+	if _, ok := table[of]; !ok {
 		return nil, errors.New("ps does not list this process")
 	}
-	ids := []int{syscall.Getpgrp()}
-	for at := os.Getpid(); at > 1 && len(ids) < 1000; at = table[at].parent {
+	var ids []int
+	for at := of; at > 1 && len(ids) < 1000; at = table[at].parent {
 		ids = append(ids, at, table[at].group)
 	}
 	return ids, nil

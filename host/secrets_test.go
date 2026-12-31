@@ -330,6 +330,12 @@ func TestOnlyAFactoryThatNamesSecretsTakesThemOutOfTheEnvironment(t *testing.T) 
 		w := newTrial(t)
 		seen := filepath.Join(t.TempDir(), "seen")
 		w.edit("scripts/vet", "set -eu", "set -eu\necho \"${TRIAL_TOKEN-}/${OPERATOR-}/${TRIAL_COLOUR-}\" > '"+seen+"'")
+		looked := filepath.Join(t.TempDir(), "looked")
+		w.edit(configFile, "[machine]\n", "[checks.\"a colour\"]\nscript = \"colour\"\n[machine]\n")
+		colour := filepath.Join(w.Root, folder, "scripts", "colour")
+		write(t, colour, "#!/bin/sh\necho \"${TRIAL_TOKEN-}/${OPERATOR-}/${TRIAL_COLOUR-}\" > '"+looked+"'\n")
+		must(t, os.Chmod(colour, 0o755))
+		git(t, w.Root, "add", "--all")
 		want := "s3cret-value-1234/plain-named-value/aquamarine\n"
 		if names {
 			w.vault("echo x")
@@ -346,6 +352,10 @@ func TestOnlyAFactoryThatNamesSecretsTakesThemOutOfTheEnvironment(t *testing.T) 
 		}
 		if got := read(t, filepath.Dir(seen), "seen"); got != want {
 			t.Errorf("with secrets named %v, a command has %q and not %q", names, got, want)
+		}
+		must(t, w.learn(t.Context()))
+		if got := read(t, filepath.Dir(looked), "looked"); got != want {
+			t.Errorf("with secrets named %v, a named check has %q and not %q", names, got, want)
 		}
 		if names && veil("plain-named-value") != hidden {
 			t.Error("the environment's value of a named secret is not hidden")

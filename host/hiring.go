@@ -790,7 +790,7 @@ func (f *Factory) callsPool(ctx context.Context, c Config, a poolAsk) engine.Rep
 		if a.Object != "" {
 			args = append(args, a.Object)
 		}
-		return f.runsScript(ctx, dir, f.environ(c), []string{c.Pool.Secret + "=" + value}, c.Pool.Command, args...)
+		return f.runsScript(ctx, dir, f.environ(c), []string{c.Pool.Secret + "=" + value}, false, c.Pool.Command, args...)
 	})
 }
 

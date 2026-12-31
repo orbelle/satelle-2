@@ -317,10 +317,9 @@ func TestTheNewFactoryNamesItsSourceAndRevision(t *testing.T) {
 	w.holdsOnly(1)
 }
 
-func TestInitRunsNothingOfTheSource(t *testing.T) {
-	t.Parallel()
-	w, source, _ := newSource(t)
-	mark := filepath.Join(w.stage, "ran")
+func (w *world) marks() {
+	w.t.Helper()
+	source, mark := w.factory, filepath.Join(w.stage, "ran")
 	scripts, err := os.ReadDir(w.path("scripts"))
 	w.must(err)
 	for _, s := range scripts {
@@ -335,9 +334,15 @@ func TestInitRunsNothingOfTheSource(t *testing.T) {
 	w.must(os.Remove(w.path("skills/plan.md")))
 	w.git(source, "checkout", "--", ".satelle/skills/plan.md")
 	if got := w.read("ran"); !strings.Contains(got, "smudge") || !strings.Contains(got, "post-checkout") {
-		t.Fatalf("the source has nothing that would run: %q", got)
+		w.t.Fatalf("the source has nothing that would run: %q", got)
 	}
 	w.must(os.Remove(mark))
+}
+
+func TestInitRunsNothingOfTheSource(t *testing.T) {
+	t.Parallel()
+	w, source, _ := newSource(t)
+	w.marks()
 	w.fresh("new")
 	out := w.ok("init", "--from", source)
 	if got := w.read("ran"); got != "" {

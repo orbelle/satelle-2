@@ -29,6 +29,9 @@ func (w *world) checksWith(script string) {
 func TestMachineCheckPrintsEachPart(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
+	w.edit("satelle.toml", "[machine]\n", "[checks.\"a compiler\"]\nscript = \"has-compiler\"\n[checks.\"a scanner\"]\nscript = \"has-scanner\"\n[machine]\n")
+	w.script(w.path("scripts/has-compiler"), "echo version 12")
+	w.script(w.path("scripts/has-scanner"), "echo no scanner here; exit 1")
 	w.checksWith("test ! -e \"$STAGE/bad\" || { echo no database here; exit 1; }")
 	machine, err := os.Hostname()
 	w.must(err)
@@ -43,6 +46,9 @@ func TestMachineCheckPrintsEachPart(t *testing.T) {
 		if !strings.Contains(lines(out), "\n"+part+": passed\n") {
 			t.Errorf("it does not say that %s has passed:\n%s", part, out)
 		}
+	}
+	if !strings.Contains(lines(out), "\na compiler: passed: version 12\n") || !strings.Contains(lines(out), "\na scanner: failed: no scanner here\n") {
+		t.Errorf("it does not say what the named checks found:\n%s", out)
 	}
 	if !strings.HasSuffix(out, "the machine check of "+machine+" has passed") {
 		t.Errorf("it does not say how the check ended:\n%s", out)

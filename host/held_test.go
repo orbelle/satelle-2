@@ -483,3 +483,40 @@ func TestAMachineHeldBackByRoomIsOneLimitForTheOrchestratorUntilItIsFree(t *test
 		t.Errorf("the ledger has %q", did)
 	}
 }
+
+func TestAnItemKeepsItsPlaceFromAFactoryThatWaitsWhileTheMachineIsHeldBack(t *testing.T) {
+	for name, back := range map[string]map[string]string{
+		"for both factories":         {"busy": "it is so", "small": "it is so"},
+		"for the one with the place": {"busy": "it is so"},
+		"for the one that waits":     {"small": "it is so"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ownFolder(t)
+			p := newPool(t, map[string]int{"busy": 1, "small": 1}).joined("busy", "small")
+			turns := func(back map[string]string) {
+				t.Helper()
+				p.back = back
+				p.speak("busy")
+				p.speak("small")
+			}
+			if !p.takes("busy", "1") || p.takes("small", "a") {
+				t.Fatal("the first item does not have the only place")
+			}
+			turns(back)
+			if p.takes("small", "a") || p.runEnds("busy", "1") {
+				t.Error("the item loses its place while the machine is held back")
+			}
+			if _, _, why, _ := p.could("small", p.now); !strings.Contains(why, "none passes on while the machine is held back") {
+				t.Errorf("the factory that waits is told %q", why)
+			}
+			turns(nil)
+			if p.takes("small", "a") || !p.runEnds("busy", "1") {
+				t.Fatal("no place passes on once the machine is held back no more")
+			}
+			turns(back)
+			if !p.takes("small", "a") {
+				t.Error("with nothing at work no item begins, for a turn from before counts as work")
+			}
+		})
+	}
+}

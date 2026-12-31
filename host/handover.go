@@ -101,6 +101,17 @@ func (h *hand) at() *child {
 	return h.child
 }
 
+func (s *share) deadline(a engine.Action) (at time.Time, started bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, h := range s.hands {
+		if h.child != nil && sameWork(h.action, a) {
+			return h.child.deadline, true
+		}
+	}
+	return at, false
+}
+
 func (h *hand) release() {
 	for _, let := range []*func(){&h.done, &h.free} {
 		if *let != nil {
@@ -459,6 +470,7 @@ type keptFinding struct {
 	None  bool      `json:",omitempty"`
 	Late  time.Time `json:",omitzero"`
 	Slow  string    `json:",omitempty"`
+	Said  string    `json:",omitempty"`
 }
 
 type handover struct {
@@ -514,7 +526,7 @@ func (f *Factory) fill(r *handover, l *loans) error {
 	f.able.mu.Lock()
 	r.Items, r.Unread, r.Found = f.able.items, f.able.unread, map[string]keptFinding{}
 	for need, found := range f.able.found {
-		r.Found[need] = keptFinding{found.until, found.fault, found.at, found.again, found.none, found.late, found.slow}
+		r.Found[need] = keptFinding{found.until, found.fault, found.at, found.again, found.none, found.late, found.slow, found.said}
 	}
 	r.Source, r.Parts, r.Passed = f.able.listed, f.able.parts, f.able.passed
 	f.able.mu.Unlock()
@@ -669,7 +681,7 @@ func (f *Factory) takeKnown(ctx context.Context, r *handover, tell func(string))
 	defer f.able.mu.Unlock()
 	f.able.items, f.able.unread, f.able.parts, f.able.passed = r.Items, r.Unread, r.Parts, r.Passed
 	for need, found := range r.Found {
-		f.able.found[need] = finding{at: found.At, again: found.Again, until: found.Until, fault: found.Fault, none: found.None, late: found.Late, slow: found.Slow}
+		f.able.found[need] = finding{at: found.At, again: found.Again, until: found.Until, fault: found.Fault, none: found.None, late: found.Late, slow: found.Slow, said: found.Said}
 		if name, is := strings.CutPrefix(need, cloud.OfAgent); is && !found.Late.IsZero() {
 			f.able.awaits(name, found.Late)
 		}
