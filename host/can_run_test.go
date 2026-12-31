@@ -397,7 +397,7 @@ func TestAStoryBegunUnderTheEarlierFormGoesToAnyMachineThatCanRunItsWorkflow(t *
 	if len(due) != 1 || due[0].Item != "sto_1" || due[0].Gate != "seen" {
 		t.Fatalf("of the story this is due: %+v", due)
 	}
-	w.pushed.Store("sto_1", due[0].Revision.ID)
+	w.pushes("sto_1", due[0].Revision.ID)
 	w.joinedBy(map[string]offer{"attic": {Items: 9}})
 	w.goes("beside a machine with the role that it names the gate", due[0], "", "m2: it can run tester, and workflow small is for worker")
 	w.joinedBy(map[string]offer{"attic": {Items: 9}, "barn": {Items: 9}})

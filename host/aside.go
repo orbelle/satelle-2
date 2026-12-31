@@ -527,7 +527,7 @@ func (f *Factory) fetches(ctx context.Context, id, commit string) error {
 	if err != nil {
 		return err
 	}
-	f.pushed.Store(id, commit)
+	f.pushes(id, commit)
 	return nil
 }
 

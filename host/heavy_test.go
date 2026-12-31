@@ -35,7 +35,7 @@ func (w *trial) sentStories(ids ...string) {
 	for _, id := range ids {
 		w.story(id, "child")
 		must(w.t, w.Book.Revise(id, w.revision(id), ann))
-		w.pushed.Store(id, w.revision(id).ID)
+		w.pushes(id, w.revision(id).ID)
 	}
 }
 
