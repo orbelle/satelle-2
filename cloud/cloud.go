@@ -439,6 +439,7 @@ type Load struct {
 	By       string    `json:"by,omitempty"`
 	Dynamic  bool      `json:"dynamic,omitempty"`
 	Fewer    *Fewer    `json:"fewer,omitempty"`
+	Short    *Shortage `json:"short,omitempty"`
 }
 
 type Fewer struct {
@@ -499,6 +500,14 @@ func (f *Fewer) Same(o *Fewer) bool {
 	}
 	return f.Most == o.Most && f.Until.Equal(o.Until) && f.Was == o.Was && slices.Equal(f.For, o.For)
 }
+
+type Shortage struct {
+	Measure string    `json:"measure"`
+	Why     string    `json:"why"`
+	Since   time.Time `json:"since"`
+}
+
+func (s Shortage) String() string { return "short of memory: " + s.Why }
 
 type Measure struct {
 	Name  string  `json:"name"`
@@ -692,6 +701,8 @@ func (h Host) Takes() (number, most int, limit string, ok bool) {
 	switch {
 	case l == nil:
 		return 0, 0, "", false
+	case l.Short != nil:
+		return 0, l.Most, limits(l.Short.Measure), true
 	case c.Full != "":
 		return 0, l.Most, limits(c.Pressed), true
 	case l.Number < l.Most:
@@ -741,6 +752,9 @@ func (h Host) HeldBack() string {
 	if l == nil {
 		return ""
 	}
+	if l.Short != nil {
+		return "held back: " + l.shortOf()
+	}
 	var by []string
 	switch {
 	case l.By != "":
@@ -756,7 +770,17 @@ func (h Host) HeldBack() string {
 	return strings.Join(by, "; ")
 }
 
+func (l Load) shortOf() string {
+	if l.Fewer == nil || !l.Dynamic {
+		return l.Short.String()
+	}
+	return l.Short.String() + "; " + l.Fewer.String()
+}
+
 func (l Load) Takes() string {
+	if l.Short != nil {
+		return "takes no new work, " + l.shortOf()
+	}
 	if l.Dynamic && l.Number == l.Most {
 		items := "items"
 		if l.Number == 1 {

@@ -74,7 +74,7 @@ func (f *Factory) crests() *crests {
 }
 
 func (f *Factory) countsBeside(ctx context.Context, h *hand, a engine.Action) (ends func()) {
-	if a.NoPlace || a.Kind == engine.KindCheck {
+	if a.NoPlace || a.Kind == engine.KindCheck || f.mayClear(a) {
 		return func() {}
 	}
 	all := f.crests()
