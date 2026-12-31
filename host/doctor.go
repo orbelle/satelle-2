@@ -53,7 +53,7 @@ func (d *doctor) found(what string, err error, fix string) bool {
 func Doctor(ctx context.Context, root, version string, released bool) []Finding {
 	d := &doctor{f: &Factory{Root: root, live: map[string]int{}}}
 	d.f.begun, d.f.role.started, _ = d.f.started()
-	d.findings = LookAtService(ctx, root).Parts
+	d.findings = LookAtService(ctx, root, true).Parts
 	if runtime.GOOS == "linux" {
 		d.weight(ctx)
 	}
@@ -65,7 +65,10 @@ func Doctor(ctx context.Context, root, version string, released bool) []Finding 
 	if !d.git(ctx) {
 		return d.findings
 	}
-	source := d.ledger()
+	source := d.ledger(ctx)
+	if ctx.Err() != nil {
+		return d.findings
+	}
 	d.joined(ctx)
 	head := d.f.tree().commit(ctx, "HEAD")
 	if head == "" {
@@ -160,13 +163,18 @@ func (d *doctor) git(ctx context.Context) bool {
 	return true
 }
 
-func (d *doctor) ledger() string {
+func (d *doctor) ledger(ctx context.Context) string {
 	path := d.f.runtime("ledger.db")
 	if !exists(path) {
 		return ""
 	}
+	done, err := d.f.takesTurn(ctx)
+	if err != nil {
+		return ""
+	}
 	fix := "cp BACKUP " + path
 	events, applied, state, err := recorded(path)
+	done()
 	if !d.found("ledger", err, fix) || applied.Current == "" {
 		return ""
 	}

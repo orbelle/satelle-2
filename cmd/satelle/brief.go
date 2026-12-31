@@ -50,7 +50,7 @@ func (c call) brief(here string) error {
 	if err != nil {
 		return err
 	}
-	f, err := host.Open(root)
+	f, err := host.OpenInTurn(c.ctx, root)
 	if err != nil {
 		return err
 	}

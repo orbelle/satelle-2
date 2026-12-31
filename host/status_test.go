@@ -471,7 +471,7 @@ func TestStatusReadsTheLoadThatServeLeft(t *testing.T) {
 	}
 	look := func() Status {
 		t.Helper()
-		f, err := Look(w.Root, t.TempDir())
+		f, err := Look(t.Context(), w.Root, t.TempDir())
 		must(t, err)
 		defer f.Close()
 		s, err := f.Status(t.Context())

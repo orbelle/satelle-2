@@ -398,7 +398,7 @@ func (c call) status(f *host.Factory) error {
 	if err := mayRead(f, ""); err != nil {
 		return err
 	}
-	service := host.LookAtService(c.ctx, f.Root)
+	service := host.LookAtService(c.ctx, f.Root, true)
 	s, err := f.Status(c.ctx)
 	if err != nil {
 		if !c.json {

@@ -1054,7 +1054,7 @@ func (c call) joinService(root string) {
 	if !c.give(root) {
 		return
 	}
-	service := host.LookAtService(c.ctx, root)
+	service := host.LookAtService(c.ctx, root, false)
 	for _, line := range ofService(service) {
 		c.say("%s", line)
 	}
