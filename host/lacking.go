@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/engine"
 )
 
@@ -23,13 +24,6 @@ func givesBack(r engine.Report) engine.Report {
 	return r
 }
 
-func isAt(l engine.Lacking, h cloud.Host) bool {
-	if l.Worker == worker {
-		return l.Machine == cmp.Or(h.Machine, hostname())
-	}
-	return l.Worker == h.Worker()
-}
-
 func (f *Factory) here() cloud.Host { return cloud.Host{ID: f.role.this(), This: true} }
 
 func (f *Factory) keptAway(a engine.Action, h cloud.Host) (why string) {
@@ -39,34 +33,12 @@ func (f *Factory) keptAway(a engine.Action, h cloud.Host) (why string) {
 			return
 		}
 		for _, l := range it.Lacks {
-			if l.Step == a.Step && l.Gate == a.Gate && isAt(l, h) {
+			if l.Step == a.Step && l.Gate == a.Gate && query.IsAt(l, h, hostname()) {
 				why = "it lacks what this needs, until somebody says that it has changed: " + l.Why
 			}
 		}
 	})
 	return why
-}
-
-func lackedAt(l engine.Lacking, hosts []cloud.Host) string {
-	if i := slices.IndexFunc(hosts, func(h cloud.Host) bool { return isAt(l, h) }); i >= 0 && hosts[i].Machine != "" {
-		return cloud.NameOf(hosts, hosts[i].ID)
-	}
-	if h, numbered := cloud.Recorded(l.Machine); numbered && h.Machine == "" {
-		return cloud.NameOf(nil, h.ID)
-	}
-	return cloud.Called(l.Machine, hosts)
-}
-
-func keptFrom(it *engine.Item, hosts []cloud.Host) (lines []Line) {
-	for _, l := range it.Lacks {
-		since, name := l.At, lackedAt(l, hosts)
-		said := name
-		if strings.ContainsAny(name, " ()") {
-			said = "'" + name + "'"
-		}
-		lines = append(lines, Line{Item: it.ID, Step: l.Step, Gate: l.Gate, What: l.Why, Host: name, Since: &since, Do: "machine changed " + said + " " + it.ID + " REASON"})
-	}
-	return lines
 }
 
 func (f *Factory) MachineChanged(ctx context.Context, name, id, reason string, by engine.Actor) (called string, err error) {
@@ -82,14 +54,14 @@ func (f *Factory) MachineChanged(ctx context.Context, name, id, reason string, b
 	if err != nil {
 		return "", err
 	}
-	is := func(l engine.Lacking) bool { return lackedAt(l, hosts) == name }
+	is := func(l engine.Lacking) bool { return query.LackedAt(l, hosts, hostname()) == name }
 	called = name
 	if !slices.ContainsFunc(it.Lacks, is) {
 		var h cloud.Host
 		if h, called, err = f.hostNamed(ctx, name); err != nil {
 			return "", err
 		}
-		is = func(l engine.Lacking) bool { return isAt(l, h) }
+		is = func(l engine.Lacking) bool { return query.IsAt(l, h, hostname()) }
 	}
 	return called, f.Book.MachineChanged(id, called, strings.TrimSpace(veil(reason)), is, by)
 }

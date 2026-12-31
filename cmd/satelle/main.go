@@ -211,7 +211,10 @@ var usage = `satelle COMMAND
   worker --start                    start as a worker of a factory with nobody present: bring the factory, its
                                     repositories and its tools, join, and serve; the image runs this, and
                                     RUN.md names the variables that it reads; it needs a key in
-                                    SATELLE_AGENT_SIGNIN_KEY
+                                    SATELLE_AGENT_SIGNIN_KEY; variables with FACTORY_1_, FACTORY_2_ and so on before
+                                    their names start it for several factories, which are kept apart, and satelle
+                                    status then says for each whether it is well
+  worker --in N COMMAND...          where such a worker runs: do that satelle command in the factory with the number N
   join [URL] [--as lead|work|own|watch] [--no-service]
                                     register this factory at the server, which then keeps its ledger, and set up the
                                     service that works for it; --no-service only registers it. --as says what this
@@ -416,6 +419,13 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	do, ok := commands[name]
 	if !ok || len(args) < do.least || do.most >= 0 && len(args) > do.most {
 		return errUsage
+	}
+	if name == "status" {
+		if s, err := host.GivenFactories(c.environment); err != nil {
+			return err
+		} else if s != nil {
+			return c.severalStatus(s)
+		}
 	}
 	if s, is := host.StillStarting(); is && name == "status" {
 		return c.starting(s)
