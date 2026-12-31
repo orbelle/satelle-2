@@ -16,7 +16,7 @@ import (
 
 func TestAnOperatorSetsShowsAndTakesBackASettingWithOneCommand(t *testing.T) {
 	t.Parallel()
-	w := newWorld(t, "machines.toml", "max_stories = 4", "max_stories = 9")
+	w := newWorld(t, "machines.toml", "max_stories = 4", "max_stories = 9\nheavy_gates = 1")
 	u, err := user.Current()
 	w.must(err)
 	machine, err := os.Hostname()
@@ -73,6 +73,20 @@ func TestAnOperatorSetsShowsAndTakesBackASettingWithOneCommand(t *testing.T) {
 	w.ok("setting", "max_stories=", "--machine", machine, "it stays")
 	unusual("max_stories=2")
 	w.ok("setting", "max_stories=9", "as usual")
+	unusual()
+
+	shows("heavy_gates 1 written in machines.toml$")
+	w.ok("setting", "heavy_gates=2", "two are worth it")
+	w.ok("setting", "heavy_gates=3", "--machine", machine, "it has many processors")
+	shows("heavy_gates 2 by " + u.Username + " at .*: two are worth it")
+	shows("heavy_gates on "+quoted+" 3 by "+u.Username+" at .*: it has many processors", "--machine", machine)
+	unusual("heavy_gates=2", "heavy_gates=3 "+machine)
+	if text := w.ok("status"); !strings.Contains(text, "\nheavy_gates 3\n") {
+		t.Errorf("status does not say the number of heavy gates:\n%s", text)
+	}
+	w.ok("setting", "heavy_gates=", "--machine", machine, "as the others")
+	w.ok("setting", "heavy_gates=", "as the file says")
+	shows("heavy_gates 1 written in machines.toml$")
 	unusual()
 
 	log := w.ok("log")
@@ -321,7 +335,7 @@ func TestALedgerWithRemotesFromBeforeIsReadAndOnlyTheLogStillShowsThem(t *testin
 	w.must(f.Close())
 	for _, change := range []string{"remotes.far.on=true", "remotes.far.on=", "remotes.far.limit=1", "remotes.far.limit="} {
 		key, _, _ := strings.Cut(change, "=")
-		w.refused(`"`+key+`" is no running setting: they are max_stories, machine_type, parallel.limit`, "setting", change, "why")
+		w.refused(`"`+key+`" is no running setting: they are max_stories, machine_type, heavy_gates, parallel.limit`, "setting", change, "why")
 	}
 	for _, args := range [][]string{{"status"}, {"setting"}} {
 		if out := w.ok(args...); regexp.MustCompile(`remotes|rem_[12]`).MatchString(out) {
