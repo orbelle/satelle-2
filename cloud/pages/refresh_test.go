@@ -963,7 +963,11 @@ func TestTheListOfFactoriesIsFetchedOnlyWhenATileChanged(t *testing.T) {
 
 func TestThePageIsLaidOutOnceASecondHoweverManyAgesItCounts(t *testing.T) {
 	t.Parallel()
-	d := filled(t).desk(listed)
+	w := newWorld(t)
+	for i := range 20 {
+		w.create(fmt.Sprintf("sto_%02d", i), engine.Created{Category: "verse"})
+	}
+	d := w.desk(listed)
 	var before, after []string
 	const ages = "[...document.querySelectorAll('time[data-ago][datetime]')].map(e => e.textContent)"
 	d.tick(time.Second)
@@ -978,7 +982,7 @@ func TestThePageIsLaidOutOnceASecondHoweverManyAgesItCounts(t *testing.T) {
 			gone++
 		}
 	}
-	if gone < 10 || laid >= gone/2 {
+	if gone < 20 || laid >= gone/2 {
 		t.Errorf("in a second %d ages go on, and the page is laid out %d times", gone, laid)
 	}
 }
