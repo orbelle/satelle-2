@@ -4677,7 +4677,7 @@ finished in the ledger with those that the script notes. It fails when, at the m
 - it is more than 1.2 times as long with twice as many events, or
 - it is more than 1.2 times as long after 500 steps of one serve as in its first 20.
 
-It takes about 4 minutes. The last two compare times of some hundredths of a second,
+It takes about 5 minutes. The last two compare times of some hundredths of a second,
 so the machine should have no other heavy work:
 
 ```sh
