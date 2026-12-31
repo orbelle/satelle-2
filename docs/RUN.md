@@ -815,7 +815,7 @@ the next serve; the newest 100 are kept.
 |---|---|
 | `there is no state.db` | No command has kept a state here yet, or the file was removed. |
 | `state.db cannot be opened or read: ...` | It is damaged, your user may not read it, or another program held it locked for too long. |
-| `state.db is of another form: it has "...", and this program has "..."` | Another version of satelle wrote it. Once after an update is usual. When it comes again and again, two copies of satelle take turns in this factory. |
+| `state.db is of another form: it has "...", and this program has "..."` | Another version of satelle wrote it. Once after an update is usual, see [Take a new release](#take-a-new-release). When it comes again and again, two copies of satelle take turns in this factory. |
 | `state.db does not fit the ledger: ...` | The ledger was replaced by that of another machine, or a question with `after` goes on from an entry older than the state. |
 
 `serve`, `service run`, `join`, `worker`, `brief` and `query --follow` read the
@@ -3410,23 +3410,43 @@ reads at the start, such as `AGENTS.md`, that it runs `satelle brief` first, and
 
 ## Keep a session from what another repository owns
 
-`owns.toml` says which repository owns which command: see [owns.toml](SUBSTRATE.md#ownstoml). The agents of steps that
-run on `claude` are asked before each command with nothing installed. For the sessions of Claude Code that a person
-opens, run this once in the checkout of the factory:
+`owns.toml` says which repository owns which command: see [owns.toml](SUBSTRATE.md#ownstoml). For the sessions that a
+person opens, run the line of each program that is used, once, in the checkout of the factory:
 
 ```sh
 satelle claude install owns
+satelle grok install owns
+satelle agy install owns
+satelle pi install owns
 ```
 
-- It writes a hook for `PreToolUse` into `.claude/settings.json` of that checkout. Every other hook and setting stays, and
-  run again it changes nothing. Commit the file.
+| Program | The file that it writes |
+|---|---|
+| `claude` | `.claude/settings.json` |
+| `grok` | `.grok/hooks/satelle.json` |
+| `agy` | `.agents/hooks.json`, under the key `satelle-owns` |
+| `pi` | `.pi/extensions/satelle-owns.ts` |
+
+- Every other hook and setting in the file stays, and run again it changes nothing. Commit the file. The file for `pi` is
+  Satelle's alone: when it holds another text it is left as it is, and the command says so.
 - Whoever opens the factory needs `satelle` on the `PATH`.
+- `grok`, `agy` and `pi` read the file only once the person trusts the folder.
+- `grok` also reads the hook of `claude`. Where both are there, it asks once for each command.
 - An owned command does not run in such a session. The agent reads which command it was, which repositories own it, and that
   the change is raised there with `satelle request`. A command that the file lists as reading runs, and so does one that it
   does not name.
 - The answer comes from the applied files on this machine. It needs no server.
 - When Satelle cannot judge a command, such as when the applied file cannot be read, the command runs and the session shows
-  why. So a fault of Satelle does not keep a session from mending it.
+  why. `agy` writes it to its log instead. So a fault of Satelle does not keep a session from mending it.
+
+A session of any other program cannot ask: Satelle has no hook for it.
+
+The agent of a step:
+
+- On `claude` it is asked before each command with nothing installed.
+- `grok` and `agy` take no such hook at their start. There the agent is held by the rules that Satelle passes, which name
+  the commands it may run. It is asked only where the file above is in the checkout of its repository.
+- `pi` does no step.
 
 It stops a slip and is no lock:
 
@@ -4243,6 +4263,16 @@ satelle update
   checks it as the install script does. Then it puts it in the place of the
   program that runs it, and keeps the one before as `<name>.prev` beside it.
   When nothing is newer it says so. When a check fails, nothing is changed.
+- The [notes of a release](https://github.com/orbelle/satelle-2/releases) say when each
+  machine makes its state anew once after it. In each factory the first command that
+  uses the kept state then reads the whole ledger, and so does each command that
+  runs at the same moment. With a large ledger each of them can take minutes and more
+  than 1 GB of memory, so let the first one end before you give the next. Later
+  commands are as fast as before.
+  [When a command made the state again](#when-a-command-made-the-state-again)
+  says how the log shows it. The notes compare a release only with the one just before
+  it: when you skip releases, read the notes of those between too. They also say it
+  when it could not be found out.
 - You must be able to write the folder of the program, and its file system must take
   hard links, see [What a machine can do without](MACHINES.md#what-a-machine-can-do-without).
 - It touches no sign-in, factory or role, and does not ask the hub.
@@ -4324,7 +4354,8 @@ Each command takes the full commit. `RELEASE_BRANCH` names the released branch
 1. `scripts/release/build.sh COMMIT` builds the program for Linux and macOS
    with `install.sh` and `SHA256SUMS`, an image archive for each of
    satelle-server, satelle-hub and the worker, and `release.json`: the
-   commit, the version and each image's kind, archive, the sha256 of that archive
+   commit, the version, the form of the kept state as `satelle version --state` prints
+   it, and each image's kind, archive, the sha256 of that archive
    and the digest by which a registry knows the image. It needs go,
    git, jq, tar, xz and gpgv, and neither docker nor the rights of root. It reads
    Debian's base image from Docker Hub and packages from `deb.debian.org`, and keeps
@@ -4337,7 +4368,10 @@ Each command takes the full commit. `RELEASE_BRANCH` names the released branch
    worker's archive from the draft to `ghcr.io/orbelle/satelle-2-worker`, under the
    commit and the version and with the digest of `release.json`. When the image does
    not get there, `publish.sh` fails with the address of the run and the release
-   stays a draft. Run again, it finishes what is missing. It needs `gh` with the
+   stays a draft. Run again, it finishes what is missing. Last it compares the form of
+   the kept state with that in `release.json` of the latest release. Unless both are
+   the same, the notes say that each machine makes its state anew. When it cannot find
+   that out, they say so too, and the release is published all the same. It needs `gh` with the
    scope `repo`, `curl` and `jq`; the right to push is the workflow's own. When the
    image cannot be pulled without a sign-in it says where an admin makes the package
    public, and publishes the release all the same.

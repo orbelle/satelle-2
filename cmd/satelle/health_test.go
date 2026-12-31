@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -439,10 +440,7 @@ func TestAnAgentThatAnswersAndCannotStartACommandGetsNoStepWithCommandsUntilItCa
 	if out := w.ok("machine", "check", machine); !strings.Contains("\n"+out, "\nagent coder: passed: "+seen+"\n") || !strings.HasSuffix(out, "the machine check of "+machine+" has passed") {
 		t.Errorf("the machine check says\n%s", out)
 	}
-	_, shown, _ := strings.Cut(w.ok("status"), "machines lack\n")
-	if line, _, _ := strings.Cut(shown, "\n"); !strings.Contains(line, "this machine") || !strings.Contains(line, "commands of agent coder") || !strings.Contains(line, seen) {
-		t.Errorf("status says %q", line)
-	}
+	w.says(w.ok("status"), `\nmachines lack\n( .*\n)*? +this machine +commands of agent coder +.*`+regexp.QuoteMeta(seen))
 	did := func(id string) (agent, instead, why string) {
 		t.Helper()
 		w.at("done", id)

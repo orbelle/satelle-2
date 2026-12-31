@@ -143,7 +143,7 @@ func TestASwapThatIsRefusedChangesNothingAtFly(t *testing.T) {
 }
 
 func changedArchive(s *stage) {
-	if err := os.WriteFile(filepath.Join(s.dir, "files", "satelle-2-server-"+s.world.Commit+".oci.tar"), []byte("changed"), 0o600); err != nil {
+	if err := keep(s.dir, s.tag, "satelle-2-server-"+s.world.Commit+".oci.tar", []byte("changed")); err != nil {
 		s.t.Fatal(err)
 	}
 }

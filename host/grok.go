@@ -199,6 +199,15 @@ func grokEmpties(home, dir string) error {
 	return removeEmpty(at)
 }
 
+func init() {
+	hooked["grok"] = &hooks{
+		file:   ".grok/hooks/satelle.json",
+		key:    "hooks",
+		owns:   hook{event: beforeCommand, matcher: runsCommands, handler: claudeCalls("satelle " + ChangesCommand)},
+		change: claudeHooks,
+	}
+}
+
 var grok = adapter{
 	stores: stores{
 		variable: "GROK_HOME",
