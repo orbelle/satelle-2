@@ -4770,7 +4770,7 @@ holds one test for each of these paths and no other:
 34. A person opens an exception while the server is away, their session runs what another repository owns, the person ends it, and once the server is back its request goes on with what ran and what was changed.
 35. An operator tests the services with one command, which signs in with a private key and opens the main pages in a browser, and reads how long each page took.
 36. An operator starts one container for two factories, it leads both and does a story of each, and one whose key is revoked leaves the other at work.
-37. A person starts a factory from the small one of this repository on one machine, and a request in its inbox becomes a story that lands.
+37. A person starts a factory from the small one of this repository on one machine, and a request in its inbox becomes a story that lands. A change of its process lands reviewed too, and a review by the family that made a change is refused.
 38. The same factory has a lead and one worker: the lead reads the request, and the worker builds, tests, reviews and lands the story.
 
 Anything smaller is a unit test, beside the code.

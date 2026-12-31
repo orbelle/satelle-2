@@ -45,12 +45,12 @@ func (m *machine) asksForALetter() (request string) {
 		`gives-read "stories":[{"title":"A letter","text":"Dear reader\nmake letter kind | kinder","repository":"trial"}]`))[0]
 }
 
-func (m *machine) sendsTheLetter(request string) (id string) {
+func (m *machine) endsWithItsStory(request, workflow string) (id string) {
 	w := m.w
 	w.t.Helper()
 	w.await("the request becomes a story, and both end", func() bool {
 		for _, s := range m.stories() {
-			if s.ID != request && s.Workflow == "delivery" {
+			if s.ID != request && s.Workflow == workflow {
 				id = s.ID
 			}
 		}
@@ -62,25 +62,58 @@ func (m *machine) sendsTheLetter(request string) (id string) {
 			w.t.Errorf("%s did not come to %s:\n%s", item, end, m.ok("log"))
 		}
 	}
+	return id
+}
+
+func (m *machine) sendsTheLetter(request string) (id string) {
+	w := m.w
+	w.t.Helper()
+	id = m.endsWithItsStory(request, "delivery")
 	if letter := git(w.t, filepath.Join(w.remotes, "trial.git"), "show", "main:letter"); strings.TrimSpace(letter) != "kind" {
 		w.t.Errorf("the letter on the branch says %q", letter)
 	}
 	return id
 }
 
-func TestAPersonStartsAFactoryFromOneThatWorksAndItsFirstStoryEnds(t *testing.T) {
+func TestAFactoryStartedFromTheSmallOneLandsWhatIsAskedOnlyTestedAndReviewedByAnotherAgent(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	m := w.machine("laptop", w.newer)
 	m.startsFromTheSmallOne()
 	m.serve()
-	id := m.sendsTheLetter(m.asksForALetter())
-	did := m.doers(id)
-	for i, work := range did {
-		did[i], _, _ = strings.Cut(work, " on ")
+	steps := func(id string, want ...string) {
+		t.Helper()
+		did := m.doers(id)
+		for i, work := range did {
+			did[i], _, _ = strings.Cut(work, " on ")
+		}
+		if !slices.Equal(did, want) {
+			t.Errorf("of %s these were started: %q, and not %q", id, did, want)
+		}
 	}
-	if want := []string{"code", "code test", "code review"}; !slices.Equal(did, want) {
-		t.Errorf("before it was released these were started: %q, and not %q", did, want)
+	steps(m.sendsTheLetter(m.asksForALetter()), "code", "code test", "code review")
+
+	const agents = ".satelle/agents.toml"
+	same := strings.Replace(readIf(t, filepath.Join(m.factory, agents)), `family = "gemini"`, `family = "claude"`, 1)
+	writeFile(t, filepath.Join(w.stage, "same"), same)
+	request := strings.Fields(m.ok("request", "Both agents are to be of one family.\n"+
+		`gives-read "stories":[{"title":"One family","text":"For the owner\ncopy `+agents+` same","repository":"trial","category":"substrate"}]`))[0]
+	steps(m.endsWithItsStory(request, "substrate"), "propose", "propose validate", "propose review", "land", "apply")
+
+	id := m.raise("A second letter", "Dear reader\nmake second kind | kinder")
+	var came entry
+	w.await("the second letter is approved or blocked", func() bool {
+		log := m.log()
+		at := slices.IndexFunc(log, func(e entry) bool {
+			return e.Item == id && e.Did == "moved" && (e.Evidence.To == "approved" || e.Evidence.To == "blocked")
+		})
+		if at >= 0 {
+			came = log[at]
+		}
+		return at >= 0
+	})
+	if came.Evidence.To != "blocked" || !strings.Contains(came.Evidence.Reason, "asks for another model family than claude") {
+		t.Errorf("a change that its own family reviewed came to %s: %s", came.Evidence.To, came.Evidence.Reason)
 	}
 }
 
