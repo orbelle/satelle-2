@@ -85,6 +85,9 @@ const (
 		excluded.work, excluded.task, excluded.schedule, excluded.alert, excluded.people, excluded.nothing, excluded.source, excluded.lands, excluded.homes, excluded.writers, excluded.event, excluded.written_by, excluded.stopped, excluded.fault, excluded.program),
 		words = coalesce($39::text, i.words), state = CASE WHEN excluded.state = '{}' THEN i.state ELSE i.state || excluded.state END`
 	putsRevision = "INSERT INTO cloud.live_revisions (factory, item, event, id, base, change, paths) VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT DO NOTHING"
+	withNames    = "i.factory = r.factory AND i.id = r.item AND i.repository = '' AND r.base = '' AND r.change = '' AND cardinality(r.paths) <> 0"
+	namedFlows   = "SELECT DISTINCT i.factory, i.version, i.flow, l.version FROM cloud.live_revisions r JOIN cloud.live_items i ON " + withNames + " JOIN cloud.live l ON l.factory = i.factory WHERE l.filled IS NOT NULL"
+	unnamesFlow  = "UPDATE cloud.live_revisions r SET paths = '{}' FROM cloud.live_items i, cloud.live l WHERE " + withNames + " AND l.factory = i.factory AND i.factory = $1 AND i.version = $2 AND i.flow = $3 AND l.version = $4"
 	putsSchedule = "INSERT INTO cloud.live_schedules AS s (factory, name, state, event) VALUES ($1, $2, $3, $4) ON CONFLICT (factory, name) DO UPDATE SET (state, event) = (s.state || excluded.state, excluded.event)"
 	putsSet      = "INSERT INTO cloud.live_sets (factory, version, event, source, looks) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (factory, version) DO UPDATE SET (event, source, looks) = (excluded.event, excluded.source, excluded.looks)"
 	eventsNamed  = "SELECT event FROM cloud.events WHERE factory = $1 AND sequence = ANY($2) ORDER BY sequence"
@@ -943,6 +946,42 @@ func (s *Server) Mend(ctx context.Context, factory int64) (more bool, err error)
 		return err
 	})
 	return more, err
+}
+
+func (s *Server) Unname(ctx context.Context) error {
+	rows, err := s.states.Query(ctx, namedFlows)
+	if err != nil {
+		return err
+	}
+	all, err := pgx.CollectRows(rows, pgx.RowToStructByPos[namedFlow])
+	if err != nil {
+		return err
+	}
+	for _, of := range all {
+		if err := s.underLock(ctx, of.Factory, func(w *liveWriter) error { return w.unnames(of) }); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+type namedFlow struct {
+	Factory                int64
+	Version, Flow, Current string
+}
+
+func (w *liveWriter) unnames(of namedFlow) error {
+	sets, err := w.Sets([]string{of.Version, of.Current})
+	if err != nil {
+		return err
+	}
+	for _, version := range []string{of.Version, of.Current} {
+		if set := sets[version]; set == nil || set.ReadsPaths(of.Flow) {
+			return nil
+		}
+	}
+	_, err = w.tx.Exec(w.ctx, unnamesFlow, of.Factory, of.Version, of.Flow, of.Current)
+	return err
 }
 
 func (w *liveWriter) turns() (more bool, err error) {

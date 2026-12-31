@@ -290,7 +290,7 @@ pages follow. The content of the other pages still comes from the state in `clou
 | `cloud.live` | a factory | the last event that is worked in, the version of the workflows, what the rules need of the factory as a whole, and since when the rows are filled. `turned` has the event at which an open limit or blocker last became the other, and `turned_to` the event up to which that holds |
 | `cloud.live_items` | a story or task | what the list shows, filters and searches, in columns, and in `state` what the rules need besides |
 | `cloud.live_events` | an event about a story, a task or a blocker | its number in the ledger, so the events of one story are found without the others |
-| `cloud.live_revisions` | a revision of a story | its base, its change and its paths. The patch is in the ledger |
+| `cloud.live_revisions` | a revision of a story | its base, its change and its paths. The patch is in the ledger. An item without a repository has none here, unless its workflow reads paths: its state holds the ID of its revision |
 | `cloud.live_schedules` | a schedule | how it stands |
 | `cloud.live_sets` | an applied version of the workflows | its source, the event that has it, and the steps that the list draws |
 
@@ -304,7 +304,8 @@ background, from the state in `cloud.states`. The ledger is not replayed. Until 
 shown from that state, as before. It is written in short transactions of at most 100 stories. Each uses one connection, and events are stored meanwhile as always. A story whose
 row in `cloud.state_items` is written anew meanwhile is filled again, whichever event did that. Only one copy fills a factory. A filling that was cut off is begun again by another copy a minute later at
 the latest. A new factory has its rows from its first event. No later release makes the
-rows again. A factory that was filled before `turned` and `turned_to` came gets only these two, from the same state. Until then
+rows again. `satelle-server` empties the paths that a release before wrote for items without a repository, when it starts and then
+every hour, unless their workflow reads paths. A factory that was filled before `turned` and `turned_to` came gets only these two, from the same state. Until then
 Active, the menu and the numbers are shown from that state.
 
 **While copies of the release before run.** They store events without rows. The next event that a copy of this release stores,
