@@ -114,6 +114,15 @@ func agyCommands(expressions ...string) (rules []string) {
 var agyVerbs = map[string]string{"read_file": reading, "view_file": reading, "write_file": editing, "edit_file": editing, "write_to_file": editing,
 	"replace_file_content": editing, "multi_replace_file_content": editing, "run_command": running}
 
+func init() {
+	hooked["agy"] = &hooks{
+		file:   ".agents/hooks.json",
+		key:    "satelle-owns",
+		owns:   hook{event: beforeCommand, matcher: "run_command", handler: claudeCalls("satelle " + ChangesCommand)},
+		change: claudeHooks,
+	}
+}
+
 var agy = adapter{
 	markers: []string{"GEMINI_CLI", "GEMINI_SESSION_ID"},
 	levels:  []string{"none", "low", "medium", "high", "xhigh", "max"},

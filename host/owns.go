@@ -23,6 +23,7 @@ const (
 	ownsFile       = "owns.toml"
 	ChangesCommand = "may-change"
 	unknownText    = "$_"
+	runsFor        = "SATELLE_RUNS_FOR"
 )
 
 type owned struct {
@@ -222,26 +223,45 @@ func (o owned) refuses(command string, ofStep bool) string {
 }
 
 func MayChange(ctx context.Context, in io.Reader, out io.Writer, item []string) error {
-	refusal, err := judgesChange(ctx, in, item)
+	if of := os.Getenv(runsFor); len(item) == 0 && of != "" {
+		item = strings.Split(of, "\n")
+	}
+	command, refuse, err := commandIn(in)
+	refusal := ""
+	if err == nil {
+		refusal, err = judgesChange(ctx, command, item)
+	}
 	if err != nil {
 		return fmt.Errorf("whether another repository owns this command was not judged, and it goes on: %s", strings.ReplaceAll(strings.TrimSpace(err.Error()), "\n", "; "))
 	}
 	if refusal == "" {
 		return nil
 	}
-	return json.NewEncoder(out).Encode(map[string]any{"hookSpecificOutput": map[string]string{
-		"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": refusal,
-	}})
+	return json.NewEncoder(out).Encode(refuse(refusal))
 }
 
-func judgesChange(ctx context.Context, in io.Reader, item []string) (refusal string, err error) {
+func commandIn(in io.Reader) (command string, refuse func(why string) any, err error) {
 	var call struct {
 		Input struct{ Command string } `json:"tool_input"`
+		Tool  struct {
+			Args struct{ CommandLine string }
+		} `json:"toolCall"`
 	}
 	if err := json.NewDecoder(in).Decode(&call); err != nil {
-		return "", fmt.Errorf("the call cannot be read: %w", err)
+		return "", nil, fmt.Errorf("the call cannot be read: %w", err)
 	}
-	if strings.TrimSpace(call.Input.Command) == "" {
+	if line := call.Tool.Args.CommandLine; line != "" {
+		return line, func(why string) any { return map[string]string{"decision": "deny", "reason": why} }, nil
+	}
+	return call.Input.Command, func(why string) any {
+		return map[string]any{"hookSpecificOutput": map[string]string{
+			"hookEventName": beforeCommand, "permissionDecision": "deny", "permissionDecisionReason": why,
+		}}
+	}, nil
+}
+
+func judgesChange(ctx context.Context, command string, item []string) (refusal string, err error) {
+	if strings.TrimSpace(command) == "" {
 		return "", nil
 	}
 	f, all, err := ownsApplied(ctx)
@@ -249,7 +269,7 @@ func judgesChange(ctx context.Context, in io.Reader, item []string) (refusal str
 		return "", err
 	}
 	defer f.Close()
-	calls, err := callsIn(call.Input.Command)
+	calls, err := callsIn(command)
 	type use struct{ exception, written, refusal string }
 	var uses []use
 	var open []engine.Exception
@@ -313,8 +333,8 @@ func (f *Factory) asksOwner(ctx context.Context, s setting, a engine.Action) (st
 
 func ownsApplied(ctx context.Context) (_ *Factory, all []owned, err error) {
 	dir := ""
-	for _, program := range Briefed() {
-		dir = cmp.Or(dir, os.Getenv(adapters[program].hooks.dir))
+	for _, program := range Asking() {
+		dir = cmp.Or(dir, os.Getenv(hooked[program].dir))
 	}
 	if dir == "" {
 		if dir, err = os.Getwd(); err != nil {

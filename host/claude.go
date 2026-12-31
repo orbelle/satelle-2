@@ -270,6 +270,17 @@ func claudeGives(words string) any {
 	return map[string]any{"hookSpecificOutput": map[string]string{"hookEventName": afterActs, "additionalContext": words}}
 }
 
+func init() {
+	hooked["claude"] = &hooks{
+		file:   ".claude/settings.json",
+		dir:    "CLAUDE_PROJECT_DIR",
+		key:    "hooks",
+		brief:  hook{event: "SessionStart", handler: briefHook, calls: []string{"brief"}},
+		owns:   hook{event: beforeCommand, matcher: runsCommands, handler: claudeCalls("satelle " + ChangesCommand)},
+		change: claudeHooks,
+	}
+}
+
 var claude = adapter{
 	stdin:    func(s session) string { return s.prompt },
 	markers:  []string{"CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_PROJECT_DIR"},
@@ -283,13 +294,6 @@ var claude = adapter{
 		builtIn: "$defaults",
 		read:    claudeAllows,
 		write:   claudeAllow,
-	},
-	hooks: &hooks{
-		file:   ".claude/settings.json",
-		dir:    "CLAUDE_PROJECT_DIR",
-		brief:  hook{event: "SessionStart", handler: briefHook, calls: []string{"brief"}},
-		owns:   hook{event: beforeCommand, matcher: runsCommands, handler: claudeCalls("satelle " + ChangesCommand)},
-		change: claudeHooks,
 	},
 	atWork: &atWork{most: 10000, ends: claudeEnds, gives: claudeGives},
 	args: func(s session) []string {

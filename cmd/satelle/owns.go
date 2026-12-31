@@ -9,9 +9,9 @@ import (
 const installOwns = "install owns"
 
 func ownsUsage() (text string) {
-	for _, program := range host.Briefed() {
+	for _, program := range host.Asking() {
 		text += fmt.Sprintf("  %-34s%s\n", program+" "+installOwns, "have each session of "+program+" in this repository ask before a command, in its") +
-			fmt.Sprintf("%36s%s\n", "", "settings here, whether owns.toml gives that command to another repository")
+			fmt.Sprintf("%36s%s\n", "", "files here, whether owns.toml gives that command to another repository")
 	}
 	return text
 }

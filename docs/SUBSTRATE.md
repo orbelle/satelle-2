@@ -632,8 +632,9 @@ machine_type = "dedicated"
 
 ## owns.toml
 
-Which repository owns which command. An agent on `claude` is refused a command that another repository owns, before it
-runs. The file may be left out, and then nothing is refused. Each table `[[owns]]` is an entry:
+Which repository owns which command. An agent that is asked before a command is refused one that another repository owns.
+Which agents are asked, on `claude`, `grok`, `agy` and `pi`, is in
+[Keep a session from what another repository owns](RUN.md#keep-a-session-from-what-another-repository-owns). The file may be left out, and then nothing is refused. Each table `[[owns]]` is an entry:
 
 | Key | What it says |
 |---|---|
@@ -661,7 +662,8 @@ steps = { release = ["print"] }
 - **Which agent may run them.** Only the agent of a step whose item is of a repository of the entry, at one of its `steps`.
   A session that a person opened may not, where it has the hook, unless a person opened an exception: see
   [Keep a session from what another repository owns](RUN.md#keep-a-session-from-what-another-repository-owns). The agent
-  of a step needs nothing installed.
+  of a step on `claude` needs nothing installed. One on `grok` or `agy` is asked only where the hook is in the checkout of
+  its repository, and is held by the rules that Satelle passes at its start.
 - **Which entry decides.** The longest command of the file whose words begin the call. In the example `press show` runs, and
   every other call of `press` is refused. A command that no entry names runs.
 - **List a program whole**, with the commands of it that read. With only `press print` listed, `press --fast print` is
@@ -2688,7 +2690,10 @@ holds a secret are closed to others, although all run as the same user:
 An agent that can reach something else that starts programs for it, such as docker, is not held by this. Neither are files:
 what the user has on the disk, as a sign-in at a provider, an agent can read as far as its own rules let it.
 
-The commands an agent runs also find `SATELLE_SESSION`, the session they are in.
+The commands an agent runs also find `SATELLE_SESSION`, the session they are in. Where the applied files have an
+[owns.toml](#ownstoml) and the agent may run commands, there is also `SATELLE_RUNS_FOR`, with the repository, the workflow and the
+step on a line each. An installed hook reads it, so that it lets the step run what `owns.toml` gives it. It was not tried
+whether `agy` passes it on to a hook. If it does not, the hook refuses the step those commands too.
 
 An agent of a step or a gate may run `"$SATELLE" raise`, which tells the orchestrator of a blocker or a limit and prints the
 ID of the action. The work of the agent goes on:

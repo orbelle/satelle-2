@@ -96,6 +96,15 @@ func grokLedger(reads, notes []string) (args []string) {
 
 var grokVerbs = map[string]string{"read_file": reading, "search_replace": editing, "write": editing, "run_terminal_command": running, "run_terminal_cmd": running}
 
+func init() {
+	hooked["grok"] = &hooks{
+		file:   ".grok/hooks/satelle.json",
+		key:    "hooks",
+		owns:   hook{event: beforeCommand, matcher: runsCommands, handler: claudeCalls("satelle " + ChangesCommand)},
+		change: claudeHooks,
+	}
+}
+
 var grok = adapter{
 	inWords: true,
 	markers: []string{"GROK_SESSION_ID"},
