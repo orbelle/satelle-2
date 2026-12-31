@@ -14,7 +14,12 @@ import (
 	"time"
 )
 
-func TestMain(m *testing.M) { os.Exit(Main(m)) }
+func TestMain(m *testing.M) {
+	if os.Getenv(filling) != "" {
+		limit = func() int { return 128 << 10 }
+	}
+	os.Exit(Main(m))
+}
 
 func TestResolveWithoutPostgresSaysHow(t *testing.T) {
 	noDocker := func(string) (string, error) { return "", errors.New("not found") }
@@ -238,11 +243,11 @@ esac
 
 func TestAC3TheDataFolderOfARunningContainerIsATmpfs(t *testing.T) {
 	NeedsContainer(t)
-	server, stop, err := Start(context.Background())
+	server, end, err := Start(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer stop()
+	defer end(0, nil)
 	u, err := url.Parse(server)
 	if err != nil {
 		t.Fatal(err)

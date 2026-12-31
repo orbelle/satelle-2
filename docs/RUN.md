@@ -4626,6 +4626,15 @@ go test -tags perf -p 1 -count=1 -timeout 60m -v -run 'TestWhatTheCalls|TestWork
   A guard process in a session of its own removes the container when the run
   ends, also when the run is killed with SIGKILL. When the guard is killed too,
   the container ends by itself.
+- A line that begins with `no room for the database of the tests: ` means that
+  the tests failed and that the throwaway container had reached its limit, which
+  the line gives. Look there first, and not in the change under test. Errors such
+  as `unexpected EOF` and `conn closed` in the same run can come from it, because
+  Postgres can end when it has no room. The line comes from `with-postgres` and
+  from a plain `go test`, and the exit code stays what it is without it. It never
+  comes for a server that `SATELLE_TEST_POSTGRES_URL` names. A plain `go test`
+  whose process is ended by a panic or by `-timeout` cannot print it, but
+  `with-postgres` still does.
 - When no Postgres can be reached in either way, `with-postgres` does not run its
   command. It exits 69, and its first line begins
   `with-postgres: no Postgres for the tests: ` and says what is missing. Any
