@@ -74,7 +74,7 @@ func (f *Factory) starting(by *Opener, j *joined) (b cloud.Beat, known bool) {
 		return b, false
 	}
 	b = Says()
-	b.Version, b.Agents, b.Aside, b.Commands = runs.Version, this.Agents, this.Aside, false
+	b.Version, b.Agents, b.Aside = runs.Version, this.Agents, this.Aside
 	var drains []string
 	var last struct{ Drains []string }
 	json.Unmarshal(this.Offer, &last)

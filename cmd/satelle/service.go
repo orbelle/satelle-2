@@ -141,7 +141,7 @@ func (c call) serviceRun(here string) error {
 		return err
 	}
 	logged(version())
-	handed, err := host.Work(c.ctx, Version, version(), c.opener, logged)
+	handed, err := host.Work(c.ctx, Version, version(), c.opener, c.carries, logged)
 	return c.goesOn(err, handed...)
 }
 

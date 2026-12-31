@@ -110,32 +110,30 @@ func (c call) afar(f *host.Factory, name string) error {
 	return endedThere(*a.Exit)
 }
 
-func (c call) carries(f *host.Factory) func(context.Context, host.Carried) (cloud.Answer, error) {
-	return func(ctx context.Context, from host.Carried) (cloud.Answer, error) {
-		do, name := c.commands[from.Act], from.Act
-		no := cloud.Answer{Refused: "the prime does not carry out this command for another machine: " + name}
-		if !forPrime(name) {
-			return no, nil
-		}
-		var out, fault bytes.Buffer
-		c := call{ctx: ctx, out: &out, err: &fault, in: bytes.NewReader(from.Text), typed: from.Terminal, given: &sending{from: &from}}
-		c, err := c.with(name, from.Args)
-		if err == nil && (len(c.args) < do.least || do.most >= 0 && len(c.args) > do.most) {
-			err = errUsage
-		}
-		if err == nil {
-			err = do.run(c, f)
-		}
-		var later host.NotYet
-		switch {
-		case errors.As(err, &later):
-			return cloud.Answer{}, later
-		case err != nil && ctx.Err() != nil:
-			return cloud.Answer{}, ctx.Err()
-		case err == nil && !c.given.changes:
-			return no, nil
-		}
-		code := reports(err, &fault)
-		return cloud.Answer{Out: out.Bytes(), Err: fault.Bytes(), Exit: &code}, nil
+func (c call) carries(ctx context.Context, f *host.Factory, from host.Carried) (cloud.Answer, error) {
+	do, name := c.commands[from.Act], from.Act
+	no := cloud.Answer{Refused: "the prime does not carry out this command for another machine: " + name}
+	if !forPrime(name) {
+		return no, nil
 	}
+	var out, fault bytes.Buffer
+	c = call{ctx: ctx, out: &out, err: &fault, in: bytes.NewReader(from.Text), typed: from.Terminal, given: &sending{from: &from}}
+	c, err := c.with(name, from.Args)
+	if err == nil && (len(c.args) < do.least || do.most >= 0 && len(c.args) > do.most) {
+		err = errUsage
+	}
+	if err == nil {
+		err = do.run(c, f)
+	}
+	var later host.NotYet
+	switch {
+	case errors.As(err, &later):
+		return cloud.Answer{}, later
+	case err != nil && ctx.Err() != nil:
+		return cloud.Answer{}, ctx.Err()
+	case err == nil && !c.given.changes:
+		return no, nil
+	}
+	code := reports(err, &fault)
+	return cloud.Answer{Out: out.Bytes(), Err: fault.Bytes(), Exit: &code}, nil
 }

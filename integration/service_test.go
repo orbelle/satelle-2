@@ -1,6 +1,7 @@
 package integration
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -24,7 +25,7 @@ func TestTheServiceWorksForTheFactoriesOfAMachine(t *testing.T) {
 	m.login()
 	var factories []string
 	for _, name := range []string{"trial", "second"} {
-		m.makeFactory(name, nil)
+		m.makeFactory(name, map[string]string{"machines.toml": "max_stories = 2\n"})
 		if out := m.ok("join", "--as", "lead"); !strings.Contains(out, m.factory+" is given to the service") {
 			t.Errorf("join says\n%s", out)
 		}
@@ -54,4 +55,67 @@ func TestTheServiceWorksForTheFactoriesOfAMachine(t *testing.T) {
 		}
 		return false
 	})
+
+	other.clones("second")
+	other.ok("join", "--as", "lead", "--no-service")
+	other.serve()
+	given := map[string]string{}
+	for _, factory := range factories {
+		name := filepath.Base(factory)
+		m.factory, other.factory = factory, filepath.Join(other.home, name)
+		w.await("the other machine stands by in "+name, func() bool { s := other.status(); return s.Serving && len(s.Joined.Hosts) == 2 && !s.prime() })
+		given[name] = other.raise("from afar for "+name, "Do it\nmake "+name+" made | changed")
+		if said := other.ok("setting", "max_stories=2", "it is hot"); !strings.Contains(said, "it holds on every machine within a minute, and what runs goes on") {
+			t.Errorf("setting in %s prints %q", name, said)
+		}
+		w.await("the story that the other machine gave "+name+" ends", func() bool { return m.ended(given[name]) })
+		w.endedOnce(m.log(), given[name])
+	}
+	for _, factory := range factories {
+		name := filepath.Base(factory)
+		m.factory = factory
+		did := map[string]int{}
+		for _, e := range m.log() {
+			if e.Kind == "person" && e.Evidence.SignedIn == "ann" && (e.Did == "running.set" || e.Did == "created" && e.Item == given[name]) {
+				did[e.Did]++
+			}
+			if e.Did == "running.set" {
+				did["set"]++
+			}
+		}
+		if did["created"] != 1 || did["running.set"] != 1 || did["set"] != 1 {
+			t.Errorf("the log of %s holds of the commands of the other machine %v", name, did)
+		}
+		for _, s := range m.stories() {
+			for of, id := range given {
+				if of != name && s.ID == id {
+					t.Errorf("%s holds the story %s that was given for %s", name, id, of)
+				}
+			}
+		}
+	}
+
+	m.factory, other.factory = factories[0], filepath.Join(other.home, "trial")
+	var this string
+	for _, h := range other.status().Joined.Hosts {
+		if h.This {
+			this = fmt.Sprintf("machine %d", h.ID)
+		}
+	}
+	if said := other.ok("lead", this); !strings.HasSuffix(said, "("+this+") is prime") {
+		t.Errorf("lead prints %q", said)
+	}
+	w.await("the other machine leads trial, and the first does not", func() bool { return other.status().prime() && !m.status().prime() })
+	led := 0
+	for _, e := range other.log() {
+		if e.Did == "host.led" && e.Kind == "person" && e.Evidence.SignedIn == "ann" {
+			led++
+		}
+	}
+	if led != 1 {
+		t.Errorf("the log says %d times that a person moved the lead", led)
+	}
+	if m.factory = factories[1]; !m.status().prime() {
+		t.Error("the first machine does not lead the factory whose lead was not moved")
+	}
 }

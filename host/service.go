@@ -27,6 +27,7 @@ type service struct {
 	watch   *programWatch
 	number  string
 	version string
+	carries Carries
 	places  places
 	opener  *Opener
 }
@@ -73,11 +74,12 @@ func newService(number, version string, by *Opener, tell func(string)) (*service
 	return s, err
 }
 
-func Work(ctx context.Context, number, version string, by *Opener, tell func(string)) (handed []*Factory, err error) {
+func Work(ctx context.Context, number, version string, by *Opener, carries Carries, tell func(string)) (handed []*Factory, err error) {
 	s, err := newService(number, version, by, tell)
 	if err != nil {
 		return nil, err
 	}
+	s.carries = carries
 	for ctx.Err() == nil {
 		if s.round(ctx) {
 			return slices.Collect(maps.Values(s.handed)), Replaced{s.watch.program}
@@ -308,7 +310,7 @@ func (s *service) carry(ctx context.Context, root string, w *work) error {
 			f.Close()
 		}
 	}()
-	f.Version, f.lent = s.number, s.lend(w)
+	f.Version, f.Carry, f.lent = s.number, s.carries, s.lend(w)
 	s.say(root, root+": the service works for this factory")
 	looking, done := context.WithCancel(ctx)
 	var beside sync.WaitGroup
