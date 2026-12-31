@@ -247,7 +247,7 @@ func livesLike(t *testing.T, events []ledger.Event, all *Book, want map[string]a
 			t.Errorf("%s by live rows filled at event %d and written %d events at a time is\n%.600s\nand by the whole ledger\n%.600s", what, filled, batch, x[from:], y[from:])
 		}
 	}
-	for _, what := range []string{"live", "unheard", "due", "views", "next", "holding", "intake", "waiting", "stuck", "current", "set", "line", "limits", "finished", "moved", "timetables", "troubles", "orchestrating", "asks", "exceptions", "pool", "schedules", "failures"} {
+	for _, what := range []string{"live", "unheard", "due", "views", "next", "holding", "intake", "waiting", "stuck", "current", "set", "line", "limits", "finished", "moved", "timetables", "troubles", "orchestrating", "asks", "exceptions", "pool", "roll", "schedules", "failures"} {
 		same(what, seen[what], want[what])
 	}
 	same("the strays that nobody ruled on", append([]Stray{}, unsaid(b.f.state)...), append([]Stray{}, unsaid(all.f.state)...))

@@ -90,7 +90,7 @@ func TestALongNoteIsGivenWholeInPartsThatTheAgentProgramTakes(t *testing.T) {
 		if n := len(utf16.Encode([]rune(said))); n > 10000 {
 			t.Errorf("%d characters are given at once", n)
 		}
-		if n := len(w.givens()); n != 0 && whole.Len() == 0 {
+		if n := len(w.givenHere()); n != 0 && whole.Len() == 0 {
 			t.Errorf("after the first part %d notes count as given", n)
 		}
 		blocks := strings.Split(said, "\n\n")
@@ -108,15 +108,22 @@ func TestALongNoteIsGivenWholeInPartsThatTheAgentProgramTakes(t *testing.T) {
 	if calls < 2 || whole.String() != text {
 		t.Errorf("in %d calls it is given %d bytes of %d", calls, whole.Len(), len(text))
 	}
-	if n := len(w.givens()); n != 1 {
+	if n := len(w.givenHere()); n != 1 {
 		t.Errorf("after the last part %d notes count as given", n)
 	}
 	must(t, w.noteGivens([]cloud.Host{{Machine: "nut", This: true}}))
 	it, err := w.item("sto_1")
 	must(t, err)
-	if it.Wishes[0].Given.IsZero() || len(w.givens()) != 0 {
-		t.Errorf("the ledger holds %v, and %d wait for it", it.Wishes[0].Given, len(w.givens()))
+	if it.Wishes[0].Given.IsZero() || len(w.givenHere()) != 0 {
+		t.Errorf("the ledger holds %v, and %d wait for it", it.Wishes[0].Given, len(w.givenHere()))
 	}
+}
+
+func (w *trial) givenHere() []givenNote {
+	w.t.Helper()
+	notes, err := w.givens()
+	must(w.t, err)
+	return notes
 }
 
 func TestANoteThatCannotBeHandedOnStopsNothingAndIsNotCalledGiven(t *testing.T) {
@@ -149,13 +156,13 @@ func TestANoteThatCannotBeHandedOnStopsNothingAndIsNotCalledGiven(t *testing.T) 
 	if code := cmd.ProcessState.ExitCode(); code != 1 {
 		t.Errorf("when nobody reads it, it ends with %d", code)
 	}
-	if n := len(w.givens()); n != 0 {
+	if n := len(w.givenHere()); n != 0 {
 		t.Errorf("%d notes count as given", n)
 	}
 	if said, code := hands(t, line, anAct); code != 0 || !strings.HasSuffix(said, "\n\n> Mind the margin") {
 		t.Errorf("the next act ends with %d and is given %q", code, said)
 	}
-	if n := len(w.givens()); n != 1 {
+	if n := len(w.givenHere()); n != 1 {
 		t.Errorf("after that %d notes count as given", n)
 	}
 }

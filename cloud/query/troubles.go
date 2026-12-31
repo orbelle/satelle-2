@@ -13,6 +13,7 @@ import (
 
 const (
 	TroubleRoom = "room"
+	TroublePool = "pool"
 
 	ofLack    = "lacks-"
 	ofAway    = "away-"
@@ -419,6 +420,8 @@ func saysOf(t engine.Trouble, hosts []cloud.Host) (wrong, mends string) {
 		return about + " is at its limit" + on + ".", ""
 	case TroubleRoom:
 		return "Items that are ready wait, for no machine has a free place.", ""
+	case TroublePool:
+		return "The machine that takes the place of another in the pool has not joined.", "It is mended once it has joined and passed its machine check."
 	case ofStep:
 		return "No machine can do the work that waits.", "It is mended once " + cause + " and a machine can do it."
 	case ofFull:

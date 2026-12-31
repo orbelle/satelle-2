@@ -22,6 +22,8 @@ import (
 const (
 	GivesNotes = "give-notes"
 	partOfNote = 3000
+
+	givensUnread = "that a note was given here is not told: "
 )
 
 type givenNote struct {
@@ -186,7 +188,7 @@ func (f *Factory) gave(h handout, item, session string, at time.Time) error {
 	return nil
 }
 
-func (f *Factory) givens() []givenNote {
+func (f *Factory) givens() ([]givenNote, error) {
 	return unnoted(f, "given", func(g givenNote) bool {
 		if g.Message == 0 {
 			return false
@@ -202,7 +204,10 @@ func (f *Factory) noteGivens(hosts []cloud.Host) error {
 			Notes []givenNote `json:"notes"`
 		}
 		if h.This {
-			said.Notes = f.givens()
+			var err error
+			if said.Notes, err = f.givens(); err != nil {
+				f.tell(givensUnread + err.Error())
+			}
 		} else if json.Unmarshal(h.Offer, &said) != nil {
 			continue
 		}

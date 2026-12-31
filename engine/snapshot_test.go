@@ -158,7 +158,7 @@ func seenIn(applied Applied, state State, due []Action, now time.Time) map[strin
 		"wishes": UnansweredWishes(state), "stuck": StuckTrials(applied, state, now),
 		"strays": append([]Stray{}, state.Strays()...), "current": applied.Current, "brought": applied.Brought, "set": applied.Sets[applied.Current], "running": applied.Running,
 		"pace": state.Pace, "line": state.Line, "limits": state.Limits, "probes": state.Probes, "finished": state.Finished, "moved": state.Moved, "timetables": state.Schedules, "troubles": append([]Trouble{}, state.Troubles...),
-		"orchestrating": append([]Begun{}, state.Orchestrating...), "orchestrated": state.Orchestrated, "removed": state.Removed, "questions": state.Questions, "asks": append([]Asked{}, state.Asks...), "exceptions": append([]Exception{}, state.Exceptions...), "pool": state.Pool}
+		"orchestrating": append([]Begun{}, state.Orchestrating...), "orchestrated": state.Orchestrated, "removed": state.Removed, "questions": state.Questions, "asks": append([]Asked{}, state.Asks...), "exceptions": append([]Exception{}, state.Exceptions...), "pool": state.Pool, "roll": state.Roll}
 	if set := applied.Sets[applied.Current]; set != nil {
 		for name := range set.Schedules {
 			if state.Schedules[name] == nil {
@@ -403,6 +403,10 @@ func TestABookThatGoesOnFromAKeptStateDecidesAndShowsWhatTheWholeLedgerDoes(t *t
 	w.must(w.book.HoldSchedule("tidy", "a rest", ann))
 	w.must(w.book.CallsPool(PoolCall{ID: "one", Act: PoolStart, Role: "builder", Host: "host 1", Reason: "work waits"}, satelle))
 	w.must(w.book.PoolAnswered("one", Passed, "it comes", satelle))
+	w.must(w.book.PoolJoined(PoolJoin{"builder-1", "host 7", "builder", "2.3.9"}, satelle))
+	w.must(w.book.PoolJoined(PoolJoin{"builder-2", "host 6", "builder", "2.3.9"}, satelle))
+	w.must(w.book.CallsPool(PoolCall{ID: "roll", Act: PoolReplace, Machine: "builder-2", Worker: "host 6", Host: "host 1", Reason: "its image is old"}, satelle))
+	w.must(w.book.PoolAnswered("roll", Passed, "it is gone\nbuilder-3", satelle))
 	w.must(w.book.CallsPool(PoolCall{ID: "two", Act: PoolStop, Machine: "builder-1", Worker: "host 7", Host: "host 1", Reason: "it had no work"}, satelle))
 	w.must(w.book.Note("remote.ending", "rem_1", map[string]any{"Reason": "idle"}, satelle))
 	w.must(w.book.Note("remote.ended", "rem_1", map[string]any{"Reason": "idle"}, satelle))

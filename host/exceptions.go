@@ -367,18 +367,15 @@ func (f *Factory) exceptionsLeft() ([]keptException, error) {
 	return left, nil
 }
 
-func (f *Factory) offeredExceptions() (list []keptException) {
+func (f *Factory) offeredExceptions() (list []keptException, err error) {
 	left, err := f.exceptionsLeft()
-	if err != nil {
-		f.tell("what ran under an exception here is not told: " + err.Error())
-	}
 	for _, k := range left {
 		if len(k.Ran) > atATime {
 			k.Ran, k.Ended = k.Ran[:atATime], nil
 		}
 		list = append(list, k)
 	}
-	return list
+	return list, err
 }
 
 func (f *Factory) ExceptionsGiven() ([]byte, error) {

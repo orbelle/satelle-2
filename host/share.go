@@ -36,7 +36,10 @@ const nobody = "no machine can do it: "
 
 const nothingNew = "it takes nothing new: max_stories is 0"
 
-const nothingMore = "it takes nothing new: it is being stopped"
+const (
+	nothingMore = "it takes nothing new: it is being stopped"
+	nothingLast = "it takes nothing new: it is being replaced"
+)
 
 type refusing int
 
@@ -768,6 +771,8 @@ type offer struct {
 	Stops bool      `json:"stops,omitempty"`
 	Kept  []Unheard `json:"kept,omitempty"`
 
+	Unsent string `json:"unsent,omitempty"`
+
 	Runs *cloud.Program `json:"runs,omitempty"`
 
 	Aside   *ofAside     `json:"aside,omitempty"`
@@ -984,10 +989,7 @@ func (f *Factory) rests(r engine.Running, h cloud.Host, a engine.Action) string 
 	if !f.takesNothing(r, h) || h.This && f.staysOnPrime(a) {
 		return ""
 	}
-	if f.isStopped(h) {
-		return nothingMore
-	}
-	return nothingNew
+	return cmp.Or(f.givesUp(h), nothingNew)
 }
 
 func (f *Factory) resting(r engine.Running, a engine.Action) (whys string) {

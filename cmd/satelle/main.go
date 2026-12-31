@@ -29,8 +29,8 @@ var usage = `satelle COMMAND
                                     where can_run gives roles, each workflow has to be in a role;
                                     a role can also list a gate, which has to be there;
                                     a workflow that a machine leaves to others has to be there and needs a time;
-                                    pool names the command that starts and stops machines, the secret it needs and
-                                    how long a machine may be idle
+                                    pool names the command that starts, stops and replaces machines, the secret it
+                                    needs and how long a machine may be idle
   apply                             apply the committed .satelle folder; where the factory names a workflow for that,
                                     only a step of a story in it does, and applies what the story landed
   apply --first REASON              for a person at a terminal: the first apply of such a factory

@@ -51,7 +51,7 @@ func (f *Factory) brings(ctx context.Context, p place, commit string) error {
 	if !p.hasCommits() {
 		return f.sendFiles(ctx, p, commit)
 	}
-	return f.minds(ctx, "the commits of "+p.id+" at the git remote of "+repositoryOf(p.name), stuck{item: p.id, name: p.name, repository: p.repository, try: func(ctx context.Context) error {
+	return f.minds(ctx, "the commits of "+p.id+" at the git remote of "+repositoryOf(p.name), stuck{item: p.id, name: p.name, repository: p.repository, sends: true, try: func(ctx context.Context) error {
 		return p.publish(ctx, commit)
 	}})
 }

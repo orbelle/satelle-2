@@ -222,6 +222,7 @@ type State struct {
 	Orchestrated  time.Time
 
 	Pool *OpenPoolCall
+	Roll Roll
 
 	strays   []Stray
 	landings map[string]*landings
