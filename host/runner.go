@@ -648,6 +648,9 @@ func (f *Factory) session(ctx context.Context, a engine.Action) (_ setting, _ Ag
 	if made.asks, err = f.asksOwner(ctx, s, a); err != nil {
 		return s, agent, made, err
 	}
+	if made.asks != "" {
+		s.env = append(s.env, runsFor+"="+strings.Join([]string{s.place.name, a.Workflow, a.Step}, "\n"))
+	}
 	if a.Kind == engine.KindAgent && adapters[agent.Program].atWork != nil {
 		if made.gives, err = f.givesNotes(agent.Program, made.id, s.item); err != nil {
 			return s, agent, made, err

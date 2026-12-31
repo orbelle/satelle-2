@@ -312,6 +312,17 @@ func claudeEmpties(home, dir string) error {
 	return removeEmpty(filepath.Join(project, "memory"), project)
 }
 
+func init() {
+	hooked["claude"] = &hooks{
+		file:   ".claude/settings.json",
+		dir:    "CLAUDE_PROJECT_DIR",
+		key:    "hooks",
+		brief:  hook{event: "SessionStart", handler: briefHook, calls: []string{"brief"}},
+		owns:   hook{event: beforeCommand, matcher: runsCommands, handler: claudeCalls("satelle " + ChangesCommand)},
+		change: claudeHooks,
+	}
+}
+
 var claude = adapter{
 	stores: stores{
 		variable: "CLAUDE_CONFIG_DIR",
@@ -332,13 +343,6 @@ var claude = adapter{
 		builtIn: "$defaults",
 		read:    claudeAllows,
 		write:   claudeAllow,
-	},
-	hooks: &hooks{
-		file:   ".claude/settings.json",
-		dir:    "CLAUDE_PROJECT_DIR",
-		brief:  hook{event: "SessionStart", handler: briefHook, calls: []string{"brief"}},
-		owns:   hook{event: beforeCommand, matcher: runsCommands, handler: claudeCalls("satelle " + ChangesCommand)},
-		change: claudeHooks,
 	},
 	atWork: &atWork{most: 10000, ends: claudeEnds, gives: claudeGives},
 	args: func(s session) []string {

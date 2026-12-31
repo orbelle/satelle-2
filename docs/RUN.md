@@ -868,7 +868,7 @@ the next serve; the newest 100 are kept.
 |---|---|
 | `there is no state.db` | No command has kept a state here yet, or the file was removed. |
 | `state.db cannot be opened or read: ...` | It is damaged, your user may not read it, or another program held it locked for too long. |
-| `state.db is of another form: it has "...", and this program has "..."` | Another version of satelle wrote it. Once after an update is usual. When it comes again and again, two copies of satelle take turns in this factory. |
+| `state.db is of another form: it has "...", and this program has "..."` | Another version of satelle wrote it. Once after an update is usual, see [Take a new release](#take-a-new-release). When it comes again and again, two copies of satelle take turns in this factory. |
 | `state.db does not fit the ledger: ...` | The ledger was replaced by that of another machine, or a question with `after` goes on from an entry older than the state. |
 
 `serve`, `service run`, `join`, `worker`, `brief` and `query --follow` read the
@@ -3241,6 +3241,66 @@ docker run --detach --stop-timeout 30 --env SATELLE_CAN_RUN=orchestrator,builder
 - An item with no repository is worked on here while the container is prime. Its files
   are at the git remote of the factory, so the next prime goes on with them.
 
+### Several factories in one container
+
+One container can work for two or more factories, and lead them. A variable with `FACTORY_1_` before its name goes to the
+first factory alone, one with `FACTORY_2_` to the second, and so on:
+
+```sh
+docker run --detach --stop-timeout 30 --env SATELLE_SERVER=https://satelle.example \
+  --env SATELLE_CAN_RUN=orchestrator,builder \
+  --env FACTORY_1_SATELLE_FACTORY_URL=https://git.example.com/team/one.git \
+  --env FACTORY_1_SATELLE_AGENT_SIGNIN_KEY --env FACTORY_1_SATELLE_GIT_TOKEN --env FACTORY_1_CODER_KEY \
+  --env FACTORY_2_SATELLE_FACTORY_URL=https://git.example.com/team/two.git \
+  --env FACTORY_2_SATELLE_AGENT_SIGNIN_KEY --env FACTORY_2_SATELLE_GIT_TOKEN --env FACTORY_2_CODER_KEY \
+  ghcr.io/orbelle/satelle-2-worker:COMMIT
+```
+
+- Any variable can have a number, also one of `agents.NAME.sign_in`. The order of the factories is that of their numbers.
+  The container is started in this way once one variable that begins with `SATELLE_` has a number.
+- **A variable without a number goes to every factory**, such as `SATELLE_SERVER` above. One with a number goes before it.
+  `SATELLE_FACTORY_URL`, `SATELLE_AGENT_SIGNIN_KEY` and `SATELLE_GIT_TOKEN` without a number end the start, because every
+  factory would get them. `SATELLE_HEALTH_PORT` has no number: the container answers once for all.
+- Each factory needs its own key, made with `--factory`. Where it has no `SATELLE_GIT_TOKEN`, git gets
+  [the token that the server gives](#without-a-git-token) for that factory.
+- Each has the folder `~/factories/N` as its home folder, with its sign-in, its clone in `work/factory`, its tools, its
+  temporary folder and its own copy of `satelle`. What is in it before the start stays, such as a `.gitconfig`.
+- Satelle sets `SATELLE_APART` for each of them itself. With it the sign-in of `gh` for a command is in that temporary folder,
+  so on the disk of the container while the command runs, and not in `/dev/shm`, which all of them share.
+- Each starts, works and leads as a container of its own would. One that cannot start is tried again every 30 seconds.
+  One that is `signed out`, that stands still or that has ended is started anew after 30 seconds. What runs for the others goes on.
+- `SATELLE_MAX_STORIES` and the other limits count for each factory. They share no places: each goes by the load of the
+  machine.
+- `docker exec CONTAINER satelle status` says for each factory, by its number and name, whether it is well, and if not, why.
+  The log says it whenever it changes, and names the factory before each line.
+- `satelle worker --in N COMMAND` does a command in the factory with that number, such as
+  `docker exec CONTAINER satelle worker --in 2 status`, or `story new FILE` with the full path of the file. The command
+  runs in the clone of that factory, and can read and write only what that factory can.
+- To add a factory or take one away, start the container anew with other variables.
+
+The container must [allow what keeps them apart](MACHINES.md#a-container-with-several-factories). Where it does not, it does not
+start, and says what is not allowed.
+
+**What is kept apart.** Nothing that runs for one factory, be it an agent, a step, a gate or the script of a secret, can
+read the key, the sign-in at the server or the git token of another. It can read and change no file in the folder of
+another, nor read the environment, the memory or the open files of its processes. So it cannot act on the other
+factory with `satelle` either.
+
+**What is not kept apart:**
+
+- A variable without a number, and each file outside `~/factories`: every factory can read them.
+- `/tmp`, `/var/tmp` and `/dev/shm`. Each factory has a temporary folder of its own, but a script that writes to one of these
+  by its name writes where the others read.
+- The names of files, and the command lines of processes.
+- Signals, and the mode of a file: a script of one factory can end a process of another, or shut it out of its files, and so disturb its work.
+- A socket in a folder of another factory, such as that of a helper that keeps passwords for git: what listens there
+  answers.
+- Docker, where the container can reach it: whoever can start containers can read everything.
+- The processors, the memory, the disk and the ports.
+
+Divide the factories over several containers, on several boxes, when somebody asks for a separation that goes further than
+this, or when a machine that leads is overloaded. Satelle does not choose which factories share a box: whoever sets up the boxes does.
+
 ### Whether a worker is well
 
 With `SATELLE_HEALTH_PORT` the worker answers `GET /healthz` on that port, on
@@ -3272,6 +3332,11 @@ secret, and nothing can be changed through the port.
   waited for: both are 200. So is a [machine check](#check-a-machine) that fails: the
   worker gets no work, but it checks itself again and needs no new start.
   `satelle status` and the page name what is missing.
+
+With [several factories](#several-factories-in-one-container) the answer has the phase of each, in the order of their numbers
+and without a name, such as `{"phases":["working","signing in"]}`. It is 503 only when each of them has a phase that is 503
+in the table. The worker then does not end: it starts each of them anew after 30 seconds. `satelle status` in the container
+calls a factory not well also while a step of its start fails and is tried again, which is 200 here.
 
 ### In a container service
 
@@ -3461,23 +3526,43 @@ reads at the start, such as `AGENTS.md`, that it runs `satelle brief` first, and
 
 ## Keep a session from what another repository owns
 
-`owns.toml` says which repository owns which command: see [owns.toml](SUBSTRATE.md#ownstoml). The agents of steps that
-run on `claude` are asked before each command with nothing installed. For the sessions of Claude Code that a person
-opens, run this once in the checkout of the factory:
+`owns.toml` says which repository owns which command: see [owns.toml](SUBSTRATE.md#ownstoml). For the sessions that a
+person opens, run the line of each program that is used, once, in the checkout of the factory:
 
 ```sh
 satelle claude install owns
+satelle grok install owns
+satelle agy install owns
+satelle pi install owns
 ```
 
-- It writes a hook for `PreToolUse` into `.claude/settings.json` of that checkout. Every other hook and setting stays, and
-  run again it changes nothing. Commit the file.
+| Program | The file that it writes |
+|---|---|
+| `claude` | `.claude/settings.json` |
+| `grok` | `.grok/hooks/satelle.json` |
+| `agy` | `.agents/hooks.json`, under the key `satelle-owns` |
+| `pi` | `.pi/extensions/satelle-owns.ts` |
+
+- Every other hook and setting in the file stays, and run again it changes nothing. Commit the file. The file for `pi` is
+  Satelle's alone: when it holds another text it is left as it is, and the command says so.
 - Whoever opens the factory needs `satelle` on the `PATH`.
+- `grok`, `agy` and `pi` read the file only once the person trusts the folder.
+- `grok` also reads the hook of `claude`. Where both are there, it asks once for each command.
 - An owned command does not run in such a session. The agent reads which command it was, which repositories own it, and that
   the change is raised there with `satelle request`. A command that the file lists as reading runs, and so does one that it
   does not name.
 - The answer comes from the applied files on this machine. It needs no server.
 - When Satelle cannot judge a command, such as when the applied file cannot be read, the command runs and the session shows
-  why. So a fault of Satelle does not keep a session from mending it.
+  why. `agy` writes it to its log instead. So a fault of Satelle does not keep a session from mending it.
+
+A session of any other program cannot ask: Satelle has no hook for it.
+
+The agent of a step:
+
+- On `claude` it is asked before each command with nothing installed.
+- `grok` and `agy` take no such hook at their start. There the agent is held by the rules that Satelle passes, which name
+  the commands it may run. It is asked only where the file above is in the checkout of its repository.
+- `pi` does no step.
 
 It stops a slip and is no lock:
 
@@ -4295,6 +4380,16 @@ satelle update
   checks it as the install script does. Then it puts it in the place of the
   program that runs it, and keeps the one before as `<name>.prev` beside it.
   When nothing is newer it says so. When a check fails, nothing is changed.
+- The [notes of a release](https://github.com/orbelle/satelle-2/releases) say when each
+  machine makes its state anew once after it. In each factory the first command that
+  uses the kept state then reads the whole ledger, and so does each command that
+  runs at the same moment. With a large ledger each of them can take minutes and more
+  than 1 GB of memory, so let the first one end before you give the next. Later
+  commands are as fast as before.
+  [When a command made the state again](#when-a-command-made-the-state-again)
+  says how the log shows it. The notes compare a release only with the one just before
+  it: when you skip releases, read the notes of those between too. They also say it
+  when it could not be found out.
 - You must be able to write the folder of the program, and its file system must take
   hard links, see [What a machine can do without](MACHINES.md#what-a-machine-can-do-without).
 - It touches no sign-in, factory or role, and does not ask the hub.
@@ -4376,7 +4471,8 @@ Each command takes the full commit. `RELEASE_BRANCH` names the released branch
 1. `scripts/release/build.sh COMMIT` builds the program for Linux and macOS
    with `install.sh` and `SHA256SUMS`, an image archive for each of
    satelle-server, satelle-hub and the worker, and `release.json`: the
-   commit, the version and each image's kind, archive, the sha256 of that archive
+   commit, the version, the form of the kept state as `satelle version --state` prints
+   it, and each image's kind, archive, the sha256 of that archive
    and the digest by which a registry knows the image. It needs go,
    git, jq, tar, xz and gpgv, and neither docker nor the rights of root. It reads
    Debian's base image from Docker Hub and packages from `deb.debian.org`, and keeps
@@ -4389,7 +4485,10 @@ Each command takes the full commit. `RELEASE_BRANCH` names the released branch
    worker's archive from the draft to `ghcr.io/orbelle/satelle-2-worker`, under the
    commit and the version and with the digest of `release.json`. When the image does
    not get there, `publish.sh` fails with the address of the run and the release
-   stays a draft. Run again, it finishes what is missing. It needs `gh` with the
+   stays a draft. Run again, it finishes what is missing. Last it compares the form of
+   the kept state with that in `release.json` of the latest release. Unless both are
+   the same, the notes say that each machine makes its state anew. When it cannot find
+   that out, they say so too, and the release is published all the same. It needs `gh` with the
    scope `repo`, `curl` and `jq`; the right to push is the workflow's own. When the
    image cannot be pulled without a sign-in it says where an admin makes the package
    public, and publishes the release all the same.
@@ -4503,6 +4602,7 @@ holds one test for each of these paths and no other:
 33. A check signs in to the server with a private key and nobody present, opens a story of its factory and reads the head of its ledger at the hub, and is refused once the server has started without its key.
 34. A person opens an exception while the server is away, their session runs what another repository owns, the person ends it, and once the server is back its request goes on with what ran and what was changed.
 35. An operator tests the services with one command, which signs in with a private key and opens the main pages in a browser, and reads how long each page took.
+36. An operator starts one container for two factories, it leads both and does a story of each, and one whose key is revoked leaves the other at work.
 
 Anything smaller is a unit test, beside the code.
 

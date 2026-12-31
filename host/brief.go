@@ -32,7 +32,7 @@ func BriefLacks(dir string) (notes []string) {
 		if _, err := machine.finds(program); err != nil && len(usersOf(program, agents)) == 0 {
 			continue
 		}
-		if path, lacks := adapters[program].hooks.lacksBrief(dir); lacks {
+		if path, lacks := hooked[program].lacksBrief(dir); lacks {
 			notes = append(notes, fmt.Sprintf("%s: no hook gives a session of %s the brief: satelle %s install brief, run in that checkout, adds it", path, program, program))
 		}
 	}

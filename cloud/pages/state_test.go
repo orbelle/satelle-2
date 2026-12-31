@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"os"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -26,6 +28,7 @@ import (
 	kept "github.com/orbelle/satelle/v2/cloud/store"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/internal/pgtest"
+	"github.com/orbelle/satelle/v2/internal/testutil"
 	flat "github.com/orbelle/satelle/v2/internal/whole"
 	"github.com/orbelle/satelle/v2/ledger"
 )
@@ -49,6 +52,10 @@ func (*whole) Fatal(args ...any) {
 var (
 	database cloudtest.Database
 	accounts atomic.Int64
+
+	ofAFactory = []string{"live_events", "live_items", "live_revisions", "live_schedules", "live_sets", "live", "states", "acts", "events"}
+	ofAState   = []string{"state_items", "state_rows", "state_lines", "state_sets", "state_acts", "state_troubles", "state_strays"}
+	vacuuming  sync.Mutex
 )
 
 func TestMain(m *testing.M) {
@@ -183,6 +190,9 @@ func (s *source) opens(t testing.TB) {
 		defer s.held.mu.Unlock()
 		conn.Close(context.Background())
 		s.held.server.Close()
+		if err := s.held.removes(); err != nil {
+			t.Error("removing what the test wrote:", err)
+		}
 	})
 	h := &s.held
 	h.conn, h.of, h.names, h.events = conn, map[string]int64{}, map[int64]string{}, map[string][]ledger.Event{}
@@ -190,6 +200,33 @@ func (s *source) opens(t testing.TB) {
 	if err := conn.QueryRow(context.Background(), "INSERT INTO cloud.accounts (namespace, subject, email, principal) VALUES ('pages', $1, $1, $1) RETURNING id", name).Scan(&h.account); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func (h *held) removes() error {
+	ctx, cancel := context.WithTimeout(context.Background(), testutil.Patience)
+	defer cancel()
+	conn, err := pgx.Connect(ctx, database.Server)
+	if err != nil {
+		return err
+	}
+	defer conn.Close(context.Background())
+	if err := pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
+		for _, table := range ofAFactory {
+			if _, err := tx.Exec(ctx, "DELETE FROM cloud."+table+" WHERE factory = ANY(ARRAY(SELECT id FROM cloud.factories WHERE account = $1))", h.account); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.Exec(ctx, "DELETE FROM cloud.factories WHERE account = $1", h.account); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, "DELETE FROM cloud.accounts WHERE id = $1", h.account)
+		return err
+	}); err != nil || !vacuuming.TryLock() {
+		return err
+	}
+	defer vacuuming.Unlock()
+	_, err = conn.Exec(ctx, "VACUUM (SKIP_LOCKED, TRUNCATE false) cloud."+strings.Join(slices.Concat(ofAFactory, ofAState, []string{"factories", "accounts"}), ", cloud."))
+	return err
 }
 
 func (s *source) serves(t testing.TB, address string) {
@@ -252,7 +289,7 @@ func (s *source) holds(factory string) (id int64, err error) {
 	}
 	there := h.events[factory]
 	if len(there) > len(events) || !slices.Equal(there, events[:len(there)]) {
-		for _, table := range []string{"live_events", "live_items", "live_revisions", "live_schedules", "live_sets", "live", "states", "acts", "events"} {
+		for _, table := range ofAFactory {
 			if _, err := h.conn.Exec(ctx, "DELETE FROM cloud."+table+" WHERE factory = $1", id); err != nil {
 				return 0, err
 			}
@@ -729,5 +766,103 @@ func takesNoMoreStatements(t *testing.T, live bool) {
 	w.source.staffed = true
 	if many := w.statements(home, "cy"); many != own || many != 11 {
 		t.Errorf("Your requests takes %d statements with few rows and %d with many, and took 11", own, many)
+	}
+}
+
+type ending struct {
+	testing.TB
+	last []func()
+}
+
+func (e *ending) Cleanup(do func()) { e.last = append(e.last, do) }
+func (e *ending) Fatal(args ...any) {
+	e.Log(args...)
+	runtime.Goexit()
+}
+
+func (e *ending) ends() {
+	last := e.last
+	e.last = nil
+	for _, do := range slices.Backward(last) {
+		do()
+	}
+}
+
+func rowsOfFactories(t *testing.T, conn *pgx.Conn, h *held) map[string]string {
+	t.Helper()
+	found, err := conn.Query(t.Context(), "SELECT table_name::text FROM information_schema.columns WHERE table_schema = 'cloud' AND column_name = 'factory' AND data_type = 'bigint'")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tables, err := pgx.CollectRows(found, pgx.RowTo[string])
+	if err != nil {
+		t.Fatal(err)
+	}
+	all := map[string]string{}
+	read := func(name, where string, of any) {
+		t.Helper()
+		var rows string
+		if err := conn.QueryRow(t.Context(), "SELECT coalesce(string_agg(to_jsonb(r)::text, E'\n' ORDER BY to_jsonb(r)::text), '') FROM cloud."+name+" r WHERE "+where, of).Scan(&rows); err != nil {
+			t.Fatal(err)
+		}
+		if rows != "" {
+			all[name] = rows
+		}
+	}
+	for _, table := range tables {
+		read(table, "factory = ANY($1)", slices.Collect(maps.Values(h.of)))
+	}
+	read("factories", "account = $1", h.account)
+	read("accounts", "id = $1", h.account)
+	return all
+}
+
+func TestATestThatEndsLeavesNoRowAndChangesNothingOfTheOneBeside(t *testing.T) {
+	t.Parallel()
+	beside := storiesOf(t, 3, 3)
+	shown := entriesOf(beside.page(listed))
+	conn := cloudtest.Connect(t, database.Server)
+	defer conn.Close(context.Background())
+	for _, how := range []string{"passed", "failed"} {
+		t.Run(how, func(t *testing.T) {
+			test := &ending{TB: t}
+			t.Cleanup(test.ends)
+			s := &source{factories: beside.source.factories, events: maps.Clone(beside.source.events),
+				acts: []cloud.Act{{ID: idOf(1), By: "ann", What: cloud.ActHold, About: "sto_2", Made: time.Now()}}}
+			s.opens(test)
+			w := &world{t: t, source: s}
+			w.serve(site)
+			w.page(listed)
+			if how == "failed" {
+				gone := make(chan struct{})
+				go func() {
+					defer close(gone)
+					ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+					defer cancel()
+					_, err := s.held.conn.Exec(ctx, "SELECT pg_sleep(600)")
+					test.Fatal(err)
+				}()
+				<-gone
+				if !s.held.conn.IsClosed() {
+					t.Fatal("the connection of the test that failed is open")
+				}
+			}
+			before, there := rowsOfFactories(t, conn, &beside.source.held), rowsOfFactories(t, conn, &s.held)
+			for _, table := range []string{"accounts", "factories", "events", "acts", "states", "state_items", "live", "live_items"} {
+				if there[table] == "" {
+					t.Errorf("before the test ends it has no row in %s", table)
+				}
+			}
+			test.ends()
+			for table, rows := range rowsOfFactories(t, conn, &s.held) {
+				t.Errorf("a test that %s leaves rows in %s:\n%.300s", how, table, rows)
+			}
+			if after := rowsOfFactories(t, conn, &beside.source.held); !maps.Equal(after, before) {
+				t.Errorf("when a test that %s ends, the rows of the one beside change:\n%.3000v\nbefore:\n%.3000v", how, after, before)
+			}
+		})
+	}
+	if now := entriesOf(beside.page(listed)); len(shown) == 0 || !slices.Equal(now, shown) {
+		t.Errorf("the page of the test beside shows %q and before %q", now, shown)
 	}
 }

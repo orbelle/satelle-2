@@ -3,6 +3,7 @@ package main
 import (
 	"archive/tar"
 	"bytes"
+	"cmp"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -27,7 +28,7 @@ const (
 
 type standInRelease struct {
 	Draft, Latest bool
-	Target        string
+	Target, Notes string
 	Assets        map[string]string
 }
 
@@ -143,6 +144,14 @@ func answer(value any, filter string) error {
 	return jq.Run()
 }
 
+func keep(dir, tag, name string, data []byte) error {
+	folder := filepath.Join(dir, "files", tag)
+	if err := os.MkdirAll(folder, 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(folder, name), data, 0o600)
+}
+
 func digest(data []byte) string { return fmt.Sprintf("sha256:%x", sha256.Sum256(data)) }
 
 func (w *world) gh(dir string, args []string) error {
@@ -151,6 +160,14 @@ func (w *world) gh(dir string, args []string) error {
 	tag := ""
 	if len(args) > 2 {
 		tag = args[2]
+	}
+	if what == "release download" && strings.HasPrefix(tag, "-") {
+		tag = ""
+		for name, r := range w.Releases {
+			if r.Latest && !r.Draft {
+				tag = name
+			}
+		}
 	}
 	held := w.Releases[tag]
 	if strings.HasPrefix(what, "release ") && what != "release create" && held == nil {
@@ -181,7 +198,7 @@ func (w *world) gh(dir string, args []string) error {
 		if held != nil {
 			return fmt.Errorf("the release exists")
 		}
-		w.Releases[tag] = &standInRelease{Draft: slices.Contains(args, "--draft"), Target: after(args, "--target"), Assets: map[string]string{}}
+		w.Releases[tag] = &standInRelease{Draft: slices.Contains(args, "--draft"), Target: after(args, "--target"), Notes: after(args, "--notes"), Assets: map[string]string{}}
 		return nil
 	case what == "release upload":
 		data, err := os.ReadFile(args[3])
@@ -190,20 +207,27 @@ func (w *world) gh(dir string, args []string) error {
 		}
 		name := filepath.Base(args[3])
 		held.Assets[name] = digest(data)
-		return os.WriteFile(filepath.Join(dir, "files", name), data, 0o600)
+		return keep(dir, tag, name, data)
 	case what == "release edit":
 		if slices.Contains(args, "--draft=false") {
 			held.Draft = false
 			w.Tags[tag] = held.Target
 		}
-		held.Latest = held.Latest || slices.Contains(args, "--latest")
+		if slices.Contains(args, "--notes") {
+			held.Notes = after(args, "--notes")
+		}
+		if slices.Contains(args, "--latest") {
+			for _, r := range w.Releases {
+				r.Latest = r == held
+			}
+		}
 		return nil
 	case what == "release download":
-		data, err := os.ReadFile(filepath.Join(dir, "files", after(args, "--pattern")))
+		data, err := os.ReadFile(filepath.Join(dir, "files", tag, after(args, "--pattern")))
 		if err != nil {
 			return fmt.Errorf("no assets match the file pattern")
 		}
-		return os.WriteFile(after(args, "--pattern"), data, 0o600)
+		return os.WriteFile(cmp.Or(after(args, "--output"), after(args, "--pattern")), data, 0o600)
 	case what == "workflow run" && tag == "worker.yml":
 		given := map[string]string{}
 		for i, arg := range args {
