@@ -123,6 +123,22 @@ On a machine with Landlock an agent, and all that it starts, cannot gain rights 
 as its owner, cannot mount, and cannot look into a process that it did not start itself, such as with a debugger. A script
 of a step or gate still can.
 
+### A container with several factories
+
+A container that is given [several factories](RUN.md#several-factories-in-one-container) keeps them apart with the same means,
+and starts only where all of this is allowed. Otherwise it ends, and names the call that was refused:
+
+- **Landlock**: Linux 5.19 or later with Landlock switched on, and a profile that lets a program call `landlock_create_ruleset`,
+  `landlock_add_rule` and `landlock_restrict_self`.
+- **The calls `prctl(PR_SET_NO_NEW_PRIVS)` and `prctl(PR_SET_DUMPABLE)`.**
+- **A home folder that the user can write**, in which the folder `factories` is made.
+
+It needs no root and no added rights. Do not start it as root or as a privileged container: that is not looked at, and such
+a container has other ways to its disk and its processes.
+
+From Linux 6.2 on, a factory also cannot empty a file of another. Before that it can do so by the path of the file, but it cannot
+read it. No script in such a container, also none of a step or gate, can mount, or gain rights through `sudo`.
+
 ### What the factory itself names
 
 What one factory needs beyond this stays in that factory, and is not listed here:

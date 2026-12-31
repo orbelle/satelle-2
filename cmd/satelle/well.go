@@ -21,8 +21,8 @@ import (
 
 const (
 	healthPort = "SATELLE_HEALTH_PORT"
-	stopping   = "stopping"
-	ended      = "ended"
+	stopping   = host.PhaseStopping
+	ended      = host.PhaseEnded
 )
 
 type workerEnded struct{ code int }
@@ -39,37 +39,66 @@ func (a *answers) ServeHTTP(w http.ResponseWriter, _ *http.Request) {
 	if end, is := a.end.Load().(string); is {
 		phase, well = end, end == stopping
 	}
+	answersWith(w, well, map[string]string{"phase": phase})
+}
+
+type severalAnswers struct {
+	ctx context.Context
+	of  *host.Several
+}
+
+func (a severalAnswers) ServeHTTP(w http.ResponseWriter, _ *http.Request) {
+	phases, well := a.of.Phases()
+	if a.ctx.Err() != nil {
+		phases, well = slices.Repeat([]string{stopping}, len(phases)), true
+	}
+	answersWith(w, well, map[string][]string{"phases": phases})
+}
+
+func answersWith(w http.ResponseWriter, well bool, said any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	if !well {
 		w.WriteHeader(http.StatusServiceUnavailable)
 	}
-	json.NewEncoder(w).Encode(map[string]string{"phase": phase})
+	json.NewEncoder(w).Encode(said)
 }
 
-func (c call) answersWhile(port string) error {
+func listens(port string) (net.Listener, error) {
 	if number, err := strconv.ParseUint(port, 10, 16); err != nil || number == 0 {
-		return fmt.Errorf("a worker cannot start: %s is %q, which is not a port", healthPort, port)
-	}
-	program, err := os.Executable()
-	if err != nil {
-		return err
+		return nil, fmt.Errorf("a worker cannot start: %s is %q, which is not a port", healthPort, port)
 	}
 	at, err := net.Listen("tcp", ":"+port)
 	if err != nil {
-		return fmt.Errorf("a worker cannot start: %w", err)
+		return nil, fmt.Errorf("a worker cannot start: %w", err)
+	}
+	return at, nil
+}
+
+func answersAt(at net.Listener, answers http.Handler) *http.Server {
+	mux := http.NewServeMux()
+	mux.Handle("GET "+cloud.HealthPath, answers)
+	server := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: time.Minute, IdleTimeout: 2 * time.Minute}
+	go server.Serve(at)
+	return server
+}
+
+func (c call) answersWhile(port string) error {
+	at, err := listens(port)
+	if err != nil {
+		return err
 	}
 	defer at.Close()
 	a := &answers{start: host.Start{Root: os.Getenv("SATELLE_FACTORY")}}
 	if err := a.start.Forget(); err != nil {
 		return err
 	}
-	mux := http.NewServeMux()
-	mux.Handle("GET "+cloud.HealthPath, a)
-	server := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: time.Minute, IdleTimeout: 2 * time.Minute}
-	defer server.Close()
-	go server.Serve(at)
+	defer answersAt(at, a).Close()
 
+	program, err := os.Executable()
+	if err != nil {
+		return err
+	}
 	child := exec.Command(program, "worker", "--start")
 	child.Env = slices.DeleteFunc(slices.Clone(c.environment), func(e string) bool { return strings.HasPrefix(e, healthPort+"=") })
 	child.Stdout, child.Stderr = os.Stdout, os.Stderr

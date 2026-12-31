@@ -415,6 +415,9 @@ satelle setting machine_type=server --machine nut "It only does stories"
 
 #### Several factories on one machine
 
+This is about the service of a person's machine. The factories of
+[one container](RUN.md#several-factories-in-one-container) are kept apart, and share no places.
+
 The service works for every factory that is given to it, and they share the places of the machine. All together never
 begin more than that number, and no factory gets more than its own `max_stories` and
 `machine_type` allow. All of them go by the same measurement.
@@ -2783,6 +2786,9 @@ holds a secret are closed to others, although all run as the same user:
 
 An agent that can reach something else that starts programs for it, such as docker, is not held by this. Neither are files:
 what the user has on the disk, as a sign-in at a provider, an agent can read as far as its own rules let it.
+
+Between the factories of [one container](RUN.md#several-factories-in-one-container) more is closed: no agent and no script of one
+reads the files or the processes of another.
 
 The commands an agent runs also find `SATELLE_SESSION`, the session they are in. Where the applied files have an
 [owns.toml](#ownstoml) and the agent may run commands, there is also `SATELLE_RUNS_FOR`, with the repository, the workflow and the

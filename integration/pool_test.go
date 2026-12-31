@@ -26,7 +26,7 @@ func TestAStoryGetsAMachineOfThePoolThatIsStoppedAfterIt(t *testing.T) {
 	})
 	person.login()
 	person.ok("join", "--as", "lead", "--no-service")
-	key := person.keyOf("containers", "--work")
+	key := person.keyOf("trial", "containers", "--work")
 	leads := w.container("leads", key, "SATELLE_CAN_RUN=orchestrator")
 	w.await("the container that can orchestrate is prime", func() bool { return leads.status().prime() })
 
