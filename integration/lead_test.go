@@ -51,7 +51,7 @@ func TestAFactoryInContainersGoesOnWhenTheOneThatLeadsIsLost(t *testing.T) {
 	w.serveThePages()
 	person := w.machine("laptop", w.newer)
 	person.makeFactory("trial", map[string]string{"satelle.toml": settings("trial", "items = 1\nwork_grace = \"0s\""),
-		"workflows/roles.toml":  "[can_run.roles]\norchestrator = []\nworker = [\"small\", \"papers\"]\n",
+		"workflows/roles.toml":  "[can_run.roles]\nlead = []\nworker = [\"small\", \"papers\"]\n",
 		"workflows/papers.toml": "name = \"papers\"\nstart = \"write\"\n[steps.write]\ncommand = \"write\"\ngates = [\"liked\"]\npass = \"read\"\n[steps.read]\ncommand = \"read\"\npass = \"last\"\n[steps.last]\nend = true\n",
 		"workflows/rules.toml":  strings.Replace(rules, "[[workflows.rule]]", "[[workflows.rule]]\nworkflow = \"papers\"\ncategory = \"paper\"\n[[workflows.rule]]", 1),
 		"scripts/write":         "#!/bin/sh\necho \"of $SATELLE_ITEM\" > paper\n",
@@ -59,11 +59,9 @@ func TestAFactoryInContainersGoesOnWhenTheOneThatLeadsIsLost(t *testing.T) {
 	person.login()
 	person.ok("join", "--as", "lead", "--no-service")
 	key := person.keyOf("containers", "--work")
-	const leads = "SATELLE_CAN_RUN=orchestrator,worker"
-
-	lost := w.container("lost", key, leads)
+	lost := w.container("lost", key, "SATELLE_CAN_RUN=lead,worker")
 	w.await("the container that leads is prime", func() bool { return lost.status().prime() })
-	other := w.container("other", key, leads)
+	other := w.container("other", key, "SATELLE_CAN_RUN=orchestrator,worker")
 	client := w.client()
 	raises := func(name string) string {
 		return client.raises(map[string]any{"key": name, "title": name, "text": "Do it\nmake " + name + " made | changed", "repository": "trial"})
@@ -121,7 +119,7 @@ func TestAFactoryInContainersGoesOnWhenTheOneThatLeadsIsLost(t *testing.T) {
 	if by("ann") {
 		t.Errorf("the page of %s names who made the key for what the machine did", raised)
 	}
-	if view := w.opened("machines", other.shownAs()); !strings.Contains(view, "Signed in by the factory trial (key for work)") || !strings.Contains(view, "it is the orchestrator now") {
+	if view := w.opened("machines", other.shownAs()); !strings.Contains(view, "Signed in by the factory trial (key for work)") || !strings.Contains(view, "it leads now") {
 		t.Errorf("the view of the container that leads:\n%s", view)
 	}
 	if now := other.entries(); len(now) < len(sent) || !slices.Equal(now[:len(sent)], sent) {

@@ -603,8 +603,15 @@ func (h Host) CanRun() []string {
 }
 
 func (h Host) LastResort() bool {
-	roles := h.CanRun()
-	return len(roles) != 0 && !slices.Contains(roles, staff.Orchestrator)
+	roles := staff.MachineRoles(h.CanRun())
+	return len(roles) != 0 && !slices.Contains(roles, staff.Lead)
+}
+
+func (h Host) Kind(roles []string) string {
+	if h.Prime || slices.Equal(roles, []string{staff.Lead}) {
+		return staff.Lead
+	}
+	return "worker"
 }
 
 func (h Host) Full() string { return h.can().Full }
@@ -773,12 +780,12 @@ func PrimeOf(hosts []Host) (Host, bool) {
 func PrimeRuns(hosts []Host) string {
 	prime, found := PrimeOf(hosts)
 	if !found {
-		return "no machine is the orchestrator now"
+		return "no machine leads now"
 	}
 	if p := prime.Runs(); p != nil {
-		return "the orchestrator runs " + p.String()
+		return "the lead runs " + p.String()
 	}
-	return "the orchestrator " + unsaid
+	return "the lead " + unsaid
 }
 
 type Compared struct {
@@ -804,7 +811,7 @@ func (h Host) Compared(hosts []Host) Compared {
 	of := prime.Runs()
 	c.Differs = of != nil && !p.Same(*of)
 	if p.Stays != "" && (of == nil || c.Differs) {
-		c.Stays = "it does not follow the orchestrator: " + p.Stays
+		c.Stays = "it does not follow the lead: " + p.Stays
 	}
 	return c
 }

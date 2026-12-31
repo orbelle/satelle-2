@@ -488,18 +488,19 @@ says it without the question, as a script has to:
   steps that test its criteria do not run on a machine of theirs, unless they have
   `manage`. When no other machine can, the story waits, and `satelle status` says so.
 - `satelle status` and the screen show whose each machine is and what it does. On the
-  pages Machines and Status each machine has under its name a tag `role:NAME` for each role that a
-  machine can run, with the name that the factory gives it, or `role:all` for a machine that
+  pages Machines and Status each machine has under its name the tag `role:lead` or `role:worker`, and
+  a tag for each workflow and each listed gate that it takes by its roles, or `workflow:all` for a machine that
   is given no roles. The machine that hands out the work now has the tag
-  `orchestrator:active` there. Any other that does `own`, `watch` or `nothing`
+  `lead:active` there. Any other that does `own`, `watch` or `nothing`
   has the tag `does:own`, `does:watch` or `does:nothing`: that is what it leaves of its roles.
 - The view of a machine that has joined names the account in Signed in by and has the word
   of `satelle join` at Does. For a machine that signed in with a key for work, Signed in by names the
-  factory and the key for work, and not who made the key. It says at Orchestrator whether the machine is the orchestrator
-  now, can become it or cannot, and whether it handed the role back. It says at Role whether
-  its roles come from `machines.toml` or from its start, where `machines.toml` goes first. A
+  factory and the key for work, and not who made the key. It says at Lead whether the machine leads
+  now, can lead or cannot, and whether it handed the role back. It says at Role whether it is lead or worker, at
+  Takes which workflows and listed gates it takes, and at Can run the names that the factory gives its roles, and whether
+  they come from `machines.toml` or from its start, where `machines.toml` goes first. A
   machine with a role that is not in `can_run.roles` gets no work, but for what only the
-  prime may do while it is prime, and Role names that role.
+  prime may do while it is prime, and Can run names that role.
 - An orchestrator session is not one of the four. It is an agent in the shell
   of a person, with the right `change`, and works from any machine that has joined. It
   may also [change how much runs](#change-how-much-runs).
@@ -550,7 +551,7 @@ says it without the question, as a script has to:
   it, prime or not, and tries again at least once a minute until the git remote
   has it. An item that has waited ten minutes for such a commit is listed by
   `satelle status` under Actions, with the machine that did the work.
-- An item without a repository whose files the orchestrator has lacked for ten
+- An item without a repository whose files the lead has lacked for ten
   minutes while work on it is due is listed for the orchestrator by
   `satelle status`, `satelle begin` and `satelle brief`, with the machine that did
   the last work on them and the revision. It goes on by itself once the files are
@@ -573,7 +574,7 @@ satelle login URL --key --key-from "read-secret nut"
   `login` alone, and not for `serve`.
 - A key made with `satelle key new NAME --work --factory FACTORY --to COMMAND`
   signs machines in for that factory, and they reach no other. Several may
-  use it at once. While one of them is prime, it leads the factory as its orchestrator.
+  use it at once. While one of them is prime, it leads the factory.
 - A machine that signed in with such a key leaves the list of machines
   by itself when the server has not seen it for 10 minutes, and is then no limit any more. It is
   back in the list, and gets work, as soon as it is seen, without a new join. What it
@@ -660,7 +661,7 @@ the two do not pass it to and fro:
 - `satelle lead` moves the role to it at once, also within the 5 minutes, and it stays there.
 - A machine that handed the role over, stopped its serve in order, or was named again after an outage of the server
   has not lost the lead by silence.
-- A machine started with roles but without `orchestrator` leads only as the
+- A machine started with roles but without `lead` leads only as the
   [last resort](#a-container-that-leads), and does not keep the lead from it.
 - When the prime runs `satelle hand-back`, and the only other machine that can lead lost the lead so, the role moves
   only after the 5 minutes.
@@ -713,8 +714,8 @@ confirm. You need the right `manage`.
   this factory. What it worked on starts again on another machine at once.
 - When it still runs, the server refuses it, and `satelle status` there says that it
   was removed.
-- The machine that is the orchestrator and answers cannot be removed. Stop its serve, or run
-  `satelle hand-back` there, and remove it once it is not the orchestrator any more.
+- The machine that is the lead and answers cannot be removed. Stop its serve, or run
+  `satelle hand-back` there, and remove it once it is not the lead any more.
 - Its sign-in and its other factories stay as they are. To end the sign-in too, run
   `satelle logout URL` there, or `satelle key revoke NAME` for the key that signed it in.
 - The stories and `satelle log` still name it, and the log says who removed it and when.
@@ -1225,7 +1226,7 @@ number is a limit.
 The list of Machines has a row for each machine, with its alias, version, status tags and places under its name.
 The status tags are these, in this order:
 
-- `orchestrator:active`: the machine hands out the work now. No other machine has this tag.
+- `lead:active`: the machine hands out the work now. No other machine has this tag.
 - `check:`, on every machine: how the last [machine check](#check-a-machine) ended, as the machine reports it.
   - `check:passed`: it passed, also while parts of it are checked again, and also when an agent fails there. The view of
     the machine names that agent and why.
@@ -1241,7 +1242,11 @@ The status tags are these, in this order:
   `machine:container`. A machine without tags has none here.
 - `does:own`, `does:watch` or `does:nothing`: the machine takes less than all work, see
   [what a machine does](#sign-a-machine-in). One that takes all work, or that hands it out now, has no such tag.
-- `role:NAME`, one for each role of the machine, or `role:all` where it is given none. How to give a machine its
+- `role:lead` or `role:worker`. A machine is lead while it leads, or when `lead` is its only role, and else a worker. The
+  names that the factory gives its roles are in the view of the machine, at Can run.
+- `workflow:NAME`, one for each workflow that the machine takes by its roles, `workflow:all` where it is given no roles,
+  or `workflow:none` where it takes no workflow.
+- `gate:NAME`, one for each gate that its roles list by itself. How to give a machine its
   roles is in [What to set, in this order](MACHINES.md#what-to-set-in-this-order).
 
 The colour of a tag stands for its key, and is the same on every machine and with every value. Only `check:failed` differs:
@@ -2806,7 +2811,7 @@ package is private: sign in to `ghcr.io` with a GitHub token that has
 | `SATELLE_SERVER` | The address of the server. |
 | `SATELLE_FACTORY_URL` | The git address of the factory. It holds no sign-in. |
 | `SATELLE_AGENT_SIGNIN_KEY` | The private half of a key of `satelle key new NAME --work --factory FACTORY --to COMMAND`, which signs machines in only to work for that factory. All machines of a pool start with the same one, also those that can [lead](#a-container-that-leads). Without it the worker does not start. |
-| `SATELLE_CAN_RUN` | Optional: the roles that the machine [can run](#what-a-worker-can-run), with commas between them, such as `tester,builder`. It then gets only the work of the workflows and gates that these roles list. With `orchestrator` among them it can [lead](#a-container-that-leads). Without it, or with an empty text, it can run every workflow, and hands the role of prime back, so that it leads only as the [last resort](#a-container-that-leads). A text that names no role, such as `,`, ends the start. What `machines.toml` says for the machine goes before it. Releases up to 2.3.272 do not know it. |
+| `SATELLE_CAN_RUN` | Optional: the roles that the machine [can run](#what-a-worker-can-run), with commas between them, such as `tester,builder`. It then gets only the work of the workflows and gates that these roles list. With `lead` among them it can [lead](#a-container-that-leads). `orchestrator` is still read for `lead`, and the worker then says at its start that the role is now called lead: write `lead` once every machine and the server run a release that knows it. Without it, or with an empty text, it can run every workflow, and hands the role of prime back, so that it leads only as the [last resort](#a-container-that-leads). A text that names no role, such as `,`, ends the start. What `machines.toml` says for the machine goes before it. Releases up to 2.3.272 do not know it. |
 | `SATELLE_GIT_TOKEN` | Optional: the token for git over https. It is [not needed](#without-a-git-token) for a factory that is connected to GitHub. Satelle gives it to git, in its own calls and in the commands of steps and gates, also when the factory names secrets. The machine needs no credential helper for it. Where it has one, the token goes before it. The worker signs `gh` in with it in the commands of steps and gates too. It goes only to the host of `SATELLE_FACTORY_URL`, and never over plain http. A secret of the step or gate that signs `gh` in goes before it. One that is given is used until it ends, and the server is not asked for another: then start the container again with a new one. It must be able to push to each repository: with one that may only read the [machine check](#check-a-machine) fails and the worker gets no work. |
 | `SATELLE_MACHINE_TYPE` | Optional: `dedicated` when the machine only processes stories, so that it [may be loaded to the full](SUBSTRATE.md#how-many-items-a-machine-takes), or `balanced`. `off` and an empty text mean `balanced`, which it is without the variable too. Anything else ends the start. A running setting and `machines.toml` go before it. |
 | `SATELLE_MACHINE_TAGS` | Optional: one or more tags of the machine with commas between them, such as `machine:container,size:small`. Each is one word without white space or a comma, and may hold a colon. Without it, or with an empty text, the machine says none. Anything else ends the start. The running setting [`machine_tags`](#change-how-much-runs) goes before it. Satelle attaches no meaning to a tag. Releases up to 2.3.397 do not know it. |
@@ -2818,7 +2823,7 @@ package is private: sign in to `ghcr.io` with a GitHub token that has
   [A pool of machines](SUBSTRATE.md#a-pool-of-machines). Without one, whoever runs the
   factory starts it, by hand or with a script. Either way it is given a key for work.
 - It signs in, clones the factory, joins and hands the role of prime back, unless
-  its [roles](#what-a-worker-can-run) name `orchestrator`, so that it can
+  its [roles](#what-a-worker-can-run) name `lead`, so that it can
   [lead](#a-container-that-leads). Until that works it tries again
   every 30 seconds.
 - Then it clones each repository that has `repositories.NAME.url`, installs the
@@ -2851,7 +2856,7 @@ docker run --detach --stop-timeout 30 --env SATELLE_CAN_RUN=tester \
 - When none of its roles has a step or gate that calls an agent, it needs no agent program
   and none of the variables of `agents.NAME.sign_in`: its [machine check](#check-a-machine)
   asks for no agent.
-- Without `orchestrator` among its roles it hands the role of prime back, and leads only
+- Without `lead` among its roles it hands the role of prime back, and leads only
   as the [last resort](#a-container-that-leads). With it, it can be prime when whoever made
   its key has the right `manage`.
 - When it names a role that is not in the table `can_run.roles` it gets no work, but for
@@ -2859,7 +2864,7 @@ docker run --detach --stop-timeout 30 --env SATELLE_CAN_RUN=tester \
   The start does not end, because the roles are known only after the join.
 - Releases up to 2.3.272 do not know the variable. The first one that does is the
   first whose `satelle status` calls the machine that hands out the work
-  orchestrator.
+  orchestrator, as releases did before the role was called lead.
 - A factory or a script with an earlier form leaves it as in
   [From one role for a step to lists of workflows](SUBSTRATE.md#from-one-role-for-a-step-to-lists-of-workflows) or
   [From labels to can_run](SUBSTRATE.md#from-labels-to-can_run).
@@ -2883,20 +2888,22 @@ token as a secret. A token from the server does not sign `gh` in: a script that 
 
 A container can be the prime of its factory, so that a factory runs where there
 are only containers. The machines of such a pool all start alike, with the same key for
-work and with `orchestrator` among their roles:
+work and with `lead` among their roles:
 
 ```sh
-docker run --detach --stop-timeout 30 --env SATELLE_CAN_RUN=orchestrator,builder \
+docker run --detach --stop-timeout 30 --env SATELLE_CAN_RUN=lead,builder \
   --env SATELLE_SERVER=https://satelle.example \
   --env SATELLE_FACTORY_URL=https://git.example.com/team/factory.git \
   --env SATELLE_AGENT_SIGNIN_KEY --env SATELLE_GIT_TOKEN ghcr.io/orbelle/satelle-2-worker:COMMIT
 ```
 
-- `orchestrator` lets it lead, and `builder` stands for the other roles that it shall
+- `lead` lets it lead, and `builder` stands for the other roles that it shall
   take. The [roles of the factory](SUBSTRATE.md#which-machine-a-step-goes-to) must have
   each of them, or the container gets only what the prime alone may do.
-  `SATELLE_CAN_RUN=orchestrator` alone gives a container that hands work out and takes
-  only the work of the workflows that `orchestrator` lists, and what only the prime may do.
+  `SATELLE_CAN_RUN=lead` alone gives a container that hands work out and takes
+  only the work of the workflows that `lead` lists, and what only the prime may do.
+- A release that does not know `lead` takes it for a role that the factory chose, so a container with it alone hands the
+  lead back. Write it only once every machine and the server run a release that knows it, and `orchestrator` until then.
 - Before the first one, apply the factory on the machine of a person, join it there
   with `satelle join --as lead`, and let it serve until `satelle status` says
   `0 events still to be sent`. Then end it there, or that machine stays prime. Or leave it
@@ -2905,7 +2912,7 @@ docker run --detach --stop-timeout 30 --env SATELLE_CAN_RUN=orchestrator,builder
 - The key is the one of `satelle key new NAME --work --factory FACTORY --to COMMAND`. It
   gives no right to lead by itself. A machine leads with it only while it is prime, and only while
   whoever made the key has the right `manage`.
-- The server names one machine prime. It leads as the orchestrator while it holds its lease of
+- The server names one machine prime. It leads while it holds its lease of
   20 seconds, which it renews all the time. The others stand by, and one of them takes
   over when it is lost.
 - A machine that a person signed in without `--device`, or with a key made without `--work`, comes
@@ -2918,15 +2925,15 @@ docker run --detach --stop-timeout 30 --env SATELLE_CAN_RUN=orchestrator,builder
 - What is left to a person it cannot do, prime or not: answer an action that is marked only you, give
   a yes or no that a person has to give, or run `satelle apply` with `--first` or `--repair`. Nor
   can it make or list keys.
-- A machine that was started with roles in `SATELLE_CAN_RUN`, and without `orchestrator` among
+- A machine that was started with roles in `SATELLE_CAN_RUN`, and without `lead` among
   them, leads only as the last resort, while no other machine that can lead serves, so that the
   factory does not stand still. Every other machine that can lead comes before it, also one that
   handed the role back, and whatever the sign-in of each is. It hands over once such a machine
   serves. `satelle lead` does not move the role to it, and names its roles as the reason. What the
   machine said at its start counts here, also where `machines.toml` gives it other roles.
-- Such a machine hands the role back, unless `machines.toml` gives it `orchestrator`. So do one that
-  has roles without `orchestrator` from `machines.toml`, and one that `satelle worker --start`
-  started without roles. Between machines that said no roles at their start, or `orchestrator`
+- Such a machine hands the role back, unless `machines.toml` gives it `lead`. So do one that
+  has roles without `lead` from `machines.toml`, and one that `satelle worker --start`
+  started without roles. Between machines that said no roles at their start, or `lead`
   among them, one that handed the role back leads only while none serves that can lead and did not
   hand it back, or while each of those has just
   [lost the lead by silence](#a-machine-that-lost-the-lead-by-silence).
@@ -4014,7 +4021,7 @@ satelle update
   The same goes for the table `parallel`.
 - `satelle status` and the page Status show what each machine runs, mark the
   one that differs from the prime, and say why it does not follow. `satelle status`
-  calls the prime orchestrator. Each release
+  says `leads now` of the prime. Each release
   of the prime is tried once: `satelle update` on the machine, a new start of
   its `serve`, or the next release of the prime goes on from there.
 - A new program that does not run is not taken: `serve` says so and stays as it

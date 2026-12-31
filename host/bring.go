@@ -791,7 +791,7 @@ func (f *Factory) withoutFiles(ctx context.Context, hosts []cloud.Host, others b
 			return nil, err
 		}
 		lines = append(lines, Line{Item: id, Step: it.Step, Since: &it.Since,
-			What: fmt.Sprintf("waits for its files at revision %.12s, which the orchestrator does not hold: %s did the last work on them", it.Revision.ID, cloud.Short(f.recalled(saved[id]), hosts))})
+			What: fmt.Sprintf("waits for its files at revision %.12s, which the lead does not hold: %s did the last work on them", it.Revision.ID, cloud.Short(f.recalled(saved[id]), hosts))})
 	}
 	return lines, nil
 }

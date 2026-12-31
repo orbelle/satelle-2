@@ -183,11 +183,13 @@ details .write { margin-top: var(--space-3); }
 .picked .chip:hover { border-color: var(--muted); color: var(--ink); filter: none; }
 .dash .kv-category { --kv: var(--kv-category); }
 .dash .kv-assignee { --kv: var(--kv-assignee); }
-.dash .kv-orchestrator { --kv: var(--kv-orchestrator); }
+.dash .kv-lead { --kv: var(--kv-lead); }
 .dash .kv-check { --kv: var(--kv-check); }
 .dash .kv-max { --kv: var(--kv-max); }
 .dash .kv-type { --kv: var(--kv-type); }
 .dash .kv-role { --kv: var(--kv-role); }
+.dash .kv-workflow { --kv: var(--kv-workflow); }
+.dash .kv-gate { --kv: var(--kv-gate); }
 .dash .kv-does { --kv: var(--kv-does); }
 .dash .hue-170 { --kv: hsl(170 45% 45%); }
 .dash .hue-180 { --kv: hsl(180 45% 45%); }

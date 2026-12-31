@@ -20,6 +20,7 @@ import (
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/staff"
 )
 
 const oneStep = "name = \"small\"\nstart = \"first\"\n[steps.first]\ncommand = \"small\"\npass = \"last\"\n[steps.last]\nend = true\n"
@@ -130,10 +131,10 @@ func TestAStartedMachineHandsTheRoleOfPrimeBack(t *testing.T) {
 		start Start
 		hands bool
 	}{
-		{"one of a person that can orchestrate", s.member(w.clone(), false), Start{CanRun: []string{"worker", engine.Orchestrator}}, false},
+		{"one of a person that can orchestrate", s.member(w.clone(), false), Start{CanRun: []string{"worker", staff.Lead}}, false},
 		{"one that cannot orchestrate", s.member(w.clone(), false), Start{CanRun: []string{"worker"}}, true},
 		{"one with the key of a person that can orchestrate", keyed, Start{CanRun: []string{engine.Orchestrator}}, false},
-		{"one with a key for work that can orchestrate", leads, Start{CanRun: []string{engine.Orchestrator}}, false},
+		{"one with a key for work that can orchestrate", leads, Start{CanRun: []string{staff.Lead}}, false},
 		{"one with a key for work that cannot orchestrate", works, Start{CanRun: []string{"worker"}}, true},
 		{"one with a key for work and no roles", bare, Start{}, true},
 	} {

@@ -230,11 +230,11 @@ func TestTheLineUnderTheTitleSaysForEachKindWhatBelongsToIt(t *testing.T) {
 		home + "inbox": {"s-sto_90": "sto_90 | One gate less | unheard operator raised AGE ago | AGE"},
 		wanted:         {"s-sto_90": "sto_90 | One gate less | heard operator raised AGE ago | AGE"},
 		plants: {
-			"machine-4": "Machine | home | m4 2.3.32 orchestrator :active check :unchecked type :balanced max :dynamic role :all ░░░░░░░░░░░░ 0 / 12 | AGE",
-			"machine-5": "Machine | nut | m5 2.3.32 check :unchecked type :balanced max :dynamic role :all | AGE",
+			"machine-4": "Machine | home | m4 2.3.32 lead :active check :unchecked type :balanced max :dynamic role :lead workflow :all ░░░░░░░░░░░░ 0 / 12 | AGE",
+			"machine-5": "Machine | nut | m5 2.3.32 check :unchecked type :balanced max :dynamic role :worker workflow :all | AGE",
 		},
 		standing: {
-			"machine-5":    "Machine | nut | not serving m5 2.3.32 check :unchecked type :balanced max :dynamic role :all | AGE",
+			"machine-5":    "Machine | nut | not serving m5 2.3.32 check :unchecked type :balanced max :dynamic role :worker workflow :all | AGE",
 			"agent-scribe": "Agent | scribe | at its limit until DATE m4 quill goose | AGE",
 		},
 		home + "agents": {"agent-scribe": "Agent | scribe | at its limit until DATE m4 quill goose | AGE", "agent-spare": "Agent | spare | works m4 quill goose | AGE"},

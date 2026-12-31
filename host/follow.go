@@ -168,11 +168,11 @@ func (f *Factory) comesTo(ctx context.Context, path string, to *cloud.Program, t
 		return nil
 	}
 	if to == nil {
-		return errors.New("the orchestrator does not say which satelle it runs")
+		return errors.New("the lead does not say which satelle it runs")
 	}
 	line := to.String()
 	if to.Build == "" {
-		return fmt.Errorf("the orchestrator runs %s, and says no more than that number", line)
+		return fmt.Errorf("the lead runs %s, and says no more than that number", line)
 	}
 	f.program.mu.Lock()
 	fault, tried := f.program.tried[line]
@@ -196,7 +196,7 @@ func (f *Factory) comesTo(ctx context.Context, path string, to *cloud.Program, t
 func (f *Factory) install(ctx context.Context, path string, to cloud.Program, tell func(string)) error {
 	line := to.String()
 	if parts := order(to.Version); to.Build != release || parts == nil || parts[3] == 0 {
-		return fmt.Errorf("the orchestrator runs %s, which is no release", line)
+		return fmt.Errorf("the lead runs %s, which is no release", line)
 	}
 	if err := hasRelease(); err != nil {
 		return err
@@ -227,7 +227,7 @@ func (f *Factory) install(ctx context.Context, path string, to cloud.Program, te
 		return fmt.Errorf("%s is %s, which has no number to compare with %s", path, said, line)
 	}
 	if !newerThan(to.Version, at.Version) {
-		return fmt.Errorf("%s is %s, and the orchestrator runs %s, which is not newer", path, said, line)
+		return fmt.Errorf("%s is %s, and the lead runs %s, which is not newer", path, said, line)
 	}
 	ctx, cancel := context.WithTimeout(ctx, fetching)
 	defer cancel()

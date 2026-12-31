@@ -96,7 +96,7 @@ var templates = assets.Page("page", `{{define "turn"}}{{if .Open}}<a href="?#{{.
 <button type="submit">Go on</button></form>
 {{else if eq .Page "confirm"}}{{with .Key}}<h1>Make the key {{.Name}}?</h1>
 <p>The machine <strong>{{$.Machine}}</strong> asks for a key that signs machines in {{if .Work}}for the factory {{.Factory}}{{else}}as {{$.Session.Principal}}{{end}}, with nobody present. Approve it only if you started this yourself, and the machine shows the same fingerprint.</p>
-{{if .Work}}<p>Several machines may use it at once. They may join the factory {{.Factory}}, take its work, record what they did and leave. While one of them is prime, it leads the factory as its orchestrator. The key reaches no other factory, does no act of a person, and makes or lists no key.</p>
+{{if .Work}}<p>Several machines may use it at once. They may join the factory {{.Factory}}, take its work, record what they did and leave. While one of them is prime, it leads the factory. The key reaches no other factory, does no act of a person, and makes or lists no key.</p>
 {{end}}<dl class="fields"><dt>Name</dt><dd>{{.Name}}</dd><dt>Fingerprint</dt><dd><code>{{.Fingerprint}}</code></dd><dt>Machine</dt><dd>{{$.Machine}}</dd><dt>Good for</dt><dd>{{with .Factory}}the factory {{.}} only{{else}}every factory of {{$.Session.Principal}}{{end}}{{if .Work}}, for work only{{end}}</dd></dl>
 {{else}}<h1>Sign {{.Machine}} in?</h1>
 <p>The machine <strong>{{.Machine}}</strong> asks to act for {{.Session.Principal}}{{if .AsDevice}}, as a device that is only there to work{{end}}. Approve it only if you started this yourself.</p>

@@ -465,7 +465,7 @@ func (k *kept) history(e ledger.Event) (did, reason string) {
 	case engine.OpResumed:
 		var due engine.Action
 		if json.Unmarshal([]byte(e.Evidence), &due) == nil && due.From != nil {
-			return "resumed", "no machine was the orchestrator, and that time counts against no limit"
+			return "resumed", "no machine led, and that time counts against no limit"
 		}
 	case engine.OpCreated:
 		if takes := engine.TakenBy(e); takes != nil {

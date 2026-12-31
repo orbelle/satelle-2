@@ -9,11 +9,29 @@ const (
 	Watch = "watch"
 
 	Nothing = "nothing"
+
+	LeadNow = "orchestrator is now called lead: write lead once every machine and the server run a release that knows it"
 )
 
 var duties = []string{Lead, Work, Own, Watch}
 
 var needs = map[string]string{Lead: Manage, Work: Change, Own: Contribute, Watch: See}
+
+func MachineRole(name string) string {
+	if name == Orchestrator {
+		return Lead
+	}
+	return name
+}
+
+func MachineRoles(names []string) (roles []string) {
+	for _, name := range names {
+		if role := MachineRole(name); !slices.Contains(roles, role) {
+			roles = append(roles, role)
+		}
+	}
+	return roles
+}
 
 func Duties() []string { return slices.Clone(duties) }
 

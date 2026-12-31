@@ -218,8 +218,8 @@ func TestAMachineThatCannotTakeTheRoleIsNotNamed(t *testing.T) {
 		"one that does not serve":                               {silent.Host, "does not serve now"},
 		"one that only works":                                   {works.Host, "cannot lead: it does work"},
 		"one that handed the role back":                         {handed.Host, "satelle join --as lead"},
-		"one started without orchestrator":                      {tester.Host, "it was started with the roles tester, and orchestrator is not among them"},
-		"one started without orchestrator that handed back too": {testerHanded.Host, "it was started with the roles tester, and orchestrator is not among them"},
+		"one started without orchestrator":                      {tester.Host, "it was started with the roles tester, and lead is not among them"},
+		"one started without orchestrator that handed back too": {testerHanded.Host, "it was started with the roles tester, and lead is not among them"},
 	} {
 		var f cloud.Fault
 		if err := d.leads(t, d.prime, d.term, c.host); !errors.As(err, &f) || f.Status != http.StatusConflict || !strings.Contains(f.Text, c.want) {

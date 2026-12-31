@@ -165,7 +165,7 @@ func TestStatusNamesTheRoleThatNoMachineThereCanRun(t *testing.T) {
 	}
 	nobodyCan["sto_plain"] = []string{"no place"}
 	among(true, "worker")
-	if s := says("one that stands by", nobodyCan); !slices.Equal(s.Joined.CanRun[1].Roles, []string{"worker"}) || !slices.Equal(s.Joined.CanRun[2].Roles, []string{engine.Orchestrator}) {
+	if s := says("one that stands by", nobodyCan); !slices.Equal(s.Joined.CanRun[1].Roles, []string{"worker"}) || !slices.Equal(s.Joined.CanRun[2].Roles, []string{"lead"}) {
 		t.Errorf("the machines can run %+v", s.Joined.CanRun)
 	}
 	w.sets("box", "max_stories=0")
@@ -187,8 +187,47 @@ func TestStatusNamesTheRoleThatNoMachineThereCanRun(t *testing.T) {
 	among(true)
 	says("with a machine that can run every role", map[string][]string{"sto_one": {"no place"}, "sto_two": {"no place"}, "sto_plain": {"no place"}})
 	among(false, "worker")
-	const unled = "is due, and no machine is the orchestrator now"
+	const unled = "is due, and no machine leads now"
 	says("with no machine in the lead", map[string][]string{"sto_one": {unled}, "sto_two": {unled}, "sto_plain": {unled}})
+}
+
+func TestStatusNamesEachMachineThatStillSaidOrchestratorAtItsStart(t *testing.T) {
+	t.Parallel()
+	w := newSmall(t)
+	w.put(map[string]string{"workflows/rules.toml": roleList + onlyRule, machinesFile: "max_stories = 9\n[machines.filed]\ncan_run = [\"worker\"]\n"})
+	words := map[string]bool{"orchestrator": true, "lead": false}
+	for word, want := range words {
+		w.begun.CanRun = []string{word}
+		s, err := w.Status(t.Context())
+		must(t, err)
+		if s.CanRun == nil || s.CanRun.Renamed != want {
+			t.Errorf("of a machine alone that said %s status has %+v", word, s.CanRun)
+		}
+	}
+	for word, want := range words {
+		w.begun.CanRun = []string{word}
+		hosts := []cloud.Host{{ID: 1, Machine: "nut", This: true}}
+		for i, name := range []string{"box", "filed", "worker"} {
+			said := []string{word}
+			if name == "worker" {
+				said = []string{name}
+			}
+			text, err := json.Marshal(offer{Items: 1, CanRun: said})
+			must(t, err)
+			hosts = append(hosts, cloud.Host{ID: int64(i + 2), Machine: name, Serves: true, Offer: text})
+		}
+		must(t, w.setJoined(func(*joined) *joined { return &joined{Server: "http://127.0.0.1:1", Name: "trial", Hosts: hosts} }))
+		s, err := w.Status(t.Context())
+		must(t, err)
+		for id, want := range map[int64]bool{1: want, 2: want, 3: want, 4: false} {
+			if got := s.Joined.CanRun[id].Renamed; got != want {
+				t.Errorf("where the start says %s, status names %s as one that said orchestrator: %v", word, hosts[id-1].Machine, got)
+			}
+		}
+		if roles := s.Joined.CanRun[3].Roles; !slices.Equal(roles, []string{"worker"}) {
+			t.Errorf("the machine with roles in the file can run %q", roles)
+		}
+	}
 }
 
 func TestStatusNamesTheRolesThatHaveTheWorkflowOfWaitingWork(t *testing.T) {
@@ -863,7 +902,7 @@ func TestAnItemWhoseFilesTheOrchestratorLacksIsListedForItWithTheMachineThatHasT
 			if machine == "host 2" {
 				machine = f.second
 			}
-			why := "waits for its files at revision " + revisions[c.id] + ", which the orchestrator does not hold: " + machine + " did the last work on them"
+			why := "waits for its files at revision " + revisions[c.id] + ", which the lead does not hold: " + machine + " did the last work on them"
 			l := lines["orchestrator"][0]
 			if l.What != why || !l.Since.Equal(it.Since) {
 				t.Errorf("%s, %s waits since %s: %s", f.name, c.id, l.Since, l.What)

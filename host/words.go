@@ -177,7 +177,7 @@ func (f *Factory) primeOffers(n *wordNeed, own offer) (why string) {
 		hosts := f.role.known()
 		prime, found := cloud.PrimeOf(hosts)
 		if !found {
-			return "no machine is the orchestrator now"
+			return "no machine leads now"
 		}
 		name = cloud.Short(prime.Worker(), hosts)
 		if !prime.This {

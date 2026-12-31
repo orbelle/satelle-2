@@ -498,7 +498,7 @@ func TestAnOpenedRowNamesWhatRunsAndWhyItWaitsInFull(t *testing.T) {
 	check("with no machine known", "sto_due", waits, "gate worthy has no result that stands for this revision")
 	nut := cloud.Host{ID: 4, Machine: "nut", Serves: true, Seen: beaten}
 	w.source.hosts = []cloud.Host{nut}
-	check("with no prime", "sto_due", waits, "is due, and no machine is the orchestrator now")
+	check("with no prime", "sto_due", waits, "is due, and no machine leads now")
 	nut.Prime, nut.Offer = true, json.RawMessage(`{"items":2,"waits":{"sto_due":"no machine has a scale. One is on its way."}}`)
 	w.source.hosts = []cloud.Host{nut}
 	check("with what the prime says", "sto_due", waits, "no machine has a scale. One is on its way.")

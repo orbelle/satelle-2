@@ -493,7 +493,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		case lacks != nil && !f.role.many():
 			room = lacks.Error()
 		case !prime:
-			room = "is due, and no machine is the orchestrator now"
+			room = "is due, and no machine leads now"
 		case s.Replaced != "" && (a.Works() || a.Kind == engine.KindCheck):
 			room, answers[pieceOf(a)] = heldBack, heldBack
 		case f.role.many():
@@ -753,7 +753,7 @@ func (f *Factory) ofOutage(s *Status, titles map[string]string) error {
 		if k.Act != cloud.ActChange {
 			titles[k.ID] = k.Story.Title
 		}
-		s.Waits = append(s.Waits, Line{Item: k.ID, What: k.what() + " waits for the server, and is carried out when this machine is the orchestrator again", Since: &k.At})
+		s.Waits = append(s.Waits, Line{Item: k.ID, What: k.what() + " waits for the server, and is carried out when this machine leads again", Since: &k.At})
 	}
 	missed, err := f.missed()
 	if err != nil {

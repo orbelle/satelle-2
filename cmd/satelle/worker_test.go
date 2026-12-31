@@ -26,6 +26,19 @@ import (
 	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
+func TestAWorkerStartedWithOrchestratorSaysThatTheRoleIsCalledLead(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	plain := w.env
+	const now = "SATELLE_CAN_RUN: orchestrator is now called lead: write lead once every machine and the server run a release that knows it"
+	for roles, want := range map[string]int{"orchestrator": 1, "tester, orchestrator": 1, "lead": 0, "tester": 0} {
+		w.env = append(slices.Clone(plain), "SATELLE_CAN_RUN="+roles)
+		if said, err := w.run("worker", "--start"); err == nil || !strings.Contains(said, "a worker cannot start: it needs a key in ") || strings.Count(said, now) != want {
+			t.Errorf("a worker with the roles %s does not say %d times that the role is called lead: %v\n%s", roles, want, err, said)
+		}
+	}
+}
+
 func TestWorkerRefusesWhatItCannotDo(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
@@ -94,7 +107,7 @@ func TestWorkerRefusesWhatItCannotDo(t *testing.T) {
 	for _, does := range []string{"lead", "work", ""} {
 		for _, more := range []string{"SATELLE_CAN_RUN=orchestrator", "SATELLE_HEALTH_PORT=1"} {
 			w.env = append(slices.Clone(plain), "SATELLE_DOES="+does, more)
-			w.refused("a worker cannot start: SATELLE_DOES is not read any more, and SATELLE_CAN_RUN takes its place: name orchestrator among its roles", "worker", "--start")
+			w.refused("a worker cannot start: SATELLE_DOES is not read any more, and SATELLE_CAN_RUN takes its place: name lead among its roles", "worker", "--start")
 		}
 	}
 	w.env = plain

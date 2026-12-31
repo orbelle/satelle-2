@@ -9,6 +9,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/staff"
 )
 
 const CanRunAtStart = "SATELLE_CAN_RUN"
@@ -18,6 +19,9 @@ const heldBack = "no work is given out while the applied files have keys that ar
 type CanRun struct {
 	Roles   []string `json:",omitempty"`
 	Unknown []string `json:",omitempty"`
+
+	Takes   *engine.RoleWork `json:",omitempty"`
+	Renamed bool             `json:",omitempty"`
 }
 
 func (c CanRun) String() string {
@@ -54,7 +58,7 @@ func (c CanRun) lacksRoles(roles []string, of string) string {
 }
 
 func (c CanRun) handsBack() bool {
-	return len(c.Roles) != 0 && !slices.Contains(c.Roles, engine.Orchestrator)
+	return len(c.Roles) != 0 && !slices.Contains(c.Roles, staff.Lead)
 }
 
 func (f *Factory) replaced(ctx context.Context, c Config) string {
@@ -81,13 +85,16 @@ func (f *Factory) machineOf(h cloud.Host) string {
 }
 
 func (f *Factory) canRunIn(applied engine.Applied, h cloud.Host) (c CanRun) {
-	said := f.begun.CanRun
-	if !h.This {
-		o, _ := offered(h)
-		said = o.CanRun
-	}
-	c.Roles, c.Unknown = applied.CanRun(f.machineOf(h), said)
+	c.Roles, c.Unknown = applied.CanRun(f.machineOf(h), f.saidAtStart(h))
 	return c
+}
+
+func (f *Factory) saidAtStart(h cloud.Host) []string {
+	if h.This {
+		return f.begun.CanRun
+	}
+	o, _ := offered(h)
+	return o.CanRun
 }
 
 func (f *Factory) canRun(h cloud.Host) (c CanRun) {
@@ -120,6 +127,8 @@ func (f *Factory) withoutAgents(a engine.Action, h cloud.Host) string {
 func (f *Factory) showsRoles(h cloud.Host) (c CanRun, shown bool) {
 	f.Book.View(func(applied engine.Applied, _ engine.State) {
 		c = f.canRunIn(applied, h)
+		takes := applied.Takes(c.Roles, c.Unknown)
+		c.Takes, c.Renamed = &takes, slices.Contains(f.saidAtStart(h), staff.Orchestrator)
 		shown = applied.ListsRoles() || len(c.Roles) != 0
 	})
 	return c, shown

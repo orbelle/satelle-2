@@ -138,7 +138,7 @@ and a key in `SATELLE_AGENT_SIGNIN_KEY`. The table under
 [A worker in a container](RUN.md#a-worker-in-a-container) says what each is. From there on it does this, and nobody sets it
 up beforehand:
 
-1. It signs in, clones the factory and joins it. It hands the role of prime back, unless `orchestrator` is among the roles
+1. It signs in, clones the factory and joins it. It hands the role of prime back, unless `lead` is among the roles
    that it was given with `SATELLE_CAN_RUN` or in `machines.toml`: then it can lead while whoever made its key has the
    right `manage`. Each of these is tried again until it works. Without `SATELLE_GIT_TOKEN`, and where git is not signed in
    otherwise, it asks the server for a token each time that git needs one, from this first clone on. See
@@ -256,7 +256,7 @@ Change one thing, and watch it for a day before the next.
 
    ```toml
    [can_run.roles]
-   orchestrator = ["request"]
+   lead = ["request"]
    builder = ["delivery", "infra"]
    tester = ["measure"]
    ```
@@ -272,7 +272,7 @@ Change one thing, and watch it for a day before the next.
    ```
 
    A machine that a script starts has no name beforehand, so it says its roles itself: start its worker with
-   `SATELLE_CAN_RUN=tester`. A machine without either gets the work of every workflow. One whose roles lack `orchestrator`
+   `SATELLE_CAN_RUN=tester`. A machine without either gets the work of every workflow. One whose roles lack `lead`
    hands the role of prime back. What only the prime may do it does whatever its roles are. Releases up to 2.3.290 cannot
    read roles that list workflows. The first one that can is the first whose `satelle help` says at `check` that each
    workflow has to be in a role. Update every machine and the server first, and only then write them. See
@@ -281,6 +281,11 @@ Change one thing, and watch it for a day before the next.
    earlier form leaves it as in
    [From one role for a step to lists of workflows](SUBSTRATE.md#from-one-role-for-a-step-to-lists-of-workflows) or
    [From labels to can_run](SUBSTRATE.md#from-labels-to-can_run).
+
+   The machine that hands out the work has the role `lead`, and the others are workers. `orchestrator` means the agent or
+   the person that decides for the factory. As the role of a machine it is still read, and counts as `lead`. Write `lead`
+   only once every machine and the server run a release that knows it: with an earlier one, a machine that has it alone
+   hands the lead back.
 
 ## How a busy machine shows
 

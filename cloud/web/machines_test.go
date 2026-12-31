@@ -247,7 +247,7 @@ func TestARemovedMachineLeavesThePagesTheActionsAndTheAnswersForAnAIClient(t *te
 		view := fmt.Sprintf("/f/north/machines/machine-%d", id)
 		return c.ann.Submit(c.ann.Open(c.server+view+"?remove=1"), view+"/remove", nil)
 	}
-	if page := removes(prime); page.Status != http.StatusConflict || !strings.Contains(page.Body, "is the orchestrator and answers, so it cannot be removed") {
+	if page := removes(prime); page.Status != http.StatusConflict || !strings.Contains(page.Body, "is the lead and answers, so it cannot be removed") {
 		t.Errorf("the removal of the prime is answered %d:\n%s", page.Status, page.Body)
 	}
 	if page := removes(gone); page.Status != http.StatusSeeOther {

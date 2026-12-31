@@ -109,7 +109,7 @@ func TestACommandWithoutAnAnswerIsWithdrawnAndSaysWhatIsKnown(t *testing.T) {
 	const unknown = "whether it is carried out is not known"
 
 	_, err := b.commandWithin(t.Context(), newNote("nobody"), time.Hour)
-	says(err, false, "no machine is the orchestrator now", "was not carried out")
+	says(err, false, "no machine leads now", "was not carried out")
 
 	a.serve()
 	a.says("this machine is prime under number")
@@ -509,7 +509,7 @@ func TestACommandSaysWhetherTheServerOrThePrimeHasToBeUpdated(t *testing.T) {
 		holds(t, err, want)
 		holds(t, err, "was not carried out, and nothing was changed")
 	}
-	refused("the orchestrator does not carry out commands of other machines: it needs a newer satelle")
+	refused("the lead does not carry out commands of other machines: it needs a newer satelle")
 	b.whenAsking(func(r *http.Request) {
 		if r.URL.Path == cloud.CommandsPath {
 			r.URL.Path = "/v1/not-there-yet"

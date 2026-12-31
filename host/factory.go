@@ -21,6 +21,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/staff"
 )
 
 const (
@@ -585,6 +586,9 @@ func (c *Config) name(dir string) error {
 		}
 		if len(m.CanRun) != 0 {
 			c.runs[name] = m.CanRun
+			if slices.Contains(m.CanRun, staff.Orchestrator) {
+				c.idle = append(c.idle, fmt.Sprintf("%s: %scan_run: %s", machinesFile, of, staff.LeadNow))
+			}
 		}
 		if m.Alias != nil {
 			c.Machines[name] = *m.Alias

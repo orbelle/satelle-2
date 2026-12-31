@@ -761,16 +761,18 @@ func lines(said ...string) string {
 	return strings.Join(slices.DeleteFunc(said, func(s string) bool { return s == "" }), "\n")
 }
 
-func (m machine) role() string {
+func (m machine) role(applied engine.Applied) string {
+	roles, _, _ := m.canRun(applied)
+	kind := m.Kind(roles)
 	switch {
 	case m.Gone:
 		return "gone"
 	case m.Prime:
-		return "orchestrator, does " + m.DoesNow()
+		return kind + ", leads now, does " + m.DoesNow()
 	case m.Serves && m.Cannot() == "":
-		return "does " + m.DoesNow()
+		return kind + ", does " + m.DoesNow()
 	}
-	return "stands by, does " + m.DoesNow()
+	return kind + ", stands by, does " + m.DoesNow()
 }
 
 func (m machine) signedInAs(factory string) string {
@@ -802,12 +804,12 @@ func (m machine) of() string { return fmt.Sprintf("machine %d", m.ID) }
 
 func (m machine) key() string { return strings.Replace(m.of(), " ", "-", 1) }
 
-func (m machine) whole(factory string) string {
+func (m machine) whole(factory string, applied engine.Applied) string {
 	short := ""
 	if m.Short != m.Called {
 		short = "short name " + m.Short
 	}
-	said := []string{m.Called, short, m.role(), m.signedInAs(factory), m.Program.Program, m.fault(), m.load()}
+	said := []string{m.Called, short, m.role(applied), m.signedInAs(factory), m.Program.Program, m.fault(), m.load()}
 	for _, run := range m.Runs {
 		said = append(said, "works on "+run.Item)
 	}
@@ -836,7 +838,7 @@ func (h *Pages) Machines(ctx context.Context, factory string, page, agents, sche
 		a := MachinesAnswer{
 			Machines: pick(machines(k.hosts, k.status.Runs), perList, page, func(m machine) MachineAnswer {
 				of := m.of()
-				a := MachineAnswer{ID: m.ID, Role: m.role(), Differs: m.Program.Differs, Seen: m.Seen.UTC(), Works: []string{}, WorksTotal: len(m.Runs)}
+				a := MachineAnswer{ID: m.ID, Role: m.role(k.applied), Differs: m.Program.Differs, Seen: m.Seen.UTC(), Works: []string{}, WorksTotal: len(m.Runs)}
 				a.Machine = a.More.part(m.Host.Machine, sizeName, of)
 				a.Short = a.More.part(m.Short, sizeName, of)
 				a.SignedIn = a.More.part(m.signedInAs(k.name), sizeName, of)
@@ -919,7 +921,7 @@ func (k *kept) whole(ctx context.Context, id, of string) (page, text string, err
 	case "machine ", "agent ":
 		for _, m := range machines(k.hosts, k.status.Runs) {
 			if of == m.of() {
-				return viewAt(atMachines, m.key()), m.whole(k.name), nil
+				return viewAt(atMachines, m.key()), m.whole(k.name, k.applied), nil
 			}
 		}
 		for _, s := range statesOf(k.hosts, time.Now()) {
