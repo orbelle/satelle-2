@@ -109,14 +109,17 @@ func TestAC2AC9AReleaseIsBuiltInOneDirectoryAndInstalledIntoANewHome(t *testing.
 
 	want := []string{"SHA256SUMS", "install.sh", "release.json", "satelle-darwin-amd64", "satelle-darwin-arm64", "satelle-linux-amd64", "satelle-linux-arm64"}
 	var record struct {
-		Commit, Version string
-		Images          []struct{ Kind, Archive, SHA256, Digest string }
+		Commit, Version, State string
+		Images                 []struct{ Kind, Archive, SHA256, Digest string }
 	}
 	if err := json.Unmarshal(readBytes(t, filepath.Join(built.dir, "release.json")), &record); err != nil {
 		t.Fatal(err)
 	}
 	if record.Commit != commit || record.Version != "v"+version || len(record.Images) != 3 {
 		t.Fatalf("AC2: the record is %+v, not of v%s at %s", record, version, commit)
+	}
+	if says := ran(t, t.TempDir(), fixtureEnv(), filepath.Join(built.dir, release.Asset(fixturePlatform(t))), "version", "--state"); record.State == "" || record.State != says {
+		t.Errorf("the record names the form %q of the kept state, and the program %q", record.State, says)
 	}
 	for i, kind := range []string{"server", "hub", "worker"} {
 		image := record.Images[i]

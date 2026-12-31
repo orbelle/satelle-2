@@ -362,8 +362,16 @@ func TestAReleaseSaysItsVersionCommitAndKindAnywhere(t *testing.T) {
 	if out, err := exec.Command(released, "version", "--takes").Output(); err != nil || string(out) != "1 2\n" {
 		t.Errorf("version --takes says %q, %v", out, err)
 	}
-	if err := exec.Command(released, "version", "more").Run(); err == nil {
-		t.Error("version takes an argument")
+	for _, args := range [][]string{{"version", "more"}, {"version", "--state", "more"}} {
+		if err := exec.Command(released, args...).Run(); err == nil {
+			t.Errorf("%q is not refused", args)
+		}
+	}
+	w := newWorld(t)
+	w.program = released
+	w.ok("status")
+	if kept, says := w.keptForm(), w.ok("version", "--state"); kept == "" || kept != says {
+		t.Errorf("state.db has the form %q, and version --state says %q", kept, says)
 	}
 }
 

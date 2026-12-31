@@ -802,7 +802,7 @@ the next serve; the newest 100 are kept.
 |---|---|
 | `there is no state.db` | No command has kept a state here yet, or the file was removed. |
 | `state.db cannot be opened or read: ...` | It is damaged, your user may not read it, or another program held it locked for too long. |
-| `state.db is of another form: it has "...", and this program has "..."` | Another version of satelle wrote it. Once after an update is usual. When it comes again and again, two copies of satelle take turns in this factory. |
+| `state.db is of another form: it has "...", and this program has "..."` | Another version of satelle wrote it. Once after an update is usual, see [Take a new release](#take-a-new-release). When it comes again and again, two copies of satelle take turns in this factory. |
 | `state.db does not fit the ledger: ...` | The ledger was replaced by that of another machine, or a question with `after` goes on from an entry older than the state. |
 
 `serve`, `service run`, `join`, `worker`, `brief` and `query --follow` read the
@@ -3997,6 +3997,16 @@ satelle update
   checks it as the install script does. Then it puts it in the place of the
   program that runs it, and keeps the one before as `<name>.prev` beside it.
   When nothing is newer it says so. When a check fails, nothing is changed.
+- The [notes of a release](https://github.com/orbelle/satelle-2/releases) say when each
+  machine makes its state anew once after it. In each factory the first command that
+  uses the kept state then reads the whole ledger, and so does each command that
+  runs at the same moment. With a large ledger each of them can take minutes and more
+  than 1 GB of memory, so let the first one end before you give the next. Later
+  commands are as fast as before.
+  [When a command made the state again](#when-a-command-made-the-state-again)
+  says how the log shows it. The notes compare a release only with the one just before
+  it: when you skip releases, read the notes of those between too. They also say it
+  when it could not be found out.
 - You must be able to write the folder of the program, and its file system must take
   hard links, see [What a machine can do without](MACHINES.md#what-a-machine-can-do-without).
 - It touches no sign-in, factory or role, and does not ask the hub.
@@ -4078,7 +4088,8 @@ Each command takes the full commit. `RELEASE_BRANCH` names the released branch
 1. `scripts/release/build.sh COMMIT` builds the program for Linux and macOS
    with `install.sh` and `SHA256SUMS`, an image archive for each of
    satelle-server, satelle-hub and the worker, and `release.json`: the
-   commit, the version and each image's kind, archive, the sha256 of that archive
+   commit, the version, the form of the kept state as `satelle version --state` prints
+   it, and each image's kind, archive, the sha256 of that archive
    and the digest by which a registry knows the image. It needs go,
    git, jq, tar, xz and gpgv, and neither docker nor the rights of root. It reads
    Debian's base image from Docker Hub and packages from `deb.debian.org`, and keeps
@@ -4091,7 +4102,10 @@ Each command takes the full commit. `RELEASE_BRANCH` names the released branch
    worker's archive from the draft to `ghcr.io/orbelle/satelle-2-worker`, under the
    commit and the version and with the digest of `release.json`. When the image does
    not get there, `publish.sh` fails with the address of the run and the release
-   stays a draft. Run again, it finishes what is missing. It needs `gh` with the
+   stays a draft. Run again, it finishes what is missing. Last it compares the form of
+   the kept state with that in `release.json` of the latest release. Unless both are
+   the same, the notes say that each machine makes its state anew. When it cannot find
+   that out, they say so too, and the release is published all the same. It needs `gh` with the
    scope `repo`, `curl` and `jq`; the right to push is the workflow's own. When the
    image cannot be pulled without a sign-in it says where an admin makes the package
    public, and publishes the release all the same.
