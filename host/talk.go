@@ -21,16 +21,13 @@ import (
 const (
 	here       = "this machine"
 	draftsHere = "drafts"
-)
 
-type talking struct {
-	agent string
-	stop  context.CancelFunc
-}
+	ofTalk engine.Kind = "talk"
+)
 
 type talks struct {
 	mu   sync.Mutex
-	runs map[string]talking
+	runs map[string]context.CancelFunc
 }
 
 func (t *talks) has(id string) bool {
@@ -40,24 +37,13 @@ func (t *talks) has(id string) bool {
 	return runs
 }
 
-func (t *talks) with(agent string) (n int) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	for _, r := range t.runs {
-		if r.agent == agent {
-			n++
-		}
-	}
-	return n
-}
-
-func (t *talks) begin(id string, r talking) {
+func (t *talks) begin(id string, stop context.CancelFunc) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.runs == nil {
-		t.runs = map[string]talking{}
+		t.runs = map[string]context.CancelFunc{}
 	}
-	t.runs[id] = r
+	t.runs[id] = stop
 }
 
 func (t *talks) end(id string) {
@@ -69,8 +55,8 @@ func (t *talks) end(id string) {
 func (t *talks) stop() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	for _, r := range t.runs {
-		r.stop()
+	for _, stop := range t.runs {
+		stop()
 	}
 }
 
@@ -82,11 +68,21 @@ func (f *Factory) converse(ctx context.Context, tell func(string), run func(func
 	if f.ends.Load() || f.role.draining() || f.lacks(ctx) != nil {
 		return
 	}
-	var open []engine.Item
-	var talk *engine.Talk
+	requests, open := f.openTalks()
+	for _, it := range open {
+		if f.talks.has(it.ID) {
+			continue
+		}
+		if err := f.answerNext(ctx, it, requests, run); err != nil && ctx.Err() == nil {
+			tell("the talk about " + it.ID + " does not go on: " + err.Error())
+		}
+	}
+}
+
+func (f *Factory) openTalks() (requests engine.Requests, open []engine.Item) {
 	f.Book.View(func(applied engine.Applied, state engine.State) {
 		if set := applied.Sets[applied.Current]; set != nil && set.Requests != nil {
-			talk = set.Requests.Talk
+			requests = *set.Requests
 		}
 		for _, id := range state.Unheard {
 			if it := state.Items[id]; it.Talk.Open != 0 {
@@ -94,24 +90,40 @@ func (f *Factory) converse(ctx context.Context, tell func(string), run func(func
 			}
 		}
 	})
-	for _, it := range open {
-		if f.talks.has(it.ID) {
-			continue
-		}
-		if err := f.answerNext(ctx, it, talk, run); err != nil && ctx.Err() == nil {
-			tell("the talk about " + it.ID + " does not go on: " + err.Error())
-		}
-	}
+	return requests, open
 }
 
-func (f *Factory) answerNext(ctx context.Context, it engine.Item, talk *engine.Talk, run func(func())) error {
+func (f *Factory) talksWaiting(serving bool) (lines []Line) {
+	requests, open := f.openTalks()
+	if requests.Talk == nil {
+		return nil
+	}
+	for _, it := range open {
+		if why := f.noneFor(theAnswer(it, requests.Talk.Agent), serving); why != "" && it.Talk.Turn == nil {
+			lines = append(lines, Line{Item: it.ID, Step: it.Step, What: why + ": the answer to the request"})
+		}
+	}
+	return lines
+}
+
+func (f *Factory) talkTurns() (turns []engine.Item) {
+	_, open := f.openTalks()
+	return slices.DeleteFunc(open, func(it engine.Item) bool { return it.Talk.Turn == nil })
+}
+
+func theAnswer(it engine.Item, agent string) engine.Action {
+	return engine.Action{Item: it.ID, Workflow: it.Workflow, Kind: ofTalk, Agent: agent}
+}
+
+func (f *Factory) answerNext(ctx context.Context, it engine.Item, requests engine.Requests, run func(func())) error {
 	if t := it.Talk.Turn; t != nil {
 		if err := f.Book.TalkLapse(it.ID, t.ID, "serve was stopped before the agent had answered", satelle); err != nil {
 			return err
 		}
 	}
+	talk := requests.Talk
 	if talk == nil {
-		turn, err := f.Book.TalkBegin(it.ID, it.Talk.Open, "", "", satelle)
+		turn, err := f.Book.TalkBegin(it.ID, it.Talk.Open, "", "", "", satelle)
 		if err != nil {
 			return err
 		}
@@ -121,25 +133,117 @@ func (f *Factory) answerNext(ctx context.Context, it engine.Item, talk *engine.T
 	if err != nil {
 		return err
 	}
-	name, agent, free, err := f.talker(ctx, c.source, talk.Agent)
-	if err != nil || !free {
-		return err
+	who := f.me()
+	var name string
+	if f.byRole(theAnswer(it, talk.Agent)) {
+		if who, name, err = f.talkerElsewhere(ctx, c, it, talk.Agent); err != nil || who == "" {
+			return err
+		}
 	}
-	s := session{id: newUUID(), config: c, raises: &engine.Raises{}}
-	turn, err := f.Book.TalkBegin(it.ID, it.Talk.Open, s.id, name, satelle)
+	host, away := f.away(who)
+	var agent Agent
+	if !away {
+		var free bool
+		if name, agent, free, err = f.talker(ctx, c.source, talk.Agent); err != nil || !free {
+			return err
+		}
+	}
+	session := newUUID()
+	turn, err := f.Book.TalkBegin(it.ID, it.Talk.Open, session, name, who, satelle)
 	if err != nil {
 		return err
 	}
 	within, stop := context.WithCancel(ctx)
-	f.talks.begin(it.ID, talking{name, stop})
+	f.talks.begin(it.ID, stop)
 	run(func() {
 		defer stop()
 		defer f.talks.end(it.ID)
-		if err := f.answerTurn(within, it, talk.Skill, turn, name, agent, s); err != nil && within.Err() == nil {
+		var r engine.Report
+		if away {
+			r = f.answeredBy(within, it, who, cloud.Lease{Event: turn, Turn: talked, Host: host})
+		} else {
+			r = f.runTurn(within, it, talk.Skill, name, agent, c, session)
+		}
+		if _, may := f.role.may(); !may || within.Err() != nil {
+			return
+		}
+		if err := f.recordTurn(it, turn, c, r); err != nil && within.Err() == nil {
 			f.tell("the answer about " + it.ID + " cannot be kept: " + err.Error())
 		}
 	})
 	return nil
+}
+
+func (f *Factory) talkerElsewhere(ctx context.Context, c Config, it engine.Item, name string) (who, agent string, err error) {
+	agents, err := f.agentsAt(ctx, c.source)
+	if err != nil {
+		return "", "", err
+	}
+	for _, name := range []string{name, agents[name].Fallback} {
+		of, ok := agents[name]
+		if _, reached := f.limit(name, of); !ok || reached {
+			continue
+		}
+		a := theAnswer(it, name)
+		if who, _, _, _ = f.pick(ctx, c, a); who == "" {
+			continue
+		}
+		o, _, err := f.offerAt(ctx, who)
+		if err != nil {
+			return "", "", err
+		}
+		agent, _, _ = f.doneBy(ctx, o, a)
+		return who, agent, nil
+	}
+	return "", "", nil
+}
+
+func (f *Factory) answeredBy(ctx context.Context, it engine.Item, who string, l cloud.Lease) engine.Report {
+	p := f.share.await(ctx, l)
+	r := p.Report
+	if r.Lost = p.Lost; p.Unfit {
+		f.givenBack(refusal{item: it.ID, worker: who}, r)
+	}
+	if p.ended {
+		f.gaveBack.Store(refusal{worker: who}, back{time.Now().Add(silence), r.Lost})
+	}
+	return r
+}
+
+func (f *Factory) answersElsewhere(ctx context.Context, it engine.Item) parcel {
+	t := it.Talk.Turn
+	unfit := func(why string) parcel {
+		p := lost("%s", why)
+		p.Unfit = true
+		return p
+	}
+	if exists(f.sessionDir(t.Session)) {
+		return lost("the session of this answer was stopped with the serve of its machine")
+	}
+	if why := f.awaitsCheck(ctx); why != "" {
+		return unfit(why)
+	}
+	source, err := f.source()
+	if err == nil {
+		err = f.hold(ctx, source)
+	}
+	var c Config
+	var agents map[string]Agent
+	if err == nil {
+		c, err = f.Config(ctx)
+	}
+	if err == nil {
+		agents, err = f.agentsAt(ctx, c.source)
+	}
+	requests, _ := f.openTalks()
+	agent, there := agents[t.Agent]
+	switch {
+	case err != nil:
+		return unfit(err.Error())
+	case requests.Talk == nil || !there:
+		return unfit("this machine holds no agent " + t.Agent + " to talk with")
+	}
+	return parcel{Report: f.runTurn(ctx, it, requests.Talk.Skill, t.Agent, agent, c, t.Session)}
 }
 
 func (f *Factory) talker(ctx context.Context, source, name string) (string, Agent, bool, error) {
@@ -161,35 +265,37 @@ func (f *Factory) talker(ctx context.Context, source, name string) (string, Agen
 			continue
 		}
 		most := agent.AtOnce
-		return name, agent, most == 0 || sessions(f.held()[f.me()], name)+f.talks.with(name) < most, nil
+		return name, agent, most == 0 || sessions(f.held()[f.me()], name) < most, nil
 	}
 	return "", Agent{}, false, nil
 }
 
-func (f *Factory) answerTurn(ctx context.Context, it engine.Item, skill string, turn uint64, name string, agent Agent, s session) error {
+func (f *Factory) runTurn(ctx context.Context, it engine.Item, skill, name string, agent Agent, c Config, id string) engine.Report {
+	s := session{id: id, config: c, raises: &engine.Raises{}}
 	defer func() {
 		os.RemoveAll(filepath.Join(f.sessionDir(s.id), "checkout"))
 		os.RemoveAll(s.attached)
 	}()
-	var r engine.Report
-	err := f.prepareTalk(ctx, it, skill, &s)
-	if err == nil {
-		r = f.ask(ctx, agent, s, nil)
+	if err := f.prepareTalk(ctx, it, skill, &s); err != nil {
+		return engine.Report{Verdict: engine.Cannot, Reason: veil(err.Error())}
 	}
-	if _, may := f.role.may(); !may || ctx.Err() != nil {
-		return nil
+	r := f.ask(ctx, agent, s, nil)
+	if ctx.Err() == nil {
+		f.worked(name, agent, r)
 	}
-	if err != nil {
-		return f.Book.TalkFail(it.ID, turn, veil(err.Error()), satelle)
-	}
-	f.worked(name, agent, r)
-	why := veil(r.Reason)
+	r.Reason = veil(r.Reason)
+	return r
+}
+
+func (f *Factory) recordTurn(it engine.Item, turn uint64, c Config, r engine.Report) error {
 	switch {
+	case r.Lost != "":
+		return f.Book.TalkLapse(it.ID, turn, veil(r.Lost), satelle)
 	case r.Limit != nil:
-		return f.Book.TalkLapse(it.ID, turn, why, satelle)
+		return f.Book.TalkLapse(it.ID, turn, r.Reason, satelle)
 	case r.Verdict != engine.Passed:
-		return f.Book.TalkFail(it.ID, turn, why, satelle)
-	case strings.TrimSpace(why) == "":
+		return f.Book.TalkFail(it.ID, turn, r.Reason, satelle)
+	case strings.TrimSpace(r.Reason) == "":
 		return f.Book.TalkFail(it.ID, turn, "the agent gave an answer without words", satelle)
 	}
 	var drafts []engine.NewStory
@@ -197,11 +303,11 @@ func (f *Factory) answerTurn(ctx context.Context, it engine.Item, skill string, 
 		drafts = r.Stories.New
 	}
 	for _, d := range drafts {
-		if err := d.Fault(func(name string) bool { _, ok := s.config.Repositories[name]; return ok }); err != nil {
+		if err := d.Fault(func(name string) bool { _, ok := c.Repositories[name]; return ok }); err != nil {
 			return f.Book.TalkFail(it.ID, turn, fmt.Sprintf("the story %q in the drafts of the agent cannot be kept: %v", d.Title, err), satelle)
 		}
 	}
-	return f.Book.TalkAnswer(it.ID, turn, why, drafts, satelle)
+	return f.Book.TalkAnswer(it.ID, turn, r.Reason, drafts, satelle)
 }
 
 func readBy(applied engine.Applied, it, of *engine.Item) (all, seen bool) {

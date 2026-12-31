@@ -344,7 +344,7 @@ func TestWhoeverRaisedTheRequestTalksInItsThreadAndActsStayOnThePage(t *testing.
 		t.Helper()
 		c.says(bo, thread, named+text)
 		c.until("the agent has the word "+text, func() bool { return talk().Open != 0 })
-		turn, err := c.north.book.TalkBegin(request, talk().Open, "ses-1", "scribe", machine)
+		turn, err := c.north.book.TalkBegin(request, talk().Open, "ses-1", "scribe", "", machine)
 		if err != nil {
 			t.Fatal(err)
 		}

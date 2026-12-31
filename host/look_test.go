@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/engine"
 )
 
@@ -143,4 +144,37 @@ func TestAStoryThatComesBackHasItsWorktreeAndIsPublishedAgain(t *testing.T) {
 		t.Error(err)
 	}
 	published(true)
+}
+
+func TestALookByAnAgentIsDoneOnlyByAMachineWithARoleForItsGate(t *testing.T) {
+	t.Parallel()
+	runsAs(t, "reads-apart", "cat > /dev/null\nanswer=\ntest ! -e since || answer=',\"answer\":\"keep\",\"because\":[\"sto_done\"]'\n"+
+		`echo '{"type":"result","subtype":"success","is_error":false,"structured_output":{"verdict":"passed","reason":"It is wanted."'"$answer"'}}'`+"\n")
+	s := newSite(t, cloudtest.Migrated(t))
+	all := s.apart(map[string]string{"workflows/small.toml": looks + "review = \"do\"\nagents = [\"reader\"]\n", "skills/do.md": "Is it wanted?\n", agentsFile: modelled("reader", "reads-apart", "one"),
+		"workflows/rules.toml": "[can_run.roles]\norchestrator = [\"small\"]\njudge = [{ gate = \"wanted\" }]\n" + onlyRule}, []string{"judge"})
+	a, judge := all[0], all[1]
+	a.serve()
+	a.says("this machine is prime under number")
+	must(t, a.Book.Create("sto_look", engine.Created{Title: "the old one", Repository: "child", Tags: []string{"after:sto_never"}}, ann))
+	a.until("the worktree is made", func() bool { it, err := a.item("sto_look"); return err == nil && it.Revision.ID != "" })
+	write(t, filepath.Join(a.child, "since"), "made since\n")
+	git(t, a.child, "add", "--all")
+	git(t, a.child, "commit", "--quiet", "-m", "Since")
+	git(t, a.child, "push", "--quiet", "origin", "main")
+	must(t, a.Book.Create("sto_done", engine.Created{Title: "the done one", Repository: "child"}, ann))
+	a.until("the other story ends", func() bool { return a.ended("sto_done") })
+	a.waits("sto_look", "waits for a machine that can run judge: gate wanted")
+	judge.serve()
+	a.until("the look has ended", func() bool { it, _ := a.item("sto_look"); return it.Look != nil })
+	it, err := a.item("sto_look")
+	must(t, err)
+	if it.Look.Verdict != engine.Passed || it.Step != "first" || len(it.Look.Because) != 1 || it.Look.Because[0] != "sto_done" {
+		t.Errorf("it is at %s after %+v", it.Step, it.Look)
+	}
+	for _, begun := range a.did("sto_look", engine.OpStarted) {
+		if begun.Worker != "host 2" {
+			t.Errorf("the look was done on %s", begun.Worker)
+		}
+	}
 }

@@ -95,9 +95,6 @@ func (c *checker) orchestrates(at string, s Step) {
 	if s.Agent == "" {
 		c.faults.add("%s: it has orchestrates, and only an agent can act as the orchestrator", at)
 	}
-	if !s.Prime {
-		c.faults.add("%s: it has orchestrates, and only the prime records what the orchestrator does, so it needs prime = true", at)
-	}
 	set := cmp.Or(c.set.StandIn, &StandIn{})
 	if set.GoneAfter == 0 {
 		c.faults.add("%s: it has orchestrates, and without session.gone_after nobody knows whether a session is there", at)

@@ -84,6 +84,13 @@ func (f *Factory) barring(hosts []cloud.Host, who func(int64) string) func(cloud
 			}
 		}
 	}
+	for _, it := range f.talkTurns() {
+		for _, h := range hosts {
+			if said := f.barred(h, theAnswer(it, it.Talk.Turn.Agent)); said != "" {
+				why[loan{it.Talk.Turn.ID, false, h.ID}] = who(h.ID) + " may not go on with it: " + said
+			}
+		}
+	}
 	return func(l cloud.Lease) string { return why[loanOf(l)] }
 }
 

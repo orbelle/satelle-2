@@ -354,3 +354,26 @@ func TestAPrimeForWorkRecordsWhatAPersonCommandedAndNothingElseInTheirName(t *te
 		t.Errorf("what was carried out while the server was away is refused: %v", err)
 	}
 }
+
+func TestAMachineForWorkOrdersAnAct(t *testing.T) {
+	t.Parallel()
+	d := newDesk(t)
+	works := d.enters(t, d.withKey(t, d.keyOf(t, d.ann.ID, "remotes", "trial", true), ""))
+	command := cloud.Command{ID: "cmd_a", Act: "hold", Args: []string{"sto_1", "it can wait"}, Text: []byte("one\x00"), By: "coder", Kind: ledger.KindAgent, Session: "7f3a"}
+	asks := func() cloud.Answer {
+		t.Helper()
+		a, err := d.hub.Order(t.Context(), works, "trial", cloud.Order{ID: command.ID, What: cloud.OrderAct, About: "sto_2", Command: &command})
+		must(t, err)
+		return a
+	}
+	asks()
+	got := d.with(t, d.prime, cloud.Beat{Term: d.term}).Orders
+	if len(got) != 1 || got[0].What != cloud.OrderAct || got[0].About != "sto_2" || got[0].Host != works.Host || !reflect.DeepEqual(got[0].Command, &command) {
+		t.Errorf("the prime is given %+v", got)
+	}
+	code := 0
+	d.with(t, d.prime, cloud.Beat{Term: d.term, Answers: []cloud.Answer{{ID: command.ID, Out: []byte("held"), Exit: &code}}})
+	if a := asks(); a.Exit == nil || *a.Exit != 0 || string(a.Out) != "held" {
+		t.Errorf("the answer is %+v", a)
+	}
+}

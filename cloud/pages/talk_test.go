@@ -46,7 +46,7 @@ func (w *world) talk() (talk engine.Talked) {
 
 func (w *world) thinks() uint64 {
 	w.t.Helper()
-	turn, err := w.book.TalkBegin("sto_90", w.talk().Open, "ses-1", "scribe", machine)
+	turn, err := w.book.TalkBegin("sto_90", w.talk().Open, "ses-1", "scribe", "", machine)
 	w.must(err)
 	return turn
 }

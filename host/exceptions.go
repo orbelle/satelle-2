@@ -420,7 +420,7 @@ func (f *Factory) takeExceptions(list []keptException, hosts []cloud.Host, head 
 		if err := mayOrder(hosts, host, act, nil, f.contributes); err != nil {
 			return engine.Actor{}, err
 		}
-		by, err := f.CallerOf(Carried{cloud.Command{ID: mark, By: k.Name, Kind: k.Kind, Host: host, Account: account}, hosts, head})
+		by, err := f.CallerOf(Carried{cloud.Command{ID: mark, By: k.Name, Kind: k.Kind, Host: host, Account: account}, hosts, head, ""})
 		return by.Actor, err
 	}
 	for _, k := range list {

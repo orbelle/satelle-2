@@ -494,8 +494,9 @@ func (s *shift) take(ctx context.Context) error {
 		s.begin(ctx)
 		kept := f.carryOutKept()
 		var fault error
-		if s.answers, fault = f.orders(ctx, everyone, n.Orders); b.Term == n.Term {
-			carried, faults := f.carryCommands(ctx, everyone, n.Head, n.Commands)
+		orders, acts := actsIn(n.Orders)
+		if s.answers, fault = f.orders(ctx, everyone, orders); b.Term == n.Term {
+			carried, faults := f.carryCommands(ctx, everyone, n.Head, n.Commands, acts)
 			s.answers, fault = append(s.answers, carried...), errors.Join(fault, faults)
 		}
 		if len(s.answers) != 0 {

@@ -2842,8 +2842,9 @@ package is private: sign in to `ghcr.io` with a GitHub token that has
   why. The page of the factory does too, as long as the hub can be reached.
 - `docker stop` hands back what runs and leaves the factory. What a killed
   container did goes on elsewhere from the record, once `machine.work_grace` is
-  over. An item with no repository is worked on here only while this machine is prime,
-  and only when the factory has a git remote, which [keeps its files](#sign-a-machine-in).
+  over. Commands of an item with no repository run here only while this machine is prime.
+  Its agents run here also when a role of this machine has its workflow. Both need a git
+  remote of the factory, which [keeps its files](#sign-a-machine-in).
 
 ### What a worker can run
 
@@ -2952,8 +2953,28 @@ docker run --detach --stop-timeout 30 --env SATELLE_CAN_RUN=orchestrator,builder
   and goes on with the open stories. It starts the lost work again when
   `machine.work_grace` is over, which is 5 minutes when nothing is set. Where no other is
   left, start a new one in the same way: it fetches the ledger from the server first.
-- An item with no repository is worked on here while the container is prime. Its files
-  are at the git remote of the factory, so the next prime goes on with them.
+- The commands of an item with no repository run here while the container is prime. Its files
+  are at the git remote of the factory, so the next prime goes on with them, and so does a
+  machine that an agent works on the item.
+
+To have such a container only catch what comes in, hand it out and watch it, give it no work
+of an agent:
+
+- Start it with `SATELLE_CAN_RUN=orchestrator`, and let `orchestrator` list no workflow with a
+  step or gate that calls an agent, as in `orchestrator = []`. Then it starts no session of any
+  kind, its machine check asks for no agent, and it needs no agent program and no sign-in for one.
+- List each workflow in a role of the machines that work, as in
+  `builder = ["delivery", "request", "tidy"]`. These then run every agent, also the ones of
+  tasks and requests, the reviews of `look` and the answers in the talk of a request. While
+  none of them is there such a session waits, and `satelle status` names the roles.
+- Set `prime = true` at no step with `agent`: this container would have to do it, and does not.
+- Give the factory a git remote that every machine can push to. The files of an item with no
+  repository go through it.
+- What stays on the container are commands: those of steps with `prime = true`, those of an item
+  with no repository, those of a gate of `look`, and the one that applies the substrate. So it
+  still needs the tools and secrets of these.
+
+[Which machine a step goes to](SUBSTRATE.md#which-machine-a-step-goes-to) has the rules.
 
 ### Whether a worker is well
 

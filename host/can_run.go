@@ -139,16 +139,44 @@ func (f *Factory) rolesWith(a engine.Action) (roles []string, of string, byWorkf
 	return roles, of, byWorkflow
 }
 
-func (f *Factory) staysOnPrime(a engine.Action) bool {
-	if a.Prime || a.Look != nil || f.applies(a) {
-		return true
+func (f *Factory) lead() cloud.Host {
+	if prime, named := cloud.PrimeOf(f.role.known()); named {
+		return prime
 	}
-	target, err := f.target(a.Item)
-	return err == nil && target == ""
+	return cloud.Host{This: true}
 }
+
+func (f *Factory) isLead(h cloud.Host) bool {
+	lead := f.lead()
+	return h.This == lead.This && (h.This || h.ID == lead.ID)
+}
+
+func (f *Factory) rolesDecide(workflow, gate string) bool {
+	roles, _, _ := f.rolesWith(engine.Action{Workflow: workflow, Gate: gate})
+	lead := f.lead()
+	return len(roles) != 0 && len(f.canRun(lead).Roles) != 0 && (len(f.role.known()) > 1 || !f.callsAgents(lead))
+}
+
+func (f *Factory) withoutCommits(a engine.Action) bool {
+	target, err := f.target(a.Item)
+	return a.Kind == ofTalk || err == nil && target == ""
+}
+
+func (f *Factory) byRole(a engine.Action) bool {
+	return a.Agent != "" && !a.Prime && (a.Look != nil || f.withoutCommits(a)) && f.rolesDecide(a.Workflow, a.Gate)
+}
+
+func (f *Factory) staysOnPrime(a engine.Action) bool {
+	return a.Prime || f.applies(a) || (a.Look != nil || f.withoutCommits(a)) && !f.byRole(a)
+}
+
+func (f *Factory) roleless(h cloud.Host) bool { return !f.isLead(h) && len(f.canRun(h).Roles) == 0 }
 
 func (f *Factory) lacksRole(a engine.Action, h cloud.Host, prime bool) string {
 	roles, of, _ := f.rolesWith(a)
+	if f.roleless(h) && f.byRole(a) {
+		return fmt.Sprintf("it has no roles, and a session of %s goes here only to a machine with a role for it", of)
+	}
 	why := f.canRun(h).lacksRoles(roles, of)
 	if why != "" && prime && f.staysOnPrime(a) {
 		return ""
@@ -198,6 +226,13 @@ func (f *Factory) withoutRole(a engine.Action, serving bool) string {
 	if !a.Works() && a.Kind != engine.KindCheck {
 		return ""
 	}
+	if why := f.noneFor(a, serving); why != "" {
+		return why + ": " + engine.WorkOf(a.Gate)
+	}
+	return ""
+}
+
+func (f *Factory) noneFor(a engine.Action, serving bool) string {
 	roles, _, byWorkflow := f.rolesWith(a)
 	if !byWorkflow || f.staysOnPrime(a) {
 		return ""
@@ -205,7 +240,7 @@ func (f *Factory) withoutRole(a engine.Action, serving bool) string {
 	if slices.ContainsFunc(f.there(serving), func(h cloud.Host) bool { return f.lacksRole(a, h, false) == "" }) {
 		return ""
 	}
-	return waitsFor(a.Workflow, roles) + ": " + engine.WorkOf(a.Gate)
+	return waitsFor(a.Workflow, roles)
 }
 
 func (f *Factory) yieldsRole(ctx context.Context, n cloud.Naming) error {

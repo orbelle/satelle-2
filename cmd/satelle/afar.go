@@ -95,7 +95,15 @@ func (c call) afar(f *host.Factory, name string) error {
 			return err
 		}
 	}
-	a, err := f.Command(c.ctx, cloud.Command{Act: name, Args: c.given.args, Text: text, Commit: c.given.commit, Terminal: c.typed, By: c.given.by.Name, Kind: c.given.by.Kind})
+	command := cloud.Command{Act: name, Args: c.given.args, Text: text, Commit: c.given.commit, Terminal: c.typed, By: c.given.by.Name, Kind: c.given.by.Kind}
+	sends := f.Command
+	if as := c.given.by.StandsIn; as != nil {
+		command.Session = as.Session
+		sends = func(ctx context.Context, command cloud.Command) (cloud.Answer, error) {
+			return f.ActElsewhere(ctx, as.Item, command)
+		}
+	}
+	a, err := sends(c.ctx, command)
 	if err != nil {
 		return err
 	}

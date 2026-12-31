@@ -9,6 +9,9 @@ import (
 )
 
 func (f *Factory) leavesTo(a engine.Action, h cloud.Host) (why string) {
+	if a.Kind == ofTalk {
+		return ""
+	}
 	name := f.machineOf(h)
 	f.Book.View(func(applied engine.Applied, state engine.State) {
 		long, leaves := applied.Leaves(name, a.Workflow)

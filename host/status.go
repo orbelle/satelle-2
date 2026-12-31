@@ -534,6 +534,9 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		}
 		s.due(a, asides[a.Item], room)
 	}
+	if s.Replaced == "" && prime && (lacks == nil || f.role.many()) {
+		s.Waits = append(s.Waits, f.talksWaiting(serving)...)
+	}
 	if err := f.ofMissing(&s, alone, lost, trials); err != nil {
 		return Status{}, err
 	}

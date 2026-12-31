@@ -567,7 +567,7 @@ cy = ["keeper"]
 	w.apply()
 	hosts := []cloud.Host{{ID: 1, Principal: "bo"}, {ID: 2, Principal: "founder", Manages: true}, {ID: 3, Principal: "cy", Manages: true}}
 	from := func(name, account string, host int64, head uint64) (Caller, error) {
-		return w.CallerOf(Carried{cloud.Command{ID: "cmd_" + rand.Text(), By: name, Kind: ledger.KindPerson, Account: account, Host: host}, hosts, cloud.Head{Sequence: head}})
+		return w.CallerOf(Carried{cloud.Command{ID: "cmd_" + rand.Text(), By: name, Kind: ledger.KindPerson, Account: account, Host: host}, hosts, cloud.Head{Sequence: head}, ""})
 	}
 	acts := func(id, name, account string) map[string]error {
 		t.Helper()
@@ -654,5 +654,60 @@ func TestARefusalWhoseAnswerIsLostIsNotToldAsDone(t *testing.T) {
 	must(t, err)
 	if done.Answer.Exit == nil || *done.Answer.Exit != 1 || !strings.Contains(string(done.Answer.Err), "story new was refused: it is entry ") {
 		t.Errorf("it is told as %+v, with %q", done.Answer, done.Answer.Err)
+	}
+}
+
+func TestAnAgentElsewhereActsAsTheOrchestratorOnlyWhileItsWorkIsOpen(t *testing.T) {
+	t.Parallel()
+	stage := t.TempDir()
+	runsAs(t, "steers-apart", asAgent("touch "+stage+"/at\nwhile [ ! -e "+stage+"/open ]; do sleep 0.1; done\n"))
+	t.Cleanup(func() { write(t, filepath.Join(stage, "open"), "") })
+	s := newSite(t, cloudtest.Migrated(t))
+	all := s.apart(map[string]string{
+		configFile:             "name = \"trial\"\n[session]\ngone_after = \"1h\"\nyields_after = \"1h\"\n[machine]\n[repositories.child]\npath = \"../child\"\nbranch = \"main\"\n",
+		"workflows/small.toml": strings.Replace(works, "writes", "orchestrates = true\nwrites", 1), "skills/do.md": "Do it.\n", agentsFile: modelled("coder", "steers-apart", "one"),
+		"workflows/rules.toml": strings.Replace(forgerRoles, ", \"wish\"", "", 1) + onlyRule,
+	}, []string{"forger"}, nil)
+	a, b, c := all[0], all[1], all[2]
+	ran := a.carries(func() {})
+	carry := a.Carry
+	a.Carry = func(ctx context.Context, c Carried) (cloud.Answer, error) {
+		answer, err := carry(ctx, c)
+		if err != nil {
+			return cloud.Answer{Refused: err.Error()}, nil
+		}
+		return answer, nil
+	}
+	a.serve()
+	a.says("this machine is prime under number")
+	b.serve()
+	c.serve()
+	must(t, a.Book.Create("sto_1", engine.Created{Title: "one"}, ann))
+	a.until("the agent is at work elsewhere", func() bool { return exists(filepath.Join(stage, "at")) && a.lastOn("sto_1", "first") == "host 2" })
+	asks := func(m *member, title, session string) error {
+		command := newNote(title)
+		command.By, command.Kind, command.Session = "coder", ledger.KindAgent, session
+		_, err := m.ActElsewhere(t.Context(), "sto_1", command)
+		return err
+	}
+	session := a.did("sto_1", engine.OpStarted)[0].Session
+	must(t, asks(b, "by the agent", session))
+	made := a.titled("by the agent")
+	if len(made) != 1 {
+		t.Fatalf("the prime has %v", made)
+	}
+	events, err := a.Log(made[0])
+	must(t, err)
+	if by := events[0]; by.ActorKind != ledger.KindAgent || by.Actor != "coder" {
+		t.Errorf("the record names %+v", by)
+	}
+	const over = "that let it act as the orchestrator is over"
+	holds(t, asks(b, "under another session", newUUID()), over)
+	holds(t, asks(c, "from another machine", session), over)
+	write(t, filepath.Join(stage, "open"), "")
+	a.until("the work of the agent ends", func() bool { return a.ended("sto_1") })
+	holds(t, asks(b, "too late", session), over)
+	if n := ran.Load(); n != 1 {
+		t.Errorf("%d acts were carried out", n)
 	}
 }

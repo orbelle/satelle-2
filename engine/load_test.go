@@ -567,7 +567,7 @@ func TestOnlyWorkOfACommandOrAnAgentCanGoWithoutAPlace(t *testing.T) {
 	}
 }
 
-func TestOnlyAnAgentOnThePrimeOfAFactoryThatHearsSessionsOrchestrates(t *testing.T) {
+func TestOnlyAnAgentOfAFactoryThatHearsSessionsOrchestrates(t *testing.T) {
 	t.Parallel()
 	const at = "workflow delivery, step "
 	whole := StandIn{GoneAfter: Duration(time.Minute), YieldsAfter: Duration(time.Minute)}
@@ -578,7 +578,7 @@ func TestOnlyAnAgentOnThePrimeOfAFactoryThatHearsSessionsOrchestrates(t *testing
 	}{
 		{"code", "prime = true", &whole, ""},
 		{"pr", "prime = true", &whole, at + "pr: it has orchestrates, and only an agent can act as the orchestrator"},
-		{"code", "", &whole, at + "code: it has orchestrates, and only the prime records what the orchestrator does, so it needs prime = true"},
+		{"code", "", &whole, ""},
 		{"code", "prime = true", &StandIn{YieldsAfter: whole.YieldsAfter}, at + "code: it has orchestrates, and without session.gone_after nobody knows whether a session is there"},
 		{"code", "prime = true", &StandIn{GoneAfter: whole.GoneAfter}, at + "code: it has orchestrates, and without session.yields_after nothing says how long what waits is left to a session"},
 	} {
@@ -671,7 +671,7 @@ func TestOnlyAGateThatIsGivenToAMachineCanBeMarkedToRunApart(t *testing.T) {
 		"review":       "",
 		"legal":        "",
 		"owner":        "gate owner: it has apart = true, and a person is no machine",
-		"still-wanted": "workflow delivery, look: gate still-wanted has apart = true, and a waiting story is looked at on the prime",
+		"still-wanted": "workflow delivery, look: gate still-wanted has apart = true, and a waiting story is looked at by this gate alone",
 	} {
 		at := "[gates." + gate + "]"
 		set := loaded(t, lookedAt(t, "factory.toml", at, at+"\napart = true"))

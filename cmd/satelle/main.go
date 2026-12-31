@@ -28,6 +28,7 @@ var usage = `satelle COMMAND
                                     lose an agent or repository it still needs;
                                     where can_run gives roles, each workflow has to be in a role;
                                     a role can also list a gate, which has to be there;
+                                    a step with orchestrates needs no prime = true;
                                     a workflow that a machine leaves to others has to be there and needs a time;
                                     pool names the command that starts and stops machines, the secret it needs and
                                     how long a machine may be idle

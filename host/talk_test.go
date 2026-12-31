@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
 	"github.com/orbelle/satelle/v2/staff"
@@ -46,6 +47,24 @@ func advising(t *testing.T) *member {
 	m.edit(configFile, "[machine]", roster+"[machine]")
 	m.put(nil)
 	return m
+}
+
+func wishing(model, roles string) map[string]string {
+	return map[string]string{"workflows/wish.toml": wishes, "workflows/small.toml": works, "workflows/rules.toml": roles + wishRules, "skills/advise.md": "Help them.\n", "skills/do.md": "Do it.\n",
+		agentsFile: coder + strings.Replace(adviser, "model = \"adviser\"", "model = \""+model+"\"", 1), "scripts/split": "#!/bin/sh\ntrue\n",
+		configFile: "name = \"trial\"\n" + roster + "[machine]\n[repositories.child]\npath = \"../child\"\nbranch = \"main\"\n"}
+}
+
+func (m *member) answerers(id string) (who []string) {
+	m.t.Helper()
+	for _, e := range m.events0() {
+		if e.Subject == id && e.Operation == engine.OpTalkBegun {
+			var begun struct{ Worker string }
+			must(m.t, json.Unmarshal([]byte(e.Evidence), &begun))
+			who = append(who, begun.Worker)
+		}
+	}
+	return who
 }
 
 func (w *trial) wishes(id string, by engine.Actor, text string) {
@@ -271,5 +290,31 @@ func TestTheFallbackAnswersATalkWhereTheAgentIsNotSignedIn(t *testing.T) {
 	must(t, m.Book.Say("sto_spared", "answer It could ring.", cy))
 	if last := m.answered("sto_spared", 2).Lines[1]; last.Failed || last.By != "second" || last.Text != "It could ring." {
 		t.Errorf("the answer is %+v", last)
+	}
+}
+
+func TestARequestIsAnsweredOnlyByAMachineWhoseRolesHaveItsWorkflow(t *testing.T) {
+	t.Parallel()
+	called := filepath.Join(t.TempDir(), "called")
+	runsAs(t, "advises-apart", "echo at >> "+called+"\n"+asAgent(":"))
+	s := newSite(t, cloudtest.Migrated(t))
+	all := s.apart(wishing("advises-apart", forgerRoles), nil, []string{"forger"})
+	a, plain, forger := all[0], all[1], all[2]
+	a.serve()
+	a.says("this machine is prime under number")
+	a.wishes("sto_bell", cy, "A bell")
+	must(t, a.Book.Say("sto_bell", "How loud?", cy))
+	const waits = "waits for a machine that can run forger: the answer to the request"
+	a.waits("sto_bell", waits)
+	if exists(called) || len(a.answerers("sto_bell")) != 0 {
+		t.Errorf("a prime whose roles have no work of an agent started its agent: %v", a.answerers("sto_bell"))
+	}
+	plain.serve()
+	a.knowsOf(2)
+	a.waits("sto_bell", waits)
+	forger.serve()
+	last := a.answered("sto_bell", 2).Lines[1]
+	if who := a.answerers("sto_bell"); last.Text != "It is done." || last.Failed || !slices.Equal(who, []string{"host 3"}) {
+		t.Errorf("the answer is %+v, from %q", last, who)
 	}
 }

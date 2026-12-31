@@ -20,6 +20,7 @@ import (
 const (
 	attempted = iota
 	checked
+	talked
 )
 
 const (
@@ -332,14 +333,14 @@ func (f *Factory) endLeases() error {
 	if err != nil || last != j.Sent {
 		return err
 	}
-	open := f.Book.Begun(func(a engine.Action) bool { return true })
+	open, turns := f.Book.Begun(func(a engine.Action) bool { return true }), f.talkTurns()
 	f.share.mu.Lock()
 	defer f.share.mu.Unlock()
 	f.share.expected = slices.DeleteFunc(f.share.expected, func(l cloud.Lease) bool {
 		return !slices.ContainsFunc(open, func(a engine.Action) bool { return carriedBy(a, l) })
 	})
 	for _, l := range f.share.leases {
-		if l.Event <= last && !slices.Contains(f.share.ends, l.ID) && !slices.ContainsFunc(open, func(a engine.Action) bool { return carriedBy(a, l) }) {
+		if l.Event <= last && !slices.Contains(f.share.ends, l.ID) && turnOf(turns, l) < 0 && !slices.ContainsFunc(open, func(a engine.Action) bool { return carriedBy(a, l) }) {
 			f.share.ends = append(f.share.ends, l.ID)
 		}
 	}
@@ -350,12 +351,16 @@ func carriedBy(a engine.Action, l cloud.Lease) bool {
 	return a.Event() == l.Event && (a.Kind == engine.KindCheck) == (l.Turn == checked)
 }
 
+func turnOf(turns []engine.Item, l cloud.Lease) int {
+	return slices.IndexFunc(turns, func(it engine.Item) bool { return l.Turn == talked && it.Talk.Turn.ID == l.Event })
+}
+
 func (f *Factory) take(ctx context.Context, leases []cloud.Lease) error {
 	host, me := f.role.this(), f.me()
 	own := f.share.own()
 	offers, err := f.offers()
 	begun := f.Book.Begun(func(engine.Action) bool { return true })
-	turns := make([]uint64, len(begun))
+	talks, turns := f.talkTurns(), make([]uint64, len(begun))
 	for i, a := range begun {
 		turns[i] = f.turn(a)
 	}
@@ -379,6 +384,10 @@ func (f *Factory) take(ctx context.Context, leases []cloud.Lease) error {
 			t.kept = l.Result != ""
 		}
 		if l.Host != host || l.Result != "" || l.Milliseconds <= 0 || s.tasks[l.ID] != nil {
+			continue
+		}
+		if i := turnOf(talks, l); i >= 0 && talks[i].Talk.Turn.Worker == me {
+			f.carryTalk(ctx, l, talks[i])
 			continue
 		}
 		i := slices.IndexFunc(begun, func(a engine.Action) bool {
@@ -426,19 +435,37 @@ func (f *Factory) carry(ctx context.Context, l cloud.Lease, a engine.Action) {
 		} else {
 			p = f.carryOut(context.WithValue(ctx, inHand{}, h), a)
 		}
-		text, err := json.Marshal(p)
-		if err != nil {
-			text = []byte(`{"Lost":"the result cannot be written"}`)
-		}
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		s.letGo(h)
-		if ctx.Err() != nil || s.handed {
-			return
-		}
-		t.result = string(text)
-		s.hurry.Store(true)
+		s.gives(ctx, t, p)
 	})
+}
+
+func (f *Factory) carryTalk(ctx context.Context, l cloud.Lease, it engine.Item) {
+	s := &f.share
+	ctx, cancel := context.WithCancel(ctx)
+	t := &task{lease: l, cancel: cancel}
+	s.tasks[l.ID] = t
+	s.all.Go(func() {
+		defer cancel()
+		p := f.answersElsewhere(ctx, it)
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.gives(ctx, t, p)
+	})
+}
+
+func (s *share) gives(ctx context.Context, t *task, p parcel) {
+	if ctx.Err() != nil || s.handed {
+		return
+	}
+	text, err := json.Marshal(p)
+	if err != nil {
+		text = []byte(`{"Lost":"the result cannot be written"}`)
+	}
+	t.result = string(text)
+	s.hurry.Store(true)
 }
 
 func (f *Factory) carryOut(ctx context.Context, a engine.Action) parcel {
@@ -467,7 +494,7 @@ func (f *Factory) carryOut(ctx context.Context, a engine.Action) parcel {
 		if a.Kind == engine.KindCold && exists(f.sessionDir(a.Session)) {
 			a.Session = ""
 		}
-		if err == nil && !p.hasCommits() {
+		if err == nil && !p.hasCommits() && a.Agent == "" {
 			err = errors.New("the files of an item with no repository stay on the orchestrator")
 		}
 		if err == nil {
@@ -483,7 +510,7 @@ func (f *Factory) carryOut(ctx context.Context, a engine.Action) parcel {
 		return p
 	}
 	var r engine.Report
-	if a.Gate != "" && h.at() == nil && p.commit(ctx, "HEAD") != a.Revision.ID {
+	if a.Gate != "" && h.at() == nil && p.hasCommits() && p.commit(ctx, "HEAD") != a.Revision.ID {
 		h.goes(after)
 		r = engine.Report{Verdict: engine.Cannot, Barred: true, Reason: fmt.Sprintf("the work of %s goes on from %s here, and that is judged next", a.Item, a.Revision.ID)}
 	} else {
@@ -632,10 +659,17 @@ func (s spread) Run(ctx context.Context, a engine.Action) engine.Report {
 			f.gaveBack.Store(refusal{worker: who}, back{time.Now().Add(silence), r.Lost})
 		}
 	} else if p.Now != nil {
+		at, err := f.place(ctx, a.Item)
+		if err == nil && !at.hasCommits() {
+			if err := f.getsFiles(ctx, at, p.Now.ID); err != nil {
+				why := veil(fmt.Sprintf("the files of %s did not come here from %s: %v", a.Item, f.role.name(host), err))
+				return engine.Report{Verdict: engine.Cannot, Reason: why, Lost: why}
+			}
+		}
 		f.pushed.Store(a.Item, p.Now.ID)
 		ctx, cancel := context.WithTimeout(ctx, answering)
 		defer cancel()
-		if at, err := f.place(ctx, a.Item); err == nil && at.hasCommits() && at.repository.there(ctx) == nil {
+		if err == nil && at.hasCommits() && at.repository.there(ctx) == nil {
 			at.repository.fetch(ctx, a.Item, p.Now.ID)
 		}
 	}
@@ -722,7 +756,13 @@ func (f *Factory) goes(a engine.Action) bool {
 
 func (f *Factory) held() map[string]map[string][]engine.Action {
 	held := map[string]map[string][]engine.Action{}
-	for _, a := range f.Book.Begun(func(a engine.Action) bool { return a.Worker != "" }) {
+	open := f.Book.Begun(func(a engine.Action) bool { return a.Worker != "" })
+	for _, it := range f.talkTurns() {
+		a := theAnswer(it, it.Talk.Turn.Agent)
+		a.Worker = cmp.Or(it.Talk.Turn.Worker, worker)
+		open = append(open, a)
+	}
+	for _, a := range open {
 		who := a.Worker
 		if who == worker {
 			who = f.me()
@@ -805,6 +845,8 @@ type offer struct {
 	Absent []string `json:"absent,omitempty"`
 
 	Pool *poolOffer `json:"pool,omitempty"`
+
+	Sessions bool `json:"sessions,omitempty"`
 }
 
 type obstacle struct {
@@ -1131,7 +1173,7 @@ func (f *Factory) unfit(ctx context.Context, h cloud.Host, a engine.Action, targ
 		if f.applies(a) {
 			return "what applies commits of the factory runs on the orchestrator", never
 		}
-		if a.Look != nil {
+		if a.Look != nil && f.staysOnPrime(a) {
 			return "a waiting story is looked at on the orchestrator", never
 		}
 		if !ok && h.Runs() == nil {
@@ -1143,10 +1185,12 @@ func (f *Factory) unfit(ctx context.Context, h cloud.Host, a engine.Action, targ
 		if o.Ends {
 			return "it starts nothing new until it has changed its program", perhaps
 		}
-		if target == "" {
-			return "the files of an item with no repository stay on the orchestrator", never
+		if a.Look != nil || target == "" {
+			if why := f.takesNoSession(ctx, o, a, target); why != "" {
+				return why, never
+			}
 		}
-	} else if f.role.started && target == "" {
+	} else if f.role.started && target == "" && a.Kind != ofTalk {
 		if remote, err := f.filesRemote(ctx); err == nil && remote == "" {
 			return "the files of an item with no repository would be lost with this machine", never
 		}
@@ -1181,8 +1225,38 @@ func (f *Factory) unfit(ctx context.Context, h cloud.Host, a engine.Action, targ
 	return f.roomAt(ctx, h, o, a, held)
 }
 
+func (f *Factory) takesNoSession(ctx context.Context, o offer, a engine.Action, target string) string {
+	if f.staysOnPrime(a) {
+		return "the files of an item with no repository stay on the orchestrator"
+	}
+	if !o.Sessions {
+		return "its satelle does not take such a session yet, and has to be updated"
+	}
+	if target != "" || a.Kind == ofTalk {
+		return ""
+	}
+	remote, err := f.filesRemote(ctx)
+	if err != nil {
+		return err.Error()
+	}
+	if remote == "" {
+		return "the factory has no git remote that brings the files of an item with no repository to it"
+	}
+	return ""
+}
+
 func (f *Factory) roomAt(ctx context.Context, h cloud.Host, o offer, a engine.Action, held map[string][]engine.Action) (why string, is refusing) {
 	if a.Kind == engine.KindCheck {
+		return "", perhaps
+	}
+	if a.Kind == ofTalk {
+		agents, err := f.agentsFor(ctx, a)
+		if err != nil {
+			return err.Error(), perhaps
+		}
+		if most, open := agents[a.Agent].AtOnce, sessions(f.held()[h.Worker()], a.Agent); most != 0 && open >= most {
+			return fmt.Sprintf("agent %s has %d of %d sessions open", a.Agent, open, most), perhaps
+		}
 		return "", perhaps
 	}
 	if h.This {
