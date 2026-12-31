@@ -4,6 +4,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/store"
 )
@@ -22,6 +24,12 @@ func (s stage) steps(t *testing.T, n int, serving ...store.Machine) {
 			s.beat(t, who, false)
 		}
 	}
+}
+
+func (s stage) silentFor(t *testing.T, conn *pgx.Conn, d time.Duration) {
+	t.Helper()
+	ms := count(t, conn, "SELECT (extract(epoch FROM clock_timestamp() - max(lost)) * 1000)::bigint FROM cloud.hosts")
+	s.away(t, d-time.Duration(ms)*time.Millisecond)
 }
 
 func (s stage) fallsSilent(t *testing.T, prime, next store.Machine) uint64 {
@@ -62,14 +70,19 @@ func TestOnlyAMachineThatLostTheLeadBySilenceWaitsFiveMinutesToGetItBack(t *test
 			s := open(t)
 			account, _ := s.ann(t)
 			first, other := s.joined(t, account, cloud.ByPerson), other(t, s, account)
+			conn := connect(t, s.Owner)
 			for range 2 {
 				term := s.fallsSilent(t, first, other)
 				s.stays(t, "when the silent one is back", other, term)
-				for range stillQuiet {
-					s.steps(t, 1, first)
-					s.stays(t, "within the 5 minutes", other, term)
+				for n := range quietEnds {
+					s.silentFor(t, conn, time.Duration(n+1)*step)
+					s.beat(t, first, false)
+					if n < stillQuiet {
+						s.stays(t, "within the 5 minutes", other, term)
+					} else {
+						s.beat(t, other, false)
+					}
 				}
-				s.steps(t, quietEnds-stillQuiet, first, other)
 				if n := s.beat(t, other, false); !n.Prime || !n.Yield {
 					t.Fatalf("after the 5 minutes the prime is told %+v", n)
 				}
