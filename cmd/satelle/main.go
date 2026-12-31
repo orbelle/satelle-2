@@ -33,6 +33,10 @@ var usage = `satelle COMMAND
                                     a workflow that a machine leaves to others has to be there and needs a time;
                                     pool names the command that starts and stops machines, the secret it needs and
                                     how long a machine may be idle
+  newer [--revision REVISION] [FILE]
+                                    list what changed in the source of this factory since the commit that
+                                    satelle.toml names, and whether each file was changed here too; with FILE print
+                                    the change of that file for git apply; it changes nothing
   apply                             apply the committed .satelle folder; where the factory names a workflow for that,
                                     only a step of a story in it does, and applies what the story landed
   apply --first REASON              for a person at a terminal: the first apply of such a factory
@@ -383,7 +387,9 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	if endsSoon(name) {
 		defer c.endedByForce()()
 	}
-	defer heard(ctx, name, args)()
+	if name != "newer" {
+		defer heard(ctx, name, args)()
+	}
 	if do, ok := anywhere[name]; ok {
 		c.args = args
 		return do(c)
@@ -574,6 +580,7 @@ var anywhere = map[string]func(call) error{
 var outside = map[string]func(call, string) error{
 	"init":            call.init,
 	"check":           call.check,
+	"newer":           call.newer,
 	"login":           call.login,
 	"logout":          call.logout,
 	"update":          call.update,
