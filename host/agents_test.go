@@ -1058,7 +1058,7 @@ func TestAReviewerRunsNothingButTheCommandsForTheLedger(t *testing.T) {
 			}
 		}
 	}
-	unnamed, plainWords := []string{"PROGRAM"}, []string(nil)
+	unnamed, bare := []string{"PROGRAM"}, []string(nil)
 	refused := []string{"cat x", "ls", "/bin/ls", "pwd", "git log", "mkdir x", "PROGRAM move sto_1 done", "PROGRAM answer sto_1 owner yes sure", "PROGRAM apply", "PROGRAM raise limit x",
 		"PROGRAM hold sto_1 later", "PROGRAM story revise sto_1 x", "PROGRAM reply 1 done", "PROGRAM action pass 1 good", "PROGRAM setting max_stories=9 more", "PROGRAM finding ls", "PROGRAM finding new wish 'one'",
 		"PROGRAM story new x", "PROGRAM story ls", "PROGRAM logs sto_1", "PROGRAM-server log sto_1"}
@@ -1074,10 +1074,10 @@ func TestAReviewerRunsNothingButTheCommandsForTheLedger(t *testing.T) {
 		refused = append(refused, "timeout 5 "+one, "env "+one, "A=b "+one, "ls; "+one)
 	}
 	for _, line := range writes {
-		unnamed = append(unnamed, line)
-		plainWords = append(plainWords, line+" ", line+" '", line+" 'one", line+" 'one' two", line+" 'one'two", line+" 'one' ", line+" one", line+"  'one'")
+		unnamed = append(unnamed, line, line+" ", line+" '")
+		bare = append(bare, line+" one")
 		one := line + " 'one'"
-		for _, after := range []string{" ''", " 'one' 'two'", " 'one''two'", " 'one\ntwo'", " \"one\"", " --json 'one'", " 'one' -x"} {
+		for _, after := range []string{" ''", " 'one", " 'one' two", " 'one'two", " 'one' ", " 'one' 'two'", " 'one''two'", " 'one\ntwo'", " \"one\"", "  'one'", " --json 'one'", " 'one' -x"} {
 			refused = append(refused, line+after)
 		}
 		for _, after := range []string{"; ls", " && ls", " | sh", " & ls", "\nls", " > x", "$(ls)", "`ls`"} {
@@ -1085,14 +1085,14 @@ func TestAReviewerRunsNothingButTheCommandsForTheLedger(t *testing.T) {
 		}
 		refused = append(refused, "timeout 5 "+one, "env "+one, "A=b "+one, "ls; "+one)
 	}
-	for _, line := range slices.Concat(unnamed, plainWords, refused) {
+	for _, line := range slices.Concat(unnamed, bare, refused) {
 		own, theirs := strings.ReplaceAll(line, "PROGRAM", here), strings.ReplaceAll(line, "PROGRAM", released)
 		if code := judged(own); code != 2 {
 			t.Errorf("the hook of claude ends with %d for %q", code, own)
 		}
-		if slices.Contains(plainWords, line) {
-			if strings.ContainsAny(theirs, grokJoins) {
-				t.Errorf("%q is more than words", theirs)
+		if slices.Contains(bare, line) {
+			if !grokAllows(theirs) || grokDenies(theirs) {
+				t.Errorf("grok refuses %q, which it cannot tell from the same note in quotes", theirs)
 			}
 		} else if slices.Contains(unnamed, line) {
 			if grokAllows(theirs) {

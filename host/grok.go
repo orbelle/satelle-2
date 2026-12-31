@@ -99,10 +99,10 @@ func grokRunning(finds string, reads, notes []string) (args []string) {
 		}
 	}
 	for _, begins := range notes {
-		args = append(args, "--allow", "Bash("+begins+"*)")
+		args = append(args, "--allow", "Bash("+begins+"[!' ]*)")
 		shortWhole = append(shortWhole, short(begins))
 		for _, begins := range []string{begins, short(begins)} {
-			more = append(more, begins+"''", begins+"'*'*'*", begins+"*[*]*", begins+"*[?]*", begins+"*[~]*", begins+"*[[]*")
+			more = append(more, begins+" *", begins+"''", begins+"'*[!']", begins+"'*'*'*", begins+"*[*]*", begins+"*[?]*", begins+"*[~]*", begins+"*[[]*")
 		}
 	}
 	for _, glob := range slices.Concat(grokOthers(shortReads, shortWhole), []string{"* -*", base + "-*", "*[" + grokJoins + "]*"}, more) {
