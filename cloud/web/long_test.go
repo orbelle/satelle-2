@@ -625,7 +625,7 @@ func TestAPageTakesAtMostTenStatementsAndTheSameRowsHoweverLargeTheFactoryIs(t *
 		return time.Now().AddDate(0, 0, -30).Add(time.Duration(minutes) * time.Minute).UTC().Format(time.RFC3339Nano)
 	}
 	life[0].At = past(0)
-	events, stories := ledger.Append(nil, life[0]), 0
+	events, stories, hidden := ledger.Append(nil, life[0]), 0, 0
 	adds := func(n int, of []ledger.Event, ended bool) {
 		for range n {
 			for _, e := range of[1:] {
@@ -634,7 +634,9 @@ func TestAPageTakesAtMostTenStatementsAndTheSameRowsHoweverLargeTheFactoryIs(t *
 				}
 				events = ledger.Append(events, e)
 			}
-			stories++
+			if stories++; ended {
+				hidden++
+			}
 		}
 	}
 	adds(1_896, short, true)
@@ -694,14 +696,23 @@ func TestAPageTakesAtMostTenStatementsAndTheSameRowsHoweverLargeTheFactoryIs(t *
 				route += "/{item}"
 			}
 			var one load
+			body := ""
 			one.touched = l.touches(func(*relay) {
 				l.fetch("/f/north/"+path, "")
 				before := made()
 				got := l.ask("/f/north/"+path, "GET /f/{factory}/"+route, "")
+				body = got.body
 				if one.statements, one.rows = made()-before, got.rows; !itself(got) || one.statements == 0 || one.statements > most {
 					t.Errorf("among %d stories %s answers %d after %d statements, and may take %d:\n%s", stories, path, got.status, one.statements, most, got.body)
 				}
 			})
+			if path == "stories" {
+				if !strings.Contains(body, fmt.Sprintf("%d ended", hidden)) {
+					t.Errorf("among %d stories the list does not say that it hides %d:\n%s", stories, hidden, body)
+				}
+				const loads = 2
+				one.touched["live_items"] -= int64(loads * hidden)
+			}
 			last.pages[path] = one
 		}
 		return last
@@ -726,9 +737,6 @@ func TestAPageTakesAtMostTenStatementsAndTheSameRowsHoweverLargeTheFactoryIs(t *
 	}
 	if few.pages, all.pages = nil, nil; !reflect.DeepEqual(few, all) {
 		t.Errorf("with 104 open stories a load of Active takes %+v among 2000 stories, and %+v among 20000", few, all)
-	}
-	if true {
-		return
 	}
 	grows(936, life, false)
 	loads(120)

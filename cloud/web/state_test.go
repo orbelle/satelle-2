@@ -23,6 +23,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
+	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/internal/browsertest"
 	"github.com/orbelle/satelle/v2/internal/testutil"
@@ -301,6 +302,7 @@ func TestTheMenuReadsNoMoreOfALongerLedgerAndAPageReadsNothingOfAnotherFactory(t
 	}
 	north := grown(t, 100, 10, 100, now)
 	const most = 40
+	sums := map[string]bool{"GET /f/{factory}/stories": true, "GET /f/{factory}/performance": true, "GET /f/{factory}/performance/{key}": true}
 	read, ledgers := map[string]map[string]int64{}, map[string]int64{}
 	for _, ended := range []int{40, 400} {
 		l := largeOf(t, north)
@@ -341,8 +343,8 @@ func TestTheMenuReadsNoMoreOfALongerLedgerAndAPageReadsNothingOfAnotherFactory(t
 				}
 			})
 			was := read[path]
-			if more := got["live_items"] - was["live_items"]; was != nil && more != 0 && max(more, -more) <= 100+openStories {
-				t.Logf("%s finds its stories by another index, which names %d more of its own factory", path, more)
+			if more := got["live_items"] - was["live_items"]; was != nil && sums[at.route] && max(more, -more) == openStories {
+				t.Logf("%s finds the ended stories by an index that also names the %d open ones of its own factory, or without it", path, openStories)
 				got["live_items"] = was["live_items"]
 			}
 			if was != nil && !maps.Equal(got, was) {
@@ -580,7 +582,7 @@ func tileFor(factory, body string) string {
 
 func (l *large) empties() {
 	l.t.Helper()
-	for _, table := range []string{"live_troubles", "live_strays", "live_sections", "live_events", "live_revisions", "live_schedules", "live_sets", "live_items", "live", "replays"} {
+	for _, table := range []string{"live_values", "live_troubles", "live_strays", "live_sections", "live_events", "live_revisions", "live_schedules", "live_sets", "live_items", "live", "replays"} {
 		cloudtest.Exec(l.t, l.Owner, "DELETE FROM cloud."+table)
 	}
 }
@@ -596,9 +598,21 @@ func TestEveryPageAndEveryToolAnswersWithoutTheTablesOfTheOldState(t *testing.T)
 			t.Errorf("%s answers %d:\n%s", path, got.status, got.body)
 		}
 	}
-	_, token, _ := granted(t, l.server, l.browser)
+	a := l.asker()
 	for tool := range callsOf {
-		l.call(token, tool)
+		l.call(a.token, tool)
+	}
+	for _, name := range query.Names() {
+		parts := `"` + name + `":{}`
+		if name == "work" {
+			parts = `"work":{"where":{"id":"sto_00000000"}}`
+		}
+		if said, err := a.asMachine(parts); err != nil && !strings.Contains(err.Error(), "does not answer "+name) || err == nil && said[name].Rows == nil {
+			t.Errorf("a machine that asks for %s gets %v: %v", name, said, err)
+		}
+		if said := a.asClient(parts)[name]; said.Rows == nil {
+			t.Errorf("an AI client that asks for %s gets %+v", name, said)
+		}
 	}
 }
 
@@ -616,7 +630,7 @@ func withoutOldState(t *testing.T, owner string) {
 
 var (
 	ofTheLedger = regexp.MustCompile(`cloud\.events`)
-	writesRows  = regexp.MustCompile(`(?:INSERT INTO|UPDATE|DELETE FROM) cloud\.(?:live|state|form|replays)\w*`)
+	writesRows  = regexp.MustCompile(`(?:INSERT INTO|UPDATE|DELETE FROM) cloud\.(?:live|state|form|replays)\w*|cloud\.raises\(`)
 )
 
 func TestAFilledFactoryThatNobodyOpensIsNotAskedForNewEvents(t *testing.T) {
@@ -626,7 +640,7 @@ func TestAFilledFactoryThatNobodyOpensIsNotAskedForNewEvents(t *testing.T) {
 	staffs(t, l.Owner)
 	pages := l.every("north")
 	r := l.relayed(marker)
-	l.Still, l.Fills = false, time.Millisecond
+	l.Still, l.Fills = false, 100*time.Millisecond
 	l.restart()
 	const statements = "satelle_database_statements_total"
 	testutil.Until(t, 5*time.Millisecond, "the rounds of the server", func() bool { return l.metric(statements, "fill") >= 20 }, l.metrics)

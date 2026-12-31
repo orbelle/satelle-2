@@ -266,13 +266,14 @@ the number of its event. [Live rows](LIVE.md) says why, and which page reads wha
 | `cloud.live_schedules` | a schedule | how it stands |
 | `cloud.live_sets` | an applied version of the workflows | its source, the event that has it, and the steps that the list draws |
 | `cloud.live_troubles` | a trouble | how it stands, and when it ended |
+| `cloud.live_values` | a category, a repository or a tag | the newest story that has it, for what the form of a story offers |
 | `cloud.live_strays` | a commit that came past the workflows | when it was reached, whether it was seen, and its explanation |
 | `cloud.live_sections` | a part of a page, such as `active`, `stories` or `item:ID` for the page of one item | `version`, which rises with each change of what the part shows, `event`, the last event that changed it, and when. A program that reads the row by its key knows whether the part changed |
 
 **When they are written.** In the transaction that stores the event, by the program that stores it: `satelle-hub`, or
 `satelle-server` for a machine that was not told of a hub. Only the rows that the event touches are written. When the transaction
 does not commit, neither the event nor its rows are there. The login of the hub may read, add and change live rows, and not
-delete them.
+delete them, but for those of `cloud.live_values`, where a tag that no story has any more goes.
 
 **What a release adds.** The rows of a factory are not made again. `satelle-server` fills what a new release adds in the background, for a
 story or task from its row and the events about it, 20 of them in a transaction at most, and the open ones first. Until a row is filled, a page that

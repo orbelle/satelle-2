@@ -1,6 +1,7 @@
 package web_test
 
 import (
+	"context"
 	"fmt"
 	"regexp"
 	"strconv"
@@ -96,6 +97,13 @@ func TestAFactoryWhoseLiveRowsWereNeverFilledIsFilledFromItsEvents(t *testing.T)
 	}
 	staffs(t, c.Owner)
 	so := regexp.MustCompile(fmt.Sprintf(`So far (\d+) of the %d events`, len(events["north"])))
+	cloudtest.Exec(t, c.Owner, "CREATE FUNCTION cloud.halts() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_advisory_xact_lock_shared(1); RETURN NEW; END $$",
+		"CREATE TRIGGER halts BEFORE UPDATE ON cloud.replays FOR EACH ROW WHEN (OLD.reached > 0) EXECUTE FUNCTION cloud.halts()")
+	halts, goesOn := cloudtest.Connect(t, c.Owner), false
+	defer halts.Close(context.Background())
+	if _, err := halts.Exec(t.Context(), "SELECT pg_advisory_lock(1)"); err != nil {
+		t.Fatal(err)
+	}
 	c.Still = false
 	c.starts("")
 	c.starts("")
@@ -114,6 +122,12 @@ func TestAFactoryWhoseLiveRowsWereNeverFilledIsFilledFromItsEvents(t *testing.T)
 			t.Errorf("the factory is read up to %d after %v", n, seen)
 		}
 		seen = append(seen, n)
+		if n > 0 && !goesOn {
+			if _, err := halts.Exec(t.Context(), "SELECT pg_advisory_unlock(1)"); err != nil {
+				t.Fatal(err)
+			}
+			goesOn = true
+		}
 		return false
 	}, func() string { return fmt.Sprint(seen) })
 	if len(seen) == 0 || seen[len(seen)-1] == 0 {

@@ -114,7 +114,7 @@ func allLive(t *testing.T, conn *pgx.Conn, factory int64) map[string][]liveRow {
 }
 
 func keyOf(row liveRow) string {
-	return fmt.Sprint(row["id"], " ", row["item"], " ", row["name"], " ", row["version"], " ", row["base"], " ", row["event"])
+	return fmt.Sprint(row["kind"], " ", row["value"], " ", row["id"], " ", row["item"], " ", row["name"], " ", row["version"], " ", row["base"], " ", row["event"])
 }
 
 func same(t *testing.T, when string, got, want map[string][]liveRow, last uint64) {

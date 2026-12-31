@@ -26,7 +26,9 @@ func newCounter(t *testing.T) *counter {
 	t.Helper()
 	s := cloudtest.New(t)
 	hub := s.StartHub().URL
-	return counterAt(t, s, s.StartServer(cloudtest.Ann, hub).URL, hub)
+	server := s.StartServer(cloudtest.Ann, hub).URL
+	withoutOldState(t, s.Owner)
+	return counterAt(t, s, server, hub)
 }
 
 func counterAt(t *testing.T, s *cloudtest.Stage, server, hub string) *counter {

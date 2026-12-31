@@ -43,7 +43,7 @@ const (
 	betweenEvents    = time.Hour / 1000
 	sizeOfOffer      = 3400
 	aCall            = 10 * time.Second
-	theStateIsMade   = 10 * time.Minute
+	theStateIsMade   = 3 * time.Hour
 
 	itemsMadeUp    = 20_000
 	openMadeUp     = 104
@@ -756,13 +756,14 @@ func TestThePagesOfAFactoryAreMeasuredUnderTheCallsOfItsMachines(t *testing.T) {
 	between, database := relayed(t, l.Database.Server)
 	c := &crowd{large: l, server: &pinned{t: t, name: cloud.ServerName, quiet: true}, open: open, last: events[len(events)-1]}
 	c.server.begins(folder, 0, l.settings(database)...)
-	for end := time.Now().Add(theStateIsMade); !l.reached(c.last.Sequence); time.Sleep(500 * time.Millisecond) {
+	from := time.Now()
+	for end := from.Add(theStateIsMade); !l.reached(c.last.Sequence); time.Sleep(500 * time.Millisecond) {
 		if time.Now().After(end) {
 			t.Fatalf("the server has not read the ledger within %s", theStateIsMade)
 		}
 	}
 	cloudtest.Exec(t, l.Owner, "VACUUM ANALYZE")
-	t.Log("the server has read the ledger")
+	t.Logf("the server has read the ledger in %s", time.Since(from).Round(time.Second))
 	c.joins()
 	awake(t, 0)
 	c.server.share(share())

@@ -264,7 +264,7 @@ var ofTheFilling = regexp.MustCompile(`"[0-9a-f]{32}"|(\?|&amp;)(late=1|turn=[0-
 
 func (w *world) lacks() {
 	w.t.Helper()
-	for _, do := range []string{"UPDATE cloud.live SET added = NULL, turned = NULL, turned_to = NULL WHERE factory = $1", "DELETE FROM cloud.live_troubles WHERE factory = $1", "DELETE FROM cloud.live_strays WHERE factory = $1",
+	for _, do := range []string{"UPDATE cloud.live SET added = NULL, turned = NULL, turned_to = NULL WHERE factory = $1", "DELETE FROM cloud.live_troubles WHERE factory = $1", "DELETE FROM cloud.live_strays WHERE factory = $1", "DELETE FROM cloud.live_values WHERE factory = $1",
 		"UPDATE cloud.live_items SET (tale, visited, stood, checked, breached, talks, written_by) = (NULL, NULL, NULL, NULL, NULL, NULL, 44) WHERE factory = $1"} {
 		_, err := w.source.held.conn.Exec(w.t.Context(), do, w.source.held.of["fac_1"])
 		w.must(err)

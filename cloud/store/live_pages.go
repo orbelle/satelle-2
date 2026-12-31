@@ -205,12 +205,12 @@ func (l *Live) Before(place, most int) (ids []string, last int, err error) {
 }
 
 func offered() string {
-	const last = "SELECT value, max(place) AS place, min(at) AS at FROM (SELECT %s FROM %s WHERE " + ofLive + ") every WHERE octet_length(value) BETWEEN 1 AND $3 GROUP BY value ORDER BY max(ARRAY[place, -at]) DESC, value LIMIT $2"
-	list := func(what, from string) string {
-		return "ARRAY(SELECT value FROM (" + fmt.Sprintf(last, what, from) + ") newest)"
+	list := func(kind string) string {
+		of := "kind = '" + kind + "' AND octet_length(value) <= $3"
+		return "ARRAY(SELECT value FROM ((SELECT value, place, at FROM cloud.live_values WHERE " + ofLive + " AND " + of + " ORDER BY place DESC, at, value LIMIT $2) UNION ALL SELECT value, place, at FROM " +
+			valuesOf + " AND " + older + " AND " + of + ") every GROUP BY value ORDER BY max(ARRAY[place, -at]) DESC, value LIMIT $2)"
 	}
-	return "json_build_object('Categories', " + list("category AS value, place, 0::bigint AS at", "cloud.live_items") + ", 'Repositories', " + list("repository AS value, place, 0::bigint AS at", "cloud.live_items") + ", 'Tags', " +
-		list("value, place, at", "cloud.live_items, unnest(tags) WITH ORDINALITY of (value, at)") + ")"
+	return "json_build_object('Categories', " + list("category") + ", 'Repositories', " + list("repository") + ", 'Tags', " + list("tag") + ")"
 }
 
 type Offers struct{ Categories, Repositories, Tags []string }
@@ -335,8 +335,9 @@ type Figures struct {
 }
 
 var figures = `SELECT coalesce((SELECT cloud.told(event)->>'At' FROM cloud.events WHERE ` + ofLive + ` AND sequence = 1), ''),
-	ARRAY(SELECT DISTINCT home FROM (SELECT repository AS home FROM cloud.live_items WHERE ` + ofLive + ` AND work AND lands AND ended AND stands = ANY($3)
-		UNION ALL SELECT unnest(homes) FROM cloud.live_items WHERE ` + ofLive + ` AND task AND lands AND ended) every),
+	ARRAY(SELECT home FROM (SELECT '' AS home UNION SELECT value FROM cloud.live_values WHERE ` + ofLive + ` AND kind = 'repository' UNION SELECT repository FROM cloud.live_items i WHERE ` + ofLive + ` AND ` + older + `) of
+			WHERE EXISTS (SELECT FROM cloud.live_items WHERE ` + ofLive + ` AND repository = home AND work AND lands AND ended AND stands = ANY($3))
+		UNION SELECT unnest(homes) FROM cloud.live_items WHERE ` + ofLive + ` AND task AND lands AND ended),
 	(SELECT coalesce(json_agg(json_build_object('ID', id, 'Title', title, 'Category', category, 'Repository', repository, 'Stands', stands, 'Ended', ended, 'Entered', entered, 'Raised', raised, 'First', first,
 		'Breached', breached, 'Visited', visited, 'Lacks', ` + lacksTale + `) ORDER BY place), '[]') FROM cloud.live_items i WHERE ` + ofLive + ` AND work AND (ended AND entered > $2 OR raised > $2 AND category = ANY($4))),
 	(SELECT coalesce(json_agg(json_build_object('Homes', homes, 'Entered', entered)), '[]') FROM cloud.live_items WHERE ` + ofLive + ` AND task AND lands AND ended AND entered > $2 AND stands = ANY($3)),
@@ -432,7 +433,8 @@ func (l *Live) Tales(ids []string) ([]ItemTale, error) {
 }
 
 func (l *Live) Stood(since time.Time) ([]ItemTale, error) {
-	return l.talesWhere("(open OR stood > $2 OR entered > $2 AND "+lacksTale+")", since)
+	return l.talesWhere(`id = ANY(ARRAY(SELECT id FROM cloud.live_items WHERE `+ofLive+` AND open UNION ALL SELECT id FROM cloud.live_items WHERE `+ofLive+` AND stood > $2
+		UNION ALL SELECT id FROM cloud.live_items i WHERE `+ofLive+` AND ended AND entered > $2 AND `+lacksTale+"))", since)
 }
 
 func (l *Live) Tagged(tags []string) ([]string, error) {

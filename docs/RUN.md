@@ -4395,7 +4395,7 @@ they have few events.
 
 It needs Linux with systemd for the user, `taskset`, `chrt`, and
 [Postgres or Docker](#prerequisites). It takes about 15 minutes with a whole
-processor. With 6.25% a page can take seconds, and the 1400 loads take one to
+processor, after the server has read the ledger. It waits up to three hours for that, and says how long it took. With 6.25% a page can take seconds, and the 1400 loads take one to
 several hours. Choose some of the pages when that is too long. Other work on the
 machine makes the times longer.
 

@@ -190,7 +190,7 @@ func TestAQuestionAboutOneStoryReadsNoOther(t *testing.T) {
 func TestAQuestionIsAnsweredOnceTheRowsAreThere(t *testing.T) {
 	t.Parallel()
 	for name, before := range map[string][]string{
-		"no live rows": {"DELETE FROM cloud.live_events", "DELETE FROM cloud.live_items", "DELETE FROM cloud.live_revisions", "DELETE FROM cloud.live_schedules", "DELETE FROM cloud.live_sets", "DELETE FROM cloud.live"},
+		"no live rows": {"DELETE FROM cloud.live_events", "DELETE FROM cloud.live_items", "DELETE FROM cloud.live_revisions", "DELETE FROM cloud.live_schedules", "DELETE FROM cloud.live_sets", "DELETE FROM cloud.live_values", "DELETE FROM cloud.live"},
 		"rows of the release before it": {"DELETE FROM cloud.live_events", "UPDATE cloud.live SET named = NULL",
 			"UPDATE cloud.live_items i SET worded = (SELECT max(e.sequence) FROM cloud.events e WHERE e.factory = i.factory AND e.event::json->>'Subject' = i.id AND e.event::json->>'Operation' = 'engine.described')"},
 	} {

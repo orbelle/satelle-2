@@ -570,3 +570,36 @@ func TestTheNewestEventOfAStoryIsFoundForEachRowOfAPage(t *testing.T) {
 		}
 	}
 }
+
+func TestTheValuesOfStoriesAreThoseTheyHaveAndTheNewestComeFirst(t *testing.T) {
+	t.Parallel()
+	s := open(t)
+	account, _ := s.ann(t)
+	who, events := s.host(t, account), ledgerOf(t, 4, 0)
+	s.holds(t, s.hub, who, events)
+	conn := connect(t, s.Owner)
+	for i, change := range []struct {
+		story               int
+		operation, evidence string
+		tags                []string
+	}{
+		{0, engine.OpTagged, `{"Added":["mood:wet","long"]}`, []string{"mood:wet", "long"}},
+		{2, engine.OpTagged, `{"Added":["mood:dry","mood:wet"]}`, []string{"mood:dry", "mood:wet", "long"}},
+		{2, engine.OpTagged, `{"Added":["mood:hot"],"Removed":["mood:wet"]}`, []string{"mood:dry", "mood:hot", "mood:wet", "long"}},
+		{2, engine.OpTagged, `{"Added":["mood:dry"],"Removed":["mood:dry"]}`, []string{"mood:hot", "mood:dry", "mood:wet", "long"}},
+		{0, engine.OpTagged, `{"Removed":["long"]}`, []string{"mood:hot", "mood:dry", "mood:wet"}},
+		{3, engine.OpDescribed, `{"Category":"prose"}`, []string{"mood:hot", "mood:dry", "mood:wet"}},
+		{3, engine.OpDescribed, `{"Category":"verse"}`, []string{"mood:hot", "mood:dry", "mood:wet"}},
+	} {
+		events = ledger.Append(events, ledger.Event{At: lifeFrom.Add(time.Duration(i+1) * time.Minute).Format(time.RFC3339Nano), Actor: "ann", ActorKind: ledger.KindPerson, Host: "nut", Operation: change.operation, Subject: named(change.story), Evidence: change.evidence})
+		_, err := s.hub.Add(t.Context(), who, "trial", 0, events[len(events)-1:])
+		must(t, err)
+		if got := column(t, conn, "SELECT value FROM cloud.live_values WHERE kind = 'tag' ORDER BY place DESC, at"); !slices.Equal(got, change.tags) {
+			t.Errorf("after %s of story %d the tags are %q, and not %q", change.evidence, change.story, got, change.tags)
+		}
+		const newest = "SELECT 'category ' || category || ' ' || max(place) FROM cloud.live_items WHERE category <> '' GROUP BY category ORDER BY 1"
+		if got, want := column(t, conn, "SELECT 'category ' || value || ' ' || place FROM cloud.live_values WHERE kind = 'category' ORDER BY 1"), column(t, conn, newest); !slices.Equal(got, want) {
+			t.Errorf("after %s of story %d there is %q, and not %q", change.evidence, change.story, got, want)
+		}
+	}
+}

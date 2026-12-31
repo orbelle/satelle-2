@@ -55,7 +55,7 @@ var liveRights = append([]string{"live INSERT", "live SELECT", "live UPDATE", "l
 var checkRights = append([]string{"check_sessions.expires SELECT", "check_sessions.factory SELECT", "check_sessions.hash SELECT"}, liveRights...)
 var questionRights = append([]string{"live_events INSERT", "live_events SELECT"}, checkRights...)
 var sectionRights = append([]string{"live_sections INSERT", "live_sections SELECT", "live_sections UPDATE", "live_strays INSERT", "live_strays SELECT", "live_strays UPDATE",
-	"live_troubles INSERT", "live_troubles SELECT", "live_troubles UPDATE"}, questionRights...)
+	"live_troubles INSERT", "live_troubles SELECT", "live_troubles UPDATE", "live_values DELETE", "live_values INSERT", "live_values SELECT", "live_values UPDATE"}, questionRights...)
 
 var Schema = Versions{{Lowest: 1, Rights: firstRights, Tables: `
 CREATE TABLE cloud.accounts (
@@ -878,8 +878,20 @@ CREATE INDEX ON cloud.live_items (factory, schedule, place) WHERE schedule <> ''
 CREATE INDEX ON cloud.live_items (factory, alert, place) WHERE alert <> '';
 CREATE INDEX ON cloud.live_items USING gin (people);
 CREATE INDEX ON cloud.live_items USING gin (tags);
+CREATE INDEX ON cloud.live_items (factory) WHERE finished;
+CREATE INDEX ON cloud.live_items (factory) WHERE task AND lands AND ended;
+CREATE INDEX ON cloud.live_items (factory, repository, stands) WHERE work AND lands AND ended;
+CREATE TABLE cloud.live_values (
+	factory bigint NOT NULL REFERENCES cloud.factories,
+	kind text NOT NULL,
+	value text NOT NULL,
+	place bigint NOT NULL,
+	at bigint NOT NULL,
+	PRIMARY KEY (factory, kind, value)
+);
+CREATE INDEX ON cloud.live_values (factory, kind, place DESC, at, value);
 CREATE TABLE cloud.live_troubles (
-	factory bigint NOT NULL REFERENCES cloud.live,
+	factory bigint NOT NULL REFERENCES cloud.factories,
 	id bigint NOT NULL,
 	ended timestamptz,
 	state jsonb NOT NULL,
@@ -887,7 +899,7 @@ CREATE TABLE cloud.live_troubles (
 );
 CREATE INDEX ON cloud.live_troubles (factory, ended);
 CREATE TABLE cloud.live_strays (
-	factory bigint NOT NULL REFERENCES cloud.live,
+	factory bigint NOT NULL REFERENCES cloud.factories,
 	event bigint NOT NULL,
 	reached timestamptz NOT NULL,
 	state jsonb NOT NULL,

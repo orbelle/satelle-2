@@ -34,7 +34,8 @@ const (
 
 var (
 	taleSince = slices.IndexFunc(Schema, func(v Version) bool { return strings.Contains(v.Tables, "CREATE TABLE cloud.live_sections") }) + 1
-	lacksTale = fmt.Sprintf("(i.tale IS NULL OR i.written_by < %d)", taleSince)
+	older     = fmt.Sprintf("i.written_by < %d", taleSince)
+	lacksTale = "(i.tale IS NULL OR " + older + ")"
 
 	toldOf = "SELECT e.event FROM unnest($2::text[]) s (id) CROSS JOIN LATERAL (SELECT e.sequence, e.event FROM cloud.events e WHERE " + fmt.Sprintf(ofSubject, "s.id") + " OFFSET 0) e ORDER BY e.sequence"
 
@@ -366,7 +367,7 @@ func (s *Server) addsTales(ctx context.Context, factory int64) (more bool, err e
 			return err
 		}
 		more = len(found) == talesAtOnce
-		b, began := &pgx.Batch{}, time.Now()
+		b, began, ids := &pgx.Batch{}, time.Now(), []string{}
 		for _, it := range found {
 			if b.Len() != 0 && time.Since(began) > talesFor {
 				more = true
@@ -380,11 +381,12 @@ func (s *Server) addsTales(ctx context.Context, factory int64) (more bool, err e
 			json.Unmarshal([]byte(it.State), &said)
 			it.Messages, it.Wishes = make([]engine.Message, len(said.Messages)), make([]engine.Wish, len(said.Wishes))
 			b.Queue(putsTale, append(append([]any{factory, it.ID}, taleColumns(all[it.ID].Tale, it.Item)...), len(Schema))...)
-			w.raised = append(w.raised, SectionOf(it.ID))
+			ids, w.raised = append(ids, it.ID), append(w.raised, SectionOf(it.ID))
 		}
 		if b.Len() == 0 {
 			return nil
 		}
+		keepsValues(b, factory, ids)
 		return w.tx.SendBatch(ctx, b).Close()
 	})
 	return more, err

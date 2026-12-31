@@ -218,7 +218,7 @@ func (s *source) holds(factory string) (id int64, err error) {
 	}
 	there := h.events[factory]
 	if len(there) > len(events) || !slices.Equal(there, events[:len(there)]) {
-		for _, table := range []string{"live_events", "live_items", "live_revisions", "live_schedules", "live_sets", "live_troubles", "live_strays", "live_sections", "replays", "live", "acts", "events"} {
+		for _, table := range []string{"live_values", "live_events", "live_items", "live_revisions", "live_schedules", "live_sets", "live_troubles", "live_strays", "live_sections", "replays", "live", "acts", "events"} {
 			if _, err := h.conn.Exec(ctx, "DELETE FROM cloud."+table+" WHERE factory = $1", id); err != nil {
 				return 0, err
 			}

@@ -28,7 +28,7 @@ const (
 	columnsOf     = "SELECT string_agg(quote_ident(attname), ', ' ORDER BY attnum) FROM pg_attribute WHERE attrelid = to_regclass($1) AND attnum > 0 AND NOT attisdropped"
 )
 
-var liveTables = []string{liveName + "_troubles", liveName + "_strays", liveName + "_events", liveName + "_revisions", liveName + "_schedules", liveName + "_sets", liveName + "_items", liveName}
+var liveTables = []string{liveName + "_values", liveName + "_troubles", liveName + "_strays", liveName + "_events", liveName + "_revisions", liveName + "_schedules", liveName + "_sets", liveName + "_items", liveName}
 
 type remade struct {
 	pgx.Tx

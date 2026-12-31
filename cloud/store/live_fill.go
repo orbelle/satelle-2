@@ -94,7 +94,7 @@ func (Unread) Error() string { return "the rows of this factory are being filled
 
 func (s *Server) unread(ctx context.Context, factory int64) error {
 	var u Unread
-	err := s.lives.QueryRow(ctx, "SELECT coalesce((SELECT reached FROM cloud.replays WHERE factory = $1 AND ended IS NULL), 0), coalesce((SELECT sequence FROM cloud.events WHERE factory = $1 ORDER BY sequence DESC LIMIT 1), 0)", factory).Scan(&u.Read, &u.All)
+	err := s.lives.QueryRow(ctx, "SELECT coalesce((SELECT reached FROM cloud.replays WHERE factory = $1 AND (ended IS NULL OR fault = '')), 0), coalesce((SELECT sequence FROM cloud.events WHERE factory = $1 ORDER BY sequence DESC LIMIT 1), 0)", factory).Scan(&u.Read, &u.All)
 	if err != nil {
 		return err
 	}

@@ -90,8 +90,8 @@ One row for a story or task. Key: `(factory, id)`. Filled to 70 percent.
 
 Indexes, all beginning with `factory`: `place` (unique); a partial one of the open items; a partial one of those with an open
 action; `closed` and `entered` of the ended ones; `(flow, place)`; `(schedule, place)` and `(alert, place)` where there is
-one; `stood`, `checked`, and partial ones of the rows that a release without `tale` wrote, of the ended ones with an open message and of the
-stopped ones; and two GIN indexes on `people` and on `tags`. An index of `cloud.events` on the item of each event finds the events of an
+one; `stood`, `checked`, and partial ones of the rows that a release without `tale` wrote, of the ended ones with an open message, of the
+stopped ones, of the finished ones, of the releases that ended, and `(repository, stands)` of the work that ended; and two GIN indexes on `people` and on `tags`. An index of `cloud.events` on the item of each event finds the events of an
 item. `cloud.live_events` does not take its place: it is complete only up to `named`, and has no row for an item with an ID of more
 than 1000 bytes.
 
@@ -107,10 +107,17 @@ no column of an index changes. With an index of the rows without a `tale`, a run
 | `cloud.live_schedules` `(factory, name)` | `state` jsonb; `event` bigint | `schedule.*`, `engine.applied`, and born and steps of a run | none |
 | `cloud.live_troubles` `(factory, id)` | `ended` timestamptz; `state` jsonb | `trouble.*` | `(factory, ended)` |
 | `cloud.live_strays` `(factory, event)` | `reached` timestamptz; `state` jsonb | `branch.past` the row; `branch.seen` and `branch.explained` `state` | `(factory, reached)` |
+| `cloud.live_values` `(factory, kind, value)` | `place`, `at` bigint: the newest item that has the value, and where the value stands among its tags | with the row of an item, only when one of its values is new or gone | `(factory, kind, place, at, value)` |
 | `cloud.live_sets` `(factory, version)` | `event` bigint; `source` text; `looks` jsonb, the chain of steps of each workflow, as a list draws it | `engine.applied`, `engine.tried`. The workflows are in the event | none |
 | `cloud.live_sections` `(factory, section)` | `version`, `event` bigint; `at` timestamptz | every event that changes what the section shows, see [How a change is seen](#how-a-change-is-seen) | none |
 
-An item with an ID of more than 1000 bytes has no row in `cloud.live_events`, because no index takes it.
+An item with an ID of more than 1000 bytes has no row in `cloud.live_events`, because no index takes it. A category, repository or tag of more
+than 1000 bytes has none in `cloud.live_values`, for the same reason. No form offers one of more than 100.
+
+`cloud.live_values` holds what the form of a story offers. Without it the page of an open story went through all stories three times, for the
+categories, the repositories and the tags. The program before this one does not write it. The values of an item that it wrote come with the
+filling of that item's row, and until then a page reads them from the row itself. A value that only such a program took from an item is offered until that
+filling too.
 
 The way of an item and its checks were first planned as the tables `live_steps` and `live_checks`, with more columns of `live_events`. They
 are the one column `tale`, because a page always reads them together for the items that it shows, and an event then writes one row and
@@ -226,6 +233,10 @@ With `tale`, the troubles, the strays and the sections, measured on 2026-12-31 o
 items, on the same machine beside other work: the factory was locked 5.89 ms longer at the median and 18.02 ms at the 95th percentile, and the
 processor worked 8.2 ms more for an event in the mean, 4.6 ms in the program and 3.6 ms in Postgres.
 
+With `cloud.live_values` and the three indexes that came with it, measured on 2026-12-31 on the busiest hour of the ledger of 133,541 events, on a
+faster machine beside other work: 4.49 ms longer at the median and 16.01 ms at the 95th percentile, and 6.3 ms more of the processor, 3.8 ms in
+the program and 2.6 ms in Postgres.
+
 **The limit for each step after this one, by the same command, with a whole processor, on the events of the busiest hour:**
 
 - the factory is locked at most 10 ms longer at the median, and at most 50 ms longer at the 95th percentile;
@@ -297,8 +308,9 @@ an ended one with it, and one statement returns the `tale`, the numbers of all e
 events that the page shows with those that these name, and the texts. The list counts all its groups in one statement and reads its rows in
 another.
 
-Sums over ended stories, such as the epics and the figures, are made in Postgres. It goes through more rows for them in a longer ledger, and sends
-as many.
+A page that shows the same reads the same rows, however many stories have ended. A number of ended stories that a page shows is counted in
+Postgres from their rows, so there it goes through as many rows as it counts: the ended stories that the list hides, those of an epic, and
+those that fall into the days of the figures. A search goes through all stories that it may find. The rows that Postgres sends stay the same.
 
 ## How a column is added
 

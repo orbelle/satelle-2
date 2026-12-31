@@ -182,7 +182,7 @@ const (
 )
 
 var fixed = []string{giveGrace, loseLead, endPrime, endChoice, namePrime, keepLeases, renewLease, leaveLeases, endLeases, giveLease, readLeases, handActs, newActs, answerOrder, readOrders, handCommands,
-	headWhole, inWhole + liveNamed, inWhole + liveAsking, putsLive, putsNames, putsItem, putsRevision, putsSchedule, putsSet, raising}
+	headWhole, inWhole + liveNamed, inWhole + liveAsking, putsLive, putsNames, putsItem, putsValues, putsRevision, putsSchedule, putsSet, raising}
 
 func (f *factory) spare(grace *int64) {
 	if grace == nil || *grace <= 0 || f.prime == 0 || f.prime == f.who.Host ||
