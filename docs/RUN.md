@@ -2785,12 +2785,26 @@ the machines, and the stories that it stops or slows.
   there. One that is not signed in or fails otherwise is still a `limit` there.
 - One cause is one action. A tool that three machines lack, and the steps that wait for it, are one action that names
   the machines and each story.
-- It ends by itself when its cause is gone, and is then in no list. The same trouble later is a new action with a new
+- `secret NAME: missing` is raised for a machine that cannot read a secret which a step or gate of its work names, also
+  when another machine can read it, and names only such machines. The work of a machine is what its roles let it take, and
+  for the machine that is prime also what only the prime does.
+  - For the secret of the pool alone it is raised while no machine that serves can read it, and then it names no machine.
+  - It is raised too while a story waits because no machine can read the secret.
+  - A secret that a machine lacks beyond that is no action. It stands only under "machines lack" in `satelle status`.
+- `agents kept from secrets: missing` stops no work, and says so. It is raised for a machine on which one of these holds,
+  and says which:
+  - Landlock is refused, and the work of the machine names a secret that it can read: an agent there can read the environment
+    of a script, a step or a gate with a secret that runs beside it.
+  - `prctl(PR_SET_DUMPABLE)` or the mode of the program file is refused, whatever its work is: a script there can read
+    `satelle serve`. Where Landlock is refused too, an agent can.
+- When the roles of a machine or the applied workflows change, both begin or end by themselves, without a restart.
+- An action ends by itself when its cause is gone, and is then in no list. The same trouble later is a new action with a new
   number.
 - When it gets worse or better, a `limit` becomes a `blocker` or the other way round. It keeps its number, and the ledger
   has the change.
 - Only the machine that is prime raises and ends them, so while none is prime they all stay. They also stay until a new
   prime has looked at its own tools and agents, and while a machine that one names is away or has not said how it is.
+  An action about a secret or about agents kept from secrets still ends then once the work of that machine gives it no ground.
 - A trouble that already waits as another action, such as a message that was not sent, is not listed twice. Once the
   operator was asked about it or it was resolved, it stays in the list under its own number until it ends.
 - `satelle log 412` says when it was raised, what changed, what the operator was asked and answered, how it was resolved

@@ -21,7 +21,6 @@ func TestABlockerIsReadInStatusAndQueryAndInTheLogAfterItsEnd(t *testing.T) {
 	w.ok("apply")
 	id := w.story("Part one", part("one", "2", "2"))
 	w.serve()
-	lack := w.lackIsListed()
 	const asks = `"actions":{"where":{"kind":["blocker","limit"]},"order":["id"]}`
 	var row map[string]any
 	w.until("a blocker names the story", func() bool {
@@ -42,8 +41,8 @@ func TestABlockerIsReadInStatusAndQueryAndInTheLogAfterItsEnd(t *testing.T) {
 		t.Errorf("a session is not told of it:\n%s", brief)
 	}
 	w.script(w.path("runtime/tools/bin/quill"), "echo quill 1.2\n")
-	w.until("the action leaves the list", func() bool { return len(w.query(question(asks)).Parts["actions"].Rows) == lack })
-	if left := w.status().Troubles; len(left) != lack {
+	w.until("the action leaves the list", func() bool { return len(w.query(question(asks)).Parts["actions"].Rows) == 0 })
+	if left := w.status().Troubles; len(left) != 0 {
 		t.Errorf("status still has %+v", left)
 	}
 	w.at("done", id)
@@ -67,7 +66,6 @@ func TestTheOrchestratorAsksTheOperatorAboutABlockerAndResolvesIt(t *testing.T) 
 	w.ok("apply")
 	id := w.story("Part one", part("one", "2", "2"))
 	w.serve()
-	lack := w.lackIsListed()
 	const asks = `"actions":{"where":{"kind":["blocker","limit"]},"give":["id","title","kind","for","question","answered","resolved"]}`
 	listed := func() (blocker map[string]any, rows []map[string]any) {
 		a := w.query(question(asks))
@@ -77,7 +75,7 @@ func TestTheOrchestratorAsksTheOperatorAboutABlockerAndResolvesIt(t *testing.T) 
 	w.until("a blocker is there", func() bool {
 		found, rows := listed()
 		blocker = found
-		return len(rows) == 1+lack && blocker["kind"] == "blocker"
+		return len(rows) == 1 && blocker["kind"] == "blocker"
 	})
 	action := fmt.Sprint(blocker["id"])
 	person := w.env
@@ -89,7 +87,7 @@ func TestTheOrchestratorAsksTheOperatorAboutABlockerAndResolvesIt(t *testing.T) 
 	}
 	is := func(whose string) {
 		t.Helper()
-		if row, all := listed(); len(all) != 1+lack || fmt.Sprint(row["id"]) != action || row["for"] != whose {
+		if row, all := listed(); len(all) != 1 || fmt.Sprint(row["id"]) != action || row["for"] != whose {
 			t.Fatalf("it is not once in the list as %s for %s: %v", action, whose, all)
 		}
 	}
@@ -120,7 +118,7 @@ func TestTheOrchestratorAsksTheOperatorAboutABlockerAndResolvesIt(t *testing.T) 
 	w.script(w.path("runtime/tools/bin/quill"), "echo quill 1.2\n")
 	w.until("the action leaves the list", func() bool {
 		row, all := listed()
-		return row == nil && len(all) == lack
+		return row == nil && len(all) == 0
 	})
 	w.refused("there is no open action "+action+": its cause is gone", "reply", action, "done")
 	w.at("done", id)
@@ -146,7 +144,6 @@ func TestAnAgentRaisesALimitAndFinishesItsWork(t *testing.T) {
 	w.write(pause, "")
 	id := w.story("Part slow", part("slow", "2", "2")+"\nbehave raise\nwrong The tests take an hour\nmends a faster disk")
 	w.serve()
-	lack := w.lackIsListed()
 	w.until("the agent was told", func() bool { _, err := os.Stat(filepath.Join(w.stage, "raised")); return err == nil })
 	action := strings.TrimSpace(w.read("raised"))
 	if !regexp.MustCompile(`^\d+$`).MatchString(action) {
@@ -168,7 +165,7 @@ func TestAnAgentRaisesALimitAndFinishesItsWork(t *testing.T) {
 	}
 	w.must(os.Remove(pause))
 	w.at("done", id)
-	w.until("the action ends with its story", func() bool { return len(w.query(question(raisedOnes)).Parts["actions"].Rows) == lack })
+	w.until("the action ends with its story", func() bool { return len(w.query(question(raisedOnes)).Parts["actions"].Rows) == 0 })
 	w.says(w.ok("log", action), `raised limit for orchestrator: The tests take an hour +raised by coder at step `+step+` of `+id+`: The tests take an hour; what would mend it: a faster disk; slows `+id, `ended limit for orchestrator: The tests take an hour +`+id+` ended`)
 	if n := len(w.entries(id, "asked")); n != 0 {
 		t.Errorf("the work ended with an action %d times", n)

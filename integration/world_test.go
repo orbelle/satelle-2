@@ -421,17 +421,6 @@ func (m *machine) status() (s standing) {
 	return s
 }
 
-func (m *machine) lackIsListed() (actions int) {
-	m.w.t.Helper()
-	if testutil.LandlockLacks() == nil {
-		return 0
-	}
-	m.w.await("status lists that agents are not kept from secrets", func() bool {
-		return slices.ContainsFunc(m.status().Troubles, func(t struct{ Title string }) bool { return t.Title == "agents kept from secrets: missing" })
-	})
-	return 1
-}
-
 type entry struct {
 	At                           time.Time
 	Actor, Kind, Did, Item, Step string

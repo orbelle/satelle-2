@@ -40,6 +40,9 @@ func (f *Factory) noteTroubles(ctx context.Context, hosts []cloud.Host) error {
 		return err
 	}
 	find := query.Finder{Hosts: hosts, At: now}
+	if c.Pool != nil {
+		find.Pool = c.Pool.Secret
+	}
 	var found []engine.Trouble
 	words := f.wordsDue(due)
 	f.Book.View(func(applied engine.Applied, state engine.State) {

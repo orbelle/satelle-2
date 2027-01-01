@@ -7,4 +7,6 @@ func LeftOpen(starts func()) error {
 	return nil
 }
 
+func WithoutLandlock(starts func()) error { return LeftOpen(starts) }
+
 func LandlockLacks() error { return nil }
