@@ -2519,6 +2519,15 @@ repositories at GitHub belong to the factory. Nobody makes an account, an App or
     reaches only that factory, and uses the installation of no other. A machine that is
     signed in only for work reads, when its person has the right `manage`, and changes nothing.
 
+### Connect it with a command
+
+Once a person has connected the first factory of an organisation on the page, no other one needs a browser.
+Run `satelle github connect` in its folder, with the right `manage` there and in a factory that is connected.
+The applied files and the git remotes name the repositories, and that of the factory names the organisation.
+`satelle github`, or `satelle github --json` for a program, then says what is still missing and what to do.
+`satelle github remove OWNER/NAME` frees one repository, and `satelle github disconnect` frees them all.
+The agent or the script of a step or gate cannot change the connection.
+
 ### An issue becomes a request
 
 An open issue of a repository that belongs to the factory becomes a request when it gets the label
