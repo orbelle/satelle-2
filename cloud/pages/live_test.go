@@ -579,3 +579,31 @@ func TestWhatTheRowsOfTheReleaseBeforeLackIsFilledWithoutAReplay(t *testing.T) {
 	fills("after the release before stored events", again)
 	w.sees("once the rows say so", true, row, "ann")
 }
+
+type unnaming struct {
+	*source
+	asked chan struct{}
+}
+
+func (u unnaming) Unname(context.Context) error {
+	u.asked <- struct{}{}
+	return nil
+}
+
+func TestTheServerTakesTheNamesOfFilesOfTheReleaseBeforeAwayWhenItStarts(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	ctx, stop := context.WithCancel(t.Context())
+	of, ended := unnaming{w.source, make(chan struct{}, 1)}, make(chan struct{})
+	go func() {
+		defer close(ended)
+		w.source.held.pages.Run(ctx, of, func(error) {})
+	}()
+	select {
+	case <-of.asked:
+	case <-time.After(testutil.Patience):
+		t.Error("it did not begin with them")
+	}
+	stop()
+	<-ended
+}

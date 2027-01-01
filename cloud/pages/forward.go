@@ -22,7 +22,7 @@ import (
 )
 
 const (
-	shape = 1
+	shape = 2
 
 	patient = time.Second
 	begins  = 100
@@ -600,6 +600,7 @@ type Works interface {
 	Behind(ctx context.Context, form, program string, factories ...int64) ([]store.Behind, error)
 	StateOf(ctx context.Context, factory int64, form string) (*store.State, error)
 	DropStates(ctx context.Context, form string, old time.Duration) error
+	Unname(ctx context.Context) error
 	KeepForm(ctx context.Context, form string, layout *flat.Layout) error
 	Unfilled(ctx context.Context) ([]store.Unfilled, error)
 	Fill(ctx context.Context, factory int64, form string, part func(o *store.State) (store.FillPart, error), rest func()) error
@@ -611,9 +612,16 @@ func (h *Pages) Run(ctx context.Context, of Works, fails func(error)) {
 	said := ""
 	each := time.NewTicker(round)
 	defer each.Stop()
-	dropped := time.Time{}
+	dropped, unnamed := time.Time{}, time.Time{}
 	for {
-		more, err := h.Round(ctx, of, true)
+		var more bool
+		var err error
+		if time.Since(unnamed) > time.Hour {
+			unnamed, err = time.Now(), of.Unname(ctx)
+		}
+		if err == nil {
+			more, err = h.Round(ctx, of, true)
+		}
 		if err == nil && time.Since(dropped) > time.Hour {
 			dropped, err = time.Now(), of.DropStates(ctx, h.form(), disused)
 		}

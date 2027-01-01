@@ -35,6 +35,12 @@ type adapter struct {
 	automode *automode
 	atWork   *atWork
 	stores   stores
+	toolless *toolless
+}
+
+type toolless struct {
+	sets []string
+	most int
 }
 
 type atWork struct {
@@ -75,6 +81,7 @@ type session struct {
 	lacks        bool
 	misses       bool
 	tags         []string
+	noTools      bool
 }
 
 type answer struct {

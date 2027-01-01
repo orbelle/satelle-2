@@ -519,17 +519,20 @@ func TestASlowMachineReadsTheOpenStoriesOnceForEach100NewEvents(t *testing.T) {
 
 func TestAPageReachesAnEventThatCannotBeReadWithOneReadingOfTheOpenStories(t *testing.T) {
 	t.Parallel()
-	w := manyOpen(t)
-	w.news(59)
-	events := w.source.events["fac_1"]
-	bad := events[len(events)-1]
-	bad.Evidence = "{"
-	w.source.events["fac_1"] = ledger.Append(events, bad)
-	body, worked, readings := w.once(listed + "/sto_1")
-	if worked != 59 || readings != 1 {
-		t.Errorf("%d events are worked in with %d readings of the open stories, and not 59 with one", worked, readings)
-	}
-	w.has("the page before the event", body, "category :verse-58", fmt.Sprintf("This page is behind: event %d cannot be read", len(events)+1))
+	synctest.Test(t, func(t *testing.T) {
+		w := manyOpen(t)
+		w.news(59)
+		events := w.source.events["fac_1"]
+		bad := events[len(events)-1]
+		bad.Evidence = "{"
+		w.source.events["fac_1"] = ledger.Append(events, bad)
+		body, worked, readings := w.once(listed + "/sto_1")
+		if worked != 59 || readings != 1 {
+			t.Errorf("%d events are worked in with %d readings of the open stories, and not 59 with one", worked, readings)
+		}
+		w.has("the page before the event", body, "category :verse-58", fmt.Sprintf("This page is behind: event %d cannot be read", len(events)+1))
+		time.Sleep(time.Hour)
+	})
 }
 
 func TestAnEventThatArrivesWhileAPageReadsIsLeftToTheNextPage(t *testing.T) {

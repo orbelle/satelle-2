@@ -621,6 +621,8 @@ func (s *source) KeepForm(ctx context.Context, form string, layout *flat.Layout)
 	return s.held.server.KeepForm(ctx, form, layout)
 }
 
+func (s *source) Unname(context.Context) error { return nil }
+
 func (s *source) DropStates(context.Context, string, time.Duration) error { return nil }
 
 func (s *source) Look(_ context.Context, factory, form string) func(context.Context) (pages.Seen, error) {

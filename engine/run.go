@@ -423,7 +423,7 @@ func (s *session) observe(ctx context.Context) error {
 		if err != nil {
 			s.unread[id] = true
 			err = refuse("the revision of %s cannot be read: %v", id, err)
-		} else if !s.is(id, func(it *Item) bool { return it.Revision.equal(r) }) {
+		} else if !s.is(id, func(it *Item) bool { return it.Revision.equal(s.Book.f.applied.keptOf(it, r)) }) {
 			var comes bool
 			if comes, err = s.comes(id); err == nil && !comes {
 				err = s.Book.revise(id, r, s.By, unmoved)

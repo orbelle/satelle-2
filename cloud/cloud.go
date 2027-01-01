@@ -52,6 +52,7 @@ const (
 	OrdersPath    = "/v1/orders"
 	CommandsPath  = "/v1/commands"
 	GitTokenPath  = "/v1/git-token"
+	GitHubPath    = "/v1/github"
 	AddressPath   = "/v1/address"
 	RequestsPath  = "/v1/requests"
 	ItemsPath     = "/v1/items/"
@@ -1470,6 +1471,43 @@ type GitToken struct {
 	Token string    `json:"token"`
 	Ends  time.Time `json:"ends"`
 	Host  string    `json:"host"`
+}
+
+const (
+	GitHubConnect    = "connect"
+	GitHubRemove     = "remove"
+	GitHubDisconnect = "disconnect"
+
+	GitHubBelongs   = "belongs"
+	GitHubFree      = "free"
+	GitHubUnreached = "unreached"
+	GitHubElsewhere = "elsewhere"
+)
+
+type AskGitHub struct {
+	Factory      string   `json:"factory"`
+	Do           string   `json:"do,omitempty"`
+	Organisation string   `json:"organisation,omitempty"`
+	Repositories []string `json:"repositories,omitempty"`
+}
+
+type GitHubTold struct {
+	Connected    bool          `json:"connected"`
+	Organisation string        `json:"organisation,omitempty"`
+	Uninstalled  bool          `json:"uninstalled,omitempty"`
+	Suspended    bool          `json:"suspended,omitempty"`
+	Repositories []GitHubHeld  `json:"repositories"`
+	Named        []GitHubNamed `json:"named,omitempty"`
+}
+
+type GitHubHeld struct {
+	Name string `json:"name"`
+	Lost bool   `json:"lost,omitempty"`
+}
+
+type GitHubNamed struct {
+	Name string `json:"name"`
+	Is   string `json:"is"`
 }
 
 type GitHubInstallation struct {

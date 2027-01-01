@@ -196,6 +196,15 @@ func (f *Factory) begin(ctx context.Context, agent Agent, s session, env []strin
 		s.prompt += s.inWords()
 	}
 	s.prompt = veil(s.prompt)
+	if s.noTools {
+		if use.toolless == nil {
+			return nil, errors.New(keepsTools(agent.Program))
+		}
+		if most := use.toolless.most; len(s.prompt) > most {
+			return nil, fmt.Errorf("the prompt has %d bytes, and at most %d reach a reader without tools whole, so nothing was judged", len(s.prompt), most)
+		}
+		use.sets = slices.Concat(use.sets, use.toolless.sets)
+	}
 	if err := errors.Join(os.MkdirAll(dir, 0o700), writeFile(s.file, s.prompt)); err != nil {
 		return nil, err
 	}

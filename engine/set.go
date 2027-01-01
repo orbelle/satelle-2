@@ -256,6 +256,7 @@ type Gate struct {
 	Room        Duration `json:",omitempty"`
 	Criteria    bool     `json:",omitempty"`
 	Satelle     bool     `json:",omitempty"`
+	NoTools     bool     `toml:"no_tools" json:",omitempty"`
 	AgentWait   Duration `toml:"agent_wait" json:",omitempty"`
 	When        When
 

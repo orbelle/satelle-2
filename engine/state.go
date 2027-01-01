@@ -1002,6 +1002,7 @@ func (f *folder) worksIn(e ledger.Event) error {
 	}
 	if it := f.state.Items[e.Subject]; it != nil && !f.small[it.ID] {
 		f.state.Unheard = f.state.with(f.state.Unheard, it, it.unheard())
+		f.unnames(it)
 	}
 	if e.Session != "" {
 		f.acts[e.Session] = made{e.Subject, e.Sequence}

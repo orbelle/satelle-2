@@ -343,7 +343,9 @@ func (b *Book) TextsOf(id string) (events []uint64) {
 	}
 	events = append(events, b.f.live.rows[id].Text)
 	for _, r := range b.f.live.revisions[id] {
-		events = append(events, r.Event)
+		if len(r.Paths) != 0 {
+			events = append(events, r.Event)
+		}
 	}
 	for _, m := range it.Messages {
 		events = append(events, m.ID)
@@ -495,15 +497,62 @@ func textIn(e ledger.Event) (text string) {
 	return text
 }
 
+func (a Applied) kept(r Revision, repository, version, workflow string) Revision {
+	if repository != "" || r.Base != "" || r.Change != "" || len(r.Paths)+len(r.Files) == 0 || a.set(version).ReadsPaths(workflow) || a.set(a.Current).ReadsPaths(workflow) {
+		return r
+	}
+	return Revision{ID: r.ID}
+}
+
+func (a Applied) keptOf(it *Item, r Revision) Revision {
+	return a.kept(r, it.Repository, it.Version, it.Workflow)
+}
+
+func (f *folder) unnames(it *Item) {
+	keep := func(r *Revision) { *r = f.applied.keptOf(it, *r) }
+	keep(&it.Revision)
+	keep(&it.Last.Revision)
+	for _, o := range []**Outcome{&it.Work, &it.Queued} {
+		if *o != nil {
+			own := **o
+			keep(&own.Revision)
+			*o = &own
+		}
+	}
+	if it.Request != nil {
+		own := *it.Request
+		keep(&own.Revision)
+		it.Request = &own
+	}
+	for k, r := range it.Results {
+		keep(&r.Revision)
+		it.Results[k] = r
+	}
+	for k, y := range it.Yes {
+		keep(&y.Revision)
+		it.Yes[k] = y
+	}
+	for k, o := range it.Open {
+		keep(&o.Revision)
+		it.Open[k] = o
+	}
+}
+
 func (s *Set) ReadsPaths(workflow string) bool {
 	flow := s.Workflows[workflow]
 	gates := flow.gates()
 	if flow.Look != nil {
 		gates = append(gates, flow.Look.Gate)
 	}
-	return slices.ContainsFunc(gates, func(name string) bool { return s.Gates[name].CarryPaths || len(s.Gates[name].When.Paths) != 0 }) ||
+	names := func(texts ...string) bool {
+		return slices.ContainsFunc(texts, func(text string) bool { return strings.Contains(text, holeFiles) })
+	}
+	return slices.ContainsFunc(gates, func(name string) bool {
+		g := s.Gates[name]
+		return g.CarryPaths || len(g.When.Paths) != 0 || names(g.Question, g.Yes, g.No)
+	}) ||
 		slices.ContainsFunc(flow.Routes, func(r Route) bool { return len(r.When.Paths) != 0 }) ||
-		slices.ContainsFunc(slices.Collect(maps.Values(flow.Steps)), func(s Step) bool { return len(s.When.Paths) != 0 })
+		slices.ContainsFunc(slices.Collect(maps.Values(flow.Steps)), func(s Step) bool { return len(s.When.Paths) != 0 || names(s.Question, s.Yes, s.No) })
 }
 
 func (f *folder) fails(err error) {
