@@ -52,6 +52,10 @@ machines, sign each machine in to one:
 
 ## Start here
 
+Read [What a factory is made of](docs/FACTORY.md) first. It is one short page on the files of a
+factory, how work goes in it, and the smallest one that works. `satelle help factory` prints
+the same page.
+
 [What Satelle is](docs/PRINCIPLES.md) holds the principles that define it. What it
 does in detail is what its tests show: `make behaviours` lists them by area, and runs
 none.

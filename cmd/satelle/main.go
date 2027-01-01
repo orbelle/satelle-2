@@ -12,11 +12,14 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/orbelle/satelle/v2"
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/host"
 )
 
 var usage = `satelle COMMAND
+
+Read first what a factory is made of and how it works, on one short page: satelle help factory
 
   satelle without a command shows this factory on one screen, in a terminal; q ends it
 
@@ -285,7 +288,7 @@ var usage = `satelle COMMAND
                                     heard, a copy that is heard has no database that answers, or satelle-hub does not
                                     answer, and with 1 when the server could not be asked
 ` + briefUsage() + ownsUsage() + automodeUsage() + `  doctor                            check everything, and change nothing
-  help, -h, --help                  list the commands
+  help [factory], -h, --help        list the commands; with factory print the page on what a factory is made of
   update                            put the newest release in the place of this program, and keep the one before
                                     beside it; a serve that runs goes on as the new one, and so does what it runs;
                                     an open screen goes on as the new one too
@@ -595,7 +598,11 @@ func form() string {
 }
 
 func (c call) help() error {
-	_, err := fmt.Fprint(c.out, usage)
+	text := usage
+	if slices.Equal(c.args, []string{"factory"}) {
+		text = satelle.FactoryPage
+	}
+	_, err := fmt.Fprint(c.out, text)
 	return err
 }
 
