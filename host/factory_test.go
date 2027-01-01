@@ -890,6 +890,19 @@ func TestHowLongTheSessionsOfARunAreKeptIsASettingOfTheFactory(t *testing.T) {
 	}
 }
 
+func TestHowLongNothingMayStartIsASettingOfTheFactory(t *testing.T) {
+	t.Parallel()
+	for text, want := range map[string]time.Duration{"": 5 * time.Minute, "standstill_after = \"10m\"\n": 10 * time.Minute} {
+		if c, err := config(t, "[machine]\n"+text); err != nil || c.Machine.standstillAfter() != want {
+			t.Errorf("with %q a standstill is raised after %s: %v", text, c.Machine.standstillAfter(), err)
+		}
+	}
+	for text, want := range map[string]string{"0s": "machine.standstill_after is 0", "-1m": "is not a length of time"} {
+		_, err := config(t, "[machine]\nstandstill_after = \""+text+"\"\n")
+		holds(t, err, want)
+	}
+}
+
 func TestHowLongWorkMayBeWithoutAPlaceIsASettingOfTheFactory(t *testing.T) {
 	t.Parallel()
 	if c, err := config(t, "[machine]\n"); err != nil || c.Machine.RoomAfter != nil {

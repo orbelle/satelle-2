@@ -72,7 +72,7 @@ func (f *Factory) moves(ctx context.Context, name string, by engine.Actor) (m mo
 	if h, _ := hostIn(m.hosts, m.id); h.Making() && h.Leads() && !h.Prime && !h.HandedBack && !h.LastResort() && !h.Gone {
 		return m, f.leadsLater(m.id, by)
 	}
-	m.hosts, err = f.moveRole(ctx, m.at, m.hosts, m.id, by)
+	m.hosts, err = f.moveRole(ctx, m.at, m.hosts, m.id, by, "")
 	return m, err
 }
 
@@ -115,16 +115,16 @@ func unclear(name string, fit int, hosts []cloud.Host) error {
 	return engine.Refusal(fmt.Sprintf("more than one machine is called %s: name it as machine NUMBER; %s", name, can))
 }
 
-func (f *Factory) moveRole(ctx context.Context, j *joined, hosts []cloud.Host, id int64, by engine.Actor) ([]cloud.Host, error) {
+func (f *Factory) moveRole(ctx context.Context, j *joined, hosts []cloud.Host, id int64, by engine.Actor, why string) ([]cloud.Host, error) {
 	held, err := f.locks(leadLock, answering)
 	if err != nil {
 		return nil, fmt.Errorf("the role is being moved here already: %w", err)
 	}
 	defer held.Close()
-	return f.moveHeld(ctx, j, hosts, id, by)
+	return f.moveHeld(ctx, j, hosts, id, by, why)
 }
 
-func (f *Factory) moveHeld(ctx context.Context, j *joined, hosts []cloud.Host, id int64, by engine.Actor) ([]cloud.Host, error) {
+func (f *Factory) moveHeld(ctx context.Context, j *joined, hosts []cloud.Host, id int64, by engine.Actor, why string) ([]cloud.Host, error) {
 	now, err := f.joined()
 	if err != nil {
 		return nil, err
@@ -149,7 +149,7 @@ func (f *Factory) moveHeld(ctx context.Context, j *joined, hosts []cloud.Host, i
 		return nil, err
 	}
 	os.Remove(f.runtime(leadNext))
-	if err := f.Book.Led(engine.Led{From: cloud.NameOf(hosts, thisOf(hosts).ID), To: cloud.NameOf(hosts, id)}, by); err != nil {
+	if err := f.Book.Led(engine.Led{From: cloud.NameOf(hosts, thisOf(hosts).ID), To: cloud.NameOf(hosts, id), Reason: why}, by); err != nil {
 		return nil, fmt.Errorf("the server has taken the request, and the log has no entry of it: %w", err)
 	}
 	return after, nil
@@ -253,7 +253,7 @@ func (f *Factory) movesLater(ctx context.Context, tell func(string)) error {
 		return nil
 	}
 	return f.whileAsked(data, func() error {
-		_, err := f.moveHeld(ctx, j, hosts, next.Machine, next.by())
+		_, err := f.moveHeld(ctx, j, hosts, next.Machine, next.by(), "")
 		if err != nil && !unanswered(err) {
 			return drops(err.Error())
 		}

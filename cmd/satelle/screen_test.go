@@ -258,6 +258,8 @@ func TestTheLogNamesMachines(t *testing.T) {
 			[]string{"ann", "2026-12-2", "machine.removed attic"}},
 		"the role was moved": {said(nut, ledger.Event{Sequence: 1, Actor: "ann", At: "2026-12-26T01:02:03Z", Operation: engine.OpLed, Evidence: `{"From":"nut","To":"attic (machine 4)"}`}),
 			[]string{"ann", "machine.led from nut to attic (machine 4)"}},
+		"Satelle moved the role": {said(nut, ledger.Event{Sequence: 1, Actor: "satelle", At: "2026-12-26T01:02:03Z", Operation: engine.OpLed, Evidence: `{"From":"nut","To":"attic (machine 4)","Reason":"nothing was started since noon"}`}),
+			[]string{"satelle", "machine.led from nut to attic (machine 4)", "nothing was started since noon"}},
 		"the machines cannot be read": {said(nil, checked(1, "nut (host 1)"), checked(2, "mac (host 2)")), []string{"on nut working", "on mac working"}},
 	} {
 		for _, want := range c.want {

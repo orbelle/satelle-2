@@ -741,6 +741,24 @@ A step with `prime = true` may run while the lead moves:
   before. With a new prime of an older release the step is started again, but `satelle log` says
   only that the lease ended.
 
+#### When the lead starts nothing
+
+When work is ready, places are free and nothing starts, the action `nothing starts` says so: see
+[What holds the factory back](#what-holds-the-factory-back). A machine that has itself led for 5 minutes of that time, or for
+`machine.standstill_after`, then passes the lead on, as `satelle lead` does:
+
+- It goes to another machine that serves and can lead. One that is short of memory, has the setting `max_stories` 0, makes its
+  state or handed the role back does not get it.
+- Each machine leads once in such a time. When none is left, the lead stays where it is, and the action says so. With one
+  machine that can lead there is the action and no move.
+- Once a step or gate starts, the lead stays with the machine that has it then.
+- Time in which the server does not answer the machine that leads, or in which no machine leads, does not count for the
+  move.
+- What runs on the earlier machine goes on, and its result counts.
+- `satelle log` says that `satelle` moved the lead, from which machine and to which, and since when nothing was started.
+
+To have the lead back where it was, run `satelle lead MACHINE`.
+
 #### A machine that lost the lead by silence
 
 A prime that is silent until its lease of 20 seconds has ended loses the lead when another machine is named. So that
@@ -2772,6 +2790,17 @@ Some are for the whole factory or for a place in it:
 - `short of room`: an item that is ready has had no machine with a free place for longer than `machine.room_after`, or a
   machine has taken nothing at all for its load for that long while items wait. Nothing has to be done. Another machine
   would let more run at once. A machine that takes fewer items than its most is no limit.
+- `nothing starts`: work is ready, a machine has a free place for it, and no step and no gate was started for 5 minutes, or for
+  `machine.standstill_after` in [satelle.toml](SUBSTRATE.md#satelletoml). It is a blocker for the orchestrator. It says which
+  machine leads, since when nothing was started, how many items are ready, where the free places are, what the machine
+  that leads says of the first item, and which machines led in that time.
+  - Work is ready when its step or gate is due and a machine that serves has a free place for it, does such work by its
+    roles and lacks nothing for it. Work that waits for a limit of the factory, for a full machine or because it is on
+    hold is not ready. What the machine that leads lacks itself does not count: it is the reason that is given.
+  - The time goes on when another machine leads. That machine gets the lead by itself: see
+    [When the lead starts nothing](#when-the-lead-starts-nothing).
+  - It ends by itself once a step or gate is started or no work is ready any more. When its title says that no other machine
+    is left to lead, see the reason that it gives, and the log of `serve` on the machine that leads.
 - `short of memory`: the machine that it names is short of memory and begins no new step and no new gate. The reason has the
   measure, its value and its limit. It is for the orchestrator, comes within a minute, and needs neither
   `machine.room_after` nor work that waits. It ends by itself when the machine takes work again. When it stays or comes

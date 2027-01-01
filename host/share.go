@@ -898,6 +898,8 @@ type offer struct {
 	Absent []string `json:"absent,omitempty"`
 
 	Pool *poolOffer `json:"pool,omitempty"`
+
+	Still *stillSaid `json:"still,omitempty"`
 }
 
 type obstacle struct {
@@ -1197,7 +1199,7 @@ func (f *Factory) pick(ctx context.Context, c Config, a engine.Action) (who, why
 	mayYet, lacks, places := false, false, false
 	running, whoLevel, awaits := f.inForce(c), 0, 0
 	hosts := f.role.known()
-	first := f.keepsSecond(ctx, hosts, running, a, target, has)
+	first := f.keepsSecond(ctx, hosts, running, a, target)
 	for _, h := range hosts {
 		if first != "" && h.Worker() != first {
 			mayYet = true
@@ -1280,7 +1282,7 @@ func firstAt(s *engine.Spoiled, h cloud.Host) bool {
 	return query.IsAt(engine.Lacking{Worker: s.Worker, Machine: s.Machine}, h, hostname())
 }
 
-func (f *Factory) keepsSecond(ctx context.Context, hosts []cloud.Host, running engine.Running, a engine.Action, target string, has map[string]map[string][]engine.Action) (first string) {
+func (f *Factory) keepsSecond(ctx context.Context, hosts []cloud.Host, running engine.Running, a engine.Action, target string) (first string) {
 	s := a.Second
 	if s == nil || !s.Overran {
 		return ""
@@ -1292,7 +1294,8 @@ func (f *Factory) keepsSecond(ctx context.Context, hosts []cloud.Host, running e
 	h := hosts[i]
 	barred := f.rests(running, h, a) != "" || f.lacksRole(a, h, h.This) != "" || f.shortFor(h, a) != ""
 	if !barred {
-		_, is := f.unfit(ctx, h, a, target, has[h.Worker()])
+		o, said := f.offerOf(h)
+		_, _, is := f.suits(ctx, h, o, said, a, target)
 		barred = is == never || is == wanting
 	}
 	if barred && f.hasEnded(h, s) {
@@ -1316,83 +1319,90 @@ func (f *Factory) hasEnded(h cloud.Host, s *engine.Spoiled) bool {
 	return true
 }
 
-func (f *Factory) unfit(ctx context.Context, h cloud.Host, a engine.Action, target string, held map[string][]engine.Action) (why string, is refusing) {
+func (f *Factory) suits(ctx context.Context, h cloud.Host, o offer, ok bool, a engine.Action, target string) (agent, why string, is refusing) {
 	if a.Prime && !h.This {
-		return onlyPrime, never
+		return "", onlyPrime, never
 	}
 	if why := f.keptAway(a, h); why != "" {
-		return why, wanting
+		return "", why, wanting
 	}
 	if why := f.barred(h, a); why != "" {
-		return why, wanting
+		return "", why, wanting
 	}
-	if why := f.bound(a.Item, h.Worker()); why != "" {
-		return why, never
+	if why := f.bound(a.Item, f.workerAt(h)); why != "" {
+		return "", why, never
 	}
-	o, ok := f.offerOf(h)
 	if why := h.Cannot(); !h.This && why != "" {
-		return why, never
+		return "", why, never
 	}
 	if !h.This && !h.Serves {
 		if o.Full != "" {
-			return o.Full, perhaps
+			return "", o.Full, perhaps
 		}
 		if h.Making() {
-			return "it makes its state", never
+			return "", "it makes its state", never
 		}
-		return "its serve does not run", never
+		return "", "its serve does not run", never
 	}
 	hosts := f.role.known()
 	if why := h.Compared(hosts).Unread; why != "" {
-		return why, never
+		return "", why, never
 	}
 	switch {
 	case o.Check != nil:
 		if why, is, _ := withheld(o.Check); why != "" {
-			return why, is
+			return "", why, is
 		}
 	case ok:
-		return noCheck, perhaps
+		return "", noCheck, perhaps
 	}
 	if !h.This {
 		if f.applies(a) {
-			return "what applies commits of the factory runs on the lead", never
+			return "", "what applies commits of the factory runs on the lead", never
 		}
 		if a.Look != nil {
-			return "a waiting story is looked at on the lead", never
+			return "", "a waiting story is looked at on the lead", never
 		}
 		if !ok && h.Runs() == nil {
-			return "it does not say what it can do, nor which satelle it runs, and " + cloud.PrimeRuns(hosts), perhaps
+			return "", "it does not say what it can do, nor which satelle it runs, and " + cloud.PrimeRuns(hosts), perhaps
 		}
 		if !ok {
-			return "it does not say what it can do", perhaps
+			return "", "it does not say what it can do", perhaps
 		}
 		if o.Ends {
-			return "it starts nothing new until it has changed its program", perhaps
+			return "", "it starts nothing new until it has changed its program", perhaps
 		}
 		if target == "" {
-			return "the files of an item with no repository stay on the lead", never
+			return "", "the files of an item with no repository stay on the lead", never
 		}
 	} else if f.role.started && target == "" {
 		if remote, err := f.filesRemote(ctx); err == nil && remote == "" {
-			return "the files of an item with no repository would be lost with this machine", never
+			return "", "the files of an item with no repository would be lost with this machine", never
 		}
 	}
 	if why := f.withoutAgents(a, h); why != "" {
-		return why, wanting
+		return "", why, wanting
 	}
 	if a.Agent != "" {
 		name, why, is := f.doneBy(ctx, o, a)
 		if why != "" {
-			return why, is
+			return "", why, is
 		}
 		a.Agent = name
 	}
 	needs := f.needsAt(ctx, h, a, target)
 	if why, surely := o.hasNot(needs); surely {
-		return why, wanting
+		return "", why, wanting
 	} else if why != "" {
-		return why, perhaps
+		return "", why, perhaps
+	}
+	return a.Agent, "", perhaps
+}
+
+func (f *Factory) unfit(ctx context.Context, h cloud.Host, a engine.Action, target string, held map[string][]engine.Action) (why string, is refusing) {
+	o, ok := f.offerOf(h)
+	if a.Agent, why, is = f.suits(ctx, h, o, ok, a, target); why != "" {
+		return why, is
 	}
 	if why := f.passedOver(a, h.Worker()); why != "" {
 		return "it is passed over for now: " + why, perhaps
@@ -1423,7 +1433,22 @@ func (f *Factory) roomAt(ctx context.Context, h cloud.Host, o offer, a engine.Ac
 	if h.This {
 		return crowdedOr(f.room(ctx, a))
 	}
-	why, full := f.crowded(ctx, a, held, f.held()[h.Worker()], "it", o.Items)
+	return f.freeAt(ctx, h, o, a, held)
+}
+
+func (f *Factory) workerAt(h cloud.Host) string {
+	if h.This {
+		return f.me()
+	}
+	return h.Worker()
+}
+
+func (f *Factory) freeAt(ctx context.Context, h cloud.Host, o offer, a engine.Action, held map[string][]engine.Action) (why string, is refusing) {
+	called := "it"
+	if h.This {
+		called = here
+	}
+	why, full := f.crowded(ctx, a, held, f.held()[f.workerAt(h)], called, o.Items)
 	needsPlace := !a.NoPlace && !f.mayClear(a)
 	if full && !needsPlace {
 		why, full = "", false

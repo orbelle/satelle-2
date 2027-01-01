@@ -264,3 +264,48 @@ func TestAPersonMovesTheLeadWhileAStepRaisesATrialAndTheStoryGoesOn(t *testing.T
 		t.Errorf("the trials are %+v", tried)
 	}
 }
+
+func TestAFactoryGoesOnUnderAnotherMachineWhenItsLeadStartsNothing(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.serveThePages()
+	first := w.leads(w.newer, "items = 1\nstandstill_after = \"10s\"")
+	goOn := w.pauses("first")
+	running := first.raise("running", "Do it\nmake running made | changed")
+	w.await("the story runs on the machine that leads", func() bool { return first.status().workers() == 1 })
+	second := w.joins("two", w.newer)
+	w.await("both machines serve", func() bool {
+		hosts := first.status().Joined.Hosts
+		return len(hosts) == 2 && hosts[0].Serves && hosts[1].Serves
+	})
+
+	git(t, first.factory, "config", "remote.origin.pushurl", filepath.Join(w.remotes, "gone.git"))
+	waiting := first.raise("waiting", "Do it\nmake waiting made | changed")
+	stands := func(m *machine) bool {
+		return slices.ContainsFunc(m.status().Troubles, func(t struct{ Title string }) bool { return strings.HasPrefix(t.Title, "nothing starts: ") })
+	}
+	w.await("status says that nothing starts", func() bool { return stands(first) })
+	w.await("the other machine leads", func() bool { return second.status().prime() })
+	w.await("the story that waited runs there, and the action is over", func() bool {
+		s := second.status()
+		return slices.ContainsFunc(s.Runs, func(r struct{ Item, Step, Worker string }) bool { return r.Item == waiting }) && !stands(second)
+	})
+	git(t, first.factory, "config", "--unset", "remote.origin.pushurl")
+	goOn()
+	w.await("both stories end", func() bool { return second.ended(running, waiting) })
+
+	log := second.log()
+	w.endedOnce(log, running, waiting)
+	for _, e := range log {
+		if e.Item == running && e.Step == "first" && e.Evidence.Gate == "" && (e.Did == "started" && e.Evidence.Worker != "host 1" || e.Did == "lapsed" && e.Evidence.Reason != "the result of host 1 for it is there") {
+			t.Errorf("the step that ran when the lead moved did not go on to its end: %+v", e)
+		}
+	}
+	led := slices.DeleteFunc(log, func(e entry) bool { return e.Did != "host.led" })
+	if len(led) != 1 || led[0].Actor != "satelle" || !strings.HasSuffix(led[0].Evidence.From, "(machine 1)") || !strings.HasSuffix(led[0].Evidence.To, "(machine 2)") || !strings.Contains(led[0].Evidence.Reason, "nothing was started since ") {
+		t.Errorf("the moves of the lead are %+v", led)
+	}
+	if said := second.ok("log"); !strings.Contains(said, "machine.led from ") {
+		t.Errorf("satelle log does not say that the lead moved:\n%s", said)
+	}
+}
