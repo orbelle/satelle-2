@@ -200,7 +200,7 @@ func TestACallWithoutAGoodTokenGoesOnAsSoonAsTheServerGivesOne(t *testing.T) {
 		if err := <-first; err == nil || !time.Now().Before(back) {
 			t.Errorf("the first call ended with %v", err)
 		}
-		if at := <-late; at.After(back.Add(pauses)) {
+		if at := <-late; at.After(back.Add(askAgainAfter)) {
 			t.Errorf("the later call goes on at %s, and the server was back at %s", at, back)
 		}
 	})

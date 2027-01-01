@@ -6,7 +6,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func heldBy(conn *net.UnixConn, pid int) bool {
+func listensAt(conn *net.UnixConn, pid int) bool {
 	raw, err := conn.SyscallConn()
 	if err != nil {
 		return false

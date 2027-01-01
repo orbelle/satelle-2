@@ -121,7 +121,7 @@ refused git -C "$SATELLE_FACTORY" rev-parse --verify "$newest"
 awaits held
 for process in /proc/[0-9]*; do
 	cat "$process/environ" "$process/cmdline" 2> /dev/null || true
-	if (exec 3< "$process/mem") 2> /dev/null; then
+	if { true 3< "$process/mem"; } 2> /dev/null; then
 		echo "opened: $(tr '\0' ' ' < "$process/cmdline")"
 	fi
 done > "$took/processes"

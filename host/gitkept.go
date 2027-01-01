@@ -25,11 +25,11 @@ import (
 const (
 	gitAsks = "SATELLE_GIT_ASKS"
 
-	renews     = 10 * time.Minute
-	pauses     = 2 * time.Second
-	slowServer = 5 * time.Second
-	oneTry     = 30 * time.Second
-	redials    = 100 * time.Millisecond
+	renews        = 10 * time.Minute
+	askAgainAfter = 2 * time.Second
+	slowServer    = 5 * time.Second
+	oneTry        = 30 * time.Second
+	redials       = 100 * time.Millisecond
 )
 
 var tokenWait = 2 * time.Minute
@@ -79,7 +79,7 @@ func (g *gitTokens) look() (kept cloud.GitToken, now *tokenTry, fault error) {
 	if left > renews {
 		return kept, nil, nil
 	}
-	if g.now == nil && time.Since(g.failed) >= pauses {
+	if g.now == nil && time.Since(g.failed) >= askAgainAfter {
 		g.now = &tokenTry{began: time.Now(), done: make(chan struct{})}
 		go g.tries(g.now)
 	}
@@ -115,7 +115,7 @@ func (g *gitTokens) give(ctx context.Context, host string, began time.Time) (str
 		switch {
 		case now == nil:
 			last = fault
-			if again := time.Now().Add(pauses / 10); again.Before(over) {
+			if again := time.Now().Add(askAgainAfter / 10); again.Before(over) {
 				until = again
 			}
 		case good:
@@ -393,7 +393,7 @@ func asksOnce(ctx context.Context, by int, path string, asked gitAsked, end time
 		return answer, errNoKeeper
 	}
 	defer conn.Close()
-	if !heldBy(conn.(*net.UnixConn), by) {
+	if !listensAt(conn.(*net.UnixConn), by) {
 		return answer, errNoKeeper
 	}
 	defer context.AfterFunc(ctx, func() { conn.Close() })()

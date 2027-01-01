@@ -2,4 +2,4 @@ package host
 
 import "net"
 
-func heldBy(*net.UnixConn, int) bool { return true }
+func listensAt(*net.UnixConn, int) bool { return true }
