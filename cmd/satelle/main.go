@@ -261,6 +261,11 @@ var usage = `satelle COMMAND
   query --server QUESTION           put a question to the server that this factory has joined, which answers it from its
                                     own rows, with at most 500 rows of a part, and print the answer in one line
   query --parts                     the parts that a question can name, and the fields of each
+  github [connect | remove REPOSITORY | disconnect]
+                                    say what this factory has at GitHub and what it lacks, and for each missing thing the
+                                    next command or the address that a person opens; connect adds its own repository and
+                                    those of its configuration, and takes none away; remove takes the one named
+                                    OWNER/NAME out; disconnect ends the connection; each needs the right manage
   services                          ask the server that this factory has joined how each copy of its services does, whether
                                     satelle-hub answers and how far the live data of the factory is behind; it changes
                                     nothing; it ends with 0 when all is well, with 3 when a service has no copy that is
@@ -622,7 +627,7 @@ var outside = map[string]func(call, string) error{
 	installOwns:       call.installOwns,
 }
 
-var onlyRead = []string{"story ls", "story show", "status", "log", "attachment", "machine tools", "fetch"}
+var onlyRead = []string{"story ls", "story show", "status", "log", "attachment", "machine tools", "fetch", "github"}
 
 var wholeLedger = []string{"serve", "join"}
 
@@ -680,6 +685,7 @@ var commands = map[string]command{
 	"machine tools":     {0, 0, call.machineTools},
 	"machine changed":   {3, -1, call.machineChanged},
 	"fetch":             {0, 1, call.fetch},
+	"github":            {0, 2, call.github},
 	"join":              {0, 4, call.join},
 	"hand-back":         {0, 0, call.handBack},
 	"lead":              {1, 1, call.lead},

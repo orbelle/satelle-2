@@ -51,6 +51,9 @@ type cloudStandIn struct {
 
 	services *cloud.Services
 
+	gitHub      func(cloud.AskGitHub) (cloud.GitHubTold, error)
+	askedGitHub []cloud.AskGitHub
+
 	answers http.Handler
 	named   string
 	reached map[string]int
@@ -151,6 +154,14 @@ func newCloud(t *testing.T) *cloudStandIn {
 			return nil, cloud.Refuse(http.StatusNotFound, "there is no git token")
 		}
 		return s.gives, nil
+	})
+	of("POST "+cloud.GitHubPath, func(r *http.Request, _ *cloud.Host, _ string) (any, error) {
+		var ask cloud.AskGitHub
+		if err := json.NewDecoder(r.Body).Decode(&ask); err != nil {
+			return nil, err
+		}
+		s.askedGitHub = append(s.askedGitHub, ask)
+		return s.gitHub(ask)
 	})
 	of("GET "+cloud.HeadPath, func(_ *http.Request, _ *cloud.Host, factory string) (any, error) { return s.head(factory), nil })
 	of("GET "+cloud.EventsPath, func(r *http.Request, _ *cloud.Host, factory string) (any, error) {
