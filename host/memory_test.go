@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -133,7 +134,12 @@ func (w *trial) withOwnMemory(amount string) map[string]engine.Action {
 
 func TestAScriptGoesByTheLowerOfItsOwnMemoryAndThatOfItsMachine(t *testing.T) {
 	file := filepath.Join(ownFolder(t), ownFile)
+	for _, name := range []string{"XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"} {
+		t.Setenv(name, "")
+	}
 	w := newTrial(t)
+	w.put(map[string]string{"scripts/vet": "#!/bin/sh\nps -ww -o args= -p $PPID\n"})
+	w.story("sto_1", "child")
 	const megs = int64(1) << 20
 	for _, c := range []struct {
 		own, factory, user string
@@ -158,8 +164,14 @@ func TestAScriptGoesByTheLowerOfItsOwnMemoryAndThatOfItsMachine(t *testing.T) {
 		write(t, filepath.Join(w.Root, folder, machinesFile), "max_stories = 2\n"+set(c.factory))
 		write(t, file, set(c.user))
 		for name, a := range w.withOwnMemory(c.own) {
-			if got := w.memoryFor(w.on("nut"), a); got != c.want {
-				t.Errorf("%s with %+v may take %d", name, c, got)
+			a.Item, a.Source = "sto_1", git(t, w.Root, "rev-parse", "HEAD")
+			r, err := w.command(t.Context(), a)
+			must(t, err)
+			_, keeper, kept := strings.Cut(r.Reason, " "+Keeping+" ")
+			text, is := strings.CutPrefix(keeper, ofMemory)
+			text, _, _ = strings.Cut(text, " ")
+			if !kept || is != (c.want != 0) || is && text != strconv.FormatInt(c.want, 10) {
+				t.Errorf("%s with %+v is started by %q", name, c, r.Reason)
 			}
 		}
 	}

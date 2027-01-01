@@ -159,8 +159,9 @@ func TestAScriptAboveTheMemoryOfItsGateOrStepEndsWithAllItsProcesses(t *testing.
 func TestAMachineThatCannotHoldTheMemoryOfARunDoesTheWorkAndSaysSo(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct{ flow, machines, shown string }{
-		"the limit of the machine": {oneCommand, "max_stories = 1\nrun_memory = \"64M\"\n", "\nmemory of one run: at most 64M, from machines.toml\n"},
+		"the limit of the machine": {oneCommand, "max_stories = 1\nrun_memory = \"64M\"\n", "at most 64M, from machines.toml"},
 		"the limit of a step":      {strings.Replace(oneCommand, "pass =", "memory = \"64M\"\npass =", 1), "max_stories = 1\n", ""},
+		"the limit of a gate":      {strings.Replace(oneCommand, "command = \"small\"", "gates = [\"seen\"]", 1) + "[gates.seen]\ncommand = \"small\"\nmemory = \"64M\"\n", "max_stories = 1\n", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -193,7 +194,9 @@ func cannotHold(t *testing.T, flow, machines, shown string) {
 			f.stop()
 		}
 	}
-	if text := f.ok("status"); !strings.Contains(text, shown) {
-		t.Errorf("status does not name the limit:\n%s", text)
+	text := f.ok("status")
+	_, line, _ := strings.Cut(text, "\nmemory of one run: ")
+	if line, _, _ = strings.Cut(line, "\n"); line != shown {
+		t.Errorf("status says of the memory of one run %q, and not %q:\n%s", line, shown, text)
 	}
 }
