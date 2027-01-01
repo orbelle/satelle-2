@@ -57,7 +57,7 @@ func Parts(data []byte) (parts map[string]json.RawMessage, err error) {
 			return err
 		}
 		said, err := r.raw()
-		parts[name] = json.RawMessage(said)
+		parts[name] = data[r.at-len(said) : r.at : r.at]
 		return err
 	})
 	if err != nil || r.peek() != 0 {

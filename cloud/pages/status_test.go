@@ -72,6 +72,13 @@ func TestStatusShowsEachMachineAndThenEachAgentWithWhatItCanDo(t *testing.T) {
 	if strings.Contains(between(body, `<div class="entries"`, `<nav class="labels"`), `method="post"`) {
 		t.Error("Status has a form that sets something")
 	}
+	hosts[1].Machine = `"><i>attic`
+	hosts[0].Agents = []cloud.Agent{{Name: "scribe", Program: `<i>"quill"`, Model: "a+b&c's", State: cloud.Working, Checked: beaten}}
+	body = w.page(standing)
+	if strings.Contains(body, "<i>attic") || strings.Contains(body, "<i>\"quill") || !strings.Contains(body, `title="&#34;&gt;&lt;i&gt;attic"`) {
+		t.Errorf("what a machine says is not shown as text:\n%s", body)
+	}
+	w.shows(standing, `program :<i>"quill" model :a+b&c's`)
 	w.source.hosts = nil
 	w.shows(standing, "Machines 0 No machine has been seen yet. Agents 0 No agent is known yet.")
 }

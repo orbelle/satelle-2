@@ -5082,8 +5082,9 @@ ledger, one run of each. This shows only what the program does when git is slow.
 ### What the pages cost on a real ledger
 
 `make measure-pages` loads each page of a factory 100 times, and each section that loads after it 100 times, while machines
-call the server, and prints what a load costs. It does so with 10, 20 and 40 machines one after the other, half of them at work, and
-works out from the three what 120 machines would give, on the straight line that fits them best. It starts no 120. It changes nothing, and fails
+call the server, and prints what a load costs. It does so with 40 and then with 100 machines, half of them at work, and
+works out from both what 120 machines would give, on the straight line that fits them best. It starts no 120. It takes the loads in turns, 4 of each page and then of the next, so that a
+moment in which the computer is slow falls on all of them and not on one. It changes nothing, and fails
 when one of them takes more than 200 ms at the 95th percentile, with the machines or as worked out for 120, or
 when a load takes more than 10 statements, with the check of the sign-in and the visit. The look at the
 factory every 5 seconds goes by the time and not by the loads, so its statements are printed beside. Give it a copy of a ledger.
@@ -5111,7 +5112,7 @@ they have few events.
 | `PAGES="machines,an open story"` | measures only these pages, by their names in the table |
 
 It needs Linux, `taskset`, `chrt`, and
-[Postgres or Docker](#prerequisites). Where systemd works for the user it holds the server to its share, and else the test does. It takes about 30 minutes
+[Postgres or Docker](#prerequisites). Where systemd works for the user it holds the server to its share, and else the test does. It takes about 6 minutes
 after the server has read the ledger. It waits up to three hours for that, and says how long it took. Choose some of the pages when that is too long. Other work on the
 machine makes the times longer.
 

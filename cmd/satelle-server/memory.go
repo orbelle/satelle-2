@@ -12,11 +12,12 @@ import (
 )
 
 const (
-	limitSetting   = "GOMEMLIMIT"
-	collectSetting = "GOGC"
+	limitSetting = "GOMEMLIMIT"
 
-	collectsAt = 400
+	mostReserved = 192 << 20
 )
+
+var reserved []byte
 
 var procDir, cgroupDir = "/proc", "/sys/fs/cgroup"
 
@@ -38,9 +39,7 @@ func limitMemory(log cloud.Log) {
 	}
 	limit := memory / 4 * 3
 	debug.SetMemoryLimit(limit)
-	if os.Getenv(collectSetting) == "" {
-		debug.SetGCPercent(collectsAt)
-	}
+	reserved = make([]byte, min(limit/4, mostReserved))
 	log.Printf("the memory limit of Go is %d bytes, three quarters of the memory of the %s", limit, from)
 }
 

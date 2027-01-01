@@ -36,6 +36,7 @@ import (
 
 const (
 	loadsOfAPage = 100
+	loadsInATurn = 4
 	loadsAlone   = 20
 	withoutPages = 30 * time.Second
 	allowed      = 200 * time.Millisecond
@@ -688,8 +689,6 @@ func (c *crowd) measure(r *timed, m *measured) {
 			time.Sleep(100 * time.Millisecond)
 		}
 	}
-	load()
-	m.late, m.bytes, m.took = 0, nil, nil
 	beside := func() (visits, looks float64) {
 		text := c.metrics()
 		return metricIn(c.t, text, "satelle_database_statements_total", "visit"), metricIn(c.t, text, "satelle_database_statements_total", "look")
@@ -697,16 +696,22 @@ func (c *crowd) measure(r *timed, m *measured) {
 	count, statements, rows, seconds := figures(1)
 	visits, looks := beside()
 	before := c.used(r)
-	for len(m.took) < loadsOfAPage && m.late < loadsOfAPage {
+	for range loadsInATurn {
 		load()
 	}
-	m.used = c.used(r).since(before)
-	loads := float64(len(m.took) + m.late)
-	_, statementsNow, rowsNow, secondsNow := figures(count + loads)
-	m.statements, m.rows = (statementsNow-statements)/loads, (rowsNow-rows)/loads
+	m.used = m.used.and(c.used(r).since(before))
+	_, statementsNow, rowsNow, secondsNow := figures(count + loadsInATurn)
+	m.statements, m.rows, m.wait = m.statements+statementsNow-statements, m.rows+rowsNow-rows, m.wait+secondsNow-seconds
 	visitsNow, looksNow := beside()
-	m.visits, m.looks = (visitsNow-visits)/loads, looksNow-looks
-	m.wait = 1000 * (secondsNow - seconds) / max(1, statementsNow-statements)
+	m.visits, m.looks = m.visits+visitsNow-visits, m.looks+looksNow-looks
+}
+
+func (m *measured) measuredWhole() bool { return len(m.took) >= loadsOfAPage || m.late >= loadsOfAPage }
+
+func (m *measured) sums() {
+	loads := float64(len(m.took) + m.late)
+	m.wait = 1000 * m.wait / max(1, m.statements)
+	m.statements, m.rows, m.visits = m.statements/loads, m.rows/loads, m.visits/loads
 	slices.Sort(m.bytes)
 	slices.Sort(m.took)
 }
@@ -785,7 +790,7 @@ func (r *ofSize) writes(out *strings.Builder) {
 func TestThePagesOfAFactoryAreMeasuredUnderTheCallsOfItsMachines(t *testing.T) {
 	path, folder, chosen := os.Getenv("MEASURED_LEDGER"), os.Getenv("MEASURED_SERVER"), os.Getenv("PAGES")
 	var sizes []int
-	for _, n := range strings.Split(cmp.Or(os.Getenv("MACHINES"), "10,20,40"), ",") {
+	for _, n := range strings.Split(cmp.Or(os.Getenv("MACHINES"), "40,100"), ",") {
 		size, err := strconv.Atoi(n)
 		if err != nil || size < 2 || len(sizes) != 0 && size <= sizes[len(sizes)-1] {
 			t.Fatalf("MACHINES holds rising numbers of at least 2 machines, and not %q", n)
@@ -900,9 +905,16 @@ func TestThePagesOfAFactoryAreMeasuredUnderTheCallsOfItsMachines(t *testing.T) {
 		before := c.used(between)
 		time.Sleep(withoutPages)
 		r.without = c.used(between).since(before)
+		for turn := 1; slices.ContainsFunc(r.pages, func(m *measured) bool { return !m.measuredWhole() }); turn++ {
+			for _, m := range r.pages {
+				if !m.measuredWhole() {
+					c.measure(between, m)
+				}
+			}
+			t.Logf("with %d machines turn %d is measured, %s after they began to call", size, turn, time.Since(c.began).Round(time.Second))
+		}
 		for _, m := range r.pages {
-			c.measure(between, m)
-			t.Logf("with %d machines %s is measured, %s after they began to call", size, m.name, time.Since(c.began).Round(time.Second))
+			m.sums()
 		}
 		r.lasted = time.Since(c.began)
 		c.ends()

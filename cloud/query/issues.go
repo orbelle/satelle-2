@@ -72,14 +72,18 @@ func Machines(hosts []cloud.Host) (all []Machine) {
 	return all
 }
 
-func Agents(hosts []cloud.Host, now time.Time) (all []Agent) {
+func CrewOf(hosts []cloud.Host) []cloud.Agent {
 	var from cloud.Host
 	for _, h := range hosts {
 		if len(h.Agents) != 0 && (from.Agents == nil || h.Prime || !from.Prime && h.Seen.After(from.Seen)) {
 			from = h
 		}
 	}
-	for _, a := range from.Agents {
+	return from.Agents
+}
+
+func Agents(hosts []cloud.Host, now time.Time) (all []Agent) {
+	for _, a := range CrewOf(hosts) {
 		shown := Agent{Agent: a}
 		for _, h := range hosts {
 			shown.On = append(shown.On, StateOf(h, a, now))

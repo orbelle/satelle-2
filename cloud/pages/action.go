@@ -22,7 +22,7 @@ var orchestrator = engine.Actor{Name: engine.Orchestrator, Kind: ledger.KindAgen
 type action struct {
 	*engine.OpenCall
 	Tags    []chip
-	Asker   [][]chip
+	Asker   names
 	Advises string
 	Only    string
 	Shared  bool

@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"runtime/debug"
 	"strings"
 	"testing"
@@ -18,6 +19,14 @@ import (
 )
 
 const noBase = "SATELLE_SERVER_BASE_URL is not set"
+
+var used []byte
+
+func collections() uint32 {
+	var m runtime.MemStats
+	runtime.ReadMemStats(&m)
+	return m.NumGC
+}
 
 func limitLine(t *testing.T, logged string) string {
 	t.Helper()
@@ -37,7 +46,7 @@ func TestTheServerTakesThreeQuartersOfTheMemoryOfItsMachineOrOfASmallerContainer
 	limit, proc, cgroup := debug.SetMemoryLimit(-1), procDir, cgroupDir
 	t.Cleanup(func() {
 		debug.SetMemoryLimit(limit)
-		procDir, cgroupDir = proc, cgroup
+		procDir, cgroupDir, reserved = proc, cgroup, nil
 	})
 	t.Setenv("GOMEMLIMIT", "")
 	t.Setenv("SATELLE_SERVER_BASE_URL", "")
@@ -93,6 +102,16 @@ func TestTheServerTakesThreeQuartersOfTheMemoryOfItsMachineOrOfASmallerContainer
 			}
 			if line := limitLine(t, logged.String()); !strings.Contains(line, says) {
 				t.Errorf("the log says %q, and not %q", line, says)
+			}
+			if c.says != unread {
+				runtime.GC()
+				before := collections()
+				for range 40 {
+					used = make([]byte, 1<<20)
+				}
+				if now := collections(); now != before {
+					t.Errorf("with 40 MB of new data garbage is collected %d times", now-before)
+				}
 			}
 		})
 	}

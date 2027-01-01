@@ -79,7 +79,7 @@ func (k *kept) turns(counts numbers, now time.Time) time.Time {
 
 func (k *kept) outline(hosts []cloud.Host) menu {
 	m := menu{Aimed: k.aim() != nil, Inbox: k.inbox().Label(), Takes: k.applied.TakesProcess(),
-		Workflows: len(k.flows(false)), Tasks: len(k.flows(true)), Machines: len(hosts), Agents: len(query.Agents(hosts, time.Now()))}
+		Workflows: len(k.flows(false)), Tasks: len(k.flows(true)), Machines: len(hosts), Agents: len(query.CrewOf(hosts))}
 	for _, name := range k.homes() {
 		m.Repositories = append(m.Repositories, label{Name: name, Count: k.opened[name]})
 	}

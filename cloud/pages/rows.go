@@ -68,7 +68,7 @@ type cell struct {
 	Tone   string
 	Title  string
 	Chips  []chip
-	Names  [][]chip
+	Names  names
 	Lights []lit
 	Bar    []stretch
 	Ago    time.Time
@@ -93,7 +93,7 @@ type field struct {
 	Class string
 	Text  string
 	Copy  string
-	Names [][]chip
+	Names names
 	Chips []chip
 	At    time.Time
 	Age   string
