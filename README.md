@@ -14,6 +14,10 @@ is `github.com/orbelle/satelle/v2`.
 
 ## One program, configuration per project
 
+[From nothing to the first finished story](docs/START.md) leads an agent through
+the whole set-up of a factory with commands, up to a story that is done on a
+remote machine. `satelle help start` prints it.
+
 `make build` builds `bin/satelle`. From the root of a Git repository
 that is to be the factory, run:
 
