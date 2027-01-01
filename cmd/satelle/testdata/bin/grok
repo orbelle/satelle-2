@@ -3,7 +3,7 @@ program=grok
 arguments=$(printf '%s\n' "$@")
 while test $# != 0; do
 	case $1 in
-	--session-id) id=$2 ;;
+	--session-id | --resume) id=$2 ;;
 	--prompt-file) prompt=$(cat "$2") ;;
 	esac
 	shift

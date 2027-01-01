@@ -248,6 +248,11 @@ var grok = adapter{
 		}
 		return append(append(args, grokLedger(s.reads, s.notes)...), "--prompt-file", s.file)
 	},
+	goesOn: func(args []string, _, file, _ string) ([]string, string) {
+		args = resuming(args)
+		args[slices.Index(args, "--prompt-file")+1] = file
+		return args, ""
+	},
 	out: func(line []byte, a *answer) {
 		m, blocks := readMessages(line, a, grokVerbs)
 		for _, b := range blocks {
