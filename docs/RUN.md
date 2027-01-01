@@ -719,7 +719,7 @@ After an update to a version with another form, the state is made before `serve`
 
 - The earlier program goes on. It hands out ready work, carries out orders, and keeps the work that runs. A machine that
   leads keeps the lead, also when several machines are updated at once, and one that stands by goes on standing by.
-- Meanwhile `serve` runs the new program once, as `satelle keep-state`, which only reads the ledger and
+- Meanwhile `serve` runs the new program once for this alone. That run only reads the ledger and
   writes `state.db` in its own form. It ends when that is done, and then `serve` goes on as the new program, which
   starts from that state within seconds.
 - `satelle status` on that machine does not wait for it. It prints only how far it is, and not the rest of the status:
@@ -5184,7 +5184,7 @@ Measured on 2027-01-01 on one machine with 4 processors and 8 GB of memory, one 
 | longest time without the start of a step | 6.6 s | 8.5 s |
 | longest time that `satelle status` took | 0.4 s | 0.6 s |
 
-Looked at each second in the run with two machines, a `satelle keep-state` never had more than 0.12 GB of memory.
+Looked at each second in the run with two machines, the new program never had more than 0.12 GB of memory while it made the state.
 
 ### What serve takes around the script of a step
 
