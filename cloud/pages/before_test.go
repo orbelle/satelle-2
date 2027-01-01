@@ -27,10 +27,7 @@ func (d *desk) unmakes() {
 	d.change(func() {
 		w := d.w
 		w.lengthens()
-		w.source.held.mu.Lock()
-		defer w.source.held.mu.Unlock()
-		_, err := w.source.held.conn.Exec(w.t.Context(), "DELETE FROM cloud.states WHERE factory = $1", w.source.held.of["fac_1"])
-		w.must(err)
+		w.empties()
 	})
 }
 
@@ -58,7 +55,6 @@ func TestAnOpenPageKeepsItsDataWhileTheFactoryIsReadAgain(t *testing.T) {
 	t.Parallel()
 	for path, row := range map[string]string{listed: "#s-sto_5", membersAt: "#member-bo"} {
 		w := filled(t)
-		w.source.old = path == listed
 		w.source.crew, w.source.rights = staffed(), []string{engine.RightSee, engine.RightManage}
 		d := w.desk(path)
 		d.Run("window.rows = [...document.querySelectorAll('tr.row')], true", nil)
@@ -73,7 +69,7 @@ func TestAnOpenPageKeepsItsDataWhileTheFactoryIsReadAgain(t *testing.T) {
 
 func TestAPageThatIsOpenedAnewShowsWhatThisBrowserSawLast(t *testing.T) {
 	t.Parallel()
-	w := before(filled(t))
+	w := filled(t)
 	d := w.desk(listed)
 	d.change(d.renames)
 	d.tick(10 * time.Second)
@@ -90,7 +86,7 @@ func TestAPageThatIsOpenedAnewShowsWhatThisBrowserSawLast(t *testing.T) {
 
 func TestTheOverlaySaysHowFarTheFactoryIsReadAndFromWhenTheDataIs(t *testing.T) {
 	t.Parallel()
-	w := before(filled(t))
+	w := filled(t)
 	d := w.desk(listed)
 	d.tick(10 * time.Second)
 	confirmed := ""
@@ -120,7 +116,7 @@ func TestTheOverlaySaysHowFarTheFactoryIsReadAndFromWhenTheDataIs(t *testing.T) 
 
 func TestTheDataUnderTheOverlayIsReadAndItsLinksWork(t *testing.T) {
 	t.Parallel()
-	w := before(lengthy(t))
+	w := lengthy(t)
 	desks := map[int]*desk{360: w.desk(home), 1440: w.desk(home)}
 	const tops = "[...document.querySelectorAll('#main h1, .find input, .views a, tr.row')].map(e => e.getBoundingClientRect().top).join()"
 	for width, d := range desks {
@@ -214,7 +210,7 @@ func TestOnlyTheSameSignInSeesWhatWasKept(t *testing.T) {
 	const empty = bare + " && !" + over + " && !document.querySelector('tr.row')"
 	t.Run("the next sign-in", func(t *testing.T) {
 		t.Parallel()
-		w := before(filled(t))
+		w := filled(t)
 		d := w.desk(listed)
 		d.unmakes()
 		w.nextSession()
@@ -224,7 +220,7 @@ func TestOnlyTheSameSignInSeesWhatWasKept(t *testing.T) {
 	})
 	t.Run("the next sign-in opens the page", func(t *testing.T) {
 		t.Parallel()
-		w := before(filled(t))
+		w := filled(t)
 		d := w.desk(listed)
 		d.is("in the browser", keptHere+" === 'satelle-page "+listed+"'")
 		d.unmakes()
@@ -249,7 +245,7 @@ func TestOnlyTheSameSignInSeesWhatWasKept(t *testing.T) {
 	})
 	t.Run("whoever only follows now", func(t *testing.T) {
 		t.Parallel()
-		w := before(filled(t))
+		w := filled(t)
 		d := w.desk(home)
 		d.unmakes()
 		w.source.rights = []string{engine.RightFollow}
@@ -265,7 +261,7 @@ func TestARefusedPageLeavesTheScreenAndTheBrowser(t *testing.T) {
 		for _, status := range []int{http.StatusForbidden, http.StatusNotFound} {
 			t.Run(fmt.Sprintf("%d of %s", status, cmp.Or(strings.TrimPrefix(path, home), "own")), func(t *testing.T) {
 				t.Parallel()
-				w := before(filled(t))
+				w := filled(t)
 				w.source.rights = rights
 				w.makes()
 				d := w.desk(path)
@@ -334,7 +330,7 @@ func TestWhatIsKeptHasALimitAndThePageWorksWithoutTheStorage(t *testing.T) {
 	})
 	t.Run("no storage", func(t *testing.T) {
 		t.Parallel()
-		w := before(filled(t))
+		w := filled(t)
 		d := w.desk(listed)
 		d.Before("Object.defineProperty(window, 'localStorage', {get() { throw new DOMException('no', 'SecurityError'); }})")
 		d.open(listed)
@@ -355,7 +351,7 @@ func TestWhatIsKeptHasALimitAndThePageWorksWithoutTheStorage(t *testing.T) {
 func TestTheOverlayAsksForNoMoreThanTheSkeleton(t *testing.T) {
 	t.Parallel()
 	for path, rights := range map[string][]string{listed: nil, home: {engine.RightFollow}} {
-		w := before(filled(t))
+		w := filled(t)
 		w.source.rights = rights
 		before := w.desk(path)
 		before.unmakes()
@@ -403,7 +399,7 @@ func TestAScreenReaderIsToldOnceThatTheDataIsFromBefore(t *testing.T) {
 	}{{"an open page", listed, nil, false}, {"a page that is loaded", listed, nil, true}, {"the requests of whoever follows", home, []string{engine.RightFollow}, true}} {
 		t.Run(c.what, func(t *testing.T) {
 			t.Parallel()
-			w := before(filled(t))
+			w := filled(t)
 			w.source.rights = c.rights
 			d := w.desk(c.path)
 			d.Before(`document.addEventListener('DOMContentLoaded', () => { window.heard = [];

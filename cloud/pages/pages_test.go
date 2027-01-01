@@ -40,13 +40,9 @@ type source struct {
 	states    int
 	listed    int
 	about     int
-	read      int
 	asked     int
-	stopAt    int
-	takes     time.Duration
 	acts      []cloud.Act
 	settles   func()
-	stop      func()
 	person    string
 	looked    int
 	others    int
@@ -55,8 +51,6 @@ type source struct {
 	closed    string
 	staffed   bool
 	unfilled  bool
-	old       bool
-	breaks    error
 	filling   func()
 	rights    []string
 	crew      cloud.Crew
@@ -64,12 +58,9 @@ type source struct {
 	removed   []string
 	slack     *cloud.SlackLink
 	github    *cloud.GitHubLink
-	added     []string
 	issues    []cloud.Issue
 	cleared   map[string][]uint64
 	files     []ledger.Attachment
-	picked    int
-	unpicked  error
 	unkept    error
 	detached  []cloud.Detached
 	detaches  []cloud.Act
@@ -149,42 +140,14 @@ func (s *source) GitHub(context.Context, string) (cloud.GitHubLink, error) {
 
 func (s *source) ChangeGitHub(context.Context, string, cloud.GitHubChange) error { return nil }
 
-func (s *source) AddGitHub(_ context.Context, factory string, to cloud.GitHubInstallation, chosen []cloud.GitHubRepository) error {
-	for _, r := range chosen {
-		s.added = append(s.added, fmt.Sprint(factory, " ", to.ID, " ", r.ID))
-	}
-	return nil
+func (s *source) Repositories(context.Context, string) (*engine.Set, error) {
+	return &engine.Set{}, nil
 }
 
 func (s *source) Factories(context.Context) ([]pages.Factory, error) {
 	s.listed++
 	s.others++
 	return s.factories, nil
-}
-
-func (s *source) Ledger(_ context.Context, factory string, span ledger.Span, most int, each func(ledger.Event) bool) error {
-	s.mu.Lock()
-	events := slices.DeleteFunc(slices.Clone(s.events[factory]), func(e ledger.Event) bool { return e.Sequence < span.From || e.Sequence > span.To })
-	s.mu.Unlock()
-	if span.Newest {
-		slices.Reverse(events)
-	}
-	for _, e := range events[:min(most, len(events))] {
-		if !each(e) {
-			return nil
-		}
-	}
-	return nil
-}
-
-func (s *source) Picked(_ context.Context, factory string, sequences []uint64) (found []ledger.Event, err error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.picked += len(sequences)
-	for _, sequence := range sequences {
-		found = append(found, s.events[factory][sequence-1])
-	}
-	return found, s.unpicked
 }
 
 func (s *source) Settings(_ context.Context, factory string) (applied ledger.Event, found bool, err error) {
@@ -229,11 +192,15 @@ func (s *source) beat(hosts ...cloud.Host) {
 func (s *source) Acts(_ context.Context, _ string, about ...string) ([]cloud.Act, error) {
 	s.about++
 	s.others++
+	s.settling()
+	return s.sent(about...), nil
+}
+
+func (s *source) settling() {
 	if settles := s.settles; settles != nil {
 		s.settles = nil
 		settles()
 	}
-	return s.sent(about...), nil
 }
 
 func (s *source) sent(about ...string) (found []cloud.Act) {
@@ -339,6 +306,7 @@ type world struct {
 	source  *source
 	book    *engine.Book
 	handler http.Handler
+	fills   *filling
 }
 
 var site = pages.Site{
@@ -492,14 +460,8 @@ func (w *world) get(path string, header ...string) *httptest.ResponseRecorder {
 
 func (w *world) answered(r *http.Request) (rec *httptest.ResponseRecorder) {
 	w.t.Helper()
-	for range 100 {
-		rec = httptest.NewRecorder()
-		w.handler.ServeHTTP(rec, r)
-		if body := rec.Body.String(); r.Method != http.MethodGet || r.Context().Err() != nil || !strings.Contains(body, "This factory is being read.") && !strings.Contains(body, "are still being read.") {
-			return rec
-		}
-	}
-	w.t.Errorf("%s is being read and never shown", r.URL)
+	rec = httptest.NewRecorder()
+	w.handler.ServeHTTP(rec, r)
 	return rec
 }
 
@@ -720,23 +682,15 @@ func TestEachPageOfAFactoryNamesItAC3(t *testing.T) {
 	}
 }
 
-func TestOnlyNewEventsAreReadAC5(t *testing.T) {
+func TestThePageOfALongHistoryIsCutAndStaysUntilItsStoryChanges(t *testing.T) {
 	w := newWorld(t)
 	w.create("sto_1", engine.Created{Title: "Ode"})
-	for i := len(w.source.events["fac_1"]); i < 50_000; i++ {
+	for i := len(w.source.events["fac_1"]); i < 5_000; i++ {
 		w.must(w.book.Describe("sto_1", "verse", []string{fmt.Sprint(i)}, patron))
 	}
-	w.must(w.source.settled(t.Context()))
-	if w.source.read != 50_000 {
-		t.Fatalf("AC5: the state was made of %d events", w.source.read)
-	}
-	w.source.read = 0
 	w.serve(site)
 	w.page("/f/fac_1/")
 	first := w.get("/f/fac_1/stories/sto_1")
-	if w.source.read != 0 {
-		t.Errorf("AC5: two pages after a start read %d events", w.source.read)
-	}
 	if n := strings.Count(first.Body.String(), `<tr id="e`); n != 100 {
 		t.Errorf("AC5: the page of a story with a long ledger shows %d events at once", n)
 	}
@@ -746,8 +700,8 @@ func TestOnlyNewEventsAreReadAC5(t *testing.T) {
 	}
 	w.must(w.book.Describe("sto_1", "prose", nil, patron))
 	changed := w.get("/f/fac_1/stories/sto_1", "If-None-Match", tag)
-	if w.source.read != 1 || changed.Code != http.StatusOK || !strings.Contains(words(changed.Body.String()), "category :prose") {
-		t.Errorf("AC5: after one event %d were read and the page answered %d", w.source.read, changed.Code)
+	if changed.Code != http.StatusOK || !strings.Contains(words(changed.Body.String()), "category :prose") {
+		t.Errorf("AC5: after one event the page answered %d", changed.Code)
 	}
 }
 

@@ -50,7 +50,7 @@ func (k *kept) place(name string, p cloud.Post, held []cloud.Act, notice bool) (
 		err := k.newID(&a, held)
 		return a, err
 	}
-	over, err := k.stock.AlertOf(store.AlertKey(name, a.Alert.Mark, notice))
+	over, err := k.live.AlertOf(store.AlertKey(name, a.Alert.Mark, notice))
 	k.fails(err)
 	k.items(over...)
 	open, closed := k.state.Alerted(name, a.Alert.Mark, notice)
@@ -116,7 +116,7 @@ func (h *Pages) Became(ctx context.Context, factory, id string) (b cloud.Became,
 			return Answer{}, err
 		}
 		if later(posts, k.head) {
-			if err := h.refresh(ctx, k); err != nil {
+			if err := h.renews(ctx, k); err != nil {
 				return Answer{}, err
 			}
 		}
@@ -128,7 +128,7 @@ func (h *Pages) Became(ctx context.Context, factory, id string) (b cloud.Became,
 
 func (k *kept) became(name, id string, posts []cloud.Act) (cloud.Became, error) {
 	k.knows(posts)
-	it, waits, reason := k.item(id), false, ""
+	it, waits, reason := k.inFull(id), false, ""
 	for _, a := range posts {
 		e, settled := k.acts[a.ID]
 		switch {
@@ -140,7 +140,7 @@ func (k *kept) became(name, id string, posts []cloud.Act) (cloud.Became, error) 
 				reason = cloud.NoRoom
 			}
 		case k.item(e.Subject) != nil:
-			it = k.item(e.Subject)
+			it = k.inFull(e.Subject)
 		}
 	}
 	if it.AlertOf(name) {

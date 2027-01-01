@@ -31,6 +31,7 @@ const (
 	remotesFile  = "remotes.toml"
 	agentsFile   = "agents.toml"
 	graced       = time.Minute
+	stoodStill   = 5 * time.Minute
 	worksOn      = 5 * time.Minute
 	pushesOn     = 30 * time.Minute
 )
@@ -102,6 +103,8 @@ type Machine struct {
 	QuietAfter *engine.Duration `toml:"quiet_after"`
 	RoomAfter  *engine.Duration `toml:"room_after"`
 
+	StandstillAfter *engine.Duration `toml:"standstill_after"`
+
 	SessionsKept *engine.Duration `toml:"sessions_kept"`
 
 	Most    int    `toml:"-"`
@@ -142,6 +145,13 @@ func (m Machine) quietAfter() time.Duration {
 	return time.Duration(*m.QuietAfter)
 }
 
+func (m Machine) standstillAfter() time.Duration {
+	if m.StandstillAfter == nil {
+		return stoodStill
+	}
+	return time.Duration(*m.StandstillAfter)
+}
+
 func (m Machine) sessionsKept() time.Duration {
 	if m.SessionsKept == nil {
 		return keptFor
@@ -155,6 +165,10 @@ type Limits struct {
 	Pressure Pressure
 	Down     engine.Duration
 	Up       engine.Duration
+
+	Swap float64 `toml:"-"`
+	Disk float64 `toml:"-"`
+	Load float64 `toml:"-"`
 }
 
 type Pressure struct {
@@ -208,6 +222,7 @@ type Factory struct {
 	targets sync.Map
 	turns   sync.Map
 	gitSaid gitSaid
+	git     *gitKeeper
 	configs readings[Config]
 	staffed readings[map[string]Agent]
 	tooled  readings[map[string]Tool]
@@ -220,6 +235,7 @@ type Factory struct {
 	checks  map[string]int
 	kept    sync.Mutex
 	told    told
+	saidAt  atomic.Pointer[told]
 	talks   talks
 	asides  asides
 	abroad  otherAsks
@@ -231,11 +247,13 @@ type Factory struct {
 	hearing  noticeLine
 	able     able
 	crowd    crowd
+	still    standstill
 	hiring   hiring
 	supplied supplied
 	fits     fits
 	program  program
 	gauge    gauge
+	overruns overruns
 	runners  map[engine.Kind]engine.Runner
 	waits    sync.Map
 	gaveBack sync.Map
@@ -269,6 +287,7 @@ type Factory struct {
 	compared time.Time
 	stood    map[string]*stood
 	lent     *lent
+	seats    map[string]bool
 	called   bool
 	folded   engine.Running
 	took     bool
@@ -357,8 +376,12 @@ func OpenInTurn(ctx context.Context, root string) (*Factory, error) {
 	return open(root, readsInTurn(ctx))
 }
 
+func newFactory(root string) *Factory {
+	return &Factory{Root: root, live: map[string]int{}, quick: map[string][]engine.Action{}, checks: map[string]int{}, share: share{tasks: map[int64]*task{}}, hearing: noticeLine{woken: make(chan struct{}, 1)}, able: able{found: map[string]finding{}}}
+}
+
 func open(root string, read func(f *Factory, host string) error) (*Factory, error) {
-	f := &Factory{Root: root, live: map[string]int{}, quick: map[string][]engine.Action{}, checks: map[string]int{}, share: share{tasks: map[int64]*task{}}, hearing: noticeLine{woken: make(chan struct{}, 1)}, able: able{found: map[string]finding{}}}
+	f := newFactory(root)
 	if err := errors.Join(os.MkdirAll(f.runtime(), 0o700), os.Chmod(f.runtime(), 0o700)); err != nil {
 		return nil, err
 	}
@@ -535,6 +558,9 @@ func filesIn(dir string) (Config, error) {
 	}
 	if r := c.Machine.RoomAfter; r != nil && *r == 0 {
 		return c, fmt.Errorf("%s: machine.room_after is 0: it is how long work finds no place before the page Active says so", configFile)
+	}
+	if s := c.Machine.StandstillAfter; s != nil && *s == 0 {
+		return c, fmt.Errorf("%s: machine.standstill_after is 0: it is how long nothing starts before an action says so and the lead moves", configFile)
 	}
 	if p := c.Pool; p != nil && (p.Command == "" || p.Secret == "" || p.Idle == 0 || p.Time != nil && *p.Time == 0) {
 		return c, fmt.Errorf("%s: pool needs command, secret and idle, and both idle and time are above 0", configFile)

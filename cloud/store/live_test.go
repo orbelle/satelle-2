@@ -268,10 +268,7 @@ func TestTheEventsOfAFactoryAreNamedSoonThoughPostgresHasNotCountedThem(t *testi
 	cloudtest.Exec(t, s.Owner, fmt.Sprintf("DELETE FROM cloud.live_events WHERE factory = %d", grown), fmt.Sprintf("UPDATE cloud.live SET named = NULL WHERE factory = %d", grown))
 	soon, cancel := context.WithTimeout(t.Context(), testutil.Patience)
 	defer cancel()
-	for more := true; more; {
-		more, err = s.server.Mend(soon, grown)
-		must(t, err)
-	}
+	must(t, s.server.Fill(soon, store.Unfilled{Factory: grown, Filled: true}, func() {}))
 	if n := count(t, conn, names); n != before || n < stories {
 		t.Errorf("%d events are named, and %d were before", n, before)
 	}
@@ -371,8 +368,7 @@ func TestAnEventThatCannotBeWorkedInStopsItsStoryAlone(t *testing.T) {
 	if err != nil || len(all) != 1 {
 		t.Fatalf("another program does not try again: %v %v", all, err)
 	}
-	_, err = s.server.Mend(t.Context(), all[0].Factory)
-	must(t, err)
+	must(t, s.server.Fill(t.Context(), all[0], func() {}))
 	is("after another program", 0, []string{"red", "gold", "blue", "grey"}, 0)
 	is("after another program", 2, []string{"pink", "white", "black"}, 0)
 	is("after another program", 9, nil, 0)
@@ -428,8 +424,7 @@ func TestAStoppedStoryIsTriedAgainAlthoughANewerProgramWroteItsRowBefore(t *test
 	if err != nil || len(all) != 1 {
 		t.Fatalf("the newer program does not try again: %v %v", all, err)
 	}
-	_, err = s.server.Mend(t.Context(), all[0].Factory)
-	must(t, err)
+	must(t, s.server.Fill(t.Context(), all[0], func() {}))
 	if got, want := row(), []string{fmt.Sprint(at, " two true")}; !slices.Equal(got, want) {
 		t.Errorf("after the newer program tried in vain the story is %q and not %q", got, want)
 	}
@@ -478,22 +473,12 @@ func TestEventsStoredWithoutLiveRowsAreWorkedInByWhoComesNext(t *testing.T) {
 		}
 		misses(when, want)
 	}
-	caught := 0
 	loads := func() *store.Live {
 		t.Helper()
-		for {
-			o, err := s.server.StateOf(t.Context(), 1, "")
-			must(t, err)
-			if !o.Late || caught == len(events) {
-				defer o.Close()
-				l, err := o.Live()
-				must(t, err)
-				return l
-			}
-			o.Close()
-			caught = len(events)
-			must(t, s.server.CatchUpOf(t.Context(), 1))
-		}
+		l, err := s.server.LiveOf(t.Context(), 1, false, "")
+		must(t, err)
+		defer l.Close()
+		return l
 	}
 	stores(3)
 	reached("after three such events", len(events), loads())
@@ -509,15 +494,11 @@ func TestEventsStoredWithoutLiveRowsAreWorkedInByWhoComesNext(t *testing.T) {
 	before := len(events)
 	stores(1100)
 	reached("after more such events than one load works in", before+500, loads())
-	for more, rounds := true, 0; more; rounds++ {
-		all, err := s.server.Unfilled(t.Context())
-		must(t, err)
-		if len(all) != 1 || !all[0].Filled || rounds > 3 {
-			t.Fatalf("round %d is told of %+v", rounds, all)
-		}
-		more, err = s.server.Mend(t.Context(), all[0].Factory)
-		must(t, err)
+	rounds, all := 0, []store.Unfilled(nil)
+	for all, err = s.server.Unfilled(t.Context()); len(all) != 0 && rounds < 3; all, err = s.server.Unfilled(t.Context()) {
+		must(t, s.server.Fill(t.Context(), all[0], func() { rounds++ }))
 	}
+	must(t, err)
 	reached("after the rounds of the server", len(events), loads())
 	if all, err := s.server.Unfilled(t.Context()); err != nil || len(all) != 0 {
 		t.Errorf("the rounds go on with %v %v", all, err)
@@ -538,10 +519,7 @@ func TestAFillingThatAnotherProgramHasEndedIsNotBegunAgain(t *testing.T) {
 	conn := connect(t, s.Owner)
 	const rows = "SELECT string_agg(to_jsonb(l)::text || (SELECT string_agg(to_jsonb(i)::text, '' ORDER BY id) FROM cloud.live_items i), '') FROM cloud.live l"
 	before := column(t, conn, rows)
-	must(t, s.server.Fill(t.Context(), 1, "", func(*store.State) (store.FillPart, error) {
-		t.Error("the stories are written again")
-		return store.FillPart{Last: true}, nil
-	}, func() {}))
+	must(t, s.server.Fill(t.Context(), store.Unfilled{Factory: 1}, func() { t.Error("the stories are written again") }))
 	if after := column(t, conn, rows); !slices.Equal(after, before) {
 		t.Errorf("the rows are\n%s\nand were\n%s", after, before)
 	}
@@ -599,11 +577,9 @@ func TestTheNewestEventOfAStoryIsFoundForEachRowOfAPage(t *testing.T) {
 	for _, id := range slices.Sorted(maps.Keys(want)) {
 		open = append(open, store.LiveEntry{At: len(open), Key: "row of " + id, ID: id})
 	}
-	o, err := s.server.StateOf(t.Context(), 1, "")
+	live, err := s.server.LiveOf(t.Context(), 1, false, "")
 	must(t, err)
-	defer o.Close()
-	live, err := o.Live()
-	must(t, err)
+	defer live.Close()
 	hits, err := live.Page(store.Stories{}, store.Stories{}, open, []int{0}, false, 0, 100)
 	must(t, err)
 	if len(hits) != len(open) {
@@ -613,5 +589,56 @@ func TestTheNewestEventOfAStoryIsFoundForEachRowOfAPage(t *testing.T) {
 		if id := open[i].ID; hit.ID != open[i].Key || !hit.Last.Equal(want[id]) {
 			t.Errorf("row %d is %s, last at %s, and not %s, last at %s", i, hit.ID, hit.Last, open[i].Key, want[id])
 		}
+	}
+}
+
+func TestTheValuesOfStoriesAreThoseTheyHaveAndTheNewestComeFirst(t *testing.T) {
+	t.Parallel()
+	s := open(t)
+	account, _ := s.ann(t)
+	who, events := s.host(t, account), ledgerOf(t, 4, 0)
+	s.holds(t, s.hub, who, events)
+	conn := connect(t, s.Owner)
+	for i, change := range []struct {
+		story               int
+		operation, evidence string
+		tags                []string
+	}{
+		{0, engine.OpTagged, `{"Added":["mood:wet","long"]}`, []string{"mood:wet", "long"}},
+		{2, engine.OpTagged, `{"Added":["mood:dry","mood:wet"]}`, []string{"mood:dry", "mood:wet", "long"}},
+		{2, engine.OpTagged, `{"Added":["mood:hot"],"Removed":["mood:wet"]}`, []string{"mood:dry", "mood:hot", "mood:wet", "long"}},
+		{2, engine.OpTagged, `{"Added":["mood:dry"],"Removed":["mood:dry"]}`, []string{"mood:hot", "mood:dry", "mood:wet", "long"}},
+		{0, engine.OpTagged, `{"Removed":["long"]}`, []string{"mood:hot", "mood:dry", "mood:wet"}},
+		{3, engine.OpDescribed, `{"Category":"prose"}`, []string{"mood:hot", "mood:dry", "mood:wet"}},
+		{3, engine.OpDescribed, `{"Category":"verse"}`, []string{"mood:hot", "mood:dry", "mood:wet"}},
+	} {
+		events = ledger.Append(events, ledger.Event{At: lifeFrom.Add(time.Duration(i+1) * time.Minute).Format(time.RFC3339Nano), Actor: "ann", ActorKind: ledger.KindPerson, Host: "nut", Operation: change.operation, Subject: named(change.story), Evidence: change.evidence})
+		_, err := s.hub.Add(t.Context(), who, "trial", 0, events[len(events)-1:])
+		must(t, err)
+		if got := column(t, conn, "SELECT value FROM cloud.live_values WHERE kind = 'tag' ORDER BY place DESC, at"); !slices.Equal(got, change.tags) {
+			t.Errorf("after %s of story %d the tags are %q, and not %q", change.evidence, change.story, got, change.tags)
+		}
+		const newest = "SELECT 'category ' || category || ' ' || max(place) FROM cloud.live_items WHERE category <> '' GROUP BY category ORDER BY 1"
+		if got, want := column(t, conn, "SELECT 'category ' || value || ' ' || place FROM cloud.live_values WHERE kind = 'category' ORDER BY 1"), column(t, conn, newest); !slices.Equal(got, want) {
+			t.Errorf("after %s of story %d there is %q, and not %q", change.evidence, change.story, got, want)
+		}
+	}
+}
+
+func TestAFactoryWithoutAnEventIsLeftAloneAndFilledOnceItHasSome(t *testing.T) {
+	t.Parallel()
+	s := open(t)
+	s.ann(t)
+	conn := connect(t, s.Owner)
+	cloudtest.Exec(t, s.Owner, "INSERT INTO cloud.factories (account, name) SELECT id, 'trial' FROM cloud.accounts")
+	u := store.Unfilled{Factory: numberOf(t, conn, "trial")}
+	must(t, s.server.Fill(t.Context(), u, func() {}))
+	if n := count(t, conn, "SELECT count(*) FROM cloud.replays"); n != 0 {
+		t.Errorf("a factory without an event is replayed %d times", n)
+	}
+	cloudtest.Hold(t, s.Owner, u.Factory, ledgerOf(t, 3, 0))
+	must(t, s.server.Fill(t.Context(), u, func() {}))
+	if n := count(t, conn, "SELECT count(*) FROM cloud.live l WHERE filled IS NOT NULL AND 3 = (SELECT count(*) FROM cloud.live_items i WHERE i.factory = l.factory)"); n != 1 {
+		t.Errorf("once it has events %d factories are filled", n)
 	}
 }

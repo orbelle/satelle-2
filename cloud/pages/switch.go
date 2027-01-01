@@ -136,7 +136,7 @@ func (h *Pages) has(r *http.Request, f Factory, at string) bool {
 	if build == nil {
 		return true
 	}
-	_, err := h.of(r.Context(), f, func(_ Factory, k *kept) (Answer, error) {
+	_, err := h.of(r.Context(), f, true, func(_ Factory, k *kept) (Answer, error) {
 		_, _, found = build(k, r)
 		return Answer{}, nil
 	})

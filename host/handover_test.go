@@ -236,16 +236,22 @@ func TestWorkOfTheFormBeforeIsTakenOverAndEndedByItsGroup(t *testing.T) {
 
 func TestTheLimitOfASessionIsNotBegunAgainByAChange(t *testing.T) {
 	t.Parallel()
-	m := alone(t, agentWork(agentsFile, strings.Replace(coder, "5m", "40s", 1)))
-	id := "sto_limit"
+	m := alone(t, agentWork(agentsFile, strings.Replace(coder, "5m", "40s", 1), machinesFile, "max_stories = -1\n"))
+	id, beside := "sto_limit", "sto_limitbeside"
 	m.paused(id)
+	goOn := m.paused(beside)
+	m.leftDynamic(2, nil, time.Now())
 	m.serveNext(takes)
 	m.raise(id)
 	pid := m.atWork(id)
+	m.raise(beside)
+	m.atWork(beside)
 	keeper := keeperOf(pid)
 	time.Sleep(15 * time.Second)
 	first := m.handsOver()
 	m.serveNext(takes)
+	goOn()
+	m.until("the other session ends", func() bool { return m.ended(beside) })
 	second := m.handsOver()
 	last := time.Now()
 	m.serveNext(takes)
@@ -253,6 +259,9 @@ func TestTheLimitOfASessionIsNotBegunAgainByAChange(t *testing.T) {
 		t.Errorf("the limit was %v and is %v", a.Deadline, b.Deadline)
 	}
 	m.until("the session ends", func() bool { return m.trial.counts(id)[engine.OpFinished] != 0 })
+	if l := m.kept(); l.Number != 1 || l.Fewer == nil || !strings.Contains(l.Why, id+" ran out of the limit of 40s of one session of step first") {
+		t.Errorf("what ran beside it before the changes is forgotten: %+v", l)
+	}
 	at := map[string]time.Time{}
 	for _, e := range m.events0() {
 		if e.Subject != id || at[e.Operation] != (time.Time{}) {
@@ -645,7 +654,7 @@ func TestWorkGoesOnWhileItsMachineMakesItsState(t *testing.T) {
 			}
 			letGo := on.holdsState("satelle 2.9.2")
 			if prime {
-				s.passes(cloud.LeaseLife, a)
+				s.passes(time.Minute, a)
 				b.says("this machine is prime under number")
 			}
 			on.serveNext(takes)

@@ -1,0 +1,36 @@
+name = "request"
+start = "read"
+stuck = "aside"
+
+[steps.read]
+agent = "coder"
+skill = "request"
+no_place = true
+raises = { workflows = ["delivery", "substrate"], most = 5 }
+pass = "processed"
+fail = "aside"
+
+[steps.processed]
+stories = { done = ["done"], cancelled = "dropped" }
+pass = "closed"
+
+[steps.closed]
+end = true
+
+[steps.dropped]
+end = true
+
+[steps.aside]
+park = true
+for = "orchestrator"
+
+[steps.cancelled]
+end = true
+
+[[route]]
+from = ["aside"]
+to = "@prior"
+
+[[route]]
+from = ["*", "aside"]
+to = "cancelled"

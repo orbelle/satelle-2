@@ -375,8 +375,7 @@ func TestAStoryIsUnderNextUntilAMachineWorksOnIt(t *testing.T) {
 	id := w.story("Part one", part("one", "2", "2"))
 	s := w.screen()
 	w.serve()
-	lack := w.lackIsListed()
-	others, withIt := fmt.Sprintf("Actions %d\n", lack), fmt.Sprintf("Actions %d\n", 1+lack)
+	const others, withIt = "Actions 0\n", "Actions 1\n"
 	s.shows(others, "Running 1\n  "+id+"  code", "Next 0")
 	w.stop()
 	w.ok("move", id, "blocked", "which", "one")

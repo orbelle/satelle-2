@@ -28,8 +28,8 @@ satelle status --json
 
 `init` writes `.satelle/satelle.toml` and `.satelle/.gitignore`, and no
 workflow: a factory writes its own under `.satelle/`, commits it and applies
-it. It also has each session of Claude Code told of the factory, in
-`.claude/settings.json`, which is committed too. `story new` raises a story
+it. It also installs the hooks of Satelle for each agent program, in files
+that it names and that are committed too. `story new` raises a story
 from a TOML file and `serve` does the work.
 The ledger is in `.satelle/runtime/`, which Git ignores. `satelle help`
 lists every command. `satelle` without a command, in a terminal, shows the
@@ -95,6 +95,7 @@ make pictures       # makes the pictures anew that the pages are compared with
 make behaviours     # what Satelle does, as its tests say it
 make measure-pages  # what each page costs on a large ledger, under the calls of 120 machines
 make measure-live   # what the live rows of docs/LIVE.md cost, for an event and for a load
+sh scripts/real-size.sh  # whether the built server bears a factory of real size within its live limits
 go test -count=1 ./...
 ```
 

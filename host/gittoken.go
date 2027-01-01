@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/client"
 )
 
@@ -27,6 +28,7 @@ const (
 	gitValue  = "GIT_CONFIG_VALUE_"
 	gitHelper = "credential.helper"
 	asToken   = "x-access-token"
+	noToken   = "no git token of the server: "
 )
 
 func fromServer() bool {
@@ -98,13 +100,13 @@ func ownHelper(env []string) []string {
 		return env
 	}
 	own := "!'" + strings.ReplaceAll(program, "'", `'\''`) + "' " + GivesGit
-	return append(slices.Clone(env), fmt.Sprintf("%s=%d", gitCount, n+2),
+	return append(append(slices.Clone(env), asksKeeper()...), fmt.Sprintf("%s=%d", gitCount, n+2),
 		fmt.Sprintf("%s%d=%s", gitKey, n, gitHelper), fmt.Sprintf("%s%d=", gitValue, n),
 		fmt.Sprintf("%s%d=%s", gitKey, n+1, gitHelper), fmt.Sprintf("%s%d=%s", gitValue, n+1, own))
 }
 
 func withoutServer(env []string) []string {
-	env = append(slices.Clone(env), "GIT_TERMINAL_PROMPT=0")
+	env = append(without(slices.Clone(env), []string{gitAsks, ghSignIn}), "GIT_TERMINAL_PROMPT=0")
 	n, _ := gitSettings(env)
 	for i := 1; i < n; i++ {
 		before, at := strconv.Itoa(i-1), strconv.Itoa(i)
@@ -144,6 +146,22 @@ func refusesAgent() error {
 	return nil
 }
 
+func tokenOfServer(ctx context.Context) (given cloud.GitToken, err error) {
+	at, err := client.Which(os.Getenv("SATELLE_SERVER"))
+	if err != nil {
+		return given, err
+	}
+	if at.Factory == "" {
+		return given, errors.New("the server gives a git token only for one factory, and this sign-in is for every one: make the key with satelle key new NAME --factory FACTORY")
+	}
+	given, err = at.GitToken(ctx, at.Factory)
+	conceal(given.Token)
+	if err == nil {
+		_, err = tokenFor(given, given.Host)
+	}
+	return given, err
+}
+
 func GitCredential(ctx context.Context, args []string, in io.Reader, out io.Writer) error {
 	if len(args) != 1 {
 		return errors.New("it takes: get, store or erase")
@@ -171,6 +189,9 @@ func GitCredential(ctx context.Context, args []string, in io.Reader, out io.Writ
 		return nil
 	case "erase":
 		otherHelpers(ctx, "reject", asked)
+		if said["username"] == asToken {
+			asksServe(ctx, gitAsked{Does: "erase", Token: said["password"]})
+		}
 		return nil
 	default:
 		return nil
@@ -185,22 +206,9 @@ func GitCredential(ctx context.Context, args []string, in io.Reader, out io.Writ
 	if said["protocol"] != "https" || !fromServer() || !startedHere() {
 		return nil
 	}
-	at, err := client.Which(os.Getenv("SATELLE_SERVER"))
+	token, err := serverToken(ctx, said["host"])
 	if err != nil {
-		return err
+		return fmt.Errorf(noToken+"%w", err)
 	}
-	if at.Factory == "" {
-		return errors.New("the server gives a git token only for one factory, and this sign-in is for every one: make the key with satelle key new NAME --factory FACTORY")
-	}
-	given, err := at.GitToken(ctx, at.Factory)
-	if err != nil {
-		return err
-	}
-	switch given.Host {
-	case "":
-		return errors.New("the server does not say which address its git token is for, so it is not used: it needs a newer satelle-server")
-	case said["host"]:
-		return handsToken(out, given.Token)
-	}
-	return fmt.Errorf("the server gives a git token for %s, and none for %s", given.Host, said["host"])
+	return handsToken(out, token)
 }

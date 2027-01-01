@@ -30,23 +30,40 @@ func stat(t *testing.T, busy, idle int) {
 
 func TestTheMeasuresOfAMachineAreRead(t *testing.T) {
 	proc(t)
-	write(t, filepath.Join(procDir, "stat"), "cpu  100 100 100 1000 100 10 10 10 50 0\ncpu0 1 1 1 1 1 1 1 1 1 1\n")
-	write(t, filepath.Join(procDir, "meminfo"), "MemTotal:       2000 kB\nMemFree:         100 kB\nMemAvailable:    250 kB\n")
+	const processors = "cpu0 1 1\ncpu1 1 1\ncpu2 1 1\ncpu3 1 1\nintr 5\n"
+	write(t, filepath.Join(procDir, "stat"), "cpu  100 100 100 1000 100 10 10 10 50 0\n"+processors)
+	write(t, filepath.Join(procDir, "meminfo"), "MemTotal:       2000 kB\nMemFree:         100 kB\nMemAvailable:    250 kB\nSwapTotal:      4000 kB\nSwapFree:       1600 kB\n")
+	write(t, filepath.Join(procDir, "loadavg"), "52.00 9.00 8.00 26/1752 3043074\n")
+	write(t, filepath.Join(procDir, "mounts"), "/dev/sda1 / ext4 rw 0 0\n")
 	write(t, filepath.Join(procDir, "pressure", "cpu"), "some avg10=41.52 avg60=1.00 avg300=0.00 total=1\nfull avg10=9.00\n")
 	write(t, filepath.Join(procDir, "pressure", "io"), "some avg10=0.00 avg60=1.00 avg300=0.00 total=1\n")
 	var g gauge
 	if first := g.read(); first[0].Fault == "" {
 		t.Errorf("the use of the cpu is known from one reading: %+v", first)
 	}
-	write(t, filepath.Join(procDir, "stat"), "cpu  110 105 105 1050 120 14 13 13 60 0\n")
+	write(t, filepath.Join(procDir, "stat"), "cpu  110 105 105 1050 120 14 13 13 60 0\n"+processors)
 	got := g.read()
 	if !strings.Contains(got[3].Fault, "no such file") {
 		t.Errorf("a file that is missing: %+v", got[3])
 	}
 	got[3].Fault = "missing"
-	want := []cloud.Measure{{Name: "cpu use", Value: 30}, {Name: "free memory", Value: 12.5}, {Name: "cpu pressure", Value: 41.5}, {Name: "memory pressure", Fault: "missing"}, {Name: "io pressure"}}
+	want := []cloud.Measure{{Name: "cpu use", Value: 30}, {Name: "free memory", Value: 12.5}, {Name: "cpu pressure", Value: 41.5}, {Name: "memory pressure", Fault: "missing"}, {Name: "io pressure"},
+		{Name: "swap", Value: 60}, {Name: "load", Value: 13, Of: "4"}}
 	if !slices.Equal(got, want) {
 		t.Errorf("%+v", got)
+	}
+	write(t, filepath.Join(procDir, "meminfo"), "MemTotal: 2000 kB\nMemAvailable: 250 kB\nSwapTotal: 0 kB\nSwapFree: 0 kB\n")
+	must(t, os.Remove(filepath.Join(procDir, "loadavg")))
+	must(t, os.Remove(filepath.Join(procDir, "mounts")))
+	without := g.read()
+	if !slices.Equal(without[1:3], want[1:3]) || slices.ContainsFunc(without, func(m cloud.Measure) bool { return m.Name == "swap" }) {
+		t.Errorf("without swap, or with files that are missing, the others are %+v", without)
+	}
+	for _, name := range []string{"load", "memory disk"} {
+		i := slices.IndexFunc(without, func(m cloud.Measure) bool { return m.Name == name })
+		if i < 0 || !strings.Contains(without[i].Fault, "no such file") || limitsOf(engine.Balanced).past(without[i]) != "" {
+			t.Errorf("the %s of a file that is missing: %+v", name, without)
+		}
 	}
 	must(t, os.Remove(filepath.Join(procDir, "stat")))
 	must(t, os.Remove(filepath.Join(procDir, "meminfo")))
@@ -250,11 +267,14 @@ func TestAnIdleMachineTakesOneMoreAtItsNextMeasurement(t *testing.T) {
 		idle bool
 		measures
 	}{
-		{engine.Balanced, true, measures{{Name: cpuUse, Value: 42.5}, {Name: "cpu pressure", Value: 15}, {Name: "io pressure", Value: 5}, {Name: freeMemory, Value: 10}}},
+		{engine.Balanced, true, measures{{Name: cpuUse, Value: 42.5}, {Name: "cpu pressure", Value: 15}, {Name: "io pressure", Value: 5}, {Name: freeMemory, Value: 30}}},
 		{engine.Balanced, false, measures{{Name: cpuUse, Value: 42.6}}},
 		{engine.Balanced, false, measures{calm, {Name: "cpu pressure", Value: 15.1}}},
 		{engine.Balanced, false, measures{calm, {Name: "io pressure", Value: 5.1}}},
-		{engine.Balanced, false, measures{calm, {Name: freeMemory, Value: 9.9}}},
+		{engine.Balanced, false, measures{calm, {Name: freeMemory, Value: 29.9}}},
+		{engine.Balanced, true, measures{calm, {Name: "swap", Value: 50}, {Name: "memory disk", Value: 80}, {Name: "load", Value: 2}}},
+		{engine.Balanced, false, measures{calm, {Name: "swap", Value: 50.1}}},
+		{engine.Balanced, false, measures{{Name: "swap", Value: 1}, {Name: "load", Value: 0.1}}},
 		{engine.Balanced, true, measures{calm, {Name: "memory pressure", Value: 5}}},
 		{engine.Balanced, false, measures{calm, {Name: "memory pressure", Value: 5.1}}},
 		{engine.Balanced, true, measures{calm, {Name: "io pressure", Fault: "gone"}}},
@@ -269,6 +289,41 @@ func TestAnIdleMachineTakesOneMoreAtItsNextMeasurement(t *testing.T) {
 			t.Errorf("a %s machine at %+v takes %d: %s", c.of, c.measures, n, d.why)
 		}
 	}
+}
+
+func TestTheNumberStaysLowForAsLongAsTheLimitThatRanOut(t *testing.T) {
+	const minutes = 4
+	begins := func(most, long int) *driven {
+		d := drive(t, 0, time.Minute, time.Minute)
+		d.dynamic, d.holds, d.begun, d.settled = true, 4, 4, true
+		d.g = governor{number: 3, dynamic: true, wait: 1, past: map[string]time.Time{}, fewer: &cloud.Fewer{Most: most, Until: d.now.Add(time.Duration(long) * time.Minute)}}
+		return d
+	}
+	low := func(number, long int) []int { return slices.Repeat([]int{number}, long*minutes) }
+
+	d := begins(2, 45)
+	d.expect(10, low(2, 45)...)
+	d.expect(10, 3, 4)
+
+	d = begins(2, 45)
+	d.expect(60, low(2, 45)...)
+	d.expect(60, 2, 2, 2, 2, 3)
+
+	d = begins(2, 45)
+	d.expect(90, 2, 2, 2, 2, 1)
+	d.expect(10, low(2, 40)...)
+
+	d = begins(3, 10)
+	d.expect(10, low(3, 5)...)
+	d.g.fewer = d.g.fewer.With(&cloud.Fewer{Most: 1, Until: d.now.Add(time.Minute)}, d.now)
+	d.expect(10, low(1, 5)...)
+	d.expect(10, 2)
+
+	d = begins(1, 10)
+	d.expect(10, low(1, 5)...)
+	d.g.fewer = d.g.fewer.With(&cloud.Fewer{Most: 3, Until: d.now.Add(20 * time.Minute)}, d.now)
+	d.expect(10, low(1, 20)...)
+	d.expect(10, 2)
 }
 
 func TestAMachineThatFellHasTwoPlacesSoonAndTheSecondTestRunWaitsForTheLoadOfTheFirst(t *testing.T) {
@@ -579,8 +634,8 @@ func TestABalancedAndAServerAreHeldBackByTheirOwnLimits(t *testing.T) {
 		within, past float64
 	}
 	for of, limits := range map[string][]limit{
-		engine.Balanced: {{cpuUse, 85, 85.1}, {"cpu pressure", 30, 30.1}, {"io pressure", 10, 10.1}},
-		engine.Server:   {{"cpu pressure", 60, 60.1}, {"io pressure", 10, 10.1}},
+		engine.Balanced: {{cpuUse, 85, 85.1}, {"cpu pressure", 30, 30.1}, {"io pressure", 10, 10.1}, {"load", 2, 13}},
+		engine.Server:   {{"cpu pressure", 60, 60.1}, {"io pressure", 10, 10.1}, {"load", 4, 13}},
 	} {
 		for _, l := range limits {
 			d := drive(t, 3, 0, 0)
@@ -603,8 +658,22 @@ func TestABalancedAndAServerAreHeldBackByTheirOwnLimits(t *testing.T) {
 			numbers("within it for a minute", l.within, 2, 2, 2, 2, 3)
 		}
 	}
+	for of, limits := range map[string][]limit{
+		engine.Balanced: {{"swap", 50, 50.1}, {"memory disk", 80, 80.1}, {"load", 2, 2.1}},
+		engine.Server:   {{"swap", 80, 80.1}, {"memory disk", 80, 80.1}, {"load", 4, 4.1}},
+	} {
+		for _, l := range limits {
+			var g gauge
+			back := func(value float64) int {
+				return len(g.keepsBack(time.Now(), []cloud.Measure{{Name: l.name, Value: value}}, limitsOf(of)))
+			}
+			if back(l.within) != 0 || back(l.past) != 1 {
+				t.Errorf("a %s machine is not held back from above %v of %s on", of, l.within, l.name)
+			}
+		}
+	}
 	free := map[string][]cloud.Measure{
-		engine.Balanced: {{Name: freeMemory}, {Name: "memory pressure", Value: 100}},
+		engine.Balanced: {{Name: freeMemory}, {Name: "memory pressure", Value: 100}, {Name: "swap", Value: 100}, {Name: "memory disk", Value: 100}},
 		engine.Server:   {{Name: cpuUse, Value: 100}, {Name: freeMemory}, {Name: "memory pressure", Value: 100}},
 	}
 	for of, measures := range free {
@@ -634,9 +703,10 @@ func (m *member) shortWhy() string {
 }
 
 func TestAMachineIsShortOfMemoryFromTheMeasurementThatFindsItUntilAMinuteWithinItsLimits(t *testing.T) {
-	const low = "free memory is 9.9% and the least is 10%"
-	for of, most := range map[string]float64{engine.Balanced: 10, engine.Server: 20} {
+	for of, limit := range map[string]struct{ least, most float64 }{engine.Balanced: {30, 10}, engine.Server: {10, 20}} {
 		t.Run(of, func(t *testing.T) {
+			least, most := limit.least, limit.most
+			low := fmt.Sprintf("free memory is %v%% and the least is %v%%", least-0.1, least)
 			ownFolder(t)
 			proc(t)
 			w := newSmall(t)
@@ -662,14 +732,14 @@ func TestAMachineIsShortOfMemoryFromTheMeasurementThatFindsItUntilAMinuteWithinI
 				}
 			}
 			pressed := fmt.Sprintf("memory pressure is %v%% and the most is %v%%", most+0.1, most)
-			sees("past its limit at the first measurement", 1, 9.9, 0, low)
+			sees("past its limit at the first measurement", 1, least-0.1, 0, low)
 			w.recall(now)
-			sees("at both limits after a start", 4, 10, most, low)
-			sees("a minute later", 1, 10, most, "")
-			sees("at both limits", 3, 10, most, "")
+			sees("at both limits after a start", 4, least, most, low)
+			sees("a minute later", 1, least, most, "")
+			sees("at both limits", 3, least, most, "")
 			sees("past the limit of the pressure", 8, 50, most+0.1, pressed)
 			sees("within the limits for 45 seconds", 4, 50, 0, pressed)
-			sees("past the other limit", 1, 9.9, 0, pressed)
+			sees("past the other limit", 1, least-0.1, 0, pressed)
 			sees("within them anew", 4, 50, 0, pressed)
 			w.recall(now)
 			w.number(w.settings())
@@ -690,7 +760,7 @@ func TestAMachineIsShortOfMemoryFromTheMeasurementThatFindsItUntilAMinuteWithinI
 		})
 	}
 
-	write(t, filepath.Join(ownFolder(t), ownFile), "items = 3\n[load]\nmemory = 30\ndown = \"1m\"\nup = \"1m\"\n")
+	write(t, filepath.Join(ownFolder(t), ownFile), "items = 3\n[load]\nmemory = 40\ndown = \"1m\"\nup = \"1m\"\n")
 	proc(t)
 	w := newSmall(t)
 	w.stories(3)
@@ -701,9 +771,9 @@ func TestAMachineIsShortOfMemoryFromTheMeasurementThatFindsItUntilAMinuteWithinI
 	w.recall(now)
 	for i := range 10 {
 		now = now.Add(measuring)
-		got := m.memory(now, 29, 0)
+		got := m.memory(now, 39, 0)
 		must(t, w.keepPlaces(t.Context(), now))
-		if want := "free memory is 29% and the least is 30%"; got != want || i != 0 && !strings.HasPrefix(p.last.Why, "short of memory: "+want) || p.last.Number != 1 {
+		if want := "free memory is 39% and the least is 40%"; got != want || i != 0 && !strings.HasPrefix(p.last.Why, "short of memory: "+want) || p.last.Number != 1 {
 			t.Fatalf("by the limit of the machine it is short by %q, with %d places: %s", got, p.last.Number, p.last.Why)
 		}
 	}
@@ -773,6 +843,34 @@ func TestAMachineBeginsWithThePlacesItHadOrTheItemsItStillHas(t *testing.T) {
 				t.Errorf("it begins with %d places and offers %d, and not %d", got, o.Items, c.want)
 			}
 			if l := w.kept(); l.Number != c.want || l.Most != 4 || l.Why != c.why || l.By != c.by || !l.At.Equal(now) {
+				t.Errorf("status is left %+v", l)
+			}
+		})
+	}
+	for name, c := range map[string]struct {
+		ago, left time.Duration
+		items     int
+		want      int
+	}{
+		"a limit ran out before it stopped":             {5 * time.Minute, time.Minute, 0, 2},
+		"a limit of hours ran out before it stopped":    {2 * time.Hour, time.Hour, 5, 2},
+		"the time after a limit went by while it stood": {5 * time.Minute, -time.Minute, 0, 4},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newSmall(t)
+			w.stories(-1)
+			w.parallel("", "")
+			for i := range c.items {
+				w.count(fmt.Sprintf("sto_%d", i+1), 1)
+			}
+			now := time.Now()
+			less := &cloud.Fewer{Most: 2, Until: now.Add(c.left).Round(0), For: []cloud.Overran{{Item: "sto_1", Of: "step first", Limit: "3h0m0s"}}}
+			w.leftDynamic(4, less, now.Add(-c.ago))
+			w.recall(now)
+			if got := w.number(w.settings()); got != c.want {
+				t.Errorf("it begins with %d places, and not %d", got, c.want)
+			}
+			if l := w.kept(); l.Fewer.Same(less) != (c.left > 0) || strings.Contains(l.Why, less.String()) != (c.left > 0) {
 				t.Errorf("status is left %+v", l)
 			}
 		})

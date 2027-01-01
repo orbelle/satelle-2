@@ -9,10 +9,25 @@ import (
 
 func (w *trial) toldOthers(session string) (facts string) {
 	w.t.Helper()
+	facts = "- checkout: " + filepath.Join(w.sessionDir(session), "checkout") + "\n"
 	for _, r := range [][2]string{{"child", w.child}, {"factory", w.Root}} {
 		facts += "- repository " + r[0] + ": " + filepath.Join(w.sessionDir(session), "repositories", r[0]) + " at " + git(w.t, r[1], "rev-parse", "refs/heads/main") + "\n"
 	}
 	return facts
+}
+
+func (w *trial) toldToFind(id string) string {
+	w.t.Helper()
+	program, err := os.Executable()
+	must(w.t, err)
+	dir := w.sessionDir(id)
+	told := grok.told(session{reader: true, file: filepath.Join(dir, "prompt.md")})
+	for _, how := range []string{"list FOLDER\n", "search 'EXPRESSION' FOLDER (", "read FILE,", "read FILE FIRST LAST ("} {
+		if !strings.Contains(told, ": "+program+" find "+dir+" do "+how) {
+			w.t.Errorf("a reader on grok is not told %q:\n%s", how, told)
+		}
+	}
+	return told
 }
 
 func (w *trial) neighbour(name string) (dir string) {

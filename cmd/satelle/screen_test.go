@@ -258,6 +258,8 @@ func TestTheLogNamesMachines(t *testing.T) {
 			[]string{"ann", "2026-12-2", "machine.removed attic"}},
 		"the role was moved": {said(nut, ledger.Event{Sequence: 1, Actor: "ann", At: "2026-12-26T01:02:03Z", Operation: engine.OpLed, Evidence: `{"From":"nut","To":"attic (machine 4)"}`}),
 			[]string{"ann", "machine.led from nut to attic (machine 4)"}},
+		"Satelle moved the role": {said(nut, ledger.Event{Sequence: 1, Actor: "satelle", At: "2026-12-26T01:02:03Z", Operation: engine.OpLed, Evidence: `{"From":"nut","To":"attic (machine 4)","Reason":"nothing was started since noon"}`}),
+			[]string{"satelle", "machine.led from nut to attic (machine 4)", "nothing was started since noon"}},
 		"the machines cannot be read": {said(nil, checked(1, "nut (host 1)"), checked(2, "mac (host 2)")), []string{"on nut working", "on mac working"}},
 	} {
 		for _, want := range c.want {
@@ -438,6 +440,16 @@ func TestStatusShowsTheLoadAndWhy(t *testing.T) {
 			t.Errorf("status of machines short of memory does not say %q, or says how many they take:\n%s", want, text)
 		}
 	}
+
+	const swap, load = "swap is 60% and the most is 50%", "load is 13 for each of 4 processors and the most is 2"
+	s.Machine.Short, s.Machine.Held = nil, []cloud.Shortage{{Measure: "swap", Why: swap}, {Measure: "load", Why: load}}
+	s.Joined.Hosts[1].Offer = json.RawMessage(`{"load":{"number":1,"most":4,"by":"cpu use","measures":[{"name":"swap","value":60}],"held":[{"measure":"swap","why":"` + swap + `"}]}}`)
+	text = printed(s)
+	for _, want := range []string{"\nload: takes no further item, held back: " + swap + "; " + load + "\n", "  takes no further item, held back: " + swap + "; swap 60%"} {
+		if !strings.Contains(text, want) || strings.Contains(text, "held back by cpu use") {
+			t.Errorf("status of machines that are held back does not say %q:\n%s", want, text)
+		}
+	}
 }
 
 func TestStatusSaysMaxStoriesBesideTheNumberInForce(t *testing.T) {
@@ -511,6 +523,9 @@ func TestStatusSaysTheTypeTheLoadAndTheLimitThatHoldsAMachineBack(t *testing.T) 
 		`  attic .*  machine_type server +takes 4 of 4 items at once: all is within the limits; cpu use 97%.*`)
 	s.Machine = &cloud.Load{Number: 3, Most: 4, Why: "cpu use is 90% and the most is 85%, for 1m0s", By: "cpu use"}
 	says("past its limit,", "load: takes 3 of 4 items at once: cpu use is 90% and the most is 85%, for 1m0s")
+	s.Machine = &cloud.Load{Number: 1, Most: 1, Dynamic: true, By: "a limit that ran out",
+		Why: "all is within the limits; it takes at most 1 until 2026-12-30T22:45:00Z, because sto_1 ran out of the limit of 45m0s of gate check at step verify while other work ran here"}
+	says("after a limit ran out,", "load: takes 1 item at once, dynamic: .* at most 1 until 2026-12-30T22:45:00Z, because sto_1 ran out of the limit of 45m0s of gate check at step verify while other work ran here, held back by a limit that ran out")
 	s.Joined, s.Type, s.Tags, s.Machine = nil, "server", []string{"a", "b"}, back
 	says("alone,", "machine_type server", "tags a, b", "load: .*, held back by cpu use")
 	s.Tags = nil

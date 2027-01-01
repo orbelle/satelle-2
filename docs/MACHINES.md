@@ -17,7 +17,7 @@ stories wait for an agent at its limit, for a person or for another story. See
 
 **Machines that are started when needed.** They are worth it when places are short only now and then, or when heavy steps
 should stay off the machines of people. Each start costs the time to clone the repositories and to install the tools, so
-they do not pay for a few short steps. Satelle starts and stops them when the factory names a command for that: see
+they do not pay for a few short steps. Satelle starts, stops and replaces them when the factory names a command for that: see
 [A pool of machines](SUBSTRATE.md#a-pool-of-machines). Without one, whoever runs the factory does it. Either way the machine
 is given a key for work, with which it joins. See
 [A worker in a container](RUN.md#a-worker-in-a-container).
@@ -124,6 +124,17 @@ Where Landlock and one of the other two are missing, an agent can read `satelle 
 the machine under "machines lack" with "agents kept from secrets" and the call or the file that was refused. It is looked at
 again within a minute.
 
+An action `agents kept from secrets: missing` says that no work stops, and what can be read on which machine:
+
+- When only Landlock is refused, it is raised only where the work of the machine names a secret that the machine can read. It
+  then says that an agent there can read the environment of a script, a step or a gate with a secret that runs beside it. In
+  a factory with one machine, a secret that was not tried yet counts as one that can be read.
+- When one of the other two is refused, it is raised whatever the work of the machine is. It says that a script there can read
+  `satelle serve`, or that an agent can where Landlock is refused too.
+
+An action `secret NAME: missing` is raised for a machine whose work names a secret that it cannot read. See
+[What holds the factory back](RUN.md#what-holds-the-factory-back) for both.
+
 Two more things are not looked at, and open `satelle serve` to a script, but not to an agent: that `satelle serve` runs as
 root, and that `/proc/sys/fs/suid_dumpable` is 1.
 
@@ -224,7 +235,8 @@ These are the places, looked at with claude 2.1.358, grok 2.0.25 and agy 1.6.4. 
 
 A checkout or a worktree of Satelle has a folder of its own in `projects` of claude, and in `sessions` and
 `agent-host/projects` of grok. It goes when the checkout or worktree is gone and the last session in it is removed, and only
-when nobody else has a session or a prompt there. The files in `agent-host/projects` of grok name no session, so they stay
+when nobody else has a session or a prompt there. A reader on grok starts in a folder of its own, `start` in the folder of its
+run, which goes in the same way as a checkout. The files in `agent-host/projects` of grok name no session, so they stay
 for as long as the worktree does. In the folder of the factory and in a repository they always stay.
 
 **What stays because it cannot be told whose it is:**
@@ -296,15 +308,21 @@ Change one thing, and watch it for a day before the next.
    by which limits: `server` for a machine that only processes stories, and `balanced`, which holds where nothing is
    said, for one that you also use.
 
-   | It takes one story less after 1 minute | `balanced` | `server` |
-   |---|---|---|
-   | above this use of the processors | 85 % | no limit |
-   | above this CPU pressure | 30 | 60 |
-   | above this io pressure | 10 | 10 |
+   | Limit | `balanced` | `server` | Past it |
+   |---|---|---|---|
+   | at most this use of the processors | 85 % | no limit | one story less after 1 minute |
+   | at most this CPU pressure | 30 | 60 | one story less after 1 minute |
+   | at most this io pressure | 10 | 10 | one story less after 1 minute |
+   | at least this free memory | 30 % | 10 % | at once: no new work at all |
+   | at most this memory pressure | 10 | 20 | at once: no new work at all |
+   | at most this much of the swap in use | 50 % | 80 % | at once: no further story |
+   | no memory disk fuller than this | 80 % | 80 % | at once: no further story |
+   | at most this load for each processor, only with `-1` | 2 | 4 | at once: no further story, and one less after 1 minute |
 
-   Below 10 % free memory, or above a memory pressure of 10, and 20 for `server`, it takes no new work at all until its
-   memory has been within these limits for 1 minute, see
-   [When a machine is short of memory](SUBSTRATE.md#when-a-machine-is-short-of-memory).
+   Without new work at all it also begins no next step, until its memory has been within the limits for 1 minute, see
+   [When a machine is short of memory](SUBSTRATE.md#when-a-machine-is-short-of-memory). Without further stories those
+   that have a place there go on, and one begins when none has, see [When a machine is held
+   back](SUBSTRATE.md#when-a-machine-is-held-back).
 
    It takes one more after 1 minute within them all, or at its next measurement when it is idle and full, see
    [How many items a machine takes](SUBSTRATE.md#how-many-items-a-machine-takes).
@@ -386,8 +404,8 @@ Change one thing, and watch it for a day before the next.
 | Sign | Where to look first | It is busy and not broken when |
 |---|---|---|
 | Tests that fail only now and then | `satelle log ID`: did the check pass and fail for the same revision? `satelle log ID --json` names the revision of each run. | other checks ran at that time, and it passes when nothing runs beside it. Of 532 tested revisions in the factory above, 15 had both results. |
-| Checks that run out of time | `satelle log ID`: the reason says `the limit of 20m ran out`. Compare it with `gates.NAME.limit` or `steps.NAME.limit`, and with how long the check took before. | the same check is well within its limit when it runs alone. |
-| Memory moved to disk, and everything slow | `satelle status` on that machine: `free memory`, `memory pressure` and `io pressure` under `load`. For another machine, open its row on the page Status, at Load. | the machine says `short of memory`, takes no new work, and takes it again when what runs has ended. When that comes again and again, lower `max_stories` there. |
+| Checks that run out of time | `satelle log ID`: the reason says `the limit of 20m ran out`. Compare it with `gates.NAME.limit` or `steps.NAME.limit`, and with how long the check took before. | the same check is well within its limit when it runs alone. When other work ran beside it, a machine with `max_stories = -1` takes fewer items by itself for as long as that limit, and `satelle status` names the item and the check. With a number, lower `max_stories` there. See [How many items a machine takes](SUBSTRATE.md#how-many-items-a-machine-takes). |
+| Memory moved to disk, and everything slow | `satelle status` on that machine: `free memory`, `memory pressure`, `swap`, `memory disk` and `io pressure` under `load`. For another machine, open its row on the page Status, at Load. | the machine says `short of memory`, takes no new work, and takes it again when what runs has ended. Or it says `held back: swap` or `held back: memory disk` and takes no further item, while those that it has go on. When that comes again and again, lower `max_stories` there. |
 | `address already in use` | `satelle log ID`: the reason of the check names the port. Then see what else ran on that machine. | it passes when it runs again. The test asks for a fixed port, or lost a race for one: see the next part. Of 99 test checks that did not pass in the factory above, 4 said this. |
 | Work that is ready does not start | `satelle status`: the row of each machine says how many items it takes, of how many, and why. | the reason is a limit of the load. With `machine.room_after` set, the page Active says "short of room". |
 | The load is held back by `cpu pressure`, although the processors are not all in use | `satelle status` on that machine: the reason under `load`. | the reason names no processor quota. When it does, the quota is used up and not the machine: see below. |

@@ -1,8 +1,8 @@
 package pages_test
 
 import (
+	"fmt"
 	"net/http"
-	"net/url"
 	"regexp"
 	"slices"
 	"strings"
@@ -114,29 +114,57 @@ func TestTheGitHubPageMarksWhatTheFactoryNamesAndSaysHowTheInstallationStands(t 
 	}
 }
 
-func TestAConnectionTakesTheRepositoriesThatThePageTicks(t *testing.T) {
+func TestTheRepositoriesOfAFactoryStandOneBelowTheOtherWithTheirRemarksApart(t *testing.T) {
 	t.Parallel()
 	w := layout(t)
+	w.source.crew, w.source.rights = staffed(), staff.Rights()
+	forty, long := "acme/"+strings.Repeat("barn-", 7), "acme/"+strings.Repeat("scriptorium", 8)
 	w.apply(func(set *engine.Set) {
-		set.Repositories = []string{"abbey", "main"}
-		set.Own = []string{"main"}
+		set.Repositories = []string{"abbey", strings.TrimPrefix(forty, "acme/")}
+		set.Own = []string{"abbey"}
 	})
-	link := &cloud.GitHubLink{Installation: 7, Account: "acme", Repositories: []cloud.GitHubRepository{
-		{ID: 1, Name: "acme/Abbey"}, {ID: 2, Name: "acme/barn"}, {ID: 3, Name: "acme/main", Elsewhere: true}, {ID: 4, Name: "acme/scriptorium"}}}
-	w.source.github = link
-	adds := func(w *world, when string, want ...string) {
-		t.Helper()
-		w.source.added = nil
-		got := w.post(offered{action: home + "github", fields: url.Values{"do": {"connect"}, "installation": {"7"}}})
-		if got.Code != http.StatusSeeOther || !slices.Equal(w.source.added, want) {
-			t.Errorf("%s a connection is answered %d and adds %q, and not %q", when, got.Code, w.source.added, want)
-		}
+	link := &cloud.GitHubLink{Installation: 7, Account: "acme", Hears: true, Repositories: []cloud.GitHubRepository{
+		{ID: 1, Name: "acme/abbey", Connected: true}, {ID: 2, Name: forty, Elsewhere: true}, {ID: 3, Name: long}}}
+	for id := int64(4); id <= 24; id++ {
+		link.Repositories = append(link.Repositories, cloud.GitHubRepository{ID: id, Name: fmt.Sprintf("acme/shed-%d", id)})
 	}
-	adds(w, "when GitHub names the repositories", "fac_1 7 1", "fac_1 7 4")
-	link.Fault = true
-	adds(w, "when GitHub does not answer")
-	link.Fault = false
-	unread, _ := unreadWorld(t)
-	unread.source.github = link
-	adds(unread, "while the factory is being read")
+	w.source.github = link
+	c, _ := w.chromium(home + "github")
+	for _, width := range []int{1440, 360} {
+		c.Look(width, 1000, "light", "reduce")
+		var bad []string
+		c.Run(`(() => {
+			const bad = [], box = e => e.getBoundingClientRect(), all = [...document.querySelectorAll('label:has([name=repository])')];
+			const probe = document.body.appendChild(document.createElement('table'));
+			probe.className = 'rows';
+			probe.innerHTML = '<tbody><tr><td>a</td></tr></tbody>';
+			const line = getComputedStyle(probe.querySelector('td')), wide = line.borderBottomWidth, colour = line.borderBottomColor;
+			if (all.length !== 24) bad.push(all.length + ' repositories');
+			if (document.querySelectorAll('label small').length !== 3) bad.push('another number of remarks');
+			all.forEach((e, n) => {
+				const say = what => bad.push(e.textContent + ' ' + what), tick = e.querySelector('input'), [name, ...remarks] = e.querySelector('span').children, its = getComputedStyle(e);
+				if (box(tick).left !== box(all[0].querySelector('input')).left || box(tick).left - box(e.parentElement).left > 10) say('has its box off the left edge');
+				if (n && box(e).top < box(all[n - 1]).bottom) say('stands beside another');
+				if (n && (its.borderTopWidth !== wide || its.borderTopStyle !== 'solid' || its.borderTopColor !== colour)) say('has no line above it as in the other lists');
+				if (box(name).right > box(e).right + 0.5 || name.scrollWidth > name.clientWidth) say('leaves its entry');
+				const text = document.createRange();
+				text.selectNodeContents(name);
+				const lines = new Set([...text.getClientRects()].map(r => Math.round(r.top))).size;
+				if (innerWidth === 1440 && name.textContent.length <= 40 && lines !== 1) say('breaks');
+				if (innerWidth === 360 && name.textContent.length > 40 && lines < 2) say('does not break');
+				for (const remark of remarks) if (box(remark).left < box(name).right + 4 && box(remark).top < box(name).bottom - 1) say('has a remark within its name');
+			});
+			probe.remove();
+			if (document.documentElement.scrollWidth > innerWidth) bad.push('the page scrolls sideways');
+			return bad;
+		})()`, &bad)
+		if len(bad) != 0 {
+			t.Errorf("at %d pixels: %s", width, strings.Join(bad, "\n"))
+		}
+		const ticked = "document.querySelector('[name=repository][value=\"4\"]').checked"
+		var before bool
+		c.Run(ticked, &before)
+		c.Click(`label:has([value="4"]) span span`)
+		c.Wait(fmt.Sprintf("%s === %t", ticked, !before))
+	}
 }

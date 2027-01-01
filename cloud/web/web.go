@@ -62,7 +62,7 @@ type Config struct {
 	Slack     *slack.Carrier
 	GitHub    *github.App
 	Contents  *blob.Store
-	Form      string
+	Fills     time.Duration
 	Still     bool
 }
 
@@ -93,9 +93,7 @@ type Site struct {
 	web *web
 }
 
-func (s Site) Round(ctx context.Context) (more bool, err error) {
-	return s.web.pages.Round(s.web.Report.Under(ctx, service.KindService, "state"), s.web.store, false)
-}
+func (s Site) Round(ctx context.Context) error { return s.web.fills(ctx) }
 
 func (s Site) Run(ctx context.Context) {
 	var clearing sync.WaitGroup
@@ -104,11 +102,24 @@ func (s Site) Run(ctx context.Context) {
 	}
 	if !s.web.Still {
 		clearing.Go(func() {
-			ctx := s.web.Report.Under(ctx, service.KindService, "state")
-			s.web.pages.Run(ctx, s.web.store, func(err error) {
-				s.web.Log.Printf("the state of a factory cannot be brought forward: %v", err)
-				service.Fail(ctx, err)
-			})
+			unnamed := time.Time{}
+			for once := time.NewTicker(cmp.Or(s.web.Fills, fillEach)); ; {
+				if time.Since(unnamed) > unnameEach {
+					unnamed = time.Now()
+					if err := s.web.unnames(ctx); err != nil && ctx.Err() == nil {
+						s.web.Log.Printf("the names of files of the release before cannot be taken away: %v", err)
+					}
+				}
+				if err := s.web.fills(ctx); err != nil && ctx.Err() == nil {
+					s.web.Log.Printf("the live rows of a factory cannot be filled: %v", err)
+				}
+				select {
+				case <-ctx.Done():
+					once.Stop()
+					return
+				case <-once.C:
+				}
+			}
 		})
 	}
 	<-ctx.Done()
@@ -287,10 +298,10 @@ func (s session) maker(factory string) string {
 func (s session) form() string { return derived(s.secret, "form") }
 
 func (w *web) session(r *http.Request) (session, error) {
-	return w.opened(r.Context(), w.get(r, "session"))
+	return w.opened(r.Context(), w.get(r, "session"), visits(r))
 }
 
-func (w *web) opened(ctx context.Context, secret string) (session, error) {
+func (w *web) opened(ctx context.Context, secret, factory string) (session, error) {
 	if secret == "" {
 		return session{}, cloud.ErrNotFound
 	}
@@ -302,7 +313,7 @@ func (w *web) opened(ctx context.Context, secret string) (session, error) {
 		account, err := w.store.Checking(ctx, secret)
 		return session{Account: account, secret: secret, reader: true, check: true}, err
 	}
-	account, err := w.store.Session(ctx, secret)
+	account, err := w.store.Visits(ctx, secret, factory)
 	return session{Account: account, secret: secret}, err
 }
 

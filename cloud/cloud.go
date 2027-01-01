@@ -457,7 +457,69 @@ type Load struct {
 	Why      string    `json:"why"`
 	By       string    `json:"by,omitempty"`
 	Dynamic  bool      `json:"dynamic,omitempty"`
+	Fewer    *Fewer    `json:"fewer,omitempty"`
 	Short    *Shortage `json:"short,omitempty"`
+
+	Held []Shortage `json:"held,omitempty"`
+}
+
+type Fewer struct {
+	Most  int       `json:"most"`
+	Until time.Time `json:"until"`
+	For   []Overran `json:"for"`
+	Was   int       `json:"was,omitempty"`
+}
+
+type Overran struct {
+	Factory string `json:"factory,omitempty"`
+	Item    string `json:"item,omitempty"`
+	Of      string `json:"of,omitempty"`
+	Limit   string `json:"limit"`
+}
+
+func (o Overran) String() string {
+	if o.Item == "" {
+		return fmt.Sprintf("an item of another factory ran out of a limit of %s", o.Limit)
+	}
+	return fmt.Sprintf("%s ran out of the limit of %s of %s", o.Item, o.Limit, o.Of)
+}
+
+func (f *Fewer) String() string {
+	var said []string
+	for _, o := range f.For {
+		said = append(said, o.String())
+	}
+	return fmt.Sprintf("it takes at most %d until %s, because %s while other work ran here", f.Most, f.Until.Local().Format(time.RFC3339), strings.Join(said, " and "))
+}
+
+func (f *Fewer) At(now time.Time) *Fewer {
+	if f == nil || !now.Before(f.Until) {
+		return nil
+	}
+	return f
+}
+
+func (f *Fewer) With(o *Fewer, now time.Time) *Fewer {
+	if f, o = f.At(now), o.At(now); f == nil || o == nil {
+		return cmp.Or(f, o)
+	}
+	both := Fewer{min(f.Most, o.Most), f.Until, slices.Clone(f.For), max(f.Was, o.Was)}
+	if o.Until.After(f.Until) {
+		both.Until = o.Until
+	}
+	for _, one := range o.For {
+		if !slices.Contains(both.For, one) {
+			both.For = append(both.For, one)
+		}
+	}
+	return &both
+}
+
+func (f *Fewer) Same(o *Fewer) bool {
+	if f == nil || o == nil {
+		return f == o
+	}
+	return f.Most == o.Most && f.Until.Equal(o.Until) && f.Was == o.Was && slices.Equal(f.For, o.For)
 }
 
 type Shortage struct {
@@ -468,10 +530,50 @@ type Shortage struct {
 
 func (s Shortage) String() string { return "short of memory: " + s.Why }
 
+const (
+	MeasureSwap = "swap"
+	MeasureDisk = "memory disk"
+	MeasureLoad = "load"
+)
+
+func (s Shortage) OfRoom() bool { return s.Measure != MeasureLoad }
+
+func (l Load) HeldBy() string {
+	var whys []string
+	for _, s := range l.Held {
+		whys = append(whys, s.Why)
+	}
+	return strings.Join(whys, "; ")
+}
+
+func (l Load) OutOfRoom() (held []Shortage) {
+	for _, s := range l.Held {
+		if s.OfRoom() {
+			held = append(held, s)
+		}
+	}
+	return held
+}
+
 type Measure struct {
 	Name  string  `json:"name"`
 	Value float64 `json:"value"`
 	Fault string  `json:"fault,omitempty"`
+	Of    string  `json:"of,omitempty"`
+}
+
+func (m Measure) Called() string {
+	if m.Name == MeasureDisk && m.Of != "" {
+		return m.Name + " " + m.Of
+	}
+	return m.Name
+}
+
+func (m Measure) Amount() string {
+	if m.Name == MeasureLoad {
+		return fmt.Sprintf("%v for each of %s processors", m.Value, m.Of)
+	}
+	return fmt.Sprintf("%v%%", m.Value)
 }
 
 const (
@@ -481,6 +583,7 @@ const (
 	OfRemote   = "a git remote of repository "
 	OfWord     = "the word "
 	OnPrime    = " on the prime"
+	KeptApart  = "agents kept from secrets"
 )
 
 type Lack struct {
@@ -585,6 +688,11 @@ func (h Host) Load() *Load {
 	return offer.Load
 }
 
+func (h Host) ShortOfMemory() bool {
+	var offer struct{ Load struct{ Short *Shortage } }
+	return json.Unmarshal(h.Offer, &offer) == nil && offer.Load.Short != nil
+}
+
 type can struct {
 	Items   int
 	Full    string
@@ -643,7 +751,7 @@ func (h Host) Kind(roles []string) string {
 	if h.Prime || slices.Equal(roles, []string{staff.Lead}) {
 		return staff.Lead
 	}
-	return "worker"
+	return staff.Worker
 }
 
 func (h Host) Full() string { return h.can().Full }
@@ -719,7 +827,10 @@ func (h Host) HeldBack() string {
 		return ""
 	}
 	if l.Short != nil {
-		return "held back: " + l.Short.String()
+		return "held back: " + l.andFewer(l.Short.String())
+	}
+	if len(l.Held) != 0 {
+		return "held back: " + l.andFewer(l.HeldBy())
 	}
 	var by []string
 	switch {
@@ -736,9 +847,19 @@ func (h Host) HeldBack() string {
 	return strings.Join(by, "; ")
 }
 
+func (l Load) andFewer(why string) string {
+	if l.Fewer == nil || !l.Dynamic {
+		return why
+	}
+	return why + "; " + l.Fewer.String()
+}
+
 func (l Load) Takes() string {
 	if l.Short != nil {
-		return "takes no new work, " + l.Short.String()
+		return "takes no new work, " + l.andFewer(l.Short.String())
+	}
+	if len(l.Held) != 0 {
+		return "takes no further item, held back: " + l.andFewer(l.HeldBy())
 	}
 	if l.Dynamic && l.Number == l.Most {
 		items := "items"
@@ -759,7 +880,7 @@ func (l Load) Measured() string {
 		if m.Fault != "" {
 			said = append(said, m.Name+" cannot be read")
 		} else {
-			said = append(said, fmt.Sprintf("%s %v%%", m.Name, m.Value))
+			said = append(said, m.Called()+" "+m.Amount())
 		}
 	}
 	return strings.Join(said, ", ")
@@ -1523,9 +1644,15 @@ type GitHubRepository struct {
 	Lost      bool
 }
 
+func (r GitHubRepository) NamedIn(names []string) bool {
+	_, own, _ := strings.Cut(r.Name, "/")
+	return slices.ContainsFunc(names, func(name string) bool { return strings.EqualFold(name, own) })
+}
+
 type GitHubChange struct {
 	Do           string
 	Installation int64
+	Names        []string
 	Repositories []int64
 	Label        string
 }

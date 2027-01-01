@@ -3,6 +3,7 @@ package host
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -120,6 +121,32 @@ func TestAResultThatAnotherMachineCannotPushSaysWhatTheGitServerSaid(t *testing.
 			}
 			p := h.bringBack(t.Context(), h.place, engine.Action{Kind: c.kind, Item: "sto_1", Step: "first", Revision: h.old}, engine.Report{Verdict: engine.Passed}, h.now, time.Now().Add(-c.since))
 			if p.Lost == "" || !p.Unfit || (p.Report.Lacks != "") != (c.want != "") || !strings.Contains(p.Report.Lacks, c.want) {
+				t.Errorf("%+v came back", p)
+			}
+		})
+	}
+}
+
+func TestAMachineThatGotNoGitTokenInTimeIsNotRecordedAsLackingSomething(t *testing.T) {
+	refusal := "The requested URL returned error: 403"
+	for name, c := range map[string]struct {
+		away bool
+		want string
+	}{
+		"the server refuses in the words of git": {false, refusal},
+		"the server cannot be reached":           {true, noToken},
+	} {
+		t.Run(name, func(t *testing.T) {
+			g, h := givesTokens(t), newAhead(t)
+			bare := h.remote("")
+			address := g.serves(filepath.Dir(bare), func(string, *http.Request) {})
+			git(t, h.child, "remote", "set-url", "--push", "origin", address+"/"+filepath.Base(bare))
+			if g.says(http.StatusConflict, refusal); c.away {
+				waitsForToken(t, time.Second)
+				g.ends()
+			}
+			p := h.bringBack(t.Context(), h.place, engine.Action{Kind: engine.KindCommand, Item: "sto_1", Step: "first", Revision: h.old}, engine.Report{Verdict: engine.Passed}, h.now, time.Now().Add(-pushesOn))
+			if p.Report.Lacks != "" || !strings.Contains(p.Lost, c.want) || !strings.Contains(p.Lost, "stays on") {
 				t.Errorf("%+v came back", p)
 			}
 		})

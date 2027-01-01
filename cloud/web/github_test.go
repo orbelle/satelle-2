@@ -16,6 +16,7 @@ import (
 	"github.com/orbelle/satelle/v2/cloud/client"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/cloud/githubtest"
+	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/internal/browsertest"
 )
 
@@ -318,6 +319,48 @@ func TestWhoeverReachesSeveralInstallationsConnectsOneOfThemWithoutAnotherVisit(
 	page := c.ann.Follow(c.ann.Submit(offered, githubAt, url.Values{"do": {"connect"}, "installation": {"7"}}))
 	if !strings.Contains(page.Body, "<h2>acme</h2>") || strings.Contains(page.Body, noTie) || !slices.Equal(tickedOn(page), []string{"71"}) {
 		t.Errorf("after Connect %q are ticked: %d\n%s", tickedOn(page), page.Status, page.Body)
+	}
+}
+
+func TestAConnectionTakesTheRepositoriesThatThePageTicks(t *testing.T) {
+	t.Parallel()
+	c := newForge(t)
+	c.GitHub.Installs(7, "acme", []string{"mo-at-github"}, githubtest.Repository{ID: 71, Name: "acme/home"}, githubtest.Repository{ID: 72, Name: "acme/Barn"}, githubtest.Repository{ID: 73, Name: "acme/shed"}, githubtest.Repository{ID: 74, Name: "acme/other"})
+	c.GitHub.Installs(9, "guests", []string{"mo-at-github"})
+	connect := url.Values{"do": {"connect"}, "installation": {"7"}}
+	c.chooses(c.ann, "north")
+	c.asksGitHub(c.ann, "north", connect)
+	c.confirms("north", "73")
+	for name, homes := range map[string]func(set *engine.Set){
+		"abbey": func(set *engine.Set) { set.Own = []string{"home"} },
+		"crypt": func(set *engine.Set) { set.Applies.Repository = "home" },
+	} {
+		set, err := engine.Load("../pages/testdata/factory")
+		if err != nil {
+			t.Fatal(err)
+		}
+		everyPage(set)
+		set.Repositories = []string{name, "barn", "shed"}
+		homes(set)
+		c.founded(name).applies(set)
+		c.chooses(c.ann, name)
+		c.GitHub.Fails(githubtest.Away)
+		c.asksGitHub(c.ann, name, connect)
+		c.GitHub.Fails("")
+		page := c.opensGitHub(c.ann, name)
+		ticked := tickedOn(page)
+		if !strings.Contains(page.Body, noTie) || !slices.Equal(ticked, []string{"72", "71"}) {
+			t.Fatalf("before the first save of %s %q are ticked: %d\n%s", name, ticked, page.Status, page.Body)
+		}
+		c.asksGitHub(c.ann, name, url.Values{"do": {"disconnect"}})
+		c.chooses(c.ann, name)
+		if page = c.asksGitHub(c.ann, name, connect); strings.Contains(page.Body, noTie) || !slices.Equal(tickedOn(page), ticked) {
+			t.Errorf("the connection gives %s %q, and the page ticked %q: %d\n%s", name, tickedOn(page), ticked, page.Status, page.Body)
+		}
+		c.asksGitHub(c.ann, name, url.Values{"do": {"disconnect"}})
+	}
+	if page := c.opensGitHub(c.ann, "north"); !slices.Equal(tickedOn(page), []string{"73"}) {
+		t.Errorf("the other factory has %q left", tickedOn(page))
 	}
 }
 

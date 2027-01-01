@@ -46,6 +46,7 @@ type Book struct {
 	host  string
 	f     *folder
 	shelf Shelf
+	past  func() ([]byte, error)
 	later []ledger.Event
 	short *folder
 	lost  func(why error) (done func(), err error)
@@ -389,10 +390,10 @@ func (d decider) open(id string) (view, error) {
 }
 
 func (b *Book) Apply(set *Set, by Actor) (notes []string, err error) {
-	return b.Bring(set, Brought{}, "", nil, by)
+	return b.Bring(set, Brought{}, "", by)
 }
 
-func (b *Book) Bring(set *Set, how Brought, over string, ends func(source string) (why string, err error), by Actor) (notes []string, err error) {
+func (b *Book) Bring(set *Set, how Brought, over string, by Actor) (notes []string, err error) {
 	if notes, err = Check(set); err != nil {
 		return notes, err
 	}
@@ -417,16 +418,8 @@ func (b *Book) Bring(set *Set, how Brought, over string, ends func(source string
 		}
 		how.Cannot = cannot
 		all := []entry{{OpApplied, version, "", appliedEvent{version, set, set.Commit, how}}}
-		back := applied.Running.takenBack()
-		if ends == nil || len(back) == 0 {
-			return all, nil
-		}
-		why, err := ends(applied.set(applied.Current).Source)
-		if err != nil {
-			return nil, err
-		}
-		if why != "" {
-			all = append(all, entry{op: OpRunningSet, payload: runningEvent{back, why}})
+		if ended := applied.Running.endedBy(applied.set(applied.Current), set); len(ended) != 0 {
+			all = append(all, entry{op: OpRunningSet, payload: runningEvent{ended, fmt.Sprintf("commit %.12s changes %s", set.Source, MachinesFile)}})
 		}
 		return all, nil
 	})
@@ -865,10 +858,12 @@ func (b *Book) begins(a Action, by Actor, worker string, author Author, done boo
 		n.Revision.Paths = nil
 		switch {
 		case a.Kind == KindExpire:
-			return []entry{{OpFinished, a.Item, a.Step, a.Answer(Cannot, a.Reason)}}, nil
+			r := a.Answer(Cannot, a.Reason)
+			r.Overrun = a.Overrun
+			return []entry{{OpFinished, a.Item, a.Step, r}}, nil
 		case a.begins():
 			if a.Kind != KindPerson && !done && b.f.state.Pool.Stops(worker) {
-				return nil, refuse("the work of %s at %s is not started: %s is being stopped", a.Item, a.Step, b.f.state.Pool.Machine)
+				return nil, refuse("the work of %s at %s is not started: %s is being %s", a.Item, a.Step, b.f.state.Pool.Machine, b.f.state.Pool.undergoes())
 			}
 			op = OpStarted
 			n.Passes = v.passesOver(a)

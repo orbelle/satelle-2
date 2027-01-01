@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
@@ -114,6 +115,39 @@ func (t tree) export(ctx context.Context, what, to string) error {
 	}
 	_, err = out.git(ctx, "checkout-index", "--all", "--force")
 	return err
+}
+
+type Ignoring struct {
+	File, Line, Text string
+}
+
+func ignoredBy(ctx context.Context, path string) (*Ignoring, error) {
+	real, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return nil, err
+	}
+	t, name := tree{dir: filepath.Dir(real)}, filepath.Base(real)
+	ignored, err := t.git(ctx, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--", name)
+	if err != nil || ignored == "" {
+		return nil, err
+	}
+	said, err := t.feed(ctx, name+"\x00", "check-ignore", "-v", "-z", "--stdin")
+	if err != nil {
+		return nil, err
+	}
+	parts := strings.Split(said, "\x00")
+	if len(parts) < 4 {
+		return nil, gitFault(fmt.Sprintf("git check-ignore in %s says %q", t.dir, said))
+	}
+	by := Ignoring{File: parts[0], Line: parts[1], Text: parts[2]}
+	if !filepath.IsAbs(by.File) {
+		top, err := t.line(ctx, "rev-parse", "--show-toplevel")
+		if err != nil {
+			return nil, err
+		}
+		by.File = filepath.Join(top, by.File)
+	}
+	return &by, nil
 }
 
 func names(list string) []string {

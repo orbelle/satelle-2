@@ -400,12 +400,6 @@ func TestTheOpenedRowListsEachStoryThatDidNotComply(t *testing.T) {
 			t.Errorf("%s does not open %s", l.href, l.text)
 		}
 	}
-	w.source.picked = 0
-	w.page(performance)
-	w.page(path)
-	if w.source.picked != 0 {
-		t.Errorf("Performance read %d events of the histories", w.source.picked)
-	}
 	if row := words(w.viewed(performance+"?days=28", "repository-abbey")); !strings.HasSuffix(row, "Complied 1 of 1 Without a story nothing reached the branch without a story Unaided none") {
 		t.Errorf("where all complied the opened row says %s", row)
 	}

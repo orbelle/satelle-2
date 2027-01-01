@@ -117,6 +117,7 @@ func (f *Factory) serveAs(ctx context.Context, program, version string, tell fun
 	defer held.Close()
 	defer f.start.letGo(false)
 	before, mine, unread := f.handedOver()
+	defer f.keepsGitToken(before, mine, tell)()
 	f.recall(time.Now())
 	f.able.recalls(f.lacking())
 	os.Remove(f.runtime(lacksFile))
@@ -132,6 +133,7 @@ func (f *Factory) serveAs(ctx context.Context, program, version string, tell fun
 	if j, _ := f.joined(); j != nil {
 		f.role.set(true, j.others(), 0, time.Time{})
 		f.role.know(j.Hosts)
+		f.still.hears(j.Hosts)
 		f.role.expects(j.Others)
 	}
 	f.clearing(tell)(ctx)
@@ -150,13 +152,17 @@ func (f *Factory) serveAs(ctx context.Context, program, version string, tell fun
 			tell(fmt.Sprintf("process group %d may be left from an earlier serve, and it was not ended: when it began is not known", g))
 		}
 	}
+	if f.git != nil {
+		files = append(files, f.git.File)
+	}
 	f.dropFolders(files)
 	f.dropMarks(files)
 	f.dropCopies(attached)
 	f.dropSignIns(signIns)
 	checkouts, _ := filepath.Glob(f.runtime("sessions", "*", "checkout"))
 	repositories, _ := filepath.Glob(f.runtime("sessions", "*", "repositories"))
-	for _, dir := range append(checkouts, repositories...) {
+	starts, _ := filepath.Glob(f.runtime("sessions", "*", startFolder))
+	for _, dir := range slices.Concat(checkouts, repositories, starts) {
 		if !slices.Contains(spared, filepath.Base(filepath.Dir(dir))) {
 			os.RemoveAll(dir)
 		}
@@ -275,6 +281,11 @@ func (f *Factory) rounds(program string, tell func(string), beside func(func()))
 			}
 		}},
 		{looking, func(ctx context.Context) { f.noteRoom(ctx, time.Now()) }},
+		{looking, func(ctx context.Context) {
+			if err := f.noteStandstill(ctx, time.Now(), beside); err != nil && ctx.Err() == nil {
+				tell("whether nothing starts is not looked at to the end, and that is tried again: " + err.Error())
+			}
+		}},
 		{looking, func(ctx context.Context) {
 			if err := f.hires(ctx, time.Now(), beside); err != nil && ctx.Err() == nil {
 				tell("no machine of the pool is started or stopped: " + err.Error())
@@ -399,6 +410,9 @@ func (f *Factory) shift(ctx context.Context, program, version string, tell func(
 			place := placeFor(a, f.held()[f.me()][a.Item])
 			if _, away := f.away(who); away || a.NoPlace || f.mayClear(a) {
 				p.passes(f.Root, place)
+				if !away && f.startsAlone(a) {
+					return p.alone(f.Root, time.Now(), begin)
+				}
 				return begin()
 			}
 			delete(asks, place)

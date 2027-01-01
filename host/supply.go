@@ -140,15 +140,17 @@ func (f *Factory) supply(ctx context.Context, tell func(string)) {
 	f.share.hurry.Store(true)
 }
 
-func (f *Factory) address(ctx context.Context) string {
-	branch, _ := f.tree().line(ctx, "symbolic-ref", "--quiet", "--short", "HEAD")
-	r := Repository{Path: f.Root, Branch: branch}
+func (f *Factory) address(ctx context.Context) string { return addressAt(ctx, f.Root) }
+
+func addressAt(ctx context.Context, root string) string {
+	branch, _ := tree{dir: root}.line(ctx, "symbolic-ref", "--quiet", "--short", "HEAD")
+	r := Repository{Path: root, Branch: branch}
 	remote, err := r.remote(ctx)
 	if err != nil {
 		return ""
 	}
 	url, err := r.tree().line(ctx, "remote", "get-url", remote)
-	if err != nil || plain("the factory", url) != nil {
+	if err != nil || plain("the repository", url) != nil {
 		return ""
 	}
 	return url

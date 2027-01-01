@@ -17,7 +17,7 @@ func (d *desk) installs(factory string, installation int64) {
 	d.t.Helper()
 	held := d.server.GitHub()
 	must(d.t, held.Offer(d.t.Context(), d.ann.ID, factory, browser, []cloud.GitHubInstallation{{ID: installation, Account: "acme"}}))
-	must(d.t, held.Connect(d.t.Context(), d.ann.ID, factory, browser, installation))
+	must(d.t, held.Connect(d.t.Context(), d.ann.ID, factory, browser, nil, installation, nil))
 }
 
 func (d *desk) repositoriesOf(factory string) (names []string) {
@@ -45,7 +45,7 @@ func TestARepositoryBelongsToOneFactoryAlsoWhenTwoAskAtOnce(t *testing.T) {
 	held := d.server.GitHub()
 	must(t, held.Offer(t.Context(), d.ann.ID, "trial", browser, []cloud.GitHubInstallation{{ID: 7, Account: "acme"}}))
 	cloudtest.Exec(t, d.Owner, "UPDATE cloud.github_offers SET until = clock_timestamp() - interval '1 second'")
-	says(t, held.Connect(t.Context(), d.ann.ID, "trial", browser, 7), "has not named this installation")
+	says(t, held.Connect(t.Context(), d.ann.ID, "trial", browser, nil, 7, nil), "has not named this installation")
 	d.installs("trial", 7)
 	d.installs("other", 7)
 

@@ -41,6 +41,8 @@ func asksToAct() error {
 
 const fetches = "fetch"
 
+const tokenWaits = "SATELLE_TEST_TOKEN_WAIT"
+
 func asksToFetch(factory bool) error {
 	f, err := Open(os.Getenv("SATELLE_FACTORY"))
 	if err != nil {
@@ -51,6 +53,9 @@ func asksToFetch(factory bool) error {
 }
 
 func TestMain(m *testing.M) {
+	if IsGh(os.Args[0]) {
+		os.Exit(Gh(os.Args[1:]))
+	}
 	if len(os.Args) == 2 && os.Args[1] == actsHere {
 		if err := asksToAct(); err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -90,6 +95,9 @@ func TestMain(m *testing.M) {
 		os.Exit(0)
 	}
 	if len(os.Args) > 1 && os.Args[1] == GivesGit {
+		if wait, err := time.ParseDuration(os.Getenv(tokenWaits)); err == nil {
+			tokenWait = wait
+		}
 		if err := GitCredential(context.Background(), os.Args[2:], os.Stdin, os.Stdout); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)

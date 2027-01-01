@@ -2,9 +2,8 @@ package cloudtest
 
 import (
 	"bytes"
-	"compress/gzip"
 	"context"
-	"embed"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"io"
@@ -126,21 +125,6 @@ func Before(t testing.TB) Database {
 	return d
 }
 
-//go:embed *.sql.gz
-var states embed.FS
-
-func StateOf(t testing.TB, address, version string) {
-	t.Helper()
-	file, err := states.Open(version + ".sql.gz")
-	must(t, err)
-	defer file.Close()
-	unpacked, err := gzip.NewReader(file)
-	must(t, err)
-	statements, err := io.ReadAll(unpacked)
-	must(t, err)
-	Exec(t, address, string(statements))
-}
-
 func Hold(t testing.TB, address string, factory int64, events []ledger.Event) {
 	t.Helper()
 	conn := Connect(t, address)
@@ -220,10 +204,11 @@ type Stage struct {
 
 	Version string
 
-	Form   string
+	Fills  time.Duration
 	Still  bool
-	Round  func() (more bool)
+	Idle   bool
 	Settle func()
+	Site   web.Site
 	Stop   func()
 	Issuer *oidctest.Issuer
 	Mail   *posttest.Resend
@@ -285,8 +270,11 @@ func (s *Stage) StartServer(owner Person, hub string) *httptest.Server {
 	held.As(s.Version)
 	hosts.As(s.Version)
 	server := httptest.NewUnstartedServer(nil)
-	c := web.Config{Base: "http://" + server.Listener.Addr().String(), Hub: hub, Namespace: "stand-in", Email: owner.Email, Principal: owner.Principal, Version: s.Version, Form: s.Form, Still: s.Still}
+	c := web.Config{Base: "http://" + server.Listener.Addr().String(), Hub: hub, Namespace: "stand-in", Email: owner.Email, Principal: owner.Principal, Version: s.Version, Fills: s.Fills, Still: s.Still}
 	running, stop := context.WithCancel(context.Background())
+	if s.Idle {
+		stop()
+	}
 	var works sync.WaitGroup
 	s.Stop = func() {
 		stop()
@@ -308,17 +296,23 @@ func (s *Stage) StartServer(owner Person, hub string) *httptest.Server {
 		c.GitHub = s.GitHub.App()
 	}
 	site := web.New(c, &oidc.RP{Issuer: s.Issuer.URL, ClientID: s.Issuer.ClientID, ClientSecret: s.Issuer.ClientSecret}, at, held, machine.New(at, hosts, c.Contents))
+	s.Site = site
 	works.Go(func() { site.Run(running) })
-	s.Round = func() bool {
-		s.t.Helper()
-		more, err := site.Round(s.t.Context())
-		must(s.t, err)
-		return more
-	}
-	round := s.Round
 	s.Settle = func() {
 		s.t.Helper()
-		for round() {
+		look := Connect(s.t, s.Database.Server)
+		defer look.Close(context.Background())
+		for left, until := true, time.Now().Add(testutil.Patience); ; time.Sleep(10 * time.Millisecond) {
+			_, err := look.Exec(s.t.Context(), "UPDATE cloud.live l SET filling = clock_timestamp() WHERE filled IS NOT NULL AND stopped IS DISTINCT FROM sequence + 1 AND sequence < (SELECT sequence FROM cloud.events e WHERE e.factory = l.factory ORDER BY sequence DESC LIMIT 1)")
+			must(s.t, err)
+			must(s.t, site.Round(s.t.Context()))
+			must(s.t, look.QueryRow(s.t.Context(), "SELECT EXISTS (SELECT FROM cloud.factories f LEFT JOIN cloud.live l ON l.factory = f.id WHERE l.filled IS NULL AND EXISTS (SELECT FROM cloud.events WHERE factory = f.id))").Scan(&left))
+			if !left {
+				return
+			}
+			if time.Now().After(until) {
+				s.t.Fatal("the live rows were not filled")
+			}
 		}
 	}
 	server.Config.Handler = at.Report.Watch(site)

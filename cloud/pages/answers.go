@@ -363,46 +363,18 @@ func (h *Pages) read(ctx context.Context, factory, right string, do func(f Facto
 	if err != nil {
 		return Answer{}, err
 	}
-	return h.of(ctx, f, func(f Factory, k *kept) (Answer, error) {
-		a, err := do(f, k)
-		return a, cmp.Or(err, k.reader.err)
-	})
+	return h.of(ctx, f, true, do)
 }
 
-func (h *Pages) of(ctx context.Context, f Factory, do func(f Factory, k *kept) (Answer, error)) (Answer, error) {
-	return h.on(ctx, f, h.begin(ctx, f), do)
-}
-
-func (h *Pages) on(ctx context.Context, f Factory, k *kept, do func(f Factory, k *kept) (Answer, error)) (Answer, error) {
+func (h *Pages) of(ctx context.Context, f Factory, dated bool, do func(f Factory, k *kept) (Answer, error)) (Answer, error) {
+	k, err := h.opens(ctx, f, dated, "")
+	if err != nil {
+		return Answer{}, err
+	}
 	defer k.closes()
-	if k.lively {
-		if _, err := h.lives(ctx, k, false); err != nil {
-			return Answer{}, err
-		}
-	}
-	if k.live == nil {
-		if err := h.refresh(ctx, k); err != nil {
-			return Answer{}, k.mended(err)
-		}
-	}
 	a, err := do(f, k)
-	err = k.mended(cmp.Or(err, k.faults()))
-	if k.rows == nil {
-		a.Behind = k.lags()
-	}
-	a.Page = h.site.Base + Address(f.ID) + a.Page
-	return a, err
-}
-
-func (h *Pages) named(ctx context.Context, factory, story string, do func(f Factory, k *kept) (Answer, error)) (Answer, error) {
-	return h.read(ctx, factory, engine.RightSee, func(f Factory, k *kept) (a Answer, err error) {
-		if story == "" || k.worked(story) {
-			if err := h.meets(ctx, k); err != nil {
-				return Answer{}, err
-			}
-		}
-		return do(f, k)
-	})
+	a.Behind, a.Page = cmp.Or(a.Behind, k.behind()), h.site.Base+Address(f.ID)+a.Page
+	return a, cmp.Or(err, k.broke)
 }
 
 func (h *Pages) listing(ctx context.Context, factory string, do func(f Factory, k *kept) (Answer, error)) (Answer, error) {
@@ -410,17 +382,7 @@ func (h *Pages) listing(ctx context.Context, factory string, do func(f Factory, 
 	if err != nil {
 		return Answer{}, err
 	}
-	k := h.begin(ctx, f)
-	k.lively = true
-	return h.on(ctx, f, k, func(f Factory, k *kept) (Answer, error) {
-		if k.live == nil {
-			if err := h.meets(ctx, k); err != nil {
-				return Answer{}, err
-			}
-		}
-		a, err := do(f, k)
-		return a, cmp.Or(err, k.reader.err)
-	})
+	return h.of(ctx, f, false, do)
 }
 
 func asking(ctx context.Context, item string, q url.Values) *http.Request {
@@ -484,14 +446,15 @@ func heldOf(h engine.Held) HeldAnswer {
 	return a
 }
 
-func wishOf(w engine.Unanswered) WishAnswer {
+func (k *kept) wishOf(w engine.Unanswered) WishAnswer {
+	said, _ := k.hasSaid(w.ID)
 	of := fmt.Sprintf("event %d", w.ID)
 	a := WishAnswer{Number: w.ID, Story: w.Item, At: w.At.UTC()}
 	a.Title = a.More.cut(w.Title, sizeTitle, "title")
 	a.Step = a.More.cut(w.Step, sizeName, facets[0].name())
 	a.From = a.More.part(w.From, sizeName, of)
 	a.Role = a.More.part(w.Role, sizeName, of)
-	a.Text = a.More.part(w.Text, sizeReason, of)
+	a.Text = a.More.part(engine.TextOf(said), sizeReason, of)
 	return a
 }
 
@@ -527,7 +490,7 @@ func queueOf(l line) QueueAnswer {
 }
 
 func (h *Pages) Overview(ctx context.Context, factory string, runs, waits, person, held, queues, groups, orchestrator, hold, next, above, wishes int) (Answer, error) {
-	return h.named(ctx, factory, "", func(f Factory, k *kept) (Answer, error) {
+	return h.read(ctx, factory, engine.RightSee, func(f Factory, k *kept) (Answer, error) {
 		o := OverviewAnswer{
 			Applied:      k.status.Applied,
 			Intake:       k.status.Intake,
@@ -542,9 +505,9 @@ func (h *Pages) Overview(ctx context.Context, factory string, runs, waits, perso
 			Orchestrator: pick(k.status.Orchestrator, perList, orchestrator, k.lineOf),
 			OnHold:       pick(k.status.OnHold, perList, hold, k.lineOf),
 			Held:         pick(k.status.Held, perList, held, heldOf),
-			Wishes:       pick(k.status.Wishes, perList, wishes, wishOf),
+			Wishes:       pick(k.status.Wishes, perList, wishes, k.wishOf),
 			Queues:       pick(k.status.Queues, perList, queues, queueOf),
-			Groups: pick(k.status.Load, perList, groups, func(l load) GroupAnswer {
+			Groups: pick(k.loads(), perList, groups, func(l load) GroupAnswer {
 				return GroupAnswer{l.Group, l.Items, l.Full, l.State}
 			}),
 		}
@@ -639,9 +602,6 @@ func (k *kept) listed(ctx context.Context, q url.Values, size, asked int) (*list
 	q.Set("page", outer(asked, size, rows))
 	_, content, _ := stories(k, asking(ctx, "", q), "")
 	l := content.(*list)
-	if l.live != nil {
-		k = l.live
-	}
 	return l, inside(l.items(), l.part, rows, size, asked, k.rowOf)
 }
 
@@ -660,7 +620,7 @@ func (h *Pages) Stories(ctx context.Context, factory string, by Filter, page int
 		if !l.Ended {
 			a.Hidden = l.Hidden
 		}
-		return Answer{Page: "stories" + l.To(l.Number), Data: a, Behind: l.lags()}, nil
+		return Answer{Page: "stories" + l.To(l.Number), Data: a, Behind: k.live.Lags("This list")}, nil
 	})
 }
 
@@ -677,7 +637,7 @@ func (h *Pages) Story(ctx context.Context, factory, id string, gates, events, ca
 	if h.only(ctx, factory) {
 		return h.ownRequest(ctx, factory, id, func(r request) (Answer, error) { return Answer{Page: cloud.StoryAt(id), Data: r.answer(true)}, nil })
 	}
-	return h.named(ctx, factory, id, func(_ Factory, k *kept) (Answer, error) {
+	return h.read(ctx, factory, engine.RightSee, func(_ Factory, k *kept) (Answer, error) {
 		q := url.Values{"page": {outer(events, perDetail, rows)}, "carried": {outer(carries, perList, some)}}
 		t, err := k.tell(ctx, id, q)
 		if err != nil {
@@ -725,7 +685,7 @@ func (k *kept) tell(ctx context.Context, id string, q url.Values) (told, error) 
 	if !found {
 		return told{}, noStory
 	}
-	return content.(told), k.reader.err
+	return content.(told), k.broke
 }
 
 func (h *Pages) Releases(ctx context.Context, factory string, queues, carries, tasks int) (Answer, error) {
@@ -753,7 +713,7 @@ func (h *Pages) Releases(ctx context.Context, factory string, queues, carries, t
 		} else if a.Queues.Total != 0 {
 			page = viewAt(atQueues, k.queues()[(a.Queues.Number-1)*perList].Queue)
 		}
-		return Answer{Page: page, Data: a, Behind: lines(done.lags(), k.lags())}, nil
+		return Answer{Page: page, Data: a, Behind: k.live.Lags("This list")}, nil
 	})
 }
 
@@ -834,7 +794,7 @@ func statesOf(hosts []cloud.Host, now time.Time) (all []stateOn) {
 func (s stateOn) of() string { return fmt.Sprintf("agent %s %d", s.Name, s.host) }
 
 func (h *Pages) Machines(ctx context.Context, factory string, page, agents, schedules int) (Answer, error) {
-	return h.named(ctx, factory, "", func(f Factory, k *kept) (Answer, error) {
+	return h.read(ctx, factory, engine.RightSee, func(f Factory, k *kept) (Answer, error) {
 		a := MachinesAnswer{
 			Machines: pick(machines(k.hosts, k.status.Runs), perList, page, func(m machine) MachineAnswer {
 				of := m.of()
@@ -874,12 +834,7 @@ func (h *Pages) Text(ctx context.Context, factory, id, of string, from int) (Ans
 	if h.only(ctx, factory) {
 		return h.ownText(ctx, factory, id, of, from)
 	}
-	story := id
-	switch kind, _, _ := strings.Cut(of, " "); kind {
-	case "event", "machine", "agent":
-		story = ""
-	}
-	return h.named(ctx, factory, story, func(f Factory, k *kept) (Answer, error) {
+	return h.read(ctx, factory, engine.RightSee, func(f Factory, k *kept) (Answer, error) {
 		page, whole, err := k.whole(ctx, id, of)
 		if err != nil {
 			return Answer{}, err
@@ -981,8 +936,8 @@ func (k *kept) whole(ctx context.Context, id, of string) (page, text string, err
 		}
 	case "event ":
 		number, _ := strconv.ParseUint(name, 10, 64)
-		if e := k.event(id, number); e.Sequence != 0 || k.reader.err != nil {
-			return page + "?event=" + name + "#ledger", k.eventText(e), k.reader.err
+		if e := k.event(id, number); e.Sequence != 0 {
+			return page + "?event=" + name + "#ledger", k.eventText(e), nil
 		}
 	}
 	return "", "", missing

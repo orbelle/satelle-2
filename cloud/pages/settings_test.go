@@ -90,7 +90,7 @@ func TestMachinesShowsTheValuesInForce(t *testing.T) {
 	w.has("the opened machine that is held down", w.openedAt(plants, "machine-5"), "Max stories 5 instead of 8, held down by parallel.limit, of every machine, set by ann at")
 	w.sets(patron, "it is cool", "nut", "max_stories=")
 	is("with that taken back", "5", "5")
-	w.numbered(map[string]int{"": 4})
+	w.numbered(map[string]int{"nut": 4, "attic": 4})
 	is("with a number in the file", "4", "4")
 	w.has("the opened machine that the file holds down", w.openedAt(plants, "machine-5"), "Max stories 4 instead of 8, held down by machines.toml, of every machine, set by ann at")
 	w.sets(patron, "the load knows", "", "max_stories=-1")

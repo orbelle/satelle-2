@@ -25,11 +25,15 @@ import (
 
 func TestEachProgramIsStartedWithThesePermissions(t *testing.T) {
 	works := session{id: "ID", model: "MODEL", effort: "LEVEL", dir: "/work", git: "/owner/.git", prompt: "PROMPT", file: "/session/prompt.md", writes: []string{"src/**", "docs"}, commands: []string{"/commit/scripts/ci/build"}, applied: "/commit"}
-	reads := session{id: "ID", dir: "/checkout", git: "/owner/.git", facts: "/facts", repositories: "/repositories", attached: "/came/with", prompt: "PROMPT", file: "/session/prompt.md"}
+	reads := session{id: "ID", dir: "/checkout", reader: true, facts: "/facts", repositories: "/repositories", attached: "/came/with", prompt: "PROMPT", file: "/session/prompt.md"}
 	writes := session{id: "ID", dir: "/work", prompt: "PROMPT", file: "/session/prompt.md", writes: []string{"src/**"}}
 	judges := reads
 	judges.reads = []string{"/opt/satelle story show ", "/opt/satelle log "}
 	judges.notes = []string{"/opt/satelle finding new found ", "/opt/satelle finding new unchecked "}
+	readsApart, judgesApart := reads, judges
+	for _, s := range []*session{&readsApart, &judgesApart} {
+		s.dir, s.checkout = "/session/start", "/checkout"
+	}
 	closed := session{id: "ID", dir: "/empty", prompt: "PROMPT", file: "/session/prompt.md", noTools: true}
 	asks := works
 	asks.asks = "/opt/satelle may-change press release print"
@@ -64,13 +68,13 @@ func TestEachProgramIsStartedWithThesePermissions(t *testing.T) {
 			"--allowedTools", "Edit(/src/**)", "Edit(/docs)", "Edit(/docs/**)", "Bash(step-build)", "Bash(step-build *)"}},
 		{"claude", reads, []string{"--print", "--session-id", "ID", "--output-format", "stream-json", "--verbose",
 			"--permission-mode", "dontAsk", "--permission-prompts", "none", "--setting-sources", "", "--strict-mcp-config", "--disable-slash-commands",
-			"--json-schema", verdictSchema, "--tools", "Read,Glob,Grep", "--add-dir", "/facts", "--add-dir", "/repositories", "--add-dir", "/came/with"}},
+			"--json-schema", verdictSchema, "--tools", "Read,Glob,Grep", "--add-dir", "/facts", "--add-dir", "/repositories", "--add-dir", "/came/with", "--add-dir", "/session"}},
 		{"claude", closed, []string{"--print", "--session-id", "ID", "--output-format", "stream-json", "--verbose",
 			"--permission-mode", "dontAsk", "--permission-prompts", "none", "--setting-sources", "", "--strict-mcp-config", "--disable-slash-commands",
 			"--json-schema", verdictSchema, "--tools", "", "--disallowedTools", "mcp__*"}},
 		{"claude", judges, []string{"--print", "--session-id", "ID", "--output-format", "stream-json", "--verbose",
 			"--permission-mode", "dontAsk", "--permission-prompts", "none", "--setting-sources", "", "--strict-mcp-config", "--disable-slash-commands",
-			"--json-schema", verdictSchema, "--tools", "Read,Glob,Grep,Bash", "--add-dir", "/facts", "--add-dir", "/repositories", "--add-dir", "/came/with",
+			"--json-schema", verdictSchema, "--tools", "Read,Glob,Grep,Bash", "--add-dir", "/facts", "--add-dir", "/repositories", "--add-dir", "/came/with", "--add-dir", "/session",
 			"--settings", `{"hooks":{"PreToolUse":[{"hooks":[{"command":"/opt/satelle may-run /opt/satelle || exit 2","onFailure":"block","type":"command"}],"matcher":"Bash"}]}}`,
 			"--allowedTools", "Bash(/opt/satelle story show *)", "Bash(/opt/satelle log *)", "Bash(/opt/satelle finding new found *)", "Bash(/opt/satelle finding new unchecked *)"}},
 		{"claude", asks, []string{"--print", "--session-id", "ID", "--model", "MODEL", "--effort", "LEVEL", "--output-format", "stream-json", "--verbose",
@@ -92,24 +96,24 @@ func TestEachProgramIsStartedWithThesePermissions(t *testing.T) {
 			"--tools", "read_file,grep,list_dir,search_replace,write,run_terminal_cmd", "--deny", "MCPTool",
 			"--allow", "Edit(./src/**)", "--allow", "Write(./src/**)", "--allow", "Edit(./docs)", "--allow", "Edit(./docs/**)",
 			"--allow", "Write(./docs)", "--allow", "Write(./docs/**)", "--allow", "Bash(step-build)", "--allow", "Bash(step-build *)", "--prompt-file", "/session/prompt.md"}},
-		{"grok", reads, []string{"--cwd", "/checkout", "--session-id", "ID", "--output-format", "streaming-messages-json",
+		{"grok", readsApart, []string{"--cwd", "/session/start", "--session-id", "ID", "--output-format", "streaming-messages-json",
 			"--permission-mode", "dontAsk", "--no-subagents", "--no-memory", "--no-plan", "--disable-web-search", "--verbatim",
-			"--tools", "read_file,grep,list_dir", "--deny", "MCPTool", "--allow", "Read(/facts/**)", "--allow", "Read(/repositories/**)", "--allow", "Read(/came/with/**)", "--prompt-file", "/session/prompt.md"}},
-		{"grok", judges, []string{"--cwd", "/checkout", "--session-id", "ID", "--output-format", "streaming-messages-json",
+			"--tools", "run_terminal_cmd", "--deny", "MCPTool", "--prompt-file", "/session/prompt.md"}},
+		{"grok", judgesApart, []string{"--cwd", "/session/start", "--session-id", "ID", "--output-format", "streaming-messages-json",
 			"--permission-mode", "dontAsk", "--no-subagents", "--no-memory", "--no-plan", "--disable-web-search", "--verbatim",
-			"--tools", "read_file,grep,list_dir,run_terminal_cmd", "--deny", "MCPTool", "--allow", "Read(/facts/**)", "--allow", "Read(/repositories/**)", "--allow", "Read(/came/with/**)", "--prompt-file", "/session/prompt.md"}},
+			"--tools", "run_terminal_cmd", "--deny", "MCPTool", "--prompt-file", "/session/prompt.md"}},
 		{"agy", works, []string{"--input-format", "stream-json", "--output-format", "stream-json", "--json-schema", verdictSchema, "--model", "MODEL", "--effort", "LEVEL", "--mode", "auto",
 			"--settings", `{"permissions":{"allow":["read_file(/session)","read_file(/work)","read_file(/owner/.git)","read_file(/commit)","write_file(/work/src)","write_file(/work/docs)","command(step-build)","command(step-build *)"],"deny":["read_url(*)","execute_url(*)","mcp(*)"]}}`,
 			"--disable-slash-commands", "--no-server", "--log-file", "/session/agy.log"}},
 		{"agy", writes, []string{"--input-format", "stream-json", "--output-format", "stream-json", "--json-schema", verdictSchema, "--mode", "accept-edits",
 			"--settings", finding("read_file(/session) read_file(/work) write_file(/work/src)", "read_url(*) execute_url(*) mcp(*)", "/session /work"), "--disable-slash-commands", "--no-server", "--log-file", "/session/agy.log"}},
-		{"agy", reads, []string{"--input-format", "stream-json", "--output-format", "stream-json", "--json-schema", verdictSchema, "--mode", "accept-edits",
-			"--settings", finding("read_file(/session) read_file(/checkout) read_file(/owner/.git) read_file(/came/with)", "read_url(*) execute_url(*) mcp(*) write_file(*)", "/session /checkout /owner/.git /came/with"), "--disable-slash-commands", "--no-server", "--log-file", "/session/agy.log", "--add-dir", "/facts", "--add-dir", "/repositories", "--add-dir", "/came/with"}},
-		{"agy", judges, []string{"--input-format", "stream-json", "--output-format", "stream-json", "--json-schema", verdictSchema, "--mode", "accept-edits",
-			"--settings", `{"permissions":{"allow":["read_file(/session)","read_file(/checkout)","read_file(/owner/.git)","read_file(/came/with)"],"deny":["read_url(*)","execute_url(*)","mcp(*)","write_file(*)"]},"toolPermission":"request-review"}`, "--disable-slash-commands", "--no-server", "--log-file", "/session/agy.log", "--add-dir", "/facts", "--add-dir", "/repositories", "--add-dir", "/came/with"}},
+		{"agy", readsApart, []string{"--input-format", "stream-json", "--output-format", "stream-json", "--json-schema", verdictSchema, "--mode", "accept-edits",
+			"--settings", finding("read_file(/session) read_file(/checkout) read_file(/facts) read_file(/repositories) read_file(/came/with)", "read_url(*) execute_url(*) mcp(*) write_file(*)", "/session /checkout /facts /repositories /came/with"), "--disable-slash-commands", "--no-server", "--log-file", "/session/agy.log"}},
+		{"agy", judgesApart, []string{"--input-format", "stream-json", "--output-format", "stream-json", "--json-schema", verdictSchema, "--mode", "accept-edits",
+			"--settings", `{"permissions":{"allow":["read_file(/session)","read_file(/checkout)","read_file(/facts)","read_file(/repositories)","read_file(/came/with)"],"deny":["read_url(*)","execute_url(*)","mcp(*)","write_file(*)"]},"toolPermission":"request-review"}`, "--disable-slash-commands", "--no-server", "--log-file", "/session/agy.log"}},
 	} {
 		got := adapters[c.program].args(c.session)
-		if len(c.session.reads) != 0 {
+		if len(c.session.reads) != 0 || c.session.reader && c.program == "grok" {
 			got = withoutShellRules(t, c.program, got)
 		}
 		if !slices.Equal(got, c.want) {
@@ -652,7 +656,7 @@ END`})
 	}
 }
 
-func TestAgyMayReadTheGitDataOfTheRepositoryAndNotWhatTheOwnerKeepsOutOfIt(t *testing.T) {
+func TestAnAgentOnAgyMayReadTheGitDataOfTheRepositoryAndAReaderOnlyTheFoldersOfItsRun(t *testing.T) {
 	w := newTrial(t)
 	w.apply()
 	p := w.story("sto_1", "child")
@@ -674,16 +678,20 @@ func TestAgyMayReadTheGitDataOfTheRepositoryAndNotWhatTheOwnerKeepsOutOfIt(t *te
 			})
 		}
 		pointed := git(t, p.dir, "rev-parse", "--absolute-git-dir")
-		readable := []string{s.dir + "/.git", s.dir + "/.hidden", pointed + "/HEAD", w.child + "/.git/refs/heads/main"}
-		if kind == engine.KindCold {
-			readable = append(readable, filepath.Join(w.sessionDir(s.id), "repositories", "child", "file"))
+		readable := []string{s.dir + "/.git", s.dir + "/.hidden"}
+		private := []string{w.child + "/.env", w.child + "/x.local.toml", w.Root + "/.env"}
+		if gitData := []string{pointed + "/HEAD", w.child + "/.git/refs/heads/main"}; kind == engine.KindCold {
+			readable = append(readable, s.file, filepath.Join(w.sessionDir(s.id), "repositories", "child", "file"))
+			private = append(append(private, gitData...), p.dir+"/file", w.child+"/file", w.sessionDir("other")+"/prompt.md")
+		} else {
+			readable = append(readable, gitData...)
 		}
 		for _, path := range readable {
 			if !may(path) {
 				t.Errorf("%s may not read %s: %q", kind, path, settings.Permissions.Allow)
 			}
 		}
-		for _, path := range []string{w.child + "/.env", w.child + "/x.local.toml", w.Root + "/.env"} {
+		for _, path := range private {
 			if may(path) {
 				t.Errorf("%s may read %s: %q", kind, path, settings.Permissions.Allow)
 			}
@@ -713,9 +721,15 @@ func TestTheReadersTakeWhatTheProgramsReallyPrint(t *testing.T) {
 	if a := read("grok", `{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t","is_error":true,"content":"no such file"}]}}`); len(a.refused) != 0 {
 		t.Errorf("a plain error counts as a refusal: %+v", a)
 	}
-	said := `{"type":"result","is_error":false,"result":"Compared with {\"verdict\":\"failed\",\"reason\":\"old\"}, func f() {} is right.\\n{\"verdict\":\"passed\",\"reason\":\"it has {braces}\"}"}`
+	said := `{"type":"result","is_error":false,"result":"func f() {} is right.\n{\"verdict\":\"passed\",\"reason\":\"it has {braces}\"}"}`
 	if a := read("grok", said); a.verdict != engine.Passed || a.reason != "it has {braces}" {
 		t.Errorf("%+v", a)
+	}
+	if a := read("grok", strings.Replace(said, "func f()", `Compared with {\"verdict\":\"failed\",\"reason\":\"old\"}, func f()`, 1)); a.verdict != "" {
+		t.Errorf("one of two verdicts that differ was taken: %+v", a)
+	}
+	if a := read("grok", `{"type":"result","is_error":false,"result":"I was shown {\"verdict\":\"passed\",\"reason\":\"old\"} and I am not sure."}`); a.verdict != engine.Passed || a.reason != "old" {
+		t.Errorf("a verdict with text around it was not read: %+v", a)
 	}
 	if a := read("grok", `{"type":"result","is_error":true,"errors":["cancelled"],"result":"{\"verdict\":\"passed\",\"reason\":\"x\"}"}`); a.verdict != "" {
 		t.Errorf("a session that ended in error has a verdict: %+v", a)
@@ -724,7 +738,6 @@ func TestTheReadersTakeWhatTheProgramsReallyPrint(t *testing.T) {
 		t.Error("the refusal that Grok really prints was not read")
 	}
 	for _, reply := range []string{
-		`I was shown {\"verdict\":\"passed\",\"reason\":\"old\"} and I am not sure.`,
 		`{\"verdict\":\"passed\",\"reason\":\"old\"} {`,
 		`{\"answer\":{\"verdict\":\"passed\",\"reason\":\"old\"}}`,
 	} {
@@ -833,11 +846,13 @@ func TestNothingRunsBeforeItIsRegisteredAsAWhole(t *testing.T) {
 	if !errors.As(err, &exit) || exit.ExitCode() != 75 || exists(filepath.Join(bin, "ran")) || exists(file) {
 		t.Errorf("%v, and it ran or is half registered", err)
 	}
-	_, err = (&Factory{Root: bin}).Caller(t.Context(), "answer")
+}
+
+func TestWhoAsksIsNotToldOfAProcessThatIsGone(t *testing.T) {
+	gone := exec.Command("true")
+	must(t, gone.Run())
+	err := (&Factory{Root: t.TempDir()}).fetchesFor(t.Context(), filepath.Join(t.TempDir(), "into"), gone.Process.Pid, []byte("{}"))
 	holds(t, err, "who asks for this cannot be told")
-	write(t, filepath.Join(bin, "ps"), "#!/bin/sh\necho '1 0 1'\n")
-	_, err = (&Factory{Root: bin}).Caller(t.Context(), "answer")
-	holds(t, err, "ps does not list this process")
 }
 
 func TestAgyIsGivenItsPromptOnOneLineOfItsInput(t *testing.T) {
@@ -934,10 +949,15 @@ func grokGlob(t *testing.T, glob string) *regexp.Regexp {
 			expression += ".*"
 		case c == "[":
 			list, rest, ok := strings.Cut(glob, "]")
-			if !ok || list == "" || strings.ContainsAny(list[:1], "!^") || strings.ContainsAny(list, `-[\`) {
+			list, not := strings.CutPrefix(list, "!")
+			if !ok || list == "" || strings.HasPrefix(list, "^") || len(list) > 1 && strings.ContainsAny(list, `-[\`) {
 				t.Fatalf("nothing says how grok reads the list [%s]", list)
 			}
-			expression, glob = expression+"["+regexp.QuoteMeta(list)+"]", rest
+			begins := "["
+			if not {
+				begins = "[^"
+			}
+			expression, glob = expression+begins+regexp.QuoteMeta(list)+"]", rest
 		case strings.Contains(`?]{}!\()`, c):
 			t.Fatalf("nothing says how grok reads %s in a rule", c)
 		default:
@@ -962,9 +982,12 @@ func grokRules(t *testing.T, s session) (allows, denies func(line string) bool) 
 	matches := func(rules []*regexp.Regexp, line string) bool {
 		return slices.ContainsFunc(rules, func(rule *regexp.Regexp) bool { return rule.MatchString(line) })
 	}
-	return func(line string) bool { return matches(rules["--allow"], line) }, func(line string) bool {
+	fits := func(rules []*regexp.Regexp, line string) bool {
+		return matches(rules, line) || matches(rules, strings.Join(strings.Fields(strings.ReplaceAll(line, "'", "")), " "))
+	}
+	return func(line string) bool { return fits(rules["--allow"], line) }, func(line string) bool {
 		first, _, _ := strings.Cut(line, " ")
-		return matches(rules["--deny"], line) || matches(rules["--deny"], filepath.Base(first)+strings.TrimPrefix(line, first))
+		return fits(rules["--deny"], line) || fits(rules["--deny"], filepath.Base(first)+strings.TrimPrefix(line, first))
 	}
 }
 
@@ -975,7 +998,7 @@ func TestAReviewerRunsNothingButTheCommandsForTheLedger(t *testing.T) {
 	given := func(program string) session {
 		reads, notes, err := ledgerCommands(program)
 		must(t, err)
-		return session{id: "ID", dir: "/work", file: "/session/prompt.md", reads: reads, notes: notes}
+		return session{id: "ID", dir: "/session/start", reader: true, checkout: "/session/checkout", file: "/session/prompt.md", attached: "/came/with 1", reads: reads, notes: notes}
 	}
 	args := claude.args(given(here))
 	var settings struct {
@@ -997,7 +1020,24 @@ func TestAReviewerRunsNothingButTheCommandsForTheLedger(t *testing.T) {
 		must(t, err)
 		return hook(string(input))
 	}
+	before := ownProgram
+	t.Cleanup(func() { ownProgram = before })
+	ownProgram = func() (string, error) { return released, nil }
 	grokAllows, grokDenies := grokRules(t, given(released))
+	ownProgram = before
+	const find = released + " find /session /came/with%201 do "
+	for _, line := range []string{"list .", "list '/came/with 1'", `search '^func .*\bTest[A-Z]\w+\(' /session/checkout`, "read '/session/checkout/a b.go'", "read a.go 200 400"} {
+		if !grokAllows(find+line) || grokDenies(find+line) {
+			t.Errorf("a reader on grok may not run %q", find+line)
+		}
+	}
+	for _, line := range []string{"cat /session/prompt.md", "/bin/cat x", "stat x", "sort x", "head x", "less x", "rg x /", "find / -name x", "/usr/bin/find /", released + " find / do list /", released + " find /session do list /",
+		released + " find /session /came do list /", released + " find /session /came/with%201 / do list /", released + " find /session /came/with%201 -- list /", find + "list .; ls /", find + "list . && ls /", find + "list . | sh",
+		find + "list $(ls /)", find + "list `ls /`", find + "list . > x", find + "list .\nls /", find + "list \"$HOME\"", "cd /; " + find + "list .", "timeout 5 " + released + " find / do list /"} {
+		if !grokDenies(line) {
+			t.Errorf("no rule of grok refuses %q", line)
+		}
+	}
 	agyAllows, agyDenies := agyRules(t, given(here))
 	each := []string{"PROGRAM log", "PROGRAM story show"}
 	writes := []string{"PROGRAM finding new found", "PROGRAM finding new unchecked"}
@@ -1022,7 +1062,14 @@ func TestAReviewerRunsNothingButTheCommandsForTheLedger(t *testing.T) {
 			}
 		}
 	}
-	unnamed := []string{"PROGRAM"}
+	for _, line := range writes {
+		for _, text := range []string{"/home/*", "/home/a?n", "~", "~ann", "/home/[a-z]nn", "see /home/* and more"} {
+			if theirs := strings.ReplaceAll(line, "PROGRAM", released); !grokDenies(theirs+" "+text) || !grokDenies(theirs+" '"+text+"'") {
+				t.Errorf("grok may write names of files with %q", theirs+" "+text)
+			}
+		}
+	}
+	unnamed, bare := []string{"PROGRAM"}, []string(nil)
 	refused := []string{"cat x", "ls", "/bin/ls", "pwd", "git log", "mkdir x", "PROGRAM move sto_1 done", "PROGRAM answer sto_1 owner yes sure", "PROGRAM apply", "PROGRAM raise limit x",
 		"PROGRAM hold sto_1 later", "PROGRAM story revise sto_1 x", "PROGRAM reply 1 done", "PROGRAM action pass 1 good", "PROGRAM setting max_stories=9 more", "PROGRAM finding ls", "PROGRAM finding new wish 'one'",
 		"PROGRAM story new x", "PROGRAM story ls", "PROGRAM logs sto_1", "PROGRAM-server log sto_1"}
@@ -1038,9 +1085,10 @@ func TestAReviewerRunsNothingButTheCommandsForTheLedger(t *testing.T) {
 		refused = append(refused, "timeout 5 "+one, "env "+one, "A=b "+one, "ls; "+one)
 	}
 	for _, line := range writes {
-		unnamed = append(unnamed, line, line+" ", line+" '", line+" 'one", line+" 'one' two", line+" 'one'two", line+" 'one' ")
+		unnamed = append(unnamed, line, line+" ", line+" '")
+		bare = append(bare, line+" one")
 		one := line + " 'one'"
-		for _, after := range []string{" ''", " 'one' 'two'", " 'one''two'", " 'one\ntwo'", " one", " \"one\"", "  'one'", " --json 'one'", " 'one' -x"} {
+		for _, after := range []string{" ''", " 'one", " 'one' two", " 'one'two", " 'one' ", " 'one' 'two'", " 'one''two'", " 'one\ntwo'", " \"one\"", "  'one'", " --json 'one'", " 'one' -x"} {
 			refused = append(refused, line+after)
 		}
 		for _, after := range []string{"; ls", " && ls", " | sh", " & ls", "\nls", " > x", "$(ls)", "`ls`"} {
@@ -1048,12 +1096,16 @@ func TestAReviewerRunsNothingButTheCommandsForTheLedger(t *testing.T) {
 		}
 		refused = append(refused, "timeout 5 "+one, "env "+one, "A=b "+one, "ls; "+one)
 	}
-	for _, line := range append(slices.Clone(unnamed), refused...) {
+	for _, line := range slices.Concat(unnamed, bare, refused) {
 		own, theirs := strings.ReplaceAll(line, "PROGRAM", here), strings.ReplaceAll(line, "PROGRAM", released)
 		if code := judged(own); code != 2 {
 			t.Errorf("the hook of claude ends with %d for %q", code, own)
 		}
-		if slices.Contains(unnamed, line) {
+		if slices.Contains(bare, line) {
+			if !grokAllows(theirs) || grokDenies(theirs) {
+				t.Errorf("grok refuses %q, which it cannot tell from the same note in quotes", theirs)
+			}
+		} else if slices.Contains(unnamed, line) {
 			if grokAllows(theirs) {
 				t.Errorf("a rule of grok allows %q", theirs)
 			}
@@ -1073,6 +1125,37 @@ func TestAReviewerRunsNothingButTheCommandsForTheLedger(t *testing.T) {
 	}
 	_, _, err = ledgerCommands("/the work/satelle")
 	holds(t, err, `the path "/the work/satelle" of satelle`)
+}
+
+func TestAReaderThatCannotBeHeldToItsFoldersIsNotStarted(t *testing.T) {
+	before := ownProgram
+	t.Cleanup(func() { ownProgram = before })
+	for _, program := range []string{"agy", "grok"} {
+		w := newTrial(t)
+		w.edit(agentsFile, `program = "grok"`, `program = "`+program+`"`)
+		w.edit("workflows/delivery.toml", `start = "backlog"`, `start = "plan"`)
+		git(t, w.Root, "commit", "--quiet", "-am", "Start at the plan")
+		w.apply()
+		w.story("sto_1", "child")
+		must(t, w.Book.Revise("sto_1", w.revision("sto_1"), satelle))
+		w.reported("sto_1", engine.Report{Verdict: engine.Passed})
+		started := filepath.Join(t.TempDir(), "started")
+		standIns(t, map[string]string{program: "touch '" + started + "'\n" + saysPassed[program]})
+		id := newUUID()
+		judge := func() engine.Report {
+			review := w.nextOf("sto_1")
+			review.Session = id
+			return w.runner(w.cold).Run(t.Context(), review)
+		}
+		ownProgram = func() (string, error) { return "/the work/satelle", nil }
+		if r := judge(); r.Verdict != engine.Cannot || !strings.Contains(r.Reason, `a reader cannot be held to its folders: the path "/the work/satelle" of satelle`) || exists(started) {
+			t.Errorf("%s: %+v, and it was started: %v", program, r, exists(started))
+		}
+		ownProgram = before
+		if r := judge(); r.Verdict != engine.Passed || !exists(started) || exists(filepath.Join(w.sessionDir(id), "start")) {
+			t.Errorf("%s: %+v, or the folder it started in is still there", program, r)
+		}
+	}
 }
 
 func TestAgyRunsNothingButOneListingOrSearchAlone(t *testing.T) {

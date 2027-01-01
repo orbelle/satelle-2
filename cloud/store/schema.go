@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"embed"
 	"errors"
 	"fmt"
 	"strings"
@@ -65,6 +64,8 @@ func isOneOf(operations ...string) string {
 }
 
 var questionRights = append([]string{"live_events INSERT", "live_events SELECT"}, checkRights...)
+var sectionRights = append([]string{"live_sections INSERT", "live_sections SELECT", "live_sections UPDATE", "live_strays INSERT", "live_strays SELECT", "live_strays UPDATE",
+	"live_troubles INSERT", "live_troubles SELECT", "live_troubles UPDATE", "live_values DELETE", "live_values INSERT", "live_values SELECT", "live_values UPDATE"}, questionRights...)
 
 var Schema = Versions{{Lowest: 1, Rights: firstRights, Tables: `
 CREATE TABLE cloud.accounts (
@@ -702,7 +703,7 @@ CREATE TABLE cloud.forms (
 	layout text NOT NULL,
 	since timestamptz NOT NULL DEFAULT clock_timestamp()
 );
-` + formsOf("1-8f9ac5e8370d7291", "1-07d280ffec38753e", "1-db212948e100c5cc", "1-682eebb1f98dd3bd")}, {Lowest: 2, Rights: contentRights, Tables: `
+`}, {Lowest: 2, Rights: contentRights, Tables: `
 ALTER TABLE cloud.states ADD COLUMN menu bytea, ADD COLUMN until timestamptz NOT NULL DEFAULT 'epoch';
 CREATE TABLE cloud.state_rows (
 	factory bigint NOT NULL,
@@ -875,22 +876,68 @@ BEGIN
 EXCEPTION WHEN syntax_error OR feature_not_supported THEN
 	NULL;
 END $$;
-`}, {Lowest: 2, Rights: questionRights, Tables: "CREATE INDEX ON cloud.events (factory, sequence) WHERE " + asideNote + ";"}}
-
-//go:embed forms/*.json
-var forms embed.FS
-
-func formsOf(names ...string) string {
-	var all strings.Builder
-	for _, name := range names {
-		layout, err := forms.ReadFile("forms/" + name + ".json")
-		if err != nil {
-			panic(err)
-		}
-		all.WriteString("INSERT INTO cloud.forms (form, layout) VALUES ('" + name + "', '" + strings.ReplaceAll(string(layout), "'", "''") + "');\n")
-	}
-	return all.String()
-}
+`}, {Lowest: 2, Rights: questionRights, Tables: "CREATE INDEX ON cloud.events (factory, sequence) WHERE " + asideNote + ";"}, {Lowest: 2, Rights: sectionRights, Tables: `
+ALTER TABLE cloud.live_items ADD COLUMN tale jsonb, ADD COLUMN visited text[], ADD COLUMN stood timestamptz, ADD COLUMN checked timestamptz, ADD COLUMN breached boolean, ADD COLUMN talks boolean;
+ALTER TABLE cloud.live ADD COLUMN added bigint;
+CREATE INDEX ON cloud.live_items (factory) WHERE written_by < 46;
+CREATE INDEX ON cloud.live_items (factory, stood);
+CREATE INDEX ON cloud.live_items (factory, checked) WHERE checked IS NOT NULL;
+CREATE INDEX ON cloud.live_items (factory) WHERE talks AND ended;
+CREATE INDEX ON cloud.live_items (factory, flow, place);
+CREATE INDEX ON cloud.live_items (factory, schedule, place) WHERE schedule <> '';
+CREATE INDEX ON cloud.live_items (factory, alert, place) WHERE alert <> '';
+CREATE INDEX ON cloud.live_items USING gin (people);
+CREATE INDEX ON cloud.live_items USING gin (tags);
+CREATE INDEX ON cloud.live_items (factory) WHERE finished;
+CREATE INDEX ON cloud.live_items (factory, category, raised) WHERE work;
+CREATE INDEX ON cloud.live_items (factory) WHERE nothing AND ended;
+CREATE INDEX ON cloud.live_items (factory) WHERE task AND lands AND ended;
+CREATE INDEX ON cloud.live_items (factory, repository, stands) WHERE work AND lands AND ended;
+CREATE TABLE cloud.live_values (
+	factory bigint NOT NULL REFERENCES cloud.factories,
+	kind text NOT NULL,
+	value text NOT NULL,
+	place bigint NOT NULL,
+	at bigint NOT NULL,
+	PRIMARY KEY (factory, kind, value)
+);
+CREATE INDEX ON cloud.live_values (factory, kind, place DESC, at, value);
+CREATE TABLE cloud.live_troubles (
+	factory bigint NOT NULL REFERENCES cloud.factories,
+	id bigint NOT NULL,
+	ended timestamptz,
+	state jsonb NOT NULL,
+	PRIMARY KEY (factory, id)
+);
+CREATE INDEX ON cloud.live_troubles (factory, ended);
+CREATE TABLE cloud.live_strays (
+	factory bigint NOT NULL REFERENCES cloud.factories,
+	event bigint NOT NULL,
+	reached timestamptz NOT NULL,
+	state jsonb NOT NULL,
+	PRIMARY KEY (factory, event)
+);
+CREATE INDEX ON cloud.live_strays (factory, reached);
+CREATE TABLE cloud.live_sections (
+	factory bigint NOT NULL REFERENCES cloud.factories,
+	section text NOT NULL,
+	version bigint NOT NULL,
+	event bigint NOT NULL,
+	at timestamptz NOT NULL,
+	PRIMARY KEY (factory, section)
+) WITH (fillfactor = 70);
+CREATE FUNCTION cloud.raises(of bigint, names text[], by bigint) RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+	PERFORM pg_advisory_xact_lock(hashtextextended('sections', of));
+	INSERT INTO cloud.live_sections AS s SELECT of, n, 1, by, clock_timestamp() FROM (SELECT DISTINCT unnest(names) AS n) every
+		ON CONFLICT (factory, section) DO UPDATE SET (version, event, at) = (s.version + 1, greatest(s.event, excluded.event), excluded.at);
+END $$;
+`}, {Lowest: 2, Rights: sectionRights, Tables: `
+ALTER TABLE cloud.hosts ADD COLUMN gave boolean NOT NULL DEFAULT false, ADD COLUMN freed timestamptz NOT NULL DEFAULT 'epoch', ADD COLUMN despite boolean NOT NULL DEFAULT false;
+`}, {Lowest: 46, Rights: sectionRights, Tables: `
+LOCK TABLE cloud.factories IN ACCESS EXCLUSIVE MODE;
+DROP TABLE cloud.forms, cloud.state_items, cloud.state_sets, cloud.state_acts, cloud.state_troubles, cloud.state_strays, cloud.state_rows, cloud.state_lines, cloud.states;
+`}}
 
 type plain string
 

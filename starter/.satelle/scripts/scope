@@ -1,0 +1,3 @@
+#!/bin/sh
+echo "a change of .satelle is a story of the category substrate, and this one is not"
+exit 1

@@ -74,8 +74,9 @@ func (k *kept) requestOf(it *engine.Item) request {
 }
 
 func (k *kept) requests(name string) (own []request) {
-	ids, err := k.stock.RaisedBy(name)
+	ids, err := k.live.RaisedBy(name)
 	k.fails(err)
+	k.worded(ids...)
 	for _, it := range k.items(ids...) {
 		own = append(own, k.requestOf(it))
 	}
@@ -129,7 +130,7 @@ func (h *Pages) own(template, right string, fill func(o *owned, r *http.Request,
 		}
 		seen, unseen := h.seen(r.Context(), f.ID)
 		var body []byte
-		_, err = h.of(r.Context(), f, func(f Factory, k *kept) (Answer, error) {
+		_, err = h.of(r.Context(), f, true, func(f Factory, k *kept) (Answer, error) {
 			l := h.layout(r, "")
 			h.heads(r, &l, f, list)
 			name := h.who(r.Context(), f.ID)
@@ -144,7 +145,7 @@ func (h *Pages) own(template, right string, fill func(o *owned, r *http.Request,
 		})
 		if far := (underway{}); errors.As(err, &far) {
 			last := ""
-			if unseen == nil && !seen.Reached.Made {
+			if unseen == nil && !seen.Reached.Filled {
 				last = progress(seen)
 			}
 			body, _, err = h.reading(w, r, f, list, template, far, last)
@@ -190,7 +191,7 @@ func (h *Pages) ownStory(o *owned, r *http.Request, k *kept, name string) (strin
 	if o.away, err = h.away(r.Context(), k.id); err != nil {
 		return "", err
 	}
-	o.item, o.mine = k.item(id), name
+	o.item, o.mine = k.inFull(id), name
 	o.Request, o.Spoken = k.requestOf(o.item), o.Exchange(o.item, ownExchange(o.item))
 	o.Request.Came = o.Enclosed(o.item)
 	if t := o.Talk(); t != nil && t.Busy && len(o.Contributors(id).Add) == 0 {
@@ -204,7 +205,7 @@ func (h *Pages) ownActs(o *owned, r *http.Request, k *kept, name string, about .
 		return err
 	}
 	if later(o.acts, k.head) {
-		if err := h.refresh(r.Context(), k); err != nil {
+		if err := h.renews(r.Context(), k); err != nil {
 			return err
 		}
 		o.applied, o.state, o.settled = k.applied, k.state, k.acts
@@ -357,7 +358,7 @@ func (h *Pages) ownRequest(ctx context.Context, factory, id string, do func(r re
 		if !it.RaisedBy(h.who(ctx, f.ID)) {
 			return Answer{}, noStory
 		}
-		return do(k.requestOf(it))
+		return do(k.requestOf(k.inFull(id)))
 	})
 }
 

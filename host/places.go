@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -23,6 +24,7 @@ const (
 	untaken    = 30 * time.Second
 	standsBack = 5 * time.Minute
 	unspoken   = 30 * time.Second
+	startsIn   = 10 * time.Second
 	placesFile = "places.json"
 	ownFile    = "machine.toml"
 )
@@ -41,6 +43,8 @@ type places struct {
 	last     cloud.Load
 	given    uint64
 	written  string
+	crests   crests
+	fewer    *cloud.Fewer
 }
 
 type sharer struct {
@@ -50,6 +54,8 @@ type sharer struct {
 	adopts bool
 	own    int
 	most   int
+	full   int
+	less   bool
 	held   map[string]bool
 	begins map[string]int
 	wishes map[string]wish
@@ -59,6 +65,9 @@ type sharer struct {
 	turn   time.Time
 	ends   map[string]time.Time
 	short  bool
+	hold   string
+	runs   bool
+	began  time.Time
 }
 
 type wish struct {
@@ -70,9 +79,13 @@ type atHand struct {
 	busy   []string
 	own    int
 	most   int
+	full   int
+	less   bool
 	unread bool
 	ends   map[string]time.Time
 	short  bool
+	hold   string
+	runs   bool
 }
 
 type ownLimits struct {
@@ -85,6 +98,8 @@ type sharing struct {
 	Fault string `json:",omitempty"`
 	Held  map[string][]string
 	Waits map[string]map[string]string
+	Fewer *cloud.Fewer `json:",omitempty"`
+	Runs  []string     `json:",omitempty"`
 }
 
 type Shared struct {
@@ -164,6 +179,57 @@ func (m *sharer) places() map[string]bool {
 
 func (m *sharer) count() int { return len(m.places()) }
 
+func (m *sharer) seats(item string) bool {
+	id, _, _ := strings.Cut(item, " ")
+	for place := range m.places() {
+		if of, _, _ := strings.Cut(place, " "); of == id {
+			return true
+		}
+	}
+	return false
+}
+
+func (m *sharer) works(now time.Time) bool { return m.runs || now.Sub(m.began) < startsIn }
+
+func (p *places) besides(root string, now time.Time) (others besides) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.beside(root, now)
+}
+
+func (p *places) beside(root string, now time.Time) (others besides) {
+	for _, m := range p.members {
+		if m.root != root {
+			others.Places += m.count()
+			others.Runs = others.Runs || m.works(now)
+		}
+	}
+	return others
+}
+
+func (p *places) alone(root string, now time.Time, begin func() (bool, error)) (bool, error) {
+	p.mu.Lock()
+	m := p.member(root)
+	if m == nil {
+		p.mu.Unlock()
+		return begin()
+	}
+	if p.beside(root, now).Runs {
+		p.mu.Unlock()
+		return false, nil
+	}
+	was := m.began
+	m.began = now
+	p.mu.Unlock()
+	began, err := begin()
+	if !began {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		m.began = was
+	}
+	return began, err
+}
+
 func (p *places) member(root string) *sharer {
 	if i := slices.IndexFunc(p.members, func(m *sharer) bool { return m.root == root }); i >= 0 {
 		return p.members[i]
@@ -241,7 +307,7 @@ func (p *places) joins(roots []string, now time.Time) error {
 		if err != nil {
 			left, adopts = sharing{}, true
 		}
-		p.known, p.before = true, left
+		p.known, p.before, p.fewer = true, left, left.Fewer.At(now)
 	}
 	for _, root := range roots {
 		m := p.member(root)
@@ -285,6 +351,10 @@ func (p *places) says(root string, look func() atHand, now time.Time) error {
 		return nil
 	}
 	w, was := look(), p.taken()
+	m.hold, m.runs = w.hold, w.runs
+	if m.runs {
+		m.began = time.Time{}
+	}
 	if m.adopts {
 		for _, item := range w.busy {
 			m.held[item] = true
@@ -293,7 +363,7 @@ func (p *places) says(root string, look func() atHand, now time.Time) error {
 		maps.DeleteFunc(m.held, func(item string, _ bool) bool { return !slices.Contains(w.busy, item) })
 	}
 	if !w.unread {
-		m.own, m.most = w.own, w.most
+		m.own, m.most, m.full, m.less = w.own, w.most, w.full, w.less
 	}
 	m.spoke, m.adopts, m.ends, m.short = true, false, w.ends, w.short
 	for range was - p.taken() {
@@ -323,6 +393,70 @@ func (m *sharer) before(o *sharer, now time.Time) int {
 	return cmp.Compare(m.last, o.last)
 }
 
+func (p *places) unlowered() (number int) {
+	number, _ = p.number()
+	if p.file == nil {
+		for _, m := range p.members {
+			number = max(number, m.full)
+		}
+	}
+	return number
+}
+
+func (p *places) lowers(root string, less cloud.Fewer, now time.Time) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	less.For = slices.Clone(less.For)
+	for i := range less.For {
+		less.For[i].Factory = root
+	}
+	p.fewer = p.fewer.With(&less, now)
+	return p.keep(now)
+}
+
+func (p *places) fewerFor(root string, now time.Time) *cloud.Fewer {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.seenFrom(root, now)
+}
+
+func (p *places) seenFrom(root string, now time.Time) *cloud.Fewer {
+	if p.fewer.At(now) == nil {
+		return nil
+	}
+	less := *p.fewer
+	less.For = nil
+	for _, one := range p.fewer.For {
+		if one.Factory != root {
+			one = cloud.Overran{Limit: one.Limit}
+		}
+		if one.Factory = ""; !slices.Contains(less.For, one) {
+			less.For = append(less.For, one)
+		}
+	}
+	return &less
+}
+
+func (p *places) room(line []*sharer, m *sharer, now time.Time) (room int, held bool) {
+	if !m.less || p.fewer.At(now) == nil {
+		return 0, false
+	}
+	room = p.fewer.Most - p.taken()
+	for _, o := range line {
+		if o == m {
+			break
+		}
+		if o.less {
+			room--
+		}
+	}
+	return max(0, room), true
+}
+
+func (p *places) heldBack(m *sharer, taken int, now time.Time) bool {
+	return m.less && p.fewer.At(now) != nil && taken >= p.fewer.Most
+}
+
 func (m *sharer) wants(now time.Time) bool {
 	maps.DeleteFunc(m.wishes, func(_ string, w wish) bool { return now.Sub(w.at) > wishLasts })
 	return len(m.wishes) != 0
@@ -337,14 +471,13 @@ func (p *places) halts(now time.Time) string {
 
 func (p *places) isShort(m *sharer) bool { return m.short || p.gauge.short != nil }
 
-func (p *places) free() int {
-	number, _ := p.number()
-	return number - p.taken()
-}
+func (p *places) getsNoTurn(m *sharer) bool { return p.isShort(m) || m.hold != "" }
 
-func (p *places) next(but *sharer, now time.Time) (first *sharer) {
+func (p *places) free() int { return p.unlowered() - p.taken() }
+
+func (p *places) next(but *sharer, now time.Time, gets func(*sharer) bool) (first *sharer) {
 	for _, m := range p.members {
-		if m == but || p.isShort(m) || m.count() != 0 || !m.turn.IsZero() || !m.wants(now) || now.Before(m.back) {
+		if m == but || p.getsNoTurn(m) || m.count() != 0 || !m.turn.IsZero() || !m.wants(now) || now.Before(m.back) || !gets(m) {
 			continue
 		}
 		if first == nil || m.before(first, now) < 0 {
@@ -358,7 +491,7 @@ func (p *places) gives(but *sharer, now time.Time) {
 	if p.halts(now) != "" || p.free() > 0 {
 		return
 	}
-	if m := p.next(but, now); m != nil {
+	if m := p.next(but, now, func(m *sharer) bool { return !p.heldBack(m, p.taken(), now) }); m != nil {
 		m.turn = now
 	}
 }
@@ -367,13 +500,14 @@ func (p *places) passesOn(root, item string, now time.Time, runs func() bool) bo
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	m := p.member(root)
-	if m == nil || !m.held[item] || m.begins[item] != 0 || p.halts(now) != "" || runs() {
+	if m == nil || m.hold != "" || !m.held[item] || m.begins[item] != 0 || p.halts(now) != "" || runs() {
 		return false
 	}
-	if _, free := p.line(now); free > 0 {
-		return false
-	}
-	to := p.next(m, now)
+	_, free := p.line(now)
+	taken := p.taken()
+	to := p.next(m, now, func(o *sharer) bool {
+		return !p.heldBack(o, taken-1, now) && (free <= 0 || p.heldBack(o, taken, now))
+	})
 	if to == nil {
 		return false
 	}
@@ -389,9 +523,9 @@ func (p *places) line(now time.Time) (line []*sharer, free int) {
 		if halts && !m.turn.IsZero() {
 			m.turn = now
 		}
-		short := p.isShort(m)
-		unused := !short && now.Sub(m.turn) >= untaken
-		if m.turn.IsZero() || m.wants(now) && !unused && !short {
+		none := p.getsNoTurn(m)
+		unused := !none && now.Sub(m.turn) >= untaken
+		if m.turn.IsZero() || m.wants(now) && !unused && !none {
 			continue
 		}
 		if m.turn = (time.Time{}); unused {
@@ -408,6 +542,15 @@ func (p *places) line(now time.Time) (line []*sharer, free int) {
 		}
 	}
 	inOrder(line, now)
+	all := line
+	line = slices.DeleteFunc(slices.Clone(all), func(m *sharer) bool {
+		room, held := p.room(all, m, now)
+		if held && room == 0 {
+			m.could = time.Time{}
+			return true
+		}
+		return false
+	})
 	for i, m := range line {
 		switch {
 		case i >= free || halts:
@@ -430,10 +573,32 @@ func (p *places) refuses(m *sharer, item string, now time.Time) (why string) {
 	if m.holds(item) {
 		return ""
 	}
+	if why := p.holdsBack(m, item); why != "" {
+		delete(m.wishes, item)
+		return why
+	}
 	m.wishes[item] = wish{now, m.wishes[item].why}
 	defer func() { m.wishes[item] = wish{now, why} }()
 	_, why = p.left(m, now)
 	return why
+}
+
+func (p *places) holdsBack(m *sharer, item string) string {
+	if m.seats(item) || len(p.held()) == 0 {
+		return ""
+	}
+	return m.hold
+}
+
+func (p *places) heldFrom(root, item, hold string) string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	m := p.member(root)
+	if m == nil {
+		return ""
+	}
+	m.hold = hold
+	return p.holdsBack(m, item)
 }
 
 func (p *places) left(m *sharer, now time.Time) (more int, why string) {
@@ -442,17 +607,22 @@ func (p *places) left(m *sharer, now time.Time) (more int, why string) {
 		line = append(line, m)
 		inOrder(line, now)
 	}
-	if more = max(0, free-slices.Index(line, m)); !m.turn.IsZero() {
+	more = max(0, free-slices.Index(line, m))
+	if room, held := p.room(line, m, now); held {
+		more = min(more, room)
+	}
+	if !m.turn.IsZero() {
 		more++
 	}
-	halts := p.halts(now)
+	halts, others := p.halts(now), len(p.held())-m.count()
 	switch {
 	case halts != "":
 		return 0, halts
-	case more == 0 && free <= 0:
-		number, _ := p.number()
-		others := len(p.held()) - m.count()
-		why = fmt.Sprintf("the places of this machine are taken: it has %d, this factory holds %d and others hold %d", number, m.count(), others)
+	case more == 0 && (free <= 0 || p.heldBack(m, p.taken(), now)):
+		why = fmt.Sprintf("the places of this machine are taken: it has %d, this factory holds %d and others hold %d", p.unlowered(), m.count(), others)
+		if p.heldBack(m, p.taken(), now) {
+			why = p.seenFrom(m.root, now).String()
+		}
 		if m.count() == 0 && others != 0 {
 			why += "; " + p.passing(m, line, now)
 		}
@@ -465,8 +635,12 @@ func (p *places) left(m *sharer, now time.Time) (more int, why string) {
 
 func (p *places) passing(m *sharer, line []*sharer, now time.Time) string {
 	var first time.Time
-	endless := false
+	endless, kept := false, false
 	for _, o := range p.members {
+		if o != m && o.hold != "" && o.count() != 0 {
+			kept = true
+			continue
+		}
 		for place, end := range o.ends {
 			switch {
 			case o == m || !o.held[place]:
@@ -481,6 +655,10 @@ func (p *places) passing(m *sharer, line []*sharer, now time.Time) string {
 	switch {
 	case p.isShort(m):
 		says += "no time can be told, because none passes on to this factory while the machine is short of memory"
+	case p.heldBack(m, p.taken()-1, now):
+		says += "no time can be told, because more places are held than the machine takes now"
+	case m.hold != "" || first.IsZero() && kept:
+		says += "no time can be told, because none passes on while the machine is held back"
 	case first.IsZero() && endless:
 		says += "no time can be told, because each place has a run without a limit"
 	case first.IsZero():
@@ -562,7 +740,7 @@ func (p *places) begins(root, item string, now time.Time, begin func() (bool, er
 		}
 		return false, err
 	}
-	m.held[item] = true
+	m.held[item], m.began = true, now
 	delete(m.wishes, item)
 	if !had {
 		p.given++
@@ -651,10 +829,16 @@ func (p *places) keep(now time.Time) error {
 		p.line(now)
 		p.last.Number, p.last.Most = p.number()
 	}
-	s := sharing{Load: p.last, Fault: p.fault, Held: map[string][]string{}, Waits: map[string]map[string]string{}}
+	p.fewer = p.fewer.At(now)
+	s := sharing{Load: p.last, Fault: p.fault, Held: map[string][]string{}, Waits: map[string]map[string]string{}, Fewer: p.fewer}
+	taken := 0
 	for _, m := range p.members {
+		taken += len(m.held)
 		if n := slices.Sorted(maps.Keys(m.held)); len(n) != 0 {
 			s.Held[m.root] = n
+		}
+		if m.works(now) {
+			s.Runs = append(s.Runs, m.root)
 		}
 		for item, w := range m.wishes {
 			if w.why == "" {
@@ -666,6 +850,7 @@ func (p *places) keep(now time.Time) error {
 			s.Waits[m.root][item] = w.why
 		}
 	}
+	p.crests.rises(taken)
 	text, err := json.Marshal(s)
 	if err != nil || string(text) == p.written {
 		return err
@@ -698,15 +883,27 @@ func (f *Factory) allows(c Config) (number, most int) {
 	return number, cmp.Or(c.Machine.Most, number)
 }
 
+func (f *Factory) withoutFewer(number int) int {
+	f.gauge.mu.Lock()
+	defer f.gauge.mu.Unlock()
+	if less := f.gauge.governor.fewer; less != nil && number != 0 {
+		return max(number, less.Was)
+	}
+	return number
+}
+
 func (f *Factory) speaks(c Config, unread bool, now time.Time) error {
 	p := f.pool()
 	if p == nil {
 		return nil
 	}
-	load := f.loaded()
-	w := atHand{unread: unread, ends: f.runsEnd(), short: load != nil && load.Short != nil}
+	load := f.loadAt(cloud.Host{This: true})
+	w := atHand{unread: unread, ends: f.runsEnd(), short: load.Short != nil, hold: saidBack(load.Held), runs: f.runsHere()}
 	if !unread {
 		w.own, w.most = f.allows(c)
+		if w.less = c.Machine.Dynamic; w.less {
+			w.full = f.withoutFewer(w.own)
+		}
 	}
 	return p.says(f.Root, func() atHand {
 		w.busy = slices.Collect(maps.Keys(placesIn(f.busyHere(c))))
@@ -783,16 +980,25 @@ func (f *Factory) getsPlace(ctx context.Context, a engine.Action) (why string, g
 		if why := f.shortHere(a); why != "" {
 			return why, false
 		}
-		switch {
+		switch place := placeFor(a, f.held()[f.me()][a.Item]); {
 		case a.NoPlace:
-			got = f.runsQuick(ctx, a) == ""
-		case p == nil || f.mayClear(a):
+			if why = f.heldHere(a); why == "" {
+				got = f.runsQuick(ctx, a) == ""
+			}
+			if got && p != nil && f.startsAlone(a) {
+				got, _ = p.alone(f.Root, time.Now(), begin)
+			}
+		case f.mayClear(a):
 			got = true
+		case p == nil:
+			why, got = f.getsSeat(a)
 		default:
-			got, _ = p.begins(f.Root, placeFor(a, f.held()[f.me()][a.Item]), time.Now(), begin)
+			if why = p.heldFrom(f.Root, place, saidBack(f.loadAt(cloud.Host{This: true}).Held)); why == "" {
+				got, _ = p.begins(f.Root, place, time.Now(), begin)
+			}
 		}
-		if got {
-			return "", true
+		if got || why != "" {
+			return why, got
 		}
 	}
 	return "", false
@@ -800,11 +1006,14 @@ func (f *Factory) getsPlace(ctx context.Context, a engine.Action) (why string, g
 
 func (f *Factory) keepPlaces(ctx context.Context, now time.Time) error {
 	p := f.pool()
-	if p == nil {
-		return nil
-	}
 	c, unread := f.Config(ctx)
 	if ctx.Err() != nil {
+		return nil
+	}
+	if p == nil {
+		if unread == nil {
+			f.keepSeats(c)
+		}
 		return nil
 	}
 	err := errors.Join(f.speaks(c, unread != nil, now), p.measure(now))
@@ -835,7 +1044,13 @@ func (f *Factory) ownOffer() offer {
 		o.Items = 0
 	}
 	p := f.pool()
-	if p == nil || o.Items == 0 {
+	if p == nil {
+		return o
+	}
+	if others := p.besides(f.Root, time.Now()); others != (besides{}) {
+		o.Others = &others
+	}
+	if o.Items == 0 {
 		return o
 	}
 	more, holds, why, joined := p.could(f.Root, time.Now())

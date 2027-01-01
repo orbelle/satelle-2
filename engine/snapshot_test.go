@@ -18,6 +18,7 @@ type inMemory struct {
 	sequence uint64
 	hash     string
 	rest     []byte
+	past     []byte
 	items    map[string]KeptItem
 	sets     map[string][]byte
 	acts     map[string]KeptAct
@@ -25,7 +26,7 @@ type inMemory struct {
 }
 
 func (s *inMemory) puts(k *Kept) {
-	s.sequence, s.hash, s.rest = k.Sequence, k.Hash, k.Rest
+	s.sequence, s.hash, s.rest, s.past = k.Sequence, k.Hash, k.Rest, k.Past
 	for _, it := range k.Items {
 		s.items[it.ID] = it
 	}
@@ -44,6 +45,12 @@ func (s *inMemory) Act(act string) (string, uint64, bool, error) {
 	a, ok := s.acts[act]
 	return a.Subject, a.Sequence, ok, s.unread
 }
+
+func (s *inMemory) Acts() ([]KeptAct, error) { return slices.Collect(maps.Values(s.acts)), s.unread }
+
+func (s *inMemory) Sets() (map[string][]byte, error) { return s.sets, nil }
+
+func (s *inMemory) Past() ([]byte, error) { return s.past, nil }
 
 func (s *inMemory) Head() (uint64, string) { return s.sequence, s.hash }
 
@@ -80,62 +87,38 @@ func (s *inMemory) Set(version string) ([]byte, error) {
 	return nil, errors.New("no set " + version)
 }
 
-type byName struct{ *inMemory }
+type inFull struct{ *inMemory }
 
-func (byName) Read(data []byte, into any) error { return whole.Read(data, into) }
-
-func (s byName) rows(want func(KeptItem) bool) (rows []ShelfRow, err error) {
+func (s inFull) Rows() ([]ShelfRow, error) {
+	rows := make([]ShelfRow, len(s.items))
 	for id, it := range s.items {
-		switch {
-		case !want(it):
-		case it.Small:
-			rows = append(rows, ShelfRow{ID: id, Small: true, Data: it.Row})
-		default:
-			rows = append(rows, ShelfRow{ID: id, Data: it.Whole})
-		}
+		rows[it.Place] = ShelfRow{ID: id, Data: it.Whole}
 	}
 	return rows, nil
 }
 
-func (s byName) Rows() ([]ShelfRow, error) {
-	return s.rows(func(it KeptItem) bool { return it.Held })
-}
-
-func (s byName) Small(ids []string) ([]ShelfRow, error) {
-	return s.rows(func(it KeptItem) bool { return slices.Contains(ids, it.ID) })
-}
-
-func (s byName) Ended(since time.Time) ([]ShelfRow, error) {
-	last, at := "", uint64(0)
-	entered := map[string]time.Time{}
-	for id, it := range s.items {
-		var small shade
-		if err := whole.Read(it.Row, &small); err != nil {
-			return nil, err
-		}
-		if !small.Item.Ended {
-			continue
-		}
-		if entered[id] = small.Item.Entered; small.Item.end.seq >= at {
-			last, at = id, small.Item.end.seq
-		}
-	}
-	return s.rows(func(it KeptItem) bool {
-		ended, is := entered[it.ID]
-		return is && (it.ID == last || !ended.Before(since))
-	})
-}
-
-func followed(t *testing.T, events []ledger.Event, kept *inMemory, at func() time.Time) *Book {
+func goesLike(t *testing.T, events []ledger.Event, kept *inMemory, all *Book, at func() time.Time, same func(what string, got, want any)) {
 	t.Helper()
-	b, err := Resume(&memory{events: events}, byName{kept}, "host", at)
-	if err == nil {
-		err = b.Follow()
-	}
+	b, err := Reopen(&memory{events: events}, inFull{kept}, "host", at)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return b
+	where := fmt.Sprintf(" of a book that goes on from event %d of %d", kept.sequence, len(events))
+	holds := func(b *Book) map[string]any {
+		f, state := b.f, b.f.state
+		state.Ends = slices.DeleteFunc(slices.Clone(state.Ends), func(e End) bool { it := state.Items[e.ID]; return !it.Ended || it.end.seq != e.seq })
+		return map[string]any{"what is applied": f.applied, "the state": state, "the acts": f.acts, "what is called": f.called, "what has a place": f.placed,
+			"the places": f.places, "the time": f.at, "the head": []any{f.head.Sequence, f.head.Hash}}
+	}
+	want := holds(all)
+	for what, got := range holds(b) {
+		if what == "the state" && len(got.(State).Ends) == 0 && len(want[what].(State).Ends) == 0 {
+			state := got.(State)
+			state.Ends = want[what].(State).Ends
+			got = state
+		}
+		same(what+where, got, want[what])
+	}
 }
 
 func seenIn(applied Applied, state State, due []Action, now time.Time) map[string]any {
@@ -158,7 +141,7 @@ func seenIn(applied Applied, state State, due []Action, now time.Time) map[strin
 		"wishes": UnansweredWishes(state), "stuck": StuckTrials(applied, state, now),
 		"strays": append([]Stray{}, state.Strays()...), "current": applied.Current, "brought": applied.Brought, "set": applied.Sets[applied.Current], "running": applied.Running,
 		"pace": state.Pace, "line": state.Line, "limits": state.Limits, "probes": state.Probes, "finished": state.Finished, "moved": state.Moved, "timetables": state.Schedules, "troubles": append([]Trouble{}, state.Troubles...),
-		"orchestrating": append([]Begun{}, state.Orchestrating...), "orchestrated": state.Orchestrated, "removed": state.Removed, "questions": state.Questions, "asks": append([]Asked{}, state.Asks...), "exceptions": append([]Exception{}, state.Exceptions...), "pool": state.Pool}
+		"orchestrating": append([]Begun{}, state.Orchestrating...), "orchestrated": state.Orchestrated, "removed": state.Removed, "questions": state.Questions, "asks": append([]Asked{}, state.Asks...), "exceptions": append([]Exception{}, state.Exceptions...), "pool": state.Pool, "roll": state.Roll}
 	if set := applied.Sets[applied.Current]; set != nil {
 		for name := range set.Schedules {
 			if state.Schedules[name] == nil {
@@ -197,43 +180,13 @@ func goesOnFrom(t *testing.T, events []ledger.Event, now time.Time, cuts ...int)
 		}
 	}
 	shelf := &inMemory{items: map[string]KeptItem{}, sets: map[string][]byte{}}
-	named := &inMemory{items: map[string]KeptItem{}, sets: map[string][]byte{}}
 	for i, cut := range append(cuts, len(events)) {
-		part, err := followed(t, events[:cut], named, at).Keep()
-		if err != nil {
-			t.Fatal(err)
-		}
-		named.puts(part)
-		few := followed(t, events, named, at)
-		fewDue, err := few.Due()
-		if err != nil {
-			t.Fatal(err)
-		}
-		seen, here := seenIn(few.f.applied, few.f.state, fewDue, now), fmt.Sprintf(" of the items by name from event %d of %d", cut, len(events))
-		for _, what := range []string{"live", "unheard", "due", "views", "next", "holding", "intake", "waiting", "wishes", "stuck", "current", "set", "line", "limits", "probes", "finished", "moved", "timetables", "troubles", "orchestrating", "asks", "pool", "schedules", "failures"} {
-			same(what+here, seen[what], want[what])
-		}
-		same("the strays that nobody ruled on"+here, append([]Stray{}, unsaid(few.f.state)...), append([]Stray{}, unsaid(all.f.state)...))
-		for _, id := range few.f.state.Order {
-			same("row "+id+here, seen["rows"].(map[string]any)[id], want["rows"].(map[string]any)[id])
-		}
-		for _, id := range all.f.state.Order {
-			got, _, err := few.Item(id)
-			if err != nil {
-				t.Fatal(err)
-			}
-			same(id+here, got, *all.f.state.Items[id])
-		}
-		if t.Failed() {
-			return
-		}
-		from := Shelf(shelf)
 		first := &memory{events: events[:cut]}
 		var b *Book
 		if i == 0 {
 			b, err = Open(first, "host", at)
 		} else {
-			b, err = Restore(first, from, "host", at)
+			b, err = Restore(first, shelf, 0, "host", at)
 		}
 		if err != nil {
 			t.Fatal(err)
@@ -246,7 +199,10 @@ func goesOnFrom(t *testing.T, events []ledger.Event, now time.Time, cuts ...int)
 			t.Fatalf("what was kept before event %d was given up", cut)
 		}
 		shelf.puts(k)
-		b, err = Restore(&memory{events: events}, shelf, "host", at)
+		if goesLike(t, events, shelf, all, at, same); t.Failed() {
+			return
+		}
+		b, err = Restore(&memory{events: events}, shelf, 0, "host", at)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -403,6 +359,10 @@ func TestABookThatGoesOnFromAKeptStateDecidesAndShowsWhatTheWholeLedgerDoes(t *t
 	w.must(w.book.HoldSchedule("tidy", "a rest", ann))
 	w.must(w.book.CallsPool(PoolCall{ID: "one", Act: PoolStart, Role: "builder", Host: "host 1", Reason: "work waits"}, satelle))
 	w.must(w.book.PoolAnswered("one", Passed, "it comes", satelle))
+	w.must(w.book.PoolJoined(PoolJoin{"builder-1", "host 7", "builder", "2.3.9"}, satelle))
+	w.must(w.book.PoolJoined(PoolJoin{"builder-2", "host 6", "builder", "2.3.9"}, satelle))
+	w.must(w.book.CallsPool(PoolCall{ID: "roll", Act: PoolReplace, Machine: "builder-2", Worker: "host 6", Host: "host 1", Reason: "its image is old"}, satelle))
+	w.must(w.book.PoolAnswered("roll", Passed, "it is gone\nbuilder-3", satelle))
 	w.must(w.book.CallsPool(PoolCall{ID: "two", Act: PoolStop, Machine: "builder-1", Worker: "host 7", Host: "host 1", Reason: "it had no work"}, satelle))
 	w.must(w.book.Note("remote.ending", "rem_1", map[string]any{"Reason": "idle"}, satelle))
 	w.must(w.book.Note("remote.ended", "rem_1", map[string]any{"Reason": "idle"}, satelle))
@@ -484,7 +444,7 @@ func TestAnItemThatWasNotKeptWholeIsReadFromTheLedger(t *testing.T) {
 		s := &inMemory{items: map[string]KeptItem{}, sets: map[string][]byte{}}
 		s.puts(k)
 		change(s)
-		b, err := Restore(w.store, s, "host", w.now)
+		b, err := Restore(w.store, s, 0, "host", w.now)
 		w.must(err)
 		return b
 	}
@@ -502,6 +462,7 @@ func TestAnItemThatWasNotKeptWholeIsReadFromTheLedger(t *testing.T) {
 		},
 		"the sets": func(s *inMemory) { clear(s.sets) },
 		"the rest": func(s *inMemory) { s.rest, _ = whole.Write("no rest") },
+		"the past": func(s *inMemory) { s.past = nil },
 	} {
 		b := broken(change)
 		if born, found, err := b.Born("sto_1"); err != nil || !found || born.Raised != want.Raised {
@@ -539,7 +500,7 @@ func TestAnEntryOfAnEndedItemIsAnsweredFromAKeptState(t *testing.T) {
 		it := s.items["plain"]
 		change(&it)
 		s.items["plain"] = it
-		b, err := Restore(&memory{events: slices.Clone(w.store.events)}, s, "host", w.now)
+		b, err := Restore(&memory{events: slices.Clone(w.store.events)}, s, 0, "host", w.now)
 		w.must(err)
 		return b
 	}
@@ -579,7 +540,7 @@ func (w *world) restored(k *Kept, change func(*inMemory)) *Book {
 	s := &inMemory{items: map[string]KeptItem{}, sets: map[string][]byte{}}
 	s.puts(k)
 	change(s)
-	b, err := Restore(w.store, s, "host", w.now)
+	b, err := Restore(w.store, s, 0, "host", w.now)
 	w.must(err)
 	return b
 }

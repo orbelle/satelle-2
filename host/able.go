@@ -31,7 +31,7 @@ const (
 
 const (
 	theHub    = "the hub"
-	setApart  = "agents kept from secrets"
+	setApart  = cloud.KeptApart
 	holdsRun  = "limit of memory of a run"
 	ofTool    = "tool "
 	lacksFile = "lacks.json"
@@ -400,7 +400,7 @@ func (a *able) keepOnly(known map[string]bool, parts []string, began time.Time) 
 }
 
 func (r Repository) gives(ctx context.Context, remote string) error {
-	ctx, cancel := context.WithTimeout(ctx, trying)
+	ctx, cancel := context.WithTimeout(ctx, gitLimit())
 	defer cancel()
 	if _, err := r.tree().git(ctx, "ls-remote", "--exit-code", remote, "refs/heads/"+r.Branch); err != nil {
 		return fmt.Errorf("branch %s of the remote %s cannot be read: %w", r.Branch, remote, err)
@@ -412,7 +412,7 @@ func (r Repository) lets(ctx context.Context, remote string) error {
 	if err := r.gives(ctx, remote); err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(ctx, trying)
+	ctx, cancel := context.WithTimeout(ctx, gitLimit())
 	defer cancel()
 	if _, err := r.tree().git(ctx, "push", "--quiet", "--dry-run", remote, "refs/heads/"+r.Branch+":refs/heads/satelle/access"); err != nil {
 		return fmt.Errorf("the remote %s%s%w", remote, takesNoPush, err)
@@ -489,6 +489,38 @@ func (f *Factory) drains() (items []string) {
 	return items
 }
 
+func (f *Factory) notSent(refusals, notes, exceptions int, unread error) string {
+	last, ahead := f.store.last()
+	j, unjoined := f.joined()
+	asides, unrecorded := f.unrecorded()
+	stories, unkept := f.keptStories()
+	if err := errors.Join(ahead, unjoined, unrecorded, unkept, unread); err != nil {
+		return veil("what cannot be read, and so may be missing elsewhere: " + err.Error())
+	}
+	switch {
+	case j != nil && last > j.Sent:
+		return fmt.Sprintf("events %d to %d of the ledger", j.Sent+1, last)
+	case len(asides) != 0:
+		return "events of the ledger that were set aside"
+	case len(stories) != 0:
+		return "story " + stories[0].ID
+	case notes != 0:
+		return "that a note was given"
+	case refusals != 0:
+		return "that an act was refused"
+	case exceptions != 0:
+		return "what ran under an exception"
+	}
+	f.able.mu.Lock()
+	defer f.able.mu.Unlock()
+	for _, need := range slices.Sorted(maps.Keys(f.able.stuck)) {
+		if s := f.able.stuck[need]; s.sends {
+			return need + ": " + s.why
+		}
+	}
+	return ""
+}
+
 func (f *Factory) offer(ctx context.Context) json.RawMessage { return f.offerWith(ctx, nil) }
 
 func (f *Factory) given(ctx context.Context) string {
@@ -510,10 +542,21 @@ func (f *Factory) fullName() string {
 }
 
 func (f *Factory) offerWith(ctx context.Context, aside *ofAside) json.RawMessage {
+	counted := f.countedOverrun()
 	o := f.ownOffer()
+	o.Overrun = counted
 	o.Runs, o.Room = f.running(), f.crowd.now()
-	refused, notes, drains, missing := f.refusals(), f.givens(), f.drains(), f.missingNow()
-	stops, kept, exceptions := f.stops.Load(), f.share.kept(), f.offeredExceptions()
+	still := f.still.says()
+	drains, missing, stops, kept := f.drains(), f.missingNow(), f.stops.Load(), f.share.kept()
+	refused, unreadRefusals := f.refusals()
+	notes, unreadNotes := f.givens()
+	exceptions, unreadExceptions := f.offeredExceptions()
+	for said, err := range map[string]error{refusalsUnread: unreadRefusals, givensUnread: unreadNotes, "what ran under an exception here is not told: ": unreadExceptions} {
+		if err != nil {
+			f.tell(said + err.Error())
+		}
+	}
+	unsent := f.notSent(len(refused), len(notes), len(exceptions), errors.Join(unreadRefusals, unreadNotes, unreadExceptions))
 	does, short := f.doing(time.Now()), ""
 	session, _ := f.sessionHeard()
 	if err := f.lacks(ctx); err != nil {
@@ -524,9 +567,9 @@ func (f *Factory) offerWith(ctx context.Context, aside *ofAside) json.RawMessage
 		short = f.given(ctx)
 	}
 	o.Short, o.Type, o.Tags, o.MaxStories, o.CanRun, o.Missing, o.Does = short, f.begun.Type, f.begun.Tags, f.begun.MaxStories, f.begun.CanRun, missing, does
-	o.Unbrought = f.share.allUnbrought()
+	o.Unbrought, o.Still = f.share.allUnbrought(), still
 	o.Aside, o.Ends, o.Refused, o.Drains, o.Cut = aside, f.ends.Load(), refused, drains, f.cuts()
-	o.Stops, o.Kept, o.Notes, o.Exceptions, o.Pool = stops, kept, notes, exceptions, f.hiring.offer()
+	o.Unsent, o.Stops, o.Kept, o.Notes, o.Exceptions, o.Pool = unsent, stops, kept, notes, exceptions, f.hiring.offer()
 	o.Scripts, o.Heavy, o.Turns, o.Making = f.scripts.list(), f.share.heavy(), f.turnsOffered(), f.makesState()
 	heard, _ := f.results()
 	for _, name := range slices.Sorted(maps.Keys(heard)) {

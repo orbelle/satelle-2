@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/orbelle/satelle/v2/internal/whole"
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
@@ -204,6 +205,13 @@ type Running struct {
 	values  map[runningPlace]RunningValue
 }
 
+func ReadRunning(text []byte) (r Running, err error) {
+	if len(text) != 0 {
+		err = whole.ReadText(text, &r, nil)
+	}
+	return r, err
+}
+
 func (r Running) With(changes []RunningChange, by string, at time.Time, reason string) Running {
 	r.values = maps.Clone(r.values)
 	if r.values == nil {
@@ -243,13 +251,30 @@ func (r Running) All() []RunningValue {
 	})
 }
 
-func (r Running) takenBack() (changes []RunningChange) {
+func (r Running) endedBy(was, now *Set) (changes []RunningChange) {
 	for _, v := range r.All() {
-		if (RunningKey{Name: v.Key}).InMachinesFile() {
+		if was.inMachinesFile(v.Key, v.Machine) != now.inMachinesFile(v.Key, v.Machine) {
 			changes = append(changes, RunningChange{Key: v.Key, Machine: v.Machine, From: v.Value})
 		}
 	}
 	return changes
+}
+
+func (s *Set) inMachinesFile(key, machine string) string {
+	numbers := s.MaxStories
+	switch key {
+	case RunningType:
+		return s.MachineTypes[machine]
+	case RunningHeavy:
+		numbers = s.HeavyGates
+	case RunningMax:
+	default:
+		return ""
+	}
+	if n, written := numbers[machine]; written {
+		return strconv.Itoa(n)
+	}
+	return ""
 }
 
 func (r Running) Machines() (names []string) {

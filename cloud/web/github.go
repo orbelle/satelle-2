@@ -45,25 +45,41 @@ func (w *web) githubConnected(out http.ResponseWriter, r *http.Request, s sessio
 		service.Fail(r.Context(), err)
 		return cloud.Refuse(http.StatusBadGateway, "GitHub did not say which installations you reach. Connect the factory again.")
 	}
-	if err := w.store.GitHub().Offer(r.Context(), s.ID, factory, s.secret, reached); err != nil {
-		return err
-	}
 	picked := reached
 	if q.Has("installation_id") {
 		picked = slices.DeleteFunc(slices.Clone(reached), func(i cloud.GitHubInstallation) bool {
 			return strconv.FormatInt(i.ID, 10) != q.Get("installation_id")
 		})
 	}
-	switch {
-	case len(picked) == 1:
-		if err := w.pages.ConnectGitHub(context.WithValue(r.Context(), sessionKey{}, &s), factory, picked[0].ID); err != nil {
+	if len(picked) == 1 {
+		names, err := w.pages.NamesAtGitHub(context.WithValue(r.Context(), sessionKey{}, &s), factory)
+		if err != nil {
 			return err
 		}
-	case len(reached) == 0:
+		err = w.connects(r.Context(), &s, factory, picked, cloud.GitHubChange{Installation: picked[0].ID, Names: names})
+		if err != nil {
+			return err
+		}
+	} else if err := w.store.GitHub().Offer(r.Context(), s.ID, factory, s.secret, reached); err != nil {
+		return err
+	}
+	if len(reached) == 0 {
 		to += "?none=1"
 	}
 	http.Redirect(out, r, to, http.StatusSeeOther)
 	return nil
+}
+
+func (w *web) connects(ctx context.Context, s *session, factory string, reached []cloud.GitHubInstallation, c cloud.GitHubChange) error {
+	var named []cloud.GitHubRepository
+	now, err := w.GitHub.Look(ctx, c.Installation)
+	if err != nil {
+		w.Log.Printf("an installation was not read: %v", err)
+		service.Fail(ctx, err)
+	} else if !now.Gone && !now.Suspended {
+		named = slices.DeleteFunc(now.Repositories, func(r cloud.GitHubRepository) bool { return !r.NamedIn(c.Names) })
+	}
+	return w.store.GitHub().Connect(ctx, s.ID, factory, s.secret, reached, c.Installation, named)
 }
 
 func (w *web) issues(out http.ResponseWriter, r *http.Request) error {
@@ -405,7 +421,7 @@ func (o source) ChangeGitHub(ctx context.Context, factory string, c cloud.GitHub
 	s := sessionOf(ctx)
 	switch c.Do {
 	case pages.DoConnect:
-		return o.store.GitHub().Connect(ctx, s.ID, factory, s.secret, c.Installation)
+		return o.web.connects(ctx, s, factory, nil, c)
 	case pages.DoSave:
 		return o.chooses(ctx, s, factory, c.Repositories)
 	case pages.DoLabel:
@@ -418,10 +434,6 @@ func (o source) ChangeGitHub(ctx context.Context, factory string, c cloud.GitHub
 		return o.store.GitHub().Disconnect(ctx, s.ID, factory)
 	}
 	return cloud.Refuse(http.StatusBadRequest, "This form does not say what is asked. Open the page again.")
-}
-
-func (o source) AddGitHub(ctx context.Context, factory string, to cloud.GitHubInstallation, chosen []cloud.GitHubRepository) error {
-	return o.store.GitHub().Add(ctx, store.Holder{Account: sessionOf(ctx).Account}, factory, to, chosen)
 }
 
 func (o source) chooses(ctx context.Context, s *session, factory string, ids []int64) error {

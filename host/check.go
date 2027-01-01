@@ -302,7 +302,7 @@ func (f *Factory) runsScript(ctx context.Context, dir string, base, env []string
 		return engine.Report{}, err
 	}
 	defer ended(file)
-	return engine.Commands{Args: args, Base: base, Env: env, Through: through, End: syscall.SIGTERM, Hide: veil, Whole: whole, Work: func(string) string { return f.Root },
+	return engine.Commands{Args: args, Base: base, Env: env, Through: through, End: syscall.SIGTERM, Hide: hidesIn(valueIn(env, ghSignIn)), Whole: whole, Work: func(string) string { return f.Root },
 		Scripts: func(string) string { return filepath.Join(dir, "scripts") }}.Run(ctx, engine.Action{Command: command}), nil
 }
 
@@ -599,6 +599,10 @@ func (f *Factory) hostNamed(ctx context.Context, name string) (h cloud.Host, cal
 	if j != nil && len(j.Hosts) != 0 {
 		hosts = j.Hosts
 	}
+	return c.oneCalled(hosts, name)
+}
+
+func (c Config) oneCalled(hosts []cloud.Host, name string) (h cloud.Host, called string, err error) {
 	found := c.called(hosts, name)
 	var known []string
 	for _, h := range hosts {

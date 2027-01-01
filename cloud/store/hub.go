@@ -67,7 +67,7 @@ func (h *Hub) Known(ctx context.Context) (int, error) {
 	if err != nil {
 		return at, err
 	}
-	if _, err := h.pool.Exec(ctx, "SELECT c.id, c.hash, c.account, c.machine, c.signed, c.factory, c.expires, c.makes, c.key, k.id, k.unconfirmed, k.used, a.id, a.principal, h.does FROM cloud.credentials c, cloud.keys k, cloud.accounts a, cloud.hosts h, cloud.members, cloud.described, cloud.factories, cloud.events, cloud.primes, cloud.leases, cloud.acts, cloud.orders, cloud.mails, cloud.live, cloud.live_items, cloud.live_revisions, cloud.live_schedules, cloud.live_sets, cloud.live_events, (SELECT hash, factory, expires FROM cloud.check_sessions) s LIMIT 0"); err != nil {
+	if _, err := h.pool.Exec(ctx, "SELECT c.id, c.hash, c.account, c.machine, c.signed, c.factory, c.expires, c.makes, c.key, k.id, k.unconfirmed, k.used, a.id, a.principal, h.does FROM cloud.credentials c, cloud.keys k, cloud.accounts a, cloud.hosts h, cloud.members, cloud.described, cloud.factories, cloud.events, cloud.primes, cloud.leases, cloud.acts, cloud.orders, cloud.mails, cloud.live, cloud.live_items, cloud.live_revisions, cloud.live_schedules, cloud.live_sets, cloud.live_events, cloud.live_troubles, cloud.live_strays, cloud.live_sections, (SELECT hash, factory, expires FROM cloud.check_sessions) s LIMIT 0"); err != nil {
 		return at, cause(err)
 	}
 	return at, nil
@@ -117,6 +117,7 @@ func (h *Hub) Join(ctx context.Context, who Machine, name string, first ledger.E
 			ON CONFLICT (factory, host) DO UPDATE SET seen = $3, handed = false, removed = NULL, chosen = h.chosen AND NOT h.handed AND h.removed IS NULL, does = CASE WHEN $4 = '' THEN h.does ELSE $4 END`, f.id, who.Host, f.now, does); err != nil {
 			return err
 		}
+		f.moves()
 		if len(fresh) != 0 {
 			f.name(false)
 			if err := f.send(ctx); err != nil {
@@ -150,7 +151,10 @@ func (h *Hub) Join(ctx context.Context, who Machine, name string, first ledger.E
 			if err := f.begin(ctx, nil); err != nil {
 				return err
 			}
-			return joins(f)
+			if err := joins(f); err != nil {
+				return err
+			}
+			return raises(ctx, f.tx, f.id, f.event, f.raised...)
 		})
 	}
 	var other Mismatch
@@ -201,7 +205,7 @@ func (h *Hub) Add(ctx context.Context, who Machine, name string, term uint64, ev
 			return ErrNotPrime
 		}
 		if term == 0 {
-			n, err := f.beat(ctx, cloud.Beat{})
+			n, err := f.beat(ctx, cloud.Beat{}, false)
 			if err != nil {
 				return err
 			}

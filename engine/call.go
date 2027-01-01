@@ -366,6 +366,11 @@ func (c Call) NoRoom() string {
 	return NoRoom
 }
 
+func StartsWork(e ledger.Event) bool {
+	var a Action
+	return e.Operation == OpStarted && json.Unmarshal([]byte(e.Evidence), &a) == nil && a.Works()
+}
+
 func EndsWork(e ledger.Event) bool {
 	if e.Operation != OpAsked {
 		return e.Operation == OpFinished

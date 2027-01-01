@@ -23,7 +23,7 @@ const (
 )
 
 const stateTables = `
-CREATE TABLE IF NOT EXISTS head (form TEXT NOT NULL, sequence INTEGER NOT NULL, hash TEXT NOT NULL, rest BLOB NOT NULL, aside BLOB NOT NULL) STRICT;
+CREATE TABLE IF NOT EXISTS head (form TEXT NOT NULL, sequence INTEGER NOT NULL, hash TEXT NOT NULL, rest BLOB NOT NULL, past BLOB NOT NULL, aside BLOB NOT NULL) STRICT;
 CREATE TABLE IF NOT EXISTS items (place INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, small INTEGER NOT NULL, row BLOB NOT NULL) STRICT;
 CREATE TABLE IF NOT EXISTS bodies (id TEXT PRIMARY KEY, whole BLOB NOT NULL) STRICT;
 CREATE TABLE IF NOT EXISTS sets (version TEXT PRIMARY KEY, whole BLOB NOT NULL) STRICT;
@@ -86,7 +86,10 @@ type startState struct {
 type keptAside struct {
 	Last  uint64
 	Sides query.Asides
+	Told  told
 }
+
+type wholeShelf struct{ *stateShelf }
 
 func Read(root string, by *Opener) (*Factory, error) {
 	return fromKept(root, by, func(s *Store) engine.Store { return noWrites{s} })
@@ -97,14 +100,72 @@ func Record(root string, by *Opener) (*Factory, error) {
 }
 
 func ToServe(root string, by *Opener) (*Factory, error) {
-	return open(root, func(f *Factory, host string) error {
+	return open(root, goesOnOrReads(by))
+}
+
+func goesOnOrReads(by *Opener) func(f *Factory, host string) error {
+	return func(f *Factory, host string) error {
 		defer f.goesAhead()()
 		f.start.by = by
 		if !f.looksAtStart() {
-			return readsAll(f, host)
+			last, err := f.store.last()
+			if err != nil || last == 0 {
+				return readsAll(f, host)
+			}
+			if f.goesOn(host, last) {
+				return nil
+			}
+			f.dropsState()
+			if !f.looksAtStart() {
+				return readsAll(f, host)
+			}
 		}
 		return f.callsWhile(by, func() error { return readsAll(f, host) })
-	})
+	}
+}
+
+func (f *Factory) goesOn(host string, last uint64) bool {
+	s, err := openShelf(f.runtime(stateFile))
+	if err != nil {
+		return false
+	}
+	defer s.close()
+	if err = f.store.fits(s.stateHead, f.start.by.Form, last); err == nil {
+		err = f.asidesFrom(s)
+	}
+	if err == nil {
+		f.Book, err = engine.Reopen(f.store, wholeShelf{s}, host, time.Now)
+	}
+	if err != nil {
+		f.pending.forget()
+		f.saidAt.Store(nil)
+	}
+	return err == nil
+}
+
+func (f *Factory) dropsState() {
+	lock, err := f.locks(stateLock, 0)
+	if err != nil {
+		return
+	}
+	defer lock.Close()
+	removesState(f.runtime(stateFile), f.start.found)
+}
+
+func removesState(path string, found stateHead) (removed bool, err error) {
+	if s, err := openShelf(path); err == nil {
+		now := s.stateHead
+		s.close()
+		if now != found {
+			return false, nil
+		}
+	}
+	for _, end := range []string{"", "-wal", "-shm"} {
+		if err := os.Remove(path + end); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return false, err
+		}
+	}
+	return true, nil
 }
 
 func (f *Factory) looksAtStart() (making bool) {
@@ -227,7 +288,7 @@ func fromKept(root string, by *Opener, through func(*Store) engine.Store) (*Fact
 }
 
 func (f *Factory) restored(store engine.Store, s *stateShelf, by *Opener, to uint64, host string, now func() time.Time) (*engine.Book, error) {
-	b, err := engine.Restore(store, s, host, now)
+	b, err := engine.Restore(store, s, stateAfter, host, now)
 	if err == nil {
 		b.Loses(func(why error) (done func(), err error) {
 			f.madeAgain(by, to, why)
@@ -321,21 +382,67 @@ func (s *stateShelf) Row(id string) ([]byte, bool, error) {
 	return data, err == nil, err
 }
 
-func (s *stateShelf) Rows() ([]engine.ShelfRow, error) {
-	rows, err := s.tx.Query("SELECT id, small, CASE WHEN small THEN row ELSE (SELECT whole FROM bodies WHERE bodies.id = items.id) END FROM items ORDER BY place")
+func (s *stateShelf) each(text string, sees func(*sql.Rows) error) error {
+	rows, err := s.tx.Query(text)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer rows.Close()
-	var all []engine.ShelfRow
 	for rows.Next() {
+		if err := sees(rows); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
+}
+
+func (s *stateShelf) Rows() (all []engine.ShelfRow, err error) {
+	err = s.each("SELECT id, small, CASE WHEN small THEN row ELSE (SELECT whole FROM bodies WHERE bodies.id = items.id) END FROM items ORDER BY place", func(rows *sql.Rows) error {
 		var row engine.ShelfRow
-		if err := rows.Scan(&row.ID, &row.Small, &row.Data); err != nil {
-			return nil, err
+		err := rows.Scan(&row.ID, &row.Small, &row.Data)
+		all = append(all, row)
+		return err
+	})
+	return all, err
+}
+
+func (s *stateShelf) Past() ([]byte, error) { return s.one("SELECT past FROM head") }
+
+func (s *stateShelf) Sets() (map[string][]byte, error) {
+	sets := map[string][]byte{}
+	return sets, s.each("SELECT version, whole FROM sets", func(rows *sql.Rows) error {
+		var version string
+		var data []byte
+		err := rows.Scan(&version, &data)
+		sets[version] = data
+		return err
+	})
+}
+
+func (s *stateShelf) Acts() (acts []engine.KeptAct, err error) {
+	err = s.each("SELECT act, subject, sequence FROM acts", func(rows *sql.Rows) error {
+		var a engine.KeptAct
+		err := rows.Scan(&a.Act, &a.Subject, &a.Sequence)
+		acts = append(acts, a)
+		return err
+	})
+	return acts, err
+}
+
+func (s wholeShelf) Rows() (all []engine.ShelfRow, err error) {
+	err = s.each("SELECT items.id, items.row, bodies.whole FROM items LEFT JOIN bodies ON bodies.id = items.id ORDER BY place", func(rows *sql.Rows) error {
+		var row engine.ShelfRow
+		var small []byte
+		if err := rows.Scan(&row.ID, &small, &row.Data); err != nil {
+			return err
+		}
+		if !whole.Sound(small) {
+			return whole.ErrDamaged
 		}
 		all = append(all, row)
-	}
-	return all, rows.Err()
+		return nil
+	})
+	return all, err
 }
 
 func (f *Factory) asidesFrom(s *stateShelf) error {
@@ -347,6 +454,7 @@ func (f *Factory) asidesFrom(s *stateShelf) error {
 	if err := whole.Read(data, &kept); err != nil {
 		return err
 	}
+	f.saidAt.Store(&kept.Told)
 	p := &f.pending
 	p.read, p.last, p.sides = true, kept.Last, kept.Sides
 	return p.follow(nil)
@@ -382,17 +490,8 @@ func (r *snapshot) replaces(path string, anew bool, kept *engine.Kept, aside []b
 	if failed == nil {
 		return nil
 	}
-	if s, err := openShelf(path); err == nil {
-		now := s.stateHead
-		s.close()
-		if now != r.found {
-			return nil
-		}
-	}
-	for _, end := range []string{"", "-wal", "-shm"} {
-		if err := os.Remove(path + end); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
+	if removed, err := removesState(path, r.found); !removed {
+		return err
 	}
 	if !anew {
 		return failed
@@ -422,10 +521,14 @@ func (f *Factory) asidesNow() ([]byte, error) {
 	if _, err := f.pended(); err != nil {
 		return nil, err
 	}
+	said, err := f.toldNow()
+	if err != nil {
+		return nil, err
+	}
 	p := &f.pending
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return whole.Write(keptAside{p.last, p.sides})
+	return whole.Write(keptAside{p.last, p.sides, said})
 }
 
 func (r *snapshot) write(path string, anew bool, kept *engine.Kept, aside []byte) error {
@@ -464,7 +567,7 @@ func (r *snapshot) write(path string, anew bool, kept *engine.Kept, aside []byte
 		}
 	}
 	put("DELETE FROM head")
-	put("INSERT INTO head VALUES (?, ?, ?, ?, ?)", r.by.Form, int64(kept.Sequence), kept.Hash, kept.Rest, aside)
+	put("INSERT INTO head VALUES (?, ?, ?, ?, ?, ?)", r.by.Form, int64(kept.Sequence), kept.Hash, kept.Rest, kept.Past, aside)
 	for _, it := range kept.Items {
 		put("INSERT OR REPLACE INTO items VALUES (?, ?, ?, ?)", it.Place, it.ID, it.Small, it.Row)
 		put("INSERT OR REPLACE INTO bodies VALUES (?, ?)", it.ID, it.Whole)
