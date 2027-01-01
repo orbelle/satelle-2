@@ -95,10 +95,11 @@ func (f *Factory) Apply(ctx context.Context, by Caller, x Exception) (Applying, 
 	if err := f.keepCommit(ctx, commit); err != nil {
 		return a, err
 	}
-	_, err = f.Book.Bring(set, how, over, func(source string) (string, error) { return f.endsSettings(ctx, source, commit) }, by.Actor)
+	stuck, err := f.Book.Bring(set, how, over, func(source string) (string, error) { return f.endsSettings(ctx, source, commit) }, by.Actor)
 	if errors.Is(err, engine.ErrOvertaken) {
 		err = NotNow{err}
 	}
+	a.Notes = append(a.Notes, stuck...)
 	return a, err
 }
 

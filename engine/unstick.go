@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"maps"
@@ -21,14 +22,18 @@ func (v view) isOpen(r Route) bool {
 	return len(r.By) == 0 || slices.ContainsFunc(r.By, func(name string) bool { return name == ledger.KindSatelle || v.applied.holds(name) })
 }
 
-func (v view) asksNobody(among func(gate string) bool) bool {
+func (v view) askingNobody(among func(gate string) bool) (persons []string) {
 	for _, open := range v.it.Open {
 		if open.Kind == KindPerson && among(open.Gate) && !v.applied.holds(open.Person) && !v.set.Gates[open.Gate].lets(open, Client(Orchestrator, "")) {
-			return true
+			persons = append(persons, open.Person)
 		}
 	}
-	return false
+	return persons
 }
+
+func (v view) asksNobody(among func(gate string) bool) bool { return len(v.askingNobody(among)) != 0 }
+
+func anyGate(string) bool { return true }
 
 func (v view) judging() bool {
 	return v.it.Request != nil && !v.queues() && !v.asksNobody(func(gate string) bool { return slices.Contains(slices.Concat(v.it.Request.Gates...), gate) })
@@ -40,7 +45,7 @@ func (v view) with(by Actor) view {
 }
 
 func (v view) nobodys() bool {
-	waits := v.step.Park || v.asksNobody(func(string) bool { return true })
+	waits := v.step.Park || v.asksNobody(anyGate)
 	return waits && v.it.Trial == nil && !v.it.Ended && !v.it.Process && !slices.ContainsFunc(v.routes(), v.isOpen)
 }
 
@@ -172,4 +177,35 @@ func (v view) help() string {
 		return ""
 	}
 	return fmt.Sprintf("no route from %s is open to anybody, so a person with the right %s can use %s", v.it.Step, RightAnswer, strings.Join(ways, ", or "))
+}
+
+func (v view) sticking() string {
+	names := v.askingNobody(anyGate)
+	for _, r := range v.routes() {
+		names = append(names, r.By...)
+	}
+	slices.Sort(names)
+	whom := strings.Join(slices.Compact(names), " or ")
+	said := fmt.Sprintf("%s is stuck at %s, which waits for %s: ", v.it.ID, v.it.Step, whom)
+	if v.judging() {
+		said += fmt.Sprintf("its move to %s is being judged, and if that does not pass: ", v.it.Request.To)
+		it := *v.it
+		it.Request = nil
+		v.it = &it
+	}
+	return said + cmp.Or(v.help(), "satelle move can neither end it nor take it on now, and it can go on once a commit is applied whose people hold "+whom)
+}
+
+func (d decider) sticks(version string, set *Set, by Actor) (notes []string) {
+	after := deciding(d.applied, d.state, d.now)
+	after.applied.Current = version
+	after.applied.Sets = maps.Clone(d.applied.Sets)
+	after.applied.Sets[version] = set
+	for _, id := range d.state.Live {
+		it := d.state.Items[id]
+		if v := after.view(it).with(by); v.nobodys() && !d.view(it).with(by).nobodys() {
+			notes = append(notes, v.sticking())
+		}
+	}
+	return notes
 }

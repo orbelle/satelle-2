@@ -12,8 +12,9 @@ A factory's substrate is the `.satelle` folder of its repository:
 
 `satelle check` judges the folder as it is. In a factory, or in the worktree of one of its stories, it also names each
 open item that would lose an agent or a repository it still needs, and fails. `satelle apply` puts the committed folder
-in force, and checks this again. Both refuse a key that is not on this page. A length of time is written `90s`, `15m`,
-`2h` or `5d`. NAME stands for a name the factory chooses.
+in force, and checks this again. It also prints a note for each open item that the change leaves
+[stuck](RUN.md#act-on-a-story), and applies the commit all the same. Both commands refuse a key that is not on this page.
+A length of time is written `90s`, `15m`, `2h` or `5d`. NAME stands for a name the factory chooses.
 
 How much a machine and the factory take now are running settings: see "Running settings". `max_stories` in
 `machines.toml` says how far that of a machine may go.

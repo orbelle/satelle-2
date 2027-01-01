@@ -131,6 +131,8 @@ satelle start release
   version it has, is open to anybody. That happens when only a role that nobody holds any more may move it. A route is
   open when its condition is met and it names nobody in `by`, or names the orchestrator, `satelle`, or a person or a
   role that somebody of the factory is or holds now. A trial is never stuck.
+- `satelle apply` prints a note for each open item that the change leaves stuck and that was not stuck before, with its
+  step, whom it waits for and the commands that end it or take it on. It applies the commit all the same.
 - A person with the right `answer` can end a stuck item or take it on, and no agent can. In a factory that describes no
   roles that is a person named under `people`. Both need a reason, and the ledger adds that no route was open to anybody:
   - `satelle move ID END REASON` ends it. END is an end to which a route leads from its step, and the gates of that route

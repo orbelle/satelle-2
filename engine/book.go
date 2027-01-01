@@ -347,16 +347,16 @@ func (d decider) open(id string) (view, error) {
 	return v, nil
 }
 
-func (b *Book) Apply(set *Set, by Actor) (notes []string, err error) {
+func (b *Book) Apply(set *Set, by Actor) (stuck []string, err error) {
 	return b.Bring(set, Brought{}, "", nil, by)
 }
 
-func (b *Book) Bring(set *Set, how Brought, over string, ends func(source string) (why string, err error), by Actor) (notes []string, err error) {
-	if notes, err = Check(set); err != nil {
-		return notes, err
+func (b *Book) Bring(set *Set, how Brought, over string, ends func(source string) (why string, err error), by Actor) (stuck []string, err error) {
+	if _, err := Check(set); err != nil {
+		return nil, err
 	}
 	version := set.Version()
-	return notes, b.recordAll(by, RightManage, func() ([]entry, error) {
+	err = b.recordAll(by, RightManage, func() ([]entry, error) {
 		applied := b.f.applied
 		if over != "" && over != applied.Current {
 			return nil, ErrOvertaken
@@ -375,6 +375,7 @@ func (b *Book) Bring(set *Set, how Brought, over string, ends func(source string
 			return nil, err
 		}
 		how.Cannot = cannot
+		stuck = b.deciding().sticks(version, set, by)
 		all := []entry{{OpApplied, version, "", appliedEvent{version, set, set.Commit, how}}}
 		back := applied.Running.takenBack()
 		if ends == nil || len(back) == 0 {
@@ -389,6 +390,10 @@ func (b *Book) Bring(set *Set, how Brought, over string, ends func(source string
 		}
 		return all, nil
 	})
+	if err != nil {
+		return nil, err
+	}
+	return stuck, nil
 }
 
 func (b *Book) MayBring(set *Set, how Brought, by Actor) (err error) {

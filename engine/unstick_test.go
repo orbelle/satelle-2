@@ -304,3 +304,75 @@ func TestOnlyAPersonWhoMayAnswerUnsticksAnItemAndARefusalNamesTheCommands(t *tes
 	w.applies(withoutAdmin(nil))
 	refuses(w, guest, "guest is not one", takes)
 }
+
+func TestAnApplyNamesEachItemThatItLeavesStuckAndNoOther(t *testing.T) {
+	t.Parallel()
+	first := parking()
+	flow := first.Workflows["job"]
+	flow.Steps["yard"], flow.Steps["cellar"] = Step{Park: true}, Step{Park: true}
+	flow.Routes = append(flow.Routes,
+		Route{From: []string{"intake"}, To: "yard"},
+		Route{From: []string{"intake"}, To: "cellar"},
+		Route{From: []string{"yard"}, To: "dropped", By: []string{"admin", "maker"}},
+		Route{From: []string{"cellar"}, To: "dropped", By: []string{"nobody"}})
+	first.Workflows["job"] = flow
+	w := newWorld(t, first)
+	ann := w.person("ann")
+	w.parks("sto_parked", "sto_judged", "sto_ended")
+	w.must(w.book.Move("sto_judged", "closed", "", "it is done elsewhere", ann))
+	w.startsGate("sto_judged", "leave")
+	w.must(w.book.Move("sto_ended", "dropped", "", "no", ann))
+	w.waitsForAdmin("sto_signed")
+	w.jobs("sto_shared", "sto_before", "sto_working")
+	w.must(w.book.Move("sto_shared", "yard", "", "wait", ann))
+	w.must(w.book.Move("sto_before", "cellar", "", "wait", ann))
+	w.startsGate("sto_working", "shape")
+	w.must(w.book.Try("try_1", Created{}, parking(), ann))
+	w.must(w.book.Move("try_1", "process", "", "wait", ann))
+
+	got, err := w.book.Apply(withoutAdmin(nil), owner)
+	w.must(err)
+	const opens = " is open to anybody, so a person with the right answer can use satelle move "
+	want := []string{
+		"sto_parked is stuck at process, which waits for admin: no route from process" + opens + "sto_parked dropped REASON, " +
+			"or satelle move sto_parked closed REASON, or satelle move sto_parked STEP --adopt REASON, where STEP is intake",
+		"sto_judged is stuck at process, which waits for admin: its move to closed is being judged, and if that does not pass: no route from process" + opens + "sto_judged dropped REASON, " +
+			"or satelle move sto_judged closed REASON, or satelle move sto_judged STEP --adopt REASON, where STEP is intake",
+		"sto_signed is stuck at ready, which waits for admin: no route from ready" + opens + "sto_signed dropped REASON, " +
+			"or satelle move sto_signed STEP --adopt REASON, where STEP is intake or ready",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("the apply names\n%s\nand not\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+
+	got, err = w.book.Apply(withoutAdmin(func(set *Set) { set.Source = "ccc" }), owner)
+	w.must(err)
+	if len(got) != 0 {
+		t.Errorf("the next apply names what was stuck before it: %q", got)
+	}
+}
+
+func TestAnItemThatNoCommandCanHelpIsNamedWithWhoOpensItsWay(t *testing.T) {
+	t.Parallel()
+	first := parking()
+	flow := first.Workflows["job"]
+	flow.Routes = flow.Routes[:2]
+	first.Workflows["job"] = flow
+	w := newWorld(t, first)
+	w.parks("sto_1")
+	got, err := w.book.Apply(withoutAdmin(func(set *Set) {
+		other := set.Workflows["job"]
+		other.Name = "other"
+		set.Workflows, set.Rules.Default = map[string]Workflow{"other": other}, "other"
+	}), owner)
+	w.must(err)
+	want := "sto_1 is stuck at process, which waits for admin: satelle move can neither end it nor take it on now, and it can go on once a commit is applied whose people hold admin"
+	if !slices.Equal(got, []string{want}) {
+		t.Errorf("the apply names %q", got)
+	}
+	again := parking()
+	again.Source = "ccc"
+	w.applies(again)
+	w.must(w.book.Move("sto_1", "ready", "", "go on", w.person("ann")))
+	w.at("sto_1", "ready")
+}
