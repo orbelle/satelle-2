@@ -9,13 +9,13 @@ import (
 )
 
 const (
-	asksInARound = "coalesce(s.counted = s.sequence, false)"
-	asksInALook  = "coalesce(was.sequence, own.sequence"
+	asksInARound = "SELECT f.id, l.filled IS NOT NULL FROM cloud.factories f"
+	asksInALook  = "coalesce((SELECT reached FROM cloud.replays WHERE factory = $2"
 	asksMachines = "SELECT h.host, c.machine, c.signed"
 )
 
 var (
-	asksByTheClock = []string{asksInARound, asksInALook, "SELECT f.id, l.filled IS NOT NULL, l.turned_to IS NOT NULL FROM cloud.factories f", "FROM cloud.version", "SELECT c.id, c.hash, c.account, c.machine",
+	asksByTheClock = []string{asksInARound, asksInALook, "FROM cloud.version", "SELECT c.id, c.hash, c.account, c.machine",
 		"INSERT INTO cloud.copies", "INSERT INTO cloud.copy_lines", "DELETE FROM cloud.copy_lines", "DELETE FROM cloud.copies", "-- ping"}
 	aroundThem = []string{"begin", "commit"}
 )

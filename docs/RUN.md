@@ -5006,7 +5006,8 @@ ledger, one run of each. This shows only what the program does when git is slow.
 
 `make measure-pages` loads each page of a factory 100 times, while 120 machines
 call the server, and prints what a load costs. It changes nothing, and fails only
-when a load of Active takes more than 10 statements. Give it a copy of a ledger.
+when a load of one of the pages takes more than 10 statements, with the check of the sign-in and the visit. The look at the
+factory every 5 seconds goes by the time and not by the loads, so its statements are printed beside. Give it a copy of a ledger.
 The machine that leads a factory has the ledger in `.satelle/runtime/ledger.db`,
 and every joined machine has the same one:
 
@@ -5031,7 +5032,7 @@ they have few events.
 
 It needs Linux with systemd for the user, `taskset`, `chrt`, and
 [Postgres or Docker](#prerequisites). It takes about 15 minutes with a whole
-processor. With 6.25% a page can take seconds, and the 1400 loads take one to
+processor, after the server has read the ledger. It waits up to three hours for that, and says how long it took. With 6.25% a page can take seconds, and the 1400 loads take one to
 several hours. Choose some of the pages when that is too long. Other work on the
 machine makes the times longer.
 

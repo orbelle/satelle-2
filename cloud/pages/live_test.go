@@ -13,10 +13,11 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
-	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/pages"
+	kept "github.com/orbelle/satelle/v2/cloud/store"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/internal/testutil"
 	"github.com/orbelle/satelle/v2/ledger"
@@ -55,16 +56,6 @@ func storiesOf(t *testing.T, open, ended int) *world {
 	return w
 }
 
-func ofTheOldRows(statements []string) map[string]int {
-	read := map[string]int{}
-	for _, s := range statements {
-		if strings.Contains(s, "cloud.state") {
-			read[s]++
-		}
-	}
-	return read
-}
-
 func TestTheListOfStoriesIsReadFromTheLiveRowsAlone(t *testing.T) {
 	t.Parallel()
 	const some = 250
@@ -76,8 +67,8 @@ func TestTheListOfStoriesIsReadFromTheLiveRowsAlone(t *testing.T) {
 	w.must(w.source.settled(t.Context()))
 	w.page(listed)
 	for _, change := range []string{
-		"DELETE FROM cloud.state_items WHERE factory = $1 AND NOT held",
 		"DELETE FROM cloud.live_items WHERE factory = $1 AND id BETWEEN 'sto_260' AND 'sto_269'",
+		"UPDATE cloud.live SET places = places - 10 WHERE factory = $1",
 		"UPDATE cloud.live_items SET category = 'prose', title = 'Tale of ' || id, words = 'tale of ' || id WHERE factory = $1 AND id BETWEEN 'sto_300' AND 'sto_319'",
 	} {
 		_, err := w.source.held.conn.Exec(t.Context(), change, w.source.held.of["fac_1"])
@@ -107,12 +98,7 @@ func TestTheListOfStoriesIsReadFromTheLiveRowsAlone(t *testing.T) {
 		{"category=prose", "All 20", nil},
 		{"category=verse", "All 220", nil},
 	} {
-		w.source.held.items.asked()
 		body := w.page(listed + "?" + c.query)
-		asked := w.source.held.items.asked()
-		if read := ofTheOldRows(asked); len(read) != 0 {
-			t.Errorf("the list with %q reads the old rows:\n%v", c.query, read)
-		}
 		got := entriesOf(body)
 		if c.first != nil && !slices.Equal(got, c.first) || c.first == nil && len(got) == 0 || len(got) > 100 {
 			t.Errorf("the list with %q shows %d stories: %q", c.query, len(got), got)
@@ -120,40 +106,6 @@ func TestTheListOfStoriesIsReadFromTheLiveRowsAlone(t *testing.T) {
 		if text := words(body); !strings.Contains(text, c.all) {
 			t.Errorf("the list with %q does not say %q:\n%s", c.query, c.all, text)
 		}
-	}
-}
-
-func TestActiveTheMenuAndTheFactoriesAreReadFromTheLiveRowsAlone(t *testing.T) {
-	t.Parallel()
-	w := filled(t)
-	w.source.acts = []cloud.Act{{ID: idOf(1), By: "ann", What: cloud.ActMove, About: "sto_5", To: "binned", Made: time.Now()}}
-	w.must(w.source.settled(t.Context()))
-	w.page(home)
-	w.create("sto_6", engine.Created{Title: "Elegy", Tags: []string{"mood:wet"}})
-	w.must(w.source.settled(t.Context()))
-	reads := func(path string, says ...string) {
-		t.Helper()
-		w.source.held.items.asked()
-		rec := w.get(path, "Cookie", "satelle-sent="+idOf(1))
-		if read := ofTheOldRows(w.source.held.items.asked()); len(read) != 0 {
-			t.Errorf("%s reads the old rows:\n%v", path, read)
-		}
-		w.has(path, words(rec.Body.String()), says...)
-	}
-	menu := []string{"Actions 2", "Stories 6", "mood:wet 2"}
-	reads(home, append(menu, "sto_2 Sonnet of dust inking ● scribe @ desk ", "Untouched haiku (sto_5): move to binned waits")...)
-	reads(listed, menu...)
-	reads("/f/", "Actions 2", "Running 1", "Next 1", "Backlog 2")
-	reads("/f/switch?of=fac_1&at=", "2 actions wait")
-	for _, change := range []string{
-		"UPDATE cloud.states SET menu = 'damaged', numbers = 'damaged' WHERE factory = $1",
-		"UPDATE cloud.state_rows SET body = 'damaged' WHERE factory = $1",
-	} {
-		_, err := w.source.held.conn.Exec(t.Context(), change, w.source.held.of["fac_1"])
-		w.must(err)
-	}
-	for _, path := range []string{home + "workflows", home + "agents", home + "status", listed + "/sto_1"} {
-		w.has(path, words(w.page(path)), menu...)
 	}
 }
 
@@ -173,7 +125,7 @@ func TestAPageOfTheListTakesAsManyStatementsHoweverManyStoriesThereAre(t *testin
 		}
 	}
 	t.Logf("%v", took)
-	const before = 8
+	const before = 7
 	w := laid(t, crowding)
 	w.crowds(0, 100)
 	w.create("sto_bare", engine.Created{Title: "Bare", Category: "single"})
@@ -190,10 +142,11 @@ func TestAPageOfTheListTakesAsManyStatementsHoweverManyStoriesThereAre(t *testin
 
 func (w *world) empties() {
 	w.t.Helper()
-	for _, table := range []string{"live_events", "live_items", "live_revisions", "live_schedules", "live_sets", "live"} {
+	for _, table := range []string{"live_values", "live_events", "live_items", "live_revisions", "live_schedules", "live_sets", "live_troubles", "live_strays", "live_sections", "replays", "live"} {
 		_, err := w.source.held.conn.Exec(w.t.Context(), "DELETE FROM cloud."+table+" WHERE factory = $1", w.source.held.of["fac_1"])
 		w.must(err)
 	}
+	w.source.unfilled = true
 }
 
 func (w *world) liveRows() (all string) {
@@ -216,44 +169,60 @@ func (w *world) adds(events ...ledger.Event) {
 	}
 }
 
+func (w *world) refills() {
+	w.t.Helper()
+	w.source.unfilled = false
+	w.must(w.source.settled(w.t.Context()))
+}
+
 func (w *world) changesWhileFilled(events ...ledger.Event) {
 	w.t.Helper()
-	ctx, parts := w.t.Context(), 0
-	w.empties()
-	w.source.filling = func() {
+	parts, applied := 0, w.source.events["fac_1"]
+	fills := func() (rows string) {
+		w.source.events["fac_1"], parts = slices.Clone(applied), 0
+		w.refills()
+		return w.liveRows()
+	}
+	changes := func() {
 		if parts++; parts != 2 {
 			return
 		}
 		w.adds(events...)
-		for behind := true; behind; {
-			all, err := w.source.Behind(ctx, "", "")
+		l, err := w.source.Live(w.t.Context(), "fac_1", false, "")
+		if !errors.As(err, new(kept.Unread)) {
 			w.must(err)
-			_, err = w.source.held.pages.Round(ctx, onlyStates{w.source}, false)
-			w.must(err)
-			w.must(w.source.held.conn.QueryRow(ctx, "SELECT sequence < $2 FROM cloud.states WHERE factory = $1", all[0].Factory, int64(all[0].Head)).Scan(&behind))
+			l.Close()
 		}
 	}
-	w.must(w.source.settled(ctx))
-	if parts < 3 {
-		w.t.Errorf("the stories were filled in %d parts", parts)
+	made := map[string]string{}
+	for how, empties := range map[string]func(){"a factory that was never filled": w.empties, "what the release before did not write": w.lacks} {
+		w.source.filling = nil
+		fills()
+		empties()
+		w.source.filling = changes
+		if made[how] = fills(); parts < 3 {
+			w.t.Errorf("%s was filled in %d parts", how, parts)
+		}
 	}
-	changed := w.liveRows()
 	w.source.filling = nil
+	applied = w.source.events["fac_1"]
 	w.empties()
-	w.must(w.source.settled(ctx))
-	was := strings.Split(changed, "\n")
-	for i, row := range strings.Split(w.liveRows(), "\n") {
-		if i >= len(was) || was[i] != row {
-			w.t.Errorf("a row that was filled while stories changed is not as one that is filled with nothing new:\n%s\n%s", was[min(i, len(was)-1)], row)
+	want := strings.Split(fills(), "\n")
+	for how, rows := range made {
+		was := strings.Split(rows, "\n")
+		for i, row := range want {
+			if i >= len(was) || was[i] != row {
+				w.t.Errorf("%s: a row that was filled while stories changed is not as one that is filled with nothing new:\n%s\n%s", how, was[min(i, len(was)-1)], row)
+			}
 		}
 	}
 }
 
 func TestAStoryThatChangesWhileTheOthersAreFilledIsFilledAgain(t *testing.T) {
 	t.Parallel()
-	w := storiesOf(t, 150, 150)
+	w := storiesOf(t, 150, 600)
 	var events []ledger.Event
-	for _, id := range []string{"sto_299", "sto_298", "sto_150", "sto_0"} {
+	for _, id := range []string{"sto_749", "sto_748", "sto_600", "sto_0"} {
 		events = append(events, w.event(engine.OpTagged, id, "", map[string][]string{"Added": {"mood:dry"}}))
 	}
 	ended := w.source.events["fac_1"][2]
@@ -263,7 +232,7 @@ func TestAStoryThatChangesWhileTheOthersAreFilledIsFilledAgain(t *testing.T) {
 
 func TestAStoryThatAnEventOfAnotherChangesWhileTheyAreFilledIsFilledAgain(t *testing.T) {
 	t.Parallel()
-	const open, other, ended = "sto_250", "sto_251", 250
+	const open, other, ended = "sto_700", "sto_701", 700
 	w := storiesOf(t, 3, ended)
 	applied := w.source.events["fac_1"][0]
 	var tried map[string]any
@@ -344,7 +313,7 @@ func TestEachPageAndAWholeFillingEndWithOneConnection(t *testing.T) {
 	defer cancel()
 	const others = 5
 	for range others {
-		o, err := w.source.held.server.StateOf(ctx, w.source.held.of["fac_1"], "")
+		o, err := w.source.held.server.LiveOf(ctx, w.source.held.of["fac_1"], false, "")
 		w.must(err)
 		defer o.Close()
 	}
@@ -371,19 +340,17 @@ func TestEachPageAndAWholeFillingEndWithOneConnection(t *testing.T) {
 		}
 	}
 	w.empties()
-	_, err := w.source.held.pages.Round(ctx, w.source, false)
-	w.must(err)
+	w.refills()
 	opens("with filled rows")
 	tagged := w.source.events["fac_1"][len(w.source.events["fac_1"])-1]
 	tagged.Operation, tagged.Subject, tagged.Evidence = engine.OpTagged, "sto_0", `{"Added":["mood:dry"]}`
 	w.source.events["fac_1"] = ledger.Append(w.source.events["fac_1"], tagged)
 	opens("with an event that the release before stored")
 
-	w.empties()
+	w.lacks()
 	var wait sync.WaitGroup
 	wait.Go(func() {
-		_, err := w.source.held.pages.Round(ctx, w.source, true)
-		if err != nil {
+		if err := w.source.settled(ctx); err != nil {
 			t.Errorf("a filling beside 20 lists: %v", err)
 		}
 	})
@@ -399,65 +366,45 @@ func TestEachPageAndAWholeFillingEndWithOneConnection(t *testing.T) {
 	wait.Wait()
 }
 
-func TestTheListStaysAsItWasUntilItsLiveRowsAreFilled(t *testing.T) {
-	t.Parallel()
-	w := storiesOf(t, 150, 150)
-	lists := func() (all []string) {
-		for _, query := range []string{"", "ended=1", "ended=1&page=3", "ended=1&q=n7", "tag=mood:wet"} {
-			all = append(all, ofTheFilling.ReplaceAllString(w.page(listed+"?"+query), ""))
+func TestAFactorySaysThatItIsReadUntilItsLiveRowsAreFilledAndThenShowsWhatItDid(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := storiesOf(t, 150, 150)
+		paths := []string{listed, listed + "?ended=1", listed + "?ended=1&page=3", listed + "?ended=1&q=n7", listed + "?tag=mood:wet", listed + "/sto_9", home, home + "status", home + "workflows", home + "performance"}
+		reads := func() (all []string) {
+			for _, path := range paths {
+				all = append(all, ofTheFilling.ReplaceAllString(w.page(path), ""))
+			}
+			return all
 		}
-		for _, path := range []string{home, home + "status", home + "workflows", "/f/", "/f/switch?of=fac_1&at="} {
-			all = append(all, ofTheFilling.ReplaceAllString(w.page(path), ""))
-		}
-		return all
-	}
-	rows := func() (some int, filled bool) {
-		t.Helper()
-		w.must(w.source.held.conn.QueryRow(t.Context(), "SELECT (SELECT count(*) FROM cloud.live_items WHERE factory = $1), coalesce((SELECT filled IS NOT NULL FROM cloud.live WHERE factory = $1), false)", w.source.held.of["fac_1"]).Scan(&some, &filled))
-		return some, filled
-	}
-	filled := lists()
-	w.empties()
-	w.source.unfilled = true
-	before := lists()
-	w.source.breaks = errors.New("the program ended")
-	if _, err := w.source.held.pages.Round(t.Context(), w.source, false); !errors.Is(err, w.source.breaks) {
-		t.Fatalf("the filling ended with %v", err)
-	}
-	if some, all := rows(); some != 100 || all {
-		t.Fatalf("after its first part the filling wrote %d stories, and is at its end: %t", some, all)
-	}
-	partly := lists()
-	w.has("before the live rows are filled", words(partly[5]), "Stories 150", "mood:wet 150")
-	w.source.breaks, w.source.read = nil, 0
-	w.source.held.items.asked()
-	w.must(w.source.settled(t.Context()))
-	read := w.source.held.items.events
-	if some, all := rows(); some != 300 || !all {
-		t.Errorf("a filling that began again wrote %d stories, and is at its end: %t", some, all)
-	}
-	if w.source.read != 0 {
-		t.Errorf("the filling worked %d events of the ledger in", w.source.read)
-	}
-	if all := len(w.source.events["fac_1"]); read == 0 || read > all/10 {
-		t.Errorf("the filling read %d rows of a ledger of %d events, in which no story has a revision", read, all)
-	}
-	w.source.unfilled = false
-	after := lists()
-	_, err := w.source.held.conn.Exec(t.Context(), "UPDATE cloud.live SET turned = NULL, turned_to = NULL WHERE factory = $1", w.source.held.of["fac_1"])
-	w.must(err)
-	w.source.held.items.asked()
-	lacking := lists()
-	if read := ofTheOldRows(w.source.held.items.asked()); len(read) == 0 {
-		t.Error("while the rows of the release before lack what the menu needs, the old rows are not read")
-	}
-	for i, want := range filled {
-		for when, got := range map[string]string{"with nothing filled": before[i], "half filled": partly[i], "filled again": after[i], "filled by the release before": lacking[i]} {
-			if got != want {
-				t.Errorf("page %d is not the same %s:\n%s\n%s", i, when, got, want)
+		filled := reads()
+		w.empties()
+		unread := func(when string) {
+			t.Helper()
+			for i, body := range reads() {
+				if text := words(body); !strings.Contains(text, "This factory is being read.") || !strings.Contains(text, "of the ") {
+					t.Errorf("%s %s does not say that the factory is being read, and how far:\n%s", when, paths[i], text)
+				}
+			}
+			if _, err := w.answers().Stories(t.Context(), "fac_1", pages.Filter{}, 1); err == nil || !strings.Contains(err.Error(), "being read") {
+				t.Errorf("%s an AI client is told %v", when, err)
 			}
 		}
-	}
+		unread("with nothing filled")
+		ctx, ends := context.WithCancel(t.Context())
+		w.source.filling = ends
+		if err := w.source.fills(ctx, w.source.held.of["fac_1"], false); !errors.Is(err, context.Canceled) {
+			t.Fatalf("the filling whose program ended says %v", err)
+		}
+		unread("after a filling whose program ended")
+		w.source.filling = nil
+		w.refills()
+		for i, got := range reads() {
+			if got != filled[i] {
+				t.Errorf("%s is not the same once it is filled again:\n%s\n%s", paths[i], got, filled[i])
+			}
+		}
+		time.Sleep(time.Hour)
+	})
 }
 
 func TestAnAIClientIsAnsweredFromTheLiveRowsAsTheListIs(t *testing.T) {
@@ -470,21 +417,18 @@ func TestAnAIClientIsAnsweredFromTheLiveRowsAsTheListIs(t *testing.T) {
 	if a, err := client.Stories(t.Context(), "fac_1", pages.Filter{}, 1); err != nil || a.Behind != "" || len(a.Data.(pages.StoriesAnswer).Items) != 4 {
 		t.Errorf("after an event that the release before stored the answer is %+v %v", a, err)
 	}
-	last := len(w.source.events["fac_1"])
 	born := w.source.events["fac_1"][1]
 	born.Subject = "sto_9"
 	w.source.events["fac_1"] = ledger.Append(w.source.events["fac_1"], born)
 	id := w.source.held.of["fac_1"]
-	_, err := w.source.held.conn.Exec(t.Context(), "UPDATE cloud.states SET stopped = $2, fault = 'a blot' WHERE factory = $1", id, last+1)
-	w.must(err)
-	_, err = w.source.held.conn.Exec(t.Context(), "UPDATE cloud.live_items SET stopped = 2, fault = 'no ink', program = '' WHERE factory = $1 AND id = 'sto_3'", id)
+	_, err := w.source.held.conn.Exec(t.Context(), "UPDATE cloud.live_items SET stopped = 2, fault = 'no ink', program = '' WHERE factory = $1 AND id = 'sto_3'", id)
 	w.must(err)
 	asks := func() (pages.Answer, error) {
 		return w.answers().Stories(t.Context(), "fac_1", pages.Filter{}, 1)
 	}
 	a, err := asks()
 	w.must(err)
-	if !strings.Contains(a.Behind, "since event 2") || !strings.Contains(a.Behind, "no ink") || strings.Contains(a.Behind, "blot") {
+	if !strings.Contains(a.Behind, "since event 2") || !strings.Contains(a.Behind, "no ink") {
 		t.Errorf("the answer from the live rows says that it is behind so: %q", a.Behind)
 	}
 	now := map[string]string{}
@@ -492,12 +436,12 @@ func TestAnAIClientIsAnsweredFromTheLiveRowsAsTheListIs(t *testing.T) {
 		now[r.Story] = r.Now
 	}
 	if len(now) != 5 || now["sto_9"] == "" || now["sto_9"] != now["sto_4"] {
-		t.Errorf("the story that only the live rows have does not say what goes on with it, as the others do: %q", now)
+		t.Errorf("the story that the release before stored does not say what goes on with it, as the others do: %q", now)
 	}
-	if a, err = w.answers().Releases(t.Context(), "fac_1", 1, 1, 1); err != nil || !strings.Contains(a.Behind, "no ink") || strings.Contains(a.Behind, "blot") {
+	if a, err = w.answers().Releases(t.Context(), "fac_1", 1, 1, 1); err != nil || !strings.Contains(a.Behind, "no ink") {
 		t.Errorf("the queues and their tasks from the live rows say that they are behind so: %q %v", a.Behind, err)
 	}
-	for _, statement := range []string{"SELECT v, count(*)", "SELECT count(*), count(*) FILTER", "SELECT v, n, id,"} {
+	for _, statement := range []string{"SELECT v, count(*)", "SELECT v, n, id,"} {
 		w.source.held.items.refuses = statement
 		if a, err := asks(); err == nil {
 			t.Errorf("without what %q reads the answer is %+v", statement, a)
@@ -554,7 +498,7 @@ func TestWhatTheRowsOfTheReleaseBeforeLackIsFilledWithoutAReplay(t *testing.T) {
 	}
 	fills := func(when string, at uint64) {
 		t.Helper()
-		items, folded := written(), w.source.read
+		items := written()
 		w.must(w.source.settled(t.Context()))
 		to, of := turned()
 		if want := map[uint64]uint64{w.numberOf(noQuill): at}; to != int64(len(w.source.events["fac_1"])) || !maps.Equal(of, want) {
@@ -562,9 +506,6 @@ func TestWhatTheRowsOfTheReleaseBeforeLackIsFilledWithoutAReplay(t *testing.T) {
 		}
 		if now := written(); now != items {
 			t.Errorf("%s the filling wrote rows of items: %s and before %s", when, now, items)
-		}
-		if w.source.read != folded {
-			t.Errorf("%s the filling worked %d events in", when, w.source.read-folded)
 		}
 	}
 	exec("UPDATE cloud.live SET turned = NULL, turned_to = NULL WHERE factory = $1")
@@ -578,32 +519,4 @@ func TestWhatTheRowsOfTheReleaseBeforeLackIsFilledWithoutAReplay(t *testing.T) {
 	w.sees("once it became a limit again, and before the rows say so", true, row, "ann")
 	fills("after the release before stored events", again)
 	w.sees("once the rows say so", true, row, "ann")
-}
-
-type unnaming struct {
-	*source
-	asked chan struct{}
-}
-
-func (u unnaming) Unname(context.Context) error {
-	u.asked <- struct{}{}
-	return nil
-}
-
-func TestTheServerTakesTheNamesOfFilesOfTheReleaseBeforeAwayWhenItStarts(t *testing.T) {
-	t.Parallel()
-	w := newWorld(t)
-	ctx, stop := context.WithCancel(t.Context())
-	of, ended := unnaming{w.source, make(chan struct{}, 1)}, make(chan struct{})
-	go func() {
-		defer close(ended)
-		w.source.held.pages.Run(ctx, of, func(error) {})
-	}()
-	select {
-	case <-of.asked:
-	case <-time.After(testutil.Patience):
-		t.Error("it did not begin with them")
-	}
-	stop()
-	<-ended
 }

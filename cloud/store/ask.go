@@ -651,8 +651,15 @@ func (l *Live) HashOf(at uint64) (hash string, err error) {
 func (l *Live) asked(q *query.Question, own *string) error {
 	head := &pgx.Batch{}
 	l.heads(head, headAsked, &l.LiveHead, &l.Filled, []any{&l.Named, &l.Last})
-	if err := l.sends(head); err != nil || !l.Named {
+	if err := l.sends(head); err != nil {
 		return err
+	}
+	if err := l.unborn(); err != nil {
+		return err
+	}
+	l.Named = l.Named || l.Last == 0 && l.Filled
+	if !l.Named {
+		return nil
 	}
 	ids, all := q.Items()
 	if ids = slices.DeleteFunc(ids, func(id string) bool { return text(id) != id }); all {
@@ -675,9 +682,34 @@ func (l *Live) asked(q *query.Question, own *string) error {
 	return err
 }
 
-func (o *State) Asked(q *query.Question, own *string) (*Live, error) {
-	l := &Live{liveRows: &liveRows{ctx: o.ctx, tx: o.tx, factory: o.factory, sets: &o.server.by.sets}}
-	return l, l.asked(q, own)
+func (s *Server) Asked(ctx context.Context, in Access, q *query.Question, own *string) (*Live, error) {
+	if in.id == 0 {
+		return nil, cloud.ErrNotFound
+	}
+	for caught := false; ; caught = true {
+		tx, err := s.lives.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+		if err != nil {
+			return nil, err
+		}
+		l := &Live{liveRows: &liveRows{ctx: ctx, tx: tx, factory: in.id, sets: &s.by.sets}}
+		err = l.asked(q, own)
+		late := err == nil && !caught && l.Filled && l.Behind() && !halted(l.LiveHead, l.halter, s.by.program)
+		if err == nil && !late && l.Named {
+			return l, nil
+		}
+		l.Close()
+		switch {
+		case err != nil:
+			return nil, err
+		case !l.Filled:
+			return nil, s.unread(ctx, in.id)
+		case !late:
+			return nil, errNotReady
+		}
+		if err := s.CatchUpOf(ctx, in.id); err != nil {
+			return nil, err
+		}
+	}
 }
 
 func (h *Hub) Ask(ctx context.Context, who Machine, name string, q *query.Question) (said query.Said, err error) {

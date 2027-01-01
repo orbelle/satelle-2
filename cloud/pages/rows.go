@@ -159,7 +159,6 @@ func stateTag(c chip) cell {
 }
 
 func (p page) Held(lines []line) table {
-	p = p.lives()
 	var all []placed
 	for _, l := range lines {
 		e, _ := p.entry(queueKey(l.Queue))

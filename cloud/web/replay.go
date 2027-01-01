@@ -6,7 +6,6 @@ import (
 	"strconv"
 
 	"github.com/orbelle/satelle/v2/cloud"
-	"github.com/orbelle/satelle/v2/cloud/pages"
 	"github.com/orbelle/satelle/v2/cloud/service"
 )
 
@@ -55,7 +54,7 @@ func (w *web) replay(out http.ResponseWriter, r *http.Request, s session) error 
 	go func() {
 		defer w.replays.Done()
 		ctx := w.Report.Under(w.over, service.KindService, "replay")
-		if err := run(ctx, pages.Rests(ctx)); err != nil {
+		if err := run(ctx, rests(ctx, false)); err != nil {
 			w.Log.Printf("the live rows of a factory were not written anew: %v", err)
 			service.Fail(ctx, err)
 		}
