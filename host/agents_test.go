@@ -838,11 +838,13 @@ func TestNothingRunsBeforeItIsRegisteredAsAWhole(t *testing.T) {
 	if !errors.As(err, &exit) || exit.ExitCode() != 75 || exists(filepath.Join(bin, "ran")) || exists(file) {
 		t.Errorf("%v, and it ran or is half registered", err)
 	}
-	_, err = (&Factory{Root: bin}).Caller(t.Context(), "answer")
+}
+
+func TestWhoAsksIsNotToldOfAProcessThatIsGone(t *testing.T) {
+	gone := exec.Command("true")
+	must(t, gone.Run())
+	err := (&Factory{Root: t.TempDir()}).fetchesFor(t.Context(), filepath.Join(t.TempDir(), "into"), gone.Process.Pid, []byte("{}"))
 	holds(t, err, "who asks for this cannot be told")
-	write(t, filepath.Join(bin, "ps"), "#!/bin/sh\necho '1 0 1'\n")
-	_, err = (&Factory{Root: bin}).Caller(t.Context(), "answer")
-	holds(t, err, "ps does not list this process")
 }
 
 func TestAgyIsGivenItsPromptOnOneLineOfItsInput(t *testing.T) {

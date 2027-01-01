@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"database/sql"
 	"encoding/json"
@@ -12,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -153,6 +155,26 @@ func TestTheLogOfOneStoryReadsNothingOfOtherStoriesAndAListOnlyASmallRowOfAnEnde
 	}
 }
 
+func crowd(t *testing.T) {
+	t.Helper()
+	cmd := exec.Command("sh", "-c", `i=0; while [ $i -lt 1000 ]; do sleep 3600 >/dev/null 2>&1 & i=$((i+1)); done; echo started; wait`)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		cmd.Wait()
+	})
+	if said, err := bufio.NewReader(out).ReadString('\n'); said != "started\n" {
+		t.Fatalf("the idle processes are not started: %q, %v", said, err)
+	}
+}
+
 func TestAChangeReadsNoMoreOfALongerLedger(t *testing.T) {
 	t.Parallel()
 	type ran struct {
@@ -189,6 +211,7 @@ func TestAChangeReadsNoMoreOfALongerLedger(t *testing.T) {
 		return all, log
 	}
 	short, before := reads(1)
+	crowd(t)
 	long, after := reads(10)
 	if more := after - before; more < 12<<20 {
 		t.Errorf("the log of the longer ledger read only %d bytes more, so the reads are not counted", more)
