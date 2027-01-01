@@ -12,7 +12,8 @@ import (
 )
 
 const (
-	TroubleRoom = "room"
+	TroubleRoom       = "room"
+	TroubleStandstill = "standstill"
 
 	ofLack    = "lacks-"
 	ofAway    = "away-"
@@ -374,7 +375,7 @@ func Says(t engine.Trouble, hosts []cloud.Host) (wrong, mends string) {
 	switch {
 	case t.Whose() == engine.ForNobody:
 		mends = itself + ", and nothing is to be done."
-	case t.Key == TroubleRoom, strings.HasPrefix(t.Key, ofLimit), strings.HasPrefix(t.Key, ofMemory):
+	case t.Key == TroubleRoom, t.Key == TroubleStandstill, strings.HasPrefix(t.Key, ofLimit), strings.HasPrefix(t.Key, ofMemory):
 		mends = itself + ", and the orchestrator sees whether more is needed."
 	}
 	return wrong, mends
@@ -433,6 +434,8 @@ func saysOf(t engine.Trouble, hosts []cloud.Host) (wrong, mends string) {
 		return about + " is short of memory.", ""
 	case TroubleRoom:
 		return "Items that are ready wait, for no machine has a free place.", ""
+	case TroubleStandstill:
+		return "Nothing is started, though work is ready and places are free.", ""
 	case ofStep:
 		return "No machine can do the work that waits.", "It is mended once " + cause + " and a machine can do it."
 	case ofFull:
