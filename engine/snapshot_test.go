@@ -80,64 +80,6 @@ func (s *inMemory) Set(version string) ([]byte, error) {
 	return nil, errors.New("no set " + version)
 }
 
-type byName struct{ *inMemory }
-
-func (byName) Read(data []byte, into any) error { return whole.Read(data, into) }
-
-func (s byName) rows(want func(KeptItem) bool) (rows []ShelfRow, err error) {
-	for id, it := range s.items {
-		switch {
-		case !want(it):
-		case it.Small:
-			rows = append(rows, ShelfRow{ID: id, Small: true, Data: it.Row})
-		default:
-			rows = append(rows, ShelfRow{ID: id, Data: it.Whole})
-		}
-	}
-	return rows, nil
-}
-
-func (s byName) Rows() ([]ShelfRow, error) {
-	return s.rows(func(it KeptItem) bool { return it.Held })
-}
-
-func (s byName) Small(ids []string) ([]ShelfRow, error) {
-	return s.rows(func(it KeptItem) bool { return slices.Contains(ids, it.ID) })
-}
-
-func (s byName) Ended(since time.Time) ([]ShelfRow, error) {
-	last, at := "", uint64(0)
-	entered := map[string]time.Time{}
-	for id, it := range s.items {
-		var small shade
-		if err := whole.Read(it.Row, &small); err != nil {
-			return nil, err
-		}
-		if !small.Item.Ended {
-			continue
-		}
-		if entered[id] = small.Item.Entered; small.Item.end.seq >= at {
-			last, at = id, small.Item.end.seq
-		}
-	}
-	return s.rows(func(it KeptItem) bool {
-		ended, is := entered[it.ID]
-		return is && (it.ID == last || !ended.Before(since))
-	})
-}
-
-func followed(t *testing.T, events []ledger.Event, kept *inMemory, at func() time.Time) *Book {
-	t.Helper()
-	b, err := Resume(&memory{events: events}, byName{kept}, "host", at)
-	if err == nil {
-		err = b.Follow()
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	return b
-}
-
 func seenIn(applied Applied, state State, due []Action, now time.Time) map[string]any {
 	rows := map[string]any{}
 	for _, id := range state.Order {
@@ -197,36 +139,7 @@ func goesOnFrom(t *testing.T, events []ledger.Event, now time.Time, cuts ...int)
 		}
 	}
 	shelf := &inMemory{items: map[string]KeptItem{}, sets: map[string][]byte{}}
-	named := &inMemory{items: map[string]KeptItem{}, sets: map[string][]byte{}}
 	for i, cut := range append(cuts, len(events)) {
-		part, err := followed(t, events[:cut], named, at).Keep()
-		if err != nil {
-			t.Fatal(err)
-		}
-		named.puts(part)
-		few := followed(t, events, named, at)
-		fewDue, err := few.Due()
-		if err != nil {
-			t.Fatal(err)
-		}
-		seen, here := seenIn(few.f.applied, few.f.state, fewDue, now), fmt.Sprintf(" of the items by name from event %d of %d", cut, len(events))
-		for _, what := range []string{"live", "unheard", "due", "views", "next", "holding", "intake", "waiting", "wishes", "stuck", "current", "set", "line", "limits", "probes", "finished", "moved", "timetables", "troubles", "orchestrating", "asks", "pool", "schedules", "failures"} {
-			same(what+here, seen[what], want[what])
-		}
-		same("the strays that nobody ruled on"+here, append([]Stray{}, unsaid(few.f.state)...), append([]Stray{}, unsaid(all.f.state)...))
-		for _, id := range few.f.state.Order {
-			same("row "+id+here, seen["rows"].(map[string]any)[id], want["rows"].(map[string]any)[id])
-		}
-		for _, id := range all.f.state.Order {
-			got, _, err := few.Item(id)
-			if err != nil {
-				t.Fatal(err)
-			}
-			same(id+here, got, *all.f.state.Items[id])
-		}
-		if t.Failed() {
-			return
-		}
 		from := Shelf(shelf)
 		first := &memory{events: events[:cut]}
 		var b *Book

@@ -9,7 +9,6 @@ import (
 	"math"
 	"reflect"
 	"slices"
-	"strings"
 	"time"
 	"unsafe"
 )
@@ -30,15 +29,11 @@ func Write(v any) ([]byte, error) {
 }
 
 func Read(data []byte, into any) error {
-	return sound(data, func(r *reader) error { return r.read(reflect.ValueOf(into).Elem()) })
-}
-
-func sound(data []byte, read func(*reader) error) error {
 	if len(data) < crc32.Size || binary.LittleEndian.Uint32(data) != crc32.ChecksumIEEE(data[crc32.Size:]) {
 		return ErrDamaged
 	}
 	r := &reader{data[crc32.Size:]}
-	if err := read(r); err != nil {
+	if err := r.read(reflect.ValueOf(into).Elem()); err != nil {
 		return err
 	}
 	if len(r.data) != 0 {
@@ -119,32 +114,6 @@ func write(to []byte, v reflect.Value) ([]byte, error) {
 		return to, nil
 	}
 	return nil, fmt.Errorf("a %s cannot be kept", v.Type())
-}
-
-func Form(v any) string {
-	var form strings.Builder
-	forms(&form, reflect.TypeOf(v), map[reflect.Type]bool{})
-	return form.String()
-}
-
-func forms(to *strings.Builder, t reflect.Type, seen map[reflect.Type]bool) {
-	fmt.Fprintf(to, "%s %s;", t, t.Kind())
-	if seen[t] || t == moment {
-		return
-	}
-	seen[t] = true
-	switch t.Kind() {
-	case reflect.Map:
-		forms(to, t.Key(), seen)
-		forms(to, t.Elem(), seen)
-	case reflect.Pointer, reflect.Slice:
-		forms(to, t.Elem(), seen)
-	case reflect.Struct:
-		for i := range t.NumField() {
-			to.WriteString(t.Field(i).Name + " ")
-			forms(to, t.Field(i).Type, seen)
-		}
-	}
 }
 
 type reader struct{ data []byte }

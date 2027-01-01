@@ -10,9 +10,7 @@ import (
 )
 
 const (
-	withoutLiveRows = "70b1cc6c4e21b3a23b87dff3669e84cfa141a319"
-	withoutTurns    = "f0ed3c3d2f7c7d70e5474fa0cb708b5977e44143"
-	withTheOldState = "2f5bdaefcefe09685fb9697018f3f51381d3bfd3"
+	lastWithTheOldTables = "22b5ff0010a0cb402dbb2762c530842eaf129951"
 
 	buildTheReleaseBefore = `
 git cat-file -e "$1^{commit}" || { echo "the commit $1, which has an earlier hub, is not in this clone" >&2; exit 1; }
@@ -23,16 +21,6 @@ cd "$2/source"
 go build -o "$2/" ./cmd/satelle-hub ./cmd/satelle-server
 `
 )
-
-func TestAnEventStoredByTheReleaseBeforeIsOnTheNextLoadOfTheList(t *testing.T) {
-	t.Parallel()
-	for name, commit := range map[string]string{"which writes no live rows": withoutLiveRows, "whose live rows lack what the menu needs": withoutTurns} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			storesBeside(t, commit)
-		})
-	}
-}
 
 func releaseBefore(t *testing.T, commit string) string {
 	t.Helper()
@@ -51,100 +39,51 @@ func releaseBefore(t *testing.T, commit string) string {
 func TestBothReleasesShowEveryPageWithWhatEitherStoresWhileTheyRunTogether(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	before := releaseBefore(t, withTheOldState)
+	w.from = releaseBefore(t, lastWithTheOldTables)
 	w.serveThePages()
 	hub := w.services[1]
-	newer, older := hub.name, filepath.Join(before, hub.name)
-	last := w.pages(hub)
-	last.name = filepath.Join(before, last.name)
-	last.start()
-	w.browser.SetCookie(last.URL, w.browser.Cookie(w.server, "satelle-session"))
-	servers := map[string]string{"the release before": last.URL, "the new release": w.server}
+	older, newer := hub.name, filepath.Base(hub.name)
+	servers := map[string]string{"the release before": w.server}
 	goOn := w.pauses("first")
 	defer goOn()
 	m := w.machine("laptop", w.newer)
 	m.makeFactory("trial", nil)
 	m.works()
 	raised := 0
-	for _, stores := range []struct{ release, program string }{{"the new hub", newer}, {"the hub before", older}, {"the new hub again", newer}} {
-		hub.kill()
-		hub.name = stores.program
-		hub.start()
-		title := "A story for " + stores.release
+	stores := func(release string) {
+		t.Helper()
+		title := "A story for " + release
 		id := m.raise(title, "Do it\nmake away made | changed")
 		raised++
-		w.await("the event is stored by "+stores.release, func() bool { return m.status().Joined.Unsent == 0 })
-		for release, server := range servers {
-			if raised == 1 {
-				w.await("the pages of "+release+" have read the factory", func() bool {
-					return !strings.Contains(w.browser.Open(server+"/f/trial/workflows").Body, "being read")
-				})
-			}
+		w.await("the event is stored by "+release, func() bool { return m.status().Joined.Unsent == 0 })
+		for of, server := range servers {
 			for _, path := range []string{"", "needs", "inbox", "machines", "agents", "performance", "workflows", "tasks", "status", "members", "stories?ended=1&q=" + id, "stories/" + id} {
 				page := w.browser.Open(server + "/f/trial/" + path)
 				text := shown(page.Body)
 				if page.Status != http.StatusOK || !strings.Contains(text, fmt.Sprintf("Stories %d ", raised)) || strings.Contains(text, "is behind") || strings.Contains(text, "being read") {
-					t.Errorf("after %s stored an event, /%s of %s answers %d and does not count %d stories:\n%s", stores.release, path, release, page.Status, raised, text)
+					t.Errorf("after %s stored an event, /%s of %s answers %d and does not count %d stories:\n%s", release, path, of, page.Status, raised, text)
 				}
 				if strings.Contains(path, id) && !strings.Contains(text, title) {
-					t.Errorf("after %s stored an event, /%s of %s does not show %q:\n%s", stores.release, path, release, title, text)
+					t.Errorf("after %s stored an event, /%s of %s does not show %q:\n%s", release, path, of, title, text)
 				}
 			}
 		}
 	}
-}
-
-func storesBeside(t *testing.T, commit string) {
-	w := newWorld(t)
-	before := releaseBefore(t, commit)
-	w.serveThePages()
-	hub := w.services[1]
-	newer, older := hub.name, filepath.Join(before, hub.name)
-	runs := func(program string) {
-		t.Helper()
-		hub.kill()
-		hub.name = program
-		hub.start()
-	}
-	runs(older)
-	goOn := w.pauses("first")
-	defer goOn()
-	m := w.machine("laptop", w.newer)
-	m.makeFactory("trial", nil)
-	m.works()
-	const listed = "/f/trial/stories"
-	raised := 0
-	list := func(when, id, title string) {
-		t.Helper()
-		if page := w.open(listed + "?ended=1&q=" + id); !strings.Contains(page, title) || strings.Contains(page, "This list is behind") {
-			t.Errorf("the next load of the list does not show the story that was raised %s:\n%s", when, page)
-		}
-	}
-	active := func(when, _, _ string) {
-		t.Helper()
-		if page := shown(w.open("/f/trial/")); !strings.Contains(page, fmt.Sprintf("Stories %d ", raised)) || strings.Contains(page, "is behind") || strings.Contains(page, "being read") {
-			t.Errorf("the menu of the next load of Active does not count the %d stories, of which the last was raised %s:\n%s", raised, when, page)
-		}
-	}
-	raises := func(when, title string) {
-		t.Helper()
-		for _, loads := range [][]func(when, id, title string){{active, list}, {list, active}} {
-			raised++
-			id := m.raise(title, "Do it\nmake away made | changed")
-			w.await("the event is stored "+when, func() bool { return m.status().Joined.Unsent == 0 })
-			for _, load := range loads {
-				load(when, id, title)
-			}
-		}
-	}
-	w.await("the list has live rows", func() bool {
-		page := w.browser.Open(w.server + listed).Body
-		return strings.Contains(page, "<h1>Stories</h1>") && !strings.Contains(page, "late=1")
+	w.await("the pages have read the factory", func() bool {
+		page := w.browser.Open(w.server + "/f/trial/workflows")
+		return page.Status == http.StatusOK && !strings.Contains(page.Body, "being read")
 	})
-	raises("while only the release before stores events", "A story for the old hub")
-	raises("while only the release before stores events, once more", "Another for the old hub")
-	runs(newer)
-	raises("after the release that writes them came", "A story for the new hub")
-	runs(older)
-	raises("after the release before came back", "One more for the old hub")
+	stores("the hub before, alone")
+	w.from = ""
+	beside := w.pages(hub)
+	beside.start()
+	w.browser.SetCookie(beside.URL, w.browser.Cookie(w.server, "satelle-session"))
+	servers["the new release"] = beside.URL
+	stores("the hub before, beside the new server")
+	for _, next := range []struct{ release, program string }{{"the new hub", newer}, {"the hub before, once more", older}} {
+		hub.kill()
+		hub.name = next.program
+		hub.start()
+		stores(next.release)
+	}
 }

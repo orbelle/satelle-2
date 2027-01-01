@@ -114,3 +114,60 @@ func TestAC1NoVersionOfTheSchemaTakesAwayWhatTheReleaseBeforeItUses(t *testing.T
 		}
 	}
 }
+
+func TestTheTablesOfTheOldStateAreGoneOnceTheServerHasSetUpTheSchema(t *testing.T) {
+	t.Parallel()
+	old := []string{"forms", "state_acts", "state_items", "state_lines", "state_rows", "state_sets", "state_strays", "state_troubles", "states"}
+	const there = "SELECT relname::text FROM pg_class WHERE relnamespace = 'cloud'::regnamespace AND relkind = 'r' AND relname = ANY ($1) ORDER BY 1"
+	for name, filled := range map[string]bool{"a new database": false, "one that the release before has filled": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			d := cloudtest.Empty(t)
+			conn := connect(t, d.Owner)
+			if filled {
+				before, err := store.Schema[:47].SetUp(t.Context(), d.Setup(cloudtest.Ann), nil, silent)
+				must(t, err)
+				before.Close()
+				cloudtest.Exec(t, d.Owner,
+					"INSERT INTO cloud.accounts (namespace, subject, email, principal) VALUES ('stand-in', 'sub-ann', 'ann@example.com', 'ann')",
+					"INSERT INTO cloud.factories (account, name) SELECT id, 'north' FROM cloud.accounts",
+					"INSERT INTO cloud.forms (form, layout) VALUES ('f', '{}')",
+					"INSERT INTO cloud.states (factory, form) SELECT id, 'f' FROM cloud.factories",
+					`INSERT INTO cloud.state_items SELECT factory, form, 'sto_1', 0, true, false, '', '', '', '', false, 1, changed, changed, changed, changed, NULL,
+						true, false, false, false, false, false, false, 'a', 'a', 'a', 'a', 'a', '', '', '', 'a', '{}', '{}', '{}', '{}', '{}' FROM cloud.states`,
+					"INSERT INTO cloud.state_sets SELECT factory, form, 'one', '' FROM cloud.states",
+					"INSERT INTO cloud.state_acts SELECT factory, form, 'act', '' FROM cloud.states",
+					"INSERT INTO cloud.state_troubles SELECT factory, form, 1, NULL, '' FROM cloud.states",
+					"INSERT INTO cloud.state_strays SELECT factory, form, 1, changed, '' FROM cloud.states",
+					"INSERT INTO cloud.state_rows SELECT factory, form, 'active', 0, 'sto_1', '' FROM cloud.states",
+					"INSERT INTO cloud.state_lines SELECT factory, form, 'act', 'sto_1', true, '' FROM cloud.states")
+				cloudtest.Hold(t, d.Owner, 1, cloudtest.Ledger(1, "{}"))
+				if got := column(t, conn, there, old); !slices.Equal(got, old) {
+					t.Fatalf("the release before has the tables %q", got)
+				}
+			}
+			_, err := started(t, d.Setup(cloudtest.Ann))
+			must(t, err)
+			if got := column(t, conn, there, old); len(got) != 0 {
+				t.Errorf("the database still has the tables %q", got)
+			}
+			if n := count(t, conn, "SELECT count(*) FROM cloud.events"); filled && n != 1 {
+				t.Errorf("the ledger of one event has %d", n)
+			}
+		})
+	}
+}
+
+func TestAProgramThatNeedsTheOldStateRefusesToStartAndNamesTheVersionItNeeds(t *testing.T) {
+	t.Parallel()
+	d := cloudtest.Migrated(t)
+	for version, want := range map[int]string{45: "needs a program of version 46 or later, and this program is of version 45", 46: "", 47: ""} {
+		pool, err := store.Schema[:version].SetUp(t.Context(), d.Setup(cloudtest.Ann), nil, silent)
+		if err == nil {
+			pool.Close()
+		}
+		if (want == "") != (err == nil) || err != nil && !strings.Contains(err.Error(), want) {
+			t.Errorf("a program of version %d starts with %v", version, err)
+		}
+	}
+}

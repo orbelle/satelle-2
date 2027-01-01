@@ -292,8 +292,6 @@ anybody starting it. Only its own pages say meanwhile that it is being read, and
 **While copies of the release before run.** They store events without what this release adds. The next event that a copy of this release stores,
 or the next load of a page of the factory or of the list of factories, or the next question of an AI client, works in what is missing first, up to 500
 events. When more are missing, the pages say from which event on they are behind, and `satelle-server` works in the rest in the background.
-The copies of the release before keep their own tables, `cloud.states`, `cloud.forms` and `cloud.state_*`, up to date for themselves. This release
-neither reads nor writes them, and a later one drops them.
 
 **Where the rows of an answer are read.** A machine puts a question with `POST /v1/query?factory=NAME`, and an AI client with
 the tool `read`. [Ask the server](RUN.md#ask-the-server) says how. The same code answers both. Postgres chooses, sorts and
