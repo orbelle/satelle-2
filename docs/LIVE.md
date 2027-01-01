@@ -317,6 +317,33 @@ the open items and the runs that found nothing, so no ended row is read for it. 
 is counted in Postgres from their rows, so there it goes through as many rows as it counts. A search goes through all stories that it may find.
 The rows that Postgres sends stay the same.
 
+## What a request may read
+
+- **Only what is there.** A request reads rows that were written when the events came in. It works nothing out from events.
+  What is not filled yet is said to be missing, and the filler brings it.
+- **At most its bound.** Each read of a request has a bound in rows and in bytes. A column that can be large is
+  read only for the one item that is shown: `paths` of `live_revisions`, `state` and `tale` of `live_items`, and the text of an event.
+- **Also just after a start.** The bound does not depend on what the process remembers. A cold start reads what a warm server reads.
+
+`TestEveryRequestReadsNoMoreThanItsBoundAlsoJustAfterAStart` in `cloud/web/bounds_test.go` holds `satelle-server` and `satelle-hub` to it.
+It asks each route, each tool of the AI clients, and each view and act of the tools `read` and `do`. A server that has just started answers each of them, and the test
+counts the rows and the bytes that Postgres sends for it. The bounds are in `cloud/web/testdata/bounds.txt`, one line for each
+request: rows, bytes, name. A route, a tool or a view without a line fails the test.
+
+A bound is at most a tenth above what was counted, also where that is far too much. These reads do not keep to the rule yet. The
+numbers are of the factory of the test, with 32 open items, 32 ended ones and three events of 280 KB:
+
+| Read | Where | What it reads too much |
+|---|---|---|
+| the open items, for each page of a factory, for nearly every tool and for `GET /v1/items/{item}` | `liveItem` with `liveOpen` in `cloud/store/live.go` | `state` of every open item, with the reasons of its gates: 0.9 MB. Seven parts of the tool `read` do it twice |
+| the items that a list shows, in `read` with `find` and in `stories` | the same, by `liveNamed` | `paths` of every revision of each item on the list: 1.3 MB |
+| the events for a machine and for `GET /events` | `Events` in `cloud/store/hub.go` and `cloud/store/server.go` | 500 whole events, with no bound in bytes: 3.8 MB |
+| `POST /v1/query`, and the parts of `read` that are asked there too | `status`, `Facts` and `events` in `cloud/store/ask.go` | whole items with all `paths` and `state`, and the text of the events: up to 4.9 MB |
+| the tool `read` | `fills` in `cloud/pages/read.go` | the words of every item, from their events |
+| `POST /replay` | `cloud/store/replay.go` | every event of the factory, since it writes the rows anew |
+
+Whoever mends one of them lowers the bounds of its requests in the same change, and takes its line out of this table.
+
 ## How a column is added
 
 1. A new version of the schema adds the column. It may be null and has no default, so Postgres does not write the table anew.
