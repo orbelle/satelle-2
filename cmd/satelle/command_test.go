@@ -58,9 +58,16 @@ const withoutFor = "note: delivery.toml: workflow delivery, step blocked is park
 
 const withoutSkill = "note: satelle.toml: session.skill is not set, so the brief has no words of the factory\n"
 
+func lacksBrief(dir, program, file string) string {
+	return "note: " + filepath.Join(dir, file) + ": no hook gives a session of " + program + " the brief: satelle " + program + " install brief, run in that checkout, adds it\n"
+}
+
 func withoutBrief(dir string) string {
-	return "note: " + filepath.Join(dir, ".agents/hooks.json") + ": no hook gives a session of agy the brief: satelle agy install brief, run in that checkout, adds it\n" +
-		"note: " + filepath.Join(dir, ".claude/settings.json") + ": no hook gives a session of claude the brief: satelle claude install brief, run in that checkout, adds it\n" + withoutSkill
+	return lacksBrief(dir, "agy", ".agents/hooks.json") + lacksBrief(dir, "claude", ".claude/settings.json") + withoutSkill
+}
+
+func withoutAnyBrief(dir string) string {
+	return lacksBrief(dir, "agy", ".agents/hooks.json") + lacksBrief(dir, "claude", ".claude/settings.json") + lacksBrief(dir, "pi", piFile) + withoutSkill
 }
 
 func TestCheckJudgesTheFolderAsItIsAndChangesNothing(t *testing.T) {
@@ -68,11 +75,11 @@ func TestCheckJudgesTheFolderAsItIsAndChangesNothing(t *testing.T) {
 	w := newWorld(t)
 	before := w.ok("log")
 	w.env = append(w.env, "CLAUDECODE=1", "SATELLE_ITEM=sto_1", "SATELLE_GATE=validate", "SATELLE_SESSION=s")
-	if got := w.ok("check"); got != withoutWords+withoutFor+withoutBrief(w.factory)+w.factory+" can be applied" {
+	if got := w.ok("check"); got != withoutWords+withoutFor+withoutAnyBrief(w.factory)+w.factory+" can be applied" {
 		t.Errorf("check says %q", got)
 	}
 	w.edit("workflows/factory.toml", "[gates.vet]", "[principles.simple]\ntext = \"Keep it simple.\"\n\n[gates.vet]")
-	if got := w.ok("check"); got != withoutWords+"note: principle simple: no step or gate lists it\n"+withoutFor+withoutBrief(w.factory)+w.factory+" can be applied" {
+	if got := w.ok("check"); got != withoutWords+"note: principle simple: no step or gate lists it\n"+withoutFor+withoutAnyBrief(w.factory)+w.factory+" can be applied" {
 		t.Errorf("with a principle that nothing lists check says %q", got)
 	}
 	w.edit("workflows/delivery.toml", "[steps.plan]", "[steps.plan]\nprinciples = [\"simpel\"]")
@@ -104,7 +111,7 @@ func TestCheckFailsForAnOpenItemAndSaysWhenItCannotLook(t *testing.T) {
 	}
 	want := "satelle: " + id + " has not ended and still uses agent coder, which agents.toml no longer holds"
 	before := w.ok("log")
-	if out, err := w.run("check"); err == nil || out != withoutWords+withoutFor+withoutBrief(w.factory)+want {
+	if out, err := w.run("check"); err == nil || out != withoutWords+withoutFor+withoutAnyBrief(w.factory)+want {
 		t.Errorf("AC1: check says %q, %v", out, err)
 	}
 	if after := w.ok("log"); after != before {
@@ -114,7 +121,7 @@ func TestCheckFailsForAnOpenItemAndSaysWhenItCannotLook(t *testing.T) {
 	w.must(os.Mkdir(alone, 0o755))
 	w.must(exec.Command("cp", "-R", w.path(""), alone).Run())
 	w.must(os.RemoveAll(filepath.Join(alone, ".satelle", "runtime")))
-	if out := w.ok("check", alone); out != withoutWords+withoutFor+withoutBrief(alone)+"note: no ledger is here, so it was not checked whether an open item still uses what this change takes away\n"+alone+" can be applied" {
+	if out := w.ok("check", alone); out != withoutWords+withoutFor+withoutAnyBrief(alone)+"note: no ledger is here, so it was not checked whether an open item still uses what this change takes away\n"+alone+" can be applied" {
 		t.Errorf("AC1: without a ledger check says %q", out)
 	}
 }

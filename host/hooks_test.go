@@ -204,6 +204,87 @@ func TestHarnessSettingsThatCannotBeReadAreLeft(t *testing.T) {
 	}
 }
 
+func TestAnExtensionOfPiThatSatelleDidNotWriteIsLeft(t *testing.T) {
+	t.Parallel()
+	const (
+		brief    = ".pi/extensions/satelle-brief.js"
+		mine     = ".pi/extensions/mine.ts"
+		index    = ".pi/extensions/index.ts"
+		manifest = ".pi/extensions/package.json"
+		settings = ".pi/settings.json"
+	)
+	with := func(files map[string]string) (dir string) {
+		t.Helper()
+		dir, _ = checkout(t, "{}")
+		for name, text := range files {
+			write(t, filepath.Join(dir, name), text)
+		}
+		return dir
+	}
+	stay := func(dir string, files map[string]string) {
+		t.Helper()
+		for name, text := range files {
+			if now := read(t, dir, name); now != text {
+				t.Errorf("%s was %q and is %q", name, text, now)
+			}
+		}
+	}
+	for _, files := range []map[string]string{
+		{mine: "export default 1", settings: `{ "theme":"light" }`},
+		{manifest: `{"name":"mine"}`},
+		{manifest: `{"pi":{"extensions":["gone.ts"]}}`},
+		{mine: "export default 1", manifest: `{"pi":{"extensions":["./mine.ts","./satelle-brief.js"]}}`},
+	} {
+		dir := with(files)
+		for _, changes := range []bool{true, false} {
+			b, err := InstallBrief(dir, "pi", hasStatus)
+			must(t, err)
+			if b.Changed != changes || b.Path != filepath.Join(dir, brief) {
+				t.Errorf("beside %q it did %+v", files, b)
+			}
+		}
+		stay(dir, files)
+	}
+	ours := read(t, func() string {
+		dir := with(nil)
+		_, err := InstallBrief(dir, "pi", hasStatus)
+		must(t, err)
+		return dir
+	}(), brief)
+	for _, c := range []struct {
+		says  string
+		files map[string]string
+	}{
+		{"left as it is", map[string]string{brief: "export default 1"}},
+		{"left as it is", map[string]string{brief: ""}},
+		{"left as it is", map[string]string{brief: ours + "// mine"}},
+		{index, map[string]string{index: "export default 1"}},
+		{manifest, map[string]string{mine: "export default 1", manifest: `{"pi":{"extensions":["./mine.ts"]}}`}},
+	} {
+		dir := with(c.files)
+		_, err := InstallBrief(dir, "pi", hasStatus)
+		holds(t, err, c.says)
+		holds(t, err, filepath.Join(dir, brief))
+		stay(dir, c.files)
+		if _, had := c.files[brief]; !had && exists(filepath.Join(dir, brief)) {
+			t.Errorf("beside %q it wrote the file that pi would not load", c.files)
+		}
+		if notes := DeadHooks(dir, hasStatus); len(notes) != 0 {
+			t.Errorf("beside %q the check says %q", c.files, notes)
+		}
+	}
+	for _, inside := range []string{"", "extensions"} {
+		dir, elsewhere := with(nil), t.TempDir()
+		must(t, os.MkdirAll(filepath.Join(elsewhere, inside), 0o755))
+		must(t, os.Symlink(elsewhere, filepath.Join(dir, ".pi")))
+		_, err := InstallBrief(dir, "pi", hasStatus)
+		holds(t, err, "is a link to a place outside of")
+		if exists(filepath.Join(elsewhere, "extensions/satelle-brief.js")) {
+			t.Error("it wrote through a link to a place outside of the checkout")
+		}
+	}
+}
+
 func TestABriefIsLackingOnlyForAProgramThatIsUsedOrFound(t *testing.T) {
 	const (
 		stands  = "#!/bin/sh\n"

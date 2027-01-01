@@ -3904,8 +3904,8 @@ satelle install hooks
 
 - It brings the hook that [tells a session what waits](#tell-a-session-what-waits) and the one that
   [keeps it from what another repository owns](#keep-a-session-from-what-another-repository-owns), for each agent program
-  that Satelle has such a hook for. Today `claude` and `agy` have both, and `grok` and `pi` have the second. The files are
-  in the table there.
+  that Satelle has such a hook for. Today `claude`, `agy` and `pi` have both, and `grok` has the second. The files are in
+  the table there, and `pi` has the first in a file of its own, `.pi/extensions/satelle-brief.js`.
 - Commit each file that it names. A clone and another machine then have the hooks too. Nothing in them is of the machine
   on which you ran it.
 - Run it again after an update of Satelle. A hook in an earlier form is replaced, and so is one that calls a command which
@@ -3914,8 +3914,8 @@ satelle install hooks
   text, also when that is your own ignore file outside of the repository. Take the line out, or add the file with
   `git add --force`.
 - A file that cannot be read as settings, that is a link to a place outside of the checkout, or that holds another text
-  where the whole file is Satelle's, is left as it is. The command goes on with the other programs, names that file with
-  the reason, and ends with an error.
+  where the whole file is Satelle's, is left as it is. So is a folder of extensions from which `pi` would not load the
+  brief. The command goes on with the other programs, names that file with the reason, and ends with an error.
 
 A hook is a help and no wall. Whoever has the files can take it out, and a session that is opened elsewhere does not have
 it. A rule that has to hold is held by a gate of the workflow: see
@@ -3942,8 +3942,8 @@ them.
 
 It prints nothing in a folder that is no factory, and nothing to an agent, a script or a gate that Satelle started.
 
-`satelle init` installs this hook in a new factory, so that each session of Claude Code and of agy gets the brief. In a
-factory that was made before, or where `init` left the file as it was,
+`satelle init` installs this hook in a new factory, so that each session of Claude Code, of agy and of pi gets the brief.
+In a factory that was made before, or where `init` left a file as it was,
 [`satelle install hooks`](#install-the-hooks-of-satelle) brings this hook with all others. For that of Claude Code alone,
 run this once in the checkout:
 
@@ -3962,9 +3962,9 @@ satelle claude install brief
   else in the file.
 - `satelle check` names each such hook in a note until then.
 - `satelle check` prints a note for each agent program with such an installer that an agent in `agents.toml` uses or that
-  is found on this machine, when no hook in the checked folder runs `satelle brief` at the start of its sessions. The
-  note names the program and the command, and is gone once the command was run in that folder. A script of yours that
-  calls `satelle brief` among other things is not seen.
+  is found on this machine, when no hook in the checked folder runs `satelle brief` at the start of its sessions, or for pi
+  when the file named below is not there. The note names the program and the command, and is gone once the command was
+  run in that folder. A script of yours that calls `satelle brief` among other things is not seen.
 - `satelle check` prints another note when `satelle.toml` sets no `session.skill`: the brief then has no words of the
   factory. A factory with only these notes passes, and neither asks the server anything.
 - A file that cannot be read as settings, or that is a link to a place outside of the checkout, is left as it is.
@@ -3987,9 +3987,31 @@ satelle agy install brief
 - Take away a line in `AGENTS.md`, or a hook of your own, that has agy run `satelle brief`. Otherwise a session gets the
   brief twice.
 
+For that of pi alone:
+
+```sh
+satelle pi install brief
+```
+
+- It writes an extension, `.pi/extensions/satelle-brief.js`. Commit it. To take the brief away again, delete that file.
+- Start pi in the top folder of the checkout, where it looks for extensions, with `satelle` on the `PATH`, and trust the
+  project when pi asks. With `--print` or in the modes for JSON and RPC pi does not ask: there the project has to be
+  trusted already, or pi is started with `--approve`.
+- The session has the brief before your first prompt. It does not come again for a prompt or a call of a tool, nor when a
+  session that still has it is resumed, forked or reloaded.
+- After the context was compacted the brief comes again, when it is no longer in the context. When pi compacts in the
+  middle of its work, it comes at the end of that turn.
+- When the brief cannot be made, pi shows the reason as a warning, and the session goes on.
+- A file of that name that Satelle did not write, or that was edited, is left as it is, and so is a `.pi` that links to a
+  place outside of the checkout. The command then says why it wrote nothing.
+- Where `.pi/extensions` has an `index.ts` or `index.js` of its own, or a `package.json` that lists extensions, pi loads
+  only those. The command refuses then: move the index into a folder below, or add `./satelle-brief.js` to the list.
+- An extension of yours that already runs `satelle brief` gives the session a second one. Take it away.
+
 For another agent program, have it run `satelle brief` when a session starts and again after its context was compacted,
 where it has a hook for that whose output the session reads. Where it has none, write in the file of instructions that it
-reads at the start, such as `AGENTS.md`, that it runs `satelle brief` first, and again after its context was compacted.
+reads at the start, such as `AGENTS.md`, that it runs `satelle brief` first unless it already has the brief, and again
+after its context was compacted. Claude Code, agy and pi may read that file too, and get the brief already.
 
 ## Keep a session from what another repository owns
 

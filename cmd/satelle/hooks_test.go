@@ -17,7 +17,9 @@ func TestOneCommandInstallsEveryHookAndASecondRunChangesNothing(t *testing.T) {
 		"agy":    filepath.Join(w.factory, ".agents/hooks.json"),
 		"pi":     filepath.Join(w.factory, ".pi/extensions/satelle-owns.ts"),
 	}
+	brief := filepath.Join(w.factory, piFile)
 	said := w.ok("install", "hooks")
+	w.contains(said, "wrote "+brief+": it has the hooks of pi: brief\n")
 	made, before := map[string]string{}, map[string]os.FileInfo{}
 	for program, path := range files {
 		hooks := "owns"
@@ -55,9 +57,11 @@ func TestOneCommandInstallsEveryHookAndASecondRunChangesNothing(t *testing.T) {
 	}
 	unchanged("claude", "install", "brief")
 	unchanged("agy", "install", "brief")
+	w.contains(w.ok("pi", "install", "brief"), "nothing to change", brief)
 	for program := range files {
 		unchanged(program, "install", "owns")
 	}
+	w.contains(unchanged("install", "hooks"), "nothing to change: "+brief)
 	if said := unchanged("install", "hooks"); strings.Contains(said, "git ignores") {
 		t.Errorf("of a file that git does not ignore it says\n%s", said)
 	}

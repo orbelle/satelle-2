@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/host"
+	"github.com/orbelle/satelle/v2/internal/browsertest"
 )
 
 func (w *world) in(dir string, env []string, name string, args ...string) (out, fault string, err error) {
@@ -486,7 +488,7 @@ func TestCheckAsksTheServerNothingForWhatTheBriefLacks(t *testing.T) {
 	if before == 0 {
 		t.Fatal("the machine did not reach the server that counts")
 	}
-	w.contains(w.ok("check"), withoutBrief(w.factory))
+	w.contains(w.ok("check"), withoutAnyBrief(w.factory))
 	if after := asked.Load(); after != before {
 		t.Errorf("check asked the server %d times", after-before)
 	}
@@ -505,4 +507,123 @@ func TestAnAgentThatSatelleStartsGetsNoBrief(t *testing.T) {
 	if said := w.brief(w.factory); !strings.Contains(said, "satelle ask ITEM FILE") {
 		t.Errorf("a session that a person opens is told\n%s", said)
 	}
+}
+
+const piFile = ".pi/extensions/satelle-brief.js"
+
+const standInForPi = `import("data:text/javascript;base64," + %q).then(extension => {
+	window.handlers = {};
+	window.entries = [];
+	window.notes = [];
+	window.asked = null;
+	extension.default({
+		on: (event, handler) => (handlers[event] ||= []).push(handler),
+		exec: (program, args) => new Promise(answer => { window.answer = answer; window.asked = [program, ...args]; }),
+		sendMessage: (message, options) => entries.push({type: "custom_message", ...message, ...options}),
+	});
+	window.fire = event => {
+		window.over = false;
+		const ctx = {sessionManager: {buildContextEntries: () => [...entries]}, ui: {notify: (text, kind) => notes.push(kind + ": " + text)}};
+		Promise.all(handlers[event].map(handler => handler({type: event}, ctx))).then(() => { window.over = true; });
+	};
+	return Object.keys(handlers).sort().map(event => event + " " + handlers[event].length);
+})`
+
+func TestASessionOfPiGetsTheBriefOnceBeforeItsFirstAnswer(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.ok("claude", "install", "brief")
+	w.ok("pi", "install", "brief")
+	text, err := os.ReadFile(filepath.Join(w.factory, piFile))
+	w.must(err)
+	c := browsertest.NewChromium(t)
+	var events []string
+	c.Run(fmt.Sprintf(standInForPi, base64.StdEncoding.EncodeToString(text)), &events)
+	if !slices.Equal(events, []string{"session_compact 1", "session_start 1"}) {
+		t.Errorf("it listens to %q", events)
+	}
+	type message struct {
+		Content     string
+		TriggerTurn *bool
+	}
+	fire := func(event, dir, program string) (ran int, has []message, notes []string) {
+		t.Helper()
+		c.Run(fmt.Sprintf("fire(%q)", event), nil)
+		for {
+			var asked []string
+			c.Wait("over || asked")
+			c.Run("asked", &asked)
+			if asked == nil {
+				break
+			}
+			ran++
+			if !slices.Equal(asked, []string{"satelle", "brief"}) {
+				t.Fatalf("it runs %q", asked)
+			}
+			out, fault, err := w.in(dir, w.env, program, asked[1:]...)
+			if err != nil && fault == "" {
+				fault = err.Error()
+			}
+			result, err := json.Marshal(map[string]any{"stdout": out, "stderr": fault, "killed": false})
+			w.must(err)
+			c.Run(fmt.Sprintf("(asked = null, answer(%s))", result), nil)
+		}
+		c.Run("entries", &has)
+		c.Run("notes", &notes)
+		return ran, has, notes
+	}
+	brief := w.brief(w.factory)
+	for _, step := range []struct {
+		when, before, event string
+		runs                int
+	}{
+		{"at the start", "", "session_start", 1},
+		{"resumed with the brief in it", "", "session_start", 0},
+		{"compacted with the brief kept", "", "session_compact", 0},
+		{"compacted without the brief", "entries.length = 0", "session_compact", 1},
+	} {
+		if step.before != "" {
+			c.Run(step.before, nil)
+		}
+		ran, has, notes := fire(step.event, w.factory, w.program)
+		if ran != step.runs || len(notes) != 0 || len(has) != 1 || has[0].Content != brief || has[0].TriggerTurn == nil || *has[0].TriggerTurn {
+			t.Errorf("%s satelle ran %d times, it is warned of %q and the session has %+v", step.when, ran, notes, has)
+		}
+	}
+	c.Run("entries.length = 0", nil)
+	if _, has, notes := fire("session_start", w.child, w.program); len(has) != 0 || len(notes) != 0 {
+		t.Errorf("outside of a factory the session has %+v and is warned of %q", has, notes)
+	}
+	if _, has, notes := fire("session_start", w.factory, filepath.Join(w.stage, "missing")); len(has) != 0 || len(notes) != 1 || !strings.Contains(notes[0], "no such file") {
+		t.Errorf("without the program the session has %+v and is warned of %q", has, notes)
+	}
+}
+
+func TestInstallingTheBriefForPiWritesOneFileAndASecondRunNone(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.ok("claude", "install", "brief")
+	w.commit(w.factory, "The brief for another program")
+	file := filepath.Join(w.factory, piFile)
+	w.contains(w.ok("pi", "install", "brief"), "wrote "+file, "commit that file")
+	if changed := w.git(w.factory, "status", "--porcelain", "--untracked-files=all"); changed != "?? "+piFile {
+		t.Errorf("it changed\n%s", changed)
+	}
+	first, err := os.Stat(file)
+	w.must(err)
+	w.contains(w.ok("pi", "install", "brief"), "nothing to change", file)
+	second, err := os.Stat(file)
+	w.must(err)
+	if !os.SameFile(first, second) || !first.ModTime().Equal(second.ModTime()) {
+		t.Error("the second run wrote the file again")
+	}
+}
+
+func TestAProgramThatOnlyGetsTheBriefIsStillNoAgent(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.ok("pi", "install", "brief")
+	w.ok("check")
+	w.edit("agents.toml", `program = "claude"`, `program = "pi"`)
+	w.refused(`.program is "pi", which Satelle has no adapter for`, "check")
 }

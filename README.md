@@ -131,8 +131,9 @@ For example, against a server that is there only for tests:
 SATELLE_TEST_POSTGRES_URL=postgres://postgres:secret@127.0.0.1:5432/postgres?sslmode=disable make test-postgres
 ```
 
-The tests of the story list open it in a real Chromium. They take the program
-that `SATELLE_TEST_BROWSER` names, else `chromium`, `chromium-browser`,
+The tests of the story list open it in a real Chromium, and a test of
+`./cmd/satelle` runs the extension for pi in one. They take the program that
+`SATELLE_TEST_BROWSER` names, else `chromium`, `chromium-browser`,
 `google-chrome`, `google-chrome-stable` or `chrome` on PATH. With none they fail
 with a message that says so. They never skip.
 
