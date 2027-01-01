@@ -88,7 +88,7 @@ func (c call) init(here string) error {
 	if err != nil {
 		return err
 	}
-	c.briefs(top)
+	c.firstHooks(top)
 	return nil
 }
 
@@ -100,7 +100,7 @@ func (c call) initFrom(here, from, within, revision string) error {
 	c.say("wrote .satelle from %s at %s", s.Source, s.Commit)
 	c.say("nothing of it was run. Its scripts will run on this machine once they are applied:")
 	c.say("read .satelle/scripts and .satelle/skills first, also for names and addresses of the source")
-	c.briefs(s.Top)
+	c.firstHooks(s.Top)
 	if len(s.Missing) != 0 {
 		c.say("this is still to be filled in or looked at, and satelle check names it too:")
 	}

@@ -21,12 +21,12 @@ workflow. Write the workflows under `.satelle` and commit them before
 `apply`. `satelle check .` in a worktree of a story fails when an open item
 would lose what it still needs.
 
-`init` also installs the brief for each agent program that has
-`satelle PROGRAM install brief`: today Claude Code, in `.claude/settings.json`.
-What others wrote in that file stays. A file that cannot be read, or that leads
-out of the repository, is left as it is: the factory is still made, and `init`
-names the file and the reason. Commit the file with `.satelle`. See
-[Tell a session what waits](#tell-a-session-what-waits).
+`init` also installs every hook that Satelle has for each agent program, as
+[`satelle install hooks`](#install-the-hooks-of-satelle) does. Commit the files
+that it names with `.satelle`. Where git ignores one, `init` names the line that
+does it. What others wrote in a file stays. A file that cannot be read, or that
+leads out of the repository, is left as it is: the factory is still made, and
+`init` names the file and the reason.
 
 `satelle status` lists the open work in the categories of
 [the pages](#the-pages-of-a-factory), and what is known of each entry under it.
@@ -83,9 +83,9 @@ that leads out of the source is refused, and so is a link.
   source are not taken. `init` lists what the workflows still need of them, and
   `satelle check` lists it again until it is filled in. Further repositories
   are added in `satelle.toml`.
-- The brief is installed as `satelle init` does it without a source, and for the
-  same programs: today Claude Code, in `.claude/settings.json`. The hooks of the
-  source are not taken.
+- Every hook of Satelle is installed, as `satelle init` does it without a source.
+  Commit the files that it names with `.satelle`. The hooks of the source are not
+  taken.
 - An address that holds a password, a token, a query or a fragment is refused:
   git asks its credential helper.
 - `init` runs nothing of the source. Its scripts run on this machine once they
@@ -3748,8 +3748,9 @@ satelle worker nut --tools    # also installs there what is missing of tools.tom
 
 ## Install the hooks of Satelle
 
-A hook is a command that an agent program runs by itself at a set moment of a session. Run this in the checkout of the
-factory, so that the sessions that people open there use Satelle:
+A hook is a command that an agent program runs by itself at a set moment of a session. `satelle init` installs them all
+in a new factory. In one that was made before, run this in the checkout, so that the sessions that people open there use
+Satelle:
 
 ```sh
 satelle install hooks
@@ -3794,9 +3795,9 @@ them.
 
 It prints nothing in a folder that is no factory, and nothing to an agent, a script or a gate that Satelle started.
 
-`satelle init` installs the brief in a new factory, so that each session of Claude Code gets it. In a factory that was
-made before, or where `init` left the file as it was, [`satelle install hooks`](#install-the-hooks-of-satelle) brings this
-hook with all others. For this one alone, run this once in the checkout:
+`satelle init` installs this hook in a new factory, so that each session of Claude Code gets the brief. In a factory that
+was made before, or where `init` left the file as it was, [`satelle install hooks`](#install-the-hooks-of-satelle) brings
+this hook with all others. For this one alone, run this once in the checkout:
 
 ```sh
 satelle claude install brief
@@ -3827,8 +3828,8 @@ reads at the start, such as `AGENTS.md`, that it runs `satelle brief` first, and
 ## Keep a session from what another repository owns
 
 `owns.toml` says which repository owns which command: see [owns.toml](SUBSTRATE.md#ownstoml). For the sessions that a
-person opens, [`satelle install hooks`](#install-the-hooks-of-satelle) brings the hook of each program with all others. For
-this one alone, run the line of each program that is used, once, in the checkout of the factory:
+person opens, `satelle init` and [`satelle install hooks`](#install-the-hooks-of-satelle) bring the hook of each program
+with all others. For this one alone, run the line of each program that is used, once, in the checkout of the factory:
 
 ```sh
 satelle claude install owns
