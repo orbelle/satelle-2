@@ -134,9 +134,16 @@ func LeftOf(hosts []cloud.Host, state engine.State) (left []string) {
 	if len(hosts) == 0 {
 		return nil
 	}
+	there := map[string]bool{}
+	for _, h := range hosts {
+		there[h.Worker()] = true
+	}
 	for _, t := range state.Schedules {
 		for worker := range t.Runs {
-			if _, numbered := cloud.Recorded(worker); numbered && !slices.ContainsFunc(hosts, func(h cloud.Host) bool { return h.Worker() == worker }) {
+			if there[worker] {
+				continue
+			}
+			if _, numbered := cloud.Recorded(worker); numbered {
 				left = with(left, worker)
 			}
 		}
@@ -225,9 +232,6 @@ func OfMachine(m Machine, works []Machine) []Issue {
 		return nil
 	}
 	i := Issue{Key: fmt.Sprintf("issue-away-%d", m.ID), Name: m.Short, For: engine.ForOrchestrator, Level: Stops, Follows: "No machine takes work", On: []Machine{m}}
-	if len(works) != 0 {
-		i.Level, i.Follows = Slows, "Takes no work, it goes on at "+shortsOf(works)
-	}
 	lacks := m.Lacks()
 	switch {
 	case m.Gone:
@@ -239,8 +243,12 @@ func OfMachine(m Machine, works []Machine) []Issue {
 	case len(lacks) != 0:
 		i.lacks(lacks, works)
 		i.Key = fmt.Sprintf("issue-lacks-%d", m.ID)
+		return []Issue{i}
 	default:
 		return nil
+	}
+	if len(works) != 0 {
+		i.Level, i.Follows = Slows, "Takes no work, it goes on at "+shortsOf(works)
 	}
 	return []Issue{i}
 }

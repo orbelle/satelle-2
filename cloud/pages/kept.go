@@ -53,6 +53,7 @@ type kept struct {
 	aimed   []epic
 	hosts   []cloud.Host
 	gone    []string
+	away    []string
 	due     []engine.Action
 	waits   map[string]string
 	led     bool
@@ -130,7 +131,7 @@ func (k *kept) lists(due []engine.Action) {
 		k.answered = k.given
 	}
 	k.status = k.summary(due)
-	views := engine.Views(k.applied, k.state, due, time.Now(), k.away())
+	views := engine.Views(k.applied, k.state, due, time.Now(), k.away)
 	k.stops = query.ListedIn(views, k.state)
 	k.now = map[string][]line{}
 	for _, l := range slices.Concat(k.status.Runs, k.status.Person, k.status.Orchestrator, k.status.OnHold, k.status.Waits, k.status.waiting()) {
@@ -142,7 +143,7 @@ func (k *kept) lists(due []engine.Action) {
 }
 
 func (k *kept) questions(it *engine.Item) (all []uint64) {
-	for _, call := range k.calls(it) {
+	for _, call := range k.callsWith(it, untold) {
 		all = append(all, call.ID)
 	}
 	return all
@@ -354,9 +355,9 @@ func (k *kept) sheet() page {
 }
 
 func (k *kept) meet(hosts []cloud.Host) {
-	was := k.away()
+	was := k.away
 	k.met(hosts)
-	if !slices.Equal(k.away(), was) {
+	if !slices.Equal(k.away, was) {
 		k.lists(k.due)
 	}
 }
@@ -364,9 +365,8 @@ func (k *kept) meet(hosts []cloud.Host) {
 func (k *kept) met(hosts []cloud.Host) {
 	prime, led := cloud.PrimeOf(hosts)
 	k.hosts, k.gone, k.waits, k.led = hosts, query.GoneOf(hosts), prime.Waits(), led
+	k.away = slices.Concat(k.gone, query.LeftOf(hosts, k.state))
 }
-
-func (k *kept) away() []string { return slices.Concat(k.gone, query.LeftOf(k.hosts, k.state)) }
 
 func (k *kept) instead(id string) string {
 	if len(k.hosts) != 0 && !k.led {
@@ -505,7 +505,7 @@ func (k *kept) summary(due []engine.Action) status {
 			s.Waits = append(s.Waits, l)
 		}
 	}
-	for _, e := range slices.Concat(engine.Failures(k.applied, k.state, k.away()), engine.StuckTrials(k.applied, k.state, time.Now())) {
+	for _, e := range slices.Concat(engine.Failures(k.applied, k.state, k.away), engine.StuckTrials(k.applied, k.state, time.Now())) {
 		s.Orchestrator = append(s.Orchestrator, line{Item: e.ID, Title: e.Title, Step: e.Step, What: e.What, Since: e.Since})
 	}
 	if set := k.applied.Sets[k.applied.Current]; set != nil {

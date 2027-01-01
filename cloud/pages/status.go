@@ -14,20 +14,22 @@ func until(at time.Time) string { return at.UTC().Format("2 Jan 15:04") + " UTC"
 
 func (p page) MachineStatus() table {
 	all := machines(p.Hosts, p.Status.Runs)
-	works := query.Able(query.Machines(p.Hosts))
-	place := func(m machine) int {
-		switch {
+	works, stands, places := query.Able(query.Machines(p.Hosts)), map[int64]chip{}, map[int64]int{}
+	for _, m := range all {
+		found := query.OfMachine(m.Machine, works)
+		switch stands[m.ID] = m.stood(found); {
 		case m.Gone:
-			return 0
-		case len(query.OfMachine(m.Machine, works)) != 0:
-			return 1
+			places[m.ID] = 0
+		case len(found) != 0:
+			places[m.ID] = 1
+		default:
+			places[m.ID] = 2
 		}
-		return 2
 	}
-	slices.SortStableFunc(all, func(a, b machine) int { return cmp.Compare(place(a), place(b)) })
+	slices.SortStableFunc(all, func(a, b machine) int { return cmp.Compare(places[a.ID], places[b.ID]) })
 	t := p.plants(all)
 	for i, m := range all {
-		r, stands := &t.Rows[i], p.stood(m, works)
+		r, stands := &t.Rows[i], stands[m.ID]
 		if r.Title.Tone, r.Title.Text = stands.Class, stands.Text; stands.Class != toneGood {
 			r.Stands = []cell{stateTag(stands)}
 		}
@@ -35,8 +37,7 @@ func (p page) MachineStatus() table {
 	return t
 }
 
-func (p page) stood(m machine, works []query.Machine) chip {
-	found := query.OfMachine(m.Machine, works)
+func (m machine) stood(found []query.Issue) chip {
 	switch {
 	case len(found) != 0:
 		return chip{Class: levels[found[0].Level], Text: found[0].Trouble}

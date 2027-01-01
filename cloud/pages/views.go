@@ -74,11 +74,13 @@ func (k *kept) turn(e placed) string {
 	case e.kind != engine.InActions:
 		return ""
 	}
-	left := k.left(e.it)
+	all := k.callsWith(e.it, untold)
+	asked := len(all) != 0
+	left := k.unanswered(all)
 	switch {
 	case e.it != nil && e.it.Paused != nil && e.it.Call != nil && !asksPerson(e.it):
 		return e.stands
-	case e.it != nil && len(k.calls(e.it)) == 0:
+	case e.it != nil && !asked:
 		return engine.Mover(k.applied, k.state, e.it.ID)
 	case e.it != nil && len(left) == 0:
 		return ""
@@ -274,13 +276,15 @@ func (k *kept) sort(views []engine.View) {
 		}
 		into.entries = append(into.entries, e)
 	}
-	others := func(e placed) int {
+	var persons, others []placed
+	for _, e := range actions.entries {
 		if k.turn(e) == engine.Operator {
-			return 0
+			persons = append(persons, e)
+		} else {
+			others = append(others, e)
 		}
-		return 1
 	}
-	slices.SortStableFunc(actions.entries, func(a, b placed) int { return others(a) - others(b) })
+	actions.entries = append(persons, others...)
 	k.views = slices.DeleteFunc(k.views, func(f folder) bool { return f.kind == engine.InStopped })
 	k.pull()
 	for _, f := range k.views {

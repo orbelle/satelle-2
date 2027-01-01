@@ -175,9 +175,9 @@ type machine struct {
 
 func machines(hosts []cloud.Host, runs []line) (all []machine) {
 	for _, of := range query.Machines(hosts) {
-		m := machine{Machine: of, Program: of.Compared(hosts)}
+		m, worker := machine{Machine: of, Program: of.Compared(hosts)}, of.Worker()
 		for _, run := range runs {
-			if m.Gone || run.Worker != m.Worker() {
+			if m.Gone || run.Worker != worker {
 				continue
 			}
 			if i := slices.IndexFunc(m.Runs, func(l line) bool { return l.Item == run.Item }); i < 0 {

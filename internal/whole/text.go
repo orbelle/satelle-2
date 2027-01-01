@@ -16,6 +16,8 @@ import (
 	"unicode/utf8"
 )
 
+var unread = reflect.TypeFor[json.RawMessage]()
+
 var errText = errors.New("the kept text is damaged")
 
 type Elsewhere struct {
@@ -41,6 +43,27 @@ func ReadText[T ~string | ~[]byte](data T, into any, held *Elsewhere) error {
 		return errText
 	}
 	return nil
+}
+
+func Parts(data []byte) (parts map[string]json.RawMessage, err error) {
+	r := &textReader{data: string(data)}
+	parts = map[string]json.RawMessage{}
+	err = r.list('{', '}', func() error {
+		name, err := r.text()
+		if err != nil {
+			return err
+		}
+		if err := r.takes(':'); err != nil {
+			return err
+		}
+		said, err := r.raw()
+		parts[name] = json.RawMessage(said)
+		return err
+	})
+	if err != nil || r.peek() != 0 {
+		return nil, errText
+	}
+	return parts, nil
 }
 
 func Changes(was, now []byte) (changed map[string]json.RawMessage, err error) {
@@ -72,6 +95,9 @@ func quoted(to []byte, s string) []byte {
 func (w *texts) write(to []byte, v reflect.Value) ([]byte, error) {
 	if v.Type() == moment {
 		return quoted(to, v.Interface().(time.Time).Format(time.RFC3339Nano)), nil
+	}
+	if v.Type() == unread && v.Len() != 0 {
+		return append(to, v.Bytes()...), nil
 	}
 	if w.held.holds(v.Type()) {
 		if name, there := w.held.Name(v.Interface()); there {
@@ -324,7 +350,19 @@ func (r *textReader) past() error {
 	return nil
 }
 
+func (r *textReader) raw() (string, error) {
+	r.peek()
+	from := r.at
+	err := r.past()
+	return r.data[from:r.at], err
+}
+
 func (r *textReader) read(v reflect.Value) error {
+	if v.Type() == unread {
+		said, err := r.raw()
+		v.SetBytes([]byte(said))
+		return err
+	}
 	first := r.peek()
 	if first == 'n' {
 		r.word()
@@ -358,7 +396,7 @@ func (r *textReader) read(v reflect.Value) error {
 	case reflect.Struct:
 		known := fieldsByName(v.Type())
 		return r.list('{', '}', func() error {
-			name, err := r.text()
+			name, err := r.quoted()
 			if err != nil {
 				return err
 			}
@@ -373,8 +411,10 @@ func (r *textReader) read(v reflect.Value) error {
 	case reflect.Slice:
 		v.Set(reflect.MakeSlice(v.Type(), 0, 0))
 		return r.list('[', ']', func() error {
-			v.Set(reflect.Append(v, reflect.Zero(v.Type().Elem())))
-			return r.read(v.Index(v.Len() - 1))
+			n := v.Len()
+			v.Grow(1)
+			v.SetLen(n + 1)
+			return r.read(v.Index(n))
 		})
 	case reflect.Map:
 		return r.entries(v)

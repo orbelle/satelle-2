@@ -55,6 +55,7 @@ func TestAStoredTextIsReadByATypeWhoseFieldsChanged(t *testing.T) {
 		Added *part
 		At    time.Time
 		Title string
+		Gone  json.RawMessage
 	}
 	data, err := WriteText(written, nil)
 	if err != nil {
@@ -64,8 +65,12 @@ func TestAStoredTextIsReadByATypeWhoseFieldsChanged(t *testing.T) {
 	if err := ReadText(data, &got, nil); err != nil {
 		t.Fatal(err)
 	}
-	if want := (story{Title: "Ode", step: "plan", At: at, Parts: []part{{0, "one"}}}); !reflect.DeepEqual(got, want) {
+	want := story{Title: "Ode", step: "plan", At: at, Parts: []part{{0, "one"}}, Gone: json.RawMessage(`{"a":[{"Name":"}"},{"Name":"\"]"}]}`)}
+	if !reflect.DeepEqual(got, want) {
 		t.Errorf("%s is read as %+v and not as %+v", data, got, want)
+	}
+	if again, err := WriteText(got, nil); err != nil || !strings.Contains(string(again), `"Gone":`+string(want.Gone)) {
+		t.Errorf("what was not read is written back as %s: %v", again, err)
 	}
 	for _, damaged := range []string{"", "{", `{"Title":}`, `{"Title":"Ode"`, `{"Title":"Ode"} more`, `{"Parts":[{"Kind":"one"}]}`} {
 		if err := ReadText([]byte(damaged), &story{}, nil); err == nil {

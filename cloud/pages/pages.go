@@ -538,9 +538,9 @@ func (h *Pages) show(k *kept, f Factory, factories []Factory, template string, b
 		p.Ask = ""
 	}
 	p.versioned(template, r)
-	body, err = render(template, p)
+	body, err = render(template, &p)
 	if l, ok := content.(*list); ok && err == nil && len(body) > limit {
-		body, err = l.shortened(func() ([]byte, error) { return render(template, p) })
+		body, err = l.shortened(func() ([]byte, error) { return render(template, &p) })
 	}
 	if err = cmp.Or(err, k.broke); err != nil {
 		return nil, "", err
@@ -548,7 +548,7 @@ func (h *Pages) show(k *kept, f Factory, factories []Factory, template string, b
 	if !slices.Equal(ids, left) {
 		h.remember(w, f.ID, left)
 	}
-	return body, p.untimed(body), nil
+	return body, p.untimed(r, body), nil
 }
 
 func (k *kept) worked(id string) bool {
@@ -580,7 +580,10 @@ func tagOf(body []byte) string {
 	return `"` + digest(body) + `"`
 }
 
-func (p page) untimed(body []byte) string {
+func (p page) untimed(r *http.Request, body []byte) string {
+	if _, inPart := inParts(r); inPart {
+		return ""
+	}
 	for _, token := range []string{p.Parts.OfContent, p.Parts.OfMenu} {
 		body = bytes.Replace(body, []byte(token), nil, 1)
 	}

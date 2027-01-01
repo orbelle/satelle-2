@@ -289,13 +289,13 @@ func (h *Pages) now(k *kept, f Factory, factories []Factory, w http.ResponseWrit
 	}
 	p.marks(mark, false, true)
 	p.versioned("now", r)
-	if body, err = render("now", p); cmp.Or(err, k.broke) != nil {
+	if body, err = render("now", &p); cmp.Or(err, k.broke) != nil {
 		return nil, "", cmp.Or(err, k.broke)
 	}
 	if !slices.Equal(ids, left) {
 		h.remember(w, f.ID, left)
 	}
-	return body, p.untimed(body), nil
+	return body, p.untimed(r, body), nil
 }
 
 func (p *page) menus() {

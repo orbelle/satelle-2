@@ -21,6 +21,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/orbelle/satelle/v2/internal/whole"
 	"github.com/orbelle/satelle/v2/ledger"
 	"github.com/orbelle/satelle/v2/staff"
 )
@@ -322,8 +323,8 @@ func (h Host) offered() map[string]json.RawMessage {
 	if h.said != nil {
 		return h.said
 	}
-	var said map[string]json.RawMessage
-	if json.Unmarshal(h.Offer, &said) != nil {
+	said, err := whole.Parts(h.Offer)
+	if err != nil {
 		return nil
 	}
 	lower := make(map[string]json.RawMessage, len(said))
@@ -368,13 +369,20 @@ func (h Host) DoesNow() string {
 func (h Host) Worker() string { return fmt.Sprintf("host %d", h.ID) }
 
 func NameOf(hosts []Host, id int64) string {
-	i := slices.IndexFunc(hosts, func(h Host) bool { return h.ID == id })
-	if i < 0 || hosts[i].Machine == "" {
+	name := ""
+	for i := range hosts {
+		if hosts[i].ID == id {
+			name = hosts[i].Machine
+			break
+		}
+	}
+	if name == "" {
 		return fmt.Sprintf("machine %d", id)
 	}
-	name := hosts[i].Machine
-	if slices.ContainsFunc(hosts, func(h Host) bool { return h.ID != id && h.Machine == name }) {
-		return fmt.Sprintf("%s (machine %d)", name, id)
+	for i := range hosts {
+		if hosts[i].ID != id && hosts[i].Machine == name {
+			return fmt.Sprintf("%s (machine %d)", name, id)
+		}
 	}
 	return name
 }

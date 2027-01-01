@@ -67,7 +67,13 @@ func asksPerson(it *engine.Item) bool {
 	return it.Call != nil && it.Call.For == engine.ForPerson && (it.Paused == nil || it.AsksOnHold())
 }
 
-func (k *kept) calls(it *engine.Item) (all []*engine.OpenCall) {
+func (k *kept) calls(it *engine.Item) []*engine.OpenCall { return k.callsWith(it, k.wordless) }
+
+func untold(_ *engine.Item, open engine.Attempt) *engine.OpenCall {
+	return &engine.OpenCall{ID: open.Event(), For: engine.ForPerson}
+}
+
+func (k *kept) callsWith(it *engine.Item, wordless func(*engine.Item, engine.Attempt) *engine.OpenCall) (all []*engine.OpenCall) {
 	if it == nil || it.Ended {
 		return nil
 	}
@@ -83,7 +89,7 @@ func (k *kept) calls(it *engine.Item) (all []*engine.OpenCall) {
 		case open.Call != nil:
 			all = append(all, open.Call)
 		default:
-			all = append(all, k.wordless(it, open))
+			all = append(all, wordless(it, open))
 		}
 	}
 	slices.SortFunc(all, func(a, b *engine.OpenCall) int { return cmp.Compare(a.ID, b.ID) })
@@ -116,8 +122,10 @@ func (k *kept) wordless(it *engine.Item, open engine.Attempt) *engine.OpenCall {
 	return call
 }
 
-func (k *kept) left(it *engine.Item) (open []*engine.OpenCall) {
-	return slices.DeleteFunc(k.calls(it), func(c *engine.OpenCall) bool { _, answered := k.given[c.ID]; return answered })
+func (k *kept) left(it *engine.Item) []*engine.OpenCall { return k.unanswered(k.calls(it)) }
+
+func (k *kept) unanswered(calls []*engine.OpenCall) []*engine.OpenCall {
+	return slices.DeleteFunc(calls, func(c *engine.OpenCall) bool { _, answered := k.given[c.ID]; return answered })
 }
 
 func (k *kept) first(it *engine.Item) *engine.OpenCall {
