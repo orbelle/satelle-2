@@ -77,6 +77,7 @@ type held struct {
 	events  map[string][]ledger.Event
 	pages   *pages.Pages
 	items   itemRows
+	raised  string
 }
 
 type itemRows struct {
@@ -194,7 +195,7 @@ func (h *held) removes() error {
 	}
 	defer conn.Close(context.Background())
 	if err := pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
-		for _, table := range slices.Concat(ofAFactory, []string{"members"}) {
+		for _, table := range slices.Concat(ofAFactory, []string{"members", "visits"}) {
 			if _, err := tx.Exec(ctx, "DELETE FROM cloud."+table+" WHERE factory = ANY(ARRAY(SELECT id FROM cloud.factories WHERE account = $1))", h.account); err != nil {
 				return err
 			}
@@ -289,7 +290,50 @@ func (s *source) Live(ctx context.Context, factory string, dated bool, shown str
 	if err != nil {
 		return nil, err
 	}
+	if err := s.raises(id); err != nil {
+		return nil, err
+	}
 	return s.held.server.LiveOf(ctx, id, dated, shown)
+}
+
+func (s *source) raises(factory int64) error {
+	s.mu.Lock()
+	hosts := slices.Clone(s.hosts)
+	s.mu.Unlock()
+	for i := range hosts {
+		hosts[i].Seen = time.Time{}
+	}
+	said, err := json.Marshal(hosts)
+	if err != nil {
+		return err
+	}
+	h, now := &s.held, string(said)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.raised == now {
+		return nil
+	}
+	h.raised = now
+	_, err = h.conn.Exec(context.Background(), "SELECT cloud.raises($1, ARRAY['active', 'agents', 'machines', 'menu', 'needs', 'status', 'waits'], 0)", factory)
+	return err
+}
+
+func (s *source) Shell(ctx context.Context, factory, item string) *kept.Shell {
+	id, err := s.prepared(ctx, factory, false)
+	if err != nil {
+		return nil
+	}
+	_, shell, err := s.held.server.Opens(ctx, s.held.session, factory, item)
+	if err != nil || shell == nil {
+		return nil
+	}
+	if err := s.raises(id); err != nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	shell.Machines, shell.Agents = len(s.hosts) != 0, slices.ContainsFunc(s.hosts, func(h cloud.Host) bool { return len(h.Agents) != 0 })
+	return shell
 }
 
 func (s *source) Asked(ctx context.Context, factory string, q *query.Question, own *string) (*kept.Live, error) {
@@ -308,6 +352,10 @@ func (s *source) opened(ctx context.Context, factory string, whole bool) (id int
 	s.mu.Lock()
 	s.states++
 	s.mu.Unlock()
+	return s.prepared(ctx, factory, whole)
+}
+
+func (s *source) prepared(ctx context.Context, factory string, whole bool) (id int64, err error) {
 	if id, err = s.holds(factory); err != nil {
 		return 0, err
 	}
@@ -431,8 +479,8 @@ func (s *source) stamp() string {
 	return fmt.Sprintf("%+v %+v", said, s.acts)
 }
 
-func (s *source) Look(_ context.Context, factory string) func(context.Context) (pages.Seen, error) {
-	return func(context.Context) (pages.Seen, error) {
+func (s *source) Look(_ context.Context, factory string) func(context.Context, ...string) (pages.Seen, error) {
+	return func(ctx context.Context, sections ...string) (pages.Seen, error) {
 		s.mu.Lock()
 		s.looked++
 		seen, unseen := pages.Seen{Head: uint64(len(s.events[factory])), Hosts: s.seen}, s.unseen
@@ -440,16 +488,35 @@ func (s *source) Look(_ context.Context, factory string) func(context.Context) (
 		s.held.mu.Lock()
 		id, held := s.held.of[factory]
 		s.held.mu.Unlock()
-		if !held {
+		if !held || unseen != nil {
 			return seen, unseen
+		}
+		var filled bool
+		if err := s.reads("SELECT EXISTS (SELECT FROM cloud.live WHERE factory = $1 AND filled IS NOT NULL)", id, &filled); err != nil {
+			return seen, err
+		}
+		if filled {
+			if _, err := s.holds(factory); err != nil {
+				return seen, err
+			}
+			if err := cmp.Or(s.raises(id), s.held.server.CatchUpOf(ctx, id)); err != nil {
+				return seen, err
+			}
+		}
+		person, err := s.held.server.Session(ctx, s.held.session)
+		if err != nil {
+			return seen, err
+		}
+		if _, _, seen.Versions, _, err = s.held.server.Look(ctx, person.ID, person.In(factory), sections...); err != nil {
+			return seen, err
 		}
 		return seen, cmp.Or(unseen, s.reads("SELECT coalesce((SELECT sequence FROM cloud.live WHERE factory = $1), 0), EXISTS (SELECT FROM cloud.live WHERE factory = $1 AND filled IS NOT NULL), coalesce((SELECT reached FROM cloud.replays WHERE factory = $1), 0)",
 			id, &seen.Reached.Sequence, &seen.Reached.Filled, &seen.Reached.Read))
 	}
 }
 
-func (s *source) LookAll(context.Context) func(context.Context) (pages.Seen, error) {
-	return func(ctx context.Context) (seen pages.Seen, err error) {
+func (s *source) LookAll(context.Context) func(context.Context, ...string) (pages.Seen, error) {
+	return func(ctx context.Context, _ ...string) (seen pages.Seen, err error) {
 		s.mu.Lock()
 		s.looked++
 		seen, err = pages.Seen{Factories: slices.Clone(s.factories)}, s.unseen

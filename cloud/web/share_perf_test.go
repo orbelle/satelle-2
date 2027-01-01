@@ -70,6 +70,7 @@ func (p *pinned) pauses(quota string) {
 	var holds sync.WaitGroup
 	holds.Go(func() {
 		defer syscall.Kill(p.pid, syscall.SIGCONT)
+		var since time.Time
 		next, used := time.NewTicker(period), time.Duration(0)
 		defer next.Stop()
 		reads := func() bool {
@@ -88,7 +89,7 @@ func (p *pinned) pauses(quota string) {
 				}
 				if !stopped && used >= may {
 					syscall.Kill(p.pid, syscall.SIGSTOP)
-					stopped = true
+					stopped, since = true, time.Now()
 				}
 				select {
 				case <-next.C:
@@ -105,22 +106,54 @@ func (p *pinned) pauses(quota string) {
 			}
 			if may = min(may, used) + each; may > used {
 				syscall.Kill(p.pid, syscall.SIGCONT)
+				if !since.IsZero() {
+					p.stood.Add(int64(time.Since(since)))
+					since = time.Time{}
+				}
 			}
 		}
 	})
-	ends := p.ends
-	p.ends = sync.OnceFunc(func() {
+	p.frees = sync.OnceFunc(func() {
 		stop()
 		holds.Wait()
+	})
+	ends, frees := p.ends, p.frees
+	p.ends = sync.OnceFunc(func() {
+		frees()
 		ends()
 	})
 	p.t.Cleanup(p.ends)
 }
 
+func (p *pinned) waited() time.Duration {
+	p.t.Helper()
+	if !scopes() {
+		return time.Duration(p.stood.Load())
+	}
+	text, err := os.ReadFile(filepath.Join("/sys/fs/cgroup", p.group(), "cpu.stat"))
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	m := regexp.MustCompile(`(?m)^throttled_usec (\d+)$`).FindSubmatch(text)
+	if m == nil {
+		p.t.Fatal("the control group of the server does not count how long it was held back")
+	}
+	n, err := strconv.ParseInt(string(m[1]), 10, 64)
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	return time.Duration(n) * time.Microsecond
+}
+
 func (p *pinned) share(quota string) {
 	p.t.Helper()
 	if !scopes() {
-		p.pauses(quota)
+		if p.frees != nil {
+			p.frees()
+		}
+		if quota != "100%" {
+			p.pauses(quota)
+		}
 		return
 	}
 	if out, err := exec.Command("systemctl", "--user", "set-property", "--runtime", filepath.Base(p.group()), "CPUQuotaPeriodSec=80ms", "CPUQuota="+quota).CombinedOutput(); err != nil {
@@ -432,6 +465,7 @@ func opening(path string) func(*load, string) (*http.Request, error) {
 		r, err := http.NewRequest(http.MethodGet, address+path, nil)
 		if err == nil {
 			r.AddCookie(l.browser.Cookie(l.server, "satelle-session"))
+			r.Header.Set("Satelle-Sections", "whole")
 		}
 		return r, err
 	}

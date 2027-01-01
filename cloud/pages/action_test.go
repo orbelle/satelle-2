@@ -356,7 +356,7 @@ func TestTheCommandIsCopiedAsItWasWritten(t *testing.T) {
 	copies("at the start")
 	d.Run("window.seen = document.querySelector('"+button+"')", nil)
 	d.change(func() { w.asks("sto_2", choosing) })
-	if got := d.tick(10 * time.Second); got != "changes page" {
+	if got := d.tick(10 * time.Second); got != "changes content,menu" {
 		t.Fatalf("the page asks for %q", got)
 	}
 	d.is("after a refresh", "seen.isConnected && document.querySelector('.views a[href$=\"/needs\"] .count')?.textContent === '2'")

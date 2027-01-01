@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
@@ -176,7 +178,54 @@ func (s *Server) Session(ctx context.Context, session string) (Account, error) {
 	return s.Visits(ctx, session, "")
 }
 
+type Shell struct {
+	Factory  string
+	Version  string
+	Set      *engine.Set
+	Machines bool
+	Agents   bool
+	Process  bool
+	Item     *string
+}
+
+type shellIn struct {
+	Factory  int64
+	Name     string
+	Version  string
+	Event    uint64
+	Said     *string
+	Machines bool
+	Agents   bool
+	Process  bool
+	Item     *string
+}
+
+var shelled = fmt.Sprintf(`(SELECT json_build_object('Factory', l.factory, 'Name', $3::text, 'Version', l.version, 'Event', b.event, 'Said', CASE WHEN NOT EXISTS (SELECT FROM unnest($4::bigint[], $5::bigint[]) k (factory, event) WHERE k.factory = l.factory AND k.event = b.event)
+		THEN (SELECT e.event FROM cloud.events e WHERE e.factory = l.factory AND e.sequence = b.event) END, 'Machines', h.any, 'Agents', h.agents, 'Item', (SELECT i.title FROM cloud.live_items i WHERE i.factory = l.factory AND i.id = $6),
+		'Process', EXISTS (SELECT FROM cloud.live_items i WHERE i.factory = l.factory AND i.open AND NOT i.task AND i.state->'Process' = 'true'))
+	FROM opened o JOIN cloud.live l ON l.factory = o.id AND l.filled IS NOT NULL JOIN cloud.live_sets b ON b.factory = l.factory AND b.version = l.version
+	CROSS JOIN LATERAL (SELECT count(*) > 0 AS any, coalesce(bool_or(CASE jsonb_typeof(h.agents) WHEN 'array' THEN jsonb_array_length(h.agents) > 0 END), false) AS agents FROM cloud.hosts h JOIN cloud.credentials c ON c.id = h.host
+		WHERE h.factory = l.factory AND h.removed IS NULL AND NOT (h.seen < clock_timestamp() - interval '%d seconds' AND %s)) h)`, int(forgotten.Seconds()), forWork)
+
+func (s *Server) Opens(ctx context.Context, session, factory, item string) (Account, *Shell, error) {
+	factories, events := s.by.sets.all()
+	var of *shellIn
+	a, err := s.enters(ctx, session, factory, ", "+shelled, []any{&of}, factories, events, text(item))
+	if err != nil || of == nil {
+		return a, nil, err
+	}
+	set, err := s.by.sets.in(setAt{of.Factory, of.Version, of.Event}, of.Said)
+	if err != nil || set == nil {
+		return a, nil, err
+	}
+	return a, &Shell{of.Name, of.Version, set, of.Machines, of.Agents, of.Process, of.Item}, nil
+}
+
 func (s *Server) Visits(ctx context.Context, session, factory string) (Account, error) {
+	return s.enters(ctx, session, factory, "", nil)
+}
+
+func (s *Server) enters(ctx context.Context, session, factory, more string, into []any, with ...any) (Account, error) {
 	var a Account
 	var all []reach
 	var cleared []clearedIn
@@ -184,8 +233,8 @@ func (s *Server) Visits(ctx context.Context, session, factory string) (Account, 
 	if factory != "" {
 		args, seen = append(args, factory), visiting
 	}
-	err := s.pool.QueryRow(ctx, seen+"SELECT a.id, "+called+", a.email, "+isOwner+", "+reaching("a.id", calledMaker)+", "+clears+` FROM cloud.sessions s JOIN cloud.accounts a ON a.id = s.account
-		WHERE s.hash = $1 AND s.expires > now() AND (`+isOwner+" OR "+isMember+" OR "+isGuest+")", args...).Scan(&a.ID, &a.Principal, &a.Email, &a.Owner, &all, &cleared)
+	err := s.pool.QueryRow(ctx, seen+"SELECT a.id, "+called+", a.email, "+isOwner+", "+reaching("a.id", calledMaker)+", "+clears+more+` FROM cloud.sessions s JOIN cloud.accounts a ON a.id = s.account
+		WHERE s.hash = $1 AND s.expires > now() AND (`+isOwner+" OR "+isMember+" OR "+isGuest+")", append(args, with...)...).Scan(append([]any{&a.ID, &a.Principal, &a.Email, &a.Owner, &all, &cleared}, into...)...)
 	a.reach(all)
 	a.clears(cleared)
 	return a, missing(err)

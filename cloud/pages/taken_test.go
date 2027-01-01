@@ -10,6 +10,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/orbelle/satelle/v2/cloud/pages"
 	"github.com/orbelle/satelle/v2/internal/browsertest"
 	"github.com/orbelle/satelle/v2/web/assets"
 )
@@ -82,7 +83,7 @@ func (w *world) mute(width int, switches ...string) *mute {
 		m.answers(true)
 	})
 	mux.HandleFunc("/f/", func(rw http.ResponseWriter, r *http.Request) {
-		clicked := r.Header.Get("Satelle-Refresh") == ""
+		clicked := r.Header.Get(pages.Refreshes) == "" && r.Header.Get(pages.Sections) == ""
 		m.mu.Lock()
 		if clicked {
 			m.asked = append(m.asked, r.Method+" "+r.URL.RequestURI())

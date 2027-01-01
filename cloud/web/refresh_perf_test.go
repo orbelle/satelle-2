@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
+	"github.com/orbelle/satelle/v2/cloud/pages"
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
@@ -25,6 +26,7 @@ func (l *large) wire(path string) (sent, got int, took time.Duration) {
 		l.t.Fatal(err)
 	}
 	r.AddCookie(l.browser.Cookie(l.server, "satelle-session"))
+	r.Header.Set(pages.Sections, pages.Whole)
 	asked, err := httputil.DumpRequestOut(r, true)
 	if err != nil {
 		l.t.Fatal(err)
@@ -108,6 +110,7 @@ func TestTheLoadOfTwentyOpenPagesAC8(t *testing.T) {
 								return cost{}, err
 							}
 							r.AddCookie(l.browser.Cookie(l.server, "satelle-session"))
+							r.Header.Set(pages.Sections, pages.Whole)
 							if tag != "" {
 								r.Header.Set("If-None-Match", tag)
 							}

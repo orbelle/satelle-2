@@ -291,7 +291,7 @@ func TestTheButtonsOfAnItemFollowARefresh(t *testing.T) {
 		d.is(what+", before", fmt.Sprintf("%s === %q", names, before))
 		d.requests()
 		d.change(do)
-		if got := d.tick(10 * time.Second); got != "changes page" {
+		if got := d.tick(10 * time.Second); got != "changes content,menu" {
 			t.Errorf("%s: the page asks for %q", what, got)
 		}
 		d.is(what, fmt.Sprintf("%s === %q", names, after))

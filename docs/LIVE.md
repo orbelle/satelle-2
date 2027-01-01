@@ -300,8 +300,8 @@ Reasons for the load:
 
 ## How many statements a page takes
 
-At most 10 for each page that [`make measure-pages`](RUN.md#what-the-pages-cost-on-a-real-ledger) loads, with the check of the sign-in, which also
-notes the visit. The look at a factory that somebody has open, every 5 seconds, is not made by a load and is not among them. Eight are the
+At most 10 for each page and the section that loads after it, together. This holds for each page that [`make measure-pages`](RUN.md#what-the-pages-cost-on-a-real-ledger) loads, with the check of the sign-in in both requests. The first request is
+one statement, which also notes the visit and reads what the page needs before its content. The look at a factory that somebody has open, every 5 seconds, is not made by a load and is not among them. Eight are the
 same for every page: the sign-in, the begin and the end of the snapshot, the row of `live`, the open items, what these name, the machines
 and the acts. So a page has two for its own content. Therefore the page of one item is told to the reading of the open items, which brings
 an ended one with it, and one statement returns the `tale`, the numbers of all events of the item, the at most 100
@@ -426,8 +426,8 @@ and no program is added. What many writers at once cost each other by the notice
 
 ## How a change is seen
 
-A section is a part of a page with a name of the program: `active`, `agents`, `epics`, `flows` for the page of the workflows, `inbox`, `machines`,
-`members`, `menu`, `needs`, `performance`, `settings`, `status`, `stories`, `tasks`, `waits`, and `item:ID` for the page of one item. An ID of more than
+A section is a part of a page with a name of the program: `active`, `agents`, `epics`, `flows` for the page of the workflows, `inbox`, `load` for what one machine says of its load, `machines`,
+`members`, `menu`, `needs`, `performance`, `settings`, `status`, `stories`, `tasks`, `values` for the categories, tags and repositories that a form suggests, `waits`, and `item:ID` for the page of one item. An ID of more than
 1000 bytes stands there as its hash. Its row in `live_sections`
 has a `version` that rises with each change, and the `event` that changed it last. So these are one read by the key each:
 
@@ -436,8 +436,13 @@ has a `version` that rises with each change, and the `event` that changed it las
 
 A view of one item uses `live_items.event` in the same way.
 
+A page has two parts that are fetched by themselves. `menu` is a section of its own. The content shows one or more of the others: Active shows
+`active`, and the page of an action `active`, `needs` and the section of its item. `cloud/pages/part.go` has the list. So an open page sends the versions of these, and the
+content is due when one of them is higher. `menu` is raised by an event that changes one of its numbers or a tag, and not by a message or an entry of a story.
+
 What is no event raises the version too, in the transaction that stores it: a machine that comes, goes or tells something
-new, an act that is sent, taken or called back, a member. A machine that only renews its lease raises nothing. In doubt a section is
+new, an act that is sent, taken or called back, a member. A machine that only renews its lease raises nothing, one that only tells new figures
+of its load raises `load`, and one with a new check of an agent `agents`, `load` and `status`. In doubt a section is
 raised: a rise too many costs one reading, and a missing one would leave a page old. Not all of these hold the lock of the factory, since an act is
 stored without it. So the function `cloud.raises` takes a lock of its own for the sections of a factory. It is the last write of
 each transaction, so whoever has that lock waits for no other.
@@ -450,7 +455,7 @@ next changes by itself, and is asked for again then.
 | Story | What it builds on |
 |---|---|
 | sto_022d61a0 | one function works out a section, from rows on the server and from the local state on a machine |
-| sto_a541c921 | a refresh sends the versions that the page has, and fetches the sections with another one |
+| sto_59933d44 | a refresh sends the versions that the page has, and fetches the sections with another one. This is built, and [HOSTING.md](HOSTING.md) says what a page asks for |
 | sto_e668fa87 | a copy keeps a section under its name, its version and the rights of the asker. It is not used after the moment at which it changes by itself |
 | sto_6ebea44d | a copy listens for the notice where the address gives it a session of its own. It finds that out by a notice to itself, so there is no setting. Else it looks at `live_sections` |
 

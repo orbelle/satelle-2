@@ -476,6 +476,7 @@ func (p page) stuck(all []query.Agent) map[string]query.Issue {
 func (p page) crew(all []query.Agent, stuck map[string]query.Issue) table {
 	t := p.table("agents", "No agent is known yet.")
 	t.Bare = true
+	shorts := cloud.Shorts(p.Hosts)
 	for _, a := range all {
 		r := p.row(cell{}, agentKey(a.Name), viewAt(atAgents, agentKey(a.Name)), a.Name)
 		r.Stands = []cell{stateTag(p.over(a))}
@@ -485,7 +486,7 @@ func (p page) crew(all []query.Agent, stuck map[string]query.Issue) table {
 		for _, h := range p.Hosts {
 			if !h.Gone && slices.ContainsFunc(h.Agents, func(n cloud.Agent) bool { return n.Name == a.Name }) {
 				on := p.label(&engine.Item{}, ofMachine, cloud.NameOf(p.Hosts, h.ID))
-				on.Text, on.Whole = cloud.Shorts(p.Hosts)[h.ID], on.Value
+				on.Text, on.Whole = shorts[h.ID], on.Value
 				r.Under = append(r.Under, cell{Class: "on", Chips: []chip{on}})
 			}
 		}

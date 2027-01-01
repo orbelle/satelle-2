@@ -19,6 +19,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/pages"
+	kept "github.com/orbelle/satelle/v2/cloud/store"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/internal/browsertest"
 	"github.com/orbelle/satelle/v2/ledger"
@@ -231,7 +232,7 @@ func (s *source) Files(context.Context) []ledger.Attachment { return s.files }
 
 func (s *source) Keep(context.Context, string) error { return s.unkept }
 
-func (s *source) Detached(context.Context, string) ([]cloud.Detached, error) { return s.detached, nil }
+func (s *source) DetachedIn(*kept.Live) []cloud.Detached { return s.detached }
 
 func (s *source) Detach(ctx context.Context, _ string, a cloud.Act, act string, n int, _ string) error {
 	s.mu.Lock()
@@ -445,6 +446,7 @@ func (w *world) toPatron(id string) engine.Action {
 func (w *world) get(path string, header ...string) *httptest.ResponseRecorder {
 	w.t.Helper()
 	r := httptest.NewRequest("GET", path, nil)
+	r.Header.Set(pages.Sections, pages.Whole)
 	for i := 0; i < len(header); i += 2 {
 		r.Header.Set(header[i], header[i+1])
 	}
@@ -787,6 +789,11 @@ func TestAHiddenFactoryAnswersAsOneThatDoesNotExistAC7(t *testing.T) {
 				t.Errorf("AC7: without a slash the hidden factory answers %d and a missing one %d", hidden.Code, missing.Code)
 			}
 			continue
+		}
+		for _, asks := range []string{"", "content,menu", "menu"} {
+			if part := w.get("/f/fac_2"+path, pages.Sections, asks); part.Code != http.StatusNotFound || part.Body.String() != hidden.Body.String() {
+				t.Errorf("AC7: %q of %s of a hidden factory answers %d:\n%s", asks, path, part.Code, part.Body)
+			}
 		}
 		if hidden.Code != http.StatusNotFound || hidden.Body.String() != missing.Body.String() || fmt.Sprint(hidden.Header()) != fmt.Sprint(missing.Header()) {
 			t.Errorf("AC7: %s of a hidden factory answers %d %v, and of a missing one %d %v", path, hidden.Code, hidden.Header(), missing.Code, missing.Header())

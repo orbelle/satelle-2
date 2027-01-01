@@ -195,7 +195,7 @@ func TestARefusedAnswerPutsTheActionBackInItsPlaceAtTheNextRefresh(t *testing.T)
 		}
 	}
 	d.change(func() { w.refuse(w.last(), "the shop is closed") })
-	if got := d.tick(10 * time.Second); got != "changes page" {
+	if got := d.tick(10 * time.Second); got != "changes content" {
 		t.Errorf("after the refusal the page asks for %q", got)
 	}
 	d.is("after the refusal", rowsThere+" === 's-sto_1 s-sto_2 s-sto_3'")
@@ -251,7 +251,7 @@ func TestWithNoPrimeAnAnsweredActionStaysMarkedWithItsAnswerInPlaceOfItsButtons(
 				w.source.hosts, w.source.seen = all, all
 			}
 		})
-		if got := d.tick(10 * time.Second); got != "changes page" {
+		if got := d.tick(10 * time.Second); got != "changes content,menu" {
 			t.Errorf("once a machine is prime: %t, the page asks for %q", prime, got)
 		}
 		d.is(fmt.Sprintf("a machine is prime: %t", prime), rowsThere+" === '"+rows+"'")

@@ -1,9 +1,12 @@
 package pages
 
 import (
+	"cmp"
 	"net/http"
+	"net/url"
 	"strings"
 
+	"github.com/orbelle/satelle/v2/cloud/store"
 	"github.com/orbelle/satelle/v2/engine"
 )
 
@@ -32,6 +35,8 @@ type skeleton struct {
 	underway
 	Page  string
 	Title string
+	Named bool
+	Whole string
 	at    string
 }
 
@@ -44,12 +49,39 @@ func (p page) unmade() bool {
 	return unmade
 }
 
-func (h *Pages) reading(w http.ResponseWriter, r *http.Request, f Factory, factories []Factory, template string, far underway, mark string) ([]byte, string, error) {
+func (k *kept) entitled(template string, query url.Values) (title, at string) {
+	of, known := headings[template]
+	if !known {
+		return "", ""
+	}
+	title, at = of.title, k.to(of.at)
+	switch template {
+	case "inbox":
+		title = k.inbox().Label()
+	case "stories":
+		l := &list{query: query}
+		if title = l.Heading(); l.repository() != "" {
+			at = k.to(inRepository(l.repository()))
+		}
+	}
+	return title, at
+}
+
+func (h *Pages) reading(w http.ResponseWriter, r *http.Request, f Factory, factories []Factory, template string, far underway, mark string, shell *store.Shell) ([]byte, string, error) {
 	ctx, k := r.Context(), newKept(f.ID, f.Name)
 	p := page{Layout: h.layout(r, f.Name), kept: k, Name: f.Name, Base: Address(f.ID), Mark: mark, access: h.source.Access(ctx, f.ID), query: r.URL.Query()}
 	h.heads(r, &p.Layout, f, factories)
 	p.Layout.Keep, p.Layout.Again, p.Ask, p.Silent = keptAs(w, r, template), again, p.Base+"changes?late=1", !p.Sees() || template == "github"
-	if p.Sees() {
+	if shell != nil {
+		p.Ask, p.Layout.Again = p.Base+"changes", "0; url="+wholeOf(r)
+		k.applied = engine.Applied{Current: shell.Version, Sets: map[string]*engine.Set{shell.Version: shell.Set}}
+		p.menu = k.outline(nil)
+		for count, is := range map[*int]bool{&p.menu.Machines: shell.Machines, &p.menu.Agents: shell.Agents, &p.menu.Process: shell.Process} {
+			if is {
+				*count = 1
+			}
+		}
+	} else if p.Sees() {
 		applied, found, err := h.source.Settings(ctx, f.ID)
 		if err != nil {
 			return nil, "", err
@@ -64,19 +96,13 @@ func (h *Pages) reading(w http.ResponseWriter, r *http.Request, f Factory, facto
 			return nil, "", err
 		}
 		p.menu = k.outline(hosts)
-		p.menu.Lanes = []lane{{Label: headings["view"].title, At: headings["view"].at}}
 	}
+	p.menu.Lanes = []lane{{Label: headings["view"].title, At: headings["view"].at}}
 	s := skeleton{underway: far, Page: template}
-	if of, known := headings[template]; known {
-		s.Title, s.at = of.title, k.to(of.at)
-	}
-	switch template {
-	case "inbox":
-		s.Title = k.inbox().Label()
-	case "stories":
-		l := &list{query: p.query}
-		if s.Title = l.Heading(); l.repository() != "" {
-			s.at = k.to(inRepository(l.repository()))
+	s.Title, s.at = k.entitled(template, p.query)
+	if shell != nil {
+		if s.Whole = wholeOf(r); template == "story" {
+			s.Title, s.Named = cmp.Or(*shell.Item, r.PathValue("item")), true
 		}
 	}
 	if s.Title != "" {

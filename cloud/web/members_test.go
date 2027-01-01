@@ -585,11 +585,14 @@ func TestMembersSaysWhenAPersonOrTheirAIClientWasLastInThisFactory(t *testing.T)
 	}
 	aged()
 	open("/f/north/", "Satelle-Refresh", "1")
+	open("/f/north/", "Satelle-Sections", "content,menu")
+	open("/f/north/", "Satelle-Sections", "menu", "Satelle-Refresh", "1")
+	open("/f/north/?whole=1")
 	open("/f/north/changes")
 	c.asks(b, "south", url.Values{})
 	b.Open(c.server + "/f/")
 	if got := last(); !strings.HasPrefix(got, "2h ") {
-		t.Errorf("a tab that refreshes itself, or a visit elsewhere, is a visit: %q", got)
+		t.Errorf("a tab that refreshes itself, a part of a page, or a visit elsewhere, is a visit: %q", got)
 	}
 	open("/f/north/agents")
 	renewed("opening a page")

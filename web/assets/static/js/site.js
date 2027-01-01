@@ -408,7 +408,7 @@
       } else {
         old.setAttribute(name, value);
       }
-      changed = changed || old.type !== 'hidden';
+      changed = changed || old.type !== 'hidden' && name !== 'data-version';
     }
     Array.from(now.attributes).forEach(function (a) { set(a.name, a.value); });
     Array.from(old.attributes).forEach(function (a) { set(a.name, now.getAttribute(a.name)); });
@@ -600,6 +600,12 @@
 
   // Leaves only what was kept in the given session.
   function forget(but) {
+    save(places().map(function (place) {
+      if (place.texts && place.texts.form !== but) {
+        delete place.texts;
+      }
+      return place;
+    }));
     [lists, pages].forEach(function (shelf) {
       records(shelf).forEach(function (one) {
         if (one.form !== but) {
@@ -646,10 +652,27 @@
     }
   }
 
+  // The server sends a page before its content, and the menu with its numbers
+  // comes with the content. Each of the two has a version, by which the server
+  // says at a refresh whether it changed. The source is what the server sent of
+  // the page that is shown, before this script changed anything in it.
+  var parts = { content: '.entries', menu: '.views' };
+  var source = null;
+  var arrive = null;
+
+  // A browser without scripts is given whole pages by this cookie.
+  if (/(^|; )satelle-plain=/.test(document.cookie)) {
+    document.cookie = 'satelle-plain=; Max-Age=0; Path=/f/';
+  }
+
+  function loading() {
+    return document.querySelector('#main [data-loading]');
+  }
+
   // Keeps the page that is left when it is a list that the server confirmed, and that the browser may keep.
   function keep(place) {
     var bar = document.querySelector('.mail #refresh');
-    if (!bar || !kind(document) || document.querySelector('[data-reading]') || bar.querySelector('time').parentNode.hidden || !place && document.querySelector('a.back') || !live()) {
+    if (!bar || !kind(document) || loading() || document.querySelector('[data-reading]') || bar.querySelector('time').parentNode.hidden || !place && document.querySelector('a.back') || !live()) {
       return;
     }
     var about = { form: session(document), left: Date.now(), place: place };
@@ -663,7 +686,7 @@
 
   // Keeps the data that is shown, as the server sent it at the given time.
   function hold(html, at) {
-    if (kind(document) && session(document) && live() && !document.querySelector('[data-reading]')) {
+    if (kind(document) && session(document) && live() && !loading() && !document.querySelector('[data-reading]')) {
       var about = { form: session(document), left: at, kind: kind(document), title: document.title };
       store(pages, pages.prefix + shownAt, JSON.stringify(about) + '\n' + html);
     }
@@ -748,6 +771,7 @@
     }
     var words = main && reading(document);
     if (!words) {
+      source = main && main.querySelector('.mail') ? main.cloneNode(true) : null;
       if (main && !(way && way.type === 'back_forward')) {
         hold(main.innerHTML, Date.now());
       }
@@ -796,12 +820,15 @@
     var rows = Array.from(document.querySelectorAll('tr.row[id]'));
     if (!rows.length) {
       keep(null);
+      if (!loading() && document.querySelector('.entries')) {
+        save([{ at: listAt(shownAt), top: scrollY, texts: texts() }].concat(places().filter(function (other) { return other.at !== listAt(shownAt); })));
+      }
       return;
     }
     function top(row) { return row.getBoundingClientRect().top; }
     var row = rows.find(function (e) { return top(e) >= 0; }) || rows[rows.length - 1];
     var at = listAt(shownAt);
-    var place = { at: at, row: row.id, top: top(row) };
+    var place = { at: at, row: row.id, top: top(row), texts: texts() };
     save([place].concat(places().filter(function (other) { return other.at !== at; })));
     keep(place);
   }
@@ -818,13 +845,78 @@
       delete place.back;
       save(all);
     }
-    if (again && place) {
+    if (again && place && loading()) {
+      arrive = function () {
+        retype(place.texts);
+        land(place);
+      };
+    } else if (again && place) {
       land(place);
+    }
+  }
+
+  // What the person typed or chose in the forms of this page, by the field. The
+  // browser brings it back itself, but not into content that comes after the page.
+  function written() {
+    var found = [];
+    var count = {};
+    document.querySelectorAll('.entries form').forEach(function (form) {
+      Array.from(form.elements).forEach(function (field) {
+        if (form.method !== 'post' || !field.name || field.autocomplete === 'off' || /^(hidden|submit|button|file|password|fieldset)$/.test(field.type)) {
+          return;
+        }
+        var tick = /^(radio|checkbox)$/.test(field.type);
+        var key = [form.getAttribute('action'), field.name, tick ? field.value : ''].join(' ');
+        count[key] = (count[key] || 0) + 1;
+        found.push({ field: field, key: key + ' ' + count[key], what: tick ? 'checked' : 'value' });
+      });
+    });
+    return found;
+  }
+
+  function texts() {
+    var all = written().filter(function (e) {
+      var field = e.field;
+      if (field.tagName === 'SELECT') {
+        return !field.selectedOptions.length || !field.selectedOptions[0].defaultSelected && field.selectedIndex !== 0;
+      }
+      return field[e.what] !== (e.what === 'checked' ? field.defaultChecked : field.defaultValue);
+    });
+    return all.length && live() ? { form: session(document), all: all.map(function (e) { return [e.key, e.field[e.what]]; }) } : undefined;
+  }
+
+  function retype(texts) {
+    var all = new Map(texts && texts.form === session(document) ? texts.all : []);
+    written().forEach(function (e) {
+      if (all.has(e.key)) {
+        e.field[e.what] = all.get(e.key);
+        e.field.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+    });
+  }
+
+  // Does what the browser does once it has read a page, for the content that came after it.
+  function arrived() {
+    var aim = document.getElementById(decodeURIComponent(location.hash.slice(1)));
+    var first = document.querySelector('#main [autofocus]');
+    if (arrive) {
+      arrive();
+    } else if (aim && !scrollY) {
+      aim.scrollIntoView({ behavior: 'instant' });
+      kept = scrollY;
+    }
+    arrive = null;
+    if (first && document.activeElement === document.body) {
+      first.focus({ preventScroll: true });
     }
   }
 
   // Scrolls to a place in the list, and to the row of the item that was open when that is out of view.
   function land(place) {
+    if (!place.row) {
+      reach(place.top);
+      return;
+    }
     var row = document.getElementById(place.row);
     if (!row) {
       return;
@@ -1175,10 +1267,10 @@
     waitFor('', Array.from(fields.values()).reduce(function (sum, value) { return sum + (value.size || 0); }, 0));
   }
 
-  function request(address) {
+  function request(address, asks) {
     var stop = new AbortController();
     var late = setTimeout(function () { stop.abort(); }, patience);
-    return fetch(address, { headers: { 'Satelle-Refresh': '1' }, redirect: 'manual', signal: stop.signal }).then(function (answer) {
+    return fetch(address, { headers: asks || { 'Satelle-Refresh': '1' }, redirect: 'manual', signal: stop.signal }).then(function (answer) {
       if (answer.type === 'opaqueredirect') {
         throw new Error('out');
       }
@@ -1198,6 +1290,7 @@
     var longest = 300000;
     var idle = 60000;
     var news = 'New data is shown.';
+    var unread = 'This part cannot be read now. It is asked for again.';
     var main = document.getElementById('main');
     var link = bar.querySelector('a');
     var button = bar.querySelector('button');
@@ -1207,7 +1300,7 @@
     var mark = bar.getAttribute('data-mark');
     var began = Date.now();
     var checked = since || began;
-    var wait = beat;
+    var wait = loading() ? 1000 : beat;
     var busy = false;
     var asking = 0;
     var held = null;
@@ -1240,7 +1333,7 @@
 
     // Whether the data that is shown stays, as the page that came has none.
     function stays(now) {
-      return Boolean(reading(now)) && !reading(document) && !emptied && session(now) === session(document) &&
+      return Boolean(reading(now)) && !reading(document) && !loading() && !emptied && session(now) === session(document) &&
         (!kind(now) || !kind(document) || kind(now) === kind(document));
     }
 
@@ -1275,7 +1368,7 @@
         return;
       }
       var left = used + idle - Date.now();
-      if (left <= 0 && main.querySelector('[data-reading]')) {
+      if (left <= 0 && main.querySelector('[data-reading], [data-loading]')) {
         left = idle;
       }
       if (left > 0) {
@@ -1318,12 +1411,12 @@
     }
 
     // An answer that something newer was asked after never comes.
-    function get(address) {
+    function get(address, asks) {
       var mine = asking;
       function newest(then) {
         return function (value) { return mine === asking ? then(value) : new Promise(function () {}); };
       }
-      return request(address).then(newest(function (text) { return text; }), newest(function (error) { throw error; }));
+      return request(address, asks).then(newest(function (text) { return text; }), newest(function (error) { throw error; }));
     }
 
     function selected() {
@@ -1351,6 +1444,7 @@
         return false;
       }
       var changed = false;
+      var waits = loading();
       held = null;
       still(function () {
         var ring = [];
@@ -1367,7 +1461,9 @@
           focus.focus({ preventScroll: true });
         }
         copies();
-        shown();
+        if (!loading()) {
+          shown();
+        }
       });
       emptied = false;
       lift();
@@ -1382,16 +1478,28 @@
       });
       forget(session(document));
       hold(raw, checked);
-      return changed;
+      if (waits && !loading()) {
+        arrived();
+      }
+      return changed && !waits;
     }
 
+    // Takes what the server sent. A part that it left out is the one that came before.
     function take(text) {
       var now = new DOMParser().parseFromString(text, 'text/html');
+      var next = now.getElementById('main');
+      next.querySelectorAll('[data-left]').forEach(function (gap) {
+        if (gap.matches('.entries')) {
+          now.title = document.title;
+        }
+        gap.replaceWith(now.importNode(source.querySelector('.' + gap.className), true));
+      });
       var its = now.getElementById('refresh');
       if (!its && !barless) {
         throw new Error('fault');
       }
-      raw = now.getElementById('main').innerHTML;
+      source = next.querySelector('.mail') ? next.cloneNode(true) : null;
+      raw = next.innerHTML;
       zones(now);
       ids(now);
       held = now;
@@ -1400,6 +1508,68 @@
         checked = Date.now();
       }
       return its ? its.getAttribute('data-mark') : '';
+    }
+
+    function version(part) {
+      var place = (source || main).querySelector(parts[part]);
+      return !over() && !emptied && place && place.getAttribute('data-version') || '';
+    }
+
+    // The address that says what changed since the versions that are here.
+    function asks(now) {
+      var at = new URL(bar.getAttribute('data-ask'), document.URL);
+      Object.keys(parts).forEach(function (part) {
+        if (version(part)) {
+          at.searchParams.set(part, version(part));
+        }
+      });
+      if (now) {
+        at.searchParams.set('now', '1');
+      }
+      return at.href;
+    }
+
+    // Fetches these parts, or the page as one when none is named. Where both
+    // cannot be read each is asked for alone, as the other may be there.
+    function bring(names, first) {
+      var head = first ? {} : { 'Satelle-Refresh': '1' };
+      function one(named) {
+        if (named.length) {
+          head['Satelle-Sections'] = named.join();
+        }
+        return get(link.href, head).then(take);
+      }
+      return one(names).catch(function (error) {
+        error.part = error.message === 'fault' && names[0] || '';
+        if (!error.part || names.length === 1 || !source) {
+          throw error;
+        }
+        return one(['menu']).then(put).catch(function () {
+          return one(['content']).then(put).then(function () { error.part = 'menu'; });
+        }).catch(function () {}).then(function () { throw error; });
+      });
+    }
+
+    // Which parts are to be fetched, and nothing when all is as it was. The
+    // release before knows no parts, and says only whether anything changed.
+    function due(said) {
+      var lacks = source && !reading(document) && source.querySelector('.views .bone') ? ['menu'] : [];
+      var names = said.due;
+      if (!names && said.mark !== mark || names && names.length && !source) {
+        return [];
+      }
+      names = (names || []).concat(lacks);
+      return names.length ? names : null;
+    }
+
+    function load() {
+      begin();
+      bring(Object.keys(parts).filter(function (part) { return !version(part); }), true).then(function (its) {
+        mark = its;
+        put();
+        good();
+        end('');
+      }).catch(function (error) { end(bad(error)); });
     }
 
     function begin() {
@@ -1428,7 +1598,7 @@
         end('');
       }
       if (!on) {
-        plan(wait);
+        plan(loading() ? 0 : wait);
       }
     };
 
@@ -1440,6 +1610,7 @@
       }
       lift();
       emptied = false;
+      source = null;
       views.set(shownAt, { page: document.cloneNode(true), mail: main.querySelector('.mail'), top: scrollY });
       shownAt = here();
       var its = page.getElementById('refresh');
@@ -1478,6 +1649,7 @@
     function good() {
       out = false;
       wait = beat;
+      main.querySelectorAll('.views > .tone-held').forEach(function (says) { says.remove(); });
       if (!fault.hidden) {
         still(function () { fault.hidden = true; });
       }
@@ -1497,6 +1669,7 @@
       document.title = 'Satelle';
       lift();
       emptied = true;
+      source = null;
       held = null;
       mark = '';
     }
@@ -1504,6 +1677,13 @@
     // The pause is counted from here, as a server may take long to fail.
     // The page that was waited for may be at another address, to which only a load leads.
     function bad(error) {
+      var place = loading();
+      if (place && /^(gone|out)$/.test(error.message)) {
+        var whole = new URL(document.URL);
+        whole.searchParams.set('whole', '1');
+        location.replace(whole.href);
+        return '';
+      }
       if (error.message === 'gone') {
         refused();
         if (over()) {
@@ -1523,6 +1703,24 @@
       var text = error.message === 'out' ? 'You are signed out. Sign in in another tab.' :
         error.message === 'gone' && emptied ? 'The server refuses this page, or it is not there.' : 'The server does not answer.';
       text += ' This page goes on when it can.';
+      if (place) {
+        write(place.querySelector('p'), unread);
+      }
+      if (error.part === 'menu') {
+        var says = document.createElement('p');
+        says.className = 'tone-held';
+        says.setAttribute('role', 'status');
+        says.textContent = unread;
+        main.querySelectorAll('.views > .tone-held').forEach(function (old) { old.remove(); });
+        main.querySelector('.views').append(says);
+        return '';
+      }
+      if (error.part) {
+        if (place) {
+          return '';
+        }
+        text = unread;
+      }
       var first = fault.hidden || fault.textContent !== text;
       still(function () {
         fault.textContent = text;
@@ -1532,8 +1730,12 @@
     }
 
     function ask() {
+      if (loading()) {
+        load();
+        return;
+      }
       begin();
-      get(bar.getAttribute('data-ask')).then(function (text) {
+      get(asks()).then(function (text) {
         var said = JSON.parse(text);
         document.querySelectorAll('[data-seen]').forEach(function (e) {
           var at = said.seen[e.getAttribute('data-seen')];
@@ -1541,7 +1743,9 @@
             stamp(e.matches('time') ? e : e.querySelector('time'), at);
           }
         });
-        if (said.mark === mark) {
+        var names = due(said);
+        if (!names) {
+          mark = said.mark;
           if (held || !over()) {
             checked = Date.now();
           }
@@ -1555,8 +1759,7 @@
           location.replace(link.href);
           return false;
         }
-        return get(link.href).then(function (page) {
-          take(page);
+        return bring(names).then(function () {
           mark = said.mark;
           return put();
         });
@@ -1570,11 +1773,25 @@
       if (busy) {
         return;
       }
+      if (loading()) {
+        load();
+        return;
+      }
       begin();
       var pressed = began;
       var mine = asking;
-      get(link.href).then(function (page) {
-        mark = take(page);
+      (version('content') ? get(asks(true)) : Promise.resolve('{}')).then(function (text) {
+        var said = JSON.parse(text);
+        var names = said.due ? due(said) : [];
+        if (names) {
+          return bring(names).then(function (its) { mark = said.mark || its; });
+        }
+        mark = said.mark;
+        checked = Date.now();
+        if (!held) {
+          shown();
+        }
+      }).then(function () {
         put();
         good();
         return held ? 'What is new is shown once no text is selected.' : over() ? 'This factory is still being read.' : 'The page is up to date.';
@@ -1620,6 +1837,10 @@
     }
 
     watch();
+    if (loading()) {
+      load();
+      return;
+    }
     var way = performance.getEntriesByType('navigation')[0];
     var back = way && way.type === 'back_forward';
     if (back && !over()) {

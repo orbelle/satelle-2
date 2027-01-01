@@ -250,6 +250,7 @@ func (l *large) opensAs(who cloudtest.Person, pages map[string]string) (all map[
 			l.t.Fatal(err)
 		}
 		page.AddCookie(session)
+		page.Header.Set("Satelle-Sections", "content,menu")
 		all[name] = page
 	}
 	return all

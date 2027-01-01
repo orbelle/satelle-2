@@ -231,8 +231,18 @@ func (b *Browser) send(method, initiator string, chain []*url.URL, body io.Reade
 	if err != nil {
 		b.t.Fatalf("browser: read %s: %v", target, err)
 	}
-	return &Page{URL: target, Status: resp.StatusCode, Header: resp.Header, Body: string(raw), Sent: sent, method: method, initiator: initiator, chain: chain}
+	p := &Page{URL: target, Status: resp.StatusCode, Header: resp.Header, Body: string(raw), Sent: sent, method: method, initiator: initiator, chain: chain}
+	if at := atOnce.FindStringSubmatch(p.Body); at != nil {
+		next, err := url.Parse(html.UnescapeString(at[1]))
+		if err != nil {
+			b.t.Fatalf("browser: %s leads on to %q: %v", target, at[1], err)
+		}
+		return b.Follow(b.send("GET", Origin(target), []*url.URL{target.ResolveReference(next)}, nil, "", ""))
+	}
+	return p
 }
+
+var atOnce = regexp.MustCompile(`<noscript><meta http-equiv="refresh" content="0; url=([^"]*)"></noscript>`)
 
 func (p *Page) Response() *http.Response {
 	return &http.Response{StatusCode: p.Status, Status: fmt.Sprintf("%d %s", p.Status, http.StatusText(p.Status)), Header: p.Header, Request: &http.Request{Method: p.method, URL: p.URL}}

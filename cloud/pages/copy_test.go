@@ -245,7 +245,7 @@ func TestARefreshLeavesTheMessageOfACopiedIDAndCopiesNothing(t *testing.T) {
 		d.Wait(claims(id))
 		d.Run("window.node = "+one(id), nil)
 		d.change(c.change)
-		if got := d.tick(time.Second); got != "changes page" {
+		if got := d.tick(time.Second); got != "changes content,menu" {
 			t.Fatalf("%s: the page asks for %q", name, got)
 		}
 		d.is(name, c.so+" && "+claims(id)+" && document.querySelectorAll('[data-copied]').length === 1")

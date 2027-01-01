@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
+	"github.com/orbelle/satelle/v2/cloud/pages"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/internal/browsertest"
 	"github.com/orbelle/satelle/v2/ledger"
@@ -279,7 +280,12 @@ type cost struct {
 	status           int
 }
 
-func (l *large) fetch(path, tag string) cost {
+const (
+	asShell   = ""
+	inContent = "content,menu"
+)
+
+func (l *large) fetch(path, tag string, sections ...string) cost {
 	l.t.Helper()
 	r, err := http.NewRequestWithContext(l.t.Context(), http.MethodGet, l.server+path, nil)
 	if err != nil {
@@ -291,6 +297,9 @@ func (l *large) fetch(path, tag string) cost {
 	}
 	if tag != "" {
 		r.Header.Set("If-None-Match", tag)
+	}
+	if of := append(sections, pages.Whole)[0]; of != asShell {
+		r.Header.Set(pages.Sections, of)
 	}
 	answer, err := http.DefaultTransport.RoundTrip(r)
 	if err != nil {
@@ -304,10 +313,10 @@ func (l *large) fetch(path, tag string) cost {
 	return cost{status: answer.StatusCode, body: string(body), tag: answer.Header.Get("ETag")}
 }
 
-func (l *large) ask(path, route, tag string) cost {
+func (l *large) ask(path, route, tag string, sections ...string) cost {
 	l.t.Helper()
 	rows, statements := l.metric("satelle_database_rows_total", route), l.metric("satelle_database_statements_total", route)
-	c := l.fetch(path, tag)
+	c := l.fetch(path, tag, sections...)
 	for end := time.Now().Add(5 * time.Second); l.metric("satelle_database_statements_total", route) == statements && time.Now().Before(end); {
 		time.Sleep(time.Millisecond)
 	}
@@ -559,7 +568,7 @@ func (l *large) sizes() {
 		if len(page.Body) > largest {
 			largest, at = len(page.Body), path
 		}
-		if scripts := regexp.MustCompile(`<script[^>]*>`).FindAllString(page.Body, -1); !slices.Equal(scripts, []string{`<script src="` + assets.Path("js/site.js") + `">`}) || strings.Contains(page.Body, "http-equiv") || page.Header.Get("Refresh") != "" {
+		if scripts := regexp.MustCompile(`<script[^>]*>`).FindAllString(page.Body, -1); !slices.Equal(scripts, []string{`<script src="` + assets.Path("js/site.js") + `">`}) || strings.Contains(regexp.MustCompile(`(?s)<noscript>.*?</noscript>`).ReplaceAllString(page.Body, ""), "http-equiv") || page.Header.Get("Refresh") != "" {
 			l.t.Errorf("AC5: %s may ask again by itself: %v", path, scripts)
 		}
 		held := map[string]bool{}
@@ -671,10 +680,14 @@ func TestAPageTakesAtMostTenStatementsAndTheSameRowsHoweverLargeTheFactoryIs(t *
 				l.browser.SetCookie(l.server+"/f/north/", &http.Cookie{Name: "satelle-sent", Value: fmt.Sprintf("act_%032x", 1), Path: "/f/north"})
 			}
 			before := made()
-			got := l.ask("/f/north/", routes["/f/north/"], "")
+			shell := l.ask("/f/north/", routes["/f/north/"], "", asShell)
+			got := l.ask("/f/north/", routes["/f/north/"], "", inContent)
 			took := made() - before
-			last = load{statements: took, rows: got.rows}
-			t.Logf("among %d stories, %s a load takes %d statements and reads %d rows", stories, when, took, got.rows)
+			last = load{statements: took, rows: shell.rows + got.rows}
+			t.Logf("among %d stories, %s a load takes %d statements and reads %d rows", stories, when, took, last.rows)
+			if shell.status != http.StatusOK || !strings.Contains(shell.body, "data-loading") || strings.Contains(shell.body, "Which ink") {
+				t.Errorf("among %d stories, %s the page does not come before its content: %d\n%s", stories, when, shell.status, shell.body)
+			}
 			if !itself(got) || took == 0 || took > most || !strings.Contains(got.body, fmt.Sprintf(`Machines <span class="count">%d</span>`, serving)) {
 				t.Errorf("among %d stories, %s the page answers %d after %d statements, and may take %d:\n%s", stories, when, got.status, took, most, got.body)
 			}
@@ -699,8 +712,10 @@ func TestAPageTakesAtMostTenStatementsAndTheSameRowsHoweverLargeTheFactoryIs(t *
 			one.touched = l.touches(func(*relay) {
 				l.fetch("/f/north/"+path, "")
 				before := made()
-				got := l.ask("/f/north/"+path, "GET /f/{factory}/"+route, "")
-				if one.statements, one.rows = made()-before, got.rows; !itself(got) || one.statements == 0 || one.statements > most {
+				shell := l.ask("/f/north/"+path, "GET /f/{factory}/"+route, "", asShell)
+				got := l.ask("/f/north/"+path, "GET /f/{factory}/"+route, "", inContent)
+				t.Logf("among %d stories %s takes %d statements", stories, path, made()-before)
+				if one.statements, one.rows = made()-before, shell.rows+got.rows; !strings.Contains(shell.body, "data-loading") || !itself(got) || one.statements == 0 || one.statements > most {
 					t.Errorf("among %d stories %s answers %d after %d statements, and may take %d:\n%s", stories, path, got.status, one.statements, most, got.body)
 				}
 				if path == "stories" && !strings.Contains(got.body, fmt.Sprintf("%d ended", hidden)) {

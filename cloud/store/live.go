@@ -54,9 +54,6 @@ const (
 		UNION ALL SELECT version FROM cloud.live_items WHERE factory = $1 AND open
 		UNION ALL SELECT jsonb_path_query(state, '$.*.**{0 to 1}.Version') #>> '{}' FROM (SELECT jsonb_build_array(state->'Results', state->'Yes') AS state FROM cloud.live_items WHERE factory = $1 AND open) open))`
 
-	liveAhead = `, coalesce(added, 0), (SELECT json_build_object('Sequence', sequence, 'At', coalesce(cloud.told(event)->>'At', '')) FROM cloud.events WHERE factory = $1 ORDER BY sequence DESC LIMIT 1),
-		(SELECT json_object_agg(name, state) FROM cloud.live_schedules WHERE factory = $1), (SELECT json_agg(json_build_object('Version', version, 'Event', event, 'Said', said)) FROM (` + liveSet + setsAhead + `) a (version, event, said))`
-
 	barePaths = "i.version || ' ' || i.flow = ANY($2) AND (SELECT version FROM cloud.live WHERE factory = $1) || ' ' || i.flow = ANY($2)"
 
 	putsLive = `INSERT INTO cloud.live AS l (factory, sequence, hash, at, version, places, placed, worked, crowd, state, written_by, stopped, fault, program, filled, turned, turned_to, named, added)
@@ -108,6 +105,12 @@ const (
 )
 
 var (
+	liveAhead = `, coalesce(added, 0), (SELECT json_build_object('Sequence', sequence, 'At', coalesce(cloud.told(event)->>'At', '')) FROM cloud.events WHERE factory = $1 ORDER BY sequence DESC LIMIT 1),
+		(SELECT json_object_agg(name, state) FROM cloud.live_schedules WHERE factory = $1), (SELECT json_agg(json_build_object('Version', version, 'Event', event, 'Said', said)) FROM (` + liveSet + setsAhead + `) a (version, event, said)),
+		(SELECT json_object_agg(section, version) FROM cloud.live_sections WHERE factory = $1 AND section = ANY($4)),
+		(SELECT json_agg(json_build_object('Act', act, 'N', n, 'By', principal, 'At', at, 'Gone', gone IS NOT NULL) ORDER BY act, n) FROM cloud.detached WHERE factory = $1),
+		` + hostsAtOnce
+
 	headWhole = fmt.Sprintf(readsLive, "")
 	headAhead = fmt.Sprintf(readsLive, liveAhead)
 	headAsked = fmt.Sprintf(readsLive, ", filled IS NOT NULL AND named IS NOT DISTINCT FROM sequence, coalesce((SELECT sequence FROM cloud.events WHERE factory = $1 ORDER BY sequence DESC LIMIT 1), 0)")
@@ -148,6 +151,33 @@ func (s *liveSets) known(factory int64) (versions []string, events []uint64, set
 		}
 	}
 	return versions, events, sets, pathless
+}
+
+func (s *liveSets) all() (factories []int64, events []uint64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	factories, events = []int64{}, []uint64{}
+	for at := range s.of {
+		factories, events = append(factories, at.factory), append(events, at.event)
+	}
+	return factories, events
+}
+
+func (s *liveSets) in(at setAt, said *string) (*engine.Set, error) {
+	if said == nil {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return s.of[at].Set, nil
+	}
+	var e ledger.Event
+	if err := json.Unmarshal([]byte(*said), &e); err != nil {
+		return nil, err
+	}
+	set, _, err := engine.SetIn(e)
+	if err == nil {
+		s.holds(at, set)
+	}
+	return set, err
 }
 
 func (s *liveSets) holds(at setAt, set *engine.Set) {
@@ -367,15 +397,10 @@ func (r *liveRows) asksSets(b *pgx.Batch, versions []string) {
 func (r *liveRows) applies(version string, at uint64, text *string, sets map[uint64]*engine.Set) error {
 	set := sets[at]
 	if text != nil {
-		var e ledger.Event
-		err := json.Unmarshal([]byte(*text), &e)
-		if err == nil {
-			set, _, err = engine.SetIn(e)
-		}
-		if err != nil {
+		var err error
+		if set, err = r.sets.in(setAt{r.factory, version, at}, text); err != nil {
 			return err
 		}
-		r.sets.holds(setAt{r.factory, version, at}, set)
 	}
 	if r.applied == nil {
 		r.applied = map[string]*engine.Set{}
@@ -750,6 +775,9 @@ type Live struct {
 	settled   map[string]ledger.Event
 	heard     map[string]bool
 	stuck     stuck
+	raisings  map[string]int64
+	detached  []cloud.Detached
+	living    living
 	gap       []ledger.Event
 	told      *Told
 }
@@ -773,7 +801,18 @@ type appliedSet struct {
 	Said    *string
 }
 
-func (l *Live) Hosts() ([]cloud.Host, error) { return hosts(l.ctx, l.tx, l.factory, 0) }
+func (l *Live) Hosts() ([]cloud.Host, error) { return l.living.hosts() }
+
+func (l *Live) Versions() map[string]int64 { return l.raisings }
+
+func (l *Live) Detached() []cloud.Detached { return l.detached }
+
+func (l *Live) Since() uint64 {
+	if l.stuck.Count != 0 && (l.Stopped == 0 || l.stuck.Event < l.Stopped) {
+		return l.stuck.Event
+	}
+	return l.Stopped
+}
 
 func (l *Live) Behind() bool { return l.Sequence < l.Last }
 
@@ -809,7 +848,7 @@ func (s *Server) opensLive(ctx context.Context, tx pgx.Tx, factory int64, dated 
 	var last lastEvent
 	var applied []appliedSet
 	b := &pgx.Batch{}
-	l.heads(b, headAhead, &l.LiveHead, &l.Filled, []any{&l.Added, &last, &l.schedules, &applied}, all, held)
+	l.heads(b, headAhead, &l.LiveHead, &l.Filled, []any{&l.Added, &last, &l.schedules, &applied, &l.raisings, &l.detached, &l.living}, all, held, sectionsWith(shown), forgotten, Lease)
 	var found []engine.LiveItem
 	items := inBare
 	if dated {

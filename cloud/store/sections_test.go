@@ -1,12 +1,17 @@
 package store_test
 
 import (
+	"encoding/json"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/store"
+	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/ledger"
 )
 
 type raised struct{ version, event int64 }
@@ -36,9 +41,10 @@ func TestASectionSaysThatItChangedByAnEventAndByAMachineThatGoes(t *testing.T) {
 	s.holds(t, s.hub, who, events)
 	_, err = s.hub.Join(t.Context(), leaves, "trial", events[0], "")
 	must(t, err)
+	says := cloud.Beat{Offer: json.RawMessage(`{"items":2,"load":{"at":"2026-12-01T10:00:00Z","measures":[{"name":"processor","value":0.3}],"number":1,"most":2,"why":"the load is low"}}`)}
 	beat := func(who store.Machine) {
 		t.Helper()
-		_, err := s.hub.Beat(t.Context(), who, "trial", cloud.Beat{})
+		_, err := s.hub.Beat(t.Context(), who, "trial", says)
 		must(t, err)
 	}
 	beat(who)
@@ -61,16 +67,38 @@ func TestASectionSaysThatItChangedByAnEventAndByAMachineThatGoes(t *testing.T) {
 		}
 		before = now
 	}
-	all := []string{"active", "agents", "epics", "flows", "inbox", "machines", "members", "menu", "needs", "performance", "settings", "status", "stories", "tasks", "waits", one, two}
+	all := []string{"active", "agents", "epics", "flows", "inbox", "load", "machines", "members", "menu", "needs", "performance", "settings", "status", "stories", "tasks", "values", "waits", one, two}
 
 	events = tags(t, events, 1, "red")
 	_, err = s.hub.Add(t.Context(), who, "trial", 0, events[len(events)-1:])
 	must(t, err)
-	is("an event about a story", int64(len(events)), []string{"stories", "active", one}, []string{"members", "settings", two})
+	is("an event about a story", int64(len(events)), []string{"stories", "active", "menu", "values", one}, []string{"members", "settings", two})
 
+	events = ledger.Append(events, ledger.Event{At: lifeFrom.Add(2 * time.Minute).Format(time.RFC3339Nano), Actor: "ann", ActorKind: ledger.KindPerson, Host: "nut", Operation: engine.OpMessageWritten, Subject: named(1), Evidence: `{"From":"ann","To":"bo","Way":"mail","Text":"a word"}`})
+	_, err = s.hub.Add(t.Context(), who, "trial", 0, events[len(events)-1:])
+	must(t, err)
+	is("a message about a story", int64(len(events)), []string{"stories", one}, []string{"menu", "values", "epics", "members", two})
+
+	beat(who)
+	before = sectionsOf(t, conn, 1)
 	beat(who)
 	beat(leaves)
 	is("calls that only renew their leases", 0, nil, all)
+
+	says.Offer = json.RawMessage(strings.NewReplacer("10:00", "10:01", "0.3", "0.4", "low", "fair").Replace(string(says.Offer)))
+	beat(who)
+	is("a call with new figures of the load", 0, []string{"load"}, []string{"active", "agents", "machines", "menu", "needs", "status", "stories", one, two})
+	says.Agents = []cloud.Agent{{Name: "scribe", Program: "quill", Model: "goose", State: cloud.Working, Checked: lifeFrom}}
+	beat(who)
+	before = sectionsOf(t, conn, 1)
+	says.Agents[0].Checked = lifeFrom.Add(time.Minute)
+	beat(who)
+	is("a call with a new check of an agent", 0, []string{"agents", "load", "status"}, []string{"active", "machines", "menu", "needs", "stories", one, two})
+	says.Offer = json.RawMessage(strings.Replace(string(says.Offer), `"number":1`, `"number":0`, 1))
+	beat(who)
+	is("a call of a machine that takes less", 0, []string{"active", "machines", "menu", "status"}, []string{"stories", one, two})
+	beat(leaves)
+	before = sectionsOf(t, conn, 1)
 
 	must(t, s.server.Send(t.Context(), ann, "trial", cloud.Act{ID: "act_a", What: cloud.ActMove, About: named(2), To: "binned"}))
 	is("an act that is sent", 0, []string{"active", "stories", two}, []string{"members", "machines", one})

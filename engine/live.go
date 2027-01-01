@@ -62,6 +62,7 @@ type LiveItem struct {
 	Last      time.Time
 	Tale      string
 	Moves     bool
+	Values    bool
 }
 
 type LiveRevision struct {
@@ -150,6 +151,7 @@ type live struct {
 	rest          []byte
 	was           map[string][]byte
 	columns       map[string]string
+	values        map[string]string
 	rows          map[string]LiveItem
 	revisions     map[string][]LiveRevision
 	fresh         []LiveRevision
@@ -190,7 +192,7 @@ func (s liveStock) Act(string) (string, uint64, bool, error) { return "", 0, fal
 
 func liven(head LiveHead, rows LiveRows) (*folder, error) {
 	f := newFolder()
-	v := &live{LiveRows: rows, worked: head.Worked, crowd: head.Crowd, others: head.Placed, was: map[string][]byte{}, columns: map[string]string{}, rows: map[string]LiveItem{},
+	v := &live{LiveRows: rows, worked: head.Worked, crowd: head.Crowd, others: head.Placed, was: map[string][]byte{}, columns: map[string]string{}, values: map[string]string{}, rows: map[string]LiveItem{},
 		revisions: map[string][]LiveRevision{}, plans: map[string][]byte{}, narrow: map[string]bool{}, tales: map[string]*Tale{}}
 	if t := head.Turns; t != nil {
 		v.turns, v.turned = &Turns{maps.Clone(t.Of), t.To}, t.To == head.Sequence
@@ -831,8 +833,10 @@ func (f *folder) touches(it *Item) {
 	}
 	text, err := f.itemText(it)
 	f.fails(err)
-	f.live.was[it.ID], f.live.columns[it.ID] = text, f.columns(it)
+	f.live.was[it.ID], f.live.columns[it.ID], f.live.values[it.ID] = text, f.columns(it), it.values()
 }
+
+func (it *Item) values() string { return fmt.Sprintf("%q %q %q", it.Category, it.Tags, it.Repository) }
 
 func (f *folder) columns(it *Item) string {
 	return fmt.Sprintf("%q %q %q %q %q %q %q %q %t %d", it.Title, it.Category, it.Tags, it.Repository, it.Workflow, it.Version, it.Step, it.Task, it.Ended, f.live.rows[it.ID].Stopped)
@@ -1253,6 +1257,7 @@ func (l *Live) Changes() (c LiveChange, err error) {
 			now.Tale = string(text)
 		}
 		now.Moves = v.was[id] == nil || now.Tale != v.rows[id].Tale || f.columns(now.Item) != v.columns[id]
+		now.Values = v.was[id] == nil || now.values() != v.values[id]
 		if some || now.Moves || v.again && now.Stopped != 0 {
 			c.Items = append(c.Items, now)
 		}

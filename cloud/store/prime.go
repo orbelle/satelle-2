@@ -236,6 +236,10 @@ func (f *factory) name(back bool) {
 	}
 }
 
+func unmeasured(host string) string {
+	return "nullif(" + host + ".offer, 'null') - 'session' #- '{load,at}' #- '{load,measures}' #- '{load,why}', CASE jsonb_typeof(" + host + ".agents) WHEN 'array' THEN ARRAY(SELECT a - 'checked' FROM jsonb_array_elements(" + host + ".agents) a) END"
+}
+
 func (f *factory) moves() { f.raised = append(f.raised, ofMachines...) }
 
 func (f *factory) release() {
@@ -430,14 +434,17 @@ func (f *factory) passed() bool {
 
 const (
 	lastSeen = "SELECT coalesce(max(seen), 'epoch') FROM cloud.hosts WHERE factory = $1"
-	serves   = `WITH t AS MATERIALIZED (SELECT clock_timestamp() AS at), was AS (SELECT * FROM cloud.hosts WHERE factory = $1 AND host = $2)
+)
+
+var serves = `WITH t AS MATERIALIZED (SELECT clock_timestamp() AS at), was AS (SELECT * FROM cloud.hosts WHERE factory = $1 AND host = $2)
 		INSERT INTO cloud.hosts (factory, host, seen, serves, aside, offer, version, agents, attachments, commands)
 		SELECT $1::bigint, $2::bigint, at, at + $3::interval, $4::jsonb, $5::jsonb, $6::text, $7::jsonb, $8::boolean, $9::boolean FROM t
 		ON CONFLICT (factory, host) DO UPDATE SET seen = excluded.seen, serves = excluded.serves, aside = excluded.aside, offer = excluded.offer, version = excluded.version,
 			agents = excluded.agents, attachments = excluded.attachments, commands = excluded.commands RETURNING seen,
-			NOT EXISTS (SELECT FROM was WHERE (was.serves > hosts.seen, was.seen >= hosts.seen - $10::interval, was.aside, nullif(was.offer, 'null') - 'session', was.version, was.agents, was.attachments)
-				IS NOT DISTINCT FROM (hosts.serves > hosts.seen, true, hosts.aside, nullif(hosts.offer, 'null') - 'session', hosts.version, hosts.agents, hosts.attachments))`
-)
+			NOT EXISTS (SELECT FROM was WHERE (was.serves > hosts.seen, was.seen >= hosts.seen - $10::interval, was.aside, was.version, was.attachments, ` + unmeasured("was") + `)
+				IS NOT DISTINCT FROM (hosts.serves > hosts.seen, true, hosts.aside, hosts.version, hosts.attachments, ` + unmeasured("hosts") + `)),
+			NOT EXISTS (SELECT FROM was WHERE nullif(was.offer, 'null') - 'session' IS NOT DISTINCT FROM nullif(hosts.offer, 'null') - 'session'),
+			NOT EXISTS (SELECT FROM was WHERE was.agents IS NOT DISTINCT FROM hosts.agents)`
 
 func beats(b cloud.Beat) (func(f *factory, in *pgx.Batch), error) {
 	aside, err := json.Marshal(slices.Concat([]cloud.Aside{}, b.Aside))
@@ -464,10 +471,16 @@ func beats(b cloud.Beat) (func(f *factory, in *pgx.Batch), error) {
 		}
 		in.Queue(serves, f.id, f.who.Host, life, string(aside), cmp.Or(string(b.Offer), "null"), b.Version, string(agents), b.AnswerAttachments, b.Commands, Lease).
 			QueryRow(func(row pgx.Row) error {
-				changed := false
-				err := row.Scan(&f.now, &changed)
+				changed, measured, checked := false, false, false
+				err := row.Scan(&f.now, &changed, &measured, &checked)
 				if changed {
 					f.moves()
+				}
+				if measured || checked {
+					f.raised = append(f.raised, "load")
+				}
+				if checked {
+					f.raised = append(f.raised, "agents", "status")
 				}
 				return err
 			})
@@ -719,6 +732,38 @@ var (
 	present = machinesWhere("", "(NOT "+hasLeft+" OR c.id IN ("+working+") OR c.id IN ("+asking+") OR c.id = ("+lastHeard+"))")
 	staying = machinesWhere(", (SELECT "+reachOf(calledMaker)+" FROM cloud.factories f LEFT JOIN cloud.described d ON d.factory = f.id WHERE f.id = $1)", "NOT "+hasLeft)
 )
+
+var hostsAtOnce = `(SELECT json_build_object('In', (SELECT ` + reachOf(calledMaker) + ` FROM cloud.factories f LEFT JOIN cloud.described d ON d.factory = f.id WHERE f.id = $1),
+		'Hosts', (SELECT json_agg(h ORDER BY h."ID") FROM (` + strings.NewReplacer("$2", "0", "$3", "$5", "$4", "$6", "$5", "NULL", "$6", "NULL").Replace(machinesWhere("", "NOT "+hasLeft)) + `)
+		h ("ID", "Machine", "Signed", "Seen", until, "HandedBack", "Serves", "Prime", "Gone", "left", "ForWork", "Principal", "Account", "Chose", "Attachments", picked, lost, gave, freed, despite, sum, "Version", "Aside", "Agents", "Offer"))))`
+
+type living struct {
+	In    reach
+	Hosts []struct {
+		ID, Account                         int64
+		Machine, Signed, Principal, Version string
+		Chose                               string
+		Seen                                time.Time
+		HandedBack, Serves, Prime, Gone     bool
+		ForWork, Attachments                bool
+		Aside, Agents, Offer                string
+	}
+}
+
+func (l living) hosts() ([]cloud.Host, error) {
+	found := []cloud.Host{}
+	for _, h := range l.Hosts {
+		s := serving{Host: cloud.Host{ID: h.ID, Machine: h.Machine, Signed: h.Signed, ForWork: h.ForWork, Seen: h.Seen, Prime: h.Prime, HandedBack: h.HandedBack, Version: h.Version, Principal: h.Principal,
+			Gone: h.Gone, Serves: h.Serves, Attachments: h.Attachments, Offer: json.RawMessage(h.Offer)}, chose: h.Chose}
+		if err := errors.Join(json.Unmarshal([]byte(h.Aside), &s.Aside), json.Unmarshal([]byte(h.Agents), &s.Agents)); err != nil {
+			return nil, err
+		}
+		in, _ := l.In.access(h.Account)
+		s.may(in.Rights)
+		found = append(found, s.Host)
+	}
+	return found, nil
+}
 
 func machinesWhere(more, which string) string {
 	return `SELECT h.host, c.machine, c.signed, h.seen, h.serves, h.handed, h.serves > clock_timestamp(), coalesce(p.host = h.host AND p.until > clock_timestamp(), false),

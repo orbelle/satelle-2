@@ -308,6 +308,7 @@ func TestTheLiveRowsOfABusyHourAreMeasured(t *testing.T) {
 			r, err := http.NewRequestWithContext(t.Context(), http.MethodGet, at+page[0], nil)
 			must(err)
 			r.AddCookie(cookie)
+			r.Header.Set("Satelle-Sections", "whole")
 			got, err := http.DefaultClient.Do(r)
 			must(err)
 			body, err := io.ReadAll(got.Body)

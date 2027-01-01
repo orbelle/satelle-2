@@ -1,7 +1,10 @@
 package pages_test
 
 import (
+	"encoding/json"
 	"fmt"
+	"maps"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -30,10 +33,12 @@ func (w *world) versions() map[string]int64 {
 	return all
 }
 
-func (w *world) sections(of map[string]string) map[string]string {
+var versioned = regexp.MustCompile(` data-version="([^"]*)"| data-mark="[^"]*"`)
+
+func (w *world) sections(of map[string]string) (all, tokens map[string]string) {
 	w.t.Helper()
 	w.page(home)
-	all := map[string]string{}
+	all, tokens = map[string]string{}, map[string]string{}
 	var mu sync.Mutex
 	var open sync.WaitGroup
 	for section, path := range of {
@@ -44,15 +49,27 @@ func (w *world) sections(of map[string]string) map[string]string {
 			defer mu.Unlock()
 			before, rest, _ := strings.Cut(between(body, "<main", "</main>"), `<nav class="views"`)
 			menu, after, _ := strings.Cut(rest, "</nav>")
+			if token := versioned.FindStringSubmatch(after); token != nil {
+				tokens[section] = token[1]
+			}
+			after = versioned.ReplaceAllString(after, "")
 			after, rest, _ = strings.Cut(after, `<nav class="labels"`)
 			tags, end, _ := strings.Cut(rest, "</nav>")
 			if all[section] = fmt.Sprint(rec.Code, before, after, end); section == "active" {
-				all["menu"] = menu + tags
+				all["menu"] = versioned.ReplaceAllString(menu, "") + tags
+				tokens["menu"] = versioned.FindStringSubmatch(menu)[1]
 			}
 		})
 	}
 	open.Wait()
-	return all
+	return all, tokens
+}
+
+func (w *world) isDue(part, token string) bool {
+	w.t.Helper()
+	var said struct{ Due []string }
+	w.must(json.Unmarshal(w.get(home+"changes?now=1&"+part+"="+token).Body.Bytes(), &said))
+	return slices.Equal(said.Due, []string{part})
 }
 
 func TestNoSectionChangesWithoutANewVersion(t *testing.T) {
@@ -70,7 +87,7 @@ func TestNoSectionChangesWithoutANewVersion(t *testing.T) {
 			w.source.mu.Unlock()
 		}
 		times, changed := map[string]int{}, map[string]int{}
-		var before map[string]string
+		var before, tokens map[string]string
 		at := 0
 		for n := 2; n <= len(events); n++ {
 			e := events[n-1]
@@ -79,11 +96,11 @@ func TestNoSectionChangesWithoutANewVersion(t *testing.T) {
 			}
 			if at != n-1 {
 				reaches(n - 1)
-				before = w.sections(shown)
+				before, tokens = w.sections(shown)
 			}
 			versions := w.versions()
 			reaches(n)
-			after := w.sections(shown)
+			after, next := w.sections(shown)
 			at = n
 			for section, version := range w.versions() {
 				if version < versions[section] {
@@ -99,7 +116,16 @@ func TestNoSectionChangesWithoutANewVersion(t *testing.T) {
 					t.Errorf("event %d (%s of %q) changes %s, whose version stays %d:\n%s", n, e.Operation, e.Subject, section, now[section], apart(before[section], after[section]))
 				}
 			}
-			before = after
+			for section, token := range tokens {
+				part := "content"
+				if section == "menu" {
+					part = section
+				}
+				if due := w.isDue(part, token); !due && after[section] != before[section] || due && maps.Equal(now, versions) {
+					t.Errorf("after event %d (%s of %q) an open page is told that %s is due: %t", n, e.Operation, e.Subject, section, due)
+				}
+			}
+			before, tokens = after, next
 		}
 		if len(changed) < len(shown)/2 {
 			t.Errorf("the events change only %v", changed)

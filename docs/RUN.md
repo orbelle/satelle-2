@@ -5081,9 +5081,11 @@ ledger, one run of each. This shows only what the program does when git is slow.
 
 ### What the pages cost on a real ledger
 
-`make measure-pages` loads each page of a factory 100 times, while 120 machines
-call the server, and prints what a load costs. It changes nothing, and fails only
-when a load of one of the pages takes more than 10 statements, with the check of the sign-in and the visit. The look at the
+`make measure-pages` loads each page of a factory 100 times, and each section that loads after it 100 times, while machines
+call the server, and prints what a load costs. It does so with 10, 20 and 40 machines one after the other, half of them at work, and
+works out from the three what 120 machines would give, on the straight line that fits them best. It starts no 120. It changes nothing, and fails
+when one of them takes more than 200 ms at the 95th percentile, with the machines or as worked out for 120, or
+when a load takes more than 10 statements, with the check of the sign-in and the visit. The look at the
 factory every 5 seconds goes by the time and not by the loads, so its statements are printed beside. Give it a copy of a ledger.
 The machine that leads a factory has the ledger in `.satelle/runtime/ledger.db`,
 and every joined machine has the same one:
@@ -5104,19 +5106,21 @@ they have few events.
 | Setting | What it does |
 |---|---|
 | `SERVER=FOLDER` | measures the `satelle-server` in that folder, not the one of this commit |
-| `SHARE=100%` | gives the server a whole processor; without it, it has 6.25% |
+| `MACHINES=5,10` | measures with these numbers of machines, two or more that rise, and works 120 out from them |
+| `SHARE=100%` | gives the server the time of one whole processor; without it, it has 25% of that. It may use 4 processors at once |
 | `PAGES="machines,an open story"` | measures only these pages, by their names in the table |
 
-It needs Linux with systemd for the user, `taskset`, `chrt`, and
-[Postgres or Docker](#prerequisites). It takes about 15 minutes with a whole
-processor, after the server has read the ledger. It waits up to three hours for that, and says how long it took. With 6.25% a page can take seconds, and the 1400 loads take one to
-several hours. Choose some of the pages when that is too long. Other work on the
+It needs Linux, `taskset`, `chrt`, and
+[Postgres or Docker](#prerequisites). Where systemd works for the user it holds the server to its share, and else the test does. It takes about 30 minutes
+after the server has read the ledger. It waits up to three hours for that, and says how long it took. Choose some of the pages when that is too long. Other work on the
 machine makes the times longer.
 
-While it measures, the machines call as the program of this commit does: each of the
-120 keeps a connection for notices open, and calls at a notice and else every five
-seconds. With a server that does not know the connection, the prime and the 60
-machines that hold work call each second.
+While it measures, the machines call as the program of this commit does: each
+keeps a connection for notices open, and calls at a notice and else every five
+seconds. With a server that does not know the connection, the prime and the
+machines that hold work call each second. In the table a page stands three times: by its name alone it is the first answer, which comes before the content,
+with `its content` the request that the script sends after it, and `the menu` is the request for the numbers of the menu alone.
+A server of a release before sends each page whole, and has one row for it.
 The prime makes 1000 new events an hour, and the others fetch them. A machine
 that has no answer after ten seconds calls again as the program does, and another
 machine becomes prime when the prime is not heard for 1 minute. Above the table
@@ -5142,10 +5146,10 @@ minute after them, and is taken off.
 
 What the limits of the server rest on:
 
-- It has the size `shared-cpu-1x` of Fly with 1 GB: one processor, 1 GB of memory
+- It has the size `shared-cpu-4x` of Fly with 1 GB: four processors, 1 GB of memory
   and no swap.
 - [Fly gives a shared processor](https://fly.io/docs/machines/cpu-performance/)
-  5 ms in each 80 ms, which is 6.25%. A machine that uses less saves the rest up,
+  5 ms in each 80 ms, which is 6.25%, so the four together give 25% of one processor. A machine that uses less saves the rest up,
   and may then run at the full speed of the processor for a while. The measurement
   gives no such reserve, so it shows a server that has used it up. `SHARE=100%` shows one that still has it.
 - A processor of the machine that measures may be faster or slower than one of Fly.

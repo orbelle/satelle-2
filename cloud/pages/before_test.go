@@ -60,7 +60,7 @@ func TestAnOpenPageKeepsItsDataWhileTheFactoryIsReadAgain(t *testing.T) {
 		d.Run("window.rows = [...document.querySelectorAll('tr.row')], true", nil)
 		d.is(path+" has its data", "document.querySelector('"+row+"') && !"+over)
 		d.unmakes()
-		if got := d.tick(10 * time.Second); got != "changes page" {
+		if got := d.tick(10 * time.Second); got != "changes content,menu" {
 			t.Errorf("%s: once the factory is read again the page asks for %q", path, got)
 		}
 		d.is(path+" while the factory is read", over+" && !"+bare+" && rows.length > 1 && [...document.querySelectorAll('tr.row')].every((r, i) => r === rows[i]) && "+readSoFar(0))

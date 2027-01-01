@@ -213,7 +213,7 @@ func TestARefreshOfActiveSaysThatAnActWasRefused(t *testing.T) {
 	refreshes := func(do func()) {
 		t.Helper()
 		d.change(do)
-		if got := d.tick(10 * time.Second); got != "changes page" {
+		if got := d.tick(10 * time.Second); got != "changes content" {
 			t.Errorf("Active asks for %q", got)
 		}
 		d.is("after the refresh", "window.stayed")
@@ -410,7 +410,7 @@ func TestTheRowOfAnAnswerGoesWithTheNextRefreshOnceWorkHasBegun(t *testing.T) {
 	refreshes := func(do func()) {
 		t.Helper()
 		d.change(do)
-		if got := d.tick(10 * time.Second); got != "changes page" {
+		if got := d.tick(10 * time.Second); got != "changes content,menu" {
 			t.Errorf("Actions asks for %q", got)
 		}
 	}

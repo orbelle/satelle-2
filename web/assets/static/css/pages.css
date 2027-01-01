@@ -146,6 +146,7 @@ details .write { margin-top: var(--space-3); }
 .unnamed { width: 60%; height: 1.5rem; margin-bottom: var(--space-3); }
 .bones .bone { height: 1.25rem; margin-bottom: var(--space-3); }
 .bones .bone:nth-child(even) { width: 80%; }
+[data-loading] { min-height: 100vh; }
 .find { display: flow-root; margin: 0 0 var(--space-4); }
 .group { margin: 0 0 var(--space-5); }
 .group h2 a { color: inherit; }

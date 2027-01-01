@@ -55,6 +55,8 @@ type pinned struct {
 	log     *heard
 	gone    chan struct{}
 	ends    func()
+	frees   func()
+	stood   atomic.Int64
 }
 
 var scopes = sync.OnceValue(func() bool { return exec.Command("systemctl", "--user", "show-environment").Run() == nil })
@@ -210,6 +212,7 @@ func TestRenewalsAreAnsweredInTimeUnderTheLoadOfPages(t *testing.T) {
 			return cost{}, err
 		}
 		r.AddCookie(session)
+		r.Header.Set("Satelle-Sections", "whole")
 		if tag != "" {
 			r.Header.Set("If-None-Match", tag)
 		}

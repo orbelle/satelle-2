@@ -48,7 +48,7 @@ var (
 	crewsOf = "SELECT e.event FROM (SELECT '' AS id UNION SELECT version FROM cloud.live_sets WHERE factory = $1) s CROSS JOIN LATERAL (SELECT e.sequence, e.event FROM cloud.events e WHERE " + fmt.Sprintf(ofSubject, "s.id") +
 		` AND (strpos(e.event, '"Operation":"` + engine.OpApplied + `"') <> 0 OR strpos(e.event, '"Operation":"member.') <> 0) OFFSET 0) e ORDER BY e.sequence`
 
-	sections = []string{"active", "agents", "epics", "flows", "inbox", "machines", "members", "menu", "needs", "performance", "settings", "status", "stories", "tasks", "waits"}
+	sections = []string{"active", "agents", "epics", "flows", "inbox", "load", "machines", "members", "menu", "needs", "performance", "settings", "status", "stories", "tasks", "values", "waits"}
 )
 
 func SectionOf(item string) string {
@@ -57,6 +57,22 @@ func SectionOf(item string) string {
 	}
 	return itemSection + item
 }
+
+func sectionsWith(items ...string) []string {
+	all := slices.Clone(sections)
+	for _, item := range items {
+		if item != "" {
+			all = append(all, SectionOf(item))
+		}
+	}
+	return all
+}
+
+func OfItem(section string) bool {
+	return strings.HasPrefix(section, itemSection) && len(section) <= mostName+len(itemSection)
+}
+
+func OfMachines(section string) bool { return slices.Contains(ofMachines, section) || OfItem(section) }
 
 func raises(ctx context.Context, tx pgx.Tx, factory int64, event uint64, names ...string) error {
 	if len(names) == 0 {
@@ -67,7 +83,7 @@ func raises(ctx context.Context, tx pgx.Tx, factory int64, event uint64, names .
 }
 
 func raisedBy(c engine.LiveChange, events []ledger.Event) (names []string) {
-	names = []string{"active", "menu", "performance", "status", "waits"}
+	names = []string{"active", "performance", "status", "waits"}
 	var state map[string]json.RawMessage
 	json.Unmarshal(c.State, &state)
 	delete(state, "At")
@@ -79,6 +95,12 @@ func raisedBy(c engine.LiveChange, events []ledger.Event) (names []string) {
 		names = append(names, SectionOf(it.ID), "agents", "inbox", "machines", "needs", "stories")
 		if it.Moves {
 			names = append(names, "epics", "tasks", "flows")
+		}
+		if it.Values {
+			names = append(names, "values")
+		}
+		if it.Moves || counts(it.State) {
+			names = append(names, "menu")
 		}
 	}
 	for _, e := range events {
@@ -92,6 +114,13 @@ func raisedBy(c engine.LiveChange, events []ledger.Event) (names []string) {
 	}
 	slices.Sort(names)
 	return slices.Compact(names)
+}
+
+var uncounted = []string{"Attached", "Authors", "Entries", "Families", "Messages", "Sessions", "Talk", "Text", "Wishes"}
+
+func counts(state string) bool {
+	var changed map[string]json.RawMessage
+	return json.Unmarshal([]byte(state), &changed) != nil || slices.ContainsFunc(slices.Collect(maps.Keys(changed)), func(name string) bool { return !slices.Contains(uncounted, name) })
 }
 
 func (r *liveRows) events(do string, args ...any) ([]ledger.Event, error) {

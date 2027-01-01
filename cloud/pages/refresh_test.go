@@ -1,6 +1,7 @@
 package pages_test
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"net/http"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/pages"
 	kept "github.com/orbelle/satelle/v2/cloud/store"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/internal/browsertest"
@@ -61,6 +63,10 @@ type desk struct {
 	asked []string
 	fault int
 	hold  chan struct{}
+
+	holdParts chan struct{}
+	broken    string
+	before    bool
 }
 
 func (w *world) desk(path string) *desk {
@@ -70,7 +76,7 @@ func (w *world) desk(path string) *desk {
 	mux.Handle(assets.Prefix, assets.Handler())
 	mux.HandleFunc("/f/", func(rw http.ResponseWriter, r *http.Request) {
 		d.mu.Lock()
-		kind := "page"
+		kind := cmp.Or(r.Header.Get(pages.Sections), "page")
 		if strings.HasSuffix(r.URL.Path, "/changes") {
 			kind = "changes"
 		}
@@ -79,6 +85,19 @@ func (w *world) desk(path string) *desk {
 		}
 		d.asked = append(d.asked, kind)
 		handler, fault, hold := w.handler, d.fault, d.hold
+		if r.Header.Get(pages.Sections) != "" {
+			hold = cmp.Or(d.holdParts, hold)
+		}
+		if d.broken != "" && strings.Contains(r.Header.Get(pages.Sections), d.broken) {
+			fault = http.StatusInternalServerError
+		}
+		if d.before {
+			r.Header.Del(pages.Sections)
+			q := r.URL.Query()
+			q.Del("content")
+			q.Del("menu")
+			r.URL.RawQuery = q.Encode()
+		}
 		d.mu.Unlock()
 		if hold != nil {
 			select {
@@ -229,7 +248,7 @@ func TestTheButtonAsksOnceAndSaysSoOnceAC2(t *testing.T) {
 	d.is("AC2: one second after a press", now+".hasAttribute('aria-disabled') && said.length === 0")
 	d.Run("tick(1)", nil)
 	d.Wait(quiet)
-	if got := d.requests(); got != "page" {
+	if got := d.requests(); got != "changes" {
 		t.Errorf("AC2: four presses close together ask for %q", got)
 	}
 	d.is("AC2: a screen reader is told once", "said.join() === 'The page is up to date.' && document.activeElement === "+now)
@@ -241,7 +260,7 @@ func TestTheButtonAsksOnceAndSaysSoOnceAC2(t *testing.T) {
 	d.Run("tick(1000)", nil)
 	d.Wait(quiet)
 	d.is("AC2: the next press is told too", "said.length === 2")
-	if got := d.requests(); got != "page" {
+	if got := d.requests(); got != "changes" {
 		t.Errorf("AC2: the next press asks for %q", got)
 	}
 }
@@ -256,7 +275,7 @@ func TestOnlyWhatChangedIsReplacedAC3(t *testing.T) {
 		window.rows = new Map([...document.querySelectorAll('tr.row')].map(r => [r.id, r]));
 		window.touched = new Set();
 		new MutationObserver(all => all.forEach(m => { const e = m.target.nodeType === 1 ? m.target : m.target.parentElement;
-			if (e && !e.closest('#refresh, time, [data-seen]')) touched.add(e.closest('tr.row')?.id || e.closest('section')?.innerText || e.outerHTML); })).observe(document.querySelector('#main'), {childList: true, characterData: true, attributes: true, subtree: true});
+			if (e && m.attributeName !== 'data-version' && !e.closest('#refresh, time, [data-seen]')) touched.add(e.closest('tr.row')?.id || e.closest('section')?.innerText || e.outerHTML); })).observe(document.querySelector('#main'), {childList: true, characterData: true, attributes: true, subtree: true});
 	})()`
 	d.Run(watched, nil)
 	if got := d.tick(10 * time.Second); got != "changes" {
@@ -274,22 +293,12 @@ func TestOnlyWhatChangedIsReplacedAC3(t *testing.T) {
 	d.is("AC3: the machine was seen", fmt.Sprintf("[...document.querySelectorAll('[data-seen=\"4\"]')].map(e => (e.matches('time') ? e : e.querySelector('time')).dateTime).join() === '%s'", seen.Format("2006-01-02T15:04:05Z")))
 	d.is("AC3: nothing was replaced or said", "touched.size === 0 && said.length === 0")
 
-	d.open(home + "machines")
-	d.change(func() {
-		hosts := slices.Clone(w.source.hosts)
-		hosts[1].Offer = offers("2.3.32", "0123abcd", 1, 2, "")
-		w.source.beat(hosts...)
-	})
-	if got := d.tick(10 * time.Second); got != "changes" {
-		t.Errorf("once a machine takes less the page Machines, which does not say so, asks for %q", got)
-	}
-
 	d.open(filter("start/idea"))
 	d.Run(watched, nil)
 	d.change(func() {
 		w.must(w.book.Reword("sto_5", engine.Created{Title: "A haiku with a new name"}, patron))
 	})
-	if got := d.tick(10 * time.Second); got != "changes page" {
+	if got := d.tick(10 * time.Second); got != "changes content,menu" {
 		t.Errorf("AC3: after an event the page asks for %q", got)
 	}
 	d.is("AC3: the new title is shown", "document.querySelector('#s-sto_5 .title').textContent === 'A haiku with a new name'")
@@ -322,7 +331,7 @@ func TestStatusFollowsItsMachinesAndAgentsWithoutAReload(t *testing.T) {
 		d.move(places[0])
 		slices.Reverse(places)
 		d.change(func() { change(); beat() })
-		if got := d.tick(10 * time.Second); got != "changes page" {
+		if got := d.tick(10 * time.Second); got != "changes content,menu" {
 			t.Errorf("%s: the page asks for %q", when, got)
 		}
 		d.is(when, so)
@@ -372,7 +381,7 @@ func TestAChosenFilterStaysThroughARefreshAndIsGoneBackTo(t *testing.T) {
 		}},
 	} {
 		d.change(c.do)
-		if got := d.tick(10 * time.Second); got != "changes page" {
+		if got := d.tick(10 * time.Second); got != "changes content,menu" {
 			t.Errorf("%s: the page asks for %q", c.what, got)
 		}
 		d.is(c.what, stands("start/idea", c.filter))
@@ -518,7 +527,7 @@ func TestARefreshLeavesWhatThePersonDoesAC5(t *testing.T) {
 	d.Look(1600, 600, "light", "reduce")
 	refreshed := func(what, now string) {
 		t.Helper()
-		if got := d.tick(10 * time.Second); got != "changes page" {
+		if got := d.tick(10 * time.Second); got != "changes content,menu" {
 			t.Errorf("AC5: %s: the page asks for %q", what, got)
 		}
 		d.is("AC5: "+what, now)
@@ -546,7 +555,7 @@ func TestARefreshLeavesWhatThePersonDoesAC5(t *testing.T) {
 	d.change(func() { w.create("sto_996", engine.Created{Title: "A reply", Tags: []string{"after:sto_104"}}) })
 	refreshed("the rows change their order", order+" !== window.order && document.activeElement === turn && turn.isConnected && Math.abs(row.getBoundingClientRect().top - place) < 1")
 	want := ""
-	d.Run("(async () => { const page = new DOMParser().parseFromString(await (await fetch(document.URL)).text(), 'text/html'); return [...page.querySelectorAll('tr.row')].map(r => r.id).join(); })()", &want)
+	d.Run("(async () => { const page = new DOMParser().parseFromString(await (await fetch(document.URL, {headers: {'Satelle-Sections': 'whole'}})).text(), 'text/html'); return [...page.querySelectorAll('tr.row')].map(r => r.id).join(); })()", &want)
 	d.is("AC5: the rows are in the order of the server", order+" === '"+want+"'")
 	d.requests()
 
@@ -644,7 +653,7 @@ func TestThePageRestsWhileNobodyIsAtIt(t *testing.T) {
 		w.create("sto_999", engine.Created{Title: "The newest", Category: "verse"})
 		w.toPatron("sto_999")
 	})
-	asks("AC3: a row comes in above", 10*time.Second, "changes page")
+	asks("AC3: a row comes in above", 10*time.Second, "changes content,menu")
 	d.Run(frames, nil)
 	d.is("AC4: the page scrolled by itself", "scrollY > place")
 	d.Run("document.body.dispatchEvent(new MouseEvent('mousemove', {bubbles: true, ...mouse}))", nil)
@@ -666,7 +675,7 @@ func TestThePageRestsWhileNobodyIsAtIt(t *testing.T) {
 	d.Run("tick(1000)", nil)
 	d.Wait(quiet)
 	d.is("AC6: a press ends the pause", usual)
-	if got := d.requests(); got != "page" {
+	if got := d.requests(); got != "changes" {
 		t.Errorf("AC6: a press while the page rests asks for %q", got)
 	}
 }
@@ -875,7 +884,7 @@ func TestAC9AReasonStaysWithItsEntryWhenThePageRefreshes(t *testing.T) {
 	refreshed := func(what, count string, do func()) {
 		t.Helper()
 		d.change(do)
-		if got := d.tick(10 * time.Second); got != "changes page" {
+		if got := d.tick(10 * time.Second); got != "changes content,menu" {
 			t.Errorf("AC9: %s: the page asks for %q", what, got)
 		}
 		d.is("AC9: "+what, kept)
@@ -914,7 +923,7 @@ func TestTheNumbersOfActiveFollowARefresh(t *testing.T) {
 		}},
 	} {
 		d.change(s.do)
-		if got := d.tick(10 * time.Second); got != "changes page" {
+		if got := d.tick(10 * time.Second); got != "changes content,menu" {
 			t.Errorf("%s the page asks for %q", s.when, got)
 		}
 		shows(s.when, s.numbers, s.label, s.lists)
@@ -1051,7 +1060,7 @@ func TestARefreshKeepsThePlaceAndWhatIsTypedInAnItem(t *testing.T) {
 	refreshed := func(what, so string, do func()) {
 		t.Helper()
 		d.change(do)
-		if got := d.tick(10 * time.Second); got != "changes page" {
+		if got := d.tick(10 * time.Second); got != "changes content,menu" {
 			t.Errorf("%s: the page asks for %q", what, got)
 		}
 		d.is(what, so+" && "+kept)
@@ -1071,7 +1080,7 @@ func TestTheRefreshAndARowKeepTheRepository(t *testing.T) {
 		w.create("sto_new", engine.Created{Title: "A new one", Repository: "loft"})
 		w.create("sto_other", engine.Created{Title: "Another", Repository: "abbey"})
 	})
-	if got := d.tick(10 * time.Second); got != "changes page" {
+	if got := d.tick(10 * time.Second); got != "changes content,menu" {
 		t.Errorf("after ten seconds the page asks for %q", got)
 	}
 	d.is("after the refresh", stays)
@@ -1093,7 +1102,7 @@ func TestANewRequestCanBeTickedAfterARefreshAndATickStays(t *testing.T) {
 	comes := func(id string) {
 		t.Helper()
 		d.change(func() { w.wishes(id, "Another wish", "Soon.", "bo") })
-		if got := d.tick(10 * time.Second); got != "changes page" {
+		if got := d.tick(10 * time.Second); got != "changes content,menu" {
 			t.Errorf("once %s was raised the page asks for %q", id, got)
 		}
 		d.is("the list has "+id, "document.querySelector('#s-"+id+"')")

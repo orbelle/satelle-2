@@ -628,21 +628,25 @@ func (p page) Views() []section {
 	if m.Aimed {
 		work = of(work, "Epics", atEpics, fmt.Sprint(m.Aims))
 	}
+	counted := add
+	if s, is := p.Content.(skeleton); is && s.Whole != "" {
+		counted = of
+	}
 	var rest []place
 	rest = of(rest, "Performance", atPerformance, fmt.Sprint(len(m.Repositories)))
 	rest = of(rest, "Workflows", atWorkflows, fmt.Sprint(m.Workflows))
 	rest = of(rest, "Tasks", atTasks, fmt.Sprint(m.Tasks))
 	if m.Machines != 0 {
-		rest = add(rest, "Machines", atMachines, fmt.Sprint(m.Machines))
+		rest = counted(rest, "Machines", atMachines, fmt.Sprint(m.Machines))
 	}
 	if m.Agents != 0 {
-		rest = add(rest, "Agents", atAgents, fmt.Sprint(m.Agents))
+		rest = counted(rest, "Agents", atAgents, fmt.Sprint(m.Agents))
 	}
 	if p.Manages() {
 		rest = add(rest, "Members", atMembers, "")
 	}
 	if m.Process != 0 && !m.Takes {
-		rest = add(rest, "Process", atProcess, fmt.Sprint(m.Process))
+		rest = counted(rest, "Process", atProcess, fmt.Sprint(m.Process))
 	}
 	all := []section{{Places: work}, {Name: "Operations", Places: rest}}
 	if unmade && !m.Takes {

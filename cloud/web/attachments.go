@@ -250,10 +250,6 @@ func (o source) Keep(ctx context.Context, factory string) error {
 	})
 }
 
-func (o source) Detached(ctx context.Context, factory string) ([]cloud.Detached, error) {
-	return o.store.Detached(ctx, sessionOf(ctx).ID, factory)
-}
-
 func (o source) Detach(ctx context.Context, factory string, a cloud.Act, act string, n int, sum string) error {
 	c, err := o.store.Detach(ctx, sessionOf(ctx).as(factory), factory, a, act, n, sum)
 	if err != nil {

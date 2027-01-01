@@ -79,7 +79,7 @@ func TestWhatAServiceAsksIsCountedApartFromWhatItAsksByTheClock(t *testing.T) {
 		must(err)
 	}
 	for range looks {
-		_, _, _, err := server.Look(t.Context(), person.ID, person.In("north"))
+		_, _, _, _, err := server.Look(t.Context(), person.ID, person.In("north"))
 		must(err)
 	}
 	_, err = hub.Known(t.Context())
@@ -96,7 +96,7 @@ func TestWhatAServiceAsksIsCountedApartFromWhatItAsksByTheClock(t *testing.T) {
 	_, err = server.Hosts(t.Context(), person.ID, "north")
 	must(err)
 	alone := asked.Take()
-	if _, _, _, err := server.Look(t.Context(), person.ID, store.Access{}); !errors.Is(err, cloud.ErrNotFound) {
+	if _, _, _, _, err := server.Look(t.Context(), person.ID, store.Access{}); !errors.Is(err, cloud.ErrNotFound) {
 		t.Fatalf("a look at no factory gives %v", err)
 	}
 	_, err = server.Hosts(t.Context(), person.ID, "north")

@@ -32,9 +32,10 @@ const (
 const (
 	onceAMinute = " ON CONFLICT (factory, account) DO UPDATE SET at = excluded.at WHERE v.at < excluded.at - interval '1 minute'"
 	visited     = "INSERT INTO cloud.visits AS v (factory, account, at) VALUES ($1, $2, clock_timestamp())" + onceAMinute
-	visiting    = `WITH visit AS (INSERT INTO cloud.visits AS v (factory, account, at) SELECT f.id, s.account, clock_timestamp() FROM cloud.sessions s CROSS JOIN LATERAL (SELECT f.id FROM cloud.factories f
+	visiting    = `WITH opened AS (SELECT f.id, s.account FROM cloud.sessions s CROSS JOIN LATERAL (SELECT f.id FROM cloud.factories f
 		LEFT JOIN cloud.members m ON m.factory = f.id AND m.account = s.account WHERE f.name = $3 AND (m.account IS NULL AND f.account = s.account OR m.account IS NOT NULL AND m.ended IS NULL)
-		ORDER BY f.account <> s.account, f.id LIMIT 1) f WHERE s.hash = $1 AND s.expires > now()` + onceAMinute + ") "
+		ORDER BY f.account <> s.account, f.id LIMIT 1) f WHERE s.hash = $1 AND s.expires > now()),
+		visit AS (INSERT INTO cloud.visits AS v (factory, account, at) SELECT id, account, clock_timestamp() FROM opened` + onceAMinute + ") "
 )
 
 const opens = "(-f.id = $1 OR f.account = $1 AND NOT EXISTS (SELECT FROM cloud.members m WHERE m.factory = f.id AND m.account = $1) OR EXISTS (SELECT FROM cloud.members m WHERE m.factory = f.id AND m.account = $1 AND m.ended IS NULL))"

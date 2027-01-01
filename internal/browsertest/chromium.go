@@ -217,6 +217,11 @@ func (c *Chromium) Run(script string, out any) {
 
 func (c *Chromium) Wait(script string) {
 	c.t.Helper()
+	c.Await("!document.querySelector('[data-loading]') && (" + script + ")")
+}
+
+func (c *Chromium) Await(script string) {
+	c.t.Helper()
 	for end := time.Now().Add(patience); ; time.Sleep(20 * time.Millisecond) {
 		ready := false
 		err := c.evaluate(settled+" && Boolean("+script+")", &ready)
@@ -233,6 +238,12 @@ func (c *Chromium) Wait(script string) {
 
 func (c *Chromium) Open(url string) {
 	c.t.Helper()
+	c.Goes(url)
+	c.Wait("true")
+}
+
+func (c *Chromium) Goes(url string) {
+	c.t.Helper()
 	for end := time.Now().Add(patience); ; c.call("Page.navigate", map[string]any{"url": "about:blank"}, nil) {
 		c.lost.Store(false)
 		var opened struct{ ErrorText string }
@@ -244,7 +255,7 @@ func (c *Chromium) Open(url string) {
 		if opened.ErrorText != "" {
 			c.t.Fatalf("chromium: %s: %s", url, opened.ErrorText)
 		}
-		c.Wait("document.URL !== 'about:blank'")
+		c.Await("document.URL !== 'about:blank'")
 		if !again || !c.lost.Load() {
 			return
 		}

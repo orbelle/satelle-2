@@ -148,7 +148,7 @@ func (h *Pages) own(template, right string, fill func(o *owned, r *http.Request,
 			if unseen == nil && !seen.Reached.Filled {
 				last = progress(seen)
 			}
-			body, _, err = h.reading(w, r, f, list, template, far, last)
+			body, _, err = h.reading(w, r, f, list, template, far, last, nil)
 		}
 		if err != nil {
 			h.fault(w, r, err)
@@ -187,10 +187,7 @@ func (h *Pages) ownStory(o *owned, r *http.Request, k *kept, name string) (strin
 	if err := h.ownActs(o, r, k, name, id); err != nil {
 		return "", err
 	}
-	var err error
-	if o.away, err = h.away(r.Context(), k.id); err != nil {
-		return "", err
-	}
+	o.away = h.away(k)
 	o.item, o.mine = k.inFull(id), name
 	o.Request, o.Spoken = k.requestOf(o.item), o.Exchange(o.item, ownExchange(o.item))
 	o.Request.Came = o.Enclosed(o.item)

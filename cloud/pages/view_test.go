@@ -312,7 +312,7 @@ func TestAnItemThatEndsWhileItIsOpenSaysSoAndStays(t *testing.T) {
 		d.Run("window.stays = true; window.note = document.querySelector('.entries textarea'); if (note) { note.value = 'half of a no'; note.focus(); }", nil)
 		d.requests()
 		d.change(c.ends)
-		if got := d.tick(10 * time.Second); got != "changes page" {
+		if got := d.tick(10 * time.Second); got != "changes content,menu" {
 			t.Errorf("once %s ended it asks for %q", c.path, got)
 		}
 		d.is(c.path+" says that it ended", fmt.Sprintf("window.stays && location.pathname + location.search === %q && [...document.querySelectorAll('.over')].some(e => e.checkVisibility() && e.textContent.includes(%q))", c.path, c.says))

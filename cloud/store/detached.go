@@ -84,18 +84,6 @@ func (s *Server) Detach(ctx context.Context, account Account, factory string, a 
 	return c, err
 }
 
-func (s *Server) Detached(ctx context.Context, account int64, factory string) ([]cloud.Detached, error) {
-	a, err := s.access(ctx, s.pool, account, factory)
-	if err != nil {
-		return nil, err
-	}
-	rows, err := s.pool.Query(ctx, "SELECT act, n, principal, at, gone IS NOT NULL FROM cloud.detached WHERE factory = $1", a.id)
-	if err != nil {
-		return nil, err
-	}
-	return pgx.CollectRows(rows, pgx.RowToStructByPos[cloud.Detached])
-}
-
 func (s *Server) SendDetached(ctx context.Context) error {
 	_, err := s.pool.Exec(ctx, `WITH due AS (
 			UPDATE cloud.detached d SET sent = true FROM cloud.acts a LEFT JOIN cloud.events e ON e.factory = a.factory AND e.sequence = a.event

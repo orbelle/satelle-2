@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -40,7 +41,15 @@ func TestAnAskingCostsTheSignInOnlyAC3(t *testing.T) {
 	const statements = "satelle_database_statements_total"
 	before := l.metric(statements, "none")
 	shown := l.ask("/f/north/", routes["/f/north/"], "")
+	tokens := regexp.MustCompile(`data-version="([^"]+)"`).FindAllStringSubmatch(shown.body, -1)
+	if len(tokens) != 2 {
+		t.Fatalf("the page has %d parts with a version", len(tokens))
+	}
+	changes := changes + "&menu=" + tokens[0][1] + "&content=" + tokens[1][1]
 	first := l.ask(changes, asking, "")
+	if !strings.Contains(first.body, `"due":[]`) {
+		t.Errorf("with nothing new an asking answers %s", first.body)
+	}
 	if first.statements != 1 || first.rows != 1 {
 		t.Errorf("AC3: an asking makes %d statements and reads %d rows, and not only the sign-in", first.statements, first.rows)
 	}

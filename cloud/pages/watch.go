@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -32,6 +34,7 @@ type Seen struct {
 	Cleared   []uint64
 	Reached   store.Reached
 	Stamps    []store.Stamp
+	Versions  map[string]int64
 }
 
 type watched struct{ account, factory string }
@@ -41,6 +44,20 @@ type watch struct {
 	seen  Seen
 	err   error
 	used  time.Time
+	named map[string]time.Time
+}
+
+func (w *watch) names(sections ...string) (anew bool) {
+	for _, name := range sections {
+		if w.named[name].IsZero() {
+			anew = true
+		}
+		if w.named == nil {
+			w.named = map[string]time.Time{}
+		}
+		w.named[name] = time.Now()
+	}
+	return anew
 }
 
 type watches struct {
@@ -49,9 +66,21 @@ type watches struct {
 }
 
 func (h *Pages) seen(ctx context.Context, factory string) (Seen, error) {
-	seen, err := h.look(ctx, factory, h.source.Look(ctx, factory))
+	return h.seenWith(ctx, factory, false)
+}
+
+func (h *Pages) seenWith(ctx context.Context, factory string, now bool, sections ...string) (Seen, error) {
+	seen, err := h.look(ctx, factory, h.source.Look(ctx, factory), now, sections...)
 	seen.Cleared = h.source.Access(ctx, factory).Cleared
 	return seen, err
+}
+
+func (all *watches) notes(key watched, section string) {
+	all.mu.Lock()
+	defer all.mu.Unlock()
+	if w := all.of[key]; w != nil {
+		w.names(section)
+	}
 }
 
 func (h *Pages) isWatched(ctx context.Context, factory string) bool {
@@ -60,8 +89,11 @@ func (h *Pages) isWatched(ctx context.Context, factory string) bool {
 	return h.watches.of[watched{h.source.Account(ctx), factory}] != nil
 }
 
-func (h *Pages) watchesFrom(ctx context.Context, factory string, seen Seen) {
+func (h *Pages) watchesFrom(ctx context.Context, factory string, seen Seen, shown string) {
 	key, w := watched{h.source.Account(ctx), factory}, &watch{first: make(chan struct{}), seen: seen, used: time.Now()}
+	if shown != "" {
+		w.names(store.SectionOf(shown))
+	}
 	close(w.first)
 	h.watches.mu.Lock()
 	defer h.watches.mu.Unlock()
@@ -75,17 +107,23 @@ func (h *Pages) watchesFrom(ctx context.Context, factory string, seen Seen) {
 	}
 }
 
-func (h *Pages) look(ctx context.Context, factory string, look func(context.Context) (Seen, error)) (Seen, error) {
+func (h *Pages) look(ctx context.Context, factory string, look func(context.Context, ...string) (Seen, error), now bool, sections ...string) (Seen, error) {
 	key := watched{h.source.Account(ctx), factory}
 	h.watches.mu.Lock()
 	w := h.watches.of[key]
 	if w == nil {
-		w = &watch{first: make(chan struct{})}
+		w, now = &watch{first: make(chan struct{})}, false
+		w.names(sections...)
 		h.watches.of[key] = w
 		go h.watches.keep(key, w, look)
+	} else if w.names(sections...) {
+		now = true
 	}
 	w.used = time.Now()
 	h.watches.mu.Unlock()
+	if now {
+		h.watches.look(key, w, look)
+	}
 	select {
 	case <-w.first:
 	case <-ctx.Done():
@@ -96,16 +134,20 @@ func (h *Pages) look(ctx context.Context, factory string, look func(context.Cont
 	return w.seen, w.err
 }
 
-func (all *watches) keep(key watched, w *watch, look func(context.Context) (Seen, error)) {
+func (all *watches) keep(key watched, w *watch, look func(context.Context, ...string) (Seen, error)) {
 	for all.look(key, w, look) {
 		time.Sleep(pause)
 	}
 }
 
-func (all *watches) look(key watched, w *watch, look func(context.Context) (Seen, error)) bool {
+func (all *watches) look(key watched, w *watch, look func(context.Context, ...string) (Seen, error)) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), patience)
 	defer cancel()
-	seen, err := look(ctx)
+	all.mu.Lock()
+	maps.DeleteFunc(w.named, func(_ string, at time.Time) bool { return time.Since(at) >= unused })
+	sections := slices.Collect(maps.Keys(w.named))
+	all.mu.Unlock()
+	seen, err := look(ctx, sections...)
 	all.mu.Lock()
 	defer all.mu.Unlock()
 	w.seen, w.err = seen, err
@@ -167,7 +209,8 @@ func (h *Pages) changes(w http.ResponseWriter, r *http.Request) {
 		h.site.Fault(w, r, ErrNotFound)
 		return
 	}
-	seen, err := h.seen(r.Context(), r.PathValue("factory"))
+	tokens, sections, inPart := dueOf(r)
+	seen, err := h.seenWith(r.Context(), r.PathValue("factory"), r.URL.Query().Has("now"), sections...)
 	if err != nil {
 		fault := error(errUnread)
 		if errors.Is(err, cloud.ErrNotFound) {
@@ -178,19 +221,29 @@ func (h *Pages) changes(w http.ResponseWriter, r *http.Request) {
 	}
 	at := map[string]time.Time{}
 	if !access.May(engine.RightSee) {
-		tell(w, progress(seen), at)
+		tell(w, progress(seen), at, nil)
 		return
 	}
 	for _, host := range seen.Hosts {
 		at[strconv.FormatInt(host.ID, 10)] = host.Seen.UTC()
 	}
-	tell(w, mark(seen, r.URL.Query().Has("all"), r.URL.Query().Has("less"), r.URL.Query().Has("late"), time.Now()), at)
+	var due []string
+	if now := time.Now(); inPart {
+		due = []string{}
+		for _, name := range []string{ofContent, ofMenu} {
+			if t, asked := tokens[name]; asked && (len(t.Versions) == 0 || t.due(seen, now)) {
+				due = append(due, name)
+			}
+		}
+	}
+	tell(w, mark(seen, r.URL.Query().Has("all"), r.URL.Query().Has("less"), r.URL.Query().Has("late"), time.Now()), at, due)
 }
 
-func tell(w http.ResponseWriter, mark string, seen map[string]time.Time) {
+func tell(w http.ResponseWriter, mark string, seen map[string]time.Time, due []string) {
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(struct {
 		Mark string               `json:"mark"`
 		Seen map[string]time.Time `json:"seen"`
-	}{mark, seen})
+		Due  []string             `json:"due,omitzero"`
+	}{mark, seen, due})
 }

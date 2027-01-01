@@ -59,6 +59,15 @@ func (o source) Asked(ctx context.Context, factory string, q *query.Question, ow
 
 func (source) Sent(l *store.Live, about ...string) ([]cloud.Act, error) { return l.Sent(about...) }
 
+func (source) DetachedIn(l *store.Live) []cloud.Detached { return l.Detached() }
+
+func (source) Shell(ctx context.Context, factory, _ string) *store.Shell {
+	if shell := sessionOf(ctx).shell; shell != nil && shell.Factory == factory {
+		return shell
+	}
+	return nil
+}
+
 func (source) HostsIn(l *store.Live) ([]cloud.Host, error) { return l.Hosts() }
 
 func (o source) Stamps(ctx context.Context) ([]store.Stamp, error) {
@@ -73,11 +82,11 @@ func (o source) Hosts(ctx context.Context, factory string) ([]cloud.Host, error)
 	return o.reader.Hosts(ctx, sessionOf(ctx).ID, factory)
 }
 
-func (o source) Look(ctx context.Context, factory string) func(context.Context) (pages.Seen, error) {
+func (o source) Look(ctx context.Context, factory string) func(context.Context, ...string) (pages.Seen, error) {
 	person := sessionOf(ctx)
-	return func(ctx context.Context) (seen pages.Seen, err error) {
+	return func(ctx context.Context, sections ...string) (seen pages.Seen, err error) {
 		err = o.report.Task(ctx, service.KindPage, "look", func(ctx context.Context) (err error) {
-			seen.Head, seen.Reached, seen.Hosts, err = o.store.Look(ctx, person.ID, person.In(factory))
+			seen.Head, seen.Reached, seen.Versions, seen.Hosts, err = o.store.Look(ctx, person.ID, person.In(factory), sections...)
 			return err
 		})
 		return seen, err
@@ -96,9 +105,9 @@ func (o source) Remove(ctx context.Context, factory string, host int64) error {
 	return o.store.Remove(ctx, sessionOf(ctx).ID, factory, host)
 }
 
-func (o source) LookAll(ctx context.Context) func(context.Context) (pages.Seen, error) {
+func (o source) LookAll(ctx context.Context) func(context.Context, ...string) (pages.Seen, error) {
 	person := sessionOf(ctx)
-	return func(ctx context.Context) (seen pages.Seen, err error) {
+	return func(ctx context.Context, _ ...string) (seen pages.Seen, err error) {
 		err = o.report.Task(ctx, service.KindPage, "look", func(ctx context.Context) (err error) {
 			held, err := o.reader.Factories(ctx, person.ID)
 			if err != nil {
@@ -182,10 +191,19 @@ func (w *web) newPages() *pages.Pages {
 
 func visits(r *http.Request) (factory string) {
 	path, of := strings.CutPrefix(r.URL.Path, pages.Root)
-	if name, at, in := strings.Cut(path, "/"); of && in && at != "changes" && r.Header.Get(pages.Refreshes) == "" {
+	if name, at, in := strings.Cut(path, "/"); of && in && at != "changes" && r.Header.Get(pages.Refreshes) == "" && r.Header.Get(pages.Sections) == "" && !r.URL.Query().Has(pages.Whole) {
 		factory = name
 	}
 	return factory
+}
+
+func opens(r *http.Request) (item string, in bool) {
+	if r.Method != http.MethodGet || visits(r) == "" {
+		return "", false
+	}
+	_, at, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, pages.Root), "/")
+	item, _ = strings.CutPrefix(at, "stories/")
+	return item, true
 }
 
 func (w *web) factory(out http.ResponseWriter, r *http.Request, s session) error {

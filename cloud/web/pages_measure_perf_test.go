@@ -15,8 +15,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"path/filepath"
-	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -30,20 +29,22 @@ import (
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/host"
+	"github.com/orbelle/satelle/v2/internal/realsize"
+	"github.com/orbelle/satelle/v2/internal/testutil"
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
 const (
 	loadsOfAPage = 100
 	loadsAlone   = 20
-	withoutPages = time.Minute
+	withoutPages = 30 * time.Second
+	allowed      = 200 * time.Millisecond
+	workedOut    = 120
 
-	machinesThatCall = 120
-	machinesAtWork   = 60
-	betweenEvents    = time.Hour / 1000
-	sizeOfOffer      = 3400
-	aCall            = 10 * time.Second
-	theStateIsMade   = 3 * time.Hour
+	betweenEvents  = time.Hour / 1000
+	sizeOfOffer    = 3400
+	aCall          = 10 * time.Second
+	theStateIsMade = 3 * time.Hour
 
 	itemsMadeUp    = 20_000
 	openMadeUp     = 104
@@ -427,8 +428,17 @@ func (c *crowd) joins() {
 			c.t.Fatalf("a machine is not answered: status %d", client.Status(err))
 		}
 	}
-	for i := range c.size {
-		m := &station{SignIn: signedIn(c.t, c.large.server, "", c.browser), atWork: i != 0 && i <= c.atWork, notices: make(chan struct{}, 1)}
+	working := 0
+	for _, m := range c.all {
+		if m.atWork {
+			working++
+		}
+	}
+	for i := len(c.all); i < c.size; i++ {
+		m := &station{SignIn: signedIn(c.t, c.large.server, "", c.browser), atWork: i != 0 && working < c.atWork, notices: make(chan struct{}, 1)}
+		if m.atWork {
+			working++
+		}
 		m.Server, m.Hub = c.server.address, c.hub.address
 		m.last, m.hash = c.last.Sequence, c.last.Hash
 		if _, err := m.Join(c.t.Context(), "north", c.events[0], ""); err != nil {
@@ -453,9 +463,9 @@ func (c *crowd) callsOn() {
 	c.t.Helper()
 	ctx, stop := context.WithCancel(c.t.Context())
 	c.stop, c.began = stop, time.Now()
-	c.calls.Store(0)
-	c.inCalls.Store(0)
-	c.slowest.Store(0)
+	for _, n := range []*atomic.Int64{&c.calls, &c.inCalls, &c.slowest, &c.late, &c.primes, &c.sent} {
+		n.Store(0)
+	}
 	c.t.Cleanup(c.ends)
 	rest := func(d time.Duration) bool {
 		select {
@@ -573,23 +583,7 @@ type used struct {
 }
 
 func (c *crowd) used(r *timed) used {
-	c.t.Helper()
-	text, err := os.ReadFile(filepath.Join("/sys/fs/cgroup", c.server.group(), "cpu.stat"))
-	if err != nil {
-		c.t.Fatal(err)
-	}
-	of := func(name string) time.Duration {
-		m := regexp.MustCompile(`(?m)^` + name + ` (\d+)$`).FindSubmatch(text)
-		if m == nil {
-			c.t.Fatalf("the control group of the server does not count %s", name)
-		}
-		n, err := strconv.ParseInt(string(m[1]), 10, 64)
-		if err != nil {
-			c.t.Fatal(err)
-		}
-		return time.Duration(n) * time.Microsecond
-	}
-	return used{time.Since(c.began), of("usage_usec"), of("throttled_usec"), r.took()}
+	return used{time.Since(c.began), c.server.used(), c.server.waited(), r.took()}
 }
 
 func (u used) since(was used) used {
@@ -604,6 +598,7 @@ func (u used) share(of time.Duration) float64 { return 100 * of.Seconds() / u.la
 
 type measured struct {
 	name, path, route      string
+	sections               string
 	status, late           int
 	statements, rows, wait float64
 	visits, looks          float64
@@ -624,11 +619,14 @@ func (m *measured) database(quiet used) time.Duration {
 	return time.Duration((float64(m.used.database) - float64(quiet.database)*m.used.lasted.Seconds()/quiet.lasted.Seconds()) / float64(len(m.took)+m.late))
 }
 
-func (c *crowd) opens(path string) (status, size int, took time.Duration, read bool) {
+func (c *crowd) opens(m *measured) (status, size int, took time.Duration, read bool) {
 	c.t.Helper()
-	r, err := http.NewRequestWithContext(c.t.Context(), http.MethodGet, c.server.address+path, nil)
+	r, err := http.NewRequestWithContext(c.t.Context(), http.MethodGet, c.server.address+m.path, nil)
 	if err != nil {
 		c.t.Fatal("a page cannot be asked for")
+	}
+	if m.sections != "" {
+		r.Header.Set("Satelle-Sections", m.sections)
 	}
 	r.AddCookie(c.browser.Cookie(c.large.server, "satelle-session"))
 	began := time.Now()
@@ -648,7 +646,7 @@ func (c *crowd) works(r *timed, m *measured) {
 	c.t.Helper()
 	before := c.used(r)
 	for range loadsAlone {
-		c.opens(m.path)
+		c.opens(m)
 	}
 	m.processor = c.used(r).since(before).processor / loadsAlone
 }
@@ -670,11 +668,11 @@ func (c *crowd) metrics() string {
 func (c *crowd) measure(r *timed, m *measured) {
 	c.t.Helper()
 	load := func() {
-		status, size, took, whole := c.opens(m.path)
+		status, size, took, whole := c.opens(m)
 		switch {
 		case status == 0 || status >= http.StatusInternalServerError:
 			m.late++
-		case !whole || status != http.StatusOK && (m.name != "process" || status != http.StatusNotFound):
+		case !whole || status != http.StatusOK && (!strings.HasPrefix(m.name, "process") || status != http.StatusNotFound):
 			c.t.Fatalf("%s is answered with status %d, and the ledger is read: %v", m.name, status, whole)
 		default:
 			m.status, m.bytes, m.took = status, append(m.bytes, size), append(m.took, took)
@@ -713,11 +711,91 @@ func (c *crowd) measure(r *timed, m *measured) {
 	slices.Sort(m.took)
 }
 
+type ofSize struct {
+	machines, atWork int
+	pages            []*measured
+	without          used
+	lasted           time.Duration
+	says             string
+}
+
+func ms(d time.Duration) float64 { return 1000 * d.Seconds() }
+
+func (m *measured) most() time.Duration { return m.took[(len(m.took)*95+99)/100-1] }
+
+func line(x, y []float64, at float64) float64 {
+	n := float64(len(x))
+	var sumX, sumY, sumXY, sumXX float64
+	for i := range x {
+		sumX, sumY, sumXY, sumXX = sumX+x[i], sumY+y[i], sumXY+x[i]*y[i], sumXX+x[i]*x[i]
+	}
+	slope := (n*sumXY - sumX*sumY) / (n*sumXX - sumX*sumX)
+	return (sumY-slope*sumX)/n + slope*at
+}
+
+func (c *crowd) comesInParts(path string) bool {
+	c.t.Helper()
+	r, err := http.NewRequestWithContext(c.t.Context(), http.MethodGet, c.server.address+path, nil)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	r.AddCookie(c.browser.Cookie(c.large.server, "satelle-session"))
+	body, whole := realsize.Shown(c.t.Context(), r)
+	if !whole {
+		c.t.Fatal("the first page is not answered")
+	}
+	return strings.Contains(body, "data-loading")
+}
+
+func (c *crowd) said(r *ofSize) string {
+	var out strings.Builder
+	fmt.Fprintf(&out, "%d machines, %d of them at work, made %d calls in %s. A call took %s on average and %s at most.", r.machines, r.atWork, c.calls.Load(), r.lasted.Round(time.Second),
+		time.Duration(c.inCalls.Load()/max(1, c.calls.Load())).Round(time.Millisecond), time.Duration(c.slowest.Load()).Round(time.Millisecond))
+	if n := c.late.Load(); n != 0 {
+		fmt.Fprintf(&out, " %d calls had no answer, the first was %s.", n, c.firstFault.Load())
+	}
+	fmt.Fprintf(&out, " The prime changed %d times. Of %d new events %d came in.", c.primes.Load(), int(r.lasted/betweenEvents), c.sent.Load())
+	return out.String()
+}
+
+func (r *ofSize) writes(out *strings.Builder) {
+	fmt.Fprintf(out, "\n%s\nWithout a page the server ran on the processor for %.2f%% of the time, was held back by its share for %.0f%%, and the database worked for its pages for %.2f%%.\n\n",
+		r.says, r.without.share(r.without.processor), r.without.share(r.without.held), r.without.share(r.without.database))
+	fmt.Fprintln(out, "| Page | Status | No answer | Statements | Rows | Bytes | Median ms | 95th percentile ms | Mean ms | Database ms | Processor ms | Waiting ms | A statement, as the server sees it, ms |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|")
+	var whole, ofDatabase, ofProcessor time.Duration
+	var loading used
+	looks := 0.0
+	for _, m := range r.pages {
+		loading, looks = loading.and(m.used), looks+m.looks
+		if len(m.took) == 0 {
+			fmt.Fprintf(out, "| %s | | %d |\n", m.name, m.late)
+			continue
+		}
+		database := m.database(r.without)
+		whole, ofDatabase, ofProcessor = whole+m.mean(), ofDatabase+database, ofProcessor+m.processor
+		fmt.Fprintf(out, "| %s | %d | %d | %.0f | %.0f | %d | %.0f | %.0f | %.0f | %.0f | %.0f | %.0f | %.1f |\n", m.name, m.status, m.late, m.statements+m.visits, m.rows, m.bytes[len(m.bytes)/2],
+			ms(m.took[len(m.took)/2]), ms(m.most()), ms(m.mean()), ms(database), ms(m.processor), ms(m.mean()-database-m.processor), m.wait)
+	}
+	percent := func(d time.Duration) float64 { return 100 * d.Seconds() / max(whole.Seconds(), 1e-9) }
+	fmt.Fprintf(out, "\nOf the time of all pages together the database took %.0f%%, the processor %.0f%%, and waiting for either %.0f%%.\n", percent(ofDatabase), percent(ofProcessor), percent(whole-ofDatabase-ofProcessor))
+	fmt.Fprintf(out, "While the pages were loaded the server ran on the processor for %.2f%% of the time, and was held back by its share for %.0f%%.\n", loading.share(loading.processor), loading.share(loading.held))
+	fmt.Fprintf(out, "The looks at the factory, which go by the time and not by the loads, took %.0f statements in that time.\n", looks)
+}
+
 func TestThePagesOfAFactoryAreMeasuredUnderTheCallsOfItsMachines(t *testing.T) {
 	path, folder, chosen := os.Getenv("MEASURED_LEDGER"), os.Getenv("MEASURED_SERVER"), os.Getenv("PAGES")
-	if !scopes() {
-		t.Fatal("the pages are measured in a control group of the server, which needs systemd for the user")
+	var sizes []int
+	for _, n := range strings.Split(cmp.Or(os.Getenv("MACHINES"), "10,20,40"), ",") {
+		size, err := strconv.Atoi(n)
+		if err != nil || size < 2 || len(sizes) != 0 && size <= sizes[len(sizes)-1] {
+			t.Fatalf("MACHINES holds rising numbers of at least 2 machines, and not %q", n)
+		}
+		sizes = append(sizes, size)
 	}
+	if len(sizes) < 2 {
+		t.Fatal("what holds for more machines is worked out from at least two numbers in MACHINES")
+	}
+	quota := cmp.Or(os.Getenv("SHARE"), realsize.Share)
 	var events []ledger.Event
 	if path != "" {
 		var err error
@@ -765,9 +843,15 @@ func TestThePagesOfAFactoryAreMeasuredUnderTheCallsOfItsMachines(t *testing.T) {
 	l := placed(t, events)
 	l.Stop()
 	between, database := relayed(t, l.Database.Server)
+	atHub, processors := testutil.Hold(t), fmt.Sprintf("0-%d", min(runtime.NumCPU(), realsize.Processors)-1)
+	hub := &pinned{t: t, name: cloud.HubName, quiet: true}
+	hub.starts(folder, processors, "SATELLE_HUB_BASE_URL="+atHub.URL, "SATELLE_HUB_DATABASE_URL="+l.Hub)
+	hub.awaits()
+	atHub.PassTo(strings.TrimPrefix(hub.address, "http://"))
 	server := &pinned{t: t, name: cloud.ServerName, quiet: true}
-	c := &crowd{large: l, server: server, hub: server, size: machinesThatCall, atWork: machinesAtWork, each: betweenEvents, makes: describes(open), last: events[len(events)-1]}
-	c.server.begins(folder, "0", l.settings(database)...)
+	c := &crowd{large: l, server: server, hub: hub, each: betweenEvents, makes: describes(open), last: events[len(events)-1]}
+	c.server.begins(folder, processors, append(l.settings(database), "SATELLE_SERVER_HUB_URL="+atHub.URL, "SATELLE_SERVER_HUB_LOGIN="+l.HubRole, "SATELLE_SERVER_HUB_PASSWORD="+cloudtest.Password,
+		fmt.Sprintf("GOMAXPROCS=%d", realsize.Processors))...)
 	from := time.Now()
 	for end := from.Add(theStateIsMade); !l.reached(c.last.Sequence); time.Sleep(500 * time.Millisecond) {
 		if time.Now().After(end) {
@@ -776,80 +860,100 @@ func TestThePagesOfAFactoryAreMeasuredUnderTheCallsOfItsMachines(t *testing.T) {
 	}
 	cloudtest.Exec(t, l.Owner, "VACUUM ANALYZE")
 	t.Logf("the server has read the ledger in %s", time.Since(from).Round(time.Second))
-	c.joins()
-	awake(t, 0)
-	c.server.share(share())
-	c.callsOn()
 
-	quiet := func() used {
-		before := c.used(between)
-		time.Sleep(withoutPages)
-		return c.used(between).since(before)
-	}
 	const home, route = "/f/north/", "GET /f/{factory}/"
-	pages := []*measured{{name: "the first page", path: home, route: route + "{$}"}}
+	pages := []measured{{name: "the first page", path: home, route: route + "{$}"}}
 	for _, name := range []string{"needs", "inbox", "process", "machines", "agents", "epics", "performance", "workflows", "tasks", "status", "stories"} {
-		pages = append(pages, &measured{name: name, path: home + name, route: route + name})
+		pages = append(pages, measured{name: name, path: home + name, route: route + name})
 	}
-	pages = append(pages, &measured{name: "an open story", path: home + "stories/" + longest[0].ID, route: route + "stories/{item}"},
-		&measured{name: "an ended story", path: home + "stories/" + longest[1].ID, route: route + "stories/{item}"})
+	pages = append(pages, measured{name: "an open story", path: home + "stories/" + longest[0].ID, route: route + "stories/{item}"},
+		measured{name: "an ended story", path: home + "stories/" + longest[1].ID, route: route + "stories/{item}"})
 	if chosen != "" {
-		pages = slices.DeleteFunc(pages, func(m *measured) bool { return !slices.Contains(strings.Split(chosen, ","), m.name) })
+		pages = slices.DeleteFunc(pages, func(m measured) bool { return !slices.Contains(strings.Split(chosen, ","), m.name) })
 	}
 	if len(pages) == 0 {
 		t.Fatal("PAGES names no page of the table")
 	}
-	for _, m := range pages {
-		c.opens(m.path)
+	if c.comesInParts(pages[0].path) {
+		var parts []measured
+		for _, m := range pages {
+			content := m
+			content.name, content.sections = m.name+", its content", "content,menu"
+			parts = append(parts, m, content)
+		}
+		menu := pages[0]
+		menu.name, menu.sections = "the menu", "menu"
+		pages = append(parts, menu)
 	}
-	first := quiet()
-	for _, m := range pages {
-		c.measure(between, m)
-		t.Logf("%s is measured, %s after the machines began to call", m.name, time.Since(c.began).Round(time.Second))
+
+	var runs []*ofSize
+	for _, size := range sizes {
+		c.size, c.atWork = size, size/2
+		c.joins()
+		c.server.share(quota)
+		c.callsOn()
+		r := &ofSize{machines: size, atWork: c.atWork}
+		for _, m := range pages {
+			r.pages = append(r.pages, &m)
+			c.opens(&m)
+		}
+		before := c.used(between)
+		time.Sleep(withoutPages)
+		r.without = c.used(between).since(before)
+		for _, m := range r.pages {
+			c.measure(between, m)
+			t.Logf("with %d machines %s is measured, %s after they began to call", size, m.name, time.Since(c.began).Round(time.Second))
+		}
+		r.lasted = time.Since(c.began)
+		c.ends()
+		c.server.share("100%")
+		r.says = c.said(r)
+		runs = append(runs, r)
 	}
-	without := first.and(quiet())
-	lasted := time.Since(c.began)
-	c.ends()
-	c.server.share("100%")
-	for _, m := range pages {
+	for i, m := range runs[0].pages {
 		c.works(between, m)
+		for _, r := range runs {
+			r.pages[i].processor = m.processor
+		}
 	}
 
 	var out strings.Builder
-	fmt.Fprintf(&out, "%d items, %d of them open, and %d events with %.0f MB; %s of a processor.\n\n", len(state.Items), len(open), len(events), float64(size)/1e6, share())
-	fmt.Fprintf(&out, "%d machines, %d of them at work, made %d calls in %s. A call took %s on average and %s at most.", len(c.all), machinesAtWork, c.calls.Load(), lasted.Round(time.Second),
-		time.Duration(c.inCalls.Load()/max(1, c.calls.Load())).Round(time.Millisecond), time.Duration(c.slowest.Load()).Round(time.Millisecond))
-	if n := c.late.Load(); n != 0 {
-		fmt.Fprintf(&out, " %d calls had no answer, the first was %s.", n, c.firstFault.Load())
+	fmt.Fprintf(&out, "%d items, %d of them open, and %d events with %.0f MB; %s of a processor, on %d processors.\n", len(state.Items), len(open), len(events), float64(size)/1e6, quota, realsize.Processors)
+	for _, r := range runs {
+		r.writes(&out)
 	}
-	fmt.Fprintf(&out, " The prime changed %d times. Of %d new events %d came in.\n\n", c.primes.Load()-1, int(lasted/betweenEvents), c.sent.Load())
-	fmt.Fprintf(&out, "Without a page the server ran on the processor for %.2f%% of the time, was held back by its share for %.0f%%, and the database worked for its pages for %.2f%%.\n\n",
-		without.share(without.processor), without.share(without.held), without.share(without.database))
-	fmt.Fprintln(&out, "| Page | Status | No answer | Statements | Rows | Bytes | Median ms | 95th percentile ms | Mean ms | Database ms | Processor ms | Waiting ms | A statement, as the server sees it, ms |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|")
-	ms := func(d time.Duration) float64 { return 1000 * d.Seconds() }
-	var whole, ofDatabase, ofProcessor time.Duration
-	var loading used
-	looks := 0.0
-	for _, m := range pages {
-		loading, looks = loading.and(m.used), looks+m.looks
-		if len(m.took) == 0 {
-			fmt.Fprintf(&out, "| %s | | %d |\n", m.name, m.late)
+	fmt.Fprintf(&out, "\n| 95th percentile ms |")
+	for _, r := range runs {
+		fmt.Fprintf(&out, " %d machines |", r.machines)
+	}
+	fmt.Fprintf(&out, " %d machines, worked out |\n|%s\n", workedOut, strings.Repeat("---|", len(runs)+2))
+	for i, m := range runs[0].pages {
+		fmt.Fprintf(&out, "| %s |", m.name)
+		var at, took []float64
+		for _, r := range runs {
+			of := r.pages[i]
+			if len(of.took) < loadsOfAPage {
+				t.Errorf("with %d machines only %d loads of %s are answered", r.machines, len(of.took), of.name)
+				fmt.Fprint(&out, " |")
+				continue
+			}
+			at, took = append(at, float64(r.machines)), append(took, ms(of.most()))
+			if fmt.Fprintf(&out, " %.0f |", ms(of.most())); of.most() > allowed {
+				t.Errorf("with %d machines %s takes %.0f ms, and may take %.0f", r.machines, of.name, ms(of.most()), ms(allowed))
+			}
+			if all := of.statements + of.visits; all == 0 || all > 10 {
+				t.Errorf("%s takes %.1f statements with the visit, and may take 10", of.name, all)
+			}
+		}
+		if len(at) < 2 {
+			fmt.Fprintln(&out, " |")
 			continue
 		}
-		database, processor := m.database(without), m.processor
-		whole, ofDatabase, ofProcessor = whole+m.mean(), ofDatabase+database, ofProcessor+processor
-		fmt.Fprintf(&out, "| %s | %d | %d | %.0f | %.0f | %d | %.0f | %.0f | %.0f | %.0f | %.0f | %.0f | %.1f |\n", m.name, m.status, m.late, m.statements, m.rows, m.bytes[len(m.bytes)/2],
-			ms(m.took[len(m.took)/2]), ms(m.took[(len(m.took)*95+99)/100-1]), ms(m.mean()), ms(database), ms(processor), ms(m.mean()-database-processor), m.wait)
-	}
-	for _, m := range pages {
-		if all := m.statements + m.visits; all == 0 || all > 10 {
-			t.Errorf("%s takes %.1f statements with the visit, and may take 10", m.name, all)
+		then := max(line(at, took, workedOut), took[len(took)-1])
+		if fmt.Fprintf(&out, " %.0f |\n", then); then > ms(allowed) {
+			t.Errorf("with %d machines %s would take %.0f ms, and may take %.0f", workedOut, m.name, then, ms(allowed))
 		}
 	}
-	percent := func(d time.Duration) float64 { return 100 * d.Seconds() / whole.Seconds() }
-	fmt.Fprintf(&out, "\nOf the time of all pages together the database took %.0f%%, the processor %.0f%%, and waiting for either %.0f%%.\n", percent(ofDatabase), percent(ofProcessor), percent(whole-ofDatabase-ofProcessor))
-	fmt.Fprintf(&out, "While the pages were loaded the server ran on the processor for %.2f%% of the time, and was held back by its share for %.0f%%.\n", loading.share(loading.processor), loading.share(loading.held))
-	fmt.Fprintf(&out, "The looks at the factory, which go by the time and not by the loads, took %.0f statements in that time.\n", looks)
 	for id := range state.Items {
 		if strings.Contains(out.String(), id) {
 			t.Fatal("the result names an item of the ledger, and is not shown")

@@ -69,7 +69,7 @@ func TestStatusShowsEachMachineAndThenEachAgentWithWhatItCanDo(t *testing.T) {
 	if got, want := words(w.line(standing, "agent-grumbler")), "grumbler state :at its limit until :"+until.UTC().Format("2 Jan 15:04")+" UTC machine :m4 machine :m7 program :quill model :goose "+checked; got != want {
 		t.Errorf("an agent at its limit says %q, and not %q", got, want)
 	}
-	if strings.Contains(between(body, `<div class="entries">`, `<nav class="labels"`), `method="post"`) {
+	if strings.Contains(between(body, `<div class="entries"`, `<nav class="labels"`), `method="post"`) {
 		t.Error("Status has a form that sets something")
 	}
 	w.source.hosts = nil

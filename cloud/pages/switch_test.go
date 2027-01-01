@@ -285,7 +285,7 @@ func TestTheNumbersAreReadWhenTheListOpensAndARefreshLeavesItOpen(t *testing.T) 
 	d.change(func() {
 		w.must(w.book.Reword("sto_5", engine.Created{Title: "A haiku with a new name"}, patron))
 	})
-	if got := d.tick(10 * time.Second); got != "changes page" {
+	if got := d.tick(10 * time.Second); got != "changes content,menu" {
 		t.Errorf("a refresh with the list open asks for %q", got)
 	}
 	d.is("after the refresh", listOpen+" && document.activeElement === row && row.isConnected && document.querySelector('#main').textContent.includes('A haiku with a new name') && "+numbered+" === 3")

@@ -195,7 +195,7 @@ func (k *kept) ended(now time.Time) (ends []time.Time, word string) {
 }
 
 func (h *Pages) glance(ctx context.Context) (said []any, err error) {
-	all, err := h.look(ctx, "", h.source.LookAll(ctx))
+	all, err := h.look(ctx, "", h.source.LookAll(ctx), false)
 	if err != nil {
 		return nil, err
 	}
@@ -236,5 +236,5 @@ func (h *Pages) changesOfList(w http.ResponseWriter, r *http.Request) {
 		h.site.Fault(w, r, errUnlisted)
 		return
 	}
-	tell(w, markOfList(said, r.URL.Query(), time.Now()), map[string]time.Time{})
+	tell(w, markOfList(said, r.URL.Query(), time.Now()), map[string]time.Time{}, nil)
 }

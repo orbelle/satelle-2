@@ -196,11 +196,22 @@ with each release, after the server.
   48 downloads of [files that came with an answer](#files-with-an-answer). The machines that listen come on top.
   Filling live rows does not take the processor from machines either: after each part the copy leaves it free for
   twice as long. So machines and the health check are answered while a long ledger is read.
+- A page of a factory comes in two requests. The first answer has the head, the name of the page, the search and the links of the menu, and
+  takes nothing but the check of the sign-in. In the place of the content it says `Loading.` The script of the page then sends one
+  request to the same address with the header `Satelle-Sections: content,menu`, and puts in the content and the numbers of the menu.
+  `content` is the heavier section of each page, and `menu` the numbers and the tags beside it. Only the first answer counts as a visit. Each
+  request checks again that the person may see the page. When a section cannot be read its place says so, and the script asks for it again after
+  10 seconds, and after longer pauses while that goes on. A browser without scripts is sent on once to the same address with `whole=1`. That leaves the
+  cookie `satelle-plain` and leads back, and from then on this browser gets each page whole. The script deletes the cookie. A page for who may not see the factory, a page for a reader, and a page of a factory that is still being read come whole too.
 - A page of a factory that somebody uses asks `GET /f/{factory}/changes` every 10 seconds
-  whether the ledger or the machines have changed, and fetches itself again only
-  then. A copy of `satelle-server` answers from memory: while somebody has a
-  factory open, it looks once every 5 seconds at the number of the last event and
-  at the machines, however many pages are open, and stops a minute after the last
+  what has changed. It sends the version of each of its two sections, `content=` and `menu=`, as the page had them in `data-version`. A version
+  names the rows of `cloud.live_sections` that the section shows, the machines that were there, and the moment at which it changes by itself.
+  The answer lists in `due` the sections that are no longer as they were, and the page fetches only these, with `Satelle-Sections` and `Satelle-Refresh: 1`.
+  When none is due it fetches nothing. The button asks the same, with `now=1`, so that the server looks at once. A page of the release before sends no
+  version: it compares the mark in the same answer, and fetches itself whole with `Satelle-Refresh: 1` alone. So both releases serve the pages of each other
+  in a rollout. A copy of `satelle-server` answers from memory: while somebody has a
+  factory open, it looks once every 5 seconds at the number of the last event, the versions of the sections and
+  the machines, however many pages are open, and stops a minute after the last
   one. An asking costs the database the check of the sign-in only. A person who may follow their own requests or
   manage, but not see the factory, is answered too: while the factory is being read, with a mark that changes as more of the ledger
   is read, and after that with one mark that stays the same. That answer names no machine and tells of no later event,

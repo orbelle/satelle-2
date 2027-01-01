@@ -2,9 +2,12 @@ package integration
 
 import (
 	"fmt"
+	"html"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -89,6 +92,52 @@ func TestBothReleasesShowEveryPageWithWhatEitherStoresWhileTheyRunTogether(t *te
 				if strings.Contains(path, id) && !strings.Contains(text, title) {
 					t.Errorf("after %s stored an event, /%s of %s does not show %q:\n%s", stores.release, path, release, title, text)
 				}
+			}
+			w.goesOnAt(release, server, servers, title)
+		}
+	}
+}
+
+func (w *world) goesOnAt(release, server string, servers map[string]string, title string) {
+	w.t.Helper()
+	gets := func(at string, header ...string) (int, string) {
+		w.t.Helper()
+		r, err := http.NewRequestWithContext(w.t.Context(), http.MethodGet, at, nil)
+		if err != nil {
+			w.t.Fatal(err)
+		}
+		r.AddCookie(w.browser.Cookie(w.server, "satelle-session"))
+		for i := 0; i < len(header); i += 2 {
+			r.Header.Set(header[i], header[i+1])
+		}
+		answer, err := http.DefaultTransport.RoundTrip(r)
+		if err != nil {
+			w.t.Fatal(err)
+		}
+		defer answer.Body.Close()
+		body, err := io.ReadAll(answer.Body)
+		if err != nil {
+			w.t.Fatal(err)
+		}
+		return answer.StatusCode, string(body)
+	}
+	const list, refresh, sections = "/f/trial/stories?ended=1", "Satelle-Refresh", "Satelle-Sections"
+	_, page := gets(server+list, sections, "content,menu")
+	ask := regexp.MustCompile(`data-ask="([^"]*)"`).FindStringSubmatch(page)
+	if ask == nil {
+		w.t.Fatalf("a page of %s does not say where it asks:\n%s", release, page)
+	}
+	asks := html.UnescapeString(ask[1])
+	if menu := regexp.MustCompile(`class="views"[^>]* data-version="([^"]*)"`).FindStringSubmatch(page); menu != nil {
+		asks += "?menu=" + menu[1]
+	}
+	for other, server := range servers {
+		if code, said := gets(server + asks); code != http.StatusOK || !strings.Contains(said, `"mark":"`) {
+			w.t.Errorf("a page of %s asks %s what has changed, and is answered %d %s", release, other, code, said)
+		}
+		for _, header := range [][]string{{refresh, "1"}, {sections, "content,menu"}, {sections, "content", refresh, "1"}} {
+			if code, got := gets(server+list, header...); code != http.StatusOK || !strings.Contains(got, title) || strings.Contains(got, "data-loading") {
+				w.t.Errorf("a page of %s asks %s for %q, and is answered %d:\n%s", release, other, header, code, got)
 			}
 		}
 	}

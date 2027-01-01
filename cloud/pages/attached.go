@@ -131,19 +131,15 @@ func (p page) Came(e entry) []attached {
 	return p.attached(cloud.Act{ID: e.Session}, p.kept.item(e.Subject), e.Sequence)
 }
 
-func (h *Pages) away(ctx context.Context, factory string) (map[string]cloud.Detached, error) {
+func (h *Pages) away(k *kept) map[string]cloud.Detached {
 	if !h.site.Files {
-		return nil, nil
-	}
-	rows, err := h.source.Detached(ctx, factory)
-	if err != nil {
-		return nil, err
+		return nil
 	}
 	all := map[string]cloud.Detached{}
-	for _, d := range rows {
+	for _, d := range h.source.DetachedIn(k.live) {
 		all[cloud.DetachOf(d.Act, d.N)] = d
 	}
-	return all, nil
+	return all
 }
 
 func (h *Pages) sentAs(ctx context.Context, k *kept, act string, n int) (about string, found engine.Attached, away bool, err error) {
@@ -165,12 +161,8 @@ func (h *Pages) sentAs(ctx context.Context, k *kept, act string, n int) (about s
 	if n < 1 || n > len(came) || !access.reads(h.who(ctx, k.id), it, came[n-1]) {
 		return "", found, false, ErrNotFound
 	}
-	taken, err := h.away(ctx, k.id)
-	if err != nil {
-		return "", found, false, err
-	}
 	found = came[n-1]
-	_, away = taken[cloud.DetachOf(act, n)]
+	_, away = h.away(k)[cloud.DetachOf(act, n)]
 	return about, found, away || found.Away != nil, nil
 }
 

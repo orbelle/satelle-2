@@ -6,11 +6,11 @@
 
 {{define "open"}}{{template "top" .}}{{if .Sees}}{{template "find" .}}
 {{end}}<div class="mail">
-<nav class="views" aria-label="Views">{{range .Views}}{{with .Name}}<h2>{{.}}</h2>
+<nav class="views" aria-label="Views"{{with .Parts.OfMenu}} data-version="{{.}}"{{end}}{{if .Parts.NoMenu}} data-left>{{else}}>{{range .Views}}{{with .Name}}<h2>{{.}}</h2>
 {{end}}<ul>
 {{range $place := .Places}}<li{{with .Title}} data-title="{{.}}"{{end}}><a href="{{.Href}}"{{if .Active}} aria-current="page"{{end}}>{{.Label}}{{with .Counts}} <span class="count" role="img" aria-label="{{$place.Says}}">{{range $i, $count := .}}{{if $i}} / {{end}}<span{{with .Tone}} class="{{.}}"{{end}}>{{.Size}}</span>{{end}}</span>{{end}}{{with .Number}} <span class="count">{{.}}</span>{{end}}{{if .Awaits}} <span class="count bone" aria-hidden="true"></span>{{end}}</a></li>
-{{end}}</ul>{{end}}</nav>
-<div class="entries">{{template "renews" .}}{{template "behind" .}}{{end}}
+{{end}}</ul>{{end}}{{end}}</nav>
+<div class="entries"{{with .Parts.OfContent}} data-version="{{.}}"{{end}}{{if .Parts.NoContent}} data-left{{end}}>{{template "renews" .}}{{template "behind" .}}{{end}}
 
 {{define "renews"}}{{if .Ask}}{{if .Silent}}<div hidden>{{template "fresh" .}}</div>{{else}}{{template "fresh" .}}{{end}}{{end}}{{end}}
 
@@ -19,12 +19,15 @@
 
 {{define "reading"}}{{$own := .Content.Own}}{{if $own}}{{template "top" .}}{{template "renews" .}}{{else}}{{template "open" .}}{{end}}
 {{if eq .Content.Page "now"}}{{template "heading" .}}
+{{else if and .Content.Whole (eq .Content.Page "story")}}<div class="to-items" aria-hidden="true"><span class="bone"></span></div>
+<h1 class="item-title">{{.Content.Title}}</h1>
 {{else if .Content.Title}}<h1>{{.Content.Title}}</h1>
 {{else}}{{if $own}}<p><a href="{{.Base}}">Your requests</a></p>
 {{else}}<div class="to-items" aria-hidden="true"><span class="bone"></span></div>
-{{end}}<div class="unnamed bone" aria-hidden="true"></div>
-{{end}}<div data-reading><p>This factory is being read. The page comes as soon as it has been read. So far {{.Content.Read}} of the {{.Content.All}} events of its ledger have been read.</p>
-<div class="bones" aria-hidden="true"><div class="bone"></div><div class="bone"></div><div class="bone"></div><div class="bone"></div></div></div>
+{{end}}{{if not .Content.Named}}<div class="unnamed bone" aria-hidden="true"></div>
+{{end}}{{end}}{{with .Content.Whole}}<div data-loading aria-busy="true"><p role="status">Loading.</p><noscript><p><a href="{{.}}">Show this part</a></p></noscript>
+{{else}}<div data-reading><p>This factory is being read. The page comes as soon as it has been read. So far {{$.Content.Read}} of the {{$.Content.All}} events of its ledger have been read.</p>
+{{end}}<div class="bones" aria-hidden="true"><div class="bone"></div><div class="bone"></div><div class="bone"></div><div class="bone"></div></div></div>
 {{if $own}}{{template "bottom" .}}{{else}}{{template "close" .}}{{end}}{{end}}
 
 {{define "heading"}}<div class="heading"><h1>Active</h1> <a class="to-status" href="{{.Base}}status">Status</a>{{if .Manages}} <a class="to-status" href="{{.Base}}members">Members</a>{{end}}</div>{{end}}
@@ -32,11 +35,13 @@
 {{define "find"}}<form class="list find" method="get" action="{{.Base}}stories"><button class="skip">Search</button><div class="search"><input type="search" name="q" value="{{.Sought}}" aria-label="Search all views" placeholder="Search all views"></div></form>{{end}}
 
 {{define "close"}}</div>
-<nav class="labels" aria-label="Tags">{{with .Labels}}{{if or .First .Others}}<section><h2>Tags</h2>
+<nav class="labels" aria-label="Tags"{{if .Parts.NoMenu}} data-left>{{else}}>{{with .Labels}}{{if or .First .Others}}<section><h2>Tags</h2>
 {{with .First}}{{template "labels" .}}{{end}}{{with .Others}}<details><summary>{{len .}} more</summary>
 {{template "labels" .}}</details>{{end}}</section>
-{{end}}{{end}}</nav></div>
+{{end}}{{end}}{{end}}</nav></div>
 {{template "bottom" .}}{{end}}
+
+{{define "menu"}}{{template "open" .}}{{template "close" .}}{{end}}
 
 {{define "labels"}}<ul>{{range .}}<li><a href="{{.Href}}">{{.Name}} <span class="count">{{.Count}}</span></a></li>
 {{end}}</ul>{{end}}

@@ -283,6 +283,7 @@ type session struct {
 	service store.Service
 	files   []received
 	since   time.Time
+	shell   *store.Shell
 }
 
 func (s session) as(factory string) store.Account {
@@ -298,7 +299,12 @@ func (s session) maker(factory string) string {
 func (s session) form() string { return derived(s.secret, "form") }
 
 func (w *web) session(r *http.Request) (session, error) {
-	return w.opened(r.Context(), w.get(r, "session"), visits(r))
+	secret := w.get(r, "session")
+	if item, in := opens(r); in && secret != "" && !strings.HasPrefix(secret, readerMark) && !strings.HasPrefix(secret, cloud.CheckMark) {
+		account, shell, err := w.store.Opens(r.Context(), secret, visits(r), item)
+		return session{Account: account, secret: secret, shell: shell}, err
+	}
+	return w.opened(r.Context(), secret, visits(r))
 }
 
 func (w *web) opened(ctx context.Context, secret, factory string) (session, error) {

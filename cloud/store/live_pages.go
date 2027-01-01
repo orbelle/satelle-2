@@ -469,21 +469,21 @@ type Reached struct {
 	Since    uint64
 }
 
-func (s *Server) Look(ctx context.Context, account int64, in Access) (head uint64, r Reached, found []cloud.Host, err error) {
+func (s *Server) Look(ctx context.Context, account int64, in Access, more ...string) (head uint64, r Reached, versions map[string]int64, found []cloud.Host, err error) {
 	var all []reach
 	err = s.pool.QueryRow(ctx, "SELECT "+reaching("$1", calledMaker)+`, coalesce((SELECT sequence FROM cloud.events WHERE factory = $2 ORDER BY sequence DESC LIMIT 1), 0), coalesce(l.sequence, 0), l.filled IS NOT NULL,
 		coalesce((SELECT reached FROM cloud.replays WHERE factory = $2 AND l.filled IS NULL), 0),
-		coalesce(least(l.stopped, (SELECT min(stopped) FROM cloud.live_items WHERE factory = $2 AND stopped IS NOT NULL)), 0)
-		FROM (SELECT) one LEFT JOIN cloud.live l ON l.factory = $2`, account, in.id).Scan(&all, &head, &r.Sequence, &r.Filled, &r.Read, &r.Since)
+		coalesce(least(l.stopped, (SELECT min(stopped) FROM cloud.live_items WHERE factory = $2 AND stopped IS NOT NULL)), 0), (SELECT json_object_agg(section, version) FROM cloud.live_sections WHERE factory = $2 AND section = ANY($3))
+		FROM (SELECT) one LEFT JOIN cloud.live l ON l.factory = $2`, account, in.id, slices.Concat(sections, more)).Scan(&all, &head, &r.Sequence, &r.Filled, &r.Read, &r.Since, &versions)
 	r.Filled = r.Filled || head == 0
 	if err == nil && !slices.ContainsFunc(accesses(all, account), func(a Access) bool { return a.id == in.id }) {
 		err = cloud.ErrNotFound
 	}
 	if err != nil {
-		return head, r, nil, err
+		return head, r, nil, nil, err
 	}
 	found, err = hosts(ctx, s.pool, in.id, 0)
-	return head, r, found, err
+	return head, r, versions, found, err
 }
 
 const servingNow = "SELECT count(*) FROM cloud.hosts h WHERE h.factory = f.id AND h.removed IS NULL AND h.serves > clock_timestamp() AND h.seen >= clock_timestamp() - %s::interval"

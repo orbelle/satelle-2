@@ -211,6 +211,9 @@ func TestThePagesShowWhatTheWholeLedgerGives(t *testing.T) {
 			w.source.rights = []string{"see"}
 			all["what whoever only sees is shown"] = w.as("bo", home)
 			w.source.rights = nil
+			for path, body := range all {
+				all[path] = versioned.ReplaceAllString(body, "")
+			}
 			return all
 		}
 		w.must(w.source.settled(t.Context()))
@@ -260,7 +263,7 @@ func TestThePagesShowWhatTheWholeLedgerGives(t *testing.T) {
 	})
 }
 
-var ofTheFilling = regexp.MustCompile(`"[0-9a-f]{32}"|(\?|&amp;)(late=1|turn=[0-9]+)`)
+var ofTheFilling = regexp.MustCompile(` data-version="[^"]*"|"[0-9a-f]{32}"|(\?|&amp;)(late=1|turn=[0-9]+)`)
 
 func (w *world) lacks() {
 	w.t.Helper()
