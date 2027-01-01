@@ -1345,6 +1345,8 @@ func (b *Book) Pause(id, after string, until time.Time, reason string, by Actor)
 			return entry{}, refuse("a hold needs a reason")
 		case after != "" && !until.IsZero():
 			return entry{}, refuse("a hold waits for a story or for a time, not for both")
+		case after == "" && until.IsZero() && b.f.applied.set(b.f.applied.Current).forAll() != 0:
+			return entry{}, refuse("this factory sets how long an item may stand still, so a hold needs an end: give it a time with --until, or the story that it waits for")
 		case after == id:
 			return entry{}, refuse("%s cannot wait for itself", id)
 		case after != "" && other == nil:

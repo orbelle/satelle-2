@@ -1199,11 +1199,11 @@ A file with `name` describes one workflow. Gates, principles, queues, groups and
 | `steps.NAME.criteria` | With `true`, the agent of this step judges each criterion of the text. See "A verdict for each criterion". Only for a step with `agent`. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `steps.NAME.end` | An item that comes here has ended. |
 | `steps.NAME.park` | An item that comes here is set aside, until it is moved. `for` says who moves it. |
-| `steps.NAME.for` | For whom the items of a parked step wait: `person`, `orchestrator`, or `hold` when they are on hold and wait for nobody. `satelle status`, the web and the AI clients list them by it (on the web, on the screen and in `satelle status`, `hold` puts them in Waiting, and On hold has the paused ones; the page Active and the screen have those past the backlog under Next), and only `person` is counted as needing a person. Without it they are listed under a person, and the task of a schedule under the orchestrator. Whom they wait for then follows from the routes: `orchestrator` when a route onward names it in `by` or has no `by`, and `operator` when only a person may take one. With `for = "person"` it is always `operator`, whatever the routes say. `satelle check` names each parked step without `for`, with its workflow and file, and still passes. |
+| `steps.NAME.for` | For whom the items of a parked step wait: `person`, `orchestrator`, or `hold` when they are on hold and wait for nobody. Nothing moves such an item, so each is an action for the orchestrator, see "How long an item may stand still". `satelle status`, the web and the AI clients list them by it (on the web, on the screen and in `satelle status`, `hold` puts them in Waiting, and On hold has the paused ones; the page Active and the screen have those past the backlog under Next), and only `person` is counted as needing a person. Without it they are listed under a person, and the task of a schedule under the orchestrator. Whom they wait for then follows from the routes: `orchestrator` when a route onward names it in `by` or has no `by`, and `operator` when only a person may take one. With `for = "person"` it is always `operator`, whatever the routes say. `satelle check` names each parked step without `for`, with its workflow and file, and still passes. |
 | `steps.NAME.answers.title` | The words of a button with which a person answers an item that waits at this step for a person, as in `[[steps.asked.answers]]`. See "The answers at a step that waits for a person". |
 | `steps.NAME.answers.follows` | What follows from this answer, on one line. |
 | `steps.NAME.answers.to` | Where the answer takes the item: the `to` of a route that leaves this step, also `@prior`. |
-| `steps.NAME.issue_after` | How long nothing may leave this parked step, while items wait there, before that is a limit under Actions, as in `2d`. It counts from the later of two times: when an item last left the step, by any move, and when the longest waiting of those there came. A newcomer does not start the time anew. Items on hold and trials do not count. It is read from the applied version, also for items that wait already, and it moves nothing. Without it, or with `0s`, nothing is listed. Only with `park`. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
+| `steps.NAME.issue_after` | How long an item may be at this step, parked or not, without coming nearer to its end, before that is an action for the orchestrator, as in `2d`. It goes before the time of the queue and before `items.issue_after`. See "How long an item may stand still". Not on an end. An older program takes it only with `park`: set it on another step only once every machine and the server run a release that knows this. |
 | `steps.NAME.carried` | At the end of a task: `pass` or `fail` for the items it carries, or `queue` to put them back. |
 
 ### Routes
@@ -2111,7 +2111,7 @@ The labels in the old workflow of a story under way count for nothing, as a `rol
 | `queues.NAME.max` | The most that one task starts with. |
 | `queues.NAME.at_once` | How many of its tasks may be open, those of all repositories and branches together. When there is room, the repository and branch that is ready and has the longest waiting story goes first. |
 | `queues.NAME.wait` | How long to wait for more items. |
-| `queues.NAME.issue_after` | How long nothing may leave the queue, while items wait in it, before that is a limit under Actions, as in `4h`. It counts from the later of two times: when a task last took items from the queue, and when the longest waiting of those there came. A newcomer does not start the time anew. It starts no task. Without it, or with `0s`, nothing is listed. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
+| `queues.NAME.issue_after` | How long an item may be at a step that names this queue without coming nearer to its end, before that is an action for the orchestrator, as in `4h`. `steps.NAME.issue_after` of the step goes before it, and it goes before `items.issue_after`. It starts no task. See "How long an item may stand still". |
 
 A task of an earlier release that carries stories of several repositories and has not begun is ended by itself. Its
 stories wait in their queue again, and the ledger says why. A machine or server of an earlier release does not know that
@@ -2621,6 +2621,36 @@ fi
 ```
 
 A review can cost one session for each story in the line each time the facts change. A script costs none.
+
+### How long an item may stand still
+
+```toml
+[items]
+issue_after = "3d"
+```
+
+| Key | What it holds |
+|---|---|
+| `items.issue_after` | How long an item may go without coming nearer to its end, before that is an action for the orchestrator, as in `3d`. It is for every item that has not ended, wherever it is, and is written once, in any file of the workflows. A program from before this key cannot read the file: set it only once every machine and the server run a release that knows it. |
+
+An item comes nearer to its end when it gets to a step at which it had not been before and that is not parked. A hold, the
+end of a hold, a move to a parked step, a return to an earlier step and a change to a newer version of its workflow do not
+count. An item that ended and goes on again begins anew.
+
+- The time of the step goes first, as `steps.NAME.issue_after`, then that of the queue which the step names, as
+  `queues.NAME.issue_after`, then `items.issue_after`. `0s` is as if the key were not there. Without any of them no
+  item is late.
+- The time runs on while the item is on hold, in the backlog, in a queue, at a parked step, or waits for another item, for
+  its stories or for a person. A second hold does not start it anew.
+- After a move that brought the item no nearer, the time starts once more if it was over at that move, and else runs on.
+- It is read from the applied version, also for items that wait already and for holds that are there already. It moves
+  nothing. Trials are left out.
+- With `items.issue_after`, `satelle hold` needs `--until` or `--after`.
+- The new key, and `steps.NAME.issue_after` on a step that is not parked, are set only once every machine and the server
+  run a release that knows them. The key on parked steps and on queues alone stays as it was.
+
+What the orchestrator is told, also without any of these keys, is in
+[What holds the factory back](RUN.md#what-holds-the-factory-back).
 
 ### Another repository for a story
 

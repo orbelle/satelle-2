@@ -42,6 +42,7 @@ type Trouble struct {
 	Machines []string  `json:",omitempty"`
 	Items    []string  `json:",omitempty"`
 	Queue    string    `json:",omitempty"`
+	Still    []Still   `json:",omitempty"`
 	Rests    bool      `json:",omitempty"`
 	By       string
 	Raised   []Raising `json:",omitempty"`
@@ -161,8 +162,16 @@ func (s State) stillRaised(all []Raising) []Raising {
 }
 
 func (t Trouble) same(o Trouble) bool {
-	return len(t.Raised) == len(o.Raised) && t.Kind == o.Kind && t.For == o.For && t.Title == o.Title && slices.Equal(t.Machines, o.Machines) && slices.Equal(t.Items, o.Items) &&
+	return len(t.Raised) == len(o.Raised) && t.Kind == o.Kind && t.For == o.For && t.Title == o.Title && slices.Equal(t.Machines, o.Machines) && slices.Equal(t.Items, o.Items) && slices.EqualFunc(t.Still, o.Still, Still.same) &&
 		t.Until.Truncate(time.Minute).Equal(o.Until.Truncate(time.Minute))
+}
+
+func (t Trouble) isLate(id string) bool {
+	return slices.ContainsFunc(t.Still, func(s Still) bool { return s.ID == id && s.Late })
+}
+
+func (t Trouble) laterThan(o Trouble) bool {
+	return slices.ContainsFunc(t.Still, func(s Still) bool { return s.Late && !o.isLate(s.ID) })
 }
 
 func (t Trouble) Asked() bool { return t.Call != nil && t.Call.For == ForPerson }
@@ -421,7 +430,7 @@ func (f *folder) troubled(e ledger.Event) error {
 		err = with(e, func(v troubleEvent) {
 			was := all[i]
 			v.ID, v.Told = id, was.Told
-			if was.Done != nil && (v.Added != nil || was.Kind == KindLimit && v.Kind == KindBlocker) {
+			if was.Done != nil && (v.Added != nil || v.laterThan(was) || was.Kind == KindLimit && v.Kind == KindBlocker) {
 				done := *was.Done
 				done.Past = true
 				v.Done = &done

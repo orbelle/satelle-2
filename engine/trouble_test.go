@@ -377,3 +377,33 @@ func TestNoLimitMovesAStoryWhileNoMachineOffersItsWord(t *testing.T) {
 		}
 	})
 }
+
+func TestAResolvedStandstillIsBackWithTheOrchestratorOnceItsTimeIsOver(t *testing.T) {
+	t.Parallel()
+	w := newBranched(t)
+	stands := func(late bool, says string) Trouble {
+		return Trouble{Key: "awaits-sto_9", Kind: KindLimit, For: ForOrchestrator, Title: "sto_9: others wait for it", Items: []string{"sto_1"},
+			Still: []Still{{ID: "sto_1", Step: "write", Since: w.now().UTC(), MovedBy: MovedBy{By: ByItem, Items: []string{"sto_9"}, Says: says}, Nothing: true, Late: late}}}
+	}
+	first := stands(false, "it waits for sto_9")
+	id := w.finds(first)[0].ID
+	w.must(w.book.Resolve(id, "sto_9 is looked at", orchestrator))
+	w.finds(first)
+	other, late := first, first
+	other.Still, late.Still = slices.Clone(first.Still), slices.Clone(first.Still)
+	other.Still[0].Says = "it waits for sto_9, which is on hold"
+	late.Still[0].Late = true
+	if now := w.finds(other)[0]; now.ID != id || now.Whose() != ForNobody || now.Still[0].Says != other.Still[0].Says {
+		t.Errorf("with other words it is %+v", now)
+	}
+	if now := w.finds(late)[0]; now.ID != id || now.Whose() != ForOrchestrator || now.Done == nil {
+		t.Errorf("once the time is over it is for %s: %+v", now.Whose(), now)
+	}
+	w.must(w.book.Resolve(id, "it is known", orchestrator))
+	if now := w.finds(late)[0]; now.Whose() != ForNobody {
+		t.Errorf("resolved after its time it is for %s", now.Whose())
+	}
+	if got := len(w.troubles()); got != 5 {
+		t.Errorf("the ledger has %d entries of it: %q", got, w.troubles())
+	}
+}

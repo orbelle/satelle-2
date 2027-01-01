@@ -503,9 +503,10 @@ func TestAnActionIsForTheOrchestratorFirstAndThenOnlyForTheOperator(t *testing.T
 	waitsFor(second, engine.Orchestrator)
 	waitsFor(third, engine.Operator)
 	said, log := w.ok("status"), w.ok("log", third)
+	_, listed, _ := strings.Cut(said, "\nActions ")
 	w.contains(said, "\n    action "+passed+", decide, only you: Which part\n", "\n    only you have: the account at the bank\n")
 	w.contains(log, "released "+passed+" decide, only you", "only you have: the account at the bank")
-	if s := w.status(); len(s.Actions) != 2 || s.Actions[0].Item != third || s.Actions[0].Mark != "the account at the bank" || !s.Actions[1].Unmarked || strings.Index(said, third) > strings.Index(said, second) {
+	if s := w.status(); len(s.Actions) != 2 || s.Actions[0].Item != third || s.Actions[0].Mark != "the account at the bank" || !s.Actions[1].Unmarked || !strings.Contains(listed, third) || strings.Index(listed, third) > strings.Index(listed, second) {
 		t.Errorf("the marked action is not first: %+v\n%s", s.Actions, said)
 	}
 	if strings.Contains(said, "satelle action pass "+passed) || strings.Contains(said+log, "\x1b") {
