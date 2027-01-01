@@ -368,6 +368,7 @@ func (l *Live) Figures(since time.Time, metBy, faults []string, checks bool) (f 
 	if err != nil {
 		return f, err
 	}
+	f.Stories = slices.DeleteFunc(f.Stories, func(one StateFigure) bool { return one.Lacks && found[one.ID] == nil })
 	for i, one := range f.Stories {
 		if t := found[one.ID]; t != nil {
 			f.Stories[i].Breached, f.Stories[i].Visited = len(t.Breaches) != 0, t.Visited()
@@ -418,11 +419,8 @@ func (l *Live) talesWhere(which string, args ...any) (all []ItemTale, err error)
 		if all[i].Tale == nil {
 			all[i].Tale = found[all[i].ID]
 		}
-		if all[i].Tale == nil {
-			all[i].Tale = &engine.Tale{}
-		}
 	}
-	return all, err
+	return slices.DeleteFunc(all, func(one ItemTale) bool { return one.Tale == nil }), err
 }
 
 func (l *Live) Tales(ids []string) ([]ItemTale, error) {

@@ -562,7 +562,7 @@ func (p page) Performance() table {
 				if made.Text = text; c.all && ok && v < 100 {
 					made.Alert = toneBad
 				}
-				if !b.Short {
+				if !b.Short && p.Partly() == "" {
 					made.Was = c.compared(of)
 				}
 			}
@@ -588,6 +588,7 @@ func (p page) showRepository(r *item, name string) {
 		r.Fields = append(r.Fields, past(of, q))
 		return
 	}
+	r.Says = p.Partly()
 	top := 0
 	for _, s := range of.slots {
 		top = max(top, s.finished)

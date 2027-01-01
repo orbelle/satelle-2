@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
@@ -240,6 +241,40 @@ func TestAC7TheFormHoldsAnExampleThatPassed(t *testing.T) {
 	if e := w.source.events["fac_1"]; e[len(e)-1].ActorKind != ledger.KindPerson {
 		t.Errorf("the ledger ends with %+v", e[len(e)-1])
 	}
+}
+
+func TestTheFormSaysThatStoriesAreStillBeingReadWhenItFindsNoExampleYet(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t)
+		w.create("sto_old", engine.Created{Title: "Ballad"})
+		w.work("sto_old")
+		w.start("sto_old")
+		w.must(w.book.Move("sto_old", "binned", "", "no", patron))
+		for i := range 30 {
+			id := fmt.Sprintf("sto_%02d", i)
+			w.create(id, engine.Created{Title: "Draft"})
+			w.must(w.book.Move(id, "binned", "", "no", patron))
+		}
+		sent := w.watched()
+		w.lacks()
+		subjects(sent)
+		form := func() pages.FormAnswer {
+			t.Helper()
+			a, err := w.handler.(*pages.Pages).Form(t.Context(), "fac_1")
+			w.must(err)
+			return a.Data.(pages.FormAnswer)
+		}
+		if f := form(); f.Example != nil || f.Note != "Stories are still being read, so there is no example yet." {
+			t.Errorf("before the filling the example is %+v, with %q", f.Example, f.Note)
+		}
+		if stories, atOnce := storiesIn(subjects(sent)); stories != 20 || atOnce > 5 {
+			t.Errorf("the form reads the events of %d stories, and of %d at once", stories, atOnce)
+		}
+		w.must(w.source.settled(t.Context()))
+		if f := form(); f.Example == nil || f.Example.Story != "sto_old" || f.Note != "" {
+			t.Errorf("after the filling the example is %+v, with %q", f.Example, f.Note)
+		}
+	})
 }
 
 func TestAC7TheExampleOfAFactoryWithAnInboxPassedTheGatesThere(t *testing.T) {

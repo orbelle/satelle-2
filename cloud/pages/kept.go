@@ -19,6 +19,8 @@ import (
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
+const partly = "Stories are still being read. These figures leave out those that are not read yet."
+
 type kept struct {
 	id      string
 	name    string
@@ -545,17 +547,30 @@ func (s *status) open(it *engine.Item, open engine.Attempt) (shown bool) {
 	return true
 }
 
-func (p page) Load() []load { return p.kept.loads() }
-
-func (k *kept) loads() (all []load) {
-	now := time.Now()
-	for _, g := range k.rules().Groups {
-		all = append(all, k.load(g, now))
+func (p page) Load() []load {
+	all, now := p.kept.loads(), time.Now()
+	for i, g := range p.kept.rules().Groups {
+		most, mean := p.kept.lastDay(g, now)
+		all[i].Most, all[i].Mean = max(most, all[i].Items), mean
 	}
 	return all
 }
 
-func (k *kept) load(g engine.Group, now time.Time) load {
+func (p page) Partly() string {
+	if p.kept.live.Partly {
+		return partly
+	}
+	return ""
+}
+
+func (k *kept) loads() (all []load) {
+	for _, g := range k.rules().Groups {
+		all = append(all, k.load(g))
+	}
+	return all
+}
+
+func (k *kept) load(g engine.Group) load {
 	l := load{Group: g.Name, Busy: g.Busy, Over: g.Over, Full: cmp.Or(g.Over, g.Busy)}
 	for _, it := range k.state.Items {
 		if !it.Ended && it.Paused == nil && slices.Contains(g.Steps, it.Step) {
@@ -563,8 +578,6 @@ func (k *kept) load(g engine.Group, now time.Time) load {
 		}
 	}
 	l.State = l.level(l.Items)
-	l.Most, l.Mean = k.lastDay(g, now)
-	l.Most = max(l.Most, l.Items)
 	return l
 }
 

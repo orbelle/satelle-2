@@ -743,6 +743,7 @@ type Live struct {
 	Heard  time.Time
 	Broken []engine.LiveItem
 	Named  bool
+	Partly bool
 	Lasts  map[string]time.Time
 
 	open      []engine.LiveItem
@@ -752,6 +753,7 @@ type Live struct {
 	stuck     stuck
 	gap       []ledger.Event
 	told      *Told
+	made      map[string]*engine.Tale
 }
 
 type stuck struct {

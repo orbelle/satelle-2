@@ -326,7 +326,9 @@ The rows that Postgres sends stay the same.
 3. A filler in `satelle-server` takes such rows in small batches, each in a short transaction under the lock of the factory.
    It works the column out from the row, or from the events of that one item, by the index of `cloud.events` on the item. It never reads the whole ledger.
    A row lacks its `tale` when that is empty, or when `written_by` is below the version that brought it.
-4. Until a row is filled, a page that needs the column works it out for that row with the same function.
+4. Until a row is filled, a page that needs the column works it out for that row with the same function, for at most 20 rows in one load,
+   and reads the events of at most 5 of them at a time. It leaves the other rows out of its figures, and says beside them that
+   stories are still being read. An answer to an AI client keeps to the same limit.
 5. The filler ends when no row is left. While the program before still runs, its events leave new rows with a lower number,
    and the filler takes those too.
 
