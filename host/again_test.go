@@ -12,7 +12,7 @@ import (
 	"github.com/orbelle/satelle/v2/engine"
 )
 
-var saysNothing = map[string]string{
+var saysUnread = map[string]string{
 	"claude": `echo '{"type":"result","result":"all good, I think"}'`,
 	"grok":   `echo '{"type":"result","result":"all good, I think"}'`,
 	"agy":    `echo '{"event":"result","result":{"conversation_id":"C-1","response":"all good, I think"}}'`,
@@ -85,7 +85,7 @@ func TestASessionWhoseAnswerCannotBeReadGivesItWhenItIsAskedOnceMore(t *testing.
 	for program := range adapters {
 		for _, kind := range []engine.Kind{engine.KindAgent, engine.KindCold} {
 			t.Run(fmt.Sprint(program, " ", kind), func(t *testing.T) {
-				seen, runs := twoRuns(t, program, saysNothing[program], saysFailed(program))
+				seen, runs := twoRuns(t, program, saysUnread[program], saysFailed(program))
 				id, r := s.run(t, program, kind)
 				schema := (session{criteria: []string{"AC1"}, actions: kind == engine.KindAgent}).criteriaSchema()
 				named := id
@@ -129,7 +129,7 @@ func TestASessionWhoseAnswerCannotBeReadGivesItWhenItIsAskedOnceMore(t *testing.
 	t.Run("with attachments", func(t *testing.T) {
 		attached := filepath.Join(t.TempDir(), "attached")
 		write(t, filepath.Join(attached, "a.txt"), "x")
-		_, runs := twoRuns(t, "claude", saysNothing["claude"], "test -e "+attached+"/a.txt || exit 1\n"+saysPassed["claude"])
+		_, runs := twoRuns(t, "claude", saysUnread["claude"], "test -e "+attached+"/a.txt || exit 1\n"+saysPassed["claude"])
 		r := s.w.answerOf(t.Context(), Agent{Program: "claude", Limit: engine.Duration(time.Minute)}, session{id: newUUID(), dir: t.TempDir(), prompt: question, attached: attached}, nil)
 		if r.Verdict != engine.Passed || runs() != 2 {
 			t.Errorf("after %d runs: %+v", runs(), r)
@@ -149,15 +149,15 @@ const (
 func TestAQuestionThatBringsNothingLeavesTheResultAsItWas(t *testing.T) {
 	s := newAskedOnce(t)
 	for name, second := range map[string]string{
-		"it says nothing that can be read": saysNothing["claude"],
+		"it says nothing that can be read": saysUnread["claude"],
 		"it fails":                         "exit 1",
 		"it is at a limit":                 hitsLimit,
-		"it is refused":                    isRefused + "\n" + saysNothing["claude"],
+		"it is refused":                    isRefused + "\n" + saysUnread["claude"],
 		"it fails after a verdict":         saysPassed["claude"] + "\nexit 1",
 	} {
 		for _, kind := range []engine.Kind{engine.KindAgent, engine.KindCold} {
 			t.Run(fmt.Sprint(name, " ", kind), func(t *testing.T) {
-				_, runs := twoRuns(t, "claude", saysNothing["claude"], second)
+				_, runs := twoRuns(t, "claude", saysUnread["claude"], second)
 				id, r := s.run(t, "claude", kind)
 				if r.Verdict != engine.Cannot || !r.Unread || r.Reason != notRead || r.Session != id || r.Limit != nil || len(r.Refused) != 0 || runs() != 2 {
 					t.Errorf("after %d runs: %+v", runs(), r)
@@ -174,9 +174,9 @@ func TestASessionIsNotAskedAgainWhenTheFormOfItsAnswerIsNotTheCause(t *testing.T
 		stays, unread bool
 	}{
 		"at a limit":                  {hitsLimit, "5-hour limit", false, false},
-		"after a refusal":             {isRefused + "\n" + saysNothing["claude"], "claude refused what the agent asked to do: Bash (" + notRead + ")", false, false},
+		"after a refusal":             {isRefused + "\n" + saysUnread["claude"], "claude refused what the agent asked to do: Bash (" + notRead + ")", false, false},
 		"never started":               {"exit 0", notRead, false, false},
-		"a program that cannot go on": {saysNothing["claude"], notRead, true, true},
+		"a program that cannot go on": {saysUnread["claude"], notRead, true, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if c.stays {
@@ -197,7 +197,7 @@ func TestASessionIsNotAskedAgainWhenTheFormOfItsAnswerIsNotTheCause(t *testing.T
 
 func TestTheTimeForTheQuestionCountsTowardsTheLimitOfTheSession(t *testing.T) {
 	s := newAskedOnce(t)
-	_, runs := twoRuns(t, "claude", "sleep 6\n"+saysNothing["claude"], "sleep 8\n"+saysPassed["claude"])
+	_, runs := twoRuns(t, "claude", "sleep 6\n"+saysUnread["claude"], "sleep 8\n"+saysPassed["claude"])
 	_, r := s.run(t, "claude", engine.KindCold)
 	if r.Verdict != engine.Cannot || !r.Unread || runs() != 2 {
 		t.Errorf("after %d runs: %+v", runs(), r)
