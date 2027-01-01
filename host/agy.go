@@ -129,6 +129,14 @@ func agySaid(line []byte) string {
 	return cmp.Or(m.ConversationID, m.Result.ConversationID)
 }
 
+func agyAsks(content string) string {
+	var line bytes.Buffer
+	write := json.NewEncoder(&line)
+	write.SetEscapeHTML(false)
+	write.Encode(map[string]any{"event": "user", "message": map[string]string{"content": content}})
+	return line.String()
+}
+
 const agyLog = "agy.log"
 
 func init() {
@@ -178,11 +186,10 @@ var agy = adapter{
 		if len(content) > agyPasses {
 			content = fmt.Sprintf(agyCut, s.file) + told("named in that file") + "\n" + s.prompt
 		}
-		var line bytes.Buffer
-		write := json.NewEncoder(&line)
-		write.SetEscapeHTML(false)
-		write.Encode(map[string]any{"event": "user", "message": map[string]string{"content": content}})
-		return line.String()
+		return agyAsks(content)
+	},
+	goesOn: func(args []string, id, _, prompt string) ([]string, string) {
+		return append(slices.Clone(args), "--conversation", id), agyAsks(prompt)
 	},
 	args: func(s session) []string {
 		var allow []string

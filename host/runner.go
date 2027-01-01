@@ -483,7 +483,7 @@ func (f *Factory) script(ctx context.Context, a engine.Action) (_ *child, done f
 	if err != nil {
 		return nil, nil, false, err
 	}
-	commands := engine.Commands{Base: base, Env: append(s.env, "TMPDIR="+filepath.Join(scratch, ownFiles)), Through: f.limited(through, s.config), Work: f.workDir, Hide: veil,
+	commands := engine.Commands{Base: base, Env: append(s.env, "TMPDIR="+filepath.Join(scratch, ownFiles)), Through: limited(through, f.runMemory(s.config).Most), Work: f.workDir, Hide: veil,
 		Scripts: func(string) string { return filepath.Dir(scriptIn(s.substrate, a.Command)) }}
 	if a.Raises != nil {
 		if err = os.Mkdir(filepath.Join(scratch, raiseFolder), 0o700); err != nil {
@@ -889,7 +889,7 @@ func (f *Factory) cold(ctx context.Context, a engine.Action) (engine.Report, err
 		}
 		agent, made, env = of, asked, s.env
 	}
-	r := f.ask(ctx, agent, made, env)
+	r := f.answerOf(ctx, agent, made, env)
 	if !handOf(ctx).goes(after) {
 		return engine.Report{}, errHanded
 	}
@@ -937,7 +937,7 @@ func (f *Factory) perform(ctx context.Context, a engine.Action) (engine.Report, 
 		}
 		env = s.env
 	}
-	r := f.ask(ctx, agent, made, env)
+	r := f.answerOf(ctx, agent, made, env)
 	if !handOf(ctx).goes(after) {
 		return engine.Report{}, errHanded
 	}

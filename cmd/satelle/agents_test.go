@@ -54,6 +54,13 @@ func TestAnAgentThatMisbehavesEndsWhereTheWorkflowSaysWhileAnotherStoryFinishes(
 		if files := w.git(w.child, "ls-tree", "-r", "--name-only", "satelle/"+ids[how]); strings.Contains(files, "locked") {
 			t.Errorf("the branch keeps what was written outside:\n%s", files)
 		}
+		asked := 0
+		if how == "silent" {
+			asked = 1
+		}
+		if n := strings.Count(w.read("notes"), "again claude "+ids[how]+" "); n != asked {
+			t.Errorf("the session of %s was asked again %d times", how, n)
+		}
 	}
 	w.stop()
 }
@@ -75,6 +82,15 @@ func TestAReviewerThatEndsWithoutAVerdictIsAskedAgainBeforeTheStoryStops(t *test
 		if len(all) != 2 || all[0].Verdict != engine.Cannot || all[0].Reason != reason || all[1].Verdict != second ||
 			all[0].Session == "" || all[1].Session == "" || all[0].Session == all[1].Session || all[0].Revision != all[1].Revision {
 			t.Errorf("the log holds the reviews %+v", all)
+		}
+		for _, r := range all {
+			want := 0
+			if r.Verdict == engine.Cannot {
+				want = 1
+			}
+			if n := strings.Count(w.read("notes"), "again grok "+id+" "+r.Session+"\n"); n != want {
+				t.Errorf("session %s was asked again %d times", r.Session, n)
+			}
 		}
 	}
 	w.write(filepath.Join(w.stage, "verdicts-plan-review"), "unsure all good\n")

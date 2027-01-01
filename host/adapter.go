@@ -19,6 +19,7 @@ import (
 type adapter struct {
 	args     func(session) []string
 	stdin    func(session) string
+	goesOn   func(args []string, id, file, prompt string) (again []string, stdin string)
 	inWords  bool
 	out      func([]byte, *answer)
 	limit    func(said string, now time.Time) (until time.Time, reached bool)

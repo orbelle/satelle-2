@@ -344,6 +344,7 @@ var claude = adapter{
 		empties:  claudeEmpties,
 	},
 	stdin:    func(s session) string { return s.prompt },
+	goesOn:   func(args []string, _, _, prompt string) ([]string, string) { return resuming(args), prompt },
 	markers:  []string{"CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_PROJECT_DIR"},
 	levels:   []string{"low", "medium", "high", "xhigh", "max"},
 	outranks: []string{"CLAUDE_CODE_EFFORT_LEVEL"},

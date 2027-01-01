@@ -1,7 +1,8 @@
 #!/bin/sh
 program=agy
-id=agy-$$-$(date +%s)
 arguments=$(printf '%s\n' "$@")
+id=$(printf '%s\n' "$arguments" | sed -n '/^--conversation$/{n;p;}')
+id=${id:-agy-$$-$(date +%s)}
 settings=$(printf '%s\n' "$arguments" | sed -n '/^--settings$/{n;p;}')
 read -r line
 line=${line#*'"content":"'}
