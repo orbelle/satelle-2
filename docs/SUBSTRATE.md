@@ -860,6 +860,21 @@ steps = { release = ["print"] }
 | `agents.NAME.sign_in` | The variables the program signs in with, which are kept in its environment. On a machine started with `satelle worker --start` the program gets no other variable that looks like a secret, and none that only another agent names. None of them can also be the name of a secret. |
 | `agents.NAME.no_tools` | With `true`, this agent gets no tool as the reader of any gate, nor as the reviewer of an action. Without it the tools stay. What such a reader sees, which programs cannot have the key and how long a prompt may be is in "A reader without tools". Refused for an agent on `grok` or `agy`, for one whose `fallback` has no `no_tools`, and for one that does the work of a step or answers in `requests.talk`, also as a fallback. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 
+**Which answer is read when a program answers in text.** `grok` gives its answer as text, and `claude` and `agy` give it
+as a field of its own. Text may stand before and after the JSON object. The last whole object that has a verdict is
+taken, or one that has an action or a named answer in its place. A raw control character inside a string of it, such as a
+line break or a tab, is taken as that character. An object inside another one does not count by itself.
+
+The answer counts as unreadable, and never as passed:
+
+- when no whole object has a verdict, an action or a named answer;
+- when two whole objects have different verdicts. An action, or a named answer without a verdict, differs from every
+  verdict;
+- when an object that names a verdict and is not whole follows the last whole one, or the reply ends just after an object
+  began. An object that is not whole and that no brace closes reaches to the end of the reply.
+
+What a gate then does is in [Gates](#gates).
+
 ## tools.toml
 
 The programs that the work of the factory needs. Each without `secrets`, `repositories` and `workflows` is a part of the
@@ -1183,7 +1198,8 @@ A gate is one of `command`, `review` with `agents`, `person`, or `ask` with `ans
 When a reader ends with no verdict that can be read, the same gate asks it once more on the same revision, in a new
 session, and the item stays at its step meanwhile. When that also ends so, the gate could not be done. An end after the
 program refused what the reader asked to do, or at the limit of the account, is not asked again in this way. The ledger
-holds both tries, and the result of the first says `Again`.
+holds both tries, and the result of the first says `Again`. When an answer in text counts as unreadable is in
+[agents.toml](#agentstoml).
 
 Two more ends say something about the machine and nothing about the work. After each of them the same step or gate is
 tried once more by itself, on the same revision. The item stays at its step meanwhile, and nobody is asked:
