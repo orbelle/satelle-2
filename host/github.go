@@ -13,13 +13,14 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/client"
-	"github.com/orbelle/satelle/v2/cloud/github"
 )
 
 const (
 	AtGitHubConnected = "connected"
 	AtGitHubMissing   = "missing"
 	AtGitHubNotNamed  = "not named"
+
+	siteOfGitHub = "https://github.com"
 
 	connectsGitHub    = "satelle github connect"
 	removesGitHub     = "satelle github remove "
@@ -122,7 +123,7 @@ func standsAtGitHub(factory, page string, n namedAtGitHub, told cloud.GitHubTold
 		s.Repositories = append(s.Repositories, GitHubStanding{Name: factory, Is: AtGitHubMissing, Why: "the factory's own repository has no address at GitHub", Run: n.mends})
 	}
 	s.Repositories = append(s.Repositories, n.unknown...)
-	installations := github.Site + "/organizations/" + organisation + "/settings/installations"
+	installations := siteOfGitHub + "/organizations/" + organisation + "/settings/installations"
 	for _, name := range n.names {
 		is := cloud.GitHubUnreached
 		for _, named := range told.Named {
@@ -142,7 +143,7 @@ func standsAtGitHub(factory, page string, n namedAtGitHub, told cloud.GitHubTold
 		case !strings.EqualFold(organisationOf(name), organisation) && own != "" && !strings.EqualFold(own, organisation):
 			r.Why, r.Run = "the factory is connected to "+organisation+", and its own repository is at "+own+", so disconnect first, and then connect again", disconnectsGitHub
 		case !strings.EqualFold(organisationOf(name), organisation):
-			r.Why, r.Open = "a factory has one installation, and that of this one is at "+organisation+"; a person can move the repository there", github.Site+"/"+name+"/settings"
+			r.Why, r.Open = "a factory has one installation, and that of this one is at "+organisation+"; a person can move the repository there", siteOfGitHub+"/"+name+"/settings"
 		case !told.Connected:
 			r.Why, r.Run, r.Open = "the factory is not connected to GitHub; the page is for a person, when no factory that you manage is connected to "+organisation+" yet", connectsGitHub, page
 		case is == cloud.GitHubBelongs && !lost:
