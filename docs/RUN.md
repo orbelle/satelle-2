@@ -23,9 +23,10 @@ would lose what it still needs.
 
 `init` also installs the brief for each agent program that has
 `satelle PROGRAM install brief`: today Claude Code, in `.claude/settings.json`,
-and pi, in `.pi/extensions/satelle-brief.js`. What others wrote there stays. A file that cannot be read, or that leads
-out of the repository, is left as it is: the factory is still made, and `init`
-names the file and the reason. Commit the files with `.satelle`. See
+and pi, in `.pi/extensions/satelle-brief.js`. What others wrote there stays. A
+file that cannot be read, or that leads out of the repository, is left as it
+is: the factory is still made, and `init` names the file and the reason. Commit
+the files with `.satelle`. See
 [Tell a session what waits](#tell-a-session-what-waits).
 
 `satelle status` lists the open work in the categories of
@@ -3680,9 +3681,8 @@ satelle claude install brief
 - `satelle check` names each such hook in a note until then.
 - `satelle check` prints a note for each agent program with such an installer that an agent in `agents.toml` uses or that
   is found on this machine, when no hook in the checked folder runs `satelle brief` at the start of its sessions, or for pi
-  when the file named below is not there. The
-  note names the program and the command, and is gone once the command was run in that folder. A script of yours that
-  calls `satelle brief` among other things is not seen.
+  when the file named below is not there. The note names the program and the command, and is gone once the command was
+  run in that folder. A script of yours that calls `satelle brief` among other things is not seen.
 - `satelle check` prints another note when `satelle.toml` sets no `session.skill`: the brief then has no words of the
   factory. A factory with only these notes passes, and neither asks the server anything.
 - A file that cannot be read as settings, or that is a link to a place outside of the checkout, is left as it is.
