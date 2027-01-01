@@ -224,7 +224,8 @@ These are the places, looked at with claude 2.1.358, grok 2.0.25 and agy 1.6.4. 
 
 A checkout or a worktree of Satelle has a folder of its own in `projects` of claude, and in `sessions` and
 `agent-host/projects` of grok. It goes when the checkout or worktree is gone and the last session in it is removed, and only
-when nobody else has a session or a prompt there. The files in `agent-host/projects` of grok name no session, so they stay
+when nobody else has a session or a prompt there. A reader on grok starts in a folder of its own, `start` in the folder of its
+run, which goes in the same way as a checkout. The files in `agent-host/projects` of grok name no session, so they stay
 for as long as the worktree does. In the folder of the factory and in a repository they always stay.
 
 **What stays because it cannot be told whose it is:**

@@ -194,6 +194,17 @@ func (f *Factory) begin(ctx context.Context, agent Agent, s session, env []strin
 		}
 		return nil, fault
 	}
+	dir := f.sessionDir(s.id)
+	s.file = filepath.Join(dir, "prompt.md")
+	if s.reader && use.apart {
+		if _, err := readerProgram(); err != nil {
+			return nil, err
+		}
+		s.checkout, s.dir = s.dir, filepath.Join(dir, startFolder)
+		if err := errors.Join(os.RemoveAll(s.dir), os.MkdirAll(s.dir, 0o700)); err != nil {
+			return nil, err
+		}
+	}
 	if err := f.trusts(agent.Program, append(slices.Clone(s.trusted), s.dir)...); err != nil {
 		return nil, err
 	}
@@ -204,8 +215,10 @@ func (f *Factory) begin(ctx context.Context, agent Agent, s session, env []strin
 	if !handOf(ctx).goes(beingStarted) {
 		return nil, errHanded
 	}
-	dir := f.sessionDir(s.id)
 	s.model, s.effort = agent.Model, agent.asks()
+	if use.told != nil {
+		s.prompt += use.told(s)
+	}
 	if use.inWords {
 		s.prompt += s.inWords()
 	}
@@ -219,7 +232,6 @@ func (f *Factory) begin(ctx context.Context, agent Agent, s session, env []strin
 		}
 		use.sets = slices.Concat(use.sets, use.toolless.sets)
 	}
-	s.file = filepath.Join(dir, "prompt.md")
 	if err := errors.Join(os.MkdirAll(dir, 0o700), writeFile(s.file, s.prompt)); err != nil {
 		return nil, err
 	}
