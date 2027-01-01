@@ -24,8 +24,8 @@ func TestAnOwnerConnectsAFactoryToGitHubAndTheLedgerSaysWhatIsConnected(t *testi
 
 	const page = "/f/trial/github"
 	opened := w.browser.Click(w.browser.Open(w.server+"/f/trial/members"), "GitHub")
-	offered := w.browser.Follow(w.browser.Click(opened, "Choose an installation at GitHub"))
-	connected := w.browser.Follow(w.browser.Submit(offered, page, url.Values{"do": {"connect"}}))
+	w.github.ComesBack(w.server+"/github/connected", 7)
+	connected := w.browser.Follow(w.browser.Click(opened, "Install the App at GitHub"))
 	if connected.Status != http.StatusOK || !strings.Contains(connected.Body, `value="71" checked`) || strings.Contains(connected.Body, `value="72" checked`) {
 		t.Fatalf("the page does not mark the repository of the factory: %d at %s\n%s", connected.Status, connected.URL, connected.Body)
 	}
@@ -49,7 +49,8 @@ func TestAnOwnerConnectsAFactoryToGitHubAndTheLedgerSaysWhatIsConnected(t *testi
 		})
 	}
 	recorded("connected", "acme")
-	recorded("added", "acme/barn, acme/trial")
+	recorded("added", "acme/trial")
+	recorded("added", "acme/barn")
 
 	w.stop(m.serving)
 	w.github.Permits("acme/barn", "ann-at-github", "admin")
@@ -76,7 +77,7 @@ func TestAnOwnerConnectsAFactoryToGitHubAndTheLedgerSaysWhatIsConnected(t *testi
 	if all := m.stories(); len(all) != 1 {
 		t.Errorf("one issue is the requests %+v", all)
 	}
-	if done := w.browser.Follow(w.browser.Submit(saved, page, url.Values{"do": {"disconnect"}})); !strings.Contains(done.Body, "Choose an installation at GitHub") {
+	if done := w.browser.Follow(w.browser.Submit(saved, page, url.Values{"do": {"disconnect"}})); !strings.Contains(done.Body, "Connect at GitHub") {
 		t.Fatalf("the factory is not disconnected: %d\n%s", done.Status, done.Body)
 	}
 	recorded("disconnected", "acme/barn, acme/trial")

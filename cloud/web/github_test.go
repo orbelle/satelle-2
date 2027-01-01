@@ -21,7 +21,8 @@ import (
 
 const (
 	githubAt = "/f/north/github"
-	choose   = "Choose an installation at GitHub"
+	choose   = "Connect at GitHub"
+	install  = "Install the App at GitHub"
 	noTie    = "None belongs to the factory yet"
 )
 
@@ -65,8 +66,7 @@ func (c *club) asksGitHub(b *browsertest.Browser, factory string, values url.Val
 
 func (c *club) ties(b *browsertest.Browser, factory string) {
 	c.t.Helper()
-	page := c.chooses(b, factory)
-	if done := b.Follow(b.Submit(page, "/f/"+factory+"/github", url.Values{"do": {"connect"}})); done.Status != http.StatusOK || !strings.Contains(done.Body, noTie) {
+	if done := c.chooses(b, factory); done.Status != http.StatusOK || !strings.Contains(done.Body, ">Disconnect<") {
 		c.t.Fatalf("%s is not connected: %d\n%s", factory, done.Status, done.Body)
 	}
 }
@@ -115,18 +115,14 @@ func TestWhoeverManagesConnectsAnInstallationAndConfirmsItsRepositories(t *testi
 	if link, there := reads(c.ann.Open(c.server + "/f/north/members")).Link("GitHub"); !there || link.Path != githubAt {
 		t.Errorf("Members leads to %v", link)
 	}
-	if link, there := reads(c.opensGitHub(mo, "north")).Link("Install the App at GitHub"); !there || link.Path != "/apps/"+githubtest.Slug+"/installations/new" {
+	if link, there := reads(c.opensGitHub(mo, "north")).Link(install); !there || link.Path != "/apps/"+githubtest.Slug+"/installations/new" {
 		t.Errorf("the page leads to %v to install the App", link)
 	}
 	c.GitHub.SignsIn("nobody-at-github")
 	c.refusesGitHub("who reaches no installation", c.chooses(mo, "north"), http.StatusOK, "You reach no installation")
 	c.GitHub.SignsIn("mo-at-github")
-	offered := reads(c.chooses(mo, "north"))
-	if !strings.Contains(offered.Body, "acme") || strings.Contains(offered.Body, "strangers") {
-		t.Errorf("mo is offered %s", offered.Body)
-	}
-	if page := reads(mo.Follow(mo.Submit(offered, githubAt, url.Values{"do": {"connect"}}))); !strings.Contains(page.Body, noTie) || !slices.Equal(tickedOn(page), []string{"71"}) {
-		t.Fatalf("after it is connected %q are ticked: %d\n%s", tickedOn(page), page.Status, page.Body)
+	if page := reads(c.chooses(mo, "north")); !strings.Contains(page.Body, "<h2>acme</h2>") || strings.Contains(page.Body, "strangers") || strings.Contains(page.Body, noTie) || !slices.Equal(tickedOn(page), []string{"71"}) {
+		t.Fatalf("after mo comes back from GitHub %q are ticked: %d\n%s", tickedOn(page), page.Status, page.Body)
 	}
 	if page := reads(c.asksGitHub(mo, "north", saves("71", "72"))); strings.Contains(page.Body, noTie) || !slices.Equal(tickedOn(page), []string{"72", "71"}) {
 		t.Errorf("after the save %q are ticked: %d\n%s", tickedOn(page), page.Status, page.Body)
@@ -192,7 +188,7 @@ func TestWhoeverManagesConnectsAnInstallationAndConfirmsItsRepositories(t *testi
 		}
 		seen += e.Evidence
 	}
-	wants := [][]string{{"mo", "connected", "acme"}, {"mo", "added", "acme/North, acme/barn"}, {"ann", "added", "acme/shed"}, {"ann", "removed", "acme/barn"}, {"mo", "disconnected", "acme: acme/North, acme/shed"}}
+	wants := [][]string{{"mo", "connected", "acme"}, {"mo", "added", "acme/North"}, {"mo", "added", "acme/barn"}, {"ann", "added", "acme/shed"}, {"ann", "removed", "acme/barn"}, {"mo", "disconnected", "acme: acme/North, acme/shed"}}
 	if len(changes) != len(wants) {
 		t.Fatalf("the ledger holds the changes %q", changes)
 	}
@@ -235,12 +231,18 @@ func TestAnInstallationIsConnectedOnlyByWhoeverReachesItAndBeganInThatBrowser(t 
 	forged := url.Values{"state": {of + "." + proof}, "code": {c.GitHub.Code(back)}}
 	c.refusesGitHub("the proof of another factory", c.ann.Open(back+"?"+forged.Encode()), http.StatusBadRequest, elsewhere)
 	c.refusesGitHub("only the number of an installation", c.ann.Open(back+"?installation_id=7&setup_action=install"), http.StatusBadRequest, elsewhere)
+	c.GitHub.ComesBack(back, 7)
+	begun, there := c.opensGitHub(c.ann, "north").Link(install)
+	if !there {
+		t.Fatal("the page does not lead to the installation")
+	}
+	c.refusesGitHub("an installation that began in another browser", other.Follow(other.Open(begun.String())), http.StatusBadRequest, elsewhere)
 	numbered := url.Values{"state": {at.Query().Get("state")}, "installation_id": {"8"}}
 	c.refusesGitHub("a number and no code", c.ann.Open(back+"?"+numbered.Encode()), http.StatusBadRequest, "nothing was changed")
 	c.refusesGitHub("a number that GitHub never named", c.asksGitHub(c.ann, "north", connect("7")), http.StatusConflict, unnamed)
 
 	numbered.Set("code", c.GitHub.Code(back))
-	if page := c.ann.Follow(c.ann.Open(back + "?" + numbered.Encode())); !strings.Contains(page.Body, "acme") || strings.Contains(page.Body, "strangers") {
+	if page := c.ann.Follow(c.ann.Open(back + "?" + numbered.Encode())); strings.Contains(page.Body, ">Disconnect<") || !strings.Contains(page.Body, "acme") || strings.Contains(page.Body, "strangers") {
 		t.Errorf("with a number in the address ann is offered %d\n%s", page.Status, page.Body)
 	}
 	c.refusesGitHub("an installation that the person does not reach", c.asksGitHub(c.ann, "north", connect("8")), http.StatusConflict, unnamed)
@@ -248,9 +250,19 @@ func TestAnInstallationIsConnectedOnlyByWhoeverReachesItAndBeganInThatBrowser(t 
 	c.refusesGitHub("what was offered to another person", c.asksGitHub(mo, "north", connect("7")), http.StatusConflict, unnamed)
 	c.refusesGitHub("what was offered for another factory", c.asksGitHub(c.ann, "south", connect("7")), http.StatusConflict, unnamed)
 
-	c.chooses(mo, "north")
+	begins, err := url.Parse(c.choosing(mo, "north"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	returns := func(installation string) *browsertest.Page {
+		return mo.Follow(mo.Open(back + "?" + url.Values{"state": {begins.Query().Get("state")}, "installation_id": {installation}, "code": {c.GitHub.Code(back)}}.Encode()))
+	}
+	if page := returns("8"); !strings.Contains(page.Body, `aria-label="Connect acme"`) {
+		t.Fatalf("mo is not offered what they reach: %d\n%s", page.Status, page.Body)
+	}
 	c.gives(url.Values{"do": {"role"}, "name": {"mo"}, "role": {"seer"}})
 	c.refusesGitHub("who no longer manages", c.asksGitHub(mo, "north", connect("7")), http.StatusNotFound, "")
+	c.refusesGitHub("who no longer manages and comes back from GitHub", returns("7"), http.StatusNotFound, "")
 	conn, err := pgx.Connect(t.Context(), c.Owner)
 	if err != nil {
 		t.Fatal(err)
@@ -267,10 +279,9 @@ func TestAnInstallationIsConnectedOnlyByWhoeverReachesItAndBeganInThatBrowser(t 
 		t.Errorf("a refused try connected %s", held)
 	}
 	offers := rows("github_offers")
-	if page := c.asksGitHub(c.ann, "north", connect("7")); !strings.Contains(page.Body, noTie) {
+	if page := c.asksGitHub(c.ann, "north", connect("7")); !slices.Equal(tickedOn(page), []string{"71"}) {
 		t.Fatalf("whoever reaches it does not connect it: %d\n%s", page.Status, page.Body)
 	}
-	c.asksGitHub(c.ann, "north", saves("71"))
 	held := offers + rows("github") + rows("github_repositories") + rows("github_offers") + rows("acts")
 	if !strings.Contains(offers, "acme") || !strings.Contains(held, "acme/North") {
 		t.Errorf("the tables hold %s", held)
@@ -280,6 +291,46 @@ func TestAnInstallationIsConnectedOnlyByWhoeverReachesItAndBeganInThatBrowser(t 
 			t.Errorf("the database holds %s", secret)
 		}
 	}
+}
+
+func TestOneVisitToGitHubConnectsAFactoryWithTheRepositoriesThatItNames(t *testing.T) {
+	t.Parallel()
+	c := newForge(t)
+	c.GitHub.Installs(9, "abbey", []string{"mo-at-github"}, githubtest.Repository{ID: 91, Name: "abbey/north"})
+	c.GitHub.ComesBack(c.server+cloud.GitHubConnectedPath, 7)
+	page := c.ann.Follow(c.ann.Click(c.opensGitHub(c.ann, "north"), install))
+	if page.Status != http.StatusOK || !strings.Contains(page.Body, "<h2>acme</h2>") || strings.Contains(page.Body, noTie) || !slices.Equal(tickedOn(page), []string{"71"}) {
+		t.Errorf("after the installation %q are ticked: %d at %s\n%s", tickedOn(page), page.Status, page.URL, page.Body)
+	}
+}
+
+func TestWhoeverReachesSeveralInstallationsConnectsOneOfThemWithoutAnotherVisit(t *testing.T) {
+	t.Parallel()
+	c := newForge(t)
+	c.GitHub.Installs(9, "abbey", []string{"mo-at-github"}, githubtest.Repository{ID: 91, Name: "abbey/north"})
+	var offered *browsertest.Page
+	c.leavesGitHub("a return with several installations", func() { offered = c.chooses(c.ann, "north") })
+	for _, want := range []string{`aria-label="Connect abbey"`, `aria-label="Connect acme"`} {
+		if !strings.Contains(offered.Body, want) {
+			t.Errorf("the page does not offer %s:\n%s", want, offered.Body)
+		}
+	}
+	page := c.ann.Follow(c.ann.Submit(offered, githubAt, url.Values{"do": {"connect"}, "installation": {"7"}}))
+	if !strings.Contains(page.Body, "<h2>acme</h2>") || strings.Contains(page.Body, noTie) || !slices.Equal(tickedOn(page), []string{"71"}) {
+		t.Errorf("after Connect %q are ticked: %d\n%s", tickedOn(page), page.Status, page.Body)
+	}
+}
+
+func TestAnInstallationThatWaitsForAnOwnerConnectsNothing(t *testing.T) {
+	t.Parallel()
+	c := newForge(t)
+	c.GitHub.ComesBack(c.server+cloud.GitHubConnectedPath, 0)
+	c.leavesGitHub("an installation that waits", func() {
+		page := c.ann.Follow(c.ann.Click(c.opensGitHub(c.ann, "north"), install))
+		if page.Status != http.StatusOK || !strings.Contains(page.Body, "waits for an owner of the organisation") {
+			t.Errorf("the page does not say that the installation waits: %d at %s\n%s", page.Status, page.URL, page.Body)
+		}
+	})
 }
 
 func (c *club) maker() maker {
@@ -353,6 +404,7 @@ func TestAMachineThatWorksForAFactoryGetsATokenThatWritesOnlyToItsRepositories(t
 	c := newForge(t)
 	c.founded("south")
 	c.ties(c.ann, "north")
+	c.asksGitHub(c.ann, "north", saves())
 	c.getsNoToken("a factory with no repository yet", c.at, "north", http.StatusConflict, "no repository")
 	c.confirms("north", "71", "72")
 	c.ties(c.ann, "south")

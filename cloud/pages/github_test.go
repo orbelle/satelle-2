@@ -2,6 +2,7 @@ package pages_test
 
 import (
 	"net/http"
+	"net/url"
 	"regexp"
 	"slices"
 	"strings"
@@ -51,17 +52,25 @@ func TestTheGitHubPageMarksWhatTheFactoryNamesAndSaysHowTheInstallationStands(t 
 		}
 	}
 	const (
-		choose = `<a href="https://github.example/in?a=1">Choose an installation at GitHub</a>`
-		none   = "You reach no installation"
-		gone   = "The App was uninstalled at GitHub"
-		paused = "The App is suspended at GitHub"
-		away   = "GitHub does not answer now"
-		lost   = "does not reach these any more"
-		deaf   = "Issues do not come in yet"
+		choose  = `<a href="https://github.example/in?a=1">Connect at GitHub</a>`
+		install = `<a href="https://github.example/new">Install the App at GitHub</a>`
+		waits   = "waits for an owner of the organisation"
+		none    = "You reach no installation"
+		gone    = "The App was uninstalled at GitHub"
+		paused  = "The App is suspended at GitHub"
+		away    = "GitHub does not answer now"
+		lost    = "does not reach these any more"
+		deaf    = "Issues do not come in yet"
 	)
 	link := &cloud.GitHubLink{Choose: "https://github.example/in?a=1", Install: "https://github.example/new"}
 	w.source.github = link
-	shows("before it is connected", []string{choose, `<a href="https://github.example/new">Install the App at GitHub</a>`}, []string{none, "Disconnect", ">Connect<"})
+	shows("before it is connected", []string{choose, install}, []string{none, waits, "Disconnect", ">Connect<"})
+	if page := w.page(at); strings.Count(page, choose) != 1 || strings.Count(page, install) != 1 || strings.Index(page, install) > strings.Index(page, choose) {
+		t.Errorf("the page does not show the two steps, each once and in their order:\n%s", page)
+	}
+	if !strings.Contains(w.page(at+"?waits=1"), waits) {
+		t.Error("whoever asked an owner for the installation is not told that it waits")
+	}
 	if !strings.Contains(w.page(at+"?none=1"), none) {
 		t.Error("whoever reaches no installation is not told so")
 	}
@@ -103,4 +112,31 @@ func TestTheGitHubPageMarksWhatTheFactoryNamesAndSaysHowTheInstallationStands(t 
 	if got := w.get(at); got.Code != http.StatusNotFound {
 		t.Errorf("whoever does not manage opens the page: %d", got.Code)
 	}
+}
+
+func TestAConnectionTakesTheRepositoriesThatThePageTicks(t *testing.T) {
+	t.Parallel()
+	w := layout(t)
+	w.apply(func(set *engine.Set) {
+		set.Repositories = []string{"abbey", "main"}
+		set.Own = []string{"main"}
+	})
+	link := &cloud.GitHubLink{Installation: 7, Account: "acme", Repositories: []cloud.GitHubRepository{
+		{ID: 1, Name: "acme/Abbey"}, {ID: 2, Name: "acme/barn"}, {ID: 3, Name: "acme/main", Elsewhere: true}, {ID: 4, Name: "acme/scriptorium"}}}
+	w.source.github = link
+	adds := func(w *world, when string, want ...string) {
+		t.Helper()
+		w.source.added = nil
+		got := w.post(offered{action: home + "github", fields: url.Values{"do": {"connect"}, "installation": {"7"}}})
+		if got.Code != http.StatusSeeOther || !slices.Equal(w.source.added, want) {
+			t.Errorf("%s a connection is answered %d and adds %q, and not %q", when, got.Code, w.source.added, want)
+		}
+	}
+	adds(w, "when GitHub names the repositories", "fac_1 7 1", "fac_1 7 4")
+	link.Fault = true
+	adds(w, "when GitHub does not answer")
+	link.Fault = false
+	unread, _ := unreadWorld(t)
+	unread.source.github = link
+	adds(unread, "while the factory is being read")
 }

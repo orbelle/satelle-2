@@ -1,12 +1,15 @@
 package pages
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/engine"
 )
 
 const (
@@ -22,6 +25,7 @@ type githubPage struct {
 	At      string
 	Members string
 	None    bool
+	Waits   bool
 }
 
 func (c githubPage) here() string { return c.Members }
@@ -52,14 +56,15 @@ func (k *kept) names(repository string) bool {
 	return slices.ContainsFunc(slices.Concat(k.homes(), k.rules().Repositories), func(known string) bool { return strings.EqualFold(known, name) })
 }
 
-func (p page) Repositories() (all []offeredRepository) {
-	c := p.Content.(githubPage)
+func (p page) Repositories() []offeredRepository { return p.kept.offered(p.Content.(githubPage)) }
+
+func (k *kept) offered(c githubPage) (all []offeredRepository) {
 	confirmed := c.Confirmed()
 	for _, r := range c.GitHubLink.Repositories {
 		if r.Lost {
 			continue
 		}
-		o := offeredRepository{GitHubRepository: r, Named: p.kept.names(r.Name), Ticked: r.Connected}
+		o := offeredRepository{GitHubRepository: r, Named: k.names(r.Name), Ticked: r.Connected}
 		if !confirmed {
 			o.Ticked = o.Named && !r.Elsewhere
 		}
@@ -83,8 +88,40 @@ func (h *Pages) github(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	h.shows(w, r, "github", "GitHub", githubPage{link, GitHubAt(factory), Address(factory) + atMembers, r.URL.Query().Has("none") && len(link.Offers) == 0})
+	asked := r.URL.Query()
+	h.shows(w, r, "github", "GitHub", githubPage{GitHubLink: link, At: GitHubAt(factory), Members: Address(factory) + atMembers,
+		None: asked.Has("none") && len(link.Offers) == 0, Waits: asked.Has("waits")})
 	return nil
+}
+
+func (h *Pages) ConnectGitHub(ctx context.Context, factory string, installation int64) error {
+	if err := h.source.ChangeGitHub(ctx, factory, cloud.GitHubChange{Do: DoConnect, Installation: installation}); err != nil {
+		return err
+	}
+	link, err := h.source.GitHub(ctx, factory)
+	if err != nil {
+		return err
+	}
+	c := githubPage{GitHubLink: link}
+	if !c.Stands() {
+		return nil
+	}
+	var chosen []cloud.GitHubRepository
+	_, err = h.read(ctx, factory, engine.RightManage, func(_ Factory, k *kept) (Answer, error) {
+		for _, r := range k.offered(c) {
+			if r.Ticked {
+				chosen = append(chosen, r.GitHubRepository)
+			}
+		}
+		return Answer{}, nil
+	})
+	if errors.Is(err, errReading) {
+		return nil
+	}
+	if err != nil || len(chosen) == 0 {
+		return err
+	}
+	return h.source.AddGitHub(ctx, factory, cloud.GitHubInstallation{ID: installation, Account: link.Account}, chosen)
 }
 
 func (h *Pages) changeGitHub(w http.ResponseWriter, r *http.Request) error {
@@ -98,7 +135,13 @@ func (h *Pages) changeGitHub(w http.ResponseWriter, r *http.Request) error {
 		}
 		change.Repositories = append(change.Repositories, id)
 	}
-	if err := h.source.ChangeGitHub(r.Context(), factory, change); err != nil {
+	var err error
+	if change.Do == DoConnect {
+		err = h.ConnectGitHub(r.Context(), factory, change.Installation)
+	} else {
+		err = h.source.ChangeGitHub(r.Context(), factory, change)
+	}
+	if err != nil {
 		return err
 	}
 	http.Redirect(w, r, GitHubAt(factory), http.StatusSeeOther)

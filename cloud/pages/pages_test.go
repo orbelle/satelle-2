@@ -64,6 +64,7 @@ type source struct {
 	removed   []string
 	slack     *cloud.SlackLink
 	github    *cloud.GitHubLink
+	added     []string
 	issues    []cloud.Issue
 	cleared   map[string][]uint64
 	files     []ledger.Attachment
@@ -147,6 +148,13 @@ func (s *source) GitHub(context.Context, string) (cloud.GitHubLink, error) {
 }
 
 func (s *source) ChangeGitHub(context.Context, string, cloud.GitHubChange) error { return nil }
+
+func (s *source) AddGitHub(_ context.Context, factory string, to cloud.GitHubInstallation, chosen []cloud.GitHubRepository) error {
+	for _, r := range chosen {
+		s.added = append(s.added, fmt.Sprint(factory, " ", to.ID, " ", r.ID))
+	}
+	return nil
+}
 
 func (s *source) Factories(context.Context) ([]pages.Factory, error) {
 	s.listed++

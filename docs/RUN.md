@@ -2344,13 +2344,20 @@ When the server has [the GitHub App](HOSTING.md#github), whoever has the right `
 repositories at GitHub belong to the factory. Nobody makes an account, an App or a token for it.
 
 1. Open Members and there "GitHub". The address is `SERVER/f/NAME/github`.
-2. Press "Choose an installation at GitHub". GitHub asks who you are, and the page then lists the
-   installations of the App that you reach there. An App that is installed already is not installed again.
-   Where it is not, press "Install the App at GitHub", and then come back to this page and choose it.
-3. Press Connect beside the organisation, within 10 minutes and in the same browser.
-4. The page lists the repositories of the installation. Those with a name that the factory uses
-   for a repository, or with its own name, are ticked. Only the name is compared, so check them,
-   and press Save. Only what is ticked then belongs to the factory.
+2. Where the App is not installed yet, press "Install the App at GitHub". With
+   [the setting of the App for it](HOSTING.md#github) GitHub brings you back and the factory is
+   connected. Without it, come back to the page by hand and go on with 3.
+3. Where the App is installed already, or GitHub did not bring you back, press "Connect at GitHub".
+   When you reach one installation there, the factory is connected. When you reach several, the page
+   lists them: press Connect beside one, within 10 minutes and in the same browser.
+
+The factory then has the repositories of the installation with a name that it uses for a repository,
+or with its own name. Only the name is compared, so check them on the page, and change them there
+with Save. One that belongs to another factory stays there. When GitHub did not name the repositories
+just then, none belongs to the factory yet: open the page again, where they are ticked, and press Save.
+
+When an owner of the organisation has to approve the installation, the page says that it waits, and
+the factory is not connected. Once they have approved it, go on with 3.
 
 - A repository belongs to at most one factory. Several factories can share an installation.
 - Whoever has the right `manage` sees the names of all repositories of the installation, also of
@@ -4765,7 +4772,7 @@ holds one test for each of these paths and no other:
 19. A member asks a factory in Slack, writes with it in the thread, talks with its agent there, and reads the answers.
 20. A story is parked with a question for a person, who answers it on the web, and the story goes on with the answer.
 21. A factory runs in containers alone, started alike with one key for work; the one that leads is lost, and another goes on with its stories.
-22. An owner connects a factory to GitHub, confirms its repositories, reads in the ledger what is connected, gets a labelled issue as a request, and disconnects it.
+22. An owner connects a factory to GitHub in one visit, changes its repositories, reads in the ledger what is connected, gets a labelled issue as a request, and disconnects it.
 23. An agent raises a blocker, the orchestrator sees it among the actions and asks the operator, reads the answer and resolves it, and it is gone from every list.
 24. A person at a terminal repairs a factory whose workflow for changes of the process cannot run, and its story goes to its end.
 25. A step asks for permission for one act, the operator allows it once on the web, the step runs again with it, and the story goes on.
