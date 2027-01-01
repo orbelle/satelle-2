@@ -29,14 +29,14 @@ func (f *Factory) Brings(ctx context.Context, p factory.Place, commit string) er
 	if !p.HasCommits() {
 		return f.SendFiles(ctx, p, commit)
 	}
-	return f.minds(ctx, "the commits of "+p.ID+" at the git remote of "+factory.RepositoryOf(p.Name), factory.Stuck{Item: p.ID, Name: p.Name, Repository: p.Repository, Try: func(ctx context.Context) error {
+	return f.minds(ctx, "the commits of "+p.ID+" at the git remote of "+factory.RepositoryOf(p.Name), factory.Stuck{Item: p.ID, Name: p.Name, Repository: p.Repository, Sends: true, Try: func(ctx context.Context) error {
 		return p.Publish(ctx, commit)
 	}})
 }
 
 func (f *Factory) fetched(ctx context.Context, p factory.Place, id, commit string) error {
 	err := p.Repository.Fetch(ctx, id, commit)
-	f.Notes(ctx, commitsOf(id, p.Name), factory.Stuck{Item: p.ID, Name: p.Name, Repository: p.Repository, Try: func(ctx context.Context) error {
+	f.Notes(ctx, commitsOf(id, p.Name), factory.Stuck{Item: p.ID, Name: p.Name, Repository: p.Repository, Sends: true, Try: func(ctx context.Context) error {
 		now := commit
 		if id == p.ID {
 			it, err := f.Item(id)

@@ -3,15 +3,19 @@ package hosttest
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/host/factory"
 	"github.com/orbelle/satelle/v2/host/share"
+	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
 const hire = `mkdir $stage/lock || echo "$*" >> $stage/overlaps
@@ -26,8 +30,8 @@ list)
 	echo looked
 	printf '{"roles":%s,"used":"3 of 20 hours","later":1,"machines":[' "$(cat $stage/roles)"
 	between=
-	while read -r name role; do
-		printf '%s{"name":"%s","role":"%s"}' "$between" "$name" "$role"
+	while read -r name role why; do
+		printf '%s{"name":"%s","role":"%s","replace":"%s"}' "$between" "$name" "$role" "$why"
 		between=,
 	done < $stage/machines
 	echo ']}' ;;
@@ -39,6 +43,11 @@ stop)
 	grep -v "^$2 " $stage/machines > $stage/left || true
 	mv $stage/left $stage/machines
 	echo "stopped $2" ;;
+replace)
+	sed "s/^$2 \\([a-z]*\\).*/$2-next \\1/" $stage/machines > $stage/left
+	mv $stage/left $stage/machines
+	echo "replaced $2"
+	echo "$2-next" ;;
 esac
 `
 
@@ -172,4 +181,55 @@ func (h hirings) Busy(id string) {
 	h.T.Helper()
 	h.A.RaiseAt(id)
 	h.A.Until(id+" has begun", h.A.Started(id))
+}
+
+func (h hirings) RunsRelease(number string) {
+	h.A.Program.Starts("satelle " + number + " commit 0123abcd release")
+}
+
+func (h hirings) JoinedAs(machines ...string) {
+	h.T.Helper()
+	h.A.Until(fmt.Sprintf("the ledger has the joining of %q", machines), func() bool {
+		joined := h.A.RollNow().Joined
+		return len(joined) == len(machines) && !slices.ContainsFunc(slices.Collect(maps.Values(joined)), func(j engine.JoinedPool) bool { return !slices.Contains(machines, j.Machine) })
+	})
+}
+
+func (h hirings) HearsAnew(machines ...string) {
+	h.T.Helper()
+	before := h.A.Role.Heard()
+	h.A.Until(fmt.Sprintf("the prime hears %q again", machines), func() bool {
+		known := h.A.Role.Known()
+		return !slices.ContainsFunc(machines, func(name string) bool {
+			return !slices.ContainsFunc(known, func(o cloud.Host) bool { return o.Machine == name && share.Serves(o) && o.Seen.After(before) })
+		})
+	})
+}
+
+func (h hirings) IsAtItsTurn(name string, called bool, due ...string) {
+	h.T.Helper()
+	var p factory.PoolStatus
+	testutil.Until(h.T, 20*time.Millisecond, fmt.Sprintf("status says that %s is replaced and %q are still due", name, due), func() bool {
+		p = h.Pool(h.A)
+		var others []string
+		for _, d := range p.Due {
+			others = append(others, d.Machine)
+		}
+		return p.Replaces != nil && p.Replaces.Machine == name && p.Replaces.Called == called && slices.Equal(others, due)
+	}, func() string {
+		text, err := json.Marshal(p)
+		Must(h.T, err)
+		return fmt.Sprintf("status says of the pool %s\n%s", text, h.A.Said.String())
+	})
+}
+
+func (h hirings) Limits() (found []engine.Trouble) {
+	h.A.Book.View(func(_ engine.Applied, state engine.State) {
+		for _, t := range state.Troubles {
+			if t.Key == query.TroublePool {
+				found = append(found, t)
+			}
+		}
+	})
+	return found
 }

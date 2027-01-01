@@ -193,18 +193,15 @@ func (f *Factory) ExceptionsLeft() ([]KeptException, error) {
 	return left, nil
 }
 
-func (f *Factory) offeredExceptions() (list []KeptException) {
+func (f *Factory) offeredExceptions() (list []KeptException, err error) {
 	left, err := f.ExceptionsLeft()
-	if err != nil {
-		f.Say("what ran under an exception here is not told: " + err.Error())
-	}
 	for _, k := range left {
 		if len(k.Ran) > atATime {
 			k.Ran, k.Ended = k.Ran[:atATime], nil
 		}
 		list = append(list, k)
 	}
-	return list
+	return list, err
 }
 
 func (s *Store) exceptions(to uint64) ([]ledger.Event, error) {

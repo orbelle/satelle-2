@@ -76,7 +76,10 @@ func (f *Factory) NoteRefusals(hosts []cloud.Host) error {
 			continue
 		}
 		if h.This {
-			said.Refused = f.Refusals()
+			var err error
+			if said.Refused, err = f.Refusals(); err != nil {
+				f.Say(factory.RefusalsUnread + err.Error())
+			}
 		}
 		for _, r := range said.Refused {
 			if r.ID == "" || f.Book.Did(r.ID) {

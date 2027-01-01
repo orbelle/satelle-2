@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -172,7 +174,7 @@ func TestNoMachineIsStartedWhileOneWithTheRoleIsNotReadyYet(t *testing.T) {
 		w.Hiring.Begins(true, 1)
 		w.Hiring.List, w.Hiring.Listed = &factory.PoolList{Roles: map[string]factory.Span{"builder": {Fewest: &none, Most: &most}}, Used: &used}, now
 		if !c.says.Stops {
-			w.Hiring.List.Machines = []struct{ Name, Role string }{{"builder-1", "builder"}}
+			w.Hiring.List.Machines = []factory.PoolMachine{{Name: "builder-1", Role: "builder"}}
 		}
 		w.SeesIdle(config, now.Add(-c.since))
 		due, err := w.Book.Due()
@@ -269,32 +271,55 @@ func TestAMachineWithWorkThePrimeAndOneThatTheListLacksAreNotStopped(t *testing.
 	h.StaysSo()
 	h.OpenItem(works)
 
-	for what, does := range map[string]func(*hosttest.Trial, *factory.Offer){
-		"a result that is not sent": func(_ *hosttest.Trial, o *factory.Offer) { o.Drains = []string{"sto_7"} },
-		"a check":                   func(w *hosttest.Trial, _ *factory.Offer) { w.Share.Leases = []cloud.Lease{{ID: 1, Host: 2}} },
-		"nothing":                   func(*hosttest.Trial, *factory.Offer) {},
-	} {
+	type holding struct {
+		does  func(*hosttest.Trial, *factory.Offer)
+		idle  bool
+		prime bool
+		says  string
+	}
+	cases := map[string]holding{
+		"a result that is not sent": {does: func(_ *hosttest.Trial, o *factory.Offer) { o.Drains = []string{"sto_7"} }, says: "it has work"},
+		"a record that is not sent": {does: func(_ *hosttest.Trial, o *factory.Offer) { o.Unsent = "story sto_7" }, says: "it has work"},
+		"a check":                   {does: func(w *hosttest.Trial, _ *factory.Offer) { w.Share.Leases = []cloud.Lease{{ID: 1, Host: 2}} }, says: "it has work"},
+		"the lead":                  {does: func(*hosttest.Trial, *factory.Offer) {}, idle: true, prime: true, says: "it is prime"},
+		"nothing":                   {does: func(*hosttest.Trial, *factory.Offer) {}, idle: true},
+	}
+	check := func(act, what string, c holding) {
 		w := hosttest.NewSmall(t)
 		w.ApplyNow()
 		var o factory.Offer
-		does(w, &o)
+		c.does(w, &o)
 		w.JoinedBy(map[string]factory.Offer{"builder-1": o})
-		c, err := w.Config(t.Context())
+		if c.prime {
+			hosts := slices.Clone(w.Role.Known())
+			hosts[1].Prime = true
+			w.Role.Know(hosts)
+		}
+		config, err := w.Config(t.Context())
 		hosttest.Must(t, err)
 		w.Hiring.Begins(true, 1)
 		now := time.Now()
-		w.SeesIdle(c, now)
-		if _, idle := w.Hiring.Idle["host 2"]; idle != (what == "nothing") {
+		w.SeesIdle(config, now)
+		if _, idle := w.Hiring.Idle["host 2"]; idle != c.idle {
 			t.Errorf("with %s the machine counts as idle: %v", what, idle)
 		}
-		hosttest.Must(t, w.Book.CallsPool(engine.PoolCall{ID: "one", Act: engine.PoolStop, Role: "builder", Machine: "builder-1", Worker: "host 2", Host: "host 1"}, factory.Satelle))
+		hosttest.Must(t, w.Book.CallsPool(engine.PoolCall{ID: "one", Act: act, Role: "builder", Machine: "builder-1", Worker: "host 2", Host: "host 1"}, factory.Satelle))
 		var open *engine.OpenPoolCall
 		w.Book.View(func(_ engine.Applied, state engine.State) { open = state.Pool })
-		ask := w.CallOpen(c, open, "", time.Hour, now)
+		ask := w.CallOpen(config, open, "", time.Hour, now)
 		w.Book.View(func(_ engine.Applied, state engine.State) { open = state.Pool })
-		if handed := ask != nil; handed != (what == "nothing") || handed != (open != nil) {
-			t.Errorf("with %s the stop is handed on: %v, and open: %v", what, handed, open != nil)
+		if handed := ask != nil; handed != (c.says == "") || handed != (open != nil) {
+			t.Errorf("with %s the %s is handed on: %v, and open: %v", what, act, handed, open != nil)
 		}
+		events, err := w.Store.Read(0)
+		hosttest.Must(t, err)
+		if last := events[len(events)-1]; c.says != "" && !strings.Contains(last.Evidence, "not called: "+c.says) {
+			t.Errorf("with %s the %s ends in the ledger as %+v", what, act, last)
+		}
+	}
+	for what, c := range cases {
+		check(engine.PoolStop, what, c)
+		check(engine.PoolReplace, what, c)
 	}
 }
 
@@ -345,10 +370,13 @@ func TestTheCommandRunsOnceAtATimeWhereItsSecretCanBeRead(t *testing.T) {
 
 func TestANewPrimeWaitsForWhatTheOneBeforeMayStillHaveAskedFor(t *testing.T) {
 	testutil.Beside(t)
-	for name, c := range map[string]struct{ says, ledger string }{
-		"it ran the stop":          {"said", "stopped builder-1"},
-		"it never had the stop":    {"follows", "not called: it is not heard"},
-		"it is not heard any more": {"nothing", "did not answer in"},
+	for name, c := range map[string]struct{ act, says, ledger, then string }{
+		"it ran the stop":             {engine.PoolStop, "said", "stopped builder-1", ""},
+		"it never had the stop":       {engine.PoolStop, "follows", "not called: it is not heard", ""},
+		"it is not heard any more":    {engine.PoolStop, "nothing", "did not answer in", ""},
+		"it ran the replacement":      {engine.PoolReplace, "said", "stopped builder-1", ""},
+		"it never had it":             {engine.PoolReplace, "follows", "not called: it is not heard", ""},
+		"it is lost with what it ran": {engine.PoolReplace, "nothing", "did not answer in", "list"},
 	} {
 		w := hosttest.NewSmall(t)
 		w.Edit(factory.ConfigFile, "[machine]", "[secrets.ONE]\ncommand = \"small\"\n[pool]\ncommand = \"small\"\nsecret = \"ONE\"\nidle = \"1h\"\n[machine]")
@@ -376,20 +404,20 @@ func TestANewPrimeWaitsForWhatTheOneBeforeMayStillHaveAskedFor(t *testing.T) {
 				t.Errorf("%s: the new prime asks to %q, and not to %q", name, got, want)
 			}
 		}
-		hosttest.Must(t, w.Book.CallsPool(engine.PoolCall{ID: "one", Act: engine.PoolStop, Role: "builder", Machine: "builder-1", Worker: "host 3", Host: "host 2"}, factory.Satelle))
+		hosttest.Must(t, w.Book.CallsPool(engine.PoolCall{ID: "one", Act: c.act, Role: "builder", Machine: "builder-1", Worker: "host 3", Host: "host 2"}, factory.Satelle))
 		hears(factory.PoolOffer{Led: "the one before"})
 		asks(now, "")
 		switch c.says {
 		case "said":
 			hears(factory.PoolOffer{Led: "the one before", Runs: "one"})
-			asks(now, "stop builder-1")
+			asks(now, c.act+" builder-1")
 			hears(factory.PoolOffer{Led: w.Hiring.Led, Said: &factory.PoolSaid{ID: "one", Verdict: engine.Passed, Text: "stopped builder-1"}})
 			asks(now, "list")
 		case "follows":
 			hears(factory.PoolOffer{Led: w.Hiring.Led})
 			asks(now, "list")
 		default:
-			asks(now.Add(time.Hour), "")
+			asks(now.Add(time.Hour), c.then)
 		}
 		events, err := w.Store.Read(0)
 		hosttest.Must(t, err)
@@ -515,7 +543,7 @@ func TestNothingIsStartedOrStoppedWhenWhatWaitsOrIsIdleIsNotKnown(t *testing.T) 
 	w.Role.Know([]cloud.Host{{ID: 1, Machine: "nut", This: true, Prime: true, Serves: true}, {ID: 2, Machine: "one", Serves: true}, {ID: 3, Machine: "one", Serves: true}})
 	w.Hiring.Begins(true, 1)
 	none, one := 0, 1
-	list := factory.PoolList{Roles: map[string]factory.Span{"builder": {Fewest: &none, Most: &one}}, Machines: []struct{ Name, Role string }{{"one", "builder"}}}
+	list := factory.PoolList{Roles: map[string]factory.Span{"builder": {Fewest: &none, Most: &one}}, Machines: []factory.PoolMachine{{Name: "one", Role: "builder"}}}
 	if _, _, why := w.HiredIn(list, 1, time.Now()); why != "two machines that serve are called one" {
 		t.Errorf("with one name twice it says %q", why)
 	}
@@ -584,6 +612,211 @@ func TestAMachineThatJoinsWhileItIsStoppedIsGivenNothing(t *testing.T) {
 	}
 }
 
+func TestMachinesOfAPoolAreReplacedOneAfterAnotherWhenThePrimeTakesANewerRelease(t *testing.T) {
+	testutil.Beside(t)
+	s := hosttest.NewSite(t, cloudtest.Migrated(t))
+	s.Items = 2
+	h := s.Hires(4, "1h", "", "", "orchestrator")
+	for id, name := range map[int64]string{2: "builder-1", 3: "builder-2", 4: "of-a-person"} {
+		s.OnlyWorks(h.A, id, name)
+	}
+	prime := h.A.FullName()
+	h.RunsRelease("2.3.1")
+	h.Has("roles", `{"builder":{"fewest":3,"most":3}}`)
+	h.Has("machines", prime+" builder its image is old\nbuilder-1 builder\nbuilder-2 builder\n")
+	on, all := map[string][]string{}, []string{"sto_1", "sto_2", "sto_3", "sto_4", "sto_5", "sto_6"}
+	for _, id := range all {
+		h.Busy(id)
+	}
+	h.A.Until("each machine works on two stories", func() bool {
+		clear(on)
+		for _, id := range all {
+			who := h.A.Runs(id)
+			on[who] = append(on[who], id)
+		}
+		return len(on["host 2"]) == 2 && len(on["host 3"]) == 2
+	})
+	first, second := on["host 2"], on["host 3"]
+	h.A.Keeps("a-value-of-one-4813")
+	h.JoinedAs(prime, "builder-1", "builder-2")
+	h.HearsAnew("builder-1", "builder-2")
+	h.RunsRelease("2.3.2")
+	h.IsAtItsTurn("builder-1", false, prime, "builder-2")
+	h.OpenItem(first[0])
+	h.A.RaiseAt("sto_7")
+	h.A.Lists("sto_7", func(s work.Status) []factory.Line { return s.Places }, share.NothingLast)
+	h.StaysSo()
+	h.OpenItem(first[1])
+	h.Calls("replace builder-1")
+	h.IsAtItsTurn("builder-1", true, prime, "builder-2")
+	h.Hosts[1].Stop()
+	h.OpenItem(second[0])
+	h.A.Until("the next one is given work as before", func() bool { return h.A.Runs("sto_7") == "host 3" })
+	h.StaysSo("replace builder-1")
+
+	h.Joins()
+	s.OnlyWorks(h.A, 5, "builder-1-next")
+	h.IsAtItsTurn("builder-2", false, prime)
+	h.StaysSo("replace builder-1")
+	h.OpenItem(second[1], "sto_7")
+	h.Calls("replace builder-1", "replace builder-2")
+	h.IsAtItsTurn("builder-2", true, prime)
+	h.StaysSo("replace builder-1", "replace builder-2")
+	for i, a := range h.Entries(engine.OpPoolAnswered) {
+		if name := fmt.Sprintf("builder-%d", i+1); a.Act != engine.PoolReplace || a.Machine != name || a.Verdict != engine.Passed || a.Reason != "the lead runs 2.3.2, and ran 2.3.1 when it joined" {
+			t.Errorf("the replacement of %s is in the ledger as %+v", name, a)
+		}
+	}
+	h.OpenItem(all...)
+}
+
+func TestNoFurtherMachineIsReplacedWhileTheNewOneHasNotJoinedAndOneLimitSaysSo(t *testing.T) {
+	testutil.Beside(t)
+	s := hosttest.NewSite(t, cloudtest.Migrated(t))
+	h := s.Hires(3, "5s", "", "", "orchestrator")
+	s.OnlyWorks(h.A, 2, "builder-1")
+	s.OnlyWorks(h.A, 3, "builder-2")
+	h.Has("roles", `{"builder":{"fewest":2,"most":2}}`)
+	h.Has("machines", "builder-1 builder its image is old\nbuilder-2 builder its sign-in has ended\n")
+	h.A.Keeps("a-value-of-one-4814")
+	h.Calls("replace builder-1")
+	h.Hosts[1].Stop()
+	h.A.Until("a limit names it", func() bool { return len(h.Limits()) != 0 })
+	if got := h.Limits(); len(got) != 1 || got[0].Kind != engine.KindLimit || got[0].Whose() != engine.ForOrchestrator || got[0].Title != "pool: builder-1-next has not joined" {
+		t.Errorf("the limits are %+v", got)
+	}
+	for _, e := range h.A.Events0() {
+		if e.Operation == engine.OpTroubleRaised && strings.Contains(e.Evidence, "builder-1-next") {
+			at, err := time.Parse(time.RFC3339Nano, e.At)
+			hosttest.Must(t, err)
+			if early := at.Sub(h.Limits()[0].Since); early < 5*time.Second {
+				t.Errorf("the limit is there %s after the replacement", early)
+			}
+		}
+	}
+	h.StaysSo("replace builder-1")
+	h.Joins()
+	s.OnlyWorks(h.A, 4, "builder-1-next")
+	h.A.Until("the limit has ended", func() bool { return len(h.Limits()) == 0 })
+	h.Calls("replace builder-1", "replace builder-2")
+	if got := h.Entries(engine.OpPoolCalled)[1]; got.Reason != "its sign-in has ended" {
+		t.Errorf("the second replacement is in the ledger as %+v", got)
+	}
+}
+
+func TestAnIdleMachineThatIsDueIsStoppedAndNotReplaced(t *testing.T) {
+	testutil.Beside(t)
+	s := hosttest.NewSite(t, cloudtest.Migrated(t))
+	h := s.Hires(2, "4s", "", "", "orchestrator")
+	s.OnlyWorks(h.A, 2, "builder-1")
+	h.Has("machines", "builder-1 builder its image is old\n")
+	h.A.Keeps("a-value-of-one-4815")
+	h.IsAtItsTurn("builder-1", false)
+	h.Calls("stop builder-1")
+	h.Hosts[1].Stop()
+	h.StaysSo("stop builder-1")
+}
+
+func TestWithoutFollowingThePrimeOnlyMachinesThatTheListNamesAreReplaced(t *testing.T) {
+	testutil.Beside(t)
+	s := hosttest.NewSite(t, cloudtest.Migrated(t))
+	h := s.Hires(2, "1h", "", "", "orchestrator")
+	h.A.Put(map[string]string{factory.ConfigFile: hosttest.Read(t, h.A.Root, filepath.Join(factory.Folder, factory.ConfigFile)) + "follow_prime = false\n"})
+	s.OnlyWorks(h.A, 2, "builder-1")
+	h.RunsRelease("2.3.1")
+	h.Has("roles", `{"builder":{"fewest":1,"most":1}}`)
+	h.Has("machines", "builder-1 builder\n")
+	h.A.Keeps("a-value-of-one-4816")
+	h.JoinedAs("builder-1")
+	h.RunsRelease("2.3.2")
+	h.StaysSo()
+	if p := h.Pool(h.A); p.Replaces != nil || len(p.Due) != 0 {
+		t.Errorf("status shows %+v", p)
+	}
+	h.Has("machines", "builder-1 builder its sign-in has ended\n")
+	h.Calls("replace builder-1")
+}
+
+func TestARefusedReplacementLeavesTheMachineAtWorkAndHoldsNoStartBack(t *testing.T) {
+	testutil.Beside(t)
+	s := hosttest.NewSite(t, cloudtest.Migrated(t))
+	h := s.Hires(2, "1h", "", "", "orchestrator")
+	s.OnlyWorks(h.A, 2, "builder-1")
+	h.Has("roles", `{"builder":{"fewest":1,"most":2}}`)
+	h.Has("machines", "builder-1 builder its image is old\n")
+	h.Has("refuses-replace", "the limit of the day is reached\n")
+	h.A.Keeps("a-value-of-one-4817")
+	h.A.Until("status says why", func() bool {
+		f := h.Pool(h.A).Failure
+		return f != nil && f.Call == "replace builder-1" && strings.Contains(f.Why, "the limit of the day is reached")
+	})
+	h.Busy("sto_1")
+	if who := h.A.Runs("sto_1"); who != "host 2" {
+		t.Errorf("the story was given to %s", who)
+	}
+	h.A.RaiseAt("sto_2")
+	h.A.Until("another machine is started", func() bool { return slices.Contains(h.Changes(), "start builder") })
+	h.Has("machines", "builder-1 builder\n")
+	h.OpenItem("sto_1", "sto_2")
+}
+
+func TestAMachineSaysWhenItHoldsSomethingThatWasNotSent(t *testing.T) {
+	testutil.Beside(t)
+	puts := func(w *hosttest.Trial, kind, name, text string) string {
+		hosttest.Must(t, os.MkdirAll(w.Runtime(kind), 0o700))
+		hosttest.Write(t, w.Runtime(kind, name+".json"), text)
+		return w.Runtime(kind, name+".json")
+	}
+	cases := map[string]func(w *hosttest.Trial) (want string){
+		"nothing": func(*hosttest.Trial) string { return "" },
+		"a commit": func(w *hosttest.Trial) string {
+			p := w.Story("sto_1", "child")
+			hosttest.Must(t, w.SetJoined(func(j *factory.Membership) *factory.Membership { j.Sent, _ = w.Store.Last(); return j }))
+			hosttest.Git(t, w.Child, "remote", "add", "origin", filepath.Join(t.TempDir(), "nowhere.git"))
+			if err := w.Factory.Brings(t.Context(), p, p.Commit(t.Context(), "HEAD")); err == nil {
+				t.Error("the push did not fail")
+			}
+			return "the commits of sto_1 at the git remote of repository child: "
+		},
+		"an event": func(w *hosttest.Trial) string {
+			hosttest.Must(t, w.Book.Create("sto_1", engine.Created{Title: "one", Repository: "child"}, hosttest.Ann))
+			return " of the ledger"
+		},
+		"a story": func(w *hosttest.Trial) string {
+			puts(w, "kept", "sto_9", `{"ID":"sto_9"}`)
+			return "story sto_9"
+		},
+		"a refusal and one that cannot be read": func(w *hosttest.Trial) string {
+			puts(w, "refused", "one", `{"ID":"one","By":"ann","Act":"apply","Reason":"no"}`)
+			return puts(w, "refused", "another", "{")
+		},
+	}
+	for _, kind := range []string{"refused", "given", "exceptions", "kept"} {
+		cases["a file of "+kind+" that cannot be read"] = func(w *hosttest.Trial) string { return puts(w, kind, "one", "{") }
+	}
+	for name, does := range cases {
+		t.Run(name, func(t *testing.T) {
+			testutil.Beside(t)
+			w := hosttest.NewSmall(t)
+			w.ApplyNow()
+			last, err := w.Store.Last()
+			hosttest.Must(t, err)
+			hosttest.Must(t, w.SetJoined(func(*factory.Membership) *factory.Membership {
+				return &factory.Membership{Server: "http://127.0.0.1:1", Name: "trial", Sent: last}
+			}))
+			want := does(w)
+			var o factory.Offer
+			hosttest.Must(t, json.Unmarshal(w.Offer(t.Context()), &o))
+			if (o.Unsent == "") != (want == "") || !strings.Contains(o.Unsent, want) {
+				t.Errorf("it says %q, and not %q", o.Unsent, want)
+			}
+			if told := len(o.Refused) == 1; told != (name == "a refusal and one that cannot be read") {
+				t.Errorf("it tells the refusals %+v", o.Refused)
+			}
+		})
+	}
+}
+
 func TestTheNumbersOfAPoolFollowFromWhatWaitsAndWhatIsThere(t *testing.T) {
 	testutil.Beside(t)
 	now := time.Now()
@@ -596,8 +829,15 @@ func TestTheNumbersOfAPoolFollowFromWhatWaitsAndWhatIsThere(t *testing.T) {
 		return l
 	}
 	of := func(name string, stands share.Stands, stays bool, since time.Time) share.Hired {
-		return share.Hired{Name: name, Role: "builder", Worker: "host of " + name, Stands: stands, Stays: stays, Since: since}
+		return share.Hired{Name: name, Role: "builder", Worker: "host of " + name, Stands: stands, Stays: stays, Since: since, Heard: true}
 	}
+	turns := func(since time.Time) share.Hired {
+		m := of("one", share.JoinedNow, false, since)
+		m.Due, m.Turn = "its image is old", true
+		return m
+	}
+	unheard := turns(long)
+	unheard.Heard = false
 	builder := share.Need{Roles: []string{"builder"}}
 	either := share.Need{Roles: []string{"builder", "tester"}}
 	fits := share.Need{Roles: []string{"builder"}, Fits: []string{"one"}}
@@ -623,6 +863,13 @@ func TestTheNumbersOfAPoolFollowFromWhatWaitsAndWhatIsThere(t *testing.T) {
 		"one had no work for long":         {four, []share.Hired{of("one", share.JoinedNow, false, short), of("two", share.JoinedNow, false, long)}, nil, map[string][3]int{"builder": {0, 2, 1}}, "stop two"},
 		"one works":                        {four, []share.Hired{of("one", share.JoinedNow, false, time.Time{})}, nil, map[string][3]int{"builder": {0, 1, 1}}, ""},
 		"one has to stay":                  {four, []share.Hired{of("one", share.JoinedNow, true, long)}, nil, map[string][3]int{"builder": {0, 1, 1}}, ""},
+		"one at its turn works":            {map[string][2]int{"builder": {1, 4}}, []share.Hired{turns(time.Time{})}, nil, map[string][3]int{"builder": {0, 1, 1}}, ""},
+		"one at its turn is needed":        {map[string][2]int{"builder": {1, 4}}, []share.Hired{turns(short)}, nil, map[string][3]int{"builder": {0, 1, 1}}, "replace one"},
+		"one at its turn is not heard yet": {map[string][2]int{"builder": {1, 4}}, []share.Hired{unheard}, nil, map[string][3]int{"builder": {0, 1, 1}}, ""},
+		"work waits for one at its turn":   {four, []share.Hired{turns(short)}, []share.Need{builder}, map[string][3]int{"builder": {1, 1, 1}}, "replace one"},
+		"one at its turn rests":            {four, []share.Hired{turns(short)}, nil, map[string][3]int{"builder": {0, 1, 1}}, ""},
+		"one at its turn rested for long":  {four, []share.Hired{turns(long)}, nil, map[string][3]int{"builder": {0, 1, 0}}, "stop one"},
+		"one at its turn is stopped first": {map[string][2]int{"builder": {1, 4}}, []share.Hired{of("two", share.JoinedNow, false, long.Add(-time.Hour)), turns(long)}, nil, map[string][3]int{"builder": {0, 2, 1}}, "stop one"},
 		"no more than the fewest are idle": {map[string][2]int{"builder": {1, 4}}, []share.Hired{of("one", share.JoinedNow, false, long)}, nil, map[string][3]int{"builder": {0, 1, 1}}, ""},
 	} {
 		rows, due := share.Reckon(roles(c.numbers), c.all, c.needs, time.Minute, now)

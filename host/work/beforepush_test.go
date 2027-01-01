@@ -480,6 +480,7 @@ func TestAWorktreeIsNotResetUnderAnotherScriptOfItsItem(t *testing.T) {
 		}).Run(t.Context(), step)
 	}()
 	commit := <-made
+	other.Revision = engine.Revision{ID: commit}
 	w.Runner(func(context.Context, engine.Action) (engine.Report, error) {
 		found, _ := w.Turns.Load("sto_1")
 		files := &found.(*work.Turn).Files

@@ -14,7 +14,8 @@ type (
 
 func (f *Factory) Crew(serving bool, see func(query.Crew)) {
 	hosts := f.Role.Known()
-	c := query.Crew{Hosts: hosts, Many: f.Role.Many(), Serving: serving, Own: query.Own{Machine: f.FullName(), Worker: f.Me(), Host: Hostname(), Type: f.Begun.Type, Tags: f.Begun.Tags, Stories: f.Begun.MaxStories, CanRun: f.Begun.CanRun}, Stopped: f.Hiring.stops()}
+	Stopped, turn := f.Hiring.stops()
+	c := query.Crew{Hosts: hosts, Many: f.Role.Many(), Serving: serving, Own: query.Own{Machine: f.FullName(), Worker: f.Me(), Host: Hostname(), Type: f.Begun.Type, Tags: f.Begun.Tags, Stories: f.Begun.MaxStories, CanRun: f.Begun.CanRun}, Stopped: Stopped, Turn: turn}
 	f.Book.View(func(applied engine.Applied, state engine.State) {
 		c.Applied, c.State = applied, state
 		see(c)

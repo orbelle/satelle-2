@@ -6,6 +6,8 @@ import (
 	"github.com/orbelle/satelle/v2/engine"
 )
 
+const GivensUnread = "that a note was given here is not told: "
+
 type GivenNote struct {
 	ID      string
 	Item    string
@@ -14,7 +16,7 @@ type GivenNote struct {
 	At      time.Time
 }
 
-func (f *Factory) Givens() []GivenNote {
+func (f *Factory) Givens() ([]GivenNote, error) {
 	return unnoted(f, "given", func(g GivenNote) bool {
 		if g.Message == 0 {
 			return false

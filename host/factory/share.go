@@ -284,6 +284,8 @@ type Offer struct {
 
 	Unbrought []Unbrought `json:"unbrought,omitempty"`
 
+	Unsent string `json:"unsent,omitempty"`
+
 	Runs   *cloud.Program `json:"runs,omitempty"`
 	Making bool           `json:"making,omitempty"`
 	Turn   *cloud.Turn    `json:"turn,omitempty"`

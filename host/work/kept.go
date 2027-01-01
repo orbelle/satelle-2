@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -25,58 +24,9 @@ const (
 
 type replaced struct{ Item, Reason string }
 
-type keptStory struct {
-	Act    string
-	ID     string
-	Story  engine.Created
-	By     engine.Actor
-	At     time.Time
-	Worded uint64 `json:",omitempty"`
-	Mark   string
-
-	Replaced []string `json:",omitempty"`
-}
-
-func (k keptStory) holds(order string) bool {
-	return k.Mark == order || slices.Contains(k.Replaced, order)
-}
-
-func (k keptStory) What() string {
-	switch k.Act {
-	case cloud.ActNew:
-		return "the new story"
-	case cloud.ActRequest:
-		return "the new request"
-	}
-	return "the new words of the story"
-}
-
 func (f *Factory) Keeping(do func() error) error { return f.Locked("kept", do) }
 
-func (f *Factory) KeptStories() (list []keptStory, err error) {
-	files, err := filepath.Glob(f.Runtime("kept", "*.json"))
-	if err != nil {
-		return nil, err
-	}
-	for _, file := range files {
-		data, err := os.ReadFile(file)
-		if errors.Is(err, os.ErrNotExist) {
-			continue
-		}
-		var k keptStory
-		if err == nil {
-			err = json.Unmarshal(data, &k)
-		}
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", file, err)
-		}
-		list = append(list, k)
-	}
-	slices.SortStableFunc(list, func(a, b keptStory) int { return a.At.Compare(b.At) })
-	return list, nil
-}
-
-func (f *Factory) keep(k keptStory) error {
+func (f *Factory) keep(k factory.KeptStory) error {
 	k.At, k.Mark = time.Now(), cmp.Or(k.Mark, factory.NewUUID())
 	data, err := json.Marshal(k)
 	if err != nil {
@@ -94,7 +44,7 @@ func (f *Factory) KeepStory(ctx context.Context, file string, by engine.Actor) (
 		if id, err = f.NewID("sto"); err != nil {
 			return err
 		}
-		return f.keep(keptStory{Act: cloud.ActNew, ID: id, Story: story, By: by})
+		return f.keep(factory.KeptStory{Act: cloud.ActNew, ID: id, Story: story, By: by})
 	})
 	return id, err
 }
@@ -123,7 +73,7 @@ func (f *Factory) keepRequest(story engine.Created, by engine.Actor, mark string
 	if err != nil {
 		return "", false, err
 	}
-	if i := slices.IndexFunc(list, func(k keptStory) bool { return k.Act == cloud.ActRequest && k.Story.Origin.Same(story.Origin) }); i >= 0 {
+	if i := slices.IndexFunc(list, func(k factory.KeptStory) bool { return k.Act == cloud.ActRequest && k.Story.Origin.Same(story.Origin) }); i >= 0 {
 		if first := list[i]; story.Code != nil && (first.Story.Code == nil || *first.Story.Code != *story.Code) {
 			return "", false, engine.Refusal(fmt.Sprintf("%s was raised from this before and waits for the server: hand the commit in for it when the server answers, with satelle hand-in %s", first.ID, first.ID))
 		}
@@ -132,7 +82,7 @@ func (f *Factory) keepRequest(story engine.Created, by engine.Actor, mark string
 	if id, err = f.NewID("sto"); err != nil {
 		return "", false, err
 	}
-	return id, true, f.keep(keptStory{Act: cloud.ActRequest, ID: id, Story: story, By: by, Mark: mark})
+	return id, true, f.keep(factory.KeptStory{Act: cloud.ActRequest, ID: id, Story: story, By: by, Mark: mark})
 }
 
 func (f *Factory) KeepWords(ctx context.Context, id, file string, by engine.Actor) error {
@@ -153,13 +103,13 @@ func (f *Factory) keepWords(id string, story engine.Created, by engine.Actor, ma
 	if err != nil {
 		return err
 	}
-	var before keptStory
-	i := slices.IndexFunc(list, func(k keptStory) bool { return k.ID == id })
+	var before factory.KeptStory
+	i := slices.IndexFunc(list, func(k factory.KeptStory) bool { return k.ID == id })
 	if i >= 0 {
 		before = list[i]
 	}
 	story.Origin, story.Code = before.Story.Origin.With(story.Origin), before.Story.Code
-	k := keptStory{Act: before.Act, ID: id, Story: story, By: by, Mark: before.Mark, Replaced: before.Replaced}
+	k := factory.KeptStory{Act: before.Act, ID: id, Story: story, By: by, Mark: before.Mark, Replaced: before.Replaced}
 	it, unknown := f.Item(id)
 	also := mark
 	switch {
@@ -199,7 +149,7 @@ func (f *Factory) KeepOrder(ctx context.Context, o cloud.Order) (id string, wait
 		if err != nil {
 			return err
 		}
-		if i := slices.IndexFunc(list, func(k keptStory) bool { return k.holds(o.ID) }); i >= 0 {
+		if i := slices.IndexFunc(list, func(k factory.KeptStory) bool { return k.Holds(o.ID) }); i >= 0 {
 			id = list[i].ID
 			return nil
 		}
@@ -214,7 +164,7 @@ func (f *Factory) KeepOrder(ctx context.Context, o cloud.Order) (id string, wait
 		if id, err = f.NewID("sto"); err != nil {
 			return err
 		}
-		return f.keep(keptStory{Act: cloud.ActNew, ID: id, Story: story, By: factory.Satelle, Mark: o.ID})
+		return f.keep(factory.KeptStory{Act: cloud.ActNew, ID: id, Story: story, By: factory.Satelle, Mark: o.ID})
 	})
 	return id, waits && err == nil, err
 }
@@ -273,7 +223,7 @@ func (f *Factory) CarryKept() error {
 	return nil
 }
 
-func (f *Factory) notKept(k keptStory, refused engine.Refusal) (late bool, err error) {
+func (f *Factory) notKept(k factory.KeptStory, refused engine.Refusal) (late bool, err error) {
 	about, step := "", ""
 	by := factory.Satelle
 	by.Act = "refused " + k.Mark
@@ -287,7 +237,7 @@ func (f *Factory) notKept(k keptStory, refused engine.Refusal) (late bool, err e
 		Reason: fmt.Sprintf("%s was kept while the server was away, and is refused: %s", k.What(), refused)}, by)
 }
 
-func (f *Factory) noteReplaced(k keptStory, late bool) error {
+func (f *Factory) noteReplaced(k factory.KeptStory, late bool) error {
 	for _, order := range k.Replaced {
 		if _, _, done, err := f.Book.Made(order); err != nil {
 			return err

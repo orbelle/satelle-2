@@ -35,8 +35,8 @@ var usage = `satelle COMMAND
                                     the role lead hands out the work, and orchestrator is still read for it;
                                     a role can also list a gate, which has to be there;
                                     a workflow that a machine leaves to others has to be there and needs a time;
-                                    pool names the command that starts and stops machines, the secret it needs and
-                                    how long a machine may be idle
+                                    pool names the command that starts, stops and replaces machines, the secret it
+                                    needs and how long a machine may be idle
   newer [--revision REVISION] [FILE]
                                     list what changed in the source of this factory since the commit that
                                     satelle.toml names, and whether each file was changed here too; with FILE print

@@ -14,6 +14,7 @@ import (
 const (
 	TroubleRoom       = "room"
 	TroubleStandstill = "standstill"
+	TroublePool       = "pool"
 
 	ofLack    = "lacks-"
 	ofAway    = "away-"
@@ -461,6 +462,8 @@ func saysOf(t engine.Trouble, hosts []cloud.Host) (wrong, mends string) {
 		return "Items that are ready wait, for no machine has a free place.", ""
 	case TroubleStandstill:
 		return "Nothing is started, though work is ready and places are free.", ""
+	case TroublePool:
+		return "The machine that takes the place of another in the pool has not joined.", "It is mended once it has joined and passed its machine check."
 	case ofStep:
 		return "No machine can do the work that waits.", "It is mended once " + cause + " and a machine can do it."
 	case ofFull:

@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"html"
+	"maps"
+	"math"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -262,10 +264,17 @@ func TestThePagesShowWhatTheWholeLedgerGives(t *testing.T) {
 
 var ofTheFilling = regexp.MustCompile(`"[0-9a-f]{32}"|(\?|&amp;)(late=1|turn=[0-9]+)`)
 
+const stillRead = "Stories are still being read. These figures leave out those that are not read yet."
+
 func (w *world) lacks() {
 	w.t.Helper()
+	w.newestLack(math.MaxInt32)
+}
+
+func (w *world) newestLack(most int) {
+	w.t.Helper()
 	for _, do := range []string{"UPDATE cloud.live SET added = NULL, turned = NULL, turned_to = NULL WHERE factory = $1", "DELETE FROM cloud.live_troubles WHERE factory = $1", "DELETE FROM cloud.live_strays WHERE factory = $1", "DELETE FROM cloud.live_values WHERE factory = $1",
-		"UPDATE cloud.live_items SET (tale, visited, stood, checked, breached, talks, written_by) = (NULL, NULL, NULL, NULL, NULL, NULL, 45) WHERE factory = $1"} {
+		"UPDATE cloud.live_items SET (tale, visited, stood, checked, breached, talks, written_by) = (NULL, NULL, NULL, NULL, NULL, NULL, 45) WHERE factory = $1 AND id IN (SELECT id FROM cloud.live_items WHERE factory = $1 ORDER BY place DESC LIMIT " + strconv.Itoa(most) + ")"} {
 		_, err := w.source.held.conn.Exec(w.t.Context(), do, w.source.held.of["fac_1"])
 		w.must(err)
 	}
@@ -286,7 +295,7 @@ func TestEveryPageShowsTheSameBeforeAndAfterItsLiveRowsAreFilled(t *testing.T) {
 		}
 		w.source.cleared = map[string][]uint64{"ann": {turned.Sequence}}
 		w.must(w.source.settled(t.Context()))
-		paths := []string{home, home + "?cleared=1", "/f/", "/f/switch?of=fac_1&at=", home + "status", home + "epics", home + "workflows", home + "agents", home + "performance", home + "performance?days=28", home + "inbox", tasks, listed + "/sto_1", listed + "/sto_song", listed}
+		paths := []string{home, home + "?cleared=1", "/f/", "/f/switch?of=fac_1&at=", home + "status", home + "epics", home + "workflows", home + "agents", home + "performance", home + "performance?days=28", performance + "/repository-Scriptorium", performance + "/repository-mill", home + "inbox", tasks, listed + "/sto_1", listed + "/sto_song", listed}
 		for _, l := range w.everyView() {
 			if at := reach(l); !strings.HasPrefix(at, listed) && !slices.Contains(paths, at) {
 				paths = append(paths, at)
@@ -370,6 +379,10 @@ func TestEveryPageShowsTheSameBeforeAndAfterItsLiveRowsAreFilled(t *testing.T) {
 		if filled := added(); filled != written {
 			t.Errorf("the filling gives rows that differ from those written with their events:\n%s", apart(written, filled))
 		}
+		maps.DeleteFunc(before, func(at, said string) bool {
+			_, path, _ := strings.Cut(at, " ")
+			return (strings.HasPrefix(path, plants) || strings.HasPrefix(path, performance)) && strings.Contains(said, stillRead)
+		})
 		for at, want := range before {
 			if got := after[at]; got != want {
 				i := 0

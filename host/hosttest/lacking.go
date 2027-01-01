@@ -11,11 +11,11 @@ import (
 	"github.com/orbelle/satelle/v2/host/factory"
 )
 
-type stoodIn func(context.Context, engine.Action) engine.Report
+type StoodIn func(context.Context, engine.Action) engine.Report
 
-func (o stoodIn) Run(ctx context.Context, a engine.Action) engine.Report { return o(ctx, a) }
+func (o StoodIn) Run(ctx context.Context, a engine.Action) engine.Report { return o(ctx, a) }
 
-func (w *Trial) TriesOnce(id, who string, do stoodIn) {
+func (w *Trial) TriesOnce(id, who string, do StoodIn) {
 	w.T.Helper()
 	tried := false
 	loop := engine.Loop{Book: w.Book, By: factory.Satelle, Worker: who, Revisions: w.Factory, Every: 5 * time.Millisecond, Tell: func(s string) { w.T.Log(s) },

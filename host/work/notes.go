@@ -185,7 +185,10 @@ func (f *Factory) NoteGivens(hosts []cloud.Host) error {
 			Notes []factory.GivenNote `json:"notes"`
 		}
 		if h.This {
-			said.Notes = f.Givens()
+			var err error
+			if said.Notes, err = f.Givens(); err != nil {
+				f.Say(factory.GivensUnread + err.Error())
+			}
 		} else if json.Unmarshal(h.Offer, &said) != nil {
 			continue
 		}

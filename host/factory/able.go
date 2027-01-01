@@ -489,6 +489,38 @@ func (f *Factory) Drains() (items []string) {
 	return items
 }
 
+func (f *Factory) notSent(Refusals, notes, exceptions int, unread error) string {
+	last, ahead := f.Store.Last()
+	j, unjoined := f.Membership()
+	asides, unrecorded := f.Unrecorded()
+	stories, unkept := f.KeptStories()
+	if err := errors.Join(ahead, unjoined, unrecorded, unkept, unread); err != nil {
+		return Veil("what cannot be read, and so may be missing elsewhere: " + err.Error())
+	}
+	switch {
+	case j != nil && last > j.Sent:
+		return fmt.Sprintf("events %d to %d of the ledger", j.Sent+1, last)
+	case len(asides) != 0:
+		return "events of the ledger that were set aside"
+	case len(stories) != 0:
+		return "story " + stories[0].ID
+	case notes != 0:
+		return "that a note was given"
+	case Refusals != 0:
+		return "that an act was refused"
+	case exceptions != 0:
+		return "what ran under an exception"
+	}
+	f.Able.Mu.Lock()
+	defer f.Able.Mu.Unlock()
+	for _, need := range slices.Sorted(maps.Keys(f.Able.Stuck)) {
+		if s := f.Able.Stuck[need]; s.Sends {
+			return need + ": " + s.why
+		}
+	}
+	return ""
+}
+
 func (f *Factory) Offer(ctx context.Context) json.RawMessage { return f.OfferWith(ctx, nil) }
 
 func (f *Factory) given(ctx context.Context) string {
@@ -513,8 +545,16 @@ func (f *Factory) OfferWith(ctx context.Context, aside *OfAside) json.RawMessage
 	o := f.OwnOffer()
 	o.Runs, o.Room = f.Running(), f.Crowd.now()
 	still := f.Still.says()
-	refused, notes, drains, missing := f.Refusals(), f.Givens(), f.Drains(), f.missingNow()
-	stops, kept, exceptions := f.Stops.Load(), f.Share.kept(), f.offeredExceptions()
+	drains, missing, stops, kept := f.Drains(), f.missingNow(), f.Stops.Load(), f.Share.kept()
+	refused, unreadRefusals := f.Refusals()
+	notes, unreadNotes := f.Givens()
+	exceptions, unreadExceptions := f.offeredExceptions()
+	for said, err := range map[string]error{RefusalsUnread: unreadRefusals, GivensUnread: unreadNotes, "what ran under an exception here is not told: ": unreadExceptions} {
+		if err != nil {
+			f.Say(said + err.Error())
+		}
+	}
+	unsent := f.notSent(len(refused), len(notes), len(exceptions), errors.Join(unreadRefusals, unreadNotes, unreadExceptions))
 	does, short := f.Doing(time.Now()), ""
 	session, _ := f.SessionHeard()
 	if err := f.Lacks(ctx); err != nil {
@@ -527,7 +567,7 @@ func (f *Factory) OfferWith(ctx context.Context, aside *OfAside) json.RawMessage
 	o.Short, o.Type, o.Tags, o.MaxStories, o.CanRun, o.Missing, o.Does = short, f.Begun.Type, f.Begun.Tags, f.Begun.MaxStories, f.Begun.CanRun, missing, does
 	o.Unbrought, o.Still = f.Share.allUnbrought(), still
 	o.Aside, o.Ends, o.Refused, o.Drains, o.Cut = aside, f.Ends.Load(), refused, drains, f.Cuts()
-	o.Stops, o.Kept, o.Notes, o.Exceptions, o.Pool = stops, kept, notes, exceptions, f.Hiring.offer()
+	o.Unsent, o.Stops, o.Kept, o.Notes, o.Exceptions, o.Pool = unsent, stops, kept, notes, exceptions, f.Hiring.offer()
 	o.Scripts, o.Heavy, o.Turns, o.Making = f.Scripts.List(), f.Share.Heavy(), f.turnsOffered(), f.MakesState()
 	heard, _ := f.Results()
 	for _, name := range slices.Sorted(maps.Keys(heard)) {

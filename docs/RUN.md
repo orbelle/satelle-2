@@ -2865,6 +2865,8 @@ Some are for the whole factory or for a place in it:
   machine that is also short of memory has one limit that names both. See [When a machine is held
   back](SUBSTRATE.md#when-a-machine-is-held-back).
 - `full`: stories wait to get in at a step that is full.
+- `pool`: a machine that takes the place of another in [the pool](SUBSTRATE.md#a-pool-of-machines) has not joined and passed
+  its machine check within `pool.idle`. No further machine of the pool is replaced until it has.
 - `nothing moves`: nothing has left a queue or a parked step for longer than its `issue_after`.
 - `not sent`: the server holds back a message to whoever asked [by mail](#ask-by-mail), and the view says why.
 
@@ -3355,7 +3357,7 @@ package is private: sign in to `ghcr.io` with a GitHub token that has
 | `SATELLE_HEALTH_PORT` | Optional: the port, from 1 to 65535, on which the worker answers [whether it is well](#whether-a-worker-is-well). Without it the worker listens on nothing. |
 | those of `agents.NAME.sign_in` | What each agent program signs in with. A worker whose [roles](#what-a-worker-can-run) have no step or gate that calls an agent needs none of them. |
 
-- Satelle starts and stops such a worker when the factory names a command for that: see
+- Satelle starts, stops and replaces such a worker when the factory names a command for that: see
   [A pool of machines](SUBSTRATE.md#a-pool-of-machines). Without one, whoever runs the
   factory starts it, by hand or with a script. Either way it is given a key for work.
 - It signs in, clones the factory, joins and hands the role of prime back, unless
@@ -4742,7 +4744,11 @@ satelle update
   brings it still goes to all at once.
 - [When a machine makes its state](#when-a-machine-makes-its-state) says when a machine
   leads again after its update.
-- Set that key only when every machine runs a release that knows it. A program
+- A machine of [a pool](SUBSTRATE.md#a-pool-of-machines) may take the release in this way before it is replaced. It is
+  still replaced when its turn for that comes, one machine after the other, and the new one
+  starts with an empty disk. That needs no `machine.follow_prime`, and `pool.follow_prime = false`
+  switches it off.
+- Set `machine.follow_prime` only when every machine runs a release that knows it. A program
   from before cannot read the applied commit then, and gets no work.
   The same goes for the table `parallel`.
 - `satelle status` and the page Status show what each machine runs, mark the

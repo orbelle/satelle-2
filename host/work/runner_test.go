@@ -110,8 +110,8 @@ func TestTheWorktreeDoesNotMoveUnderAGateThatRuns(t *testing.T) {
 				}
 				hosttest.Write(t, answer, "")
 			}
-			if r := <-judged; r.Verdict != engine.Passed {
-				t.Errorf("the gate: %s", r.Reason)
+			if r := <-judged; first == "the gate" && r.Verdict != engine.Passed || first == "the work" && !r.Barred {
+				t.Errorf("the gate ended %s: %s", r.Verdict, r.Reason)
 			}
 			if r := <-worked; r.Verdict != engine.Passed || r.Reason != landed || head() != landed {
 				t.Errorf("the work ended %s at %s and not at %s: %s", r.Verdict, head(), landed, r.Reason)

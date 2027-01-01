@@ -232,13 +232,27 @@ func TestStatusShowsThePoolWithItsNumbersAndWhyItStandsStill(t *testing.T) {
 	}
 	at := time.Now()
 	s.Pool = &factory.PoolStatus{At: at, Roles: []share.PoolRole{{Role: "builder", Waiting: 5, There: 2, Coming: 1, Wanted: 4, Fewest: 1, Most: 4}}, Used: "3 of 20 hours",
-		Lost: []string{"builder-7"}, Call: "start builder", Since: &at, Failure: &factory.PoolFailure{Call: "stop builder-1", Why: "it cannot be reached", Next: at}}
+		Lost: []string{"builder-7"}, Call: "start builder", Since: &at, Failure: &factory.PoolFailure{Call: "stop builder-1", Why: "it cannot be reached", Next: at},
+		Replaces: &factory.PoolTurn{PoolDue: factory.PoolDue{Machine: "builder-2", Reason: "its image is old"}, Since: at, Holds: "story sto_9"}, Due: []factory.PoolDue{{Machine: "builder-3", Reason: "its sign-in has ended"}, {Machine: "builder-4", Reason: "its image is old"}}}
 	text := printed(s)
 	for _, want := range []string{`\npool, as of ` + clock(at) + `\n +builder +5 waiting +2 there, 1 of them on their way +4 wanted +fewest 1, most 4\n`, `\n +used today: 3 of 20 hours\n`,
 		`\n +not heard and perhaps at work, so neither counted on nor stopped: builder-7\n`, `\n +asked to start builder since ` + clock(at) + `\n`,
-		`\n +stop builder-1 failed, and the next try is at ` + clock(at) + `: it cannot be reached\n`} {
+		`\n +stop builder-1 failed, and the next try is at ` + clock(at) + `: it cannot be reached\n`,
+		`\n +being replaced: builder-2, since ` + clock(at) + `: its image is old; it waits, for it still holds what was not sent: story sto_9\n`,
+		`\n +still to be replaced: builder-3 \(its sign-in has ended\), builder-4 \(its image is old\)\n`} {
 		if !regexp.MustCompile(want).MatchString(text) {
 			t.Errorf("status does not say %q:\n%s", want, text)
+		}
+	}
+	turn := s.Pool.Replaces
+	turn.Holds = ""
+	if text := printed(s); !strings.Contains(text, "being replaced: builder-2, since "+clock(at)+": its image is old\n") {
+		t.Errorf("status does not name the machine that is replaced:\n%s", text)
+	}
+	turn.Called = true
+	for name, want := range map[string]string{"builder-5": "builder-2 was replaced by builder-5, which has not joined and passed its machine check yet, since ", "": "builder-2 was replaced, and no new machine has joined and passed its machine check yet, since "} {
+		if turn.New = name; !strings.Contains(printed(s), want+clock(at)+": its image is old\n") {
+			t.Errorf("status does not say %q:\n%s", want, printed(s))
 		}
 	}
 	s.Pool = &factory.PoolStatus{Why: "no machine that serves can read secret KEY"}

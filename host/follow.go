@@ -16,8 +16,6 @@ import (
 	"github.com/orbelle/satelle/v2/host/factory"
 )
 
-const release = "release"
-
 func (f *Factory) Unreadable(ctx context.Context, source string) string {
 	dir, err := f.Substrate(ctx, source)
 	if err != nil {
@@ -135,7 +133,7 @@ func (f *Factory) givesTurn(ctx context.Context) {
 
 func isRelease(p cloud.Program) bool {
 	parts := factory.Order(p.Version)
-	return p.Build == release && parts != nil && parts[3] != 0
+	return p.Build == factory.Released && parts != nil && parts[3] != 0
 }
 
 func laterRelease(to, at cloud.Program) bool {

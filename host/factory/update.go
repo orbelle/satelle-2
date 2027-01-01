@@ -14,7 +14,10 @@ import (
 	"strings"
 )
 
-const releases = "https://github.com/orbelle/satelle-2/releases"
+const (
+	Released = "release"
+	releases = "https://github.com/orbelle/satelle-2/releases"
+)
 
 var numbered = regexp.MustCompile(`^([0-9]+)\.([0-9]+)\.([0-9]+)(-dev)?$`)
 

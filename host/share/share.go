@@ -27,7 +27,10 @@ const onlyPrime = "only the lead does this step"
 
 const NothingNew = query.NothingNew
 
-const NothingMore = query.NothingMore
+const (
+	NothingMore = query.NothingMore
+	NothingLast = query.NothingLast
+)
 
 const (
 	perhaps factory.Refusing = iota
@@ -318,15 +321,9 @@ func (f *Factory) CarryOut(ctx context.Context, a engine.Action) factory.Parcel 
 		p.Unfit = true
 		return p
 	}
-	var r engine.Report
-	if a.Gate != "" && h.At() == nil && p.Commit(ctx, "HEAD") != a.Revision.ID {
-		h.Goes(work.After)
-		r = engine.Report{Verdict: engine.Cannot, Barred: true, Reason: fmt.Sprintf("the work of %s goes on from %s here, and that is judged next", a.Item, a.Revision.ID)}
-	} else {
-		r = f.Runners[a.Kind].Run(ctx, a)
-	}
-	if r = GivesBack(r); r.Lost != "" {
-		return factory.Parcel{Report: engine.Report{Lacks: r.Lacks}, Lost: r.Lost, Unfit: r.Lacks != "" || f.lacksNoSecretOf(ctx, a)}
+	r := GivesBack(f.Runners[a.Kind].Run(ctx, a))
+	if r.Lost != "" {
+		return factory.Parcel{Report: engine.Report{Lacks: r.Lacks}, Lost: r.Lost, Unfit: r.Lacks != "" || !r.Barred && f.lacksNoSecretOf(ctx, a)}
 	}
 	if a.Gate == "" && r.Now == nil {
 		if why := f.EndsWithoutApplied(ctx, a); why != "" {
@@ -447,7 +444,7 @@ func (s Spread) Run(ctx context.Context, a engine.Action) engine.Report {
 				return r
 			}
 			cut := f.isCut(a)
-			if !cut && f.lacksNoSecretOf(ctx, a) {
+			if !cut && !r.Barred && f.lacksNoSecretOf(ctx, a) {
 				f.givenBack(Refusal{a.Item, a.Step, who}, r)
 			}
 			if cut || r.Lacks != "" && a.Gate == "" {
