@@ -41,6 +41,16 @@ func TestOnlyAnAmountOfMemoryIsTakenAndOnlyWhereAScriptRuns(t *testing.T) {
 			}
 		}
 	}
+	for _, c := range [][3]string{
+		{command + "\nmemory = {}", command, "step first: its memory is a table"},
+		{command, command + "\nmemory = {}", "gate seen: its memory is a table"},
+		{command, asks + "\n[gates.seen.memory]", "gate seen: its memory is a table"},
+		{command, command + "\nmemory = []", "memory = []"},
+	} {
+		if err := check(c[0], c[1]); err == nil || !strings.Contains(err.Error(), c[2]) {
+			t.Errorf("%q gives %v, and not %q", c[:2], err, c[2])
+		}
+	}
 	const key = "\nmemory = \"8G\""
 	for _, step := range []string{"agent = \"coder\"\nskill = \"do\"", "person = \"owner\"", ""} {
 		if err := check(step+key, command); err == nil || !strings.Contains(err.Error(), "step first: it has memory") {

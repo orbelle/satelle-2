@@ -11,6 +11,13 @@ const memoryUnits = "MGT"
 
 type Memory struct{ most int64 }
 
+func (m *Memory) amount() int64 {
+	if m == nil {
+		return 0
+	}
+	return m.most
+}
+
 func (m *Memory) UnmarshalText(b []byte) error {
 	most, is := MemoryOf(string(b))
 	if !is {
@@ -49,9 +56,9 @@ func (s *Set) Memory(a Action) int64 {
 	case s == nil:
 		return 0
 	case a.Gate != "":
-		return s.Gates[a.Gate].Memory.most
+		return s.Gates[a.Gate].Memory.amount()
 	}
-	return s.Workflows[a.Workflow].Steps[a.Step].Memory.most
+	return s.Workflows[a.Workflow].Steps[a.Step].Memory.amount()
 }
 
 func (s *Set) MostMemory() (most int64) {
@@ -59,11 +66,11 @@ func (s *Set) MostMemory() (most int64) {
 		return 0
 	}
 	for _, g := range s.Gates {
-		most = max(most, g.Memory.most)
+		most = max(most, g.Memory.amount())
 	}
 	for _, w := range s.Workflows {
 		for _, step := range w.Steps {
-			most = max(most, step.Memory.most)
+			most = max(most, step.Memory.amount())
 		}
 	}
 	return most
