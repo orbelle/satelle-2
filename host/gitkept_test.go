@@ -105,10 +105,10 @@ func inBubble(t *testing.T, do func(t *testing.T, s *servedAt)) {
 
 func (s *servedAt) gives(want string, within time.Duration, asked int) {
 	s.t.Helper()
-	began := time.Now()
-	got, err := s.give(s.t.Context(), forge, began)
-	if took := time.Since(began); err != nil || got != want || took > within || s.asked != asked {
-		s.t.Errorf("after %s git gets %q, %v, and not %s within %s; the server was asked %d times and not %d", took, got, err, want, within, s.asked, asked)
+	latest := time.Now().Add(within)
+	got, err := s.give(s.t.Context(), forge, time.Now())
+	if err != nil || got != want || time.Now().After(latest) || s.asked != asked {
+		s.t.Errorf("at %s git gets %q, %v, and not %s by %s; the server was asked %d times and not %d", time.Now(), got, err, want, latest, s.asked, asked)
 	}
 }
 
@@ -200,8 +200,8 @@ func TestACallWithoutAGoodTokenGoesOnAsSoonAsTheServerGivesOne(t *testing.T) {
 		if err := <-first; err == nil || !time.Now().Before(back) {
 			t.Errorf("the first call ended with %v", err)
 		}
-		if took := (<-late).Sub(back); took > pauses {
-			t.Errorf("the later call goes on %s after the server was back", took)
+		if at := <-late; at.After(back.Add(pauses)) {
+			t.Errorf("the later call goes on at %s, and the server was back at %s", at, back)
 		}
 	})
 	for _, kept := range []bool{true, false} {
@@ -234,10 +234,10 @@ func TestACallWithoutATokenEndsAfterTwoMinutesWithWhatTheServerSaid(t *testing.T
 		t.Run(name, func(t *testing.T) {
 			inBubble(t, func(t *testing.T, s *servedAt) {
 				s.fails = c.fails
-				began := time.Now()
-				_, err := s.give(t.Context(), forge, began)
-				if holds(t, err, c.want); time.Since(began) != 2*time.Minute {
-					t.Errorf("it ended after %s", time.Since(began))
+				end := time.Now().Add(2 * time.Minute)
+				_, err := s.give(t.Context(), forge, time.Now())
+				if holds(t, err, c.want); !time.Now().Equal(end) {
+					t.Errorf("it ended at %s and not at %s", time.Now(), end)
 				}
 			})
 		})
@@ -285,8 +285,8 @@ func TestARefusalOfTheServerEndsTheCallAfterOneRequest(t *testing.T) {
 					s.fails = answersWith(status, "the factory trial is not connected to GitHub")
 					began := time.Now()
 					_, err := s.give(t.Context(), forge, began)
-					if holds(t, err, "the factory trial is not connected to GitHub"); time.Since(began) != 0 || s.asked != asked {
-						t.Errorf("it ended after %s, and the server was asked %d times and not %d", time.Since(began), s.asked, asked)
+					if holds(t, err, "the factory trial is not connected to GitHub"); !time.Now().Equal(began) || s.asked != asked {
+						t.Errorf("it began at %s and ended at %s, and the server was asked %d times and not %d", began, time.Now(), s.asked, asked)
 					}
 				})
 			})
