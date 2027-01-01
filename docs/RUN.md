@@ -5152,6 +5152,80 @@ What the limits of the server rest on:
 - The database has no limit and is on the same machine. The way to a database
   elsewhere comes on top, once for each statement.
 
+### Whether the built server bears a factory of real size
+
+`sh scripts/real-size.sh` builds `satelle-server` and `satelle-hub` from the
+checkout, makes a factory of real size, and runs the server against it for three
+minutes within the memory and the processors that it has when it is live. It
+takes no address: the database, the sign-in and GitHub are stand-ins on this machine.
+
+The run begins like a release. The programs of the release before, which are built
+from its tag, make the tables, prepare the pages of the factory and let the machines
+join. Then they end, and the server of the checkout starts on what they left. What
+it adds to the tables is not filled yet, and from the moment that it listens two
+people open each page at the same time, again and again.
+
+| Command | What it does |
+|---|---|
+| `sh scripts/real-size.sh` | the whole run, for a release |
+| `sh scripts/real-size.sh machines` | opens one page alone, for a minute at most, and ends as soon as a limit is passed; for use while you work on that page. The others are `active`, `stories`, `status`, `story` and `request` |
+| `sh scripts/real-size.sh --from v2.3.483` | takes the release before from this tag or commit, also with the name of a page after it |
+
+Without `--from` the release before is the newest one in the history of the checkout,
+other than the checkout itself. So a fault that only shows while the rows of an
+earlier release are filled needs `--from` with the release before that one.
+
+Its last line says how it ended:
+
+| Exit code | Last line begins with | What it means |
+|---|---|---|
+| 0 | `passed: ` | no limit was passed; the line has the peak of the memory, the slowest page, and how long a page was behind |
+| 1 | `failed: ` | the line names each limit that was passed, with what was measured and when |
+| 69 | `neither passed nor failed: this machine lacks `, or `with-postgres: no Postgres for the tests: ` | this machine lacks what the line names |
+| 70 | `neither passed nor failed: the run broke off`, or what the compiler says | the programs were not built, or the run broke off for another reason than a limit |
+
+The run fails when:
+
+- `satelle-server` ends before it is told to;
+- its memory passes its limit at any time from its start;
+- one of the pages Active, Stories, Machines, Status, an open story and a finished
+  request takes too long. A page that is refused counts from when it was first asked for
+  until it is shown;
+- a page says for too long that it is behind, or that the factory is being read.
+
+A finished request of that factory has ended its six steps and waits until its
+stories have ended, so it is still open. The files of each of its steps stay named in
+what the server reads of it.
+
+**All sizes are in `internal/realsize/sizes.go`**: those of the factory, the
+number of machines, the three minutes, the memory, the processors and the limits.
+Raise them there when a factory in use has outgrown them.
+
+The machines call the hub as the program of this commit does: see
+[what the pages cost](#what-the-pages-cost-on-a-real-ledger). The program asks for
+a git token each time git asks a remote for something, and has no pace of its own
+for that. The most regular of these is the prime, which asks each repository once a
+minute what reached its branch. So each machine asks for one token a minute.
+
+How the share of the processor is worked out:
+
+- The server has the size `shared-cpu-4x` with 1 GB: four processors, 1 GB of memory
+  and no swap.
+- [Fly gives](https://fly.io/docs/machines/cpu-performance/) 5 ms in each 80 ms for
+  each shared processor, and the processors of a machine share what they are given.
+  Four times 5 ms is 20 ms in each 80 ms, on whichever of the four: 25% of one
+  processor.
+- Fly lets a machine save up what it does not use, and spend it at full speed. The
+  run gives no such reserve, so it shows a server that has used it up.
+
+With systemd for the user a control group holds the server to this. Without it the
+test does: it stops the server for the rest of the 80 ms when it has had its 20 ms,
+and ends it when it takes more than 1 GB.
+
+It needs Linux, Go, `git` with the tags of the releases, `tar`, `taskset`, four
+processors and [Postgres or Docker](#prerequisites). Other work on the machine makes the pages
+slower.
+
 ### What the calls of the machines cost
 
 These tests measure what [a machine calls](#when-a-machine-calls-the-server):
