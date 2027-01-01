@@ -3276,7 +3276,7 @@ The gate and the verdict of the last five results, which are single fields of `e
 satelle query '{"version":1,"parts":{"events":{"where":{"did":"finished"},"give":["item","evidence.Gate","evidence.Verdict"],"order":["-id"],"most":5}}}'
 ```
 
-They come under `evidence`, where they also stand in the whole of it. A name can go deeper, such as
+They come under `evidence`, at the same place as in the whole of it. A name can go deeper, such as
 `evidence.Revision.ID`, and a field that an event does not have is left out of its row. Ask for the whole `evidence`
 only when you need all of it: it can be long. `satelle query --server` and the AI clients take no such name.
 
