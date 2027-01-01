@@ -3,7 +3,9 @@ package host
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -11,6 +13,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
 func TestAResultWhoseFilesCannotBeSentDoesNotCount(t *testing.T) {
@@ -182,15 +185,22 @@ func TestNothingThatCarriedFilesStaysWhenAnotherGitHoldsTheRefsForLong(t *testin
 	p := w.story("sto_1", "")
 	write(t, filepath.Join(p.dir, "paper"), "made\n")
 	files := w.revision("sto_1").ID
+	git(t, w.Root, "config", "core.packedRefsTimeout", "0")
 	held := filepath.Join(w.Root, ".git", "packed-refs.lock")
 	write(t, held, "")
 	ended := make(chan error, 1)
 	go func() { ended <- w.sendFiles(t.Context(), p, files) }()
-	select {
-	case err := <-ended:
-		t.Errorf("the files were sent while another git held the refs: %v", err)
-		ended <- err
-	case <-time.After(5 * time.Second):
+	removes := func() bool {
+		locks, err := filepath.Glob(filepath.Join(w.Root, ".git", "refs", "satelle", "files", "sto_1", "*.lock"))
+		must(t, err)
+		return slices.ContainsFunc(locks, func(lock string) bool { return exists(strings.TrimSuffix(lock, ".lock")) })
+	}
+	testutil.Until(t, time.Millisecond, "what carried the files is being removed", func() bool { return removes() || len(ended) == 1 }, nil)
+	if out, err := exec.Command("git", "-C", w.Root, "-c", "core.packedRefsTimeout=1000", "pack-refs").CombinedOutput(); err == nil || !strings.Contains(string(out), "packed-refs.lock") {
+		t.Fatalf("a git that waits a second for the refs did not give up: %v %s", err, out)
+	}
+	if len(ended) == 1 || !removes() {
+		t.Error("what carried the files is not waited for while another git holds the refs")
 	}
 	must(t, os.Remove(held))
 	must(t, <-ended)

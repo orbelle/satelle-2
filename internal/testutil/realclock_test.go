@@ -3,6 +3,7 @@ package testutil
 import (
 	"os"
 	"os/exec"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -21,25 +22,40 @@ func TestTheRealClockOfAnotherRun(t *testing.T) {
 		OnTheRealClock(t, "")
 		return
 	}
+	const tests = 12
 	var mu sync.Mutex
-	in, most := 0, 0
+	in, most, settled := 0, 0, false
 	t.Cleanup(func() { os.Stdout.WriteString("at most " + strconv.Itoa(most) + " ran at once\n") })
-	count := func(by int) int {
+	count := func(by int) {
 		mu.Lock()
 		defer mu.Unlock()
 		in += by
 		most = max(most, in)
-		return most
 	}
-	for n := range 12 {
+	for n := range tests {
 		t.Run(strconv.Itoa(n), func(t *testing.T) {
 			OnTheRealClock(t, "it counts the tests beside it")
 			count(1)
 			defer count(-1)
-			Until(t, time.Millisecond, "four run at once", func() bool { return count(0) >= 4 }, nil)
-			time.Sleep(20 * time.Millisecond)
+			Until(t, time.Millisecond, "each test runs or waits for its place", func() bool {
+				mu.Lock()
+				defer mu.Unlock()
+				settled = settled || in+waitForAPlace() == tests
+				return settled
+			}, nil)
 		})
 	}
+}
+
+func waitForAPlace() (n int) {
+	stacks := make([]byte, 1<<20)
+	for one := range strings.SplitSeq(string(stacks[:runtime.Stack(stacks, true)]), "\n\n") {
+		state, calls, _ := strings.Cut(one, "\n")
+		if strings.Contains(state, "[chan send") && strings.Contains(calls, ".OnTheRealClock(") {
+			n++
+		}
+	}
+	return n
 }
 
 func TestAtMostFourTestsOnTheRealClockRunAtOnce(t *testing.T) {
