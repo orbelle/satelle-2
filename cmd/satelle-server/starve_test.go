@@ -2,14 +2,13 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"log"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"strings"
+	"regexp"
 	"sync"
 	"testing"
 	"time"
@@ -19,33 +18,17 @@ import (
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/client"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
-	"github.com/orbelle/satelle/v2/cloud/oidctest"
 	"github.com/orbelle/satelle/v2/cloud/service"
 	"github.com/orbelle/satelle/v2/internal/browsertest"
 	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
-func asked(t *testing.T, address string, body, into any) {
-	t.Helper()
-	data, err := json.Marshal(body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp, err := http.Post(address, "application/json", strings.NewReader(string(data)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer resp.Body.Close()
-	if err := json.NewDecoder(resp.Body).Decode(into); err != nil || resp.StatusCode != http.StatusOK {
-		t.Fatalf("%s answers %d: %v", address, resp.StatusCode, err)
-	}
-}
-
-func few(t *testing.T, saw func(r *http.Request)) (d cloudtest.Database, work service.Work, at string, b *browsertest.Browser, machine client.SignIn) {
+func few(t *testing.T, conns int, saw func(r *http.Request)) (d cloudtest.Database, work service.Work, at string, b *browsertest.Browser, machine client.SignIn) {
 	t.Helper()
 	d = cloudtest.Empty(t)
 	configured(t, d)
-	issuer := oidctest.New(t, "satelle", "provider-secret-1")
+	stage := cloudtest.On(t, d)
+	stage.Hub = d.Server
 	server := httptest.NewUnstartedServer(nil)
 	at = "http://" + server.Listener.Addr().String()
 	small, err := url.Parse(d.Server)
@@ -53,9 +36,11 @@ func few(t *testing.T, saw func(r *http.Request)) (d cloudtest.Database, work se
 		t.Fatal(err)
 	}
 	q := small.Query()
-	q.Set("pool_max_conns", "4")
+	q.Set("pool_max_conns", fmt.Sprint(conns))
+	q.Set("application_name", d.ServerRole)
 	small.RawQuery = q.Encode()
-	for name, value := range map[string]string{"DATABASE_URL": small.String(), "BASE_URL": at, "OIDC_ISSUER": issuer.URL, "OIDC_CLIENT_ID": issuer.ClientID, "OIDC_CLIENT_SECRET": issuer.ClientSecret} {
+	hub := stage.StartHub().URL
+	for name, value := range map[string]string{"DATABASE_URL": small.String(), "BASE_URL": at, "HUB_URL": hub, "OIDC_ISSUER": stage.Issuer.URL, "OIDC_CLIENT_ID": stage.Issuer.ClientID, "OIDC_CLIENT_SECRET": stage.Issuer.ClientSecret} {
 		t.Setenv("SATELLE_SERVER_"+name, value)
 	}
 	work, err = open(t.Context(), &service.Service{Report: service.NewReport(cloud.ServerName), Log: log.New(io.Discard, "", 0)})
@@ -70,25 +55,26 @@ func few(t *testing.T, saw func(r *http.Request)) (d cloudtest.Database, work se
 	server.Start()
 	t.Cleanup(server.Close)
 
-	b = browsertest.New(t, nil)
-	cloudtest.SignIn(b, issuer, at, cloudtest.Ann, "/")
-	var device cloud.Device
-	var given cloud.Credential
-	asked(t, at+cloud.DevicePath, cloud.Asked{Machine: "nut"}, &device)
-	cloudtest.Confirm(b, at, device.Word, "approve")
-	asked(t, at+cloud.TokenPath, cloud.Redeem{Code: device.Code}, &given)
-	if given.Hub != at {
-		t.Errorf("a server without the address of a hub tells machines %q, and not its own address", given.Hub)
+	b = stage.SignIn(at, cloudtest.Ann)
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	machine, err = client.Login(t.Context(), at, false, func(_ string, args ...any) {
+		for _, a := range args {
+			if word, ok := a.(string); ok && regexp.MustCompile(`^[A-Z]{4}-[A-Z]{4}$`).MatchString(word) {
+				cloudtest.Confirm(b, at, word, "approve")
+			}
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
-	machine = client.SignIn{Server: at, Hub: given.Hub, Token: given.Token}
 	if _, err := machine.Join(t.Context(), "trial", cloudtest.Ledger(1, "{}")[0], ""); err != nil {
 		t.Fatal(err)
 	}
 	return d, work, at, b, machine
 }
 
-func TestAMachineRenewsItsLeaseWhileNoPageCanBeAnswered(t *testing.T) {
-	d, work, at, b, machine := few(t, func(*http.Request) {})
+func TestTheServerKnowsAndTellsHowItDoesWhileNoPageCanBeAnswered(t *testing.T) {
+	d, work, at, b, _ := few(t, 4, func(*http.Request) {})
 	holder, err := pgx.Connect(t.Context(), d.Owner)
 	if err != nil {
 		t.Fatal(err)
@@ -124,25 +110,22 @@ func TestAMachineRenewsItsLeaseWhileNoPageCanBeAnswered(t *testing.T) {
 	}
 	patient, stop := context.WithTimeout(t.Context(), 30*time.Second)
 	defer stop()
-	if n, err := machine.Beat(patient, "trial", cloud.Beat{}); err != nil || !n.Prime {
-		t.Errorf("while no page can be answered the renewal gives %+v: %v", n, err)
-	}
 	if _, err := work.Known(patient); err != nil {
 		t.Errorf("while no page can be answered the check of the service says: %v", err)
 	}
+	if err := work.Tell(patient, cloud.Copy{Health: cloud.Health{Name: cloud.ServerName}, ID: "box"}); err != nil {
+		t.Errorf("while no page can be answered the server cannot tell how it does: %v", err)
+	}
 }
 
-func TestCallsThatWaitForOneFactoryKeepNobodyElseWaiting(t *testing.T) {
-	const beats, changes = 50, 5
-	came := make(chan struct{}, beats+changes+1)
-	d, work, at, b, machine := few(t, func(r *http.Request) {
-		if r.URL.Query().Get("factory") == "trial" && r.URL.Path == cloud.PrimePath || r.Method == http.MethodPost && r.URL.Path == "/f/trial/members" {
+func TestChangesThatWaitForOneFactoryKeepNobodyElseWaiting(t *testing.T) {
+	const changes = 5
+	came := make(chan struct{}, changes)
+	d, work, at, b, _ := few(t, 4, func(r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.Path == "/f/trial/members" {
 			came <- struct{}{}
 		}
 	})
-	if _, err := machine.Join(t.Context(), "other", cloudtest.Ledger(1, "{}")[0], ""); err != nil {
-		t.Fatal(err)
-	}
 	const members = "/f/trial/members"
 	page := b.Open(at + members)
 
@@ -155,13 +138,6 @@ func TestCallsThatWaitForOneFactoryKeepNobodyElseWaiting(t *testing.T) {
 		t.Fatal(err)
 	}
 	var waiting sync.WaitGroup
-	for range beats {
-		waiting.Go(func() {
-			if _, err := machine.Beat(t.Context(), "trial", cloud.Beat{}); err != nil {
-				t.Errorf("a call that waited is answered with %v", err)
-			}
-		})
-	}
 	for range changes {
 		waiting.Go(func() {
 			if done := b.Submit(page, members, url.Values{"do": {"keys-on"}}); done.Status != http.StatusSeeOther {
@@ -169,24 +145,20 @@ func TestCallsThatWaitForOneFactoryKeepNobodyElseWaiting(t *testing.T) {
 			}
 		})
 	}
-	for range beats + changes {
+	for range changes {
 		<-came
 	}
-	testutil.Until(t, 10*time.Millisecond, "a machine and a person wait for the factory", func() (both bool) {
-		if err := holder.QueryRow(t.Context(), "SELECT count(*) >= 2 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND database = (SELECT oid FROM pg_database WHERE datname = current_database())").Scan(&both); err != nil {
+	testutil.Until(t, 10*time.Millisecond, "a person waits for the factory", func() (waits bool) {
+		if err := holder.QueryRow(t.Context(), "SELECT count(*) >= 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND database = (SELECT oid FROM pg_database WHERE datname = current_database())").Scan(&waits); err != nil {
 			t.Fatal(err)
 		}
-		return both
+		return waits
 	}, func() string { return "" })
 
 	for range 3 {
 		for name, asks := range map[string]func(ctx context.Context) error{
 			"the health check": func(ctx context.Context) error {
 				_, err := work.Known(ctx)
-				return err
-			},
-			"a call for another factory": func(ctx context.Context) error {
-				_, err := machine.Beat(ctx, "other", cloud.Beat{})
 				return err
 			},
 			"a page": func(ctx context.Context) error {
@@ -208,7 +180,7 @@ func TestCallsThatWaitForOneFactoryKeepNobodyElseWaiting(t *testing.T) {
 		} {
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			if err := asks(ctx); err != nil {
-				t.Errorf("while calls wait for one factory %s is answered with %v", name, err)
+				t.Errorf("while changes wait for one factory %s is answered with %v", name, err)
 			}
 			cancel()
 		}
@@ -217,4 +189,58 @@ func TestCallsThatWaitForOneFactoryKeepNobodyElseWaiting(t *testing.T) {
 		t.Fatal(err)
 	}
 	waiting.Wait()
+}
+
+func TestTheServerOpensConnectionsOnlyForPeopleAndForTheState(t *testing.T) {
+	d, _, at, b, machine := few(t, 1, func(*http.Request) {})
+	holder, err := pgx.Connect(t.Context(), d.Owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer holder.Close(context.Background())
+	look := cloudtest.Connect(t, d.Owner)
+	defer look.Close(context.Background())
+	opened := func(where string) (n int) {
+		t.Helper()
+		if err := look.QueryRow(t.Context(), "SELECT count(*) FROM pg_stat_activity WHERE application_name = $1"+where, d.ServerRole).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if _, err := holder.Exec(t.Context(), "BEGIN; LOCK TABLE cloud.live IN ACCESS EXCLUSIVE MODE"); err != nil {
+		t.Fatal(err)
+	}
+	const people, state, pages = 1, 6, 8
+	ctx, cancel := context.WithCancel(t.Context())
+	var waiting sync.WaitGroup
+	defer waiting.Wait()
+	defer cancel()
+	session := b.Cookie(at, "satelle-session")
+	for range pages {
+		waiting.Go(func() {
+			r, _ := http.NewRequestWithContext(ctx, http.MethodGet, at+"/f/trial/now", nil)
+			r.AddCookie(session)
+			if resp, err := http.DefaultTransport.RoundTrip(r); err == nil {
+				resp.Body.Close()
+			}
+		})
+	}
+	testutil.Until(t, 10*time.Millisecond, "every connection for the state waits", func() bool { return opened(" AND wait_event_type = 'Lock'") >= state }, nil)
+	patient, stop := context.WithTimeout(t.Context(), 30*time.Second)
+	defer stop()
+	for _, path := range cloud.HubPaths {
+		r, err := http.NewRequestWithContext(patient, http.MethodGet, at+path+"?factory=trial", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Header.Set("Authorization", "Bearer "+machine.Token)
+		resp, err := http.DefaultTransport.RoundTrip(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		if n := opened(""); n > people+state {
+			t.Errorf("after %s the server has %d connections, and %d are for people and %d for the state", path, n, people, state)
+		}
+	}
 }

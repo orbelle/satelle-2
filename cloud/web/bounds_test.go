@@ -53,7 +53,6 @@ const (
 	asksReplay  = "POST /replay"
 	asksHealth  = "GET " + cloud.HealthPath
 	asksMetrics = "GET /metrics"
-	nowhere     = "/v1/"
 )
 
 type bound struct{ rows, bytes int }
@@ -358,7 +357,11 @@ func (h *laden) visits(tools, parts, acts []string) (all []visit) {
 	page("/", http.StatusNotFound, "/nothing")
 	all[len(all)-1].name = "/"
 	page("/v1/", http.StatusNotFound, "/v1/nothing")
-	all[len(all)-1].name = nowhere
+	all[len(all)-1].name = "/v1/"
+	for _, path := range cloud.HubPaths {
+		page(path, http.StatusMisdirectedRequest, path+of)
+		all[len(all)-1].name = path
+	}
 	page("/f/", http.StatusNotFound, "/f/north/nothing")
 	all[len(all)-1].name = "/f/"
 	page("/{$}", ok, "/")
@@ -736,9 +739,6 @@ func (h *laden) asked(t *testing.T, v visit, where string, done func(b bound)) {
 }
 
 func (v visit) route() string {
-	if v.name == nowhere {
-		return "/"
-	}
 	if strings.HasPrefix(v.name, "tool ") {
 		return "/mcp"
 	}
@@ -781,7 +781,9 @@ func TestEveryRequestReadsNoMoreThanItsBoundAlsoJustAfterAStart(t *testing.T) {
 	}
 	within := func(t *testing.T, v visit) {
 		at := []string{cloud.ServerName}
-		if v.both || slices.Contains(calls, v.name) {
+		if slices.Contains(calls, v.name) {
+			at = []string{cloud.HubName}
+		} else if v.both {
 			at = append(at, cloud.HubName)
 		}
 		for _, where := range at {

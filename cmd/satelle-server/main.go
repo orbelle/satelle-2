@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"crypto/x509"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -16,7 +17,6 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/github"
-	"github.com/orbelle/satelle/v2/cloud/machine"
 	"github.com/orbelle/satelle/v2/cloud/oidc"
 	"github.com/orbelle/satelle/v2/cloud/post"
 	"github.com/orbelle/satelle/v2/cloud/service"
@@ -31,7 +31,6 @@ var (
 )
 
 const (
-	hubSetting   = "SATELLE_SERVER_HUB_URL"
 	hubLogin     = "SATELLE_SERVER_HUB_LOGIN"
 	hubPassword  = "SATELLE_SERVER_HUB_PASSWORD"
 	mailKey      = "SATELLE_SERVER_RESEND_KEY"
@@ -48,11 +47,13 @@ const (
 
 const usage = `usage: satelle-server serve [--addr HOST:PORT] [--behind-proxy] [--metrics-addr HOST:PORT] [--drain DURATION] | satelle-server version
 
-The server is for people: it shows them their factories. It signs people and machines in, and also answers the machines that are not told of a hub.
+The server is for people: it shows them their factories. It signs people and machines in. The work of the machines is done by satelle-hub, which has to run beside it.
 It listens on a loopback address, or with --behind-proxy on a private one behind a TLS proxy.
 HOST may be the word private: each private address of this machine.
 
   SATELLE_SERVER_BASE_URL            the address that people open
+  SATELLE_SERVER_HUB_URL             the address of satelle-hub, which does the work of the machines. Machines are told it, and it is not that of SATELLE_SERVER_BASE_URL.
+                                     The server asks it for /healthz when somebody asks at /v1/services how the services do
   SATELLE_SERVER_DATABASE_URL        the Postgres database, as a login that may make the schema cloud in it, which the server does when it starts
   SATELLE_SERVER_OIDC_ISSUER         the sign-in service
   SATELLE_SERVER_OIDC_CLIENT_ID      this server's name there
@@ -60,11 +61,6 @@ HOST may be the word private: each private address of this machine.
   SATELLE_SERVER_OIDC_NAMESPACE      the name that accounts of that sign-in service are kept under
   SATELLE_SERVER_OWNER_EMAIL         the email of the owner, who is always super admin and alone makes factories; whoever a factory invites signs in too
   SATELLE_SERVER_OWNER_PRINCIPAL     the name of the owner
-
-With satelle-hub, which does the work of the machines:
-
-  SATELLE_SERVER_HUB_URL             the address of the hub, which machines are told; when it is not set they are told SATELLE_SERVER_BASE_URL.
-                                     The server asks it for /healthz when somebody asks at /v1/services how the services do
 
 Both or neither of these:
 
@@ -149,6 +145,7 @@ func open(ctx context.Context, s *service.Service) (service.Work, error) {
 		into *string
 	}{
 		{"BASE_URL", service.Origin, &c.Base},
+		{"HUB_URL", service.Origin, &c.Hub},
 		{"OIDC_ISSUER", service.Setting, &issuer},
 		{"OIDC_CLIENT_ID", service.Setting, &client},
 		{"OIDC_CLIENT_SECRET", service.Setting, &secret},
@@ -162,11 +159,8 @@ func open(ctx context.Context, s *service.Service) (service.Work, error) {
 			return none, err
 		}
 	}
-	if os.Getenv(hubSetting) != "" {
-		var err error
-		if c.Hub, err = service.Origin(hubSetting); err != nil {
-			return none, err
-		}
+	if c.Hub == c.Base {
+		return none, errors.New("SATELLE_SERVER_HUB_URL is the same address as SATELLE_SERVER_BASE_URL: give it the address of satelle-hub")
 	}
 	if os.Getenv(hubLogin) != "" || os.Getenv(hubPassword) != "" {
 		var err error
@@ -211,13 +205,7 @@ func open(ctx context.Context, s *service.Service) (service.Work, error) {
 			return none, fmt.Errorf("the settings of the mail: %w", err)
 		}
 	}
-	hosts, err := store.OpenHub(s.Report.Under(ctx, service.KindMachine, "notices"), setup.Address, s.Report)
-	if err != nil {
-		held.Close()
-		return none, fmt.Errorf("SATELLE_SERVER_DATABASE_URL: %w", err)
-	}
 	held.As(Version)
-	hosts.As(Version)
 	provider := &oidc.RP{Issuer: issuer, ClientID: client, ClientSecret: secret, Log: s.Log}
 	running, stop := context.WithCancel(ctx)
 	var works sync.WaitGroup
@@ -227,15 +215,14 @@ func open(ctx context.Context, s *service.Service) (service.Work, error) {
 	if app != nil {
 		c.Slack = slack.Start(app, held, s, c.Base, slack.Pause)
 	}
-	site := web.New(c, provider, s, held, machine.New(s, hosts, c.Contents))
+	site := web.New(c, provider, s, held)
 	works.Go(func() { site.Run(running) })
-	return service.Work{Handler: site, Known: hosts.Known, Tell: hosts.Tell, Close: func() {
+	return service.Work{Handler: site, Known: held.Known, Tell: held.Tell, Close: func() {
 		if c.Slack != nil {
 			c.Slack.Close()
 		}
 		stop()
 		works.Wait()
-		hosts.Close()
 		held.Close()
 	}}, nil
 }

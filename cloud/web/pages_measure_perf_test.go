@@ -766,8 +766,9 @@ func TestThePagesOfAFactoryAreMeasuredUnderTheCallsOfItsMachines(t *testing.T) {
 	l.Stop()
 	between, database := relayed(t, l.Database.Server)
 	server := &pinned{t: t, name: cloud.ServerName, quiet: true}
-	c := &crowd{large: l, server: server, hub: server, size: machinesThatCall, atWork: machinesAtWork, each: betweenEvents, makes: describes(open), last: events[len(events)-1]}
+	c := &crowd{large: l, server: server, hub: &pinned{t: t, name: cloud.HubName, quiet: true}, size: machinesThatCall, atWork: machinesAtWork, each: betweenEvents, makes: describes(open), last: events[len(events)-1]}
 	c.server.begins(folder, "0", l.settings(database)...)
+	c.hub.begins(folder, "1", l.ofHub()...)
 	from := time.Now()
 	for end := from.Add(theStateIsMade); !l.reached(c.last.Sequence); time.Sleep(500 * time.Millisecond) {
 		if time.Now().After(end) {

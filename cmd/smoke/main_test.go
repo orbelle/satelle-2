@@ -353,12 +353,6 @@ func TestAServiceThatDoesNotDoWellIsNamed(t *testing.T) {
 		}, ""},
 		{"the hub does not answer", "0", func() { hub.Close() },
 			"smoke: satelle-hub for satelle-server: it does not answer at the address that the server has for it\n"},
-		{"the server does the work of the hub", "0", func() {
-			cloudtest.Exec(t, f.Owner, "DELETE FROM cloud.copies WHERE name = 'satelle-hub'")
-			f.server = f.StartServer(cloudtest.Ann, "")
-			f.watch(f.server, cloud.ServerName)
-			f.hub = f.server
-		}, ""},
 	} {
 		f.answer = nil
 		cloudtest.Exec(t, f.Owner, well, rows(0))

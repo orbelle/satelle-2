@@ -61,6 +61,7 @@ type site struct {
 	grace string
 
 	moves   bool
+	parted  bool
 	unswept bool
 	around  time.Duration
 	deploys []func(hub string) (pages string)
@@ -396,17 +397,18 @@ func (s *site) movable(w *trial, named string) (m *member, deploy func(hub strin
 	m = &member{trial: w, line: s.line, stop: func() {}}
 	m.cut.wire = &m.wire
 	w.left(9, time.Now())
-	var next atomic.Pointer[httputil.ReverseProxy]
+	before := s.StartHub().URL
+	var next atomic.Pointer[http.Handler]
 	front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == cloud.NoticesPath {
-			m.wire.carry(w, r, &m.cut, next.Load())
+			m.wire.carry(w, r, &m.cut, *next.Load())
 			return
 		}
 		if m.cut.Load() && strings.HasPrefix(r.URL.Path, "/v1/") && r.URL.Path != cloud.AddressPath {
 			w.WriteHeader(http.StatusBadGateway)
 			return
 		}
-		next.Load().ServeHTTP(w, r)
+		(*next.Load()).ServeHTTP(w, r)
 	}))
 	s.t.Cleanup(front.Close)
 	deploy = func(hub string) string {
@@ -414,7 +416,11 @@ func (s *site) movable(w *trial, named string) (m *member, deploy func(hub strin
 		pages := s.StartServer(cloudtest.Ann, hub).URL
 		to, err := url.Parse(pages)
 		must(s.t, err)
-		next.Store(httputil.NewSingleHostReverseProxy(to))
+		at := cloudtest.Both(pages, before)
+		if s.parted {
+			at = httputil.NewSingleHostReverseProxy(to)
+		}
+		next.Store(&at)
 		return pages
 	}
 	m.server = front.URL
@@ -594,6 +600,42 @@ func TestAMachineThatServesSaysThatAnAddressIsNotSafeAndWorksOn(t *testing.T) {
 	}
 	m.raise("sto_1")
 	m.until("it works on", func() bool { return m.ended("sto_1") })
+}
+
+func TestAMachineThatWasOffSinceBeforeTheHubWorksThereAndSendsWhatItHolds(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	w := newSmall(t)
+	w.apply()
+	m, deploy := s.movable(w, "")
+	m.raise("sto_1")
+	want, err := client.SignedIn(m.server)
+	must(t, err)
+	if j, err := m.Joined(); err != nil || j.Unsent == 0 || want.Hub != m.server {
+		t.Fatalf("the machine works at %q and holds %+v: %v", want.Hub, j, err)
+	}
+
+	s.parted = true
+	deploy(s.hub)
+	_, err = want.Head(t.Context(), "trial")
+	if client.Status(err) != http.StatusMisdirectedRequest || !strings.Contains(err.Error(), s.hub) {
+		t.Errorf("at the old address the machine is answered %v", err)
+	}
+	want.Hub = s.hub
+	m.serve()
+	testutil.AwaitFor(t, 2*time.Minute, "the machine leads at the hub with its old sign-in, and the hub has every event", func() bool {
+		now, err := client.SignedIn(m.server)
+		if err != nil || now != want {
+			return false
+		}
+		_, leads := m.role.may()
+		j, err := m.Joined()
+		if err != nil || !leads || j.Unsent != 0 || !m.ended("sto_1") {
+			return false
+		}
+		sent, err := want.Events(t.Context(), "trial", 0)
+		return err == nil && slices.Equal(sent, m.events0())
+	}, m.said.String)
 }
 
 func operations(events []ledger.Event, id string) (found []string) {

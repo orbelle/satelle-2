@@ -167,31 +167,17 @@ func TestRenewalsAreAnsweredInTimeUnderTheLoadOfPages(t *testing.T) {
 	)
 	processors := []int{0, 1}
 	folder := os.Getenv("SERVICES_BEFORE")
-	two := folder != ""
-	if !two {
-		folder = t.TempDir()
-		if out, err := exec.Command("go", "build", "-o", folder, "../../cmd/satelle-server").CombinedOutput(); err != nil {
-			t.Fatalf("%v\n%s", err, out)
-		}
+	if folder == "" {
+		folder = program(t)
 	}
 	l := newLarge(t, 10_000, 200)
 	var held []client.SignIn
 	for range machines {
 		held = append(held, signedIn(t, l.server, "", l.browser))
 	}
-	settings := []string{"SATELLE_SERVER_BASE_URL=" + l.server, "SATELLE_SERVER_DATABASE_URL=" + l.Server, "SATELLE_SERVER_OIDC_ISSUER=" + l.Issuer.URL,
-		"SATELLE_SERVER_OIDC_CLIENT_ID=" + l.Issuer.ClientID, "SATELLE_SERVER_OIDC_CLIENT_SECRET=" + l.Issuer.ClientSecret, "SATELLE_SERVER_OIDC_NAMESPACE=stand-in",
-		"SATELLE_SERVER_OWNER_EMAIL=ann@example.com", "SATELLE_SERVER_OWNER_PRINCIPAL=ann", "SATELLE_SERVER_HUB_URL="}
-	if two {
-		settings[len(settings)-1] += "https://hub.example"
-	}
 	session := l.browser.Cookie(l.server, "satelle-session")
-	server := pin(t, folder, cloud.ServerName, processors[0], settings...)
-	programs, hub := []*pinned{server}, server
-	if two {
-		hub = pin(t, folder, cloud.HubName, processors[1], "SATELLE_HUB_BASE_URL=https://hub.example", "SATELLE_HUB_DATABASE_URL="+l.Hub)
-		programs = append(programs, hub)
-	}
+	server := pin(t, folder, cloud.ServerName, processors[0], l.settings(l.Server)...)
+	hub := pin(t, folder, cloud.HubName, processors[1], l.ofHub()...)
 	for i := range held {
 		held[i].Server, held[i].Hub = hub.address, hub.address
 		if _, err := held[i].Join(t.Context(), "north", l.events[0], ""); err != nil {
@@ -312,7 +298,7 @@ func TestRenewalsAreAnsweredInTimeUnderTheLoadOfPages(t *testing.T) {
 		n := len(renewals)
 		t.Logf("%s: of %d renewals half take less than %s, 99 of 100 less than %s, and the slowest %s; %d pages were answered, %d refused and %d failed", name, n,
 			renewals[n/2], renewals[n*99/100], renewals[n-1], answered.Load(), refused.Load(), failed.Load())
-		for _, p := range programs {
+		for _, p := range []*pinned{server, hub} {
 			t.Logf("%s: %s has used at most %s", name, p.name, p.peak())
 		}
 		if renewals[n-1] > most {

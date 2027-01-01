@@ -168,6 +168,8 @@ func Means(kind, host string) string {
 	return "the terminal"
 }
 
+var HubPaths = []string{FactoriesPath, HeadPath, EventsPath, QueryPath, HostsPath, PrimePath, NoticesPath, OrdersPath, CommandsPath, HandBackPath, LeadPath, AttachmentsPath}
+
 var (
 	ErrNotFound = errors.New("not found")
 	ErrNoFiles  = Refuse(http.StatusConflict, "No machine that takes files leads this factory now, and nothing was sent. Go back and send it without the files, or later.")

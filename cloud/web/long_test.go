@@ -252,6 +252,9 @@ func (l *large) finds(found engine.Trouble) uint64 {
 func (l *large) metrics() string {
 	rec := httptest.NewRecorder()
 	l.Report.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	if l.HubReport != nil {
+		l.HubReport.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	}
 	return rec.Body.String()
 }
 
@@ -262,7 +265,7 @@ func (l *large) metric(name, route string) float64 {
 
 func metricIn(t *testing.T, text, name, route string) float64 {
 	t.Helper()
-	m := regexp.MustCompile(regexp.QuoteMeta(fmt.Sprintf("%s{service=%q,route=%q,kind=", name, "satelle-server", route)) + `"[a-z]+"\} (\S+)`).FindStringSubmatch(text)
+	m := regexp.MustCompile(name + `\{service="[a-z-]+",` + regexp.QuoteMeta(fmt.Sprintf("route=%q,kind=", route)) + `"[a-z]+"\} (\S+)`).FindStringSubmatch(text)
 	if m == nil {
 		return 0
 	}

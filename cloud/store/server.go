@@ -104,7 +104,7 @@ func (s *Server) inTurn(ctx context.Context, factory int64, do func(tx pgx.Tx) e
 	})
 }
 
-func (s *Server) Known(ctx context.Context) (int, error) { return known(ctx, s.pool) }
+func (s *Server) Known(ctx context.Context) (int, error) { return known(ctx, s.lives) }
 
 func (s *Server) SignIn(ctx context.Context, subject, email string) (string, error) {
 	session := Secret()

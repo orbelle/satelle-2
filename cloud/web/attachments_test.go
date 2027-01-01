@@ -2,7 +2,6 @@ package web_test
 
 import (
 	"bytes"
-	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -52,11 +51,9 @@ func (f *factory) asksFor(id string) {
 	f.send()
 }
 
-func (f *factory) keepsFiles(s *cloudtest.Stage, server string) {
+func (f *factory) keepsFiles(s *cloudtest.Stage) {
 	f.t.Helper()
-	at := f.at
-	at.Hub = server
-	if n, err := at.Beat(f.t.Context(), f.name, cloud.Beat{AnswerAttachments: true}); err != nil || !n.Prime {
+	if n, err := f.at.Beat(f.t.Context(), f.name, cloud.Beat{AnswerAttachments: true}); err != nil || !n.Prime {
 		f.t.Fatalf("the machine is not prime: %+v %v", n, err)
 	}
 	cloudtest.Exec(f.t, s.Owner, "UPDATE cloud.primes SET until = clock_timestamp() + interval '1 day'")
@@ -66,23 +63,10 @@ func newFiles(t *testing.T) *counter {
 	t.Helper()
 	s := cloudtest.New(t)
 	s.Store = blobtest.New(t)
-	return takesFiles(t, s, s.StartServer(cloudtest.Ann, "").URL, "")
-}
-
-func newFilesAtHub(t *testing.T) *counter {
-	t.Helper()
-	s := cloudtest.New(t)
-	s.Store = blobtest.New(t)
 	hub := s.StartHub().URL
-	return takesFiles(t, s, s.StartServer(cloudtest.Ann, hub).URL, hub)
-}
-
-func takesFiles(t *testing.T, s *cloudtest.Stage, server, hub string) *counter {
-	t.Helper()
-	hub = cmp.Or(hub, server)
-	c := counterAt(t, s, server, hub)
+	c := counterAt(t, s, s.StartServer(cloudtest.Ann, hub).URL, hub)
 	c.factory.asksFor("sto_1")
-	c.factory.keepsFiles(s, hub)
+	c.factory.keepsFiles(s)
 	return c
 }
 
@@ -291,7 +275,7 @@ func TestWhoeverMayNotSeeTheStoryGetsAPageThatDoesNotExist(t *testing.T) {
 	s.Store = blobtest.New(t)
 	c := newClub(t, s)
 	c.north.asksFor("sto_1")
-	c.north.keepsFiles(s, c.server)
+	c.north.keepsFiles(s)
 	south := c.founded("south")
 	south.asksFor("sto_1")
 	page := c.ann.Follow(c.ann.Open(c.server + atReply))
@@ -362,7 +346,7 @@ func TestWhoeverSeesOnlyTheirOwnRequestsGetsTheFilesOfThoseAndNoOthers(t *testin
 	c := newClub(t, s)
 	cy, bo := c.member("cy", "user"), c.member("bo", "user")
 	c.carriesOut()
-	c.north.keepsFiles(s, c.hub)
+	c.north.keepsFiles(s)
 	lamp := drawing(t)
 	form, settings := "/f/north/acts/act_"+strings.Repeat("1", 32), cy.Open(c.server+"/settings")
 	settings.Body = `<form method="post" action="` + form + `"><input type="hidden" name="form" value="` + settings.Field("form") + `"></form>`
@@ -450,61 +434,65 @@ func TestWhoeverSeesOnlyTheirOwnRequestsGetsTheFilesOfThoseAndNoOthers(t *testin
 
 func TestOnlyAMachineOfTheFactoryReadsItsContent(t *testing.T) {
 	t.Parallel()
-	for name, start := range map[string]func(*testing.T) *counter{"at the server": newFiles, "at the hub": newFilesAtHub} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			c := start(t)
-			page, action := c.reply()
-			if sent := c.uploads(page, action, file("notes.txt", "text/plain", "askew"), file("gone.txt", "text/plain", "taken")); sent.Status != http.StatusSeeOther {
-				t.Fatalf("the answer is met with %d:\n%s", sent.Status, sent.Body)
-			}
-			story, tell := messageOf(t, c.browser, c.server)
-			if sent := c.browser.Upload(story, tell, pages.FilesField, url.Values{"reason": {"see it"}}, file("told.txt", "text/plain", "told")); sent.Status != http.StatusSeeOther {
-				t.Fatalf("the message is met with %d:\n%s", sent.Status, sent.Body)
-			}
-			kept := map[string]ledger.Attachment{}
-			for key, content := range c.Store.Held() {
-				kept[string(content)] = ledger.Attachment{Size: int64(len(content)), SHA256: path.Base(key)}
-			}
-			for _, content := range []string{"askew", "told", "taken"} {
-				if got, err := c.factory.at.Attachment(t.Context(), "north", kept[content]); err != nil || string(got) != content {
-					t.Errorf("a machine of the factory reads %q and not %q: %v", got, content, err)
-				}
-			}
-			c.Store.Fail(func(method string, _ int) bool { return method == http.MethodDelete })
-			c.takesAway(action + "/" + pages.AtFiles + "/2")
-			if held := c.Store.Held(); len(held) != 3 {
-				t.Fatalf("the store that deletes nothing holds %d", len(held))
-			}
-			joined(t, c.factory.at, "south")
-			m := maker{t: t, server: c.server, browser: c.browser, at: c.factory.at}
-			private, _ := m.key("ci", "south")
-			another := m.signIn(private)
-			another.Hub = c.factory.at.Hub
-			want := kept["askew"]
-			const noFactory, noContent = "no such factory has joined", "the server holds no such content"
-			for name, r := range map[string]struct {
-				at      client.SignIn
-				factory string
-				asked   ledger.Attachment
-				status  int
-				says    string
-			}{
-				"another factory":              {c.factory.at, "south", want, http.StatusNotFound, noContent},
-				"a factory that is not there":  {c.factory.at, "west", want, http.StatusNotFound, noFactory},
-				"a machine of another factory": {another, "north", want, http.StatusForbidden, "for the factory south only"},
-				"a machine without a sign-in":  {client.SignIn{Server: c.server, Hub: c.factory.at.Hub, Token: "x"}, "north", want, http.StatusUnauthorized, "is no longer good"},
-				"content that is not there":    {c.factory.at, "north", ledger.Attachment{SHA256: strings.Repeat("0a", 32)}, http.StatusNotFound, noContent},
-				"what is not a hash":           {c.factory.at, "north", ledger.Attachment{SHA256: "..%2F1%2F" + want.SHA256}, http.StatusNotFound, noContent},
-				"what was taken away":          {c.factory.at, "north", kept["taken"], http.StatusNotFound, noContent},
-			} {
-				got, err := r.at.Attachment(t.Context(), r.factory, r.asked)
-				var refused cloud.Fault
-				if !errors.As(err, &refused) || refused.Status != r.status || !strings.Contains(refused.Text, r.says) {
-					t.Errorf("%s: %q %v", name, got, err)
-				}
-			}
-		})
+	c := newFiles(t)
+	page, action := c.reply()
+	if sent := c.uploads(page, action, file("notes.txt", "text/plain", "askew"), file("gone.txt", "text/plain", "taken")); sent.Status != http.StatusSeeOther {
+		t.Fatalf("the answer is met with %d:\n%s", sent.Status, sent.Body)
+	}
+	story, tell := messageOf(t, c.browser, c.server)
+	if sent := c.browser.Upload(story, tell, pages.FilesField, url.Values{"reason": {"see it"}}, file("told.txt", "text/plain", "told")); sent.Status != http.StatusSeeOther {
+		t.Fatalf("the message is met with %d:\n%s", sent.Status, sent.Body)
+	}
+	kept := map[string]ledger.Attachment{}
+	for key, content := range c.Store.Held() {
+		kept[string(content)] = ledger.Attachment{Size: int64(len(content)), SHA256: path.Base(key)}
+	}
+	for _, content := range []string{"askew", "told", "taken"} {
+		if got, err := c.factory.at.Attachment(t.Context(), "north", kept[content]); err != nil || string(got) != content {
+			t.Errorf("a machine of the factory reads %q and not %q: %v", got, content, err)
+		}
+	}
+	atServer := c.factory.at
+	atServer.Hub = c.server
+	var refused cloud.Fault
+	if got, err := atServer.Attachment(t.Context(), "north", kept["askew"]); !errors.As(err, &refused) || refused.Status != http.StatusMisdirectedRequest {
+		t.Errorf("at the server a machine gets %q: %v", got, err)
+	}
+	if got := c.browser.Open(c.server + action + "/" + pages.AtFiles + "/1"); got.Status != http.StatusOK || got.Body != "askew" {
+		t.Errorf("from the page a person gets %d: %q", got.Status, got.Body)
+	}
+	c.Store.Fail(func(method string, _ int) bool { return method == http.MethodDelete })
+	c.takesAway(action + "/" + pages.AtFiles + "/2")
+	if held := c.Store.Held(); len(held) != 3 {
+		t.Fatalf("the store that deletes nothing holds %d", len(held))
+	}
+	joined(t, c.factory.at, "south")
+	m := maker{t: t, server: c.server, browser: c.browser, at: c.factory.at}
+	private, _ := m.key("ci", "south")
+	another := m.signIn(private)
+	another.Hub = c.factory.at.Hub
+	want := kept["askew"]
+	const noFactory, noContent = "no such factory has joined", "the server holds no such content"
+	for name, r := range map[string]struct {
+		at      client.SignIn
+		factory string
+		asked   ledger.Attachment
+		status  int
+		says    string
+	}{
+		"another factory":              {c.factory.at, "south", want, http.StatusNotFound, noContent},
+		"a factory that is not there":  {c.factory.at, "west", want, http.StatusNotFound, noFactory},
+		"a machine of another factory": {another, "north", want, http.StatusForbidden, "for the factory south only"},
+		"a machine without a sign-in":  {client.SignIn{Server: c.server, Hub: c.factory.at.Hub, Token: "x"}, "north", want, http.StatusUnauthorized, "is no longer good"},
+		"content that is not there":    {c.factory.at, "north", ledger.Attachment{SHA256: strings.Repeat("0a", 32)}, http.StatusNotFound, noContent},
+		"what is not a hash":           {c.factory.at, "north", ledger.Attachment{SHA256: "..%2F1%2F" + want.SHA256}, http.StatusNotFound, noContent},
+		"what was taken away":          {c.factory.at, "north", kept["taken"], http.StatusNotFound, noContent},
+	} {
+		got, err := r.at.Attachment(t.Context(), r.factory, r.asked)
+		var refused cloud.Fault
+		if !errors.As(err, &refused) || refused.Status != r.status || !strings.Contains(refused.Text, r.says) {
+			t.Errorf("%s: %q %v", name, got, err)
+		}
 	}
 }
 
@@ -573,7 +561,7 @@ func TestTheServerRefusesToTakeAwayWhatIsNotTheirs(t *testing.T) {
 	s.Store = blobtest.New(t)
 	c := newClub(t, s)
 	c.north.asksFor("sto_1")
-	c.north.keepsFiles(s, c.server)
+	c.north.keepsFiles(s)
 	page := c.ann.Follow(c.ann.Open(c.server + atReply))
 	m := theReply.FindStringSubmatch(page.Body)
 	if m == nil {
@@ -623,10 +611,11 @@ func TestContentThatTheStoreKeptIsDeletedLaterAlsoAfterARestart(t *testing.T) {
 	const undeleted = "The store has not deleted its content yet. The server tries again until it is gone."
 	s := cloudtest.New(t)
 	s.Store = blobtest.New(t)
-	first := s.StartServer(cloudtest.Ann, "")
-	c := counterAt(t, s, first.URL, first.URL)
+	hub := s.StartHub().URL
+	first := s.StartServer(cloudtest.Ann, hub)
+	c := counterAt(t, s, first.URL, hub)
 	c.factory.asksFor("sto_1")
-	c.factory.keepsFiles(s, first.URL)
+	c.factory.keepsFiles(s)
 	page, action := c.reply()
 	if sent := c.uploads(page, action, file("notes.txt", "text/plain", "askew")); sent.Status != http.StatusSeeOther {
 		t.Fatalf("the answer is met with %d:\n%s", sent.Status, sent.Body)
@@ -638,7 +627,7 @@ func TestContentThatTheStoreKeptIsDeletedLaterAlsoAfterARestart(t *testing.T) {
 	s.Stop()
 	first.Close()
 	s.Store.Fail(nil)
-	server := s.StartServer(cloudtest.Ann, "").URL
+	server := s.StartServer(cloudtest.Ann, hub).URL
 	b := s.SignIn(server, cloudtest.Ann)
 	story := ""
 	testutil.Await(t, "the content is deleted and the page says so", func() bool {
@@ -653,10 +642,11 @@ func TestContentThatTheStoreKeptIsDeletedLaterAlsoAfterARestart(t *testing.T) {
 func TestAServerWithoutAStoreOffersNoFiles(t *testing.T) {
 	t.Parallel()
 	s := cloudtest.New(t)
-	server := s.StartServer(cloudtest.Ann, "").URL
-	c := counterAt(t, s, server, server)
+	hub := s.StartHub().URL
+	server := s.StartServer(cloudtest.Ann, hub).URL
+	c := counterAt(t, s, server, hub)
 	c.factory.asksFor("sto_1")
-	c.factory.keepsFiles(s, server)
+	c.factory.keepsFiles(s)
 	hosts, err := c.factory.at.Hosts(t.Context(), "north")
 	if err != nil || len(hosts) != 1 || hosts[0].Attachments {
 		t.Errorf("the machine is listed as %+v %v", hosts, err)
@@ -678,10 +668,11 @@ func TestAPictureOfAnAnswerFitsANarrowScreenAndOpensLarger(t *testing.T) {
 	t.Parallel()
 	s := cloudtest.New(t)
 	s.Store = blobtest.New(t)
-	server := s.StartServer(cloudtest.Ann, "").URL
-	c := counterAt(t, s, server, server)
+	hub := s.StartHub().URL
+	server := s.StartServer(cloudtest.Ann, hub).URL
+	c := counterAt(t, s, server, hub)
 	c.factory.asksFor("sto_1")
-	c.factory.keepsFiles(s, server)
+	c.factory.keepsFiles(s)
 	page, action := c.reply()
 	var wide bytes.Buffer
 	if err := png.Encode(&wide, image.NewGray(image.Rect(0, 0, 1200, 900))); err != nil {

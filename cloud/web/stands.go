@@ -72,9 +72,6 @@ func (w *web) hubStands(ctx context.Context) (said cloud.HubStands) {
 	if said, ok := ctx.Value(hubKey{}).(cloud.HubStands); ok {
 		return said
 	}
-	if w.Hub == w.Base {
-		return cloud.HubStands{Own: true}
-	}
 	took, answers := w.hubTook(ctx)
 	if said.Answers = &answers; answers {
 		said.MS = &took
@@ -83,9 +80,6 @@ func (w *web) hubStands(ctx context.Context) (said cloud.HubStands) {
 }
 
 func (w *web) withHub(ctx context.Context) (context.Context, error) {
-	if w.Hub == w.Base {
-		return ctx, nil
-	}
 	mine, _ := ctx.Value(turnKey{}).(*place)
 	if mine != nil {
 		mine.leave(false)

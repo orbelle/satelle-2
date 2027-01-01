@@ -185,8 +185,8 @@ Two things are kept although the ledger has them:
 
 ## How an event reaches its rows
 
-`satelle-hub` stores the events of the machines, and `satelle-server` those of machines that were not told of a hub. Both do
-it through `add` in `cloud/store/hub.go`. One function that `add` calls, in `cloud/store/live.go`, writes the live rows, for both. The
+`satelle-hub` alone stores the events of the machines, through `add` in `cloud/store/hub.go`. One function that `add` calls, in
+`cloud/store/live.go`, writes the live rows. The
 login of the hub may read, add and change them.
 
 The function is Go and uses the rules in `engine`. In PL/pgSQL they would be there twice and could judge differently.
