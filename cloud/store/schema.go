@@ -875,7 +875,9 @@ BEGIN
 EXCEPTION WHEN syntax_error OR feature_not_supported THEN
 	NULL;
 END $$;
-`}, {Lowest: 2, Rights: questionRights, Tables: "CREATE INDEX ON cloud.events (factory, sequence) WHERE " + asideNote + ";"}}
+`}, {Lowest: 2, Rights: questionRights, Tables: "CREATE INDEX ON cloud.events (factory, sequence) WHERE " + asideNote + ";"}, {Lowest: 2, Rights: questionRights, Tables: `
+ALTER TABLE cloud.hosts ADD COLUMN gave boolean NOT NULL DEFAULT false, ADD COLUMN freed timestamptz NOT NULL DEFAULT 'epoch', ADD COLUMN despite boolean NOT NULL DEFAULT false;
+`}}
 
 //go:embed forms/*.json
 var forms embed.FS

@@ -594,8 +594,9 @@ says it without the question, as a script has to:
   It gives out no work before it has taken over, and when it cannot take over it
   gives the role back.
 - `satelle login --device URL` signs a machine in only for work: it is prime only
-  when no machine of a person can be, or when that machine has just
-  [lost the lead by silence](#a-machine-that-lost-the-lead-by-silence). `satelle hand-back` gives the role up until
+  when no machine of a person can be, when that machine has just
+  [lost the lead by silence](#a-machine-that-lost-the-lead-by-silence), or when it is
+  [held back](#a-machine-that-is-held-back). `satelle hand-back` gives the role up until
   `satelle join` is run again. To name the machine that leads, see
   [Choose which machine leads](#choose-which-machine-leads). `satelle status` shows
   what each machine does and why an item waits.
@@ -700,7 +701,8 @@ satelle lead MACHINE
   it by the short name that `satelle status` shows, or as `"machine NUMBER"`.
 - The choice holds beside a machine that would come first by itself, and through an outage of the
   server. It ends when the named machine stops serving or is lost, hands the role back, is
-  removed or no longer does `lead`, and when another is named.
+  removed or no longer does `lead`, and when another is named. It does not end because the named machine is
+  [held back](#a-machine-that-is-held-back): that one then gives the lead away for a time, and gets it back.
 - `satelle log` says who moved the role, from which machine and to which.
 - The server needs release 2.3.322 or later. The machine where the command is run and
   the one that is prime need a release that has it: those up to 2.3.322 do not, and `satelle help` lists `lead` where
@@ -747,7 +749,8 @@ A prime that is silent until its lease of 20 seconds has ended loses the lead wh
 the two do not pass it to and fro:
 
 - For 5 minutes from then on it does not get the lead back while another machine that can lead serves, also when it
-  would come first by its sign-in, or when the other one handed the role back.
+  would come first by its sign-in, or when the other one handed the role back. It does not wait for one that is
+  [held back](#a-machine-that-is-held-back), unless it is held back itself.
 - When no such other machine serves, it is named at once, and then keeps the lead beside the others.
 - After the 5 minutes it comes first again as before. When it loses the lead by silence once more, they begin anew.
 - `satelle lead` moves the role to it at once, also within the 5 minutes, and it stays there.
@@ -757,6 +760,28 @@ the two do not pass it to and fro:
   [last resort](#a-container-that-leads), and does not keep the lead from it.
 - When the prime runs `satelle hand-back`, and the only other machine that can lead lost the lead so, the role moves
   only after the 5 minutes.
+- Only the server needs a release that has this. No machine has to be updated for it.
+
+#### A machine that is held back
+
+A machine is held back while it is [short of memory](SUBSTRATE.md#when-a-machine-is-short-of-memory), or while
+`max_stories` 0 is set for it, see [Change how much runs](#change-how-much-runs). It starts little or nothing
+itself, so the lead goes to another machine where one can take it. Another machine that can lead is here one that
+serves with its state in place, does `lead`, was not started with roles without `lead`, did not hand the role back and is
+not held back itself. One that has just lost the lead by silence and serves again is one too.
+
+- A machine that is held back is not named prime while another machine that can lead is there, whatever the sign-in of
+  the two is.
+- A prime that comes to that state is told at its next call to hand over when such another machine is there, also when
+  `satelle lead` had named it. What runs on it goes on.
+- When no such other machine is there, one that is held back leads, in the usual order. A prime among them keeps the
+  lead for as long as that lasts.
+- A machine that gave the lead away in this way gets it back by itself once it has not been held back for 5 minutes, or
+  at once when no such other machine is there. When it is held back again within them, they begin anew.
+- The choice by `satelle lead` stays meanwhile. After the 5 minutes the lead goes back to the machine that was named,
+  unless another was named since.
+- `satelle lead` moves the role at once to a machine that is held back already, also within the 5 minutes. That machine
+  keeps the lead until it has been free and is held back anew.
 - Only the server needs a release that has this. No machine has to be updated for it.
 
 ### Read an item by its ID
@@ -1198,7 +1223,8 @@ limit, and its CPU pressure may be up to 60. Both take one more after 1 minute w
 Memory holds a machine back at once and altogether. Below 10% free memory, or above a memory pressure of 10, and 20 for
 `server`, it is short of memory and begins no step and no gate, also when it works on nothing. What runs there goes on to
 its end, other machines take the work that waits, and the machine still does what only the prime may do and the tasks that
-a schedule with `on = "machine"` makes for it, also when it is full. It takes work again by itself once its memory has been
+a schedule with `on = "machine"` makes for it, also when it is full. It leads only while no other machine can, see
+[A machine that is held back](#a-machine-that-is-held-back). It takes work again by itself once its memory has been
 within the limits for 1 minute. The orchestrator gets the limit [`short of memory`](#what-holds-the-factory-back) in the
 list Actions, and `satelle status` gives the shortage at the machine and at each item that waits for it. See
 [When a machine is short of memory](SUBSTRATE.md#when-a-machine-is-short-of-memory).
@@ -3375,7 +3401,8 @@ docker run --detach --stop-timeout 30 --env SATELLE_CAN_RUN=lead,builder \
   over when it is lost.
 - A machine that a person signed in without `--device`, or with a key made without `--work`, comes
   before them when it can lead, but for 5 minutes after it
-  [lost the lead by silence](#a-machine-that-lost-the-lead-by-silence).
+  [lost the lead by silence](#a-machine-that-lost-the-lead-by-silence), and not while it is
+  [held back](#a-machine-that-is-held-back) nor for 5 minutes after it gave the lead away for that.
 - While the machine is prime, a command on it that runs in no session of an agent and in no
   script, such as `docker exec CONTAINER satelle story new FILE`, is one of the orchestrator, and
   `satelle log` names `orchestrator` for it. On a machine that is not prime such a command is
@@ -3386,8 +3413,8 @@ docker run --detach --stop-timeout 30 --env SATELLE_CAN_RUN=lead,builder \
 - A machine that was started with roles in `SATELLE_CAN_RUN`, and without `lead` among
   them, leads only as the last resort, while no other machine that can lead serves, so that the
   factory does not stand still. Every other machine that can lead comes before it, also one that
-  handed the role back, and whatever the sign-in of each is. It hands over once such a machine
-  serves. `satelle lead` does not move the role to it, and names its roles as the reason. What the
+  handed the role back or is [held back](#a-machine-that-is-held-back), and whatever the sign-in of
+  each is. It hands over once such a machine serves. `satelle lead` does not move the role to it, and names its roles as the reason. What the
   machine said at its start counts here, also where `machines.toml` gives it other roles.
 - Such a machine hands the role back, unless `machines.toml` gives it `lead`. So do one that
   has roles without `lead` from `machines.toml`, and one that `satelle worker --start`
@@ -3395,6 +3422,7 @@ docker run --detach --stop-timeout 30 --env SATELLE_CAN_RUN=lead,builder \
   among them, one that handed the role back leads only while none serves that can lead and did not
   hand it back, or while each of those has just
   [lost the lead by silence](#a-machine-that-lost-the-lead-by-silence).
+  One that is held back and did not hand the role back comes before it.
 - A pool with no machine has nobody who leads. Its stories wait until one starts.
 - Lost with its disk are the events and the commits that were not sent yet, the
   attempts that ran, the files and logs of their sessions, and results that were set

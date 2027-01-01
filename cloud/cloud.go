@@ -585,6 +585,11 @@ func (h Host) Load() *Load {
 	return offer.Load
 }
 
+func (h Host) ShortOfMemory() bool {
+	var offer struct{ Load struct{ Short *Shortage } }
+	return json.Unmarshal(h.Offer, &offer) == nil && offer.Load.Short != nil
+}
+
 type can struct {
 	Items   int
 	Full    string

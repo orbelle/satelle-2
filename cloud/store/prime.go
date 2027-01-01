@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/staff"
 )
 
@@ -61,6 +62,7 @@ type factory struct {
 	all     []serving
 	away    *serving
 	rights  map[int64][]string
+	running engine.Running
 	by      *liveBy
 }
 
@@ -172,10 +174,13 @@ const (
 	endLeases   = "DELETE FROM cloud.leases WHERE factory = $1 AND id = ANY($2)"
 	giveLease   = `INSERT INTO cloud.leases (factory, event, turn, host, until) SELECT factory, $2, $3, host, CASE WHEN serves > $5 THEN $6 ELSE $5 END
 		FROM cloud.hosts WHERE factory = $1 AND host = $4 AND host = ANY($7) ON CONFLICT DO NOTHING`
+	readRunning = "SELECT state->'Running' FROM cloud.live WHERE factory = $1"
+	weighHosts  = `UPDATE cloud.hosts h SET gave = w.gave, freed = w.freed, despite = w.despite
+		FROM unnest($2::bigint[], $3::boolean[], $4::timestamptz[], $5::boolean[]) w (host, gave, freed, despite) WHERE h.factory = $1 AND h.host = w.host`
 	readLeases = "SELECT id, event, turn, host, until, result FROM cloud.leases WHERE factory = $1 AND (host = $2 OR $3) ORDER BY id"
 )
 
-var fixed = []string{giveGrace, loseLead, endPrime, endChoice, namePrime, keepLeases, renewLease, leaveLeases, endLeases, giveLease, readLeases, handActs, answerOrder, readOrders, handCommands,
+var fixed = []string{giveGrace, loseLead, endPrime, endChoice, namePrime, keepLeases, renewLease, leaveLeases, endLeases, giveLease, readRunning, weighHosts, readLeases, handActs, answerOrder, readOrders, handCommands,
 	headWhole, inWhole + liveNamed, inWhole + liveAsking, putsLive, putsNames, putsItem, putsRevision, putsSchedule, putsSet}
 
 func (f *factory) spare(grace *int64) {
@@ -247,6 +252,13 @@ type serving struct {
 	lost    time.Time
 	silent  bool
 	last    bool
+	short   bool
+	gave    bool
+	freed   time.Time
+	despite bool
+	held    bool
+	rank    int
+	weighed bool
 }
 
 func (s *serving) may(rights []string) {
@@ -271,6 +283,9 @@ func (s *serving) before(o *serving) bool {
 	if s.last != o.last {
 		return o.last
 	}
+	if s.rank != o.rank {
+		return s.rank < o.rank
+	}
 	if s.chosen != o.chosen {
 		return s.chosen
 	}
@@ -292,7 +307,7 @@ func (f *factory) choice() {
 	if i < 0 {
 		return
 	}
-	if s := all[i]; s.Leads() && !s.HandedBack && (s.serves.After(f.now) || f.spared() && s.ID == f.prime) {
+	if s := all[i]; s.Leads() && !s.HandedBack && (s.serves.After(f.now) || f.spared() && s.ID == f.prime || f.returns(&s)) {
 		return
 	}
 	for i := range f.all {
@@ -301,9 +316,82 @@ func (f *factory) choice() {
 	f.out.Queue(endChoice, f.id)
 }
 
+func (f *factory) returns(s *serving) bool {
+	recent := f.now.Add(-Lease)
+	return (s.gave || f.freshly(s)) && !s.Stopped() && (s.Seen.After(recent) || s.lost.After(recent))
+}
+
+func (f *factory) runs(in *pgx.Batch) {
+	in.Queue(readRunning, f.id).Query(func(rows pgx.Rows) error {
+		text, err := pgx.CollectOneRow(rows, pgx.RowTo[[]byte])
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if running, unread := engine.ReadRunning(text); unread == nil {
+			f.running = running
+		}
+		return err
+	})
+}
+
+func (f *factory) freshly(s *serving) bool { return s.freed.After(f.now.Add(-quiet)) }
+
+func (f *factory) heldBack(s *serving) bool { return s.short || f.running.TakesNothing(s.Machine) }
+
+func (f *factory) otherAble(than *serving) bool {
+	return slices.ContainsFunc(f.all, func(s serving) bool {
+		return s.ID != than.ID && s.Leads() && s.serves.After(f.now) && !s.last && !s.HandedBack && !s.held
+	})
+}
+
+func (f *factory) weigh() {
+	for i := range f.all {
+		s := &f.all[i]
+		back := f.heldBack(s)
+		s.held = back && !(s.chosen && s.despite)
+		if s.despite && !back {
+			s.despite, s.weighed = false, true
+		}
+	}
+	for i := range f.all {
+		s := &f.all[i]
+		other := f.otherAble(s)
+		switch {
+		case s.gave && !s.held:
+			s.gave, s.freed, s.weighed = false, f.now, true
+		case !s.gave && s.held && (f.freshly(s) || other && s.ID == f.prime && (s.This || !f.valid())):
+			s.gave, s.weighed = true, true
+		}
+		switch {
+		case !other:
+		case s.held:
+			s.rank = 2
+		case f.freshly(s):
+			s.rank = 1
+		}
+	}
+}
+
+func (f *factory) keepWeighed() {
+	var hosts []int64
+	var gave, despite []bool
+	var freed []time.Time
+	for _, s := range f.all {
+		if s.weighed {
+			hosts, gave, freed, despite = append(hosts, s.ID), append(gave, s.gave), append(freed, s.freed), append(despite, s.despite)
+		}
+	}
+	if len(hosts) != 0 {
+		f.out.Queue(weighHosts, f.id, hosts, gave, freed, despite)
+	}
+}
+
 func (f *factory) passed() bool {
 	last := f.last
 	if i := slices.IndexFunc(f.all, func(s serving) bool { return s.ID == f.prime }); i >= 0 {
+		if f.all[i].rank == 2 {
+			return true
+		}
 		last = f.all[i].last
 	}
 	return last && slices.ContainsFunc(f.all, func(s serving) bool { return s.Leads() && s.serves.After(f.now) && !s.last })
@@ -337,6 +425,7 @@ func beats(b cloud.Beat) (func(f *factory, in *pgx.Batch), error) {
 		}
 		in.Queue(serves, f.id, f.who.Host, life, string(aside), cmp.Or(string(b.Offer), "null"), b.Version, string(agents), b.AnswerAttachments, b.Commands).
 			QueryRow(func(row pgx.Row) error { return row.Scan(&f.now) })
+		f.runs(in)
 		hosts, sums := []int64{}, []string{}
 		for host, t := range f.at.told {
 			hosts, sums = append(hosts, host), append(sums, t.sum)
@@ -375,6 +464,7 @@ func (f *factory) beat(ctx context.Context, b cloud.Beat) (n cloud.Naming, err e
 	}
 	mine := f.valid() && f.prime == f.who.Host
 	f.choice()
+	f.weigh()
 	passed := f.passed()
 	all, left := make([]*serving, 0, len(f.all)), []*serving(nil)
 	for i := range f.all {
@@ -389,6 +479,15 @@ func (f *factory) beat(ctx context.Context, b cloud.Beat) (n cloud.Naming, err e
 	}
 	me := all[slices.IndexFunc(all, func(s *serving) bool { return s.This })]
 	better := slices.ContainsFunc(all, func(s *serving) bool { return s.Leads() && s.serves.After(f.now) && s.before(me) })
+	if mine && me.held && !me.last && !me.HandedBack && !f.otherAble(me) {
+		better = false
+	}
+	names := func() {
+		f.name(b.Grace != nil)
+		if me.gave || f.freshly(me) {
+			me.gave, me.freed, me.weighed = false, time.Unix(0, 0), true
+		}
+	}
 	switch {
 	case b.Leaves:
 		if f.prime == f.who.Host {
@@ -396,13 +495,14 @@ func (f *factory) beat(ctx context.Context, b cloud.Beat) (n cloud.Naming, err e
 		}
 	case f.spared() && !passed:
 		if f.prime == f.who.Host {
-			f.name(b.Grace != nil)
+			names()
 		}
 	case better || !me.Leads():
 		n.Yield = mine
 	case mine || !f.valid():
-		f.name(b.Grace != nil)
+		names()
 	}
+	f.keepWeighed()
 	takers := []int64{}
 	n.Term, n.Head = f.term, f.head
 	n.Milliseconds = Lease.Milliseconds()
@@ -487,7 +587,7 @@ func (h *Hub) HandBack(ctx context.Context, who Machine, name string) ([]cloud.H
 }
 
 func (h *Hub) Lead(ctx context.Context, who Machine, name string, l cloud.Lead) (found []cloud.Host, err error) {
-	err = h.inside(ctx, who, name, nil, func(f *factory) error {
+	err = h.inside(ctx, who, name, (*factory).runs, func(f *factory) error {
 		if !f.in.May(staff.Needs(staff.Lead)) || !f.valid() || f.prime != who.Host || f.term != l.Term {
 			return ErrNotPrime
 		}
@@ -508,7 +608,8 @@ func (h *Hub) Lead(ctx context.Context, who Machine, name string, l cloud.Lead) 
 		case !found[i].Serves:
 			return cloud.Refuse(http.StatusConflict, "%s does not serve now", called)
 		}
-		_, err := f.tx.Exec(ctx, "UPDATE cloud.hosts SET chosen = (host = $2) WHERE factory = $1 AND (chosen OR host = $2)", f.id, l.Host)
+		_, err := f.tx.Exec(ctx, "UPDATE cloud.hosts SET chosen = (host = $2), despite = (host = $2 AND $3), gave = (gave AND host <> $2), freed = CASE WHEN host = $2 THEN 'epoch' ELSE freed END WHERE factory = $1 AND (chosen OR host = $2)", f.id, l.Host,
+			f.heldBack(&serving{Host: found[i], short: found[i].ShortOfMemory()}))
 		return err
 	})
 	if err == nil {
@@ -561,7 +662,7 @@ var (
 
 func machinesWhere(more, which string) string {
 	return `SELECT h.host, c.machine, c.signed, h.seen, h.serves, h.handed, h.serves > clock_timestamp(), coalesce(p.host = h.host AND p.until > clock_timestamp(), false),
-		h.seen < clock_timestamp() - $4::interval, ` + hasLeft + `, ` + forWork + `, ` + signedInBy + `, c.account, h.does, h.attachments, h.chosen, h.lost, CASE WHEN n.new THEN s.sum END,
+		h.seen < clock_timestamp() - $4::interval, ` + hasLeft + `, ` + forWork + `, ` + signedInBy + `, c.account, h.does, h.attachments, h.chosen, h.lost, h.gave, h.freed, h.despite, CASE WHEN n.new THEN s.sum END,
 		CASE WHEN n.new THEN h.version END, CASE WHEN n.new THEN h.aside::text END, CASE WHEN n.new THEN h.agents::text END, CASE WHEN n.new THEN h.offer::text END` + more + `
 		FROM cloud.hosts h JOIN cloud.credentials c ON c.id = h.host LEFT JOIN cloud.primes p ON p.factory = h.factory
 		LEFT JOIN unnest($5::bigint[], $6::text[]) k (host, sum) ON k.host = h.host
@@ -578,6 +679,7 @@ type told struct {
 	offer   json.RawMessage
 	heard   time.Time
 	last    bool
+	short   bool
 	text    []byte
 }
 
@@ -585,7 +687,7 @@ func eachServing(rows pgx.Rows, this int64, known map[int64]told, each func(s se
 	var row serving
 	var sum, version *string
 	var aside, agents, offer []byte
-	_, err := pgx.ForEachRow(rows, append([]any{&row.ID, &row.Machine, &row.Signed, &row.Seen, &row.serves, &row.HandedBack, &row.Serves, &row.Prime, &row.Gone, &row.left, &row.ForWork, &row.Principal, &row.account, &row.chose, &row.Attachments, &row.chosen, &row.lost,
+	_, err := pgx.ForEachRow(rows, append([]any{&row.ID, &row.Machine, &row.Signed, &row.Seen, &row.serves, &row.HandedBack, &row.Serves, &row.Prime, &row.Gone, &row.left, &row.ForWork, &row.Principal, &row.account, &row.chose, &row.Attachments, &row.chosen, &row.lost, &row.gave, &row.freed, &row.despite,
 		&sum, &version, &aside, &agents, &offer}, more...), func() (err error) {
 		s, t := row, known[row.ID]
 		if sum != nil {
@@ -596,12 +698,12 @@ func eachServing(rows pgx.Rows, this int64, known map[int64]told, each func(s se
 		}
 		s.This, s.Version, s.Aside, s.Agents, s.Offer = s.ID == this, t.version, t.aside, t.agents, t.offer
 		if sum != nil {
-			t.heard, t.last = s.SessionHeard(), s.LastResort()
+			t.heard, t.last, t.short = s.SessionHeard(), s.LastResort(), s.ShortOfMemory()
 			if t.text, err = s.Told(); err != nil {
 				return err
 			}
 		}
-		s.last = t.last
+		s.last, s.short = t.last, t.short
 		each(s, t)
 		return nil
 	})

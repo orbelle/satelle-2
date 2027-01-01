@@ -179,14 +179,15 @@ func TestAC2TwoCopiesOfTheHubNeverNameTwo(t *testing.T) {
 		hosts = append(hosts, s.joined(t, account, "device"))
 	}
 	last := uint64(0)
-	for range 8 {
+	for round := range 8 {
 		var all sync.WaitGroup
 		var mu sync.Mutex
 		var terms []uint64
 		for i, who := range hosts {
 			hub := []*store.Hub{s.hub, copied}[i%2]
+			offer := []json.RawMessage{nil, shortNow}[(round+i/2)%2]
 			all.Go(func() {
-				n, err := hub.Beat(t.Context(), who, "trial", cloud.Beat{})
+				n, err := hub.Beat(t.Context(), who, "trial", cloud.Beat{Offer: offer})
 				mu.Lock()
 				defer mu.Unlock()
 				if err != nil {
@@ -347,7 +348,7 @@ func TestAC7MigrateTakesADatabaseOfTheReleaseBefore(t *testing.T) {
 	cloudtest.Hold(t, d.Owner, 1, events[:2])
 	server := d.Open(t, cloudtest.Ann, silent)
 	t.Cleanup(server.Close)
-	if at, err := server.Known(t.Context()); err != nil || at != 45 {
+	if at, err := server.Known(t.Context()); err != nil || at != 46 {
 		t.Fatalf("AC7: %d %v", at, err)
 	}
 	cloudtest.Hold(t, d.Hub, 1, events[2:3])

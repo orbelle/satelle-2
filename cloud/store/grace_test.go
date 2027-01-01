@@ -22,7 +22,7 @@ func (s stage) away(t *testing.T, d time.Duration) {
 	t.Helper()
 	by := fmt.Sprintf("interval '%d milliseconds'", d.Milliseconds())
 	cloudtest.Exec(t, s.Owner, "ALTER TABLE cloud.primes DISABLE TRIGGER one_prime",
-		"UPDATE cloud.primes SET until = until - "+by, "UPDATE cloud.hosts SET seen = seen - "+by+", serves = serves - "+by+", grace = grace - "+by+", lost = lost - "+by,
+		"UPDATE cloud.primes SET until = until - "+by, "UPDATE cloud.hosts SET seen = seen - "+by+", serves = serves - "+by+", grace = grace - "+by+", lost = lost - "+by+", freed = freed - "+by,
 		"UPDATE cloud.leases SET until = until - "+by, "ALTER TABLE cloud.primes ENABLE TRIGGER one_prime")
 }
 

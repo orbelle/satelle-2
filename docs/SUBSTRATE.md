@@ -59,7 +59,9 @@ container" in RUN.md.
   - But for the tasks that a schedule made for that one machine, it is given no new step and no new gate, also none of an
     item that it has worked on, none with `no_place` and no gate that takes no place. What runs there goes on to its
     end and counts as any other work. The next step or gate of the item goes to another machine that may take it.
-  - A prime with `0` still does what only the prime may do.
+  - A prime with `0` still does what only the prime may do. But a machine with `0` leads only while no other machine can,
+    and a prime for which it is set gives the lead away when another can lead, see
+    [A machine that is held back](RUN.md#a-machine-that-is-held-back).
   - A task that a schedule with `on = "machine"` made for that machine still starts there, when it is due and after
     `satelle schedule start`, and all its steps and gates are done there. It waits for a place on the machine like other
     work, and `parallel.limit` still holds, but not while that machine is short of memory, see "When a machine is short
@@ -438,7 +440,9 @@ and is given out anew.
 This still goes on there:
 
 - What runs goes on to its end.
-- The prime does what only the prime may do. That waits for a place as always.
+- The prime does what only the prime may do. That waits for a place as always. But a machine that is short of memory leads
+  only while no other machine can, and a prime that gets short of it gives the lead away when another can lead, see
+  [A machine that is held back](RUN.md#a-machine-that-is-held-back).
 - A task that a schedule with `on = "machine"` made for that machine starts, with all its steps and gates, for it may be
   what clears the memory. It starts also when all places of the machine are taken, and past `parallel.limit`. Roles,
   tools, secrets, `groups.at_once`, `agents.NAME.at_once`, `heavy_gates` and the turns of work with `no_place` still hold
