@@ -16,6 +16,7 @@ type stuck struct {
 	name       string
 	repository Repository
 	why        string
+	sends      bool
 	try        func(context.Context) error
 }
 

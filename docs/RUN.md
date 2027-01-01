@@ -788,6 +788,8 @@ A machine is held back while it is [short of memory](SUBSTRATE.md#when-a-machine
 itself, so the lead goes to another machine where one can take it. Another machine that can lead is here one that
 serves with its state in place, does `lead`, was not started with roles without `lead`, did not hand the role back and is
 not held back itself. One that has just lost the lead by silence and serves again is one too.
+Swap, a memory disk or the load, which [keep only further items away](SUBSTRATE.md#when-a-machine-is-held-back), do not
+count here: such a machine leads like any other.
 
 - A machine that is held back is not named prime while another machine that can lead is there, whatever the sign-in of
   the two is.
@@ -1241,23 +1243,43 @@ said, takes one story less after 1 minute above 85% use of the processors, above
 of 30 or above an io pressure of 10. One of type `server` only processes stories: the use of its processors is no
 limit, and its CPU pressure may be up to 60. Both take one more after 1 minute within all their limits.
 
-Memory holds a machine back at once and altogether. Below 10% free memory, or above a memory pressure of 10, and 20 for
-`server`, it is short of memory and begins no step and no gate, also when it works on nothing. What runs there goes on to
-its end, other machines take the work that waits, and the machine still does what only the prime may do and the tasks that
-a schedule with `on = "machine"` makes for it, also when it is full. It leads only while no other machine can, see
-[A machine that is held back](#a-machine-that-is-held-back). It takes work again by itself once its memory has been
-within the limits for 1 minute. The orchestrator gets the limit [`short of memory`](#what-holds-the-factory-back) in the
-list Actions, and `satelle status` gives the shortage at the machine and at each item that waits for it. See
-[When a machine is short of memory](SUBSTRATE.md#when-a-machine-is-short-of-memory).
-When you change to the first release that does this, update the prime first: an earlier prime does not read that a machine
-is short of memory, and may go on handing it work, which the machine gives back.
+Memory holds a machine back at once and altogether. Below 30% free memory, and 10% for `server`, or above a memory
+pressure of 10, and 20 for `server`, it is short of memory and begins no step and no gate, also when it works on
+nothing. What runs there goes on to its end, other machines take the work that waits, and the machine still does what
+only the prime may do and the tasks that a schedule with `on = "machine"` makes for it, also when it is full. It leads
+only while no other machine can, see [A machine that is held back](#a-machine-that-is-held-back). It takes work again by
+itself once its memory has been within the limits for 1 minute. The orchestrator gets the limit [`short of
+memory`](#what-holds-the-factory-back) in the list Actions, and `satelle status` gives the shortage at the machine and
+at each item that waits for it. See [When a machine is short of memory](SUBSTRATE.md#when-a-machine-is-short-of-memory).
+When you change to the first release that does this, update the prime first: an earlier prime does not read that a
+machine is short of memory, and may go on handing it work, which the machine gives back.
 
-A machine is idle when the use of its processors and each pressure are at most half of their limits, and its free memory
-is within its limit. When all its places are taken, it then takes one more at its next measurement before which no item
-began for 15 seconds, and does not wait that minute.
-`machines.toml` can say the type too, for all machines or for one, and a worker says its own with `SATELLE_MACHINE_TYPE`,
-see [A worker in a container](#a-worker-in-a-container). The running setting goes before both.
-`server` was called `dedicated` before, and `dedicated` is still read as `server`, see "From `dedicated` to `server`" below.
+Swap, a memory disk and the load hold a machine back at once too, but less. Above 50% of the swap in use, and 80% for
+`server`, or with a file system in memory for `/tmp`, `/dev/shm` or its temporary folder that is more than 80% full, it
+takes no further item. So does a machine with `-1` in force above a load of 2 for each processor, and 4 for `server`,
+and it also takes one item less after each minute above it. A machine that is held back still does this:
+
+- It goes on with what runs, and with each next step and gate of an item that has a place there.
+- It begins one item when no item of any factory has a place there.
+- It starts commands with `no_place`, and agents with `no_place` when swap and memory disks are within their limits or
+  no other work runs there.
+- With swap or a memory disk past its limit it does the tasks that a schedule with `on = "machine"` makes for it, also
+  when it is full.
+
+It takes further items again by itself: once swap and memory disks have been within their limits for 1 minute, and the
+load at the next measurement within its limit. `satelle status` names the measure, its value and its limit at the
+machine and at each item that waits for it. The orchestrator is told of swap and memory disks, and not of the load, by
+the limit [`held back by`](#what-holds-the-factory-back) in the list Actions. See [When a machine is held
+back](SUBSTRATE.md#when-a-machine-is-held-back). When you change to the first release that does this, update the prime
+first here too: an earlier prime does not read that a machine is held back, and that machine then gives back the work
+that it may not begin.
+
+A machine is idle when the use of its processors and each pressure are at most half of their limits, and its free
+memory, swap, memory disks and load are within their limits. When all its places are taken, it then takes one more at
+its next measurement before which no item began for 15 seconds, and does not wait that minute. `machines.toml` can say
+the type too, for all machines or for one, and a worker says its own with `SATELLE_MACHINE_TYPE`, see [A worker in a
+container](#a-worker-in-a-container). The running setting goes before both. `server` was called `dedicated` before, and
+`dedicated` is still read as `server`, see "From `dedicated` to `server`" below.
 
 `heavy_gates` says how many of the gates that the factory marked with `heavy = true` a machine runs at once, whichever
 stories they belong to. The rest of its work goes on beside them.
@@ -1978,12 +2000,13 @@ story in it began to wait. Its view begins with the question, and has the catego
 See "Actions for the operator".
 
 The view of a machine and `satelle status` say with which account it signed in and what it does, how many items it takes
-at once, of how many, and what holds it back. In the view Signed in by names the account and how it signed in, or for a key for work
-the factory, as in `the factory trial (key for work)`, and Places
-has the numbers, as in `takes 8 of 12`. Load has the rest in one line: the measures, and then which limit holds the
-machine back, as in `cpu use 40%, io pressure 14%; held back by io pressure: ` and the reason, or `no limit holds it back`.
-For a machine whose load decides it says `dynamic: ` and the reason, which names the limit that it is past, or that all is
-within the limits. Takes less names what else keeps it from work, such as a secret that cannot be read.
+at once, of how many, and what holds it back. In the view Signed in by names the account and how it signed in, or for a
+key for work the factory, as in `the factory trial (key for work)`, and Places has the numbers, as in `takes 8 of 12`.
+Load has the rest in one line: the measures, and then which limit holds the machine back, as in `cpu use 40%, io
+pressure 14%; held back by io pressure: ` and the reason, or `no limit holds it back`. For a machine whose load decides
+it says `dynamic: ` and the reason, which names the limit that it is past, or that all is within the limits. For one
+that swap, a memory disk or its load holds back it says `held back: ` and the measure, as in `held back: memory disk
+/tmp is 85% and the most is 80%`. Takes less names what else keeps it from work, such as a secret that cannot be read.
 
 Check in the view has the same word as the tag `check:` of the table. For `passed` and `failed` it has the time of that check, once the machine
 has reported one, and a list of every part, the agents too: its name, `passed` or `failed`, and the reason that the machine
@@ -2838,7 +2861,15 @@ Some are for the whole factory or for a place in it:
   `machine.room_after` nor work that waits. It ends by itself when the machine takes work again. When it stays or comes
   again and again, see what runs there, and lower `max_stories` of that machine. See
   [When a machine is short of memory](SUBSTRATE.md#when-a-machine-is-short-of-memory).
+- `held back by swap`, `held back by memory disk PATH`: the machine that it names takes no further item, and those that
+  have a place there go on. The reason has the measure, its value and its limit, as they were when it began. It is for
+  the orchestrator, comes within a minute, and needs neither `machine.room_after` nor work that waits. It ends by itself
+  once swap and memory disks have been within their limits for 1 minute. When it stays, see what fills them there. A
+  machine that is also short of memory has one limit that names both. See [When a machine is held
+  back](SUBSTRATE.md#when-a-machine-is-held-back).
 - `full`: stories wait to get in at a step that is full.
+- `pool`: a machine that takes the place of another in [the pool](SUBSTRATE.md#a-pool-of-machines) has not joined and passed
+  its machine check within `pool.idle`. No further machine of the pool is replaced until it has.
 - `nothing moves`: nothing has left a queue or a parked step for longer than its `issue_after`.
 - `not sent`: the server holds back a message to whoever asked [by mail](#ask-by-mail), and the view says why.
 
@@ -3329,7 +3360,7 @@ package is private: sign in to `ghcr.io` with a GitHub token that has
 | `SATELLE_HEALTH_PORT` | Optional: the port, from 1 to 65535, on which the worker answers [whether it is well](#whether-a-worker-is-well). Without it the worker listens on nothing. |
 | those of `agents.NAME.sign_in` | What each agent program signs in with. A worker whose [roles](#what-a-worker-can-run) have no step or gate that calls an agent needs none of them. |
 
-- Satelle starts and stops such a worker when the factory names a command for that: see
+- Satelle starts, stops and replaces such a worker when the factory names a command for that: see
   [A pool of machines](SUBSTRATE.md#a-pool-of-machines). Without one, whoever runs the
   factory starts it, by hand or with a script. Either way it is given a key for work.
 - It signs in, clones the factory, joins and hands the role of prime back, unless
@@ -3731,6 +3762,34 @@ satelle worker nut --tools    # also installs there what is missing of tools.tom
   The command is printed: `sudo loginctl enable-linger NAME`.
 - `satelle worker --here` is the half that ssh runs there, and not for you.
 
+## Install the hooks of Satelle
+
+A hook is a command that an agent program runs by itself at a set moment of a session. Run this in the checkout of the
+factory, so that the sessions that people open there use Satelle:
+
+```sh
+satelle install hooks
+```
+
+- It brings the hook that [tells a session what waits](#tell-a-session-what-waits) and the one that
+  [keeps it from what another repository owns](#keep-a-session-from-what-another-repository-owns), for each agent program
+  that Satelle has such a hook for. Today `claude` has both, and `grok`, `agy` and `pi` have the second. The files are in
+  the table there.
+- Commit each file that it names. A clone and another machine then have the hooks too. Nothing in them is of the machine
+  on which you ran it.
+- Run it again after an update of Satelle. A hook in an earlier form is replaced, and so is one that calls a command which
+  this program does not have. What others wrote in the file stays. When all is there, no file is changed.
+- When git ignores such a file and does not track it, the command prints the ignore file, the number of the line and its
+  text, also when that is your own ignore file outside of the repository. Take the line out, or add the file with
+  `git add --force`.
+- A file that cannot be read as settings, that is a link to a place outside of the checkout, or that holds another text
+  where the whole file is Satelle's, is left as it is. The command goes on with the other programs, names that file with
+  the reason, and ends with an error.
+
+A hook is a help and no wall. Whoever has the files can take it out, and a session that is opened elsewhere does not have
+it. A rule that has to hold is held by a gate of the workflow: see
+[The workflow files](SUBSTRATE.md#the-workflow-files).
+
 ## Tell a session what waits
 
 An agent session that a person opens in the factory knows nothing of Satelle by itself, and may ask its questions only
@@ -3752,7 +3811,8 @@ them.
 It prints nothing in a folder that is no factory, and nothing to an agent, a script or a gate that Satelle started.
 
 `satelle init` installs the brief in a new factory, so that each session of Claude Code gets it. In a factory that was
-made before, or where `init` left the file as it was, run this once in the checkout:
+made before, or where `init` left the file as it was, [`satelle install hooks`](#install-the-hooks-of-satelle) brings this
+hook with all others. For this one alone, run this once in the checkout:
 
 ```sh
 satelle claude install brief
@@ -3783,7 +3843,8 @@ reads at the start, such as `AGENTS.md`, that it runs `satelle brief` first, and
 ## Keep a session from what another repository owns
 
 `owns.toml` says which repository owns which command: see [owns.toml](SUBSTRATE.md#ownstoml). For the sessions that a
-person opens, run the line of each program that is used, once, in the checkout of the factory:
+person opens, [`satelle install hooks`](#install-the-hooks-of-satelle) brings the hook of each program with all others. For
+this one alone, run the line of each program that is used, once, in the checkout of the factory:
 
 ```sh
 satelle claude install owns
@@ -3799,8 +3860,9 @@ satelle pi install owns
 | `agy` | `.agents/hooks.json`, under the key `satelle-owns` |
 | `pi` | `.pi/extensions/satelle-owns.ts` |
 
-- Every other hook and setting in the file stays, and run again it changes nothing. Commit the file. The file for `pi` is
-  Satelle's alone: when it holds another text it is left as it is, and the command says so.
+- An earlier form of this hook is replaced. Every other hook and setting in the file stays, and run again it changes
+  nothing. Commit the file. The file for `pi` is Satelle's alone: when it holds another text it is left as it is, and the
+  command says so.
 - Whoever opens the factory needs `satelle` on the `PATH`.
 - `grok`, `agy` and `pi` read the file only once the person trusts the folder.
 - `grok` also reads the hook of `claude`. Where both are there, it asks once for each command.
@@ -3820,7 +3882,7 @@ The agent of a step:
   the commands it may run. It is asked only where the file above is in the checkout of its repository.
 - `pi` does no step.
 
-It stops a slip and is no lock:
+It stops a slip and is no lock, as [every hook](#install-the-hooks-of-satelle):
 
 - A command inside a script is not seen. Nor is one that another program starts, such as `env`, `timeout` or `xargs`.
 - A session that is opened in a checkout without the hook is not asked.
@@ -4701,7 +4763,11 @@ satelle update
   brings it still goes to all at once.
 - [When a machine makes its state](#when-a-machine-makes-its-state) says when a machine
   leads again after its update.
-- Set that key only when every machine runs a release that knows it. A program
+- A machine of [a pool](SUBSTRATE.md#a-pool-of-machines) may take the release in this way before it is replaced. It is
+  still replaced when its turn for that comes, one machine after the other, and the new one
+  starts with an empty disk. That needs no `machine.follow_prime`, and `pool.follow_prime = false`
+  switches it off.
+- Set `machine.follow_prime` only when every machine runs a release that knows it. A program
   from before cannot read the applied commit then, and gets no work.
   The same goes for the table `parallel`.
 - `satelle status` and the page Status show what each machine runs, mark the
@@ -5170,6 +5236,80 @@ What the limits of the server rest on:
 - A processor of the machine that measures may be faster or slower than one of Fly.
 - The database has no limit and is on the same machine. The way to a database
   elsewhere comes on top, once for each statement.
+
+### Whether the built server bears a factory of real size
+
+`sh scripts/real-size.sh` builds `satelle-server` and `satelle-hub` from the
+checkout, makes a factory of real size, and runs the server against it for three
+minutes within the memory and the processors that it has when it is live. It
+takes no address: the database, the sign-in and GitHub are stand-ins on this machine.
+
+The run begins like a release. The programs of the release before, which are built
+from its tag, make the tables, prepare the pages of the factory and let the machines
+join. Then they end, and the server of the checkout starts on what they left. What
+it adds to the tables is not filled yet, and from the moment that it listens two
+people open each page at the same time, again and again.
+
+| Command | What it does |
+|---|---|
+| `sh scripts/real-size.sh` | the whole run, for a release |
+| `sh scripts/real-size.sh machines` | opens one page alone, for a minute at most, and ends as soon as a limit is passed; for use while you work on that page. The others are `active`, `stories`, `status`, `story` and `request` |
+| `sh scripts/real-size.sh --from v2.3.483` | takes the release before from this tag or commit, also with the name of a page after it |
+
+Without `--from` the release before is the newest one in the history of the checkout,
+other than the checkout itself. So a fault that only shows while the rows of an
+earlier release are filled needs `--from` with the release before that one.
+
+Its last line says how it ended:
+
+| Exit code | Last line begins with | What it means |
+|---|---|---|
+| 0 | `passed: ` | no limit was passed; the line has the peak of the memory, the slowest page, and how long a page was behind |
+| 1 | `failed: ` | the line names each limit that was passed, with what was measured and when |
+| 69 | `neither passed nor failed: this machine lacks `, or `with-postgres: no Postgres for the tests: ` | this machine lacks what the line names |
+| 70 | `neither passed nor failed: the run broke off`, or what the compiler says | the programs were not built, or the run broke off for another reason than a limit |
+
+The run fails when:
+
+- `satelle-server` ends before it is told to;
+- its memory passes its limit at any time from its start;
+- one of the pages Active, Stories, Machines, Status, an open story and a finished
+  request takes too long. A page that is refused counts from when it was first asked for
+  until it is shown;
+- a page says for too long that it is behind, or that the factory is being read.
+
+A finished request of that factory has ended its six steps and waits until its
+stories have ended, so it is still open. The files of each of its steps stay named in
+what the server reads of it.
+
+**All sizes are in `internal/realsize/sizes.go`**: those of the factory, the
+number of machines, the three minutes, the memory, the processors and the limits.
+Raise them there when a factory in use has outgrown them.
+
+The machines call the hub as the program of this commit does: see
+[what the pages cost](#what-the-pages-cost-on-a-real-ledger). The program asks for
+a git token each time git asks a remote for something, and has no pace of its own
+for that. The most regular of these is the prime, which asks each repository once a
+minute what reached its branch. So each machine asks for one token a minute.
+
+How the share of the processor is worked out:
+
+- The server has the size `shared-cpu-4x` with 1 GB: four processors, 1 GB of memory
+  and no swap.
+- [Fly gives](https://fly.io/docs/machines/cpu-performance/) 5 ms in each 80 ms for
+  each shared processor, and the processors of a machine share what they are given.
+  Four times 5 ms is 20 ms in each 80 ms, on whichever of the four: 25% of one
+  processor.
+- Fly lets a machine save up what it does not use, and spend it at full speed. The
+  run gives no such reserve, so it shows a server that has used it up.
+
+With systemd for the user a control group holds the server to this. Without it the
+test does: it stops the server for the rest of the 80 ms when it has had its 20 ms,
+and ends it when it takes more than 1 GB.
+
+It needs Linux, Go, `git` with the tags of the releases, `tar`, `taskset`, four
+processors and [Postgres or Docker](#prerequisites). Other work on the machine makes the pages
+slower.
 
 ### What the calls of the machines cost
 

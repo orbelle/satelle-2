@@ -294,8 +294,8 @@ func (k *kept) worded(ids ...string) {
 	if talks := slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return !k.book.Talkative(id) }); len(talks) != 0 && !k.unread {
 		all, err := k.live.Histories(talks)
 		k.misses(err)
-		for id, h := range all {
-			k.fails(k.book.Restores(id, h.Events))
+		for id, events := range all {
+			k.fails(k.book.Restores(id, events))
 		}
 	}
 	for _, id := range ids {

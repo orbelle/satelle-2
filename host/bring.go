@@ -37,6 +37,13 @@ func (r Repository) remote(ctx context.Context) (string, error) {
 
 func shared(id, commit string) string { return fmt.Sprintf("refs/heads/satelle/%s.%.12s", id, commit) }
 
+func (f *Factory) pushes(id, commit string) { f.pushed.Store(shared(id, commit), id) }
+
+func (f *Factory) hasPushed(id, commit string) bool {
+	_, has := f.pushed.Load(shared(id, commit))
+	return has
+}
+
 func (p place) publish(ctx context.Context, commit string) error {
 	remote, err := p.repository.remote(ctx)
 	if err != nil {
@@ -52,7 +59,7 @@ func (f *Factory) brings(ctx context.Context, p place, commit string) error {
 	if !p.hasCommits() {
 		return f.sendFiles(ctx, p, commit)
 	}
-	return f.minds(ctx, "the commits of "+p.id+" at the git remote of "+repositoryOf(p.name), stuck{item: p.id, name: p.name, repository: p.repository, try: func(ctx context.Context) error {
+	return f.minds(ctx, "the commits of "+p.id+" at the git remote of "+repositoryOf(p.name), stuck{item: p.id, name: p.name, repository: p.repository, sends: true, try: func(ctx context.Context) error {
 		return p.publish(ctx, commit)
 	}})
 }
@@ -107,7 +114,7 @@ func (f *Factory) publish(ctx context.Context, id string) {
 		return
 	}
 	if head != "" && p.publish(ctx, head) == nil {
-		f.pushed.Store(id, head)
+		f.pushes(id, head)
 	}
 }
 
@@ -649,7 +656,7 @@ func (f *Factory) ended(id string) (revision string, ended bool) {
 }
 
 func (f *Factory) forgets() {
-	for _, of := range []*sync.Map{&f.got, &f.pushed, &f.absent, &f.unpushed, &f.waits} {
+	for _, of := range []*sync.Map{&f.got, &f.absent, &f.unpushed, &f.waits} {
 		of.Range(func(id, _ any) bool {
 			if _, over := f.ended(id.(string)); over {
 				of.Delete(id)
@@ -657,6 +664,12 @@ func (f *Factory) forgets() {
 			return true
 		})
 	}
+	f.pushed.Range(func(at, id any) bool {
+		if _, over := f.ended(id.(string)); over {
+			f.pushed.Delete(at)
+		}
+		return true
+	})
 	f.tried.Range(func(of, _ any) bool {
 		if _, over := f.ended(of.(piece).item); over {
 			f.tried.Delete(of)
@@ -770,7 +783,7 @@ func (f *Factory) sharedNow(ctx context.Context, s saved, err error, missing boo
 			return
 		}
 		if err == nil {
-			f.pushed.Store(s.id, s.revision)
+			f.pushes(s.id, s.revision)
 			f.got.Store(s.id, s.revision)
 			f.paused.Delete(s.ref())
 			f.absent.Delete(s.id)

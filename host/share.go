@@ -40,7 +40,10 @@ const (
 	nothingNew = query.NothingNew
 )
 
-const nothingMore = query.NothingMore
+const (
+	nothingMore = query.NothingMore
+	nothingLast = query.NothingLast
+)
 
 type refusing int
 
@@ -533,15 +536,9 @@ func (f *Factory) carryOut(ctx context.Context, a engine.Action) parcel {
 		p.Unfit = true
 		return p
 	}
-	var r engine.Report
-	if a.Gate != "" && h.at() == nil && p.commit(ctx, "HEAD") != a.Revision.ID {
-		h.goes(after)
-		r = engine.Report{Verdict: engine.Cannot, Barred: true, Reason: fmt.Sprintf("the work of %s goes on from %s here, and that is judged next", a.Item, a.Revision.ID)}
-	} else {
-		r = f.runners[a.Kind].Run(ctx, a)
-	}
-	if r = givesBack(r); r.Lost != "" {
-		return parcel{Report: engine.Report{Lacks: r.Lacks}, Lost: r.Lost, Unfit: r.Lacks != "" || f.lacksNoSecretOf(ctx, a)}
+	r := givesBack(f.runners[a.Kind].Run(ctx, a))
+	if r.Lost != "" {
+		return parcel{Report: engine.Report{Lacks: r.Lacks}, Lost: r.Lost, Unfit: r.Lacks != "" || !r.Barred && f.lacksNoSecretOf(ctx, a)}
 	}
 	if a.Gate == "" && r.Now == nil {
 		if why := f.endsWithoutApplied(ctx, a); why != "" {
@@ -675,7 +672,7 @@ func (s spread) Run(ctx context.Context, a engine.Action) engine.Report {
 				return r
 			}
 			cut := f.isCut(a)
-			if !cut && f.lacksNoSecretOf(ctx, a) {
+			if !cut && !r.Barred && f.lacksNoSecretOf(ctx, a) {
 				f.givenBack(refusal{a.Item, a.Step, who}, r)
 			}
 			if cut || r.Lacks != "" && a.Gate == "" {
@@ -715,7 +712,7 @@ func (s spread) Run(ctx context.Context, a engine.Action) engine.Report {
 			f.gaveBack.Store(refusal{worker: who}, back{time.Now().Add(silence), r.Lost})
 		}
 	} else if p.Now != nil {
-		f.pushed.Store(a.Item, p.Now.ID)
+		f.pushes(a.Item, p.Now.ID)
 		ctx, cancel := context.WithTimeout(ctx, answering)
 		defer cancel()
 		if at, err := f.place(ctx, a.Item); err == nil && at.hasCommits() && at.repository.there(ctx) == nil {
@@ -747,7 +744,7 @@ func (f *Factory) safe(ctx context.Context, a engine.Action, r engine.Report, be
 	}
 	if made.Lost == "" {
 		if now.ID != a.Revision.ID {
-			f.pushed.Store(a.Item, now.ID)
+			f.pushes(a.Item, now.ID)
 		}
 		r.Now = &now
 		return r
@@ -860,6 +857,8 @@ type offer struct {
 
 	Unbrought []Unbrought `json:"unbrought,omitempty"`
 
+	Unsent string `json:"unsent,omitempty"`
+
 	Runs   *cloud.Program `json:"runs,omitempty"`
 	Making bool           `json:"making,omitempty"`
 	Turn   *cloud.Turn    `json:"turn,omitempty"`
@@ -901,6 +900,8 @@ type offer struct {
 	Pool *poolOffer `json:"pool,omitempty"`
 
 	Still *stillSaid `json:"still,omitempty"`
+
+	Others *besides `json:"others,omitempty"`
 }
 
 type obstacle struct {
@@ -1039,7 +1040,7 @@ func (f *Factory) seatOf(ctx context.Context, c Config, a engine.Action) (who, w
 		if why := f.turnAt(f.inForce(c), cloud.Host{This: true}, a); why != "" {
 			return "", why, nil, nil, true
 		}
-		if why := f.shortHere(a); why != "" {
+		if why := f.keptBack(cloud.Host{This: true}, a); why != "" {
 			return "", why, []string{f.me()}, nil, false
 		}
 		if !check {
@@ -1142,8 +1143,8 @@ func (f *Factory) turnAt(r engine.Running, h cloud.Host, a engine.Action) string
 		items = append(items, item)
 	}
 	turn := fmt.Sprintf("it waits for its turn: %d of %d heavy gates run there, of %s", len(run), most, strings.Join(slices.Compact(items), ", "))
-	if short := f.shortFor(h, a); short != "" {
-		turn += ", and " + short
+	if back := f.keptBack(h, a); back != "" {
+		turn += ", and " + back
 	}
 	return turn
 }
@@ -1293,7 +1294,7 @@ func (f *Factory) keepsSecond(ctx context.Context, hosts []cloud.Host, running e
 		return ""
 	}
 	h := hosts[i]
-	barred := f.rests(running, h, a) != "" || f.lacksRole(a, h, h.This) != "" || f.shortFor(h, a) != ""
+	barred := f.rests(running, h, a) != "" || f.lacksRole(a, h, h.This) != "" || f.keptBack(h, a) != ""
 	if !barred {
 		o, said := f.offerOf(h)
 		_, _, is := f.suits(ctx, h, o, said, a, target)
@@ -1425,7 +1426,7 @@ func (f *Factory) unfit(ctx context.Context, h cloud.Host, a engine.Action, targ
 }
 
 func (f *Factory) roomAt(ctx context.Context, h cloud.Host, o offer, a engine.Action, held map[string][]engine.Action) (why string, is refusing) {
-	if why := f.shortFor(h, a); why != "" {
+	if why := f.keptBack(h, a); why != "" {
 		return why, crowded
 	}
 	if a.Kind == engine.KindCheck {
@@ -1526,7 +1527,7 @@ func (f *Factory) unsent(a engine.Action, target string) string {
 		return ""
 	}
 	for _, c := range append([]engine.Carried{{Item: a.Item, Revision: a.Revision}}, a.Carries...) {
-		if at, _ := f.pushed.Load(c.Item); c.Revision.ID != "" && at != c.Revision.ID {
+		if c.Revision.ID != "" && !f.hasPushed(c.Item, c.Revision.ID) {
 			return fmt.Sprintf("commit %.12s of %s is not at the git remote yet", c.Revision.ID, c.Item)
 		}
 	}
@@ -1546,7 +1547,7 @@ func (f *Factory) onItsWay(a engine.Action) (comes bool) {
 	f.Book.View(func(_ engine.Applied, state engine.State) {
 		for _, c := range append([]engine.Carried{{Item: a.Item, Revision: a.Revision}}, a.Carries...) {
 			id := c.Revision.ID
-			if at, _ := f.pushed.Load(c.Item); id == "" || at == id {
+			if id == "" || f.hasPushed(c.Item, id) {
 				continue
 			}
 			it := state.Items[c.Item]

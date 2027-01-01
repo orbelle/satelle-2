@@ -18,6 +18,7 @@ const (
 	Nobody      = "no machine can do it: "
 	NothingNew  = "it takes nothing new: max_stories is 0"
 	NothingMore = "it takes nothing new: it is being stopped"
+	NothingLast = "it takes nothing new: it is being replaced"
 
 	CanRunAtStart = "SATELLE_CAN_RUN"
 )
@@ -85,6 +86,7 @@ type Crew struct {
 	Serving bool
 	Own     Own
 	Stopped []string
+	Turn    string
 }
 
 func (c Crew) machineOf(h cloud.Host) string {
@@ -186,14 +188,26 @@ func (c Crew) withoutRole(a engine.Action, stays bool) string {
 	return waitsFor(a.Workflow, roles) + ": " + engine.WorkOf(a.Gate)
 }
 
-func (c Crew) IsStopped(h cloud.Host) bool {
-	open := c.State.Pool
-	return open.Stops(h.Worker()) || open != nil && open.Act == engine.PoolStop && open.Worker == "" && open.Machine == h.Machine || slices.Contains(c.Stopped, h.Worker())
+func (c Crew) givesUp(h cloud.Host) string {
+	open, last, who := c.State.Pool, c.State.Roll.Renewal, h.Worker()
+	switch {
+	case last != nil && !last.Failed && last.Worker == who, open.Stops(who) && open.Act == engine.PoolReplace:
+		return NothingLast
+	case open.Stops(who), open != nil && open.Act == engine.PoolStop && open.Worker == "" && open.Machine == h.Machine:
+		return NothingMore
+	case c.Turn != "" && c.Turn == who:
+		return NothingLast
+	case slices.Contains(c.Stopped, who):
+		return NothingMore
+	}
+	return ""
 }
 
+func (c Crew) IsStopped(h cloud.Host) bool { return c.givesUp(h) != "" }
+
 func (c Crew) Rests(r engine.Running, h cloud.Host, a engine.Action) string {
-	if c.IsStopped(h) {
-		return NothingMore
+	if why := c.givesUp(h); why != "" {
+		return why
 	}
 	if it := c.State.Items[a.Item]; !r.TakesNothing(c.machineOf(h)) || it != nil && it.Run != nil && it.Run.Machine != "" {
 		return ""

@@ -22,6 +22,7 @@ import (
 const (
 	talesAtOnce = 20
 	talesFor    = 25 * time.Millisecond
+	pageFor     = 500 * time.Millisecond
 
 	ofSubject = "e.factory = $1 AND left(" + liveSubject + ", 100) = left(%[1]s, 100) AND " + liveSubject + " = %[1]s"
 
@@ -39,10 +40,9 @@ var (
 
 	toldOf = "SELECT e.event FROM unnest($2::text[]) s (id) CROSS JOIN LATERAL (SELECT e.sequence, e.event FROM cloud.events e WHERE " + fmt.Sprintf(ofSubject, "s.id") + " OFFSET 0) e ORDER BY e.sequence"
 
-	historyOf = `WITH i AS MATERIALIZED (SELECT i.id, CASE WHEN NOT ` + lacksTale + ` THEN i.tale::text END AS tale, CASE jsonb_typeof(i.state->'Stories') WHEN 'array' THEN i.state->'Stories' ELSE '[]' END AS stories FROM cloud.live_items i WHERE factory = $1 AND id = ANY($2))
-		SELECT i.id, 0::bigint, NULL::text, i.tale FROM i
-		UNION ALL SELECT i.id, e.sequence, e.event, NULL FROM i CROSS JOIN LATERAL (SELECT e.sequence, e.event FROM cloud.events e WHERE ` + fmt.Sprintf(ofSubject, "i.id") + ` OFFSET 0) e
-		UNION ALL SELECT i.id, e.sequence, e.event, NULL FROM i CROSS JOIN LATERAL jsonb_array_elements_text(i.stories) s (id) CROSS JOIN LATERAL (SELECT e.sequence, e.event FROM cloud.events e WHERE ` + fmt.Sprintf(ofSubject, "s.id") + ` AND strpos(e.event, '"Operation":"` + engine.OpCreated + `"') <> 0 OFFSET 0) e
+	historyOf = `WITH i AS MATERIALIZED (SELECT i.id, CASE jsonb_typeof(i.state->'Stories') WHEN 'array' THEN i.state->'Stories' ELSE '[]' END AS stories FROM cloud.live_items i WHERE factory = $1 AND id = ANY($2))
+		SELECT i.id, e.sequence, e.event FROM i CROSS JOIN LATERAL (SELECT e.sequence, e.event FROM cloud.events e WHERE ` + fmt.Sprintf(ofSubject, "i.id") + ` OFFSET 0) e
+		UNION ALL SELECT i.id, e.sequence, e.event FROM i CROSS JOIN LATERAL jsonb_array_elements_text(i.stories) s (id) CROSS JOIN LATERAL (SELECT e.sequence, e.event FROM cloud.events e WHERE ` + fmt.Sprintf(ofSubject, "s.id") + ` AND strpos(e.event, '"Operation":"` + engine.OpCreated + `"') <> 0 OFFSET 0) e
 		ORDER BY 2`
 
 	crewsOf = "SELECT e.event FROM (SELECT '' AS id UNION SELECT version FROM cloud.live_sets WHERE factory = $1) s CROSS JOIN LATERAL (SELECT e.sequence, e.event FROM cloud.events e WHERE " + fmt.Sprintf(ofSubject, "s.id") +
@@ -140,53 +140,34 @@ func (r *liveRows) crews() ([]engine.Crew, error) {
 	return r.crew, nil
 }
 
-type History struct {
-	Tale   *engine.Tale
-	Events []ledger.Event
-}
-
-func (r *liveRows) histories(head engine.LiveHead, ids []string) (map[string]*History, error) {
-	all := map[string]*History{}
+func (r *liveRows) histories(last uint64, ids []string) (map[string][]ledger.Event, error) {
+	all := map[string][]ledger.Event{}
 	rows, err := r.tx.Query(r.ctx, historyOf, r.factory, texts(ids))
 	if err != nil {
 		return nil, r.breaks(err)
 	}
-	var id string
+	var id, told string
 	var at int64
-	var told, tale *string
-	_, err = pgx.ForEachRow(rows, []any{&id, &at, &told, &tale}, func() (err error) {
-		h := all[id]
-		if h == nil {
-			h = &History{}
-			all[id] = h
+	_, err = pgx.ForEachRow(rows, []any{&id, &at, &told}, func() error {
+		var e ledger.Event
+		if err := json.Unmarshal([]byte(told), &e); err != nil {
+			return err
 		}
-		switch {
-		case told != nil:
-			var e ledger.Event
-			if err := json.Unmarshal([]byte(*told), &e); err != nil {
-				return err
-			}
-			if takes := engine.TakenBy(e); e.Subject == id || takes != nil && slices.Contains(takes.Requests, id) {
-				h.Events = append(h.Events, e)
-			}
-		case tale != nil:
-			h.Tale, err = engine.ReadTale([]byte(*tale))
+		if takes := engine.TakenBy(e); e.Sequence <= last && (e.Subject == id || takes != nil && slices.Contains(takes.Requests, id)) {
+			all[id] = append(all[id], e)
 		}
-		return err
+		return nil
 	})
+	return all, r.breaks(err)
+}
+
+func (r *liveRows) taleOf(head engine.LiveHead, id string) (*engine.Tale, error) {
+	events, err := r.histories(head.Sequence, []string{id})
 	if err != nil {
-		return nil, r.breaks(err)
+		return nil, err
 	}
-	for id, h := range all {
-		h.Events = slices.DeleteFunc(h.Events, func(e ledger.Event) bool { return e.Sequence > head.Sequence })
-		if h.Tale == nil {
-			h.Tale, _ = engine.TaleOf(head, r, id, h.Events, r.crews)
-			if r.broke != nil {
-				return nil, r.broke
-			}
-		}
-	}
-	return all, nil
+	t, _ := engine.TaleOf(head, r, id, events[id], r.crews)
+	return t, r.broke
 }
 
 func (l *Live) Log(id string, took []uint64) (log []uint64, err error) {
@@ -197,11 +178,11 @@ func (l *Live) Log(id string, took []uint64) (log []uint64, err error) {
 	return log, err
 }
 
-func (l *Live) Histories(ids []string) (map[string]*History, error) {
+func (l *Live) Histories(ids []string) (map[string][]ledger.Event, error) {
 	if len(ids) == 1 && l.told.of(ids[0]) && l.told.Whole {
-		return map[string]*History{ids[0]: {l.told.tale, l.told.events}}, nil
+		return map[string][]ledger.Event{ids[0]: l.told.events}, nil
 	}
-	return l.histories(l.LiveHead, ids)
+	return l.histories(l.Sequence, ids)
 }
 
 func numbersOf(events []ledger.Event) (all []uint64) {
@@ -373,14 +354,14 @@ func (s *Server) addsTales(ctx context.Context, factory int64) (more bool, err e
 				more = true
 				break
 			}
-			all, err := w.histories(head, []string{it.ID})
+			t, err := w.taleOf(head, it.ID)
 			if err != nil {
 				return err
 			}
 			var said struct{ Messages, Wishes []struct{} }
 			json.Unmarshal([]byte(it.State), &said)
 			it.Messages, it.Wishes = make([]engine.Message, len(said.Messages)), make([]engine.Wish, len(said.Wishes))
-			b.Queue(putsTale, append(append([]any{factory, it.ID}, taleColumns(all[it.ID].Tale, it.Item)...), len(Schema))...)
+			b.Queue(putsTale, append(append([]any{factory, it.ID}, taleColumns(t, it.Item)...), len(Schema))...)
 			ids, w.raised = append(ids, it.ID), append(w.raised, SectionOf(it.ID))
 		}
 		if b.Len() == 0 {
@@ -393,17 +374,26 @@ func (s *Server) addsTales(ctx context.Context, factory int64) (more bool, err e
 }
 
 func (l *Live) tales(ids []string) (map[string]*engine.Tale, error) {
-	all := map[string]*engine.Tale{}
-	for some := range slices.Chunk(ids, page) {
-		found, err := l.Histories(some)
+	if l.made == nil {
+		l.made = map[string]*engine.Tale{}
+	}
+	for _, id := range ids {
+		if l.made[id] != nil {
+			continue
+		}
+		if len(l.made) >= talesAtOnce || l.spent >= pageFor {
+			l.Partly = true
+			break
+		}
+		began := time.Now()
+		t, err := l.taleOf(l.LiveHead, id)
 		if err != nil {
 			return nil, err
 		}
-		for id, h := range found {
-			all[id] = h.Tale
-		}
+		l.made[id] = t
+		l.spent += time.Since(began)
 	}
-	return all, nil
+	return l.made, nil
 }
 
 func (l *Live) besides(gap *[]ledger.Event) error {

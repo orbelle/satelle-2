@@ -516,6 +516,16 @@ func (c call) pool(p host.PoolStatus) {
 	if p.Call != "" {
 		lines = append(lines, "asked to "+poolCall(p.Call)+" since "+clock(*p.Since))
 	}
+	if r := p.Replaces; r != nil {
+		lines = append(lines, replaces(*r))
+	}
+	if len(p.Due) != 0 {
+		var due []string
+		for _, d := range p.Due {
+			due = append(due, fmt.Sprintf("%s (%s)", d.Machine, d.Reason))
+		}
+		lines = append(lines, "still to be replaced: "+strings.Join(due, ", "))
+	}
 	if f := p.Failure; f != nil {
 		lines = append(lines, fmt.Sprintf("%s failed, and the next try is at %s: %s", poolCall(f.Call), clock(f.Next), f.Why))
 	}
@@ -523,6 +533,18 @@ func (c call) pool(p host.PoolStatus) {
 		lines = append(lines, "nothing is started or stopped: "+p.Why)
 	}
 	c.under(plainly(lines...)...)
+}
+
+func replaces(r host.PoolTurn) string {
+	switch {
+	case r.Called && r.New != "":
+		return fmt.Sprintf("%s was replaced by %s, which has not joined and passed its machine check yet, since %s: %s", r.Machine, r.New, clock(r.Since), r.Reason)
+	case r.Called:
+		return fmt.Sprintf("%s was replaced, and no new machine has joined and passed its machine check yet, since %s: %s", r.Machine, clock(r.Since), r.Reason)
+	case r.Holds != "":
+		return fmt.Sprintf("being replaced: %s, since %s: %s; it waits, for it still holds what was not sent: %s", r.Machine, clock(r.Since), r.Reason, r.Holds)
+	}
+	return fmt.Sprintf("being replaced: %s, since %s: %s", r.Machine, clock(r.Since), r.Reason)
 }
 
 func (c call) asks(all []engine.Asked) {
@@ -612,7 +634,7 @@ func head(s host.Status) []string {
 		lines = append(lines, own)
 	}
 	switch {
-	case s.Machine != nil && known && own.Max == 0 && s.Machine.Short == nil:
+	case s.Machine != nil && known && own.Max == 0 && s.Machine.Short == nil && len(s.Machine.Held) == 0:
 		lines = append(lines, "load: "+s.Machine.Measured())
 	case s.Machine != nil:
 		lines = append(lines, "load: "+heldBack(*s.Machine), s.Machine.Measured())
@@ -767,7 +789,7 @@ func tagsSaid(tags []string) string {
 }
 
 func heldBack(l cloud.Load) string {
-	if l.Short != nil || l.By == "" || strings.HasPrefix(l.Why, l.By) {
+	if l.Short != nil || len(l.Held) != 0 || l.By == "" || strings.HasPrefix(l.Why, l.By) {
 		return l.Takes()
 	}
 	return l.Takes() + ", held back by " + l.By
@@ -1463,7 +1485,7 @@ func (c call) hosts(joined host.Joined, runs []host.Line, unheard []host.Unheard
 		load := ""
 		if l := h.Load(); l != nil && !h.This {
 			load = l.Measured()
-			if !known || of.Max != 0 || l.Short != nil {
+			if !known || of.Max != 0 || l.Short != nil || len(l.Held) != 0 {
 				load = heldBack(*l) + "; " + load
 			}
 		}
@@ -1909,6 +1931,17 @@ func wordsOf(e entry, o *others) words {
 			what = append(what, string(a.Verdict))
 			said.Reason += "; the answer: " + plain(a.Answer)
 		}
+	case engine.OpPoolJoined:
+		var j engine.PoolJoin
+		json.Unmarshal(e.Evidence, &j)
+		what, said.Reason = []string{"saw", plain(j.Machine), "join the pool as", plain(staff.MachineRole(j.Role))}, ""
+		if j.Release != "" {
+			said.Reason = "the lead runs " + plain(j.Release)
+		}
+	case engine.OpPoolReplaced:
+		var r engine.PoolReplacement
+		json.Unmarshal(e.Evidence, &r)
+		what, said.Reason = []string{"replaced", plain(r.Machine), "by", plain(r.New)}, plain(r.Reason)
 	case engine.OpQuestionAsked:
 		var q engine.AskedOther
 		json.Unmarshal(e.Evidence, &q)
