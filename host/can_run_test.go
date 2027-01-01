@@ -107,6 +107,8 @@ func TestAMachineGetsTheWorkOfTheWorkflowsOfItsRoles(t *testing.T) {
 	for what, a := range workOf(ids[0], "tidy") {
 		w.goes("with nothing new and without the role: "+what+" of its own task", a, "", "it can run scribe, and workflow tidy is for smith")
 	}
+	w.sets("attic", "max_stories=")
+	w.sets("barn", "max_stories=")
 
 	w.put(map[string]string{"workflows/rules.toml": onlyRule, machinesFile: "max_stories = 9\n"})
 	w.joinedBy(map[string]offer{"box": {Items: 90}})
