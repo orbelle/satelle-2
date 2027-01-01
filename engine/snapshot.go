@@ -25,12 +25,16 @@ type Stock interface {
 	Shelf
 	Small(ids []string) ([]ShelfRow, error)
 	Ended(since time.Time) ([]ShelfRow, error)
+	Read(data []byte, into any) error
 }
+
+func Shelved() []any { return []any{rest{}, shade{}, Item{}, (*Set)(nil)} }
 
 type ShelfRow struct {
 	ID    string
 	Small bool
 	Data  []byte
+	Live  *LiveItem
 }
 
 type Kept struct {
@@ -117,10 +121,10 @@ func Restore(store Store, shelf Shelf, host string, now func() time.Time) (*Book
 
 func Resume(store Store, stock Stock, host string, now func() time.Time) (*Book, error) {
 	f := newFolder()
-	f.shelf, f.small, f.shades = stock, map[string]bool{}, map[string]bool{}
+	f.read, f.shelf, f.small, f.shades = stock.Read, stock, map[string]bool{}, map[string]bool{}
 	if sequence, _ := stock.Head(); sequence != 0 {
 		var err error
-		if f, err = unshelve(stock); err != nil {
+		if f, err = unshelve(stock, stock.Read); err != nil {
 			return nil, err
 		}
 	}
@@ -131,7 +135,7 @@ func Resume(store Store, stock Stock, host string, now func() time.Time) (*Book,
 	return &Book{store: store, now: now, host: host, f: f}, nil
 }
 
-func (b *Book) Loses(tell func(why error)) {
+func (b *Book) Loses(tell func(why error) (done func(), err error)) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.lost = tell
@@ -149,7 +153,7 @@ func (b *Book) load() error {
 	if b.shelf == nil || b.f.shelf != nil {
 		return nil
 	}
-	f, err := unshelve(b.shelf)
+	f, err := unshelve(b.shelf, whole.Read)
 	if err == nil {
 		err = f.shelved()
 	}
@@ -167,7 +171,11 @@ func (b *Book) load() error {
 
 func (b *Book) anew(why error) error {
 	if b.shelf != nil && why != nil && b.lost != nil {
-		b.lost(why)
+		done, err := b.lost(why)
+		if err != nil {
+			return err
+		}
+		defer done()
 	}
 	b.shelf, b.f = nil, newFolder()
 	return b.sync()
@@ -188,19 +196,19 @@ func (b *Book) soundly(do func()) error {
 	return nil
 }
 
-func unshelve(shelf Shelf) (*folder, error) {
+func unshelve(shelf Shelf, read func(data []byte, into any) error) (*folder, error) {
 	data, err := shelf.Rest()
 	if err != nil {
 		return nil, err
 	}
 	var r rest
-	if err := whole.Read(data, &r); err != nil {
+	if err := read(data, &r); err != nil {
 		return nil, err
 	}
 	f := newFolder()
 	r.State.Items, r.State.Ran, r.State.landings = f.state.Items, f.state.Ran, f.state.landings
 	r.Applied.Sets = f.applied.Sets
-	f.applied, f.state, f.at, f.places, f.shelf = r.Applied, r.State, r.At, r.Places, shelf
+	f.applied, f.state, f.at, f.places, f.shelf, f.read = r.Applied, r.State, r.At, r.Places, shelf, read
 	f.small, f.shades = map[string]bool{}, map[string]bool{}
 	f.head.Sequence, f.head.Hash = shelf.Head()
 	for _, id := range r.Called {
@@ -222,27 +230,9 @@ func (f *folder) shelved() error {
 		return err
 	}
 	if f.stock != nil {
-		if err := f.recent(); err != nil {
+		if err := f.beside(); err != nil {
 			return err
 		}
-		f.meets(f.state.Line...)
-		for _, t := range f.state.Troubles {
-			f.meets(t.Stories()...)
-		}
-		for _, t := range f.state.Schedules {
-			for _, runs := range t.Runs {
-				if runs.Last != nil {
-					f.meets(runs.Last.Item)
-				}
-			}
-		}
-		var all []string
-		for id, it := range f.state.Items {
-			if !f.small[id] {
-				all = append(all, it.refers()...)
-			}
-		}
-		f.meets(all...)
 	}
 	f.state.endsAgain()
 	for _, of := range []map[string]*Item{f.called, f.placed} {
@@ -254,23 +244,56 @@ func (f *folder) shelved() error {
 	return f.fault
 }
 
+func (f *folder) beside() error {
+	if err := f.recent(); err != nil {
+		return err
+	}
+	needs, names := f.near()
+	f.meets(append(needs, names...)...)
+	return nil
+}
+
+func (f *folder) near() (needs, names []string) {
+	needs = slices.Clone(f.state.Line)
+	for _, t := range f.state.Troubles {
+		needs = append(needs, t.Stories()...)
+	}
+	for _, t := range f.state.Schedules {
+		for _, runs := range t.Runs {
+			if runs.Last != nil {
+				needs = append(needs, runs.Last.Item)
+			}
+		}
+	}
+	for id, it := range f.state.Items {
+		if !f.small[id] {
+			needs, names = append(needs, it.needs()...), append(names, it.names()...)
+		}
+	}
+	return needs, names
+}
+
 func (f *folder) puts(rows []ShelfRow) error {
+	if f.live != nil {
+		return f.livens(rows)
+	}
+	var fresh []string
 	for _, row := range rows {
 		if f.state.Items[row.ID] != nil {
 			continue
 		}
 		it, stub := &Item{}, shade{}
 		if row.Small {
-			if err := whole.Read(row.Data, &stub); err != nil {
+			if err := f.read(row.Data, &stub); err != nil {
 				return err
 			}
 			it, f.small[row.ID] = &stub.Item, true
-		} else if err := whole.Read(row.Data, it); err != nil {
+		} else if err := f.read(row.Data, it); err != nil {
 			return err
 		}
 		f.state.Items[row.ID] = it
 		if f.stock != nil {
-			f.state.Order = f.state.with(f.state.Order, it, true)
+			fresh = append(fresh, it.ID)
 		} else {
 			f.state.Order = append(f.state.Order, row.ID)
 		}
@@ -285,10 +308,11 @@ func (f *folder) puts(rows []ShelfRow) error {
 			f.applied.Sets[it.Version].Workflows[it.Workflow] = Workflow{Look: stub.Look}
 		}
 	}
+	f.state.Order = f.state.joined(f.state.Order, fresh)
 	return nil
 }
 
-func (f *folder) recent() error {
+func (f *folder) since() time.Time {
 	set, back := f.applied.set(f.applied.Current), Duration(0)
 	if w := set.Waiting; w != nil {
 		back = w.Window
@@ -296,7 +320,11 @@ func (f *folder) recent() error {
 	for _, g := range set.Gates {
 		back = max(back, g.Room)
 	}
-	rows, err := f.stock.Ended(f.at.Add(-time.Duration(back)))
+	return f.at.Add(-time.Duration(back))
+}
+
+func (f *folder) recent() error {
+	rows, err := f.stock.Ended(f.since())
 	if err != nil {
 		return err
 	}
@@ -326,15 +354,22 @@ func (f *folder) meets(ids ...string) {
 	}
 }
 
-func (it *Item) refers() []string {
-	all := slices.Concat([]string{it.Task, it.Raised.Item}, it.Stories, it.From)
-	for _, c := range it.Carries {
-		all = append(all, c.Item)
-	}
+func (it *Item) refers() []string { return append(it.needs(), it.names()...) }
+
+func (it *Item) names() []string {
+	all := slices.Clone(it.Stories)
 	for _, tag := range it.Tags {
 		if _, id, ok := strings.Cut(tag, ":"); ok {
 			all = append(all, id)
 		}
+	}
+	return all
+}
+
+func (it *Item) needs() []string {
+	all := append([]string{it.Task, it.Raised.Item}, it.From...)
+	for _, c := range it.Carries {
+		all = append(all, c.Item)
 	}
 	if it.Paused != nil {
 		all = append(all, it.Paused.After)
@@ -351,6 +386,9 @@ func (it *Item) refers() []string {
 func (b *Book) Meets(whole bool, ids ...string) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if whole && b.f.live != nil {
+		b.f.wholes(ids...)
+	}
 	b.f.meets(ids...)
 	for _, id := range ids {
 		if whole {
@@ -390,7 +428,7 @@ func (b *Book) Refers(ids ...string) error {
 
 func (s *State) endsAgain() {
 	for _, id := range s.Order {
-		if it := s.Items[id]; it.Ended {
+		if it := s.Items[id]; it.Ended && it.end.ID != "" {
 			s.Ends = append(s.Ends, it.end)
 		}
 	}
@@ -401,10 +439,14 @@ func (f *folder) fetch(version string) {
 	if _, ok := f.applied.Sets[version]; version == "" || ok && !f.shades[version] {
 		return
 	}
+	if f.live != nil {
+		f.fetches(version)
+		return
+	}
 	data, err := f.shelf.Set(version)
 	var set *Set
 	if err == nil {
-		err = whole.Read(data, &set)
+		err = f.read(data, &set)
 	}
 	if err != nil {
 		f.fault = err
@@ -428,10 +470,17 @@ func (f *folder) needs(it *Item) {
 }
 
 func (f *folder) item(id string) *Item {
+	if f.live != nil {
+		f.wholes(id)
+	}
 	f.meets(id)
 	it := f.state.Items[id]
 	if it != nil && f.changed != nil {
 		f.changed[id] = true
+	}
+	if it != nil && f.live != nil {
+		f.touches(it)
+		return it
 	}
 	if !f.small[id] {
 		return it
@@ -439,7 +488,7 @@ func (f *folder) item(id string) *Item {
 	data, err := f.shelf.Item(id)
 	var all Item
 	if err == nil {
-		err = whole.Read(data, &all)
+		err = f.read(data, &all)
 	}
 	if err != nil {
 		f.fault = err
@@ -482,7 +531,7 @@ func (b *Book) brief() (*folder, error) {
 	if b.short != nil {
 		return b.short, nil
 	}
-	f, err := unshelve(b.shelf)
+	f, err := unshelve(b.shelf, whole.Read)
 	for _, e := range b.later {
 		if err == nil {
 			err = f.unfit(f.ruled(e))
@@ -502,6 +551,8 @@ func (f *folder) ruled(e ledger.Event) error {
 		return with(e, func(v appliedEvent) { f.applied.puts(v) })
 	case strings.HasPrefix(e.Operation, "member."):
 		return f.member(e)
+	case e.Operation == OpRunningTaken || e.Operation == OpRunningSet:
+		return f.running(e)
 	}
 	return nil
 }
@@ -582,6 +633,13 @@ func unsaid(s State) []Stray {
 
 func (it *Item) settled() bool { return it.Ended && len(it.Open) == 0 && it.Call == nil }
 
+func (it *Item) unheard() bool { return it.Talk.Open != 0 || it.Code != nil && !it.Code.Read }
+
+func (it *Item) stillOpen() bool {
+	return !it.settled() || it.New() != 0 || it.unheard() || slices.ContainsFunc(it.Wishes, func(w Wish) bool { return w.State == WishOpen }) ||
+		slices.ContainsFunc(it.Messages, func(m Message) bool { return m.State == MessageWaits })
+}
+
 func (b *Book) Keep() (*Kept, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -619,8 +677,7 @@ func (b *Book) Keep() (*Kept, error) {
 		_, called := f.called[id]
 		_, placed := f.placed[id]
 		kept := KeptItem{ID: id, Place: it.place, Small: it.settled() && !called && !placed, End: it.end.seq}
-		kept.Held = !kept.Small || it.New() != 0 || slices.Contains(f.state.Unheard, id) || slices.ContainsFunc(it.Wishes, func(w Wish) bool { return w.State == WishOpen }) ||
-			slices.ContainsFunc(it.Messages, func(m Message) bool { return m.State == MessageWaits })
+		kept.Held = !kept.Small || it.stillOpen()
 		if kept.Row, err = whole.Write(shade{it.row(), set.Source, set.Workflows[it.Workflow].Look}); err != nil {
 			return nil, err
 		}

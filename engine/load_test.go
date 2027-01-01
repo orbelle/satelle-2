@@ -191,6 +191,14 @@ func TestCheckRefusesWhatCannotRun(t *testing.T) {
 		{"factory.toml", "[depends]", "[epics]\ntag = \"aim\"\n\n[offers]\ntag = \"aim\"\n\n[depends]", `offers: tag is "aim", which is the tag of epics`},
 		{"factory.toml", "[depends]", "[offers]\ntag = \"needs\"\nscripts = { \"a kiln\" = \"has-kiln\" }\n\n[depends]", `offers: scripts names "a kiln"`},
 		{"factory.toml", "[depends]", "[offers]\ntag = \"needs\"\nscripts = { kiln = \"\" }\n\n[depends]", "offers: scripts.kiln names no script"},
+		{"delivery.toml", `agent = "planner"`, "agent = \"planner\"\nadds_tags = [\"after:sto_1\"]", `step plan: adds_tags holds "after:sto_1", and depends names it`},
+		{"factory.toml", `review = "plan-review"`, "review = \"plan-review\"\nadds_tags = [\"after:sto_1\"]", `gate plan-review: adds_tags holds "after:sto_1", and depends names it`},
+		{"factory.toml", `category = "substrate"`, "tag = \"red\"\n[gates.look]\nreview = \"look\"\nagents = [\"reviewer\"]\nadds_tags = [\"red\"]\n[[workflows.rule]]\ncategory = \"substrate\"", `gate look: adds_tags holds "red", and workflows.rule names it`},
+		{"factory.toml", `review = "plan-review"`, "review = \"plan-review\"\nadds_tags = [\"urgent\"]\n[waiting]\nmin = 1\nmax = 5\nlast = \"1h\"\nwindow = \"1h\"\ntags = [\"urgent\"]\n[gates.look]\nreview = \"look\"", `gate plan-review: adds_tags holds "urgent", and waiting.tags names it`},
+		{"delivery.toml", "agent = \"planner\"", "agent = \"planner\"\nadds_tags = [\"bad\"]\n[[route]]\nfrom = [\"plan\"]\nto = \"cancelled\"\nwhen = { tag = \"bad\" }\n[steps.other]", `step plan: adds_tags holds "bad", and the route to cancelled of workflow delivery names it`},
+		{"delivery.toml", `agent = "planner"`, "agent = \"planner\"\nadds_tags = [\"two words\"]", `step plan: adds_tags holds "two words", and a tag is one word`},
+		{"delivery.toml", `command = "pr"`, "command = \"pr\"\nadds_tags = [\"big\"]", "step pr: it has adds_tags, and only an agent"},
+		{"factory.toml", `command = "vet"`, "command = \"vet\"\nadds_tags = [\"big\"]", "gate vet: it has adds_tags, and only an agent"},
 		{"factory.toml", `default = "delivery"`, `default = "none"`, `names workflow "none"`},
 		{"factory.toml", `default = "delivery"`, `faults = []`, "faults names no category"},
 		{"factory.toml", `default = "delivery"`, `faults = [""]`, `faults names "", and a category is one word`},
@@ -222,6 +230,8 @@ func TestCheckRefusesWhatCannotRun(t *testing.T) {
 		{"factory.toml", "[depends]", "[criteria]\nmatch = \"(AC)([0-9])\"\n\n[depends]", `criteria: match is "(AC)([0-9])", and it needs exactly one group`},
 		{"factory.toml", `command = "vet"`, "command = \"vet\"\ncriteria = true", "gate vet: it has criteria, and only a cold reader judges them"},
 		{"factory.toml", `command = "vet"`, "command = \"vet\"\nsatelle = true", "gate vet: it has satelle, and only a cold reader runs its commands"},
+		{"factory.toml", `command = "vet"`, "command = \"vet\"\nno_tools = true", "gate vet: it has no_tools, and only a cold reader can go without tools"},
+		{"factory.toml", `review = "code-review"`, "review = \"code-review\"\nsatelle = true\nno_tools = true", "gate review: it has no_tools and satelle, and a reader without tools runs no command"},
 		{"factory.toml", `review = "code-review"`, "review = \"code-review\"\ncriteria = true\nroom = \"1h\"", "gate review: it has criteria and room"},
 		{"delivery.toml", `command = "pr"`, "command = \"pr\"\ncriteria = true", "step pr: it has criteria, and only an agent judges them"},
 		{"factory.toml", "[gates.owner]\n", "[gates.owner]\ncarry_paths = true\n", "gate owner: it has carry_paths and no when.paths, so there are no files to compare"},
@@ -509,11 +519,11 @@ func TestIssueAfterIsRefusedOnAStepThatIsNotParked(t *testing.T) {
 	}
 }
 
-func TestOnlyACommandCanGoWithoutAPlace(t *testing.T) {
-	const fault = ": it has no_place, and only a step with a command can go without a place"
+func TestOnlyWorkOfACommandOrAnAgentCanGoWithoutAPlace(t *testing.T) {
+	const fault = ": it has no_place, and only a step with an agent or a command can go without a place"
 	for _, c := range []struct{ step, want string }{
 		{"pr", ""},
-		{"code", fault + ": the work of an agent is long and loads the machine, so it waits for a place"},
+		{"code", ""},
 		{"unit-tests", fault},
 		{"done", fault},
 		{"blocked", fault},
@@ -537,8 +547,25 @@ func TestOnlyACommandCanGoWithoutAPlace(t *testing.T) {
 	if _, err := Check(loaded(t, edited(t, "delivery.toml", "command = \"pr\"", "person = \"reader\"\nno_place = true"))); err == nil || !strings.Contains(err.Error(), "step pr"+fault) {
 		t.Errorf("the work of a person: %v", err)
 	}
-	if _, err := Load(edited(t, "factory.toml", "[gates.vet]", "[gates.vet]\nno_place = true")); err == nil || !strings.Contains(err.Error(), "gates.vet.no_place") {
-		t.Errorf("a gate: %v", err)
+	const doer = "it has no_place, and only a gate with a command or a cold reader can go without a place"
+	for _, c := range []struct{ gate, more, want string }{
+		{"vet", "", ""},
+		{"review", "", ""},
+		{"legal", "", "gate legal: " + doer},
+		{"owner", "", "gate owner: " + doer},
+		{"vet", "\napart = true", "gate vet: it has no_place and apart, and a gate that needs no place is not marked to run apart"},
+	} {
+		at := "[gates." + c.gate + "]"
+		set, got := loaded(t, edited(t, "factory.toml", at, at+"\nno_place = true"+c.more)), ""
+		if !set.Gates[c.gate].NoPlace {
+			t.Errorf("gate %s: the key is not read", c.gate)
+		}
+		if _, err := Check(set); err != nil {
+			got = err.Error()
+		}
+		if got != c.want {
+			t.Errorf("gate %s%s: %q, want %q", c.gate, c.more, got, c.want)
+		}
 	}
 }
 
@@ -605,6 +632,41 @@ func TestAC5PrimeIsOnlyForTheWorkOfAStep(t *testing.T) {
 	}
 }
 
+func TestAStepOfThePrimeNamesOnlyWordsThatHaveAScript(t *testing.T) {
+	const table = "[offers]\ntag = \"needs\"\n\n[offers.scripts]\nkiln = \"has-kiln\"\n\n[depends]"
+	for _, c := range []struct{ step, keys, table, want string }{
+		{"pr", "prime = true\nprime_offers = [\"kiln\"]", table, ""},
+		{"code", "prime = true\nprime_offers = [\"kiln\"]", table, ""},
+		{"pr", "prime_offers = [\"kiln\"]", table, "it has prime_offers, and only a step with prime = true waits for what the prime offers"},
+		{"pr", "prime = true\nprime_offers = [\"kiln\", \"klin\"]", table, "prime_offers names \"klin\", and offers.scripts names no script for it"},
+		{"pr", "prime = true\nprime_offers = [\"kiln\"]", "[depends]", "prime_offers names \"kiln\", and offers.scripts names no script for it"},
+	} {
+		at := "[steps." + c.step + "]"
+		dir := edited(t, "delivery.toml", at, at+"\n"+c.keys)
+		text, err := os.ReadFile(filepath.Join(dir, "factory.toml"))
+		if err == nil {
+			err = os.WriteFile(filepath.Join(dir, "factory.toml"), []byte(strings.Replace(string(text), "[depends]", c.table, 1)), 0o644)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		set := loaded(t, dir)
+		if words := set.Workflows["delivery"].Steps[c.step].PrimeOffers; len(words) == 0 || words[0] != "kiln" {
+			t.Errorf("%s: the key is read as %q", c.step, words)
+		}
+		got, want := "", c.want
+		if _, err := Check(set); err != nil {
+			got = err.Error()
+		}
+		if want != "" {
+			want = "workflow delivery, step " + c.step + ": " + want
+		}
+		if got != want {
+			t.Errorf("%s with %q: %q, want %q", c.step, c.keys, got, want)
+		}
+	}
+}
+
 func TestOnlyAGateThatIsGivenToAMachineCanBeMarkedToRunApart(t *testing.T) {
 	for gate, want := range map[string]string{
 		"vet":          "",
@@ -624,6 +686,33 @@ func TestOnlyAGateThatIsGivenToAMachineCanBeMarkedToRunApart(t *testing.T) {
 		}
 		if got != want {
 			t.Errorf("%s: %q, want %q", gate, got, want)
+		}
+	}
+}
+
+func TestOnlyAGateWithACommandIsMarkedHeavy(t *testing.T) {
+	const only = ": it has heavy = true, and only a gate with command is counted as heavy"
+	for _, c := range []struct{ gate, before, want string }{
+		{"vet", "", ""},
+		{"review", "", "gate review" + only},
+		{"owner", "", "gate owner" + only},
+		{"unit", "command = \"pr\"\nbefore_push = [\"unit\"]", "before_push names gate unit, and only a gate with command, and without room, apart and heavy, is judged before the push"},
+	} {
+		at := "[gates." + c.gate + "]"
+		files := []string{"factory.toml", at, at + "\nheavy = true"}
+		if c.before != "" {
+			files = append(files, "delivery.toml", `command = "pr"`, c.before)
+		}
+		set := loaded(t, edited(t, files...))
+		if !set.Gates[c.gate].Heavy {
+			t.Errorf("%s: the key is not read", c.gate)
+		}
+		got := ""
+		if _, err := Check(set); err != nil {
+			got = err.Error()
+		}
+		if got != c.want && (c.before == "" || !strings.Contains(got, c.want)) {
+			t.Errorf("%s: %q, want %q", c.gate, got, c.want)
 		}
 	}
 }

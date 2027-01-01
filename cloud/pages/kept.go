@@ -2,7 +2,6 @@ package pages
 
 import (
 	"cmp"
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,39 +16,39 @@ import (
 	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/cloud/store"
 	"github.com/orbelle/satelle/v2/engine"
-	flat "github.com/orbelle/satelle/v2/internal/whole"
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
 type kept struct {
 	id      string
 	name    string
-	origin  *store.State
-	stock   *stock
+	source  Source
+	live    *store.Live
 	broke   error
+	unread  bool
 	crewed  bool
-	behind  *lag
-	born    map[string]bool
 	passing map[uint64]*engine.OpenCall
-	wrote   wrote
 	head    uint64
 	last    time.Time
-	fresh   []ledger.Event
+	since   time.Time
 	book    *engine.Book
 	applied engine.Applied
 	state   engine.State
-	reader  *reads
+	said    map[uint64]ledger.Event
+	sides   map[string]*side
+	spoken  map[string]bool
+	tales   map[string]*engine.Tale
 	acts    map[string]ledger.Event
-	lately  []store.StateStay
-	stays   [][]stay
+	stays   []*engine.Tale
 	status  status
 	now     map[string][]line
 	views   []folder
 	next    folder
 	placed  map[string]placed
-	menu    labels
 	open    int
 	opened  map[string]int
+	awaits  int
+	awaited map[string]int
 	epics   []epic
 	aimed   []epic
 	hosts   []cloud.Host
@@ -57,10 +56,9 @@ type kept struct {
 	due     []engine.Action
 	waits   map[string]string
 	led     bool
-	since   time.Time
-	until   time.Time
 	figures map[int]map[string]*record
 
+	shown    string
 	asks     []string
 	heard    []cloud.Act
 	given    map[uint64]cloud.Act
@@ -71,31 +69,10 @@ type kept struct {
 	troubles map[uint64]*trouble
 	stops    []engine.Trouble
 	cleared  []uint64
-}
 
-type wrote struct {
-	acts     map[string]bool
-	troubles map[uint64]bool
-	strays   map[uint64]*engine.Stray
-}
-
-type lag struct {
-	event uint64
-	why   string
-}
-
-type judge struct {
-	kind           engine.Kind
-	agent, command string
-	Who            string
-	At             time.Time
-}
-
-type check struct {
-	item, step, gate, text string
-	event                  uint64
-	at                     time.Time
-	found                  []engine.Criterion
+	told   []string
+	broken []string
+	sent   []cloud.Act
 }
 
 type said struct {
@@ -112,98 +89,22 @@ type said struct {
 
 func (s said) where() string { return cmp.Or(s.Machine, s.Worker) }
 
-type visit struct {
-	Step    string
-	At      time.Time
-	Skipped bool
-	Hand    bool
-}
-
-type stay struct {
-	step string
-	at   time.Time
-}
-
 func newKept(id, name string) *kept {
-	return &kept{id: id, name: name, born: map[string]bool{}, passing: map[uint64]*engine.OpenCall{}, wrote: wrote{map[string]bool{}, map[uint64]bool{}, map[uint64]*engine.Stray{}},
-		figures: map[int]map[string]*record{}, acts: map[string]ledger.Event{}, troubles: map[uint64]*trouble{}}
+	return &kept{id: id, name: name, passing: map[uint64]*engine.OpenCall{}, figures: map[int]map[string]*record{}, acts: map[string]ledger.Event{}, troubles: map[uint64]*trouble{},
+		said: map[uint64]ledger.Event{}, sides: map[string]*side{}, spoken: map[string]bool{}, tales: map[string]*engine.Tale{}}
 }
 
 func (k *kept) closes() {
-	if k.origin != nil {
-		k.origin.Close()
-		k.origin = nil
+	if k.live != nil {
+		k.live.Close()
+		k.live = nil
 	}
 }
 
-func (k *kept) mended(err error) error {
-	o := k.origin
-	if o == nil || !errors.Is(err, flat.ErrDamaged) && !errors.Is(k.broke, flat.ErrDamaged) {
-		return err
-	}
-	k.closes()
-	return cmp.Or(o.MakeAgain(), errReading)
-}
-
-func (k *kept) Read(after uint64) ([]ledger.Event, error) {
-	i := slices.IndexFunc(k.fresh, func(e ledger.Event) bool { return e.Sequence > after })
-	if i < 0 {
-		return nil, nil
-	}
-	return k.fresh[i:], nil
-}
+func (k *kept) Read(uint64) ([]ledger.Event, error) { return nil, nil }
 
 func (k *kept) Append([]ledger.Event) error {
 	return errors.New("the pages do not write to a ledger")
-}
-
-func (h *Pages) refresh(ctx context.Context, k *kept) error {
-	k.closes()
-	until := time.Now().Add(patient)
-	for most := begins; ; {
-		o, err := h.source.State(ctx, k.id, h.form())
-		if err != nil {
-			return err
-		}
-		behind := o.Head - o.Sequence
-		if o.Remake {
-			behind = o.Head
-		}
-		if !h.late(o) || behind >= far || most < int(min(begins, behind)) || !time.Now().Before(until) {
-			k.origin = o
-			break
-		}
-		o.Close()
-		began := time.Now()
-		n, err := h.forward(o, until.Sub(began), &pace{awake: true}, most)
-		if err != nil {
-			return err
-		}
-		switch took := time.Since(began); {
-		case 0 < n && n < begins:
-			most = 0
-		case n != 0 && took > 0:
-			most = min(batch, int(time.Duration(n)*time.Until(until)/(2*took)))
-		}
-	}
-	o := k.origin
-	if !o.Made || o.Remake {
-		return errReading
-	}
-	hosts, reader, id, name := k.hosts, k.reader, k.id, k.name
-	*k = *newKept(id, name)
-	k.origin, k.hosts, k.reader = o, hosts, reader
-	if o.Sequence < o.Head {
-		k.behind = &lag{event: o.Sequence + 1}
-		if h.stays(o) {
-			k.behind.why = o.Fault
-		}
-	}
-	if err := k.opens(o, o.Held); err != nil {
-		return err
-	}
-	k.peopled(h.source.Access(ctx, k.id))
-	return k.decides()
 }
 
 func (k *kept) peopled(a Access) {
@@ -229,14 +130,15 @@ func (k *kept) lists(due []engine.Action) {
 		k.answered = k.given
 	}
 	k.status = k.summary(due)
-	k.stops = k.stopped(due)
+	views := engine.Views(k.applied, k.state, due, time.Now(), k.away())
+	k.stops = query.ListedIn(views, k.state)
 	k.now = map[string][]line{}
 	for _, l := range slices.Concat(k.status.Runs, k.status.Person, k.status.Orchestrator, k.status.OnHold, k.status.Waits, k.status.waiting()) {
 		if l.Item != "" {
 			k.now[l.Item] = append(k.now[l.Item], l)
 		}
 	}
-	k.sort(due)
+	k.sort(views)
 }
 
 func (k *kept) questions(it *engine.Item) (all []uint64) {
@@ -273,7 +175,7 @@ func (k *kept) waiting() (given map[uint64]cloud.Act, again map[string]*engine.O
 		}
 		if a.What == cloud.ActTakeBack {
 			g, found := givenAt(it, cmp.Or(a.For, k.acts[a.To].Sequence))
-			if found && it.Trial == nil && g.Over == "" && !it.Ended && it.Paused == nil && g.Asked().For == engine.ForPerson {
+			if found && it.Trial == nil && g.Over == "" && !it.Ended && g.Asked().For == engine.ForPerson {
 				again[it.ID] = g.Asked()
 			}
 			continue
@@ -293,6 +195,7 @@ func (k *kept) recallables() []cloud.Act {
 
 func (k *kept) heed(acts []cloud.Act) (changed bool) {
 	k.heard = acts
+	k.fails(k.hearsOf(acts))
 	k.knows(acts)
 	for _, a := range acts {
 		k.item(a.About)
@@ -323,90 +226,11 @@ func reopened(c *engine.OpenCall) string {
 	return fmt.Sprintf("action %d is open again: %s", c.ID, c.Title)
 }
 
-func (k *kept) take(e ledger.Event) error {
-	var was engine.Item
-	before := k.item(e.Subject)
-	if before != nil {
-		was = *before
+func (k *kept) onHold(it *engine.Item, says string) string {
+	if hold := engine.OnHold(k.applied, k.state, it.ID); hold != "" {
+		return hold + "; " + says
 	}
-	k.fresh = []ledger.Event{e}
-	if err := k.book.Follow(); err != nil {
-		return err
-	}
-	k.fresh = nil
-	k.sees()
-	k.head, k.last = e.Sequence, moment(e)
-	k.dates(e)
-	k.troubled(e)
-	k.strayed(e)
-	k.settles(e)
-	it := k.state.Items[e.Subject]
-	if it == nil {
-		return nil
-	}
-	if before == nil {
-		k.born[it.ID] = true
-	}
-	s := read(e)
-	k.ran(was, it)
-	k.visits(e, s, was, it)
-	k.stands(e, it)
-	k.ruled(e, was)
-	k.belongsTo(e, it.ID)
-	k.trails(e, it, k.judged(e, s))
-	k.side(it.ID).facts.follow(e, s, it)
-	k.leaves(e, s, it)
-	for _, id := range taken(e) {
-		k.visits(e, s, engine.Item{}, k.item(id))
-		k.stands(e, k.item(id))
-		k.belongsTo(e, id)
-	}
-	return nil
-}
-
-func (k *kept) belongsTo(e ledger.Event, id string) {
-	s := k.side(id)
-	s.log = append(s.log, noted{e.Sequence, moment(e)})
-}
-
-func (k *kept) strayed(e ledger.Event) {
-	at := e.Sequence
-	event, rule := engine.Ruled(e)
-	if rule != nil {
-		at = event
-	} else if e.Operation != engine.OpPast {
-		return
-	}
-	if all := k.state.Strays(); slices.ContainsFunc(all, func(s engine.Stray) bool { return s.Event == at }) {
-		k.wrote.strays[at] = &all[slices.IndexFunc(all, func(s engine.Stray) bool { return s.Event == at })]
-		return
-	}
-	s := k.wrote.strays[at]
-	if s == nil {
-		bodies, err := k.stock.StraysAt([]uint64{at})
-		k.fails(err)
-		if len(bodies) == 0 {
-			return
-		}
-		s = &engine.Stray{}
-		k.fails(flat.Read(bodies[0], s))
-		k.wrote.strays[at] = s
-	}
-	rule(s)
-}
-
-func (k *kept) settles(e ledger.Event) {
-	if !cloud.ActID(e.Session) {
-		return
-	}
-	act := ledger.Event{Sequence: e.Sequence, Operation: e.Operation, Subject: e.Subject}
-	if e.Operation == cloud.OpRefused {
-		act.Evidence = e.Evidence
-	}
-	k.acts[e.Session], k.wrote.acts[e.Session] = act, true
-	if k.state.Items[e.Subject] != nil {
-		k.side(e.Subject).facts.acts[e.Sequence] = e.Session
-	}
+	return says
 }
 
 func taken(e ledger.Event) []string {
@@ -414,50 +238,6 @@ func taken(e ledger.Event) []string {
 		return takes.Requests
 	}
 	return nil
-}
-
-func (k *kept) ruled(e ledger.Event, was engine.Item) {
-	if e.Operation != engine.OpFinished {
-		return
-	}
-	var r engine.Result
-	if json.Unmarshal([]byte(e.Evidence), &r) == nil && len(r.Criteria) != 0 {
-		s := k.side(was.ID)
-		s.proven = append(s.proven, check{was.ID, e.Station, r.Gate, was.Text, e.Sequence, moment(e), r.Criteria})
-	}
-}
-
-func (k *kept) visits(e ledger.Event, s said, was engine.Item, it *engine.Item) {
-	at := k.side(it.ID)
-	way := at.ways
-	if len(way) != 0 && it.Visit == was.Visit {
-		return
-	}
-	if len(way) != 0 && e.Operation == engine.OpMoved && s.Cause == engine.CauseSkip {
-		way[len(way)-1].Skipped = true
-	}
-	at.ways = append(way, visit{Step: it.Step, At: moment(e), Hand: byHand(e.Operation, s)})
-}
-
-func (k *kept) stands(e ledger.Event, it *engine.Item) {
-	at := k.side(it.ID)
-	step, all := it.Step, at.stays
-	if it.Ended || it.Paused != nil {
-		step = ""
-	}
-	if len(all) == 0 || all[len(all)-1].step != step {
-		at.stays = append(all, stay{step, moment(e)})
-	}
-}
-
-func byHand(operation string, s said) bool {
-	switch operation {
-	case engine.OpMoved:
-		return s.Cause == engine.CauseRequest
-	case engine.OpAdopted:
-		return s.By != ""
-	}
-	return operation == engine.OpReworded
 }
 
 func read(e ledger.Event) said {
@@ -471,43 +251,7 @@ func moment(e ledger.Event) time.Time {
 	return at
 }
 
-func (k *kept) judged(e ledger.Event, s said) (named bool) {
-	if !slices.Contains([]string{engine.OpStarted, engine.OpFinished, engine.OpSkipped, engine.OpStood}, e.Operation) || s.Gate == "" || s.Again {
-		return false
-	}
-	judges := k.side(e.Subject).judges
-	key := fmt.Sprintf("%s#%d", s.Gate, s.Part)
-	j := judges[key]
-	switch e.Operation {
-	case engine.OpStarted:
-		j.kind, j.agent, j.command = s.Kind, s.Agent, s.Command
-	case engine.OpSkipped:
-		j.Who, j.At = e.Actor, moment(e)
-	case engine.OpStood:
-		j.Who, j.At = s.Stood.By, s.Stood.At
-	case engine.OpFinished:
-		j.Who, j.At = e.Actor, moment(e)
-		named = k.applied.Answers(e, k.applied.Sets[k.state.Items[e.Subject].Version].Gates[s.Gate])
-		if j.kind != engine.KindPerson {
-			j.Who = cmp.Or(j.agent, j.command, e.Actor)
-		}
-		if s.Family != "" {
-			j.Who += " (" + s.Family + ")"
-		}
-	}
-	judges[key] = j
-	return named
-}
-
-func (k *kept) breaches(it *engine.Item) []engine.Breach {
-	trail := k.side(it.ID).trail
-	if trail == nil {
-		return nil
-	}
-	k.fails(k.book.Needs(trail.Versions()...))
-	trail.Applied = k.applied
-	return trail.Breaches()
-}
+func (k *kept) breaches(it *engine.Item) []engine.Breach { return k.tale(it.ID).Breaches }
 
 func (k *kept) workflow(it *engine.Item) engine.Workflow {
 	return k.applied.Sets[it.Version].Workflows[it.Workflow]
@@ -535,7 +279,6 @@ type status struct {
 	OnHold       []line
 	Queues       []line
 	Early        []line
-	Load         []load
 	Queued       map[string]string
 	Intake       string
 	Next         *engine.Next
@@ -611,19 +354,23 @@ func (k *kept) sheet() page {
 }
 
 func (k *kept) meet(hosts []cloud.Host) {
-	prime, led := cloud.PrimeOf(hosts)
 	was := k.away()
-	k.hosts, k.gone, k.waits, k.led = hosts, query.GoneOf(hosts), prime.Waits(), led
+	k.met(hosts)
 	if !slices.Equal(k.away(), was) {
 		k.lists(k.due)
 	}
+}
+
+func (k *kept) met(hosts []cloud.Host) {
+	prime, led := cloud.PrimeOf(hosts)
+	k.hosts, k.gone, k.waits, k.led = hosts, query.GoneOf(hosts), prime.Waits(), led
 }
 
 func (k *kept) away() []string { return slices.Concat(k.gone, query.LeftOf(k.hosts, k.state)) }
 
 func (k *kept) instead(id string) string {
 	if len(k.hosts) != 0 && !k.led {
-		return "is due, and no machine is the orchestrator now"
+		return "is due, and no machine leads now"
 	}
 	return k.waits[id]
 }
@@ -708,12 +455,16 @@ func (k *kept) summary(due []engine.Action) status {
 		}
 		l := line{Item: id, Title: it.Title, Step: it.Step}
 		if call := k.again[id]; call != nil && !held[id] {
-			l.What, l.Since, l.Aside = reopened(call), call.At, true
+			l.What, l.Since, l.Aside = k.onHold(it, reopened(call)), call.At, true
 			s.Person = append(s.Person, l)
 		}
 		if says, all := k.replying(it); all && !held[id] && !busy(it) {
-			l.What = says
-			s.Waits = append(s.Waits, l)
+			if l.What = k.onHold(it, says); it.Paused != nil {
+				l.Since, l.Aside = it.Paused.At, true
+				s.OnHold = append(s.OnHold, l)
+			} else {
+				s.Waits = append(s.Waits, l)
+			}
 		}
 	}
 	for _, a := range due {
@@ -745,6 +496,9 @@ func (k *kept) summary(due []engine.Action) status {
 			if question := k.station(it); question != nil {
 				l.Ask = question.ID
 			}
+			if it.AsksOnHold() {
+				l.What, l.Since, aside.For = k.onHold(it, fmt.Sprintf("action %d is open: %s", it.Call.ID, it.Call.Title)), it.Call.At, it.Call.For
+			}
 			s.list(aside.For, l)
 			shown[a.Item] = true
 		case a.Kind != engine.KindWait || a.Attempt == 0 && !shown[a.Item]:
@@ -756,10 +510,6 @@ func (k *kept) summary(due []engine.Action) status {
 	}
 	if set := k.applied.Sets[k.applied.Current]; set != nil {
 		s.Applied, s.Commit = cmp.Or(set.Source, k.applied.Current), set.Commit
-		now := time.Now()
-		for _, g := range set.Groups {
-			s.Load = append(s.Load, k.load(g, now))
-		}
 	}
 	return s
 }
@@ -795,6 +545,16 @@ func (s *status) open(it *engine.Item, open engine.Attempt) (shown bool) {
 	return true
 }
 
+func (p page) Load() []load { return p.kept.loads() }
+
+func (k *kept) loads() (all []load) {
+	now := time.Now()
+	for _, g := range k.rules().Groups {
+		all = append(all, k.load(g, now))
+	}
+	return all
+}
+
 func (k *kept) load(g engine.Group, now time.Time) load {
 	l := load{Group: g.Name, Busy: g.Busy, Over: g.Over, Full: cmp.Or(g.Over, g.Busy)}
 	for _, it := range k.state.Items {
@@ -808,26 +568,14 @@ func (k *kept) load(g engine.Group, now time.Time) load {
 	return l
 }
 
-func (k *kept) recent(now time.Time) []store.StateStay {
-	if k.lately == nil {
-		all, err := k.stock.Stood(now.Add(-day))
+func (k *kept) standing(now time.Time) []*engine.Tale {
+	if k.stays == nil {
+		all, err := k.live.Stood(now.Add(-day))
 		k.fails(err)
-		k.lately = append([]store.StateStay{}, all...)
-	}
-	return k.lately
-}
-
-func (k *kept) standing(now time.Time) (all [][]stay) {
-	if k.stays != nil {
-		return k.stays
-	}
-	for id := range k.stock.held {
-		k.stays = append(k.stays, k.side(id).stays)
-	}
-	for _, r := range k.recent(now) {
-		var one []stay
-		k.fails(flat.Read(r.Stays, &one))
-		k.stays = append(k.stays, one)
+		k.stays = []*engine.Tale{}
+		for _, one := range all {
+			k.stays = append(k.stays, one.Tale)
+		}
 	}
 	return k.stays
 }
@@ -839,14 +587,15 @@ func (k *kept) lastDay(g engine.Group, now time.Time) (most int, mean float64) {
 	}
 	var turns []turn
 	var held time.Duration
-	for _, all := range k.standing(now) {
+	for _, tale := range k.standing(now) {
+		all := tale.Stays
 		for i, s := range all {
-			if !slices.Contains(g.Steps, s.step) {
+			if !slices.Contains(g.Steps, s.Step) {
 				continue
 			}
-			from, to := s.at, now
-			if i+1 < len(all) && all[i+1].at.Before(now) {
-				to = all[i+1].at
+			from, to := s.At, now
+			if i+1 < len(all) && all[i+1].At.Before(now) {
+				to = all[i+1].At
 			}
 			if start := now.Add(-day); from.Before(start) {
 				from = start

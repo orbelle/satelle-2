@@ -56,7 +56,7 @@ func (s *inMemory) Rows() ([]ShelfRow, error) {
 		if it.Small {
 			data = it.Row
 		}
-		rows[it.Place] = ShelfRow{id, it.Small, data}
+		rows[it.Place] = ShelfRow{ID: id, Small: it.Small, Data: data}
 	}
 	return rows, nil
 }
@@ -82,14 +82,16 @@ func (s *inMemory) Set(version string) ([]byte, error) {
 
 type byName struct{ *inMemory }
 
+func (byName) Read(data []byte, into any) error { return whole.Read(data, into) }
+
 func (s byName) rows(want func(KeptItem) bool) (rows []ShelfRow, err error) {
 	for id, it := range s.items {
 		switch {
 		case !want(it):
 		case it.Small:
-			rows = append(rows, ShelfRow{id, true, it.Row})
+			rows = append(rows, ShelfRow{ID: id, Small: true, Data: it.Row})
 		default:
-			rows = append(rows, ShelfRow{id, false, it.Whole})
+			rows = append(rows, ShelfRow{ID: id, Data: it.Whole})
 		}
 	}
 	return rows, nil
@@ -155,8 +157,8 @@ func seenIn(applied Applied, state State, due []Action, now time.Time) map[strin
 		"holding": Holding(applied, state, now), "intake": applied.Intake(state, now), "flow": applied.Flow(state, now), "waiting": WaitingStories(applied, state),
 		"wishes": UnansweredWishes(state), "stuck": StuckTrials(applied, state, now),
 		"strays": append([]Stray{}, state.Strays()...), "current": applied.Current, "brought": applied.Brought, "set": applied.Sets[applied.Current], "running": applied.Running,
-		"pace": state.Pace, "line": state.Line, "limits": state.Limits, "finished": state.Finished, "moved": state.Moved, "timetables": state.Schedules, "troubles": append([]Trouble{}, state.Troubles...),
-		"orchestrating": append([]Begun{}, state.Orchestrating...), "orchestrated": state.Orchestrated, "removed": state.Removed, "questions": state.Questions, "asks": append([]Asked{}, state.Asks...)}
+		"pace": state.Pace, "line": state.Line, "limits": state.Limits, "probes": state.Probes, "finished": state.Finished, "moved": state.Moved, "timetables": state.Schedules, "troubles": append([]Trouble{}, state.Troubles...),
+		"orchestrating": append([]Begun{}, state.Orchestrating...), "orchestrated": state.Orchestrated, "removed": state.Removed, "questions": state.Questions, "asks": append([]Asked{}, state.Asks...), "exceptions": append([]Exception{}, state.Exceptions...), "pool": state.Pool}
 	if set := applied.Sets[applied.Current]; set != nil {
 		for name := range set.Schedules {
 			if state.Schedules[name] == nil {
@@ -189,6 +191,11 @@ func goesOnFrom(t *testing.T, events []ledger.Event, now time.Time, cuts ...int)
 			t.Errorf("%s is\n%.3000s\nand by the whole ledger\n%.3000s", what, a, b)
 		}
 	}
+	for _, of := range [][2]int{{0, 1}, {0, 7}, {len(events) / 2, 1}} {
+		if livesLike(t, events, all, want, now, of[0], of[1]); t.Failed() {
+			return
+		}
+	}
 	shelf := &inMemory{items: map[string]KeptItem{}, sets: map[string][]byte{}}
 	named := &inMemory{items: map[string]KeptItem{}, sets: map[string][]byte{}}
 	for i, cut := range append(cuts, len(events)) {
@@ -203,7 +210,7 @@ func goesOnFrom(t *testing.T, events []ledger.Event, now time.Time, cuts ...int)
 			t.Fatal(err)
 		}
 		seen, here := seenIn(few.f.applied, few.f.state, fewDue, now), fmt.Sprintf(" of the items by name from event %d of %d", cut, len(events))
-		for _, what := range []string{"live", "unheard", "due", "views", "next", "holding", "intake", "waiting", "wishes", "stuck", "current", "set", "line", "limits", "finished", "moved", "timetables", "troubles", "orchestrating", "asks", "schedules", "failures"} {
+		for _, what := range []string{"live", "unheard", "due", "views", "next", "holding", "intake", "waiting", "wishes", "stuck", "current", "set", "line", "limits", "probes", "finished", "moved", "timetables", "troubles", "orchestrating", "asks", "pool", "schedules", "failures"} {
 			same(what+here, seen[what], want[what])
 		}
 		same("the strays that nobody ruled on"+here, append([]Stray{}, unsaid(few.f.state)...), append([]Stray{}, unsaid(all.f.state)...))
@@ -394,6 +401,9 @@ func TestABookThatGoesOnFromAKeptStateDecidesAndShowsWhatTheWholeLedgerDoes(t *t
 	does(ids[0], Report{Verdict: Passed})
 	moves(ids[0], "to its end")
 	w.must(w.book.HoldSchedule("tidy", "a rest", ann))
+	w.must(w.book.CallsPool(PoolCall{ID: "one", Act: PoolStart, Role: "builder", Host: "host 1", Reason: "work waits"}, satelle))
+	w.must(w.book.PoolAnswered("one", Passed, "it comes", satelle))
+	w.must(w.book.CallsPool(PoolCall{ID: "two", Act: PoolStop, Machine: "builder-1", Worker: "host 7", Host: "host 1", Reason: "it had no work"}, satelle))
 	w.must(w.book.Note("remote.ending", "rem_1", map[string]any{"Reason": "idle"}, satelle))
 	w.must(w.book.Note("remote.ended", "rem_1", map[string]any{"Reason": "idle"}, satelle))
 	w.must(w.book.Note("remote.started", "rem_2", map[string]any{"Name": "far", "Version": "one", "Reason": "more waits"}, satelle))
@@ -407,7 +417,7 @@ func TestABookThatGoesOnFromAKeptStateDecidesAndShowsWhatTheWholeLedgerDoes(t *t
 	}
 	w.must(w.book.Strayed([]Past{past("one"), past("two")}, satelle))
 	w.must(w.book.SawPast(w.book.f.state.strays[0].Event, ann))
-	_, err = w.book.Tag([]string{"let_2"}, []string{"blue"}, nil, ann)
+	_, err = w.book.Tag([]string{"let_2"}, []string{"blue"}, nil, "", ann)
 	w.must(err)
 	w.must(w.book.Detach("let_1", seen, "a.png", cy))
 	w.must(w.book.Move("let_1", "yard", "", "once more", ann))
@@ -625,7 +635,7 @@ func TestAChangeThatFindsAKeptItemDamagedAfterItRecordedSucceedsOnce(t *testing.
 		s.items["sto_1"] = it
 	})
 	before := len(w.store.events)
-	changed, err := b.Tag([]string{"sto_1"}, []string{"blue"}, nil, orchestrator)
+	changed, err := b.Tag([]string{"sto_1"}, []string{"blue"}, nil, "", orchestrator)
 	if err != nil || !slices.Equal(changed, []string{"sto_1"}) {
 		t.Errorf("the tag was recorded, and the change says %v, %v", changed, err)
 	}
@@ -672,7 +682,10 @@ func TestABookSaysOnceWhyItGaveUpItsKeptState(t *testing.T) {
 	} {
 		b := w.restored(c.kept, c.change)
 		var said []error
-		b.Loses(func(why error) { said = append(said, why) })
+		b.Loses(func(why error) (done func(), err error) {
+			said = append(said, why)
+			return func() {}, nil
+		})
 		for range 2 {
 			it, found, err := b.Item("sto_1")
 			if err != nil || !found || !it.Ended {

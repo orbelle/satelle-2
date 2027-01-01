@@ -15,7 +15,9 @@ checkouts, for example `~/.local/bin`.
 
 Run `satelle init` at the root of a Git repository. Commit the generated
 `.satelle/.gitignore` and `.satelle/satelle.toml`, not the local
-`.satelle/runtime/` ledger.
+`.satelle/runtime/` ledger. Commit `.claude/settings.json` and
+`.pi/extensions/satelle-brief.js` too, in which `init` installs the brief for
+sessions of Claude Code and of pi.
 
 ## Storage
 

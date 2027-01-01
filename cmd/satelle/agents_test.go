@@ -151,6 +151,42 @@ func TestWorkAndReviewsByAgyEndWithAVerdictAndTheLedgerNamesWhatWasRefused(t *te
 	w.stop()
 }
 
+func TestAnAgentOnAgyRunsTheCommandsOfItsStepAndRaisesABlockerWhereItsSandboxHidesTheFactory(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, "agents.toml", "program = \"claude\"\nmodel = \"coder-model\"", "program = \"agy\"\nmodel = \"coder-model\"")
+	w.script(w.path("scripts/tells"), "echo \"was given $1\"\ncat \"${0%/*}/beside\"\nexit 7")
+	w.write(w.path("scripts/beside"), "lies beside it\n")
+	w.script(w.path("scripts/stops"), `"$SATELLE" raise blocker "No quill"`)
+	w.edit("workflows/delivery.toml", `commands = ["build", "vet", "test"]`, `commands = ["build", "vet", "test", "tells", "stops"]`)
+	w.commit(w.factory, "Two commands")
+	w.ok("apply")
+	pause := filepath.Join(w.stage, "pause-raised")
+	w.write(pause, "")
+	w.write(filepath.Join(w.stage, "does-code"), `
+for way in as_told inside; do
+	{ $way step-tells 'two words'; echo "ended with $?"; } > "$STAGE/$way" 2>&1
+done
+as_told step-stops > "$STAGE/raised.part" 2>&1
+mv "$STAGE/raised.part" "$STAGE/raised"
+while test -e "$STAGE/pause-raised"; do sleep 0.1; done
+`)
+	id := w.story("Part stopped", part("stopped", "2", "2"))
+	w.serve()
+	w.until("the agent was told", func() bool { _, err := os.Stat(filepath.Join(w.stage, "raised")); return err == nil })
+	for _, way := range []string{"as_told", "inside"} {
+		if said := w.read(way); said != "was given two words\nlies beside it\nended with 7\n" {
+			t.Errorf("a command that was run %s gave\n%s", way, said)
+		}
+	}
+	action := strings.TrimSpace(w.read("raised"))
+	if !regexp.MustCompile(`^\d+$`).MatchString(action) {
+		t.Fatalf("the agent was told %q", action)
+	}
+	w.says(w.ok("status"), action+` +orchestrator +blocker: No quill +\d+[sm]\n`, `    stops `+id+`\n    raised by coder at step code of `+id+`, `)
+	w.must(os.Remove(pause))
+	w.stop()
+}
+
 func TestAReviewerReadsTheItemItJudgesAndAnotherOneWithTheCommandsItIsTold(t *testing.T) {
 	t.Parallel()
 	const variable, private = "SATELLE_AGENT_SIGNIN_KEY", "a-key-that-serve-withholds"
@@ -328,7 +364,7 @@ func TestTheAgentIsToldTheSkillTheStoryTheEvidenceAndTheFacts(t *testing.T) {
 			t.Errorf("%s", text)
 		}
 		if strings.HasPrefix(text, "Build what the story asks for, with its tests.") && strings.Contains(text, "gate unit failed") &&
-			strings.Contains(text, "tests/told.sh fails") && strings.Contains(text, "/scripts/test") {
+			strings.Contains(text, "tests/told.sh fails") && strings.Contains(text, "- commands that may be run: step-build, step-vet, step-test\n") {
 			second = true
 		}
 	}
@@ -344,6 +380,73 @@ func TestTheAgentIsToldTheSkillTheStoryTheEvidenceAndTheFacts(t *testing.T) {
 		}
 	}
 	w.stop()
+}
+
+func TestTheNextRunIsNotToldTheWrongCallOfTheRunBefore(t *testing.T) {
+	t.Parallel()
+	const call, missed, other = "/wrong/scripts/vet ./parts", "the command /wrong/scripts/vet is not there", "the disk of the child is full"
+	const gates = `gates = [["scope", "vet"]]`
+	for _, c := range []struct {
+		name, stuck string
+		parked      bool
+	}{{"at once", "\nstuck = \"code\"", false}, {"after a parked step", "", true}} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t, "workflows/delivery.toml", gates, gates+c.stuck)
+			w.write(filepath.Join(w.stage, "does-code"), `
+if test -e "$STAGE/first-$item"; then
+	printf '{"type":"result","session_id":"%s","structured_output":%s}\n' "$id" "$(cat "$STAGE/first-$item")"
+	rm "$STAGE/first-$item"
+	exit 0
+fi
+`)
+			reasons := map[string]string{}
+			for reason, wrong := range map[string]string{missed: call, other: ""} {
+				id := w.story("Part told", part(fmt.Sprintf("told%d", len(reasons)), "2", "2"))
+				said, err := json.Marshal(map[string]string{"verdict": "cannot", "reason": reason, "missed": wrong})
+				w.must(err)
+				w.write(filepath.Join(w.stage, "first-"+id), string(said))
+				reasons[id] = reason
+			}
+			w.serve()
+			for id, reason := range reasons {
+				if c.parked {
+					w.at("blocked", id)
+					w.ok("move", id, "code", "go on")
+				}
+				w.at("done", id)
+				var runs []engine.Action
+				for _, e := range w.entries(id, "started") {
+					var a engine.Action
+					w.must(json.Unmarshal(e.Evidence, &a))
+					if e.Step == "code" && a.Gate == "" {
+						runs = append(runs, a)
+					}
+				}
+				if len(runs) != 2 {
+					t.Fatalf("%d runs of the step", len(runs))
+				}
+				prompt, evidence := w.read("sessions/"+runs[1].Session+".prompt"), strings.Join(runs[1].Evidence, "\n")
+				if !strings.Contains(prompt, "- item: "+id) {
+					t.Fatalf("the second run has the prompt %q", prompt)
+				}
+				for _, told := range []string{prompt, evidence} {
+					if strings.Contains(told, reason) != (reason == other) || strings.Contains(told, "/wrong/scripts") {
+						t.Errorf("after %q the next run is told\n%s", reason, told)
+					}
+				}
+				kept := slices.ContainsFunc(w.entries(id, "finished"), func(e entry) bool {
+					var r engine.Result
+					w.must(json.Unmarshal(e.Evidence, &r))
+					return r.Verdict == engine.Cannot && r.Reason == reason && (r.Missed == call) == (reason == missed)
+				})
+				if log := w.ok("log", id); !kept || !strings.Contains(log, reason) {
+					t.Errorf("the ledger keeps the result: %t, and the log says\n%s", kept, log)
+				}
+			}
+			w.stop()
+		})
+	}
 }
 
 func TestTwoStoriesAtOnceOnAMachineOfTwoAndNeverThree(t *testing.T) {

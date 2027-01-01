@@ -19,13 +19,15 @@ func TestThePageNamesEveryKeyAndEveryVariable(t *testing.T) {
 	page := testutil.SubstratePage(t)
 	var machines struct {
 		MaxStories any `toml:"max_stories"`
+		HeavyGates any `toml:"heavy_gates"`
 		Type       any `toml:"machine_type"`
+		RunMemory  any `toml:"run_memory"`
 		Machines   map[string]Named
 	}
 	var agents struct{ Agents map[string]Agent }
 	var tools struct{ Tools map[string]Tool }
 	names := slices.Concat(testutil.Keys(Config{}), testutil.Keys(machines), testutil.Keys(agents), testutil.Keys(tools))
-	for _, known := range []string{"machine.pressure", "machine.load", "machine_type", "machines.NAME.machine_type", "people.NAME", "secrets.NAME.command", "machines.NAME.can_run", "agents.NAME.sign_in", "repositories.NAME.url", "tools.NAME.version", "tools.NAME.url", "tools.NAME.sha256", "tools.NAME.bin", "tools.NAME.check"} {
+	for _, known := range []string{"machine.pressure", "machine.load", "machine_type", "machines.NAME.machine_type", "people.NAME", "secrets.NAME.command", "machines.NAME.can_run", "agents.NAME.sign_in", "repositories.NAME.url", "tools.NAME.version", "tools.NAME.url", "tools.NAME.sha256", "tools.NAME.bin", "tools.NAME.check", "tools.NAME.secrets"} {
 		if !slices.Contains(names, known) {
 			t.Errorf("%s is not among the keys that were found: %v", known, names)
 		}
@@ -298,7 +300,7 @@ func TestThePageOnMachinesNamesOnlySettingsThatExist(t *testing.T) {
 	if gone := unknown(page); len(gone) != 0 {
 		t.Errorf("the page names %q, which cannot be set", gone)
 	}
-	sample := "Set `machine.colour`, `machine.items` or `machines.nut.dynamic`.\n\n```sh\nsatelle setting remotes.box.paint=1 machine_type=dedicated \"x\"\n```\n"
+	sample := "Set `machine.colour`, `machine.items` or `machines.nut.dynamic`.\n\n```sh\nsatelle setting remotes.box.paint=1 machine_type=server \"x\"\n```\n"
 	if gone := unknown(sample); !slices.Equal(gone, []string{"remotes.NAME.paint", "machine.colour", "machine.items", "machines.NAME.dynamic"}) {
 		t.Errorf("of a page with four settings that cannot be set, these are reported: %q", gone)
 	}

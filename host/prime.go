@@ -17,13 +17,14 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/client"
+	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
 	"github.com/orbelle/satelle/v2/staff"
 )
 
 const (
-	OpAside   = "host.set-aside"
+	OpAside   = query.OpAside
 	asideFile = "ledger-aside-"
 )
 
@@ -38,6 +39,7 @@ type role struct {
 	hosts   []cloud.Host
 	drains  bool
 	led     time.Time
+	follows time.Time
 	loops   atomic.Bool
 }
 
@@ -134,6 +136,18 @@ func (r *role) draining() bool {
 	return r.drains
 }
 
+func (r *role) followed(at time.Time) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.follows = at
+}
+
+func (r *role) current() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return before(r.follows.Add(silence))
+}
+
 func (r *role) leaves() bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -157,6 +171,7 @@ type shift struct {
 	loop     engine.Loop
 	tell     func(string)
 	next     time.Time
+	soon     time.Time
 	stop     context.CancelFunc
 	done     chan error
 	out      bool
@@ -179,7 +194,7 @@ func (s *shift) run(ctx context.Context) error {
 		if err := s.step(ctx); err != nil {
 			return err
 		}
-		if s.f.share.hurry.Swap(false) || !time.Now().Before(s.next) {
+		if s.f.share.hurry.Swap(false) || s.due() {
 			s.turn(ctx)
 		}
 		select {
@@ -197,7 +212,7 @@ func (s *shift) run(ctx context.Context) error {
 				return err
 			}
 			if s.f.role.draining() {
-				s.next = time.Time{}
+				s.next, s.soon = time.Time{}, time.Time{}
 				continue
 			}
 			if s.f.share.over() || s.canTake() {
@@ -214,9 +229,18 @@ func (s *shift) run(ctx context.Context) error {
 				s.takeBack()
 				s.begin(ctx)
 			}
+		case <-s.f.hearing.woken:
 		case <-time.After(every):
 		}
 	}
+}
+
+func (s *shift) due() bool {
+	at := s.next
+	if s.soon.Before(at) && !s.f.hearing.listens() && s.f.share.busy() {
+		at = s.soon
+	}
+	return !time.Now().Before(at)
 }
 
 func (s *shift) begin(ctx context.Context) {
@@ -259,7 +283,7 @@ func (s *shift) turn(ctx context.Context) {
 }
 
 func Says() cloud.Beat {
-	return cloud.Beat{Acts: true, Clients: true, Members: true, Services: true, Questions: true, Mail: true, Letters: true, Duties: true, Slack: true, GitHub: true, Machines: true, Issues: true, Keys: true, Attachments: true, AnswerAttachments: true, Commands: true}
+	return cloud.Beat{Acts: true, Clients: true, Members: true, Services: true, Readers: true, Questions: true, Mail: true, Letters: true, Duties: true, Slack: true, GitHub: true, Machines: true, Issues: true, Keys: true, Attachments: true, AnswerAttachments: true, Commands: true}
 }
 
 func Rests(left time.Duration, busy bool) time.Duration {
@@ -272,6 +296,9 @@ func Rests(left time.Duration, busy bool) time.Duration {
 func (s *shift) take(ctx context.Context) error {
 	f := s.f
 	j, err := f.joined()
+	if j == nil {
+		f.hearing.goes(client.SignIn{}, "")
+	}
 	if j == nil && f.role.started {
 		return cmp.Or(err, errors.New("this machine has not joined its factory"))
 	}
@@ -281,13 +308,14 @@ func (s *shift) take(ctx context.Context) error {
 			return err
 		}
 		machine, _ := os.Hostname()
-		return errors.Join(f.noteAgents(ctx, []cloud.Host{{Machine: machine, This: true}}, false), f.noteTroubles(ctx, []cloud.Host{{Machine: machine, This: true}}), f.takeSettings(ctx), f.notePace(ctx))
+		return errors.Join(f.noteAgents(ctx, []cloud.Host{{Machine: machine, This: true}}, false), f.noteLimits(ctx, []cloud.Host{{Machine: machine, This: true}}, time.Now()), f.noteTroubles(ctx, []cloud.Host{{Machine: machine, This: true}}), f.noteGivens([]cloud.Host{{Machine: machine, This: true}}), f.takeSettings(ctx), f.notePace(ctx), f.carryExceptions())
 	}
 	s.next = time.Now().Add(again)
+	s.soon = s.next
 	lacks := f.lacks(ctx)
 	drains := s.done != nil && f.role.draining()
 	b := Says()
-	b.Leaves = lacks != nil && s.done == nil || drains && f.role.leaves()
+	b.Leaves = lacks != nil && s.done == nil || drains && f.role.leaves() || f.standsBack(j, j.Hosts)
 	b.Commands = f.Carry != nil
 	if s.done != nil && !drains {
 		if b.Term, _ = f.role.may(); b.Term != 0 {
@@ -303,7 +331,7 @@ func (s *shift) take(ctx context.Context) error {
 	if err := f.dropCuts(j); err != nil {
 		s.tell("why work ended here is still offered: " + err.Error())
 	}
-	at, asked, sent, n, err := f.beat(ctx, j, b)
+	at, asked, n, err := f.beat(ctx, j, b)
 	if ctx.Err() == nil {
 		f.able.heard(err)
 		if fault := f.noteLacks(); fault != nil {
@@ -311,6 +339,9 @@ func (s *shift) take(ctx context.Context) error {
 		}
 	}
 	out := client.Status(err) == http.StatusNotFound
+	if out || client.Status(err) == http.StatusUnauthorized {
+		f.hearing.goes(client.SignIn{}, "")
+	}
 	if err != nil && (out || at.Work && client.Status(err) == http.StatusUnauthorized) {
 		s.out = !out
 		term, _ := f.role.may()
@@ -333,14 +364,17 @@ func (s *shift) take(ctx context.Context) error {
 			f.role.set(false, false, term, time.Time{})
 			if lacks == nil {
 				s.begin(ctx)
-				err = errors.Join(err, f.noteAgents(ctx, j.Hosts, false), f.noteTroubles(ctx, j.Hosts), f.takeSettings(ctx), f.notePace(ctx))
+				err = errors.Join(err, f.noteAgents(ctx, j.Hosts, false), f.noteLimits(ctx, j.Hosts, time.Now()), f.noteTroubles(ctx, j.Hosts), f.noteGivens(j.Hosts), f.takeSettings(ctx), f.notePace(ctx), f.carryExceptions())
 			}
 		}
 		return fmt.Errorf("the hub does not say which machine is prime: %w", err)
 	}
 	s.out = false
 	left := time.Duration(n.Milliseconds) * time.Millisecond
-	s.next = asked.Add(Rests(left, false))
+	s.next, s.soon = asked.Add(Rests(left, false)), asked.Add(Rests(left, true))
+	if now, err := client.SignedIn(j.Server); err == nil {
+		f.hearing.goes(now, j.Name)
+	}
 	f.role.know(n.Hosts)
 	f.role.expects(n.Others)
 	everyone := slices.Concat(n.Hosts, n.Left)
@@ -351,9 +385,6 @@ func (s *shift) take(ctx context.Context) error {
 	}
 	if err := f.hearOthers(everyone); err != nil {
 		s.tell("when a session was last heard cannot be written: " + err.Error())
-	}
-	if f.share.busy() {
-		s.next = asked.Add(Rests(left, true))
 	}
 	var unheard []Unheard
 	if n.Prime && !n.Yield && b.Term == n.Term {
@@ -389,7 +420,7 @@ func (s *shift) take(ctx context.Context) error {
 		f.role.drain(n.Term, !follows)
 	case n.Prime && !n.Yield:
 		f.role.set(!leads, others, n.Term, f.role.good(n.Term, until))
-		f.tenure.begins(j, sent, n.Term)
+		f.tenure.begins(j, n.Term)
 	case !drains:
 		f.role.set(!leads, others, n.Term, until)
 	}
@@ -428,7 +459,7 @@ func (s *shift) take(ctx context.Context) error {
 		if f.share.over() {
 			return nil
 		}
-		_, _, _, _, err := f.beat(ctx, j, f.leaving())
+		_, _, _, err := f.beat(ctx, j, f.leaving())
 		return err
 	case n.Prime:
 		if s.followed {
@@ -437,7 +468,7 @@ func (s *shift) take(ctx context.Context) error {
 		limited, cancel := context.WithTimeout(ctx, bringing)
 		err := f.follow(limited, at, j, n.Head, true, s.halt)
 		cancel()
-		behind := err == nil && s.done == nil && f.lacks(ctx) != nil
+		behind := err == nil && s.done == nil && (f.lacks(ctx) != nil || f.standsBack(j, n.Hosts))
 		if err == nil && !behind {
 			err = f.amend(j, func(now *joined) { now.Until = f.role.good(n.Term, until) })
 		}
@@ -451,7 +482,7 @@ func (s *shift) take(ctx context.Context) error {
 			if f.share.over() {
 				return err
 			}
-			_, _, _, _, left := f.beat(ctx, j, f.leaving())
+			_, _, _, left := f.beat(ctx, j, f.leaving())
 			return errors.Join(err, left)
 		}
 		noted := errors.Join(f.record(n.Hosts), f.settleAsides(), f.recount(ctx))
@@ -460,8 +491,9 @@ func (s *shift) take(ctx context.Context) error {
 			noted = errors.Join(noted, f.endsCut())
 		}
 		s.tell(fmt.Sprintf("this machine is prime under number %d", n.Term))
+		taken := f.take(s.ctx, n.Leases)
 		s.begin(ctx)
-		taken, kept := f.take(s.ctx, n.Leases), f.carryOutKept()
+		kept := f.carryOutKept()
 		var fault error
 		if s.answers, fault = f.orders(ctx, everyone, n.Orders); b.Term == n.Term {
 			carried, faults := f.carryCommands(ctx, everyone, n.Head, n.Commands)
@@ -470,7 +502,7 @@ func (s *shift) take(ctx context.Context) error {
 		if len(s.answers) != 0 {
 			f.share.hurry.Store(true)
 		}
-		return errors.Join(noted, taken, kept, fault, f.obey(ctx, n.Acts), f.noteRefusals(n.Hosts), f.noteAgents(ctx, n.Hosts, true), f.noteTroubles(ctx, n.Hosts), f.takeSettings(ctx), f.notePace(ctx))
+		return errors.Join(noted, taken, kept, fault, f.obey(ctx, n.Acts), f.noteRefusals(n.Hosts), f.noteGivens(n.Hosts), f.exceptionsOf(n.Hosts, n.Head), f.noteAgents(ctx, n.Hosts, true), f.noteLimits(ctx, n.Hosts, time.Now()), f.noteTroubles(ctx, n.Hosts), f.takeSettings(ctx), f.notePace(ctx))
 	}
 	who := "no machine is prime now"
 	if named {
@@ -491,14 +523,21 @@ func (s *shift) take(ctx context.Context) error {
 		return nil
 	}
 	if err = f.follow(ctx, at, j, n.Head, false, halt); err == nil {
+		f.role.followed(asked)
 		err = f.recount(ctx)
 	}
 	err = errors.Join(err, f.take(s.ctx, n.Leases))
 	if lacks == nil && !f.share.over() && f.lacks(ctx) != nil {
-		_, _, _, _, left := f.beat(ctx, j, f.leaving())
+		_, _, _, left := f.beat(ctx, j, f.leaving())
 		return errors.Join(err, left)
 	}
 	return err
+}
+
+func (f *Factory) standsBack(j *joined, hosts []cloud.Host) bool {
+	making, failed := f.start.now()
+	return making && !before(j.Until) && thisOf(hosts).Leads() &&
+		slices.ContainsFunc(hosts, func(h cloud.Host) bool { return !h.This && h.Leads() && (!failed || h.Serves && !h.Making()) })
 }
 
 func (f *Factory) leaving() cloud.Beat {
@@ -519,18 +558,18 @@ func (f *Factory) leadsAgain(j *joined) error {
 	return f.amend(j, func(now *joined) { now.Unled = time.Time{} })
 }
 
-func (f *Factory) beat(whole context.Context, j *joined, b cloud.Beat) (s client.SignIn, asked time.Time, sent cloud.Beat, n cloud.Naming, err error) {
+func (f *Factory) beat(whole context.Context, j *joined, b cloud.Beat) (s client.SignIn, asked time.Time, n cloud.Naming, err error) {
 	if b.Leaves {
 		f.tenure.ends()
 	}
 	asked = time.Now()
 	if s, err = client.SignedIn(j.Server); err != nil {
-		return s, asked, b, n, err
+		return s, asked, n, err
 	}
 	made, done := context.WithTimeout(whole, bringing)
 	defer done()
 	if b.Aside, b.Offer, err = f.offering(made); err != nil {
-		return s, asked, b, n, err
+		return s, asked, n, err
 	}
 	if !j.Away.IsZero() {
 		c, _ := f.Config(made)
@@ -539,15 +578,16 @@ func (f *Factory) beat(whole context.Context, j *joined, b cloud.Beat) (s client
 	}
 	b.Version = f.Version
 	b.Agents, _ = f.agentsNow(made)
+	f.tenure.says(b)
 	asked = time.Now()
 	ctx, cancel := context.WithTimeout(whole, answering)
 	defer cancel()
 	n, err = s.Beat(ctx, j.Name, b)
 	if errors.Is(whole.Err(), context.Canceled) {
-		return s, asked, b, n, err
+		return s, asked, n, err
 	}
 	err = answered(whole, err)
-	return s, asked, b, n, errors.Join(err, f.heardOf(j, asked, err))
+	return s, asked, n, errors.Join(err, f.heardOf(j, asked, err))
 }
 
 func (f *Factory) heardOf(j *joined, asked time.Time, err error) error {
@@ -579,7 +619,7 @@ func (f *Factory) leave(tell func(string)) {
 	if err == nil {
 		f.stops.Store(true)
 		defer f.stops.Store(false)
-		_, _, _, _, err = f.beat(ctx, j, f.leaving())
+		_, _, _, err = f.beat(ctx, j, f.leaving())
 	}
 	if err != nil {
 		tell("the hub is not told that this machine leaves: " + err.Error())
@@ -636,6 +676,7 @@ func (f *Factory) follow(ctx context.Context, s client.SignIn, j *joined, head c
 			f.restarts.Add(1)
 			return nil
 		})
+		f.looksAtStart()
 	} else {
 		err = errors.Join(f.store.Append(theirs), f.Book.Follow())
 	}
@@ -670,20 +711,11 @@ func (f *Factory) setAside(events []ledger.Event) error {
 	return os.Rename(part.Name(), f.runtime(name))
 }
 
-type setAside struct {
-	Host   string
-	File   string
-	Events int
-	Reason string
-
-	Results []outcome `json:",omitempty"`
-}
-
 func (f *Factory) recorded(file string) (bool, error) {
 	_, err := f.pended()
 	f.pending.mu.Lock()
 	defer f.pending.mu.Unlock()
-	return f.pending.files[file], err
+	return f.pending.sides.Files[file], err
 }
 
 func (f *Factory) record(hosts []cloud.Host) error {
@@ -701,7 +733,7 @@ func (f *Factory) record(hosts []cloud.Host) error {
 				results = resultsOf(h, a.File)
 			}
 			why := fmt.Sprintf("%d events of %s never reached the hub before another machine was prime, and they are kept there in %s", a.Events, cloud.Short(h.Worker(), hosts), a.File)
-			if err := f.Book.Note(OpAside, "", setAside{cloud.NameOf(hosts, h.ID), a.File, a.Events, why, results}, satelle); err != nil {
+			if err := f.Book.Note(OpAside, "", setAside{Host: cloud.NameOf(hosts, h.ID), File: a.File, Events: a.Events, Reason: why, Results: results}, satelle); err != nil {
 				return err
 			}
 		}
@@ -731,7 +763,7 @@ func (f *Factory) MayChange(ctx context.Context, act string) error {
 	if j == nil || err != nil {
 		return err
 	}
-	keeps := (act == "story new" || act == "request" || act == "story revise") && !f.alone(j) && j.led()
+	keeps := !f.alone(j) && (act == ExceptionBegin || act == ExceptionEnd || (act == "story new" || act == "request" || act == "story revise") && j.led())
 	if keeps && !j.Away.IsZero() && f.Serving() {
 		return Away{j.Away}
 	}

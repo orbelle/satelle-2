@@ -71,6 +71,13 @@ func (s stage) ann(t *testing.T) (account int64, session string) {
 	return who.ID, session
 }
 
+func (s stage) access(t *testing.T, session string) store.Access {
+	t.Helper()
+	who, err := s.server.Session(t.Context(), session)
+	must(t, err)
+	return who.In("trial")
+}
+
 func (s stage) token(t *testing.T, account int64, replaces string) string {
 	t.Helper()
 	return s.signIn(t, account, replaces, cloud.ByPerson)
@@ -112,6 +119,7 @@ func TestAC2TheHubsLoginHasOnlyTheRightsTheHubNeeds(t *testing.T) {
 		"SELECT * FROM cloud.accounts",
 		"SELECT email FROM cloud.accounts",
 		"SELECT * FROM cloud.sessions",
+		"SELECT * FROM cloud.readings",
 		"SELECT * FROM cloud.devices",
 		"SELECT made FROM cloud.credentials",
 		"SELECT * FROM cloud.passes",
@@ -129,6 +137,7 @@ func TestAC2TheHubsLoginHasOnlyTheRightsTheHubNeeds(t *testing.T) {
 		"DELETE FROM cloud.mails",
 		"DELETE FROM cloud.primes",
 		"DELETE FROM cloud.hosts",
+		"DELETE FROM cloud.live_events",
 		"UPDATE cloud.version SET version = 9",
 		"CREATE TABLE cloud.more (id int)",
 	} {
@@ -412,64 +421,4 @@ func TestFactoriesAreInTheOrderOfTheirNamesWithNumbersByValue(t *testing.T) {
 	_, err := s.hub.Add(t.Context(), machine, "factory-2b", 0, events)
 	must(t, err)
 	ordered("after one went on")
-}
-
-func TestALedgerIsReadFromEitherEndWithinItsSpanByItsAccountAlone(t *testing.T) {
-	t.Parallel()
-	s := open(t)
-	ann, _ := s.ann(t)
-	var bob int64
-	must(t, connect(t, s.Owner).QueryRow(t.Context(), "INSERT INTO cloud.accounts (namespace, subject, email, principal) VALUES ('stand-in', 'sub-bob', 'bob@example.com', 'bob') RETURNING id").Scan(&bob))
-	events := cloudtest.Ledger(6, "{}")
-	anns := s.host(t, ann)
-	_, err := s.hub.Join(t.Context(), anns, "trial", events[0], "")
-	must(t, err)
-	_, err = s.hub.Add(t.Context(), anns, "trial", 0, events)
-	must(t, err)
-	for _, c := range []struct {
-		span     ledger.Span
-		most, to int
-		want     []uint64
-	}{
-		{ledger.Span{To: 1 << 63}, 10, 0, []uint64{1, 2, 3, 4, 5, 6}},
-		{ledger.Span{From: 2, To: 5}, 10, 0, []uint64{2, 3, 4, 5}},
-		{ledger.Span{From: 2, To: 5, Newest: true}, 3, 0, []uint64{5, 4, 3}},
-		{ledger.Span{From: 2, To: 5}, 10, 2, []uint64{2, 3}},
-		{ledger.Span{From: 7, To: 9}, 10, 0, nil},
-	} {
-		var got []uint64
-		err := s.server.Ledger(t.Context(), ann, "trial", c.span, c.most, func(e ledger.Event) bool {
-			got = append(got, e.Sequence)
-			return len(got) != c.to
-		})
-		if err != nil || !slices.Equal(got, c.want) {
-			t.Errorf("%+v, at most %d, gives %v and not %v: %v", c.span, c.most, got, c.want, err)
-		}
-	}
-	if err := s.server.Ledger(t.Context(), bob, "trial", ledger.Span{To: 9}, 9, func(ledger.Event) bool { t.Error("another account reads an event"); return false }); !errors.Is(err, cloud.ErrNotFound) {
-		t.Errorf("another account is answered %v", err)
-	}
-}
-
-func TestEventsArePickedByNumberByTheirAccountAlone(t *testing.T) {
-	t.Parallel()
-	s := open(t)
-	ann, _ := s.ann(t)
-	var bob int64
-	must(t, connect(t, s.Owner).QueryRow(t.Context(), "INSERT INTO cloud.accounts (namespace, subject, email, principal) VALUES ('stand-in', 'sub-bob', 'bob@example.com', 'bob') RETURNING id").Scan(&bob))
-	events := cloudtest.Ledger(6, "{}")
-	anns := s.host(t, ann)
-	_, err := s.hub.Join(t.Context(), anns, "trial", events[0], "")
-	must(t, err)
-	_, err = s.hub.Add(t.Context(), anns, "trial", 0, events)
-	must(t, err)
-	if got, err := s.server.Picked(t.Context(), ann, "trial", []uint64{5, 2, 3}); err != nil || !slices.Equal(got, []ledger.Event{events[1], events[2], events[4]}) {
-		t.Errorf("events 5, 2 and 3 are read as %+v: %v", got, err)
-	}
-	if got, err := s.server.Picked(t.Context(), ann, "trial", []uint64{2, 7}); err == nil {
-		t.Errorf("a number that is not there gives %+v and no error", got)
-	}
-	if got, err := s.server.Picked(t.Context(), bob, "trial", []uint64{2}); !errors.Is(err, cloud.ErrNotFound) {
-		t.Errorf("another account reads %+v: %v", got, err)
-	}
 }

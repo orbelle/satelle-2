@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"strconv"
 	"strings"
 	"sync"
@@ -37,7 +36,7 @@ type Carrier struct {
 	base   string
 	pause  time.Duration
 	report *service.Report
-	log    *log.Logger
+	log    cloud.Log
 	wake   chan struct{}
 	stop   context.CancelFunc
 	runs   sync.WaitGroup

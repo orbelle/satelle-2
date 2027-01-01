@@ -24,6 +24,8 @@ var (
 		"host", "host.asked-again", "host.checked", "host.led", "host.not-taken", "host.refused", "host.removed", "host.replaced", "host.seen", "host.set-aside", "host.",
 		"hosts INSERT", "hosts SELECT", "hosts UPDATE",
 		"hosts.yml",
+		"agent-host", "agent-host/sessions/ID", "agent-host/session-leases/ID.lock", "agent-host/session-writers/ID.lock", "agent-host/last-heads/ID.json",
+		`(?m)^\[hostStorage\] seeded host-native storage for session (\S+)`,
 		"%s %q must be an origin (scheme, host, optional port; no path)",
 	}
 
@@ -32,6 +34,8 @@ var (
 		`"published port not reachable from the host": the host's`, "",
 		"only to the host of `SATELLE_FACTORY_URL`", "",
 		"`host`, the only address that the token is for", "",
+		"`agent-host`", "",
+		"`agent-host/", "`",
 	)
 )
 

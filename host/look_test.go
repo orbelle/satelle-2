@@ -67,6 +67,9 @@ func TestALookReadsTheCodeOfThatMoment(t *testing.T) {
 	if got := read(t, filepath.Join(dir, "checkout"), "since"); got != "made since\n" {
 		t.Errorf("the checkout holds %q", got)
 	}
+	if got := read(t, filepath.Join(dir, "repositories", "child"), "since"); got != "made since\n" {
+		t.Errorf("the folder of the repository holds %q", got)
+	}
 	if exists(filepath.Join(dir, "change")) || exists(filepath.Join(m.workDir("sto_look"), "since")) {
 		t.Error("the look is given the change of the story, or its worktree has moved")
 	}
@@ -143,4 +146,48 @@ func TestAStoryThatComesBackHasItsWorktreeAndIsPublishedAgain(t *testing.T) {
 		t.Error(err)
 	}
 	published(true)
+}
+
+func TestAnItemWithoutCommitsThatComesBackHasItsFiles(t *testing.T) {
+	t.Parallel()
+	w := newSmall(t)
+	w.put(map[string]string{"workflows/small.toml": looks + "command = \"small\"\n"})
+	w.published()
+	bare := git(t, w.Root, "remote", "get-url", "origin")
+	p := w.story("sto_1", "")
+	paper, tool := filepath.Join(p.dir, "parts/paper"), filepath.Join(p.dir, "tool")
+	write(t, paper, "written\n")
+	write(t, tool, "#!/bin/sh\n")
+	must(t, os.Chmod(tool, 0o755))
+	made := w.recorded("sto_1")
+	has := func(when string) {
+		t.Helper()
+		if missing := w.filesMissing(t.Context(), []string{"sto_1"}); len(missing) != 0 {
+			t.Errorf("%s this machine says that it lacks the files", when)
+		}
+		if got := w.revision("sto_1"); got.ID != made.ID {
+			t.Errorf("%s it is at %s and not at %s", when, got.ID, made.ID)
+		}
+		about, err := os.Stat(tool)
+		must(t, err)
+		if read(t, p.dir, "parts/paper") != "written\n" || about.Mode().Perm()&0o100 == 0 {
+			t.Errorf("%s the files are not the same", when)
+		}
+	}
+	must(t, w.sendFiles(t.Context(), p, made.ID))
+	must(t, w.Book.Move("sto_1", "dropped", "", "not wanted", ann))
+	must(t, w.sweepFiles(t.Context()))
+	if left := git(t, bare, "for-each-ref", "refs/heads/satelle/"); left != "" {
+		t.Fatalf("the remote still holds %s", left)
+	}
+	w.tidy(t.Context(), func(s string) { t.Error(s) })
+	if exists(p.dir) {
+		t.Fatal("the folder stays")
+	}
+	must(t, w.Book.Move("sto_1", "first", "", "wanted", ann))
+	has("once it goes on")
+	must(t, os.Remove(p.dir+".ready"))
+	must(t, os.Remove(tool))
+	write(t, filepath.Join(p.gitDir, "index.lock"), "")
+	has("after a making that was cut off")
 }

@@ -5,56 +5,21 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
-	"strings"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/staff"
 )
 
-const CanRunAtStart = "SATELLE_CAN_RUN"
+const CanRunAtStart = query.CanRunAtStart
+
+type CanRun = query.CanRun
 
 const heldBack = "no work is given out while the applied files have keys that are not read any more"
 
-type CanRun struct {
-	Roles   []string `json:",omitempty"`
-	Unknown []string `json:",omitempty"`
-}
-
-func (c CanRun) String() string {
-	switch {
-	case len(c.Unknown) != 0:
-		return "gets no work: " + c.unlisted()
-	case len(c.Roles) != 0:
-		return "can run " + strings.Join(c.Roles, ", ")
-	}
-	return "can run every role"
-}
-
-func (c CanRun) unlisted() string {
-	roles := "role"
-	if len(c.Unknown) > 1 {
-		roles = "roles"
-	}
-	return fmt.Sprintf("%s names %s %s, which the workflows do not list", CanRunAtStart, roles, strings.Join(c.Unknown, ", "))
-}
-
-func (c CanRun) lacksWorkflow(workflow string, roles []string) string {
-	can := strings.Join(c.Roles, ", ")
-	switch {
-	case len(c.Roles) == 0:
-		return ""
-	case len(c.Unknown) != 0:
-		return c.unlisted()
-	case slices.ContainsFunc(c.Roles, func(role string) bool { return slices.Contains(roles, role) }):
-		return ""
-	case len(roles) == 0:
-		return fmt.Sprintf("it can run %s, and no role lists workflow %s", can, workflow)
-	}
-	return fmt.Sprintf("it can run %s, and workflow %s is for %s", can, workflow, strings.Join(roles, " or "))
-}
-
-func (c CanRun) handsBack() bool {
-	return len(c.Roles) != 0 && !slices.Contains(c.Roles, engine.Orchestrator)
+func handsBack(c query.CanRun) bool {
+	return len(c.Roles) != 0 && !slices.Contains(c.Roles, staff.Lead)
 }
 
 func (f *Factory) replaced(ctx context.Context, c Config) string {
@@ -80,39 +45,33 @@ func (f *Factory) machineOf(h cloud.Host) string {
 	return h.Machine
 }
 
-func (f *Factory) canRunIn(applied engine.Applied, h cloud.Host) (c CanRun) {
-	said := f.begun.CanRun
-	if !h.This {
-		o, _ := offered(h)
-		said = o.CanRun
+func (f *Factory) canRun(h cloud.Host) (can query.CanRun) {
+	f.crew(false, func(c query.Crew) { can = c.CanRun(h) })
+	return can
+}
+
+func (f *Factory) callsAgents(h cloud.Host) (calls bool) {
+	f.crew(false, func(c query.Crew) { calls = c.Applied.CallsAgents(c.CanRun(h).Roles) })
+	return calls
+}
+
+func (f *Factory) agentsHere(ctx context.Context, commit string) (map[string]Agent, error) {
+	agents, err := f.agentsAt(ctx, commit)
+	if err != nil || f.callsAgents(cloud.Host{This: true}) {
+		return agents, err
 	}
-	c.Roles, c.Unknown = applied.CanRun(f.machineOf(h), said)
-	return c
+	return map[string]Agent{}, nil
 }
 
-func (f *Factory) canRun(h cloud.Host) (c CanRun) {
-	f.Book.View(func(applied engine.Applied, _ engine.State) { c = f.canRunIn(applied, h) })
-	return c
-}
-
-func (f *Factory) showsRoles(h cloud.Host) (c CanRun, shown bool) {
-	f.Book.View(func(applied engine.Applied, _ engine.State) {
-		c = f.canRunIn(applied, h)
-		shown = applied.ListsRoles() || len(c.Roles) != 0
-	})
-	return c, shown
+func (f *Factory) withoutAgents(a engine.Action, h cloud.Host) string {
+	if a.Agent == "" || f.callsAgents(h) {
+		return ""
+	}
+	return "its roles have no work of an agent, so its agents are not checked"
 }
 
 func (f *Factory) hostOf(who string, hosts []cloud.Host) cloud.Host {
-	if i := slices.IndexFunc(hosts, func(h cloud.Host) bool { return h.Worker() == who }); i >= 0 && who != f.me() {
-		return hosts[i]
-	}
-	return cloud.Host{This: true}
-}
-
-func (f *Factory) rolesWith(workflow string) (roles []string, byWorkflow bool) {
-	f.Book.View(func(applied engine.Applied, _ engine.State) { roles, byWorkflow = applied.RolesWith(workflow) })
-	return roles, byWorkflow
+	return query.HostOf(who, f.me(), hosts)
 }
 
 func (f *Factory) staysOnPrime(a engine.Action) bool {
@@ -123,71 +82,23 @@ func (f *Factory) staysOnPrime(a engine.Action) bool {
 	return err == nil && target == ""
 }
 
-func (f *Factory) lacksRole(a engine.Action, h cloud.Host, prime bool) string {
-	roles, _ := f.rolesWith(a.Workflow)
-	why := f.canRun(h).lacksWorkflow(a.Workflow, roles)
+func (f *Factory) lacksRole(a engine.Action, h cloud.Host, prime bool) (why string) {
+	f.crew(false, func(c query.Crew) { why = c.LacksRole(a, h) })
 	if why != "" && prime && f.staysOnPrime(a) {
 		return ""
 	}
 	return why
 }
 
-func (f *Factory) lacksRoleOf(applied engine.Applied, schedule string, h cloud.Host) string {
-	set := applied.Sets[applied.Current]
-	if set == nil || set.Schedules[schedule].On != engine.OnMachine {
-		return ""
-	}
-	workflow := set.Schedules[schedule].Workflow
-	roles, _ := applied.RolesWith(workflow)
-	return f.canRunIn(applied, h).lacksWorkflow(workflow, roles)
-}
-
 func (f *Factory) runsSchedule(schedule, who string) (may bool) {
 	h := f.hostOf(who, f.role.known())
-	f.Book.View(func(applied engine.Applied, _ engine.State) { may = f.lacksRoleOf(applied, schedule, h) == "" })
+	f.crew(false, func(c query.Crew) { may = c.LacksRoleOf(schedule, h) == "" })
 	return may
-}
-
-func (f *Factory) there(serving bool) (hosts []cloud.Host) {
-	if !f.role.many() {
-		return []cloud.Host{{This: true}}
-	}
-	for _, h := range f.role.known() {
-		there := h.Serves && !h.Gone
-		if h.This {
-			there = serving
-		}
-		if there && !h.TakesNone() {
-			hosts = append(hosts, h)
-		}
-	}
-	return hosts
-}
-
-func waitsFor(workflow string, roles []string) string {
-	if len(roles) == 0 {
-		return "waits for a machine without roles, because no role lists workflow " + workflow
-	}
-	return "waits for a machine that can run " + strings.Join(roles, " or ")
-}
-
-func (f *Factory) withoutRole(a engine.Action, serving bool) string {
-	if !a.Works() && a.Kind != engine.KindCheck {
-		return ""
-	}
-	roles, byWorkflow := f.rolesWith(a.Workflow)
-	if !byWorkflow || f.staysOnPrime(a) {
-		return ""
-	}
-	if slices.ContainsFunc(f.there(serving), func(h cloud.Host) bool { return f.lacksRole(a, h, false) == "" }) {
-		return ""
-	}
-	return waitsFor(a.Workflow, roles) + ": " + engine.WorkOf(a.Gate)
 }
 
 func (f *Factory) yieldsRole(ctx context.Context, n cloud.Naming) error {
 	me := thisOf(n.Hosts)
-	if !me.Leads() || me.HandedBack || !f.canRun(me).handsBack() {
+	if !me.Leads() || me.HandedBack || !handsBack(f.canRun(me)) {
 		return nil
 	}
 	if last, err := f.store.last(); err != nil || last < n.Head.Sequence {

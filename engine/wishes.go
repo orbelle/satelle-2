@@ -12,6 +12,7 @@ const (
 	OpWishTold     = "message.told"
 	OpWishAnswered = "message.answered"
 	OpWishDeclined = "message.declined"
+	OpNoteGiven    = "note.given"
 
 	InWishes = "wishes"
 
@@ -34,6 +35,13 @@ type Wish struct {
 	Answered time.Time `json:",omitzero"`
 	Answer   string    `json:",omitempty"`
 	Affects  string    `json:",omitempty"`
+	Given    time.Time `json:",omitzero"`
+}
+
+type givenNote struct {
+	Message uint64
+	Session string
+	At      time.Time
 }
 
 type Unanswered struct {
@@ -74,8 +82,25 @@ func UnansweredWishes(state State) (all []Unanswered) {
 }
 
 func IsNote(e ledger.Event) bool {
+	_, is := NoteOf(e)
+	return is
+}
+
+func NoteOf(e ledger.Event) (Wish, bool) {
 	var v wordsOfWish
-	return e.Operation == OpWishTold && with(e, func(of wordsOfWish) { v = of }) == nil && v.note()
+	if e.Operation != OpWishTold || with(e, func(of wordsOfWish) { v = of }) != nil || !v.note() {
+		return Wish{}, false
+	}
+	at, err := time.Parse(time.RFC3339Nano, e.At)
+	return v.told(e, at), err == nil
+}
+
+func (v wordsOfWish) told(e ledger.Event, at time.Time) Wish {
+	state := WishOpen
+	if v.note() {
+		state = WishNote
+	}
+	return Wish{ID: e.Sequence, From: e.Actor, Role: v.ByRole, At: at, Text: v.Text, State: state}
 }
 
 func (v wordsOfWish) note() bool { return v.Note || v.ByRole == Orchestrator }
@@ -128,6 +153,19 @@ func (b *Book) AnswerWish(message uint64, text string, by Actor) error {
 
 func (b *Book) DeclineWish(message uint64, affects, reason string, by Actor) error {
 	return b.settles(OpWishDeclined, wordsOfWish{Message: message, Text: reason, Affects: affects}, by)
+}
+
+func (b *Book) GiveNote(id string, message uint64, session string, at time.Time, by Actor) error {
+	return b.record(by, "", func() (entry, error) {
+		it, err := b.held(id)
+		if err != nil {
+			return entry{}, err
+		}
+		if w := it.wish(message); w == nil || w.State != WishNote {
+			return entry{}, refuse("%s has no note %d of the orchestrator", id, message)
+		}
+		return entry{OpNoteGiven, it.ID, it.Step, givenNote{message, session, at}}, nil
+	})
 }
 
 func (b *Book) settles(op string, v wordsOfWish, by Actor) error {
@@ -183,11 +221,7 @@ func (it *Item) wishes(e ledger.Event, at time.Time) error {
 	}
 	it.Wishes = slices.Clone(it.Wishes)
 	if e.Operation == OpWishTold {
-		state := WishOpen
-		if v.note() {
-			state = WishNote
-		}
-		it.Wishes = append(it.Wishes, Wish{ID: e.Sequence, From: e.Actor, Role: v.ByRole, At: at, Text: v.Text, State: state})
+		it.Wishes = append(it.Wishes, v.told(e, at))
 		return nil
 	}
 	w := it.wish(v.Message)
@@ -197,6 +231,22 @@ func (it *Item) wishes(e ledger.Event, at time.Time) error {
 	w.State, w.AnswerID, w.By, w.ByRole, w.Answered, w.Answer, w.Affects = WishAnswered, e.Sequence, e.Actor, v.ByRole, at, v.Text, v.Affects
 	if e.Operation == OpWishDeclined {
 		w.State = WishDeclined
+	}
+	return nil
+}
+
+func (f *folder) noteGiven(e ledger.Event) error {
+	var v givenNote
+	if err := with(e, func(of givenNote) { v = of }); err != nil {
+		return err
+	}
+	it := f.item(e.Subject)
+	if it == nil || it.wish(v.Message) == nil {
+		return refuse("%s has no note %d of the orchestrator", e.Subject, v.Message)
+	}
+	it.Wishes = slices.Clone(it.Wishes)
+	if w := it.wish(v.Message); w.Given.IsZero() {
+		w.Given = v.At
 	}
 	return nil
 }

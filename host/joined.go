@@ -39,12 +39,15 @@ type Joined struct {
 	CanRun   map[int64]CanRun   `json:",omitempty"`
 	Stories  map[int64]Stories  `json:",omitempty"`
 	Types    map[int64]string   `json:",omitempty"`
+	Tags     map[int64][]string `json:",omitempty"`
 	Offers   map[int64][]string `json:",omitempty"`
 	Away     *time.Time         `json:",omitempty"`
 	Until    *time.Time         `json:",omitempty"`
 	Started  bool               `json:",omitempty"`
 	Removed  bool               `json:",omitempty"`
 	sent     uint64
+
+	HeavyGates map[int64]int `json:",omitempty"`
 }
 
 type joined struct {

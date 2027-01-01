@@ -16,7 +16,7 @@ import (
 
 func TestAnOperatorSetsShowsAndTakesBackASettingWithOneCommand(t *testing.T) {
 	t.Parallel()
-	w := newWorld(t, "machines.toml", "max_stories = 4", "max_stories = 9")
+	w := newWorld(t, "machines.toml", "max_stories = 4", "max_stories = 9\nheavy_gates = 1")
 	u, err := user.Current()
 	w.must(err)
 	machine, err := os.Hostname()
@@ -75,6 +75,20 @@ func TestAnOperatorSetsShowsAndTakesBackASettingWithOneCommand(t *testing.T) {
 	w.ok("setting", "max_stories=9", "as usual")
 	unusual()
 
+	shows("heavy_gates 1 written in machines.toml$")
+	w.ok("setting", "heavy_gates=2", "two are worth it")
+	w.ok("setting", "heavy_gates=3", "--machine", machine, "it has many processors")
+	shows("heavy_gates 2 by " + u.Username + " at .*: two are worth it")
+	shows("heavy_gates on "+quoted+" 3 by "+u.Username+" at .*: it has many processors", "--machine", machine)
+	unusual("heavy_gates=2", "heavy_gates=3 "+machine)
+	if text := w.ok("status"); !strings.Contains(text, "\nheavy_gates 3\n") {
+		t.Errorf("status does not say the number of heavy gates:\n%s", text)
+	}
+	w.ok("setting", "heavy_gates=", "--machine", machine, "as the others")
+	w.ok("setting", "heavy_gates=", "as the file says")
+	shows("heavy_gates 1 written in machines.toml$")
+	unusual()
+
 	log := w.ok("log")
 	for _, want := range []string{"running.set max_stories from not set to 2 ", "running.set max_stories on " + machine + " from 3 to not set ",
 		"running.set max_stories from 2 to 9 "} {
@@ -89,6 +103,43 @@ func TestAnOperatorSetsShowsAndTakesBackASettingWithOneCommand(t *testing.T) {
 	w.refused("needs a reason", "setting", "max_stories=2")
 	shows("max_stories 9 by " + u.Username)
 	w.orchestrates(machine)
+}
+
+func TestAnOperatorWhoSaysDedicatedIsToldThatItIsCalledServer(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	machine, err := os.Hostname()
+	w.must(err)
+	const renamed = "dedicated is now called server"
+	sets := func(value string, told bool, more ...string) {
+		t.Helper()
+		if said := w.ok(append([]string{"setting", "machine_type=" + value}, more...)...); strings.Contains(said, renamed) != told {
+			t.Errorf("machine_type=%s %q is answered:\n%s", value, more, said)
+		}
+	}
+	names := func(when string, want ...string) {
+		t.Helper()
+		text := w.ok("status")
+		if !strings.Contains(text, "\nmachine_type server\n") {
+			t.Errorf("%s status does not show the type server:\n%s", when, text)
+		}
+		var got []string
+		for _, line := range strings.Split(text, "\n") {
+			if strings.Contains(line, renamed) {
+				got = append(got, strings.Join(strings.Fields(line), " "))
+			}
+		}
+		if !slices.EqualFunc(got, want, strings.HasPrefix) {
+			t.Errorf("%s status names %q, and not %q", when, got, want)
+		}
+	}
+	sets("dedicated", true, "they only do stories")
+	sets("dedicated", true, "--machine", machine, "it only does stories")
+	names("with the old name in both,", "machine_type server by ", "machine_type on "+machine+" server by ")
+	sets("server", false, "the new name")
+	names("with the old name in that of the machine,", "machine_type on "+machine+" server by ")
+	sets("server", false, "--machine", machine, "the new name")
+	names("with the new name in both,")
 }
 
 func TestTheLogShowsWhichSettingsAnApplyEnded(t *testing.T) {
@@ -172,7 +223,7 @@ func TestCheckNamesEachKeyOfTheFilesThatHasNoEffect(t *testing.T) {
 	const instead = " has no effect: take it out, and use max_stories in machines.toml or with satelle setting"
 	const typed = " has no effect: take it out, and use machine_type in machines.toml or with satelle setting"
 	want := []string{"note: machines.toml: machines.nut.dynamic" + instead,
-		"note: remotes.toml has no effect: whoever runs the factory starts its machines, and they join. Take it out, with the scripts and secrets that only it names",
+		"note: remotes.toml has no effect: a pool of machines is named in the table pool. Take it out, with the scripts and secrets that only it names",
 		"note: satelle.toml: machine.items" + instead,
 		"note: satelle.toml: machine.load" + typed, "note: satelle.toml: machine.pressure" + typed}
 	if got := notes(); !slices.Equal(got, want) {
@@ -284,7 +335,7 @@ func TestALedgerWithRemotesFromBeforeIsReadAndOnlyTheLogStillShowsThem(t *testin
 	w.must(f.Close())
 	for _, change := range []string{"remotes.far.on=true", "remotes.far.on=", "remotes.far.limit=1", "remotes.far.limit="} {
 		key, _, _ := strings.Cut(change, "=")
-		w.refused(`"`+key+`" is no running setting: they are max_stories, machine_type, parallel.limit`, "setting", change, "why")
+		w.refused(`"`+key+`" is no running setting: they are max_stories, machine_type, heavy_gates, parallel.limit`, "setting", change, "why")
 	}
 	for _, args := range [][]string{{"status"}, {"setting"}} {
 		if out := w.ok(args...); regexp.MustCompile(`remotes|rem_[12]`).MatchString(out) {

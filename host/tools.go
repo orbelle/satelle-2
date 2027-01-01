@@ -10,14 +10,21 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
+
+	"github.com/orbelle/satelle/v2/engine"
 )
 
-const toolsFile = "tools.toml"
+const (
+	toolsFile  = "tools.toml"
+	systemPath = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+)
 
 var sum256 = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
@@ -27,6 +34,10 @@ type Tool struct {
 	SHA256  string
 	Bin     []string
 	Check   []string
+	Secrets []string
+
+	Repositories []string
+	Workflows    []string
 }
 
 func toolsIn(dir string) (map[string]Tool, error) {
@@ -58,11 +69,38 @@ func (t Tool) fault(name string) error {
 		return errors.New(".sha256 is not the 64 hex digits of a sha256")
 	case slices.ContainsFunc(t.Bin, func(at string) bool { return !filepath.IsLocal(at) || filepath.Clean(at) == "." }):
 		return errors.New(".bin names a program outside its archive")
+	case t.Secrets != nil && len(t.Secrets) == 0:
+		return errors.New(".secrets is empty")
+	case t.Repositories != nil && len(t.Repositories) == 0:
+		return errors.New(".repositories is empty")
+	case t.Workflows != nil && len(t.Workflows) == 0:
+		return errors.New(".workflows is empty")
+	case slices.Contains(t.Repositories, ""):
+		return errors.New(".repositories holds an empty name")
+	case slices.Contains(t.Workflows, ""):
+		return errors.New(".workflows holds an empty name")
+	case len(t.Secrets) != 0 && t.scoped():
+		return errors.New(" has secrets beside repositories or workflows, and only one of the two can say what needs it")
 	}
 	if err := plain("the tool", t.URL); err != nil {
 		return fmt.Errorf(".url: %w", err)
 	}
 	return nil
+}
+
+func (t Tool) scoped() bool { return len(t.Repositories)+len(t.Workflows) != 0 }
+
+func (t Tool) everywhere() bool { return len(t.Secrets) == 0 && !t.scoped() }
+
+func (t Tool) scope() string {
+	var of []string
+	for _, name := range t.Repositories {
+		of = append(of, "repository "+name)
+	}
+	for _, name := range t.Workflows {
+		of = append(of, "workflow "+name)
+	}
+	return strings.Join(of, " and ")
 }
 
 func toolOf(name, version string) string { return ofTool + name + " " + version }
@@ -98,7 +136,24 @@ func (f *Factory) toolsAt(ctx context.Context, commit string) (map[string]Tool, 
 	if err != nil {
 		return nil, err
 	}
-	return toolsIn(dir)
+	return f.tooled.read(dir, toolsIn, toolsFile)
+}
+
+func (f *Factory) toolsFor(ctx context.Context, c Config, a engine.Action) (needs []string) {
+	where, err := f.target(a.Item)
+	if err != nil {
+		return nil
+	}
+	tools, err := f.toolsAt(ctx, c.source)
+	if err != nil {
+		return nil
+	}
+	for _, name := range slices.Sorted(maps.Keys(tools)) {
+		if t := tools[name]; slices.Contains(t.Repositories, where) || slices.Contains(t.Workflows, a.Workflow) {
+			needs = append(needs, toolOf(name, t.Version))
+		}
+	}
+	return needs
 }
 
 func (t Tool) program(name string) string {
@@ -108,7 +163,14 @@ func (t Tool) program(name string) string {
 	return name
 }
 
+func (t Tool) gone(name, fault string) bool { return strings.HasPrefix(fault, t.program(name)+offPath) }
+
 func (f *Factory) toolFault(ctx context.Context, name string, t Tool) (at string, err error) {
+	defer func() {
+		if err != nil && t.scoped() {
+			err = fmt.Errorf("%w; it is for %s", err, t.scope())
+		}
+	}()
 	program := t.program(name)
 	if at, err = f.finds(program); err != nil {
 		return "", errors.New(program + offPath)
@@ -121,20 +183,258 @@ func (f *Factory) toolFault(ctx context.Context, name string, t Tool) (at string
 
 func (f *Factory) mendsTool(name string, t Tool) string {
 	if f.role.started {
-		return "start this machine again, which installs " + name + " " + t.Version
+		return "this machine installs " + name + " " + t.Version + " by itself while satelle serve runs"
 	}
-	const way = "run satelle worker MACHINE --tools on a machine that reaches it by ssh"
+	const way = "run satelle machine tools in the folder of this factory on that machine"
 	if at, err := f.finds(t.program(name)); err == nil && filepath.Dir(at) == filepath.Join(f.toolsDir(), "bin") {
 		return way
 	}
 	return fmt.Sprintf("install %s %s from %s on the PATH of its login shell, or %s", name, t.Version, t.URL, way)
 }
 
-func (t Tool) install(ctx context.Context, name, dir string) error {
+func (f *Factory) lacksTool(ctx context.Context, name string, t Tool) error {
+	_, err := f.toolFault(ctx, name, t)
+	if err == nil {
+		return nil
+	}
+	if why := f.notInstalled(name, t); why != "" {
+		err = fmt.Errorf("%w; the last attempt to install it failed: %s", err, why)
+	}
+	return fmt.Errorf("%w; %s", err, f.mendsTool(name, t))
+}
+
+func (f *Factory) lacksToolOf(ctx context.Context, secret string) error {
+	source, err := f.source()
+	if err != nil {
+		return err
+	}
+	tools, err := f.toolsAt(ctx, source)
+	if err != nil {
+		return err
+	}
+	var faults []string
+	for _, name := range slices.Sorted(maps.Keys(tools)) {
+		t := tools[name]
+		if !slices.Contains(t.Secrets, secret) {
+			continue
+		}
+		if err := f.lacksTool(ctx, name, t); err != nil {
+			faults = append(faults, toolOf(name, t.Version)+": "+err.Error())
+		}
+	}
+	if len(faults) != 0 {
+		return errors.New(strings.Join(faults, "; "))
+	}
+	return nil
+}
+
+type fit struct {
+	tool  Tool
+	why   string
+	next  time.Time
+	pause time.Duration
+}
+
+type fits struct {
+	mu sync.Mutex
+	of map[string]fit
+}
+
+func (s *fits) last(name string) (last fit, known bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	last, known = s.of[name]
+	return last, known
+}
+
+func (s *fits) due(name string, t Tool, missing bool, now time.Time) bool {
+	last, known := s.last(name)
+	return !known || !reflect.DeepEqual(last.tool, t) || (missing || last.why != "") && !now.Before(last.next)
+}
+
+func (s *fits) tried(name string, t Tool, err error, now time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	next := fit{tool: t, next: now.Add(again)}
+	if err != nil {
+		if last := s.of[name]; reflect.DeepEqual(last.tool, t) {
+			next.pause = last.pause
+		}
+		next.why, next.pause = veil(err.Error()), longer(next.pause)
+		next.next = now.Add(next.pause)
+	}
+	if s.of == nil {
+		s.of = map[string]fit{}
+	}
+	s.of[name] = next
+}
+
+func (s *fits) keepOnly(tools map[string]Tool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	maps.DeleteFunc(s.of, func(name string, _ fit) bool { _, listed := tools[name]; return !listed })
+}
+
+func (f *Factory) lastFailure(name string) string {
+	if last, known := f.fits.last(name); known {
+		return last.why
+	}
+	return f.begun.Tools[name]
+}
+
+func (f *Factory) notInstalled(name string, t Tool) string {
+	if last, known := f.fits.last(name); known && !reflect.DeepEqual(last.tool, t) {
+		return ""
+	}
+	return f.lastFailure(name)
+}
+
+func (f *Factory) equips(ctx context.Context, tell func(string), beside func(func())) {
+	if !f.role.started {
+		return
+	}
+	source, err := f.source()
+	if err != nil || f.lacksAt(ctx, source) != nil {
+		return
+	}
+	tools, err := f.toolsAt(ctx, source)
+	if err != nil {
+		return
+	}
+	agents, err := f.agentsAt(ctx, source)
+	if err != nil {
+		return
+	}
+	f.fits.keepOnly(tools)
+	for _, name := range slices.Sorted(maps.Keys(tools)) {
+		t := tools[name]
+		need := toolOf(name, t.Version)
+		missing := f.able.misses(need)
+		if len(t.Secrets) != 0 {
+			if !f.able.reads(t.Secrets) {
+				continue
+			}
+			missing = f.able.lacksToolFor(t.Secrets)
+		}
+		if !f.fits.due(name, t, missing, time.Now()) {
+			continue
+		}
+		var err error
+		_, fault := f.toolFault(ctx, name, t)
+		if fault != nil && ctx.Err() == nil {
+			err = t.install(ctx, name, f.toolsDir())
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		f.fits.tried(name, t, err, time.Now())
+		switch {
+		case err != nil:
+			tell(need + ": not installed, and it is tried again: " + err.Error())
+		case fault != nil:
+			f.able.forget(need)
+			for _, secret := range t.Secrets {
+				f.able.forget(secretOf(secret))
+			}
+			for _, user := range usersOf(t.program(name), agents) {
+				beside(func() {
+					defer f.onlyAsker(user)()
+					f.able.forget(agentOf(user))
+				})
+			}
+			tell(need + ": installed")
+		}
+	}
+}
+
+func (f *Factory) InstallTools(ctx context.Context, say, tell func(string)) error {
+	source, err := f.source()
+	if err != nil {
+		return err
+	}
+	tools, err := f.toolsAt(ctx, source)
+	if err != nil {
+		return err
+	}
+	c, err := f.configAt(ctx, source)
+	if err != nil {
+		return err
+	}
+	if len(tools) == 0 {
+		say("this factory lists no tool in " + toolsFile)
+		return nil
+	}
+	own := os.Getenv("PATH")
+	defer os.Setenv("PATH", own)
+	paths := []string{own}
+	if path, _, err := loginEnvironment(ctx, systemPath); err != nil {
+		tell(err.Error() + "; the tools are looked for only on the PATH of this command")
+	} else if path != own {
+		paths = append(paths, path)
+	}
+	var failed []string
+	for _, name := range slices.Sorted(maps.Keys(tools)) {
+		t := tools[name]
+		said, err := f.installsHere(ctx, c, name, t, paths)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err != nil {
+			said = "failed: " + err.Error()
+			failed = append(failed, name)
+		}
+		say(strings.Join(strings.Fields(veil(toolOf(name, t.Version)+": "+said)), " "))
+	}
+	if len(failed) != 0 {
+		return errors.New("this machine still lacks " + strings.Join(failed, ", ") + " as " + toolsFile + " has it")
+	}
+	return nil
+}
+
+func (f *Factory) installsHere(ctx context.Context, c Config, name string, t Tool, paths []string) (said string, err error) {
+	said = "not needed: this machine reads none of its secrets"
+	installed := false
+	for _, path := range paths {
+		if err := os.Setenv("PATH", path); err != nil {
+			return "", err
+		}
+		if len(t.Secrets) != 0 && !f.readsAny(ctx, c, t.Secrets) {
+			continue
+		}
+		at, err := f.toolFault(ctx, name, t)
+		if err != nil && !installed {
+			err = t.install(ctx, name, f.toolsDir())
+			at, installed = filepath.Join(f.toolsDir(), "bin", t.program(name)), true
+		}
+		if err != nil {
+			return "", err
+		}
+		said = "right already: " + at
+		if installed {
+			said = "installed: " + at
+		}
+	}
+	return said, nil
+}
+
+func (t Tool) install(ctx context.Context, name, dir string) (err error) {
 	ctx, cancel := context.WithTimeout(ctx, fetching)
 	defer cancel()
-	own, bin := filepath.Join(dir, name, t.SHA256[:12]), filepath.Join(dir, "bin")
-	if err := errors.Join(os.RemoveAll(own), os.MkdirAll(own, 0o755), os.MkdirAll(bin, 0o755)); err != nil {
+	all, bin := filepath.Join(dir, name), filepath.Join(dir, "bin")
+	if err := errors.Join(os.MkdirAll(all, 0o755), os.MkdirAll(bin, 0o755)); err != nil {
+		return err
+	}
+	own, err := os.MkdirTemp(all, t.SHA256[:12]+"-")
+	if err != nil {
+		return err
+	}
+	linked := false
+	defer func() {
+		if err != nil && !linked {
+			os.RemoveAll(own)
+		}
+	}()
+	if err := os.Chmod(own, 0o755); err != nil {
 		return err
 	}
 	file := filepath.Join(own, name)
@@ -172,6 +472,7 @@ func (t Tool) install(ctx context.Context, name, dir string) error {
 		if err := os.Rename(part, link); err != nil {
 			return err
 		}
+		linked = true
 	}
 	return nil
 }

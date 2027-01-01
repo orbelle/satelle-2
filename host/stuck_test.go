@@ -53,7 +53,7 @@ func TestStatusNamesTheMachineAndTheRepositoryWhereGitFailsUntilItIsMended(t *te
 		a.raise("sto_2")
 		a.until("the second story waits, because the second machine lacks the repository", func() bool {
 			o, _ := a.obstacleOf("sto_2")
-			return strings.Contains(o.why, "m2: its machine check has not passed: ") && strings.Contains(o.why, "repository child: ") && strings.Contains(o.why, "failed to read")
+			return strings.Contains(o.why, "m2: it has not got repository child: ") && strings.Contains(o.why, "failed to read")
 		})
 		mend()
 		a.until("status names it no longer", func() bool { return !names() })
@@ -69,8 +69,11 @@ func TestStatusNamesTheMachineAndTheRepositoryWhereGitFailsUntilItIsMended(t *te
 		mend := m.breaks()
 		m.serve()
 		m.lacking("repository child: git worktree in " + m.child + ": fatal: failed to read")
+		m.raise("sto_1")
+		m.waits("sto_1", nobody+"it has not got repository child: ", "fatal: failed to read")
 		mend()
 		m.lacksNothing()
+		m.until("the story ends once git works", func() bool { return m.ended("sto_1") })
 	})
 }
 

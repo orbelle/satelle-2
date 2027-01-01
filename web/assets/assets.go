@@ -215,6 +215,8 @@ type Layout struct {
 	Factory Link
 	Switch  *Switch
 	Again   string
+	Keep    string
+	Refused bool
 	Account *Account
 
 	Description string

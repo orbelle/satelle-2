@@ -211,6 +211,24 @@ func TestAFactoryOfAnotherAccountIsNotThereAC11(t *testing.T) {
 	}
 }
 
+func TestAPageThatIsRefusedWhenItIsOpenedIsForgotten(t *testing.T) {
+	t.Parallel()
+	s := cloudtest.New(t)
+	hub := s.StartHub().URL
+	server := s.StartServer(cloudtest.Ann, hub).URL
+	f := joined(t, signedIn(t, server, hub, s.SignIn(server, cloudtest.Ann)), "north")
+	f.story("sto_1", "Ode")
+	f.send()
+	c := chromium(t, s, server, "/f/north/stories")
+	const kept = "Object.keys(localStorage).filter(name => name.startsWith('satelle-page ')).sort().join()"
+	c.Wait("document.querySelector('#s-sto_1') && !document.querySelector('[data-reading]') && " + kept + " === 'satelle-page /f/north/stories'")
+	c.Open(server + "/f/north/machines")
+	c.Wait(kept + " === 'satelle-page /f/north/machines,satelle-page /f/north/stories'")
+	cloudtest.Exec(t, s.Owner, "INSERT INTO cloud.members (factory, account, name, role, ended) SELECT id, account, 'ann', 'admin', clock_timestamp() FROM cloud.factories")
+	c.Open(server + "/f/north/stories")
+	c.Wait("document.querySelector('h1').textContent === 'That did not work' && " + kept + " === 'satelle-page /f/north/machines'")
+}
+
 func TestThePagesLookLikeOneSiteAC12(t *testing.T) {
 	t.Parallel()
 	s := cloudtest.New(t)

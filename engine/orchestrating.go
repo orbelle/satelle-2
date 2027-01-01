@@ -128,7 +128,7 @@ func (a Applied) StandsIn(state State, item, session string) (agent string, stan
 }
 
 func (v view) orchestrator() string {
-	if !v.step.Orchestrates || v.it.Trial != nil {
+	if !v.step.Orchestrates || v.it.Trial != nil || v.falls() {
 		return ""
 	}
 	for _, id := range v.state.Live {
@@ -221,6 +221,11 @@ func (d decider) matters(p Presence) (all []Matter) {
 	for _, t := range troubles {
 		if t.Whose() == ForOrchestrator {
 			all = append(all, Matter{What: strconv.FormatUint(t.ID, 10), Title: t.Heading(), Since: t.Came})
+		}
+	}
+	for _, x := range d.state.Exceptions {
+		if x.LacksWords(d.now) {
+			all = append(all, Matter{What: x.ID, Item: x.Request, Title: "the exception for repository " + x.Repository + " ended by itself, and nobody has said what was changed", Since: x.Until})
 		}
 	}
 	slices.SortStableFunc(all, func(a, b Matter) int { return a.Since.Compare(b.Since) })
@@ -317,6 +322,11 @@ func (d decider) touches(by Actor, n entry, waits []Matter, may func(Matter) boo
 		}
 	case TroubleAct:
 		numbered(v.ID, "")
+		return on, other
+	case exceptionEnded:
+		if !take(func(m Matter) bool { return m.What == v.ID }) {
+			other = append(other, Begun{What: v.ID, Item: n.item})
+		}
 		return on, other
 	case Created:
 		if n.op == OpCreated {
@@ -628,6 +638,11 @@ func (f *folder) orchestrates(e ledger.Event) error {
 		session = it.Open[""].Session
 		f.found(it.Run, at, e.Subject, strconv.FormatUint(e.Sequence, 10))
 	}
+	var on []string
+	for _, c := range f.state.Orchestrating {
+		on = append(on, c.Item, c.Task)
+	}
+	f.meets(on...)
 	begun := slices.DeleteFunc(slices.Clone(f.state.Orchestrating), func(c Begun) bool {
 		again := slices.ContainsFunc(how.Begun, func(o Begun) bool { return o.What == c.What })
 		return c.Task == how.Task && (again || slices.Contains(left, c.What)) || !f.open(c)
@@ -643,6 +658,9 @@ func (f *folder) orchestrates(e ledger.Event) error {
 func (f *folder) open(c Begun) bool {
 	if c.Task != "" {
 		return deciding(f.applied, f.state, f.at).stands(c.Task, c.Session)
+	}
+	if x := ExceptionIn(f.state.Exceptions, c.What); x != nil {
+		return x.Ended == nil
 	}
 	id, err := strconv.ParseUint(c.What, 10, 64)
 	it := f.item(c.Item)

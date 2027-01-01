@@ -13,10 +13,10 @@ import (
 	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
-func (m *machine) keyOf(name string, more ...string) (private string) {
+func (m *machine) keyOf(factory, name string, more ...string) (private string) {
 	m.w.t.Helper()
 	vault := filepath.Join(m.home, "vault")
-	made := m.command(append([]string{"key", "new", name, "--factory", "trial", "--to", `umask 077; cat > "$VAULT"`}, more...)...)
+	made := m.command(append([]string{"key", "new", name, "--factory", factory, "--to", `umask 077; cat > "$VAULT"`}, more...)...)
 	made.Env = append(slices.Clone(made.Env), "VAULT="+vault)
 	m.w.confirmed(made)
 	return strings.TrimSpace(readIf(m.w.t, vault))
@@ -51,19 +51,20 @@ func TestAFactoryInContainersGoesOnWhenTheOneThatLeadsIsLost(t *testing.T) {
 	w.serveThePages()
 	person := w.machine("laptop", w.newer)
 	person.makeFactory("trial", map[string]string{"satelle.toml": settings("trial", "items = 1\nwork_grace = \"0s\""),
-		"workflows/roles.toml":  "[can_run.roles]\norchestrator = []\nworker = [\"small\", \"papers\"]\n",
+		"workflows/roles.toml":  "[can_run.roles]\nlead = []\nworker = [\"small\", \"papers\"]\n",
 		"workflows/papers.toml": "name = \"papers\"\nstart = \"write\"\n[steps.write]\ncommand = \"write\"\ngates = [\"liked\"]\npass = \"read\"\n[steps.read]\ncommand = \"read\"\npass = \"last\"\n[steps.last]\nend = true\n",
 		"workflows/rules.toml":  strings.Replace(rules, "[[workflows.rule]]", "[[workflows.rule]]\nworkflow = \"papers\"\ncategory = \"paper\"\n[[workflows.rule]]", 1),
 		"scripts/write":         "#!/bin/sh\necho \"of $SATELLE_ITEM\" > paper\n",
 		"scripts/read":          "#!/bin/sh\ntest \"$(cat paper)\" = \"of $SATELLE_ITEM\"\n"})
 	person.login()
 	person.ok("join", "--as", "lead", "--no-service")
-	key := person.keyOf("containers", "--work")
-	const leads = "SATELLE_CAN_RUN=orchestrator,worker"
+	key := person.keyOf("trial", "containers", "--work")
+	const serves = "SATELLE_MACHINE_TYPE=server"
 
-	lost := w.container("lost", key, leads)
+	lost := w.container("lost", key, "SATELLE_CAN_RUN=lead,worker", serves)
 	w.await("the container that leads is prime", func() bool { return lost.status().prime() })
-	other := w.container("other", key, leads)
+	other := w.container("other", key, "SATELLE_CAN_RUN=orchestrator,worker", serves)
+	w.await("the one that leads knows the other as a server", func() bool { return lost.status().otherIs("server", "server") })
 	client := w.client()
 	raises := func(name string) string {
 		return client.raises(map[string]any{"key": name, "title": name, "text": "Do it\nmake " + name + " made | changed", "repository": "trial"})
@@ -121,7 +122,7 @@ func TestAFactoryInContainersGoesOnWhenTheOneThatLeadsIsLost(t *testing.T) {
 	if by("ann") {
 		t.Errorf("the page of %s names who made the key for what the machine did", raised)
 	}
-	if view := w.opened("machines", other.shownAs()); !strings.Contains(view, "Signed in by the factory trial (key for work)") || !strings.Contains(view, "it is the orchestrator now") {
+	if view := w.opened("machines", other.shownAs()); !strings.Contains(view, "Signed in by the factory trial (key for work)") || !strings.Contains(view, "it leads now") {
 		t.Errorf("the view of the container that leads:\n%s", view)
 	}
 	if now := other.entries(); len(now) < len(sent) || !slices.Equal(now[:len(sent)], sent) {
@@ -137,7 +138,7 @@ func TestAPersonMovesTheLeadToAContainerAndItMovesItBack(t *testing.T) {
 	person.makeFactory("trial", map[string]string{"workflows/roles.toml": "[can_run.roles]\norchestrator = []\nworker = [\"small\"]\n"})
 	person.works()
 	w.await("the machine of the person is prime", func() bool { return person.status().prime() })
-	box := w.container("box", person.keyOf("containers", "--work"), "SATELLE_CAN_RUN=orchestrator,worker")
+	box := w.container("box", person.keyOf("trial", "containers", "--work"), "SATELLE_CAN_RUN=orchestrator,worker", "SATELLE_MACHINE_TYPE=dedicated")
 	var desk, there string
 	w.await("both machines serve", func() bool {
 		hosts := box.status().Joined.Hosts
@@ -150,6 +151,10 @@ func TestAPersonMovesTheLeadToAContainerAndItMovesItBack(t *testing.T) {
 		}
 		return len(hosts) == 2 && hosts[0].Serves && hosts[1].Serves
 	})
+	w.await("the machine of the person knows the container, which says dedicated, as a server", func() bool { return person.status().otherIs("server", "dedicated") })
+	if n := strings.Count(box.serving.Said(), "dedicated is now called server"); n != 1 {
+		t.Errorf("the container says %d times that its type has a new name:\n%s", n, box.serving.Said())
+	}
 	if said, err := box.satelle("lead", there); err == nil || !strings.Contains(said, "lead is refused here: ") || !strings.Contains(said, "("+desk+") is prime for this factory, so run it there") {
 		t.Errorf("the container that stands by takes the role: %v\n%s", err, said)
 	}

@@ -202,6 +202,49 @@ func TestStatusSaysHowManyPlacesTheMachineHasAndWhoHoldsThem(t *testing.T) {
 	}
 }
 
+func TestStatusNamesTheMemoryOfARunAndTheFaultOfItsFile(t *testing.T) {
+	t.Parallel()
+	s := busy()
+	if text := printed(s); strings.Contains(text, "memory of one run") {
+		t.Errorf("status speaks of a limit that nobody set:\n%s", text)
+	}
+	const fault = `machine.toml: run_memory is "8", and it is a whole number above 0`
+	for want, m := range map[string]host.RunMemory{
+		"at most 8G, from machines.toml":                                       {Most: 8 << 30, From: "machines.toml"},
+		"at most 1536M, from machine.toml":                                     {Most: 1536 << 20, From: "machine.toml"},
+		"at most 8G, from machines.toml; " + fault + ", and it does not count": {Most: 8 << 30, From: "machines.toml", Fault: fault},
+		"no limit; " + fault + ", and it does not count":                       {Fault: fault},
+	} {
+		s.RunMemory = &m
+		if text := printed(s); !strings.Contains(text, "\nmemory of one run: "+want+"\n") {
+			t.Errorf("status does not say %q:\n%s", want, text)
+		}
+	}
+}
+
+func TestStatusShowsThePoolWithItsNumbersAndWhyItStandsStill(t *testing.T) {
+	t.Parallel()
+	s := busy()
+	if text := printed(s); strings.Contains(text, "\npool") {
+		t.Errorf("without a pool status says:\n%s", text)
+	}
+	at := time.Now()
+	s.Pool = &host.PoolStatus{At: at, Roles: []host.PoolRole{{Role: "builder", Waiting: 5, There: 2, Coming: 1, Wanted: 4, Fewest: 1, Most: 4}}, Used: "3 of 20 hours",
+		Lost: []string{"builder-7"}, Call: "start builder", Since: &at, Failure: &host.PoolFailure{Call: "stop builder-1", Why: "it cannot be reached", Next: at}}
+	text := printed(s)
+	for _, want := range []string{`\npool, as of ` + clock(at) + `\n +builder +5 waiting +2 there, 1 of them on their way +4 wanted +fewest 1, most 4\n`, `\n +used today: 3 of 20 hours\n`,
+		`\n +not heard and perhaps at work, so neither counted on nor stopped: builder-7\n`, `\n +asked to start builder since ` + clock(at) + `\n`,
+		`\n +stop builder-1 failed, and the next try is at ` + clock(at) + `: it cannot be reached\n`} {
+		if !regexp.MustCompile(want).MatchString(text) {
+			t.Errorf("status does not say %q:\n%s", want, text)
+		}
+	}
+	s.Pool = &host.PoolStatus{Why: "no machine that serves can read secret KEY"}
+	if text := printed(s); !strings.Contains(text, "\npool\n    nothing is started or stopped: no machine that serves can read secret KEY\n") {
+		t.Errorf("status does not say why the pool stands still:\n%s", text)
+	}
+}
+
 func TestAFactoryWithLabelsIsToldToUseCanRunAndItsMachineThenDoesTheStep(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
@@ -225,13 +268,38 @@ func TestAFactoryWithLabelsIsToldToUseCanRunAndItsMachineThenDoesTheStep(t *test
 	w.commit(w.factory, "The roles of this machine")
 	w.ok("check")
 	w.ok("apply")
-	const says = "this machine: can run orchestrator, worker, signer"
+	const says = "this machine: can run lead, worker, signer"
 	if out := w.ok("status"); !strings.Contains(out, says) {
 		t.Errorf("status does not say %q:\n%s", says, out)
 	}
 	id := w.story("A letter", "Sign it.", `repository = "child"`, `category = "letter"`)
 	w.serve()
 	w.at("signed", id)
+}
+
+func TestCheckNamesEachPlaceThatStillCallsTheLeadOrchestrator(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	set, err := engine.Load(w.path("workflows"))
+	w.must(err)
+	says := func(name string) string {
+		w.write(w.path("workflows/roles.toml"), "[can_run.roles]\n"+name+" = []\nworker = [\""+strings.Join(slices.Sorted(maps.Keys(set.Workflows)), "\", \"")+"\"]\n")
+		w.write(w.path("machines.toml"), fmt.Sprintf("[machines.nut]\ncan_run = [%q, \"worker\"]\n[machines.attic]\ncan_run = [%q]\n[machines.barn]\ncan_run = [\"worker\"]\n", name, name))
+		return w.ok("check")
+	}
+	const now = ": orchestrator is now called lead: write lead once every machine and the server run a release that knows it"
+	said := says("orchestrator")
+	for _, at := range []string{"roles.toml: can_run.roles.orchestrator", "machines.toml: machines.nut.can_run", "machines.toml: machines.attic.can_run"} {
+		if !strings.Contains(said, "note: "+at+now) {
+			t.Errorf("check does not name %s:\n%s", at, said)
+		}
+	}
+	if n := strings.Count(said, now); n != 3 {
+		t.Errorf("check names %d places, and not 3:\n%s", n, said)
+	}
+	if said := says("lead"); strings.Contains(said, now) {
+		t.Errorf("once the files say lead check still says:\n%s", said)
+	}
 }
 
 func TestAFactoryChangesFromTheEarlierFormToListsOfWorkflows(t *testing.T) {
@@ -269,7 +337,7 @@ func TestAFactoryChangesFromTheEarlierFormToListsOfWorkflows(t *testing.T) {
 	w.commit(w.factory, "Roles as lists of workflows")
 	w.ok("check")
 	w.ok("apply")
-	const says = "this machine: can run orchestrator, scribe"
+	const says = "this machine: can run lead, scribe"
 	if out := w.ok("status"); !strings.Contains(out, says) {
 		t.Errorf("status does not say %q:\n%s", says, out)
 	}

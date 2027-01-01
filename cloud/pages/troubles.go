@@ -20,6 +20,7 @@ type trouble struct {
 	engine.Trouble
 	since uint64
 	turns []turned
+	whole bool
 	ended time.Time
 }
 
@@ -29,19 +30,27 @@ type turned struct {
 	turns bool
 }
 
-func (k *kept) troubled(e ledger.Event) {
-	id, err := strconv.ParseUint(e.Subject, 10, 64)
-	if err != nil || !strings.HasPrefix(e.Operation, "trouble.") {
-		return
+func (k *kept) troubleOf(id uint64) *trouble {
+	if t := k.troubles[id]; t != nil && t.whole {
+		return t
 	}
-	t, i := k.troubleOf(id), slices.IndexFunc(k.state.Troubles, func(o engine.Trouble) bool { return o.ID == id })
-	k.wrote.troubles[id] = t != nil || i >= 0
-	if t == nil {
-		if i >= 0 {
-			k.troubles[id] = &trouble{Trouble: k.state.Troubles[i], since: e.Sequence}
+	events, err := k.live.TroubleEvents(id)
+	k.fails(err)
+	var t *trouble
+	k.fails(engine.OrdealBy(events, func(e ledger.Event, now engine.Ordeal) {
+		if t == nil {
+			t = &trouble{Trouble: now.Trouble, since: e.Sequence, whole: true}
+			return
 		}
-		return
+		t.follow(e, now)
+	}))
+	if t != nil {
+		k.troubles[id] = t
 	}
+	return t
+}
+
+func (t *trouble) follow(e ledger.Event, now engine.Ordeal) {
 	by := e.Actor
 	if e.ActorKind == ledger.KindAgent {
 		by = "the orchestrator, " + by
@@ -61,19 +70,15 @@ func (k *kept) troubled(e ledger.Event) {
 	case engine.OpTroubleAnswered:
 		did(by + " answered " + act.Replied().Says() + ": " + act.Note)
 	}
-	if i < 0 {
-		t.ended, t.Call = moment(e), nil
+	if t.ended = now.Over; !t.ended.IsZero() {
+		t.Call = nil
 		return
 	}
 	was := t.Kind
-	if t.Trouble = k.state.Troubles[i]; t.Kind != was {
+	if t.Trouble = now.Trouble; t.Kind != was {
 		t.since = e.Sequence
 		t.turns = append(t.turns, turned{"became a " + t.Kind, moment(e), true})
 	}
-}
-
-func (k *kept) stopped(due []engine.Action) []engine.Trouble {
-	return query.Listed(k.applied, k.state, due, time.Now(), k.away())
 }
 
 func (k *kept) clears(t *trouble) bool {
@@ -81,10 +86,10 @@ func (k *kept) clears(t *trouble) bool {
 }
 
 func (k *kept) turnedInto(issue string, began time.Time) string {
-	bodies, err := k.stock.TroublesSince(began)
+	all, err := k.live.TroublesSince(began)
 	k.fails(err)
-	for _, body := range bodies {
-		if t := k.keepsTrouble(body); (t.ended.IsZero() || t.ended.After(began)) && query.Was(issue, t.Trouble) {
+	for _, t := range all {
+		if query.Was(issue, t.Trouble) {
 			return demandAt(t.ID)
 		}
 	}
@@ -149,21 +154,21 @@ func mender(who string) string {
 }
 
 func (p page) held(e placed) row {
-	id, state, who, title, since := cell{}, chip{}, "", "", time.Time{}
+	id, state, who, title, since := cell{}, "", "", "", time.Time{}
 	if i := e.silent; i != nil {
-		id, state.Text = cell{Href: p.link(p.kept.viewAt(e)), Text: "Machine"}, i.Trouble
+		id, state = cell{Href: p.link(p.kept.viewAt(e)), Text: i.On[0].Number()}, i.Trouble
 		who, title, since = i.For, i.Name+": "+i.Follows, i.Since
 	} else {
 		t := e.trouble
-		id, state.Text = cell{ID: fmt.Sprint(t.ID)}, t.Kind
+		id, state = cell{ID: fmt.Sprint(t.ID)}, t.Kind
 		who, title, since = t.Whose(), t.Title, t.Since
 	}
-	r := p.row(e.key(), p.kept.viewAt(e), title)
-	stands := plain(state)
+	r := p.row(id, e.key(), p.kept.viewAt(e), title)
+	r.Stands, r.Updated = stands(plain(chip{Text: state}), [][]chip{named(mender(who))}), p.age(since)
 	if e.trouble != nil && p.kept.clears(e.trouble) {
-		r.Quiet, stands.Cue = true, "cleared"
+		r.Quiet = true
+		r.cues(cleared)
 	}
-	r.Cells = inPlaces(id, stands, cell{Names: [][]chip{named(mender(who))}}, r.Cells[0], p.age(since))
 	return r
 }
 

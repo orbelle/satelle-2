@@ -2,6 +2,7 @@ package main
 
 import (
 	"crypto/sha256"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -16,6 +17,7 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/orbelle/satelle/v2/host"
 	"github.com/orbelle/satelle/v2/internal/release"
@@ -30,7 +32,7 @@ var stamped = sync.OnceValues(func() (map[string]string, error) {
 	built := map[string]string{}
 	for _, version := range []string{older, newer} {
 		built[version] = program + "-" + version
-		if out, err := exec.Command("go", "build", "-ldflags", release.LDFlags(version, "0123abcd"), "-o", built[version], ".").CombinedOutput(); err != nil {
+		if out, err := exec.Command("go", "build", "-ldflags", release.LDFlags(version, "0123abcd")+" "+calm, "-o", built[version], ".").CombinedOutput(); err != nil {
 			return nil, fmt.Errorf("%w\n%s", err, out)
 		}
 	}
@@ -313,15 +315,48 @@ func TestWhatCannotBeTakenOverIsStoppedWhenTheTimeIsOver(t *testing.T) {
 	w.stop()
 }
 
+func (w *world) holdsLedger() (letGo func() bool) {
+	w.t.Helper()
+	db, err := sql.Open("sqlite", "file:"+w.path("runtime/ledger.db")+"?mode=rw&_txlock=immediate&_pragma=busy_timeout(10000)")
+	w.must(err)
+	tx, err := db.Begin()
+	w.must(err)
+	held := time.AfterFunc(byItself+time.Second, func() {
+		tx.Rollback()
+		db.Close()
+	})
+	return func() bool {
+		if !held.Stop() {
+			return true
+		}
+		tx.Rollback()
+		db.Close()
+		return false
+	}
+}
+
 func TestStatusSaysWhatServeWaitsForAndTheFirstSignalEndsIt(t *testing.T) {
 	t.Parallel()
-	for name, sent := range map[string]os.Signal{"ctrl-c": syscall.SIGINT, "SIGTERM": syscall.SIGTERM} {
-		t.Run(name, func(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		sent    os.Signal
+		service bool
+	}{
+		{"ctrl-c", syscall.SIGINT, false}, {"SIGTERM", syscall.SIGTERM, false},
+		{"ctrl-c to the service", syscall.SIGINT, true}, {"SIGTERM to the service", syscall.SIGTERM, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			w := newWorldWith(t, unable, "satelle.toml", "[machine]\n", "[machine]\nchange_wait = \"1h\"\n")
 			w.pause("code")
 			id := w.story("Part one", part("one", "2", "2"))
-			w.serve()
+			var service *booted
+			if c.service {
+				w.install()
+				service = w.boot()
+			} else {
+				w.serve()
+			}
 			w.works(id, "code")
 			if s := w.status(); s.Change != nil || strings.Contains(w.ok("status"), "goes on as") {
 				t.Errorf("serve waits for %+v before anything is changed", s.Change)
@@ -334,11 +369,21 @@ func TestStatusSaysWhatServeWaitsForAndTheFirstSignalEndsIt(t *testing.T) {
 			if out := w.ok("status"); !strings.Contains(out, "goes on as "+line(newer)+" at ") || !strings.Contains(out, "when this has ended: "+id+" at code, the work of the step") {
 				t.Errorf("status says\n%s", out)
 			}
-			w.must(w.serving.Process.Signal(sent))
-			if err := w.serving.Wait(); err != nil {
-				t.Errorf("serve ends with %v", err)
+			goOn := w.holdsLedger()
+			var ended *os.ProcessState
+			if c.service {
+				ended = service.endsBy(c.sent)
+			} else {
+				w.must(w.serving.Process.Signal(c.sent))
+				w.serving.Wait()
+				ended, w.serving = w.serving.ProcessState, nil
 			}
-			w.serving = nil
+			if !goOn() {
+				t.Error("it ended before it could record that the work lapsed")
+			}
+			if !ended.Success() {
+				t.Errorf("serve ends with %v", ended)
+			}
 			s := w.status()
 			if s.Serving || s.Change != nil || len(s.Runs) != 0 {
 				t.Errorf("something still runs: %+v", s)

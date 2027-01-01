@@ -51,7 +51,7 @@ func (s stage) lapse(t *testing.T) {
 
 func TestAC2AHostOfAPersonOrAKeyComesBeforeADeviceAndOneThatHandedBackComesLast(t *testing.T) {
 	t.Parallel()
-	for _, c := range []struct{ first, offer string }{{"person", ""}, {"key", ""}, {"person", `{"can_run":["orchestrator","tester"]}`}, {"key", `{"can_run":["orchestrator","tester"]}`}} {
+	for _, c := range []struct{ first, offer string }{{"person", ""}, {"key", ""}, {"person", `{"can_run":["orchestrator","tester"]}`}, {"key", `{"can_run":["orchestrator","tester"]}`}, {"person", `{"can_run":["lead","tester"]}`}, {"key", `{"can_run":["lead"]}`}} {
 		first := c.first
 		s := open(t)
 		beat := func(who store.Machine, leaves bool) cloud.Naming {
@@ -347,7 +347,7 @@ func TestAC7MigrateTakesADatabaseOfTheReleaseBefore(t *testing.T) {
 	cloudtest.Hold(t, d.Owner, 1, events[:2])
 	server := d.Open(t, cloudtest.Ann, silent)
 	t.Cleanup(server.Close)
-	if at, err := server.Known(t.Context()); err != nil || at != 33 {
+	if at, err := server.Known(t.Context()); err != nil || at != 46 {
 		t.Fatalf("AC7: %d %v", at, err)
 	}
 	cloudtest.Hold(t, d.Hub, 1, events[2:3])

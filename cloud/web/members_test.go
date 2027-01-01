@@ -218,6 +218,7 @@ func (c *club) sameAsNone(b *browsertest.Browser, who, path string) {
 func TestEachRightOpensOnlyItsPagesAndTools(t *testing.T) {
 	t.Parallel()
 	c := newClub(t, cloudtest.New(t))
+	withoutOldState(t, c.Owner)
 	cloudtest.Exec(t, c.Owner, "INSERT INTO cloud.issues (factory, id, key, kind, place, words, level, ended) SELECT id, 'iss_00000001', 'issue-room', 'room', 'desk', 'short of room', 1, clock_timestamp() FROM cloud.factories")
 	number := c.north.finds(missing("quill", engine.KindLimit))[0]
 	for role := range ranks {
@@ -242,6 +243,9 @@ func TestEachRightOpensOnlyItsPagesAndTools(t *testing.T) {
 			rights := []string{"see"}
 			if path == "members" {
 				rights = []string{"manage"}
+			}
+			if path == "changes" {
+				rights = []string{"see", "follow", "manage"}
 			}
 			opens("/f/north/"+path, rights...)
 		}
@@ -425,7 +429,7 @@ func TestTakingOutAndGivingManageHappenOnlyAfterASecondQuestionWithTheName(t *te
 	const members = "/f/north/members"
 	rows := func() string {
 		body := c.ann.Open(c.server + members).Body
-		return strings.Join(regexp.MustCompile(`href="[^"]*/(?:member|invitation)-[^"]*"[^>]*>[^<]*<|<td class="role"[^>]*>[^<]*<`).FindAllString(body, -1), "")
+		return strings.Join(regexp.MustCompile(`href="[^"]*/(?:member|invitation)-[^"]*"[^>]*>[^<]*<|<b>role</b>:[^<]*<`).FindAllString(body, -1), "")
 	}
 	for _, act := range []struct {
 		asks   string
@@ -433,8 +437,8 @@ func TestTakingOutAndGivingManageHappenOnlyAfterASecondQuestionWithTheName(t *te
 		after  string
 	}{
 		{"Invite cy to manage north?", url.Values{"do": {"invite"}, "address": {personOf("cy").Email}, "name": {"cy"}, "role": {"admin"}}, ">cy<"},
-		{"Let bo manage north?", url.Values{"do": {"role"}, "name": {"bo"}, "role": {"manager"}}, `>bo<<td class="role" data-label="role">manager<`},
-		{"", url.Values{"do": {"role"}, "name": {"bo"}, "role": {"seer"}}, `>bo<<td class="role" data-label="role">seer<`},
+		{"Let bo manage north?", url.Values{"do": {"role"}, "name": {"bo"}, "role": {"manager"}}, `>bo<<b>role</b>:manager<`},
+		{"", url.Values{"do": {"role"}, "name": {"bo"}, "role": {"seer"}}, `>bo<<b>role</b>:seer<`},
 		{"", url.Values{"do": {"invite"}, "address": {personOf("dee").Email}, "name": {"dee"}, "role": {"user"}}, ">dee<"},
 		{"Take bo out of north?", url.Values{"do": {"out"}, "name": {"bo"}}, ""},
 	} {
@@ -540,7 +544,7 @@ func TestMembersSaysWhenAPersonOrTheirAIClientWasLastInThisFactory(t *testing.T)
 		if at := regexp.MustCompile(`<time data-ago[^>]*>([^<]*)</time>`).FindStringSubmatch(row); at != nil {
 			return at[1]
 		}
-		return regexp.MustCompile(`<td class="updated">([^<]*)<`).FindStringSubmatch(row)[1]
+		return regexp.MustCompile(`<b>last</b>:([^<]*)<`).FindStringSubmatch(row)[1]
 	}
 	open := func(path string, header ...string) {
 		t.Helper()
@@ -632,7 +636,7 @@ func TestAChangeOfAMemberHoldsForTheNextRequest(t *testing.T) {
 	const overview, faulty = `{"factory":"north"}`, `"isError":true`
 	holds := func(when string, whole, follows bool) {
 		t.Helper()
-		for path, want := range map[string]bool{"/f/north/now": whole, "/f/north/changes": whole, "/f/north/members": whole, "/f/north/": follows} {
+		for path, want := range map[string]bool{"/f/north/now": whole, "/f/north/changes": follows, "/f/north/members": whole, "/f/north/": follows} {
 			if got := b.Open(c.server + path); (got.Status == http.StatusOK) != want {
 				t.Errorf("%s the open session is answered %d at %s", when, got.Status, path)
 			}

@@ -14,7 +14,6 @@ import (
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/engine"
-	"github.com/orbelle/satelle/v2/ledger"
 )
 
 const (
@@ -64,7 +63,7 @@ type ReadAnswer struct {
 }
 
 type viewAnswer struct {
-	Page string `json:"page"`
+	Page string `json:"page,omitempty"`
 	Data any    `json:"data"`
 }
 
@@ -76,9 +75,8 @@ type reading struct {
 	Reading
 	ReadAnswer
 	told   func(part string, err error) error
-	was    map[string]string
 	sums   map[string]string
-	event  uint64
+	reply  *query.Reply
 	serves bool
 }
 
@@ -96,7 +94,7 @@ func (h *Pages) Read(ctx context.Context, asked []Reading, detailed bool, told f
 		full = fullLarge
 	}
 	for i, one := range asked {
-		r := &reading{Reading: one, ReadAnswer: ReadAnswer{Factory: one.Factory, Parts: map[string]any{}}, told: told, was: map[string]string{}, sums: map[string]string{}}
+		r := &reading{Reading: one, ReadAnswer: ReadAnswer{Factory: one.Factory, Parts: map[string]any{}}, told: told, sums: map[string]string{}}
 		used, err := h.rowsOf(ctx, r, room/(len(asked)-i))
 		if err != nil {
 			err = told("read", err)
@@ -114,74 +112,95 @@ func (h *Pages) Read(ctx context.Context, asked []Reading, detailed bool, told f
 }
 
 func (h *Pages) rowsOf(ctx context.Context, r *reading, room int) (used int, err error) {
-	at, err := h.read(ctx, r.Reading.Factory, anyRight, func(f Factory, k *kept) (Answer, error) {
-		access := h.source.Access(ctx, f.ID)
-		sees := access.May(engine.RightSee)
-		var hash string
-		r.event, hash = k.book.Head()
-		if sees {
-			r.Last = &query.Mark{Event: r.event, Hash: brand(hash)}
-		} else {
-			r.Last = &query.Mark{}
-		}
-		if err := h.goesOn(ctx, r, k, hash); err != nil {
-			return Answer{}, err
-		}
-		if r.Question == nil {
-			return Answer{}, nil
-		}
-		used, err = h.fills(ctx, r, k, access, hash, room)
-		return Answer{}, err
-	})
-	r.Page, r.Behind = at.Page, at.Behind
-	return used, err
-}
-
-func brand(hash string) string {
-	hash = strings.TrimPrefix(hash, "sha256:")
-	return hash[:min(len(hash), 12)]
-}
-
-func (h *Pages) goesOn(ctx context.Context, r *reading, k *kept, hash string) error {
-	after := r.After
-	if after == nil {
-		return nil
+	f, err := h.find(ctx, r.Reading.Factory, anyRight)
+	if err != nil {
+		return 0, err
 	}
-	if after.Hash != "" {
-		if after.Event != r.event {
-			hash = ""
-			err := h.source.Ledger(ctx, k.id, ledger.Span{From: after.Event, To: after.Event}, 1, func(e ledger.Event) bool {
-				hash = e.Hash
-				return false
-			})
-			if err != nil {
-				return err
+	access := h.source.Access(ctx, f.ID)
+	own, err := r.narrows(access, h.who(ctx, f.ID))
+	if err != nil {
+		return 0, err
+	}
+	question := r.Question
+	if question != nil {
+		some, rest := question.Splits()
+		if some != nil {
+			share := room
+			if rest != nil {
+				share = room * len(some.Asks()) / len(question.Asks())
 			}
-		}
-		if hash == "" || brand(after.Hash) != brand(hash) {
-			r.Anew, r.After = true, nil
-			return nil
-		}
-	}
-	if after.Event > r.event {
-		return refuse("After goes on from event %d, and the last event of %s is %d.", after.Event, k.id, r.event)
-	}
-	for one := range strings.SplitSeq(after.Rest, " ") {
-		if name, sum, ok := strings.Cut(one, ":"); ok {
-			r.was[name] = sum
+			if used, err = h.asks(ctx, r, f, some, own, share); err != nil {
+				return 0, err
+			}
+			question = rest
 		}
 	}
-	return nil
+	if question != nil || r.reply == nil {
+		at, err := h.of(ctx, f, false, func(f Factory, k *kept) (Answer, error) {
+			given, err := h.fills(r, k, question, own, room-used)
+			used += given
+			return Answer{}, err
+		})
+		if err != nil {
+			return used, err
+		}
+		r.Behind = strings.TrimSpace(r.Behind + " " + at.Behind)
+	}
+	r.Page, r.Last = h.site.Base+Address(f.ID), &query.Mark{}
+	if access.May(engine.RightSee) {
+		r.Last = &query.Mark{Event: r.reply.Event, Hash: query.Brand(r.reply.Hash)}
+	}
+	r.Anew, r.Turn, r.Unchanged = r.reply.Anew, r.reply.Turn, r.reply.Unchanged
+	for part, text := range r.reply.Parts {
+		r.Parts[part], r.Changed = text, true
+	}
+	r.serves = len(r.reply.Parts)+len(r.Unchanged) != 0
+	return used, nil
 }
 
-func (r *reading) news(name, sum string) bool {
-	if r.After == nil {
-		return true
+func (r *reading) narrows(access Access, name string) (own *string, err error) {
+	if access.May(engine.RightSee) {
+		return nil, nil
 	}
-	if was, known := r.was[name]; known {
-		return was != sum
+	question := r.Question
+	r.Question = nil
+	if question == nil {
+		return &name, nil
 	}
-	return r.event > r.After.Event
+	for _, part := range question.Asks() {
+		if part != ownParts || !access.May(engine.RightFollow) {
+			r.fails(part, lacks(engine.RightSee))
+		}
+	}
+	if !access.May(engine.RightFollow) || !slices.Contains(question.Asks(), ownParts) {
+		return &name, nil
+	}
+	if r.Question, err = question.Narrow(ownParts, ownGives); err != nil {
+		return nil, refuse("%v", err)
+	}
+	return &name, nil
+}
+
+func (h *Pages) asks(ctx context.Context, r *reading, f Factory, q *query.Question, own *string, room int) (used int, err error) {
+	l, err := h.source.Asked(ctx, f.ID, q, own)
+	if err != nil {
+		return 0, unfilled(err)
+	}
+	defer l.Close()
+	hosts, err := h.source.HostsIn(l)
+	if err != nil {
+		return 0, err
+	}
+	if r.reply, err = query.Begin(f.ID, r.After, l.Sequence, l.Hash, l.HashOf); err != nil {
+		return 0, err
+	}
+	facts, err := l.Facts(q, hosts, own, time.Now())
+	if err != nil {
+		return 0, err
+	}
+	used, err = r.reply.Answers(q, facts, room)
+	r.Behind = l.Lags("This list")
+	return used, err
 }
 
 func (r *reading) fails(part string, err error) {
@@ -192,99 +211,39 @@ func (r *reading) fails(part string, err error) {
 	}
 }
 
-func (h *Pages) fills(ctx context.Context, r *reading, k *kept, access Access, hash string, room int) (used int, err error) {
-	question, name := r.Question, h.who(ctx, k.id)
-	sees := access.May(engine.RightSee)
-	if sees {
-		if err := h.meets(ctx, k); err != nil {
+func (h *Pages) fills(r *reading, k *kept, question *query.Question, own *string, room int) (used int, err error) {
+	event, hash := k.book.Head()
+	if r.reply == nil {
+		if r.reply, err = query.Begin(k.id, r.After, event, hash, k.live.HashOf); err != nil {
 			return 0, err
 		}
-	} else {
-		for _, part := range question.Asks() {
-			if part != ownParts || !access.May(engine.RightFollow) {
-				r.fails(part, lacks(engine.RightSee))
-			}
-		}
-		if !access.May(engine.RightFollow) {
-			return 0, nil
-		}
-		if question, err = question.Narrow(ownParts, ownGives); err != nil {
-			return 0, refuse("%v", err)
-		}
 	}
-	stopped := uint64(0)
-	facts := &query.Facts{Event: r.event, Hash: hash, At: time.Now(), Applied: k.applied, State: k.state, Hosts: k.hosts, Due: k.book.Due,
+	if question == nil {
+		return 0, nil
+	}
+	k.worded(slices.Collect(maps.Keys(k.state.Items))...)
+	facts := &query.Facts{Event: event, Hash: hash, At: time.Now(), Applied: k.applied, State: k.state, Hosts: k.hosts, Due: k.book.Due, Worker: k.called,
 		Item: func(id string) (it engine.Item, found bool, err error) {
-			if at := k.item(id); at != nil {
-				it, found = *at, true
+			if k.worded(id); k.state.Items[id] != nil {
+				it, found = *k.state.Items[id], true
 			}
-			return it, found, nil
+			return it, found, k.broke
 		},
 		Reads: func(item string) error {
-			if sees || k.item(item).RaisedBy(name) {
+			if own == nil || k.item(item).RaisedBy(*own) {
 				return nil
 			}
 			return lacks(engine.RightSee)
 		},
-		Worker: k.called,
-		Events: func(span ledger.Span, each func(ledger.Event) bool) error {
-			span.To = min(span.To, r.event)
-			if k.item(span.Subject) != nil {
-				return k.each(span.Subject, span, func(e ledger.Event) bool { return e.Subject != span.Subject || each(e) })
-			}
-			looked, more, last := 0, true, uint64(0)
-			err := h.source.Ledger(ctx, k.id, span, farLook, func(e ledger.Event) bool {
-				looked, last, more = looked+1, e.Sequence, each(e)
-				return more
-			})
-			if more && looked == farLook {
-				stopped = last
-			}
-			return err
-		},
 	}
-	facts.Ended = func(talks bool) error {
-		k.meetsEnded(talks)
+	facts.Ended = func(bool) error {
+		ids, err := k.live.Talking()
+		k.fails(err)
+		k.worded(ids...)
 		facts.State = k.state
 		return k.broke
 	}
-	after := uint64(0)
-	if r.After != nil {
-		after = r.After.Event
-	}
-	look, err := question.Look(facts, after)
-	if err != nil {
-		return 0, err
-	}
-	r.Turn = look.Turn
-	var fresh []string
-	for _, part := range question.Asks() {
-		sum, stream := look.Digest(part)
-		if !stream {
-			r.sums[part] = sum
-		}
-		if !stream && r.news(part, sum) || stream && (after == 0 || look.Any(part) || stopped != 0) {
-			fresh = append(fresh, part)
-			continue
-		}
-		r.Unchanged, r.serves = append(r.Unchanged, part), true
-	}
-	given, err := look.Show(fresh, room)
-	if err != nil {
-		return 0, err
-	}
-	for part, rows := range given {
-		if _, stream := look.Digest(part); stream {
-			rows.Stopped = stopped
-		}
-		text, err := encoded(rows)
-		if err != nil {
-			return 0, err
-		}
-		used += len(text)
-		r.Parts[part], r.Changed, r.serves = text, true, true
-	}
-	return used, nil
+	return r.reply.Answers(question, facts, room)
 }
 
 func (r *reading) view(ctx context.Context, v View, given, full int) int {
@@ -299,7 +258,7 @@ func (r *reading) view(ctx context.Context, v View, given, full int) int {
 		return 0
 	}
 	sum := digest(text)[:12]
-	if !r.news(v.Name, sum) {
+	if !r.reply.News(v.Name, sum) {
 		r.sums[v.Name], r.serves = sum, true
 		r.Unchanged = append(r.Unchanged, v.Name)
 		return 0
@@ -322,11 +281,8 @@ func (r *reading) view(ctx context.Context, v View, given, full int) int {
 }
 
 func (r *reading) answer() ReadAnswer {
-	var rest []string
-	for _, name := range slices.Sorted(maps.Keys(r.sums)) {
-		rest = append(rest, name+":"+r.sums[name])
-	}
-	r.Last.Rest = strings.Join(rest, " ")
+	maps.Copy(r.reply.Sums, r.sums)
+	r.Last.Rest = r.reply.Rest()
 	if r.serves {
 		r.Err = nil
 	}
@@ -342,6 +298,14 @@ func encoded(v any) (json.RawMessage, error) {
 }
 
 func still(data any) any {
+	if a, ok := data.(cloud.Services); ok {
+		a.Copies = slices.Clone(a.Copies)
+		for i := range a.Copies {
+			a.Copies[i].Heard, a.Copies[i].DatabaseMS = time.Time{}, nil
+		}
+		a.Hub.MS = nil
+		return a
+	}
 	a, ok := data.(MachinesAnswer)
 	if !ok {
 		return data

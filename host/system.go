@@ -415,11 +415,11 @@ type Service struct {
 	Parts  []Finding
 }
 
-func LookAtService(ctx context.Context, root string) Service {
-	return lookAtService(ctx, systemOf(runtime.GOOS), root)
+func LookAtService(ctx context.Context, root string, waits bool) Service {
+	return lookAtService(ctx, systemOf(runtime.GOOS), root, waits)
 }
 
-func lookAtService(ctx context.Context, s system, root string) (seen Service) {
+func lookAtService(ctx context.Context, s system, root string, waits bool) (seen Service) {
 	mend := "satelle service install"
 	seen.Serves = (&Factory{Root: root}).holder()
 	part := func(what string, err error, fix string) {
@@ -448,7 +448,7 @@ func lookAtService(ctx context.Context, s system, root string) (seen Service) {
 	case unread != nil:
 		there = unread
 	case other != "" && other != program:
-		mend, fix, note, there = lookAtAnother(ctx, root, other, exists(path+pending))
+		mend, fix, note, there = lookAtAnother(ctx, root, other, waits, exists(path+pending))
 	case string(data) != text:
 		there = fmt.Errorf("%s is not what this program would write", path)
 	case exists(path + pending):
@@ -484,7 +484,7 @@ func lookAtService(ctx context.Context, s system, root string) (seen Service) {
 	return seen
 }
 
-func lookAtAnother(ctx context.Context, root, program string, waits bool) (mend, fix, note string, fault error) {
+func lookAtAnother(ctx context.Context, root, program string, waits, unstarted bool) (mend, fix, note string, fault error) {
 	const anew = "satelle service install --replace"
 	version, err := versionOf(ctx, program)
 	if err != nil {
@@ -492,19 +492,28 @@ func lookAtAnother(ctx context.Context, root, program string, waits bool) (mend,
 	}
 	mend = word(program) + " service install"
 	runs := fmt.Sprintf("it runs %s, %s", program, version)
-	if err := canWork(ctx, root, program); err != nil {
+	if err := canWork(ctx, root, program, waits); err != nil {
 		return mend, word(program) + " update, or " + anew, "", fmt.Errorf("%s, which cannot work for this factory: %w", runs, err)
 	}
-	if waits {
+	if unstarted {
 		return mend, mend, "", fmt.Errorf("%s, and was not started since its definition was written", runs)
 	}
 	return mend, "", runs, nil
 }
 
-func canWork(ctx context.Context, root, program string) error {
+func canWork(ctx context.Context, root, program string, waits bool) error {
 	f := &Factory{Root: root}
 	if !exists(f.runtime("ledger.db")) {
 		return nil
+	}
+	if waits {
+		done, err := f.takesTurn(ctx)
+		if err != nil {
+			return nil
+		}
+		defer done()
+	} else {
+		defer f.goesAhead()()
 	}
 	events, applied, _, err := recorded(f.runtime("ledger.db"))
 	if err != nil {
@@ -522,7 +531,7 @@ func canWork(ctx context.Context, root, program string) error {
 		ctx, cancel := context.WithTimeout(ctx, answering)
 		defer cancel()
 		cmd := exec.CommandContext(ctx, program, args...)
-		cmd.Dir, cmd.Env, cmd.WaitDelay = temp, append(os.Environ(), "SATELLE_FACTORY="+temp), letsGo
+		cmd.Dir, cmd.Env, cmd.WaitDelay = temp, append(os.Environ(), "SATELLE_FACTORY="+temp, "XDG_CONFIG_HOME="+filepath.Join(temp, "config")), letsGo
 		var fault bytes.Buffer
 		cmd.Stderr = &fault
 		if err := cmd.Run(); err != nil {

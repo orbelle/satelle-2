@@ -23,7 +23,15 @@ HOST may be the word private: each private address of this machine.
 satelle-server sets up the database. Until it has, the hub says in /healthz that its database is not ready, and works as soon as it is.
 
   SATELLE_HUB_BASE_URL      the address that machines use
-  SATELLE_HUB_DATABASE_URL  the Postgres database, as the login of the hub or as that of the server`
+  SATELLE_HUB_DATABASE_URL  the Postgres database, as the login of the hub or as that of the server
+
+Machines get the files of answers, messages and requests from this hub with all of these, and do all else without them.
+The bucket is that of satelle-server, and a key that may only read in it is enough:
+
+  SATELLE_HUB_ATTACHMENTS_BUCKET             the private bucket that holds the files
+  SATELLE_HUB_ATTACHMENTS_ENDPOINT           the address of the store that has it
+  SATELLE_HUB_ATTACHMENTS_ACCESS_KEY_ID      the name of the key
+  SATELLE_HUB_ATTACHMENTS_SECRET_ACCESS_KEY  its secret`
 
 const databaseSetting = "SATELLE_HUB_DATABASE_URL"
 
@@ -41,10 +49,15 @@ func open(ctx context.Context, s *service.Service) (service.Work, error) {
 	if err != nil {
 		return none, err
 	}
+	contents, err := s.OpenContents("SATELLE_HUB_ATTACHMENTS_", "machines get no files from this hub")
+	if err != nil {
+		return none, err
+	}
 	held, err := store.OpenHub(s.Report.Under(ctx, service.KindMachine, "notices"), database, s.Report)
 	if err != nil {
 		return none, fmt.Errorf("%s: %w", databaseSetting, err)
 	}
+	held.As(Version)
 	s.Log.Printf("machines find this hub at %s", base)
-	return service.Work{Handler: machine.New(s, held, nil), Known: held.Known, Close: held.Close}, nil
+	return service.Work{Handler: machine.New(s, held, contents), Known: held.Known, Tell: held.Tell, Close: held.Close}, nil
 }

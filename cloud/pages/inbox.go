@@ -17,6 +17,8 @@ const described = "docs/SUBSTRATE.md"
 
 var noInbox = &engine.Inbox{}
 
+func (k *kept) inbox() *engine.Inbox { return cmp.Or(k.applied.Inbox(), noInbox) }
+
 type requests struct {
 	Label string
 	Count int
@@ -58,17 +60,14 @@ func (k *kept) done(it *engine.Item) string {
 	return fmt.Sprintf("%d of %d done", n, len(it.Stories))
 }
 
-func from(it *engine.Item) string {
-	origin := it.Source(cloud.Means)
-	return strings.Join(strings.Fields(origin.Source+" "+origin.Name+" "+origin.Link), " ")
-}
+func from(it *engine.Item) string { return store.Source(it) }
 
 func (k *kept) class(it *engine.Item) string {
 	in := k.applied.Inbox()
 	if in == nil || in.Class == "" {
 		return ""
 	}
-	first, _, _ := strings.Cut(strings.TrimSpace(read(k.event(it.ID, k.side(it.ID).facts.classes[in.Class])).Reason), "\n")
+	first, _, _ := strings.Cut(strings.TrimSpace(read(k.event(it.ID, k.tale(it.ID).Results[in.Class])).Reason), "\n")
 	return strings.TrimSpace(first)
 }
 
@@ -90,7 +89,7 @@ func (k *kept) asksIn(in *engine.Inbox, ended bool) asksIn {
 	}
 	known := len(a.names)
 	a.counts = make([]int, known)
-	all, err := k.stock.Standing(in.Workflow)
+	all, err := k.live.Standing(in.Workflow)
 	k.fails(err)
 	slices.SortFunc(all, func(a, b store.StateStep) int { return cmp.Compare(b.Last, a.Last) })
 	for _, s := range all {
@@ -114,13 +113,13 @@ func (k *kept) asksIn(in *engine.Inbox, ended bool) asksIn {
 }
 
 func (a asksIn) ids(from, most int) []string {
-	ids, err := a.k.stock.Requests(a.flow, a.steps, a.ranks, a.ended, from, most)
+	ids, err := a.k.live.Requests(a.flow, a.steps, a.ranks, a.ended, from, most)
 	a.k.fails(err)
 	return ids
 }
 
 func (a asksIn) at(id string) int {
-	i, err := a.k.stock.RequestAt(a.flow, a.steps, a.ranks, a.ended, id)
+	i, err := a.k.live.RequestAt(a.flow, a.steps, a.ranks, a.ended, id)
 	a.k.fails(err)
 	return i
 }
@@ -169,19 +168,13 @@ func inbox(k *kept, r *http.Request) (string, any, bool) {
 	return w.Label, w, true
 }
 
+func (p page) MayAsk() bool { return p.access.May(engine.RightAsk) && p.applied.TakesRequests() }
+
 func (p page) Requests(g requests) table {
 	t := p.table("inbox", "")
 	t.Name = g.Label
-	t.lists()
 	for _, it := range g.holds {
-		r := p.row(it.ID, cloud.StoryAt(it.ID), cmp.Or(it.Title, it.ID))
-		r.Key = "s-" + it.ID
-		e, listed := p.kept.placed[it.ID]
-		if !listed {
-			e = placed{it: it}
-		}
-		r.Cells = inPlaces(cell{ID: it.ID}, plain(chip{Text: g.Label}), cell{Names: p.awaited(e)}, r.Cells[0], p.age(it.Raised.At))
-		t.Rows = append(t.Rows, r)
+		t.Rows = append(t.Rows, p.requestRow(it, chip{Text: g.Label}, ""))
 	}
 	return t
 }

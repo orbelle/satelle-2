@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/engine"
 )
 
@@ -21,6 +22,7 @@ const (
 	looking    = 2 * time.Second
 	agentGood  = 6 * time.Hour
 	agentBad   = 15 * time.Minute
+	agentLate  = time.Minute
 	secretGood = 10 * time.Minute
 	accessGood = 10 * time.Minute
 	secretBad  = time.Minute
@@ -29,6 +31,8 @@ const (
 
 const (
 	theHub    = "the hub"
+	setApart  = "agents kept from secrets"
+	holdsRun  = "limit of memory of a run"
 	ofTool    = "tool "
 	lacksFile = "lacks.json"
 )
@@ -44,6 +48,10 @@ type finding struct {
 	until time.Time
 	fault string
 	none  bool
+	tool  bool
+	late  time.Time
+	slow  string
+	said  string
 }
 
 func (n finding) lacksSecret(need string) bool {
@@ -63,11 +71,13 @@ type able struct {
 	words  string
 	listed string
 	stuck  map[string]stuck
+	slow   map[string]time.Time
 
 	turn   sync.Mutex
 	parts  []string
 	agents map[string]Agent
 	tools  map[string]Tool
+	others []string
 	passed bool
 	many   bool
 	asking map[string]time.Time
@@ -86,7 +96,7 @@ func (a *able) offer(load *cloud.Load) offer {
 	}
 	for _, need := range slices.Sorted(maps.Keys(a.found)) {
 		switch found := a.found[need]; {
-		case found.none && !a.many:
+		case strings.HasPrefix(need, ofShown), found.none && !a.many:
 		case found.fault != "":
 			o.Lacks[need] = found.fault
 		default:
@@ -118,6 +128,7 @@ func (f *Factory) noteLacks() error {
 	f.able.noting.Lock()
 	defer f.able.noting.Unlock()
 	lacks := f.able.offer(nil).Lacks
+	maps.Copy(lacks, f.commandLacksHere())
 	f.able.mu.Lock()
 	hub := f.able.hub
 	f.able.mu.Unlock()
@@ -151,10 +162,70 @@ func (a *able) forget(need string) {
 	a.looked, a.from = false, time.Now()
 }
 
+func (a *able) losesProgram(name string, t Tool, before time.Time) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if t.gone(name, a.found[toolOf(name, t.Version)].fault) {
+		return
+	}
+	for _, user := range usersOf(t.program(name), a.agents) {
+		need := agentOf(user)
+		if was, ok := a.found[need]; ok && was.fault == "" && was.at.Before(before) {
+			delete(a.found, need)
+			delete(a.asking, need)
+			delete(a.slow, user)
+			a.looked, a.from = false, time.Now()
+		}
+	}
+}
+
+func (a *able) misses(need string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.found[need].fault != ""
+}
+
+func (a *able) cannotReach(name string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	found := a.found[remoteOf(name)]
+	return found.fault != "" && !found.none
+}
+
+func (a *able) reads(names []string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return slices.ContainsFunc(names, func(name string) bool {
+		found, ok := a.found[secretOf(name)]
+		return ok && (found.fault == "" || found.tool)
+	})
+}
+
+func (a *able) lacksToolFor(names []string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return slices.ContainsFunc(names, func(name string) bool { return a.found[secretOf(name)].tool })
+}
+
+func (a *able) namedByTool(need string) bool {
+	for _, t := range a.tools {
+		if slices.ContainsFunc(t.Secrets, func(name string) bool { return secretOf(name) == need }) {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *able) ofTools(needs []string) []string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return slices.DeleteFunc(slices.Clone(needs), func(need string) bool { return !a.namedByTool(need) })
+}
+
 func (a *able) forgetTools() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	tool := func(need string) bool { return strings.HasPrefix(need, ofTool) }
+	tool := func(need string) bool { return strings.HasPrefix(need, ofTool) || a.namedByTool(need) }
 	maps.DeleteFunc(a.found, func(need string, _ finding) bool { return tool(need) })
 	maps.DeleteFunc(a.asking, func(need string, _ time.Time) bool { return tool(need) })
 	a.looked = false
@@ -184,10 +255,36 @@ func (a *able) rests(idle bool) bool {
 func (a *able) asksSince(need string) time.Time {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if _, found := a.found[need]; found || a.since.After(a.from) {
+	was, found := a.found[need]
+	switch {
+	case !was.late.IsZero() && was.late.After(a.since):
+		return was.late
+	case !was.late.IsZero():
+		return a.since
+	case found || a.since.After(a.from):
 		return time.Now()
 	}
 	return a.from
+}
+
+func (a *able) awaits(name string, since time.Time) {
+	if a.slow == nil {
+		a.slow = map[string]time.Time{}
+	}
+	a.slow[name] = since
+}
+
+func (a *able) isAwaited(name string, checked time.Time) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	at, slow := a.slow[name]
+	return slow && checked.Equal(at)
+}
+
+func (a *able) askedAt() time.Time {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.since
 }
 
 func (a *able) sees(known map[string]bool) {
@@ -208,15 +305,7 @@ func (a *able) hasLooked() bool {
 }
 
 func (o offer) hasNot(needs []string) (why string, surely bool) {
-	for _, need := range needs {
-		if why := o.Lacks[need]; why != "" {
-			return fmt.Sprintf("it has not got %s: %s", need, why), true
-		}
-		if !slices.Contains(o.Has, need) {
-			return "it has not said that it has " + need, false
-		}
-	}
-	return "", false
+	return query.HasNot(o.Has, o.Lacks, needs)
 }
 
 func (o offer) missing(needs []string) []string {
@@ -249,11 +338,25 @@ func (a *able) learn(need string, good, bad time.Duration, look func() error) {
 	}
 	ended := time.Now()
 	now := finding{at: began, again: ended.Add(good / 2), until: ended.Add(good)}
-	if err != nil {
+	var late slowly
+	var well saysWell
+	switch {
+	case errors.As(err, &well):
+		now.said = veil(string(well))
+	case errors.As(err, &late):
+		now.late, now.slow, now.fault = late.at, veil(late.why), was.fault
+		now.again, now.until = late.at.Add(agentLate), late.at.Add(agentLate)
+	case err != nil:
 		now.again, now.until = ended.Add(bad), ended.Add(bad)
 		now.fault, now.none = veil(err.Error()), errors.As(err, new(noRemote))
+		now.tool = lacksOnlyTool(err)
 	}
 	a.found[need] = now
+}
+
+func lacksOnlyTool(err error) bool {
+	var unread unreadSecret
+	return errors.As(err, &unread) && unread.tool
 }
 
 func (a *able) fails(need string, err error) {
@@ -261,7 +364,7 @@ func (a *able) fails(need string, err error) {
 	defer a.mu.Unlock()
 	now := time.Now()
 	delete(a.asking, need)
-	a.found[need] = finding{at: now, again: now.Add(secretBad), until: now.Add(secretBad), fault: veil(err.Error())}
+	a.found[need] = finding{at: now, again: now.Add(secretBad), until: now.Add(secretBad), fault: veil(err.Error()), tool: lacksOnlyTool(err)}
 }
 
 func (a *able) recalls(lacks []cloud.Lack) {
@@ -409,8 +512,8 @@ func (f *Factory) fullName() string {
 func (f *Factory) offerWith(ctx context.Context, aside *ofAside) json.RawMessage {
 	o := f.ownOffer()
 	o.Runs, o.Room = f.running(), f.crowd.now()
-	refused, drains, missing := f.refusals(), f.drains(), f.missingNow()
-	stops, kept := f.stops.Load(), f.share.kept()
+	refused, notes, drains, missing := f.refusals(), f.givens(), f.drains(), f.missingNow()
+	stops, kept, exceptions := f.stops.Load(), f.share.kept(), f.offeredExceptions()
 	does, short := f.doing(time.Now()), ""
 	session, _ := f.sessionHeard()
 	if err := f.lacks(ctx); err != nil {
@@ -420,10 +523,17 @@ func (f *Factory) offerWith(ctx context.Context, aside *ofAside) json.RawMessage
 	} else {
 		short = f.given(ctx)
 	}
-	o.Short, o.Type, o.MaxStories, o.CanRun, o.Missing, o.Does = short, f.begun.Type, f.begun.MaxStories, f.begun.CanRun, missing, does
+	o.Short, o.Type, o.Tags, o.MaxStories, o.CanRun, o.Missing, o.Does = short, f.begun.Type, f.begun.Tags, f.begun.MaxStories, f.begun.CanRun, missing, does
+	o.Unbrought = f.share.allUnbrought()
 	o.Aside, o.Ends, o.Refused, o.Drains, o.Cut = aside, f.ends.Load(), refused, drains, f.cuts()
-	o.Stops, o.Kept = stops, kept
+	o.Stops, o.Kept, o.Notes, o.Exceptions, o.Pool = stops, kept, notes, exceptions, f.hiring.offer()
+	o.Scripts, o.Heavy, o.Turns, o.Making = f.scripts.list(), f.share.heavy(), f.turnsOffered(), f.makesState()
+	heard, _ := f.results()
+	for _, name := range slices.Sorted(maps.Keys(heard)) {
+		o.Heard = append(o.Heard, heard[name])
+	}
 	if prime, _ := cloud.PrimeOf(f.role.known()); prime.This {
+		o.Turn = f.program.given()
 		if due, err := f.Book.Due(); err == nil {
 			o.Files = f.filesMissing(ctx, f.overdueWork(due))
 		}
@@ -433,14 +543,17 @@ func (f *Factory) offerWith(ctx context.Context, aside *ofAside) json.RawMessage
 	}
 	f.able.mu.Lock()
 	o.Asks = f.able.asks
+	agents := f.able.agents
 	f.able.mu.Unlock()
-	o.Waits = map[string]string{}
+	o.Absent = f.absentOf(agents)
+	o.Waits, o.PlacesAt = map[string]string{}, map[string][]string{}
 	f.Book.View(func(_ engine.Applied, state engine.State) {
 		f.waits.Range(func(id, why any) bool {
 			if it := state.Items[id.(string)]; it != nil && !it.Ended {
 				o.Waits[it.ID] = veil(why.(obstacle).why)
 				if why.(obstacle).full {
 					o.Places = append(o.Places, it.ID)
+					o.PlacesAt[it.ID] = why.(obstacle).at
 				}
 				if strings.HasPrefix(why.(obstacle).why, nobody) {
 					o.Nowhere = append(o.Nowhere, it.ID)

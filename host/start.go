@@ -25,11 +25,13 @@ const (
 )
 
 type Start struct {
+	Home   string
 	Server string
 	Key    string
 	From   string
 	Root   string
 	Type   string
+	Tags   []string
 	CanRun []string
 
 	MaxStories int
@@ -44,14 +46,24 @@ type begun struct {
 	Tools        map[string]string
 	Repositories map[string]string
 	Type         string   `json:",omitempty"`
+	Tags         []string `json:",omitempty"`
 	MaxStories   int      `json:",omitempty"`
 	CanRun       []string `json:",omitempty"`
 }
 
 func startingFile() (string, error) { return client.Folder("start.json") }
 
-func StillStarting() (s Starting, is bool) {
-	path, err := startingFile()
+func (s Start) startingFile() (string, error) {
+	if s.Home != "" {
+		return filepath.Join(s.Home, ".config", "satelle", "start.json"), nil
+	}
+	return startingFile()
+}
+
+func StillStarting() (Starting, bool) { return Start{}.starting() }
+
+func (at Start) starting() (s Starting, is bool) {
+	path, err := at.startingFile()
 	if err != nil {
 		return s, false
 	}
@@ -180,7 +192,7 @@ func (s Start) takesUp(ctx context.Context, f *Factory) error {
 	}
 	f.role.know(j.Hosts)
 	f.begun.CanRun = s.CanRun
-	if can := f.canRun(cloud.Host{This: true}); len(can.Roles) != 0 && !can.handsBack() {
+	if can := f.canRun(cloud.Host{This: true}); len(can.Roles) != 0 && !handsBack(can) {
 		return nil
 	}
 	return f.HandBack(ctx)
@@ -208,6 +220,7 @@ func (s Start) equip(ctx context.Context, tell func(string)) error {
 	if err != nil {
 		return err
 	}
+	maps.DeleteFunc(tools, func(_ string, t Tool) bool { return len(t.Secrets) != 0 })
 	at := f.runtime("tools")
 	if err := os.RemoveAll(at); err != nil {
 		return err
@@ -215,7 +228,7 @@ func (s Start) equip(ctx context.Context, tell func(string)) error {
 	if err := os.Setenv("PATH", filepath.Join(at, "bin")+string(os.PathListSeparator)+os.Getenv("PATH")); err != nil {
 		return err
 	}
-	b := begun{Tools: map[string]string{}, Repositories: map[string]string{}, Type: s.Type, MaxStories: s.MaxStories, CanRun: s.CanRun}
+	b := begun{Tools: map[string]string{}, Repositories: map[string]string{}, Type: s.Type, Tags: s.Tags, MaxStories: s.MaxStories, CanRun: s.CanRun}
 	for name := range c.Repositories {
 		b.Repositories[name] = "it was not brought yet"
 	}

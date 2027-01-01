@@ -143,6 +143,49 @@ func TestAC3ALimitWithATimeOfItsProgramIsNotReplacedByOneWithout(t *testing.T) {
 	}
 }
 
+func TestAnAnswerEndsALimitInTheLedgerAndALaterOneBeginsAnew(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, loaded(t, factoryDir))
+	w.create("sto_1", Created{})
+	start := w.now()
+	coder, other := Account{"coder", "p", "m"}, Account{"coder", "p", "old"}
+	session := func(of Account, until time.Duration) {
+		limit := Limit{Account: of, Until: start.Add(until), Named: true}
+		w.must(w.book.limited(Result{Item: "sto_1", Report: Report{Verdict: Cannot, Limit: &limit}}, satelle))
+	}
+	said := func(until time.Duration) {
+		w.must(w.book.Note(OpLimitSaid, "", LimitSaid{AtMachine: AtMachine{Account: coder}, Until: start.Add(until), Named: true}, satelle))
+	}
+	is := func(when string, of Account, want time.Duration) {
+		t.Helper()
+		_, state := w.fold()
+		got, stands := state.Limits[of]
+		if stands != (want != 0) || stands && !got.Until.Equal(start.Add(want)) {
+			t.Errorf("%s the limit of %v is %+v", when, of, got)
+		}
+	}
+	session(coder, 2*time.Hour)
+	session(other, time.Hour)
+	said(time.Hour)
+	is("after an earlier end", coder, 2*time.Hour)
+	said(3 * time.Hour)
+	is("after a later end", coder, 3*time.Hour)
+	w.must(w.book.Note(OpLimitAsked, "", AtMachine{Account: coder, ID: 2}, satelle))
+	is("after a question", coder, 3*time.Hour)
+	w.must(w.book.Note(OpLimitEnded, "", AtMachine{Account: coder, ID: 2}, satelle))
+	is("after the answer", coder, 0)
+	is("after the answer", other, time.Hour)
+	session(coder, 90*time.Minute)
+	is("after a new limit", coder, 90*time.Minute)
+	_, state := w.fold()
+	if p := state.Probes[coder]; p.Asked != 0 || p.Ended == 0 || p.Said <= p.Ended || p.ID != 2 {
+		t.Errorf("of the questions this is known: %+v", p)
+	}
+	events, err := w.store.Read(0)
+	w.must(err)
+	goesOnFrom(t, events, w.now(), len(events)-3, len(events)-1)
+}
+
 func TestAC7TheWaitForAPlaceAfterTheLimitIsOfTheStep(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t, loaded(t, edited(t, "delivery.toml", "gates = [\"plan-review\"]", "gates = [\"plan-review\"]\nlimit = \"1h\"")))

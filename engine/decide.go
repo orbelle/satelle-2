@@ -53,6 +53,7 @@ type Action struct {
 	Prime       bool       `json:",omitempty"`
 	NoPlace     bool       `json:",omitempty"`
 	Apart       bool       `json:",omitempty"`
+	Heavy       bool       `json:",omitempty"`
 	Model       string     `json:",omitempty"`
 	Effort      string     `json:",omitempty"`
 	For         string     `json:",omitempty"`
@@ -60,6 +61,7 @@ type Action struct {
 	Person      string     `json:",omitempty"`
 	Worker      string     `json:",omitempty"`
 	Machine     string     `json:",omitempty"`
+	MachineTags []string   `json:",omitempty"`
 	Overdue     bool       `json:",omitempty"`
 	Session     string     `json:",omitempty"`
 	Family      string     `json:",omitempty"`
@@ -97,12 +99,15 @@ type Action struct {
 	From        *time.Time `json:",omitempty"`
 	Request     *Action    `json:"-"`
 	Every       Duration   `json:"-"`
+	PrimeOffers []string   `json:"-"`
 	Question    *Call      `json:",omitempty"`
 	First       bool       `json:",omitempty"`
 	Answered    *Answered  `json:",omitempty"`
 	Stood       *Stood     `json:",omitempty"`
 	Unlike      string     `json:",omitempty"`
 	Lacks       string     `json:",omitempty"`
+	Unstuck     bool       `json:",omitempty"`
+	Second      *Spoiled   `json:",omitempty"`
 	Last        *LastYes   `json:"-"`
 	seq         uint64
 	crowded     string
@@ -194,7 +199,20 @@ func (v view) left() bool {
 }
 
 func (v view) held() bool {
-	return !v.it.Ended && !v.it.IsTask() && (v.flow.Before(v.it.Step) || v.step.Park && v.flow.Before(v.it.Prior))
+	return !v.it.Ended && !v.it.IsTask() && (v.early(v.it.Step) || v.step.Park && v.early(v.it.Prior))
+}
+
+func (v view) early(step string) bool {
+	at := [2]string{v.it.Version, v.it.Workflow}
+	early, known := v.known.early[at]
+	if !known {
+		if v.known.early == nil {
+			v.known.early = map[[2]string]map[string]bool{}
+		}
+		early = v.flow.before()
+		v.known.early[at] = early
+	}
+	return early[step]
 }
 
 func (v view) letIn() bool {
@@ -235,12 +253,10 @@ func (v view) next() []Action {
 		return v.end(CauseOver, v.mixed())
 	case it.Process:
 		return v.wait("%s", forManage)
-	case it.Paused != nil:
+	case v.rests():
 		return v.paused()
 	case it.Call != nil:
 		return v.called()
-	case v.overstays():
-		return v.expires()
 	case it.Request != nil:
 		return v.request()
 	case v.step.Park:
@@ -270,11 +286,11 @@ func (v view) next() []Action {
 	if it.Work != nil && it.Work.Answer == FoundNothing {
 		return v.end(CauseNothing, it.Work.Reason)
 	}
-	began := it.Began
+	began := it.began(v.counts)
 	if began.IsZero() && !v.step.works() && len(v.step.Gates) == 0 {
 		began = it.Entered.Add(it.Rested)
 	}
-	if v.step.Queue == "" && !began.IsZero() && len(it.Waiting) == 0 && v.spent(v.step.Limit, began) {
+	if v.step.Queue == "" && !began.IsZero() && len(it.Waiting) == 0 && v.spent(v.step.stay(), began) {
 		return v.ranOut()
 	}
 	if v.step.Stories != nil {
@@ -288,13 +304,20 @@ func (v view) next() []Action {
 		return v.wait("the step's work is under way, attempt %d", open.Attempt)
 	}
 	if it.Work != nil && it.Work.Verdict != Passed {
-		return v.settle(it.Work.Verdict, []string{it.Work.Reason}, nil)
+		due := v.settle(it.Work.Verdict, []string{it.Work.Reason}, nil)
+		if it.Work.Missed && due[0].Kind == KindMove {
+			due[0].Evidence = it.Last.Evidence
+		}
+		return due
 	}
 	needs := [][]string{}
 	for _, g := range v.step.Needs {
 		needs = append(needs, []string{g})
 	}
 	if verdict, reasons, due := v.judge(needs, it.EnteredBy, false); verdict != Passed {
+		for i := range due {
+			due[i].PrimeOffers = v.step.PrimeOffers
+		}
 		return v.settle(verdict, reasons, due)
 	}
 	if v.step.works() && it.Work == nil {
@@ -336,17 +359,6 @@ func (v view) mixed() string {
 	return fmt.Sprintf("it carries stories of %d repositories (%s), and a task works in one", len(of), strings.Join(of, ", "))
 }
 
-func (v view) overstays() bool {
-	open := v.it.Open[""]
-	return open.NoPlace && v.spent(v.step.placeless(), open.Started)
-}
-
-func (v view) expires() []Action {
-	a := v.base(KindExpire, fmt.Sprintf("the limit of %s for work without a place ran out", v.step.placeless()))
-	a.Attempt = v.it.Open[""].Attempt
-	return []Action{a}
-}
-
 func (v view) called() []Action {
 	open := v.it.Call
 	if open.For != ForReview || v.it.Revision.ID == "" {
@@ -366,6 +378,10 @@ func (v view) called() []Action {
 	return []Action{a}
 }
 
+func (v view) rests() bool {
+	return v.it.Paused != nil && (v.it.Request == nil || !v.it.Paused.Leaving)
+}
+
 func (v view) paused() []Action {
 	p := v.it.Paused
 	if other := v.state.Items[p.After]; other != nil && other.Ended {
@@ -374,7 +390,16 @@ func (v view) paused() []Action {
 	if !p.Until.IsZero() && !v.now.Before(p.Until) {
 		return []Action{v.base(KindGoOn, "the time it was on hold for has come")}
 	}
-	return v.wait("%s", v.onHold())
+	next := slices.DeleteFunc(v.look(), func(a Action) bool { return a.Kind == KindWait })
+	return append(next, v.wait("%s", v.onHold())...)
+}
+
+func OnHold(applied Applied, state State, id string) string {
+	it := state.Items[id]
+	if it == nil || it.Paused == nil {
+		return ""
+	}
+	return deciding(applied, state, time.Time{}).view(it).onHold()
 }
 
 func (v view) onHold() string {
@@ -384,7 +409,11 @@ func (v view) onHold() string {
 	} else if !p.Until.IsZero() {
 		until = p.Until.UTC().Format(time.RFC3339)
 	}
-	return fmt.Sprintf("on hold until %s: %s", until, p.Reason)
+	says := fmt.Sprintf("on hold until %s: %s", until, p.Reason)
+	if v.it.Declined != "" {
+		says += "; its last move was declined: " + v.it.Declined
+	}
+	return says
 }
 
 func (v view) patience(gate string, part int, asked bool) (left time.Duration, limit Duration, set bool) {
@@ -422,7 +451,7 @@ func outwaited(agent string, limit Duration) string {
 }
 
 func (v view) timed() bool {
-	if v.it.Ended || v.it.Process || v.it.Paused != nil {
+	if v.it.Ended || v.it.Process || v.it.Paused != nil && len(v.it.Open) == 0 && len(v.it.Waiting) == 0 {
 		return false
 	}
 	if v.it.Call != nil {
@@ -430,7 +459,8 @@ func (v view) timed() bool {
 	}
 	timed := v.step.Limit != 0 || v.step.Queue != "" || v.step.NoPlace
 	for _, open := range v.it.Open {
-		timed = timed || v.set.Gates[open.Gate].Limit != 0
+		g := v.set.Gates[open.Gate]
+		timed = timed || g.light() || g.most(open.Asked) != 0
 	}
 	if len(v.it.Waiting) == 0 {
 		return timed
@@ -503,6 +533,7 @@ func (v view) do() Action {
 	a.Reason = "the step names it"
 	a.Agent = s.Agent
 	a.Prime = s.Prime
+	a.PrimeOffers = s.PrimeOffers
 	a.NoPlace = s.NoPlace
 	a.Skill = s.Skill
 	a.Writes = s.Writes
@@ -684,7 +715,7 @@ func (v view) stand(name string, yes Yes) Action {
 
 func (v view) ask(name string, part int, g Gate) Action {
 	a := v.base(KindCommand, "gate "+name+" has no result that stands for this revision")
-	a.Gate, a.Part, a.Secrets, a.Apart = name, part, g.Secrets, g.Apart
+	a.Gate, a.Part, a.Secrets, a.Apart, a.Heavy, a.NoPlace = name, part, g.Secrets, g.Apart, g.Heavy, g.NoPlace
 	switch {
 	case g.Review != "":
 		a.Kind = KindCold
@@ -700,11 +731,12 @@ func (v view) ask(name string, part int, g Gate) Action {
 			a.Last = g.last(v.it.Yes[key(name, part)], v.it.Revision)
 		}
 	case g.Ask != "":
-		a.Kind, a.Command = KindAsk, g.Ask
+		a.Kind, a.Command, a.NoPlace, a.Apart = KindAsk, g.Ask, true, false
 	default:
 		a.Command = g.Command
 	}
 	a.Attempt = v.it.Tries[key(name, part)] + 1
+	a.Second = v.it.spoiledAt(key(name, part))
 	if g.Criteria {
 		a.Criteria = v.set.Criteria.names(v.it.Text)
 	}
@@ -718,8 +750,8 @@ func (v view) ask(name string, part int, g Gate) Action {
 
 func (v view) pending(name string, part int, g Gate, open Attempt) Action {
 	a := v.base(KindWait, fmt.Sprintf("%s is under way, attempt %d", WorkOf(name), open.Attempt))
-	if v.spent(g.Limit, open.Started) {
-		a = v.base(KindExpire, fmt.Sprintf("the limit of %s ran out", g.Limit))
+	if most := g.most(open.Asked); v.spent(most, open.Started) {
+		a = v.base(KindExpire, fmt.Sprintf("the limit of %s ran out", most))
 	} else if open.Asked {
 		a = v.base(KindCheck, "gate "+name+" has been asked and not answered")
 		a.seq = open.seq
@@ -766,6 +798,7 @@ func (v view) request() []Action {
 			v.changes(&due[0], onto)
 			due[0].By = r.By
 			due[0].Role = r.Role
+			due[0].Unstuck = r.Unstuck
 			due[0].ForMessage = r.ForMessage
 			return due
 		}
@@ -840,6 +873,7 @@ func (v view) met(id string) bool {
 
 type row struct {
 	it     *Item
+	order  int
 	urgent bool
 	rank   int
 	over   bool
@@ -854,7 +888,7 @@ func (d decider) rows() (rows []row) {
 		if len(next) == 0 {
 			continue
 		}
-		r := row{it: it, rank: d.view(it).rank(), next: next}
+		r := row{it: it, order: d.state.orders(it), rank: d.view(it).rank(), next: next}
 		if next[0].Look != nil {
 			r.rank = 3
 		} else if slices.ContainsFunc(next, Action.Works) {
@@ -878,7 +912,7 @@ func (a row) before(b row) int {
 		}
 		return 1
 	}
-	order := cmp.Or(yes(a.urgent, b.urgent), cmp.Compare(a.rank, b.rank), yes(a.over, b.over))
+	order := cmp.Or(earlier(a.order, b.order), yes(a.urgent, b.urgent), cmp.Compare(a.rank, b.rank), yes(a.over, b.over))
 	if order == 0 && !a.over {
 		order = cmp.Compare(b.holds, a.holds)
 	}

@@ -32,6 +32,21 @@ func (c call) machineCheck(f *host.Factory) error {
 	return err
 }
 
+func (c call) machineTools(f *host.Factory) error {
+	if err := host.MachineMayAct(f.Root, "machine tools"); err != nil {
+		return err
+	}
+	return f.InstallTools(c.ctx, func(line string) { c.say("%s", line) }, warned)
+}
+
+func (c call) fetch(f *host.Factory) error {
+	factory := len(c.args) == 1
+	if factory && c.args[0] != "factory" {
+		return errUsage
+	}
+	return f.Fetch(c.ctx, factory)
+}
+
 func (c call) machineChanged(f *host.Factory) error {
 	by, err := c.change(f, "machine changed", c.args[1])
 	if err != nil {

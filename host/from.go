@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -15,13 +16,16 @@ import (
 
 const ignored = "/runtime/"
 
+var staysThere = []string{"runtime", configFile, machinesFile, remotesFile}
+
 type Started struct {
+	Top     string
 	Source  string
 	Commit  string
 	Missing []string
 }
 
-func InitFrom(ctx context.Context, root, from, revision string) (Started, error) {
+func InitFrom(ctx context.Context, root, from, within, revision string) (Started, error) {
 	s, err := starting(ctx, root)
 	if err != nil {
 		return Started{}, err
@@ -32,6 +36,10 @@ func InitFrom(ctx context.Context, root, from, revision string) (Started, error)
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return Started{}, err
 	}
+	if within, err = inSource(within); err != nil {
+		return Started{}, err
+	}
+	at := path.Join(within, folder)
 	if from, err = located(root, from); err != nil {
 		return Started{}, err
 	}
@@ -40,33 +48,36 @@ func InitFrom(ctx context.Context, root, from, revision string) (Started, error)
 		return Started{}, err
 	}
 	defer os.RemoveAll(part)
-	source := tree{dir: part, gitDir: filepath.Join(part, "source")}
-	if _, err := (tree{dir: root}).git(ctx, "clone", "--quiet", "--bare", "--", from, source.gitDir); err != nil {
+	source, err := bareIn(ctx, part, root, from)
+	if err != nil {
 		return Started{}, err
 	}
-	if revision == "" {
-		revision = "HEAD"
-	}
-	commit := ""
-	if !strings.HasPrefix(revision, "-") {
-		commit = source.commit(ctx, revision)
-	}
-	if commit == "" {
-		return Started{}, fmt.Errorf("%s has no revision %q", from, revision)
-	}
-	config, err := source.git(ctx, "cat-file", "blob", commit+":"+folder+"/"+configFile)
+	commit, err := source.revision(ctx, from, revision)
 	if err != nil {
-		return Started{}, fmt.Errorf("%s holds no %s/%s at %s", from, folder, configFile, commit)
+		return Started{}, err
+	}
+	config, err := source.git(ctx, "cat-file", "blob", commit+":"+at+"/"+configFile)
+	if err != nil {
+		if within != "." {
+			if kind, err := source.git(ctx, "cat-file", "-t", commit+":"+within); err != nil || strings.TrimSpace(kind) != "tree" {
+				return Started{}, fmt.Errorf("%s has no folder %q at %s", from, within, commit)
+			}
+		}
+		return Started{}, fmt.Errorf("%s holds no %s/%s at %s", from, at, configFile, commit)
 	}
 	machine, err := machineOf(config)
 	if err != nil {
 		return Started{}, fmt.Errorf("%s of %s: %w", configFile, from, err)
 	}
 	whole := filepath.Join(part, "whole")
-	if err := source.export(ctx, commit+":"+folder, whole); err != nil {
+	if err := source.export(ctx, commit+":"+at, whole); err != nil {
 		return Started{}, err
 	}
-	if err := own(whole, fmt.Sprintf("# started from %q at %s\n%s", from, commit, s.config(machine))); err != nil {
+	origin := fmt.Sprintf("%q", from)
+	if within != "." {
+		origin += fmt.Sprintf(" in %q", within)
+	}
+	if err := own(whole, fmt.Sprintf("# started from %s at %s\n%s", origin, commit, s.config(machine))); err != nil {
 		return Started{}, err
 	}
 	if err := os.Rename(whole, to); err != nil {
@@ -76,7 +87,32 @@ func InitFrom(ctx context.Context, root, from, revision string) (Started, error)
 	if err != nil {
 		missing = append(missing, strings.Split(err.Error(), "\n")...)
 	}
-	return Started{Source: from, Commit: commit, Missing: missing}, nil
+	return Started{Top: s.top, Source: from, Commit: commit, Missing: missing}, nil
+}
+
+func inSource(within string) (string, error) {
+	if within != "" && !filepath.IsLocal(within) {
+		return "", fmt.Errorf("the folder %q leads out of the source", within)
+	}
+	return path.Clean(within), nil
+}
+
+func bareIn(ctx context.Context, dir, root, from string) (tree, error) {
+	source := tree{dir: dir, gitDir: filepath.Join(dir, "source")}
+	_, err := tree{dir: root}.git(ctx, "clone", "--quiet", "--bare", "--", from, source.gitDir)
+	return source, err
+}
+
+func (t tree) revision(ctx context.Context, from, revision string) (string, error) {
+	if revision == "" {
+		revision = "HEAD"
+	}
+	if !strings.HasPrefix(revision, "-") {
+		if commit := t.commit(ctx, revision); commit != "" {
+			return commit, nil
+		}
+	}
+	return "", fmt.Errorf("%s has no revision %q", from, revision)
 }
 
 func located(root, from string) (string, error) {
@@ -141,7 +177,7 @@ func own(dir, config string) error {
 		}
 		text += ignored + "\n"
 	}
-	for _, name := range []string{"runtime", configFile, machinesFile, remotesFile, ignore} {
+	for _, name := range append(slices.Clone(staysThere), ignore) {
 		if err := root.RemoveAll(name); err != nil {
 			return err
 		}

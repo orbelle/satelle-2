@@ -112,7 +112,7 @@ func TestTheFactoryNeverPassesItsHardLimit(t *testing.T) {
 	a.until("the first comes back", func() bool {
 		return slices.ContainsFunc(b.role.known(), func(h cloud.Host) bool { return h.ID == 1 && h.Serves })
 	})
-	time.Sleep(brisk)
+	time.Sleep(again + every)
 	for _, id := range ids {
 		write(t, filepath.Join(fl.stage, "open-"+id), "")
 	}

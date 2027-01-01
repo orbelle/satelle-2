@@ -69,14 +69,14 @@ func TestAC5AClientIsToldWhatBecameOfItsAct(t *testing.T) {
 		}
 	}
 	story := &cloud.Story{Title: "Elegy", Tags: []string{" long ", ""}}
-	is("with no prime", w.ask(cloud.Act{ID: idOf(1), What: cloud.ActNew, Story: story}), "waits for a machine", "no machine is the orchestrator now")
+	is("with no prime", w.ask(cloud.Act{ID: idOf(1), What: cloud.ActNew, Story: story}), "waits for a machine", "no machine leads now")
 	if held := w.source.acts[0].Story; !slices.Equal(held.Tags, []string{"long"}) {
 		t.Errorf("AC1: the story is not taken as from the page: %+v", held)
 	}
 	w.source.hosts = []cloud.Host{{ID: 1, Machine: "nut", Prime: true, Serves: true}}
 	is("an act that was sent", w.told(idOf(1)), "waits for a machine", "It is sent. Read this act")
 	w.source.acts[0].Made = time.Now().Add(-cloud.LeaseLife - time.Second)
-	is("an act that the prime leaves", w.told(idOf(1)), "waits for a machine", "the orchestrator has not taken it. The satelle that it runs may be too old for acts of AI clients")
+	is("an act that the prime leaves", w.told(idOf(1)), "waits for a machine", "the lead has not taken it. The satelle that it runs may be too old for acts of AI clients")
 	w.source.acts[0].Handed, w.source.acts[0].Back = true, true
 	is("an act that a machine has", w.told(idOf(1)), "is being taken back", "It is sent")
 	w.source.acts[0].Back = false
@@ -208,7 +208,7 @@ func TestAC7TheFormHoldsAnExampleThatPassed(t *testing.T) {
 	w.must(w.book.Do(w.offer(), patron, ""))
 	w.work("tsk_1")
 	example("after a task", "sto_4")
-	_, err := w.book.Tag([]string{"sto_4"}, []string{"epic:rain"}, nil, engine.Client("ann", "ann"))
+	_, err := w.book.Tag([]string{"sto_4"}, []string{"epic:rain"}, nil, "", engine.Client("ann", "ann"))
 	w.must(err)
 	example("after the newest was tagged", "sto_4")
 	w.must(w.book.Describe("sto_4", "verse", nil, patron))

@@ -26,6 +26,19 @@ import (
 	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
+func TestAWorkerStartedWithOrchestratorSaysThatTheRoleIsCalledLead(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	plain := w.env
+	const now = "SATELLE_CAN_RUN: orchestrator is now called lead: write lead once every machine and the server run a release that knows it"
+	for roles, want := range map[string]int{"orchestrator": 1, "tester, orchestrator": 1, "lead": 0, "tester": 0} {
+		w.env = append(slices.Clone(plain), "SATELLE_CAN_RUN="+roles)
+		if said, err := w.run("worker", "--start"); err == nil || !strings.Contains(said, "a worker cannot start: it needs a key in ") || strings.Count(said, now) != want {
+			t.Errorf("a worker with the roles %s does not say %d times that the role is called lead: %v\n%s", roles, want, err, said)
+		}
+	}
+}
+
 func TestWorkerRefusesWhatItCannotDo(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
@@ -53,11 +66,14 @@ func TestWorkerRefusesWhatItCannotDo(t *testing.T) {
 	}
 	for _, more := range []string{"", "SATELLE_HEALTH_PORT=1", "SATELLE_AGENT_SIGNIN_KEY=a-key"} {
 		w.env = append(slices.Clone(plain), "SATELLE_MACHINE_TYPE=fast", more)
-		w.refused(`a worker cannot start: SATELLE_MACHINE_TYPE is "fast", and it can only be dedicated, balanced, off or empty`, "worker", "--start")
+		w.refused(`a worker cannot start: SATELLE_MACHINE_TYPE is "fast", and it can only be server, balanced, off or empty`, "worker", "--start")
 	}
-	for _, known := range []string{"dedicated", "balanced", "off", ""} {
+	for _, known := range []string{"server", "dedicated", "balanced", "off", ""} {
 		w.env = append(slices.Clone(plain), "SATELLE_MACHINE_TYPE="+known)
-		w.refused(needs, "worker", "--start")
+		said, err := w.command("worker", "--start").CombinedOutput()
+		if err == nil || !strings.Contains(string(said), needs) || strings.Contains(string(said), "dedicated is now called server") != (known == "dedicated") {
+			t.Errorf("a start as %q says %v:\n%s", known, err, said)
+		}
 	}
 	for _, wrong := range []string{"0", "-2", "1.5", "many", " "} {
 		for _, more := range []string{"", "SATELLE_HEALTH_PORT=1"} {
@@ -67,6 +83,16 @@ func TestWorkerRefusesWhatItCannotDo(t *testing.T) {
 	}
 	for _, most := range []string{"1", "6", "-1", ""} {
 		w.env = append(slices.Clone(plain), "SATELLE_MAX_STORIES="+most)
+		w.refused(needs, "worker", "--start")
+	}
+	for _, wrong := range []string{"a b", " a", ",", "a,", "a,,b", " "} {
+		for _, more := range []string{"", "SATELLE_HEALTH_PORT=1"} {
+			w.env = append(slices.Clone(plain), "SATELLE_MACHINE_TAGS="+wrong, more)
+			w.refused(`a worker cannot start: SATELLE_MACHINE_TAGS is "`+wrong+`", and it can only be one or more tags with commas between them, each one word without white space or a comma, or empty`, "worker", "--start")
+		}
+	}
+	for _, tags := range []string{"machine:container", "a,b", ""} {
+		w.env = append(slices.Clone(plain), "SATELLE_MACHINE_TAGS="+tags)
 		w.refused(needs, "worker", "--start")
 	}
 	w.env = append(slices.Clone(plain), "SATELLE_CAN_RUN= , ")
@@ -84,10 +110,22 @@ func TestWorkerRefusesWhatItCannotDo(t *testing.T) {
 	for _, does := range []string{"lead", "work", ""} {
 		for _, more := range []string{"SATELLE_CAN_RUN=orchestrator", "SATELLE_HEALTH_PORT=1"} {
 			w.env = append(slices.Clone(plain), "SATELLE_DOES="+does, more)
-			w.refused("a worker cannot start: SATELLE_DOES is not read any more, and SATELLE_CAN_RUN takes its place: name orchestrator among its roles", "worker", "--start")
+			w.refused("a worker cannot start: SATELLE_DOES is not read any more, and SATELLE_CAN_RUN takes its place: name lead among its roles", "worker", "--start")
 		}
 	}
+	numbered := append(slices.Clone(plain), "FACTORY_1_SATELLE_FACTORY_URL=https://git.example/one.git", "FACTORY_2_CODER_KEY=a-key-of-the-coder")
+	for _, name := range []string{"SATELLE_FACTORY_URL", "SATELLE_AGENT_SIGNIN_KEY", "SATELLE_GIT_TOKEN"} {
+		w.env = append(slices.Clone(numbered), name+"=for-everyone")
+		w.refused("a worker cannot start: "+name+" is given beside variables with FACTORY_N_, and every factory would get it: give it to one, as in FACTORY_1_"+name, "worker", "--start")
+	}
+	w.env = append(slices.Clone(numbered), "SATELLE_HEALTH_PORT=x")
+	w.refused(`a worker cannot start: SATELLE_HEALTH_PORT is "x", which is not a port`, "worker", "--start")
+	w.env = numbered
+	w.refused("no factory 3 is given here", "worker", "--in", "3", "status")
+	w.refused("the worker for these factories has not started here", "status")
 	w.env = plain
+	w.refused("no factory 1 is given here", "worker", "--in", "1", "status")
+	w.refused("satelle COMMAND", "worker", "--in", "1")
 	out, err := w.run("worker", "nut")
 	if err == nil {
 		t.Error("a build that is no release makes a worker")
@@ -109,6 +147,7 @@ func TestWorkerRefusesWhatItCannotDo(t *testing.T) {
 	w.refused("worker is refused: this is an agent's session", "worker", "nut")
 	w.refused("worker is refused: this is an agent's session", "worker", "--here")
 	w.refused("worker is refused: this is an agent's session", "worker", "--start")
+	w.refused("worker is refused: this is an agent's session", "worker", "--in", "1", "status")
 	if _, err := os.Stat(filepath.Join(w.stage, "ssh-ran")); err == nil {
 		t.Error("ssh was run before all of this was right")
 	}
@@ -376,6 +415,12 @@ func toolOf(name, version, url, sum, more string) string {
 	return fmt.Sprintf("[tools.%s]\nversion = %q\nurl = %q\nsha256 = \"%x\"\n%s\n", name, version, url, sha256.Sum256([]byte(sum)), more)
 }
 
+func (w *world) namesSecrets(readable string) {
+	w.t.Helper()
+	w.edit("satelle.toml", "[repositories.child]", "[secrets.IMAGES]\ncommand = \"vault\"\n[secrets.PRINTS]\ncommand = \"vault\"\n\n[repositories.child]\nsecrets = [\"IMAGES\", \"PRINTS\"]")
+	w.script(w.path("scripts/vault"), `test "$SATELLE_SECRET" = `+readable+` && echo a-value-of-the-vault`)
+}
+
 func TestAWorkerIsToldEachToolThatIsMissingOrOfAnotherVersion(t *testing.T) {
 	t.Parallel()
 	r := newReleaseWorld(t, steadyAgent)
@@ -384,7 +429,9 @@ func TestAWorkerIsToldEachToolThatIsMissingOrOfAnotherVersion(t *testing.T) {
 	r.script(filepath.Join(at, "nib"), "echo nib 1.9")
 	r.script(filepath.Join(at, "ink"), "test \"$*\" = \"say version\" && echo ink 4")
 	const from = "https://tools.example/"
-	r.lists(toolOf("quill", "1.2", from+"quill", "", "") + toolOf("nib", "2.0", from+"nib", "", "") + toolOf("pen", "3", from+"pen", "", "") + toolOf("ink", "4", from+"ink", "", "check = [\"say\", \"version\"]"))
+	r.namesSecrets("PRINTS")
+	r.lists(toolOf("seal", "5", from+"seal", "", "secrets = [\"IMAGES\", \"PRINTS\"]") + toolOf("wax", "6", from+"wax", "", "secrets = [\"IMAGES\"]") + toolOf("quill", "1.2", from+"quill", "", "") + toolOf("nib", "2.0", from+"nib", "", "") + toolOf("pen", "3", from+"pen", "", "") + toolOf("ink", "4", from+"ink", "", "check = [\"say\", \"version\"]") +
+		toolOf("chalk", "7", from+"chalk", "", "repositories = [\"child\"]"))
 	out, err := r.worker("")
 	if err == nil {
 		t.Errorf("without two of its tools it ends well:\n%s", out)
@@ -392,6 +439,9 @@ func TestAWorkerIsToldEachToolThatIsMissingOrOfAnotherVersion(t *testing.T) {
 	r.tells(out, "ok     tool quill 1.2: "+filepath.Join(at, "quill")+"\n", "ok     tool ink 4: "+filepath.Join(at, "ink")+"\n",
 		"fault  tool nib 2.0: "+filepath.Join(at, "nib")+" is not the right one: nib --version does not say 2.0: nib 1.9\n       fix: satelle worker nut --tools\n",
 		"fault  tool pen 3: pen is not on the PATH\n       fix: satelle worker nut --tools\n",
+		"fault  tool chalk 7: chalk is not on the PATH; it is for repository child\n       fix: satelle worker nut --tools\n",
+		"fault  tool seal 5: seal is not on the PATH\n       fix: satelle worker nut --tools\n",
+		"ok     tool wax 6: not needed: this machine reads none of its secrets\n",
 		"ok     agent steady: works\n",
 		" has joined trial, and lacks tools: it gets no work until it has nib, pen as the list has it")
 	if strings.Contains(out, "works for trial") {
@@ -413,7 +463,8 @@ func TestToolsAreInstalledOnlyAfterAYesOrWithTheFlag(t *testing.T) {
 	own := filepath.Join(r.home, "agents", "quill")
 	r.script(own, "echo quill 1.1")
 	before := r.holds(own)
-	r.lists(toolOf("quill", "1.2", server.URL+"/quill", right, ""))
+	r.namesSecrets("PRINTS")
+	r.lists(toolOf("quill", "1.2", server.URL+"/quill", right, "") + toolOf("wax", "1.2", server.URL+"/wax", right, "secrets = [\"IMAGES\"]"))
 	tools := filepath.Join(r.root(), ".satelle", "runtime", "tools")
 	asked := "may Satelle install quill 1.2 from " + server.URL + "/quill on nut, for its own use? yes or no\n"
 	for _, c := range []struct {
@@ -427,6 +478,9 @@ func TestToolsAreInstalledOnlyAfterAYesOrWithTheFlag(t *testing.T) {
 		made := filepath.Join(tools, "bin", "quill")
 		if exists(made) != c.set || (err == nil) != c.set || c.set && r.holds(made) != right {
 			t.Errorf("after %q and %q, %v, the tool is there: %v\n%s", c.in, c.more, err, exists(made), out)
+		}
+		if exists(filepath.Join(tools, "bin", "wax")) || strings.Contains(out, "may Satelle install wax") {
+			t.Errorf("after %q and %q a tool is installed or asked for whose secret cannot be read:\n%s", c.in, c.more, out)
 		}
 		if r.holds(own) != before {
 			t.Errorf("after %q and %q the program of the owner is another", c.in, c.more)

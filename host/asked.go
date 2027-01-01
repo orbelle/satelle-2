@@ -2,14 +2,19 @@ package host
 
 import (
 	"cmp"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/orbelle/satelle/v2/engine"
 )
@@ -116,8 +121,43 @@ type basis struct {
 }
 
 func (f *Factory) basis(p place, r engine.Revision) (b basis, ok bool) {
-	refs, err := p.refs()
-	return basis{r.ID, r.Base, p.name, p.repository.Path, p.repository.Branch, f.settled(p.id), f.role.many(), refs}, err == nil
+	refs, err := "", error(nil)
+	if p.hasCommits() {
+		refs, err = p.refs()
+		ok = err == nil
+	} else {
+		refs, _, _, err = p.folder()
+		ok = err == nil && refs != ""
+	}
+	return basis{r.ID, r.Base, p.name, p.repository.Path, p.repository.Branch, f.settled(p.id), f.role.many(), refs}, ok
+}
+
+func (p place) folder() (mark string, files int, holdsGit bool, err error) {
+	settled := time.Now().Add(-fileTick).UnixNano()
+	known, sum := true, sha256.New()
+	err = filepath.WalkDir(p.dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		var s unix.Stat_t
+		if err := unix.Lstat(path, &s); err != nil {
+			return &fs.PathError{Op: "lstat", Path: path, Err: err}
+		}
+		if !d.IsDir() {
+			files++
+		}
+		if d.Name() == ".git" {
+			holdsGit = true
+			known = known && d.IsDir()
+		}
+		known = known && s.Mtim.Nano() < settled && s.Ctim.Nano() < settled
+		fmt.Fprintf(sum, "%q %o %d %d %d %d\n", path, s.Mode, s.Ino, s.Size, s.Mtim.Nano(), s.Ctim.Nano())
+		return nil
+	})
+	if err == nil && known {
+		mark = hex.EncodeToString(sum.Sum(nil))
+	}
+	return mark, files, holdsGit, err
 }
 
 func (p place) refs() (string, error) {

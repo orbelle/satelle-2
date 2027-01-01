@@ -5,11 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/url"
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/pages"
@@ -87,11 +85,11 @@ func TestAC4EachAnswerHoldsWhatItsPageShows(t *testing.T) {
 	w.shows(page, "Active", "Sonnet of dust")
 	w.shows(home+"machines", "Atelier 2 0 3")
 	for _, l := range o.Runs.Items {
-		w.shows(home, l.Story+" "+l.Step+" "+strings.Replace(l.Who, "@", " @ ", 1)+" "+l.Title)
+		w.shows(home, l.Story+" "+l.Title+" "+l.Step+" ● "+strings.Replace(l.Who, "@", " @ ", 1)+" ")
 	}
 	for _, l := range o.Waits.Items {
 		at := map[string][2]string{"sto_4": {filter("queues/monday"), "next"}, "sto_5": {home + "start/idea", "backlog"}}[l.Story]
-		w.shows(at[0], l.Story+" "+l.Step+" "+at[1]+" "+l.Title)
+		w.shows(at[0], l.Story+" "+l.Title+" "+l.Step+" "+at[1]+" ")
 		w.has("what "+l.Story+" waits for", w.openedAt(at[0], "s-"+l.Story), "Why it waits "+strings.TrimPrefix(l.What, "waits for a machine: "))
 	}
 	same("what runs", keys(o.Runs, lineOf), "sto_2 inking: the work of the step", "sto_6 "+o.Runs.Items[1].Step+": "+o.Runs.Items[1].What)
@@ -169,7 +167,7 @@ func TestAC4EachAnswerHoldsWhatItsPageShows(t *testing.T) {
 	m, page := told[pages.MachinesAnswer](w)(p.Machines(ctx, "fac_1", 1, 1, 1))
 	same("the machines", keys(m.Machines, func(m pages.MachineAnswer) string {
 		return fmt.Sprintf("%s (machine %d) %s %s %s %v", m.Machine, m.ID, m.Role, m.SignedIn, m.Program, m.Works)
-	}), "nut (machine 4) orchestrator, does lead ann (person) satelle v2.4.0 []", "attic (machine 7) stands by, does lead ann (device) does not say which satelle it runs [sto_6]", "barn (machine 8) stands by, does lead the factory Scriptorium (key for work) does not say which satelle it runs []")
+	}), "nut (machine 4) lead, leads now, does lead ann (person) satelle v2.4.0 []", "attic (machine 7) worker, stands by, does lead ann (device) does not say which satelle it runs [sto_6]", "barn (machine 8) worker, stands by, does lead the factory Scriptorium (key for work) does not say which satelle it runs []")
 	same("the agents", keys(m.Agents, func(a pages.AgentAnswer) string {
 		return fmt.Sprint(a.Agent, " ", a.Machine, " ", a.State, " ", a.Reason)
 	}), "scribe 4 working ", "scribe 7 failing no ink", "scribe 8 not checked lately ")
@@ -180,17 +178,17 @@ func TestAC4EachAnswerHoldsWhatItsPageShows(t *testing.T) {
 		t.Errorf("AC1: the text of an event: %q", first)
 	}
 	whole, _ := told[pages.TextAnswer](w)(p.Text(ctx, "fac_1", "", "machine 7", 0))
-	if !strings.HasPrefix(whole.Text, "attic\nshort name m7\nstands by, does lead\n") {
+	if !strings.HasPrefix(whole.Text, "attic\nshort name m7\nworker, stands by, does lead\n") {
 		t.Errorf("AC1: the text of a machine: %q", whole.Text)
 	}
-	w.shows(page, "nut m4 2.4.0 orchestrator :active check :unchecked role :all", "attic m7 — check :unchecked role :all")
-	w.shows(home+"agents", "scribe works m4 , m7 quill goose")
+	w.shows(page, "m4 nut version :2.4.0 lead :active check :unchecked role :lead workflow :all", "m7 attic check :unchecked role :worker workflow :all")
+	w.shows(home+"agents", "scribe state :works machine :m4 machine :m7 program :quill model :goose")
 	w.source.hosts = slices.Clone(w.source.hosts)
 	w.source.hosts[1].Serves = true
-	if whole, _ = told[pages.TextAnswer](w)(p.Text(ctx, "fac_1", "sto_3", "machine 7", 0)); !strings.HasPrefix(whole.Text, "attic\nshort name m7\ndoes lead\n") {
+	if whole, _ = told[pages.TextAnswer](w)(p.Text(ctx, "fac_1", "sto_3", "machine 7", 0)); !strings.HasPrefix(whole.Text, "attic\nshort name m7\nworker, does lead\n") {
 		t.Errorf("AC1: the text of a machine, asked for with a story that no machine works on: %q", whole.Text)
 	}
-	for of, want := range map[string]string{"machine 4": "Signed in by ann (person) Does lead Orchestrator it is the orchestrator now Role all: neither machines.toml nor its start names a role Version satelle v2.4.0", "machine 7": "Works on Run here", "machine 8": "Signed in by the factory Scriptorium (key for work)", "agent scribe 7": "attic fails: no ink", "queue monday": "Why it waits queue monday holds nothing"} {
+	for of, want := range map[string]string{"machine 4": "Signed in by ann (person) Does lead Lead it leads now Role lead Can run all: neither machines.toml nor its start names a role Takes every workflow Version satelle v2.4.0", "machine 7": "Works on Run here", "machine 8": "Signed in by the factory Scriptorium (key for work)", "agent scribe 7": "attic fails: no ink", "queue monday": "Why it waits queue monday holds nothing"} {
 		_, page := told[pages.TextAnswer](w)(p.Text(ctx, "fac_1", "", of, 0))
 		w.shows(page, want)
 	}
@@ -450,22 +448,6 @@ func TestAC5TheTasksOfALongListAreAllThere(t *testing.T) {
 		r, at := told[pages.ReleasesAnswer](w)(w.answers().Releases(t.Context(), "fac_1", 1, 1, page))
 		return r.Tasks, at
 	})
-}
-
-func TestAC7AnAnswerReadsNoMoreThanWhatIsNew(t *testing.T) {
-	w := filled(t)
-	w.page("/f/fac_1/")
-	w.source.read = 0
-	a, err := w.answers().Overview(t.Context(), "fac_1", 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1)
-	w.must(err)
-	if u, err := url.Parse(a.Page); err != nil || u.Path != "/f/fac_1/" || w.source.read != 0 {
-		t.Errorf("AC7: after its page the answer for %s read %d events", a.Page, w.source.read)
-	}
-	w.must(w.book.Describe("sto_1", "prose", nil, patron))
-	s, _ := told[pages.StoryAnswer](w)(w.answers().Story(t.Context(), "fac_1", "sto_1", 1, 1, 1))
-	if w.source.read != 1 || s.Category != "prose" || s.Moved.After(time.Now()) {
-		t.Errorf("AC7: after one event the answer read %d", w.source.read)
-	}
 }
 
 func TestAC6TheAnswersAddTheShortName(t *testing.T) {

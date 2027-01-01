@@ -193,10 +193,9 @@ func TestTheNumberOfActionsInTheMenuIsWhatNeedsTheOperatorAlone(t *testing.T) {
 		w := newWorld(t)
 		w.source.beat(working(4, "nut"))
 		w.asks("sto_1", choosing)
-		form, open := w.reply("sto_1", "Choose"), 1
+		form := w.reply("sto_1", "Choose")
 		if held {
 			w.must(w.book.Pause("sto_1", "", time.Time{}, "no ink", keeper))
-			open = 0
 		}
 		tag, body := "", ""
 		menu := func(when, says, label string) {
@@ -212,7 +211,7 @@ func TestTheNumberOfActionsInTheMenuIsWhatNeedsTheOperatorAlone(t *testing.T) {
 			w.equal(fmt.Sprintf("on hold %t, %s", held, when), textsOf(viewsOf(body))[1:2], says)
 			w.has(when, between(body, `/needs"`, "</a>"), `role="img" aria-label="`+label+`"`)
 		}
-		before, label := fmt.Sprintf("Actions %d", open), fmt.Sprintf("for the operator: %d", open)
+		const before, label = "Actions 1", "for the operator: 1"
 		menu("before the answer", before, label)
 		w.post(form, "option", "2")
 		menu("once it was answered", "Actions 0", "for the operator: 0")
@@ -526,7 +525,7 @@ func TestActiveShowsActionsRunningAndNextInThisOrder(t *testing.T) {
 	body := w.page(home)
 	w.equal("the groups of Active", headsOf(body), "Actions 5", "Running 1", "Next 2")
 	w.equal("the entries of Active", entriesOf(body), "sto_asks", "queue-monday", w.rowAt(noQuill), "sto_stopped", w.rowAt(noServe), "sto_runs", "sto_waits", "sto_queue")
-	w.equal("what waits for the orchestrator", []string{w.ageless("what waits for the orchestrator", w.line(home, "s-sto_stopped"))}, "sto_stopped attic orchestrator Title of sto_stopped: no ink")
+	w.equal("what waits for the orchestrator", []string{w.ageless("what waits for the orchestrator", w.line(home, "s-sto_stopped"))}, "sto_stopped Title of sto_stopped: no ink attic orchestrator")
 }
 
 func TestARowOfNextSaysWhatItWaitsForAndSinceWhen(t *testing.T) {
@@ -615,7 +614,7 @@ func TestAC7TheSearchGroupsByView(t *testing.T) {
 		w.equal("AC7: "+query, headsOf(w.page(listed+"?"+query)), want...)
 	}
 	w.shows(listed+"?q=nothing", "Nothing fits.")
-	w.shows(listed+"?show=queues%2Fmonday", "Queue empty — monday —")
+	w.shows(listed+"?show=queues%2Fmonday", "Queue monday empty —")
 	w.shows(listed+"?show=queues%2Fmonday&open=queue-monday", "Why it waits queue monday holds nothing")
 	w.equal("AC7: the entries of a group", ids(w.page(listed+"?q=verse")), "sto_1", "sto_3", "sto_5", "sto_4")
 	if body := w.page(listed + "?q=verse"); !strings.Contains(body, `<h2><a href="?q=verse&amp;show=queues%2Fmonday">monday `) {
@@ -732,7 +731,7 @@ func TestAC10MachinesStartsWithTheCommitAndTheLoad(t *testing.T) {
 	w := layout(t)
 	text := words(between(w.page(home+"machines"), `<div class="entries">`, `<nav class="labels"`))
 	last := -1
-	for _, part := range []string{"applied ", "Atelier", "nut m4 — orchestrator :active check :unchecked role :all"} {
+	for _, part := range []string{"applied ", "Atelier", "m4 nut lead :active check :unchecked role :lead workflow :all"} {
 		at := strings.Index(text, part)
 		if at <= last {
 			t.Errorf("AC10: %q stands at %d, after %d: %s", part, at, last, text)
@@ -850,23 +849,24 @@ func TestAC15AViewAsksTheStoreOnce(t *testing.T) {
 		}
 		w.post(w.form(home+"needs", "Yes No"), "answer", "yes")
 		w.source.acts[0].Event = uint64(len(w.source.events["fac_1"]) + 1)
+		w.must(w.source.settled(t.Context()))
 		asks := func(path string) int {
 			t.Helper()
 			s := w.source
-			s.listed, s.states, s.asked, s.about, s.read = 0, 0, 0, 0, 0
+			s.listed, s.states, s.asked, s.about = 0, 0, 0, 0
 			w.page(path)
-			if s.listed != 1 || s.states != 1 || s.asked != 1 || s.about > 1 || s.read != 0 {
-				t.Errorf("AC15: with %d more, %s asks %d times for the factories, %d for the state, %d for the hosts and %d for the acts, and reads %d events", n, path, s.listed, s.states, s.asked, s.about, s.read)
+			if s.listed != 1 || s.states != 1 || s.asked != 1 || s.about > 1 {
+				t.Errorf("AC15: with %d more, %s asks %d times for the factories, %d for the state, %d for the hosts and %d for the acts", n, path, s.listed, s.states, s.asked, s.about)
 			}
 			return s.about
 		}
 		for _, l := range w.everyView() {
 			asks(reach(l))
 		}
-		calm := asks(home)
+		calm := asks(home + "needs")
 		w.finds(away(), spent(), lacking("sto_waits"))
-		w.page(home)
-		for _, path := range []string{home, fmt.Sprintf("%s/%d", needs, w.numberOf(noQuill))} {
+		w.must(w.source.settled(t.Context()))
+		for _, path := range []string{home + "needs", fmt.Sprintf("%s/%d", needs, w.numberOf(noQuill))} {
 			if got := asks(path); got != calm {
 				t.Errorf("with a blocker %s asks %d times for the acts, and without %d", path, got, calm)
 			}
@@ -1074,14 +1074,14 @@ func TestTheSchedulesOfATaskStandInItsViewWithTheirForms(t *testing.T) {
 	w.equal("the menu", textsOf(linksOf(operations)), "Performance 1", "Workflows 1", "Tasks 2", "Machines 2", "Members")
 	w.equal("the marked entry", markedOf(body), tasks)
 	w.equal("the rows", entriesOf(body), "workflow-press", "workflow-sweeping")
-	if heads := words(between(body, "<thead>", "</thead>")); heads != "Task Started by State When Next" {
+	if heads := words(between(body, "<thead>", "</thead>")); heads != "Title Last run Updated" {
 		t.Errorf("the columns are %q", heads)
 	}
 	if rows := entriesOf(w.page(machines)); len(rows) != 2 || slices.ContainsFunc(rows, func(key string) bool { return strings.HasPrefix(key, "schedule-") }) {
 		t.Errorf("the page Machines has the rows %q", rows)
 	}
 	w.hides(machines, "every 6h0m0s")
-	w.has("the task", words(w.line(tasks, "workflow-sweeping")), "sweeping schedule audit; schedule dust waits at 02:30 Europe/Berlin; every 6h0m0s 20")
+	w.has("the task", words(w.line(tasks, "workflow-sweeping")), "sweeping start :schedule audit; schedule dust state :waits when :at 02:30 Europe/Berlin; every 6h0m0s due :20")
 	shows := func(name string, want ...string) {
 		t.Helper()
 		w.has("the part of "+name, words(partOf(w.page(view), name)), want...)
@@ -1095,9 +1095,9 @@ func TestTheSchedulesOfATaskStandInItsViewWithTheirForms(t *testing.T) {
 	w.ends(fails, engine.Failed, "", "the broom broke")
 	goes := w.starts("audit", "", "host 4", "host 7")[0]
 
-	w.has("a task that goes on", words(w.line(tasks, "workflow-sweeping")), "schedule dust runs")
+	w.has("a task that goes on", words(w.line(tasks, "workflow-sweeping")), "schedule dust state :runs")
 	shows(audit, "State runs", goes+" goes since")
-	shows(dust, "State waits", "nut the next at", "box the next at", "found nothing to do no dust nut", "failed the broom broke box")
+	shows(dust, "State waits", "nut the next at", "box the next at", "result :found nothing to do began :", " reason :no dust machine :nut ", "result :failed began :", " reason :the broom broke machine :box ")
 	for _, id := range []string{idle, fails} {
 		if !strings.Contains(partOf(w.page(view), dust), `href="`+listed+"/"+id+"?in=") {
 			t.Errorf("the opened schedule does not lead to its run %s", id)
@@ -1168,7 +1168,7 @@ func TestAStuckTrialStandsWithItsStoryAndInNoNumberOfActions(t *testing.T) {
 		t.Errorf("the tile counts a trial under Actions: %s", tile)
 	}
 	for _, id := range []string{"try_asks", "try_gate"} {
-		w.has("a trial under Waiting", words(w.line(filter(engine.InWaiting), "s-"+id)), "orchestrator Sonnet of dust")
+		w.has("a trial under Waiting", words(w.line(filter(engine.InWaiting), "s-"+id)), "Sonnet of dust "+map[string]string{"try_asks": "idea", "try_gate": "inking"}[id]+" orchestrator ")
 	}
 	if got := w.openedAt(filter(engine.InWaiting), "s-try_gate"); !strings.Contains(got, "Who orchestrator") {
 		t.Errorf("the question of a trial is not for the orchestrator: %s", got)
@@ -1286,4 +1286,135 @@ func TestAStoryThatTheOrchestratorMayMoveIsNotInAmber(t *testing.T) {
 	says(one, "sto_2", engine.Operator, true)
 	numbers(one, true)
 	w.equal(one, entriesOf(w.page(needs)), "sto_2", "sto_1")
+}
+
+func hub(t *testing.T, then func(w *world, set *engine.Set)) *world {
+	t.Helper()
+	w := newWorld(t)
+	of := func(set *engine.Set) {
+		full(set)
+		set.Repositories, set.Inbox.Name = []string{"desk", "loft", "abbey-by-the-river-end"}, "Letters to the scribes of the abbey"
+	}
+	w.apply(of)
+	w.create("sto_1", engine.Created{Title: "Ode to rain", Repository: "loft", Tags: []string{"aim:sea"}})
+	w.wishes("sto_wish", "One gate less", "The critic is slow.", "cy")
+	if then != nil {
+		set, err := engine.Load("testdata/factory")
+		w.must(err)
+		of(set)
+		then(w, set)
+	}
+	w.must(w.book.Describe("sto_1", "verse", []string{"aim:sea"}, patron))
+	w.source.crew, w.source.slack, w.source.github = staffed(), &cloud.SlackLink{}, &cloud.GitHubLink{}
+	nut := working(4, "nut")
+	nut.Agents = []cloud.Agent{{Name: "scribe", Program: "quill", Model: "goose", State: cloud.Working, Checked: beaten}}
+	w.source.beat(nut, working(5, "attic"))
+	w.lengthens()
+	return w
+}
+
+type frame struct {
+	Groups, Entries, Marked []string
+	Search, Title           string
+}
+
+func frameOf(body string) (f frame) {
+	menu := between(body, `<nav class="views"`, "</nav>")
+	for _, m := range regexp.MustCompile(`<h2>([^<]*)</h2>`).FindAllStringSubmatch(menu, -1) {
+		f.Groups = append(f.Groups, m[1])
+	}
+	for _, m := range regexp.MustCompile(`<a href="([^"]*)"[^>]*>([^<]*)`).FindAllStringSubmatch(menu, -1) {
+		f.Entries = append(f.Entries, strings.TrimSpace(m[2])+" "+m[1])
+	}
+	f.Marked, f.Search = markedOf(body), between(body, `<form class="list find"`, "</form>")
+	title, _, _ := strings.Cut(between(body, "<h1", "</h1>"), "<span")
+	_, title, _ = strings.Cut(title, ">")
+	f.Title = strings.TrimSpace(title)
+	return f
+}
+
+func TestAPageThatIsReadHasTheMenuAndTitleOfThePageThatComes(t *testing.T) {
+	t.Parallel()
+	w := hub(t, nil)
+	w.source.acts = []cloud.Act{{ID: idOf(1), By: "ann", What: cloud.ActNew, Story: &cloud.Story{Title: "Ode to rain"}, Made: time.Now()}}
+	untitled := []string{listed + "/sto_1", home + "acts/" + idOf(1)}
+	type opened struct {
+		rights []string
+		path   string
+	}
+	var all []opened
+	read := map[string]string{}
+	for _, rights := range [][]string{{"see"}, {"see", "manage"}, {"follow"}, {"follow", "manage"}, {"manage"}} {
+		w.source.rights = rights
+		var paths []string
+		if slices.Contains(rights, "manage") {
+			paths = append(paths, membersAt)
+		}
+		if slices.Contains(rights, "follow") {
+			paths = append(append(paths, home), untitled...)
+		}
+		if slices.Contains(rights, "see") {
+			paths = []string{home + "status", listed + "?q=99999", listed + "/sto_1"}
+			for _, l := range viewsOf(w.asItIs(home)) {
+				paths = append(paths, l.href)
+			}
+		}
+		if len(rights) == 2 && rights[0] == "see" {
+			paths = append(paths, home+"slack", home+"github")
+		}
+		for _, path := range paths {
+			all, read[fmt.Sprint(rights, path)] = append(all, opened{rights, path}), w.asItIs(path)
+		}
+	}
+	w.makes()
+	w.restart()
+	for _, o := range all {
+		w.source.rights = o.rights
+		what := fmt.Sprintf("%s with the rights %q", o.path, o.rights)
+		before, after := read[fmt.Sprint(o.rights, o.path)], w.page(o.path)
+		was, is := frameOf(before), frameOf(after)
+		titled := !slices.Contains(untitled, o.path)
+		if !titled {
+			is.Title = ""
+		}
+		if fmt.Sprintf("%q", was) != fmt.Sprintf("%q", is) {
+			t.Errorf("%s has while it is read\n%q\nand then\n%q", what, was, is)
+		}
+		if was.Title == "" && titled || header(before) != header(after) {
+			t.Errorf("%s has the title %q and the head\n%s\nand then\n%s", what, was.Title, header(before), header(after))
+		}
+		var counts []string
+		for _, m := range regexp.MustCompile(`([^<>]*)<(?:span|div) class="(?:count|[^"]*\bbone)\b[^>]*>(?:[^<]|<[^/])`).FindAllStringSubmatch(before, -1) {
+			counts = append(counts, strings.TrimSpace(m[1]))
+		}
+		want := []string{"Machines", "Agents"}
+		if o.rights[0] != "see" {
+			want = nil
+		}
+		w.equal("the counts of "+what, counts, want...)
+		for _, unknown := range []string{"<tr", "<h2>Tags", "Ode to rain", "One gate less"} {
+			if strings.Contains(before, unknown) {
+				t.Errorf("%s shows %q while it is read", what, unknown)
+			}
+		}
+	}
+}
+
+func TestAMenuThatCannotKnowOfAProcessRequestPutsItBelowWhatItShows(t *testing.T) {
+	t.Parallel()
+	w := hub(t, func(w *world, set *engine.Set) {
+		set.Requests, set.Applies = nil, nil
+		_, err := w.book.Bring(set, engine.Brought{As: engine.AsRepair, Reason: "nobody takes them", Cannot: "it cannot be loaded"}, "", nil, patron)
+		w.must(err)
+	})
+	before := frameOf(w.asItIs(home))
+	w.makes()
+	w.restart()
+	after := frameOf(w.page(home))
+	w.equal("the groups while it is read", before.Groups, "Operations")
+	w.equal("the groups", after.Groups, "Operations", "Repos")
+	n := len(before.Entries)
+	if n >= len(after.Entries) || !slices.Equal(before.Entries, after.Entries[:n]) || after.Entries[n] != "Process "+wanted {
+		t.Errorf("the menu is %q while it is read, and then %q", before.Entries, after.Entries)
+	}
 }

@@ -73,7 +73,7 @@ func TestAStepThatTheGitServerRefusedGoesToAnotherMachineAndNotBack(t *testing.T
 	leads(nut, mac)
 	w.triesOnce("sto_1", "host 1", func(ctx context.Context, a engine.Action) engine.Report {
 		w.commit(p, "made")
-		return w.safe(ctx, a, engine.Report{Verdict: engine.Passed}, time.Now().Add(-stubborn))
+		return w.safe(ctx, a, engine.Report{Verdict: engine.Passed}, time.Now().Add(-pushesOn))
 	})
 	goes := func(when string) {
 		t.Helper()
@@ -104,11 +104,12 @@ func TestAResultThatAnotherMachineCannotPushSaysWhatTheGitServerSaid(t *testing.
 	for name, c := range map[string]struct {
 		kind    engine.Kind
 		refuses bool
+		since   time.Duration
 		want    string
 	}{
-		"it is refused":             {engine.KindCommand, true, "may not write"},
-		"the server is not there":   {engine.KindCommand, false, ""},
-		"a check of a gate is kept": {engine.KindCheck, true, ""},
+		"it is refused":             {engine.KindCommand, true, pushesOn, "may not write"},
+		"the server is not there":   {engine.KindCommand, false, stubborn, ""},
+		"a check of a gate is kept": {engine.KindCheck, true, stubborn, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -117,7 +118,7 @@ func TestAResultThatAnotherMachineCannotPushSaysWhatTheGitServerSaid(t *testing.
 			if refusesPushes(t, bare, "may not write"); !c.refuses {
 				must(t, os.Rename(bare, bare+".away"))
 			}
-			p := h.bringBack(t.Context(), h.place, engine.Action{Kind: c.kind, Item: "sto_1", Step: "first", Revision: h.old}, engine.Report{Verdict: engine.Passed}, h.now, time.Now().Add(-stubborn))
+			p := h.bringBack(t.Context(), h.place, engine.Action{Kind: c.kind, Item: "sto_1", Step: "first", Revision: h.old}, engine.Report{Verdict: engine.Passed}, h.now, time.Now().Add(-c.since))
 			if p.Lost == "" || !p.Unfit || (p.Report.Lacks != "") != (c.want != "") || !strings.Contains(p.Report.Lacks, c.want) {
 				t.Errorf("%+v came back", p)
 			}

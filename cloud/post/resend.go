@@ -111,6 +111,8 @@ type refused struct {
 
 func (r refused) Error() string { return fmt.Sprintf("Resend answers %d", r.status) }
 
+func (r refused) Shown() string { return r.Error() }
+
 func (r *resend) ask(ctx context.Context, method, path, key string, body []byte, into any) error {
 	ctx, cancel := context.WithTimeout(ctx, patience)
 	defer cancel()

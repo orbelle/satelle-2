@@ -26,7 +26,9 @@ func newCounter(t *testing.T) *counter {
 	t.Helper()
 	s := cloudtest.New(t)
 	hub := s.StartHub().URL
-	return counterAt(t, s, s.StartServer(cloudtest.Ann, hub).URL, hub)
+	server := s.StartServer(cloudtest.Ann, hub).URL
+	withoutOldState(t, s.Owner)
+	return counterAt(t, s, server, hub)
 }
 
 func counterAt(t *testing.T, s *cloudtest.Stage, server, hub string) *counter {
@@ -83,7 +85,7 @@ func TestAC5WithNoMachineThePageSaysSinceWhenItWaitsAndTakesItBack(t *testing.T)
 		t.Errorf("after it was sent the person is at %s:\n%s", now.URL, now.Body)
 	}
 	waits := c.browser.Open(c.server + action)
-	if sent.Status != http.StatusSeeOther || waits.URL.Path != action || !strings.Contains(waits.Body, `<noscript><meta http-equiv="refresh" content="2"></noscript>`) || waits.Header.Get("Refresh") != "" ||
+	if sent.Status != http.StatusSeeOther || waits.URL.Path != action || strings.Contains(waits.Body, "http-equiv") || waits.Header.Get("Refresh") != "" ||
 		!regexp.MustCompile(`waits</span>, since <time datetime="20[^>]+>[^<]+</time>\. No machine of the factory answers now`).MatchString(waits.Body) {
 		t.Fatalf("AC5: %d, and then %s with %v:\n%s", sent.Status, waits.URL, waits.Header, waits.Body)
 	}

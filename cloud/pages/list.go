@@ -20,14 +20,17 @@ const (
 	most     = 10
 	why      = 160
 	clipped  = 400
+	shorter  = 300
+	roomy    = 200
+	markup   = 30
 	hues     = 9
 	firstHue = 170
 	hueStep  = 10
+	stepHues = 10
 
 	finds = "finds"
 
-	quietStep = "at-step"
-	byFault   = "stopped by a fault"
+	byFault = "stopped by a fault"
 
 	kindStory = "story"
 	kindTask  = "task"
@@ -40,14 +43,14 @@ type facet struct {
 }
 
 var (
-	ofStep       = facet{"Step", func(_ *kept, it *engine.Item) []string { return []string{it.Step} }, func(c *chip) { c.Class = quietStep }}
+	ofStep       = facet{"Step", func(_ *kept, it *engine.Item) []string { return []string{it.Step} }, stepped}
 	ofCategory   = facet{"Category", func(_ *kept, it *engine.Item) []string { return []string{it.Category} }, func(c *chip) { c.Class = "kv-category" }}
 	ofWorkflow   = facet{"Workflow", func(_ *kept, it *engine.Item) []string { return []string{it.Workflow} }, hue}
 	ofAssignee   = facet{"Assignee", assignees, func(c *chip) { c.Class = "kv-assignee" }}
 	ofRepository = facet{"Repository", func(_ *kept, it *engine.Item) []string { return []string{it.Repository} }, func(*chip) {}}
 	ofTag        = facet{"Tag", func(_ *kept, it *engine.Item) []string { return it.Tags }, split}
 	ofMachine    = facet{"Machine", workers, func(*chip) {}}
-	ofNext       = facet{"Next", func(k *kept, it *engine.Item) []string { return []string{k.where(it).next} }, func(c *chip) { c.Class = quietStep }}
+	ofNext       = facet{"Next", func(k *kept, it *engine.Item) []string { return []string{k.where(it).next} }, stepped}
 	ofQueue      = facet{label: "Queue"}
 	ofKind       = facet{"Kind", func(_ *kept, it *engine.Item) []string { return []string{kindOf(it)} }, func(*chip) {}}
 
@@ -65,14 +68,23 @@ type chip struct {
 	Href  string
 	Form  string
 	Whole string
+	Works bool
 	Aged  *cell
 }
 
-func hue(c *chip) {
+func shade(name string, of uint32) uint32 {
 	h := fnv.New32a()
-	h.Write([]byte(c.Value))
-	c.Class = fmt.Sprintf("hue-%d", firstHue+hueStep*(h.Sum32()%hues))
+	h.Write([]byte(name))
+	return h.Sum32() % of
 }
+
+func hue(c *chip) { c.Class = fmt.Sprintf("hue-%d", firstHue+hueStep*shade(c.Value, hues)) }
+
+func stepped(c *chip) { c.Class = fmt.Sprintf("at-step step-%d", shade(c.Value, stepHues)) }
+
+func stepWord(name string) chip { return plain(ofStep.chip(name)).Chips[0] }
+
+func (p page) StepWord(name string) chip { return stepWord(name) }
 
 func split(c *chip) {
 	if key, rest, ok := strings.Cut(c.Value, ":"); ok && key != "" {
@@ -234,6 +246,9 @@ type list struct {
 	Own     string
 	Clear   string
 	Short   bool
+	Awaits  int
+	clip    int
+	room    int
 	Groups  []found
 	Queues  []line
 	part
@@ -253,14 +268,12 @@ func (l *list) repository() string {
 
 func (l *list) Heading() string {
 	if name := l.repository(); name != "" {
-		return "Stories of " + name
+		return storiesOf(name)
 	}
 	return "Stories"
 }
 
-func (l *list) covers(k *kept, e placed) bool {
-	return !slices.ContainsFunc(l.query[ofRepository.name()], func(name string) bool { return e.it == nil || !k.belongs(e.it, name) })
-}
+func storiesOf(repository string) string { return "Stories of " + repository }
 
 func (l *list) tab(label, show string) tab {
 	return tab{Label: label, Active: show == l.Show, Href: l.changed(func(q url.Values) {
@@ -356,30 +369,6 @@ func (l *list) changed(change func(url.Values)) string {
 	return "?" + q.Encode()
 }
 
-func (l *list) fits(p page, e placed) bool {
-	k := p.kept
-	if l.Mine && (e.it == nil || !e.it.Contributes(l.who)) {
-		return false
-	}
-	if l.Words == "" && len(l.Picked) == 0 {
-		return true
-	}
-	text, all, asked := l.reads(k, e)
-	for _, one := range l.Picked {
-		if one.Name != ofRepository.name() && !slices.Contains(all, one.chip) {
-			return false
-		}
-	}
-	if len(asked) == 0 {
-		return true
-	}
-	for _, f := range append(p.heads(e), p.parts(e)...) {
-		text += "\n" + strings.ToLower(f.Text)
-	}
-	text += "\n" + strings.ToLower(p.headline(e))
-	return !slices.ContainsFunc(asked, func(word string) bool { return !strings.Contains(text, word) })
-}
-
 func (p page) foundIn(e placed) string {
 	l, ok := p.Content.(*list)
 	if !ok || l.Words == "" {
@@ -455,8 +444,9 @@ func stories(k *kept, r *http.Request, who string) (string, any, bool) {
 	views, backlog := slices.Clone(k.views), k.backlog()
 	p := k.sheet()
 	l.read(k, q, append(views, backlog))
+	l.Awaits = k.awaits
 	if name := l.repository(); name != "" {
-		l.at = k.to(inRepository(name))
+		l.at, l.Awaits = k.to(inRepository(name)), k.awaited[name]
 	}
 	whole := l.Show == backlog.show
 	if whole {
@@ -466,32 +456,37 @@ func stories(k *kept, r *http.Request, who string) (string, any, bool) {
 	}
 	every := l.tab("All", "")
 	l.Tabs = []tab{every}
-	failed := map[string]bool{}
+	open, failed := l.entries(p, views)
+	over := l.over(k, failed)
+	only := over
+	only.Only = true
+	var past []store.Stories
+	if every.Active || l.Ended || l.Words != "" {
+		past = append(past, over)
+	}
+	if l.Words != "" {
+		past = append(past, only)
+	}
+	fits, counted, err := k.live.Counts(l.over(k, nil), open, past...)
+	k.fails(err)
+	covered, fitting, named := 0, 0, 0
+	if len(counted) != 0 {
+		covered, fitting = counted[0].Covers, counted[0].Fits
+	}
+	if len(counted) > 1 {
+		named = counted[1].Fits
+	}
+	if l.endless() {
+		fitting, named = 0, 0
+	}
 	var groups []found
-	var all []hit
-	for _, f := range views {
+	var active []int
+	listed := 0
+	for i, f := range views {
 		g := found{tab: l.tab(f.Label, f.show)}
-		for _, e := range f.entries {
-			if e.it != nil && e.it.Ended {
-				if l.query.Has(ofKind.name()) {
-					continue
-				}
-				failed[e.it.ID] = true
-			}
-			if !l.covers(k, e) {
-				continue
-			}
-			listed := every.Active || g.Active
-			if listed {
-				l.All++
-			}
-			if !l.fits(p, e) {
-				continue
-			}
-			g.Count++
-			if listed {
-				all = append(all, hit{e, len(groups)})
-			}
+		g.Count = fits[i].Fits
+		if every.Active || g.Active {
+			l.All, listed, active = l.All+fits[i].Covers, listed+g.Count, append(active, i)
 		}
 		if f.show != backlog.show {
 			every.Count += g.Count
@@ -504,16 +499,7 @@ func stories(k *kept, r *http.Request, who string) (string, any, bool) {
 	if !slices.ContainsFunc(l.Tabs, func(t tab) bool { return t.Active }) {
 		l.Tabs = append(l.Tabs, l.tab(emptied(l.Show), l.Show))
 	}
-	ended, over := found{tab: tab{Label: "Ended"}}, l.over(k, failed)
-	covered, fitting := 0, 0
-	if every.Active || l.Ended || l.Words != "" {
-		covered, fitting = k.countsOver(l, over)
-	}
-	over.Only = true
-	named := 0
-	if l.Words != "" {
-		_, named = k.countsOver(l, over)
-	}
+	ended := found{tab: tab{Label: "Ended"}}
 	if over.Only = !l.Ended; every.Active {
 		l.All += covered
 		l.Hidden = fitting - named
@@ -531,13 +517,18 @@ func stories(k *kept, r *http.Request, who string) (string, any, bool) {
 	}
 	at := maps.Clone(l.query)
 	at.Set("page", q.Get("page"))
-	listed, rest := len(all), 0
+	rest := 0
 	if every.Active {
 		rest = ended.Count
 	}
-	i := pointed(q, all, hit.key)
+	i := -1
+	if q.Has(atItem) {
+		var err error
+		i, err = k.live.EntryAt(l.over(k, nil), open, active, q.Get(atItem))
+		k.fails(err)
+	}
 	if i < 0 && rest != 0 && q.Has(atItem) {
-		at, err := k.stock.StoryAt(over, q.Get(atItem))
+		at, err := k.live.StoryAt(over, q.Get(atItem))
 		k.fails(err)
 		if at >= 0 {
 			i = listed + at
@@ -546,17 +537,12 @@ func stories(k *kept, r *http.Request, who string) (string, any, bool) {
 	if i >= 0 {
 		at.Set("page", fmt.Sprint(i/rows+1))
 	}
-	from, to, part := cutAt(listed+rest, rows, at, "page")
-	l.part, all = part, all[min(from, listed):min(to, listed)]
-	if to > listed {
-		ids, err := k.stock.Stories(over, max(from, listed)-listed, to-max(from, listed))
-		k.fails(err)
-		for _, it := range k.items(ids...) {
-			all = append(all, hit{placed{it: it}, len(groups) - 1})
-		}
-	}
+	from, _, part := cutAt(listed+rest, rows, at, "page")
+	l.part = part
+	hits, err := k.live.Page(l.over(k, nil), over, open, active, rest != 0, from, rows)
+	k.fails(err)
 	last := -1
-	for _, h := range all {
+	for _, h := range l.shown(k, views, hits) {
 		if h.group != last {
 			l.Groups, last = append(l.Groups, groups[h.group]), h.group
 		}
@@ -569,7 +555,9 @@ func stories(k *kept, r *http.Request, who string) (string, any, bool) {
 func (l *list) over(k *kept, not map[string]bool) store.Stories {
 	says := func(kind string) string { return spaced(ofKind.name() + ":" + kind) }
 	f := store.Stories{Kind: l.query.Get(ofKind.name()), OfTask: says(kindTask), OfOther: says(kindStory), Stands: l.query[ofStep.name()], Categories: l.query[ofCategory.name()], Flows: l.query[ofWorkflow.name()],
-		Tags: l.query[ofTag.name()], Homes: l.query[ofRepository.name()], Own: k.own(), Ours: k.ours(), Status: map[string]string{}, Not: slices.Collect(maps.Keys(not)), Named: l.Words}
+		Tags: l.query[ofTag.name()], Homes: l.query[ofRepository.name()], Own: k.own(), Ours: k.ours(), Status: map[string]string{}, Not: slices.Collect(maps.Keys(not)), Named: l.Words,
+		Labels: store.StoryLabels{Stands: ofStep.name(), Category: ofCategory.name(), Flow: ofWorkflow.name(), Repository: ofRepository.name(), Tag: ofTag.name()},
+		Agents: l.query[ofAssignee.name()], Machines: l.query[ofMachine.name()], Next: l.query[ofNext.name()], Nobody: l.Mine && l.who == ""}
 	if l.Words != "" {
 		f.Words = spaced(l.Words)
 	}
@@ -587,28 +575,8 @@ func (l *list) over(k *kept, not map[string]bool) store.Stories {
 	return f
 }
 
-func (k *kept) countsOver(l *list, f store.Stories) (covered, fitting int) {
-	covered, fitting, err := k.stock.CountStories(f)
-	k.fails(err)
-	for _, of := range []facet{ofAssignee, ofMachine, ofNext} {
-		if l.query.Has(of.name()) {
-			return covered, 0
-		}
-	}
-	if l.Mine && l.who == "" {
-		return covered, 0
-	}
-	return covered, fitting
-}
-
-func (k *kept) words(it *engine.Item) string {
-	text := it.ID + "\n" + it.Title + "\n" + it.Text
-	for _, c := range k.chips(it) {
-		if c.Name != ofNext.name() {
-			text += "\n" + c.label()
-		}
-	}
-	return strings.ToLower(text)
+func (l *list) endless() bool {
+	return l.Mine && l.who == "" || slices.ContainsFunc([]facet{ofAssignee, ofMachine, ofNext}, func(of facet) bool { return l.query.Has(of.name()) })
 }
 
 type hit struct {
@@ -638,28 +606,47 @@ func (p page) Found(g found) table {
 	if !l.Short {
 		return p.entries(t, g.holds)
 	}
-	t.lists()
 	for _, e := range g.holds {
-		if e.it == nil || unanswered(e.it) {
+		if e.it == nil {
 			t.Rows = append(t.Rows, p.entries(table{query: l.query}, []placed{e}).Rows...)
 			continue
 		}
-		title, _ := shorten(cmp.Or(e.it.Title, e.it.ID), clipped)
-		t.Rows = append(t.Rows, row{Key: rowKey(e), Cells: inPlaces(cell{ID: e.it.ID}, p.shortly(e.it), cell{Names: worded(p.awaited(e)), Cue: p.cue(e)}, cell{Href: p.link(p.kept.viewAt(e)), Title: title, Found: p.foundIn(e)}, p.age(p.kept.stood(e)))})
+		t.Rows = append(t.Rows, p.shortRow(l, e))
 	}
 	return t
 }
 
-func (p page) shortly(it *engine.Item) cell {
-	if s := p.stopped(it, ofStep.chip(it.Step)); s.Whole != "" {
-		return plain(s)
+func (l *list) shortened(draw func() ([]byte, error)) (body []byte, err error) {
+	count, tagged := 0, false
+	for _, g := range l.Groups {
+		count += len(g.holds)
+		tagged = tagged || slices.ContainsFunc(g.holds, func(e placed) bool { return e.it != nil && len(e.it.Tags) != 0 })
 	}
-	return cell{Text: it.Step}
+	l.Short = true
+	for _, l.clip = range []int{clipped, shorter} {
+		if body, err = draw(); err != nil || !tagged {
+			return body, err
+		}
+		if l.room = (limit-len(body))/count - markup; l.room >= roomy {
+			break
+		}
+		if l.clip != shorter {
+			l.room = 0
+		}
+	}
+	if l.room <= 0 {
+		return body, nil
+	}
+	return draw()
+}
+
+func (p page) shortly(it *engine.Item) cell {
+	return plain(p.stopped(it, ofStep.chip(it.Step)))
 }
 
 func worded(who [][]chip) (all [][]chip) {
 	for _, name := range who {
-		words := chip{Look: "name", Class: name[0].Class, Text: name[0].Text}
+		words := chip{Look: "name", Class: name[0].Class, Text: name[0].Text, Works: name[0].Works}
 		for _, part := range name[1:] {
 			words.Class, words.Text = "", words.Text+"@"+part.Text
 		}

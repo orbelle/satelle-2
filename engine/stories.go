@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/orbelle/satelle/v2/ledger"
 )
@@ -140,6 +141,15 @@ func (s State) within(it *Item, id string, seen map[string]bool) bool {
 
 func (v view) open() []Linked {
 	return slices.DeleteFunc(v.state.Linked(v.it.Stories), func(l Linked) bool { return v.state.Items[l.ID].Ended })
+}
+
+func AwaitsStories(applied Applied, state State, id string) bool {
+	it := state.Items[id]
+	if it == nil || it.Ended {
+		return false
+	}
+	v := deciding(applied, state, time.Time{}).view(it)
+	return v.step.Stories != nil && len(v.open()) != 0
 }
 
 func said(stories []Linked) string {

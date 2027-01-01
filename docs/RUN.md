@@ -21,6 +21,13 @@ workflow. Write the workflows under `.satelle` and commit them before
 `apply`. `satelle check .` in a worktree of a story fails when an open item
 would lose what it still needs.
 
+`init` also installs the brief for each agent program that has
+`satelle PROGRAM install brief`: today Claude Code, in `.claude/settings.json`,
+and pi, in `.pi/extensions/satelle-brief.js`. What others wrote there stays. A file that cannot be read, or that leads
+out of the repository, is left as it is: the factory is still made, and `init`
+names the file and the reason. Commit the files with `.satelle`. See
+[Tell a session what waits](#tell-a-session-what-waits).
+
 `satelle status` lists the open work in the categories of
 [the pages](#the-pages-of-a-factory), and what is known of each entry under it.
 Under Running, a story has its step, who works on it and where, as in
@@ -31,8 +38,14 @@ The line that begins with `orchestrator:` says
 [whether an orchestrator session is there](#whether-an-orchestrator-session-is-there),
 in a factory that sets `session.gone_after`.
 "machine check not passed" names each machine that gets no work, with every part
-that it lacks and why: see [Check a machine](#check-a-machine). "machines lack"
-names what else a machine cannot use, such as a secret, and why. When git fails in
+that it lacks and why: see [Check a machine](#check-a-machine). "agents not working"
+names each agent that fails, on which machine and why. It keeps only its own work
+from that machine. "machines lack"
+names what else a machine cannot use, such as a secret or a repository other than
+that of the factory, and why. "agents kept from
+secrets" there says what the machine does not allow for that, and stops no work: see
+[What keeps a secret from an agent](MACHINES.md#what-keeps-a-secret-from-an-agent).
+When git fails in
 a repository, the line has the name of the machine, the repository and the words
 of git. `repository NAME` says that git cannot work in it at all. A line about one worktree, or about the
 commits of one story, holds no other story back. Satelle looks again by itself,
@@ -42,6 +55,9 @@ log of serve names it with its story.
 
 `satelle help`, or `-h` or `--help`, says what each command does, and [The files of a factory](SUBSTRATE.md)
 names every key those files can hold. No hub, sign-in or network is needed.
+Each command takes `--help`: `satelle COMMAND --help` prints the help of that command alone, or of each command that
+begins with that word. An earlier release can take `--help` for a value, such as the name of a machine. The first one
+that does not is the first whose `satelle help` says that each command takes it.
 [Factories on machines of your own](MACHINES.md) says when a second machine is worth it, what loads a machine, and how a
 busy one shows.
 
@@ -50,10 +66,15 @@ busy one shows.
 ```sh
 satelle init --from git@git.example.com:team/factory.git --revision v1
 satelle init --from ../factory
+satelle init --from ../shop --folder factories/small
 ```
 
 SOURCE is a folder or a git address. REVISION is a commit, branch or tag of it;
 without one it is what the source has checked out.
+
+FOLDER is for a factory that is kept beside other files: a path from the top of
+the source to the folder that holds `.satelle`. Without one it is the top. A path
+that leads out of the source is refused, and so is a link.
 
 - The committed `.satelle` folder is taken: workflows, agents, skills, scripts
   and the tables `machine` and `parallel`. What is not committed there is not taken.
@@ -62,14 +83,70 @@ without one it is what the source has checked out.
   source are not taken. `init` lists what the workflows still need of them, and
   `satelle check` lists it again until it is filled in. Further repositories
   are added in `satelle.toml`.
+- The brief is installed as `satelle init` does it without a source, and for the
+  same programs: today Claude Code, in `.claude/settings.json`, and pi, in
+  `.pi/extensions/satelle-brief.js`. The hooks of the source are not taken.
 - An address that holds a password, a token, a query or a fragment is refused:
   git asks its credential helper.
 - `init` runs nothing of the source. Its scripts run on this machine once they
   are applied, so read `.satelle/scripts` and `.satelle/skills` before
   `satelle apply`.
-- The first line of `satelle.toml` names the source and its commit, to compare
-  the two later.
+- The first line of `satelle.toml` names the source, the FOLDER where one was given,
+  and the commit. `satelle newer` compares the two by it, see
+  [Take over what is newer in the source](#take-over-what-is-newer-in-the-source). The table `from` goes before it.
 - A `.satelle` folder that is already there is never overwritten.
+
+### Take over what is newer in the source
+
+```sh
+satelle newer                                           # what the source has changed
+satelle newer --revision v2                             # up to a commit, branch or tag of it
+satelle newer .satelle/skills/plan.md                   # the change of one file
+```
+
+The first line names the source, the commit that was compared and the one that your factory names. Then each file has a row:
+
+- `changed`, `added` or `removed` is what the source did with it since the commit that your factory names.
+- `changed here too` says that the file here is no longer what the source had at that commit. Look at both changes before
+  you take it over.
+- A file that is already the same here is left out, and so is what `init --from` does not take, such as `satelle.toml` and
+  `machines.toml`.
+
+The files here are read as they are in the checkout where you give the command, committed or not. Nothing of the source is
+run, and nothing is taken over by itself.
+
+A story takes over a single file:
+
+1. Read the change. A script that you take over will run on your machines.
+2. Raise a story that names the file and says why your factory wants it.
+3. In the worktree of the story, at the top of the repository, apply the change and commit it. The gates of your factory
+   judge it as any other change.
+
+```sh
+satelle newer .satelle/skills/plan.md | git apply
+```
+
+Where the file was changed here too, `git apply` can refuse. Then `git apply --reject` applies the parts that fit and
+leaves the others in a file beside it, or you make the change by hand.
+
+Once everything up to a commit is taken over or declined, a story raises the commit that your factory names to that one,
+which the first line of the list gives in full. What the source had changed up to there is then no longer listed, also
+what you did not take:
+
+```toml
+[from]
+source = "git@git.example.com:team/factory.git"
+folder = "factories/small"
+commit = "0123456789abcdef0123456789abcdef01234567"
+```
+
+A factory that was not started from another one takes up a source later with the same table, in `.satelle/satelle.toml`
+and by a story. Leave `folder` out when `.satelle` is at the top of the source. The commit decides what you see:
+
+- With an older commit the list has all that the source changed since then and that is not the same here.
+- With the newest commit it has only what comes later. Where the two differed at that commit already is not listed.
+
+[The files of a factory](SUBSTRATE.md) has the three keys.
 
 ### When only a story applies the substrate
 
@@ -106,7 +183,8 @@ satelle story show sto_1
 satelle log sto_1
 satelle move sto_1 plan "the plan was wrong"
 satelle move sto_1 @prior --at code
-satelle move sto_1 code --adopt
+satelle move sto_1 code --adopt "the process is mended"
+satelle move sto_2 cancelled "nobody can send it on"
 satelle answer sto_1 approval yes "it is what I asked for"
 satelle start release
 ```
@@ -115,6 +193,10 @@ satelle start release
   its gates said. `satelle log` without an ID is the ledger of the whole factory. With the number of a blocker or
   limit, as `satelle log 412`, it is what became of that one: see "What holds the factory back", which also says how one
   is resolved or passed on to the operator.
+- The agent that does the work of the step is given the reason of such a move in full, with who gave it and when, beside
+  the notes of the orchestrator. That holds for `--adopt` and for a route with gates too. Each further session of that
+  step is given it, until the story leaves the step. A gate is not given it in this way, and a move that Satelle makes by
+  itself after a pass or a failure adds none.
 - Where the factory has each criterion judged, `story show` and the page of the story list them with their newest
   verdicts. See "A verdict for each criterion" in [The files of a factory](SUBSTRATE.md).
 - For a program that reads them there are `satelle story show ID --json`,
@@ -126,6 +208,18 @@ satelle start release
   workflow is applied. Any other story takes the applied version when its first work
   begins, and finishes on that one unless it is stopped. See "Which version an item
   goes by" in [The files of a factory](SUBSTRATE.md).
+- An item is stuck when it stands at a parked step, or waits for a person that nobody is, and no route from its step, in the
+  version it has, is open to anybody. That happens when only a role that nobody holds any more may move it. A route is
+  open when its condition is met and it names nobody in `by`, or names the orchestrator, `satelle`, or a person or a
+  role that somebody of the factory is or holds now. A trial is never stuck.
+- A person with the right `answer` can end a stuck item or take it on, and no agent can. In a factory that describes no
+  roles that is a person named under `people`. Both need a reason, and the ledger adds that no route was open to anybody:
+  - `satelle move ID END REASON` ends it. END is an end to which a route leads from its step, and the gates of that route
+    judge the move first.
+  - `satelle move ID STEP --adopt REASON` takes it on at STEP under the applied workflow, also when that workflow no longer
+    has the step at which it stood. STEP is the first step, or one that is reached without passing over a gate that has not
+    passed for the revision of the item.
+- When a move or an adoption of a stuck item is refused, the refusal names those of the two commands that are possible.
 - To leave it to the orchestrator, [send a message](#tell-the-orchestrator-what-you-want-of-a-story).
 - `satelle answer` is for a gate or a step that `satelle status` lists under Actions as asking a person, and
   `satelle start` for a queue that waits for you or for more items.
@@ -151,8 +245,8 @@ satelle message decline 413 --affects "sto_2 and sto_3 wait for it" "It is neede
   the button Send. Whoever has the right `ask` sees the field, and whoever may see the factory reads the messages. After
   Send the message stands on the page of the story with its time and `waits for the orchestrator`, until the answer is
   below it.
-- A story with a message that nobody has answered is under Actions, with `orchestrator` under Who and
-  `a message waits for the orchestrator` in its line. After the answer it is back in its view.
+- A story with a message that nobody has answered is under Actions, with `orchestrator` under its title and
+  `a message waits for the orchestrator` behind it. After the answer it is back in its view.
 - No page moves, cancels or holds a story, except by an answer that the process gives. The orchestrator does that, and
   so does a person at a terminal who has the right.
 - A message decides nothing, and the page says so beside the field. It changes nothing by itself: no step, no hold and
@@ -197,6 +291,16 @@ satelle message decline 413 --affects "sto_2 and sto_3 wait for it" "It is neede
   under Actions nor in `satelle status`. The page of the item and `satelle story show` have it with its writer and
   time, and the agent of a step that starts later is given it. A message of a person, an AI client or any other agent
   waits for the orchestrator as above.
+- An agent that does the work of a step on `claude` is also given a note while it works: once, in the same session,
+  after the commands and other acts that it is in the middle of. A long command is not cut off for it. On another
+  machine than the one where the note was left, that is after the first act that ends once that machine has the note,
+  normally within 5 seconds. A note of more than 3,000 characters may come in parts, after several acts.
+- An agent on `grok` or `agy` is not given a note while it works, and neither is the reader of a gate on any program:
+  only the next session has it.
+- `satelle story show` says of each note `given to the session at work` with the time, or `given to no session at work`.
+  The next session of the item has every note at its start, also one that was given before, that could not be handed on,
+  or that came after the last act of the agent. While the prime runs a program from before this, a note that was given
+  is not shown as given.
 - What the orchestrator left before Satelle knew notes is a note too in a factory with
   [roles](SUBSTRATE.md#what-a-role-may-do). In one without, it waits until it is answered. A program from before notes
   shows each as a message that waits, until it is updated.
@@ -242,15 +346,33 @@ satelle story tag sto_1 sto_2 --add epic:web --remove epic:cli
 
 - It works on every story, also on one that has ended. No step, revision or result of a gate changes.
 - When one of the stories or tags is refused, none is changed.
-- Refused are the tags that the process acts on: the one of `depends`, those of `waiting.tags`, and each that a rule, or
-  the `when` of a gate, a step or a route names. An open story is also held to the version that it goes by. For these
+- Refused are the tag of `depends`, those of `waiting.tags`, and each that a rule or the `when` of a route names. For these
   `satelle story revise` stays the way.
+- A tag that the `when` of a step or a gate names brings that step or gate. It can be added to an open story, with a reason
+  as the last argument, and counts for what is still to come:
+
+  ```sh
+  satelle story tag sto_1 --add risk:high "it opens a port"
+  ```
+
+  Without a reason it is refused, and so it is on a story that has ended. With other tags the reason may be left out.
+- The reason stands behind the last `--add` or `--remove`, as one argument. An argument that begins with `sto_` or `tsk_`, or
+  that is the ID of an item, is always an ID.
+- While the story is open, only a person of the factory takes such a tag away, with `satelle story revise`. An agent, also
+  one that acts as the orchestrator, and a script are refused there too. A story that was let in then goes back to the start.
+- For all this both the version in force and the one that an open story goes by count.
+- The agent of a step or a gate can add the tags that `adds_tags` lists for it. See "Tags that an agent adds" in
+  [The files of a factory](SUBSTRATE.md).
+- `satelle log` and `satelle story show` say who added a tag, at which step and why. For a tag from an agent the record is of
+  `satelle` and names the agent, and its gate where it was one.
 - A tag that only a script reads is not refused, since Satelle cannot know what a script does with it.
 - It works on [any joined machine](#give-a-command-on-any-machine) where a person is signed in. It
   is not kept for later while the server is away.
 
 Update every machine of the factory and its server before the first `satelle story tag`. An earlier program refuses a
-ledger with a record that it does not know.
+ledger with a record that it does not know. Releases up to 2.3.378 take no reason and refuse every tag that a `when` names.
+The first one that takes it is the first whose `satelle help` names REASON at `story tag`. Any release that has
+`satelle story tag` reads the records of the later ones.
 
 ## Let somebody contribute to a story
 
@@ -438,18 +560,19 @@ says it without the question, as a script has to:
   steps that test its criteria do not run on a machine of theirs, unless they have
   `manage`. When no other machine can, the story waits, and `satelle status` says so.
 - `satelle status` and the screen show whose each machine is and what it does. On the
-  pages Machines and Status the column Status has a tag `role:NAME` for each role that a
-  machine can run, with the name that the factory gives it, or `role:all` for a machine that
+  pages Machines and Status each machine has under its name the tag `role:lead` or `role:worker`, and
+  a tag for each workflow and each listed gate that it takes by its roles, or `workflow:all` for a machine that
   is given no roles. The machine that hands out the work now has the tag
-  `orchestrator:active` there. Any other that does `own`, `watch` or `nothing`
+  `lead:active` there. Any other that does `own`, `watch` or `nothing`
   has the tag `does:own`, `does:watch` or `does:nothing`: that is what it leaves of its roles.
 - The view of a machine that has joined names the account in Signed in by and has the word
   of `satelle join` at Does. For a machine that signed in with a key for work, Signed in by names the
-  factory and the key for work, and not who made the key. It says at Orchestrator whether the machine is the orchestrator
-  now, can become it or cannot, and whether it handed the role back. It says at Role whether
-  its roles come from `machines.toml` or from its start, where `machines.toml` goes first. A
+  factory and the key for work, and not who made the key. It says at Lead whether the machine leads
+  now, can lead or cannot, and whether it handed the role back. It says at Role whether it is lead or worker, at
+  Takes which workflows and listed gates it takes, and at Can run the names that the factory gives its roles, and whether
+  they come from `machines.toml` or from its start, where `machines.toml` goes first. A
   machine with a role that is not in `can_run.roles` gets no work, but for what only the
-  prime may do while it is prime, and Role names that role.
+  prime may do while it is prime, and Can run names that role.
 - An orchestrator session is not one of the four. It is an agent in the shell
   of a person, with the right `change`, and works from any machine that has joined. It
   may also [change how much runs](#change-how-much-runs).
@@ -500,7 +623,7 @@ says it without the question, as a script has to:
   it, prime or not, and tries again at least once a minute until the git remote
   has it. An item that has waited ten minutes for such a commit is listed by
   `satelle status` under Actions, with the machine that did the work.
-- An item without a repository whose files the orchestrator has lacked for ten
+- An item without a repository whose files the lead has lacked for ten
   minutes while work on it is due is listed for the orchestrator by
   `satelle status`, `satelle begin` and `satelle brief`, with the machine that did
   the last work on them and the revision. It goes on by itself once the files are
@@ -523,7 +646,7 @@ satelle login URL --key --key-from "read-secret nut"
   `login` alone, and not for `serve`.
 - A key made with `satelle key new NAME --work --factory FACTORY --to COMMAND`
   signs machines in for that factory, and they reach no other. Several may
-  use it at once. While one of them is prime, it leads the factory as its orchestrator.
+  use it at once. While one of them is prime, it leads the factory.
 - A machine that signed in with such a key leaves the list of machines
   by itself when the server has not seen it for 10 minutes, and is then no limit any more. It is
   back in the list, and gets work, as soon as it is seen, without a new join. What it
@@ -583,6 +706,26 @@ satelle lead MACHINE
   the one that is prime need a release that has it: those up to 2.3.322 do not, and `satelle help` lists `lead` where
   it is there. The serve of the prime has to run that release too. The machine that is named needs no newer one.
 
+#### When a machine makes its state
+
+After a start, and after an update, a machine takes the lead only when its state is in place: `state.db` is there, has
+the form of the program that runs, and fits the ledger. Until then:
+
+- `satelle status` says of it that it makes its state and does not lead yet.
+- It is not named prime while another machine that can lead is joined. This holds also for a machine that led before.
+  The first one that has its state in place leads, without a command.
+- A prime whose lease still runs keeps the lead while it makes its state. When reading the ledger takes longer than
+  the lease, another machine can lead from then on, and hands the role back only as it would to any other.
+- The only machine that can lead does so at once, as soon as it has read its ledger.
+- When a machine cannot write its state, its log says why and it tries again. It then leaves the lead only to a machine
+  that serves with its state in place.
+- Work that runs on it goes on, and its result counts.
+- `satelle lead` that names it moves nothing yet. The present prime goes on, and hands over when that state is in
+  place, also after the command has ended. The log of its serve says so when that is dropped: because the lead has
+  moved meanwhile, or the server refused. The last machine that was named counts.
+
+A machine of a release from before this one does not say that it makes its state, and counts as ready.
+
 A step with `prime = true` may run while the lead moves:
 
 - It goes on to its end on the earlier prime, and its result counts.
@@ -610,7 +753,7 @@ the two do not pass it to and fro:
 - `satelle lead` moves the role to it at once, also within the 5 minutes, and it stays there.
 - A machine that handed the role over, stopped its serve in order, or was named again after an outage of the server
   has not lost the lead by silence.
-- A machine started with roles but without `orchestrator` leads only as the
+- A machine started with roles but without `lead` leads only as the
   [last resort](#a-container-that-leads), and does not keep the lead from it.
 - When the prime runs `satelle hand-back`, and the only other machine that can lead lost the lead so, the role moves
   only after the 5 minutes.
@@ -663,8 +806,8 @@ confirm. You need the right `manage`.
   this factory. What it worked on starts again on another machine at once.
 - When it still runs, the server refuses it, and `satelle status` there says that it
   was removed.
-- The machine that is the orchestrator and answers cannot be removed. Stop its serve, or run
-  `satelle hand-back` there, and remove it once it is not the orchestrator any more.
+- The machine that is the lead and answers cannot be removed. Stop its serve, or run
+  `satelle hand-back` there, and remove it once it is not the lead any more.
 - Its sign-in and its other factories stay as they are. To end the sign-in too, run
   `satelle logout URL` there, or `satelle key revoke NAME` for the key that signed it in.
 - The stories and `satelle log` still name it, and the log says who removed it and when.
@@ -714,12 +857,22 @@ factory.
   take over, each waits until what runs has ended, or `machine.change_wait` is
   over, in all of them.
 - Its factories share the places of the machine: one with ready work and no
-  place comes before the second place of another. You set how many places there
+  place comes before the second place of another. When all are taken, it gets
+  the place of the first item of another factory of which a run ends, also
+  while the machine is under pressure, but not while it is short of memory.
+  Nothing that runs is stopped, and the
+  item that gave up its place goes on later. The longest wait is until the
+  limits of the runs of one item have ended them, and one such place more for
+  each factory before it. You set how many places there
   are, and the limits of the load, in `~/.config/satelle/machine.toml`, see
   [How many items a machine takes](SUBSTRATE.md#how-many-items-a-machine-takes).
 - `satelle status` says how many places the machine has, how many this factory
   holds, and how many the others hold together. It names no other factory. A
-  story that waits for a place says so.
+  story that waits for a place says so. When the factory holds none, the story
+  also says by when the next place passes on and how many factories get theirs
+  before, such as `another factory holds the place, and the next one passes on
+  by 2026-12-31T14:32:10Z at the latest; 0 other factories get theirs before`,
+  or that no time can be told, as each place has a run without a limit.
 - On Linux, what a serve starts gives way to your other programs, see
   [A machine that you also work at](#a-machine-that-you-also-work-at).
 - `satelle status` and `satelle doctor` name what is wrong with the service,
@@ -728,8 +881,11 @@ factory.
 
 ### When a command made the state again
 
-A command such as `satelle query` goes on from the state that the one before
-kept in `.satelle/runtime/state.db`. When it cannot use that, it reads the
+A command such as `satelle query` goes on from the state that `serve` or the
+command before kept in `.satelle/runtime/state.db`. `serve` and `service run`
+keep it there at their start, also as a new program after an update, when it is
+missing, of another form or does not fit the ledger. It is the state that they
+made for themselves, so the ledger is not read again for it. When it cannot use that, it reads the
 whole ledger, which takes more memory and time. The log of the service then
 gets one line for that command, with its time, its name without arguments, and
 the reason:
@@ -745,14 +901,37 @@ the next serve; the newest 100 are kept.
 
 | Reason | What it means |
 |---|---|
-| `there is no state.db` | No command has kept a state here yet, or the file was removed. |
+| `there is no state.db` | Nothing has kept a state here yet, or the file was removed. |
 | `state.db cannot be opened or read: ...` | It is damaged, your user may not read it, or another program held it locked for too long. |
-| `state.db is of another form: it has "...", and this program has "..."` | Another version of satelle wrote it. Once after an update is usual. When it comes again and again, two copies of satelle take turns in this factory. |
+| `state.db is of another form: it has "...", and this program has "..."` | Another version of satelle wrote it. Once after an update is usual where no serve runs, see [Take a new release](#take-a-new-release). When it comes again and again, two copies of satelle take turns in this factory. |
 | `state.db does not fit the ledger: ...` | The ledger was replaced by that of another machine, or a question with `after` goes on from an entry older than the state. |
 
 `serve`, `service run`, `join`, `worker`, `brief` and `query --follow` read the
 whole ledger each time, and never cause such a line. Nor does a command that
 uses the state, or that only writes it again after new entries.
+
+Only one command of a user makes the state on a machine at a time, for all
+factories together. Another one that cannot use the kept state waits for its
+turn without a word. Then it goes on from what was kept, or makes the state
+itself, so a line comes only for the command that made it.
+
+- `doctor`, `brief`, `query --follow`, `check` and the screen wait too, for they
+  read the whole ledger each time.
+- All of these also wait while a `serve`, `service run`, `join` or `worker` that
+  has just started reads its ledger, and until `serve` or `service run` has kept
+  the state. When it ends before that, or cannot write it, one of them makes it.
+- `serve`, `service run`, `join` and `worker` wait for no command, and neither
+  does a command that can use the kept state.
+- `status` waits even with a kept state when the service runs another copy of
+  satelle, for it then tries that copy on a copy of the whole ledger.
+- Commands take turns when they share the folder `~/.config/satelle`, or that in
+  `XDG_CONFIG_HOME`. When that folder cannot be used, only the commands of one
+  factory do.
+
+A command that gets Ctrl-C or TERM while it waits for its turn, reads the ledger
+or makes the state ends within 5 seconds, and not with 0. If it had not made its
+change yet, it records nothing. `serve` and `service run` first bring what runs
+to an order.
 
 ### A machine that you also work at
 
@@ -787,14 +966,20 @@ that nobody else asks for, and gives way as soon as your programs want it.
 
 ## Check a machine
 
-A machine gets a step or a gate only while its machine check has passed. The check is the same for every machine, whether it
-is alone, a person joined it or a script started it, and it has these parts:
+A machine gets a step or a gate only while its machine check has passed. An agent that fails is named by the check and does
+not fail it: it keeps only its own work away. So does a check that the factory names in `checks`, and a repository that
+fails, unless it is that of the factory, which is needed for all work. The check goes the same way on every machine,
+whether it is alone, a person joined it or a script started it, and it has these parts:
 
-- each program of `tools.toml`, in its version;
-- each agent of `agents.toml`, by a short question;
+- each program of [`tools.toml`](SUBSTRATE.md#toolstoml) without `secrets`, `repositories` and `workflows`, in its version;
+- each agent of `agents.toml`, by a short question. A machine that has roles, none of which has a step or gate that calls an
+  agent, has no such part, and no agent is asked there. In the same session an agent of a step with `commands`, and its
+  `fallback`, is asked to run one command, see below;
 - each repository of the factory: that it is there, and that its git remote takes a push, tried with `--dry-run`;
 - the script that `machine.check` names, where there is one: see
-  [A check of the factory's own](SUBSTRATE.md#a-check-of-the-factorys-own).
+  [A check of the factory's own](SUBSTRATE.md#a-check-of-the-factorys-own);
+- each check that `checks` in `satelle.toml` names, under its name: see
+  [Checks that only some work needs](SUBSTRATE.md#checks-that-only-some-work-needs).
 
 [What the machine check asks for](MACHINES.md#what-the-machine-check-asks-for) says what each part has to be.
 
@@ -806,25 +991,104 @@ satelle machine check nut
 ```
 
 It takes any name by which `satelle status` calls the machine, needs a `satelle serve` here and there, and waits for the
-result. It prints a line for each part, with `passed`, or `failed` and why. It exits with 0 only when the check passed.
+result. It prints a line for each part, with `passed`, or `failed` and why. For a check of `checks` it also prints what was
+found when it passed. It exits with 0 only when the check passed, also when an agent, a check of `checks`, or a repository
+other than that of the factory failed.
 
 - **One part fails, and the machine gets nothing**, also no work that could do without that part. The other machines go on.
-  What a secret of `satelle.toml` is needed for is no part: one that cannot be read keeps only the work away that names it.
-- **An agent** that is not signed in or not installed passes where its `fallback` answers, and one at its usage limit
-  passes too.
-- **A result holds** for 6 hours for an agent, 10 minutes for a tool, a push and the script, and one minute for the rest.
+  An agent, a missing tool that is the program of agents, a check of `checks`, and a repository other than that of the
+  factory are the exceptions.
+  A tool that names `repositories` or `workflows` is no part, see below.
+  What a secret of `satelle.toml` is needed for is no part either: one that cannot be read keeps only the work away that names it.
+- **An agent that fails**, for whatever reason, keeps away only its own steps and gates, and those only where its `fallback`
+  does not answer either. Where the `fallback` answers, it does the work of the agent there. A `fallback` that fails keeps
+  nothing away from an agent that answers. All other work goes on, and work of an agent that no machine can do waits, with
+  the agent named in `satelle status`. An agent at its usage limit passes.
+- **A check of `checks` that fails**, or has not passed yet, keeps away only the steps and gates that it names, in the
+  repositories that it names. `satelle status` lists it as `check NAME` under "machines lack", and at each story that waits
+  because no machine passes it. One that names no step and no gate keeps nothing away, and only its part shows the failure.
+- **A repository that fails**, because it is not there or its git remote cannot be read or takes no push, keeps away only the
+  steps and gates of its items. The machine gets the work of the other repositories. `satelle status` lists the repository
+  under "machines lack" with the machine and the reason, and says at each story that waits what each machine lacks. Once a
+  later look finds that the repository can be used, its work comes again without a restart. A machine that was started before
+  it could clone the repository gets the clone at its next start. The repository of the factory, the one whose path is the
+  root of the factory, is needed for all work: while it fails, the machine gets nothing.
+- **A tool that is the program of agents** and is not on the PATH keeps away what these agents keep away when they fail, and
+  nothing else. In another version than the list has it fails the check like any other tool.
+- **A tool with `repositories` or `workflows`** in `tools.toml` is looked for beside the check. Where it is missing or of
+  another version, the machine gets no step and no gate of an item whose repository or workflow the tool names, and all
+  other work. `satelle status` lists the tool under "machines lack", with how to mend it and what it is for, and says it at
+  each story that waits because no machine has the tool. `satelle doctor` names it too. Set these keys only once every machine
+  runs a release that knows them: an earlier one cannot read a `tools.toml` that has them.
+- **When the roles of a machine, or what they list, change** so that one has work of an agent, the agents become a
+  part of its check, and it gets no work of an agent before they were asked.
+- **A command is tried** for each agent of a step with `commands`, and for the `fallback` of such an agent. It is one that
+  Satelle brings, and no script of the factory. The session gets it by the same wrapper and with the same rules as a command
+  of a step, and Satelle sees by the command itself that it started, not by what the agent says. When it did not start and
+  the session gave no verdict that passed, the short question alone is asked in a second session, to tell an agent that
+  cannot run commands from one that does not work. An agent that did not answer in time under load is not asked that at once,
+  but once more after one minute, see below, and what was last seen of its command counts until then.
+- **An agent that cannot run the command** does not fail the check. The machine gets no step with `commands` for that agent:
+  the `fallback` of the agent does it there when it can run commands, else it goes to another machine, or waits when there
+  is none. All other work of the agent goes on there. `satelle machine check` says it in the line of the agent, and
+  `satelle status` lists `commands of agent NAME` under "machines lack", with what was seen. It is tried again after 15
+  minutes, or the time in `agents.NAME.check`, also while the agent does other work, and at once with
+  `satelle machine check`. Once the command ran, the agent gets such steps there again, without a restart. After a command
+  that ran it is tried again after 6 hours, or that same time. A machine that says nothing about commands, because it runs
+  an earlier release, gets such steps as before, and it all counts once the prime runs a release that has it.
+- **A result holds** for 6 hours for an agent, 10 minutes for a tool, a push and the scripts, and one minute for the rest.
   When it is older, the part is checked again and the work waits for that. Most are looked at again before, at half that
-  time. A part that failed is looked at again after 15 minutes for an agent, and after at most one minute for the others.
+  time. A part that failed is looked at again after 15 minutes for an agent, and after at most one minute for the others. No
+  other work waits while an agent that failed is asked again. A check of `checks` that has a result keeps that one until its script
+  has ended again, and no work waits for that.
+- **An agent that did not answer in time under load is asked once more**, one minute later, also where
+  [`agents.NAME.check`](SUBSTRATE.md#agentstoml) is longer. It did not answer in time when 2 minutes ran out, or when its
+  program says that a request of its own timed out. The machine was under load when a measure of it was past its limit while
+  the agent was asked. Until the second answer the part does not fail: a machine whose check had passed goes on getting work,
+  also of that agent, and one whose check had not passed waits. An agent that had failed before keeps its own work away until
+  it answers. If the agent does not answer the second time either, the part fails, whatever the load is then.
 - **What runs goes on** to its end when a check fails. Once a later check passes the machine gets work again, without a
   restart.
 - `satelle status` lists each machine whose check has not passed under "machine check not passed", with every part that it
-  lacks and why, or says that the check has not ended.
-- The page Machines shows the result of each machine as the tag `check:` in the column Status, and its view lists every part.
+  lacks and why, or says that the check has not ended. An agent that fails is under "agents not working", with its machine,
+  and a repository other than that of the factory is under "machines lack", also while the check has passed.
+- The page Machines shows the result of each machine as the tag `check:` under its name, and its view lists every part.
 - A machine that runs an earlier release gets no work from a prime that has the check: run `satelle update` on it.
 - When no machine passes because the applied substrate is wrong, a person repairs it: see
   [When only a story applies the substrate](#when-only-a-story-applies-the-substrate).
 
 Releases up to 2.3.265 do not have this. The first one that has it is the first whose `satelle help` lists `machine check`.
+
+### Install the tools on this machine
+
+When this machine lacks a tool of [`tools.toml`](SUBSTRATE.md#toolstoml), or a program on it has updated itself to another
+version, run this in the factory on that machine:
+
+```sh
+satelle machine tools
+```
+
+It fetches what is not right from the address in the applied list, and puts it in `.satelle/runtime/tools` after its sha256
+and its check. No program outside that folder is changed. It prints one line for each tool:
+
+| The line says | What it means |
+|---|---|
+| `right already` | The version of the list is there, at the path that follows. Nothing was fetched. |
+| `installed` | It was missing or of another version, and is now at the path that follows. |
+| `not needed` | The tool has `secrets`, and this machine can read none of them. |
+| `failed` | It is not there, and why. The tools after it are still installed. |
+
+It exits with 0 only when none failed. Run it again once the cause is gone.
+
+- It looks for the tools with the PATH of your shell and with that of your login shell, which the service uses. A tool that
+  only one of them finds is installed. When the login shell does not say its PATH, the command says so and looks with yours.
+- A `satelle serve` that runs here takes work again without a restart, once its machine check has passed. It looks for a
+  missing tool again within seconds, and for the tool of a secret within a minute.
+- An agent that failed because its program was missing is asked again after at most 15 minutes, or at once with
+  `satelle machine check MACHINE`.
+- A person or a session of the orchestrator runs it. The agent of a step and a script that Satelle runs may not.
+
+The first release that has it is the first whose `satelle help` lists `machine tools`.
 
 ### Say that a machine has changed
 
@@ -844,6 +1108,11 @@ name by which `satelle status` calls the machine. When it lacks the same still, 
 It counts everywhere once each machine of the factory runs a release that has it: the first one is the first whose
 `satelle help` lists `machine changed`.
 
+A finished step whose push the git server refuses is first listed under "work that waits to be brought over", with the
+story, the machine, its commit, what is waited for and until when. Mend the token of that machine before that time, and
+the story goes on from that commit without any command. The same list has work of a machine that cannot fetch the applied
+commit. The time is `machine.push_wait`, or 30 minutes.
+
 ## Put a story on hold
 
 ```sh
@@ -855,7 +1124,7 @@ satelle unhold sto_1
 
 - A person of the factory or the orchestrator puts a story on hold, at any step
   that is not an end, and always with a reason.
-- The story stays at its step. What runs for it ends, and it takes no place on a
+- The hold leaves the story at its step. What runs for it ends, and it takes no place on a
   machine. Work that was under way starts again after the hold. What has passed
   for its revision still stands.
 - With `--after` it goes on by itself when that story has ended, at whatever end.
@@ -863,24 +1132,39 @@ satelle unhold sto_1
   Without either it waits until it is taken off. `unhold` ends any hold.
 - A hold is made and taken off at a terminal. On the web you
   [write to the orchestrator](#tell-the-orchestrator-what-you-want-of-a-story).
-- The time on hold does not use up the limit of a step. A story on hold is
-  not moved: take it off first.
+- The time on hold does not use up the limit of a step.
+- A story on hold can be moved to an end, by whoever a route of its workflow lets do it, as with
+  `satelle move sto_1 cancelled "it is not needed"`, and to no other step: for that, take it off first. The gates of the
+  route judge the move while the story is on hold. Nothing else of it starts, and its hold does not end by itself
+  meanwhile. When a gate says no, the story is on hold as before, and `satelle status` says why the move was declined.
+- A move that was asked for before the hold rests until the story is taken off. A new move to an end replaces it.
+- A request that waits for the end of an [exception](#open-an-exception-for-an-outage) is not moved to an end either.
+- The answer of a look at a waiting story ends the hold and moves the story too, see
+  [Waiting stories are looked at again](SUBSTRATE.md#waiting-stories-are-looked-at-again).
 - `satelle status`, the filter On hold of the page Stories and the AI clients say what
   each one waits for and since when; the screen has their number. Stopped in
   `satelle status` is what a parked step or a queue leaves to the orchestrator. On the web and on the
   screen it is under Actions, with `orchestrator` as the one it waits for. A story under Actions in `satelle status`
   can wait for the orchestrator too: the row says `operator` or `orchestrator`. A parked step says with `for` in which list
   its stories are, see [SUBSTRATE.md](SUBSTRATE.md).
+- An open action for the operator or the orchestrator puts its story under Actions also while the story is on hold, and
+  the row says until when and why it is on hold. The pages show an action for the operator with its question and its
+  buttons, as without the hold, and it is answered there. After an answer that moves nothing the story stays on hold and is
+  under On hold again. When that answer is taken back, the action is under Actions again at once. The AI clients list such a
+  story under what needs a person or the orchestrator, and not under what is on hold. An
+  action that is still in review, or over the limit of open actions, leaves it under On hold.
 
 Update every machine of the factory and its server before the first hold. An
-earlier program refuses a ledger with a record that it does not know.
+earlier program refuses a ledger with a record that it does not know. Update them all again before
+the first move of a story on hold to an end: an earlier prime does not judge that move, and leaves it until the story is
+taken off hold.
 
 ## Change how much runs
 
-How many stories a machine takes, by which limits its load is judged, and the
-hard limit of the factory are running settings. Max stories and the type of a machine are changed in two ways: in
+How many stories a machine takes, by which limits its load is judged, how many heavy gates it runs at once, and the
+hard limit of the factory are running settings. The first three are changed in two ways: in
 `machines.toml`, by a commit and its apply, and with `satelle setting`, while the factory works. The page Machines shows
-both and changes none. The hard limit, `parallel.limit`, is changed with the command alone. These are the commands:
+max stories and the type, and changes none. The hard limit, `parallel.limit`, is changed with the command alone. These are the commands:
 
 ```sh
 satelle setting                                               # all of them, who set each and when
@@ -888,9 +1172,14 @@ satelle setting --machine nut                                 # those that hold 
 satelle setting max_stories=4 --machine nut "I work at it"    # for one machine
 satelle setting max_stories=8 "The others have room"          # for every machine that has none of its own
 satelle setting max_stories=-1 --machine nut "I am away"      # its load decides
-satelle setting max_stories=0 --machine nut "It leaves"       # nothing new, and what runs there goes on to its end
+satelle setting max_stories=0 --machine nut "It leaves"       # nothing new but its own scheduled tasks, and what runs goes on to its end
 satelle setting max_stories= --machine nut "As the others"    # take that of the machine back
-satelle setting machine_type=dedicated --machine nut "It only does stories"
+satelle setting machine_type=server --machine nut "It only does stories"
+satelle setting heavy_gates=1 "One whole test at a time"      # for every machine that has none of its own
+satelle setting heavy_gates=2 --machine nut "Two are worth it there"
+satelle setting heavy_gates= --machine nut "As the others"    # take that of the machine back
+satelle setting machine_tags=machine:container,size:small --machine nut "To compare it"   # in place of the tags that it said
+satelle setting machine_tags= --machine nut "As it said"      # take them back
 ```
 
 With `-1`, which holds where nothing is set, written or said, the load of a machine decides: it takes one more while
@@ -902,18 +1191,65 @@ container](#a-worker-in-a-container). The running setting and `machines.toml` go
 See [How many items a machine takes](SUBSTRATE.md#how-many-items-a-machine-takes).
 
 `machine_type` says by which limits the load is judged. A `balanced` machine, which each one is of which nothing else is
-said, takes one story less after 1 minute above 85% use of the processors, below 10% free memory, above a CPU pressure
-of 30 or above an io pressure of 10. A `dedicated` one only processes stories: the use of its processors is no limit, and
-its CPU pressure may be up to 60. Both take one more after 1 minute within all their limits.
+said, takes one story less after 1 minute above 85% use of the processors, above a CPU pressure
+of 30 or above an io pressure of 10. One of type `server` only processes stories: the use of its processors is no
+limit, and its CPU pressure may be up to 60. Both take one more after 1 minute within all their limits.
+
+Memory holds a machine back at once and altogether. Below 10% free memory, or above a memory pressure of 10, and 20 for
+`server`, it is short of memory and begins no step and no gate, also when it works on nothing. What runs there goes on to
+its end, other machines take the work that waits, and the machine still does what only the prime may do and the tasks that
+a schedule with `on = "machine"` makes for it, also when it is full. It takes work again by itself once its memory has been
+within the limits for 1 minute. The orchestrator gets the limit [`short of memory`](#what-holds-the-factory-back) in the
+list Actions, and `satelle status` gives the shortage at the machine and at each item that waits for it. See
+[When a machine is short of memory](SUBSTRATE.md#when-a-machine-is-short-of-memory).
+When you change to the first release that does this, update the prime first: an earlier prime does not read that a machine
+is short of memory, and may go on handing it work, which the machine gives back.
+
+A machine is idle when the use of its processors and each pressure are at most half of their limits, and its free memory
+is within its limit. When all its places are taken, it then takes one more at its next measurement before which no item
+began for 15 seconds, and does not wait that minute.
 `machines.toml` can say the type too, for all machines or for one, and a worker says its own with `SATELLE_MACHINE_TYPE`,
 see [A worker in a container](#a-worker-in-a-container). The running setting goes before both.
+`server` was called `dedicated` before, and `dedicated` is still read as `server`, see "From `dedicated` to `server`" below.
 
-A value of `max_stories` or `machine_type` that was set, for one machine or for all, ends when it is taken back, or with
+`heavy_gates` says how many of the gates that the factory marked with `heavy = true` a machine runs at once, whichever
+stories they belong to. The rest of its work goes on beside them.
+
+- The setting of the machine goes first, then the one for all, then `machines.NAME.heavy_gates` in `machines.toml`, and then
+  `heavy_gates` for all there. Unlike `max_stories`, a value that was set may be above the number of the file. Where none
+  is given, nothing limits these gates.
+- Raise it, and a gate that waits starts within a minute. Lower it, and what runs goes on to its end.
+- A gate that finds the number reached goes to another machine that may take it, or waits. It holds no place, and the time
+  does not count for its limit. `satelle status` says so with the number and the stories of each such machine, as in
+  `m1: it waits for its turn: 1 of 1 heavy gates run there, of sto_1`.
+- Releases up to 2.3.445 do not know `heavy` and `heavy_gates`, and refuse a file that holds them. The first one that does is
+  the first whose `satelle setting` lists `heavy_gates`. Set them only when every machine and the server run it. A prime of
+  an earlier release does not keep to the number, so update every machine that can lead first.
+
+See [Heavy gates](SUBSTRATE.md#heavy-gates).
+
+A value of `max_stories`, `machine_type` or `heavy_gates` that was set, for one machine or for all, ends when it is taken back, or with
 the next apply that changes `machines.toml` in any way. Then the file holds again, or else the load and what the machine
 said. An apply that leaves the file as it was ends none, and `parallel.limit` stays as it was set. `satelle log` shows the
 values that ended as `running.set`, right after the apply. When the commit that was applied before cannot be read, nobody
 can tell whether the file changed, and the values end too. The program of the machine that applies decides: an apply by
 an earlier release ends no value.
+
+`machine_tags` gives a machine tags, with which you tell kinds of machine apart. A tag is one word without white space or
+a comma, and may hold a colon. Satelle attaches no meaning to a tag, and which work a machine is given does not depend on
+it.
+
+- A worker says its own with `SATELLE_MACHINE_TAGS`, see [A worker in a container](#a-worker-in-a-container). The running
+  setting goes before them. `machines.toml` has no key for tags.
+- They are set for one machine: without `--machine` the setting is refused, also when it is taken back.
+- They hold until they are taken back or set anew. An apply does not end them, also not one that changes `machines.toml`.
+- `satelle status` says `tags machine:container, size:small` of each machine that has some. The page Machines shows each
+  as `tag:` with its text, such as `tag:machine:container`.
+- The start and the end of a run are recorded with the tags that its machine had when the run started. [Ask for them with
+  `satelle query`](#ask-for-what-you-need-in-one-answer).
+- Releases up to 2.3.397 do not know them. The first one that does is the first whose `satelle query --parts` lists
+  `tags` in the part `machines`. A prime of an earlier release records no tags with a run, so update every machine that
+  can lead first.
 
 - Run it on [any joined machine](#give-a-command-on-any-machine) where a person is signed in,
   as a person with the right `answer` or as the orchestrator. The agent of a step may not do it. The reason is needed, and `satelle log`
@@ -928,8 +1264,11 @@ an earlier release ends no value.
   goes on: a machine with more than it may take gets nothing new until it has less.
 - `satelle status` lists each one that is not the usual one. For each machine it says `max_stories`, with `dynamic` for
   `-1`, beside the number in force: `max_stories dynamic up to 6, 3 in force`. Of a machine with `0` it says
-  `max_stories 0, takes nothing new`, and gives that as the reason at each item that waits for a machine. It also says
-  the `machine_type`, the measures of the load, and which limit holds the machine back, if any.
+  `max_stories 0, takes nothing new`, and gives that as the reason only at the items that it is kept from for it. It also
+  says `heavy_gates` of a machine that has a number, the `machine_type`, the measures of the load, and which limit holds the machine back, if any.
+- A machine with `0` still does the tasks that a schedule with `on = "machine"` makes for it, such as a clear-up. One that
+  is to do none is given roles without the workflow of the schedule, or is signed out. See
+  [Running settings](SUBSTRATE.md#running-settings).
 - [Running settings](SUBSTRATE.md#running-settings) has every key and what holds without it.
   All other settings are in the files of the substrate and change with an apply.
 
@@ -968,13 +1307,25 @@ values. Change over in this order:
 2. With the update the old values stop counting, those in the ledger and those in the files, and each machine is
    `balanced`. A machine with a number and without `parallel` in the factory had no limits before, and now has those of its
    type. So it begins with the places that it had within the last hour, or else with the items that it still has, at
-   least one, and rises by one a minute up to its number.
-3. Say which machines only do stories: `satelle setting machine_type=dedicated --machine NAME REASON`. A worker that a
-   script starts says it itself, with `SATELLE_MACHINE_TYPE=dedicated`.
+   least one, and rises from there up to its number.
+3. Say which machines only do stories: `satelle setting machine_type=server --machine NAME REASON`. A worker that a
+   script starts says it itself, with `SATELLE_MACHINE_TYPE=server`.
 4. Only when all machines and the server run this release, you may write `machine_type` in `machines.toml`, and apply. A
    program from before cannot read a `machines.toml` with this key: its machine takes no work.
 5. `satelle check` names `machine.load` and `machine.pressure` in `satelle.toml` as without effect. They stop nothing.
    Take them out, and apply.
+
+**From `dedicated` to `server`.** The type of a machine that only processes stories is now called `server`. Its limits and
+its place in the order of the machines are the same, and `dedicated` is still read as `server`. Write `server` only once
+every machine and the server of Satelle run a release that knows it. An earlier release refuses a `machines.toml` with
+`server`, does not start a worker with `SATELLE_MACHINE_TYPE=server`, and takes a machine or a setting that says `server`
+for `balanced`. Change over in this order:
+
+1. Update every machine, and then the server of Satelle. Nothing else changes by that.
+2. See where `dedicated` is still found. `satelle check` names each key of `machines.toml`, `satelle status` each running
+   setting, and a worker says at its start that its `SATELLE_MACHINE_TYPE` has the old name. None of them stops anything.
+3. Write `server` there. In `machines.toml` that is a change of the file, so its apply ends the values of `max_stories` and
+   `machine_type` that were set with `satelle setting`.
 
 **Without one number for the whole factory.** `parallel.limit` holds the whole factory down, also when a machine joins. To
 let each machine add its own places instead, change over in this order:
@@ -1056,14 +1407,16 @@ A factory opens on Active. On a wide screen the menu stands on the left:
   inbox yet has a 0 too. See "The inbox"
 - Process, with the number of open requests about the process, in a factory that keeps them
   apart. See "Ask for a change of the process"
-- Stories, with how many are open. Tasks are not counted
+- Stories, with how many are still to be done: those that are open, without tasks. An item at a step
+  with the key `stories` that waits for an open story of its own is not counted, such as a request
+  whose stories are not all done. It is counted again once they have all ended, until it has ended itself
 - Epics, in a factory that names them, with how many have an open story
 - under the heading Operations: Performance, with the number of its repositories, Workflows and
   Tasks, each with how many its page lists, which is 0 for Tasks when there are none, Machines
   and Agents once one is known, and Members for those who may manage the factory
 - under the heading Repos: each repository that the applied substrate names, in its order, and
-  the one of the factory itself last. The number is that of its open stories, without tasks, and
-  one with none has a 0. A story without a repository belongs to the one of the factory. That
+  the one of the factory itself last. The number counts its open stories as the one at Stories does,
+  and one with none has a 0. A story without a repository belongs to the one of the factory. That
   one stands there once, under the name that the factory has in the header, also when
   `satelle.toml` gives it another name. The page knows which one it is from the next commit that
   is applied with this release. When another repository has the name of the header, the one of
@@ -1075,7 +1428,7 @@ A factory opens on Active. On a wide screen the menu stands on the left:
 To switch to another factory, click on the name of the factory in the header. A list opens with the
 factories that you may see, in the order of the page Factories, and the open one is marked. Each row says
 whether a machine serves the factory, as `active` or `no machine`, and how many of its actions wait for a
-person, those with `operator` under Who. The last entry leads to the page Factories. The numbers are read each
+person, those with `operator` under their title. The last entry leads to the page Factories. The numbers are read each
 time that the list opens. While they cannot be read, the list has the names alone, without a message, and still
 switches. As long as it is open in a tab that you see, it asks again by itself, and the numbers appear within a minute
 after the server answers again. The list stays open then, and the keyboard stays on its entry.
@@ -1099,7 +1452,7 @@ says so when it holds nothing.
 
 Actions is the one list of what somebody has to look at: questions, gates that ask a person, parked steps, queues that
 wait to be started, and the blockers and limits under
-"[What holds the factory back](#what-holds-the-factory-back)". It has no groups: Who says `operator`, `orchestrator`
+"[What holds the factory back](#what-holds-the-factory-back)". It has no groups: under the title stands `operator`, `orchestrator`
 or `nobody`. What needs the operator stands first, then the blockers, then the other actions, and the limits last. The page
 Actions has the same rows, and below them the answers that can still be taken back.
 
@@ -1109,18 +1462,21 @@ queue that a person starts, a task that no machine has taken yet, an item at a p
 an item whose answer waits for the machine that is prime. What is on hold is not in it, nor what
 waits for somebody or has a message without an answer: that is under Actions. A trial that cannot go on is not in it either: its story says so. What a machine can take stands first, in the order in
 which it is taken. The rest follows, with what has waited longest first, so the first of a queue
-stands before the others of that queue. A row says for how long the item waits, and the page of the item for what, such as
+stands before the others of that queue. The page of the item says for what it waits, such as
 `waits for a machine: step code`. An item in Next is also in one of the views of the page Stories.
+
+The page Stories lists the items that only wait for their stories too, and says how many there are, as in
+`Of the open stories, 2 only wait for their stories.` With one repository chosen, it says how many of that one.
 
 The page Stories has a filter for each step, queue and state. Every open story and
 task, and each queue that waits for a person or the orchestrator, is in exactly one of
 these views, by the first that holds:
 
-1. Actions, when a message to the orchestrator about it has no answer, whatever else holds. Who then names
+1. Actions, when a message to the orchestrator about it has no answer, whatever else holds. Its row then names
    `orchestrator`, before whoever works on it or has to answer. A story that has ended is here too until then.
 2. Running: a machine works on it.
-3. Actions: it waits for a person or for the orchestrator. Who says which, `operator` or `orchestrator`, and those for the operator come first. It says `operator` only where the workflow lets nobody but a person act, or where the orchestrator passed the item on. What waits for a move is for the orchestrator when a route onward names it in `by` or has no `by`, and so is what waits for a change of its text. A person can still do it. `satelle status` and the screen say the same. A schedule whose last task failed waits for the orchestrator.
-4. On hold.
+3. Actions: it waits for a person or for the orchestrator. Its row says which, `operator` or `orchestrator`, and those for the operator come first. It says `operator` only where the workflow lets nobody but a person act, or where the orchestrator passed the item on. What waits for a move is for the orchestrator when a route onward names it in `by` or has no `by`, and so is what waits for a change of its text. A person can still do it. `satelle status` and the screen say the same. A schedule whose last task failed waits for the orchestrator. A story with an open action for the operator or the orchestrator is here also while it is on hold. Its row says that it is on hold and why, and the action is answered as any other.
+4. On hold, without such an action.
 5. A view for each step before the place where stories wait to start.
 6. A view for each step at that place.
 7. A view for each queue.
@@ -1134,52 +1490,63 @@ small upright mark is the average over that time. The numbers beside it stand un
 had items counts as 0. A group that held nothing in the last 24 hours has an empty bar without a mark, and three zeros. No
 number is a limit.
 
-The table of Machines has a line for each machine: Machine, Alias, Version, Status, Places and Last seen.
-Status has these tags, in this order:
+The list of Machines has a row for each machine, with tags under its name. It begins with `m` and the number of the
+machine in the factory, as in `m53`, also when the machine has an alias. The column Load before Updated shows its places,
+as a bar and the number in use, such as `3 / 4`.
+The tags are these, in this order:
 
-- `orchestrator:active`: the machine hands out the work now. No other machine has this tag.
+- `alias:`, such as `alias:home`: the alias that the factory gives the machine. It is left out where a machine is shown with
+  its full name, and where it has no alias but `m` and its number.
+- `version:`, such as `version:2.3.401`: the release that the machine runs. It is missing until the machine reports it.
+- `lead:active`: the machine hands out the work now. No other machine has this tag.
 - `check:`, on every machine: how the last [machine check](#check-a-machine) ended, as the machine reports it.
-  - `check:passed`: it passed, also while parts of it are checked again.
+  - `check:passed`: it passed, also while parts of it are checked again, and also when an agent, or a
+    repository other than that of the factory, fails there. The view of the machine names it and why.
   - `check:failed`: it did not pass, and the machine gets no work.
   - `check:unchecked`: there is no result. Its check has not ended, or its release is from before the machine
     check.
   - `check:gone`: the machine is gone, whatever it reported last.
-- `type:balanced` or `type:dedicated`: the type of the machine. There is no such tag until the prime has
+- `type:balanced` or `type:server`: the type of the machine. There is no such tag until the prime has
   taken over the values of the files.
 - `max:NUMBER` or `max:dynamic`: how many stories the machine takes at most, or that its load decides. It is
   missing as long as `type:` is.
+- `tag:`, one for each [tag that the machine was given](#change-how-much-runs), with its text as it was given, such as
+  `tag:machine:container`. A machine without tags has none here.
 - `does:own`, `does:watch` or `does:nothing`: the machine takes less than all work, see
   [what a machine does](#sign-a-machine-in). One that takes all work, or that hands it out now, has no such tag.
-- `role:NAME`, one for each role of the machine, or `role:all` where it is given none. How to give a machine its
+- `role:lead` or `role:worker`. A machine is lead while it leads, or when `lead` is its only role, and else a worker. The
+  names that the factory gives its roles are in the view of the machine, at Can run.
+- `workflow:NAME`, one for each workflow that the machine takes by its roles, `workflow:all` where it is given no roles,
+  or `workflow:none` where it takes no workflow.
+- `gate:NAME`, one for each gate that its roles list by itself. How to give a machine its
   roles is in [What to set, in this order](MACHINES.md#what-to-set-in-this-order).
 
 The colour of a tag stands for its key, and is the same on every machine and with every value. Only `check:failed` differs:
-it stands out in the colour of what failed or is held.
+it stands out in the colour of what failed or is held. The page Status also has `state:`, in the colour of what it says.
 
 `type:` and `max:` have the values in force, wherever they were changed. The alias is the word behind the @ in names such as
-`code@home`: the alias that the factory gives the machine, or else `m` and its number in the factory, as in `m53`. A dash
-stands there only where a machine is shown with its full name. A click on a line, or Enter on its name, opens the machine
-with its two [running settings](#change-how-much-runs), max stories and the type: the value in force, where it comes
-from, which is this machine, every machine, `machines.toml`, what the machine said when it joined or the usual value, and
-who set it, when and why. Where the load decides and `machines.toml` has a number, the view says `dynamic up to 6`. Where
-a value that was set differs from `machines.toml`, the view shows what the file says too, or what holds because the file
-says nothing. Nothing is changed there. All this works without scripts, by keyboard and on a narrow screen, where a line of the table takes
-up to three, or more where the tags wrap. Which limit
-holds a machine back is in its view, at Load. How many stories wait to start and how many may, and why the
-backlog is full are in `satelle status`.
+`code@home`: the alias that the factory gives the machine, or else `m` and its number in the factory, as in `m53`. It
+is left out where a machine is shown with its full name, and `m` and the number are not repeated under the name. A click
+on a row, or Enter on its name, opens the machine with its two [running settings](#change-how-much-runs), max stories
+and the type: the value in force, where it comes from, which is this machine, every machine, `machines.toml`, what the
+machine said when it joined or the usual value, and who set it, when and why. Where the load decides and `machines.toml`
+has a number, the view says `dynamic up to 6`. Where a value that was set differs from `machines.toml`, the view shows
+what the file says too, or what holds because the file says nothing. Nothing is changed there. All this works without
+scripts, by keyboard and on a narrow screen. Its view names the alias too. Which limit holds a machine back is in its
+view, at Load. How many stories wait to start and how many may, and why the backlog is full are in `satelle status`.
 
-Tasks has a row for each workflow that a queue or a schedule names, also when several name it: Task, Started by, State,
-When and Next. State, When and Next are those of the schedules that start it, and a task that only a queue starts has a
-dash for each. The state is `on hold` when all of its schedules are on hold, otherwise `runs` when a run of one of them
-goes, and otherwise `waits`. When has how often or at what time each one runs, in the order of their names and the same
-only once. Next says that one of them is due, or else the earliest next time, and has a dash when none has one. When a
+Tasks has a row for each workflow that a queue or a schedule names, also when several name it. Under
+its name stands `start:` with what starts it, and then `state:`, `when:` and `due:` of the schedules that start it. A task that only a queue
+starts has none of these three. The state is `on hold` when all of its schedules are on hold, otherwise `runs` when a run of one of them
+goes, and otherwise `waits`. `when:` says how often or at what time each one runs, in the order of their names and the same
+only once, and `due:` has `now` when one of them is due, or else the earliest next time. When a
 schedule runs, and what, is set in the files of the factory, and no page changes that.
 
 The view of a task draws its steps, as that of a workflow does. Below them each schedule that starts it has a part under
 its name: its state, the run that goes and the next time, for each machine or for the factory, and the forms to start it,
 put it on hold and take it off. After one of them you are in that view again, with what was sent. Then comes the list of
-its runs that ended, the newest first, also those that found nothing to do. Each has a link to its task, when it began and
-ended, how it ended, the reason, and the machine. A dash stands for a reason that was not given, and for the machine where
+its runs that ended, the newest first, also those that found nothing to do. Each has a link to its task, the tags `result:`, `began:`, `reason:` and `machine:`, and when it
+ended. A reason that was not given is left out, and so is the machine where
 the run was one for the factory. The list has 25 runs at once, and Older and Newer lead to the others. An address from
 before, of the page Schedules, of a schedule there or under Machines, or of a task under Workflows, leads to the page Tasks
 or to the view of the task. A task that found nothing to do is in no view of the page Stories, and only a search for its
@@ -1192,7 +1559,7 @@ after its end. The number of an action opens the action, and a label is found as
 by keyboard and without scripts.
 
 The search also looks through what the view of an item says of what runs, why it waits, the
-question, a message and an answer. When a word is there and not in the title or the ID of the row, a line below the
+question, a message and an answer. When a word is there and not in the title or the ID of the row, the line under the
 title says in which part, as in `found in: Why it waits`. A click on a category or a tag of an item opens Stories
 with that filter. In a tag that names an item, the click for that is on the topic, as the ID copies.
 
@@ -1217,8 +1584,10 @@ Stories in the menu leads back to all stories, and the × of the label `reposito
 repository alone. All this works without scripts.
 
 Epics is there when the table `epics` of the substrate names the tag of the
-epics. Each epic is one row with a bar of its stories: done, waits for a
-release, in work and not started. The menu counts the epics that have an open
+epics. Each epic is one row. Its column Progress has a bar of its stories (done, waits for a
+release, in work and not started), which begins at the same edge and is of the same length for each epic, and under it the
+share that is done and the numbers. On a wide screen the bar takes more than half of the list. A screen reader hears the number of each part, and
+the view of the epic has them in words, at Progress. The menu counts the epics that have an open
 story, and those come first. A click opens an epic with its open
 stories, and the tag on the page of a story leads there. See "Epics" in
 [SUBSTRATE.md](SUBSTRATE.md).
@@ -1228,40 +1597,133 @@ the menu, the search and the labels. Every other address still opens there, and 
 a link to Active. That includes the address of a repository, to which the label `repository` on the page of a
 story leads. Beside its heading Active has one entry there, Status, at
 `/f/FACTORY/status`: the machines and then the agents of the factory. An agent has the row of
-the page Agents. A machine has its short name, its version, its status, its places and when it was last seen,
-and a click opens it. Of the tags of the page Machines its status has only `orchestrator:active`, `does:` and `role:`, in the same colours. Its view names the account in Signed in by, or the factory and the key for work when it signed in with one, and says at Places how many items it takes. A machine that is not seen or that is in trouble, and an
-agent that cannot work, stands first with its trouble as a mark, and an agent at
-its limit says until when. Status sets nothing.
+the page Agents. A machine has the row of the page Machines, with `m` and its number first, its full name as the title
+and all its tags in the same colours, and a click opens it. Its view names the account in Signed in by, or the factory and
+the key for work when it signed in with one, and says at Places how many items it takes. A machine that is not seen or that
+is in trouble, and an agent that cannot work, stands first with its trouble as `state:`, and an agent at its limit says
+until when in `until:`. Status sets nothing.
 
-Every list of actions, requests, stories and tasks looks the same on every page. Each entry is
-one line with five places, always in this order and at the same left edges, and no line of headings stands above them:
+Every list on the pages of a factory has the same row, and every list of a page has its columns at the same edges:
+actions, stories, tasks, requests, queues, machines, agents, members, epics, workflows, runs and channels. The lists of
+workflows, of tasks on the page Tasks, of agents, of members with their invitations, and of epics have no column for an ID,
+and their title begins at the left edge.
 
 | Place | What it has |
 |---|---|
-| ID | the ID of the item, the number of an action, or `Queue` |
-| State | the step of a story or a task, the status of a request, or the kind of an action, such as `blocker` or `limit`. A queue `waits`, or is `empty` |
-| Who | who has it, as below |
-| Title | the title, with all the room that is left |
-| Age | since when the item is there, at the right edge, in one short form such as `3h 4m` or `2d 5h`. Only an empty queue has a dash |
+| ID | the ID of a story, a task, a request or a run; the number of an action, a blocker, a limit or an answered question; `m` and its number for a machine, also for a silent one under Actions; the ID at Slack for a channel; the word `Queue` for a queue |
+| Title | the title, on at most two lines, and below it one line with what belongs to the row |
+| Load, Progress or Last run | only in the lists of machines, epics and tasks: what shows load or progress, in a column of its own, as below |
+| Updated | when something last happened to it, at the right edge, in one short form such as `3h 4m` or `2d 5h`. A dash stands where no such time is known |
 
-A screen reader hears the name of each place. The state is a plain word without a frame, and one that says a fault keeps
-its mark and its colour. The rest, such as the category, the source of a request and how many of its stories are done, is
-in the view of the item. The tags in the menu still filter by category. Performance, Machines, Tasks and the
-runs of a schedule are tables of figures and settings, and keep their headings.
+The column before Updated begins at the same left edge in every row of a list. Where a row has no such value, it has a dash.
+No other list has this column:
 
-On a narrow screen, as at 360 pixels, the title has a line of its own below the other four places. All this is so in both
-themes and without scripts. With scripts the age counts on, and without them it is that of the last time the page was loaded.
+| List | Name of the column | What it shows | A dash stands for |
+|---|---|---|---|
+| Machines, also on the page Status | Load | a bar with a light for each place, at most 15, and the number of the places in use, such as `3 / 4` | a machine that reports no places |
+| Epics | Progress | a wide bar of its stories, and under it the share that is done and the numbers, such as `40%` and `4 done, 6 open` | |
+| Tasks | Last run | the result of the run that ended last, of all its schedules and machines, and how long it took, such as `passed` and `10m 0s` | a task without a run that ended, or that only a queue starts |
 
-In each list the title has the whole width of its place, with nothing behind it. A title that is longer ends in
-dots, on a narrow screen after its second line. Point at it, or reach it with Tab, and the whole of it shows, over
-the rows below. In the view of the item it is whole too, and so is each name on Performance. All this works without scripts.
+A screen reader hears the names ID, Title and Updated, without ID in a list that has no column for it, and Load, Progress
+or Last run where that column is. No line of headings is seen. Only Performance is a table with columns of its own,
+because its figures are read down their columns.
 
-Who says how the item stands, in every list, by the first that holds:
+The line under the title, and what Updated shows, by the kind of the row:
+
+| Row | Under the title, in this order | Updated |
+|---|---|---|
+| Action, blocker or limit | its kind, such as `do` or `blocker`, and who has it | since when it is asked or is there |
+| A silent machine under Actions | its trouble, and who mends it | since when it is silent |
+| An answered question | `answered`, and who answered | the answer |
+| A story or a task that runs or waits | its step, who has it, its tags | its last event in the ledger |
+| A story or a task that ended | the step at which it ended, its tags | its last event in the ledger |
+| A request in the inbox or on Process | its status or step, who has it, since when it was raised, its tags | its last event in the ledger |
+| A request on "Your requests" | its step, `ended` when it has ended, when it was asked, what became of it | when it came to its step |
+| A queue | `waits` or `empty`, and for whom it waits | since when its first story waits |
+| A machine | `state:` on the page Status where there is a trouble, `alias:`, `version:`, `lead:`, `check:`, `type:`, `max:`, `tag:`, `does:`, `role:`, `workflow:`, `gate:` | when it was last seen |
+| An agent | `state:`, `until:`, `machine:`, `program:`, `model:` | the newest check of it on a machine |
+| A member | `role:`, `may:`, `access:`, `kind:` of a service or a reader, and `last:` where no time is known | when the member was last here, or a service last posted |
+| An invitation | `state:invited`, `role:`, `may:`, `access:` | a dash |
+| An epic | nothing | the newest of its open stories |
+| A workflow | `start:` | a dash |
+| A task on the page Tasks | `start:`, `state:`, `when:`, `due:` | a dash. How its last run ended is in the column Last run |
+| A run that ended | `result:`, `began:`, `reason:`, `machine:` | when it ended |
+| A channel of Slack | nothing | a dash |
+
+Every text under the title of a machine, an agent, a workflow, a task on the page Tasks, a run that ended, a member and an
+invitation is a tag with a key and a value, such as `version:2.3.401`. What each key means:
+
+| Row | Key | What its value says |
+|---|---|---|
+| Machine | `state:` | only on the page Status: its trouble, or that it was switched off. One that is seen and has no trouble has none |
+| | `alias:` | the alias that the factory gives it. It is missing where that is only `m` and its number, which stand first in the row |
+| | `version:` | the release that it runs |
+| | `lead:` | `active` on the machine that hands out the work now |
+| | `check:` | how its last machine check ended |
+| | `type:` | its type, `balanced` or `server` |
+| | `max:` | how many stories it takes at most, or `dynamic` |
+| | `tag:` | a tag that it was given, one for each, with the whole text |
+| | `does:` | what it does, when that is less than all work |
+| | `role:` | `lead` or `worker` |
+| | `workflow:` | a workflow that it takes by its roles, one for each, or `all` or `none` |
+| | `gate:` | a gate that its roles list by itself, one for each |
+| Agent | `state:` | how it stands over all machines, and on the page Status its trouble |
+| | `until:` | when its limit ends |
+| | `machine:` | a machine that has it, one for each |
+| | `program:` | the program that it runs with |
+| | `model:` | its model |
+| Workflow | `start:` | the rules, requests, inbox, queues and schedules that start it |
+| Task | `start:` | the queues and schedules that start it |
+| | `state:` | how its schedules stand: `on hold`, `runs` or `waits` |
+| | `when:` | how often or at what time its schedules run |
+| | `due:` | the next time, or `now` |
+| Run that ended | `result:` | how it ended |
+| | `began:` | when it began |
+| | `reason:` | why it ended so |
+| | `machine:` | the machine that it was for |
+| Member | `role:` | the role that the factory gives the member |
+| | `may:` | what the member may do |
+| | `access:` | how the member comes in: the address, `with a key` or `by mail from` an address |
+| | `kind:` | `service` or `reader`, for what is no person |
+| | `last:` | `not recorded yet` or `not posted yet`, where no time is known |
+| Invitation | `state:` | `invited` |
+| | `role:` | the role that the person gets |
+| | `may:` | what the person may do then |
+| | `access:` | that the person comes in by link, and until when it is good |
+
+An epic has no tag there. A key means the same and has the same colour on all these pages. Only `state:` and `check:failed`
+have the colour of what they say. A press on `machine:` of an agent opens the stories of that machine.
+
+After who has an item stands a word for what was sent about it, or `cleared`, and after that in which part the search
+found a word, as in `found in: Why it waits`.
+
+A story that was given a tag or other words has a new Updated. The order of a list does
+not follow Updated.
+
+The step is a plain word without a frame, and one that says a fault keeps its mark and its colour. Each tag is a chip. In
+the list of stories a press on a step, an agent, a machine or a tag filters the list by it, and elsewhere it opens Stories with
+that filter. A person who only follows their own requests sees no tag, no name and no time of a last event. The rest, such as the
+category, the source of a request and how many of its stories are done, is in the view of the item.
+
+A row is two lines high when its title fits in one, and otherwise three, on every screen. What finds no room under the title
+is left out from the end, so the tags go first, and the step and who has the item always show. All of it is in the view of the
+item. On a narrow screen, as at 360 pixels, the line under the title begins below the ID, where there is one. The column
+Load, Progress or Last run may then take a third line, and the line under the title ends before it. All this is so in both
+themes and without scripts. With scripts the times count on, and without them they are those of the last time the page was loaded.
+
+A list that would be larger than 300 KB is shown in short, and says so. The line under the title is then plain words without
+buttons, a long title is shortened, and the tags stand one after another as far as the page has room. `…` says that more were left out.
+
+A title that is longer than two lines ends in dots after the second. Point at it, or reach it with Tab, and the whole of it
+shows, over the rows below. In the view of the item it is whole too, and so is each name on Performance. All this works without scripts.
+
+Who has an item is said in every list by the first that holds:
 
 - `orchestrator`, when a message about it has no answer, and then whoever works on it or has to answer
-- the agent, gate or command that works on it at which machine, as in `coder@home`
+- the agent, gate or command that works on it at which machine, as in `coder@home`. Before each stands the sign `●`, which
+  a screen reader reads as `works on it now`
 - `operator` or `orchestrator`, whichever of the two it waits for under Actions
-- the step at which it ended
+- nobody, when it has ended
 - `on hold`
 - `next`, when it comes next: it is past the backlog and goes on by itself
 - `backlog`, when it has not left the place where stories wait to start
@@ -1269,10 +1731,10 @@ Who says how the item stands, in every list, by the first that holds:
 - `on hold`, when it is at a parked step for another reason
 - `next`, for the rest
 
-A blocker or a limit has under Who whoever can mend it, `operator` while the operator is asked about it, and `nobody` when it ends by itself or was resolved. A queue under Actions says for whom it waits,
+A blocker or a limit names whoever can mend it, `operator` while the operator is asked about it, and `nobody` when it ends by itself or was resolved. A queue under Actions says for whom it waits,
 and elsewhere `next` while it holds something. For the colours see "What the colours mean".
 
-Below the name, Who has a word for what was sent about the entry:
+The words for what was sent about the entry:
 
 | Word | What it says |
 |---|---|
@@ -1304,7 +1766,9 @@ With scripts, the arrow shows a list that this tab has shown before at once, as 
 does not answer. "Shown ... ago" says how long ago the server last confirmed it. While the server does not answer, the
 list says so, and it takes in what is new by itself once the server answers. After you log out, no list that was kept is
 shown. A list that this tab has not shown, or no longer keeps because the storage of the browser is full, is loaded from
-the server, as it is without scripts.
+the server, as it is without scripts. So are the lists of the pages Members and Slack, which the browser never keeps.
+What you see while the server reads the factory is in
+[While the factory is being read](#while-the-factory-is-being-read).
 
 | Item | What its view has |
 |---|---|
@@ -1346,6 +1810,35 @@ A field without a value is not there. A refresh keeps what you have typed and th
 open, or somebody else answers it, the view says so and stays. An address of before that opened a row, with `open=` in it, leads to the item. All
 this works without scripts and by keyboard, at 360 pixels and in both themes. A screen reader hears the title first.
 
+#### While the factory is being read
+
+After some releases, and when a factory is new to the server, the server first has to read its ledger. Until then it has no
+data for the pages of that factory. When your browser has shown the page before, the data from then stays on the screen
+under an overlay: a light veil, and a card at the lower edge. The card says that the factory is being read, how many of its
+events have been read so far, and from when the data is that you see.
+
+The data under the overlay is from before. What happened since then is not in it, so look at the time on the card before
+you act on it. You can read it, scroll it and follow its links. The new data takes its place by itself once the factory
+has been read, and the overlay goes. What you typed, selected or scrolled to stays. As long as text is selected, the card
+says that what is new is shown once no text is selected.
+
+This holds for an open page, for one that you load again, and for one that you open in another tab of the same browser. An
+address that this browser has not shown has grey bars in place of the data. So has every page without scripts.
+
+- The browser keeps the data only for your present sign-in. After you log out none of it is left, in no tab.
+- When the server refuses a page, or says that it is not there, what was kept of it is removed, and an overlay goes with
+  its data.
+- The pages Members, Slack and GitHub are never kept, as a key or an invitation may stand on them. Open, they keep their
+  data on the screen under the overlay. Loaded again they have the grey bars.
+- Whoever signed in with the key of a reader has nothing kept in the browser either.
+- All pages together take at most 2 million characters. What was shown longest ago goes first. When the browser allows no
+  storage, the grey bars are shown.
+
+A screen reader is told once that the data shown is from before and that new data is being read.
+
+A page that you click on, and that is slow for whatever reason, is shown in the same way: see
+[When the server does not answer a click](#when-the-server-does-not-answer-a-click).
+
 #### When the server does not answer a click
 
 A click on a link, or on a button that sends a form, is shown at once: a line at the lower edge of the page says
@@ -1354,11 +1847,28 @@ A click on a link, or on a button that sends a form, is shown at once: a line at
 - For a link, a search or a filter it says `The server does not answer.` and has the link Try again, which asks for the
   same address.
 - For a form that is posted it says `The server does not answer. It is not known whether this was done.` The link
-  See the page as it is now opens the page in another tab. Look there before you send the form again. A new request is
-  in the inbox only once a machine took it.
+  See the page as it is now opens the page in another tab. Look there before you send the form again.
 
 One click sends a form once, and the page never sends it again by itself. While the first waits, a further click on a
 button that sends a form sends nothing. What you typed or chose stays in the form, with its files.
+
+When you click a link to a page of the same factory, and no answer came after one second, that page is shown while you
+wait. The header, the search and the menu stay where they are, the entry of the menu is marked, and the title is that of
+the page. In the place of the data you see:
+
+- what this browser showed at that address last, under the overlay of
+  [While the factory is being read](#while-the-factory-is-being-read). The card says from when it is. You can read it and
+  follow its links. Its forms and buttons cannot be used, and a picture is shown by its name
+- grey bars, when the browser keeps nothing of that address. A title that is not known yet, as of a story, is a grey bar
+  too
+
+Nothing more is asked of the server for this. The answer takes the place of what is shown when it comes, also when the
+server refuses the page or says that it is not there. Back leads to the page before, with what you typed in it and at the
+place where you left it, and ends the wait. So does the arrow of a story that is shown this way, when you came from its
+list.
+
+A search, a filter that is sent as a form, a form that is posted, and a link to another factory or to a file leave the
+page as it is while they wait. So does every click without scripts. A page that comes within one second is shown at once.
 
 After 20 seconds the page stops waiting, and the line stays. For a form with files it waits 1 second longer for each
 64 KiB of them. From then on a click on the button sends the form again.
@@ -1399,6 +1909,10 @@ refresh takes the row away. The answer stays in the ledger on the page of the it
 heading of the page, and the list Actions on Active, have the open actions alone. On a narrow screen
 the heading Actions on Active leads to the page Actions.
 
+In a browser without scripts the page of what was sent loads itself again while it waits, but not while it has
+the button Take back, so that the keyboard keeps its place. Refresh loads it then, or Look again on the page of
+an own request.
+
 The title of each row in Actions says what is asked and about what:
 
 | What is asked | The title of the row |
@@ -1411,8 +1925,8 @@ The title of each row in Actions says what is asked and about what:
 
 The names of the gate and the step are in the view of the action.
 
-An action, and the question of a gate or a step, has its ID and `do`, `decide` or `allow` in
-place of the ID and the step of the item. The age counts from when it was asked, and that of a queue from when the first
+An action, and the question of a gate or a step, has its number and `do`, `decide` or `allow` in
+place of the ID and the step of the item. Updated counts from when it was asked, and that of a queue from when the first
 story in it began to wait. Its view begins with the question, and has the category of the story and a link to the story that waits. A question is answered on the page of the story too.
 See "Actions for the operator".
 
@@ -1464,7 +1978,8 @@ the first step to its end only by routes of the workflow, when each step that it
 its work and every gate passed for that revision, and when the revision that landed is
 the one that passed. A gate that said no, a way back, a stop, a hold, a step or gate that
 the workflow skips by a condition, and a move by hand on a route are no breach. A move by hand
-past a step that was not done is one. An answer of the orchestrator to a gate that asks a
+past a step that was not done is one. To end a stuck item or to take it on, as under
+"Act on a story", is no breach by itself. An answer of the orchestrator to a gate that asks a
 person counts only where the gate has `orchestrator`. The view of the repository says how many complied, and lists
 each story that did not, with the step and what is missing. The page of a finished
 story says the same of that story.
@@ -1501,18 +2016,19 @@ No colour says anything that words do not say too.
 
 | Colour | On the pages | On the screen of `satelle` | The words beside it |
 | --- | --- | --- | --- |
-| quiet grey | the step of an item, whatever its place in the workflow and whichever version it goes by; the status of a request; an action that you cleared; an answer that can still be taken back; a machine that is idle or switched off | none: a step has no colour | the name of the step or the status, as a plain word under State |
-| red | the step of an item where work has stopped by a fault, but not in the list Actions, where it is grey and keeps its `!`: work or a check failed or could not be judged, and the item stays where that put it. It is no fault to be on hold, to wait for an answer or for room, or to be moved by hand | the same step | `!` before the step, as in `! blocked`, and on the pages the title `stopped by a fault` |
+| a colour of its own | the step of an item, worked out from its name and the same on every page. It only tells the steps apart, and two steps may share one | none: a step has no colour | the name of the step |
+| quiet grey | the status of a request; an action that you cleared; an answer that can still be taken back; a machine that is idle or switched off | | the status, as a plain word under the title |
+| red | the step of an item where work has stopped by a fault, but not in the list Actions, where it has the colour of its step and keeps its `!`: work or a check failed or could not be judged, and the item stays where that put it. It is no fault to be on hold, to wait for an answer or for room, or to be moved by hand | the same step | `!` before the step, as in `! blocked`, and on the pages the title `stopped by a fault` |
 | red | a machine that cannot work, an agent that fails and whose fallback does not do its work everywhere it fails | | the trouble or the state, as a plain word |
 | red | a figure that is worse than before, and Compliance below 100% | | the figure and the words of its arrow |
-| amber | `operator` under Who, and the number of Actions in the menu, on the tile and in the list of factories in the header, while it is not 0. Nothing else in the list Actions has a colour, also no blocker. A step is never amber | | `operator` |
+| amber | `operator` under a title, and the number of Actions in the menu, on the tile and in the list of factories in the header, while it is not 0. Nothing else in the list Actions has a colour but the step, also no blocker. A step is never amber | | `operator` |
 | amber | a machine that is coming or being stopped, an agent at its limit, an agent whose fallback does its work | | the trouble or the state, as a plain word |
 | green | a machine or an agent that works, the places that are taken, a figure that is better than before | | the state or the number |
 | yellow | | `operator` under Actions, the number of Actions while one waits for the operator, and work that has been quiet for too long | `operator`, and `quiet for` |
 | magenta | | an action that only a person answers | `only you` |
 
 The dot of a machine, an agent or the tile of a factory has the colour of its state, and its words are in the title of the dot.
-A category, an assignee and a workflow have colours that only tell them apart.
+A category, an assignee, a workflow and a step have colours that only tell them apart.
 
 ### The inbox
 
@@ -1526,11 +2042,12 @@ what an inbox is for and which part of SUBSTRATE.md describes it. It has no butt
 changes the substrate. The page works without scripts, on a screen of 360 pixels and in both
 themes. Whoever may see only their own requests has neither the entry nor the page.
 
-In a factory that takes requests the page has a form that [raises one](#ask-on-the-page), for whoever has the right `ask`.
-Whoever may see only their own requests has the same form on the page "Your requests".
+No page raises a request. In a factory that takes requests, a page Inbox that lists none says in one line how one is raised,
+to whoever has the right `ask`, with a link to [Ask for something in plain words](#ask-for-something-in-plain-words).
+The page "Your requests" of whoever may see only their own requests says it always.
 
-In a factory with an inbox the requests are grouped by status, the newest first. A row has the five
-places of every list: the ID, the status as its state, Who, the title, and how long ago it was raised.
+In a factory with an inbox the requests are grouped by status, the newest first. A row has under its
+title the status, who has the request, how long ago it was raised and its tags.
 
 A click opens the page of the request. It holds the source, how many of its stories are done,
 the words of the request, who asked and from where, and its stories, each with its step and its repository and a link to its
@@ -1547,16 +2064,24 @@ A page raises one only from a [draft of a talk](#talk-a-request-through-with-the
 or, on the page Process, from the
 [requests about the process](#ask-for-a-change-of-the-process) that are taken up.
 A story is changed on its own page. Who does not know the form of a
-story [asks in plain words](#ask-for-something-in-plain-words), with
-`satelle request` or [on the page](#ask-on-the-page).
+story [asks in plain words](#ask-for-something-in-plain-words).
 
 ## Ask for something in plain words
 
 A request is a text and needs nothing more: no repository, no category and no
-criteria. On the page, pictures and files can be added to it. It becomes a story in the
+criteria. It becomes a story in the
 workflow that the factory names for requests,
 by `requests.workflow` in its [workflow files](SUBSTRATE.md#which-workflow-which-order-which-load).
 A factory that names none says so and raises nothing.
+
+A request is raised in one of these ways. No page of a factory has a form for it.
+
+- With [an AI client](#connect-an-ai-client), as described below.
+- In a channel of Slack that the factory listens to, see [Ask a factory in Slack](#ask-a-factory-in-slack).
+- By mail to the factory, see [Ask by mail](#ask-by-mail).
+- With an issue on GitHub that gets the label of the factory, see [An issue becomes a request](#an-issue-becomes-a-request).
+- By a monitoring service that posts an alert, see [Connect a monitoring service](#connect-a-monitoring-service).
+- With `satelle request` at a terminal:
 
 ```sh
 satelle request "The lamp in the hall flickers. Can somebody look at it?"
@@ -1580,8 +2105,8 @@ Anything else that it says is on standard error.
   with the same source and the same link is there, also one that ended, its ID is
   printed and nothing is raised. Without a link each call is a request of its own.
 - It works where `satelle story new` does: on [any joined machine](#give-a-command-on-any-machine) where a person is signed in.
-- A request that reaches the factory through the server can come with
-  [attachments](#what-comes-with-an-answer-a-message-or-a-request).
+- A request takes words only. The pictures and files of a request that has some are
+  [still shown](#what-comes-with-an-answer-a-message-or-a-request).
 
 An AI client that may [change the factory](#connect-an-ai-client) does the same from
 anywhere, with the act `request`. Say it to the client in these or other words:
@@ -1590,22 +2115,6 @@ anywhere, with the act `request`. Say it to the client in these or other words:
 
 The client passes your words on unchanged. The part `act` then tells it the ID of the
 story and the address of its page.
-
-### Ask on the page
-
-Whoever has the right `ask` finds "Raise a request" on the page Inbox, or on "Your requests" if they may see only their
-own. A factory that names no workflow for requests has no such form.
-
-1. Write what you want in the field, in your own words. The text is kept as you wrote it, and its first line that is not
-   blank becomes the title, as with `satelle request`.
-2. Add pictures and files if they help: paste a picture into the field, drop files on the form, or choose them under
-   "Pictures and files". The form lists them, and "Take out" removes one. The ways and the limits are
-   [those of an answer](#what-comes-with-an-answer-a-message-or-a-request).
-3. Press Send. Nothing is sent before that.
-
-The page then says whether the request waits for a machine, was refused and why, or was carried out, and links to the
-request. The page of the request shows the pictures and files after its text. A form that is sent twice raises
-one request. The form also works without scripts, but then files can only be chosen.
 
 ### Talk a request through with the agent
 
@@ -1764,7 +2273,7 @@ it, and why.
 
 Somebody with `manage` finds the open ones on the page Process. A request opens to its words and to
 Decline, which needs a reason. The form below the list takes up those that are ticked there as one
-story. While that waits for a machine, or when it was refused, the row says so in a word under Who, and the
+story. While that waits for a machine, or when it was refused, the row says so in a word under its title, and the
 page of the request says it whole. In a shell:
 
 ```sh
@@ -1857,9 +2366,12 @@ repositories at GitHub belong to the factory. Nobody makes an account, an App or
   machine of the factory first: the entries wait until a machine with this release is prime.
 - A machine that may [lead or work](#sign-a-machine-in) in the factory can ask the server for a git token,
   with `POST /v1/git-token`, its sign-in and `{"factory": "NAME"}`. It need not have joined. The token
-  reads and writes the contents of the repositories that belong to the factory and that the
-  installation still reaches, and has no other right but to read their metadata. The answer holds
-  `token`, `ends`, which is one hour later, and `host`, the only address that the token is for.
+  writes the contents, the pull requests and the commit statuses of the repositories that belong to
+  the factory and that the installation still reaches, reads their metadata, and has no other right.
+  Where the installation has not accepted write on pull requests or on commit statuses, the token
+  lacks that right, and git works with it all the same. Without write on contents there is no token.
+  The answer holds `token`, `ends`, which is one hour later, and `host`, the only address that the
+  token is for.
   - Without a token the answer says why: the factory is not connected, the App was uninstalled or
     suspended, no repository is left, or GitHub does not answer or gives none.
   - The server keeps no token. One that was given stays good until its end, also after the sign-in
@@ -1872,9 +2384,32 @@ repositories at GitHub belong to the factory. Nobody makes an account, an App or
     token only for that address, and never over plain http.
   - What git on that machine is signed in with otherwise is used first, and the server is asked only when
     there is nothing.
-  - The scripts of steps and gates get it from git in the same way, unless the factory
-    [names secrets](SUBSTRATE.md#satelletoml). An agent gets none.
+  - The scripts of steps and gates, and those of words under `offers.scripts`, get it from git in the same
+    way, also when the factory [names secrets](SUBSTRATE.md#satelletoml). They can push with it as well as
+    fetch. It is in no variable of the script. An agent gets none, and neither does the script of
+    `machine.check`, of a check of `checks`, of `secrets.NAME.command` or of `pool.command`. A command of an
+    agent can still [fetch without it](SUBSTRATE.md#how-a-command-of-an-agent-fetches).
   - When the server gives none, the log of the worker and `satelle status` say why in its words.
+- A machine reads and changes the connection without a browser, with `POST /v1/github` and its sign-in.
+  A person visits GitHub once for an organisation, to connect the first factory. After that whoever has the
+  right `manage` in a factory of that installation can connect each other factory that they manage.
+  The request holds `factory` and:
+  - nothing more, to be told how things stand.
+  - `"do": "connect"`, with the `organisation` when the factory is not connected yet, and the `repositories`
+    to add. It takes none away, and one that cannot be added does not hold up the others.
+  - `"do": "remove"`, with one name in `repositories`, to take that one out.
+  - `"do": "disconnect"`, which does what "Disconnect" does on the page.
+
+  A repository is named `OWNER/NAME`. Capital and small letters count as the same.
+  - The answer says how things stand after the change: `connected`, `organisation`, `uninstalled` or
+    `suspended` when the App is that at GitHub, and `repositories`, each with its `name` and with `lost`
+    when the installation does not reach it any more.
+  - For each repository that the request names, `named` has its `name` and what it `is`: `belongs` to this
+    factory, `free`, `unreached` by the installation, or `elsewhere`, which is another factory. After
+    `connect` the last two say why it was not added.
+  - Whoever may only `see` the factory is told that the right `manage` is missing. A key for one factory
+    reaches only that factory, and uses the installation of no other. A machine that is
+    signed in only for work reads, when its person has the right `manage`, and changes nothing.
 
 ### An issue becomes a request
 
@@ -2019,10 +2554,10 @@ Or answer it on the page of the factory, in the view Actions, where a click open
   followed. Read a command before you run it.
 - The answer goes to the machine that is prime. You are back at Active at once, and from that page on the action is
   in no list and no number, for everybody. Until the machine took the answer, the item is under Waiting on the page
-  Stories, and on Active under Next when it is past the backlog. When the answer is refused, the next refresh brings the action back, and the line at the top says why.
+  Stories, and on Active under Next when it is past the backlog. A story on hold is under On hold instead. When the answer is refused, the next refresh brings the action back, and the line at the top says why.
   When somebody else was first, the page says who and what they answered, and nothing is changed.
 - While no machine is prime, the action stays in the list and is counted. It says who answered it and with what, in
-  place of the buttons, and leaves the list as soon as a machine is prime again. It waits for nobody then: Who says
+  place of the buttons, and leaves the list as soon as a machine is prime again. It waits for nobody then: its row says
   `next`, and it no longer counts for the colour of Actions.
 - Whoever is not under `people` sees the action without buttons and reads who can answer it, and so does a person who
   lacks the right for it where the factory describes roles: see "What a role may do" in
@@ -2035,8 +2570,8 @@ For both ways:
 - Each answer closes the action, and the step runs again with the action, the answer and the note, unless it is taken
   back before. `back` does so too: the step answers the question, with a new action if it still needs one.
 - An answer that names a move makes it in place of running the step again, as `satelle move` would, in the name of who
-  gave it. `satelle status` and `satelle reply` say where it moves the item. When the move cannot be made, as while the
-  item is on hold, the answer is refused and the action stays open. When a gate of the route says no, or new words for
+  gave it. `satelle status` and `satelle reply` say where it moves the item. When the move cannot be made, as when the
+  item is on hold and the move leads to no end, the answer is refused and the action stays open. When a gate of the route says no, or new words for
   the item end the wish to move, the action opens again with its number. After a no it says why the move was declined.
 - An answer that moved the item, or asked for a move, is taken back only on the web, until a machine has it.
 - An answer without a move at a parked step moves nothing: the item stays there until it is moved.
@@ -2087,7 +2622,7 @@ For both ways:
   room. Until then the item is under Running while the agent reads, and before that in the view of its step or queue, or
   under Waiting. On Active it is then under Next when it is past the backlog.
 - An action that its review did not let through, and that does not go back to its step, is under Stopped in
-  `satelle status`, with its text and the reason of the review. The orchestrator, or a person of the factory, does one of
+  `satelle status`, or under Actions while its story is on hold, with its text and the reason of the review. The orchestrator, or a person of the factory, does one of
   two things with it, and gives a reason:
 
   ```sh
@@ -2130,7 +2665,7 @@ the machines, and the stories that it stops or slows.
 - It is for the orchestrator first. One that ends by itself, such as an agent at its limit whose fallback works, is for
   `nobody` and asks nothing.
 - An agent whose program is not installed on a machine raises nothing there while its fallback can do its work
-  there. One that is not signed in is still a `limit` there.
+  there. One that is not signed in or fails otherwise is still a `limit` there.
 - One cause is one action. A tool that three machines lack, and the steps that wait for it, are one action that names
   the machines and each story.
 - It ends by itself when its cause is gone, and is then in no list. The same trouble later is a new action with a new
@@ -2207,8 +2742,8 @@ satelle raise blocker --story sto_2 --same 412 "sto_2 needs the quill as well"
 Update the server and every machine before the first one is raised by hand. An older prime ends it at once, and an older
 server drops what an agent on another machine says.
 
-On the pages it is a row of the list Actions with its number, `blocker` or `limit` as its state, and who has it
-now under Who: `operator` while the operator is asked about it, and `nobody` once one that Satelle found was resolved.
+On the pages it is a row of the list Actions with its number, and under its title `blocker` or `limit` and who has it
+now: `operator` while the operator is asked about it, and `nobody` once one that Satelle found was resolved.
 Its view, at `/f/FACTORY/needs/412`, has what the ledger has of it, also after its end. The search finds it by its whole
 number.
 
@@ -2230,13 +2765,18 @@ becomes a blocker, also if it is a limit again later, or when it ends and begins
 it back. While the operator is asked about a limit, it is in the list of every member and cannot be cleared. After the
 answer it is gone again for whoever had cleared it. A blocker cannot be cleared. When the limit became a blocker, or the
 operator was asked about it, after the page was shown, the view stays, and a line in it says why. Below the list a link
-shows the cleared rows again, last, each with `cleared` below its state, and hides them again. They come into view with `cleared=1` in the address.
+shows the cleared rows again, last, each with `cleared` under its title, and hides them again. They come into view with `cleared=1` in the address.
 
 Some are for the whole factory or for a place in it:
 
 - `short of room`: an item that is ready has had no machine with a free place for longer than `machine.room_after`, or a
   machine has taken nothing at all for its load for that long while items wait. Nothing has to be done. Another machine
   would let more run at once. A machine that takes fewer items than its most is no limit.
+- `short of memory`: the machine that it names is short of memory and begins no new step and no new gate. The reason has the
+  measure, its value and its limit. It is for the orchestrator, comes within a minute, and needs neither
+  `machine.room_after` nor work that waits. It ends by itself when the machine takes work again. When it stays or comes
+  again and again, see what runs there, and lower `max_stories` of that machine. See
+  [When a machine is short of memory](SUBSTRATE.md#when-a-machine-is-short-of-memory).
 - `full`: stories wait to get in at a step that is full.
 - `nothing moves`: nothing has left a queue or a parked step for longer than its `issue_after`.
 - `not sent`: the server holds back a message to whoever asked [by mail](#ask-by-mail), and the view says why.
@@ -2315,7 +2855,7 @@ A person deals with it so:
   or pass it on with `satelle action pass`, so nothing waits for an orchestrator that is not there.
 - The first answer holds, unless it is taken back before work on the item goes on. Whoever comes second is told who was
   first, and with what. An action that is open again after that keeps its mark, or waits for the orchestrator as before.
-- The page of the factory lists those with and without the mark under Actions, the marked ones first. Who says `operator`
+- The page of the factory lists those with and without the mark under Actions, the marked ones first. Under the title stands `operator`
   for a marked one and `orchestrator` for the others, as `satelle status` and the screen do. In its view, a marked one that was passed on says after the reason what only the operator has
   for it, and one without the mark says that the first answer counts, or, for a story that only somebody with the right `manage` leads, that the
   orchestrator can only pass it on.
@@ -2326,27 +2866,28 @@ An earlier program refuses the setting and the key. The same holds for the quest
 
 ## What comes with an answer, a message or a request
 
-An answer to an action, a message to the orchestrator and a request can come with attachments, such as a picture of a
-screen. The server holds the content. The ledger holds the name, the type, the size and the SHA-256 of each, and never
+An answer to an action and a message to the orchestrator can come with attachments, such as a picture of a
+screen. A new request takes words only, and what came with an earlier one is still shown, downloaded and taken away as
+described here. The server holds the content. The ledger holds the name, the type, the size and the SHA-256 of each, and never
 the content. A terminal adds none: `satelle reply`, `satelle message tell` and `satelle request` take words only.
 
-On the pages of the factory, these forms take pictures and files: the one that answers an action, the one for a message to
-the orchestrator on the page of a story, and the one that [raises a request](#ask-on-the-page).
+On the pages of the factory, these forms take pictures and files: the one that answers an action, and the one for a message
+to the orchestrator on the page of a story.
 
 - Paste a picture from the clipboard into the field for the words. Words are pasted as before, also when the clipboard
   holds a picture of them too.
-- Or choose files under "Pictures and files", or drop them on the open action or on the form of the message or request.
+- Or choose files under "Pictures and files", or drop them on the open action or on the form of the message.
   Each time adds to those that are there.
 - The form lists each with its name and size, and a picture as a small picture. "Take out" removes one. Nothing is sent
   before the form is, and the words and the files are taken together or not at all.
-- One answer, message or request takes at most 10 files of 10 MiB each.
+- One answer or message takes at most 10 files of 10 MiB each.
 - The story shows them beside the words of the answer or message, and so does the opened answer. The page of a request
   shows its own beside its text. A picture opens larger, and any other file is downloaded.
 - Only who may see the story gets them. Whoever may see only their own requests gets the files that came with those
   requests, and no others.
 - The form offers no files when the server [has no store for them](HOSTING.md#files-with-an-answer), or while the prime of
-  the factory is of a release that does not know them. Update every machine first: an older one that becomes prime
-  is not given such an answer, message or request, which then waits for one that knows them. Words alone can still be sent.
+  the factory uses a hub that has none, or is of a release that does not know them. Update every machine first: an older one that becomes prime
+  is not given such an answer or message, which then waits for one that knows them. Words alone can still be sent.
 - Without scripts files can be chosen, but not pasted, dropped or taken out one by one.
 
 A picture can show an address, a name or a key. Whoever sent an attachment can take it away again on the page of the
@@ -2515,6 +3056,17 @@ The work that has run for more than two hours:
 satelle query '{"version":1,"parts":{"runs":{"where":{"since":{"older":"2h"}},"give":["item","step","gate","agent","machine","since"]}}}'
 ```
 
+The machines that have a tag now, and the start and the end of each run on a machine that had it when the run started:
+
+```sh
+satelle query '{"version":1,"parts":{"machines":{"where":{"tags":"machine:container"},"give":["name","tags"]}}}'
+satelle query '{"version":1,"parts":{"events":{"where":{"machine_tags":"machine:container"},"give":["at","did","item","step","machine_tags"]}}}'
+```
+
+The second gives the runs of a machine that is gone or has other tags by now too. An event that ends several runs at
+once has the tags of all of them. A run that was recorded by an earlier release, and a machine that runs one, have no
+tags. See [Change how much runs](#change-how-much-runs) for how a machine gets them and from which release on.
+
 In `where` a field has one value, a list of values of which one is enough, or for a number or a time `min` and `max`.
 A time also has `older` and `newer`, with a length such as `90s`, `15m` or `5d`.
 
@@ -2540,6 +3092,119 @@ lead with a ledger of its own: that line has everything, so drop what you had.
 - You get what [your roles](SUBSTRATE.md#what-a-role-may-do) let you see. Other rows are left out, and machines, blockers and limits need
   the right `see`.
 
+### Ask the server
+
+`satelle query` answers from the ledger that this machine holds. On a machine that has joined a server,
+`satelle query --server` takes the same question there. The machine needs no copy that is up to date for that, and gets only the
+rows that it asks for. All that a step of a story needs comes with one question:
+
+```sh
+satelle query --server '{"version":1,"parts":{
+  "stories":{"where":{"id":"sto_1a2b3c4d"}},
+  "work":{"where":{"id":"sto_1a2b3c4d"}},
+  "messages":{"where":{"item":"sto_1a2b3c4d"}},
+  "events":{"where":{"item":"sto_1a2b3c4d"},"order":["id"]}}}'
+```
+
+| Part | What it has of the story |
+|---|---|
+| `stories` | its step, its tags and why it stands there |
+| `work` | its text, and its current revision with its files. An item without a repository has only the ID of its revision, unless its workflow reads paths. `patch` of a file is the digest of the patch, `from` and `to` are its content before and after as Git names it. The ledger holds no more of it: the text of a patch is in the repository |
+| `messages` | what was written about it, and the answers |
+| `events` | all that was recorded about it. An event with `did` `finished` has the result of a gate in `evidence`, with its reason |
+
+- `work` always needs `where` on `id`. `messages` needs `where` on `item` here, and `actions` is not answered here yet: ask without
+  `--server` for these.
+- A part has at most 500 rows, a text 1 MiB, and an answer about 4 MiB. For more rows, give `next` of the part as `skip`. For
+  the rest of a text, ask for that row and field with the number under `cut` as `from`. After `stopped_at`, go on
+  with `where` on `id`.
+- `last` is given back as `after`, as [an AI client](#connect-an-ai-client) does it: only the parts that changed come. It is another mark than that of
+  `satelle query` without `--server`.
+- `--follow` and `--wait` are not taken with it.
+- It needs the right `see`. While the server still fills its rows after an update, it says so: ask again later.
+
+**What only a machine can ask for.** These six parts are answered with `--server` alone. Without it, and for an AI client, they are
+unknown.
+
+| Part | What it has |
+|---|---|
+| `item` | `state`: all that is known of the stories, tasks and trials that `where` names by `id`, open or ended, as a machine works it out from the whole ledger |
+| `applied` | what is in force: the version, the applied commit, how it came, the running settings, the members with their roles, and the limits of the agents. When `taken` under `running` is `false`, the settings still come from `satelle.toml` |
+| `workflows` | in `set`, the workflows and all that was applied with them, for the versions that `where` names by `id`, also for one that is no longer applied |
+| `items` | each field of `satelle story ls --json`, for open and ended stories, tasks and trials. The names are in small letters, with `_` between words |
+| `status` | what `satelle status --json` says of the factory. The names of the fields are in small letters, with `_` between words |
+| `record` | an event as it was recorded, with its `hash` and with `prev`, the hash of the event before it, for the numbers that `where` names by `id` |
+
+One whole story, and what is in force:
+
+```sh
+satelle query --server '{"version":1,"parts":{"item":{"where":{"id":"sto_1a2b3c4d"}}}}'
+satelle query --server '{"version":1,"parts":{"applied":{}}}'
+```
+
+- A field that is empty is left out.
+- A `state` or a `set` above 1 MiB comes in pieces. The first piece is a text, and `cut` has the number to go on with. Ask
+  again with it, `"item":{"where":{"id":"sto_1a2b3c4d"},"give":["state"],"from":NUMBER}`, until there is no `cut`. The pieces in
+  their order are the JSON.
+- `branch`, `trial`, `stories` and `became` of `items` can be given, and not be used in `where` or `order`.
+- `status` leaves out what a machine says of itself, such as its load, its service and its programs. It also lacks what only the
+  repository of the factory has:
+  - whether an orchestrator is there, when no `gone_after` was applied. `session` then has only when one was last heard.
+  - which factories `satelle.toml` names. A question to one that it does not name stands there without that reason.
+  - the text of a judged change. Its revision and its files are in `item`.
+  - the title and the date of an applied commit that was recorded without them.
+- `pool` under `status` is what the lead last told the server. While no machine leads, it is left out.
+
+### Ask how the services do
+
+On a machine that has joined a server, in the folder of the factory:
+
+```sh
+satelle services
+satelle services --json
+```
+
+```
+satelle-server 2.4.1 on 148e
+  commit      4be1c02
+  started     2026-12-30 08:02:11
+  last heard  2026-12-30 09:17:21
+  database    answers in 1.8 ms
+  errors      2 of GET /v1/head: SQLSTATE 57014
+satelle-hub 2.4.1 on 277a
+  commit      4be1c02
+  started     2026-12-30 08:02:14
+  last heard  2026-12-30 09:17:19
+  database    answers in 2.1 ms
+  errors      none
+satelle-hub answers in 3.1 ms
+live data of trial: 3 events behind since 2026-12-30 09:17:02
+```
+
+| Line | What it says |
+|---|---|
+| the first of a copy | its service and version, and its machine where the provider names one |
+| `commit` | the commit it was built from, or `not known` |
+| `started`, `last heard` | since when it runs and when it last said how it does, in the time of this machine. `silent` stands beside a copy that has said nothing for a minute or more: the other lines are then its last word |
+| `database` | whether its database answered it, and how long that took |
+| `errors` | a line for each kind of error since its start, with the number of them |
+| `satelle-hub` | whether the server reaches it now, and how long the answer took; or that `satelle-server` does its work |
+| `live data` | whether the lists of the factory hold every event of its ledger, or how many are missing and since when |
+
+`not told` stands where a copy is of a release that does not say it. With `--json` come the fields of
+[the call](HOSTING.md#ask-by-a-call) as they are.
+
+| It ends with | It means | What to do |
+|---|---|---|
+| 0 | All is well. | Nothing. |
+| 3 | A service, its database or the hub is not well. The answer is printed, and the causes are in one line on standard error. | Look at [the log of that service](HOSTING.md#how-the-services-do). |
+| 1 | There is no answer to judge: the factory has not joined, the sign-in is no longer good or lacks the right `see`, the server is not reached, or it is of a release without this call. One line on standard error says which. | Do what the line says. An earlier server needs its new release first. |
+| 2 | The command was written wrongly. | Read the help that it prints. |
+
+- A copy that was replaced stays in the list as `silent` for up to 7 days, and is no fault. Neither is live data that is behind.
+- Where `satelle-server` does the work of the hub, no hub is missed.
+- It uses the sign-in of the machine and no other, and does not print it. `satelle serve` need not run.
+
 ## Finish what holds the most back
 
 There is no list of what to finish next. In the views 5 to 8 of the page Stories, and in
@@ -2553,10 +3218,18 @@ the top say so with the reason of the gate, and name the stories that wait for r
 satelle order sto_3 sto_1
 ```
 
-- A person of the factory or the orchestrator puts the stories that are still
-  before the step where stories wait in an order. When there is room, the first of
-  them that is approved goes on. The others follow, the oldest first.
-- A new order takes the place of the last one.
+- A person of the factory or the orchestrator puts open stories in an order, at
+  whatever step they are, trials too. The next free place goes to the first of them
+  that is ready and that the machine may take, before all other work, urgent work too.
+- The first of them that is approved also gets the next room at the step where stories
+  wait. The others follow, the oldest first.
+- The order stops no work that has begun. It lifts no gate, hold, dependency, role or limit,
+  and a place that no story in it can use goes to other work at once.
+- A story keeps its place through its steps, until it ends or a new order takes the
+  place of the whole last one. `satelle status` says under each open story in the order
+  which place it has and what it waits for.
+- An order that was given before the update to a release with this rule counts by it
+  too, for its stories that are still open.
 - "Let in above the limit" stands under each open story that the gate let in
   although there was no room, with the reason.
 
@@ -2587,17 +3260,19 @@ package is private: sign in to `ghcr.io` with a GitHub token that has
 | `SATELLE_SERVER` | The address of the server. |
 | `SATELLE_FACTORY_URL` | The git address of the factory. It holds no sign-in. |
 | `SATELLE_AGENT_SIGNIN_KEY` | The private half of a key of `satelle key new NAME --work --factory FACTORY --to COMMAND`, which signs machines in only to work for that factory. All machines of a pool start with the same one, also those that can [lead](#a-container-that-leads). Without it the worker does not start. |
-| `SATELLE_CAN_RUN` | Optional: the roles that the machine [can run](#what-a-worker-can-run), with commas between them, such as `tester,builder`. It then gets only the work of the workflows that these roles list. With `orchestrator` among them it can [lead](#a-container-that-leads). Without it, or with an empty text, it can run every workflow, and hands the role of prime back, so that it leads only as the [last resort](#a-container-that-leads). A text that names no role, such as `,`, ends the start. What `machines.toml` says for the machine goes before it. Releases up to 2.3.272 do not know it. |
-| `SATELLE_GIT_TOKEN` | Optional: the token for git over https. It is [not needed](#without-a-git-token) for a factory that is connected to GitHub. Satelle gives it to git, in its own calls and in the commands of steps and gates, also when the factory names secrets. The machine needs no credential helper for it. Where it has one, the token goes before it. The worker signs `gh` in with it in the commands of steps and gates too. It goes only to the host of `SATELLE_FACTORY_URL`, and never over plain http. A secret of the step or gate that signs `gh` in goes before it. One that is given is used until it ends, and the server is not asked for another: then start the container again with a new one. It must be able to push to each repository: with one that may only read the [machine check](#check-a-machine) fails and the worker gets no work. |
-| `SATELLE_MACHINE_TYPE` | Optional: `dedicated` when the machine only processes stories, so that it [may be loaded to the full](SUBSTRATE.md#how-many-items-a-machine-takes), or `balanced`. `off` and an empty text mean `balanced`, which it is without the variable too. Anything else ends the start. A running setting and `machines.toml` go before it. |
+| `SATELLE_CAN_RUN` | Optional: the roles that the machine [can run](#what-a-worker-can-run), with commas between them, such as `tester,builder`. It then gets only the work of the workflows and gates that these roles list. With `lead` among them it can [lead](#a-container-that-leads). `orchestrator` is still read for `lead`, and the worker then says at its start that the role is now called lead: write `lead` once every machine and the server run a release that knows it. Without it, or with an empty text, it can run every workflow, and hands the role of prime back, so that it leads only as the [last resort](#a-container-that-leads). A text that names no role, such as `,`, ends the start. What `machines.toml` says for the machine goes before it. Releases up to 2.3.272 do not know it. |
+| `SATELLE_GIT_TOKEN` | Optional: the token for git over https. It is [not needed](#without-a-git-token) for a factory that is connected to GitHub. Satelle gives it to git, in its own calls and in the commands of steps and gates, also when the factory names secrets. The machine needs no credential helper for it. Where it has one, the token goes before it. The worker signs `gh` in with it in the commands of steps and gates too. It goes only to the host of `SATELLE_FACTORY_URL`, and never over plain http. A secret of the step or gate that signs `gh` in goes before it. One that is given is used until it ends, and the server is not asked for another: then start the container again with a new one. It must be able to push to each repository: one that may only read a repository keeps the work of that repository from the worker, and all work when it is the repository of the factory. See [Check a machine](#check-a-machine). |
+| `SATELLE_MACHINE_TYPE` | Optional: `server` when the machine only processes stories, so that it [may be loaded to the full](SUBSTRATE.md#how-many-items-a-machine-takes), or `balanced`. `off` and an empty text mean `balanced`, which it is without the variable too. `dedicated` is still read as `server`, and the worker says so at its start. Anything else ends the start. Write `server` only once every machine and the server of Satelle run a release that knows it. A running setting and `machines.toml` go before it. |
+| `SATELLE_MACHINE_TAGS` | Optional: one or more tags of the machine with commas between them, such as `machine:container,size:small`. Each is one word without white space or a comma, and may hold a colon. Without it, or with an empty text, the machine says none. Anything else ends the start. The running setting [`machine_tags`](#change-how-much-runs) goes before it. Satelle attaches no meaning to a tag. Releases up to 2.3.397 do not know it. |
 | `SATELLE_MAX_STORIES` | Optional: the most stories that the machine [takes at once](SUBSTRATE.md#how-many-items-a-machine-takes), a whole number of at least 1, or `-1`, which leaves it to its load. Without it, or with an empty text, the machine goes by `machines.toml`, and else by its load. Anything else ends the start. A running setting and `machines.toml` go before it, also when they are higher. A release from before this variable does not read it, and the load decides there. |
 | `SATELLE_HEALTH_PORT` | Optional: the port, from 1 to 65535, on which the worker answers [whether it is well](#whether-a-worker-is-well). Without it the worker listens on nothing. |
-| those of `agents.NAME.sign_in` | What each agent program signs in with. |
+| those of `agents.NAME.sign_in` | What each agent program signs in with. A worker whose [roles](#what-a-worker-can-run) have no step or gate that calls an agent needs none of them. |
 
-- Satelle uses the machines that join, and starts and stops none. Whoever runs the
-  factory starts such a worker, by hand or with a script, and gives it a key for work.
+- Satelle starts and stops such a worker when the factory names a command for that: see
+  [A pool of machines](SUBSTRATE.md#a-pool-of-machines). Without one, whoever runs the
+  factory starts it, by hand or with a script. Either way it is given a key for work.
 - It signs in, clones the factory, joins and hands the role of prime back, unless
-  its [roles](#what-a-worker-can-run) name `orchestrator`, so that it can
+  its [roles](#what-a-worker-can-run) name `lead`, so that it can
   [lead](#a-container-that-leads). Until that works it tries again
   every 30 seconds.
 - Then it clones each repository that has `repositories.NAME.url`, installs the
@@ -2623,9 +3298,14 @@ docker run --detach --stop-timeout 30 --env SATELLE_CAN_RUN=tester \
 ```
 
 - It gets only the work of the workflows that its roles list, with all their steps and
-  gates. The lists are in the workflow files, and `machines.NAME.can_run` in
+  gates, but for a gate that a role lists by its name: that goes only to machines with
+  such a role, see [Which machine a step goes to](SUBSTRATE.md#which-machine-a-step-goes-to).
+  The lists are in the workflow files, and `machines.NAME.can_run` in
   `machines.toml` goes before the variable.
-- Without `orchestrator` among its roles it hands the role of prime back, and leads only
+- When none of its roles has a step or gate that calls an agent, it needs no agent program
+  and none of the variables of `agents.NAME.sign_in`: its [machine check](#check-a-machine)
+  asks for no agent.
+- Without `lead` among its roles it hands the role of prime back, and leads only
   as the [last resort](#a-container-that-leads). With it, it can be prime when whoever made
   its key has the right `manage`.
 - When it names a role that is not in the table `can_run.roles` it gets no work, but for
@@ -2633,7 +3313,7 @@ docker run --detach --stop-timeout 30 --env SATELLE_CAN_RUN=tester \
   The start does not end, because the roles are known only after the join.
 - Releases up to 2.3.272 do not know the variable. The first one that does is the
   first whose `satelle status` calls the machine that hands out the work
-  orchestrator.
+  orchestrator, as releases did before the role was called lead.
 - A factory or a script with an earlier form leaves it as in
   [From one role for a step to lists of workflows](SUBSTRATE.md#from-one-role-for-a-step-to-lists-of-workflows) or
   [From labels to can_run](SUBSTRATE.md#from-labels-to-can_run).
@@ -2648,29 +3328,40 @@ gets a new one when one ends:
 - Their addresses are https.
 - The key was made with `--factory`.
 
-A token of its own is still needed for a repository at another provider, for a push that changes files under
-`.github/workflows`, and for a script that calls git in a factory that names secrets: such a script takes the
-token as a secret. A token from the server does not sign `gh` in: a script that calls `gh` needs
+The scripts of steps, gates and words of `offers.scripts` get the token of the server from git too, also when
+the factory names secrets. An agent gets none, and its commands fetch with
+[`satelle fetch`](SUBSTRATE.md#how-a-command-of-an-agent-fetches).
+
+A token of its own is still needed for a repository at another provider, and for a push that changes files
+under `.github/workflows`. A token from the server does not sign `gh` in: a script that calls `gh` needs
 `SATELLE_GIT_TOKEN` on the worker, or a secret that signs `gh` in.
+
+The token of the server can also approve a pull request that somebody else pushed. Where a person is meant to
+approve, the rule of the branch has to require a review from code owners, with a `CODEOWNERS` file on that
+branch that names people for every file, and to dismiss approvals when new commits are pushed.
 
 ### A container that leads
 
 A container can be the prime of its factory, so that a factory runs where there
 are only containers. The machines of such a pool all start alike, with the same key for
-work and with `orchestrator` among their roles:
+work and with `lead` among their roles:
 
 ```sh
-docker run --detach --stop-timeout 30 --env SATELLE_CAN_RUN=orchestrator,builder \
+docker run --detach --stop-timeout 30 --env SATELLE_CAN_RUN=lead,builder \
   --env SATELLE_SERVER=https://satelle.example \
   --env SATELLE_FACTORY_URL=https://git.example.com/team/factory.git \
   --env SATELLE_AGENT_SIGNIN_KEY --env SATELLE_GIT_TOKEN ghcr.io/orbelle/satelle-2-worker:COMMIT
 ```
 
-- `orchestrator` lets it lead, and `builder` stands for the other roles that it shall
+- `lead` lets it lead, and `builder` stands for the other roles that it shall
   take. The [roles of the factory](SUBSTRATE.md#which-machine-a-step-goes-to) must have
   each of them, or the container gets only what the prime alone may do.
-  `SATELLE_CAN_RUN=orchestrator` alone gives a container that hands work out and takes
-  only the work of the workflows that `orchestrator` lists, and what only the prime may do.
+  `SATELLE_CAN_RUN=lead` alone gives a container that hands work out and takes
+  only the work of the workflows that `lead` lists, and what only the prime may do.
+- A release that does not know `lead` takes it for a role that the factory chose, so a container with it alone hands the
+  lead back. Write it only once every machine and the server run a release that knows it, and `orchestrator` until then.
+- The machine with the role `lead` hands out the work, and every other machine is a worker. `orchestrator` still means the
+  agent or the person that decides for the factory. Only as the role of a machine is it read as `lead`.
 - Before the first one, apply the factory on the machine of a person, join it there
   with `satelle join --as lead`, and let it serve until `satelle status` says
   `0 events still to be sent`. Then end it there, or that machine stays prime. Or leave it
@@ -2679,7 +3370,7 @@ docker run --detach --stop-timeout 30 --env SATELLE_CAN_RUN=orchestrator,builder
 - The key is the one of `satelle key new NAME --work --factory FACTORY --to COMMAND`. It
   gives no right to lead by itself. A machine leads with it only while it is prime, and only while
   whoever made the key has the right `manage`.
-- The server names one machine prime. It leads as the orchestrator while it holds its lease of
+- The server names one machine prime. It leads while it holds its lease of
   20 seconds, which it renews all the time. The others stand by, and one of them takes
   over when it is lost.
 - A machine that a person signed in without `--device`, or with a key made without `--work`, comes
@@ -2692,15 +3383,15 @@ docker run --detach --stop-timeout 30 --env SATELLE_CAN_RUN=orchestrator,builder
 - What is left to a person it cannot do, prime or not: answer an action that is marked only you, give
   a yes or no that a person has to give, or run `satelle apply` with `--first` or `--repair`. Nor
   can it make or list keys.
-- A machine that was started with roles in `SATELLE_CAN_RUN`, and without `orchestrator` among
+- A machine that was started with roles in `SATELLE_CAN_RUN`, and without `lead` among
   them, leads only as the last resort, while no other machine that can lead serves, so that the
   factory does not stand still. Every other machine that can lead comes before it, also one that
   handed the role back, and whatever the sign-in of each is. It hands over once such a machine
   serves. `satelle lead` does not move the role to it, and names its roles as the reason. What the
   machine said at its start counts here, also where `machines.toml` gives it other roles.
-- Such a machine hands the role back, unless `machines.toml` gives it `orchestrator`. So do one that
-  has roles without `orchestrator` from `machines.toml`, and one that `satelle worker --start`
-  started without roles. Between machines that said no roles at their start, or `orchestrator`
+- Such a machine hands the role back, unless `machines.toml` gives it `lead`. So do one that
+  has roles without `lead` from `machines.toml`, and one that `satelle worker --start`
+  started without roles. Between machines that said no roles at their start, or `lead`
   among them, one that handed the role back leads only while none serves that can lead and did not
   hand it back, or while each of those has just
   [lost the lead by silence](#a-machine-that-lost-the-lead-by-silence).
@@ -2714,6 +3405,66 @@ docker run --detach --stop-timeout 30 --env SATELLE_CAN_RUN=orchestrator,builder
   left, start a new one in the same way: it fetches the ledger from the server first.
 - An item with no repository is worked on here while the container is prime. Its files
   are at the git remote of the factory, so the next prime goes on with them.
+
+### Several factories in one container
+
+One container can work for two or more factories, and lead them. A variable with `FACTORY_1_` before its name goes to the
+first factory alone, one with `FACTORY_2_` to the second, and so on:
+
+```sh
+docker run --detach --stop-timeout 30 --env SATELLE_SERVER=https://satelle.example \
+  --env SATELLE_CAN_RUN=lead,builder \
+  --env FACTORY_1_SATELLE_FACTORY_URL=https://git.example.com/team/one.git \
+  --env FACTORY_1_SATELLE_AGENT_SIGNIN_KEY --env FACTORY_1_SATELLE_GIT_TOKEN --env FACTORY_1_CODER_KEY \
+  --env FACTORY_2_SATELLE_FACTORY_URL=https://git.example.com/team/two.git \
+  --env FACTORY_2_SATELLE_AGENT_SIGNIN_KEY --env FACTORY_2_SATELLE_GIT_TOKEN --env FACTORY_2_CODER_KEY \
+  ghcr.io/orbelle/satelle-2-worker:COMMIT
+```
+
+- Any variable can have a number, also one of `agents.NAME.sign_in`. The order of the factories is that of their numbers.
+  The container is started in this way once one variable that begins with `SATELLE_` has a number.
+- **A variable without a number goes to every factory**, such as `SATELLE_SERVER` above. One with a number goes before it.
+  `SATELLE_FACTORY_URL`, `SATELLE_AGENT_SIGNIN_KEY` and `SATELLE_GIT_TOKEN` without a number end the start, because every
+  factory would get them. `SATELLE_HEALTH_PORT` has no number: the container answers once for all.
+- Each factory needs its own key, made with `--factory`. Where it has no `SATELLE_GIT_TOKEN`, git gets
+  [the token that the server gives](#without-a-git-token) for that factory.
+- Each has the folder `~/factories/N` as its home folder, with its sign-in, its clone in `work/factory`, its tools, its
+  temporary folder and its own copy of `satelle`. What is in it before the start stays, such as a `.gitconfig`.
+- Satelle sets `SATELLE_APART` for each of them itself. With it the sign-in of `gh` for a command is in that temporary folder,
+  so on the disk of the container while the command runs, and not in `/dev/shm`, which all of them share.
+- Each starts, works and leads as a container of its own would. One that cannot start is tried again every 30 seconds.
+  One that is `signed out`, that stands still or that has ended is started anew after 30 seconds. What runs for the others goes on.
+- `SATELLE_MAX_STORIES` and the other limits count for each factory. They share no places: each goes by the load of the
+  machine.
+- `docker exec CONTAINER satelle status` says for each factory, by its number and name, whether it is well, and if not, why.
+  The log says it whenever it changes, and names the factory before each line.
+- `satelle worker --in N COMMAND` does a command in the factory with that number, such as
+  `docker exec CONTAINER satelle worker --in 2 status`, or `story new FILE` with the full path of the file. The command
+  runs in the clone of that factory, and can read and write only what that factory can.
+- To add a factory or take one away, start the container anew with other variables.
+
+The container must [allow what keeps them apart](MACHINES.md#a-container-with-several-factories). Where it does not, it does not
+start, and says what is not allowed.
+
+**What is kept apart.** Nothing that runs for one factory, be it an agent, a step, a gate or the script of a secret, can
+read the key, the sign-in at the server or the git token of another. It can read and change no file in the folder of
+another, nor read the environment, the memory or the open files of its processes. So it cannot act on the other
+factory with `satelle` either.
+
+**What is not kept apart:**
+
+- A variable without a number, and each file outside `~/factories`: every factory can read them.
+- `/tmp`, `/var/tmp` and `/dev/shm`. Each factory has a temporary folder of its own, but a script that writes to one of these
+  by its name writes where the others read.
+- The names of files, and the command lines of processes.
+- Signals, and the mode of a file: a script of one factory can end a process of another, or shut it out of its files, and so disturb its work.
+- A socket in a folder of another factory, such as that of a helper that keeps passwords for git: what listens there
+  answers.
+- Docker, where the container can reach it: whoever can start containers can read everything.
+- The processors, the memory, the disk and the ports.
+
+Divide the factories over several containers, on several boxes, when somebody asks for a separation that goes further than
+this, or when a machine that leads is overloaded. Satelle does not choose which factories share a box: whoever sets up the boxes does.
 
 ### Whether a worker is well
 
@@ -2746,6 +3497,11 @@ secret, and nothing can be changed through the port.
   waited for: both are 200. So is a [machine check](#check-a-machine) that fails: the
   worker gets no work, but it checks itself again and needs no new start.
   `satelle status` and the page name what is missing.
+
+With [several factories](#several-factories-in-one-container) the answer has the phase of each, in the order of their numbers
+and without a name, such as `{"phases":["working","signing in"]}`. It is 503 only when each of them has a phase that is 503
+in the table. The worker then does not end: it starts each of them anew after 30 seconds. `satelle status` in the container
+calls a factory not well also while a step of its start fails and is tried again, which is 200 here.
 
 ### In a container service
 
@@ -2803,7 +3559,8 @@ properties:
 ```
 
 - The variables are those of the table above. `CODER_KEY` stands for the ones of
-  `agents.NAME.sign_in`.
+  `agents.NAME.sign_in`, which a worker without
+  [work of an agent](#what-a-worker-can-run) does not need.
 - Leave `git-token` and `SATELLE_GIT_TOKEN` out where the worker
   [needs no git token](#without-a-git-token).
 - While the package is private, give the service a sign-in for `ghcr.io` too. In
@@ -2830,13 +3587,14 @@ A step that needs docker cannot run where the service gives none. Azure Containe
 Apps gives none, because it allows no privileged container. A role for the workflow
 of such a step keeps it away from there:
 
-- A workflow with a step or gate that needs docker stands only in a role of its own,
+- A workflow with a step that needs docker stands only in a role of its own,
   such as `docker`, in `can_run.roles`. The machines with docker have that role in
   their `can_run`, beside the others that they shall take.
 - A container without docker is started with `SATELLE_CAN_RUN` that names only the
   other roles. Without the variable it would take the work of every workflow.
-- A role holds for the whole workflow. So where one gate needs docker, all steps and
-  gates of its workflow run on machines with docker.
+- A workflow in a role goes there with all steps and gates. Where only one gate needs
+  docker, the role can list that gate alone, as `{ gate = "NAME" }`, and its workflow
+  stays in another role.
 
 Any other step that needs something special, such as a sign-in of a person, names a
 role for it in the same way. See
@@ -2856,9 +3614,11 @@ satelle worker nut --tools    # also installs there what is missing of tools.tom
   it in as a device, joins it, checks each [tool](SUBSTRATE.md#toolstoml) of the
   factory, starts the service there and checks each agent as the service runs it.
   Each step is shown, and a fault with what mends it.
-- An agent that is not signed in or not installed there passes the check when its
-  fallback works there. The line of that agent says which of the two it is, and
-  that the fallback does its work.
+- An agent that fails there keeps only its own work from that machine. When its
+  fallback works there, the line of that agent says whether it is not installed,
+  not signed in or failing, and that the fallback does its work.
+- Where `machines.toml` gives that machine only roles without a step or gate that calls an
+  agent, no agent is checked there and none is told to trust the folder.
 - It needs ssh without a password to that machine, and a git remote for the factory
   and each repository. What that machine must have itself, such as access to those
   git remotes, is under [What a machine needs](MACHINES.md#what-a-machine-needs).
@@ -2869,7 +3629,10 @@ satelle worker nut --tools    # also installs there what is missing of tools.tom
 - A tool that is missing there, or of another version, is installed after a `yes`,
   or with `--tools`: from the address in the list, after its sha256, and for
   Satelle alone. The programs that are there stay as they are. While one is
-  missing the machine gets no work, and it says so.
+  missing the machine gets no work, and it says so. A missing program of an agent
+  keeps only the work of its agents away, and a missing tool that names
+  `repositories` or `workflows` only the work of these. On that machine itself
+  [`satelle machine tools`](#install-the-tools-on-this-machine) does this part.
 - Run it again at any time: it mends what is not right. Files that are not
   committed there, and a factory of another name, are left as they are.
 - The service ends with the ssh session until an administrator lets it linger, see
@@ -2883,10 +3646,12 @@ An agent session that a person opens in the factory knows nothing of Satelle by 
 in its chat. `satelle brief` prints what it needs to know:
 
 - the name of the factory and its folder,
+- that work that happens outside of Satelle is not recorded in it,
 - how a question is put to the operator with `satelle ask`, with the three kinds of an action, their keys and their
   answers,
 - the words of the factory, when it has some: `session.skill` in [The files of a factory](SUBSTRATE.md),
 - what waits for the orchestrator, and which messages, to the orchestrator and from outside, have no answer,
+- which [exception](#open-an-exception-for-an-outage) is open, or has ended without words on what was changed,
 - which answers of other factories are not marked as read, see [Ask another factory](#ask-another-factory).
 
 The brief has at most 8,000 characters. Each list says how many entries it has, and each entry is cut at 300 characters.
@@ -2895,7 +3660,9 @@ them.
 
 It prints nothing in a folder that is no factory, and nothing to an agent, a script or a gate that Satelle started.
 
-Run this once in the checkout of the factory, so that each session of Claude Code gets the brief:
+`satelle init` installs the brief in a new factory, so that each session of Claude Code and of pi gets it. In a factory
+that was made before, or where `init` left a file as it was, run the command of the program once in the checkout. For
+Claude Code:
 
 ```sh
 satelle claude install brief
@@ -2911,9 +3678,16 @@ satelle claude install brief
   program wrote. Every other hook stays, also a script of yours that calls `satelle` among other things, and so does all
   else in the file.
 - `satelle check` names each such hook in a note until then.
+- `satelle check` prints a note for each agent program with such an installer that an agent in `agents.toml` uses or that
+  is found on this machine, when no hook in the checked folder runs `satelle brief` at the start of its sessions, or for pi
+  when the file named below is not there. The
+  note names the program and the command, and is gone once the command was run in that folder. A script of yours that
+  calls `satelle brief` among other things is not seen.
+- `satelle check` prints another note when `satelle.toml` sets no `session.skill`: the brief then has no words of the
+  factory. A factory with only these notes passes, and neither asks the server anything.
 - A file that cannot be read as settings, or that is a link to a place outside of the checkout, is left as it is.
 
-For pi, run this once in the checkout:
+For pi:
 
 ```sh
 satelle pi install brief
@@ -2939,6 +3713,82 @@ where it has a hook for that whose output the session reads. Where it has none, 
 reads at the start, such as `AGENTS.md`, that it runs `satelle brief` first unless it already has the brief, and again
 after its context was compacted. Claude Code and pi may read that file too, and get the brief already.
 
+## Keep a session from what another repository owns
+
+`owns.toml` says which repository owns which command: see [owns.toml](SUBSTRATE.md#ownstoml). For the sessions that a
+person opens, run the line of each program that is used, once, in the checkout of the factory:
+
+```sh
+satelle claude install owns
+satelle grok install owns
+satelle agy install owns
+satelle pi install owns
+```
+
+| Program | The file that it writes |
+|---|---|
+| `claude` | `.claude/settings.json` |
+| `grok` | `.grok/hooks/satelle.json` |
+| `agy` | `.agents/hooks.json`, under the key `satelle-owns` |
+| `pi` | `.pi/extensions/satelle-owns.ts` |
+
+- Every other hook and setting in the file stays, and run again it changes nothing. Commit the file. The file for `pi` is
+  Satelle's alone: when it holds another text it is left as it is, and the command says so.
+- Whoever opens the factory needs `satelle` on the `PATH`.
+- `grok`, `agy` and `pi` read the file only once the person trusts the folder.
+- `grok` also reads the hook of `claude`. Where both are there, it asks once for each command.
+- An owned command does not run in such a session. The agent reads which command it was, which repositories own it, and that
+  the change is raised there with `satelle request`. A command that the file lists as reading runs, and so does one that it
+  does not name.
+- The answer comes from the applied files on this machine. It needs no server.
+- When Satelle cannot judge a command, such as when the applied file cannot be read, the command runs and the session shows
+  why. `agy` writes it to its log instead. So a fault of Satelle does not keep a session from mending it.
+
+A session of any other program cannot ask: Satelle has no hook for it.
+
+The agent of a step:
+
+- On `claude` it is asked before each command with nothing installed.
+- `grok` and `agy` take no such hook at their start. There the agent is held by the rules that Satelle passes, which name
+  the commands it may run. It is asked only where the file above is in the checkout of its repository.
+- `pi` does no step.
+
+It stops a slip and is no lock:
+
+- A command inside a script is not seen. Nor is one that another program starts, such as `env`, `timeout` or `xargs`.
+- A session that is opened in a checkout without the hook is not asked.
+
+### Open an exception for an outage
+
+In an outage a session may have to run what another repository owns. A person opens an exception for that repository, with
+the time that it may last and the reason, and ends it with what was changed:
+
+```sh
+satelle exception begin shop --for 2h "The shop does not answer, and its pipeline is down"
+satelle exception end "Set the memory of the shop to 1 GB"
+```
+
+- Every machine and the server first need a release that knows exceptions. Only then set `longest_exception` in
+  [owns.toml](SUBSTRATE.md#ownstoml), the longest time that an exception may last: a program from before that key cannot
+  read the file. Without the key no exception can be opened.
+- Only a person with the right `answer` opens one. An agent session, a script, a gate and an AI client are refused. A person
+  with that right or the orchestrator ends it.
+- While it is open, the sessions that a person opened run what that repository owns, on every machine that knows of it. What
+  other repositories own stays refused, also in one line with a command that is excepted. The agent of a step gets nothing
+  by it.
+- `exception begin` raises a request to bring the repository into line, by the workflow for requests. When no request can
+  be raised, no exception is opened. The request waits until the exception has ended. Until then it is not taken off hold
+  or moved to an end, and its words are not changed. Its text then names each command that ran, and what was changed.
+- An exception ends by itself when its time is over. The next owned command is refused, and the request goes on. The
+  orchestrator is shown that nobody has said what was changed, until `satelle exception end` says it. Those words are then
+  added to the request.
+- One exception is open at a time. The next is opened once the last one has ended and has its words.
+- The ledger holds who opened it, when, for how long and why, each owned command that ran under it, and who ended it, when
+  and with which words. A command stands there as `owns.toml` writes it, and never with its arguments. That it ran means
+  that the hook let it through: how it ended is not known.
+- `satelle status` and `satelle brief` show it with its repository, its reason and its end.
+- It works without the server too: see [When the server does not answer](#when-the-server-does-not-answer).
+
 ## Whether an orchestrator session is there
 
 With `session.gone_after` in `satelle.toml`, Satelle keeps when an orchestrator session was last heard:
@@ -2948,7 +3798,8 @@ With `session.gone_after` in `satelle.toml`, Satelle keeps when an orchestrator 
 gone_after = "15m"
 ```
 
-- A session is heard by each `satelle` command that it runs, from the start of the command to its end. So a session that
+- A session is heard by each `satelle` command that it runs, but for `satelle newer`, which writes nothing, from the start
+  of the command to its end. So a session that
   waits with `satelle query --wait` is there for as long as it waits, and for `session.gone_after` after its last
   command. A command that it left running, such as `satelle query --follow`, counts until it ends.
 - `satelle serve`, `satelle service run` and `satelle worker --start` count only when they are started, because they go on
@@ -2978,7 +3829,7 @@ A step of a workflow can let its agent act as the orchestrator, see
 what they have begun on:
 
 - `satelle begin` lists what waits for the orchestrator: since when, who has begun on it, and why the caller may not. An
-  item whose files the orchestrator lacks is among it.
+  item whose files the lead lacks is among it.
 - `satelle begin WHAT` says that the caller has begun on an item, an action, a blocker or limit, a message, each by its
   number, or a queue. Any act on it says so too.
 - `satelle leave WHAT` says that the caller has ended with it.
@@ -3022,6 +3873,26 @@ satelle claude install automode
 - A factory that was moved to another folder no longer knows its entries. Remove
   the old ones by hand.
 
+## When a machine calls the server
+
+`satelle serve` keeps one connection for notices open to the server for each joined factory that it serves. It goes to the
+address where the machine also makes its calls. A notice says only that there is something for this machine, such as
+work, a result or an answer. What it is comes with the call.
+
+| When | What the machine does |
+|---|---|
+| a notice comes | it calls at once; the notices that come while a call is under way lead to one call after it |
+| it has something to send itself, such as a result | it calls at once |
+| nothing happens | it calls every 5 seconds, which also renews the lease of the prime and those of the work |
+| the connection is not open | it calls every second while it has work and for 30 seconds after, and else every 5 seconds |
+
+- A lost connection loses no work. Work, results and answers then come with the calls alone.
+- The machine opens a lost connection again by itself, first after 1 to 2 seconds. While that fails, the pause grows to at
+  most a minute. Each machine tries at another moment.
+- When nothing has come over the connection for 45 seconds, the machine gives it up and opens another. The server writes at least
+  every 20 seconds.
+- With a server of an older release, which does not know the connection, the machine works by its calls alone.
+
 ## When the server does not answer
 
 With several machines, one is prime by a lease of 20 seconds that the server
@@ -3036,6 +3907,10 @@ is a worker in a container: it keeps to its lease as if there were others.
   minute, or `machine.prime_grace` in `satelle.toml`.
 - `satelle story new`, `satelle request` and `satelle story revise` on the machine that was prime
   are kept there, and carried out when it is prime again.
+- `satelle exception begin` and `satelle exception end` work on every machine that is signed in for a person. The
+  exception holds on that machine at once. The ledger has it, with each command that ran and the times as they were, and
+  its request is raised, once the server answers and `satelle serve` runs there. `satelle status` names what the prime then
+  refuses. See [Open an exception for an outage](#open-an-exception-for-an-outage).
 - Work that starts without the server lacks the
   [attachments](#what-comes-with-an-answer-a-message-or-a-request) of its item, and is told which.
 - `satelle message take` gives nothing out and ends with 75, so that no message goes out
@@ -3123,15 +3998,23 @@ question of `satelle query`, with more parts, for one factory or for up to 10:
 
 | Part | What it reads |
 |---|---|
-| `stories`, `actions`, `messages`, `releases`, `runs`, `machines`, `events` | rows, chosen with `where`, `give`, `order`, `most`, `skip` and `from` |
+| `stories`, `actions`, `messages`, `releases`, `work`, `runs`, `machines`, `events` | rows, chosen with `where`, `give`, `order`, `most`, `skip` and `from` |
 | `overview` | what runs, waits, needs a person, is for the orchestrator, is on hold and is held, and which messages to the orchestrator nobody has answered |
 | `story` | one story with its text, gates, reasons and ledger |
 | `find` | the stories by the filters of the page Stories, also by words |
 | `queues` | the queues, what they carry, and the tasks that took it |
 | `load` | the machines, agents and schedules |
+| `services` | how the copies of `satelle-server` and `satelle-hub` do, whether the hub answers, and how far the lists of the factory are behind |
 | `form` | what a story of the factory takes, with one that passed its first gates |
 | `act` | what became of an act: it waits, was carried out, or was refused and why |
 | `text` | the rest of a text that another answer cut |
+
+An AI client asks how the services do like this. The answer is that of
+[the call of the server](HOSTING.md#ask-by-a-call), and names no page:
+
+```json
+{"factories": ["north"], "parts": {"services": {}}}
+```
 
 `{"help": []}` lists the parts and the acts, and `{"help": ["stories", "move"]}` says what those take. A question that
 is wrong is answered with what would be right.
@@ -3495,6 +4378,147 @@ python3 alerts.py
 - The service is answered with the status of Satelle, so it sees that a post was not taken.
   For several alerts at once that is the highest one.
 
+## Let a check read the pages
+
+A check, such as a script that drives a browser, can see the live pages of a factory as a
+signed-in person with the right `see` does. It comes in as a reader: a member with a key for
+this one factory, which only sees and changes nothing. What it may do is under "Members" in
+[The files of a factory](SUBSTRATE.md).
+
+Update the server, the hub and every machine of the factory first. A prime with an older satelle
+leaves the ledger entries about the reader waiting on the server, until it is updated.
+
+1. Whoever has the right `manage` opens `SERVER/f/NAME/members` and, under "Add a reader", types
+   its name. It needs no role, also where the factory describes roles. The key is shown only
+   then.
+2. In the browser of the check, open `SERVER/auth/key`, paste the key and press "Sign in". A
+   script does the same: it fills in the field `key` and sends the form. The browser then shows
+   the page Active of the factory, and opens its other pages by their addresses.
+3. The sign-in ends by itself after an hour. From then on a page leads to the sign-in of a
+   person, and the check gives its key at `SERVER/auth/key` again.
+
+- Never put the key into an address: it would stay in histories and logs, and the server does not
+  take it from there. Keep it in a file that only the user of the check can read.
+- Use a browser profile of its own for the check. In one browser a sign-in with a key replaces that of a
+  person, and the other way round.
+- "Replace the key", in the view of the reader on the page Members, gives it a new key. "Take
+  out" ends the reader. The page asks once more before it does either. The old key, and each
+  browser that was signed in with it, is refused from the next request on.
+
+## Let a check sign in with a key pair
+
+A check that runs with nobody present, such as a test after a deployment, can open the pages of
+one factory with a private key. Nobody adds it as a member, and it uses no sign-in service. The
+public half is a setting of the server, and the private half stays with the check. A pair signs in
+at every server that has its public half in the settings.
+
+1. Make a pair. The second command prints the public half as the setting takes it:
+
+   ```sh
+   openssl genpkey -algorithm ed25519 -out check.pem
+   openssl pkey -in check.pem -pubout -outform DER | base64 -w0
+   ```
+
+   Keep `check.pem` where only the user of the check can read it, and never put it into a
+   repository.
+2. Give the server [both settings for checks](HOSTING.md#the-keys-of-checks), the public half and
+   the name of the one factory that it opens, and start it. When no factory of the server has that
+   name, or more than one, the sign-in is refused.
+
+The check signs in like this. It gets a value from the server, which is good once and for a minute,
+and signs it together with the address of the server and the fingerprint of its key:
+
+```sh
+SERVER=https://satelle.example
+KEY=SHA256:$(openssl pkey -in check.pem -pubout -outform DER | tail -c 32 | openssl dgst -sha256 -binary | base64 | tr -d =)
+VALUE=$(curl -sS -X POST "$SERVER/v1/challenge" | sed 's/.*"value": *"\([^"]*\)".*/\1/')
+STATEMENT='{"server":"'$SERVER'","key":"'$KEY'","value":"'$VALUE'"}'
+printf 'satelle check\n%s' "$STATEMENT" > proof
+SIGNATURE=$(openssl pkeyutl -sign -rawin -inkey check.pem -in proof | base64 -w0)
+rm proof
+curl -sS -c cookies --data-urlencode "statement=$STATEMENT" --data-urlencode "signature=$SIGNATURE" "$SERVER/auth/check"
+curl -sS -b cookies "$SERVER/f/NAME/now"
+```
+
+`SERVER` is written exactly as the setting of the server for its own address has it, without a
+slash at the end. A script that drives a browser sends the same two fields as a form to
+`/auth/check` from a page of the server, and the browser keeps the cookie.
+
+- The sign-in lasts an hour. It opens the pages of that factory as
+  [a reader](#let-a-check-read-the-pages) sees them, and changes nothing.
+- With the value of the cookie, in the header `Authorization: Bearer VALUE`, the check can also ask the
+  hub for the head of the ledger, `GET /v1/head?factory=NAME`, and for nothing else there. It can ask
+  the server [how the services do](HOSTING.md#ask-by-a-call), `GET /v1/services?factory=NAME`. The
+  cookie is `__Host-satelle-session` under https, and `satelle-session` without.
+- The log of the server has a line for each sign-in and for each one that is refused, with the
+  fingerprint of the key and the reason. The answer to the check does not say the reason.
+- To replace a key without a gap, set the old and the new public half and start every copy of the
+  server. Let the check use the new private half. Then set the new public half alone, and start
+  every copy again.
+- To take a key away, start the server without it. From then on the key, and each session that it
+  opened, is refused by every copy of the server and by the hub. To close the way in, empty both
+  settings and start the server.
+- The last start of a copy counts for all, so give every copy the same settings.
+- Before you go back to a release that does not know these settings, close the way in. That release
+  does not take the keys away.
+
+## Test the services that run
+
+One command signs in with the private key of [a pair](#let-a-check-sign-in-with-a-key-pair) and opens
+the main pages of one factory in a browser, as after a deployment. It runs in a checkout of this
+repository, on Linux with Go and chromium. The integration tests run the same program against the
+services that they build.
+
+```sh
+export SATELLE_TEST_CHECK_KEY="$(cat check.pem)"
+sh scripts/smoke.sh -server https://satelle.example -hub https://hub.satelle.example -factory NAME -limit 10s
+```
+
+- `SATELLE_TEST_CHECK_KEY` holds the private key itself, as `openssl genpkey` writes it, and not the
+  name of a file. The command takes it from nowhere else, never prints it, and gives it neither to
+  the browser nor to Playwright.
+- `-server` is the address of `satelle-server` exactly as its own setting has it, and `-hub` the
+  address of `satelle-hub`. `-factory` is the factory that the server opens to checks.
+- `-limit` is the longest that a page may take from its opening until its data is shown, and the
+  longest for each question to a service. It is also how long the lists of the factory may take to catch
+  up with its ledger. With `-limit 0` there is no limit, and lists that are behind fail at once.
+
+It asks both services for `/healthz`, signs in, asks the server [how the services do](HOSTING.md#ask-by-a-call),
+asks the hub for the head of the factory, and opens
+Active, Stories with the ended ones, Machines, and the first story of that list. Each page is opened
+once, and nothing is changed. A page passes when it shows the data of the factory. One that is
+behind or being read, or that shows a sign-in or an error, fails.
+
+From what the server says of the services it fails when:
+
+- no copy of a service is heard.
+- the hub does not answer the server.
+- a copy that is heard has no database that answers.
+- the lists of the factory are behind and do not catch up within the limit.
+
+Where the server does the work of the hub, no hub is missed. Give the address of the server as `-hub` there.
+
+Each thing that is well has a line, and that of a page says how long it took, such as
+`Stories 412ms`. Each fault has a line that begins with `smoke:`, names the service or the page, and
+says what it answered. The command goes on after a fault, so that one run names all of them. Without a sign-in
+how the services do, the head and the pages are not tried, and it says so.
+
+| It ends with | It means |
+| --- | --- |
+| 0 | Both services with their copies, the sign-in, the lists, the head and all pages are well. |
+| 1 | A service or a copy of it, the sign-in, the head or a page failed, a page took longer than the limit, or the lists did not catch up within it. |
+| 2 | The call is wrong, or the variable holds no private key. No service was asked. |
+| 69 | The browser or Playwright cannot be had, and no service was asked. The line begins `smoke: this test needs a Chromium` or `smoke: this test needs Playwright`, and says why. It says nothing about the services. |
+| 70 | The command could not be built. No service was asked. |
+
+The pages are opened with [Playwright](https://playwright.dev), in the chromium that is installed:
+the first of `chromium`, `chromium-browser`, `google-chrome`, `google-chrome-stable` and `chrome` on
+`PATH`, or the program that `SATELLE_TEST_BROWSER` names. The first run on a machine downloads
+Playwright from registry.npmjs.org and the Node.js that it runs on from nodejs.org, at pinned
+versions, and refuses a file whose checksum is another. They take about 135 MB in `satelle-test` in
+the cache folder of the user, which is `~/.cache` when `XDG_CACHE_HOME` does not say another. Later
+runs download nothing. The folder can be deleted at any time.
+
 ## Install a release
 
 A machine joins a factory without a source checkout or a Go toolchain. On Linux
@@ -3545,6 +4569,15 @@ satelle update
   checks it as the install script does. Then it puts it in the place of the
   program that runs it, and keeps the one before as `<name>.prev` beside it.
   When nothing is newer it says so. When a check fails, nothing is changed.
+- The [notes of a release](https://github.com/orbelle/satelle-2/releases) say when each
+  machine makes its state anew once after it. Where `serve` runs, it does that as it goes
+  on as the new program, and keeps the state for the commands. Elsewhere the first
+  command does. With a large ledger that can take minutes and more than 1 GB of memory.
+  A command that you give meanwhile waits for it, and later ones are as fast as before.
+  [When a command made the state again](#when-a-command-made-the-state-again)
+  says how the log shows it. The notes compare a release only with the one just before
+  it: when you skip releases, read the notes of those between too. They also say it
+  when it could not be found out.
 - You must be able to write the folder of the program, and its file system must take
   hard links, see [What a machine can do without](MACHINES.md#what-a-machine-can-do-without).
 - It touches no sign-in, factory or role, and does not ask the hub.
@@ -3583,12 +4616,25 @@ satelle update
   command. Each other machine installs exactly the release that the prime runs,
   with the same checks, and goes on as it in the same way. It never goes to an
   older one, nor to a build that is no release.
+- They do that one after the other. The first begins when the prime has its state in
+  place under the new release, and the next when the one before serves with that
+  release and has its state in place. The prime gives the turns, from the lowest number of a
+  machine to the highest. A machine that waits works on, and `satelle status` says
+  that it waits for its turn.
+- A machine that cannot take the release, is not heard any more, or has not come so far
+  within 10 minutes is passed over, and has its turn again after the others.
+- A machine whose program cannot read the applied commit waits for no turn, because it gets
+  no work until it has the release. Nor does one where a person runs `satelle update`.
+- The order needs a release that has it, on the prime and on the others. So the update that
+  brings it still goes to all at once.
+- [When a machine makes its state](#when-a-machine-makes-its-state) says when a machine
+  leads again after its update.
 - Set that key only when every machine runs a release that knows it. A program
   from before cannot read the applied commit then, and gets no work.
   The same goes for the table `parallel`.
 - `satelle status` and the page Status show what each machine runs, mark the
   one that differs from the prime, and say why it does not follow. `satelle status`
-  calls the prime orchestrator. Each release
+  says `leads now` of the prime. Each release
   of the prime is tried once: `satelle update` on the machine, a new start of
   its `serve`, or the next release of the prime goes on from there.
 - A new program that does not run is not taken: `serve` says so and stays as it
@@ -3615,8 +4661,8 @@ needed.
 ## Publish a release
 
 The images and the program are built and published on a machine of your own.
-GitHub only copies the worker's image into the registry: it builds nothing and
-runs no test. A release changes no server that runs:
+GitHub only copies images, and puts them on apps when it is asked to: it builds
+nothing and runs no test. A release changes no server that runs:
 [Hosting](HOSTING.md#run-the-image) says how to run its image, and how to update it.
 
 Each command takes the full commit. `RELEASE_BRANCH` names the released branch
@@ -3626,7 +4672,8 @@ Each command takes the full commit. `RELEASE_BRANCH` names the released branch
 1. `scripts/release/build.sh COMMIT` builds the program for Linux and macOS
    with `install.sh` and `SHA256SUMS`, an image archive for each of
    satelle-server, satelle-hub and the worker, and `release.json`: the
-   commit, the version and each image's kind, archive, the sha256 of that archive
+   commit, the version, the form of the kept state as `satelle version --state` prints
+   it, and each image's kind, archive, the sha256 of that archive
    and the digest by which a registry knows the image. It needs go,
    git, jq, tar, xz and gpgv, and neither docker nor the rights of root. It reads
    Debian's base image from Docker Hub and packages from `deb.debian.org`, and keeps
@@ -3639,13 +4686,67 @@ Each command takes the full commit. `RELEASE_BRANCH` names the released branch
    worker's archive from the draft to `ghcr.io/orbelle/satelle-2-worker`, under the
    commit and the version and with the digest of `release.json`. When the image does
    not get there, `publish.sh` fails with the address of the run and the release
-   stays a draft. Run again, it finishes what is missing. It needs `gh` with the
+   stays a draft. Run again, it finishes what is missing. Last it compares the form of
+   the kept state with that in `release.json` of the latest release. Unless both are
+   the same, the notes say that each machine makes its state anew. When it cannot find
+   that out, they say so too, and the release is published all the same. It needs `gh` with the
    scope `repo`, `curl` and `jq`; the right to push is the workflow's own. When the
    image cannot be pulled without a sign-in it says where an admin makes the package
    public, and publishes the release all the same.
 
 `make dist-release` builds the program's files locally into `dist-release/`
 (`go run ./cmd/dist -release -only linux/amd64` builds one platform).
+
+### Put a release on Fly
+
+`.github/workflows/swap.yml` puts the images of a published release on the app of the
+server and then on the app of the hub, at Fly. Publishing a release does not start it.
+
+```sh
+gh workflow run swap.yml -f tag=vX.Y.Z
+```
+
+The run is named `swap vX.Y.Z`. Before each app it waits until a reviewer of the
+environment confirms it: open the run at GitHub and choose "Review deployments". One run
+goes at a time, and the others wait. To go back to an older release, give its tag twice:
+
+```sh
+gh workflow run swap.yml -f tag=vX.Y.Z -f way_back=vX.Y.Z
+```
+
+For each app the workflow runs `scripts/release/swap.sh`, which
+
+- refuses a tag that is not published, a commit or an image that is not that of
+  `release.json`, and a release older than the live one without `way_back`;
+- gives one machine after the other the image, and goes on only when `/healthz` of that
+  machine names the commit and a database that answers;
+- changes nothing else. It compares the number of machines, their size and region and all
+  settings with what they were, and fails with the names of those that differ. The log
+  shows no value, since the logs of a public repository are public;
+- changes nothing when the release is live already, and says so.
+
+Each machine is one release of the app at Fly, so an app with two machines shows two for
+one swap, in its releases and in the activity of the organisation.
+
+A machine that is stopped is started while the others are replaced, and stopped at the
+end. When a run fails, the machines that it did not come to keep the older image, and one
+that it started stays started. Start the workflow again with the same tag: it does the
+rest. A machine that is started then stays so, and `fly machine stop` stops it. The log
+does not show what `flyctl` said. The releases and logs of the app at Fly do.
+
+Another repository that uses the workflow needs:
+
+- two apps at Fly that run already, with the strategy rolling. The first deployment is not
+  made here. A size in the `[[vm]]` of the last release has `cpu_kind`, `cpus` and
+  `memory`, and is that of the machines;
+- the environments `satelle-2-server` and `satelle-2-hub` at GitHub, each with a required
+  reviewer and with `main` as the only branch that may deploy;
+- in each environment the secret `FLY_API_TOKEN`, a deploy token of that app alone, and
+  the variables `FLY_APP` (the app), `FLY_ORG` (the slug of its organisation) and
+  `PUBLIC_ADDRESS` (such as `https://satelle.example`, where the app answers `/healthz`).
+
+The token is a secret of the environments and not of the repository. No workflow starts
+on a pull request, and one of a fork gets no secret.
 
 ## Where the full suite runs
 
@@ -3671,14 +4772,14 @@ holds one test for each of these paths and no other:
 2. A person signs a machine in, joins a factory, raises a story, tells the orchestrator on the web what they want of it, reads the answer, and sees it done and released.
 3. An AI client raises a story and reads how it goes.
 4. Several machines share the stories of a factory, one is killed in the middle, and each story ends once.
-5. The server is away for a while and comes back, and no work is lost or done twice.
+5. The two services are away together, and then each of them alone, and no work is lost or done twice.
 6. A machine takes a new release while an agent works, and the work goes on.
 7. A machine with nobody present becomes a worker, does a story, and leaves.
 8. The service works for the factories of a machine after it is installed.
-9. The server moves from two services to one while machines share the stories of a factory, and no work is lost or done twice.
+9. A person pastes a picture into an answer, and the work that goes on has it.
 10. A step asks for a decision, a person takes it on the web, and the story goes on with it.
 11. A factory does its recurring work on each machine, and a person sees it, starts it and puts it on hold.
-12. A person who is invited to a factory joins it, raises a request on the page and one with an AI client, follows only their own, and is taken out.
+12. A person who is invited to a factory joins it, raises a request and a story with an AI client, follows only their own, and is taken out.
 13. A monitoring service that is added to a factory puts its alert into the inbox, a repeat is counted there, also after the factory gave up its roles, it asks a question and reads the answer, and it is taken out.
 14. A member talks a request through with the agent, changes the draft, and somebody else raises the story, which gets done.
 15. A developer hands in a commit of a fork, and sees on its request what became of it.
@@ -3698,6 +4799,11 @@ holds one test for each of these paths and no other:
 29. The orchestrator of one factory asks another factory a question, reads the answer at its next turn, and marks it as read.
 30. A person moves the lead while a step raises a trial, the machine that leads now does the step again, and the story goes on.
 31. A person and their agent session change the factory from a machine that stands by, the prime carries it out, the person applies one commit and tries another that the prime did not have, and moves the lead to their machine from there.
+32. An owner adds a reader to a factory without roles, a browser signs in with its key and opens the live pages, and none opens any more once the reader is taken out.
+33. A check signs in to the server with a private key and nobody present, opens a story of its factory and reads the head of its ledger at the hub, and is refused once the server has started without its key.
+34. A person opens an exception while the server is away, their session runs what another repository owns, the person ends it, and once the server is back its request goes on with what ran and what was changed.
+35. An operator tests the services with one command, which signs in with a private key and opens the main pages in a browser, and reads how long each page took.
+36. An operator starts one container for two factories, it leads both and does a story of each, and one whose key is revoked leaves the other at work.
 
 Anything smaller is a unit test, beside the code.
 
@@ -3812,6 +4918,59 @@ The whole ledger is still read once at a start and at a join, for a file of
 events that was set aside, and for a session that judges a request to move a
 story or an action.
 
+### What serve takes around the script of a step
+
+`TestServeTakesAtMostFiveSecondsAroundTheScriptOfAStepWithALongLedger`
+(`cmd/satelle/around_perf_linux_test.go`) runs `satelle serve` for two factories, one
+with a ledger of 120,000 events and one with 240,000, both made by the test. Each
+has 150 open items with files, and 100 of them have a commit in a worktree. It then
+runs steps with `command` and `no_place`, and compares the times from started to
+finished in the ledger with those that the script notes. It fails when, at the median,
+
+- the time around the script is above 5 seconds, for an item with or without a
+  repository,
+- it is more than 1.2 times as long with twice as many events, or
+- it is more than 1.2 times as long after 500 steps of one serve as in its first 20.
+
+It takes about 5 minutes. The last two compare times of some hundredths of a second,
+so the machine should have no other heavy work:
+
+```sh
+taskset -c 0,1 go test -tags perf -count=1 -timeout 20m -v -run TestServeTakesAtMostFiveSecondsAroundTheScriptOfAStepWithALongLedger ./cmd/satelle
+```
+
+`MEASURED_SATELLE=/path/to/satelle` measures that program instead of the one
+that the test builds.
+
+Measured on 2026-12-31 on a machine with 4 processors (Intel Xeon Platinum 8370C,
+Linux 6.12), held to 2 of them. "Before" is revision 777b46a2, which still started git
+processes for the folders of items without commits, and "after" is revision 409abc56.
+The machine had more other work during "before". The parts are means in
+milliseconds, because means add up and medians do not. With 120,151 events:
+
+| Part | Before, with a repository | After, with a repository | Before, without | After, without |
+|---|---|---|---|---|
+| from started until the files are in place: other work on the item, fetch, files | 50.3 | 35.3 | 2.8 | 0.8 |
+| until the script begins: secrets, attachments, the start of the process | 28.9 | 20.9 | 18.7 | 17.2 |
+| the script | 2.7 | 2.1 | 3.1 | 1.9 |
+| until finished: judging, bringing in, the round of the loop, the record | 275.8 | 15.3 | 287.1 | 13.5 |
+| **from started to finished** | 357.7 | 73.5 | 311.7 | 33.5 |
+| steps | 120 | 120 | 20 | 20 |
+
+The time around the script at the median, in milliseconds:
+
+| | Before | After |
+|---|---|---|
+| 120,151 events, with a repository | 316.0 | 68.3 |
+| 120,151 events, without a repository | 217.2 | 31.1 |
+| 240,151 events, with a repository | 252.1 | 66.9 |
+| the first 20 steps of one serve | 387.2 | 70.5 |
+| 20 steps after 500 in the same serve | 203.1 | 65.3 |
+
+In another run of "after", the median of each group of 20 steps stayed between 62 and
+69 ms from the first step to the last of 520. The repositories of the test are small
+and its remotes are folders, so a real fetch takes longer than this.
+
 ### What a machine does when it becomes prime
 
 `TestAMachineThatBecomesPrimeWithFullProcessorsKeepsTheLead`
@@ -3870,9 +5029,11 @@ ledger, one run of each. This shows only what the program does when git is slow.
 ### What the pages cost on a real ledger
 
 `make measure-pages` loads each page of a factory 100 times, while 120 machines
-call the server, and prints what a load costs. It changes nothing and judges
-nothing. Give it a copy of a ledger. The machine that leads a factory has the
-ledger in `.satelle/runtime/ledger.db`, and every joined machine has the same one:
+call the server, and prints what a load costs. It changes nothing, and fails only
+when a load of one of the pages takes more than 10 statements, with the check of the sign-in and the visit. The look at the
+factory every 5 seconds goes by the time and not by the loads, so its statements are printed beside. Give it a copy of a ledger.
+The machine that leads a factory has the ledger in `.satelle/runtime/ledger.db`,
+and every joined machine has the same one:
 
 ```sh
 folder=$(mktemp -d)
@@ -3895,12 +5056,14 @@ they have few events.
 
 It needs Linux with systemd for the user, `taskset`, `chrt`, and
 [Postgres or Docker](#prerequisites). It takes about 15 minutes with a whole
-processor. With 6.25% a page can take seconds, and the 1400 loads take one to
+processor, after the server has read the ledger. It waits up to three hours for that, and says how long it took. With 6.25% a page can take seconds, and the 1400 loads take one to
 several hours. Choose some of the pages when that is too long. Other work on the
 machine makes the times longer.
 
-While it measures, the machines call as the program of this commit does: a prime
-and 60 machines that hold work each second, and the other 59 every five seconds.
+While it measures, the machines call as the program of this commit does: each of the
+120 keeps a connection for notices open, and calls at a notice and else every five
+seconds. With a server that does not know the connection, the prime and the 60
+machines that hold work call each second.
 The prime makes 1000 new events an hour, and the others fetch them. A machine
 that has no answer after ten seconds calls again as the program does, and another
 machine becomes prime when the prime is not heard for 20 seconds. Above the table
@@ -3936,11 +5099,29 @@ What the limits of the server rest on:
 - The database has no limit and is on the same machine. The way to a database
   elsewhere comes on top, once for each statement.
 
+### What the calls of the machines cost
+
+These tests measure what [a machine calls](#when-a-machine-calls-the-server):
+
+| Test | What it shows |
+|---|---|
+| `TestWhatTheCallsOfTwentyMachinesCost` | the calls and the statements of the server in a minute, with 10 and with 20 machines, at rest and at work, and what 120 come to by calculation; `COSTS_FOR=30s` makes each of its 8 measurements shorter than two minutes |
+| `TestWorkBeginsNoLaterWithNoticesThanWithoutThem` | the time from the start of a step in the ledger until its script runs on another machine |
+| `TestAQuietConnectionKeepsThePrimeAndEveryLeaseForFiveMinutes` | the lead and the leases stay while no notice comes |
+| `TestTheFirstPageTakesNoLongerWithTwiceTheMachines` | the first page of a factory with 20,000 stories, with 10 and with 20 machines, under 6.25% of a processor |
+| `TestAHundredAndTwentyMachinesAreAnsweredInTimeInAFactoryWithTwentyThousandStories` | how long a call takes with 120 machines |
+
+```sh
+go test -tags perf -p 1 -count=1 -timeout 60m -v -run 'TestWhatTheCalls|TestWorkBeginsNoLater|TestAQuietConnection|TestTheFirstPageTakesNoLonger' ./...
+```
+
 ## Checking a revision with make check
 
 ### Prerequisites
 
 - Go at the version `go.mod` names, `make` and `git`.
+- Chromium, and at the first run the network for
+  [what the test of the pages downloads](#test-the-services-that-run).
 - Postgres for the Postgres tests. The machine decides which: it gives
   `SATELLE_TEST_POSTGRES_URL`, or it has Docker.
 - With `SATELLE_TEST_POSTGRES_URL` the tests use the server that it names, and
@@ -3949,7 +5130,8 @@ What the limits of the server rest on:
     pooler that shares sessions;
   - Postgres 17, as in the container;
   - a login that is a superuser;
-  - room for the connections of the tests. The container allows 400.
+  - room for the connections of the tests: at least 100. The container allows
+    400.
 
   **It is never the database of a server in use, nor any database on that
   server.** A database that holds the tables of a Satelle server is refused
@@ -3960,13 +5142,30 @@ What the limits of the server rest on:
   roles with such a name are removed. A run removes its own when it ends. What a
   killed run left is removed by the next run. Several runs can use one server at
   the same time.
+
+  The tests of all runs with the same address share the connections of the
+  server, 16 for each test with a database, and a test waits while none are left.
+  With fewer than 400 connections a run is slower. With fewer than 100 it can
+  fail, because a single test has used 26.
 - Without the address, `cmd/with-postgres` (and a plain `go test`, once per
   package) uses Docker to start a throwaway
   `postgres:17-alpine` container. The container keeps its data in memory, on
-  a tmpfs of at most 1 GB.
+  a tmpfs. Its limit is a quarter of the memory that is free when the container
+  starts (`MemAvailable` of `/proc/meminfo`), but at least 1 GB and at most
+  3 GB. Where that cannot be read, it is 1 GB. The tmpfs takes memory only for
+  what is written to it.
   A guard process in a session of its own removes the container when the run
   ends, also when the run is killed with SIGKILL. When the guard is killed too,
   the container ends by itself.
+- A line that begins with `no room for the database of the tests: ` means that
+  the tests failed and that the throwaway container had reached its limit, which
+  the line gives. Look there first, and not in the change under test. Errors such
+  as `unexpected EOF` and `conn closed` in the same run can come from it, because
+  Postgres can end when it has no room. The line comes from `with-postgres` and
+  from a plain `go test`, and the exit code stays what it is without it. It never
+  comes for a server that `SATELLE_TEST_POSTGRES_URL` names. A plain `go test`
+  whose process is ended by a panic or by `-timeout` cannot print it, but
+  `with-postgres` still does.
 - When no Postgres can be reached in either way, `with-postgres` does not run its
   command. It exits 69, and its first line begins
   `with-postgres: no Postgres for the tests: ` and says what is missing. Any

@@ -87,7 +87,7 @@ workflow = "deploying"
 [depends]`)
 	w.write(w.path("workflows/image.toml"), flow("image", "image", "IMAGES"))
 	w.write(w.path("workflows/deploying.toml"), flow("deploying", "roll-out", "PRODUCTION"))
-	w.script(w.path("scripts/vault"), `echo "$SATELLE_SECRET" >> "$STAGE/reads"
+	w.script(w.path("scripts/vault"), `echo "$SATELLE_SECRET ${TRIAL_AMBIENT_TOKEN-}" >> "$STAGE/reads"
 tee /dev/stderr < "$STAGE/vault/$SATELLE_SECRET"`)
 	w.script(w.path("scripts/image"), `env > "$STAGE/image.env"
 printf 'title = "Roll out"\ntext = "built with %s"\ncategory = "deploy"\nrepository = "operator"\n' "$IMAGES" > "$STAGE/raise.toml"
@@ -129,7 +129,7 @@ exec "`+stand+"/"+name+`" "$@"`)
 	w.at("done", raised)
 	w.stop()
 
-	if got := w.read("reads"); got != "IMAGES\nIMAGES\nPRODUCTION\nPRODUCTION\n" {
+	if got := w.read("reads"); got != strings.ReplaceAll("IMAGES\nIMAGES\nPRODUCTION\nPRODUCTION\n", "\n", " "+ambientValue+"\n") {
 		t.Errorf("these were read: %q", got)
 	}
 	holds := func(name string, want ...string) {
@@ -240,7 +240,7 @@ func TestAGateWaitsForItsAnswerUntilItsSecretCanBeReadAgain(t *testing.T) {
 		said := w.ok("status")
 		return strings.Contains(said, "nobody looks for it: no machine can do it: it has not got secret IMAGES: secret IMAGES cannot be read: vault ended with exit status")
 	})
-	if lacks := w.status().Lacks; len(lacks) != 1 || lacks[0].What != "secret IMAGES" {
+	if lacks := w.lacksForWork(); len(lacks) != 1 || lacks[0].What != "secret IMAGES" {
 		t.Errorf("the machine lacks %+v", lacks)
 	}
 	looks := w.looks()

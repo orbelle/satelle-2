@@ -163,6 +163,7 @@ func TestWhoeverManagesConnectsAWorkspaceAndNamesItsChannels(t *testing.T) {
 	}
 
 	c := newChat(t)
+	withoutOldState(t, c.Owner)
 	seer, manager := c.member("bo", "seer"), c.member("mo", "manager")
 	c.sameAsNone(seer, "seer", slackAt)
 	if page := c.asksSlack(seer, "north", url.Values{"do": {"disconnect"}}); page.Status != http.StatusNotFound {
@@ -189,6 +190,9 @@ func TestWhoeverManagesConnectsAWorkspaceAndNamesItsChannels(t *testing.T) {
 	}
 	if page := c.listens(wishes); !strings.Contains(page.Body, "#cwishes") {
 		t.Errorf("the channel is not listed: %d\n%s", page.Status, page.Body)
+	}
+	if page := c.ann.Open(c.server + slackAt + "/channel-" + wishes); page.Status != http.StatusOK || !strings.Contains(page.Body, "#cwishes") {
+		t.Errorf("the page of the channel answers %d\n%s", page.Status, page.Body)
 	}
 	c.founded("south")
 	c.connects(c.ann, "south")

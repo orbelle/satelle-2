@@ -194,7 +194,7 @@ func TestOneFailureIsCountedOnceWhateverIsDescribedLater(t *testing.T) {
 			check("described", id, 1)
 		}
 		it := w.item(id)
-		it.Revision.Paths = []string{"elsewhere"}
+		it.Revision.Base = "elsewhere"
 		w.must(w.book.Revise(id, it.Revision, satelle))
 		w.open("host-1")
 		w.settle()
@@ -246,7 +246,7 @@ func TestARevisionReadBeforeWorkEndedIsNotRecordedAfterIt(t *testing.T) {
 		w.must(w.book.Finish(r, satelle))
 	}}
 	w.must((&session{Loop: w.loop}).observe(context.Background()))
-	if got := w.item("sto_1").Revision; !got.equal(after) {
+	if got := w.item("sto_1").Revision; got.ID != after.ID {
 		t.Fatalf("the ledger has gone back to revision %s", got.ID)
 	}
 }

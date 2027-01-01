@@ -2,7 +2,6 @@ package pages
 
 import (
 	"context"
-	"crypto/rand"
 	"fmt"
 	"net/http"
 	"slices"
@@ -53,16 +52,7 @@ func sized(bytes int64) string {
 }
 
 func takesFiles(a cloud.Act) bool {
-	return replies(a) || a.What == cloud.ActTell || a.What == cloud.ActRequest
-}
-
-func (p page) Raises() *form {
-	if p.Account == nil || !p.access.May(engine.RightAsk) || !p.applied.TakesRequests() {
-		return nil
-	}
-	f := p.form(cloud.Act{What: cloud.ActRequest})
-	f.Seed = rand.Text()
-	return &f
+	return replies(a) || a.What == cloud.ActTell
 }
 
 func (p page) attach(a cloud.Act) *attach {
@@ -162,7 +152,7 @@ func (h *Pages) sentAs(ctx context.Context, k *kept, act string, n int) (about s
 	}
 	access, e := h.source.Access(ctx, k.id), k.settled(act)
 	about = e.Subject
-	it := k.item(about)
+	it := k.inFull(about)
 	came := cameWith(it, e.Sequence)
 	if len(came) == 0 && access.May(engine.RightSee) {
 		acts, err := h.source.Acts(ctx, k.id, act)
@@ -189,7 +179,7 @@ func (p page) Enclosed(it *engine.Item) (all []attached) {
 	for _, a := range it.Attached {
 		if a.With == engine.WithRequest && a.Event != of {
 			of = a.Event
-			all = append(all, p.attached(cloud.Act{ID: p.kept.side(it.ID).facts.acts[of]}, it, of)...)
+			all = append(all, p.attached(cloud.Act{ID: p.kept.actAt(it.ID, of)}, it, of)...)
 		}
 	}
 	return all

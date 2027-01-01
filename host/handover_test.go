@@ -441,8 +441,11 @@ func TestAnExecThatFailsEndsWhatRuns(t *testing.T) {
 	pid := m.atWork("sto_exec")
 	m.handsOver()
 	nothing := filepath.Join(t.TempDir(), "nothing")
-	write(t, nothing, "this is no program")
+	write(t, nothing, "\x7fELF, and no program")
 	holds(t, GoOn(Replaced{nothing}, []string{nothing}, nil, []*Factory{m.Factory}), nothing+" cannot be started")
+	if about, err := os.Stat(nothing); err != nil || about.Mode() != 0o644 {
+		t.Errorf("the mode of the program is %v, %v", about.Mode(), err)
+	}
 	m.nothingIsLeft(pid)
 	if n := m.trial.counts("sto_exec"); n[engine.OpLapsed] != 1 || n[engine.OpStarted] != 1 {
 		t.Errorf("the record is %v", n)
@@ -504,9 +507,9 @@ func TestANewProgramKnowsAtOnceWhatItsHostHas(t *testing.T) {
 				t.Parallel()
 				s := newSite(t, cloudtest.Migrated(t))
 				s.hands = true
-				fl := s.fleet(2, "secrets = [\"ONE\"]\n[secrets.ONE]\ncommand = \"one\"\n",
+				fl := s.fleet(2, "secrets = [\"ONE\"]\n[secrets.ONE]\ncommand = \"one\"\n[checks.\"a database\"]\nscript = \"fit\"\nsteps = { small = [\"first\"] }\n",
 					map[string]string{"small.toml": works, "../skills/do.md": "Do it.\n", "../agents.toml": coder},
-					map[string]string{"one": "echo asked >> $PWD/../asked\necho a-value-of-one-4712\n"})
+					map[string]string{"one": "echo asked >> $PWD/../asked\necho a-value-of-one-4712\n", "fit": "echo a database of version 17\n"})
 				fl.able("coder")
 				a, m := fl.hosts[0], fl.hosts[1]
 				if prime {
@@ -520,7 +523,9 @@ func TestANewProgramKnowsAtOnceWhatItsHostHas(t *testing.T) {
 						a.atWork(id)
 					}
 				}
-				m.until("its check passes", func() bool { return m.checkNow().State == cloud.CheckPassed })
+				m.until("its check passes and it has the secret", func() bool {
+					return m.checkNow().State == cloud.CheckPassed && slices.Contains(m.able.offer(nil).Has, secretOf("ONE")) && slices.Contains(m.able.offer(nil).Has, "check a database")
+				})
 				before := m.able.offer(nil)
 				asked := read(t, filepath.Dir(m.Root), "asked")
 				load, err := json.Marshal(cloud.Load{Number: 1, Most: 1, Why: "it is so"})
@@ -550,6 +555,9 @@ func TestANewProgramKnowsAtOnceWhatItsHostHas(t *testing.T) {
 				o, ok := offered(cloud.Host{Offer: f.offer(t.Context())})
 				if o.Check.State != cloud.CheckPassed || len(o.Check.Parts) == 0 {
 					t.Errorf("after the change of its program its check is %+v", o.Check)
+				}
+				if p := partOf(t, o.Check, "a database"); !p.Passed || p.Why != "a database of version 17" {
+					t.Errorf("after the change of its program the named check is %+v", p)
 				}
 				if !ok || o.Items != before.Items || o.Load == nil || o.Load.Why != "it is so" || !slices.Equal(o.Has, before.Has) || !maps.Equal(o.Lacks, before.Lacks) ||
 					!slices.Contains(o.Has, agentOf("coder")) || !slices.Contains(o.Has, secretOf("ONE")) {
@@ -615,4 +623,70 @@ func TestWorkThatTheNextProgramTakesOverGoesOnWhenItYieldsAtOnce(t *testing.T) {
 	a.opens("sto_1")
 	b.once("sto_1")
 	fl.begins("sto_1", 1)
+}
+
+func TestWorkGoesOnWhileItsMachineMakesItsState(t *testing.T) {
+	t.Parallel()
+	for name, prime := range map[string]bool{"on a machine that stands by": false, "on the prime, after the lead has moved": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := newSite(t, cloudtest.Migrated(t))
+			fl, a, b := s.handing("", map[string]string{"small.toml": twoSteps, "rules.toml": seen}, map[string]string{"hold": perHost, "look": "test -e made-$SATELLE_ITEM\n"})
+			on, leads, id := b, a, "sto_2"
+			fl.works(a, "sto_1")
+			if prime {
+				on, leads, id = a, b, "sto_1"
+			} else {
+				fl.works(b, "sto_2")
+			}
+			a.sentAll()
+			if r := on.handsOver(); len(r.Work) != 1 {
+				t.Fatalf("%+v was handed over", r.Work)
+			}
+			letGo := on.holdsState("satelle 2.9.2")
+			if prime {
+				s.passes(cloud.LeaseLife, a)
+				b.says("this machine is prime under number")
+			}
+			on.serveNext(takes)
+			time.Sleep(pastTheLease)
+			on.opens(id)
+			leads.until("the result of the step counts", func() bool { return len(leads.finished(id, "first")) == 1 })
+			if !on.makesState() {
+				t.Error("its state is in place already, so this shows nothing")
+			}
+			letGo()
+			leads.once(id)
+			fl.begins(id, 1)
+			a.opens("sto_1")
+		})
+	}
+}
+
+func TestWhetherASessionHadStartedIsKnownAfterAChangeOfTheProgram(t *testing.T) {
+	t.Parallel()
+	w := newTrial(t)
+	for name, c := range map[string]struct{ began, older, want bool }{
+		"it had started":                        {true, false, true},
+		"it had not started":                    {false, false, false},
+		"the earlier program did not record it": {false, true, true},
+	} {
+		c0 := &child{session: newUUID(), agent: Agent{Program: "claude"}, exited: true, answer: answer{began: c.began}}
+		must(t, os.MkdirAll(w.sessionDir(c0.session), 0o755))
+		p, err := c0.recorded(w.Factory, &loans{})
+		must(t, err)
+		text, err := json.Marshal(p)
+		must(t, err)
+		if c.older {
+			text = []byte(strings.Replace(string(text), `"Unbegun":true`, `"Unheard":true`, 1))
+		}
+		var kept process
+		must(t, json.Unmarshal(text, &kept))
+		again, err := kept.child(w.Factory)
+		must(t, err)
+		again.log.Close()
+		if again.answer.began != c.want {
+			t.Errorf("%s: after the change the session had started: %t", name, again.answer.began)
+		}
+	}
 }

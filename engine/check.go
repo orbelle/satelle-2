@@ -230,12 +230,16 @@ func (c *checker) step(at string, w Workflow, name string, s Step) {
 	if s.Prime && s.Agent == "" && s.Command == "" {
 		c.faults.add("%s: it has prime, and only the work of an agent or a command is given to a machine", at)
 	}
-	if s.NoPlace && s.Command == "" {
-		why := ""
-		if s.Agent != "" {
-			why = ": the work of an agent is long and loads the machine, so it waits for a place"
+	if s.PrimeOffers != nil && !s.Prime {
+		c.faults.add("%s: it has prime_offers, and only a step with prime = true waits for what the prime offers", at)
+	}
+	for _, word := range s.PrimeOffers {
+		if c.set.Offers == nil || c.set.Offers.Scripts[word] == "" {
+			c.faults.add("%s: prime_offers names %q, and offers.scripts names no script for it", at, word)
 		}
-		c.faults.add("%s: it has no_place, and only a step with a command can go without a place%s", at, why)
+	}
+	if s.NoPlace && s.Agent == "" && s.Command == "" {
+		c.faults.add("%s: it has no_place, and only a step with an agent or a command can go without a place", at)
 	}
 	c.orchestrates(at, s)
 	if s.Trials < 0 {
@@ -268,6 +272,7 @@ func (c *checker) step(at string, w Workflow, name string, s Step) {
 	}
 	c.words(at, "step", s.Person, "satelle status shows only that the work of the step asks", s.Question, s.Yes, s.No)
 	c.principles(at, s.Principles, s.Agent != "")
+	c.addsTags(at, s.AddsTags, s.Agent != "")
 	c.gates(at, append(s.Gates, s.Needs, s.BeforePush))
 	c.beforePush(at, s)
 	c.raises(at, s)
@@ -288,8 +293,8 @@ func (c *checker) beforePush(at string, s Step) {
 		c.faults.add("%s: it has before_push, and only the work of an agent or a command makes a commit", at)
 	}
 	for _, name := range s.BeforePush {
-		if g, ok := c.set.Gates[name]; ok && (g.Command == "" || g.Room != 0 || g.Apart) {
-			c.faults.add("%s: before_push names gate %s, and only a gate with command, and without room and apart, is judged before the push", at, name)
+		if g, ok := c.set.Gates[name]; ok && (g.Command == "" || g.Room != 0 || g.Apart || g.Heavy) {
+			c.faults.add("%s: before_push names gate %s, and only a gate with command, and without room, apart and heavy, is judged before the push", at, name)
 		}
 	}
 }
@@ -427,6 +432,12 @@ func (c *checker) gate(name string, g Gate) {
 	if g.Satelle && g.Review == "" {
 		c.faults.add("%s: it has satelle, and only a cold reader runs its commands", at)
 	}
+	if g.NoTools && g.Review == "" {
+		c.faults.add("%s: it has no_tools, and only a cold reader can go without tools", at)
+	}
+	if g.NoTools && g.Satelle {
+		c.faults.add("%s: it has no_tools and satelle, and a reader without tools runs no command", at)
+	}
 	if g.Criteria && g.Room != 0 {
 		c.faults.add("%s: it has criteria and room, and what judges the room does not judge the story", at)
 	}
@@ -451,8 +462,18 @@ func (c *checker) gate(name string, g Gate) {
 	}
 	c.words(at, "gate", g.Person, "satelle status shows the text of the change instead", g.Question, g.Yes, g.No)
 	c.principles(at, g.Principles, g.Review != "")
+	c.addsTags(at, g.AddsTags, g.Review != "")
 	if g.Apart && g.Person != "" {
 		c.faults.add("%s: it has apart = true, and a person is no machine", at)
+	}
+	if g.Heavy && g.Command == "" {
+		c.faults.add("%s: it has heavy = true, and only a gate with command is counted as heavy", at)
+	}
+	if g.NoPlace && g.Command == "" && g.Review == "" {
+		c.faults.add("%s: it has no_place, and only a gate with a command or a cold reader can go without a place", at)
+	}
+	if g.NoPlace && g.Apart {
+		c.faults.add("%s: it has no_place and apart, and a gate that needs no place is not marked to run apart", at)
 	}
 	c.evidence(at, name, g)
 }
@@ -489,6 +510,19 @@ func (c *checker) principles(at string, names []string, reads bool) {
 		c.listed[name] = true
 		if _, ok := c.set.Principles[name]; !ok {
 			c.faults.add("%s names principle %q, which does not exist", at, name)
+		}
+	}
+}
+
+func (c *checker) addsTags(at string, tags []string, answers bool) {
+	if len(tags) != 0 && !answers {
+		c.faults.add("%s: it has adds_tags, and only an agent names tags in its answer", at)
+	}
+	for _, tag := range tags {
+		if !isTag(tag) {
+			c.faults.add("%s: adds_tags holds %q, and a tag is one word", at, tag)
+		} else if names := c.set.fixes(tag); names != "" {
+			c.faults.add("%s: adds_tags holds %q, and %s names it, so no agent may add it", at, tag, names)
 		}
 	}
 }

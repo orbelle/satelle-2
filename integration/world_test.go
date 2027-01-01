@@ -30,7 +30,7 @@ const buildThePrograms = `
 to=$1
 platform=$2
 mkdir -p "$to/source" "$to/releases/download" "$to/releases/latest"
-go build -o "$to/" ./cmd/satelle-hub ./cmd/satelle-server
+go build -o "$to/" ./cmd/satelle-hub ./cmd/satelle-server ./cmd/smoke
 git ls-files -z --cached --others --exclude-standard | tar --null --ignore-failed-read -T - -cf - | tar -xf - -C "$to/source"
 cd "$to/source"
 git init -q -b main
@@ -78,10 +78,12 @@ type world struct {
 	slack        *slacktest.Slack
 	github       *githubtest.GitHub
 	contents     *blobtest.Store
+	check        *cloudtest.Check
 	browser      *browsertest.Browser
 	services     []*service
 	runs         []*testutil.Program
 	machines     []*machine
+	leftOpen     bool
 }
 
 func newWorld(t *testing.T) *world {
@@ -174,12 +176,10 @@ func (s *service) kill() {
 	s.w.kill(s.program)
 }
 
-const tellsTheHub = "SATELLE_SERVER_HUB_URL="
-
 func (w *world) pages(hub *service) *service {
 	w.t.Helper()
 	s := &service{Address: testutil.Hold(w.t), w: w, name: "satelle-server"}
-	s.env = []string{"SATELLE_SERVER_BASE_URL=" + s.URL, tellsTheHub + hub.URL,
+	s.env = []string{"SATELLE_SERVER_BASE_URL=" + s.URL, "SATELLE_SERVER_HUB_URL=" + hub.URL,
 		"SATELLE_SERVER_DATABASE_URL=" + w.db.Server, "SATELLE_SERVER_OIDC_ISSUER=" + w.issuer.URL, "SATELLE_SERVER_OIDC_CLIENT_ID=satelle",
 		"SATELLE_SERVER_OIDC_CLIENT_SECRET=provider-secret-1", "SATELLE_SERVER_OIDC_NAMESPACE=stand-in", "SATELLE_SERVER_OWNER_EMAIL=ann@example.com",
 		"SATELLE_SERVER_OWNER_PRINCIPAL=ann", "SATELLE_SERVER_HUB_LOGIN=" + w.db.HubRole, "SATELLE_SERVER_HUB_PASSWORD=" + cloudtest.Password}
@@ -200,6 +200,9 @@ func (w *world) pages(hub *service) *service {
 		s.env = append(s.env, "SATELLE_SERVER_ATTACHMENTS_BUCKET="+w.contents.Bucket, "SATELLE_SERVER_ATTACHMENTS_ENDPOINT="+w.contents.Endpoint,
 			"SATELLE_SERVER_ATTACHMENTS_ACCESS_KEY_ID="+w.contents.KeyID, "SATELLE_SERVER_ATTACHMENTS_SECRET_ACCESS_KEY="+w.contents.Secret)
 	}
+	if w.check != nil {
+		s.env = append(s.env, "SATELLE_SERVER_CHECK_KEYS="+w.check.Public, "SATELLE_SERVER_CHECK_FACTORY=trial")
+	}
 	return s
 }
 
@@ -211,9 +214,16 @@ func (w *world) signsInAt(s *service) {
 
 func (w *world) serveThePages() {
 	w.t.Helper()
-	w.db, w.issuer = cloudtest.Empty(w.t), oidctest.New(w.t, "satelle", "provider-secret-1")
+	w.issuer = oidctest.New(w.t, "satelle", "provider-secret-1")
+	if w.db.Server == "" {
+		w.db = cloudtest.Empty(w.t)
+	}
 	hub := &service{Address: testutil.Hold(w.t), w: w, name: "satelle-hub"}
 	hub.env = []string{"SATELLE_HUB_BASE_URL=" + hub.URL, "SATELLE_HUB_DATABASE_URL=" + w.db.Hub}
+	if w.contents != nil {
+		hub.env = append(hub.env, "SATELLE_HUB_ATTACHMENTS_BUCKET="+w.contents.Bucket, "SATELLE_HUB_ATTACHMENTS_ENDPOINT="+w.contents.Endpoint,
+			"SATELLE_HUB_ATTACHMENTS_ACCESS_KEY_ID="+w.contents.KeyID, "SATELLE_HUB_ATTACHMENTS_SECRET_ACCESS_KEY="+w.contents.Secret)
+	}
 	server := w.pages(hub)
 	w.services = []*service{server, hub}
 	for _, s := range w.services {
@@ -291,7 +301,7 @@ func (w *world) carriedOut(sent *browsertest.Page) (last *browsertest.Page) {
 
 func (w *world) pageShows(id, step string) bool {
 	w.t.Helper()
-	return strings.Contains(w.open("/f/trial/stories/"+id), `<tr aria-current="step"><td>`+step+`</td>`)
+	return regexp.MustCompile(`<tr aria-current="step"><td><span class="[^"]*">` + regexp.QuoteMeta(step) + `</span></td>`).MatchString(w.open("/f/trial/stories/" + id))
 }
 
 type machine struct {
@@ -363,22 +373,34 @@ type standing struct {
 	Runs    []struct{ Item, Step, Worker string }
 	Joined  struct {
 		Unsent int
+		Types  map[int]string
 		Hosts  []struct {
 			ID                  int
 			Version             string
 			Prime, This, Serves bool
+			Offer               struct{ Type string }
 		}
 	}
 	Session struct {
 		There bool
 		Heard *time.Time
 	}
+	Troubles []struct{ Title string }
 }
 
 func (s standing) prime() bool {
 	for _, h := range s.Joined.Hosts {
 		if h.This {
 			return h.Prime
+		}
+	}
+	return false
+}
+
+func (s standing) otherIs(kind, said string) bool {
+	for _, h := range s.Joined.Hosts {
+		if !h.This && s.Joined.Types[h.ID] == kind && h.Offer.Type == said {
+			return true
 		}
 	}
 	return false
@@ -396,6 +418,17 @@ func (m *machine) status() (s standing) {
 	m.w.t.Helper()
 	m.reads(&s, "status")
 	return s
+}
+
+func (m *machine) lackIsListed() (actions int) {
+	m.w.t.Helper()
+	if testutil.LandlockLacks() == nil {
+		return 0
+	}
+	m.w.await("status lists that agents are not kept from secrets", func() bool {
+		return slices.ContainsFunc(m.status().Troubles, func(t struct{ Title string }) bool { return t.Title == "agents kept from secrets: missing" })
+	})
+	return 1
 }
 
 type entry struct {

@@ -34,12 +34,15 @@ const (
 	signInPath   = "/auth/login"
 	callbackPath = "/auth/callback"
 	signOutPath  = "/auth/logout"
+	readerPath   = "/auth/key"
+	checkPath    = "/auth/check"
 	devicePath   = "/device"
 	eventsPath   = "/events"
 	keysPath     = "/keys"
 	settingsPath = "/settings"
 	clientsPath  = "/clients"
 	changePath   = "/clients/change"
+	replayPath   = "/replay"
 
 	flowLife = 10 * time.Minute
 	every    = 1
@@ -59,7 +62,7 @@ type Config struct {
 	Slack     *slack.Carrier
 	GitHub    *github.App
 	Contents  *blob.Store
-	Form      string
+	Fills     time.Duration
 	Still     bool
 }
 
@@ -81,6 +84,8 @@ type web struct {
 	over     context.Context
 	stop     context.CancelFunc
 	made     map[string]leaf
+	starting sync.Mutex
+	replays  sync.WaitGroup
 }
 
 type Site struct {
@@ -88,9 +93,7 @@ type Site struct {
 	web *web
 }
 
-func (s Site) Round(ctx context.Context) (more bool, err error) {
-	return s.web.pages.Round(s.web.Report.Under(ctx, service.KindService, "state"), s.web.store, false)
-}
+func (s Site) Round(ctx context.Context) error { return s.web.fills(ctx) }
 
 func (s Site) Run(ctx context.Context) {
 	var clearing sync.WaitGroup
@@ -99,12 +102,32 @@ func (s Site) Run(ctx context.Context) {
 	}
 	if !s.web.Still {
 		clearing.Go(func() {
-			s.web.pages.Run(s.web.Report.Under(ctx, service.KindService, "state"), s.web.store, func(err error) { s.web.Log.Printf("the state of a factory cannot be brought forward: %v", err) })
+			unnamed := time.Time{}
+			for once := time.NewTicker(cmp.Or(s.web.Fills, fillEach)); ; {
+				if time.Since(unnamed) > unnameEach {
+					unnamed = time.Now()
+					if err := s.web.unnames(ctx); err != nil && ctx.Err() == nil {
+						s.web.Log.Printf("the names of files of the release before cannot be taken away: %v", err)
+					}
+				}
+				if err := s.web.fills(ctx); err != nil && ctx.Err() == nil {
+					s.web.Log.Printf("the live rows of a factory cannot be filled: %v", err)
+				}
+				select {
+				case <-ctx.Done():
+					once.Stop()
+					return
+				case <-once.C:
+				}
+			}
 		})
 	}
 	<-ctx.Done()
+	s.web.starting.Lock()
 	s.web.stop()
+	s.web.starting.Unlock()
 	clearing.Wait()
+	s.web.replays.Wait()
 }
 
 func New(c Config, provider *oidc.RP, s *service.Service, held *store.Server, machines http.Handler) Site {
@@ -140,12 +163,18 @@ func New(c Config, provider *oidc.RP, s *service.Service, held *store.Server, ma
 	at(service.KindPublic, "GET "+feedPath, plain("application/atom+xml; charset=utf-8", w.feed()))
 	page("GET "+signInPath, w.signIn)
 	page("GET "+callbackPath, w.callback)
+	page("GET "+readerPath, w.askReaderKey)
+	page("POST "+readerPath, w.readerSignIn())
+	page("POST "+checkPath, w.checkSignIn())
 	page("POST "+signOutPath, w.signedIn(w.signOut))
 	page("GET "+devicePath, w.signedIn(w.device))
 	page("POST "+devicePath, w.signedIn(w.decide))
 	page("GET "+settingsPath, w.signedIn(w.settings))
 	page("GET "+keysPath, w.signedIn(w.settings))
 	page("POST "+keysPath, w.signedIn(w.revokeKey))
+	page("GET "+cloud.LogzPath, w.signedIn(w.logz))
+	page("GET "+replayPath, w.signedIn(w.replayable))
+	page("POST "+replayPath, w.signedIn(w.replay))
 	page("GET "+clientsPath, w.signedIn(w.clients))
 	page("POST "+clientsPath, w.signedIn(w.endClient))
 	page("GET "+changePath, w.signedIn(w.askChange))
@@ -171,6 +200,7 @@ func New(c Config, provider *oidc.RP, s *service.Service, held *store.Server, ma
 		service.Write(out, http.StatusOK, cloud.Address{Hub: w.Hub})
 		return nil
 	})
+	machine("GET "+cloud.ServicesPath, w.services)
 	machine("POST "+cloud.DevicePath, w.ask)
 	machine("POST "+cloud.TokenPath, w.redeem)
 	machine("POST "+cloud.RevokePath, w.revoke)
@@ -181,6 +211,7 @@ func New(c Config, provider *oidc.RP, s *service.Service, held *store.Server, ma
 	machine("POST "+cloud.ChallengePath, w.challenge)
 	machine("POST "+cloud.KeyTokenPath, w.redeemKey)
 	machine("POST "+cloud.GitTokenPath, w.gitToken)
+	machine("POST "+cloud.GitHubPath, w.gitHub)
 	at(service.KindMachine, "POST "+cloud.RequestsPath, w.turns.gate(w.Machine(w.keyed(engine.RightAsk, w.post))))
 	at(service.KindMachine, "GET "+cloud.RequestsPath+"/{request}", w.turns.gate(w.Machine(w.keyed(engine.RightFollow, w.became))))
 	at(service.KindMachine, "GET "+cloud.ItemsPath+"{item}", w.turns.gate(w.Machine(w.item)))
@@ -246,6 +277,8 @@ func local(to string) string {
 type session struct {
 	store.Account
 	secret  string
+	reader  bool
+	check   bool
 	client  store.Client
 	service store.Service
 	files   []received
@@ -265,11 +298,22 @@ func (s session) maker(factory string) string {
 func (s session) form() string { return derived(s.secret, "form") }
 
 func (w *web) session(r *http.Request) (session, error) {
-	secret := w.get(r, "session")
+	return w.opened(r.Context(), w.get(r, "session"), visits(r))
+}
+
+func (w *web) opened(ctx context.Context, secret, factory string) (session, error) {
 	if secret == "" {
 		return session{}, cloud.ErrNotFound
 	}
-	account, err := w.store.Session(r.Context(), secret)
+	if secret, reader := strings.CutPrefix(secret, readerMark); reader {
+		account, err := w.store.Reading(ctx, secret)
+		return session{Account: account, secret: secret, reader: true}, err
+	}
+	if secret, check := strings.CutPrefix(secret, cloud.CheckMark); check {
+		account, err := w.store.Checking(ctx, secret)
+		return session{Account: account, secret: secret, reader: true, check: true}, err
+	}
+	account, err := w.store.Visits(ctx, secret, factory)
 	return session{Account: account, secret: secret}, err
 }
 
@@ -306,6 +350,9 @@ func (w *web) signedInBy(read func(http.ResponseWriter, *http.Request, *session)
 		}
 		if err != nil {
 			return err
+		}
+		if s.reader && !reads(r) {
+			return errOnlyReads
 		}
 		if r.Method == http.MethodPost {
 			done, err := read(out, r, &s)
@@ -360,6 +407,7 @@ func (w *web) callback(out http.ResponseWriter, r *http.Request) error {
 	to, _ := base64.RawURLEncoding.DecodeString(held[2])
 	failed := func(err error) error {
 		w.Log.Printf("a sign-in failed: %v", err)
+		service.Fail(r.Context(), err)
 		return cloud.Refuse(http.StatusBadGateway, "The sign-in service did not confirm who you are. Sign in again.")
 	}
 	p, err := w.provider.Discover(r.Context())

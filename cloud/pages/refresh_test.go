@@ -1,6 +1,7 @@
 package pages_test
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -11,8 +12,10 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	kept "github.com/orbelle/satelle/v2/cloud/store"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/internal/browsertest"
+	"github.com/orbelle/satelle/v2/ledger"
 	"github.com/orbelle/satelle/v2/web/assets"
 )
 
@@ -23,7 +26,7 @@ const clock = `(() => {
 	Date.now = () => now;
 	window.setTimeout = (run, wait) => { timers.set(++last, {run, at: now + (wait || 0)}); return last; };
 	window.clearTimeout = id => { timers.delete(id); };
-	window.fetch = (...of) => { const flight = {at: now}; flights.add(flight); return ask(...of).then(async a => { const text = await a.text(); return {type: a.type, ok: a.ok, text: async () => text}; }).finally(() => flights.delete(flight)); };
+	window.fetch = (...of) => { const flight = {at: now}; flights.add(flight); return ask(...of).then(async a => { const text = await a.text(); return {type: a.type, ok: a.ok, status: a.status, text: async () => text}; }).finally(() => flights.delete(flight)); };
 	window.flying = after => [...flights].filter(f => f.at > after).length;
 	Object.defineProperty(document, 'hidden', {get: () => away});
 	window.leave = left => { away = left; document.dispatchEvent(new Event('visibilitychange')); };
@@ -108,12 +111,12 @@ func (w *world) desk(path string) *desk {
 	return d
 }
 
-func (d *desk) open(path string) {
+func (d *desk) open(path string) string {
 	d.w.t.Helper()
 	d.Run("window.left = true", nil)
 	d.Open(d.base + path)
 	d.Wait("!window.left && window.tick")
-	d.requests()
+	return d.requests()
 }
 
 func (d *desk) requests() string {
@@ -341,7 +344,7 @@ func TestStatusFollowsItsMachinesAndAgentsWithoutAReload(t *testing.T) {
 	d.open(home + "status")
 	follows("once a machine is gone", func() { third.Gone = true }, top+".startsWith('machine-7 machine-4 machine-5 ') && "+says("machine-7", "no answer"))
 	follows("once an agent is at its limit", func() { scribe.State, scribe.Until = cloud.AtLimit, time.Now().Add(time.Hour) },
-		top+".endsWith(' agent-scribe agent-critic') && "+says("agent-scribe", "until "))
+		top+".endsWith(' agent-scribe agent-critic') && "+says("agent-scribe", "until:"))
 	d.open(home + "status")
 	follows("once another is switched off", func() { second.Offer = offers("2.3.32", "0123abcd", 5, 12, `,"stops":true`) },
 		says("machine-5", "switched off"))
@@ -668,6 +671,183 @@ func TestThePageRestsWhileNobodyIsAtIt(t *testing.T) {
 	}
 }
 
+const unread = 6500
+
+func unreadWorld(t *testing.T) (w *world, trouble uint64) {
+	t.Helper()
+	w = swept(t)
+	w.create("sto_1", engine.Created{Title: "Ode"})
+	trouble, err := w.book.Raise(engine.Raising{Kind: engine.KindBlocker, Item: "sto_1", Wrong: "The shop is closed", Mends: "another shop"}, 0, keeper)
+	w.must(err)
+	w.create("sto_2", engine.Created{Title: "Elegy"})
+	w.lengthens()
+	return w, trouble
+}
+
+func (w *world) lengthens() {
+	events := w.source.events["fac_1"]
+	for len(events) < unread {
+		events = ledger.Append(events, events[len(events)-1])
+	}
+	w.source.events["fac_1"], w.source.unfilled = events, true
+}
+
+func (w *world) asItIs(path string) string {
+	w.t.Helper()
+	rec := httptest.NewRecorder()
+	w.handler.ServeHTTP(rec, httptest.NewRequest("GET", path, nil))
+	if rec.Code != http.StatusOK {
+		w.t.Fatalf("%s answers %d: %s", path, rec.Code, rec.Body)
+	}
+	return rec.Body.String()
+}
+
+type filling struct {
+	parts chan struct{}
+	goes  chan struct{}
+	ends  chan error
+	stop  context.CancelFunc
+}
+
+func (w *world) round() {
+	w.t.Helper()
+	if w.fills == nil {
+		factory, err := w.source.holds("fac_1")
+		w.must(err)
+		ctx, stop := context.WithCancel(context.Background())
+		f := &filling{parts: make(chan struct{}), goes: make(chan struct{}), ends: make(chan error, 1), stop: stop}
+		go func() {
+			f.ends <- w.source.held.server.Fill(ctx, kept.Unfilled{Factory: factory}, func() {
+				select {
+				case f.parts <- struct{}{}:
+				case <-ctx.Done():
+				}
+				select {
+				case <-f.goes:
+				case <-ctx.Done():
+				}
+			})
+			close(f.parts)
+		}()
+		w.fills = f
+		w.t.Cleanup(func() {
+			stop()
+			for range f.parts {
+			}
+		})
+	} else {
+		w.fills.goes <- struct{}{}
+	}
+	<-w.fills.parts
+}
+
+func (w *world) makes() {
+	w.t.Helper()
+	if f := w.fills; f != nil {
+		close(f.goes)
+		for range f.parts {
+		}
+		w.must(<-f.ends)
+		w.fills = nil
+	}
+	w.source.unfilled = false
+	w.must(w.source.settled(w.t.Context()))
+}
+
+func readSoFar(n int) string {
+	return fmt.Sprintf("document.querySelector('#main')?.innerText.includes('So far %d of the %d events')", n, unread)
+}
+
+func TestThePageOfAFactoryThatIsReadCountsUpUntilThePageComes(t *testing.T) {
+	t.Parallel()
+	w, trouble := unreadWorld(t)
+	const task, dust = tasks + "/workflow-sweeping", "document.querySelector('#schedule-dust')"
+	waits := []struct {
+		asked, comes, shows string
+		*desk
+	}{
+		{asked: listed, comes: listed, shows: "document.querySelector('#s-sto_1')"},
+		{asked: plants + "/schedule-dust", comes: task, shows: dust},
+		{asked: home + "schedules/schedule-dust", comes: task, shows: dust},
+		{asked: workflows + "/workflow-sweeping", comes: task, shows: dust},
+		{asked: fmt.Sprintf("%s?q=%d", listed, trouble), comes: fmt.Sprintf("%s/%d", needs, trouble), shows: "document.querySelector('#main').innerText.includes('The shop is closed')"},
+		{asked: listed + "?q=99999", comes: listed, shows: "document.querySelector('.list .empty')"},
+	}
+	for i := range waits {
+		waits[i].desk = w.desk(waits[i].asked)
+		if got := waits[i].open(waits[i].asked); got != "page" {
+			t.Errorf("%s asks for %q when it is opened", waits[i].asked, got)
+		}
+		waits[i].is(waits[i].asked+" at first", readSoFar(0))
+	}
+	waits[0].is("a page that is left before it has come is not kept for the way back", "!Object.keys(sessionStorage).some(name => name.startsWith('satelle-list '))")
+	w.round()
+	w.restart()
+	for _, d := range waits {
+		if got := d.tick(10 * time.Second); got != "changes page" {
+			t.Errorf("%s: once a part was read the page asks for %q", d.asked, got)
+		}
+		d.is(d.asked+" after a part was read", readSoFar(500))
+		if got := d.tick(2 * time.Minute); got != strings.TrimSpace(strings.Repeat("changes ", 12)) {
+			t.Errorf("%s: in two minutes without use the page asks for %q", d.asked, got)
+		}
+	}
+	w.round()
+	w.restart()
+	for _, d := range waits {
+		d.tick(10 * time.Second)
+		d.is(d.asked+" after another part was read", readSoFar(1000))
+	}
+	w.makes()
+	w.restart()
+	for _, d := range waits {
+		d.Run("void tick(10000)", nil)
+		d.Wait(fmt.Sprintf("location.pathname === %q && !document.querySelector('[data-reading]') && %s", d.comes, d.shows))
+		d.is(d.asked+" once the page has come", "!document.body.innerText.includes('signed out')")
+	}
+	list := waits[0]
+	list.requests()
+	if got := list.tick(10 * time.Minute); got != "" {
+		t.Errorf("once the page has come and nobody uses it, it asks for %q", got)
+	}
+}
+
+func TestAPageOfAFactoryThatIsNotFilledComesByItself(t *testing.T) {
+	t.Parallel()
+	for _, o := range []struct {
+		rights      []string
+		path, comes string
+	}{
+		{[]string{engine.RightSee}, home, "document.querySelector('#s-sto_1')"},
+		{[]string{engine.RightFollow}, home, "document.querySelector('#main').innerText.includes('Ode to rain')"},
+		{[]string{engine.RightSee, engine.RightManage}, home + "github", "document.querySelector('#main').innerText.includes('Choose an installation at GitHub')"},
+	} {
+		w := filled(t)
+		w.page(home)
+		w.source.rights, w.source.github = o.rights, &cloud.GitHubLink{}
+		w.empties()
+		w.restart()
+		d := w.desk(o.path)
+		d.is(fmt.Sprintf("%s with the rights %q met a factory that is not filled", o.path, o.rights), "document.querySelector('[data-reading]')")
+		w.makes()
+		w.restart()
+		d.Run("void tick(10000)", nil)
+		d.Wait("!document.querySelector('[data-reading]') && " + o.comes)
+	}
+}
+
+func TestWithoutScriptsThePageThatIsReadLoadsItselfAgain(t *testing.T) {
+	t.Parallel()
+	w, _ := unreadWorld(t)
+	for right, menu := range map[string]int{engine.RightSee: 1, engine.RightFollow: 0} {
+		w.source.rights = []string{right}
+		body := w.asItIs(home)
+		if !strings.Contains(body, again) || !strings.Contains(words(body), fmt.Sprintf("So far 0 of the %d events", unread)) || strings.Count(body, `<nav class="views"`) != menu {
+			t.Errorf("with the right %s and without scripts the page is\n%s", right, body)
+		}
+	}
+}
+
 func TestWithoutScriptsRefreshIsALinkAC7(t *testing.T) {
 	t.Parallel()
 	w := filled(t)
@@ -761,7 +941,6 @@ func TestTheListOfFactoriesIsFetchedOnlyWhenATileChanged(t *testing.T) {
 			t.Errorf("%s: the list asks for %q, and not %q", what, got, want)
 		}
 	}
-	read := w.source.read
 	asks("nothing new", "changes")
 	d.change(func() {
 		beat := nut
@@ -773,9 +952,6 @@ func TestTheListOfFactoriesIsFetchedOnlyWhenATileChanged(t *testing.T) {
 		w.source.beat(beat)
 	})
 	asks("a beat with a new check of an agent", "changes")
-	if w.source.read != read {
-		t.Errorf("with nothing new the ledgers were read %d times", w.source.read-read)
-	}
 	d.change(func() { w.must(w.book.Move("sto_1", "binned", "", "no", patron)) })
 	asks("an event", "changes page")
 	d.is("an event", same+" && tiles[0].querySelector('dd').textContent === '1' && tiles[0].querySelector('[data-ends]').textContent === '1' && said.join() === 'New data is shown.'")
@@ -814,6 +990,32 @@ func TestTheListOfFactoriesIsFetchedOnlyWhenATileChanged(t *testing.T) {
 	d.Wait(quiet)
 	if got := d.requests(); got != "page" {
 		t.Errorf("a press asks for %q", got)
+	}
+}
+
+func TestThePageIsLaidOutOnceASecondHoweverManyAgesItCounts(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	for i := range 20 {
+		w.create(fmt.Sprintf("sto_%02d", i), engine.Created{Category: "verse"})
+	}
+	d := w.desk(listed)
+	var before, after []string
+	const ages = "[...document.querySelectorAll('time[data-ago][datetime]')].map(e => e.textContent)"
+	d.tick(time.Second)
+	d.Run(ages, &before)
+	laid := d.Layouts()
+	d.tick(time.Second)
+	laid = d.Layouts() - laid
+	d.Run(ages, &after)
+	gone := 0
+	for i := range before {
+		if before[i] != after[i] {
+			gone++
+		}
+	}
+	if gone < 20 || laid >= gone/2 {
+		t.Errorf("in a second %d ages go on, and the page is laid out %d times", gone, laid)
 	}
 }
 

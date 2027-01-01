@@ -57,6 +57,22 @@ func TestAMachineLeavesAWorkflowToOthersUntilItsTimeHasPassed(t *testing.T) {
 	begins("beside a full machine after the time", "host 1", "")
 	w.joinedBy(nil)
 	all("alone after the time", "sto_1", "small", "host 1", "")
+
+	must(t, w.Book.Create("sto_listed", engine.Created{Title: "listed", Repository: "child", Workflow: "small"}, ann))
+	w.put(map[string]string{"workflows/small.toml": strings.Replace(oneStep, "pass", "gates = [\"seen\", \"asked\"]\npass", 1),
+		"workflows/rules.toml": "[can_run.roles]\nworker = [\"small\", \"plain\"]\ntester = [{ gate = \"seen\" }, { gate = \"asked\" }]\n" + gatesOfSmall})
+	listed := func(long, want, because string) {
+		t.Helper()
+		w.put(map[string]string{machinesFile: strings.ReplaceAll(leavingFor(long, "nut", "barn"), "leaves =", "can_run = [\"tester\"]\nleaves =")})
+		work := workOf("sto_listed", "small")
+		for _, what := range []string{"a gate", "a look for an answer"} {
+			w.goes("listed in a role, and left for "+long+": "+what, work[what], want, because)
+		}
+	}
+	w.joinedBy(map[string]offer{"barn": {Items: 90}})
+	listed("1h", "", "m2: "+leavesSmall)
+	w.joinedBy(nil)
+	listed("1ms", "host 1", "")
 }
 
 func TestAnItemThatWasTakenAfterTheTimeDoesNotWaitForItAgain(t *testing.T) {

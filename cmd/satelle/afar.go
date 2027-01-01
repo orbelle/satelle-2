@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sync/atomic"
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
@@ -24,6 +25,7 @@ type sending struct {
 	goes    bool
 	from    *host.Carried
 	changes bool
+	away    atomic.Bool
 }
 
 type endedThere int
@@ -35,7 +37,7 @@ var ofPrime = []string{
 	"move", "hold", "unhold", "order", "answer", "ask", "raise", "finding settle", "begin", "leave", "reply", "take-back", "seen", "explain",
 	"action pass", "action withdraw", "action resolve",
 	"message tell", "message answer", "message decline", "message write", "message ask", "message read", "message receive", "message take", "message sent", "message delivered", "message failed",
-	"apply", "start", "setting", "lead", "machine changed", "schedule start", "schedule hold", "schedule unhold",
+	"apply", "start", "setting", "lead", "machine changed", "schedule start", "schedule hold", "schedule unhold", host.ExceptionBegin, host.ExceptionEnd,
 }
 
 func forPrime(name string) bool { return slices.Contains(ofPrime, name) }
@@ -81,6 +83,11 @@ func (c call) withFile(do func(file string) (string, error)) (string, error) {
 }
 
 func (c call) afar(f *host.Factory, name string) error {
+	c.given.away.Store(true)
+	defer c.given.away.Store(false)
+	if err := host.Ended(c.ctx); err != nil {
+		return err
+	}
 	text := c.given.text
 	if c.given.file != "" {
 		var err error
@@ -103,32 +110,30 @@ func (c call) afar(f *host.Factory, name string) error {
 	return endedThere(*a.Exit)
 }
 
-func (c call) carries(f *host.Factory) func(context.Context, host.Carried) (cloud.Answer, error) {
-	return func(ctx context.Context, from host.Carried) (cloud.Answer, error) {
-		do, name := c.commands[from.Act], from.Act
-		no := cloud.Answer{Refused: "the prime does not carry out this command for another machine: " + name}
-		if !forPrime(name) {
-			return no, nil
-		}
-		var out, fault bytes.Buffer
-		c := call{ctx: ctx, out: &out, err: &fault, in: bytes.NewReader(from.Text), typed: from.Terminal, given: &sending{from: &from}}
-		c, err := c.with(name, from.Args)
-		if err == nil && (len(c.args) < do.least || do.most >= 0 && len(c.args) > do.most) {
-			err = errUsage
-		}
-		if err == nil {
-			err = do.run(c, f)
-		}
-		var later host.NotYet
-		switch {
-		case errors.As(err, &later):
-			return cloud.Answer{}, later
-		case err != nil && ctx.Err() != nil:
-			return cloud.Answer{}, ctx.Err()
-		case err == nil && !c.given.changes:
-			return no, nil
-		}
-		code := reports(err, &fault)
-		return cloud.Answer{Out: out.Bytes(), Err: fault.Bytes(), Exit: &code}, nil
+func (c call) carries(ctx context.Context, f *host.Factory, from host.Carried) (cloud.Answer, error) {
+	do, name := c.commands[from.Act], from.Act
+	no := cloud.Answer{Refused: "the prime does not carry out this command for another machine: " + name}
+	if !forPrime(name) {
+		return no, nil
 	}
+	var out, fault bytes.Buffer
+	c = call{ctx: ctx, out: &out, err: &fault, in: bytes.NewReader(from.Text), typed: from.Terminal, given: &sending{from: &from}}
+	c, err := c.with(name, from.Args)
+	if err == nil && (len(c.args) < do.least || do.most >= 0 && len(c.args) > do.most) {
+		err = errUsage
+	}
+	if err == nil {
+		err = do.run(c, f)
+	}
+	var later host.NotYet
+	switch {
+	case errors.As(err, &later):
+		return cloud.Answer{}, later
+	case err != nil && ctx.Err() != nil:
+		return cloud.Answer{}, ctx.Err()
+	case err == nil && !c.given.changes:
+		return no, nil
+	}
+	code := reports(err, &fault)
+	return cloud.Answer{Out: out.Bytes(), Err: fault.Bytes(), Exit: &code}, nil
 }

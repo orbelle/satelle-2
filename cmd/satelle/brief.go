@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/orbelle/satelle/v2/engine"
@@ -16,6 +17,8 @@ const (
 	briefLimit   = 8000
 	briefRow     = 300
 )
+
+const notRecorded = "Work that happens outside of Satelle is not recorded in it.\n"
 
 const howToAsk = `
 A question to the operator is put with: satelle ask ITEM FILE
@@ -47,11 +50,14 @@ func (c call) brief(here string) error {
 	if err != nil {
 		return err
 	}
-	f, err := host.Open(root)
+	f, err := host.OpenInTurn(c.ctx, root)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
+	if err := host.Ended(c.ctx); err != nil {
+		return err
+	}
 	f.Tells(warned)
 	by, err := f.Caller(c.ctx, "brief")
 	if by.Inside != "" {
@@ -69,6 +75,9 @@ func (c call) brief(here string) error {
 	}
 	words, err := f.SessionWords(c.ctx)
 	if err != nil {
+		return err
+	}
+	if err := host.Ended(c.ctx); err != nil {
 		return err
 	}
 	_, err = fmt.Fprint(c.out, briefOf(s, root, words))
@@ -104,9 +113,12 @@ func followsOf(t engine.Trouble) string {
 
 func briefOf(s host.Status, root, words string) string {
 	replies := func(kind string) string { return strings.Join(engine.Call{Kind: kind}.Answers(), ", ") }
-	text := briefLine("This is the Satelle factory %s, in %s", s.Name, root) + fmt.Sprintf(howToAsk, replies(engine.CallDo), replies(engine.CallDecide), replies(engine.CallAllow))
+	text := briefLine("This is the Satelle factory %s, in %s", s.Name, root) + notRecorded + fmt.Sprintf(howToAsk, replies(engine.CallDo), replies(engine.CallDecide), replies(engine.CallAllow))
 	if words = strings.TrimSpace(words); words != "" {
 		text += "\n" + words + "\n"
+	}
+	for _, line := range exceptionLines(s.Exceptions, time.Now()) {
+		text += "\n" + briefLine("%s", line)
 	}
 	var waits, wishes, messages, answers []string
 	for _, v := range s.Views {
@@ -200,14 +212,29 @@ func (c call) installBrief(here string) error {
 	if err != nil {
 		return err
 	}
+	c.tellsBrief(program, b)
+	return nil
+}
+
+func (c call) briefs(top string) {
+	for _, program := range host.Briefed() {
+		b, err := host.InstallBrief(top, program, c.knows)
+		if err != nil {
+			c.say("wrote no brief for %s into %s: %s", program, plain(b.Path), plain(err.Error()))
+			continue
+		}
+		c.tellsBrief(program, b)
+	}
+}
+
+func (c call) tellsBrief(program string, b host.Briefing) {
 	if !b.Changed {
 		c.say("nothing to change: with %s a session of %s here gets the brief", b.Path, program)
-		return nil
+		return
 	}
 	for _, h := range b.Taken {
 		c.say("took away the hook of %s that calls %s", h.Event, plain(h.Calls))
 	}
 	c.say("wrote %s: a session of %s here gets the brief when it starts, and again once its context was compacted", b.Path, program)
 	c.say("commit that file, so that every checkout of the repository has it")
-	return nil
 }

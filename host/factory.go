@@ -21,6 +21,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/staff"
 )
 
 const (
@@ -31,11 +32,13 @@ const (
 	agentsFile   = "agents.toml"
 	graced       = time.Minute
 	worksOn      = 5 * time.Minute
+	pushesOn     = 30 * time.Minute
 )
 
 type Config struct {
 	Name         string
 	Machine      Machine
+	Checks       map[string]NamedCheck
 	Parallel     *engine.Parallel
 	Repositories map[string]Repository
 	Roles        map[string][]string
@@ -49,6 +52,8 @@ type Config struct {
 	Permits      map[string]string
 	Session      Session
 	Machines     map[string]string
+	Pool         *Pool
+	From         *Origin
 
 	source  string                 `toml:"-"`
 	written []engine.RunningChange `toml:"-"`
@@ -56,7 +61,9 @@ type Config struct {
 	runs    map[string][]string                   `toml:"-"`
 	leaves  map[string]map[string]engine.Duration `toml:"-"`
 	stories map[string]int                        `toml:"-"`
+	heavy   map[string]int                        `toml:"-"`
 	types   map[string]string                     `toml:"-"`
+	memory  map[string]int64                      `toml:"-"`
 	idle    []string                              `toml:"-"`
 	gone    []string                              `toml:"-"`
 }
@@ -76,7 +83,9 @@ type Named struct {
 	CanRun     []string `toml:"can_run"`
 	Leaves     any      `toml:"leaves"`
 	MaxStories any      `toml:"max_stories"`
+	HeavyGates any      `toml:"heavy_gates"`
 	Type       any      `toml:"machine_type"`
+	RunMemory  any      `toml:"run_memory"`
 }
 
 type Machine struct {
@@ -89,13 +98,17 @@ type Machine struct {
 
 	PrimeGrace *engine.Duration `toml:"prime_grace"`
 	WorkGrace  *engine.Duration `toml:"work_grace"`
+	PushWait   *engine.Duration `toml:"push_wait"`
 	QuietAfter *engine.Duration `toml:"quiet_after"`
 	RoomAfter  *engine.Duration `toml:"room_after"`
+
+	SessionsKept *engine.Duration `toml:"sessions_kept"`
 
 	Most    int    `toml:"-"`
 	Dynamic bool   `toml:"-"`
 	Type    string `toml:"-"`
 	Limits  Limits `toml:"-"`
+	Memory  int64  `toml:"-"`
 
 	Check     string
 	CheckTime engine.Duration `toml:"check_time"`
@@ -115,11 +128,25 @@ func (m Machine) workGrace() time.Duration {
 	return time.Duration(*m.WorkGrace)
 }
 
+func (m Machine) pushWait() time.Duration {
+	if m.PushWait == nil {
+		return pushesOn
+	}
+	return max(time.Duration(*m.PushWait), stubborn)
+}
+
 func (m Machine) quietAfter() time.Duration {
 	if m.QuietAfter == nil {
 		return quiet
 	}
 	return time.Duration(*m.QuietAfter)
+}
+
+func (m Machine) sessionsKept() time.Duration {
+	if m.SessionsKept == nil {
+		return keptFor
+	}
+	return time.Duration(*m.SessionsKept)
 }
 
 type Limits struct {
@@ -163,17 +190,19 @@ type Agent struct {
 	Check    engine.Duration
 	AtOnce   int      `toml:"at_once"`
 	SignIn   []string `toml:"sign_in"`
+	NoTools  bool     `toml:"no_tools"`
 }
 
 type Factory struct {
 	Root    string
 	Version string
-	Carry   func(context.Context, Carried) (cloud.Answer, error)
+	Carry   Carries
 	scratch string
 	exports string
 	Book    *engine.Book
 	store   *Store
 	reads   *snapshot
+	start   startState
 	making  sync.Mutex
 	seen    sync.Map
 	targets sync.Map
@@ -181,9 +210,10 @@ type Factory struct {
 	gitSaid gitSaid
 	configs readings[Config]
 	staffed readings[map[string]Agent]
+	tooled  readings[map[string]Tool]
 	mu      sync.Mutex
 	live    map[string]int
-	quick   map[string]int
+	quick   map[string][]engine.Action
 	syncing sync.Mutex
 	role    role
 	tenure  tenure
@@ -198,9 +228,12 @@ type Factory struct {
 	ends     atomic.Bool
 	stops    atomic.Bool
 	share    share
+	hearing  noticeLine
 	able     able
 	crowd    crowd
+	hiring   hiring
 	supplied supplied
+	fits     fits
 	program  program
 	gauge    gauge
 	runners  map[engine.Kind]engine.Runner
@@ -219,8 +252,12 @@ type Factory struct {
 	overHanded map[string]bool
 
 	handedPrime bool
+	entryWait   time.Duration
+	aroundWork  time.Duration
+	scripts     scripts
 
 	at       sync.Map
+	stays    sync.Map
 	pushed   sync.Map
 	got      sync.Map
 	absent   sync.Map
@@ -238,6 +275,7 @@ type Factory struct {
 	tell     func(string)
 	notices  func(string)
 	moved    sync.Map
+	fetching sync.Map
 
 	begun     begun
 	trusting  sync.Mutex
@@ -290,8 +328,8 @@ func mainCheckout(root string) string {
 	return main
 }
 
-func Look(root, exports string) (*Factory, error) {
-	f := &Factory{Root: root, exports: exports, live: map[string]int{}, quick: map[string]int{}, checks: map[string]int{}}
+func Look(ctx context.Context, root, exports string) (*Factory, error) {
+	f := &Factory{Root: root, exports: exports, live: map[string]int{}, quick: map[string][]engine.Action{}, checks: map[string]int{}}
 	path := f.runtime("ledger.db")
 	if !exists(path) {
 		return nil, errNothingApplied
@@ -300,7 +338,7 @@ func Look(root, exports string) (*Factory, error) {
 	if err != nil {
 		return nil, err
 	}
-	return f.opened(store, readsAll)
+	return f.opened(store, readsInTurn(ctx))
 }
 
 func readsAll(f *Factory, host string) (err error) {
@@ -308,10 +346,19 @@ func readsAll(f *Factory, host string) (err error) {
 	return err
 }
 
-func Open(root string) (*Factory, error) { return open(root, readsAll) }
+func Open(root string) (*Factory, error) {
+	return open(root, func(f *Factory, host string) error {
+		defer f.goesAhead()()
+		return readsAll(f, host)
+	})
+}
+
+func OpenInTurn(ctx context.Context, root string) (*Factory, error) {
+	return open(root, readsInTurn(ctx))
+}
 
 func open(root string, read func(f *Factory, host string) error) (*Factory, error) {
-	f := &Factory{Root: root, live: map[string]int{}, quick: map[string]int{}, checks: map[string]int{}, share: share{tasks: map[int64]*task{}}, able: able{found: map[string]finding{}}}
+	f := &Factory{Root: root, live: map[string]int{}, quick: map[string][]engine.Action{}, checks: map[string]int{}, share: share{tasks: map[int64]*task{}}, hearing: noticeLine{woken: make(chan struct{}, 1)}, able: able{found: map[string]finding{}}}
 	if err := errors.Join(os.MkdirAll(f.runtime(), 0o700), os.Chmod(f.runtime(), 0o700)); err != nil {
 		return nil, err
 	}
@@ -326,6 +373,11 @@ func (f *Factory) opened(store *Store, read func(f *Factory, host string) error)
 	f.store = store
 	f.tell = func(string) {}
 	host, _ := os.Hostname()
+	defer func() {
+		if err != nil {
+			f.start.letGo(false)
+		}
+	}()
 	if err = read(f, host); err != nil {
 		f.store.Close()
 		return nil, err
@@ -470,14 +522,25 @@ func filesIn(dir string) (Config, error) {
 	case c.Parallel != nil && c.Parallel.Limit < 0:
 		return c, fmt.Errorf("%s: parallel.limit is %d, and it is %s", configFile, c.Parallel.Limit, engine.RunningCount.Says)
 	}
-	if c.Machine.CheckTime < 0 || c.Machine.CheckTime != 0 && c.Machine.Check == "" {
-		return c, fmt.Errorf("%s: machine.check_time is %s: it is how long the script of machine.check may take, so it is more than nothing and stands beside that key", configFile, c.Machine.CheckTime)
+	if c.Machine.CheckTime < 0 || c.Machine.CheckTime != 0 && c.Machine.Check == "" && len(c.Checks) == 0 {
+		return c, fmt.Errorf("%s: machine.check_time is %s: it is how long the script of machine.check and of each named check may take, so it is more than nothing and stands beside that key or a table of checks", configFile, c.Machine.CheckTime)
+	}
+	for _, name := range slices.Sorted(maps.Keys(c.Checks)) {
+		if err := c.Checks[name].fault(name); err != nil {
+			return c, fmt.Errorf("%s: checks.%q%w", configFile, name, err)
+		}
 	}
 	if q := c.Machine.QuietAfter; q != nil && *q == 0 {
 		return c, fmt.Errorf("%s: machine.quiet_after is 0: it is how long nothing comes before the screen says so", configFile)
 	}
 	if r := c.Machine.RoomAfter; r != nil && *r == 0 {
 		return c, fmt.Errorf("%s: machine.room_after is 0: it is how long work finds no place before the page Active says so", configFile)
+	}
+	if p := c.Pool; p != nil && (p.Command == "" || p.Secret == "" || p.Idle == 0 || p.Time != nil && *p.Time == 0) {
+		return c, fmt.Errorf("%s: pool needs command, secret and idle, and both idle and time are above 0", configFile)
+	}
+	if k := c.Machine.SessionsKept; k != nil && time.Duration(*k) < leastKept {
+		return c, fmt.Errorf("%s: machine.sessions_kept is %s, and it is at least 1h: it is counted from the start of a session", configFile, k)
 	}
 	if g := c.Session.GoneAfter; g != nil && time.Duration(*g) < leastGone {
 		return c, fmt.Errorf("%s: session.gone_after is %s, and it is at least 1m: machines tell each other every few seconds when a session was heard", configFile, g)
@@ -490,6 +553,11 @@ func filesIn(dir string) (Config, error) {
 		whole.Limit = max(1, p.Limit)
 		if fault := assume(&whole); fault != "" {
 			return c, fmt.Errorf("%s: %s", configFile, fault)
+		}
+	}
+	if c.From != nil {
+		if err := c.From.fault(); err != nil {
+			return c, fmt.Errorf("%s: from: %w", configFile, err)
 		}
 	}
 	for name, r := range c.Repositories {
@@ -509,7 +577,7 @@ func filesIn(dir string) (Config, error) {
 			c.unheeded(configFile, k.name, k.use)
 		}
 	}
-	const replaced = " has no effect: whoever runs the factory starts its machines, and they join. Take it out, with the scripts and secrets that only it names"
+	const replaced = " has no effect: a pool of machines is named in the table pool. Take it out, with the scripts and secrets that only it names"
 	if exists(filepath.Join(dir, remotesFile)) {
 		c.idle = append(c.idle, remotesFile+replaced)
 	}
@@ -541,7 +609,9 @@ func (c *Config) name(dir string) error {
 	}
 	var file struct {
 		MaxStories any `toml:"max_stories"`
+		HeavyGates any `toml:"heavy_gates"`
 		Type       any `toml:"machine_type"`
+		RunMemory  any `toml:"run_memory"`
 		Machines   map[string]struct {
 			Named
 			Labels    any
@@ -552,13 +622,14 @@ func (c *Config) name(dir string) error {
 		return err
 	}
 	c.Machines, c.runs, c.leaves, c.stories, c.types = map[string]string{}, map[string][]string{}, map[string]map[string]engine.Duration{}, map[string]int{}, map[string]string{}
-	if err := errors.Join(c.takes("", engine.RunningMax, file.MaxStories), c.isOf("", engine.RunningType, file.Type)); err != nil {
+	c.memory, c.heavy = map[string]int64{}, map[string]int{}
+	if err := errors.Join(numberIn(c.stories, engine.RunningStories, "", engine.RunningMax, file.MaxStories), numberIn(c.heavy, engine.RunningCount, "", engine.RunningHeavy, file.HeavyGates), c.isOf("", engine.RunningType, file.Type), c.limitsMemory("", memoryKey, file.RunMemory)); err != nil {
 		return err
 	}
 	for _, name := range slices.Sorted(maps.Keys(file.Machines)) {
 		m := file.Machines[name]
 		of := "machines." + name + "."
-		if err := errors.Join(c.takes(name, of+engine.RunningMax, m.MaxStories), c.isOf(name, of+engine.RunningType, m.Type), c.leavesFor(name, of+"leaves", m.Leaves)); err != nil {
+		if err := errors.Join(numberIn(c.stories, engine.RunningStories, name, of+engine.RunningMax, m.MaxStories), numberIn(c.heavy, engine.RunningCount, name, of+engine.RunningHeavy, m.HeavyGates), c.isOf(name, of+engine.RunningType, m.Type), c.limitsMemory(name, of+memoryKey, m.RunMemory), c.leavesFor(name, of+"leaves", m.Leaves)); err != nil {
 			return err
 		}
 		if m.Dynamic != nil {
@@ -577,6 +648,9 @@ func (c *Config) name(dir string) error {
 		}
 		if len(m.CanRun) != 0 {
 			c.runs[name] = m.CanRun
+			if slices.Contains(m.CanRun, staff.Orchestrator) {
+				c.idle = append(c.idle, fmt.Sprintf("%s: %scan_run: %s", machinesFile, of, staff.LeadNow))
+			}
 		}
 		if m.Alias != nil {
 			c.Machines[name] = *m.Alias
@@ -585,15 +659,15 @@ func (c *Config) name(dir string) error {
 	return wrongNames(machinesFile, c.Machines)
 }
 
-func (c *Config) takes(machine, key string, value any) error {
+func numberIn(into map[string]int, kind engine.RunningKind, machine, key string, value any) error {
 	if value == nil {
 		return nil
 	}
 	n, whole := value.(int64)
-	if _, ok := engine.RunningStories.Plain(fmt.Sprint(n)); !whole || !ok {
-		return fmt.Errorf("%s: %s is %v, and it is %s", machinesFile, key, value, engine.RunningStories.Says)
+	if _, ok := kind.Plain(fmt.Sprint(n)); !whole || !ok {
+		return fmt.Errorf("%s: %s is %v, and it is %s", machinesFile, key, value, kind.Says)
 	}
-	c.stories[machine] = int(n)
+	into[machine] = int(n)
 	return nil
 }
 
@@ -604,9 +678,25 @@ func (c *Config) isOf(machine, key string, value any) error {
 	text, is := value.(string)
 	of, known := engine.MachineType(text)
 	if !is || !known {
-		return fmt.Errorf("%s: %s is %#v, and it is dedicated, balanced, off or an empty text", machinesFile, key, value)
+		return fmt.Errorf("%s: %s is %#v, and it is server, balanced, off or an empty text", machinesFile, key, value)
+	}
+	if text == engine.Dedicated {
+		of = text
+		c.idle = append(c.idle, fmt.Sprintf("%s: %s says %s, which is now called %s: write %s once every machine and the server run a release that knows it", machinesFile, key, text, engine.Server, engine.Server))
 	}
 	c.types[machine] = of
+	return nil
+}
+
+func (c *Config) limitsMemory(machine, key string, value any) error {
+	if value == nil {
+		return nil
+	}
+	n, err := memoryOf(value)
+	if err != nil {
+		return fmt.Errorf("%s: %s is %w", machinesFile, key, err)
+	}
+	c.memory[machine] = n
 	return nil
 }
 
