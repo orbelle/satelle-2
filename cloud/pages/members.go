@@ -15,11 +15,11 @@ import (
 )
 
 const (
-	DoInvite   = "invite"
+	DoInvite   = cloud.InvitationInvite
 	DoRole     = "role"
-	DoAgain    = "again"
+	DoAgain    = cloud.InvitationAgain
 	DoOut      = "out"
-	DoWithdraw = "withdraw"
+	DoWithdraw = cloud.InvitationWithdraw
 	DoService  = "service"
 	DoReader   = "reader"
 	DoRekey    = "rekey"
@@ -124,13 +124,11 @@ func held(p cloud.Person) string {
 }
 
 func (c people) mailOf(i cloud.Invitation) string {
-	state, why := i.State, i.Why
+	state, why := i.Mailed(), i.Why
 	switch {
-	case state == "" && c.Mail:
-		return "not mailed"
-	case state == engine.MessageBounced:
-		state = "came back"
-	case state == engine.MessageWaits && c.Mail:
+	case i.State == "" && !c.Mail:
+		return ""
+	case i.State == engine.MessageWaits && c.Mail:
 		why = cmp.Or(why, "it is about to be sent")
 	}
 	if why != "" {

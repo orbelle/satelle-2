@@ -565,6 +565,9 @@ func (h *laden) visits(tools, parts, acts []string) (all []visit) {
 	calls("POST /v1/device", ok, cloud.DevicePath, cloud.Asked{Machine: "shed"})
 	calls("POST /v1/git-token", ok, cloud.GitTokenPath, cloud.AskGitToken{Factory: "north"})
 	calls("POST /v1/github", ok, cloud.GitHubPath, cloud.AskGitHub{Factory: "north"})
+	calls("POST /v1/invitations", ok, cloud.InvitationsPath, cloud.AskInvitations{Factory: "north"})
+	reads()
+	calls("POST /v1/invitations", ok, cloud.InvitationsPath, cloud.AskInvitations{Factory: "north", Do: cloud.InvitationInvite, Address: "eli@example.com", Name: "eli", Role: "seer"})
 	add("POST /v1/keys/token", ok, func(at string, _ *cloudtest.Stage) *http.Request {
 		said := h.maker().statement(made)
 		said.Server = at

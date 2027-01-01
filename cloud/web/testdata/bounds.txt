@@ -123,6 +123,7 @@
     7      3757  POST /v1/hand-back
     3      1331  GET /v1/head
     5      3387  GET /v1/hosts
+   18      5600  POST /v1/invitations
    78   1461384  GET /v1/items/{item}
     2       159  GET /v1/key
     3       376  GET /v1/keys

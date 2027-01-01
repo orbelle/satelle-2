@@ -212,6 +212,7 @@ func New(c Config, provider *oidc.RP, s *service.Service, held *store.Server, ma
 	machine("POST "+cloud.KeyTokenPath, w.redeemKey)
 	machine("POST "+cloud.GitTokenPath, w.gitToken)
 	machine("POST "+cloud.GitHubPath, w.gitHub)
+	machine("POST "+cloud.InvitationsPath, w.invitations)
 	at(service.KindMachine, "POST "+cloud.RequestsPath, w.turns.gate(w.Machine(w.keyed(engine.RightAsk, w.post))))
 	at(service.KindMachine, "GET "+cloud.RequestsPath+"/{request}", w.turns.gate(w.Machine(w.keyed(engine.RightFollow, w.became))))
 	at(service.KindMachine, "GET "+cloud.ItemsPath+"{item}", w.turns.gate(w.Machine(w.item)))

@@ -45,6 +45,27 @@ func (h Holder) reaches(factory string) error {
 	return nil
 }
 
+func (s *Server) manages(ctx context.Context, who Holder, factory string, changes bool, of string) (a Access, err error) {
+	if err := who.reaches(factory); err != nil {
+		return a, err
+	}
+	if a, err = s.access(ctx, s.pool, who.ID, factory); err != nil {
+		return a, err
+	}
+	if err := joinedStill(ctx, s.pool, a.id, who.Host); err != nil {
+		return a, err
+	}
+	switch {
+	case !a.May(staff.Manage) && a.May(staff.See):
+		return a, cloud.Refuse(http.StatusForbidden, "%s has not got the right %s in the factory %s, and nothing was changed", a.Name, staff.Manage, factory)
+	case !a.May(staff.Manage):
+		return a, cloud.ErrNotFound
+	case changes && who.Works:
+		return a, cloud.Refuse(http.StatusForbidden, "this machine is signed in for work only, and changes nothing of %s", of)
+	}
+	return a, nil
+}
+
 func (s *Server) Holder(ctx context.Context, token string) (h Holder, err error) {
 	err = s.pool.QueryRow(ctx, `SELECT a.id, `+called+`, c.factory, c.id, c.signed = '`+cloud.ByDevice+`' FROM cloud.credentials c JOIN cloud.accounts a ON a.id = c.account
 		WHERE c.hash = $1 AND `+live, hash(token)).Scan(&h.ID, &h.Principal, &h.Factory, &h.Host, &h.Works)
