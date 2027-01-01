@@ -479,6 +479,7 @@ func (h *laden) visits(tools, parts, acts []string) (all []visit) {
 	})
 	made, key := h.maker().key("spare", "north")
 	_, spent := h.maker().key("spent", "north")
+	cloudtest.Exec(h.t, h.Owner, "UPDATE cloud.keys SET machine = 'shed'")
 	granted(h.t, h.server, h.ann)
 	formed("/keys", seeOther, "/keys", gives("key", spent.Fingerprint))
 	formed("/clients", seeOther, "/clients", gives("client", fmt.Sprint(h.number("SELECT max(id) FROM cloud.clients"))))

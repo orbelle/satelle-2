@@ -90,7 +90,7 @@
     1      1227  GET /install
     2       154  GET /invitation/{secret}
     9      1408  POST /invitation/{secret}
-    3      1554  GET /keys
+    3      1499  GET /keys
     2      1280  POST /keys
     1      1227  GET /logz
     1      1244  /mcp
@@ -102,7 +102,7 @@
     3      1402  GET /replay
   889   6537546  POST /replay
     0         0  GET /robots.txt
-    3      1554  GET /settings
+    3      1499  GET /settings
     0         0  GET /sitemap.xml
     5      3634  GET /slack/connected
     0         0  POST /slack/events
@@ -125,7 +125,7 @@
     5      3387  GET /v1/hosts
    78   1461384  GET /v1/items/{item}
     2       159  GET /v1/key
-    3       376  GET /v1/keys
+    3       300  GET /v1/keys
     2        63  POST /v1/keys
     3        91  POST /v1/keys/revoke
     2       117  POST /v1/keys/token
