@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -137,8 +138,9 @@ esac
 	if left, _ := filepath.Glob(filepath.Join(w.stage, "kill", "took.*")); len(left) != len(group) || died > len(group) || died == 0 && len(group) != 0 {
 		t.Fatalf("serve died %d times, and %d of %d points were reached", died, len(left), len(group))
 	}
-	for pid := range strings.FieldsSeq(w.read("stranded")) {
-		if id, _ := strconv.Atoi(pid); !gone(id) {
+	for line := range strings.Lines(w.read("stranded")) {
+		pid, began, _ := strings.Cut(strings.TrimSpace(line), " ")
+		if id, _ := strconv.Atoi(pid); !gone(id) && (began == "" || began == beganAt(id)) {
 			t.Errorf("process %s outlived the serve that started it", pid)
 		}
 	}
@@ -354,6 +356,15 @@ func gone(pid int) bool {
 	}
 	_, state, _ := strings.Cut(string(data), ") ")
 	return strings.HasPrefix(state, "Z")
+}
+
+func beganAt(pid int) string {
+	data, _ := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+	fields := strings.Fields(string(data[bytes.LastIndexByte(data, ')')+1:]))
+	if len(fields) < 20 {
+		return ""
+	}
+	return fields[19]
 }
 
 func TestARunThatIsToBeKilled(t *testing.T) {
