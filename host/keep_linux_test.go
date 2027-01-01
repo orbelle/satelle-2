@@ -8,17 +8,29 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"testing"
+	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 const (
 	findsChildren = "SATELLE_TEST_FINDS_CHILDREN"
 	listsNone     = "SATELLE_TEST_LISTS_NO_CHILDREN"
+	sharesIt      = "shares-memory"
 )
 
 func init() {
+	if len(os.Args) > 2 && os.Args[1] == sharesIt {
+		if err := sharesMemory(os.Args[2], os.Args[3:]); err != nil {
+			fmt.Println(err)
+			os.Exit(1)
+		}
+		os.Exit(3)
+	}
 	if os.Getenv(listsNone) != "" {
-		childLists = "/proc/self/task/*/no-children"
+		childLists = "/proc/%s/task/*/no-children"
 	}
 	if os.Getenv(findsChildren) != "" {
 		if err := findsItsChildren(); err != nil {
@@ -93,5 +105,104 @@ func TestAProgramRunsAndWhatItLeftIsEndedWhereTheKernelListsNoChildren(t *testin
 	}
 	if left := pidsIn(t, filepath.Join(at, "left")); len(left) != 4 || !allDead(left) {
 		t.Errorf("something that the program left is not dead: %v", left)
+	}
+}
+
+func sharesMemory(pids string, then []string) error {
+	const shared, own = 32 << 20, 110 << 20
+	if pids == "" {
+		if _, err := unix.Mmap(3, 0, shared, unix.PROT_READ|unix.PROT_WRITE, unix.MAP_SHARED|unix.MAP_POPULATE); err != nil {
+			return err
+		}
+		fmt.Println("it has it")
+		_, err := os.Stdin.Read(make([]byte, 1))
+		return err
+	}
+	if _, err := unix.Mmap(-1, 0, own, unix.PROT_READ|unix.PROT_WRITE, unix.MAP_PRIVATE|unix.MAP_ANON|unix.MAP_POPULATE); err != nil {
+		return err
+	}
+	long := slices.Repeat([]string{strings.Repeat("x", 100000)}, 15)
+	ends := make(chan error)
+	for range 4 {
+		go func() {
+			var err error
+			for began := time.Now(); err == nil && time.Since(began) < 2*time.Second; {
+				err = exec.Command("true", long...).Run()
+			}
+			ends <- err
+		}()
+	}
+	for range 4 {
+		if err := <-ends; err != nil {
+			return err
+		}
+	}
+	fd, err := unix.MemfdCreate("shared", unix.MFD_CLOEXEC)
+	if err != nil {
+		return err
+	}
+	file := os.NewFile(uintptr(fd), "shared")
+	if err := file.Truncate(shared); err != nil {
+		return err
+	}
+	started := fmt.Sprintln(os.Getpid())
+	for range 4 {
+		cmd := exec.Command(os.Args[0], sharesIt, "")
+		cmd.ExtraFiles = []*os.File{file}
+		if _, err := cmd.StdinPipe(); err != nil {
+			return err
+		}
+		out, err := cmd.StdoutPipe()
+		if err != nil {
+			return err
+		}
+		if err := cmd.Start(); err != nil {
+			return err
+		}
+		if _, err := out.Read(make([]byte, 1)); err != nil {
+			return err
+		}
+		started += fmt.Sprintln(cmd.Process.Pid)
+	}
+	if err := os.WriteFile(pids, []byte(started), 0o644); err != nil {
+		return err
+	}
+	time.Sleep(4 * seldom)
+	fmt.Println("all of it")
+	if len(then) != 0 {
+		return exec.Command("setsid", then...).Run()
+	}
+	return nil
+}
+
+func TestARunIsEndedForWhatItsProcessesTakeTogetherAndNotForWhatTheyShare(t *testing.T) {
+	t.Parallel()
+	const limit = 192 << 20
+	for lists, then := range map[string][]string{
+		"":  nil,
+		"1": {"sh", "-c", `echo $$ >> "$0"; { head -c 300M /dev/zero; sleep 300; } | tail > /dev/null`},
+	} {
+		at := t.TempDir()
+		pids, kept := filepath.Join(at, "pids"), filepath.Join(at, "script-x"+byKeeper)
+		if then != nil {
+			then = append(then, pids)
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), patience)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, os.Args[0], append([]string{Keeping, fmt.Sprintf("%s%d", ofMemory, limit), kept, os.Args[0], sharesIt, pids}, then...)...)
+		cmd.Env = append(slices.DeleteFunc(os.Environ(), func(e string) bool {
+			return strings.HasPrefix(e, "XDG_RUNTIME_DIR=") || strings.HasPrefix(e, "DBUS_")
+		}), listsNone+"="+lists)
+		said, _ := cmd.Output()
+		code, spent, started := 3, int64(0), 5
+		if then != nil {
+			code, spent, started = signals+9, limit, 6
+		}
+		if got := cmd.ProcessState.ExitCode(); got != code || spentIn(kept) != spent || string(said) != "all of it\n" {
+			t.Errorf("with %v it ends with %d and not %d, spent %d and said %q", then, got, code, spentIn(kept), said)
+		}
+		if ran := pidsIn(t, pids); len(ran) != started || !allDead(ran) {
+			t.Errorf("with %v something is not dead: %v", then, ran)
+		}
 	}
 }

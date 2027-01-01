@@ -51,7 +51,9 @@ func Keep(args []string) int {
 	}
 	var held *confined
 	if limit != 0 {
-		held, _ = confine(context.Background(), limit)
+		if held, err = confine(context.Background(), limit); err != nil {
+			held, _ = counting(limit)
+		}
 	}
 	if len(ending) != 0 {
 		return signals + int(syscall.SIGTERM)
@@ -62,12 +64,15 @@ func Keep(args []string) int {
 	}
 	cmd, err := begins(args[1:], held)
 	if err != nil && held != nil {
-		held = nil
-		cmd, err = begins(args[1:], nil)
+		held, _ = counting(limit)
+		cmd, err = begins(args[1:], held)
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "it cannot be started:", err)
 		return unkept
+	}
+	if held != nil && held.watch != nil {
+		go held.watch()
 	}
 	k := &keeper{program: cmd.Process.Pid, code: signals + int(syscall.SIGKILL)}
 	stopped := false
@@ -111,6 +116,13 @@ func tries(limit int64) int {
 		}
 	}
 	if err != nil {
+		_, also := counting(limit)
+		if also == nil {
+			return 0
+		}
+		if !errors.Is(err, also) {
+			err = fmt.Errorf("%w; %w", err, also)
+		}
 		fmt.Fprintln(os.Stderr, err)
 		return unkept
 	}

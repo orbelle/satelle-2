@@ -639,13 +639,31 @@ all of them are ended at once. Satelle and the other runs go on. The ledger then
 run, with the limit and the machine, and the verdict of the run is `cannot`: the item goes where it goes when the limit
 of time ends such a run.
 
-- A run with a limit gets no swap. Its files in a file system in memory, such as `/tmp` on many machines, count too.
+- A run is held in one of two ways. Where a systemd of the user can hold the limit, it does: the run gets no swap, and its
+  files in a file system in memory, such as `/tmp` on many machines, count too. Everywhere else on Linux, as in a sandbox
+  or a container, the process of Satelle that starts the run and waits for it counts the memory itself. What that one does
+  otherwise is under "Without systemd" below.
 - What a run asks another service to start is outside the run and its limit: a container of Docker, a unit of `systemd-run`,
   or a `satelle serve` that moves to a scope of its own.
 - The scripts of `machine.check` and of `checks`, the commands of `secrets.NAME.command` and the install of a tool have no such limit.
-- A machine that cannot hold the limit starts the run without it. `satelle status` then lists the machine under
+- A machine that can hold the limit in neither way starts the run without it. `satelle status` then lists the machine under
   "machines lack" with "limit of memory of a run" and the reason, and `satelle doctor` gives the reason at "memory of a run".
   See [What a machine can do without](MACHINES.md#what-a-machine-can-do-without).
+
+**Without systemd** the memory of all processes of the run is added up again and again: every 10 ms or so near the limit,
+and up to 250 ms apart far below it. Once the sum is above the limit, all of them are killed.
+
+- What counts is the memory of their own and shared memory, each with what of it is in swap. Shared memory counts once,
+  also when many processes of the run have it. Files on a disk that a process has mapped do not count.
+- Swap is not forbidden. Files in a file system in memory that no process has mapped, and the memory of the kernel, such as
+  that of pipes and sockets, do not count.
+- A child that was just started and is still as large as its parent can be left out for its first 250 ms, since most often
+  it is the memory of the parent that is seen twice.
+- A process that became another user's, as through `sudo`, counts but cannot be ended.
+- A run can pass its limit by what it takes between two looks and until its processes are gone. On a machine with 4
+  processors, one process that took 1.4 GB/s passed a limit of 500 MB by 3 to 15 MB, and three at once that took 3 GB/s
+  together passed one of 1000 MB by 39 to 62 MB. It is more when a run takes memory faster or has very many processes, or
+  when no processor is free. So leave some room between the limits of the runs together and the memory of the machine.
 
 ### How many stories a factory runs
 
