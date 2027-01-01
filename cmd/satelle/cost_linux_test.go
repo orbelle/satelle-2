@@ -12,6 +12,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -282,6 +284,60 @@ func TestAQuestionThatNeedsNoStateReadsNoMoreOfALongerLedgerWhenTheKeptStateCann
 				if more := after - before[i]; more > noise {
 					t.Errorf("caller %d read %d bytes, and %d of a ledger that is %d bytes longer", i, before[i], after, size)
 				}
+			}
+		})
+	}
+}
+
+func (w *world) readsUntil(done func(), args ...string) (read int) {
+	w.t.Helper()
+	counts, err := os.CreateTemp(w.t.TempDir(), "io")
+	w.must(err)
+	defer counts.Close()
+	cmd := exec.Command("sh", append([]string{"-c", `trap 'kill -TERM $of' TERM; "$@" & of=$!; wait $of; wait $of; cat /proc/$$/io >&3`, "sh", w.program}, args...)...)
+	var said bytes.Buffer
+	cmd.Dir, cmd.Env, cmd.ExtraFiles, cmd.Stdout, cmd.Stderr = w.factory, w.env, []*os.File{counts}, &said, &said
+	w.must(cmd.Start())
+	end := sync.OnceFunc(func() {
+		cmd.Process.Signal(syscall.SIGTERM)
+		cmd.Wait()
+	})
+	w.t.Cleanup(end)
+	done()
+	end()
+	data, err := os.ReadFile(counts.Name())
+	w.must(err)
+	found := readBytes.FindSubmatch(data)
+	if found == nil {
+		w.t.Fatalf("%v: what it read is not counted:\n%s", args, said.String())
+	}
+	read, err = strconv.Atoi(string(found[1]))
+	w.must(err)
+	return read
+}
+
+func TestAStartOfServeOrOfTheServiceReadsNoMoreOfALongerLedger(t *testing.T) {
+	t.Parallel()
+	const events, size = 300, 12 << 20
+	for _, name := range []string{"serve", "service run"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			reads := func(each int) int {
+				t.Helper()
+				w := newWorld(t).small("one", oneCommand)
+				w.ok("apply")
+				if name != "serve" {
+					w.ok("service", "add")
+				}
+				w.grow(func(g *grown, _ *engine.Book) { g.adds(events, "host.checked", "", "", strings.Repeat("x", each)) })
+				w.ok("status")
+				id := w.story("A story", "a text", "")
+				return w.readsUntil(func() { w.end(id) }, strings.Fields(name)...)
+			}
+			short, long := reads(10), reads(size/events)
+			t.Logf("%d bytes, and %d of the longer ledger", short, long)
+			if more := long - short; more > size/2 {
+				t.Errorf("until its first step has ended it read %d bytes, and %d more of a ledger that is %d bytes longer", short, more, size)
 			}
 		})
 	}

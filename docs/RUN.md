@@ -712,7 +712,8 @@ satelle lead MACHINE
 #### When a machine makes its state
 
 After a start, and after an update, a machine takes the lead only when its state is in place: `state.db` is there, has
-the form of the program that runs, and fits the ledger. Until then:
+[the form](#the-form-of-the-state) of the program that runs, and fits the ledger. With such a state a start reads only what came
+after it, so an update to a version with the same form holds up no work. Until then:
 
 - `satelle status` says of it that it makes its state and does not lead yet.
 - It is not named prime while another machine that can lead is joined. This holds also for a machine that led before.
@@ -929,11 +930,12 @@ factory.
 ### When a command made the state again
 
 A command such as `satelle query` goes on from the state that `serve` or the
-command before kept in `.satelle/runtime/state.db`. `serve` and `service run`
-keep it there at their start, also as a new program after an update, when it is
-missing, of another form or does not fit the ledger. It is the state that they
-made for themselves, so the ledger is not read again for it. When it cannot use that, it reads the
-whole ledger, which takes more memory and time. The log of the service then
+command before kept in `.satelle/runtime/state.db`, and reads only the events after
+it. So do `serve` and `service run` when they start, also as a new program after an
+update. When the state is missing, damaged, of another form or does not fit the ledger,
+they read the whole ledger and keep the state that they made, so the ledger is
+not read again for it. When a command cannot use the state, it reads the
+whole ledger too, which takes more memory and time. The log of the service then
 gets one line for that command, with its time, its name without arguments, and
 the reason:
 
@@ -950,11 +952,11 @@ the next serve; the newest 100 are kept.
 |---|---|
 | `there is no state.db` | Nothing has kept a state here yet, or the file was removed. |
 | `state.db cannot be opened or read: ...` | It is damaged, your user may not read it, or another program held it locked for too long. |
-| `state.db is of another form: it has "...", and this program has "..."` | Another version of satelle wrote it. Once after an update is usual where no serve runs, see [Take a new release](#take-a-new-release). When it comes again and again, two copies of satelle take turns in this factory. |
+| `state.db is of another form: it has "...", and this program has "..."` | A version of satelle with [another form](#the-form-of-the-state) wrote it. Once after an update to such a version is usual where no serve runs, see [Take a new release](#take-a-new-release). When it comes again and again, two copies of satelle take turns in this factory. |
 | `state.db does not fit the ledger: ...` | The ledger was replaced by that of another machine, or a question with `after` goes on from an entry older than the state. |
 
-`serve`, `service run`, `join`, `worker`, `brief` and `query --follow` read the
-whole ledger each time, and never cause such a line. Nor does a command that
+`join`, `worker`, `brief` and `query --follow` read the whole ledger each time, and
+never cause such a line. Nor do `serve` and `service run`, or a command that
 uses the state, or that only writes it again after new entries.
 
 Only one command of a user makes the state on a machine at a time, for all
@@ -965,8 +967,8 @@ itself, so a line comes only for the command that made it.
 - `doctor`, `brief`, `query --follow`, `check` and the screen wait too, for they
   read the whole ledger each time.
 - All of these also wait while a `serve`, `service run`, `join` or `worker` that
-  has just started reads its ledger, and until `serve` or `service run` has kept
-  the state. When it ends before that, or cannot write it, one of them makes it.
+  has just started reads its ledger, and, when `serve` or `service run` has to make
+  the state, until it is kept. When it ends before that, or cannot write it, one of them makes it.
 - `serve`, `service run`, `join` and `worker` wait for no command, and neither
   does a command that can use the kept state.
 - `status` waits even with a kept state when the service runs another copy of
@@ -974,6 +976,25 @@ itself, so a line comes only for the command that made it.
 - Commands take turns when they share the folder `~/.config/satelle`, or that in
   `XDG_CONFIG_HOME`. When that folder cannot be used, only the commands of one
   factory do.
+
+#### The form of the state
+
+`satelle version --state` prints the form of `state.db` that a program reads and
+writes. It stands for three things together: what is kept, how it is written, and what the program
+works out from the same ledger. Two releases in which all three are the same have the same
+form, whatever their versions and commits are. The later one goes on with the state that the
+earlier one kept. A program that is no release adds the size and the time of its file,
+because it can be changed without another form.
+
+The state is made again from the whole ledger when `state.db`
+
+- is missing,
+- is damaged,
+- has another form than the program, or
+- does not fit the ledger: it is of an entry that the ledger does not hold with the same hash.
+
+A release that reads an event in another way has another form, also when it keeps
+the same things: [Publish a release](#publish-a-release) says what makes sure of it.
 
 A command that gets Ctrl-C or TERM while it waits for its turn, reads the ledger
 or makes the state ends within 5 seconds, and not with 0. If it had not made its
@@ -4726,7 +4747,9 @@ satelle update
   checks it as the install script does. Then it puts it in the place of the
   program that runs it, and keeps the one before as `<name>.prev` beside it.
   When nothing is newer it says so. When a check fails, nothing is changed.
-- The [notes of a release](https://github.com/orbelle/satelle-2/releases) say when each
+- A machine goes on from the state that it has when the new version
+  [keeps the same form](#the-form-of-the-state). The
+  [notes of a release](https://github.com/orbelle/satelle-2/releases) say when each
   machine makes its state anew once after it. Where `serve` runs, it does that as it goes
   on as the new program, and keeps the state for the commands. Elsewhere the first
   command does. With a large ledger that can take minutes and more than 1 GB of memory.
@@ -4854,6 +4877,15 @@ Each command takes the full commit. `RELEASE_BRANCH` names the released branch
    scope `repo`, `curl` and `jq`; the right to push is the workflow's own. When the
    image cannot be pulled without a sign-in it says where an admin makes the package
    public, and publishes the release all the same.
+
+The [form of the kept state](#the-form-of-the-state) needs no number that somebody raises.
+It is worked out from the tables of `state.db`, from the types that are kept in them, and from
+`stateMade` in `form.go`: the digest of the state that the program makes from the
+fixed ledger `testdata/state/ledger.jsonl` beside that file. When the program makes another state from
+it, `TestTheStateMadeFromTheFixedLedgerIsTheOneRecordedForItsForm` fails and prints the digest
+to put there. Putting it in gives another form. The test sees only what
+the fixed ledger holds. So whoever changes how an event is read, or adds a kind of event, adds
+such an event to it: one line, without `Sequence`, `Prev` and `Hash`.
 
 `make dist-release` builds the program's files locally into `dist-release/`
 (`go run ./cmd/dist -release -only linux/amd64` builds one platform).
@@ -5075,9 +5107,32 @@ now starts no git process. That prime was not measured again.
 A turn of the service does not go through ended items or read the ledger again:
 `TestAnIdleTurnDoesTheSameWorkWithALongLedger` and
 `TestOneMoreEventCostsTheSameWithALongLedger` count that without the tag. An event is read again only for its own item, through an index.
-The whole ledger is still read once at a start and at a join, for a file of
-events that was set aside, and for a session that judges a request to move a
-story or an action.
+The whole ledger is still read at a start [without a state that fits](#the-form-of-the-state),
+at a join, for a file of events that was set aside, and for a session that judges a
+request to move a story or an action. `TestAServeWithAStateThatFitsReadsOnlyTheLaterEventsUntilItsFirstStep`
+counts the events that a start with such a state reads.
+
+### How soon work goes on after an update
+
+`TestTheLeadStartsReadyWorkWithinAMinuteAfterAnUpdateWithALargeLedger`
+(`cmd/satelle/update_perf_linux_test.go`) makes a ledger of at least 1.1 GB and has
+`satelle service run` lead a joined factory with it, with a hub made by the test. One story is
+at work in the only place and a second one is ready. Then it runs `satelle update` to a
+version with the same form of the kept state and lets the first story end. It fails when the
+ledger says that the step of the second one began more than a minute after the update. It
+takes about a minute and a half, 2 GB of disk and some GB of memory:
+
+```sh
+go test -tags perf -count=1 -timeout 30m -v -run TestTheLeadStartsReadyWorkWithinAMinuteAfterAnUpdateWithALargeLedger ./cmd/satelle
+```
+
+Measured on 2027-01-01 on one machine (Intel Core i7-13700H, Linux 7.3.6), which had other
+work at the time, with a ledger of 1.98 GB and 485,001 events, one run before and two after. "Before" is
+revision c3e6ef43, and "after" is the change that brought this section.
+
+| | Before | After |
+|---|---|---|
+| from the update to the start of the next step | 86.7 s | 2.1 s, 7.1 s |
 
 ### What serve takes around the script of a step
 
@@ -5171,7 +5226,8 @@ Real: git as it is, three runs of each. The columns name the length of the ledge
 | **to the end of the call after it** | 10.47, 10.64, 10.77 | 10.23, 10.32, 10.75 | 14.81, 12.22, 23.76 | 14.71, 15.19, 17.16 |
 
 No run lost the lead. With a long ledger, noting the agents holds the next call back
-the longest: a new prime reads the whole ledger for it once. In one run the next call
+the longest: the new prime read the whole ledger for it once. It does not any more: it
+takes what was noted from its kept state, or finds it through an index. In one run the next call
 ended 19.64 seconds after the naming, just within the lease of 20. In the second
 turn each part took at most 0.4 seconds beside the pause.
 

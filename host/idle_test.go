@@ -3,7 +3,9 @@ package host
 import (
 	"database/sql/driver"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -23,11 +25,21 @@ import (
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
-var eventsRead atomic.Int64
+var (
+	eventsRead   atomic.Int64
+	sequenceRead atomic.Pointer[func(sequence uint64)]
+)
 
 func init() {
 	sqlite.MustRegisterDeterministicScalarFunction("counted", 1, func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
 		eventsRead.Add(1)
+		if sees := sequenceRead.Load(); sees != nil {
+			var e struct{ Sequence uint64 }
+			if err := json.Unmarshal([]byte(args[0].(string)), &e); err != nil {
+				return nil, err
+			}
+			(*sees)(e.Sequence)
+		}
 		return args[0], nil
 	})
 }
@@ -59,6 +71,22 @@ func eventsBy(do func()) int64 {
 	before := eventsRead.Load()
 	do()
 	return eventsRead.Load() - before
+}
+
+func sequencesBy(do func()) (read map[uint64]int) {
+	read = map[uint64]int{}
+	var mu sync.Mutex
+	sees := func(sequence uint64) {
+		mu.Lock()
+		defer mu.Unlock()
+		read[sequence]++
+	}
+	sequenceRead.Store(&sees)
+	defer sequenceRead.Store(nil)
+	do()
+	mu.Lock()
+	defer mu.Unlock()
+	return maps.Clone(read)
 }
 
 type inMemory struct{ events []ledger.Event }
@@ -307,5 +335,58 @@ func TestALookAtFiveHundredOpenItemsWithoutCommitsStartsNoGit(t *testing.T) {
 		if it, err := w.item(fmt.Sprintf("sto_%d", i)); err != nil || it.Ended || it.Revision.ID == "" {
 			t.Fatalf("it is not open with its revision: %+v %v", it, err)
 		}
+	}
+}
+
+func TestAServeWithAStateThatFitsReadsOnlyTheLaterEventsUntilItsFirstStep(t *testing.T) {
+	for what, member := range map[string]func(*trial) *member{
+		"alone": func(w *trial) *member { return &member{trial: w, line: "satelle test", stop: func() {}} },
+		"as the lead that has joined": func(w *trial) *member {
+			m := newSite(t, cloudtest.Migrated(t)).member(w, false)
+			_, err := m.Join(t.Context(), m.server, "")
+			must(t, err)
+			m.serve()
+			m.says("this machine is prime under number")
+			m.sentAll()
+			m.stop()
+			return m
+		},
+	} {
+		t.Run(what, func(t *testing.T) {
+			w := newSmall(t)
+			w.apply()
+			w.hasFinished(more)
+			m := member(w)
+			f, err := Read(w.Root, &Opener{Form: "mine"})
+			must(t, errors.Join(err, f.Close()))
+			kept, err := w.keptAt()
+			must(t, err)
+			m.raise("sto_1")
+			must(t, m.Close())
+			f = newFactory(m.Root)
+			store, err := OpenStore(f.runtime("ledger.db"))
+			must(t, err)
+			f.store = store
+			m.Factory = f
+			m.countsEvents()
+			if all := sequencesBy(func() { store.newest(1) }); all[kept.sequence+1] == 0 {
+				t.Fatalf("what is read is not counted: %v", all)
+			}
+			read := sequencesBy(func() {
+				m.Factory, err = f.opened(store, goesOnOrReads(&Opener{Form: "mine"}))
+				must(t, err)
+				m.serve()
+				m.until("it works", func() bool { return m.ended("sto_1") })
+				m.stop()
+			})
+			for sequence, times := range read {
+				if sequence < kept.sequence {
+					t.Errorf("event %d is read %d times, and the state is of event %d", sequence, times, kept.sequence)
+				}
+			}
+			if read[kept.sequence+1] == 0 {
+				t.Errorf("no later event is read: %v", read)
+			}
+		})
 	}
 }

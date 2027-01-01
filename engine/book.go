@@ -46,6 +46,7 @@ type Book struct {
 	host  string
 	f     *folder
 	shelf Shelf
+	past  func() ([]byte, error)
 	later []ledger.Event
 	short *folder
 	lost  func(why error) (done func(), err error)
