@@ -142,8 +142,8 @@ func TestAStandstillIsSeenWhileTheLoopHangsAndTheLeaseIsRenewed(t *testing.T) {
 
 func TestAnotherLeadGoesOnWithTheTimeOfTheStandstill(t *testing.T) {
 	t.Parallel()
-	const after = 30 * time.Second
-	fl := newSite(t, cloudtest.Migrated(t)).standing(2, "30s")
+	const after = time.Hour
+	fl := newSite(t, cloudtest.Migrated(t)).standing(2, "1h")
 	a, b := fl.hosts[0], fl.hosts[1]
 	a.raise("sto_1")
 	said := func(m *member) (since time.Time) {
@@ -161,13 +161,24 @@ func TestAnotherLeadGoesOnWithTheTimeOfTheStandstill(t *testing.T) {
 	b.until("it follows again", func() bool { return b.role.current() })
 	a.stop()
 	b.until("it leads", b.mayAct)
-	led := time.Now()
-	b.until("the action is there", func() bool { return b.nothingStarts().ID != 0 })
-	if now := b.nothingStarts(); !now.Since.Equal(since) || !slices.Equal(now.Machines, []string{a.name(), b.name()}) {
-		t.Errorf("nothing starts since %s, and the action is %+v", since, now)
+	raised := func(at time.Time) (all []ledger.Event) {
+		t.Helper()
+		must(t, b.noteStandstill(t.Context(), at, func(do func()) { go do() }))
+		return slices.DeleteFunc(b.events0(), func(e ledger.Event) bool {
+			return e.Operation != engine.OpTroubleRaised || !strings.Contains(e.Evidence, `"`+query.TroubleStandstill+`"`)
+		})
 	}
-	if at := b.when(engine.OpTroubleRaised, `"`+query.TroubleStandstill+`"`)[0]; at.Sub(led) >= after {
-		t.Errorf("the action came %s after the machine began to lead", at.Sub(led))
+	if early := raised(since.Add(after - time.Second)); len(early) != 0 {
+		t.Errorf("before the time the log has %+v", early)
+	}
+	found := raised(since.Add(after))
+	if len(found) != 1 {
+		t.Fatalf("at the time the log has %+v", found)
+	}
+	var action engine.Trouble
+	must(t, json.Unmarshal([]byte(found[0].Evidence), &action))
+	if !action.Since.Equal(since) || !slices.Equal(action.Machines, []string{a.name(), b.name()}) {
+		t.Errorf("nothing starts since %s, and the action is %+v", since, action)
 	}
 }
 
