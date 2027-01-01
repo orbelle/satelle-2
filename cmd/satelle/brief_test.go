@@ -403,7 +403,7 @@ func TestCheckAsksTheServerNothingForWhatTheBriefLacks(t *testing.T) {
 	if before == 0 {
 		t.Fatal("the machine did not reach the server that counts")
 	}
-	w.contains(w.ok("check"), withoutBrief(w.factory))
+	w.contains(w.ok("check"), withoutAnyBrief(w.factory))
 	if after := asked.Load(); after != before {
 		t.Errorf("check asked the server %d times", after-before)
 	}
