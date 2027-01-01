@@ -202,10 +202,7 @@ func TestAPrimeStartsNoGitForFilesThatItHolds(t *testing.T) {
 	must(t, past.Revise("sto_1", made, satelle))
 	must(t, w.Book.Follow())
 	w.role.know([]cloud.Host{{ID: 1, Machine: "nut", This: true, Prime: true}})
-	offers := func() (o offer) {
-		must(t, json.Unmarshal(w.offerWith(t.Context(), nil), &o))
-		return o
-	}
+	offers := func() offer { return w.offerWith(t.Context(), nil).Said() }
 	testutil.Until(t, fileTick, "files that are there are not asked for again", func() bool {
 		started()
 		if o := offers(); len(o.Files) != 0 {

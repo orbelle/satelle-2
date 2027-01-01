@@ -15,6 +15,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
+	"github.com/orbelle/satelle/v2/cloud/offers/offertest"
 	"github.com/orbelle/satelle/v2/engine"
 )
 
@@ -147,7 +148,7 @@ func TestASecretInACommandOrAPrintedLineIsHiddenInWhatIsSeen(t *testing.T) {
 		must(t, err)
 		handed, err := json.Marshal(p)
 		must(t, err)
-		for where, text := range map[string]string{"the file for the screen": read(t, w.runtime(), doingFile), "the offer": string(w.offer(t.Context())), "the record for the next program": string(handed)} {
+		for where, text := range map[string]string{"the file for the screen": read(t, w.runtime(), doingFile), "the offer": offertest.Text(w.offer(t.Context())), "the record for the next program": string(handed)} {
 			if !strings.Contains(text, "aaa") || strings.Contains(text, secret[:4]) {
 				t.Errorf("%s holds the secret, or not what is done: %s", where, text)
 			}

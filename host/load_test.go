@@ -408,13 +408,7 @@ func TestTheLoadIsRenewedAtMostEvery15Seconds(t *testing.T) {
 	proc(t)
 	w.apply()
 	start := time.Now()
-	reported := func() *cloud.Load {
-		var o offer
-		if text := w.offer(t.Context()); text != nil {
-			must(t, json.Unmarshal(text, &o))
-		}
-		return o.Load
-	}
+	reported := func() *cloud.Load { return w.offer(t.Context()).Said().Load }
 	var last *cloud.Load
 	for i, c := range []struct {
 		after int
@@ -475,11 +469,7 @@ func TestWithoutAHighestNumberOnlyTheLoadEndsTheRise(t *testing.T) {
 	}
 }
 
-func (w *trial) offers() (o offer) {
-	w.t.Helper()
-	must(w.t, json.Unmarshal(w.offer(w.t.Context()), &o))
-	return o
-}
+func (w *trial) offers() offer { return w.offer(w.t.Context()).Said() }
 
 func TestAnIdleMachineOffersAtMostOneMoreThanItLastWorkedOn(t *testing.T) {
 	begins := func(t *testing.T, most int) (w *trial, offers func(rounds, want int)) {
@@ -837,8 +827,7 @@ func TestAMachineBeginsWithThePlacesItHadOrTheItemsItStillHas(t *testing.T) {
 			must(t, w.learn(t.Context()))
 			config, err := w.Config(t.Context())
 			must(t, err)
-			var o offer
-			must(t, json.Unmarshal(w.offer(t.Context()), &o))
+			o := w.offer(t.Context()).Said()
 			if got := w.number(config); got != c.want || o.Items != c.want {
 				t.Errorf("it begins with %d places and offers %d, and not %d", got, o.Items, c.want)
 			}
@@ -964,8 +953,7 @@ func TestAChangedSettingIsOfferedWithoutAnotherLookAtTheMachine(t *testing.T) {
 	offers := func(items int) {
 		t.Helper()
 		must(t, w.measure(t.Context(), now))
-		var o offer
-		must(t, json.Unmarshal(w.offer(t.Context()), &o))
+		o := w.offer(t.Context()).Said()
 		if o.Items != items {
 			t.Errorf("it offers %d items, and not %d", o.Items, items)
 		}

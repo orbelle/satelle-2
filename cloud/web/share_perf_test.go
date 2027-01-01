@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"cmp"
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -29,6 +28,7 @@ import (
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/client"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
+	"github.com/orbelle/satelle/v2/cloud/offers/offertest"
 	"github.com/orbelle/satelle/v2/internal/testutil"
 	"github.com/orbelle/satelle/v2/ledger"
 )
@@ -648,7 +648,7 @@ func TestAHundredAndTwentyMachinesAreAnsweredInTimeInAFactoryWithTwentyThousandS
 			s := l.starts(0)
 			beat := func(machine int, last cloud.Naming) cloud.Beat {
 				b := cloud.Beat{Version: "v2.4.0", Duties: true, Acts: true, Commands: true, Agents: []cloud.Agent{{Name: "scribe", Program: "quill", Model: "goose", State: cloud.Working}},
-					Offer: json.RawMessage(one.offer(machine, time.Now()))}
+					Offer: offertest.Of(one.offer(machine, time.Now()))}
 				if last.Prime {
 					b.Term = last.Term
 				}
@@ -702,7 +702,7 @@ type steps struct {
 
 func (g *steps) beat(machines int) func(int, cloud.Naming) cloud.Beat {
 	return func(_ int, last cloud.Naming) cloud.Beat {
-		b := cloud.Beat{Version: "v2.4.0", Duties: true, Acts: true, Commands: true, Offer: json.RawMessage(`{"items":2,"has":["agent scribe","repository north","tool go"]}`)}
+		b := cloud.Beat{Version: "v2.4.0", Duties: true, Acts: true, Commands: true, Offer: offertest.Of(`{"items":2,"has":["agent scribe","repository north","tool go"]}`)}
 		i := slices.IndexFunc(last.Hosts, func(h cloud.Host) bool { return h.This })
 		if i < 0 {
 			return b
@@ -801,7 +801,7 @@ func besideAHub(t *testing.T) (l *load, server, hub *limited) {
 func TestTwentyMachinesWorkThroughTheHubWhileTheServerIsStopped(t *testing.T) {
 	whole := lasting(t)
 	l, server, hub := besideAHub(t)
-	offer := json.RawMessage(`{"items":2}`)
+	offer := offertest.Of(`{"items":2}`)
 	calls := func(machine int, b cloud.Beat) cloud.Naming {
 		t.Helper()
 		b.Offer = offer
@@ -902,7 +902,7 @@ func TestTwentyMachinesAtTheHubDoNotSlowTheFirstPage(t *testing.T) {
 	l, server, hub := besideAHub(t)
 	server.share(share())
 	calling := pace{pause: 5 * time.Second, patience: 10 * time.Second, beat: func(_ int, last cloud.Naming) cloud.Beat {
-		b := cloud.Beat{Offer: json.RawMessage(`{"items":2}`)}
+		b := cloud.Beat{Offer: offertest.Of(`{"items":2}`)}
 		if last.Prime {
 			b.Term = last.Term
 		}

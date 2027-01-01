@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/offers/offertest"
 	"github.com/orbelle/satelle/v2/cloud/pages"
 	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/engine"
@@ -101,7 +102,7 @@ func TestAClockOrAMeterIsNoChangeOfTheMachines(t *testing.T) {
 		return w.answers().Machines(ctx, "fac_1", 0, 0, 0)
 	}
 	host := func(seen time.Time, offer string) cloud.Host {
-		return cloud.Host{ID: 4, Machine: "nut", Signed: cloud.ByPerson, Principal: "ann", Prime: true, Serves: true, Seen: seen, Offer: json.RawMessage(offer),
+		return cloud.Host{ID: 4, Machine: "nut", Signed: cloud.ByPerson, Principal: "ann", Prime: true, Serves: true, Seen: seen, Offer: offertest.Of(offer),
 			Agents: []cloud.Agent{{Name: "scribe", Program: "quill", Model: "goose", State: cloud.Working, Checked: seen}}}
 	}
 	w.source.hosts = []cloud.Host{host(beaten, `{"items":4,"load":{"measures":[{"name":"cpu use","value":40}],"number":4,"most":4,"why":"it has room"}}`)}

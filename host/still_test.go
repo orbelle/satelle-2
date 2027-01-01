@@ -309,7 +309,7 @@ func TestOnlyTimeInWhichAMachineLeadsAndTheServerAnswersCountsForPassingTheLeadO
 		"another machine leads in between": {does: func(s *standstill, sees func(int, uint64, time.Time)) {
 			sees(30, 1, time.Time{})
 			s.rests()
-			text, err := offerText(offer{Items: 1, Still: &stillSaid{2, at(0), []string{"nut", "mac"}}})
+			text, err := offerText(offer{Items: 1, Still: &stillSaid{Term: 2, Since: at(0), Led: []string{"nut", "mac"}}})
 			must(t, err)
 			s.hears([]cloud.Host{{ID: 2, Offer: text}})
 			sees(80, 3, time.Time{})

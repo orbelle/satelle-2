@@ -1,7 +1,6 @@
 package query
 
 import (
-	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -44,9 +43,9 @@ type equipped struct {
 	Lacks map[string]string
 }
 
-func equipmentOf(h cloud.Host) (e equipped) {
-	json.Unmarshal(h.Offer, &e)
-	return e
+func equipmentOf(h cloud.Host) equipped {
+	said := h.Offer.Said()
+	return equipped{said.Has, said.Lacks}
 }
 
 func (e equipped) knows(need string) bool {

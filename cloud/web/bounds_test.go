@@ -7,7 +7,6 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"io"
 	"maps"
@@ -25,6 +24,7 @@ import (
 	"github.com/orbelle/satelle/v2/cloud/blobtest"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/cloud/githubtest"
+	"github.com/orbelle/satelle/v2/cloud/offers/offertest"
 	"github.com/orbelle/satelle/v2/cloud/pages"
 	"github.com/orbelle/satelle/v2/cloud/posttest"
 	"github.com/orbelle/satelle/v2/cloud/query"
@@ -225,7 +225,7 @@ func newLaden(t *testing.T) *laden {
 	if done := h.ann.Submit(h.ann.Open(fmt.Sprintf("%s/clients/change?client=%d&factory=north", h.server, h.client)), "/clients/change", url.Values{"decision": {"allow"}}); done.Status != http.StatusSeeOther {
 		t.Fatalf("the client may not change the factory: %d\n%s", done.Status, done.Body)
 	}
-	h.beats(cloud.Beat{AnswerAttachments: true, Commands: true, Acts: true, Offer: json.RawMessage(`{"items":3}`),
+	h.beats(cloud.Beat{AnswerAttachments: true, Commands: true, Acts: true, Offer: offertest.Of(`{"items":3}`),
 		Agents: []cloud.Agent{{Name: "scribe", Program: "quill", Model: "goose", State: cloud.Working}}})
 	page, action := messageOf(t, h.ann, h.server)
 	if done := h.ann.Upload(page, action, pages.FilesField, url.Values{"reason": {"see it"}}, file("notes.txt", "text/plain", "askew")); done.Status != http.StatusSeeOther {
@@ -614,7 +614,7 @@ func (h *laden) visits(tools, parts, acts []string) (all []visit) {
 		return asksWith(http.MethodPost, at+cloud.EventsPath+of, body, "Authorization", "Bearer "+h.at.Token, "Content-Type", "application/json")
 	})
 	calls("POST /v1/prime", ok, cloud.PrimePath+of, cloud.Beat{Term: uint64(term), Acts: true, Clients: true, Members: true, Mail: true, Letters: true, Services: true, Readers: true, Slack: true, GitHub: true,
-		Machines: true, Issues: true, Keys: true, Commands: true, Questions: true, Attachments: true, AnswerAttachments: true, Offer: json.RawMessage(`{"items":3}`)})
+		Machines: true, Issues: true, Keys: true, Commands: true, Questions: true, Attachments: true, AnswerAttachments: true, Offer: offertest.Of(`{"items":3}`)})
 	calls("POST /v1/orders", ok, cloud.OrdersPath+of, cloud.Order{ID: "ord_1", What: cloud.ActNew, Story: &cloud.Story{Title: "Ode"}})
 	command := "&" + url.Values{"id": {"cmd_1"}}.Encode()
 	calls("POST /v1/commands", ok, cloud.CommandsPath+of, cloud.Command{ID: "cmd_1", Act: "hold", By: "ann", Kind: ledger.KindPerson})

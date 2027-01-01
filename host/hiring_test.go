@@ -573,7 +573,7 @@ func TestANewPrimeWaitsForWhatTheOneBeforeMayStillHaveAskedFor(t *testing.T) {
 		case "said":
 			hears(poolOffer{Led: "the one before", Runs: "one"})
 			asks(now, c.act+" builder-1")
-			hears(poolOffer{Led: w.hiring.led, Said: &poolSaid{"one", engine.Passed, "stopped builder-1"}})
+			hears(poolOffer{Led: w.hiring.led, Said: &poolSaid{ID: "one", Verdict: engine.Passed, Text: "stopped builder-1"}})
 			asks(now, "list")
 		case "follows":
 			hears(poolOffer{Led: w.hiring.led})
@@ -1016,8 +1016,7 @@ func TestAMachineSaysWhenItHoldsSomethingThatWasNotSent(t *testing.T) {
 			must(t, err)
 			must(t, w.setJoined(func(*joined) *joined { return &joined{Server: "http://127.0.0.1:1", Name: "trial", Sent: last} }))
 			want := does(w)
-			var o offer
-			must(t, json.Unmarshal(w.offer(t.Context()), &o))
+			o := w.offer(t.Context()).Said()
 			if (o.Unsent == "") != (want == "") || !strings.Contains(o.Unsent, want) {
 				t.Errorf("it says %q, and not %q", o.Unsent, want)
 			}

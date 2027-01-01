@@ -16,12 +16,6 @@ import (
 	"github.com/orbelle/satelle/v2/engine"
 )
 
-type stillSaid struct {
-	Term  uint64    `json:"term"`
-	Since time.Time `json:"since,omitzero"`
-	Led   []string  `json:"led,omitempty"`
-}
-
 type seating struct {
 	of pieceNow
 	at []int64
@@ -144,7 +138,7 @@ func (s *standstill) sees(now time.Time, term uint64, me string, ready bool, las
 	} else if !slices.Contains(led, me) {
 		led = append(slices.Clone(led), me)
 	}
-	s.said, s.seen = stillSaid{term, began, led}, now
+	s.said, s.seen = stillSaid{Term: term, Since: began, Led: led}, now
 	if s.from.IsZero() && !s.cut {
 		s.from = now
 	}

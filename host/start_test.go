@@ -216,8 +216,7 @@ func TestNothingIsTakenBeforeTheFirstChecksHaveEnded(t *testing.T) {
 			m.serve()
 			m.raise("sto_1")
 			m.waits("sto_1", unended)
-			var o offer
-			must(t, json.Unmarshal(m.offer(t.Context()), &o))
+			o := m.offer(t.Context()).Said()
 			if o.Items != 0 || len(m.did("sto_1", engine.OpStarted)) != 0 {
 				t.Errorf("AC4: before its checks have ended it offers %d places, or has started work", o.Items)
 			}
