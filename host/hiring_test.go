@@ -15,6 +15,7 @@ import (
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/internal/testutil"
 	"github.com/orbelle/satelle/v2/ledger"
 	"github.com/orbelle/satelle/v2/staff"
 )
@@ -363,7 +364,7 @@ func TestWorkWhoseAgentIsAtItsLimitWaitsForNoMachine(t *testing.T) {
 }
 
 func TestAMachineWithoutWorkIsGivenNothingNewAndThenStoppedDownToTheFewest(t *testing.T) {
-	t.Parallel()
+	testutil.OnTheRealClock(t, "it needs a real process: the script of the pool is held while the lead gives out work")
 	s := newSite(t, cloudtest.Migrated(t))
 	h := s.hires(3, "4s", "", "", "orchestrator")
 	s.onlyWorks(h.a, 2, "builder-1")

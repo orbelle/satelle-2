@@ -22,7 +22,7 @@ import (
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
-const perHost = "echo start $PWD >> $stage/$SATELLE_ITEM\nwhile [ ! -e $PWD/../open-$SATELLE_ITEM ]; do sleep 0.1; done\necho $SATELLE_ITEM > made-$SATELLE_ITEM\ngit add --all\ngit commit --quiet -m made\n"
+var perHost = "echo start $PWD >> $stage/$SATELLE_ITEM\n" + awaits("$PWD/../open-$SATELLE_ITEM") + "echo $SATELLE_ITEM > made-$SATELLE_ITEM\ngit add --all\ngit commit --quiet -m made\n"
 
 func outageOf(s *site, limit string) *fleet {
 	s.t.Helper()
@@ -51,6 +51,10 @@ func (m *member) cutOff() {
 func (s *site) cutsOffPrime(prime *member) {
 	s.t.Helper()
 	lasts := func() {
+		if s.memory != nil {
+			s.memory.LeadEnds(func(_, until time.Time) time.Time { return until.Add(time.Hour) })
+			return
+		}
 		cloudtest.Exec(s.t, s.Owner, "UPDATE cloud.primes SET until = until + interval '1 hour'")
 	}
 	prime.cut.Store(true)
@@ -503,7 +507,7 @@ func TestStatusKnowsSinceWhenTheServerIsAwayAndHowManyEventsWait(t *testing.T) {
 	}
 }
 
-const heldOpen = "echo start $$ >> $stage/$SATELLE_ITEM\nwhile [ ! -e $stage/open-$SATELLE_ITEM ]; do sleep 0.1; done\n"
+var heldOpen = "echo start $$ >> $stage/$SATELLE_ITEM\n" + awaits("$stage/open-$SATELLE_ITEM")
 
 const endless = " ended without a result"
 
@@ -542,9 +546,7 @@ func TestWorkGoesOnWhereItRunsWhenTheLeadIsHandedBack(t *testing.T) {
 		"a gate":                          {flows: gated("command = \"judge\"\n"), scripts: map[string]string{"makes": made, "judge": heldOpen}},
 		"a look at a gate that was asked": {flows: gated("ask = \"send\"\nanswer = \"reply\"\n"), scripts: map[string]string{"makes": made, "send": "true\n", "reply": heldOpen + "echo it is so\n"}},
 	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			s := newSite(t, cloudtest.Migrated(t))
+		do := func(t *testing.T, s *site) {
 			fl := s.fleet(2, "", c.flows, c.scripts)
 			a := fl.hosts[0]
 			fl.ready()
@@ -595,6 +597,15 @@ func TestWorkGoesOnWhereItRunsWhenTheLeadIsHandedBack(t *testing.T) {
 				t.Errorf("the work was begun %d times, and what counts is %+v", len(begun()), taken)
 			}
 			a.until("both hold one ledger", func() bool { return slices.Equal(a.events0(), b.events0()) })
+		}
+		t.Run(name, func(t *testing.T) {
+			if c.agent {
+				testutil.OnTheRealClock(t, "it needs a real process: an agent is held while the machines go on, and its output is a pipe")
+				do(t, newSite(t, cloudtest.Migrated(t)))
+				return
+			}
+			t.Parallel()
+			virtually(t, func(t *testing.T) { do(t, memorySite(t)) })
 		})
 	}
 }

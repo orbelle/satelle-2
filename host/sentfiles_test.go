@@ -130,36 +130,38 @@ func TestServeTakesTheFilesOfAnEndedItemFromTheRemoteAndLeavesThoseOfAnOpenOne(t
 
 func TestFilesThatAreSentAndFetchedSeveralTimesAtOnceArrive(t *testing.T) {
 	t.Parallel()
-	w := newSmall(t)
-	w.published()
-	c := w.clone()
-	w.apply()
-	c.apply()
-	git(t, c.Root, "remote", "set-url", "origin", git(t, w.Root, "remote", "get-url", "origin"))
-	p, to := w.story("sto_1", ""), c.story("sto_1", "")
-	write(t, filepath.Join(p.dir, "paper"), "made\n")
-	files := w.revision("sto_1").ID
-	must(t, w.sendFiles(t.Context(), p, files))
-	var all sync.WaitGroup
-	for range 8 {
-		for what, does := range map[string]func() error{
-			"sent":    func() error { return w.sendFiles(t.Context(), p, files) },
-			"fetched": func() error { return c.fetchFiles(t.Context(), to, files) },
-		} {
-			all.Go(func() {
-				if err := does(); err != nil {
-					t.Errorf("the files are not %s: %v", what, err)
-				}
-			})
+	virtually(t, func(t *testing.T) {
+		w := newSmall(t)
+		w.published()
+		c := w.clone()
+		w.apply()
+		c.apply()
+		git(t, c.Root, "remote", "set-url", "origin", git(t, w.Root, "remote", "get-url", "origin"))
+		p, to := w.story("sto_1", ""), c.story("sto_1", "")
+		write(t, filepath.Join(p.dir, "paper"), "made\n")
+		files := w.revision("sto_1").ID
+		must(t, w.sendFiles(t.Context(), p, files))
+		var all sync.WaitGroup
+		for range 8 {
+			for what, does := range map[string]func() error{
+				"sent":    func() error { return w.sendFiles(t.Context(), p, files) },
+				"fetched": func() error { return c.fetchFiles(t.Context(), to, files) },
+			} {
+				all.Go(func() {
+					if err := does(); err != nil {
+						t.Errorf("the files are not %s: %v", what, err)
+					}
+				})
+			}
 		}
-	}
-	all.Wait()
-	must(t, c.hasWork(t.Context(), to, files))
-	for _, at := range []string{w.Root, p.gitDir, c.Root, to.gitDir} {
-		if left := git(t, at, "for-each-ref", "refs/satelle/files/"); left != "" {
-			t.Errorf("%s still has %s", at, left)
+		all.Wait()
+		must(t, c.hasWork(t.Context(), to, files))
+		for _, at := range []string{w.Root, p.gitDir, c.Root, to.gitDir} {
+			if left := git(t, at, "for-each-ref", "refs/satelle/files/"); left != "" {
+				t.Errorf("%s still has %s", at, left)
+			}
 		}
-	}
+	})
 }
 
 func (m *member) lastOn(id, step string) (who string) {
@@ -170,4 +172,29 @@ func (m *member) lastOn(id, step string) (who string) {
 		}
 	}
 	return who
+}
+
+func TestNothingThatCarriedFilesStaysWhenAnotherGitHoldsTheRefsForLong(t *testing.T) {
+	t.Parallel()
+	w := newSmall(t)
+	w.published()
+	w.apply()
+	p := w.story("sto_1", "")
+	write(t, filepath.Join(p.dir, "paper"), "made\n")
+	files := w.revision("sto_1").ID
+	held := filepath.Join(w.Root, ".git", "packed-refs.lock")
+	write(t, held, "")
+	ended := make(chan error, 1)
+	go func() { ended <- w.sendFiles(t.Context(), p, files) }()
+	select {
+	case err := <-ended:
+		t.Errorf("the files were sent while another git held the refs: %v", err)
+		ended <- err
+	case <-time.After(5 * time.Second):
+	}
+	must(t, os.Remove(held))
+	must(t, <-ended)
+	if left := git(t, w.Root, "for-each-ref", "refs/satelle/files/"); left != "" {
+		t.Errorf("the factory still has %s", left)
+	}
 }

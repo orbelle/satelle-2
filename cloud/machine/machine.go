@@ -2,6 +2,7 @@ package machine
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -29,6 +30,37 @@ const (
 	notice   = "data: {}\n\n"
 )
 
+type Notices interface {
+	Told() <-chan struct{}
+	Close()
+}
+
+type Held interface {
+	Who(ctx context.Context, token string) (store.Machine, error)
+	Check(ctx context.Context, secret string) (factory string, head cloud.Head, err error)
+	Join(ctx context.Context, who store.Machine, factory string, first ledger.Event, does string) (cloud.Head, error)
+	Head(ctx context.Context, who store.Machine, factory string) (cloud.Head, error)
+	Add(ctx context.Context, who store.Machine, factory string, term uint64, events []ledger.Event) (cloud.Head, error)
+	Events(ctx context.Context, who store.Machine, factory string, after uint64) ([]ledger.Event, error)
+	Hosts(ctx context.Context, who store.Machine, factory string) ([]cloud.Host, error)
+	Ask(ctx context.Context, who store.Machine, factory string, q *query.Question) (query.Said, error)
+	Beat(ctx context.Context, who store.Machine, factory string, b cloud.Beat) (cloud.Naming, error)
+	Listen(ctx context.Context, token string, who store.Machine, factory string) (Notices, error)
+	Order(ctx context.Context, who store.Machine, factory string, o cloud.Order) (cloud.Answer, error)
+	Command(ctx context.Context, who store.Machine, factory string, c cloud.Command) (cloud.Answer, error)
+	Commanded(ctx context.Context, who store.Machine, factory, id string) (cloud.Answer, error)
+	Withdraw(ctx context.Context, who store.Machine, factory, id string) (cloud.Answer, error)
+	HandBack(ctx context.Context, who store.Machine, factory string) ([]cloud.Host, error)
+	Lead(ctx context.Context, who store.Machine, factory string, l cloud.Lead) ([]cloud.Host, error)
+	Content(ctx context.Context, who store.Machine, factory, sum string) (key string, err error)
+}
+
+type stored struct{ *store.Hub }
+
+func (s stored) Listen(ctx context.Context, token string, who store.Machine, factory string) (Notices, error) {
+	return s.Hub.Listen(ctx, token, who, factory)
+}
+
 func may(who store.Machine, factory string) error {
 	if who.Only != "" && factory != who.Only {
 		return cloud.Refuse(http.StatusForbidden, "this machine is signed in with a key for the factory %s only", who.Only)
@@ -36,7 +68,7 @@ func may(who store.Machine, factory string) error {
 	return nil
 }
 
-func check(w http.ResponseWriter, r *http.Request, held *store.Hub, pattern, secret string) error {
+func check(w http.ResponseWriter, r *http.Request, held Held, pattern, secret string) error {
 	factory, head, err := held.Check(r.Context(), secret)
 	if errors.Is(err, cloud.ErrNotFound) {
 		return cloud.Refuse(http.StatusUnauthorized, "this check is not signed in")
@@ -52,6 +84,10 @@ func check(w http.ResponseWriter, r *http.Request, held *store.Hub, pattern, sec
 }
 
 func New(s *service.Service, held *store.Hub, contents *blob.Store) http.Handler {
+	return Over(s, stored{held}, contents)
+}
+
+func Over(s *service.Service, held Held, contents *blob.Store) http.Handler {
 	mux := http.NewServeMux()
 	signed := func(pattern string, do func(w http.ResponseWriter, r *http.Request, who store.Machine) error) {
 		mux.Handle(pattern, s.Machine(func(w http.ResponseWriter, r *http.Request) error {
