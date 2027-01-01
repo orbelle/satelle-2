@@ -312,6 +312,31 @@ type Host struct {
 	Attachments bool `json:"attachments,omitempty"`
 
 	Offer json.RawMessage `json:"offer,omitempty"`
+
+	said map[string]json.RawMessage `json:"-"`
+}
+
+func (h *Host) ReadsOffer() { h.said = h.offered() }
+
+func (h Host) offered() map[string]json.RawMessage {
+	if h.said != nil {
+		return h.said
+	}
+	var said map[string]json.RawMessage
+	if json.Unmarshal(h.Offer, &said) != nil {
+		return nil
+	}
+	lower := make(map[string]json.RawMessage, len(said))
+	for name, value := range said {
+		lower[strings.ToLower(name)] = value
+	}
+	return lower
+}
+
+func (h Host) offers(name string, into any) bool {
+	said := h.offered()
+	value, is := said[name]
+	return said != nil && (!is || json.Unmarshal(value, into) == nil)
 }
 
 func (h Host) Duty() string { return cmp.Or(h.Does, staff.Lead) }
@@ -354,22 +379,19 @@ func NameOf(hosts []Host, id int64) string {
 	return name
 }
 
-func (h Host) Cannot() string {
-	var said struct{ Cannot string }
-	json.Unmarshal(h.Offer, &said)
-	return said.Cannot
+func (h Host) Cannot() (said string) {
+	h.offers("cannot", &said)
+	return said
 }
 
-func (h Host) Stopped() bool {
-	var said struct{ Stops bool }
-	json.Unmarshal(h.Offer, &said)
-	return said.Stops
+func (h Host) Stopped() (stops bool) {
+	h.offers("stops", &stops)
+	return stops
 }
 
-func (h Host) Making() bool {
-	var said struct{ Making, Stops bool }
-	json.Unmarshal(h.Offer, &said)
-	return said.Making && !said.Stops
+func (h Host) Making() (making bool) {
+	h.offers("making", &making)
+	return making && !h.Stopped()
 }
 
 type Turn struct {
@@ -379,27 +401,23 @@ type Turn struct {
 }
 
 func (h Host) Turn() (t Turn) {
-	var said struct{ Turn Turn }
-	json.Unmarshal(h.Offer, &said)
-	return said.Turn
+	h.offers("turn", &t)
+	return t
 }
 
-func (h Host) Given() string {
-	var said struct{ Short string }
-	json.Unmarshal(h.Offer, &said)
-	return said.Short
+func (h Host) Given() (short string) {
+	h.offers("short", &short)
+	return short
 }
 
-func (h Host) Waits() map[string]string {
-	var said struct{ Waits map[string]string }
-	json.Unmarshal(h.Offer, &said)
-	return said.Waits
+func (h Host) Waits() (waits map[string]string) {
+	h.offers("waits", &waits)
+	return waits
 }
 
-func (h Host) Nowhere() []string {
-	var said struct{ Nowhere []string }
-	json.Unmarshal(h.Offer, &said)
-	return said.Nowhere
+func (h Host) Nowhere() (nowhere []string) {
+	h.offers("nowhere", &nowhere)
+	return nowhere
 }
 
 func (h Host) Number() string { return fmt.Sprintf("m%d", h.ID) }
@@ -419,8 +437,8 @@ func Shorts(hosts []Host) map[int64]string {
 	}
 	shorts, given := map[int64]string{}, map[string]bool{}
 	for _, h := range hosts {
-		shorts[h.ID] = h.Given()
-		given[h.Given()] = true
+		short := h.Given()
+		shorts[h.ID], given[short] = short, true
 	}
 	for _, h := range hosts {
 		made := ""
@@ -554,10 +572,9 @@ func (c Check) Says() string {
 	return "its machine check has not passed: " + strings.Join(said, "; ")
 }
 
-func (h Host) Check() *Check {
-	var said struct{ Check *Check }
-	json.Unmarshal(h.Offer, &said)
-	return said.Check
+func (h Host) Check() (c *Check) {
+	h.offers("check", &c)
+	return c
 }
 
 func WithoutParts(lacks []Lack, c *Check) []Lack {
@@ -570,24 +587,23 @@ func WithoutParts(lacks []Lack, c *Check) []Lack {
 }
 
 func (h Host) Lacks() []Lack {
-	var offer struct{ Lacks map[string]string }
-	if h.Gone || json.Unmarshal(h.Offer, &offer) != nil {
+	var lacks map[string]string
+	if h.Gone || !h.offers("lacks", &lacks) {
 		return nil
 	}
-	return Lacking(offer.Lacks)
+	return Lacking(lacks)
 }
 
-func (h Host) Load() *Load {
-	var offer struct{ Load *Load }
-	if h.Gone || !h.Serves || h.TakesNone() || json.Unmarshal(h.Offer, &offer) != nil {
+func (h Host) Load() (l *Load) {
+	if h.Gone || !h.Serves || h.TakesNone() || !h.offers("load", &l) {
 		return nil
 	}
-	return offer.Load
+	return l
 }
 
 func (h Host) ShortOfMemory() bool {
-	var offer struct{ Load struct{ Short *Shortage } }
-	return json.Unmarshal(h.Offer, &offer) == nil && offer.Load.Short != nil
+	var load struct{ Short *Shortage }
+	return h.offers("load", &load) && load.Short != nil
 }
 
 type can struct {
@@ -597,46 +613,38 @@ type can struct {
 }
 
 func (h Host) can() (c can) {
-	if json.Unmarshal(h.Offer, &c) != nil {
+	if !h.offers("items", &c.Items) || !h.offers("full", &c.Full) || !h.offers("pressed", &c.Pressed) {
 		return can{}
 	}
 	return c
 }
 
-func (h Host) Type() string {
-	var offer struct{ Type string }
-	if json.Unmarshal(h.Offer, &offer) != nil {
+func (h Host) Type() (kind string) {
+	if !h.offers("type", &kind) {
 		return ""
 	}
-	return offer.Type
+	return kind
 }
 
-func (h Host) Tags() []string {
-	var offer struct{ Tags []string }
-	if json.Unmarshal(h.Offer, &offer) != nil {
+func (h Host) Tags() (tags []string) {
+	if !h.offers("tags", &tags) {
 		return nil
 	}
-	return offer.Tags
+	return tags
 }
 
-func (h Host) MaxStories() int {
-	var offer struct {
-		MaxStories int `json:"max_stories"`
-	}
-	if json.Unmarshal(h.Offer, &offer) != nil {
+func (h Host) MaxStories() (most int) {
+	if !h.offers("max_stories", &most) {
 		return 0
 	}
-	return offer.MaxStories
+	return most
 }
 
-func (h Host) CanRun() []string {
-	var offer struct {
-		CanRun []string `json:"can_run"`
-	}
-	if json.Unmarshal(h.Offer, &offer) != nil {
+func (h Host) CanRun() (roles []string) {
+	if !h.offers("can_run", &roles) {
 		return nil
 	}
-	return offer.CanRun
+	return roles
 }
 
 func (h Host) LastResort() bool {
@@ -659,12 +667,11 @@ type Room struct {
 	Full  []int64   `json:"full"`
 }
 
-func (h Host) Room() *Room {
-	var offer struct{ Room *Room }
-	if !h.Prime || h.Gone || !h.Serves || json.Unmarshal(h.Offer, &offer) != nil {
+func (h Host) Room() (r *Room) {
+	if !h.Prime || h.Gone || !h.Serves || !h.offers("room", &r) {
 		return nil
 	}
-	return offer.Room
+	return r
 }
 
 func (h Host) Takes() (number, most int, limit string, ok bool) {
@@ -796,18 +803,16 @@ func (p Program) Same(o Program) bool {
 	return p.Version == o.Version && (p.Build == "" || o.Build == "" || p.Commit == o.Commit && p.Build == o.Build)
 }
 
-func (h Host) SessionHeard() time.Time {
-	var offer struct{ Session time.Time }
-	if json.Unmarshal(h.Offer, &offer) != nil {
+func (h Host) SessionHeard() (at time.Time) {
+	if !h.offers("session", &at) {
 		return time.Time{}
 	}
-	return offer.Session
+	return at
 }
 
-func (h Host) Runs() *Program {
-	var offer struct{ Runs *Program }
-	if json.Unmarshal(h.Offer, &offer) == nil && offer.Runs != nil {
-		return offer.Runs
+func (h Host) Runs() (runs *Program) {
+	if h.offers("runs", &runs) && runs != nil {
+		return runs
 	}
 	if h.Version == "" {
 		return nil

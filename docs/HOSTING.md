@@ -165,6 +165,8 @@ with each release, after the server.
   bytes. The limit is a soft one: Go cleans up earlier, and the program is not ended by it. At each start the log names the
   limit and where it comes from. When the memory of the machine cannot be read there is no limit, and the log says so.
   `satelle-hub` sets none.
+- With that limit it collects garbage when the memory in use has grown to five times what is needed, and not to twice, as Go does by itself. A page then takes clearly less of
+  the processor. A value in `GOGC` goes first.
 - Of each machine that is there a copy keeps in memory what that machine last told of itself, so that it need not read and
   write it anew at each call. It compares this with the database at every call, and loses nothing at a restart.
 - A factory whose live rows were never filled, because its server skipped the releases that did it, is filled from its ledger in the

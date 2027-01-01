@@ -712,6 +712,7 @@ func hosts(ctx context.Context, q querier, id, this int64) ([]cloud.Host, error)
 	err = eachServing(rows, this, nil, func(s serving, _ told) {
 		in, _ := of.access(s.account)
 		s.may(in.Rights)
+		s.ReadsOffer()
 		found = append(found, s.Host)
 	}, &of)
 	return found, err
@@ -760,6 +761,7 @@ func (l living) hosts() ([]cloud.Host, error) {
 		}
 		in, _ := l.In.access(h.Account)
 		s.may(in.Rights)
+		s.ReadsOffer()
 		found = append(found, s.Host)
 	}
 	return found, nil

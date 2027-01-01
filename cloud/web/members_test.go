@@ -587,15 +587,41 @@ func TestMembersSaysWhenAPersonOrTheirAIClientWasLastInThisFactory(t *testing.T)
 	open("/f/north/", "Satelle-Refresh", "1")
 	open("/f/north/", "Satelle-Sections", "content,menu")
 	open("/f/north/", "Satelle-Sections", "menu", "Satelle-Refresh", "1")
-	open("/f/north/?whole=1")
+	r, err := http.NewRequestWithContext(t.Context(), http.MethodGet, c.server+"/f/north/?whole=1", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.AddCookie(b.Cookie(c.server, "satelle-session"))
+	leads, err := http.DefaultTransport.RoundTrip(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leads.Body.Close()
+	if leads.StatusCode != http.StatusFound {
+		t.Fatalf("a browser without scripts is answered %d, and not led on", leads.StatusCode)
+	}
 	open("/f/north/changes")
 	c.asks(b, "south", url.Values{})
 	b.Open(c.server + "/f/")
 	if got := last(); !strings.HasPrefix(got, "2h ") {
 		t.Errorf("a tab that refreshes itself, a part of a page, or a visit elsewhere, is a visit: %q", got)
 	}
+	conn := cloudtest.Connect(t, c.Owner)
+	t.Cleanup(func() { conn.Close(context.Background()) })
+	visited := func() (at string) {
+		t.Helper()
+		if err := conn.QueryRow(t.Context(), "SELECT array_agg(at ORDER BY account)::text FROM cloud.visits").Scan(&at); err != nil {
+			t.Fatal(err)
+		}
+		return at
+	}
 	open("/f/north/agents")
 	renewed("opening a page")
+	once := visited()
+	open("/f/north/agents?whole=1")
+	if at := visited(); at != once {
+		t.Errorf("a browser without scripts opens one page, and is noted at %s and again at %s", once, at)
+	}
 	session := connected(t, c.Stage, c.server, b)
 	aged()
 	called(t, session, "overview", map[string]any{"factory": "north"})
