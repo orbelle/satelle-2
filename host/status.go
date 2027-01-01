@@ -366,7 +366,8 @@ func (f *Factory) standing(ctx context.Context, a engine.Action, s *query.Status
 
 func (f *Factory) crew(serving bool, see func(query.Crew)) {
 	hosts := f.role.known()
-	c := query.Crew{Hosts: hosts, Many: f.role.many(), Serving: serving, Own: query.Own{Machine: f.fullName(), Worker: f.me(), Host: hostname(), Type: f.begun.Type, Tags: f.begun.Tags, Stories: f.begun.MaxStories, CanRun: f.begun.CanRun}, Stopped: f.hiring.stops()}
+	stopped, turn := f.hiring.stops()
+	c := query.Crew{Hosts: hosts, Many: f.role.many(), Serving: serving, Own: query.Own{Machine: f.fullName(), Worker: f.me(), Host: hostname(), Type: f.begun.Type, Tags: f.begun.Tags, Stories: f.begun.MaxStories, CanRun: f.begun.CanRun}, Stopped: stopped, Turn: turn}
 	f.Book.View(func(applied engine.Applied, state engine.State) {
 		c.Applied, c.State = applied, state
 		see(c)

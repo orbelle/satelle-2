@@ -868,7 +868,7 @@ func (b *Book) begins(a Action, by Actor, worker string, author Author, done boo
 			return []entry{{OpFinished, a.Item, a.Step, a.Answer(Cannot, a.Reason)}}, nil
 		case a.begins():
 			if a.Kind != KindPerson && !done && b.f.state.Pool.Stops(worker) {
-				return nil, refuse("the work of %s at %s is not started: %s is being stopped", a.Item, a.Step, b.f.state.Pool.Machine)
+				return nil, refuse("the work of %s at %s is not started: %s is being %s", a.Item, a.Step, b.f.state.Pool.Machine, b.f.state.Pool.undergoes())
 			}
 			op = OpStarted
 			n.Passes = v.passesOver(a)

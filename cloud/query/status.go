@@ -164,6 +164,19 @@ type PoolFailure struct {
 	Next time.Time
 }
 
+type PoolDue struct {
+	Machine string
+	Reason  string
+}
+
+type PoolTurn struct {
+	PoolDue
+	Since  time.Time
+	Holds  string `json:",omitempty"`
+	Called bool   `json:",omitempty"`
+	New    string `json:",omitempty"`
+}
+
 type PoolStatus struct {
 	At      time.Time    `json:",omitzero"`
 	Roles   []PoolRole   `json:",omitempty"`
@@ -173,6 +186,9 @@ type PoolStatus struct {
 	Since   *time.Time   `json:",omitempty"`
 	Why     string       `json:",omitempty"`
 	Failure *PoolFailure `json:",omitempty"`
+
+	Replaces *PoolTurn `json:",omitempty"`
+	Due      []PoolDue `json:",omitempty"`
 }
 
 func NotEnded(all []engine.Exception) (left []engine.Exception) {

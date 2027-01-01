@@ -17,7 +17,7 @@ stories wait for an agent at its limit, for a person or for another story. See
 
 **Machines that are started when needed.** They are worth it when places are short only now and then, or when heavy steps
 should stay off the machines of people. Each start costs the time to clone the repositories and to install the tools, so
-they do not pay for a few short steps. Satelle starts and stops them when the factory names a command for that: see
+they do not pay for a few short steps. Satelle starts, stops and replaces them when the factory names a command for that: see
 [A pool of machines](SUBSTRATE.md#a-pool-of-machines). Without one, whoever runs the factory does it. Either way the machine
 is given a key for work, with which it joins. See
 [A worker in a container](RUN.md#a-worker-in-a-container).

@@ -40,7 +40,10 @@ const (
 	nothingNew = query.NothingNew
 )
 
-const nothingMore = query.NothingMore
+const (
+	nothingMore = query.NothingMore
+	nothingLast = query.NothingLast
+)
 
 type refusing int
 
@@ -859,6 +862,8 @@ type offer struct {
 	Kept  []Unheard `json:"kept,omitempty"`
 
 	Unbrought []Unbrought `json:"unbrought,omitempty"`
+
+	Unsent string `json:"unsent,omitempty"`
 
 	Runs   *cloud.Program `json:"runs,omitempty"`
 	Making bool           `json:"making,omitempty"`
