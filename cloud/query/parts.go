@@ -73,6 +73,7 @@ type Sorting struct {
 
 type Found struct {
 	Rows    []any
+	Sets    map[string]*engine.Set
 	Total   int
 	Digest  string
 	Turn    time.Time
@@ -193,103 +194,103 @@ func compare(a, b any) int {
 
 var parts = []part{
 	{name: "stories", says: "every story, a trial of one too", short: "id title step since reason", each: eachStory, fields: []column{
-		field(text, "id: its ID", func(s story) any { return s.ID }),
-		field(text, "title: its title", func(s story) any { return s.Title }),
-		field(text, "workflow: the workflow it goes through", func(s story) any { return s.Workflow }),
-		field(text, "step: the step it is at", func(s story) any { return s.Step }),
-		field(truth, "parked: whether it stands still at a step where nothing works on it until somebody acts", func(s story) any { return s.parked() }),
-		field(truth, "ended: whether it has ended", func(s story) any { return s.Ended }),
-		field(truth, "on_hold: whether somebody put it on hold", func(s story) any { return !s.Ended && s.Paused != nil }),
-		field(text, "category: its category", func(s story) any { return s.Category }),
-		field(texts, "tags: its tags", func(s story) any { return s.Tags }),
-		field(text, "repository: the repository it changes", func(s story) any { return s.Repository }),
-		field(text, "branch: the branch it goes to", func(s story) any { return branchOf(s.Item) }),
-		field(instant, "since: when it came to its step", func(s story) any { return s.Entered }),
-		field(instant, "raised: when it was raised", func(s story) any { return s.Raised.At }),
-		field(text, "raised_by: who raised it", func(s story) any { return s.Raised.By }),
-		field(text, "reason: why it stands where it stands", func(s story) any { return reasonOf(s.Item) }),
-		field(text, "source: what it came from", func(s story) any { return s.Source(cloud.Means).Source }),
-		field(text, "source_name: who or what it came from there", func(s story) any { return s.Source(cloud.Means).Name }),
-		field(text, "source_link: the page it came from", func(s story) any { return s.Source(cloud.Means).Link }),
-		field(texts, "from: the requests it was made from", func(s story) any { return s.From }),
-		field(texts, "stories: the stories that were made from it", func(s story) any { return s.Stories }),
-		field(text, "release: the open release that carries it", func(s story) any {
+		field(text, "id: its ID", func(s Story) any { return s.ID }),
+		field(text, "title: its title", func(s Story) any { return s.Title }),
+		field(text, "workflow: the workflow it goes through", func(s Story) any { return s.Workflow }),
+		field(text, "step: the step it is at", func(s Story) any { return s.Step }),
+		field(truth, "parked: whether it stands still at a step where nothing works on it until somebody acts", func(s Story) any { return s.Parked() }),
+		field(truth, "ended: whether it has ended", func(s Story) any { return s.Ended }),
+		field(truth, "on_hold: whether somebody put it on hold", func(s Story) any { return !s.Ended && s.Paused != nil }),
+		field(text, "category: its category", func(s Story) any { return s.Category }),
+		field(texts, "tags: its tags", func(s Story) any { return s.Tags }),
+		field(text, "repository: the repository it changes", func(s Story) any { return s.Repository }),
+		field(text, "branch: the branch it goes to", func(s Story) any { return branchOf(s.Item) }),
+		field(instant, "since: when it came to its step", func(s Story) any { return s.Entered }),
+		field(instant, "raised: when it was raised", func(s Story) any { return s.Raised.At }),
+		field(text, "raised_by: who raised it", func(s Story) any { return s.Raised.By }),
+		field(text, "reason: why it stands where it stands", func(s Story) any { return s.Reason() }),
+		field(text, "source: what it came from", func(s Story) any { return s.Source(cloud.Means).Source }),
+		field(text, "source_name: who or what it came from there", func(s Story) any { return s.Source(cloud.Means).Name }),
+		field(text, "source_link: the page it came from", func(s Story) any { return s.Source(cloud.Means).Link }),
+		field(texts, "from: the requests it was made from", func(s Story) any { return s.From }),
+		field(texts, "stories: the stories that were made from it", func(s Story) any { return s.Stories }),
+		field(text, "release: the open release that carries it", func(s Story) any {
 			if s.Ended {
 				return ""
 			}
 			return s.Task
 		}),
-		field(text, "trial: the commit whose process it tries, for a trial", func(s story) any { return trialOf(s.Item) }),
-		field(truth, "process: whether it changes the process of the factory", func(s story) any { return s.Process }),
+		field(text, "trial: the commit whose process it tries, for a trial", func(s Story) any { return trialOf(s.Item) }),
+		field(truth, "process: whether it changes the process of the factory", func(s Story) any { return s.Process }),
 	}},
 	{name: "actions", says: "what waits for the word of the operator or the orchestrator, and the blockers and limits that satelle found or somebody raised", short: "id item title kind for since", each: eachAction, fields: []column{
-		field(number, "id: its number, to answer it. A blocker or limit takes an answer only while it is for the operator", func(a action) any { return int64(a.ID) }),
-		field(text, "item: the item it is about, none for a blocker or limit", func(a action) any { return a.it.ID }),
-		field(text, "title: what is asked, or what is wrong", func(a action) any { return a.Title }),
-		field(text, "step: the step it came from", func(a action) any { return a.Step }),
-		field(instant, "since: when it was opened, or since when it is wrong", func(a action) any { return a.At }),
-		field(text, "kind: do, decide, allow, blocker or limit", func(a action) any { return a.Kind }),
-		field(text, "for: person for the operator, orchestrator, or nobody", func(a action) any { return a.of() }),
-		field(text, "gate: the gate that asks", func(a action) any { return a.Gate }),
-		field(text, "by: who asks, or raised it", func(a action) any { return a.By }),
-		field(text, "reason: why it is asked, or why it is wrong", func(a action) any { return a.Reason }),
-		field(text, "mark: why nobody but the operator can answer", func(a action) any { return a.Mark }),
-		field(text, "proposed: what the asker says that only the operator has", func(a action) any { return a.Only }),
-		field(nested, "options: what to choose from: title, follows and recommended", func(a action) any { return optionsOf(a.Options) }),
-		field(texts, "steps: what to do, one after the other", func(a action) any { return a.Steps }),
-		field(texts, "links: the pages to do it at", func(a action) any { return a.Links }),
-		field(text, "command: what to copy and run, or what will be run", func(a action) any { return a.Command }),
-		field(text, "act: what is to be allowed", func(a action) any { return a.Act }),
-		field(text, "target: what that is applied to", func(a action) any { return a.Target }),
-		field(text, "refused: what happens after a no", func(a action) any { return a.Refused }),
-		field(text, "value: the name of the value to give back", func(a action) any { return a.Value }),
-		field(text, "review: what the review of it said", func(a action) any { return a.Review.Reason }),
-		field(nested, "advice: what the orchestrator advises: by, answer and reason", func(a action) any { return adviceOf(a.Advice) }),
-		field(truth, "waits_for_room: whether its answer waits for room", func(a action) any { return a.Waits != 0 }),
-		field(text, "trial: the commit whose process is tried, for a trial", func(a action) any { return trialOf(a.it) }),
-		field(text, "follows: what follows from a blocker or limit", func(a action) any { return a.trouble.Follows }),
-		field(instant, "until: until when a blocker or limit lasts, if that is known", func(a action) any { return a.trouble.Until }),
-		field(texts, "machines: the machines that a blocker or limit is about", func(a action) any { return a.machines }),
-		field(texts, "stops: the items that a blocker or limit stops or slows", func(a action) any { return a.trouble.Stories() }),
-		field(nested, "raised: who raised a blocker or limit, or joined it: by, as (agent, orchestrator, or none for a person), item, step, kind, at, wrong and mends", func(a action) any { return raisedOf(a.trouble) }),
-		field(nested, "question: what the operator is asked about a blocker or limit: kind, title and reason", func(a action) any { return questionOf(a.trouble) }),
-		field(nested, "answered: what the operator last answered about a blocker or limit: by, at, answer and note", func(a action) any { return answeredOf(a.trouble) }),
-		field(nested, "resolved: what was done about a blocker or limit: by, at and reason", func(a action) any { return resolvedOf(a.trouble) }),
+		field(number, "id: its number, to answer it. A blocker or limit takes an answer only while it is for the operator", func(a Action) any { return int64(a.ID) }),
+		field(text, "item: the item it is about, none for a blocker or limit", func(a Action) any { return a.Item.ID }),
+		field(text, "title: what is asked, or what is wrong", func(a Action) any { return a.Title }),
+		field(text, "step: the step it came from", func(a Action) any { return a.Step }),
+		field(instant, "since: when it was opened, or since when it is wrong", func(a Action) any { return a.At }),
+		field(text, "kind: do, decide, allow, blocker or limit", func(a Action) any { return a.Kind }),
+		field(text, "for: person for the operator, orchestrator, or nobody", func(a Action) any { return a.Whose() }),
+		field(text, "gate: the gate that asks", func(a Action) any { return a.Gate }),
+		field(text, "by: who asks, or raised it", func(a Action) any { return a.By }),
+		field(text, "reason: why it is asked, or why it is wrong", func(a Action) any { return a.Reason }),
+		field(text, "mark: why nobody but the operator can answer", func(a Action) any { return a.Mark }),
+		field(text, "proposed: what the asker says that only the operator has", func(a Action) any { return a.Only }),
+		field(nested, "options: what to choose from: title, follows and recommended", func(a Action) any { return optionsOf(a.Options) }),
+		field(texts, "steps: what to do, one after the other", func(a Action) any { return a.Steps }),
+		field(texts, "links: the pages to do it at", func(a Action) any { return a.Links }),
+		field(text, "command: what to copy and run, or what will be run", func(a Action) any { return a.Command }),
+		field(text, "act: what is to be allowed", func(a Action) any { return a.Act }),
+		field(text, "target: what that is applied to", func(a Action) any { return a.Target }),
+		field(text, "refused: what happens after a no", func(a Action) any { return a.Refused }),
+		field(text, "value: the name of the value to give back", func(a Action) any { return a.Value }),
+		field(text, "review: what the review of it said", func(a Action) any { return a.Review.Reason }),
+		field(nested, "advice: what the orchestrator advises: by, answer and reason", func(a Action) any { return adviceOf(a.Advice) }),
+		field(truth, "waits_for_room: whether its answer waits for room", func(a Action) any { return a.Waits != 0 }),
+		field(text, "trial: the commit whose process is tried, for a trial", func(a Action) any { return trialOf(a.Item) }),
+		field(text, "follows: what follows from a blocker or limit", func(a Action) any { return a.Trouble.Follows }),
+		field(instant, "until: until when a blocker or limit lasts, if that is known", func(a Action) any { return a.Trouble.Until }),
+		field(texts, "machines: the machines that a blocker or limit is about", func(a Action) any { return a.Machines }),
+		field(texts, "stops: the items that a blocker or limit stops or slows", func(a Action) any { return a.Trouble.Stories() }),
+		field(nested, "raised: who raised a blocker or limit, or joined it: by, as (agent, orchestrator, or none for a person), item, step, kind, at, wrong and mends", func(a Action) any { return raisedOf(a.Trouble) }),
+		field(nested, "question: what the operator is asked about a blocker or limit: kind, title and reason", func(a Action) any { return questionOf(a.Trouble) }),
+		field(nested, "answered: what the operator last answered about a blocker or limit: by, at, answer and note", func(a Action) any { return answeredOf(a.Trouble) }),
+		field(nested, "resolved: what was done about a blocker or limit: by, at and reason", func(a Action) any { return resolvedOf(a.Trouble) }),
 	}},
 	{name: "messages", says: "what was written to the orchestrator, and with people outside", short: "id item from at text state", each: eachMessage, fields: []column{
-		field(number, "id: its number, to answer it", func(m message) any { return int64(m.ID) }),
-		field(text, "item: the item it is about", func(m message) any { return m.it.ID }),
-		field(text, "title: the title of that item", func(m message) any { return m.it.Title }),
-		field(text, "step: the step of that item", func(m message) any { return m.it.Step }),
-		field(text, "way: the way it came or goes, none for one to the orchestrator", func(m message) any { return m.Way }),
-		field(text, "direction: in or out", func(m message) any { return m.Direction }),
-		field(text, "from: who wrote it", func(m message) any { return m.From }),
-		field(text, "role: as what they wrote it to the orchestrator", func(m message) any { return m.wish.Role }),
-		field(text, "to: whom it is for", func(m message) any { return m.To }),
-		field(instant, "at: when it was written", func(m message) any { return m.At }),
-		field(text, "text: its words", func(m message) any { return m.Text }),
+		field(number, "id: its number, to answer it", func(m Message) any { return int64(m.ID) }),
+		field(text, "item: the item it is about", func(m Message) any { return m.Item.ID }),
+		field(text, "title: the title of that item", func(m Message) any { return m.Item.Title }),
+		field(text, "step: the step of that item", func(m Message) any { return m.Item.Step }),
+		field(text, "way: the way it came or goes, none for one to the orchestrator", func(m Message) any { return m.Way }),
+		field(text, "direction: in or out", func(m Message) any { return m.Direction }),
+		field(text, "from: who wrote it", func(m Message) any { return m.From }),
+		field(text, "role: as what they wrote it to the orchestrator", func(m Message) any { return m.Wish.Role }),
+		field(text, "to: whom it is for", func(m Message) any { return m.To }),
+		field(instant, "at: when it was written", func(m Message) any { return m.At }),
+		field(text, "text: its words", func(m Message) any { return m.Text }),
 		field(text, "state: to the orchestrator: open, answered or declined, or note for one that the orchestrator left for the agent of the item; from outside: new until it is answered or the item moves on, then none; to the outside: "+
 			strings.Join([]string{engine.MessageWaits, engine.MessageSent, engine.MessageDelayed, engine.MessageDelivered, engine.MessageBounced, engine.MessageSpam, engine.MessageFailed}, ", "),
-			func(m message) any { return m.State }),
-		field(text, "reason: why it is in that state", func(m message) any { return m.Reason }),
-		field(text, "answer: what the orchestrator answered", func(m message) any { return m.answer }),
-		field(text, "answered_by: who answered or declined it", func(m message) any { return m.wish.By }),
-		field(instant, "answered: when that was", func(m message) any { return m.wish.Answered }),
-		field(text, "affects: whom a decline affects", func(m message) any { return m.wish.Affects }),
+			func(m Message) any { return m.State }),
+		field(text, "reason: why it is in that state", func(m Message) any { return m.Reason }),
+		field(text, "answer: what the orchestrator answered", func(m Message) any { return m.Answer }),
+		field(text, "answered_by: who answered or declined it", func(m Message) any { return m.Wish.By }),
+		field(instant, "answered: when that was", func(m Message) any { return m.Wish.Answered }),
+		field(text, "affects: whom a decline affects", func(m Message) any { return m.Wish.Affects }),
 	}},
 	{name: "releases", says: "every task that took stories from a queue", short: "id title queue step since ended", each: eachRelease, fields: []column{
-		field(text, "id: its ID", func(s story) any { return s.ID }),
-		field(text, "title: its title", func(s story) any { return s.Title }),
-		field(text, "queue: the queue", func(s story) any { return s.Queue }),
-		field(text, "step: the step it is at, or ended at", func(s story) any { return s.Step }),
-		field(instant, "since: when it came to that step", func(s story) any { return s.Entered }),
-		field(instant, "raised: when it began", func(s story) any { return s.Raised.At }),
-		field(truth, "ended: whether it has ended", func(s story) any { return s.Ended }),
-		field(text, "cause: what brought it to its step, such as pass or fail", func(s story) any { return s.Last.Cause }),
-		field(text, "reason: why it stands where it stands", func(s story) any { return reasonOf(s.Item) }),
-		field(text, "repository: the repository", func(s story) any { return s.Repository }),
-		field(text, "branch: the branch", func(s story) any { return branchOf(s.Item) }),
-		field(texts, "carries: the stories in it now, none once it has ended", func(s story) any {
+		field(text, "id: its ID", func(s Story) any { return s.ID }),
+		field(text, "title: its title", func(s Story) any { return s.Title }),
+		field(text, "queue: the queue", func(s Story) any { return s.Queue }),
+		field(text, "step: the step it is at, or ended at", func(s Story) any { return s.Step }),
+		field(instant, "since: when it came to that step", func(s Story) any { return s.Entered }),
+		field(instant, "raised: when it began", func(s Story) any { return s.Raised.At }),
+		field(truth, "ended: whether it has ended", func(s Story) any { return s.Ended }),
+		field(text, "cause: what brought it to its step, such as pass or fail", func(s Story) any { return s.Last.Cause }),
+		field(text, "reason: why it stands where it stands", func(s Story) any { return s.Reason() }),
+		field(text, "repository: the repository", func(s Story) any { return s.Repository }),
+		field(text, "branch: the branch", func(s Story) any { return branchOf(s.Item) }),
+		field(texts, "carries: the stories in it now, none once it has ended", func(s Story) any {
 			var ids []string
 			for _, c := range s.Carries {
 				ids = append(ids, c.Item)
@@ -306,15 +307,15 @@ var parts = []part{
 		field(nested, "files: what the revision changes: path, from and to as Git names the content, and patch, the digest of the patch, whose text is in Git", func(it *engine.Item) any { return filesOf(it.Revision) }),
 	}},
 	{name: "runs", says: "the work that is under way", short: "id item step gate agent machine since", each: eachRun, fields: []column{
-		field(number, "id: the event it began with", func(r run) any { return int64(r.Event()) }),
-		field(text, "item: the item", func(r run) any { return r.it.ID }),
-		field(text, "title: the title of the item", func(r run) any { return r.it.Title }),
-		field(text, "step: the step", func(r run) any { return r.it.Step }),
-		field(text, "gate: the gate, or none for the work of the step", func(r run) any { return r.Gate }),
-		field(text, "agent: the agent that works", func(r run) any { return r.Agent }),
-		field(text, "machine: the machine it runs on", func(r run) any { return r.f.Worker(r.Where()) }),
-		field(instant, "since: when it began", func(r run) any { return r.Started }),
-		field(number, "attempt: which try it is", func(r run) any { return int64(r.Attempt.Attempt) }),
+		field(number, "id: the event it began with", func(r Run) any { return int64(r.Event()) }),
+		field(text, "item: the item", func(r Run) any { return r.Item.ID }),
+		field(text, "title: the title of the item", func(r Run) any { return r.Item.Title }),
+		field(text, "step: the step", func(r Run) any { return r.Item.Step }),
+		field(text, "gate: the gate, or none for the work of the step", func(r Run) any { return r.Gate }),
+		field(text, "agent: the agent that works", func(r Run) any { return r.Agent }),
+		field(text, "machine: the machine it runs on", func(r Run) any { return r.f.Worker(r.Where()) }),
+		field(instant, "since: when it began", func(r Run) any { return r.Started }),
+		field(number, "attempt: which try it is", func(r Run) any { return int64(r.Attempt.Attempt) }),
 	}},
 	{name: "machines", says: "the machines of the factory, as the server last told them", short: "id name prime serves gone cannot", rest: true, each: eachMachine, fields: []column{
 		field(number, "id: its number", func(m Machine) any { return m.ID }),
@@ -344,17 +345,17 @@ var parts = []part{
 		field(nested, "agents: its agents: name, program, model, state, reason and until", func(m Machine) any { return agentsOf(m.Agents) }),
 	}},
 	{name: "events", says: "what was recorded, one after the other", short: "id at actor did item reason", stream: true, each: eachEvent, fields: []column{
-		field(number, "id: its number in the ledger", func(e event) any { return int64(e.Sequence) }),
-		field(instant, "at: when it was recorded", func(e event) any { return momentOf(e.Event) }),
-		field(text, "actor: who did it", func(e event) any { return e.Actor }),
-		field(text, "actor_kind: person, agent or satelle", func(e event) any { return e.ActorKind }),
-		field(text, "did: what was done, as the log has it", func(e event) any { return strings.TrimPrefix(e.Operation, "engine.") }),
-		field(text, "item: the item it is about, or the number of the blocker or limit", func(e event) any { return e.Subject }),
-		field(text, "step: the step it was done at", func(e event) any { return e.Station }),
-		field(text, "machine: the machine that recorded it", func(e event) any { return cloud.Called(e.f.State.Named(e.Host), e.f.Hosts) }),
-		field(text, "reason: the reason or the words that were given", func(e event) any { return e.reason() }),
-		field(texts, "machine_tags: the tags that the machine of a run had when the run started, at the start and the end of the run", func(e event) any { return e.machineTags() }),
-		field(nested, "evidence: all that was recorded with it", func(e event) any {
+		field(number, "id: its number in the ledger", func(e Event) any { return int64(e.Sequence) }),
+		field(instant, "at: when it was recorded", func(e Event) any { return momentOf(e.Event) }),
+		field(text, "actor: who did it", func(e Event) any { return e.Actor }),
+		field(text, "actor_kind: person, agent or satelle", func(e Event) any { return e.ActorKind }),
+		field(text, "did: what was done, as the log has it", func(e Event) any { return strings.TrimPrefix(e.Operation, "engine.") }),
+		field(text, "item: the item it is about, or the number of the blocker or limit", func(e Event) any { return e.Subject }),
+		field(text, "step: the step it was done at", func(e Event) any { return e.Station }),
+		field(text, "machine: the machine that recorded it", func(e Event) any { return cloud.Called(e.f.State.Named(e.Host), e.f.Hosts) }),
+		field(text, "reason: the reason or the words that were given", func(e Event) any { return e.Reason() }),
+		field(texts, "machine_tags: the tags that the machine of a run had when the run started, at the start and the end of the run", func(e Event) any { return e.machineTags() }),
+		field(nested, "evidence: all that was recorded with it", func(e Event) any {
 			if !json.Valid([]byte(e.Evidence)) {
 				return nil
 			}
@@ -513,12 +514,16 @@ func (a ask) namesOf(field string) (named []any) {
 	return named
 }
 
-type story struct {
+type Story struct {
 	*engine.Item
 	f *Facts
 }
 
-func (s story) parked() bool {
+func (f *Facts) Story(it *engine.Item) (Story, bool) { return Story{it, f}, !it.IsTask() }
+
+func (f *Facts) Release(it *engine.Item) (Story, bool) { return Story{it, f}, it.Queue != "" }
+
+func (s Story) Parked() bool {
 	set := s.f.Applied.Sets[s.Version]
 	return !s.Ended && set != nil && set.Workflows[s.Workflow].Steps[s.Step].Park
 }
@@ -537,15 +542,15 @@ func trialOf(it *engine.Item) string {
 	return it.Trial.Commit
 }
 
-func reasonOf(it *engine.Item) string {
+func (s Story) Reason() string {
 	switch {
-	case it.Ended:
-	case it.Paused != nil && it.Paused.Reason != "":
-		return it.Paused.Reason
-	case it.Stay != "":
-		return it.Stay
+	case s.Ended:
+	case s.Paused != nil && s.Paused.Reason != "":
+		return s.Paused.Reason
+	case s.Stay != "":
+		return s.Stay
 	}
-	return it.Last.Reason
+	return s.Last.Reason
 }
 
 func (f *Facts) items(see func(it *engine.Item) bool) error { return f.within(nil, see) }
@@ -577,18 +582,21 @@ func (f *Facts) ended(look looking, talks bool) func() error {
 	return func() error { return f.Ended(talks) }
 }
 
-func eachStory(f *Facts, look looking) error {
-	return f.within(f.ended(look, false), func(it *engine.Item) bool { return it.IsTask() || look.see(story{it, f}) })
+func eachStory(f *Facts, look looking) error { return f.eachOf(look, f.Story) }
+
+func eachRelease(f *Facts, look looking) error { return f.eachOf(look, f.Release) }
+
+func (f *Facts) eachOf(look looking, of func(*engine.Item) (Story, bool)) error {
+	return f.within(f.ended(look, false), func(it *engine.Item) bool {
+		s, is := of(it)
+		return !is || look.see(s)
+	})
 }
 
-func eachRelease(f *Facts, look looking) error {
-	return f.within(f.ended(look, false), func(it *engine.Item) bool { return it.Queue == "" || look.see(story{it, f}) })
-}
-
-type run struct {
+type Run struct {
 	engine.Attempt
-	it *engine.Item
-	f  *Facts
+	Item *engine.Item
+	f    *Facts
 }
 
 func attempts(it *engine.Item) (all []engine.Attempt) {
@@ -598,12 +606,19 @@ func attempts(it *engine.Item) (all []engine.Attempt) {
 	return all
 }
 
+func (f *Facts) Runs(it *engine.Item) (all []Run) {
+	for _, open := range attempts(it) {
+		if open.Worker != "" {
+			all = append(all, Run{open, it, f})
+		}
+	}
+	return all
+}
+
 func eachRun(f *Facts, look looking) error {
 	return f.items(func(it *engine.Item) bool {
-		for _, open := range attempts(it) {
-			if open.Worker != "" {
-				look.see(run{open, it, f})
-			}
+		for _, r := range f.Runs(it) {
+			look.see(r)
 		}
 		return true
 	})
@@ -641,21 +656,61 @@ func filesOf(r engine.Revision) any {
 	return all
 }
 
-type action struct {
-	engine.OpenCall
-	it       *engine.Item
-	trouble  engine.Trouble
-	machines []string
+type Action struct {
+	*engine.OpenCall
+	Gate     string
+	Item     *engine.Item
+	Trouble  engine.Trouble
+	Machines []string
 }
 
-func (a action) of() string {
-	if a.trouble.ID != 0 {
-		return a.trouble.Whose()
+func (a Action) Whose() string {
+	if a.Trouble.ID != 0 {
+		return a.Trouble.Whose()
 	}
-	if a.For != engine.ForPerson || a.Unmarked() || a.it.Trial != nil {
+	if a.For != engine.ForPerson || a.Unmarked() || a.Item.Trial != nil {
 		return engine.ForOrchestrator
 	}
 	return engine.ForPerson
+}
+
+func (f *Facts) Actions(it *engine.Item) (all []Action) {
+	if it.Ended {
+		return nil
+	}
+	add := func(c *engine.OpenCall, gate string) {
+		all = append(all, Action{OpenCall: c, Gate: cmp.Or(c.Gate, gate), Item: it})
+	}
+	if c := it.Call; c != nil && c.For != engine.ForReview {
+		add(c, "")
+	}
+	if asked := engine.Question(f.Applied, f.State, it.ID); asked != nil {
+		add(asked, "")
+	}
+	for _, open := range attempts(it) {
+		if open.Kind != engine.KindPerson {
+			continue
+		}
+		call := open.Call
+		if call == nil {
+			call = engine.Wordless(f.Applied, f.State, f.At, it.ID, open)
+		}
+		add(call, open.Gate)
+	}
+	return all
+}
+
+func (f *Facts) TroubleOf(t engine.Trouble) Action {
+	c := engine.OpenCall{}
+	if t.Call != nil {
+		c = *t.Call
+	}
+	c.Kind, c.Title, c.Reason, c.By, c.ID, c.At = t.Kind, t.Title, t.Reason, t.By, t.ID, t.Since
+	a := Action{OpenCall: &c, Gate: c.Gate, Item: &engine.Item{}, Trouble: t}
+	for _, name := range t.Machines {
+		a.Machines = append(a.Machines, cloud.Called(name, f.Hosts))
+	}
+	return a
 }
 
 func eachAction(f *Facts, look looking) error {
@@ -663,26 +718,8 @@ func eachAction(f *Facts, look looking) error {
 		return err
 	}
 	return f.items(func(it *engine.Item) bool {
-		if it.Ended {
-			return true
-		}
-		if c := it.Call; c != nil && c.For != engine.ForReview {
-			look.see(action{OpenCall: *c, it: it})
-		}
-		if asked := engine.Question(f.Applied, f.State, it.ID); asked != nil {
-			look.see(action{OpenCall: *asked, it: it})
-		}
-		for _, open := range attempts(it) {
-			if open.Kind != engine.KindPerson {
-				continue
-			}
-			call := open.Call
-			if call == nil {
-				call = engine.Wordless(f.Applied, f.State, f.At, it.ID, open)
-			}
-			c := *call
-			c.Gate = cmp.Or(c.Gate, open.Gate)
-			look.see(action{OpenCall: c, it: it})
+		for _, a := range f.Actions(it) {
+			look.see(a)
 		}
 		return true
 	})
@@ -697,15 +734,7 @@ func (f *Facts) eachTrouble(look looking) error {
 		return err
 	}
 	for _, t := range Listed(f.Applied, f.State, due, f.At, slices.Concat(GoneOf(f.Hosts), LeftOf(f.Hosts, f.State))) {
-		a := action{it: &engine.Item{}, trouble: t}
-		if t.Call != nil {
-			a.OpenCall = *t.Call
-		}
-		a.Kind, a.Title, a.Reason, a.By, a.ID, a.At = t.Kind, t.Title, t.Reason, t.By, t.ID, t.Since
-		for _, name := range t.Machines {
-			a.machines = append(a.machines, cloud.Called(name, f.Hosts))
-		}
-		look.see(a)
+		look.see(f.TroubleOf(t))
 	}
 	return nil
 }
@@ -796,14 +825,34 @@ func resolvedOf(t engine.Trouble) any {
 	return resolvedSaid{t.Done.By, t.Done.At.UTC(), t.Done.Reason}
 }
 
-type message struct {
+type Message struct {
 	engine.Message
-	wish   engine.Wish
-	answer string
-	it     *engine.Item
+	State  string
+	Wish   engine.Wish
+	Answer string
+	Item   *engine.Item
 }
 
 const stateNew = "new"
+
+func (f *Facts) Messages(it *engine.Item) (all []Message) {
+	for _, w := range it.Wishes {
+		m := Message{Item: it, Wish: w, State: w.State, Answer: w.Answer, Message: engine.Message{ID: w.ID, Direction: engine.MessageIn, From: w.From, To: engine.ForOrchestrator, At: w.At, Text: w.Text, State: w.State}}
+		if w.State == engine.WishDeclined {
+			m.Reason, m.Answer = w.Answer, ""
+		}
+		all = append(all, m)
+	}
+	fresh := it.NewMessages()
+	for _, of := range it.Messages {
+		m := Message{Message: of, State: of.State, Item: it}
+		if slices.Contains(fresh, of.ID) {
+			m.State = stateNew
+		}
+		all = append(all, m)
+	}
+	return all
+}
 
 func eachMessage(f *Facts, look looking) (err error) {
 	waiting := look.onlyWaiting()
@@ -812,26 +861,15 @@ func eachMessage(f *Facts, look looking) (err error) {
 		ended = nil
 	}
 	fault := f.within(ended, func(it *engine.Item) bool {
-		fresh := it.NewMessages()
-		if it.Ended && (!waiting || len(fresh) != 0) {
+		if it.Ended && (!waiting || it.New() != 0) {
 			var all engine.Item
 			if all, _, err = f.Item(it.ID); err != nil {
 				return false
 			}
 			it = &all
 		}
-		for _, w := range it.Wishes {
-			m := message{it: it, wish: w, answer: w.Answer, Message: engine.Message{ID: w.ID, Direction: engine.MessageIn, From: w.From, To: engine.ForOrchestrator, At: w.At, Text: w.Text, State: w.State}}
-			if w.State == engine.WishDeclined {
-				m.Reason, m.answer = w.Answer, ""
-			}
+		for _, m := range f.Messages(it) {
 			look.see(m)
-		}
-		for _, m := range it.Messages {
-			if slices.Contains(fresh, m.ID) {
-				m.State = stateNew
-			}
-			look.see(message{Message: m, it: it})
 		}
 		return true
 	})
@@ -844,9 +882,16 @@ func (l looking) onlyWaiting() bool {
 	})
 }
 
+func (f *Facts) Machines() []Machine {
+	all := Machines(f.Hosts)
+	for i, m := range all {
+		all[i].Tagged = f.Applied.Running.Tags(m.Host.Machine, m.Host.Tags())
+	}
+	return all
+}
+
 func eachMachine(f *Facts, look looking) error {
-	for _, m := range Machines(f.Hosts) {
-		m.Tagged = f.Applied.Running.Tags(m.Host.Machine, m.Host.Tags())
+	for _, m := range f.Machines() {
 		look.see(m)
 	}
 	return nil
@@ -896,30 +941,32 @@ func actedKey(item, queue string) string {
 	return "queue " + queue
 }
 
-type event struct {
+type Event struct {
 	ledger.Event
 	f *Facts
 }
+
+func (f *Facts) EventOf(e ledger.Event) Event { return Event{e, f} }
 
 func momentOf(e ledger.Event) time.Time {
 	at, _ := time.Parse(time.RFC3339Nano, e.At)
 	return at
 }
 
-func (e event) reason() string {
+func (e Event) Reason() string {
 	var said struct{ Reason, Note, Text string }
 	json.Unmarshal([]byte(e.Evidence), &said)
 	return cmp.Or(said.Reason, said.Note, said.Text)
 }
 
-func (e event) machineTags() []string {
+func (e Event) machineTags() []string {
 	var said struct{ MachineTags []string }
 	json.Unmarshal([]byte(e.Evidence), &said)
 	return said.MachineTags
 }
 
 func eachEvent(f *Facts, look looking) error {
-	see := func(e ledger.Event) bool { return f.Reads(e.Subject) != nil || look.see(event{e, f}) }
+	see := func(e ledger.Event) bool { return f.Reads(e.Subject) != nil || look.see(f.EventOf(e)) }
 	if !look.whole {
 		for _, e := range f.Fresh {
 			see(e)

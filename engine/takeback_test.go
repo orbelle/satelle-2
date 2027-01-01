@@ -155,7 +155,7 @@ func TestAnAnswerThatIsTakenBackLeavesTheItemAsItWasForEveryKindOfItem(t *testin
 				!reflect.DeepEqual(after.Work, before.Work) || after.Step != before.Step || after.Place != "" {
 				t.Errorf("before it was %+v\nand after %+v", before, after)
 			}
-			w.waits(id, before.Call.awaits())
+			w.waits(id, before.Call.Awaits())
 			w.settle()
 			w.pass(100 * time.Hour)
 			w.settle()

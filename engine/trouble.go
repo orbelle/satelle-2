@@ -194,7 +194,7 @@ func (t Trouble) Entry() Entry {
 func (t Trouble) noAnswer() error {
 	says := fmt.Sprintf("action %d is a %s that %s raised", t.ID, t.Kind, t.By)
 	if t.Call != nil {
-		return refuse("%s, and it %s", says, t.Call.awaits())
+		return refuse("%s, and it %s", says, t.Call.Awaits())
 	}
 	says += ", and is for " + map[string]string{ForOrchestrator: "the orchestrator", ForNobody: "nobody"}[t.Whose()]
 	if t.Answered != nil {

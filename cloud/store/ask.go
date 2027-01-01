@@ -151,7 +151,10 @@ func (l *Live) rowsOf(a *asker, statement string) (pgx.Rows, error) {
 	return l.tx.Query(l.ctx, statement, append([]any{l.factory}, a.args...)...)
 }
 
-type parkedAt struct{ versions, flows, stands []string }
+type parkedAt struct {
+	versions, flows, stands []string
+	sets                    map[string]*engine.Set
+}
 
 func (l *Live) parked(q query.Asked, own *string) (at parkedAt, err error) {
 	a := &asker{asks: asks{from: 1}, of: query.ItemColumns}
@@ -171,12 +174,11 @@ func (l *Live) parked(q query.Asked, own *string) (at parkedAt, err error) {
 			versions = append(versions, one.Version)
 		}
 	}
-	sets, err := l.Sets(versions)
-	if err != nil {
+	if at.sets, err = l.Sets(versions); err != nil {
 		return at, err
 	}
 	for _, one := range found {
-		if set := sets[one.Version]; set != nil {
+		if set := at.sets[one.Version]; set != nil {
 			for name, there := range set.Workflows[one.Flow].Steps {
 				if there.Park {
 					at.versions, at.flows, at.stands = append(at.versions, one.Version), append(at.flows, one.Flow), append(at.stands, name)
@@ -217,10 +219,11 @@ func (l *Live) finds(q query.Asked, own *string) (found query.Found, err error) 
 			return found, err
 		}
 	}
-	of := query.ItemColumns
-	if q.Part == "items" {
+	of, listed := query.ItemColumns, q.Part == "items"
+	if listed {
 		of = query.ListColumns
 	}
+	found.Sets = at.sets
 	begins := func() *asker {
 		return &asker{asks: asks{from: 1}, of: of, own: map[string]func(*asker) query.Column{"parked": func(a *asker) query.Column {
 			return query.Column{Expr: "(NOT i.ended AND (i.version, i.flow, i.stands) IN (SELECT * FROM unnest(" + a.arg(append([]string{}, at.versions...)) + "::text[], " + a.arg(append([]string{}, at.flows...)) + "::text[], " + a.arg(append([]string{}, at.stands...)) + "::text[])))", Kind: query.OfTruth}
@@ -269,61 +272,80 @@ func (l *Live) finds(q query.Asked, own *string) (found query.Found, err error) 
 	})
 	a = begins()
 	still, moves = a.items(q, own)
-	given = nil
-	fields := make([]query.Column, len(q.Give))
-	for i, name := range q.Give {
-		fields[i] = a.field(name)
-		given = append(given, fields[i].Expr)
+	what, reads := wholeRow, rowItem
+	if listed {
+		what, reads = a.values(q.Give)
 	}
-	text := "SELECT " + strings.Join(given, ", ") + " FROM cloud.live_items i WHERE " + still + " AND " + moves + a.order(q.Order, "i.place")
+	text := "SELECT " + what + " FROM cloud.live_items i WHERE " + still + " AND " + moves + a.order(q.Order, "i.place")
 	text += fmt.Sprintf(" LIMIT %d OFFSET %d", q.Most, q.Skip)
 	b.Queue(text, append([]any{l.factory}, a.args...)...).Query(func(rows pgx.Rows) error {
-		found.Rows, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (any, error) {
-			into := make([]any, len(fields))
-			for i, f := range fields {
-				switch f.Kind {
-				case query.OfTruth:
-					into[i] = new(bool)
-				case query.OfMoment:
-					into[i] = new(time.Time)
-				case query.OfList:
-					into[i] = new([]string)
-				case query.OfNumber:
-					into[i] = new(int64)
-				case query.OfNested:
-					into[i] = new([]byte)
-				default:
-					into[i] = new(string)
-				}
-			}
-			if err := row.Scan(into...); err != nil {
-				return nil, err
-			}
-			values := query.Values{}
-			for i, name := range q.Give {
-				switch v := into[i].(type) {
-				case *bool:
-					values[name] = *v
-				case *time.Time:
-					values[name] = *v
-				case *[]string:
-					values[name] = *v
-				case *int64:
-					values[name] = *v
-				case *[]byte:
-					if values[name], err = fields[i].Read(*v); err != nil {
-						return nil, err
-					}
-				case *string:
-					values[name] = *v
-				}
-			}
-			return values, nil
-		})
+		found.Rows, err = pgx.CollectRows(rows, reads)
 		return err
 	})
 	err = l.tx.SendBatch(l.ctx, b).Close()
 	return found, err
+}
+
+var wholeRow = "i.id, i.title, i.flow, i.stands, i.version, i.category, i.tags, i.repository, i.ended, i.carrier, " + query.ItemState
+
+func rowItem(row pgx.CollectableRow) (any, error) {
+	var of engine.Item
+	var state []byte
+	if err := row.Scan(&of.ID, &of.Title, &of.Workflow, &of.Step, &of.Version, &of.Category, &of.Tags, &of.Repository, &of.Ended, &of.Task, &state); err != nil {
+		return nil, err
+	}
+	it, err := engine.ReadItem(state)
+	it.ID, it.Title, it.Workflow, it.Step, it.Version, it.Category, it.Tags, it.Repository, it.Ended, it.Task = of.ID, of.Title, of.Workflow, of.Step, of.Version, of.Category, of.Tags, of.Repository, of.Ended, of.Task
+	return &it, err
+}
+
+func (a *asker) values(give []string) (what string, reads func(row pgx.CollectableRow) (any, error)) {
+	var given []string
+	fields := make([]query.Column, len(give))
+	for i, name := range give {
+		fields[i] = a.field(name)
+		given = append(given, fields[i].Expr)
+	}
+	return strings.Join(given, ", "), func(row pgx.CollectableRow) (any, error) {
+		into := make([]any, len(fields))
+		for i, f := range fields {
+			switch f.Kind {
+			case query.OfTruth:
+				into[i] = new(bool)
+			case query.OfList:
+				into[i] = new([]string)
+			case query.OfNumber:
+				into[i] = new(int64)
+			case query.OfNested:
+				into[i] = new([]byte)
+			default:
+				into[i] = new(string)
+			}
+		}
+		if err := row.Scan(into...); err != nil {
+			return nil, err
+		}
+		values := query.Values{}
+		for i, name := range give {
+			switch v := into[i].(type) {
+			case *bool:
+				values[name] = *v
+			case *[]string:
+				values[name] = *v
+			case *int64:
+				values[name] = *v
+			case *[]byte:
+				read, err := fields[i].Read(*v)
+				if err != nil {
+					return nil, err
+				}
+				values[name] = read
+			case *string:
+				values[name] = *v
+			}
+		}
+		return values, nil
+	}
 }
 
 func (l *Live) events(q query.Asked, state engine.State, hosts []cloud.Host) (found query.Found, err error) {

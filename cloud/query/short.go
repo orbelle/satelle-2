@@ -11,6 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
@@ -162,9 +163,18 @@ func (q *Question) Look(f *Facts, after uint64) (*Look, error) {
 				return nil, err
 			}
 			of := looked{total: found.Total, digest: found.Digest, stopped: found.Stopped}
+			from := *f
+			from.Applied.Sets = found.Sets
 			for _, one := range found.Rows {
-				if e, recorded := one.(ledger.Event); recorded {
-					one = event{e, f}
+				switch had := one.(type) {
+				case ledger.Event:
+					one = f.EventOf(had)
+				case *engine.Item:
+					if a.part.name == "releases" {
+						one, _ = from.Release(had)
+					} else {
+						one, _ = from.Story(had)
+					}
 				}
 				of.rows = append(of.rows, row{a.part, one})
 			}

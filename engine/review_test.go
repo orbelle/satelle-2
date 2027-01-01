@@ -38,7 +38,7 @@ func (w *world) isFor(id, who string) {
 	if open.For != who || aside != (who != ForReview) || aside && got.For != who {
 		w.t.Fatalf("the action is for %s, set aside is %+v %v, and want %s\n%s", open.For, got, aside, who, w.history(id))
 	}
-	w.waits(id, open.awaits())
+	w.waits(id, open.Awaits())
 }
 
 func TestAnActionIsWithTheOperatorOnlyAfterItsReviewPassed(t *testing.T) {

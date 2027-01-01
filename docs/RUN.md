@@ -5151,7 +5151,7 @@ ledger, one run of each. This shows only what the program does when git is slow.
 
 ### What the pages cost on a real ledger
 
-`make measure-pages` loads each page of a factory 100 times, while 120 machines
+`make measure-pages` loads each page of a factory, and asks for each of six answers to an AI client, 100 times, while 120 machines
 call the server, and prints what a load costs. It changes nothing, and fails only
 when a load of one of the pages takes more than 10 statements, with the check of the sign-in and the visit. The look at the
 factory every 5 seconds goes by the time and not by the loads, so its statements are printed beside. Give it a copy of a ledger.
@@ -5166,7 +5166,7 @@ rm -r "$folder"
 ```
 
 Keep the copy outside every repository, because it holds the whole ledger. The
-command only reads it, and prints fixed names of pages and numbers, and nothing
+command only reads it, and prints fixed names of pages and answers, and numbers, and nothing
 of its content. Without `LEDGER` the ledger is made up: 20,000 items, 104 of them
 open, and 85,706 events with 180 MB. Most of its stories were withdrawn soon, so
 they have few events.
@@ -5175,11 +5175,14 @@ they have few events.
 |---|---|
 | `SERVER=FOLDER` | measures the `satelle-server` in that folder, not the one of this commit |
 | `SHARE=100%` | gives the server a whole processor; without it, it has 6.25% |
-| `PAGES="machines,an open story"` | measures only these pages, by their names in the table |
+| `PAGES="machines,Read"` | measures only these pages and answers, by their names in the tables |
+
+The answers are `Read`, which is the tool `read` with all seven parts, and `Overview`, `Stories`, `Story`, `Releases` and
+`Machines`, which are the tools of these names. They have a table of their own, and no limit of statements.
 
 It needs Linux with systemd for the user, `taskset`, `chrt`, and
 [Postgres or Docker](#prerequisites). It takes about 15 minutes with a whole
-processor, after the server has read the ledger. It waits up to three hours for that, and says how long it took. With 6.25% a page can take seconds, and the 1400 loads take one to
+processor, after the server has read the ledger. It waits up to three hours for that, and says how long it took. With 6.25% a page can take seconds, and the 2000 loads take one to
 several hours. Choose some of the pages when that is too long. Other work on the
 machine makes the times longer.
 

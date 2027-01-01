@@ -451,7 +451,7 @@ next changes by itself, and is asked for again then.
 
 | Story | What it builds on |
 |---|---|
-| sto_022d61a0 | one function works out a section, from rows on the server and from the local state on a machine |
+| sto_ce0216e8 | one function makes the rows of each section, from rows on the server and from the local state on a machine. It is done for the pages, the AI clients and `satelle query`, in `cloud/query`; sto_1f039227 does it for the terminal |
 | sto_a541c921 | a refresh sends the versions that the page has, and fetches the sections with another one |
 | sto_e668fa87 | a copy keeps a section under its name, its version and the rights of the asker. It is not used after the moment at which it changes by itself |
 | sto_6ebea44d | a copy listens for the notice where the address gives it a session of its own. It finds that out by a notice to itself, so there is no setting. Else it looks at `live_sections` |

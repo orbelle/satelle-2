@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
 )
@@ -72,6 +73,7 @@ type Stories struct {
 	Machines   []string
 	Next       []string
 	Nobody     bool
+	Releases   bool
 }
 
 type StoryLabels struct{ Stands, Category, Flow, Repository, Tag string }
@@ -139,6 +141,9 @@ func (f Stories) fits(a *asks) string {
 	}
 	if f.Kind != "" {
 		fits += " AND task = " + a.arg(f.Kind == "task")
+	}
+	if f.Releases {
+		fits += " AND " + query.RowsOf["releases"]
 	}
 	return fits
 }

@@ -20,7 +20,7 @@ type spoken struct {
 	Came   []attached
 }
 
-func exchangeOf(it *engine.Item) []spoken {
+func (k *kept) exchangeOf(it *engine.Item) []spoken {
 	if it.Origin.Source != cloud.Mail && len(it.Messages) == 0 {
 		return nil
 	}
@@ -29,14 +29,16 @@ func exchangeOf(it *engine.Item) []spoken {
 		way = engine.WayService
 	}
 	all := []spoken{{Who: cmp.Or(it.Origin.Name, it.Raised.For, it.Raised.By), Way: way, At: it.Raised.At, Text: it.Text}}
-	for _, m := range it.Messages {
-		all = append(all, spoken{m.Direction == engine.MessageOut, m.From, m.Way, m.At, m.State, m.Stood, m.Reason, cmp.Or(m.Sent, m.Text), nil})
+	for _, m := range k.facts(nil).Messages(it) {
+		if m.Wish.ID == 0 {
+			all = append(all, spoken{m.Direction == engine.MessageOut, m.From, m.Way, m.At, m.Message.State, m.Stood, m.Reason, cmp.Or(m.Sent, m.Text), nil})
+		}
 	}
 	return all
 }
 
-func ownExchange(it *engine.Item) []spoken {
-	all := exchangeOf(it)
+func (k *kept) ownExchange(it *engine.Item) []spoken {
+	all := k.exchangeOf(it)
 	for i := range all {
 		if all[i].Out {
 			all[i].Who, all[i].Reason = "the factory", ""

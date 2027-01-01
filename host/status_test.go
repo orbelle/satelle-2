@@ -945,6 +945,9 @@ func TestStatusNamesAStuckTrialWithItsStoryAndAsksNoPerson(t *testing.T) {
 	git(t, w.Root, "commit", "--quiet", "--all", "-m", "Name the people")
 	w.apply()
 	commit := w.beside(func() {})
+	byPerson := w.beside(func() {
+		write(t, filepath.Join(w.Root, folder, "workflows", "small.toml"), fmt.Sprintf(onlyFirst, "small", "person = \"ann\""))
+	})
 	must(t, w.Book.Create("sto_1", engine.Created{Title: "The change", Repository: "child"}, ann))
 	must(t, w.Book.Revise("sto_1", engine.Revision{ID: commit}, satelle))
 	must(t, w.Book.Pause("sto_1", "", time.Time{}, "its trials come first", engine.Actor{Name: ann.Name, Kind: ann.Kind, Roles: []string{engine.Orchestrator}}))
@@ -957,6 +960,8 @@ func TestStatusNamesAStuckTrialWithItsStoryAndAsksNoPerson(t *testing.T) {
 	w.carry(stayed, engine.KindStay)
 	action, err := w.Book.Ask(asks, engine.Call{Kind: engine.CallDo, Title: "Approve it", Reason: "r", Steps: []string{"a"}}, engine.Actor{Name: "conductor", Kind: ledger.KindAgent, Roles: []string{engine.Orchestrator}})
 	must(t, err)
+	person := w.tried(byPerson)
+	w.carry(person, engine.KindPerson)
 	past, err := engine.Open(w.store, "nut", func() time.Time { return time.Now().Add(-time.Hour) })
 	must(t, err)
 	must(t, past.Revise(missing, engine.Revision{ID: "made"}, satelle))
@@ -976,6 +981,15 @@ func TestStatusNamesAStuckTrialWithItsStoryAndAsksNoPerson(t *testing.T) {
 	must(t, err)
 	if len(s.Person) != 0 || len(s.Actions) != 0 {
 		t.Errorf("a person is asked %+v and %+v", s.Person, s.Actions)
+	}
+	var says []string
+	for _, l := range slices.Concat(s.Runs, s.Waits, s.Orchestrator, s.OnHold) {
+		if l.Item == person {
+			says = append(says, l.What)
+		}
+	}
+	if want := []string{"the work of the step asks ann"}; !slices.Equal(says, want) || !slices.ContainsFunc(s.Orchestrator, func(l Line) bool { return l.Item == person }) {
+		t.Errorf("status says of a trial that asks a person %q, and not %q once, for the orchestrator: %+v", says, want, s.Orchestrator)
 	}
 	for id, reason := range map[string]string{stayed: "the script is not there", asks: "waits for the orchestrator, action " + fmt.Sprint(action), missing: "waits for commit made, which is not at the git remote", files: "waits for its files at revision written"} {
 		if !slices.ContainsFunc(s.Orchestrator, func(l Line) bool {

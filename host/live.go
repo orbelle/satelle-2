@@ -302,7 +302,7 @@ func (f *Factory) leftOf(due []engine.Action) []string {
 	all := make([]string, len(due))
 	for i, a := range due {
 		if left, ok := f.Book.Left(a); ok {
-			all[i] = fmt.Sprintf(", and %s is left of its agent_wait", left.Round(time.Second))
+			all[i] = query.LeftOfWait(left)
 		}
 	}
 	return all
@@ -339,9 +339,9 @@ func nextOf(applied engine.Applied, state engine.State, due []engine.Action, vie
 		}
 		for _, key := range slices.Sorted(maps.Keys(it.Open)) {
 			open := it.Open[key]
-			said := engine.WorkOf(open.Gate) + " waits for an answer from outside"
+			said := query.FromOutside(open.Gate)
 			if why := waits[id]; why != "" {
-				said += ", and nobody looks for it: " + why
+				said += query.Unsought(why)
 			}
 			says = append(says, said)
 			if e.Since.IsZero() || open.Started.Before(e.Since) {

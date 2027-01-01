@@ -126,7 +126,7 @@ func story(k *kept, r *http.Request) (string, any, bool) {
 		return "", nil, false
 	}
 	k.follows(it, r.URL.Query())
-	t := told{Item: it, Mark: k.mark(it), Way: k.side(it.ID).Ways, Last: it.Last.Reason, Criteria: k.applied.Criteria(*it), typed: typed(r), answer: k.answer(it), Spoken: exchangeOf(it)}
+	t := told{Item: it, Mark: k.mark(it), Way: k.side(it.ID).Ways, Last: it.Last.Reason, Criteria: k.applied.Criteria(*it), typed: typed(r), answer: k.answer(it), Spoken: k.exchangeOf(it)}
 	if t.Judged = aStory(it) && k.finished(it) && !k.unread; t.Judged {
 		t.Lacks = missing(k.breaches(it))
 	}
@@ -193,7 +193,7 @@ func (k *kept) entryOf(e ledger.Event, open bool) entry {
 	s := read(e)
 	did, reason := k.history(e)
 	if did == "" {
-		did, reason = didOf(e, s), s.Reason
+		did, reason = didOf(e, s), k.facts(nil).EventOf(e).Reason()
 	}
 	if s.ForMessage != 0 {
 		did += fmt.Sprintf(" for message %d", s.ForMessage)

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/cloud/store"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
@@ -92,7 +93,7 @@ func (k *kept) reads(ctx context.Context, o *store.Live) (err error) {
 	var about []uint64
 	k.book, err = engine.OpenLive(k, o.LiveHead, o, time.Now, func(applied engine.Applied, state engine.State) []uint64 {
 		k.applied, k.state = applied, state
-		about, k.passing = k.exchanges(), map[uint64]*engine.OpenCall{}
+		about, k.asksOf = k.exchanges(), map[*engine.Item][]query.Action{}
 		return about
 	})
 	if err != nil {

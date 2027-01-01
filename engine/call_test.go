@@ -199,7 +199,7 @@ func TestAnItemWaitsAtItsStepUntilItsActionIsAnswered(t *testing.T) {
 			w.reports["coder"] = []Report{{Call: call}}
 			w.settle()
 			open := w.called("sto_1")
-			w.waits("sto_1", open.awaits())
+			w.waits("sto_1", open.Awaits())
 			if got, is := w.aside("sto_1"); !is || got.For != ForPerson || got.OnHold || !got.Since.Equal(w.now()) {
 				t.Errorf("it is set aside as %+v %v", got, is)
 			}
@@ -305,7 +305,7 @@ func TestAnItemThatWaitsForTheOperatorHoldsNobodyUp(t *testing.T) {
 		y.raise(id)
 	}
 	y.asks("one", toDo())
-	if got := y.held("one"); !got.Asks || got.Awaits != y.called("one").awaits() {
+	if got := y.held("one"); !got.Asks || got.Awaits != y.called("one").Awaits() {
 		t.Errorf("before the step where stories wait it %+v", got)
 	}
 	y.only("first")
@@ -381,8 +381,8 @@ func (w *world) opened(ids ...string) {
 			w.isFor(id, ForPerson)
 		default:
 			w.isFor(id, ForOrchestrator)
-			if !strings.Contains(it.Call.awaits(), NoRoom) || it.Place != "" {
-				w.t.Errorf("%s %s, and has a place at %q", id, it.Call.awaits(), it.Place)
+			if !strings.Contains(it.Call.Awaits(), NoRoom) || it.Place != "" {
+				w.t.Errorf("%s %s, and has a place at %q", id, it.Call.Awaits(), it.Place)
 			}
 		}
 	}
@@ -506,8 +506,8 @@ func firstly(set *Set) *Set {
 func (w *world) unmarked(id string) uint64 {
 	w.t.Helper()
 	open := w.called(id)
-	if !open.Unmarked() || open.awaits() != "waits for the orchestrator, action "+strconv.FormatUint(open.ID, 10)+": "+open.Title {
-		w.t.Fatalf("%s %s, with the mark %q\n%s", id, open.awaits(), open.Mark, w.history(id))
+	if !open.Unmarked() || open.Awaits() != "waits for the orchestrator, action "+strconv.FormatUint(open.ID, 10)+": "+open.Title {
+		w.t.Fatalf("%s %s, with the mark %q\n%s", id, open.Awaits(), open.Mark, w.history(id))
 	}
 	w.isFor(id, ForPerson)
 	return open.ID
@@ -925,7 +925,7 @@ func TestAnActionOfATrialNeitherReachesTheOperatorNorTakesTheRoomOfAnother(t *te
 	w.isFor("try_1", ForOrchestrator)
 	w.isFor("sto_1", ForPerson)
 	if open := w.called("sto_1"); open.For != ForPerson {
-		t.Fatalf("the action of the story %s", open.awaits())
+		t.Fatalf("the action of the story %s", open.Awaits())
 	}
 	action := w.called("try_1").ID
 	w.refused(w.book.Reply(action, "done", "", owner), "is not for this now")

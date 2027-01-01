@@ -226,6 +226,13 @@ func TestAReviewedActionStandsUnderActionsWithWhomItWaitsFor(t *testing.T) {
 	}
 	w.shows(needs, "Actions 2", "Buy ink for sto_1 (Ode) do operator", "sto_2 Elegy: waits for room, action", "Buy ink for sto_2: "+engine.NoRoom)
 	w.shows("/f/", "Actions 1")
+	w.must(w.book.Pause("sto_2", "", time.Time{}, "no light", keeper))
+	waits := fmt.Sprintf("on hold until it is taken off: no light; waits for room, action %d: Buy ink for sto_2: %s", ids["sto_2"], engine.NoRoom)
+	w.has("the story on hold whose answer waits for room", w.openedAt(home+"hold", "s-sto_2"), waits)
+	if o := w.overview(); len(o.OnHold.Items) != 1 || o.OnHold.Items[0].What != waits {
+		t.Errorf("an AI client reads on hold %+v", o.OnHold.Items)
+	}
+	w.must(w.book.Unpause("sto_2", "there is light", keeper))
 	set.Actions.AtOnce = nil
 	_, err := w.book.Apply(set, patron)
 	w.must(err)

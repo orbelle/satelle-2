@@ -160,7 +160,7 @@ func (v view) awaits() (what string, asks bool) {
 	case v.it.Paused != nil:
 		return "is " + v.onHold(), false
 	case v.it.Call != nil:
-		return v.it.Call.awaits(), v.it.Call.For == ForPerson
+		return v.it.Call.Awaits(), v.it.Call.For == ForPerson
 	case v.queues():
 		return "waits for " + v.roomFor(), false
 	case v.it.Request != nil:

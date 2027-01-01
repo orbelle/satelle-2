@@ -41,7 +41,11 @@ func unanswered(it *engine.Item) bool {
 
 func (p page) Messages(it *engine.Item) *messages {
 	m := &messages{}
-	for _, w := range it.Wishes {
+	for _, of := range p.kept.facts(nil).Messages(it) {
+		w := of.Wish
+		if w.ID == 0 {
+			continue
+		}
 		m.All = append(m.All, message{From: engine.As(w.From, w.Role), At: w.At, Text: w.Text, Open: w.State == engine.WishOpen, Note: w.State == engine.WishNote,
 			By: engine.As(w.By, w.ByRole), Answered: w.Answered, Answer: w.Answer, Affects: w.Affects,
 			Came: p.attached(cloud.Act{ID: p.kept.actAt(it.ID, w.ID)}, it, w.ID)})

@@ -222,7 +222,20 @@ func (h *Pages) fills(r *reading, k *kept, question *query.Question, own *string
 		return 0, nil
 	}
 	k.worded(slices.Collect(maps.Keys(k.state.Items))...)
-	facts := &query.Facts{Event: event, Hash: hash, At: time.Now(), Applied: k.applied, State: k.state, Hosts: k.hosts, Due: k.book.Due, Worker: k.called,
+	facts := k.facts(own)
+	facts.Event, facts.Hash = event, hash
+	facts.Ended = func(bool) error {
+		ids, err := k.live.Talking()
+		k.fails(err)
+		k.worded(ids...)
+		facts.State = k.state
+		return k.broke
+	}
+	return r.reply.Answers(question, facts, room)
+}
+
+func (k *kept) facts(own *string) *query.Facts {
+	return &query.Facts{At: time.Now(), Applied: k.applied, State: k.state, Hosts: k.hosts, Due: k.book.Due, Worker: k.called,
 		Item: func(id string) (it engine.Item, found bool, err error) {
 			if k.worded(id); k.state.Items[id] != nil {
 				it, found = *k.state.Items[id], true
@@ -236,14 +249,6 @@ func (h *Pages) fills(r *reading, k *kept, question *query.Question, own *string
 			return lacks(engine.RightSee)
 		},
 	}
-	facts.Ended = func(bool) error {
-		ids, err := k.live.Talking()
-		k.fails(err)
-		k.worded(ids...)
-		facts.State = k.state
-		return k.broke
-	}
-	return r.reply.Answers(question, facts, room)
 }
 
 func (r *reading) view(ctx context.Context, v View, given, full int) int {

@@ -450,6 +450,53 @@ func TestAC5TheTasksOfALongListAreAllThere(t *testing.T) {
 	})
 }
 
+func TestTheReleasesForAnAIClientHoldNoRunOfASchedule(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.apply(func(set *engine.Set) {
+		set.Workflows["sweeping"] = engine.Workflow{Name: "sweeping", Start: "sweep", Steps: map[string]engine.Step{"sweep": {Command: "sweep", Pass: "swept"}, "swept": {End: true}}}
+		set.Schedules = map[string]engine.Schedule{"audit": {Workflow: "sweeping", At: "02:30", Zone: "Europe/Berlin", On: engine.OnFactory, Repository: "attic"}}
+	})
+	w.create("sto_1", engine.Created{})
+	w.finish(w.toPatron("sto_1"), engine.Passed, "", patron)
+	w.start("sto_1")
+	w.must(w.book.Do(w.offer(), patron, ""))
+	past := w.starts("audit", "")
+	w.ends(past[0], engine.Passed, "", "it is clean")
+	open := w.starts("audit", "")
+	for _, ended := range []bool{false, true} {
+		if ended {
+			w.work("tsk_1")
+			w.start("tsk_1")
+		}
+		r, page := told[pages.ReleasesAnswer](w)(w.answers().Releases(t.Context(), "fac_1", 1, 1, 1))
+		if got := keys(r.Tasks, storyOf); !slices.Equal(got, []string{"tsk_1"}) || r.Tasks.Total != 1 || r.Tasks.Items[0].Ended != ended {
+			t.Errorf("the releases are %q of %d at %s", got, r.Tasks.Total, page)
+		}
+		for _, id := range []string{"tsk_1", past[0], open[0]} {
+			w.has("the page of the tasks", w.page(r.Tasks.Page), ">"+id+"<")
+		}
+	}
+}
+
+func TestAnEventShowsItsNoteOrTextWhereItHasNoReason(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.create("sto_1", engine.Created{Title: "Ode", Text: "It pours."})
+	ask, err := w.book.Ask("sto_1", choosing, keeper)
+	w.must(err)
+	w.must(w.book.Reply(ask, "2", "it is a blue day", patron))
+	w.shows(listed+"/sto_1", "created It pours.", "it is a blue day")
+	s, _ := told[pages.StoryAnswer](w)(w.answers().Story(t.Context(), "fac_1", "sto_1", 1, 1, 1))
+	got := map[string]bool{}
+	for _, e := range s.Ledger.Items {
+		got[e.Reason] = true
+	}
+	if !got["It pours."] || !got["it is a blue day"] {
+		t.Errorf("an AI client reads the events %+v", s.Ledger.Items)
+	}
+}
+
 func TestAC6TheAnswersAddTheShortName(t *testing.T) {
 	t.Parallel()
 	w := busy(t)

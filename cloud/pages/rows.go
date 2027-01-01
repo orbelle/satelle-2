@@ -173,10 +173,10 @@ type machine struct {
 	Runs    []line
 }
 
-func machines(hosts []cloud.Host, runs []line) (all []machine) {
-	for _, of := range query.Machines(hosts) {
-		m := machine{Machine: of, Program: of.Compared(hosts)}
-		for _, run := range runs {
+func (k *kept) machines() (all []machine) {
+	for _, of := range k.facts(nil).Machines() {
+		m := machine{Machine: of, Program: of.Compared(k.hosts)}
+		for _, run := range k.status.Runs {
 			if m.Gone || run.Worker != m.Worker() {
 				continue
 			}
@@ -189,10 +189,6 @@ func machines(hosts []cloud.Host, runs []line) (all []machine) {
 		all = append(all, m)
 	}
 	return all
-}
-
-func (p page) machineOf(m query.Machine) machine {
-	return machine{Machine: m, Program: m.Compared(p.Hosts)}
 }
 
 func (m machine) state() chip {
@@ -281,7 +277,7 @@ func (m machine) check() field {
 	return f
 }
 
-func (p page) Machines() table { return p.plants(machines(p.Hosts, p.Status.Runs)) }
+func (p page) Machines() table { return p.plants(p.kept.machines()) }
 
 func (p page) plants(all []machine) table {
 	t := p.table("machines", noMachine)
@@ -325,7 +321,7 @@ func (p page) tagsOf(m machine) (all []chip) {
 	if most := p.stories(m); most != none {
 		all = append(all, chip{Key: "max", Text: most})
 	}
-	for _, tag := range p.applied.Running.Tags(m.Host.Machine, m.Host.Tags()) {
+	for _, tag := range m.Tagged {
 		all = append(all, chip{Key: ofTag.name(), Text: tag})
 	}
 	if !m.Prime && !m.TakesAny() {

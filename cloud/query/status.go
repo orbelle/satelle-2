@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"encoding/json"
 	"fmt"
-	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -21,8 +20,6 @@ const (
 	OpAside    = "host.set-aside"
 	OpNotTaken = "host.not-taken"
 	OpSeen     = "host.seen"
-
-	Unled = "is due, and no machine leads now"
 
 	noCheck = "its satelle does not know the machine check: run satelle update on it"
 )
@@ -388,8 +385,8 @@ type Status struct {
 	Titles map[string]string
 	Named  []string
 
-	asides map[string]engine.Aside
-	listed map[string]bool
+	stands Standing
+	rests  map[string]bool
 	lost   map[string]engine.Item
 	trials map[string]StatusLine
 	alone  []string
@@ -426,12 +423,19 @@ func (o StatusOf) Begin() *Status {
 	applied, state := o.Applied, o.State
 	set := applied.Sets[applied.Current]
 	s := &Status{Applied: set.Source, Runs: []StatusLine{}, Places: []StatusLine{}, Waits: []StatusLine{}, Person: []StatusLine{}, Orchestrator: []StatusLine{}, OnHold: []StatusLine{}, Queues: []StatusLine{}, Load: []Load{},
-		Titles: map[string]string{}, asides: map[string]engine.Aside{}, listed: map[string]bool{}, lost: map[string]engine.Item{}, trials: map[string]StatusLine{}}
+		Titles: map[string]string{}, rests: map[string]bool{}, lost: map[string]engine.Item{}, trials: map[string]StatusLine{}}
 	s.Unheard = slices.DeleteFunc(slices.Clone(o.Told.Kept), func(u Unheard) bool { return !u.Until.After(o.At) })
 	s.files = o.WithoutFiles(o.Files)
 	for _, id := range o.Told.Missing {
 		if it := state.Items[id]; it != nil && o.At.Sub(it.Since) >= Overdue {
 			s.lost[id] = *it
+		}
+	}
+	facts := Facts{Applied: applied, State: state, At: o.At, Hosts: o.Hosts}
+	s.stands = facts.Standing(o.Due)
+	for i, a := range o.Due {
+		if s.stands.Due[i].OnHold {
+			s.rests[a.Item] = true
 		}
 	}
 	for _, id := range state.Order {
@@ -447,7 +451,7 @@ func (o StatusOf) Begin() *Status {
 	s.Intake = applied.Intake(state, o.At)
 	s.Waiting = engine.WaitingStories(applied, state)
 	s.Next = engine.WhatNext(applied, state, o.At)
-	s.Held = engine.Holding(applied, state, o.At)
+	s.Held = s.stands.Held
 	s.Wishes = engine.UnansweredWishes(state)
 	s.Asks = engine.Unread(state)
 	s.Views = engine.Views(applied, state, o.Due, o.At, o.Away)
@@ -488,33 +492,33 @@ func (s *Status) sees(o StatusOf, it *engine.Item) {
 		last := it.Messages[len(it.Messages)-1]
 		s.Messages = append(s.Messages, StatusLine{Item: id, Step: it.Step, What: fmt.Sprintf("%d new, the last from %s by %s", n, last.From, last.Way), Since: &last.At})
 	}
-	if aside, ok := engine.SetAside(applied, state, id); ok {
-		s.asides[id] = aside
-	}
 	if commit := applied.Sets[it.Version].Source; !it.Ended && commit != s.Applied {
-		what := on(commit, it.Trial)
+		what := OnCommit(commit)
+		if it.Trial != nil {
+			what = fmt.Sprintf("trial of commit %.12s", commit)
+		}
 		if applied.Strays(it) {
 			what += fmt.Sprintf(": the applied workflows have no step %s of %s to work at", it.Step, it.Workflow)
 		}
 		s.Others = append(s.Others, StatusLine{Item: id, Step: it.Step, What: what, Commit: commit, Trial: it.Trial != nil})
 	}
-	if c := it.Call; c != nil && c.For != engine.ForReview {
-		s.listed[id] = true
-		s.called(applied, state, it)
-	}
-	for _, k := range slices.Sorted(maps.Keys(it.Open)) {
-		s.open(o, it, it.Open[k])
+	for _, stand := range s.stands.Items[id] {
+		if stand.Call != nil {
+			s.called(applied, state, it, stand.Group)
+		} else {
+			s.open(o, it, *stand.Attempt, stand.Group)
+		}
 	}
 }
 
-func (s *Status) called(applied engine.Applied, state engine.State, it *engine.Item) {
+func (s *Status) called(applied engine.Applied, state engine.State, it *engine.Item, group string) {
 	c := it.Call
 	a := StatusAction{ID: c.ID, Item: it.ID, Step: it.Step, Since: c.At, Call: c.Call, Unmarked: c.Unmarked(), Mark: c.Mark}
 	a.going(applied, state, it)
 	if a.Unmarked && c.Review.Verdict != "" {
 		a.Review = fmt.Sprintf("%s: %s", c.Review.Verdict, c.Review.Reason)
 	}
-	if c.For == engine.ForPerson && it.Trial == nil {
+	if group == StandsPerson {
 		s.Actions = append(s.Actions, a)
 		return
 	}
@@ -546,13 +550,6 @@ func (a *StatusAction) going(applied engine.Applied, state engine.State, it *eng
 	}
 }
 
-func on(commit string, trial *engine.Trial) string {
-	if trial != nil {
-		return fmt.Sprintf("trial of commit %.12s", commit)
-	}
-	return fmt.Sprintf("on commit %.12s", commit)
-}
-
 func Wordless(applied engine.Applied, state engine.State, now time.Time, id string, open engine.Attempt) *engine.Call {
 	if open.Kind != engine.KindPerson || open.Call != nil {
 		return nil
@@ -560,8 +557,8 @@ func Wordless(applied engine.Applied, state engine.State, now time.Time, id stri
 	return &engine.Wordless(applied, state, now, id, open).Call
 }
 
-func (s *Status) open(o StatusOf, it *engine.Item, open engine.Attempt) {
-	if c := open.Call; c != nil && it.Trial == nil {
+func (s *Status) open(o StatusOf, it *engine.Item, open engine.Attempt, group string) {
+	if c := open.Call; c != nil && group == StandsPerson {
 		s.Actions = append(s.Actions, StatusAction{ID: c.ID, Item: it.ID, Step: it.Step, Since: c.At, Call: c.Call, Unmarked: c.Unmarked(), Mark: c.Mark, Advice: c.Advice})
 		return
 	}
@@ -571,15 +568,11 @@ func (s *Status) open(o StatusOf, it *engine.Item, open engine.Attempt) {
 		line.Unlike = open.Unlike
 		line.Question = Wordless(o.Applied, o.State, o.At, it.ID, open)
 		line.Do = fmt.Sprintf("answer %s %s yes|no REASON", it.ID, cmp.Or(open.Gate, it.Step))
-		if it.Trial != nil {
-			s.Orchestrator = append(s.Orchestrator, line)
-			return
-		}
-		s.Person = append(s.Person, line)
+		s.list(group, line)
 		return
 	}
-	if open.Worker == "" {
-		line.What += " waits for an answer from outside"
+	if group == StandsWaiting {
+		line.What = FromOutside(open.Gate)
 		s.Waits = append(s.Waits, line)
 		return
 	}
@@ -764,11 +757,11 @@ func Orchestrating(heard time.Time, after engine.Duration, now time.Time) *Orche
 }
 
 func (s *Status) Rests(a engine.Action) bool {
-	return a.Kind == engine.KindWait && s.asides[a.Item].OnHold
+	return a.Kind == engine.KindWait && s.rests[a.Item]
 }
 
 func (s *Status) listedAlready(a engine.Action) bool {
-	return a.Kind == engine.KindWait && !s.Rests(a) && s.listed[a.Item]
+	return a.Kind == engine.KindWait && !s.Rests(a) && slices.ContainsFunc(s.stands.Items[a.Item], func(o Stand) bool { return o.Call != nil })
 }
 
 func (s *Status) isLost(a engine.Action) bool {
@@ -821,9 +814,9 @@ func (s *Status) Turns(o StatusOf, turns []Turn, asides Asides, more ...StatusLi
 			continue
 		}
 		if t.Waits && why != "" {
-			why += fmt.Sprintf(", and %s is left of its agent_wait", t.Left.Round(time.Second))
+			why += LeftOfWait(t.Left)
 		}
-		s.due(o, a, why)
+		s.due(o, a, s.stands.Due[i], why)
 	}
 	s.missing(o)
 	s.needs(s.files, true)
@@ -850,7 +843,7 @@ func (s *Status) Turns(o StatusOf, turns []Turn, asides Asides, more ...StatusLi
 	o.NameWho(s.Views, o.Names, o.Here)
 	for i, l := range s.Waits {
 		if why := cmp.Or(answers[piece{l.Item, l.Gate}], o.Told.Waits[l.Item]); l.Since != nil && why != "" {
-			s.Waits[i].What += ", and nobody looks for it: " + why
+			s.Waits[i].What += Unsought(why)
 		}
 	}
 	for _, lines := range [][]StatusLine{s.Runs, s.Places, s.Waits, s.Person, s.Orchestrator, s.OnHold, s.Queues, s.Others, s.Messages, s.KeptFrom} {
@@ -860,33 +853,27 @@ func (s *Status) Turns(o StatusOf, turns []Turn, asides Asides, more ...StatusLi
 	}
 }
 
-func (s *Status) due(o StatusOf, a engine.Action, room string) {
-	line, aside := StatusLine{Item: a.Item, Step: a.Step, What: a.Reason}, s.asides[a.Item]
-	switch a.Kind {
-	case engine.KindOffer:
-		s.list(a.Person, StatusLine{Queue: a.Queue, What: a.Reason, Do: "start " + a.Queue})
-	case engine.KindEarly:
-		s.Queues = append(s.Queues, StatusLine{Queue: a.Queue, What: a.Reason, Do: "start " + a.Queue})
-	case engine.KindTask:
-		s.Queues = append(s.Queues, StatusLine{Queue: a.Queue, What: a.Reason})
-	case engine.KindCheck:
-	case engine.KindWait:
-		switch {
-		case a.Item == "":
-			s.Queues = append(s.Queues, StatusLine{Queue: a.Queue, What: a.Reason})
-		case slices.ContainsFunc(s.Held, func(h engine.Held) bool { return h.ID == a.Item }):
-		case aside.For != "":
-			line.Do = "move " + a.Item + " STEP"
-			if aside.OnHold {
-				line.Do = "unhold " + a.Item
-			}
-			if !aside.Since.IsZero() {
-				line.Since = &aside.Since
-			}
-			s.list(aside.For, line)
-		case a.Attempt == 0 && !s.shown(a.Item):
-			s.Waits = append(s.Waits, line)
+func (s *Status) due(o StatusOf, a engine.Action, stand Stand, room string) {
+	line := StatusLine{Item: a.Item, Step: a.Step, What: a.Reason}
+	switch {
+	case stand.Group == "":
+	case a.Item == "":
+		line.Queue, line.Step = a.Queue, ""
+		if a.Kind == engine.KindOffer || a.Kind == engine.KindEarly {
+			line.Do = "start " + a.Queue
 		}
+		s.list(stand.Group, line)
+	case stand.Group != StandsWaiting:
+		line.Do = "move " + a.Item + " STEP"
+		if stand.OnHold {
+			line.Do, stand.Group = "unhold "+a.Item, StandsOnHold
+		}
+		if !stand.Aside.Since.IsZero() {
+			line.Since = &stand.Aside.Since
+		}
+		s.list(stand.Group, line)
+	case a.Kind == engine.KindWait:
+		s.Waits = append(s.Waits, line)
 	default:
 		if room != "" && a.Kind != engine.KindPerson {
 			line.What = room
@@ -899,10 +886,12 @@ func (s *Status) due(o StatusOf, a engine.Action, room string) {
 
 func (s *Status) list(of string, line StatusLine) {
 	switch of {
-	case engine.ForOrchestrator:
+	case StandsOrchestrator:
 		s.Orchestrator = append(s.Orchestrator, line)
-	case engine.ForHold:
+	case StandsOnHold:
 		s.OnHold = append(s.OnHold, line)
+	case StandsInQueue:
+		s.Queues = append(s.Queues, line)
 	default:
 		s.Person = append(s.Person, line)
 	}
@@ -912,11 +901,6 @@ func (s *Status) place(line StatusLine) {
 	if !slices.ContainsFunc(s.Places, func(l StatusLine) bool { return l.Item == line.Item && l.What == line.What }) {
 		s.Places = append(s.Places, line)
 	}
-}
-
-func (s *Status) shown(id string) bool {
-	return slices.ContainsFunc(slices.Concat(s.Runs, s.Person), func(l StatusLine) bool { return l.Item == id }) ||
-		slices.ContainsFunc(s.Actions, func(a StatusAction) bool { return a.Item == id })
 }
 
 func (s *Status) missing(o StatusOf) {

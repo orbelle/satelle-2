@@ -29,7 +29,7 @@ type kept struct {
 	broke   error
 	unread  bool
 	crewed  bool
-	passing map[uint64]*engine.OpenCall
+	asksOf  map[*engine.Item][]query.Action
 	head    uint64
 	last    time.Time
 	since   time.Time
@@ -92,7 +92,7 @@ type said struct {
 func (s said) where() string { return cmp.Or(s.Machine, s.Worker) }
 
 func newKept(id, name string) *kept {
-	return &kept{id: id, name: name, passing: map[uint64]*engine.OpenCall{}, figures: map[int]map[string]*record{}, acts: map[string]ledger.Event{}, troubles: map[uint64]*trouble{},
+	return &kept{id: id, name: name, asksOf: map[*engine.Item][]query.Action{}, figures: map[int]map[string]*record{}, acts: map[string]ledger.Event{}, troubles: map[uint64]*trouble{},
 		said: map[uint64]ledger.Event{}, sides: map[string]*side{}, spoken: map[string]bool{}, tales: map[string]*engine.Tale{}}
 }
 
@@ -265,7 +265,7 @@ func (k *kept) mark(it *engine.Item) string {
 	case it.Trial != nil:
 		return fmt.Sprintf("trial of %.12s", it.Trial.Commit)
 	case !it.Ended && source != k.applied.Sets[k.applied.Current].Source:
-		return fmt.Sprintf("on commit %.12s", source)
+		return query.OnCommit(source)
 	}
 	return ""
 }
@@ -310,9 +310,13 @@ func lineOf(h engine.Held) line {
 
 func (s *status) list(of string, l line) {
 	switch of {
-	case engine.ForOrchestrator:
+	case query.StandsRunning:
+		s.Runs = append(s.Runs, l)
+	case query.StandsWaiting:
+		s.Waits = append(s.Waits, l)
+	case query.StandsOrchestrator:
 		s.Orchestrator = append(s.Orchestrator, l)
-	case engine.ForHold:
+	case query.StandsOnHold:
 		s.OnHold = append(s.OnHold, l)
 	default:
 		s.Person = append(s.Person, l)
@@ -372,7 +376,7 @@ func (k *kept) away() []string { return slices.Concat(k.gone, query.LeftOf(k.hos
 
 func (k *kept) instead(id string) string {
 	if len(k.hosts) != 0 && !k.led {
-		return "is due, and no machine leads now"
+		return query.Unled
 	}
 	return k.waits[id]
 }
@@ -387,7 +391,7 @@ func (k *kept) says(l line) string {
 	case l.Worker != "":
 		return "step " + l.Step
 	case l.Outside && waits != "":
-		return said + ", and nobody looks for it: " + waits
+		return said + query.Unsought(waits)
 	case !l.Due || l.due.Kind == engine.KindPerson:
 		return said
 	}
@@ -432,11 +436,12 @@ func (l load) share(items float64) string {
 }
 
 func (k *kept) summary(due []engine.Action) status {
-	s := status{Queued: map[string]string{}, Held: engine.Holding(k.applied, k.state, time.Now()), Next: engine.WhatNext(k.applied, k.state, time.Now()), Wishes: engine.UnansweredWishes(k.state)}
+	stands := k.facts(nil).Standing(due)
+	s := status{Queued: map[string]string{}, Held: stands.Held, Next: engine.WhatNext(k.applied, k.state, time.Now()), Wishes: engine.UnansweredWishes(k.state)}
 	if i := k.applied.Intake(k.state, time.Now()); i != nil {
 		s.Intake = sentence(*i)
 	}
-	shown, held := map[string]bool{}, map[string]bool{}
+	held := map[string]bool{}
 	for i, h := range s.Held {
 		held[h.ID] = true
 		if says, all := k.replying(k.state.Items[h.ID]); all {
@@ -448,12 +453,13 @@ func (k *kept) summary(due []engine.Action) status {
 	}
 	for _, id := range k.state.Order {
 		it := k.state.Items[id]
-		for _, key := range slices.Sorted(maps.Keys(it.Open)) {
-			if _, answered := k.answered[it.Open[key].Event()]; answered {
-				shown[id] = true
+		for _, stand := range stands.Items[id] {
+			if stand.Attempt == nil {
 				continue
 			}
-			shown[id] = s.open(it, it.Open[key]) || shown[id]
+			if _, answered := k.answered[stand.Attempt.Event()]; !answered {
+				s.list(stand.Group, lineOn(it, stand))
+			}
 		}
 		l := line{Item: id, Title: it.Title, Step: it.Step}
 		if call := k.again[id]; call != nil && !held[id] {
@@ -469,14 +475,15 @@ func (k *kept) summary(due []engine.Action) status {
 			}
 		}
 	}
-	for _, a := range due {
+	for i, a := range due {
+		stand := stands.Due[i]
 		if a.Item == "" {
 			l := line{Queue: a.Queue, What: a.Reason, Carries: a.Carries, due: a}
 			s.Queues = append(s.Queues, l)
-			switch a.Kind {
-			case engine.KindOffer:
-				s.list(a.Person, l)
-			case engine.KindEarly:
+			if stand.Group != query.StandsInQueue {
+				s.list(stand.Group, l)
+			}
+			if a.Kind == engine.KindEarly {
 				s.Early = append(s.Early, l)
 			}
 			continue
@@ -485,27 +492,17 @@ func (k *kept) summary(due []engine.Action) status {
 			s.Queued[a.Item] = a.Queue
 		}
 		it := k.state.Items[a.Item]
-		aside, set := engine.SetAside(k.applied, k.state, a.Item)
-		_, answered := k.replying(it)
+		if _, answered := k.replying(it); stand.Group == "" || k.again[a.Item] != nil || a.Kind == engine.KindWait && answered {
+			continue
+		}
 		l := line{Item: a.Item, Title: it.Title, Step: a.Step, Gate: a.Gate, Part: a.Part, What: a.Reason, Due: a.Kind != engine.KindWait, due: a}
 		if left, ok := k.book.Left(a); ok {
-			l.Left = fmt.Sprintf(", and %s is left of its agent_wait", left.Round(time.Second))
+			l.Left = query.LeftOfWait(left)
 		}
-		switch {
-		case a.Kind == engine.KindCheck, k.again[a.Item] != nil, a.Kind == engine.KindWait && (held[a.Item] || answered):
-		case a.Kind == engine.KindWait && set:
-			l.Aside, l.Since = true, aside.Since
-			if question := k.station(it); question != nil {
-				l.Ask = question.ID
-			}
-			if it.AsksOnHold() {
-				l.What, l.Since, aside.For = k.onHold(it, fmt.Sprintf("action %d is open: %s", it.Call.ID, it.Call.Title)), it.Call.At, it.Call.For
-			}
-			s.list(aside.For, l)
-			shown[a.Item] = true
-		case a.Kind != engine.KindWait || a.Attempt == 0 && !shown[a.Item]:
-			s.Waits = append(s.Waits, l)
+		if stand.Group != query.StandsWaiting {
+			k.aside(&l, it, stand)
 		}
+		s.list(stand.Group, l)
 	}
 	for _, e := range slices.Concat(engine.Failures(k.applied, k.state, k.away()), engine.StuckTrials(k.applied, k.state, time.Now())) {
 		s.Orchestrator = append(s.Orchestrator, line{Item: e.ID, Title: e.Title, Step: e.Step, What: e.What, Since: e.Since})
@@ -516,35 +513,36 @@ func (k *kept) summary(due []engine.Action) status {
 	return s
 }
 
-func lineIn(it *engine.Item, open engine.Attempt) line {
-	return line{Item: it.ID, Title: it.Title, Step: it.Step, Gate: open.Gate, Part: open.Part, What: engine.WorkOf(open.Gate), Since: open.Started, Worker: open.Worker, Where: open.Where(), Agent: open.Agent, Command: open.Command, NoPlace: open.NoPlace}
-}
-
-func personal(it *engine.Item, open engine.Attempt) line {
-	l := lineIn(it, open)
-	l.What, l.Why = it.Passing(open)
-	l.Ask = open.Event()
-	return l
-}
-
-func (s *status) open(it *engine.Item, open engine.Attempt) (shown bool) {
-	l := lineIn(it, open)
-	switch {
-	case open.Kind == engine.KindPerson:
-		if it.Trial != nil {
-			s.Orchestrator = append(s.Orchestrator, personal(it, open))
-			return true
-		}
-		s.Person = append(s.Person, personal(it, open))
-	case open.Worker == "":
-		l.What, l.Outside = l.What+" waits for an answer from outside", true
-		s.Waits = append(s.Waits, l)
-		return false
-	default:
-		l.Who = open.Who()
-		s.Runs = append(s.Runs, l)
+func (k *kept) aside(l *line, it *engine.Item, stand query.Stand) {
+	l.Aside, l.Since = true, stand.Aside.Since
+	if question := k.station(it); question != nil {
+		l.Ask = question.ID
 	}
-	return true
+	call := stand.Call
+	switch {
+	case call == nil:
+	case !stand.OnHold:
+		l.Since = call.At
+	case stand.Group == query.StandsOnHold:
+		l.What = k.onHold(it, call.Awaits())
+	default:
+		l.What, l.Since = k.onHold(it, fmt.Sprintf("action %d is open: %s", call.ID, call.Title)), call.At
+	}
+}
+
+func lineOn(it *engine.Item, stand query.Stand) line {
+	open := stand.Attempt
+	l := line{Item: it.ID, Title: it.Title, Step: it.Step, Gate: open.Gate, Part: open.Part, What: engine.WorkOf(open.Gate), Since: open.Started, Worker: open.Worker, Where: open.Where(), Agent: open.Agent, Command: open.Command, NoPlace: open.NoPlace}
+	switch stand.Group {
+	case query.StandsRunning:
+		l.Who = open.Who()
+	case query.StandsWaiting:
+		l.What, l.Outside = query.FromOutside(open.Gate), true
+	default:
+		l.What, l.Why = it.Passing(*open)
+		l.Ask = open.Event()
+	}
+	return l
 }
 
 func (p page) Load() []load {

@@ -347,7 +347,7 @@ func (c OpenCall) Unmarked() bool { return c.First && c.Mark == "" && c.For == F
 
 func (c OpenCall) orchestrators() bool { return c.First && c.Mark == "" && !c.Own }
 
-func (c OpenCall) awaits() string {
+func (c OpenCall) Awaits() string {
 	switch {
 	case c.Waits != 0:
 		return fmt.Sprintf("waits for room, action %d: %s: %s", c.ID, c.Title, c.NoRoom())
@@ -605,7 +605,7 @@ func (b *Book) following(event uint64) ([]ledger.Event, error) {
 }
 
 func (it *Item) notNow() error {
-	return refuse("action %d is not for this now: %s %s", it.Call.ID, it.ID, it.Call.awaits())
+	return refuse("action %d is not for this now: %s %s", it.Call.ID, it.ID, it.Call.Awaits())
 }
 
 func (c OpenCall) onlyOperator() error {
@@ -651,7 +651,7 @@ func (b *Book) rule(op string, action uint64, reason string, by Actor) error {
 		case it.Call.For != ForOrchestrator:
 			return entry{}, it.notNow()
 		case op == OpReleased && it.Call.Waits != 0:
-			return entry{}, refuse("action %d needs no pass, and opens in its turn: %s %s", action, it.ID, it.Call.awaits())
+			return entry{}, refuse("action %d needs no pass, and opens in its turn: %s %s", action, it.ID, it.Call.Awaits())
 		}
 		return entry{op, it.ID, it.Step, ruling{ID: action, Reason: reason}}, nil
 	})

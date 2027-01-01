@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/cloud/store"
 	"github.com/orbelle/satelle/v2/engine"
 )
@@ -255,6 +256,8 @@ type list struct {
 	query url.Values
 	at    string
 	who   string
+
+	releases bool
 }
 
 func (l *list) here() string { return l.at }
@@ -435,12 +438,12 @@ func spaced(text string) string {
 }
 
 func (h *Pages) stories(k *kept, r *http.Request) (string, any, bool) {
-	return stories(k, r, h.who(r.Context(), k.id))
+	return stories(k, r, h.who(r.Context(), k.id), false)
 }
 
-func stories(k *kept, r *http.Request, who string) (string, any, bool) {
+func stories(k *kept, r *http.Request, who string, releases bool) (string, any, bool) {
 	q := r.URL.Query()
-	l := &list{at: k.to(atStories), who: who}
+	l := &list{at: k.to(atStories), who: who, releases: releases}
 	views, backlog := slices.Clone(k.views), k.backlog()
 	p := k.sheet()
 	l.read(k, q, append(views, backlog))
@@ -554,7 +557,7 @@ func stories(k *kept, r *http.Request, who string) (string, any, bool) {
 
 func (l *list) over(k *kept, not map[string]bool) store.Stories {
 	says := func(kind string) string { return spaced(ofKind.name() + ":" + kind) }
-	f := store.Stories{Kind: l.query.Get(ofKind.name()), OfTask: says(kindTask), OfOther: says(kindStory), Stands: l.query[ofStep.name()], Categories: l.query[ofCategory.name()], Flows: l.query[ofWorkflow.name()],
+	f := store.Stories{Releases: l.releases, Kind: l.query.Get(ofKind.name()), OfTask: says(kindTask), OfOther: says(kindStory), Stands: l.query[ofStep.name()], Categories: l.query[ofCategory.name()], Flows: l.query[ofWorkflow.name()],
 		Tags: l.query[ofTag.name()], Homes: l.query[ofRepository.name()], Own: k.own(), Ours: k.ours(), Status: map[string]string{}, Not: slices.Collect(maps.Keys(not)), Named: l.Words,
 		Labels: store.StoryLabels{Stands: ofStep.name(), Category: ofCategory.name(), Flow: ofWorkflow.name(), Repository: ofRepository.name(), Tag: ofTag.name()},
 		Agents: l.query[ofAssignee.name()], Machines: l.query[ofMachine.name()], Next: l.query[ofNext.name()], Nobody: l.Mine && l.who == ""}
@@ -582,6 +585,15 @@ func (l *list) endless() bool {
 type hit struct {
 	placed
 	group int
+}
+
+func (k *kept) row(it *engine.Item) query.Story {
+	f := k.facts(nil)
+	if r, is := f.Release(it); is {
+		return r
+	}
+	s, _ := f.Story(it)
+	return s
 }
 
 func kindOf(it *engine.Item) string {

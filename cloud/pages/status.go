@@ -13,7 +13,7 @@ var levels = []string{query.Harmless: toneOff, query.Slows: toneSome, query.Stop
 func until(at time.Time) string { return at.UTC().Format("2 Jan 15:04") + " UTC" }
 
 func (p page) MachineStatus() table {
-	all := machines(p.Hosts, p.Status.Runs)
+	all := p.kept.machines()
 	works := query.Able(query.Machines(p.Hosts))
 	place := func(m machine) int {
 		switch {

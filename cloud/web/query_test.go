@@ -15,6 +15,7 @@ import (
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/client"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
+	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
 	"github.com/orbelle/satelle/v2/staff"
@@ -310,7 +311,58 @@ func storied(t *testing.T) (events []ledger.Event, first string) {
 	f.must(f.book.Try("tri_1", engine.Created{Title: "Trial", Revision: engine.Revision{ID: "rev"}, Reason: "it may fit"}, &next, patron))
 	_, err = f.book.Bring(&next, engine.Brought{As: engine.AsRepair, Reason: "more ways", Cannot: "it cannot be loaded"}, "", patron)
 	f.must(err)
+	does := func(id string, verdict engine.Verdict, by engine.Actor) {
+		t.Helper()
+		due, err := f.book.Due()
+		f.must(err)
+		i := slices.IndexFunc(due, func(a engine.Action) bool { return a.Item == id && a.Kind != engine.KindWait })
+		f.must(f.book.Do(due[i], machine, "nut"))
+		if verdict != "" {
+			r := due[i].Answer(verdict, "it is "+string(verdict))
+			if by.Kind != ledger.KindPerson {
+				r.Session, r.Family = "ses-"+r.Gate, "bards"
+			}
+			f.must(f.book.Finish(r, by))
+		}
+	}
+	for i, story := range []string{"sto_printed", "sto_carried", "sto_parked"} {
+		life(story)
+		does(story, engine.Passed, machine)
+		does(story, "", machine)
+		if story == "sto_parked" {
+			does(story, engine.Failed, machine)
+			does(story, "", machine)
+			break
+		}
+		does(story, engine.Passed, machine)
+		does(story, engine.Passed, machine)
+		does(story, engine.Passed, patron)
+		does(story, "", machine)
+		due, err := f.book.Due()
+		f.must(err)
+		offer := due[slices.IndexFunc(due, func(a engine.Action) bool { return a.Kind == engine.KindOffer })]
+		offer.Item = fmt.Sprintf("tsk_%d", i+1)
+		f.must(f.book.Do(offer, patron, ""))
+		if i == 0 {
+			does(offer.Item, engine.Passed, machine)
+			does(offer.Item, "", machine)
+			does(story, "", machine)
+		}
+	}
 	return f.kept, first
+}
+
+func spare(row object) object {
+	for name, value := range row {
+		text := fmt.Sprint(value)
+		if at, err := time.Parse(time.RFC3339Nano, text); err == nil {
+			row[name] = at.Format(time.RFC3339)
+		}
+		if text == "" || text == "[]" {
+			delete(row, name)
+		}
+	}
+	return row
 }
 
 func TestAMachineGetsWhatAWholeLedgerWorksOut(t *testing.T) {
@@ -333,7 +385,7 @@ func TestAMachineGetsWhatAWholeLedgerWorksOut(t *testing.T) {
 			t.Errorf("a machine gets %s as\n%v\nand the ledger says\n%v", what, got, plain)
 		}
 	}
-	text, err := a.machine.Query(t.Context(), "north", json.RawMessage(`{"version":1,"parts":{"item":{"where":{"id":["sto_1","sto_2","sto_asks","sto_declined","sto_plain","sto_taken","tri_1","sto_nowhere"]}}}}`))
+	text, err := a.machine.Query(t.Context(), "north", json.RawMessage(`{"version":1,"parts":{"item":{"where":{"id":["sto_1","sto_2","sto_asks","sto_declined","sto_plain","sto_taken","tri_1","sto_printed","tsk_1","sto_carried","tsk_2","sto_parked","sto_nowhere"]}}}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -365,7 +417,7 @@ func TestAMachineGetsWhatAWholeLedgerWorksOut(t *testing.T) {
 	}
 	applied := a.told(`"applied":{}`)["applied"].Rows[0]
 	book.View(func(now engine.Applied, state engine.State) {
-		if len(said.Parts.Item.Rows) != len(state.Order) || len(state.Order) != 7 {
+		if len(said.Parts.Item.Rows) != len(state.Order) || len(state.Order) != 12 {
 			t.Errorf("a machine gets %d whole stories of %d", len(said.Parts.Item.Rows), len(state.Order))
 		}
 		is("the version", applied["version"], now.Current)
@@ -384,6 +436,34 @@ func TestAMachineGetsWhatAWholeLedgerWorksOut(t *testing.T) {
 			if version == now.Current {
 				is("the applied commit", applied["commit"], row["commit"])
 			}
+		}
+		const parts = `"stories":{"order":["id"]},"releases":{"order":["id"]}`
+		question, err := query.Read([]byte(`{"version":1,"parts":{` + parts + `}}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		line, err := question.Tell().Whole(&query.Facts{At: time.Now(), Applied: now, State: state, Reads: func(string) error { return nil }})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for who, got := range map[string]map[string]rowsSaid{"a machine": a.told(parts), "a client": a.asClient(parts)} {
+			for part, most := range map[string]int{"stories": 10, "releases": 2} {
+				if len(got[part].Rows) != most || len(line.Parts[part].Rows) != most {
+					t.Fatalf("%s gets %d of the %s, and the ledger holds %d", who, len(got[part].Rows), part, len(line.Parts[part].Rows))
+				}
+				for i, text := range line.Parts[part].Rows {
+					var want object
+					if err := json.Unmarshal(text, &want); err != nil {
+						t.Fatal(err)
+					}
+					if row := got[part].Rows[i]; !reflect.DeepEqual(row, spare(want)) {
+						t.Errorf("%s gets of the %s\n%v\nand the ledger says\n%v", who, part, row, want)
+					}
+				}
+			}
+		}
+		if got := a.told(`"stories":{"where":{"parked":true},"give":["id"]}`)["stories"].Rows; fmt.Sprint(got) != "[map[id:sto_parked]]" {
+			t.Errorf("the parked stories are %v", got)
 		}
 	})
 }

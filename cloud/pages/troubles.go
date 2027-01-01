@@ -160,8 +160,9 @@ func (p page) held(e placed) row {
 		who, title, since = i.For, i.Name+": "+i.Follows, i.Since
 	} else {
 		t := e.trouble
-		id, state = cell{ID: fmt.Sprint(t.ID)}, t.Kind
-		who, title, since = t.Whose(), t.Title, t.Since
+		a := p.kept.facts(nil).TroubleOf(t.Trouble)
+		id, state = cell{ID: fmt.Sprint(a.ID)}, a.Kind
+		who, title, since = a.Whose(), a.Title, a.At
 	}
 	r := p.row(id, e.key(), p.kept.viewAt(e), title)
 	r.Stands, r.Updated = stands(plain(chip{Text: state}), [][]chip{named(mender(who))}), p.age(since)
@@ -190,7 +191,8 @@ func troubleView(k *kept, r *http.Request) (string, any, bool) {
 }
 
 func (p page) showTrouble(v *item, t *trouble) {
-	if v.Near = t.Since; t.Asked() {
+	a := p.kept.facts(nil).TroubleOf(t.Trouble)
+	if v.Near = a.At; t.Asked() {
 		v.Actions = []*action{p.askedAbout(t.Trouble)}
 	}
 	wrong, mends := query.Says(t.Trouble, p.Hosts)
@@ -198,8 +200,8 @@ func (p page) showTrouble(v *item, t *trouble) {
 		v.Says += " " + mends
 	}
 	machines := field{Label: "Machines"}
-	for _, name := range t.Machines {
-		at := point{Text: cloud.Called(name, p.Hosts)}
+	for i, name := range t.Machines {
+		at := point{Text: a.Machines[i]}
 		if h, ok := cloud.Recorded(name); ok && slices.ContainsFunc(p.Hosts, func(o cloud.Host) bool { return o.ID == h.ID }) {
 			at.Href = p.Base + viewAt(atMachines, fmt.Sprintf("%s-%d", kindMachine, h.ID))
 		}
@@ -224,8 +226,8 @@ func (p page) showTrouble(v *item, t *trouble) {
 		}
 	}
 	v.Fields = filledIn(whyOf(t.Trouble, p.Hosts), mendsOf(t.Trouble), raisedBy(t.Trouble), machines, p.titled("Stories", t.Stories()), done, turns, questionOf(t.Trouble),
-		field{Label: "Kind", Text: t.Kind}, field{Label: "Who", Names: [][]chip{named(mender(t.Whose()))}}, field{Label: "What follows", Text: t.Follows},
-		field{Label: "Since", At: t.Since}, field{Label: "Until", At: t.Until}, queue, field{Label: "ID", Copy: fmt.Sprint(t.ID)}, field{Label: "Ended", At: t.ended})
+		field{Label: "Kind", Text: a.Kind}, field{Label: "Who", Names: [][]chip{named(mender(a.Whose()))}}, field{Label: "What follows", Text: t.Follows},
+		field{Label: "Since", At: a.At}, field{Label: "Until", At: t.Until}, queue, field{Label: "ID", Copy: fmt.Sprint(t.ID)}, field{Label: "Ended", At: t.ended})
 	if !t.ended.IsZero() {
 		v.Over = "This action is over, since " + utc(t.ended) + "."
 		return

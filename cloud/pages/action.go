@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
 )
@@ -67,23 +68,22 @@ func asksPerson(it *engine.Item) bool {
 	return it.Call != nil && it.Call.For == engine.ForPerson && (it.Paused == nil || it.AsksOnHold())
 }
 
+func (k *kept) actions(it *engine.Item) []query.Action {
+	all, known := k.asksOf[it]
+	if !known {
+		all = k.facts(nil).Actions(it)
+		k.asksOf[it] = all
+	}
+	return all
+}
+
 func (k *kept) calls(it *engine.Item) (all []*engine.OpenCall) {
-	if it == nil || it.Ended {
+	if it == nil {
 		return nil
 	}
-	if asksPerson(it) {
-		all = append(all, it.Call)
-	}
-	if question := k.station(it); question != nil {
-		all = append(all, question)
-	}
-	for _, open := range it.Open {
-		switch {
-		case open.Kind != engine.KindPerson:
-		case open.Call != nil:
-			all = append(all, open.Call)
-		default:
-			all = append(all, k.wordless(it, open))
+	for _, a := range k.actions(it) {
+		if a.OpenCall != it.Call || asksPerson(it) {
+			all = append(all, a.OpenCall)
 		}
 	}
 	slices.SortFunc(all, func(a, b *engine.OpenCall) int { return cmp.Compare(a.ID, b.ID) })
@@ -91,10 +91,15 @@ func (k *kept) calls(it *engine.Item) (all []*engine.OpenCall) {
 }
 
 func (k *kept) station(it *engine.Item) *engine.OpenCall {
-	if it == nil || it.Call != nil {
+	if it == nil {
 		return nil
 	}
-	return engine.Question(k.applied, k.state, it.ID)
+	for _, a := range k.actions(it) {
+		if a.Station != "" {
+			return a.OpenCall
+		}
+	}
+	return nil
 }
 
 func (k *kept) asking(it *engine.Item, id uint64) *engine.OpenCall {
@@ -105,15 +110,6 @@ func (k *kept) asking(it *engine.Item, id uint64) *engine.OpenCall {
 		return open
 	}
 	return nil
-}
-
-func (k *kept) wordless(it *engine.Item, open engine.Attempt) *engine.OpenCall {
-	call := k.passing[open.Event()]
-	if call == nil {
-		call = engine.Wordless(k.applied, k.state, time.Now(), it.ID, open)
-		k.passing[open.Event()] = call
-	}
-	return call
 }
 
 func (k *kept) left(it *engine.Item) (open []*engine.OpenCall) {

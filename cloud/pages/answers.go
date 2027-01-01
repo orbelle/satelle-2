@@ -553,14 +553,15 @@ func (k *kept) nowOf(id string) string {
 	return strings.Join(said, "\n")
 }
 
-func (k *kept) rowOf(it *engine.Item) RowAnswer {
+func (k *kept) rowOf(of *engine.Item) RowAnswer {
+	it := k.row(of)
 	a := RowAnswer{Story: it.ID, Ended: it.Ended, Moved: it.Entered.UTC(), Carries: len(it.Carries), TagsTotal: len(it.Tags)}
 	a.Title = a.More.cut(it.Title, sizeTitle, "title")
 	if it.TitleFromOutside() {
 		a.Outside = append(a.Outside, "title")
 	}
 	for i, into := range []*string{&a.Step, &a.Category, &a.Workflow, &a.Assignee, &a.Repository} {
-		*into = a.More.cut(strings.Join(facets[i].of(k, it), "\n"), sizeName, facets[i].name())
+		*into = a.More.cut(strings.Join(facets[i].of(k, of), "\n"), sizeName, facets[i].name())
 	}
 	for _, tag := range it.Tags[:min(tagsShown, len(it.Tags))] {
 		a.Tags = append(a.Tags, a.More.part(tag, sizeName, "tags"))
@@ -598,9 +599,9 @@ func (f Filter) query() (url.Values, error) {
 	return q, nil
 }
 
-func (k *kept) listed(ctx context.Context, q url.Values, size, asked int) (*list, List[RowAnswer]) {
+func (k *kept) listed(ctx context.Context, q url.Values, releases bool, size, asked int) (*list, List[RowAnswer]) {
 	q.Set("page", outer(asked, size, rows))
-	_, content, _ := stories(k, asking(ctx, "", q), "")
+	_, content, _ := stories(k, asking(ctx, "", q), "", releases)
 	l := content.(*list)
 	return l, inside(l.items(), l.part, rows, size, asked, k.rowOf)
 }
@@ -615,7 +616,7 @@ func (h *Pages) Stories(ctx context.Context, factory string, by Filter, page int
 			return Answer{}, err
 		}
 		q.Set(ofKind.name(), kindStory)
-		l, shown := k.listed(ctx, q, perSearch, page)
+		l, shown := k.listed(ctx, q, false, perSearch, page)
 		a := StoriesAnswer{List: shown}
 		if !l.Ended {
 			a.Hidden = l.Hidden
@@ -664,7 +665,7 @@ func (h *Pages) Story(ctx context.Context, factory, id string, gates, events, ca
 			a := EventAnswer{Event: e.Sequence, At: e.At.UTC()}
 			a.Actor = a.More.part(e.Actor, sizeName, of)
 			a.Did = a.More.part(e.Did, sizeBrief, of)
-			a.Reason = a.More.part(reasonOf(e.Event), sizeReason, of)
+			a.Reason = a.More.part(k.reasonOf(e.Event), sizeReason, of)
 			return a
 		})
 		a.Carried = inside(t.Carries, t.Carried, some, perList, carries, func(c engine.Carried) CarriedAnswer { return k.carriedOf("", c.Item) })
@@ -673,11 +674,12 @@ func (h *Pages) Story(ctx context.Context, factory, id string, gates, events, ca
 	})
 }
 
-func reasonOf(e ledger.Event) string {
-	if _, text := wished(e); text != "" {
+func (k *kept) reasonOf(e ledger.Event) string {
+	if e.Operation == engine.OpWishDeclined {
+		_, text := wished(e)
 		return text
 	}
-	return read(e).Reason
+	return k.facts(nil).EventOf(e).Reason()
 }
 
 func (k *kept) tell(ctx context.Context, id string, q url.Values) (told, error) {
@@ -703,9 +705,13 @@ func (h *Pages) Releases(ctx context.Context, factory string, queues, carries, t
 		var a ReleasesAnswer
 		a.Queues = pick(k.queues(), perList, queues, queueOf)
 		a.Carried = pick(all, perList, carries, func(h held) CarriedAnswer { return k.carriedOf(h.queue, h.item) })
-		done, shown := k.listed(ctx, url.Values{ofKind.name(): {kindTask}, "ended": {"1"}}, perList, tasks)
+		done, shown := k.listed(ctx, url.Values{ofKind.name(): {kindTask}, "ended": {"1"}}, true, perList, tasks)
 		a.Tasks = shown
-		a.Tasks.Page = h.site.Base + Address(f.ID) + "stories" + done.To(done.Number)
+		a.Tasks.Page = h.site.Base + Address(f.ID) + "stories" + done.changed(func(q url.Values) {
+			if len(shown.Items) != 0 {
+				q.Set(atItem, shown.Items[0].Story)
+			}
+		})
 		page := atStories
 		if len(all) != 0 {
 			first := all[(a.Carried.Number-1)*perList]
@@ -796,7 +802,7 @@ func (s stateOn) of() string { return fmt.Sprintf("agent %s %d", s.Name, s.host)
 func (h *Pages) Machines(ctx context.Context, factory string, page, agents, schedules int) (Answer, error) {
 	return h.read(ctx, factory, engine.RightSee, func(f Factory, k *kept) (Answer, error) {
 		a := MachinesAnswer{
-			Machines: pick(machines(k.hosts, k.status.Runs), perList, page, func(m machine) MachineAnswer {
+			Machines: pick(k.machines(), perList, page, func(m machine) MachineAnswer {
 				of := m.of()
 				a := MachineAnswer{ID: m.ID, Role: m.role(k.applied), Differs: m.Program.Differs, Seen: m.Seen.UTC(), Works: []string{}, WorksTotal: len(m.Runs)}
 				a.Machine = a.More.part(m.Host.Machine, sizeName, of)
@@ -874,7 +880,7 @@ func (k *kept) whole(ctx context.Context, id, of string) (page, text string, err
 		}
 		return "", "", missing
 	case "machine ", "agent ":
-		for _, m := range machines(k.hosts, k.status.Runs) {
+		for _, m := range k.machines() {
 			if of == m.of() {
 				return viewAt(atMachines, m.key()), m.whole(k.name, k.applied), nil
 			}

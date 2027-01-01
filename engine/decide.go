@@ -382,7 +382,7 @@ func (v view) mixed() string {
 func (v view) called() []Action {
 	open := v.it.Call
 	if open.For != ForReview || v.it.Revision.ID == "" {
-		return v.wait("%s", open.awaits())
+		return v.wait("%s", open.Awaits())
 	}
 	if under, ok := v.it.Open[key(ReviewGate, 0)]; ok {
 		return []Action{v.pending(ReviewGate, 0, Gate{}, under)}

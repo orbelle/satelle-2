@@ -451,7 +451,7 @@ func (p page) shown(t thing) *item {
 	found := false
 	switch t.kind {
 	case kindMachine:
-		all := machines(p.Hosts, p.Status.Runs)
+		all := p.kept.machines()
 		if i := slices.IndexFunc(all, func(m machine) bool { return m.key() == t.key }); i >= 0 {
 			found = true
 			p.showMachine(v, all[i])

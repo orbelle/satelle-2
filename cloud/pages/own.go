@@ -68,9 +68,10 @@ type owned struct {
 	mine     string
 }
 
-func (k *kept) requestOf(it *engine.Item) request {
+func (k *kept) requestOf(of *engine.Item) request {
+	it := k.row(of)
 	return request{ID: it.ID, Title: cmp.Or(it.Title, it.ID), Text: it.Text, Step: it.Step, Asked: it.Raised.At, Moved: it.Entered, Ended: it.Ended,
-		code: k.handed(it), Process: it.Process, Became: engine.Became(k.state, it)}
+		code: k.handed(of), Process: it.Process, Became: engine.Became(k.state, of)}
 }
 
 func (k *kept) requests(name string) (own []request) {
@@ -192,7 +193,7 @@ func (h *Pages) ownStory(o *owned, r *http.Request, k *kept, name string) (strin
 		return "", err
 	}
 	o.item, o.mine = k.inFull(id), name
-	o.Request, o.Spoken = k.requestOf(o.item), o.Exchange(o.item, ownExchange(o.item))
+	o.Request, o.Spoken = k.requestOf(o.item), o.Exchange(o.item, k.ownExchange(o.item))
 	o.Request.Came = o.Enclosed(o.item)
 	if t := o.Talk(); t != nil && t.Busy && len(o.Contributors(id).Add) == 0 {
 		o.Layout.Again = again

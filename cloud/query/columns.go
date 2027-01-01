@@ -83,6 +83,14 @@ var ItemColumns = func() map[string]Column {
 	})
 }()
 
+var ItemState = func() string {
+	var all []string
+	for _, name := range strings.Fields("Queue Run Raised Origin Paused Stay Branch Trial From Stories Carries Process Entered") {
+		all = append(all, "'"+name+"', i.state->'"+name+"'")
+	}
+	return "jsonb_strip_nulls(jsonb_build_object(" + strings.Join(all, ", ") + ", 'Last', jsonb_build_object('Reason', i.state->'Last'->'Reason', 'Cause', i.state->'Last'->'Cause')))"
+}()
+
 func rowsOf(name string) string {
 	return "jsonb_array_elements(CASE jsonb_typeof(i.state->'" + name + "') WHEN 'array' THEN i.state->'" + name + "' ELSE '[]' END) WITH ORDINALITY"
 }

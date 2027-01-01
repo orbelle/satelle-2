@@ -34,9 +34,10 @@ import (
 )
 
 const (
-	loadsOfAPage = 100
-	loadsAlone   = 20
-	withoutPages = time.Minute
+	loadsOfAPage  = 100
+	loadsAlone    = 20
+	clientsInTurn = 3
+	withoutPages  = time.Minute
 
 	machinesThatCall = 120
 	machinesAtWork   = 60
@@ -604,6 +605,8 @@ func (u used) share(of time.Duration) float64 { return 100 * of.Seconds() / u.la
 
 type measured struct {
 	name, path, route      string
+	tool                   string
+	tokens                 []string
 	status, late           int
 	statements, rows, wait float64
 	visits, looks          float64
@@ -624,13 +627,46 @@ func (m *measured) database(quiet used) time.Duration {
 	return time.Duration((float64(m.used.database) - float64(quiet.database)*m.used.lasted.Seconds()/quiet.lasted.Seconds()) / float64(len(m.took)+m.late))
 }
 
-func (c *crowd) opens(path string) (status, size int, took time.Duration, read bool) {
+func toolOf(name string, arguments map[string]any) string {
+	text, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": name, "arguments": arguments}})
+	return string(text)
+}
+
+func (c *crowd) letsIn(m *measured) {
 	c.t.Helper()
-	r, err := http.NewRequestWithContext(c.t.Context(), http.MethodGet, c.server.address+path, nil)
+	if m.tokens = nil; m.tool == "" {
+		return
+	}
+	for range clientsInTurn {
+		_, token, _ := granted(c.t, c.large.server, c.browser)
+		m.tokens = append(m.tokens, token)
+	}
+}
+
+func (c *crowd) asks(m *measured) *http.Request {
+	c.t.Helper()
+	method := http.MethodGet
+	if m.tool != "" {
+		method = http.MethodPost
+	}
+	r, err := http.NewRequestWithContext(c.t.Context(), method, c.server.address+m.path, strings.NewReader(m.tool))
 	if err != nil {
 		c.t.Fatal("a page cannot be asked for")
 	}
-	r.AddCookie(c.browser.Cookie(c.large.server, "satelle-session"))
+	if m.tool == "" {
+		r.AddCookie(c.browser.Cookie(c.large.server, "satelle-session"))
+		return r
+	}
+	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set("Accept", "application/json, text/event-stream")
+	r.Header.Set("Authorization", "Bearer "+m.tokens[0])
+	m.tokens = append(m.tokens[1:], m.tokens[0])
+	return r
+}
+
+func (c *crowd) opens(m *measured) (status, size int, took time.Duration, read bool) {
+	c.t.Helper()
+	r := c.asks(m)
 	began := time.Now()
 	answer, err := http.DefaultTransport.RoundTrip(r)
 	if err != nil {
@@ -641,14 +677,17 @@ func (c *crowd) opens(path string) (status, size int, took time.Duration, read b
 	if err != nil {
 		return 0, 0, 0, false
 	}
-	return answer.StatusCode, len(body), time.Since(began), !bytes.Contains(body, []byte(isRead))
+	return answer.StatusCode, len(body), time.Since(began), !bytes.Contains(body, []byte(isRead)) && (m.tool == "" || !bytes.Contains(body, []byte(`"isError":true`)))
 }
 
 func (c *crowd) works(r *timed, m *measured) {
 	c.t.Helper()
+	c.letsIn(m)
 	before := c.used(r)
 	for range loadsAlone {
-		c.opens(m.path)
+		if _, _, _, whole := c.opens(m); m.tool != "" && !whole {
+			c.t.Fatalf("%s is not answered while no machine calls", m.name)
+		}
 	}
 	m.processor = c.used(r).since(before).processor / loadsAlone
 }
@@ -669,13 +708,14 @@ func (c *crowd) metrics() string {
 
 func (c *crowd) measure(r *timed, m *measured) {
 	c.t.Helper()
+	c.letsIn(m)
 	load := func() {
-		status, size, took, whole := c.opens(m.path)
+		status, size, took, whole := c.opens(m)
 		switch {
 		case status == 0 || status >= http.StatusInternalServerError:
 			m.late++
 		case !whole || status != http.StatusOK && (m.name != "process" || status != http.StatusNotFound):
-			c.t.Fatalf("%s is answered with status %d, and the ledger is read: %v", m.name, status, whole)
+			c.t.Fatalf("%s is answered with status %d, and whole: %v", m.name, status, whole)
 		default:
 			m.status, m.bytes, m.took = status, append(m.bytes, size), append(m.took, took)
 		}
@@ -742,7 +782,8 @@ func TestThePagesOfAFactoryAreMeasuredUnderTheCallsOfItsMachines(t *testing.T) {
 	}
 	var open []*engine.Item
 	var longest [2]*engine.Item
-	for _, it := range state.Items {
+	for _, id := range state.Order {
+		it := state.Items[id]
 		if !it.Ended {
 			open = append(open, it)
 		}
@@ -793,17 +834,38 @@ func TestThePagesOfAFactoryAreMeasuredUnderTheCallsOfItsMachines(t *testing.T) {
 	}
 	pages = append(pages, &measured{name: "an open story", path: home + "stories/" + longest[0].ID, route: route + "stories/{item}"},
 		&measured{name: "an ended story", path: home + "stories/" + longest[1].ID, route: route + "stories/{item}"})
+	every := map[string]any{}
+	for _, name := range []string{"stories", "actions", "messages", "releases", "runs", "machines", "events"} {
+		every[name] = struct{}{}
+	}
+	var answers []*measured
+	for _, one := range []struct {
+		name string
+		asks map[string]any
+	}{
+		{"read", map[string]any{"factories": []string{"north"}, "detailed": true, "parts": every}},
+		{"overview", map[string]any{"factory": "north"}},
+		{"stories", map[string]any{"factory": "north"}},
+		{"story", map[string]any{"factory": "north", "story": longest[0].ID}},
+		{"releases", map[string]any{"factory": "north"}},
+		{"machines", map[string]any{"factory": "north"}},
+	} {
+		answers = append(answers, &measured{name: strings.ToUpper(one.name[:1]) + one.name[1:], path: "/mcp", route: "/mcp", tool: toolOf(one.name, one.asks)})
+	}
 	if chosen != "" {
-		pages = slices.DeleteFunc(pages, func(m *measured) bool { return !slices.Contains(strings.Split(chosen, ","), m.name) })
+		not := func(m *measured) bool { return !slices.Contains(strings.Split(chosen, ","), m.name) }
+		pages, answers = slices.DeleteFunc(pages, not), slices.DeleteFunc(answers, not)
 	}
-	if len(pages) == 0 {
-		t.Fatal("PAGES names no page of the table")
+	both := slices.Concat(pages, answers)
+	if len(both) == 0 {
+		t.Fatal("PAGES names no page and no answer of the tables")
 	}
-	for _, m := range pages {
-		c.opens(m.path)
+	for _, m := range both {
+		c.letsIn(m)
+		c.opens(m)
 	}
 	first := quiet()
-	for _, m := range pages {
+	for _, m := range both {
 		c.measure(between, m)
 		t.Logf("%s is measured, %s after the machines began to call", m.name, time.Since(c.began).Round(time.Second))
 	}
@@ -811,7 +873,7 @@ func TestThePagesOfAFactoryAreMeasuredUnderTheCallsOfItsMachines(t *testing.T) {
 	lasted := time.Since(c.began)
 	c.ends()
 	c.server.share("100%")
-	for _, m := range pages {
+	for _, m := range both {
 		c.works(between, m)
 	}
 
@@ -825,21 +887,30 @@ func TestThePagesOfAFactoryAreMeasuredUnderTheCallsOfItsMachines(t *testing.T) {
 	fmt.Fprintf(&out, " The prime changed %d times. Of %d new events %d came in.\n\n", c.primes.Load()-1, int(lasted/betweenEvents), c.sent.Load())
 	fmt.Fprintf(&out, "Without a page the server ran on the processor for %.2f%% of the time, was held back by its share for %.0f%%, and the database worked for its pages for %.2f%%.\n\n",
 		without.share(without.processor), without.share(without.held), without.share(without.database))
-	fmt.Fprintln(&out, "| Page | Status | No answer | Statements | Rows | Bytes | Median ms | 95th percentile ms | Mean ms | Database ms | Processor ms | Waiting ms | A statement, as the server sees it, ms |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|")
 	ms := func(d time.Duration) float64 { return 1000 * d.Seconds() }
 	var whole, ofDatabase, ofProcessor time.Duration
 	var loading used
 	looks := 0.0
-	for _, m := range pages {
-		loading, looks = loading.and(m.used), looks+m.looks
-		if len(m.took) == 0 {
-			fmt.Fprintf(&out, "| %s | | %d |\n", m.name, m.late)
+	for _, table := range []struct {
+		of  string
+		all []*measured
+	}{{"Page", pages}, {"Answer to an AI client", answers}} {
+		if len(table.all) == 0 {
 			continue
 		}
-		database, processor := m.database(without), m.processor
-		whole, ofDatabase, ofProcessor = whole+m.mean(), ofDatabase+database, ofProcessor+processor
-		fmt.Fprintf(&out, "| %s | %d | %d | %.0f | %.0f | %d | %.0f | %.0f | %.0f | %.0f | %.0f | %.0f | %.1f |\n", m.name, m.status, m.late, m.statements, m.rows, m.bytes[len(m.bytes)/2],
-			ms(m.took[len(m.took)/2]), ms(m.took[(len(m.took)*95+99)/100-1]), ms(m.mean()), ms(database), ms(processor), ms(m.mean()-database-processor), m.wait)
+		fmt.Fprintf(&out, "| %s | Status | No answer | Statements | Rows | Bytes | Median ms | 95th percentile ms | Mean ms | Database ms | Processor ms | Waiting ms | A statement, as the server sees it, ms |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|\n", table.of)
+		for _, m := range table.all {
+			loading, looks = loading.and(m.used), looks+m.looks
+			if len(m.took) == 0 {
+				fmt.Fprintf(&out, "| %s | | %d |\n", m.name, m.late)
+				continue
+			}
+			database, processor := m.database(without), m.processor
+			whole, ofDatabase, ofProcessor = whole+m.mean(), ofDatabase+database, ofProcessor+processor
+			fmt.Fprintf(&out, "| %s | %d | %d | %.0f | %.0f | %d | %.0f | %.0f | %.0f | %.0f | %.0f | %.0f | %.1f |\n", m.name, m.status, m.late, m.statements, m.rows, m.bytes[len(m.bytes)/2],
+				ms(m.took[len(m.took)/2]), ms(m.took[(len(m.took)*95+99)/100-1]), ms(m.mean()), ms(database), ms(processor), ms(m.mean()-database-processor), m.wait)
+		}
+		fmt.Fprintln(&out)
 	}
 	for _, m := range pages {
 		if all := m.statements + m.visits; all == 0 || all > 10 {
@@ -847,8 +918,8 @@ func TestThePagesOfAFactoryAreMeasuredUnderTheCallsOfItsMachines(t *testing.T) {
 		}
 	}
 	percent := func(d time.Duration) float64 { return 100 * d.Seconds() / whole.Seconds() }
-	fmt.Fprintf(&out, "\nOf the time of all pages together the database took %.0f%%, the processor %.0f%%, and waiting for either %.0f%%.\n", percent(ofDatabase), percent(ofProcessor), percent(whole-ofDatabase-ofProcessor))
-	fmt.Fprintf(&out, "While the pages were loaded the server ran on the processor for %.2f%% of the time, and was held back by its share for %.0f%%.\n", loading.share(loading.processor), loading.share(loading.held))
+	fmt.Fprintf(&out, "Of the time of all of them together the database took %.0f%%, the processor %.0f%%, and waiting for either %.0f%%.\n", percent(ofDatabase), percent(ofProcessor), percent(whole-ofDatabase-ofProcessor))
+	fmt.Fprintf(&out, "While they were loaded the server ran on the processor for %.2f%% of the time, and was held back by its share for %.0f%%.\n", loading.share(loading.processor), loading.share(loading.held))
 	fmt.Fprintf(&out, "The looks at the factory, which go by the time and not by the loads, took %.0f statements in that time.\n", looks)
 	for id := range state.Items {
 		if strings.Contains(out.String(), id) {
