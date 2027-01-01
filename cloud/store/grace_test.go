@@ -106,7 +106,7 @@ func TestAC2APrimeThatIsAwayWhileTheServerAnswersIsReplacedAsBefore(t *testing.T
 		happen func(s stage, old, other, third store.Machine)
 	}{
 		"another host was seen all the time": {minute, func(s stage, _, _, third store.Machine) {
-			for range 5 {
+			for range 13 {
 				s.away(t, 5*time.Second)
 				s.beat(t, third, true)
 			}
@@ -182,5 +182,16 @@ func TestAfterAnOutageAMachineThatCanLeadDoesNotWaitForOneStartedWithoutOrchestr
 		if n := s.with(t, box, cloud.Beat{Offer: onlyTests, Grace: &ms}); n.Prime {
 			t.Errorf("%s: two are prime: %+v", name, n)
 		}
+	}
+	s := open(t)
+	account, _ := s.ann(t)
+	other, box := s.joined(t, account, cloud.ByPerson), s.box(t, account)
+	s.with(t, box, cloud.Beat{Offer: onlyTests})
+	for range 4 {
+		s.beat(t, other, false)
+		s.away(t, 5*time.Second)
+	}
+	if n := s.beat(t, other, false); !n.Prime || n.Yield {
+		t.Errorf("when only the last resort is not heard, the machine that can lead is told %+v", n)
 	}
 }

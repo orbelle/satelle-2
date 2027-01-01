@@ -453,7 +453,7 @@ func TestAPrimeThatLosesItsRoleAfterTheHandOverGoesOn(t *testing.T) {
 	}
 	a.handsOver()
 	a.hears = nil
-	cloudtest.Exec(t, s.Owner, "UPDATE cloud.primes SET until = clock_timestamp()")
+	cloudtest.Exec(t, s.Owner, "UPDATE cloud.primes SET until = clock_timestamp() - interval '1 minute'")
 	b.says("this machine is prime under number")
 	a.cut.Store(false)
 	a.serveNext(takes)

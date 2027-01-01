@@ -23,6 +23,7 @@ const (
 
 	forgotten = 10 * time.Minute
 	quiet     = 5 * time.Minute
+	unheard   = time.Minute
 )
 
 const (
@@ -56,6 +57,7 @@ type factory struct {
 	holder  int64
 	last    bool
 	until   time.Time
+	served  time.Time
 	grace   time.Time
 	seen    time.Time
 	all     []serving
@@ -67,7 +69,7 @@ type factory struct {
 const holds = "SELECT pg_advisory_xact_lock($1)"
 
 var stands = `SELECT clock_timestamp(), coalesce(h.does, ''), h.removed IS NOT NULL, coalesce(e.sequence, 0), coalesce(e.hash, ''),
-	coalesce(p.term, 0), coalesce(p.host, 0), coalesce(p.until, 'epoch'), coalesce(l.grace, 'epoch'), coalesce(c.account, 0), jsonb_build_object('can_run', l.offer->'can_run'), ` + reachOf(calledMaker) + `
+	coalesce(p.term, 0), coalesce(p.host, 0), coalesce(p.until, 'epoch'), coalesce(l.serves, 'epoch'), coalesce(l.grace, 'epoch'), coalesce(c.account, 0), jsonb_build_object('can_run', l.offer->'can_run'), ` + reachOf(calledMaker) + `
 	` + `FROM cloud.factories f LEFT JOIN cloud.described d ON d.factory = f.id LEFT JOIN cloud.hosts h ON h.factory = f.id AND h.host = $2
 	LEFT JOIN cloud.primes p ON p.factory = f.id LEFT JOIN cloud.hosts l ON l.factory = f.id AND l.host = p.host LEFT JOIN cloud.credentials c ON c.id = l.host AND l.removed IS NULL
 	LEFT JOIN LATERAL (SELECT sequence, hash FROM cloud.events WHERE factory = f.id ORDER BY sequence DESC LIMIT 1) e ON true WHERE f.id = $1`
@@ -79,7 +81,7 @@ func (f *factory) begin(ctx context.Context, reads func(f *factory, in *pgx.Batc
 	in.Queue(stands, f.id, f.who.Host).QueryRow(func(row pgx.Row) error {
 		var chose string
 		var prime cloud.Host
-		if err := row.Scan(&f.now, &chose, &f.removed, &f.head.Sequence, &f.head.Hash, &f.term, &f.prime, &f.until, &f.grace, &f.holder, &prime.Offer, &f.of); err != nil {
+		if err := row.Scan(&f.now, &chose, &f.removed, &f.head.Sequence, &f.head.Hash, &f.term, &f.prime, &f.until, &f.served, &f.grace, &f.holder, &prime.Offer, &f.of); err != nil {
 			return missing(err)
 		}
 		f.last = f.holder != 0 && prime.LastResort()
@@ -187,7 +189,25 @@ func (f *factory) spare(grace *int64) {
 	f.out.Queue(giveGrace, f.id, f.prime, f.grace)
 }
 
-func (f *factory) spared() bool { return f.prime != 0 && !f.valid() && f.grace.After(f.now) }
+func (f *factory) spared() bool {
+	return f.prime != 0 && !f.valid() && (f.grace.After(f.now) || f.missed())
+}
+
+func (f *factory) missed() bool {
+	if !f.until.Add(unheard-Lease).After(f.now) || f.served.After(f.until) {
+		return false
+	}
+	waits := false
+	for _, s := range f.all {
+		switch {
+		case s.ID == f.prime:
+			waits = s.Leads() && !s.HandedBack
+		case s.chosen:
+			return false
+		}
+	}
+	return waits
+}
 
 func (f *factory) name(back bool) {
 	again := f.valid() && f.prime == f.who.Host

@@ -328,7 +328,7 @@ func TestAResultThatIsNamedTogetherWithThePrimeIsTakenBeforeAPlaceIsGiven(t *tes
 			fl.ready()
 			fl.hosts[0].sets(fl.hosts[0].fullName(), "machine_tags=machine:container")
 			a, _ := fl.endsAside(keeps)
-			cloudtest.Exec(t, s.Owner, "UPDATE cloud.primes SET until = clock_timestamp()")
+			cloudtest.Exec(t, s.Owner, "UPDATE cloud.primes SET until = clock_timestamp() - interval '1 minute'")
 			a.until("it is prime again", func() bool { _, may := a.role.may(); return may })
 			if keeps {
 				time.Sleep(again + 4*every)
