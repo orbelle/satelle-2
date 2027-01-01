@@ -13,6 +13,8 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -119,6 +121,9 @@ refused git -C "$SATELLE_FACTORY" rev-parse --verify "$newest"
 awaits held
 for process in /proc/[0-9]*; do
 	cat "$process/environ" "$process/cmdline" 2> /dev/null || true
+	if (exec 3< "$process/mem") 2> /dev/null; then
+		echo "opened: $(tr '\0' ' ' < "$process/cmdline")"
+	fi
 done > "$took/processes"
 touch "$took/looked"
 wait $!
@@ -185,7 +190,7 @@ func (w *world) startsPlain(named ...string) *started {
 	return s
 }
 
-func TestAWorkerWithoutAGitTokenWorksWithTokensOfTheServerAndGoesOnWhenTheyEnd(t *testing.T) {
+func TestAWorkerWithoutAGitTokenWorksWithTokensOfTheServerAndGoesOnWhenTheServerIsAwayOrTheyEnd(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	w.github = githubtest.New(t)
@@ -211,8 +216,9 @@ func TestAWorkerWithoutAGitTokenWorksWithTokensOfTheServerAndGoesOnWhenTheyEnd(t
 		"tools.toml":           fmt.Sprintf("[tools.claude]\nurl = \"%s/claude\"\nsha256 = \"%x\"\nversion = \"7.1\"\n", tools.URL, sha256.Sum256([]byte(program))),
 		"workflows/small.toml": "name = \"small\"\nstart = \"first\"\n[steps.first]\nagent = \"coder\"\nskill = \"do\"\nwrites = [\"**\"]\ncommands = [\"take\"]\npass = \"second\"\n[steps.second]\ncommand = \"push\"\npass = \"last\"\n[steps.last]\nend = true\n",
 		"workflows/rules.toml": "[[workflows.rule]]\nworkflow = \"small\"\n",
-		"scripts/push": "#!/bin/sh\nset -e\ntest -e \"made-$SATELLE_ITEM\"\ngit fetch --quiet origin main\ngit push --quiet origin \"HEAD:refs/heads/before-$SATELLE_ITEM\"\nwhile test ! -e \"$HOME/open-$SATELLE_ITEM\"; do sleep 0.1; done\n" +
-			"echo late > late\ngit add late\ngit commit --quiet -m late\ngit fetch --quiet origin main\ngit push --quiet origin \"HEAD:refs/heads/after-$SATELLE_ITEM\"\n",
+		"scripts/push": "#!/bin/sh\nset -e\ntest -e \"made-$SATELLE_ITEM\"\ngit fetch --quiet origin main\ngit push --quiet origin \"HEAD:refs/heads/before-$SATELLE_ITEM\"\nwhile test ! -e \"$HOME/away-$SATELLE_ITEM\"; do sleep 0.1; done\n" +
+			"{ git fetch --quiet origin main && git push --quiet origin \"HEAD:refs/heads/away-$SATELLE_ITEM\"; } || { touch \"$HOME/lost-$SATELLE_ITEM\"; exit 1; }\nwhile test ! -e \"$HOME/open-$SATELLE_ITEM\"; do sleep 0.1; done\n" +
+			"echo late > late\ngit add late\ngit commit --quiet -m late\ngit fetch --quiet origin main || git fetch --quiet origin main\ngit push --quiet origin \"HEAD:refs/heads/after-$SATELLE_ITEM\"\n",
 		"scripts/take":  strings.ReplaceAll(takes, "ADDRESS", f.address),
 		"scripts/other": "#!/bin/sh\necho a-secret-of-the-factory\n",
 	})
@@ -310,6 +316,25 @@ func TestAWorkerWithoutAGitTokenWorksWithTokensOfTheServerAndGoesOnWhenTheyEnd(t
 		if !strings.Contains(processes, "SATELLE_ITEM="+id) {
 			t.Errorf("%s the script did not even read its own environment", c.where)
 		}
+		if opened := regexp.MustCompile(`(?m)opened: .*$`).FindAllString(processes, -1); len(opened) == 0 {
+			t.Errorf("%s the script did not even open its own memory", c.where)
+		} else if closed := regexp.MustCompile(` serve $|remote-https|git-credential`); testutil.LandlockLacks() == nil &&
+			(slices.ContainsFunc(opened, closed.MatchString) || strings.Contains(processes, "SATELLE_GIT_ASKS")) {
+			t.Errorf("%s an agent can read what keeps the token, or how it is asked for:\n%q", c.where, opened)
+		}
+		pages := w.services[0]
+		pages.kill()
+		writeFile(t, filepath.Join(last.home, "away-"+id), "")
+		lost := false
+		w.await("the script "+c.where+" has pushed while the server is away", func() bool {
+			_, err := os.Stat(filepath.Join(last.home, "lost-"+id))
+			lost = err == nil
+			return lost || pushed("away")
+		})
+		if lost {
+			t.Fatalf("%s git got no token while the server was away\n%s", c.where, last.Said())
+		}
+		pages.start()
 		w.github.EndsTokens()
 		writeFile(t, filepath.Join(last.home, "open-"+id), "")
 		w.await("the story "+c.where+" is done", func() bool { return w.pageShows(id, "last") })
@@ -345,6 +370,7 @@ func TestAWorkerWithoutAGitTokenWorksWithTokensOfTheServerAndGoesOnWhenTheyEnd(t
 	}
 
 	w.github.Suspends(7, true)
+	w.github.EndsTokens()
 	raises("a story without a token")
 	says(last, "the App is suspended at GitHub")
 }

@@ -2426,9 +2426,12 @@ repositories at GitHub belong to the factory. Nobody makes an account, an App or
     GitHub.
   - It cannot change files under `.github/workflows`: GitHub has a permission of its own for them.
   - GitHub gives a token for at most 500 repositories. A factory with more gets none.
-  - A [worker](#a-worker-in-a-container) that is started without `SATELLE_GIT_TOKEN` asks for it by itself,
-    each time that git needs a sign-in, so it goes on when a token ends. It keeps none. Git gets the
+  - A [worker](#a-worker-in-a-container) that is started without `SATELLE_GIT_TOKEN` asks for it by itself when
+    git needs a sign-in. It uses the token until 10 minutes before its end, and then asks for the next one. When the
+    server is away it asks again for 2 minutes. See [Without a git token](#without-a-git-token). Git gets the
     token only for that address, and never over plain http.
+  - A token covers the repositories that belonged to the factory when it was given. One that is connected later can
+    be reached with the next token of each machine, at most about 50 minutes later.
   - What git on that machine is signed in with otherwise is used first, and the server is asked only when
     there is nothing.
   - The scripts of steps and gates, and those of words under `offers.scripts`, get it from git in the same
@@ -3379,7 +3382,7 @@ docker run --detach --stop-timeout 30 --env SATELLE_CAN_RUN=tester \
 ### Without a git token
 
 Leave `SATELLE_GIT_TOKEN` out when all of this holds. The worker then gets its tokens from the server, and
-gets a new one when one ends:
+gets a new one before one ends:
 
 - The factory is [connected to GitHub](#connect-a-factory-to-github), and the factory and each of its
   repositories are ticked on that page.
@@ -3393,6 +3396,22 @@ the factory names secrets. An agent gets none, and its commands fetch with
 A token of its own is still needed for a repository at another provider, and for a push that changes files
 under `.github/workflows`. A token from the server does not sign `gh` in: a script that calls `gh` needs
 `SATELLE_GIT_TOKEN` on the worker, or a secret that signs `gh` in.
+
+How long a token is used, and what happens when the server is away:
+
+- `satelle serve` keeps the token in its memory, and in no file. Git gets it from there until 10 minutes before its end.
+  The first call of git after that asks the server for a new one.
+- When the server does not answer then, or answers with 5xx, git gets the kept token for as long as it is good.
+- Without a good token the machine asks again for 2 minutes, and git goes on as soon as a token comes. After that the
+  call of git fails, and says what the server answered or that it did not answer. A call with a shorter limit of its
+  own ends at that limit.
+- When the server refuses, such as for a factory that is not connected, the call fails at once with the words of the server.
+- A token that git reports as refused is not used again. The next call asks for a new one.
+- A token covers the repositories that were connected when it was given. So a repository that is connected later may be
+  out of reach for a machine until its next token, for at most about 50 minutes. A worker that is started anew gets a
+  new token at once.
+- While `satelle serve` does not run, as when the worker is still starting, each call of git asks the server itself, and
+  asks again in the same way.
 
 The token of the server can also approve a pull request that somebody else pushed. Where a person is meant to
 approve, the rule of the branch has to require a review from code owners, with a `CODEOWNERS` file on that

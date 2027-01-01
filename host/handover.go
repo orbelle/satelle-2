@@ -520,6 +520,8 @@ type handover struct {
 	Parts     []string               `json:",omitempty"`
 	Passed    bool                   `json:",omitempty"`
 	Concealed []int                  `json:",omitempty"`
+	GitAsked  int                    `json:",omitempty"`
+	GitKept   []int                  `json:",omitempty"`
 }
 
 func beganAt(pid int) string {
@@ -569,8 +571,10 @@ func (f *Factory) fill(r *handover, l *loans) error {
 	if err != nil {
 		return err
 	}
-	r.Concealed, err = l.text(values)
-	return err
+	if r.Concealed, err = l.text(values); err != nil {
+		return err
+	}
+	return f.git.lends(r, l)
 }
 
 func (f *Factory) hand(jobs []engine.Action) (err error) {
@@ -603,6 +607,7 @@ func (f *Factory) hand(jobs []engine.Action) (err error) {
 	defer func() {
 		if err != nil {
 			lending.close()
+			f.git.stays()
 			for _, c := range children {
 				c.listen()
 			}

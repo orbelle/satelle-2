@@ -117,6 +117,7 @@ func (f *Factory) serveAs(ctx context.Context, program, version string, tell fun
 	defer held.Close()
 	defer f.start.letGo(false)
 	before, mine, unread := f.handedOver()
+	defer f.keepsGitToken(before, mine, tell)()
 	f.recall(time.Now())
 	f.able.recalls(f.lacking())
 	os.Remove(f.runtime(lacksFile))
@@ -150,6 +151,9 @@ func (f *Factory) serveAs(ctx context.Context, program, version string, tell fun
 		if g := end(file); g != 0 {
 			tell(fmt.Sprintf("process group %d may be left from an earlier serve, and it was not ended: when it began is not known", g))
 		}
+	}
+	if f.git != nil {
+		files = append(files, f.git.File)
 	}
 	f.dropFolders(files)
 	f.dropMarks(files)

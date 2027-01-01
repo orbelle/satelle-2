@@ -1738,7 +1738,8 @@ nothing is set:
   what is waited for and until when.
 - After that time the step begins again without that work. `satelle log` of the story names the machine and the commit that
   stayed there.
-- A git server that does not answer at all is tried for 2 minutes.
+- A git server that does not answer at all is tried for 2 minutes, and for 4 minutes on a machine that gets its
+  [git tokens from the server](RUN.md#without-a-git-token).
 
 An agent at a step with `commands` also says in `missed` when its cause for `cannot` is that it called a command of the step
 by a wrong path or name: it gives that call as it was written. When a session ends without this field after a refusal,
@@ -2976,6 +2977,7 @@ These variables are set, and those that do not apply are empty or missing:
 | `SATELLE_MOVE_TO` | The step the move goes to. |
 | `SATELLE_MOVE_REASON` | The reason given for it. |
 | `SATELLE_GIT_SIGNIN` | On a machine that was started with `satelle worker --start` and `SATELLE_GIT_TOKEN`: a folder, removed when the command ends, from which Satelle signs git in for the command. It is for Satelle itself: a script calls git as usual, and neither reads nor prints what is in it. |
+| `SATELLE_GIT_ASKS` | On a machine that was started with `satelle worker --start` and gets its [git tokens from the server](RUN.md#without-a-git-token): how git asks `satelle serve` for the token that it keeps. It is for Satelle itself: a script calls git as usual, and neither uses nor prints it. |
 
 Each secret that the step or gate lists is a variable of its own name. When the factory names any secret, a variable
 whose name looks like one (token, secret, key, password, credential) is taken out of the environment.
@@ -2983,8 +2985,8 @@ whose name looks like one (token, secret, key, password, credential) is taken ou
 
 On a machine that was started with `satelle worker --start` and without `SATELLE_GIT_TOKEN`, git in the script of a
 step, a gate or a word of `offers.scripts` gets the token of the server, whether or not the factory names secrets or
-the step lists one. It is no secret of the factory and is in no variable. What git on that machine is signed in with
-otherwise is used first. See [Without a git token](RUN.md#without-a-git-token). An agent gets none: see
+the step lists one. It is no secret of the factory and is in no variable: git asks `satelle serve` for it. What git on
+that machine is signed in with otherwise is used first. See [Without a git token](RUN.md#without-a-git-token). An agent gets none: see
 [How a command of an agent fetches](#how-a-command-of-an-agent-fetches).
 
 The script of a secret runs in the root of the factory with `SATELLE_SECRET`, the name of the secret, and prints the

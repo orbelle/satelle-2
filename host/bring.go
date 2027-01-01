@@ -230,12 +230,13 @@ func (f *Factory) steady(id string) (free func()) {
 }
 
 func (r Repository) latest(ctx context.Context, remote, to string) error {
-	asked, cancel := context.WithTimeout(ctx, trying)
+	limit := gitLimit()
+	asked, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	_, err := r.tree().git(asked, "fetch", "--quiet", "--keep", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", "--refmap=", remote,
 		"+refs/heads/"+r.Branch+":"+to)
 	if err != nil && ctx.Err() == nil && asked.Err() != nil {
-		return gitFault(fmt.Sprintf("there was no answer within %s", trying))
+		return gitFault(fmt.Sprintf("there was no answer within %s", limit))
 	}
 	return err
 }

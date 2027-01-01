@@ -218,6 +218,7 @@ type Factory struct {
 	targets sync.Map
 	turns   sync.Map
 	gitSaid gitSaid
+	git     *gitKeeper
 	configs readings[Config]
 	staffed readings[map[string]Agent]
 	tooled  readings[map[string]Tool]

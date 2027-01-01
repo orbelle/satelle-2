@@ -145,7 +145,7 @@ func TestAFetchWithoutATokenFailsWithTheReasonOfTheServer(t *testing.T) {
 	fails("satelle serve fetches for this, and it does not run")
 	stop := w.answersThem()
 	why := "the factory trial is not connected to GitHub"
-	g.why.Store(&why)
+	g.says(http.StatusConflict, why)
 	fails(why)
 	g.why.Store(nil)
 	if said, err := w.fetchesAs(ofAgent, "sto_1"); err != nil {
