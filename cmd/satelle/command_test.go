@@ -12,6 +12,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/orbelle/satelle/v2/docs"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/host"
 	"github.com/orbelle/satelle/v2/internal/release"
@@ -119,12 +120,17 @@ func TestCheckFailsForAnOpenItemAndSaysWhenItCannotLook(t *testing.T) {
 	}
 }
 
-func TestTheProgramCarriesNoWorkflowSkillOrExample(t *testing.T) {
+func TestTheProgramCarriesNoWorkflowSkillOrExampleButOnThePageThatHelpStartPrints(t *testing.T) {
 	t.Parallel()
 	binary, err := os.ReadFile(program)
 	if err != nil {
 		t.Fatal(err)
 	}
+	before, after, found := bytes.Cut(binary, []byte(docs.Start))
+	if !found {
+		t.Fatal("the program does not hold the page that satelle help start prints")
+	}
+	binary = slices.Concat(before, after)
 	for _, name := range []string{"release", "delivery", "article", "substrate"} {
 		data, err := os.ReadFile("../../engine/testdata/factory/" + name + ".toml")
 		if err != nil {
@@ -144,7 +150,7 @@ func TestTheProgramCarriesNoWorkflowSkillOrExample(t *testing.T) {
 		t.Fatal(err)
 	}
 	const root = "github.com/orbelle/satelle/v2/"
-	want := []string{root + "cloud []", root + "cloud/client []", root + "cloud/query []", root + "cmd/satelle []", root + "engine []", root + "host []", root + "internal/whole []", root + "ledger []", root + "staff []"}
+	want := []string{root + "cloud []", root + "cloud/client []", root + "cloud/query []", root + "cmd/satelle []", root + "docs [START.md]", root + "engine []", root + "host []", root + "internal/whole []", root + "ledger []", root + "staff []"}
 	got := strings.Split(strings.TrimSpace(string(out)), "\n")
 	if slices.Sort(got); !slices.Equal(got, want) {
 		t.Errorf("the program is built from %v, and what it embeds is in the brackets", got)
