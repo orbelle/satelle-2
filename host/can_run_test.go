@@ -91,13 +91,9 @@ func TestAMachineGetsTheWorkOfTheWorkflowsOfItsRoles(t *testing.T) {
 		t.Errorf("status lists the schedule for %q", on)
 	}
 
-	empties := func() {
-		t.Helper()
-		w.sets("attic", "max_stories=0")
-		w.sets("barn", "max_stories=0")
-	}
 	w.allSent()
-	empties()
+	w.sets("attic", "max_stories=0")
+	w.sets("barn", "max_stories=0")
 	_, err = w.StartSchedule("tidy", "attic", by)
 	holds(t, err, "no run of schedule tidy starts: attic: it can run scribe, and workflow tidy is for smith")
 	if w.runsSchedule("tidy", "host 2") {
@@ -108,10 +104,11 @@ func TestAMachineGetsTheWorkOfTheWorkflowsOfItsRoles(t *testing.T) {
 	}
 	w.edit(machinesFile, "can_run = [\"smith\"]", "can_run = [\"scribe\"]")
 	w.put(nil)
-	empties()
 	for what, a := range workOf(ids[0], "tidy") {
 		w.goes("with nothing new and without the role: "+what+" of its own task", a, "", "it can run scribe, and workflow tidy is for smith")
 	}
+	w.sets("attic", "max_stories=")
+	w.sets("barn", "max_stories=")
 
 	w.put(map[string]string{"workflows/rules.toml": onlyRule, machinesFile: "max_stories = 9\n"})
 	w.joinedBy(map[string]offer{"box": {Items: 90}})

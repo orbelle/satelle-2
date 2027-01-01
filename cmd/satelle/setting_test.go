@@ -160,14 +160,15 @@ func TestTheLogShowsWhichSettingsAnApplyEnded(t *testing.T) {
 	if len(ended) != 1 {
 		t.Fatalf("the log shows %d ends of settings:\n%s", len(ended), log)
 	}
-	for _, want := range []string{"machine_type from dedicated to not set", "max_stories from 2 to not set", "max_stories on " + machine + " from 3 to not set",
-		"commit " + w.git(w.factory, "rev-parse", "HEAD")[:12] + " changes machines.toml"} {
+	for _, want := range []string{"max_stories from 2 to not set", "commit " + w.git(w.factory, "rev-parse", "HEAD")[:12] + " changes machines.toml"} {
 		if !strings.Contains(ended[0], want) {
 			t.Errorf("the log does not say %q: %s", want, ended[0])
 		}
 	}
-	if strings.Contains(ended[0], "parallel.limit") {
-		t.Errorf("the log says that the limit ended: %s", ended[0])
+	for _, other := range []string{"parallel.limit", "machine_type", "max_stories on "} {
+		if strings.Contains(ended[0], other) {
+			t.Errorf("the log says that %s ended: %s", other, ended[0])
+		}
 	}
 	if _, after, _ := strings.Cut(log, "applied commit "+w.git(w.factory, "rev-parse", "HEAD")); !strings.Contains(after, ended[0]) {
 		t.Errorf("the end of the settings is not after the apply:\n%s", log)

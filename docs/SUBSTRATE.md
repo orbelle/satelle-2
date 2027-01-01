@@ -71,18 +71,23 @@ container" in RUN.md.
   - `satelle status` says `max_stories 0, takes nothing new` of the machine, and gives that as the reason only at the items
     that it is kept from for it.
   - `satelle setting max_stories= --machine NAME REASON` takes the value back, and the machine is given work again. An apply
-    that changes `machines.toml` ends it as it ends the other values, and the machine is then given work again too.
+    ends it only when its commit changes `max_stories` of that machine in `machines.toml`, and the machine is then given
+    work again too.
   - Releases up to 2.3.326 do not know `0`: their `satelle setting` refuses it, and a prime with one goes on giving the
     machine work. Set it only when every machine runs a later release that knows it.
 - A person with the right `answer` changes one, and so does the orchestrator with `satelle setting`: up and down, for the
   factory and for one machine. The agent of a step, a script and an AI client do not.
-- A value of `max_stories`, `machine_type` or `heavy_gates`, for all machines or for one, holds until it is taken back or until the next
-  apply that changes `machines.toml` in any way. An apply that leaves the file as it was ends none. When the commit applied
-  before cannot be read, the values end too. `parallel.limit` holds until it is changed or taken back.
+- A value of `max_stories`, `machine_type` or `heavy_gates` holds until it is changed or taken back, or until an apply whose
+  commit adds, changes or takes out the same key at the same place in `machines.toml`: in the table of that machine for a
+  value of one machine, and at the top for one of the factory. Every other value stays, with who set it, when and why. So
+  a new number at the top ends no value of a machine, and a new number of a machine ends none of the factory or of another
+  machine. A commit that changes only an alias, `can_run` or `leaves` ends none. This holds also when the commit applied
+  before cannot be read. No apply ends `parallel.limit` or `machine_tags`.
 - A change needs a reason. A value that cannot be is refused, for the orchestrator as for a person.
 - `satelle log` holds each change as `running.set`: who made it and when, from which value to which, and why. One of the
   orchestrator is named as such, as in `claude as orchestrator`. The values that an apply ends are there as `running.set`
-  too, right after the apply and with its commit as the reason.
+  too, right after the apply and with its commit as the reason. It names only those that ended, and is not there when none
+  did.
 - `satelle status` lists each value that is not the usual one, with who set it and when.
 - A machine that does not reach the server goes on with the last ones that it had.
 - **Taken over from the files.** They were once keys of `satelle.toml` and `machines.toml`. The first
@@ -329,7 +334,7 @@ within it, at once. For each machine its own value goes before the one for all m
 |---|---|---|---|
 | none | that number | `-1` | what the machine said when it joined, and else `-1` |
 | a number up to that of the file | the setting | the setting | the setting |
-| a number above that of the file, left by an apply of an earlier program | the number of the file: the setting does not count | the setting | the setting |
+| a number above that of the file, as when the number for all was lowered and the setting of a machine stayed | the number of the file: the setting does not count | the setting | the setting |
 | `-1` | the load decides, up to the number of the file | `-1` | `-1` |
 | `0`, for one machine only | nothing new, but for its own scheduled tasks, see "Running settings" | as on the left | as on the left |
 
@@ -343,8 +348,8 @@ So the first of these that is there counts:
 
 A setting above the number of the file is refused, and the refusal names the number and the file. A setting for all
 machines is compared with the number for all. A machine with a lower one of its own in the file stays at that.
-A changed number in the file counts from its apply, which also ends the values that were set before it, see "Running
-settings". `parallel.limit`, where it is set, holds each machine down as well.
+A changed number in the file counts from its apply, which also ends the value that was set at the same place, for all or
+for that machine, see "Running settings". `parallel.limit`, where it is set, holds each machine down as well.
 Each further gate of an item with `apart` on the same machine takes a place like an item, see "Gates that run apart".
 
 **With `-1` the load decides.** There is no highest number.
@@ -788,8 +793,9 @@ can_run = ["tester"]
 machine_type = "server"
 ```
 
-- An apply that changes this file ends the values of `max_stories`, `machine_type` and `heavy_gates` that were set with
-  `satelle setting`, see "Running settings".
+- An apply that changes `max_stories`, `machine_type` or `heavy_gates` here ends the value that was set with
+  `satelle setting` for the same key and the same machine, or for the factory when the key stands at the top. Every other
+  value stays, see "Running settings".
 - NAME is the full name of the machine, in quotes when it holds a dot.
 - `max_stories`, `machine_type`, `heavy_gates` and `run_memory` for all machines stand above the first table.
 - A machine that the file does not name has no alias, and is called `m` and its number, as in `m53`. It can run what it said at its start or else every role, and has `max_stories` and `machine_type` for all. Where the file has none for all, what the machine said when it joined counts.

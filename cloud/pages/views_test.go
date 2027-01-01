@@ -1404,7 +1404,7 @@ func TestAMenuThatCannotKnowOfAProcessRequestPutsItBelowWhatItShows(t *testing.T
 	t.Parallel()
 	w := hub(t, func(w *world, set *engine.Set) {
 		set.Requests, set.Applies = nil, nil
-		_, err := w.book.Bring(set, engine.Brought{As: engine.AsRepair, Reason: "nobody takes them", Cannot: "it cannot be loaded"}, "", nil, patron)
+		_, err := w.book.Bring(set, engine.Brought{As: engine.AsRepair, Reason: "nobody takes them", Cannot: "it cannot be loaded"}, "", patron)
 		w.must(err)
 	})
 	before := frameOf(w.asItIs(home))

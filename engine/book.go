@@ -389,10 +389,10 @@ func (d decider) open(id string) (view, error) {
 }
 
 func (b *Book) Apply(set *Set, by Actor) (notes []string, err error) {
-	return b.Bring(set, Brought{}, "", nil, by)
+	return b.Bring(set, Brought{}, "", by)
 }
 
-func (b *Book) Bring(set *Set, how Brought, over string, ends func(source string) (why string, err error), by Actor) (notes []string, err error) {
+func (b *Book) Bring(set *Set, how Brought, over string, by Actor) (notes []string, err error) {
 	if notes, err = Check(set); err != nil {
 		return notes, err
 	}
@@ -417,16 +417,8 @@ func (b *Book) Bring(set *Set, how Brought, over string, ends func(source string
 		}
 		how.Cannot = cannot
 		all := []entry{{OpApplied, version, "", appliedEvent{version, set, set.Commit, how}}}
-		back := applied.Running.takenBack()
-		if ends == nil || len(back) == 0 {
-			return all, nil
-		}
-		why, err := ends(applied.set(applied.Current).Source)
-		if err != nil {
-			return nil, err
-		}
-		if why != "" {
-			all = append(all, entry{op: OpRunningSet, payload: runningEvent{back, why}})
+		if ended := applied.Running.endedBy(applied.set(applied.Current), set); len(ended) != 0 {
+			all = append(all, entry{op: OpRunningSet, payload: runningEvent{ended, fmt.Sprintf("commit %.12s changes %s", set.Source, MachinesFile)}})
 		}
 		return all, nil
 	})
