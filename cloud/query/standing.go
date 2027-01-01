@@ -12,7 +12,7 @@ const (
 	StandsPerson       = engine.ForPerson
 	StandsOrchestrator = engine.ForOrchestrator
 	StandsOnHold       = engine.ForHold
-	StandsInQueue      = "queue"
+	StandsInQueue      = "queued"
 )
 
 type Stand struct {
