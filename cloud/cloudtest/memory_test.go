@@ -16,6 +16,7 @@ import (
 	"github.com/orbelle/satelle/v2/cloud/client"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/cloud/store"
+	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/internal/testutil"
 	"github.com/orbelle/satelle/v2/ledger"
 	"github.com/orbelle/satelle/v2/staff"
@@ -199,6 +200,13 @@ func (b *both) join(events []ledger.Event) {
 	}
 }
 
+func (b *both) names(what string, who int, want string, term uint64, host int64) {
+	b.Helper()
+	b.same(what, who, want, func(_ *side, by client.SignIn) (any, error) {
+		return by.Lead(b.Context(), "trial", cloud.Lead{Term: term, Host: host})
+	})
+}
+
 func applied() []ledger.Event {
 	return ledger.Append(nil, ledger.Event{At: "2026-12-22T01:02:03.5Z", Actor: "ann", ActorKind: ledger.KindPerson, Host: "nut", Operation: staff.Applied, Subject: "", Evidence: roles})
 }
@@ -238,10 +246,15 @@ func TestTheServerInMemoryAnswersEachCallAsTheOneWithPostgres(t *testing.T) {
 			b.passes(19 * time.Second)
 			b.beats("before the lead has run out", 2, "follows", none)
 			b.passes(time.Second)
-			b.beats("when it has run out", 2, "leads", none)
+			b.beats("when it has run out", 2, "follows", none)
+			b.beats("the lead that is heard again", 1, "leads", none)
+			b.passes(59 * time.Second)
+			b.beats("before the lead was not heard for a minute", 2, "follows", none)
+			b.passes(time.Second)
+			b.beats("when it was not heard for a minute", 2, "leads", none)
 			b.beats("the one before", 1, "follows", none)
 			b.hosts("after the lead moved", 1, "")
-			b.passes(21 * time.Second)
+			b.passes(time.Minute)
 			b.beats("one that lost the lead by silence", 1, "leads", none)
 			b.beats("one that led and was silent", 2, "follows", none)
 			b.beats("beside the one that was silent", 1, "leads", none)
@@ -251,7 +264,7 @@ func TestTheServerInMemoryAnswersEachCallAsTheOneWithPostgres(t *testing.T) {
 		"one that lost the lead by silence": func(b *both) {
 			b.join(applied())
 			b.beats("the first", 1, "leads", none)
-			b.passes(21 * time.Second)
+			b.passes(time.Minute)
 			for _, c := range []struct{ when, want string }{{"soon after", "follows"}, {"long after", "leads"}} {
 				b.beats("the second", 2, "leads", none)
 				b.beats("the device", 3, "follows", none)
@@ -271,21 +284,15 @@ func TestTheServerInMemoryAnswersEachCallAsTheOneWithPostgres(t *testing.T) {
 			b.beats("the second while the first has it", 2, "follows", none)
 			b.beats("the first leaves", 1, "follows", leaves)
 			n := b.beats("the second then", 2, "leads", none)
-			names := func(what string, who int, want string, term uint64, host int64) {
-				b.Helper()
-				b.same(what, who, want, func(_ *side, by client.SignIn) (any, error) {
-					return by.Lead(b.Context(), "trial", cloud.Lead{Term: term, Host: host})
-				})
-			}
-			names("a machine that is not there", 2, "not in this factory", n.Term, 99)
-			names("one that handed it back", 2, "handed the role back", n.Term, 1)
-			names("one without the role", 2, "was started with the roles", n.Term, 3)
-			names("under an old number", 2, "412", n.Term-1, 1)
-			names("by another machine", 1, "412", n.Term, 1)
+			b.names("a machine that is not there", 2, "not in this factory", n.Term, 99)
+			b.names("one that handed it back", 2, "handed the role back", n.Term, 1)
+			b.names("one without the role", 2, "was started with the roles", n.Term, 3)
+			b.names("under an old number", 2, "412", n.Term-1, 1)
+			b.names("by another machine", 1, "412", n.Term, 1)
 			b.joins("the first joins as lead", 1, "", applied()[0], staff.Lead)
-			names("one that does not serve", 2, "does not serve now", n.Term, 1)
+			b.names("one that does not serve", 2, "does not serve now", n.Term, 1)
 			b.beats("the first serves", 1, "follows", none)
-			names("the first", 2, "", n.Term, 1)
+			b.names("the first", 2, "", n.Term, 1)
 			b.beats("beside the one that was named", 2, "yields", none)
 			b.beats("the second leaves", 2, "follows", leaves)
 			b.beats("the one that was named", 1, "leads", none)
@@ -305,8 +312,51 @@ func TestTheServerInMemoryAnswersEachCallAsTheOneWithPostgres(t *testing.T) {
 			b.passes(40 * time.Second)
 			b.beats("another asks first again", 2, "follows", grace(5*time.Second))
 			b.passes(6 * time.Second)
-			b.beats("when the grace is over", 2, "leads", grace(5*time.Second))
+			b.beats("when the grace is over", 2, "follows", grace(5*time.Second))
+			b.passes(15 * time.Second)
+			b.beats("when the minute is over too", 2, "leads", none)
 			b.beats("the one before after it", 1, "follows", grace(5*time.Second))
+		},
+		"a machine that is held back": func(b *both) {
+			all := applied()
+			b.join(all)
+			short := offers(`{"load":{"short":{"measure":"free memory","why":"free memory is 9%","since":"2027-01-01T08:05:45Z"}}}`)
+			takes := func(what string, who int, term uint64, most string) {
+				b.Helper()
+				all = ledger.Append(slices.Clone(all), ledger.Event{At: "2026-12-22T01:02:03.5Z", Actor: "satelle", ActorKind: ledger.KindSatelle, Host: "nut", Operation: engine.OpRunningSet,
+					Evidence: `{"Changes":[{"Key":"max_stories","Machine":"attic","To":"` + most + `"}],"Reason":"because"}`})
+				b.sends(what, who, "", term, all[len(all)-1:])
+			}
+			b.beats("the first", 1, "leads", none)
+			b.beats("the first, short with no other", 1, "leads", short)
+			b.beats("the second", 2, "follows", none)
+			b.beats("the first beside one that can lead", 1, "yields", short)
+			b.passes(30 * time.Second)
+			b.beats("the second after a gap of the first", 2, "follows", none)
+			b.beats("the first after its gap", 1, "yields", short)
+			b.beats("the first gives it away", 1, "follows", cloud.Beat{Leaves: true, Offer: short.Offer})
+			n := b.beats("the second then", 2, "leads", none)
+			b.beats("the first, no longer short", 1, "follows", none)
+			b.beats("the second beside it", 2, "leads", none)
+			takes("the second is to take nothing", 2, n.Term, "0")
+			b.beats("the second that takes nothing", 2, "yields", none)
+			b.names("the second is named all the same", 2, "", n.Term, 2)
+			b.beats("the second that was named", 2, "leads", none)
+			takes("the second takes work again", 2, n.Term, "")
+			b.beats("the second that takes work", 2, "leads", none)
+			takes("the second is to take nothing anew", 2, n.Term, "0")
+			b.beats("the second that is held back anew", 2, "yields", none)
+			b.beats("the first is short too", 1, "follows", short)
+			b.beats("the second when all are held back", 2, "leads", none)
+			b.beats("the first can lead", 1, "follows", none)
+			b.beats("the second beside one that can", 2, "yields", none)
+			b.beats("the second gives it away", 2, "follows", leaves)
+			n = b.beats("the first leads again", 1, "leads", none)
+			takes("the second is no longer held back", 1, n.Term, "")
+			b.beats("the second, soon after", 2, "follows", none)
+			b.beats("the first beside it", 1, "leads", none)
+			b.passes(6 * time.Minute)
+			b.beats("the second, long after", 2, "leads", none)
 		},
 		"a role that changes": func(b *both) {
 			first := applied()
@@ -390,7 +440,7 @@ func TestTheServerInMemoryAnswersEachCallAsTheOneWithPostgres(t *testing.T) {
 			b.sends("without a number from the lead", 1, "", 0, all[4:])
 			b.same("they are read", 2, "", func(_ *side, by client.SignIn) (any, error) { return by.Events(b.Context(), "trial", 2) })
 			b.same("the newest is read", 2, "", func(_ *side, by client.SignIn) (any, error) { return by.Head(b.Context(), "trial") })
-			b.passes(21 * time.Second)
+			b.passes(time.Minute)
 			b.sends("after the lead has run out", 1, "412", n.Term, more(all, 1, "{}")[5:])
 			b.sends("without a number after it has run out", 2, "", 0, more(all, 1, "{}")[5:])
 		},

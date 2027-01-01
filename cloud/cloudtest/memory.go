@@ -20,12 +20,14 @@ import (
 	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/cloud/service"
 	"github.com/orbelle/satelle/v2/cloud/store"
+	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
 	"github.com/orbelle/satelle/v2/staff"
 )
 
 const (
 	quietFor  = 5 * time.Minute
+	unheard   = time.Minute
 	keptFor   = 30 * 24 * time.Hour
 	looksEach = 250 * time.Millisecond
 	pageOf    = 500
@@ -52,6 +54,8 @@ type Memory struct {
 	term     uint64
 	prime    int64
 	until    time.Time
+	served   time.Time
+	running  engine.Running
 	events   []ledger.Event
 	leases   []*lent
 	given    int64
@@ -69,6 +73,8 @@ type seat struct {
 	grace                    time.Time
 	does                     string
 	handed, chosen, commands bool
+	gave, despite            bool
+	freed                    time.Time
 	beat                     cloud.Beat
 }
 
@@ -238,8 +244,24 @@ func (m *Memory) head() (head cloud.Head) {
 
 func (m *Memory) valid(now time.Time) bool { return m.prime != 0 && m.until.After(now) }
 
-func (m *Memory) spared(now time.Time) bool {
-	return m.prime != 0 && !m.valid(now) && m.hosts[m.prime].grace.After(now)
+func (m *Memory) spared(now time.Time, all []*serving) bool {
+	return m.prime != 0 && !m.valid(now) && (m.hosts[m.prime].grace.After(now) || m.missed(now, all))
+}
+
+func (m *Memory) missed(now time.Time, all []*serving) bool {
+	if !m.until.Add(unheard-store.Lease).After(now) || m.served.After(m.until) {
+		return false
+	}
+	waits := false
+	for _, s := range all {
+		switch {
+		case s.ID == m.prime:
+			waits = s.Leads() && !s.handed
+		case s.chosen && !s.held && !s.freed.Add(quietFor).After(m.until.Add(-store.Lease)):
+			return false
+		}
+	}
+	return waits
 }
 
 func (m *Memory) Who(_ context.Context, token string) (store.Machine, error) {
@@ -344,6 +366,10 @@ func (m *Memory) add(fresh []ledger.Event) {
 		if e.Operation == staff.Applied && json.Unmarshal([]byte(e.Evidence), &said) == nil {
 			m.roles, m.people = said.Set.Roles, said.Set.People
 		}
+		var set struct{ Changes []engine.RunningChange }
+		if (e.Operation == engine.OpRunningTaken || e.Operation == engine.OpRunningSet) && json.Unmarshal([]byte(e.Evidence), &set) == nil {
+			m.running = m.running.With(set.Changes, e.Actor, time.Time{}, "")
+		}
 	}
 }
 
@@ -394,7 +420,8 @@ func (m *Memory) Add(_ context.Context, who store.Machine, name string, term uin
 type serving struct {
 	cloud.Host
 	*seat
-	last, silent bool
+	last, silent, held bool
+	rank               int
 }
 
 func (m *Memory) serving(now time.Time, this int64) (all []*serving) {
@@ -417,7 +444,7 @@ func (m *Memory) serving(now time.Time, this int64) (all []*serving) {
 }
 
 func (s *serving) before(o *serving) bool {
-	for _, by := range [][2]bool{{o.last, s.last}, {s.chosen, o.chosen}, {o.silent, s.silent}, {o.handed, s.handed}} {
+	for _, by := range [][2]bool{{o.last, s.last}, {s.rank < o.rank, o.rank < s.rank}, {s.chosen, o.chosen}, {o.silent, s.silent}, {o.handed, s.handed}} {
 		if by[0] != by[1] {
 			return by[0]
 		}
@@ -467,8 +494,49 @@ func (m *Memory) choice(now time.Time, all []*serving) {
 	if i < 0 {
 		return
 	}
-	if s := all[i]; !s.Leads() || s.handed || !s.Serves && !(m.spared(now) && s.ID == m.prime) {
+	if s := all[i]; !s.Leads() || s.handed || !s.Serves && !(m.spared(now, all) && s.ID == m.prime) && !s.returns(now) {
 		s.chosen = false
+	}
+}
+
+func (s *serving) returns(now time.Time) bool {
+	recent := now.Add(-store.Lease)
+	return (s.gave || s.freshly(now)) && !s.Stopped() && (s.seen.After(recent) || s.lost.After(recent))
+}
+
+func (h *seat) freshly(now time.Time) bool { return h.freed.After(now.Add(-quietFor)) }
+
+func (m *Memory) heldBack(h cloud.Host) bool {
+	return h.ShortOfMemory() || m.running.TakesNothing(h.Machine)
+}
+
+func (s *serving) otherAble(all []*serving) bool {
+	return slices.ContainsFunc(all, func(o *serving) bool {
+		return o.ID != s.ID && o.Leads() && o.Serves && !o.last && !o.handed && !o.held
+	})
+}
+
+func (m *Memory) weigh(now time.Time, all []*serving) {
+	for _, s := range all {
+		back := m.heldBack(s.Host)
+		s.held = back && !(s.chosen && s.despite)
+		s.despite = s.despite && back
+	}
+	for _, s := range all {
+		other := s.otherAble(all)
+		switch {
+		case s.gave && !s.held:
+			s.gave, s.freed = false, now
+		case !s.gave && s.held && (s.freshly(now) || other && s.ID == m.prime && (s.This || !m.valid(now))):
+			s.gave = true
+		}
+		switch {
+		case !other:
+		case s.held:
+			s.rank = 2
+		case s.freshly(now):
+			s.rank = 1
+		}
 	}
 }
 
@@ -489,6 +557,9 @@ func (m *Memory) beat(who store.Machine, b cloud.Beat) (n cloud.Naming) {
 		h = &seat{id: who.Host}
 		m.hosts[who.Host] = h
 	}
+	if m.served = (time.Time{}); m.prime != 0 {
+		m.served = m.hosts[m.prime].serves
+	}
 	h.seen, h.serves, h.beat, h.commands = now, now.Add(store.Lease), b, b.Commands
 	if b.Leaves {
 		h.serves = now
@@ -499,25 +570,42 @@ func (m *Memory) beat(who store.Machine, b cloud.Beat) (n cloud.Naming) {
 	all := m.serving(now, who.Host)
 	mine := m.valid(now) && m.prime == who.Host
 	m.choice(now, all)
+	m.weigh(now, all)
 	me := all[slices.IndexFunc(all, func(s *serving) bool { return s.This })]
 	for _, s := range all {
 		s.silent = s.lost.After(now.Add(-quietFor)) && !(mine && s.This)
 	}
 	can := func(s *serving) bool { return s.Leads() && s.Serves }
-	passed := slices.ContainsFunc(all, func(s *serving) bool { return s.ID == m.prime && s.last }) && slices.ContainsFunc(all, func(s *serving) bool { return can(s) && !s.last })
+	passed := slices.ContainsFunc(all, func(s *serving) bool {
+		return s.ID == m.prime && (s.rank == 2 && !m.missed(now, all) || s.last && slices.ContainsFunc(all, func(s *serving) bool { return can(s) && !s.last }))
+	})
+	better := slices.ContainsFunc(all, func(s *serving) bool { return can(s) && s.before(me) })
+	if mine && me.held && !me.last && !me.handed && !me.otherAble(all) {
+		better = false
+	}
+	names := func() {
+		m.names(now, h, b.Grace != nil)
+		if h.gave || h.freshly(now) {
+			h.gave, h.freed = false, time.Time{}
+		}
+	}
 	switch {
 	case b.Leaves:
 		if m.prime == who.Host {
 			m.prime, m.until = 0, now
 		}
-	case m.spared(now) && !passed:
+	case m.spared(now, all) && !passed:
 		if m.prime == who.Host {
-			m.names(now, h, b.Grace != nil)
+			if n.Yield = me.rank == 2; n.Yield {
+				m.names(now, h, b.Grace != nil)
+			} else {
+				names()
+			}
 		}
-	case !me.Leads() || slices.ContainsFunc(all, func(s *serving) bool { return can(s) && s.before(me) }):
+	case better || !me.Leads():
 		n.Yield = mine
 	case mine || !m.valid(now):
-		m.names(now, h, b.Grace != nil)
+		names()
 	}
 	n.Term, n.Head, n.Milliseconds = m.term, m.head(), store.Lease.Milliseconds()
 	if n.Prime = m.valid(now) && m.prime == who.Host; n.Prime {
@@ -635,8 +723,11 @@ func (m *Memory) Lead(_ context.Context, who store.Machine, name string, l cloud
 		return nil, cloud.Refuse(http.StatusConflict, "%s does not serve now", called)
 	}
 	for id, h := range m.hosts {
-		h.chosen = id == l.Host
+		if h.chosen || id == l.Host {
+			h.chosen, h.despite = id == l.Host, id == l.Host && m.heldBack(found[i])
+		}
 	}
+	m.hosts[l.Host].gave, m.hosts[l.Host].freed = false, time.Time{}
 	return found, nil
 }
 
