@@ -410,3 +410,47 @@ func TestTheServerTakesTheKeysOfChecksWithTheirFactoryOrNeither(t *testing.T) {
 		}
 	}
 }
+
+func TestTheServerStartsOnlyWithFormerAddressesThatCanBeOnes(t *testing.T) {
+	configured(t, cloudtest.Empty(t))
+	const former, notHTTPS, main = "SATELLE_SERVER_FORMER_URLS", " is not an https address, such as https://old.satelle.example", " is the address in SATELLE_SERVER_BASE_URL"
+	if !strings.Contains(usage, former+" ") {
+		t.Errorf("the usage does not name %s", former)
+	}
+	for value, says := range map[string]string{
+		"http://old.example":                       "value 1" + notHTTPS,
+		"http://127.0.0.1:1":                       "value 1" + notHTTPS,
+		"old.example":                              "value 1" + notHTTPS,
+		"https://old.example/path":                 "value 1" + notHTTPS,
+		"https://old.example,http://older.example": "value 2" + notHTTPS,
+		"https://server.example":                   "value 1" + main,
+		"HTTPS://SERVER.EXAMPLE:443/":              "value 1" + main,
+		",":                                        "it holds no address",
+	} {
+		t.Setenv(former, value)
+		if err := opened(t); err == nil || err.Error() != former+": "+says {
+			t.Errorf("with %q the server says %v, and not %q", value, err, says)
+		}
+	}
+	for value, addresses := range map[string][]string{
+		" ":                   nil,
+		"https://old.example": {"https://old.example"},
+		"https://old.example,https://Older.example/":         {"https://old.example", "https://older.example"},
+		"https://old.example:443 https://older.example:8443": {"https://old.example", "https://older.example:8443"},
+	} {
+		t.Setenv(former, value)
+		work, err := open(t.Context(), &service.Service{Report: service.NewReport("satelle-server"), Log: log.New(io.Discard, "", 0)})
+		if err != nil {
+			t.Errorf("with %q the server does not start: %v", value, err)
+			continue
+		}
+		for _, address := range addresses {
+			answer := httptest.NewRecorder()
+			work.Handler.ServeHTTP(answer, httptest.NewRequest(http.MethodGet, address+"/", nil))
+			if to := answer.Header().Get("Location"); answer.Code != http.StatusTemporaryRedirect || to != "https://server.example/" {
+				t.Errorf("with %q a page at %s is answered %d and leads to %q", value, address, answer.Code, to)
+			}
+		}
+		work.Close()
+	}
+}

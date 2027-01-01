@@ -4749,8 +4749,9 @@ curl -sS -c cookies --data-urlencode "statement=$STATEMENT" --data-urlencode "si
 curl -sS -b cookies "$SERVER/f/NAME/now"
 ```
 
-`SERVER` is written exactly as the setting of the server for its own address has it, without a
-slash at the end. A script that drives a browser sends the same two fields as a form to
+`SERVER` is written exactly as `SATELLE_SERVER_BASE_URL` or one of `SATELLE_SERVER_FORMER_URLS` has it, without a
+slash at the end. Pages open only at the first, so a check that reads pages is given that one:
+[Another address](HOSTING.md#another-address). A script that drives a browser sends the same two fields as a form to
 `/auth/check` from a page of the server, and the browser keeps the cookie.
 
 - The sign-in lasts an hour. It opens the pages of that factory as
@@ -5130,6 +5131,7 @@ holds one test for each of these paths and no other:
 36. An operator starts one container for two factories, it leads both and does a story of each, and one whose key is revoked leaves the other at work.
 37. A person starts a factory from the small one of this repository on one machine, and a request in its inbox becomes a story that lands. A change of its process lands reviewed too, and a review by the family that made a change is refused.
 38. The same factory has a lead and one worker: the lead reads the request, and the worker builds, tests, reviews and lands the story.
+39. A server gets another address: a machine that was signed in goes on, a new one joins at the former address with a key, and a link to a story there leads to it at the main one.
 
 Anything smaller is a unit test, beside the code.
 

@@ -255,6 +255,56 @@ with each release, after the server.
   [keys for work without a confirmation](RUN.md#keys-for-work-without-a-confirmation): an older one does not note that
   it saw a machine of such a key, and does not refuse a key that has ended.
 
+## Another address
+
+`satelle-server` can get another address while machines and links that know the former one go on. Two settings say it:
+
+| Setting | What it is |
+|---|---|
+| `SATELLE_SERVER_BASE_URL` | The main address, which the server gives to people, to machines and to other services. |
+| `SATELLE_SERVER_FORMER_URLS` | The addresses that it had before, with a space or a comma between them. Each is an https address. Without the setting the server has one address. |
+
+With a former address that is no https address, or that is the main one, the server does not start and names the setting.
+
+Before the move, with `https://old.satelle.example` as the address of today and `https://satelle.example` as the next one:
+
+1. Let the DNS of both names lead to the server, and give the proxy a certificate for each. The proxy must pass on unchanged
+   the name that was asked for. Without it pages are not redirected.
+2. Add the new redirect addresses and keep the old ones: `/auth/callback` at [the sign-in service](#the-sign-in-service),
+   `/slack/connected` at [Slack](#slack), and `/github/connected` at [GitHub](#github).
+
+The move:
+
+1. Set both, and start every copy of the server:
+
+   ```sh
+   SATELLE_SERVER_BASE_URL=https://satelle.example
+   SATELLE_SERVER_FORMER_URLS=https://old.satelle.example
+   ```
+
+2. Change the address of the webhooks at Resend, GitHub and Slack when it suits. Until then they are taken at the former one.
+
+What goes on at the former address:
+
+- Everything under `/v1/`, and `/healthz`, is answered there as at the main address, without a redirect. A machine goes on with
+  the sign-in that it has. When the server has no hub, it tells machines its main address, and they go there with the same sign-in.
+- A new machine that has the former address in its configuration signs in there with its key, and so does a check.
+- Signed calls to `/hooks/resend`, `/hooks/github` and `/slack/events` are taken.
+- A link to a page leads to the same page at the main address, by a temporary redirect (`307`).
+
+What does not:
+
+- The sessions of browsers. Each person signs in once at the main address, and loads a page anew that was open at the move.
+  A check or a reader opens pages only at the main address, so give it that one.
+- The grants of AI clients. A grant names the address of `/mcp`, so each person adds the new one to their client once.
+
+To go back, set the two the other way round and start every copy: the old address as `SATELLE_SERVER_BASE_URL`, and the newer
+one as `SATELLE_SERVER_FORMER_URLS`. It works at once, because no browser keeps a temporary redirect. People sign in again,
+and AI clients need the address that then holds.
+
+Keep the domain of a former address for as long as it is in the setting, and take it out of the setting before you give the domain up.
+Whoever holds the domain could pass on what a machine signs for it, and so sign in as that machine.
+
 ## The live rows
 
 Every page of a factory, and every answer to a machine, an AI client or a service, is read from live rows: tables of columns and `jsonb`
@@ -696,7 +746,7 @@ until it is updated or signs in again.
   | `mcp` | AI clients: `/mcp`, `/oauth/` and `/.well-known/oauth-*` |
   | `public` | the public pages, `/robots.txt`, `/sitemap.xml` and `/blog/feed.xml`, and `/about` |
   | `slack` | `/slack/events`, `/slack/connected`, and the task `carry` that works off what came and what is to be posted |
-  | `service` | `/healthz`, `/hooks/resend`, `/hooks/github`, an address that does not exist, and the task `tell` with which a copy stores [how it does](#how-the-services-do) |
+  | `service` | `/healthz`, `/hooks/resend`, `/hooks/github`, an address that does not exist, the redirects from [a former address](#another-address), and the task `tell` with which a copy stores [how it does](#how-the-services-do) |
 
 - On `SIGINT` or `SIGTERM` the server takes no new request and lets those
   in flight finish for `--drain` (25 seconds unless given). Give the machine longer than that

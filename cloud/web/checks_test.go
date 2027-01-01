@@ -285,3 +285,19 @@ func TestTheLogNamesTheKeyOfEachCheckAndNeverItsProofOrSession(t *testing.T) {
 		t.Errorf("%d of %d tables hold the session or the value", held, tables)
 	}
 }
+
+func TestACheckSignsInForTheMainAddressOrAFormerOne(t *testing.T) {
+	t.Parallel()
+	c, pair := newChecked(t)
+	c.Former = []string{old}
+	c.server = c.StartServer(cloudtest.Ann, c.hub).URL
+	for _, at := range []string{c.server, old} {
+		for server, want := range map[string]int{c.server: http.StatusSeeOther, old: http.StatusSeeOther, "https://another.example": http.StatusForbidden} {
+			b := browsertest.New(t, front{t, c.server})
+			page := cloudtest.Prove(b, at, pair.Proof(t, server, cloudtest.Value(t, c.server)))
+			if page.Status != want || (b.Cookie(at, "satelle-session") != nil) != (want == http.StatusSeeOther) {
+				t.Errorf("a proof for %s is answered %d %v at %s", server, page.Status, page.Header, at)
+			}
+		}
+	}
+}

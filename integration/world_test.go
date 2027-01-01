@@ -73,6 +73,7 @@ type world struct {
 	remotes      string
 	server       string
 	from         string
+	trusts       string
 	db           cloudtest.Database
 	issuer       *oidctest.Issuer
 	mail         *posttest.Resend
@@ -324,6 +325,9 @@ func (w *world) machine(name string, r release) *machine {
 	stand := filepath.Join(repoRoot(w.t), "cmd", "satelle", "testdata", "bin")
 	m.path = m.bin + ":" + stand + ":" + os.Getenv("PATH")
 	m.env = append(isolatedEnv(w.t, root), "PATH="+m.path, "STAGE="+w.stage, "SATELLE_RELEASE_BASE="+w.releases)
+	if w.trusts != "" {
+		m.env = append(m.env, "SSL_CERT_FILE="+w.trusts)
+	}
 	if err := os.MkdirAll(m.bin, 0o700); err != nil {
 		w.t.Fatal(err)
 	}
