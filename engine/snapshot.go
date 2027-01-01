@@ -25,10 +25,7 @@ type Stock interface {
 	Shelf
 	Small(ids []string) ([]ShelfRow, error)
 	Ended(since time.Time) ([]ShelfRow, error)
-	Read(data []byte, into any) error
 }
-
-func Shelved() []any { return []any{rest{}, shade{}, Item{}, (*Set)(nil)} }
 
 type ShelfRow struct {
 	ID    string
@@ -119,22 +116,6 @@ func Restore(store Store, shelf Shelf, host string, now func() time.Time) (*Book
 	return b, nil
 }
 
-func Resume(store Store, stock Stock, host string, now func() time.Time) (*Book, error) {
-	f := newFolder()
-	f.read, f.shelf, f.small, f.shades = stock.Read, stock, map[string]bool{}, map[string]bool{}
-	if sequence, _ := stock.Head(); sequence != 0 {
-		var err error
-		if f, err = unshelve(stock, stock.Read); err != nil {
-			return nil, err
-		}
-	}
-	f.stock, f.absent, f.changed, f.had = stock, map[string]bool{}, map[string]bool{}, map[string]bool{}
-	if err := f.shelved(); err != nil {
-		return nil, err
-	}
-	return &Book{store: store, now: now, host: host, f: f}, nil
-}
-
 func (b *Book) Loses(tell func(why error) (done func(), err error)) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -153,7 +134,7 @@ func (b *Book) load() error {
 	if b.shelf == nil || b.f.shelf != nil {
 		return nil
 	}
-	f, err := unshelve(b.shelf, whole.Read)
+	f, err := unshelve(b.shelf)
 	if err == nil {
 		err = f.shelved()
 	}
@@ -196,19 +177,19 @@ func (b *Book) soundly(do func()) error {
 	return nil
 }
 
-func unshelve(shelf Shelf, read func(data []byte, into any) error) (*folder, error) {
+func unshelve(shelf Shelf) (*folder, error) {
 	data, err := shelf.Rest()
 	if err != nil {
 		return nil, err
 	}
 	var r rest
-	if err := read(data, &r); err != nil {
+	if err := whole.Read(data, &r); err != nil {
 		return nil, err
 	}
 	f := newFolder()
 	r.State.Items, r.State.Ran, r.State.landings = f.state.Items, f.state.Ran, f.state.landings
 	r.Applied.Sets = f.applied.Sets
-	f.applied, f.state, f.at, f.places, f.shelf, f.read = r.Applied, r.State, r.At, r.Places, shelf, read
+	f.applied, f.state, f.at, f.places, f.shelf = r.Applied, r.State, r.At, r.Places, shelf
 	f.small, f.shades = map[string]bool{}, map[string]bool{}
 	f.head.Sequence, f.head.Hash = shelf.Head()
 	for _, id := range r.Called {
@@ -229,18 +210,12 @@ func (f *folder) shelved() error {
 	if err != nil {
 		return err
 	}
-	if f.stock != nil {
-		if err := f.beside(); err != nil {
-			return err
-		}
-	}
 	f.state.endsAgain()
 	for _, of := range []map[string]*Item{f.called, f.placed} {
 		for id := range of {
 			of[id] = f.item(id)
 		}
 	}
-	clear(f.changed)
 	return f.fault
 }
 
@@ -277,26 +252,21 @@ func (f *folder) puts(rows []ShelfRow) error {
 	if f.live != nil {
 		return f.livens(rows)
 	}
-	var fresh []string
 	for _, row := range rows {
 		if f.state.Items[row.ID] != nil {
 			continue
 		}
 		it, stub := &Item{}, shade{}
 		if row.Small {
-			if err := f.read(row.Data, &stub); err != nil {
+			if err := whole.Read(row.Data, &stub); err != nil {
 				return err
 			}
 			it, f.small[row.ID] = &stub.Item, true
-		} else if err := f.read(row.Data, it); err != nil {
+		} else if err := whole.Read(row.Data, it); err != nil {
 			return err
 		}
 		f.state.Items[row.ID] = it
-		if f.stock != nil {
-			fresh = append(fresh, it.ID)
-		} else {
-			f.state.Order = append(f.state.Order, row.ID)
-		}
+		f.state.Order = append(f.state.Order, row.ID)
 		if !row.Small {
 			f.needs(it)
 			continue
@@ -308,7 +278,6 @@ func (f *folder) puts(rows []ShelfRow) error {
 			f.applied.Sets[it.Version].Workflows[it.Workflow] = Workflow{Look: stub.Look}
 		}
 	}
-	f.state.Order = f.state.joined(f.state.Order, fresh)
 	return nil
 }
 
@@ -446,7 +415,7 @@ func (f *folder) fetch(version string) {
 	data, err := f.shelf.Set(version)
 	var set *Set
 	if err == nil {
-		err = f.read(data, &set)
+		err = whole.Read(data, &set)
 	}
 	if err != nil {
 		f.fault = err
@@ -454,9 +423,6 @@ func (f *folder) fetch(version string) {
 	}
 	f.applied.Sets[version] = set
 	delete(f.shades, version)
-	if f.had != nil {
-		f.had[version] = true
-	}
 }
 
 func (f *folder) needs(it *Item) {
@@ -475,9 +441,6 @@ func (f *folder) item(id string) *Item {
 	}
 	f.meets(id)
 	it := f.state.Items[id]
-	if it != nil && f.changed != nil {
-		f.changed[id] = true
-	}
 	if it != nil && f.live != nil {
 		f.touches(it)
 		return it
@@ -488,7 +451,7 @@ func (f *folder) item(id string) *Item {
 	data, err := f.shelf.Item(id)
 	var all Item
 	if err == nil {
-		err = f.read(data, &all)
+		err = whole.Read(data, &all)
 	}
 	if err != nil {
 		f.fault = err
@@ -531,7 +494,7 @@ func (b *Book) brief() (*folder, error) {
 	if b.short != nil {
 		return b.short, nil
 	}
-	f, err := unshelve(b.shelf, whole.Read)
+	f, err := unshelve(b.shelf)
 	for _, e := range b.later {
 		if err == nil {
 			err = f.unfit(f.ruled(e))
@@ -621,12 +584,6 @@ func (b *Book) bornOf(id string) (born Born, found bool, err error) {
 	return born, found, err
 }
 
-func (f *folder) changes(id string) {
-	if f.changed != nil {
-		f.changed[id] = true
-	}
-}
-
 func unsaid(s State) []Stray {
 	return slices.DeleteFunc(s.Strays(), func(s Stray) bool { return s.Said })
 }
@@ -649,27 +606,14 @@ func (b *Book) Keep() (*Kept, error) {
 	f := b.f
 	r := rest{Applied: Applied{Current: f.applied.Current, Brought: f.applied.Brought, Members: f.applied.Members, Out: f.applied.Out, Maker: f.applied.Maker, Running: f.applied.Running},
 		State: f.state, At: f.at, Called: slices.Sorted(maps.Keys(f.called)), Placed: slices.Sorted(maps.Keys(f.placed)), Places: f.places}
-	if f.stock != nil {
-		r.Applied.Brought = map[string]Brought{}
-		if how, ok := f.applied.Brought[f.applied.Current]; ok {
-			r.Applied.Brought[f.applied.Current] = how
-		}
-		r.State.strays = unsaid(f.state)
-	}
 	r.State.Items, r.State.Order, r.State.Ends, r.State.Ran, r.State.landings = nil, nil, nil, nil, nil
 	k := &Kept{Sequence: f.head.Sequence, Hash: f.head.Hash, Sets: map[string][]byte{}}
 	var err error
 	if k.Rest, err = whole.Write(r); err != nil {
 		return nil, err
 	}
-	for id := range f.called {
-		f.changes(id)
-	}
-	for id := range f.placed {
-		f.changes(id)
-	}
 	for _, id := range f.state.Order {
-		if f.small[id] || f.changed != nil && !f.changed[id] {
+		if f.small[id] {
 			continue
 		}
 		it := f.state.Items[id]
@@ -687,7 +631,7 @@ func (b *Book) Keep() (*Kept, error) {
 		k.Items = append(k.Items, kept)
 	}
 	for version, set := range f.applied.Sets {
-		if f.shades[version] || f.had[version] {
+		if f.shades[version] {
 			continue
 		}
 		if k.Sets[version], err = whole.Write(set); err != nil {

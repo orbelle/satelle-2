@@ -1,8 +1,8 @@
 # Live rows: how the pages read a factory
 
 This page is the design of the live rows, and says why they are as they are. Every page of a factory, every answer to an AI client, a
-machine or a service, and the numbers in the list of factories read them. [The steps](#the-steps) say what each story brought and what
-is still to come. [HOSTING.md](HOSTING.md#the-live-rows) says what runs today.
+machine or a service, and the numbers in the list of factories read them. [The steps](#the-steps) say what each story brought.
+[HOSTING.md](HOSTING.md#the-live-rows) says what runs today.
 
 Before, `satelle-server` kept a second picture of each factory in `cloud.states` and `cloud.state_*`, in bytes that only a program with
 the same Go types could read. A loop wrote it after the event was stored, and a changed Go type made it again from the first event. This
@@ -137,6 +137,8 @@ Three things came out of the measurement, and not out of the request:
 
 ## What is not kept
 
+The tables of the second picture are gone since sto_4d8cdc53. This is what the pages read in their place.
+
 `cloud.states`:
 
 | Column | What a page reads instead |
@@ -169,7 +171,7 @@ The other tables:
 | `cloud.state_acts` | the event that the act in `cloud.acts` names. An act of a ledger that came from another server has no row there, so an address of such an act finds nothing |
 | `cloud.state_troubles` | `live_troubles` |
 | `cloud.state_strays` | `live_strays`, and the event it names |
-| `cloud.forms`: `form`, `layout`, `since` | nothing needs it. It serves only to read bytes of another release and to say when they are deleted, and there are no such bytes |
+| `cloud.forms`: `form`, `layout`, `since` | nothing needs it. It served only to read bytes of another release and to say when they were deleted, and there are no such bytes |
 
 A set of workflows and a revision never change, so a copy may hold them in memory once it has read them, up to a fixed
 number, and need not ask whether they still hold. It holds nothing else of a factory.
@@ -478,18 +480,15 @@ the machines need of it.
 
 | Step | What the pages read after it |
 |---|---|
-| sto_b42a3b3a, which is done: the five tables that [the tables](#the-tables) names, writing them, filling them | the list of stories from live rows. All else from `cloud.states` and `cloud.state_*`, which the loop goes on writing |
+| sto_b42a3b3a, which is done: the five tables that [the tables](#the-tables) names, writing them, filling them | the list of stories from live rows. All else from `cloud.states` and `cloud.state_*`, which the loop went on writing then |
 | sto_38b28b25, which is done: [the repair that a person starts](HOSTING.md#the-live-rows) | the same |
 | sto_3e1d610a, which is done: `cloud.live_events` with its key alone, and `named` in `cloud.live` | the answers to the questions of AI clients and machines from live rows, but for `actions` and for `messages` that name no item, as [Hosting](HOSTING.md#the-live-rows) lists them. The views of an AI client as before |
 | sto_1544a159, which is done: the columns `turned` and `turned_to` of `live`, an index of the ended items by `closed`, and `lz4` for `live_items.state` | also Active, the menu and the numbers in the list of factories from live rows |
 | sto_0d9bcf1a, which is done, in place of sto_53e32693: the columns `tale`, `visited`, `stood`, `checked`, `breached` and `talks` of `live_items` and `added` of `live`, the tables `live_troubles`, `live_strays`, `live_values` and `live_sections`, and the filler that fills a column from the item | every page and every answer to an AI client or a service from live rows. The loop has ended, and so has the making again |
-| sto_1de4097b | the same. The old tables are dropped |
+| sto_4d8cdc53, which is done, in place of sto_1de4097b: the nine tables of the second picture are dropped | the same |
 
-**Since sto_0d9bcf1a the program reads and writes none of `cloud.states`, `cloud.state_*` and `cloud.forms`.** The one
-before still does, so no program does once that release runs on every copy.
-
-`cloud.forms` goes with the other six, in the same version of the schema, which raises the lowest version. The text of
-sto_1de4097b names six tables and was written before `cloud.forms` was there: it is the seventh.
+**Version 48 of the schema dropped all nine tables**, `cloud.state_rows` and `cloud.state_lines` among them, and raised the lowest
+version to 46. A release before v2.3.484 still needs them, and does not start on that schema.
 
 Where the design departs from the request:
 

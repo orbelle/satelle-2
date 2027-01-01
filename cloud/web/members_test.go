@@ -218,7 +218,6 @@ func (c *club) sameAsNone(b *browsertest.Browser, who, path string) {
 func TestEachRightOpensOnlyItsPagesAndTools(t *testing.T) {
 	t.Parallel()
 	c := newClub(t, cloudtest.New(t))
-	withoutOldState(t, c.Owner)
 	cloudtest.Exec(t, c.Owner, "INSERT INTO cloud.issues (factory, id, key, kind, place, words, level, ended) SELECT id, 'iss_00000001', 'issue-room', 'room', 'desk', 'short of room', 1, clock_timestamp() FROM cloud.factories")
 	number := c.north.finds(missing("quill", engine.KindLimit))[0]
 	for role := range ranks {

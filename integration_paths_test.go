@@ -51,7 +51,6 @@ var paths = []string{
 	"TestAnAIClientChangesMovesAndStartsUntilThePersonEndsItsAccess",
 	"TestAnAIClientRaisesAStoryAndReadsHowItGoes",
 	"TestAnAgentThatAnswersEarlyWorksAgainOnEveryMachine",
-	"TestAnEventStoredByTheReleaseBeforeIsOnTheNextLoadOfTheList",
 	"TestAnInvitedPersonRaisesARequestFollowsItAndIsTakenOut",
 	"TestAnOperatorAllowsAnActOnceOnTheWebAndTheStoryGoesOn",
 	"TestAnOperatorChangesHowMuchAMachineTakesAtATerminalAndReadsItOnTheWeb",

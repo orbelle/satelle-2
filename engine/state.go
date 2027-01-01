@@ -725,12 +725,10 @@ type folder struct {
 	called  map[string]*Item
 	at      time.Time
 	shelf   Shelf
-	read    func(data []byte, into any) error
 	small   map[string]bool
 	shades  map[string]bool
 	stock   Stock
 	absent  map[string]bool
-	changed map[string]bool
 	had     map[string]bool
 	live    *live
 	places  int
@@ -1009,8 +1007,7 @@ func (f *folder) worksIn(e ledger.Event) error {
 	if e.Session != "" {
 		f.acts[e.Session] = made{e.Subject, e.Sequence}
 	}
-	f.changes(e.Subject)
-	if e.Operation == OpApplied && f.stock != nil && (f.live == nil || f.live.all) {
+	if e.Operation == OpApplied && f.live != nil && f.live.all {
 		if err := f.recent(); err != nil {
 			return err
 		}
@@ -1367,7 +1364,6 @@ func (f *folder) created(e ledger.Event, at time.Time, v Created) {
 	f.state.Items[it.ID] = it
 	it.place = f.places
 	f.places++
-	f.changes(it.ID)
 	f.state.Order = append(f.state.Order, it.ID)
 	f.state.Live = append(f.state.Live, it.ID)
 	if from := f.item(v.From); from != nil {

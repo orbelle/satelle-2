@@ -182,7 +182,6 @@ func (s liveStock) Rows() ([]ShelfRow, error)              { return s.given(s.Op
 func (s liveStock) Row(string) ([]byte, bool, error)       { return nil, false, nil }
 func (s liveStock) Item(string) ([]byte, error)            { return nil, nil }
 func (s liveStock) Set(string) ([]byte, error)             { return nil, nil }
-func (s liveStock) Read([]byte, any) error                 { return nil }
 func (s liveStock) Small(ids []string) ([]ShelfRow, error) { return s.given(s.LiveRows.Small(ids)) }
 func (s liveStock) Ended(since time.Time) ([]ShelfRow, error) {
 	return s.given(s.LiveRows.Ended(since))
