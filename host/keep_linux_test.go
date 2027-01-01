@@ -123,10 +123,12 @@ func sharesMemory(pids string, then []string) error {
 	}
 	long := slices.Repeat([]string{strings.Repeat("x", 100000)}, 15)
 	ends := make(chan error)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
 	for range 4 {
 		go func() {
 			var err error
-			for began := time.Now(); err == nil && time.Since(began) < 2*time.Second; {
+			for err == nil && ctx.Err() == nil {
 				err = exec.Command("true", long...).Run()
 			}
 			ends <- err
@@ -178,6 +180,11 @@ func sharesMemory(pids string, then []string) error {
 func TestARunIsEndedForWhatItsProcessesTakeTogetherAndNotForWhatTheyShare(t *testing.T) {
 	t.Parallel()
 	const limit = 192 << 20
+	ps, err := exec.LookPath("ps")
+	must(t, err)
+	slow := t.TempDir()
+	write(t, filepath.Join(slow, "ps"), "#!/bin/sh\nsleep 0.3\nexec "+ps+" \"$@\"\n")
+	must(t, os.Chmod(filepath.Join(slow, "ps"), 0o755))
 	for lists, then := range map[string][]string{
 		"":  nil,
 		"1": {"sh", "-c", `echo $$ >> "$0"; { head -c 300M /dev/zero; sleep 300; } | tail > /dev/null`},
@@ -192,7 +199,7 @@ func TestARunIsEndedForWhatItsProcessesTakeTogetherAndNotForWhatTheyShare(t *tes
 		cmd := exec.CommandContext(ctx, os.Args[0], append([]string{Keeping, fmt.Sprintf("%s%d", ofMemory, limit), kept, os.Args[0], sharesIt, pids}, then...)...)
 		cmd.Env = append(slices.DeleteFunc(os.Environ(), func(e string) bool {
 			return strings.HasPrefix(e, "XDG_RUNTIME_DIR=") || strings.HasPrefix(e, "DBUS_")
-		}), listsNone+"="+lists)
+		}), listsNone+"="+lists, "PATH="+slow+":"+os.Getenv("PATH"))
 		said, _ := cmd.Output()
 		code, spent, started := 3, int64(0), 5
 		if then != nil {
