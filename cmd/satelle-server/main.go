@@ -119,7 +119,8 @@ These have a default:
   SATELLE_SERVER_RESEND_URL          the address of the API of Resend, https://api.resend.com when it is not set
   SATELLE_SERVER_SLACK_URL           the address of Slack, ` + slack.Site + ` when it is not set
   SATELLE_SERVER_GITHUB_URL          the address of GitHub, ` + github.Site + ` when it is not set
-  SATELLE_SERVER_GITHUB_API_URL      the address of its API, ` + github.API + ` when it is not set`
+  SATELLE_SERVER_GITHUB_API_URL      the address of its API, ` + github.API + ` when it is not set
+  GOMEMLIMIT                         the memory limit of Go, such as 700MiB; three quarters of the memory of the machine, or of its container when that has less, when it is not set`
 
 func main() {
 	service.Program{Name: cloud.ServerName, Version: Version, Commit: Commit, Usage: usage, Address: "127.0.0.1:27652", Open: open}.Main()
@@ -137,6 +138,7 @@ func mailSettings(s *service.Service) (m post.Settings, on bool, err error) {
 }
 
 func open(ctx context.Context, s *service.Service) (service.Work, error) {
+	limitMemory(s.Log)
 	var none service.Work
 	c := web.Config{Version: Version}
 	var setup store.Setup

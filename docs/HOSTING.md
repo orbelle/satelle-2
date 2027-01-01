@@ -160,6 +160,11 @@ with each release, after the server.
 - No program works beside the pages to bring something up to date. Once a minute each copy asks with one statement whether a live
   row lacks something, such as a column that a new release brought, and [fills it](#the-live-rows). That statement reads nothing
   of the ledger. The metrics count this work as the route `fill`.
+- `satelle-server` keeps the memory of Go within three quarters of the memory of its machine, or of its container (cgroup v2)
+  when that has less. A value in `GOMEMLIMIT` goes first, and `off` means no limit, which the log gives as 9223372036854775807
+  bytes. The limit is a soft one: Go cleans up earlier, and the program is not ended by it. At each start the log names the
+  limit and where it comes from. When the memory of the machine cannot be read there is no limit, and the log says so.
+  `satelle-hub` sets none.
 - Of each machine that is there a copy keeps in memory what that machine last told of itself, so that it need not read and
   write it anew at each call. It compares this with the database at every call, and loses nothing at a restart.
 - A factory whose live rows were never filled, because its server skipped the releases that did it, is filled from its ledger in the

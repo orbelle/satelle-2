@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"regexp"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"testing"
@@ -81,6 +82,7 @@ func TestTheHubWorksWithoutFilesUntilItsSettingsAreThere(t *testing.T) {
 }
 
 func TestAC1AC3TheHubNeedsTwoSettingsAndStartsBeforeItsDatabaseIsReady(t *testing.T) {
+	limit := debug.SetMemoryLimit(-1)
 	d := cloudtest.Empty(t)
 	s := &service.Service{Report: service.NewReport("satelle-hub"), Log: log.New(io.Discard, "", 0)}
 	named := regexp.MustCompile(`SATELLE_\w+`).FindAllString(usage, -1)
@@ -92,6 +94,11 @@ func TestAC1AC3TheHubNeedsTwoSettingsAndStartsBeforeItsDatabaseIsReady(t *testin
 	t.Setenv("SATELLE_HUB_DATABASE_URL", "")
 	if _, err := open(t.Context(), s); err == nil || err.Error() != "SATELLE_HUB_BASE_URL is not set" {
 		t.Errorf("AC1: with nothing set: %v", err)
+	}
+	var logged cloudtest.Log
+	err := service.Program{Name: cloud.HubName, Open: open}.Run(t.Context(), []string{"serve", "--addr", "127.0.0.1:0"}, io.Discard, &logged)
+	if err == nil || err.Error() != "SATELLE_HUB_BASE_URL is not set" || strings.Contains(logged.String(), "memory limit") {
+		t.Errorf("the program of the hub with nothing set ends with %v, and its log says %q", err, logged.String())
 	}
 	t.Setenv("SATELLE_HUB_BASE_URL", "https://hub.example")
 	if _, err := open(t.Context(), s); err == nil || err.Error() != "SATELLE_HUB_DATABASE_URL is not set" {
@@ -116,6 +123,9 @@ func TestAC1AC3TheHubNeedsTwoSettingsAndStartsBeforeItsDatabaseIsReady(t *testin
 				t.Errorf("AC3: once the server has started: %v", err)
 			}
 		}()
+	}
+	if now := debug.SetMemoryLimit(-1); now != limit {
+		t.Errorf("the hub changed the memory limit of Go from %d to %d", limit, now)
 	}
 	d.Open(t, cloudtest.Ann, s.Log).Close()
 }
