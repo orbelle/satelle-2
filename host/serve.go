@@ -400,6 +400,9 @@ func (f *Factory) does(a engine.Action) bool {
 }
 
 func (f *Factory) lapse() error {
+	if err := f.endsCut(f.goes); err != nil {
+		return err
+	}
 	for _, who := range []string{worker, f.me()} {
 		var held []string
 		f.Book.View(func(_ engine.Applied, state engine.State) {
