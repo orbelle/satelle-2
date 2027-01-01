@@ -206,7 +206,9 @@ type Stage struct {
 
 	Fills  time.Duration
 	Still  bool
+	Idle   bool
 	Settle func()
+	Site   web.Site
 	Stop   func()
 	Issuer *oidctest.Issuer
 	Mail   *posttest.Resend
@@ -270,6 +272,9 @@ func (s *Stage) StartServer(owner Person, hub string) *httptest.Server {
 	server := httptest.NewUnstartedServer(nil)
 	c := web.Config{Base: "http://" + server.Listener.Addr().String(), Hub: hub, Namespace: "stand-in", Email: owner.Email, Principal: owner.Principal, Version: s.Version, Fills: s.Fills, Still: s.Still}
 	running, stop := context.WithCancel(context.Background())
+	if s.Idle {
+		stop()
+	}
 	var works sync.WaitGroup
 	s.Stop = func() {
 		stop()
@@ -291,6 +296,7 @@ func (s *Stage) StartServer(owner Person, hub string) *httptest.Server {
 		c.GitHub = s.GitHub.App()
 	}
 	site := web.New(c, &oidc.RP{Issuer: s.Issuer.URL, ClientID: s.Issuer.ClientID, ClientSecret: s.Issuer.ClientSecret}, at, held, machine.New(at, hosts, c.Contents))
+	s.Site = site
 	works.Go(func() { site.Run(running) })
 	s.Settle = func() {
 		s.t.Helper()
