@@ -13,11 +13,14 @@ func (c call) installHooks(here string) error {
 	if len(c.args) != 0 {
 		return errUsage
 	}
+	return errors.Join(c.hooks(here)...)
+}
+
+func (c call) hooks(here string) (faults []error) {
 	all, err := host.InstallHooks(c.ctx, here, c.knows)
 	if err != nil {
-		return err
+		return []error{err}
 	}
-	var faults []error
 	for _, made := range all {
 		hooks := strings.Join(made.Hooks, ", ")
 		c.tookAway(made.Briefing)
@@ -32,9 +35,17 @@ func (c call) installHooks(here string) error {
 			c.say("git ignores %s, so no other checkout gets it: line %s of %s is %s", made.Path, by.Line, by.File, plain(by.Text))
 			c.say("take that line out, or add the file with git add --force")
 		}
-		faults = append(faults, made.Err)
+		if made.Err != nil {
+			faults = append(faults, made.Err)
+		}
 	}
-	return errors.Join(faults...)
+	return faults
+}
+
+func (c call) firstHooks(top string) {
+	for _, fault := range c.hooks(top) {
+		c.say("%s", plain(fault.Error()))
+	}
 }
 
 func (c call) tookAway(b host.Briefing) {

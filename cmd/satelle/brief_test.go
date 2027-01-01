@@ -226,7 +226,7 @@ func TestCheckNamesDeadHooksUntilTheyAreReplaced(t *testing.T) {
 	}
 }
 
-func TestANewFactoryHasTheBriefForEachProgram(t *testing.T) {
+func TestANewFactoryHasEveryHookOfEachProgram(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	source := w.factory
@@ -261,7 +261,7 @@ func TestANewFactoryHasTheBriefForEachProgram(t *testing.T) {
 		}
 		before := held()
 		if len(before) == 0 {
-			t.Errorf("%s: no program has the brief:\n%s", x.name, out)
+			t.Errorf("%s: no program has a hook:\n%s", x.name, out)
 		}
 		for name := range before {
 			if strings.HasPrefix(name, "deep/") {
@@ -269,11 +269,11 @@ func TestANewFactoryHasTheBriefForEachProgram(t *testing.T) {
 			}
 			w.contains(out, "wrote "+filepath.Join(w.factory, name)+":")
 		}
-		for _, program := range host.Briefed() {
-			w.contains(w.ok(program, "install", "brief"), "nothing to change")
+		if said := w.ok("install", "hooks"); !strings.Contains(said, "nothing to change") || strings.Contains(said, "wrote ") {
+			t.Errorf("%s: after init, install hooks says\n%s", x.name, said)
 		}
 		if after := held(); !maps.Equal(after, before) {
-			t.Errorf("%s: the commands made of\n%v\nthis:\n%v", x.name, before, after)
+			t.Errorf("%s: install hooks made of\n%v\nthis:\n%v", x.name, before, after)
 		}
 	}
 }
@@ -295,6 +295,25 @@ func TestInitKeepsWhatOthersWroteInTheSettingsOfAProgram(t *testing.T) {
 		if stop := hooks["Stop"]; len(stop) != 1 || len(stop[0].Hooks) != 1 || stop[0].Hooks[0].Type != "command" || stop[0].Hooks[0].Command != "./mine.sh" || len(hooks["SessionStart"]) != 1 {
 			t.Errorf("%s: the hooks are\n%s", name, data)
 		}
+	}
+}
+
+func TestInitMakesTheFactoryAndNamesTheLineByWhichGitIgnoresItsHooks(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	source := w.factory
+	for name, args := range map[string][]string{"alone": {"init"}, "from": {"init", "--from", source}} {
+		w.fresh(name)
+		ignores := filepath.Join(w.factory, ".gitignore")
+		w.write(ignores, "/bin/\n.claude/\n")
+		made := w.ok(args...)
+		_, says, found := strings.Cut(w.ok("install", "hooks"), "git ignores ")
+		says, _, _ = strings.Cut(says, "\nnothing to change")
+		if !found || !strings.Contains(made, "git ignores "+says) {
+			t.Errorf("%s: init does not say %q:\n%s", name, says, made)
+		}
+		w.contains(made, "git ignores "+filepath.Join(w.factory, ".claude/settings.json"), "line 2 of "+ignores+" is .claude/\n")
+		w.file("satelle.toml")
 	}
 }
 
@@ -322,7 +341,7 @@ func TestInitMakesTheFactoryAndNamesTheSettingsItLeaves(t *testing.T) {
 				w.must(os.Symlink(target, at))
 			}
 			out := w.ok(args...)
-			if !regexp.MustCompile(`(?m)^wrote no brief for claude into `+regexp.QuoteMeta(file)+`: \S`).MatchString(out) || strings.Contains(out, "wrote "+file) {
+			if !regexp.MustCompile(`(?m)^the hooks of claude are not installed in `+regexp.QuoteMeta(file)+`: \S`).MatchString(out) || strings.Contains(out, "wrote "+file) {
 				t.Errorf("%s, %s: init says\n%s", name, way, out)
 			}
 			if w.file("satelle.toml") == "" || w.file(".gitignore") == "" {
