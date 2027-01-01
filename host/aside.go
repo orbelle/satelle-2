@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/offers"
 	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
@@ -33,16 +34,9 @@ type (
 	notTaken = query.NotTaken
 )
 
-type ofAside struct {
-	File    string
-	Results []outcome
-}
-
 func resultsOf(h cloud.Host, file string) []outcome {
-	var o struct {
-		Aside ofAside `json:"aside"`
-	}
-	if json.Unmarshal(h.Offer, &o) != nil || o.Aside.File != file {
+	o := h.Offer.Said()
+	if o.Aside == nil || o.Aside.File != file {
 		return nil
 	}
 	return o.Aside.Results
@@ -90,10 +84,10 @@ func (a *asides) ready(file string) (aside, bool) {
 
 func (f *Factory) asideFiles() ([]string, error) { return filepath.Glob(f.runtime(asideFile + "*")) }
 
-func (f *Factory) offering(ctx context.Context) (named []cloud.Aside, offer json.RawMessage, err error) {
+func (f *Factory) offering(ctx context.Context) (named []cloud.Aside, offer offers.Received, err error) {
 	files, err := f.asideFiles()
 	if err != nil {
-		return nil, nil, err
+		return nil, offer, err
 	}
 	for _, file := range files {
 		a, ready := f.asides.ready(file)
@@ -102,13 +96,13 @@ func (f *Factory) offering(ctx context.Context) (named []cloud.Aside, offer json
 		}
 		known, err := f.recorded(file)
 		if err != nil {
-			return nil, nil, err
+			return nil, offer, err
 		}
 		if known {
 			continue
 		}
 		if _, err := f.store.after(a.last); err != nil {
-			return []cloud.Aside{{File: file, Events: a.events}}, f.offerWith(ctx, &ofAside{file, a.results}), nil
+			return []cloud.Aside{{File: file, Events: a.events}}, f.offerWith(ctx, &ofAside{File: file, Results: a.results}), nil
 		}
 	}
 	return nil, f.offer(ctx), nil

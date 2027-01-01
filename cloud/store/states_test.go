@@ -2,7 +2,6 @@ package store_test
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -12,6 +11,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
+	"github.com/orbelle/satelle/v2/cloud/offers/offertest"
 	"github.com/orbelle/satelle/v2/cloud/store"
 	"github.com/orbelle/satelle/v2/ledger"
 )
@@ -143,7 +143,7 @@ func TestNumbersAreCountedAgainOnlyWhenWhatTheyShowChanged(t *testing.T) {
 	must(t, err)
 	beats := func(offer string) {
 		t.Helper()
-		_, err := s.hub.Beat(t.Context(), who, "trial", cloud.Beat{Offer: json.RawMessage(offer)})
+		_, err := s.hub.Beat(t.Context(), who, "trial", cloud.Beat{Offer: offertest.Of(offer)})
 		must(t, err)
 	}
 	behind := func() store.Behind {

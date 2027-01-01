@@ -13,6 +13,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
+	"github.com/orbelle/satelle/v2/cloud/offers/offertest"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
 )
@@ -193,7 +194,7 @@ func TestTheNumberOfEachMachineComesFromItsLoad(t *testing.T) {
 		w.begin(id, worker)
 	}
 
-	other := func(takes int) json.RawMessage {
+	other := func(takes int) offertest.Received {
 		text, err := offerText(offer{Items: takes, Load: &cloud.Load{Number: takes, Most: 4, Why: "it is hot"}})
 		must(t, err)
 		return text

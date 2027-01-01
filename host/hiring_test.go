@@ -533,7 +533,7 @@ func TestANewPrimeWaitsForWhatTheOneBeforeMayStillHaveAskedFor(t *testing.T) {
 		case "said":
 			hears(poolOffer{Led: "the one before", Runs: "one"})
 			asks(now, "stop builder-1")
-			hears(poolOffer{Led: w.hiring.led, Said: &poolSaid{"one", engine.Passed, "stopped builder-1"}})
+			hears(poolOffer{Led: w.hiring.led, Said: &poolSaid{ID: "one", Verdict: engine.Passed, Text: "stopped builder-1"}})
 			asks(now, "list")
 		case "follows":
 			hears(poolOffer{Led: w.hiring.led})

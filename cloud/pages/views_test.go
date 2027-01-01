@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/offers/offertest"
 	"github.com/orbelle/satelle/v2/engine"
 )
 
@@ -568,7 +569,7 @@ func TestARowOfNextSaysWhatItWaitsForAndSinceWhen(t *testing.T) {
 	later("sto_cellar", func() { w.must(w.book.Move("sto_cellar", "cellar", "", "it is not its turn", patron)) })
 	at = at.Add(time.Hour)
 	nut := working(4, "nut")
-	nut.Offer = json.RawMessage(`{"items":2,"waits":{"sto_told":"no machine has a quill"}}`)
+	nut.Offer = offertest.Of(`{"items":2,"waits":{"sto_told":"no machine has a quill"}}`)
 	w.source.hosts = []cloud.Host{nut}
 	next := groupOf(w.page(home), "Next")
 	for id, want := range map[string]string{

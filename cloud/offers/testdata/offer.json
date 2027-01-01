@@ -1,0 +1,322 @@
+{
+  "items": 16201,
+  "cannot": "Cannot",
+  "full": "Full",
+  "room": {
+    "items": 74470,
+    "since": "2027-01-01T05:07:37Z",
+    "full": [
+      60022
+    ]
+  },
+  "ends": true,
+  "has": [
+    "Has"
+  ],
+  "lacks": {
+    "Lacks key": "Lacks"
+  },
+  "waits": {
+    "Waits key": "Waits"
+  },
+  "load": {
+    "at": "2026-12-31T17:30:22Z",
+    "measures": [
+      {
+        "name": "Load.Measures.Name",
+        "value": 66913.5,
+        "fault": "Load.Measures.Fault"
+      }
+    ],
+    "number": 64863,
+    "most": 9727,
+    "why": "Load.Why",
+    "by": "Load.By",
+    "dynamic": true,
+    "short": {
+      "measure": "Load.Short.Measure",
+      "why": "Load.Short.Why",
+      "since": "2027-01-01T00:27:32Z"
+    }
+  },
+  "places": [
+    "Places"
+  ],
+  "places_at": {
+    "PlacesAt key": [
+      "PlacesAt"
+    ]
+  },
+  "drains": [
+    "Drains"
+  ],
+  "nowhere": [
+    "Nowhere"
+  ],
+  "stops": true,
+  "kept": [
+    {
+      "Machine": 39672,
+      "Since": "2026-12-31T19:06:39Z",
+      "Until": "2026-12-31T23:51:58Z"
+    }
+  ],
+  "unbrought": [
+    {
+      "Event": 3384,
+      "Machine": 65829,
+      "Item": "Unbrought.Item",
+      "Step": "Unbrought.Step",
+      "Commit": "Unbrought.Commit",
+      "For": "Unbrought.For",
+      "Until": "2026-12-31T23:53:32Z"
+    }
+  ],
+  "runs": {
+    "version": "Runs.Version",
+    "commit": "Runs.Commit",
+    "build": "Runs.Build",
+    "unread": "Runs.Unread",
+    "stays": "Runs.Stays",
+    "waits": true
+  },
+  "making": true,
+  "turn": {
+    "host": 274,
+    "release": "Turn.Release",
+    "since": "2026-12-31T21:46:30Z"
+  },
+  "aside": {
+    "File": "Aside.File",
+    "Results": [
+      {
+        "Item": "Aside.Results.Item",
+        "Step": "Aside.Results.Step",
+        "Gate": "Aside.Results.Gate",
+        "Event": "Aside.Results.Event",
+        "Act": "Aside.Results.Act",
+        "Asks": true,
+        "For": 4127,
+        "Start": {
+          "Kind": "agent",
+          "Workflow": "Aside.Results.Start.Workflow",
+          "Step": "Aside.Results.Start.Step",
+          "Visit": 1,
+          "Attempt": 2,
+          "Agent": "Aside.Results.Start.Agent",
+          "Worker": "Aside.Results.Start.Worker"
+        },
+        "Result": {
+          "Gate": "Aside.Results.Result.Gate",
+          "Part": 1,
+          "Visit": 2,
+          "Attempt": 3,
+          "Revision": "Aside.Results.Result.Revision",
+          "Verdict": "passed",
+          "Reason": "Aside.Results.Result.Reason"
+        },
+        "Why": "Aside.Results.Why",
+        "Left": true
+      }
+    ]
+  },
+  "cut": [
+    {
+      "item": "Cut.Item",
+      "event": 8312,
+      "reason": "Cut.Reason"
+    }
+  ],
+  "refused": [
+    {
+      "ID": "Refused.ID",
+      "By": "Refused.By",
+      "Kind": "Refused.Kind",
+      "Act": "Refused.Act",
+      "Item": "Refused.Item",
+      "Reason": "Refused.Reason",
+      "SignedIn": "Refused.SignedIn"
+    }
+  ],
+  "notes": [
+    {
+      "ID": "Notes.ID",
+      "Item": "Notes.Item",
+      "Message": 41452,
+      "Session": "Notes.Session",
+      "At": "2026-12-31T11:24:57Z"
+    }
+  ],
+  "exceptions": [
+    {
+      "ID": "Exceptions.ID",
+      "Begun": {
+        "ID": "Exceptions.Begun.NewException.ID",
+        "Request": "Exceptions.Begun.NewException.Request",
+        "Repository": "Exceptions.Begun.NewException.Repository",
+        "Reason": "Exceptions.Begun.NewException.Reason",
+        "At": "2026-12-31T22:06:10Z",
+        "Until": "2026-12-31T10:43:38Z",
+        "Machine": "Exceptions.Begun.NewException.Machine",
+        "For": {
+          "Name": "Exceptions.Begun.For.Actor.Name",
+          "Kind": "Exceptions.Begun.For.Actor.Kind",
+          "Roles": [
+            "Exceptions.Begun.For.Actor.Roles"
+          ],
+          "SignedIn": "Exceptions.Begun.For.SignedIn"
+        }
+      },
+      "Ran": [
+        {
+          "Mark": "Exceptions.Ran.Mark",
+          "Command": "Exceptions.Ran.Command",
+          "At": "2026-12-31T16:22:20Z",
+          "Machine": "Exceptions.Ran.Machine"
+        }
+      ],
+      "Ended": {
+        "Mark": "Exceptions.Ended.ExceptionEnded.Mark",
+        "By": "Exceptions.Ended.ExceptionEnded.By",
+        "At": "2026-12-31T15:36:35Z",
+        "What": "Exceptions.Ended.ExceptionEnded.What",
+        "For": {
+          "Name": "Exceptions.Ended.For.Actor.Name",
+          "Kind": "Exceptions.Ended.For.Actor.Kind",
+          "Roles": [
+            "Exceptions.Ended.For.Actor.Roles"
+          ],
+          "SignedIn": "Exceptions.Ended.For.SignedIn"
+        }
+      }
+    }
+  ],
+  "short": "Short",
+  "type": "Type",
+  "tags": [
+    "Tags"
+  ],
+  "can_run": [
+    "CanRun"
+  ],
+  "max_stories": 969,
+  "heavy": [
+    "Heavy"
+  ],
+  "turns": {
+    "Turns key": "Turns"
+  },
+  "missing": [
+    "Missing"
+  ],
+  "files": [
+    "Files"
+  ],
+  "does": [
+    {
+      "event": 79976,
+      "what": "Does.What",
+      "ago": 49991,
+      "heard": 42685
+    }
+  ],
+  "scripts": [
+    {
+      "event": 60876,
+      "ended": true
+    }
+  ],
+  "session": "2027-01-01T06:10:48Z",
+  "check": {
+    "state": "Check.State",
+    "at": "2026-12-31T21:26:16Z",
+    "parts": [
+      {
+        "name": "Check.Parts.Name",
+        "passed": true,
+        "narrow": true,
+        "due": true,
+        "why": "Check.Parts.Why",
+        "at": "2026-12-31T22:23:30Z"
+      }
+    ],
+    "answered": [
+      "Check.Answered"
+    ]
+  },
+  "asks": [
+    {
+      "id": "Asks.ID",
+      "host": 22867,
+      "at": "2026-12-31T16:20:57Z"
+    }
+  ],
+  "heard": [
+    {
+      "name": "Heard.Agent.Name",
+      "program": "Heard.Agent.Program",
+      "model": "Heard.Agent.Model",
+      "effort": "Heard.Agent.Effort",
+      "change": "Heard.Agent.Change",
+      "fallback": "Heard.Agent.Fallback",
+      "state": "Heard.Agent.State",
+      "reason": "Heard.Agent.Reason",
+      "until": "2027-01-01T06:10:51Z",
+      "checked": "2026-12-31T16:23:34Z",
+      "named": true,
+      "head": {
+        "sequence": 64771,
+        "hash": "Heard.Head.Hash"
+      },
+      "answered": true,
+      "ran": {
+        "at": "2026-12-31T13:14:04Z",
+        "why": "Heard.Ran.Why"
+      }
+    }
+  ],
+  "absent": [
+    "Absent"
+  ],
+  "pool": {
+    "led": "Pool.Led",
+    "asks": {
+      "id": "Pool.Asks.ID",
+      "act": "Pool.Asks.Act",
+      "object": "Pool.Asks.Object",
+      "host": 85673
+    },
+    "runs": "Pool.Runs",
+    "said": {
+      "id": "Pool.Said.ID",
+      "verdict": "Pool.Said.Verdict",
+      "text": "Pool.Said.Text"
+    },
+    "shows": {
+      "At": "2026-12-31T17:09:57Z",
+      "Roles": [
+        {
+          "Role": "Pool.Shows.Roles.Role",
+          "Waiting": 32345,
+          "There": 88469,
+          "Coming": 48322,
+          "Wanted": 72786,
+          "Fewest": 55661,
+          "Most": 42123
+        }
+      ],
+      "Used": "Pool.Shows.Used",
+      "Lost": [
+        "Pool.Shows.Lost"
+      ],
+      "Call": "Pool.Shows.Call",
+      "Since": "2026-12-31T10:49:25Z",
+      "Why": "Pool.Shows.Why",
+      "Failure": {
+        "Call": "Pool.Shows.Failure.Call",
+        "Why": "Pool.Shows.Failure.Why",
+        "Next": "2027-01-01T04:37:07Z"
+      }
+    }
+  }
+}

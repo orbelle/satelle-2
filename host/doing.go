@@ -45,13 +45,6 @@ func (a *activity) hears(did string) {
 	}
 }
 
-type Doing struct {
-	Event uint64 `json:"event"`
-	What  string `json:"what,omitempty"`
-	Ago   int64  `json:"ago"`
-	Heard int64  `json:"heard"`
-}
-
 type Did struct {
 	What      string
 	At, Heard time.Time
@@ -171,9 +164,7 @@ func (f *Factory) did(h cloud.Host, here bool) map[uint64]Did {
 		data, _ := os.ReadFile(f.runtime(doingFile))
 		json.Unmarshal(data, &now)
 	} else {
-		var said offer
-		json.Unmarshal(h.Offer, &said)
-		now.Does = said.Does
+		now.Does = h.Offer.Said().Does
 	}
 	all := map[uint64]Did{}
 	for _, d := range now.Does {

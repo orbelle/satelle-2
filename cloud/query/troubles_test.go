@@ -10,13 +10,14 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/offers/offertest"
 	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/staff"
 )
 
 func hostWith(id int64, name, offer string, agents ...cloud.Agent) cloud.Host {
-	return cloud.Host{ID: id, Machine: name, This: id == 1, Prime: id == 1, Serves: true, Seen: noon, Offer: json.RawMessage(offer), Agents: agents}
+	return cloud.Host{ID: id, Machine: name, This: id == 1, Prime: id == 1, Serves: true, Seen: noon, Offer: offertest.Of(offer), Agents: agents}
 }
 
 func scribe(fallback, state string) cloud.Agent {
@@ -47,7 +48,7 @@ func TestEachKindOfTroubleIsAnActionWithItsKindAndForWhomItIs(t *testing.T) {
 	gone, idle := hostWith(2, "nut", has), hostWith(2, "nut", has)
 	gone.Gone, gone.Serves, idle.Serves = true, false, false
 	off := gone
-	off.Offer = json.RawMessage(`{"stops":true}`)
+	off.Offer = offertest.Of(`{"stops":true}`)
 	scribes := func(agents ...cloud.Agent) cloud.Host { return hostWith(1, "desk", has, agents...) }
 	clerk := cloud.Agent{Name: "clerk", Program: "pen", Model: "steel", State: cloud.Working}
 	signedOut := scribe("clerk", cloud.Failing)
@@ -463,8 +464,8 @@ func TestATroubleStaysWhileItsMachineHasNotSaidThatItIsOver(t *testing.T) {
 		"it does not answer":      {[]cloud.Host{desk, nut(func(h *cloud.Host) { h.Gone = true })}, 0, true, true},
 		"it does not serve":       {[]cloud.Host{desk, nut(func(h *cloud.Host) { h.Serves = false })}, 0, true, true},
 		"its limit is over":       {[]cloud.Host{desk, nut(func(*cloud.Host) {})}, 2 * time.Hour, true, false},
-		"it has it and works":     {[]cloud.Host{desk, nut(func(h *cloud.Host) { h.Offer, h.Agents = json.RawMessage(has), desk.Agents })}, 0, false, false},
-		"it is switched off":      {[]cloud.Host{desk, nut(func(h *cloud.Host) { h.Offer = json.RawMessage(`{"stops":true}`) })}, 0, false, false},
+		"it has it and works":     {[]cloud.Host{desk, nut(func(h *cloud.Host) { h.Offer, h.Agents = offertest.Of(has), desk.Agents })}, 0, false, false},
+		"it is switched off":      {[]cloud.Host{desk, nut(func(h *cloud.Host) { h.Offer = offertest.Of(`{"stops":true}`) })}, 0, false, false},
 		"it is taken out":         {[]cloud.Host{desk}, 0, false, false},
 		"the factory has another": {[]cloud.Host{hostWith(1, "desk", silent, other), nut(func(h *cloud.Host) { h.Gone = true })}, 0, false, false},
 	} {

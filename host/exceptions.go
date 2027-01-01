@@ -28,43 +28,7 @@ const (
 	refusedMark      = "refused "
 )
 
-type keptActor struct {
-	engine.Actor
-	SignedIn string `json:",omitempty"`
-}
-
-func keptOf(by engine.Actor) keptActor { return keptActor{by, by.SignedIn} }
-
-type keptOpening struct {
-	engine.NewException
-	For keptActor
-}
-
-type keptEnd struct {
-	engine.ExceptionEnded
-	For keptActor
-}
-
-type keptException struct {
-	ID    string
-	Begun *keptOpening      `json:",omitempty"`
-	Ran   []engine.OwnedRun `json:",omitempty"`
-	Ended *keptEnd          `json:",omitempty"`
-}
-
-func (k keptException) empty() bool { return k.Begun == nil && len(k.Ran) == 0 && k.Ended == nil }
-
-func (k keptException) without(all []engine.Exception, refused func(mark string) bool) keptException {
-	x := cmp.Or(engine.ExceptionIn(all, k.ID), &engine.Exception{})
-	if x.ID != "" || refused(k.ID) {
-		k.Begun = nil
-	}
-	k.Ran = slices.DeleteFunc(slices.Clone(k.Ran), func(r engine.OwnedRun) bool { return x.Has(r.Mark) || refused(r.Mark) })
-	if k.Ended != nil && (x.Ended != nil && x.Ended.Mark == k.Ended.Mark || refused(k.Ended.Mark)) {
-		k.Ended = nil
-	}
-	return k
-}
+func keptOf(by engine.Actor) keptActor { return keptActor{Actor: by, SignedIn: by.SignedIn} }
 
 func (f *Factory) exceptionFile(id string) string {
 	return f.runtime(exceptionsFolder, filepath.Base(id)+".json")
@@ -80,7 +44,7 @@ func (f *Factory) keptExceptions() (list []keptException, err error) {
 		if err != nil {
 			return nil, err
 		}
-		if !k.empty() {
+		if !k.Empty() {
 			list = append(list, k)
 		}
 	}
@@ -108,7 +72,7 @@ func (f *Factory) keepsException(id string, change func(k *keptException)) error
 		if err != nil {
 			return err
 		}
-		if change(&k); k.empty() {
+		if change(&k); k.Empty() {
 			if err := os.Remove(f.exceptionFile(id)); !errors.Is(err, os.ErrNotExist) {
 				return err
 			}
@@ -146,7 +110,7 @@ func (f *Factory) exceptions() ([]engine.Exception, error) {
 			all = append(all, engine.Exception{ID: k.ID, Repository: o.Repository, Reason: o.Reason, Request: o.Request, By: o.For.Name, At: o.At, Until: o.Until, Machine: o.Machine})
 			x = &all[len(all)-1]
 		}
-		x.Ran = append(slices.Clone(x.Ran), k.without([]engine.Exception{*x}, func(string) bool { return false }).Ran...)
+		x.Ran = append(slices.Clone(x.Ran), k.Without([]engine.Exception{*x}, func(string) bool { return false }).Ran...)
 		if x.Ended == nil && k.Ended != nil {
 			end := k.Ended.ExceptionEnded
 			end.By = k.Ended.For.Name
@@ -210,7 +174,7 @@ func (f *Factory) BeginException(ctx context.Context, repository, reason string,
 	if err := f.Book.BeginException(o, longest, by); err != nil {
 		return o, err
 	}
-	f.keepsToo([]string{o.ID}, func(k *keptException) { k.Begun = &keptOpening{o, keptOf(by)} })
+	f.keepsToo([]string{o.ID}, func(k *keptException) { k.Begun = &keptOpening{NewException: o, For: keptOf(by)} })
 	return o, nil
 }
 
@@ -268,7 +232,7 @@ func (f *Factory) KeepException(ctx context.Context, repository, reason string, 
 	if err := o.MayBegin(all, longest, time.Now()); err != nil {
 		return o, err
 	}
-	return o, f.keepsException(o.ID, func(k *keptException) { k.Begun = &keptOpening{o, keptOf(by)} })
+	return o, f.keepsException(o.ID, func(k *keptException) { k.Begun = &keptOpening{NewException: o, For: keptOf(by)} })
 }
 
 func (f *Factory) ending(what string, by engine.Actor) engine.ExceptionEnded {
@@ -291,7 +255,7 @@ func (f *Factory) EndException(what string, by engine.Actor) (ended []string, er
 	if ended, err = f.Book.EndException(end, by); err != nil {
 		return nil, err
 	}
-	f.keepsToo(ended, func(k *keptException) { k.Ended = &keptEnd{end, keptOf(by)} })
+	f.keepsToo(ended, func(k *keptException) { k.Ended = &keptEnd{ExceptionEnded: end, For: keptOf(by)} })
 	return ended, nil
 }
 
@@ -320,7 +284,7 @@ func (f *Factory) KeepExceptionEnd(what string, by engine.Actor) (ended []string
 		return nil, engine.NoException
 	}
 	for _, x := range left {
-		if err := f.keepsException(x.ID, func(k *keptException) { k.Ended = &keptEnd{end, keptOf(by)} }); err != nil {
+		if err := f.keepsException(x.ID, func(k *keptException) { k.Ended = &keptEnd{ExceptionEnded: end, For: keptOf(by)} }); err != nil {
 			return ended, err
 		}
 		ended = append(ended, x.ID)
@@ -351,13 +315,13 @@ func (f *Factory) exceptionsLeft() ([]keptException, error) {
 	}
 	var left []keptException
 	for _, k := range kept {
-		now := k.without(all, refused)
+		now := k.Without(all, refused)
 		if len(now.Ran) != len(k.Ran) || (now.Begun == nil) != (k.Begun == nil) || (now.Ended == nil) != (k.Ended == nil) {
-			if err := f.keepsException(k.ID, func(k *keptException) { *k = k.without(all, refused); now = *k }); err != nil {
+			if err := f.keepsException(k.ID, func(k *keptException) { *k = k.Without(all, refused); now = *k }); err != nil {
 				return nil, err
 			}
 		}
-		if !now.empty() {
+		if !now.Empty() {
 			left = append(left, now)
 		}
 	}
@@ -399,11 +363,8 @@ func (f *Factory) TakeExceptions(from Carried) error {
 
 func (f *Factory) exceptionsOf(hosts []cloud.Host, head cloud.Head) (faults error) {
 	for _, h := range hosts {
-		var said struct {
-			Exceptions []keptException `json:"exceptions"`
-		}
-		if !h.This && json.Unmarshal(h.Offer, &said) == nil {
-			faults = errors.Join(faults, f.takeExceptions(said.Exceptions, hosts, head, h.ID, h.Principal))
+		if !h.This {
+			faults = errors.Join(faults, f.takeExceptions(h.Offer.Said().Exceptions, hosts, head, h.ID, h.Principal))
 		}
 	}
 	return errors.Join(faults, f.carryExceptions())
@@ -447,7 +408,7 @@ func (f *Factory) carryException(k keptException, who func(act, mark string, by 
 	if err != nil {
 		return err
 	}
-	k = k.without(all, func(mark string) bool { return f.Book.Did(refusedMark + mark) })
+	k = k.Without(all, func(mark string) bool { return f.Book.Did(refusedMark + mark) })
 	if o := k.Begun; o != nil {
 		by, err := who(ExceptionBegin, k.ID, o.For)
 		if err == nil {

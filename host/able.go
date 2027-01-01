@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
-	"github.com/orbelle/satelle/v2/cloud/query"
+	"github.com/orbelle/satelle/v2/cloud/offers"
 	"github.com/orbelle/satelle/v2/engine"
 )
 
@@ -304,14 +304,6 @@ func (a *able) hasLooked() bool {
 	return a.looked
 }
 
-func (o offer) hasNot(needs []string) (why string, surely bool) {
-	return query.HasNot(o.Has, o.Lacks, needs)
-}
-
-func (o offer) missing(needs []string) []string {
-	return slices.DeleteFunc(slices.Clone(needs), func(need string) bool { return o.Lacks[need] == "" })
-}
-
 func (a *able) learn(need string, good, bad time.Duration, look func() error) {
 	began := time.Now()
 	a.mu.Lock()
@@ -489,7 +481,7 @@ func (f *Factory) drains() (items []string) {
 	return items
 }
 
-func (f *Factory) offer(ctx context.Context) json.RawMessage { return f.offerWith(ctx, nil) }
+func (f *Factory) offer(ctx context.Context) offers.Received { return f.offerWith(ctx, nil) }
 
 func (f *Factory) given(ctx context.Context) string {
 	c, err := f.Config(ctx)
@@ -509,7 +501,7 @@ func (f *Factory) fullName() string {
 	return name
 }
 
-func (f *Factory) offerWith(ctx context.Context, aside *ofAside) json.RawMessage {
+func (f *Factory) offerWith(ctx context.Context, aside *ofAside) offers.Received {
 	o := f.ownOffer()
 	o.Runs, o.Room = f.running(), f.crowd.now()
 	refused, notes, drains, missing := f.refusals(), f.givens(), f.drains(), f.missingNow()
@@ -562,9 +554,6 @@ func (f *Factory) offerWith(ctx context.Context, aside *ofAside) json.RawMessage
 			return true
 		})
 	})
-	text, err := json.Marshal(o)
-	if err != nil {
-		return nil
-	}
-	return text
+	said, _ := offers.Write(o)
+	return said
 }

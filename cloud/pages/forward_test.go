@@ -19,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/offers/offertest"
 	"github.com/orbelle/satelle/v2/cloud/pages"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
@@ -27,8 +28,8 @@ import (
 func varied(t *testing.T) *world {
 	t.Helper()
 	w := newWorld(t)
-	w.source.hosts = []cloud.Host{{ID: 4, Machine: "nut", Prime: true, Serves: true}, {ID: 7, Machine: "box", Serves: true, Offer: json.RawMessage(`{"items":1}`)},
-		{ID: 9, Machine: "old", Gone: true, Offer: json.RawMessage(`{"items":1}`)}}
+	w.source.hosts = []cloud.Host{{ID: 4, Machine: "nut", Prime: true, Serves: true}, {ID: 7, Machine: "box", Serves: true, Offer: offertest.Of(`{"items":1}`)},
+		{ID: 9, Machine: "old", Gone: true, Offer: offertest.Of(`{"items":1}`)}}
 	w.apply(func(set *engine.Set) {
 		wishing(set)
 		set.People = map[string][]string{"ann": {"patron"}, "bo": {}}

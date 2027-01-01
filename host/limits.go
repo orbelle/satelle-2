@@ -13,14 +13,10 @@ import (
 
 func (f *Factory) knows(head cloud.Head) bool { return f.store.holds(head.Sequence, head.Hash) }
 
-func (n lately) ended(p engine.Probe, holds func(cloud.Head) bool) bool {
-	return n.State == cloud.AtLimit && p.Ended != 0 && (n.Head.Sequence < p.Ended || !holds(n.Head))
-}
-
 func stand(kept map[string]lately, probes map[engine.Account]engine.Probe, holds func(cloud.Head) bool) map[string]cloud.Agent {
 	all := map[string]cloud.Agent{}
 	for name, n := range kept {
-		if !n.ended(probes[engine.Account{Agent: name, Program: n.Program, Model: n.Model}], holds) {
+		if !n.Ended(probes[engine.Account{Agent: name, Program: n.Program, Model: n.Model}], holds) {
 			all[name] = n.Agent
 		}
 	}
@@ -46,14 +42,6 @@ func (f *Factory) probes(name string, a Agent, now time.Time) bool {
 	return err == nil && !(a.is(n.Agent) && n.Head.Sequence >= p.Asked && f.knows(n.Head))
 }
 
-func (o offer) heardOf(name string) lately {
-	i := slices.IndexFunc(o.Heard, func(n lately) bool { return n.Name == name })
-	if i < 0 {
-		return lately{}
-	}
-	return o.Heard[i]
-}
-
 func (f *Factory) limitedElsewhere(name string, a Agent, now time.Time) bool {
 	var p *engine.Probe
 	last, _ := f.Book.Head()
@@ -63,7 +51,7 @@ func (f *Factory) limitedElsewhere(name string, a Agent, now time.Time) bool {
 			return false
 		}
 		o, _ := offered(h)
-		n := o.heardOf(name)
+		n := heardOf(o, name)
 		if !a.is(n.Agent) || n.State != cloud.AtLimit || !n.Named || !now.Before(n.Until) {
 			return false
 		}
@@ -71,7 +59,7 @@ func (f *Factory) limitedElsewhere(name string, a Agent, now time.Time) bool {
 			_, _, found := f.probe(name, a)
 			p = &found
 		}
-		return !n.ended(*p, holds)
+		return !n.Ended(*p, holds)
 	})
 }
 
@@ -131,7 +119,7 @@ func (f *Factory) noteLimit(name string, a Agent, all []hearing, now time.Time) 
 		return engine.AtMachine{Account: account, ID: at.host.ID, Host: recordedAs(at.host)}
 	}
 	said := func(at hearing) error {
-		n := at.offer.heardOf(name)
+		n := heardOf(at.offer, name)
 		return f.Book.Note(engine.OpLimitSaid, "", engine.LimitSaid{AtMachine: on(at), Until: n.Until, Named: n.Named, Reason: n.Reason}, satelle)
 	}
 	from := p.SaidAt
@@ -143,14 +131,14 @@ func (f *Factory) noteLimit(name string, a Agent, all []hearing, now time.Time) 
 	}
 	var latest *hearing
 	for i, at := range all {
-		n := at.offer.heardOf(name)
+		n := heardOf(at.offer, name)
 		if !a.is(n.Agent) {
 			continue
 		}
 		if stands && p.Said != 0 && n.Answered && n.Head.Sequence >= p.Said && f.knows(n.Head) {
 			return f.Book.Note(engine.OpLimitEnded, "", on(at), satelle)
 		}
-		if n.State != cloud.AtLimit || !now.Before(n.Until) || n.ended(p, f.knows) || !stands && !n.Named {
+		if n.State != cloud.AtLimit || !now.Before(n.Until) || n.Ended(p, f.knows) || !stands && !n.Named {
 			continue
 		}
 		spot := spot{at.host.ID, name}
@@ -160,11 +148,11 @@ func (f *Factory) noteLimit(name string, a Agent, all []hearing, now time.Time) 
 		if told := f.told.at[spot]; !stands && told.After(from) {
 			from = told
 		}
-		if latest == nil || n.Until.After(latest.offer.heardOf(name).Until) {
+		if latest == nil || n.Until.After(heardOf(latest.offer, name).Until) {
 			latest = &all[i]
 		}
 	}
-	if stands && latest != nil && latest.offer.heardOf(name).Until.After(limit.Until) {
+	if stands && latest != nil && heardOf(latest.offer, name).Until.After(limit.Until) {
 		return said(*latest)
 	}
 	if stands && !limit.Named || !stands && latest == nil || now.Sub(from) < a.again() {
@@ -185,7 +173,7 @@ func (f *Factory) noteLimit(name string, a Agent, all []hearing, now time.Time) 
 func askerOf(name string, a Agent, last int64, all []hearing) (asker hearing, found bool) {
 	order := func(at hearing) int {
 		rank := 0
-		if !a.is(at.offer.heardOf(name).Agent) {
+		if !a.is(heardOf(at.offer, name).Agent) {
 			rank = 2
 		}
 		if at.host.ID <= last {

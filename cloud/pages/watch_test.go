@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/offers/offertest"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
 )
@@ -75,7 +76,7 @@ func TestTheMarkChangesWithTheLedgerAndTheMachinesAC3(t *testing.T) {
 		t.Error("AC3: a beat changes the mark")
 	}
 	loaded := nut
-	loaded.Offer = json.RawMessage(strings.Replace(string(nut.Offer), "93.5", "12.5", 1))
+	loaded.Offer = offertest.Of(strings.Replace(offertest.Text(nut.Offer), "93.5", "12.5", 1))
 	w.source.beat(loaded, attic)
 	if w.mark("") != narrow || w.mark("?all=1") == wide {
 		t.Error("AC3: a load changes the mark of a page that does not show it, or not of one that does")
@@ -84,7 +85,7 @@ func TestTheMarkChangesWithTheLedgerAndTheMachinesAC3(t *testing.T) {
 		t.Error("a new measure of a calm machine changes the mark of Active")
 	}
 	reasoned := nut
-	reasoned.Offer = json.RawMessage(strings.Replace(string(nut.Offer), "the most is 80%", "the most is 85%", 1))
+	reasoned.Offer = offertest.Of(strings.Replace(offertest.Text(nut.Offer), "the most is 80%", "the most is 85%", 1))
 	w.source.beat(reasoned, attic)
 	if w.mark("") != narrow || w.mark("?all=1") == wide {
 		t.Error("a new reason of the load changes the mark of a page that does not show it, or not of one that does")
@@ -103,7 +104,7 @@ func TestTheMarkChangesWithTheLedgerAndTheMachinesAC3(t *testing.T) {
 	}
 
 	taking := w.mark("?less=1")
-	held.Offer = json.RawMessage(strings.Replace(string(held.Offer), `"by":"cpu use"`, `"by":"free memory"`, 1))
+	held.Offer = offertest.Of(strings.Replace(offertest.Text(held.Offer), `"by":"cpu use"`, `"by":"free memory"`, 1))
 	w.source.beat(nut, held)
 	if w.mark("?less=1") == taking {
 		t.Error("another limit at the same number does not change the mark of the pages that show it")

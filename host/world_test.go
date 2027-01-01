@@ -2,7 +2,6 @@ package host
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -14,6 +13,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/offers"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/internal/pgtest"
 	"github.com/orbelle/satelle/v2/internal/testutil"
@@ -236,11 +236,11 @@ func (w *trial) checkPasses() {
 	}
 }
 
-func offerText(o offer) ([]byte, error) {
+func offerText(o offer) (offers.Received, error) {
 	if o.Check == nil {
 		o.Check = &cloud.Check{State: cloud.CheckPassed}
 	}
-	return json.Marshal(o)
+	return offers.Write(o)
 }
 
 func must(t *testing.T, err error) {

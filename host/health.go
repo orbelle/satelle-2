@@ -44,15 +44,6 @@ func short(text string) string {
 	return text
 }
 
-type lately struct {
-	cloud.Agent
-	Named    bool       `json:"named,omitempty"`
-	Head     cloud.Head `json:"head,omitzero"`
-	Answered bool       `json:"answered,omitempty"`
-
-	Ran *ranCommand `json:"ran,omitempty"`
-}
-
 func (f *Factory) results() (map[string]lately, error) {
 	kept := map[string]lately{}
 	data, err := os.ReadFile(f.runtime(checksFile))

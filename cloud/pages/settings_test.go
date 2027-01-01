@@ -1,7 +1,6 @@
 package pages_test
 
 import (
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -12,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/offers/offertest"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/internal/browsertest"
 )
@@ -73,7 +73,7 @@ func TestMachinesShowsTheValuesInForce(t *testing.T) {
 	w.takesOver(engine.RunningChange{Key: "machine.items", To: "9"})
 	is("without a value", "dynamic", "dynamic")
 	said := working(5, "attic")
-	said.Offer = json.RawMessage(`{"max_stories":2}`)
+	said.Offer = offertest.Of(`{"max_stories":2}`)
 	w.source.beat(working(4, "nut"), said)
 	is("with a number that a machine said", "dynamic", "2")
 	w.has("the opened machine that said its number", words(w.openedAt(plants, "machine-5")), "Max stories 2 said by the machine when it joined")
@@ -108,7 +108,7 @@ func TestAnOpenedMachineShowsItsTypeAndWhereItComesFrom(t *testing.T) {
 	}
 	w.takesOver()
 	box := working(5, "attic")
-	box.Offer = json.RawMessage(`{"type":"dedicated"}`)
+	box.Offer = offertest.Of(`{"type":"dedicated"}`)
 	w.source.beat(working(4, "nut"), box)
 	is := func(when, nut, attic string) {
 		t.Helper()
@@ -219,10 +219,10 @@ func TestTheViewOfAMachineShowsWhatTheFileSaysBesideASettingThatDiffers(t *testi
 			w := newWorld(t)
 			nut := working(4, "nut")
 			if c.said != "" {
-				nut.Offer = json.RawMessage(`{"type":"` + c.said + `"}`)
+				nut.Offer = offertest.Of(`{"type":"` + c.said + `"}`)
 			}
 			if c.stories != 0 {
-				nut.Offer = json.RawMessage(fmt.Sprintf(`{"max_stories":%d}`, c.stories))
+				nut.Offer = offertest.Of(fmt.Sprintf(`{"max_stories":%d}`, c.stories))
 			}
 			w.source.beat(nut)
 			w.takesOver()

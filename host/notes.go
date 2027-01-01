@@ -24,14 +24,6 @@ const (
 	partOfNote = 3000
 )
 
-type givenNote struct {
-	ID      string
-	Item    string
-	Message uint64
-	Session string
-	At      time.Time
-}
-
 func (f *Factory) givesNotes(program, session string, it engine.Item) (string, error) {
 	satelle, err := os.Executable()
 	if err != nil {
@@ -171,7 +163,7 @@ func (f *Factory) gave(h handout, item, session string, at time.Time) error {
 		}) {
 			continue
 		}
-		g := givenNote{newUUID(), item, h.ids[i], session, at}
+		g := givenNote{ID: newUUID(), Item: item, Message: h.ids[i], Session: session, At: at}
 		data, err := json.Marshal(g)
 		if err == nil {
 			err = os.MkdirAll(f.runtime("given"), 0o700)
@@ -198,15 +190,11 @@ func (f *Factory) givens() []givenNote {
 
 func (f *Factory) noteGivens(hosts []cloud.Host) error {
 	for _, h := range hosts {
-		var said struct {
-			Notes []givenNote `json:"notes"`
-		}
+		notes := h.Offer.Said().Notes
 		if h.This {
-			said.Notes = f.givens()
-		} else if json.Unmarshal(h.Offer, &said) != nil {
-			continue
+			notes = f.givens()
 		}
-		for _, g := range said.Notes {
+		for _, g := range notes {
 			if g.ID == "" || f.Book.Did(g.ID) {
 				continue
 			}

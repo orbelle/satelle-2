@@ -143,7 +143,7 @@ func TestAMachineOffersAWordWhileItsScriptPasses(t *testing.T) {
 				t.Helper()
 				must(t, m.learn(t.Context()))
 				o := m.able.offer(nil)
-				if got := o.words(); !slices.Equal(got, want) || !slices.Equal(m.ownWords().words(), want) || !strings.Contains(o.Lacks[scanner], "no scanner here") {
+				if got := wordsOf(o); !slices.Equal(got, want) || !slices.Equal(wordsOf(m.ownWords()), want) || !strings.Contains(o.Lacks[scanner], "no scanner here") {
 					t.Errorf("it offers %q and not %q, and lacks %v", got, want, o.Lacks)
 				}
 				if c := m.checkNow(); c.State != cloud.CheckPassed || slices.ContainsFunc(c.Parts, func(p cloud.Part) bool { return isWord(p.Name) }) || len(m.Factory.lacking()) != 0 {

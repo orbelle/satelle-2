@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -13,6 +12,8 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/offers"
+	"github.com/orbelle/satelle/v2/cloud/offers/offertest"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/host"
 	"github.com/orbelle/satelle/v2/ledger"
@@ -76,8 +77,8 @@ func TestStatusNamesTheServerTheRoleAndThePage(t *testing.T) {
 func TestStatusSaysWhichHostCannotWorkAndWhy(t *testing.T) {
 	t.Parallel()
 	s := busy()
-	s.Joined.Hosts = append(s.Joined.Hosts, cloud.Host{ID: 2, Machine: "mac", Offer: json.RawMessage(`{"items":0,"cannot":"the commit is away"}`)},
-		cloud.Host{ID: 3, Machine: "pi", Offer: json.RawMessage(`{"items":0,"cannot":"the commit is lost"}`)})
+	s.Joined.Hosts = append(s.Joined.Hosts, cloud.Host{ID: 2, Machine: "mac", Offer: offertest.Of(`{"items":0,"cannot":"the commit is away"}`)},
+		cloud.Host{ID: 3, Machine: "pi", Offer: offertest.Of(`{"items":0,"cannot":"the commit is lost"}`)})
 	s.Runs = []host.Line{{Item: "sto_a", Step: "validate", What: "gate tests", Since: ago(time.Minute), Host: "mac (host 2)"}}
 	var out bytes.Buffer
 	call{out: &out}.print(s)
@@ -125,7 +126,7 @@ func TestStatusNamesAnAgentThatFailsOnAnotherMachine(t *testing.T) {
 	s := busy()
 	parts := []cloud.Part{{Name: "agent planner", Passed: true}, {Name: "agent coder", Narrow: true, Why: "API Error: 500; its fallback spare answers", At: *ago(time.Minute)}}
 	at := func(id int64, machine, state string, parts ...cloud.Part) cloud.Host {
-		offer, err := json.Marshal(map[string]any{"check": cloud.Check{State: state, Parts: parts}})
+		offer, err := offers.Write(offers.Offer{Check: &cloud.Check{State: state, Parts: parts}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -168,7 +169,7 @@ func TestStatusNamesAnAgentToChange(t *testing.T) {
 func TestStatusNamesWhatAMachineLacksAndWhy(t *testing.T) {
 	t.Parallel()
 	s := busy()
-	offer := json.RawMessage(`{"lacks":{"tool pen":"the sum is another","agent scribe":"shown elsewhere"}}`)
+	offer := offertest.Of(`{"lacks":{"tool pen":"the sum is another","agent scribe":"shown elsewhere"}}`)
 	s.Lacks = []cloud.Lack{{What: "the hub", Why: "it does not answer"}}
 	s.Joined.Hosts = append(s.Joined.Hosts, cloud.Host{ID: 2, Machine: "mac", Offer: offer}, cloud.Host{ID: 3, Machine: "pi", Offer: offer, Gone: true}, cloud.Host{ID: 4, Machine: "own", This: true, Offer: offer})
 	if text := printed(s); !regexp.MustCompile(`machines lack\n +nut +the hub +it does not answer\n +mac +tool pen +the sum is another\n`).MatchString(text) || strings.Contains(text, "scribe") || strings.Count(text, "tool pen") != 1 {
@@ -250,7 +251,7 @@ func TestTheLogNamesMachines(t *testing.T) {
 		want []string
 	}{
 		"one":                  {said(nut, checked(1, "nut (host 1)")), []string{"machine.checked coder on m1 working"}},
-		"one with an alias":    {said([]cloud.Host{{ID: 1, Machine: "nut", Offer: json.RawMessage(`{"short":"desk"}`)}}, checked(1, "nut (host 1)")), []string{"on desk working"}},
+		"one with an alias":    {said([]cloud.Host{{ID: 1, Machine: "nut", Offer: offertest.Of(`{"short":"desk"}`)}}, checked(1, "nut (host 1)")), []string{"on desk working"}},
 		"no server":            {said(nil, checked(1, "nut")), []string{"machine.checked coder on nut working"}},
 		"another of the name":  {said(append(nut, cloud.Host{ID: 2, Machine: "nut"}), checked(1, "nut (host 1)")), []string{"on m1 working"}},
 		"another that is gone": {said(nut, checked(1, "nut (host 1)"), checked(2, "nut (host 4)")), []string{"on m1 working", "on nut (machine 4) working"}},
@@ -413,7 +414,7 @@ func TestProgramsStillReadTheNamesTheyKnow(t *testing.T) {
 func TestStatusShowsTheLoadAndWhy(t *testing.T) {
 	t.Parallel()
 	s := busy()
-	s.Joined.Hosts = append(s.Joined.Hosts, cloud.Host{ID: 2, Machine: "mac", Serves: true, Offer: json.RawMessage(`{"load":{"number":1,"most":4,"why":"free memory is 5%"}}`)})
+	s.Joined.Hosts = append(s.Joined.Hosts, cloud.Host{ID: 2, Machine: "mac", Serves: true, Offer: offertest.Of(`{"load":{"number":1,"most":4,"why":"free memory is 5%"}}`)})
 	said := func(name string, want ...string) {
 		t.Helper()
 		text := printed(s)
@@ -431,7 +432,7 @@ func TestStatusShowsTheLoadAndWhy(t *testing.T) {
 
 	const short = "free memory is 7% and the least is 10%"
 	s.Machine = &cloud.Load{Number: 3, Most: 4, By: "cpu use", Why: "all is within the limits", Measures: []cloud.Measure{{Name: "free memory", Value: 6}}, Short: &cloud.Shortage{Why: short}}
-	s.Joined.Hosts[1].Offer = json.RawMessage(`{"load":{"number":1,"most":4,"why":"all is within the limits","by":"cpu use","measures":[{"name":"free memory","value":5}],"short":{"why":"` + short + `"}}}`)
+	s.Joined.Hosts[1].Offer = offertest.Of(`{"load":{"number":1,"most":4,"why":"all is within the limits","by":"cpu use","measures":[{"name":"free memory","value":5}],"short":{"why":"` + short + `"}}}`)
 	text := printed(s)
 	for _, want := range []string{"\nload: takes no new work, short of memory: " + short + "\nfree memory 6%\n", "  takes no new work, short of memory: " + short + "; free memory 5%"} {
 		if !strings.Contains(text, want) || strings.Contains(text, "at once: ") || strings.Contains(text, "held back by cpu use") {
@@ -467,7 +468,7 @@ func TestStatusSaysMaxStoriesBesideTheNumberInForce(t *testing.T) {
 	rests := busy()
 	rests.Items = 0
 	rests.Joined.Hosts = []cloud.Host{{ID: 1, Machine: "nut", Prime: true, This: true},
-		{ID: 2, Machine: "box", Serves: true, Offer: json.RawMessage(`{"load":{"number":2,"most":4,"why":"all is within the limits","measures":[{"name":"cpu use","value":3}]}}`)}}
+		{ID: 2, Machine: "box", Serves: true, Offer: offertest.Of(`{"load":{"number":2,"most":4,"why":"all is within the limits","measures":[{"name":"cpu use","value":3}]}}`)}}
 	rests.Joined.Stories = map[int64]host.Stories{1: {Max: 4, Now: 3}, 2: {}}
 	for want, text := range map[string]string{`\nmax_stories 0, takes nothing new\n(.*\n)?load: cpu use 20%\n`: printed(s), `\n  box .*  max_stories 0, takes nothing new +cpu use 3%`: printed(rests)} {
 		if !regexp.MustCompile(want).MatchString(text) || strings.Contains(text, "at once") {
@@ -476,7 +477,7 @@ func TestStatusSaysMaxStoriesBesideTheNumberInForce(t *testing.T) {
 	}
 	const short = "free memory is 7% and the least is 10%"
 	s.Machine.Short = &cloud.Shortage{Why: short}
-	rests.Joined.Hosts[1].Offer = json.RawMessage(`{"load":{"number":2,"most":4,"why":"all is within the limits","measures":[{"name":"cpu use","value":3}],"short":{"why":"` + short + `"}}}`)
+	rests.Joined.Hosts[1].Offer = offertest.Of(`{"load":{"number":2,"most":4,"why":"all is within the limits","measures":[{"name":"cpu use","value":3}],"short":{"why":"` + short + `"}}}`)
 	const says = `takes no new work, short of memory: ` + short
 	for want, text := range map[string]string{`\nmax_stories 0, takes nothing new\n(.*\n)?load: ` + says + `\ncpu use 20%\n`: printed(s), `\n  box .*  max_stories 0, takes nothing new +` + says + `; cpu use 3%`: printed(rests)} {
 		if !regexp.MustCompile(want).MatchString(text) || strings.Contains(text, "at once") {
@@ -488,7 +489,7 @@ func TestStatusSaysMaxStoriesBesideTheNumberInForce(t *testing.T) {
 func TestStatusSaysTheTypeTheLoadAndTheLimitThatHoldsAMachineBack(t *testing.T) {
 	t.Parallel()
 	s := busy()
-	offer := func(load string) json.RawMessage { return json.RawMessage(`{"load":` + load + `}`) }
+	offer := func(load string) offertest.Received { return offertest.Of(`{"load":` + load + `}`) }
 	s.Joined.Hosts = []cloud.Host{{ID: 1, Machine: "nut", Prime: true, This: true},
 		{ID: 2, Machine: "box", Serves: true, Offer: offer(`{"number":2,"most":4,"why":"all is within the limits for 15s","by":"io pressure","measures":[{"name":"io pressure","value":3}]}`)},
 		{ID: 3, Machine: "attic", Serves: true, Offer: offer(`{"number":4,"most":4,"why":"all is within the limits","measures":[{"name":"cpu use","value":97}]}`)}}
@@ -522,9 +523,9 @@ func TestStatusSaysTheTypeTheLoadAndTheLimitThatHoldsAMachineBack(t *testing.T) 
 func TestStatusSaysWhyAMachineTakesNothing(t *testing.T) {
 	t.Parallel()
 	s := busy()
-	pressed := json.RawMessage(`{"full":"this machine is under pressure: io is 44% and the most is 30%"}`)
+	pressed := offertest.Of(`{"full":"this machine is under pressure: io is 44% and the most is 30%"}`)
 	s.Joined.Hosts = append(s.Joined.Hosts, cloud.Host{ID: 2, Machine: "mac", Serves: true, Offer: pressed}, cloud.Host{ID: 3, Machine: "pi", Offer: pressed},
-		cloud.Host{ID: 4, Machine: "calm", Serves: true, Offer: json.RawMessage(`{"items":2}`)})
+		cloud.Host{ID: 4, Machine: "calm", Serves: true, Offer: offertest.Of(`{"items":2}`)})
 	lines := map[string]string{}
 	for line := range strings.Lines(printed(s)) {
 		if words := strings.Fields(line); len(words) != 0 {
@@ -560,8 +561,8 @@ func TestAHostThatStandsByWaitsOnlyForItsOwnWorkToChangeItsProgram(t *testing.T)
 
 func TestStatusMarksTheHostThatDiffersFromThePrime(t *testing.T) {
 	t.Parallel()
-	runs := func(version, commit, build, more string) json.RawMessage {
-		return json.RawMessage(fmt.Sprintf(`{"runs":{"version":%q,"commit":%q,"build":%q%s}}`, version, commit, build, more))
+	runs := func(version, commit, build, more string) offertest.Received {
+		return offertest.Of(fmt.Sprintf(`{"runs":{"version":%q,"commit":%q,"build":%q%s}}`, version, commit, build, more))
 	}
 	s := busy()
 	s.Joined.Hosts = []cloud.Host{
@@ -597,8 +598,8 @@ func TestStatusMarksTheHostThatDiffersFromThePrime(t *testing.T) {
 func TestStatusSaysThatAMachineMakesItsStateOrWaitsForItsTurn(t *testing.T) {
 	t.Parallel()
 	const makes, noLead, off, waits = "it makes its state", " and does not lead yet", "its serve does not run", "it waits for its turn to take the release of the lead"
-	runs := func(version, more string) json.RawMessage {
-		return json.RawMessage(fmt.Sprintf(`{"runs":{"version":%q,"commit":"4567cdef","build":"release"%s`, version, more))
+	runs := func(version, more string) offertest.Received {
+		return offertest.Of(fmt.Sprintf(`{"runs":{"version":%q,"commit":"4567cdef","build":"release"%s`, version, more))
 	}
 	s := busy()
 	s.Joined.Hosts = []cloud.Host{
@@ -636,7 +637,7 @@ func TestStatusSaysThatThisProgramCannotReadTheAppliedCommit(t *testing.T) {
 	t.Parallel()
 	s := busy()
 	s.Unread, s.Items = "the applied commit 0123456789ab: satelle.toml: unknown key machine.new", 0
-	s.Joined.Hosts = []cloud.Host{{ID: 1, Machine: "nut", Prime: true, Offer: json.RawMessage(`{"runs":{"version":"2.9.2","commit":"4567cdef","build":"release"}}`)}, {ID: 2, Machine: "mac", This: true}}
+	s.Joined.Hosts = []cloud.Host{{ID: 1, Machine: "nut", Prime: true, Offer: offertest.Of(`{"runs":{"version":"2.9.2","commit":"4567cdef","build":"release"}}`)}, {ID: 2, Machine: "mac", This: true}}
 	want := "this program is " + version() + ", which cannot read " + s.Unread + ", and the lead runs satelle 2.9.2 commit 4567cdef release"
 	if text := printed(s); !strings.Contains(text, want) || strings.Contains(text, "at most 0") {
 		t.Errorf("status does not say %q:\n%s", want, text)
@@ -664,7 +665,7 @@ func TestStatusSaysWhyNothingNewStarts(t *testing.T) {
 			"nothing new starts, because its time as lead ended at " + late.Format(time.TimeOnly) + " and another may be named; what runs goes on"},
 		"a machine that is alone": {func(*host.Joined) {}, "work goes on, because no other machine can lead"},
 		"a machine that cannot work": {func(j *host.Joined) {
-			j.Hosts = []cloud.Host{{ID: 1, This: true, Prime: true, Offer: json.RawMessage(`{"items":0,"cannot":"the commit is away"}`)}}
+			j.Hosts = []cloud.Host{{ID: 1, This: true, Prime: true, Offer: offertest.Of(`{"items":0,"cannot":"the commit is away"}`)}}
 		}, "nothing new starts, because this machine cannot work: the commit is away"},
 	} {
 		s := busy()

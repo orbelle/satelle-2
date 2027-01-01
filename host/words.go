@@ -131,8 +131,6 @@ func (f *Factory) noteWords() error {
 	return nil
 }
 
-func (o offer) words() []string { return query.WordsIn(o.Has) }
-
 func (f *Factory) ownWords() offer {
 	var kept keptWords
 	if data, err := os.ReadFile(f.runtime(wordsFile)); err == nil {

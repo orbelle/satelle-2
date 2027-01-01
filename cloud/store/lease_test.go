@@ -1,7 +1,6 @@
 package store_test
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -11,6 +10,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
+	"github.com/orbelle/satelle/v2/cloud/offers/offertest"
 	"github.com/orbelle/satelle/v2/cloud/store"
 )
 
@@ -27,10 +27,11 @@ func TestAC1AC3ALeaseIsGivenByThePrimeRenewedByItsHostAndEndsWithoutIt(t *testin
 	account, _ := s.ann(t)
 	prime, one, two := s.joined(t, account, "person"), s.joined(t, account, "person"), s.joined(t, account, "device")
 	term := s.beat(t, prime, false).Term
+	const offer = `{"places":3,"weather":{"rain":[1,2]}}`
 	for _, who := range []store.Machine{one, two} {
-		s.with(t, who, cloud.Beat{Offer: json.RawMessage(`{"places":3}`)})
+		s.with(t, who, cloud.Beat{Offer: offertest.Of(offer)})
 	}
-	if hosts := s.beat(t, prime, false).Hosts; string(hosts[1].Offer) != `{"places": 3}` || !hosts[1].Serves || string(hosts[0].Offer) != "null" {
+	if hosts := s.beat(t, prime, false).Hosts; offertest.Text(hosts[1].Offer) != offer || !hosts[1].Serves || offertest.Text(hosts[0].Offer) != "null" {
 		t.Errorf("AC1: the prime does not see what a host offers: %+v", hosts)
 	}
 	give := []cloud.Lease{{Event: 7, Host: one.Host}, {Event: 8, Host: two.Host}, {Event: 8, Turn: 1, Host: one.Host}, {Event: 9, Host: 999}}
