@@ -16,6 +16,7 @@ import (
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
 const noPlace = "name = \"small\"\nstart = \"first\"\n[steps.first]\ncommand = \"small\"\nno_place = true\npass = \"last\"\n[steps.last]\nend = true\n"
@@ -547,7 +548,7 @@ func (fl *fleet) pass(ids ...string) {
 }
 
 func TestTheLimitOfWorkWithoutAPlaceLeavesOutWhatComesBeforeAndAfterItsScript(t *testing.T) {
-	t.Parallel()
+	testutil.OnTheRealClock(t, "it needs a real process: the script of a secret is held for longer than the limit")
 	const longer = 11 * time.Second
 	s := newSite(t, cloudtest.Migrated(t))
 	fl := s.holdsUp("10s")

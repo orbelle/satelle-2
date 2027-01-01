@@ -27,7 +27,7 @@ func withHeavy(gates, machines string) map[string]string {
 }
 
 func holdsGate(gate string) string {
-	return "echo start >> $stage/" + gate + "-$SATELLE_ITEM\nwhile [ ! -e $stage/open-" + gate + "-$SATELLE_ITEM ]; do sleep 0.1; done\n"
+	return "echo start >> $stage/" + gate + "-$SATELLE_ITEM\n" + awaits("$stage/open-"+gate+"-$SATELLE_ITEM")
 }
 
 func (w *trial) sentStories(ids ...string) {
@@ -145,54 +145,56 @@ func TestAHeavyGateStartsWhenAnotherEndsOrTheNumberIsRaised(t *testing.T) {
 
 func TestAGateThatWaitsForItsTurnHoldsNothingBack(t *testing.T) {
 	t.Parallel()
-	runsAs(t, "glancing", "cat > /dev/null\necho '{\"type\":\"result\",\"is_error\":false,\"structured_output\":{\"verdict\":\"passed\",\"reason\":\"ok\"}}'\n")
-	s := newSite(t, cloudtest.Migrated(t))
-	s.items = 2
-	flow := func(name, gates string) string {
-		return "name = \"" + name + "\"\nstart = \"first\"\n[steps.first]\ncommand = \"made\"\npass = \"second\"\n[steps.second]\ngates = [[" + gates + "]]\npass = \"last\"\n[steps.last]\nend = true\n"
-	}
-	fl := s.fleet(1, "[parallel]\nlimit = 2\nwaiting = 1\n", map[string]string{
-		"small.toml":      flow("small", `"whole", "light"`),
-		"read.toml":       flow("read", `"whole", "light", "glance"`),
-		"plain.toml":      "name = \"plain\"\nstart = \"first\"\n[steps.first]\ncommand = \"held\"\npass = \"last\"\n[steps.last]\nend = true\n",
-		"rules.toml":      "[gates.glance]\nreview = \"do\"\nagents = [\"reader\"]\nno_place = true\n" + heavyRules,
-		"../skills/do.md": "Do it.\n", "../agents.toml": "[agents.reader]\nprogram = \"claude\"\nmodel = \"glancing\"\nfamily = \"one\"\nlimit = \"1m\"\n",
-		"../machines.toml": "max_stories = 2\nheavy_gates = 1\n",
-	}, map[string]string{"made": "true\n", "whole": holdsGate("whole"), "held": holdsGate("held"), "other": "", "light": "true\n"})
-	fl.ready()
-	a := fl.hosts[0]
-	a.raise("sto_1")
-	a.until("the first gate runs", fl.begun("whole-sto_1"))
-	for _, c := range []struct {
-		id, workflow string
-		results      int
-	}{{"sto_2", "small", 1}, {"sto_3", "read", 2}} {
-		must(t, a.Book.Create(c.id, engine.Created{Title: c.id, Repository: "child", Workflow: c.workflow}, ann))
-		a.until("the gates of "+c.id+" without the mark have passed", func() bool { return a.results(c.id) == c.results })
-		a.waits(c.id, "it waits for its turn: 1 of 1 heavy gates run there, of sto_1")
-	}
-	must(t, a.Book.Create("sto_4", engine.Created{Title: "a new one", Repository: "child", Workflow: "plain"}, ann))
-	a.until("a new story starts beside those that wait", fl.begun("held-sto_4"))
-	at := map[string]time.Time{}
-	for _, e := range a.events0() {
-		if e.Subject == "sto_2" {
-			when, err := time.Parse(time.RFC3339Nano, e.At)
-			must(t, err)
-			at[e.Operation] = when
+	virtually(t, func(t *testing.T) {
+		runsAs(t, "glancing", "cat > /dev/null\necho '{\"type\":\"result\",\"is_error\":false,\"structured_output\":{\"verdict\":\"passed\",\"reason\":\"ok\"}}'\n")
+		s := memorySite(t)
+		s.items = 2
+		flow := func(name, gates string) string {
+			return "name = \"" + name + "\"\nstart = \"first\"\n[steps.first]\ncommand = \"made\"\npass = \"second\"\n[steps.second]\ngates = [[" + gates + "]]\npass = \"last\"\n[steps.last]\nend = true\n"
 		}
-	}
-	if left := at[engine.OpLeft]; left.IsZero() || !left.Before(at[engine.OpFinished].Add(patient)) {
-		t.Errorf("the last gate of sto_2 ended at %s, and its place was given up at %s", at[engine.OpFinished], left)
-	}
-	if a.ended("sto_1") {
-		t.Error("the first gate has ended")
-	}
-	for _, name := range []string{"held-sto_4", "whole-sto_1", "whole-sto_2", "whole-sto_3"} {
-		write(t, filepath.Join(fl.stage, "open-"+name), "")
-	}
-	for _, id := range []string{"sto_1", "sto_2", "sto_3", "sto_4"} {
-		a.until(id+" ends", func() bool { return a.ended(id) })
-	}
+		fl := s.fleet(1, "[parallel]\nlimit = 2\nwaiting = 1\n", map[string]string{
+			"small.toml":      flow("small", `"whole", "light"`),
+			"read.toml":       flow("read", `"whole", "light", "glance"`),
+			"plain.toml":      "name = \"plain\"\nstart = \"first\"\n[steps.first]\ncommand = \"held\"\npass = \"last\"\n[steps.last]\nend = true\n",
+			"rules.toml":      "[gates.glance]\nreview = \"do\"\nagents = [\"reader\"]\nno_place = true\n" + heavyRules,
+			"../skills/do.md": "Do it.\n", "../agents.toml": "[agents.reader]\nprogram = \"claude\"\nmodel = \"glancing\"\nfamily = \"one\"\nlimit = \"1m\"\n",
+			"../machines.toml": "max_stories = 2\nheavy_gates = 1\n",
+		}, map[string]string{"made": "true\n", "whole": holdsGate("whole"), "held": holdsGate("held"), "other": "", "light": "true\n"})
+		fl.ready()
+		a := fl.hosts[0]
+		a.raise("sto_1")
+		a.until("the first gate runs", fl.begun("whole-sto_1"))
+		for _, c := range []struct {
+			id, workflow string
+			results      int
+		}{{"sto_2", "small", 1}, {"sto_3", "read", 2}} {
+			must(t, a.Book.Create(c.id, engine.Created{Title: c.id, Repository: "child", Workflow: c.workflow}, ann))
+			a.until("the gates of "+c.id+" without the mark have passed", func() bool { return a.results(c.id) == c.results })
+			a.waits(c.id, "it waits for its turn: 1 of 1 heavy gates run there, of sto_1")
+		}
+		must(t, a.Book.Create("sto_4", engine.Created{Title: "a new one", Repository: "child", Workflow: "plain"}, ann))
+		a.until("a new story starts beside those that wait", fl.begun("held-sto_4"))
+		at := map[string]time.Time{}
+		for _, e := range a.events0() {
+			if e.Subject == "sto_2" {
+				when, err := time.Parse(time.RFC3339Nano, e.At)
+				must(t, err)
+				at[e.Operation] = when
+			}
+		}
+		if left := at[engine.OpLeft]; left.IsZero() || !left.Before(at[engine.OpFinished].Add(patient)) {
+			t.Errorf("the last gate of sto_2 ended at %s, and its place was given up at %s", at[engine.OpFinished], left)
+		}
+		if a.ended("sto_1") {
+			t.Error("the first gate has ended")
+		}
+		for _, name := range []string{"held-sto_4", "whole-sto_1", "whole-sto_2", "whole-sto_3"} {
+			write(t, filepath.Join(fl.stage, "open-"+name), "")
+		}
+		for _, id := range []string{"sto_1", "sto_2", "sto_3", "sto_4"} {
+			a.until(id+" ends", func() bool { return a.ended(id) })
+		}
+	})
 }
 
 func TestStatusNamesTheMachinesAndStoriesThatAHeavyGateWaitsFor(t *testing.T) {

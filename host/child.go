@@ -150,9 +150,11 @@ func (c *child) look() (goesOn bool) {
 	return true
 }
 
+var pauses = func(*child) { time.Sleep(between) }
+
 func (c *child) watch() {
 	for c.look() {
-		time.Sleep(between)
+		pauses(c)
 	}
 	c.mu.Lock()
 	left := c.left

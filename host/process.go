@@ -88,7 +88,7 @@ func (g group) signal() error {
 func (g group) kill() {
 	g.signal()
 	for i := 0; i < 100 && g.alive(); i++ {
-		time.Sleep(10 * time.Millisecond)
+		pauses(nil)
 	}
 }
 
