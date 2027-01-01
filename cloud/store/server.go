@@ -122,7 +122,7 @@ func (s *Server) SignIn(ctx context.Context, subject, email string) (string, err
 		if _, err := tx.Exec(ctx, "DELETE FROM cloud.sessions WHERE expires < now()"); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, "UPDATE cloud.invitations SET address = '' WHERE expires < now() AND address <> ''"); err != nil {
+		if _, err := tx.Exec(ctx, "UPDATE cloud.invitations SET "+emptiedInvite+" WHERE (expires < now() OR used IS NOT NULL OR ended IS NOT NULL) AND (address <> '' OR secret IS NOT NULL OR mail IS NOT NULL)"); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, dropOld); err != nil {

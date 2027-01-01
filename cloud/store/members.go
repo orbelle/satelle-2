@@ -27,6 +27,8 @@ const (
 	untoldMaker = "''"
 	calledMaker = "(SELECT principal FROM cloud.accounts WHERE id = f.account)"
 	openInvite  = "i.used IS NULL AND i.ended IS NULL AND i.expires > clock_timestamp()"
+
+	emptiedInvite = "address = '', secret = NULL, mail = NULL"
 )
 
 const visited = `INSERT INTO cloud.visits AS v (factory, account, at) VALUES ($1, $2, clock_timestamp())
@@ -250,7 +252,7 @@ func (s *Server) Members(ctx context.Context, account int64, factory string) (c 
 	}); err != nil {
 		return c, err
 	}
-	if rows, err = s.pool.Query(ctx, "SELECT id, '', name, role, by, address, expires FROM cloud.invitations i WHERE factory = $1 AND "+openInvite+" ORDER BY made, id", a.id); err != nil {
+	if rows, err = s.pool.Query(ctx, "SELECT id, '', name, role, by, address, expires, state, why, stood FROM cloud.invitations i WHERE factory = $1 AND "+openInvite+" ORDER BY made, id", a.id); err != nil {
 		return c, err
 	}
 	if c.Invitations, err = pgx.CollectRows(rows, pgx.RowToStructByPos[cloud.Invitation]); err != nil {
@@ -396,21 +398,57 @@ func (a Access) admits(ctx context.Context, tx pgx.Tx, address, name string) (kn
 	return known, nil
 }
 
-func (s *Server) Invite(ctx context.Context, account int64, factory, address, name, role string) (string, error) {
+func (a Access) invites(ctx context.Context, tx pgx.Tx, account int64, address, name, role, secret string, mails bool) error {
+	if err := a.takes(role); err != nil {
+		return err
+	}
+	if _, err := a.admits(ctx, tx, address, name); err != nil {
+		return err
+	}
+	var state string
+	var mailed *string
+	if mails {
+		state, mailed = staff.Waits, &secret
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO cloud.invitations (factory, hash, address, name, role, by, expires, state, secret, next)
+		VALUES ($1, $2, $3, $4, $5, $6, clock_timestamp() + $7::interval, $8, $9, clock_timestamp())`, a.id, hash(secret), address, name, role, a.Name, InvitationLife, state, mailed); err != nil {
+		return err
+	}
+	return a.records(ctx, tx, account, a.Name, staff.Invited, staff.Member{Name: name, Role: role}, "")
+}
+
+func (s *Server) Invite(ctx context.Context, account int64, factory, address, name, role string, mails bool) (string, error) {
 	address, name = strings.TrimSpace(address), strings.TrimSpace(name)
 	secret := Secret()
 	return secret, s.managing(ctx, account, factory, func(tx pgx.Tx, by Access) error {
-		if err := by.takes(role); err != nil {
+		return by.invites(ctx, tx, account, address, name, role, secret, mails)
+	})
+}
+
+func (a Access) withdraws(ctx context.Context, tx pgx.Tx, invitation int64) (address string, who staff.Member, err error) {
+	err = tx.QueryRow(ctx, "UPDATE cloud.invitations i SET ended = clock_timestamp(), "+emptiedInvite+" FROM (SELECT id, address FROM cloud.invitations) was WHERE was.id = i.id AND i.id = $1 AND i.factory = $2 AND "+openInvite+
+		" RETURNING was.address, i.name, i.role", invitation, a.id).Scan(&address, &who.Name, &who.Role)
+	if errors.Is(err, pgx.ErrNoRows) {
+		err = refused("That invitation is not open any more.")
+	}
+	return address, who, err
+}
+
+func (s *Server) Again(ctx context.Context, account int64, factory string, invitation int64) (string, error) {
+	secret := Secret()
+	return secret, s.managing(ctx, account, factory, func(tx pgx.Tx, by Access) error {
+		address, who, err := by.withdraws(ctx, tx, invitation)
+		if err != nil {
 			return err
 		}
-		if _, err := by.admits(ctx, tx, address, name); err != nil {
+		if err := by.invites(ctx, tx, account, address, who.Name, who.Role, secret, true); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, "INSERT INTO cloud.invitations (factory, hash, address, name, role, by, expires) VALUES ($1, $2, $3, $4, $5, $6, clock_timestamp() + $7::interval)",
-			by.id, hash(secret), address, name, role, by.Name, InvitationLife); err != nil {
+		lifted, err := tx.Exec(ctx, "DELETE FROM cloud.stopped WHERE factory = $1 AND address = lower($2)", by.id, address)
+		if err != nil || lifted.RowsAffected() == 0 {
 			return err
 		}
-		return by.records(ctx, tx, account, by.Name, staff.Invited, staff.Member{Name: name, Role: role}, "")
+		return by.resumes(ctx, tx, account)
 	})
 }
 
@@ -440,15 +478,11 @@ func (s *Server) Register(ctx context.Context, account int64, factory, address, 
 
 func (s *Server) Withdraw(ctx context.Context, account int64, factory string, invitation int64) error {
 	return s.managing(ctx, account, factory, func(tx pgx.Tx, by Access) error {
-		var name, role string
-		err := tx.QueryRow(ctx, "UPDATE cloud.invitations i SET ended = clock_timestamp(), address = '' WHERE id = $1 AND factory = $2 AND "+openInvite+" RETURNING name, role", invitation, by.id).Scan(&name, &role)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return refused("That invitation is not open any more.")
-		}
+		_, who, err := by.withdraws(ctx, tx, invitation)
 		if err != nil {
 			return err
 		}
-		return by.records(ctx, tx, account, by.Name, staff.Withdrawn, staff.Member{Name: name, Role: role}, "")
+		return by.records(ctx, tx, account, by.Name, staff.Withdrawn, who, "")
 	})
 }
 
@@ -467,7 +501,7 @@ func (s *Server) Accept(ctx context.Context, account int64, secret string) (fact
 	}
 	return factory, s.inTurn(ctx, id, func(tx pgx.Tx) error {
 		var name, role string
-		if err := tx.QueryRow(ctx, "UPDATE cloud.invitations i SET used = clock_timestamp(), address = '' WHERE "+invited+" RETURNING name, role", hash(secret), account).Scan(&name, &role); err != nil {
+		if err := tx.QueryRow(ctx, "UPDATE cloud.invitations i SET used = clock_timestamp(), "+emptiedInvite+" WHERE "+invited+" RETURNING name, role", hash(secret), account).Scan(&name, &role); err != nil {
 			return missing(err)
 		}
 		of, err := s.access(ctx, tx, maker, factory)

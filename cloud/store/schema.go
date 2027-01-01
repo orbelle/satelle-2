@@ -875,7 +875,11 @@ BEGIN
 EXCEPTION WHEN syntax_error OR feature_not_supported THEN
 	NULL;
 END $$;
-`}, {Lowest: 2, Rights: questionRights, Tables: "CREATE INDEX ON cloud.events (factory, sequence) WHERE " + asideNote + ";"}}
+`}, {Lowest: 2, Rights: questionRights, Tables: "CREATE INDEX ON cloud.events (factory, sequence) WHERE " + asideNote + ";"}, {Lowest: 2, Rights: questionRights, Tables: `
+ALTER TABLE cloud.invitations ADD COLUMN state text NOT NULL DEFAULT '', ADD COLUMN secret text, ADD COLUMN key text UNIQUE, ADD COLUMN mail text, ADD COLUMN next timestamptz,
+	ADD COLUMN unsure timestamptz, ADD COLUMN posted timestamptz, ADD COLUMN stood timestamptz, ADD COLUMN why text NOT NULL DEFAULT '';
+CREATE INDEX ON cloud.invitations (factory) WHERE state = 'waits';
+`}}
 
 //go:embed forms/*.json
 var forms embed.FS

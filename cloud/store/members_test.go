@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
@@ -41,7 +42,7 @@ func addressOf(name string) string { return name + "@example.com" }
 
 func (d *desk) invite(name, role string) string {
 	d.t.Helper()
-	secret, err := d.server.Invite(d.t.Context(), d.ann.ID, "trial", addressOf(name), name, role)
+	secret, err := d.server.Invite(d.t.Context(), d.ann.ID, "trial", addressOf(name), name, role, false)
 	must(d.t, err)
 	return secret
 }
@@ -125,7 +126,7 @@ func TestTheMakerManagesAndTheLastWhoManagesCannotLeaveOrBeLowered(t *testing.T)
 		t.Errorf("the maker was taken out, and still reads the factory: %v", err)
 	}
 	says(t, d.server.TakeOut(t.Context(), bo.ID, "trial", "bo"), last)
-	if _, err := d.server.Invite(t.Context(), d.ann.ID, "trial", addressOf("cy"), "cy", "user"); !errors.Is(err, cloud.ErrNotFound) {
+	if _, err := d.server.Invite(t.Context(), d.ann.ID, "trial", addressOf("cy"), "cy", "user", false); !errors.Is(err, cloud.ErrNotFound) {
 		t.Errorf("who was taken out invites: %v", err)
 	}
 }
@@ -188,13 +189,66 @@ func TestAnInvitationIsGoodOnceForSevenDaysAndForItsAddress(t *testing.T) {
 	if _, err := d.server.Session(t.Context(), session); !errors.Is(err, cloud.ErrNotFound) {
 		t.Errorf("the sign-in of a guest outlives the invitation: %v", err)
 	}
+
+	mails := func(name string) string {
+		t.Helper()
+		secret, err := d.server.Invite(t.Context(), d.ann.ID, "trial", addressOf(name), name, "user", true)
+		must(t, err)
+		return secret
+	}
+	open := func() cloud.Invitation {
+		t.Helper()
+		crew, err := d.server.Members(t.Context(), d.ann.ID, "trial")
+		if err != nil || len(crew.Invitations) != 1 {
+			t.Fatalf("the open invitations are %+v %v", crew.Invitations, err)
+		}
+		return crew.Invitations[0]
+	}
+	goOut := func() (secrets []string) {
+		t.Helper()
+		for {
+			p, err := d.server.NextPosting(t.Context(), func(draft store.Draft) ([]byte, error) {
+				secrets = append(secrets, draft.Secret)
+				return []byte("{}"), nil
+			})
+			must(t, err)
+			if p == nil {
+				return secrets
+			}
+		}
+	}
+	first := mails("dee")
+	dee, _ := d.signedIn("dee")
+	cloudtest.Exec(t, d.Owner, "UPDATE cloud.invitations SET expires = expires - interval '6 days'")
+	before := open()
+	again, err := d.server.Again(t.Context(), d.ann.ID, "trial", before.ID)
+	must(t, err)
+	no("it was sent again", dee, first)
+	if left := time.Until(open().Expires); left < 7*24*time.Hour-time.Hour || left > 7*24*time.Hour+time.Hour {
+		t.Errorf("an invitation that was sent again is good for %s", left)
+	}
+	if sent := goOut(); !slices.Equal(sent, []string{again}) {
+		t.Errorf("after Send again %d mails go out, and not only the one with the new link", len(sent))
+	}
+	must(t, accept(dee, again))
+	_, err = d.server.Again(t.Context(), d.ann.ID, "trial", before.ID)
+	says(t, err, "not open any more")
+
+	mails("eve")
+	must(t, d.server.Withdraw(t.Context(), d.ann.ID, "trial", open().ID))
+	used := mails("fay")
+	fay, _ := d.signedIn("fay")
+	must(t, accept(fay, used))
+	if sent := goOut(); len(sent) != 0 {
+		t.Errorf("%d mails go out for invitations that were taken back or used", len(sent))
+	}
 }
 
 func TestANameOfAFactoryStaysWithOnePerson(t *testing.T) {
 	t.Parallel()
 	d := manned(t)
 	invite := func(address, name, role string) error {
-		_, err := d.server.Invite(t.Context(), d.ann.ID, "trial", address, name, role)
+		_, err := d.server.Invite(t.Context(), d.ann.ID, "trial", address, name, role, false)
 		return err
 	}
 	for name, want := range map[string]string{"": "one word", "b o": "one word", "bo@home": "one word", "b\x00": "one word", "orchestrator": "name of a role", "user": "name of a role", "ann": "Another person has"} {
@@ -216,7 +270,7 @@ func TestANameOfAFactoryStaysWithOnePerson(t *testing.T) {
 	says(t, invite(addressOf("di"), "di", "user"), "could not tell the two apart")
 
 	bare := newDesk(t)
-	_, err := bare.server.Invite(t.Context(), bare.ann.ID, "trial", addressOf("bo"), "bo", "user")
+	_, err := bare.server.Invite(t.Context(), bare.ann.ID, "trial", addressOf("bo"), "bo", "user", false)
 	says(t, err, "describe no role")
 }
 

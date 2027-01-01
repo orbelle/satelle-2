@@ -1406,6 +1406,8 @@ type Person struct {
 	Reader  bool
 }
 
+const InvitationPath = "/invitation/"
+
 type Invitation struct {
 	ID      int64
 	Factory string
@@ -1414,6 +1416,9 @@ type Invitation struct {
 	By      string
 	Address string
 	Expires time.Time
+	State   string
+	Why     string
+	Stood   *time.Time
 }
 
 type Crew struct {

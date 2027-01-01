@@ -487,7 +487,8 @@ it can be removed.
 A factory can have an address, and a mail to it becomes a request
 ([Ask by mail](RUN.md#ask-by-mail)). [Resend](https://resend.com) receives the mail, and the
 server takes it over. What the factory [answers](RUN.md#write-with-whoever-asked) goes out through
-Resend too, from the same address. The server has mail only with all three of these settings.
+Resend too, from the same address. [Invitations](RUN.md#invite-people-to-a-factory) go out from
+`no-reply@` and the domain of `SATELLE_SERVER_MAIL_DOMAIN`, also for a factory without an address. The server has mail only with all three of these settings.
 Without any it says nothing about mail, and with some of them its log names those that are missing.
 In both cases there is no page for the mail, and the address of the webhook answers
 as one that does not exist.

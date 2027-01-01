@@ -113,6 +113,14 @@ func (s *source) ChangeCrew(_ context.Context, _ string, c cloud.CrewChange) (se
 	if c.Do == pages.DoService || c.Do == pages.DoReader || c.Do == pages.DoRekey {
 		return "the-key-of-" + c.Name, nil
 	}
+	if c.Do == pages.DoAgain {
+		for i := range s.crew.Invitations {
+			if s.crew.Invitations[i].ID == c.Invitation {
+				s.crew.Invitations[i].ID += 100
+			}
+		}
+		return "http://satelle.example/invitation/a-new-word", nil
+	}
 	if c.Do != pages.DoInvite {
 		return "", nil
 	}
