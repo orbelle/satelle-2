@@ -4749,9 +4749,10 @@ curl -sS -c cookies --data-urlencode "statement=$STATEMENT" --data-urlencode "si
 curl -sS -b cookies "$SERVER/f/NAME/now"
 ```
 
-`SERVER` is written exactly as `SATELLE_SERVER_BASE_URL` or one of `SATELLE_SERVER_FORMER_URLS` has it, without a
-slash at the end. Pages open only at the first, so a check that reads pages is given that one:
-[Another address](HOSTING.md#another-address). A script that drives a browser sends the same two fields as a form to
+`SERVER` is written exactly as the setting of the server for its own address has it, or the one for
+its former addresses, without a slash at the end. Pages open only at its own address, so a check
+that reads pages is given that one: [Another address](HOSTING.md#another-address). A script that
+drives a browser sends the same two fields as a form to
 `/auth/check` from a page of the server, and the browser keeps the cookie.
 
 - The sign-in lasts an hour. It opens the pages of that factory as
