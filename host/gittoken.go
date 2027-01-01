@@ -27,6 +27,7 @@ const (
 	gitValue  = "GIT_CONFIG_VALUE_"
 	gitHelper = "credential.helper"
 	asToken   = "x-access-token"
+	noToken   = "no git token of the server: "
 )
 
 func fromServer() bool {
@@ -144,6 +145,27 @@ func refusesAgent() error {
 	return nil
 }
 
+func tokenOfServer(ctx context.Context, host string) (string, error) {
+	at, err := client.Which(os.Getenv("SATELLE_SERVER"))
+	if err != nil {
+		return "", err
+	}
+	if at.Factory == "" {
+		return "", errors.New("the server gives a git token only for one factory, and this sign-in is for every one: make the key with satelle key new NAME --factory FACTORY")
+	}
+	given, err := at.GitToken(ctx, at.Factory)
+	if err != nil {
+		return "", err
+	}
+	switch given.Host {
+	case "":
+		return "", errors.New("the server does not say which address its git token is for, so it is not used: it needs a newer satelle-server")
+	case host:
+		return given.Token, nil
+	}
+	return "", fmt.Errorf("the server gives a git token for %s, and none for %s", given.Host, host)
+}
+
 func GitCredential(ctx context.Context, args []string, in io.Reader, out io.Writer) error {
 	if len(args) != 1 {
 		return errors.New("it takes: get, store or erase")
@@ -185,22 +207,9 @@ func GitCredential(ctx context.Context, args []string, in io.Reader, out io.Writ
 	if said["protocol"] != "https" || !fromServer() || !startedHere() {
 		return nil
 	}
-	at, err := client.Which(os.Getenv("SATELLE_SERVER"))
+	token, err := tokenOfServer(ctx, said["host"])
 	if err != nil {
-		return err
+		return fmt.Errorf(noToken+"%w", err)
 	}
-	if at.Factory == "" {
-		return errors.New("the server gives a git token only for one factory, and this sign-in is for every one: make the key with satelle key new NAME --factory FACTORY")
-	}
-	given, err := at.GitToken(ctx, at.Factory)
-	if err != nil {
-		return err
-	}
-	switch given.Host {
-	case "":
-		return errors.New("the server does not say which address its git token is for, so it is not used: it needs a newer satelle-server")
-	case said["host"]:
-		return handsToken(out, given.Token)
-	}
-	return fmt.Errorf("the server gives a git token for %s, and none for %s", given.Host, said["host"])
+	return handsToken(out, token)
 }

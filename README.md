@@ -95,6 +95,7 @@ make pictures       # makes the pictures anew that the pages are compared with
 make behaviours     # what Satelle does, as its tests say it
 make measure-pages  # what each page costs on a large ledger, under the calls of 120 machines
 make measure-live   # what the live rows of docs/LIVE.md cost, for an event and for a load
+sh scripts/real-size.sh  # whether the built server bears a factory of real size within its live limits
 go test -count=1 ./...
 ```
 

@@ -22,7 +22,7 @@ const (
 	OpNotTaken = "host.not-taken"
 	OpSeen     = "host.seen"
 
-	Unled = "is due, and no machine is the orchestrator now"
+	Unled = "is due, and no machine leads now"
 
 	noCheck = "its satelle does not know the machine check: run satelle update on it"
 )
@@ -650,7 +650,7 @@ func (c Crew) WithoutFiles(ids []string) (lines []StatusLine) {
 	for _, id := range ids {
 		if it := c.State.Items[id]; it != nil {
 			lines = append(lines, StatusLine{Item: id, Step: it.Step, Since: &it.Since,
-				What: fmt.Sprintf("waits for its files at revision %.12s, which the orchestrator does not hold: %s did the last work on them", it.Revision.ID, c.shortOf(SavedOn(it)))})
+				What: fmt.Sprintf("waits for its files at revision %.12s, which the lead does not hold: %s did the last work on them", it.Revision.ID, c.shortOf(SavedOn(it)))})
 		}
 	}
 	return lines

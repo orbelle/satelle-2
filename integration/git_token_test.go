@@ -6,6 +6,7 @@ import (
 	"encoding/pem"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -249,15 +250,18 @@ func TestAWorkerWithoutAGitTokenWorksWithTokensOfTheServerAndGoesOnWhenTheyEnd(t
 
 	var last *started
 	for _, c := range []struct {
-		where  string
-		starts func(named ...string) *started
+		where    string
+		accepted []string
+		rights   map[string]string
+		starts   func(named ...string) *started
 	}{
-		{"in the image", func(named ...string) *started { return w.starts(image, named...) }},
-		{"on a plain machine", w.startsPlain},
+		{"in the image", []string{"contents", "pull_requests", "statuses"}, map[string]string{"contents": "write", "pull_requests": "write", "statuses": "write", "metadata": "read"}, func(named ...string) *started { return w.starts(image, named...) }},
+		{"on a plain machine", []string{"contents"}, map[string]string{"contents": "write", "metadata": "read"}, w.startsPlain},
 	} {
 		if last != nil {
 			w.stop(last.Program)
 		}
+		w.github.Accepts(7, c.accepted...)
 		last = c.starts(given...)
 		w.runs = append(w.runs, last.Program)
 		id := raises("a story " + c.where)
@@ -322,6 +326,11 @@ func TestAWorkerWithoutAGitTokenWorksWithTokensOfTheServerAndGoesOnWhenTheyEnd(t
 				if text == "" || strings.Contains(text, token) {
 					t.Errorf("%s %s holds a token, or is empty", c.where, where)
 				}
+			}
+		}
+		if len(tokens) != 0 {
+			if _, rights, _ := f.Given(tokens[len(tokens)-1]); !maps.Equal(rights, c.rights) {
+				t.Errorf("%s the token has the rights %v, and not %v", c.where, rights, c.rights)
 			}
 		}
 		if files := last.diskHolds(strings.Join(tokens, "\n")); len(tokens) == 0 || files != "" {

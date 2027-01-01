@@ -103,7 +103,7 @@ func TestAnItemWaitsForTheOrchestratorUntilItsFilesAreThereAndThenGoesOn(t *test
 		r.After = &engine.Revision{ID: revision}
 		w.must(b.Finish(r, satelle))
 	})
-	why := "waits for its files at revision " + revision[:12] + ", which the orchestrator does not hold: host did the last work on them"
+	why := "waits for its files at revision " + revision[:12] + ", which the lead does not hold: host did the last work on them"
 	stands := func() (as []string) {
 		for _, v := range w.status().Views {
 			for _, e := range v.Entries {

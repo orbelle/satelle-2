@@ -87,7 +87,7 @@ func TestThePrimeThatAnswersIsNotRemovedAndOneThatIsSilentIs(t *testing.T) {
 	other := d.joined(t, d.ann.ID, cloud.ByPerson)
 	d.beat(t, other, false)
 	err := d.server.Remove(t.Context(), d.ann.ID, "trial", d.prime.Host)
-	says(t, err, d.beat(t, d.prime, false).Hosts[0].Machine+" is the orchestrator and answers, so it cannot be removed")
+	says(t, err, d.beat(t, d.prime, false).Hosts[0].Machine+" is the lead and answers, so it cannot be removed")
 	if n := d.beat(t, d.prime, false); !n.Prime || n.Term != d.term {
 		t.Fatalf("the refusal changed the prime: %+v", n)
 	}

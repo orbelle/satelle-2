@@ -161,6 +161,18 @@ func (s *Store) raised(id string) (raised engine.Raised, found bool, err error) 
 	return raised, err == nil, err
 }
 
+func (s *Store) lastStart() (at time.Time, err error) {
+	var unread error
+	err = s.each(func(e ledger.Event) bool {
+		if !engine.StartsWork(e) {
+			return true
+		}
+		at, unread = time.Parse(time.RFC3339Nano, e.At)
+		return false
+	}, "SELECT event FROM events WHERE json_extract(event, '$.Operation') = ? ORDER BY sequence DESC", engine.OpStarted)
+	return at, errors.Join(err, unread)
+}
+
 func (s *Store) Following(event uint64) ([]ledger.Event, error) {
 	e, err := s.one(event - 1)
 	if err != nil || e.Subject == "" {

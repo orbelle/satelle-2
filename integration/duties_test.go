@@ -85,14 +85,14 @@ func TestADeveloperWorksOnTheirOwnStoryAndAnotherMachineJudgesIt(t *testing.T) {
 	theirs.serve()
 	w.await("the machines are listed with whose they are and what they do", func() bool {
 		said, page := owners.ok("status"), shown(w.open("/f/trial/machines"))
-		return strings.Contains(said, "of ann, does lead") && strings.Contains(said, "of bo, does own") && strings.Contains(page, "does :own") && strings.Contains(page, "orchestrator :active")
+		return strings.Contains(said, "of ann, does lead") && strings.Contains(said, "of bo, does own") && strings.Contains(page, "does :own") && strings.Contains(page, "lead :active")
 	})
 	view := w.item("/f/trial/machines?open=" + theirs.shownAs())
-	if said := shown(view.Body); !strings.Contains(said, "Signed in by bo (") || !strings.Contains(said, "Does own Orchestrator it cannot become the orchestrator") {
-		t.Errorf("the opened machine of bo does not say who signed it in, what it does and that it cannot become the orchestrator:\n%s", said)
+	if said := shown(view.Body); !strings.Contains(said, "Signed in by bo (") || !strings.Contains(said, "Does own Lead it cannot lead") {
+		t.Errorf("the opened machine of bo does not say who signed it in, what it does and that it cannot lead:\n%s", said)
 	}
-	if said := w.opened("machines", owners.shownAs()); !strings.Contains(said, "Does lead Orchestrator it is the orchestrator now") {
-		t.Errorf("the opened machine of the owner does not say what it does and that it is the orchestrator:\n%s", said)
+	if said := w.opened("machines", owners.shownAs()); !strings.Contains(said, "Does lead Lead it leads now") {
+		t.Errorf("the opened machine of the owner does not say what it does and that it leads:\n%s", said)
 	}
 
 	goOn := w.pauses("first")

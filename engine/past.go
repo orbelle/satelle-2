@@ -163,6 +163,14 @@ func (s *Stray) ruled(operation string, v pastRuling) {
 	}
 }
 
+func StrayOf(e ledger.Event) (s Stray, there bool) {
+	f := newFolder()
+	if e.Operation != OpPast || f.strayed(e) != nil {
+		return s, false
+	}
+	return f.state.strays[0], true
+}
+
 func Ruled(e ledger.Event) (event uint64, rule func(*Stray)) {
 	if e.Operation != OpPastSeen && e.Operation != OpExplained {
 		return 0, nil

@@ -33,6 +33,12 @@ type adapter struct {
 	automode *automode
 	atWork   *atWork
 	stores   stores
+	toolless *toolless
+}
+
+type toolless struct {
+	sets []string
+	most int
 }
 
 type atWork struct {
@@ -71,6 +77,7 @@ type session struct {
 	lacks        bool
 	misses       bool
 	tags         []string
+	noTools      bool
 }
 
 type answer struct {
@@ -342,20 +349,8 @@ func (s session) verdictWords() string {
 }
 
 func (a *answer) judgedInWords(text string) {
-	for at := range text {
-		if text[at] != '{' {
-			continue
-		}
-		var object json.RawMessage
-		read := json.NewDecoder(strings.NewReader(text[at:]))
-		if read.Decode(&object) != nil {
-			continue
-		}
-		after := strings.TrimSpace(text[at:][read.InputOffset():])
-		if after == "" || after == "```" {
-			a.judged(object)
-			return
-		}
+	if object := lastAnswer(text); object != nil {
+		a.judged(object)
 	}
 }
 

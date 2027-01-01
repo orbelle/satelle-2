@@ -200,6 +200,7 @@ func (t *Trail) reworded(v Created, e ledger.Event) {
 }
 
 func (t *Trail) revises(r Revision) {
+	r = t.kept(r, t.repository, t.version, t.workflow)
 	if r.ID != t.revision.ID {
 		maps.DeleteFunc(t.open, func(k string, _ Attempt) bool { return k != "" })
 	}

@@ -51,7 +51,7 @@ func TestAFactoryInContainersGoesOnWhenTheOneThatLeadsIsLost(t *testing.T) {
 	w.serveThePages()
 	person := w.machine("laptop", w.newer)
 	person.makeFactory("trial", map[string]string{"satelle.toml": settings("trial", "items = 1\nwork_grace = \"0s\""),
-		"workflows/roles.toml":  "[can_run.roles]\norchestrator = []\nworker = [\"small\", \"papers\"]\n",
+		"workflows/roles.toml":  "[can_run.roles]\nlead = []\nworker = [\"small\", \"papers\"]\n",
 		"workflows/papers.toml": "name = \"papers\"\nstart = \"write\"\n[steps.write]\ncommand = \"write\"\ngates = [\"liked\"]\npass = \"read\"\n[steps.read]\ncommand = \"read\"\npass = \"last\"\n[steps.last]\nend = true\n",
 		"workflows/rules.toml":  strings.Replace(rules, "[[workflows.rule]]", "[[workflows.rule]]\nworkflow = \"papers\"\ncategory = \"paper\"\n[[workflows.rule]]", 1),
 		"scripts/write":         "#!/bin/sh\necho \"of $SATELLE_ITEM\" > paper\n",
@@ -59,11 +59,11 @@ func TestAFactoryInContainersGoesOnWhenTheOneThatLeadsIsLost(t *testing.T) {
 	person.login()
 	person.ok("join", "--as", "lead", "--no-service")
 	key := person.keyOf("trial", "containers", "--work")
-	const leads, serves = "SATELLE_CAN_RUN=orchestrator,worker", "SATELLE_MACHINE_TYPE=server"
+	const serves = "SATELLE_MACHINE_TYPE=server"
 
-	lost := w.container("lost", key, leads, serves)
+	lost := w.container("lost", key, "SATELLE_CAN_RUN=lead,worker", serves)
 	w.await("the container that leads is prime", func() bool { return lost.status().prime() })
-	other := w.container("other", key, leads, serves)
+	other := w.container("other", key, "SATELLE_CAN_RUN=orchestrator,worker", serves)
 	w.await("the one that leads knows the other as a server", func() bool { return lost.status().otherIs("server", "server") })
 	client := w.client()
 	raises := func(name string) string {
@@ -122,7 +122,7 @@ func TestAFactoryInContainersGoesOnWhenTheOneThatLeadsIsLost(t *testing.T) {
 	if by("ann") {
 		t.Errorf("the page of %s names who made the key for what the machine did", raised)
 	}
-	if view := w.opened("machines", other.shownAs()); !strings.Contains(view, "Signed in by the factory trial (key for work)") || !strings.Contains(view, "it is the orchestrator now") {
+	if view := w.opened("machines", other.shownAs()); !strings.Contains(view, "Signed in by the factory trial (key for work)") || !strings.Contains(view, "it leads now") {
 		t.Errorf("the view of the container that leads:\n%s", view)
 	}
 	if now := other.entries(); len(now) < len(sent) || !slices.Equal(now[:len(sent)], sent) {
@@ -262,5 +262,50 @@ func TestAPersonMovesTheLeadWhileAStepRaisesATrialAndTheStoryGoesOn(t *testing.T
 	}
 	if tried := slices.DeleteFunc(shelf.stories(), func(s story) bool { return s.Workflow != "tried" }); len(tried) != 1 {
 		t.Errorf("the trials are %+v", tried)
+	}
+}
+
+func TestAFactoryGoesOnUnderAnotherMachineWhenItsLeadStartsNothing(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.serveThePages()
+	first := w.leads(w.newer, "items = 1\nstandstill_after = \"10s\"")
+	goOn := w.pauses("first")
+	running := first.raise("running", "Do it\nmake running made | changed")
+	w.await("the story runs on the machine that leads", func() bool { return first.status().workers() == 1 })
+	second := w.joins("two", w.newer)
+	w.await("both machines serve", func() bool {
+		hosts := first.status().Joined.Hosts
+		return len(hosts) == 2 && hosts[0].Serves && hosts[1].Serves
+	})
+
+	git(t, first.factory, "config", "remote.origin.pushurl", filepath.Join(w.remotes, "gone.git"))
+	waiting := first.raise("waiting", "Do it\nmake waiting made | changed")
+	stands := func(m *machine) bool {
+		return slices.ContainsFunc(m.status().Troubles, func(t struct{ Title string }) bool { return strings.HasPrefix(t.Title, "nothing starts: ") })
+	}
+	w.await("status says that nothing starts", func() bool { return stands(first) })
+	w.await("the other machine leads", func() bool { return second.status().prime() })
+	w.await("the story that waited runs there, and the action is over", func() bool {
+		s := second.status()
+		return slices.ContainsFunc(s.Runs, func(r struct{ Item, Step, Worker string }) bool { return r.Item == waiting }) && !stands(second)
+	})
+	git(t, first.factory, "config", "--unset", "remote.origin.pushurl")
+	goOn()
+	w.await("both stories end", func() bool { return second.ended(running, waiting) })
+
+	log := second.log()
+	w.endedOnce(log, running, waiting)
+	for _, e := range log {
+		if e.Item == running && e.Step == "first" && e.Evidence.Gate == "" && (e.Did == "started" && e.Evidence.Worker != "host 1" || e.Did == "lapsed" && e.Evidence.Reason != "the result of host 1 for it is there") {
+			t.Errorf("the step that ran when the lead moved did not go on to its end: %+v", e)
+		}
+	}
+	led := slices.DeleteFunc(log, func(e entry) bool { return e.Did != "host.led" })
+	if len(led) != 1 || led[0].Actor != "satelle" || !strings.HasSuffix(led[0].Evidence.From, "(machine 1)") || !strings.HasSuffix(led[0].Evidence.To, "(machine 2)") || !strings.Contains(led[0].Evidence.Reason, "nothing was started since ") {
+		t.Errorf("the moves of the lead are %+v", led)
+	}
+	if said := second.ok("log"); !strings.Contains(said, "machine.led from ") {
+		t.Errorf("satelle log does not say that the lead moved:\n%s", said)
 	}
 }

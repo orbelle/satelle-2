@@ -40,6 +40,7 @@ type Opener struct {
 	Command string
 	Form    string
 	Ends    context.Context
+	Runs    string
 	said    atomic.Bool
 }
 

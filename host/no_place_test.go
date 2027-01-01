@@ -326,7 +326,7 @@ func (m *member) turnsShort(l *cloud.Shortage) error {
 func TestAMachineShortOfMemoryBeginsNothingNewAndTheOthersTakeItsWork(t *testing.T) {
 	ownFolder(t)
 	proc(t)
-	const here, there = "it is short of memory: free memory is 6% and the least is 10%", "it is short of memory: free memory is 7% and the least is 10%"
+	const here, there = "it is short of memory: free memory is 6% and the least is 30%", "it is short of memory: free memory is 7% and the least is 10%"
 	w := newSmall(t)
 	m := &member{trial: w}
 	w.put(map[string]string{agentsFile: readers, machinesFile: "max_stories = 9\n"})
@@ -406,7 +406,7 @@ func TestStatusGivesTheShortageOfMemoryAtEachItemThatWaits(t *testing.T) {
 			must(t, err)
 			for _, id := range []string{"sto_2", "sto_3"} {
 				if !slices.ContainsFunc(s.Places, func(l Line) bool {
-					return l.Item == id && l.What == "it is short of memory: free memory is 6% and the least is 10%"
+					return l.Item == id && l.What == "it is short of memory: free memory is 6% and the least is 30%"
 				}) {
 					t.Errorf("%s waits for %+v and %+v", id, s.Places, s.Waits)
 				}

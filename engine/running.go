@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/orbelle/satelle/v2/internal/whole"
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
@@ -202,6 +203,13 @@ type Running struct {
 	Types   map[string]string
 	Heavy   map[string]int
 	values  map[runningPlace]RunningValue
+}
+
+func ReadRunning(text []byte) (r Running, err error) {
+	if len(text) != 0 {
+		err = whole.ReadText(text, &r, nil)
+	}
+	return r, err
 }
 
 func (r Running) With(changes []RunningChange, by string, at time.Time, reason string) Running {

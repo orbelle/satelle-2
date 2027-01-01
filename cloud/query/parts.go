@@ -448,7 +448,7 @@ var forMachines = []part{
 		valued(nested, "schedules: the schedules, with their next runs"),
 		valued(nested, "session: when a session of the orchestrator was last heard"),
 		valued(nested, "exceptions: the exceptions that have not ended"),
-		valued(nested, "pool: the machines that the orchestrator starts and stops by the work that waits"),
+		valued(nested, "pool: the machines that the lead starts and stops by the work that waits"),
 	}},
 	{name: "record", says: "an event as it was recorded, for the numbers that where names by id", needs: "id", each: eachValues, fields: []column{
 		valued(number, "id: its number in the ledger"),

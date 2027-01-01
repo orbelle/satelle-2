@@ -1,8 +1,13 @@
 package pages
 
 import (
+	"cmp"
 	"context"
+	"errors"
+	"maps"
+	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -12,80 +17,67 @@ import (
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
-type endedStories interface {
-	CountStories(f store.Stories) (all, fits int, err error)
-	StoryAt(f store.Stories, id string) (int, error)
-}
-
-func (k *kept) endedOnes() endedStories {
-	if k.live != nil {
-		return k.live
-	}
-	return k.stock
-}
-
-func (k *kept) lives(ctx context.Context) *kept {
-	if !k.looked {
-		k.looked = true
-		var err error
-		k.rows, err = k.opensLive(ctx)
-		k.fails(err)
-	}
-	return k.rows
-}
-
-func (k *kept) opensLive(ctx context.Context) (*kept, error) {
-	if !k.origin.Filled {
-		return nil, nil
-	}
-	o, err := k.origin.Live()
+func (h *Pages) opens(ctx context.Context, f Factory, dated bool, shown string, named ...string) (*kept, error) {
+	o, err := h.source.Live(ctx, f.ID, dated, shown)
 	if err != nil {
+		return nil, unfilled(err)
+	}
+	k := newKept(f.ID, f.Name)
+	k.source, k.shown = h.source, shown
+	if err := k.starts(ctx, o, shown, named...); err != nil {
+		o.Close()
 		return nil, err
 	}
-	l := newKept(k.id, k.name)
-	l.source, l.reader = k.source, k.reader
-	if err := l.reads(ctx, o); err != nil {
-		return nil, err
-	}
-	l.met(k.hosts)
-	if err := l.decides(); err != nil {
-		return nil, err
-	}
-	acts, _, err := k.hears(ctx, l.asks...)
-	if err != nil {
-		return nil, err
-	}
-	l.heed(acts)
-	return l, l.broke
+	return k, nil
 }
 
-func (h *Pages) lives(ctx context.Context, k *kept, dated bool, named ...string) (ready bool, err error) {
-	o, err := h.source.Live(ctx, k.id, dated)
-	if err != nil || o == nil {
-		return false, err
+type underway struct{ Read, All uint64 }
+
+func (underway) Error() string { return errReading.Error() }
+
+func (underway) Unwrap() error { return errReading }
+
+func unfilled(err error) error {
+	if far := (store.Unread{}); errors.As(err, &far) {
+		return underway(far)
 	}
-	k.rows, k.looked = k, true
+	return err
+}
+
+func (k *kept) starts(ctx context.Context, o *store.Live, shown string, named ...string) error {
 	if err := k.reads(ctx, o); err != nil {
-		return true, err
+		return err
 	}
-	hosts, err := h.source.HostsIn(o)
+	hosts, err := k.source.HostsIn(o)
 	if err != nil {
-		return true, err
+		return err
 	}
 	k.met(hosts)
 	if err := k.decides(); err != nil {
-		return true, err
+		return err
 	}
 	about := slices.Clone(k.asks)
+	if it := k.state.Items[shown]; it != nil {
+		about = append(about, told{Item: it, answer: k.answer(it)}.about()...)
+	}
 	for _, id := range named {
 		about = append(about, withBack(id)...)
 	}
-	if k.sent, err = h.source.Sent(o, about...); err != nil {
-		return true, err
+	if k.sent, err = k.source.Sent(o, about...); err != nil {
+		return err
 	}
 	k.told = about
-	k.heed(only(k.sent, k.asks, about))
-	return true, k.broke
+	k.heed(only(k.sent, about, about))
+	return k.broke
+}
+
+func (h *Pages) renews(ctx context.Context, k *kept) error {
+	k.closes()
+	now, err := h.opens(ctx, Factory{ID: k.id, Name: k.name}, true, k.shown)
+	if err == nil {
+		*k = *now
+	}
+	return err
 }
 
 func only(acts []cloud.Act, items, ids []string) []cloud.Act {
@@ -93,7 +85,7 @@ func only(acts []cloud.Act, items, ids []string) []cloud.Act {
 }
 
 func (k *kept) reads(ctx context.Context, o *store.Live) (err error) {
-	k.live, k.head, k.last, k.stock, k.said = o, o.Sequence, o.Heard, &stock{sides: map[string]*side{}}, map[uint64]ledger.Event{}
+	k.live, k.head, k.last = o, o.Sequence, o.Heard
 	for _, it := range o.Broken {
 		k.broken = append(k.broken, it.ID)
 	}
@@ -125,7 +117,7 @@ func (k *kept) hearsOf(acts []cloud.Act) error {
 func (k *kept) exchanges() (about []uint64) {
 	for _, it := range k.state.Items {
 		about = append(about, k.questions(it)...)
-		if n := len(it.Given); n != 0 && !it.Ended {
+		if n := len(it.Given); n != 0 && (!it.Ended || it.ID == k.shown) {
 			about = append(about, it.Given[n-1].Event)
 			if call := it.Given[n-1].Asked(); call != nil {
 				about = append(about, call.ID)
@@ -149,7 +141,7 @@ func (k *kept) hears(ctx context.Context, about ...string) (acts []cloud.Act, ch
 }
 
 func (k *kept) asksFor(events []uint64) error {
-	events = slices.DeleteFunc(events, func(at uint64) bool { _, there := k.said[at]; return at == 0 || there })
+	events = slices.DeleteFunc(slices.Clone(events), func(at uint64) bool { _, there := k.said[at]; return at == 0 || there })
 	if len(events) == 0 {
 		return nil
 	}
@@ -166,48 +158,23 @@ func (k *kept) hasSaid(at uint64) (ledger.Event, bool) {
 	return e, there
 }
 
-func (k *kept) exchanged(about string, question uint64) *exchange {
-	if k.live == nil {
-		return k.side(about).facts.questions[question]
-	}
+func (k *kept) exchanged(about string, question uint64) *engine.Exchange {
 	it := k.item(about)
 	if it == nil {
 		return nil
 	}
-	for _, g := range it.Given {
-		if g.Asked() != nil && g.Asked().ID == question {
-			return &exchange{asked: question, at: g.Event}
+	if t := k.tales[about]; t != nil {
+		return t.Questions[question]
+	}
+	for _, g := range slices.Backward(it.Given) {
+		if g.BackBy == "" && g.Asked() != nil && g.Asked().ID == question {
+			return &engine.Exchange{Asked: question, At: g.Event}
 		}
 	}
 	if slices.Contains(k.questions(it), question) {
-		return &exchange{asked: question}
+		return &engine.Exchange{Asked: question}
 	}
-	return nil
-}
-
-func (p page) lives() page {
-	l, ok := p.Content.(*list)
-	if !ok || l.live == nil || l.live == p.kept {
-		return p
-	}
-	k := l.live
-	p.kept, p.applied, p.state, p.settled, p.acts, p.Status, p.views = k, k.applied, k.state, k.acts, k.heard, k.status, k.views
-	if p.Account != nil {
-		p.who, p.named = p.applied.Person(p.Account.Name)
-	}
-	return p
-}
-
-func (p page) waitsForLive() bool {
-	l, ok := p.Content.(*list)
-	return ok && (l.live == nil || l.live.live.Lags("") != "")
-}
-
-func (l *list) lags() string {
-	if l.live == nil {
-		return ""
-	}
-	return l.live.live.Lags("This list")
+	return k.tale(about).Questions[question]
 }
 
 func (l *list) entries(p page, views []folder) (open []store.LiveEntry, failed map[string]bool) {
@@ -270,4 +237,125 @@ func (l *list) shown(k *kept, views []folder, hits []store.LiveHit) (all []hit) 
 		}
 	}
 	return all
+}
+
+func (k *kept) troubling() {
+	for _, t := range k.state.Troubles {
+		k.troubles[t.ID] = &trouble{Trouble: t, since: max(t.ID, k.live.Turns.Of[t.ID])}
+	}
+}
+
+func (k *kept) sees() {
+	members, out := k.applied.Members, k.applied.Out
+	k.book.View(func(applied engine.Applied, state engine.State) { k.applied, k.state = applied, state })
+	if k.crewed {
+		k.applied.Members, k.applied.Out = members, out
+	}
+}
+
+func (k *kept) fails(err error) {
+	if err != nil && !errors.Is(err, cloud.ErrNotFound) {
+		k.broke = cmp.Or(k.broke, err)
+	}
+}
+
+func (k *kept) meets(ids ...string) {
+	ids = slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return k.state.Items[id] != nil })
+	if len(ids) != 0 {
+		k.fails(k.book.Meets(false, ids...))
+		k.sees()
+	}
+}
+
+func (k *kept) items(ids ...string) (all []*engine.Item) {
+	some := slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return id == "" || k.sides[id] != nil })
+	if len(some) != 0 {
+		k.fails(k.book.Meets(true, some...))
+		k.fails(k.book.Refers(some...))
+		k.sees()
+	}
+	for _, id := range ids {
+		if it := k.state.Items[id]; it != nil {
+			all = append(all, it)
+		}
+	}
+	return all
+}
+
+func (k *kept) worded(ids ...string) {
+	ids = slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return k.spoken[id] })
+	if len(ids) == 0 {
+		return
+	}
+	k.items(ids...)
+	events, err := k.live.Events(k.book.Untold(ids))
+	k.fails(err)
+	k.book.Tells(ids, events)
+	if talks := slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return !k.book.Talkative(id) }); len(talks) != 0 && !k.unread {
+		all, err := k.live.Histories(talks)
+		k.misses(err)
+		for id, h := range all {
+			k.fails(k.book.Restores(id, h.Events))
+		}
+	}
+	for _, id := range ids {
+		k.spoken[id] = true
+	}
+	k.sees()
+}
+
+func (k *kept) follows(it *engine.Item, q url.Values) {
+	if k.sides[it.ID] != nil || k.unread {
+		return
+	}
+	t := store.Told{ID: it.ID, Texts: k.book.Untold([]string{it.ID}), Whole: len(it.Stories) == 0 && k.book.Talkative(it.ID), Rows: rows}
+	t.Page, _ = strconv.Atoi(q.Get("page"))
+	t.Open, _ = strconv.ParseUint(q.Get("event"), 10, 64)
+	if !it.Ended {
+		t.Offers = offered
+	}
+	k.misses(k.live.Tells(t))
+}
+
+func (k *kept) item(id string) *engine.Item {
+	if all := k.items(id); len(all) != 0 {
+		return all[0]
+	}
+	return nil
+}
+
+func (k *kept) inFull(id string) *engine.Item {
+	k.worded(id)
+	return k.item(id)
+}
+
+func (k *kept) small(id string) *engine.Item {
+	k.meets(id)
+	return k.state.Items[id]
+}
+
+func settling(acts []cloud.Act) (all []string) {
+	for _, a := range acts {
+		all = append(all, a.ID, cloud.BackOf(a.ID), a.To)
+		for i := range a.Attachments {
+			all = append(all, cloud.DetachOf(a.ID, i+1))
+		}
+	}
+	return slices.DeleteFunc(all, func(id string) bool { return !cloud.ActID(id) })
+}
+
+func (k *kept) knows(acts []cloud.Act, more ...string) {
+	more = append(more, settling(acts)...)
+	more = slices.DeleteFunc(more, func(id string) bool { _, known := k.acts[id]; return known || !cloud.ActID(id) })
+	if len(more) == 0 {
+		return
+	}
+	settled, err := k.live.Settled(more)
+	k.fails(err)
+	maps.Copy(k.acts, settled)
+}
+
+func (k *kept) settled(act string) ledger.Event {
+	k.knows(nil, act)
+	return k.acts[act]
 }

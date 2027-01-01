@@ -21,6 +21,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/staff"
 )
 
 const (
@@ -30,6 +31,7 @@ const (
 	remotesFile  = "remotes.toml"
 	agentsFile   = "agents.toml"
 	graced       = time.Minute
+	stoodStill   = 5 * time.Minute
 	worksOn      = 5 * time.Minute
 	pushesOn     = 30 * time.Minute
 )
@@ -101,6 +103,8 @@ type Machine struct {
 	QuietAfter *engine.Duration `toml:"quiet_after"`
 	RoomAfter  *engine.Duration `toml:"room_after"`
 
+	StandstillAfter *engine.Duration `toml:"standstill_after"`
+
 	SessionsKept *engine.Duration `toml:"sessions_kept"`
 
 	Most    int    `toml:"-"`
@@ -141,6 +145,13 @@ func (m Machine) quietAfter() time.Duration {
 	return time.Duration(*m.QuietAfter)
 }
 
+func (m Machine) standstillAfter() time.Duration {
+	if m.StandstillAfter == nil {
+		return stoodStill
+	}
+	return time.Duration(*m.StandstillAfter)
+}
+
 func (m Machine) sessionsKept() time.Duration {
 	if m.SessionsKept == nil {
 		return keptFor
@@ -154,6 +165,10 @@ type Limits struct {
 	Pressure Pressure
 	Down     engine.Duration
 	Up       engine.Duration
+
+	Swap float64 `toml:"-"`
+	Disk float64 `toml:"-"`
+	Load float64 `toml:"-"`
 }
 
 type Pressure struct {
@@ -189,17 +204,19 @@ type Agent struct {
 	Check    engine.Duration
 	AtOnce   int      `toml:"at_once"`
 	SignIn   []string `toml:"sign_in"`
+	NoTools  bool     `toml:"no_tools"`
 }
 
 type Factory struct {
 	Root    string
 	Version string
-	Carry   func(context.Context, Carried) (cloud.Answer, error)
+	Carry   Carries
 	scratch string
 	exports string
 	Book    *engine.Book
 	store   *Store
 	reads   *snapshot
+	start   startState
 	making  sync.Mutex
 	seen    sync.Map
 	targets sync.Map
@@ -228,6 +245,7 @@ type Factory struct {
 	hearing  noticeLine
 	able     able
 	crowd    crowd
+	still    standstill
 	hiring   hiring
 	supplied supplied
 	fits     fits
@@ -266,6 +284,7 @@ type Factory struct {
 	compared time.Time
 	stood    map[string]*stood
 	lent     *lent
+	seats    map[string]bool
 	called   bool
 	folded   engine.Running
 	took     bool
@@ -370,6 +389,11 @@ func (f *Factory) opened(store *Store, read func(f *Factory, host string) error)
 	f.store = store
 	f.tell = func(string) {}
 	host, _ := os.Hostname()
+	defer func() {
+		if err != nil {
+			f.start.letGo(false)
+		}
+	}()
 	if err = read(f, host); err != nil {
 		f.store.Close()
 		return nil, err
@@ -528,6 +552,9 @@ func filesIn(dir string) (Config, error) {
 	if r := c.Machine.RoomAfter; r != nil && *r == 0 {
 		return c, fmt.Errorf("%s: machine.room_after is 0: it is how long work finds no place before the page Active says so", configFile)
 	}
+	if s := c.Machine.StandstillAfter; s != nil && *s == 0 {
+		return c, fmt.Errorf("%s: machine.standstill_after is 0: it is how long nothing starts before an action says so and the lead moves", configFile)
+	}
 	if p := c.Pool; p != nil && (p.Command == "" || p.Secret == "" || p.Idle == 0 || p.Time != nil && *p.Time == 0) {
 		return c, fmt.Errorf("%s: pool needs command, secret and idle, and both idle and time are above 0", configFile)
 	}
@@ -640,6 +667,9 @@ func (c *Config) name(dir string) error {
 		}
 		if len(m.CanRun) != 0 {
 			c.runs[name] = m.CanRun
+			if slices.Contains(m.CanRun, staff.Orchestrator) {
+				c.idle = append(c.idle, fmt.Sprintf("%s: %scan_run: %s", machinesFile, of, staff.LeadNow))
+			}
 		}
 		if m.Alias != nil {
 			c.Machines[name] = *m.Alias

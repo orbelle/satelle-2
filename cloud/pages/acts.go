@@ -343,7 +343,7 @@ func (p page) answers(s *sent, settled uint64) {
 	var first engine.Replied
 	var at uint64
 	open, q := p.kept.asking(p.kept.item(s.About), s.For), p.kept.exchanged(s.About, s.For)
-	if open == nil || q != nil && q.at != 0 {
+	if open == nil || q != nil && q.At != 0 {
 		first, at = p.kept.replied(s.About, s.For)
 	}
 	if open != nil && first.Call.Title == "" {

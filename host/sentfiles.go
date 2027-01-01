@@ -255,7 +255,7 @@ func (f *Factory) filesWait(ctx context.Context, a engine.Action) string {
 	if remote == "" {
 		return ""
 	}
-	if sent, _ := f.pushed.Load(a.Item); sent != a.Revision.ID {
+	if !f.hasPushed(a.Item, a.Revision.ID) {
 		return fmt.Sprintf("the files of %s at %.12s are not known to be at the git remote of the factory yet", a.Item, a.Revision.ID)
 	}
 	if at, ok := f.at.Load(a.Item); !ok || at.(aligned).revision != a.Revision.ID {

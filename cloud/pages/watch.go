@@ -31,7 +31,6 @@ type Seen struct {
 	Factories []Factory
 	Cleared   []uint64
 	Reached   store.Reached
-	Numbers   []store.Numbers
 	Stamps    []store.Stamp
 }
 
@@ -50,7 +49,7 @@ type watches struct {
 }
 
 func (h *Pages) seen(ctx context.Context, factory string) (Seen, error) {
-	seen, err := h.look(ctx, factory, h.source.Look(ctx, factory, h.form()))
+	seen, err := h.look(ctx, factory, h.source.Look(ctx, factory))
 	seen.Cleared = h.source.Access(ctx, factory).Cleared
 	return seen, err
 }
@@ -68,7 +67,7 @@ func (h *Pages) watchesFrom(ctx context.Context, factory string, seen Seen) {
 	defer h.watches.mu.Unlock()
 	if h.watches.of[key] == nil {
 		h.watches.of[key] = w
-		look := h.source.Look(ctx, factory, h.form())
+		look := h.source.Look(ctx, factory)
 		go func() {
 			time.Sleep(pause)
 			h.watches.keep(key, w, look)
@@ -155,10 +154,10 @@ func mark(seen Seen, all, less, late bool, now time.Time) string {
 }
 
 func progress(seen Seen) string {
-	if seen.Reached.Made {
-		return digest([]byte("made"))
+	if seen.Reached.Filled {
+		return digest([]byte("filled"))
 	}
-	return digest([]byte(strconv.FormatUint(seen.Reached.Sequence, 10)))
+	return digest([]byte(strconv.FormatUint(seen.Reached.Read, 10)))
 }
 
 func (h *Pages) changes(w http.ResponseWriter, r *http.Request) {

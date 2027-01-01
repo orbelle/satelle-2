@@ -407,7 +407,7 @@ func (f *Factory) waitsForServer(titles map[string]string) (lines []Line, err er
 		if k.Act != cloud.ActChange {
 			titles[k.ID] = k.Story.Title
 		}
-		lines = append(lines, Line{Item: k.ID, What: k.what() + " waits for the server, and is carried out when this machine is the orchestrator again", Since: &k.At})
+		lines = append(lines, Line{Item: k.ID, What: k.what() + " waits for the server, and is carried out when this machine leads again", Since: &k.At})
 	}
 	return lines, err
 }
@@ -443,7 +443,7 @@ func (f *Factory) obstacle(ctx context.Context, a engine.Action) (why string, fu
 			return why, false
 		}
 	}
-	if why := cmp.Or(f.shortHere(a), f.paced(c, a)); why != "" {
+	if why := cmp.Or(f.keptBack(cloud.Host{This: true}, a), f.paced(c, a)); why != "" {
 		return why, true
 	}
 	if held != "" {

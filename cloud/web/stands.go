@@ -46,7 +46,7 @@ func (w *web) services(out http.ResponseWriter, r *http.Request) error {
 func (w *web) asker(r *http.Request) (session, error) {
 	secret := service.Bearer(r)
 	if secret == "" || strings.HasPrefix(secret, cloud.CheckMark) || strings.HasPrefix(secret, readerMark) {
-		return w.opened(r.Context(), cmp.Or(secret, w.get(r, "session")))
+		return w.opened(r.Context(), cmp.Or(secret, w.get(r, "session")), "")
 	}
 	who, err := w.store.Holder(r.Context(), secret)
 	if err != nil {

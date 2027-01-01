@@ -210,10 +210,10 @@ func TestAQuestionAboutOneStoryReadsNoOther(t *testing.T) {
 	t.Logf("%v", read)
 }
 
-func TestAQuestionIsAnsweredAsBeforeUntilTheRowsAreThere(t *testing.T) {
+func TestAQuestionIsAnsweredOnceTheRowsAreThere(t *testing.T) {
 	t.Parallel()
 	for name, before := range map[string][]string{
-		"no live rows": {"DELETE FROM cloud.live_events", "DELETE FROM cloud.live_items", "DELETE FROM cloud.live_revisions", "DELETE FROM cloud.live_schedules", "DELETE FROM cloud.live_sets", "DELETE FROM cloud.live"},
+		"no live rows": {"DELETE FROM cloud.live_events", "DELETE FROM cloud.live_items", "DELETE FROM cloud.live_revisions", "DELETE FROM cloud.live_schedules", "DELETE FROM cloud.live_sets", "DELETE FROM cloud.live_values", "DELETE FROM cloud.live"},
 		"rows of the release before it": {"DELETE FROM cloud.live_events", "UPDATE cloud.live SET named = NULL",
 			"UPDATE cloud.live_items i SET worded = (SELECT max(e.sequence) FROM cloud.events e WHERE e.factory = i.factory AND e.event::json->>'Subject' = i.id AND e.event::json->>'Operation' = 'engine.described')"},
 	} {
@@ -225,10 +225,12 @@ func TestAQuestionIsAnsweredAsBeforeUntilTheRowsAreThere(t *testing.T) {
 			if _, err := a.asMachine(aStep); client.Status(err) != http.StatusConflict || !strings.Contains(fmt.Sprint(err), "still being filled") {
 				t.Errorf("a machine is answered with %v", err)
 			}
-			early := fmt.Sprint(a.asClient(aStep))
+			if _, _, early := rpc(t, l.server, a.token, "tools/call", `{"name":"read","arguments":{"factories":["north"],"parts":{`+aStep+`}}}`); !strings.Contains(early, "being read") && !strings.Contains(early, "still being filled") {
+				t.Errorf("a client is answered with\n%s", early)
+			}
 			l.Settle()
-			if late := fmt.Sprint(a.asClient(aStep)); late != early {
-				t.Errorf("a client reads before\n%s\nand after\n%s", early, late)
+			if got := a.asClient(aStep); len(got["work"].Rows) != 1 || got["work"].Rows[0]["text"] != "It pours." {
+				t.Errorf("a client gets the work %v", got["work"])
 			}
 			all := 0
 			for _, e := range l.events {

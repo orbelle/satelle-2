@@ -54,3 +54,17 @@ func TestTheQuestionShowsTheLinesThatDifferFromTheLastYes(t *testing.T) {
 		t.Errorf("of a revision that nobody has it shows %q", got)
 	}
 }
+
+func TestThePersonOfAGateSeesTheFilesOfAnItemWithoutCommits(t *testing.T) {
+	w := newTrial(t)
+	w.apply()
+	p := w.story("sto_1", "")
+	write(t, filepath.Join(p.dir, "ode", "first"), "rain\n")
+	write(t, filepath.Join(p.dir, "list"), "a\n")
+	w.recorded("sto_1")
+	change, err := w.Factory.judged(t.Context(), "sto_1")
+	must(t, err)
+	if len(change.Files) != 2 || change.Cannot != "" || change.Files[0].Path != "list" || change.Files[1].Path != "ode/first" || !strings.Contains(change.Files[1].Text, "\n+rain") {
+		t.Errorf("the person sees %+v", change)
+	}
+}

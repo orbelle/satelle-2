@@ -224,7 +224,7 @@ func (h *Pages) became(ctx context.Context, f Factory, k *kept, id string) (Answ
 		return Answer{}, cloud.Refuse(http.StatusNotFound, "There is no such act in this factory.")
 	}
 	if later(acts, k.head) {
-		if err := h.refresh(ctx, k); err != nil {
+		if err := h.renews(ctx, k); err != nil {
 			return Answer{}, err
 		}
 	}
@@ -271,9 +271,9 @@ func (s sent) told() ActAnswer {
 		}
 		switch {
 		case s.Beyond:
-			a.Note = "It is sent, and no machine is the orchestrator now. It waits until one is."
+			a.Note = "It is sent, and no machine leads now. It waits until one does."
 		case s.Person != "" && !s.Handed && time.Since(s.Made) > cloud.LeaseLife:
-			a.Note = "It is sent, and the orchestrator has not taken it. The satelle that it runs may be too old for acts of AI clients, and then that machine has to be updated."
+			a.Note = "It is sent, and the lead has not taken it. The satelle that it runs may be too old for acts of AI clients, and then that machine has to be updated."
 		}
 	}
 	return a
@@ -324,9 +324,10 @@ func known(all []string) List[string] {
 func (k *kept) newest() iter.Seq[*engine.Item] {
 	return func(yield func(*engine.Item) bool) {
 		for last := math.MaxInt32; ; {
-			ids, at, err := k.stock.Before(last, 10*some)
+			ids, at, err := k.live.LeftStart(last, 10*some)
 			k.fails(err)
 			for part := range slices.Chunk(ids, some) {
+				k.talesOf(part...)
 				for _, it := range k.items(part...) {
 					if !yield(it) {
 						return
@@ -346,6 +347,7 @@ func (k *kept) example(set *engine.Set) *ExampleAnswer {
 		if it.IsTask() || set.Choose(it.Category, it.Tags, it.Repository) != it.Workflow || !k.passed(it, set) {
 			continue
 		}
+		k.worded(id)
 		a := &ExampleAnswer{Story: id, Category: it.Category, Repository: it.Repository}
 		a.Title = a.More.cut(it.Title, sizeTitle, "title")
 		a.Text = a.More.cut(it.Text, sizeText, "text")

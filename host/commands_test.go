@@ -27,7 +27,7 @@ func newNote(title string) cloud.Command {
 
 func (m *member) carries(then func()) *atomic.Int32 {
 	ran := new(atomic.Int32)
-	m.Carry = func(_ context.Context, c Carried) (cloud.Answer, error) {
+	m.Carry = func(_ context.Context, _ *Factory, c Carried) (cloud.Answer, error) {
 		by, err := m.CallerOf(c)
 		if err != nil {
 			return cloud.Answer{}, err
@@ -109,7 +109,7 @@ func TestACommandWithoutAnAnswerIsWithdrawnAndSaysWhatIsKnown(t *testing.T) {
 	const unknown = "whether it is carried out is not known"
 
 	_, err := b.commandWithin(t.Context(), newNote("nobody"), time.Hour)
-	says(err, false, "no machine is the orchestrator now", "was not carried out")
+	says(err, false, "no machine leads now", "was not carried out")
 
 	a.serve()
 	a.says("this machine is prime under number")
@@ -222,7 +222,7 @@ func TestAnApplyThatOutlastsItsCommandIsCarriedOutOnce(t *testing.T) {
 	git(t, b.Root, "push", "--quiet", "origin", "HEAD:refs/heads/side")
 	commit := git(t, b.Root, "rev-parse", "HEAD")
 	release, ran := make(chan struct{}), atomic.Int32{}
-	a.Carry = func(ctx context.Context, c Carried) (cloud.Answer, error) {
+	a.Carry = func(ctx context.Context, _ *Factory, c Carried) (cloud.Answer, error) {
 		ran.Add(1)
 		select {
 		case <-release:
@@ -420,7 +420,7 @@ func TestAMessageTakenFromAnotherMachineIsGivenOutOnceAndThePrimeLeadsOn(t *test
 	t.Parallel()
 	_, a, b := notes(t)
 	for _, m := range []*member{a, b} {
-		m.Carry = func(ctx context.Context, c Carried) (cloud.Answer, error) {
+		m.Carry = func(ctx context.Context, _ *Factory, c Carried) (cloud.Answer, error) {
 			by, err := m.CallerOf(c)
 			if err != nil {
 				return cloud.Answer{}, err
@@ -509,7 +509,7 @@ func TestACommandSaysWhetherTheServerOrThePrimeHasToBeUpdated(t *testing.T) {
 		holds(t, err, want)
 		holds(t, err, "was not carried out, and nothing was changed")
 	}
-	refused("the orchestrator does not carry out commands of other machines: it needs a newer satelle")
+	refused("the lead does not carry out commands of other machines: it needs a newer satelle")
 	b.whenAsking(func(r *http.Request) {
 		if r.URL.Path == cloud.CommandsPath {
 			r.URL.Path = "/v1/not-there-yet"
@@ -636,7 +636,7 @@ func TestARefusalWhoseAnswerIsLostIsNotToldAsDone(t *testing.T) {
 	t.Parallel()
 	a := newSmall(t)
 	a.apply()
-	a.Carry = func(ctx context.Context, c Carried) (cloud.Answer, error) {
+	a.Carry = func(ctx context.Context, _ *Factory, c Carried) (cloud.Answer, error) {
 		by, err := a.CallerOf(c)
 		if err != nil {
 			return cloud.Answer{}, err

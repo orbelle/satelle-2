@@ -61,6 +61,8 @@ func TestEachKindOfTroubleIsAnActionWithItsKindAndForWhomItIs(t *testing.T) {
 		s.Since, s.After, s.Waits = noon.Add(-2*time.Hour), engine.Duration(time.Hour), []string{"sto_a"}
 		return func(f *query.Finder) { f.Stalls = []engine.Stall{s} }
 	}
+	const room = `{"measure":"swap","why":"swap is 60% and the most is 50%"},{"measure":"memory disk /tmp","why":"it is full"}`
+	held := func(by, more string) string { return `{"items":2,"load":{"held":[` + by + `]` + more + `}}` }
 	for name, c := range map[string]struct {
 		hosts   []cloud.Host
 		change  func(*query.Finder)
@@ -87,6 +89,9 @@ func TestEachKindOfTroubleIsAnActionWithItsKindAndForWhomItIs(t *testing.T) {
 		"an agent that fails unneeded":                                 {hosts: []cloud.Host{scribes(scribe("", cloud.Failing))}, want: "limit orchestrator scribe: unreachable []"},
 		"a shortage of room":                                           {hosts: []cloud.Host{hostWith(1, "desk", `{"items":2,"room":{"items":3,"since":"2026-12-24T11:00:00Z","full":[1]}}`)}, want: "limit nobody short of room []"},
 		"a machine short of memory":                                    {hosts: []cloud.Host{desk, hostWith(2, "nut", `{"items":2,"load":{"number":2,"most":2,"short":{"measure":"free memory","why":"free memory is 7% and the least is 10%","since":"2026-12-24T11:00:00Z"}}}`)}, due: waiting("", "sto_a"), want: "limit orchestrator m2: short of memory []"},
+		"a machine out of swap":                                        {hosts: []cloud.Host{desk, hostWith(2, "nut", held(room, ""))}, want: "limit orchestrator m2: held back by swap and held back by memory disk /tmp []"},
+		"a machine short of memory and of room":                        {hosts: []cloud.Host{desk, hostWith(2, "nut", held(room, `,"short":{"why":"it is so"}`))}, want: "limit orchestrator m2: short of memory and held back by swap and held back by memory disk /tmp []"},
+		"a machine held back by its load":                              {hosts: []cloud.Host{desk, hostWith(2, "nut", held(`{"measure":"load","why":"it is so"}`, ""))}, want: ""},
 		"a step that no machine can do":                                {hosts: []cloud.Host{desk}, nowhere: map[string]query.Nowhere{"sto_a": {Why: "it only reads"}}, want: "blocker orchestrator Title of sto_a: cannot be done [sto_a]"},
 		"a full step": {hosts: []cloud.Host{desk}, change: func(f *query.Finder) {
 			f.Full = &engine.Full{Step: "open", Reason: "12 of 12", Waits: []string{"sto_b"}}
@@ -299,6 +304,8 @@ func TestEachKindOfTroubleSaysWhatIsWrongAndWhatMendsIt(t *testing.T) {
 		"a limit":                      {trouble: engine.Trouble{Key: "limit-scribe quill goose", Title: "scribe: at its limit", Machines: both, Until: noon}, whose: engine.ForNobody, wrong: "scribe is at its limit on m1, m2.", mends: itself + "nothing is to be done."},
 		"a limit that somebody joined": {trouble: engine.Trouble{Key: "limit-scribe quill goose", Title: "scribe: at its limit", Machines: one, Until: noon}, wrong: "scribe is at its limit on m2.", mends: itself + "the orchestrator sees whether more is needed."},
 		"no room":                      {trouble: engine.Trouble{Key: "room", Title: "short of room"}, whose: engine.ForNobody, wrong: "Items that are ready wait, for no machine has a free place.", mends: "It ends by itself, and nothing is to be done."},
+		"a standstill":                 {trouble: engine.Trouble{Key: "standstill", Title: "nothing starts: nut leads", Machines: one}, wrong: "Nothing is started, though work is ready and places are free.", mends: "It ends by itself, and the orchestrator sees whether more is needed."},
+		"a machine held back by swap":  {trouble: engine.Trouble{Key: "memory-2", Title: "nut: held back by swap", Machines: one}, wrong: "nut is held back by swap.", mends: "It ends by itself, and the orchestrator sees whether more is needed."},
 		"a machine short of memory":    {trouble: engine.Trouble{Key: "memory-2", Title: "nut: short of memory", Machines: one}, wrong: "nut is short of memory.", mends: "It ends by itself, and the orchestrator sees whether more is needed."},
 		"a step":                       {trouble: engine.Trouble{Key: "step-sto_a", Title: "Ode: cannot be done", Reason: "it only reads"}, wrong: "No machine can do the work that waits.", mends: "It is mended once the reason below is put right and a machine can do it."},
 		"a full step":                  {trouble: engine.Trouble{Key: "full-open", Title: "open: full", Reason: "12 of 12"}, wrong: "Stories wait to get in at open, which is full.", mends: "It is mended once one there starts or ends."},

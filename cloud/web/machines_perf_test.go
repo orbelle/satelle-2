@@ -51,6 +51,9 @@ type pinned struct {
 	metrics string
 	pid     int
 	quiet   bool
+	bounds  []string
+	log     *heard
+	gone    chan struct{}
 	ends    func()
 }
 
@@ -59,44 +62,85 @@ var scopes = sync.OnceValue(func() bool { return exec.Command("systemctl", "--us
 func pin(t *testing.T, folder, name string, processor int, settings ...string) *pinned {
 	t.Helper()
 	p := &pinned{t: t, name: name}
-	p.begins(folder, processor, settings...)
+	p.begins(folder, fmt.Sprint(processor), settings...)
 	return p
 }
 
-func (p *pinned) begins(folder string, processor int, settings ...string) {
+func (p *pinned) begins(folder, processors string, settings ...string) {
+	p.t.Helper()
+	if scopes() {
+		p.bounds = []string{"MemoryMax=1G", "MemorySwapMax=0"}
+	}
+	p.starts(folder, processors, settings...)
+	p.awaits()
+}
+
+func scope(bounds ...string) []string {
+	line := []string{"systemd-run", "--user", "--scope", "--quiet"}
+	for _, bound := range bounds {
+		line = append(line, "-p", bound)
+	}
+	return line
+}
+
+func (p *pinned) starts(folder, processors string, settings ...string) {
 	t, name := p.t, p.name
 	t.Helper()
-	line := []string{"taskset", "-c", fmt.Sprint(processor), filepath.Join(folder, name), "serve", "--addr", "127.0.0.1:0", "--metrics-addr", "127.0.0.1:0"}
-	if scopes() {
-		line = append([]string{"systemd-run", "--user", "--scope", "--quiet", "-p", "MemoryMax=1G", "-p", "MemorySwapMax=0"}, line...)
+	line := []string{"taskset", "-c", processors, filepath.Join(folder, name), "serve", "--addr", "127.0.0.1:0", "--metrics-addr", "127.0.0.1:0"}
+	if len(p.bounds) != 0 {
+		line = append(scope(p.bounds...), line...)
 	}
 	cmd := exec.Command(line[0], line[1:]...)
-	log := &heard{}
-	said := func() string {
-		if p.quiet {
-			return "its log is not shown, because it may hold what the ledger says"
-		}
-		return log.String()
-	}
-	cmd.Env, cmd.Stdout, cmd.Stderr = append(os.Environ(), settings...), log, log
+	p.log, p.gone = &heard{}, make(chan struct{})
+	cmd.Env, cmd.Stdout, cmd.Stderr = append(slices.DeleteFunc(os.Environ(), func(v string) bool { return strings.HasPrefix(v, "SATELLE_") }), settings...), p.log, p.log
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	ended := make(chan error, 1)
-	go func() { ended <- cmd.Wait() }()
+	p.pid = cmd.Process.Pid
+	var ended error
+	go func() {
+		defer close(p.gone)
+		ended = cmd.Wait()
+	}()
 	p.ends = sync.OnceFunc(func() {
 		cmd.Process.Signal(syscall.SIGTERM)
-		if err := <-ended; err != nil {
-			t.Errorf("%s ended with %v:\n%s", name, err, said())
+		if <-p.gone; ended != nil {
+			t.Errorf("%s ended with %v:\n%s", name, ended, p.said())
 		}
 	})
 	t.Cleanup(p.ends)
-	var at []string
-	testutil.Until(t, 10*time.Millisecond, name+" listens", func() bool {
-		at = regexp.MustCompile(`(?s)requests listening on (\S+)\n.*metrics listening on (\S+)\n`).FindStringSubmatch(log.String())
-		return at != nil
-	}, said)
-	p.address, p.metrics, p.pid = "http://"+at[1], "http://"+at[2], cmd.Process.Pid
+}
+
+func (p *pinned) said() string {
+	if p.quiet {
+		return "its log is not shown, because it may hold what the ledger says"
+	}
+	return p.log.String()
+}
+
+func (p *pinned) isGone() bool {
+	select {
+	case <-p.gone:
+		return true
+	default:
+		return false
+	}
+}
+
+func (p *pinned) hears() bool {
+	at := regexp.MustCompile(`(?s)requests listening on (\S+)\n.*metrics listening on (\S+)\n`).FindStringSubmatch(p.log.String())
+	if at != nil {
+		p.address, p.metrics = "http://"+at[1], "http://"+at[2]
+	}
+	return at != nil
+}
+
+func (p *pinned) awaits() {
+	p.t.Helper()
+	testutil.Until(p.t, 10*time.Millisecond, p.name+" listens", func() bool { return p.hears() || p.isGone() }, p.said)
+	if p.address == "" {
+		p.t.Fatalf("%s ended before it listened:\n%s", p.name, p.said())
+	}
 }
 
 func (p *pinned) peak() string {

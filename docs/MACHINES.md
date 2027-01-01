@@ -176,7 +176,7 @@ and a key in `SATELLE_AGENT_SIGNIN_KEY`. The table under
 [A worker in a container](RUN.md#a-worker-in-a-container) says what each is. From there on it does this, and nobody sets it
 up beforehand:
 
-1. It signs in, clones the factory and joins it. It hands the role of prime back, unless `orchestrator` is among the roles
+1. It signs in, clones the factory and joins it. It hands the role of prime back, unless `lead` is among the roles
    that it was given with `SATELLE_CAN_RUN` or in `machines.toml`: then it can lead while whoever made its key has the
    right `manage`. Each of these is tried again until it works. Without `SATELLE_GIT_TOKEN`, and where git is not signed in
    otherwise, it asks the server for a token each time that git needs one, from this first clone on. See
@@ -296,15 +296,21 @@ Change one thing, and watch it for a day before the next.
    by which limits: `server` for a machine that only processes stories, and `balanced`, which holds where nothing is
    said, for one that you also use.
 
-   | It takes one story less after 1 minute | `balanced` | `server` |
-   |---|---|---|
-   | above this use of the processors | 85 % | no limit |
-   | above this CPU pressure | 30 | 60 |
-   | above this io pressure | 10 | 10 |
+   | Limit | `balanced` | `server` | Past it |
+   |---|---|---|---|
+   | at most this use of the processors | 85 % | no limit | one story less after 1 minute |
+   | at most this CPU pressure | 30 | 60 | one story less after 1 minute |
+   | at most this io pressure | 10 | 10 | one story less after 1 minute |
+   | at least this free memory | 30 % | 10 % | at once: no new work at all |
+   | at most this memory pressure | 10 | 20 | at once: no new work at all |
+   | at most this much of the swap in use | 50 % | 80 % | at once: no further story |
+   | no memory disk fuller than this | 80 % | 80 % | at once: no further story |
+   | at most this load for each processor, only with `-1` | 2 | 4 | at once: no further story, and one less after 1 minute |
 
-   Below 10 % free memory, or above a memory pressure of 10, and 20 for `server`, it takes no new work at all until its
-   memory has been within these limits for 1 minute, see
-   [When a machine is short of memory](SUBSTRATE.md#when-a-machine-is-short-of-memory).
+   Without new work at all it also begins no next step, until its memory has been within the limits for 1 minute, see
+   [When a machine is short of memory](SUBSTRATE.md#when-a-machine-is-short-of-memory). Without further stories those
+   that have a place there go on, and one begins when none has, see [When a machine is held
+   back](SUBSTRATE.md#when-a-machine-is-held-back).
 
    It takes one more after 1 minute within them all, or at its next measurement when it is idle and full, see
    [How many items a machine takes](SUBSTRATE.md#how-many-items-a-machine-takes).
@@ -350,7 +356,7 @@ Change one thing, and watch it for a day before the next.
 
    ```toml
    [can_run.roles]
-   orchestrator = ["request"]
+   lead = ["request"]
    builder = ["delivery", "infra"]
    tester = ["measure"]
    ```
@@ -366,7 +372,7 @@ Change one thing, and watch it for a day before the next.
    ```
 
    A machine that a script starts has no name beforehand, so it says its roles itself: start its worker with
-   `SATELLE_CAN_RUN=tester`. A machine without either gets the work of every workflow. One whose roles lack `orchestrator`
+   `SATELLE_CAN_RUN=tester`. A machine without either gets the work of every workflow. One whose roles lack `lead`
    hands the role of prime back. What only the prime may do it does whatever its roles are. Releases up to 2.3.290 cannot
    read roles that list workflows. The first one that can is the first whose `satelle help` says at `check` that each
    workflow has to be in a role. Update every machine and the server first, and only then write them. See
@@ -376,13 +382,18 @@ Change one thing, and watch it for a day before the next.
    [From one role for a step to lists of workflows](SUBSTRATE.md#from-one-role-for-a-step-to-lists-of-workflows) or
    [From labels to can_run](SUBSTRATE.md#from-labels-to-can_run).
 
+   The machine that hands out the work has the role `lead`, and the others are workers. `orchestrator` means the agent or
+   the person that decides for the factory. As the role of a machine it is still read, and counts as `lead`. Write `lead`
+   only once every machine and the server run a release that knows it: with an earlier one, a machine that has it alone
+   hands the lead back.
+
 ## How a busy machine shows
 
 | Sign | Where to look first | It is busy and not broken when |
 |---|---|---|
 | Tests that fail only now and then | `satelle log ID`: did the check pass and fail for the same revision? `satelle log ID --json` names the revision of each run. | other checks ran at that time, and it passes when nothing runs beside it. Of 532 tested revisions in the factory above, 15 had both results. |
 | Checks that run out of time | `satelle log ID`: the reason says `the limit of 20m ran out`. Compare it with `gates.NAME.limit` or `steps.NAME.limit`, and with how long the check took before. | the same check is well within its limit when it runs alone. |
-| Memory moved to disk, and everything slow | `satelle status` on that machine: `free memory`, `memory pressure` and `io pressure` under `load`. For another machine, open its row on the page Status, at Load. | the machine says `short of memory`, takes no new work, and takes it again when what runs has ended. When that comes again and again, lower `max_stories` there. |
+| Memory moved to disk, and everything slow | `satelle status` on that machine: `free memory`, `memory pressure`, `swap`, `memory disk` and `io pressure` under `load`. For another machine, open its row on the page Status, at Load. | the machine says `short of memory`, takes no new work, and takes it again when what runs has ended. Or it says `held back: swap` or `held back: memory disk` and takes no further item, while those that it has go on. When that comes again and again, lower `max_stories` there. |
 | `address already in use` | `satelle log ID`: the reason of the check names the port. Then see what else ran on that machine. | it passes when it runs again. The test asks for a fixed port, or lost a race for one: see the next part. Of 99 test checks that did not pass in the factory above, 4 said this. |
 | Work that is ready does not start | `satelle status`: the row of each machine says how many items it takes, of how many, and why. | the reason is a limit of the load. With `machine.room_after` set, the page Active says "short of room". |
 | The load is held back by `cpu pressure`, although the processors are not all in use | `satelle status` on that machine: the reason under `load`. | the reason names no processor quota. When it does, the quota is used up and not the machine: see below. |

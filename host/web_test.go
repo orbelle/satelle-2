@@ -527,7 +527,7 @@ func TestTheNextPrimeDoesWhatTheLastOneDidNotSendAndOnlyOnce(t *testing.T) {
 	must(t, d.a.send(t.Context()))
 	_, err := d.b.Join(t.Context(), d.b.server, "")
 	must(t, err)
-	cloudtest.Exec(t, d.Owner, "UPDATE cloud.primes SET until = clock_timestamp()", "UPDATE cloud.hosts SET serves = clock_timestamp()")
+	cloudtest.Exec(t, d.Owner, "UPDATE cloud.primes SET until = clock_timestamp() - interval '1 minute'", "UPDATE cloud.hosts SET serves = clock_timestamp()")
 	it, _ := d.a.item("sto_1")
 	act := cloud.Act{ID: "act_stop", By: "ann", What: cloud.ActMove, About: "sto_1", To: "aside", For: it.EnteredBy}
 	d.send("ann", act)

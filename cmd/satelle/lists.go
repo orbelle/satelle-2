@@ -14,6 +14,7 @@ import (
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/host"
 	"github.com/orbelle/satelle/v2/ledger"
+	"github.com/orbelle/satelle/v2/staff"
 )
 
 const (
@@ -487,6 +488,13 @@ func (c call) print(s host.Status) {
 	}
 }
 
+func poolCall(pool string) string {
+	if role, starts := strings.CutPrefix(pool, engine.PoolStart+" "); starts {
+		return engine.PoolStart + " " + staff.MachineRole(role)
+	}
+	return pool
+}
+
 func (c call) pool(p host.PoolStatus) {
 	title := "pool"
 	if !p.At.IsZero() {
@@ -495,7 +503,7 @@ func (c call) pool(p host.PoolStatus) {
 	c.say("\n%s", title)
 	var rows [][]string
 	for _, r := range p.Roles {
-		rows = append(rows, []string{r.Role, fmt.Sprintf("%d waiting", r.Waiting), fmt.Sprintf("%d there, %d of them on their way", r.There, r.Coming), fmt.Sprintf("%d wanted", r.Wanted), fmt.Sprintf("fewest %d, most %d", r.Fewest, r.Most)})
+		rows = append(rows, []string{staff.MachineRole(r.Role), fmt.Sprintf("%d waiting", r.Waiting), fmt.Sprintf("%d there, %d of them on their way", r.There, r.Coming), fmt.Sprintf("%d wanted", r.Wanted), fmt.Sprintf("fewest %d, most %d", r.Fewest, r.Most)})
 	}
 	c.table(rows)
 	var lines []string
@@ -506,10 +514,10 @@ func (c call) pool(p host.PoolStatus) {
 		lines = append(lines, "not heard and perhaps at work, so neither counted on nor stopped: "+strings.Join(p.Lost, ", "))
 	}
 	if p.Call != "" {
-		lines = append(lines, "asked to "+p.Call+" since "+clock(*p.Since))
+		lines = append(lines, "asked to "+poolCall(p.Call)+" since "+clock(*p.Since))
 	}
 	if f := p.Failure; f != nil {
-		lines = append(lines, fmt.Sprintf("%s failed, and the next try is at %s: %s", f.Call, clock(f.Next), f.Why))
+		lines = append(lines, fmt.Sprintf("%s failed, and the next try is at %s: %s", poolCall(f.Call), clock(f.Next), f.Why))
 	}
 	if p.Why != "" {
 		lines = append(lines, "nothing is started or stopped: "+p.Why)
@@ -604,7 +612,7 @@ func head(s host.Status) []string {
 		lines = append(lines, own)
 	}
 	switch {
-	case s.Machine != nil && known && own.Max == 0 && s.Machine.Short == nil:
+	case s.Machine != nil && known && own.Max == 0 && s.Machine.Short == nil && len(s.Machine.Held) == 0:
 		lines = append(lines, "load: "+s.Machine.Measured())
 	case s.Machine != nil:
 		lines = append(lines, "load: "+heldBack(*s.Machine), s.Machine.Measured())
@@ -634,9 +642,17 @@ func head(s host.Status) []string {
 	}
 	j := s.Joined
 	if j == nil {
-		lines = append(lines, "no server: this machine works alone")
+		can := host.CanRun{}
 		if s.CanRun != nil {
-			lines = append(lines, "this machine: "+s.CanRun.String())
+			can = *s.CanRun
+		}
+		lines = append(lines, "no server: this machine works alone", "this machine: "+roleOf(cloud.Host{This: true, Prime: true}, can))
+		if s.CanRun != nil {
+			lines = append(lines, "this machine: "+can.String())
+		}
+		lines = append(lines, "this machine: "+takesOf(can))
+		if said := renamed(can); said != "" {
+			lines = append(lines, "this machine: "+said)
 		}
 		if offers := offersOf(s.Offers); offers != "" {
 			lines = append(lines, "this machine: "+offers)
@@ -650,9 +666,10 @@ func head(s host.Status) []string {
 	if s.Unread != "" {
 		lines = append(lines, fmt.Sprintf("this program is %s, which cannot read %s, and %s", s.Version, s.Unread, cloud.PrimeRuns(j.Hosts)))
 	}
-	role := "its role is not known yet"
+	role, takes := "its role is not known yet", []string(nil)
 	if i := slices.IndexFunc(j.Hosts, func(h cloud.Host) bool { return h.This }); i >= 0 {
-		role = roleOf(j.Hosts[i]) + ", " + dutyOf(j.Hosts[i])
+		can := j.CanRun[j.Hosts[i].ID]
+		role, takes = roleOf(j.Hosts[i], can)+", "+dutyOf(j.Hosts[i]), []string{"this machine: " + takesOf(can)}
 		at := j.Hosts[i].Compared(j.Hosts)
 		if at.Differs {
 			lines = append(lines, fmt.Sprintf("serve on this machine runs %s, and %s", at.Program, cloud.PrimeRuns(j.Hosts)))
@@ -660,12 +677,19 @@ func head(s host.Status) []string {
 		if at.Stays != "" {
 			lines = append(lines, "this machine: "+at.Stays)
 		}
+		if at.Waits {
+			lines = append(lines, "this machine: "+waitsForTurn(at))
+		}
+		if j.Hosts[i].Making() {
+			lines = append(lines, "this machine: "+makes(j.Hosts[i]))
+		}
 	}
 	if j.Removed {
-		role = "removed from the factory, and satelle join brings it back"
+		role, takes = "removed from the factory, and satelle join brings it back", nil
 	}
-	return append(lines, fmt.Sprintf("joined to %s as %s: %s, %d events still to be sent", j.Server, j.Name, who, j.Unsent),
-		"this machine: "+role, "page "+j.Page)
+	lines = append(lines, fmt.Sprintf("joined to %s as %s: %s, %d events still to be sent", j.Server, j.Name, who, j.Unsent),
+		"this machine: "+role)
+	return append(append(lines, takes...), "page "+j.Page)
 }
 
 func ownStories(s host.Status) (of host.Stories, known bool) {
@@ -743,7 +767,7 @@ func tagsSaid(tags []string) string {
 }
 
 func heldBack(l cloud.Load) string {
-	if l.Short != nil || l.By == "" || strings.HasPrefix(l.Why, l.By) {
+	if l.Short != nil || len(l.Held) != 0 || l.By == "" || strings.HasPrefix(l.Why, l.By) {
 		return l.Takes()
 	}
 	return l.Takes() + ", held back by " + l.By
@@ -754,7 +778,7 @@ func outage(s host.Status) []string {
 	if j == nil || j.Away == nil {
 		return nil
 	}
-	starts := "nothing new starts, because the orchestrator gives work through the server; what runs goes on"
+	starts := "nothing new starts, because the lead gives work through the server; what runs goes on"
 	prime, _ := cloud.PrimeOf(j.Hosts)
 	var cannot string
 	for _, h := range j.Hosts {
@@ -768,11 +792,11 @@ func outage(s host.Status) []string {
 	case cannot != "":
 		starts = "nothing new starts, because this machine cannot work: " + cannot
 	case len(j.Hosts) < 2 && !j.Others && !j.Started:
-		starts = "work goes on, because no other machine can be the orchestrator"
+		starts = "work goes on, because no other machine can lead"
 	case prime.This && j.Until != nil && time.Now().Before(*j.Until):
-		starts = fmt.Sprintf("new work starts until %s, when its time as orchestrator ends", j.Until.Local().Format(time.TimeOnly))
+		starts = fmt.Sprintf("new work starts until %s, when its time as lead ends", j.Until.Local().Format(time.TimeOnly))
 	case prime.This && j.Until != nil:
-		starts = fmt.Sprintf("nothing new starts, because its time as orchestrator ended at %s and another may be named; what runs goes on", j.Until.Local().Format(time.TimeOnly))
+		starts = fmt.Sprintf("nothing new starts, because its time as lead ended at %s and another may be named; what runs goes on", j.Until.Local().Format(time.TimeOnly))
 	}
 	return []string{fmt.Sprintf("the server does not answer since %s, and %d events wait to be sent", clock(*j.Away), j.Unsent), starts}
 }
@@ -831,15 +855,46 @@ func changes(s host.Status) string {
 	return line + " when this has ended: " + strings.Join(runs, "; ")
 }
 
-func roleOf(h cloud.Host) string {
-	role := "stands by"
+func roleOf(h cloud.Host, can host.CanRun) string {
+	role := h.Kind(can.Roles)
+	if h.Gone {
+		return role + ", gone"
+	}
 	if h.Prime {
-		role = "orchestrator"
+		role += ", leads now"
 	}
 	if h.HandedBack {
 		role += ", handed the role back"
 	}
 	return role
+}
+
+func takesOf(can host.CanRun) string {
+	if can.Takes == nil {
+		return "takes " + engine.RoleWork{All: true}.String()
+	}
+	return "takes " + can.Takes.String()
+}
+
+func renamed(can host.CanRun) string {
+	if !can.Renamed {
+		return ""
+	}
+	return host.CanRunAtStart + " said orchestrator at its start, which is now called lead"
+}
+
+func makes(h cloud.Host) string {
+	if h.Prime {
+		return "it makes its state"
+	}
+	return "it makes its state and does not lead yet"
+}
+
+func waitsForTurn(at cloud.Compared) string {
+	if !at.Waits {
+		return ""
+	}
+	return "it waits for its turn to take the release of the lead"
 }
 
 func dutyOf(h cloud.Host) string {
@@ -1372,10 +1427,6 @@ func (c call) hosts(joined host.Joined, runs []host.Line, unheard []host.Unheard
 		if h.This {
 			this = "this machine"
 		}
-		role := roleOf(h)
-		if h.Gone {
-			role = "gone"
-		}
 		does := []string{}
 		for _, l := range runs {
 			if l.Host == h.Name() {
@@ -1399,7 +1450,8 @@ func (c call) hosts(joined host.Joined, runs []host.Line, unheard []host.Unheard
 			}
 		}
 		runsRoles := ""
-		if can, shown := joined.CanRun[h.ID]; shown {
+		can, shown := joined.CanRun[h.ID]
+		if shown {
 			runsRoles = can.String()
 		}
 		offers := offersOf(joined.Offers[h.ID])
@@ -1411,7 +1463,7 @@ func (c call) hosts(joined host.Joined, runs []host.Line, unheard []host.Unheard
 		load := ""
 		if l := h.Load(); l != nil && !h.This {
 			load = l.Measured()
-			if !known || of.Max != 0 || l.Short != nil {
+			if !known || of.Max != 0 || l.Short != nil || len(l.Held) != 0 {
 				load = heldBack(*l) + "; " + load
 			}
 		}
@@ -1421,7 +1473,10 @@ func (c call) hosts(joined host.Joined, runs []host.Line, unheard []host.Unheard
 		}
 		nothing := ""
 		switch {
-		case h.Gone || h.TakesNone() || h.Cannot() != "":
+		case h.Gone:
+		case h.Making():
+			nothing = makes(h)
+		case h.TakesNone() || h.Cannot() != "":
 		case h.Serves:
 			nothing = h.Full()
 		case !h.This:
@@ -1434,18 +1489,18 @@ func (c call) hosts(joined host.Joined, runs []host.Line, unheard []host.Unheard
 		at := h.Compared(hosts)
 		differs := ""
 		if at.Differs {
-			differs = "differs from the orchestrator"
+			differs = "differs from the lead"
 		}
 		agents := ""
 		if !h.This && !h.Gone {
 			agents = agentsOf(h)
 		}
-		rows = append(rows, []string{name, short, role, dutyOf(h), runsRoles, offers, "signed in as a " + h.Signed, "seen " + clock(h.Seen), strings.Join(work, ", "), kept, this, stories, heavyGates(joined.HeavyGates[h.ID]), ofType, tagsSaid(joined.Tags[h.ID]), load, nothing,
-			at.Program, differs, at.Unread, at.Stays, agents})
+		rows = append(rows, []string{name, short, roleOf(h, can), dutyOf(h), runsRoles, takesOf(can), renamed(can), offers, "signed in as a " + h.Signed, "seen " + clock(h.Seen), strings.Join(work, ", "), kept, this, stories, heavyGates(joined.HeavyGates[h.ID]), ofType, tagsSaid(joined.Tags[h.ID]), load, nothing,
+			at.Program, differs, at.Unread, at.Stays, waitsForTurn(at), agents})
 	}
 	c.table(rows)
 	if len(hosts) > 1 {
-		c.say("the orchestrator hands the work out, and each machine that serves does what it is there for")
+		c.say("the lead hands the work out, and each machine that serves does what it is there for")
 	}
 }
 
@@ -1849,7 +1904,7 @@ func wordsOf(e entry, o *others) words {
 	case engine.OpPoolCalled, engine.OpPoolAnswered:
 		var a engine.PoolAnswer
 		json.Unmarshal(e.Evidence, &a)
-		what, said.Reason = []string{did, a.Act, plain(a.Object())}, plain(a.Reason)
+		what, said.Reason = []string{did, plain(poolCall(a.Act + " " + a.Object()))}, plain(a.Reason)
 		if e.Did == engine.OpPoolAnswered {
 			what = append(what, string(a.Verdict))
 			said.Reason += "; the answer: " + plain(a.Answer)

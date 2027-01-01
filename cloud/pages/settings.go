@@ -10,7 +10,7 @@ import (
 )
 
 const (
-	notTakenYet = "The orchestrator has not taken over the values of the files yet."
+	notTakenYet = "The lead has not taken over the values of the files yet."
 	saidAtJoin  = "said by the machine when it joined"
 )
 

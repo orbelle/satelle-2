@@ -340,11 +340,11 @@ func TestTheLineUnderTheTitleSaysForEachKindWhatBelongsToIt(t *testing.T) {
 		home + "inbox": {"s-sto_90": "sto_90 | One gate less | unheard operator raised AGE ago | AGE"},
 		wanted:         {"s-sto_90": "sto_90 | One gate less | heard operator raised AGE ago | AGE"},
 		plants: {
-			"machine-4": "m4 | home | version :2.3.32 orchestrator :active check :unchecked type :balanced max :dynamic role :all | ░░░░░░░░░░░░ 0 / 12 | AGE",
-			"machine-5": "m5 | nut | version :2.3.32 check :unchecked type :balanced max :dynamic role :all | — | AGE",
+			"machine-4": "m4 | home | version :2.3.32 lead :active check :unchecked type :balanced max :dynamic role :lead workflow :all | ░░░░░░░░░░░░ 0 / 12 | AGE",
+			"machine-5": "m5 | nut | version :2.3.32 check :unchecked type :balanced max :dynamic role :worker workflow :all | — | AGE",
 		},
 		standing: {
-			"machine-5":    "m5 | nut | state :not serving version :2.3.32 check :unchecked type :balanced max :dynamic role :all | — | AGE",
+			"machine-5":    "m5 | nut | state :not serving version :2.3.32 check :unchecked type :balanced max :dynamic role :worker workflow :all | — | AGE",
 			"agent-scribe": "scribe | state :at its limit until :DATE machine :m4 program :quill model :goose | AGE",
 		},
 		home + "agents": {"agent-scribe": "scribe | state :at its limit until :DATE machine :m4 program :quill model :goose | AGE", "agent-spare": "spare | state :works machine :m4 program :quill model :goose | AGE"},

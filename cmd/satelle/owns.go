@@ -29,6 +29,7 @@ func (c call) installOwns(here string) error {
 		c.say("nothing to change: %s has the hook that asks before a command who owns it", b.Path)
 		return nil
 	}
+	c.tookAway(b)
 	c.say("wrote %s: a session of %s here is refused a command that owns.toml of the applied factory gives to a repository", b.Path, program)
 	c.say("commit that file, so that every checkout of the repository has it")
 	return nil

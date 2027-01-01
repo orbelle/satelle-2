@@ -149,56 +149,34 @@ with each release, after the server.
   silent for 60 seconds or longer: the server writes at least every 20 seconds.
 - `SATELLE_SERVER_DATABASE_URL` may lead through a pooler in transaction mode, such as PgBouncer. That pooler must keep prepared statements
   (`max_prepared_statements` above 0), or the address needs the parameter `default_query_exec_mode=exec`. The pages read
-  their state over connections that set `enable_seqscan` when they begin, which PgBouncer refuses unless its `ignore_startup_parameters` names it.
-- It keeps no data on its machine and can run as several copies. The state that the pages show is kept in the
-  database, in the table `cloud.states` and the tables `cloud.state_*`: how each item stands and the applied workflows. The
-  list of stories, the page Active, the menu of every page and the numbers in the list of factories are read from
-  [the live rows](#the-live-rows). Both are derived from the ledger, so they need no backup.
-- `satelle-server` brings the state forward by itself, within about a second of a new event, also for a factory that nobody
-  opens, and before it shows a page of that factory. Each event is worked in once, by one copy for all. For a page a copy
-  reads what the page shows.
-- Of each factory and form of the state a copy keeps in memory the open stories as it last read them. At each read the
-  database compares their versions and sends only the stories that changed. A story goes from memory when it is no longer
-  held, and all of a form go when the state of the new form is made. What is kept takes at most 128 MiB in a process. Above
-  that the factory that was used longest ago goes first, and is read in full the next time. Nothing is lost at a restart.
-- Active with the lines of the acts that somebody sent, the menu with its tags, and the numbers in the list of factories are
-  worked out at each load, with the rules of the engine, from the live rows of the open items, the ledger, and the tables of
-  machines, acts and members. Nothing of it is stored or kept in memory between two loads. So a load shows the last event that
-  is stored, and what a machine, an act, a member or the time has changed. It takes as many statements and reads as many rows
-  with 20,000 stories as with 2,000. A release does not make them again.
-- Only for a factory whose live rows are [not filled yet](#the-live-rows) they are stored ready to read: the numbers in the
-  columns `menu` and `numbers` of `cloud.states`, the rows of Active and the tags in `cloud.state_rows`, and the lines of the
-  acts in `cloud.state_lines`. What differs between people, such as the limits that somebody has cleared, is applied when the
-  page is read.
-- For such a factory the copy that works new events in works this out with them, once for each batch and in the same
-  transaction. It is also
-  worked out again, by the first copy that sees it and at the latest when somebody loads a page, when something changed that is
-  no event: a machine came, went or tells something else, another machine leads, an answer waits or was handed over, a member
-  changed, or a time passed that a limit, a pause or a queue waits for. That is so once a day at the least, and after the start
-  of a program of another version. It is so once, too, for an act that the browser of its sender still names and that has no
-  line stored yet. The metrics count how often as `satelle_state_shown_total`, with `why="events"` or `why="other"`. A page
-  that cannot wait for the copy that works it out does so for itself alone and stores nothing, which counts as `why="page"`.
-  So does a page Active that shows the state before a release while the new one is made.
+  the live rows over connections that set `enable_seqscan` when they begin, which PgBouncer refuses unless its `ignore_startup_parameters` names it.
+- It keeps no data on its machine and can run as several copies. Every page of a factory, every answer to an AI client and to a
+  service, and the page of a person who may only follow their own requests are read from [the live rows](#the-live-rows), with the
+  ledger, and the tables of machines, acts and members. The live rows are derived from the ledger, so they need no backup.
+- Nothing of a page is stored or kept in memory between two loads. What is next, what waits and the numbers are worked out at
+  each load, with the rules of the engine, from the rows of the open items. So a load shows the last event that is stored, and
+  what a machine, an act, a member or the time has changed. It takes as many statements and reads as many rows with 20,000
+  stories as with 2,000. A page reads the text, the revisions and the history only of the items that it shows.
+- No program works beside the pages to bring something up to date. Once a minute each copy asks with one statement whether a live
+  row lacks something, such as a column that a new release brought, and [fills it](#the-live-rows). That statement reads nothing
+  of the ledger. The metrics count this work as the route `fill`.
+- `satelle-server` keeps the memory of Go within three quarters of the memory of its machine, or of its container (cgroup v2)
+  when that has less. A value in `GOMEMLIMIT` goes first, and `off` means no limit, which the log gives as 9223372036854775807
+  bytes. The limit is a soft one: Go cleans up earlier, and the program is not ended by it. At each start the log names the
+  limit and where it comes from. When the memory of the machine cannot be read there is no limit, and the log says so.
+  `satelle-hub` sets none.
 - Of each machine that is there a copy keeps in memory what that machine last told of itself, so that it need not read and
   write it anew at each call. It compares this with the database at every call, and loses nothing at a restart.
-- A state that is missing, damaged or of a form that `cloud.forms` does not describe is made again from the ledger, by one
-  copy and with nothing to be done by hand. Until then each page of that factory keeps its head, its search, its menu and
-  its title. Where the data goes stands a skeleton, which says how many events of the ledger have been read. The page fills
-  in by itself once the state is made, and the AI clients say that the factory is being read. Where its live rows are
-  filled, the list of stories, Active, the menu and the numbers in the list of factories are shown as always. Until they
-  are, the menu has no numbers, and the list says that the factory is being read. The making goes on after a restart from where it was. With a long ledger and the share of a
-  processor that Fly gives, it can take hours.
-- After a release that changes the form of the state, the new state of each factory is made in the same way, and the deploy
-  does not wait for it. Until it is ready, the pages of the factory and the AI clients show the state before, apart from what
-  comes from the live rows. When that state lacks events, the pages say that they are behind, and from which event on. During a deploy
-  the copies of the release before still bring that state forward. Each factory is switched by itself, as soon as its new
-  state has reached the last event of the ledger. When the new release cannot read an event, the factory stays on the state
-  before, and its pages say which event it is and why.
-- The state before is deleted when the new state of its factory is ready, it has not changed for a day and the new form has
-  been in use for a day. The table `cloud.forms` describes each form, so that a release can read the state of another.
-- An event that cannot be worked in is still taken from its machine. The pages of its factory then show the state before
-  it, and say that they are behind, since which event and why. A program of another version tries it again. The list of
-  stories, Active and the menu go on with all other stories, and say since which event they are behind.
+- A factory whose live rows were never filled, because its server skipped the releases that did it, is filled from its ledger in the
+  background, by one copy and with nothing to be done by hand. Until then each page of that factory keeps its head, its search, its
+  menu without numbers, and its title. Where the data goes stands a skeleton, which says how many events of the ledger have been read,
+  and the AI clients say that the factory is being read. The page fills in by itself at the end. All other factories are shown as
+  always. When the program ends meanwhile, another copy begins again at the first event, a minute later at the latest. With a long ledger and the
+  share of a processor that Fly gives, it can take hours.
+- A release makes nothing again, also when it changes what the rows hold: see [how a column is added](#the-live-rows).
+- An event that cannot be worked in is still taken from its machine. It stops the one item that it is about. The pages show that item
+  as it was before, and say since which event they are behind and why. All other items go on. A program of another version tries it
+  again.
 - When somebody opens an item, the server reads from the database the at most 100
   events that the page shows, by their numbers, and those that they name, such as the
   question of an answer. No event of an item that has nothing to do with it is read.
@@ -207,7 +185,7 @@ with each release, after the server.
 - It takes `--addr`, `--behind-proxy`, `--metrics-addr` and `--drain`. Run with no
   arguments it lists its settings.
 - Pages cannot hold machines up. Machines have connections to the database of their
-  own, so a copy opens four pools of them: for machines, for the one connection of the notices, for people and for the state of the factories.
+  own, so a copy opens four pools of them: for machines, for the one connection of the notices, for people and for the live rows.
   However many calls wait for the lock of one factory, only one connection of a pool waits for it, and the others stay free for
   the health check, the pages and the other factories. At most 8 requests of people, AI clients and visitors
   are at work at once, and up to 64 wait for their turn. One more, and one that has
@@ -216,16 +194,15 @@ with each release, after the server.
   `/v1/`, and the styles, scripts and pictures of the pages, wait for no turn. A
   proxy that limits the requests at once must let in clearly more than 184: 72 of these, 64 AI clients that wait, and
   48 downloads of [files that came with an answer](#files-with-an-answer). The machines that listen come on top.
-  Bringing a state forward does not take the processor from machines either: after each stretch of work it leaves it free for
-  twice as long, and a page works at most a second on it. So machines and the health check are answered while a long
-  ledger is read. The metrics count its statements as the route `state`, and the events as `satelle_state_events_total`.
+  Filling live rows does not take the processor from machines either: after each part the copy leaves it free for
+  twice as long. So machines and the health check are answered while a long ledger is read.
 - A page of a factory that somebody uses asks `GET /f/{factory}/changes` every 10 seconds
   whether the ledger or the machines have changed, and fetches itself again only
   then. A copy of `satelle-server` answers from memory: while somebody has a
   factory open, it looks once every 5 seconds at the number of the last event and
   at the machines, however many pages are open, and stops a minute after the last
   one. An asking costs the database the check of the sign-in only. A person who may follow their own requests or
-  manage, but not see the factory, is answered too: while the state is made, with a mark that changes as more of the ledger
+  manage, but not see the factory, is answered too: while the factory is being read, with a mark that changes as more of the ledger
   is read, and after that with one mark that stays the same. That answer names no machine and tells of no later event,
   and of their pages only the skeleton asks. The metrics
   count these looks as the route `look`. A hidden tab asks nothing, and neither
@@ -234,7 +211,7 @@ with each release, after the server.
   `GET /f/changes` in the same way: while somebody has it open, a copy looks every
   5 seconds at the number of the last event of each factory and at its machines, acts and members, and works no numbers out.
   Only when one of these has changed, or a moment has come at which the numbers change by the time alone, the list is
-  fetched again. For a factory whose live rows are not filled yet it also looks at the stored numbers.
+  fetched again.
 - The pages take what [holds a factory back](RUN.md#what-holds-the-factory-back) from its ledger, where the prime records
   it. The server records nothing of it in the ledger. Update the machines of a
   factory before the server, so that its ledger has the blockers and limits when the list Issues goes. The table
@@ -280,36 +257,43 @@ with each release, after the server.
 
 ## The live rows
 
-The list of stories, and the answers to the questions of machines and AI clients, are read from live rows: tables of columns and `jsonb` that
-Postgres filters, searches and counts, a page of at most 100 stories at a time. Active, the menu of every page and the numbers in
-the list of factories are worked out at each load from the live rows of the open items. [Live rows](LIVE.md) says why, and which
-pages follow. The content of the other pages still comes from the state in `cloud.states`.
+Every page of a factory, and every answer to a machine, an AI client or a service, is read from live rows: tables of columns and `jsonb`
+that Postgres filters, searches and counts, a page of at most 100 stories at a time. What is next, the menu of every page and the numbers
+in the list of factories are worked out at each load from the live rows of the open items. A text or a patch is read from the ledger, by
+the number of its event. [Live rows](LIVE.md) says why, and which page reads what.
 
 | Table | One row for | What it holds |
 |---|---|---|
 | `cloud.live` | a factory | the last event that is worked in, the version of the workflows, what the rules need of the factory as a whole, and since when the rows are filled. `turned` has the event at which an open limit or blocker last became the other, and `turned_to` the event up to which that holds |
-| `cloud.live_items` | a story or task | what the list shows, filters and searches, in columns, and in `state` what the rules need besides |
+| `cloud.live_items` | a story or task | what the list shows, filters and searches, in columns, in `state` what the rules need besides, and in `tale` the way it went, its checks and what the check of the rules needs |
 | `cloud.live_events` | an event about a story, a task or a blocker | its number in the ledger, so the events of one story are found without the others |
-| `cloud.live_revisions` | a revision of a story | its base, its change and its paths. The patch is in the ledger |
+| `cloud.live_revisions` | a revision of a story | its base, its change and its paths. The patch is in the ledger. An item without a repository has none here, unless its workflow reads paths: its state holds the ID of its revision |
 | `cloud.live_schedules` | a schedule | how it stands |
 | `cloud.live_sets` | an applied version of the workflows | its source, the event that has it, and the steps that the list draws |
+| `cloud.live_troubles` | a trouble | how it stands, and when it ended |
+| `cloud.live_values` | a category, a repository or a tag | the newest story that has it, for what the form of a story offers |
+| `cloud.live_strays` | a commit that came past the workflows | when it was reached, whether it was seen, and its explanation |
+| `cloud.live_sections` | a part of a page, such as `active`, `stories` or `item:ID` for the page of one item | `version`, which rises with each change of what the part shows, `event`, the last event that changed it, and when. A program that reads the row by its key knows whether the part changed |
 
 **When they are written.** In the transaction that stores the event, by the program that stores it: `satelle-hub`, or
 `satelle-server` for a machine that was not told of a hub. Only the rows that the event touches are written. When the transaction
 does not commit, neither the event nor its rows are there. The login of the hub may read, add and change live rows, and not
-delete them.
+delete them, but for those of `cloud.live_values`, where a tag that no story has any more goes.
 
-**The first filling.** A factory that is there before the release that brings the tables is filled once, by `satelle-server` in the
-background, from the state in `cloud.states`. The ledger is not replayed. Until that is done the list, Active, the menu and the numbers are
-shown from that state, as before. It is written in short transactions of at most 100 stories. Each uses one connection, and events are stored meanwhile as always. A story whose
-row in `cloud.state_items` is written anew meanwhile is filled again, whichever event did that. Only one copy fills a factory. A filling that was cut off is begun again by another copy a minute later at
-the latest. A new factory has its rows from its first event. No later release makes the
-rows again. A factory that was filled before `turned` and `turned_to` came gets only these two, from the same state. Until then
-Active, the menu and the numbers are shown from that state.
+**What a release adds.** The rows of a factory are not made again. `satelle-server` fills what a new release adds in the background, for a
+story or task from its row and the events about it, 20 of them in a transaction at most, and the open ones first. Until a row is filled, a page that
+shows it works out what is missing for that row alone. A new factory has its rows from its first event.
+`satelle-server` also empties the paths that a release before wrote for items without a repository, when it starts and then every hour,
+unless their workflow reads paths.
 
-**While copies of the release before run.** They store events without rows. The next event that a copy of this release stores,
-or the next load of a page of the factory or of the list of factories, or the next question of an AI client for stories or
-releases, works them in first, up to 500 of them. When more are missing, the pages say from which event on they are behind, and `satelle-server` works in the rest in the background.
+**A factory that was never filled.** Its rows are made from its ledger, in the way of [writing them anew](#the-live-rows) below, but without
+anybody starting it. Only its own pages say meanwhile that it is being read, and how many events have been read.
+
+**While copies of the release before run.** They store events without what this release adds. The next event that a copy of this release stores,
+or the next load of a page of the factory or of the list of factories, or the next question of an AI client, works in what is missing first, up to 500
+events. When more are missing, the pages say from which event on they are behind, and `satelle-server` works in the rest in the background.
+The copies of the release before keep their own tables, `cloud.states`, `cloud.forms` and `cloud.state_*`, up to date for themselves. This release
+neither reads nor writes them, and a later one drops them.
 
 **Where the rows of an answer are read.** A machine puts a question with `POST /v1/query?factory=NAME`, and an AI client with
 the tool `read`. [Ask the server](RUN.md#ask-the-server) says how. The same code answers both. Postgres chooses, sorts and
@@ -329,14 +313,14 @@ counts the rows of the first two lines, and sends only those that the answer nee
 | `items` | `cloud.live_items` and `cloud.live_sets` |
 | `status` | `cloud.live`, the open items in `cloud.live_items`, and the ended ones that they name or that ended lately or have an open message, with their `cloud.live_revisions`, `cloud.live_schedules`, `cloud.live_sets`, what the machines last told the server, single events by their number, and the notes about results that were set aside |
 | `record` | the row in `cloud.live`, and one of `cloud.events` for each number |
-| `actions`, and `messages` without `where` on `item` | `cloud.states` and `cloud.state_*`, for an AI client only. A machine is refused with status 400, which names the part |
+| `actions`, and `messages` without `where` on `item` | `cloud.live_items` of the open items and of those with an open message, for an AI client only. A machine is refused with status 400, which names the part |
 
 - An answer to a machine has at most 500 rows of a part, 1 MiB of one text and about 4 MiB in all. A question has at most 1 MiB.
 - Without `where` on `item` at most 5000 events are looked through, and `stopped_at` says where that ended.
 - A machine asks with its sign-in, and gets only the factories that it may join. A key for one factory is refused for each other.
 - `named` in `cloud.live` is the event up to which `cloud.live_events` is complete. In a factory that was there before that table,
-  `satelle-server` names the events in the background, 500 in a transaction. Until that and the first filling are done, a
-  machine is answered with status 409, and an AI client from the state in `cloud.states`, as before. The same holds while a copy of the
+  `satelle-server` names the events in the background, 500 in a transaction. Until that is done, a
+  machine is answered with status 409, and an AI client that the rows are still being filled. The same holds while a copy of the
   release before has stored events that are not named yet.
 - For a story whose category or tags were changed after its text, the filling first puts the event of that change into `worded`.
   While `satelle-server` names the events, it puts the event with the text there. No question reads `worded` before that.
@@ -356,7 +340,8 @@ UNION ALL SELECT factory, '', stopped, program, fault FROM cloud.live WHERE stop
 ```
 
 **Writing the live rows of a factory anew.** The owner of the server can have all live rows of one factory written anew from its
-ledger. Nothing else does that: no start of a program, no release and no page.
+ledger. Nothing else does that for a
+factory that is filled: no start of a program, no release and no page.
 
 - *When it is of use.* When rows are wrong by a fault that wrote them, and the running release no longer has that fault.
   It is not for a story that is stopped at an event which the running program cannot work in: it stops there again. Nor is it for
@@ -618,7 +603,8 @@ While `satelle-server` is away:
 
 - There are no pages, and AI clients, mail, Slack and GitHub get no answer.
 - No machine signs in anew, and none gets a new key or git token. A git token that a machine has is good
-  until it ends. No machine learns of another address of the hub.
+  until it ends. The finished work of a step that cannot be pushed without one
+  [waits on its machine](RUN.md#without-a-git-token). No machine learns of another address of the hub.
 - Machines that use the hub go on: the prime stays, leases are renewed, events are
   taken and files are given. The pages show what came meanwhile soon after the server is back.
 
@@ -805,11 +791,12 @@ In the settings of the App at GitHub:
    several, so leave those of version 1 in place.
 2. The page needs one of the **Repository permissions**: **Metadata**, read-only, with which it lists the
    names of the repositories. The [tokens for machines](RUN.md#connect-a-factory-to-github) also need
-   **Contents**, read and write. Without it the page works, and no machine gets a token. For the
-   issues it needs **Issues**, read-only, without which GitHub does not send their events. When a
-   permission is added later, each organisation that installed the App must accept it at GitHub.
-   It needs no permission of an organisation or an account. Leave those that the App has already as
-   they are.
+   **Contents**, **Pull requests** and **Commit statuses**, each read and write. Without Contents the
+   page works, and no machine gets a token. Without one of the other two the tokens lack that right,
+   and git works with them all the same. For the issues it needs **Issues**, read-only, without which
+   GitHub does not send their events. When a permission is added later, each organisation that
+   installed the App must accept it at GitHub. It needs no permission of an organisation or an
+   account. Leave those that the App has already as they are.
 3. For the issues set the webhook, and switch it on:
    - The **Webhook URL** is `SATELLE_SERVER_BASE_URL` + `/hooks/github`, with the content type
      `application/json`.

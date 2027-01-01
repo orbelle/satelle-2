@@ -334,19 +334,23 @@ func (s *started) commandLines() string {
 func (s *started) listening() (ports []string) {
 	t := s.w.t
 	t.Helper()
-	own := map[string]bool{}
-	for _, pid := range testutil.ProcessesUnder(s.root) {
-		folder := fmt.Sprintf("/proc/%d/fd", pid)
-		if _, err := os.ReadDir(folder); errors.Is(err, fs.ErrPermission) {
-			t.Fatalf("the ports of a process of the worker cannot be read: %v", err)
-		}
-		open, _ := filepath.Glob(folder + "/*")
-		for _, fd := range open {
-			if to, err := os.Readlink(fd); err == nil {
-				own[to] = true
+	var own map[string]bool
+	s.w.await("the ports of each process of the worker can be read", func() bool {
+		own = map[string]bool{}
+		for _, pid := range testutil.ProcessesUnder(s.root) {
+			folder := fmt.Sprintf("/proc/%d/fd", pid)
+			if _, err := os.ReadDir(folder); errors.Is(err, fs.ErrPermission) {
+				return false
+			}
+			open, _ := filepath.Glob(folder + "/*")
+			for _, fd := range open {
+				if to, err := os.Readlink(fd); err == nil {
+					own[to] = true
+				}
 			}
 		}
-	}
+		return true
+	})
 	for _, table := range []string{"/proc/net/tcp", "/proc/net/tcp6"} {
 		text, err := os.ReadFile(table)
 		if errors.Is(err, fs.ErrNotExist) {
@@ -632,7 +636,13 @@ func TestAMachineWithNobodyPresentBecomesAWorkerDoesAStoryAndLeaves(t *testing.T
 	writeFile(t, filepath.Join(m.factory, ".satelle", "tools.toml"), toolsWith("quill-3.3", "3.3"))
 	git(t, m.factory, "commit", "-q", "-a", "-m", "A newer quill")
 	git(t, m.factory, "push", "-q", "origin", "main")
-	m.ok("apply")
+	w.await("a prime applies the newer tool", func() bool {
+		out, err := m.satelle("apply")
+		if err != nil && !strings.Contains(out, "apply is refused here: only the prime changes the factory, no machine is prime now, and nothing was changed") {
+			t.Fatalf("satelle apply on %s: %v\n%s", m.name, err, out)
+		}
+		return err == nil
+	})
 	w.await("the worker installs the newer tool", func() bool { second.Alive(); return strings.Contains(second.Said(), "tool quill 3.3: installed") })
 	writeFile(t, filepath.Join(second.home, "open"), "")
 	w.await("the page shows the held story done", func() bool { return w.pageShows(held, "last") })
