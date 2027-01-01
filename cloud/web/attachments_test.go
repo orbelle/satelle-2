@@ -360,6 +360,7 @@ func TestWhoeverSeesOnlyTheirOwnRequestsGetsTheFilesOfThoseAndNoOthers(t *testin
 	s := cloudtest.New(t)
 	s.Store = blobtest.New(t)
 	c := newClub(t, s)
+	withoutOldState(t, c.Owner)
 	cy, bo := c.member("cy", "user"), c.member("bo", "user")
 	c.carriesOut()
 	c.north.keepsFiles(s, c.hub)
@@ -400,6 +401,8 @@ func TestWhoeverSeesOnlyTheirOwnRequestsGetsTheFilesOfThoseAndNoOthers(t *testin
 	c.north.must(err)
 	c.north.must(c.north.book.ReplyWith(action, engine.ReplyDone, "", with, by("ann", act(3))))
 	c.north.send()
+	cloudtest.Exec(t, c.Owner, `INSERT INTO cloud.acts (factory, id, account, principal, subject, act, event) SELECT f.id, e.event::json->>'Session', f.account, 'ann', e.event::json->>'Subject', '{"what":"tell"}', e.sequence
+		FROM cloud.events e JOIN cloud.factories f ON f.id = e.factory WHERE f.name = 'north' AND e.event::json->>'Session' LIKE 'act_%' ON CONFLICT (factory, id) DO UPDATE SET event = excluded.event`)
 
 	gets := func(who string, b *browsertest.Browser, at string, want bool) {
 		t.Helper()
@@ -412,6 +415,9 @@ func TestWhoeverSeesOnlyTheirOwnRequestsGetsTheFilesOfThoseAndNoOthers(t *testin
 	first := at(act(4))
 	if story := cy.Open(c.server + "/f/north/stories/sto_cy"); !strings.Contains(story.Body, `<img src="`+first+`"`) {
 		t.Errorf("the request of cy does not show the picture:\n%s", story.Body)
+	}
+	if sent := cy.Open(c.server + "/f/north/acts/" + act(4)); sent.Status != http.StatusOK || !strings.Contains(sent.Body, "The lamp flickers") {
+		t.Errorf("cy reads what they sent with %d:\n%s", sent.Status, sent.Body)
 	}
 	gets("cy", cy, first, true)
 	gets("bo, who did not ask,", bo, first, false)

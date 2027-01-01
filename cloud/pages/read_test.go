@@ -256,13 +256,13 @@ func (w *world) ofEachKind() {
 	w.source.hosts = []cloud.Host{{ID: 4, Machine: "nut", Signed: cloud.ByPerson, Principal: "ann", Serves: true, Seen: beaten}}
 }
 
-func TestAnAIClientGetsTheSameAnswerFromTheLiveRowsAsBefore(t *testing.T) {
+func TestAnAIClientGetsTheSameAnswerOnceTheRowsAreFilledAgain(t *testing.T) {
 	t.Parallel()
 	now := time.Now().Add(-1000*time.Hour + 30*time.Minute)
 	w := newWorldAt(t, func() time.Time { now = now.Add(time.Hour); return now })
 	w.ofEachKind()
 	h := w.answers()
-	w.source.unfilled = true
+	w.must(w.source.settled(t.Context()))
 	text, err := query.Parts()
 	w.must(err)
 	var list query.PartList
@@ -332,17 +332,11 @@ func TestAnAIClientGetsTheSameAnswerFromTheLiveRowsAsBefore(t *testing.T) {
 	for _, q := range questions {
 		before[q], _ = w.answersOf(h, q.part, q.asks)
 	}
-	w.source.unfilled = false
-	w.answersOf(h, "stories", `{}`)
-	w.source.held.items.asked()
+	w.empties()
+	w.refills()
 	for _, q := range questions {
 		if after, _ := w.answersOf(h, q.part, q.asks); after != before[q] {
-			t.Errorf("%s %s is answered before with\n%s\nand from the live rows with\n%s", q.part, q.asks, before[q], after)
-		}
-		for _, statement := range w.source.held.items.asked() {
-			if strings.Contains(statement, "cloud.state_") {
-				t.Errorf("%s %s reads the kept state: %s", q.part, q.asks, statement)
-			}
+			t.Errorf("%s %s is answered with\n%s\nand once the rows are filled again with\n%s", q.part, q.asks, before[q], after)
 		}
 	}
 }

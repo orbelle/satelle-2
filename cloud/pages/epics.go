@@ -146,7 +146,7 @@ func (k *kept) counted(ended bool) (all []epic) {
 		}
 	}
 	if ended {
-		done, err := k.stock.Epics(of.Tag)
+		done, err := k.live.Epics(of.Tag)
 		k.fails(err)
 		for _, d := range done {
 			count(d.Tags, partEnded, d.Count)

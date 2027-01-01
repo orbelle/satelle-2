@@ -787,10 +787,10 @@ func TestEachListOpensWithoutScriptAC8(t *testing.T) {
 	for path, keys := range everyList {
 		for _, key := range keys {
 			to := w.itemOf(path, key)
-			w.source.read, w.source.asked = 0, 0
+			w.source.asked = 0
 			opened := b.Open(base + to)
-			if opened.Status != http.StatusOK || viewIn(opened.Body) == "<h1" || w.source.read != 0 || w.source.asked != 1 {
-				t.Errorf("AC8: opening %s of %s answers %d, reads %d events and asks for the machines %d times", key, path, opened.Status, w.source.read, w.source.asked)
+			if opened.Status != http.StatusOK || viewIn(opened.Body) == "<h1" || w.source.asked != 1 {
+				t.Errorf("AC8: opening %s of %s answers %d and asks for the machines %d times", key, path, opened.Status, w.source.asked)
 			}
 			back := b.Click(opened, "←")
 			if rowsOf(back.Body)[key] == "" || back.URL.Fragment != key {

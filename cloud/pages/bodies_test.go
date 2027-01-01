@@ -3,53 +3,120 @@ package pages_test
 import (
 	"bytes"
 	"fmt"
+	"maps"
+	"regexp"
 	"slices"
-	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/engine"
 )
 
-func TestOnlyTheBodiesOfStoriesThatChangedAreRead(t *testing.T) {
+var subjectIn = regexp.MustCompile(`^\{.*?"Subject":"([^"]*)"`)
+
+func TestThePageOfAStoryReadsNoTextAndNoRevisionOfAnotherOpenStory(t *testing.T) {
 	t.Parallel()
-	const stories, asking = 300, 5
 	w := newWorld(t)
-	word := func(id string) string { return "the words of " + id + " end" }
-	for i := range stories {
+	for i := range 5 {
 		id := fmt.Sprintf("sto_%d", i)
-		w.create(id, engine.Created{Title: "Ode", Text: word(id)})
-		if i >= stories-asking {
-			_, err := w.book.Ask(id, choosing, keeper)
-			w.must(err)
-		}
+		w.create(id, engine.Created{Title: "Ode", Text: "the words of " + id + " end"})
+		w.must(w.book.Revise(id, engine.Revision{ID: fmt.Sprintf("rev-%d", i), Paths: []string{"the path of " + id + " end"}, Files: []engine.FileChange{{To: "the path of " + id + " end", Patch: "+the patch of " + id + " end"}}}, patron))
 	}
 	w.must(w.source.settled(t.Context()))
 	address, sent := cloudtest.Rows(t, database.Server)
 	w.source.reopens(t, address)
-	bodies := func() (ids []string) {
-		for _, row := range sent.Take() {
-			id := string(row[0])
-			if strings.HasPrefix(id, "sto_") && slices.ContainsFunc(row[1:], func(column []byte) bool { return bytes.Contains(column, []byte(word(id))) }) {
-				ids = append(ids, id)
+	w.page(listed)
+	sent.Take()
+	for i := range 5 {
+		id := fmt.Sprintf("sto_%d", i)
+		w.page(listed + "/" + id)
+		rows := sent.Take()
+		for j := range 5 {
+			of := fmt.Sprintf("sto_%d", j)
+			for _, what := range []string{"the words of ", "the patch of ", "the path of "} {
+				came := false
+				for _, row := range rows {
+					for _, column := range row {
+						came = came || bytes.Contains(column, []byte(what+of+" end"))
+					}
+				}
+				if came != (of == id) {
+					t.Errorf("the page of %s reads %s%s: %v", id, what, of, came)
+				}
 			}
 		}
-		return ids
 	}
-	w.page(home + "status")
-	if got := bodies(); len(got) != stories {
-		t.Fatalf("a first page reads %d bodies, and not those of %d open stories", len(got), stories)
-	}
-	for _, path := range []string{listed, listed + "/sto_1", home + "status"} {
-		w.page(path)
-		if got := bodies(); len(got) != 0 {
-			t.Errorf("with nothing new %s reads the bodies of %q", path, got)
+}
+
+func TestAPageWorksOutOnlyTheUnfilledRowThatItShowsAndTheFillingReadsOnlyTheEventsOfThose(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := filled(t)
+		w.must(w.source.settled(t.Context()))
+		whole := map[string]string{}
+		paths := []string{listed + "/sto_1", listed + "/sto_2"}
+		menu := map[string]map[string]int{}
+		t.Cleanup(func() { time.Sleep(time.Hour) })
+		address, sent := cloudtest.Rows(t, database.Server)
+		about := func() map[string]int {
+			found := map[string]int{}
+			for _, row := range sent.Take() {
+				for _, column := range row {
+					if m := subjectIn.FindSubmatch(column); m != nil {
+						found[string(m[1])]++
+					}
+				}
+			}
+			return found
 		}
-	}
-	w.must(w.book.Describe("sto_1", "prose", nil, patron))
-	w.shows(listed+"/sto_1", "category :prose")
-	w.page(listed)
-	if got := bodies(); !slices.Equal(got, []string{"sto_1"}) {
-		t.Errorf("an event about sto_1 leads to the bodies of %q", got)
-	}
+		w.source.reopens(t, address)
+		w.page(listed)
+		about()
+		for _, path := range paths {
+			whole[path] = ofTheFilling.ReplaceAllString(w.page(path), "")
+			menu[path] = about()
+		}
+		factory := w.source.held.of["fac_1"]
+		_, err := w.source.held.conn.Exec(t.Context(), "UPDATE cloud.live_items SET (tale, visited, stood, checked, breached, talks, written_by) = (NULL, NULL, NULL, NULL, NULL, NULL, 45) WHERE factory = $1 AND id IN ('sto_1', 'sto_2')", factory)
+		w.must(err)
+		replayed := func() (at string) {
+			t.Helper()
+			w.must(w.source.held.conn.QueryRow(t.Context(), "SELECT filled::text || coalesce((SELECT began::text FROM cloud.replays WHERE factory = $1), '') FROM cloud.live WHERE factory = $1", factory).Scan(&at))
+			return at
+		}
+		for i, path := range paths {
+			if got := ofTheFilling.ReplaceAllString(w.page(path), ""); got != whole[path] {
+				t.Errorf("before its row is filled %s says\n%s", path, apart(whole[path], got))
+			}
+			if read, own, other := about(), fmt.Sprintf("sto_%d", i+1), fmt.Sprintf("sto_%d", 2-i); read[own] == 0 || read[other] != menu[path][other] {
+				t.Errorf("before the rows are filled %s reads events of %v, and after it of %v", path, read, menu[path])
+			}
+		}
+		before := replayed()
+		w.must(w.source.settled(t.Context()))
+		read, events, sets := about(), map[string]int{}, []string{""}
+		for _, e := range w.source.events["fac_1"] {
+			if events[e.Subject]++; e.Operation == engine.OpApplied {
+				sets = append(sets, e.Subject)
+			}
+		}
+		for _, id := range []string{"sto_1", "sto_2"} {
+			if read[id] != events[id] {
+				t.Errorf("the filling reads %d events of %s, which has %d", read[id], id, events[id])
+			}
+			delete(read, id)
+		}
+		maps.DeleteFunc(read, func(of string, _ int) bool { return slices.Contains(sets, of) })
+		if len(read) != 0 {
+			t.Errorf("the filling reads events of %v, whose rows lack nothing", read)
+		}
+		if now := replayed(); now != before {
+			t.Errorf("the filling was a replay: %s and before %s", now, before)
+		}
+		var lacking int
+		if w.must(w.source.held.conn.QueryRow(t.Context(), "SELECT count(*) FROM cloud.live_items WHERE factory = $1 AND (tale IS NULL OR written_by < 46)", factory).Scan(&lacking)); lacking != 0 {
+			t.Errorf("%d rows are not filled", lacking)
+		}
+	})
 }

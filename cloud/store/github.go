@@ -1,6 +1,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -322,9 +323,15 @@ func (g GitHub) Raise(ctx context.Context, installation, repository int64, act c
 	if err != nil {
 		return err
 	}
-	_, err = g.pool.Exec(ctx, "INSERT INTO cloud.acts (factory, id, account, principal, subject, act) SELECT f.id, $3, f.account, $4, '', $5"+connectedTo+" ON CONFLICT DO NOTHING",
-		installation, repository, act.ID, ledger.KindSatelle, string(text))
-	return err
+	return pgx.BeginFunc(ctx, g.pool, func(tx pgx.Tx) error {
+		var factory int64
+		err := tx.QueryRow(ctx, "INSERT INTO cloud.acts (factory, id, account, principal, subject, act) SELECT f.id, $3, f.account, $4, '', $5"+connectedTo+" ON CONFLICT DO NOTHING RETURNING factory",
+			installation, repository, act.ID, ledger.KindSatelle, string(text)).Scan(&factory)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		return cmp.Or(err, raisesAll(ctx, tx, factory))
+	})
 }
 
 func (g GitHub) Disconnect(ctx context.Context, account int64, factory string) error {

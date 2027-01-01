@@ -38,6 +38,8 @@ const (
 	liveEntries = "jsonb_to_recordset($2::jsonb) AS g (v integer, n integer, key text, item text, homes text[], agents text[], machines text[], next text, words text, asked text[])"
 	liveShown   = "cloud.live_items i"
 	liveOver    = "i.factory = $1 AND $2::jsonb IS NOT NULL"
+	endedOnes   = `coalesce((SELECT places FROM cloud.live WHERE factory = $1), 0) - (SELECT count(*) FROM cloud.live_items WHERE factory = $1 AND open AND NOT ended)
+		- (SELECT count(*) FROM cloud.live_items WHERE factory = $1 AND nothing AND ended) - (SELECT count(*) FROM cloud.live_items WHERE factory = $1 AND id = ANY(%s) AND ended AND NOT nothing)`
 	liveSubject = `split_part(split_part(e.event, '"Subject":"', 2), '"', 1)`
 )
 
@@ -99,6 +101,10 @@ func (f Stories) liveEnded(a *asks) (covers, fits string) {
 	return f.ended(a, liveOver, words)
 }
 
+func (f Stories) whole() bool {
+	return !f.Only && f.Words == "" && f.Mine == "" && f.Kind == "" && len(f.Homes)+len(f.Stands)+len(f.Categories)+len(f.Flows)+len(f.Tags) == 0
+}
+
 func (l *Live) Settled(acts []string) (map[string]ledger.Event, error) {
 	return l.settled, l.Hears(acts, nil)
 }
@@ -138,30 +144,36 @@ func (l *Live) Ends(since time.Time) ([]LiveEnd, error) {
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[LiveEnd])
 }
 
-func (l *Live) Counts(f Stories, open []LiveEntry) (map[int]LiveCount, error) {
+func (l *Live) Counts(f Stories, open []LiveEntry, ended ...Stories) (map[int]LiveCount, []LiveCount, error) {
 	given, err := entered(open)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	a := &asks{from: 2}
-	rows, err := l.tx.Query(l.ctx, "SELECT v, count(*) FILTER (WHERE covers), count(*) FILTER (WHERE fits) FROM ("+f.open(a)+") every GROUP BY v", append([]any{l.factory, given}, a.args...)...)
-	if err != nil {
-		return nil, err
+	do := "SELECT v, count(*) FILTER (WHERE covers), count(*) FILTER (WHERE fits) FROM (" + f.open(a) + ") every GROUP BY v"
+	for i, of := range ended {
+		if of.whole() {
+			do += fmt.Sprintf(" UNION ALL SELECT %d, n, n FROM (SELECT "+endedOnes+" AS n) whole", -1-i, a.arg(append([]string{}, of.Not...)))
+			continue
+		}
+		covers, fits := of.liveEnded(a)
+		do += fmt.Sprintf(" UNION ALL SELECT %d, count(*), count(*) FILTER (WHERE %s) FROM %s WHERE %s", -1-i, fits, liveShown, covers)
 	}
-	all := map[int]LiveCount{}
+	rows, err := l.tx.Query(l.ctx, do, append([]any{l.factory, given}, a.args...)...)
+	if err != nil {
+		return nil, nil, err
+	}
+	all, past := map[int]LiveCount{}, make([]LiveCount, len(ended))
 	var c LiveCount
 	_, err = pgx.ForEachRow(rows, []any{&c.View, &c.Covers, &c.Fits}, func() error {
-		all[c.View] = c
+		if c.View < 0 {
+			past[-1-c.View] = c
+		} else {
+			all[c.View] = c
+		}
 		return nil
 	})
-	return all, err
-}
-
-func (l *Live) CountStories(f Stories) (all, fits int, err error) {
-	a := &asks{from: 2}
-	covers, fit := f.liveEnded(a)
-	err = l.tx.QueryRow(l.ctx, "SELECT count(*), count(*) FILTER (WHERE "+fit+") FROM "+liveShown+" WHERE "+covers, append([]any{l.factory, "[]"}, a.args...)...).Scan(&all, &fits)
-	return all, fits, err
+	return all, past, err
 }
 
 func (l *Live) StoryAt(f Stories, id string) (at int, err error) {
