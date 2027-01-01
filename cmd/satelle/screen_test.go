@@ -612,6 +612,7 @@ func TestStatusMarksTheHostThatDiffersFromThePrime(t *testing.T) {
 func TestStatusSaysThatAMachineMakesItsStateOrWaitsForItsTurn(t *testing.T) {
 	t.Parallel()
 	const makes, noLead, off, waits = "it makes its state", " and does not lead yet", "its serve does not run", "it waits for its turn to take the release of the lead"
+	const next = "it makes its state for a new version: 120 of 400 events of the ledger are read, and it works on"
 	runs := func(version, more string) json.RawMessage {
 		return json.RawMessage(fmt.Sprintf(`{"runs":{"version":%q,"commit":"4567cdef","build":"release"%s`, version, more))
 	}
@@ -622,6 +623,9 @@ func TestStatusSaysThatAMachineMakesItsStateOrWaitsForItsTurn(t *testing.T) {
 		{ID: 3, Machine: "pi", This: true, Serves: true, Offer: runs("2.9.1", `,"waits":true}}`)},
 		{ID: 4, Machine: "lacking", Offer: runs("2.9.2", `},"making":true,"cannot":"it has no git"}`)},
 		{ID: 5, Machine: "stopped", Offer: runs("2.9.2", `},"making":true,"stops":true}`)},
+		{ID: 6, Machine: "next", Serves: true, Offer: runs("2.9.1", `},"prepares":{"done":120,"all":400}}`)},
+		{ID: 7, Machine: "broken", Serves: true, Offer: runs("2.9.1", `},"prepares":{"done":120,"all":400,"fault":"the disk is full"}}`)},
+		{ID: 8, Machine: "leaves", Serves: true, Offer: runs("2.9.1", `},"prepares":{"done":120,"all":400},"stops":true}`)},
 	}
 	lines := map[string]string{}
 	for line := range strings.Lines(printed(s)) {
@@ -637,6 +641,15 @@ func TestStatusSaysThatAMachineMakesItsStateOrWaitsForItsTurn(t *testing.T) {
 		if got != want {
 			t.Errorf("of %s status says %q", name, lines[name])
 		}
+	}
+	if said := lines["next"]; !strings.Contains(said, next) || strings.Contains(said, "failed") {
+		t.Errorf("of a machine that works on meanwhile status says %q", said)
+	}
+	if said := lines["broken"]; !strings.Contains(said, next+"; that failed, and is tried again: the disk is full") {
+		t.Errorf("of a machine whose making failed status says %q", said)
+	}
+	if said := lines["leaves"]; strings.Contains(said, makes) {
+		t.Errorf("of a machine that stops status says %q", said)
 	}
 	if said := printed(s); !strings.Contains(said, "this machine: "+waits) {
 		t.Errorf("the head of status does not say that this machine waits:\n%s", said)

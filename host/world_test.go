@@ -91,6 +91,13 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(0)
 	}
+	if len(os.Args) == 3 && os.Args[1] == KeepsState {
+		if err := KeepState(context.Background(), os.Args[2], &Opener{Form: os.Getenv(formOfNext)}, func(done, all uint64) { fmt.Println(done, all) }); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
 	if len(os.Args) > 1 && os.Args[1] == GivesGit {
 		if wait, err := time.ParseDuration(os.Getenv(tokenWaits)); err == nil {
 			tokenWait = wait

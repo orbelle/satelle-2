@@ -97,6 +97,7 @@ func (f *Factory) starting(by *Opener, j *joined) (b cloud.Beat, known bool) {
 		offer = map[string]any{}
 	}
 	delete(offer, "stops")
+	delete(offer, "prepares")
 	offer["making"], offer["runs"], offer["drains"] = true, runs, drains
 	text, err := json.Marshal(offer)
 	b.Offer = text

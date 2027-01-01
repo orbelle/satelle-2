@@ -177,10 +177,12 @@ type shift struct {
 	out      bool
 	followed bool
 	*change
+	keeps   keeping
 	answers []cloud.Answer
 }
 
 func (s *shift) run(ctx context.Context) error {
+	defer s.endsKeeping()
 	for {
 		if s.f.role.started {
 			if err := (pulse{Out: s.out}).keep(s.f.runtime(pulseFile)); err != nil {
@@ -222,7 +224,7 @@ func (s *shift) run(ctx context.Context) error {
 				wait(ctx, every)
 				continue
 			}
-			if s.Change != nil && s.replaced(ctx) {
+			if s.Change != nil && s.replaced(ctx) && s.knows() {
 				return s.goesOn()
 			}
 			if ctx.Err() == nil {

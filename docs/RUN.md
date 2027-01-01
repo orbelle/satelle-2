@@ -711,9 +711,36 @@ satelle lead MACHINE
 
 #### When a machine makes its state
 
-After a start, and after an update, a machine takes the lead only when its state is in place: `state.db` is there, has
+A machine takes the lead only when its state is in place: `state.db` is there, has
 [the form](#the-form-of-the-state) of the program that runs, and fits the ledger. With such a state a start reads only what came
-after it, so an update to a version with the same form holds up no work. Until then:
+after it, so an update to a version with the same form holds up no work.
+
+After an update to a version with another form, the state is made before `serve` changes:
+
+- The earlier program goes on. It hands out ready work, carries out orders, and keeps the work that runs. A machine that
+  leads keeps the lead, also when several machines are updated at once, and one that stands by goes on standing by.
+- Meanwhile `serve` runs the new program once, as `satelle keep-state`, which only reads the ledger and
+  writes `state.db` in its own form. It ends when that is done, and then `serve` goes on as the new program, which
+  starts from that state within seconds.
+- `satelle status` on that machine does not wait for it. It prints only how far it is, and not the rest of the status:
+
+  ```
+  this machine makes its state for satelle 2.9.2 commit 4567cdef release: 120000 of 485001 events of the ledger are read
+  serve goes on as satelle 2.9.1 commit 0123abcd release and hands out work meanwhile
+  ```
+
+- On every other joined machine `satelle status` says in the line of that machine `it makes its state for a new version: 120000
+  of 485001 events of the ledger are read, and it works on`, a few seconds old. Both are gone once the state is in place.
+- When it fails or is killed, the earlier program works on. The log of `serve` says why, `satelle status` too, and
+  it is tried again after a minute.
+- The service changes when the state of each of its factories is in place. All of them are worked for until then.
+- When the program file is replaced again or put back, that run is ended, and the state is made for the program that is there.
+- Both programs hold the factory in memory for that time.
+
+The program that runs before the update must have this. So the first update to a release that has it, and going back to one
+that does not, go as after a start: the new program makes its state itself.
+
+After a start without such a state, until it is in place:
 
 - `satelle status` says of it that it makes its state and does not lead yet.
 - It is not named prime while another machine that can lead is joined. This holds also for a machine that led before.
@@ -969,6 +996,8 @@ itself, so a line comes only for the command that made it.
 - All of these also wait while a `serve`, `service run`, `join` or `worker` that
   has just started reads its ledger, and, when `serve` or `service run` has to make
   the state, until it is kept. When it ends before that, or cannot write it, one of them makes it.
+- The commands of a new program also wait while the state for it is made beside a `serve` that runs. `status` does not,
+  and says [how far that is](#when-a-machine-makes-its-state).
 - `serve`, `service run`, `join` and `worker` wait for no command, and neither
   does a command that can use the kept state.
 - `status` waits even with a kept state when the service runs another copy of
@@ -4750,10 +4779,11 @@ satelle update
 - A machine goes on from the state that it has when the new version
   [keeps the same form](#the-form-of-the-state). The
   [notes of a release](https://github.com/orbelle/satelle-2/releases) say when each
-  machine makes its state anew once after it. Where `serve` runs, it does that as it goes
-  on as the new program, and keeps the state for the commands. Elsewhere the first
+  machine makes its state anew once after it. Where `serve` runs, the new
+  program does that while the earlier one works on, and `serve` changes after it, see
+  [When a machine makes its state](#when-a-machine-makes-its-state). Elsewhere the first
   command does. With a large ledger that can take minutes and more than 1 GB of memory.
-  A command that you give meanwhile waits for it, and later ones are as fast as before.
+  A command that you give meanwhile waits for it, but for `satelle status` where `serve` runs, and later ones are as fast as before.
   [When a command made the state again](#when-a-command-made-the-state-again)
   says how the log shows it. The notes compare a release only with the one just before
   it: when you skip releases, read the notes of those between too. They also say it
@@ -4762,7 +4792,8 @@ satelle update
   hard links, see [What a machine can do without](MACHINES.md#what-a-machine-can-do-without).
 - It touches no sign-in, factory or role, and does not ask the hub.
 - A `satelle serve` that runs sees that its program was replaced, by this
-  command or any other way. Within seconds it goes on as the new program in the
+  command or any other way. Within seconds, or once the state is made where the new one has
+  another form of it, it goes on as the new program in the
   same process, terminal and environment. The agents, scripts and gates that run
   go on, their results count, and free places are filled again. So does every
   program that they started.
@@ -4808,7 +4839,7 @@ satelle update
 - The order needs a release that has it, on the prime and on the others. So the update that
   brings it still goes to all at once.
 - [When a machine makes its state](#when-a-machine-makes-its-state) says when a machine
-  leads again after its update.
+  leads during and after its update.
 - A machine of [a pool](SUBSTRATE.md#a-pool-of-machines) may take the release in this way before it is replaced. It is
   still replaced when its turn for that comes, one machine after the other, and the new one
   starts with an empty disk. That needs no `machine.follow_prime`, and `pool.follow_prime = false`
@@ -5133,6 +5164,27 @@ revision c3e6ef43, and "after" is the change that brought this section.
 | | Before | After |
 |---|---|---|
 | from the update to the start of the next step | 86.7 s | 2.1 s, 7.1 s |
+
+`TestReadyWorkStartsWithinAMinuteThroughoutAnUpdateThatMakesTheStateAgain` in the same file updates to a version with
+another form of the kept state, once on one machine and once on two that can both lead and are updated at the same time. Each has the
+same ledger of at least 1.1 GB and one place, and 60 stories are ready, each with a step of five seconds. It fails when more than a
+minute passes without the start of a step, from the update until the new program has started one, or when
+`satelle status` or the server never says that the state is made. Both cases together take about four minutes, 5 GB of disk and
+4 GB of memory:
+
+```sh
+go test -tags perf -count=1 -timeout 30m -v -run TestReadyWorkStartsWithinAMinuteThroughoutAnUpdateThatMakesTheStateAgain ./cmd/satelle
+```
+
+Measured on 2027-01-01 on one machine with 4 processors and 8 GB of memory, one run of each, with a ledger of 1.16 GB and 283,061 events:
+
+| | One machine | Two machines |
+|---|---|---|
+| from the update until every machine ran the new program | 27.0 s | 31.1 s |
+| longest time without the start of a step | 6.6 s | 8.5 s |
+| longest time that `satelle status` took | 0.4 s | 0.6 s |
+
+Looked at each second in the run with two machines, a `satelle keep-state` never had more than 0.12 GB of memory.
 
 ### What serve takes around the script of a step
 

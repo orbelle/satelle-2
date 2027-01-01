@@ -859,9 +859,10 @@ type offer struct {
 
 	Unsent string `json:"unsent,omitempty"`
 
-	Runs   *cloud.Program `json:"runs,omitempty"`
-	Making bool           `json:"making,omitempty"`
-	Turn   *cloud.Turn    `json:"turn,omitempty"`
+	Runs     *cloud.Program   `json:"runs,omitempty"`
+	Making   bool             `json:"making,omitempty"`
+	Prepares *cloud.Preparing `json:"prepares,omitempty"`
+	Turn     *cloud.Turn      `json:"turn,omitempty"`
 
 	Aside   *ofAside     `json:"aside,omitempty"`
 	Cut     []cut        `json:"cut,omitempty"`

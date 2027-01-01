@@ -35,6 +35,7 @@ type service struct {
 type work struct {
 	id     string
 	ready  atomic.Bool
+	kept   atomic.Bool
 	stop   context.CancelFunc
 	done   chan struct{}
 	before *Factory
@@ -137,7 +138,7 @@ func (s *service) round(ctx context.Context) (over bool) {
 			}
 			return true
 		}
-		if len(s.works) != 0 && (!s.gone || s.ready()) {
+		if len(s.works) != 0 && (s.gone && s.ready() || !s.gone && s.kept()) {
 			return false
 		}
 	case fault != nil:
@@ -324,14 +325,21 @@ func (s *service) lend(w *work) *lent {
 	return &lent{s.watch, &s.places, func(ready bool) bool {
 		w.ready.Store(ready)
 		return ready && s.ready()
+	}, func(kept bool) bool {
+		w.kept.Store(kept)
+		return kept && s.kept()
 	}}
 }
 
-func (s *service) ready() bool {
+func (s *service) ready() bool { return s.every(func(w *work) bool { return w.ready.Load() }) }
+
+func (s *service) kept() bool { return s.every(func(w *work) bool { return w.kept.Load() }) }
+
+func (s *service) every(is func(*work) bool) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, w := range s.works {
-		if !w.ready.Load() && !w.over() {
+		if !is(w) && !w.over() {
 			return false
 		}
 	}

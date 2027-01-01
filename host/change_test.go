@@ -124,6 +124,108 @@ func TestAProgramThatBreaksDuringTheWaitLapsesNothing(t *testing.T) {
 	}
 }
 
+const (
+	formOfNext         = "SATELLE_TEST_FORM"
+	thisForm, nextForm = "satelle 2.9.1", "satelle 2.9.2"
+)
+
+func keepsNextState(t *testing.T, before string) string {
+	return fmt.Sprintf("#!/bin/sh\ncase \"$*\" in\n\"version --takes\") echo 1 2 ;;\nversion*) echo %s ;;\n*)\n%s\nXDG_CONFIG_HOME=%q %s=%q exec %q \"$@\" ;;\nesac\n",
+		nextForm, before, t.TempDir(), formOfNext, nextForm, os.Args[0])
+}
+
+func (w *trial) replacedBy(next string) *replaceable {
+	w.t.Helper()
+	w.apply()
+	w.checkPasses()
+	w.start.by = &Opener{Form: thisForm, Runs: thisForm}
+	w.looksAtStart()
+	must(w.t, w.keepsStart(w.t.Context()))
+	must(w.t, w.fitsNext(thisForm))
+	r := w.replaceable(9)
+	w.t.Cleanup(r.endsKeeping)
+	write(w.t, r.next, next)
+	must(w.t, os.Link(r.Program, r.Program+".prev"))
+	r.turn(r.ctx)
+	r.replace()
+	return r
+}
+
+func (r *replaceable) steps(what string, done func() bool) {
+	r.t.Helper()
+	r.until(what, func() bool {
+		must(r.t, r.step(r.ctx))
+		return done()
+	})
+}
+
+func (r *replaceable) works(id string) {
+	r.t.Helper()
+	must(r.t, r.f.Book.Create(id, engine.Created{Title: id, Repository: "child"}, ann))
+	r.steps(id+" ends", func() bool { it, err := r.f.item(id); return err == nil && it.Ended })
+	if r.Change != nil || r.f.ends.Load() {
+		r.t.Errorf("serve has announced the change before the state is in place: %+v", r.Change)
+	}
+}
+
+func TestWorkGoesOnWhenTheStateForTheNextProgramIsNotMade(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct{ breaks, why string }{
+		"it fails":     {"echo the disk is full >&2; exit 1", "exit status 1: the disk is full"},
+		"it is killed": {"kill -9 $$", "signal: killed"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w, mended := newSmall(t), filepath.Join(t.TempDir(), "mended")
+			r := w.replacedBy(keepsNextState(t, fmt.Sprintf("test -e %q || { %s; }", mended, c.breaks)))
+			const fault = "the state for satelle 2.9.2 is not made, so serve stays satelle 2.9.1 and hands out work, and that is tried again: "
+			r.steps("the log says why", func() bool { return strings.Contains(r.said.String(), fault+c.why) })
+			r.works("sto_1")
+			if p := w.prepares.Load(); p == nil || p.Fault != c.why || p.All == 0 {
+				t.Errorf("the machine tells of it as %+v", p)
+			}
+			write(t, mended, "")
+			r.works("sto_2")
+			if err := w.fitsNext(thisForm); err != nil {
+				t.Errorf("the state of the program that runs is gone: %v", err)
+			}
+			r.keeps.again = time.Now()
+			r.steps("serve goes on as the next program", func() bool { return r.Change != nil })
+			if err := w.fitsNext(nextForm); err != nil || w.prepares.Load() != nil {
+				t.Errorf("the change is announced without its state: %v, %+v", err, w.prepares.Load())
+			}
+		})
+	}
+}
+
+func TestAProgramThatCannotMakeItsStateBeforeIsTakenAsBefore(t *testing.T) {
+	t.Parallel()
+	w := newSmall(t)
+	r := w.replacedBy(keepsNextState(t, "echo satelle COMMAND >&2; exit 2"))
+	r.steps("the change is announced", func() bool { return r.Change != nil })
+	if said := r.said.String(); !strings.Contains(said, "satelle 2.9.2 cannot make its state before") || w.prepares.Load() != nil {
+		t.Errorf("serve tells of %+v and says\n%s", w.prepares.Load(), said)
+	}
+}
+
+func TestAProgramThatIsPutBackEndsTheMakingOfTheStateForTheOther(t *testing.T) {
+	t.Parallel()
+	w := newSmall(t)
+	r := w.replacedBy(keepsNextState(t, ""))
+	held, err := w.locks(stateLock, answering)
+	must(t, err)
+	defer held.Close()
+	r.steps("all events are read", func() bool { p := w.prepares.Load(); return p != nil && p.Done != 0 && p.Done == p.All })
+	must(t, os.Rename(r.Program+".prev", r.Program))
+	must(t, r.step(r.ctx))
+	if now, err := w.served(); err != nil || now.Prepares != nil || w.prepares.Load() != nil || r.keeps.done != nil || w.makesState() {
+		t.Errorf("the making goes on: %+v, %v", now, err)
+	}
+	held.Close()
+	r.works("sto_1")
+	must(t, w.fitsNext(thisForm))
+}
+
 func TestStatusFollowsAProgramThatIsReplacedDuringTheWait(t *testing.T) {
 	t.Parallel()
 	w := newSmall(t)

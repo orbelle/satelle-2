@@ -912,6 +912,18 @@ func makes(h cloud.Host) string {
 	return "it makes its state and does not lead yet"
 }
 
+func eventsRead(done, all uint64) string {
+	return fmt.Sprintf("%d of %d events of the ledger are read", done, all)
+}
+
+func prepares(p cloud.Preparing) string {
+	said := "it makes its state for a new version: " + eventsRead(p.Done, p.All) + ", and it works on"
+	if p.Fault != "" {
+		said += "; that failed, and is tried again: " + p.Fault
+	}
+	return said
+}
+
 func waitsForTurn(at cloud.Compared) string {
 	if !at.Waits {
 		return ""
@@ -1498,6 +1510,11 @@ func (c call) hosts(joined host.Joined, runs []host.Line, unheard []host.Unheard
 		case h.Gone:
 		case h.Making():
 			nothing = makes(h)
+		case h.Prepares() != nil:
+			nothing = prepares(*h.Prepares())
+			if full := h.Full(); full != "" {
+				nothing += "; " + full
+			}
 		case h.TakesNone() || h.Cannot() != "":
 		case h.Serves:
 			nothing = h.Full()

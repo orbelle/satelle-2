@@ -178,6 +178,7 @@ func TestWhileTheProgramChangesNoFactoryIsStarted(t *testing.T) {
 	busy := &work{done: make(chan struct{})}
 	busy.stop = sync.OnceFunc(func() { close(busy.done) })
 	busy.ready.Store(true)
+	busy.kept.Store(true)
 	s.works = map[string]*work{a.Root: ended, "another": busy}
 	for range 2 {
 		if s.round(t.Context()) {
@@ -319,7 +320,7 @@ func TestWhatAFactoryOfTheServiceHandedOverIsNeverLeftAlone(t *testing.T) {
 			must(t, err)
 			t.Cleanup(func() { setFactories(func([]string) ([]string, error) { return nil, nil }) })
 			m := &member{trial: w, stop: func() {}}
-			s, err := newService("2.9.1", "satelle 2.9.1", &Opener{Form: "satelle 2.9.1", Runs: "satelle 2.9.1"}, func(what string) { m.said.Write([]byte(what + "\n")) })
+			s, err := newService("2.9.1", "satelle 2.9.1", &Opener{Form: nextForm, Runs: "satelle 2.9.1"}, func(what string) { m.said.Write([]byte(what + "\n")) })
 			must(t, err)
 			t.Cleanup(s.end)
 			program := filepath.Join(t.TempDir(), "satelle")
@@ -333,6 +334,7 @@ func TestWhatAFactoryOfTheServiceHandedOverIsNeverLeftAlone(t *testing.T) {
 			another := &work{done: make(chan struct{})}
 			another.stop = sync.OnceFunc(func() { close(another.done) })
 			another.ready.Store(true)
+			another.kept.Store(true)
 			s.mu.Lock()
 			s.works["another"] = another
 			s.mu.Unlock()

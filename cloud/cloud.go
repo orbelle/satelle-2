@@ -372,6 +372,24 @@ func (h Host) Making() bool {
 	return said.Making && !said.Stops
 }
 
+type Preparing struct {
+	Done  uint64 `json:"done"`
+	All   uint64 `json:"all"`
+	Fault string `json:"fault,omitempty"`
+}
+
+func (h Host) Prepares() *Preparing {
+	var said struct {
+		Prepares *Preparing
+		Stops    bool
+	}
+	json.Unmarshal(h.Offer, &said)
+	if said.Stops {
+		return nil
+	}
+	return said.Prepares
+}
+
 type Turn struct {
 	Host    int64     `json:"host"`
 	Release string    `json:"release"`

@@ -26,20 +26,26 @@ import (
 const (
 	older = "2.9.1"
 	newer = "2.9.2"
+	trial = "2.9.2 with another form"
 )
 
 var stamped = sync.OnceValues(func() (map[string]string, error) {
 	built := map[string]string{}
-	for _, version := range []string{older, newer} {
-		built[version] = program + "-" + version
-		if out, err := exec.Command("go", "build", "-ldflags", release.LDFlags(version, "0123abcd")+" "+calm, "-o", built[version], ".").CombinedOutput(); err != nil {
+	for version, flags := range map[string]string{older: release.LDFlags(older, "0123abcd"), newer: release.LDFlags(newer, "0123abcd"), trial: release.LDFlags(newer, "0123abcd") + " -X main.Build=trial"} {
+		built[version] = program + "-" + strings.ReplaceAll(version, " ", "-")
+		if out, err := exec.Command("go", "build", "-ldflags", flags+" "+calm, "-o", built[version], ".").CombinedOutput(); err != nil {
 			return nil, fmt.Errorf("%w\n%s", err, out)
 		}
 	}
 	return built, nil
 })
 
-func line(version string) string { return "satelle " + version + " commit 0123abcd release" }
+func line(version string) string {
+	if version == trial {
+		return "satelle " + newer + " commit 0123abcd trial"
+	}
+	return "satelle " + version + " commit 0123abcd release"
+}
 
 const (
 	unable = "#!/bin/sh\ntest \"$*\" != \"version --takes\" || exit 2\nexec NEXT \"$@\"\n"
@@ -53,6 +59,11 @@ func newOlderWorld(t *testing.T, changes ...string) *world {
 
 func newWorldWith(t *testing.T, script string, changes ...string) *world {
 	t.Helper()
+	return newWorldTo(t, newer, script, changes...)
+}
+
+func newWorldTo(t *testing.T, next, script string, changes ...string) *world {
+	t.Helper()
 	built, err := stamped()
 	if err != nil {
 		t.Fatal(err)
@@ -61,10 +72,10 @@ func newWorldWith(t *testing.T, script string, changes ...string) *world {
 	w.program = filepath.Join(filepath.Dir(w.stage), "installed", "satelle")
 	w.must(os.Mkdir(filepath.Dir(w.program), 0o755))
 	w.must(os.Link(built[older], w.program))
-	data, err := os.ReadFile(built[newer])
+	data, err := os.ReadFile(built[next])
 	w.must(err)
 	if script != "" {
-		data = []byte(strings.ReplaceAll(script, "NEXT", built[newer]))
+		data = []byte(strings.ReplaceAll(script, "NEXT", built[next]))
 	}
 	installer, err := os.ReadFile("../../scripts/install.sh")
 	w.must(err)

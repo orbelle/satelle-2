@@ -1555,6 +1555,79 @@ func TestTheFirstMachineWithItsStateLeads(t *testing.T) {
 	})
 }
 
+func TestTwoMachinesMakeTheirStatesAtOnceAndTheLeadStays(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	fl := s.held()
+	a, b := fl.hosts[0], fl.hosts[1]
+	both := []*member{a, b}
+	b.stop()
+	a.stop()
+	for _, m := range both {
+		m.holdsState(thisForm)()
+		m.serveNext(keepsNextState(t, ""))
+		m.keepsItsState()
+		a.until("the first machine leads", a.mayAct)
+	}
+	fl.bothWork()
+	a.sentAll()
+	lead := s.lead()
+	until := func(what string, done func() bool) {
+		t.Helper()
+		a.until(what, func() bool {
+			if s.stillLeads(lead, a); b.mayAct() {
+				t.Fatal("two machines act as prime")
+			}
+			return done()
+		})
+	}
+	of := func(m *member, id int64) *cloud.Preparing {
+		h, _ := hostIn(m.role.known(), id)
+		return h.Prepares()
+	}
+	var letGo []func() error
+	for _, m := range both {
+		held, err := m.locks(stateLock, answering)
+		must(t, err)
+		defer held.Close()
+		letGo = append(letGo, held.Close)
+	}
+	for _, m := range both {
+		m.replace()
+	}
+	testutil.AwaitFor(t, time.Minute, "each hears within a minute how far the other one is", func() bool {
+		if s.stillLeads(lead, a); b.mayAct() {
+			t.Fatal("two machines act as prime")
+		}
+		one, two := of(b, 1), of(a, 2)
+		return one != nil && two != nil && one.Done != 0 && one.Done == one.All && two.Done != 0 && two.Done == two.All
+	}, a.said.String)
+	fl.open("sto_1")
+	a.raise("sto_3")
+	until("the third is started meanwhile", func() bool { return exists(filepath.Join(fl.stage, "sto_3")) })
+	for i, m := range both {
+		must(t, letGo[i]())
+		if err := m.leavesFor("serve goes on as the new program"); !errors.As(err, new(Replaced)) {
+			t.Fatalf("serve ended with %v\n%s", err, m.said.String())
+		}
+		m.form = nextForm
+		m.serveNext(takes)
+		if m.makesState() {
+			t.Error("the new program makes its state again")
+		}
+	}
+	until("nothing is said of it any more", func() bool { return of(b, 1) == nil && of(a, 2) == nil })
+	fl.open("sto_2", "sto_3")
+	s.stillLeads(lead, a)
+	for _, id := range []string{"sto_1", "sto_2", "sto_3"} {
+		a.once(id)
+		gates := slices.DeleteFunc(a.did(id, engine.OpStarted), func(o engine.Action) bool { return o.Gate == "" })
+		if len(gates) != 1 || len(a.finished(id, "first")) != 1 {
+			t.Errorf("of %s the gate was started %d times, and the step ended %d times", id, len(gates), len(a.finished(id, "first")))
+		}
+	}
+}
+
 func TestTheLeadMovesOnceWhileThePrimeMakesItsState(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))

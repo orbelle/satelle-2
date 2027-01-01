@@ -12,7 +12,9 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/host"
 	"github.com/orbelle/satelle/v2/internal/testutil"
+	"github.com/orbelle/satelle/v2/ledger"
 )
 
 const whileEarly = "sequence BETWEEN 50 AND 150"
@@ -406,4 +408,95 @@ func TestAMachineStartsAsAWorkerWhileACommandMakesTheState(t *testing.T) {
 		return exists(filepath.Join(root, ".satelle/runtime/serve.json"))
 	})
 	first.Alive()
+}
+
+func (w *world) before() *world {
+	prev := *w
+	prev.program = w.program + ".prev"
+	return &prev
+}
+
+func TestWorkStartsWhileTheNewProgramMakesItsState(t *testing.T) {
+	t.Parallel()
+	w := newWorldTo(t, trial, "")
+	id := w.story("Part one", part("one", "2", "2"))
+	goOn := w.pause(id)
+	w.serve()
+	w.works(id, "plan")
+	events := len(w.entries("", ""))
+	letGo := w.holdsTheWriting()
+	w.ok("update")
+	var making host.StateMaking
+	w.until("status says that all events are read", func() bool {
+		making = host.StateMaking{}
+		w.json(&making, "status")
+		return making.Done != 0 && making.Done == making.All
+	})
+	if making.All < uint64(events) || making.Serves != line(older) || making.Next != line(trial) || making.Fault != "" {
+		t.Errorf("the ledger has %d events, and status says %+v", events, making)
+	}
+	w.tells(w.ok("status"), "this machine makes its state for "+line(trial)+": ", " events of the ledger are read", "serve goes on as "+line(older)+" and hands out work meanwhile")
+	before := w.before()
+	second := before.story("Part two", part("two", "2", "2"))
+	before.until("the second story is at work", func() bool { return len(before.entries(second, "started")) != 0 })
+	letGo()
+	w.runsAs(trial)
+	goOn()
+	w.at("done", id, second)
+	for _, id := range []string{id, second} {
+		if started, finished := w.times(id, "started", "plan"), w.times(id, "finished", "plan"); started != 1 || finished != 1 {
+			t.Errorf("the ledger holds %d starts and %d ends of the first step of %s", started, finished, id)
+		}
+	}
+	if n := len(w.entries("", "lapsed")); n != 0 {
+		t.Errorf("%d attempts lapsed", n)
+	}
+	if said := w.ok("status"); strings.Contains(said, "makes its state") {
+		t.Errorf("status still says that the state is made:\n%s", said)
+	}
+	w.stop()
+}
+
+func (w *world) ended(id string) (ended bool) {
+	w.t.Helper()
+	store, err := host.OpenStore(w.path("runtime/ledger.db"))
+	w.must(err)
+	defer store.Close()
+	events, err := store.Read(0)
+	w.must(err)
+	return slices.ContainsFunc(events, func(e ledger.Event) bool { return e.Subject == id && e.Operation == engine.OpFinished })
+}
+
+func TestNoFactoryOfTheServiceStandsStillWhileTheStateOfAnotherIsMade(t *testing.T) {
+	t.Parallel()
+	w := newWorldTo(t, trial, "")
+	quick, slow, late := w.small("quick", oneCommand), w.small("slow", oneCommand), w.small("late", oneCommand)
+	w.places(3)
+	quick.install()
+	for _, f := range []*world{quick, slow, late} {
+		f.ok("apply")
+	}
+	quick.ok("service", "add")
+	slow.ok("service", "add")
+	waits := late.story("Late", "a text", "")
+	quick.boot()
+	for _, f := range []*world{quick, slow} {
+		f.end(f.story("One", "a text", ""))
+	}
+	letGo := slow.holdsTheWriting()
+	quick.ok("update")
+	next := quick.ok("version", "--state")
+	quick.until("the state of one factory is made", func() bool { return quick.keptForm() == next })
+	one := quick.story("Two", "a text", "")
+	quick.until("its work goes on", func() bool { return quick.ended(one) })
+	late.ok("service", "add")
+	late.until("a factory that is given meanwhile is worked for", func() bool { return late.ended(waits) })
+	if said := w.read(serviceLog); strings.Contains(said, "nothing new is started") {
+		t.Errorf("a factory has announced the change before every state is there:\n%s", said)
+	}
+	letGo()
+	for _, f := range []*world{quick, slow, late} {
+		f.runsAs(trial)
+		f.end(f.story("Three", "a text", ""))
+	}
 }

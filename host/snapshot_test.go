@@ -541,3 +541,42 @@ func TestServeKeepsTheStateThatItMadeAtItsStart(t *testing.T) {
 		}
 	}
 }
+
+func TestAStateMadeInPartsIsTheOneOfTheWholeLedgerAndSaysHowFarItIs(t *testing.T) {
+	t.Parallel()
+	w := newKept(t)
+	w.readsLikeTheLedger("another")
+	last, err := w.store.last()
+	must(t, err)
+	var told [][2]uint64
+	keeps := func() {
+		t.Helper()
+		told = nil
+		must(t, keepsInParts(t.Context(), w.Root, &Opener{Form: "mine"}, 2, func(done, all uint64) { told = append(told, [2]uint64{done, all}) }))
+	}
+	keeps()
+	for i, at := range told {
+		if want := min(uint64(2*i+2), last); at != [2]uint64{want, last} {
+			t.Errorf("part %d says %v, and %d of %d are done", i, at, want, last)
+		}
+	}
+	if n := uint64(len(told)); n != (last+1)/2 {
+		t.Errorf("%d events were read in %d parts", last, n)
+	}
+	if head, err := w.keptAt(); err != nil || head.form != "mine" || head.sequence != last {
+		t.Errorf("what is kept is %+v, %v", head, err)
+	}
+	f, err := ToServe(w.Root, &Opener{Form: "mine"})
+	must(t, err)
+	defer f.Close()
+	if f.makesState() {
+		t.Error("serve makes the state again")
+	}
+	w.goesLikeTheLedger(f)
+	if f := w.readsLikeTheLedger("mine"); f.Book.Anew() {
+		t.Error("a command does not use it")
+	}
+	if keeps(); len(told) != 0 {
+		t.Errorf("a state that is in place is made again: %v", told)
+	}
+}

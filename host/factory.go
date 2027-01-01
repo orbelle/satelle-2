@@ -208,38 +208,39 @@ type Agent struct {
 }
 
 type Factory struct {
-	Root    string
-	Version string
-	Carry   Carries
-	scratch string
-	exports string
-	Book    *engine.Book
-	store   *Store
-	reads   *snapshot
-	start   startState
-	making  sync.Mutex
-	seen    sync.Map
-	targets sync.Map
-	turns   sync.Map
-	gitSaid gitSaid
-	git     *gitKeeper
-	configs readings[Config]
-	staffed readings[map[string]Agent]
-	tooled  readings[map[string]Tool]
-	mu      sync.Mutex
-	live    map[string]int
-	quick   map[string][]engine.Action
-	syncing sync.Mutex
-	role    role
-	tenure  tenure
-	checks  map[string]int
-	kept    sync.Mutex
-	told    told
-	saidAt  atomic.Pointer[told]
-	talks   talks
-	asides  asides
-	abroad  otherAsks
-	pending pendings
+	Root     string
+	Version  string
+	Carry    Carries
+	scratch  string
+	exports  string
+	Book     *engine.Book
+	store    *Store
+	reads    *snapshot
+	start    startState
+	prepares atomic.Pointer[cloud.Preparing]
+	making   sync.Mutex
+	seen     sync.Map
+	targets  sync.Map
+	turns    sync.Map
+	gitSaid  gitSaid
+	git      *gitKeeper
+	configs  readings[Config]
+	staffed  readings[map[string]Agent]
+	tooled   readings[map[string]Tool]
+	mu       sync.Mutex
+	live     map[string]int
+	quick    map[string][]engine.Action
+	syncing  sync.Mutex
+	role     role
+	tenure   tenure
+	checks   map[string]int
+	kept     sync.Mutex
+	told     told
+	saidAt   atomic.Pointer[told]
+	talks    talks
+	asides   asides
+	abroad   otherAsks
+	pending  pendings
 
 	ends     atomic.Bool
 	stops    atomic.Bool

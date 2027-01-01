@@ -1608,7 +1608,8 @@ func (m *member) lentBy(p *places) {
 	must(m.t, err)
 	watch, err := watching(program)
 	must(m.t, err)
-	m.lent = &lent{watch, p, func(ready bool) bool { return ready }}
+	same := func(is bool) bool { return is }
+	m.lent = &lent{watch, p, same, same}
 }
 
 func TestWorkFromAnotherPrimeWaitsForAPlaceOfTheMachine(t *testing.T) {

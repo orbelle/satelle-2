@@ -20,6 +20,7 @@ const (
 	stateFile  = "state.db"
 	stateLock  = "state.lock"
 	stateAfter = 256
+	partOfAll  = 10000
 )
 
 const stateTables = `
@@ -38,11 +39,23 @@ DROP TABLE IF EXISTS sets;
 DROP TABLE IF EXISTS acts;
 `
 
-var errOnlyReads = errors.New("this command only reads, and records nothing")
+var (
+	errOnlyReads = errors.New("this command only reads, and records nothing")
+	errInPlace   = errors.New("the state is in place already")
+)
 
 type noWrites struct{ *Store }
 
 func (noWrites) Append([]ledger.Event) error { return errOnlyReads }
+
+type inParts struct {
+	*Store
+	most int
+}
+
+func (p inParts) Read(after uint64) ([]ledger.Event, error) {
+	return p.query("SELECT event FROM events WHERE sequence > ? ORDER BY sequence LIMIT ?", int64(after), p.most)
+}
 
 type untilEnded struct {
 	*Store
@@ -80,6 +93,7 @@ type startState struct {
 	found  stateHead
 	making bool
 	failed bool
+	yields bool
 	ahead  func()
 }
 
@@ -121,6 +135,55 @@ func goesOnOrReads(by *Opener) func(f *Factory, host string) error {
 			}
 		}
 		return f.callsWhile(by, func() error { return readsAll(f, host) })
+	}
+}
+
+func KeepState(ctx context.Context, root string, by *Opener, tell func(done, all uint64)) error {
+	return keepsInParts(ctx, root, by, partOfAll, tell)
+}
+
+func keepsInParts(ctx context.Context, root string, by *Opener, most int, tell func(done, all uint64)) error {
+	f, err := open(root, func(f *Factory, host string) error {
+		if f.start.by = by; !f.looksAtStart() {
+			return errInPlace
+		}
+		return f.readsInParts(ctx, host, most, tell)
+	})
+	if errors.Is(err, errInPlace) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	if err := f.keepsStart(ctx); err != nil {
+		return err
+	}
+	if f.makesState() {
+		return errors.New("the ledger was replaced while its events were read")
+	}
+	return nil
+}
+
+func (f *Factory) readsInParts(ctx context.Context, host string, most int, tell func(done, all uint64)) (err error) {
+	if f.Book, err = engine.Open(inParts{f.store, most}, host, time.Now); err != nil {
+		return err
+	}
+	for {
+		done, _ := f.Book.Head()
+		all, err := f.store.last()
+		if err != nil {
+			return err
+		}
+		if tell(done, max(done, all)); done >= all {
+			return nil
+		}
+		if err := Ended(ctx); err != nil {
+			return err
+		}
+		if err := f.Book.Follow(); err != nil {
+			return err
+		}
 	}
 }
 
@@ -172,7 +235,8 @@ func (f *Factory) looksAtStart() (making bool) {
 	s := &f.start
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.by == nil {
+	if s.by == nil || s.yields {
+		s.making = false
 		return false
 	}
 	last, err := f.store.last()
@@ -196,6 +260,19 @@ func (s *startState) now() (making, failed bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.making, s.failed
+}
+
+func (s *startState) yield(to bool) (was bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	was, s.yields = s.yields, to
+	return was
+}
+
+func (s *startState) yielded() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.yields
 }
 
 func (s *startState) letGo(failed bool) {

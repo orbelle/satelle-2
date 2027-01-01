@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
 )
 
@@ -38,6 +39,7 @@ type served struct {
 	Service   bool     `json:",omitempty"`
 	Temporary []string `json:",omitempty"`
 	*Change   `json:",omitempty"`
+	Prepares  *cloud.Preparing `json:",omitempty"`
 }
 
 type change struct {
@@ -65,6 +67,7 @@ type lent struct {
 	watch  *programWatch
 	places *places
 	ready  func(bool) bool
+	kept   func(bool) bool
 }
 
 func (l *lent) together(ready bool) bool {
@@ -72,6 +75,13 @@ func (l *lent) together(ready bool) bool {
 		return ready
 	}
 	return l.ready(ready)
+}
+
+func (l *lent) allKept(kept bool) bool {
+	if l == nil {
+		return kept
+	}
+	return l.kept(kept)
 }
 
 func watching(program string) (*programWatch, error) {
@@ -171,6 +181,14 @@ func (w *programWatch) same() bool {
 	return err == nil && unchanged(now, w.good)
 }
 
+func (w *programWatch) found() os.FileInfo {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.good
+}
+
+func (w *programWatch) is(file os.FileInfo) bool { return unchanged(w.found(), file) }
+
 func (s *shift) replaced(ctx context.Context) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -240,12 +258,18 @@ func (s *shift) step(ctx context.Context) error {
 		return nil
 	}
 	if s.Change == nil {
-		if !s.replaced(ctx) {
-			s.unfit()
+		if !(s.knows() && s.watch.same()) && !s.replaced(ctx) {
+			if ctx.Err() == nil {
+				s.keepsOwn()
+				s.unfit()
+			}
+			return nil
+		}
+		if !s.nextKept(ctx) {
 			return nil
 		}
 		s.announce()
-	} else if !s.watch.same() && !s.replaced(ctx) {
+	} else if !s.watch.same() && !s.replaced(ctx) || !s.nextKept(ctx) {
 		if ctx.Err() == nil {
 			s.takeBack()
 		}
@@ -266,7 +290,7 @@ func (s *shift) step(ctx context.Context) error {
 		}
 		return nil
 	}
-	if s.canTake() {
+	if s.canTake() || !s.knows() {
 		return nil
 	}
 	if s.halt() {
@@ -303,7 +327,7 @@ func (s *shift) leave(ctx context.Context, jobs []engine.Action) bool {
 		return false
 	}
 	ready, idle := s.f.share.canLeave(jobs)
-	if !s.f.lent.together(ready) || !s.look(ctx) || !s.takes {
+	if !s.f.lent.together(ready) || !s.look(ctx) || !s.takes || !s.watch.is(s.keeps.file) {
 		return false
 	}
 	err := s.f.hand(jobs)

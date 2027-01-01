@@ -390,6 +390,9 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	if name == host.GivesNotes && len(args) == 5 {
 		return host.GiveNotes(os.Stdin, out, args)
 	}
+	if name == host.KeepsState && len(args) == 1 {
+		return host.KeepState(ctx, args[0], opener(name, nil), func(done, all uint64) { fmt.Fprintln(out, done, all) })
+	}
 	if name == host.GivesGit {
 		return host.GitCredential(ctx, args, os.Stdin, out)
 	}
@@ -446,6 +449,13 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	root, err := host.Find(here)
 	if err != nil {
 		return err
+	}
+	if name == "status" {
+		if p, err := host.Preparing(root, c.opener); err != nil {
+			return err
+		} else if p != nil {
+			return c.preparing(*p)
+		}
 	}
 	if err := c.does(root, name, do); err != nil || name != "doctor" && !slices.Contains(onlyRead, name) {
 		return err
@@ -541,7 +551,7 @@ func known(words []string) bool {
 	_, first := anywhere[name]
 	_, second := outside[name]
 	_, third := commands[name]
-	return first || second || third || name == host.FindsFiles || name == host.JudgesCommand || name == host.ChangesCommand || name == host.GivesNotes || name == host.GivesGit
+	return first || second || third || name == host.FindsFiles || name == host.JudgesCommand || name == host.ChangesCommand || name == host.GivesNotes || name == host.KeepsState || name == host.GivesGit
 }
 
 func opener(name string, args []string) *host.Opener {

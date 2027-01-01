@@ -186,6 +186,18 @@ func (c call) starting(s host.Starting) error {
 	return nil
 }
 
+func (c call) preparing(p host.StateMaking) error {
+	if c.json {
+		return c.encode(p)
+	}
+	c.say("this machine makes its state for %s: %s", p.Next, eventsRead(p.Done, p.All))
+	if p.Fault != "" {
+		c.say("that failed, and is tried again: %s", p.Fault)
+	}
+	c.say("serve goes on as %s and hands out work meanwhile", p.Serves)
+	return nil
+}
+
 func (c call) worker(here string) error {
 	if slices.Equal(c.args, []string{"--here"}) {
 		if err := ofMachine(here, "worker"); err != nil {

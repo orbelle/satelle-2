@@ -104,6 +104,54 @@ func Serves(root string) string {
 	return ""
 }
 
+type StateMaking struct {
+	Serves string
+	Next   string
+	Done   uint64
+	All    uint64
+	Fault  string `json:",omitempty"`
+}
+
+func Preparing(root string, by *Opener) (*StateMaking, error) {
+	f := &Factory{Root: root}
+	now, err := f.served()
+	if err != nil || !f.Serving() || !runsThis(now.Program) {
+		return nil, nil
+	}
+	if shelf, err := openShelf(f.runtime(stateFile)); err == nil {
+		defer shelf.close()
+		if shelf.form == by.Form {
+			return nil, nil
+		}
+	}
+	p := now.Prepares
+	if p == nil && (now.Change != nil || now.Version == by.Runs) {
+		return nil, nil
+	}
+	if p == nil {
+		store, err := openStore(f.runtime("ledger.db"), "ro")
+		if err != nil {
+			return nil, err
+		}
+		defer store.Close()
+		p = &cloud.Preparing{}
+		if p.All, err = store.last(); err != nil {
+			return nil, err
+		}
+	}
+	return &StateMaking{now.Version, by.Runs, p.Done, p.All, p.Fault}, nil
+}
+
+func runsThis(path string) bool {
+	program, err := os.Executable()
+	if err != nil {
+		return false
+	}
+	own, missing := os.Stat(program)
+	at, err := os.Stat(path)
+	return errors.Join(missing, err) == nil && os.SameFile(own, at)
+}
+
 func (f *Factory) Status(ctx context.Context) (Status, error) {
 	source, err := f.source()
 	if err != nil {
