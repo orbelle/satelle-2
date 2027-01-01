@@ -118,12 +118,13 @@ func TestCheckFailsForAnOpenItemAndSaysWhenItCannotLook(t *testing.T) {
 	}
 }
 
-func TestTheProgramCarriesNoWorkflowSkillOrExample(t *testing.T) {
+func TestTheProgramCarriesNoWorkflowSkillOrExampleButThoseOfTheFirstPage(t *testing.T) {
 	t.Parallel()
 	binary, err := os.ReadFile(program)
 	if err != nil {
 		t.Fatal(err)
 	}
+	binary = bytes.Replace(binary, []byte(page(t, "docs/FACTORY.md")), nil, 1)
 	for _, name := range []string{"release", "delivery", "article", "substrate"} {
 		data, err := os.ReadFile("../../engine/testdata/factory/" + name + ".toml")
 		if err != nil {
@@ -143,7 +144,7 @@ func TestTheProgramCarriesNoWorkflowSkillOrExample(t *testing.T) {
 		t.Fatal(err)
 	}
 	const root = "github.com/orbelle/satelle/v2/"
-	want := []string{root + "cloud []", root + "cloud/client []", root + "cloud/query []", root + "cmd/satelle []", root + "engine []", root + "host []", root + "internal/whole []", root + "ledger []", root + "staff []"}
+	want := []string{"github.com/orbelle/satelle/v2 [docs/FACTORY.md]", root + "cloud []", root + "cloud/client []", root + "cloud/query []", root + "cmd/satelle []", root + "engine []", root + "host []", root + "internal/whole []", root + "ledger []", root + "staff []"}
 	got := strings.Split(strings.TrimSpace(string(out)), "\n")
 	if slices.Sort(got); !slices.Equal(got, want) {
 		t.Errorf("the program is built from %v, and what it embeds is in the brackets", got)
