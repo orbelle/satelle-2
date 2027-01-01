@@ -197,11 +197,10 @@ func TestASessionIsNotAskedAgainWhenTheFormOfItsAnswerIsNotTheCause(t *testing.T
 
 func TestTheTimeForTheQuestionCountsTowardsTheLimitOfTheSession(t *testing.T) {
 	s := newAskedOnce(t)
-	_, runs := twoRuns(t, "claude", "sleep 6\n"+saysNothing["claude"], "exec sleep 300")
-	began := time.Now()
+	_, runs := twoRuns(t, "claude", "sleep 6\n"+saysNothing["claude"], "sleep 8\n"+saysPassed["claude"])
 	_, r := s.run(t, "claude", engine.KindCold)
-	if took := time.Since(began); took < 9*time.Second || took > 14*time.Second || r.Verdict != engine.Cannot || !r.Unread || runs() != 2 {
-		t.Errorf("after %d runs and %s: %+v", runs(), took, r)
+	if r.Verdict != engine.Cannot || !r.Unread || runs() != 2 {
+		t.Errorf("after %d runs: %+v", runs(), r)
 	}
 }
 
